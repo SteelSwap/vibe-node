@@ -188,3 +188,72 @@ def remove_stake_pool_delegations(creds: Iterable[Credential], accounts: Account
         if state is not None:
             delta[cred] = dataclasses.replace(state, stake_pool_delegation=None)
     return accounts.with_delta(delta) if delta else accounts
+
+
+def _account_address_ord(a: AccountAddress) -> tuple[int, tuple[int, bytes]]:
+    """Haskell's derived ``Ord AccountAddress``: the network (``Testnet < Mainnet``), then
+    the credential (Address.hs:183-191).
+    """
+    from vibe.cardano.ledger.core.credential import cred_ord
+
+    return (int(a.network_id), cred_ord(a.account_id.credential))
+
+
+def withdrawals_that_do_not_drain_accounts(
+    withdrawals: Mapping[AccountAddress, int], network: int, accounts: Accounts
+) -> tuple[dict[AccountAddress, int], dict[AccountAddress, Mismatch[Coin]]] | None:
+    """``None`` iff every withdrawal names a registered account on ``network`` and
+    withdraws exactly its balance; otherwise ``(missing, incomplete)``.
+
+    ``missing`` holds the withdrawals whose account is not registered or is on another
+    network (``lookupAccount`` compares the network first), ``incomplete`` the others
+    whose amount is not the balance, as ``Mismatch supplied balance``. Both are in
+    ``Map`` (``AccountAddress``) order. A withdrawal amount is a ``Coin`` (an ``int`` here
+    as in the transaction body).
+
+    Haskell: Cardano.Ledger.State.Account.withdrawalsThatDoNotDrainAccounts and
+    categorizeWithdrawals
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/Account.hs:198-266).
+    """
+    from vibe.cardano.ledger.core.base_types import Mismatch
+    from vibe.cardano.ledger.core.coin import Coin
+
+    amap = accounts.accounts_map
+    missing: dict[AccountAddress, int] = {}
+    incomplete: dict[AccountAddress, Mismatch[Coin]] = {}
+    for addr in sorted(withdrawals, key=_account_address_ord):
+        amount = int(withdrawals[addr])
+        state = (
+            amap.get(addr.account_id.credential) if int(addr.network_id) == int(network) else None
+        )
+        if state is None:
+            missing[addr] = amount
+        elif amount != state.balance.un_compact_coin:
+            incomplete[addr] = Mismatch(Coin(amount), Coin(state.balance.un_compact_coin))
+    if not missing and not incomplete:
+        return None
+    return missing, incomplete
+
+
+def drain_accounts(withdrawals: Mapping[AccountAddress, int], accounts: Accounts) -> Accounts:
+    """Set the balance of every registered account a withdrawal names to zero.
+
+    ``updateAccountBalances (\\_ _ -> mempty)``: ``Map.adjust`` per withdrawal on the
+    credential alone, so neither the network nor the amount is checked (LEDGER checks them
+    first) and an unregistered credential is skipped. One ``with_delta`` for all of them.
+
+    Haskell: Cardano.Ledger.State.Account.drainAccounts and updateAccountBalances
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/Account.hs:270-331).
+    """
+    import dataclasses
+
+    from vibe.cardano.ledger.core.coin import CompactCoin
+
+    current = accounts.accounts_map
+    delta = {}
+    for addr in withdrawals:
+        cred = addr.account_id.credential
+        state = delta.get(cred) or current.get(cred)
+        if state is not None:
+            delta[cred] = dataclasses.replace(state, balance=CompactCoin(0))
+    return accounts.with_delta(delta) if delta else accounts

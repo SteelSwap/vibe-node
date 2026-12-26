@@ -6,7 +6,8 @@ m7.0.1). These tests check that:
 * every pinned submodule's gitlink (the commit recorded in the index) equals
   the pinned commit, and ``.gitmodules`` points at the pinned repository;
 * every submodule in ``.gitmodules`` is either pinned or listed as unpinned
-  with a reason, so nothing is vendored silently;
+  with a reason, so nothing is vendored silently, and an unpinned entry that
+  records a commit (the uplc fork) matches its gitlink and URL;
 * the ``version:`` field of each listed ``.cabal`` file, read at the pinned
   commit, equals the version in the 11.2.4 release notes' package table.
 
@@ -90,6 +91,22 @@ def test_every_submodule_is_accounted_for():
     )
     for u in PINS.get("unpinned", []):
         assert u.get("reason"), f"{u['path']}: unpinned submodules need a reason"
+
+
+UNPINNED_WITH_COMMIT = [u for u in PINS.get("unpinned", []) if "commit" in u]
+
+
+@pytest.mark.parametrize(
+    "entry", UNPINNED_WITH_COMMIT, ids=[u["path"] for u in UNPINNED_WITH_COMMIT]
+)
+def test_unpinned_commit_matches_gitlink(entry: dict):
+    """A non-Haskell submodule that records its commit (the uplc fork) matches its gitlink."""
+    out = _git("ls-files", "-s", "--", entry["path"]).split()
+    assert out, f"{entry['path']} is not a submodule in the index"
+    assert out[0] == "160000", f"{entry['path']} is not a gitlink (mode {out[0]})"
+    assert out[1] == entry["commit"], f"{entry['path']} is at {out[1]}, recorded {entry['commit']}"
+    assert "repo" in entry, f"{entry['path']}: an unpinned entry with a commit needs its repo"
+    assert _norm(_gitmodules()[entry["path"]]) == _norm(entry["repo"])
 
 
 CABAL_CASES = [

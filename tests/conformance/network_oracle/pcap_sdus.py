@@ -24,6 +24,7 @@ Standard library only. Link types: Ethernet (1), raw IP (101), BSD loopback
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import struct
 import sys
@@ -75,8 +76,8 @@ def walk_sdus(stream: bytes) -> Report:
     return rep
 
 
-def _ip_tcp(pkt: bytes) -> tuple[int, int, int, bytes] | None:
-    """(src_port, dst_port, seq, payload) of a TCP segment in an IP packet."""
+def _ip_tcp_addrs(pkt: bytes) -> tuple[str, str, int, int, int, bytes] | None:
+    """(src_addr, dst_addr, src_port, dst_port, seq, payload) of a TCP segment in an IP packet."""
     if not pkt:
         return None
     ver = pkt[0] >> 4
@@ -85,11 +86,13 @@ def _ip_tcp(pkt: bytes) -> tuple[int, int, int, bytes] | None:
         if pkt[9] != 6:
             return None
         total = struct.unpack_from(">H", pkt, 2)[0]
+        src, dst = ipaddress.IPv4Address(pkt[12:16]), ipaddress.IPv4Address(pkt[16:20])
         seg = pkt[ihl:total]
     elif ver == 6:
         if pkt[6] != 6:
             return None
         plen = struct.unpack_from(">H", pkt, 4)[0]
+        src, dst = ipaddress.IPv6Address(pkt[8:24]), ipaddress.IPv6Address(pkt[24:40])
         seg = pkt[40 : 40 + plen]
     else:
         return None
@@ -97,7 +100,13 @@ def _ip_tcp(pkt: bytes) -> tuple[int, int, int, bytes] | None:
         return None
     sport, dport, seq = struct.unpack_from(">HHI", seg, 0)
     doff = (seg[12] >> 4) * 4
-    return sport, dport, seq, seg[doff:]
+    return str(src), str(dst), sport, dport, seq, seg[doff:]
+
+
+def _ip_tcp(pkt: bytes) -> tuple[int, int, int, bytes] | None:
+    """(src_port, dst_port, seq, payload) of a TCP segment in an IP packet."""
+    parsed = _ip_tcp_addrs(pkt)
+    return None if parsed is None else parsed[2:]
 
 
 def _strip_link(linktype: int, frame: bytes) -> bytes | None:

@@ -14,6 +14,7 @@ Haskell: vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Stat
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from vibe.cardano.binary.decoder import (
     VersionedDecoder,
@@ -21,17 +22,16 @@ from vibe.cardano.binary.decoder import (
     decode_null_strict_maybe,
     decode_record_named,
 )
+from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import Credential, Ptr
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.credential import Ptr, cred_ord
 from vibe.cardano.ledger.core.state.cert_state import DState, Obligations, PState
 from vibe.cardano.ledger.core.state.stake import ActiveStake, StakeWithDelegation
 from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateMap, as_state_map
 from vibe.cardano.ledger.core.state_codec import (
     Interns,
-    cred_ord,
     dec_compact_coin,
     dec_credential,
     dec_credential_key,
@@ -100,6 +100,52 @@ class ShelleyInstantStake:
     def instant_stake_credentials(self) -> StateMap[Credential, CompactCoin]:
         """``shelleyInstantStakeCredentialsL`` (Shelley/State/Stake.hs:104-106)."""
         return self.sis_credential_stake
+
+    def add_instant_stake(self, utxo: Any) -> ShelleyInstantStake:
+        """``addShelleyInstantStake``: ``Word64`` addition per output (Shelley/State/Stake.hs:108-110)."""
+        return self._apply(utxo, lambda old, new: (old + new) % _WORD64)
+
+    def delete_instant_stake(self, utxo: Any) -> ShelleyInstantStake:
+        """``deleteShelleyInstantStake``: ``Word64`` subtraction per output (Stake.hs:112-114)."""
+        return self._apply(utxo, lambda old, new: (old - new) % _WORD64)
+
+    def _apply(self, utxo: Any, f: Any) -> ShelleyInstantStake:
+        """``applyUTxOShelleyInstantStake`` (Shelley/State/Stake.hs:116-146).
+
+        A pointer address adds its coin under its ``Ptr``, a base address under its
+        staking credential; enterprise and bootstrap addresses add nothing. A zero
+        result deletes the entry (``keepOrDeleteCompact``; a new entry of zero is
+        not added).
+        """
+        from vibe.cardano.ledger.core.address import ShelleyAddr, decode_addr
+        from vibe.cardano.ledger.core.credential import StakeRefBase, StakeRefPtr
+
+        creds = dict(self.sis_credential_stake.items())
+        ptrs = dict(self.sis_ptr_stake.items())
+        for out in utxo.un_utxo.values():
+            new = out.coin()
+            target: dict[Any, CompactCoin] | None = None
+            key: Any = None
+            cred = out.staking_credential()
+            if cred is not None:
+                target, key = creds, cred
+            else:
+                raw = out.compact_addr()
+                if raw and raw[0] >> 4 in (4, 5):  # a pointer address (header types 4, 5)
+                    addr = decode_addr(raw)
+                    if isinstance(addr, ShelleyAddr) and isinstance(addr.stake, StakeRefPtr):
+                        target, key = ptrs, addr.stake.ptr
+                    elif isinstance(addr, ShelleyAddr) and isinstance(addr.stake, StakeRefBase):
+                        target, key = creds, addr.stake.credential
+            if target is None:
+                continue
+            old = target.get(key)
+            final = new if old is None else f(old.un_compact_coin, new)
+            if final == 0:
+                target.pop(key, None)
+            else:
+                target[key] = CompactCoin(final)
+        return ShelleyInstantStake(creds, ptrs)
 
     def resolve_instant_stake(self, accounts: ShelleyAccounts) -> ActiveStake:
         """``resolveShelleyInstantStake`` (Shelley/State/Stake.hs:147-172).

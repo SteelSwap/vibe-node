@@ -67,22 +67,50 @@ def cardano_check_integrity(slots_per_kes_period: int) -> Callable[[CardanoDiskB
 class CardanoVolatileCodec:
     """The :class:`~.types.VolatileDbCodec` of Cardano blocks, over the
     adapter above.
+
+    ``byron_epoch_slots`` is the Byron part of the codec config
+    (``volCodecConfig``; ``ByronCodecConfig getByronEpochSlots``,
+    Byron/Ledger/Config.hs:72-81). ``None`` decodes Byron blocks with the
+    process's registered epoch size
+    (:func:`~vibe.cardano.storage.cardano_disk.register_byron_codec_config`,
+    set by the node at boot), and refuses them if none is registered.
+    ``parseBlockFile ccfg`` (VolatileDB/Impl/Parser.hs:52-107) and every read
+    decode through it.
     """
+
+    __slots__ = ("byron_epoch_slots",)
+
+    def __init__(self, byron_epoch_slots: int | None = None) -> None:
+        self.byron_epoch_slots = byron_epoch_slots
 
     def encode_disk(self, blk: CardanoDiskBlock) -> bytes:
         """The original bytes (``encodeDiskHfcBlock``, N:159-180, re-emits them)."""
         return blk.raw
 
     def decode_disk(self, raw: bytes) -> CardanoDiskBlock:
-        return decode_cardano_disk_block(raw)
+        """Haskell: ``decodeDisk ccfg`` (``decodeDiskHfcBlock``, N:181-207)."""
+        return decode_cardano_disk_block(raw, byron_epoch_slots=self.byron_epoch_slots)
 
     def decode_disk_dep(self, ctxt: object, raw_header: bytes) -> CardanoDiskHeader:
         assert isinstance(ctxt, CardanoNestedCtxt)
-        return decode_cardano_disk_header(ctxt, raw_header)
+        return decode_cardano_disk_header(
+            ctxt, raw_header, byron_epoch_slots=self.byron_epoch_slots
+        )
 
     def get_nested_ctxt(self, blk: CardanoDiskBlock) -> CardanoNestedCtxt:
-        """The era from the disk tag, and the block size (N:211-222)."""
-        return CardanoNestedCtxt(blk.header.disk_tag, len(blk.raw))
+        """The era from the disk tag and, for Byron, the header's block size hint.
+
+        Haskell: ``unnest (getHeader blk)`` (VolatileDB/Impl/Parser.hs:96-97).
+        A Byron header's context is ``CtxtByronBoundary``/``CtxtByronRegular
+        byronHeaderBlockSizeHint``, the block annotation's length plus 9
+        (``getHeader``,
+        vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Ledger/Block.hs:154-174),
+        not the stored size the ImmutableDB's ``reconstructNestedCtxt`` gives
+        (Byron/Node/Serialisation.hs:208-214). A Shelley-based context
+        carries no size, so the block size is kept there.
+        """
+        hint = blk.byron_size_hint
+        return CardanoNestedCtxt(blk.header.disk_tag, len(blk.raw) if hint is None else hint)
 
     def get_binary_block_info(self, blk: CardanoDiskBlock) -> tuple[int, int]:
         """Haskell: ``getHfcBinaryBlockInfo`` (N:224-248)."""

@@ -1,0 +1,25 @@
+# LazyFS configuration for the power-loss chaos lane (m7.0.14).
+# lazyfs-run copies this file and replaces @FIFO@ with $LAZYFS_FIFO.
+#
+# apply_eviction=false: LazyFS never writes a page back on its own; file data
+# reaches the backing directory only on fsync or on a lazyfs::cache-checkpoint
+# (lazyfs-run's writeback loop, LAZYFS_WRITEBACK_S). A cut loses everything
+# else. The cache is allocated lazily (one malloc per page, touched on use)
+# and starts empty at each container start; a cycle writes far less than 1 GB.
+# logfile="": LazyFS logs to stdout, so its fault lines ("Triggered fault
+# condition", "Killing LazyFS pid", the un-fsynced data report) are in the
+# container's log for the harness to read.
+
+[faults]
+fifo_path="@FIFO@"
+
+[cache]
+apply_eviction=false
+
+[cache.simple]
+custom_size="1gb"
+blocks_per_page=1
+
+[filesystem]
+log_all_operations=false
+logfile=""

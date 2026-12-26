@@ -236,12 +236,12 @@ def test_live_get_system_start_result() -> None:
     rows = {r["step"]: r for r in _session_rows()}
     query, payload = _result_of(rows[1])
     assert query == q.GetSystemStart()
-    # [year, dayOfYear, timeOfDayPico]: 2026, day 358, 09:15:07.
+    # [year, dayOfYear, timeOfDayPico]: 2026, day 359, 22:44:45.
     value = _decode_result(payload, query)
-    assert value == qr.UTCTime(2026, 358, 33307 * PICO)
+    assert value == qr.UTCTime(2026, 359, 81885 * PICO)
     assert qr.encode_result(query, value, V19) == payload
     start = qr.system_start_of_utc_time(value)  # type: ignore[arg-type]
-    assert start.utc.isoformat() == "2026-12-24T09:15:07+00:00"
+    assert start.utc.isoformat() == "2026-12-25T22:44:45+00:00"
     assert qr.utc_time_of_system_start(start) == value
 
 
@@ -252,8 +252,8 @@ def test_live_get_chain_point_result() -> None:
     assert query == q.GetChainPoint()
     value = _decode_result(payload, query)
     assert value == Point(
-        slot=1406,
-        hash=bytes.fromhex("159edd32f71074c5e92f0cf2bd275e7d6220ac7ac1ee3130358bb60322f9f626"),
+        slot=1326,
+        hash=bytes.fromhex("bc4ac93e25eecadd6041652b893a6cd5e895cd9f2ef78977f0dbee9a803503ab"),
     )
     assert qr.encode_result(query, value, V19) == payload
 

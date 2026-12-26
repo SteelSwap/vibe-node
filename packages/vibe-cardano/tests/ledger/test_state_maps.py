@@ -21,14 +21,17 @@ from vibe.cardano.consensus.ledger.tables import (
     stow_ledger_tables,
     unstow_ledger_tables,
 )
+from vibe.cardano.core_types import TxIn
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import CompactCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
+from vibe.cardano.ledger.core.credential import (
+    cred_ord,
+    key_hash_obj,
+    script_hash_obj,
+)
 from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateMap
 from vibe.cardano.ledger.core.state.utxo import UTxO
-from vibe.cardano.ledger.core.state_codec import cred_ord, enc_compact_coin, enc_credential
-from vibe.cardano.ledger.core.tx_in import TxIn
+from vibe.cardano.ledger.core.state_codec import enc_compact_coin, enc_credential
 from vibe.cardano.ledger.core.tx_out import mk_tx_out, pack_tx_in
 from vibe.cardano.ledger.eras.conway.state import (
     ConwayAccounts,
@@ -42,7 +45,7 @@ from .test_ledger_state_golden import CONSENSUS, _nes_in_hfc
 
 def _cred(rng: random.Random):  # type: ignore[no-untyped-def]
     h = rng.randbytes(28)
-    return ScriptHashObj(ScriptHash(h)) if rng.random() < 0.3 else KeyHashObj(KeyHash(h))
+    return script_hash_obj(h) if rng.random() < 0.3 else key_hash_obj(h)
 
 
 @settings(max_examples=30, deadline=None, derandomize=True)

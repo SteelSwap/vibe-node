@@ -1,0 +1,22 @@
+module = "m7.2.13"
+vnode = "VNODE-590"
+pr = [259, 268]
+state = "verified"
+closes = ["SER-7"]
+summary = "Byron blocks and EBBs decode as Haskell does, in two parts. Part a (m7.2.13a, VNODE-664) ported the Byron decoders: cardano-ledger's Cardano.Chain.Block and its parts with their annotations, and ouroboros-consensus-cardano's Byron block, header (byronHeaderBlockSizeHint), byronBinaryBlockInfo, nested-context and N2N codecs, each taking CodecConfig ByronBlock (the epoch size); the Byron goldens decode and round-trip and all 101 Byron envelope oracle rows give the 11.2.4 node's verdict. Part b (m7.2.13b, VNODE-690) wires them into the node and storage: run_node builds ByronCodecConfig from the Byron genesis's kEpochSlots once at boot and registers it with the HFC codecs and the storage adapter, and the ImmutableDB and VolatileDB codecs take it as their codec config. On preprod chunks 00000-00003 as cardano-node 11.2.4 wrote them (46 Byron blocks, the genesis EBB included), every parsed entry equals Haskell's secondary entry, streaming gives db-analyser's block numbers, slots and hashes, and both databases give Haskell's nested context; on 3,598 corrupted copies ValidateAllChunks leaves the trace, tip and files byte for byte that db-analyser --db-validation validate-all-blocks leaves, and the VolatileDB parser stops at the block where Haskell's decoder failed. The cardano-crypto key and signature failure texts are now the measured ones. Still open: the canonical-primitive and decodeCrcProtected failure texts (serialization gaps), the Byron integrity check (M7.3.8), and the network path, which still decodes with the legacy serialization/block.py and drops Byron blocks and headers (module 1.14), so BHFC-1's genesis sync is not closed here. No devnet check was run."
+
+[[evidence]]
+label = "part a: the Byron goldens, the Byron ledger goldens and the 101 Byron envelope oracle rows (PR #259)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/consensus/test_byron_serialisation.py"
+
+[[evidence]]
+label = "part b: preprod Byron chunks and 3,598 corrupted copies replayed against db-analyser validate-all-blocks 11.2.4 (pinned oracle image)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/immutable_db/test_byron_chunks.py"
+
+[[evidence]]
+label = "part b: VolatileDB parse of every preprod Byron block and truncation where Haskell's decoder failed"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/volatile_db/test_byron_blocks.py"
+
+[[evidence]]
+label = "part b: run_node registers the Byron genesis epoch size; all 46 blocks then decode to db-analyser's rows"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/node/test_byron_codec_boot.py"

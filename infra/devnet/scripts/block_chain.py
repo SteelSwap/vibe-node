@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""A real 11.2.4 ImmutableDB and ledger snapshots along it (m7.0.11a, block differential).
+
+Runs inside the devnet-init image (the pinned 11.2.4 release binaries plus
+python3; infra/devnet/Dockerfile.init), standard library only, with no network
+and no image build::
+
+    docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \\
+        -v "$PWD/infra/devnet/scripts:/scripts:ro" -v "$OUT:/out" \\
+        vibe-devnet-init:11.2.4 python3 /scripts/block_chain.py --out /out
+
+It runs ``cardano-testnet create-env`` with the devnet's ``conway`` profile
+(/opt/devnet/init_env.py), forges ``CHAIN_SLOTS`` slots with ``db-synthesizer``
+and the three pools' credentials (Cardano/Tools/DBSynthesizer of
+ouroboros-consensus 88ae3dbc: it forges every slot a pool leads, through the
+node's own forging and ChainDB code), lists the blocks (``db-analyser
+--show-slot-block-no``) and stores the ledger (``db-analyser --store-ledger``,
+Cardano/Tools/DBAnalyser/Analysis.hs:431-500: the snapshot is taken after the
+first block at or after the slot) after the first block and after the last
+block at or before each slot in ``CHECKPOINTS``, so consecutive snapshots are
+an epoch boundary or more apart.
+
+Output in ``--out``: ``env/`` (configuration and genesis files; the keys are
+removed), ``immutable/`` (the chain's ImmutableDB: chunk, primary and
+secondary index files, as db-synthesizer wrote them), ``snapshot/<slot>_db-analyser``
+for each checkpoint, and ``chain.json`` (the blocks' slots and numbers and the
+snapshots). ``python -m vibe.tools.oracle.block_vectors --run <out>`` replays the
+chain through the ledger oracle's ``apply_block``, checks it against the
+snapshots (the Haskell-vs-Haskell control) and freezes the block verdicts.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+CHAIN_SLOTS = 2000
+CHECKPOINTS = (700, 1300)
+
+
+def run(*argv: str) -> str:
+    r = subprocess.run(argv, capture_output=True, text=True, check=False)
+    if r.returncode != 0:
+        raise RuntimeError(f"{' '.join(argv)} failed ({r.returncode}):\n{r.stdout}\n{r.stderr}")
+    return r.stdout + r.stderr
+
+
+def store_ledger(db: Path, config: Path, slot: int, out: Path) -> str:
+    """``db-analyser --store-ledger SLOT`` on a copy of ``db``; returns the snapshot's name."""
+    work = out / "analyser-db"
+    shutil.rmtree(work, ignore_errors=True)
+    shutil.copytree(db, work)
+    for sub in ("volatile", "ledger", "lsm"):
+        shutil.rmtree(work / sub, ignore_errors=True)
+    r = run("db-analyser", "--db", str(work), "--config", str(config),
+            "--store-ledger", str(slot))  # fmt: skip
+    m = re.search(r"Snapshot stored at SlotNo (\d+)", r)
+    if not m or int(m.group(1)) != slot:
+        raise RuntimeError(f"db-analyser did not store a snapshot at {slot}:\n{r}")
+    name = f"{slot}_db-analyser"
+    shutil.copytree(work / "ledger" / name, out / "snapshot" / name)
+    shutil.rmtree(work)
+    return name
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--out", type=Path, required=True)
+    out = p.parse_args().out
+    env = out / "env"
+    env.mkdir(parents=True, exist_ok=True)
+    run("python3", "/opt/devnet/init_env.py", "--profile", "conway", "--out", str(env))
+    config = env / "configuration.yaml"
+    creds = []
+    for i in (1, 2, 3):
+        pool = env / "pools-keys" / f"pool{i}"
+        creds.append(
+            [json.loads((pool / f).read_text()) for f in ("opcert.cert", "vrf.skey", "kes.skey")]
+        )
+    creds_file = out / "bulk-creds.json"
+    creds_file.write_text(json.dumps(creds))
+    db = out / "chain-db"
+    shutil.rmtree(db, ignore_errors=True)
+    try:
+        run("db-synthesizer", "--config", str(config), "--db", str(db),
+            "--bulk-credentials-file", str(creds_file), "--slots", str(CHAIN_SLOTS))  # fmt: skip
+        listing = run("db-analyser", "--db", str(db), "--config", str(config),
+                      "--show-slot-block-no")  # fmt: skip
+        blocks = sorted(
+            (int(s), int(b)) for b, s in re.findall(r"BlockNo (\d+)\tSlotNo (\d+)", listing)
+        )
+        if not blocks:
+            raise RuntimeError(f"db-analyser listed no blocks:\n{listing}")
+        slots = [s for s, _ in blocks]
+        stops = [slots[0]]
+        for c in CHECKPOINTS:
+            before = [s for s in slots if s <= c]
+            if before and before[-1] > stops[-1]:
+                stops.append(before[-1])
+        if slots[-1] > stops[-1]:
+            stops.append(slots[-1])
+        (out / "snapshot").mkdir(exist_ok=True)
+        snapshots = [{"slot": s, "snapshot": store_ledger(db, config, s, out)} for s in stops]
+        shutil.rmtree(out / "immutable", ignore_errors=True)
+        shutil.copytree(db / "immutable", out / "immutable")
+        meta = {
+            "chain_slots": CHAIN_SLOTS,
+            "blocks": [{"slot": s, "block_no": b} for s, b in blocks],
+            "snapshots": snapshots,
+        }
+        (out / "chain.json").write_text(json.dumps(meta, indent=2) + "\n")
+        print(json.dumps(snapshots))
+    finally:
+        shutil.rmtree(db, ignore_errors=True)
+        creds_file.unlink(missing_ok=True)
+        # create-env keeps every key in a subdirectory of env/; only the top-level
+        # genesis and configuration files stay.
+        for d in env.iterdir():
+            if d.is_dir():
+                shutil.rmtree(d)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

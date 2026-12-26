@@ -16,8 +16,9 @@ m7.3.0a).
 
 Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.13
 in parts: ``update``/``reupdate`` (the header-era match, ``WrongEra``, and the
-matched era's Praos call) by 3.13a (m7.3.13a-hfc-wrong-era); ``tick`` by
-3.13b. The matched era's ``updateChainDepState`` is Praos's (its checks are
+matched era's Praos call) by 3.13a (m7.3.13a-hfc-wrong-era); ``tick`` (with
+``State.align`` and ``translateConsensus``) by 3.13b
+(m7.3.13b-ext-ledger-tick-apply). The matched era's ``updateChainDepState`` is Praos's (its checks are
 plan module 3.9's); the TPraos eras are DEFER-LOW (plan module 3.18) and
 Byron's PBFT is DEFER-LOW. Header validation goes live only through plan
 modules 6.9 and 7.13 (§4.4).
@@ -25,6 +26,7 @@ modules 6.9 and 7.13 (§4.4).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -34,12 +36,16 @@ from vibe.cardano.consensus.hardfork.cardano.eras import (
     CardanoEra,
     UnsupportedEra,
     era_name,
+    era_of_index,
 )
 from vibe.cardano.consensus.hardfork.combinator.state import (
     Current,
     HardForkChainDepState,
     HardForkState,
+    Past,
     TransitionInfo,
+    Translate,
+    epoch_info_precomputed_transition_info,
     match_era,
 )
 from vibe.cardano.consensus.hardfork.history.epoch_info import EpochInfo
@@ -64,6 +70,8 @@ __all__ = [
     "HardForkValidationErrFromEra",
     "HardForkValidationErrWrongEra",
     "TickedHardForkChainDepState",
+    "align",
+    "consensus_translations",
     "reupdate",
     "tick",
     "update",
@@ -144,20 +152,125 @@ class HardForkValidationErrWrongEra(HardForkValidationErr):
         self.mismatch = mismatch
 
 
+def consensus_translations(cfg: HardForkConsensusConfig) -> tuple[Translate[Any, Any], ...]:
+    """``translateConsensus``: the ``ChainDepState`` translation of each era boundary.
+
+    Cardano's ``translateChainDepState hardForkEraTranslation``
+    (:func:`~vibe.cardano.consensus.hardfork.cardano.can_hard_fork.cardano_chain_dep_state_translations`,
+    plan module 3.15): Byron to Shelley needs Shelley's ``tpraosInitialNonce``,
+    read from the Shelley partial consensus config only when that boundary
+    is crossed (the TPraos partial config is plan module 3.18's; a config
+    without it raises ``NotImplementedError`` naming 3.18). Every other
+    boundary up to Conway needs no config; into Dijkstra raises
+    ``UnsupportedEra`` (D1).
+
+    Haskell: ``translateConsensus`` (Protocol.hs:425-436); the Cardano table
+    (ouroboros-consensus-cardano Cardano/CanHardFork.hs:157-165).
+    """
+    from vibe.cardano.consensus.hardfork.cardano.can_hard_fork import (
+        cardano_chain_dep_state_translations,
+        translate_chain_dep_state_byron_to_shelley,
+    )
+
+    def byron_to_shelley(_epoch: int, st: Any) -> Any:
+        nonce = getattr(cfg.per_era[CardanoEra.SHELLEY], "tpraos_initial_nonce", None)
+        if nonce is None:
+            raise NotImplementedError(
+                "tpraosInitialNonce of the Shelley TPraos config lands in m7.3.18-tpraos-validation"
+            )
+        return translate_chain_dep_state_byron_to_shelley(nonce, st)
+
+    def into_dijkstra(_epoch: int, _st: Any) -> Any:
+        raise UnsupportedEra("Dijkstra")
+
+    # Boundaries 1 -> 2 .. 5 -> 6 need no config; the Byron entry (0 -> 1) and
+    # Conway -> Dijkstra are replaced above.
+    across = cardano_chain_dep_state_translations(None)[1 : CardanoEra.CONWAY]  # type: ignore[arg-type]
+    return (Translate(byron_to_shelley), *across, Translate(into_dijkstra))[
+        : len(cfg.shape.eras) - 1
+    ]
+
+
+def align[W, S](
+    translations: Sequence[Translate[Any, Any]],
+    align_with: HardForkState[W],
+    to_align: HardForkState[S],
+) -> HardForkState[S]:
+    """``State.align``: move ``to_align`` forward to ``align_with``'s current era.
+
+    For each era ``to_align`` is behind, its current era becomes a
+    :class:`Past` from its own start to the end ``align_with`` records for
+    that era, and its state is translated into the next era at that end's
+    epoch (``newCurrent``). Eras both have finished keep ``to_align``'s
+    bounds. ``to_align`` ahead of ``align_with`` violates the precondition
+    (the consensus state is never ahead of the ledger state, which is ticked
+    first): Haskell's ``error``, here ``RuntimeError``. The update of the
+    current states (``updTip``) is the caller's.
+
+    Haskell: ``align`` and ``newCurrent`` (HardFork/Combinator/State/Infra.hs:133-188),
+    over ``Telescope.alignExtend`` (sop-extras ``Data.SOP.Telescope``).
+    """
+    target = len(align_with.past)
+    if len(to_align.past) > target:
+        raise RuntimeError(
+            "align: precondition violated: the chain-dependent state is in a later "
+            f"era ({len(to_align.past)}) than the ledger view ({target})"
+        )
+    past = list(to_align.past)
+    cur: Current[Any] = to_align.current
+    while len(past) < target:
+        i = len(past)
+        end = align_with.past[i].past_end
+        past.append(Past(cur.current_start, end))
+        cur = Current(end, translations[i].translate_with(end.bound_epoch, cur.current_state))
+    if len(past) == len(to_align.past):
+        return to_align
+    return HardForkState(tuple(past), cur)
+
+
+def _tick_one(era: CardanoEra, cfg: Any, ledger_view: Any, slot: int, st: Any) -> Any:
+    """The era's ``tickChainDepState`` with its completed consensus config (``tickOne``).
+
+    Praos (Babbage, Conway): :func:`~vibe.cardano.consensus.protocol.praos.tick_chain_dep_state`.
+    TPraos (Shelley to Alonzo) is plan module 3.18 and Byron's PBFT is
+    DEFER-LOW, both raised by :func:`_complete_consensus_config`.
+    """
+    return praos.tick_chain_dep_state(cfg, ledger_view, slot, st)
+
+
 def tick(
     cfg: HardForkConsensusConfig,
     ledger_view: HardForkLedgerView,
     slot: int,
     st: HardForkChainDepState,
+    translations: Sequence[Translate[Any, Any]] | None = None,
 ) -> TickedHardForkChainDepState:
     """``tickChainDepState`` of the hard fork protocol.
 
-    Aligns the protocol telescope with the ledger view's (translating the
-    state across any boundary the ledger crossed), then ticks the current era.
+    The ``EpochInfo`` is ``epochInfoPrecomputedTransitionInfo`` of the
+    consensus config's shape and the ledger view's transition and telescope.
+    The protocol telescope is aligned with the ledger view's
+    (:func:`align`, translating the state across every boundary the ledger
+    crossed, with :func:`consensus_translations` unless ``translations`` is
+    given); then the current era is ticked with its consensus config
+    completed by that ``EpochInfo`` and the ledger view's current state.
 
     Haskell: ``tick`` (Protocol.hs:198-240).
     """
-    raise NotImplementedError("tick lands in m7.3.13-hfc-apply-ext-ledger")
+    ei = epoch_info_precomputed_transition_info(
+        cfg.shape, ledger_view.transition, ledger_view.per_era
+    )
+    table = consensus_translations(cfg) if translations is None else translations
+    aligned = align(table, ledger_view.per_era, st)
+    era = era_of_index(len(aligned.past))
+    era_cfg = _complete_consensus_config(era, cfg.per_era[era], ei)
+    cur = aligned.current
+    ticked = _tick_one(
+        era, era_cfg, ledger_view.per_era.current.current_state, slot, cur.current_state
+    )
+    return TickedHardForkChainDepState(
+        HardForkState(aligned.past, Current(cur.current_start, ticked)), ei
+    )
 
 
 _PRAOS_ERAS = frozenset({CardanoEra.BABBAGE, CardanoEra.CONWAY})

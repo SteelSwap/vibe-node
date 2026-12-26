@@ -1,0 +1,18 @@
+module = "m7.1.9"
+vnode = "VNODE-514"
+pr = 274
+state = "verified"
+closes = []
+summary = "The Conway certificate, vote and proposal decoders are vibe's, through vibe.cardano.binary, building the canonical dataclasses in tx_cert.py and governance/procedures.py at the caller's Decoder and version: decode_conway_tx_cert (DecCBOR ConwayTxCert and conwayTxCertDelegDecoder, tags 0-4 and 7-18; tags 5 and 6 refused with Haskell's text), decode_voter, decode_voting_procedure, decode_voting_procedures (an empty inner map refused), decode_proposal_procedure and decode_gov_action (consuming M7.4.2's PParamsUpdate.decode and M7.4.1's ProtVer, UnitInterval and Url codecs). Folded in: state_codec's dec_stake_pool_params_flat (decodeStakePoolParamsFlat) and decoder-native UnitInterval, Url and DnsName reads, so failure offsets are absolute. Checked against Haskell: 121 cases (64 accepted, 57 refused) at protocol versions 9, 10 and 11 through the pinned 11.2.4 ledger oracle's txbody and tx kinds, with the same verdict and offset on every row and Haskell's text except leaf texts other modules own; the pycardano fork's whole-tx verdict agrees on every row; every certificate, vote and proposal of the fork's 400 accepted Conway vectors (107, 18, 62) and of cardano-ledger's Conway golden tx (19, 3, 7) equals the fork's value field by field, and its 291 refused rows inside these fields are refused; the queryProposals and queryRatifyState gov-state goldens decode and re-encode byte for byte (strict xfails removed); the Conway pparams.json and pparams-update.json goldens encode as the oracle writes them; eight mutants of the key branches are caught. Unblocks M7.1.11's body decoder on keys 4, 19 and 20 and M7.8.6c (VNODE-675)."
+
+[[evidence]]
+label = "oracle differential (363 decode rows, versions 9-11, txbody and tx kinds), the fork's verdicts and values, the corpora, the pparams goldens and the mutants"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_certs_governance.py"
+
+[[evidence]]
+label = "the frozen 11.2.4 ledger oracle answers (image sha256:04ad95cf), regenerated with python -m vibe.tools.oracle.certs_governance_vectors"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/golden/certs_governance.oracle.jsonl"
+
+[[evidence]]
+label = "queryProposals and queryRatifyState gov-state goldens, decoded and re-encoded byte for byte"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/governance/test_gov_state_goldens.py"

@@ -252,13 +252,13 @@ def mk_stake_pool_snap_shot(
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/SnapShots.hs:217-258).
     """
     from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-    from vibe.cardano.ledger.core.credential import KeyHashObj
+    from vibe.cardano.ledger.core.credential import key_hash_obj
 
     delegators = state.sps_delegators
     stake = _sum_credentials_compact_active_stake(active_stake, delegators)
-    owners = frozenset(o for o in state.sps_owners if KeyHashObj(o) in delegators)
+    owners = frozenset(o for o in state.sps_owners if key_hash_obj(o) in delegators)
     owners_stake = _sum_credentials_compact_active_stake(
-        active_stake, (KeyHashObj(o) for o in sorted(owners, key=bytes))
+        active_stake, (key_hash_obj(o) for o in sorted(owners, key=bytes))
     )
     return StakePoolSnapShot(
         spss_stake=CompactCoin(stake),

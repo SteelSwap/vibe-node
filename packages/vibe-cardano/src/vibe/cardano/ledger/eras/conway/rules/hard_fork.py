@@ -43,7 +43,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
+from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
 from vibe.cardano.ledger.core.state.cert_state import PState, add_vrf_key_hash_occurrence
 from vibe.cardano.ledger.core.state.state_map import set_with_delta
 from vibe.cardano.ledger.eras.conway.era import HardForkStateUpdate, hard_fork_state_update
@@ -52,9 +52,8 @@ from vibe.cardano.ledger.eras.conway.tx_cert import DRepKeyHash, DRepScriptHash
 from vibe.cardano.ledger.small_steps import STS, TRC, Rule, STSFailures, apply_sts
 
 if TYPE_CHECKING:
+    from vibe.cardano.core_types import Credential, VRFVerKeyHash
     from vibe.cardano.ledger.core.base_types import Globals, NonZero, ProtVer
-    from vibe.cardano.ledger.core.credential import Credential
-    from vibe.cardano.ledger.core.keys import VRFVerKeyHash
     from vibe.cardano.ledger.eras.conway.state.vstate import DRepState
     from vibe.cardano.ledger.eras.shelley.ledger_state import EpochState
 
@@ -80,9 +79,9 @@ def _drep_credential(drep: Any) -> Credential | None:
     credential; ``None`` for ``AlwaysAbstain``/``AlwaysNoConfidence``.
     """
     if isinstance(drep, DRepKeyHash):
-        return KeyHashObj(drep.key_hash)
+        return key_hash_obj(drep.key_hash)
     if isinstance(drep, DRepScriptHash):
-        return ScriptHashObj(drep.script_hash)
+        return script_hash_obj(drep.script_hash)
     return None
 
 

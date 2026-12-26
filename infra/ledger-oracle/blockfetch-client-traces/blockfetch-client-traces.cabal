@@ -1,0 +1,42 @@
+cabal-version: 3.0
+name: blockfetch-client-traces
+version: 0.1.0.0
+synopsis: Runs Haskell's own block-fetch client and block/header checks and writes JSONL vectors (cardano-node 11.2.4)
+description:
+  m7.7.9b. Runs ouroboros-network 2.1.1.0's blockFetchClient and its
+  ClientState actions in io-sim against scripted servers, and
+  ouroboros-consensus 5.5.0.0's blockMatchesHeader and estimateBlockSize on
+  Cardano header/block pairs, and writes what they do, one JSON line per
+  input. A test oracle for vibe-node, not node code. See ../README.md,
+  "Block-fetch client traces".
+
+license: AGPL-3.0-only
+author: vibe-node contributors
+build-type: Simple
+
+executable blockfetch-client-traces
+  hs-source-dirs: app
+  main-is: Main.hs
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -threaded -rtsopts "-with-rtsopts=-N1"
+  -- Versions are pinned by ../cabal.project.freeze (the project file imports
+  -- it), not here. Every package is in the 11.2.4 build plan the oracle's
+  -- deps image holds.
+  build-depends:
+    aeson,
+    base,
+    base16-bytestring,
+    bytestring,
+    cardano-ledger-byron,
+    cardano-protocol,
+    cardano-slotting,
+    cborg,
+    containers,
+    contra-tracer,
+    io-classes:{io-classes, si-timers},
+    io-sim,
+    ouroboros-consensus:{ouroboros-consensus, cardano},
+    ouroboros-network:{api, protocols, ouroboros-network},
+    text,
+    time,
+    typed-protocols,

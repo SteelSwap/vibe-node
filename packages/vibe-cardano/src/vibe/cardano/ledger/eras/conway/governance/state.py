@@ -30,9 +30,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.binary.decoding import Decoder
+from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import Credential
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.ledger.core.credential import cred_ord, decode_credential
 from vibe.cardano.ledger.core.state.governance import (
     DefinitePParamsUpdate,
     FuturePParams,
@@ -291,7 +291,7 @@ def encode_committee(c: Committee) -> bytes:
     w = _w()
     return (
         b"\x82"
-        + w.enc_map(c.committee_members, w.enc_credential, w.enc_word, w.credential_key)
+        + w.enc_map(c.committee_members, w.enc_credential, w.enc_word, cred_ord)
         + w.enc_unit_interval(c.committee_threshold)
     )
 
@@ -305,7 +305,7 @@ def decode_committee(d: Decoder) -> Committee:
     bd = _bd()
 
     def body(d: Decoder) -> Committee:
-        members = bd.decode_map(d, w.dec_credential, w.dec_epoch_no, w.credential_key)
+        members = bd.decode_map(d, decode_credential, w.dec_epoch_no, cred_ord)
         return Committee(members, w.dec_unit_interval(d))
 
     return w.rec_d_below_12(d, "Committee", 2, body)

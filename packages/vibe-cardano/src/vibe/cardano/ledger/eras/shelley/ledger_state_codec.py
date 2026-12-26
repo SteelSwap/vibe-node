@@ -54,6 +54,7 @@ from vibe.cardano.binary.decoder import (
     decode_strict_maybe,
 )
 from vibe.cardano.binary.decoding import TokenType
+from vibe.cardano.core_types import TxIn
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.state.utxo import UTxO
 from vibe.cardano.ledger.core.state_codec import (
@@ -71,7 +72,7 @@ from vibe.cardano.ledger.core.state_codec import (
     enc_snap_shots,
     enc_undecoded,
 )
-from vibe.cardano.ledger.core.tx_in import TxId, TxIn
+from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
 from vibe.cardano.ledger.core.tx_out import (
     CompactTxOut,
     MemPackError,
@@ -103,6 +104,7 @@ __all__ = [
     "SHELLEY",
     "EraCodec",
     "UndecodedGovState",
+    "dec_share_tx_out",
     "decode_new_epoch_state",
     "encode_new_epoch_state",
     "dec_utxo_mempack",
@@ -129,7 +131,7 @@ class EraCodec:
     """How one era's ``NewEpochState`` is laid out.
 
     ``stashed_avvm`` is ``"null"`` for every era after Shelley (``StashedAVVMAddresses
-    = ()``, Types.hs:357-359); Shelley's is a ``UTxO`` kept undecoded.
+    = ()``, Types.hs:357-359); Shelley's is a ``UTxO ShelleyEra`` (``"utxo"``).
     """
 
     name: str
@@ -202,7 +204,7 @@ BABBAGE = _shelley_based("Babbage", 7, TxOutEra.BABBAGE, "null")
 
 def _tx_in_ord(t: TxIn) -> tuple[bytes, int]:
     """``Ord TxIn``: transaction id, then index (TxIn.hs:57-62)."""
-    return (t.tx_id, t.index)
+    return (tx_in_id_bytes(t), t.index)
 
 
 def _dec_mem_pack(d: D, what: str, unpack: Callable[[bytes], Any]) -> Any:
@@ -221,26 +223,102 @@ def _dec_tx_in(d: D) -> TxIn:
         return _dec_mem_pack(d, "TxIn", unpack_tx_in)
 
     def body(d: D) -> TxIn:
-        return TxIn(TxId(d.decode_fixed_sized(32)), d.decode_word16())  # type: ignore[arg-type]
+        return TxIn(d.decode_fixed_sized(32), d.decode_word16())  # type: ignore[arg-type]
 
     return decode_record_named(d, "TxIn", lambda _t: 2, body)
 
 
-def _dec_tx_out(d: D, era: TxOutEra) -> CompactTxOut:
-    """``DecShareCBOR TxOut``: MemPack bytes (Babbage/TxOut.hs:526-541, Shelley/TxOut.hs:169-177).
+def _dec_cbor_tx_out(d: D, era: TxOutEra) -> CompactTxOut:
+    """The CBOR alternative of ``decShareCBOR`` for the era's ``TxOut``.
 
-    The CBOR ``TxOut`` alternative (pre-UTxO-HD snapshots) needs the wire decoder of
-    m7.1.8, which is not on ``main``; it fails here until then.
+    * Shelley (``ShelleyTxOut``, Shelley/TxOut.hs:159-177): ``decodeRecordNamed
+      "ShelleyTxOut" (const 2)`` of a ``CompactAddr`` (``fromCborCompactAddr``, at
+      version 2 the lenient decoder with pointers re-serialised) and a ``CompactForm
+      Coin`` (``decodeWord64``): the value is a coin, never an array.
+    * Babbage and Conway (``BabbageTxOut``, Babbage/TxOut.hs:534-541):
+      ``decodeBabbageTxOut fromCborBackwardsBothAddr`` at the state's version: the map
+      or array form with the fork's decoder, except that the address is read leniently
+      at every version (a pointer out of range is normalised, bytes after the address
+      are dropped) and its compact bytes are the consumed prefix as it is.
+
+    The fork decodes the output (``decode_tx_out_bytes``); for Babbage and Conway an
+    address the strict decoder would refuse is first replaced by its normalised
+    serialisation, so that the fork judges the rest of the output, and the compact form
+    keeps the bytes ``fromCborBackwardsBothAddr`` keeps. Allegra, Mary and Alonzo
+    states (``ShelleyTxOut`` with a Mary value, ``AlonzoTxOut``) are held off (M7.1.15).
+    """
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.binary.decoding import DecoderError, DecoderErrorDeserialiseFailure
+    from vibe.cardano.ledger.core.address import from_cbor_backwards_both_addr, serialise_addr
+    from vibe.cardano.ledger.core.tx_out import tx_out_field_spans, tx_out_from_wire
+    from vibe.cardano.ledger.eras.conway.tx_out import decode_tx_out_bytes
+
+    if era in (TxOutEra.ALLEGRA, TxOutEra.MARY, TxOutEra.ALONZO):
+        raise NotImplementedError(f"M7.1.15: CBOR-encoded TxOut inside a {era.name} UTxOState")
+    start = d.offset()
+    _, raw = d.with_slice(lambda d: d.skip_term())
+    version = int(d.version)
+    if era is TxOutEra.SHELLEY:
+        out = decode_tx_out_bytes(raw, version, start)
+        spans = tx_out_field_spans(raw)
+        sub = VersionedDecoder(raw, d.version, offset=spans[1][0])
+        if sub.peek_token_type() not in (TokenType.UINT, TokenType.UINT64):
+            # ``decCBOR @(CompactForm Coin)`` is ``decodeWord64`` (Coin.hs:193-194).
+            raise DecoderErrorDeserialiseFailure("", start, "expected word")
+        return tx_out_from_wire(out, era)
+    compact: bytes | None = None
+    decode_raw = raw
+    try:
+        spans = tx_out_field_spans(raw)
+    except DecoderError:
+        spans = {}  # not one well-formed array or map: the fork's decoder refuses it
+    lo, hi = spans.get(0, (0, 0))
+    # Only a definite byte string is an address (decCBOR @ShortByteString); anything
+    # else is left to the fork, which refuses it as Haskell does.
+    if hi and raw[lo] >> 5 == 2 and raw[lo] != 0x5F:
+        try:
+            addr, compact = from_cbor_backwards_both_addr(
+                VersionedDecoder(raw, d.version, offset=lo)
+            )
+        except DecoderErrorDeserialiseFailure as e:
+            raise DecoderErrorDeserialiseFailure("", start, e.message) from e
+        canonical = serialise_addr(addr)
+        item = _bstr_head(canonical) + canonical
+        if raw[lo:hi] != item:
+            decode_raw = raw[:lo] + item + raw[hi:]
+    out = decode_tx_out_bytes(decode_raw, version, start)
+    return tx_out_from_wire(out, era, compact_addr=compact)
+
+
+def _bstr_head(b: bytes) -> bytes:
+    """The shortest CBOR byte-string head for ``b`` (``encodeBytes``)."""
+    n = len(b)
+    if n < 24:
+        return bytes([0x40 | n])
+    if n < 0x100:
+        return bytes([0x58, n])
+    if n < 0x10000:
+        return b"\x59" + n.to_bytes(2, "big")
+    return b"\x5a" + n.to_bytes(4, "big")
+
+
+def dec_share_tx_out(d: D, era: TxOutEra) -> CompactTxOut:
+    """``DecShareCBOR TxOut``: MemPack bytes, or the CBOR ``TxOut``.
+
+    Haskell: ``decShareCBOR`` of ``BabbageTxOut`` (Babbage/TxOut.hs:526-541) and of
+    ``ShelleyTxOut`` (Shelley/TxOut.hs:165-177): ``peekTokenType``; a byte string
+    (definite or indefinite) is ``decodeMemPack``, anything else the CBOR decoder
+    (``_dec_cbor_tx_out``). Interning the staking credential only shares memory.
     """
     t = d.peek_token_type()
     if t in (TokenType.BYTES, TokenType.BYTES_INDEF):
         return _dec_mem_pack(d, "TxOut", lambda raw: CompactTxOut.from_mempack(raw, era))
-    raise NotImplementedError("m7.1.8-value-txout: CBOR-encoded TxOut inside UTxOState")
+    return _dec_cbor_tx_out(d, era)
 
 
 def dec_utxo_mempack(d: D, era: TxOutEra) -> UTxO:
     """``DecShareCBOR (UTxO era)``: ``decodeMap`` of ``TxIn`` to ``TxOut`` (UTxO.hs:120-128)."""
-    return UTxO(decode_map(d, _dec_tx_in, lambda d: _dec_tx_out(d, era), key=_tx_in_ord))
+    return UTxO(decode_map(d, _dec_tx_in, lambda d: dec_share_tx_out(d, era), key=_tx_in_ord))
 
 
 def enc_utxo_mempack(e: Enc, utxo: UTxO) -> None:
@@ -402,9 +480,10 @@ def _dec_new_epoch_state(d: D, era: EraCodec, ix: Interns) -> NewEpochState:
             d.decode_null()
             stashed: Any = None
         else:
-            stashed = UndecodedTerm(
-                "m7.1.8-value-txout", d.with_slice(lambda d: d.decode_term())[1]
-            )
+            # ``DecCBOR (UTxO ShelleyEra)`` = ``decNoShareCBOR`` (State/UTxO.hs:113-128):
+            # the same map of ``DecShareCBOR`` entries as ``utxosUtxo``; Byron's redeem
+            # outputs are bootstrap-address ``ShelleyTxOut`` in their CBOR form.
+            stashed = dec_utxo_mempack(d, era.tx_out_era)
         return NewEpochState(epoch, bprev, bcur, es, ru, pd, stashed)
 
     return decode_record_named(d, "NewEpochState", lambda _s: 7, body)
@@ -428,14 +507,29 @@ def enc_new_epoch_state(
     enc_pool_distr(e, nes.nes_pd)
     if era.stashed_avvm == "null":
         e.null()
-    elif isinstance(nes.stashed_avvm_addresses, UTxO):
-        # The Byron/Shelley translation's (m7.3.15): ``encCBOR (UTxO ShelleyEra)``,
-        # whose ``TxOut`` CBOR is m7.1.8's; only the empty map is written here.
-        if nes.stashed_avvm_addresses.un_utxo:
-            raise NotImplementedError("m7.1.8-value-txout: CBOR of stashed AVVM TxOuts")
-        e.map_len(0)
     else:
-        enc_undecoded(e, nes.stashed_avvm_addresses)  # type: ignore[arg-type]
+        _enc_stashed_avvm(e, nes.stashed_avvm_addresses)  # type: ignore[arg-type]
+
+
+def _enc_stashed_avvm(e: Enc, utxo: UTxO) -> None:
+    """``encCBOR (UTxO ShelleyEra)``: the derived ``Map TxIn (ShelleyTxOut ShelleyEra)`` codec.
+
+    Unlike ``utxosUtxo`` (``encodeMemPack``, Types.hs:256-259) it is plain CBOR: each
+    key ``[txId, txIx]`` (TxIn.hs:124-128), each value ``[compactAddr, coin]``
+    (``EncCBOR ShelleyTxOut``, Shelley/TxOut.hs:153-157), keys in ``Ord TxIn`` order.
+    """
+
+    def enc_tx_in(e: Enc, t: TxIn) -> None:
+        e.list_len(2)
+        e.bytes_(tx_in_id_bytes(t))
+        e.word(t.index)
+
+    def enc_tx_out(e: Enc, out: CompactTxOut) -> None:
+        e.list_len(2)
+        e.bytes_(out.compact_addr())
+        e.word(out.coin())
+
+    e.map_(utxo.un_utxo, enc_tx_in, enc_tx_out, key=_tx_in_ord)
 
 
 def decode_new_epoch_state(

@@ -17,9 +17,14 @@ contract of this system):
 - ``STM m a`` that only reads (``getCurrentChain``, ``getTipPoint``): a plain
   method that returns a consistent snapshot and never blocks.
 - ``STM m a`` that waits (``blockProcessed``) and every ``m a``
-  (``addBlockAsync``, ``stream``): an ``async`` method.
-- A continuation-passing bracket (``withReadOnlyForkerAtPoint``): an async
-  context manager.
+  (``addBlockAsync``, ``stream``): an ``async`` method, except the fields that
+  only open or read LedgerDB forkers (``allocInRegistryReadOnlyForkerAtPoint``,
+  ``openReadOnlyForkerAtPoint``, ``withReadOnlyForkerAtPoint``,
+  ``getStatistics``): the LedgerDB is synchronous and thread-safe (decision
+  C2, 2026-12-22), so they are plain methods, and async callers use
+  ``asyncio.to_thread`` for the reads.
+- A continuation-passing bracket (``withReadOnlyForkerAtPoint``): a
+  ``contextlib`` context manager.
 
 ``Blk`` and ``Hdr`` stand for ``blk`` and ``Header blk``; ``HeaderHash blk``
 is ``bytes``.
@@ -32,8 +37,9 @@ Implementation: plan modules 6.5 (followers, iterators), 6.6 (ChainSel,
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol
@@ -174,11 +180,30 @@ class PeerSentAnInvalidBlockException(Exception):
 
 
 def mk_punish_this_thread() -> InvalidBlockPunishment:
-    """A punishment that kills the calling (peer) thread or task.
+    """A punishment that kills the calling (peer) thread.
 
-    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.Types.InvalidBlockPunishment.mkPunishThisThread`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:48-56).
+    The calling thread's id is taken now (``myThreadId``); enacting throws a
+    new :class:`PeerSentAnInvalidBlockException` to that thread
+    (``throwTo``), whichever thread enacts it (the chain-selection thread).
+    The throw is the resource registry's asynchronous exception
+    (``vibe.core.resource_registry``, m7.8.16): it honours that module's
+    masks, a throw to a thread that has ended does nothing, and a throw to
+    the calling thread itself raises at once, as in GHC. The whole thread is
+    the target, as Haskell's peer threads are; a caller on an asyncio event
+    loop shared with other peers must therefore run its block fetch client in
+    a thread of its own.
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.Types.InvalidBlockPunishment.mkPunishThisThread`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:48-53).
     """
-    raise NotImplementedError("plan module 6.6 (m7.6.6-chainsel)")
+    tid = threading.get_ident()
+
+    async def _enact(_invalidity: Invalidity) -> None:
+        # Lazy: a contract imports only the standard library and contracts at import time.
+        from vibe.core.resource_registry import _throw_to
+
+        _throw_to(tid, PeerSentAnInvalidBlockException())
+
+    return _Punishment(_enact)
 
 
 # --- Adding a block ------------------------------------------------------------------
@@ -391,16 +416,21 @@ class ChainDB[Blk, Hdr](Protocol):
         """
         ...
 
-    async def alloc_in_registry_read_only_forker_at_point(
+    def alloc_in_registry_read_only_forker_at_point(
         self, target: Target, registry: ResourceRegistry
     ) -> GetForkerError | tuple[ResourceKey, ReadOnlyForker[ExtLedgerState]]:
         """Open a read-only forker at ``target``, owned by ``registry`` (LocalStateQuery).
+
+        On ``PointNotOnChain``/``PointTooOld`` the registry key is released at
+        once and the error returned. Call it on the registry's owner thread
+        (the LocalStateQuery loop): opening is a read lock plus an O(1)
+        duplicate, never I/O.
 
         Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.allocInRegistryReadOnlyForkerAtPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:261-269).
         """
         ...
 
-    async def open_read_only_forker_at_point(
+    def open_read_only_forker_at_point(
         self, target: Target
     ) -> GetForkerError | ReadOnlyForker[ExtLedgerState]:
         """Open an untracked read-only forker at ``target`` (mempool).
@@ -411,7 +441,7 @@ class ChainDB[Blk, Hdr](Protocol):
 
     def with_read_only_forker_at_point(
         self, target: Target
-    ) -> AbstractAsyncContextManager[GetForkerError | ReadOnlyForker[ExtLedgerState]]:
+    ) -> AbstractContextManager[GetForkerError | ReadOnlyForker[ExtLedgerState]]:
         """Run a block with a read-only forker at ``target``, closed on exit (forging).
 
         Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.withReadOnlyForkerAtPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:278-286).
@@ -512,7 +542,7 @@ class ChainDB[Blk, Hdr](Protocol):
         """
         ...
 
-    async def get_statistics(self) -> Statistics:
+    def get_statistics(self) -> Statistics:
         """LedgerDB statistics (number of table entries).
 
         Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getStatistics`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:451-453).
@@ -546,7 +576,11 @@ def get_current_tip(chain_db: ChainDB[Any, Any]) -> Tip:
 
     Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getCurrentTip`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:528-531).
     """
-    raise NotImplementedError("needs the m7.7.0 AnchoredFragment contract (plan module 6.2)")
+    # ``fmap (AF.anchorToTip . AF.headAnchor) . getCurrentChain``: an empty
+    # chain anchored at genesis is ``TipGenesis``, never a zero-hash point.
+    from vibe.cardano.network.anchored_fragment import anchor_to_tip
+
+    return anchor_to_tip(chain_db.get_current_chain().head_anchor())
 
 
 def get_tip_block_no(chain_db: ChainDB[Any, Any]) -> int | None:
@@ -620,9 +654,23 @@ def get_point() -> BlockComponent[Point]:
 def get_serialised_block_with_point() -> BlockComponent[WithPoint[Any]]:
     """The raw block bytes with the block's point (BlockFetch and local chain-sync servers).
 
-    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getSerialisedBlockWithPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:768-771).
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.getSerialisedBlockWithPoint`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:768-771):
+    ``WithPoint <$> (Serialised <$> GetRawBlock) <*> getPoint``, with
+    ``getPoint = BlockPoint <$> GetSlot <*> GetHash`` (API.hs:765-766).
+    ``Serialised blk`` is the raw bytes themselves (m7.8.14a).
     """
-    raise NotImplementedError("needs the m7.2.0 BlockComponent contract (plan module 6.5)")
+    from vibe.cardano.network.block import Point as _Point
+    from vibe.cardano.storage.immutable_db.api import BlockComponent as _Component
+    from vibe.cardano.storage.immutable_db.api import GetApply, GetPure
+
+    block_point = GetApply(
+        GetApply(GetPure(lambda s: lambda h: _Point(slot=s, hash=h)), _Component.GET_SLOT),
+        _Component.GET_HASH,
+    )
+    return GetApply(
+        GetApply(GetPure(lambda raw: lambda p: WithPoint(raw, p)), _Component.GET_RAW_BLOCK),
+        block_point,
+    )
 
 
 def get_serialised_header_with_point() -> BlockComponent[WithPoint[Any]]:

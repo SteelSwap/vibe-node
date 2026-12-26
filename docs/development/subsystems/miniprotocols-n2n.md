@@ -141,7 +141,7 @@ sequenceDiagram
     participant R as remote node
     participant M as vibe mux
     participant T as node_to_node
-    Note over M: only the handshake (0) is registered
+    Note over M: the handshake runs on the bearer first (M7.7.4b)
     R->>M: MsgProposeVersions
     M->>R: MsgAcceptVersion (agreed version data)
     M->>T: node_to_node_protocols(agreed peerSharing, perasSupport)
@@ -194,6 +194,93 @@ The fetch decision of M7.7.10 replaces both:
   Before, the shared processor logged the block and dropped it. A Byron or Dijkstra
   block is not a peer error: vibe cannot decode it yet, though Haskell can. It is
   logged and dropped, as before.
+
+## The handshake on the bearer (M7.7.4b, VNODE-691)
+
+Both N2N entry points now run the handshake the way the Haskell connection
+handler does (ouroboros-network f4bf3dd0, framework `ConnectionHandler.hs`):
+straight on the socket bearer, before any mux exists, on the M7.8.1 handshake
+framework that the N2C listener already uses. The mux is built only after an
+agreed version, from the negotiated protocol set, so mini-protocol 0 is not in
+it.
+
+```mermaid
+sequenceDiagram
+    participant C as initiator
+    participant B as bearer (no mux yet)
+    participant S as responder
+    C->>B: MsgProposeVersions {14, 15[, 16]} (one SDU on 0)
+    B->>S: SDU payloads until the proposal decodes (10 s limit)
+    alt agreed, query = False
+        S->>C: MsgAcceptVersion v agreed
+        Note over C,S: both build the mux from node_to_node_protocols(agreed)
+        C->>S: SDU on 0 again
+        S-->>C: UnknownMiniProtocol 0, connection torn down
+    else agreed, query = True
+        S->>C: MsgQueryReply (the responder's own table)
+        Note over S: no mux; waits 20 s, then closes
+    else magic differs / no common version / bad data
+        S->>C: MsgRefuse (Refused / VersionMismatch / HandshakeDecodeError)
+        Note over S: closes
+    end
+```
+
+| vibe module | Haskell |
+|---|---|
+| `network/handshake/node_to_node_version.py` | `Cardano.Network.NodeToNode.Version`: `NodeToNodeV_14`/`_15`/`_16`, `nodeToNodeVersionCodec`, the 4- and 5-field `nodeToNodeCodecCBORTerm`, `acceptableVersion`, `queryVersion`, `isValidNtnVersionDataForVersion`, `getLocalPerasSupport`; `DiffusionMode`, `PerasSupport`, the `PeerSharing` semigroup |
+| `network/handshake/node_to_node_versions.py` | `supportedNodeToNodeVersions` (14, 15, 16), `latestReleasedNodeVersion` (15), `limitToLatestReleasedVersion`, `stdVersionDataNTN`, `daApplicationInitiatorResponderMode` (`Ouroboros.Consensus.Cardano.Node`, `Ouroboros.Consensus.Node`) |
+| `network/handshake/server.py` `run_n2n_handshake_server` | `runHandshakeServer` with `daNtnHandshakeArguments` (`cardano-diffusion/lib/Cardano/Network/Diffusion.hs:82-91`) |
+| `network/handshake/client.py` | `handshakeClientPeer` (`Handshake/Client.hs:118-172`) and `runHandshakeClient` (`Protocol/Handshake.hs:158-176`) |
+
+What changed on the wire:
+
+- **V16 decodes.** A proposal with a 5-field V16 entry, as `cardano-cli ping`
+  and a Haskell node with in-development versions send, decodes. The node still
+  offers V14 and V15 only, as an 11.2.4 node does without in-development
+  versions (gap entry "V16, TxSubmission inbound V2, Peras object diffusion and
+  Leios are not offered").
+- **Version queries.** A proposal whose agreed data have `query` set gets
+  `MsgQueryReply` with the node's own table. The node then runs no mux, waits
+  20 s and closes. It used to answer `MsgAcceptVersion` and start the mux.
+- **Refusals carry Haskell's text.** A magic mismatch is
+  `Refused v "version data mismatch: <show local> /= <show remote>"`. It used to
+  be a `VersionMismatch` listing the local versions. A version-data entry that
+  does not decode is `HandshakeDecodeError v "<Haskell's message>"`. A proposal
+  that does not decode at all gets no reply.
+- **Limits.** The proposal may arrive in several SDUs. More than 5,760 bytes,
+  or no complete message within 10 s, closes the connection with no reply.
+- **No handshake channel after the handshake.** An SDU on mini-protocol 0 after the accept
+  is `UnknownMiniProtocol`, as in Haskell (`handshake-after-handshake` in
+  `tests/conformance/network_oracle/mux_peer.py`).
+- **Outbound.** The client applies `acceptableVersion` again to the accepted
+  data, so an accept for a version it did not propose is `NotRecognisedVersion`,
+  and an accept with another magic is `InvalidServerSelection`. A query reply
+  ends the connection too.
+
+The tests are `packages/vibe-cardano/tests/network/n2n/test_n2n_handshake_golden.py`
+(every branch of the ported functions, and Haskell's three `Version` properties
+from `cardano-diffusion/api/tests/Test/Cardano/Network/NodeToNode/Version.hs`)
+and `test_n2n_handshake_on_bearer.py` (both entry points over a socket). The
+CDDL lane checks the encoders and decoders against `handshake-node-to-node-v14.cddl`,
+`node-to-node-version-data-v14.cddl` and `-v16.cddl`.
+
+`cardano-cli` 11.2.4 `ping` was run against vibe's listener, and its exchanges
+are frozen in `tests/conformance/vectors/network/n2n_ping.json` by
+`tests/conformance/network_oracle/capture_n2n_ping.py`. The proposals in that file are Haskell-written bytes,
+a 5-field V16 entry included. The printed tables and errors show that Haskell
+decodes vibe's query reply, accept and refusal. `tests/conformance/test_n2n_ping_vectors.py`
+checks the file. What a Haskell server answers to the same and to malformed
+proposals is the devnet capture `capture_n2n_handshake.py`, frozen as
+`tests/conformance/vectors/network/n2n_handshake.json` (31 proposals, a live
+cardano-node 11.2.4, 2026-12-25). `tests/conformance/test_n2n_handshake_vectors.py`
+compares vibe's pure N2N server with it byte for byte, and every proposal
+matches: wrong magic, V16-only, malformed version data, the size limit and the
+10 s time limit included. On the same devnet run (`infra/devnet/scripts/n2n_both_ways.sh`)
+a keyless vibe-node dialled both Haskell nodes and was dialled by both, and both
+directions agreed V15 with no handshake error on either side over the hour.
+
+Not in this part, and still on VNODE-460: the port of `mkApps` (`n2n_apps.py`)
+and the per-connection `TaskGroup` runner, held off to 7.7.4c or M7.7.12.
 
 ## Keep-alive and peer sharing (M7.7.5a, VNODE-653)
 
@@ -285,7 +372,7 @@ connection to a Haskell peer (findings NET-3, TXSUB-ACK).
 | `network/txsubmission/codec.py` | `Protocol.TxSubmission2.Type` and `.Codec`: states, state tokens, messages, `byteLimitsTxSubmission2`, `timeLimitsTxSubmission2`, `codecTxSubmission2` (`encodeTxSubmission2`, `decodeTxSubmission2`) and the prefix check |
 | `network/txsubmission/cardano_codec.py` | the hard-fork `GenTxId`/`GenTx` `encodeNodeToNode`/`decodeNodeToNode` at `CardanoNodeToNodeVersion2` (interim, until m7.1.13) |
 | `network/txsubmission/inbound_v1.py` | `TxSubmission.Inbound.V1.txSubmissionInbound` under `txSubmissionServerPeerPipelined` |
-| `network/txsubmission/null_mempool.py` | stand-ins for `getMempoolReader`/`getMempoolWriter` until M7.8.7/M7.8.9 |
+| `network/txsubmission/null_mempool.py` | an empty reader and a discarding writer, for tests of the inbound alone |
 | `network/txsubmission_protocol.py` | the client loop the peer manager runs (not yet `txSubmissionOutbound`) |
 
 What the build changed:
@@ -314,10 +401,11 @@ What the build changed:
   is typed-protocols' `Collect (Just k)`: it collects a reply if one is
   there, and otherwise requests more.
 - **No more `mempool.add_tx` of raw bytes.** The responder bundle runs the
-  inbound with a reader whose snapshot is always empty and a writer that
-  keeps nothing. So transactions received over N2N are pulled and
-  acknowledged, but they do not enter vibe's mempool until the validating
-  mempool and its writer land. N2C local tx-submission is unaffected (LTX-MISS-2).
+  inbound with consensus's reader and writer over the node's mempool
+  (`getMempoolReader`/`getMempoolWriter`, M7.8.7c; LTX-MISS-2). The mempool
+  rejects every transaction until the Cardano ledger instance lands
+  (M7.8.9), so transactions received over N2N are pulled, acknowledged and
+  rejected; the inbound only traces rejections, so the connection carries on.
 
 ```mermaid
 sequenceDiagram
@@ -347,6 +435,169 @@ the inbound against a port of Haskell's `txSubmissionOutbound` and Haskell's
 The CDDL lanes validate the messages against `tx-submission2.cddl`. The
 gaps still open are in
 [the N2N mini-protocol gaps](../../specs/gaps/miniprotocols_n2n.md).
+
+## Chain-sync server (M7.7.7b, VNODE-703)
+
+The node-to-node chain-sync server is a port of consensus's
+`Ouroboros.Consensus.MiniProtocol.ChainSync.Server` (pin 88ae3dbc), run on
+the wire as ouroboros-network's `chainSyncServerPeer` (pin f4bf3dd0), with a
+state-directed port of `codecChainSync`:
+
+| vibe | Haskell |
+|---|---|
+| `network/chainsync_codec.py` `ChainSyncCodec`, `codec_chain_sync_serialised` | `codecChainSync` (`ChainSync/Codec.hs:79-214`), `cChainSyncCodecSerialised` (`NodeToNode.hs:468-475`) |
+| `network/chainsync_server.py` `chain_sync_server_for_follower` | `chainSyncServerForFollower` (`ChainSync/Server.hs:99-166`) under `chainSyncServerPeer` (`Server.hs:97-147`) |
+| `chain_sync_header_server_follower`, `chain_sync_headers_server` | `chainSyncHeaderServerFollower`, `chainSyncHeadersServer` (`ChainSync/Server.hs:46-75`) |
+| `run_chain_sync_headers_server` | `aChainSyncServer` (`NodeToNode.hs:858-883`) |
+| `serialised_header_with_point` | `getSerialisedHeaderWithPoint` (`ChainDB/API.hs:773-782`) |
+| `storage/chain_db/api.py` `get_current_tip` | `getCurrentTip = anchorToTip . headAnchor <$> getCurrentChain` (`ChainDB/API.hs:528-531`) |
+
+```mermaid
+sequenceDiagram
+    participant C as client
+    participant S as chain_sync_server_for_follower
+    participant F as ChainDB follower
+    C->>S: MsgFindIntersect points
+    S->>F: follower_forward(points)
+    F-->>S: first point on the chain, or None
+    S->>C: MsgIntersectFound pt tip / MsgIntersectNotFound tip
+    C->>S: MsgRequestNext
+    S->>F: follower_instruction()
+    alt an update is ready
+        F-->>S: AddBlock / RollBack
+        S->>C: MsgRollForward header tip / MsgRollBackward pt tip
+    else at the head
+        F-->>S: None
+        S->>C: MsgAwaitReply
+        S->>F: follower_instruction_blocking()
+        F-->>S: AddBlock / RollBack
+        S->>C: exactly one MsgRollForward / MsgRollBackward
+    end
+    C->>S: MsgDone
+    S->>F: follower_close() (however the server ends)
+```
+
+- **The server only maps.** Every answer comes from the M7.6.5 follower
+  (`ChainDB.Impl.Follower`): it starts at genesis (so the first
+  `MsgRequestNext` is `MsgRollBackward Origin`), finds intersections in the
+  ImmutableDB as well as in the in-memory chain, and never answers a point
+  that is not on the chain. That closes NET-9/LIVE-6 for the new server:
+  an unknown point gives `MsgIntersectNotFound`, never
+  `MsgIntersectFound Origin`. After `MsgAwaitReply` exactly one update is
+  sent (NET-M1), and `MsgRollForward` carries the stored
+  `SerialisedHeader` (`[era, tag24(raw header)]`, Byron with its context)
+  spliced as stored, never a placeholder (NET-M2). The tip is read after the
+  follower answers.
+- **The codec decodes by state.** `decode stok` is ported case by case:
+  definite outer lists only, any width of head, `decodeList` for the points,
+  32-byte hashes, and every other `(key, len, state)` fails with Haskell's
+  own `fmterr` text (`codecChainSync (ClientHasAgency, SingIdle) unexpected
+  key (1, 1)`). The M7.7.3 prefix check runs the same decoder head by head,
+  so a bad message fails as its first wrong token arrives. The consensus
+  client codec (`ChainSyncClientCodec`) now subclasses this codec.
+- **Limits.** `byteLimitsChainSync` and `timeLimitsChainSync idle
+  IsNotTrustable` (3373 s idle by default), as `aChainSyncServer` runs it.
+- **Chain type.** A parameter. Haskell 11.2.4 serves `TentativeChain` with
+  diffusion pipelining on; vibe has no tentative header yet (block-diffusion
+  pipelining, [consensus gaps](../../specs/gaps/consensus.md)), so the
+  default is `SelectedChain`, which serves the same chain while no
+  tentative header is set.
+- **Not wired yet.** The live node still serves chain-sync from
+  `chainsync_protocol.run_chain_sync_server` and its lenient codec. The C2
+  cutover (M7.6.9, M7.7.12) moves the bundle to
+  `run_chain_sync_headers_server`.
+
+Haskell's own bytes. `immdb-server` (ouroboros-consensus-cardano) runs
+`chainSyncServerForFollower` and `blockFetchServer'` with consensus's codecs
+over an ImmutableDB. The `n2n-server-traces` image
+(infra/ledger-oracle/README.md, "N2N server traces") builds it, with
+`db-synthesizer` and `db-immutaliser`, from the 11.2.4 libraries. A
+1125-block Conway ImmutableDB synthesized from the vendored tools-test
+configuration (`bulk-creds-k2.json`, two chunks) is committed as
+`tests/conformance/vectors/network/n2n-servers/immutable/`.
+`capture_n2n_servers.py` records 20 chain-sync scripts: every
+FindIntersect case (empty list on an empty database, Origin, mid-chain,
+first match of several, right slot with the wrong hash, unknown, the tip,
+twice), RequestNext from genesis and across the chunk boundary, MsgDone,
+and five malformed messages. `test_chainsync_server_vectors.py` replays each
+script on vibe's server over the same blocks and checks the bytes sent
+after every message, how the connection ended, and, for the malformed
+ones, cborg's failure offset and message.
+
+Tests: `packages/vibe-cardano/tests/network/test_chainsync_codec.py`
+(Haskell's encodings, the `decode stok` table in every state, the
+`SerialisedHeader_*` goldens as `MsgRollForward` payloads, and
+`prop_codec`/`splits2`/`splits3`/`valid cbor` through the driver),
+`test_chainsync_server.py` (each arm of `chainSyncServerForFollower`, the
+trace edges, the follower's lifetime, the disk-tag contexts),
+`tests/conformance/network/test_chainsync_server_vectors.py`, and the CDDL
+lane's `test_chain_sync_codec_encoding_validates`.
+
+## Block-fetch server (M7.7.7c, VNODE-704)
+
+The node-to-node block-fetch server is a port of consensus's
+`Ouroboros.Consensus.MiniProtocol.BlockFetch.Server` (pin 88ae3dbc), run on
+the wire as ouroboros-network's `blockFetchServerPeer`, with a
+state-directed port of `codecBlockFetch`:
+
+| vibe | Haskell |
+|---|---|
+| `network/blockfetch/server_codec.py` `codec_block_fetch_serialised` | `codecBlockFetch` (`BlockFetch/Codec.hs:74-145`), `cBlockFetchCodecSerialised` (`NodeToNode.hs:482-487`) |
+| `network/blockfetch_server.py` `block_fetch_server` | `blockFetchServer'` (`BlockFetch/Server.hs:87-146`) under `blockFetchServerPeer` (`Server.hs:52-89`) |
+| `block_fetch_server_for_chain_db` | `blockFetchServer` over `ChainDB.stream` (`BlockFetch/Server.hs:72-85`) |
+| `run_block_fetch_server` | `aBlockFetchServer` (`NodeToNode.hs:918-933`) |
+| `BlockGCed`, `NoGenesisBlock` | `BlockFetchServerException` (`BlockFetch/Server.hs:42-67`) |
+| `serialised_block_with_point` | `getSerialisedBlockWithPoint` (`ChainDB/API.hs:768-771`) |
+
+```mermaid
+stateDiagram-v2
+    [*] --> BFIdle
+    BFIdle --> [*]: MsgClientDone
+    BFIdle --> Failed: a bound is Origin (NoGenesisBlock)
+    BFIdle --> Failed: start after end (InvalidIteratorRange)
+    BFIdle --> BFBusy: MsgRequestRange start end
+    BFBusy --> BFIdle: unknown range, MsgNoBlocks
+    BFBusy --> BFStreaming: an iterator, MsgStartBatch
+    BFStreaming --> BFStreaming: MsgBlock tag24(raw block)
+    BFStreaming --> BFIdle: exhausted, iteratorClose, MsgBatchDone
+    BFStreaming --> Failed: IteratorBlockGCed (BlockGCed)
+```
+
+- **The ChainDB does the work.** `ChainDB.stream` (M7.6.5,
+  `ChainDB.Impl.Iterator`) opens the inclusive range across the
+  ImmutableDB and the VolatileDB and checks both ends, hashes included. An
+  unknown end or a wrong hash is `MissingBlock`, so `MsgNoBlocks`, never a
+  truncated batch (NET-10). Each `MsgBlock` carries the stored block bytes
+  inside `tag24`.
+- **Exceptions end the connection.** `NoGenesisBlock`, `BlockGCed` and
+  `InvalidIteratorRange` propagate out of the server, as in Haskell. The
+  iterator is closed on every path (`withRegistry`).
+- **The codec decodes by state.** `decode stok` case by case, with
+  Haskell's `fmterr` text (`codecBlockFetch (ClientHasAgency, SingBFIdle)
+  unexpected key (2, 1)`), 32-byte hashes, and the M7.7.3 prefix check.
+- **Limits.** `byteLimitsBlockFetch` and `timeLimitsBlockFetch` (idle
+  forever, 60 s busy and streaming), as `aBlockFetchServer` runs it.
+- **Not wired yet.** The live node still serves block-fetch from the legacy
+  `blockfetch_protocol` server and `BlockProvider`. The C2 cutover (M7.6.9,
+  M7.7.12) moves the bundle to `run_block_fetch_server`.
+
+Haskell's own bytes come from the same `immdb-server` capture as the
+chain-sync server (above): 16 block-fetch scripts over the fixture (one
+block, many, across the chunk boundary, two requests, unknown and wrong-hash
+starts and ends, Origin bounds, start after end, `MsgClientDone`, four
+malformed messages). `test_blockfetch_server_vectors.py` replays them on
+vibe's server over `ChainDB.stream` and checks the bytes, the outcome and
+cborg's failure offsets. On start after end, Haskell's ImmutableDB raises
+`ApiMisuse InvalidIteratorRangeError`; vibe's ChainDB raises
+`InvalidIteratorRange`, the same check one layer up, as a node's ChainDB
+does.
+
+Tests: `packages/vibe-cardano/tests/network/test_blockfetch_server_codec.py`
+(encodings, the decode table in every state with Haskell's messages, the
+`SerialisedBlock_*` goldens, the codec properties through the driver),
+`test_blockfetch_server.py` (each arm of `blockFetchServer'`, the iterator's
+lifetime, the limits), `tests/conformance/network/test_blockfetch_server_vectors.py`
+and the CDDL lane's `test_block_fetch_codec_encoding_validates`.
 
 ## Chain-sync client (m7.7.8, VNODE-496)
 
@@ -424,6 +675,162 @@ outcome checks, and the vendored `Header_*` goldens through the codec),
 devnet checks are `tests/conformance/test_chainsync_client_devnet_vectors.py`,
 fed by `tests/conformance/network_oracle/capture_chainsync_client.py`. They
 skip until a run captures their vectors.
+
+## Block-fetch client (m7.7.9b, VNODE-705)
+
+The per-peer block-fetch client is a port of ouroboros-network
+`Ouroboros.Network.BlockFetch.Client` and the state-changing half of
+`BlockFetch.ClientState` (pin f4bf3dd0), with the consensus checks it calls
+from ouroboros-consensus (pin 88ae3dbc):
+
+| vibe module | Haskell |
+|---|---|
+| `network/blockfetch_client.py` | `blockFetchClient` (`senderIdle`, `senderAwait`, `senderActive`, `senderTerminate`, `receiverBusy`, `receiverStreaming`), `BlockFetchProtocolFailure`, the client half of `codecBlockFetch` |
+| `network/blockfetch_client_state.py` | `FetchClientStateVars`, `TFetchRequestVar` (a `TMergeVar`), `addNewFetchRequest`, `acknowledgeFetchRequest`, `startedFetchBatch`, `completeBlockDownload`, `completeFetchBatch`, `rejectedFetchBatch`, `addHeadersInFlight`, the watermark rules, `FetchClientPolicy`, `FetchClientContext`, `TraceFetchClientState` |
+| `consensus/miniprotocol/blockfetch/client_interface.py` | `blockMatchesHeader` over `HeaderWithTime`, `blockFetchSize` (`estimateBlockSize`), the `addFetchedBlock` signature, `HardForkBlock` |
+| `consensus/hardfork/combinator/block.py` | the hard fork combinator's `blockMatchesHeader` (`HardFork/Combinator/Block.hs:62-71`) |
+
+```mermaid
+sequenceDiagram
+    participant D as fetch decision (m7.7.12)
+    participant V as FetchClientStateVars
+    participant S as client sender
+    participant R as client receiver
+    participant P as peer (server)
+    participant C as ChainDB
+    D->>V: addNewFetchRequest (merge into TMergeVar, add to in flight, busy at the high mark)
+    S->>V: acknowledgeFetchRequest (Terminate first, else take the request)
+    loop one per fragment
+        S->>P: MsgRequestRange (AF.last, AF.head), pipelined
+    end
+    alt the peer has none
+        P->>R: MsgNoBlocks
+        R->>V: rejectedFetchBatch (range leaves in flight)
+    else a batch
+        P->>R: MsgStartBatch
+        R->>V: startedFetchBatch
+        loop each header of the fragment, oldest first
+            P->>R: MsgBlock
+            R->>R: point = header's point? else WrongBlock
+            R->>R: blockMatchesHeader? else InvalidBody
+            R->>C: addFetchedBlock
+            R->>V: completeBlockDownload (ready at the low mark)
+        end
+        P->>R: MsgBatchDone (headers left: TooFew; a block too many: TooMany)
+        R->>V: completeFetchBatch (idle when no request is left)
+    end
+    S->>S: control message Terminate: collect every outstanding reply
+    S->>P: MsgClientDone
+```
+
+- **Order of the checks is Haskell's.** The point first
+  (`BlockFetchProtocolFailureWrongBlock`), then the body
+  (`BlockFetchProtocolFailureInvalidBody`), then `addFetchedBlock`, then the
+  in-flight update, so the decision never sees a block in neither set
+  (Client.hs:255-282). A failure is raised out of the client, which ends
+  the connection; nothing after the failing block is stored.
+- **The body check.** For Cardano, `blockMatchesHeader` is the hard fork
+  combinator's: `False` across eras, otherwise the era's check, which for
+  the Shelley-based eras compares the body hash only. The body size is the
+  BBODY rule's (M7.4.22). Byron and Dijkstra fail closed: vibe raises
+  rather than answers, because it has no consensus block for either yet.
+- **Decoding.** `MsgBlock` goes through `decode_n2n_block_strict` inside the
+  codec, and the `HardForkBlock` is built there. An Alonzo-family body whose
+  IsValid indices are not strictly ascending fails that decode, as Haskell's
+  decode is bottom there (measured, below).
+- **Pipelining.** One `MsgRequestRange` per fragment, sent before any reply is
+  read; a reader task collects the replies in order, as typed-protocols'
+  receiver thread does. Haskell's sender only takes the next request after
+  the replies it is waiting for; vibe's takes it as soon as it is posted.
+  What the peer sees and what is stored is the same; the order of the
+  client's own trace events differs (see the gaps page).
+- **Not wired yet.** The node still fetches with
+  `blockfetch_protocol.run_block_fetch_pipelined` from the peer manager.
+  The fetch logic that registers a client per peer and posts the decision's
+  requests (`blockFetchLogic`, `FetchClientRegistry`), the binding of
+  `addFetchedBlock` to `ChainDB.addBlockAsync`, and the deletion of the
+  interim client are m7.7.12.
+
+Tests: `packages/vibe-cardano/tests/network/test_blockfetch_client.py` (the
+codec bytes, every sender and receiver branch, the `FetchRequest`
+semigroup, `addHeadersInFlight`, the watermark rules, and the vendored
+`CardanoNodeToNodeVersion2` goldens through the HFC check and
+`estimateBlockSize`), `test_blockfetch_consensus.py` (the client half of
+consensus's `prop_blockFetch`) and the block-fetch cases of
+`test_n2n_driver_limits.py`. `tests/conformance/network/test_blockfetch_client_vectors.py`
+replays 323 runs of Haskell's own `blockFetchClient` in io-sim against
+scripted servers (honest, `MsgNoBlocks`, wrong order, wrong block, too few,
+too many, swapped body, merged and late requests, watermark crossings), and
+Haskell's `blockMatchesHeader` and `estimateBlockSize` on 114 Cardano pairs
+(the goldens, every cross-era pair, preview fixture pairs with swapped
+bodies, and IsValid lists made non-ascending), all from the
+`blockfetch-client-traces` image (`infra/ledger-oracle/blockfetch-client-traces/`).
+The devnet checks (an adversarial server against both clients, and the
+client against two Haskell peers) read files written by
+`tests/conformance/network_oracle/capture_blockfetch_client.py`; they skip
+until a run captures them.
+
+## Block-fetch decision (m7.7.10, VNODE-547)
+
+The decision of which blocks to request from which peer is a pure port of
+the Praos branch of ouroboros-network `Ouroboros.Network.BlockFetch.Decision`
+and `BlockFetch.DeltaQ` (pin f4bf3dd0, the 2.1.1.0 that cardano-node 11.2.4
+links). Nothing calls it yet. The loop that calls it every 10 ms
+(`fetchLogicIterations`) and the wiring into the node are m7.7.12.
+
+| vibe module | Haskell |
+|---|---|
+| `network/blockfetch_decision.py` | `fetchDecisions` and its stages (`Decision.hs:251-1186`), `FetchDecline`, `FetchDecisionPolicy`; `comparePeerGSV`, `comparePeerGSV'`, `calculatePeerFetchInFlightLimits`, `estimateResponseDeadlineProbability`, `estimateExpectedResponseDuration` (`DeltaQ.hs`); `defaultBlockFetchConfiguration` (cardano-diffusion `Configuration.hs:89-99`) |
+| `network/blockfetch_client_state.py` | the pure records of `BlockFetch.ClientState`: `PeerFetchStatus`, `IsIdle`, `PeerFetchInFlight`, `PeerFetchInFlightLimits`, `FetchRequest` |
+| `consensus/miniprotocol/blockfetch/client_interface.py` | `readChainComparison` (`PraosChainComparison`) and `readFetchModeDefault`, from `mkBlockFetchConsensusInterface` (consensus `MiniProtocol/BlockFetch/ClientInterface.hs`) |
+| `network/blockfetch/consensus_interface.py` (a contract) | `mkReadFetchMode`, `LedgerStateJudgement`, `requiresBootstrapPeers` (cardano-diffusion api) |
+| `consensus/util/anchored_fragment.py` | `compareAnchoredFragments`, `preferAnchoredCandidate` (consensus `Util/AnchoredFragment.hs`) |
+
+```mermaid
+flowchart TD
+    A["candidate chain per peer"] --> B{"plausibleCandidateChain?<br/>(intersects and preferAnchoredCandidate says switch)"}
+    B -- no --> X1["ChainNotPlausible"]
+    B -- yes --> C{"chainForkSuffix:<br/>intersects our fragment?"}
+    C -- no --> X2["ChainIntersectionTooDeep"]
+    C -- yes --> D{"blocks not yet fetched<br/>(filterWithMaxSlotNo)"}
+    D -- none --> X3["AlreadyFetched"]
+    D -- some --> E{"not in flight with this peer"}
+    E -- none --> X4["InFlightThisPeer"]
+    E -- some --> F["prioritisePeerChains<br/>deadline: GSV, then (band, chain) desc, then interleave peers per head<br/>bulk sync: GSV, then (chain, expected duration)"]
+    F --> G{"bulk sync only:<br/>not in flight with other live peers"}
+    G -- none --> X5["InFlightOtherPeer"]
+    G -- some --> H["fetchRequestDecisions, in priority order:<br/>status, request limit, byte watermarks, busy, concurrency"]
+    H --> I["FetchRequest: one fragment per request,<br/>up to the request and byte limits"]
+```
+
+- **Order matters, so the sorts are GHC's.** `comparePeerGSV` treats two
+  peers whose G is within 5% as tied and breaks the tie with
+  `hashWithSalt salt peer`, so it is not transitive. The decision sorts with
+  GHC base's `sortBy` merge sort, step for step, and groups and transposes as
+  `Data.List` does, so the same peers come out in the same order.
+- **Numbers are Haskell's.** Times are `DiffTime` (`Pico`) held as integer
+  picoseconds, with `Pico`'s flooring `*` and `/`. Byte counts are
+  `SizeInBytes`, a `Word32`, so sums wrap modulo 2^32. The salt hash is
+  hashable 1.5.1.0's `Int` instance (`hashInt`, `mixHash`).
+- **Policy.** One peer at a time in both Praos modes, 100 requests in flight
+  per peer (`blockFetchPipeliningMax`), the byte watermarks from
+  `calculatePeerFetchInFlightLimits` (at least 192 KiB and 384 KiB). The
+  fetch mode is deadline while the chain is fewer than 1000 slots behind the
+  wall clock and bootstrap peers are not required, and bulk sync otherwise.
+- **Not ported.** The Genesis decision (`Decision/Genesis.hs`), which
+  11.2.4's Praos mode never calls, and the Peras branches of the fragment
+  comparisons, which an empty Peras weight snapshot never takes.
+
+Tests: `packages/vibe-cardano/tests/network/test_blockfetch_decision.py`
+(`prop_comparePeerGSV` and `prop_comparePeerGSVEq` with Haskell's
+`PeerGSVT` generator, every guard of `fetchRequestDecision`, the stage
+filters, `readFetchModeDefault` and the fragment comparisons) and
+`tests/conformance/network/test_fetch_decision_vectors.py`. The second
+replays 720 decision inputs through Haskell's own `fetchDecisions` and
+each stage, run by the `fetch-decision-traces` image
+(`infra/ledger-oracle/fetch-decision-traces/`). Every stage, every decline
+and every helper agree. The live check, the same decisions on a devnet with
+two Haskell nodes, comes with m7.7.12.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

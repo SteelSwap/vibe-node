@@ -63,9 +63,136 @@ SKIP_PARTS = {".venv", "vendor", "node_modules", "__pycache__", "site"}
 #: Modules the facade owns as a whole: nothing in vibe imports them directly.
 OWNED_MODULES = ("uplc.data_codec", "uplc.ledger_api")
 
+#: The LedgerDB state-machine test block's payload, not the ledger's Tx.
+_LEDGER_DB_TEST_TX = (
+    "the LedgerDB state-machine test block's Tx {consumed, produced} "
+    "(storage-test Test/Ouroboros/Storage/LedgerDB/StateMachine/TestBlock.hs:74-79)"
+)
+
+#: The LedgerDB API's table value type, held compact, not the wire TxOut.
+_LEDGER_DB_TXOUT = (
+    "the LedgerDB table value type TxOut (LedgerState blk) (ouroboros-consensus "
+    "Ledger/Tables/Basics.hs:79), held in its compact in-state form "
+    "(ledger.core.tx_out.CompactTxOut), not the wire TxOut"
+)
+
 #: Known imports of a facade *name* from another package, each with its reason.
 #: Keys are (repo-relative path, module, name).
-ALLOWED: dict[tuple[str, str, str], str] = {}
+ALLOWED: dict[tuple[str, str, str], str] = {
+    (
+        "packages/vibe-cardano/src/vibe/cardano/ledger/eras/byron/chain/utxo.py",
+        "vibe.cardano.ledger.eras.byron.chain.common",
+        "Address",
+    ): "Byron's Cardano.Chain.Common.Address (CC/Address.hs:141-147), not the Shelley-based Addr",
+    (
+        "packages/vibe-cardano/tests/storage/ledger_db_v2/test_v2_forker.py",
+        "vibe.cardano.testing.ledger_db_test_block",
+        "Tx",
+    ): _LEDGER_DB_TEST_TX,
+    (
+        "tests/conformance/storage/test_ledger_db_v2_haskell_traces.py",
+        "vibe.cardano.testing.ledger_db_test_block",
+        "Tx",
+    ): _LEDGER_DB_TEST_TX,
+    (
+        "packages/vibe-cardano/src/vibe/cardano/storage/ledger_db/v2/forker.py",
+        "vibe.cardano.storage.ledger_db.api",
+        "TxOut",
+    ): _LEDGER_DB_TXOUT,
+}
+
+#: Definitions that share a facade name but are a different Haskell type, each with its
+#: reason. Keys are (repo-relative path, name).
+ALLOWED_DEFINITIONS: dict[tuple[str, str], str] = {
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/txsubmission/mempool.py",
+        "TxId",
+    ): "the txid type variable of ouroboros-network's TxSubmissionMempoolReader txid tx idx m",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/txsubmission/mempool.py",
+        "Tx",
+    ): "the tx type variable of ouroboros-network's TxSubmissionMempoolReader txid tx idx m",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_monitor/codec.py",
+        "TxId",
+    ): "the txid type variable of codecLocalTxMonitor (LocalTxMonitor txid tx slot)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_monitor/codec.py",
+        "Tx",
+    ): "the tx type variable of codecLocalTxMonitor (LocalTxMonitor txid tx slot)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_monitor/type.py",
+        "TxId",
+    ): "the txid type variable of LocalTxMonitor txid tx slot",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_monitor/type.py",
+        "Tx",
+    ): "the tx type variable of LocalTxMonitor txid tx slot",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_submission/codec.py",
+        "Tx",
+    ): "the tx type variable of codecLocalTxSubmission (LocalTxSubmission tx reject)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/node_to_client/local_tx_submission/type.py",
+        "Tx",
+    ): "the tx type variable of LocalTxSubmission tx reject",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/ledger/eras/byron/chain/common.py",
+        "Address",
+    ): "Byron's Cardano.Chain.Common.Address (CC/Address.hs:141-147), not the Shelley-based Addr",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/ledger/eras/byron/chain/utxo.py",
+        "TxIn",
+    ): "Byron's Cardano.Chain.UTxO.TxIn, TxInUtxo TxId Word16 (CU/Tx.hs:140-143)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/ledger/eras/byron/chain/utxo.py",
+        "Tx",
+    ): "Byron's Cardano.Chain.UTxO.Tx, UnsafeTx (CU/Tx.hs:55-61)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/ledger/eras/byron/chain/utxo.py",
+        "TxOut",
+    ): "Byron's Cardano.Chain.UTxO.TxOut {txOutAddress, txOutValue} (CU/Tx.hs:187-190)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/storage/ledger_db/api.py",
+        "TxOut",
+    ): _LEDGER_DB_TXOUT,
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/txsubmission/codec.py",
+        "TxId",
+    ): "the txid type variable of ouroboros-network's codecTxSubmission2 (TxSubmission2 txid tx)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/txsubmission/codec.py",
+        "Tx",
+    ): "the tx type variable of ouroboros-network's codecTxSubmission2 (TxSubmission2 txid tx)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/txsubmission/inbound_v1.py",
+        "TxId",
+    ): "the txid type variable of ouroboros-network's txSubmissionInbound (TxSubmission2 txid tx)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/network/txsubmission/inbound_v1.py",
+        "Tx",
+    ): "the tx type variable of ouroboros-network's txSubmissionInbound (TxSubmission2 txid tx)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/testing/mock_ledger.py",
+        "TxIn",
+    ): "the mock ledger's type TxIn = (TxId, Int) (ouroboros-consensus Mock/Ledger/UTxO.hs)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/testing/mock_ledger.py",
+        "TxOut",
+    ): "the mock ledger's type TxOut = (Addr, Amount) (ouroboros-consensus Mock/Ledger/UTxO.hs:90)",
+    (
+        "packages/vibe-cardano/tests/mempool/test_mempool_fairness.py",
+        "Tx",
+    ): "the mempool test block's Tx {txNumber, txSize} (TestBlock.hs:55-57)",
+    (
+        "packages/vibe-cardano/tests/network/test_txsubmission_inbound.py",
+        "Tx",
+    ): "the tx-submission test protocol's Tx txid (Test/Ouroboros/Network/TxSubmission/Types.hs:76-93)",
+    (
+        "packages/vibe-cardano/src/vibe/cardano/testing/ledger_db_test_block.py",
+        "Tx",
+    ): _LEDGER_DB_TEST_TX,
+}
 
 # --- the pycardano legacy allowlist (the one place to edit) ---------------------------
 #
@@ -101,7 +228,6 @@ PYCARDANO_LEGACY: dict[str, str] = {
     f"{_VC}/ledger/shelley_delegation.py": "m7.4.26",
     f"{_VC}/ledger/stake_credential.py": "m7.4.26",
     f"{_VC}/consensus/epoch_boundary.py": "m7.4.26",
-    f"{_VC}/consensus/snap.py": "m7.4.26",
     # The positional ledger decoders of the Mithril bootstrap (PoolParams).
     f"{_VC}/sync/mithril.py": "m7.4.26",
     # The replay crutch; chaindb-cutover deletes it.
@@ -131,8 +257,6 @@ PYCARDANO_LEGACY: dict[str, str] = {
     "tests/unit/test_babbage_audit.py": "m7.4.21",
     "tests/unit/test_byron_rules.py": "m7.4.27",
     "tests/unit/test_byron_types.py": "m7.4.27",
-    # deleg-pool deletes it (ledger-rules brief, module 10).
-    "tests/unit/test_shelley_delegation.py": "m7.4.10",
     "tests/unit/test_shelley_pool_lifecycle.py": "m7.4.21",
     "tests/unit/test_shelley_rules.py": "m7.4.21",
     "tests/unit/test_shelley_witness_gaps.py": "m7.4.21",
@@ -140,23 +264,25 @@ PYCARDANO_LEGACY: dict[str, str] = {
     "tests/property/test_cbor_roundtrip.py": "m7.1.14",
     # Records main's pre-m7.1.1c legacy CBOR baseline in the old environment.
     f"{_VT}/serialization/golden/record_legacy_cbor_baseline.py": "m7.1.14",
-    # Measures pycardano's own value types; the facade swap points it at the facade.
-    "benchmarks/value_types/value_types.py": "m7.1.4",
+    # Its txin and credential candidates measure the facade's types since m7.1.4; the
+    # txout candidate still builds pycardano's TransactionOutput and Value until
+    # value-txout puts them behind the facade.
 }
-PYCARDANO_LEGACY_CEILING = 40
+PYCARDANO_LEGACY_CEILING = 37
 
 
-def _facade_sources() -> dict[str, str]:
-    """``name -> source module`` for every ``from M import N`` in the facade."""
-    out: dict[str, str] = {}
+def _facade_sources() -> dict[str, tuple[str, str]]:
+    """``name -> (source module, source name)`` for every ``from M import N [as A]``."""
+    out: dict[str, tuple[str, str]] = {}
     for node in ast.parse(FACADE_FILE.read_text()).body:
         if isinstance(node, ast.ImportFrom) and node.module and node.module != "__future__":
             for a in node.names:
-                out[a.asname or a.name] = node.module
+                out[a.asname or a.name] = (node.module, a.name)
     return out
 
 
-SOURCES = _facade_sources()
+SOURCE_NAMES = _facade_sources()
+SOURCES = {name: module for name, (module, _) in SOURCE_NAMES.items()}
 NAMES = frozenset(core_types.__all__)
 
 
@@ -256,6 +382,7 @@ def _import_target(node: ast.Call) -> str | None:
 
 def _import_violations(rel: str, src: str) -> list[str]:
     tree = ast.parse(src, filename=rel)
+    legacy = rel in PYCARDANO_LEGACY
     bound = {"uplc": "uplc", **_uplc_bindings(tree, rel)}
     bad = []
     for node in ast.walk(tree):
@@ -268,6 +395,10 @@ def _import_violations(rel: str, src: str) -> list[str]:
                 elif a.name == "*" and _uplc(module):
                     bad.append(f"{rel}:{node.lineno}: from {module} import *")
                 elif a.name in NAMES and module != FACADE:
+                    # A legacy pycardano importer (PYCARDANO_LEGACY) predates the facade's
+                    # pycardano names; the pycardano guard below holds it to its owner.
+                    if legacy and module.split(".")[0] == "pycardano":
+                        continue
                     if (rel, module, a.name) not in ALLOWED:
                         bad.append(f"{rel}:{node.lineno}: {a.name} from {module}")
         elif isinstance(node, ast.Import):
@@ -295,14 +426,14 @@ def _import_violations(rel: str, src: str) -> list[str]:
 
 def _definition_violations(rel: str, src: str) -> list[str]:
     tree = ast.parse(src, filename=rel)
-    bad = [
-        f"{rel}:{n.lineno}: class {n.name}"
+    found = [
+        (n.lineno, "class", n.name)
         for n in ast.walk(tree)
         if isinstance(n, ast.ClassDef) and n.name in NAMES
     ]
     for n in tree.body:
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in NAMES:
-            bad.append(f"{rel}:{n.lineno}: def {n.name}")
+            found.append((n.lineno, "def", n.name))
         if isinstance(n, ast.Assign):
             targets = n.targets
         elif isinstance(n, ast.AnnAssign):
@@ -311,12 +442,18 @@ def _definition_violations(rel: str, src: str) -> list[str]:
             targets = [n.name]
         else:
             targets = []
-        bad += [
-            f"{rel}:{n.lineno}: {t.id} = ..."
-            for t in targets
-            if isinstance(t, ast.Name) and t.id in NAMES
+        found += [
+            (n.lineno, "=", t.id) for t in targets if isinstance(t, ast.Name) and t.id in NAMES
         ]
-    return bad
+    return [
+        f"{rel}:{line}: class {name}"
+        if kind == "class"
+        else f"{rel}:{line}: def {name}"
+        if kind == "def"
+        else f"{rel}:{line}: {name} = ..."
+        for line, kind, name in found
+        if (rel, name) not in ALLOWED_DEFINITIONS
+    ]
 
 
 # --- the facade itself ----------------------------------------------------------------
@@ -325,8 +462,8 @@ def _definition_violations(rel: str, src: str) -> list[str]:
 def test_facade_names_are_the_source_objects():
     """Each re-export is the very object of the source the facade imports it from."""
     assert SOURCES, "the facade imports nothing"
-    for name, module in SOURCES.items():
-        assert getattr(core_types, name) is getattr(importlib.import_module(module), name), name
+    for name, (module, source) in SOURCE_NAMES.items():
+        assert getattr(core_types, name) is getattr(importlib.import_module(module), source), name
 
 
 def test_facade_exports_what_it_imports():
@@ -344,6 +481,70 @@ def test_plutus_data_comes_from_plutus_core_port():
         assert SOURCES[name] == "uplc.ast"
     for name in ("data_eq", "data_hash", "encode_data", "decode_data", "memory_usage"):
         assert SOURCES[name] == "uplc.data_codec"
+
+
+#: The ledger's shared wire/state types: the pycardano fork's, under their Haskell names
+#: (decision 1, 2026-12-23; the lean types of fork PR #15).
+LEDGER_CORE_TYPES = {
+    "KeyHash": ("pycardano.hash", "VerificationKeyHash"),
+    "ScriptHash": ("pycardano.hash", "ScriptHash"),
+    "TxId": ("pycardano.hash", "TransactionId"),
+    "DataHash": ("pycardano.hash", "DatumHash"),
+    "TxAuxDataHash": ("pycardano.hash", "AuxiliaryDataHash"),
+    "ScriptIntegrityHash": ("pycardano.hash", "ScriptDataHash"),
+    "VRFVerKeyHash": ("pycardano.hash", "VrfKeyHash"),
+    "Credential": ("pycardano.certificate", "StakeCredential"),
+    "TxIn": ("pycardano.transaction", "TransactionInput"),
+    "Tx": ("pycardano.transaction", "Transaction"),
+    "WitVKey": ("pycardano.witness", "VerificationKeyWitness"),
+    "BootstrapWitness": ("pycardano.witness", "BootstrapWitness"),
+    "decode_context": ("pycardano._strict", "decode_context"),
+    "Address": ("pycardano.address", "Address"),
+    "TxBody": ("pycardano.transaction", "TransactionBody"),
+    "TxOut": ("pycardano.transaction", "TransactionOutput"),
+    "Value": ("pycardano.transaction", "Value"),
+    "MultiAsset": ("pycardano.transaction", "MultiAsset"),
+    "TxWits": ("pycardano.witness", "TransactionWitnessSet"),
+    "TxAuxData": ("pycardano.metadata", "AuxiliaryData"),
+    "original_cbor": ("pycardano.serialization", "original_cbor"),
+}
+
+
+def test_ledger_core_types_come_from_the_pycardano_fork():
+    """Each shared ledger type is the fork's, re-exported under its Haskell name."""
+    for name, source in LEDGER_CORE_TYPES.items():
+        assert SOURCE_NAMES[name] == source, name
+
+
+#: plutus-ledger-api's script-context modules, re-exported as namespaces named after the
+#: Haskell modules (``import qualified PlutusLedgerApi.V1 as PV1``; m7.5.9a).
+LEDGER_API_NAMESPACES = {
+    "ledger_api_v1": ("uplc.ledger_api", "v1"),
+    "ledger_api_v2": ("uplc.ledger_api", "v2"),
+}
+
+
+def test_ledger_api_namespaces_are_the_fork_modules():
+    """``ledger_api_v1``/``ledger_api_v2`` are ``PlutusLedgerApi.V1``/``V2`` from the uplc fork.
+
+    V2 re-exports V1's types except the ones ``PlutusLedgerApi.V2`` redefines (the V2
+    ``TxOut``, ``TxInInfo``, ``TxInfo`` and ``ScriptContext``), so one Haskell type is one
+    Python class across the two namespaces.
+    """
+    for name, source in LEDGER_API_NAMESPACES.items():
+        assert SOURCE_NAMES[name] == source, name
+    v1, v2 = core_types.ledger_api_v1, core_types.ledger_api_v2
+    redefined = {"TxOut", "TxInInfo", "TxInfo", "ScriptContext"}
+    for name in v1.__all__:
+        if not isinstance(getattr(v1, name), type):
+            continue  # helper functions (posix_time_range_from_data) are not re-exported
+        if name in redefined:
+            assert getattr(v2, name) is not getattr(v1, name), name
+        else:
+            assert getattr(v2, name) is getattr(v1, name), name
+    assert {"OutputDatum", "NoOutputDatum", "OutputDatumHash", "OutputDatumInline"} <= set(
+        v2.__all__
+    )
 
 
 # --- nobody bypasses the facade -------------------------------------------------------
@@ -365,11 +566,34 @@ def test_no_vibe_definition_shadows_a_facade_name():
     )
 
 
+def test_definition_allowlist_entries_still_exist():
+    """A stale definition exemption would hide a future second owner."""
+    for path, name in ALLOWED_DEFINITIONS:
+        tree = ast.parse((ROOT / path).read_text())
+        # The same top-level forms the definition scanner reports.
+        assert any(
+            isinstance(n, ast.Assign)
+            and any(getattr(t, "id", None) == name for t in n.targets)
+            or isinstance(n, ast.AnnAssign)
+            and getattr(n.target, "id", None) == name
+            or isinstance(n, ast.TypeAlias)
+            and n.name.id == name
+            or isinstance(n, (ast.ClassDef, ast.FunctionDef))
+            and n.name == name
+            for n in tree.body
+        ), (path, name)
+
+
 def test_allowlist_entries_still_exist():
     """A stale allowlist entry would hide a future bypass, so each must still match."""
     for path, module, name in ALLOWED:
-        src = (ROOT / path).read_text()
-        assert f"from {module} import {name}" in src, (path, module, name)
+        tree = ast.parse((ROOT / path).read_text())
+        assert any(
+            isinstance(n, ast.ImportFrom)
+            and n.module == module
+            and any(a.name == name for a in n.names)
+            for n in ast.walk(tree)
+        ), (path, module, name)
 
 
 def test_the_scanner_sees_a_bypass():

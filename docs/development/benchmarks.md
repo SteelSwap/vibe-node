@@ -120,6 +120,13 @@ is judged on the node container's total cgroup v2 `memory.current`, page cache
 included (decided 2026-12-22); RSS and anon/file are breakdowns. See
 [Memory Measurement](preview-sync-benchmark.md).
 
+Each node also reports its own current RSS as the `Mem.resident` metric. cardano-node
+and vibe-node both read field 24 of `/proc/self/stat` × 4096 every
+`TraceOptionResourceFrequency` ms (1000 by default) and serve it as
+`cardano_node_metrics_Mem_resident_int` on the configuration's `PrometheusSimple`
+backend (`127.0.0.1:12798` in the official configurations). This figure is used to
+cross-check the sampler. It does not decide criterion 6.
+
 ## Bottleneck Analysis
 
 ### Critical Path: Block Receipt to Validated

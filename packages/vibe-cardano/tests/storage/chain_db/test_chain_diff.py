@@ -17,7 +17,7 @@ verified against ``Test.Ouroboros.Network.AnchoredFragment``:
   and ``extend``: their definitions, and ``error`` on a violated
   precondition.
 
-Fork generation reuses the storage ``TestBlock`` port (``testblock.py``).
+Fork generation reuses the storage ``TestBlock`` port (:mod:`vibe.cardano.testing.chain_db_test_block`).
 """
 
 from __future__ import annotations
@@ -32,14 +32,16 @@ from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, Anchor, Ancho
 from vibe.cardano.network.block import HeaderFields, Point, block_point
 from vibe.cardano.storage.chain_db import chain_diff as Diff
 from vibe.cardano.storage.chain_db.chain_diff import ChainDiff
+from vibe.cardano.testing.chain_db_test_block import (
+    TestHeader,
+    header_prev_info,
+)
 
-from .testblock import (
+from .testblock_gen import (
     CURRENT_CHAIN_BODY,
     FORK_BODY,
-    TestHeader,
     gen_chain_helper,
     gen_successor,
-    header_prev_info,
 )
 
 pytestmark = pytest.mark.property

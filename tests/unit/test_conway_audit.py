@@ -1,11 +1,11 @@
-"""Conway-era audit gap tests — 6 tests from the Haskell test audit.
+"""Conway-era audit gap tests from the Haskell test audit (legacy ratification).
 
-Tests cover missing governance validation and property checks:
+The SPO-vote, hard-fork and treasury-withdrawal validation tests moved to the GOV
+rule's GovSpec transcription (packages/vibe-cardano/tests/ledger/eras/conway/test_gov_spec_imp.py).
+Tests cover:
     9.  Stake-weighted DRep voting
     10. SPO voting role
     11. Committee quorum (committeeMinSize)
-    12. Hard fork initiation validation
-    13. Treasury withdrawal validation
     14. No confidence effects
 
 Spec references:
@@ -23,10 +23,6 @@ import hashlib
 from vibe.cardano.ledger.conway import (
     apply_no_confidence,
     check_ratification,
-    validate_hard_fork_initiation,
-    validate_spo_vote,
-    validate_treasury_withdrawals,
-    validate_voting_procedures,
 )
 from vibe.cardano.ledger.conway_types import (
     Anchor,
@@ -299,42 +295,6 @@ class TestSPOVotingRole:
 
         assert check_ratification(action_id, state, TEST_PARAMS)
 
-    def test_unregistered_spo_vote_rejected(self):
-        """SPO not in registered_pools should fail validation."""
-        spo_cred = make_credential(99)
-        state = GovernanceState(
-            registered_pools={make_credential(1), make_credential(2)},
-        )
-
-        voter = Voter(role=VoterRole.STAKE_POOL, credential=spo_cred)
-        errors = validate_spo_vote(voter, state)
-        assert any("VoterNotAuthorized" in e for e in errors)
-
-    def test_registered_spo_vote_passes(self):
-        """Registered SPO should pass vote validation."""
-        spo_cred = make_credential(1)
-        state = GovernanceState(
-            registered_pools={spo_cred},
-        )
-
-        voter = Voter(role=VoterRole.STAKE_POOL, credential=spo_cred)
-        errors = validate_spo_vote(voter, state)
-        assert errors == []
-
-    def test_spo_vote_in_voting_procedures(self):
-        """SPO vote validation should be integrated into validate_voting_procedures."""
-        spo_cred = make_credential(99)
-        state, action_ids = _make_gov_state_with_proposals(1)
-        state.registered_pools = {make_credential(1)}  # spo_cred NOT registered
-
-        voter = Voter(role=VoterRole.STAKE_POOL, credential=spo_cred)
-        procedures = {
-            voter: {action_ids[0]: VotingProcedure(vote=Vote.YES)},
-        }
-
-        errors = validate_voting_procedures(procedures, state, 0, TEST_PARAMS)
-        assert any("VoterNotAuthorized" in e for e in errors)
-
 
 # ---------------------------------------------------------------------------
 # Test 11: Committee quorum (committeeMinSize)
@@ -419,136 +379,9 @@ class TestCommitteeQuorum:
 # ---------------------------------------------------------------------------
 
 
-class TestHardForkInitiationValidation:
-    """Test specific validation for HardForkInitiation: must specify
-    a valid target protocol version exactly one major version higher.
-
-    Spec ref: Conway formal spec, HardForkInitiation validation.
-    Haskell ref: ``HardForkInitiation`` validation in
-        ``Cardano.Ledger.Conway.Rules.Gov``
-    """
-
-    def test_valid_hard_fork_version(self):
-        """Valid hard fork: current (9,0) -> target (10,0)."""
-        action = GovAction(
-            action_type=GovActionType.HARD_FORK_INITIATION,
-            payload=(10, 0),
-        )
-        state = GovernanceState(current_protocol_version=(9, 0))
-        errors = validate_hard_fork_initiation(action, state)
-        assert errors == []
-
-    def test_same_major_version_fails(self):
-        """Target with same major version should fail."""
-        action = GovAction(
-            action_type=GovActionType.HARD_FORK_INITIATION,
-            payload=(9, 1),
-        )
-        state = GovernanceState(current_protocol_version=(9, 0))
-        errors = validate_hard_fork_initiation(action, state)
-        assert any("VersionMismatch" in e for e in errors)
-
-    def test_skip_major_version_fails(self):
-        """Skipping a major version should fail."""
-        action = GovAction(
-            action_type=GovActionType.HARD_FORK_INITIATION,
-            payload=(11, 0),
-        )
-        state = GovernanceState(current_protocol_version=(9, 0))
-        errors = validate_hard_fork_initiation(action, state)
-        assert any("VersionMismatch" in e for e in errors)
-
-    def test_missing_version_payload_fails(self):
-        """HardForkInitiation without a version payload should fail."""
-        action = GovAction(
-            action_type=GovActionType.HARD_FORK_INITIATION,
-            payload=None,
-        )
-        state = GovernanceState(current_protocol_version=(9, 0))
-        errors = validate_hard_fork_initiation(action, state)
-        assert any("MissingVersion" in e for e in errors)
-
-    def test_non_hard_fork_action_ignored(self):
-        """Non-HardForkInitiation actions should return no errors."""
-        action = GovAction(action_type=GovActionType.INFO_ACTION)
-        state = GovernanceState()
-        errors = validate_hard_fork_initiation(action, state)
-        assert errors == []
-
-
 # ---------------------------------------------------------------------------
 # Test 13: Treasury withdrawal validation
 # ---------------------------------------------------------------------------
-
-
-class TestTreasuryWithdrawalValidation:
-    """Test that TreasuryWithdrawals validates withdrawal amounts are positive
-    and destinations are valid reward addresses.
-
-    Spec ref: Conway formal spec, TreasuryWithdrawals validation.
-    Haskell ref: ``TreasuryWithdrawals`` validation in
-        ``Cardano.Ledger.Conway.Rules.Gov``
-    """
-
-    def test_valid_withdrawal(self):
-        """Valid treasury withdrawal with positive amounts and good addresses."""
-        addr = make_reward_addr(0)
-        action = GovAction(
-            action_type=GovActionType.TREASURY_WITHDRAWALS,
-            payload={addr: 1_000_000},
-        )
-        errors = validate_treasury_withdrawals(action)
-        assert errors == []
-
-    def test_zero_amount_fails(self):
-        """Zero withdrawal amount should fail."""
-        addr = make_reward_addr(0)
-        action = GovAction(
-            action_type=GovActionType.TREASURY_WITHDRAWALS,
-            payload={addr: 0},
-        )
-        errors = validate_treasury_withdrawals(action)
-        assert any("NonPositiveAmount" in e for e in errors)
-
-    def test_negative_amount_fails(self):
-        """Negative withdrawal amount should fail."""
-        addr = make_reward_addr(0)
-        action = GovAction(
-            action_type=GovActionType.TREASURY_WITHDRAWALS,
-            payload={addr: -100},
-        )
-        errors = validate_treasury_withdrawals(action)
-        assert any("NonPositiveAmount" in e for e in errors)
-
-    def test_invalid_address_fails(self):
-        """Non-29-byte reward address should fail."""
-        bad_addr = b"\x00" * 10
-        action = GovAction(
-            action_type=GovActionType.TREASURY_WITHDRAWALS,
-            payload={bad_addr: 1_000_000},
-        )
-        errors = validate_treasury_withdrawals(action)
-        assert any("InvalidAddr" in e for e in errors)
-
-    def test_empty_payload_fails(self):
-        """Treasury withdrawal with None payload should fail."""
-        action = GovAction(
-            action_type=GovActionType.TREASURY_WITHDRAWALS,
-            payload=None,
-        )
-        errors = validate_treasury_withdrawals(action)
-        assert any("TreasuryWithdrawalsEmpty" in e for e in errors)
-
-    def test_multiple_withdrawals(self):
-        """Multiple valid withdrawals in one action should pass."""
-        addr1 = make_reward_addr(0)
-        addr2 = make_reward_addr(1)
-        action = GovAction(
-            action_type=GovActionType.TREASURY_WITHDRAWALS,
-            payload={addr1: 1_000_000, addr2: 2_000_000},
-        )
-        errors = validate_treasury_withdrawals(action)
-        assert errors == []
 
 
 # ---------------------------------------------------------------------------

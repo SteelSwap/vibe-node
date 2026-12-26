@@ -25,10 +25,9 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.core.base_types import ProtVer
 from vibe.cardano.ledger.core.coin import Coin, DeltaCoin
-from vibe.cardano.ledger.core.credential import Credential, KeyHashObj
-from vibe.cardano.ledger.core.keys import KeyHash
 from vibe.cardano.ledger.core.rewards import Reward, RewardType, reward_set_from_list
 from vibe.cardano.ledger.eras.alonzo.pparams import AlonzoPParams
 from vibe.cardano.ledger.eras.babbage.pparams import BabbagePParams
@@ -44,7 +43,7 @@ from vibe.cardano.ledger.eras.shelley.pparams import ShelleyPParams
 from vibe.cardano.ledger.eras.shelley.reward_update import RewardUpdate
 from vibe.cardano.ledger.eras.shelley.rules.pool_reap import with_cert_state
 
-from ._boundary import base_nes, with_ledger
+from ._boundary import base_nes, cred, with_ledger
 
 pytestmark = pytest.mark.unit
 
@@ -52,11 +51,6 @@ WORD64 = 2**64
 CONWAY_PV = ProtVer(10, 0)
 SHELLEY_PV = ProtVer(2, 0)
 ALLEGRA_PV = ProtVer(3, 0)
-
-
-def cred(n: int) -> Credential:
-    """The one place this file builds a staking credential (a key hash ``n``)."""
-    return KeyHashObj(KeyHash(bytes([n]) * 28))
 
 
 def pool(n: int) -> KeyHash:

@@ -1,12 +1,16 @@
 """Conway certificate state: ``Cardano.Ledger.Conway.State.CertState``.
 
 Haskell: vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/State/CertState.hs
-(``ConwayCertState`` :56-60, ``conwayObligationCertState`` :108-113, codec :142-167).
+(``ConwayCertState`` :56-60, ``conwayObligationCertState`` :108-113, codec :142-167),
+and the ``EraCertState ConwayEra`` deposit methods (:117-136): ``certsTotalDepositsTxBody
+= conwayCertsTotalDepositsTxBody`` and ``certsTotalRefundsTxBody =
+shelleyCertsTotalRefundsTxBody``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_record_named
 from vibe.cardano.ledger.core._encoder import Enc
@@ -22,7 +26,13 @@ from vibe.cardano.ledger.core.state_codec import (
 from vibe.cardano.ledger.eras.conway.state.account import dec_conway_accounts, enc_conway_accounts
 from vibe.cardano.ledger.eras.conway.state.vstate import VState, dec_vstate, enc_vstate
 
-__all__ = ["ConwayCertState", "dec_conway_cert_state", "enc_conway_cert_state"]
+__all__ = [
+    "ConwayCertState",
+    "certs_total_deposits_tx_body",
+    "certs_total_refunds_tx_body",
+    "dec_conway_cert_state",
+    "enc_conway_cert_state",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,3 +92,32 @@ def enc_conway_cert_state(e: Enc, c: ConwayCertState) -> None:
     enc_vstate(e, c.conway_cert_v_state)
     enc_pstate(e, c.conway_cert_p_state)
     enc_dstate(e, c.conway_cert_d_state, enc_conway_accounts)
+
+
+def certs_total_deposits_tx_body(pp: Any, cert_state: ConwayCertState, body: Any) -> Coin:
+    """``certsTotalDepositsTxBody`` of ``EraCertState ConwayEra``: the body's deposits.
+
+    ``conwayCertsTotalDepositsTxBody pp ConwayCertState {conwayCertPState} =
+    getTotalDepositsTxBody pp (`Map.member` psStakePools conwayCertPState)``
+    (CertState.hs:117-121); ``body`` is a
+    :class:`~vibe.cardano.ledger.eras.conway.tx_body.ConwayTxBody`.
+    """
+    from vibe.cardano.ledger.eras.conway.tx_body import conway_total_deposits_tx_body
+
+    pools = cert_state.conway_cert_p_state.ps_stake_pools
+    return conway_total_deposits_tx_body(pp, lambda kh: kh in pools, body)
+
+
+def certs_total_refunds_tx_body(pp: Any, accounts: Any, body: Any) -> Coin:
+    """``certsTotalRefundsTxBody`` of ``EraCertState ConwayEra``: the body's refunds.
+
+    ``shelleyCertsTotalRefundsTxBody pp accounts = getTotalRefundsTxBody pp
+    (`lookupAccountDeposit` accounts)``
+    (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/State/CertState.hs:91-94).
+    """
+    from vibe.cardano.ledger.core.state.account import lookup_account_deposit
+    from vibe.cardano.ledger.eras.conway.tx_body import conway_total_refunds_tx_body
+
+    return conway_total_refunds_tx_body(
+        pp, lambda cred: lookup_account_deposit(cred, accounts), body
+    )

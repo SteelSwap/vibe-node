@@ -1,0 +1,115 @@
+{
+  "coverage": {
+    "client_cases": 323,
+    "events": {
+      "acknowledged": 357,
+      "added": 409,
+      "completed_batch": 252,
+      "completed_block": 507,
+      "rejected": 36,
+      "send": 407,
+      "started": 371,
+      "terminating": 204
+    },
+    "golden": {
+      "decode failure": 2,
+      "matches False": 60,
+      "matches True": 52
+    },
+    "golden_cases": 114,
+    "outcomes": {
+      "BlockFetchProtocolFailureInvalidBody": 24,
+      "BlockFetchProtocolFailureTooFewBlocks": 21,
+      "BlockFetchProtocolFailureTooManyBlocks": 23,
+      "BlockFetchProtocolFailureWrongBlock": 51,
+      "done": 204
+    },
+    "statuses": {
+      "added busy": 79,
+      "added ready": 330,
+      "completed_batch busy": 26,
+      "completed_batch ready": 226,
+      "completed_block busy": 102,
+      "completed_block ready": 405,
+      "rejected busy": 3,
+      "rejected ready": 33,
+      "started busy": 77,
+      "started ready": 294
+    }
+  },
+  "exporter": {
+    "commands": [
+      [
+        "client"
+      ],
+      [
+        "golden"
+      ]
+    ],
+    "compiler": "ghc 9.6.7",
+    "dockerfile": "infra/ledger-oracle/blockfetch-client-traces/Dockerfile",
+    "freeze": "infra/ledger-oracle/cabal.project.freeze (cardano-node 11.2.4)",
+    "image": "vibe-node/blockfetch-client-traces:11.2.4-m779b",
+    "image_id": "sha256:34542e0af22804f809d61d417fe5aabf0b6129173e89ff839bcbae956731ce02",
+    "packages": {
+      "aeson": "2.2.5.1",
+      "base": "4.18.3.0",
+      "cborg": "0.2.10.0",
+      "contra-tracer": "0.2.1.1",
+      "io-classes": "1.8.0.1",
+      "io-sim": "1.8.0.1",
+      "ouroboros-consensus": "5.5.0.0",
+      "ouroboros-network": "2.1.1.0",
+      "typed-protocols": "1.2.2.0"
+    }
+  },
+  "files": {
+    "client.jsonl": "49256b51e890768ee18fcc8fbe41773bc0c4840b76ec421d294760ad6c939481",
+    "golden.jsonl": "efdb40e44b26343486e35adf1133918dd33e968dc8eda70fc723ca816ef094cf"
+  },
+  "generation": {
+    "client": "vibe.tools.oracle.blockfetch_client_traces.client_cases(): the scenarios, then _random_case(779200000 + i, ...) for i < 300",
+    "golden": "vibe.tools.oracle.blockfetch_client_traces.golden_cases()"
+  },
+  "haskell": {
+    "function": "blockFetchClient (Client.hs:72-296) with addNewFetchRequest and the ClientState actions, in io-sim, joined to the scripted server by connectPipelined []; blockMatchesHeader (HFC Block.hs:62-71) and estimateBlockSize (estimateHfcBlockSize) on decoded Cardano pairs",
+    "ouroboros_consensus_commit": "88ae3dbc203891130b77247d9efd0f5606da1533",
+    "ouroboros_network_commit": "f4bf3dd066553e48695800a4df0c5b0870060400",
+    "packages": [
+      "ouroboros-network-2.1.1.0",
+      "ouroboros-consensus-5.5.0.0"
+    ],
+    "sources": {
+      "ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Block.hs": "65e1e24673a02d471aa5649d03a36d0f595e1a6cefbd0e870896350fa96f551d",
+      "ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Node/Serialisation.hs": "9e0ed1a90db380d20e2196df6d937e2d0f604b6ede27989bae816a890ec2db90",
+      "ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Block.hs": "a1e47024778283e4e61b19276e5985bb93a4209d78a35248afabf50e942a549e",
+      "ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Serialisation/Common.hs": "245e229866aac1df233a883284bfe2727a802a21ec4afdd392b12383953e9045",
+      "ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/BlockFetch/ClientInterface.hs": "91203183efd98c2e8ddc66a0eea55fb675a92ced46f698d72bb1243e18482acb",
+      "ouroboros-network/ouroboros-network/api/lib/Ouroboros/Network/ControlMessage.hs": "6b54968d8f42ae9b7ba9e2a9789582d895a2947362b976f197288d05fdef46fe",
+      "ouroboros-network/ouroboros-network/lib/Control/Concurrent/Class/MonadSTM/Strict/TMergeVar.hs": "6acf3705b5d4321577df9ad706373e0cf78f23bf01805849aeea3312f74567e0",
+      "ouroboros-network/ouroboros-network/lib/Ouroboros/Network/BlockFetch/Client.hs": "fbf5ae2e9936d752abe425e6949ae586866a5bd12ab638801baf1553a1f7daaa",
+      "ouroboros-network/ouroboros-network/lib/Ouroboros/Network/BlockFetch/ClientState.hs": "b21e39a34757392ac5cacdefd7f44af55bd037408f00496293c9184f8d323e94",
+      "ouroboros-network/ouroboros-network/lib/Ouroboros/Network/BlockFetch/DeltaQ.hs": "c1ba7cd4e63d87ba4b9fb77ff028e9bf742ba9a457b95524e78663ad22dc773e"
+    },
+    "target": "cardano-node 11.2.4"
+  },
+  "json_form": {
+    "anchor": "null (AnchorGenesis) or [slot, hash, block_no]",
+    "block": "[header hash, body]: the block carries that header; it matches a header iff the bodies are equal",
+    "control": "Continue until an AcknowledgedFetchRequest finds no request still to post, then Terminate",
+    "event": "{\"ev\": \"added\" | \"acknowledged\" | \"send\" | \"started\" | \"completed_block\" | \"completed_batch\" | \"rejected\" | \"terminating\", ...} with the fields of the TraceFetchClientState constructor (times left out)",
+    "fragment": "{\"anchor\": anchor, \"blocks\": [hash, ...]} (oldest first)",
+    "golden": "header_point / block_point / matches / size: {ok: true, value} or {ok: false, error, error_call}; header_decode / block_decode on a decode failure",
+    "golden case": "{id, name, byron_epoch_slots, header_sha256, block_sha256}: the N2N header and block bytes are golden_cases()[id]'s, kept by hash only",
+    "gsv": "[g_out, s_out, v_out, g_in, s_in, v_in] in picoseconds (s per byte)",
+    "header row": "[hash, slot, block_no, prev hash or null, size (Word32), body]",
+    "inflight": "{\"reqs\", \"bytes\", \"blocks\": [point], \"max_slot\": null | slot}",
+    "outcome": "\"done\", a BlockFetchProtocolFailure constructor, or \"other: ...\"",
+    "point": "[slot, hash] (null = genesis); sets of points are in Set order",
+    "reply": "{\"tag\": \"noblocks\"} or {\"tag\": \"batch\", \"blocks\": [block, ...]}, one per range sent",
+    "request": "{\"after\": null | k, \"fragments\": [fragment]}: null = addNewFetchRequest before the client starts; k = from the tracer, right after the k-th (from 0) receiver event (started, completed_block, completed_batch, rejected)",
+    "status": "{\"tag\": \"starting\" | \"busy\" | ...} or {\"tag\": \"ready\", \"blocks\": [point], \"idle\": bool}"
+  },
+  "regenerate": "python -m vibe.tools.oracle.blockfetch_client_traces",
+  "replay": "tests/conformance/network/test_blockfetch_client_vectors.py"
+}

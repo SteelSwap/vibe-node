@@ -1,0 +1,95 @@
+{
+  "oracle": {
+    "image_id": "sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85",
+    "target": "cardano-node 11.2.4"
+  },
+  "fixture": "tests/conformance/vectors/ledger/devnet-conway",
+  "pvs": [
+    9,
+    10,
+    11
+  ],
+  "cases": [
+    "a01-info",
+    "a02-info-deposit-short",
+    "a03-info-return-unregistered",
+    "a04-info-return-mainnet",
+    "a05-info-return-unregistered-mainnet",
+    "a06-nc-root",
+    "a07-nc-after-update-committee",
+    "a08-nc-after-constitution",
+    "a09-uc-conflict-and-expiry",
+    "a10-uc",
+    "a11-const-root",
+    "a12-const-after-g3",
+    "a13-hf-root-minor",
+    "a14-hf-root-major",
+    "a15-hf-root-minor-skip",
+    "a16-hf-root-major-minor-5",
+    "a17-hf-after-g6-minor",
+    "a18-hf-after-g6-major",
+    "a19-hf-after-g6-minor-skip",
+    "a20-hf-after-g6-two-majors",
+    "a21-hf-after-info",
+    "a22-hf-after-missing",
+    "a23-hf-root-same-version",
+    "a24-pc",
+    "a25-pc-no-policy",
+    "a26-pc-wrong-policy",
+    "a27-pc-max-tx-size-zero",
+    "a28-pc-empty",
+    "a29-pc-after-g5",
+    "a30-pc-after-g7",
+    "a31-pc-after-info",
+    "a32-pc-coins-per-utxo-byte-zero",
+    "a33-pc-n-opt-zero",
+    "a34-tw",
+    "a35-tw-empty",
+    "a36-tw-unregistered",
+    "a37-tw-mainnet",
+    "a38-tw-everything",
+    "a39-three-proposals",
+    "a40-every-proposal-check",
+    "v01-drep-on-info-replaces",
+    "v02-drep-on-pc",
+    "v03-cc-on-info",
+    "v04-cc-on-update-committee",
+    "v05-spo-on-constitution",
+    "v06-spo-on-pc-no-spo-group",
+    "v07-spo-on-pc-security-group",
+    "v08-spo-on-withdrawal",
+    "v09-drep-on-expired",
+    "v10-unknown-drep",
+    "v11-unknown-cc",
+    "v12-unelected-cc",
+    "v13-missing-action",
+    "v14-cc-on-constitution",
+    "v15-cc-on-hard-fork",
+    "v16-unknown-pool",
+    "v17-many-voters",
+    "v18-proposal-and-votes",
+    "v19-unelected-and-unknown-cc"
+  ],
+  "summary": {
+    "pv9": {
+      "accepted": 15,
+      "rejected": 44
+    },
+    "pv10": {
+      "accepted": 21,
+      "rejected": 38
+    },
+    "pv11": {
+      "accepted": 20,
+      "rejected": 39
+    }
+  },
+  "sha256": {
+    "pv9/pre.nes.cbor": "006a447dfaa4d478846fb6198f34d61084c151e4d32afb81caf27e6a55d3c0ec",
+    "pv9/cases.jsonl": "d1344b39b749d2ddfc1aac07160934ef9ab720f6e2c4e15db1d4fa36422c7b33",
+    "pv10/pre.nes.cbor": "f6821fe33bf2c3ec2c9e9aae549ef1c770e3212e185a5b32e7a37cf137a24846",
+    "pv10/cases.jsonl": "55f14ba8bd6c77f34596bb61f6c012be9ecfe968e1acbf7877c176f5abeda514",
+    "pv11/pre.nes.cbor": "5fb48908d8137c5f4ce005a2f3cd2b4e6a2fce45894f14c60c43287be9aa3839",
+    "pv11/cases.jsonl": "352a7c45d2e69e7dbc22f3042e67f42837fed5fa1808ffbd5ede65f5b8d0c071"
+  }
+}

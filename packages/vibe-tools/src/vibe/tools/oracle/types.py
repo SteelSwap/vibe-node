@@ -211,7 +211,16 @@ class LedgerDigests:
 class ApplyBlockResult:
     """Outcome of ``tickThenApply``/``tickThenReapply`` on the ledger oracle (m7.0.11).
 
-    On rejection ``err_cbor``/``err_text`` carry the ``ExtValidationError``.
+    ``ok`` is the verdict. When the block is accepted ``state_id`` names the
+    new state, ``tip_slot``/``tip_hash``/``block_no`` its tip and ``digests``
+    its digests (when asked for). On rejection ``err_text`` is the ``Show``
+    of the ``ExtValidationError`` (or of the decoder error, ``err_path``
+    ``("decode",)``) and ``err_path`` its constructor path (the consensus
+    layers, the era, then the era error's constructors; see
+    ``infra/ledger-oracle/README.md``, "apply_block"). ``err_cbor`` is always
+    ``None``: ``ExtValidationError`` has ``Show`` but no CBOR codec in
+    11.2.4 (ouroboros-consensus Ledger/Extended.hs:94-115), so the constructor
+    path is what a differential compares.
     """
 
     ok: bool
@@ -219,6 +228,10 @@ class ApplyBlockResult:
     digests: LedgerDigests | None
     err_cbor: bytes | None
     err_text: str | None
+    err_path: tuple[str, ...] = ()
+    tip_slot: int | None = None
+    tip_hash: bytes | None = None
+    block_no: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -111,7 +111,9 @@ async def launch_responder_bundle(
     Args:
         channels: ``dict[int, MiniProtocolChannel]`` mapping protocol_id to channel.
         chain_db: ChainDB instance (or None to skip chain-sync / block-fetch).
-        mempool: Mempool instance (or None to skip tx-submission).
+        mempool: The node's mempool (``vibe.cardano.mempool.init.MempoolImpl``),
+            or None to skip tx-submission. Building the server's reader and
+            writer does not touch it.
         stop_event: Signalled on connection teardown.
         peer_info: Human-readable peer identifier for log messages.
         peer_registry: Source of the peers the server shares; ``None``
@@ -130,6 +132,7 @@ async def launch_responder_bundle(
         List of created ``asyncio.Task`` objects.
     """
     # Lazy imports to avoid circular dependencies.
+    from vibe.cardano.mempool.node_ledger import CardanoTxSubmissionInstances
     from vibe.cardano.network.blockfetch.codec import BLOCK_FETCH_N2N_ID
     from vibe.cardano.network.blockfetch_protocol import run_block_fetch_server
     from vibe.cardano.network.chainsync import CHAIN_SYNC_N2N_ID
@@ -139,10 +142,9 @@ async def launch_responder_bundle(
     from vibe.cardano.network.txsubmission.cardano_codec import cardano_codec_tx_submission2
     from vibe.cardano.network.txsubmission.codec import TX_SUBMISSION_N2N_ID
     from vibe.cardano.network.txsubmission.inbound_v1 import run_tx_submission_inbound
-    from vibe.cardano.network.txsubmission.null_mempool import (
-        DiscardingMempoolWriter,
-        EmptyMempoolReader,
-    )
+    from vibe.cardano.network.txsubmission.mempool import map_tx_submission_mempool_reader
+    from vibe.cardano.node.kernel_api import get_mempool_reader, get_mempool_writer
+    from vibe.core.resource_registry import with_registry
 
     async def _safe(coro: Any, name: str) -> None:
         """:func:`run_miniprotocol` for this connection's responders."""
@@ -227,27 +229,37 @@ async def launch_responder_bundle(
             )
         )
 
-    # Tx-submission server: the Inbound V1 port pulls txs from the peer.
-    # Its mempool is the stores-nothing fake until the validating mempool
-    # and its TxSubmissionMempoolWriter land (M7.8.7, M7.8.9), so txs
-    # received over N2N are acknowledged but not kept; ``mempool`` only
-    # gates whether the server runs.
+    # Tx-submission server: the Inbound V1 port pulls txs from the peer into
+    # the node's mempool, through consensus's reader and writer
+    # (Network/NodeToNode.hs:364-374: mapTxSubmissionMempoolReader
+    # txForgetValidated $ getMempoolReader getMempool, and getMempoolWriter
+    # getMempool). The mempool rejects every tx until M7.8.9
+    # (vibe.cardano.mempool.node_ledger). The reader and writer wait and add
+    # in threads of a registry of this connection's own, closed when the
+    # server ends (the connection's threads end with it, as Haskell's do).
     if mempool is not None:
-        tasks.append(
-            asyncio.create_task(
-                _safe(
-                    _restarting(
-                        lambda: run_tx_submission_inbound(
-                            channels[TX_SUBMISSION_N2N_ID],
-                            cardano_codec_tx_submission2(),
-                            EmptyMempoolReader(),
-                            DiscardingMempoolWriter(),
-                            init_delay=tx_submission_init_delay,
-                        ),
-                        "tx-submission",
+
+        async def _tx_submission() -> None:
+            inst = CardanoTxSubmissionInstances()
+            with with_registry() as registry:
+                reader = map_tx_submission_mempool_reader(
+                    inst.tx_forget_validated, get_mempool_reader(mempool, inst, registry)
+                )
+                writer = get_mempool_writer(mempool, inst, registry)
+                await _restarting(
+                    lambda: run_tx_submission_inbound(
+                        channels[TX_SUBMISSION_N2N_ID],
+                        cardano_codec_tx_submission2(),
+                        reader,
+                        writer,
+                        init_delay=tx_submission_init_delay,
                     ),
                     "tx-submission",
-                ),
+                )
+
+        tasks.append(
+            asyncio.create_task(
+                _safe(_tx_submission(), "tx-submission"),
                 name=f"txsub-server-{peer_info}",
             )
         )

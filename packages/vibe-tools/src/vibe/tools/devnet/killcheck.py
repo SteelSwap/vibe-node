@@ -43,13 +43,20 @@ The restored tip and how far it is behind the tip the trace ends on are
 reported, not judged: the resync and the final comparison with the Haskell
 nodes judge the chain the node selects.
 
-Extension point, ``--mode power-loss`` (m7.0.14, not implemented): the
-invariant there is that the database is not corrupted, recovers without
-intervention, and the ImmutableDB tip never regresses below what was fsynced
-before the power cut. That needs a record of the fsynced ImmutableDB tip
-(the harness would cut power to a VM, or drop the page cache of a loop
-device, rather than kill a process), and :func:`check_power_loss` is where
-the check goes. Until then the mode exits 2 and says so.
+``--mode power-loss`` (m7.0.14; ``infra/devnet/scripts/killcycle.sh
+MODE=power-loss``, the database on LazyFS): the invariant is that the node
+opens its database after a power cut and recovers with no intervention, and
+blocks MAY be lost (neither Haskell nor vibe-node fsyncs block data, so a cut
+takes what LazyFS had not yet written back). :func:`check_power_loss` reads
+what the cut left on the volume (:func:`vibe.tools.oracle.chaos.census`:
+files per class, empty files, and the clean-shutdown marker, which must be
+gone: Recovery.hs:28-113 removes it once the ChainDB is open, so a running
+node has none and the next start validates everything), then opens a copy
+with the node's storage code as above and replays the trace. An exception on
+open fails; adopted blocks the copy no longer holds are counted as
+``lost_adopted`` and listed, not failed; the trace may be empty (nothing to
+count). The restart that follows judges the rest: it must trace
+``LastShutdownUnclean`` and re-converge on the Haskell tip.
 
 The Haskell ``db-analyser`` cannot validate this database yet: the node's
 ImmutableDB is the legacy ``immutable/chunks``, ``primary``, ``secondary``
@@ -63,7 +70,7 @@ read-only; ``infra/devnet/scripts/killcycle.sh`` does this)::
         --events /in/adoptions.log --shelley-genesis /env/shelley-genesis.json
 
 It prints one JSON object (``verdict`` ``pass`` or ``fail``, and the details)
-and exits 0 on pass, 1 on fail, 2 on a usage error or an unimplemented mode.
+and exits 0 on pass, 1 on fail, 2 on a usage error.
 """
 
 from __future__ import annotations
@@ -91,6 +98,7 @@ from vibe.tools.devnet.killcycle import (
 
 __all__ = [
     "MODES",
+    "POWER_LOSS_INVARIANT",
     "StorageParams",
     "check_power_loss",
     "check_process_kill",
@@ -314,16 +322,56 @@ def check_process_kill(db: Path, events_file: Path, params: StorageParams) -> di
     return result
 
 
-def check_power_loss(db: Path, events_file: Path, params: StorageParams) -> dict:
-    """Extension point for m7.0.14 (``--mode power-loss``); not implemented.
+POWER_LOSS_INVARIANT = (
+    "the database opens after a power cut (un-fsynced writes dropped) and the "
+    "clean-shutdown marker is gone; adopted blocks may be lost"
+)
 
-    The invariant to check there: after a power cut at any time the database
-    is not corrupted, the node recovers without intervention, and the
-    ImmutableDB tip never regresses below the last tip that was fsynced
-    before the cut. It needs a record of that fsynced tip, which a process
-    kill cannot produce.
+
+def check_power_loss(db: Path, events_file: Path, params: StorageParams) -> dict:
+    """The ``power-loss`` verdict for the database directory ``db`` after a
+    LazyFS power cut (m7.0.14). ``db`` is only read: the open runs on a copy.
+
+    Fails when there is no database, when the clean-shutdown marker survived
+    the cut (:func:`vibe.tools.oracle.chaos.census`), or when the copy does
+    not open with the node's storage code. Adopted blocks (from the trace in
+    ``events_file``, which may be empty or missing) that the copy no longer
+    holds are counted in ``lost_adopted``, not failed: a power cut may take
+    them, as it may on a Haskell node (nothing is fsynced; Snapshots.hs:548).
     """
-    raise NotImplementedError("--mode power-loss is m7.0.14's; only process-kill exists")
+    from vibe.tools.oracle.chaos import census
+
+    events = read_events(events_file)
+    result: dict = {"mode": "power-loss", "invariant": POWER_LOSS_INVARIANT}
+    cen = census(db)
+    result["census"] = {"classes": cen["classes"], "clean_marker": cen["clean_marker"]}
+    problems: list = list(cen["problems"])
+    lost = 0
+    if db.is_dir():
+        with tempfile.TemporaryDirectory(prefix="killcheck-") as tmp:
+            copy = Path(tmp) / "db"
+            shutil.copytree(db, copy, symlinks=True)
+            for p in (copy, *copy.rglob("*")):
+                if not p.is_symlink():
+                    p.chmod(p.stat().st_mode | stat.S_IWUSR)
+            try:
+                _adoptions, found = asyncio.run(_check_copy(copy, params, events))
+                counts = found.pop("counts")
+                lost = counts.pop("missing")
+                result["lost"] = found.pop("missing")  # the listed ones, with why
+                result["counts"] = counts
+                result.update(found)
+            except Exception as exc:  # noqa: BLE001 - the copy must open
+                problems.append(f"the copy does not open: {type(exc).__name__}: {exc}")
+            praos, why = _check_praos_cache(copy)
+            result["praos_cache"] = praos
+            if why is not None:
+                result["praos_cache_error"] = why
+    result["lost_adopted"] = lost
+    result["trace_events"] = len(events)
+    result["problems"] = problems
+    result["verdict"] = "fail" if problems else "pass"
+    return result
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -347,12 +395,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
     if a.mode == "power-loss":
-        try:
-            check_power_loss(a.db, a.events, params)
-        except NotImplementedError as exc:
-            print(json.dumps({"verdict": "error", "mode": a.mode, "error": str(exc)}))
-            return 2
-    result = check_process_kill(a.db, a.events, params)
+        result = check_power_loss(a.db, a.events, params)
+    else:
+        result = check_process_kill(a.db, a.events, params)
     print(json.dumps(result, sort_keys=True))
     return 0 if result["verdict"] == "pass" else 1
 

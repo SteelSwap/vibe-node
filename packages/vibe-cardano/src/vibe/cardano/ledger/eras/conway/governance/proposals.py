@@ -39,8 +39,8 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.binary.decoding import Decoder, DecoderErrorCustom
-from vibe.cardano.ledger.core.credential import Credential
-from vibe.cardano.ledger.core.keys import KeyHash
+from vibe.cardano.core_types import Credential, KeyHash
+from vibe.cardano.ledger.core.credential import cred_ord, decode_credential
 from vibe.cardano.ledger.eras.conway.governance.procedures import (
     CommitteeVoter,
     DRepVoter,
@@ -520,7 +520,7 @@ def proposals_deposits(proposals: Proposals) -> Mapping[Credential, CompactCoin]
         deposit = pp.deposit if isinstance(pp.deposit, Coin) else Coin(pp.deposit)
         amount = deposit.to_compact() or CompactCoin(0)
         out[cred] = add_compact_coin(amount, out[cred]) if cred in out else amount
-    return {c: out[c] for c in sorted(out, key=_w().credential_key)}
+    return {c: out[c] for c in sorted(out, key=cred_ord)}
 
 
 def proposals_ids(proposals: Proposals) -> Sequence[GovActionId]:
@@ -557,6 +557,24 @@ def proposals_lookup_id(gai: GovActionId, proposals: Proposals) -> GovActionStat
     (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance/Proposals.hs:596-600).
     """
     return proposals.p_props.get(gai)
+
+
+def proposals_with_purpose(
+    field: str, proposals: Proposals
+) -> Mapping[GovPurposeId, GovActionState]:
+    """The active actions of one purpose, by purpose id: ``field`` is the
+    ``GovRelation`` field (``"gr_committee"`` for ``grCommitteeL``, ...).
+
+    Every node of the purpose's graph looked up in ``pProps`` (``Map.traverseWithKey``
+    over ``unPGraph (pGraph ^. propL)``), in ``Map`` order. The graph and the actions are
+    consistent by construction; Haskell's slow fallback for an inconsistent state
+    (``assert False``) is not ported, a missing action raises ``KeyError``.
+
+    Haskell: Cardano.Ledger.Conway.Governance.Proposals.proposalsWithPurpose
+    (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance/Proposals.hs:274-294).
+    """
+    graph = getattr(proposals.p_graph, field).un_p_graph
+    return {pid: proposals.p_props[pid] for pid in sorted(graph)}
 
 
 def to_prev_gov_action_ids(
@@ -597,8 +615,8 @@ def encode_gov_action_state(gas: GovActionState) -> bytes:
     return (
         b"\x87"
         + w.enc_gov_action_id(gas.gas_id)
-        + w.enc_map(gas.gas_committee_votes, w.enc_credential, w.enc_vote, w.credential_key)
-        + w.enc_map(gas.gas_drep_votes, w.enc_credential, w.enc_vote, w.credential_key)
+        + w.enc_map(gas.gas_committee_votes, w.enc_credential, w.enc_vote, cred_ord)
+        + w.enc_map(gas.gas_drep_votes, w.enc_credential, w.enc_vote, cred_ord)
         + w.enc_map(gas.gas_stake_pool_votes, w.enc_hash, w.enc_vote)
         + w.enc_proposal_procedure(gas.gas_proposal_procedure)
         + w.enc_word(gas.gas_proposed_in)
@@ -618,8 +636,8 @@ def decode_gov_action_state(d: Decoder) -> GovActionState:
 
     def body(d: Decoder) -> GovActionState:
         gid = w.dec_gov_action_id(d)
-        committee = bd.decode_map(d, w.dec_credential, w.dec_vote, w.credential_key)
-        dreps = bd.decode_map(d, w.dec_credential, w.dec_vote, w.credential_key)
+        committee = bd.decode_map(d, decode_credential, w.dec_vote, cred_ord)
+        dreps = bd.decode_map(d, decode_credential, w.dec_vote, cred_ord)
         pools = bd.decode_map(d, w.dec_key_hash, w.dec_vote)
         procedure = w.dec_proposal_procedure(d)
         proposed_in = w.dec_epoch_no(d)

@@ -14,10 +14,10 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from vibe.cardano.core_types import ScriptHash
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
-from vibe.cardano.ledger.core.keys import ScriptHash
+from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
 from vibe.cardano.ledger.core.state.leios_committee import (
     EMPTY_LEIOS_COMMITTEE,
     select_leios_committee,
@@ -218,7 +218,7 @@ def test_calculate_pool_stake_and_sum_stake_per_pool() -> None:
         kh(2): CompactCoin(5),
     }
     assert calculate_pool_stake(lambda p: p == kh(2), active) == {kh(2): CompactCoin(5)}
-    script = ScriptHashObj(ScriptHash(b"\x07" * 28))
+    script = script_hash_obj(ScriptHash(b"\x07" * 28))
     stake = Stake({cred(1): CompactCoin(big), cred(2): CompactCoin(2), script: CompactCoin(9)})
     assert sum_stake_per_pool({cred(1): kh(1), cred(2): kh(1)}, stake) == {kh(1): Coin(big + 2)}
 
@@ -250,7 +250,7 @@ def test_pool_distr_property(seed: int) -> None:
     rng = random.Random(seed)
     n_pools = rng.randint(0, 5)
     pool_ids = [kh(100 + i) for i in range(n_pools)]
-    creds = [KeyHashObj(kh(1 + i)) for i in range(rng.randint(0, 12))]
+    creds = [key_hash_obj(kh(1 + i)) for i in range(rng.randint(0, 12))]
     accounts, instant, delegators = {}, {}, {p: [] for p in pool_ids}
     for c in creds:
         target = rng.choice([*pool_ids, kh(250), None])
