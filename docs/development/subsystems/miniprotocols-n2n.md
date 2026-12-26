@@ -507,6 +507,23 @@ sequenceDiagram
   cutover (M7.6.9, M7.7.12) moves the bundle to
   `run_chain_sync_headers_server`.
 
+  Until then the live server keeps Haskell's reply guarantees as an interim
+  repair (M7.7.7d, NET-M1; deleted at M7.7.12). Every `MsgRequestNext` gets
+  exactly one `MsgRollForward` or `MsgRollBackward`, at once or after exactly
+  one `MsgAwaitReply` (`Server.hs:126-155`). A roll-forward carries the
+  block's stored header; a fragment entry without one is read from the
+  VolatileDB, then the ImmutableDB (`ChainDB._stored_wrapped_header`,
+  `Query.hs:558-626`), and a block in neither raises `ChainDbMissingBlock`
+  before the follower moves. On a fork switch only followers on the orphaned
+  suffix go back to the intersection (`switchFork`, `Follower.hs:540-564`),
+  and the fragment write and the follower update happen under one lock
+  (`ChainDB._follower_view_lock`, standing in for `switchTo`'s transaction,
+  `ChainSel.hs:908-957`). Exceptions end the server and so the connection.
+  The legacy path still rolls a follower that fell out of the k-block
+  fragment back to its oldest block and sends no initial `MsgRollBackward`
+  ([networking gaps](../../specs/gaps/networking.md)). Devnet verification is
+  pending.
+
 Haskell's own bytes. `immdb-server` (ouroboros-consensus-cardano) runs
 `chainSyncServerForFollower` and `blockFetchServer'` with consensus's codecs
 over an ImmutableDB. The `n2n-server-traces` image

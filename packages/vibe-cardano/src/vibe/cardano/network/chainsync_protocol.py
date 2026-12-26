@@ -1017,6 +1017,36 @@ class ChainProvider:
 # ---------------------------------------------------------------------------
 
 
+async def _send_update(
+    runner: ProtocolRunner,
+    action: str,
+    header: Any,
+    point: PointOrOrigin | None,
+    tip: Tip,
+) -> None:
+    """Send one update in ``StNext``: Haskell's ``sendNext``, total over
+    ``AddBlock``/``RollBack`` (ouroboros-consensus 88ae3dbc,
+    ``Ouroboros/Consensus/MiniProtocol/ChainSync/Server.hs:144-155``).
+
+    Anything else, a roll-forward without a header included, is a
+    ``ProtocolError``: the server never skips a reply (NET-M1).
+    """
+    if action == "roll_forward" and header:
+        t_send_start = time.monotonic()
+        await runner.send_message(CsMsgRollForward(header=header, tip=tip))
+        send_ms = (time.monotonic() - t_send_start) * 1000
+        if send_ms > 1.0:
+            logger.info("ChainSync.Server.Timing: send_header=%.1fms", send_ms)
+    elif action == "roll_backward" and point is not None:
+        logger.info("ChainSync.Server.RollBack: to_slot=%s", getattr(point, "slot", "?"))
+        await runner.send_message(CsMsgRollBackward(point=point, tip=tip))
+    else:
+        raise ProtocolError(
+            f"chain-sync server: no update to send in StNext ({action!r}, "
+            f"header={'present' if header else 'missing'}, point={point!r})"
+        )
+
+
 async def run_chain_sync_server(
     channel: object,
     follower: Any = None,
@@ -1032,7 +1062,19 @@ async def run_chain_sync_server(
     querying either a ChainFollower (preferred) or a ChainProvider (legacy).
 
     Haskell reference:
-        Ouroboros/Network/Protocol/ChainSync/Server.hs (chainSyncServerPeer)
+        Ouroboros/Network/Protocol/ChainSync/Server.hs (chainSyncServerPeer);
+        ``chainSyncServerForFollower`` (ouroboros-consensus 88ae3dbc,
+        Ouroboros/Consensus/MiniProtocol/ChainSync/Server.hs:99-166).
+
+    M7.7.7d interim (NET-M1); deleted at M7.7.12, when the live node moves
+    to ``run_chain_sync_headers_server``. Every ``MsgRequestNext`` gets
+    exactly one ``MsgRollForward`` or ``MsgRollBackward``, at once or after
+    exactly one ``MsgAwaitReply``, and a roll-forward carries the stored
+    header (the follower reads it from the databases when its fragment entry
+    has none). Exceptions, cancellation included, propagate: the mux then
+    ends the connection, as when a Haskell server thread dies, instead of
+    the bundle restarting the server in ``StIdle`` while the client waits in
+    ``StMustReply``.
 
     Parameters
     ----------
@@ -1092,41 +1134,14 @@ async def run_chain_sync_server(
                 await runner.send_message(CsMsgIntersectNotFound(tip=tip))
 
         elif isinstance(msg, CsMsgRequestNext):
-            # Client wants the next block.
+            # handleRequestNext (Server.hs:126-155): an update now, or
+            # MsgAwaitReply and then exactly one update.
             if follower is not None:
                 action, header, point, tip = await follower.instruction()
             else:
                 action, header, point, tip = await chain_provider.next_block(client_point)
 
-            if action == "roll_forward" and header is None:
-                # Block exists but header CBOR is missing (fork switch rebuilt
-                # fragment without header data). Treat as await so the protocol
-                # doesn't get stuck in StNext. Without this fix, the outer loop
-                # calls recv_message() while server has agency, crashing with
-                # "should send, not receive".
-                action = "await"
-
-            if action == "roll_forward" and header is not None:
-                if follower is None:
-                    client_point = point  # type: ignore[assignment]
-                t_send_start = time.monotonic()
-                await runner.send_message(CsMsgRollForward(header=header, tip=tip))
-                t_send_done = time.monotonic()
-                send_ms = (t_send_done - t_send_start) * 1000
-                if send_ms > 1.0:
-                    logger.info(
-                        "ChainSync.Server.Timing: send_header=%.1fms",
-                        send_ms,
-                    )
-            elif action == "roll_backward" and point is not None:
-                if follower is None:
-                    client_point = point
-                logger.info(
-                    "ChainSync.Server.RollBack: to_slot=%s",
-                    getattr(point, "slot", "?"),
-                )
-                await runner.send_message(CsMsgRollBackward(point=point, tip=tip))
-            elif action == "await":
+            if action == "await":
                 # At tip — send MsgAwaitReply IMMEDIATELY to transition
                 # Haskell's client from StCanAwait (10s timeout) to
                 # StMustReply (601-911s timeout for non-trustable,
@@ -1136,38 +1151,23 @@ async def run_chain_sync_server(
                 #   Right waiting -> Yield MsgAwaitReply $ Effect (waiting >>= ...)
                 await runner.send_message(CsMsgAwaitReply())
 
-                # Now in StMustReply — block until data arrives.
-                # Use instruction_blocking() which waits for the
-                # chain tip to change via asyncio.Event.
-                try:
-                    if follower is not None:
-                        action2, header2, point2, tip2 = await follower.instruction_blocking()
-                    else:
-                        # Legacy path: poll chain_provider
-                        while True:
-                            if stop_event is not None and stop_event.is_set():
-                                return
-                            action2, header2, point2, tip2 = await chain_provider.next_block(
-                                client_point
-                            )
-                            if action2 != "await":
-                                break
-                            await asyncio.sleep(0.001)
+                # Now in StMustReply — block until data arrives
+                # (followerInstructionBlocking, Server.hs:134-142).
+                if follower is not None:
+                    action, header, point, tip = await follower.instruction_blocking()
+                else:
+                    # Legacy path: poll chain_provider
+                    while True:
+                        if stop_event is not None and stop_event.is_set():
+                            return
+                        action, header, point, tip = await chain_provider.next_block(client_point)
+                        if action != "await":
+                            break
+                        await asyncio.sleep(0.001)
 
-                    if action2 == "roll_forward" and header2 is not None:
-                        if follower is None:
-                            client_point = point2  # type: ignore[assignment]
-                        await runner.send_message(CsMsgRollForward(header=header2, tip=tip2))
-                    elif action2 == "roll_backward" and point2 is not None:
-                        if follower is None:
-                            client_point = point2
-                        await runner.send_message(CsMsgRollBackward(point=point2, tip=tip2))
-                except (asyncio.CancelledError, Exception) as exc:
-                    logger.debug(
-                        "Chain-sync server: client disconnected during await: %s",
-                        exc,
-                    )
-                    return
+            if follower is None:
+                client_point = point  # type: ignore[assignment]
+            await _send_update(runner, action, header, point, tip)
 
         elif isinstance(msg, CsMsgDone):
             logger.debug("Chain-sync server: client sent Done")

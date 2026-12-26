@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import Any
 
 from vibe.cardano.consensus.hardfork.cardano.eras import (
+    ByronBlockNotSupported,
     CardanoEra,
     UnknownBlockTag,
     UnsupportedEra,
@@ -426,6 +427,16 @@ class ChainDB:
         self._followers: dict[int, Any] = {}
         self._next_follower_id: int = 0
         self._followers_lock = threading.Lock()
+        # M7.7.7d interim (NET-M1), deleted with the legacy server at M7.7.12:
+        # stands in for the single STM transaction of ``switchTo``
+        # (ouroboros-consensus 88ae3dbc, Storage/ChainDB/Impl/ChainSel.hs:908-957),
+        # which writes ``cdbChain`` and runs ``fhSwitchFork`` on every follower
+        # at once. ``_process_block`` holds it across the tip/fragment write and
+        # the follower notification; ``ChainFollower`` holds it while it reads
+        # its instruction (Follower.hs:418-442) or moves (``forward``,
+        # Follower.hs:444-530). Lock order is always ``_follower_view_lock``
+        # -> ``_followers_lock`` -> ``ChainFollower._lock``.
+        self._follower_view_lock = threading.Lock()
 
         # LedgerSeq for atomic nonce tracking (None until init_praos_state called).
         # Haskell ref: cdbLedgerDB :: LedgerDB
@@ -665,17 +676,13 @@ class ChainDB:
 
         fragment: list[FragmentEntry] = []
         for info in best:
-            block_cbor = self.volatile_db.get_block_component(
-                BlockComponent.GET_RAW_BLOCK, info.hash
-            )
-            header_cbor_data = self._extract_header_from_block(block_cbor) if block_cbor else None
             fragment.append(
                 FragmentEntry(
                     slot=info.slot_no,
                     block_hash=info.hash,
                     block_number=info.block_no,
                     predecessor_hash=_prev_bytes(info),
-                    header_cbor=header_cbor_data,
+                    header_cbor=self._stored_wrapped_header(info.hash, info.slot_no),
                 )
             )
 
@@ -992,16 +999,16 @@ class ChainDB:
             rollback_depth, removed_hashes, intersection_hash = self._compute_chain_diff(
                 candidate_hash
             )
-        # Notify followers of fork switch BEFORE fragment update.
-        # The follower's _lock ensures it checks _pending_rollback AFTER
-        # it was set, preventing the race where it reads a stale fragment.
+        # The intersection the orphaned followers go back to: the anchor of
+        # the old suffix (``ipoint``, Follower.hs:562). They are told after the
+        # fragment write, under the follower view lock, below.
+        ipoint = None
         if rollback_depth > 0 and intersection_hash is not None:
             from vibe.cardano.network.chainsync import Point as _Point
 
             intersection_info = info_of(intersection_hash)
             if intersection_info:
                 ipoint = _Point(slot=intersection_info.slot_no, hash=intersection_hash)
-                self._notify_fork_switch(removed_hashes, ipoint)
 
         # --- LedgerSeq nonce update BEFORE tip TVar ---
         # Must happen before tip_tvar._write() so the forge loop's
@@ -1140,59 +1147,68 @@ class ChainDB:
 
         t_ledger = time.monotonic()
 
-        self._tip = new_tip
-        self.tip_tvar._write(new_tip)
+        # The tip, the fragment and the followers change together, as
+        # ``switchTo`` writes ``cdbChain`` and runs ``fhSwitchFork`` in one
+        # ``atomically`` (ChainSel.hs:908-957): first the chain (:932), then,
+        # if the switch rolls back, every follower (:951-957). A follower
+        # reading under the same lock sees the old chain with its old
+        # position, or the new chain with its rollback (M7.7.7d).
+        with self._follower_view_lock:
+            self._tip = new_tip
+            self.tip_tvar._write(new_tip)
 
-        # Fast path: simple extension (no rollback, direct child of old tip,
-        # fragment already at capacity, slot ordering maintained).
-        use_fast_path = (
-            old_tip is not None
-            and rollback_depth == 0
-            and candidate_hash == block_hash
-            and _prev_bytes(ct_info) == old_tip.block_hash
-            and self._chain_fragment
-            and ct_info.slot_no >= self._chain_fragment[-1].slot
-        )
-
-        # The fragment's hashes before a rebuild (traced only): empty on the
-        # fast path, which only appends.
-        old_hashes: set[bytes] = set()
-        if use_fast_path:
-            entry = FragmentEntry(
-                slot=ct_info.slot_no,
-                block_hash=candidate_hash,
-                block_number=candidate_bn,
-                predecessor_hash=_prev_bytes(ct_info),
-                header_cbor=header_cbor,
+            # Fast path: simple extension (no rollback, direct child of old tip,
+            # fragment already at capacity, slot ordering maintained).
+            use_fast_path = (
+                old_tip is not None
+                and rollback_depth == 0
+                and candidate_hash == block_hash
+                and _prev_bytes(ct_info) == old_tip.block_hash
+                and self._chain_fragment
+                and ct_info.slot_no >= self._chain_fragment[-1].slot
             )
-            if self._chain_fragment:
-                prev_bn = self._chain_fragment[-1].block_number
-                if candidate_bn != prev_bn + 1:
-                    logger.warning(
-                        "ChainDB.FastPathGap: prev_bn=%d candidate_bn=%d slot=%d",
-                        prev_bn,
-                        candidate_bn,
-                        ct_info.slot_no,
-                    )
-            self._chain_fragment.append(entry)
-            self._fragment_index[candidate_hash] = len(self._chain_fragment) - 1
 
-            if len(self._chain_fragment) > self._k:
-                excess = len(self._chain_fragment) - self._k
-                for e in self._chain_fragment[:excess]:
-                    self._fragment_index.pop(e.block_hash, None)
-                self._chain_fragment = self._chain_fragment[excess:]
-                self._fragment_index = {
-                    e.block_hash: i for i, e in enumerate(self._chain_fragment)
-                }
+            # The fragment's hashes before a rebuild (traced only): empty on the
+            # fast path, which only appends.
+            old_hashes: set[bytes] = set()
+            if use_fast_path:
+                entry = FragmentEntry(
+                    slot=ct_info.slot_no,
+                    block_hash=candidate_hash,
+                    block_number=candidate_bn,
+                    predecessor_hash=_prev_bytes(ct_info),
+                    header_cbor=header_cbor,
+                )
+                if self._chain_fragment:
+                    prev_bn = self._chain_fragment[-1].block_number
+                    if candidate_bn != prev_bn + 1:
+                        logger.warning(
+                            "ChainDB.FastPathGap: prev_bn=%d candidate_bn=%d slot=%d",
+                            prev_bn,
+                            candidate_bn,
+                            ct_info.slot_no,
+                        )
+                self._chain_fragment.append(entry)
+                self._fragment_index[candidate_hash] = len(self._chain_fragment) - 1
 
-            self.fragment_tvar._write((list(self._chain_fragment), dict(self._fragment_index)))
-        else:
-            header_map = {e.block_hash: e.header_cbor for e in self._chain_fragment}
-            if self._add_block_tracer is not None:
-                old_hashes = set(header_map)
-            header_map[block_hash] = header_cbor
-            self._rebuild_fragment_from_tip(candidate_hash, header_map)
+                if len(self._chain_fragment) > self._k:
+                    excess = len(self._chain_fragment) - self._k
+                    for e in self._chain_fragment[:excess]:
+                        self._fragment_index.pop(e.block_hash, None)
+                    self._chain_fragment = self._chain_fragment[excess:]
+                    self._fragment_index = {
+                        e.block_hash: i for i, e in enumerate(self._chain_fragment)
+                    }
+
+                self.fragment_tvar._write((list(self._chain_fragment), dict(self._fragment_index)))
+            else:
+                header_map = {e.block_hash: e.header_cbor for e in self._chain_fragment}
+                if self._add_block_tracer is not None:
+                    old_hashes = set(header_map)
+                header_map[block_hash] = header_cbor
+                self._rebuild_fragment_from_tip(candidate_hash, header_map)
+            if rollback_depth > 0 and ipoint is not None:
+                self._notify_fork_switch(removed_hashes, ipoint)
 
         if self._add_block_tracer is not None:
             self._trace_selection_change(
@@ -1736,6 +1752,53 @@ class ChainDB:
         except Exception:
             return None
 
+    def _stored_wrapped_header(self, block_hash: bytes, slot: int) -> list | None:
+        """The chain-sync header of a stored block, ``[era index, #6.24(header)]``,
+        with the header's bytes as stored; ``None`` if neither database has it.
+
+        Haskell: ``getBlockComponentFromHeader`` for ``GetNestedCtxt`` and
+        ``GetRawHeader`` (ouroboros-consensus 88ae3dbc,
+        Storage/ChainDB/Impl/Follower.hs:313-345), with the header read from
+        disk as ``getAnyBlockComponent`` reads any component
+        (Storage/ChainDB/Impl/Query.hs:576-626): the VolatileDB first; if it
+        does not have the block and ``slot`` is at or below the ImmutableDB's
+        tip slot, the ImmutableDB; otherwise nothing. The caller raises
+        ``ChainDbMissingBlock`` for ``None`` (``getAnyKnownBlockComponent``,
+        Query.hs:558-574). The disk tag becomes the N2N index as in
+        ``serialisedHeaderFromPair`` (Storage/Serialisation.hs:245-250;
+        ouroboros-consensus-cardano Cardano/Node.hs:211-222):
+        ``era_index_of_block_tag``.
+
+        Byron: the legacy chain-sync wrapper has no Byron context, so a Byron
+        header is wrapped as ``[0, #6.24(header)]`` (gap entry, M7.7.7d); the
+        new server (``chainsync_server.py``) is correct.
+
+        M7.7.7d interim (NET-M1), deleted with the legacy server at M7.7.12.
+        """
+        from vibe.cardano.consensus.hardfork.cardano.eras import era_index_of_block_tag
+        from vibe.cardano.serialization import legacy_cbor
+
+        got = self.volatile_db.get_block_component(_GET_VRF_VIEW, block_hash)
+        if got is not None:
+            ctxt, raw_header = got
+            era_index, _is_ebb = era_index_of_block_tag(ctxt.disk_tag)
+            return [era_index, legacy_cbor.CBORTag(24, bytes(raw_header))]
+        imm_tip_slot = self.immutable_db.get_tip_slot()
+        if imm_tip_slot is None or slot > imm_tip_slot:
+            return None
+        entry = self.immutable_db._hash_index.get(block_hash[:32].ljust(32, b"\x00"))
+        if entry is None:
+            return None
+        raw = self.immutable_db._read_block(entry.chunk_number, entry.offset, entry.size)
+        if raw is None:
+            return None
+        try:
+            blk = decode_cardano_disk_block(raw)
+        except ByronBlockNotSupported:
+            return self._extract_header_from_block(raw)
+        era_index, _is_ebb = era_index_of_block_tag(blk.header.disk_tag)
+        return [era_index, legacy_cbor.CBORTag(24, bytes(blk.header.raw))]
+
     def _rebuild_fragment_from_tip(
         self,
         tip_hash: bytes,
@@ -1751,27 +1814,17 @@ class ChainDB:
         h = tip_hash
         while h and (info := info_of(h)) is not None and len(fragment) < self._k:
             hdr = header_cbor_map.get(h)
-            # If header not in map (block from new fork), extract from
-            # VolatileDB block bytes.  Missing headers cause chain-sync
-            # followers to skip blocks (the follower advances client_point
-            # past the None-header entry, but the server treats it as
-            # "await", creating a block_number gap).
-            if hdr is None:
-                block_cbor = self.volatile_db.get_block_component(BlockComponent.GET_RAW_BLOCK, h)
-                if block_cbor:
-                    hdr = self._extract_header_from_block(block_cbor)
-                    if hdr is not None:
-                        logger.debug(
-                            "ChainDB.RebuildExtract: extracted header for bn=%d hash=%s",
-                            info.block_no,
-                            h.hex()[:16],
-                        )
+            # A header not in the map (a block of the new fork) is read with
+            # its stored bytes (``_stored_wrapped_header``). If that fails the
+            # entry keeps no header and the follower reads it when it serves
+            # the block, or raises ChainDbMissingBlock (M7.7.7d).
+            if not hdr:
+                hdr = self._stored_wrapped_header(h, info.slot_no)
                 if hdr is None:
                     logger.warning(
-                        "ChainDB.RebuildMissingHeader: bn=%d hash=%s in_volatile=%s",
+                        "ChainDB.RebuildMissingHeader: bn=%d hash=%s",
                         info.block_no,
                         h.hex()[:16],
-                        block_cbor is not None,
                     )
             fragment.append(
                 FragmentEntry(

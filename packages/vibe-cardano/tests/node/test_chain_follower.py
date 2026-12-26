@@ -138,12 +138,13 @@ class TestFollowerForkSwitch:
         _add(chain_db, n=3, slot=3, block_no=3, parent=1)
         a_aff, _, _, _ = await f_affected.instruction()
         assert a_aff == "roll_backward"
-        # All followers roll back on fork switch (prevents UnexpectedBlockNo)
-        a_safe, _, _, _ = await f_safe.instruction()
-        assert a_safe == "roll_backward"
-        # After rollback, next instruction should serve the new chain
-        a_safe2, _, p_safe2, _ = await f_safe.instruction()
-        assert a_safe2 == "roll_forward"
+        # f_safe sits at block 1, the intersection: the anchor of the orphaned
+        # suffix, which switchFork's pointOnFragment ignores (Follower.hs:550-564,
+        # AnchoredFragment.hs:428-432). It is not rolled back; it rolls forward
+        # onto the new chain.
+        a_safe, _, p_safe, _ = await f_safe.instruction()
+        assert a_safe == "roll_forward"
+        assert p_safe == Point(slot=3, hash=_hash(3))
 
 
 class TestFollowerFindIntersect:
