@@ -54,9 +54,16 @@ from vibe.cardano.ledger.core.keys import bootstrap_wit_key_hash, hash_key
 from vibe.cardano.ledger.core.plutus.language import Language, Plutus, PlutusBinary
 from vibe.cardano.ledger.core.rules.validation_mode import LBL_STATIC
 from vibe.cardano.ledger.core.state.utxo import UTxO
-from vibe.cardano.ledger.core.tx_out import DatumHash, InlineDatum, mk_tx_out, tx_out_from_wire
+from vibe.cardano.ledger.core.tx_out import (
+    DatumHash,
+    InlineDatum,
+    NativeScript,
+    mk_tx_out,
+    tx_out_from_wire,
+)
 from vibe.cardano.ledger.eras.allegra.scripts import (
     ValidityInterval,
+    dec_timelock,
     mk_require_signature,
     mk_time_start,
 )
@@ -99,6 +106,7 @@ from vibe.cardano.ledger.eras.conway.tx_cert import (
     RetirePool,
 )
 from vibe.cardano.ledger.eras.conway.utxo import (
+    get_conway_scripts_needed,
     get_conway_wits_vkey_needed,
     spending_scripts_needed,
     withdrawing_scripts_needed,
@@ -832,3 +840,166 @@ def test_plutus_languages_used_are_the_needed_provided_plutus_scripts() -> None:
     needed = [_spend(TXIN, SH2), _spend(TXIN, b"\x00" * 28)]
     assert W.plutus_languages_used(needed, {SH2: V2, SH3: V3}) == frozenset({Language.PlutusV2})
     assert isinstance(V2, PlutusScript)
+
+
+# ---------------------------------------------------------------------------
+# Review additions: scripts needed as a whole, check order inside one validator, and
+# the transition on hand-built transactions (reference scripts, auxiliary data,
+# malformed reference scripts, the static label)
+# ---------------------------------------------------------------------------
+
+
+def test_conway_scripts_needed_concatenates_in_haskell_order() -> None:
+    """``getConwayScriptsNeeded`` (Conway/UTxO.hs:62-80): spending, withdrawing, certifying,
+    minting, voting, then proposing, each part indexed on its own.
+    """
+    acct = AccountAddress(Network.TESTNET, AccountId(script_hash_obj(SH3)))
+    body = _body(
+        spend_inputs=frozenset({TXIN}),
+        withdrawals={acct: 0},
+        mint={SH2: {b"a": 1}},
+        voting_procedures=VotingProcedures({DRepVoter(script_hash_obj(SH3)): {}}),  # type: ignore[dict-item]
+    )
+    utxo = UTxO({TXIN: mk_tx_out(_enterprise(SH2, script=True), 2_000_000)})
+    got = [(p.as_ix(), bytes(h)) for p, h in get_conway_scripts_needed(utxo, body)]
+    assert got == [((0, 0), SH2), ((3, 0), SH3), ((1, 0), SH2), ((4, 0), SH3)]
+
+
+def test_extra_redeemers_come_before_missing_ones() -> None:
+    """``hasExactSetOfRedeemers``: ``sequenceA_ [ExtraRedeemers, MissingRedeemers]``
+    (Alonzo/Rules/Utxow.hs:270-273).
+    """
+    assert A.has_exact_set_of_redeemers([(1, 0)], {SH2: V2}, [_spend(TXIN, SH2)]) == [
+        A.ExtraRedeemers(((1, 0),)),
+        A.MissingRedeemers((((0, TXIN), SH2),)),
+    ]
+
+
+def test_only_plutus_locked_inputs_need_a_datum() -> None:
+    """``getInputDataHashesTxBody`` (Alonzo/UTxO.hs:264-283): an input locked by a native
+    script, or by a script that is not provided, is never unspendable for want of a datum.
+    """
+    native = TimelockScript(mk_require_signature(CONWAY, b"\x01" * 28))  # type: ignore[arg-type]
+    nh = bytes(hash_script(native))
+    t1, t2 = (TxIn(TxId(bytes([i]) * 32), 0) for i in range(8, 10))  # type: ignore[arg-type]
+    utxo = UTxO(
+        {
+            t1: mk_tx_out(_enterprise(nh, script=True), 2_000_000),
+            t2: mk_tx_out(_enterprise(SH2, script=True), 2_000_000),
+        }
+    )
+    assert A.missing_required_datums({nh: native}, utxo, {t1, t2}, frozenset(), frozenset()) == []
+
+
+def test_withdrawal_needs_its_key_witness() -> None:
+    """``wdrlAuthors`` (Shelley/UTxO.hs:228-234): a key-credential withdrawal alone needs
+    that key.
+    """
+    wd = b"\x42" * 28
+    body = _body(withdrawals={AccountAddress(Network.TESTNET, AccountId(key_hash_obj(wd))): 0})
+    assert get_conway_wits_vkey_needed(UTxO({}), body) == frozenset({wd})
+
+
+#: ``RequireAllOf []``: a native script that always validates.
+ALL_OF = bytes.fromhex("820180")
+ALL_OF_SH = bytes(
+    hash_script(TimelockScript(decode_full_decoder(CONWAY, "Timelock", dec_timelock, ALL_OF)))
+)
+T_LOCKED = TxIn(TxId(b"\x11" * 32), 0)  # type: ignore[arg-type]
+T_REF = TxIn(TxId(b"\x22" * 32), 0)  # type: ignore[arg-type]
+HAND_UTXO = {
+    T_LOCKED: mk_tx_out(_enterprise(ALL_OF_SH, script=True), 5_000_000),
+    T_REF: mk_tx_out(_enterprise(b"\x0a" * 28), 5_000_000, script=NativeScript(ALL_OF)),
+}
+NO_STATIC = ApplySTSOpts(
+    GLOBAL_ASSERTION_POLICY,
+    ValidateSuchThat(lambda labels: LBL_STATIC not in labels),
+    EventPolicy.EVENT_POLICY_DISCARD,
+)
+
+
+def _enc_txins(e: Encoder, txin: TxIn) -> None:
+    e.encode_tag(258)
+    e.encode_list_len(1)
+    e.encode_list_len(2)
+    e.encode_bytes(bytes(txin.transaction_id))
+    e.encode_word(txin.index)
+
+
+def _hand_tx(
+    aux: bytes | None = None, ref_input: bool = True, script_ref: bytes | None = None
+) -> bytes:
+    """``[body, {}, true, aux]``: spends :data:`T_LOCKED`, optionally reads :data:`T_REF`
+    (whose output carries the locking script), optionally with auxiliary data (and its
+    hash in the body), and one output, carrying ``script_ref`` as its reference script
+    when given (``#6.24(bytes .cbor script)``).
+    """
+    e = Encoder(CONWAY)
+    e.encode_map_len(3 + (aux is not None) + ref_input)
+    e.encode_word(0)
+    _enc_txins(e, T_LOCKED)
+    e.encode_word(1)
+    e.encode_list_len(1)
+    addr = _enterprise(b"\x0b" * 28)
+    if script_ref is None:
+        e.encode_list_len(2)
+        e.encode_bytes(addr)
+        e.encode_word(4_000_000)
+    else:
+        e.encode_map_len(3)
+        e.encode_word(0)
+        e.encode_bytes(addr)
+        e.encode_word(1)
+        e.encode_word(4_000_000)
+        e.encode_word(3)
+        e.encode_tag(24)
+        e.encode_bytes(script_ref)
+    e.encode_word(2)
+    e.encode_word(1_000_000)
+    if aux is not None:
+        e.encode_word(7)
+        e.encode_bytes(hashlib.blake2b(aux, digest_size=32).digest())
+    if ref_input:
+        e.encode_word(18)
+        _enc_txins(e, T_REF)
+    return b"\x84" + e.result() + b"\xa0\xf5" + (b"\xf6" if aux is None else aux)
+
+
+def test_a_reference_input_script_needs_no_witness() -> None:
+    """``babbageMissingScripts`` over ``getReferenceScripts utxo (referenceInputs ∪ inputs)``
+    (Babbage/Rules/Utxow.hs:359-362): the Babbage Imp spec's reference-script cases.
+    """
+    _, failures = _run_utxow(HAND_UTXO, _hand_tx())
+    assert list(failures) == []
+    _, failures = _run_utxow(HAND_UTXO, _hand_tx(ref_input=False))
+    assert list(failures) == [W.MissingScriptWitnessesUTXOW(frozenset({ALL_OF_SH}))]
+
+
+def test_auxiliary_data_with_a_malformed_plutus_script_is_invalid_metadata() -> None:
+    """``validateMetadata`` with ``validateAlonzoTxAuxData`` (Shelley/Rules/Utxow.hs:449-453):
+    a hash that matches, but a Plutus script that does not deserialise; a static check.
+    """
+    bad = bytes.fromhex("d90103a1038141ff")  # 259 {3: [h'ff']}
+    _, failures = _run_utxow(HAND_UTXO, _hand_tx(aux=bad))
+    assert list(failures) == [W.InvalidMetadata()]
+    _, failures = _run_utxow(HAND_UTXO, _hand_tx(aux=bad), NO_STATIC)
+    assert list(failures) == []
+    _, failures = _run_utxow(HAND_UTXO, _hand_tx(aux=bytes.fromhex("a10101")))
+    assert list(failures) == []
+
+
+def test_malformed_reference_script_in_an_output() -> None:
+    """``validateScriptsWellFormed`` (Babbage/Rules/Utxow.hs:249-291, ``runTestOnSignal``
+    at :396): an output's Plutus reference script that does not deserialise is
+    ``MalformedReferenceScripts``, a static check; a native one is well formed.
+    """
+    bad = bytes.fromhex("820241ff")  # [2, h'ff']: a PlutusV2 script
+    bh = bytes(
+        hash_script(mk_plutus_script("Conway", Plutus(Language.PlutusV2, PlutusBinary(b"\xff"))))
+    )
+    _, failures = _run_utxow(HAND_UTXO, _hand_tx(script_ref=bad))
+    assert list(failures) == [W.MalformedReferenceScripts(frozenset({bh}))]
+    _, failures = _run_utxow(HAND_UTXO, _hand_tx(script_ref=bad), NO_STATIC)
+    assert list(failures) == []
+    _, failures = _run_utxow(HAND_UTXO, _hand_tx(script_ref=bytes.fromhex("8200") + ALL_OF))
+    assert list(failures) == []
