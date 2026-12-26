@@ -1,0 +1,516 @@
+"""Shelley to Babbage transactions decode as the 11.2.4 node decodes them (m7.1.15a).
+
+The decoders under test are the era modules' ``decode_<era>_era_tx``
+(``eras/{shelley,allegra,mary,alonzo,babbage}/tx.py``), the same decoders registered in
+the ``GenTx`` registry (``serialization/gentx.py``, indices 1-5) and as the eras' block
+``TxPartDecoders`` (``eras/block.py``). Each one is the pycardano fork's part decoders at
+the era's ``eraProtVerLow`` (design D-I1), with the era's own rules where the fork's
+shared, version-gated decoders allow more (``EraTxRules``).
+
+Evidence:
+
+* ``golden/pre_conway_tx.oracle.jsonl`` (``python -m vibe.tools.oracle.pre_conway_tx_vectors``,
+  ``--check`` compares): per era, the probes and 1000 seeded mutations, each asked of the
+  pinned oracle as ``tx`` at ``eraProtVerLow`` and as ``gentx``; the two Alonzo
+  transactions of the preview chunks 00000-00001;
+* ``golden/pre_conway_apply_tx.oracle.jsonl``: ``matchTx`` end to end, Babbage ``GenTx``s
+  applied to the Conway devnet ledger (2398 rows);
+* the pycardano fork's frozen pre-Conway verdicts (``conway_tx_vectors.FORK_VECTORS``);
+* the preview fixture's Alonzo blocks through the strict block codec.
+
+An accepted row must give Haskell's TxId, its re-encoding and ``sizeTxF``. A refused row
+must be refused; the offset and text are the fork's (held off, text only). Rows the
+pinned fork cannot judge (genesis delegation and MIR certificates, protocol-parameter
+updates: ``NotImplementedError`` naming VNODE-687) and the rows it gets wrong
+(VNODE-686) are strict xfails in ``tests/conformance/divergences/serialization.toml``.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+from collections.abc import Callable
+from functools import cache
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vibe.cardano.binary.decoder import decode_full
+from vibe.cardano.binary.decoding import MIN_VERSION, DecoderError, Version
+from vibe.cardano.ledger.eras import block as lb
+from vibe.cardano.ledger.eras.allegra import tx as allegra_tx
+from vibe.cardano.ledger.eras.alonzo import tx as alonzo_tx
+from vibe.cardano.ledger.eras.babbage import tx as babbage_tx
+from vibe.cardano.ledger.eras.mary import tx as mary_tx
+from vibe.cardano.ledger.eras.shelley import tx as shelley_tx
+from vibe.cardano.ledger.eras.shelley.tx import EraTxRules, era_tx_part_decoders
+from vibe.cardano.serialization import cardano_block as cb
+from vibe.cardano.serialization import gentx as gt
+from vibe.tools.oracle import conway_tx_vectors as conway_vectors
+from vibe.tools.oracle import pre_conway_tx_vectors as vectors
+
+pytestmark = [pytest.mark.golden, pytest.mark.conformance]
+
+GOLDEN = Path(__file__).resolve().parent / "golden"
+META = json.loads((GOLDEN / "pre_conway_tx.oracle.meta.json").read_text())
+ROWS = [
+    json.loads(x) for x in (GOLDEN / "pre_conway_tx.oracle.jsonl").read_text().splitlines() if x
+]
+APPLY_ROWS = [
+    json.loads(x)
+    for x in (GOLDEN / "pre_conway_apply_tx.oracle.jsonl").read_text().splitlines()
+    if x
+]
+PINNED_IMAGE = "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f"
+ERAS = ("shelley", "allegra", "mary", "alonzo", "babbage")
+RULES: dict[str, EraTxRules] = {
+    "shelley": shelley_tx.SHELLEY,
+    "allegra": allegra_tx.ALLEGRA,
+    "mary": mary_tx.MARY,
+    "alonzo": alonzo_tx.ALONZO,
+    "babbage": babbage_tx.BABBAGE,
+}
+FLAGGED = frozenset({"alonzo", "babbage"})
+#: The oracle op ``apply_tx`` takes Babbage, Conway and Dijkstra transactions only.
+APPLY_TX_OP_CARD = "VNODE-721"
+
+
+def _row_id(r: dict) -> str:
+    return f"{r['era']}:{r['name'] if r['group'] != 'mutation' else 'case' + str(r['case'])}"
+
+
+def _decoder(era: str, rules: EraTxRules | None = None) -> Callable[[Any], Any]:
+    rules = rules or RULES[era]
+    if era in FLAGGED:
+        return lambda d: alonzo_tx.decode_alonzo_tx(rules, d)
+    return lambda d: shelley_tx.decode_shelley_tx(rules, d)
+
+
+def _decode(era: str, raw: bytes, rules: EraTxRules | None = None) -> Any:
+    version = (rules or RULES[era]).version
+    return decode_full(version, "Tx", _decoder(era, rules), raw)
+
+
+def _verdict(era: str, raw: bytes, rules: EraTxRules | None = None) -> tuple[bool, Any]:
+    try:
+        return True, _decode(era, raw, rules)
+    except DecoderError as e:
+        return False, e
+    except RecursionError as e:  # the fork's deep-data defect (VNODE-686)
+        return False, e
+
+
+def _b2b(raw: bytes) -> str:
+    return hashlib.blake2b(raw, digest_size=32).hexdigest()
+
+
+def _check_tx(era: str, raw: bytes, want: dict) -> None:
+    ok, got = _verdict(era, raw)
+    if ok != want["ok"]:
+        raise AssertionError(
+            f"vibe refuses, Haskell accepts: {got}"
+            if want["ok"]
+            else f"vibe accepts, Haskell refuses: {want['error']}"
+        )
+    if not ok:
+        return
+    reencode = got.to_cbor()
+    have = {
+        "txid": got.tx_id().hex(),
+        "reencode": (len(reencode), _b2b(reencode)),
+        # ``toCBORForSizeComputation``: Alonzo and Babbage drop the flag byte.
+        "size": got.size(),
+    }
+    expected = {
+        "txid": want["txid"],
+        "reencode": (want["reencode_len"], want["reencode_blake2b"]),
+        "size": want["reencode_len"] - (1 if era in FLAGGED else 0),
+    }
+    if have != expected:
+        diff = {k: (have[k], expected[k]) for k in have if have[k] != expected[k]}
+        raise AssertionError(f"differs from Haskell (vibe, haskell): {diff}")
+
+
+def _check_gentx(era: str, raw: bytes, want: dict) -> None:
+    try:
+        g = decode_full(MIN_VERSION, "GenTx", gt.decode_gentx, vectors.gentx_of(era, raw))
+        ok = True
+    except DecoderError as e:
+        ok, g = False, e
+    except RecursionError as e:
+        ok, g = False, e
+    if ok != want["ok"]:
+        raise AssertionError(
+            f"vibe refuses, Haskell accepts: {g}"
+            if want["ok"]
+            else f"vibe accepts, Haskell refuses: {want['error']}"
+        )
+    if ok:
+        assert (g.era_index, bytes(g.tx_id).hex()) == (want["era_index"], want["txid"])
+        # ``toCBOR`` of the GenTx writes the era transaction Haskell re-encodes.
+        assert gt.encode_gentx_payload(g)[:1] == b"\xd8"
+
+
+@cache
+def _bases() -> dict[str, list[tuple[str, bytes]]]:
+    bases = {era: vectors.mutation_bases(era) for era in ERAS}
+    assert {e: [[n, _b2b(r)] for n, r in b] for e, b in bases.items()} == META["mutation_bases"]
+    return bases
+
+
+def _raw(r: dict) -> bytes:
+    return vectors.row_bytes(r, _bases() if r["group"] == "mutation" else {})
+
+
+# --- 1. the frozen rows -----------------------------------------------------------------
+
+
+def test_the_vectors_are_the_pinned_oracles() -> None:
+    assert META["oracle"]["image_id"] == PINNED_IMAGE
+    assert META["oracle"]["target"] == "cardano-node 11.2.4"
+    assert len(ROWS) == META["rows"]
+    assert [r["case"] for r in ROWS] == list(range(len(ROWS)))
+    for era in ERAS:
+        per = META["per_era"][era]
+        mine = [r for r in ROWS if r["era"] == era]
+        assert len(mine) == per["rows"] >= 1000
+        assert per["mutations"] == vectors.MUTATIONS
+        assert {r["version"] for r in mine} == {int(RULES[era].version)}
+        assert 100 < per["accepted"] < per["rows"] - 100, (era, per)
+    assert META["apply_tx"]["rows"] == len(APPLY_ROWS) == 2398
+
+
+def test_the_frozen_probes_are_the_generators() -> None:
+    """The probes are what the generator builds today (mutations are read from patches)."""
+    for era in ERAS:
+        probes = [
+            (r["name"], r["cbor"]) for r in ROWS if r["era"] == era and r["group"] == "probe"
+        ]
+        assert probes == [(n, raw.hex()) for n, raw in vectors.probe_cases(era)]
+        assert len({n for n, _ in probes}) == len(probes)
+
+
+@pytest.mark.oracle
+def test_frozen_vectors_are_the_live_oracles() -> None:
+    """The live pinned oracle still gives every frozen answer (skips without the image)."""
+    from vibe.tools.oracle.ledger import (
+        DEFAULT_IMAGE,
+        SubprocessLedgerOracle,
+        image_available,
+        image_id,
+        is_pinned,
+    )
+
+    if not image_available(DEFAULT_IMAGE) or not is_pinned(image_id(DEFAULT_IMAGE)):
+        pytest.skip(f"pinned ledger oracle image {DEFAULT_IMAGE} is not available")
+    with SubprocessLedgerOracle(mounts=[str(vectors.FIXTURE.resolve())]) as oracle:
+        answers = [vectors.ask(oracle, r["era"], _raw(r)) for r in ROWS]
+        apply_rows = vectors.run_apply(oracle)
+    assert answers == [r["haskell"] for r in ROWS]
+    assert apply_rows == APPLY_ROWS
+
+
+def test_the_probes_cover_the_brief() -> None:
+    """The era-defining probes are there, with Haskell's verdicts."""
+    verdict = {
+        (r["era"], r["name"]): r["haskell"]["tx"]["ok"] for r in ROWS if r["group"] == "probe"
+    }
+    expect = {
+        ("shelley", "base"): True,
+        ("shelley", "missing ttl"): False,
+        ("allegra", "missing ttl"): True,
+        ("shelley", "4-element tx, flag true"): False,
+        ("mary", "4-element tx, flag true"): False,
+        ("alonzo", "3-element tx"): True,
+        ("babbage", "4-element tx, flag true"): True,
+        ("shelley", "body key 9"): False,
+        ("allegra", "body key 9 null"): True,
+        ("mary", "body key 9 null"): False,
+        ("shelley", "output multi-asset value"): False,
+        ("allegra", "output multi-asset value"): False,
+        ("mary", "output multi-asset value"): True,
+        ("shelley", "aux list form with a timelock"): False,
+        ("allegra", "aux list form with a timelock"): True,
+        ("mary", "body key 11"): False,
+        ("alonzo", "body key 11"): True,
+        ("alonzo", "body key 16"): False,
+        ("babbage", "body key 16"): True,
+        ("babbage", "body key 19"): False,
+        ("alonzo", "plutus v2 script (6)"): False,
+        ("babbage", "plutus v2 script (6)"): True,
+        ("babbage", "plutus v3 script (7)"): False,
+        ("babbage", "witness key 7 empty"): True,
+    }
+    missing = [k for k in expect if k not in verdict]
+    assert not missing, missing
+    assert {k: verdict[k] for k in expect} == expect
+
+
+PROBE_ROWS = [r for r in ROWS if r["group"] != "mutation"]
+MUTATION_ROWS = [r for r in ROWS if r["group"] == "mutation"]
+
+
+@pytest.mark.parametrize("row", PROBE_ROWS, ids=_row_id)
+def test_probe_tx_verdict_is_haskells(row: dict) -> None:
+    _check_tx(row["era"], bytes.fromhex(row["cbor"]), row["haskell"]["tx"])
+
+
+@pytest.mark.parametrize("row", PROBE_ROWS, ids=_row_id)
+def test_probe_gentx_verdict_is_haskells(row: dict) -> None:
+    _check_gentx(row["era"], bytes.fromhex(row["cbor"]), row["haskell"]["gentx"])
+
+
+@pytest.mark.parametrize("row", MUTATION_ROWS, ids=_row_id)
+def test_mutation_verdict_is_haskells(row: dict) -> None:
+    """1000 seeded mutations per era, as ``tx`` and as ``gentx``."""
+    raw = _raw(row)
+    _check_tx(row["era"], raw, row["haskell"]["tx"])
+    _check_gentx(row["era"], raw, row["haskell"]["gentx"])
+
+
+def test_the_mutation_corpus_has_both_verdicts() -> None:
+    for era in ERAS:
+        mine = [r for r in MUTATION_ROWS if r["era"] == era]
+        accepted = sum(r["haskell"]["tx"]["ok"] for r in mine)
+        assert 50 < accepted < 900, (era, accepted)
+        assert {r["base"] for r in mine} == set(range(len(_bases()[era])))
+
+
+def test_the_fork_verdicts_agree() -> None:
+    """The pycardano fork's frozen 11.2.4 pre-Conway verdicts (the 177 rows M7.1.11 left)."""
+    rows = json.loads(conway_vectors.FORK_VECTORS.read_text())["vectors"]
+    by_version = {
+        2: "shelley",
+        3: "allegra",
+        4: "mary",
+        5: "alonzo",
+        6: "alonzo",
+        7: "babbage",
+        8: "babbage",
+    }
+    seen = {"agree": 0, "unjudged": 0}
+    for v in rows:
+        pv = v.get("protocol_version", 10)
+        if pv >= 9:
+            continue
+        era = by_version[pv]
+        try:
+            t = decode_full(Version(pv), "Tx", _decoder(era), bytes.fromhex(v["cbor"]))
+            ok = True
+        except DecoderError:
+            ok = False
+        except NotImplementedError:
+            seen["unjudged"] += 1
+            continue
+        assert ok == (v["haskell_ok"] in (True, "True")), v["name"]
+        if ok:
+            assert t.tx_id().hex() == v["haskell_txid"], v["name"]
+        seen["agree"] += 1
+    assert seen == {"agree": 169, "unjudged": 8}, seen
+
+
+# --- 2. each era rule is load-bearing --------------------------------------------------
+
+
+def _probe_rows(era: str) -> list[dict]:
+    return [r for r in PROBE_ROWS if r["era"] == era and r["group"] == "probe"]
+
+
+def _disagreements(era: str, rules: EraTxRules) -> int:
+    n = 0
+    for r in _probe_rows(era):
+        try:
+            ok, _ = _verdict(era, bytes.fromhex(r["cbor"]), rules)
+        except NotImplementedError:
+            continue
+        n += ok != r["haskell"]["tx"]["ok"]
+    return n
+
+
+def _base_disagreements(era: str) -> int:
+    return _disagreements(era, RULES[era])
+
+
+MUTANTS: list[tuple[str, str, dict]] = [
+    ("shelley", "ttl not required", {"required": shelley_tx.SHELLEY.required[:3]}),
+    ("shelley", "Mary's body keys", {"body_keys": frozenset(range(10))}),
+    ("shelley", "multi-asset outputs", {"coin_only": False}),
+    ("shelley", "Allegra's aux forms", {"aux_forms": allegra_tx.ALLEGRA_AUX_FORMS}),
+    ("allegra", "ttl required", {"required": shelley_tx.SHELLEY.required}),
+    ("allegra", "key 9 a multi-asset", {"unit_mint": False}),
+    ("allegra", "multi-asset outputs", {"coin_only": False}),
+    ("allegra", "Shelley's aux forms", {"aux_forms": shelley_tx.SHELLEY.aux_forms}),
+    ("mary", "key 9 unit", {"unit_mint": True}),
+    ("mary", "Alonzo's body keys", {"body_keys": alonzo_tx.ALONZO.body_keys}),
+    ("mary", "Alonzo's witness keys", {"wits_keys": alonzo_tx.ALONZO.wits_keys}),
+    ("alonzo", "Babbage's body keys", {"body_keys": babbage_tx.BABBAGE.body_keys}),
+    ("alonzo", "Mary's witness keys", {"wits_keys": mary_tx.MARY.wits_keys}),
+    ("alonzo", "PlutusV2 witnesses", {"unsupported_plutus_wits": ((7, "PlutusV3"),)}),
+    ("alonzo", "version 7", {"version": Version(7)}),
+    ("babbage", "Alonzo's body keys", {"body_keys": alonzo_tx.ALONZO.body_keys}),
+    ("babbage", "PlutusV3 witnesses", {"unsupported_plutus_wits": ()}),
+    ("babbage", "version 9", {"version": Version(9)}),
+]
+
+
+@pytest.mark.parametrize(
+    ("era", "name", "change"), MUTANTS, ids=lambda x: x if isinstance(x, str) else ""
+)
+def test_an_era_rule_mutant_disagrees_with_haskell(era: str, name: str, change: dict) -> None:
+    """Change one of the era's rules and some frozen probe gets the wrong verdict."""
+    mutant = dataclasses.replace(RULES[era], **change)
+    assert _disagreements(era, mutant) > _base_disagreements(era), name
+
+
+def test_a_plutus_guard_mutant_disagrees_with_haskell(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``guardPlutus`` (Alonzo TxAuxData.hs:261-300): with no version check, Babbage takes a
+    PlutusV3 script in tag-259 auxiliary data, which Haskell refuses.
+    """
+    before = _base_disagreements("babbage")
+    monkeypatch.setattr(shelley_tx, "AUX_PLUTUS_KEYS", {})
+    assert _disagreements("babbage", RULES["babbage"]) > before
+
+
+def test_the_transaction_writes_haskells_bytes() -> None:
+    """``toCBORForMempoolSubmission`` writes four items, the flag included; ``sizeTxF`` drops
+    the flag; the TxId hashes the body's own bytes, never a re-encoding.
+    """
+    golden = vectors._gentx_tx("alonzo")
+    tx = _decode("alonzo", golden)
+    assert tx.to_cbor() == golden
+    assert tx.size() == len(golden) - 1
+    three = vectors._three(golden)
+    tx3 = _decode("alonzo", three)
+    assert tx3.to_cbor() == golden  # the flag (True) is written back
+    assert tx3.tx_id() == tx.tx_id()
+    body = tx.body.original_bytes()
+    assert tx.tx_id().hex() == hashlib.blake2b(body, digest_size=32).hexdigest()
+    shelley = vectors._gentx_tx("shelley")
+    stx = _decode("shelley", shelley)
+    assert stx.to_cbor() == shelley
+    assert stx.size() == len(shelley)
+
+
+# --- 3. the GenTx registry and the block-side parts -----------------------------------
+
+
+def test_the_gentx_registry_has_every_shelley_based_era() -> None:
+    for index, era in enumerate(ERAS, start=1):
+        raw = vectors._gentx_tx(era)
+        g = decode_full(MIN_VERSION, "GenTx", gt.decode_gentx, vectors.gentx_of(era, raw))
+        assert g.era_index == index
+        assert gt.encode_gentx(g) == vectors.gentx_of(era, raw)
+        assert bytes(g.tx_id) == _decode(era, raw).tx_id()
+
+
+def test_the_block_tx_parts_are_the_era_decoders() -> None:
+    """Shelley to Babbage are registered at import; Conway's (m7.1.12b) still raise."""
+    for era, rules in RULES.items():
+        parts = lb._TX_PARTS[rules.era]
+        assert parts is not lb._DEFAULT_TX_PARTS[rules.era], era
+        raw = vectors._gentx_tx(era)
+        tx = _decode(era, raw)
+        body = decode_full(rules.version, "TxBody", parts.body, tx.body.original_bytes())
+        assert body.tx_id() == tx.tx_id()
+        with pytest.raises(ValueError, match="already registered"):
+            lb.register_tx_part_decoders(rules.era, era_tx_part_decoders(rules))
+    assert lb._TX_PARTS["Conway"] is lb._DEFAULT_TX_PARTS["Conway"]
+
+
+@pytest.fixture(scope="module")
+def preview_blocks() -> list[tuple[bytes, Any]]:
+    """The Alonzo blocks of the preview chunks 00000-00001, through the strict codec."""
+    lb.register_block_decoders()
+    out = []
+    for chunk in vectors.ALONZO_CHUNKS:
+        data = (vectors.IMMUTABLE / f"{chunk:05d}.chunk").read_bytes()
+        sec = (vectors.IMMUTABLE / f"{chunk:05d}.secondary").read_bytes()
+        offs = [int.from_bytes(sec[i : i + 8]) for i in range(0, len(sec), 56)] + [len(data)]
+        for i in range(len(offs) - 1):
+            raw = data[offs[i] : offs[i + 1]]
+            blk, value = decode_full(Version(0), "CardanoBlock", cb.decode_disk_block_strict, raw)
+            if blk.era_index == 5 - 1:  # Alonzo
+                out.append((blk.raw, value))
+    return out
+
+
+def test_the_preview_alonzo_blocks_decode_with_haskells_txids(preview_blocks: list) -> None:
+    """Every Alonzo block decodes with typed parts; the TxIds are the oracle's; integrity holds."""
+    from vibe.cardano.consensus.shelley.block import mk_shelley_block
+    from vibe.cardano.consensus.shelley.integrity import verify_block_integrity
+
+    preview = [r for r in ROWS if r["group"] == "preview"]
+    assert len(preview) == 2 and all(r["haskell"]["tx"]["ok"] for r in preview)
+    assert len(preview_blocks) == 432
+    txids = []
+    for raw, value in preview_blocks:
+        for t in value.block_body.txs():
+            body = decode_full(
+                alonzo_tx.ALONZO.version,
+                "TxBody",
+                lambda d: shelley_tx.decode_era_tx_body(alonzo_tx.ALONZO, d),
+                t.body,
+            )
+            txids.append(body.tx_id().hex())
+        assert verify_block_integrity(129600, mk_shelley_block(value))
+    assert txids == [r["haskell"]["tx"]["txid"] for r in preview]
+    for r in preview:
+        _check_tx("alonzo", bytes.fromhex(r["cbor"]), r["haskell"]["tx"])
+
+
+# --- 4. matchTx end to end ------------------------------------------------------------
+
+
+@cache
+def _apply_variants(n: int) -> dict[str, bytes]:
+    vec = next(
+        json.loads(x)
+        for x in vectors.APPLY_TX.read_text().splitlines()
+        if x and json.loads(x)["n"] == n
+    )
+    return dict(vectors.babbage_variants(bytes.fromhex(vec["cbor"])))
+
+
+def _apply_raw(n: int, name: str) -> bytes:
+    return _apply_variants(n)[name]
+
+
+def test_the_apply_rows_rebuild() -> None:
+    """Each ``apply_tx`` row's transaction is the generator's (the file keeps no bytes)."""
+    assert vectors.apply_row_bytes(APPLY_ROWS[0]) == _apply_raw(
+        APPLY_ROWS[0]["n"], APPLY_ROWS[0]["name"]
+    )
+    assert all(r["name"] in _apply_variants(r["n"]) for r in APPLY_ROWS)
+
+
+@pytest.mark.parametrize("row", APPLY_ROWS, ids=lambda r: f"babbage:{r['n']}:{r['name']}")
+def test_match_tx_is_haskells(row: dict) -> None:
+    """A Babbage ``GenTx`` on the Conway ledger: Haskell's ``decode`` refusal iff vibe's
+    Babbage decoder refuses; ``WrongEra`` iff ``rematch_gentx(tx, 6)`` (re-serialise, decode
+    as Conway) is ``None``; otherwise the Conway rules ran on the same TxId.
+    """
+    h = row["haskell"]
+    raw = _apply_raw(row["n"], row["name"])
+    try:
+        g = decode_full(MIN_VERSION, "GenTx", gt.decode_gentx, vectors.gentx_of("babbage", raw))
+    except DecoderError:
+        assert h["stage"] == "decode"
+        return
+    assert h["stage"] != "decode"
+    matched = gt.rematch_gentx(g, 6)
+    assert (matched is None) == h["wrong_era"]
+    assert h["err_cbor"] or h["accepted"]
+    if matched is not None:
+        assert matched.era_index == 6 and matched.tx_id == g.tx_id
+        if h["accepted"]:
+            assert bytes(matched.tx_id).hex() == h["txid"]
+
+
+@pytest.mark.parametrize("era", ["shelley", "allegra", "mary", "alonzo"])
+def test_match_tx_other_eras_need_the_oracle_op(era: str) -> None:
+    pytest.skip(
+        f"the ledger oracle's apply_tx takes no {era} GenTx (LedgerOracle/Ledger.hs decodeGenTx);"
+        f" the op is {APPLY_TX_OP_CARD}'s"
+    )

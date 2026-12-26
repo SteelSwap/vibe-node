@@ -787,11 +787,11 @@ Held for later, each with its owner:
 
 **Haskell does:** decodes every element with the era's typed decoder (`TxBody`, `TxWits`, `TxAuxData`) inside a `withSlice` per segment, keeps each element's original bytes in its `MemoBytes`, and hashes the segments' slices.
 
-**Delta:** `vibe.cardano.ledger.eras.{shelley,alonzo}.block_body` decode the segments, the aux-data and IsValid index checks and the body/witness count with Haskell's acceptance, order, offsets and texts (202 frozen 11.2.4 oracle rows), but each transaction part is only checked to be one well-formed CBOR item and kept as its slice (`SegWitTx`, `AlonzoSegWitTx`). The strict codec registration (`vibe.cardano.ledger.eras.block.register_block_decoders`) passes each part to the era's `TxPartDecoders`; until the Conway decoders (m7.1.12b) and the Shelley to Babbage ones (m7.1.15) are registered there, the first part raises `NotImplementedError` naming that module, so the strict codec never accepts a transaction Haskell would reject. A body with no transactions decodes in full.
+**Delta:** `vibe.cardano.ledger.eras.{shelley,alonzo}.block_body` decode the segments, the aux-data and IsValid index checks and the body/witness count with Haskell's acceptance, order, offsets and texts (202 frozen 11.2.4 oracle rows), but each transaction part is only checked to be one well-formed CBOR item and kept as its slice (`SegWitTx`, `AlonzoSegWitTx`). The strict codec registration (`vibe.cardano.ledger.eras.block.register_block_decoders`) passes each part to the era's `TxPartDecoders`. Shelley to Babbage are registered (m7.1.15a): each part goes through the era's own decoder at its `eraProtVerLow` (`vibe.cardano.ledger.eras.shelley.tx.era_tx_part_decoders`), and the 432 Alonzo blocks of the preview fixture decode that way with the oracle's TxIds. Until the Conway decoders (m7.1.12b) are registered, the first Conway part raises `NotImplementedError` naming that module, so the strict codec never accepts a transaction Haskell would reject. A body with no transactions decodes in full. The parts are still kept as their slices; the typed values are checked and dropped.
 
-**Implications:** the body hash and size, which storage (M7.2.2, M7.2.7) and `blockMatchesHeader` (M7.3.8c) need, are exact today for every Shelley-based era: they are computed from the original segment bytes and equal the header's on all 892 Haskell-adopted fixture blocks. Anything that needs the typed transactions waits on 1.12b and 1.15. Nothing calls these decoders on a live path.
+**Implications:** the body hash and size, which storage (M7.2.2, M7.2.7) and `blockMatchesHeader` (M7.3.8c) need, are exact today for every Shelley-based era: they are computed from the original segment bytes and equal the header's on all 892 Haskell-adopted fixture blocks. Anything that needs the typed Conway transactions waits on 1.12b. Nothing calls these decoders on a live path.
 
-**Status:** open; the Conway half is owned by m7.1.12b (VNODE-534), the Shelley to Babbage half by m7.1.15.
+**Status:** closed for Shelley to Babbage (m7.1.15a, VNODE-721); open for Conway, owned by m7.1.12b (VNODE-534).
 
 **Discovered during:** M7.1.12a (block-body-segments)
 
@@ -1055,6 +1055,8 @@ Held for later, each with its owner:
 
 **Implications:** a validity disagreement: vibe would accept a transaction, or a block carrying one, that the Haskell node refuses at decode. The output rows are strict xfails in `tests/conformance/divergences/serialization.toml` (wave I review block of m7.1.8); M7.1.11 holds the body and auxiliary-data rows. They XPASS against fork main plus c277475.
 
+Shelley to Babbage (m7.1.15a) do not depend on the fork here: their era rules refuse a null under any body key (Allegra's `()` mint aside), witness key or tag-259 auxiliary-data key before the fork runs, and the 11.2.4 oracle agrees on all 95 "body key k null" and 45 "witness key k null" probe rows.
+
 **Status:** open until the VNODE-686 repin; the fork fix is pushed, PR not opened.
 
 **Discovered during:** wave I adversarial review of M7.1.8 and M7.1.11 (oracle probes).
@@ -1304,3 +1306,23 @@ Held for later, each with its owner:
 **Status:** API ported (m7.1.13a, VNODE-718); wiring held for M7.8.9, eras for M7.1.15a and M7.1.13b (milestones, "Held off", Wave K).
 
 **Discovered during:** M7.1.13a gentx-codecs
+
+---
+
+## Serialization — Shelley to Babbage transactions: the fork's shared part decoders, with each era's own rules checked first
+
+**Spec reference:** Haskell: `DecCBOR (Annotator (ShelleyTx l era))` (`vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Tx.hs:185-197`), `DecCBOR (Annotator (AlonzoTx l era))` (`vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Tx.hs:577-604`), the eras' `TxBody`, `TxWits` and `TxAuxData` decoders (`Shelley/TxBody.hs`, `Allegra/TxBody.hs`, `Mary/TxBody.hs`, `Alonzo/TxBody.hs:472-498`, `Babbage/TxBody.hs`, `Alonzo/TxWits.hs:668-781`, `Alonzo/TxAuxData.hs:261-300`), `decodeSparse` (`libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Coders.hs:545-654`); `eraProtVerLow` (`libs/cardano-ledger-core/internal/Cardano/Ledger/Internal/Definition/Era.hs:87-141`).
+
+**Era:** Shelley, Allegra, Mary, Alonzo, Babbage
+
+**Spec says:** each era's CDDL lists its own `transaction_body` keys, witness keys and `auxiliary_data` forms.
+
+**Haskell does:** each era has its own decoder. Shelley requires the ttl and has keys 0-7. Allegra has keys 0-9, where key 9 is `()` (decoded by `decodeNull`). Mary's key 9 is the mint. Alonzo adds 11, 13, 14 and 15, and Babbage adds 16, 17 and 18. Shelley and Allegra values are `Coin`. Alonzo's witness set refuses PlutusV2 and V3 scripts element by element (`mkPlutusScript`), and Babbage's refuses V3. Tag-259 auxiliary data checks each Plutus key's version before its value (`guardPlutus`). Every part decodes at the era's `eraProtVerLow`.
+
+**Delta:** the pycardano fork has one `TransactionBody`, one witness set and one auxiliary-data decoder for every era, gated by version. They accept the union. `vibe.cardano.ledger.eras.shelley.tx.EraTxRules` and its walks check each era's table over the raw map first: keys, required keys, duplicates, the null rule, Allegra's unit mint, coin-only outputs, witness keys, Plutus languages, aux forms and `guardPlutus`. Then the fork decodes the same bytes (for Allegra, without a null key 9). A refusal in the walk carries a Haskell offset. A refusal in the fork carries the fork's offset and text (text-only, held off). What the pinned fork cannot judge raises `NotImplementedError` naming VNODE-687: genesis delegation and MIR certificates, and protocol-parameter updates.
+
+**Implications:** the verdict is Haskell's on 5805 oracle rows, as `tx` and as `gentx`, apart from 38 strict xfails: 20 that have no verdict (VNODE-687) and 18 known fork defects (VNODE-686). It also agrees on 2398 `matchTx` rows (a Babbage `GenTx` on the Conway ledger). An exploratory 20,000-row run with other seeds found no other disagreement. When the fork's own era gating changes (a repin), the 19 rule mutants in `test_pre_conway_tx.py` show which rule became redundant.
+
+**Status:** open (by design while D-I1 holds). The VNODE-687 rows close with the M7.1.4e repin.
+
+**Discovered during:** M7.1.15a (pre-conway-tx-decoders)

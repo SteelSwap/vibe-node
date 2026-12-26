@@ -63,9 +63,12 @@ GUARDED = (
     "ledger/core/state_codec.py",  # m7.1.9: the certificate decoder's pool-params leaf
     "ledger/eras/allegra",
     "ledger/eras/alonzo",
+    "ledger/eras/babbage/tx.py",  # m7.1.15a
     "ledger/eras/block.py",
     "ledger/eras/conway",
+    "ledger/eras/mary/tx.py",  # m7.1.15a
     "ledger/eras/shelley/block_body.py",
+    "ledger/eras/shelley/tx.py",  # m7.1.15a
     "protocol",
     "serialization/ns.py",
     "serialization/cardano_block.py",

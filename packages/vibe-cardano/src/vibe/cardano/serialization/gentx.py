@@ -13,10 +13,13 @@ included (``N``:288-316).
 Per-era registry (m7.1.13a). Each Shelley-based era's transaction codec is
 registered once by the module that owns it (:func:`register_gentx_era`):
 Conway (index 6) here, from m7.1.11's ``decode_conway_tx`` and
-``ConwayTx.to_cbor``; Shelley to Babbage (1-5) by m7.1.15a
-(pre-conway-tx-decoders); Dijkstra (7) by m7.1.13b (dijkstra-gentx). Until then
-a well-formed envelope of such an era raises ``NotImplementedError`` naming the
-owner: that is no verdict. Byron (index 0) is a different codec (a
+``ConwayTx.to_cbor``; Shelley to Babbage (1-5) here too, from m7.1.15a's era
+decoders (``ledger/eras/<era>/tx.py``, each at its ``eraProtVerLow``) and
+``ShelleyTx.to_cbor`` / ``AlonzoTx.to_cbor``; Dijkstra (7) by m7.1.13b
+(dijkstra-gentx). Until then a well-formed Dijkstra envelope raises
+``NotImplementedError`` naming the owner: that is no verdict. So does a
+pre-Conway transaction the pinned pycardano fork cannot judge (a genesis
+delegation or MIR certificate, a protocol-parameter update: VNODE-687). Byron (index 0) is a different codec (a
 ``MempoolPayload`` list, not tag 24) and raises ``ByronBlockNotSupported``
 after its one structural check (M7.4.27 / M7.2.13).
 
@@ -169,7 +172,8 @@ class _EraCodec:
     encode_tx: TxEncoder
 
 
-# Which module registers each Shelley-based era (the error raised until it does).
+# Which module registers each Shelley-based era (the error raised until it does; Shelley
+# to Babbage and Conway are registered at import, below).
 _OWNER = {
     CardanoEra.SHELLEY: "m7.1.15a pre-conway-tx-decoders",
     CardanoEra.ALLEGRA: "m7.1.15a pre-conway-tx-decoders",
@@ -429,4 +433,27 @@ def _register_conway() -> None:
     register_gentx_era(CardanoEra.CONWAY, decode_conway_tx, ConwayTx.to_cbor)
 
 
+def _register_pre_conway() -> None:
+    """Shelley to Babbage (indices 1-5): m7.1.15a's era decoders and Haskell's re-encodings.
+
+    Haskell: ``Tx TopTx era`` is ``ShelleyTx`` for Shelley, Allegra and Mary (decoder
+    ``DecCBOR (Annotator (ShelleyTx l era))``, Shelley/Tx.hs:185-197; encoder
+    ``EncCBOR (ShelleyTx l era)``, :294-303) and ``AlonzoTx`` for Alonzo and Babbage
+    (Alonzo/Tx.hs:577-604; ``toCBORForMempoolSubmission``, :540-564), each decoded at
+    the era's ``eraProtVerLow``.
+    """
+    from vibe.cardano.ledger.eras.allegra.tx import decode_allegra_era_tx
+    from vibe.cardano.ledger.eras.alonzo.tx import AlonzoTx, decode_alonzo_era_tx
+    from vibe.cardano.ledger.eras.babbage.tx import decode_babbage_era_tx
+    from vibe.cardano.ledger.eras.mary.tx import decode_mary_era_tx
+    from vibe.cardano.ledger.eras.shelley.tx import ShelleyTx, decode_shelley_era_tx
+
+    register_gentx_era(CardanoEra.SHELLEY, decode_shelley_era_tx, ShelleyTx.to_cbor)
+    register_gentx_era(CardanoEra.ALLEGRA, decode_allegra_era_tx, ShelleyTx.to_cbor)
+    register_gentx_era(CardanoEra.MARY, decode_mary_era_tx, ShelleyTx.to_cbor)
+    register_gentx_era(CardanoEra.ALONZO, decode_alonzo_era_tx, AlonzoTx.to_cbor)
+    register_gentx_era(CardanoEra.BABBAGE, decode_babbage_era_tx, AlonzoTx.to_cbor)
+
+
 _register_conway()
+_register_pre_conway()
