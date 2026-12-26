@@ -1603,7 +1603,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** `network/blockfetch_decision.py` follows Haskell, and `test_fetch_decision_vectors.py` checks it against Haskell's own `fetchDecisions` on 720 inputs. Nothing changes on a running node until m7.7.12 wires the decision in.
 
-**Status:** ported in m7.7.10 (VNODE-547). Wiring in and the live check against two Haskell nodes: m7.7.12 (VNODE-567).
+**Status:** ported in m7.7.10 (VNODE-547). The loop that calls it with the registries' per-peer state is ported in m7.7.12a (VNODE-567, `test_blockfetch_logic.py` runs `blockFetchExample1` with real fetch clients). Wiring in and the live check against two Haskell nodes: the m7.7.12 cutover (VNODE-567).
 
 **Discovered during:** m7.7.10 (VNODE-547)
 
@@ -1619,11 +1619,11 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Haskell does:** the 11.2.4 node runs in Praos mode, where the fetch mode is always `PraosFetchMode` and the Genesis decision (`Decision/Genesis.hs`) is never called. The block-fetch interface passes an empty Peras weight snapshot, so the comparisons always take their `isEmptyPerasWeightSnapshot` branch.
 
-**Delta:** only the Praos decision and the empty-snapshot branches are ported. `read_fetch_mode_default` still returns `GenesisFetchMode` in Genesis mode, as `mkReadFetchMode` does, but there is no decision for it. The node still fetches through `PeerManager`'s range queues (`_RangeTracker`). The pure decision has no caller yet.
+**Delta:** only the Praos decision and the empty-snapshot branches are ported. `read_fetch_mode_default` still returns `GenesisFetchMode` in Genesis mode, as `mkReadFetchMode` does, but there is no decision for it: `fetch_decisions_for_state_snapshot` (m7.7.12a) raises `NotImplementedError` on a Genesis snapshot. The node still fetches through `PeerManager`'s range queues (`_RangeTracker`). The decision loop (`blockfetch_state.py`, `blockfetch_logic.py`, m7.7.12a) calls the decision, but the node does not run the loop yet.
 
 **Implications:** none until a Genesis-mode or Peras-enabled node is the target. Then the Genesis decision and the weighted comparisons must be ported. Until m7.7.12, the block-fetch gaps above (the range queues, the unbounded initiator budget) still apply.
 
-**Status:** open, assigned: m7.7.12 (VNODE-567) wires the decision loop in and replaces `_RangeTracker`. Genesis and Peras: not scheduled (not in 11.2.4).
+**Status:** open, assigned: the loop is ported in m7.7.12a (VNODE-567); the m7.7.12 cutover (VNODE-567) runs it in the node and replaces `_RangeTracker`. Genesis and Peras: not scheduled (not in 11.2.4). The Genesis variants of the `blockFetchExample` properties (`prop_blockFetchStatic*Genesis`, `prop_terminateGenesis`) are not transcribed for the same reason.
 
 **Discovered during:** m7.7.10 (VNODE-547)
 
@@ -1821,5 +1821,45 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept. M7.7.12 may hand the client a `TVar` control message, which would remove the poll.
 
 **Discovered during:** M7.7.9b (VNODE-705)
+
+---
+
+## Networking — the fetch-client registries' `throwTo` and `uninterruptibleMask` on OS threads
+
+**Spec reference:** Haskell: `bracketFetchClient` and `bracketSyncWithFetchClient` (ouroboros-network f4bf3dd0, `ouroboros-network/lib/Ouroboros/Network/BlockFetch/ClientRegistry.hs:75-257`), `bracketKeepAliveClient` (`ouroboros-network/lib/Ouroboros/Network/KeepAlive/Registry.hs:43-96`); `throwTo` and `uninterruptibleMask` (io-classes `MonadThrow`, `MonadFork`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** the chain-sync side ends a peer's fetch client by setting its status to `Shutdown` and waiting at most 300 s (1 s after an exception) for it to finish; then it `throwTo`s it. The keep-alive side `throwTo`s the fetch client at once and marks it dying. Each unregister waits for the fetch client under `uninterruptibleMask_`, so no asynchronous exception can cut the wait short. GHC delivers a `throwTo` at the target's next safe point, including while it blocks in an STM `retry` or `threadDelay`.
+
+**Delta:** vibe's registries run on OS threads with `vibe.core.stm`. `throwTo` is `PyThreadState_SetAsyncExc` (`resource_registry._throw_to`), which takes effect at the target's next bytecode: a thread inside a blocking C call (a long `time.sleep`, a socket read without a timeout) sees it only when the call returns. An STM retry wakes on every commit and at least once a second, so a thread blocked in `atomically` sees it within a second. `uninterruptibleMask_` is emulated: the unregister wait catches an asynchronous exception thrown at the waiting thread, keeps the first, waits again, and raises it after the cleanup. `timeout` and `registerDelay` are one timer thread that writes a `TVar` (`vibe.core.timer`).
+
+**Implications:** the outcome of every step of `unit_bracketSyncWithFetchClient` is Haskell's (`test_blockfetch_client_registry.py`). A fetch client that blocks in C for longer than a timeout is stopped late, not never; the clients the cutover registers run on an asyncio loop whose waits are short. No verdict on blocks, transactions or the tip depends on it.
+
+**Status:** kept. The cutover (m7.7.12) must run each registered client so its waits return within a second.
+
+**Discovered during:** m7.7.12a (VNODE-567)
+
+---
+
+## Networking — the decision loop wakes only on a `TVar` commit
+
+**Spec reference:** Haskell: `readStateVariables` and `fetchLogicIteration` (ouroboros-network f4bf3dd0, `ouroboros-network/lib/Ouroboros/Network/BlockFetch/State.hs:122-199`, `:385-441`), `BlockFetchConsensusInterface` (`ouroboros-network/api/lib/Ouroboros/Network/BlockFetch/ConsensusInterface.hs`), whose readers are `STM m` actions.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** the loop blocks in one `atomically` until the current chain's head, a candidate's head, a peer's status or the chain comparison's fingerprint changes. Every one of those is a `TVar` (ChainDB's `cdbChain`, chain-sync's candidate variables), so any change wakes it.
+
+**Delta:** vibe's STM retry wakes on a commit through `vibe.core.stm` (and re-checks once a second). The interface's readers take the transaction (`read_current_chain(tx)` and the rest), so they are STM reads as in Haskell; a reader that returns state changed outside `vibe.core.stm`, such as the current ChainDB's lock-guarded chain, is seen only at the next commit or the one-second re-check.
+
+**Implications:** a candidate or current chain that is not a `TVar` delays the next fetch decision by up to a second. That is a timing difference, not a different decision, but it slows sync and block propagation.
+
+**Status:** open, assigned: the m7.7.12 cutover (VNODE-567) binds the interface to `TVar`s (the ChainDB's current chain, the chain-sync candidates).
+
+**Discovered during:** m7.7.12a (VNODE-567)
 
 ---
