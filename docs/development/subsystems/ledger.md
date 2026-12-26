@@ -3928,6 +3928,18 @@ of exactly 0.5.
 | Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`. | M7.4.20b (VNODE-695; Elder, 2026-12-25) |
 | `queryRatifyState`, and `queryCommitteeMembersState` whenever it needs the next committee, must finish a still-pulsing pulser, which runs RATIFY. *Done in M7.4.16b:* every pulser carries `rules.ratify.ratify_transition`, so both finish it as Haskell does; the stake queries still never force RATIFY. | Done (M7.4.16b, VNODE-662) |
 
+### Genesis initial state (m7.4.18)
+
+`createInitialState` and `injectIntoTestState` (cardano-ledger 8af7a3a9, Shelley and Conway `Transition.hs`) are ported in `vibe.cardano.ledger.eras.conway._transition`; the genesis payload types and their `FromJSON` texts in `ledger/core/_ledger_json.py`. The devnet path that uses them (the era translations, m7.3.15, and `protocolInfoCardano`, m7.3.16) is the [gap entry](../../specs/gap-analysis.md) "Genesis initial state — the devnet epoch-0 state comes from the era translations".
+
+Verification (wave V), item by item:
+
+* **The initial state against Haskell's, byte for byte.** `tests/conformance/test_genesis_block0_state.py` builds `pInfoInitLedger` from the 11.2.4 `conway` devnet's `env/`, applies the devnet's empty block 0 through the M7.4.25 glue (`tickThenApply` and `tickThenReapply`), and requires the snapshot `state` file (the `ExtLedgerState` with the whole `NewEpochState`) and the `tables` file to equal what db-analyser 11.2.4 wrote after block 0 (`vectors/block/devnet-conway-chain/snapshot/0_db-analyser`). Mutants killed: no `resetStakeDistribution`, no DRep and delegation injection, no `alonzoInjectCostModels`. This closes EPOCH-16.
+* **GenesisSpec.** The golden (`conway-genesis.json` equals `expectedConwayGenesis`) was already ported; `prop "Upgrades"` (`propConwayPParamsUpgrade`, GenesisSpec.hs:28, 43-60) is a Hypothesis property over random Babbage parameters and random `UpgradeConwayPParams` (`packages/vibe-cardano/tests/genesis/test_conway_pparams_upgrade.py`), which also checks the Babbage fields `upgradeConwayPParams` keeps (PParams.hs:1098-1140). Mutants killed: the DRep deposit taken from the action deposit, `tau` from `rho`, the Babbage cost models winning over the upgrade's PlutusV3 model.
+* **DelegSpec "Transition creates the delegations correctly"** (DelegSpec.hs:595-612): `injectStakeCredentials` against three `DelegStake` certificates, PV 9 to 11 (`test_deleg_spec_imp.py`). Mutant killed: the pool's delegator set not updated.
+
+Not in this module: the pre-Conway PParams JSON goldens (DEFER-LOW) and the genesis and topology syntax-error texts (M7.2.10c, M7.4.27) are held rows in the [milestones](../milestones.md#held-off-with-owner-and-tracking).
+
 ### Staking certificates: Conway DELEG and Shelley POOL (m7.4.10)
 
 The two certificate rules below the Conway CERT rule, on `vibe.cardano.ledger.small_steps`,
@@ -4012,7 +4024,7 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 | Conway `DelegSpec` "Twice the same certificate" (`OSet` in the body). Through the oracle's `applyTx`, a body whose certificate set holds two byte-identical certificates fails at the decode stage at PV 9, 10 and 11; two different certificates with the same effect reach DELEG/POOL and agree with vibe. | M7.1.9 |
 | Conway `DelegSpec` "unregistered and reregistered DRep" (treasury withdrawals ratified; GOVCERT is M7.4.11's, done) | M7.4.17 |
 | Conway `DelegSpec` "Delegate vote and unregister after hardfork" | M7.4.17, M7.4.23, M7.4.15 |
-| Conway `DelegSpec` "Transition creates the delegations" | M7.4.18 |
+| Conway `DelegSpec` "Transition creates the delegations" (DelegSpec.hs:595-612) | done in M7.4.18 (wave V): `test_transition_creates_the_delegations_correctly`, PV 9 to 11 |
 | Shelley `PoolSpec` "owner w/o a vkey witness" (UTXOW) | M7.4.8 |
 | Shelley `PoolSpec` "Two Pools", Babbage `PoolSpec` "Pool to pool member rewards" (reward events) | M7.4.15 |
 | Pre-Conway DELEGS/DELPL/Shelley DELEG | DEFER-LOW |

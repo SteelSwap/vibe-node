@@ -19,8 +19,8 @@ Not transcribed, with their owners:
   not ratified: GOVCERT (M7.4.11), RATIFY and ENACT (M7.4.17).
 * "Delegate vote and unregister after hardfork" (DelegSpec.hs:396-444): a hard fork
   enacted by governance (M7.4.17, M7.4.23) and a reward (M7.4.15).
-* "Transition creates the delegations correctly" (DelegSpec.hs:595-612):
-  ``injectStakeCredentials`` of the Shelley genesis staking (M7.4.18).
+* *Done in wave V (M7.4.18):* "Transition creates the delegations correctly"
+  (DelegSpec.hs:595-612), ``test_transition_creates_the_delegations_correctly``.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ import pytest
 from vibe.cardano.core_types import ScriptHash
 from vibe.cardano.ledger.core.base_types import Mismatch
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import credential_hash, script_hash_obj
+from vibe.cardano.ledger.core.credential import credential_hash, key_hash_obj, script_hash_obj
 from vibe.cardano.ledger.eras.conway.rules.deleg import (
     DelegateeDRepNotRegisteredDELEG,
     DelegateeStakePoolNotRegisteredDELEG,
@@ -231,6 +231,37 @@ def _set_pparams(imp: Imp, pp: object) -> None:
         es.es_l_state, ls_utxo_state=dataclasses.replace(us, utxos_gov_state=gov)
     )
     imp.nes = dataclasses.replace(imp.nes, nes_es=dataclasses.replace(es, es_l_state=ls))
+
+
+@PVS
+def test_transition_creates_the_delegations_correctly(pv: int) -> None:
+    """DelegSpec.hs:595-612 (M7.4.18): ``injectStakeCredentials Testnet (EmbeddedInjection
+    stake)`` (Conway Transition.hs:214-237) on the state with two pools and three
+    registered accounts gives the pools' state (``psStakePools``, with the delegators) and
+    the accounts' pool delegations that three ``DelegTxCert (DelegStake pool)`` give.
+    """
+    from vibe.cardano.ledger.core.base_types import Network
+    from vibe.cardano.ledger.eras.conway import _transition as T
+    from vibe.cardano.ledger.eras.shelley.genesis import EmbeddedInjection
+
+    imp = Imp(pv)
+    pool1, pool2 = imp.fresh_key_hash(), imp.fresh_key_hash()
+    imp.register_pool(pool1)
+    imp.register_pool(pool2)
+    d1, d2, d3 = imp.fresh_key_hash(), imp.fresh_key_hash(), imp.fresh_key_hash()
+    for kh in (d1, d2, d3):
+        imp.register_stake_credential(key_hash_obj(kh))
+    nes = imp.nes
+    stake = EmbeddedInjection(((d1, pool1), (d2, pool1), (d3, pool2)))
+    updated = T.inject_stake_credentials(Network.TESTNET, None, stake, nes)
+    for kh, pool in ((d1, pool1), (d2, pool1), (d3, pool2)):
+        imp.submit(ConwayDelegCert(key_hash_obj(kh), DelegStake(pool)))
+    pools = updated.nes_es.es_l_state.ls_cert_state.pstate.ps_stake_pools
+    assert dict(imp.pstate.ps_stake_pools) == dict(pools)
+    accounts = updated.nes_es.es_l_state.ls_cert_state.dstate.ds_accounts.accounts_map
+    for kh, pool in ((d1, pool1), (d2, pool1), (d3, pool2)):
+        assert accounts[key_hash_obj(kh)].stake_pool_delegation == pool
+        assert accounts[key_hash_obj(kh)] == imp.accounts[key_hash_obj(kh)]
 
 
 # -- Delegate stake -----------------------------------------------------------------------
