@@ -201,3 +201,60 @@ def test_byron_has_no_get_header_or_header_is_ebb_yet() -> None:
         HardForkBlock(CardanoEra.BYRON, object()).get_header()
     with pytest.raises(ByronBlockNotSupported):
         HardForkHeader(CardanoEra.BYRON, object()).header_is_ebb()
+
+
+def test_the_immutable_codec_rewrites_haskells_chunks_byte_for_byte(
+    chain: list[ChainBlock],
+) -> None:
+    """``appendBlock`` of the 109 decoded blocks through :class:`HardForkImmutableCodec`
+    (m7.6.9c) writes the 37 chunk, primary and secondary files Haskell's
+    db-synthesizer wrote; reopening with ``ValidateAllChunks`` streams the same
+    blocks back as ``HardForkBlock`` with Haskell's headers.
+
+    ``encodeDiskHfcBlock`` (N:159-180), ``getHfcBinaryBlockInfo`` (N:224-248),
+    ``reconstructHfcNestedCtxt`` (N:211-222) and the chunk parser's framing of
+    one block (``disk_block_size``).
+    """
+    from vibe.cardano.storage.immutable_db.api import iterator_to_list, stream_all
+    from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info
+    from vibe.cardano.storage.immutable_db.impl import ImmutableDbArgs
+    from vibe.cardano.storage.immutable_db.impl import open_db as open_immutable_db
+    from vibe.cardano.storage.immutable_db.types import ValidationPolicy
+    from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkImmutableCodec
+
+    codec = HardForkImmutableCodec()
+    fs = SimHasFS()
+
+    def args(policy: ValidationPolicy) -> ImmutableDbArgs:
+        return ImmutableDbArgs(
+            has_fs=fs,
+            chunk_info=cardano_chunk_info(5),
+            codec_config=codec,
+            check_integrity=lambda _b: False,
+            validation_policy=policy,
+            spawn=None,
+        )
+
+    db = open_immutable_db(args(ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK))
+    for b in chain:
+        db.append_block(codec.decode_disk(b.raw))
+    db.close_db()
+    haskell = sorted((CHAIN / "immutable").iterdir())
+    assert sorted(fs.list_directory(mk_fs_path([]))) == [p.name for p in haskell]
+    for p in haskell:
+        with with_file(fs, mk_fs_path([p.name]), ReadMode()) as h:
+            mine = fs.h_get_some(h, fs.h_get_size(h) + 1) if fs.h_get_size(h) else b""
+        assert mine == p.read_bytes(), p.name
+    # check_integrity is False: every block must pass on its CRC alone.
+    db = open_immutable_db(args(ValidationPolicy.VALIDATE_ALL_CHUNKS))
+    try:
+        got = iterator_to_list(stream_all(db, BlockComponent.GET_BLOCK))
+        assert [type(x) for x in got] == [HardForkBlock] * len(chain)
+        assert [x.get_header_fields().hash for x in got] == [b.hash for b in chain]
+        headers = iterator_to_list(stream_all(db, BlockComponent.GET_HEADER))
+        assert headers == [x.get_header() for x in got]
+        assert iterator_to_list(stream_all(db, BlockComponent.GET_NESTED_CTXT)) == [
+            NestedCtxt(6)
+        ] * len(chain)
+    finally:
+        db.close_db()
