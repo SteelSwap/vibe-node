@@ -21,8 +21,13 @@ layer (a header, a block, a transaction) are passed over with :func:`skip`,
 and are checked by the full decode once the item is complete.
 
 ``cborg`` accepts the non-canonical (wider than needed) encodings of an
-argument in every primitive used here; only ``decodeWord16`` and
-``decodeWord32`` check that the value fits.
+argument in every primitive used here; only ``decodeWord8``, ``decodeWord16``
+and ``decodeWord32`` check that the value fits.
+
+The rule for every primitive: it accepts at least what the full decoder
+(``vibe.cardano.binary`` at version 0, ``cborg``'s rules) accepts at that head,
+never more strictly, since the full decode still runs on the complete item and
+decides. A check stricter than ``cborg`` would drop a message Haskell accepts.
 """
 
 from __future__ import annotations
@@ -35,13 +40,17 @@ from vibe.core.protocols.cbor_framing import CborFramingError, CborHead
 __all__ = [
     "PrefixDecodeFailure",
     "decode_bool",
+    "decode_integer",
     "decode_list_len",
     "decode_list_len_indef",
     "decode_list_len_of",
     "decode_list_len_or_indef",
+    "decode_map_len",
     "decode_sequence_len_indef",
     "decode_sequence_len_n",
+    "decode_string",
     "decode_word",
+    "decode_word8",
     "decode_word16",
     "decode_word32",
     "fail",
@@ -50,7 +59,12 @@ __all__ = [
 ]
 
 _UINT = 0
+_NINT = 1
+_BYTES = 2
+_TEXT = 3
 _ARRAY = 4
+_MAP = 5
+_TAG = 6
 _SIMPLE = 7
 _INDEF = -1
 
@@ -111,6 +125,19 @@ def decode_word(head: CborHead) -> int:
     return head[2]
 
 
+def decode_word8(head: CborHead) -> int:
+    """``decodeWord8``: an unsigned integer that fits in 8 bits, at any width.
+
+    The full decoder's ``decode_word8`` (``vibe.cardano.binary.reader``,
+    cborg ``decodeWord8``, Decoder.hs:1688-1689) takes ``0x18 0x01`` and
+    rejects ``0x19 0x01 0x00``.
+    """
+    w = decode_word(head)
+    if w > 0xFF:
+        fail(f"expected word8, got {w}")
+    return w
+
+
 def decode_word16(head: CborHead) -> int:
     """``decodeWord16``: an unsigned integer that fits in 16 bits."""
     w = decode_word(head)
@@ -132,6 +159,49 @@ def decode_bool(head: CborHead) -> bool:
     if head[0] != _SIMPLE or head[1] not in (20, 21):
         fail(f"expected bool, got head {head}")
     return head[1] == 21
+
+
+def decode_map_len(head: CborHead) -> int:
+    """``decodeMapLen``: a definite-length map head; returns its length.
+
+    An indefinite map (``0xbf``) fails, as cborg's ``decodeMapLen``
+    (Decoder.hs:1499-1500) does.
+    """
+    if head[0] != _MAP or head[2] == _INDEF:
+        fail(f"expected map len, got head {head}")
+    return head[2]
+
+
+def decode_string(head: CborHead) -> None:
+    """``decodeString``: a definite-length text string head (major type 3).
+
+    Below protocol version 12, the version the N2C codecs decode at, cborg's
+    ``decodeString`` takes only a definite text string (Decoder.hs:1555-1560;
+    ``vibe.cardano.binary.reader.CborReader.decode_string``). The text itself
+    is not checked here: the UTF-8 test is the full decode's.
+    """
+    if head[0] != _TEXT or head[2] == _INDEF:
+        fail(f"expected string, got head {head}")
+
+
+def decode_integer(head: CborHead) -> Generator[None, CborHead]:
+    """``decodeInteger``: an unsigned or negative integer, or a bignum.
+
+    Major type 0 or 1, at any width; or the one-byte bignum tag ``0xc2``
+    (positive) / ``0xc3`` (negative) followed by a definite byte string. This
+    is the full decoder's rule (``vibe.cardano.binary.reader.decode_integer``,
+    cborg ``decodeInteger``, Decoder.hs:1459-1460, which matches the tag and
+    its byte string as one token, so a wrong item after the tag fails).
+    """
+    major, ai, arg = head
+    if major in (_UINT, _NINT):
+        return
+    if major == _TAG and ai == arg and arg in (2, 3):
+        payload = yield
+        if payload[0] != _BYTES or payload[2] == _INDEF:
+            fail(f"expected integer, got bignum payload head {payload}")
+        return
+    fail(f"expected integer, got head {head}")
 
 
 def skip(head: CborHead) -> Generator[None, CborHead]:

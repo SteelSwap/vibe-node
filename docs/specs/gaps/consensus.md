@@ -1764,6 +1764,26 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 ---
 
+## Consensus — Byron headers have no tiebreaker view or tentative header view (DEFER-LOW)
+
+**Spec reference:** none (consensus). Haskell: `mkPBftTiebreakerView` and the `ConsensusProtocol (PBft c)` instance (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Protocol/PBFT.hs:144-170`), Byron's `BlockSupportsProtocol` (`vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Ledger/Block.hs`), `instance BlockSupportsDiffusionPipelining ByronBlock via SelectViewDiffusionPipelining` (`.../Byron/Node.hs:345-347`), `hardForkChainSel` (`vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/CanHardFork.hs:178-183`).
+
+**Era:** Byron
+
+**Spec says:** nothing.
+
+**Haskell does:** a Byron header has the PBFT tiebreaker view (`PBftTiebreakerView (headerToIsEBB hdr)`, `score IsEBB = 1`), its select view is `SelectView (blockNo hdr) view` and its tentative header view is that select view. Byron against a Shelley-based era is `NoTiebreakerAcrossEras`.
+
+**Delta:** the PBFT view, its order and `SimpleChainOrder` are ported (`consensus/protocol/pbft.py`), and so are `SelectViewDiffusionPipelining` for Byron's slot of the HFC pipelining dictionary and the Byron/Shelley `NoTiebreakerAcrossEras` rule (`consensus/hardfork/cardano/chain_sel.py`). Reading the view from a Byron header is not: vibe has no typed Byron header (the Byron block is DEFER-LOW), so `tiebreaker_view`, `select_view`, `tentative_header_view`, `header_to_is_ebb` and `get_header` raise `ByronBlockNotSupported` for era 0. The Dijkstra slot (era 7) raises `UnsupportedEra`.
+
+**Implications:** none on preview, preprod or mainnet today: their volatile chains are Conway, and the ChainDB never compares a Byron header. A node syncing Byron from genesis through the ported ChainSel needs the typed Byron header first.
+
+**Status:** DEFER-LOW; closes with the typed Byron block.
+
+**Discovered during:** M7.6.6b, ChainSel's Cardano instances
+
+---
+
 ## Consensus — vibe's era translations return no table diff; the diff is derived and checked against Haskell's
 
 **Spec reference:** none (consensus, UTxO-HD). Haskell: `translateLedgerStateWith` of `TranslateLedgerState` returns `LedgerState blk' DiffMK` (`HardFork/Combinator/State/Types.hs`); `translateLS` in `extendToSlot` (`HardFork/Combinator/State.hs:327-330`); `translateLedgerStateByronToShelleyWrapper` (`valuesAsDiffs . unstowLedgerTables`, `Cardano/CanHardFork.hs:342-367`), `translateLedgerStateShelleyToAllegraWrapper` (`avvmsAsDeletions`, :481-545), the Allegra … Conway wrappers (`noNewTickingDiffs`, :560-711).
@@ -1781,8 +1801,6 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 **Status:** kept (structural: vibe's LedgerDB, not the translation, owns the tables). Checked since M7.3.15 (VNODE-530; closes BHFC-5 and BHFC-9 together with the devnet items held off in `docs/development/milestones.md`).
 
 **Discovered during:** M7.3.15 (VNODE-530)
-
----
 
 ---
 

@@ -65,7 +65,8 @@ Haskell's codec decoder runs on each chunk as it arrives and fails on the first
 token that is wrong for the message, long before the item ends: a peer that sends
 `[5, ` in chain-sync `StIdle`, where only keys 0, 4 and 7 exist, is disconnected
 at once, also in a `waitForever` state. A codec that has a `prefix_check(token)`
-method (the chain-sync, block-fetch and tx-submission codecs) gives the runner
+method (the chain-sync, block-fetch and tx-submission codecs, and the N2C
+LocalTxSubmission, LocalTxMonitor and LocalStateQuery codecs) gives the runner
 its Haskell decoder in head-by-head form: a generator that `CborItemScanner` sends
 every item head as soon as the head has arrived, and that raises where the
 Haskell decoder calls `fail`. The checks are written with the `cborg` primitives

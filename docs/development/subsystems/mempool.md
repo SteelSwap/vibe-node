@@ -190,7 +190,7 @@ sequenceDiagram
 | `chainDBLedgerInterface` | `node_ledger.InterimNodeLedger` | a `TVar` at `Origin` that nothing writes: the slot stays 0 (MEMP-3, RUN-M2 open until 8.9) |
 | `NodeToNode.hs:364-374`: the V1 inbound's reader and writer | `node.miniprotocol_bundle` | `map_tx_submission_mempool_reader(txForgetValidated, get_mempool_reader(...))`, `get_mempool_writer(...)`, over a registry of the connection's own |
 | `localTxSubmissionServer`: `addLocalTxs` | `node_ledger.submit_local_tx` | the add runs in a registry thread; the reject reason is a CBOR text, not the `ApplyTxErr` (M7.8.10) |
-| `localTxMonitorServer` | `node_ledger.TxMonitorSession` | acquire = capacity and snapshot in one read, slot = `snapshotSlotNo`; `NextTx`, `HasTx`, `GetSizes` on the acquired snapshot (the codec and `AwaitAcquire` are M7.8.11's) |
+| `localTxMonitorServer` | `consensus/miniprotocol/local_tx_monitor/server.py` (M7.8.11a, was `node_ledger.TxMonitorSession`) | acquire = capacity and snapshot in one read, slot = `snapshotSlotNo`; `NextTx`, `HasTx`, `GetSizes` on the acquired snapshot, `GetMeasures` on the remaining cursor, `AwaitAcquire` until `not isSameSnapshot`; see [N2C](miniprotocols-n2c.md#localtxmonitor-server-m7811a) |
 
 ```mermaid
 flowchart LR
@@ -217,7 +217,7 @@ flowchart LR
 * the node's `txId` of each Shelley-based `GenTx` golden of `CardanoNodeToNodeVersion2` is its `GenTxId` golden, and every era's `txWireSize` is the golden's length; `wrapCBORinCBOROverhead` at each CBOR head size;
 * the twelve m7.0.10b devnet submissions (`tests/conformance/vectors/ledger/n2c_submit.jsonl`): the node's id is the recorded body hash, and 11.2.4's `gentx_txid` where it decoded the tx;
 * failing closed: every golden and every devnet submission is rejected, remote and local, over N2N (a full V1 inbound session over the Cardano codec that ends at `MsgDone` with no error) and N2C, and the snapshot stays empty;
-* with a test-only instance that accepts every tx, `snapshotHasTx`, the reader's `mempoolHasTx` and LocalTxMonitor's `HasTx` find the Conway golden by its golden id, `NextTx` and `GetSizes` report it, and the monitor answers from the acquired snapshot;
+* with a test-only instance that accepts every tx, `snapshotHasTx`, the reader's `mempoolHasTx` and LocalTxMonitor's `HasTx` (through the M7.8.11a server and codec) find the Conway golden by its golden id, `NextTx` and `GetSizes` report it, and the monitor answers from the acquired snapshot;
 * the watcher, over a test-driven ledger `TVar`: slot 0 at `Origin`, tip slot + 1 after a tip change, `TraceMempoolSynced` per sync and `TraceMempoolSyncNotNeeded` when nothing changed; its failure reaches the registry's owner;
 * the bundle hands the inbound the node's reader and writer over its own registry, closed when the server ends.
 
