@@ -351,8 +351,8 @@ Haskell encoder's own output.
 
 A result has no tag of its own: its codec is chosen by the query it answers (`encodeResult query result`), so
 every result function takes the query. Part a (VNODE-670) ports the top-level and hard-fork layers. The era results
-inside a `QueryIfCurrent` reach a hook that raises `NotImplementedError` until m7.8.13 ports
-`encodeShelleyResult`. Byron's raises `ByronBlockNotSupported` (DEFER-LOW) and Dijkstra's `UnsupportedEra`.
+inside a `QueryIfCurrent` go to the era's own codec: Shelley to Conway to `encodeShelleyResult` (m7.8.13a, next
+section), Byron's raises `ByronBlockNotSupported` (DEFER-LOW) and Dijkstra's `UnsupportedEra`.
 Part b (below) is the LSQ server over a read-only forker. The `DebugLedgerConfig` result encoder still raises
 `NotImplementedError`, but nothing reaches it: part b answers `DebugLedgerConfig` with `UnsupportedQuery`
 (DEFER-LOW, M7.4.27).
@@ -364,7 +364,7 @@ flowchart TB
   E["QueryIfCurrent: encodeEitherMismatch<br/>[result] · [[era, name] query side, [era, name] ledger side]<br/><i>Serialisation/Common.hs:534-584</i>"]
   A["QueryAnytime GetEraStart: Maybe Bound<br/>[] · [[time, slot, epoch, perasRound]]"]
   F["QueryHardFork: GetInterpreter → Summary list<br/>GetCurrentEra → EraIndex (Word8)<br/><i>HardFork/Combinator/Ledger/Query.hs:571-590</i>"]
-  S["era result hook<br/>Shelley-Conway: m7.8.13 · Byron: DEFER-LOW · Dijkstra: UnsupportedEra"]
+  S["era result hook<br/>Shelley-Conway: m7.8.13a (9 queries), the rest later m7.8.13 parts<br/>Byron: DEFER-LOW · Dijkstra: UnsupportedEra"]
   R -->|"BlockQuery"| H
   H --> E --> S
   H --> A
@@ -390,9 +390,63 @@ values and re-encode byte for byte, through the golden harness and through
 `packages/vibe-cardano/tests/network/n2c/test_lsq_result_codec.py`. The test rebuilds those values from the
 example era parameters (the dummy Byron genesis and `testShelleyGenesis`), never from the goldens. The two
 `MsgResult` payloads of the live 11.2.4 capture, `GetSystemStart` (step 1) and `GetChainPoint` (step 2), decode
-and re-encode exactly, alone and through the LocalStateQuery codec. The per-era `Result_<Era>_*` goldens stay
-strict xfails: `NotImplementedError` for Shelley to Conway (m7.8.13), `UnsupportedEra` for Dijkstra, and a missing
-codec for `Result_Byron` (DEFER-LOW, M7.4.27, VNODE-584).
+and re-encode exactly, alone and through the LocalStateQuery codec. The per-era `Result_<Era>_*` goldens of
+Shelley to Conway pass since m7.8.13a (next section). Still strict xfails: `UnsupportedEra` for Dijkstra, and a
+missing codec for `Result_Byron` (DEFER-LOW, M7.4.27, VNODE-584).
+
+## Shelley `BlockQuery` results (m7.8.13a)
+
+`encodeShelleyResult`/`decodeShelleyResult` (`Shelley/Ledger/Query.hs:891-981`) choose a result codec by the
+query constructor, with the era as a type index. Part a ports the dispatcher over every constructor vibe has a type
+for, in Haskell's order, and the results of the nine queries the vendored goldens cover (eight constructors:
+`GetLedgerPeerSnapshot` counts once per peer kind). The other 24 constructors raise `NotImplementedError` naming
+a later m7.8.13 part, on both sides and before any byte is read. The five part-c constructors (m7.8.6c) have no
+type yet. The era answers (`answerPureBlockQuery`, the lookup and traversing queries) are part b; until then the
+LSQ server still answers every Shelley-era query with `UnsupportedQuery`, so no live behaviour changes.
+
+```mermaid
+flowchart LR
+  Q["QueryIfCurrent era q<br/>[result]"] --> D["encodeShelleyResult v q<br/><i>Query.hs:891-935</i>"]
+  D -->|"GetLedgerTip"| P["encodePoint: [] · [slot, 32-byte hash]"]
+  D -->|"GetEpochNo"| W["Word64"]
+  D -->|"GetNonMyopicMemberRewards"| M["plain Map (Either Coin Credential) (Map pool Coin)<br/>definite, ascending"]
+  D -->|"GetCurrentPParams"| PP["PParams era at eraProtVerLow"]
+  D -->|"GetGenesisConfig"| G["15-field ShelleyGenesis at version 2<br/><i>LegacyShelleyGenesis.hs</i>"]
+  D -->|"GetLedgerPeerSnapshot 0/1"| L["[2 or 3, [point, magic, pools]]<br/><i>LedgerPeers/Type.hs</i>"]
+  D -->|"GetStakeDistribution2"| SD["PoolDistr at eraProtVerLow<br/>Shelley: [n, d] · Conway: tag 30"]
+  D -->|"GetMaxMajorProtocolVersion"| V["Version: Word32 in [0, 13]"]
+  D -->|"24 other constructors"| X["NotImplementedError: a later m7.8.13 part"]
+```
+
+| Module (`packages/vibe-cardano/src/vibe/cardano/…`) | Haskell counterpart (11.2.4 pins) |
+|---|---|
+| `consensus/shelley/query_result.py`: `encode_shelley_result_into`, `decode_shelley_result`, `NonMyopicMemberRewards`, the cardano-binary `Map` codec | `encodeShelleyResult`/`decodeShelleyResult`, `genesisConfigEnDecoding`, `NonMyopicMemberRewards` (`Shelley/Ledger/Query.hs:110-117, 891-999`); `decodeMapSkel`/`encodeMapSkel` (cardano-binary `FromCBOR.hs:503-538`, `ToCBOR.hs:751-777`); `MaxMajorProtVer` (`Praos/Common.hs:72-76`); `mkVersion32` (`Version.hs:82-127`) |
+| `consensus/shelley/legacy_shelley_genesis.py`: `CompactGenesis`, `compact_genesis`, `encode_`/`decode_shelley_genesis_no_extra_config` | `CompactGenesis`/`compactGenesis` (`Shelley/Ledger/Config.hs:119-147`); `encodeShelleyGenesisNoExtraConfig`/`decodeShelleyGenesisNoExtraConfig`, `activeSlotsCoeff{En,De}cCBOR` (`Shelley/Ledger/Query/LegacyShelleyGenesis.hs:23-95`) |
+| `network/peer_selection/relay_access_point.py`: `LedgerRelayAccessPoint` and its codec | `LedgerRelayAccessPoint`, `ToCBOR`/`FromCBOR` (`Ouroboros/Network/PeerSelection/RelayAccessPoint.hs:182-295`) |
+| `network/peer_selection/ledger_peers/type.py`: `LedgerBigPeerSnapshotV23`, `LedgerAllPeerSnapshotV23`, `PoolStake`, `AccPoolStake`, the snapshot, point and pool-list codecs | `LedgerPeerSnapshot`, `encode`/`decodeLedgerPeerSnapshot`, `…Point`, `…BigStakePools`, `…AllStakePools`, `PoolStake`/`AccPoolStake` (`Ouroboros/Network/PeerSelection/LedgerPeers/Type.hs:108-415`) |
+
+The era plays Haskell's `era` index. `toEraCBOR`/`fromEraCBOR` results (`PParams era`, `PoolDistr`) run at the
+era's `eraProtVerLow` (Shelley 2, Allegra 3, Mary 4, Alonzo 5, Babbage 7, Conway 9), so a `PoolDistr` stake is an
+untagged `[n, d]` before Conway and tag 30 from it. Plain `toCBOR` results run at version 0, cborg's own codec,
+with the credential under `Either` at `shelleyProtVer`. `GetGenesisConfig` is the 15-field record of
+cardano-ledger-shelley 1.18 (no `sgExtraConfig`), always at version 2. The relay port decodes as an `Int` and
+wraps modulo 2^16, as `fromIntegral` does. CDDL does not apply: `result = any` (`local-state-query.cddl:22,30`).
+
+**Evidence.** All 70 Shelley-era `Result_*` goldens pass, the 60 `cardano/…/CardanoNodeToClientVersion19` ones
+inside the hard fork envelope and the 10 bare `shelley/…/ShelleyNodeToClientVersion15` ones (a new
+`shelley/n2c/Result` golden adapter). `packages/vibe-cardano/tests/network/n2c/test_shelley_query_result_codec.py`
+rebuilds every example of `Test.Consensus.Shelley.Examples` (`Examples.hs:137-191`) from the Haskell sources
+(`mkDummyHash`, `examplePoolDistr`, `exampleNonMyopicRewards`, `testShelleyGenesis`, `emptyPParams`), never from a
+golden. The `LedgerTip` hash is vibe's header hash of the header inside each era's `cardano/disk/Block_<Era>`
+golden (`blockPoint blk`): `eba08022…3af8` for Shelley, `348cb9e6…7aa2` for Conway. The same test checks the
+Shelley/Conway rational contrast (`820101` against `d81e820101`) and the negative cases with Haskell's texts:
+`Version` 14, a 16-field genesis, an active-slot coefficient of `0 % 1`, `3 % 2` or `(-1) % 2`, a zero `k`, and
+non-canonical `NonMyopicMemberRewards` maps. `packages/vibe-cardano/tests/network/peer_selection/test_ledger_peer_snapshot_codec.py`
+covers every snapshot and relay branch: the kind/version mismatch, the three point failures, the indefinite-only
+lists, the empty `NonEmpty`, the relay length check with its missing space, the length-3 SRV that reads one
+field, tag 4, and port 65537 → 1. Still deferred to the devnet: a live 11.2.4 capture of these results
+(`infra/ledger-oracle/scripts/n2c_session_capture.py`), the only check of real genesis delegates and domain or SRV
+relays.
 
 ## Local chain-sync server (m7.8.14a)
 
@@ -501,7 +555,8 @@ which splits again:
 - `QueryIfCurrent`: a pure query from another era than the ledger's returns the `Left` mismatch. A lookup or
   traverse query returns it only when its era is later than the ledger's; for an earlier era Haskell still runs
   that era's table answer. When an era must answer, it reaches an era hook that raises `UnsupportedQuery`
-  until m7.8.13 ports the Shelley `answerPureBlockQuery` and `BlockSupportsHFLedgerQuery`.
+  until m7.8.13b ports the Shelley `answerPureBlockQuery` and `BlockSupportsHFLedgerQuery`. The result codecs
+  those answers will go out through exist since m7.8.13a.
 
 `distribExtLedgerState`'s `mustMatchNS` checks run exactly where Haskell's pattern matches force them, with
 Haskell's `"HeaderState from wrong era"` and `"AnnTip from wrong era"` errors, and the per-era configs are built
