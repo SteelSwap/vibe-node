@@ -28,8 +28,9 @@ What is real and what stands in:
   Praos ``updateChainDepState`` (``validateKESSignature`` then
   ``validateVRFSignature``, the nonces ticked at the epoch boundary).
   The Conway era ledger (``IsLedger``/``ApplyBlock`` of ``ShelleyBlock``,
-  m7.4.25, with BBODY m7.4.22 and LEDGERS behind it) is not on this base, so
-  the era ledger is the test placeholder ``ReapplyOnlyEraLedger`` (no TICK,
+  m7.4.25, with BBODY m7.4.22 and LEDGERS behind it) was not on this
+  module's base; it still installs the test fake ``EnvelopeOnlyEraLedger``
+  (m7.4.25's rename of the old placeholder; no TICK,
   no BBODY), with ``blockMatchesHeader`` (m7.3.8c, the body hash against the
   header's) in front of it under ``validate=True``: the one BBODY check a
   same-hash body mutation trips that exists here (BBODY's
@@ -109,7 +110,7 @@ def _hard_fork_block(disk: Any) -> _HardForkBlock:
 
 @dataclass(frozen=True, slots=True)
 class _BodyHashLedger:
-    """The Conway era ledger stand-in: ``ReapplyOnlyEraLedger`` with ``blockMatchesHeader`` in front.
+    """The Conway era ledger stand-in: ``EnvelopeOnlyEraLedger`` with ``blockMatchesHeader`` in front.
 
     Under a validating policy a block whose body hash is not its header's is
     the era's ``LedgerErr`` (BBODY's ``InvalidBodyHashBBODY``, cardano-ledger
@@ -145,12 +146,12 @@ class _CardanoApplyBlock:
 
     def __init__(self, ext_cfg: Any, *, validate: bool) -> None:
         from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
-        from vibe.cardano.consensus.hardfork.combinator.reapply_only import ReapplyOnlyEraLedger
         from vibe.cardano.storage.ledger_db.ext_ledger import ExtLedgerApplyBlock
+        from vibe.cardano.testing.fakes.era_ledger import EnvelopeOnlyEraLedger
 
         self._inner = ExtLedgerApplyBlock(ext_cfg)
         self._validate = validate
-        self._ledgers = {CardanoEra.CONWAY: _BodyHashLedger(ReapplyOnlyEraLedger("Conway"))}
+        self._ledgers = {CardanoEra.CONWAY: _BodyHashLedger(EnvelopeOnlyEraLedger("Conway"))}
         self._cache: dict[bytes, _HardForkBlock] = {}
 
     @property
