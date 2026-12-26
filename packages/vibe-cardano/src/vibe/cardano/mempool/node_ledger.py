@@ -70,6 +70,9 @@ from vibe.cardano.consensus.shelley.mempool import (
     ExUnitsNatural,
     RefScriptSize,
 )
+from vibe.cardano.consensus.shelley.mempool import (
+    wrap_cbor_in_cbor_overhead as _wrap_cbor_in_cbor_overhead,
+)
 from vibe.cardano.mempool.api import (
     MEMPOOL_TIMEOUT_DEFAULTS,
     MempoolTimeoutConfig,
@@ -108,19 +111,6 @@ _WORD32 = 1 << 32
 # ---------------------------------------------------------------------------
 # HasTxId, txWireSize, txForgetValidated
 # ---------------------------------------------------------------------------
-
-
-def _wrap_cbor_in_cbor_overhead(size: int) -> int:
-    """``wrapCBORinCBOROverhead``: tag 24 (2 bytes), the byte-string head, the bytes (Shelley/Ledger/Mempool.hs:531-544)."""
-    if size <= 0x17:
-        head = 1
-    elif size <= 0xFF:
-        head = 2
-    elif size <= 0xFFFF:
-        head = 3
-    else:
-        head = 5
-    return 2 + head + size
 
 
 def tx_wire_size(tx: GenTx) -> int:

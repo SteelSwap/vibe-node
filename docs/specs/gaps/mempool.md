@@ -415,3 +415,43 @@ One residual difference in the library: Haskell's `getCurrentLedger` is a `TVar`
 **Status:** library done in M7.8.7e (VNODE-752): MEMP-3, RUN-M2, LTX-14 and MEMP-2's sync are closed in library form. Live at C2: M7.6.9 (VNODE-566, VNODE-734) switches the node to it, with M7.8.9's Cardano instances (VNODE-573).
 
 **Discovered during:** M7.8.7c (node wiring)
+
+---
+
+## Mempool — the Conway instance fails closed where the ledger is not ported
+
+**Spec reference:** none. Haskell: `Ouroboros/Consensus/Shelley/Ledger/Mempool.hs:305-372` (`applyShelleyTx`, `reapplyShelleyTx`); `Ouroboros/Consensus/Shelley/Eras.hs:154-275` (`applyShelleyBasedTx` per era); `Mempool/Update.hs:322-454` (`pureTryAddTx`).
+
+**Era:** Shelley to Conway
+
+**Spec says:** a transaction enters the mempool if and only if the ledger rules accept it.
+
+**Haskell does:** every Shelley-based era's instance validates every transaction with that era's full ledger rules, Plutus scripts included.
+
+**Delta:** `vibe.cardano.consensus.shelley.mempool.ConwayLedgerSupportsMempool` (M7.8.9b) runs the Conway rules of M7.4.21. Where the ledger stops at an unported rule, it raises `NotImplementedError`. Today that is a transaction that provides a Plutus script, before phase-2 evaluation (m7.4.9b). The instance then raises `ApplyTxErrException(MempoolFailClosed(reason))`, and the reason names the owner. The transaction is not accepted, it gets no made-up ledger error, and the add thread does not crash. The pre-Conway Shelley-based eras (`PreConwayLedgerSupportsMempool`) fail closed on every transaction and every measure (DEFER-LOW). Their `mkMempoolApplyTxError` is `None`, Haskell's `Nothing`.
+
+**Implications:** a Plutus transaction that Haskell accepts is refused, and one that Haskell rejects is refused without Haskell's error. Both are known, temporary disagreements on transaction validity, chosen over a wrong verdict. Over N2C the node already answers `MempoolFailClosed` with no reply (`MempoolFailClosedNoReply`, above). The HFC instance (M7.8.9c) must pass `MempoolFailClosed` through unwrapped so that this encoder still sees it. On the gate corpus, the 430 Plutus cases per PV fail closed, and every other decodable case gets Haskell's exact verdict and bytes (`tests/conformance/differential/tx/test_tx_corpus_consensus.py`). Block validation is not affected.
+
+**Status:** implemented in M7.8.9b (VNODE-753). The Plutus arm ends with M7.4.9b (VNODE-497). The pre-Conway arm is DEFER-LOW.
+
+**Discovered during:** M7.8.9b (Conway `LedgerSupportsMempool`)
+
+---
+
+## Mempool — `txWireSize` is the re-encoding's size; the interim node instance uses the bytes
+
+**Spec reference:** none. Haskell: `Ouroboros/Consensus/Shelley/Ledger/Mempool.hs:531-549, 893` (`wrapCBORinCBOROverhead`, `txWireSize = wrapCBORinCBOROverhead (tx ^. wireSizeTxF)`); cardano-ledger-core `Cardano/Ledger/Core.hs` (`wireSizeTxF`: the length of `serialize (eraProtVerLow @era) (encCBOR tx)`).
+
+**Era:** Conway
+
+**Spec says:** nothing.
+
+**Haskell does:** it measures the length of the transaction's encoding. For Conway, that is the four-item record over the parts' original bytes.
+
+**Delta:** `consensus.shelley.mempool.tx_wire_size` (M7.8.9b) measures `ConwayTx.to_cbor()`, as Haskell does. The interim node instance of M7.8.7c (`mempool.node_ledger.tx_wire_size`) measures the bytes as received. The two differ only for a transaction whose outer record is not the canonical four-item definite list. `wrapCBORinCBOROverhead` now has one definition, in the shelley module, and `node_ledger` imports it.
+
+**Implications:** none for validity. The size that TxSubmission advertises for such a transaction would differ from Haskell's until M7.8.7d (VNODE-751) switches the node to the shelley module's `tx_wire_size`.
+
+**Status:** open until M7.8.7d.
+
+**Discovered during:** M7.8.9b (Conway `LedgerSupportsMempool`)

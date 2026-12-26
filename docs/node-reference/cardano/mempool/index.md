@@ -40,9 +40,9 @@ The mempool's sequence of ticketed transactions, ported from `Ouroboros.Consensu
       show_source: false
       members_order: source
 
-### The Conway tx measure
+### The Conway mempool instance
 
-The Conway `TxMeasure` and block capacity from `Ouroboros.Consensus.Shelley.Ledger.Mempool` (M7.8.3).
+The Conway `LedgerSupportsMempool` and `TxLimits` instance of `ShelleyBlock` from `Ouroboros.Consensus.Shelley.Ledger.Mempool`: the `TxMeasure` and block capacity (M7.8.3), and `ShelleyValidatedTx`, `applyShelleyTx`, `reapplyShelleyTx`, the measures' `Validation` and `txWireSize` (M7.8.9b).
 
 ::: vibe.cardano.consensus.shelley.mempool
     options:
