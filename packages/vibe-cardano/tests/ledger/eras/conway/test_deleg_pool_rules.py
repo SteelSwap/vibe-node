@@ -156,7 +156,7 @@ def test_reg_deleg_reports_every_failure_newest_first(pv: int) -> None:
     if pv != 9:
         expected.append(DelegateeDRepNotRegisteredDELEG(drep))
     cert = ConwayRegDelegCert(
-        cred, DelegStakeVote(pool, DRepKeyHash(drep.key_hash)), wrong.un_coin
+        cred, DelegStakeVote(pool, DRepKeyHash(credential_hash(drep))), wrong.un_coin
     )
     imp.submit_failing([cert], [DelegFailure(f) for f in reversed(expected)])
 
@@ -207,7 +207,7 @@ def test_script_drep_delegation_is_checked_and_recorded() -> None:
     cred = imp.fresh_cred()
     imp.submit(ConwayRegCert(cred, None))
     drep = script_hash_obj(ScriptHash(b"\x44" * 28))
-    cert = ConwayDelegCert(cred, DelegVote(DRepScriptHash(drep.script_hash)))
+    cert = ConwayDelegCert(cred, DelegVote(DRepScriptHash(credential_hash(drep))))
     imp.submit_failing([cert], [DelegFailure(DelegateeDRepNotRegisteredDELEG(drep))])
     imp.register_drep(drep)
     imp.submit(cert)
@@ -316,7 +316,9 @@ def _many_delegators(imp: Imp, pool: KeyHash, drep: Any, n: int) -> list[Any]:
     creds = [imp.fresh_cred() for _ in range(n)]
     imp.submit(
         *(
-            ConwayRegDelegCert(c, DelegStakeVote(pool, DRepKeyHash(drep.key_hash)), KEY_DEPOSIT)
+            ConwayRegDelegCert(
+                c, DelegStakeVote(pool, DRepKeyHash(credential_hash(drep))), KEY_DEPOSIT
+            )
             for c in creds
         )
     )
@@ -386,9 +388,11 @@ def test_redelegating_to_the_same_pool_and_drep_writes_no_set() -> None:
     drep = imp.register_drep()
     cred = imp.fresh_cred()
     imp.submit(
-        ConwayRegDelegCert(cred, DelegStakeVote(pool, DRepKeyHash(drep.key_hash)), KEY_DEPOSIT)
+        ConwayRegDelegCert(
+            cred, DelegStakeVote(pool, DRepKeyHash(credential_hash(drep))), KEY_DEPOSIT
+        )
     )
     set_log, drep_set_log, acct_log, _ = _recording(imp)
-    imp.submit(ConwayDelegCert(cred, DelegStakeVote(pool, DRepKeyHash(drep.key_hash))))
+    imp.submit(ConwayDelegCert(cred, DelegStakeVote(pool, DRepKeyHash(credential_hash(drep)))))
     assert set_log == [] and drep_set_log == []
     assert len(acct_log) == 2 and all(list(d) == [cred] for d in acct_log)
