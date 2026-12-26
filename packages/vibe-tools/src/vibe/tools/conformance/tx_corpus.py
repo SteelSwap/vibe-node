@@ -1,0 +1,795 @@
+"""The Haskell side of the M7.4.21 gate: a frozen Conway transaction corpus (module m7.4.21).
+
+At least 10,000 Conway transactions, each judged by cardano-node 11.2.4's
+mempool ``applyTx`` (the pinned ledger oracle, infra/ledger-oracle) at a
+protocol-version 10 state **and** at a protocol-version 11 state, with the
+verdict and, for a rejection, the exact ``ApplyTxError`` bytes. The
+differential closer of M7.4.21 turns on
+tests/conformance/differential/tx/test_tx_corpus.py, which runs vibe's
+``MEMPOOL`` entry point (:class:`CorpusLibrarySink`) over the same bytes and
+must give the same stage, TxId and error bytes for every case.
+
+The states (``derive_snapshot``)
+    The devnet-conway snapshot (tests/conformance/vectors/ledger/devnet-conway,
+    tip slot 1349, epoch 2, protocol version 10.0) edited as m7.4.12's
+    governance vectors edit it (:func:`vibe.tools.oracle.gov_vectors.setup_nes`:
+    accounts ``s1``/``s2``, DRep ``d1``, pool ``p1``, a committee and the
+    proposals ``G0``-``G7``; at 11.0 the ``HARDFORK`` rule's
+    ``oldPopulateVRFKeyHashes``, Conway ``Rules/HardFork.hs:104-115``), with
+    the accounts of :data:`ACCOUNTS` registered (vote-delegated, so they may
+    withdraw) and the outputs of
+    :data:`~vibe.tools.conformance.tx_corpus_gen.PLANTED` added to its UTxO
+    table. The oracle loads each with the LedgerDB's own snapshot
+    loader (which checks the CRC and decodes every byte) and ticks it to slot
+    1350 as the mempool does (``tickLedgerState``,
+    ouroboros-consensus Mempool/Impl/Common.hs:338-358). The two states differ
+    only in ``ppProtocolVersion``, the VRF key-hash map and the seeded
+    hard-fork proposal's target: the version 10 to 11 transition as the
+    ``EPOCH`` rule makes it (``HARDFORK`` after enactment, Conway
+    ``Rules/Epoch.hs``).
+
+The cases (:func:`cases`)
+    * ``corpus``: the 500 m7.0.10 devnet transactions (apply_tx.jsonl, built
+      and signed by cardano-cli 11.2.4), judged in order with each accepted
+      one's state threaded on (Mempool/Update.hs:342-347);
+    * ``corpus_mutation``: m7.0.9's 37 mutation kinds
+      (:mod:`vibe.tools.conformance.mutations`), 30 per kind, judged against
+      the threaded state before their base;
+    * the generated classes (:mod:`vibe.tools.conformance.tx_corpus_gen`),
+      each judged alone against the ticked state.
+
+What is frozen (tests/conformance/differential/tx/corpus/)
+    ``cases.jsonl.gz`` (per case: ``n``, ``family``, ``cls``, ``kind``,
+    ``index``, ``base_n``, ``cbor``), ``pv<N>/verdicts.jsonl.gz`` (per case:
+    the stage, the mempool step that refused it, the TxId, ``err``: the
+    era-local ``ApplyTxError`` CBOR, i.e. the N2C ``ApplyTxErr`` at
+    ``NodeToClientV_23`` without its ``[[6, ...]]`` hard-fork wrapping, the
+    constructor classes and Haskell's ``show`` text), ``pv<N>/pre.nes.cbor.gz``
+    (the ticked ``NewEpochState`` vibe starts from) and ``corpus.meta.json``
+    (provenance: image ID, states, seed, generator version and source hashes,
+    counts). Gzip is reproducible (level 9, mtime 0).
+
+Held off (owners also in tests/conformance/differential/tx/corpus/README.md)
+    * vibe's verdicts over the corpus: the m7.4.21 differential closer, when
+      the ``MEMPOOL`` stubs in ``vibe.cardano.ledger.api.mempool`` stop
+      raising (the strict xfail in test_tx_corpus.py).
+    * the mempool's own steps (``txMeasurePhase1``/``txMeasurePhase2``,
+      100 cases per PV) and the N2C sink: M7.8.9 / M7.8.10 (VNODE-573);
+      :class:`CorpusLibrarySink` skips them.
+    * a PV 11 state captured from a devnet that enacted ``HardForkInitiation``
+      (this one is the PV 10 state edited as ``HARDFORK`` edits it): an
+      m7.4.21 follow-up on the devnet lane.
+    * registering ``corpus.meta.json`` with the M7.0.15 evidence gate, when
+      tests/conformance/test_evidence_gate.py is on the base.
+
+Usage (needs the pinned image, infra/ledger-oracle/README.md)::
+
+    python -m vibe.tools.conformance.tx_corpus --freeze
+    python -m vibe.tools.conformance.tx_corpus --check
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses as dc
+import gzip
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import zlib
+from collections import Counter
+from collections.abc import Iterator, Mapping, Sequence
+from fractions import Fraction
+from functools import cache
+from pathlib import Path
+from typing import Any
+
+from vibe.tools.conformance import mutations, tx_corpus_gen, txdiff
+from vibe.tools.conformance.tx_corpus_gen import PLANT_TXID, PLANTED, SEED, Ctx
+
+__all__ = [
+    "MUTATION_PER_KIND",
+    "OUT",
+    "PVS",
+    "SHARD",
+    "CorpusLibrarySink",
+    "cases",
+    "context",
+    "derive_snapshot",
+    "load_cases",
+    "load_pre",
+    "load_verdicts",
+    "main",
+    "shards",
+]
+
+REPO = Path(__file__).resolve().parents[6]
+FIXTURE = txdiff.FIXTURE
+OUT = REPO / "tests/conformance/differential/tx/corpus"
+CASES = OUT / "cases.jsonl.gz"
+META = OUT / "corpus.meta.json"
+PVS = (10, 11)
+#: Cases per test shard: one shard of vibe's ``MEMPOOL`` fits CI's 60 s per test.
+SHARD = 250
+#: Bases per m7.0.9 mutation kind.
+MUTATION_PER_KIND = 30
+#: The mempool's slot: the tip (1349) plus one, ``tick``'s default.
+MEMPOOL_SLOT = 1350
+#: The image the corpus is frozen with by default: e5, the newest pin on this base.
+IMAGE = "vibe-node/ledger-oracle:11.2.4-e5"
+#: The N2C ``ApplyTxErr`` wrapping of a Conway error (txdiff.apply_tx_err).
+_N2C_CONWAY = b"\x81\x82\x06"
+
+
+def verdicts_path(pv: int) -> Path:
+    return OUT / f"pv{pv}" / "verdicts.jsonl.gz"
+
+
+def pre_path(pv: int) -> Path:
+    return OUT / f"pv{pv}" / "pre.nes.cbor.gz"
+
+
+def gz(data: bytes) -> bytes:
+    """Reproducible gzip (txdiff's): level 9, mtime 0, no name."""
+    return gzip.compress(data, compresslevel=9, mtime=0)
+
+
+def jsonl(rows: Sequence[Mapping[str, Any]]) -> bytes:
+    return "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows).encode()
+
+
+# ---------------------------------------------------------------------------
+# The derived states
+# ---------------------------------------------------------------------------
+
+
+def _snapshot_dir() -> Path:
+    return FIXTURE / "snapshot" / json.loads((FIXTURE / "chain.json").read_text())["snapshot"]
+
+
+def planted_tx_out(p: tx_corpus_gen.Planted) -> Any:
+    """The planted output as the UTxO table holds it (``mkTxOut``, Babbage/TxOut.hs:436-472)."""
+    from vibe.cardano.ledger.core import tx_out as t
+
+    datum: object = t.NO_DATUM
+    if p.datum is not None:
+        datum = t.DatumHash(p.datum[1]) if p.datum[0] == "hash" else t.InlineDatum(p.datum[1])
+    script: Any = None
+    if p.script is not None:
+        script = (
+            t.NativeScript(p.script[1])
+            if p.script[0] == "native"
+            else t.PlutusScript(2, p.script[1])
+        )
+    return t.mk_tx_out(p.addr, p.coin, dict(p.assets) or None, datum, script)
+
+
+#: Registered accounts this module adds beside m7.4.12's ``s1``/``s2``: name, reward
+#: balance, vote delegation. Withdrawals need a DRep delegation from PV 10
+#: (``validateWithdrawalsDelegated``, Conway Rules/Ledger.hs:483-501); ``abstain`` and
+#: ``no confidence`` need no DRep entry to stay consistent (``drepDelegs``).
+ACCOUNTS = (("w1", 5_000_000, "abstain"), ("w2", 0, "no_confidence"), ("w3", 2_000_000, "abstain"))
+
+
+def with_accounts(nes: Any) -> Any:
+    """``nes`` with :data:`ACCOUNTS` registered (deposit: the key deposit), deposits updated."""
+    from vibe.cardano.core_types import KeyHash
+    from vibe.cardano.ledger.core.coin import Coin, CompactCoin
+    from vibe.cardano.ledger.eras.conway.state.account import ConwayAccountState
+    from vibe.cardano.ledger.eras.conway.tx_cert import DRepAlwaysAbstain, DRepAlwaysNoConfidence
+    from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
+
+    try:
+        from vibe.cardano.ledger.core.credential import key_hash_obj  # type: ignore[attr-defined]
+
+        def cred(h: bytes) -> Any:
+            return key_hash_obj(h)
+    except ImportError:
+        from vibe.cardano.ledger.core.credential import KeyHashObj
+
+        def cred(h: bytes) -> Any:
+            return KeyHashObj(KeyHash(h))
+
+    es = nes.nes_es
+    ls = es.es_l_state
+    dep = cur_pparams_epoch_state(es).cpp_key_deposit
+    drep = {"abstain": DRepAlwaysAbstain(), "no_confidence": DRepAlwaysNoConfidence()}
+    cs = ls.ls_cert_state
+    accounts = cs.dstate.ds_accounts.with_delta(
+        {
+            cred(tx_corpus_gen.kh(name)): ConwayAccountState(CompactCoin(bal), dep, None, drep[d])
+            for name, bal, d in ACCOUNTS
+        }
+    )
+    cs2 = dc.replace(cs, conway_cert_d_state=dc.replace(cs.dstate, ds_accounts=accounts))
+    us = ls.ls_utxo_state
+    us2 = dc.replace(
+        us, utxos_deposited=us.utxos_deposited + Coin(len(ACCOUNTS) * dep.un_compact_coin)
+    )
+    return dc.replace(
+        nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_cert_state=cs2, ls_utxo_state=us2))
+    )
+
+
+def setup_state(pv: int) -> tuple[Any, Any, bytes, bytes]:
+    """The decoded snapshot state with m7.4.12's set-up at ``pv``: ``(state, ledger, state_bytes, tables_bytes)``."""
+    from vibe.cardano.consensus.ledger.tables import InMemoryUTxOTables, iter_tables
+    from vibe.cardano.consensus.shelley.snapshot_codec import (
+        decode_snapshot_state,
+        decode_snapshot_tables,
+        encode_snapshot_state,
+        encode_snapshot_tables,
+    )
+    from vibe.cardano.core_types import TxId, TxIn
+    from vibe.tools.oracle import gov_vectors
+
+    src = _snapshot_dir()
+    data = (src / "state").read_bytes()
+    with gov_vectors.account_address_codec():
+        st = decode_snapshot_state(data)
+        if encode_snapshot_state(st) != data:
+            raise ValueError(f"{src.name}: the state file does not round-trip")
+        cur = st.ledger_state.current
+        sls = cur.current_state
+        nes = with_accounts(gov_vectors.setup_nes(sls.shelley_ledger_state, pv))
+        sls2 = dc.replace(sls, shelley_ledger_state=nes)
+        ledger = dc.replace(st.ledger_state, current=dc.replace(cur, current_state=sls2))
+        new = encode_snapshot_state(dc.replace(st, ledger_state=ledger))
+        tdata = (src / "tables").read_bytes()
+        tables = decode_snapshot_tables(st.ledger_state, tdata)
+        if encode_snapshot_tables(st.ledger_state, tables) != tdata:
+            raise ValueError(f"{src.name}: the tables file does not round-trip")
+        entries = dict(iter_tables(tables))
+        for ix, p in PLANTED.items():
+            entries[TxIn(TxId(PLANT_TXID), ix)] = planted_tx_out(p)  # type: ignore[arg-type]
+        tnew = encode_snapshot_tables(ledger, InMemoryUTxOTables(entries))
+    return nes, ledger, new, tnew
+
+
+def derive_snapshot(dst: Path, pv: int) -> Path:
+    """Write the derived snapshot directory for ``pv`` under ``dst``; the CRC is recomputed.
+
+    The LedgerDB V1/V2 snapshot ``meta`` checksum is the CRC-32 of the two
+    files' CRCs as text (ouroboros-consensus Storage/LedgerDB/Snapshots.hs,
+    as m7.4.12's ``write_setup_snapshot`` writes it).
+    """
+    src = _snapshot_dir()
+    _, _, state, tables = setup_state(pv)
+    out = dst / f"pv{pv}" / src.name
+    out.mkdir(parents=True)
+    (out / "state").write_bytes(state)
+    (out / "tables").write_bytes(tables)
+    meta = json.loads((src / "meta").read_text())
+    meta["checksum"] = zlib.crc32(f"{zlib.crc32(state)}{zlib.crc32(tables)}".encode())
+    (out / "meta").write_text(json.dumps(meta))
+    return out
+
+
+@cache
+def context() -> Ctx:
+    """The generator's :class:`Ctx`, read from the PV 10 set-up state (no oracle needed).
+
+    Raises if the PV 11 state would give another context: the same bytes are
+    judged at both protocol versions.
+    """
+    from vibe.cardano.ledger.core.plutus.cost_models import get_language_view
+    from vibe.cardano.ledger.core.plutus.language import Language
+    from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
+    from vibe.tools.oracle import gov_vectors
+
+    nes = setup_state(10)[0]
+    pp = cur_pparams_epoch_state(nes.nes_es)
+    g = json.loads((FIXTURE / "env/shelley-genesis.json").read_text())
+    pools = nes.nes_es.es_l_state.ls_cert_state.pstate.ps_stake_pools
+    p1 = pools[gov_vectors.kh("p1")]
+    view = get_language_view(10, pp.cpp_cost_models, Language.PlutusV3)
+    if get_language_view(11, pp.cpp_cost_models, Language.PlutusV3) != view:
+        raise ValueError("the PlutusV3 language view depends on the protocol version")
+
+    def frac(x: Any) -> Fraction:
+        return Fraction(str(x)) if not isinstance(x, Fraction) else x
+
+    def ratio(x: Any) -> Fraction:
+        for attr in ("value", "un_bounded", "ratio"):
+            if hasattr(x, attr):
+                return Fraction(getattr(x, attr))
+        return Fraction(str(x).split("(")[-1].rstrip(")").replace(" % ", "/"))
+
+    ex = pp.cpp_max_tx_ex_units.un_ord_ex_units
+    return Ctx(
+        slot=MEMPOOL_SLOT,
+        epoch=MEMPOOL_SLOT // g["epochLength"],
+        treasury=nes.nes_es.es_chain_account_state.cas_treasury.un_coin,
+        fee_per_byte=pp.cpp_tx_fee_per_byte.un_coin_per_byte.un_compact_coin,
+        fee_fixed=pp.cpp_tx_fee_fixed.un_compact_coin,
+        coins_per_byte=pp.cpp_coins_per_u_tx_o_byte.un_coin_per_byte.un_compact_coin,
+        max_tx_size=pp.cpp_max_tx_size,
+        key_deposit=pp.cpp_key_deposit.un_compact_coin,
+        drep_deposit=pp.cpp_d_rep_deposit.un_compact_coin,
+        gov_deposit=pp.cpp_gov_action_deposit.un_compact_coin,
+        pool_deposit=pp.cpp_pool_deposit.un_compact_coin,
+        e_max=pp.cpp_e_max.un_epoch_interval,
+        ref_cost_per_byte=ratio(pp.cpp_min_fee_ref_script_cost_per_byte),
+        price_mem=ratio(pp.cpp_prices.pr_mem),
+        price_steps=ratio(pp.cpp_prices.pr_steps),
+        max_tx_ex=(ex.mem, ex.steps),
+        collateral_percent=pp.cpp_collateral_percentage,
+        p1_vrf=bytes(p1.sps_vrf),
+        lang_view_v3=view,
+    )
+
+
+# ---------------------------------------------------------------------------
+# The cases
+# ---------------------------------------------------------------------------
+
+
+def cases() -> list[dict[str, Any]]:
+    """Every case, in corpus order; a function of :data:`SEED` and the frozen inputs alone."""
+    out: list[dict[str, Any]] = []
+
+    def add(family: str, cls: str, kind: str, index: int, base_n: int | None, cbor: bytes) -> None:
+        out.append(
+            {
+                "n": len(out),
+                "family": family,
+                "cls": cls,
+                "kind": kind,
+                "index": index,
+                "base_n": base_n,
+                "cbor": cbor.hex(),
+            }
+        )
+
+    rows = txdiff.corpus_rows()
+    for r in rows:
+        add("corpus", "corpus", f"corpus_{r['kind']}", r["n"], r["n"], bytes.fromhex(r["cbor"]))
+    for c in txdiff.build_cases(rows, seed=SEED, per_kind=MUTATION_PER_KIND):
+        group = mutations.MUTATIONS[c.kind].group
+        cls = "short_signature" if group == "short-signature" else f"corpus_{group}"
+        add("corpus_mutation", cls, f"mut_{c.kind}", c.n, c.base_n, c.cbor)
+    ctx = context()
+    for name, k in tx_corpus_gen.KINDS.items():
+        for i in range(k.count):
+            add("generated", k.cls, name, i, None, tx_corpus_gen.build_case(name, i, ctx))
+    return out
+
+
+def corpus_index(rows: Sequence[Mapping[str, Any]]) -> dict[int, int]:
+    """``base_n`` of a corpus row -> its corpus ``n`` (the threading key)."""
+    return {r["index"]: r["n"] for r in rows if r["family"] == "corpus"}
+
+
+def shards(n_cases: int) -> list[int]:
+    """The shard numbers of a corpus of ``n_cases``."""
+    return list(range((n_cases + SHARD - 1) // SHARD))
+
+
+# ---------------------------------------------------------------------------
+# Haskell's verdicts
+# ---------------------------------------------------------------------------
+
+
+def _verdict(a: Any) -> dict[str, Any]:
+    if a.accepted:
+        return {
+            "stage": "accepted",
+            "mempool_stage": None,
+            "txid": a.txid.hex(),
+            "err": None,
+            "classes": None,
+            "text": None,
+        }
+    if a.stage == "decode":
+        return {
+            "stage": "undecodable",
+            "mempool_stage": "decode",
+            "txid": None,
+            "err": None,
+            "classes": list(txdiff.decoder_error_class(a.err_text or "")),
+            "text": a.err_text,
+        }
+    if a.err_cbor is None or a.err_cbor[:3] != _N2C_CONWAY:
+        raise ValueError(f"not a Conway ApplyTxErr: {a.err_cbor!r}")
+    return {
+        "stage": "ledger_reject",
+        "mempool_stage": a.stage,
+        "txid": None,
+        "err": a.err_cbor[3:].hex(),
+        "classes": list(txdiff.failure_classes(a.era_err_text or "")),
+        "text": a.era_err_text,
+    }
+
+
+def _apply_answer(a: Mapping[str, Any]) -> Any:
+    """An ``apply_tx`` answer as :class:`~vibe.tools.oracle.ledger.ApplyTxAnswer` (the client's parse)."""
+    from vibe.tools.oracle.ledger import ApplyTxAnswer, LedgerOracleError
+
+    if "accepted" not in a:
+        raise LedgerOracleError(f"oracle rejected the request: {a.get('error_text')}")
+
+    def unhex(x: object) -> bytes | None:
+        return None if x is None else bytes.fromhex(str(x))
+
+    return ApplyTxAnswer(
+        accepted=bool(a["accepted"]),
+        txid=unhex(a.get("txid")),
+        state_id=None if a.get("state") is None else str(a["state"]),
+        stage=a.get("stage"),
+        err_text=a.get("err_text"),
+        era_err_text=a.get("era_err_text"),
+        err_cbor=unhex(a.get("err_cbor")),
+    )
+
+
+def judge(
+    oracle: Any,
+    snapshot: Path,
+    rows: Sequence[Mapping[str, Any]],
+    decoded: Mapping[int, str | None],
+) -> tuple[list[dict[str, Any]], bytes]:
+    """Every case's verdict at one derived state, and the ticked ``NewEpochState``.
+
+    The ``corpus`` family goes one by one, each accepted transaction's state
+    threaded on; every other case names a state that already exists (the
+    tick, or the one before its base), so they go pipelined
+    (:meth:`~vibe.tools.oracle.ledger.SubprocessLedgerOracle.request_many`).
+    A case's own new state is dropped: nothing builds on it.
+    """
+    config = str((FIXTURE / "env/configuration.yaml").resolve())
+    s0 = oracle.load_snapshot(str(snapshot.resolve()), config)
+    t0 = oracle.tick(s0)
+    pre = bytes.fromhex(str(oracle.digests_detailed(t0, nes=True)["nes_cbor"]))
+    state = t0
+    before: dict[int, str] = {}
+    threaded: list[str] = [t0]
+    answers: dict[int, Any] = {}
+    for r in rows:
+        if r["family"] == "corpus":
+            before[r["index"]] = state
+            a = oracle.apply_tx_detailed(state, bytes.fromhex(r["cbor"]))
+            if a.accepted:
+                state = a.state_id
+                threaded.append(state)
+            answers[r["n"]] = a
+    rest = [r for r in rows if r["family"] != "corpus"]
+    got = oracle.request_many(
+        [
+            {
+                "op": "apply_tx",
+                "state": int(before[r["base_n"]] if r["base_n"] is not None else t0),
+                "cbor": r["cbor"],
+                "intervene": True,
+            }
+            for r in rest
+        ]
+    )
+    for r, a in zip(rest, got, strict=True):
+        answers[r["n"]] = _apply_answer(a)
+    drop = [a.state_id for a in answers.values() if a.accepted and a.state_id not in threaded]
+    drop += threaded + [s0]
+    oracle.request_many([{"op": "drop_state", "state": int(sid)} for sid in drop])
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        v = _verdict(answers[r["n"]])
+        if v["stage"] == "ledger_reject":
+            v["txid"] = decoded[r["n"]]
+        out.append({"n": r["n"], **v})
+    return out, pre
+
+
+def decodes(
+    oracle: Any, rows: Sequence[Mapping[str, Any]]
+) -> tuple[dict[int, str | None], dict[int, bool]]:
+    """Per case: the ``decode`` op's TxId (null when undecodable) and the N2C GenTx codec's verdict.
+
+    Both are state-independent: the node decodes at the era's ``eraProtVerLow``
+    whatever the ledger's protocol version (Shelley/Ledger/Block.hs:320-327).
+    """
+    from vibe.tools.oracle.ledger import LedgerOracleError
+
+    reqs: list[dict[str, Any]] = []
+    for r in rows:
+        reqs.append({"op": "decode", "kind": "tx", "era": "conway", "cbor": r["cbor"]})
+        gentx = txdiff.gentx(bytes.fromhex(r["cbor"]))
+        reqs.append({"op": "decode", "kind": "n2c-gentx", "cbor": gentx.hex()})
+    got = oracle.request_many(reqs)
+    txids: dict[int, str | None] = {}
+    gentxs: dict[int, bool] = {}
+    for i, r in enumerate(rows):
+        tx, g = got[2 * i], got[2 * i + 1]
+        for a in (tx, g):
+            if "hash_from_original_bytes" not in a:
+                raise LedgerOracleError(f"oracle rejected the request: {a.get('error_text')}")
+        txids[r["n"]] = tx["hash_from_original_bytes"] if tx.get("ok") else None  # type: ignore[assignment]
+        gentxs[r["n"]] = bool(g.get("ok"))
+    return txids, gentxs
+
+
+def _sources() -> dict[str, str]:
+    from vibe.tools.oracle import gov_vectors
+
+    mods = (tx_corpus_gen, mutations, txdiff, gov_vectors, sys.modules[__name__])
+    return {
+        str(Path(m.__file__).resolve().relative_to(REPO)): hashlib.sha256(
+            Path(m.__file__).read_bytes()
+        ).hexdigest()  # type: ignore[arg-type]
+        for m in mods
+    }
+
+
+def compute(image: str, work: Path) -> tuple[dict[str, bytes], dict[str, Any]]:
+    """Every frozen file, freshly computed, and the provenance for the meta."""
+    from vibe.tools.oracle.ledger import SubprocessLedgerOracle
+
+    rows = cases()
+    files: dict[str, bytes] = {"cases.jsonl.gz": gz(jsonl(rows))}
+    snaps = {pv: derive_snapshot(work, pv) for pv in PVS}
+    verdicts: dict[int, list[dict[str, Any]]] = {}
+    with SubprocessLedgerOracle(
+        image=image, mounts=[str(FIXTURE.resolve()), str(work.resolve())]
+    ) as oracle:
+        txids, gentx = decodes(oracle, rows)
+        states: dict[str, Any] = {}
+        for pv in PVS:
+            v, pre = judge(oracle, snaps[pv], rows, txids)
+            for row in v:
+                row["gentx_decodes"] = gentx[row["n"]]
+            verdicts[pv] = v
+            files[f"pv{pv}/verdicts.jsonl.gz"] = gz(jsonl(v))
+            files[f"pv{pv}/pre.nes.cbor.gz"] = gz(pre)
+            states[f"pv{pv}"] = {
+                "protocol_version": [pv, 0],
+                "snapshot": f"{_snapshot_dir().relative_to(REPO)} + gov_vectors.setup_nes(pv={pv}) + {len(PLANTED)} planted outputs",
+                "mempool_slot": MEMPOOL_SLOT,
+                "pre_nes_sha256": hashlib.sha256(pre).hexdigest(),
+            }
+        iid = oracle.image_id
+        target = oracle.version().get("target")
+    provenance = {"image_id": iid, "target": target, "states": states}
+    return files, {"rows": rows, "verdicts": verdicts, **provenance}
+
+
+def summary(
+    rows: Sequence[Mapping[str, Any]], verdicts: Mapping[int, Sequence[Mapping[str, Any]]]
+) -> dict[str, Any]:
+    """Counts for the meta: per PV by class, by kind and stage, and the constructors seen."""
+    out: dict[str, Any] = {
+        "cases": len(rows),
+        "by_family": dict(sorted(Counter(r["family"] for r in rows).items())),
+    }
+    for pv, vs in verdicts.items():
+        by_cls: dict[str, Counter[str]] = {}
+        by_kind: dict[str, Counter[str]] = {}
+        ctors: Counter[str] = Counter()
+        decoders: Counter[str] = Counter()
+        for r, v in zip(rows, vs, strict=True):
+            by_cls.setdefault(r["cls"], Counter())[v["stage"]] += 1
+            by_kind.setdefault(r["kind"], Counter())[v["stage"]] += 1
+            if v["stage"] == "ledger_reject":
+                ctors.update(set(v["classes"]))
+            elif v["stage"] == "undecodable":
+                decoders.update(v["classes"])
+        out[f"pv{pv}"] = {
+            "by_stage": dict(sorted(Counter(v["stage"] for v in vs).items())),
+            "by_mempool_stage": dict(sorted(Counter(str(v["mempool_stage"]) for v in vs).items())),
+            "by_class": {k: dict(sorted(c.items())) for k, c in sorted(by_cls.items())},
+            "by_kind": {k: dict(sorted(c.items())) for k, c in by_kind.items()},
+            "apply_tx_error_constructors": dict(sorted(ctors.items())),
+            "decoder_errors": dict(sorted(decoders.items())),
+        }
+    differ = [
+        r["n"]
+        for r, a, b in zip(rows, verdicts[10], verdicts[11], strict=True)
+        if (a["stage"], a["err"]) != (b["stage"], b["err"])
+    ]
+    out["pv10_vs_pv11_differ"] = {
+        "count": len(differ),
+        "by_kind": dict(sorted(Counter(rows[n]["kind"] for n in differ).items())),
+    }
+    return out
+
+
+def meta(files: Mapping[str, bytes], prov: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "module": "m7.4.21",
+        "check": "python -m vibe.tools.conformance.tx_corpus --check",
+        "oracle": {"image_id": prov["image_id"], "target": prov["target"]},
+        "generator": {
+            "module": "vibe.tools.conformance.tx_corpus_gen",
+            "version": tx_corpus_gen.GENERATOR_VERSION,
+            "seed": SEED,
+            "mutation_per_kind": MUTATION_PER_KIND,
+            "kinds": {k: {"cls": v.cls, "count": v.count} for k, v in tx_corpus_gen.KINDS.items()},
+            "sources_sha256": _sources(),
+        },
+        "states": prov["states"],
+        "shard": SHARD,
+        "counts": summary(prov["rows"], prov["verdicts"]),
+        "files": {
+            f: {"sha256": hashlib.sha256(b).hexdigest(), "bytes": len(b)}
+            for f, b in sorted(files.items())
+        },
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``--freeze`` the corpus from a pinned image, or ``--check`` it against a fresh run."""
+    from vibe.tools.oracle.ledger import require_freezable
+
+    p = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--freeze", action="store_true")
+    g.add_argument("--check", action="store_true")
+    p.add_argument("--image", default=os.environ.get("VIBE_LEDGER_ORACLE_IMAGE", IMAGE))
+    args = p.parse_args(argv)
+    work = Path(tempfile.mkdtemp(prefix="vibe-m7421-"))
+    try:
+        files, prov = compute(args.image, work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    m = meta(files, prov)
+    if args.check:
+        bad = [
+            f for f, b in files.items() if not (OUT / f).exists() or (OUT / f).read_bytes() != b
+        ]
+        frozen = json.loads(META.read_text())
+        print(
+            f"{len(prov['rows'])} cases x {len(PVS)} PVs; image {prov['image_id']} (frozen with {frozen['oracle']['image_id']})"
+        )
+        if frozen["counts"] != m["counts"]:
+            bad.append("corpus.meta.json counts")
+        if bad:
+            print("differ:", *bad, sep="\n  ")
+            return 1
+        print("every frozen file agrees")
+        return 0
+    require_freezable(prov["image_id"])
+    for f, b in files.items():
+        (OUT / f).parent.mkdir(parents=True, exist_ok=True)
+        (OUT / f).write_bytes(b)
+    META.write_text(json.dumps(m, indent=2, sort_keys=True) + "\n")
+    print(f"froze {len(prov['rows'])} cases x {len(PVS)} PVs with {prov['image_id']}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Reading the frozen corpus, and vibe's side
+# ---------------------------------------------------------------------------
+
+
+def _read_jsonl_gz(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(x) for x in gzip.decompress(path.read_bytes()).decode().splitlines() if x]
+
+
+@cache
+def load_cases() -> tuple[dict[str, Any], ...]:
+    return tuple(_read_jsonl_gz(CASES))
+
+
+@cache
+def load_verdicts(pv: int) -> tuple[dict[str, Any], ...]:
+    return tuple(_read_jsonl_gz(verdicts_path(pv)))
+
+
+@cache
+def load_pre(pv: int) -> bytes:
+    return gzip.decompress(pre_path(pv).read_bytes())
+
+
+def frozen_verdict(v: Mapping[str, Any]) -> txdiff.Verdict:
+    """A frozen row as a :class:`~vibe.tools.conformance.txdiff.Verdict` (``err_cbor`` era-local)."""
+    return txdiff.Verdict(
+        stage=txdiff.Stage(v["stage"]),
+        txid=bytes.fromhex(v["txid"]) if v["txid"] else None,
+        err_cbor=bytes.fromhex(v["err"]) if v["err"] else None,
+        err_class=tuple(v["classes"]) if v["classes"] is not None else None,
+        err_text=v["text"],
+        mempool_stage=v["mempool_stage"],
+    )
+
+
+class CorpusLibrarySink:
+    """vibe's ``MEMPOOL`` entry point on one derived state (owner: m7.4.21).
+
+    The same calls as :class:`~vibe.tools.conformance.txdiff.LibraryMempoolSink`
+    (``mkMempoolEnv``/``mkMempoolState`` of the ticked ``NewEpochState``,
+    Shelley/API/Mempool.hs:363-385; ``applyTxWithFullValidation``), started
+    from ``pv<N>/pre.nes.cbor.gz``. The ``corpus`` family is threaded in
+    order, each Haskell-accepted transaction's state feeding the next
+    (Mempool/Update.hs:342-347); every other case is judged against the state
+    before its base, or the ticked state. A rejection's ``err_cbor`` is
+    ``ApplyTxError.to_cbor()``: the era-local bytes the corpus holds.
+    """
+
+    scope = "ledger"
+
+    def __init__(self, pv: int) -> None:
+        self.pv = pv
+        self.name = f"library-pv{pv}"
+        self.globals: Any = None
+        self.env: Any = None
+        self.start: Any = None
+        self.before: dict[int, Any] = {}
+
+    def applies(self, haskell: txdiff.Verdict) -> bool:
+        """Cases that reach Haskell's ``applyTx`` (txdiff's rule): decodable, past ``txMeasure``."""
+        return haskell.stage is txdiff.Stage.ACCEPTED or haskell.mempool_stage == "applyTx"
+
+    def prepare(
+        self, rows: Sequence[Mapping[str, Any]], verdicts: Sequence[Mapping[str, Any]]
+    ) -> None:
+        from vibe.cardano.ledger.api import mempool
+        from vibe.cardano.ledger.eras.shelley.ledger_state import decode_new_epoch_state
+
+        nes = decode_new_epoch_state(load_pre(self.pv))
+        self.env = mempool.mk_mempool_env(nes, MEMPOOL_SLOT)
+        self.start = mempool.mk_mempool_state(nes)
+        self.globals = txdiff.devnet_globals()
+        state = self.start
+        for r, v in zip(rows, verdicts, strict=True):
+            if r["family"] != "corpus":
+                continue
+            self.before[r["index"]] = state
+            if v["stage"] == "accepted":
+                got = mempool.apply_tx_with_full_validation(
+                    self.globals,
+                    self.env,
+                    state,
+                    txdiff._decode_conway_tx(bytes.fromhex(r["cbor"])),
+                )
+                if isinstance(got, mempool.ApplyTxError):
+                    raise AssertionError(
+                        f"pv{self.pv} corpus case {r['n']}: vibe rejects what Haskell accepted"
+                    )
+                state = got[0]
+
+    def judge(self, row: Mapping[str, Any]) -> txdiff.Verdict:
+        from vibe.cardano.binary.decoding import DecoderError
+        from vibe.cardano.ledger.api import mempool
+
+        cbor = bytes.fromhex(row["cbor"])
+        state = self.before[row["base_n"]] if row["base_n"] is not None else self.start
+        try:
+            tx = txdiff._decode_conway_tx(cbor)
+        except DecoderError as e:
+            return txdiff._undecodable(e)
+        got = mempool.apply_tx_with_full_validation(self.globals, self.env, state, tx)
+        txid = bytes(tx.tx_id())
+        if isinstance(got, mempool.ApplyTxError):
+            return txdiff.Verdict(txdiff.Stage.LEDGER_REJECT, txid=txid, err_cbor=got.to_cbor())
+        return txdiff.Verdict(txdiff.Stage.ACCEPTED, txid=txid)
+
+
+def run_shard(sink: Any, pv: int, shard: int) -> txdiff.DiffReport:
+    """Judge one shard of the corpus with ``sink`` and compare with Haskell's frozen verdicts."""
+    rows, verdicts = load_cases(), load_verdicts(pv)
+    report = txdiff.DiffReport(sink.name)
+    lo, hi = shard * SHARD, min((shard + 1) * SHARD, len(rows))
+    for r, v in zip(rows[lo:hi], verdicts[lo:hi], strict=True):
+        h = frozen_verdict(v)
+        if not sink.applies(h):
+            continue
+        case = txdiff.TxCase(
+            r["n"],
+            r["kind"],
+            SEED,
+            r["base_n"] if r["base_n"] is not None else -1,
+            bytes.fromhex(r["cbor"]),
+            pv=(pv, 0),
+        )
+        got = sink.judge(r) if isinstance(sink, CorpusLibrarySink) else sink.judge(case)
+        report.rows.append((case, h, got))
+        report.disagreements += txdiff.compare(case, h, got, sink.scope)
+    return report
+
+
+def iter_rows(pv: int) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
+    yield from zip(load_cases(), load_verdicts(pv), strict=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

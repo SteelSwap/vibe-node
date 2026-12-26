@@ -497,6 +497,60 @@ class SubprocessLedgerOracle:
                     continue
                 raise LedgerOracleError(f"out-of-order answer {answer!r} for request {rid}")
 
+    def request_many(self, payloads: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+        """Send independent requests pipelined; their answers, in order.
+
+        The oracle answers one line per request in order (``ledger-oracle
+        serve``), so the requests are written by a helper thread while the
+        answers are read: the per-request round trip through ``docker run -i``
+        is paid once, not per request. Use it only for requests that do not
+        depend on each other's answers (a state id a later request names must
+        come from an earlier call). An out-of-order or missing answer raises.
+        """
+        with self._lock:
+            stdin, stdout = self._proc.stdin, self._proc.stdout
+            if stdin is None or stdout is None or self._proc.poll() is not None:
+                raise LedgerOracleError(f"oracle is not running: {self._stderr_tail()}")
+            if self._dirty:
+                raise LedgerOracleError(
+                    "an interrupted request is pending; send one request first"
+                )
+            first = self._next_id + 1
+            self._next_id += len(payloads)
+            lines = [
+                json.dumps({**dict(p), "id": first + i}).encode() + b"\n"
+                for i, p in enumerate(payloads)
+            ]
+            self._dirty = True
+            failure: list[BaseException] = []
+
+            def write() -> None:
+                try:
+                    for chunk in range(0, len(lines), 256):
+                        stdin.write(b"".join(lines[chunk : chunk + 256]))
+                        stdin.flush()
+                except BaseException as e:  # reported by the reader below
+                    failure.append(e)
+
+            writer = threading.Thread(target=write, daemon=True)
+            writer.start()
+            out: list[dict[str, object]] = []
+            for i in range(len(lines)):
+                line = stdout.readline()
+                if not line:
+                    raise LedgerOracleError(f"oracle closed its output: {self._stderr_tail()}")
+                answer = json.loads(line)
+                if not isinstance(answer, dict) or answer.get("id") != first + i:
+                    raise LedgerOracleError(
+                        f"out-of-order answer {answer!r} for request {first + i}"
+                    )
+                out.append(answer)
+            writer.join()
+            if failure:
+                raise LedgerOracleError(f"writing the requests failed: {failure[0]!r}")
+            self._dirty = False
+            return out
+
     def _stderr_tail(self) -> str:
         if self._proc.poll() is None or self._proc.stderr is None:
             return "(still running)"
