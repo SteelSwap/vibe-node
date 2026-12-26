@@ -1,0 +1,18 @@
+module = "m7.0.15"
+vnode = "VNODE-490"
+pr = [285]
+state = "merged"
+closes = ["EVID-4", "EVID-11"]
+summary = "Conformance CI gate inside the tests.yml unit job, with no workflow change: golden and conformance tests never skip (only no_haskell_check, and require_frozen/pending_evidence while the data is missing), only the divergence registry may expect a failure, xfail_strict is on, and tcp-marked oracle tests fail the collection. test_evidence_gate.py checks the CI selection, that every frozen record names a pinned image or the 11.2.4 rev (8 unpinned records and 2 uncovered evidence directories are registered with owners), and that EVID-11's deleted tests and checks stay gone (the legacy-total assertion is registered to M7.8.18). The gate is 163 tests and adds about 1 s. Follow-ups are m7.0.15b (VNODE-750)."
+
+[[evidence]]
+label = "Evidence gate tests (tests/conformance/test_evidence_gate.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_evidence_gate.py"
+
+[[evidence]]
+label = "Divergence registry rules and their tests (tests/conformance/test_divergence_registry.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_divergence_registry.py"
+
+[[evidence]]
+label = "The gate's rules: evidence roots, pins and markers (docs/reference/testing.md)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/docs/reference/testing.md"
