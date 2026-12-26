@@ -16,6 +16,16 @@ For every case and validation policy:
 The two fixture runs are 00000-00001 (from genesis, both policies) and
 30380-30382 (``VALIDATE_MOST_RECENT_CHUNK``; under ``VALIDATE_ALL_CHUNKS``
 chunk 0 is missing, so Haskell removes everything, checked once).
+
+The verified cases the integrity check decides run twice (every index, stray
+and untouched case; the ``corrupt-byte`` and ``crash-before-indices`` block
+families): with :func:`.validation_corpus.oracle_integrity` (true exactly on
+the blocks Haskell wrote, the transcribed expectation) and with the Cardano
+``nodeCheckIntegrity`` itself
+(:func:`~vibe.cardano.storage.immutable_db.cardano_codec.cardano_check_integrity`
+at preview's ``slotsPerKESPeriod``, m7.2.6b), which must give the same tip and
+files on every case: Haskell's ``verifyBlockIntegrity`` is true on every block
+it wrote and false on each corpus block with a changed KES-signature byte.
 """
 
 from __future__ import annotations
@@ -31,7 +41,10 @@ import pytest
 from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.storage.fs.api import MountPoint
 from vibe.cardano.storage.fs.io import io_has_fs
-from vibe.cardano.storage.immutable_db.cardano_codec import CardanoDiskBlock
+from vibe.cardano.storage.immutable_db.cardano_codec import (
+    CardanoDiskBlock,
+    cardano_check_integrity,
+)
 from vibe.cardano.storage.immutable_db.impl import (
     ImmutableDbArgs,
     ImmutableDBImpl,
@@ -65,6 +78,27 @@ ALL = ValidationPolicy.VALIDATE_ALL_CHUNKS
 MOST_RECENT = ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK
 RUN_A, RUN_B = CONSECUTIVE_RUNS
 POLICIES = {RUN_A: (ALL, MOST_RECENT), RUN_B: (MOST_RECENT,)}
+
+PREVIEW_SLOTS_PER_KES_PERIOD = 129600
+"""Preview's ``slotsPerKESPeriod`` (shelley-genesis.json)."""
+
+_cardano_check = cardano_check_integrity(PREVIEW_SLOTS_PER_KES_PERIOD)
+
+
+@functools.lru_cache(maxsize=4096)
+def _cardano_check_raw(raw: bytes) -> bool:
+    from vibe.cardano.storage.immutable_db.cardano_codec import decode_cardano_disk_block
+
+    return _cardano_check(decode_cardano_disk_block(raw))
+
+
+def cardano_integrity(blk: Any) -> bool:
+    """The Cardano ``nodeCheckIntegrity``, cached per block's bytes."""
+    return _cardano_check_raw(blk.raw)
+
+
+INTEGRITY = {"oracle": oracle_integrity, "cardano": cardano_integrity}
+"""The two checks the verified cases run with (module docstring)."""
 
 
 @functools.cache
@@ -106,15 +140,20 @@ def open_case(
 
 
 def check_case(
-    tmp_path: Path, case: Case, policy: ValidationPolicy, fail_closed: bool = False
+    tmp_path: Path,
+    case: Case,
+    policy: ValidationPolicy,
+    fail_closed: bool = False,
+    integrity: str = "oracle",
 ) -> None:
     expected = haskell_outcome(case, policy, fail_closed)
     expected_tip = expected.tip_value()
     d = tmp_path / case.name
     write_dir(d, case.files)
+    check = None if fail_closed else INTEGRITY[integrity]
 
     # 1. The tip and the files.
-    db = open_case(d, policy, fail_closed)
+    db = open_case(d, policy, fail_closed, check)
     assert db.get_tip() == (ORIGIN if expected_tip is None else expected_tip), case.name
     db.close_db()
     after = read_dir(d)
@@ -124,7 +163,7 @@ def check_case(
 
     # 2. Idempotence: opening again changes nothing (checked while open; the
     # write handles opened on the tip's chunk write nothing).
-    db = open_case(d, policy, fail_closed)
+    db = open_case(d, policy, fail_closed, check)
     assert db.get_tip() == (ORIGIN if expected_tip is None else expected_tip), case.name
     assert read_dir(d) == after, f"{case.name}: second open changed files"
 
@@ -203,6 +242,37 @@ def test_block_cases(
         check_case(tmp_path, case, policy)
 
 
+CHECKED_FAMILIES = ("corrupt-byte", "crash-before-indices")
+"""The block families whose outcome depends on the integrity check: a block
+whose CRC does not match its secondary entry, or that has no entry, is
+checked (``checkEntries``, ImmutableDB/Impl/Parser.hs:123-157). In the other
+families every kept block's CRC is confirmed by its entry or the block does
+not decode, so the check is never asked."""
+
+CARDANO_PARAMS = [p for p in BLOCK_PARAMS if p[2] in CHECKED_FAMILIES]
+
+
+@pytest.mark.parametrize(
+    ("run", "chunk", "family", "policy", "blocks"),
+    CARDANO_PARAMS,
+    ids=[f"{c:05d}-{f}-{_policy_id(p)}-{b[0]}" for _r, c, f, p, b in CARDANO_PARAMS],
+)
+def test_block_cases_with_the_cardano_check(
+    tmp_path: Path,
+    run: tuple[int, ...],
+    chunk: int,
+    family: str,
+    policy: ValidationPolicy,
+    blocks: tuple[int, int],
+) -> None:
+    """The families the check decides, with the Cardano ``nodeCheckIntegrity``
+    (m7.2.6b): the same tip and files as with the oracle check, so it is true
+    on every block Haskell wrote and false on each changed KES-signature byte.
+    """
+    for case in list(block_cases(run, chunk, family))[blocks[0] : blocks[1]]:
+        check_case(tmp_path, case, policy, integrity="cardano")
+
+
 def test_block_slices_cover_every_block() -> None:
     for chunk in (0, 1, 30380, 30381, 30382):
         covered = [i for lo, hi in _slices(chunk) for i in range(lo, hi)]
@@ -261,9 +331,18 @@ INDEX_PARAMS = [
 def test_index_and_chunk_file_cases(
     tmp_path: Path, run: tuple[int, ...], chunk: int, policy: ValidationPolicy, fail_closed: bool
 ) -> None:
-    """Index files deleted, cut or changed, and the chunk file deleted."""
+    """Index files deleted, cut or changed, and the chunk file deleted; the
+    verified ones with both integrity checks.
+    """
     for family in INDEX_FAMILIES:
-        check_case(tmp_path, index_case(run, chunk, family), policy, fail_closed)
+        for integrity in ("oracle",) if fail_closed else sorted(INTEGRITY):
+            check_case(
+                tmp_path / integrity,
+                index_case(run, chunk, family),
+                policy,
+                fail_closed,
+                integrity,
+            )
 
 
 STRAY_PARAMS = [(run, policy) for run in CONSECUTIVE_RUNS for policy in POLICIES[run]]
@@ -277,7 +356,8 @@ STRAY_PARAMS = [(run, policy) for run in CONSECUTIVE_RUNS for policy in POLICIES
 def test_stray_later_chunk(tmp_path: Path, run: tuple[int, ...], policy: ValidationPolicy) -> None:
     """Files of a chunk after the run's last one are removed."""
     for family in STRAY_FAMILIES:
-        check_case(tmp_path, stray_case(run, family), policy)
+        for integrity in sorted(INTEGRITY):
+            check_case(tmp_path / integrity, stray_case(run, family), policy, integrity=integrity)
 
 
 @pytest.mark.parametrize(
@@ -300,7 +380,8 @@ def test_untouched(tmp_path: Path, run: tuple[int, ...], policy: ValidationPolic
         assert outcome.tip == (last, fixture_chunk(last).n)
         changed = {f for f, data in outcome.files.items() if data != case.files[f]}
         assert changed == {name(last, "primary")}
-    check_case(tmp_path, case, policy)
+    for integrity in sorted(INTEGRITY):
+        check_case(tmp_path / integrity, case, policy, integrity=integrity)
 
 
 # ---------------------------------------------------------------------------

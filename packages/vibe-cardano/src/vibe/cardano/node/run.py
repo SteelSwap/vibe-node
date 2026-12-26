@@ -36,7 +36,6 @@ row); ``_legacy_open_chain_db_and_ledger`` is the seam other modules replace.
 from __future__ import annotations
 
 import asyncio
-import enum
 import logging
 import signal
 import threading
@@ -56,6 +55,7 @@ from vibe.cardano.consensus.slot_arithmetic import (
 from vibe.cardano.storage.fs.api import MountPoint
 from vibe.cardano.storage.immutable_db.api import UnexpectedFailure
 from vibe.cardano.storage.immutable_db.types import ValidationPolicy
+from vibe.cardano.storage.volatile_db.types import BlockValidationPolicy
 from vibe.core.resource_registry import ResourceRegistry, with_registry
 from vibe.core.rwlock import RWLock
 
@@ -93,18 +93,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # ChainDB arguments: the validation policies an unclean shutdown switches on
 # ---------------------------------------------------------------------------
-
-
-class BlockValidationPolicy(enum.Enum):
-    """Whether the VolatileDB checks every block it parses when it opens.
-
-    Haskell: ``Ouroboros.Consensus.Storage.VolatileDB.Impl.Types.BlockValidationPolicy``
-    (.../Storage/VolatileDB/Impl/Types.hs:63-66). Moves to the VolatileDB
-    port's types module.
-    """
-
-    NO_VALIDATION = "NoValidation"
-    VALIDATE_ALL = "ValidateAll"
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,7 +197,6 @@ def _open_volatile_db(
         cardano_check_integrity,
     )
     from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs, open_db
-    from vibe.cardano.storage.volatile_db.types import BlockValidationPolicy as VolValidationPolicy
     from vibe.cardano.storage.volatile_db.types import InvalidFileNames, Truncate
 
     def trace(ev: object) -> None:
@@ -228,16 +215,33 @@ def _open_volatile_db(
                 "VolatileDB: truncated %s at offset %d (%s)", ev.path, ev.offset, ev.error
             )
 
-    return open_db(
+    integrity = cardano_check_integrity(slots_per_kes_period)
+    checked = 0
+
+    def check_integrity(blk: Any) -> bool:
+        nonlocal checked
+        checked += 1
+        return integrity(blk)
+
+    started = time.monotonic()
+    db = open_db(
         VolatileDbArgs(
-            check_integrity=cardano_check_integrity(slots_per_kes_period),
+            check_integrity=check_integrity,
             codec=CardanoVolatileCodec(),
             has_fs=io_has_fs(MountPoint(str(volatile_dir))),
             tracer=trace,
-            # The VolatileDB port's own enum, the same two constructors.
-            validation_policy=VolValidationPolicy(validation_policy.value),
+            # The VolatileDB port's own enum (run.py re-exports it), mapped by
+            # value as before m7.2.6b deleted run.py's duplicate of it.
+            validation_policy=BlockValidationPolicy(validation_policy.value),
         )
     )
+    if validation_policy is BlockValidationPolicy.VALIDATE_ALL:
+        logger.info(
+            "VolatileDB: ValidateAll checked %d blocks in %.2f s",
+            checked,
+            time.monotonic() - started,
+        )
+    return db
 
 
 def node_immutable_db_chunk_info(config: NodeConfig) -> Any:
@@ -586,6 +590,9 @@ def _is_mithril_restored_db(db_path: Path) -> bool:
 async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | None = None) -> dict:
     """Async initialisation: storage, ledger restore and the legacy bootstraps.
 
+    ``chain_db_args`` carries the validation policies (``ChainDbArgs()`` when
+    omitted); the ImmutableDB and the VolatileDB open with them (see
+    :func:`_legacy_open_chain_db_and_ledger`).
     Returns a dict of initialised components for the threading phase.
     """
     import os

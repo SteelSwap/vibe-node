@@ -999,9 +999,11 @@ Per-client chain-sync state machine — tracks read position, detects fork switc
 
 `ChainDB` (`storage/chaindb.py`) uses the VolatileDB only through its public API, as
 Haskell's ChainDB does. The node opens it in `node/run.py` `_open_volatile_db` on
-`<db>/volatile` with `defaultArgs` (1000 blocks per file, `NoValidation`) and the Cardano
-codec; the ValidateAll policy after an unclean stop is logged, not applied, because the
-Cardano integrity check (`cardano_check_integrity`) fails closed until M7.3.8.
+`<db>/volatile` with `defaultArgs` (1000 blocks per file), the Cardano codec, the Cardano
+integrity check (`cardano_check_integrity`, Haskell's `nodeCheckIntegrity`) and the policy
+the run shell chose: `NoValidation` after a clean stop, `ValidateAll` after an unclean one,
+when every block's KES signature and body hash are checked and a file is truncated at the
+first block that fails (m7.2.6b).
 
 | ChainDB step | VolatileDB call | Haskell |
 |---|---|---|

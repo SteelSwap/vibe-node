@@ -15,7 +15,11 @@ Requests, each a disk-encoded Cardano block:
 * the same blocks with the next block's body (swapped bodies), and with one
   KES-signature byte flipped.
 
-vibe must give each Haskell's ``matches_header`` and ``integrity``.
+vibe must give each Haskell's ``matches_header`` and ``integrity``. The
+storage check the VolatileDB and ImmutableDB open with,
+``cardano_check_integrity(spkp)`` over the disk block (``nodeCheckIntegrity``
+with its era dispatch, InitStorage.hs:32-41; m7.2.6b), must give the same
+``integrity`` on the same request bytes.
 """
 
 from __future__ import annotations
@@ -36,6 +40,10 @@ from vibe.cardano.ledger.eras import block as lb
 from vibe.cardano.protocol.praos.header import mk_header
 from vibe.cardano.protocol.tpraos.header import BHeader, mk_bheader
 from vibe.cardano.serialization import cardano_block as cb
+from vibe.cardano.storage.volatile_db.cardano_codec import (
+    cardano_check_integrity,
+    decode_cardano_disk_block,
+)
 from vibe.tools.oracle import ledger
 
 pytestmark = pytest.mark.oracle
@@ -125,10 +133,10 @@ def _cases() -> list[tuple[str, int, int, lb.Block]]:
 def test_block_integrity_agrees_with_haskell(oracle: ledger.SubprocessLedgerOracle) -> None:
     wrong = []
     swapped_false = 0
+    storage_wrong = []
     for name, spkp, idx, blk in _cases():
-        ans = oracle.request(
-            {"op": OP, "block": _disk(idx, blk).hex(), "slots_per_kes_period": spkp}
-        )
+        request = _disk(idx, blk)
+        ans = oracle.request({"op": OP, "block": request.hex(), "slots_per_kes_period": spkp})
         assert ans["ok"], (name, ans)
         sb = mk_shelley_block(blk)
         ours = {
@@ -138,6 +146,10 @@ def test_block_integrity_agrees_with_haskell(oracle: ledger.SubprocessLedgerOrac
         theirs = {"matches_header": ans["matches_header"], "integrity": ans["integrity"]}
         if ours != theirs:
             wrong.append((name, ours, theirs))
+        storage = cardano_check_integrity(spkp)(decode_cardano_disk_block(request))
+        if storage is not ans["integrity"]:
+            storage_wrong.append((name, storage, ans["integrity"]))
         swapped_false += name.endswith("/swapped") and not theirs["matches_header"]
     assert not wrong, wrong[:5]
+    assert not storage_wrong, storage_wrong[:5]
     assert swapped_false > 0
