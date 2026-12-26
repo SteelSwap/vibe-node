@@ -305,8 +305,14 @@ class Rule(Protocol):
         """``cond ?! onFail``."""
         ...
 
-    def check_either(self, cond: E | None, on_fail: Callable[[E], Any]) -> None:
-        """``cond ?!: onFail`` where ``cond`` is the ``Left`` value or ``None`` for ``Right ()``."""
+    def check_either(
+        self, cond: E | None | Callable[[], E | None], on_fail: Callable[[E], Any]
+    ) -> None:
+        """``cond ?!: onFail`` where ``cond`` is the ``Left`` value or ``None`` for ``Right ()``.
+
+        ``cond`` may be a thunk: like Haskell's lazy ``Either``, it is forced only when the
+        predicate runs (never under ``ValidateNone``, Extended.hs:715-717).
+        """
         ...
 
     def fail_because(self, failure: Any) -> None:
@@ -486,7 +492,11 @@ class _RuleRunner:
         self._predicate(errs, _identity)
 
     def check_either(self, cond: Any, on_fail: Callable[[Any], Any]) -> None:
-        self._predicate(lambda: [] if cond is None else [cond], on_fail)
+        def errs() -> list[Any]:
+            c = cond() if callable(cond) else cond
+            return [] if c is None else [c]
+
+        self._predicate(errs, on_fail)
 
     def fail_because(self, failure: Any) -> None:
         self.check(False, failure)

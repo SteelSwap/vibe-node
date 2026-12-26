@@ -109,10 +109,9 @@ def test_tx_ref_scripts_size_too_big(pv: int) -> None:
     """LS:36-57: reference inputs whose scripts sum past ``maxRefScriptSizePerTx`` fail
     with ``ConwayTxRefScriptsSizeTooBig (Mismatch (size * n) maxRefScriptSizePerTx)``.
 
-    Imp's script is a Plutus V3 one; vibe evaluates no Plutus here (m7.4.9b), and the
-    check reads only the scripts' original sizes, so a large native script is used. A
-    native reference script provides no Plutus script, so the phase-2 seam (m7.4.9a)
-    resolves none and the transaction goes through UTXOS without evaluation.
+    Imp's script is a Plutus V3 one; the check reads only the scripts' original sizes,
+    so a large native script is used. A native reference script provides no Plutus
+    script, so UTXOS evaluates none.
     """
     imp = TxImp(pv)
     # ``script_all`` of 2000 ``script_pubkey``s (conway.cddl ``native_script``)
@@ -226,30 +225,86 @@ def test_withdraw_from_a_key_delegated_to_a_drep_that_expired_after_delegation(p
     imp.submit(withdraw(imp, k, imp.balance(k.credential())))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=NotImplementedError,
-    reason="m7.4.9b (UTXOS phase 2): the Plutus V3 staking script must be run",
-)
-def test_withdraw_from_delegated_and_non_delegated_staking_script() -> None:
-    """LS:187-202: a Plutus V3 ``alwaysSucceeds`` staking script is registered (its
-    ``RegDepositTxCert`` needs the script run), delegated, and withdraws its balance.
-    vibe's phase-2 seam stops at the first transaction that provides a Plutus script
-    (``NotImplementedError("m7.4.9b")``); module 4.9b runs it. The script bytes are a
-    stand-in: nothing evaluates them before 4.9b.
+#: ``alwaysSucceedsNoDatum SPlutusV3``'s stand-in: ``(program 1.1.0 (lam ctx (con unit
+#: ())))`` flattened and CBOR-wrapped (the always-succeed V3 script of
+#: tests/plutus/ledger/phase2_cases.py; PlutusTx's bytes are not in the vendor tree).
+ALWAYS_SUCCEEDS_V3 = bytes.fromhex("450101002499")
+SCRIPT_EX_UNITS = [2_000_000, 1_000_000_000]
+CERTIFYING, REWARDING = 2, 3  # conway.cddl ``redeemer_tag``
+
+
+def v3_script_tx(imp: TxImp, script: bytes, purposes: list[tuple[int, int]], **body: Any) -> bytes:
+    """``fixupTx`` for a transaction that runs a Plutus V3 script: the script in the
+    witnesses (key 7), one redeemer (``0``, ``SCRIPT_EX_UNITS``) per ``(tag, index)``, a
+    collateral input and the script integrity hash (``hashScriptIntegrity``: the
+    redeemers' bytes, no datums, the V3 language view), then :meth:`TxImp.tx`.
     """
-    from ._imp import h28
+    from vibe.cardano.ledger.core.plutus.cost_models import encode_lang_views, get_language_view
+    from vibe.cardano.ledger.core.plutus.language import Language
+
+    from ._imp import cset, h32
+
+    redeemers = {(tag, ix): [0, SCRIPT_EX_UNITS] for tag, ix in sorted(purposes)}
+    pp = imp.pparams
+    view = get_language_view(
+        int(pp.cpp_protocol_version.major), pp.cpp_cost_models, Language.PlutusV3
+    )
+    integrity = h32(cbor2.dumps(redeemers) + encode_lang_views([view]))
+    coll = imp.fresh_funded_tx_in()
+    return imp.tx(
+        k11=integrity,
+        k13=cset([[bytes(coll.transaction_id), coll.index]]),
+        witnesses={5: redeemers, 7: [script]},
+        **body,
+    )
+
+
+def test_withdraw_from_delegated_and_non_delegated_staking_script() -> None:
+    """LS:187-202: a Plutus V3 ``alwaysSucceedsNoDatum`` staking script is registered,
+    delegated to ``DRepAlwaysAbstain``, and withdraws its balance, then zero; each
+    transaction runs the script (its ``RegDepositTxCert``, ``DelegTxCert`` and withdrawal
+    need its witness) and is accepted.
+
+    ``modifyPParams $ ppGovActionLifetimeL .~ EpochInterval 2`` only shortens
+    ``submitAndExpireProposalToMakeReward``, whose reward balance is written
+    (:meth:`TxImp.set_balance`, as in the other withdrawal cases here).
+    """
+    from vibe.cardano.ledger.core.credential import script_hash_obj
+
+    from ._imp import FEE, FUND, h28
 
     imp = TxImp()
-    script = bytes.fromhex("450101002499")
-    script_hash = h28(b"\x03" + script)  # hashScript: the language tag, then the bytes
+    script_hash = h28(b"\x03" + ALWAYS_SUCCEEDS_V3)  # hashScript: the language tag, the bytes
+    cred = [1, script_hash]
+    reward_account = b"\xf0" + script_hash  # a testnet script reward address
+    # registerStakeCredential cred
     imp.submit(
-        imp.tx(
-            k4=[[7, [1, script_hash], DEPOSIT]],
-            deposits=DEPOSIT,
-            witnesses={7: [script]},  # plutus_v3_script
+        v3_script_tx(
+            imp, ALWAYS_SUCCEEDS_V3, [(CERTIFYING, 0)], k4=[[7, cred, DEPOSIT]], deposits=DEPOSIT
         )
     )
+    # delegateToDRep cred (Coin 1_000_000) DRepAlwaysAbstain: an output to a fresh payment
+    # key staked by the script, and the vote delegation.
+    stake = 1_000_000
+    staked = b"\x20" + imp.fresh_key().key_hash + script_hash  # base address, script stake
+    imp.submit(
+        v3_script_tx(
+            imp,
+            ALWAYS_SUCCEEDS_V3,
+            [(CERTIFYING, 0)],
+            k1=[[imp.address, FUND - FEE - stake], [staked, stake]],
+            k4=[[9, cred, ALWAYS_ABSTAIN]],
+        )
+    )
+    # submitAndExpireProposalToMakeReward cred; balance <- getBalance cred
+    credential = script_hash_obj(script_hash)
+    imp.set_balance(credential, 5_000_000)
+    balance = imp.balance(credential)
+    for amount in (balance, 0):
+        imp.submit(
+            v3_script_tx(imp, ALWAYS_SUCCEEDS_V3, [(REWARDING, 0)], k5={reward_account: amount})
+        )
+    assert imp.balance(credential) == 0
 
 
 # -- the rule's own checks, outside the Imp spec -----------------------------------------

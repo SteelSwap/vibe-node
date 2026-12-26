@@ -1,36 +1,56 @@
-"""Alonzo-family transactions: the size and minimum-fee functions of ``Cardano.Ledger.Alonzo.Tx``.
+"""Alonzo transactions: ``Cardano.Ledger.Alonzo.Tx`` (``AlonzoTx``) for Alonzo and Babbage.
 
-Ports, at the cardano-node 11.2.4 pins, the parts of
-``vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Tx.hs`` (``Tx.hs``
-below) that need only primitives:
+``data AlonzoTx l era = AlonzoTx {atBody, atWits, atIsPhase2Valid, atAuxData}``
+(``T``:207-213); Alonzo's ``Tx`` is ``MkAlonzoTx (AlonzoTx ...)`` and Babbage's
+``MkBabbageTx (AlonzoTx ...)``. The record has three or four items: after the body and
+the witness set, ``peekTokenType`` decides, and only a bool is the is-valid flag (``IsValid
+True`` when absent); ``decodeRecordNamed "AlonzoTx"`` then checks the length, 4 with the
+flag and 3 without (``T``:577-604). It is written back with the flag, always four items
+(``toCBORForMempoolSubmission``, ``T``:540-564), and its size is that of the three items
+without the flag (``toCBORForSizeComputation``, ``T``:485-496).
 
-* :func:`size_alonzo_tx`: ``sizeAlonzoTxF`` over ``toCBORForSizeComputation``
-  (Tx.hs:377-385, 485-496). Conway's ``sizeTxF`` is this function
-  (``sizeTxF = conwayTxL . sizeAlonzoTxF``, Conway/Tx.hs:88).
-* :func:`alonzo_min_fee_tx`: ``alonzoMinFeeTx`` (Tx.hs:498-508), the size and the
-  script fee of the total execution units.
-* :class:`AlonzoStAnnTx`: the statically annotated transaction (Tx.hs:607-617), the
+The parts are decoded as in :mod:`vibe.cardano.ledger.eras.shelley.tx` (the era's key
+tables, then the pycardano fork's decoders at the era's ``eraProtVerLow``).
+
+Haskell counterpart (11.2.4 pins, ``T`` =
+vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Tx.hs; the Alonzo body
+vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxBody.hs:462-498, the
+witness set .../Alonzo/TxWits.hs:620-694, the auxiliary data .../Alonzo/TxAuxData.hs:215-313).
+
+**Size and minimum fee (M7.4.5).** :func:`size_alonzo_tx` is ``sizeAlonzoTxF`` over
+``toCBORForSizeComputation`` (``T``:377-385, 485-496) from the parts' original bytes, and
+:func:`alonzo_min_fee_tx` is ``alonzoMinFeeTx`` (``T``:498-508): the size and the script
+fee of the total execution units. Conway's ``sizeTxF`` is the same function
+(``sizeTxF = conwayTxL . sizeAlonzoTxF``, Conway/Tx.hs:88).
+
+**The statically annotated transaction (M7.4.9a).**
+
+* :class:`AlonzoStAnnTx`: the statically annotated transaction (``T``:607-617), the
   signal of the Conway UTXOW, UTXO and UTXOS rules, and :func:`mk_alonzo_st_ann_tx`
   (``mkAlonzoStAnnTx``, vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo.hs:127-170;
   Conway's ``mkStAnnTx``, Conway.hs:53).
-* :func:`get_total_ex_units`: ``getTotalExUnits`` (Tx.hs:330-331), the sum of the
+* :func:`get_total_ex_units`: ``getTotalExUnits`` (``T``:330-331), the sum of the
   redeemers' budgets of a decoded transaction (the facade's witness set).
-
-Haskell takes the whole transaction: the size is ``tx ^. sizeTxF`` and the execution
-units are ``getTotalExUnits tx``, the sum of the redeemers' budgets
-(Tx.hs:330-331). Until the typed transaction (m7.1.11) and the redeemers decoder
-(m7.1.10) land, the caller passes the two values; :meth:`ConwayTx.size` will call
-:func:`size_alonzo_tx` on the memoized parts' original bytes.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import hashlib
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from vibe.cardano.binary.decoding import Decoder, TokenType, Version
+from vibe.cardano.core_types import TxAuxData, TxAuxDataHash, TxId, TxWits, original_cbor
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.plutus.ex_units import ExUnits, Prices, txscriptfee
+from vibe.cardano.ledger.eras.shelley.tx import (
+    EraTxRules,
+    PreConwayTxBody,
+    decode_era_aux_data,
+    decode_era_tx_body,
+    decode_era_tx_wits,
+)
 
 if TYPE_CHECKING:
     from vibe.cardano.ledger.core.coin import CoinPerByte, CompactCoin
@@ -38,13 +58,147 @@ if TYPE_CHECKING:
     from vibe.cardano.ledger.eras.babbage.pparams import BabbagePParams
     from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
 
+# Haskell: Cardano.Ledger.Alonzo.Tx
+
 __all__ = [
+    "ALONZO",
     "AlonzoStAnnTx",
+    "AlonzoTx",
     "alonzo_min_fee_tx",
+    "decode_alonzo_era_tx",
+    "decode_alonzo_tx",
     "get_total_ex_units",
     "mk_alonzo_st_ann_tx",
     "size_alonzo_tx",
 ]
+
+_LIST_LEN_3 = b"\x83"
+_LIST_LEN_4 = b"\x84"
+_NULL = b"\xf6"
+_TRUE = b"\xf5"
+_FALSE = b"\xf4"
+
+_MAPS = frozenset({TokenType.MAP_LEN, TokenType.MAP_LEN64, TokenType.MAP_LEN_INDEF})
+_LISTS = frozenset({TokenType.LIST_LEN, TokenType.LIST_LEN64, TokenType.LIST_LEN_INDEF})
+_TAGS = frozenset({TokenType.TAG, TokenType.TAG64})
+
+ALONZO_AUX_FORMS = _MAPS | _LISTS | _TAGS
+"""``DecCBOR (Annotator (AlonzoTxAuxDataRaw era))``: a map (Shelley form), a list
+(Allegra form) or a tag (259, the Alonzo form), ``TxAuxData.hs``:303-313."""
+
+
+def _original(value: object, what: str) -> bytes:
+    raw = original_cbor(value)
+    if raw is None:
+        raise ValueError(f"a decoded {what} keeps its original bytes; this one has none")
+    return raw
+
+
+@dataclass(frozen=True, slots=True)
+class AlonzoTx:
+    """An Alonzo or Babbage transaction.
+
+    Attributes:
+        era: The era's name.
+        body: ``atBody``.
+        wits: ``atWits`` (the fork's, memoized).
+        is_valid: ``atIsPhase2Valid`` (``IsValid True`` when the flag is absent).
+        aux_data: ``atAuxData`` (the fork's, memoized), or ``None``.
+    """
+
+    era: str
+    body: PreConwayTxBody
+    wits: TxWits
+    is_valid: bool
+    aux_data: TxAuxData | None
+
+    def tx_id(self) -> TxId:
+        """``txIdTx tx = txIdTxBody (tx ^. bodyTxL)`` (Core.hs:671-672)."""
+        return self.body.tx_id()
+
+    def _aux_bytes(self) -> bytes:
+        return _NULL if self.aux_data is None else _original(self.aux_data, "TxAuxData")
+
+    def to_cbor(self) -> bytes:
+        """``toCBORForMempoolSubmission`` (``T``:540-564): four items, the flag included."""
+        return (
+            _LIST_LEN_4
+            + self.body.original_bytes()
+            + _original(self.wits, "TxWits")
+            + (_TRUE if self.is_valid else _FALSE)
+            + self._aux_bytes()
+        )
+
+    def size(self) -> int:
+        """``sizeAlonzoTxF``: ``toCBORForSizeComputation``, three items without the flag
+        (``T``:377-385, 485-496).
+        """
+        return (
+            len(_LIST_LEN_3)
+            + len(self.body.original_bytes())
+            + len(_original(self.wits, "TxWits"))
+            + len(self._aux_bytes())
+        )
+
+    def aux_data_hash(self) -> TxAuxDataHash | None:
+        """``hashTxAuxData`` over the auxiliary data's original bytes (Core.hs:506-507)."""
+        if self.aux_data is None:
+            return None
+        raw = _original(self.aux_data, "TxAuxData")
+        return TxAuxDataHash(hashlib.blake2b(raw, digest_size=32).digest())
+
+    def enc_cbor(self, e: object) -> None:
+        """``EncCBOR``: :meth:`to_cbor` as pre-encoded bytes."""
+        e.encode_pre_encoded(self.to_cbor())  # type: ignore[attr-defined]
+
+
+def decode_alonzo_tx(rules: EraTxRules, d: Decoder) -> AlonzoTx:
+    """``DecCBOR (Annotator (AlonzoTx l era))`` (``T``:577-604) at ``rules.version``.
+
+    Raises:
+        DecoderError: Haskell's refusals (the record's length, a part's).
+        NotImplementedError: a form the pinned fork cannot judge
+            (:mod:`vibe.cardano.ledger.eras.shelley.tx`).
+    """
+    from vibe.cardano.binary.decoder import decode_record_named
+
+    def fields(d: Decoder) -> tuple[int, AlonzoTx]:
+        body = decode_era_tx_body(rules, d)
+        wits = decode_era_tx_wits(rules, d)
+        flagged = d.peek_token_type() is TokenType.BOOL
+        is_valid = d.decode_bool() if flagged else True  # type: ignore[attr-defined]
+        if d.peek_token_type() is TokenType.NULL:
+            d.decode_null()
+            aux = None
+        else:
+            aux = decode_era_aux_data(rules, d)
+        return (4 if flagged else 3), AlonzoTx(rules.era, body, wits, is_valid, aux)
+
+    return decode_record_named(d, "AlonzoTx", lambda r: r[0], fields)[1]
+
+
+ALONZO = EraTxRules(
+    era="Alonzo",
+    version=Version(5),
+    body_name="AlonzoTxBodyRaw",
+    body_keys=frozenset({0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 14, 15}),
+    required=((0, "inputs"), (1, "outputs"), (2, "fee")),
+    wits_name="AlonzoTxWits",
+    wits_keys=frozenset(range(8)),
+    aux_forms=ALONZO_AUX_FORMS,
+    aux_fail="Failed to decode AlonzoTxAuxData",
+    flag=True,
+    unsupported_plutus_wits=((6, "PlutusV2"), (7, "PlutusV3")),
+)
+"""``AlonzoTxBodyRaw``'s ``bodyFields`` (TxBody.hs:472-498); ``AlonzoTxWitsRaw``'s
+``txWitnessField`` 0-7 (TxWits.hs:668-693: keys 6 and 7 are PlutusV2 and V3 script lists,
+which ``mkPlutusScript`` refuses element by element in Alonzo)."""
+
+
+def decode_alonzo_era_tx(d: Decoder) -> AlonzoTx:
+    """``DecCBOR (Annotator (Tx TopTx AlonzoEra))``."""
+    return decode_alonzo_tx(ALONZO, d)
+
 
 #: ``maxBound :: Word32``: ``sizeAlonzoTxF`` fails (``errorFail . integralToBounded``)
 #: on a longer serialisation.
@@ -143,12 +297,8 @@ class AlonzoStAnnTx:
             integrity check; ``None`` until ``resolveNeededPlutusScriptsWithPurpose`` lands
             (4.7/4.8).
         plutus_runnable_cache: ``asatPlutusRunnableCache`` (``StAnnTxCache``), passed on.
-        plutus_scripts_with_context: ``asatPlutusScriptsWithContext``: the
-            ``Either (NonEmpty CollectError) [PlutusWithContext]`` of
-            ``scriptsWithContextFromLedgerTxInfo``: a
-            :class:`~vibe.cardano.ledger.core.plutus.evaluate.CollectErrors` (``Left``) or a
-            tuple of ``PlutusWithContext`` (``Right``). UTXOS reads it
-            (``plutusScriptsWithContextStAnnTx``, Alonzo/UTxO.hs:206-214).
+        plutus_scripts_with_context_thunk: computes ``asatPlutusScriptsWithContext``
+            (see :attr:`plutus_scripts_with_context`) the first time it is read.
     """
 
     tx: Any
@@ -156,7 +306,27 @@ class AlonzoStAnnTx:
     scripts_provided: Any
     plutus_languages_used: Any
     plutus_runnable_cache: Mapping[Any, Any] = field(default_factory=dict)
-    plutus_scripts_with_context: Any = ()
+    plutus_scripts_with_context_thunk: Callable[[], Any] = field(
+        default=tuple, compare=False, repr=False
+    )
+    _memo: list[Any] = field(default_factory=list, init=False, compare=False, repr=False)
+
+    @property
+    def plutus_scripts_with_context(self) -> Any:
+        """``asatPlutusScriptsWithContext``: the ``Either (NonEmpty CollectError)
+        [PlutusWithContext]`` of ``scriptsWithContextFromLedgerTxInfo``: a
+        :class:`~vibe.cardano.ledger.core.plutus.evaluate.CollectErrors` (``Left``) or a
+        tuple of ``PlutusWithContext`` (``Right``). UTXOS reads it
+        (``plutusScriptsWithContextStAnnTx``, Alonzo/UTxO.hs:206-214).
+
+        The Haskell field is lazy (Tx.hs:607-617, no bang): nothing builds a ``TxInfo``
+        until a rule forces it, and a rule run with ``ValidateNone`` (reapplication)
+        never does (``?!:`` is a ``Predicate`` clause, skipped unforced, small-steps
+        Extended.hs:715-717). It is computed once, on first read.
+        """
+        if not self._memo:
+            self._memo.append(self.plutus_scripts_with_context_thunk())
+        return self._memo[0]
 
 
 def mk_alonzo_st_ann_tx(
@@ -175,9 +345,10 @@ def mk_alonzo_st_ann_tx(
 
     ``asatPlutusScriptsWithContext`` comes from the phase-2 seam,
     :func:`vibe.cardano.ledger.eras.alonzo.plutus.evaluate.collect_plutus_scripts_with_context`
-    (module 4.9a; module 4.9b fills it with module 5.10's evaluator). Haskell builds it
-    lazily from the same inputs (``scriptsWithContextFromLedgerTxInfo``); the seam raises
-    ``NotImplementedError("m7.4.9b")`` for a transaction that provides a Plutus script.
+    (Conway's ``collectPlutusScriptsWithContext``, M7.4.9b), lazily, as Haskell's
+    ``scriptsWithContextFromLedgerTxInfo`` binding: it runs when UTXOS first reads it.
+    ``utxo`` is the restricted in-state UTxO; ``ei`` and ``sysStart`` are only read by the
+    translation of a validity interval (``transVITime``).
 
     ``scripts_needed``, ``scripts_provided`` and ``plutus_languages_used`` are the caller's
     until modules 4.7 and 4.8 compute them here; UTXOS does not read them. The cache is
@@ -194,7 +365,7 @@ def mk_alonzo_st_ann_tx(
         scripts_provided=scripts_provided,
         plutus_languages_used=plutus_languages_used,
         plutus_runnable_cache=cache,
-        plutus_scripts_with_context=collect_plutus_scripts_with_context(
+        plutus_scripts_with_context_thunk=lambda: collect_plutus_scripts_with_context(
             epoch_info, system_start, pp, tx, utxo
         ),
     )

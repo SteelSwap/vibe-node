@@ -56,6 +56,7 @@ from pathlib import Path
 from typing import Any
 
 from vibe.tools.oracle import deleg_pool_vectors as dp
+from vibe.tools.oracle.deleg_pool_vectors import sign as dp_sign
 
 REPO = dp.REPO
 VECTORS = dp.LEDGER / "utxos"
@@ -264,7 +265,7 @@ def build_tx(case: dict[str, Any], cs: Any, pp: Any) -> bytes:
     t.map_len(3 if script else 1)
     t.word(0), t.tag(258), t.list_len(len(names))
     for n in names:
-        t.list_len(2), t.bytes_(dp.vkey(n)), t.bytes_(dp.sign(n, txid))
+        t.list_len(2), t.bytes_(dp.vkey(n)), t.bytes_(dp_sign(n, txid))
     if script:
         assert redeemers is not None
         t.word(5), t.raw(redeemers)

@@ -125,6 +125,51 @@ flowchart LR
     Pn --> B1["next boundary:<br/>enact the result"]
 ```
 
+## How the Ledger Runs Smart Contracts
+
+Scripts are checked in two phases. Phase 1 is everything above: signatures, balance,
+fees, native scripts, and that every Plutus script the transaction needs is present with
+a redeemer. Only a transaction that passes phase 1 gets phase 2, which runs its Plutus
+scripts. This is the job of a rule called **UTXOS**, ported from the Haskell node
+(Conway's `Rules/Utxos.hs`, Babbage's and Alonzo's beneath it):
+
+```mermaid
+flowchart TB
+    T["transaction<br/>(passed phase 1)"] --> C["collect: for each script the transaction needs,<br/>its redeemer, cost model and the context the script sees"]
+    C -->|a script cannot be prepared| CE["rejected: CollectErrors"]
+    C --> F{"the transaction's own<br/>is-valid flag"}
+    F -->|true| R1["run the scripts"]
+    F -->|false| R2["run the scripts"]
+    R1 -->|all pass| OK1["accepted: inputs spent,<br/>outputs created, fee paid"]
+    R1 -->|one fails| X1["rejected: the flag said true<br/>(ValidationTagMismatch)"]
+    R2 -->|one fails| OK2["accepted: only the collateral is spent<br/>(and its return output created)"]
+    R2 -->|all pass| X2["rejected: the flag said false<br/>(ValidationTagMismatch)"]
+```
+
+Every transaction declares up front whether its scripts will pass. A transaction that
+says "they fail", and whose scripts do fail, still goes on the chain, but all it does is
+hand over its collateral: that is how the block producer gets paid for running scripts
+that failed. A transaction whose flag is wrong either way is rejected.
+
+The collect step can fail before any script runs. Examples: no cost model for the
+script's language, or a transaction feature the script's language cannot see. A Plutus
+V1 or V2 script cannot see an inline datum (V1), a vote, a proposal, a treasury donation
+or a Conway-only certificate. Since protocol version 11 a V3 script also rejects an input
+that is both spent and referenced. Each case gets its own error, and vibe-node gives the
+same error as the Haskell node, in the same order, with the same bytes. The script context is built
+lazily, as in the Haskell node: when a block's transactions are replayed without
+validation, no context is built at all.
+
+The evidence: 42 Plutus transactions, each judged at protocol versions 10 and 11 by the
+pinned Haskell 11.2.4 ledger. 34 of them agree byte for byte with vibe-node, both the
+accepted state and the rejection. In the other 8 a script fails although the transaction
+said it would pass. There the verdict, the failing script and the full script context
+are Haskell's too; only the human-readable text of the error is still being ported. The
+Haskell ledger's own unit tests for this rule (its "Imp" `UtxosSpec` for Conway and
+Babbage) are transcribed as well, and every case passes. The phase-2 cases run the
+script rule alone. The collateral and input-overlap cases run the whole UTXO rule. The
+guardrail-script cases run whole transactions through the ledger's transaction rule.
+
 ## The Ledger State
 
 Everything the rules need to judge the next block lives in one structure, the

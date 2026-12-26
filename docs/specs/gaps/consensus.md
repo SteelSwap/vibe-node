@@ -1261,7 +1261,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** The Python implementation must replicate all four validation checks in sequence: (1) pool lookup in distribution, (2) VRF key hash comparison, (3) VRF certificate verification with mkInputVRF(slot, eta0), (4) leader nat value check against sigma and f. Each must produce the corresponding error type on failure.
 
-**Our status:** Matches Haskell (m7.3.9a): `do_validate_vrf_signature` (Praos.hs:576-606) raises `VRFKeyUnknown`, `VRFKeyWrongVRFKey`, `VRFKeyBadProof` and `VRFLeaderValueTooBig` in that order, with Haskell's fields; each of the four is compared with the error Haskell printed on 1,000 gen-header samples (`gen-header-crafted`, edits `cold_key_other_counter_kept`, `vrf_key_other`, `nonce_other`, `active_slot_coeff_1_100`).
+**Our status:** Matches Haskell (m7.3.9a): `do_validate_vrf_signature` (Praos.hs:576-606) raises `VRFKeyUnknown`, `VRFKeyWrongVRFKey`, `VRFKeyBadProof` and `VRFLeaderValueTooBig` in that order, with Haskell's fields; each of the four is compared with the error Haskell printed on 1,000 gen-header samples (`gen-header-crafted`, edits `cold_key_other_counter_kept`, `vrf_key_other`, `nonce_other`, `active_slot_coeff_1_100`). Evidence on a real chain (m7.3.9b): all 161 headers of a six-epoch Conway chain Haskell's `db-synthesizer` forged pass these checks against the per-epoch `PoolDistr` (equal to the oracle's `protocolLedgerView` at every header's slot), and the replay's mutation checks (pool removed, foreign VRF key hash, relative stake 10^-12, no nonce rotation) reject with `VRFKeyUnknown`, `VRFKeyWrongVRFKey`, `VRFLeaderValueTooBig` and `VRFKeyBadProof` (`tests/conformance/consensus/test_praos_header_replay.py`). The same replay on preview and preprod epochs, and the crafted headers against a live 11.2.4 node, are held (VNODE-683).
 
 **Discovered during:** Phase 1 pipeline + M6.10 audit
 
@@ -1335,7 +1335,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** vibe-node follows the code: `vibe.cardano.consensus.protocol.praos.update_chain_dep_state` runs the KES checks first. Haskell's verdicts on the 7,000 gen-header samples, whose `validate` also runs the KES check first (`Cardano/Tools/Headers.hs:85`), agree. Plan module 3.18 (TPraos headers) must use the VRF-first order.
 
-**Our status:** Matches Haskell (m7.3.9a).
+**Our status:** Matches Haskell (m7.3.9a). On a Haskell-forged chain (m7.3.9b) the order is visible: with the issuer missing from the `PoolDistr`, its first header is rejected by the KES step's counter lookup (`NoCounterForKeyHashOCERT`), and only a later header, once its counter is in the state, by `VRFKeyUnknown` (`test_mutation_unregistered_pool`).
 
 **Discovered during:** M7.3.9a (VNODE-647)
 
@@ -1355,7 +1355,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** vibe-node implements Haskell's rule and lookup (`do_validate_kes_signature`). Haskell's `CounterOverIncrementedOCERT` verdicts on 2,000 gen-header samples (the `MutateCounterOver1` mutation and the `counters_empty` edit, where the pool starts at 0 and the certificate's counter is at least 10) agree, field for field, and so do its verdicts on 2,000 re-issued headers with counter `2^64 - 1` (`counter_word_max`: rejected; `counter_word_max_minus_1`: accepted).
 
-**Our status:** Matches Haskell (m7.3.9a).
+**Our status:** Matches Haskell (m7.3.9a). m7.3.9b: the replay of a Haskell-forged six-epoch chain from `Origin` ends with the OCert counters db-analyser stored (the `PraosState` is equal byte for byte), and a state whose counter is one above the header's is rejected with `CounterTooSmallOCERT 1 0`. `CounterOverIncrementedOCERT` cannot be provoked on that chain without breaking the cold signature (every certificate there has issue number 0), so its evidence stays the gen-header vectors above. The spec-shaped `crypto/ocert.validate_ocert`, which had no `n <= m + 1` check (CRYPTO-10), is deleted, and its names are retired in `tests/binary/test_forbidden_imports.py`.
 
 **Discovered during:** M7.3.9a (VNODE-647)
 

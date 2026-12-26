@@ -1,0 +1,17 @@
+module = "m7.1.13"
+vnode = "VNODE-543"
+state = "verified"
+closes = []
+summary = "The Cardano GenTx and GenTxId codecs, in two parts. 1.13a (VNODE-718) built serialization/gentx.py: a per-era registry, the Conway codec (decode_conway_tx, ConwayTx.to_cbor), the hard-fork [era, tag24(tx)] envelope (mkShelleyTx, fromSerialised, decodeNS), GenTxId, and the matchTx pieces (encode_gentx_payload, rematch_gentx). On the 11.2.4 ledger oracle's 1179 rows it gives Haskell's verdict, era, TxId, re-encoding and offset. 1.13b (VNODE-720) registers Dijkstra at index 7, decode-only (ledger/eras/dijkstra/tx.py). It reads Dijkstra's envelope at version 12 (decodeDijkstraTopTx), decodes Dijkstra's three-item re-encoding with Conway's decoder (matchTx's de), and checks the ten refusals Dijkstra adds over the original bytes in Haskell's order: flag false, list redeemers, duplicate vkey and bootstrap witnesses, duplicate native scripts and datums (annotator), chain codes other than 32 bytes, certificates 0 and 1, empty multi-asset values, and Word64-only rationals. On 2525 oracle transactions (probes, the 953 Conway-accepted corpus transactions in both forms, 480 planted rules) it gives Haskell's verdict, TxId, re-encoding and offset on 2430. It refuses 43 Dijkstra-only ones that Haskell decodes and its Conway mempool answers WrongEra (the residual, a different error class with the same verdict, upgrade track VNODE-598). 52 inherit the pinned fork's Conway disagreements (VNODE-686). All 600 devnet apply_tx rows under index 7 match Haskell, each equal to the answer for its re-encoding applied as Conway. The module closes no finding: it is the enabler for the live paths (M7.6, M7.8.7, M7.8.9, M7.8.10), which switch to decode_gentx later. Shelley to Babbage register in M7.1.15a, Byron in M7.4.27. Dijkstra blocks and headers stay UnsupportedEra."
+
+[[evidence]]
+label = "GenTx registry, Conway codec and matchTx API against 1179 frozen 11.2.4 oracle rows (1.13a)"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.1.13b-dijkstra-gentx/packages/vibe-cardano/tests/serialization/test_gentx.py"
+
+[[evidence]]
+label = "Dijkstra GenTx at index 7: 2525 decode rows, 600 devnet apply_tx rows, the GenTx_Dijkstra goldens and 11 mutants (1.13b)"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.1.13b-dijkstra-gentx/packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py"
+
+[[evidence]]
+label = "the frozen 11.2.4 ledger oracle answers (image sha256:0d75268a), regenerated with python -m vibe.tools.oracle.dijkstra_gentx_vectors"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.1.13b-dijkstra-gentx/packages/vibe-cardano/tests/serialization/golden/dijkstra_gentx.oracle.jsonl"

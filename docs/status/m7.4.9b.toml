@@ -1,0 +1,21 @@
+module = "m7.4.9b"
+vnode = "VNODE-497"
+state = "merged"
+closes = ["LTX-5", "LTX-12", "PLU-1", "PLU-M1"]
+summary = "UTXOS phase 2 for Conway (eras/alonzo/plutus/{evaluate,collect}.py, eras/{alonzo,babbage}/rules/utxos.py, eras/alonzo/tx.py, core/tx_out.py; cardano-ledger 8af7a3a9 Alonzo/Plutus/Evaluate.hs:83-206, Babbage/Rules/Utxos.hs:130-222, Conway/Rules/Utxos.hs:214-264, Babbage/TxOut.hs:514-609, Mary/Value.hs:763-830): the real collectPlutusScriptsWithContext over ConwayTx and the in-state UTxO, evalPlutusScripts, the isValid split with collateral consumption, and Haskell's lazy asatPlutusScriptsWithContext and PlutusFailure fields. 44 of 54 phase-2 oracle rows agree byte for byte at PV 10 and 11; the 10 FailedUnexpectedly rows differ only in the PlutusFailure text (M7.8.10). With it, M7.4.21's gate corpus runs its 430 PlutusV3 cases per PV: 14 of the 15 kinds agree byte for byte, and plutus_extra_redeemer agrees on the verdict and on every byte but one context-error payload, whose encoder is M7.8.10's. The Imp UtxosSpec cases run through the real UTXO and LEDGER rules; 16 rule mutants are killed. Library only: it goes live at the C2 cutover (M7.6.9)."
+
+[[evidence]]
+label = "Phase-2 UTXOW/UTXO/UTXOS against the 11.2.4 ledger oracle at PV 10 and 11 (tests/conformance/test_utxos_phase2_matches_haskell.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_utxos_phase2_matches_haskell.py"
+
+[[evidence]]
+label = "Frozen phase-2 vectors (tests/conformance/vectors/ledger/utxos-phase2)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/utxos-phase2"
+
+[[evidence]]
+label = "Gate corpus with script transactions against 11.2.4 applyTx (tests/conformance/differential/tx/test_tx_corpus.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_tx_corpus.py"
+
+[[evidence]]
+label = "Imp UtxosSpec transcriptions, Conway and Babbage (packages/vibe-cardano/tests/plutus/ledger/test_{conway,babbage}_utxos_spec_imp.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/ledger/test_conway_utxos_spec_imp.py"

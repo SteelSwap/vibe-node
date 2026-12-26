@@ -70,6 +70,8 @@ __all__ = [
     "compact_multi_asset_rep",
     "compact_value_fields",
     "enc_babbage_tx_out",
+    "enc_compact_tx_out",
+    "from_compact_multi_asset",
     "mk_tx_out",
     "pack_tx_in",
     "tx_out_field_spans",
@@ -415,6 +417,24 @@ class CompactTxOut:
             return DatumHash(u.raw(_HASH32))
         return InlineDatum(u.short_bytes())
 
+    def value(self) -> tuple[int, dict[bytes, dict[bytes, int]]]:
+        """``fromCompact`` of the output's ``CompactForm Value``: the coin and the multi-asset.
+
+        Tags 2 and 3 are ada only (``TxOut_AddrHash28_AdaOnly``); the others hold a
+        ``CompactValue`` (:func:`from_compact_value`, ``from``, Mary/Value.hs:763-830).
+        """
+        u = Unpacker(self.packed)
+        tag = u.tag()
+        if tag in (2, 3):
+            return self.coin(), {}
+        u.short_bytes()
+        vtag = u.tag()
+        coin = u.var_len(_WORD64_BITS, "Word64")
+        if vtag == 0:
+            return coin, {}
+        n = u.var_len(_WORD32_BITS, "Word32")
+        return coin, from_compact_multi_asset(n, u.short_bytes())
+
     def data_hash(self) -> bytes | None:
         """``dataHashTxOutL``: the datum hash, ``None`` for no datum or an inline one."""
         d = self.datum()
@@ -617,6 +637,77 @@ def compact_multi_asset_rep(multi_asset: Mapping[bytes, Mapping[bytes, int]]) ->
     for name in names_desc:
         rep[name_off[name] : name_off[name] + len(name)] = name
     return n, bytes(rep)
+
+
+def from_compact_multi_asset(n: int, rep: bytes) -> dict[bytes, dict[bytes, int]]:
+    """``from (CompactValueMultiAsset c numAssets rep)``'s multi-asset (Mary/Value.hs:763-830).
+
+    The inverse of :func:`compact_multi_asset_rep`: triple ``i`` is the quantity at byte
+    ``8i`` (``Word64``), the policy-id offset at ``8n + 2i`` and the asset-name offset at
+    ``10n + 2i`` (``Word16``), native byte order. A policy id is the 28 bytes at its
+    offset; an asset name runs from its offset to the next distinct one in triple order,
+    the last to the end of ``rep`` (``assetLens``). ``valueFromList`` adds the triples
+    up; a well-formed rep (the only kind ``to`` writes) names each asset once.
+    """
+    triples = [
+        (
+            int.from_bytes(rep[8 * n + 2 * i : 8 * n + 2 * i + 2], "little"),
+            int.from_bytes(rep[10 * n + 2 * i : 10 * n + 2 * i + 2], "little"),
+            int.from_bytes(rep[8 * i : 8 * i + 8], "little"),
+        )
+        for i in range(n)
+    ]
+    ixs: list[int] = []
+    for _, a, _ in triples:  # nubOrd: first occurrences, in order
+        if a not in ixs:
+            ixs.append(a)
+    lens = {a: b - a for a, b in zip(ixs, [*ixs[1:], len(rep)], strict=True)}
+    out: dict[bytes, dict[bytes, int]] = {}
+    for p, a, q in triples:
+        pid = rep[p : p + _HASH28]
+        name = rep[a : a + lens[a]]
+        assets = out.setdefault(pid, {})
+        assets[name] = assets.get(name, 0) + q
+    return out
+
+
+# ---------------------------------------------------------------------------
+# EncCBOR (BabbageTxOut era) (Babbage/TxOut.hs:514-519, 594-609)
+# ---------------------------------------------------------------------------
+
+
+def enc_compact_tx_out(out: CompactTxOut, era: TxOutEra = TxOutEra.CONWAY) -> bytes:
+    """``serialize' (eraProtVerLow @era) txOut``: the CBOR Haskell writes for an in-state output.
+
+    ``EncCBOR (BabbageTxOut era)`` (Babbage/TxOut.hs:514-519) matches the pattern
+    synonyms in order, so the ``AddrHash28`` forms (tags 2 and 3) encode like the
+    compact ones they view as (``viewCompactTxOut``, :352-375):
+
+    * ``TxOutCompactRefScript`` (tag 5) and ``TxOutCompactDatum`` (tag 4): the map form,
+      ``encodeTxOut`` (:594-609): ``Keyed`` with key 0 the address, 1 the value
+      (``fromCompact``), 2 the datum unless ``NoDatum`` (``[0, hash]`` or
+      ``[1, #6.24(bytes)]``, ``EncCBOR (Datum era)``, Plutus/Data.hs:297-301) and 3 the
+      reference script as nested CBOR (``#6.24(bytes)`` of ``[0, timelock]`` or
+      ``[1|2|3, binary]``, ``encodeScript``, Alonzo/Scripts.hs:723-726);
+    * ``TxOutCompactDH`` (tags 1 and 3): ``[address, value, datum hash]``;
+    * ``TxOutCompact`` (tags 0 and 2): ``[address, value]``.
+
+    The value is ``encCBOR (MaryValue c ma)`` (Mary/Value.hs:354-362): the coin alone
+    without assets, else ``[coin, {policy: {name: quantity}}]`` with the maps in key
+    order (``Map``'s ``EncCBOR``). Only the Babbage-family outputs are written (Alonzo
+    and earlier encode differently, and the Conway UTxO holds none of them).
+
+    One port of the instance: this is :func:`enc_babbage_tx_out` (M7.4.21) into a fresh
+    encoder at ``era``'s version.
+    """
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
+
+    if era < TxOutEra.BABBAGE:
+        raise ValueError(f"enc_compact_tx_out writes BabbageTxOut, not a {era.name} TxOut")
+    e = Encoder(Version(int(era)))
+    enc_babbage_tx_out(e, out)
+    return e.result()
 
 
 # ---------------------------------------------------------------------------

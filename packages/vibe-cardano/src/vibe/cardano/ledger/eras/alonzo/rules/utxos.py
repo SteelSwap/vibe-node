@@ -84,18 +84,51 @@ def when_2phase(r: Any, subrule: Callable[[], None]) -> None:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
 class PlutusFailure:
     """``PlutusFailure Text ByteString``: a script failure's message and its debug blob.
 
     ``reconstruction`` is ``B64.encode (Plain.serialize' pwc)``: the base64 *text* of the
     ``PlutusWithContext`` CBOR, carried as bytes. CBOR ``Sum PlutusFailure 1 !> To s !> To b``
     (tag 1: tag 0 belonged to a removed constructor, Utxos.hs:265-270).
+
+    Both fields are lazy, as Haskell's (``data FailureDescription = PlutusFailure Text
+    BS.ByteString``, no bangs, Utxos.hs:259-261): each may be given as a value or as a
+    zero-argument function, run once, on first read. A rejection is decided without
+    them; only the ``ApplyTxErr`` encoder, equality and ``repr`` read them. The message
+    needs the arguments' ``Pretty`` printer, held for M7.8.10.
     """
 
     TAG: ClassVar[int] = 1
-    message: str
-    reconstruction: bytes
+    __slots__ = ("_message", "_reconstruction")
+
+    def __init__(
+        self, message: str | Callable[[], str], reconstruction: bytes | Callable[[], bytes]
+    ) -> None:
+        self._message = message
+        self._reconstruction = reconstruction
+
+    @property
+    def message(self) -> str:
+        if callable(self._message):
+            self._message = self._message()
+        return self._message
+
+    @property
+    def reconstruction(self) -> bytes:
+        if callable(self._reconstruction):
+            self._reconstruction = self._reconstruction()
+        return self._reconstruction
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, PlutusFailure):
+            return NotImplemented
+        return (self.message, self.reconstruction) == (other.message, other.reconstruction)
+
+    def __hash__(self) -> int:
+        return hash((self.message, self.reconstruction))
+
+    def __repr__(self) -> str:
+        return f"PlutusFailure({self.message!r}, {self.reconstruction!r})"
 
     def enc_cbor(self, e: Encoder) -> None:
         e.encode_list_len(3)
@@ -113,14 +146,16 @@ def script_failure_to_failure_description(failure: Any) -> PlutusFailure:
     PlutusFailure msg (B64.encode $ Plain.serialize' pwc)`` (Utxos.hs:288-290).
 
     ``Plain.serialize' pwc`` is the ``ToCBOR PlutusWithContext`` encoding, module 5.10's
-    (:func:`vibe.cardano.ledger.core.plutus.evaluate.encode_plutus_with_context`).
+    (:func:`vibe.cardano.ledger.core.plutus.evaluate.encode_plutus_with_context`). Both
+    fields stay unevaluated until read (see :class:`PlutusFailure`).
     """
     import base64
 
     from vibe.cardano.ledger.core.plutus.evaluate import encode_plutus_with_context
 
     return PlutusFailure(
-        failure.message, base64.b64encode(encode_plutus_with_context(failure.plutus))
+        lambda: failure.message,
+        lambda: base64.b64encode(encode_plutus_with_context(failure.plutus)),
     )
 
 

@@ -545,8 +545,8 @@ def conway_mk_st_ann_tx(
     ``getScriptsNeeded`` (``getConwayScriptsNeeded``), ``getScriptsProvided``
     (``getBabbageScriptsProvided``) and the Plutus languages used.
 
-    A transaction that provides a Plutus script raises ``NotImplementedError("m7.4.9b")``
-    (the phase-2 seam: script evaluation is module 4.9b's).
+    The Plutus scripts it annotates are collected and run by UTXOS's phase 2
+    (``eras/alonzo/plutus/evaluate.PHASE2``, M7.4.9b).
     """
     from vibe.cardano.ledger.eras.alonzo.tx import mk_alonzo_st_ann_tx
     from vibe.cardano.ledger.eras.conway.rules.utxow import st_ann_tx_fields
