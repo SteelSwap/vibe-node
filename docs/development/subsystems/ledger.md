@@ -4247,7 +4247,7 @@ Not covered by a Haskell vector: `OutputBootAddrAttrsTooBig` (no corpus kind bui
 Byron address with more than 64 bytes of attributes, and no Conway Imp test has one),
 `InputSetEmptyUTxO` (MEMPOOL's own `ConwayMempoolFailure` comes first through
 `applyTx`; a block case is held off) and `OutputTooSmallUTxO` (no Babbage or later rule
-raises it). Library only: the live node does not run this rule before checkpoint C2.
+raises it). No gate case pins a collateral return below its minimum, nor the order of failures that never meet in one Haskell rejection: `feesOK`'s minimum fee against its collateral parts, `ScriptsNotPaidUTxO` against `CollateralContainsNonADA`, two outputs over `maxValSize`, an address network against a withdrawal network (vibe follows the Haskell code; the oracle cases are in the VNODE-713 held-off row). The `OutsideForecast` rows' expected values are transcribed from `unsafeLinearExtendEpochInfo`, not oracle answers. Library only: the live node does not run this rule before checkpoint C2.
 
 ### Conway UTXOS and the UTxO state update (m7.4.9a)
 

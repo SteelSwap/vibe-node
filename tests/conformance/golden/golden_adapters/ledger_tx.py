@@ -153,7 +153,7 @@ def _example_failure() -> PlutusFailure:
 
 def _is_phase2_valid_from_json(v: object) -> bool:
     """``FromJSON IsPhase2Valid``: ``toIsPhase2Valid <$> parseJSON`` of a ``Bool``
-    (Alonzo/Tx.hs:186-191); vibe carries the flag as the ``Bool``.
+    (Alonzo/Tx.hs:193-194); vibe carries the flag as the ``Bool``.
     """
     if not isinstance(v, bool):
         raise ValueError("IsPhase2Valid: expected Bool")
@@ -184,7 +184,7 @@ def _to_json(value: object) -> object:
     if isinstance(value, list):
         return [_to_json(v) for v in value]
     if isinstance(value, bool):
-        return value  # ToJSON IsPhase2Valid = toJSON . isPhase2Valid (Alonzo/Tx.hs:186-188)
+        return value  # ToJSON IsPhase2Valid = toJSON . isPhase2Valid (Alonzo/Tx.hs:189-191)
     if isinstance(value, ValidityInterval):
         return validity_interval_to_json(value)
     if isinstance(value, PlutusFailure):

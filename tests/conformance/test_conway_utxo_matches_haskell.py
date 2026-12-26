@@ -81,7 +81,8 @@ NOT_IN_CORPUS = {
     # Kept for the Shelley-era decoder only: no Babbage or later rule raises it
     # (``babbageUtxoValidation`` raises ``BabbageOutputTooSmallUTxO``, Babbage Utxo.hs:415).
     "OutputTooSmallUTxO": "raised by no Conway rule",
-    # A Byron address with over 64 bytes of attributes (Alonzo Rules/Utxo.hs:417-429): no
+    # A Byron address with over 64 bytes of attributes (``validateOutputBootAddrAttrsTooBig``,
+    # Shelley Rules/Utxo.hs:551-565; run by Babbage Rules/Utxo.hs:407): no
     # generator kind builds one and no Conway Imp test has one. Held off (M7.4.6, VNODE-713).
     "OutputBootAddrAttrsTooBig": "no corpus kind",
     # ``unsafeLinearExtendEpochInfo slot`` never queries past the ticked slot, which is
@@ -276,6 +277,7 @@ def _devnet_epoch_info() -> Any:
         (1350, 1000, True, []),  # in the past
         (1999, 5000, True, []),  # the last slot inside the horizon
         (2000, 2001, True, [U.OutsideForecast(2001)]),  # the ticked slot is past it
+        (2000, 1999, True, []),  # ``ifj <= slot``: only ``ifj`` is asked, not the slot
         (2500, 2400, True, [U.OutsideForecast(2400)]),  # ``ifj <= slot``: ``ifj`` asked
         (2500, 2400, False, []),
     ],
