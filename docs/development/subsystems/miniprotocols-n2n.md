@@ -766,6 +766,18 @@ stateDiagram-v2
 
 Tests: `packages/vibe-cardano/tests/node/test_chain_follower_immutable.py`.
 
+**On the Haskell-format ImmutableDB** (since the M7.2.7b cutover). The
+follower and `stream_blocks` read the ImmutableDB through its own API, which
+ports Haskell's: `stream_after_point` with the `(GetSlot, GetHash)`
+component (`streamAfterPoint`, ImmutableDB/API.hs:542-576), `stream` with
+`GetRawBlock` between inclusive bounds (`streamImpl`,
+ImmutableDB/Impl/Iterator.hs:119-279), `has_block` (API.hs:600-605) and
+`get_tip_point` (API.hs:607-610). These replace the interim
+`entries_between` and `has_point` helpers of the deleted legacy store. The
+VolatileDB part of a block-fetch range is read by point, so a block copied and
+garbage-collected since the walk is still found. The seed-7 battery below ran
+on the legacy store.
+
 **On the devnet** (2026-12-26) the seed-7 battery was run again with
 M7.7.7e: vibe-node passed 5 of the 6 scenarios, where it failed all six
 before. The results are in `infra/devnet/results/m7.0.12/vibe-7.7.7e/`.

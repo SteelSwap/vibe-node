@@ -34,7 +34,7 @@ flowchart LR
 | Python contract | Haskell module | Record | Implemented by |
 |---|---|---|---|
 | `vibe.cardano.storage.fs.api` | `System.FS.API` (fs-api 0.4.0.0) | `HasFS` (24 fields) | M7.2.1, M7.2.5 |
-| `vibe.cardano.storage.immutable_db.api` | `Ouroboros.Consensus.Storage.ImmutableDB.API` (+ `Storage.Common`) | `ImmutableDB`, `Iterator` | M7.2.1–M7.2.4; node cutover M7.2.7 |
+| `vibe.cardano.storage.immutable_db.api` | `Ouroboros.Consensus.Storage.ImmutableDB.API` (+ `Storage.Common`) | `ImmutableDB`, `Iterator` | M7.2.1–M7.2.4; node cutover M7.2.7 (on main since M7.2.7b) |
 | `vibe.cardano.storage.volatile_db.api` | `Ouroboros.Consensus.Storage.VolatileDB.API` | `VolatileDB` | M7.2.5; node cutover M7.2.6 |
 | `vibe.cardano.node.db_lock`, `db_marker`, `recovery` | `Ouroboros.Consensus.Node.{DbLock,DbMarker,Recovery}` | (functions) | M7.2.8 |
 
@@ -45,7 +45,31 @@ Rules the contracts follow (gaps recorded in [Storage gaps](../../specs/gaps/sto
 - Points, chain hashes, anchors, `WithOrigin` and `MaxSlotNo` are the network contract's types (`vibe.cardano.network.block`, `anchored_fragment`); `RealPoint` (a slot and a hash, never genesis) is `vibe.cardano.consensus.block.real_point.RealPoint`, a type of its own, converted to and from the network `Point` with `real_point_to_point` and `point_to_with_origin_real_point`.
 - `STM` getters are synchronous snapshot methods; `getIsMember`-style accessors return a function over the snapshot.
 
-The pre-M7 implementations (`chaindb`, `immutable`, `volatile`, `ledger`) stay in place until their replacement modules land. `vibe.cardano.storage` and `vibe.cardano.node` no longer re-export anything: import from the submodule.
+The pre-M7 implementations (`chaindb`, `ledger`) stay in place until their replacement modules land; the pre-M7 VolatileDB and ImmutableDB are deleted (M7.2.6, M7.2.7), and the pre-M7 ChainDB runs on the Haskell-format stores, the ImmutableDB opened in place on a Mithril or Haskell database. `vibe.cardano.storage` and `vibe.cardano.node` no longer re-export anything: import from the submodule.
+
+### The node's storage open (M7.2.7b, VNODE-480)
+
+Since M7.2.7b the node opens both stores as Haskell's `openChainDB` does (ouroboros-consensus-diffusion `Ouroboros/Consensus/Node.hs:869-879`; `completeChainDbArgs`, `Storage/ChainDB/Impl/Args.hs:185-246`):
+
+- `<db>/immutable` is opened **in place** (a Mithril download or a stopped Haskell node's database; nothing is copied), with `node_immutable_db_chunk_info(config)`: the Byron genesis's `kEpochSlots` (`nodeImmutableDbChunkInfo` of the first era, `HardFork/Combinator/Node/InitStorage.hs:21-28`, `Byron/Node.hs:313-319`), 21600 on preprod and mainnet, 4320 on preview, 50 on the devnet.
+- Both stores get the same `nodeCheckIntegrity` predicate, `volatile_db.cardano_codec.cardano_check_integrity(slotsPerKESPeriod)`: `verify_block_integrity` (KES signature and body hash) for Shelley-based blocks. Byron raises (not ported, M7.3.8; gap "the Byron integrity check fails closed").
+- After an unclean stop the policies are **applied**, not only logged: `ValidateAllChunks` and `ValidateAll` (`ensureValidateAll`, Args.hs:162-175).
+
+```mermaid
+flowchart TD
+    Start["run_shell: no clean marker"] --> EVA["ChainDbArgs.ensure_validate_all()"]
+    EVA --> IMM["_open_immutable_db(&lt;db&gt;/immutable, chunk info, ValidateAllChunks, spkp)"]
+    EVA --> VOL["_open_volatile_db(&lt;db&gt;/volatile, spkp, ValidateAll)"]
+    IMM --> CE{"secondary entry CRC matches?"}
+    CE -- yes --> Keep["keep block (no integrity call)"]
+    CE -- "no / missing" --> NCI["cardano_check_integrity: verify_block_integrity"]
+    VOL --> NCI
+    NCI -- True --> Keep
+    NCI -- False --> Trunc["truncate at the block (ChunkErrCorrupt / BlockCorruptedErr)"]
+    NCI -- "Byron block" --> Raise["ByronBlockNotSupported: open stops, nothing truncated"]
+```
+
+Evidence (`packages/vibe-cardano/tests/`): `storage/immutable_db/test_node_inplace_boot.py` (in-place boot of the Haskell-written preview chunks, db-analyser 11.2.4 rows after the node appends; the boot with a flipped KES-signature byte in the older chunk 00000 keeps the database after a clean stop and truncates it there after an unclean stop, so the `ValidateAllChunks` policy is shown to reach the store), `storage/immutable_db/test_node_integrity.py` (a chunk whose `.secondary` was deleted is rebuilt byte-equal to Haskell's; a flipped KES-signature byte truncates there; the preprod Byron chunks stream db-analyser's 46 rows under both policies; chunk geometry from the Byron genesis), `storage/volatile_db/test_fixture.py` (the Haskell-written `blocks-6.dat` survives `ValidateAll`, about 0.6 s for its 774 blocks; a flipped signature truncates at that block; through the node's boot the flipped file is kept after a clean stop, `NoValidation`, and truncated after an unclean stop, `ValidateAll`), `node/test_storage_failure_exit.py` (a `FileSystemError` from the chunk append ends the node with a storage exit reason, so no `clean` marker).
 
 ## Library Recommendations
 

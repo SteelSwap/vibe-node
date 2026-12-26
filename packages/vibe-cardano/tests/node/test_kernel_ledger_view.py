@@ -30,6 +30,7 @@ from vibe.cardano.consensus.slot_arithmetic import SlotConfig
 from vibe.cardano.ledger.core.base_types import ProtVer, unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.state.pool_distr import IndividualPoolStake, PoolDistr
+from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.node.config import NodeConfig
 from vibe.cardano.node.forge_loop import forge_loop, leader_sigma
 from vibe.cardano.node.kernel import NodeKernel, NoHeldLedgerView
@@ -182,7 +183,7 @@ def _run_forge_loop(
     chain_db = SimpleNamespace(
         tip_tvar=_TrailingTip(sc, 1),
         fragment_tvar=_TrailingFragment(sc, 1),
-        immutable_db=SimpleNamespace(get_tip_hash=lambda: None, get_tip_slot=lambda: None),
+        immutable_db=SimpleNamespace(get_tip=lambda: ORIGIN),
         praos_nonce_tvar=SimpleNamespace(value=b"\x00" * 32),
         praos_state_tvar=None,
         ledger_db=None,

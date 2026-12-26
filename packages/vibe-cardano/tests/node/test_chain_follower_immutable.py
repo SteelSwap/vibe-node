@@ -40,7 +40,7 @@ import pytest
 
 from vibe.cardano.network import blockfetch_protocol as bfp
 from vibe.cardano.network.anchored_fragment import AnchoredFragment, anchor_from_point
-from vibe.cardano.network.block import ORIGIN, Point
+from vibe.cardano.network.block import ORIGIN, Origin, Point
 from vibe.cardano.network.chainsync_protocol import (
     CsMsgAwaitReply,
     CsMsgFindIntersect,
@@ -88,8 +88,8 @@ async def _linear(chain: Chain, first: int, last: int) -> None:
 
 
 def _imm_tip_name(chain: Chain) -> str | None:
-    h = chain.db.immutable_db.get_tip_hash()
-    return None if h is None else chain.names[h]
+    tip = chain.db.immutable_db.get_tip()
+    return None if isinstance(tip, Origin) else chain.names[tip.hash]
 
 
 def _fragment_names(chain: Chain) -> list[str]:
@@ -424,14 +424,30 @@ async def test_block_fetch_reads_the_immutable_db_one_block_at_a_time(chain: Cha
     await _linear(chain, 1, 12)
     db = chain.db
     imm = db.immutable_db
-    reads: list[int] = []
-    read_block = imm._read_block
+    reads: list[Any] = []
+    imm_stream = imm.stream
 
-    def counting(chunk: int, offset: int, size: int) -> bytes | None:
-        reads.append(offset)
-        return read_block(chunk, offset, size)
+    class _Counting:
+        """The ImmutableDB iterator, counting its ``iteratorNext`` calls."""
 
-    imm._read_block = counting  # type: ignore[method-assign]
+        def __init__(self, it: Any) -> None:
+            self._it = it
+
+        def next(self) -> Any:
+            step = self._it.next()
+            reads.append(step)
+            return step
+
+        def has_next(self) -> Any:
+            return self._it.has_next()
+
+        def close(self) -> None:
+            self._it.close()
+
+    def counting(component: Any, start: Any, end: Any) -> Any:
+        return _Counting(imm_stream(component, start, end))
+
+    imm.stream = counting  # type: ignore[method-assign]
     stream = await db.stream_blocks(chain.point("1"), chain.point(_imm_tip_name(chain)))
     assert stream is not None
     assert reads == []  # the range was checked, no block read yet

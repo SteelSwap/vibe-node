@@ -27,11 +27,11 @@ from pathlib import Path
 import pytest
 
 from vibe.cardano.storage.chaindb import ChainDB
-from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import LedgerDB
 from vibe.cardano.testing.chain_blocks import (
     ZERO_HASH,
     add,
+    open_immutable_db,
     open_volatile_db,
     synth_block,
     synth_chain,
@@ -44,7 +44,7 @@ from vibe.cardano.testing.chain_blocks import (
 
 def _make_chaindb(tmp_path: Path, k: int = 5) -> ChainDB:
     """Create a ChainDB with in-memory volatile, disk-backed immutable."""
-    immutable = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=100)
+    immutable = open_immutable_db(tmp_path / "immutable")
     volatile = open_volatile_db()
     ledger = LedgerDB(k=k)
     return ChainDB(
