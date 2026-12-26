@@ -23,8 +23,8 @@ tests run offline:
   HFC and the era ledgers) is compared case by case: the verdict, a rejection's
   constructor path down to the era error and, for a ``BlockTransitionError``,
   every failure's constructors in Haskell's order, and an accepted block's state
-  digests. Registered divergences until the Shelley ledger glue (m7.4.25) lands
-  (tests/conformance/divergences/conformance.toml). BBODY on its own (m7.4.22)
+  digests, through the Shelley ledger glue (m7.4.25): all 659 cases agree.
+  BBODY on its own (m7.4.22)
   is compared in test_bbody_differential.py, the states along the chain and at
   the db-analyser snapshots in test_era_ledger_matches_haskell.py.
 """
@@ -287,8 +287,7 @@ def test_ledger_sink_verdicts(
     ``BlockTransitionError`` failure in Haskell's order
     (:func:`~vibe.tools.conformance.blockdiff.compare_verdicts`), and an accepted
     block's digests (``ext_ledger_state``, ``utxo``, ``gov_state``, ``pparams``,
-    ``pool_distr``, ``praos_state``, ``epoch``). Registered divergences until the
-    Shelley ledger glue (m7.4.25) exists.
+    ``pool_distr``, ``praos_state``, ``epoch``).
     """
     listed = json.loads((CHAIN / "chain.json").read_text())
     sink = LibraryExtLedgerSink(CHAIN / "env/configuration.yaml")
