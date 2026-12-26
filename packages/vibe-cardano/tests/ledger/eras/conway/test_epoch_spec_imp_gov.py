@@ -238,17 +238,21 @@ def gov_info(events: list[Any]) -> list[GovInfoEvent]:
 
 def test_proposals_survive_multiple_epochs_without_any_activity() -> None:
     """EpochSpec.hs:63-84: lifetime 4, a tree of parameter changes (``Node () [Node ()
-    [Node () [], Node () []], Node () []]``, submitted depth first); after 5 epochs the
-    proposals are unchanged, after the 6th they are ``def``.
+    [Node () [], Node () []], Node () []]``: five proposals, a root with no parent, two
+    children of it and two grandchildren under the first child; ``submitGovActionTree``,
+    ImpTest.hs:1528-1538, submits them depth first with ``unfoldTreeM``); after 5 epochs
+    the proposals are unchanged, after the 6th they are ``def``.
     """
-    p1 = proposal(1, min_fee_update(None, 31), epoch=0, lifetime=4)
-    p2 = proposal(2, min_fee_update(p1.gas_id, 32), epoch=0, lifetime=4)
-    p3 = proposal(3, min_fee_update(p1.gas_id, 33), epoch=0, lifetime=4)
-    p4 = proposal(4, min_fee_update(None, 34), epoch=0, lifetime=4)
+    root = proposal(1, min_fee_update(None, 31), epoch=0, lifetime=4)
+    child = proposal(2, min_fee_update(root.gas_id, 32), epoch=0, lifetime=4)
+    grand1 = proposal(3, min_fee_update(child.gas_id, 33), epoch=0, lifetime=4)
+    grand2 = proposal(4, min_fee_update(child.gas_id, 34), epoch=0, lifetime=4)
+    child2 = proposal(5, min_fee_update(root.gas_id, 35), epoch=0, lifetime=4)
+    tree = (root, child, grand1, grand2, child2)
     w = Imp(pp={"cpp_gov_action_lifetime": EpochInterval(4)})
-    nes = add(w.nes(), p1, p2, p3, p4)
+    nes = add(w.nes(), *tree)
     forest = _gov(nes).cgs_proposals
-    assert _ids(nes) == [p.gas_id for p in (p1, p2, p3, p4)]
+    assert _ids(nes) == [p.gas_id for p in tree]
     nes = pass_n(nes, 5)
     assert _gov(nes).cgs_proposals == forest
     nes, _ = pass_epoch(nes)
