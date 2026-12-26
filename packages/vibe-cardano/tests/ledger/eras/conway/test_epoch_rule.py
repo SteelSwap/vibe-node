@@ -12,18 +12,15 @@ whose ratify state names what the previous boundary's RATIFY "enacted" and "expi
 so EPOCH's governance half runs without a RATIFY over proposals (M7.4.17). Each order
 test fails on the obvious mutation, named in its docstring.
 
-The last tests run EPOCH on the frozen 11.2.4 epoch-boundary pre-states
-(tests/conformance/vectors/ledger/epoch-boundary/), in memory and on the state store,
-and compare everything but the gov state with Haskell's post-states. The typed gov
-state cannot be decoded from those bytes yet (the credential and DRepState leaves,
-m7.1.4 and m7.1.0b), so the genesis gov state stands in for it; the vectors carry no
-proposals, enactments or withdrawals, so it leaves the compared parts unchanged. The
-stand-in also replaces the pre-state's DRep pulser, whose ``ensCommittee`` becomes
-``cgsCommittee`` and so drives ``updateCommitteeState`` (Epoch.hs:325, :347): the
-``vs_committee_state`` check therefore shows only that Haskell's post equals the
-pre-state's hot keys cut to the *genesis* committee. That holds on these devnet
-vectors, but it is weaker than a check of the vector's own committee; the stand-in
-goes when the typed gov-state decode lands.
+The last tests run EPOCH and NEWEPOCH on the frozen 11.2.4 epoch-boundary pre-states
+(tests/conformance/vectors/ledger/epoch-boundary/), in memory and on the state store.
+Each pre-state's own gov state is decoded typed (``decode_conway_gov_state``: the
+credential leaf of m7.1.4 and the ``DRepState`` leaf, DRep.hs:178-199), so the vector's
+own committee, pulser and parameters drive EPOCH; NEWEPOCH's result is compared with
+Haskell's post-state byte for byte, the whole ``NewEpochState``. On the store the gov
+state loads as a ``StoredPulserGovState``, which has no typed view yet (m7.4.3; NEWEPOCH
+raises its ``NotImplementedError``), so the store tests type the same gov bytes in
+memory; accounts, instant stake and snapshots stay store-backed.
 """
 
 from __future__ import annotations
@@ -37,6 +34,8 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.binary.decoder import decode_full
+from vibe.cardano.binary.decoding import Version
 from vibe.cardano.core_types import TxId
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import ProtVer, UnitInterval
@@ -44,6 +43,7 @@ from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.state.cert_state import CommitteeHotCredential, CommitteeState
 from vibe.cardano.ledger.core.state.governance import (
     DefinitePParamsUpdate,
+    NoPParamsUpdate,
     PotentialPParamsUpdate,
 )
 from vibe.cardano.ledger.core.state.snapshots import SnapShots
@@ -69,7 +69,11 @@ from vibe.cardano.ledger.eras.conway.governance.proposals import (
     empty_proposals,
     proposals_add_action,
 )
-from vibe.cardano.ledger.eras.conway.governance.state import Committee
+from vibe.cardano.ledger.eras.conway.governance.state import (
+    Committee,
+    decode_conway_gov_state,
+    encode_conway_gov_state,
+)
 from vibe.cardano.ledger.eras.conway.rules import epoch as epoch_mod
 from vibe.cardano.ledger.eras.conway.rules.epoch import (
     EPOCH,
@@ -85,6 +89,7 @@ from vibe.cardano.ledger.eras.conway.rules.epoch import (
     update_committee_state,
     update_num_dormant_epochs,
 )
+from vibe.cardano.ledger.eras.conway.rules.new_epoch import new_epoch_transition
 from vibe.cardano.ledger.eras.conway.rules.ratify import ratify_transition
 from vibe.cardano.ledger.eras.conway.state.vstate import DRepState, VState
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
@@ -92,6 +97,7 @@ from vibe.cardano.ledger.eras.shelley.ledger_state import encode_new_epoch_state
 from vibe.cardano.ledger.eras.shelley.rules.pool_reap import RetiredPools
 from vibe.cardano.ledger.eras.shelley.rules.snap import StakeDistEvent
 from vibe.cardano.ledger.small_steps import TRC, apply_sts_opts
+from vibe.cardano.ledger.state_store.snapshots import StoredPulserGovState
 from vibe.cardano.ledger.state_store.store import StateStore
 
 from ..shelley._boundary import (
@@ -713,8 +719,8 @@ def test_the_deposit_pot_is_the_total_obligation() -> None:
 
 
 def _view(nes: Any) -> tuple[Any, ...]:
-    """Every part EPOCH reads or replaces, copied out of its maps (the proposal and
-    address encoders are m7.1.4's, so the state is compared by value, not by bytes).
+    """Every part EPOCH reads or replaces, copied out of its maps (compared by value;
+    the test below also compares the whole state's bytes).
     """
     es = nes.nes_es
     ls = es.es_l_state
@@ -748,9 +754,10 @@ def test_the_input_state_is_not_modified() -> None:
             nes, expired=frozenset({g.gas_id}), ens_withdrawals={cred(10): Coin(7)}
         ),
     )
-    before = _view(nes)
+    before, before_bytes = _view(nes), encode_new_epoch_state(nes)
     es = run(nes, 1)
     assert _view(nes) == before
+    assert encode_new_epoch_state(nes) == before_bytes
     assert _view(dataclasses.replace(nes, nes_es=es)) != before
 
 
@@ -794,10 +801,18 @@ def _files(name: str) -> dict[str, bytes]:
 
 
 def _typed(nes: Any) -> Any:
-    """``nes`` with the genesis gov state in place of its undecoded one (see the module
-    docstring; the vectors have no proposals, enactments or withdrawals).
+    """``nes`` with its own gov state decoded typed, from the bytes it holds.
+
+    ``UndecodedGovState`` (the plain decode) holds them as ``raw``; the store's
+    ``StoredPulserGovState`` writes them back with ``encoded()`` (its ``psDRepState``
+    streamed from the store). The typed decode is ``with_typed_gov_state``'s
+    (``DecCBOR (ConwayGovState era)``, Governance.hs:341-356, at Conway's version).
     """
-    return with_ledger(nes, gov=_gov(base_nes()))
+    gov = _gov(nes)
+    raw = gov.encoded() if isinstance(gov, StoredPulserGovState) else gov.raw
+    typed = decode_full(Version(9), "ConwayGovState", decode_conway_gov_state, raw)
+    assert encode_conway_gov_state(typed) == raw
+    return with_ledger(nes, gov=typed)
 
 
 def _compare_with_haskell(es: Any, post: Any) -> None:
@@ -816,18 +831,50 @@ def _compare_with_haskell(es: Any, post: Any) -> None:
     assert vs.vs_committee_state == want_vs.vs_committee_state
     assert vs.vs_num_dormant_epochs == want_vs.vs_num_dormant_epochs
     assert es.es_non_myopic == want.es_non_myopic
+    # the gov state's bytes (proposals, committee, constitution, the rotated
+    # parameters, the fresh pulser, forced as EncCBOR forces it, and the prediction)
+    assert encode_conway_gov_state(_gov_es(es)) == encode_conway_gov_state(
+        _gov_es(_typed(post).nes_es)
+    )
+
+
+def _gov_es(es: Any) -> Any:
+    return es.es_l_state.ls_utxo_state.utxos_gov_state
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
-def test_epoch_matches_haskell_outside_the_gov_state(name: str) -> None:
+def test_epoch_matches_haskell(name: str) -> None:
     """SNAP, POOLREAP, the pots, the deposit pot (recomputed), the accounts, the pool
-    state and the VState (dormant counter 1 -> 2 etc.) equal Haskell's post-states.
+    state, the VState (dormant counter 1 -> 2 etc.) and the gov state's bytes equal
+    Haskell's post-states.
     """
     files = _files(name)
     pre = nes_codec.decode_new_epoch_state(files["pre.nes.cbor"], CONWAY)
     post = nes_codec.decode_new_epoch_state(files["post.nes.cbor"], CONWAY)
     es = epoch_transition(globals_(), _typed(pre).nes_es, post.nes_el)
     _compare_with_haskell(es, post)
+
+
+@pytest.mark.parametrize("name", sorted(CASES))
+def test_new_epoch_gives_haskells_whole_state(name: str) -> None:
+    """NEWEPOCH at ``succ eL`` (NewEpoch.hs:133-188) on the pre-state gives Haskell's
+    post ``NewEpochState`` byte for byte: ``nesEL``, both ``BlocksMade``, ``nesRu``,
+    ``nesPd`` (the pre-state's mark, #5014) and the whole epoch state.
+
+    TICK's other steps change nothing here (Tick.hs:175-181): the prediction was
+    solidified before the pre-state's slot (each pre-state's future is already
+    ``NoPParamsUpdate``), no genesis delegation is due, and RUPD at the first slot
+    of the epoch is too early (``nesRu`` stays ``SNothing``); m7.4.24's TICK runs
+    them for real.
+    """
+    files = _files(name)
+    pre = _typed(nes_codec.decode_new_epoch_state(files["pre.nes.cbor"], CONWAY))
+    post = nes_codec.decode_new_epoch_state(files["post.nes.cbor"], CONWAY)
+    assert isinstance(_gov(pre).cgs_future_pparams, NoPParamsUpdate)
+    assert pre.nes_ru is None and post.nes_ru is None
+    out = new_epoch_transition(globals_(), pre, pre.nes_el + 1)
+    assert out.nes_el == post.nes_el
+    assert nes_codec.encode_new_epoch_state(out, CONWAY) == files["post.nes.cbor"]
 
 
 @pytest.fixture
@@ -909,11 +956,11 @@ def test_a_hard_fork_on_the_store_builds_nothing(
         return real(self, kind, *a, **k)
 
     with StateStore.open(tmp_path) as store:
-        pre = _typed(nes_codec.decode_new_epoch_state(files["pre.nes.cbor"], CONWAY, store))
-        cur = _gov(pre).cgs_cur_pparams
+        pre0 = _typed(nes_codec.decode_new_epoch_state(files["pre.nes.cbor"], CONWAY, store))
+        cur = _gov(pre0).cgs_cur_pparams
         pv = cur.cpp_protocol_version
         bumped = dataclasses.replace(cur, cpp_protocol_version=ProtVer(pv.major + 1, 0))
-        pre = with_gov(pre, cgs_future_pparams=DefinitePParamsUpdate(bumped))
+        pre = with_gov(pre0, cgs_future_pparams=DefinitePParamsUpdate(bumped))
         monkeypatch.setattr(StateStore, "building", spy)  # after the load's own builds
         with pytest.raises(NotImplementedError, match=HARDFORK_PENDING):
             epoch_transition(globals_(), pre.nes_es, pre.nes_el + 1)
@@ -921,7 +968,7 @@ def test_a_hard_fork_on_the_store_builds_nothing(
         assert store._defer_release == 0
         # The control: without the bump the same boundary builds the mark and the
         # pulser's copies, inside its one bulk section.
-        epoch_transition(globals_(), _typed(pre).nes_es, pre.nes_el + 1)
+        epoch_transition(globals_(), pre0.nes_es, pre0.nes_el + 1)
         assert bulk_spy == [store] and "stake" in built and "drep_pulser" in built
 
 

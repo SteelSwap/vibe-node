@@ -114,7 +114,8 @@ flowchart TB
 
 The leaves these records hold belong to other modules: credentials (m7.1.4), the
 procedure wire types (m7.1.9), protocol parameters (m7.4.2) and `DRepState`
-(m7.1.0b). The governance codecs reach them through one module,
+(m7.1.0b; until it lands, the `DRepState` leaf delegates to the voting state's port in
+`eras/conway/state/vstate.py`, M7.4.23a). The governance codecs reach them through one module,
 `eras/conway/governance/_wire.py`, which calls the owner's codec where a contract
 declares one and otherwise ports the Haskell instance (the wire-type encoders, and
 the `KeyHash`/`SafeHash`/`GovActionId`/`Vote`/`Anchor`/`Constitution`/`DRep`
@@ -301,10 +302,11 @@ Five behaviours to know:
   is accepted (`decodeMemPack`). A Byron tip has an empty map.
 * **The governance state stays undecoded by default.** `typed_gov=True` decodes the
   Conway `ConwayGovState` into m7.4.3's types and writes it back with its encoder.
-  Credentials (m7.1.4) and proposal procedures (m7.1.9, `decode_proposal_procedure`
-  and `decode_gov_action`) decode; one leaf is still a stub (`DRepState`, m7.1.0b), so
-  on a real snapshot the typed decode is a strict xfail until it lands. The devnet
-  tests use a stand-in for it. `mkProposals` reads each proposal's purpose from its
+  Credentials (m7.1.4), proposal procedures (m7.1.9, `decode_proposal_procedure`
+  and `decode_gov_action`) and, since M7.4.23a, the pulser snapshot's `DRepState`
+  values (the `_wire` leaf delegates to the voting state's port, DRep.hs:178-199)
+  decode, so a real snapshot's gov state decodes fully typed and round-trips with no
+  stand-in. `mkProposals` reads each proposal's purpose from its
   `GovAction`, which m7.1.9 now decodes, so the `queryProposals` and `queryRatifyState`
   goldens decode and re-encode byte for byte.
 
@@ -3489,17 +3491,19 @@ path calls this code before checkpoint C2.
 
 **Still pending.**
 
-* The NEWEPOCH oracle vectors (donations, dormant epochs, withdrawals, committee
-  changes, a single reaped pool, a `Complete` reward update, definite updates,
-  non-boundary and skipped epochs, three chained boundaries) and the conformance test
-  that compares vibe's whole `NewEpochState` bytes with the 11.2.4 oracle over devnet
-  boundaries. Both wait on PR #265's `decode_credential` and on Elder's call on the
-  DRepState leaf (the `_wire` DRepState codec stubs, m7.1.0b).
+* The NEWEPOCH oracle vectors beyond the nine devnet boundaries (donations, dormant
+  epochs, withdrawals, committee changes, a single reaped pool, a `Complete` reward
+  update, definite updates, non-boundary and skipped epochs, three chained
+  boundaries). The whole-`NewEpochState` comparison itself is done: with each
+  pre-state's gov state decoded typed (the credential leaf of #265 and the `DRepState`
+  leaf this module took), NEWEPOCH gives Haskell's post-state byte for byte on the
+  nine frozen boundaries (`test_new_epoch_gives_haskells_whole_state`).
 * The store-loaded gov state: a `StoredPulserGovState` has no typed view, so NEWEPOCH
-  cannot run on a state loaded into the store until M7.4.3 (VNODE-491) types it.
+  cannot run on a state loaded into the store until M7.4.3 (VNODE-491) types it; the
+  store tests type the same gov bytes in memory.
 * The reward-balance memory on the store (item 38 above): `apply_r_upd_filtered` adds
   every reward in one `with_delta`, faithful to Haskell, but at mainnet size that diff is
-  large. Whether a chunked or streamed apply becomes a store card is Elder's call.
+  large. A chunked or streamed apply is VNODE-699 (memory, not a verdict).
 * The non-identity branch of `predictFuturePParams` is covered by unit tests only: on
   the devnet genesis, TICK solidifies the prediction before NEWEPOCH runs
   (Tick.hs:149-156), so the oracle shows only the identity branch.
