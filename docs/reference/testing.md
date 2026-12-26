@@ -830,6 +830,10 @@ design, the pin and the JSON form. The loader test runs in default CI without
 Docker. It checks only that the files load and agree with their metas, and
 that Haskell's answers are consistent with their inputs. It never claims
 agreement with vibe. The replay is the consumer module's test.
+`python -m vibe.tools.oracle.storage_traces --check` reruns the pinned
+`storage-traces` image on the recorded seeds and compares byte for byte; on
+2026-12-26 (wave V) both passes, the ChainDB Paths cases and the LedgerDB V2
+traces, came out identical.
 
 The `chaindb-paths` replay is `tests/conformance/storage/test_chaindb_paths_replay.py`
 (module 6.2, VNODE-520). It also runs in default CI without Docker. It runs vibe's
