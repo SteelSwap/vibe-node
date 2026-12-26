@@ -642,6 +642,14 @@ Wave I, M7.5.9b fork half (VNODE-564): the PlutusLedgerApi.V3 types in the uplc 
 | The live V3 reject battery and the debug-blob differential (`PlutusWithContext`) | M7.5.10 (S5) | the M7.5.10 card | VNODE-564 acceptance | M7.5.10's codec merges and the devnet is available |
 | Oracle op `plutus.ledger_api_from_data` at type `V3.TxInfo` (evidence only: V3 `TxInfo` FromData is checked today only inside a `ScriptContext`) | ledger-oracle lane | VNODE-564 | uplc fork divergence entry 7 | a new oracle image is pinned |
 
+Wave K, M7.5.6 part 5.6 (VNODE-479, branch `m7.5.6b-cek-differential`; closes the verification of PLU-13 and PLU-14): the random-term differential in the uplc fork (theeldermillenial/uplc#20, refreshed onto fork master by merge). Every one of its 2462 terms agrees with the plutus 1.71.0.0 `uplc`; these items stay held.
+
+| Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
+|---|---|---|---|---|
+| The timing gate on the devnet host (the benchmark is uplc#20's `benchmarks/cek_max_budget.py`; M7.5.12 starts only if it fails) | devnet lane (M7.0.6) with M7.5.6 (S5) | VNODE-479; M7.5.12 is VNODE-578 | `docs/status/m7.5.6.toml` summary; `subsystems/plutus.md` "Timing feasibility" and "Held for later (S5)" | a devnet run under the devnet-run lock |
+| Repin `vendor/uplc` onto the uplc#20 merge, so vibe's pin carries the max-budget and random-term goldens | Elder (merges uplc#20), then the next S5 uplc repin | VNODE-479 | `docs/status/m7.5.6.toml` (evidence at the fork commit) | Elder merges uplc#20 |
+| Text only: the fork prints the BLS12-381 builtin names with the enum's capitals (`bls12_381_G1_Add`, `bls12_381_finalVerify` as `bls12_381_FinalVerify`); Haskell prints `bls12_381_G1_add`, `bls12_381_millerLoop` and so on. The parser reads both, flat is unaffected and no verdict changes; it shows only in printed terms (an evaluation error's cause, `uplc` output) | uplc fork lane, M7.5.1 core-ast-flat (S5) | VNODE-443 (comment) | this row; `tests/test_random_term_differential.py` `_same_result` folds builtin names | the fork prints Haskell's builtin names (`uplc.ast._dumps_term`) |
+
 ---
 
 ## Acceptance Criteria
