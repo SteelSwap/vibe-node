@@ -12,18 +12,13 @@ without the flag (``toCBORForSizeComputation``, ``T``:485-496).
 The parts are decoded as in :mod:`vibe.cardano.ledger.eras.shelley.tx` (the era's key
 tables, then the pycardano fork's decoders at the era's ``eraProtVerLow``).
 
-The module also ports these functions of ``Tx.hs`` (``T`` below):
+The module also ports the size and minimum fee (below) and these parts of ``T``:
 
-* :func:`size_alonzo_tx`: ``sizeAlonzoTxF`` over ``toCBORForSizeComputation``
-  (Tx.hs:377-385, 485-496). Conway's ``sizeTxF`` is this function
-  (``sizeTxF = conwayTxL . sizeAlonzoTxF``, Conway/Tx.hs:88).
-* :func:`alonzo_min_fee_tx`: ``alonzoMinFeeTx`` (Tx.hs:498-508), the size and the
-  script fee of the total execution units.
-* :class:`AlonzoStAnnTx`: the statically annotated transaction (Tx.hs:607-617), the
+* :class:`AlonzoStAnnTx`: the statically annotated transaction (``T``:607-617), the
   signal of the Conway UTXOW, UTXO and UTXOS rules, and :func:`mk_alonzo_st_ann_tx`
   (``mkAlonzoStAnnTx``, vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo.hs:127-170;
   Conway's ``mkStAnnTx``, Conway.hs:53).
-* :func:`get_total_ex_units`: ``getTotalExUnits`` (Tx.hs:330-331), the sum of the
+* :func:`get_total_ex_units`: ``getTotalExUnits`` (``T``:330-331), the sum of the
   redeemers' budgets of a decoded transaction (the facade's witness set).
 
 Haskell counterpart (11.2.4 pins, ``T`` =
