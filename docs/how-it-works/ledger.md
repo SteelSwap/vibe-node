@@ -549,6 +549,47 @@ node's live accept/reject path calls them yet; nor do the reward pulser (M7.4.15
 or the DRep pulser's RATIFY (M7.4.16b). Still to come is the forecast out of Byron and
 the TPraos eras (M7.3.18).
 
+## How a Block Reaches the Ledger Rules
+
+The ledger rules never fetch a block themselves. Consensus hands them one, in three steps,
+through the hard fork combinator (the layer that knows which era a block belongs to):
+
+```mermaid
+flowchart LR
+    B["a block"] --> K["1. which UTxO entries<br/>does it read?"]
+    K --> T["2. tick the ledger<br/>to the block's slot<br/>(TICK: epoch boundary work)"]
+    T --> M{"block's era =<br/>ledger's era?"}
+    M -->|no| W["WrongEra"]
+    M -->|yes| A["3. the era's rules<br/>(BBODY: body hash and size,<br/>then LEDGERS: every transaction)"]
+    A -->|rejected| R["the era's error<br/>(BlockTransitionError)"]
+    A -->|accepted| N["new ledger state:<br/>tip, counters, the UTxO entries after"]
+```
+
+1. **The keys.** The node does not keep the whole UTxO inside the ledger state; it keeps
+   it in tables next to it. Before a block is applied, the node asks which entries it
+   reads: every input of every transaction (spent, collateral and reference inputs),
+   except outputs that an earlier transaction of the same block creates. Only those
+   entries are handed to the rules.
+2. **The tick.** Time passes before the block: the ledger is moved to the block's slot.
+   If that crosses an epoch boundary, the epoch work (rewards, snapshots, governance)
+   happens here, before any transaction of the new block is looked at.
+3. **The rules.** The block is checked by its own era's rules, and only if the block and
+   the ledger are of the same era. A block the rules reject leaves an error naming the
+   failures in the order Haskell lists them; an accepted one gives the next ledger state,
+   with the block as its tip and the UTxO entries after the block.
+
+The node also *re-applies* blocks it has validated before (when it restarts and replays
+its database, or switches back to a fork it knew). Re-applying runs the same rules with
+every check switched off, as the Haskell node does: a block valid once on a state is
+valid again on the same state.
+
+Only the header checks (signatures, the leader proof) are left after this; the node
+runs them after the ledger rules, so a block that fails both is reported as a ledger
+failure, again as in Haskell. Today only Conway's rules are wired in this way (as a
+library: the live node does not call it until the chain-selection cutover). See
+[the ledger subsystem record](../development/subsystems/ledger.md#the-shelley-ledger-glue-how-chainsel-and-ledgerdb-call-the-ledger-m7425)
+for the code path.
+
 ## Rules Belong to an Era
 
 The rules above are Conway's; every earlier era had its own. A block is always judged by

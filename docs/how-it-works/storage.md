@@ -62,5 +62,6 @@ The same check covers a kill between a block's write and the cache write, the on
 
 - [**Consensus**](consensus.md) writes validated blocks to the volatile store and promotes them to the immutable store.
 - [**Ledger**](ledger.md) state is periodically checkpointed as ledger snapshots.
+- The ledger database hands each block only the UTxO entries it reads: see [how a block reaches the ledger rules](ledger.md#how-a-block-reaches-the-ledger-rules).
 - All data is stored in CBOR format, handled by [**serialization**](serialization.md).
 - The [**miniprotocols**](miniprotocols.md) read from storage to serve block data to peers and clients.

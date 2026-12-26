@@ -182,8 +182,8 @@ def test_conway_is_registered_in_the_hfc_dispatch() -> None:
 
 def test_the_tick_resets_the_transition_only_on_a_new_epoch(cfg: Any, st0: Any) -> None:
     """``isNewEpoch ei (shelleyTipSlotNo <$> tip) slot``: 0 from the first slot of the
-    next epoch, the count kept before it (LL:557-563); the tip is kept and the ticked
-    tables are ``emptyLedgerTables`` (LL:564-566).
+    next epoch, the count kept before it (LL:553-559); the tip is kept and the ticked
+    tables are ``emptyLedgerTables`` (LL:561-563).
     """
     st = dataclasses.replace(st0, shelley_ledger_transition=sl.ShelleyTransitionInfo(7))
     same = sl.CONWAY_LEDGER.apply_chain_tick_ledger_result(EVS, cfg, EPOCH - 1, st)
@@ -266,7 +266,7 @@ def test_after_voting_counts_blocks_at_or_after_the_voting_deadline(
     cfg: Any, st0: Any, chain: list[Any], window: int, counted: bool
 ) -> None:
     """``(if blockSlot blk >= votingDeadline then succ else id)`` with ``votingDeadline =
-    subSlots (2 * swindow) startOfNextEpoch`` (LL:692-721); ``subSlots``'s ``assert`` is
+    subSlots (2 * swindow) startOfNextEpoch`` (LL:698, :706-721); ``subSlots``'s ``assert`` is
     off in release builds, so a window past the epoch start wraps (the devnet's case:
     Haskell's snapshots keep ``shelleyAfterVoting`` 0 all along).
     """
@@ -284,7 +284,7 @@ def test_the_block_runs_on_the_stowed_values_and_returns_them_unstowed(
     cfg: Any, st0: Any, chain: list[Any]
 ) -> None:
     """``stowLedgerTables`` puts the ticked tables into ``utxosUtxo``; the result's UTxO
-    is ``unstowLedgerTables``'d back out (LL:647-680; ``slUtxoL`` LL:494-501).
+    is ``unstowLedgerTables``'d back out (LL:661-665, :682; ``slUtxoL`` LL:494-501).
     """
     k = TxIn(TxId(bytes([9]) * 32), 0)
     vals = InMemoryUTxOTables({k: _tx_out(7)})

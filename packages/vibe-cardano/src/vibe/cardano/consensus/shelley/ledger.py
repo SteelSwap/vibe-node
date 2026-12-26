@@ -597,7 +597,8 @@ class ShelleyEraLedger:
     Events: always ``()``. Haskell computes the TICK and BBODY events under
     ``ComputeLedgerEvents`` (``applyTick EPReturn``, ``applyBlockEither EPReturn``);
     no vibe consumer reads ledger events yet, so both steps run the no-events
-    path (gap entry LTX-1 in docs/specs/gaps/ledger.md). Under ``OmitLedgerEvents``
+    path (gap entry "the consensus ledger glue computes no ledger events",
+    docs/specs/gaps/ledger.md). Under ``OmitLedgerEvents``
     the two agree exactly.
 
     Only Conway has rules (:data:`CONWAY_LEDGER`); the gov state is typed on entry.

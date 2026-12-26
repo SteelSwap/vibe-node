@@ -2367,3 +2367,27 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 **Implications:** we follow Haskell. `vibe.cardano.ledger.eras.conway.rules.mempool` ports the rule, and the frozen vectors' 15 `resubmit` rows give Haskell's bytes. Block validation must use LEDGERS, never MEMPOOL.
 **Status:** matches Haskell (M7.4.21, VNODE-515).
 **Discovered during:** M7.4.21 Conway LEDGER and MEMPOOL (VNODE-515)
+
+## Ledger — consensus splits the spec's CHAIN into a tick, BBODY and header validation, and runs BBODY first
+
+**Spec reference:** Shelley ledger spec, Chain Transition (`inference[Chain]`, [Shelley chain](../ledger/shelley-chain.md#chain-transition)): one rule over `chainChecks` and `prtlSeqChecks`, TICK, PRTCL and BBODY
+**Era:** Shelley to Conway (every Shelley-based era)
+**Spec says:** a block is one CHAIN transition: its premises are the header checks (`chainChecks`, `prtlSeqChecks`), the tick to the block's slot, PRTCL on the header and BBODY on the body. The relation has no order, and a block is valid only if every premise holds.
+**Haskell does:** cardano-ledger has no CHAIN rule. Consensus applies a block in steps (the comment at ouroboros-consensus-cardano 88ae3dbc, src/shelley/Ouroboros/Consensus/Shelley/Ledger/Ledger.hs:590-598): `applyChainTickLedgerResult` runs TICK (:541-577); `applyHelper` of `ExtLedgerState` (ouroboros-consensus Ledger/Extended.hs:266-333) runs the era's `applyBlockLedgerResult` (BBODY through `applyHelper`, Shelley/Ledger/Ledger.hs:639-721) **first**, and only for a block the ledger accepts `validateHeader` (the envelope, which holds `chainChecks` and the `prtlSeqChecks`, then the protocol's `updateChainDepState`, PRTCL). The first failing step is the verdict: a block failing both is `ExtValidationErrorLedger`, with BBODY's failures only. The voting-deadline count `shelleyAfterVoting` and the `ShelleyTip` live in this consensus layer, not in the ledger state.
+**Delta:** the same blocks are valid. A block that breaks both a header check and a body rule is reported by its body failures in Haskell, by all of them (or none in particular) in the spec. The tick happens even for a block that is then rejected (the ticked state is dropped).
+**Implications:** we follow Haskell. `vibe.cardano.consensus.shelley.ledger.ShelleyEraLedger` is the era step and `vibe.cardano.consensus.ledger.extended` the order (ledger, then header). Checked on the frozen m7.0.11a block verdicts: every case agrees with Haskell's verdict path, including `kes_flip` (header) and `body_indefinite`/`foreign_body` (ledger). This supersedes entry 24's "no Haskell code for CHAIN": the Haskell counterpart is this consensus split.
+**Status:** matches Haskell (M7.4.25, VNODE-529). Not on the live path before checkpoint C2 (M7.6.9d / M7.7.12c).
+**Discovered during:** M7.4.25 Shelley ledger glue (VNODE-529, LTX-1)
+
+---
+
+## Ledger — the consensus ledger glue computes no ledger events
+
+**Spec reference:** none (the specification has no events). Haskell: `ShelleyLedgerEvent` (`ShelleyLedgerEventBBODY`, `ShelleyLedgerEventTICK`, ouroboros-consensus-cardano 88ae3dbc Shelley/Ledger/Ledger.hs:579-584), produced under `ComputeLedgerEvents` by `SL.applyTick STS.EPReturn` (:571-577) and `SL.applyBlockEither STS.EPReturn` (:600-611)
+**Era:** Shelley to Conway
+**Spec says:** nothing.
+**Haskell does:** with `ComputeLedgerEvents` the tick and the block return the TICK and BBODY events (reward and governance outcomes, among others) in their `LedgerResult`; with `OmitLedgerEvents` they run `applyTickNoEvents` and `applyBlockEitherNoEvents` and return none. Validation, chain selection and the LedgerDB pass `OmitLedgerEvents` except where a tool or tracer asks for them.
+**Delta:** `ShelleyEraLedger` always runs the no-events path and returns `()`, whatever the `ComputeLedgerEvents` argument. Under `OmitLedgerEvents` this is Haskell exactly; under `ComputeLedgerEvents` the events are missing. No verdict and no ledger state depends on events.
+**Implications:** nothing in vibe reads ledger events yet. When a consumer does (an events tracer, `db-analyser`-style tooling), the glue switches to `apply_tick(EVENT_POLICY_RETURN, …)` and `apply_block_either(EVENT_POLICY_RETURN, …)`, which already return the events, and wraps them as `ShelleyLedgerEvent`s.
+**Status:** open, held off: the M7.4.25 card excludes ledger events (VNODE-529).
+**Discovered during:** M7.4.25 Shelley ledger glue (VNODE-529, LTX-1)

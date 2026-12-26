@@ -4360,8 +4360,8 @@ for phase 2 (m7.4.9b); a ledger-level differential sink (m7.4.21).
 Conway's BBODY is one STS transition, `bbodyTransition` (Conway/Rules/Bbody.hs:288-330)
 followed by Alonzo's (Alonzo/Rules/Bbody.hs:177-217), which calls Shelley's two body
 checks (Shelley/Rules/Bbody.hs:250-295). LEDGERS is an embedded sub-rule, injected
-into the BBODY class: the default is Shelley's LEDGERS fold over a LEDGER seam that
-m7.4.21 replaces.
+into the BBODY class: since m7.4.25 the default is Conway's, Shelley's LEDGERS fold
+over M7.4.21's LEDGER (`conway_ledgers()`, Conway/Era.hs:243).
 
 ```mermaid
 flowchart TB
@@ -4409,8 +4409,8 @@ the frozen e5 `apply_block` verdicts):
   `Show` text (`InvalidBodyHashBBODY` then `WrongBlockBodySizeBBODY`);
 - on all 12 `foreign_body` cases, with LEDGER stubbed out, BBODY's hash and size
   failures are the end of Haskell's list and every LEDGERS failure comes before them;
-  with the default seam the rule raises `NotImplementedError("m7.4.21 …")` after its
-  prelude;
+  with the default LEDGERS (since m7.4.25) the list has Haskell's length, BBODY's two
+  closing it;
 - BBODY accepts the valid blocks, and the `BlocksMade` it builds from each Haskell
   snapshot to the end of that epoch equals the `nesBprev` of the next snapshot (three
   epochs).
@@ -4422,12 +4422,11 @@ Alonzo `enforces ppMaxBlockExUnits`, Conway `BodyRefScriptsSizeTooBig`,
 `totalRefScriptSizeInBlock` and the collateral-return case, and the CBOR of every
 constructor.
 
-Held off, with owners: injecting Conway's LEDGER (`conway_ledgers()`, M7.4.21's) as
-BBODY's default LEDGERS (m7.4.22/m7.4.25); the reference-script size of an in-state
-`CompactTxOut` is handled since M7.4.21;
-restoring the block's UTxO keys into the state before BBODY (the forker's tables, m7.4.25
-with the LedgerDB); the TPraos BBODY of the Shelley to Alonzo
-eras (not in scope). Nothing on the live path calls BBODY before checkpoint C2.
+Held off, with owners: the TPraos BBODY of the Shelley to Alonzo eras (not in scope).
+Done since: Conway's LEDGER (`conway_ledgers()`, M7.4.21's) is BBODY's default LEDGERS,
+and the block's UTxO keys reach the state before BBODY through the glue's stowed
+tables (both m7.4.25, below); the reference-script size of an in-state `CompactTxOut`
+is handled since M7.4.21. Nothing on the live path calls BBODY before checkpoint C2.
 
 ### Conway LEDGER, MEMPOOL and the mempool API (m7.4.21)
 
@@ -4506,9 +4505,123 @@ Held off, with owners: `ApplyTxError.from_cbor` (m7.8.10, the only reader); Plut
 transactions (`mkStAnnTx` stops at `NotImplementedError("m7.4.9b")`; the corpus's
 `tx_corpus.PHASE2_KINDS`); the `applyTx` timing on the devnet host (m7.4.21, lane S4a); the mempool state of
 a node whose gov state is in the state store (m7.8.9); the Shelley-era
-`ApplyTxErr` golden (pre-Conway rules are not ported); LEDGERS/BBODY's default LEDGER
-seam (m7.4.22/m7.4.25). Nothing on the live path calls these rules before checkpoint C2
+`ApplyTxErr` golden (pre-Conway rules are not ported). LEDGERS/BBODY's default LEDGER
+is Conway's since m7.4.25. Nothing on the live path calls these rules before checkpoint C2
 (M7.8.9).
+
+### The Shelley ledger glue: how ChainSel and LedgerDB call the ledger (m7.4.25)
+
+`vibe.cardano.consensus.shelley.ledger.ShelleyEraLedger` is the `IsLedger`, `ApplyBlock`
+and `GetBlockKeySets` instance of `ShelleyBlock` (ouroboros-consensus-cardano
+`Shelley/Ledger/Ledger.hs`, 11.2.4): the one place where consensus hands a block to the
+ledger rules. Conway's (`CONWAY_LEDGER`) is registered in the hard fork combinator's
+`_REAL_ERA_LEDGERS`; it replaces 3.13b's reapply-only placeholder as a whole (no
+per-rule enablement). The placeholder survives only as a test fake,
+`vibe.cardano.testing.fakes.era_ledger.EnvelopeOnlyEraLedger`, for tests whose blocks are
+headers only.
+
+ChainSel's `validateFork` and the LedgerDB's replay both go through the LedgerDB's
+`ApplyBlock` dictionary (`storage.ledger_db.ext_ledger.ExtLedgerApplyBlock`), which reads
+the block's keys from the tables first:
+
+```mermaid
+sequenceDiagram
+    participant C as ChainSel validateFork / LedgerDB replay
+    participant F as Forker (LedgerDB tables)
+    participant X as ExtLedgerApplyBlock
+    participant E as extended (ExtLedgerState)
+    participant H as HFC ledger
+    participant S as ShelleyEraLedger (Conway)
+    participant L as TICK / BBODY / LEDGERS
+    C->>X: get_block_key_sets(blk)
+    X->>S: getBlockKeySets = neededTxInsForBlock
+    C->>F: read the block's keys
+    F-->>C: values (ValuesMK)
+    C->>X: tick_then_apply / tick_then_reapply(blk, state, values)
+    X->>E: apply_chain_tick (tables forgotten)
+    E->>H: extendToSlot, tick the current era
+    H->>S: applyChainTickLedgerResult
+    S->>L: TICK (applyTickNoEvents)
+    S-->>H: ticked state, emptyLedgerTables
+    E-->>X: ticked ExtLedgerState + ledger view + ticked header state
+    X->>X: applyDiffForKeys(values, keys, tick diffs)
+    X->>E: apply_block / reapply_block
+    E->>H: match the block's era (WrongEra)
+    H->>S: applyBlockLedgerResultWithValidation(ValidateAll / ValidateNone)
+    S->>L: stow values, BBODY (LEDGERS per tx), unstow
+    L-->>S: NewEpochState' or BlockTransitionError
+    S-->>H: new state (tip, shelleyAfterVoting, values after) or Left
+    H-->>E: or HardForkLedgerErrorFromEra
+    E->>E: then validateHeader (ledger first)
+    E-->>X: ExtLedgerState' or ExtValidationErrorLedger / Header
+    X-->>C: state without tables + diff (calculateDifference)
+```
+
+| vibe | Haskell (11.2.4 pins) |
+|---|---|
+| `consensus.shelley.ledger.ShelleyEraLedger.apply_chain_tick_ledger_result` | `applyChainTickLedgerResult` (Shelley/Ledger/Ledger.hs:541-577) |
+| `...apply_block_ledger_result_with_validation`, `_apply_helper` | `applyBlockLedgerResultWithValidation` (:600-611), `applyHelper` (:639-721) |
+| `...apply_block_ledger_result` | `applyBlockLedgerResult = defaultApplyBlockLedgerResult` (:613; Ledger/Abstract.hs:151-159) |
+| `...reapply_block_ledger_result`, `ShelleyReapplyException` | `reapplyBlockLedgerResult` (:615-616; Ledger/Abstract.hs:161-171), `ShelleyReapplyException` (:629-637) |
+| `...get_block_key_sets`, `ledger.eras.block.needed_tx_ins_for_block` | `getBlockKeySets` (:618-627), `neededTxInsForBlock` (cardano-ledger Block.hs:90-109) |
+| `ledger.eras.conway.tx_body.all_inputs_tx_body` | `babbageAllInputsTxBodyF` (Babbage/TxBody.hs:228-236; Conway/Tx.hs:96) |
+| `consensus.shelley.mempool.get_transaction_key_sets` | `getTransactionKeySets` (Shelley/Ledger/Mempool.hs:219-223) |
+| `consensus.shelley.ledger.era_shelley_block` | `shelleyBlockRaw`, `mkShelleyBlock` (Shelley/Ledger/Block.hs:158-180) |
+| `consensus.hardfork.combinator.ledger._REAL_ERA_LEDGERS`, `era_ledger` | the type-directed instance choice of `HardForkBlock` (`apply`, HardFork/Combinator/Ledger.hs:298-314) |
+| `consensus.ledger.extended.tick_then_apply_ledger_result` / `_reapply_` (tables) | `tickThenApplyLedgerResult` / `tickThenReapplyLedgerResult` (Ledger/Abstract.hs:202-242) |
+
+What each step does:
+
+- **Tick.** `SL.applyTickNoEvents` (TICK, m7.4.24) on the `NewEpochState`, whose gov
+  state is typed first (the snapshot loader keeps it as one undecoded term; Haskell's is
+  always a `ConwayGovState`). The tip is kept; `shelleyAfterVoting` resets to 0 when the
+  slot is in a later epoch than the tip (`isNewEpoch`); the ticked tables are
+  `emptyLedgerTables`, because only blocks and era translations change the UTxO.
+- **Apply.** `applyHelper`: the values handed in (the block's keys, as the LedgerDB read
+  them) are stowed into `utxosUtxo`, BBODY runs under the caller's policy, and the
+  UTxO after the block is unstowed as the new state's tables. The new tip is the
+  block's; `shelleyAfterVoting` counts the block when its slot is at or after the voting
+  deadline `subSlots (2 * stabilityWindow) startOfNextEpoch`, a `Word64` subtraction
+  that wraps when the window is longer than the epoch (the devnet's 500-slot epochs and
+  300-slot window: no block ever counts, and Haskell's snapshots agree). A
+  `BlockTransitionError` is the era's `Left`; the HFC wraps it as
+  `HardForkLedgerErrorFromEra`, `applyHelper` as `ExtValidationErrorLedger`.
+- **Reapply.** The HFC reapplies through the same function under `ValidateNone` (and
+  raises its own `error` on a `Left`); the era's own `reapplyBlockLedgerResult` throws
+  `ShelleyReapplyException`.
+- **Keys.** `neededTxInsForBlock`: every transaction's spending, collateral and reference
+  inputs, less those created by the block's own transactions. A raw `CardanoBlock` is
+  decoded at the era's `eraProtVerLow`.
+- **Events.** None: the glue always runs the no-events path (gap entry "the consensus
+  ledger glue computes no ledger events", docs/specs/gaps/ledger.md).
+
+Only Conway has rules. Shelley to Babbage raise `NotImplementedError` naming DEFER-LOW
+(rework plan, "Pre-Conway full STS sets"); Byron is `ByronBlockNotSupported`.
+`ShelleyLedgerError` and its codec, which the card names, do not exist at the pin: the
+era's `LedgerErr` is `SL.BlockTransitionError`, which has no CBOR (the disk codec at
+Shelley/Ledger/Ledger.hs:773-868 is the ledger *state*'s, ported by m7.3.12).
+
+Evidence:
+
+- `packages/vibe-cardano/tests/consensus/test_shelley_ledger_glue.py` (19 tests, on the
+  frozen m7.0.11a Haskell devnet vectors): from Haskell's slot-0 snapshot, blocks 1 to 40
+  (the first of epoch 1) end in Haskell's `ExtLedgerState`, byte for byte, through both
+  `tick_then_apply` and `tick_then_reapply`; the tick, the tip, the deadline count and
+  its wrap, stow and unstow, the `Left` on Haskell's `body_indefinite/1` verdict path,
+  reapply under `ValidateNone`, the key sets of every block form. Eight source mutations
+  of these decisions (TICK skipped, reapply validating, a swallowed `Left`, same-block
+  outputs kept, reference inputs dropped, values not handed to the block, the transition
+  never reset, `>` for `>=`) each fail a test.
+- The Haskell `ExtLedgerState` differential over the whole frozen chain and every case
+  is part B's (m7.4.25-apply-block-differential, `test_block_differential.py`). Run
+  through the registered glue during the build: 108/108 blocks byte-equal in both modes
+  across three epoch boundaries, and all 659 verdicts agree.
+
+Held off: the preview Mithril A-to-B replay and the 1,000-block `tick_then_reapply`
+against `db-analyser --store-ledger` (no 11.2.4 preview ledger snapshot on this machine;
+preview Plutus blocks stop at m7.4.9b); the devnet run fed by the oracle block stream (a
+coordinator step on the devnet host); ledger events. Nothing on the live path calls the
+glue before checkpoint C2: wiring it into ChainSel and the LedgerDB is M7.6.9d / M7.7.12c.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
