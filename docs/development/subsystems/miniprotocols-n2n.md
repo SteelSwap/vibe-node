@@ -1184,7 +1184,12 @@ sequenceDiagram
   the thread that fetched an invalid block, so the clients cannot share a
   loop (VNODE-701). `asyncio_run` defers a `throwTo` while the loop runs and
   cancels the loop's main task instead, so the loop shuts down cleanly and
-  the exception is raised when it returns.
+  the exception is raised when it returns. This thread model is the choice
+  as built, pending Elder's decision. The alternative is one shared receive
+  loop, with `mkPunishThisThread` and the registries' `throwTo` retargeted
+  to asyncio tasks: it saves the threads (about 290 KiB of peak RSS per peer,
+  measured locally) but drops Haskell's `throwTo` and `uninterruptibleMask`
+  semantics and needs another port of the registries.
 - **The mux stays where it is.** The connection's `Multiplexer` keeps its
   own loop; an app reaches its channel through `LoopChannel`, which runs
   each `send` and `recv` on the mux loop (`run_coroutine_threadsafe`) and

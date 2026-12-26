@@ -8,6 +8,9 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-25 — M7.8.10b: LocalTxSubmission goes live on the N2C socket](2026-12-25-m7-8-10b-lts-wiring.md)** (VNODE-531)
+    - Mini-protocol 6 runs Haskell's `aTxSubmissionServer` over the node mempool; the pre-M7 server and its text reasons are deleted
+    - While the mempool fails closed a decodable tx gets no reply (as built, pending Elder's decision)
 - **[2026-12-25 — M7.8.15a: the forge's leadership step becomes Haskell's](2026-12-25-m7-8-15a-forge-leadership.md)**
     - `checkShouldForge`, the Praos `BlockForging` and the `HotKey` drive every slot; `TraceForgeEvent` texts at Haskell's severities
     - No forging before the opcert's start or past `maxKESEvolutions`; the thread survives an expired key; an absent pool has sigma 0 (EPOCH-M4)
