@@ -20,9 +20,12 @@ import hashlib
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
+from vibe.cardano.consensus.hardfork.cardano.protocol_params import read_cardano_protocol_params
 from vibe.cardano.consensus.slot_arithmetic import SlotConfig, wall_clock_to_slot
+from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.node.config import NodeConfig
 from vibe.cardano.node.forge_loop import forge_loop
 from vibe.cardano.storage.chaindb import FragmentEntry
@@ -32,6 +35,12 @@ from .test_node import _make_pool_keys
 SLOT = 0.05
 K = 1
 F = 0.999  # swindow = ceiling(3 * K / F) = 4 slots
+# The forge loop reads its block config (forgeShelleyBlock's protocol version,
+# Shelley/Ledger/Forge.hs) from CardanoProtocolParams, so the config needs one.
+DEVNET = (
+    Path(__file__).resolve().parents[4]
+    / "tests/conformance/vectors/ledger/devnet-conway/env/configuration.yaml"
+)
 
 
 class _TrailingTip:
@@ -81,6 +90,9 @@ def _forged_with_lag(
         security_param=K,
         active_slot_coeff=F,
         system_start=start,
+        cardano_protocol_params=read_cardano_protocol_params(
+            build_node_configuration(["run", "--config", str(DEVNET)]).protocol_config
+        ),
     )
     sc = SlotConfig(system_start=start, slot_length=SLOT, epoch_length=10_000)
     pool_id = hashlib.blake2b(keys.cold_vk, digest_size=28).digest()

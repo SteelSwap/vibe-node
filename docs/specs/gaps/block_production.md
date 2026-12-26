@@ -691,3 +691,57 @@ Since m7.8.16b part c (VNODE-663), `allocate` runs `alloc` and the registration 
 **Status:** closed for FORGE-3 by M7.8.5b (offline: the 460 Haskell-forged preview blocks replayed through the node's ChainDB, `packages/vibe-cardano/tests/node/test_forge_loop_block_context.py`); residual (1) goes with the ChainDB cutover, M7.6.9 (VNODE-566), when the node's current chain becomes Haskell's `AnchoredFragment`; residual (2) with Byron, M7.4.27 (VNODE-584, DEFER-LOW). The devnet same-slot check (no `UnexpectedBlockNo` or `UnexpectedSlotNo` in the Haskell logs) is M7.8.15's.
 
 **Discovered during:** M7.8.5a (block context port, 2026-12-24); updated by M7.8.5b (call sites, 2026-12-24)
+
+## Forging — the TPraos eras (Shelley to Alonzo) cannot forge yet
+
+**Spec reference:** none (node behaviour). Haskell: `shelleySharedBlockForging` (ouroboros-consensus-cardano `Shelley/Node/TPraos.hs:71-138`), TPraos `mkHeader` and `forgeTPraosFields` (`Shelley/Protocol/TPraos.hs`), `tpraosCheckCanForge` (ouroboros-consensus-protocol `Protocol/TPraos.hs`), and their use in `blockForgingShelleyBased` (`Cardano/Node.hs:1005-1050`).
+
+**Era:** Shelley, Allegra, Mary, Alonzo
+
+**Spec says:** a slot leader of a TPraos era forges a block with a TPraos header (separate nonce and leader VRF certificates).
+
+**Haskell does:** builds one `BlockForging` record for every Shelley-based era over one shared HotKey: TPraos records for Shelley..Alonzo and Praos records for Babbage, Conway and Dijkstra. Each record's `forgeBlock` is `forgeShelleyBlock` with its protocol's `mkHeader`.
+
+**Delta:** M7.8.8a ports `forgeShelleyBlock`, `praosSharedBlockForging` and the hard fork dispatch for the Praos eras. The Cardano assembly (`consensus.hardfork.combinator.forging.cardano_block_forgings`) builds the TPraos records too, so the dispatch never reports `CurrentEraLacksBlockForging` where Haskell has a forging, and their forge state updates (`HotKey.evolve`) work. But their `check_can_forge` and `forge_block` raise `NotImplementedError` naming M7.8.8b. Dijkstra's record is not built: Dijkstra is `UnsupportedEra` on the 11.2.4 repair target.
+
+**Implications:** vibe-node forges only in Babbage and Conway. Every target network (preview, preprod, mainnet, the devnet) is in Conway, so no running node is affected. A devnet started in a TPraos era would log a failed forge in every slot it leads until the chain reaches Babbage.
+
+**Status:** open, owned by M7.8.8b (FORGE-8 for the TPraos eras).
+
+**Discovered during:** M7.8.8a (Praos block forging, 2026-12-25)
+
+## Forging — the interim forge adapter takes the era from the tip and a ticked state holding only the tip
+
+**Spec reference:** none (node behaviour). Haskell: `forge` (ouroboros-consensus-diffusion `NodeKernel/Forge.hs:91-127`) ticks the ledger state at `bcPrevPoint` to the current slot and calls `forgeBlock` of the hard fork record; `hardForkForgeBlock` (ouroboros-consensus `HardFork/Combinator/Forging.hs:302-431`) picks the era of that ticked ledger state.
+
+**Era:** all
+
+**Spec says:** the block is forged in the era of the current slot.
+
+**Haskell does:** the hard fork record's `forgeBlock` reads the era off `TickedHardForkLedgerState` and calls that era's `forgeShelleyBlock` with the era's `TopLevelConfig` (`distribTopLevelConfig`) and ticked state. `forgeShelleyBlock` reads only `getTipHash` of the ticked state.
+
+**Delta:** the hard fork record is ported (`consensus.hardfork.combinator.forging`) and tested on its own, but `node/forge_loop.py` still holds raw credentials and no ticked ledger state, so it calls `forge.block.forge_block`, an interim adapter. The adapter builds the era's `TopLevelConfig` from the Shelley genesis and the node's `cardanoProtocolVersion`, a HotKey at the loop's KES evolution, and a `TickedShelleyLedgerState` whose only field is the tip at `bcPrevPoint`, then calls `forge_shelley_block`. The era comes from `forge_loop.forge_era`: the era tag of the newest fragment entry, or, on an empty chain, the era the `TestXHardForkAtEpoch 0` triggers reach at genesis. That equals Haskell's era because eras change only at epoch boundaries and the loop's FORGE-6 gates 3 and 4 skip every slot outside the tip's epoch. On an empty chain whose triggers stop before Conway, the era is known only inside epoch 0 of a Shelley-based era; elsewhere the loop forges nothing and logs `Forge.Loop.NoForgeEra`. The forge's transactions are the loop's `mempool_txs` (still always empty).
+
+**Implications:** the header bytes and body are Haskell's (byte-identical on 1,125 db-synthesizer blocks and 434 preview blocks). The era can differ from Haskell's only on an empty chain whose genesis era is not reached by epoch-0 triggers, where the loop forges nothing rather than guess.
+
+**Status:** interim; deleted with `forge_loop.py` by M7.8.15 (VNODE-579), whose port of `forkBlockForging` and `forge` drives the hard fork record from the ticked ledger and chain-dependent states.
+
+**Discovered during:** M7.8.8a (Praos block forging, 2026-12-25)
+
+## Forging — `assert (verifyBlockIntegrity ...)` runs on every forged block
+
+**Spec reference:** none (node behaviour). Haskell: `forgeShelleyBlock` returns `assert (verifyBlockIntegrity (configSlotsPerKESPeriod (configConsensus fbConfig)) blk) blk` (ouroboros-consensus-cardano `Shelley/Ledger/Forge.hs:64-67`); `verifyBlockIntegrity` (`Shelley/Ledger/Integrity.hs:15-22`).
+
+**Era:** Babbage, Conway (and the TPraos eras once M7.8.8b lands)
+
+**Spec says:** nothing about self-checks.
+
+**Haskell does:** GHC's `assert` is compiled in only without `-fignore-asserts` (implied by `-O`). Release builds of cardano-node are optimised, so the check is normally off there.
+
+**Delta:** `forge.block.forge_shelley_block` uses a Python `assert` statement, which runs unless Python is started with `-O`. vibe-node runs without `-O`, so every forged block costs one extra KES verification and a body-hash comparison (measured by `tests/benchmark/test_bench_forge.py`, still well under the 200 ms forge budget). A block that fails the check raises `AssertionError`, which the forge loop logs as a failed forge, and nothing is stored or announced.
+
+**Implications:** none for agreement with Haskell. A block that would fail the check is one Haskell's peers reject (`verifyBlockIntegrity` is part of block-fetch's `blockMatchesHeader` and of header validation), so not sending it changes no verdict.
+
+**Status:** deliberate deviation, kept.
+
+**Discovered during:** M7.8.8a (Praos block forging, 2026-12-25)

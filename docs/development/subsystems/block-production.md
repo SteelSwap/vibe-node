@@ -16,7 +16,9 @@ Intersection of ouroboros-consensus (leader check, header creation, the forging 
 | `Block.Forging` | the `BlockForging` record, `ForgeBlockArgs`, `ShouldForge`, `checkShouldForge` | `vibe.cardano.forge.api` (contract) | 8.0b → 8.15 |
 | `NodeKernel.Forge` | `BlockContext`, `mkCurrentBlockContext`, `blockContextFromPrevHeader` | `vibe.cardano.forge.api` (contract), `vibe.cardano.forge.block_context`; called by `vibe.cardano.node.forge_loop.get_block_context` | 8.0b → 8.5a → 8.5b |
 | `NodeKernel.Forge` | `forge`: one leadership check and forge per slot | `vibe.cardano.node.forge` | 8.15 |
-| `Shelley.Ledger.Forge`, `Shelley.Node.Praos` | `forgeShelleyBlock`, `praosBlockForging` | `vibe.cardano.forge.api` (contract), `vibe.cardano.forge.block` | 8.0b → 8.8 |
+| `Shelley.Ledger.Forge`, `Shelley.Node.Praos` | `forgeShelleyBlock`, `praosBlockForging`, `praosSharedBlockForging` | `vibe.cardano.forge.api` (contract), `vibe.cardano.forge.block` | 8.0b → 8.8a |
+| `Shelley.Node.TPraos` | `shelleySharedBlockForging`, TPraos `mkHeader` | `vibe.cardano.forge.block` (records only) | 8.8a → 8.8b |
+| `HardFork.Combinator.Forging`, `Cardano.Node` | `hardForkBlockForging` (`hardForkUpdateForgeState`, `hardForkCheckCanForge`, `hardForkForgeBlock`), `mkBlockForgings`, `blockForgingShelleyBased` | `vibe.cardano.consensus.hardfork.combinator.forging` | 8.8a |
 | `Protocol.Ledger.HotKey` | KES key evolution and signing | `vibe.cardano.consensus.protocol.hotkey` | 3.10 |
 | `NodeKernel` | `NodeKernel` record, `forkBlockForging` (one linked thread per credential) | `vibe.cardano.node.kernel_api` (contract) | 8.0b → 8.18 |
 
@@ -101,8 +103,45 @@ flowchart TD
 
 The last case cannot happen on a consistent ChainDB; the adapter then refuses to forge in the entry's slot rather than guess the predecessor's slot. The adapter goes away once the ChainDB rework (M7.2) gives `get_current_chain` its Haskell type (`AnchoredFragment` of headers, `storage/chain_db/api.py`). The devnet same-slot check (no `UnexpectedBlockNo` or `UnexpectedSlotNo` in the Haskell logs across same-slot battles) is M7.8.15's.
 
+## Block forging (M7.8.8a)
+A forged block is now the one Haskell's forging code builds (finding FORGE-8, Praos eras). `forge.block.forge_shelley_block` ports `forgeShelleyBlock` (`Shelley/Ledger/Forge.hs:41-86`):
+
+- the body is `mk_alonzo_block_body` over every transaction it is given, in order, at the era's `eraProtVerLow` (the `AlonzoBlockBody` pattern, cardano-ledger `Alonzo/BlockBody/Internal.hs:126-160`). There is no size limit and no selection here; the mempool snapshot the forge takes is already the prefix that fits;
+- the header is the Praos `HeaderBody`, signed with the HotKey by `forgePraosFields` (`Shelley/Protocol/Praos.hs:97-120`). Its protocol version is the block config's `shelleyProtocolVersion`, which is the node's `cardanoProtocolVersion`: `ProtVer 11 6` for cardano-node 11.2.4, instead of the old fixed `(11, 0)`;
+- the block is `mkShelleyBlock (SL.Block hdr body)`, asserted to pass `verifyBlockIntegrity`, and written to disk with `encodeDiskHfcBlock` (`[era tag, block]`).
+
+The hand-built body (`_build_block_body`), the hand-built header (`_build_header_body`), the hard-coded `82 07 85` prefix, `DEFAULT_PROTOCOL_VERSION` and `DEFAULT_MAX_BLOCK_BODY_SIZE` are deleted, along with the self-referential `test_forge_parity.py`.
+
+The era comes from the hard fork combinator, not a constant. `consensus.hardfork.combinator.forging` ports `hardForkBlockForging` (`HardFork/Combinator/Forging.hs:79-431`) and the Cardano assembly `mkBlockForgings` / `blockForgingShelleyBased` (`Cardano/Node.hs:975-1050`): one record per Shelley credential, labelled `"Cardano"`, over one HotKey shared by the per-era records (`Shelley_Babbage`, `Shelley_Conway`, and TPraos placeholders for Shelley..Alonzo).
+
+```mermaid
+flowchart LR
+  T["TickedHardForkLedgerState<br/>(era of the ticked ledger)"] --> D{"hardForkForgeBlock"}
+  TX["validated txs<br/>(HardForkValidatedGenTx)"] --> R["injectValidatedTxs:<br/>all in the ledger's era, or error"]
+  R --> D
+  L["OneEraIsLeader"] --> M["mustMatchNS IsLeader"]
+  M --> D
+  D -- "Byron: no record" --> E1["error: current era lacks block forging"]
+  D -- "Shelley..Alonzo" --> E2["NotImplementedError (m7.8.8b)"]
+  D -- "Babbage / Conway" --> F["forgeShelleyBlock<br/>(era TopLevelConfig, era ticked state)"]
+  F --> B["HardForkBlock era block"]
+  B --> W["encodeDiskHfcBlock: [era + 1, block]"]
+```
+
+`update_forge_state` evolves the shared HotKey to `slot div slotsPerKESPeriod` (`KESCouldNotEvolve` past the key's end is `ForgeStateUpdateFailed`), and `check_can_forge` is `praosCheckCanForge` (`PraosCannotForgeKeyNotUsableYet` before the opcert's start), both wrapped in their hard fork `NS` values with Haskell's error ordering and texts.
+
+The forge loop is not yet the port of `forge` (M7.8.15). It calls the interim adapter `forge.block.forge_block`, which builds the era's `TopLevelConfig` from the Shelley genesis and `cardanoProtocolVersion` (both from the node's `CardanoProtocolParams`), a HotKey at the loop's KES evolution and a ticked state holding only the tip at `bcPrevPoint`. The era is `forge_loop.forge_era`: the tip's era tag, or the era the epoch-0 triggers reach on an empty chain. The fragment entry it stores is tagged with the forged block's era. See the gap entries "the TPraos eras cannot forge yet", "the interim forge adapter takes the era from the tip" and "`assert (verifyBlockIntegrity ...)` runs" in [the block-production gaps](../../specs/gaps/block_production.md).
+
+Verified offline against Haskell-written blocks:
+
+- **db-synthesizer, 1,125 Conway blocks** (`tests/conformance/vectors/network/n2n-servers/immutable`, two pools, forged by `db-synthesizer` from the vendored test credentials): the hard fork record built from `bulk-creds-k2.json` re-forges every block **byte for byte**. Per block it updates the forge state, passes `check_can_forge` with the block's own VRF certificate (the proof is re-derived from the credential and the genesis nonce), and forges at db-synthesizer's `ProtVer 11 0`. With the node's `ProtVer 11 6` instead, block 0 differs only in the protocol version's minor byte and the KES signature (`packages/vibe-cardano/tests/forge/test_forge_shelley_block_golden.py`);
+- **preview, 434 Conway blocks** from the ImmutableDB fixture (the ones whose body the `AlonzoBlockBody` constructor writes; 240 carry transactions): `forge_shelley_block` over each block's own transactions, with a HotKey that checks it is asked to sign exactly the original header body and answers with the original signature, gives the block's exact disk bytes;
+- the hard fork dispatch's branches against `Forging.hs` (`packages/vibe-cardano/tests/consensus/test_hfc_forging.py`), and the forge loop's forged headers (`ProtVer 11 6`, Conway tag) in `packages/vibe-cardano/tests/node/test_forge_loop_block_context.py`.
+
+The devnet check, Haskell 11.2.4 nodes adopting vibe-forged Conway blocks with header `ProtVer 11 6`, is M7.8.15's.
+
 ## Test Strategy
-The contract is checked field by field against the vendored Haskell records. The implementations are verified against Haskell: block-context table tests transcribed from `Forge.hs`, one per branch, plus the 460 Haskell-forged preview Conway blocks of the ImmutableDB fixture chunks 30380-30382 and the `Header_Conway` golden, where forging in each block's slot on its parent gives that block's own block number and previous hash (8.5a, `packages/vibe-cardano/tests/forge/test_block_context.py`); the same 460 blocks replayed one by one into the node's own ChainDB (at `k = 432` and `k = 1`), where before each block the forge loop's context and the header `forge_block` makes from it decode to that block's slot, block number and previous hash, after it the same slot gives its sibling, and an earlier slot gives `TraceBlockFromFuture`; the running forge loop, which forges siblings when the tip is in the forge slot and nothing when the tip is in a later one, and a sibling that wins the tiebreak, which the ChainDB adopts as a depth-1 switch and the loop applies with that rollback (8.5b, `packages/vibe-cardano/tests/node/test_forge_loop_block_context.py`, `packages/vibe-cardano/tests/forge/test_block.py`), byte-identical forged blocks against `forgeShelleyBlock` (8.8), and the leadership schedule against `cardano-cli query leadership-schedule` plus devnet adoption by Haskell nodes (8.15).
+The contract is checked field by field against the vendored Haskell records. The implementations are verified against Haskell: block-context table tests transcribed from `Forge.hs`, one per branch, plus the 460 Haskell-forged preview Conway blocks of the ImmutableDB fixture chunks 30380-30382 and the `Header_Conway` golden, where forging in each block's slot on its parent gives that block's own block number and previous hash (8.5a, `packages/vibe-cardano/tests/forge/test_block_context.py`); the same 460 blocks replayed one by one into the node's own ChainDB (at `k = 432` and `k = 1`), where before each block the forge loop's context and the header `forge_block` makes from it decode to that block's slot, block number and previous hash, after it the same slot gives its sibling, and an earlier slot gives `TraceBlockFromFuture`; the running forge loop, which forges siblings when the tip is in the forge slot and nothing when the tip is in a later one, and a sibling that wins the tiebreak, which the ChainDB adopts as a depth-1 switch and the loop applies with that rollback (8.5b, `packages/vibe-cardano/tests/node/test_forge_loop_block_context.py`, `packages/vibe-cardano/tests/forge/test_block.py`), byte-identical forged blocks against `forgeShelleyBlock` and the hard fork dispatch (8.8a, above), and the leadership schedule against `cardano-cli query leadership-schedule` plus devnet adoption by Haskell nodes (8.15).
 
 ## Phase Assignment
 **Implementation Phase:** 5; repaired in M7 (lane M7.8b).

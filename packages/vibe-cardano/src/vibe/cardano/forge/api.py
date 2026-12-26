@@ -3,14 +3,16 @@
 Contract module (M7 rework plan §2.2, S8b row). It holds:
 
 * the ``BlockForging`` record and its result types
-  (``Ouroboros.Consensus.Block.Forging``): implemented for Praos/Conway by
-  m7.8.8 (``praosBlockForging``, ``forgeShelleyBlock``) and driven once per
-  slot by the forge (m7.8.15);
+  (``Ouroboros.Consensus.Block.Forging``): implemented for the Praos eras by
+  m7.8.8a (``praosSharedBlockForging`` in :mod:`vibe.cardano.forge.block`, the
+  hard fork record in
+  :mod:`vibe.cardano.consensus.hardfork.combinator.forging`) and driven once
+  per slot by the forge (m7.8.15);
 * ``BlockContext`` and ``mkCurrentBlockContext``
   (``Ouroboros.Consensus.NodeKernel.Forge``), implemented by m7.8.5a in
   :mod:`vibe.cardano.forge.block_context`;
 * the ``forgeShelleyBlock`` entry point
-  (``Ouroboros.Consensus.Shelley.Ledger.Forge``), implemented by m7.8.8.
+  (``Ouroboros.Consensus.Shelley.Ledger.Forge``), implemented by m7.8.8a.
 
 Haskell sources (ouroboros-consensus 5.5.0.0, cardano-node 11.2.4):
 
@@ -410,15 +412,26 @@ def mk_current_block_context(
 # ---------------------------------------------------------------------------
 
 
-def forge_shelley_block(hot_key: Any, can_be_leader: Any, args: ForgeBlockArgs) -> Any:
+def forge_shelley_block(
+    hot_key: Any, can_be_leader: Any, args: ForgeBlockArgs, *, era: Any
+) -> Any:
     """``forgeShelleyBlock``: a Shelley-family block from validated txs.
 
-    The body holds the original bytes of ``args.fb_txs``; its size and hash
-    use the header's protocol version (``shelleyProtocolVersion`` from the
-    block config, 11.6 for cardano-node 11.2.4); the header is built and
-    KES-signed with ``hot_key`` (m7.3.0a HotKey) and asserted to pass
+    The body is the era's block body over every transaction of
+    ``args.fb_txs`` (their original bytes; no selection); its size uses the
+    header's protocol version (``shelleyProtocolVersion`` from the block
+    config, 11.6 for cardano-node 11.2.4); the header is built and KES-signed
+    with ``hot_key`` (m7.3.0a HotKey) and the block is asserted to pass
     ``verifyBlockIntegrity`` (m7.3.0a ``consensus.shelley.integrity``).
+    ``era`` (a ``CardanoEra``) is the type application ``@era`` of the
+    era-polymorphic Haskell function; the hard fork dispatch passes the era
+    of the ticked ledger state.
 
-    Haskell: Shelley/Ledger/Forge.hs:41-86. Implemented by m7.8.8.
+    Haskell: Shelley/Ledger/Forge.hs:41-86. Implemented by m7.8.8a in
+    :mod:`vibe.cardano.forge.block` for the Praos eras (Babbage, Conway), imported
+    here lazily (contract-layering rule); the TPraos eras raise
+    ``NotImplementedError`` until m7.8.8b.
     """
-    raise NotImplementedError("forge_shelley_block lands in m7.8.8-shelley-block-forging")
+    from vibe.cardano.forge.block import forge_shelley_block as impl
+
+    return impl(hot_key, can_be_leader, args, era=era)
