@@ -2,8 +2,9 @@
 
 Block sequences with forks go to a real 11.2.4 ChainDB (the ledger oracle's
 ChainDB session ops) and to vibe's ChainDB, and the selected tip after every
-block is compared, as is the set of blocks Haskell records as invalid. This
-module holds what both sides share; ``vibe.tools.oracle.chaindb_vectors``
+block is compared (:func:`run_vibe`). The set of blocks Haskell records as
+invalid, and its state after a restart, are frozen and checked on the Haskell
+side only: a vibe sink exposes no invalid set or restart yet. This module holds what both sides share; ``vibe.tools.oracle.chaindb_vectors``
 records the Haskell side with the pinned oracle image, and
 ``tests/conformance/differential/chainsel/`` compares vibe with it offline.
 
