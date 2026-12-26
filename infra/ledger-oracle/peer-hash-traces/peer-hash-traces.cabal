@@ -1,0 +1,32 @@
+cabal-version: 3.0
+name: peer-hash-traces
+version: 0.1.0.0
+synopsis: Writes Haskell's hashWithSalt and Ord of the node's peer type, ConnectionId SockAddr (cardano-node 11.2.4)
+description:
+  m7.7.12d. Reads connection ids (two socket addresses each) and salts as
+  JSON lines and writes, one JSON line per input, what the libraries
+  cardano-node 11.2.4 links answer: hashable 1.5.1.0's hashWithSalt of the
+  ConnectionId (ouroboros-network 2.1.1.0's generic instance over its
+  Hashable SockAddr instance) and the ConnectionId and SockAddr orders. The
+  block-fetch decision's peer tiebreak hashes and orders this type. A test
+  oracle for vibe-node, not node code. See ../README.md, "Peer-hash traces".
+
+license: AGPL-3.0-only
+author: vibe-node contributors
+build-type: Simple
+
+executable peer-hash-traces
+  hs-source-dirs: app
+  main-is: Main.hs
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -threaded -rtsopts "-with-rtsopts=-N1"
+  -- Versions are pinned by ../cabal.project.freeze (the project file imports
+  -- it), not here. Every package is already in the 11.2.4 build plan the
+  -- oracle's deps image holds.
+  build-depends:
+    aeson,
+    base,
+    bytestring,
+    hashable,
+    network,
+    ouroboros-network:framework,

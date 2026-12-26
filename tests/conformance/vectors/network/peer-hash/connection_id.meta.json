@@ -1,0 +1,58 @@
+{
+  "coverage": {
+    "addresses": {
+      "inet": 959,
+      "inet6": 490,
+      "unix": 151
+    },
+    "cases": 400,
+    "orderings": {
+      "compare_addrs EQ": 3,
+      "compare_addrs GT": 199,
+      "compare_addrs LT": 198,
+      "compare_other EQ": 105,
+      "compare_other GT": 121,
+      "compare_other LT": 174
+    }
+  },
+  "exporter": {
+    "command": [
+      "run"
+    ],
+    "dockerfile": "infra/ledger-oracle/peer-hash-traces/Dockerfile",
+    "freeze": "infra/ledger-oracle/cabal.project.freeze (cardano-node 11.2.4)",
+    "image": "vibe-node/peer-hash-traces:11.2.4-m77712d",
+    "image_id": "sha256:a01172258467912a6d1a6d064498bbded2f3e25595e243b8d5858040ce8d9639",
+    "version": "peer-hash-traces 0.1.0.0 (hashable 1.5.1.0, network 3.2.9.0, ouroboros-network 2.1.1.0)"
+  },
+  "files": {
+    "connection_id.jsonl": "24c23b7ddb980479a56476226a98c2999909a043addb8fb4643a912b08845739"
+  },
+  "generation": {
+    "count": 400,
+    "rule": "case i (from 0): generate_case(i) of vibe.tools.oracle.peer_hash_traces",
+    "seed": 771204
+  },
+  "haskell": {
+    "function": "hashWithSalt of ConnectionId SockAddr (generic over Socket.hs's Hashable SockAddr), compare of ConnectionId and of SockAddr",
+    "hackage": {
+      "hashable-1.5.1.0/src/Data/Hashable/Class.hs": "00b27734d2fa5c2b57b67860ca08a38a1c5638510e49f9508277b9c9009af880",
+      "hashable-1.5.1.0/src/Data/Hashable/Generic/Instances.hs": "2394265db2352dfde2180a0f1172917427e9204be9d7a5477fb17fe4ce983116",
+      "network-3.2.9.0/Network/Socket/Types.hsc": "24148fec49adc476a2d5f62d4f6edee14deb696d3aed59fb29bdc7ad5e858fec"
+    },
+    "host_byte_order": "little-endian (HostAddress is ntohl of the octets)",
+    "ouroboros_network_commit": "f4bf3dd066553e48695800a4df0c5b0870060400",
+    "packages": [
+      "hashable-1.5.1.0",
+      "network-3.2.9.0",
+      "ouroboros-network-2.1.1.0"
+    ],
+    "sources": {
+      "ouroboros-network/ouroboros-network/framework/lib/Ouroboros/Network/ConnectionId.hs": "eb92bf53a2d0c7e6a6787f2bdd36a6837295e5f7a1582b6b9b674578e56215aa",
+      "ouroboros-network/ouroboros-network/framework/lib/Ouroboros/Network/Socket.hs": "500ae50c89b7a26eca84358ca502a225e49bd5bda583a2d6f8297130c503470a"
+    },
+    "target": "cardano-node 11.2.4"
+  },
+  "regenerate": "python -m vibe.tools.oracle.peer_hash_traces",
+  "replay": "tests/conformance/network/test_peer_hash_vectors.py"
+}
