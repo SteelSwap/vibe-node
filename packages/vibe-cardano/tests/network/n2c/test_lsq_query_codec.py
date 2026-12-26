@@ -1,4 +1,4 @@
-"""LocalStateQuery ``Query`` codecs against the Haskell node (m7.8.6a, m7.8.6b).
+"""LocalStateQuery ``Query`` codecs against the Haskell node (m7.8.6a, m7.8.6b, m7.8.6c).
 
 Three layers, each checked against Haskell-produced bytes or against
 expectations transcribed from the vendored Haskell sources (11.2.4 pins,
@@ -15,7 +15,9 @@ ouroboros-consensus 88ae3dbc):
   ouroboros-consensus-cardano Shelley/Ledger/Query.hs:721-889), including the
   ledger-typed arguments of part b (m7.8.6b): the ``fromCBOR`` sets, maybes and
   ``Either`` of cardano-binary and the ``LC.fromEraCBOR @era`` sets of
-  cardano-ledger-binary.
+  cardano-ledger-binary; and the governance-typed arguments of part c
+  (m7.8.6c): ``DRep``, ``GovActionId`` and ``MemberStatus`` sets and the
+  governance-role credential sets.
 
 Positive evidence is the vendored ``Query_*`` goldens, written by
 ``goldenTest_SerialiseNodeToClient`` (Test/Util/Serialisation/Golden.hs:384,
@@ -68,10 +70,18 @@ from vibe.cardano.consensus.hardfork.combinator.network_version import (
 from vibe.cardano.consensus.ledger import query as q
 from vibe.cardano.consensus.shelley import query as sq
 from vibe.cardano.consensus.shelley.network_protocol_version import ShelleyNodeToClientVersion
+from vibe.cardano.ledger.api.state_query import MemberStatus
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.credential import KeyHashObj, ScriptHashObj
 from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
 from vibe.cardano.ledger.core.tx_in import TxId, TxIn
+from vibe.cardano.ledger.eras.conway.governance.procedures import GovActionId
+from vibe.cardano.ledger.eras.conway.tx_cert import (
+    DRepAlwaysAbstain,
+    DRepAlwaysNoConfidence,
+    DRepKeyHash,
+    DRepScriptHash,
+)
 from vibe.cardano.network.node_to_client.version import NodeToClientVersion
 
 pytestmark = pytest.mark.conformance
@@ -325,16 +335,19 @@ ARGUMENT_CLASSES = {
 }
 """The constructors with an M7.1.4-typed argument (part b: tags 2, 6, 10, 15, 17, 19, 20, 22, 28, 30, 35, 36)."""
 
-PART_C = frozenset(
-    {
-        "GetDRepState",
-        "GetDRepStakeDistr",
-        "GetCommitteeMembersState",
-        "GetProposals",
-        "GetDRepDelegations",
-    }
-)
-"""The constructors with an M7.1.9-typed argument (part c: tags 25, 26, 27, 31, 39)."""
+GOV_ARGUMENT_CLASSES = {
+    cls.__name__: cls
+    for cls in (
+        sq.GetDRepState,
+        sq.GetDRepStakeDistr,
+        sq.GetCommitteeMembersState,
+        sq.GetProposals,
+        sq.GetDRepDelegations,
+    )
+}
+"""The constructors with a governance-typed argument (part c: tags 25, 26, 27, 31, 39)."""
+
+ARGUMENT_CLASSES |= GOV_ARGUMENT_CLASSES
 
 
 def test_argument_free_constructors_encode_as_haskell() -> None:
@@ -393,10 +406,9 @@ def test_every_decode_case_takes_the_haskell_branch(era: CardanoEra) -> None:
     ``requireCG`` (Query.hs:830-836) fails before the argument is read in the
     eras without ``ConwayEraGov`` (Shelley..Babbage), with the exact text.
     The argument-free cases decode to their constructor. The part-b cases
-    reach their argument decoder past the gate, so a ``0`` argument fails in
-    that decoder (``decodeTag``/``decodeListLen``/``decodeBytes`` of a
-    ``Word``); the M7.1.9 cases (part c) raise ``NotImplementedError`` once
-    past the gate.
+    and part-c cases reach their argument decoder past the gate, so a ``0``
+    argument fails in that decoder (``decodeTag``/``decodeListLen``/
+    ``decodeBytes`` of a ``Word``).
     """
     table = _encode_table()
     by_tag = {tag: name for name, (_, tag) in table.items()}
@@ -425,9 +437,6 @@ def test_every_decode_case_takes_the_haskell_branch(era: CardanoEra) -> None:
         name = by_tag[tag]
         if length == 1:
             assert _decode_shelley(data, era) == IMPLEMENTED[name](), name
-        elif name in PART_C:
-            with pytest.raises(NotImplementedError, match="m7.8.6c"):
-                _decode_shelley(data + b"\x00" * (length - 1), era)
         else:
             assert name in ARGUMENT_CLASSES, name
             with pytest.raises(DecoderErrorDeserialiseFailure):
@@ -799,15 +808,18 @@ def test_utxo_by_address() -> None:
 
 
 def test_argument_constructors_match_haskell() -> None:
-    """Tags, lengths and footprints of the part-b constructors (Query.hs:123-330, 725-808)."""
+    """Tags, lengths and footprints of the part-b and part-c constructors (Query.hs:123-330, 725-808).
+
+    ``GetCommitteeMembersState`` is the one ``encodeListLen 4`` (Query.hs:774-779);
+    every other argument constructor is ``encodeListLen 2``. Every constructor is
+    ``const True`` in ``blockQueryIsSupportedOnVersion`` (Query.hs:476-513).
+    """
     table = _encode_table()
     fps = _footprints()
     for name, cls in ARGUMENT_CLASSES.items():
-        assert table[name][0] == 2, name
+        assert table[name][0] == (4 if name == "GetCommitteeMembersState" else 2), name
         assert cls.footprint.name == fps[name], name
-    assert {n for n, (length, _) in table.items() if length > 1} == set(
-        ARGUMENT_CLASSES
-    ) | PART_C | {
+    assert {n for n, (length, _) in table.items() if length > 1} == set(ARGUMENT_CLASSES) | {
         "GetCBOR",
         "GetLedgerPeerSnapshot",
     }
@@ -825,20 +837,323 @@ def test_argument_constructors_match_haskell() -> None:
         "GetSPOStakeDistr": sq.GetSPOStakeDistr(frozenset()),
         "QueryStakePoolDefaultVote": sq.QueryStakePoolDefaultVote(H1),
         "GetPoolDistr2": sq.GetPoolDistr2(None),
+        "GetDRepState": sq.GetDRepState(frozenset()),
+        "GetDRepStakeDistr": sq.GetDRepStakeDistr(frozenset()),
+        "GetCommitteeMembersState": sq.GetCommitteeMembersState(
+            frozenset(), frozenset(), frozenset()
+        ),
+        "GetProposals": sq.GetProposals(frozenset()),
+        "GetDRepDelegations": sq.GetDRepDelegations(frozenset()),
     }
+    assert set(probes) == set(ARGUMENT_CLASSES) - {"GetUTxOByAddress"}
     for name, value in probes.items():
+        length, tag = table[name]
         got = sq.encode_shelley_query_node_to_client(value, V15, era=CardanoEra.CONWAY)
-        assert got[:1] == b"\x82" and got[1 : 1 + len(_tag_bytes(table[name][1]))] == _tag_bytes(
-            table[name][1]
-        ), name
+        assert got[:1] == bytes([0x80 + length]), name
+        assert got[1 : 1 + len(_tag_bytes(tag))] == _tag_bytes(tag), name
         assert sq.block_query_is_supported_on_version(value, V15)
+        assert sq.block_query_is_supported_on_version(sq.GetCBOR(value), V15)
 
 
-def test_part_c_tags_wait_for_m7_1_9() -> None:
-    """Tags 25, 26, 27, 31, 39 (``DRep``, ``MemberStatus``, ``GovActionId``) are part c; Conway passes the gate."""
-    for hexs in ("82181980", "82181a80", "84181b808080", "82181f80", "82182780"):
-        with pytest.raises(NotImplementedError, match="m7.8.6c"):
-            _decode_shelley(bytes.fromhex(hexs), CardanoEra.CONWAY)
+# ---------------------------------------------------------------------------
+# Part c (m7.8.6c): the governance-typed arguments (Query.hs:861-872, 888)
+# ---------------------------------------------------------------------------
+
+DK2 = DRepKeyHash(KeyHash(H2))
+DS1 = DRepScriptHash(ScriptHash(H1))
+ABSTAIN = DRepAlwaysAbstain()
+NO_CONFIDENCE = DRepAlwaysNoConfidence()
+ALL_DREPS = frozenset({DK2, DS1, ABSTAIN, NO_CONFIDENCE})
+
+
+def _drep(x: object) -> str:
+    """``EncCBOR DRep``: ``Sum`` tags 0-3, ``[0, kh]`` / ``[1, sh]`` / ``[2]`` / ``[3]`` (DRep.hs:74-88)."""
+    if isinstance(x, DRepKeyHash):
+        return "8200" + _hash(x.key_hash)
+    if isinstance(x, DRepScriptHash):
+        return "8201" + _hash(x.script_hash)
+    return "8102" if isinstance(x, DRepAlwaysAbstain) else "8103"
+
+
+# The derived ``Ord DRep`` is the constructor order, then the hash (DRep.hs:67-72):
+# DRepKeyHash < DRepScriptHash < DRepAlwaysAbstain < DRepAlwaysNoConfidence.
+DREPS_ASCENDING = _drep(DK2) + _drep(DS1) + _drep(ABSTAIN) + _drep(NO_CONFIDENCE)
+DREPS_DESCENDING = _drep(NO_CONFIDENCE) + _drep(ABSTAIN) + _drep(DS1) + _drep(DK2)
+
+T0 = bytes(32)
+T1 = bytes(range(32))
+GA_T0_5 = GovActionId(TxId(T0), 5)
+GA_T1_0 = GovActionId(TxId(T1), 0)
+GA_T1_1 = GovActionId(TxId(T1), 1)
+
+
+def _gaid(g: GovActionId) -> str:
+    """``EncCBOR GovActionId``: ``Rec`` of ``[txid, ix]``, the index a ``Word16`` (Procedures.hs:189-194)."""
+    return "825820" + bytes(g.tx_id).hex() + _uint(g.gov_action_ix)
+
+
+def _uint(n: int) -> str:
+    """The shortest CBOR unsigned integer (cborg ``encodeWord*``)."""
+    e = Encoder(9)
+    e.encode_word(n)
+    return e.result().hex()
+
+
+def _bytes(hexs: str) -> bytes:
+    return bytes.fromhex(hexs.replace(" ", ""))
+
+
+def test_drep_state_reads_the_credentials_with_from_cbor() -> None:
+    """``(2, 25)``: ``requireCG $ GetDRepState <$> fromCBOR`` (Query.hs:861; encoder Query.hs:770-771).
+
+    The argument is a ``Set (Credential DRepRole)`` through cardano-binary's
+    ``FromCBOR (Set a) = decodeSetSkel`` (cardano-binary FromCBOR.hs:546-578): tag
+    258 required, a definite array, strictly ascending in the derived ``Ord
+    Credential`` (every ``ScriptHashObj`` first, Credential.hs:98-100), each
+    credential ``toPlainDecoder Nothing shelleyProtVer decCBOR`` (Credential.hs:349-351).
+    The empty set means every DRep (Query.hs:235-238).
+    """
+    conway = CardanoEra.CONWAY
+    _check(
+        conway,
+        "821819 " + SET + "82" + _cred(SC1) + _cred(KC2),
+        sq.GetDRepState(frozenset({SC1, KC2})),
+    )
+    _check(conway, "821819 " + SET + "80", sq.GetDRepState(frozenset()))
+    cases = {
+        # No tag 258: decodeSetTag (cborg decodeTag of an array).
+        "821819 82" + _cred(SC1) + _cred(KC2): (None, "expected tag"),
+        # An indefinite array: cborg's decodeListLen is definite only.
+        "821819 " + SET + "9f" + _cred(SC1) + _cred(KC2) + "ff": (None, "expected list len"),
+        # Descending in Ord Credential (KC2 before SC1), and a duplicate.
+        "821819 " + SET + "82" + _cred(KC2) + _cred(SC1): (DecoderErrorCanonicityViolation, "Set"),
+        "821819 " + SET + "82" + _cred(KC2) + _cred(KC2): (DecoderErrorCanonicityViolation, "Set"),
+        # Credential tag 2 is no constructor; a 27-byte hash is no KeyHash.
+        "821819 " + SET + "81 8202" + _hash(H1): (None, None),
+        "821819 " + SET + "81 8200 581b" + H1[:27].hex(): (None, None),
+    }
+    for hexs, (cause, message) in cases.items():
+        with pytest.raises(DecoderErrorDeserialiseFailure) as ei:
+            _decode_shelley(_bytes(hexs), conway)
+        if message is not None:
+            assert _fail_message(ei) == message, hexs
+        if cause is not None:
+            assert isinstance(ei.value.__cause__, cause), hexs
+
+
+@pytest.mark.parametrize(
+    ("prefix", "cls"),
+    [("82181a", sq.GetDRepStakeDistr), ("821827", sq.GetDRepDelegations)],
+    ids=["GetDRepStakeDistr", "GetDRepDelegations"],
+)
+def test_drep_sets_use_the_conway_set_rules(prefix: str, cls: type) -> None:
+    """``(2, 26)``/``(2, 39)``: ``requireCG $ … <$> LC.fromEraCBOR @era`` (Query.hs:862, 888; encoder Query.hs:772-773, 807-808).
+
+    ``fromEraCBOR`` runs ``decCBOR`` at Conway's ``eraProtVerLow`` 9, so the set
+    is ``decodeSetEnforceNoDuplicates``: tag 258 optional, definite or
+    indefinite, any order, a duplicate failing with the count text
+    (cardano-ledger-binary Decoder.hs:942-965, 1057-1077). Each element is
+    ``DecCBOR DRep`` below 12: ``Summands "DRep"`` (DRep.hs:90-110), the list
+    length checked against the constructor's arity (``decodeRecordSum``,
+    Decoder.hs:660-665) and any tag past 3 ``Invalid``. ``LC.toEraCBOR``
+    writes ``encodeSet`` at 9: tag 258, ascending, indefinite past 23 elements
+    (Encoder.hs:458-467, 479-491).
+    """
+    conway = CardanoEra.CONWAY
+    value = cls(ALL_DREPS)
+    canonical = prefix + SET + "84" + DREPS_ASCENDING
+    _check(conway, canonical, value)
+    _check(conway, prefix + "84" + DREPS_ASCENDING, value, canonical)
+    _check(conway, prefix + SET + "84" + DREPS_DESCENDING, value, canonical)
+    _check(conway, prefix + SET + "9f" + DREPS_DESCENDING + "ff", value, canonical)
+    _check(conway, prefix + "9f ff", cls(frozenset()), prefix + SET + "80")
+    with pytest.raises(DecoderErrorDeserialiseFailure) as ei:
+        _decode_shelley(_bytes(prefix + SET + "82" + _drep(ABSTAIN) + _drep(ABSTAIN)), conway)
+    assert _fail_message(ei) == (
+        "Final number of elements: 1 does not match the total count that was decoded: 2"
+    )
+    # A DRepKeyHash and a DRepScriptHash of the same hash are different DReps.
+    same = cls(frozenset({DRepKeyHash(KeyHash(H1)), DS1}))
+    _check(conway, prefix + SET + "82 8200" + _hash(H1) + _drep(DS1), same)
+    # Bad DReps: AlwaysAbstain with a hash (Sum size 2, arity 1), DRepKeyHash
+    # without one (size 1, arity 2), tag 4 (Invalid), a 27-byte hash. Only the
+    # rejection is asserted: the texts are the leaf codec's.
+    for bad in ("8202" + _hash(H1), "8100", "8104", "8200 581b" + H1[:27].hex()):
+        with pytest.raises(DecoderErrorDeserialiseFailure):
+            _decode_shelley(_bytes(prefix + SET + "81" + bad), conway)
+    # Past 23 DReps the era encoding is indefinite (variableListLenEncoding).
+    many = [DRepKeyHash(KeyHash(_mk_dummy_hash28(i))) for i in range(24)]
+    body = "".join(_drep(x) for x in sorted(many, key=lambda x: x.key_hash))
+    _check(conway, prefix + SET + "9f" + body + "ff", cls(frozenset(many)))
+    assert value.footprint is q.QueryFootprint.QFNoTables
+
+
+def test_committee_members_state_reads_two_codecs() -> None:
+    """``(4, 27)``: ``fromCBOR`` cold, ``fromCBOR`` hot, ``LC.fromEraCBOR @era`` statuses (Query.hs:863-867).
+
+    The encoder is ``encodeListLen 4 <> encodeWord8 27 <> toCBOR cold <> toCBOR
+    hot <> LC.toEraCBOR @era statuses`` (Query.hs:774-779). The two credential
+    sets are cardano-binary's ``decodeSetSkel`` (tag required, definite,
+    strictly ascending); the statuses are ``decodeSet`` at 9 (tag optional, any
+    order, duplicates fail). ``MemberStatus`` is ``encodeEnum``/
+    ``decodeEnumBounded`` over ``Active | Expired | Unrecognized``
+    (cardano-ledger-api State/Query/Governance.hs:34-48; Decoder.hs:701-708).
+    """
+    conway = CardanoEra.CONWAY
+    statuses = frozenset(MemberStatus)
+    value = sq.GetCommitteeMembersState(frozenset({SC1, KC2}), frozenset({KC3}), statuses)
+    cold = SET + "82" + _cred(SC1) + _cred(KC2)
+    hot = SET + "81" + _cred(KC3)
+    canonical = "84181b " + cold + hot + SET + "83 00 01 02"
+    _check(conway, canonical, value)
+    _check(
+        conway,
+        "84181b " + SET + "80" + SET + "80" + SET + "80",
+        sq.GetCommitteeMembersState(frozenset(), frozenset(), frozenset()),
+    )
+    # The statuses are the era codec: untagged, descending and indefinite are accepted.
+    _check(conway, "84181b " + cold + hot + "83 02 01 00", value, canonical)
+    _check(conway, "84181b " + cold + hot + "9f 02 00 01 ff", value, canonical)
+    _check(
+        conway,
+        "84181b " + cold + hot + "81 01",
+        sq.GetCommitteeMembersState(
+            frozenset({SC1, KC2}), frozenset({KC3}), frozenset({MemberStatus.EXPIRED})
+        ),
+        "84181b " + cold + hot + SET + "81 01",
+    )
+    # The credential sets are cardano-binary's: untagged, descending or indefinite fail.
+    for hexs, message in (
+        ("84181b 82" + _cred(SC1) + _cred(KC2) + hot + SET + "80", "expected tag"),
+        ("84181b " + cold + "81" + _cred(KC3) + SET + "80", "expected tag"),
+        ("84181b " + cold + SET + "9f" + _cred(KC3) + "ff" + SET + "80", "expected list len"),
+        ("84181b " + SET + "82" + _cred(KC2) + _cred(SC1) + hot + SET + "80", "Set"),
+        # cold is read first: its failure wins over a bad status after it.
+        ("84181b 81" + _cred(SC1) + hot + SET + "81 03", "expected tag"),
+    ):
+        with pytest.raises(DecoderErrorDeserialiseFailure) as ei:
+            _decode_shelley(_bytes(hexs), conway)
+        assert _fail_message(ei) == message, hexs
+    # decodeEnumBounded: decodeInt, then the range 0..2, else fail with the TypeRep.
+    for status, shown in (("03", "3"), ("20", "-1"), ("1a00010000", "65536")):
+        with pytest.raises(DecoderErrorDeserialiseFailure) as ei:
+            _decode_shelley(_bytes("84181b " + cold + hot + SET + "81" + status), conway)
+        assert _fail_message(ei) == f"Failed to decode an Enum: {shown} for TypeRep: MemberStatus"
+    with pytest.raises(DecoderErrorDeserialiseFailure) as ei:
+        _decode_shelley(_bytes("84181b " + cold + hot + SET + "82 00 00"), conway)
+    assert _fail_message(ei) == (
+        "Final number of elements: 1 does not match the total count that was decoded: 2"
+    )
+    # Only (4, 27) is a case: (1|2|3|5, 27) fail "invalid" before any argument.
+    for length in (1, 2, 3, 5):
+        data = bytes([0x80 + length, 0x18, 27]) + bytes.fromhex(SET + "80") * (length - 1)
+        with pytest.raises(DecoderErrorDeserialiseFailure) as ei:
+            _decode_shelley(data, conway)
+        assert _fail_message(ei) == f"decodeShelleyQuery: invalid (len, tag) = ({length}, 27)"
+
+
+def test_proposals_read_gov_action_ids_with_the_era_codec() -> None:
+    """``(2, 31)``: ``requireCG $ GetProposals <$> LC.fromEraCBOR @era`` (Query.hs:872; encoder Query.hs:786-787).
+
+    ``DecCBOR GovActionId`` below 12 is ``RecD GovActionId <! From <! From``
+    (Procedures.hs:181-188): a definite list of exactly 2 (``decodeRecordNamed
+    "RecD"``, Coders.hs:482), a ``TxId`` of a 32-byte ``SafeHash`` and a
+    ``GovActionIx`` through ``decodeWord16``. The set is ``decodeSet`` at 9 and
+    is encoded ascending in the derived ``Ord GovActionId``: the transaction
+    id, then the index (Procedures.hs:174-178).
+    """
+    conway = CardanoEra.CONWAY
+    value = sq.GetProposals(frozenset({GA_T0_5, GA_T1_0, GA_T1_1}))
+    canonical = "82181f " + SET + "83" + _gaid(GA_T0_5) + _gaid(GA_T1_0) + _gaid(GA_T1_1)
+    _check(conway, canonical, value)
+    _check(
+        conway, "82181f 83" + _gaid(GA_T1_1) + _gaid(GA_T1_0) + _gaid(GA_T0_5), value, canonical
+    )
+    _check(conway, "82181f " + SET + "80", sq.GetProposals(frozenset()))
+    _check(
+        conway,
+        "82181f " + SET + "81 825820" + T1.hex() + "19ffff",
+        sq.GetProposals(frozenset({GovActionId(TxId(T1), 0xFFFF)})),
+    )
+    for bad in (
+        "825820" + T1.hex() + "1a00010000",  # GovActionIx 65536 is no Word16
+        "825820" + T1.hex() + "20",  # nor is -1
+        "82581f" + T1[:31].hex() + "00",  # a 31-byte TxId
+        "835820" + T1.hex() + "0000",  # RecD of 3
+        "815820" + T1.hex(),  # RecD of 1
+        "9f5820" + T1.hex() + "00ff",  # RecD: indefinite length ("Excess terms in array")
+    ):
+        with pytest.raises(DecoderErrorDeserialiseFailure):
+            _decode_shelley(_bytes("82181f " + SET + "81" + bad), conway)
+    with pytest.raises(DecoderErrorDeserialiseFailure) as ei:
+        _decode_shelley(_bytes("82181f " + SET + "82" + _gaid(GA_T1_0) + _gaid(GA_T1_0)), conway)
+    assert _fail_message(ei) == (
+        "Final number of elements: 1 does not match the total count that was decoded: 2"
+    )
+
+
+GOV_VECTORS = [
+    ("821819 " + SET + "82" + _cred(SC1) + _cred(KC2), (2, 25)),
+    ("82181a " + SET + "84" + DREPS_ASCENDING, (2, 26)),
+    (
+        "84181b " + SET + "81" + _cred(SC1) + SET + "81" + _cred(KC3) + SET + "83 00 01 02",
+        (4, 27),
+    ),
+    ("82181f " + SET + "82" + _gaid(GA_T1_0) + _gaid(GA_T1_1), (2, 31)),
+    ("821827 " + SET + "84" + DREPS_ASCENDING, (2, 39)),
+]
+
+
+@pytest.mark.parametrize("era", PRE_CONWAY, ids=[e.name for e in PRE_CONWAY])
+def test_governance_queries_are_gated_before_the_argument(era: CardanoEra) -> None:
+    """``requireCG`` (Query.hs:830-836) fails each well-formed part-c query before Conway.
+
+    The gate runs before any argument byte is read, so the text names the
+    ``(len, tag)`` and not the argument.
+    """
+    for hexs, (length, tag) in GOV_VECTORS:
+        assert (
+            _decode_shelley(_bytes(hexs), CardanoEra.CONWAY).footprint
+            is q.QueryFootprint.QFNoTables
+        )
+        with pytest.raises(DecoderErrorDeserialiseFailure) as ei:
+            _decode_shelley(_bytes(hexs), era)
+        assert _fail_message(ei) == (
+            "decodeShelleyQuery: that query is not supported before Conway, "
+            f"(len, tag) = ({length}, {tag})"
+        )
+
+
+def test_governance_queries_through_the_hard_fork_envelope() -> None:
+    """``QueryIfCurrent`` of Conway (era 6) and ``GetCBOR`` around a part-c query.
+
+    ``[0, [era, query]]`` (SerialiseNodeToClient.hs:394-488; the same NS layout
+    as the ``Query_Conway_GetEpochNo`` golden, ``820082068101``), and
+    ``GetCBOR q`` = ``[9, q]`` (Query.hs:740-741, 846).
+    """
+    tag25 = "821819 " + SET + "82" + _cred(SC1) + _cred(KC2)
+    data = _bytes("8200 8206 " + tag25)
+    decoded = _decode_hfc(data)
+    assert decoded == q.QueryIfCurrent(6, sq.GetDRepState(frozenset({SC1, KC2})))
+    assert hfc.encode_hard_fork_block_query(decoded, V19) == data
+    # Babbage (era 5) is gated inside the envelope.
+    with pytest.raises(DecoderErrorDeserialiseFailure) as ei:
+        _decode_hfc(_bytes("8200 8205 " + tag25))
+    assert _fail_message(ei) == (
+        "decodeShelleyQuery: that query is not supported before Conway, (len, tag) = (2, 25)"
+    )
+    tag31 = "82181f " + SET + "82" + _gaid(GA_T1_0) + _gaid(GA_T1_1)
+    _check(
+        CardanoEra.CONWAY,
+        "8209 " + tag31,
+        sq.GetCBOR(sq.GetProposals(frozenset({GA_T1_0, GA_T1_1}))),
+    )
+    top = _bytes("8200 8200 8206 8209 " + tag31)
+    query = q.BlockQuery(
+        q.QueryIfCurrent(6, sq.GetCBOR(sq.GetProposals(frozenset({GA_T1_0, GA_T1_1}))))
+    )
+    assert _decode_query(top) == query
+    assert q.query_encode_node_to_client(query, QV3, V19) == top
 
 
 # ---------------------------------------------------------------------------
@@ -1033,3 +1348,63 @@ def test_cardano_node_to_client_version_19_matches_haskell() -> None:
         "ByronNodeToClientVersion1",
         *["ShelleyNodeToClientVersion15"] * 7,
     ]
+
+
+# ---------------------------------------------------------------------------
+# Part c against cardano-cli 11.2.4's bytes (devnet capture, M7.8.17)
+# ---------------------------------------------------------------------------
+
+CLI_VECTORS = ROOT / "tests/conformance/vectors/network"
+CONWAY_MSG_QUERY = "8203" + "8200" + "8200" + "8206"
+"""``MsgQuery [3, query]`` (LocalStateQuery/Codec.hs:75-141) of ``BlockQuery`` ``[0, …]``
+(Ledger/Query.hs:408-499) of ``QueryIfCurrent`` ``[0, [6, …]]`` (SerialiseNodeToClient.hs:394-488)."""
+GOV_HEADS = ("821819", "82181a", "84181b", "82181f", "821827")
+
+
+def _cli_gov_queries() -> list[tuple[str, bytes]]:
+    """The Conway governance ``MsgQuery`` messages in the cardano-cli captures, if any."""
+    import json
+
+    files = sorted(CLI_VECTORS.glob("n2c_cli*.jsonl")) + sorted(
+        CLI_VECTORS.glob("n2c-cli/*.jsonl")
+    )
+    found = []
+    for path in files:
+        for line in path.read_text().splitlines():
+            if not line.strip():
+                continue
+            record = json.loads(line)
+            sent = record.get("sent_hex") if isinstance(record, dict) else None
+            if not isinstance(sent, str) or not sent.startswith(CONWAY_MSG_QUERY):
+                continue
+            inner = sent[len(CONWAY_MSG_QUERY) :]
+            while inner.startswith("8209"):  # GetCBOR (Query.hs:846)
+                inner = inner[4:]
+            if inner.startswith(GOV_HEADS):
+                found.append((f"{path.name}:{record.get('step', '?')}", bytes.fromhex(sent)))
+    return found
+
+
+def test_cardano_cli_governance_queries_round_trip() -> None:
+    """Each governance query cardano-cli 11.2.4 sent decodes in vibe and re-encodes byte for byte.
+
+    The bytes are recorded against the 2-Haskell-node Conway devnet by the
+    M7.8.17 capture (``conway query drep-state``, ``drep-stake-distribution``,
+    ``committee-state``, ``proposals``); this skips until that capture exists.
+    """
+    captured = _cli_gov_queries()
+    if not captured:
+        pytest.skip("no cardano-cli governance MsgQuery capture yet (M7.8.17 devnet item)")
+
+    def decode_msg_query(d: object) -> q.Query:
+        d.decode_list_len_of(2)  # type: ignore[attr-defined]
+        assert d.decode_word() == 3  # type: ignore[attr-defined]
+        return q.query_decode_node_to_client(d, QV3, V19)
+
+    for label, data in captured:
+        query = decode_full(0, "MsgQuery", decode_msg_query, data)
+        block_query = query.query.query  # type: ignore[union-attr]
+        while isinstance(block_query, sq.GetCBOR):
+            block_query = block_query.query
+        assert type(block_query).__name__ in GOV_ARGUMENT_CLASSES, label
+        assert b"\x82\x03" + q.query_encode_node_to_client(query, QV3, V19) == data, label
