@@ -22,9 +22,6 @@ tests/property/test_era_type_roundtrips.py
 tests/property/test_ledger_props.py
 tests/property/test_protocol_props.py
 tests/property/test_segment_props.py
-tests/sync/__init__.py
-tests/sync/test_cbor2pure_race.py
-tests/test_mithril_nonce.py
 tests/test_praos_state_migration.py
 tests/unit/__init__.py
 tests/unit/test_allegra_mary.py

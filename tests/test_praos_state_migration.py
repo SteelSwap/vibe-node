@@ -108,7 +108,8 @@ def test_old_format_discarded():
         )
 
         # Every earlier computed format (v3, and v4 from the deleted
-        # full-chain nonce fold, M7.3.14b) is discarded too.
+        # full-chain nonce fold, M7.3.14b) is discarded too, on a
+        # Mithril-restored database (the default).
         for old in range(3, PraosState.PERSIST_VERSION):
             old_path = Path(tmp) / f"v{old}.json"
             old_data = dict(v1_data)
@@ -117,6 +118,12 @@ def test_old_format_discarded():
             old_data["randomness_stabilisation_window"] = 129_600
             old_path.write_text(json.dumps(old_data))
             assert PraosState.load(old_path) is None, f"v{old} file should be discarded"
+
+        # A database that is not Mithril-restored keeps its v4 cache: the
+        # fold never ran there (PERSIST_VERSION 5). v3 stays discarded.
+        v4 = PraosState.load(Path(tmp) / "v4.json", accept_v4=True)
+        assert v4 is not None and v4.current_epoch == 1
+        assert PraosState.load(Path(tmp) / "v3.json", accept_v4=True) is None
 
         # And an entirely missing version field.
         missing_path = Path(tmp) / "no_version.json"

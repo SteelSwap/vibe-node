@@ -81,6 +81,17 @@ findings = ["EPOCH-17", "EPOCH-06"]
 "vibe.cardano.node.run" = "m7.6.9"
 
 [[module]]
+name = "vibe.cardano.consensus.ledger.header_replay"
+# M7.3.14b's interim, legacy-boot-only header replay; the [[symbol]] entry
+# below names its definitions for the boot gate.
+haskell = "Storage.LedgerDB.API.initialize / replayStartingWith (Storage/LedgerDB/API.hs:532-700) replays whole blocks through reapplyBlockLedgerResult (Ledger/Extended.hs:386-400); there is no header-only replay and no legacy PraosState"
+replacement = "vibe.cardano.storage.ledger_db.open_db (6.4c) under vibe.cardano.storage.chain_db.impl.open_db (6.7b); the ChainDB holds consensus.protocol.praos.PraosState"
+findings = ["RUN-M1", "EPOCH-17"]
+[module.users]
+"vibe.cardano.node.run" = "m7.6.9"
+"vibe.cardano.sync.mithril" = "m7.6.9"
+
+[[module]]
 name = "vibe.core.storage.interfaces"
 haskell = "Storage.ChainDB.API: the ChainDB record (Storage/ChainDB/API.hs:179-260)"
 replacement = "vibe.cardano.storage.chain_db.api (6.1)"
@@ -333,4 +344,13 @@ module = "vibe.cardano.node.run"
 names = ["EXIT_ON_NO_USABLE_LEDGER_SNAPSHOT"]
 haskell = "tryNewestFirst acc [] replays from genesis (Storage/LedgerDB/API.hs:590-606); the cutover's open_db does the same"
 replacement = "vibe.cardano.storage.ledger_db.open_db (6.4c)"
+findings = ["RUN-M1"]
+
+[[symbol]]
+module = "vibe.cardano.sync.mithril"
+# M7.3.14b: the thin wrapper over header_replay.boot_header_state that the
+# legacy boot calls; it goes with header_replay.
+names = ["bootstrap_ext_ledger_state"]
+haskell = "Storage.LedgerDB.API.initialize (Storage/LedgerDB/API.hs:532-658), called by LedgerDB.openDB from openDBInternal (Storage/ChainDB/Impl.hs:141-381)"
+replacement = "vibe.cardano.storage.ledger_db.open_db (6.4c) under vibe.cardano.storage.chain_db.impl.open_db (6.7b)"
 findings = ["RUN-M1"]

@@ -146,17 +146,21 @@ class PraosState:
     #   4 — Invalidates every v3 cache. v3 caches were produced by the
     #       2026-06-02 bootstrap, whose nonce history diverged from Haskell
     #       (VNODE-420: VRFKeyBadProof on 2026-06-03). The bootstrap is now
-    #       ERA-AWARE, see ``sync/mithril.py`` bootstrap_praos_nonce*:
+    #       ERA-AWARE, see ``sync/mithril.py`` bootstrap_praos_nonce*
+    #       (deleted at M7.3.14b):
     #       TPraos eras (era_tag <= 5) feed raw blake2b(vrf_output) into
     #       ``_combine``; Praos eras (Babbage/Conway) feed
     #       ``vrf_nonce_value``. (A short-lived uniform-hash variant gave the
     #       wrong epoch-1254 nonce 2f59829e…; the era-aware path reproduces
     #       Koios' 25f66abf….) Any v3 cache must be discarded on first boot.
-    #   5 — Invalidates every v4 cache (M7.3.14b). v4 caches descend from the
-    #       full-chain nonce fold (deleted), which ticked once per
-    #       intermediate epoch where Haskell rotates once per ``isNewEpoch``
-    #       (CPH-10). A Mithril boot now starts from the ledger snapshot's
-    #       HeaderState replayed over the ImmutableDB headers after it.
+    #   5 — Invalidates the v4 caches of Mithril-restored databases
+    #       (M7.3.14b). Those descend from the full-chain nonce fold (deleted),
+    #       which ticked once per intermediate epoch where Haskell rotates once
+    #       per ``isNewEpoch`` (CPH-10); a Mithril boot now starts from the
+    #       ledger snapshot's HeaderState replayed over the ImmutableDB headers
+    #       after it. The fold never ran on any other database (one synced
+    #       from genesis), whose v4 cache came from ``LedgerSeq.extend`` alone
+    #       and has no other source: ``load(..., accept_v4=True)`` keeps it.
     PERSIST_VERSION = 5
 
     # B-2 Step 4: persisted cache filename. vibe computes this file itself;
@@ -191,12 +195,14 @@ class PraosState:
         _Path(path).write_text(json.dumps(data))
 
     @classmethod
-    def load(cls, path: Path) -> PraosState | None:
+    def load(cls, path: Path, *, accept_v4: bool = False) -> PraosState | None:
         """Restore praos state from a JSON cache file.
 
         Returns ``None`` if the persisted version is older than the current
         ``PERSIST_VERSION`` — callers should fall through to the deterministic
-        bootstrap path. Raises ``ValueError`` only for structural corruption
+        bootstrap path. ``accept_v4`` also loads a v4 file: the caller passes
+        it for a database that is not Mithril-restored, whose v4 cache never
+        came from the deleted nonce fold (see the version history). Raises ``ValueError`` only for structural corruption
         (missing fields, wrong byte lengths) so that obviously-broken state
         files surface a clear error instead of being silently ignored.
 
@@ -208,7 +214,7 @@ class PraosState:
 
         data = json.loads(_Path(path).read_text())
         version = data.get("version")
-        if version != cls.PERSIST_VERSION:
+        if version != cls.PERSIST_VERSION and not (accept_v4 and version == 4):
             # Older version — caller should discard and re-bootstrap.
             return None
         # Length invariants — protect against silently corrupt persisted bytes.

@@ -488,7 +488,7 @@ async def _reconcile_praos_cache(
     if not cache_path.exists():
         return
     try:
-        cached = PraosState.load(cache_path)
+        cached = PraosState.load(cache_path, accept_v4=not can_rebuild)
     except Exception:
         return  # the cache load at boot reports and discards it
     if cached is None:
@@ -698,11 +698,24 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
         )
         from vibe.cardano.sync.mithril import bootstrap_ext_ledger_state
 
-        _snapshot_boot = None
         try:
             _snapshot_boot = bootstrap_ext_ledger_state(
                 db_path, immutable_db, config.cardano_protocol_params
             )
+            # Inside the try: a snapshot whose chain-dependent state is not
+            # Conway's raises NonConwayHeaderInReplay here, and closes the ChainDB.
+            # (None only from the in-place boot tests' stub.)
+            if _snapshot_boot is not None:
+                _mithril_praos_state = legacy_praos_state_of(
+                    _snapshot_boot.header_state,
+                    epoch_length=config.epoch_length,
+                    security_param=config.security_param,
+                    active_slot_coeff=config.active_slot_coeff,
+                    randomness_stabilisation_window=(
+                        _snapshot_boot.randomness_stabilisation_window
+                    ),
+                )
+                _mithril_ext_ledger_state = _snapshot_boot.ext_ledger_state
         except NoUsableLedgerSnapshot as exc:
             if EXIT_ON_NO_USABLE_LEDGER_SNAPSHOT:
                 chain_db.close()
@@ -711,18 +724,10 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
         except BaseException:
             # Fail closed: the snapshot's point is not in the ImmutableDB
             # (replayStartingWith, LedgerDB/API.hs:687-692), a non-Conway header
-            # after it, or an ImmutableDB failure (ChainDB rethrows those).
+            # or chain-dependent state, a missing or unreadable snapshot file
+            # (Haskell's FsError), or an ImmutableDB failure (ChainDB rethrows those).
             chain_db.close()
             raise
-        if _snapshot_boot is not None:
-            _mithril_ext_ledger_state = _snapshot_boot.ext_ledger_state
-            _mithril_praos_state = legacy_praos_state_of(
-                _snapshot_boot.header_state,
-                epoch_length=config.epoch_length,
-                security_param=config.security_param,
-                active_slot_coeff=config.active_slot_coeff,
-                randomness_stabilisation_window=_snapshot_boot.randomness_stabilisation_window,
-            )
 
         try:
             if config.protocol_params:
@@ -795,7 +800,9 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
     _cache_path = db_path / PraosState.PERSIST_FILENAME
     if _cache_path.exists():
         try:
-            _cached_praos = PraosState.load(_cache_path)
+            # A v4 cache is kept unless the database is Mithril-restored
+            # (PERSIST_VERSION 5: only those descend from the deleted nonce fold).
+            _cached_praos = PraosState.load(_cache_path, accept_v4=not mithril_db)
             if _cached_praos is None:
                 # Older version — discard and re-bootstrap.
                 logger.warning(

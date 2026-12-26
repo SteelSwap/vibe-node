@@ -23,6 +23,7 @@ its branch), which cross-checks this header-only shortcut.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import logging
@@ -36,14 +37,16 @@ from typing import Any
 
 import pytest
 
-from vibe.cardano.consensus.blockchain_time import SlotLength
+from vibe.cardano.consensus.blockchain_time import RelativeTime, SlotLength
 from vibe.cardano.consensus.hardfork.cardano.node import (
     cardano_consensus_config,
     cardano_ledger_config,
 )
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import read_cardano_protocol_params
 from vibe.cardano.consensus.hardfork.combinator import protocol as hfp
+from vibe.cardano.consensus.hardfork.combinator.state import Current, HardForkState, Past
 from vibe.cardano.consensus.hardfork.history.epoch_info import fixed_epoch_info
+from vibe.cardano.consensus.hardfork.history.summary import INIT_BOUND, Bound
 from vibe.cardano.consensus.ledger import header_replay
 from vibe.cardano.consensus.ledger.header_replay import (
     NonConwayHeaderInReplay,
@@ -379,7 +382,6 @@ def test_legacy_conversion_maps_the_neutral_nonce() -> None:
     """``NeutralNonce`` becomes the legacy 32 zero bytes; the epoch is ``slot // epoch_length``."""
     from dataclasses import replace
 
-    from vibe.cardano.consensus.hardfork.combinator.state import Current, HardForkState
     from vibe.cardano.consensus.header_validation import HeaderState
     from vibe.cardano.ledger.core.base_types import NEUTRAL_NONCE
 
@@ -393,6 +395,220 @@ def test_legacy_conversion_maps_the_neutral_nonce() -> None:
     assert legacy.lab_nonce == NEUTRAL
     assert legacy.current_epoch == 1812 // 432
     assert legacy.randomness_stabilisation_window == 400
+
+
+# ---------------------------------------------------------------------------
+# The epoch structure: the HFC's, and one rotation per isNewEpoch
+# ---------------------------------------------------------------------------
+
+#: Where Conway starts in the Byron-offset telescope: after two 50-slot,
+#: 1-second Byron epochs (this devnet's Byron era parameters), as preprod's
+#: Shelley starts after four 21600-slot Byron epochs.
+_OFFSET_START = Bound(RelativeTime(Fraction(100)), 100, 2)
+
+
+def _byron_offset_telescope(tel: Any) -> Any:
+    """The snapshot's ledger telescope with Byron lasting two epochs (slots 0-99)
+    and every later era starting at slot 100, epoch 2. Conway's epochs are then
+    ``2 + (slot - 100) // 500``: boundaries at 600, 1100, 1600, where the
+    arithmetic ``slot // 500`` puts them at 500, 1000, 1500.
+    """
+    past = (Past(INIT_BOUND, _OFFSET_START),) + tuple(
+        Past(_OFFSET_START, _OFFSET_START) for _ in tel.past[1:]
+    )
+    return HardForkState(past, Current(_OFFSET_START, tel.current.current_state))
+
+
+def _rotation_slots(db: Path, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Boot from 671 over the Byron-offset telescope; the slots whose tick rotated."""
+    real_init = header_replay._HeaderReplayInit.init_from_snapshot
+
+    def offset(self: Any, ds: Any) -> Any:
+        replay, pt = real_init(self, ds)
+        tel = _byron_offset_telescope(replay.ledger_telescope)
+        return dataclasses.replace(replay, ledger_telescope=tel), pt
+
+    real_tick = praos.tick_chain_dep_state
+    rotated: list[int] = []
+
+    def spy(cfg: Any, lv: Any, slot: int, st: Any) -> Any:
+        out = real_tick(cfg, lv, slot, st)
+        if out.ticked_praos_state_chain_dep_state != st:
+            rotated.append(slot)
+        return out
+
+    monkeypatch.setattr(header_replay._HeaderReplayInit, "init_from_snapshot", offset)
+    monkeypatch.setattr(praos, "tick_chain_dep_state", spy)
+    boot(db)
+    return rotated
+
+
+def test_the_rotation_follows_the_hfc_epoch_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BHFC-3: the replay's ``EpochInfo`` is the HFC telescope's, never ``slot //
+    epoch_length``. Every devnet and preview vector starts every era at epoch 0,
+    where the two agree; with a Byron offset (preprod's shape) the nonces rotate
+    at the first block of Conway epochs 4 and 5 (slots 1105 and 1604), not at
+    the arithmetic boundaries' first blocks (1023 and 1519).
+    """
+    assert _rotation_slots(lay_out(tmp_path, (671,)), monkeypatch) == [1105, 1604]
+
+
+def test_mutant_arithmetic_epoch_info_rotates_at_the_wrong_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same boot with a fixed 500-slot ``EpochInfo`` (the arithmetic): the
+    test above tells the two apart.
+    """
+    arithmetic = fixed_epoch_info(EPOCH_LENGTH, SlotLength(Fraction(1, 10)))
+    monkeypatch.setattr(hfp, "epoch_info_precomputed_transition_info", lambda *_a: arithmetic)
+    assert _rotation_slots(lay_out(tmp_path, (671,)), monkeypatch) == [1023, 1519]
+
+
+def test_a_skipped_epoch_rotates_the_nonces_once(tmp_path: Path) -> None:
+    """CPH-10: a header two epochs after the last one rotates once (``isNewEpoch``,
+    Praos.hs:442-468), not once per epoch crossed as the deleted fold did.
+
+    The state is snapshot 671's (epoch 1); the header is the chain's block at
+    1519 (epoch 3). The ledger tip is put at 1499 so the horizon covers it, as
+    a chain whose safe zone is at least an epoch allows (3k/f >= epoch length).
+    One rotation: epoch nonce := candidate ⭒ last-epoch-block nonce, previous
+    := the old epoch nonce, last-epoch-block := the LAB nonce; the reupdate
+    leaves those three alone.
+    """
+    from vibe.cardano.consensus.hardfork.combinator.state import TransitionUnknown
+    from vibe.cardano.ledger.core.base_types import nonce_combine
+    from vibe.cardano.storage.immutable_db.api import BlockComponent, iterator_to_list, stream_all
+
+    db = lay_out(tmp_path, (671,))
+    imm = open_imm(db)
+    try:
+        (hdr,) = [
+            h
+            for h in iterator_to_list(stream_all(imm, BlockComponent.GET_HEADER))
+            if h.slot == 1519
+        ]
+    finally:
+        imm.close_db()
+    ext = decode_ext_ledger_state((CHAIN / "snapshot/671_db-analyser/state").read_bytes())
+    lst = ext.ledger_state
+    telescope = HardForkState(lst.past, Current(lst.current.current_start, None))
+    replay = header_replay._Replay(ext.header_state, TransitionUnknown(1499), telescope, 0)
+    before = ext.header_state.header_state_chain_dep.current.current_state
+    assert before.praos_state_last_slot // EPOCH_LENGTH == 1
+
+    out = header_replay._reapply_header(CONSENSUS_CFG, hdr, replay)
+    after = out.header_state.header_state_chain_dep.current.current_state
+    assert after.praos_state_epoch_nonce == nonce_combine(
+        before.praos_state_candidate_nonce, before.praos_state_last_epoch_block_nonce
+    )
+    assert after.praos_state_previous_epoch_nonce == before.praos_state_epoch_nonce
+    assert after.praos_state_last_epoch_block_nonce == before.praos_state_lab_nonce
+    assert after.praos_state_last_slot == 1519
+
+
+# ---------------------------------------------------------------------------
+# A missing snapshot file stops the boot (Haskell's withFile FsError)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("missing", ("state", "tables"))
+def test_a_missing_snapshot_file_stops_the_boot(tmp_path: Path, missing: str) -> None:
+    """``readIncremental`` opens the file with ``withFile`` (Util/CBOR.hs:206-207):
+    a missing one throws ``FsError`` outside ``loadSnapshot``'s ``ExceptT``, so
+    ``initialize`` stops (V2.hs:97-106) instead of trying the older 671.
+    """
+    db = lay_out(tmp_path, (671, 1293))
+    (db / "ledger" / "1293_db-analyser" / missing).unlink()
+    with pytest.raises(FileNotFoundError):
+        boot(db)
+
+
+@pytest.mark.parametrize("failure", ("missing-state", "non-conway-chain-dep-state"))
+async def test_a_boot_failure_closes_the_chain_db(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """The node's boot closes the ChainDB before re-raising: for a missing
+    snapshot file, and for a chain-dependent state the legacy conversion
+    refuses (a non-Conway snapshot with no header to replay).
+    """
+    from vibe.cardano.storage.chaindb import ChainDB
+
+    db = lay_out(tmp_path, (1812,))
+    expected: type[BaseException]
+    if failure == "missing-state":
+        (db / "ledger" / "1812_db-analyser" / "state").unlink()
+        expected = FileNotFoundError
+    else:
+
+        def refuse(*_a: Any, **_kw: Any) -> Any:
+            raise NonConwayHeaderInReplay("the chain-dependent state is in era 5")
+
+        monkeypatch.setattr(header_replay, "legacy_praos_state_of", refuse)
+        expected = NonConwayHeaderInReplay
+    closed: list[bool] = []
+    real_close = ChainDB.close
+
+    def close(self: Any) -> Any:
+        closed.append(True)
+        return real_close(self)
+
+    monkeypatch.setattr(ChainDB, "close", close)
+    with pytest.raises(expected):
+        await _legacy_async_init(node_config(db))
+    assert closed == [True]
+
+
+# ---------------------------------------------------------------------------
+# PERSIST_VERSION 5: only a Mithril database's v4 cache is discarded
+# ---------------------------------------------------------------------------
+
+
+def _write_v4_cache(db: Path, epoch_nonce: bytes) -> None:
+    from vibe.cardano.consensus.praos_state import PraosState
+
+    (db / PraosState.PERSIST_FILENAME).write_text(
+        json.dumps(
+            {
+                "version": 4,
+                "source": "computed",
+                "epoch_nonce": epoch_nonce.hex(),
+                "evolving_nonce": "22" * 32,
+                "candidate_nonce": "33" * 32,
+                "lab_nonce": "44" * 32,
+                "last_epoch_block_nonce": "55" * 32,
+                "current_epoch": 1812 // EPOCH_LENGTH,
+                "epoch_length": EPOCH_LENGTH,
+                "security_param": K,
+                "active_slot_coeff": F,
+                "randomness_stabilisation_window": 400,
+            }
+        )
+    )
+
+
+@pytest.mark.parametrize("mithril", (False, True), ids=("synced-from-genesis", "mithril"))
+async def test_a_v4_nonce_cache_is_kept_only_without_a_snapshot(
+    tmp_path: Path, mithril: bool
+) -> None:
+    """A database with no ledger snapshot (synced from genesis) has no other nonce
+    source and its v4 cache never came from the deleted fold: it is kept. A
+    Mithril database's v4 cache is discarded and the snapshot's nonces win.
+    """
+    cached = bytes.fromhex("11" * 32)
+    db = lay_out(tmp_path, (1812,) if mithril else ())
+    _write_v4_cache(db, cached)
+    comps = await _legacy_async_init(node_config(db))
+    chain_db = comps["chain_db"]
+    try:
+        nonce = chain_db.praos_state_tvar.value.epoch_nonce
+        if mithril:
+            assert nonce == HASKELL_PRAOS.praos_state_epoch_nonce.hash
+        else:
+            assert nonce == cached
+    finally:
+        chain_db.close()
 
 
 # ---------------------------------------------------------------------------

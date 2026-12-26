@@ -17,7 +17,10 @@ the chain-dependent state the Haskell node would hold after
    follow ``loadSnapshot`` (V2/InMemory.hs:227-275) except that the ``tables``
    are only CRC-checked, not decoded (the legacy boot reads no UTxO from them;
    decoding them is the LedgerDB's, 6.9), and no snapshot is deleted (the
-   legacy stake and delegation readers still read ``ledger/``).
+   legacy stake and delegation readers still read ``ledger/``). A ``state``
+   or ``tables`` file that is missing or cannot be read is no snapshot
+   failure: its ``OSError`` stops the boot, as Haskell's ``withFile`` throws
+   ``FsError`` out of ``initialize``; only a decoder error skips.
 2. **No usable snapshot.** Haskell then replays from genesis
    (``initFromGenesis``, API.hs:590-606). vibe-node cannot replay Byron or the
    TPraos eras (DEFER-LOW, M7.3.18), so :class:`NoUsableLedgerSnapshot` is
@@ -75,7 +78,7 @@ from pathlib import Path
 from typing import Any
 
 from vibe.cardano.binary.decoder import decode_full
-from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW, Version
+from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW, DecoderError, Version
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, block_tag_of_era, era_name
 from vibe.cardano.consensus.hardfork.combinator import protocol as hfp
 from vibe.cardano.consensus.hardfork.combinator.block import OneEraTipInfo
@@ -111,6 +114,7 @@ from vibe.cardano.storage.ledger_db.api import (
     SnapshotFailure,
     initialize,
 )
+from vibe.cardano.storage.ledger_db.ext_ledger import hard_fork_get_tip
 from vibe.cardano.storage.ledger_db.snapshots import (
     InvalidSnapshot,
     SnapshotBackend,
@@ -173,8 +177,10 @@ class NoUsableLedgerSnapshot(RuntimeError):
     Haskell would replay from genesis (``tryNewestFirst acc []``,
     Storage/LedgerDB/API.hs:590-606); vibe-node cannot replay Byron or the
     TPraos eras, so the boot stops here and names each snapshot it skipped.
-    ``__cause__`` is the newest snapshot's read error, if it had one (an
-    ``UnknownSnapshotEncodingVersion`` for a v2 snapshot).
+    ``__cause__`` is the decoder error of the newest skipped snapshot that had
+    one (an ``UnknownSnapshotEncodingVersion`` for a v2 snapshot); a snapshot
+    skipped without one (too recent, no ``meta``, a bad CRC) is passed over,
+    so the cause may be an older snapshot's.
     """
 
     def __init__(self, skipped: tuple[SnapshotSkipped, ...], *, why: str = "") -> None:
@@ -296,20 +302,23 @@ class _HeaderReplayInit:
             return InitFailureRead(ReadMetadataError(meta_path, MetadataBackendMismatch()))
         state_file = self._file(snapshot_to_state_path(ds))
         tables_file = self._file(snapshot_to_tables_path(ds))
+        # A missing or unreadable file is not a snapshot failure: Haskell's
+        # readIncremental opens it with withFile (Util/CBOR.hs:206-207), whose
+        # FsError escapes the ExceptT, so initialize and the ChainDB open stop
+        # (V2.hs:97-106 has no try). Only a decoder failure is ReadSnapshotFailed.
+        data = state_file.read_bytes()
         try:
-            data = state_file.read_bytes()
             ext = decode_ext_ledger_state(data)
-        except Exception as exc:  # a read failure: ReadSnapshotFailed
+        except DecoderError as exc:
             self._errors[ds] = exc
             return InitFailureRead(ReadSnapshotFailed(f"{type(exc).__name__}: {exc}"))
-        tip = ext.header_state.header_state_tip
+        # pointToWithOriginRealPoint (castPoint (getTip extLedgerSt)): the ledger
+        # state's tip (GetTip (ExtLedgerState blk), Ledger/Extended.hs:164-165),
+        # which on any snapshot Haskell wrote is the header state's AnnTip.
+        tip = hard_fork_get_tip(ext.ledger_state)
         if isinstance(tip, Origin):
             return InitFailureGenesis()
-        try:
-            crc_tables = _crc_of_file(tables_file)
-        except OSError as exc:
-            self._errors[ds] = exc
-            return InitFailureRead(ReadSnapshotFailed(f"{type(exc).__name__}: {exc}"))
+        crc_tables = _crc_of_file(tables_file)
         if crc_of_concat(zlib.crc32(data), crc_tables) != meta.snapshot_checksum:
             return InitFailureRead(ReadSnapshotDataCorruption())
         self.loaded = (ds, ext)
@@ -318,7 +327,7 @@ class _HeaderReplayInit:
         telescope = HardForkState(lst.past, Current(lst.current.current_start, None))
         return (
             _Replay(ext.header_state, transition, telescope, 0),
-            RealPoint(tip.ann_tip_slot_no, tip.ann_tip_info.tip_info),
+            RealPoint(tip.slot, tip.hash),
         )
 
     def init_reapply_block(self, _cfg: Any, hdr: Any, db: _Replay) -> _Replay:
@@ -386,6 +395,8 @@ def boot_header_state(
         StreamCorruptedError: the loaded snapshot's point is not in the
             ImmutableDB (``replayStartingWith``'s critical invariant violation).
         NonConwayHeaderInReplay: a header after the snapshot is not Conway's.
+        OSError: a snapshot's ``state`` or ``tables`` file is missing or
+            unreadable (Haskell's ``FsError`` from ``withFile``).
     """
     from vibe.cardano.storage.ledger_db.api import LedgerDbCfg
 
