@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any
 
+from vibe.cardano.core_types import KeyHash, ScriptHash, TxId
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import (
     EpochInterval,
@@ -30,7 +31,6 @@ from vibe.cardano.ledger.core.base_types import (
     UnitInterval,
 )
 from vibe.cardano.ledger.core.coin import CompactCoin
-from vibe.cardano.ledger.core.keys import KeyHash, ScriptHash
 from vibe.cardano.ledger.core.state.cert_state import (
     CommitteeHotCredential,
     CommitteeMemberResigned,
@@ -39,7 +39,6 @@ from vibe.cardano.ledger.core.state.cert_state import (
     InstantaneousRewards,
     PState,
 )
-from vibe.cardano.ledger.core.tx_in import TxId
 from vibe.cardano.ledger.eras.conway.governance.procedures import (
     Anchor,
     GovAction,

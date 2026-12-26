@@ -106,3 +106,22 @@ follows. It does not show that its recovered state is right:
    That waits for m7.2.7 (#230) and m7.3.8, so these cycles mostly exercise
    the legacy store. The 104 lost adopted blocks, up to 12 a cut, were fetched
    again from the Haskell nodes.
+
+## AppArmor profile smoke (2026-12-26)
+
+The relays' `apparmor=unconfined` was replaced by the narrow
+`vibe-devnet-lazyfs` profile (`infra/devnet/chaos/apparmor/`), installed on
+the devnet host from commit `7b2d762a`. A short-slot run at `704ddce6`,
+`MODE=power-loss SERVICE=haskell-relay CYCLES=2 SEED=14 MIN_S=10 MAX_S=30`,
+on the chaos images above:
+
+| Cycle | Class | Cut | Exit | Census | `LastShutdownUnclean` | Restart to resync |
+|---|---|---|---|---|---|---|
+| 1 | ledger-snapshot | timed-fallback | 137 | pass | traced | 3.7 s |
+| 2 | timed | timed | 137 | pass | traced | 3.6 s |
+
+`ok: true`, no failures. Both cuts dropped un-fsynced data (6,414 and 19,160
+bytes), so the LazyFS mount was live under the profile. At the end the relay
+was running and converged on the Haskell tip (slot 1920, block 51). Docker
+refuses to start a container whose named profile is not loaded, so the run
+also shows the profile was in force.
