@@ -18,8 +18,10 @@ path (``run._legacy_async_init``) on it:
 * the nonce bootstrap over ``stream`` equals the removed chunk-walking and
   vibe-ImmutableDB variants on the same chunks (values recorded from the
   old code before it was deleted);
-* ``VALIDATE_ALL_CHUNKS`` (after an unclean stop) keeps every block. Byron
-  chunks on the node path, and the integrity check for blocks without a
+* ``VALIDATE_ALL_CHUNKS`` (after an unclean stop) keeps every block of an
+  intact database, and the boot opens with the policy the run shell picked:
+  a corrupt block in an older chunk is truncated after an unclean stop only.
+  Byron chunks on the node path, and the integrity check for blocks without a
   CRC, are in ``test_node_integrity.py``.
 """
 
@@ -64,6 +66,7 @@ from .db_analyser import (
     parse_show_slot_block_no,
 )
 from .haskell_db import FIXTURE_DIR, entries_of
+from .test_node_integrity import kes_signature_offset
 
 PREVIEW_GENESIS_HASH = bytes.fromhex(
     "363498d1024f84bb39d3fa9593ce391483cb40d479b87233f868d6e57c3a400d"
@@ -307,15 +310,63 @@ def test_validate_all_chunks_keeps_every_block(tmp_path: Path) -> None:
     assert len(rows) == 432
 
 
-async def test_unclean_stop_boots_with_validate_all(tmp_path: Path, caplog) -> None:
+#: The block of chunk 00000 whose KES signature is flipped.
+CORRUPT_IN_CHUNK_0 = 7
+
+
+@pytest.mark.parametrize("unclean", [False, True], ids=["clean-stop", "unclean-stop"])
+async def test_boot_applies_the_immutable_validation_policy(tmp_path: Path, unclean: bool) -> None:
+    """The policy the run shell picks reaches the ImmutableDB the boot opens.
+
+    One KES-signature byte of block 7 of the older chunk 00000 is flipped;
+    its ``.secondary`` (Haskell-written) is kept, so its CRC no longer
+    matches and ``checkEntries`` calls ``verifyBlockIntegrity``, which is
+    ``False`` for it (Parser.hs:145-157).
+
+    * After a clean stop (``ChainDbArgs()``, ``ValidateMostRecentChunk``)
+      only chunk 00001 is read (``validateMostRecentChunk``,
+      Validation.hs:271-305): nothing changes and the tip is slot 8620.
+    * After an unclean stop (``ensureValidateAll``, ChainDB/Impl/Args.hs:
+      162-175, ``ValidateAllChunks``) chunk 00000 is truncated at block 7;
+      chunk 00001 no longer fits onto it (``ChunkFileDoesntFit``), so
+      ``cleanup`` removes its files and unfinalises chunk 00000
+      (``validateAllChunks``, Validation.hs:188-265, 424-432). The tip is block 6.
+    """
     db = mithril_like_db(tmp_path, (0, 1))
-    args = ChainDbArgs().ensure_validate_all()
-    assert args.imm_validation_policy is ValidationPolicy.VALIDATE_ALL_CHUNKS
+    imm_dir = db / "immutable"
+    entries = entries_of(0)
+    bad = entries[CORRUPT_IN_CHUNK_0]
+    data = bytearray((imm_dir / "00000.chunk").read_bytes())
+    data[
+        kes_signature_offset(bytes(data), bad.block_offset, bad.header_offset, bad.header_size)
+    ] ^= 0x01
+    (imm_dir / "00000.chunk").write_bytes(bytes(data))
+    before = {p.name: p.read_bytes() for p in imm_dir.iterdir() if p.suffix != ".primary"}
+
+    args = ChainDbArgs().ensure_validate_all() if unclean else ChainDbArgs()
     comps = await _legacy_async_init(config_for(db), args)
     try:
-        assert getattr(comps["chain_db"].immutable_db.get_tip(), "slot_no", None) == 8620
+        tip = comps["chain_db"].immutable_db.get_tip()
     finally:
         comps["chain_db"].close()
+
+    assert not isinstance(tip, Origin)
+    if not unclean:
+        assert (tip.slot_no, tip.hash.hex()) == RUNS[(0, 1)]["last"]
+        after = {p.name: p.read_bytes() for p in imm_dir.iterdir() if p.suffix != ".primary"}
+        assert after == before
+        return
+    kept = entries[CORRUPT_IN_CHUNK_0 - 1]
+    assert (tip.slot_no, tip.hash) == (kept.block_or_ebb.slot, kept.header_hash)
+    assert sorted(p.name for p in imm_dir.iterdir()) == [
+        "00000.chunk",
+        "00000.primary",
+        "00000.secondary",
+    ]
+    assert (imm_dir / "00000.chunk").read_bytes() == bytes(data[: bad.block_offset])
+    assert (imm_dir / "00000.secondary").read_bytes() == before["00000.secondary"][
+        : 56 * CORRUPT_IN_CHUNK_0
+    ]
 
 
 async def test_pre_cutover_vibe_layout_db_is_refused(tmp_path: Path) -> None:
