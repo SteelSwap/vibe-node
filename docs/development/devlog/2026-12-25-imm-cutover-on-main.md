@@ -55,6 +55,6 @@ Still pending on the devnet and the preview host: the m7.int.c1 rehearsal, db-an
 
 | Issue | Fix |
 |---|---|
-| The spec asked for the Byron branch of the check to answer `False`. Under `ValidateAllChunks` that would truncate chunk 0 and delete every later chunk of a preprod or mainnet database whose first `.secondary` is damaged. | The Byron branch raises `ByronBlockNotSupported`, so the open stops and changes nothing. A strict xfail asserts Haskell's outcome until M7.3.8 ports the Byron check. This is the choice as built, pending Elder's decision. |
+| The spec asked for the Byron branch of the check to answer `False`. Under `ValidateAllChunks` that would truncate chunk 0 and delete every later chunk of a preprod or mainnet database whose first `.secondary` is damaged. | The Byron branch raises `ByronBlockNotSupported`, so the open stops and changes nothing. A strict xfail asserts Haskell's outcome until M7.3.8 ports the Byron check. Decided by Elder (2026-12-26): the open stops with `ByronBlockNotSupported` and truncates nothing, where Haskell would verify and keep the block, until the S1/S3/S5 lane's next wave ports Byron's `verifyBlockIntegrity` (an M7.3.8 part). |
 | Deleting the first chunk's secondary in the 30380-30381 fixture also removed chunk 30381. | That is Haskell's `validateMostRecentChunk` (Validation.hs:285-305), and the test asserts it. |
 | The db-analyser append test pointed at a config path one directory too shallow. | It now uses the repository's preview config. |

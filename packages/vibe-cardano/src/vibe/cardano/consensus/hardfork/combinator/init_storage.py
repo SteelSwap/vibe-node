@@ -84,7 +84,10 @@ def node_check_integrity(cfg: CardanoStorageConfig, blk: CardanoDiskBlock) -> bo
       (a ``NotImplementedError``) instead of passing or failing a block it
       cannot check, so the open stops before it truncates anything (gap entry
       "the Byron integrity check fails closed", docs/specs/gaps/storage.md;
-      the choice as built, pending Elder's decision);
+      decided by Elder, 2026-12-26: under ``ValidateAllChunks`` a Byron block
+      whose CRC does not match stops the open and truncates nothing, where
+      Haskell would verify and keep it, until the S1/S3/S5 lane's next wave
+      ports Byron's ``verifyBlockIntegrity``, an M7.3.8 part);
     * Dijkstra: raises ``UnsupportedEra``, as the decoders do.
 
     A block that does not decode as its era is ``False``. On the node's path
