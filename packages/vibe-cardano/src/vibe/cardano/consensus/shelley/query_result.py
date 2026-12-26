@@ -30,8 +30,12 @@ Query                      Result                           Codec (S)
 Every other constructor raises ``NotImplementedError`` naming a later m7.8.13
 part (:func:`_later`), on both sides, before any byte is read or written.
 The five part-c constructors (m7.8.6c: ``GetDRepState``, ``GetDRepStakeDistr``,
-``GetCommitteeMembersState``, ``GetProposals``, ``GetDRepDelegations``) have
-no vibe type yet, so they cannot reach the codec.
+``GetCommitteeMembersState``, ``GetProposals``, ``GetDRepDelegations``,
+S:921-923, 927, 935 and S:967-969, 973, 981) get the same error through the
+fallback (:func:`_no_case`): any member of the ``ShelleyBlockQuery`` union
+without its own case is a later part's, so the codec stays total over the
+union whichever of m7.8.6c and this part reaches main first. Only a value
+outside the union is ``TypeError``.
 
 ``era`` plays the role of Haskell's ``era`` type index: it picks
 ``eraProtVerLow`` for ``toEraCBOR``/``fromEraCBOR`` (Shelley 2, Allegra 3, Mary
@@ -156,6 +160,23 @@ def _later(query: ShelleyBlockQuery) -> NotImplementedError:
         f"m7.8.13 (later part) implements the {type(query).__name__} result "
         "(encodeShelleyResult/decodeShelleyResult, Shelley/Ledger/Query.hs:891-981)"
     )
+
+
+# The union's constructors, read at import (a PEP 695 alias evaluates lazily).
+_SHELLEY_BLOCK_QUERIES: tuple[type, ...] = ShelleyBlockQuery.__value__.__args__
+
+
+def _no_case(query: object) -> Exception:
+    """The error for a ``query`` no case matched.
+
+    Haskell's ``encodeShelleyResult``/``decodeShelleyResult`` are total over
+    the ``BlockQuery`` GADT (S:891-981), so a union member with no case here
+    is one a later part ports (:func:`_later`), never "not a query". Only a
+    value outside the union is a ``TypeError``.
+    """
+    if isinstance(query, _SHELLEY_BLOCK_QUERIES):
+        return _later(query)  # type: ignore[arg-type]
+    return TypeError(f"not a Shelley BlockQuery: {query!r}")
 
 
 def _check(result: object, kind: type | tuple[type, ...], query: ShelleyBlockQuery) -> None:
@@ -374,14 +395,14 @@ def encode_shelley_result_into(
             raise _later(query)
         case GetGovState():
             raise _later(query)
-        # GetDRepState, GetDRepStakeDistr, GetCommitteeMembersState (S:921-923): m7.8.6c.
+        # GetDRepState, GetDRepStakeDistr, GetCommitteeMembersState (S:921-923): m7.8.6c (_no_case).
         case GetFilteredVoteDelegatees():
             raise _later(query)
         case GetAccountState():
             raise _later(query)
         case GetSPOStakeDistr():
             raise _later(query)
-        # GetProposals (S:927): m7.8.6c.
+        # GetProposals (S:927): m7.8.6c (_no_case).
         case GetRatifyState():
             raise _later(query)
         case GetFuturePParams():
@@ -400,9 +421,9 @@ def encode_shelley_result_into(
             _check(result, MaxMajorProtVer, query)
             # newtype-derived ToCBOR of Version: encodeWord32 (Version.hs:55-56).
             plain(lambda e: e.encode_word32(result.get_max_major_prot_ver))  # type: ignore[attr-defined]
-        # GetDRepDelegations (S:935): m7.8.6c.
+        # GetDRepDelegations (S:935): m7.8.6c (_no_case).
         case _:
-            raise TypeError(f"not a Shelley BlockQuery: {query!r}")
+            raise _no_case(query)
 
 
 def encode_shelley_result(
@@ -484,14 +505,14 @@ def decode_shelley_result(
             raise _later(query)
         case GetGovState():
             raise _later(query)
-        # GetDRepState, GetDRepStakeDistr, GetCommitteeMembersState (S:967-969): m7.8.6c.
+        # GetDRepState, GetDRepStakeDistr, GetCommitteeMembersState (S:967-969): m7.8.6c (_no_case).
         case GetFilteredVoteDelegatees():
             raise _later(query)
         case GetAccountState():
             raise _later(query)
         case GetSPOStakeDistr():
             raise _later(query)
-        # GetProposals (S:973): m7.8.6c.
+        # GetProposals (S:973): m7.8.6c (_no_case).
         case GetRatifyState():
             raise _later(query)
         case GetFuturePParams():
@@ -507,5 +528,5 @@ def decode_shelley_result(
         case GetMaxMajorProtocolVersion():
             # fromCBOR @Version = fromCBOR >>= mkVersion32 (Version.hs:82-84).
             return MaxMajorProtVer(plain(decode_version))
-        # GetDRepDelegations (S:981): m7.8.6c.
-    raise TypeError(f"not a Shelley BlockQuery: {query!r}")
+        # GetDRepDelegations (S:981): m7.8.6c (_no_case).
+    raise _no_case(query)

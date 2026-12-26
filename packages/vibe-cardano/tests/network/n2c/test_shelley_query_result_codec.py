@@ -592,15 +592,82 @@ def test_unported_results_name_m7_8_13(query: object) -> None:
     assert d.offset() == 0
 
 
-def test_every_constructor_is_dispatched() -> None:
-    """The 32 part-a/b constructors are either ported (8) or a later part (24); none is unknown.
+# The five Conway governance constructors m7.8.6c adds to the union
+# (S:921-923, 927, 935 encode; S:967-969, 973, 981 decode): a later m7.8.13
+# part ports their results, so the codec gives them the later-part error.
+_PART_C_NAMES = frozenset(
+    {
+        "GetDRepState",
+        "GetDRepStakeDistr",
+        "GetCommitteeMembersState",
+        "GetProposals",
+        "GetDRepDelegations",
+    }
+)
 
-    The 5 part-c constructors (m7.8.6c) have no vibe type yet.
+
+def _bare(cls: type) -> object:
+    """An instance of a frozen query dataclass without its fields: enough for class dispatch."""
+    return object.__new__(cls)
+
+
+def test_every_constructor_is_dispatched() -> None:
+    """Every ``ShelleyBlockQuery`` constructor is ported (8) or a later part's; none is unknown.
+
+    Haskell's ``encodeShelleyResult``/``decodeShelleyResult`` are total over
+    the GADT (S:891-981). This holds with or without m7.8.6c's five Conway
+    constructors in the union: any union member that is neither ported nor
+    in ``_LATER`` must be one of those five, and must reach the later-part
+    ``NotImplementedError`` on both sides, never the non-query ``TypeError``.
     """
+    union = set(sq.ShelleyBlockQuery.__value__.__args__)
     covered = set(_PORTED) | {type(x) for x in _LATER}
-    assert covered == set(sq.ShelleyBlockQuery.__value__.__args__)
-    with pytest.raises(TypeError):
+    assert covered <= union
+    rest = union - covered
+    assert {cls.__name__ for cls in rest} <= _PART_C_NAMES
+    for cls in rest:
+        query = _bare(cls)
+        with pytest.raises(NotImplementedError, match=f"m7.8.13 .*{cls.__name__}"):
+            _encode(CardanoEra.CONWAY, query, None)
+        d = VersionedDecoder(b"\x00", MIN_VERSION)
+        with pytest.raises(NotImplementedError, match=f"m7.8.13 .*{cls.__name__}"):
+            sqr.decode_shelley_result(d, V15, CardanoEra.CONWAY, query)  # type: ignore[arg-type]
+        assert d.offset() == 0
+    with pytest.raises(TypeError, match="not a Shelley BlockQuery"):
         _encode(CardanoEra.CONWAY, object(), None)
+    with pytest.raises(TypeError, match="not a Shelley BlockQuery"):
+        sqr.decode_shelley_result(
+            VersionedDecoder(b"\x00", MIN_VERSION),
+            V15,
+            CardanoEra.CONWAY,
+            object(),  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize("name", sorted(_PART_C_NAMES))
+def test_union_member_without_a_case_is_a_later_part(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """A union member with no explicit case gets the later-part error, not "not a query".
+
+    Stands in for m7.8.6c's constructors, which this branch's union lacks:
+    a frozen dataclass of that name is added to the codec's union view, as
+    the merged union would carry it.
+    """
+    stand_in = dataclasses.make_dataclass(name, [], frozen=True, slots=True)
+    monkeypatch.setattr(
+        sqr,
+        "_SHELLEY_BLOCK_QUERIES",
+        (*sq.ShelleyBlockQuery.__value__.__args__, stand_in),
+        raising=False,
+    )
+    query = stand_in()
+    with pytest.raises(NotImplementedError, match=f"m7.8.13 .*{name}"):
+        _encode(CardanoEra.CONWAY, query, None)
+    d = VersionedDecoder(b"\x00", MIN_VERSION)
+    with pytest.raises(NotImplementedError, match=f"m7.8.13 .*{name}"):
+        sqr.decode_shelley_result(d, V15, CardanoEra.CONWAY, query)  # type: ignore[arg-type]
+    assert d.offset() == 0
 
 
 def test_wrong_result_types_are_refused() -> None:

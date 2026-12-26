@@ -400,8 +400,9 @@ missing codec for `Result_Byron` (DEFER-LOW, M7.4.27, VNODE-584).
 query constructor, with the era as a type index. Part a ports the dispatcher over every constructor vibe has a type
 for, in Haskell's order, and the results of the nine queries the vendored goldens cover (eight constructors:
 `GetLedgerPeerSnapshot` counts once per peer kind). The other 24 constructors raise `NotImplementedError` naming
-a later m7.8.13 part, on both sides and before any byte is read. The five part-c constructors (m7.8.6c) have no
-type yet. The era answers (`answerPureBlockQuery`, the lookup and traversing queries) are part b; until then the
+a later m7.8.13 part, on both sides and before any byte is read. The five part-c constructors (m7.8.6c) get the
+same error from the fallback: any `ShelleyBlockQuery` member without its own case is a later part's, as Haskell's
+functions are total over the GADT, and only a value outside the union is a `TypeError`. The era answers (`answerPureBlockQuery`, the lookup and traversing queries) are part b; until then the
 LSQ server still answers every Shelley-era query with `UnsupportedQuery`, so no live behaviour changes.
 
 ```mermaid
