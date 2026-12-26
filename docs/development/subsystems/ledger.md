@@ -4208,15 +4208,45 @@ the decoder, so a deeply nested script costs no Python recursion. Tests: truth t
 from the Haskell source, and a differential against a line-by-line recursive
 transcription of `go`/`isValidMOf` over every native script the frozen 11.2.4 oracle
 table accepted and 500 generated scripts
-(`packages/vibe-cardano/tests/ledger/eras/allegra/test_eval_timelock.py`). No 11.2.4
-oracle op evaluates a timelock or computes scripts needed; a transaction-level check
-goes through `apply_tx` (`ScriptWitnessNotValidatingUTXOW`,
-`MissingScriptWitnessesUTXOW`).
+(`packages/vibe-cardano/tests/ledger/eras/allegra/test_eval_timelock.py`).
 
 m7.4.8 adds the spending, withdrawing, minting and voting parts of
 `getConwayScriptsNeeded` (Conway/UTxO.hs:62-105, Alonzo/UTxO.hs:364-411) over the wave I
 types: each index follows the `Ord` of `TxIn`, `AccountAddress`, policy id and `Voter`
-over the whole set, so a key-locked input still takes its index.
+over the whole set, so a key-locked input still takes its index. The script credential
+of a withdrawal or a voter is `credScriptHash` (Credential.hs:214-217), #265's
+`cred_script_hash`; scripts provided are `getBabbageScriptsProvided` (witness scripts
+and the reference scripts of `referenceInputs ∪ inputs`, Babbage/UTxO.hs:136-166).
+
+**Checked against Haskell (m7.4.7, second pass).** No 11.2.4 oracle op evaluates a
+timelock or returns `getScriptsNeeded`, so the evidence is Haskell's own verdicts:
+
+```mermaid
+flowchart LR
+    G["seeded mint, certificate<br/>and vote transactions<br/>(scripts_needed_cases)"] -->|"applyTx, pinned e5"| H["Haskell's verdict:<br/>ScriptWitnessNotValidating,<br/>Missing/Extra redeemers,<br/>Missing/Extraneous witnesses"]
+    P["908 preview transactions<br/>(the M7.4.25 window)"] -->|"blocks Haskell validated"| A["accepted: UTXOW's<br/>babbageMissingScripts and<br/>hasExactSetOfRedeemers held"]
+    H --> V["vibe: eval_timelock,<br/>get_conway_scripts_needed,<br/>MEMPOOL bytes"]
+    A --> V
+```
+
+| Evidence | What it pins | Test |
+|---|---|---|
+| 840 transactions judged by the e5 oracle's `applyTx` on the M7.4.21 corpus's PV 10 state (`tests/conformance/vectors/ledger/scripts-needed`, `python -m vibe.tools.conformance.scripts_needed_cases --check`) | `evalTimelock`: the 48-row truth table of both time locks against every interval shape (a lock without its bound is false in Haskell), the empty `AllOf`/`AnyOf`, `MOf` with m = -1, 0, n, n + 1, and 480 seeded trees; vibe's `eval_timelock` agrees on every one of 1,098 scripts and vibe's `MEMPOOL` gives Haskell's bytes | `tests/conformance/differential/tx/test_scripts_needed_oracle.py` |
+| the same freeze's 240 `purposes` cases: key, native and PlutusV3 DReps and script stake credentials register and vote in one transaction, the redeemers at Haskell's indices or moved | the certifying and voting indices (`OSet` order; `Ord Voter`, script credentials before key ones, which the wire order is not) and hash sets: vibe's needed set passes `hasExactSetOfRedeemers` and `babbageMissingScripts` exactly when Haskell reports neither failure | `test_vibe_scripts_needed_matches_haskell` |
+| the 908 transactions of the M7.4.25 preview window (621 blocks; 659 with redeemers, 634 with reference scripts; spending, minting, withdrawing and proposing purposes), on vibe's decoding of snapshot A plus the window's outputs (gated on the preview inputs; `tests/conformance/vectors/ledger/scripts-needed-preview`) | `sNeeded \ sRefs == sReceived` and the Plutus purposes' `(tag, index)` equal to the redeemer keys, as Haskell's acceptance requires, on all 908 | `tests/conformance/differential/tx/test_scripts_needed_preview.py` |
+
+Mutants of the spending order, the index counting only scripts, the voter order, the
+certificate order, the `ConwayRegCert` witness rule and each missing purpose are all
+caught. One is not: reversing the withdrawals' order survives, because no Haskell case
+has two withdrawals (the preview window's 12 withdrawing transactions have one each), so
+the withdrawing index's `Ord AccountAddress` is pinned only through `cred_ord`, which the
+voter cases check (held off, S0/S4 table, owner M7.4.7). Not compared: Haskell's
+`getScriptsNeeded` list itself (the needed native scripts
+a reference input provides, and the indices of native-script purposes, which reach no
+verdict); it waits on a `scripts_needed` oracle op (held off, S0/S4 table). The 48
+`purposes` cases whose `CollectErrors` name a certificate or voter agree on the verdict
+and the `NoRedeemer` order; their bytes wait on M7.8.10's purpose encoders (PLU-1,
+strict xfail in `tests/conformance/divergences/ledger-tx.toml`).
 
 ### Conway UTXO (m7.4.6)
 

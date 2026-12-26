@@ -1,0 +1,68 @@
+{
+  "check": "python -m vibe.tools.conformance.scripts_needed_cases --check",
+  "counts": {
+    "by_family": {
+      "combinator": {
+        "accepted": 36,
+        "ledger_reject": 36
+      },
+      "purposes": {
+        "accepted": 154,
+        "ledger_reject": 86
+      },
+      "table": {
+        "accepted": 8,
+        "ledger_reject": 40
+      },
+      "tree": {
+        "accepted": 111,
+        "ledger_reject": 369
+      }
+    },
+    "cases": 840,
+    "classes": {
+      "ConwayUtxowFailure.ExtraRedeemers": 48,
+      "ConwayUtxowFailure.ExtraneousScriptWitnessesUTXOW": 22,
+      "ConwayUtxowFailure.MissingRedeemers": 48,
+      "ConwayUtxowFailure.MissingScriptWitnessesUTXOW": 27,
+      "ConwayUtxowFailure.ScriptWitnessNotValidatingUTXOW": 445,
+      "ConwayUtxowFailure.UtxoFailure.UtxosFailure.CollectErrors": 48
+    }
+  },
+  "counts_per_family": {
+    "combinator": 72,
+    "purposes": 240,
+    "table": 48,
+    "tree": 480
+  },
+  "files": {
+    "cases.jsonl.gz": {
+      "bytes": 574015,
+      "sha256": "3544f8609c682dfb6bb96c79b6d8aaa166f9d6ffe253d6925975985f85e3aea5"
+    },
+    "verdicts.jsonl.gz": {
+      "bytes": 59900,
+      "sha256": "e21327cccc039f834818d83cc7e6269b8f8184db4f9799acd75cb4539761089f"
+    }
+  },
+  "module": "m7.4.7",
+  "oracle": {
+    "image_id": "sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060",
+    "target": "cardano-node 11.2.4"
+  },
+  "seed": 4707,
+  "sources_sha256": {
+    "packages/vibe-tools/src/vibe/tools/conformance/scripts_needed_cases.py": "bb59792d3fdb8a5872aa4efb1c78c13b0d4f67d5e0a2c9f22e54a0bf4ce0ad77",
+    "packages/vibe-tools/src/vibe/tools/conformance/tx_corpus.py": "5dc5b411fdda462500f10858f147917034fe589ab46f71b52b0374417c81a99d",
+    "packages/vibe-tools/src/vibe/tools/conformance/tx_corpus_gen.py": "c617eacffbdfec505dcd49f9621f063315e7e9c9cb3969371ab4606235bff35d"
+  },
+  "state": {
+    "mempool_slot": 1350,
+    "pre_nes_sha256": "4f833809a74a7486e04dd09ce1e00c217930181b13bda0b0f40d0bf2da9444b4",
+    "protocol_version": [
+      10,
+      0
+    ],
+    "snapshot": "the M7.4.21 gate corpus's pv10 state (tx_corpus.derive_snapshot)"
+  }
+}

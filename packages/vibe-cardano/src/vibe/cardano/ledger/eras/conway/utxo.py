@@ -9,7 +9,11 @@ Ports, at the cardano-node 11.2.4 pins, ``txNonDistinctRefScriptsSize`` and
 
 It also holds ``getConwayScriptsNeeded`` (UTxO.hs:62-105): the certifying and
 proposing parts over typed certificates and proposals (m7.4.7), and the spending,
-withdrawing, minting and voting parts with the whole (m7.4.8, for UTXOW), and
+withdrawing, minting and voting parts with the whole (m7.4.8, for UTXOW), each index
+over the ``Ord`` of ``TxIn``, ``AccountAddress``, ``PolicyID`` and ``Voter``
+(``credScriptHash``, cardano-ledger-core Credential.hs:214-217). Checked against
+Haskell in m7.4.7 (tests/conformance/differential/tx/test_scripts_needed_oracle.py,
+test_scripts_needed_preview.py), and
 ``getConwayWitsVKeyNeeded`` (UTxO.hs:172-194) over ``getShelleyWitsVKeyNeededNoGov``
 (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/UTxO.hs:205-245).
 
@@ -156,13 +160,6 @@ def get_conway_min_fee_tx_utxo(
 # ---------------------------------------------------------------------------
 
 
-def _cred_script_hash(cred: Credential) -> ScriptHash | None:
-    """``credScriptHash`` (cardano-ledger-core Credential.hs:214-217): the hash of a script
-    credential (:func:`vibe.cardano.ledger.core.credential.cred_script_hash`, #265).
-    """
-    return cred_script_hash(cred)
-
-
 def get_script_witness_conway_tx_cert(cert: ConwayTxCert) -> ScriptHash | None:
     """The script that must witness a certificate, if its credential is a script.
 
@@ -278,7 +275,7 @@ def withdrawing_scripts_needed(withdrawals: Mapping[AccountAddress, int]) -> Scr
     return _zip_as_ix_item(
         ConwayPurposeTag.WITHDRAWING,
         accounts,
-        lambda a: _cred_script_hash(a.account_id.credential),
+        lambda a: cred_script_hash(a.account_id.credential),
     )
 
 
@@ -297,7 +294,7 @@ def voting_scripts_needed(voting_procedures: VotingProcedures) -> ScriptsNeeded:
 
     def script_of(voter: Voter) -> ScriptHash | None:
         if isinstance(voter, CommitteeVoter | DRepVoter):
-            return _cred_script_hash(voter.credential)
+            return cred_script_hash(voter.credential)
         return None  # StakePoolVoter
 
     voters = sorted(voting_procedures.procedures, key=voter_ord)
