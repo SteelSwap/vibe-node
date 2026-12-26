@@ -618,7 +618,7 @@ class ChainSelSink:
       :class:`~vibe.cardano.storage.volatile_db.hard_fork_codec.HardForkVolatileCodec`
       and no integrity check (nothing here reads ``GetVerifiedBlock``);
     * an ImmutableDB stand-in holding only its tip, block 0;
-    * ``ChainSelCdb`` with an empty ``cdbChain`` anchored at block 0, the
+    * ``ChainDbEnv`` (M7.6.7b) with an empty ``cdbChain`` anchored at block 0, the
       pipelining initial state and an empty invalid-block map.
 
     :meth:`add_block` is ``addBlockAsync`` and one ``addBlockRunner`` round
@@ -641,18 +641,8 @@ class ChainSelSink:
         from vibe.cardano.consensus.ledger.extended import ExtLedgerCfg
         from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
         from vibe.cardano.network.anchored_fragment import AnchoredFragment, anchor_from_block
-        from vibe.cardano.network.blockfetch.consensus_interface import (
-            ChainSelStarvationOngoing,
-            initial_with_fingerprint,
-        )
-        from vibe.cardano.storage.chain_db.chain_sel import ChainSelCdb
-        from vibe.cardano.storage.chain_db.chain_sel_types import (
-            ChainVar,
-            InternalChain,
-            Var,
-            new_chain_sel_queue,
-        )
-        from vibe.cardano.storage.chain_db.follower_impl import FollowerEnv
+        from vibe.cardano.storage.chain_db.chain_sel_types import InternalChain
+        from vibe.cardano.storage.chain_db.types import ChainDbEnv
         from vibe.cardano.storage.immutable_db.api import BlockComponent, Tip
         from vibe.cardano.storage.ledger_db import ext_ledger as xl
         from vibe.cardano.storage.ledger_db.api import LedgerDbCfg
@@ -700,19 +690,19 @@ class ChainSelSink:
         imm = _ImmutableTip(Tip(f.slot, False, f.block_no, f.hash))
         self.trace: list[Any] = []
         self.punishments: list[tuple[bytes, Any]] = []
-        env: Any = FollowerEnv(imm, vol, unnest=self.codec.get_nested_ctxt)
         frag: Any = AnchoredFragment.empty(anchor_from_block(first))
-        self.cdb = ChainSelCdb(
-            cdb_immutable_db=imm,
-            cdb_volatile_db=vol,
-            cdb_ledger_db=self._ldb,
-            cdb_chain=ChainVar(env, InternalChain(frag, frag)),
-            cdb_tentative_state=Var(cfg.pipelining.initial_tentative_header_state()),
-            cdb_invalid=Var(initial_with_fingerprint({})),
-            cdb_top_level_config=cfg,
-            cdb_tracer=self.trace.append,
-            cdb_chain_sel_queue=new_chain_sel_queue(4),
-            cdb_chain_sel_starvation=Var(ChainSelStarvationOngoing()),
+        # M7.6.7b's one ChainDbEnv (it replaced ChainSel's test-only record):
+        # the follower env over the same stores, the tentative state from
+        # the pipelining config, empty cdbInvalid and an ongoing starvation.
+        self.cdb: Any = ChainDbEnv(
+            immutable_db=imm,
+            volatile_db=vol,
+            ledger_db=self._ldb,
+            unnest=self.codec.get_nested_ctxt,
+            top_level_config=cfg,
+            chain=InternalChain(frag, frag),
+            tracer=self.trace.append,
+            blocks_to_add_size=4,
         )
 
     def add_block(self, block_cbor: bytes) -> None:
@@ -747,7 +737,7 @@ class ChainSelSink:
     def tip(self) -> Any:
         """``getTipPoint`` and the head's block number, as ``vibe.cardano.network.block.Tip``."""
         from vibe.cardano.network.block import Point, Tip
-        from vibe.cardano.storage.chain_db.chain_sel import get_tip_point
+        from vibe.cardano.storage.chain_db.query import get_tip_point
 
         pt = get_tip_point(self.cdb)
         block_no = self.cdb.cdb_chain.read().ic_without_time.head_block_no()
