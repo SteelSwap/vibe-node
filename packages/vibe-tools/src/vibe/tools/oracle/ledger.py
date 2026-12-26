@@ -12,7 +12,11 @@ the plutus-ledger-api ``plutus.*`` endpoints (m7.5.7), ``apply_block``
 (m7.0.11a: the LedgerDB forker's ``tickThenApply``/``tickThenReapply``) and the
 ChainDB session ops ``chaindb_*`` (m7.0.11 part b: a real ChainDB's
 ``addBlockAsync``, ``getTipPoint``, ``getCurrentChain`` and
-``getIsInvalidBlock``).
+``getIsInvalidBlock``), and the e7 source's ``block_txids`` (every
+transaction of a disk-encoded block: ``txIdTx``, ``sizeTxF``, the outputs and
+the phase-2 flag) and ``digests_ext`` (the ``ExtLedgerState`` file digest
+alone, without encoding the UTxO; also ``apply_block``'s ``ext_digest``).
+The e7 image is not built yet: those methods answer once it is pinned.
 
 The image is pinned by image ID, like the toolbox (:data:`PINNED_IMAGES`,
 ``infra/ledger-oracle/README.md`` "Pinned image"): the client refuses an image
@@ -82,6 +86,8 @@ __all__ = [
     "LedgerDecodeAnswer",
     "LedgerOracleError",
     "PrimitiveAnswer",
+    "BlockTx",
+    "BlockTxIds",
     "SubprocessLedgerOracle",
     "default_command",
     "image_available",
@@ -292,6 +298,51 @@ class ApplyTxAnswer:
         return ApplyTxResult(self.accepted, self.txid, self.err_cbor, text)
 
 
+@dataclass(frozen=True, slots=True)
+class BlockTx:
+    """One transaction of a ``block_txids`` answer, as Haskell holds it in the block.
+
+    ``txid`` is ``txIdTx`` (cardano-ledger-core Core.hs:671-675), ``size`` is
+    ``tx ^. sizeTxF`` (Core.hs:200) and ``outputs`` the length of the body's
+    outputs, as db-analyser counts them
+    (unstable-cardano-tools Cardano/Tools/DBAnalyser/Block/Shelley.hs:52-61).
+    ``is_valid`` is the ``IsPhase2Valid`` flag (Alonzo/Tx.hs:314-333), None
+    before Alonzo, where transactions carry none.
+    """
+
+    txid: bytes
+    size: int
+    outputs: int
+    is_valid: bool | None
+
+
+@dataclass(frozen=True, slots=True)
+class BlockTxIds:
+    """A ``block_txids`` answer: the block's HFC era index, header hash and transactions."""
+
+    era: int
+    header_hash: bytes
+    txs: tuple[BlockTx, ...]
+
+
+def _block_txids(answer: Mapping[str, object]) -> BlockTxIds:
+    txs = answer["txs"]
+    assert isinstance(txs, list)
+    return BlockTxIds(
+        era=int(answer["era"]),  # type: ignore[call-overload]
+        header_hash=bytes.fromhex(str(answer["header_hash"])),
+        txs=tuple(
+            BlockTx(
+                txid=bytes.fromhex(str(t["txid"])),
+                size=int(t["size"]),
+                outputs=int(t["outputs"]),
+                is_valid=None if t.get("is_valid") is None else bool(t["is_valid"]),
+            )
+            for t in txs
+        ),
+    )
+
+
 def default_command(image: str = DEFAULT_IMAGE, mounts: Sequence[str] = ()) -> list[str]:
     """Return the command that starts the oracle in JSON-lines server mode.
 
@@ -395,7 +446,10 @@ class SubprocessLedgerOracle:
     """``LedgerOracle`` backed by one long-running oracle process.
 
     Requests are serialised: one JSON line out, one JSON line back, matched by
-    the request ``id``. After an interrupted request the next one
+    the request ``id``. Both pipes are buffered (``bufsize=-1``): an answer is
+    read in pipe-sized chunks, not byte by byte, which is what makes a
+    gigabyte-sized answer (a preview ``nes_cbor``) readable; every write is
+    flushed. After an interrupted request the next one
     resynchronises: it ends any half-written line and drops every answer (or
     fragment) that is not its own, so a timeout in one test never hands its
     answer to the next. Use it as a context manager, or call :meth:`close`.
@@ -424,12 +478,15 @@ class SubprocessLedgerOracle:
             # between the check and ``docker run`` must not answer.
             command = default_command(self.image_id, mounts)
         self._command = list(command)
+        # Buffered both ways (io.BufferedReader / io.BufferedWriter). With
+        # bufsize=0 the pipes were raw FileIO, whose readline() reads one byte
+        # per system call, so an answer of N bytes cost N reads.
         self._proc = subprocess.Popen(
             self._command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            bufsize=0,
+            bufsize=-1,
         )
         self._lock = threading.Lock()
         self._next_id = 0
@@ -863,6 +920,47 @@ class SubprocessLedgerOracle:
             payload["nes"] = True
         return self._checked(payload, "utxo_sha256")
 
+    def digests_ext(self, state_id: str) -> dict[str, object]:
+        """The ``ExtLedgerState`` file digest of an unticked state, without the UTxO (e7).
+
+        ``{era, ext_ledger_state_sha256, praos_state_cbor, tip_slot,
+        tip_hash}``: ``ext_ledger_state_sha256`` is the ``digests`` field of
+        that name, SHA-256 of the state as the V2 LedgerDB writes a
+        snapshot's ``state`` file (``writeExtLedgerState`` of
+        ``encodeDiskExtLedgerState`` through ``encodeL``, ouroboros-consensus
+        Storage/LedgerDB/Snapshots.hs:401-414,467-469; V2/InMemory.hs:218).
+        The UTxO is in the ``tables`` file, so the call does not encode it:
+        ``digests`` encodes the whole UTxO (about 20 s and 6 GB on preview).
+        Any era, Byron included; a ticked state is an error. Needs the e7
+        image (``digests_ext`` in ``version()["ops"]``).
+        """
+        return self._checked(
+            {"op": "digests_ext", "state": int(state_id)}, "ext_ledger_state_sha256"
+        )
+
+    def block_txids_detailed(
+        self, block_cbor: bytes, *, byron_epoch_slots: int | None = None
+    ) -> dict[str, object]:
+        """The raw ``block_txids`` answer for a disk-encoded block (e7).
+
+        ``{era, header_hash, txs: [{txid, size, outputs, is_valid?}]}``, the
+        transactions in block order. The block is decoded as the ChainDB
+        decodes it (``decodeDisk`` of ``CardanoBlock StandardCrypto``,
+        HardFork/Combinator/Serialisation/SerialiseDisk.hs:52-58), its body
+        walked with ``txSeqBlockBodyL`` as db-analyser walks it. A block that
+        does not decode, bytes left after it, or a Byron block raise
+        :class:`LedgerOracleError`. Needs the e7 image (``block_txids`` in
+        ``version()["ops"]``).
+        """
+        payload: dict[str, object] = {"op": "block_txids", "block": block_cbor.hex()}
+        if byron_epoch_slots is not None:
+            payload["byron_epoch_slots"] = byron_epoch_slots
+        return self._checked(payload, "txs")
+
+    def block_txids(self, block_cbor: bytes) -> BlockTxIds:
+        """Every transaction of a disk-encoded Shelley-based block, as Haskell holds it (e7)."""
+        return _block_txids(self.block_txids_detailed(block_cbor))
+
     def digests(self, state_id: str) -> LedgerDigests:
         """``LedgerOracle.digests`` of an unticked state (a loaded snapshot)."""
         d = self.digests_detailed(state_id)
@@ -998,6 +1096,7 @@ class SubprocessLedgerOracle:
         mode: Literal["validate", "reapply"] = "validate",
         *,
         digests: bool = False,
+        ext_digest: bool = False,
     ) -> dict[str, object]:
         """The raw ``apply_block`` answer (infra/ledger-oracle/README.md, "apply_block").
 
@@ -1010,6 +1109,9 @@ class SubprocessLedgerOracle:
         block_slot, block_hash, era, digests}`` or ``{accepted: false, stage,
         err_text, err_path, era_err_text, block_slot, block_no, block_hash}``
         (``stage`` ``decode`` or ``tickThenApply``). Needs the e5 image or later.
+        ``ext_digest`` (the e7 image) adds ``ext_ledger_state_sha256`` of the
+        new state, the :meth:`digests_ext` hash, without encoding the UTxO;
+        it is sent only when set, so other requests are the e5/e6 ones.
 
         Haskell: ``applyBlock`` of ouroboros-consensus
         Storage/LedgerDB/Forker.hs:424-457, ``tickThenApply``/``tickThenReapply``
@@ -1022,6 +1124,8 @@ class SubprocessLedgerOracle:
             "mode": mode,
             "digests": digests,
         }
+        if ext_digest:
+            payload["ext_digest"] = True
         return self._checked(payload, "accepted")
 
     def apply_block(

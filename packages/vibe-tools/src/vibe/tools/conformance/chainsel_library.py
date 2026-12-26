@@ -30,7 +30,8 @@ What is real and what stands in:
   The Conway era ledger (``IsLedger``/``ApplyBlock`` of ``ShelleyBlock``,
   m7.4.25, with BBODY m7.4.22 and LEDGERS behind it) was not on this
   module's base; it still installs the test fake ``EnvelopeOnlyEraLedger``
-  (m7.4.25's rename of the old placeholder; no TICK,
+  (m7.4.25's rename of the old placeholder; switching to the real era ledger
+  is held off, owner m7.0.11 part b, milestones S0/S4; no TICK,
   no BBODY), with ``blockMatchesHeader`` (m7.3.8c, the body hash against the
   header's) in front of it under ``validate=True``: the one BBODY check a
   same-hash body mutation trips that exists here (BBODY's

@@ -24,12 +24,15 @@ blocks, the chunks or the snapshots):
   the end state's ``tables`` file is compared byte for byte by the control and
   by the vibe test instead); and ``epoch``. The ``digests`` op encodes the
   whole UTxO, which for a preview-sized table (2.8 million entries) takes the
-  oracle about 20 s and 6 GB, so a preview freeze digests a sample;
+  oracle about 20 s and 6 GB, so a preview freeze digests a sample (the e7
+  source's ``apply_block`` ``ext_digest`` hashes the ``ExtLedgerState`` alone,
+  for every block; the image is not built yet, m7.0.11c);
 * ``nes_sha256`` (with ``--nes-every N``: every N-th block, the last, the end
   state and the control): SHA-256 of the oracle's ``digests`` ``nes_cbor``, the
   whole ``NewEpochState`` with its UTxO. Off by default: ``ext_ledger_state``
   and ``utxo`` already cover the whole state, and a preview-sized ``nes_cbor``
-  is a line of over a gigabyte of hex on the oracle's pipe.
+  is a line of over a gigabyte of hex on the oracle's pipe (read buffered since
+  m7.0.11c; no preview freeze has used it yet).
 
 and ``OUT/replay.meta.json``: the oracle image ID, the start and end slots,
 SHA-256 of the start snapshot's files, of every chunk and secondary index file

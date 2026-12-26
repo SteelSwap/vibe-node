@@ -4868,10 +4868,10 @@ boundary (both above). Not yet covered: a hard-fork boundary (both frozen chains
 Conway from their first block).
 
 Held off: Haskell digests after *every* preview block
-(the e5 `digests` op encodes the whole UTxO; an op that hashes only the `ExtLedgerState`
-would be a new op); a preview
-`NewEpochState` digest (the oracle client reads answers byte by byte, and a preview
-`nes_cbor` is over a gigabyte of hex); a mempool vector with a Plutus
+(the e5 `digests` op encodes the whole UTxO; the e7 source's `digests_ext` and
+`apply_block` `ext_digest` hash only the `ExtLedgerState`, image not built, m7.0.11c); a preview
+`NewEpochState` digest (a preview `nes_cbor` is over a gigabyte of hex; the oracle client
+reads it buffered since m7.0.11c, and the freeze waits for a preview re-run); a mempool vector with a Plutus
 transaction that has a validity interval (the path the system-start fix also repairs);
 a block that Haskell rejects because an `IsValid = False` transaction's scripts pass
 (`PassedUnexpectedly` through BBODY: every frozen block's `IsValid = False` transactions
