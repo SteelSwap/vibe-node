@@ -1091,3 +1091,25 @@ A later way to close the reopen window, not done now: open the writer with `busy
 **Implications:** the observable behaviour (what is copied, when a GC runs and for which slot, every query answer) is Haskell's; the GC times and slots are checked to the picosecond against Haskell's real schedule in io-sim. `cdbChain` and the GC queue are updated in separate critical sections, as in Haskell (two `atomically` blocks).
 **Status:** permanent (structure); the remaining `launchBgTasks` threads are M7.6.7b.
 **Discovered during:** M7.6.7a (VNODE-702), ChainDB background and queries
+
+## Storage — LedgerDB: the V2 snapshot policy, `tryTakeSnapshot` and the request queue are not ported yet
+
+**Spec reference:** none (the consensus report's "Disk policy" section describes when to snapshot, not the V2 queue). Haskell: `Ouroboros.Consensus.Storage.LedgerDB.Snapshots` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/Snapshots.hs:535-1000`: `SnapshotPolicy`, `defaultSnapshotPolicy`, `SnapshotRequestQueue`, `ConfiguredSnapshotPolicy`, `SnapshotRequestDelayed`, `SnapshotRequestCompleted`) and `.V2.implTryTakeSnapshot` (`.../LedgerDB/V2.hs:365-441`), at 88ae3dbc (cardano-node 11.2.4).
+**Era:** all
+**Spec says:** a snapshot is taken periodically and the oldest are trimmed.
+**Haskell does:** `mkLedgerDb` traces `ConfiguredSnapshotPolicy` and makes a delayed snapshot request queue; `tryTakeSnapshot` (called by the ChainDB after each copy to the ImmutableDB) enqueues a request when the policy says so, and a background thread serves it, writes the snapshot and trims the old temporary ones.
+**Delta:** M7.6.4b ports `initialize`, the `SnapshotManager` and the test internals, but `V2LedgerDB.try_take_snapshot` and `snapshot_request_queue` still raise `NotImplementedError` (6.4c), and `mk_ledger_db` traces no `ConfiguredSnapshotPolicy`.
+**Implications:** the library takes snapshots only through `take_snapshot_now`; the node keeps its legacy snapshot loop until 6.4c and 6.9. No block, transaction or tip verdict depends on when a snapshot is taken; the cadence and the trim against an 11.2.4 node's `ledger/` directory are a 6.4c devnet check.
+**Status:** open, M7.6.4c.
+**Discovered during:** M7.6.4b, LedgerDB initialize and replay
+
+## Storage — LedgerDB: the sqlite (store) backend cannot restore a snapshot yet
+
+**Spec reference:** none. Haskell: `Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.openStateRefFromSnapshot` and `snapshotManager` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/Backend.hs:67-86`), with the in-memory instance (`.../V2/InMemory.hs:282-305`) at 88ae3dbc.
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** every V2 backend restores a `StateRef` from a snapshot and has a `SnapshotManager`; the in-memory one reads the `tables` file into a fresh table.
+**Delta:** in M7.6.4b only the in-memory backend implements the two methods (`v2/in_memory.py`). The sqlite UTxO group of the single ledger store (`v2/sqlite_backend.py`) has no restore: its tables and the store must be rebuilt together before the backend opens (handle-style note §11), which is 6.4c. `MirrorResources` (`testing/store_mirror.py`) inherits the in-memory methods, so a restore through it does not seed its mirror store.
+**Implications:** a LedgerDB on the store backend opens from genesis and replays; none opens from a snapshot. The node does not use the LedgerDB yet (6.9).
+**Status:** open, M7.6.4c.
+**Discovered during:** M7.6.4b, LedgerDB initialize and replay

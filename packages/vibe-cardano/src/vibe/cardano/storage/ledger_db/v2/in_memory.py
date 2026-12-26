@@ -45,7 +45,17 @@ writes nothing; the walk over the table is the price, as Haskell's
 default) decodes a stored value for the read state's era. The era-boundary
 golden (``tests/conformance/storage/test_ledger_db_v2_txout_upgrade.py``)
 checks both against the Haskell translations of the golden ledger states.
-``takeHandleSnapshot`` and ``openStateRefFromSnapshot`` are plan module 6.4.
+
+Snapshots (m7.6.4b): ``takeHandleSnapshot`` writes the handle's whole table,
+as stored, through :func:`~vibe.cardano.storage.ledger_db.snapshots.in_memory_take_handle_snapshot`;
+``openStateRefFromSnapshot`` is ``loadSnapshot`` followed by a fresh handle on
+the loaded table; :func:`in_memory_snapshot_manager` is the backend's
+``snapshotManager``. Haskell's handle holds the resources' ``SomeHasFS``
+(``Resources (SomeHasFS m)``); here the file system and the codec (the
+``SerializeTablesWithHint`` instance) reach the resources through
+:meth:`InMemoryResources.snapshot_manager` or
+:meth:`InMemoryResources.open_state_ref_from_snapshot`, so ``mk_resources``
+keeps its signature.
 
 This backend is the model and test backend, not the node's: ``read_range``
 merges a sorted overlay with a cached sorted key list of the base under the
@@ -67,6 +77,7 @@ from pathlib import Path
 from typing import Any
 
 from vibe.cardano.consensus.block.real_point import RealPoint
+from vibe.cardano.storage.ledger_db import snapshots as sn
 from vibe.cardano.storage.ledger_db.api import (
     Diff,
     DiskSnapshot,
@@ -89,6 +100,8 @@ __all__ = [
     "InMemoryArgs",
     "InMemoryHandle",
     "InMemoryResources",
+    "SnapshotsNotConfiguredError",
+    "in_memory_snapshot_manager",
     "new_in_memory_ledger_tables_handle",
 ]
 
@@ -401,13 +414,19 @@ class InMemoryHandle[L]:
             start = last
 
     def take_handle_snapshot(self, state: L, name: str) -> int | None:
-        """Write the ``tables`` file of a snapshot: plan module 6.4.
+        """Write ``<name>/tables`` with this version's whole table; return its CRC-32.
+
+        ``state`` is the hint. The values are written as stored (Haskell's
+        ``readAll`` of an InMemory handle is the ``Data.Map`` itself, so no
+        ``decode`` hook runs); the codec's ``encode_tables_with_hint`` orders
+        them.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory.implTakeHandleSnapshot`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/InMemory.hs:154-167).
         """
-        raise NotImplementedError(
-            "ledger snapshots: plan module 6.4 (m7.6.4-ledgerdb-snapshots-replay)"
-        )
+        has_fs, codec = self._res._snapshot_io()
+        with ordered(LockLevel.L3_LEAF, self._tables.lock):
+            values = dict(self._tables.items(self._live()))
+        return sn.in_memory_take_handle_snapshot(has_fs, codec, values)(state, name)
 
     @property
     def tables_size(self) -> int:
@@ -428,6 +447,42 @@ def new_in_memory_ledger_tables_handle[L](
     """
     tables = _Tables(values)
     return InMemoryHandle(res, tables, tables.root)
+
+
+class SnapshotsNotConfiguredError(Exception):
+    """A snapshot was taken before the resources were given a file system and a codec.
+
+    vibe-only: Haskell's InMemory resources are the ``SomeHasFS`` itself
+    (V2/InMemory.hs:288), so the case cannot arise there.
+    """
+
+
+def in_memory_snapshot_manager(
+    codec: sn.SnapshotCodec[Any, Any], tracer: sn.SnapshotTracer, has_fs: Any
+) -> sn.SnapshotManager[StateRef[Any]]:
+    """The in-memory backend's ``SnapshotManager`` over ``StateRef`` s.
+
+    ``listSnapshots = defaultListSnapshots fs``, ``deleteSnapshotIfTemporary =
+    defaultDeleteSnapshotIfTemporary fs tracer`` and ``takeSnapshot =
+    implTakeSnapshot ccfg tracer fs``: the state file of ``state st``, then the
+    tables through ``takeHandleSnapshot (tables st)``, then ``meta``
+    (:func:`~vibe.cardano.storage.ledger_db.snapshots.take_snapshot`).
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory.snapshotManager`` and ``implTakeSnapshot`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/InMemory.hs:173-227).
+    """
+
+    def take(suffix: str | None, st: StateRef[Any]) -> tuple[DiskSnapshot, RealPoint] | None:
+        return sn.take_snapshot(
+            has_fs, codec, tracer, suffix, st.state, st.tables.take_handle_snapshot
+        )
+
+    return sn.SnapshotManager(
+        list_snapshots=lambda: sn.default_list_snapshots(has_fs),
+        delete_snapshot_if_temporary=lambda ds: sn.default_delete_snapshot_if_temporary(
+            has_fs, tracer, ds
+        ),
+        take_snapshot=take,
+    )
 
 
 class InMemoryResources:
@@ -456,6 +511,9 @@ class InMemoryResources:
         # Handle ids queued by finalizers: ``deque.append`` takes no lock.
         self._leaked: collections.deque[int] = collections.deque()
         self.released = False
+        # The LedgerDB's file system and snapshot codec (``Resources (SomeHasFS m)``).
+        self._snap_fs: Any = None
+        self._snap_codec: sn.SnapshotCodec[Any, Any] | None = None
 
     # --- bookkeeping ---------------------------------------------------------------
 
@@ -482,6 +540,16 @@ class InMemoryResources:
             except IndexError:
                 return
             self._tracer(TraceLedgerTablesHandleLeaked(hid))
+
+    def _snapshot_io(self) -> tuple[Any, sn.SnapshotCodec[Any, Any]]:
+        if self._snap_fs is None or self._snap_codec is None:
+            raise SnapshotsNotConfiguredError(
+                "the in-memory resources have no snapshot file system and codec"
+            )
+        return self._snap_fs, self._snap_codec
+
+    def _use_snapshot_io(self, codec: sn.SnapshotCodec[Any, Any], has_fs: Any) -> None:
+        self._snap_fs, self._snap_codec = has_fs, codec
 
     def _decode_all(self, state: Any, out: dict[Any, Any]) -> dict[Any, Any]:
         dec = self._decode
@@ -513,12 +581,31 @@ class InMemoryResources:
         return StateRef(state, handle)
 
     def open_state_ref_from_snapshot(
-        self, snapshot: DiskSnapshot
+        self, tracer: Any, codec: sn.SnapshotCodec[Any, Any], has_fs: Any, snapshot: DiskSnapshot
     ) -> tuple[StateRef[Any], RealPoint] | SnapshotFailure:
-        """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.openStateRefFromSnapshot`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/Backend.hs:67-77)."""
-        raise NotImplementedError(
-            "ledger snapshots: plan module 6.4 (m7.6.4-ledgerdb-snapshots-replay)"
-        )
+        """``loadSnapshot trcr ccfg shfs ds``, then a handle on the loaded table.
+
+        The failures are ``loadSnapshot``'s, in its order
+        (:func:`~vibe.cardano.storage.ledger_db.snapshots.load_snapshot`); a
+        missing ``state`` or ``tables`` file raises ``FsError`` as Haskell's
+        ``withFile`` throws. The new handle traces through these resources'
+        tracer (``tracer`` is Haskell's V2 tracer, which is the same one).
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.openStateRefFromSnapshot`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/Backend.hs:67-77), the InMemory instance (V2/InMemory.hs:301-302) and ``loadSnapshot`` (V2/InMemory.hs:231-275).
+        """
+        self._use_snapshot_io(codec, has_fs)
+        loaded = sn.load_snapshot(has_fs, codec, snapshot)
+        if not isinstance(loaded, sn.LoadedSnapshot):
+            return loaded
+        h: LedgerTablesHandle[Any] = new_in_memory_ledger_tables_handle(self, loaded.tables)
+        return StateRef(loaded.state, h), loaded.point
+
+    def snapshot_manager(
+        self, codec: sn.SnapshotCodec[Any, Any], snap_tracer: sn.SnapshotTracer, has_fs: Any
+    ) -> sn.SnapshotManager[StateRef[Any]]:
+        """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.snapshotManager`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/Backend.hs:79-86), the InMemory instance (V2/InMemory.hs:303-304)."""
+        self._use_snapshot_io(codec, has_fs)
+        return in_memory_snapshot_manager(codec, snap_tracer, has_fs)
 
     def compact_to(self, anchor: StateRef[Any]) -> None:
         """Move the base of the anchor's table to the anchor's version (rerooting), eagerly.
