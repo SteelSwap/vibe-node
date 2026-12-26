@@ -104,7 +104,8 @@
    "primary-index": 20781,
    "reencode": 3558963,
    "slot": 3558963,
-   "tx": 5889774
+   "tx": 5889774,
+   "txout": 19664815
   },
   "eras": {
    "Alonzo": {
@@ -121,6 +122,17 @@
     "tuples_sha256": "d067e5cfdb94fee06148c2c08a371dcb9a42b587d2974af6baa39960b75f7379",
     "tx_bytes": 4420,
     "txids_sha256": "bce289cae05bc82c56e209cd3c765d54c9da0a8d8dce3b108c21857fe4e60a71",
+    "txouts": {
+     "array_form": 7,
+     "bytes": 371,
+     "collateral_returns": 0,
+     "datum_hashes": 0,
+     "inline_datums": 0,
+     "map_form": 0,
+     "outputs": 7,
+     "ref_scripts": 0,
+     "sha256": "f3cf2bd4a074de7832adea0a8a68b3c091b4b86d32764ee337d96bd2d03e389d"
+    },
     "txs": 4
    },
    "Babbage": {
@@ -137,6 +149,17 @@
     "tuples_sha256": "46fdd6d328b316d91aaeac545a8237fe75eaa584170c008fc8525afcdab4184e",
     "tx_bytes": 6842195057,
     "txids_sha256": "e3fff9b67a17095570dc01f24ad347e914f2c450088935e1bbf1dd4cfeeac963",
+    "txouts": {
+     "array_form": 8288366,
+     "bytes": 2760514260,
+     "collateral_returns": 1105105,
+     "datum_hashes": 232484,
+     "inline_datums": 6154219,
+     "map_form": 11376442,
+     "outputs": 18559703,
+     "ref_scripts": 22497,
+     "sha256": "e430ee3951582863592ce60dcd61f31a33812d3e28443fb6c05287f547831669"
+    },
     "txs": 4820144
    },
    "Conway": {
