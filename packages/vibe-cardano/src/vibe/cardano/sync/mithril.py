@@ -10,13 +10,15 @@ primary and secondary files as they are. Nothing is copied or re-encoded.
 What remains here is the state the legacy node derives from such a database
 at boot, each part owned by the system that deletes it:
 
-* :func:`bootstrap_ext_ledger_state`: the newest usable ledger snapshot and
-  its ``HeaderState`` replayed over the ImmutableDB headers after it
+* :func:`bootstrap_ext_ledger_state`: the newest usable ledger snapshot's
+  typed ``ExtLedgerState`` (``readExtLedgerState``, 3.14a's decoder), the
+  source of the ledger view (M7.3.11b), and its ``HeaderState`` replayed over
+  the ImmutableDB headers after it
   (:mod:`vibe.cardano.consensus.ledger.header_replay`, M7.3.14b). Deleted by
   M7.6.9 (Haskell's ``LedgerDB.openDB``).
-* :func:`bootstrap_protocol_params`, :func:`bootstrap_delegation_state`,
-  :func:`bootstrap_stake_distribution`: positional reads of the Haskell
-  ledger snapshot in ``ledger/<slot>/state``. Deleted by M7.4.26 / M7.6.4.
+* :func:`bootstrap_protocol_params`, :func:`bootstrap_delegation_state`:
+  positional reads of the Haskell ledger snapshot in ``ledger/<slot>/state``.
+  Deleted by M7.4.26 / M7.6.4.
 * :func:`ensure_mithril_anchor` and the ``mithril_anchor.json`` marker: the
   slot ``sync/replay.py`` starts its ``cred_stakes`` replay after.
   TODO(chaindb-ledgerdb: delete with replay.py).
