@@ -3612,6 +3612,35 @@ path calls this code before checkpoint C2.
   EPOCH runs them through `setFreshDRepPulsingState`), HARDFORK M7.4.23b's and TICK
   M7.4.24's (next sections).
 
+**Verification (wave V).** Every Imp case of Conway `EpochSpec`, `SnapSpec` and
+`HardForkSpec` at cardano-ledger 8af7a3a9 is now transcribed. The new ones run in the
+Imp world of `test_ratify_active_voting_stake.py`, with `passEpoch` as one TICK inside the
+epoch (solidify, then NEWEPOCH's `predictFuturePParams`, which `nextEpochPParams` reads
+at the boundary) followed by the boundary, and with RATIFY and ENACT inside the pulsers
+EPOCH builds:
+
+* `conway/test_epoch_spec_imp_gov.py` (13): `EpochSpec` :63-84, :85-106, :108-140,
+  :355-391, :402-403 (three amounts), :405-411, :412-414 with :451-486, :498-562
+  (`GovInfoEvent`), and the three `disableInConformanceIt` DRep-expiry cases (:150-186,
+  :189-239, :240-337), which are Haskell's behaviour where the formal spec disagrees
+  (formal-ledger-specifications issues 923 and 926). The transactions' DRep-expiry
+  steps run through vibe's own LEDGER helpers (`update_dormant_drep_expiries`,
+  `update_voting_drep_expiries`, `compute_drep_expiry`).
+* `conway/test_snap_spec_imp.py` (7): the four `SnapSpec` cases built on proposals
+  (:168-181, :188-198, :206-211, :213-220) join the three that were already there.
+* Mutations of `epoch.py` (made in a scratch script, not committed), each failing at
+  least one of these tests: unclaimed deposits for every removed proposal, the current
+  parameters kept instead of `nextEpochPParams`, enacted withdrawals not paid, the
+  removed and expired fields of `GovInfoEvent` swapped, `updateNumDormantEpochs` with
+  `<` and never counting, and the pulser ignoring the proposal deposits. The guard that
+  keeps a bumped expiry when it would fall before the current epoch is not reached by
+  these Imp cases; `test_govcert_rules.py` covers it.
+
+M7.4.23 stays "merged" for now. Still held: the devnet PV 10 to 11 `HardForkInitiation`
+scenario against the Haskell node's `DebugNewEpochState` (M7.0.12, which needs the devnet
+host), and the NEWEPOCH oracle vectors with proposals, which need a gov-state mutation
+in `epoch_boundary_mutations` (rows in the milestones held-off table).
+
 ### Conway HARDFORK (m7.4.23b)
 
 `eras.conway.rules.hard_fork` ports `Cardano.Ledger.Conway.Rules.HardFork` (HardFork.hs:47-118)
