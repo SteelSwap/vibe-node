@@ -22,9 +22,9 @@ import logging
 from typing import Any
 
 from vibe.cardano.network.chainsync import CHAIN_SYNC_N2C_ID
-from vibe.cardano.network.local_txsubmission import LOCAL_TX_SUBMISSION_ID
 from vibe.cardano.network.node_to_client.local_state_query.server import LOCAL_STATE_QUERY_ID
 from vibe.cardano.network.node_to_client.local_tx_monitor.server import LOCAL_TX_MONITOR_ID
+from vibe.cardano.network.node_to_client.local_tx_submission.server import LOCAL_TX_SUBMISSION_ID
 from vibe.cardano.network.node_to_node import (
     DEFAULT_MINI_PROTOCOL_PARAMETERS,
     node_to_node_protocols,
@@ -42,6 +42,7 @@ from vibe.core.multiplexer import (
 
 __all__ = [
     "N2C_PROTOCOL_IDS",
+    "run_local_tx_submission_server",
     "setup_n2c_mux",
     "run_n2n_server",
     "run_n2c_server",
@@ -401,6 +402,64 @@ async def _local_state_query_unavailable(channel: MiniProtocolChannel) -> None:
     )
 
 
+def _trace_local_tx_submission(ev: Any) -> None:
+    """The node's ``localTxSubmissionServerTracer`` (``TraceLocalTxSubmissionServerEvent``), at debug level."""
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug("LocalTxSubmissionServer %r", ev)
+
+
+async def _ready(value: Any) -> Any:
+    """``pure value``: the peer's ``m (LocalTxSubmissionServer ...)``."""
+    return value
+
+
+async def run_local_tx_submission_server(
+    channel: Any,
+    mempool: Any,
+    *,
+    codec: Any = None,
+    tracer: Any = _trace_local_tx_submission,
+) -> None:
+    """``aTxSubmissionServer`` over the node's mempool: one run of N2C mini-protocol 6.
+
+    Haskell (ouroboros-consensus 88ae3dbc,
+    ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Network/NodeToClient.hs):
+    ``aTxSubmissionServer`` (:455-465), ``runPeer tracer cTxSubmissionCodec
+    channel (localTxSubmissionServerPeer (pure hTxSubmissionServer))``, with
+    ``hTxSubmissionServer = localTxSubmissionServer tracer getMempool``
+    (``mkHandlers``, :132-141), registered as ``localTxSubmissionProtocol``
+    of the ``responder`` (:499-520).
+
+    ``codec`` defaults to the node's ``cTxSubmissionCodec``,
+    :func:`vibe.cardano.mempool.node_ledger.node_codec_local_tx_submission`
+    (the production ``GenTx`` decoder; a refusal of the fail-closed mempool
+    gets no reply). Tests inject another. Each run has its own registry for
+    the thread a blocking ``addLocalTxs`` runs in (``vibe.cardano.consensus.
+    miniprotocol.local_tx_submission.server``); it closes when the run ends.
+    ``runPeer``'s ``TraceSendRecv`` is not ported, as for local tx-monitor.
+
+    Raises:
+        DecoderFailure: the client's bytes are not a message of ``StIdle``
+            (a wrong head at once; a ``GenTx`` that does not decode).
+        MempoolFailClosedNoReply: the fail-closed mempool refused the tx.
+    """
+    from vibe.cardano.consensus.miniprotocol.local_tx_submission.server import (
+        local_tx_submission_server,
+    )
+    from vibe.cardano.mempool.node_ledger import node_codec_local_tx_submission
+    from vibe.cardano.network.node_to_client.local_tx_submission import server as lts_server
+    from vibe.core.resource_registry import with_registry
+
+    if codec is None:
+        codec = node_codec_local_tx_submission()
+    with with_registry() as registry:
+        await lts_server.local_tx_submission_server_peer(
+            codec,
+            channel,
+            _ready(local_tx_submission_server(tracer, mempool, registry)),
+        )
+
+
 def _n2c_responders(
     channels: dict[int, MiniProtocolChannel],
     chain_db: Any,
@@ -420,13 +479,13 @@ def _n2c_responders(
     (ouroboros-consensus-diffusion Ouroboros/Consensus/Network/NodeToClient.hs:499-520).
     ``version`` and ``block_version`` are the agreed ``NodeToClientVersion``
     and its ``BlockNodeToClientVersion`` (Node.hs:795-802); they pick the codecs.
-    Local state-query (m7.8.12c) and local tx-monitor (m7.8.11a) are the M7
-    ports; chain-sync and tx-submission are still the pre-M7 bodies, whose
-    ports are m7.8.14 and m7.8.10.
+    Local tx-submission (m7.8.10b), local state-query (m7.8.12c) and local
+    tx-monitor (m7.8.11a) are the M7 ports; chain-sync is still the pre-M7
+    body, whose port is m7.8.14.
     """
     from vibe.cardano.network.local_chainsync_protocol import create_local_chainsync_server
-    from vibe.cardano.network.local_txsubmission_protocol import run_local_tx_submission_server
     from vibe.cardano.network.node_to_client.local_tx_monitor import server as ltm_server
+    from vibe.core.resource_registry import with_registry
 
     responders: list[tuple[str, Any]] = []
 
@@ -441,28 +500,19 @@ def _n2c_responders(
     else:
         logger.warning("N2C local chain-sync: skipped (no ChainDB available)")
 
-    # Local tx-submission server (protocol 6): addLocalTxs on the node's
-    # mempool (MiniProtocol/LocalTxSubmission/Server.hs:30-36), which rejects
-    # every tx until M7.8.9 (vibe.cardano.mempool.node_ledger). Each run has
-    # its own registry for the thread the blocking add runs in.
-    from vibe.cardano.mempool.node_ledger import submit_local_tx
-    from vibe.core.resource_registry import with_registry
-
-    async def _local_tx_submission() -> None:
-        with with_registry() as registry:
-
-            async def _submit(era_id: int, tx_bytes: bytes) -> bytes | None:
-                if mempool is None:
-                    from vibe.cardano.serialization import legacy_cbor
-
-                    return legacy_cbor.dumps("mempool not available")
-                return await submit_local_tx(mempool, registry, era_id, tx_bytes)
-
-            await run_local_tx_submission_server(
-                channels[LOCAL_TX_SUBMISSION_ID], validate_tx=_submit
+    # Local tx-submission server (protocol 6): aTxSubmissionServer over the
+    # node's mempool (NodeToClient.hs:455-465). In production the node always
+    # passes a mempool (run.py); without one (tests of the listener alone) the
+    # responder is skipped, as local tx-monitor is.
+    if mempool is not None:
+        responders.append(
+            (
+                "n2c-local-txsubmission",
+                lambda: run_local_tx_submission_server(channels[LOCAL_TX_SUBMISSION_ID], mempool),
             )
-
-    responders.append(("n2c-local-txsubmission", _local_tx_submission))
+        )
+    else:
+        logger.warning("N2C local tx-submission: skipped (no mempool available)")
 
     # Local state-query server (protocol 7): aStateQueryServer, ``withRegistry
     # $ \rr -> Stateful.runPeer cStateQueryCodec channel StateIdle
@@ -511,7 +561,8 @@ def _n2c_responders(
     # Each run has its own registry for the threads a waiting acquire runs
     # in; it closes when the run ends. In production the node always passes a
     # mempool (run.py); without one (tests of the listener alone) the
-    # responder is skipped, as chain-sync is without its ChainDB.
+    # responder is skipped, as local tx-submission is (and chain-sync without
+    # its ChainDB).
     if mempool is not None:
         from vibe.cardano.consensus.hardfork.cardano.node_to_client_versions import (
             CARDANO_NODE_TO_CLIENT_VERSION_19,

@@ -124,10 +124,12 @@ sequenceDiagram
   as the local inbound governor restarts it (`InboundGovernor.hs:458-470`), so a client can run a protocol again
   after its `MsgDone`.
 - Every connection is one task the listener tracks; on shutdown it cancels them.
-- Local tx-monitor (9) runs the M7 port (m7.8.11a, [below](#localtxmonitor-server-m7811a)), and local
-  state-query (7) runs it when the listener has the node's `TopLevelConfig` and an M7 ChainDB (m7.8.12c,
-  [below](#localstatequery-on-the-listener-m7812c)); the local chain-sync and tx-submission server bodies are
-  still the pre-M7 ones until their ports (m7.8.10, m7.8.14) are wired.
+- Local tx-submission (6) and local tx-monitor (9) run the M7 ports (m7.8.10b,
+  [below](#localtxsubmission-server-and-the-applytxerr-codec-m7810ab); m7.8.11a,
+  [below](#localtxmonitor-server-m7811a)); both are registered only when the listener has a mempool, which the node
+  always passes. Local state-query (7) runs the M7 port when the listener has the node's `TopLevelConfig` and an M7
+  ChainDB (m7.8.12c, [below](#localstatequery-on-the-listener-m7812c)), and fails closed until then. The local
+  chain-sync server body is still the pre-M7 one until its port (m7.8.14) is wired.
 
 Three behaviours no spec states, all followed from Haskell and recorded in the
 [gap analysis](../../specs/gaps/miniprotocols_n2c.md): the magic is a `Word32` although the CDDL says `uint`; version
@@ -250,7 +252,7 @@ flowchart LR
   PT["network/block.py<br/>encode_point / read_point"] --> LSQ
   BIN["binary/ reader + encoder<br/>(cborg rules)"] --> DRV
   DRV --> LTS & LTM & LSQ
-  LTS -.-> S10["LTS server (m7.8.10)"]
+  LTS --> S10["LTS server (m7.8.10b, live)"]
   LTM --> S11["LTM server (m7.8.11a, live)"]
   LSQ --> S12["LSQ server (m7.8.12, live)"]
   Q86["HFC query codecs (m7.8.6)"] -.-> LSQ
@@ -309,13 +311,13 @@ sequenceDiagram
     M->>M: connection closed, no reply
 ```
 
-The flat pre-M7 modules `network/local_txsubmission*.py` still back the running server; the server module
-m7.8.10 switches to the new codec and deletes them. `local_txmonitor*.py` was deleted by m7.8.11a and
-`local_statequery*.py` by m7.8.12c.
+No flat pre-M7 module backs an N2C state-query, tx-submission or tx-monitor server any more:
+`local_txmonitor*.py` was deleted by m7.8.11a, `local_statequery*.py` by m7.8.12c and `local_txsubmission*.py` by
+m7.8.10b.
 
-## LocalTxSubmission server and the `ApplyTxErr` codec (m7.8.10a)
+## LocalTxSubmission server and the `ApplyTxErr` codec (m7.8.10a/b)
 
-Part a (library only, not yet wired into the N2C mux) ports the server and the reply payload. A client sends
+Part a ports the server and the reply payload; part b wires them into mini-protocol 6 of the running listener. A client sends
 `MsgSubmitTx [0, gentx]`. The server adds the transaction to the mempool on behalf of a local client and answers
 `MsgAcceptTx [1]` or `MsgRejectTx [2, ApplyTxErr]`. The rejection is the structured hard fork `ApplyTxErr`, never an
 exception text. A transaction that does not decode is not a rejection: the codec fails, the run ends with
@@ -382,10 +384,62 @@ plus the golden harness and the CDDL lane:
   while other coroutines run, until a sync frees room.
 * The CDDL lane validates every frame the server writes against `local-tx-submission.cddl`.
 
-Still open (m7.8.10b): wiring into the N2C responder, deleting `network/local_txsubmission*.py` and
-`_validate_and_add_tx`, flipping the `n2c_submit` xfail once m7.1.13/m7.1.10 decode the `GenTx`, and the
-devnet runs: the `cardano-cli transaction submit` differential, the short-signature probe, full-mempool blocking
-against a live node and the `MempoolTxTooSlow` soft-timeout rejection.
+### Wired into the node (m7.8.10b)
+
+Mini-protocol 6 of every N2C connection runs Haskell's `aTxSubmissionServer`
+(`Ouroboros/Consensus/Network/NodeToClient.hs:455-465`): `runPeer cTxSubmissionCodec channel
+(localTxSubmissionServerPeer (pure (localTxSubmissionServer tracer mempool)))` over the node's M7 mempool. The function
+is `vibe.cardano.node.inbound_server.run_local_tx_submission_server`; `_n2c_responders` registers it, and each run has
+its own `ResourceRegistry` for the thread a blocking add runs in. The pre-M7 body (`network/local_txsubmission.py`,
+`local_txsubmission_protocol.py`, a flat `[0, era, bytes]` codec) and its CBOR text reasons
+(`node_ledger.submit_local_tx`, `"mempool not available"`) are deleted. The constant `LOCAL_TX_SUBMISSION_ID = 6`
+(`localTxSubmissionMiniProtocolNum`, cardano-diffusion `NodeToClient.hs:127`) now lives in
+`network/node_to_client/local_tx_submission/server.py`. `runPeer`'s `TraceSendRecv` is not ported, as for
+LocalTxMonitor; `TraceReceivedTx` goes to the node's debug log.
+
+```mermaid
+flowchart LR
+  R["_n2c_responders<br/>(mempool given)"] --> W["run_local_tx_submission_server<br/>(aTxSubmissionServer)"]
+  W --> C["node_codec_local_tx_submission<br/>(cTxSubmissionCodec, production GenTx)"]
+  W --> P["local_tx_submission_server_peer<br/>(runPeer + localTxSubmissionServerPeer)"]
+  P --> S["local_tx_submission_server<br/>(consensus) → addLocalTxs"]
+  C -. "MempoolFailClosed" .-> X["MempoolFailClosedNoReply:<br/>run ends, mux closes, no reply"]
+```
+
+On the wire:
+
+* a frame whose head is wrong for `StIdle` closes the connection at once (the prefix check);
+* a `GenTx` that does not decode closes the connection with no reply (`DecoderFailure`). On this base the m7.1.13
+  `GenTx` decoder is still a stub, whose `NotImplementedError` also closes the connection with no reply; the
+  production decoder takes over with no change here;
+* the only `MsgRejectTx` payload the node can send is `encodeNodeToClient` of a `HardForkApplyTxErr`;
+* **the fail-closed rule.** While the mempool fails closed (until M7.8.9), it refuses every transaction with the
+  vibe-only `MempoolFailClosed`. The node cannot state Haskell's answer for such a tx, so the node's reject encoder
+  (`node_ledger.encode_node_apply_tx_err`) raises `MempoolFailClosedNoReply` instead: the run ends with nothing
+  written and the mux closes the connection. No non-Haskell reject bytes exist anywhere;
+* `MsgAcceptTx [1]` as soon as the mempool admits a tx (none does until M7.8.9; a test instance proves the path).
+
+**The short-signature guard.** The node's codec is the production `GenTx` codec (`serialization.gentx`), never the
+envelope decoder `decode_wire_gentx`, which reads only the envelope and the body hash and so would let a 63-byte
+signature through. `test_no_n2c_path_accepts_a_short_signature` runs the nine frames a live 11.2.4 node closed on
+through the node's codec over a mempool that admits everything: none gets a reply. The same frames under the envelope
+decoder get `8101`, which the test asserts as the documented hazard.
+
+**Evidence (b).** `packages/vibe-cardano/tests/network/n2c/test_local_tx_submission_wiring.py` (the live node's
+`8101` for `control_valid` through an accepting test mempool; `82 02 ‖ ApplyTxErr_WrongEraShelley` for a golden
+rejection; no reply from the fail-closed mempool; a full mempool holding the reply while the loop runs until a removal
+frees room; indefinite arrays; the short-signature guard) and
+`packages/vibe-cardano/tests/network/n2c/test_n2c_server_cutover.py` over the running listener's socket (wrong heads
+`82 05`, `83 00`, `81 00`, `82 03` close at once; the pre-M7 flat frame is a codec failure, not a text reject; all 12
+frozen frames get no reply and EOF, and the listener serves the next connection; `MsgDone` restarts the responder). The
+tx differential's `n2c` sink now runs this function in process (`txdiff.in_process_n2c_transport`).
+
+Still open, in other modules: the `GenTx` payload (m7.1.13; its merge flips the `n2c_submit` codec xfail and the
+undecodable `n2c-*` differential kinds), the era `ApplyTxError` payloads (m7.4.21), the Cardano
+`LedgerSupportsMempool` that ends the fail-closed rule (m7.8.9), and the devnet runs: the `cardano-cli transaction
+submit` differential (M7.8.17), the short-signature probe `infra/ledger-oracle/scripts/n2c_submit.py` pointed at
+the vibe socket, full-mempool blocking and the `MempoolTxTooSlow` soft timeout against a live node, and the live
+protocol-6 bad-prefix differential (VNODE-729).
 
 ## LocalTxMonitor server (m7.8.11a)
 
