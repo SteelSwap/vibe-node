@@ -243,7 +243,7 @@ is written even for an era disabled at the version. Every version branch is port
 (`HardForkEncoderFutureEra`, for the later era of a mismatch). The era payload is a hook. Shelley through Conway
 call the ledger's `ApplyTxError.to_cbor`/`from_cbor` at the era's `eraProtVerLow`. Both are stubs until m7.4.21
 and raise `NotImplementedError`. Byron raises `ByronBlockNotSupported` (DEFER-LOW) and Dijkstra `UnsupportedEra`.
-The `GenTx` codec is m7.1.13's (`serialization/gentx.py`, still a stub) and is injected into the codec.
+The `GenTx` codec is m7.1.13a's (`serialization/gentx.py`: Conway registered, the other Shelley-based eras raise `NotImplementedError` naming their owner) and is injected into the codec.
 
 **The thread bridge.** `addTx` blocks its thread while the mempool is full. So each submission's add runs in a
 thread of the caller's `ResourceRegistry` through m7.8.7b's `call_in_registry_thread`. The reply waits until the
@@ -261,8 +261,9 @@ plus the golden harness and the CDDL lane:
   the ledger's bytes, and re-encode identically.
 * Through the consensus server, the three frames the live node answered produce its exact `answer_hex`
   (`8101`, `8202…`).
-* All 12 frozen `MsgSubmitTx` frames decode to era 6, tag 24 and the row's tx bytes. The `GenTx` envelope decoder
-  is injected here, because the 1.13 codec is a stub.
+* All 12 frozen `MsgSubmitTx` frames decode to era 6, tag 24 and the row's tx bytes with the envelope decoder.
+  With m7.1.13a's `decode_gentx` (the default codec's) they split as the live node split them: the nine it closed
+  on fail at the oracle's offset, the three it answered decode with its TxId.
 * `prop_channel` (ouroboros-network `LocalTxSubmission/Test.hs:153-176`) passes, as do the decoder-failure,
   end-of-input and `MsgDone`-with-trailing-bytes cases.
 * Every local `addTx` in the 60 Haskell mempool scripts (8.7a's vectors) goes through the server: 94 accepted,

@@ -20,6 +20,12 @@ The mempool isn't just a passive queue — it actively maintains its state. When
 
 This "scrubbing" happens every time the chain tip changes, including when the node switches to a fork: every waiting transaction is re-validated against the new tip, and the ones that are no longer valid are dropped. The mempool does not pick up transactions from blocks on an abandoned branch; those have to be resubmitted or relayed again.
 
+## Which Transaction Is It?
+
+A transaction in the mempool is known by its **id**: the hash of the bytes of its body exactly as they were sent, not of the whole transaction and not of a re-encoding. Two copies of the same transaction with different signatures, or written with a different CBOR layout around the body, have the same id. This is the id that tx-submission peers announce, that `MsgHasTx` asks about and that a block's transactions are removed by.
+
+A transaction whose bytes do not decode never reaches the mempool at all. Decoding happens in the network codec, so a broken transaction (a signature a byte too short, a wrong tag, an unknown era) is a protocol failure that ends the connection; it is not a mempool rejection, and the wallet gets no `MsgRejectTx`. Only a transaction that decodes is checked against the ledger rules and, if it fails them, rejected with a reason. A transaction sent with another era's index than the ledger's is decoded again as a transaction of the ledger's era before it is checked; only if that fails is it rejected as from the wrong era. (vibe-node's codecs for this are in `serialization/gentx.py`, m7.1.13a; the mempool and the protocols switch to them in M7.6, M7.8.7, M7.8.9 and M7.8.10.)
+
 ## How It Connects
 
 - Transactions enter the mempool from [**miniprotocols**](miniprotocols.md) — tx-submission (from peers) and local tx-submission (from wallets). In vibe-node today, only local tx-submission feeds the mempool. Transactions from peers are pulled and acknowledged as the Haskell node does, but they are dropped until the validating mempool and its tx-submission writer land.

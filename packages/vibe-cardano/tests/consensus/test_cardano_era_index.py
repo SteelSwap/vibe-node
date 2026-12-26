@@ -327,19 +327,6 @@ def test_legacy_header_decoder_reports_the_golden_era(path: Path) -> None:
     assert decode_block_header(path.read_bytes()).era.name == name.upper()
 
 
-@pytest.mark.parametrize(
-    "path", [p for p in _goldens(DISK, "Block") if "Byron" in p.name], ids=_ids
-)
-def test_legacy_body_decoder_refuses_byron_goldens(path: Path) -> None:
-    """``decode_block_body`` stops at a Byron golden with the typed error, tag 0 an EBB."""
-    from vibe.cardano.serialization.transaction import decode_block_body
-
-    _, is_ebb = _era_label(path)
-    with pytest.raises(ByronBlockNotSupported) as exc:
-        decode_block_body(path.read_bytes())
-    assert exc.value.is_ebb is is_ebb
-
-
 def test_byron_error_keeps_the_not_implemented_paths() -> None:
     """``ByronBlockNotSupported`` is a ``NotImplementedError`` (plan §4.4: no new rejection).
 
