@@ -168,6 +168,48 @@ CASES: dict[str, Case] = {
         ),
         False,
     ),
+    # Scripts from reference inputs (getBabbageScriptsProvided): spent and minted.
+    "v2_spend_via_reference_script": Case(
+        "pv10",
+        lambda snap: C.tx(snap, [Use(SPEND_SCRIPT["v2"], spend="v2", via_reference=True)]),
+        True,
+    ),
+    "v3_spend_via_reference_script": Case(
+        "pv10",
+        lambda snap: C.tx(snap, [Use(SPEND_SCRIPT["v3"], spend="v3", via_reference=True)]),
+        True,
+    ),
+    "v3_mint_via_reference_script": Case(
+        "pv10", lambda snap: C.tx(snap, [Use(MINT_ALWAYS[V3], via_reference=True)]), True
+    ),
+    "v3_mint_via_reference_script_fails": Case(
+        "pv10", lambda snap: C.tx(snap, [Use(V3_FAIL, via_reference=True)]), False
+    ),
+    "v3_mint_via_reference_script_on_a_spent_input_fails": Case(
+        "pv10",
+        lambda snap: C.tx(snap, [Use(V3_FAIL, via_reference=True, holder_spent=True)]),
+        False,
+    ),
+    # A certifying script: a stake registration with a deposit needs its witness.
+    "v3_certifying_reg_deposit_passes": Case(
+        "pv10", lambda snap: C.tx(snap, [Use(ALWAYS[V3], certify=True)]), True
+    ),
+    "v3_certifying_reg_deposit_fails": Case(
+        "pv10", lambda snap: C.tx(snap, [Use(V3_FAIL, certify=True)]), False
+    ),
+    # PV 11 (Conway/TxInfo.hs:512): a V3 script's TxInfo refuses a reference input that
+    # is also spent (BadTranslation ReferenceInputsNotDisjointFromInputs); V1/V2 have no
+    # such check, and UTXO's own disjointness rule stops at PV 10 (Babbage/Rules/Utxo.hs:222-228).
+    "v3_spent_input_also_referenced_pv11": Case(
+        "pv11",
+        lambda snap: C.tx(snap, [Use(SPEND_SCRIPT["v3"], spend="v3", also_referenced=True)]),
+        False,
+    ),
+    "v2_spent_input_also_referenced_pv11": Case(
+        "pv11",
+        lambda snap: C.tx(snap, [Use(SPEND_SCRIPT["v2"], spend="v2", also_referenced=True)]),
+        True,
+    ),
     **{
         f"batch6_{name}_pv11": Case("pv11", _mint(script), True)
         for name, script in BATCH6_SCRIPTS.items()
@@ -282,6 +324,13 @@ def test_phase2_verdict_and_failure_match_haskell(env: Env, name: str) -> None:
     assert answer.accepted is case.accepted, (answer.stage, answer.era_err_text)
     assert vibe.accepted is answer.accepted
     if answer.accepted:
+        # Not vacuous: an accepted transaction has a script for every redeemer (UTXOW's
+        # ExtraRedeemers), so vibe must have collected and run that many.
+        n_redeemers = len(cbor2.loads(tx)[1].get(5, {}))
+        ran = len(vibe.result.pwcs)  # type: ignore[union-attr]
+        if isinstance(vibe.result, Fails):
+            ran += len(vibe.result.failures)
+        assert ran == n_redeemers, (ran, n_redeemers)
         return
     assert answer.err_cbor is not None
     utxos = _utxos_failure(answer.err_cbor)
@@ -327,6 +376,11 @@ def test_every_failure_kind_is_covered() -> None:
         "bad_translation_v1_inline_datum",
         "budget_one_step_short",
         "cost_model_change_after",
+        "v3_mint_via_reference_script_fails",
+        "v3_mint_via_reference_script_on_a_spent_input_fails",
+        "v3_certifying_reg_deposit_fails",
+        "v3_spent_input_also_referenced_pv11",
+        "v2_spent_input_also_referenced_pv11",
     ):
         assert needed in names
 

@@ -1337,9 +1337,9 @@ Evidence (`packages/vibe-cardano/tests/plutus/ledger/test_txinfo_v3.py`):
 
 **Node-path reachability:** phase 1 of every Plutus V3 transaction once M7.5.10 wires the translation in (a `CollectErrors` `BadTranslation`, so the transaction is rejected, not run).
 
-**Implications:** without the rule vibe would accept, from version 11, a transaction Haskell rejects. No oracle operation computes the error from a transaction and a UTxO yet; the live check is held (`test_context_error_live`, VNODE-564) and the cardano-cli reject battery is M7.5.10's.
+**Implications:** without the rule vibe would accept, from version 11, a transaction Haskell rejects. The verdict is checked live through the 11.2.4 node's `applyTx` (M7.5.10's `test_phase2_haskell.py`): a PlutusV3 spend whose spent input is also a reference input is rejected at version 11 with `CollectErrors [BadTranslation (ReferenceInputsNotDisjointFromInputs ...)]` by both, and its PlutusV2 twin is accepted by both. The payload bytes (the `ContextError` encoder) and the per-case order checks of `test_context_error_live` (VNODE-564) stay held; the cardano-cli reject battery is M7.5.10's.
 
-**Status:** fixed (m7.5.9b); live check held (milestones.md, wave K, M7.5.9b).
+**Status:** fixed (m7.5.9b); verdict checked live (m7.5.10); payload bytes held (milestones.md, wave K, M7.5.9b).
 
 **Discovered during:** the Haskell fidelity review (PLU-12), M7.5.9b
 

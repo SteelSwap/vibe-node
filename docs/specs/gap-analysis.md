@@ -119,7 +119,7 @@ Entire epoch boundary subsystem is missing:
 **Status:** ADDRESSED for Conway (M7.5.9b, Plane VNODE-564; closes PLU-11 and PLU-12 with M7.5.9a)
 **Our code:** `ledger/eras/conway/tx_info_v3.py` (the V3 half of `Cardano.Ledger.Conway.TxInfo`) behind the contract `ledger/eras/conway/tx_info.py`, over the facade's `ledger_api_v3` types (the uplc fork's PlutusLedgerApi.V3, uplc#22). The old `plutus/context.py` (`build_v3`, `build_script_context_v3`, which used V1/V2's `ScriptPurpose`) is deleted.
 **Haskell:** `toPlutusTxInfo` of the V3 instance (Conway/TxInfo.hs:497-543), `toPlutusV3Args` (:742-767), `scriptPurposeToScriptInfo` (:769-777): the `ScriptInfo` has 6 constructors and `SpendingScript` carries the datum
-**Evidence:** all 26 PlutusV3 `translations.cbor` instances byte-identical to the 11.2.4 oracle's `toData`, so all 100 Conway instances now match; seven mutants fail goldens; 439 vibe-built and mutated V3 contexts get plutus-ledger-api's `fromData` verdict; the PV 11 disjointness rule is pinned against the Haskell source. Details: [Plutus gaps, script context](gaps/plutus.md#script-context-m759b-plutusv3-translation).
+**Evidence:** all 26 PlutusV3 `translations.cbor` instances byte-identical to the 11.2.4 oracle's `toData`, so all 100 Conway instances now match; seven mutants fail goldens; 439 vibe-built and mutated V3 contexts get plutus-ledger-api's `fromData` verdict; the PV 11 disjointness rule is pinned against the Haskell source, and its verdict is checked live through `applyTx` (M7.5.10). Details: [Plutus gaps, script context](gaps/plutus.md#script-context-m759b-plutusv3-translation).
 **Open:** the live `ContextError` check (an oracle operation, VNODE-564; M7.5.10's derived-snapshot fixture can now reach it through `applyTx`, as its `BadTranslation` case does) and the live devnet battery (M7.0.6 with M7.5.10); the `ContextError` CBOR encoder (M7.8.10).
 
 ### V2/V3 TxOut missing 4th field
@@ -134,7 +134,7 @@ Entire epoch boundary subsystem is missing:
 **Status:** ADDRESSED for Conway, not wired (M7.5.10, Plane VNODE-571; closes CRYPTO-17 and PLU-15)
 **Our code:** `ledger/eras/alonzo/plutus/collect.py` (`collectPlutusScriptsWithContext`, `getConwayScriptsNeeded`, `evalPlutusScripts`, `ConwayPlutusEvaluator`) over `ledger/core/plutus/evaluate.py` (`evaluatePlutusWithContext`, `runPlutusScript`, the `PlutusWithContext` CBOR, `CollectError`). The old `vibe.cardano.plutus` evaluator is deleted.
 **Haskell:** Alonzo/Plutus/Evaluate.hs:83-206, Conway/UTxO.hs:62-105, cardano-ledger-core Plutus/Evaluate.hs
-**Evidence:** 43 transactions through the 11.2.4 node's `applyTx` on a derived devnet snapshot: every verdict, every `CollectErrors` list, every `PlutusFailure` blob (byte-equal) and its text header agree. 15 negative cost-model runs give Haskell's budgets. Details: [subsystem page](../development/subsystems/plutus.md#verification).
+**Evidence:** 52 transactions through the 11.2.4 node's `applyTx` on a derived devnet snapshot (witness and reference scripts, spending, minting and certifying): every verdict, every `CollectErrors` list, every `PlutusFailure` blob (byte-equal) and its text header agree. 15 negative cost-model runs give Haskell's budgets. Details: [subsystem page](../development/subsystems/plutus.md#verification).
 **Open:** wiring into UTXOS (M7.4.9b); the `pretty pwcArgs` text and the remaining `CollectError` payload encoders (M7.8.10); the live devnet battery (M7.0.6 with M7.5.10); a cost-model change through governance (oracle-op spec, VNODE-571).
 
 ---

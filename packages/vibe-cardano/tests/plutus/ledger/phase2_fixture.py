@@ -309,8 +309,13 @@ def tx_out(
     datum_hash: bytes | None = None,
     inline_datum: PlutusData | None = None,
     multi_asset: Mapping[bytes, Mapping[bytes, int]] | None = None,
+    script_ref: Script | None = None,
 ) -> bytes:
-    """A Babbage-form (map) output: ``{0: addr, 1: value, ?2: datum}``."""
+    """A Babbage-form (map) output: ``{0: addr, 1: value, ?2: datum, ?3: script_ref}``.
+
+    ``script_ref`` is ``#6.24(bytes .cbor script)`` with ``script = [tag, bytes]``, the
+    tag the language's (1 V1, 2 V2, 3 V3; Babbage/Scripts.hs ``EncCBOR AlonzoScript``).
+    """
     value: object = coin
     if multi_asset:
         value = [coin, {pid: dict(assets) for pid, assets in multi_asset.items()}]
@@ -319,6 +324,9 @@ def tx_out(
         m[2] = [0, datum_hash]
     elif inline_datum is not None:
         m[2] = [1, cbor2.CBORTag(24, encode_data(inline_datum))]
+    if script_ref is not None:
+        script = _dumps([_LANG_TAG[script_ref.language], script_ref.binary])
+        m[3] = cbor2.CBORTag(24, script)
     return _dumps(m)
 
 
@@ -369,6 +377,9 @@ class TxSpec:
     #: Further body fields (certificates 4, withdrawals 5, votes 19, proposals 20), as
     #: CBOR-ready values.
     extra_body: dict[int, object] = field(default_factory=dict)
+    #: Languages of scripts run from reference inputs (not in the witnesses): their
+    #: language views go into the script integrity hash too.
+    reference_script_languages: set[Language] = field(default_factory=set)
 
 
 def _txin_cbor(t: TxIn) -> list[object]:
@@ -439,7 +450,7 @@ def build_tx(spec: TxSpec, pparams: ConwayPParams, signers: Sequence[Key] = (KEY
     if spec.mint:
         body[9] = {pid: dict(a) for pid, a in sorted(spec.mint.items())}
     if spec.redeemers:
-        langs = {s.language for s in spec.scripts}
+        langs = {s.language for s in spec.scripts} | spec.reference_script_languages
         pv = int(pparams.cpp_protocol_version.major)
         views = encode_lang_views(
             [get_language_view(pv, pparams.cpp_cost_models, lang) for lang in langs]

@@ -2,11 +2,13 @@
 
 The scripts are written in plutus-core 1.71 text and flattened with the uplc fork's
 tooling (test only). The UTxO is the one every derived snapshot carries
-(:mod:`.phase2_fixture`): a key output, a collateral output and five script outputs
-(V1/V2 with a datum hash, V3 with an inline datum). :func:`tx` builds a transaction
-that is valid apart from its scripts: it spends the key output and the named script
-outputs, mints one token per minting script, pays the rest back to the key, and
-carries every script, the datum and one redeemer per script.
+(:mod:`.phase2_fixture`): a key output, a collateral output, five script outputs
+(V1/V2 with a datum hash, V3 with an inline datum) and three key outputs holding
+reference scripts (the always-succeeding V2 and V3 ones and ``V3_FAIL``). :func:`tx` builds a
+transaction that is valid apart from its scripts: it spends the key output and the
+named script outputs, mints one token per minting script, pays the rest back to the
+key, and carries every script (or a reference input to it), the datum and one
+redeemer per script.
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ from vibe.cardano.ledger.eras.alonzo.plutus.collect import collect_plutus_script
 from . import phase2_fixture as F
 
 V1, V2, V3 = Language.PlutusV1, Language.PlutusV2, Language.PlutusV3
-SPEND, MINT = 0, 1
+SPEND, MINT, CERT = 0, 1, 2
 EX = (2_000_000, 1_000_000_000)
 FEE = 2 * F.ADA
 SCRIPT_COIN = 5 * F.ADA
@@ -157,11 +159,18 @@ SPEND_SCRIPT = {
 }
 
 
+#: Key outputs holding a reference script each, keyed by the script's hash.
+REF_SCRIPTS = (ALWAYS[V2], ALWAYS[V3], V3_FAIL)
+REF_IN = {script.hash: F.tx_in(20 + i) for i, script in enumerate(REF_SCRIPTS)}
+
+
 def outputs() -> dict:
     out = {
         KEY_IN: F.tx_out(F.KEY.address, 100 * F.ADA),
         COLL_IN: F.tx_out(F.KEY.address, 10 * F.ADA),
     }
+    for script in REF_SCRIPTS:
+        out[REF_IN[script.hash]] = F.tx_out(F.KEY.address, 10 * F.ADA, script_ref=script)
     for name, txin in SPEND_IN.items():
         script = SPEND_SCRIPT[name]
         if script.language == V3:
@@ -212,6 +221,18 @@ class Use:
     ex_units: tuple[int, int] = EX
     #: ``False`` leaves the script without a redeemer (UTXOW's ``MissingRedeemers``).
     redeemer: bool = True
+    #: The script comes from the reference script of :data:`REF_IN`'s output, not the
+    #: witnesses (``getBabbageScriptsProvided``, Babbage/UTxO.hs:136-166): that output
+    #: is a reference input or, with :attr:`holder_spent`, a spent input.
+    via_reference: bool = False
+    holder_spent: bool = False
+    #: Certify instead of mint: register the script's stake credential with the key
+    #: deposit (``ConwayRegCert cred (SJust deposit)``, which needs the script's
+    #: witness, Conway/TxCert.hs:808-830).
+    certify: bool = False
+    #: The spent script output is also a reference input (PV 11: the V3 translation's
+    #: ``checkReferenceInputsNotDisjointFromInputs``, Conway/TxInfo.hs:512).
+    also_referenced: bool = False
 
 
 def tx(
@@ -223,27 +244,39 @@ def tx(
     extra_body: dict[int, object] | None = None,
 ) -> bytes:
     spends = [u for u in uses if u.spend is not None]
-    mints = [u for u in uses if u.spend is None]
-    inputs = [KEY_IN] + [SPEND_IN[u.spend] for u in spends]
+    mints = [u for u in uses if u.spend is None and not u.certify]
+    certifies = [u for u in uses if u.certify]
+    deposit = int(snap.pparams.cpp_key_deposit.un_compact_coin)
+    certs = [[7, [1, u.script.hash], deposit] for u in certifies]
+    holders = [REF_IN[u.script.hash] for u in uses if u.via_reference and u.holder_spent]
+    inputs = [KEY_IN] + [SPEND_IN[u.spend] for u in spends] + holders
     order = sorted(inputs, key=lambda t: (bytes(t.transaction_id), int(t.index)))
     policies = sorted({u.script.hash for u in mints})
     mint = {pid: {b"t": 1} for pid in policies}
-    redeemers = [
-        F.Redeemer(SPEND, order.index(SPEND_IN[u.spend]), UNIT, u.ex_units)
-        for u in spends
-        if u.redeemer
-    ] + [
-        F.Redeemer(MINT, policies.index(u.script.hash), UNIT, u.ex_units)
-        for u in mints
-        if u.redeemer
-    ]
+    redeemers = (
+        [
+            F.Redeemer(SPEND, order.index(SPEND_IN[u.spend]), UNIT, u.ex_units)
+            for u in spends
+            if u.redeemer
+        ]
+        + [
+            F.Redeemer(MINT, policies.index(u.script.hash), UNIT, u.ex_units)
+            for u in mints
+            if u.redeemer
+        ]
+        + [F.Redeemer(CERT, i, UNIT, u.ex_units) for i, u in enumerate(certifies) if u.redeemer]
+    )
     datums = [DATUM] if any(u.script.language != V3 for u in spends) else []
-    total = 100 * F.ADA + SCRIPT_COIN * len(spends)
+    total = 100 * F.ADA + SCRIPT_COIN * len(spends) + 10 * F.ADA * len(holders)
     extra = list(extra_outputs)
-    change = total - FEE - sum(c for _, c in extra)
+    change = total - FEE - sum(c for _, c in extra) - deposit * len(certs)
     outs = [F.tx_out(F.KEY.address, change, multi_asset=mint or None)]
     outs += [raw for raw, _ in extra]
-    scripts = list({u.script.hash: u.script for u in uses}.values())
+    scripts = list({u.script.hash: u.script for u in uses if not u.via_reference}.values())
+    reference_inputs = [
+        REF_IN[u.script.hash] for u in uses if u.via_reference and not u.holder_spent
+    ]
+    reference_inputs += [SPEND_IN[u.spend] for u in spends if u.also_referenced]
     spec = F.TxSpec(
         inputs=inputs,
         outputs=outs,
@@ -254,7 +287,9 @@ def tx(
         datums=datums,
         redeemers=redeemers,
         is_valid=is_valid,
-        extra_body=dict(extra_body or {}),
+        reference_inputs=reference_inputs,
+        extra_body={**({4: certs} if certs else {}), **dict(extra_body or {})},
+        reference_script_languages={u.script.language for u in uses if u.via_reference},
     )
     return F.build_tx(spec, snap.pparams)
 
