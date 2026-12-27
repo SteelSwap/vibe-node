@@ -15,8 +15,8 @@ connection down.
 
 The real case is preview Babbage block 376687 (slot 7995211, hash
 ``89340fd7...``, block 126 of ImmutableDB chunk 01850, public chain data in
-``tests/fixtures/preview/``): its second transaction has such a datum in its
-witness set. The synthetic Conway transactions put one in a redeemer and a
+``tests/ledger/golden/chunked_bignum/preview-01850-126.block.cbor``): its
+second transaction has such a datum in its witness set. The synthetic Conway transactions put one in a redeemer and a
 datum. Haskell's verdicts and TxIds are the pinned 11.2.4 ledger oracle's
 (``gentx`` kind, image ID ``sha256:0d75268a...``, 2026-12-27), frozen here and
 re-asked live by the ``oracle`` test.
@@ -40,7 +40,10 @@ from vibe.cardano.network.txsubmission.cardano_codec import (
 )
 from vibe.core.protocols.codec import CodecError
 
-BLOCK = Path(__file__).resolve().parents[1] / "fixtures/preview/babbage-7995211-89340fd7.cbor"
+BLOCK = (
+    Path(__file__).resolve().parents[1]
+    / "ledger/golden/chunked_bignum/preview-01850-126.block.cbor"
+)
 BLOCK_HASH = "89340fd7f80d2224b020495a8f34c88985e196e9a34159832c8c110de4d5a416"
 CODEC = cardano_codec_tx_submission2()
 _BABBAGE = 5

@@ -21,8 +21,8 @@ Evidence:
 * **Haskell-adopted chain**: the public preview Babbage block at slot
   7995211 (header hash ``89340fd7...a416``), as an 11.2.4 node wrote it to
   ImmutableDB chunk 01850 (offset 747928, 4476 bytes;
-  ``tests/fixtures/chunked-bignum``). Its second transaction's redeemer
-  carries ``c2 5f 58 40`` at witness byte 112. Every hash it commits to (its
+  ``tests/ledger/golden/chunked_bignum/preview-01850-126.block.cbor``). Its
+  second transaction's redeemer carries ``c2 5f 58 40`` at witness byte 112. Every hash it commits to (its
   header hash, the body hash and size in its header) must come out of the
   slices.
 * **Oracle verdicts** (pinned ``vibe-node/ledger-oracle:11.2.4``, frozen
@@ -52,10 +52,9 @@ from vibe.cardano.ledger.eras.alonzo.block_body import (
 from vibe.cardano.ledger.eras.shelley.block_body import RAW_TX_PARTS, SegWitTx, raw_item
 
 FIXTURE = (
-    Path(__file__).resolve().parents[2]
-    / "fixtures/chunked-bignum/preview-babbage-slot-7995211.disk.hex"
+    Path(__file__).resolve().parents[1] / "golden/chunked_bignum/preview-01850-126.block.cbor"
 )
-DISK = bytes.fromhex(FIXTURE.read_text().replace("\n", ""))
+DISK = FIXTURE.read_bytes()
 DISK_SHA256 = "55381cc4f481baf5eb16236f1ed1f3d4eb898be377993f0ef83c2e50261fad2c"
 HEADER_HASH = "89340fd7f80d2224b020495a8f34c88985e196e9a34159832c8c110de4d5a416"
 BODY_HASH = "30bac76e09768312fd236ca3eb705ef2be04ec520c29426a8370a5d3bae2d6c3"

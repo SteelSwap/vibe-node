@@ -9,7 +9,7 @@ decoders) accept it. So nothing on a block path may judge such bytes with
 
 Evidence, all produced by Haskell (cardano-node 11.2.4 pins):
 
-* ``fixtures/preview-slot-7995211.block``: the preview Babbage block at slot
+* ``../ledger/golden/chunked_bignum/preview-01850-126.block.cbor``: the preview Babbage block at slot
   7995211 (hash ``89340fd7...``), copied byte for byte out of a Haskell-written
   ImmutableDB (chunk 01850, offset 747928, 4476 bytes). Its second transaction's
   redeemers hold two such bignums (block bytes 1830 and 2097).
@@ -51,7 +51,7 @@ from vibe.cardano.serialization import cardano_block as cb
 pytestmark = [pytest.mark.serialization, pytest.mark.golden]
 
 HERE = Path(__file__).parent
-BLOCK = HERE / "fixtures" / "preview-slot-7995211.block"
+BLOCK = HERE.parent / "ledger" / "golden" / "chunked_bignum" / "preview-01850-126.block.cbor"
 GOLDEN = HERE / "golden" / "bignum_datum_block.oracle.jsonl"
 META = GOLDEN.with_name("bignum_datum_block.oracle.meta.json")
 
