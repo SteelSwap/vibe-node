@@ -62,6 +62,12 @@ header major, and every transaction of the chunks that hold the first or the
 last Conway block of each major. Its pre-Conway rows are unchanged (M7.1.15
 freezes them).
 
+The pre-Conway rows were frozen on the earlier 00000-20780 DB and checked again
+on this one (M7.1.15, wave R2): `--pre-conway --check` gives 0 differences, and
+also requires the walk's pre-Conway blocks per header major to be the full
+walk's (all at majors 6 to 10; the PV 11 tail, majors 11 and 12, holds no
+pre-Conway block) and the era-change chunks to be 60 and 12920.
+
 To regenerate (needs the ImmutableDB, the four db-analyser outputs and the
 pinned oracle image):
 

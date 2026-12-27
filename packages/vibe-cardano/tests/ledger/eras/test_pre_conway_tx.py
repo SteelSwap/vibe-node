@@ -592,7 +592,7 @@ needs_preview_db = pytest.mark.skipif(
     not PREVIEW_IMMUTABLE,
     reason="VNODE-561 (m7.1.15 full-history gate): set VIBE_PREVIEW_IMMUTABLE to the "
     "immutable/ directory of the preview ImmutableDB the frozen summary was taken from "
-    "(chunks 00000-30474)",
+    "(chunks 00000-30474, ImmutableDB tip slot 131,648,911, past the PV 11 hard fork)",
 )
 #: Preview hard-forks through Alonzo at epoch 0: its pre-Conway history is Alonzo and Babbage.
 PREVIEW_PRE_CONWAY = ("Alonzo", "Babbage")
@@ -608,7 +608,8 @@ def _frozen_pre_conway_walk() -> dict:
     checks = dict.fromkeys((*ph.PER_BLOCK_CHECKS, "link"), blocks)
     checks["tx"] = sum(e["txs"] for e in eras.values())
     checks["txout"] = v["checks"]["txout"]
-    return {"eras": eras, "checks": checks, "link_breaks": []}
+    pv = {m: {"eras": e} for m, e in ph.pre_conway_by_major(v).items()}
+    return {"eras": eras, "checks": checks, "link_breaks": [], "protocol_versions": pv}
 
 
 def test_preview_pre_conway_rows_are_db_analysers() -> None:
@@ -655,6 +656,30 @@ def test_preview_pre_conway_rows_are_db_analysers() -> None:
     )
 
 
+def test_preview_pre_conway_history_is_below_pv_11() -> None:
+    """The PV 11 preview tail holds no pre-Conway block.
+
+    Offline: in the frozen full walk (whose per-major rows equal db-analyser's), every
+    Alonzo and Babbage block announces a major of at most 10, majors 11 and 12 are
+    Conway only, the last Babbage block precedes the first major-11 block, and the first
+    Conway chunk is 12920 (Conway's own tag from there to the tip, chunk 30474).
+    """
+    from vibe.tools.oracle import preview_history as ph
+
+    v = HISTORY_SUMMARY["vibe"]
+    by_major = ph.pre_conway_by_major(v)
+    assert max(int(m) for m in by_major) <= 10
+    for era in PREVIEW_PRE_CONWAY:
+        assert sum(e.get(era, 0) for e in by_major.values()) == v["eras"][era]["blocks"], era
+    for m in ("11", "12"):
+        assert set(v["protocol_versions"][m]["eras"]) == {"Conway"}, m
+    first_11 = v["protocol_versions"]["11"]
+    assert first_11["first_slot"] == 109_853_590 and first_11["first_block_no"] == 4_200_964
+    assert v["eras"]["Babbage"]["last_slot"] < first_11["first_slot"]
+    assert HISTORY_SUMMARY["era_change_chunks"] == [60, 12920]
+    assert HISTORY_SUMMARY["chunks"] == {"count": 30475, "first": 0, "last": 30474}
+
+
 def test_preview_pre_conway_gate_catches_a_difference() -> None:
     """Mutation: one changed digest, counter, output row or check count is a difference."""
     import copy
@@ -679,6 +704,18 @@ def test_preview_pre_conway_gate_catches_a_difference() -> None:
     walk = copy.deepcopy(_frozen_pre_conway_walk())
     walk["eras"]["Babbage"]["failures"] = [{"kind": "txout"}]
     assert ph.pre_conway_differences(walk, HISTORY_SUMMARY)
+    # A pre-Conway block under another major (here one in the PV 11 tail), a block of no
+    # major, or a moved era change is a difference too.
+    walk = copy.deepcopy(_frozen_pre_conway_walk())
+    walk["protocol_versions"]["10"]["eras"]["Babbage"] -= 1
+    walk["protocol_versions"]["11"] = {"eras": {"Babbage": 1}}
+    assert ph.pre_conway_differences(walk, HISTORY_SUMMARY)
+    walk = copy.deepcopy(_frozen_pre_conway_walk())
+    walk["protocol_versions"]["unknown"] = {"decode_failures": 1}
+    assert ph.pre_conway_differences(walk, HISTORY_SUMMARY)
+    walk = _frozen_pre_conway_walk()
+    assert ph.pre_conway_differences(walk, HISTORY_SUMMARY, [60, 12920]) == []
+    assert ph.pre_conway_differences(walk, HISTORY_SUMMARY, [60, 12921])
 
 
 def _history_row_problems(rows: list[dict], sample: list[dict]) -> list[str]:
@@ -767,14 +804,16 @@ def test_preview_pre_conway_history() -> None:
     tags: per block the index, CRC, strict decode with the era's part decoders at its
     ``eraProtVerLow``, header, integrity and re-encoding; per transaction the TxId, the
     part slices and ``sizeTxF``; per output its slice, its standalone decode and its
-    datum and script (:func:`check_tx_outs`).
+    datum and script (:func:`check_tx_outs`). Its blocks per header protocol-version
+    major and the DB's era-change chunks are the frozen ones too (no pre-Conway block in
+    the PV 11 tail; the first Conway chunk is 12920).
     """
     from vibe.tools.oracle import preview_history as ph
 
-    result, _ = ph.walk(
-        Path(str(PREVIEW_IMMUTABLE)), jobs=os.cpu_count() or 1, tags=ph.PRE_CONWAY_TAGS
-    )
-    assert ph.pre_conway_differences(result["vibe"], HISTORY_SUMMARY) == []
+    db = Path(str(PREVIEW_IMMUTABLE))
+    result, _ = ph.walk(db, jobs=os.cpu_count() or 1, tags=ph.PRE_CONWAY_TAGS)
+    changes = ph.era_change_chunks(db, ph.chunk_numbers(db))
+    assert ph.pre_conway_differences(result["vibe"], HISTORY_SUMMARY, changes) == []
 
 
 @pytest.mark.skip(

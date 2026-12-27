@@ -598,6 +598,24 @@ all 5,836 with the walk's TxId, the right era index and a re-encoding that is th
 chunks and require vibe's standalone era decoders to give Haskell's verdict, TxId,
 re-encoding and `sizeTxF`, and vibe's `GenTx` decoder Haskell's era index and TxId. They
 also walk the pre-Conway history again. There were no disagreements, so no decoder changed.
+
+On the PV 11 tail DB (wave R2, branch `m7.1.15-pv11-preview-tail`; the DB of the PV 11
+section above, chunks 00000-30474 to slot 131,648,911): the tail holds no pre-Conway
+block. Disk tags never decrease, the first Conway chunk is still 12920, and the
+whole walk's per-major split puts every Alonzo and Babbage block at a header major of
+at most 10 (majors 11 and 12 are Conway only; the last Babbage block, slot 55,814,394,
+is long before the first major-11 header at slot 109,853,590). So the gate gains no
+blocks, and the check is that the history it covers is unchanged on the new DB.
+`--pre-conway --check` now also compares the walk's pre-Conway blocks per header major
+with the full walk's and the DB's era-change chunks with the frozen ones. It gives 0
+differences: the Alonzo and Babbage rows, `txouts` rows included, are the frozen ones
+(13,012 and 2,330,997 blocks; 4 and 4,820,144 transactions; 7 and 18,559,703 outputs;
+1,105,105 collateral returns; 19,664,815 output checks), equal to db-analyser 11.2.4's
+(352 s with 14 processes). By protocol version: PV 10 and below holds every pre-Conway
+block (major 6: Alonzo 12,952; 7: Alonzo 60, Babbage 21,697; 8: Babbage 1,419,196; 9:
+Babbage 889,550; 10: Babbage 554), and the PV 11 tail 0. The 5,836 sampled TxIds are
+unchanged (e4), so no db-analyser or oracle run was needed; the env-gated tests
+(`VIBE_PREVIEW_IMMUTABLE`) rebuild them from this DB and pass.
 Haskell's TxId for every one of the 4,820,148 transactions waits on the `block_txids`
 op (held, milestones S1/S3/S5).
 
@@ -687,7 +705,7 @@ Work in this lane that is known but held, as of 2026-12-24. Every row names the 
 | 1.8: failure offsets inside an output. vibe reports the output's start and the fork's text; Haskell reports the offset where cborg stopped ([gap](../../specs/gaps/serialization.md#serialization-a-txout-decode-failure-is-reported-at-the-outputs-start-not-where-haskell-stopped)) | text only, the verdicts agree; the fork tracks no offsets | pycardano fork lane (VNODE-686 comment) | the fork's decoders carry offsets |
 | 1.8: `TxOut.to_cbor()` of a decoded output whose inline datum is a CBOR list raises `TypeError` | encode only; vibe writes outputs from `original_cbor`, and no verdict re-encodes an output | pycardano fork lane | something re-encodes a decoded output |
 | 1.8: a CBOR `TxOut` in an Allegra, Mary or Alonzo `UTxOState` (`ShelleyTxOut` with a Mary value, `AlonzoTxOut`) raises `NotImplementedError` | pre-Babbage states only (DEFER-LOW) | VNODE-561 (M7.1.15) | M7.1.15 |
-| 1.15: the full-history gate, so that every pre-Conway tx of the ~~preview and~~ preprod histories decodes with Haskell's TxIds. Done for preview in wave R (the M7.1.15 section above): every Alonzo and Babbage block, transaction and output, 0 failures, equal to db-analyser 11.2.4; 5,836 sampled TxIds equal to Haskell's. Still held: preprod (with Shelley, Allegra and Mary), the PV 11 preview tail, and every TxId (the `block_txids` op) | a preprod or post-May-2026 preview ImmutableDB; the oracle op | VNODE-561 (M7.1.15) | milestones, S1/S3/S5 (wave R, M7.1.15) |
+| 1.15: the full-history gate, so that every pre-Conway tx of the ~~preview and~~ preprod histories decodes with Haskell's TxIds. Done for preview in wave R (the M7.1.15 section above): every Alonzo and Babbage block, transaction and output, 0 failures, equal to db-analyser 11.2.4; 5,836 sampled TxIds equal to Haskell's. ~~The PV 11 preview tail~~ checked in wave R2 (it holds no pre-Conway block; the history is unchanged on the new DB, the M7.1.15 section above). Still held: preprod (with Shelley, Allegra and Mary) and every TxId (the `block_txids` op) | a preprod ImmutableDB; the oracle op | VNODE-561 (M7.1.15) | milestones, S1/S3/S5 (wave R, M7.1.15) |
 | 1.15a: `matchTx` rows for Shelley, Allegra, Mary and Alonzo `GenTx`s | the oracle's `apply_tx` takes Babbage, Conway and Dijkstra only | the oracle lane (VNODE-721) | the image has the op; then `run_apply` takes an era |
 | 1.15a: the 4228 block's minimum fee (1006053) | `alonzoMinFeeTx` is M7.4.5's, not on the base | VNODE-561 comment (M7.4.5 fees-minutxo) | M7.4.5 lands an Alonzo fee function |
 | Dijkstra goldens and the draft-13 batch VRF vectors (14 xfails) | not in cardano-node 11.2.4 | upgrade track, VNODE-598 | an 11.3.x becomes the stable release |

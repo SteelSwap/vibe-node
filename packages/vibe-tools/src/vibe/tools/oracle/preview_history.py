@@ -85,8 +85,11 @@ Usage::
 
 ``--pre-conway`` (M7.1.15's gate, VNODE-561) walks only the blocks of the pre-Conway
 disk tags (the chunks up to the first one that starts in Conway) and compares their
-era rows, and the ``txout`` check count, with the frozen summary; without ``--check``
-it writes those rows into it.
+era rows, the ``txout`` check count, their blocks per header protocol-version major
+and the DB's era-change chunks with the frozen summary; without ``--check`` it writes
+the era rows and the ``txout`` count into it. The per-major split is held to the frozen
+full walk's (which equals db-analyser's per major), so a major with no pre-Conway block
+there, such as 11 and 12 of the PV 11 preview tail, has none in the walk either.
 
 ``--haskell`` names the db-analyser outputs (``show-slot-block-no.txt``,
 ``count-tx-outputs.txt``, ``show-block-header-size.txt``, ``show-block-txs-size.txt``,
@@ -1224,15 +1227,39 @@ PER_BLOCK_CHECKS = (
 PRE_CONWAY_ERAS = frozenset(ERA_OF_TAG[t] for t in PRE_CONWAY_TAGS)
 
 
-def pre_conway_differences(vibe: dict[str, Any], frozen: dict[str, Any]) -> list[str]:
+def pre_conway_by_major(summary: dict[str, Any]) -> dict[str, dict[str, int]]:
+    """A summary vibe half's pre-Conway blocks per header protocol-version major and era
+    (only the majors that have one; the ``unknown`` bucket has no era).
+    """
+    out: dict[str, dict[str, int]] = {}
+    for m, row in summary.get("protocol_versions", {}).items():
+        eras = {e: n for e, n in row.get("eras", {}).items() if e in PRE_CONWAY_ERAS}
+        if eras:
+            out[m] = eras
+    return dict(sorted(out.items(), key=lambda kv: _major_key(kv[0])))
+
+
+def pre_conway_differences(
+    vibe: dict[str, Any], frozen: dict[str, Any], era_changes: list[int] | None = None
+) -> list[str]:
     """Where a pre-Conway walk's vibe half differs from the frozen summary (empty: none).
 
     M7.1.15's gate (VNODE-561): the walk's era rows (counters, digests, failures and the
     ``txouts`` row) are the frozen ones, they agree with the frozen db-analyser half on
-    every compared counter and digest, every block passed every check, and the ``txout``
-    check ran once per output and collateral return.
+    every compared counter and digest, every block passed every check, the ``txout``
+    check ran once per output and collateral return, and the walk's blocks per header
+    protocol-version major are the frozen full walk's pre-Conway blocks of that major
+    (:func:`pre_conway_by_major`). With ``era_changes`` (:func:`era_change_chunks` of the
+    DB walked), they are the frozen ones too.
     """
     out: list[str] = []
+    if era_changes is not None and era_changes != frozen["era_change_chunks"]:
+        out.append(f"era-change chunks {era_changes} != frozen {frozen['era_change_chunks']}")
+    got_pv, want_pv = pre_conway_by_major(vibe), pre_conway_by_major(frozen["vibe"])
+    if got_pv != want_pv:
+        out.append(f"pre-Conway blocks per major {got_pv} != frozen {want_pv}")
+    if "unknown" in vibe.get("protocol_versions", {}):
+        out.append(f"PV unknown: {vibe['protocol_versions']['unknown']} (no major)")
     fv, fh = frozen["vibe"], frozen["haskell"]
     want = sorted(e for e in fv["eras"] if e in PRE_CONWAY_ERAS)
     if sorted(vibe["eras"]) != want:
@@ -1418,6 +1445,7 @@ def _main_pre_conway(
     result, _ = walk(immutable, jobs=jobs, progress=progress, tags=PRE_CONWAY_TAGS)
     print(json.dumps(result["timing"], sort_keys=True), file=sys.stderr)
     vibe = result["vibe"]
+    changes = era_change_chunks(immutable, chunk_numbers(immutable))
     frozen = json.loads(SUMMARY.read_text())
     if not check:
         # The rows this walk owns: the pre-Conway eras and the ``txout`` check count.
@@ -1425,14 +1453,16 @@ def _main_pre_conway(
         frozen["vibe"]["checks"]["txout"] = vibe["checks"].get("txout", 0)
         frozen["vibe"]["checks"] = dict(sorted(frozen["vibe"]["checks"].items()))
         SUMMARY.write_text(_dumps(frozen))
-    bad = pre_conway_differences(vibe, frozen)
+    bad = pre_conway_differences(vibe, frozen, changes)
     for line in bad[:20]:
         print(line, file=sys.stderr)
     eras = {
         e: (r["blocks"], r["txs"], r.get("txouts", {}).get("outputs"))
         for e, r in vibe["eras"].items()
     }
-    print(f"pre-Conway (blocks, txs, outputs) {eras}; {len(bad)} differences")
+    print(f"pre-Conway (blocks, txs, outputs) {eras}")
+    print(f"pre-Conway blocks per header major {pre_conway_by_major(vibe)}")
+    print(f"era-change chunks {changes}; {len(bad)} differences")
     return 1 if bad else 0
 
 
