@@ -4792,7 +4792,7 @@ Against the card (VNODE-478), each item checked against Haskell:
   transcribes every case of the Shelley, Alonzo (`UtxowSpec/Valid.hs`, `Invalid.hs`),
   Babbage (`UtxowSpec/Valid.hs`, `Invalid.hs`) and Conway `UtxowSpec`s that runs at
   Conway, per language where Haskell loops over them, with Shelley `PoolSpec`'s owner
-  witness case. That is 104 tests, each citing its file and line. Each submits a
+  witness case. That is 118 tests, each citing its file and line. Each submits a
   transaction to the Conway LEDGER rule on the devnet mempool state, as `trySubmitTx`
   does, and a failing case expects exactly Haskell's failures, in order, typed and as
   CBOR. The `BadTranslation` ones are compared typed only, because their encoder is
@@ -4804,15 +4804,24 @@ Against the card (VNODE-478), each item checked against Haskell:
   decoder rejects them too: `decodeMetadatum`, and `decodeOSet` =
   `decodeSetLikeEnforceNoDuplicates`.
 
-  Seven cases that run at Conway are not transcribed (the wave V review): Shelley
-  `UtxowSpec.hs` :40 "Valid Witnesses" and :47 "InvalidWitnessesUTXOW" (bootstrap
-  witnesses), Alonzo `Valid.hs` :102 "Validating MINT script" and :107 "Not validating
-  MINT script", Babbage `Invalid.hs` :67 "MalformedScriptWitnesses", :80
-  "MalformedReferenceScripts" and :125 "Use a collateral output". They were left out as
-  `disableInConformanceIt`, but that only turns off the post-submit conformance hook
-  (Shelley/ImpTest.hs:836-842): Haskell runs them. Helper-level tests with hand-derived
-  expectations cover parts of them (bootstrap witnesses, malformed scripts, a passing
-  minting script); none is a Haskell answer.
+  Seven more cases that run at Conway were first left out as `disableInConformanceIt`,
+  which only turns off the post-submit conformance hook (Shelley/ImpTest.hs:836-842), so
+  Haskell runs them (found in the wave V review). They are transcribed now, with
+  Haskell's expectations (18 tests): Shelley `UtxowSpec.hs` :40 "Valid Witnesses"
+  (accepted) and :47 "InvalidWitnessesUTXOW" (`InvalidWitnessesUTXOW [aliceVKey]`), with a
+  Byron key, its bootstrap address and `makeBootstrapWitness`; Alonzo `Valid.hs` :102
+  "Validating MINT script" (accepted) and :107 "Not validating MINT script"
+  (`submitPhase2Invalid_`), V1 to V3; Babbage `Invalid.hs` :67 "MalformedScriptWitnesses"
+  and :80 "MalformedReferenceScripts" (`malformedPlutus = PlutusBinary "invalid"`, each
+  failure alone with its script hash) and :125 "Use a collateral output" (`IsValid
+  False` accepted; the collateral consumed, its return at index `length outputs`), V2
+  and V3. `submitPhase2Invalid_` is transcribed whole: the `IsValid True` transaction
+  fails with one `ValidationTagMismatch Phase2Valid (FailedUnexpectedly _)`, compared by
+  constructor because the description carries the script's own bytes, then the same
+  transaction with `IsValid False` is accepted. One mutant per case is killed: bootstrap
+  witnesses not counted as key hashes, bootstrap signatures not verified, minting
+  scripts not needed, minting scripts not collected for phase 2, each malformed-script
+  check dropped, and the collateral return not added.
 
   Seven mutants of the Alonzo and Babbage validators are all killed: redeemer order,
   supplemental datums, received datums, the PV 11 integrity gate, reference scripts in
@@ -4832,8 +4841,8 @@ Against the card (VNODE-478), each item checked against Haskell:
   the preview inputs are set. When the preimage drops the datums, `--check` fails.
   The window holds no PlutusV1 spend; the devnet transaction chain's V1 spend covers it.
 
-The second and third items are met; the first is not, for the seven cases above, so the
-module stays merged (held-off row, M7.4.8).
+All three items are met against Haskell, so the module is verified (wave V; the held-off
+row of the seven cases is done).
 
 Held off, with owners: the CBOR of `MissingRedeemers` for a certifying purpose (the
 `ConwayTxCert` encoder, m7.1.9); the `ConwayContextError` CBOR inside `BadTranslation`

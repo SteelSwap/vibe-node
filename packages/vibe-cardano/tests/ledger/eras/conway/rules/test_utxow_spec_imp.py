@@ -37,21 +37,21 @@ What differs from the Haskell set-up, none of it a verdict:
 * ``arbitrary`` auxiliary data and hashes are fixed values; ``registerPool`` is a pool the
   devnet state already holds.
 
-Not transcribed yet (so m7.4.8 is merged, not verified). Each of these runs at Conway:
-``disableInConformanceIt`` only drops the post-submit conformance hook
-(Shelley/ImpTest.hs:836-842), the case still runs. The helper-level tests named below
-check parts of them with hand-derived expectations, not Haskell answers:
+The seven ``disableInConformanceIt`` cases are transcribed too (wave V, at the end of this
+file). ``disableInConformanceIt`` only drops the post-submit conformance hook
+(Shelley/ImpTest.hs:836-842); the case still runs at Conway:
 
-* the Bootstrap Witness cases (S :40 "Valid Witnesses", :47 "InvalidWitnessesUTXOW"):
-  ``test_conway_utxow.py``, ``test_invalid_witnesses_lists_vkeys_then_bootstrap_keys``,
-  ``test_bootstrap_input_needs_its_byron_root_witness``;
-* AV :102 "Validating MINT script" and :107 "Not validating MINT script": a passing
-  minting script runs in :func:`test_av_validating_scripts_everywhere`, a failing one
-  nowhere here;
-* BI :67 "MalformedScriptWitnesses" and :80 "MalformedReferenceScripts":
-  ``test_conway_utxow.py``, ``test_malformed_scripts``,
-  ``test_malformed_reference_script_in_an_output``;
+* the Bootstrap Witness cases, S :40 "Valid Witnesses" and :47 "InvalidWitnessesUTXOW",
+  with a Byron key and its bootstrap address (:class:`ByronKey`);
+* AV :102 "Validating MINT script" and :107 "Not validating MINT script"
+  (``mkTokenMintingTx``, V1 to V3);
+* BI :67 "MalformedScriptWitnesses" and :80 "MalformedReferenceScripts"
+  (``malformedPlutus = PlutusBinary "invalid"``, Alonzo/ImpTest.hs:420-421; V2 and V3);
 * BI :125 "Use a collateral output" (a phase-2 failure with a collateral return).
+
+In these cases ``submitPhase2Invalid_`` is transcribed whole (:func:`submit_phase2_invalid`): the
+``IsValid True`` failure, by constructor (its descriptions hold the script's own bytes),
+then the ``IsValid False`` acceptance.
 
 C "PPViewHashesDontMatchInformative after PV 11" is ``disableInConformanceIt`` too and is
 transcribed (:func:`test_c_pp_view_hashes_dont_match` at PV 11).
@@ -77,6 +77,7 @@ import cbor2
 import pytest
 
 from vibe.cardano.core_types import PlutusByteString, PlutusData, PlutusInteger, TxIn, encode_data
+from vibe.cardano.crypto.dsign import ed25519_derive_vk, ed25519_sign, gen_key_dsign
 from vibe.cardano.ledger.core.base_types import Mismatch
 from vibe.cardano.ledger.core.plutus.cost_models import encode_lang_views, get_language_view
 from vibe.cardano.ledger.core.plutus.evaluate import BadTranslation, NoRedeemer
@@ -204,6 +205,36 @@ def script_addr(h: bytes) -> bytes:
     return b"\x70" + h
 
 
+class ByronKey:
+    """``freshBootstrapAddress`` (Shelley/ImpTest.hs:2071-2093): a Byron key pair and its
+    ``AddrBootstrap``, attributes ``AddrAttributes Nothing (NetworkTestnet 0)`` (the
+    generator's no-payload branch).
+
+    The key is an ed25519 key and a chain code made from a counter; a bootstrap witness
+    signs with plain ed25519, which is what ``verifyBootstrapWit`` checks
+    (Keys/Bootstrap.hs:207-216). The address root is ``addressHash`` of ``[0, [0, xpub],
+    attributes]`` (Byron Common/Address.hs ``makeAddress``), the preimage
+    ``bootstrapWitKeyHash`` rebuilds from a witness (Bootstrap.hs:158-194).
+    """
+
+    def __init__(self, n: int) -> None:
+        import zlib
+
+        self.sk = gen_key_dsign(h32(b"m7.4.8-byron-%d" % n))
+        self.vk = bytes(ed25519_derive_vk(self.sk))
+        self.chain_code = h32(b"m7.4.8-byron-chain-code-%d" % n)
+        attrs = {2: cbor2.dumps(0)}  # NetworkTestnet 0: key 2, the magic's CBOR
+        self.attributes = cbor2.dumps(attrs)
+        preimage = b"\x83\x00\x82\x00\x58\x40" + self.vk + self.chain_code + self.attributes
+        root = hashlib.blake2b(hashlib.sha3_256(preimage).digest(), digest_size=28).digest()
+        payload = cbor2.dumps([root, attrs, 0])
+        self.address = cbor2.dumps([cbor2.CBORTag(24, payload), zlib.crc32(payload)])
+
+    def witness(self, body_hash: bytes) -> list[bytes]:
+        """``makeBootstrapWitness``: ``[vkey, signature, chain code, attributes]``."""
+        return [self.vk, bytes(ed25519_sign(self.sk, body_hash)), self.chain_code, self.attributes]
+
+
 def out(
     addr: bytes,
     coin: int,
@@ -286,6 +317,7 @@ def mk(
     outputs: Sequence[Any] = (),
     fee: int = FEE,
     collateral: Sequence[TxIn] | None = None,
+    collateral_return: Any = None,
     scripts: Sequence[F.Script] = (),
     native: Sequence[Any] = (),
     datums: Sequence[PlutusData] = (),
@@ -301,6 +333,8 @@ def mk(
     ttl: int | None = None,
     votes: Any = None,
     signers: Sequence[Key] = (),
+    boot_signers: Sequence[ByronKey] = (),
+    boot_wits: Sequence[Any] = (),
     sign_payer: bool = True,
     is_valid: bool = True,
     deposits: int = 0,
@@ -310,7 +344,9 @@ def mk(
     """A transaction spending the payment key's fresh funds and ``inputs``, the change
     to the payment key; a spending redeemer may name its input instead of an index;
     collateral (a fresh 10-ada payment-key output) when it has
-    redeemers. ``langs`` are the needed-and-provided Plutus languages of the integrity
+    redeemers; ``collateral_return`` an output (body key 16). ``boot_signers`` sign the body
+    with bootstrap witnesses (``makeBootstrapWitness``), ``boot_wits`` are bootstrap
+    witnesses as given. ``langs`` are the needed-and-provided Plutus languages of the integrity
     hash (default: those of ``scripts``); ``script_integrity`` overrides the hash and
     ``aux_hash`` the body's auxiliary-data hash (default: ``aux``'s); ``preimage``, when
     given, receives the ``ScriptIntegrity`` bytes of the computed hash.
@@ -365,6 +401,8 @@ def mk(
         collateral = [imp.add_output([imp.address, 10 * ADA])] if redeemers else []
     if collateral:
         body.append((13, _txins(collateral)))
+    if collateral_return is not None:
+        body.append((16, cbor2.dumps(collateral_return)))
     if reference_inputs:
         body.append((18, _txins(reference_inputs)))
     if votes is not None:
@@ -377,6 +415,9 @@ def mk(
         wits.append((0, _set([cbor2.dumps(k.witness(bh)) for k in keys])))
     if native:
         wits.append((1, _set([cbor2.dumps(s) for s in native])))
+    boots = [*boot_wits, *(k.witness(bh) for k in boot_signers)]
+    if boots:
+        wits.append((2, _set([cbor2.dumps(w) for w in boots])))
     by_key: dict[int, list[bytes]] = {}
     for s in scripts:
         by_key.setdefault(_WITS_KEY[s.language], []).append(cbor2.dumps(s.binary))
@@ -1225,3 +1266,204 @@ def test_shelley_pool_spec_owner_without_a_vkey_witness() -> None:
     tx = mk(imp, [], certs=[cert], deposits=dep, signers=[operator])
     ledger_fails(imp, tx, [utxow(W.MissingVKeyWitnessesUTXOW(frozenset({owner.key_hash})))])
     ledger_accepts(imp, mk(imp, [], certs=[cert], deposits=dep, signers=[operator, owner]))
+
+
+# ---------------------------------------------------------------------------
+# The ``disableInConformanceIt`` cases (wave V): each runs at Conway, only the
+# post-submit conformance hook is off (Shelley/ImpTest.hs:836-842)
+# ---------------------------------------------------------------------------
+
+
+def test_s_bootstrap_valid_witnesses() -> None:
+    """S :40-45 "Valid Witnesses": an output to a fresh bootstrap address, spent with the
+    bootstrap witness ``fixupTx`` adds (``updateAddrTxWits``, Shelley/ImpTest.hs:1150-1177):
+    ``submitTx_``, accepted by the whole LEDGER (UTXOW, UTXO).
+    """
+    imp = TxImp(10)
+    alice = ByronKey(1)
+    txin = imp.add_output([alice.address, 2 * ADA])
+    ledger_accepts(imp, mk(imp, [txin], boot_signers=[alice]))
+    assert not imp.utxo_has(txin)
+
+
+def test_s_bootstrap_invalid_witnesses() -> None:
+    """S :47-67 "InvalidWitnessesUTXOW": the bootstrap witness signs the hash of the body
+    before ``fixupTx`` (only the input), so its signature fails:
+    ``InvalidWitnessesUTXOW [aliceVKey]``.
+    """
+    imp = TxImp(10)
+    alice = ByronKey(2)
+    txin = imp.add_output([alice.address, 2 * ADA])
+    unfixed = _map(
+        [(cbor2.dumps(0), _txins([txin])), (cbor2.dumps(1), _arr([])), (cbor2.dumps(2), b"\x00")]
+    )
+    bad = alice.witness(h32(unfixed))
+    tx = mk(imp, [txin], boot_wits=[bad])
+    ledger_fails(imp, tx, [utxow(W.InvalidWitnessesUTXOW((alice.vk,)))])
+
+
+def flip_is_valid(cbor: bytes) -> bytes:
+    """The same transaction with ``IsValid False`` (``isPhase2ValidTxL .~ Phase2Invalid``):
+    the flag is not in the body, so the TxId and the signatures stay.
+    """
+    from vibe.cardano.ledger.eras.alonzo.block_body import AlonzoSegWitTx
+
+    p = AlonzoSegWitTx.from_tx_bytes(cbor)
+    assert p.is_valid
+    return b"\x84" + p.body + p.wits + b"\xf4" + (p.aux_data or b"\xf6")
+
+
+def submit_phase2_invalid(imp: TxImp, cbor: bytes) -> None:
+    """``submitPhase2Invalid_`` (Alonzo/ImpTest.hs:514-539): with ``IsValid True`` LEDGER
+    fails with exactly one ``ValidationTagMismatch Phase2Valid (FailedUnexpectedly _)``
+    (``impScriptPredicateFailure``); then the same transaction with ``IsValid False`` is
+    accepted. The failure descriptions carry the script's own bytes and log, and the
+    scripts here are not PlutusTx's (see the module docstring), so they are compared by
+    constructor and count, not by text.
+    """
+    from vibe.cardano.ledger.api import mempool
+    from vibe.cardano.ledger.eras.alonzo.rules.utxos import FailedUnexpectedly
+    from vibe.cardano.ledger.eras.conway.rules.utxos import ValidationTagMismatch
+    from vibe.cardano.ledger.eras.conway.rules.utxow import UtxoFailure
+
+    before = imp.state
+    got = imp.apply_ledger(cbor)
+    assert isinstance(got, mempool.ApplyTxError), "a failing script passed"
+    (f,) = got.failures
+    assert isinstance(f, ConwayUtxowFailure) and isinstance(f.failure, UtxoFailure)
+    assert isinstance(f.failure.failure, UtxosFailure)
+    tag = f.failure.failure.failure
+    assert isinstance(tag, ValidationTagMismatch) and tag.is_valid is True
+    assert isinstance(tag.description, FailedUnexpectedly) and len(tag.description.failures) == 1
+    assert imp.state is before
+    ledger_accepts(imp, flip_is_valid(cbor))
+
+
+TOKEN = b"vibe-token"
+"""``mkTokenMintingTx``'s ``arbitrary`` asset name, fixed; its count is 7 (``choose (1, 10)``)."""
+NO_DATUM_REDEEMER = PlutusInteger(0)
+"""The redeemer of ``alwaysSucceedsNoDatum`` and ``alwaysFailsNoDatum`` in
+``scriptTestContexts`` (``PlutusArgs (P.I 0) Nothing``, Alonzo/ImpTest.hs:395-404)."""
+
+
+def mint_tx(imp: TxImp, script: F.Script, **kw: Any) -> bytes:
+    """``mkTokenMintingTx sh`` (Mary/ImpTest.hs:46-56), fixed up: 7 of one asset under the
+    policy, sent to a fresh key address, the script and its minting redeemer added.
+    """
+    ma = {script.hash: {TOKEN: 7}}
+    o = out(imp.fresh_key().address(), 5 * ADA, assets=ma)
+    return mk(
+        imp,
+        [],
+        outputs=[o],
+        mint=ma,
+        scripts=[script],
+        redeemers=[(MINT, 0, NO_DATUM_REDEEMER, EX)],
+        **kw,
+    )
+
+
+@lang_each
+def test_av_validating_mint_script(lang: Language) -> None:
+    """AV :102-103 "Validating MINT script": ``submitTx_`` of ``mkTokenMintingTx
+    alwaysSucceedsNoDatumHash``, accepted; the tokens are in the new output.
+    """
+    from vibe.cardano.core_types import TxId
+
+    imp = TxImp(10)
+    tx = mint_tx(imp, SUCCEEDS_NO_DATUM[lang])
+    ledger_accepts(imp, tx)
+    minted = imp.state.ls_utxo_state.utxos_utxo.un_utxo[TxIn(TxId(TxImp.tx_id(tx)), 0)]
+    assert minted.coin() == 5 * ADA
+
+
+@lang_each
+def test_av_not_validating_mint_script(lang: Language) -> None:
+    """AV :107-108 "Not validating MINT script": ``submitPhase2Invalid_`` of
+    ``mkTokenMintingTx alwaysFailsNoDatumHash``.
+    """
+    imp = TxImp(10)
+    submit_phase2_invalid(imp, mint_tx(imp, FAILS_NO_DATUM[lang]))
+
+
+def malformed(lang: Language) -> F.Script:
+    """``malformedPlutus = Plutus (PlutusBinary "invalid")`` (Alonzo/ImpTest.hs:420-421)."""
+    return _fixture().Script(lang, b"invalid")
+
+
+MALFORMED_DATUM = PlutusInteger(7)
+"""``malformedPlutus``'s ``scriptTestContexts`` entry: ``PlutusArgs (P.I 0) (Just (P.I 7))``
+(Alonzo/ImpTest.hs:395): ``produceScript`` gives its output this datum's hash
+(``fixupOutputDatums``) and ``fixupDatums`` adds the datum."""
+
+
+@babbage_lang_each
+def test_bi_malformed_script_witnesses(lang: Language) -> None:
+    """BI :67-77 "MalformedScriptWitnesses": ``produceScript`` of the malformed script's hash,
+    spent; ``fixupTx`` adds the script, the datum, the redeemer and collateral:
+    ``MalformedScriptWitnesses {scriptHash}`` alone (UTXOS evaluates nothing once a
+    failure is recorded, ``ifFailureFree``).
+    """
+    imp = TxImp(10)
+    script = malformed(lang)
+    txin = imp.add_output(
+        out(script_addr(script.hash), 20 * ADA, datum_hash=hash_data(MALFORMED_DATUM))
+    )
+    tx = mk(
+        imp,
+        [txin],
+        scripts=[script],
+        datums=[MALFORMED_DATUM],
+        redeemers=[(SPEND, txin, PlutusInteger(0), EX)],
+    )
+    ledger_fails(imp, tx, [utxow(W.MalformedScriptWitnesses(frozenset({script.hash})))])
+
+
+@babbage_lang_each
+def test_bi_malformed_reference_scripts(lang: Language) -> None:
+    """BI :80-95 "MalformedReferenceScripts": an output to a fresh key address with the
+    malformed script as its reference script: ``MalformedReferenceScripts {scriptHash}``.
+    """
+    imp = TxImp(10)
+    script = malformed(lang)
+    o = out(imp.fresh_key().address(), 5 * ADA, ref=script)
+    ledger_fails(
+        imp,
+        mk(imp, [], outputs=[o]),
+        [utxow(W.MalformedReferenceScripts(frozenset({script.hash})))],
+    )
+
+
+@babbage_lang_each
+def test_bi_use_a_collateral_output(lang: Language) -> None:
+    """BI :125-147 "Use a collateral output": ``alwaysFailsWithDatum`` locks an output with
+    the datum hash of ``B "abcde"``; it is spent with a 5-ada collateral input and a 2-ada
+    collateral return to the collateral's key (``freshKeyAddr_``; PV 10 is before 12), the
+    datum in the witnesses: ``submitPhase2Invalid_``. The ``IsValid False`` transaction
+    keeps the script input, consumes the collateral and puts the return at index
+    ``length outputs`` (``impBabbageExpectTxSuccess``, Babbage/ImpTest.hs:104-121).
+    """
+    from vibe.cardano.core_types import TxId
+
+    imp = TxImp(10)
+    script = FAILS[lang]
+    (txin,) = send(imp, [out(script_addr(script.hash), 5 * ADA, datum_hash=hash_data(ABCDE))])
+    owner = imp.fresh_key()
+    coll = imp.add_output([owner.address(), 5 * ADA])
+    ret = [owner.address(), 2 * ADA]
+    tx = mk(
+        imp,
+        [txin],
+        scripts=[script],
+        datums=[ABCDE],
+        redeemers=[spend(txin, NO_DATUM_REDEEMER)],
+        collateral=[coll],
+        collateral_return=ret,
+        signers=[owner],
+    )
+    submit_phase2_invalid(imp, tx)
+    utxo = imp.state.ls_utxo_state.utxos_utxo.un_utxo
+    assert txin in utxo and coll not in utxo
+    returned = utxo[TxIn(TxId(TxImp.tx_id(tx)), 1)]  # one output: the change
+    assert returned.coin() == 2 * ADA
+    assert TxIn(TxId(TxImp.tx_id(tx)), 0) not in utxo
