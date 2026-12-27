@@ -16,9 +16,12 @@ pools and DReps are left out where the case's ratios do not depend on them).
 ``hard_fork`` ratify vector, through vibe's TICK and HARDFORK. The ``Active voting
 stake`` cases (RatifySpec.hs:764-1283), which need the pulser's stake distributions, are
 in ``test_ratify_active_voting_stake.py`` (M7.4.16b, VNODE-662), run through EPOCH and the
-DRep pulser. The cases that test GOV (proposal and vote recording, bootstrap-phase
-proposal failures) or the committee max-term-length cases are not here: held off, owner
-M7.4.17 (VNODE-549), recorded in docs/development/milestones.md.
+DRep pulser. Here the proposals and votes are written into the state directly; the
+parts of a case that check GOV itself (that a proposal or vote is recorded, the
+bootstrap-phase proposal failures) are GOV's, transcribed with GovSpec (M7.4.12,
+``test_gov_spec_imp.py``). The ``Committee members
+can serve full `CommitteeMaxTermLength``` cases (RatifySpec.hs:1852-2026) run through GOV,
+GOVCERT and EPOCH in ``test_ratify_committee_max_term_imp.py``.
 """
 
 from __future__ import annotations
@@ -345,7 +348,7 @@ def _values_exceeding(rng: random.Random, val: int, n: int) -> list[int]:
 )
 def test_enact_withdrawals_exceeding_in_a_single_proposal(seed: int, limit: int | None) -> None:
     """``Withdrawals exceeding treasury submitted in a single proposal`` (EnactSpec.hs:108-128)
-    and ``... exceeding maxBound Word64 ...`` (:130-138): nothing is withdrawn.
+    and ``... exceeding maxBound Word64 ...`` (EnactSpec.hs:130-138): nothing is withdrawn.
     """
     rng = random.Random(seed)
     treasury = 5_000_000
@@ -657,7 +660,7 @@ def test_enact_cc_re_election_and_removal() -> None:
 
 def test_enact_removing_cc_with_update_committee() -> None:
     """``Removing CC with UpdateCommittee``: ``Non registered`` (EnactSpec.hs:607-624) and
-    ``Registered`` (:626-653): the result is ``(initial \\\\ removed) ∪ added``.
+    ``Registered`` (EnactSpec.hs:626-653): the result is ``(initial \\\\ removed) ∪ added``.
     """
     w = initial(dreps={drep(1): 1_000_000}, pools={pool(1): 42_000_000})
     v = {"dreps": [drep(1)], "spos": [pool(1)]}
@@ -811,7 +814,7 @@ def test_constitution_with_active_and_inactive_members(
     ``Constitution cannot be changed if active committee size is below min size``
     (RatifySpec.hs:221-235), ``... can be changed if the commitee is inactive but has some
     active members`` (:298-313), ``... cannot be changed if min committee size is 0``
-    with threshold 1 (:330-345).
+    with threshold 1 (RatifySpec.hs:330-345).
     """
     w = World(
         pp=_drep_constitution_zero(
@@ -844,9 +847,9 @@ def test_constitution_with_zero_threshold_and_min_size_two(
     hot_keys: bool, cc_votes: dict[Any, Vote], passes: bool
 ) -> None:
     """``When min size is not 0``, threshold 0: ``... cannot be changed if committee is not
-    active because it doesn't have registered hot credentials`` (RatifySpec.hs:236-255),
-    ``... can be changed when an active committee doesn't vote`` (:256-274), ``... regardless
-    of active committee votes`` (:275-296).
+    active because it doesn't have registered hot credentials`` (RatifySpec.hs:234-252),
+    ``... can be changed when an active committee doesn't vote`` (:253-271), ``... regardless
+    of active committee votes`` (:272-296).
     """
     w = _threshold_zero(initial(pp={"cpp_committee_min_size": 2}, dreps={drep(1): 1_000_000_000}))
     if not hot_keys:
@@ -866,7 +869,7 @@ def test_constitution_with_no_active_members_and_min_size_zero() -> None:
 @pytest.mark.parametrize("how", ["expired", "resigned"])
 def test_expired_and_resigned_members_are_discounted(how: str) -> None:
     """``Expired and resigned committee members are discounted from quorum``: ``Expired``
-    (RatifySpec.hs:352-383), ``Resigned`` (:384-421). Two members, threshold 1/2, min
+    (RatifySpec.hs:352-383), ``Resigned`` (RatifySpec.hs:384-421). Two members, threshold 1/2, min
     size 2; one votes yes: accepted, then not once the other is expired or resigned.
     """
     w = World(
@@ -920,7 +923,7 @@ def _st(w: World) -> RatifyState:
 def test_param_change_drep_threshold_affects_in_flight_proposals() -> None:
     """``ParameterChange affects existing proposals``, ``DRep``: ``Increasing the threshold
     prevents ...`` (RatifySpec.hs:465-475) and ``Decreasing the threshold ratifies ...``
-    (:476-499). ``electBasicCommittee``'s DRep has 1 ada and does not vote on the child.
+    (RatifySpec.hs:476-499). ``electBasicCommittee``'s DRep has 1 ada and does not vote on the child.
     """
     child = prop(
         2,
@@ -1215,7 +1218,7 @@ def test_interaction_hard_fork_initiation() -> None:
 
 def test_interaction_zero_thresholds_ratify_automatically() -> None:
     """``A governance action is automatically ratified if threshold is set to 0 for all
-    related governance bodies`` (RatifySpec.hs:1336-1360).
+    related governance bodies`` (RatifySpec.hs:1337-1360).
     """
     over = {
         "cpp_pool_voting_thresholds": dataclasses.replace(
@@ -1240,7 +1243,7 @@ def _spo_ratio(w: World, p: GovActionState) -> Fraction:
 def test_spo_default_votes_during_bootstrap() -> None:
     """``SPO default votes``, ``During bootstrap phase``: ``Default vote is Abstain in
     general`` (RatifySpec.hs:1364-1405), ``HardForkInitiation - default vote is No``
-    (:1406-1440).
+    (RatifySpec.hs:1406-1440).
     """
     w = World(major=BOOT, pools={pool(1): 1_000_000, pool(2): 1_000_000, pool(3): 1_000_000})
     p = pc(
@@ -1261,8 +1264,9 @@ def test_spo_default_votes_during_bootstrap() -> None:
 
 def test_spo_default_votes_after_bootstrap() -> None:
     """``After bootstrap phase``: ``Default vote is No in general`` (RatifySpec.hs:1442-1475),
-    ``HardForkInitiation - default vote is No`` (:1476-1529), ``Staking address delegated
-    to AlwaysNoConfidence`` (:1530-1561), ``... to AlwaysAbstain`` (:1562-1607).
+    ``HardForkInitiation - default vote is No`` (RatifySpec.hs:1476-1529), ``Staking address
+    delegated to AlwaysNoConfidence`` (RatifySpec.hs:1530-1561), ``... to AlwaysAbstain``
+    (RatifySpec.hs:1562-1607).
     """
     w = World(pools={pool(1): 1_000_000, pool(2): 1_000_000, pool(3): 1_000_000})
     u = uc(None, (), {g.kcred(9, tag=2): 5}, Fraction(1, 2))
@@ -1297,7 +1301,7 @@ def test_spo_default_votes_after_bootstrap() -> None:
 
 def test_delaying_action_delays_its_child() -> None:
     """``A delaying action delays its child even when both ere proposed and ratified in
-    the same epoch`` (RatifySpec.hs:1610-1639).
+    the same epoch`` (RatifySpec.hs:1610-1636).
     """
     w = initial(dreps={drep(1): 1_000_000})
     v = {"cc": CC, "dreps": [drep(1)]}
@@ -1312,7 +1316,7 @@ def test_delaying_action_delays_its_child() -> None:
 
 def test_delaying_action_delays_all_other_actions() -> None:
     """``A delaying action delays all other actions even when all of them may be ratified
-    in the same epoch`` (RatifySpec.hs:1640-1681).
+    in the same epoch`` (RatifySpec.hs:1637-1681).
     """
     w = initial(dreps={drep(1): 1_000_000})
     v = {"cc": CC, "dreps": [drep(1)]}
@@ -1328,7 +1332,7 @@ def test_delaying_action_delays_all_other_actions() -> None:
 
 def test_action_expires_when_delayed_enough_same_lineage() -> None:
     """``An action expires when delayed enough even after being ratified``, ``Same
-    lineage`` (RatifySpec.hs:1685-1717; disabled in conformance, formal spec issue 923).
+    lineage`` (RatifySpec.hs:1685-1709; disabled in conformance, formal spec issue 923).
     """
     w = initial(pp={"cpp_gov_action_lifetime": EpochInterval(2)}, dreps={drep(1): 1_000_000})
     v = {"cc": CC, "dreps": [drep(1)], "lifetime": 2}
@@ -1345,7 +1349,7 @@ def test_action_expires_when_delayed_enough_same_lineage() -> None:
 
 
 def test_action_expires_when_delayed_enough_other_lineage() -> None:
-    """``Other lineage`` (RatifySpec.hs:1718-1757; disabled in conformance, issue 923)."""
+    """``Other lineage`` (RatifySpec.hs:1712-1757; disabled in conformance, issue 923)."""
     w = initial(pp={"cpp_gov_action_lifetime": EpochInterval(2)}, dreps={drep(1): 1_000_000})
     v = {"cc": CC, "dreps": [drep(1)], "lifetime": 2}
     p0 = prop(1, pc(None, cpp_d_rep_deposit=CompactCoin(1_000_000)), **v)

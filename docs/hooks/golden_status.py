@@ -12,10 +12,13 @@ of which needs the vendor submodules (the docs CI does not check them out):
   that true: an unregistered failure fails CI, a registered pass is a
   strict-xfail XPASS that fails CI).
 
-Two markers:
+Three markers:
 
 * ``<!-- m7:golden-status -->`` on a line of its own: replaced by the
   per-kind table.
+* ``<!-- m7:golden-outside -->`` on a line of its own: replaced by the table
+  of golden-named vendored files outside the corpus (``OUTSIDE_CORPUS``: how
+  each group is accounted for, its owner and why).
 * ``<!-- m7:golden-totals -->`` anywhere in a line (a sentence, a table
   cell): replaced by the one-line totals, ``N files, P pass, S skipped
   (unread), D divergent``. ``<!-- m7:golden-totals value-gap -->`` gives the
@@ -47,9 +50,11 @@ from vibe.tools.conformance.golden import (
     kind_table,
     load_manifest,
     render_kind_table,
+    render_outside_table,
 )
 
 MARKER = "<!-- m7:golden-status -->"
+OUTSIDE_MARKER = "<!-- m7:golden-outside -->"
 TOTALS_MARKER = "<!-- m7:golden-totals -->"
 TOTALS_PREFIX = "<!-- m7:golden-totals"
 _TOTALS_RE = re.compile(r"<!-- m7:golden-totals\b(?P<scope>[^>]*?)-->")
@@ -122,8 +127,8 @@ def _sub_plain(text: str, root: Path) -> str:
 
 
 def on_page_markdown(markdown: str, page, config, files, **kwargs) -> str:
-    """Substitute the table marker line and the inline totals markers on any page."""
-    if MARKER not in markdown and TOTALS_PREFIX not in markdown:
+    """Substitute the table marker lines and the inline totals markers on any page."""
+    if MARKER not in markdown and OUTSIDE_MARKER not in markdown and TOTALS_PREFIX not in markdown:
         return markdown
     root = Path(config.config_file_path).parent
     lines, fenced = markdown.split("\n"), False
@@ -135,6 +140,8 @@ def on_page_markdown(markdown: str, page, config, files, **kwargs) -> str:
             continue
         if line.strip() == MARKER:
             lines[i] = render(root)
+        elif line.strip() == OUTSIDE_MARKER:
+            lines[i] = render_outside_table()
         elif TOTALS_PREFIX in line:
             lines[i] = _substitute_totals(line, root)
     return "\n".join(lines)

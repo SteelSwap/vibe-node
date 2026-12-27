@@ -12,9 +12,12 @@ Every expected value comes from Haskell (vendor/ at the 11.2.4 pins):
 * The Conway golden ``tx.cbor`` (``exampleTx`` at ``eraProtVerLow`` = 9), whose
   ``ParameterChange`` proposal carries ``examplePParamsUpdate`` with every
   updatable field set.
-* The Conway JSON goldens ``pparams.json`` / ``pparams-update.json``, which
-  Haskell's ``GoldenSpec`` only decodes (``goldenJsonPParamsSpec``,
-  vendor/cardano-ledger/libs/cardano-ledger-core/testlib/Test/Cardano/Ledger/Core/JSON.hs).
+* The Conway JSON goldens of Haskell's ``GoldenSpec``
+  (vendor/cardano-ledger/libs/cardano-ledger-core/testlib/Test/Cardano/Ledger/Core/JSON.hs):
+  ``pparams.json`` is only decoded (``goldenJsonPParamsSpec``, :70-76);
+  ``pparams-update.json`` is Haskell's own output, compared text for text
+  (``goldenJsonPParamsUpdateSpec``, :78-87: ``encodePretty`` of ``runGen 100 100
+  arbitrary``, so its object keys are sorted).
 * The GOV-rule "PPU needs to be wellformed" cases
   (vendor/cardano-ledger/eras/conway/impl/testlib/Test/Cardano/Ledger/Conway/Imp/GovSpec.hs:182-236)
   and the version-gated clauses of ``ppuWellFormed``
@@ -265,10 +268,29 @@ def test_pparams_json_golden():
 
 
 def test_pparams_update_json_golden():
-    golden = _aeson.loads(_require(CONWAY_GOLDEN / "pparams-update.json"))
+    text = _require(CONWAY_GOLDEN / "pparams-update.json").decode()
+    golden = _aeson.loads(text)
     ppu = PParamsUpdate.from_json(golden)
     assert ppu.to_json() == golden
     assert PParamsUpdate.from_cbor(ppu.to_cbor(), 11) == ppu
+
+
+def test_pparams_update_json_golden_is_haskells_text():
+    """``goldenJsonPParamsUpdateSpec`` (JSON.hs:78-87) writes the file with
+    ``encodePretty``, which prints a ``Value``'s keys sorted: vibe's update, keys
+    sorted, is the file's text, but for one number. aeson-pretty prints a coin above
+    ``maxBound :: Int64``, 10124690807669371467, as ``1.0124690807669371467e19``
+    (``stakeAddressDeposit``, the file's only such value); vibe writes it as aeson's
+    ``encode`` does, in digits. Both parse to the same number.
+    """
+    text = _require(CONWAY_GOLDEN / "pparams-update.json").decode()
+    ppu = PParamsUpdate.from_json(_aeson.loads(text))
+    want = _compact(text).replace(
+        '"stakeAddressDeposit":1.0124690807669371467e19',
+        '"stakeAddressDeposit":10124690807669371467',
+    )
+    assert want != _compact(text)
+    assert _aeson.dumps(_sorted_keys(ppu.to_json())) == want
 
 
 @pytest.mark.parametrize(

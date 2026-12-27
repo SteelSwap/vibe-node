@@ -339,9 +339,12 @@ Byron's `TipInfoIsEBB` rules are DEFER-LOW (gap entry in
 `tick_then_apply`/`tick_then_reapply` and their `LedgerResult` forms, and the
 generic `ExtLedgerState` codec (three fields written, two or three read).
 Each era's ledger comes from the `era_ledger` registry of
-`hardfork/combinator/ledger.py`, which is empty until m7.4.25; tests install
-`ReapplyOnlyEraLedger` with `with_era_ledgers`. Nothing on a live path calls
-any of it before m7.6.9.
+`hardfork/combinator/ledger.py`: since m7.4.25 it holds Conway's
+`ShelleyEraLedger` (the `ShelleyBlock` instances, see
+[the ledger glue](ledger.md#the-shelley-ledger-glue-how-chainsel-and-ledgerdb-call-the-ledger-m7425));
+tests whose blocks carry no real body install the test fake
+`testing.fakes.era_ledger.EnvelopeOnlyEraLedger` with `with_era_ledgers`. Nothing
+on a live path calls any of it before m7.6.9.
 
 m7.3.8e (VNODE-646, CPH-M1 prep for C2) gives the extended ledger Haskell's
 `getHeader` for every block shape it is handed. Haskell has one block type,

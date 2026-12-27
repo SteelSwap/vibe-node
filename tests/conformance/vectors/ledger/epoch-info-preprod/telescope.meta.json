@@ -1,0 +1,16 @@
+{
+  "module": "m7.4.24",
+  "covers": ["telescope.json"],
+  "cardano_node_version": "11.2.4 (git rev 206291115de9cc2c6661827e60748468062f421b)",
+  "haskell": {
+    "producer": "cardano-node 11.2.4 (the release binaries of the haskell-oracle toolbox, run from the vibe-devnet-init:11.2.4 image built on it; that image, sha256:e68ae13f..., is not pinned, so the record names the release instead)",
+    "run": "a preprod sync from genesis with the published preprod configuration (no Mithril), 2026-12-26",
+    "snapshot": "the LedgerDB V2 in-memory snapshot (meta backend utxohd-mem) the node wrote at slot 79315141, block 3018265, Conway"
+  },
+  "inputs_sha256": {
+    "meta": "aad1d84ec7510f35bac6032c4b9575fb2a56cd564de6d8f9a91690b1e0141ac2",
+    "state": "54b8151ff2a1d68dbf165f14e7e6a488d28067e997a0bb4f705d37dc68aa64a5"
+  },
+  "extracted": "decode_ext_ledger_state of the state file: the HardForkState telescope's Past start and end bounds and Current start (time in seconds, slot, epoch; every next Peras round is 0), the header tip, and the Conway NewEpochState's nesEL. protocol_magic is the network's (the configuration's protocolMagic and networkMagic), not read from the state",
+  "check": "VIBE_PREPROD_SNAPSHOT=<snapshot dir> pytest packages/vibe-cardano/tests/ledger/eras/shelley/test_epoch_info_preprod.py::test_the_vector_is_the_snapshots"
+}

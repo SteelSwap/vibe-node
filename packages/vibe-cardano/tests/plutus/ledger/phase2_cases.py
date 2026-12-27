@@ -298,7 +298,7 @@ def exact_budget(snap: F.Snapshot, script: F.Script) -> tuple[int, int]:
     """Vibe's counting-mode budget of a script that ignores its context (``WORK``)."""
     built = tx(snap, [Use(script)])
     pwcs = collect_plutus_scripts_with_context(
-        epoch_info(), SYSTEM_START, snap.pparams, F.facade_tx(built), snap.utxo
+        epoch_info(), SYSTEM_START, snap.pparams, F.conway_tx(built), snap.state_utxo
     )
     assert isinstance(pwcs, tuple), pwcs
     (pwc,) = pwcs

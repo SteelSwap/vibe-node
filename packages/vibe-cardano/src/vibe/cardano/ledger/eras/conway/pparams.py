@@ -353,7 +353,7 @@ def _pp(attr: str, name: str, tag: int, d: DRepGroup, s: StakePoolGroup, codec: 
 #: ``eraPParams @ConwayEra`` (PParams.hs:863-895), with the names and tags of
 #: Shelley/PParams.hs:371-523, Alonzo/PParams.hs:654-707,
 #: Babbage/PParams.hs:406-411 and PParams.hs:1267-1345, and the groups of the
-#: record (PParams.hs:644-711).
+#: ``ConwayPParams`` record (PParams.hs:644-711).
 ERA_PPARAMS: tuple[PParam, ...] = (
     _pp("cpp_tx_fee_per_byte", "txFeePerByte", 0, _E, _SEC, _typed(CoinPerByte)),
     _pp("cpp_tx_fee_fixed", "txFeeFixed", 1, _E, _SEC, _typed(CompactCoin)),

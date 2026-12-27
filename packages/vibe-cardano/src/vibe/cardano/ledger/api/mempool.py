@@ -154,29 +154,15 @@ class Validated:
 
 
 def _typed_gov_state(gov: Any) -> Any:
-    """The gov state as a ``ConwayGovState``: the ``NewEpochState`` codec keeps it as one
-    undecoded term (``UndecodedGovState``); LEDGER reads its proposals, committee and
-    constitution, so it is decoded here (``DecCBOR (ConwayGovState era)``).
-
-    Raises:
-        NotImplementedError: a gov state whose pulser is in the state store
-            (``StoredPulserGovState``): the mempool state of a node that stows it is
-            M7.8.9's to build.
+    """The gov state as a ``ConwayGovState``: LEDGER reads its proposals, committee and
+    constitution, so a state decoded from bytes, which holds it undecoded
+    (``UndecodedGovState``) or with its pulser in the state store
+    (``StoredPulserGovState``), gives its typed view (``typed_conway_gov_state``,
+    M7.4.3; ``DecCBOR (ConwayGovState era)``).
     """
-    from vibe.cardano.binary.decoder import decode_full
-    from vibe.cardano.ledger.eras.conway.governance.state import (
-        ConwayGovState,
-        decode_conway_gov_state,
-    )
-    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY, UndecodedGovState
+    from vibe.cardano.ledger.eras.conway.governance.state import typed_conway_gov_state
 
-    if isinstance(gov, ConwayGovState):
-        return gov
-    if isinstance(gov, UndecodedGovState):
-        return decode_full(CONWAY.version, "ConwayGovState", decode_conway_gov_state, gov.raw)
-    raise NotImplementedError(
-        f"mk_mempool_state of a {type(gov).__name__} gov state: M7.8.9 (the live mempool)"
-    )
+    return typed_conway_gov_state(gov)
 
 
 def mk_mempool_env(nes: Any, slot: int) -> LedgerEnv:

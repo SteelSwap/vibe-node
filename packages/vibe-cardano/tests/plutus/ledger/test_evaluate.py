@@ -76,7 +76,7 @@ def _collect(uses: list[H.Use], **kw) -> tuple[PlutusWithContext, ...]:
     snap = F.offline_snapshot(H.outputs())
     tx = H.tx(snap, uses, **kw)
     got = collect_plutus_scripts_with_context(
-        H.epoch_info(), H.SYSTEM_START, snap.pparams, F.facade_tx(tx), snap.utxo
+        H.epoch_info(), H.SYSTEM_START, snap.pparams, F.conway_tx(tx), snap.state_utxo
     )
     assert isinstance(got, tuple), got
     return got

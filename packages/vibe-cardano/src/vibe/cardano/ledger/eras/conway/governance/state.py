@@ -346,17 +346,114 @@ def decode_conway_gov_state(d: Decoder) -> ConwayGovState:
         decode_drep_pulsing_state,
     )
 
-    w = _w()
     bd = _bd()
 
     def body(d: Decoder) -> ConwayGovState:
-        proposals = decode_proposals_share(d)
-        committee = bd.decode_strict_maybe(d, decode_committee)
-        constitution = w.dec_constitution(d)
-        cur = w.dec_pparams(d)
-        prev = w.dec_pparams(d)
-        future = decode_future_pparams(d, w.dec_pparams)
-        pulsing = decode_drep_pulsing_state(d)
-        return ConwayGovState(proposals, committee, constitution, cur, prev, future, pulsing)
+        return ConwayGovState(*_decode_fields_before_pulser(d), decode_drep_pulsing_state(d))
 
     return bd.decode_record_named(d, "ConwayGovState", lambda _: 7, body)
+
+
+def _decode_fields_before_pulser(d: Decoder) -> tuple[Any, ...]:
+    """The six fields of ``decSharePlusCBOR (ConwayGovState era)`` before
+    ``cgsDRepPulsingState`` (Governance.hs:351-356): the proposals with their share
+    decoder, then ``lift decCBOR`` of the committee, constitution, the current and
+    previous parameters and ``FuturePParams``.
+    """
+    w = _w()
+    bd = _bd()
+    proposals = decode_proposals_share(d)
+    committee = bd.decode_strict_maybe(d, decode_committee)
+    constitution = w.dec_constitution(d)
+    cur = w.dec_pparams(d)
+    prev = w.dec_pparams(d)
+    future = decode_future_pparams(d, w.dec_pparams)
+    return proposals, committee, constitution, cur, prev, future
+
+
+def decode_conway_gov_state_around(
+    version: int, head: bytes, ps_drep_state: Mapping[Credential, Any], tail: bytes
+) -> ConwayGovState:
+    """``DecCBOR (ConwayGovState era)`` of a record split around ``psDRepState``.
+
+    The typed view of the state store's ``StoredPulserGovState``
+    (``state_store.snapshots``): ``head`` is the record's bytes up to ``psDRepState``
+    (the record header, the six fields, the ``DRComplete`` and ``PulsingSnapshot``
+    headers, ``psProposals``, ``psDRepDistr``), ``tail`` the bytes after it
+    (``psPoolDistr``, the ``RatifyState`` and the record's end), and ``ps_drep_state``
+    the map the store holds in its place. Each field is read with the decoder
+    :func:`decode_conway_gov_state` uses, in Haskell's order
+    (``decodeRecordNamedT "ConwayGovState" (const 7)``, Governance.hs:350-358; ``RecD
+    DRComplete`` and ``RecD PulsingSnapshot``, DRepPulser.hs:482-486 and 164-170), so
+    the result is the record :func:`decode_conway_gov_state` gives on the whole bytes,
+    with ``psDRepState`` the store's map (nothing is copied out of the store).
+    ``encode_conway_gov_state`` of it writes the same bytes back.
+    """
+    from vibe.cardano.binary.decoder import DecoderErrorCustom, decode_full, match_size
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
+        DRComplete,
+        PulsingSnapshot,
+        dec_ps_drep_distr,
+        dec_ps_pool_distr,
+        dec_ps_proposals,
+    )
+    from vibe.cardano.ledger.eras.conway.governance.enact import decode_ratify_state
+
+    w = _w()
+
+    def before(d: Decoder) -> tuple[Any, ...]:
+        n = d.decode_list_len_or_indef()
+        fields = _decode_fields_before_pulser(d)
+        w.rec_d(d, 2, lambda _d: None)  # RecD DRComplete
+        w.rec_d(d, 4, lambda _d: None)  # RecD PulsingSnapshot
+        return n, fields, dec_ps_proposals(d), dec_ps_drep_distr(d)
+
+    n, fields, ps_proposals, ps_drep_distr = decode_full(
+        Version(version), "ConwayGovState", before, head
+    )
+
+    def after(d: Decoder) -> tuple[Any, Any]:
+        pool_distr = dec_ps_pool_distr(d)
+        ratify_state = decode_ratify_state(d)
+        if n is None:
+            if not d.decode_break_or():
+                raise DecoderErrorCustom("ConwayGovState", "Excess terms in array")
+        else:
+            match_size("Record ConwayGovState", n, 7)
+        return pool_distr, ratify_state
+
+    ps_pool_distr, ratify_state = decode_full(Version(version), "ConwayGovState", after, tail)
+    snapshot = PulsingSnapshot(ps_proposals, ps_drep_distr, ps_drep_state, ps_pool_distr)
+    return ConwayGovState(*fields, DRComplete(snapshot, ratify_state))
+
+
+def typed_conway_gov_state(gov: Any) -> ConwayGovState:
+    """A Conway ``GovState`` as the typed ``ConwayGovState``, however the state holds it.
+
+    Haskell holds one ``ConwayGovState`` (``data ConwayGovState``,
+    vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:246-263),
+    so it has no such function; vibe's ``NewEpochState`` codec has three forms
+    of it (``ledger_state_codec``): the typed record, one undecoded term
+    (``UndecodedGovState``, the codec's default) and, decoded into the state store, a
+    ``StoredPulserGovState`` (the completed pulser's ``psDRepState`` in the store). The
+    first is returned as it is, the second decoded with :func:`decode_conway_gov_state`
+    at Conway's version (``with_typed_gov_state``'s decode), the third viewed with
+    :func:`decode_conway_gov_state_around` (its ``psDRepState`` stays the store's map).
+    The caller must know the state is Conway's: an undecoded term does not say its era.
+
+    Raises:
+        TypeError: any other value.
+    """
+    if isinstance(gov, ConwayGovState):
+        return gov
+    from vibe.cardano.ledger.state_store.snapshots import StoredPulserGovState
+
+    if isinstance(gov, StoredPulserGovState):
+        return gov.typed()
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY, UndecodedGovState
+
+    if isinstance(gov, UndecodedGovState):
+        return decode_full(CONWAY.version, "ConwayGovState", decode_conway_gov_state, gov.raw)
+    raise TypeError(f"not a Conway gov state: {type(gov).__name__}")

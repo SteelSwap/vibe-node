@@ -1,6 +1,14 @@
 module = "m7.0.3"
 vnode = "VNODE-442"
 pr = [156, 159, 160]
-state = "merged"
+state = "verified"
 closes = ["EVID-17"]
-summary = "Test layout policy, strict-xfail divergence registry with --require-oracles, layout guard as an ordinary test, CI-safe scripts/build-vrf.sh."
+summary = "Test layout policy, strict-xfail divergence registry with --require-oracles, layout guard as an ordinary test, CI-safe scripts/build-vrf.sh. Verified: a registered passing test fails as a strict XPASS naming its finding and owner branch, --require-oracles turns a skipped oracle test into a failure, the checked-in registry loads only with finding IDs and m7.* owners, a collect-only of the default testpaths (49,604 tests) shows nothing under the eight deleted paths, and the dropped markers are neither registered nor used. The separate conformance-offline CI lane the card names was dropped by decision (one tests job, 2026-12-21); the plugin tests run in it."
+
+[[evidence]]
+label = "Divergence registry: strict XPASS, --require-oracles, finding and owner validation (test_divergence_registry.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_divergence_registry.py"
+
+[[evidence]]
+label = "Cleanup stays done: deleted paths, dropped markers (test_m703_cleanup.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_m703_cleanup.py"
