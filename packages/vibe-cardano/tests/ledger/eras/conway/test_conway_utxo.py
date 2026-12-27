@@ -169,23 +169,97 @@ def test_utxos_failure_wraps_the_inner_encoding() -> None:
     assert serialize(CONWAY, U.UtxosFailure(Inner())).hex() == "820007"
 
 
-@pytest.mark.parametrize(
-    "failure",
-    [
-        U.ValueNotConservedUTxO(None, None),
-        U.WrongNetwork(Network.TESTNET, frozenset()),
-        U.WrongNetworkWithdrawal(Network.TESTNET, frozenset()),
-        U.OutputTooSmallUTxO(()),
-        U.OutputBootAddrAttrsTooBig(()),
-        U.OutputTooBigUTxO(()),
-        U.ScriptsNotPaidUTxO({}),
-        U.CollateralContainsNonADA(None),
-        U.BabbageOutputTooSmallUTxO(()),
-    ],
-)
-def test_blocked_encodings_name_their_owner(failure: object) -> None:
-    with pytest.raises(NotImplementedError, match="waits on"):
-        serialize(CONWAY, failure)
+_PID = bytes(range(1, 29))
+_KH = bytes([7]) * 28
+
+
+def _key_addr(network: Network) -> object:
+    from vibe.cardano.ledger.core.address import ShelleyAddr
+    from vibe.cardano.ledger.core.credential import StakeRefNull, key_hash_obj
+
+    return ShelleyAddr(network, key_hash_obj(_KH), StakeRefNull())
+
+
+def _compact_out(coin: int, assets: dict[bytes, dict[bytes, int]] | None = None) -> object:
+    """An in-state output to ``_key_addr(TESTNET)`` holding ``coin`` (and ``assets``)."""
+    from vibe.cardano.core_types import Address, TxOut, Value
+    from vibe.cardano.ledger.core.address import serialise_addr
+    from vibe.cardano.ledger.core.tx_out import tx_out_from_wire
+
+    addr = Address.from_primitive(serialise_addr(_key_addr(Network.TESTNET)))
+    if not assets:
+        return tx_out_from_wire(TxOut(addr, coin))
+    value = Value.from_primitive([coin, {p: dict(a) for p, a in assets.items()}])
+    return tx_out_from_wire(TxOut(addr, value))
+
+
+def _addr_hex(network: Network) -> str:
+    from vibe.cardano.ledger.core.address import serialise_addr
+
+    return "581d" + serialise_addr(_key_addr(network)).hex()
+
+
+def _out_hex(coin_hex: str) -> str:
+    """``[addr, coin]``: ``TxOutCompact`` (Babbage/TxOut.hs:594-609)."""
+    return "82" + _addr_hex(Network.TESTNET) + coin_hex
+
+
+def test_value_not_conserved_encodes_the_mary_values() -> None:
+    """``[6, consumed, produced]`` (``ToGroup mm``); ``MaryValue``'s coin alone, or
+    ``[coin, multiAsset]`` (Mary/Value.hs:354-362). The frozen apply_tx rejections carry 25
+    of them (``test_vibe_mempool_gives_the_haskell_verdicts``).
+    """
+    from vibe.cardano.ledger.eras.mary.value import MaryValue
+
+    f = U.ValueNotConservedUTxO(MaryValue(5), MaryValue.of(7, {_PID: {b"a": 2}}))
+    assert serialize(CONWAY, f).hex() == "830605" + "8207a1581c" + _PID.hex() + "a1416102"
+
+
+def test_wrong_network_encodes_the_address_set() -> None:
+    """``[7, network, #258 [addr, ...]]``; the address as its bytes."""
+    f = U.WrongNetwork(Network.TESTNET, frozenset({_key_addr(Network.MAINNET)}))
+    assert serialize(CONWAY, f).hex() == "830700d9010281" + _addr_hex(Network.MAINNET)
+
+
+def test_wrong_network_withdrawal_encodes_the_account_set() -> None:
+    from vibe.cardano.ledger.core.address import (
+        AccountAddress,
+        AccountId,
+        serialise_account_address,
+    )
+    from vibe.cardano.ledger.core.credential import key_hash_obj
+
+    acct = AccountAddress(Network.MAINNET, AccountId(key_hash_obj(_KH)))
+    raw = serialise_account_address(acct)
+    f = U.WrongNetworkWithdrawal(Network.TESTNET, frozenset({acct}))
+    assert serialize(CONWAY, f).hex() == "830800d9010281581d" + raw.hex()
+
+
+def test_the_output_failures_encode_the_babbage_tx_out() -> None:
+    """``OutputTooSmallUTxO`` (9), ``OutputBootAddrAttrsTooBig`` (10): ``[tag, [out]]``;
+    ``OutputTooBigUTxO`` (11): ``[11, [[size, max, out]]]``; ``BabbageOutputTooSmallUTxO``
+    (21): ``[21, [[out, coin]]]``. The BABBAGE form is in 20 frozen rejections.
+    """
+    out = _compact_out(1)
+    assert serialize(CONWAY, U.OutputTooSmallUTxO((out,))).hex() == "820981" + _out_hex("01")
+    assert serialize(CONWAY, U.OutputBootAddrAttrsTooBig((out,))).hex() == "820a81" + _out_hex(
+        "01"
+    )
+    assert serialize(CONWAY, U.OutputTooBigUTxO(((5, 4, out),))).hex() == (
+        "820b81830504" + _out_hex("01")
+    )
+    got = serialize(CONWAY, U.BabbageOutputTooSmallUTxO(((out, Coin(9)),))).hex()
+    assert got == "82158182" + _out_hex("01") + "09"
+
+
+def test_scripts_not_paid_and_non_ada_collateral() -> None:
+    """``[13, {txin: out}]`` and ``[15, value]``."""
+    from vibe.cardano.ledger.eras.mary.value import MaryValue
+
+    got = serialize(CONWAY, U.ScriptsNotPaidUTxO({TXIN_A: _compact_out(2)})).hex()
+    assert got == "820da1" + _TXIN_A + _out_hex("02")
+    f = U.CollateralContainsNonADA(MaryValue.of(3, {_PID: {b"": 1}}))
+    assert serialize(CONWAY, f).hex() == "820f8203a1581c" + _PID.hex() + "a14001"
 
 
 def test_set_encoding_is_untagged_before_version_9() -> None:
@@ -314,3 +388,31 @@ def test_fee_too_small_is_inclusive() -> None:
     assert U.validate_fee_too_small_utxo(Coin(192), Coin(191)) == [
         U.FeeTooSmallUTxO(Coin(191), Coin(192))
     ]
+
+
+def _byron(root: bytes, attrs: dict[int, bytes]) -> bytes:
+    """A Byron address: ``[#24 [root, attrs, 0], crc32]`` (Byron Address.hs ``encCBOR``)."""
+    import zlib
+
+    import cbor2
+
+    payload = cbor2.dumps([root, attrs, 0])
+    return cbor2.dumps([cbor2.CBORTag(24, payload), zlib.crc32(payload)])
+
+
+def test_bootstrap_addresses_sort_by_byron_ord() -> None:
+    """Byron's derived ``Ord Address`` puts the root first: an address with a network magic
+    attribute (longer bytes) and a smaller root sorts before a shorter one.
+    """
+    import cbor2
+
+    from vibe.cardano.ledger.core.address import AddrBootstrap, BootstrapAddress
+
+    x = _byron(b"\x01" * 28, {2: cbor2.dumps(1097911063)})
+    y = _byron(b"\x02" * 28, {})
+    assert x > y  # the bytes alone would put y first
+    ax, ay = AddrBootstrap(BootstrapAddress(x)), AddrBootstrap(BootstrapAddress(y))
+    assert sorted([ay, ax], key=U.addr_ord) == [ax, ay]
+    f = U.WrongNetwork(Network.MAINNET, frozenset({ax, ay}))
+    want = f"830701d9010282 58{len(x):02x}{x.hex()} 58{len(y):02x}{y.hex()}".replace(" ", "")
+    assert serialize(CONWAY, f).hex() == want

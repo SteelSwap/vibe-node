@@ -33,6 +33,39 @@ assertions, exactly as for a state the rules produced.
   (PoolReap.hs:219, Coin.hs:148-151), so the deposit pot does not move (it is left
   as it was, below the deposits: the pot is decoded as a ``Word64`` and cannot hold
   their sum).
+
+The hard-fork mutations (module m7.4.23b, :data:`HARDFORK_MUTATIONS`) also edit the
+gov state, which vibe does not decode yet: its seven fields are split as CBOR terms
+and ``curPParams``/``futurePParams`` re-encoded with vibe's ``ConwayPParams`` and
+``FuturePParams`` codecs (Governance.hs:358-373, State/Governance.hs:150-155), the
+other five kept as bytes. Each sets ``futurePParams = DefinitePParamsUpdate`` with a
+new protocol version, so EPOCH runs HARDFORK (Conway Rules/HardFork.hs:66-118):
+
+* ``hf10``: PV 9.0 -> 10.0 (``updateDRepDelegations``) over inconsistent DRep
+  delegations: account 0 delegates to an unregistered DRep (dropped), account 1 to
+  ``AlwaysNoConfidence`` while DRep 1's set lists it and account 2, and DRep 2's set
+  is empty although account 2 delegates to it (rebuilt).
+* ``hf10-minor``: PV 10.0 -> 10.1 with account 0's dangling delegation: a minor bump
+  runs ``updateDRepDelegations`` again.
+* ``hf11``: PV 10.0 -> 11.0 (``oldPopulateVRFKeyHashes``) on top of existing counts:
+  pool 1 retires at this boundary (POOLREAP drops its count before HARDFORK), pool 2
+  re-registers with its own VRF key hash, pool 3 with a new one (its old one is
+  dangling), and a stray count of 5 stays.
+* ``hf11-minor``: PV 11.0 -> 11.1 with every pool counted once: the counts double
+  (bug-compatible, nothing is reset).
+
+The tick mutations (module m7.4.24, :data:`TICK_MUTATIONS`) give TICK's own steps
+something to do (Shelley Rules/Tick.hs:111-156); ``vibe.tools.oracle.tick_vectors``
+ticks them to slots inside the epoch and across the boundary:
+
+* ``potential``: ``futurePParams = PotentialPParamsUpdate (Just pp)`` with ``pp`` the
+  current parameters with ``maxBHSize`` one larger: past the point of no return TICK
+  solidifies it into a ``DefinitePParamsUpdate`` (and at the boundary EPOCH adopts it).
+* ``potential-none``: ``PotentialPParamsUpdate Nothing``, which solidifies into
+  ``NoPParamsUpdate``.
+* ``gendelegs``: four future genesis delegations, two for the same genesis key at slots
+  880 and 890, one at 950 and one at 1200: ``adoptGenesisDelegs`` adopts those at or
+  before the tick's slot, the latest per key.
 """
 
 from __future__ import annotations
@@ -45,9 +78,11 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-__all__ = ["MUTATIONS", "write_mutated_snapshot"]
+__all__ = ["HARDFORK_MUTATIONS", "MUTATIONS", "TICK_MUTATIONS", "write_mutated_snapshot"]
 
 _NEW_VRF = b"\x77" * 32
+_HF_VRF = b"\x88" * 32
+_UNREGISTERED_DREP = b"\x99" * 28
 
 
 def _parts(nes: Any) -> tuple[Any, Any, Any, Any]:
@@ -244,6 +279,218 @@ MUTATIONS: dict[str, Callable[[Any], Any]] = {
 }
 
 
+# -- hard-fork mutations (m7.4.23b) ------------------------------------------------------
+
+
+def _gov_with_versions(nes: Any, cur: tuple[int, int], future: tuple[int, int]) -> Any:
+    """``nes`` with its gov state's ``curPParams`` at protocol version ``cur`` and
+    ``futurePParams = DefinitePParamsUpdate`` of those parameters at ``future``.
+    """
+    from vibe.cardano.binary.reader import CborReader
+    from vibe.cardano.ledger.core.base_types import ProtVer
+    from vibe.cardano.ledger.core.state.governance import (
+        DefinitePParamsUpdate,
+        encode_future_pparams,
+    )
+    from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import UndecodedGovState
+
+    es = nes.nes_es
+    ls = es.es_l_state
+    us = ls.ls_utxo_state
+    gov = us.utxos_gov_state
+    if not isinstance(gov, UndecodedGovState):
+        raise TypeError(f"expected an undecoded gov state, not {type(gov).__name__}")
+    raw = gov.raw
+    r = CborReader(raw)
+    if r.decode_list_len() != 7:
+        raise ValueError("ConwayGovState is a record of 7 fields")
+    items = []
+    for _ in range(7):
+        start = r.offset()
+        r.skip_term()
+        items.append(raw[start : r.offset()])
+    if not r.at_end():
+        raise ValueError("trailing bytes after ConwayGovState")
+    pp = ConwayPParams.from_cbor(items[3], cur[0])
+    cur_pp = dc.replace(pp, cpp_protocol_version=ProtVer(*cur))
+    fut_pp = dc.replace(pp, cpp_protocol_version=ProtVer(*future))
+    items[3] = cur_pp.to_cbor()
+    items[5] = encode_future_pparams(DefinitePParamsUpdate(fut_pp), lambda p: p.to_cbor())
+    gov2 = UndecodedGovState(gov.owner, b"\x87" + b"".join(items))
+    us2 = dc.replace(us, utxos_gov_state=gov2)
+    return dc.replace(nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_utxo_state=us2)))
+
+
+def _dreps(cs: Any) -> tuple[list[Any], dict[Any, Any], list[Any]]:
+    """chain-e1's three accounts in key order, their DReps, and the DReps' credentials."""
+    from vibe.cardano.ledger.core.credential import key_hash_obj
+    from vibe.cardano.ledger.core.state_codec import cred_ord
+    from vibe.cardano.ledger.eras.conway.tx_cert import DRepKeyHash
+
+    acc = cs.dstate.ds_accounts.accounts_map
+    creds = sorted(acc, key=cred_ord)
+    dreps = dict(cs.vstate.vs_dreps)
+    of = []
+    for c in creds:
+        d = acc[c].drep_delegation
+        if not isinstance(d, DRepKeyHash) or dreps[key_hash_obj(d.key_hash)].drep_delegs != {c}:
+            raise ValueError("expected chain-e1's accounts each delegating to its own DRep")
+        of.append(key_hash_obj(d.key_hash))
+    if len(creds) != 3 or len(dreps) != 3:
+        raise ValueError("expected chain-e1's three accounts and three DReps")
+    return creds, dreps, of
+
+
+def _with_vstate_dstate(nes: Any, dreps: dict[Any, Any], accounts_delta: dict[Any, Any]) -> Any:
+    es, ls, cs, ps = _parts(nes)
+    vs2 = dc.replace(cs.vstate, vs_dreps=dreps)
+    ds2 = dc.replace(cs.dstate, ds_accounts=cs.dstate.ds_accounts.with_delta(accounts_delta))
+    cs2 = dc.replace(cs, conway_cert_v_state=vs2, conway_cert_d_state=ds2)
+    return dc.replace(nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_cert_state=cs2)))
+
+
+def _dangling(nes: Any, *, inconsistent: bool) -> Any:
+    from vibe.cardano.core_types import KeyHash
+    from vibe.cardano.ledger.eras.conway.tx_cert import DRepAlwaysNoConfidence, DRepKeyHash
+
+    _es, _ls, cs, _ps = _parts(nes)
+    creds, dreps, of = _dreps(cs)
+    acc = cs.dstate.ds_accounts.accounts_map
+    delta = {
+        creds[0]: dc.replace(
+            acc[creds[0]], drep_delegation=DRepKeyHash(KeyHash(_UNREGISTERED_DREP))
+        )
+    }
+    if inconsistent:
+        delta[creds[1]] = dc.replace(acc[creds[1]], drep_delegation=DRepAlwaysNoConfidence())
+        dreps[of[1]] = dc.replace(dreps[of[1]], drep_delegs=frozenset({creds[1], creds[2]}))
+        dreps[of[2]] = dc.replace(dreps[of[2]], drep_delegs=frozenset())
+    return _with_vstate_dstate(nes, dreps, delta)
+
+
+def _hf10(nes: Any) -> Any:
+    return _gov_with_versions(_dangling(nes, inconsistent=True), (9, 0), (10, 0))
+
+
+def _hf10_minor(nes: Any) -> Any:
+    return _gov_with_versions(_dangling(nes, inconsistent=False), (10, 0), (10, 1))
+
+
+def _hf11(nes: Any) -> Any:
+    from vibe.cardano.core_types import VRFVerKeyHash
+
+    _es, ls, cs, ps = _parts(nes)
+    pools, (p1, p2, p3), _deleg, vrf = _pools(ps)
+    new_vrf = VRFVerKeyHash(_HF_VRF)
+    future = {p2: _spp(pools, p2), p3: _spp(pools, p3, spp_vrf=new_vrf)}
+    ps2 = dc.replace(
+        ps,
+        ps_future_stake_pool_params=future,
+        ps_retiring={p1: nes.nes_el + 1},
+        ps_vrf_key_hashes=_vrfs({vrf[p1]: 1, vrf[p3]: 1, VRFVerKeyHash(_NEW_VRF): 5}),
+    )
+    return _gov_with_versions(_with(nes, ls=ls, cs=cs, ps=ps2), (10, 0), (11, 0))
+
+
+def _hf11_minor(nes: Any) -> Any:
+    _es, ls, cs, ps = _parts(nes)
+    _pools_, ids, _deleg, vrf = _pools(ps)
+    ps2 = dc.replace(ps, ps_vrf_key_hashes=_vrfs({vrf[p]: 1 for p in ids}))
+    return _gov_with_versions(_with(nes, ls=ls, cs=cs, ps=ps2), (11, 0), (11, 1))
+
+
+HARDFORK_MUTATIONS: dict[str, Callable[[Any], Any]] = {
+    "hf10": _hf10,
+    "hf10-minor": _hf10_minor,
+    "hf11": _hf11,
+    "hf11-minor": _hf11_minor,
+}
+
+
+# -- tick mutations (m7.4.24) -------------------------------------------------------------
+
+
+def _gov_future(nes: Any, future: Callable[[Any], Any]) -> Any:
+    """``nes`` with its gov state's ``futurePParams`` set to ``future(curPParams)``."""
+    from vibe.cardano.binary.reader import CborReader
+    from vibe.cardano.ledger.core.state.governance import encode_future_pparams
+    from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY, UndecodedGovState
+
+    es = nes.nes_es
+    ls = es.es_l_state
+    us = ls.ls_utxo_state
+    gov = us.utxos_gov_state
+    if not isinstance(gov, UndecodedGovState):
+        raise TypeError(f"expected an undecoded gov state, not {type(gov).__name__}")
+    raw = gov.raw
+    r = CborReader(raw)
+    if r.decode_list_len() != 7:
+        raise ValueError("ConwayGovState is a record of 7 fields")
+    items = []
+    for _ in range(7):
+        start = r.offset()
+        r.skip_term()
+        items.append(raw[start : r.offset()])
+    if not r.at_end():
+        raise ValueError("trailing bytes after ConwayGovState")
+    pp = ConwayPParams.from_cbor(items[3], CONWAY.version)
+    items[5] = encode_future_pparams(future(pp), lambda p: p.to_cbor())
+    gov2 = UndecodedGovState(gov.owner, b"\x87" + b"".join(items))
+    us2 = dc.replace(us, utxos_gov_state=gov2)
+    return dc.replace(nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_utxo_state=us2)))
+
+
+def _potential(nes: Any) -> Any:
+    from vibe.cardano.ledger.core.state.governance import PotentialPParamsUpdate
+
+    return _gov_future(
+        nes,
+        lambda pp: PotentialPParamsUpdate(
+            dc.replace(pp, cpp_max_b_h_size=pp.cpp_max_b_h_size + 1)
+        ),
+    )
+
+
+def _potential_none(nes: Any) -> Any:
+    from vibe.cardano.ledger.core.state.governance import PotentialPParamsUpdate
+
+    return _gov_future(nes, lambda _pp: PotentialPParamsUpdate(None))
+
+
+def _gendelegs(nes: Any) -> Any:
+    from vibe.cardano.core_types import KeyHash, VRFVerKeyHash
+    from vibe.cardano.ledger.core.keys import GenDelegPair
+    from vibe.cardano.ledger.core.state.cert_state import FutureGenDeleg
+
+    es, ls, cs, _ps = _parts(nes)
+    ds = cs.dstate
+    g = sorted(ds.ds_gen_delegs.gen_delegs, key=bytes)
+    if len(g) != 3 or ds.ds_future_gen_delegs:
+        raise ValueError("expected chain-e1's three genesis keys and no future delegations")
+
+    def pair(n: int) -> Any:
+        return GenDelegPair(KeyHash(bytes([0xA0 + n]) * 28), VRFVerKeyHash(bytes([0xB0 + n]) * 32))
+
+    future = {
+        FutureGenDeleg(880, g[0]): pair(1),
+        FutureGenDeleg(890, g[0]): pair(2),
+        FutureGenDeleg(950, g[1]): pair(3),
+        FutureGenDeleg(1200, g[2]): pair(4),
+    }
+    ds2 = dc.replace(ds, ds_future_gen_delegs=future)
+    cs2 = dc.replace(cs, conway_cert_d_state=ds2)
+    return dc.replace(nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_cert_state=cs2)))
+
+
+TICK_MUTATIONS: dict[str, Callable[[Any], Any]] = {
+    "potential": _potential,
+    "potential-none": _potential_none,
+    "gendelegs": _gendelegs,
+}
+
+
 def write_mutated_snapshot(src: Path, dst: Path, mutation: str) -> Path:
     """``src``'s snapshot with its current ``NewEpochState`` edited by ``mutation``.
 
@@ -262,7 +509,8 @@ def write_mutated_snapshot(src: Path, dst: Path, mutation: str) -> Path:
         raise ValueError(f"{src}: the state file does not round-trip")
     cur = st.ledger_state.current
     sls = cur.current_state
-    sls2 = dc.replace(sls, shelley_ledger_state=MUTATIONS[mutation](sls.shelley_ledger_state))
+    edit = {**MUTATIONS, **HARDFORK_MUTATIONS, **TICK_MUTATIONS}[mutation]
+    sls2 = dc.replace(sls, shelley_ledger_state=edit(sls.shelley_ledger_state))
     ledger = dc.replace(st.ledger_state, current=dc.replace(cur, current_state=sls2))
     new = encode_snapshot_state(dc.replace(st, ledger_state=ledger))
     out = dst / src.name

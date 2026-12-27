@@ -1,0 +1,14 @@
+module = "m7.4.24"
+vnode = "VNODE-581"
+state = "merged"
+pr = [294]
+closes = ["EPOCH-03", "EPOCH-15", "EPOCH-18"]
+summary = "Shelley TICK (Tick.hs:66-297) with RUPD's non-pulsing branches, Conway TICKF (Tickf.hs:20-66), getTheSlotOfNoReturn and the HFC EpochInfo, at cardano-ledger 8af7a3a9. applyTick, applyTickNoEvents and futureForecast fill the contract stubs. All 22 tick, epoch-boundary and hard-fork cases give Haskell's whole NewEpochState byte for byte. Ledger halves only: the live sites stay held off to C2. The forecast past the held tip runs TICKF and so needs M7.4.3's typed ConwayGovState of the snapshot (VNODE-491, held off); test_kernel_ledger_view_vectors.py asserts that seam."
+
+[[evidence]]
+label = "TICK and TICKF against Haskell's whole NewEpochState (test_tick_vectors.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_tick_vectors.py"
+
+[[evidence]]
+label = "Forecast range and the completed config at maxFor - 1 (tests/conformance/consensus/test_kernel_ledger_view_vectors.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/consensus/test_kernel_ledger_view_vectors.py"
