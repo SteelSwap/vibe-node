@@ -1712,11 +1712,11 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Haskell does:** when every snapshot in `ledger/` is too recent, unreadable or of another encoding version (a v2 snapshot under 11.2.4 is `ReadSnapshotFailed`), starts from the genesis ledger state and replays the whole ImmutableDB, Byron included.
 
-**Delta:** vibe-node cannot replay Byron or the TPraos eras (DEFER-LOW, M7.4.27 / M7.3.18), so the Mithril boot raises `NoUsableLedgerSnapshot`. The message names each skipped snapshot and its failure, a v2 snapshot as `UnknownSnapshotEncodingVersion`, and the node exits. It no longer falls back to the genesis nonce, which was wrong for any restored chain. This is option (a) of a decision pending with Elder. `node.run.EXIT_ON_NO_USABLE_LEDGER_SNAPSHOT = False` is option (b): start with no ledger view (no forging) and the genesis nonce seed, which validates no header of the restored chain.
+**Delta:** vibe-node cannot replay Byron or the TPraos eras (DEFER-LOW, M7.4.27 / M7.3.18), so the Mithril boot raises `NoUsableLedgerSnapshot`. The message names each skipped snapshot and its failure, a v2 snapshot as `UnknownSnapshotEncodingVersion`, and the node exits. It no longer falls back to the genesis nonce, which was wrong for any restored chain. Decided: Elder chose this behaviour, option (a), on 2026-12-26 (try the snapshots newest first; if none loads, stop with an error naming each). Option (b), starting with no ledger view and the genesis nonce seed, was deleted with its switch: Haskell 11.2.4 has no such knob, and that start validates no header of the restored chain.
 
 **Implications:** a node pointed at a database whose snapshots Haskell would skip does not start, where Haskell would start after a full replay. No wrong nonce reaches the forge or the header checks.
 
-**Status:** open until vibe-node replays from genesis (Byron, TPraos) or Elder picks (b).
+**Status:** decided (Elder, 2026-12-26: stop with a clear error). The gap itself stays open until vibe-node replays from genesis (Byron, TPraos).
 
 **Discovered during:** M7.3.14b (VNODE-523)
 

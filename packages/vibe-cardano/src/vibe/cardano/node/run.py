@@ -455,15 +455,6 @@ async def _restore_selected_chain(chain_db: Any, immutable_db: Any) -> int:
 #: cache does not belong to the restored chain.
 STALE_PRAOS_CACHE_SUFFIX = ".stale"
 
-#: What the Mithril boot does when no ledger snapshot in ``ledger/`` is usable
-#: (``NoUsableLedgerSnapshot``; Haskell would replay from genesis,
-#: LedgerDB/API.hs:590-606, which vibe-node cannot). ``True`` is option (a):
-#: the node exits naming every snapshot and why. ``False`` is option (b): it
-#: starts with no ledger view (it forges nothing) and the legacy genesis nonce
-#: seed, which validates no header of the restored chain. Elder's decision is
-#: pending (M7.3.14b, docs/development/milestones.md). Interim: M7.6.9 deletes it.
-EXIT_ON_NO_USABLE_LEDGER_SNAPSHOT = True
-
 
 async def _reconcile_praos_cache(
     chain_db: Any,
@@ -736,10 +727,7 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
     _mithril_ext_ledger_state: Any = None
     _mithril_delegations = None
     if mithril_db:
-        from vibe.cardano.consensus.ledger.header_replay import (
-            NoUsableLedgerSnapshot,
-            legacy_praos_state_of,
-        )
+        from vibe.cardano.consensus.ledger.header_replay import legacy_praos_state_of
         from vibe.cardano.sync.mithril import bootstrap_ext_ledger_state
 
         try:
@@ -760,13 +748,12 @@ async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | No
                     ),
                 )
                 _mithril_ext_ledger_state = _snapshot_boot.ext_ledger_state
-        except NoUsableLedgerSnapshot as exc:
-            if EXIT_ON_NO_USABLE_LEDGER_SNAPSHOT:
-                chain_db.close()
-                raise
-            logger.error("Starting without a ledger view or snapshot nonces: %s", exc)
         except BaseException:
-            # Fail closed: the snapshot's point is not in the ImmutableDB
+            # Fail closed: no usable ledger snapshot (NoUsableLedgerSnapshot,
+            # naming each snapshot tried, newest first, and why; Haskell would
+            # replay from genesis, LedgerDB/API.hs:590-606, which vibe-node
+            # cannot, so the node stops: Elder's decision of 2026-12-26), the
+            # snapshot's point is not in the ImmutableDB
             # (replayStartingWith, LedgerDB/API.hs:687-692), a non-Conway header
             # or chain-dependent state, a missing or unreadable snapshot file
             # (Haskell's FsError), or an ImmutableDB failure (ChainDB rethrows those).

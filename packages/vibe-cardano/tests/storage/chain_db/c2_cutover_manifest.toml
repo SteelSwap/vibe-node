@@ -340,14 +340,6 @@ replacement = "vibe.cardano.storage.ledger_db.open_db (6.4c) under vibe.cardano.
 findings = ["RUN-M1", "EPOCH-17"]
 
 [[symbol]]
-module = "vibe.cardano.node.run"
-# M7.3.14b: the failure contract's switch (option (a) exit / (b) no ledger view).
-names = ["EXIT_ON_NO_USABLE_LEDGER_SNAPSHOT"]
-haskell = "tryNewestFirst acc [] replays from genesis (Storage/LedgerDB/API.hs:590-606); the cutover's open_db does the same"
-replacement = "vibe.cardano.storage.ledger_db.open_db (6.4c)"
-findings = ["RUN-M1"]
-
-[[symbol]]
 module = "vibe.cardano.sync.mithril"
 # M7.3.14b: the thin wrapper over header_replay.boot_header_state that the
 # legacy boot calls; it goes with header_replay.

@@ -282,7 +282,7 @@ def test_mutant_off_by_one_ann_tip_misses(
 
 
 # ---------------------------------------------------------------------------
-# tryNewestFirst and the failure contract (option (a))
+# tryNewestFirst and the failure contract (stop with a clear error)
 # ---------------------------------------------------------------------------
 
 

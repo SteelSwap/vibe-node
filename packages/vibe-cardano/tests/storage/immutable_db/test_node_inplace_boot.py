@@ -230,7 +230,7 @@ async def test_no_usable_ledger_snapshot_stops_the_boot(
 ) -> None:
     """The fixture's ``ledger/8620`` has no ``meta`` or ``state``: no snapshot is
     usable, and the boot stops with ``NoUsableLedgerSnapshot`` naming it
-    (Elder's option (a); Haskell would replay from genesis,
+    (Elder's decision of 2026-12-26; Haskell would replay from genesis,
     LedgerDB/API.hs:590-606). Nothing is seeded from ``ledger/`` and no
     genesis nonce stands in for the snapshot's.
     """
@@ -253,37 +253,6 @@ async def test_no_usable_ledger_snapshot_stops_the_boot(
     with pytest.raises(NoUsableLedgerSnapshot, match="8620: .*MetadataFileDoesNotExist"):
         await _legacy_async_init(config)
     assert calls == []
-
-
-async def test_option_b_starts_with_no_ledger_view(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``EXIT_ON_NO_USABLE_LEDGER_SNAPSHOT = False`` (option (b), the one-line
-    switch): the same database boots, the delegation seeding from ``ledger/``
-    still runs, and the kernel holds no ledger view.
-    """
-    from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
-        read_cardano_protocol_params,
-    )
-    from vibe.cardano.node import run
-    from vibe.cardano.node.cardano_config import build_node_configuration
-    from vibe.cardano.sync import mithril
-
-    db = mithril_like_db(tmp_path, (0, 1))
-    calls: list[str] = []
-    monkeypatch.setattr(run, "EXIT_ON_NO_USABLE_LEDGER_SNAPSHOT", False)
-    monkeypatch.setattr(
-        mithril, "bootstrap_delegation_state", lambda **kw: calls.append("delegations")
-    )
-    params = read_cardano_protocol_params(
-        build_node_configuration(["run", "--config", str(PREVIEW_CONFIG)]).protocol_config
-    )
-    comps = await _legacy_async_init(replace(config_for(db), cardano_protocol_params=params))
-    try:
-        assert calls == ["delegations"]
-        assert comps["node_kernel"].ext_ledger_state is None
-    finally:
-        comps["chain_db"].close()
 
 
 def test_validate_all_chunks_keeps_every_block(tmp_path: Path) -> None:

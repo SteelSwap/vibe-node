@@ -381,10 +381,10 @@ the ChainDB cutover (M7.6.9) opens the LedgerDB:
   ledger state's tip (`getTip extLedgerSt`), the snapshot's `AnnTip` on any
   snapshot Haskell wrote.
 - **No usable snapshot.** The node exits with `NoUsableLedgerSnapshot`, naming
-  each snapshot and why. Haskell would replay from genesis; vibe-node cannot
-  replay Byron or TPraos, so this is a recorded gap. This is option (a) of
-  Elder's pending decision; `run.EXIT_ON_NO_USABLE_LEDGER_SNAPSHOT = False`
-  switches to option (b) (no ledger view, no snapshot nonces).
+  each snapshot tried, newest first, and why. Haskell would replay from
+  genesis; vibe-node cannot replay Byron or TPraos, so this is a recorded gap.
+  Elder decided on 2026-12-26 that the node stops here; there is no switch to
+  start without a ledger view (Haskell 11.2.4 has none either).
 - **The replay.** The ImmutableDB headers after the snapshot's `AnnTip` are
   re-applied with the ported hard fork `tick`/`reupdate`, so Praos's
   `tickChainDepState` rotates once per `isNewEpoch`. The `EpochInfo` comes

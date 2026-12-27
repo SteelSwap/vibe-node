@@ -24,9 +24,9 @@ the chain-dependent state the Haskell node would hold after
 2. **No usable snapshot.** Haskell then replays from genesis
    (``initFromGenesis``, API.hs:590-606). vibe-node cannot replay Byron or the
    TPraos eras (DEFER-LOW, M7.3.18), so :class:`NoUsableLedgerSnapshot` is
-   raised, naming every skipped snapshot and why (Elder's decision pending:
-   option (a); ``node.run`` holds the one-line switch to option (b)). Recorded
-   in ``docs/specs/gaps/consensus.md``.
+   raised, naming every skipped snapshot and why, and the boot stops (Elder's
+   decision of 2026-12-26; Haskell 11.2.4 has no switch to start without a
+   ledger view). Recorded in ``docs/specs/gaps/consensus.md``.
 3. **The replay.** From the snapshot's ``AnnTip``, every ImmutableDB header
    after it is re-applied to the ``HeaderState`` the way
    ``reapplyBlockLedgerResult`` (Ledger/Extended.hs:386-400) does it:
