@@ -1,0 +1,159 @@
+{
+  "chain_image": {
+    "image": "vibe-devnet-init:11.2.4",
+    "image_id": "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1"
+  },
+  "checkpoints": [
+    {
+      "bytes": 16315,
+      "epoch": 1500,
+      "haskell_sha256": "7f8ff09d94f78f7957211a7588b09bf78356929cecca97cad79a9744d4cbd16b",
+      "role": "start",
+      "slot": 129600016,
+      "snapshot": "129600016_db-analyser",
+      "vibe_sha256": "7f8ff09d94f78f7957211a7588b09bf78356929cecca97cad79a9744d4cbd16b",
+      "vibe_source": "decode"
+    },
+    {
+      "bytes": 16315,
+      "epoch": 1501,
+      "haskell_sha256": "bd1fb678625df66b012e9a949ac17333569834b8d54427422f97dfc27277b32b",
+      "role": "checkpoint",
+      "slot": 129686421,
+      "snapshot": "129686421_db-analyser",
+      "vibe_sha256": "bd1fb678625df66b012e9a949ac17333569834b8d54427422f97dfc27277b32b",
+      "vibe_source": "replay"
+    },
+    {
+      "bytes": 16315,
+      "epoch": 1502,
+      "haskell_sha256": "e9a1c759dd254a709a05a27b7bddc2cbdde1919b05850eca69b5a5d0211072f2",
+      "role": "checkpoint",
+      "slot": 129772803,
+      "snapshot": "129772803_db-analyser",
+      "vibe_sha256": "e9a1c759dd254a709a05a27b7bddc2cbdde1919b05850eca69b5a5d0211072f2",
+      "vibe_source": "replay"
+    },
+    {
+      "bytes": 16346,
+      "epoch": 1503,
+      "haskell_sha256": "5fadb1f52cd51417cc6b4dae027157ba8eb2ea6bf905f3a9e80a1fda4c16b2f2",
+      "role": "final",
+      "slot": 129859219,
+      "snapshot": "129859219_db-analyser",
+      "vibe_sha256": "5fadb1f52cd51417cc6b4dae027157ba8eb2ea6bf905f3a9e80a1fda4c16b2f2",
+      "vibe_source": "replay"
+    }
+  ],
+  "chunks": [
+    30000,
+    30060
+  ],
+  "epoch_length": 86400,
+  "epochs": [
+    1500,
+    1501,
+    1502,
+    1503
+  ],
+  "eras": [
+    6
+  ],
+  "first": {
+    "block_no": 4921567,
+    "hash": "7700c6a325fd1f653e6ccb819916fd87c58f7c6f5a3f7701d14b7293cda9066f",
+    "slot": 129600038
+  },
+  "generator": "python -m vibe.tools.oracle.praos_header_replay_vectors --freeze-live",
+  "header_protocol_versions": {
+    "11.0": 847,
+    "11.1": 896,
+    "11.2": 3228,
+    "11.3": 192,
+    "11.5": 2585,
+    "11.5275713": 531,
+    "11.5406785": 374,
+    "11.65": 278,
+    "11.67": 169,
+    "11.69": 623,
+    "12.0": 5
+  },
+  "headers": 9728,
+  "last": {
+    "block_no": 4931294,
+    "hash": "4d5238d0765bb9959503256fc779d43582c1065a0d4367bbc347e72337fec97b",
+    "slot": 129859219
+  },
+  "network": "preview",
+  "nonce_cutoffs": {
+    "epochs": [
+      {
+        "cutoff_slot": 129651840,
+        "epoch": 1500,
+        "nearest": [
+          {
+            "distance": 0,
+            "hash": "d23af03103c1b862a1f60f04c2333f22b23af3af626fb431fbef8f40ddda72c1",
+            "slot": 129651840
+          }
+        ]
+      },
+      {
+        "cutoff_slot": 129738240,
+        "epoch": 1501,
+        "nearest": [
+          {
+            "distance": 1,
+            "hash": "f4ff5bd550a0df1d1f3f70f70215d2453358b9a9dc55dfc183641562c5160adc",
+            "slot": 129738241
+          }
+        ]
+      },
+      {
+        "cutoff_slot": 129824640,
+        "epoch": 1502,
+        "nearest": [
+          {
+            "distance": -4,
+            "hash": "cf98dde0c4921e9433e6b0d371ac6ebe32b1d8bd1ce1c9d5204797935773ea01",
+            "slot": 129824636
+          }
+        ]
+      },
+      {
+        "cutoff_slot": 129911040,
+        "epoch": 1503,
+        "nearest": [
+          {
+            "distance": -51821,
+            "hash": "4d5238d0765bb9959503256fc779d43582c1065a0d4367bbc347e72337fec97b",
+            "slot": 129859219
+          }
+        ]
+      }
+    ],
+    "window": 34560
+  },
+  "oracle": {
+    "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+    "ops": [
+      "load_snapshot",
+      "tick",
+      "protocol_ledger_view"
+    ],
+    "target": "cardano-node 11.2.4"
+  },
+  "rejections": 0,
+  "seconds": {
+    "load": 15.2,
+    "oracle_views": 578.0,
+    "replay": 11.6
+  },
+  "validated": 9728,
+  "views_per_snapshot": {
+    "129600016_db-analyser": 3277,
+    "129686421_db-analyser": 3254,
+    "129772803_db-analyser": 3196,
+    "129859219_db-analyser": 1
+  }
+}

@@ -1,5 +1,17 @@
 module = "m7.0.0"
 vnode = "VNODE-435"
 pr = [155, 185]
-state = "merged"
-summary = "Rework kickoff: conventions, fakes skeleton, contract layering test, status plumbing, PR template, public review and plan pages."
+state = "verified"
+summary = "Rework kickoff: conventions, fakes skeleton, contract layering test, status plumbing, PR template, public review and plan pages. Verified: the layering test passes, mkdocs build --strict renders the generated status tables (a row per system and per registry module), the two public pages carry no local paths, and the contract citation audit the S0b ruling requires resolves every citation of a verified contract module at the 11.2.4 pins."
+
+[[evidence]]
+label = "Layering test (tests/contracts/test_api_layering.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/contracts/test_api_layering.py"
+
+[[evidence]]
+label = "Status tables render in milestones.md; no local paths in the two public pages (tests/docs/test_public_pages.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/docs/test_public_pages.py"
+
+[[evidence]]
+label = "Contract citation audit against vendor/ at the pins (tests/contracts/test_contract_citations.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/contracts/test_contract_citations.py"

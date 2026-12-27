@@ -25,7 +25,7 @@ from vibe.cardano.ledger.core.plutus.ex_units import ExUnits, OrdExUnits
 from vibe.cardano.ledger.eras.allegra.scripts import ValidityInterval
 from vibe.cardano.ledger.eras.alonzo.tx import size_alonzo_tx
 from vibe.cardano.ledger.eras.conway.rules import utxo as U
-from vibe.cardano.ledger.eras.conway.tx_fee import get_conway_min_fee_tx
+from vibe.cardano.ledger.eras.conway.tx import min_fee_of_size
 
 from ._apply_tx_rows import (
     CONWAY,
@@ -81,7 +81,7 @@ def _checks(r: dict) -> list:
     return [
         *U.validate_outside_validity_interval_utxo(SLOT, _vi(body)),
         *U.validate_input_set_empty_utxo(inputs),
-        *U.validate_fee_too_small_utxo(get_conway_min_fee_tx(PP, size, ExUnits(0, 0), 0), fee),
+        *U.validate_fee_too_small_utxo(min_fee_of_size(PP, size, ExUnits(0, 0), 0), fee),
         *U.validate_wrong_network_in_tx_body(Network.TESTNET, net),
         *U.validate_max_tx_size_utxo(PP, size),
         *U.validate_ex_units_too_big_utxo(PP, ExUnits(0, 0)),

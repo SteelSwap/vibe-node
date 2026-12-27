@@ -42,6 +42,13 @@ ledger views (``views.oracle.json``). The recipe is in the docstring of
         --immutable IMMUTABLE --config-dir CONFIG --chunks 20720 20780 \\
         --start 89510405_db-analyser SNAPSHOT_DIR...
     python -m vibe.tools.oracle.praos_header_replay_vectors --freeze-live OUT --net preview
+
+A run over another window of the same network freezes into its own directory
+(``--out``; the PV 11 preview windows of VNODE-683 are
+``praos-header-replay-preview-pv11-cut/`` and ``-pv11-tip/``)::
+
+    python -m vibe.tools.oracle.praos_header_replay_vectors --freeze-live OUT --net preview \\
+        --out tests/conformance/vectors/consensus/praos-header-replay-preview-pv11-cut
 """
 
 from __future__ import annotations
@@ -49,16 +56,21 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import shutil
 import subprocess
 import sys
 import time
+from collections import Counter
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 from vibe.tools.oracle.ledger import DEFAULT_IMAGE, SubprocessLedgerOracle, require_freezable
 from vibe.tools.oracle.praos_header_replay import (
+    ChainHeader,
     EpochLedgerViews,
+    ReplayInputs,
     encode_replayed_header_state,
     header_state_bytes,
     load_replay_dir,
@@ -284,8 +296,64 @@ def live_views(root: Path, image: str = DEFAULT_IMAGE) -> tuple[dict[str, Any], 
     return {"pool_distrs": pool_distrs, "views": rows}, iid
 
 
-def freeze_live(root: Path, net: str, image: str = DEFAULT_IMAGE) -> dict[str, Any]:
-    """Replay a public-chain directory and freeze its evidence into :data:`LIVE` ``[net]``.
+def header_protocol_versions(headers: list[ChainHeader]) -> dict[str, int]:
+    """How many headers carry each ``hbProtVer``, keyed ``"<major>.<minor>"``.
+
+    The header's own field (``hbProtVer``, Praos/Header.hs), not the ledger's
+    protocol parameter: a block producer announces the version its node
+    supports, so on a chain mid-upgrade one epoch carries several.
+    """
+    pv = Counter(f"{h.header.body.prot_ver.major}.{h.header.body.prot_ver.minor}" for h in headers)
+    return dict(sorted(pv.items(), key=lambda kv: tuple(int(x) for x in kv[0].split("."))))
+
+
+def nonce_cutoffs(root: Path, inputs: ReplayInputs) -> dict[str, Any]:
+    """Where the replayed headers sit against each epoch's candidate-nonce cut-off.
+
+    ``reupdateChainDepState`` (Protocol/Praos.hs:506-538) moves the candidate
+    nonce with the evolving one only while ``slot + window < firstSlotNextEpoch``
+    (Praos.hs:519), ``window`` = ``praosRandomnessStabilisationWindow`` =
+    ``ceiling (4k/f)`` for Conway (``computeRandomnessStabilisationWindow``,
+    Cardano/Node.hs:627-641). The cut-off slot of an epoch is
+    ``firstSlotNextEpoch - window``: a header there freezes the candidate in
+    Haskell, and a ``<=`` would not. Per replayed epoch: that slot, and the
+    headers nearest it (signed distance ``slot - cutoff``; 0 is on it).
+    """
+    genesis = json.loads((Path(root) / "env/shelley-genesis.json").read_text())
+    k = int(genesis["securityParam"])
+    f = Fraction(str(genesis["activeSlotsCoeff"]))
+    window = math.ceil(Fraction(4 * k) / f)
+    rows = []
+    for epoch in sorted({slot_epoch(inputs, h.slot) for h in inputs.headers}):
+        cut = _epoch_first(inputs, epoch + 1) - window
+        near = min(abs(h.slot - cut) for h in inputs.headers)
+        rows.append(
+            {
+                "epoch": epoch,
+                "cutoff_slot": cut,
+                "nearest": [
+                    {"slot": h.slot, "distance": h.slot - cut, "hash": h.hash.hex()}
+                    for h in inputs.headers
+                    if abs(h.slot - cut) == near
+                ],
+            }
+        )
+    return {"window": window, "epochs": rows}
+
+
+def _epoch_first(inputs: ReplayInputs, epoch: int) -> int:
+    """``epochInfoFirst`` of the final snapshot's current era (the inverse of ``slot_epoch``)."""
+    hfs = inputs.final.ext.ledger_state
+    start = hfs.current.current_start
+    size = inputs.cfg.ledger.shape.eras[hfs.era].era_epoch_size
+    return start.bound_slot + (epoch - start.bound_epoch) * size
+
+
+def freeze_live(
+    root: Path, net: str, image: str = DEFAULT_IMAGE, out: Path | None = None
+) -> dict[str, Any]:
+    """Replay a public-chain directory and freeze its evidence into ``out``
+    (default :data:`LIVE` ``[net]``).
 
     Nothing is frozen unless every header validates and every snapshot's
     ``HeaderState`` (the final one included) equals vibe's byte for byte: the
@@ -315,7 +383,7 @@ def freeze_live(root: Path, net: str, image: str = DEFAULT_IMAGE) -> dict[str, A
     views_json, iid = live_views(root, image)
     t3 = time.monotonic()
     require_freezable(iid)
-    out = LIVE[net]
+    out = LIVE[net] if out is None else Path(out)
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("header_state_*.cbor"):
         old.unlink()
@@ -350,6 +418,8 @@ def freeze_live(root: Path, net: str, image: str = DEFAULT_IMAGE) -> dict[str, A
         "first": {"slot": first.slot, "block_no": first.block_no, "hash": first.hash.hex()},
         "last": {"slot": last.slot, "block_no": last.block_no, "hash": last.hash.hex()},
         "eras": sorted({int(h.era) for h in inputs.headers}),
+        "header_protocol_versions": header_protocol_versions(inputs.headers),
+        "nonce_cutoffs": nonce_cutoffs(root, inputs),
         "checkpoints": rows,
         "views_per_snapshot": {k: len(v) for k, v in sorted(views.used.items())},
         "chain_image": inputs.meta["chain_image"],
@@ -381,6 +451,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--chain-image", default="vibe-devnet-init:11.2.4")
     p.add_argument("--image", default=DEFAULT_IMAGE)
     p.add_argument("--net", choices=sorted(LIVE), default="preview")
+    p.add_argument("--out", type=Path, help="--freeze-live: evidence directory (default: --net's)")
     p.add_argument("--immutable", type=Path, help="--assemble: the ImmutableDB's immutable/")
     p.add_argument("--config-dir", type=Path, help="--assemble: the node's config directory")
     p.add_argument("--chunks", type=int, nargs=2, metavar=("FIRST", "LAST"))
@@ -403,7 +474,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"assembled {len(meta['snapshots'])} snapshots, chunks {meta['chunks']}")
         return 0
     if args.freeze_live:
-        summary = freeze_live(args.freeze_live, args.net, args.image)
+        summary = freeze_live(args.freeze_live, args.net, args.image, args.out)
         print(
             f"{summary['headers']} headers over epochs {summary['epochs']}: 0 rejections, "
             f"{len(summary['checkpoints'])} HeaderStates equal db-analyser's"

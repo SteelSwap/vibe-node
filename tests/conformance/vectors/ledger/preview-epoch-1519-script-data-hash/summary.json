@@ -1,0 +1,32 @@
+{
+  "chunks": [
+    30380,
+    30381,
+    30382
+  ],
+  "conway_txs": 418,
+  "frozen_tx_outs": 228,
+  "oracle_ghcrts": "-c -M6500m",
+  "oracle_image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+  "plutus_txs": 184,
+  "pparams_snapshot": {
+    "epoch": 1519,
+    "era": "conway",
+    "name": "131241693_db-analyser",
+    "pparams_sha256": "662e5ff1e8a4d0542dbf5f945204a4aba6c456a04cc0a8a1f8ebaac1d53414df",
+    "tip_hash": "a3bdbec298732ca4fc3629a4ebd825d6e5f2a10ed93e7f10b4e251a1dec74dcf",
+    "tip_slot": 131241693,
+    "utxo_sha256": "91c0cc88b1da78049003e583d716b18835671cb135d016455fa8680351dca91f",
+    "utxo_size": 3205906
+  },
+  "utxo_snapshot": {
+    "epoch": 1518,
+    "era": "conway",
+    "name": "131241582_db-analyser",
+    "tip_hash": "3939cdd00d97d479820847620104970caa6c7fb7258d7a609dbd3b5d9bceb942",
+    "tip_slot": 131241582,
+    "utxo_sha256": "d6d079008b5fe3a0c3d8e7f4edfe327a4d958a79e1908b8b7d3fe654a4bfb7b0",
+    "utxo_size": 3205905,
+    "vibe_utxo_sha256": "d6d079008b5fe3a0c3d8e7f4edfe327a4d958a79e1908b8b7d3fe654a4bfb7b0"
+  }
+}

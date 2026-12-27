@@ -102,6 +102,9 @@ class NominalDiffTimeMicro:
 def parse_utc_time(v: object) -> datetime:
     """``parseJSON :: UTCTime`` (``withText "UTCTime"`` and text-iso8601's ``utcTime``).
 
+    ``FromJSON ShelleyGenesis`` reads ``systemStart`` with it, then ``forceUTCTime``
+    (Genesis.hs:494-498); aeson and text-iso8601 are not vendored.
+
     The grammar and messages are :class:`_UtcTimeParser`'s. The fraction is
     kept to the microsecond (Python's resolution; Haskell keeps picoseconds:
     gap "Genesis files: systemStart below a microsecond",
@@ -157,7 +160,7 @@ class ShelleyGenesisStaking:
     ``sgs_stake`` a staking key hash to the pool key hash; both ``ListMap``s,
     in key order.
 
-    Haskell: ``ShelleyGenesisStaking`` (Genesis.hs:170-188, 526-531).
+    Haskell: ``ShelleyGenesisStaking`` (Genesis.hs:169-188, 526-531).
     """
 
     sgs_pools: tuple[tuple[KeyHash, StakePoolParams], ...]
@@ -200,7 +203,7 @@ class InjectionFromFile:
     """``InjectionFromFile !FsPath !(Hash Blake2b_256 ByteString)`` (Genesis.hs:799-800).
 
     ``file`` is the ``FsPath`` segments, relative to the genesis file's directory
-    (``shelleyGenesisFS``, cardano-node Protocol/Cardano.hs:157-159).
+    (``shelleyGenesisFS``, cardano-node Protocol/Cardano.hs:156).
     """
 
     file: tuple[str, ...]
@@ -247,7 +250,7 @@ class ShelleyGenesis:
 
     @property
     def sg_active_slot_coeff(self) -> ActiveSlotCoeff:
-        """``sgActiveSlotCoeff = mkActiveSlotCoeff . sgActiveSlotsCoeff`` (Genesis.hs:342-343)."""
+        """``sgActiveSlotCoeff = mkActiveSlotCoeff . sgActiveSlotsCoeff`` (Genesis.hs:349-350)."""
         return mk_active_slot_coeff(self.sg_active_slots_coeff)
 
     @classmethod

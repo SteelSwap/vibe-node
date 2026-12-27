@@ -55,6 +55,15 @@ These rules bind every M7 module and the PR that lands it. They come from the M7
       """
   ```
 
+  The citation audit (`vibe.tools.conformance.citations`, run by
+  `tests/contracts/test_contract_citations.py`) resolves every such citation
+  against `vendor/` at the pins: the file exists, the range is inside it and
+  names the symbol the sentence is about, a dotted module exists, a dotted
+  function is in its module. Short names work as in Haskell prose: a full
+  path first, then ``` ``Coin.hs`` below ``` or ``` ``P`` = vendor/.../Praos.hs ```.
+  A contract module is `verified` only when the audit passes for it (S0b
+  ruling, rework plan Conventions).
+
 - **Changing a merged contract** takes a PR that updates every consumer at
   once, or Elder Millenial's approval.
 

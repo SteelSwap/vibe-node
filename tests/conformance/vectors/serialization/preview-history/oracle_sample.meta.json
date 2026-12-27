@@ -2,8 +2,16 @@
  "generator": "python -m vibe.tools.oracle.preview_history --oracle-sample",
  "image": "vibe-node/ledger-oracle:11.2.4-e4",
  "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
- "policy": "every tx of the first non-empty block of every 10th chunk, every tx of the chunks where the era changes, and every tx of the first era's chunks",
- "provenance": "a preview ImmutableDB written by a 10.x Haskell node, chunks 00000-20780",
+ "policy": "every tx of the first non-empty block of every 10th chunk and, in those chunks, of the first non-empty Conway block of each header protocol-version major; every tx of the chunks where the era changes, of the chunks that hold the first or the last Conway block of each major, and of the first era's chunks",
+ "provenance": "a preview ImmutableDB, chunks 00000-30474: written by a 10.x Haskell node up to slot 89,771,093 and by a cardano-node 11.2.4 after it; ImmutableDB tip slot 131,648,911 hash c7a517e1d4c573e30473b619975c47a36e3bd8975bf4741cf4bf1672ced970b7, block 4,998,032",
  "row": "tx = first 16 bytes of the SHA-256 of [body, wits, flag, aux / null]; reencode = true when the oracle's canonical re-encoding is those bytes",
- "rows": 7434
+ "rows": 10390,
+ "rows_by_major": {
+  "10": 2593,
+  "11": 1424,
+  "12": 96,
+  "7": 6,
+  "8": 4410,
+  "9": 1861
+ }
 }

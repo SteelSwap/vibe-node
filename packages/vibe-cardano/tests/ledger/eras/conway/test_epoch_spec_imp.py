@@ -2,7 +2,8 @@
 
 Sources (cardano-ledger 8af7a3a9, ``eras/*/impl/testlib/Test/Cardano/Ledger/``):
 
-* Conway/Imp/EpochSpec.hs:339-345 "DRep registration should succeed";
+* Conway/Imp/EpochSpec.hs:339-345 "DRep registration should succeed" (the file's other
+  cases are in ``test_epoch_spec_imp_gov.py``);
 * Conway/Imp/DelegSpec.hs:473-539 "Delegate, retire and re-register pool";
 * Shelley/Imp/PoolSpec.hs (run in Conway for every Conway protocol version,
   Shelley/Imp.hs:32-38 via Conway/Imp.hs:54-70): :130-154, :156-187, :248-276,

@@ -426,3 +426,95 @@ def _prepared(pv: int) -> tx_corpus.CorpusLibrarySink:
         s.prepare(ROWS, tx_corpus.load_verdicts(pv))
         _SINKS[pv] = s
     return _SINKS[pv]
+
+
+# ---------------------------------------------------------------------------
+# The forecast horizon of the gate sink's Globals (M7.4.21, found in wave V)
+# ---------------------------------------------------------------------------
+
+
+def _past_horizon() -> dict:
+    """M7.4.6's frozen e7 case on the gate corpus's own pre-states: a PlutusV3 spend whose
+    upper bound (slot 10,000,000) is past the horizon (slot 2000), with Haskell's answer at
+    PV 10 and 11 (tests/conformance/vectors/ledger/utxo-order).
+    """
+    from vibe.tools.conformance import utxo_order_cases
+
+    return {r["name"]: r for r in utxo_order_cases.load()}["plutus-upper-bound-past-horizon"]
+
+
+def test_the_gate_globals_have_haskells_devnet_summary() -> None:
+    """The gate sink's epoch info is the HFC summary's (``completeLedgerConfig'``): the summary
+    :func:`~vibe.tools.conformance.txdiff.devnet_summary` builds for the tip 1349 is the one
+    the Haskell node gives for that state (``devnet-1349`` of the hfc-summary vectors), its
+    horizon at slot 2000.
+    """
+    from vibe.cardano.consensus.hardfork.history.qry import decode_interpreter
+
+    path = txdiff.REPO / "tests/conformance/vectors/consensus/hfc-summary/summary.oracle.jsonl"
+    rows = {json.loads(x)["name"]: json.loads(x) for x in path.read_text().splitlines() if x}
+    haskell = decode_interpreter(bytes.fromhex(rows["devnet-1349"]["interpreter_cbor"]), 8)
+    assert txdiff.devnet_summary(txdiff.DEVNET_LEDGER_TIP) == haskell.summary
+    assert haskell.summary.eras[-1].era_end.bound_slot == 2000
+
+
+def _judge_typed(sink: tx_corpus.CorpusLibrarySink, cbor: str) -> object:
+    from vibe.cardano.ledger.api import mempool
+
+    tx = txdiff._decode_conway_tx(bytes.fromhex(cbor))
+    return mempool.apply_tx_with_full_validation(sink.globals, sink.env, sink.start, tx)
+
+
+@pytest.mark.parametrize("pv", PVS)
+def test_the_gate_sink_refuses_a_plutus_bound_past_the_horizon(pv: int) -> None:
+    """Haskell 11.2.4 rejects the transaction: ``validateOutsideForecast`` lets the bound
+    through (Alonzo Rules/Utxo.hs:375-398) and UTXOS fails with ``CollectErrors
+    [BadTranslation (TimeTranslationPastHorizon _)]`` (Alonzo Plutus/TxInfo.hs:230,
+    273-274). The gate sink gives that failure, alone. Its bytes carry Haskell's ``show``
+    of the exception, so the sink's encoder stops at M7.8.10's seam instead of answering.
+    """
+    from vibe.cardano.ledger.api import mempool
+    from vibe.cardano.ledger.eras.conway.rules.utxo import UtxosFailure
+    from vibe.cardano.ledger.eras.conway.rules.utxos import CollectErrors
+    from vibe.cardano.ledger.eras.conway.rules.utxow import UtxoFailure
+
+    row = _past_horizon()
+    h = row[f"pv{pv}"]
+    assert h["stage"] == "ledger_reject" and h["mempool_stage"] == "applyTx"
+    assert h["classes"] == ["ConwayUtxowFailure.UtxoFailure.UtxosFailure.CollectErrors"]
+    assert "TimeTranslationPastHorizon" in h["text"]
+    sink = tx_corpus.CorpusLibrarySink(pv)
+    sink.prepare((), ())
+    got = _judge_typed(sink, row["cbor"])
+    assert isinstance(got, mempool.ApplyTxError)
+    (f,) = got.failures
+    assert isinstance(f.failure, UtxoFailure) and isinstance(f.failure.failure, UtxosFailure)
+    collect = f.failure.failure.failure
+    assert isinstance(collect, CollectErrors)
+    assert "TimeTranslationPastHorizon" in repr(collect)
+    with pytest.raises(NotImplementedError, match="M7.8.10"):
+        sink.judge({"cbor": row["cbor"], "base_n": None})
+
+
+@pytest.mark.parametrize("pv", PVS)
+def test_a_fixed_epoch_info_in_the_gate_sink_would_disagree(pv: int) -> None:
+    """The mutant: the fixed epoch info the gate sink had before (``fixedEpochInfo``,
+    cardano-slotting EpochInfo/Impl.hs:21-31, no horizon) translates the bound and accepts
+    the transaction Haskell rejects. If the harness regresses, this test and
+    :func:`test_the_gate_sink_refuses_a_plutus_bound_past_the_horizon` fail.
+    """
+    import dataclasses
+    from fractions import Fraction
+
+    from vibe.cardano.consensus.blockchain_time import SlotLength
+    from vibe.cardano.consensus.hardfork.history.epoch_info import fixed_epoch_info
+
+    row = _past_horizon()
+    sink = tx_corpus.CorpusLibrarySink(pv)
+    sink.prepare((), ())
+    sink.globals = dataclasses.replace(
+        sink.globals, epoch_info=fixed_epoch_info(500, SlotLength(Fraction(1, 10)))
+    )
+    got = sink.judge({"cbor": row["cbor"], "base_n": None})
+    assert got.stage is txdiff.Stage.ACCEPTED
+    assert got.stage.value != row[f"pv{pv}"]["stage"]

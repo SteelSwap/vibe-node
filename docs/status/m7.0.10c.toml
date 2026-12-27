@@ -1,9 +1,9 @@
 module = "m7.0.10c"
 vnode = "VNODE-545"
 pr = 240
-state = "merged"
+state = "verified"
 closes = []
-summary = "Haskell's own gen-header (ouroboros-consensus 5.5.0.0, compiled unchanged) in the ledger-oracle image, next to our gen-header-seeded, which runs Haskell's genSample from a recorded QuickCheck seed. Pinned reproducible build sha256:df7a7c36 (two builds, the second with the build, gen-header-deps, gen-header-build and runtime stages uncached, gave the same ID), added to PINNED_IMAGES; every earlier frozen oracle vector re-checked identical. Frozen vectors: 7,000 Praos headers, 1,000 per Mutation, from 104 seeded batches, every one Valid in Haskell's validate (samples.jsonl.gz, contexts.jsonl, invalid.jsonl, seeds in the metas; --check regenerates and re-validates byte for byte). An offline loader test checks files, metas and verdicts; vibe's header checks are a strict xfail (CPH-1, m7.3.9)."
+summary = "Haskell's own gen-header (ouroboros-consensus 5.5.0.0, compiled unchanged) in the ledger-oracle image, next to our gen-header-seeded, which runs Haskell's genSample from a recorded QuickCheck seed. Pinned reproducible build sha256:df7a7c36 (two builds, the second with the build, gen-header-deps, gen-header-build and runtime stages uncached, gave the same ID), added to PINNED_IMAGES; every earlier frozen oracle vector re-checked identical. Frozen vectors: 7,000 Praos headers, 1,000 per Mutation, from 104 seeded batches, every one Valid in Haskell's validate (samples.jsonl.gz, contexts.jsonl, invalid.jsonl, seeds in the metas; --check regenerates and re-validates byte for byte). An offline loader test checks files, metas and verdicts; vibe's Praos checks (m7.3.9a) now give all 7,000 Haskell's verdict, so no strict xfail remains. Verified (wave V): the claim is Haskell against Haskell and frozen; genheader_vectors --check on the pinned e7 image (sha256:47a3d1a8, which carries the same gen-header) regenerated all 104 batches from their seeds byte for byte (contexts, samples and its .gz, invalid) and re-validated the 7,000 frozen samples with identical verdicts."
 
 [[evidence]]
 label = "PR: gen-header and gen-header-seeded in the pinned ledger-oracle image, client, vector generator, frozen vectors (every NoMutation header accepted, every mutation rejected with expectedError's constructor)"
@@ -16,3 +16,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/consen
 [[evidence]]
 label = "the seeded exporter: Haskell's genSample run as unGen (resize n genSample) (mkQCGen seed) 30"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/ledger-oracle/gen-header/seeded/Main.hs"
+
+[[evidence]]
+label = "re-check on the pinned e7 image, 2026-12-26: genheader_vectors --check, 104 batches byte-identical, 7,000 samples re-validated identically"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-tools/src/vibe/tools/oracle/genheader_vectors.py"

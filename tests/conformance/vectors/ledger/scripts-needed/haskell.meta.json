@@ -1,0 +1,25 @@
+{
+  "check": "python -m vibe.tools.conformance.scripts_needed_haskell cases --check",
+  "counts": {
+    "disagreements": 0,
+    "needed": 2095,
+    "needed_by_tag": {
+      "1": 1098,
+      "2": 637,
+      "4": 360
+    },
+    "questions": 840,
+    "with_scripts_needed": 839
+  },
+  "inputs_sha256": {
+    "tests/conformance/differential/tx/corpus/pv10/pre.nes.cbor.gz": "c73d68d450708e5f5f3b2caa5cede2103de71aa171365b1b4b2d42fca5ced17c",
+    "tests/conformance/vectors/ledger/scripts-needed/cases.jsonl.gz": "3544f8609c682dfb6bb96c79b6d8aaa166f9d6ffe253d6925975985f85e3aea5"
+  },
+  "module": "m7.4.7",
+  "oracle": {
+    "image_id": "sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c",
+    "op": "scripts_needed",
+    "target": "cardano-node 11.2.4"
+  },
+  "rows_sha256": "9d933a0198d9b6eb1e06ea2114db9fc610bbbfe81439bd53bd40dc69bc689922"
+}

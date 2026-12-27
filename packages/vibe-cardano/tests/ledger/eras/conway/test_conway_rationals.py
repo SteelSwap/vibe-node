@@ -182,6 +182,32 @@ def test_the_cbor2_fork_alone_reads_tag_30_as_haskell() -> None:
     assert not problems, f"{len(problems)} differ:\n" + "\n".join(problems[:20])
 
 
+def test_the_pycardano_fork_alone_gives_haskells_verdict() -> None:
+    """The fork's ``Tx.from_cbor`` alone gives Haskell's verdict on every row (M7.1.4d).
+
+    Since theeldermillenial/pycardano#25 the fork leaves tag 30 to cbor2 6.3.0.post1
+    instead of its own ``_strict.decode_rational`` (which saw the elements after cbor2
+    had resolved their tags and so took the 26 rows with a longer bignum tag head,
+    ``d8 02``, ``d9 00 02``, ..., that Haskell refuses). vibe's own decoders no longer
+    carry this verdict alone: the first decode agrees on all 1476 rows by itself.
+    """
+    from vibe.cardano.core_types import Tx
+
+    problems = []
+    for r in ROWS:
+        try:
+            Tx.from_cbor(_raw(r))
+            ok = True
+        except Exception:  # the fork refuses with its own exception classes
+            ok = False
+        if ok != r["haskell"]["ok"]:
+            problems.append(
+                f"{r['name']} ({r['rational']}): fork {ok}, Haskell {r['haskell']['ok']}"
+            )
+    assert len(ROWS) == 1476
+    assert not problems, f"{len(problems)} differ:\n" + "\n".join(problems[:20])
+
+
 @pytest.mark.oracle
 def test_frozen_vectors_are_the_live_oracles() -> None:
     """The live pinned oracle still gives every frozen answer (skips without the image)."""
