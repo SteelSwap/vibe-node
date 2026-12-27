@@ -260,6 +260,10 @@ Throughput of the walk, measured with 14 worker processes on one machine (per pr
 
 The walk took 319 s of wall time. db-analyser's four streams took 830 to 1,163 s each, run in parallel. The header checks (KES and VRF crypto in `verifyBlockIntegrity`) are most of the walk's time on small blocks.
 
+#### Slicing transaction parts (m7.1.12c)
+
+A transaction part kept as a raw slice (`block_body.raw_item`, `RAW_TX_PARTS`, `SegWitTx.from_tx_bytes`, `AlonzoSegWitTx.from_tx_bytes`) is cut with `Decoder.skip_well_formed` (RFC 8949 well-formedness), not with `skip_term` (cborg `decodeTerm`). Haskell cuts each part with `withSlice` over the era's typed decoder, and plutus-core `decodeData` reads a bignum over an indefinite byte string, which `decodeTerm` refuses and which plutus-core writes for every integer above 64 bytes (`c2 5f 58 40 ... ff`). `skip_term` stays where Haskell itself runs `decodeTerm` (raw `Term` fields). The regression is the preview Babbage block at slot 7995211 (`tests/ledger/eras/test_chunked_bignum_slices.py`; the gap entry "block-body transactions are kept as their parts' original bytes", "The slice rule").
+
 ### MemoBytes, the encoder and the Coders
 
 Module 1.3 fills the `MemoBytes` contract and adds the encoding half of `cardano-ledger-binary`, which every later codec writes with.
