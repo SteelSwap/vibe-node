@@ -104,39 +104,17 @@ def test_vibe_matches_oracle(case: Case) -> None:
         assert _same(got, want), f"v{row['version']}: vibe {got!r}, Haskell {want!r}"
 
 
-# cborg primitives: their failures are cborg's own ``DeserialiseFailure``
-# (offset and message). The other decoders fail with cardano-ledger-binary's
-# messages, which vibe words differently (pre-existing, tracked by m7.1.1), so
-# only their offset is compared.
-CBORG_DECODERS = frozenset(
-    {
-        "word",
-        "word8",
-        "word16",
-        "word32",
-        "word64",
-        "word_canonical",
-        "int",
-        "int8",
-        "integer",
-        "double",
-        "float",
-        "bool",
-        "null",
-        "simple",
-        "bytes",
-        "string",
-        "list_len",
-        "list_len_or_indef",
-        "map_len_or_indef",
-        "tag",
-        "term",
-    }
-)
+# Every failure, cborg's own (``expected word``) or cardano-ledger-binary's (a
+# ``DecoderError`` through ``cborError``, a ``fail`` of a combinator), must be
+# Haskell's whole text at Haskell's offset (m7.1.1b: the ``Buildable
+# DecoderError`` texts, ``guardFixedSized``, ``decodeSparseKeyed``).
 FAILURE_ROWS = [
     r
     for r in ROWS
     if not r["verdict"]["ok"] and r["verdict"]["error"]["kind"] == "DeserialiseFailure"
+]
+LEFTOVER_ROWS = [
+    r for r in ROWS if not r["verdict"]["ok"] and r["verdict"]["error"]["kind"] == "Leftover"
 ]
 
 
@@ -154,15 +132,24 @@ def _failure_text(row: dict) -> str:
     "row", FAILURE_ROWS, ids=[f"{r['id']}-v{r['version']}" for r in FAILURE_ROWS]
 )
 def test_failure_offset_and_message_match_oracle(row: dict) -> None:
-    """The failure's byte offset (and, for cborg primitives, its message) is Haskell's.
+    """The failure's byte offset and its whole message are Haskell's.
 
     m7.1.1c fix: cbor2 reports every failure at the token's start in its own
     words; the reader maps them back to cborg's (a string cut short in its
-    payload fails after its head, ``end of input``, ``invalid UTF8``).
+    payload fails after its head, ``end of input``, ``invalid UTF8``). m7.1.1b:
+    the cardano-ledger-binary failures carry Haskell's texts too.
     """
     want = row["verdict"]["error"]["text"]
-    got = _failure_text(row)
-    if row["decoder"] in CBORG_DECODERS:
-        assert got == want
-    else:
-        assert got.split(" ", 2)[:2] == want.split(" ", 2)[:2], f"vibe {got}, Haskell {want}"
+    assert _failure_text(row) == want
+
+
+@pytest.mark.parametrize(
+    "row", LEFTOVER_ROWS, ids=[f"{r['id']}-v{r['version']}" for r in LEFTOVER_ROWS]
+)
+def test_leftover_bytes_match_oracle(row: dict) -> None:
+    """``DecoderErrorLeftover`` carries the bytes Haskell left (the oracle shows them in hex)."""
+    case = next(c for c in CASES if c.id == row["id"])
+    with pytest.raises(DecoderErrorLeftover) as ei:
+        decode_full_decoder(Version(row["version"]), case.id, DECODERS[case.decoder], case.data)
+    left = bytes(ei.value.leftover)
+    assert row["verdict"]["error"]["text"] == f'leftover {len(left)} bytes: "{left.hex()}"'

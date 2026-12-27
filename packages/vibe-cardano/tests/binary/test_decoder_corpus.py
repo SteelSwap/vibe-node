@@ -68,7 +68,8 @@ DECODERS: dict[str, Callable[[Decoder], object]] = {
     "simple": lambda d: d.decode_simple(),
     "bytes": lambda d: d.decode_bytes(),
     "string": lambda d: d.decode_string(),
-    "fixed2": lambda d: d.decode_fixed_sized(2),
+    # The oracle's ``Fixed2`` runs ``guardFixedSized @Fixed2`` (infra/ledger-oracle Primitive.hs:121-126).
+    "fixed2": lambda d: d.decode_fixed_sized(2, "Fixed2"),
     "list_len": lambda d: d.decode_list_len(),
     "list_len_or_indef": lambda d: d.decode_list_len_or_indef(),
     "map_len_or_indef": lambda d: d.decode_map_len_or_indef(),
@@ -86,7 +87,7 @@ DECODERS: dict[str, Callable[[Decoder], object]] = {
     ),
     "sum01": lambda d: D.decode_record_sum(d, "S", _sum01),
     "sparse": lambda d: D.decode_sparse_keyed(d, "R", [(0, "a")], {}, _sparse),
-    "nested_int": lambda d: decode_nested_cbor(d, _int),
+    "nested_int": lambda d: decode_nested_cbor(d, _int, "Int"),  # ``label (Proxy @Int)``
     "term": lambda d: d.decode_term(),
 }
 

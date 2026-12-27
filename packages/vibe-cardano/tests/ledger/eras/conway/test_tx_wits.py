@@ -179,6 +179,47 @@ def test_witness_verdict_is_haskells(row: dict) -> None:
     _check(bytes.fromhex(row["cbor"]), row["haskell"])
 
 
+#: Refused witness rows that ``check_tx_wits`` (keys 0, 1 and 2) judges itself.
+OWN_WITNESS_REFUSALS = 29
+
+
+def test_vibes_own_witness_decoders_give_haskells_text_and_offset() -> None:
+    """Where vibe's own decoders refuse a witness set, they do so as Haskell does (m7.1.1b).
+
+    ``check_tx_wits`` over the bytes of the oracle's ``witness`` rows: every refusal it
+    makes has Haskell's offset and whole text (``PinnedSizedBytes 32: wrong length, ...``,
+    the record sizes, cborg's ``expected bytes``). ``decode_conway_tx`` itself still
+    reports the fork's offset and text, which judges the witness set first (held off:
+    the fork's decoders carry no offsets).
+    """
+    import re
+
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.binary.decoding import DecoderErrorDeserialiseFailure
+
+    failure = re.compile(r'DeserialiseFailure (\d+) (".*")\)$', re.DOTALL)
+    checked = 0
+    for row in WITNESS:
+        if row["haskell"]["ok"]:
+            continue
+        d = VersionedDecoder(bytes.fromhex(row["cbor"]), CONWAY)
+        d.decode_list_len_or_indef()
+        d.skip_well_formed()  # the body
+        try:
+            conway_tx_wits.check_tx_wits(d)
+        except DecoderErrorDeserialiseFailure as e:
+            got = (e.offset, e.message)
+        except DecoderError as e:
+            got = (d.offset(), str(e))
+        else:
+            continue  # refused elsewhere (redeemers, datums, auxiliary data, outputs)
+        m = failure.search(row["haskell"]["error"])
+        assert m, row["haskell"]["error"]
+        assert got == (int(m.group(1)), json.loads(m.group(2))), row["name"]
+        checked += 1
+    assert checked == OWN_WITNESS_REFUSALS
+
+
 # --- 2. M7.1.10a's witness sets, through the transaction decoder ------------------------
 
 

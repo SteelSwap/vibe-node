@@ -39,7 +39,12 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from vibe.cardano.binary.decoding import Decoder, Version
+from vibe.cardano.binary.decoding import (
+    ED25519_SIG_TYPE,
+    ED25519_VKEY_TYPE,
+    Decoder,
+    Version,
+)
 from vibe.cardano.binary.memo_bytes import MemoBytes
 from vibe.cardano.core_types import BootstrapWitness, DataHash, ScriptHash, WitVKey
 
@@ -139,8 +144,8 @@ def _dec_wit_vkey(d: Decoder) -> None:
     from vibe.cardano.binary.decoder import decode_record_named
 
     def fields(d: Decoder) -> None:
-        d.decode_fixed_sized(_VKEY_SIZE)
-        d.decode_fixed_sized(_SIG_SIZE)
+        d.decode_fixed_sized(_VKEY_SIZE, ED25519_VKEY_TYPE)
+        d.decode_fixed_sized(_SIG_SIZE, ED25519_SIG_TYPE)
 
     decode_record_named(d, "WitVKey", lambda _: 2, fields)
 
@@ -155,8 +160,8 @@ def _dec_bootstrap_witness(d: Decoder) -> None:
     from vibe.cardano.binary.decoder import decode_record_named
 
     def fields(d: Decoder) -> None:
-        d.decode_fixed_sized(_VKEY_SIZE)
-        d.decode_fixed_sized(_SIG_SIZE)
+        d.decode_fixed_sized(_VKEY_SIZE, ED25519_VKEY_TYPE)
+        d.decode_fixed_sized(_SIG_SIZE, ED25519_SIG_TYPE)
         cc = d.decode_byte_array()
         if d.version >= _V12 and len(cc) != _CHAIN_CODE_SIZE:
             d.fail("ChainCode is expected to be 32 bytes in size")
