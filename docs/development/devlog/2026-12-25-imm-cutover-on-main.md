@@ -49,7 +49,7 @@ All the tests below compare against files the Haskell node wrote and against db-
 - The preprod Byron chunks stream db-analyser's 46 rows through the node's open.
 - `cardano_check_integrity` gives the 11.2.4 ledger oracle's answer on all 319 integrity cases, 169 of them invalid.
 
-Still pending on the devnet and the preview host: the m7.int.c1 rehearsal, db-analyser over the whole migrated preview database, a 1 h sync next to an 11.2.4 node, boot RSS, and the power-loss re-run with the policies applied.
+Still pending on the devnet and the preview host: the m7.int.c1 rehearsal (since done: it passed on 2026-12-27, below), db-analyser over the whole migrated preview database, a 1 h sync next to an 11.2.4 node, boot RSS, and the power-loss re-run with the policies applied.
 
 ## Issues Encountered & Fixed
 
@@ -128,6 +128,18 @@ The regression lives in `tests/storage/test_chunked_bignum_block.py`, over Haske
 Five planted mutants each fail at least one test: restoring each of the three cuts, dropping the strict pre-decode, and reverting the indefinite-list support. The VolatileDB integrity tests that pinned the old leniency now assert Haskell's verdict: a body Haskell's decoder rejects is refused by the codec, as `BlockReadErr`, at the block's offset, before the integrity check runs.
 
 The cost is decode time. Over chunk 01850's blocks the strict decode takes about 0.7 ms a block where the adapter took 0.1 ms, so a full preview `ValidateAllChunks` (about 4.16 million blocks) runs roughly 50 minutes longer. It only runs after an unclean stop. We kept the correct decoder and recorded the cost.
+
+### The re-run (2026-12-27): c1 passes
+
+We re-ran c1 on the devnet host with the fix (commit d26f16d0), over the same migrated snapshot, in a container with no network and a 16 GiB limit:
+
+| Open | Validation | Ready after | Peak memory | End | Tip |
+|---|---|---|---|---|---|
+| 1 | the fast path (last chunk, nothing in the VolatileDB) | 191 s | 680.8 MiB | `SIGKILL` | slot 108419517, block 4156506 |
+| 2 | `TraceLastShutdownUnclean`, so `ValidateAllChunks` and `ValidateAll` | 2935 s | 3.76 GiB | clean | slot 108419517, block 4156506 |
+| 3 | the fast path after a clean stop | 101 s | 200.8 MiB | clean | slot 108419517, block 4156506 |
+
+All three opens reached db-analyser's tip, chunk 25097 included, and none truncated: chunk 01850 and its block 126 survive the full validation. The full-validation open's 3.76 GiB peak is the figure to watch for the memory criterion. It applies only to the open after an unclean stop, and c1 does not judge it.
 
 Haskell's `encodeInteger` output also reaches two places that are not on stored-block paths: the default raw-transaction slices of the ledger block decoder and the tx-submission codec. Their framing is M7.1.12c.
 
