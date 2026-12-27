@@ -109,7 +109,11 @@ class DecoderError(Exception):
     """Base of the decoder error hierarchy; one subclass per Haskell constructor.
 
     Differential tests compare the error *class* with the Haskell constructor,
-    so every subclass maps to exactly one constructor.
+    so every subclass maps to exactly one constructor. ``str(e)`` is Haskell's
+    text for the error: its ``Buildable`` rendering (:func:`build_decoder_error`),
+    which is what ``cborError`` hands to ``fail`` when the error is raised
+    inside a decoder. ``show_decoder_error`` gives the derived ``Show`` form
+    that an ``Either DecoderError a`` prints.
 
     Haskell: ``Cardano.Binary.FromCBOR.DecoderError``
     (vendor/cardano-base/cardano-binary/src/Cardano/Binary/FromCBOR.hs:105-116).
@@ -120,6 +124,9 @@ class DecoderError(Exception):
     def __init__(self, label: str, detail: str = "") -> None:
         self.label = label
         super().__init__(f"{label}: {detail}" if detail else label)
+
+    def __str__(self) -> str:
+        return build_decoder_error(self)
 
 
 class DecoderErrorCanonicityViolation(DecoderError):
@@ -186,6 +193,138 @@ class DecoderErrorVoid(DecoderError):
 
     def __init__(self) -> None:
         super().__init__("Void")
+
+
+def _show_bytes(b: bytes | bytearray | memoryview) -> str:
+    """``show`` of a strict ``ByteString``: the bytes as a ``Char8`` string literal.
+
+    Haskell: bytestring ``Data.ByteString.Internal``
+    ``showsPrec p ps = showsPrec p (unpackChars ps)``.
+    """
+    from vibe.cardano.binary.term_show import show_string
+
+    return show_string(bytes(b).decode("latin-1"))
+
+
+def build_decoder_error(e: DecoderError) -> str:
+    """Haskell's ``Buildable DecoderError`` text, every constructor.
+
+    This is the text a ``DecoderError`` raised inside a decoder carries
+    (``cborError = fail . formatToString build``), so it is also the message of
+    the ``DeserialiseFailure`` that ``decode_full_decoder`` reports for it.
+    ``DecoderErrorDeserialiseFailure`` shows cborg's ``DeserialiseFailure
+    offset message`` with the derived ``Show`` (the message as a Haskell string
+    literal); ``DecoderErrorLeftover`` shows the strict ``ByteString`` (a
+    ``Char8`` string literal) and keeps Haskell's ``./n`` typo; and ``occured``
+    is Haskell's spelling.
+
+    Haskell: ``instance Buildable DecoderError``
+    (vendor/cardano-base/cardano-binary/src/Cardano/Binary/FromCBOR.hs:131-183);
+    ``cborError = fail . formatToString build`` (FromCBOR.hs:638-640, re-exported by
+    Cardano.Ledger.Binary.Decoding.Decoder).
+    """
+    from vibe.cardano.binary.term_show import show_string
+
+    if isinstance(e, DecoderErrorCanonicityViolation):
+        return f"Canonicity violation while decoding {e.label}"
+    if isinstance(e, DecoderErrorCustom):
+        return f"An error occured while decoding {e.label}.\nError: {e.message}"
+    if isinstance(e, DecoderErrorDeserialiseFailure):
+        failure = f"DeserialiseFailure {e.offset} {show_string(e.message)}"
+        return (
+            f"Deserialisation failure while decoding {e.label}.\nCBOR failed with error: {failure}"
+        )
+    if isinstance(e, DecoderErrorEmptyList):
+        return f"Found unexpected empty list while decoding {e.label}"
+    if isinstance(e, DecoderErrorLeftover):
+        shown = _show_bytes(e.leftover)
+        return f"Found unexpected leftover bytes while decoding {e.label}./nLeftover: {shown}"
+    if isinstance(e, DecoderErrorSizeMismatch):
+        return (
+            f"Size mismatch when decoding {e.label}.\nExpected {e.expected}, but found {e.actual}."
+        )
+    if isinstance(e, DecoderErrorUnknownTag):
+        return f"Found unknown tag {e.tag} while decoding {e.label}"
+    if isinstance(e, DecoderErrorVoid):
+        return "Attempted to decode Void"
+    return Exception.__str__(e)
+
+
+def _show_int(n: int) -> str:
+    # GHC.Show ``showsPrec 11`` of an ``Int``/``Word``: a negative value in parentheses.
+    return f"({n})" if n < 0 else str(n)
+
+
+def show_decoder_error(e: DecoderError) -> str:
+    """Haskell's derived ``Show DecoderError`` text, as the oracles print an error.
+
+    Each field is shown at precedence 11: ``Text`` and the ``ByteString`` as
+    string literals, ``Int``/``Word`` in decimal, cborg's ``DeserialiseFailure``
+    (``data DeserialiseFailure = DeserialiseFailure ByteOffset String deriving
+    Show``) in parentheses.
+
+    Haskell: ``deriving (Eq, Show)`` on ``DecoderError``
+    (vendor/cardano-base/cardano-binary/src/Cardano/Binary/FromCBOR.hs:105-116);
+    cborg ``Codec.CBOR.Read.DeserialiseFailure``.
+    """
+    from vibe.cardano.binary.term_show import show_string
+
+    lbl = show_string(e.label)
+    if isinstance(e, DecoderErrorCanonicityViolation):
+        return f"DecoderErrorCanonicityViolation {lbl}"
+    if isinstance(e, DecoderErrorCustom):
+        return f"DecoderErrorCustom {lbl} {show_string(e.message)}"
+    if isinstance(e, DecoderErrorDeserialiseFailure):
+        failure = f"DeserialiseFailure {_show_int(e.offset)} {show_string(e.message)}"
+        return f"DecoderErrorDeserialiseFailure {lbl} ({failure})"
+    if isinstance(e, DecoderErrorEmptyList):
+        return f"DecoderErrorEmptyList {lbl}"
+    if isinstance(e, DecoderErrorLeftover):
+        return f"DecoderErrorLeftover {lbl} {_show_bytes(e.leftover)}"
+    if isinstance(e, DecoderErrorSizeMismatch):
+        return f"DecoderErrorSizeMismatch {lbl} {_show_int(e.expected)} {_show_int(e.actual)}"
+    if isinstance(e, DecoderErrorUnknownTag):
+        return f"DecoderErrorUnknownTag {lbl} {_show_int(e.tag)}"
+    if isinstance(e, DecoderErrorVoid):
+        return "DecoderErrorVoid"
+    return Exception.__str__(e)
+
+
+# ---------------------------------------------------------------------------
+# Fixed-size values
+# ---------------------------------------------------------------------------
+
+#: ``show (typeRep ...)`` of the fixed-size types whose ``rawDecodeFixedSized``
+#: runs ``guardFixedSized``: an Ed25519 key and signature (``PinnedSizedBytes``,
+#: ``psbFromByteStringM``, cardano-base PinnedSizedBytes.hs:259-269), a Praos VRF
+#: key and proof (cardano-crypto-praos VRF/Praos.hs:281-305), and the mainnet KES
+#: signature, ``Sum6KES Ed25519DSIGN Blake2b_256`` with its synonyms expanded
+#: (KES/Sum.hs:323-341). A hash, and a ``SumKES`` verification key (a hash,
+#: ``hashFromByteStringM``, KES/Sum.hs:317-321), take ``None``.
+ED25519_VKEY_TYPE = "PinnedSizedBytes 32"
+ED25519_SIG_TYPE = "PinnedSizedBytes 64"
+PRAOS_VRF_VKEY_TYPE = "VerKey"
+PRAOS_VRF_PROOF_TYPE = "Proof"
+SUM6_KES_SIG_TYPE = (
+    "SigKES (SumKES Blake2b_256 (SumKES Blake2b_256 (SumKES Blake2b_256 (SumKES Blake2b_256"
+    " (SumKES Blake2b_256 (SumKES Blake2b_256 (SingleKES Ed25519DSIGN)))))))"
+)
+
+
+def fixed_size_failure(expected: int, actual: int, type_name: str | None = None) -> str:
+    """Haskell's ``fail`` text for a fixed-size value of the wrong length.
+
+    * ``type_name=None``: ``packedBytesSizeGuard`` (``PackedBytes n``, so every
+      ``Hash``): ``Number of bytes mismatch. Expected N number of bytes, but got M``
+      (cardano-base cardano-crypto-class PackedBytes/Internal.hs:391-405).
+    * otherwise ``guardFixedSized``: ``<type>: wrong length, expected N bytes but
+      got M`` (cardano-base cardano-binary Cardano/Binary/FixedSizeCodec.hs:31-49),
+      ``<type>`` being ``show (typeRep (Proxy @a))``; the ``*_TYPE`` constants
+      above name the ones the ledger and the headers decode.
+    """
+    if type_name is None:
+        return f"Number of bytes mismatch. Expected {expected} number of bytes, but got {actual}"
+    return f"{type_name}: wrong length, expected {expected} bytes but got {actual}"
 
 
 # ---------------------------------------------------------------------------
@@ -412,8 +551,12 @@ class Decoder(Protocol):
         """Haskell: ``decodeSimple`` (Decoder.hs:1543)."""
         ...
 
-    def decode_fixed_sized(self, size: int) -> bytes:
+    def decode_fixed_sized(self, size: int, type_name: str | None = None) -> bytes:
         """Bytes of exactly ``size`` octets (keys, signatures, hashes).
+
+        A wrong length fails with the type's ``rawDecodeFixedSized`` text: a hash's
+        (``type_name=None``) or ``guardFixedSized``'s for ``type_name``
+        (:func:`fixed_size_failure`).
 
         Haskell: ``decodeFixedSized`` = ``rawDecodeFixedSized =<< decodeBytes``
         (Decoder.hs:365-366).
@@ -515,15 +658,23 @@ def decode_nested_cbor_bytes(d: Decoder) -> bytes:
     return d.decode_bytes()
 
 
-def decode_nested_cbor(d: Decoder, f: Callable[[Decoder], T]) -> T:
+def decode_nested_cbor(
+    d: Decoder, f: Callable[[Decoder], T], label: str = "decodeNestedCbor"
+) -> T:
     """Decode a tag-24 CBOR-in-CBOR item with ``f``, consuming the inner bytes in full.
 
     The inner decode runs at the outer decoder's version.
 
     A failure of the inner decode (including leftover inner bytes) fails the
-    outer decode (Haskell: ``either cborError pure``).
+    outer decode with that error's ``Buildable`` text (Haskell: ``either
+    cborError pure``). ``label`` is the inner ``decodeFull'``'s: the inner
+    type's ``label`` (``DecCBOR``'s default is its ``typeRep``, e.g. ``Int``).
 
-    Haskell: ``Cardano.Ledger.Binary.Decoding.decodeNestedCbor`` (Decoding.hs:222-226).
+    Haskell: ``Cardano.Ledger.Binary.Decoding.decodeNestedCbor`` (Decoding.hs:222-226),
+    ``decodeFull`` (Decoding.hs:93-95), ``DecCBOR``'s default ``label`` (DecCBOR.hs:125-126).
     """
     inner = decode_nested_cbor_bytes(d)
-    return decode_full_decoder(d.version, "decodeNestedCbor", f, inner)
+    try:
+        return decode_full_decoder(d.version, label, f, inner)
+    except DecoderError as e:
+        d.fail(str(e))

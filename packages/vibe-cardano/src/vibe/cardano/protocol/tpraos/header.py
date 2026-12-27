@@ -52,7 +52,13 @@ import hashlib
 from dataclasses import dataclass
 from typing import Any
 
-from vibe.cardano.binary.decoding import Decoder, Version
+from vibe.cardano.binary.decoding import (
+    ED25519_VKEY_TYPE,
+    PRAOS_VRF_VKEY_TYPE,
+    SUM6_KES_SIG_TYPE,
+    Decoder,
+    Version,
+)
 from vibe.cardano.binary.memo_bytes import MemoBytes, SafeHash
 from vibe.cardano.core_types import KeyHash
 from vibe.cardano.crypto.vrf import VRF_PK_SIZE, CertifiedVRF
@@ -202,8 +208,8 @@ def decode_bhbody(d: Decoder) -> BHBody:
         block_no = d.decode_word64()
         slot_no = d.decode_word64()
         prev_hash = decode_prev_hash(d)
-        issuer_vk = VKey(d.decode_fixed_sized(_VKEY_SIZE))  # DecCBOR VKey
-        vrf_vk = d.decode_fixed_sized(VRF_PK_SIZE)  # decodeFixedSized
+        issuer_vk = VKey(d.decode_fixed_sized(_VKEY_SIZE, ED25519_VKEY_TYPE))  # DecCBOR VKey
+        vrf_vk = d.decode_fixed_sized(VRF_PK_SIZE, PRAOS_VRF_VKEY_TYPE)  # decodeFixedSized
         eta = CertifiedVRF.decode(d)
         leader = CertifiedVRF.decode(d)
         body_size = d.decode_word32()
@@ -319,7 +325,7 @@ def decode_bheader_raw(d: Decoder) -> BHeaderRaw:
     def fields(d: Decoder) -> BHeaderRaw:
         body = decode_bhbody(d)
         # DecCBOR (SignedKES k a) = decodeFixedSized (DecCBOR.hs:567-573).
-        return BHeaderRaw(body, d.decode_fixed_sized(KES_SIG_SIZE))
+        return BHeaderRaw(body, d.decode_fixed_sized(KES_SIG_SIZE, SUM6_KES_SIG_TYPE))
 
     return decode_record_named(d, "BHeaderRaw", lambda _: 2, fields)
 

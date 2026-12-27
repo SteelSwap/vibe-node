@@ -38,3 +38,11 @@ finding = "EVID-5"
 owner_branch = "m7.5.11-txinfo-alonzo-babbage-eras"
 raises = ["MissingCodecError"]
 note = "babbage translations.cbor (GoldenTranslation: TranslationInstance tx/utxo/TxInfo) has no vibe codec; needs the babbage TxInfo translation (DEFER-LOW)"
+
+# --- m7.0.15: was an inline strict xfail (only the registry may expect a failure).
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/plutus/test_cost_models_haskell.py::test_devnet_script_data_hash_agrees_with_haskell"
+finding = "SER-11"
+owner_branch = "m7.0.6-devnet-11.2.4"
+raises = ["NotImplementedError"]
+note = "held for the live devnet battery (M7.0.6 with M7.5.10, milestones.md wave K): a Haskell-accepted devnet Plutus tx's script_data_hash recomputed by vibe; through the 11.2.4 oracle, tests/plutus/ledger/test_phase2_haskell.py already shows it (VNODE-571)"

@@ -39,7 +39,6 @@ import dataclasses
 import functools
 import hashlib
 import threading
-import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -49,6 +48,7 @@ import pytest
 
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW
+from vibe.cardano.consensus import slot_arithmetic
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, era_of_block_tag
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
     CardanoTriggerHardForkAtDefaultVersion,
@@ -66,7 +66,7 @@ from vibe.cardano.consensus.shelley.block import (
     header_prev_hash,
     mk_shelley_header,
 )
-from vibe.cardano.consensus.slot_arithmetic import SlotConfig, wall_clock_to_slot
+from vibe.cardano.consensus.slot_arithmetic import SlotConfig
 from vibe.cardano.crypto.kes import CARDANO_KES_DEPTH, kes_derive_vk, kes_keygen, kes_update
 from vibe.cardano.crypto.vrf import VRF_OUTPUT_SIZE, VRF_PROOF_SIZE, CertifiedVRF
 from vibe.cardano.forge.api import BlockContext, TraceBlockFromFuture, TraceSlotIsImmutable
@@ -284,6 +284,9 @@ F = 0.999  # elected in almost every slot; swindow = ceiling(3 * K / F) = 4
 PARENT = b"\x10" * 32
 TIP = b"\x11" * 32
 
+#: The slot the loop's clock is in when a run starts; each run ticks it ``slots`` times.
+START_SLOT = 100
+
 
 class _Lock:
     def read(self) -> _Lock:
@@ -296,18 +299,90 @@ class _Lock:
         return None
 
 
-class _Trailing:
-    """The chain's tip ``lag`` slots behind the wall-clock slot (negative: ahead),
-    its parent ``parent_gap`` slots before it; re-read on every access.
+class _SlotTicks:
+    """The forge loop's clock, which the test moves on one slot at a time.
+
+    The loop reads the current slot with ``wall_clock_to_slot`` (``_run_loop``
+    makes that read ``slot``) and waits for the next slot on its
+    ``block_received_event``, which is this object: ``wait`` returns only when
+    the test ticks. So the loop decides every ticked slot exactly once, on the
+    chain as it is in that slot, however late its thread runs. That is the
+    shape of Haskell's forge loop, which runs ``forge`` once per change of
+    ``knownSlotWatcher`` (NodeKernel.hs:545-560, BlockchainTime/API.hs:57-70 at
+    88ae3dbc); ThreadNet drives it from a mock clock as well (``OracularClock``,
+    Test/ThreadNet/Network.hs:352-362).
+
+    The test used to run the loop for 0.6 s of wall time against a tip that
+    followed the wall clock. A forge thread held up for that long forged
+    nothing, and one held up between reading its slot and reading the chain saw
+    the tip a slot ahead (``TraceBlockFromFuture``).
     """
 
-    def __init__(self, slot_config: SlotConfig, lag: int, parent_gap: int = 1) -> None:
-        self._sc = slot_config
+    def __init__(self, slot: int) -> None:
+        self.slot = slot
+        self._cond = threading.Condition()
+        self._waiting = False  # the loop has decided its slot and waits for the next
+        self._ticked = False
+        self._released = False
+        self._exited = False
+
+    # The loop's side: its block_received_event.
+    def wait(self, timeout: float | None = None) -> bool:
+        with self._cond:
+            self._waiting = True
+            self._cond.notify_all()
+            self._cond.wait_for(lambda: self._ticked or self._released)
+            self._ticked = False
+            self._waiting = False
+        return True
+
+    def clear(self) -> None:
+        return None
+
+    def exited(self) -> None:
+        with self._cond:
+            self._exited = True
+            self._cond.notify_all()
+
+    # The test's side.
+    def await_decided(self) -> None:
+        """Block until the loop has decided its slot and waits for the next one.
+
+        The 60 s bound only catches a hung loop; nothing is decided by it.
+        """
+        with self._cond:
+            done = self._cond.wait_for(
+                lambda: (self._waiting and not self._ticked) or self._exited, timeout=60
+            )
+            assert done, "the forge loop never came back to wait for the next slot"
+            assert not self._exited, "the forge loop ended before shutdown"
+
+    def tick(self) -> None:
+        """Move the clock to the next slot once the loop has decided this one."""
+        self.await_decided()
+        with self._cond:
+            self.slot += 1
+            self._ticked = True
+            self._cond.notify_all()
+
+    def release(self) -> None:
+        with self._cond:
+            self._released = True
+            self._cond.notify_all()
+
+
+class _Trailing:
+    """The chain's tip ``lag`` slots behind the loop's slot (negative: ahead), its
+    parent ``parent_gap`` slots before it; re-read on every access.
+    """
+
+    def __init__(self, ticks: _SlotTicks, lag: int, parent_gap: int = 1) -> None:
+        self._ticks = ticks
         self._lag = lag
         self._parent_gap = parent_gap
 
     def _tip_slot(self) -> int:
-        return wall_clock_to_slot(datetime.now(UTC), self._sc) - self._lag
+        return self._ticks.slot - self._lag
 
     @property
     def tip(self) -> SimpleNamespace:
@@ -342,22 +417,23 @@ def _sole_pool_view(pool_id: bytes) -> Any:
 
 def _run_loop(
     lag: int,
-    seconds: float = 0.6,
+    slots: int = 12,
     *,
     result: Any = None,
     receive_loop: asyncio.AbstractEventLoop | None = None,
     parent_gap: int = 1,
     params: Any = True,
 ) -> list[dict[str, Any]]:
-    """Run the forge loop for ``seconds`` against a ChainDB whose tip trails the
-    wall clock by ``lag`` slots, its parent ``parent_gap`` slots before the tip;
-    every block it forges is recorded and answered with ``result`` (default: not
-    adopted). ``receive_loop`` is the kernel's receive-thread loop, where the
+    """Run the forge loop through ``slots`` slots, ticked one at a time
+    (:class:`_SlotTicks`), against a ChainDB whose tip trails the loop's slot by
+    ``lag`` slots, its parent ``parent_gap`` slots before the tip; every block it
+    forges is recorded and answered with ``result`` (default: not adopted).
+    ``receive_loop`` is the kernel's receive-thread loop, where the
     adopted-block apply runs. ``params`` is the config's ``CardanoProtocolParams``
     (default: the devnet configuration's).
     """
     keys = _make_pool_keys()
-    start = datetime.now(UTC) - timedelta(seconds=100 * SLOT)
+    start = datetime.now(UTC) - timedelta(seconds=START_SLOT * SLOT)
     config = NodeConfig(
         network_magic=42,
         pool_keys=keys,
@@ -374,6 +450,7 @@ def _run_loop(
     kernel = SimpleNamespace(
         epoch_nonce=SimpleNamespace(value=b"\x00" * 32),
         ledger_view=lambda _slot: view,
+        leader_stake_unproven=lambda _slot: None,
     )
     if receive_loop is not None:
         kernel._receive_loop = receive_loop
@@ -383,7 +460,8 @@ def _run_loop(
         added.append(kw)
         return SimpleNamespace(adopted=False) if result is None else result
 
-    trailing = _Trailing(sc, lag, parent_gap)
+    ticks = _SlotTicks(START_SLOT)
+    trailing = _Trailing(ticks, lag, parent_gap)
 
     class _ChainDB:
         praos_nonce_tvar = SimpleNamespace(value=b"\x00" * 32)
@@ -403,16 +481,26 @@ def _run_loop(
             return trailing.fragment
 
     shutdown = threading.Event()
-    t = threading.Thread(
-        target=forge_loop,
-        args=(config, sc, shutdown, threading.Event()),
-        kwargs={"chain_db": _ChainDB(), "node_kernel": kernel},
-        daemon=True,
-    )
-    t.start()
-    time.sleep(seconds)
-    shutdown.set()
-    t.join(5)
+
+    def _forge_thread() -> None:
+        try:
+            forge_loop(config, sc, shutdown, ticks, chain_db=_ChainDB(), node_kernel=kernel)
+        finally:
+            ticks.exited()
+
+    with pytest.MonkeyPatch.context() as mp:
+        # The loop imports wall_clock_to_slot from slot_arithmetic when it starts.
+        mp.setattr(slot_arithmetic, "wall_clock_to_slot", lambda _t, _sc: ticks.slot)
+        t = threading.Thread(target=_forge_thread, daemon=True)
+        t.start()
+        try:
+            for _ in range(slots):
+                ticks.tick()
+            ticks.await_decided()  # the last ticked slot is decided too
+        finally:
+            shutdown.set()
+            ticks.release()
+            t.join(5)
     assert not t.is_alive()
     return added
 
