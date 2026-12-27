@@ -613,7 +613,13 @@ differences: the Alonzo and Babbage rows, `txouts` rows included, are the frozen
 1,105,105 collateral returns; 19,664,815 output checks), equal to db-analyser 11.2.4's
 (352 s with 14 processes). By protocol version: PV 10 and below holds every pre-Conway
 block (major 6: Alonzo 12,952; 7: Alonzo 60, Babbage 21,697; 8: Babbage 1,419,196; 9:
-Babbage 889,550; 10: Babbage 554), and the PV 11 tail 0. The 5,836 sampled TxIds are
+Babbage 889,550; 10: Babbage 554), and the PV 11 tail 0. db-analyser prints no protocol
+version, so this split is vibe's header decode; the wave R2 review re-derived it with a
+plain CBOR decode of every header slice the ImmutableDB's secondary index names (all
+4,998,033 header hashes equal the index's): the same blocks per disk tag and major (Conway
+major 11 has 739,400, the walk's 739,398 plus the two blocks it refuses), the same
+era-change chunks from a per-block scan, no pre-Conway tag after chunk 12920, and the same
+first major-11 block (4,200,964, slot 109,853,590). The 5,836 sampled TxIds are
 unchanged (e4), so no db-analyser or oracle run was needed; the env-gated tests
 (`VIBE_PREVIEW_IMMUTABLE`) rebuild them from this DB and pass.
 Haskell's TxId for every one of the 4,820,148 transactions waits on the `block_txids`

@@ -88,7 +88,8 @@ disk tags (the chunks up to the first one that starts in Conway) and compares th
 era rows, the ``txout`` check count, their blocks per header protocol-version major
 and the DB's era-change chunks with the frozen summary; without ``--check`` it writes
 the era rows and the ``txout`` count into it. The per-major split is held to the frozen
-full walk's (which equals db-analyser's per major), so a major with no pre-Conway block
+full walk's (whose per-major rows equal db-analyser's rows bucketed by the walk's own
+majors: db-analyser prints no protocol version), so a major with no pre-Conway block
 there, such as 11 and 12 of the PV 11 preview tail, has none in the walk either.
 
 ``--haskell`` names the db-analyser outputs (``show-slot-block-no.txt``,

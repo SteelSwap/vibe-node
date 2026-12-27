@@ -659,7 +659,8 @@ def test_preview_pre_conway_rows_are_db_analysers() -> None:
 def test_preview_pre_conway_history_is_below_pv_11() -> None:
     """The PV 11 preview tail holds no pre-Conway block.
 
-    Offline: in the frozen full walk (whose per-major rows equal db-analyser's), every
+    Offline: in the frozen full walk (whose per-major rows equal db-analyser's rows
+    bucketed by the walk's majors; db-analyser prints no protocol version), every
     Alonzo and Babbage block announces a major of at most 10, majors 11 and 12 are
     Conway only, the last Babbage block precedes the first major-11 block, and the first
     Conway chunk is 12920 (Conway's own tag from there to the tip, chunk 30474).
@@ -710,12 +711,39 @@ def test_preview_pre_conway_gate_catches_a_difference() -> None:
     walk["protocol_versions"]["10"]["eras"]["Babbage"] -= 1
     walk["protocol_versions"]["11"] = {"eras": {"Babbage": 1}}
     assert ph.pre_conway_differences(walk, HISTORY_SUMMARY)
+    # A block moved between two majors that both hold Babbage blocks (same majors, same
+    # era totals) is one too.
+    walk = copy.deepcopy(_frozen_pre_conway_walk())
+    walk["protocol_versions"]["9"]["eras"]["Babbage"] -= 1
+    walk["protocol_versions"]["10"]["eras"]["Babbage"] += 1
+    assert ph.pre_conway_differences(walk, HISTORY_SUMMARY)
     walk = copy.deepcopy(_frozen_pre_conway_walk())
     walk["protocol_versions"]["unknown"] = {"decode_failures": 1}
     assert ph.pre_conway_differences(walk, HISTORY_SUMMARY)
     walk = _frozen_pre_conway_walk()
     assert ph.pre_conway_differences(walk, HISTORY_SUMMARY, [60, 12920]) == []
     assert ph.pre_conway_differences(walk, HISTORY_SUMMARY, [60, 12921])
+
+
+@pytest.mark.parametrize(("changes", "rc"), [([60, 12920], 0), ([60, 12921], 1)])
+def test_preview_pre_conway_cli_checks_the_era_changes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, changes: list[int], rc: int
+) -> None:
+    """``--pre-conway --check`` holds the DB's era-change chunks to the frozen ones.
+
+    Offline: the walk and the DB are stubbed with the frozen pre-Conway rows, so only the
+    era-change chunks the CLI finds decide its exit code; ``--check`` writes nothing.
+    """
+    from vibe.tools.oracle import preview_history as ph
+
+    frozen = (vectors.HISTORY_DIR / "summary.json").read_bytes()
+    monkeypatch.setattr(
+        ph, "walk", lambda *a, **k: ({"vibe": _frozen_pre_conway_walk(), "timing": {}}, [])
+    )
+    monkeypatch.setattr(ph, "chunk_numbers", lambda immutable: [0, 30474])
+    monkeypatch.setattr(ph, "era_change_chunks", lambda immutable, numbers: changes)
+    assert ph._main_pre_conway(tmp_path, 1, True, lambda msg: None) == rc
+    assert (vectors.HISTORY_DIR / "summary.json").read_bytes() == frozen
 
 
 def _history_row_problems(rows: list[dict], sample: list[dict]) -> list[str]:
