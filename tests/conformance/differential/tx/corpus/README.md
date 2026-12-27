@@ -1,0 +1,35 @@
+# M7.4.21 gate corpus (11.2.4 `applyTx` at PV 10 and PV 11)
+
+Frozen by `python -m vibe.tools.conformance.tx_corpus --freeze` from a pinned
+ledger-oracle image; `--check` recomputes every file and compares bytes. The
+module docstrings of `vibe.tools.conformance.tx_corpus` (states, families,
+file formats) and `vibe.tools.conformance.tx_corpus_gen` (the seeded kinds and
+the Haskell rules they aim at) are the documentation; `corpus.meta.json` is the
+provenance (image ID, states, seed, generator version and source hashes,
+counts per protocol version, class and kind, the `ApplyTxError` constructors
+seen, the PV 10 / PV 11 differences).
+
+| File | Contents |
+|---|---|
+| `cases.jsonl.gz` | one row per transaction: `n`, `family` (`corpus`, `corpus_mutation`, `generated`), `cls`, `kind`, `index`, `base_n`, `cbor` |
+| `pv10/verdicts.jsonl.gz`, `pv11/verdicts.jsonl.gz` | per `n`: `stage`, `mempool_stage`, `txid`, `err` (the era-local `ApplyTxError` CBOR), `classes`, `text` (Haskell's `show`), `gentx_decodes`, `post_nes_sha256` (for `tx_corpus.post_state_rows`: the first three accepted cases of each kind and the end of the threaded devnet corpus, the SHA-256 of Haskell's `NewEpochState` after `applyTx`; else null) |
+| `pv10/pre.nes.cbor.gz`, `pv11/pre.nes.cbor.gz` | the ticked `NewEpochState` (slot 1350) each state's cases are judged against |
+
+The gate test is `tests/conformance/differential/tx/test_tx_corpus.py::test_vibe_matches_haskell`:
+vibe's library `MEMPOOL` gives Haskell's stage, TxId and `ApplyTxError` bytes on
+every case that reaches `applyTx`, at both versions, except the 15
+`tx_corpus.PHASE2_KINDS` (PlutusV3 spends, m7.4.9b). `test_vibe_post_state_matches_haskell`
+requires Haskell's post-`applyTx` state, byte for byte, wherever `post_nes_sha256` is
+frozen. `test_vibe_reapply_matches_haskell`
+and `test_vibe_reapply_rethreads_the_devnet_corpus` check `reapplyValidatedTx` and
+`reapplyTx` against the same verdicts.
+
+Held off (each also named in the module docstring that owns it):
+
+| Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
+|---|---|---|---|---|
+| vibe's verdicts on the 15 `tx_corpus.PHASE2_KINDS` (430 cases per PV that provide a PlutusV3 script: collection and evaluation) | m7.4.9b utxos-phase2 (lane S4a/S5), finding LTX-12 | M7.4.9b card | `tx_corpus.PHASE2_KINDS`; `test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b`; 30 strict xfails in `tests/conformance/divergences/ledger-tx.toml` | m7.4.9b fills the phase-2 seam (`vibe.cardano.ledger.eras.alonzo.plutus.evaluate.PHASE2`) |
+| the mempool's own steps (`txMeasurePhase1`/`2`: 120 cases per PV, `ref_size_over_by_one` among them) and the N2C sink over the corpus | M7.8.9 / M7.8.10 (lane S8) | VNODE-573 | `tx_corpus.CorpusLibrarySink.applies` | the Cardano `LedgerSupportsMempool` instance and the LocalTxSubmission server land |
+| a PV 11 state from an enacted `HardForkInitiation` on the devnet (the corpus's PV 11 state is the PV 10 state edited as `HARDFORK` edits it) | m7.4.21 follow-up, devnet lane | none filed | `tx_corpus` module docstring | a devnet run that ratifies and enacts a hard fork to 11.0 is captured |
+| Plutus beyond one always-succeeding PlutusV3 script (failing scripts, V1/V2, datums) | M7.5.10 phase-2 battery (lane S5) | VNODE-571 | `tx_corpus_gen` module docstring | M7.5.10's cases merge into this corpus's base |
+| registering the meta with the M7.0.15 evidence gate | M7.0.15 (lane S0) | M7.0.15 card | this table | `tests/conformance/test_evidence_gate.py` is on the base |
