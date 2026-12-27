@@ -88,7 +88,8 @@ def test_registry_covers_only_manifest_cases_and_print_table(
 
 def _require_pins() -> None:
     pins = tomllib.loads((REPO / PINS).read_text())["pin"]
-    if not all(any((REPO / p["path"]).iterdir()) for p in pins if (REPO / p["path"]).is_dir()):
+    dirs = [REPO / p["path"] for p in pins]
+    if not all(d.is_dir() and any(d.iterdir()) for d in dirs):
         if os.environ.get("CI"):
             pytest.fail("Haskell pins not checked out")
         pytest.skip("Haskell pins not checked out (git submodule update --init)")
