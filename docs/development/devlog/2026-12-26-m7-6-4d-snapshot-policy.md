@@ -109,3 +109,11 @@ Four other modules' status files moved in this wave, each re-checked offline.
   `validateChunk` reads it, maps through `chunkSlotForBoundaryBlock` to relative slot 0,
   and Haskell's primary index fills relative slot 0 with that 56-byte entry. BHFC-14
   waits for PR #291.
+- **M7.7.7 (the chain-sync and block-fetch servers, VNODE-484) gets its status file, as
+  merged.** Its four parts landed in PRs #250 (the LIVE-6 interim), #272 (7.7.7b and
+  7.7.7c, the library servers replaying Haskell's 20 chain-sync and 16 block-fetch
+  scripts), #277 (7.7.7d) and #283 (7.7.7e). The seed-7 battery with 7.7.7e passed 5 of 6
+  scenarios, every Haskell control passed, and no vibe run made the producers trace
+  `ChainSync.Client.Exception` or `InvalidBlock`; `relay-bridge` waits for NET-7
+  (M7.7.12). It is verified only once the servers go live at M7.7.12 and the 7.7.7d
+  Haskell-log soak has run.
