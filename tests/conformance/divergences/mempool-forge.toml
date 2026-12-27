@@ -23,22 +23,24 @@
 # ApplyTxErr bytes) on every kind; its 39 entries were deleted by m7.8.9d.
 
 # m7.8.9d gate corpus through MempoolImpl over CardanoMempoolInstances
-# (tests/conformance/differential/tx/test_cardano_mempool.py): the Plutus kinds
-# fail closed per transaction (MempoolFailClosed, no verdict) until m7.4.9b's
-# script collection and evaluation; no wrong verdict is allowed meanwhile.
+# (tests/conformance/differential/tx/test_cardano_mempool.py). Since M7.4.9b's
+# script collection and evaluation every Plutus kind agrees with Haskell (the
+# m7.8.9d LTX-12 entries are deleted); plutus_extra_redeemer's verdict agrees
+# but its BadTranslation payload's EncCBOR is held with M7.8.10's purpose
+# encoders, as test_tx_corpus.py's library-sink rows (ledger-tx.toml, PLU-1).
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_cardano_mempool.py::test_plutus_kinds_through_the_mempool_wait_on_m7_4_9b[10]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
+test_id = "tests/conformance/differential/tx/test_cardano_mempool.py::test_plutus_extra_redeemer_bytes_wait_on_m7_8_10[10]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
-match = "MempoolFailClosed"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191): the node's mempool refuses the 430 Plutus cases with MempoolFailClosed"
+match = "encode_conway_context_error"
+note = "verdict agrees; only the BadTranslation payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) is held (text only)"
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_cardano_mempool.py::test_plutus_kinds_through_the_mempool_wait_on_m7_4_9b[11]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
+test_id = "tests/conformance/differential/tx/test_cardano_mempool.py::test_plutus_extra_redeemer_bytes_wait_on_m7_8_10[11]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
-match = "MempoolFailClosed"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191): the node's mempool refuses the 430 Plutus cases with MempoolFailClosed"
+match = "encode_conway_context_error"
+note = "verdict agrees; only the BadTranslation payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) is held (text only)"

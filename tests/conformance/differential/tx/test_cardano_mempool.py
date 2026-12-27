@@ -8,8 +8,9 @@ the HFC tick, the UTxO tables) on frozen Haskell states
 * the M7.4.21 gate corpus at PV 10 and PV 11 through the whole add path (``addTx``
   for a local client, the FIFOs, the timeouts on a simulated clock;
   Mempool/Update.hs:60-454): every decodable non-Plutus case gives Haskell's stage,
-  TxId and era-local ``ApplyTxError`` bytes; the Plutus kinds fail closed
-  (``MempoolFailClosed``), never with a verdict, and wait on m7.4.9b;
+  TxId and era-local ``ApplyTxError`` bytes; since M7.4.9b (the phase-2 rules) so does
+  every Plutus case, except the ``BadTranslation`` bytes of ``plutus_extra_redeemer``
+  (held with the context-error encoder, M7.8.10, PLU-1);
 * revalidation (``implSyncWithLedger``, Update.hs:529-692; ``revalidateTxsFor``,
   Mempool/Impl/Common.hs:423-528): after the LedgerDB tip moves to a state Haskell
   froze, vibe keeps and drops exactly the transactions Haskell accepts and rejects
@@ -22,7 +23,7 @@ the HFC tick, the UTxO tables) on frozen Haskell states
   Mempool/Capacity.hs:79-90);
 * the key branches, checked by mutating their inputs: the slot the tick gets, the
   capacity's source, the fail-closed unwrap, ``txForgetValidated``, and the live
-  tick's dependency on M7.4.25.
+  Conway tick (M7.4.25's era ledger).
 """
 
 from __future__ import annotations
@@ -97,42 +98,63 @@ def test_every_non_plutus_case_is_judged(pv: int) -> None:
     assert seen["accepted"] > 4000 and seen["ledger_reject"] > 3700, seen
 
 
-def _phase2(pv: int) -> tuple[list[Any], int]:
+_PHASE2: dict[int, tuple[list[Any], int, Counter[str]]] = {}
+
+
+def _phase2(pv: int) -> tuple[list[Any], int, Counter[str]]:
+    """The Plutus kinds through the mempool: wrong verdicts, fail-closed cases, held cases.
+
+    A case is held when its error bytes need ``encode_conway_context_error``
+    (``EncCBOR (ConwayContextError era)``, TxInfo.hs:244-268), which raises until
+    M7.8.10 ports the ``TxCert``/``Voter`` purpose encoders.
+    """
+    if pv in _PHASE2:
+        return _PHASE2[pv]
     sink = _sink(pv)
-    wrong, closed = [], 0
+    wrong, closed, held = [], 0, Counter[str]()
     for r, v in tx_corpus.iter_rows(pv):
         if r["kind"] not in PHASE2 or v["stage"] == "undecodable":
             continue
-        got = sink.judge(r)
+        try:
+            got = sink.judge(r)
+        except NotImplementedError as e:
+            if not str(e).startswith("encode_conway_context_error"):
+                raise
+            held[r["kind"]] += 1
+            continue
         if got[0] == "fail_closed":
             closed += 1
         elif got != _want(v):
             wrong.append((r["n"], r["kind"], _want(v), got))
-    return wrong, closed
+    _PHASE2[pv] = (wrong, closed, held)
+    return _PHASE2[pv]
 
 
 @pytest.mark.parametrize("pv", PVS)
-def test_plutus_kinds_fail_closed(pv: int) -> None:
-    """The 430 Plutus cases per PV are refused per transaction with ``MempoolFailClosed``:
-    never accepted, never a made-up ``ApplyTxError``.
+def test_plutus_kinds_match_haskell(pv: int) -> None:
+    """The 430 Plutus cases per PV through the mempool since M7.4.9b: Haskell's stage, TxId
+    and bytes, none fails closed. Only ``plutus_extra_redeemer``'s 20 cases are held (their
+    ``BadTranslation`` bytes, the next test).
     """
-    wrong, closed = _phase2(pv)
+    wrong, closed, held = _phase2(pv)
     assert not wrong, wrong[:3]
-    assert closed == 430, closed
+    assert closed == 0, closed
+    assert held == Counter({"plutus_extra_redeemer": 20}), held
 
 
 @pytest.mark.parametrize("pv", PVS)
-def test_plutus_kinds_through_the_mempool_wait_on_m7_4_9b(pv: int) -> None:
-    """Haskell's verdicts for the Plutus kinds through the mempool, once m7.4.9b lands.
-
-    Strict xfail (mempool-forge.toml): a wrong verdict is an ``AssertionError``, not
-    the registered failure; the cases that fail closed raise ``NotImplementedError``
-    naming ``MempoolFailClosed``.
+def test_plutus_extra_redeemer_bytes_wait_on_m7_8_10(pv: int) -> None:
+    """``plutus_extra_redeemer`` through the mempool: the ``BadTranslation`` payload's
+    ``EncCBOR (ConwayContextError)`` (TxInfo.hs:244-268) is held with M7.8.10's purpose
+    encoders. Strict xfail (mempool-forge.toml, PLU-1), as test_tx_corpus.py's library-sink
+    rows.
     """
-    wrong, closed = _phase2(pv)
-    assert not wrong, wrong[:3]
-    if closed:
-        raise NotImplementedError(f"MempoolFailClosed: {closed} Plutus cases at pv{pv} (m7.4.9b)")
+    _wrong, _closed, held = _phase2(pv)
+    if held:
+        raise NotImplementedError(
+            f"encode_conway_context_error: {sum(held.values())} plutus_extra_redeemer cases "
+            f"at pv{pv} (M7.8.10)"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -177,13 +199,21 @@ def test_revalidation_freeze_reproduces() -> None:
     assert cm.freeze_revalidation(image) == cm.load_revalidation()
 
 
-def test_revalidation_after_a_real_block() -> None:
-    """``apply_block`` of a devnet-conway block spending mempool inputs, then revalidation."""
-    pytest.skip(
+@pytest.mark.pending_evidence(
+    path="tests/conformance/vectors/mempool/revalidation_after_block_devnet.json",
+    reason=(
         "VNODE-755: no frozen devnet-conway block carries the corpus's transactions and the "
         "forging keys were not kept; the oracle op (forge_block, or a frozen forged block) is "
         "specified in the card's oracle-ops note"
-    )
+    ),
+)
+def test_revalidation_after_a_real_block() -> None:
+    """``apply_block`` of a devnet-conway block spending mempool inputs, then revalidation.
+
+    Pending evidence (m7.0.15): it runs once the vector is committed, and then fails
+    until it reads it.
+    """
+    raise NotImplementedError("VNODE-755: read revalidation_after_block_devnet.json")
 
 
 # ---------------------------------------------------------------------------
@@ -296,22 +326,26 @@ def test_the_tick_gets_the_slot_after_the_ledger_tip() -> None:
         cm.CardanoMempoolHarness(nes, tip=dc.replace(old, shelley_tip_slot_no=1348))
 
 
-def test_the_live_tick_waits_on_m7_4_25() -> None:
-    """Without the frozen stand-in the Conway tick is the era ledger's, which M7.4.25 registers."""
+def test_the_live_tick_opens_the_mempool() -> None:
+    """Without the frozen stand-in the Conway tick is the era ledger's, which M7.4.25
+    registers: the mempool opens on it, with the capacity the frozen Haskell tick gives.
+    """
     from vibe.cardano.mempool.api import MEMPOOL_TIMEOUT_DEFAULTS, NoMempoolCapacityBytesOverride
     from vibe.cardano.mempool.init import open_mempool_without_sync_thread
     from vibe.cardano.mempool.node_ledger import CARDANO_MEMPOOL_INSTANCES
+    from vibe.core.stm import atomically
 
     ledger = cm.FrozenLedgerDB(cm.mempool_start_nes())
-    with pytest.raises(NotImplementedError, match="m7.4.25"):
-        open_mempool_without_sync_thread(
-            CARDANO_MEMPOOL_INSTANCES,
-            ledger.interface,
-            cm.devnet_ledger_config(),
-            NoMempoolCapacityBytesOverride(),
-            MEMPOOL_TIMEOUT_DEFAULTS,
-            lambda _ev: None,
-        )
+    live = open_mempool_without_sync_thread(
+        CARDANO_MEMPOOL_INSTANCES,
+        ledger.interface,
+        cm.devnet_ledger_config(),
+        NoMempoolCapacityBytesOverride(),
+        MEMPOOL_TIMEOUT_DEFAULTS,
+        lambda _ev: None,
+    )
+    frozen = cm.CardanoMempoolHarness(cm.mempool_start_nes()).mempool
+    assert atomically(live.get_capacity) == atomically(frozen.get_capacity)
 
 
 def test_the_capacity_comes_from_the_ticked_ledger(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -331,16 +365,20 @@ def test_the_capacity_comes_from_the_ticked_ledger(monkeypatch: pytest.MonkeyPat
     assert half.tm_phase1.byte_size.un_byte_size32 == 2 * (pp.cpp_max_b_b_size // 2 - 1024)
 
 
-def test_a_plutus_tx_is_refused_without_a_reply() -> None:
+def test_a_fail_closed_tx_is_refused_without_a_reply(monkeypatch: pytest.MonkeyPatch) -> None:
     """The fail-closed unwrap: an era's ``MempoolFailClosed`` leaves its
     ``HardForkApplyTxErrFromEra``, so the mempool's error is the refusal itself and the
     N2C encoder sends nothing (``MempoolFailClosedNoReply``), never an era encoding.
+
+    Since M7.4.9b no corpus case stops at an unported rule, so the ledger is made to stop
+    (a ``NotImplementedError`` from ``applyShelleyBasedTx``) for one Plutus case.
     """
     from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
     from vibe.cardano.consensus.hardfork.cardano.node_to_client_versions import (
         CARDANO_NODE_TO_CLIENT_VERSION_19,
     )
     from vibe.cardano.consensus.hardfork.combinator.mempool import HardForkApplyTxErrFromEra
+    from vibe.cardano.consensus.shelley import mempool as shelley_mempool
     from vibe.cardano.mempool.api import MempoolTxRejected
     from vibe.cardano.mempool.node_ledger import (
         MempoolFailClosed,
@@ -348,13 +386,13 @@ def test_a_plutus_tx_is_refused_without_a_reply() -> None:
         encode_node_apply_tx_err,
     )
 
+    def stop(*_args: Any) -> Any:
+        raise NotImplementedError("a rule the ledger has not ported (test stand-in)")
+
+    monkeypatch.setattr(shelley_mempool, "apply_alonzo_based_tx", stop)
     sink = _sink(10)
     row = next(
-        r
-        for r, v in tx_corpus.iter_rows(10)
-        if r["kind"] in PHASE2
-        and v["stage"] != "undecodable"
-        and sink.judge(r)[0] == "fail_closed"
+        r for r, v in tx_corpus.iter_rows(10) if r["kind"] in PHASE2 and v["stage"] == "accepted"
     )
     state = sink.before[row["base_n"]] if row["base_n"] is not None else sink.start
     sink.harness.restore(state)

@@ -10,10 +10,11 @@ table, and must give 11.2.4's stage, mempool step, TxId and era-local
 ``ApplyTxError`` bytes at PV 10 and PV 11. That includes the 120 ``txMeasure`` cases per
 PV that the library sink of test_tx_corpus.py never sees.
 
-The Plutus kinds (:data:`~vibe.tools.conformance.tx_corpus.PHASE2_KINDS`) need
-m7.4.9b's script evaluation: through the instance they must fail closed
-(``MempoolFailClosed``), never with a verdict; the tests that want Haskell's verdict
-for them are m7.4.9b's strict xfails (tests/conformance/divergences/ledger-tx.toml).
+The Plutus kinds (:data:`~vibe.tools.conformance.tx_corpus.PHASE2_KINDS`) give
+Haskell's verdicts through the instance since M7.4.9b's script collection and
+evaluation, none fails closed; ``plutus_extra_redeemer``'s ``BadTranslation`` bytes
+are held with M7.8.10's context-error encoder (a PLU-1 strict xfail,
+tests/conformance/divergences/ledger-tx.toml), as in test_tx_corpus.py.
 
 ``DoNotIntervene`` (a peer's transaction, ``applyAlonzoBasedTx``, Shelley/Eras.hs:233-275)
 is checked against ``do_not_intervene.jsonl.gz``: the oracle's ``apply_tx`` with
@@ -102,42 +103,62 @@ def test_the_measure_cases_are_judged(pv: int) -> None:
     assert seen[("plutus_exunits_over", "txMeasurePhase1")] == 20
 
 
-def _phase2(pv: int) -> tuple[list[Any], int]:
+_PHASE2: dict[int, tuple[list[Any], int, Counter[str]]] = {}
+
+
+def _held(e: NotImplementedError) -> bool:
+    """The error bytes need ``encode_conway_context_error`` (TxInfo.hs:244-268), held for M7.8.10."""
+    return str(e).startswith("encode_conway_context_error")
+
+
+def _phase2(pv: int) -> tuple[list[Any], int, Counter[str]]:
+    """The Plutus kinds through the instance: wrong verdicts, fail-closed cases, held cases."""
+    if pv in _PHASE2:
+        return _PHASE2[pv]
     sink = _sink(pv)
-    wrong, closed = [], 0
+    wrong, closed, held = [], 0, Counter[str]()
     for r, v in tx_corpus.iter_rows(pv):
         if r["kind"] not in PHASE2 or v["stage"] == "undecodable":
             continue
-        got = sink.judge(r)
+        try:
+            got = sink.judge(r)
+        except NotImplementedError as e:
+            if not _held(e):
+                raise
+            held[r["kind"]] += 1
+            continue
         if got.stage == "fail_closed":
             closed += 1
         elif _have(got) != _want(v):
             wrong.append((r["n"], r["kind"], _want(v), _have(got)))
-    return wrong, closed
+    _PHASE2[pv] = (wrong, closed, held)
+    return _PHASE2[pv]
 
 
 @pytest.mark.parametrize("pv", PVS)
-def test_phase2_kinds_fail_closed(pv: int) -> None:
-    """The Plutus kinds never get a verdict Haskell does not give: each fails closed
-    (``MempoolFailClosed``, the ledger's phase-2 seam) or agrees exactly.
+def test_phase2_kinds_match_haskell(pv: int) -> None:
+    """The 430 Plutus cases per PV through the instance since M7.4.9b: Haskell's stage, step,
+    TxId and bytes, none fails closed. Only ``plutus_extra_redeemer``'s 20 cases are held
+    (their ``BadTranslation`` bytes, the next test).
     """
-    wrong, closed = _phase2(pv)
+    wrong, closed, held = _phase2(pv)
     assert not wrong, wrong[:3]
-    assert closed == 430, closed
+    assert closed == 0, closed
+    assert held == Counter({"plutus_extra_redeemer": 20}), held
 
 
 @pytest.mark.parametrize("pv", PVS)
-def test_phase2_kinds_through_the_instance_wait_on_m7_4_9b(pv: int) -> None:
-    """The Plutus kinds give Haskell's verdicts through the instance once m7.4.9b lands.
-
-    Strict xfail (ledger-tx.toml): no wrong verdict is allowed even now (an
-    ``AssertionError`` is not the registered failure); a case that fails closed raises
-    the registered ``NotImplementedError``.
+def test_phase2_extra_redeemer_bytes_wait_on_m7_8_10(pv: int) -> None:
+    """``plutus_extra_redeemer`` through the instance: the ``BadTranslation`` payload's
+    ``EncCBOR (ConwayContextError)`` (TxInfo.hs:244-268) is held with M7.8.10's purpose
+    encoders. Strict xfail (ledger-tx.toml, PLU-1).
     """
-    wrong, closed = _phase2(pv)
-    assert not wrong, wrong[:3]
-    if closed:
-        raise NotImplementedError(f"m7.4.9b: {closed} Plutus cases fail closed at pv{pv}")
+    _wrong, _closed, held = _phase2(pv)
+    if held:
+        raise NotImplementedError(
+            f"encode_conway_context_error: {sum(held.values())} plutus_extra_redeemer cases "
+            f"at pv{pv} (M7.8.10)"
+        )
 
 
 @pytest.mark.parametrize(
@@ -265,30 +286,28 @@ def test_do_not_intervene_matches_haskell(pv: int) -> None:
 
 
 @pytest.mark.parametrize("pv", PVS)
-def test_do_not_intervene_plutus_waits_on_m7_4_9b(pv: int) -> None:
+def test_do_not_intervene_plutus_matches_haskell(pv: int) -> None:
     """``plutus_is_valid_false`` under ``DoNotIntervene``: Haskell flips the flag, runs the
-    script and accepts; vibe fails closed until m7.4.9b evaluates scripts (strict xfail).
-    The ``isIncorrectClaimedFlag`` reapply with ``Phase2Invalid`` needs a script that
-    fails, also m7.4.9b's.
+    script and accepts; since M7.4.9b vibe does too (``applyAlonzoBasedTx``,
+    Shelley/Eras.hs:233-275), none fails closed, with the frozen ``intervene: false``
+    answers' stage, step and bytes.
     """
     from vibe.cardano.consensus.ledger.supports_mempool import WhetherToIntervene
 
     sink = _sink(pv)
-    closed = 0
+    judged = 0
     for n, h in tx_corpus_consensus.load_do_not_intervene()[pv].items():
         if h["kind"] not in PHASE2:
             continue
         got = sink.judge(ROWS[n], WhetherToIntervene.DO_NOT_INTERVENE)
-        if got.stage == "fail_closed":
-            closed += 1
-            continue
+        assert got.stage != "fail_closed", n
         assert (got.stage, got.mempool_stage, got.err) == (
             h["stage"],
             h["mempool_stage"],
             h["err"],
         ), n
-    if closed:
-        raise NotImplementedError(f"m7.4.9b: {closed} DoNotIntervene Plutus cases fail closed")
+        judged += 1
+    assert judged > 0
 
 
 # ---------------------------------------------------------------------------
