@@ -87,3 +87,13 @@ needs the runner (6.7c) and the cutover (6.9).
 | The open-in-place tests listed the snapshot trace exactly and had no `ConfiguredSnapshotPolicy`. | Haskell traces it in `mkLedgerDb`, after `initialize`; the expected lists include it, and the first test checks its interval and mismatches. |
 | Review: the config-converter test checked only the interval and the count, so an offset hard-coded to 0 survived (6.9d carries the configured offset, rate limit and delay range through it, POM.hs:519-536). | The test sets every field to a non-default value and asserts each one. |
 | Review: `SnapshotPolicyInfo`'s slot length is `None` on a test ledger with no hard-fork history, where Haskell's field is a strict `SlotLength`. | Recorded on the [LedgerDB spec page](../../specs/storage/ledgerdb.md) as a vibe-only case; the Cardano ledger always has the hard-fork summary. |
+
+## Close-outs in the same wave
+
+Four other modules' status files moved in this wave, each re-checked offline.
+
+- **M7.6.2 (Fragment.Diff and ChainDB Paths, VNODE-520, CDB-08) is verified.** All 950
+  Paths cases that Haskell's own `Impl/Paths.hs` answered (ouroboros-consensus 5.5.0.0:
+  300 `isReachable`, 150 `isReachable` on inputs `ReachableSetup` never makes, 300
+  `computePath`, 200 `maximalCandidates`) replay with Haskell's answer, and a deliberately
+  wrong runner is caught on every one of them.
