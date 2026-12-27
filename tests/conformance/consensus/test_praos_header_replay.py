@@ -67,6 +67,7 @@ from vibe.cardano.ledger.core.base_types import compute_stability_window
 from vibe.cardano.ledger.core.keys import hash_key
 from vibe.cardano.protocol.praos.header import OCert
 from vibe.tools.oracle import praos_header_replay as R
+from vibe.tools.oracle import praos_header_replay_vectors as V
 from vibe.tools.oracle.praos_preview_fixtures import praos_state_slice
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
@@ -749,6 +750,11 @@ def test_live_chain_last_epochs_replay_equals_db_analyser(net: str) -> None:
         return
     s = _summary(net)
     assert s["headers"] == len(inputs.headers)
+    if "header_protocol_versions" in s:
+        # The PV sub-totals and the cut-off placement are re-derived from the
+        # chunks, not only read back from the frozen summary.
+        assert s["header_protocol_versions"] == V.header_protocol_versions(inputs.headers)
+        assert s["nonce_cutoffs"] == V.nonce_cutoffs(Path(root), inputs)
     assert (s["first"]["hash"], s["last"]["hash"]) == (
         inputs.headers[0].hash.hex(),
         inputs.headers[-1].hash.hex(),
@@ -814,4 +820,35 @@ def test_live_preview_mutations_are_rejected(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(P, "is_new_epoch", lambda *_a: False)
     h, err = _rejected(_replay(inputs))
     assert h == _first_of_epoch(inputs, _epoch(inputs, inputs.headers[0].slot) + 1)
+    assert isinstance(err, P.VRFKeyBadProof)
+
+
+@pytest.mark.timeout(3600)
+def test_live_pv11_cut_nonce_cutoff_le_mutant_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ``pv11-cut`` header on the cut-off slot is load-bearing: a ``<=`` of
+    ``reupdateChainDepState``'s ``slot + window < firstSlotNextEpoch`` (Praos.hs:519)
+    lets that header's VRF output into the candidate nonce, so epoch 1501's nonce
+    differs and the first header of 1501 fails its VRF proof (``VRFKeyBadProof``).
+    """
+    env = LIVE_ENV["preview-pv11-cut"]
+    root = os.environ.get(env)
+    if not root:
+        pytest.skip(HELD.format(env=env, net="preview-pv11-cut"))
+    inputs = R.load_replay_dir(Path(root))
+    strict = P.reupdate_chain_dep_state
+    hits: list[int] = []
+
+    def le(cfg: P.PraosConfig, view: P.HeaderView, slot: int, ticked: Any) -> Any:
+        st = strict(cfg, view, slot, ticked)
+        ei = cfg.praos_epoch_info
+        window = cfg.praos_params.praos_randomness_stabilisation_window
+        if slot + window == ei.epoch_info_first(ei.epoch_info_epoch(slot) + 1):
+            hits.append(slot)
+            st = dataclasses.replace(st, praos_state_candidate_nonce=st.praos_state_evolving_nonce)
+        return st
+
+    monkeypatch.setattr(P, "reupdate_chain_dep_state", le)
+    h, err = _rejected(_replay(inputs))
+    assert hits == [CUTOFF_HEADER[0]]
+    assert h == _first_of_epoch(inputs, 1501)
     assert isinstance(err, P.VRFKeyBadProof)
