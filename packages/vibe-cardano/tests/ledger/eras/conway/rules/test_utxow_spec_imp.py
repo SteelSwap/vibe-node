@@ -194,7 +194,8 @@ def native_hash(script: Any) -> bytes:
     return hashlib.blake2b(b"\x00" + cbor2.dumps(script), digest_size=28).digest()
 
 
-def data_hash(d: PlutusData) -> bytes:
+def hash_data(d: PlutusData) -> bytes:
+    """Haskell's ``hashData``: Blake2b-256 of the datum's CBOR (the datum hash)."""
     return hashlib.blake2b(encode_data(d), digest_size=32).digest()
 
 
@@ -399,7 +400,7 @@ def produce(imp: TxImp, script: F.Script, *, datum: bool = True, coin: int = 20 
     script that takes a datum (``fixupOutputDatums``).
     """
     return imp.add_output(
-        out(script_addr(script.hash), coin, datum_hash=data_hash(DATUM) if datum else None)
+        out(script_addr(script.hash), coin, datum_hash=hash_data(DATUM) if datum else None)
     )
 
 
@@ -572,7 +573,7 @@ def test_ai_missing_required_datums(lang: Language) -> None:
     imp = TxImp(10)
     _, _, tx = plutus_spend(imp, lang, datums=[])
     ledger_fails(
-        imp, tx, [utxow(W.MissingRequiredDatums(frozenset({data_hash(DATUM)}), frozenset()))]
+        imp, tx, [utxow(W.MissingRequiredDatums(frozenset({hash_data(DATUM)}), frozenset()))]
     )
 
 
@@ -585,7 +586,7 @@ def test_ai_not_allowed_supplemental_datums(lang: Language) -> None:
     ledger_fails(
         imp,
         tx,
-        [utxow(W.NotAllowedSupplementalDatums(frozenset({data_hash(extra)}), frozenset()))],
+        [utxow(W.NotAllowedSupplementalDatums(frozenset({hash_data(extra)}), frozenset()))],
     )
 
 
@@ -766,7 +767,7 @@ def test_av_non_script_output_with_datum() -> None:
     """AV :49-63: a key output with a datum hash is spent without the datum."""
     imp = TxImp(10)
     alice = imp.fresh_key()
-    (txin,) = send(imp, [out(alice.address(), 5 * ADA, datum_hash=data_hash(PlutusInteger(123)))])
+    (txin,) = send(imp, [out(alice.address(), 5 * ADA, datum_hash=hash_data(PlutusInteger(123)))])
     ledger_accepts(imp, mk(imp, [txin], signers=[alice]))
 
 
@@ -824,7 +825,7 @@ def test_av_acceptable_supplementary_datum(lang: Language) -> None:
     """AV :110-129: the datum of a new script output in the witnesses."""
     imp = TxImp(10)
     datum = PlutusInteger(123)
-    o = out(script_addr(SUCCEEDS[lang].hash), 5 * ADA, datum_hash=data_hash(datum))
+    o = out(script_addr(SUCCEEDS[lang].hash), 5 * ADA, datum_hash=hash_data(datum))
     ledger_accepts(imp, mk(imp, [], outputs=[o], datums=[datum]))
 
 
@@ -1013,7 +1014,7 @@ def test_bi_inline_datum_with_redundant_datum_witness(lang: Language) -> None:
     ledger_fails(
         imp,
         tx,
-        [utxow(W.NotAllowedSupplementalDatums(frozenset({data_hash(redundant)}), frozenset()))],
+        [utxow(W.NotAllowedSupplementalDatums(frozenset({hash_data(redundant)}), frozenset()))],
     )
 
 
@@ -1027,14 +1028,14 @@ def test_bi_no_such_thing_as_a_reference_datum(lang: Language) -> None:
         imp,
         [
             out(holder.address(), 5 * ADA, inline=ABCDE),
-            out(script_addr(script.hash), 5 * ADA, datum_hash=data_hash(ABCDE)),
+            out(script_addr(script.hash), 5 * ADA, datum_hash=hash_data(ABCDE)),
         ],
     )
     tx = mk(
         imp, [hash_in], reference_inputs=[inline_in], scripts=[script], redeemers=[spend(hash_in)]
     )
     ledger_fails(
-        imp, tx, [utxow(W.MissingRequiredDatums(frozenset({data_hash(ABCDE)}), frozenset()))]
+        imp, tx, [utxow(W.MissingRequiredDatums(frozenset({hash_data(ABCDE)}), frozenset()))]
     )
 
 
@@ -1073,7 +1074,7 @@ def test_bv_reference_input_with_data_hash(witness: bool) -> None:
     imp = TxImp(10)
     k = imp.fresh_key()
     plain, hashed = send(
-        imp, [out(k.address(), 5 * ADA), out(k.address(), 5 * ADA, datum_hash=data_hash(ABCDE))]
+        imp, [out(k.address(), 5 * ADA), out(k.address(), 5 * ADA, datum_hash=hash_data(ABCDE))]
     )
     tx = mk(
         imp, [plain], reference_inputs=[hashed], signers=[k], datums=[ABCDE] if witness else ()
@@ -1100,7 +1101,7 @@ def test_bv_passed_as_a_reference_script(lang: Language, inline: bool) -> None:
     imp = TxImp(10)
     script = SUCCEEDS[lang]
     datum: dict[str, Any] = (
-        {"inline": PlutusInteger(0)} if inline else {"datum_hash": data_hash(DATUM)}
+        {"inline": PlutusInteger(0)} if inline else {"datum_hash": hash_data(DATUM)}
     )
     locked, ref_in = send(
         imp,
@@ -1162,7 +1163,7 @@ def test_c_pp_view_hashes_dont_match(pv: int, bad: str) -> None:
     script = SUCCEEDS[V2]
     stake = imp.fresh_key()
     addr = b"\x10" + script.hash + stake.key_hash
-    (txin,) = send(imp, [out(addr, 1 * ADA, datum_hash=data_hash(DATUM))])
+    (txin,) = send(imp, [out(addr, 1 * ADA, datum_hash=hash_data(DATUM))])
     supplied = b"\x31" * 32 if bad == "mismatched" else None
     pre: list[bytes | None] = []
     tx = mk(
