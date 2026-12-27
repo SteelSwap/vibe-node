@@ -102,9 +102,11 @@ import argparse
 import hashlib
 import re
 import sys
+import tomllib
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import cast
 
@@ -113,6 +115,15 @@ from vibe.tools.oracle.types import Era, GoldenCase, codec_for
 __all__ = [
     "CODEC_TEST",
     "CORPORA",
+    "GOLDEN_NAME",
+    "OUTSIDE_CORPUS",
+    "OUTSIDE_USES",
+    "PINS",
+    "Outside",
+    "account",
+    "golden_named_files",
+    "outside_entry",
+    "render_outside_table",
     "BYRON_DECODE_ONLY",
     "CHECK_MODES",
     "CRYPTO_TESTS",
@@ -192,6 +203,199 @@ CORPORA: tuple[Corpus, ...] = (
     Corpus("cardano-binary", "vendor/cardano-base/cardano-binary/test/golden", "*"),
 )
 """The golden roots of the 11.2.4 pins (``vendor/pins.toml``)."""
+
+PINS = "vendor/pins.toml"
+"""The vendored Haskell sources: every ``[[pin]]`` path is searched by :func:`account`."""
+
+GOLDEN_NAME = re.compile(r"golden|test[_-]vectors", re.IGNORECASE)
+"""What makes a vendored file golden-named: a path component (below its pin's
+root) that says ``golden`` or ``test_vectors`` in any case. :func:`account`
+accounts for every such file under the Haskell pins."""
+
+OUTSIDE_USES = ("run", "duplicate", "held", "no-counterpart", "not-golden")
+"""How a golden-named file outside :data:`CORPORA` is accounted for (:data:`OUTSIDE_CORPUS`)."""
+
+
+@dataclass(frozen=True, slots=True)
+class Outside:
+    """One group of golden-named vendored files outside the corpus, and why.
+
+    ``pattern`` is an :func:`fnmatch.fnmatchcase` pattern over the repo-relative
+    posix path (``*`` also matches ``/``); the first matching entry wins.
+    ``use`` is one of :data:`OUTSIDE_USES`. ``by`` is, for ``run``, the vibe
+    test file that reads the files (it must name each one) and, for
+    ``duplicate``, the primary pin whose same-path files they equal byte for
+    byte.
+    """
+
+    pattern: str
+    use: str
+    owner: str
+    reason: str
+    by: str = ""
+
+
+OUTSIDE_CORPUS: tuple[Outside, ...] = (
+    Outside(
+        "*.hs",
+        "not-golden",
+        "m7.0.4, S0b",
+        "Haskell test source (a golden test's driver or helper), not golden data",
+    ),
+    Outside(
+        "vendor/cardano-base*/cardano-crypto-class/bls12-381-test-vectors/[!t]*",
+        "not-golden",
+        "m7.0.4, S0b",
+        "the generator of the BLS12-381 vectors (README, Cargo manifest, source), not "
+        "golden data; the vectors themselves are the bls corpus",
+    ),
+    Outside(
+        "vendor/cardano-ledger-protocol/*",
+        "duplicate",
+        "m7.0.4, S0b",
+        "second checkout of cardano-ledger, read only for libs/cardano-protocol "
+        "(vendor/pins.toml); its golden files are the primary pin's, byte for byte",
+        by="vendor/cardano-ledger",
+    ),
+    Outside(
+        "vendor/cardano-base-leios/*",
+        "duplicate",
+        "m7.0.4, S0b",
+        "second checkout of cardano-base, read only for cardano-crypto-leios "
+        "(vendor/pins.toml); its golden files are the primary pin's, byte for byte",
+        by="vendor/cardano-base",
+    ),
+    Outside(
+        "vendor/cardano-ledger/libs/non-integral/reference/golden_tests*.txt",
+        "run",
+        "m7.4 ledger, S4",
+        "the non-integral exp'/ln' reference vectors (written by reference/"
+        "non_integral_test.cpp), all 100,000 lines checked",
+        by="packages/vibe-cardano/tests/ledger/test_non_integral.py",
+    ),
+    Outside(
+        "vendor/cardano-node/cardano-testnet/test/cardano-testnet-test/files/golden/queries/tipOut.json",
+        "run",
+        "m7.8 N2C, S8a",
+        "cardano-cli's query tip output shape (Cli/Query.hs), checked against vibe's answer",
+        by="tests/conformance/test_n2c_cli_vectors.py",
+    ),
+    Outside(
+        "vendor/cardano-node/cardano-testnet/test/cardano-testnet-test/files/golden/*",
+        "held",
+        "M7.0.12b, S0b (VNODE-749, scenario s2: cardano-cli against vibe)",
+        "cardano-cli outputs that cardano-testnet's Cli/Query.hs and transaction "
+        "tests compare against a live Haskell testnet; they need a running node, so "
+        "they belong to the devnet scenario lane, not the codec corpus",
+    ),
+    Outside(
+        "vendor/cardano-node/cardano-testnet/test/cardano-testnet-golden/*",
+        "no-counterpart",
+        "none (cardano-testnet's own CLI)",
+        "help and status text of the cardano-testnet tool itself; the node has no "
+        "counterpart and the challenge does not test the tool",
+    ),
+    Outside(
+        "vendor/ouroboros-consensus/golden/tracing/*",
+        "no-counterpart",
+        "none (m7.2.12 trace-namespace is retired)",
+        "log text of the consensus tracing render helpers "
+        "(Test.Consensus.Tracing.Golden, ouroboros-consensus/tracing/test/Test/"
+        "Consensus/Tracing/Golden.hs:73); vibe-node does not reproduce Haskell trace "
+        "text, which decides no block, transaction or tip",
+    ),
+    *(
+        Outside(
+            f"vendor/plutus/{sub}/*",
+            "held",
+            "S5 plutus (M7.5.6 conformance lane)",
+            f"{what}: next to the evaluator, but no vibe test reads it; vibe's Plutus "
+            "evidence is the plutus-conformance corpus (m7.5.6) and the ledger-API "
+            "goldens (m7.5.7). Held for S5 to decide (milestones, held off, S0/S4)",
+        )
+        for sub, what in (
+            ("plutus-core/untyped-plutus-core/test/Evaluation", "Haskell CEK results and budgets"),
+            ("plutus-core/flat/test/golden", "flat encoding stability"),
+            ("plutus-core/plutus-core/test/Flat/golden", "flat encoding stability"),
+            ("plutus-core/test-crypto-hash-parity", "hash builtin outputs"),
+            ("plutus-ledger-api", "cost-model parameter names and ledger-API Eq/Ord"),
+            ("plutus-benchmark", "budgets of the benchmark validators"),
+            ("cardano-constitution", "budgets and sizes of the guardrail script"),
+        )
+    ),
+    Outside(
+        "vendor/plutus/*",
+        "no-counterpart",
+        "none (S5 plutus: no node counterpart)",
+        "the Plutus compilers and tooling (PlutusTx and its plugin, Plutus IR, typed "
+        "Plutus Core type checking and pretty printing, the UPLC parser, de Bruijn and "
+        "optimiser passes, the certifier and metatheory reports, CI scripts): a node "
+        "only deserialises and evaluates untyped Plutus Core",
+    ),
+)
+"""Every golden-named file under the Haskell pins that is not in :data:`CORPORA`,
+by group (m7.0.4 audit, EVID-5). ``tests/conformance/golden/test_corpus_accounting.py``
+checks that :func:`account` leaves nothing out, that every entry still matches a
+file, that each ``duplicate`` equals its primary and that each ``run`` file is
+named by its test. ``held`` groups are rows of the S0/S4 held-off table in
+``docs/development/milestones.md``."""
+
+
+def golden_named_files(root: Path) -> list[str]:
+    """Every golden-named (:data:`GOLDEN_NAME`) file under the Haskell pins, repo-relative."""
+    pins = tomllib.loads((root / PINS).read_text())["pin"]
+    out: list[str] = []
+    for pin in pins:
+        base = root / pin["path"]
+        for p in base.rglob("*"):
+            rel = p.relative_to(base)
+            if ".git" in rel.parts or not p.is_file():
+                continue
+            if any(GOLDEN_NAME.search(part) for part in rel.parts):
+                out.append(p.relative_to(root).as_posix())
+    return sorted(out)
+
+
+def outside_entry(path: str) -> Outside | None:
+    """The :data:`OUTSIDE_CORPUS` entry that accounts for ``path``, or ``None``."""
+    return next((e for e in OUTSIDE_CORPUS if fnmatchcase(path, e.pattern)), None)
+
+
+def render_outside_table() -> str:
+    """:data:`OUTSIDE_CORPUS` as a markdown table (static data: no vendor checkout needed)."""
+    lines = [
+        "| Vendored files | Accounted as | Owner | Why |",
+        "|---|---|---|---|",
+    ]
+    for e in OUTSIDE_CORPUS:
+        why = e.reason
+        if e.use == "run":
+            why += f"; read by `{e.by}`"
+        elif e.use == "duplicate":
+            why += f"; equal to `{e.by}`"
+        lines.append(f"| `{e.pattern}` | {e.use} | {e.owner} | {why} |")
+    return "\n".join(lines)
+
+
+def account(root: Path) -> tuple[dict[str, Outside], list[str]]:
+    """Account for every golden-named file under the Haskell pins.
+
+    Returns the files outside :data:`CORPORA` with their :data:`OUTSIDE_CORPUS`
+    entry, and the golden-named files that neither covers (must be empty).
+    """
+    inside = {p.relative_to(root).as_posix() for p in scan(root).values()}
+    outside: dict[str, Outside] = {}
+    missing: list[str] = []
+    for path in golden_named_files(root):
+        if path in inside:
+            continue
+        entry = outside_entry(path)
+        if entry is None:
+            missing.append(path)
+        else:
+            outside[path] = entry
+    return outside, missing
+
 
 _ERAS: dict[str, Era] = {
     "Byron": "byron",

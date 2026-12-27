@@ -50,6 +50,18 @@ graph TD
 | `tests/benchmark/` | Benchmarks (`--benchmark-enable`) |
 | `tests/contracts/`, `tests/docs/` | Cross-package contract and docs checks |
 
+The suite runs with `--import-mode=importlib`. Each `packages/<pkg>/tests` is
+a package named `tests`; the root `tests/` is not a package. pytest names a
+root file in a directory without `__init__.py` from the rootdir
+(`tests.conformance.golden.conftest`), which used to register the root
+`tests/` as the package `tests`. A vibe-cardano test importing through its
+package root (`from ..plutus.ledger import ...`) then failed with
+`ModuleNotFoundError: No module named 'tests.plutus'`, depending on which
+files a run collected first. The root `conftest.py` now registers `tests` first, as the
+`packages/*/tests` roots (vibe-cardano's package, the others on its
+`__path__`); `packages/vibe-cardano/tests/unit/test_tests_package_root.py`
+checks three collection orders (M7.0.4).
+
 ### Frozen legacy directories
 
 The repo-root `tests/unit/`, `tests/property/`, `tests/sync/`, `tests/perf/`,
@@ -570,10 +582,12 @@ are left out here; their per-kind summary is on the
 
 ## Golden corpus lane
 
-Every golden file the Haskell repositories ship (cardano-node 11.2.4 pins)
-runs through vibe-node in the default CI selection, Haskell-free and
-Docker-free. The files are read where the submodules put them; nothing is
-copied into the repo.
+Every golden file the consensus, ledger and cardano-base repositories ship
+(cardano-node 11.2.4 pins) runs through vibe-node in the default CI
+selection, Haskell-free and Docker-free. The files are read where the
+submodules put them; nothing is copied into the repo. Every other
+golden-named file under the Haskell pins is accounted for outside the corpus
+(below, "Outside the corpus").
 
 | Piece | Where | What it does |
 |-------|-------|--------------|
@@ -585,7 +599,7 @@ copied into the repo.
 | Crypto test | `tests/conformance/golden/test_crypto_vectors.py` | cardano-base VRF (`Test.Crypto.VRF`) vectors against `vibe.cardano.crypto`, and the BLS12-381 (`Test.Crypto.EllipticCurve`) vectors through the uplc fork's Plutus BLS builtins (pyblst) |
 | Hash pairs | `tests/conformance/golden/test_hash_pairs.py` | From the golden bytes alone: every hash golden that is a real hash is paired with the file it hashes and the Haskell hash of that file matches; the dummy ones (`mkDummyHash 0`, `serializeCborHash "golden"`) stay unpaired |
 | Unread guard | `tests/conformance/golden/test_unread_goldens.py` | An unread file can never count as passing: its test carries `no_haskell_check` with the reason, `check_codec_case` refuses it, the table counts it as skipped (not pass, not divergent), and a registry entry for one fails `kind_table` and `golden_status --check` |
-| Accounting | `tests/conformance/golden/test_corpus_accounting.py` | The manifest equals the checkout byte-for-byte, every case has exactly one test, every golden registry entry names a manifest case; prints the per-kind table |
+| Accounting | `tests/conformance/golden/test_corpus_accounting.py` | The manifest equals the checkout byte-for-byte, every case has exactly one test, every golden registry entry names a manifest case; prints the per-kind table. Outside the corpus: every golden-named file under the Haskell pins that is not in the manifest has an `OUTSIDE_CORPUS` entry, no entry is stale, each duplicate equals its primary pin's file and each `run` file is named by the test that reads it |
 
 A case that vibe cannot pass yet is a registered divergence (strict xfail) in
 its system's registry file, never a skip; each names the finding and owner
@@ -600,7 +614,7 @@ raises `MissingCodecError` (not an `AssertionError`), so a golden entry's
 lands and its bytes differ.
 
 ```bash
-# The lane (707 tests: about 15 s serial, of it 6 s CPU; about 5 s with -n auto)
+# The lane (734 tests: about 15 s serial, of it 6 s CPU; about 5 s with -n auto)
 uv run pytest tests/conformance/golden
 # The per-kind table in the terminal
 uv run python -m vibe.tools.conformance.golden
@@ -615,6 +629,30 @@ example` with the file (ouroboros-consensus
 and must re-encode the same bytes. Without the submodules the codec and crypto
 tests skip locally and fail under `CI`; `--require-oracles` turns the skips
 into failures too.
+
+### Outside the corpus
+
+The audit (M7.0.4, finding EVID-5) looks at every file under a `[[pin]]` of
+`vendor/pins.toml` with a path component that says `golden` or
+`test_vectors`, in any case (`GOLDEN_NAME`). A file not in the manifest must
+match an entry of `OUTSIDE_CORPUS` in
+`packages/vibe-tools/src/vibe/tools/conformance/golden.py`, the first that
+matches. Each entry says how the files are accounted for:
+
+- `run`: another vibe test reads them;
+- `duplicate`: a second checkout's copy, byte-identical to the primary pin's file;
+- `held`: an owner holds them off (a row of the S0/S4 held-off table in the
+  [milestones](../development/milestones.md));
+- `no-counterpart`: the node has nothing that could be compared;
+- `not-golden`: not golden data, such as Haskell test sources or a vector generator.
+
+The table is generated from `OUTSIDE_CORPUS` when the docs are built:
+
+<!-- m7:golden-outside -->
+
+Other Haskell-shipped vectors are not golden-named and have their own lanes:
+the CDDL schemas (CDDL lane, below) and the plutus-conformance corpus
+(`packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py`, M7.5.6).
 
 ## Haskell oracle toolbox
 

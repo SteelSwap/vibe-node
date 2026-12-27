@@ -11,12 +11,20 @@ passing, and a registered id that matches no test fails as
 ``divergence-registry``. So a file is accounted for exactly when it is in the
 manifest; this test checks that, and that no golden-test registry entry
 points outside the manifest. It prints the per-kind table (``-rP`` or ``-s``).
+
+Beyond the corpus roots (the m7.0.4 audit, EVID-5): every golden-named file
+under the Haskell pins (``vendor/pins.toml``) that is not in the manifest has
+an ``OUTSIDE_CORPUS`` entry, which says whether another vibe test runs it, it
+duplicates a primary pin's file, it is held for an owner, it has no node
+counterpart, or it is not golden data, and why.
 """
 
 from __future__ import annotations
 
 import hashlib
 import os
+import tomllib
+from pathlib import Path
 
 import pytest
 from golden_support import BLS_CASES, CODEC_CASES, MANIFEST, REPO, VRF_CASES
@@ -24,6 +32,10 @@ from golden_support import BLS_CASES, CODEC_CASES, MANIFEST, REPO, VRF_CASES
 from vibe.tools.conformance.divergences import load_registry, registry_dir
 from vibe.tools.conformance.golden import (
     CORPORA,
+    OUTSIDE_CORPUS,
+    OUTSIDE_USES,
+    PINS,
+    account,
     describe,
     kind_table,
     render_kind_table,
@@ -72,3 +84,35 @@ def test_registry_covers_only_manifest_cases_and_print_table(
         assert r.passing + r.skipped + r.divergent == r.files, r.kind
         assert not r.divergent or r.findings, r.kind
     assert {describe(c).kind for c in MANIFEST} == {r.kind for r in rows}
+
+
+def _require_pins() -> None:
+    pins = tomllib.loads((REPO / PINS).read_text())["pin"]
+    if not all(any((REPO / p["path"]).iterdir()) for p in pins if (REPO / p["path"]).is_dir()):
+        if os.environ.get("CI"):
+            pytest.fail("Haskell pins not checked out")
+        pytest.skip("Haskell pins not checked out (git submodule update --init)")
+
+
+def test_every_vendored_golden_outside_the_corpus_is_accounted_for() -> None:
+    """No golden-named file under the Haskell pins is silently left out (EVID-5)."""
+    _require_pins()
+    outside, missing = account(REPO)
+    assert not missing, (
+        "golden-named vendored files neither in the corpus nor in OUTSIDE_CORPUS "
+        f"(vibe.tools.conformance.golden): add a corpus root or an entry: {missing[:20]}"
+    )
+    used = {e.pattern for e in outside.values()}
+    assert not [e.pattern for e in OUTSIDE_CORPUS if e.pattern not in used], "stale entries"
+    for e in OUTSIDE_CORPUS:
+        assert e.use in OUTSIDE_USES and e.owner and e.reason, e
+        assert bool(e.by) == (e.use in ("run", "duplicate")), e
+    for path, e in outside.items():
+        if e.use == "duplicate":
+            primary = REPO / (e.by + path[len(e.pattern.removesuffix("/*")) :])
+            assert primary.is_file() and primary.read_bytes() == (REPO / path).read_bytes(), (
+                f"{path} differs from {primary.relative_to(REPO)}: the secondary pin's "
+                "golden is no longer the primary's; give it its own corpus root"
+            )
+        elif e.use == "run":
+            assert Path(path).name in (REPO / e.by).read_text(), f"{e.by} does not read {path}"
