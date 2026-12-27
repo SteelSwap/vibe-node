@@ -1619,7 +1619,9 @@ image with no network. For each boundary it stores the ledger
 (`db-analyser --store-ledger`) at three blocks: `early` (at or before 4k/f
 slots into the epoch before the boundary, no reward update yet, the
 epoch-boundary vectors' convention), `before` (the epoch's last block) and
-`after` (the first block past the boundary). Everything lands in
+`after` (the first block past the boundary), and once more at `start`, the last
+block before the committee epoch, so one replay from `start` crosses every
+governance transaction and all three boundaries. Everything lands in
 `$DEVNET_LOG_DIR/<project>.hf-pv11/`:
 
 | File | What it is |
