@@ -201,10 +201,16 @@ def provenance() -> tuple:
 
 
 def cmd_time(args) -> int:
-    from uplc.ast import PlutusInteger
-    from uplc.ledger_api.serialised_script import serialise_uplc
+    # uplc.tools.flatten is the body of the fork's serialise_uplc (serialiseUPLC: the
+    # flat program in one CBOR bytestring); uplc.ledger_api is the facade's to import.
+    from uplc.tools import flatten
 
-    from vibe.cardano.core_types import EvaluationError, VerboseMode, evaluate_script_restricting
+    from vibe.cardano.core_types import (
+        EvaluationError,
+        PlutusInteger,
+        VerboseMode,
+        evaluate_script_restricting,
+    )
     from vibe.cardano.ledger.core.plutus.cost_models import (
         get_cost_model_evaluation_context,
         mk_cost_model,
@@ -268,7 +274,7 @@ def cmd_time(args) -> int:
         # The script without its context argument: the ledger applies that
         # (mkTermToEvaluate, PlutusLedgerApi/Common/Eval.hs).
         program = cases.program(workload, n)
-        return serialise_uplc(type(program)(program.version, program.term.f))
+        return flatten(type(program)(program.version, program.term.f))
 
     print(
         "\n| workload | PV | iterations (Haskell) | cpu spent | mem spent | budget matches Haskell "
