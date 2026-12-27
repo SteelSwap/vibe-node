@@ -295,6 +295,34 @@ Two Coders rules are easy to get wrong and are checked against the oracle. `RecD
 | Block-fetch (N2N), local chain-sync (N2C) | the disk encoding wrapped in CBOR-in-CBOR (tag 24) | `wrapCBORinCBOR (encodeDiskHfcBlock ccfg)` |
 | Chain-sync headers, tx-submission (N2N and N2C) | `NS`: `[era_index, payload]`, 0 = Byron ... 6 = Conway, 7 = Dijkstra; Shelley-based headers and transactions are CBOR-in-CBOR inside | `encodeNS` via `dispatchEncoder` |
 
+The envelope codecs in `serialization/cardano_block.py` never judge the era block with
+`decodeTerm` rules (m7.1.12c). Haskell has no envelope-only block decoder: its
+`decodeDiskHfcBlock` runs the era's typed decoder, and that decoder accepts what
+`decodeTerm` refuses. The real case is plutus-core's bignum over indefinite byte chunks
+(`c2 5f 58 40 ... ff`), which `encodeInteger` writes for a Plutus integer of more than
+64 bytes. The preview Babbage block at slot 7995211 carries two of them in a redeemer.
+So the lazy `decode_disk_block` slices the era block with `CborReader.skip_well_formed`.
+`encode_disk_block` walks the items of an indefinite-headed (`0x9f`) era block the same
+way and writes them back under a definite head, as `encodeShelleyBlock = toEraCBOR @era`
+does from the memoised parts (Shelley/Ledger/Block.hs:314-318). Before this change a
+received `0x9f`-headed copy of that block passed `decode_disk_block_strict` but raised
+`DeserialiseFailure 1828 "expected integer"` at the VolatileDB put. `skip_well_formed`
+reports input that ends inside the item where cborg does: it walks the item's tokens
+again and fails at the token the input is cut in, not at the item's start. That keeps
+the frozen truncation rows exact (for example `disk/Byron_regular/truncated` at 861).
+`binary_block_info` still uses `skip_term` over the header, because no header Haskell
+accepts holds a bignum. The evidence is
+`tests/serialization/test_cardano_block_bignum_datum.py`, checked against 757 frozen
+verdicts of the pinned 11.2.4 ledger oracle. The rows cover the real block, its
+`0x9f`-headed copy, a synthetic variant with such a bignum also in a witness datum,
+cuts of the block, and cuts of a copy whose metadata text is invalid UTF-8 (cut past
+that text, Haskell and vibe fail at the text with `invalid UTF8`, not at the cut). Each
+row checks the verdict, the error offset, the header hash and Haskell's re-encode.
+Because the lazy decode no longer applies `decodeTerm` rules, it also passes an era
+block whose text is invalid UTF-8 when the input is whole; every Haskell era decoder
+refuses that text (cborg `decodeString`). This is the envelope-only contract (it judges
+no era payload); `decode_disk_block_strict` gives Haskell's verdict.
+
 ### Byron blocks (m7.2.13a)
 
 The Byron block decoders are ported module by module, outside the contract table (they carry no `__haskell_api__`):
@@ -377,7 +405,8 @@ The bytes handed to the fork are found with `CborReader.skip_well_formed` (RFC 8
 well-formedness only, folded into m7.1.1's reader). `skip_term` follows cborg's
 `decodeTerm`. That rule set refuses a bignum over indefinite byte chunks, which
 plutus-core's `decodeData` accepts, so the oracle rows with such a datum showed the
-difference.
+difference. On input that ends inside the item, `skip_well_formed` fails at the
+offset cborg's typed decoder reports, at the token the input ends in (m7.1.12c).
 
 Checked by `packages/vibe-cardano/tests/ledger/eras/conway/test_conway_tx.py` against
 `packages/vibe-cardano/tests/ledger/golden/conway_tx.oracle.jsonl`, which the pinned

@@ -422,10 +422,15 @@ def _plain_bytes(d: Decoder) -> bytes:
 
 
 def _skip(d: Decoder) -> None:
-    """One well-formed data item, unbuilt (cborg ``decodeTerm`` acceptance)."""
-    from vibe.cardano.binary.term import decode_term
+    """One well-formed data item, unbuilt, judged by no ``decodeTerm`` rule.
 
-    decode_term(d, build=False)  # type: ignore[arg-type]
+    Haskell has no envelope-only block decoder: ``decodeDiskHfcBlock`` runs the
+    era's typed decoder on these bytes, which accepts what ``decodeTerm``
+    refuses (plutus-core's bignum over indefinite byte chunks in a datum), so
+    the lazy envelope must not refuse it either (m7.1.12c). Input cut inside
+    the item fails at cborg's offset (``CborReader.skip_well_formed``).
+    """
+    d.skip_well_formed()  # type: ignore[attr-defined]
 
 
 def _encoder():  # type: ignore[no-untyped-def]
@@ -525,7 +530,12 @@ def _written_era_block(blk: CardanoBlock) -> bytes:
         start = r.offset()
         n = 0
         while not r.decode_break_or():
-            r.skip_term()
+            # Not ``skip_term``: the items passed the era's typed decoder
+            # (``decode_disk_block_strict``), which accepts what ``decodeTerm``
+            # refuses, such as plutus-core's bignum over indefinite byte chunks
+            # in a datum; Haskell re-encodes from the memoised parts without
+            # judging them again (m7.1.12c).
+            r.skip_well_formed()
             n += 1
         items = raw[start : r.offset() - 1]
     elif 0x98 <= head <= 0x9B:
