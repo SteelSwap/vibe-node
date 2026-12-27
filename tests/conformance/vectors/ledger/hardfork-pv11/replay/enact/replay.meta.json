@@ -1,0 +1,36 @@
+{
+  "blocks": 1,
+  "blocks_with_txs": 0,
+  "control": null,
+  "digested": 0,
+  "end_slot": 8013,
+  "end_snapshot": "8013_db-analyser",
+  "files": {
+    "chunks": {
+      "00160.chunk": "855b97199dc2972d8fdf281c967d45510f661501c811c7c54c77028b14109a1c",
+      "00160.secondary": "bf86e608462a24ac5fe29a88cc548c126578c082b6f5c0215a5fbb391ab43c48"
+    },
+    "config": {
+      "tests/conformance/vectors/ledger/hardfork-pv11/chain/env/configuration.yaml": "8555eeea4bbb537f8f2bf6befad153ed8b249f9d6e7c6c69fe0eae3dbb7d96d5"
+    },
+    "end_snapshot": {
+      "meta": "4d0de1de25ca7c1ec2b60ddfbe2a81fed2f1ce714f181ca0bb4680238cda6af0",
+      "state": "819236c492164a05480a60e6c3f0bdcb17eedf070bab33a6e588e8750582a742",
+      "tables": "da33e1f1df06c30158fc5849b2cb055ca8c05b6564eb211169ebbd9a7ea89d08"
+    },
+    "start_snapshot": {
+      "meta": "146f6299a817e62fa51e420513fb18c1629869016bfbaf8f73e74e394b1fb813",
+      "state": "3f1cd2f08e9299b3503fc08779f7561cfd282c92e750d6657467b037693f818c",
+      "tables": "da33e1f1df06c30158fc5849b2cb055ca8c05b6564eb211169ebbd9a7ea89d08"
+    }
+  },
+  "haskell": {
+    "end_state": "db-analyser --store-ledger (hardfork_pv11_store.py)",
+    "toolbox_image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
+  },
+  "oracle": null,
+  "rows_sha256": "cd6bfff04408dc6acb467c2953d051a5e42a67de8e7e0e2a16eccc7bafa08198",
+  "start_slot": 7999,
+  "start_snapshot": "7999_db-analyser",
+  "txs": 0
+}

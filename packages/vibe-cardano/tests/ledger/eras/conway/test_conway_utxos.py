@@ -1,4 +1,4 @@
-"""Conway UTXOS (m7.4.9a): the failure ADTs and their CBOR, the rule's branches, the seam.
+"""Conway UTXOS (m7.4.9a): the failure ADTs and their CBOR, the rule's branches.
 
 Haskell (cardano-ledger 8af7a3a9): Conway/Rules/Utxos.hs (``ConwayUtxosPredFailure``
 :53-65 and :110-120, ``utxosTransition`` :214-231), Alonzo/Rules/Utxos.hs
@@ -8,7 +8,9 @@ Haskell (cardano-ledger 8af7a3a9): Conway/Rules/Utxos.hs (``ConwayUtxosPredFailu
 
 The CBOR expectations are derived by hand from the ``Sum`` coders cited. The rule's
 script verdicts here come from a stub evaluator: these tests check the structure, never a
-script verdict (the Haskell evidence is tests/conformance/test_utxos_matches_haskell.py).
+script verdict (the Haskell evidence is tests/conformance/test_utxos_matches_haskell.py;
+the real seam, M7.4.9b, is tests/plutus/ledger/test_conway_utxos_phase2.py and the Imp
+transcriptions beside it).
 """
 
 from __future__ import annotations
@@ -32,7 +34,6 @@ from vibe.cardano.ledger.core.plutus.evaluate import (
 )
 from vibe.cardano.ledger.core.plutus.language import Language
 from vibe.cardano.ledger.core.state.utxo import UTxO
-from vibe.cardano.ledger.core.tx_out import mk_tx_out
 from vibe.cardano.ledger.eras.alonzo.plutus import evaluate as seam
 from vibe.cardano.ledger.eras.alonzo.rules import utxos as alonzo
 from vibe.cardano.ledger.eras.alonzo.rules.utxo import UtxosEvent
@@ -240,67 +241,7 @@ def test_treasury_donation_counts_only_for_a_valid_tx() -> None:
     assert update_treasury_donation(tx, utxos) is utxos
 
 
-# -- the seam -----------------------------------------------------------------------------
-
-
-def _tx(*, v3: list[bytes] | None = None, spend=(), ref=()) -> Any:  # type: ignore[no-untyped-def]
-    wits = SimpleNamespace(plutus_v1_script=None, plutus_v2_script=None, plutus_v3_script=v3)
-    raw = SimpleNamespace(spend_inputs=frozenset(spend), reference_inputs=frozenset(ref))
-    return SimpleNamespace(wits=wits, body=SimpleNamespace(raw=raw))
-
-
-ADDR = b"\x60" + b"\x11" * 28
-IN0 = TxIn(TxId(b"\xaa" * 32), 0)
-IN1 = TxIn(TxId(b"\xaa" * 32), 1)
-
-
-def test_pending_evaluator_is_exact_without_plutus_scripts() -> None:
-    ev = seam.PendingPlutusEvaluator()
-    utxo = UTxO({IN0: mk_tx_out(ADDR, 5_000_000)})
-    assert ev.collect_plutus_scripts_with_context(None, None, None, _tx(spend=[IN0]), utxo) == ()
-    assert ev.eval_plutus_scripts(()) == Passes()
-
-
-def test_pending_evaluator_raises_for_any_plutus_script() -> None:
-    ev = seam.PendingPlutusEvaluator()
-    with pytest.raises(NotImplementedError, match="m7.4.9b"):
-        ev.collect_plutus_scripts_with_context(None, None, None, _tx(v3=[b"\x01"]), UTxO({}))
-    with pytest.raises(NotImplementedError, match="m7.4.9b"):
-        ev.eval_plutus_scripts(("pwc",))  # type: ignore[arg-type]
-
-
-def test_a_reference_script_input_counts_as_providing_a_script() -> None:
-    from vibe.cardano.ledger.core.tx_out import PlutusScript
-
-    out = mk_tx_out(ADDR, 5_000_000, script=PlutusScript(2, bytes.fromhex("4401010061")))
-    assert out.tag == 5
-    utxo = UTxO({IN0: mk_tx_out(ADDR, 5_000_000), IN1: out})
-    ev = seam.PendingPlutusEvaluator()
-    for tx in (_tx(spend=[IN1]), _tx(spend=[IN0], ref=[IN1])):
-        with pytest.raises(NotImplementedError, match="m7.4.9b"):
-            ev.collect_plutus_scripts_with_context(None, None, None, tx, utxo)
-
-
-def test_a_native_reference_script_provides_no_plutus_script() -> None:
-    """A ``TimelockScript`` reference never enters ``plutusScriptsProvided``.
-
-    ``resolveNeededPlutusScriptsWithPurpose`` keeps only the provided scripts that are
-    Plutus (Alonzo/UTxO.hs:431-460), so a transaction whose only reference scripts are
-    native resolves none: ``Right []``, not the m7.4.9b stop. Regression for the m7.4.21
-    corpus kinds ``ref_script_small``, ``ref_scripts_under_limit``, ``ref_fee_exact`` and
-    ``ref_fee_minus_one``, which raised before the seam read the script's language.
-    """
-    from vibe.cardano.ledger.core.tx_out import NativeScript
-
-    native = bytes.fromhex("8200581c") + b"\x11" * 28  # [0, keyhash] (script_pubkey)
-    out = mk_tx_out(ADDR, 5_000_000, script=NativeScript(native))
-    assert out.tag == 5
-    assert out.reference_script() == NativeScript(native)
-    utxo = UTxO({IN0: mk_tx_out(ADDR, 5_000_000), IN1: out})
-    ev = seam.PendingPlutusEvaluator()
-    for tx in (_tx(spend=[IN1]), _tx(spend=[IN0], ref=[IN1])):
-        assert not seam.provides_plutus_scripts(tx, utxo)
-        assert ev.collect_plutus_scripts_with_context(None, None, None, tx, utxo) == ()
+# -- the seam: Conway's real phase 2 since M7.4.9b (plutus/ledger) ----------------------
 
 
 # -- collateral --------------------------------------------------------------------------
@@ -354,23 +295,6 @@ def test_revalidation_skips_the_2phase_check_of_a_valid_tx(evaluator: Any) -> No
     no_static = ValidateSuchThat(lambda labels: alonzo.LBL_STATIC not in labels)
     assert _run(_st_ann_tx(True, ("bad",)), no_static) == (None, ())
     assert ev.calls == []
-
-
-def test_a_plutus_v1_witness_script_reaches_the_seam() -> None:
-    wits = SimpleNamespace(
-        plutus_v1_script=[b"\x01"], plutus_v2_script=None, plutus_v3_script=None
-    )
-    raw = SimpleNamespace(spend_inputs=frozenset(), reference_inputs=frozenset())
-    tx = SimpleNamespace(wits=wits, body=SimpleNamespace(raw=raw))
-    with pytest.raises(NotImplementedError, match="m7.4.9b"):
-        seam.PendingPlutusEvaluator().collect_plutus_scripts_with_context(
-            None, None, None, tx, UTxO({})
-        )
-    wits.plutus_v1_script, wits.plutus_v2_script = None, [b"\x01"]
-    with pytest.raises(NotImplementedError, match="m7.4.9b"):
-        seam.PendingPlutusEvaluator().collect_plutus_scripts_with_context(
-            None, None, None, tx, UTxO({})
-        )
 
 
 def test_txouts_indexes_at_most_the_word16_range(monkeypatch: pytest.MonkeyPatch) -> None:

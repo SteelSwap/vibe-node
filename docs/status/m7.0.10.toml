@@ -1,12 +1,12 @@
 module = "m7.0.10"
 vnode = "VNODE-499"
 pr = 193
-state = "merged"
+state = "verified"
 closes = ["EVID-6"]
-summary = "Ledger oracle gains decode_primitive and load_snapshot/tick/apply_tx/digests on the 11.2.4 mempool path. Its verdicts on all 769 primitive-corpus rows are frozen and confirm every oracle_pending case; on 500 devnet transactions from a real 11.2.4 snapshot (218 accepted, 282 rejected across 15 failure kinds, incl. 63-byte signatures) it agrees with a live cardano-node 11.2.4 on every verdict, TxId and ApplyTxErr text; snapshot digests survive a snapshot-converter round trip. The vectors run offline; vibe's side is strict-xfail (m7.1.10, m7.1.11, m7.4.21)."
+summary = "Ledger oracle gains decode_primitive and load_snapshot/tick/apply_tx/digests on the 11.2.4 mempool path. Verified (wave V): every card item is Haskell against Haskell. On 500 devnet transactions from a real 11.2.4 snapshot (218 accepted, 282 rejected across 15 failure kinds, incl. 63-byte signatures) the oracle agrees with a live cardano-node 11.2.4 on every verdict, TxId and ApplyTxErr text (frozen with the pinned image cc147188); the snapshot digests are equal after a snapshot-converter Mem to LSM to Mem round trip; the vectors run offline (golden). The decode_primitive verdicts are frozen and match the corpus (904 rows today, 769 when frozen). Re-checked 2026-12-26 on the pinned e7 image (sha256:47a3d1a8): apply_tx_vectors --check replays all 500 with 0 differences, primitive_table --check matches all 904 rows. vibe now decodes and hashes the vectors and gives every frozen rejection byte for byte; the one remaining strict xfail (LTX-17, ApplyTxError.from_cbor) belongs to m7.8.10."
 
 [[evidence]]
-label = "ledger-rule vectors: 500 txs, live 11.2.4 node and oracle agree (apply_tx.jsonl, apply_tx.meta.json)"
+label = "ledger-rule vectors: 500 txs, live 11.2.4 node and oracle agree, snapshot-converter round-trip digests equal (apply_tx.jsonl, apply_tx.meta.json; re-checked on e7: 0 differ)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/ledger/apply_tx.meta.json"
 
 [[evidence]]
@@ -14,7 +14,7 @@ label = "offline vector tests"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_ledger_apply_tx_vectors.py"
 
 [[evidence]]
-label = "frozen decode_primitive verdicts on the m7.1.1 corpus"
+label = "frozen decode_primitive verdicts on the m7.1.1 corpus (re-checked on e7: 904 rows match)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl"
 
 [[evidence]]

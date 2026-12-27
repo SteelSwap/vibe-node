@@ -20,6 +20,10 @@ The images were built by the runs from commits `7e4f87fb` (shakedown) and
 | `vibe-devnet-chaos-haskell:11.2.4` (target `haskell`, FROM the pinned oracle image) | `sha256:b6a015d2a0269ccec33eb1d729611ca366b1fc57d33f0a85e552fa3cb6b6d565` |
 | `vibe-devnet-chaos-vibe:local` (target `vibe`) | `sha256:af3d98c377082b3410f4e91eecf7422bb7479ffc16cb940030e2aecd7bc16606` |
 
+These IDs were read by hand. Runs from the VNODE-482 wrapper change on
+record them in the console: the teardown prints each chaos image's full ID
+and revision (`infra/devnet/lib/host-run.sh`, `show_chaos_images`).
+
 `/usr/local/share/lazyfs/SOURCES` lists LazyFS `3edad01a`, toml11 `dcfe39a7`
 and spdlog `76fb40d9`. fuse3 is version 3.17.2-3.
 

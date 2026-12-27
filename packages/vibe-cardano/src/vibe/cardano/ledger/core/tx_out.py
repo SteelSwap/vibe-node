@@ -68,11 +68,12 @@ __all__ = [
     "CompactTxOut",
     "MemPackError",
     "TxOutEra",
-    "compact_multi_asset_from_rep",
     "compact_multi_asset_rep",
     "compact_value_fields",
     "enc_babbage_tx_out",
+    "enc_compact_tx_out",
     "enc_tx_out_cbor",
+    "from_compact_multi_asset",
     "mk_tx_out",
     "pack_tx_in",
     "tx_out_field_spans",
@@ -361,13 +362,13 @@ class CompactTxOut:
         u.tag()
         return u.var_len(_WORD64_BITS, "Word64")
 
-    def value(self, era: TxOutEra) -> tuple[int, dict[bytes, dict[bytes, int]]]:
+    def value(self, era: TxOutEra = TxOutEra.CONWAY) -> tuple[int, dict[bytes, dict[bytes, int]]]:
         """``fromCompact`` of the output's value: the lovelace and the multi-asset map.
 
         Before Mary the value is a ``CompactForm Coin`` (no assets). The
         ``AddrHash28`` forms (tags 2, 3) are ada-only. A multi-asset
-        ``CompactValue`` is read back by :func:`compact_multi_asset_from_rep`
-        (Haskell's ``from``, Mary/Value.hs:763-815).
+        ``CompactValue`` is read back by :func:`from_compact_multi_asset`
+        (Haskell's ``from``, Mary/Value.hs:763-830).
         """
         if self.tag in (2, 3) or era < TxOutEra.MARY:
             return self.coin(), {}
@@ -378,7 +379,7 @@ class CompactTxOut:
             return u.var_len(_WORD64_BITS, "Word64"), {}
         c = u.var_len(_WORD64_BITS, "Word64")
         n = u.var_len(_WORD32_BITS, "Word32")
-        return c, compact_multi_asset_from_rep(n, u.short_bytes())
+        return c, from_compact_multi_asset(n, u.short_bytes())
 
     def staking_credential(self) -> Credential | None:
         """The staking credential if the address is a base address (``StakeRefBase``).
@@ -641,18 +642,20 @@ def compact_multi_asset_rep(multi_asset: Mapping[bytes, Mapping[bytes, int]]) ->
     return n, bytes(rep)
 
 
-def compact_multi_asset_from_rep(n: int, rep: bytes) -> dict[bytes, dict[bytes, int]]:
-    """``from``'s multi-asset part (Mary/Value.hs:763-815): the inverse of :func:`compact_multi_asset_rep`.
+def from_compact_multi_asset(n: int, rep: bytes) -> dict[bytes, dict[bytes, int]]:
+    """``from (CompactValueMultiAsset c numAssets rep)``'s multi-asset (Mary/Value.hs:763-830).
 
-    For each index ``i < n``: the quantity (``Word64`` at ``8i``), the policy-id
-    offset (``Word16`` at ``8n + 2i``) and the asset-name offset (``Word16`` at
-    ``10n + 2i``), native (little-endian) order. A policy id is the 28 bytes at its
-    offset; an asset name runs from its offset to the next distinct offset in
-    first-occurrence order (``nubOrd``), the last one to the end of the rep, as
-    ``Word16`` differences. ``valueFromList`` then sums repeated assets and drops
-    zero quantities and empty policies (``insertMultiAsset (+)``, :855-892, 934-938).
+    The inverse of :func:`compact_multi_asset_rep`. For each index ``i < n``: the
+    quantity (``Word64`` at ``8i``), the policy-id offset (``Word16`` at ``8n + 2i``)
+    and the asset-name offset (``Word16`` at ``10n + 2i``), native (little-endian)
+    order. A policy id is the 28 bytes at its offset; an asset name runs from its
+    offset to the next distinct offset in first-occurrence order (``nubOrd``), the
+    last one to the end of the rep, as ``Word16`` differences (``assetLens``, so a
+    length wraps as Haskell's does). ``valueFromList`` then sums repeated assets and
+    drops zero quantities and empty policies (``insertMultiAsset (+)``, :855-892,
+    934-938). A well-formed rep (the only kind ``to`` writes) names each asset once.
     """
-    end = len(rep) & 0xFFFF
+    end = len(rep) & 0xFFFF  # fromIntegral (SBS.length rep) :: Word16
     raw = [
         (
             int.from_bytes(rep[8 * n + 2 * i : 8 * n + 2 * i + 2], "little"),
@@ -781,6 +784,45 @@ def enc_tx_out_cbor(e: Enc, out: CompactTxOut, era: TxOutEra) -> None:
         e.word(3)
         e.tag(24)
         e.bytes_(_script_bytes(script))
+
+
+# ---------------------------------------------------------------------------
+# EncCBOR (BabbageTxOut era) (Babbage/TxOut.hs:514-519, 594-609)
+# ---------------------------------------------------------------------------
+
+
+def enc_compact_tx_out(out: CompactTxOut, era: TxOutEra = TxOutEra.CONWAY) -> bytes:
+    """``serialize' (eraProtVerLow @era) txOut``: the CBOR Haskell writes for an in-state output.
+
+    ``EncCBOR (BabbageTxOut era)`` (Babbage/TxOut.hs:514-519) matches the pattern
+    synonyms in order, so the ``AddrHash28`` forms (tags 2 and 3) encode like the
+    compact ones they view as (``viewCompactTxOut``, :352-375):
+
+    * ``TxOutCompactRefScript`` (tag 5) and ``TxOutCompactDatum`` (tag 4): the map form,
+      ``encodeTxOut`` (:594-609): ``Keyed`` with key 0 the address, 1 the value
+      (``fromCompact``), 2 the datum unless ``NoDatum`` (``[0, hash]`` or
+      ``[1, #6.24(bytes)]``, ``EncCBOR (Datum era)``, Plutus/Data.hs:297-301) and 3 the
+      reference script as nested CBOR (``#6.24(bytes)`` of ``[0, timelock]`` or
+      ``[1|2|3, binary]``, ``encodeScript``, Alonzo/Scripts.hs:723-726);
+    * ``TxOutCompactDH`` (tags 1 and 3): ``[address, value, datum hash]``;
+    * ``TxOutCompact`` (tags 0 and 2): ``[address, value]``.
+
+    The value is ``encCBOR (MaryValue c ma)`` (Mary/Value.hs:354-362): the coin alone
+    without assets, else ``[coin, {policy: {name: quantity}}]`` with the maps in key
+    order (``Map``'s ``EncCBOR``). Only the Babbage-family outputs are written (Alonzo
+    and earlier encode differently, and the Conway UTxO holds none of them).
+
+    One port of the instance: this is :func:`enc_babbage_tx_out` (M7.4.21) into a fresh
+    encoder at ``era``'s version.
+    """
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
+
+    if era < TxOutEra.BABBAGE:
+        raise ValueError(f"enc_compact_tx_out writes BabbageTxOut, not a {era.name} TxOut")
+    e = Encoder(Version(int(era)))
+    enc_babbage_tx_out(e, out)
+    return e.result()
 
 
 # ---------------------------------------------------------------------------

@@ -6,7 +6,7 @@ eras/conway/impl/testlib/Test/Cardano/Ledger/Conway/Imp/DelegSpec.hs (``DelegSpe
 eras/shelley/impl/testlib/Test/Cardano/Ledger/Shelley/ImpTest.hs:743-753), so each case
 here is parametrised over PV 9 (bootstrap), 10 and 11. The harness is ``_certs.py``.
 
-Transcribed: 16 of the 20 cases, 4 of them in part (the part named in each docstring).
+Transcribed: 17 of the 20 cases, 4 of them in part (the part named in each docstring).
 Not transcribed, with their owners:
 
 * "Twice the same certificate in the same transaction" (DelegSpec.hs:69-77): the
@@ -16,11 +16,12 @@ Not transcribed, with their owners:
   stage (PV 9, 10 and 11; m7.4.10 adversarial review).
 * "Delegate stake to a DRep that is unregistered and reregistered in the same
   transaction" (DelegSpec.hs:230-252): proved by treasury withdrawals that are or are
-  not ratified: GOVCERT (M7.4.11), RATIFY and ENACT (M7.4.17).
+  not ratified, so it runs at the end of this file through GOV, GOVCERT and EPOCH
+  (``_imp_epoch.ImpEpoch``, wave V), not the certificate harness.
 * "Delegate vote and unregister after hardfork" (DelegSpec.hs:396-444): a hard fork
   enacted by governance (M7.4.17, M7.4.23) and a reward (M7.4.15).
-* "Transition creates the delegations correctly" (DelegSpec.hs:595-612):
-  ``injectStakeCredentials`` of the Shelley genesis staking (M7.4.18).
+* *Done in wave V (M7.4.18):* "Transition creates the delegations correctly"
+  (DelegSpec.hs:595-612), ``test_transition_creates_the_delegations_correctly``.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ import pytest
 from vibe.cardano.core_types import ScriptHash
 from vibe.cardano.ledger.core.base_types import Mismatch
 from vibe.cardano.ledger.core.coin import Coin
-from vibe.cardano.ledger.core.credential import credential_hash, script_hash_obj
+from vibe.cardano.ledger.core.credential import credential_hash, key_hash_obj, script_hash_obj
 from vibe.cardano.ledger.eras.conway.rules.deleg import (
     DelegateeDRepNotRegisteredDELEG,
     DelegateeStakePoolNotRegisteredDELEG,
@@ -231,6 +232,37 @@ def _set_pparams(imp: Imp, pp: object) -> None:
         es.es_l_state, ls_utxo_state=dataclasses.replace(us, utxos_gov_state=gov)
     )
     imp.nes = dataclasses.replace(imp.nes, nes_es=dataclasses.replace(es, es_l_state=ls))
+
+
+@PVS
+def test_transition_creates_the_delegations_correctly(pv: int) -> None:
+    """DelegSpec.hs:595-612 (M7.4.18): ``injectStakeCredentials Testnet (EmbeddedInjection
+    stake)`` (Conway Transition.hs:214-237) on the state with two pools and three
+    registered accounts gives the pools' state (``psStakePools``, with the delegators) and
+    the accounts' pool delegations that three ``DelegTxCert (DelegStake pool)`` give.
+    """
+    from vibe.cardano.ledger.core.base_types import Network
+    from vibe.cardano.ledger.eras.conway import _transition as T
+    from vibe.cardano.ledger.eras.shelley.genesis import EmbeddedInjection
+
+    imp = Imp(pv)
+    pool1, pool2 = imp.fresh_key_hash(), imp.fresh_key_hash()
+    imp.register_pool(pool1)
+    imp.register_pool(pool2)
+    d1, d2, d3 = imp.fresh_key_hash(), imp.fresh_key_hash(), imp.fresh_key_hash()
+    for kh in (d1, d2, d3):
+        imp.register_stake_credential(key_hash_obj(kh))
+    nes = imp.nes
+    stake = EmbeddedInjection(((d1, pool1), (d2, pool1), (d3, pool2)))
+    updated = T.inject_stake_credentials(Network.TESTNET, None, stake, nes)
+    for kh, pool in ((d1, pool1), (d2, pool1), (d3, pool2)):
+        imp.submit(ConwayDelegCert(key_hash_obj(kh), DelegStake(pool)))
+    pools = updated.nes_es.es_l_state.ls_cert_state.pstate.ps_stake_pools
+    assert dict(imp.pstate.ps_stake_pools) == dict(pools)
+    accounts = updated.nes_es.es_l_state.ls_cert_state.dstate.ds_accounts.accounts_map
+    for kh, pool in ((d1, pool1), (d2, pool1), (d3, pool2)):
+        assert accounts[key_hash_obj(kh)].stake_pool_delegation == pool
+        assert accounts[key_hash_obj(kh)] == imp.accounts[key_hash_obj(kh)]
 
 
 # -- Delegate stake -----------------------------------------------------------------------
@@ -454,3 +486,75 @@ def test_delegate_to_drep_and_spo_and_change_delegation_to_a_different_spo(pv: i
     _expect_delegated_to_pool(imp, cred, pool2)
     _expect_not_delegated_to_pool(imp, cred, pool)
     _expect_delegated_vote(imp, cred, _drep(drep))
+
+
+# -- Through GOV, GOVCERT and EPOCH (wave V) ---------------------------------------------------
+
+
+@pytest.mark.parametrize("pv", [10, 11])  # ``whenPostBootstrap``
+def test_delegate_stake_to_a_drep_unregistered_and_reregistered_in_the_same_tx(pv: int) -> None:
+    """DelegSpec.hs:230-252, through ``_imp_epoch.ImpEpoch`` (GOV, GOVCERT, EPOCH).
+
+    ``registerInitialCommittee`` (both Imp genesis members get hot keys),
+    ``setupSingleDRep 1_000_000``, a treasury of 5 ADA (``donateToTreasury``; no reward
+    update runs). A withdrawal of 1 000 voted by the DRep and the committee is enacted;
+    then ``[UnRegDRepTxCert drep deposit, RegDRepTxCert drep deposit SNothing]`` in one
+    transaction: the unregistration clears the delegator's vote delegation (GovCert.hs,
+    ``ConwayUnRegDRep``), so the re-registered DRep has no stake and the same
+    withdrawal is no longer ratified.
+    """
+    from vibe.cardano.ledger.core.address import AccountAddress, AccountId
+    from vibe.cardano.ledger.core.base_types import ProtVer
+    from vibe.cardano.ledger.core.coin import CompactCoin
+    from vibe.cardano.ledger.eras.conway.governance.procedures import (
+        CommitteeVoter,
+        DRepVoter,
+        TreasuryWithdrawals,
+    )
+    from vibe.cardano.ledger.eras.conway.tx_cert import ConwayRegDRep, ConwayUnRegDRep
+
+    from ..shelley._boundary import cred as bcred
+    from ..shelley._boundary import with_ledger
+    from ._imp_epoch import ImpEpoch
+    from .test_ratify_active_voting_stake import Imp as EpochImp
+    from .test_ratify_active_voting_stake import deleg, drep
+
+    deposit = 70_000_000
+    w = EpochImp(
+        accounts={
+            deleg(1): (1_000_000, 0, None, drep(1)),
+            deleg(5): (0, 0, None, None),
+            deleg(6): (0, 0, None, None),
+        },
+        dreps=[drep(1)],
+        pp={
+            "cpp_protocol_version": ProtVer(pv, 0),
+            "cpp_d_rep_deposit": CompactCoin(deposit),
+        },
+    )
+    imp = ImpEpoch(with_ledger(w.nes(), treasury=5_000_000))
+    hots = [
+        imp.register_committee_hot_key(c, bcred(170 + i))
+        for i, c in enumerate(sorted(imp.committee_members(), key=repr))
+    ]
+
+    def enact_treasury_withdrawal(account: object) -> None:
+        """``enactTreasuryWithdrawals`` (ImpTest.hs:858-869)."""
+        addr = AccountAddress(0, AccountId(account))
+        gaid = imp.submit_gov_action(TreasuryWithdrawals({addr: Coin(1_000)}, None), deleg(1))
+        imp.submit_yes_vote(DRepVoter(drep(1)), gaid)
+        for h in hots:
+            imp.submit_yes_vote(CommitteeVoter(h), gaid)
+        imp.pass_epoch(2)
+
+    def balance(account: object) -> int:
+        accounts = imp.cert_state.dstate.ds_accounts.accounts_map
+        return accounts[account].balance.un_compact_coin
+
+    enact_treasury_withdrawal(deleg(5))
+    assert balance(deleg(5)) == 1_000
+    imp.submit_certs(ConwayUnRegDRep(drep(1), deposit), ConwayRegDRep(drep(1), deposit, None))
+    assert imp.cert_state.vstate.vs_dreps[drep(1)].drep_delegs == frozenset()
+    assert imp.cert_state.dstate.ds_accounts.accounts_map[deleg(1)].drep_delegation is None
+    enact_treasury_withdrawal(deleg(6))
+    assert balance(deleg(6)) == 0

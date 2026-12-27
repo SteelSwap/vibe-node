@@ -1,6 +1,22 @@
 module = "m7.0.4"
 vnode = "VNODE-447"
 pr = [219, 229]
-state = "merged"
+state = "verified"
 closes = ["EVID-5", "EVID-16"]
-summary = "Golden corpus lane: every vendored Haskell golden (consensus, ledger, ledger-api, Byron, Alonzo test suite, cardano-base) runs through vibe with the check the Haskell test that reads its file makes (round-trip, decode, hash, vector); each case passes, is skipped (no Haskell test reads it, never counted as passing) or is a registered divergence; six kinds that check less than Haskell (five decode-only, plus the round-tripped TxInfo translations) are recorded gaps; every registered divergence names the exception it fails with (raises=), so a different failure fails CI; BLS12-381 vectors run through the uplc fork's builtins. Totals and per-kind table, generated from the manifest and the registry, on the Test Matrix page (m7.0.4 #219, m7.0.4b #229)."
+summary = "Golden corpus lane: every vendored Haskell golden in the corpus roots (the consensus serialisation goldens, ledger, ledger-api, Byron, Alonzo test suite, cardano-base) runs through vibe with the check the Haskell test that reads its file makes (round-trip, decode, hash, vector); each case passes, is skipped (no Haskell test reads it, never counted as passing) or is a registered divergence; six kinds that check less than Haskell (five decode-only, plus the round-tripped TxInfo translations) are recorded gaps; every registered divergence names the exception it fails with (raises=), so a different failure fails CI; BLS12-381 vectors run through the uplc fork's builtins. Totals and per-kind table, generated from the manifest and the registry, on the Test Matrix page (m7.0.4 #219, m7.0.4b #229). Audit (wave X): every golden-named file under the Haskell pins outside the corpus is accounted for in OUTSIDE_CORPUS (run by another vibe test, a byte-identical duplicate in a second checkout, held for an owner, no node counterpart, or not golden data), checked by test_corpus_accounting.py with four mutants killed; the consensus tracing render golden is log text with no node counterpart, and the Plutus evaluator-side and cardano-testnet goldens are held rows (S5, M7.0.12b). The root conftest now registers the tests package as the packages' test roots, so a packages/vibe-cardano/tests import through its package root no longer fails with ModuleNotFoundError: tests.plutus when a root file is collected first (three collection orders checked, the unfixed conftest fails all three)."
+
+[[evidence]]
+label = "The manifest of every vendored golden, one test a case, the registry and the outside-corpus audit"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/golden/test_corpus_accounting.py"
+
+[[evidence]]
+label = "Check modes re-derived from the Haskell test sources at the pins"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/golden/test_check_modes.py"
+
+[[evidence]]
+label = "cardano-base VRF and BLS12-381 vectors"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/golden/test_crypto_vectors.py"
+
+[[evidence]]
+label = "The tests package claimed by the root conftest, under three collection orders"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/unit/test_tests_package_root.py"

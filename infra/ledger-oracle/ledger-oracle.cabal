@@ -27,6 +27,7 @@ library
   hs-source-dirs: src
   exposed-modules:
     LedgerOracle.BlockIntegrity
+    LedgerOracle.BlockTxIds
     LedgerOracle.ChainDB
     LedgerOracle.Coders
     LedgerOracle.Decode
@@ -38,6 +39,7 @@ library
     LedgerOracle.Primitive
     LedgerOracle.RealPoint
     LedgerOracle.Rpc
+    LedgerOracle.ScriptsNeeded
     LedgerOracle.Translate
     LedgerOracle.Version
 

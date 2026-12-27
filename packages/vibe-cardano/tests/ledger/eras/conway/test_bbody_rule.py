@@ -1,4 +1,4 @@
-"""Conway's BBODY rule, its LEDGERS seam and the block API of Shelley/API/Validation.hs (m7.4.22).
+"""Conway's BBODY rule, its LEDGERS sub-rule and the block API of Shelley/API/Validation.hs (m7.4.22).
 
 Haskell sources (cardano-ledger 8af7a3a9):
 
@@ -12,12 +12,32 @@ Haskell sources (cardano-ledger 8af7a3a9):
 * ``Cardano.Ledger.Shelley.API.Validation`` (Shelley/API/Validation.hs): ``applyBlock*``;
 * ``Cardano.Ledger.Chain`` (Chain.hs): ``chainChecks``.
 
-The cases transcribe the Imp specs where they reach BBODY alone:
-Shelley/Imp/BbodySpec.hs ``WrongBlockBodySizeBBODY`` and ``InvalidBodyHashBBODY``
-(header lens changed, the body kept), Alonzo/Imp/BbodySpec.hs ``enforces
-ppMaxBlockExUnits``, Conway/Imp/BbodySpec.hs ``totalRefScriptSizeInBlock`` and ``Use a
-reference script in a collateral output`` (over synthetic transactions, as the
-function reads only inputs, outputs, collateral return and the validity flag).
+The Imp ``BbodySpec`` cases, transcribed (cardano-ledger 8af7a3a9, testlib paths under
+vendor/cardano-ledger/eras/<era>/impl/testlib/Test/Cardano/Ledger/<Era>/Imp/):
+
+* Shelley BbodySpec.hs:28-41 ``WrongBlockBodySizeBBODY`` and :43-56
+  ``InvalidBodyHashBBODY`` (the header lens changed, the body kept):
+  :func:`test_wrong_body_size`, :func:`test_invalid_body_hash`;
+* Shelley BbodySpec.hs:58-69 ``LedgersFailure`` (the transactions twice over): the order
+  of the failures with a stub LEDGER here (:func:`test_ledgers_folds_every_transaction_in_order`),
+  and with the real LEDGERS against the 11.2.4 oracle's ``apply_block`` in
+  tests/conformance/differential/block/test_bbody_cases.py (``double_spend``);
+* Alonzo BbodySpec.hs:94-122 ``enforces ppMaxBlockExUnits``: :func:`test_too_many_ex_units`,
+  and against the oracle in test_bbody_cases.py (``ex_units_*``); Alonzo BbodySpec.hs:49-91
+  ``succeeds with eight Plutus scripts`` (it runs at Conway for PlutusV1 to V3;
+  ``disableInConformanceIt`` only drops the conformance hook): spending, minting,
+  withdrawing and certifying redeemers, passing and failing, in one block through the
+  real BBODY and LEDGERS, :func:`test_alonzo_bbody_succeeds_with_eight_plutus_scripts`;
+* Conway BbodySpec.hs:43-84 ``BodyRefScriptsSizeTooBig``:
+  :func:`test_body_ref_scripts_size_too_big`; :86-120 ``BodyRefScriptsSizeTooBig with
+  reference scripts in the same block`` (PV 11 on):
+  :func:`test_body_ref_scripts_size_too_big_with_reference_scripts_in_the_same_block`;
+  :122-190 ``totalRefScriptSizeInBlock``:
+  :func:`test_total_ref_script_size_counts_same_block_outputs_from_pv11`; :195-240 ``Use
+  a reference script in a collateral output``:
+  :func:`test_total_ref_script_size_collateral_return_of_a_phase2_invalid_tx` (the last
+  two over synthetic transactions, as the function reads only inputs, outputs,
+  collateral return and the validity flag).
 
 Blocks and states come from the frozen 11.2.4 devnet chain
 (tests/conformance/vectors/block); the transactions with redeemers from its foreign
@@ -60,7 +80,6 @@ from vibe.cardano.ledger.eras.shelley.block_body import incr_blocks
 from vibe.cardano.ledger.eras.shelley.rules import bbody as shelley
 from vibe.cardano.ledger.eras.shelley.rules.bbody import BbodyEnv, BbodyState
 from vibe.cardano.ledger.eras.shelley.rules.ledgers import (
-    LEDGERS,
     LedgerFailure,
     ShelleyLedgersEnv,
     make_ledgers,
@@ -327,18 +346,22 @@ PV10, PV11 = ProtVer(10, 0), ProtVer(11, 0)
 def test_total_ref_script_size_counts_same_block_outputs_from_pv11() -> None:
     """``totalRefScriptSizeInBlock``: a later transaction pays for an earlier one's script.
 
-    Conway/Imp/BbodySpec.hs ``totalRefScriptSizeInBlock``: up to PV 10 the block's
-    total is taken against the UTxO before the block (0 here), from PV 11 against the
-    UTxO as the block's transactions add to it.
+    Conway/Imp/BbodySpec.hs:122-190 ``totalRefScriptSizeInBlock``, its six transactions
+    in its order (two reference-script producers, a spend with one and with two reference
+    inputs, a spend of the root output with one, the reference output spent and referenced
+    at once; sizes 0, 0, s, 2s, s, s): for every prefix, up to PV 10 the block's total is
+    taken against the UTxO before the block (0 here), from PV 11 against the UTxO as the
+    block's transactions add to it.
     """
-    utxo = UTxO({_txin(9, 0): _out(None)})
+    utxo = UTxO({_txin(9, 0): _out(None), _txin(8, 0): _out(None)})
     produce1 = _tx(1, inputs=(_txin(9, 0),), outs=(_out(30),))
     produce2 = _tx(2, outs=(_out(30),))
     spend_with_ref = _tx(3, refs=(_txin(1, 0),))
     spend_with_two = _tx(4, refs=(_txin(1, 0), _txin(2, 0)))
+    spend_root = _tx(6, inputs=(_txin(8, 0),), refs=(_txin(1, 0),))
     spend_ref_itself = _tx(5, inputs=(_txin(1, 0),), refs=(_txin(1, 0),))
-    txs = [produce1, produce2, spend_with_ref, spend_with_two, spend_ref_itself]
-    sizes = [0, 0, 30, 60, 30]
+    txs = [produce1, produce2, spend_with_ref, spend_with_two, spend_root, spend_ref_itself]
+    sizes = [0, 0, 30, 60, 30, 30]
     for k in range(1, len(txs) + 1):
         got11 = conway.total_ref_script_size_in_block(PV11, txs[:k], utxo, _size)
         assert got11 == sum(sizes[:k])
@@ -346,7 +369,8 @@ def test_total_ref_script_size_counts_same_block_outputs_from_pv11() -> None:
 
 
 def test_total_ref_script_size_collateral_return_of_a_phase2_invalid_tx() -> None:
-    """``Use a reference script in a collateral output``: an invalid tx adds its collateral return.
+    """``Use a reference script in a collateral output`` (Conway/Imp/BbodySpec.hs:195-240):
+    an invalid tx adds its collateral return.
 
     The return sits at ``TxIx (length outputs)``; the outputs of the invalid tx are not
     added.
@@ -355,6 +379,7 @@ def test_total_ref_script_size_collateral_return_of_a_phase2_invalid_tx() -> Non
     invalid = _tx(1, outs=(_out(500),), coll_ret=_out(40), valid=False)
     use_coll = _tx(2, refs=(_txin(1, 1),))
     use_out = _tx(3, refs=(_txin(1, 0),))
+    assert conway.total_ref_script_size_in_block(PV11, [invalid], utxo, _size) == 0
     assert (
         conway.total_ref_script_size_in_block(PV11, [invalid, use_coll, use_out], utxo, _size)
         == 40
@@ -428,7 +453,7 @@ def test_valid_block_counts_its_issuer(blocks: list[Block], nes0: Any, globals_:
 
 
 def test_wrong_body_size(blocks: list[Block], nes0: Any, globals_: Any) -> None:
-    """Shelley/Imp/BbodySpec.hs ``WrongBlockBodySizeBBODY``: the header claims one more byte."""
+    """Shelley/Imp/BbodySpec.hs:28-41 ``WrongBlockBodySizeBBODY``: the header claims one more byte."""
     blk = blocks[1]
     bad = _with_header(blk, body_size=blk.block_header.body.body_size + 1)
     got = v.apply_block_either(_DISCARD, VALIDATE_ALL, globals_, nes0, bad)
@@ -438,7 +463,7 @@ def test_wrong_body_size(blocks: list[Block], nes0: Any, globals_: Any) -> None:
 
 
 def test_invalid_body_hash(blocks: list[Block], nes0: Any, globals_: Any) -> None:
-    """Shelley/Imp/BbodySpec.hs ``InvalidBodyHashBBODY``: the header claims another hash."""
+    """Shelley/Imp/BbodySpec.hs:43-56 ``InvalidBodyHashBBODY``: the header claims another hash."""
     blk = blocks[1]
     bad = _with_header(blk, body_hash=H1)
     got = v.apply_block_either(_DISCARD, VALIDATE_ALL, globals_, nes0, bad)
@@ -485,18 +510,32 @@ def test_no_validation_skips_every_predicate(
     assert failures == () and new == nes1
 
 
-# --- blocks with transactions: the LEDGERS seam and an injected LEDGERS ------------
+# --- blocks with transactions: Conway's LEDGERS and an injected LEDGERS ------------
 
 
-def test_default_ledgers_seam_raises_after_bbodys_own_checks(
+def test_default_ledgers_is_conways_and_runs_after_bbodys_own_checks(
     foreign_block: Block, nes0: Any, globals_: Any
 ) -> None:
-    """The default LEDGER is still the seam (Conway's, M7.4.21's, is injected by m7.4.25);
-    BBODY's prelude has run by then.
+    """The default LEDGERS is Conway's ``EraRule "LEDGERS"`` (Shelley's LEDGERS over
+    M7.4.21's LEDGER and ``mkAlonzoStAnnTx``; Conway/Era.hs:243, m7.4.25): a foreign
+    body's transactions fail LEDGERS, and BBODY's own hash and size failures, which
+    ran first, come last in the list (the interpreter prepends).
     """
-    assert conway.BBODY.ledgers is LEDGERS
-    with pytest.raises(NotImplementedError, match=r"^m7\.4\.25"):
-        v.apply_block_either(_DISCARD, VALIDATE_ALL, globals_, nes0, foreign_block)
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.consensus.shelley.snapshot_codec import with_typed_gov_state_nes
+    from vibe.cardano.ledger.eras.conway.rules.ledger import LEDGER, conway_mk_st_ann_tx
+
+    assert conway.BBODY.ledgers.ledger is LEDGER
+    assert conway.BBODY.ledgers.mk_st_ann_tx is conway_mk_st_ann_tx
+    nes = with_typed_gov_state_nes(CardanoEra.CONWAY, nes0)
+    got = v.apply_block_either(_DISCARD, VALIDATE_ALL, globals_, nes, foreign_block)
+    assert isinstance(got, v.BlockTransitionError)
+    kinds = [type(f).__name__ for f in got.failures]
+    assert kinds == ["LedgersFailure"] * 8 + ["InvalidBodyHashBBODY", "WrongBlockBodySizeBBODY"]
+    # The Haskell verdict of this body (tests/conformance/vectors/block, foreign_body)
+    # has the same LEDGERS failures in this order; part B compares them in full.
+    inner = [type(f.failure.failure.failure).__name__ for f in got.failures[:2]]
+    assert inner == ["ExtraRedeemers", "PPViewHashesDontMatch"]
 
 
 class _Recorder:
@@ -542,7 +581,8 @@ def test_ledgers_folds_every_transaction_in_order(
     from vibe.cardano.ledger.eras.alonzo.block_body import mk_alonzo_block_body
 
     _Recorder.calls = []
-    # Shelley/Imp/BbodySpec.hs ``LedgersFailure``: the body's transactions repeated.
+    # Shelley/Imp/BbodySpec.hs:58-69 ``LedgersFailure``: the body's transactions repeated
+    # (with the real LEDGERS against Haskell: test_bbody_cases.py, ``double_spend``).
     triple = mk_alonzo_block_body(list(foreign_block.block_body.txs()) * 3, Version(9))
     blk = dataclasses.replace(foreign_block, block_body=triple)
     txs = conway.tx_seq_block_body(triple)
@@ -577,7 +617,7 @@ def _apply_bbody(sts: type[STS], pp: Any, nes: Any, blk: Block, globals_: Any) -
 
 
 def test_too_many_ex_units(foreign_block: Block, nes0: Any, globals_: Any) -> None:
-    """Alonzo/Imp/BbodySpec.hs ``enforces ppMaxBlockExUnits``: the block's sum against the limit.
+    """Alonzo/Imp/BbodySpec.hs:94-122 ``enforces ppMaxBlockExUnits``: the block's sum against the limit.
 
     Either component over its limit fails; the mismatch carries the whole sum and the
     whole limit.
@@ -603,7 +643,7 @@ def test_too_many_ex_units(foreign_block: Block, nes0: Any, globals_: Any) -> No
 
 
 def test_body_ref_scripts_size_too_big(foreign_block: Block, nes0: Any, globals_: Any) -> None:
-    """Conway/Imp/BbodySpec.hs ``BodyRefScriptsSizeTooBig``: more than 1 MiB in one block.
+    """Conway/Imp/BbodySpec.hs:43-84 ``BodyRefScriptsSizeTooBig``: more than 1 MiB in one block.
 
     The inputs' outputs are put in the UTxO (Haskell's forker restores the block's
     keys into the ledger state before BBODY); one of them carries the whole limit.
@@ -626,6 +666,44 @@ def test_body_ref_scripts_size_too_big(foreign_block: Block, nes0: Any, globals_
     assert failures((1 << 20) + 1) == (
         conway.BodyRefScriptsSizeTooBig(Mismatch((1 << 20) + 1, 1 << 20)),
     )
+
+
+def test_body_ref_scripts_size_too_big_with_reference_scripts_in_the_same_block(
+    foreign_block: Block, nes0: Any, globals_: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Conway/Imp/BbodySpec.hs:86-120 ``BodyRefScriptsSizeTooBig with reference scripts in
+    the same block`` (``whenMajorVersionAtLeast @11``): the block's transactions produce the
+    reference scripts its later transactions reference, none of them in the UTxO before
+    the block; from PV 11 their sizes count (``totalRefScriptSizeInBlock``, C:371-384) and
+    past 1 MiB the block fails. Up to PV 10 the total is taken against the UTxO before the
+    block, so the same block passes BBODY's check.
+
+    The block's transactions are synthetic (the size function reads only their inputs,
+    outputs and validity); each carries the foreign block's witnesses, which the ex-units
+    sum reads.
+    """
+    blk = _matching(foreign_block)
+    (real,) = conway.tx_seq_block_body(blk.block_body)
+    half = 1 << 19
+
+    def txs(extra: int) -> tuple[Any, ...]:
+        produce = _tx(1, outs=(_out(half), _out(half + extra)))
+        use_a = _tx(2, refs=(_txin(1, 0),))
+        use_b = _tx(3, refs=(_txin(1, 1),))
+        for t in (produce, use_a, use_b):
+            t.wits = real.wits
+        return (produce, use_a, use_b)
+
+    sts = conway.make_conway_bbody(make_ledgers(_stub_ledger(set()), lambda *a: a[-1]), _size)
+
+    def failures(major: int, extra: int) -> tuple:
+        monkeypatch.setattr(conway, "tx_seq_block_body", lambda body: txs(extra))
+        pp = dataclasses.replace(_pp(nes0), cpp_protocol_version=ProtVer(major, 0))
+        return _apply_bbody(sts, pp, nes0, blk, globals_)
+
+    assert failures(11, 0) == ()
+    assert failures(11, 1) == (conway.BodyRefScriptsSizeTooBig(Mismatch((1 << 20) + 1, 1 << 20)),)
+    assert failures(10, 1) == ()
 
 
 def test_ledgers_env_type() -> None:
@@ -853,3 +931,163 @@ def test_no_validation_never_computes_the_predicates_inputs(
     assert out.nes_bcur != nes.nes_bcur
     with pytest.raises(RuntimeError, match="forced"):
         v.apply_block(_DISCARD, VALIDATE_ALL, globals_, nes, blk, bbody=sts)
+
+
+# ---------------------------------------------------------------------------
+# Alonzo BbodySpec.hs:49-91 "succeeds with eight Plutus scripts" (wave V)
+# ---------------------------------------------------------------------------
+
+#: ``evenRedeemerNoDatum`` (Test.Cardano.Ledger.Plutus.Examples): the redeemer an even
+#: integer. Its arguments are the redeemer and the context in V1 and V2; in V3 the context
+#: alone, the redeemer its second field (``ScriptContext txInfo redeemer scriptInfo``).
+_EVEN = (
+    "(force [(force (builtin ifThenElse)) [(builtin equalsInteger) [(builtin modInteger)"
+    " [(builtin unIData) r] (con integer 2)] (con integer 0)] (delay (con unit ()))"
+    " (delay (error))])"
+)
+_EVEN_REDEEMER_NO_DATUM = {
+    "PlutusV1": f"(lam r (lam ctx {_EVEN}))",
+    "PlutusV2": f"(lam r (lam ctx {_EVEN}))",
+    "PlutusV3": (
+        f"(lam ctx [(lam r {_EVEN}) [(force (builtin headList)) [(force (builtin tailList))"
+        " [(force (force (builtin sndPair))) [(builtin unConstrData) ctx]]]]])"
+    ),
+}
+
+#: Imp's ``maxTxExUnits`` and ``maxBlockExUnits`` (``initGenesis``,
+#: alonzo/impl/testlib/Test/Cardano/Ledger/Alonzo/ImpTest.hs:435-444). The devnet's
+#: ``maxTxExUnits`` memory (140,000,000) is over its block limit (62,000,000), so the
+#: case's four ``maxExUnits`` redeemers need Imp's parameters to fit in one block.
+_IMP_MAX_TX_EX_UNITS = ExUnits(10_000_000, 10_000_000_000)
+_IMP_MAX_BLOCK_EX_UNITS = ExUnits(200_000_000, 200_000_000_000)
+
+
+@pytest.mark.parametrize("lang_name", ["PlutusV1", "PlutusV2", "PlutusV3"])
+def test_alonzo_bbody_succeeds_with_eight_plutus_scripts(
+    lang_name: str, blocks: list[Block]
+) -> None:
+    """Alonzo/Imp/BbodySpec.hs:49-91 (``disableInConformanceIt``, which only drops the
+    conformance hook; it runs at Conway for V1 to V3 through Babbage.spec and Alonzo.spec).
+
+    A script stake credential (``evenRedeemerNoDatum``) is registered first. Then, in one
+    block (``withTxsInBlock_``, Shelley/ImpTest.hs:1678-1737): an output to
+    ``alwaysFailsWithDatum`` and its spend, phase-2 invalid; an output to
+    ``alwaysSucceedsWithDatum`` and its spend; a mint under ``alwaysFailsNoDatum``,
+    invalid, and one under ``alwaysSucceedsNoDatum``; a zero withdrawal from the script's
+    account with redeemer 1 (invalid) and 0; its ``UnRegTxCert`` with redeemer 1 (invalid)
+    and 0, each of those four at ``maxTxExUnits``. Each is first submitted through LEDGER
+    as Imp does (``submitTx_``, ``submitPhase2Invalid_`` whole), then the ten transactions
+    go into one block that BBODY, with the real LEDGERS, applies on the state before them:
+    Haskell's answer is success (``expectRightDeepExpr``). Vibe's BBODY accepts it, and its
+    LEDGERS fold leaves the UTxO the ten submissions left.
+    """
+    from vibe.cardano.core_types import PlutusInteger
+    from vibe.cardano.ledger.core.plutus.language import Language
+    from vibe.cardano.ledger.core.state.utxo import UTxO
+    from vibe.cardano.ledger.eras.alonzo.block_body import AlonzoSegWitTx, mk_alonzo_block_body
+    from vibe.cardano.ledger.eras.shelley.ledger_state import decode_new_epoch_state
+
+    from .rules import test_utxow_spec_imp as U
+    from .rules._imp import META, TxImp
+    from .rules.test_utxo_spec_imp import ledger_accepts
+
+    lang = Language[lang_name]
+    imp = TxImp(10)
+    imp.set_pparams(
+        cpp_max_tx_ex_units=OrdExUnits(_IMP_MAX_TX_EX_UNITS),
+        cpp_max_block_ex_units=OrdExUnits(_IMP_MAX_BLOCK_EX_UNITS),
+    )
+    even = U._s(lang, _EVEN_REDEEMER_NO_DATUM[lang_name])
+    account = U.register(imp, even)
+    unreg = [1, [1, even.hash]]  # genUnRegTxCert: the UnRegTxCert branch
+    dep = U._key_deposit(imp)
+    max_ex = (_IMP_MAX_TX_EX_UNITS.mem, _IMP_MAX_TX_EX_UNITS.steps)
+
+    # The state the block starts from, and every output the harness plants for a
+    # transaction (freshFundedTxIn, collateral): Imp's root UTxO holds them before the block.
+    before = imp.state
+    planted: dict[Any, Any] = {}
+    plant = imp.add_output
+
+    def add_output(o: Any) -> Any:
+        txin = plant(o)
+        planted[txin] = imp.state.ls_utxo_state.utxos_utxo.un_utxo[txin]
+        return txin
+
+    imp.add_output = add_output  # type: ignore[method-assign]
+    txs: list[bytes] = []
+
+    def submit(tx: bytes) -> bytes:
+        ledger_accepts(imp, tx)
+        txs.append(tx)
+        return tx
+
+    def submit_invalid(tx: bytes) -> None:
+        U.submit_phase2_invalid(imp, tx)
+        txs.append(U.flip_is_valid(tx))
+
+    # alwaysSucceedsWithDatum's and alwaysFailsWithDatum's scriptTestContexts entry,
+    # PlutusArgs (P.I 0) (Just (P.I 0)) (Alonzo/ImpTest.hs:402, :404): produceScript gives
+    # the output that datum's hash and fixupTx adds the datum and that redeemer.
+    ctx0 = PlutusInteger(0)
+
+    def produce(script: Any) -> Any:
+        from vibe.cardano.core_types import TxId, TxIn
+
+        o = U.out(U.script_addr(script.hash), 5 * U.ADA, datum_hash=U.hash_data(ctx0))
+        return TxIn(TxId(TxImp.tx_id(submit(U.mk(imp, [], outputs=[o])))), 0)
+
+    def spend(script: Any) -> bytes:
+        txin = produce(script)
+        return U.mk(imp, [txin], scripts=[script], datums=[ctx0], redeemers=[U.spend(txin, ctx0)])
+
+    def withdraw(i: int) -> bytes:
+        return U.mk(
+            imp,
+            [],
+            withdrawals={account: 0},
+            scripts=[even],
+            redeemers=[(U.REWARD, 0, PlutusInteger(i), max_ex)],
+        )
+
+    def unregister(i: int, *, refund: int) -> bytes:
+        return U.mk(
+            imp,
+            [],
+            certs=[unreg],
+            refunds=refund,
+            scripts=[even],
+            redeemers=[(U.CERT, 0, PlutusInteger(i), max_ex)],
+        )
+
+    submit_invalid(spend(U.FAILS[lang]))  # notValidatingTx
+    submit(spend(U.SUCCEEDS[lang]))  # validatingTx
+    submit_invalid(U.mint_tx(imp, U.FAILS_NO_DATUM[lang]))  # notValidatingTxWithMint
+    submit(U.mint_tx(imp, U.SUCCEEDS_NO_DATUM[lang]))  # validatingTxWithMint
+    submit_invalid(withdraw(1))  # notValidatingTxWithWithdrawal
+    submit(withdraw(0))  # validatingTxWithWithdrawal
+    submit_invalid(unregister(1, refund=dep))  # notValidatingTxWithCert
+    submit(unregister(0, refund=dep))  # validatingTxWithCert
+    assert len(txs) == 10 and sum(not AlonzoSegWitTx.from_tx_bytes(t).is_valid for t in txs) == 4
+
+    utxo0 = dict(before.ls_utxo_state.utxos_utxo.un_utxo) | planted
+    start = dataclasses.replace(
+        before,
+        ls_utxo_state=dataclasses.replace(before.ls_utxo_state, utxos_utxo=UTxO(utxo0)),
+    )
+    nes = decode_new_epoch_state(bytes.fromhex(META["mempool_start"]["nes_cbor"]))
+    nes = dataclasses.replace(nes, nes_es=dataclasses.replace(nes.nes_es, es_l_state=start))
+    body = mk_alonzo_block_body([AlonzoSegWitTx.from_tx_bytes(t) for t in txs], Version(9))
+    blk = _with_header(
+        dataclasses.replace(blocks[1], block_body=body),
+        body_size=body.size,
+        body_hash=body.hash,
+        slot_no=int(imp.env.ledger_slot_no),
+    )
+    env = BbodyEnv(imp.pparams, nes.nes_es.es_chain_account_state)
+    ctx = TRC(env, BbodyState(start, nes.nes_bcur), PraosBbodySignal(blk))
+    opts = ApplySTSOpts(GLOBAL_ASSERTION_POLICY, VALIDATE_ALL, _DISCARD)
+    res = apply_sts_opts_result(conway.BBODY, opts, ctx, imp.globals)
+    assert res.failures == ()
+    after = res.state.ls.ls_utxo_state.utxos_utxo.un_utxo
+    assert dict(after) == dict(imp.state.ls_utxo_state.utxos_utxo.un_utxo)

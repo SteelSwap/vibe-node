@@ -38,7 +38,7 @@ Haskell cannot even build one for an earlier era.
   `TypeError` before any byte is read or written.
 - `ledger/core/tx_out.py`: `enc_tx_out_cbor` writes the era's `EncCBOR (TxOut era)` from vibe's
   compact in-state form (Babbage's map and array forms, Alonzo's and Shelley's arrays, the Mary
-  value), with `compact_multi_asset_from_rep`, Haskell's `from` for the compact multi-asset.
+  value), with `from_compact_multi_asset`, Haskell's `from` for the compact multi-asset.
 - `ledger/eras/shelley/ledger_state_codec.py`: `enc_utxo_cbor`, the era-indexed
   `enc_`/`dec_epoch_state` and `ERA_CODECS`.
 - `ledger/eras/shelley/reward_provenance.py` (new) and `shelley/api/wallet.py`: `RewardProvenance`,

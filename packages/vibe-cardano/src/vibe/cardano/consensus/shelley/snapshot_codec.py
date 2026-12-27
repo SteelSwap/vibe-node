@@ -56,13 +56,12 @@ When 3.14 lands, :func:`decode_snapshot_state` calls its
 ``decode_disk_ext_ledger_state`` and :class:`SnapshotExtLedgerState` goes.
 
 **Typed governance state.** ``ledger_state_codec`` keeps the ``GovState`` as one
-undecoded term. With ``typed_gov=True`` the Conway ``ConwayGovState`` is decoded
-into m7.4.3's types after the ``NewEpochState`` is read, and written back with
-m7.4.3's encoder. Its credentials decode for real (m7.1.4); its DRep-state and
-proposal-procedure leaves are still stubs of m7.1.0b and m7.1.9
-(``governance._wire``), so a real snapshot's typed decode raises
-``NotImplementedError`` until they land; the tests run it with stand-ins for those
-leaves. The default stays undecoded.
+undecoded term (or, with a store, as a ``StoredPulserGovState``). With
+``typed_gov=True`` the Conway ``ConwayGovState`` is decoded into m7.4.3's types after
+the ``NewEpochState`` is read (the store-held form gets its typed view, its pulser's
+``psDRepState`` still the store's map), and written back with m7.4.3's encoder. Every
+leaf decodes for real (credentials m7.1.4, procedures m7.1.9, ``DRepState`` through the
+voting state's port). The default stays undecoded.
 """
 
 from __future__ import annotations
@@ -134,6 +133,7 @@ __all__ = [
     "read_tables_with_hint",
     "snapshot_encoding_version",
     "with_typed_gov_state",
+    "with_typed_gov_state_nes",
     "with_undecoded_gov_state",
 ]
 
@@ -218,18 +218,33 @@ def with_typed_gov_state(era: CardanoEra, st: ShelleyLedgerState) -> ShelleyLedg
     failure's offset is within the ``GovState`` term, not the file (the term's
     position is not kept; docs/specs/gaps/storage.md).
     """
+    nes = st.shelley_ledger_state
+    typed = with_typed_gov_state_nes(era, nes)
+    return st if typed is nes else replace(st, shelley_ledger_state=typed)
+
+
+def with_typed_gov_state_nes(era: CardanoEra, nes: NewEpochState) -> NewEpochState:
+    """:func:`with_typed_gov_state` on a bare ``NewEpochState`` (``nes`` itself when its
+    ``GovState`` is already typed).
+
+    A gov state decoded into the state store (``StoredPulserGovState``) gets its typed
+    view (``StoredPulserGovState.typed``, M7.4.3): the same record, its pulser's
+    ``psDRepState`` still the store's map.
+    """
     if era != CardanoEra.CONWAY:
         raise GovStateNotDecoded(era)
     from vibe.cardano.ledger.eras.conway.governance.state import decode_conway_gov_state
+    from vibe.cardano.ledger.state_store.snapshots import StoredPulserGovState
 
-    nes = st.shelley_ledger_state
     gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+    if isinstance(gov, StoredPulserGovState):
+        return _with_gov(nes, gov.typed())
     if not isinstance(gov, UndecodedTerm):
-        return st
+        return nes
     typed = decode_full(
         Version(era_codec(era).version), "ConwayGovState", decode_conway_gov_state, gov.raw
     )
-    return replace(st, shelley_ledger_state=_with_gov(nes, typed))
+    return _with_gov(nes, typed)
 
 
 def with_undecoded_gov_state(st: ShelleyLedgerState) -> ShelleyLedgerState:

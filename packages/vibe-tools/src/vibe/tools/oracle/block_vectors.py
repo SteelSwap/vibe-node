@@ -27,11 +27,19 @@ slot, the digests of the state ``apply_block`` reached must equal the
 digests of the snapshot db-analyser stored there (Haskell against Haskell:
 two code paths of the same 11.2.4 libraries), and so must the tip.
 
+A second chain, ``devnet-conway-tx-chain/`` (m7.4.25, acceptance (3)), is
+forged by a live 11.2.4 producer node with transactions in its blocks
+(infra/devnet/scripts/tx_block_chain.py); its cases are frozen in
+``tx-chain-verdicts.jsonl`` and ``tx-chain-verdicts.meta.json`` (``--chain
+devnet-conway-tx-chain``, :data:`CHAINS`). The indefinite-length-body case
+is made only for a block whose transaction list is empty.
+
 Usage (needs the e5 oracle image or later, see infra/ledger-oracle/README.md)::
 
     python -m vibe.tools.oracle.block_vectors --run DIR   # adopt DIR as the chain, freeze
     python -m vibe.tools.oracle.block_vectors --freeze    # freeze from the adopted chain
     python -m vibe.tools.oracle.block_vectors --check     # recompute, compare bytes
+    python -m vibe.tools.oracle.block_vectors --run DIR --chain devnet-conway-tx-chain
 """
 
 from __future__ import annotations
@@ -42,6 +50,7 @@ import json
 import shutil
 import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +70,25 @@ VECTORS = REPO / "tests/conformance/vectors/block"
 CHAIN = VECTORS / "devnet-conway-chain"
 VERDICTS = VECTORS / "verdicts.jsonl"
 META = VECTORS / "verdicts.meta.json"
+TX_CHAIN = VECTORS / "devnet-conway-tx-chain"
+
+
+@dataclass(frozen=True, slots=True)
+class ChainVectors:
+    """Where one frozen chain and its cases live."""
+
+    chain: Path
+    verdicts: Path
+    meta: Path
+
+
+CHAINS: dict[str, ChainVectors] = {
+    "devnet-conway-chain": ChainVectors(CHAIN, VERDICTS, META),
+    "devnet-conway-tx-chain": ChainVectors(
+        TX_CHAIN, VECTORS / "tx-chain-verdicts.jsonl", VECTORS / "tx-chain-verdicts.meta.json"
+    ),
+}
+"""The frozen chains by name: m7.0.11a's db-synthesizer chain and m7.4.25's chain with transactions."""
 PREVIEW_IMMUTABLE = REPO / "packages/vibe-cardano/tests/fixtures/haskell-db/preview/immutable"
 #: The preview block whose body the swapped-body cases carry: chunk 30380,
 #: its first block (slot 131241693, 1023 body bytes, Conway).
@@ -169,8 +197,9 @@ def compute(chain_dir: Path = CHAIN) -> tuple[list[BlockCase], dict[str, Any], s
         for b in chain[1:]:
             p = b.index - 1
             case("kes_flip", b.index, p, "validate", kes_flip(b), probe(parent_sid, kes_flip(b)))
-            raw = body_indefinite(b)
-            case("body_indefinite", b.index, p, "validate", raw, probe(parent_sid, raw))
+            if b.body.startswith(b"\x80"):  # an empty transaction list only
+                raw = body_indefinite(b)
+                case("body_indefinite", b.index, p, "validate", raw, probe(parent_sid, raw))
             if b.index % FOREIGN_EVERY == 0:
                 raw = foreign_body(b, foreign)
                 case("foreign_body", b.index, p, "validate", raw, probe(parent_sid, raw))
@@ -249,17 +278,19 @@ def main(argv: list[str] | None = None) -> int:
         "--freeze", action="store_true", help="freeze every case from the adopted chain"
     )
     g.add_argument("--check", action="store_true", help="recompute and compare with the vectors")
+    p.add_argument("--chain", choices=sorted(CHAINS), default="devnet-conway-chain")
     args = p.parse_args(argv)
+    target = CHAINS[args.chain]
     if args.run:
-        adopt(args.run)
-    cases, extra, iid = compute()
+        adopt(args.run, target.chain)
+    cases, extra, iid = compute(target.chain)
     text = render(cases)
     if args.check:
-        meta = json.loads(META.read_text())
+        meta = json.loads(target.meta.read_text())
         print(f"{len(cases)} cases; image {iid} (frozen with {meta['oracle']['image_id']})")
         bad = []
-        if VERDICTS.read_text() != text:
-            bad.append("verdicts.jsonl")
+        if target.verdicts.read_text() != text:
+            bad.append(target.verdicts.name)
         if extra["control"] != meta["control"]:
             bad.append("control")
         if bad:
@@ -272,24 +303,26 @@ def main(argv: list[str] | None = None) -> int:
         c for c in extra["control"] if not (c["tip_equal"] and all(c["digests_equal"].values()))
     ]
     VECTORS.mkdir(parents=True, exist_ok=True)
-    VERDICTS.write_text(text)
+    target.verdicts.write_text(text)
     meta = {
         # The pinned image's ID, never a tag (a tag can name any build).
         "oracle": {"image_id": iid, "target": extra["target"]},
-        "chain": "devnet-conway-chain",
+        "chain": args.chain,
         "foreign_body": {
             "source": "packages/vibe-cardano/tests/fixtures/haskell-db/preview/immutable",
             "chunk": FOREIGN_SOURCE[0],
             "entry": FOREIGN_SOURCE[1],
-            "sha256": hashlib.sha256((CHAIN / "foreign-body.cbor").read_bytes()).hexdigest(),
+            "sha256": hashlib.sha256(
+                (target.chain / "foreign-body.cbor").read_bytes()
+            ).hexdigest(),
         },
         "cases": len(cases),
         "counts": counts(cases),
         "verdicts_sha256": hashlib.sha256(text.encode()).hexdigest(),
         "control": extra["control"],
     }
-    META.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
-    print(f"froze {len(cases)} cases into {VECTORS.relative_to(REPO)}")
+    target.meta.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
+    print(f"froze {len(cases)} cases into {target.verdicts.relative_to(REPO)}")
     if bad_control:
         print("CONTROL DISAGREES:", json.dumps(bad_control, indent=2))
         return 1

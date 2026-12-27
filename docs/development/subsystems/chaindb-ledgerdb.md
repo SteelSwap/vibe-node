@@ -255,14 +255,18 @@ What it is checked against:
 | `tests/conformance/storage/test_ledger_db_v2_txout_upgrade.py` | the golden `LedgerState_{Shelley..Babbage}` and the 11.2.4 oracle's `translate_era` of each (image `04ad95cf`) | the era-E MemPack bytes, read in era E+1 through both backends, equal the UTxO of Haskell's translated state byte for byte; Byron and too-new constructors fail as Haskell's do |
 | `tests/conformance/storage/test_ledger_db_v2_utxo_whole.py` | the 11.2.4 devnet snapshot at slot 1349 and the oracle's `digests` of it | the whole `utxo` table read from the sqlite backend in `Ord TxIn` order and encoded as the ledger's `UTxO` map has `utxo_sha256` `ca3992c9…` and `utxo_size` 9 |
 
-The preview replays use the test-only `ReapplyOnlyEraLedger` (no ledger rules, plan module
-4.25 brings them) and reapply the blocks as ChainSel's previously-applied set makes Haskell
+The preview replays use the test fake `EnvelopeOnlyEraLedger`
+(`vibe.cardano.testing.fakes.era_ledger`: no ledger rules; the golden ledger state the
+replays start from has no UTxO for real rules to run on) and reapply the blocks as ChainSel's previously-applied set makes Haskell
 do; a first application is rejected by the golden ledger state's protocol parameters
 (`maxBlockHeaderSize` 0), which is itself the Haskell order (ledger, then header). Still to
-do: the replay of UTxO-bearing preview blocks with the era ledgers (after M7.4.25), the
-k = 2160 RSS gate in the C2 soak, the live LocalStateQuery switch to read-only forkers
+do: the k = 2160 RSS gate in the C2 soak, the live LocalStateQuery switch to read-only forkers
 (M7.8.12b) and the ChainSel use of `ValidateExceededRollBack` on the live path (6.9, which
-deletes the legacy `chaindb.py` rollback path).
+deletes the legacy `chaindb.py` rollback path). The replay of UTxO-bearing preview blocks
+with the era ledgers is done by M7.4.25: from a db-analyser 11.2.4 preview snapshot, 1,211
+Conway blocks (543 with Plutus scripts) through `ExtLedgerApplyBlock` end in db-analyser's
+`state` and `tables` files byte for byte, in both modes
+(`tests/conformance/differential/block/test_preview_replay.py`, ledger record M7.4.25).
 
 Module 6.4 part a (VNODE-651) is implemented: `ledger_db/snapshots.py` reads and
 writes the `ledger/<slot>[_<suffix>]/` container exactly as 11.2.4 does (names and
