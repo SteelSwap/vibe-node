@@ -24,3 +24,6 @@ infra/**/logs/
 # Devnet: private host settings for infra/devnet/devnet-run, and Hypothesis data
 infra/devnet/devnet.local.env
 infra/devnet/.hypothesis/
+
+# Raw devnet run consoles (they name the host): keep them outside the tree.
+*.console

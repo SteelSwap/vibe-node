@@ -1,0 +1,14 @@
+module = "m7.5.10"
+vnode = "VNODE-571"
+pr = 280
+state = "merged"
+closes = ["CRYPTO-17", "PLU-15"]
+summary = "The ledger's phase 2 for Conway: collectPlutusScriptsWithContext with its merge order, evalPlutusScripts, ConwayPlutusEvaluator, the PlutusWithContext CBOR of the PlutusFailure debug blob, the lazy failure text (header lines; the pretty pwcArgs tail is M7.8.10's) and the CollectError encoder (ledger/core/plutus/evaluate.py, ledger/eras/alonzo/plutus/collect.py). It is not wired into any live path; M7.4.9b does that. Checked on 52 transactions sent to the 11.2.4 node's applyTx through the ledger oracle on a snapshot derived from the devnet's: every verdict agrees, and every rejection's CollectErrors or PlutusFailure blob equals vibe's. Stays merged, not verified: the live devnet battery (m7.5.10c, infra/devnet/scripts/plutus_battery.{sh,py}, 37 transactions to haskell-node-1 as raw N2C MsgSubmitTx) is built but has not run yet, so no node answer is frozen. Offline it pins vibe's own verdicts and the WORK budget: 17 of its 37 recorded verdicts are Haskell's through the 11.2.4 oracle (checked against test_phase2_haskell's table), the other 20 (the 14 batch-6 scripts at PV 10 and the six deep NamedDeBruijn failures) are vibe's expectation until the run, and the script_data_hash check is vibe against vibe until cardano-cli writes body key 11 on the devnet. The live comparison refuses a partial or unpinned run (run_problems) and its parser is tested on synthetic answers built with the pinned ledger's tags. The devnet script_data_hash test is env-gated on the run's console (no longer a strict xfail). The 'and to vibe' half of the live row waits for M7.4.9b, which wires UTXOS."
+
+[[evidence]]
+label = "52 phase-2 transactions through the 11.2.4 ledger oracle's applyTx on a derived devnet snapshot"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/ledger/test_phase2_haskell.py"
+
+[[evidence]]
+label = "the live devnet battery: runner input, vibe's verdict on each of its 37 cases, the env-gated live comparison"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.5.10c-devnet-battery/packages/vibe-cardano/tests/plutus/ledger/test_plutus_devnet_haskell.py"

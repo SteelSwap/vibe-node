@@ -152,6 +152,18 @@ infra/devnet/devnet-run --purpose "m7.2.6 kill cycles" --duration 4h \
 infra/devnet/devnet-run --purpose "m7.7.4b N2N both ways" --duration 80m \
     -- infra/devnet/scripts/n2n_both_ways.sh
 
+# The 5.10 live Plutus battery (VNODE-571): 37 phase-2 transactions to
+# haskell-node-1 as raw N2C MsgSubmitTx, one BATTERY <json> console line per
+# answer (no vibe-node). The raw console names the host: write it to a scratch
+# directory outside the repository, never into the tree. Freeze it with
+# `python -m tests.plutus.ledger.plutus_devnet freeze <scratch>/run.console` from
+# packages/vibe-cardano, which refuses a console inside the repository, an
+# incomplete or unpinned run and host-side text; run the privacy check on the
+# two frozen files before committing them:
+infra/devnet/devnet-run --purpose "5.10 Plutus devnet battery" --duration 30m \
+    --profile conway --ref <commit> -- infra/devnet/scripts/plutus_battery.sh \
+    2>&1 | tee <scratch>/run.console
+
 # The m7.7.8 chain-sync client pcap (Haskell as the client; a tcpdump sidecar,
 # vibe-devnet-tcpdump:local, in haskell-node-1's namespace; the raw pcap is
 # deleted on the host and only the extracted payload hex is kept):
