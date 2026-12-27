@@ -525,19 +525,25 @@ def test_a_missing_snapshot_file_stops_the_boot(tmp_path: Path, missing: str) ->
         boot(db)
 
 
-@pytest.mark.parametrize("failure", ("missing-state", "non-conway-chain-dep-state"))
+@pytest.mark.parametrize(
+    "failure", ("no-usable-snapshot", "missing-state", "non-conway-chain-dep-state")
+)
 async def test_a_boot_failure_closes_the_chain_db(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
-    """The node's boot closes the ChainDB before re-raising: for a missing
-    snapshot file, and for a chain-dependent state the legacy conversion
-    refuses (a non-Conway snapshot with no header to replay).
+    """The node's boot closes the ChainDB before re-raising: when no snapshot
+    is usable (the only one is encoding v2), for a missing snapshot file, and
+    for a chain-dependent state the legacy conversion refuses (a non-Conway
+    snapshot with no header to replay).
     """
     from vibe.cardano.storage.chaindb import ChainDB
 
     db = lay_out(tmp_path, (1812,))
     expected: type[BaseException]
-    if failure == "missing-state":
+    if failure == "no-usable-snapshot":
+        _v2(db, 1812)
+        expected = NoUsableLedgerSnapshot
+    elif failure == "missing-state":
         (db / "ledger" / "1812_db-analyser" / "state").unlink()
         expected = FileNotFoundError
     else:
