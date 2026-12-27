@@ -128,8 +128,37 @@ decodes the five cardano-ledger-api query goldens (`queryProposals`, `queryGovSt
 `LedgerState_Conway` disk golden fully typed with vibe's own decoders and re-encodes
 them to Haskell's bytes; the stand-in structure round trip is kept as a second level.
 Haskell's Proposals and GovActionReorderSpec properties are ported in `test_proposals.py`.
-The store-held typed view (a store-loaded `StoredPulserGovState` given to the pulser,
-NEWEPOCH and the queries) is a held row in the milestones, not a card item.
+
+**The store-held typed view (wave X, the held row; finding EPOCH-10).** The
+`NewEpochState` codec holds a Conway gov state in one of three forms: the typed
+`ConwayGovState`, one undecoded term (`UndecodedGovState`, the default) or, decoded into
+the state store, a `StoredPulserGovState` (the completed pulser's `psDRepState` in a
+`pulsing_snapshot` group, the rest of the record as bytes around it).
+`StoredPulserGovState.typed()` (`governance.state.decode_conway_gov_state_around`) reads
+those bytes with the decoders `decode_conway_gov_state` uses, in Haskell's order
+(`decodeRecordNamedT "ConwayGovState" (const 7)`, `Governance.hs:350-358`; `RecD
+DRComplete`, `RecD PulsingSnapshot`, `DRepPulser.hs:164-170, 482-486`), and puts the
+store's map in `psDRepState`: nothing is copied out of the store.
+`typed_conway_gov_state` gives the typed record of any of the three forms. Every rule
+and query that took only the typed record now reads the store-loaded state through it:
+NEWEPOCH (and so EPOCH's `setFreshDRepPulsingState` and `fresh_drep_pulser`), TICKF,
+TICK's `solidifyNextEpochPParams`, RUPD's `startStep` (`prevPParamsEpochStateL`), the
+gov-state queries, `mkMempoolState`, `obligationGovState` and the snapshot codec's
+typed hook (`with_typed_gov_state_nes`). Evidence (`test_stored_gov_state_view.py`):
+the view re-encodes to Haskell's gov-state bytes on 108 frozen 11.2.4 states and equals
+the in-memory decode field by field; one mutant per field family (proposals, committee,
+constitution, current/previous parameters, future parameters, `psProposals`,
+`psDRepDistr`, `psDRepState`, `psPoolDistr`, `RatifyState`) is killed; TICK on a
+store-loaded pre-state gives Haskell's post `NewEpochState` byte for byte on all 28
+tick, epoch-boundary and hard-fork cases; TICKF gives Haskell's forecast views; the
+kernel's forecast past the tip now equals Haskell's frozen view
+(`test_kernel_ledger_view_vectors.py`). The two era-generic seams (`startStep`,
+`solidifyNextEpochPParams`) read an undecoded term as Conway's, as the parameter
+accessors beside them already did; a pre-Conway undecoded gov state is not read there
+(gap entry "the HFC reads Conway's next-epoch parameters by projection, and has no
+pre-Conway `ShelleyGovState`" in `docs/specs/gaps/consensus.md`). The codec still keeps
+the gov state undecoded by default: typing it at load is a held row (the live path
+takes no new rejections before C2).
 
 ## Protocol parameters (Conway)
 
@@ -3309,7 +3338,7 @@ rule (closing EPOCH-04, EPOCH-12 and EPOCH-13). Line numbers are at cardano-ledg
 | `SnapShots.hs:128-139, 217-258, 496-521, 578-667` | `core.state.snapshots` | `sumStakePerPool`, `mkStakePoolSnapShot`, `mkSetSnapShot`, `mkGoSnapShot`, `emptySnapShot(s)`, `resetStakePoolsSnapShot`, `snapShotFromInstantStake`, `calculatePoolStake` (Word64 sums), `calculatePoolDistr` (the `numDelegators > 0` guard; `IndividualPoolStake` with the snapshot's `Rational` ratio over `ssTotalActiveStake`). |
 | `LeiosCommittee.selectLeiosCommittee` (`LeiosCommittee.hs:58-94`) | `core.state.leios_committee.select_leios_committee` | Size 0 only (`:67`). |
 | Conway `NewEpoch.hs:178-188` | `eras.conway.rules.new_epoch.new_epoch_pool_distr`, `new_epoch_boundary_state` | `nesPd = ssStakeMarkPoolDistr (esSnapshots es0)` and the result record. The rest of NEWEPOCH is m7.4.23a's (rows below). |
-| Conway `NewEpoch.hs:133-188` (`newEpochTransition`), the `STS` instance `:89-131` | `eras.conway.rules.new_epoch.new_epoch_transition`, `NEWEPOCH` | m7.4.23a. `eNo /= succ eL` (`:161`): one `pulseDRepPulsingState`, then `predictFuturePParams` (`:162-166`). Otherwise `nesRu`: `SNothing` gives `es0`, `Complete` gives `update_rewards`, `Pulsing` runs `completeRupd` first (M7.4.15b) then `update_rewards` (`:168-174`); then EPOCH (`:175`) and the result record. An untyped gov state raises `m7.4.3-conway-gov-types`. `initialRules` (`:119-129`) not ported. |
+| Conway `NewEpoch.hs:133-188` (`newEpochTransition`), the `STS` instance `:89-131` | `eras.conway.rules.new_epoch.new_epoch_transition`, `NEWEPOCH` | m7.4.23a. `eNo /= succ eL` (`:161`): one `pulseDRepPulsingState`, then `predictFuturePParams` (`:162-166`). Otherwise `nesRu`: `SNothing` gives `es0`, `Complete` gives `update_rewards`, `Pulsing` runs `completeRupd` first (M7.4.15b) then `update_rewards` (`:168-174`); then EPOCH (`:175`) and the result record. An undecoded or store-held gov state is typed first (`typed_conway_gov_state`, M7.4.3). `initialRules` (`:119-129`) not ported. |
 | Conway `NewEpoch.hs:198-212` (`updateRewards`) | `eras.conway.rules.new_epoch.update_rewards` | m7.4.23a. `fst (applyRUpdFiltered ru es)`; the `assert` (compiled out of release builds) and the reward events are not state. |
 | Shelley `IncrementalStake.hs:95-128` (`applyRUpdFiltered`), `:130-143` (`FilteredRewards`), `:154-169` (`filterAllRewards'`) | `eras.shelley.incremental_stake.apply_r_upd_filtered`, `FilteredRewards`, `filter_all_rewards` | m7.4.23a. Treasury `+ deltaT + frTotalUnregistered`, reserves `+ deltaR`, fees `+ deltaF` (`Integer` `Coin`s), registered balances `+ aggregateCompactRewards` (`Word64`, one `with_delta`), `esNonMyopic` replaced; the protocol version from the previous pparams of any era (`ppProtocolVersionL`, `Core/PParams.hs:495-497`). |
 | Conway `Epoch.hs:248-376` (`epochTransition`), the `STS` instance `:146-181`, events `:112-126`, `Embed` `:378-421` | `eras.conway.rules.epoch.epoch_transition`, `epoch_transition_rule`, `EPOCH`, `SnapEvent`, `PoolReapEvent`, `GovInfoEvent`, `EpochBoundaryRatifyState` | m7.4.23a. Haskell's step order; `mkConwayCertState` (`Conway/State/CertState.hs:86-89`) is `ConwayCertState(v, p, d)`. HARDFORK (`:371-375`) runs at Haskell's place, after the rotation and before `setFreshDRepPulsingState`, when the new `cur` and `prev` versions differ (m7.4.23b; `HardForkEvent`). Store-backed accounts: one `bulk_section`. |
@@ -3408,7 +3437,7 @@ ring. Its own boundary processing is deleted, along with its tests.
 | Haskell's #5014 Imp specs (SPO voting stake lags DRep voting stake) | Added to M7.4.23's acceptance. *In part in M7.4.23a:* the reaped-pool case (`SnapSpec.hs:200-204`) is transcribed and passes; the cases built on an active, expired or enacted proposal (`:168-181`, `:188-198`, `:206-211`, `:213-220`) need RATIFY over proposals and wait on M7.4.17. |
 | A deposit pot above 2^64 | A one-line note in gap entry 106. |
 | Stale references to the deleted ppm-tolerance NES test in 4 legacy files | Cleaned in the S4 wave with M7.4.20 and M7.4.10: `stake_credential.py` now cites Conway's `StakeRefBase`-only instant stake for pointer addresses, the replay test and benchmark no longer name the deleted test, and `vnode-416-phase-2b.md` already recorded the deletion. `ledger_state.py`'s docstring no longer calls its annotation-only names "not on main yet": they are on main, and stay unimported because they are not contract modules (`Coin` and `BlocksMade`, which are, are imported for type checking). |
-| A store-loaded `StoredPulserGovState` cannot feed `fresh_drep_pulser` | Rolled into M7.4.3, the typed gov-state codec. |
+| A store-loaded `StoredPulserGovState` cannot feed `fresh_drep_pulser` | Done in M7.4.3 (wave X): the store-held form's typed view feeds EPOCH and its fresh pulser; TICK across every frozen tick, epoch-boundary and hard-fork case gives Haskell's post-state byte for byte on a store-loaded state (`test_stored_gov_state_view.py`). |
 
 ### The reward update in the state: `nesRu` codecs (m7.4.15a)
 
@@ -3597,8 +3626,8 @@ walk-through, with the step diagram, is in
 Two choices are vibe's, none observable in the result (a third, checking for a hard
 fork before SNAP, went with M7.4.23b, which runs HARDFORK at Haskell's place):
 store-backed accounts run the whole rule in one `StateStore.bulk_section`; and the gov
-state must be the typed `ConwayGovState` (an undecoded or store-held one raises
-`m7.4.3-conway-gov-types` before any work). Nothing on the node's live accept/reject
+state is read typed (NEWEPOCH first takes the typed view of an undecoded or store-held
+one, M7.4.3's `typed_conway_gov_state`). Nothing on the node's live accept/reject
 path calls this code before checkpoint C2.
 
 **Checked so far.** All 123 collected tests pass:
@@ -3618,8 +3647,8 @@ path calls this code before checkpoint C2.
   pool state, VState and the gov state's bytes. NEWEPOCH on the same nine pre-states
   gives Haskell's whole post `NewEpochState` byte for byte. On the store, `bulk_section`
   is entered once per boundary, released after an injected raise, and not entered when
-  the protocol version changes; the store-held gov state has no typed view (M7.4.3), so
-  the store tests type the same gov bytes in memory.
+  the protocol version changes; the store tests run on the store-held gov state's typed
+  view (M7.4.3, wave X).
 * Haskell's Imp specs, transcribed: Conway `EpochSpec` :339-345, `DelegSpec` :473-539 and
   the boundary halves of seven Shelley `PoolSpec` cases run in Conway (9 Haskell cases in
   9 runs, `conway/test_epoch_spec_imp.py`, plus one check that the hand-written pool
@@ -3647,9 +3676,9 @@ path calls this code before checkpoint C2.
   pre-state's gov state decoded typed (the credential leaf of #265 and the `DRepState`
   leaf this module took), NEWEPOCH gives Haskell's post-state byte for byte on the
   nine frozen boundaries (`test_new_epoch_gives_haskells_whole_state`).
-* The store-loaded gov state: a `StoredPulserGovState` has no typed view, so NEWEPOCH
-  cannot run on a state loaded into the store until M7.4.3 (VNODE-491) types it; the
-  store tests type the same gov bytes in memory.
+* The store-loaded gov state: done in M7.4.3 (VNODE-491, wave X). NEWEPOCH and TICK
+  run on a state loaded into the store through the `StoredPulserGovState`'s typed view
+  (`test_stored_gov_state_view.py`); the EPOCH store tests run on the view too.
 * The reward-balance memory on the store (item 38 above): `apply_r_upd_filtered` adds
   every reward in one `with_delta`, faithful to Haskell, but at mainnet size that diff is
   large. A chunked or streamed apply is VNODE-699 (memory, not a verdict).
@@ -4060,7 +4089,7 @@ The review found and fixed:
 | `percentile'` of an empty likelihood raised `ValueError` | 1.0: `normalize` is an `fmap` over the empty sequence, so `maximum` is never evaluated (vector) | `normalize_histogram` returns `()` |
 | `normalizeLikelihood` (M7.4.14) of an empty likelihood raised `ValueError` | empty, for the same reason; no live caller | `normalize_likelihood` returns `()` |
 | The parameter queries crashed with `AttributeError` on a state decoded from a snapshot (`UndecodedGovState`) | `curPParamsEpochStateL` / `futurePParamsEpochStateL` | `queryCurrentPParams`, `queryFuturePParams`, `queryStakeSnapshots` and the wallet read through `cur_pparams_epoch_state` / `future_pparams_epoch_state`, so they answer on a loaded state |
-| The other gov-state queries crashed with `AttributeError` on such a state | (typed state) | they raise `NotImplementedError("m7.4.3-conway-gov-types")` |
+| The other gov-state queries crashed with `AttributeError` on such a state | (typed state) | they read its typed view (`typed_conway_gov_state`, M7.4.3), so they answer on a loaded or store-loaded state as on the typed one |
 | `queryCommitteeMembersState` always finished the pulser (ran RATIFY) | `nextComMembers` is lazy: forced only when a member is built or the `Unrecognized` branch reads its keys | `next_com_members()` is computed on first use |
 
 Four mutants survive and are equivalent: `fTilde <= cost` read as `<` (both give 0),
@@ -4075,7 +4104,7 @@ of exactly 0.5.
 
 | Item | Owner |
 |---|---|
-| `queryGovState`, `queryConstitution(Hash)`, `queryDRepStakeDistr`, `querySPOStakeDistr`, `queryRegisteredDRepStakeDistr`, `queryCommitteeMembersState`, `queryProposals` and `queryRatifyState` need a typed gov state. A state decoded from a snapshot holds it undecoded until the typed hook lands in the `NewEpochState` codec (gap entry "the Shelley genesis keeps its own parameter record", item 2). That hook needs M7.1.4's `decode_credential`, and the stored-pulser form needs M7.4.4c. | M7.4.3 (typed gov hook), with M7.1.4 |
+| `queryGovState`, `queryConstitution(Hash)`, `queryDRepStakeDistr`, `querySPOStakeDistr`, `queryRegisteredDRepStakeDistr`, `queryCommitteeMembersState`, `queryProposals` and `queryRatifyState` need a typed gov state. A state decoded from a snapshot holds it undecoded, or with a store as a `StoredPulserGovState` (gap entry "the Shelley genesis keeps its own parameter record", item 2). *Done in M7.4.3 (wave X):* the queries read the typed view (`typed_conway_gov_state`) and answer on a decoded or store-loaded state as on the typed one (`test_query_vectors.py::test_queries_on_a_decoded_state`, `test_stored_gov_state_view.py::test_the_gov_queries_on_a_store_loaded_state`). | Done (M7.4.3, VNODE-491) |
 | `GetNonMyopicMemberRewards` end to end over LSQ on the devnet. The function itself is checked against Haskell's (vectors above). | S8a (M7.8.12, M7.8.13) |
 | The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe `ToJSON` | S8a (Elder, 2026-12-25); the divergence register names `m7.8.13-lsq-shelley-results` |
 | Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`. | M7.4.20b (VNODE-695; Elder, 2026-12-25) |

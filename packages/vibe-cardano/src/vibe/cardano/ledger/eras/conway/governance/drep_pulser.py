@@ -716,13 +716,28 @@ def decode_pulsing_snapshot(d: Decoder) -> PulsingSnapshot:
     """
 
     def body(d: Decoder) -> PulsingSnapshot:
-        proposals = tuple(bd.decode_seq(d, decode_gov_action_state))
-        drep_distr = bd.decode_map(d, w.dec_drep, w.dec_compact_coin, w.drep_key)
+        proposals = dec_ps_proposals(d)
+        drep_distr = dec_ps_drep_distr(d)
         drep_state = bd.decode_map(d, decode_credential, w.dec_drep_state, cred_ord)
-        pool_distr = bd.decode_map(d, w.dec_key_hash, w.dec_compact_coin)
+        pool_distr = dec_ps_pool_distr(d)
         return PulsingSnapshot(proposals, drep_distr, drep_state, pool_distr)
 
     return w.rec_d(d, 4, body)
+
+
+def dec_ps_proposals(d: Decoder) -> tuple[GovActionState, ...]:
+    """``psProposals``: ``decodeStrictSeq`` of ``GovActionState`` (DRepPulser.hs:167)."""
+    return tuple(bd.decode_seq(d, decode_gov_action_state))
+
+
+def dec_ps_drep_distr(d: Decoder) -> Mapping[DRep, CompactCoin]:
+    """``psDRepDistr``: ``decodeMap`` of ``DRep`` to ``CompactCoin`` (DRepPulser.hs:168)."""
+    return bd.decode_map(d, w.dec_drep, w.dec_compact_coin, w.drep_key)
+
+
+def dec_ps_pool_distr(d: Decoder) -> Mapping[KeyHash, CompactCoin]:
+    """``psPoolDistr``: ``decodeMap`` of pool ``KeyHash`` to ``CompactCoin`` (DRepPulser.hs:170)."""
+    return bd.decode_map(d, w.dec_key_hash, w.dec_compact_coin)
 
 
 def encode_drep_pulsing_state(state: DRepPulsingState) -> bytes:

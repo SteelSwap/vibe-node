@@ -19,12 +19,13 @@ Filters follow Haskell exactly: some queries read an empty set as "all"
 are read through the ``Mapping`` interface only (a lookup per requested key, a scan for
 "all").
 
-A state decoded from a snapshot still holds its gov state undecoded until m7.4.3's
-typed hook lands in the ``NewEpochState`` codec. The parameter queries
-(``queryCurrentPParams``, ``queryFuturePParams``, ``queryStakeSnapshots``'s version,
-the wallet's ``pp``) read through ``curPParamsEpochStateL`` (``cur_pparams_epoch_state``),
-as Haskell does, and so answer on such a state. The other gov-state queries raise
-``NotImplementedError`` naming that owner.
+A state decoded from a snapshot holds its gov state undecoded (``UndecodedGovState``),
+or with its pulser's ``psDRepState`` in the state store (``StoredPulserGovState``). The
+parameter queries (``queryCurrentPParams``, ``queryFuturePParams``,
+``queryStakeSnapshots``'s version, the wallet's ``pp``) read through
+``curPParamsEpochStateL`` (``cur_pparams_epoch_state``), as Haskell does; the other
+gov-state queries read its typed view (``typed_conway_gov_state``, M7.4.3), so both
+answer on such a state as on the typed one.
 
 Haskell: Cardano.Ledger.Api.State.Query
 (vendor/cardano-ledger/libs/cardano-ledger-api/src/Cardano/Ledger/Api/State/Query.hs),
@@ -293,16 +294,18 @@ def _all_or_restrict[K, V](m: Mapping[K, V], keys: Set[K]) -> Mapping[K, V]:
 def _gov(nes: NewEpochState) -> ConwayGovState:
     """``nesEpochStateL . epochStateGovStateL``: the UTxO state's governance state.
 
-    It must be a typed ``ConwayGovState``. A state decoded from bytes still holds it
-    undecoded (``UndecodedGovState``, or ``StoredPulserGovState`` over a store) until
-    m7.4.3's typed hook lands in the ``NewEpochState`` codec; then this raises
-    ``NotImplementedError`` with that owner. The parameter queries do not come here
+    The typed ``ConwayGovState``, or the typed view of an undecoded or store-held one
+    (``typed_conway_gov_state``, M7.4.3): a state decoded from bytes holds it as an
+    ``UndecodedGovState``, or as a ``StoredPulserGovState`` over a store, and these
+    queries are Conway's. The parameter queries do not come here
     (``cur_pparams_epoch_state``).
     """
+    from vibe.cardano.ledger.eras.conway.governance.state import typed_conway_gov_state
+
     gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
-    if not hasattr(gov, "cgs_drep_pulsing_state"):
-        raise NotImplementedError(getattr(gov, "owner", type(gov).__name__))
-    return gov
+    if hasattr(gov, "cgs_drep_pulsing_state"):  # typed (a test may pass a stand-in record)
+        return gov
+    return typed_conway_gov_state(gov)
 
 
 def _accounts_map(nes: NewEpochState) -> Mapping[Credential, object]:

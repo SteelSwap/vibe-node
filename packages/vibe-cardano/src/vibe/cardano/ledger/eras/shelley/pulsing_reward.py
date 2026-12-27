@@ -120,10 +120,6 @@ DECAY_FACTOR: float = float32_from_rational(Fraction(9, 10))
 #: The literal ``0.8 :: Rational`` of ``d >= 0.8`` (PulsingReward.hs:134).
 _EIGHT_TENTHS = Fraction(4, 5)
 
-#: An epoch state whose gov state has no typed ``prevPParams``.
-_GOV_TYPES_OWNER = "m7.4.3-conway-gov-types"
-
-
 # ---------------------------------------------------------------------------
 # PParams getters
 # ---------------------------------------------------------------------------
@@ -177,11 +173,17 @@ def reward_pparams_view(pp: Any) -> RewardPParamsView:
 def _prev_pparams(es: EpochState) -> Any:
     """``es ^. prevPParamsEpochStateL`` (``epochStateGovStateL . prevPParamsGovStateL``,
     LedgerState/Types.hs:616-617): a typed gov state's ``prev_pparams``.
+
+    An undecoded or store-held gov state (``UndecodedGovState``, ``StoredPulserGovState``)
+    is read through its typed Conway view (``typed_conway_gov_state``, M7.4.3), as the
+    epoch state's other parameter accessors (``cur_pparams_epoch_state``,
+    ``future_pparams_epoch_state``) read such a term as Conway's.
     """
     gov = es.es_l_state.ls_utxo_state.utxos_gov_state
-    prev = getattr(type(gov), "prev_pparams", None)
-    if prev is None:
-        raise NotImplementedError(_GOV_TYPES_OWNER)
+    if getattr(type(gov), "prev_pparams", None) is None:
+        from vibe.cardano.ledger.eras.conway.governance.state import typed_conway_gov_state
+
+        gov = typed_conway_gov_state(gov)
     return gov.prev_pparams
 
 
