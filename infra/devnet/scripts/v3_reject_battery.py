@@ -36,7 +36,8 @@ and stderr. Phases:
         (Conway/TxInfo.hs:421-454) translates reference inputs with
         ``transTxInInfoV1`` and drops them, so ``v1_mint_with_plain_reference_input``
         (a key output) is accepted and ``v1_mint_with_inline_datum_reference_input``
-        is refused with ``InlineDatumsNotSupported (TxOutFromInput _)``. Then
+        is refused with ``InlineDatumsNotSupported (TxOutFromInput _)`` (the split
+        replaces the card's wording: decided by the coordinator, 2026-12-27). Then
         ``v3_spend_input_also_referenced`` (``ReferenceInputsNotDisjointFromInputs``,
         TxInfo.hs:512, :825-836), ``v2_spend_input_also_referenced`` (the control:
         accepted, since UTXO's disjointness rule stops at PV 10,

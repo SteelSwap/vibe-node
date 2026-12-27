@@ -27,10 +27,12 @@ The checks, all against Haskell:
    ``V3.ScriptContext``), frozen by ``python -m
    vibe.tools.oracle.script_context_v3_vectors`` and re-asked live.
 
-No oracle operation computes a ``ContextError`` from a transaction and a UTxO
-(``apply_tx`` needs a ledger state holding the UTxO; the live cardano-cli battery
-is M7.5.10's), so the errors of check 3 are compared with the Haskell source, and
-``test_context_error_live`` is skipped naming VNODE-564.
+The errors of check 3 are compared with the Haskell source; Haskell's own
+``ContextError`` for the PV 11 rule is checked too (``test_context_error_live``):
+the pinned 11.2.4 ledger oracle's ``applyTx`` answers on a snapshot derived from the
+devnet's, frozen by :mod:`.context_error_cases` (the route the coordinator chose on
+2026-12-27 for VNODE-564, instead of a ``plutus.tx_info`` oracle operation). The live
+cardano-cli reject battery is M7.5.9b's ``test_v3_reject_battery.py``.
 """
 
 from __future__ import annotations
@@ -80,6 +82,7 @@ from vibe.tools.oracle.ledger import (
     is_pinned,
 )
 
+from . import context_error_cases as CE
 from .translation_instance import (
     ERA_PROT_VER_HIGH,
     Instance,
@@ -666,12 +669,29 @@ def test_v3_script_context_from_data_live(oracle: SubprocessLedgerOracle) -> Non
         assert _digest(live) == CONTEXT_GOLDEN["cases"][name]["answer"], name
 
 
+def test_context_error_live(tmp_path: Path) -> None:
+    """Haskell's own ``ConwayContextError`` for the PV 11 reference-input overlap.
+
+    Frozen ``applyTx`` answers of the pinned 11.2.4 ledger (:mod:`.context_error_cases`):
+    at PV 11 a PlutusV3 spend whose spent input is also a reference input is
+    ``ReferenceInputsNotDisjointFromInputs`` (tag 15, the shared inputs; TxInfo.hs:512,
+    :825-836), and its PlutusV2 twin passes.
+    """
+    assert CE.check_module("v3", tmp_path) == [
+        "v2_spend_input_also_referenced_pv11",
+        "v3_spend_input_also_referenced_pv11",
+    ]
+
+
 @pytest.mark.oracle
-def test_context_error_live() -> None:
-    """Haskell's own ``ConwayContextError`` for the PV 11 and V1/V2 rejection cases."""
-    pytest.skip(
-        "VNODE-564: no ledger-oracle operation runs toPlutusTxInfo on a transaction, a UTxO "
-        "and a protocol version (op spec: plutus.tx_info, held in milestones.md wave K); "
-        "apply_tx needs a ledger state holding the UTxO, and the live cardano-cli reject "
-        "battery is M7.5.10's. The errors are checked against the Haskell source above"
-    )
+def test_context_error_oracle_answers_as_frozen(tmp_path: Path) -> None:
+    """The live oracle gives the frozen ``applyTx`` answers (re-asked when the image is here)."""
+    try:
+        _, rows, digests = CE.ask(tmp_path)
+    except LookupError as e:
+        pytest.skip(str(e))
+    assert digests == CE.frozen_meta()["snapshots"]
+    frozen = CE.frozen()
+    for name, case in CE.CASES.items():
+        if case.module == "v3":
+            assert rows[name] == frozen[name], name

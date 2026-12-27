@@ -28,9 +28,12 @@ Three acceptance checks, all against Haskell:
    ``python -m vibe.tools.oracle.script_context_vectors`` and re-asked live; the
    facade's ``ledger_api_v1``/``ledger_api_v2`` ``from_data`` must agree.
 
-No oracle operation computes a ``ContextError`` from a transaction yet, so the
-errors of check 2 are compared with the Haskell source's order and values, not with
-a live answer (``test_context_error_live`` is skipped: VNODE-555).
+The errors of check 2 are compared with the Haskell source's order and values on
+the goldens' transactions. Haskell's own ``ContextError`` is checked too, for the
+Conway V1 reference-input and inline-datum cases (``test_context_error_live``): the
+pinned 11.2.4 ledger oracle's ``applyTx`` answers on a snapshot derived from the
+devnet's, frozen by :mod:`.context_error_cases` (the route the coordinator chose on
+2026-12-27 for VNODE-555, instead of a ``plutus.tx_info`` oracle operation).
 """
 
 from __future__ import annotations
@@ -69,6 +72,7 @@ from vibe.tools.oracle.ledger import (
     is_pinned,
 )
 
+from . import context_error_cases as CE
 from .translation_instance import (
     ERA_PROT_VER_HIGH,
     Instance,
@@ -619,11 +623,32 @@ def test_script_context_from_data_live(oracle: SubprocessLedgerOracle) -> None:
         assert scv._digest(live) == CONTEXT_GOLDEN["cases"][name]["answer"], name
 
 
+def test_context_error_live(tmp_path: Path) -> None:
+    """Haskell's own ``ContextError`` for Conway's V1 reference inputs and inline datums.
+
+    Frozen ``applyTx`` answers of the pinned 11.2.4 ledger (:mod:`.context_error_cases`):
+    a plain reference input and one holding a reference script pass (Conway's
+    ``transTxOutV1``, Conway/TxInfo.hs:327-341, has no ``ReferenceScriptsNotSupported``),
+    an inline datum in a reference input or in an output is ``BabbageContextError
+    (InlineDatumsNotSupported (TxOutFromInput _ | TxOutFromOutput _))``.
+    """
+    assert CE.check_module("v1v2", tmp_path) == [
+        "v1_mint_with_inline_datum_output",
+        "v1_mint_with_inline_datum_reference_input",
+        "v1_mint_with_plain_reference_input",
+        "v1_mint_with_reference_script_reference_input",
+    ]
+
+
 @pytest.mark.oracle
-def test_context_error_live() -> None:
-    """Haskell's own ``ContextError`` for the restriction cases (needs a new oracle op)."""
-    pytest.skip(
-        "VNODE-555: no ledger-oracle operation runs toPlutusTxInfo on a transaction and "
-        "UTxO (a plutus.tx_info op returning the TxInfo Data or the ContextError); the "
-        "restriction errors are checked against the Haskell source above"
-    )
+def test_context_error_oracle_answers_as_frozen(tmp_path: Path) -> None:
+    """The live oracle gives the frozen ``applyTx`` answers (re-asked when the image is here)."""
+    try:
+        _, rows, digests = CE.ask(tmp_path)
+    except LookupError as e:
+        pytest.skip(str(e))
+    assert digests == CE.frozen_meta()["snapshots"]
+    frozen = CE.frozen()
+    for name, case in CE.CASES.items():
+        if case.module == "v1v2":
+            assert rows[name] == frozen[name], name

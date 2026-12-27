@@ -1145,7 +1145,10 @@ instances the facade decodes give a `TxInfo` whose `toData` bytes are Haskell's
 (`plutus.tx_info_to_data` on the pinned oracle, frozen in the fork's
 `ledger_api_v1v2_1.71.0.0.golden.json` and re-asked live); 665 V1-restriction,
 missing-input, Byron and Conway-field cases give the `ContextError` the Haskell
-source gives, in its order; 924 vibe-built and mutated `ScriptContext`/`TxInfo`
+source gives, in its order, and four Conway V1 reference-input and inline-datum
+transactions get Haskell's own answer through the pinned e4 oracle's `applyTx`
+(`test_context_error_live`, frozen in `tests/conformance/vectors/ledger/context_error/`;
+the route the coordinator chose on 2026-12-27); 924 vibe-built and mutated `ScriptContext`/`TxInfo`
 values get plutus-ledger-api's `fromBuiltinData` verdict
 (`script_context_from_data.golden.json`, `python -m vibe.tools.oracle.script_context_vectors`).
 Mutating the implementation (Alonzo's closed `to` in Conway, no zero-ADA mint
@@ -1337,7 +1340,7 @@ Evidence (`packages/vibe-cardano/tests/plutus/ledger/test_txinfo_v3.py`):
 
 **Node-path reachability:** phase 1 of every Plutus V3 transaction once M7.5.10 wires the translation in (a `CollectErrors` `BadTranslation`, so the transaction is rejected, not run).
 
-**Implications:** without the rule vibe would accept, from version 11, a transaction Haskell rejects. The verdict is checked live through the 11.2.4 node's `applyTx` (M7.5.10's `test_phase2_haskell.py`): a PlutusV3 spend whose spent input is also a reference input is rejected at version 11 with `CollectErrors [BadTranslation (ReferenceInputsNotDisjointFromInputs ...)]` by both, and its PlutusV2 twin is accepted by both. The payload bytes (the `ContextError` encoder) and the per-case order checks of `test_context_error_live` (VNODE-564) stay held; the cardano-cli reject battery is M7.5.10's.
+**Implications:** without the rule vibe would accept, from version 11, a transaction Haskell rejects. The verdict is checked live through the 11.2.4 node's `applyTx` (M7.5.10's `test_phase2_haskell.py`): a PlutusV3 spend whose spent input is also a reference input is rejected at version 11 with `CollectErrors [BadTranslation (ReferenceInputsNotDisjointFromInputs ...)]` by both, and its PlutusV2 twin is accepted by both. Haskell's own `ContextError` is checked too (decided by the coordinator on 2026-12-27: the derived-snapshot route, no `plutus.tx_info` oracle op): `test_context_error_live` of `test_txinfo_v3.py` compares vibe's error with the payload decoded from the pinned e4 ledger oracle's `applyTx` answer, frozen in `tests/conformance/vectors/ledger/context_error/` (`ReferenceInputsNotDisjointFromInputs` with the shared input, and the V2 twin accepted); dropping the version-11 check in vibe fails it. Only the payload bytes stay held (vibe's `ContextError` encoder, M7.8.10); the cardano-cli reject battery is M7.5.9b's `test_v3_reject_battery.py`, built and not yet run on the devnet.
 
 **Status:** fixed (m7.5.9b); verdict checked live (m7.5.10); payload bytes held (milestones.md, wave K, M7.5.9b).
 
