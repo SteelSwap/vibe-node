@@ -375,11 +375,24 @@ checks compare was the arm64 pins' byte for byte: `block_vectors --check`
 (659 cases and the control; with `--chain devnet-conway-tx-chain` 379 and the
 control), `replay_vectors --check` of `devnet-replay` (108 blocks) and
 `tx-chain-replay` (63 blocks, the end state and the control),
-`scripts_needed_haskell cases --check` and `chaindb_vectors --check`; of the
+`scripts_needed_haskell cases --check`, `scripts_needed_cases --check` and
+`chaindb_vectors --check`; of the
 oracle tests, `test_e7_ops_oracle_live.py` (`block_txids`, `digests_ext`,
 `apply_block`'s `ext_digest`, `scripts_needed`; 9), the envelope tests and the
 state tests that run unpinned passed. The tests that need a pinned image
 skipped or (the three that check the pin) failed, as they must.
+
+**Finding (cross-arch, m7.0.11c; owner M7.8.10's text row):**
+`utxo_order_cases --check` differs on one of its 23 cases, at both PVs:
+`plutus-upper-bound-past-horizon`, Haskell's `CollectErrors
+(TimeTranslationPastHorizon …)`. Its error bytes and text embed `PastHorizon`'s
+`HasCallStack`, whose `srcLocPackage` fields carry the GHC unit IDs of
+`ouroboros-consensus-5.5.0.0`, `cardano-slotting-0.2.2.0` and one more package
+(`<name>-<version>-<64 hex>`). Those IDs differ between the arm64 and amd64
+builds; with every 64-hex unit ID masked, the two answers are equal byte for
+byte (7,329 bytes), and every other row is identical. So Haskell's own bytes for
+this failure depend on the build: they are not a cross-build fact, and the
+frozen arm64 bytes stay as they are (not refrozen).
 
 The ghcup pin changes the toolchain stage's instructions, and every image
 here is built on that stage. The exporter images (storage-traces,
