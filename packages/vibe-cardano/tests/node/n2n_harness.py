@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import concurrent.futures
 import io
 import itertools
 import os
@@ -957,6 +958,11 @@ class Peer:
             coro.close()
             if not loop.is_closed():
                 raise
+        except concurrent.futures.CancelledError:
+            # The connection ended with the step queued: the peer's loop cancels the tasks
+            # still pending as it shuts down (nothing else cancels this one), so nothing is
+            # served any more either.
+            pass
 
     def start_keep_alive(self) -> None:
         """Start a keep-alive app held back with ``with_keep_alive=False`` (``startProtocols SingEstablished``)."""
