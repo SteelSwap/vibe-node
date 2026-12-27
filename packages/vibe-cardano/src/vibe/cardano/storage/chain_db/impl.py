@@ -36,7 +36,8 @@ no LoE or Peras fields"):
 * Peras (``PerasCertDB``, ``PerasVoteDB`` and every ``*Peras*`` field of
   the record) and the LoE are absent (plan §7.2); ``chain_sel_async``
   (``ChainSelReprocessLoEBlocks``) exists only for the LoE and raises.
-* ``intTryTakeSnapshot`` and the snapshot runner are plan module 6.7c.
+* ``intTryTakeSnapshot`` (m7.6.7c) is the LedgerDB's ``tryTakeSnapshot``
+  then ``tryServeSnapshotRequestNow`` (Impl.hs:354-359).
 """
 
 # Haskell counterpart: Ouroboros.Consensus.Storage.ChainDB.Impl. An
@@ -163,6 +164,12 @@ def open_db_internal(
     registry = specific.registry
     if registry is None:
         raise ValueError("openDBInternal needs cdbsRegistry")
+    if launch_bg_tasks and specific.snapshot_delay_rng is None:
+        # ``cdbsSnapshotDelayRNG = noDefault`` (Args.hs:137): Haskell cannot
+        # build the complete arguments without one. Refused before anything
+        # is opened; the snapshot runner would otherwise fail at its first
+        # delayed request, long after boot.
+        raise ValueError("openDBInternal needs cdbsSnapshotDelayRNG (a random.Random)")
     cfg = specific.top_level_config
 
     def trace_open(ev: Any) -> None:
@@ -251,10 +258,13 @@ def open_db_internal(
             get_env(h, gc)
 
         def int_try_take_snapshot() -> None:
-            def take(_e: ChainDbEnv[Any, Any]) -> None:
-                raise NotImplementedError(
-                    "intTryTakeSnapshot: plan module 6.7c (needs LedgerDB.tryTakeSnapshot, 6.4c)"
-                )
+            # ``tryTakeSnapshot`` only enqueues a request; the background
+            # thread that would serve it usually does not run in the tests
+            # that use this, so serve it here, without a copy or a delay
+            # (Impl.hs:354-359).
+            def take(e: ChainDbEnv[Any, Any]) -> None:
+                e.cdb_ledger_db.try_take_snapshot()
+                Background.try_serve_snapshot_request_now(e)
 
             get_env(h, take)
 

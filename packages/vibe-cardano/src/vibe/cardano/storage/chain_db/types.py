@@ -533,8 +533,9 @@ class Internal:
       (``ORIGIN`` or an ``int``);
     * ``int_garbage_collect(slot)``: the VolatileDB, ``cdbInvalid`` and the
       LedgerDB below ``slot``;
-    * ``int_try_take_snapshot()``: plan module 6.7c (raises
-      ``NotImplementedError`` until the LedgerDB's ``tryTakeSnapshot``, 6.4c);
+    * ``int_try_take_snapshot()``: the LedgerDB's ``tryTakeSnapshot``, then
+      the request it enqueued (if any) served at once, without a copy to the
+      ImmutableDB or a delay (``tryServeSnapshotRequestNow``, m7.6.7c);
     * ``int_add_block_runner()``: the chain-selection loop, never returns;
       run it in a thread of its own;
     * ``int_kill_bg_threads``: the ``Var`` of the action that kills the
