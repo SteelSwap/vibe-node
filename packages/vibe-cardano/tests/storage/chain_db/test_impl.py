@@ -859,15 +859,12 @@ def test_a_failing_background_thread_reaches_the_registry_owner() -> None:
     assert not db.is_open()  # closing the registry closed the ChainDB
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=NotImplementedError,
-    reason="6.7c: the V2 LedgerDB's tryTakeSnapshot is plan module 6.4c",
-)
 def test_bg_tasks_over_the_real_ledger_db_survive_the_watcher() -> None:
     """The watcher's first notification over the real V2 LedgerDB (Background.hs:321-341).
 
-    Fails until 6.4c implements ``tryTakeSnapshot``; 6.7c removes the marker.
+    ``tryTakeSnapshot`` (V2.hs:357-441, m7.6.4d) only enqueues a request, so
+    the watcher goes on to garbage-collect; serving the queue is 6.7c's
+    ``snapshotRunner``.
     """
     fs = Fs()
     blocks = chain(K + 3)
