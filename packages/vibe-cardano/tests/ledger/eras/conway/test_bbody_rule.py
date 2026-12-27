@@ -12,12 +12,33 @@ Haskell sources (cardano-ledger 8af7a3a9):
 * ``Cardano.Ledger.Shelley.API.Validation`` (Shelley/API/Validation.hs): ``applyBlock*``;
 * ``Cardano.Ledger.Chain`` (Chain.hs): ``chainChecks``.
 
-The cases transcribe the Imp specs where they reach BBODY alone:
-Shelley/Imp/BbodySpec.hs ``WrongBlockBodySizeBBODY`` and ``InvalidBodyHashBBODY``
-(header lens changed, the body kept), Alonzo/Imp/BbodySpec.hs ``enforces
-ppMaxBlockExUnits``, Conway/Imp/BbodySpec.hs ``totalRefScriptSizeInBlock`` and ``Use a
-reference script in a collateral output`` (over synthetic transactions, as the
-function reads only inputs, outputs, collateral return and the validity flag).
+The Imp ``BbodySpec`` cases, transcribed (cardano-ledger 8af7a3a9, testlib paths under
+vendor/cardano-ledger/eras/<era>/impl/testlib/Test/Cardano/Ledger/<Era>/Imp/):
+
+* Shelley BbodySpec.hs:28-41 ``WrongBlockBodySizeBBODY`` and :43-56
+  ``InvalidBodyHashBBODY`` (the header lens changed, the body kept):
+  :func:`test_wrong_body_size`, :func:`test_invalid_body_hash`;
+* Shelley BbodySpec.hs:58-69 ``LedgersFailure`` (the transactions twice over): the order
+  of the failures with a stub LEDGER here (:func:`test_ledgers_folds_every_transaction_in_order`),
+  and with the real LEDGERS against the 11.2.4 oracle's ``apply_block`` in
+  tests/conformance/differential/block/test_bbody_cases.py (``double_spend``);
+* Alonzo BbodySpec.hs:94-122 ``enforces ppMaxBlockExUnits``: :func:`test_too_many_ex_units`,
+  and against the oracle in test_bbody_cases.py (``ex_units_*``). Alonzo BbodySpec.hs:49-91
+  ``succeeds with eight Plutus scripts`` is not transcribed (it runs at Conway for
+  PlutusV1 to V3; ``disableInConformanceIt`` only drops the conformance hook). The
+  11.2.4 transaction chain's block 2, which Haskell forged and vibe accepts with
+  Haskell's state after it (test_block_differential.py), covers its spending redeemers
+  only, not its minting, withdrawing and certifying ones;
+* Conway BbodySpec.hs:43-84 ``BodyRefScriptsSizeTooBig``:
+  :func:`test_body_ref_scripts_size_too_big`; :86-120 ``BodyRefScriptsSizeTooBig with
+  reference scripts in the same block`` (PV 11 on):
+  :func:`test_body_ref_scripts_size_too_big_with_reference_scripts_in_the_same_block`;
+  :122-190 ``totalRefScriptSizeInBlock``:
+  :func:`test_total_ref_script_size_counts_same_block_outputs_from_pv11`; :195-240 ``Use
+  a reference script in a collateral output``:
+  :func:`test_total_ref_script_size_collateral_return_of_a_phase2_invalid_tx` (the last
+  two over synthetic transactions, as the function reads only inputs, outputs,
+  collateral return and the validity flag).
 
 Blocks and states come from the frozen 11.2.4 devnet chain
 (tests/conformance/vectors/block); the transactions with redeemers from its foreign
@@ -326,18 +347,22 @@ PV10, PV11 = ProtVer(10, 0), ProtVer(11, 0)
 def test_total_ref_script_size_counts_same_block_outputs_from_pv11() -> None:
     """``totalRefScriptSizeInBlock``: a later transaction pays for an earlier one's script.
 
-    Conway/Imp/BbodySpec.hs ``totalRefScriptSizeInBlock``: up to PV 10 the block's
-    total is taken against the UTxO before the block (0 here), from PV 11 against the
-    UTxO as the block's transactions add to it.
+    Conway/Imp/BbodySpec.hs:122-190 ``totalRefScriptSizeInBlock``, its six transactions
+    in its order (two reference-script producers, a spend with one and with two reference
+    inputs, a spend of the root output with one, the reference output spent and referenced
+    at once; sizes 0, 0, s, 2s, s, s): for every prefix, up to PV 10 the block's total is
+    taken against the UTxO before the block (0 here), from PV 11 against the UTxO as the
+    block's transactions add to it.
     """
-    utxo = UTxO({_txin(9, 0): _out(None)})
+    utxo = UTxO({_txin(9, 0): _out(None), _txin(8, 0): _out(None)})
     produce1 = _tx(1, inputs=(_txin(9, 0),), outs=(_out(30),))
     produce2 = _tx(2, outs=(_out(30),))
     spend_with_ref = _tx(3, refs=(_txin(1, 0),))
     spend_with_two = _tx(4, refs=(_txin(1, 0), _txin(2, 0)))
+    spend_root = _tx(6, inputs=(_txin(8, 0),), refs=(_txin(1, 0),))
     spend_ref_itself = _tx(5, inputs=(_txin(1, 0),), refs=(_txin(1, 0),))
-    txs = [produce1, produce2, spend_with_ref, spend_with_two, spend_ref_itself]
-    sizes = [0, 0, 30, 60, 30]
+    txs = [produce1, produce2, spend_with_ref, spend_with_two, spend_root, spend_ref_itself]
+    sizes = [0, 0, 30, 60, 30, 30]
     for k in range(1, len(txs) + 1):
         got11 = conway.total_ref_script_size_in_block(PV11, txs[:k], utxo, _size)
         assert got11 == sum(sizes[:k])
@@ -345,7 +370,8 @@ def test_total_ref_script_size_counts_same_block_outputs_from_pv11() -> None:
 
 
 def test_total_ref_script_size_collateral_return_of_a_phase2_invalid_tx() -> None:
-    """``Use a reference script in a collateral output``: an invalid tx adds its collateral return.
+    """``Use a reference script in a collateral output`` (Conway/Imp/BbodySpec.hs:195-240):
+    an invalid tx adds its collateral return.
 
     The return sits at ``TxIx (length outputs)``; the outputs of the invalid tx are not
     added.
@@ -354,6 +380,7 @@ def test_total_ref_script_size_collateral_return_of_a_phase2_invalid_tx() -> Non
     invalid = _tx(1, outs=(_out(500),), coll_ret=_out(40), valid=False)
     use_coll = _tx(2, refs=(_txin(1, 1),))
     use_out = _tx(3, refs=(_txin(1, 0),))
+    assert conway.total_ref_script_size_in_block(PV11, [invalid], utxo, _size) == 0
     assert (
         conway.total_ref_script_size_in_block(PV11, [invalid, use_coll, use_out], utxo, _size)
         == 40
@@ -427,7 +454,7 @@ def test_valid_block_counts_its_issuer(blocks: list[Block], nes0: Any, globals_:
 
 
 def test_wrong_body_size(blocks: list[Block], nes0: Any, globals_: Any) -> None:
-    """Shelley/Imp/BbodySpec.hs ``WrongBlockBodySizeBBODY``: the header claims one more byte."""
+    """Shelley/Imp/BbodySpec.hs:28-41 ``WrongBlockBodySizeBBODY``: the header claims one more byte."""
     blk = blocks[1]
     bad = _with_header(blk, body_size=blk.block_header.body.body_size + 1)
     got = v.apply_block_either(_DISCARD, VALIDATE_ALL, globals_, nes0, bad)
@@ -437,7 +464,7 @@ def test_wrong_body_size(blocks: list[Block], nes0: Any, globals_: Any) -> None:
 
 
 def test_invalid_body_hash(blocks: list[Block], nes0: Any, globals_: Any) -> None:
-    """Shelley/Imp/BbodySpec.hs ``InvalidBodyHashBBODY``: the header claims another hash."""
+    """Shelley/Imp/BbodySpec.hs:43-56 ``InvalidBodyHashBBODY``: the header claims another hash."""
     blk = blocks[1]
     bad = _with_header(blk, body_hash=H1)
     got = v.apply_block_either(_DISCARD, VALIDATE_ALL, globals_, nes0, bad)
@@ -555,7 +582,8 @@ def test_ledgers_folds_every_transaction_in_order(
     from vibe.cardano.ledger.eras.alonzo.block_body import mk_alonzo_block_body
 
     _Recorder.calls = []
-    # Shelley/Imp/BbodySpec.hs ``LedgersFailure``: the body's transactions repeated.
+    # Shelley/Imp/BbodySpec.hs:58-69 ``LedgersFailure``: the body's transactions repeated
+    # (with the real LEDGERS against Haskell: test_bbody_cases.py, ``double_spend``).
     triple = mk_alonzo_block_body(list(foreign_block.block_body.txs()) * 3, Version(9))
     blk = dataclasses.replace(foreign_block, block_body=triple)
     txs = conway.tx_seq_block_body(triple)
@@ -590,7 +618,7 @@ def _apply_bbody(sts: type[STS], pp: Any, nes: Any, blk: Block, globals_: Any) -
 
 
 def test_too_many_ex_units(foreign_block: Block, nes0: Any, globals_: Any) -> None:
-    """Alonzo/Imp/BbodySpec.hs ``enforces ppMaxBlockExUnits``: the block's sum against the limit.
+    """Alonzo/Imp/BbodySpec.hs:94-122 ``enforces ppMaxBlockExUnits``: the block's sum against the limit.
 
     Either component over its limit fails; the mismatch carries the whole sum and the
     whole limit.
@@ -616,7 +644,7 @@ def test_too_many_ex_units(foreign_block: Block, nes0: Any, globals_: Any) -> No
 
 
 def test_body_ref_scripts_size_too_big(foreign_block: Block, nes0: Any, globals_: Any) -> None:
-    """Conway/Imp/BbodySpec.hs ``BodyRefScriptsSizeTooBig``: more than 1 MiB in one block.
+    """Conway/Imp/BbodySpec.hs:43-84 ``BodyRefScriptsSizeTooBig``: more than 1 MiB in one block.
 
     The inputs' outputs are put in the UTxO (Haskell's forker restores the block's
     keys into the ledger state before BBODY); one of them carries the whole limit.
@@ -639,6 +667,44 @@ def test_body_ref_scripts_size_too_big(foreign_block: Block, nes0: Any, globals_
     assert failures((1 << 20) + 1) == (
         conway.BodyRefScriptsSizeTooBig(Mismatch((1 << 20) + 1, 1 << 20)),
     )
+
+
+def test_body_ref_scripts_size_too_big_with_reference_scripts_in_the_same_block(
+    foreign_block: Block, nes0: Any, globals_: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Conway/Imp/BbodySpec.hs:86-120 ``BodyRefScriptsSizeTooBig with reference scripts in
+    the same block`` (``whenMajorVersionAtLeast @11``): the block's transactions produce the
+    reference scripts its later transactions reference, none of them in the UTxO before
+    the block; from PV 11 their sizes count (``totalRefScriptSizeInBlock``, C:371-384) and
+    past 1 MiB the block fails. Up to PV 10 the total is taken against the UTxO before the
+    block, so the same block passes BBODY's check.
+
+    The block's transactions are synthetic (the size function reads only their inputs,
+    outputs and validity); each carries the foreign block's witnesses, which the ex-units
+    sum reads.
+    """
+    blk = _matching(foreign_block)
+    (real,) = conway.tx_seq_block_body(blk.block_body)
+    half = 1 << 19
+
+    def txs(extra: int) -> tuple[Any, ...]:
+        produce = _tx(1, outs=(_out(half), _out(half + extra)))
+        use_a = _tx(2, refs=(_txin(1, 0),))
+        use_b = _tx(3, refs=(_txin(1, 1),))
+        for t in (produce, use_a, use_b):
+            t.wits = real.wits
+        return (produce, use_a, use_b)
+
+    sts = conway.make_conway_bbody(make_ledgers(_stub_ledger(set()), lambda *a: a[-1]), _size)
+
+    def failures(major: int, extra: int) -> tuple:
+        monkeypatch.setattr(conway, "tx_seq_block_body", lambda body: txs(extra))
+        pp = dataclasses.replace(_pp(nes0), cpp_protocol_version=ProtVer(major, 0))
+        return _apply_bbody(sts, pp, nes0, blk, globals_)
+
+    assert failures(11, 0) == ()
+    assert failures(11, 1) == (conway.BodyRefScriptsSizeTooBig(Mismatch((1 << 20) + 1, 1 << 20)),)
+    assert failures(10, 1) == ()
 
 
 def test_ledgers_env_type() -> None:
