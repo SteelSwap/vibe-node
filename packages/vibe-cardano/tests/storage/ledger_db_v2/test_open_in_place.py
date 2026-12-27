@@ -20,7 +20,8 @@ checked is Haskell's ``initialize`` (Storage/LedgerDB/API.hs:532-662) on real
 Cardano data: which snapshot is picked, which are deleted, the traces, and
 that the replay reaches the header state Haskell wrote at the tip.
 
-The era ledger is the test-only reapply-only placeholder until M7.4.25, so the
+The era ledger is the test fake ``EnvelopeOnlyEraLedger`` (M7.4.25's rename of the
+reapply-only placeholder), so the
 replay moves the ledger tip and the header state (``reupdateChainDepState``)
 but does not run the ledger rules: the ``NewEpochState`` after a replay is not
 compared (its epoch-boundary work is M7.4.25's). The block bodies are empty, so
@@ -51,7 +52,6 @@ from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
 from vibe.cardano.consensus.hardfork.combinator import ledger as hfl
 from vibe.cardano.consensus.hardfork.combinator import protocol as hfp
 from vibe.cardano.consensus.hardfork.combinator.block import HardForkHeader
-from vibe.cardano.consensus.hardfork.combinator.reapply_only import ReapplyOnlyEraLedger
 from vibe.cardano.consensus.ledger.extended import ExtLedgerCfg, TopLevelConfig
 from vibe.cardano.consensus.ledger.snapshot import (
     cardano_snapshot_codec,
@@ -104,6 +104,7 @@ from vibe.cardano.storage.ledger_db.open_db import (
 )
 from vibe.cardano.storage.ledger_db.v2.in_memory import InMemoryArgs
 from vibe.cardano.storage.volatile_db.cardano_codec import cardano_check_integrity
+from vibe.cardano.testing.fakes.era_ledger import EnvelopeOnlyEraLedger
 from vibe.cardano.testing.ledger_snapshot_cases import l8_new_epoch_state_of_6, write_case
 
 pytestmark = pytest.mark.golden
@@ -291,7 +292,7 @@ class _Opened:
             return self.init_log, db0
 
         with (
-            hfl.with_era_ledgers({CONWAY: ReapplyOnlyEraLedger("Conway")}),
+            hfl.with_era_ledgers({CONWAY: EnvelopeOnlyEraLedger("Conway")}),
             mock.patch.object(open_db_module, "initialize", spy),
         ):
             self.ldb, self.internals = open_db(

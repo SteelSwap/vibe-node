@@ -1134,13 +1134,15 @@ class ChainSelSink:
     :meth:`add_block` is ``addBlockAsync`` and one ``addBlockRunner`` round
     (``getChainSelMessage``, ``chainSelSync``, ``processedChainSelMessage``),
     waiting for ``blockProcessed``. Every block runs with the Conway era ledger
-    set to the reapply-only placeholder (``with_era_ledgers``, per call): it
-    never rejects and never changes the ``NewEpochState``, which is the right
-    ledger for this chain only because its blocks are empty (the body
-    mutations stay out of chain scenarios). ``digests`` raises: the ledger
-    half is that placeholder until M7.4.25.
+    set to the test fake ``EnvelopeOnlyEraLedger`` (M7.4.25's rename of the
+    reapply-only placeholder; ``with_era_ledgers``, per call): it never
+    rejects and never changes the ``NewEpochState``, which is the right ledger
+    for this chain only because its blocks are empty (the body mutations stay
+    out of chain scenarios). ``digests`` raises: the ledger half is that fake
+    until the sink runs M7.4.25's Conway ledger.
 
-    Replaced by 6.7b's ``open_db`` (the assembly) and M7.4.25 (the ledger half).
+    Replaced by 6.7b's ``open_db`` (the assembly) and M7.4.25's Conway ledger
+    (the ledger half).
 
     Haskell: ``addBlockAsync`` (Storage/ChainDB/Impl/ChainSel.hs:292-299),
     ``chainSelSync`` (:419-486), ``getTipPoint`` (Storage/ChainDB/Impl/Query.hs:230-235).
@@ -1221,12 +1223,12 @@ class ChainSelSink:
 
         from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
         from vibe.cardano.consensus.hardfork.combinator.ledger import with_era_ledgers
-        from vibe.cardano.consensus.hardfork.combinator.reapply_only import ReapplyOnlyEraLedger
         from vibe.cardano.storage.chain_db.chain_sel import add_block_async, chain_sel_sync
         from vibe.cardano.storage.chain_db.chain_sel_types import (
             get_chain_sel_message,
             processed_chain_sel_message,
         )
+        from vibe.cardano.testing.fakes.era_ledger import EnvelopeOnlyEraLedger
 
         blk = self.codec.decode_disk(block_cbor)
         cdb = self.cdb
@@ -1241,7 +1243,7 @@ class ChainSelSink:
             processed_chain_sel_message(cdb.cdb_chain_sel_queue, msg)
             await promise.block_processed()
 
-        with with_era_ledgers({CardanoEra.CONWAY: ReapplyOnlyEraLedger("Conway")}):
+        with with_era_ledgers({CardanoEra.CONWAY: EnvelopeOnlyEraLedger("Conway")}):
             asyncio.run(one_round())
 
     def tip(self) -> Any:
@@ -1264,10 +1266,10 @@ class ChainSelSink:
         return [e.event for e in self.trace if isinstance(e, AddBlockTraceEvent)]
 
     def digests(self) -> Any:
-        """Not available: the ledger half is the reapply-only placeholder until M7.4.25."""
+        """Not available: the ledger half is the envelope-only test fake, not M7.4.25's ledger."""
         raise NotImplementedError(
-            "the ported chain sink's era ledger is the reapply-only placeholder; ledger "
-            "digests need the Conway ledger of M7.4.25 (m7.4.25-shelley-ledger-glue)"
+            "the ported chain sink's era ledger is the EnvelopeOnlyEraLedger test fake; ledger "
+            "digests need the sink to run the Conway ledger of M7.4.25 (m7.4.25-shelley-ledger-glue)"
         )
 
     def close(self) -> None:

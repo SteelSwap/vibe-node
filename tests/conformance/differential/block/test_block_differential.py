@@ -394,7 +394,7 @@ def _invalid_blocks(sink: ChainSelSink) -> list[InvalidBlock]:
 
 
 def test_ledger_placeholder_premise_holds(chain: list[ChainBlock], meta: dict) -> None:
-    """The sink's era ledger is the reapply-only placeholder: the ``NewEpochState``
+    """The sink's era ledger is the envelope-only test fake: the ``NewEpochState``
     (UTxO, protocol parameters, pool distribution) stays the slot-0 one. That gives
     Haskell's verdicts on this chain only if what the header checks read from it
     does not change a verdict, which is asserted here from Haskell's own data so a
