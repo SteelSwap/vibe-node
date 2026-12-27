@@ -313,20 +313,38 @@ def test_a_linked_failure_at_any_point_of_a_store_lock_never_strands_it(
     driver left and the store closed; the last run, uncaught, ends the process with
     status 1 (TopLevel.hs:151-161).
     """
-    result = subprocess.run(
-        [sys.executable, str(_PROGRAM), str(seed), "150", str(tmp_path)],
-        capture_output=True,
-        text=True,
-        timeout=280,
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, str(_PROGRAM), str(seed), "150", str(tmp_path)],
+            capture_output=True,
+            text=True,
+            timeout=280,
+        )
+    except subprocess.TimeoutExpired as exc:
+        tail = (exc.stderr or b"").decode(errors="replace")[-6000:]  # bytes, even with text=True
+        pytest.fail(f"TIMING: the 280 s bound on the whole 150-run program tripped\n{tail}")
     err = result.stderr
-    assert "HUNG" not in err, err[-6000:]
-    assert "BROKEN" not in err, err[-6000:]
-    assert result.returncode == 1, err[-6000:]
+
+    def tagged(tag: str) -> str:
+        return next((ln for ln in err.splitlines() if ln.startswith(tag)), "")
+
+    # Each failure names the bound or check that tripped. HUNG and OVER-BOUND are wall-clock
+    # bounds, which a loaded machine can exceed without a stranded lock; BROKEN is a wrong
+    # outcome or a lock left held, whatever the load.
+    assert not tagged("HUNG"), (
+        f"the program's 10 s per-run watchdog tripped (a run did not end: a stranded lock "
+        f"or a stall): {tagged('HUNG')}\n{err[-6000:]}"
+    )
+    assert not tagged("OVER-BOUND"), (
+        f"TIMING: the plan's {EXIT_BOUND_S} s exit bound tripped: {tagged('OVER-BOUND')}"
+    )
+    assert not tagged("BROKEN"), f"a check failed: {tagged('BROKEN')}\n{err[-6000:]}"
+    assert result.returncode == 1, f"exit status {result.returncode}\n{err[-6000:]}"
     assert "ExceptionInLinkedThread 'crasher' ZeroDivisionError('boom')" in err, err[-6000:]
     worst = dict(kv.split("=") for kv in err.split("WORST ")[1].splitlines()[0].split())
     assert {"loop", "wait-lock", "wait-scan", "wait-maint", "close-waits"} <= set(worst), worst
-    assert all(float(t) < EXIT_BOUND_S for t in worst.values()), worst
+    over = {p: t for p, t in worst.items() if float(t) >= EXIT_BOUND_S}
+    assert not over, f"TIMING: the plan's {EXIT_BOUND_S} s exit bound tripped in {over}"
 
 
 # -- review: a throw at every eval-breaker point, as the registry's ``_throw_to`` delivers it ---

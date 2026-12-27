@@ -1,0 +1,6 @@
+module = "m7.8.16b"
+vnode = "VNODE-641"
+pr = [254, 259, 263, 268, 270]
+state = "merged"
+closes = []
+summary = "Masked delivery of linked failures, as GHC's mask/uninterruptibleMask and io-classes' bracket: part a (#254, VNODE-641) defers a linked failure while a thread is masked and delivers it at the unmask or at an interruptible wait (MaskedLock, masked sections); part c (#259, VNODE-663) makes ResourceRegistry.allocate masked, as allocateEither; part b (#263, VNODE-660) puts the ledger store's locks on MaskedLock, accepted by the 150-run-per-seed store-lock stress; the roll-in (#268) raises a deferred exception without a frame cycle; #270 shards the store's injection sweeps across xdist workers. The exception a bracket rethrows when a throw arrives during its release is m7.8.16c's."
