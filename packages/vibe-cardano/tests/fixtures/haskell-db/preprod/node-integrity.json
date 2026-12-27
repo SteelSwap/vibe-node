@@ -87,6 +87,23 @@
    "00003.primary": "14d207ab1f4fb0acf5050ae07398030adc2f4bf70a1cf66a1a60de56a88373b6",
    "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
   },
+  "inputs": {
+   "immutable": {
+    "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+    "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+    "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+    "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+    "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+    "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+    "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+    "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+    "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28",
+    "00003.chunk": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121",
+    "00003.primary": "774f641b02685bbbae31679ffa5c80193c0abc8fb8962364ac79717822b99a3c",
+    "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
+   },
+   "volatile": {}
+  },
   "opened_immutable_tip": {
    "headerHash": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
    "kind": "BlockPoint",
@@ -246,6 +263,19 @@
    "00003.primary": "14d207ab1f4fb0acf5050ae07398030adc2f4bf70a1cf66a1a60de56a88373b6",
    "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
   },
+  "inputs": {
+   "immutable": {
+    "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+    "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+    "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+    "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+    "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+    "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+    "00003.chunk": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121",
+    "00003.primary": "774f641b02685bbbae31679ffa5c80193c0abc8fb8962364ac79717822b99a3c"
+   },
+   "volatile": {}
+  },
   "opened_immutable_tip": {
    "headerHash": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
    "kind": "BlockPoint",
@@ -355,6 +385,23 @@
    "00003.chunk": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121",
    "00003.primary": "14d207ab1f4fb0acf5050ae07398030adc2f4bf70a1cf66a1a60de56a88373b6",
    "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
+  },
+  "inputs": {
+   "immutable": {
+    "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+    "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+    "00000.secondary": "41b2b451b1dd5b1a5371959451921cd13ee8d5d50ae00a85f147b5203f082e95",
+    "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+    "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+    "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+    "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+    "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+    "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28",
+    "00003.chunk": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121",
+    "00003.primary": "774f641b02685bbbae31679ffa5c80193c0abc8fb8962364ac79717822b99a3c",
+    "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
+   },
+   "volatile": {}
   },
   "opened_immutable_tip": {
    "headerHash": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
@@ -466,6 +513,23 @@
    "00003.primary": "14d207ab1f4fb0acf5050ae07398030adc2f4bf70a1cf66a1a60de56a88373b6",
    "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
   },
+  "inputs": {
+   "immutable": {
+    "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+    "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+    "00000.secondary": "d269bdaf156e6db9ab39dfc8f6a954497b07816c14ea88638fd668a02d91767c",
+    "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+    "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+    "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+    "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+    "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+    "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28",
+    "00003.chunk": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121",
+    "00003.primary": "774f641b02685bbbae31679ffa5c80193c0abc8fb8962364ac79717822b99a3c",
+    "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
+   },
+   "volatile": {}
+  },
   "opened_immutable_tip": {
    "headerHash": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
    "kind": "BlockPoint",
@@ -576,6 +640,23 @@
    "00003.primary": "14d207ab1f4fb0acf5050ae07398030adc2f4bf70a1cf66a1a60de56a88373b6",
    "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
   },
+  "inputs": {
+   "immutable": {
+    "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+    "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+    "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+    "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+    "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+    "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+    "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+    "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+    "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28",
+    "00003.chunk": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121",
+    "00003.primary": "774f641b02685bbbae31679ffa5c80193c0abc8fb8962364ac79717822b99a3c",
+    "00003.secondary": "4e6e8f39cef8dd494ad6a6e2eefde9a3e60d77bc88430e2320d027cce84e11c8"
+   },
+   "volatile": {}
+  },
   "opened_immutable_tip": {
    "headerHash": "45899e8002b27df291e09188bfe3aeb5397ac03546a7d0ead93aa2500860f1af",
    "kind": "BlockPoint",
@@ -662,6 +743,23 @@
    "00000.chunk": "08810e5218064eea175b66919024645ba47559bf4c815435bec8e833cdc8426f",
    "00000.primary": "16c57c5f185956f73b5aba8be6c81382429f9c968557af70296f0947e039f9b8",
    "00000.secondary": "6474d1f005eb085c1241b8548d217b2087a3411925851f656901aae55d7d20e9"
+  },
+  "inputs": {
+   "immutable": {
+    "00000.chunk": "192d199f5da59e396d6a385549d11803e4cb5ddeef26892f0e3ba071f54eab59",
+    "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+    "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+    "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+    "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+    "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+    "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+    "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+    "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28",
+    "00003.chunk": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121",
+    "00003.primary": "774f641b02685bbbae31679ffa5c80193c0abc8fb8962364ac79717822b99a3c",
+    "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
+   },
+   "volatile": {}
   },
   "opened_immutable_tip": {
    "headerHash": "1d031daf47281f69cd95ab929c269fd26b1434a56a5bbbd65b7afe85ef96b233",
@@ -786,6 +884,23 @@
    "00002.primary": "c3bbeee4fdf319c559fd3c1229e150d0502df98d490dec171e45c81889cc94b7",
    "00002.secondary": "63e159b97cb50ee063771d5bad11ddd650709bafc7cb74544aaca394c8a7a456"
   },
+  "inputs": {
+   "immutable": {
+    "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+    "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+    "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+    "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+    "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+    "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+    "00002.chunk": "decd0eba9d5a98effd871610d4de0919ff3ae2328ead3af4b97594ec4cd22d4c",
+    "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+    "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28",
+    "00003.chunk": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121",
+    "00003.primary": "774f641b02685bbbae31679ffa5c80193c0abc8fb8962364ac79717822b99a3c",
+    "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
+   },
+   "volatile": {}
+  },
   "opened_immutable_tip": {
    "headerHash": "b5a159c74ee9f0f184e48996e55b6c6f8966fac0699706e13a52da33f5a24453",
    "kind": "BlockPoint",
@@ -873,6 +988,23 @@
    "00000.primary": "e35a86854f21edd9f3519c6581ec6f45678e1488879610d9b0bfe04affb6eb15",
    "00000.secondary": "e837b760b825b28fcf2031893d000dbeaa9af83c528def9c3a2c5dc47a34e4ed"
   },
+  "inputs": {
+   "immutable": {
+    "00000.chunk": "49ef621e04163c2090d3eae5a62df6de2cdd99d2f19d741f63c7b3674c05782b",
+    "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+    "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+    "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+    "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+    "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+    "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+    "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+    "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28",
+    "00003.chunk": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121",
+    "00003.primary": "774f641b02685bbbae31679ffa5c80193c0abc8fb8962364ac79717822b99a3c",
+    "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
+   },
+   "volatile": {}
+  },
   "opened_immutable_tip": {
    "headerHash": "9ad7ff320c9cf74e0f5ee78d22a85ce42bb0a487d0506bf60cfb5a91ea4497d2",
    "kind": "BlockPoint",
@@ -882,6 +1014,110 @@
    "headerHash": "9ad7ff320c9cf74e0f5ee78d22a85ce42bb0a487d0506bf60cfb5a91ea4497d2",
    "kind": "BlockPoint",
    "slot": 0
+  },
+  "rc": 130,
+  "volatile": {
+   "blocks-0.dat": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+ },
+ {
+  "case": "imm-body-0-2",
+  "description": "a byte of chunk 0 block 2's update-proposal signature bumped (body only)",
+  "events": [
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "0",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "block": "9972ffaee13b4afcf1a133434161ce25e8ecaf34b7a76e06b0c642125cf911a9@2163",
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.InvalidChunkFile.ChunkErrCorrupt"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.InvalidChunkFile"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.RewriteSecondaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewriteSecondaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.RewritePrimaryIndex"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.RewritePrimaryIndex"
+   },
+   {
+    "data": {
+     "chunkNo": "0",
+     "kind": "TraceImmutableDBEvent.ValidatedChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.ValidatedChunk"
+   },
+   {
+    "data": {
+     "finalChunk": "3",
+     "initialChunk": "1",
+     "kind": "TraceImmutableDBEvent.StartedValidatingChunk"
+    },
+    "ns": "ImmDbEvent.ChunkValidation.StartedValidatingChunk"
+   },
+   {
+    "data": {
+     "actualPrevHash": "\\\u0099\u0099\u00c1\u00e6\u00ba\u000f*\u00d1\u00b8\u00c8\\\u00f7\u00c0\u00a6f=\u00dd\u0081\u00e4XJ\u0093\u0004\u001d\u00af\u0087\u00de\u00b82]:",
+     "expectedPrevHash": "\u001d\u0003\u001d\u00afG(\u001fi\u00cd\u0095\u00ab\u0092\u009c&\u009f\u00d2k\u00144\u00a5j[\u00bb\u00d6[z\u00fe\u0085\u00ef\u0096\u00b23",
+     "kind": "ChunkFileDoesntFit"
+    },
+    "ns": "ImmDbEvent.ChunkFileDoesntFit"
+   },
+   {
+    "data": {
+     "blockNo": "1",
+     "chunkNo": "0",
+     "immTip": "1d031daf47281f69cd95ab929c269fd26b1434a56a5bbbd65b7afe85ef96b233",
+     "kind": "ValidatedLastLocation"
+    },
+    "ns": "ImmDbEvent.ValidatedLastLocation"
+   }
+  ],
+  "immutable": {
+   "00000.chunk": "08810e5218064eea175b66919024645ba47559bf4c815435bec8e833cdc8426f",
+   "00000.primary": "16c57c5f185956f73b5aba8be6c81382429f9c968557af70296f0947e039f9b8",
+   "00000.secondary": "6474d1f005eb085c1241b8548d217b2087a3411925851f656901aae55d7d20e9"
+  },
+  "inputs": {
+   "immutable": {
+    "00000.chunk": "c034ddb5ec7dd862eede59bb04dcc07e0482cb6bd3d89083666accf96993dd2b",
+    "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+    "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+    "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+    "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+    "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+    "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+    "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+    "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28",
+    "00003.chunk": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121",
+    "00003.primary": "774f641b02685bbbae31679ffa5c80193c0abc8fb8962364ac79717822b99a3c",
+    "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
+   },
+   "volatile": {}
+  },
+  "opened_immutable_tip": {
+   "headerHash": "1d031daf47281f69cd95ab929c269fd26b1434a56a5bbbd65b7afe85ef96b233",
+   "kind": "BlockPoint",
+   "slot": 2
+  },
+  "opened_tip": {
+   "headerHash": "1d031daf47281f69cd95ab929c269fd26b1434a56a5bbbd65b7afe85ef96b233",
+   "kind": "BlockPoint",
+   "slot": 2
   },
   "rc": 130,
   "volatile": {
@@ -961,6 +1197,23 @@
    "00000.primary": "e35a86854f21edd9f3519c6581ec6f45678e1488879610d9b0bfe04affb6eb15",
    "00000.secondary": "f3255e670ad921d2f2828ef8e9209271ab12499e76e272b25fa37de057723884"
   },
+  "inputs": {
+   "immutable": {
+    "00000.chunk": "f65a037f8a071d80a10bb5490ba9f051b32a7709c6c12fd72da8169d67705afc",
+    "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+    "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+    "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+    "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+    "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+    "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+    "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+    "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28",
+    "00003.chunk": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121",
+    "00003.primary": "774f641b02685bbbae31679ffa5c80193c0abc8fb8962364ac79717822b99a3c",
+    "00003.secondary": "be4131f589000a4a7ebc30c179c76f4dd0afcdd448568926ad6c3bf497d37cae"
+   },
+   "volatile": {}
+  },
   "opened_immutable_tip": {
    "headerHash": "26b56687eff693e01350d1d21bd1ce902bb219c3b20e4e1faa78b4b691546a38",
    "kind": "BlockPoint",
@@ -987,6 +1240,12 @@
    "00000.chunk": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
    "00000.primary": "957b88b12730e646e0f33d3618b77dfa579e8231e3c59c7104be7165611c8027",
    "00000.secondary": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "inputs": {
+   "immutable": {},
+   "volatile": {
+    "blocks-0.dat": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b"
+   }
   },
   "opened_immutable_tip": {
    "kind": "GenesisPoint"
@@ -1070,6 +1329,22 @@
    "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
    "00002.primary": "9ed1622afe7627370cdf9b97cb9dfdca2d745387973638f50cca5474e007c4c0",
    "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28"
+  },
+  "inputs": {
+   "immutable": {
+    "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+    "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+    "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+    "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+    "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+    "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+    "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+    "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+    "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28"
+   },
+   "volatile": {
+    "blocks-0.dat": "63040b6804de8cf98aece93722f97be55064d3bddbec2b7445ecd7015d874121"
+   }
   },
   "opened_immutable_tip": {
    "headerHash": "e9ba4909cb36195b58de9a27246e430c602219de9d79d5307bd47423494143ba",
@@ -1165,6 +1440,22 @@
    "00002.primary": "9ed1622afe7627370cdf9b97cb9dfdca2d745387973638f50cca5474e007c4c0",
    "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28"
   },
+  "inputs": {
+   "immutable": {
+    "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+    "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+    "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+    "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+    "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+    "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+    "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+    "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+    "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28"
+   },
+   "volatile": {
+    "blocks-0.dat": "3bb8b6d7a47831bb19e4b0260c1fa0fa2c8d06bf270ff7d0fdcdb2430c755da4"
+   }
+  },
   "opened_immutable_tip": {
    "headerHash": "e9ba4909cb36195b58de9a27246e430c602219de9d79d5307bd47423494143ba",
    "kind": "BlockPoint",
@@ -1258,6 +1549,22 @@
    "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
    "00002.primary": "9ed1622afe7627370cdf9b97cb9dfdca2d745387973638f50cca5474e007c4c0",
    "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28"
+  },
+  "inputs": {
+   "immutable": {
+    "00000.chunk": "836a1ba1c349e99dbaa470029dd5cd7260013084759bc5f8df4bcbbd18c7250b",
+    "00000.primary": "c9f5fdd0130909b44faabc6d5b052aa2434ba879fe50bbcd17d169701841f917",
+    "00000.secondary": "78712484b1036062ec5f9a571ffdb1fb9fbe96588aecf7bf662d198f5d490dfb",
+    "00001.chunk": "d2c9ff8b9dfea76b1d9db33e2c36c37c5ad19f1ca4c1eda1580364854d51ca00",
+    "00001.primary": "ff24c9d93e2d2d515e06608ad3521dee192c713ad6e30687bd900a3be3cd560d",
+    "00001.secondary": "0c82ea9eb89d957696da39104cdb3df27e8bfa12e0817a4a3a003120e6eb6958",
+    "00002.chunk": "b1bed1567f849baab2b99143cb612d0a8bd0e30e0eb26362e45248beb40f01c5",
+    "00002.primary": "1871323c815621d372b54d07613e65f7d798e9136bf7c693b7ce00465c647b0b",
+    "00002.secondary": "59da85027655245e40af15cbaa0af656dbcea3985ab6022580642a777e149b28"
+   },
+   "volatile": {
+    "blocks-0.dat": "d275b329cdf63f107037726bda4c22f69c117deba384a809016a5c94db07a599"
+   }
   },
   "opened_immutable_tip": {
    "headerHash": "e9ba4909cb36195b58de9a27246e430c602219de9d79d5307bd47423494143ba",

@@ -30,6 +30,11 @@ What the cases show (Haskell's verdicts):
 * ``imm-sig-*`` / ``imm-magic-0-1``: a bumped block-signature byte or header
   protocol magic fails the check: ``ChunkErrCorrupt`` truncates the chunk at
   the block and the later chunks go.
+* ``imm-body-0-2``: a bumped body byte (the update proposal's signature; the
+  header, its signature and its hash intact) fails ``blockMatchesHeader``
+  (the header's ``proofUpdate``, Byron/Ledger/Integrity.hs:63-68,
+  cardano-ledger Cardano/Chain/Block/Validation.hs:307-328): truncated there
+  the same way.
 * ``imm-ebb-prev-hash``: a corrupted EBB still passes (Haskell cannot check
   an EBB, Byron/Ledger/Integrity.hs:58-68); the chunk is truncated after it
   because the next block no longer lines up (``ChunkErrHashMismatch``).
@@ -84,17 +89,34 @@ def vectors() -> dict[str, dict[str, Any]]:
 CASES = {c.id: c for c in cases()}
 
 
+def _sha256s(files: dict[str, bytes]) -> dict[str, str]:
+    return {k: hashlib.sha256(v).hexdigest() for k, v in sorted(files.items())}
+
+
 def test_every_case_has_a_vector() -> None:
-    """The frozen capture and the cases are the same set (no stale capture)."""
+    """The frozen capture and the cases are the same set, and each case
+    rebuilds byte for byte the database Haskell opened (the capture hashed
+    every input file it wrote), so a drift in the cases cannot pass against
+    a stale capture.
+    """
     assert set(vectors()) == set(CASES)
-    assert len(CASES) == 13
+    assert len(CASES) == 14
+    for case_id, case in CASES.items():
+        want = vectors()[case_id]["inputs"]
+        assert want == {
+            "immutable": _sha256s(case.immutable),
+            "volatile": _sha256s(case.volatile),
+        }, case_id
 
 
 @pytest.fixture
 def node_byron(monkeypatch: pytest.MonkeyPatch) -> Any:
     """The node's Byron set-up: the codec config registered as ``run_node``
     registers it, and the storage config's Byron entry from the preprod
-    configuration (``node_byron_block_config``).
+    configuration (``node_byron_block_config``). The NodeConfig's own
+    ``network_magic`` and ``security_param`` differ from preprod's (42, 7):
+    both values must come from the Byron genesis (Byron/Node.hs:255-257,
+    Byron/Ledger/Config.hs:59-66).
     """
     from vibe.cardano.consensus.byron.serialisation import ByronCodecConfig
     from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
@@ -104,8 +126,8 @@ def node_byron(monkeypatch: pytest.MonkeyPatch) -> Any:
 
     npc = build_node_configuration(["run", "--config", str(PREPROD_CONFIG)]).protocol_config
     cfg = NodeConfig(
-        network_magic=1,
-        security_param=2160,
+        network_magic=42,
+        security_param=7,
         cardano_protocol_params=read_cardano_protocol_params(npc),
     )
     byron = node_byron_block_config(cfg)

@@ -63,17 +63,17 @@ Still pending on the devnet and the preview host: the m7.int.c1 rehearsal, db-an
 
 The interim Byron case is gone. `node/run.py` builds the Byron `BlockConfig` once from the Byron genesis (`node_byron_block_config`, as `protocolInfoByron` builds `ByronStorageConfig (mkByronConfig compactedGenesisConfig ...)`: the genesis protocol magic and `10 k` epoch slots) and passes it to both stores. `node_check_integrity` now answers the M7.3.8d `verify_block_integrity` for disk tags 0 and 1, with an EBB always passing, as Haskell's Byron `nodeCheckIntegrity` does. `ByronBlockNotSupported` no longer comes out of the integrity path; the decoder path keeps it where no Byron epoch size is registered.
 
-db-analyser could not be the oracle here: it opens with `const True`. So the oracle is cardano-node 11.2.4 itself. `capture_byron_node_integrity.py` gives it 13 preprod Byron databases with no `clean` marker, so it opens the ChainDB with `ValidateAllChunks` and `ValidateAll` and the real check. It freezes the trace, the tips and the files to `tests/fixtures/haskell-db/preprod/node-integrity.json`. `test_byron_node_integrity.py` opens the same databases through the node's openers and matches all 13 cases:
+db-analyser could not be the oracle here: it opens with `const True`. So the oracle is cardano-node 11.2.4 itself. `capture_byron_node_integrity.py` gives it 14 preprod Byron databases with no `clean` marker, so it opens the ChainDB with `ValidateAllChunks` and `ValidateAll` and the real check. It freezes the trace, the tips and the files to `tests/fixtures/haskell-db/preprod/node-integrity.json`. `test_byron_node_integrity.py` opens the same databases through the node's openers and matches all 14 cases:
 
 ```mermaid
 flowchart LR
-    A["preprod Byron chunks (Haskell-written)"] --> B["13 mutated databases"]
+    A["preprod Byron chunks (Haskell-written)"] --> B["14 mutated databases"]
     B --> H["cardano-node 11.2.4 open (pinned image, --network none)"]
     B --> V["vibe node openers + Byron BlockConfig"]
     H --> J["node-integrity.json: events, tips, file SHA-256"]
     V --> C{"same?"}
     J --> C
-    C -- "13 / 13" --> OK["kept / truncated as Haskell"]
+    C -- "14 / 14" --> OK["kept / truncated as Haskell"]
 ```
 
 | Case | Haskell's verdict |
@@ -81,10 +81,13 @@ flowchart LR
 | every `.secondary` removed | all 46 blocks checked and kept; indexes rebuilt byte-equal |
 | CRC changed on the EBB, a main block, the last block | kept; secondary index rewritten |
 | block-signature byte bumped (chunk 0, chunk 2); protocol magic bumped | `ChunkErrCorrupt` at the block; later chunks removed |
+| a body byte bumped (chunk 0 block 2's update-proposal signature; header intact) | `ChunkErrCorrupt` at the block (`blockMatchesHeader` fails on the update proof); later chunks removed |
 | a byte of the genesis EBB's previous hash bumped | EBB kept; `ChunkErrHashMismatch` at the next block |
 | VolatileDB: chunk 0 (EBB first), chunk 3, a bumped signature, a bumped magic | all kept; or `Truncate (BlockCorruptedErr)` at the block |
 
 Four planted mutants of the wiring (always `True`, always `False`, the wrong protocol magic, an EBB that fails) each break between 5 and 13 of these comparisons.
+
+The adversarial review then planted four more, and the tests grew to catch each one (all now fail). Dropping the body check (`blockMatchesHeader`): no case changed a body until `imm-body-0-2` was added, captured from cardano-node 11.2.4 like the others. Reverting the node's call site to no Byron config: a test now drives `_legacy_open_chain_db_and_ledger` and checks that both openers get the same `ByronBlockConfig(1, 21600)`. Building the config from the NodeConfig's magic and `k` instead of the Byron genesis: the tests now give the NodeConfig 42 and 7. A drift in the cases: the capture now records every input file's SHA-256 (`inputs`), and the test rebuilds each case and compares. The 13 earlier results came out unchanged in the recapture.
 
 | Issue | Fix |
 |---|---|

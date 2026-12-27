@@ -20,7 +20,9 @@ network (``--network none``); the socket inside the container. The database
 has no ``clean`` marker, so the ChainDB opens with ``ValidateAllChunks`` /
 ``ValidateAll`` (``ensureValidateAll``, Node.hs:516-522). Once the node
 traces ``OpenedDB`` it is stopped with ``SIGINT``. Recorded per case: the
-exit code, the ImmutableDB and VolatileDB trace events of the open (not the
+SHA-256 of every input file written before the run (``inputs``, so the test
+can tell the frozen result belongs to the database it rebuilds), the exit
+code, the ImmutableDB and VolatileDB trace events of the open (not the
 cache's, not the close's), the tips ``OpenedImmutableDB`` and ``OpenedDB``
 report, and the SHA-256 of every file left in ``immutable/`` and
 ``volatile/``.
@@ -110,7 +112,12 @@ def node_config() -> dict[str, Any]:
 TOPOLOGY = {"localRoots": [], "publicRoots": [], "useLedgerAfterSlot": -1}
 
 
+INPUTS = "inputs.json"
+"""Per case, the SHA-256 of the input files as written (in ``--work``)."""
+
+
 def write_cases(work: Path) -> None:
+    inputs: dict[str, dict[str, dict[str, str]]] = {}
     for case in cases():
         db = work / "cases" / case.id / "db"
         for sub, files in (("immutable", case.immutable), ("volatile", case.volatile)):
@@ -118,6 +125,9 @@ def write_cases(work: Path) -> None:
             for file_name, data in files.items():
                 (db / sub / file_name).write_bytes(data)
         (db / "protocolMagicId").write_text(str(PREPROD_NETWORK_MAGIC))
+        # Hashed from disk, before the node touches them.
+        inputs[case.id] = {sub: files_left(db / sub) for sub in ("immutable", "volatile")}
+    (work / INPUTS).write_text(json.dumps(inputs, indent=1, sort_keys=True) + "\n")
     (work / "cfg").mkdir()
     (work / "cfg" / "config.json").write_text(json.dumps(node_config(), indent=1) + "\n")
     (work / "cfg" / "topology.json").write_text(json.dumps(TOPOLOGY) + "\n")
@@ -213,6 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.assemble_only:
         write_cases(work)
         run(toolbox.image, work, args.name, args.memory, args.timeout)
+    inputs = json.loads((work / INPUTS).read_text())
     rows = []
     for case in cases():
         out = work / "out" / case.id
@@ -221,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
             {
                 "case": case.id,
                 "description": case.description,
+                "inputs": inputs[case.id],
                 "rc": int(out.with_suffix(".rc").read_text()),
                 **parse_log(out.with_suffix(".log").read_text()),
                 "immutable": files_left(db / "immutable"),

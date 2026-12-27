@@ -31,8 +31,9 @@ ouroboros-consensus-cardano Byron/Node.hs:333; Byron/Ledger/Integrity.hs:
 22-68) verifies a main block's signature, its header's protocol magic and
 its body against the header's proof; an EBB has nothing to verify and is
 always ``True``. The mutations aim at exactly those: the CRC alone (the
-block is intact), a signature byte, the unsigned protocol magic, an EBB
-header byte. Offsets come from Haskell's secondary index and ``cbor2``
+block is intact), a signature byte, the unsigned protocol magic, a body
+byte the header's proof covers (``blockMatchesHeader``), an EBB header
+byte. Offsets come from Haskell's secondary index and ``cbor2``
 (no code under test).
 """
 
@@ -95,6 +96,31 @@ def protocol_magic_offset(chunk: int, i: int) -> int:
     return h + 1
 
 
+def update_signature_offset(chunk: int, i: int) -> int:
+    """The chunk offset of the middle byte of the update proposal's
+    signature in main block ``i``'s body (the body's fourth item is the
+    update payload ``[[proposal], votes]``; a proposal's seventh item its
+    64-byte ``upSignature``, cardano-ledger Cardano/Chain/Update/Proposal.hs
+    ``decCBOR``). Preprod's Byron blocks carry no transactions; chunk 0
+    block 2 carries this proposal. The block still decodes and its header
+    (hence its signature and hash) is untouched, but the header's
+    ``proofUpdate`` no longer equals the payload's hash
+    (``validateHeaderMatchesBody``, cardano-ledger
+    Cardano/Chain/Block/Validation.hs:307-328), so ``blockMatchesHeader``
+    fails (Byron/Ledger/Integrity.hs:63-68).
+    """
+    start, end = spans(chunk)[i]
+    block = fixture_files()[name(chunk, "chunk")][start:end]
+    tag, blk = cbor2.loads(block)
+    assert tag == 1
+    sig = blk[1][3][0][0][6]
+    assert isinstance(sig, bytes) and len(sig) == 64
+    at = block.find(b"\x58\x40" + sig)
+    assert at > 0 and block.find(b"\x58\x40" + sig, at + 1) == -1
+    assert at > entries(chunk)[i].header_offset + entries(chunk)[i].header_size
+    return start + at + 2 + 32
+
+
 def ebb_prev_hash_offset() -> int:
     """The chunk offset of a byte of the genesis EBB's previous hash (its
     header's second item, 32 bytes): the EBB still decodes, its header hash
@@ -152,6 +178,7 @@ def cases() -> list[Case]:
     """Every case, in capture order."""
     sig_02, sig_27 = signature_offset(0, 2), signature_offset(2, 7)
     magic_01 = protocol_magic_offset(0, 1)
+    body_02 = update_signature_offset(0, 2)
     ebb_prev = ebb_prev_hash_offset()
     # The VolatileDB file is chunk 3's bytes, so chunk offsets are file offsets.
     vol_sig_35 = signature_offset(3, 5)
@@ -198,6 +225,12 @@ def cases() -> list[Case]:
             "imm-magic-0-1",
             "chunk 0 block 1's header protocol magic bumped (1 to 2)",
             _imm(CHUNKS, lambda f: bump_chunk(f, 0, magic_01)),
+            {},
+        ),
+        Case(
+            "imm-body-0-2",
+            "a byte of chunk 0 block 2's update-proposal signature bumped (body only)",
+            _imm(CHUNKS, lambda f: bump_chunk(f, 0, body_02)),
             {},
         ),
         Case(
