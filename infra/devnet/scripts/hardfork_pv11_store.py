@@ -34,6 +34,12 @@ or after the slot) at three blocks:
 * ``before``: the last block before ``B`` (the end of the epoch);
 * ``after``: the first block at or after ``B``.
 
+It also stores a ``start`` snapshot: the last block before the committee epoch
+``a`` (the chain's first block if ``a`` is epoch 0), so that one replay from
+``start`` to the enacting boundary's ``after`` covers every governance
+transaction of the scenario and all three boundaries (committee enacted,
+ratified, enacted).
+
 Output in ``--out``: ``env/`` (the configuration and genesis files only, no
 key), ``snapshot/<slot>_db-analyser`` for each stored block, ``chain-db/``
 (the ImmutableDB, enough to replay every snapshot with db-analyser) and
@@ -169,6 +175,17 @@ def main() -> int:
                     "tick_slot": None if role == "after" else e * epoch_length,
                 }
             )
+    a_slot = int(facts["committee_epoch"]) * epoch_length
+    start = max([s for s in slots if s < a_slot], default=slots[0])
+    if start not in stored:
+        fresh_copy(a.db, work)
+        r = run("db-analyser", "--db", str(work), "--config", str(config),
+                "--store-ledger", str(start))  # fmt: skip
+        m = re.search(r"Snapshot stored at SlotNo (\d+)", r)
+        if not m or int(m.group(1)) != start:
+            raise RuntimeError(f"db-analyser did not store a snapshot at {start}:\n{r}")
+        stored[start] = f"{start}_db-analyser"
+        shutil.copytree(work / "ledger" / stored[start], snap / stored[start])
     shutil.rmtree(work, ignore_errors=True)
     meta = {
         "epoch_length": epoch_length,
@@ -176,6 +193,7 @@ def main() -> int:
         "boundaries": {k: {"epoch": e, "slot": e * epoch_length} for k, e in boundaries.items()},
         "governance": facts,
         "block_slots": slots,
+        "start": {"tip_slot": start, "snapshot": stored[start]},
         "cases": cases,
     }
     (out / "chain.json").write_text(json.dumps(meta, indent=2) + "\n")

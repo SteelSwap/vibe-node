@@ -1567,7 +1567,13 @@ runs are in `results/m7.0.14/`.
 
 ## The PV 10 to 11 hard fork (`hardfork_pv11.sh`, M7.0.12)
 
-*Status: written, waiting for its first host run.* The Haskell-side evidence
+*Status: passed on the devnet host (2026-12-27): ratified into epoch 3,
+enacted into epoch 4, protocol version 11.0 on both nodes; the run is in
+`tests/conformance/vectors/ledger/hardfork-pv11`
+(`python -m vibe.tools.oracle.hardfork_pv11_vectors --adopt DIR
+--toolbox-image-id ID`, then `--replay`), and vibe's replay of it is checked
+against db-analyser's snapshots in
+`tests/conformance/differential/block/test_preview_replay.py`.* The Haskell-side evidence
 for a hard fork that the ledger itself enacts (M7.4.23 HARDFORK, M7.4.17
 RATIFY; Plane VNODE-689). On the `conway` profile the two Haskell 11.2.4 nodes
 go through the whole Conway governance path from protocol version 10.0 to
@@ -1589,9 +1595,10 @@ sequenceDiagram
     participant N as haskell-node-1 (cardano-cli 11.7)
     Note over S,N: epoch a
     S->>N: UpdateCommittee proposal (3 new cold keys, threshold 0.6)
-    S->>N: 3 hot-key authorisation certificates
     S->>N: Yes votes: 3 DReps, 3 SPOs
-    Note over S,N: epoch a+2: committee enacted
+    Note over S,N: epoch a+1 (proposal still pending)
+    S->>N: 3 hot-key authorisation certificates
+    Note over S,N: epoch a+2: committee enacted, all three Active and MemberAuthorized
     S->>N: HardForkInitiation to 11.0
     S->>N: Yes votes: 3 DReps, 3 SPOs, 3 committee members
     Note over S,N: epoch a+3 (ratify boundary)
@@ -1601,8 +1608,16 @@ sequenceDiagram
     S->>S: stop the nodes; db-analyser --store-ledger (hardfork_pv11_store.py)
 ```
 
-The thresholds it relies on, with their Haskell source, are in the script's
-header comment. Before any transaction the script saves the `--help` text of
+The hot keys are authorised in epoch a+1, not a: every epoch boundary keeps
+only the committee state of the members it leaves in place
+(`updateCommitteeState`, Rules/Epoch.hs:350, :426-430, after enactment), so an
+authorisation made in epoch a is dropped at a's own boundary and the committee's
+votes are then refused (`VotersDoNotExist`). The proposals' anchor
+(`anchor.txt`) is served inside the run by a `python3 -m http.server` container
+on the compose network, as cardano-testnet's governance tests serve theirs
+(`serveFilesWhile`): cardano-cli 11.7's `transaction build` downloads every
+proposal's anchor and checks its hash. The thresholds it relies on, with their
+Haskell source, are in the script's header comment. Before any transaction the script saves the `--help` text of
 every `cardano-cli` subcommand it uses (`cli-help/`) and stops if one lacks a
 flag it passes; `cli-commands.txt` lists every command line it ran. All votes
 of an action go in during the action's own epoch, so the boundaries are known
@@ -1619,7 +1634,9 @@ image with no network. For each boundary it stores the ledger
 (`db-analyser --store-ledger`) at three blocks: `early` (at or before 4k/f
 slots into the epoch before the boundary, no reward update yet, the
 epoch-boundary vectors' convention), `before` (the epoch's last block) and
-`after` (the first block past the boundary). Everything lands in
+`after` (the first block past the boundary), and once more at `start`, the last
+block before the committee epoch, so one replay from `start` crosses every
+governance transaction and all three boundaries. Everything lands in
 `$DEVNET_LOG_DIR/<project>.hf-pv11/`:
 
 | File | What it is |
