@@ -19,6 +19,9 @@ Evidence (frozen, Haskell-written; no live oracle):
   ``decodeDiskDep``) gives for those bytes, and its hash is the index's
   ``headerHash``;
 * the three block shapes give the same header;
+* the raw block is decoded in full (``decodeFull``: truncated or trailing
+  bytes fail) at its own era's ``eraProtVerLow`` (a Conway block whose
+  aux-data map repeats an index fails, as ``decodeIntMap`` does from version 9);
 * a preprod Byron block in a decoded hard fork block gives Byron's
   ``getHeader``; a raw Byron ``CardanoBlock`` raises ``ByronBlockNotSupported``
   (DEFER-LOW) and a Dijkstra one ``UnsupportedEra``.
@@ -26,15 +29,17 @@ Evidence (frozen, Haskell-written; no live oracle):
 
 from __future__ import annotations
 
+import io
 import struct
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import cbor2
 import pytest
 
 from vibe.cardano.binary.decoder import decode_full
-from vibe.cardano.binary.decoding import DecoderError, Version
+from vibe.cardano.binary.decoding import DecoderError, DecoderErrorLeftover, Version
 from vibe.cardano.consensus.byron import serialisation as bs
 from vibe.cardano.consensus.hardfork.cardano.eras import (
     ByronBlockNotSupported,
@@ -206,3 +211,50 @@ def test_undecodable_era_block_raises_decoder_error(
     _b, blk = shelley_based[-1]
     with pytest.raises(DecoderError):
         _get_header(CardanoBlock(blk.era_index, blk.raw[:-1]))
+
+
+def test_era_block_with_trailing_bytes_raises_leftover(
+    shelley_based: list[tuple[IndexedBlock, CardanoBlock]],
+) -> None:
+    """``decodeFull`` over the era block: bytes after it are ``DecoderErrorLeftover``."""
+    _b, blk = shelley_based[-1]
+    with pytest.raises(DecoderErrorLeftover):
+        _get_header(CardanoBlock(blk.era_index, blk.raw + b"\x00"))
+
+
+def test_raw_block_is_decoded_at_the_eras_prot_ver_low(
+    shelley_based: list[tuple[IndexedBlock, CardanoBlock]],
+) -> None:
+    """A Conway block whose aux-data map repeats an index has no header.
+
+    ``decodeShelleyBlock`` runs at Conway's ``eraProtVerLow`` (9), where
+    ``decodeIntMap`` rejects a repeated key ("Final number of elements ...",
+    cardano-ledger-binary Decoder.hs:848-868); below 9 the last entry wins, so
+    a decode at any other era's version would give a header here.
+    """
+    blk = next(
+        blk
+        for _b, blk in shelley_based
+        if blk.era_index == 6 and _split_items(blk.raw)[3][:1] == b"\xa1"
+    )
+    header, bodies, wits, aux, is_valid = _split_items(blk.raw)
+    entry = aux[1:]  # the one ``index: aux data`` pair of a definite map of one
+    raw = b"\x85" + header + bodies + wits + b"\xa2" + entry + entry + is_valid
+    assert _get_header(CardanoBlock(6, blk.raw)).era_index == 6
+    with pytest.raises(DecoderError, match="Final number of elements"):
+        _get_header(CardanoBlock(6, raw))
+
+
+def _split_items(era_block: bytes) -> list[bytes]:
+    """The original bytes of each item of a definite CBOR array of at most 23 items."""
+    assert 0x80 <= era_block[0] <= 0x97
+    n = era_block[0] - 0x80
+    out, offset = [], 1
+    for _ in range(n):
+        with io.BytesIO(era_block[offset:]) as f:
+            cbor2.CBORDecoder(f).decode()
+            size = f.tell()
+        out.append(era_block[offset : offset + size])
+        offset += size
+    assert offset == len(era_block)
+    return out
