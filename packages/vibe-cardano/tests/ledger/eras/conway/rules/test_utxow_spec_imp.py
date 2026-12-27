@@ -70,8 +70,8 @@ which is Haskell's.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Iterator, Mapping, Sequence
+from typing import TYPE_CHECKING, Any
 
 import cbor2
 import pytest
@@ -92,9 +92,11 @@ from vibe.cardano.ledger.eras.conway.rules.utxo import UtxosFailure
 from vibe.cardano.ledger.eras.conway.rules.utxos import CollectErrors
 from vibe.cardano.ledger.eras.conway.tx_info import BabbageContextError
 
-from .....plutus.ledger import phase2_fixture as F
 from ._imp import Key, TxImp, cset, h32
 from .test_utxo_spec_imp import ledger_accepts, ledger_fails, utxo_failure
+
+if TYPE_CHECKING:
+    from .....plutus.ledger import phase2_fixture as F
 
 V1, V2, V3 = Language.PlutusV1, Language.PlutusV2, Language.PlutusV3
 LANGS = (V1, V2, V3)
@@ -106,33 +108,75 @@ DATUM = PlutusInteger(3)
 """``spendDatum`` of ``redeemerSameAsDatum`` and ``alwaysSucceedsWithDatum`` (``P.I 3``)."""
 
 
+def _fixture() -> Any:
+    """``plutus/ledger/phase2_fixture``, imported when a test first needs it.
+
+    Not at module level: with ``--import-mode=importlib`` and the default testpaths, the
+    root ``tests/`` takes the name ``tests``, so ``tests.plutus`` is not importable yet
+    when this file is collected (``test_utxo_spec_imp.py`` imports it the same way).
+    """
+    from .....plutus.ledger import phase2_fixture
+
+    return phase2_fixture
+
+
 def _s(lang: Language, body: str) -> F.Script:
     version = "1.1.0" if lang == V3 else "1.0.0"
-    return F.Script.from_uplc(lang, f"(program {version} {body})")
+    return _fixture().Script.from_uplc(lang, f"(program {version} {body})")
+
+
+class _Scripts(Mapping[Language, "F.Script"]):
+    """A language-to-script table, parsed on first use (see :func:`_fixture`)."""
+
+    def __init__(self, bodies: dict[Language, str]) -> None:
+        self._bodies = bodies
+        self._built: dict[Language, F.Script] | None = None
+
+    def _table(self) -> dict[Language, F.Script]:
+        if self._built is None:
+            self._built = {lang: _s(lang, body) for lang, body in self._bodies.items()}
+        return self._built
+
+    def __getitem__(self, lang: Language) -> F.Script:
+        return self._table()[lang]
+
+    def __iter__(self) -> Iterator[Language]:
+        return iter(self._bodies)
+
+    def __len__(self) -> int:
+        return len(self._bodies)
 
 
 #: ``alwaysSucceedsWithDatum`` (spending) and ``alwaysSucceedsNoDatum`` (other purposes).
-SUCCEEDS = {
-    V1: _s(V1, "(lam d (lam r (lam ctx (con unit ()))))"),
-    V2: _s(V2, "(lam d (lam r (lam ctx (con unit ()))))"),
-    V3: _s(V3, "(lam ctx (con unit ()))"),
-}
-SUCCEEDS_NO_DATUM = {
-    V1: _s(V1, "(lam r (lam ctx (con unit ())))"),
-    V2: _s(V2, "(lam r (lam ctx (con unit ())))"),
-    V3: SUCCEEDS[V3],
-}
+SUCCEEDS = _Scripts(
+    {
+        V1: "(lam d (lam r (lam ctx (con unit ()))))",
+        V2: "(lam d (lam r (lam ctx (con unit ()))))",
+        V3: "(lam ctx (con unit ()))",
+    }
+)
+SUCCEEDS_NO_DATUM = _Scripts(
+    {
+        V1: "(lam r (lam ctx (con unit ())))",
+        V2: "(lam r (lam ctx (con unit ())))",
+        V3: "(lam ctx (con unit ()))",  # alwaysSucceedsNoDatum is SUCCEEDS[V3] at V3
+    }
+)
 #: ``alwaysFailsWithDatum`` and ``alwaysFailsNoDatum``.
-FAILS = {
-    V1: _s(V1, "(lam d (lam r (lam ctx (error))))"),
-    V2: _s(V2, "(lam d (lam r (lam ctx (error))))"),
-    V3: _s(V3, "(lam ctx (error))"),
-}
-FAILS_NO_DATUM = {
-    V1: _s(V1, "(lam r (lam ctx (error)))"),
-    V2: _s(V2, "(lam r (lam ctx (error)))"),
-    V3: FAILS[V3],
-}
+FAILS = _Scripts(
+    {
+        V1: "(lam d (lam r (lam ctx (error))))",
+        V2: "(lam d (lam r (lam ctx (error))))",
+        V3: "(lam ctx (error))",
+    }
+)
+FAILS_NO_DATUM = _Scripts(
+    {
+        V1: "(lam r (lam ctx (error)))",
+        V2: "(lam r (lam ctx (error)))",
+        V3: "(lam ctx (error))",  # alwaysFailsNoDatum is FAILS[V3] at V3
+    }
+)
 
 lang_each = pytest.mark.parametrize("lang", LANGS, ids=lambda x: x.name)
 babbage_lang_each = pytest.mark.parametrize("lang", (V2, V3), ids=lambda x: x.name)
@@ -175,7 +219,7 @@ def out(
     if inline is not None:
         o[2] = [1, cbor2.CBORTag(24, encode_data(inline))]
     if ref is not None:
-        if isinstance(ref, F.Script):
+        if isinstance(ref, _fixture().Script):
             inner = cbor2.dumps([_LANG_TAG[ref.language], ref.binary])
         else:
             inner = cbor2.dumps([0, ref])
