@@ -785,6 +785,87 @@ def test_server_replies_round_trip(conn_id: str) -> None:
     _round_trip(conn_id, "s2c")
 
 
+def _get_cbor_replies() -> list[tuple[str, Any, bytes]]:
+    """Each ``QueryIfCurrent (GetCBOR q)`` the node answered: (connection, ``q``, raw result)."""
+    from vibe.cardano.consensus.shelley import query as sq
+
+    out: list[tuple[str, Any, bytes]] = []
+    for conn_id, conn in CONNECTIONS:
+        codec = _lsq(results=False)
+        state: tuple[Any, Any] = (lsq.StIdle, lsq.STATE_IDLE)
+        for ex in n2c_cli.exchanges(conn, n2c_cli.LOCAL_STATE_QUERY):
+            msg, _ = codec.decode(*state, ex.sent)
+            match msg:
+                case lsq.MsgAcquire() | lsq.MsgReAcquire():
+                    state = (lsq.StAcquiring, lsq.STATE_ACQUIRING)
+                case lsq.MsgQuery(query=query):
+                    state = (lsq.StQuerying, lsq.StateQuerying(query))
+                case lsq.MsgRelease():
+                    state = (lsq.StIdle, lsq.STATE_IDLE)
+                    continue
+                case _:
+                    break
+            got, _ = codec.decode(*state, ex.replies[0])
+            if isinstance(msg, lsq.MsgQuery) and isinstance(msg.query, q.BlockQuery):
+                block_query = msg.query.query
+                if isinstance(block_query, q.QueryIfCurrent) and isinstance(
+                    block_query.query, sq.GetCBOR
+                ):
+                    out.append((conn_id, block_query.query, got.result))
+            state = (
+                (lsq.StIdle, lsq.STATE_IDLE)
+                if isinstance(got, lsq.MsgFailure)
+                else (lsq.StAcquired, lsq.STATE_ACQUIRED)
+            )
+    return out
+
+
+GET_CBOR_REPLIES = _get_cbor_replies() if _CAPTURED else []
+
+
+@pytest.mark.parametrize(
+    "conn_id, query, raw",
+    GET_CBOR_REPLIES or [pytest.param("not-captured", None, b"", id="not-captured")],
+    ids=[f"{c}:{type(g.query).__name__}" for c, g, _ in GET_CBOR_REPLIES] or None,
+)
+def test_get_cbor_inner_results_round_trip(conn_id: str, query: Any, raw: bytes) -> None:
+    """The node's ``GetCBOR`` replies, opened: the wrapped Conway result re-encodes exactly (m7.8.13b).
+
+    The s2c round trip keeps a ``GetCBOR`` result as the ``Serialised`` bytes
+    (``encodeShelleyResult``'s ``GetCBOR`` case, S:906, :952), so it never
+    parses them. Here ``decodeEitherMismatch``'s ``[result]`` is unwrapped
+    (Serialisation/Common.hs:73-95), ``tag 24`` opened by vibe's ``GetCBOR``
+    decoder, and the bytes inside decoded and re-encoded by the wrapped query's
+    own Conway codec: ``DebugNewEpochState`` (``query ledger-state``),
+    ``DebugChainDepState`` (``query protocol-state``, ``kes-period-info``,
+    ``leadership-schedule``), ``GetPoolState``, ``GetStakeSnapshots`` and
+    ``GetPoolDistr2`` as cardano-cli asked the 11.2.4 node for them.
+    """
+    _need_capture()
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.consensus.shelley import query_result as sqr
+    from vibe.cardano.consensus.shelley.network_protocol_version import (
+        ShelleyNodeToClientVersion,
+    )
+
+    v15 = ShelleyNodeToClientVersion.ShelleyNodeToClientVersion15
+    assert raw[:1] == b"\x81"  # Right: [result]
+
+    def shelley(query: Any, data: bytes) -> Any:
+        return decode_full(
+            MIN_VERSION,
+            "Result",
+            lambda d: sqr.decode_shelley_result(d, v15, CardanoEra.CONWAY, query),
+            data,
+        )
+
+    inner = shelley(query, raw[1:])
+    assert sqr.encode_shelley_result(v15, CardanoEra.CONWAY, query, inner) == raw[1:]
+    value = shelley(query.query, inner)
+    assert sqr.encode_shelley_result(v15, CardanoEra.CONWAY, query.query, value) == inner
+
+
 # ---------------------------------------------------------------------------
 # 9-10. LocalStateQuery sessions through vibe's server
 # ---------------------------------------------------------------------------

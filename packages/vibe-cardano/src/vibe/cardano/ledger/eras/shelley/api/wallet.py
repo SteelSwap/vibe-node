@@ -7,27 +7,53 @@ or credential, the reward each pool would pay it under non-myopic delegation
 (delegation design spec §5.6). The ranking and the per-pool reward are
 ``ledger.eras.shelley.pool_rank``'s query-side functions.
 
+``RewardInfoPool`` and ``RewardParams`` are the result of ``GetRewardInfoPools``
+(m7.8.13b): the records and their ``EncCBOR``/``DecCBOR``; computing them
+(``getRewardInfoPools``) is the LSQ answer's.
+
 Haskell: vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/API/Wallet.hs
 at cardano-ledger 8af7a3a9 (``getNonMyopicMemberRewards`` :217-253, ``currentSnapshot``
-:260-267); ``circulation``
+:260-267, ``RewardInfoPool`` :271-287, ``RewardParams`` :298-308, their codecs
+:406-444); ``circulation``
 (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/PulsingReward.hs:304-306).
 """
 
 from __future__ import annotations
 
 from collections.abc import Set
+from dataclasses import dataclass
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
+from vibe.cardano.binary.decoder import VersionedDecoder, decode_rec_d
 from vibe.cardano.core_types import Credential, KeyHash
+from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.ledger.core.base_types import NonNegativeInterval, UnitInterval
 from vibe.cardano.ledger.core.coin import Coin
+from vibe.cardano.ledger.core.state_codec import (
+    dec_coin,
+    dec_unit_interval,
+    enc_coin,
+    enc_unit_interval,
+)
 
 if TYPE_CHECKING:
     from vibe.cardano.ledger.core.base_types import Globals
     from vibe.cardano.ledger.core.state.snapshots import SnapShot
     from vibe.cardano.ledger.eras.shelley.ledger_state import EpochState, NewEpochState
 
-__all__ = ["circulation", "current_snapshot", "get_non_myopic_member_rewards"]
+__all__ = [
+    "RewardInfoPool",
+    "RewardParams",
+    "circulation",
+    "current_snapshot",
+    "dec_reward_info_pool",
+    "dec_reward_params",
+    "enc_double",
+    "enc_reward_info_pool",
+    "enc_reward_params",
+    "get_non_myopic_member_rewards",
+]
 
 
 def circulation(es: EpochState, supply: Coin) -> Coin:
@@ -138,3 +164,97 @@ def get_non_myopic_member_rewards(
                 per_pool[pool_id] = Coin(0)
         out[key] = per_pool
     return out
+
+
+# ---------------------------------------------------------------------------
+# RewardInfoPool / RewardParams (GetRewardInfoPools' result)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RewardInfoPool:
+    """``data RewardInfoPool`` (Wallet.hs:271-287): what one pool's member rewards depend on.
+
+    ``performance_estimate`` is a Haskell ``Double`` (blocks made over blocks expected).
+    """
+
+    stake: Coin
+    owner_pledge: Coin
+    owner_stake: Coin
+    cost: Coin
+    margin: UnitInterval
+    performance_estimate: float
+
+
+@dataclass(frozen=True, slots=True)
+class RewardParams:
+    """``data RewardParams`` (Wallet.hs:298-308): the global reward inputs."""
+
+    n_opt: int  # Word16
+    a0: NonNegativeInterval
+    r_pot: Coin
+    total_stake: Coin
+
+
+def enc_double(e: Enc, x: float) -> None:
+    """``encodeDouble``: cborg's ``TkFloat64``, always 8 bytes; a NaN is the canonical half NaN.
+
+    cborg ``doubleMP`` (Codec/CBOR/Write.hs:593-595), as
+    :meth:`vibe.cardano.binary.encoder.Encoder.encode_double`.
+    """
+    import math
+    import struct
+
+    e.raw(b"\xf9\x7e\x00" if math.isnan(x) else b"\xfb" + struct.pack(">d", x))
+
+
+def enc_reward_params(e: Enc, p: RewardParams) -> None:
+    """``EncCBOR RewardParams``: ``Rec RewardParams !> To nOpt !> To a0 !> To rPot !> To totalStake``.
+
+    Haskell: Wallet.hs:406-413. ``nOpt`` is ``encodeWord16``.
+    """
+    if not 0 <= p.n_opt < 2**16:
+        raise ValueError(f"nOpt {p.n_opt} is not a Word16")
+    e.list_len(4)
+    e.word(p.n_opt)
+    e.raw(p.a0.to_cbor())
+    enc_coin(e, p.r_pot)
+    enc_coin(e, p.total_stake)
+
+
+def dec_reward_params(d: VersionedDecoder) -> RewardParams:
+    """``DecCBOR RewardParams``: ``RecD RewardParams <! From <! From <! From <! From`` (Wallet.hs:415-422)."""
+
+    def body(d: VersionedDecoder) -> RewardParams:
+        return RewardParams(
+            d.decode_word16(), NonNegativeInterval.decode(d), dec_coin(d), dec_coin(d)
+        )
+
+    return decode_rec_d(d, 4, body)
+
+
+def enc_reward_info_pool(e: Enc, p: RewardInfoPool) -> None:
+    """``EncCBOR RewardInfoPool``: five ``To`` fields then ``E encodeDouble`` (Wallet.hs:424-433)."""
+    e.list_len(6)
+    enc_coin(e, p.stake)
+    enc_coin(e, p.owner_pledge)
+    enc_coin(e, p.owner_stake)
+    enc_coin(e, p.cost)
+    enc_unit_interval(e, p.margin)
+    enc_double(e, p.performance_estimate)
+
+
+def dec_reward_info_pool(d: VersionedDecoder) -> RewardInfoPool:
+    """``DecCBOR RewardInfoPool``: five ``From`` fields then ``D decodeDouble`` (Wallet.hs:435-444)."""
+
+    def body(d: VersionedDecoder) -> RewardInfoPool:
+        return RewardInfoPool(
+            dec_coin(d),
+            dec_coin(d),
+            dec_coin(d),
+            dec_coin(d),
+            dec_unit_interval(d),
+            d.decode_double(),
+        )
+
+    return decode_rec_d(d, 6, body)

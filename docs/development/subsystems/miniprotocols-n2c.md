@@ -579,7 +579,7 @@ flowchart TB
   E["QueryIfCurrent: encodeEitherMismatch<br/>[result] · [[era, name] query side, [era, name] ledger side]<br/><i>Serialisation/Common.hs:534-584</i>"]
   A["QueryAnytime GetEraStart: Maybe Bound<br/>[] · [[time, slot, epoch, perasRound]]"]
   F["QueryHardFork: GetInterpreter → Summary list<br/>GetCurrentEra → EraIndex (Word8)<br/><i>HardFork/Combinator/Ledger/Query.hs:571-590</i>"]
-  S["era result hook<br/>Shelley-Conway: m7.8.13a (9 queries), the rest later m7.8.13 parts<br/>Byron: DEFER-LOW · Dijkstra: UnsupportedEra"]
+  S["era result hook<br/>Shelley-Conway: all 37 constructors (m7.8.13a, b)<br/>Byron: DEFER-LOW · Dijkstra: UnsupportedEra"]
   R -->|"BlockQuery"| H
   H --> E --> S
   H --> A
@@ -609,16 +609,19 @@ and re-encode exactly, alone and through the LocalStateQuery codec. The per-era 
 Shelley to Conway pass since m7.8.13a (next section). Still strict xfails: `UnsupportedEra` for Dijkstra, and a
 missing codec for `Result_Byron` (DEFER-LOW, M7.4.27, VNODE-584).
 
-## Shelley `BlockQuery` results (m7.8.13a)
+## Shelley `BlockQuery` results (m7.8.13a, m7.8.13b)
 
 `encodeShelleyResult`/`decodeShelleyResult` (`Shelley/Ledger/Query.hs:891-981`) choose a result codec by the
 query constructor, with the era as a type index. Part a ports the dispatcher over every constructor vibe has a type
 for, in Haskell's order, and the results of the nine queries the vendored goldens cover (eight constructors:
-`GetLedgerPeerSnapshot` counts once per peer kind). The other 24 constructors raise `NotImplementedError` naming
-a later m7.8.13 part, on both sides and before any byte is read. The five part-c constructors (m7.8.6c) get the
-same error from the fallback: any `ShelleyBlockQuery` member without its own case is a later part's, as Haskell's
-functions are total over the GADT, and only a value outside the union is a `TypeError`. The era answers (`answerPureBlockQuery`, the lookup and traversing queries) are part b; until then the
-LSQ server still answers every Shelley-era query with `UnsupportedQuery`, so no live behaviour changes.
+`GetLedgerPeerSnapshot` counts once per peer kind). Part b (VNODE-556) ports the other 29: the 24 part a left
+and the five Conway governance constructors of m7.8.6c. Every constructor now has its own case, as Haskell's
+functions are total over the GADT; only a value outside the union is a `TypeError`, and so is a Conway-only
+constructor at an earlier era, which Haskell's `CG.ConwayEraGov era` constraint makes unrepresentable. No result is
+version-gated: `blockQueryIsSupportedOnVersion` is `const True` and `ShelleyNodeToClientVersion15` is the only
+version (`Query.hs:474-513`). The era answers (`answerPureBlockQuery`, the lookup and traversing queries) are not
+part of this module's two parts; until they land the LSQ server still answers every Shelley-era query with
+`UnsupportedQuery`, so no live behaviour changes.
 
 ```mermaid
 flowchart LR
@@ -631,7 +634,9 @@ flowchart LR
   D -->|"GetLedgerPeerSnapshot 0/1"| L["[2 or 3, [point, magic, pools]]<br/><i>LedgerPeers/Type.hs</i>"]
   D -->|"GetStakeDistribution2"| SD["PoolDistr at eraProtVerLow<br/>Shelley: [n, d] · Conway: tag 30"]
   D -->|"GetMaxMajorProtocolVersion"| V["Version: Word32 in [0, 13]"]
-  D -->|"24 other constructors"| X["NotImplementedError: a later m7.8.13 part"]
+  D -->|"part b: toEraCBOR at eraProtVerLow"| B["UTxO (3) · EpochState · NewEpochState · PoolParams · PoolState<br/>StakeSnapshots · deposits · gov state · Conway governance (10)<br/>future PParams · PoolDistr2 · ChainAccountState<br/>RewardProvenance · RewardInfoPools · delegations and rewards"]
+  D -->|"part b: plain toCBOR (version 0)"| C["GetStakePools: tag 258 Set"]
+  D -->|"part b: Serialise"| Z["GetCBOR: tag 24 bytes<br/>DebugChainDepState: PraosState / TPraosState"]
 ```
 
 | Module (`packages/vibe-cardano/src/vibe/cardano/…`) | Haskell counterpart (11.2.4 pins) |
@@ -663,6 +668,22 @@ lists, the empty `NonEmpty`, the relay length check with its missing space, the 
 field, tag 4, and port 65537 → 1. Still deferred to the devnet: a live 11.2.4 capture of these results
 (`infra/ledger-oracle/scripts/n2c_session_capture.py`), the only check of real genesis delegates and domain or SRV
 relays.
+
+**Evidence, part b.** `packages/vibe-cardano/tests/network/n2c/test_shelley_ledger_query_results.py` (61 tests)
+and the frozen cardano-cli transcripts. Haskell-written bytes, decoded and re-encoded exactly: every element of
+the 21 Conway cardano-ledger-api `cbor/query*.cbor` goldens (written at 11, read at Conway's 9); the
+`ChainDepState_<Era>` and `LedgerState_<Era>` disk goldens of all six eras and `shelley/disk/{ChainDepState,
+LedgerState}` (`DebugChainDepState`, `DebugNewEpochState`, `DebugEpochState`, `GetAccountState`, `GetGovState`);
+every output of the six `eras/<era>/impl/golden/tx.cbor` goldens, put in its compact form and written back by the
+new compact-to-CBOR `TxOut` encoder (`ledger.core.tx_out.enc_tx_out_cbor`); and the node's own replies in
+`n2c_cli.jsonl`, 22 of which now round-trip (the strict xfails are deleted), with `GetCBOR`'s payload opened and
+decoded by the wrapped query (`test_get_cbor_inner_results_round_trip`: the node's 13 KB `DebugNewEpochState`,
+`DebugChainDepState`, `GetPoolState`, `GetStakeSnapshots`, `GetPoolDistr2`). Structure only, from the cited
+instances: `GetRewardProvenance`, `GetRewardInfoPools` (cborg's `encodeDouble`, not vendored), `GetStakePools`'
+canonical-set refusals, the `TxOut` compact tags 3 and 4 and the pre-Conway `GetFuturePParams`. Open:
+`query-gov-state`'s reply holds a pulsing snapshot whose `psDRepState` is the m7.1.0b stub; Allegra, Mary and
+Alonzo `UTxO` results with CBOR `TxOut`s do not decode (M7.1.15). See the gap entry "the m7.8.13b Shelley results:
+what is checked against what".
 
 ## Local chain-sync server (m7.8.14a)
 
@@ -771,8 +792,8 @@ which splits again:
 - `QueryIfCurrent`: a pure query from another era than the ledger's returns the `Left` mismatch. A lookup or
   traverse query returns it only when its era is later than the ledger's; for an earlier era Haskell still runs
   that era's table answer. When an era must answer, it reaches an era hook that raises `UnsupportedQuery`
-  until m7.8.13b ports the Shelley `answerPureBlockQuery` and `BlockSupportsHFLedgerQuery`. The result codecs
-  those answers will go out through exist since m7.8.13a.
+  until the Shelley `answerPureBlockQuery` and `BlockSupportsHFLedgerQuery` are ported. The result codecs
+  those answers will go out through exist for every constructor since m7.8.13b.
 
 `distribExtLedgerState`'s `mustMatchNS` checks run exactly where Haskell's pattern matches force them, with
 Haskell's `"HeaderState from wrong era"` and `"AnnTip from wrong era"` errors, and the per-era configs are built
@@ -886,33 +907,33 @@ once. "pass" is green today; a module name is a strict xfail in `tests/conforman
 | Command | Connections (after the probe) | Exit | Codecs (tests 7-8) | LSQ server (test 9) |
 |---|---|---|---|---|
 | `ping-query` | handshake only | 0 | pass | — |
-| `query-tip` | the era probe itself, then LSQ | 0 | m7.8.13 (the probe); the LSQ connection passes | m7.8.13 (the probe); the LSQ connection passes |
+| `query-tip` | the era probe itself, then LSQ | 0 | pass | m7.8.13 (the probe); the LSQ connection passes |
 | `query-era-history` | LSQ | 0 | pass | pass |
-| `query-protocol-parameters` | LSQ, LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-utxo-whole` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-utxo-address` | LSQ | 0 | m7.1.4b | m7.1.4b, then m7.8.13 |
-| `query-utxo-txin` | LSQ | 0 | m7.1.4b | m7.1.4b, then m7.8.13 |
-| `query-stake-pools` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-pool-state` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-stake-distribution` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-spo-stake-distribution-all` | LSQ ×3 | 0 | m7.8.13 | m7.8.13 |
-| `query-stake-address-info` | LSQ | 0 | m7.8.6c, m7.8.13 | m7.8.13 |
-| `query-ledger-state` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-protocol-state` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-stake-snapshot-all` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-gov-state` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-constitution` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-drep-state-all` | LSQ, LSQ | 0 | m7.8.6c | m7.8.6c |
-| `query-drep-stake-distribution-all` | LSQ (the same bytes as `drep-state-all`'s second) | 0 | m7.8.6c | m7.8.6c |
-| `query-committee-state` | LSQ | 0 | m7.8.6c | m7.8.6c |
-| `query-treasury` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-proposals-all` | LSQ | 0 | m7.8.6c | m7.8.6c |
-| `query-ratify-state` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-future-pparams` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-ledger-peer-snapshot` | LSQ | 0 | m7.8.13 | m7.8.13 |
+| `query-protocol-parameters` | LSQ, LSQ | 0 | pass | m7.8.13 |
+| `query-utxo-whole` | LSQ | 0 | pass | m7.8.13 |
+| `query-utxo-address` | LSQ | 0 | pass | m7.1.4b, then m7.8.13 |
+| `query-utxo-txin` | LSQ | 0 | pass | m7.1.4b, then m7.8.13 |
+| `query-stake-pools` | LSQ | 0 | pass | m7.8.13 |
+| `query-pool-state` | LSQ | 0 | pass | m7.8.13 |
+| `query-stake-distribution` | LSQ | 0 | pass | m7.8.13 |
+| `query-spo-stake-distribution-all` | LSQ ×3 | 0 | pass | m7.8.13 |
+| `query-stake-address-info` | LSQ | 0 | pass | m7.8.13 |
+| `query-ledger-state` | LSQ | 0 | pass | m7.8.13 |
+| `query-protocol-state` | LSQ | 0 | pass | m7.8.13 |
+| `query-stake-snapshot-all` | LSQ | 0 | pass | m7.8.13 |
+| `query-gov-state` | LSQ | 0 | m7.1.0b (the pulsing snapshot's `DRepState`) | m7.8.13 |
+| `query-constitution` | LSQ | 0 | pass | m7.8.13 |
+| `query-drep-state-all` | LSQ, LSQ | 0 | pass | m7.8.6c |
+| `query-drep-stake-distribution-all` | LSQ (the same bytes as `drep-state-all`'s second) | 0 | pass | m7.8.6c |
+| `query-committee-state` | LSQ | 0 | pass | m7.8.6c |
+| `query-treasury` | LSQ | 0 | pass | m7.8.13 |
+| `query-proposals-all` | LSQ | 0 | pass | m7.8.6c |
+| `query-ratify-state` | LSQ | 0 | pass | m7.8.13 |
+| `query-future-pparams` | LSQ | 0 | pass | m7.8.13 |
+| `query-ledger-peer-snapshot` | LSQ | 0 | pass | m7.8.13 |
 | `query-slot-number` | LSQ | 0 | pass | pass |
-| `query-leadership-schedule-current` | LSQ | 0 | m7.8.13 | m7.8.13 |
-| `query-kes-period-info` | LSQ, chain-sync | 0 | m7.8.13 | m7.8.13 |
+| `query-leadership-schedule-current` | LSQ | 0 | pass | m7.8.13 |
+| `query-kes-period-info` | LSQ, chain-sync | 0 | pass | m7.8.13 |
 | `query-tx-mempool-info-empty` | LTM | 0 | pass | — |
 | `query-tx-mempool-next-tx-empty` | LTM | 0 | pass | — |
 | `submit-valid` | LTS (no probe) | 0 | m7.1.13 | — |

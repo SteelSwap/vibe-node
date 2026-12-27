@@ -352,12 +352,10 @@ def test_era_results_go_to_their_era_codecs() -> None:
         golden = _golden(f"Result_{CardanoEra(era).name.title()}_EpochNo")
         assert hfr.encode_block_query_result(query, 10, V19) == golden
         assert _decode_block_result(golden, query) == 10
-        # A constructor a later m7.8.13 part ports still names it.
-        later = q.QueryIfCurrent(era, sq.GetStakePools())
-        with pytest.raises(NotImplementedError, match="m7.8.13"):
-            hfr.encode_block_query_result(later, frozenset(), V19)
-        with pytest.raises(NotImplementedError, match="m7.8.13"):
-            _decode_block_result(b"\x81\x80", later)
+        # m7.8.13b: every constructor, e.g. GetStakePools' plain Set (tag 258) in [result].
+        pools = q.QueryIfCurrent(era, sq.GetStakePools())
+        assert hfr.encode_block_query_result(pools, frozenset(), V19) == b"\x81\xd9\x01\x02\x80"
+        assert _decode_block_result(b"\x81\xd9\x01\x02\x80", pools) == frozenset()
     # Byron is DEFER-LOW; Dijkstra is the upgrade track.
     for era_index, era_query, error in (
         (0, BYRON_QUERY, ByronBlockNotSupported),
