@@ -591,6 +591,13 @@ audit over every contract module whose status file says `verified`, so a
 contract module flips to `verified` only with a clean audit; M7.4.0b's card
 also requires every public symbol to cite a line range.
 
+"Names the symbol" is checked as name occurrence: the identifier appears in
+the cited lines. A range that drifted onto other lines using the same name
+still passes, so until the audit checks for the definition (held-off row in
+the milestones page, S0/S4), each flip also reviews by hand the citations
+whose symbol is defined outside the range or whose range starts on a blank
+line.
+
 ```bash
 # Audit some files by hand (-v lists every citation and the symbol it matched)
 uv run python -m vibe.tools.conformance.citations -v packages/vibe-cardano/src/vibe/cardano/ledger/core/coin.py
