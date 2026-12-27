@@ -98,6 +98,11 @@ from vibe.cardano.storage.ledger_db.api import (
     ReadSnapshotIsLegacy,
     SnapshotFailure,
 )
+from vibe.cardano.storage.ledger_db.snapshot_policy import (
+    ConfiguredSnapshotPolicy,
+    SnapshotRequestCompleted,
+    SnapshotRequestDelayed,
+)
 
 __haskell_module__ = "Ouroboros.Consensus.Storage.LedgerDB.Snapshots"
 
@@ -426,10 +431,17 @@ class InvalidSnapshot:
     failure: SnapshotFailure
 
 
-type TraceSnapshotEvent = DeletedSnapshot | TookSnapshot | InvalidSnapshot
-"""The ported ``TraceSnapshotEvent`` constructors (Snapshots.hs:1062-1076);
-``ConfiguredSnapshotPolicy``, ``SnapshotRequestDelayed`` and
-``SnapshotRequestCompleted`` come with the snapshot policy (m7.6.4c)."""
+type TraceSnapshotEvent = (
+    DeletedSnapshot
+    | TookSnapshot
+    | InvalidSnapshot
+    | ConfiguredSnapshotPolicy
+    | SnapshotRequestDelayed
+    | SnapshotRequestCompleted
+)
+"""``TraceSnapshotEvent`` (Snapshots.hs:1062-1076). ``ConfiguredSnapshotPolicy``,
+``SnapshotRequestDelayed`` and ``SnapshotRequestCompleted`` are defined with the
+snapshot policy, :mod:`vibe.cardano.storage.ledger_db.snapshot_policy` (m7.6.4d)."""
 
 type SnapshotTracer = Callable[[TraceSnapshotEvent], None]
 
