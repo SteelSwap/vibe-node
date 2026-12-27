@@ -4534,7 +4534,15 @@ it), and the order of `babbageUtxoValidation`'s last four checks,
 wave V review's mutants moving `MaxTxSizeUTxO` before the network checks, after
 `ExUnitsTooBigUTxO`, or `TooManyCollateralInputs` before `ExUnitsTooBigUTxO` pass every
 UTXO test. vibe follows the Haskell code; no verdict depends on the order, only the
-bytes of a transaction failing two of them (held-off row, M7.4.6). `InputSetEmptyUTxO`'s evidence is the Shelley unit-test transcription; a
+bytes of a transaction failing two of them. No `applyTx` case can pin the middle two:
+the mempool's `txMeasurePhase1` refuses a transaction over `maxTxSize` or
+`maxTxExUnits` before the ledger rules run (consensus Shelley/Ledger/Mempool.hs:426-439,
+645-656), and the oracle's `apply_tx` runs it. The block path can: three block-path
+cases (`utxo_order_cases.BLOCK_TAIL_CASES`, block 2 of the 11.2.4 transaction chain with
+its PlutusV3 transaction failing two neighbouring checks; vibe reports both failures of
+each pair, `test_block_tail_cases_fail_both_checks_of_their_pair`) wait to be frozen
+through `bbody_cases` with the pinned e7 image, so m7.4.6 is back to merged (held-off
+row, M7.4.6). `InputSetEmptyUTxO`'s evidence is the Shelley unit-test transcription; a
 block-level oracle case (an input-less transaction through `applyBlock`) waits on the
 signing path (M7.0.11 part b, VNODE-712). The `OutsideForecast` rows' expected values are
 transcribed from `unsafeLinearExtendEpochInfo`, not oracle answers. Library only: the

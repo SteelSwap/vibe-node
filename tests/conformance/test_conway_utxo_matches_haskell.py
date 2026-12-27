@@ -474,3 +474,79 @@ def test_upper_bound_past_the_horizon_is_a_collect_error(pv: int) -> None:
     (err,) = f.failure.failure.failure.errors
     assert type(err).__name__ == "BadTranslation"
     assert "TimeTranslationPastHorizon" in repr(err)
+
+
+# ---------------------------------------------------------------------------
+# The order of babbageUtxoValidation's last four checks: block-path cases
+# ---------------------------------------------------------------------------
+
+
+def _leaf_names(failures: Any) -> list[str]:
+    """The innermost constructor name of each failure of a ``BlockTransitionError``."""
+    out = []
+    for f in failures:
+        cur = f
+        for _ in range(8):
+            nxt = getattr(cur, "failure", None) or getattr(cur, "error", None)
+            if nxt is None:
+                break
+            cur = nxt
+        out.append(type(cur).__name__)
+    return out
+
+
+@functools.cache
+def _block_tail_vibe() -> dict[str, list[str]]:
+    """The vibe BBODY on each block-path case, on vibe's own state after chain block 1."""
+    from vibe.tools.conformance import bbody_cases as bc
+    from vibe.tools.conformance import utxo_order_cases as uoc
+    from vibe.tools.conformance.blockdiff import LibraryExtLedgerSink, _block_transition_error
+
+    blocks = bc.chain()
+    sink = LibraryExtLedgerSink(bc.CHAIN / "env/configuration.yaml")
+    state = sink.load_state(bc.CHAIN / "snapshot" / bc.START_SNAPSHOT)
+    state = sink.apply(state, blocks[1].raw, "validate").state
+    out = {}
+    for name in uoc.BLOCK_TAIL_CASES:
+        v = sink.apply(state, uoc.block_tail_case(name, blocks[2]), "validate")
+        assert not v.accepted
+        out[name] = _leaf_names(_block_transition_error(v.exception).failures)
+    return out
+
+
+def test_block_tail_cases_fail_both_checks_of_their_pair() -> None:
+    """The block-path cases for the last four checks (Babbage Rules/Utxo.hs:416-427) are
+    what they say: block 2's PlutusV3 transaction over ``maxTxSize`` (16,384), over
+    ``maxTxExUnits`` steps, with four collateral inputs (``maxCollateralInputs`` 3) or the
+    mainnet network id, the header kept; and vibe's BBODY reports both failures of each
+    pair. Their order is not checked here: it is pinned once Haskell's ``apply_block``
+    answer for them is frozen (held row, M7.4.6), as the ``bbody_cases`` vectors are.
+    """
+    import dataclasses
+
+    from vibe.tools.conformance import bbody_cases as bc
+    from vibe.tools.conformance import utxo_order_cases as uoc
+    from vibe.tools.conformance.mutations import encode, map_get
+
+    blocks = bc.chain()
+    b = blocks[2]
+    head = b.header_offset + b.header_size
+    for name, (edits, pair) in uoc.BLOCK_TAIL_CASES.items():
+        raw = uoc.block_tail_case(name, b)
+        assert raw[:head] == b.raw[:head], name
+        bodies, wits, aux, _ = bc.body_fields(dataclasses.replace(b, raw=raw))
+        tx = bc.PLUTUS_V3_TX
+        a = {int(k.arg): v for k, v in aux.pairs()}.get(tx)  # type: ignore[arg-type]
+        size = 1 + len(encode(bodies.children[tx])) + len(encode(wits.children[tx]))
+        size += 1 if a is None else len(encode(a))
+        assert (size > uoc.CHAIN_MAX_TX_SIZE) == edits.get("pad", False), name
+        steps = int(bc.redeemer_ex_units(wits.children[tx])[0].children[1].arg)  # type: ignore[arg-type]
+        assert (steps > uoc.CHAIN_MAX_TX_EX_UNITS_STEPS) == ("steps" in edits), name
+        coll = map_get(bodies.children[tx], 13)
+        assert coll is not None
+        n_coll = len(coll.children[0].children)
+        assert (n_coll > uoc.CHAIN_MAX_COLLATERAL_INPUTS) == ("extra_collateral" in edits), name
+        net = map_get(bodies.children[tx], 15)
+        assert (net is not None and net.arg == 1) == ("network" in edits), name
+        leaves = _block_tail_vibe()[name]
+        assert leaves.count(pair[0]) == leaves.count(pair[1]) == 1, (name, leaves)

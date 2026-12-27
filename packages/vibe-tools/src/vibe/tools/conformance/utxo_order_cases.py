@@ -344,6 +344,104 @@ def _plutus_upper_bound_past_horizon(rng: Any, ctx: tx_corpus_gen.Ctx) -> Any:
     return d
 
 
+# --- the last four checks: block-path cases (not frozen yet) -------------------------------
+#
+# ``validateWrongNetworkInTxBody``, ``validateMaxTxSizeUTxO``, ``validateExUnitsTooBigUTxO``
+# and ``validateTooManyCollateralInputs`` run in that order (Babbage Rules/Utxo.hs:416-427).
+# No ``applyTx`` case can pin the middle two: the mempool's ``txMeasurePhase1`` refuses a
+# transaction over ``maxTxSize`` or ``maxTxExUnits`` before the ledger rules run
+# (``txMeasureAlonzo``, ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/
+# Shelley/Ledger/Mempool.hs:426-439, 645-656; the oracle's ``apply_tx`` runs it,
+# infra/ledger-oracle/src/LedgerOracle/Ledger.hs:469-495). On the block path nothing
+# does, so these cases edit the PlutusV3 transaction of block 2 of the frozen 11.2.4
+# transaction chain (:mod:`vibe.tools.conformance.bbody_cases`) to fail two neighbouring
+# checks; ``apply_block`` gives LEDGERS's failures for it. They are judged by adding them
+# to ``bbody_cases.KINDS`` and freezing that module's vectors with the pinned e7 image
+# (held row, M7.4.6).
+
+#: maxTxSize, maxCollateralInputs and maxTxExUnits steps of the transaction chain's
+#: protocol parameters (its env/shelley-genesis.json and env/alonzo-genesis.json).
+CHAIN_MAX_TX_SIZE = 16_384
+CHAIN_MAX_COLLATERAL_INPUTS = 3
+CHAIN_MAX_TX_EX_UNITS_STEPS = 10_000_000_000
+
+
+def with_tx_edits(
+    b: Any,
+    tx: int,
+    *,
+    network: int | None = None,
+    pad: bool = False,
+    steps: int | None = None,
+    extra_collateral: int = 0,
+) -> bytes:
+    """Chain block ``b`` with transaction ``tx`` edited, the header kept.
+
+    ``network`` sets the body's network id (key 15); ``pad`` gives the transaction
+    auxiliary data of 260 metadata byte strings of 64 bytes, so it is over ``maxTxSize``;
+    ``steps`` sets its first redeemer's steps; ``extra_collateral`` adds that many
+    collateral inputs of an unknown transaction. Any body edit also breaks the vkey
+    witnesses, and the padding has no auxiliary-data hash: Haskell reports those too.
+    """
+    from vibe.tools.conformance import bbody_cases as bc
+    from vibe.tools.conformance.mutations import map_get, map_set
+
+    bodies, wits, aux, invalid = bc.body_fields(b)
+    body = bodies.children[tx]
+    if network is not None:
+        map_set(body, 15, uint(network))
+    if extra_collateral:
+        coll = map_get(body, 13)
+        if coll is None or coll.major != 6:
+            raise ValueError(f"transaction {tx} has no tagged collateral set")
+        coll.children[0] = array(
+            coll.children[0].children
+            + [
+                array(
+                    [
+                        bstr(hashlib.blake2b(b"vibe-m7.4.6/coll%d" % i, digest_size=32).digest()),
+                        uint(0),
+                    ]
+                )
+                for i in range(extra_collateral)
+            ]
+        )
+    if steps is not None:
+        bc.redeemer_ex_units(wits.children[tx])[0].children[1] = uint(steps)
+    if pad:
+        meta = cmap([(uint(674), array([bstr(bytes([i % 256]) * 64) for i in range(260)]))])
+        aux = cmap(aux.pairs() + [(uint(tx), meta)])
+    return bc.with_body(b, [bodies, wits, aux, invalid])
+
+
+#: Each block-path case: its edit of block 2's PlutusV3 transaction and the two
+#: checks it fails, in ``babbageUtxoValidation``'s order.
+BLOCK_TAIL_CASES: dict[str, tuple[dict[str, Any], tuple[str, str]]] = {
+    "utxo_tail_network_then_size": (
+        {"network": 1, "pad": True},
+        ("WrongNetworkInTxBody", "MaxTxSizeUTxO"),
+    ),
+    "utxo_tail_size_then_ex_units": (
+        {"pad": True, "steps": CHAIN_MAX_TX_EX_UNITS_STEPS + 1},
+        ("MaxTxSizeUTxO", "ExUnitsTooBigUTxO"),
+    ),
+    "utxo_tail_ex_units_then_collateral": (
+        {
+            "steps": CHAIN_MAX_TX_EX_UNITS_STEPS + 1,
+            "extra_collateral": CHAIN_MAX_COLLATERAL_INPUTS,
+        },
+        ("ExUnitsTooBigUTxO", "TooManyCollateralInputs"),
+    ),
+}
+
+
+def block_tail_case(name: str, b: Any) -> bytes:
+    """The bytes of block-path case ``name`` on chain block 2 (``b``)."""
+    from vibe.tools.conformance import bbody_cases as bc
+
+    return with_tx_edits(b, bc.PLUTUS_V3_TX, **BLOCK_TAIL_CASES[name][0])
+
+
 def names() -> list[str]:
     return list(_BUILDERS)
 
