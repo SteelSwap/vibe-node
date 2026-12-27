@@ -364,6 +364,7 @@ def _run_loop(
     kernel = SimpleNamespace(
         epoch_nonce=SimpleNamespace(value=b"\x00" * 32),
         ledger_view=lambda _slot: view,
+        leader_stake_unproven=lambda _slot: None,
     )
     if receive_loop is not None:
         kernel._receive_loop = receive_loop
