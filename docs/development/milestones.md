@@ -859,6 +859,13 @@ Wave R, M7.3.9b part 3.9b, the preview replay (VNODE-683, branch `m7.3.9b-praos-
 | Test only, no verdict (the code matches Haskell): nothing pins the strict `<` of `reupdateChainDepState`'s candidate-nonce cut-off (`slot + praosRandomnessStabilisationWindow < firstSlotNextEpoch`, Praos.hs:519). A `<=` mutant of `reupdate_chain_dep_state` survives the consensus tests and this preview replay, because no header of epochs 1036-1039 sits exactly on a cut-off slot (the nearest are 2, 6 and 18 slots away). A header at exactly `firstSlotNextEpoch - window` would freeze the candidate in Haskell and not in the mutant, so every VRF check of the next epoch would differ | M7.3.3 praos-state (S3a) | VNODE-541 | this table (wave R review of M7.3.9b) | a unit test of `reupdate_chain_dep_state` at the cut-off slot and one before it, when Elder reopens test hardening |
 | The replay from `Origin` (the preview run starts at epoch 1036): the Alonzo-era TPraos headers and a Babbage-era ledger view (the pre-Conway governance-state decode) | M7.3.18 tpraos-validation (DEFER-LOW) and the ledger lane (pre-Conway `PParams`/governance state; the 3.13b "Babbage ledger view" row) | VNODE-585, VNODE-683 | `vibe.tools.oracle.praos_header_replay` docstring; `subsystems/consensus.md` 3.9b (a) on preview | M7.3.18 and the pre-Conway governance-state decode land |
 
+Wave X, M7.5.5b builtins-crypto, the Ed25519 half of the card's follow-ups (VNODE-467, branch `m7.5.5d-uplc-ed25519-corpus`; CRYPTO-9 is already closed). The uplc fork's `verifyEd25519Signature` gives the IOG libsodium `dbb48cce` verdict on all 103,110 cases of M7.1.2's corpus and, as programs, under every variant A to G (`packages/vibe-cardano/tests/plutus/test_ed25519_builtin_haskell_corpus.py`); no fork patch was needed. `docs/status/m7.5.5b.toml` stays *merged*; these items stay held.
+
+| Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
+|---|---|---|---|---|
+| pyblst built against blst 0.3.15, the version cardano-node 11.2.4 links (its wheel bundles 0.3.16): the pin is approved, but it needs a new pyblst fork | M7.5.5b builtins-crypto (S5), uplc fork lane | VNODE-467, comment of 2026-12-23 | `subsystems/plutus.md` "Held for later (S5)"; `library-audit.md` "Plutus crypto bindings"; `docs/status/m7.5.5b.toml` | Elder approves the pyblst fork, and the uplc fork pins it |
+| `blsDeserialize` for the cardano-base serde vectors (strict xfail; no 11.2.4 builtin decodes an uncompressed point) | M7.5.5b builtins-crypto (S5) | VNODE-467 | `subsystems/plutus.md` "Held for later (S5)"; `docs/status/m7.5.5b.toml` | pyblst or the fork gains `blst_p{1,2}_deserialize` |
+
 ---
 
 ## Acceptance Criteria
