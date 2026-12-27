@@ -50,8 +50,9 @@ Haskell (``BI`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/byr
   dispatched per era by the hard fork combinator (vendor/ouroboros-consensus/
   ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Node/InitStorage.hs:31-41).
 
-Created by m7.3.8d (byron-block-integrity). Library only: the stores' call
-site is M7.2.7b's (``cardano_check_integrity``).
+Created by m7.3.8d (byron-block-integrity). Both stores call it through
+M7.2.7b's ``node_check_integrity`` (``consensus/hardfork/combinator/init_storage.py``,
+with the config ``node/run.py`` ``node_byron_block_config`` builds).
 """
 
 from __future__ import annotations

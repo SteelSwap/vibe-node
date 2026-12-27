@@ -36,7 +36,6 @@ row); ``_legacy_open_chain_db_and_ledger`` is the seam other modules replace.
 from __future__ import annotations
 
 import asyncio
-import enum
 import logging
 import signal
 import threading
@@ -54,7 +53,9 @@ from vibe.cardano.consensus.slot_arithmetic import (
     wall_clock_to_slot,
 )
 from vibe.cardano.storage.fs.api import MountPoint
+from vibe.cardano.storage.immutable_db.api import UnexpectedFailure
 from vibe.cardano.storage.immutable_db.types import ValidationPolicy
+from vibe.cardano.storage.volatile_db.types import BlockValidationPolicy
 from vibe.core.resource_registry import ResourceRegistry, with_registry
 from vibe.core.rwlock import RWLock
 
@@ -92,18 +93,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # ChainDB arguments: the validation policies an unclean shutdown switches on
 # ---------------------------------------------------------------------------
-
-
-class BlockValidationPolicy(enum.Enum):
-    """Whether the VolatileDB checks every block it parses when it opens.
-
-    Haskell: ``Ouroboros.Consensus.Storage.VolatileDB.Impl.Types.BlockValidationPolicy``
-    (.../Storage/VolatileDB/Impl/Types.hs:63-66). Moves to the VolatileDB
-    port's types module.
-    """
-
-    NO_VALIDATION = "NoValidation"
-    VALIDATE_ALL = "ValidateAll"
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,11 +137,11 @@ def _legacy_open_chain_db_and_ledger(config: NodeConfig, chain_db_args: ChainDbA
     counterpart as a unit; Haskell's ``openChainDB`` (Node.hs:850-894) plus
     ``initNodeKernel`` replace it. Which module deletes what:
 
-    * storage construction (``ImmutableDB``/``VolatileDB``/``ChainDB``,
-      ``initial_chain_selection``) and the Mithril import and legacy chunk
-      layout branches: the ImmutableDB cutover (M7.2.7), then the ChainDB
-      cutover (M7.6.9) with ``ChainDB.open_db``. The VolatileDB is already
-      the Haskell-format port (M7.2.6), opened with ``NoValidation``;
+    * storage construction (``ChainDB``, ``initial_chain_selection``): the
+      ChainDB cutover (M7.6.9) with ``ChainDB.open_db``. The ImmutableDB
+      (M7.2.7, opened in place on ``<db>/immutable``, a Mithril download
+      included; there is no import step) and the VolatileDB (M7.2.6) are
+      already the Haskell-format ports;
     * the Praos nonce cache and the Mithril nonce bootstrap and volatile
       replay: the ChainDB/LedgerDB system (M7.3.14 the nonce bootstrap,
       M7.6.9 the rest). The env-gated legacy nonce oracle branch is gone
@@ -162,19 +151,18 @@ def _legacy_open_chain_db_and_ledger(config: NodeConfig, chain_db_args: ChainDbA
       LedgerDB and ledger systems (M7.6.x, M7.3.16);
     * ``NodeKernel`` construction: M7.8.18.
 
-    ``chain_db_args`` carries the validation policies. They are only logged
-    here: the legacy ImmutableDB does not validate on open, and the VolatileDB
-    opens with ``NoValidation`` until ``ValidateAll`` can run, which needs
-    ``verify_block_integrity`` (M7.3.8; the Cardano integrity check fails
-    closed until then, so honouring ``ValidateAll`` after an unclean stop
-    would stop the node at boot).
+    ``chain_db_args`` carries the validation policies, and both stores open
+    with them: ``ValidateAllChunks`` and ``ValidateAll`` after an unclean
+    stop (Haskell's ``ensureValidateAll``, .../Storage/ChainDB/Impl/Args.hs:
+    162-175), each with ``nodeCheckIntegrity`` as the block predicate (see
+    :func:`_open_immutable_db` and :func:`_open_volatile_db`).
     """
     logger.info(
         "ChainDB arguments: ImmutableDB %s, VolatileDB %s",
         chain_db_args.imm_validation_policy.value,
         chain_db_args.vol_validation_policy.value,
     )
-    components = asyncio.run(_legacy_async_init(config))
+    components = asyncio.run(_legacy_async_init(config, chain_db_args))
     _legacy_replay_cred_stakes(
         config, components["chain_db"], components["node_kernel"], components["ledger_db"]
     )
@@ -182,14 +170,26 @@ def _legacy_open_chain_db_and_ledger(config: NodeConfig, chain_db_args: ChainDbA
     return components
 
 
-def _open_volatile_db(volatile_dir: Path, slots_per_kes_period: int) -> Any:
-    """Open the VolatileDB in ``volatile_dir`` with Haskell's default arguments.
+def _open_volatile_db(
+    volatile_dir: Path,
+    slots_per_kes_period: int,
+    validation_policy: BlockValidationPolicy = BlockValidationPolicy.NO_VALIDATION,
+    byron_block_config: Any = None,
+) -> Any:
+    """Open the VolatileDB in ``volatile_dir`` with Haskell's arguments.
 
-    1000 blocks per file and ``NoValidation`` (``defaultArgs``,
-    VolatileDB/Impl.hs:179-189). Names without a file id, such as the
-    pre-cutover ``<hash>.block`` files, are ignored and traced
-    (State.hs:303-343 ``mkOpenState``, ``InvalidFileNames``); a torn last
-    block is truncated (Parser.hs ``parseBlockFile``) and traced.
+    1000 blocks per file (``defaultArgs``, VolatileDB/Impl.hs:179-189),
+    ``nodeCheckIntegrity`` as ``volCheckIntegrity`` (ChainDB/Impl/Args.hs:
+    211,219; its Byron entry is ``byron_block_config``,
+    :func:`node_byron_block_config`) and ``validation_policy`` as the run
+    shell chose it:
+    ``ValidateAll`` after an unclean stop (``ensureValidateAll``, Args.hs:
+    162-175), which checks every block with the integrity check and
+    truncates a file at the first block that fails it (Parser.hs
+    ``parseBlockFile``, ``BlockCorruptedErr``), else ``NoValidation``. Names
+    without a file id, such as the pre-cutover ``<hash>.block`` files, are
+    ignored and traced (State.hs:303-343 ``mkOpenState``,
+    ``InvalidFileNames``); a torn last block is truncated and traced.
 
     Haskell: ``VolatileDB.openDB`` (VolatileDB/Impl.hs:200-239) with the
     ``cdbVolDbArgs`` of ``openChainDB`` (Node.hs:850-894).
@@ -218,38 +218,211 @@ def _open_volatile_db(volatile_dir: Path, slots_per_kes_period: int) -> Any:
                 "VolatileDB: truncated %s at offset %d (%s)", ev.path, ev.offset, ev.error
             )
 
-    return open_db(
+    integrity = cardano_check_integrity(slots_per_kes_period, byron_block_config)
+    checked = 0
+
+    def check_integrity(blk: Any) -> bool:
+        nonlocal checked
+        checked += 1
+        return integrity(blk)
+
+    started = time.monotonic()
+    db = open_db(
         VolatileDbArgs(
-            check_integrity=cardano_check_integrity(slots_per_kes_period),
+            check_integrity=check_integrity,
             codec=CardanoVolatileCodec(),
             has_fs=io_has_fs(MountPoint(str(volatile_dir))),
             tracer=trace,
+            # The VolatileDB port's own enum (run.py re-exports it), mapped by
+            # value as before m7.2.6b deleted run.py's duplicate of it.
+            validation_policy=BlockValidationPolicy(validation_policy.value),
+        )
+    )
+    if validation_policy is BlockValidationPolicy.VALIDATE_ALL:
+        logger.info(
+            "VolatileDB: ValidateAll checked %d blocks in %.2f s",
+            checked,
+            time.monotonic() - started,
+        )
+    return db
+
+
+def node_byron_block_config(config: NodeConfig) -> Any:
+    """The Byron entry of the node's ``StorageConfig``, as the integrity check reads it.
+
+    Haskell builds it once from the Byron genesis: ``protocolInfoCardano``
+    runs ``protocolInfoByron`` on ``byronGenesis`` (ouroboros-consensus-cardano
+    Cardano/Node.hs:568-601), which takes ``compactedGenesisConfig =
+    compactGenesisConfig genesisConfig`` (Byron/Node.hs:255; compacting empties
+    ``gdAvvmDistr`` only, Byron/Ledger/Config.hs:105-112), builds
+    ``blockConfig = mkByronConfig compactedGenesisConfig pVer sVer``
+    (Byron/Node.hs:257, 276-286) and stores ``topLevelConfigStorage =
+    ByronStorageConfig blockConfig`` (Byron/Node.hs:236), which
+    ``CardanoStorageConfig`` takes as its Byron entry (Cardano/Node.hs:866-867).
+    Byron's ``nodeCheckIntegrity = verifyBlockIntegrity . getByronBlockConfig``
+    (Byron/Node.hs:333) then reads two projections of it
+    (Byron/Ledger/Config.hs:59-66): ``byronProtocolMagicId``, the genesis's
+    ``gdProtocolMagicId`` (``configProtocolMagicId``), and
+    ``byronEpochSlots = configEpochSlots``, ``kEpochSlots gdK`` = ``10 * k``
+    (cardano-ledger Cardano/Chain/Genesis/Config.hs:91-113,
+    Cardano/Chain/ProtocolConstants.hs:44-45);
+    :func:`vibe.cardano.consensus.byron.integrity.byron_block_config` takes
+    exactly those two from the parsed genesis.
+
+    ``None`` for a config built without the genesis files (tests), whose
+    stores hold no Byron blocks.
+    """
+    from vibe.cardano.consensus.byron.integrity import byron_block_config
+
+    if config.cardano_protocol_params is None:
+        return None
+    return byron_block_config(config.cardano_protocol_params.byron_protocol_params.byron_genesis)
+
+
+def node_immutable_db_chunk_info(config: NodeConfig) -> Any:
+    """The ImmutableDB's chunk info for ``config``: ``nodeImmutableDbChunkInfo``.
+
+    The hard-fork combinator takes the first era's
+    (HardFork/Combinator/Node/InitStorage.hs:21-28), Byron's
+    ``simpleChunkInfo . kEpochSlots . gdK`` (ouroboros-consensus-cardano
+    Byron/Node.hs:313-319): chunks of the Byron genesis's ``10 * k`` slots,
+    with room for an EBB. A config built without the genesis files (tests)
+    has no Byron genesis; it gets Shelley's ``simpleChunkInfo . EpochSize .
+    (* 10) . maxRollbacks`` (Shelley/Node/Common.hs:101-111), the same number
+    on every Cardano network.
+    """
+    from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info, simple_chunk_info
+
+    if config.cardano_protocol_params is not None:
+        genesis = config.cardano_protocol_params.byron_protocol_params.byron_genesis
+        return simple_chunk_info(genesis.epoch_slots)
+    return cardano_chunk_info(config.security_param)
+
+
+def _open_immutable_db(
+    immutable_dir: Path,
+    chunk_info: Any,
+    validation_policy: ValidationPolicy,
+    slots_per_kes_period: int,
+    byron_block_config: Any = None,
+) -> Any:
+    """Open the ImmutableDB **in place** in ``immutable_dir``, the
+    ``immutable/`` directory of the database (for a Mithril-restored
+    database, the chunk files exactly as ``mithril-client cardano-db
+    download`` left them; nothing is copied or converted).
+
+    The arguments are Haskell's for a Cardano node: ``chunk_info`` from
+    :func:`node_immutable_db_chunk_info`, the Cardano disk codec (Byron
+    blocks decode with the codec config ``run_node`` registers),
+    ``nodeCheckIntegrity`` as ``immCheckIntegrity``
+    (:func:`~vibe.cardano.storage.volatile_db.cardano_codec.cardano_check_integrity`,
+    the same predicate the VolatileDB gets, its Byron entry
+    ``byron_block_config`` from :func:`node_byron_block_config`),
+    ``validation_policy`` as the run shell chose it (``ValidateAllChunks``
+    after an unclean stop, else ``ValidateMostRecentChunk``) and the default
+    index cache. Validation keeps a block whose CRC-32 matches its secondary
+    entry without calling the integrity check; a block with no entry or
+    another CRC is kept when the check passes and truncates the chunk when
+    it fails (``checkEntries``, ImmutableDB/Impl/Parser.hs:118-150), Byron
+    blocks as the Shelley-based eras' (an EBB always passes,
+    Byron/Ledger/Integrity.hs:58-68). Any exception from the open
+    propagates, as ``openDB`` raises it.
+
+    Haskell: ``ImmutableDB.openDB`` (ImmutableDB/Impl.hs:239-251) with the
+    ``cdbImmDbArgs`` of ``openChainDB`` (Node.hs:869-879:
+    ``nodeImmutableDbChunkInfo``, ``nodeCheckIntegrity``) on the
+    ``immutable`` mount point (ChainDB/Impl/Args.hs:201,211,214).
+    """
+    from vibe.cardano.storage.fs.io import io_has_fs
+    from vibe.cardano.storage.immutable_db.cardano_codec import CardanoImmutableCodec
+    from vibe.cardano.storage.immutable_db.impl import ImmutableDbArgs, open_db
+    from vibe.cardano.storage.immutable_db.types import (
+        ChunkFileDoesntFit,
+        ChunkValidationEvent,
+        InvalidChunkFile,
+        InvalidPrimaryIndex,
+        InvalidSecondaryIndex,
+        MissingChunkFile,
+        MissingPrimaryIndex,
+        MissingSecondaryIndex,
+        NoValidLastLocation,
+        ValidatedLastLocation,
+    )
+    from vibe.cardano.storage.volatile_db.cardano_codec import cardano_check_integrity
+
+    if (immutable_dir / "chunks").is_dir():
+        # A pre-M7.2.7 vibe-layout store (immutable/{chunks,primary,secondary}/).
+        # Haskell's ImmutableDB only looks at NNNNN.{chunk,primary,secondary}
+        # names (dbFilesOnDisk, ImmutableDB/Impl/Util.hs:83-93) and would open such a
+        # directory as empty; refusing it instead keeps a stale database from
+        # silently resyncing from genesis next to the old store.
+        raise RuntimeError(
+            f"{immutable_dir} holds a pre-M7.2.7 vibe-node block store "
+            "(immutable/chunks/), which the node no longer reads. Make a "
+            "Haskell-layout database from the Mithril download instead "
+            "(infra/preview-sync/scripts/migrate-mithril-db.sh; "
+            "docs/how-it-works/storage.md, 'Upgrading a Database From an "
+            "Older vibe-node')"
+        )
+
+    def trace(ev: object) -> None:
+        if isinstance(ev, ValidatedLastLocation):
+            logger.info("ImmutableDB: validated up to chunk %d, tip %s", ev.chunk, ev.tip)
+        elif isinstance(ev, NoValidLastLocation):
+            logger.info("ImmutableDB: no valid block in %s; opening empty", immutable_dir)
+        elif isinstance(ev, ChunkFileDoesntFit):
+            logger.warning(
+                "ImmutableDB: chunk does not fit its predecessor (expected %s, got %s)",
+                ev.expected,
+                ev.actual,
+            )
+        elif isinstance(ev, ChunkValidationEvent) and isinstance(
+            ev.event,
+            InvalidChunkFile
+            | MissingChunkFile
+            | MissingPrimaryIndex
+            | MissingSecondaryIndex
+            | InvalidPrimaryIndex
+            | InvalidSecondaryIndex,
+        ):
+            logger.warning("ImmutableDB: %s", ev.event)
+
+    return open_db(
+        ImmutableDbArgs(
+            has_fs=io_has_fs(MountPoint(str(immutable_dir))),
+            chunk_info=chunk_info,
+            check_integrity=cardano_check_integrity(slots_per_kes_period, byron_block_config),
+            codec_config=CardanoImmutableCodec(),
+            tracer=trace,
+            validation_policy=validation_policy,
         )
     )
 
 
-async def _immutable_tip_header(immutable_db: Any) -> Any:
+def _immutable_tip_header(immutable_db: Any) -> Any:
     """The decoded header of the ImmutableDB's tip block, or ``None`` when
-    the ImmutableDB is empty or the block does not decode (a Byron block, a
-    torn chunk).
+    the ImmutableDB is empty or the header does not decode (a Byron block).
 
-    The adapter is the one the ChainDB stores blocks with
-    (:func:`vibe.cardano.storage.cardano_disk.decode_cardano_disk_block`).
+    The header is read from the tip's point (``GET_HEADER``: the bytes at the
+    secondary entry's header offset, decoded by the Cardano disk codec), as
+    Haskell's ``getBlockComponent`` reads it.
     """
     from vibe.cardano.binary.decoding import DecoderError
-    from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
+    from vibe.cardano.consensus.block.real_point import RealPoint
+    from vibe.cardano.network.block import Origin
+    from vibe.cardano.storage.immutable_db.api import BlockComponent
 
-    tip_hash = immutable_db.get_tip_hash()
-    if tip_hash is None:
-        return None
-    raw = await immutable_db.get_block(tip_hash)
-    if raw is None:
+    tip = immutable_db.get_tip()
+    if isinstance(tip, Origin):
         return None
     try:
-        return decode_cardano_disk_block(raw).header
+        hdr = immutable_db.get_block_component(
+            BlockComponent.GET_HEADER, RealPoint(tip.slot_no, tip.hash)
+        )
     except (DecoderError, NotImplementedError, ValueError) as exc:
-        logger.warning("ImmutableDB tip block %s does not decode (%s)", tip_hash.hex()[:16], exc)
+        logger.warning("ImmutableDB tip header %s does not decode (%s)", tip.hash.hex()[:16], exc)
         return None
+    return hdr if hasattr(hdr, "prev_hash") else None
 
 
 async def _restore_selected_chain(chain_db: Any, immutable_db: Any) -> int:
@@ -259,31 +432,23 @@ async def _restore_selected_chain(chain_db: Any, immutable_db: Any) -> int:
     ``initial_chain_selection`` rebuilds the selected chain from the
     VolatileDB files. With no candidate, the selection is the empty fragment
     anchored at the ImmutableDB tip (``curChain = Empty (AF.castAnchor i)``,
-    ChainSel.hs:166-169), so the tip is the ImmutableDB's. Its block number
-    is read from the tip block's header, as Haskell's anchor carries it
-    (``ImmutableDB.getTipAnchor``, ChainSel.hs:161); the ChainDB ignores
-    blocks at or below it and copies the next block number to the
-    ImmutableDB, so an estimate that is off stalls or stops the copy. This is
-    also the first start on a database whose ``volatile/`` holds only
-    pre-cutover ``<hash>.block`` files, which the VolatileDB ignores.
+    ChainSel.hs:166-169), so the tip is the ImmutableDB's, with the block
+    number the ImmutableDB keeps in its tip (``ImmutableDB.getTipAnchor``,
+    ChainSel.hs:161; ImmutableDB/API.hs:612-615). The ChainDB ignores blocks
+    at or below it and copies the next block number to the ImmutableDB. This
+    is also the first start on a Mithril-restored database (its
+    ``volatile/`` is empty or absent).
 
     Haskell: ``openDBInternal`` (ChainDB/Impl.hs:196-222: ``LedgerDB.openDB``
     then ``initialChainSelection``), ``initialChainSelection``
     (ChainSel.hs:130-180).
     """
+    from vibe.cardano.network.block import Origin
+
     restored = await chain_db.initial_chain_selection()
-    tip_hash = immutable_db.get_tip_hash()
-    if restored == 0 and tip_hash is not None:
-        hdr = await _immutable_tip_header(immutable_db)
-        if hdr is None:
-            logger.warning(
-                "ChainDB: the ImmutableDB tip's block number is estimated from its index"
-            )
-        chain_db.set_immutable_tip(
-            immutable_db.get_tip_slot(),
-            tip_hash,
-            block_number=hdr.block_no if hdr is not None else None,
-        )
+    tip = immutable_db.get_tip()
+    if restored == 0 and not isinstance(tip, Origin):
+        chain_db.set_immutable_tip(tip.slot_no, tip.hash, block_number=tip.block_no)
     return restored
 
 
@@ -319,8 +484,8 @@ async def _reconcile_praos_cache(
       ``ChainDB._process_block`` applies them, and the cache is rewritten.
     * Otherwise (the cache is ahead of the ImmutableDB tip on a pre-cutover
       database whose volatile blocks the VolatileDB ignores, or on a fork the
-      restart did not select): with ``can_rebuild`` (a Mithril snapshot is
-      configured, so the boot rebuilds the nonce from the ImmutableDB) it is
+      restart did not select): with ``can_rebuild`` (the database is
+      Mithril-restored, so the boot rebuilds the nonce from the ImmutableDB) it is
       renamed to ``<name>.stale``; without, it is kept and an error is
       logged, as no other source exists.
 
@@ -366,7 +531,7 @@ async def _reconcile_praos_cache(
     # predecessor of its anchor when known.
     chain: list[tuple[int, bytes, bytes]] = []
     anchor: tuple[bytes, bytes] | None = None  # (anchor hash, its predecessor)
-    imm_hdr = await _immutable_tip_header(immutable_db)
+    imm_hdr = _immutable_tip_header(immutable_db)
     if restored == 0:
         if imm_hdr is not None:
             chain.append((imm_hdr.slot, imm_hdr.hash, prev_of_header(imm_hdr)))
@@ -426,22 +591,49 @@ async def _reconcile_praos_cache(
         )
     else:
         logger.error(
-            "%s does not match the restored chain (tip %s) and no Mithril "
-            "snapshot is configured to rebuild the nonce from; using it as it is",
+            "%s does not match the restored chain (tip %s) and the database is "
+            "not Mithril-restored, so the nonce cannot be rebuilt; using it as it is",
             cache_path.name,
             chain[-1][1].hex()[:16] if chain else "none",
         )
 
 
-async def _legacy_async_init(config: NodeConfig) -> dict:
-    """Async initialisation: storage, Mithril import, ledger restore.
+def _is_mithril_restored_db(db_path: Path) -> bool:
+    """Whether ``db_path`` holds a Haskell ledger snapshot, an entry of
+    ``ledger/`` (``ChainDB/Impl/Args.hs:225``) whose name parses as a
+    snapshot (``<slot>`` or ``<slot>_<suffix>``: ``snapshotFromPath``,
+    LedgerDB/Snapshots.hs:305-315), as a Mithril-restored database does. The
+    legacy boot seeds the nonce, stake, delegation and protocol parameters
+    from it (what the removed ``VIBE_MITHRIL_SNAPSHOT_PATH`` used to switch
+    on); a database vibe-node created itself has none, and an empty
+    ``ledger/`` does not count.
 
+    TODO(chaindb-ledgerdb: delete with the legacy bootstraps): once the
+    LedgerDB writes its own snapshots to ``<db>/ledger/`` (S6, M7.3.14 /
+    M7.4.26), a database synced from genesis passes this test too; the
+    bootstraps it gates are deleted then, and this function with them.
+    """
+    ledger = db_path / "ledger"
+    if not ledger.is_dir():
+        return False
+    for entry in ledger.iterdir():
+        prefix = entry.name.split("_", 1)[0]
+        if prefix.isascii() and prefix.isdigit():
+            return True
+    return False
+
+
+async def _legacy_async_init(config: NodeConfig, chain_db_args: ChainDbArgs | None = None) -> dict:
+    """Async initialisation: storage, ledger restore and the legacy bootstraps.
+
+    ``chain_db_args`` carries the validation policies (``ChainDbArgs()`` when
+    omitted); the ImmutableDB and the VolatileDB open with them (see
+    :func:`_legacy_open_chain_db_and_ledger`).
     Returns a dict of initialised components for the threading phase.
     """
     import os
 
     from vibe.cardano.storage.chaindb import ADD_BLOCK_TRACE_ENV, ChainDB, log_add_block_event
-    from vibe.cardano.storage.immutable import ImmutableDB
     from vibe.cardano.storage.ledger import LedgerDB
 
     from .kernel import NodeKernel
@@ -455,19 +647,42 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         len(config.peers),
     )
 
-    # --- Storage (async init for Mithril/snapshots) ---
+    # --- Storage ---
     db_path = config.db_path
     db_path.mkdir(parents=True, exist_ok=True)
+    mithril_db = _is_mithril_restored_db(db_path)
+    if chain_db_args is None:
+        chain_db_args = ChainDbArgs()
 
     # Create shared locks
     chaindb_lock = RWLock()
     kernel_lock = RWLock()
 
-    immutable_db = ImmutableDB(
-        base_dir=db_path / "immutable",
-        epoch_size=config.epoch_length,
+    # The ImmutableDB, opened in place (M7.2.7): <db>/immutable is the
+    # Haskell node's (or the Mithril download's) directory as it is.
+    # One Byron BlockConfig for both stores: openChainDB passes
+    # nodeCheckIntegrity (configStorage cfg) as immCheckIntegrity and
+    # volCheckIntegrity (Node.hs:869-879).
+    byron_block_config = node_byron_block_config(config)
+    immutable_db = _open_immutable_db(
+        db_path / "immutable",
+        node_immutable_db_chunk_info(config),
+        chain_db_args.imm_validation_policy,
+        config.slots_per_kes_period,
+        byron_block_config,
     )
-    volatile_db = _open_volatile_db(db_path / "volatile", config.slots_per_kes_period)
+    if mithril_db:
+        # TODO(chaindb-ledgerdb: delete with replay.py): the replay anchor,
+        # the ImmutableDB tip of the first boot, written only if absent.
+        from vibe.cardano.sync.mithril import MITHRIL_ANCHOR_FILENAME, ensure_mithril_anchor
+
+        ensure_mithril_anchor(db_path / MITHRIL_ANCHOR_FILENAME, immutable_db, config.epoch_length)
+    volatile_db = _open_volatile_db(
+        db_path / "volatile",
+        config.slots_per_kes_period,
+        chain_db_args.vol_validation_policy,
+        byron_block_config,
+    )
     ledger_db = LedgerDB(
         k=config.security_param,
         snapshot_dir=db_path / "ledger-snapshots",
@@ -498,82 +713,49 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         immutable_db,
         db_path / _PraosState.PERSIST_FILENAME,
         restored,
-        can_rebuild=config.mithril_snapshot_path is not None,
+        can_rebuild=mithril_db,
     )
 
-    # Mithril snapshot: one-time block import + always-reload stake/delegation.
-    # Block import only runs when the DB is empty (first boot).
-    # Stake distribution and delegation state reload on EVERY startup so
-    # the forge loop has correct stake after restarts.
+    # Mithril-restored database: the nonce bootstrap over the ImmutableDB and
+    # the stake, delegation and protocol-parameter seeding from its ledger/
+    # snapshot, on every startup so the forge loop has them after restarts.
     _mithril_praos_state = None
     _mithril_protocol_params = None
     _mithril_ext_ledger_state: Any = None
     _mithril_delegations = None
-    if config.mithril_snapshot_path is not None:
-        # --- One-time block import (first boot only) ---
-        tip = await chain_db.get_tip()
-        if tip is None:
-            logger.info("Importing Mithril snapshot from %s", config.mithril_snapshot_path)
-            try:
-                from vibe.cardano.sync import import_mithril_snapshot
-
-                tip_slot, tip_hash = await import_mithril_snapshot(
-                    snapshot_dir=config.mithril_snapshot_path,
-                    immutable_db=immutable_db,
-                    ledger_db=ledger_db,
-                    marker_path=(
-                        config.db_path / "mithril_anchor.json"
-                        if config.db_path is not None
-                        else None
-                    ),
-                    epoch_length=config.epoch_length,
-                )
-                chain_db.set_immutable_tip(tip_slot, tip_hash)
-                logger.info(
-                    "Mithril import set immutable tip: slot=%d hash=%s",
-                    tip_slot,
-                    tip_hash.hex()[:16],
-                )
-            except Exception as exc:
-                logger.warning("Mithril block import failed: %s", exc)
-
-        # --- Always bootstrap nonce, params, stake, delegation ---
+    if mithril_db:
+        # The nonce bootstrap has its own handler: its failure (a header that
+        # does not decode raises RuntimeError) must not also drop the stake,
+        # delegation and protocol-parameter seeding below.
         try:
-            from vibe.cardano.sync.mithril import (
-                bootstrap_praos_nonce,
-                bootstrap_praos_nonce_from_immutabledb,
+            from vibe.cardano.sync.mithril import bootstrap_praos_nonce
+
+            # genesisHashToPraosNonce (Protocol/Shelley.hs:99-100). One stream
+            # of every ImmutableDB header (M7.3.14 deletes the bootstrap).
+            _mithril_praos_state = bootstrap_praos_nonce(
+                immutable_db=immutable_db,
+                genesis_hash=config.shelley_genesis_hash,
+                epoch_length=config.epoch_length,
+                security_param=config.security_param,
+                active_slot_coeff=config.active_slot_coeff,
+            )
+        except UnexpectedFailure:
+            # The ImmutableDB closes itself on an unexpected failure
+            # (withOpenState, ImmutableDB/Impl/State.hs:228-280): the node
+            # cannot go on with it, as ChainDB rethrows it in Haskell.
+            raise
+        except Exception as exc:
+            logger.error(
+                "Mithril nonce bootstrap failed, continuing without the Mithril nonce state: %s",
+                exc,
             )
 
-            # genesisHashToPraosNonce (Protocol/Shelley.hs:99-100)
-            _nonce_seed = config.shelley_genesis_hash
-            # Prefer walking OUR ImmutableDB (chunks/, primary/, secondary/
-            # subdirs with .dat/.idx extensions, written by
-            # import_mithril_snapshot). Fall back to the Haskell archive
-            # format (*.chunk + *.primary + *.secondary co-located) only
-            # when the directory layout matches that older shape.
-            _legacy_chunks = list((config.mithril_snapshot_path / "immutable").glob("*.chunk"))
-            if _legacy_chunks:
-                _mithril_praos_state = bootstrap_praos_nonce(
-                    immutable_dir=config.mithril_snapshot_path / "immutable",
-                    genesis_hash=_nonce_seed,
-                    epoch_length=config.epoch_length,
-                    security_param=config.security_param,
-                    active_slot_coeff=config.active_slot_coeff,
-                )
-            else:
-                _mithril_praos_state = await bootstrap_praos_nonce_from_immutabledb(
-                    immutable_db=immutable_db,
-                    genesis_hash=_nonce_seed,
-                    epoch_length=config.epoch_length,
-                    security_param=config.security_param,
-                    active_slot_coeff=config.active_slot_coeff,
-                )
-
+        try:
             if config.protocol_params:
                 from vibe.cardano.sync.mithril import bootstrap_protocol_params
 
                 _mithril_protocol_params = bootstrap_protocol_params(
-                    snapshot_dir=config.mithril_snapshot_path,
+                    snapshot_dir=db_path,
                     genesis_params=config.protocol_params,
                 )
 
@@ -584,12 +766,13 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
 
             # The snapshot's typed ExtLedgerState (3.14a's decoder): the source of
             # the ledger view (M7.3.11b), in place of the raw nesPd read.
-            _mithril_ext_ledger_state = bootstrap_ext_ledger_state(config.mithril_snapshot_path)
+            _mithril_ext_ledger_state = bootstrap_ext_ledger_state(db_path)
             _mithril_delegations = bootstrap_delegation_state(
-                snapshot_dir=config.mithril_snapshot_path,
+                snapshot_dir=db_path,
             )
         except Exception as exc:
-            logger.warning("Mithril bootstrap failed: %s", exc)
+            # Reads of the ledger/ snapshot only; the ImmutableDB is not used.
+            logger.warning("Mithril ledger-snapshot bootstrap failed: %s", exc)
 
     tip = await chain_db.get_tip()
     _db_empty = tip is None
@@ -662,18 +845,16 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
                 # cache from silently re-anchoring across restarts after
                 # the node was offline for multiple epochs.
                 #
-                # We derive the reference tip epoch from the ImmutableDB's
-                # ``_tip_slot`` (a stable, on-disk source) rather than the
+                # We derive the reference tip epoch from the ImmutableDB
+                # tip's slot (a stable, on-disk source) rather than the
                 # wall clock. ``cached_epoch + 1 < tip_epoch`` allows a
                 # 1-epoch lag, which is normal during catch-up — we only
                 # reject caches that are genuinely behind.
                 _tip_epoch_ref: int | None = None
-                try:
-                    _imm_tip_slot = getattr(immutable_db, "_tip_slot", None)
-                    if _imm_tip_slot is not None and config.epoch_length > 0:
-                        _tip_epoch_ref = _imm_tip_slot // config.epoch_length
-                except Exception:
-                    _tip_epoch_ref = None
+                _imm_tip = immutable_db.get_tip()
+                _imm_tip_slot = getattr(_imm_tip, "slot_no", None)
+                if _imm_tip_slot is not None and config.epoch_length > 0:
+                    _tip_epoch_ref = _imm_tip_slot // config.epoch_length
 
                 if _tip_epoch_ref is not None and _cached_praos.current_epoch + 1 < _tip_epoch_ref:
                     logger.warning(
@@ -1071,8 +1252,10 @@ def _legacy_replay_cred_stakes(
     # current immutable DB tip. Walking 0..tip on top of Mithril-seeded
     # _cred_stakes would double-count every output landed before the
     # snapshot, so we MUST start from the recorded anchor. The marker file
-    # is written by import_mithril_snapshot on a fresh boot; on subsequent
+    # was written by the removed copy-and-convert import on a fresh boot; on subsequent
     # boots it persists and tells us where Mithril stopped sealing.
+    # Since M7.2.7 it is written at the first boot from the ImmutableDB tip
+    # (ensure_mithril_anchor; TODO(chaindb-ledgerdb: delete with replay.py)).
     #
     # If the marker is missing (no Mithril import on this data dir), we
     # fall back to anchor == tip — replay becomes a no-op and we trust
@@ -1084,7 +1267,7 @@ def _legacy_replay_cred_stakes(
         from vibe.cardano.sync.replay import replay_cred_stakes
 
         immutable_db = chain_db.immutable_db
-        tip_slot = getattr(immutable_db, "_tip_slot", None) or 0
+        tip_slot = getattr(immutable_db.get_tip(), "slot_no", 0)
         anchor_marker = (
             read_mithril_anchor(config.db_path / "mithril_anchor.json")
             if config.db_path is not None

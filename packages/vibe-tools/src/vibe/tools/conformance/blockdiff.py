@@ -476,14 +476,13 @@ class LegacyChainDBSink:
 
     def __init__(self, k: int = 5) -> None:
         from vibe.cardano.storage.chaindb import ChainDB
-        from vibe.cardano.storage.immutable import ImmutableDB
         from vibe.cardano.storage.ledger import LedgerDB
-        from vibe.cardano.testing.chain_blocks import open_volatile_db
+        from vibe.cardano.testing.chain_blocks import open_immutable_db, open_volatile_db
 
         self._tmp = tempfile.TemporaryDirectory(prefix="vibe-blockdiff-")
         root = Path(self._tmp.name)
         self._db = ChainDB(
-            immutable_db=ImmutableDB(base_dir=root / "immutable", epoch_size=1000),
+            immutable_db=open_immutable_db(root / "immutable", chunk_size=1000),
             volatile_db=open_volatile_db(),
             ledger_db=LedgerDB(k=k),
             k=k,

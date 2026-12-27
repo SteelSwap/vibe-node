@@ -1,12 +1,16 @@
-"""vibe.cardano.sync — Chain synchronization: Mithril import and peer sync.
+"""vibe.cardano.sync — boot-time state derived from a Mithril-restored database.
 
-- :func:`import_mithril_snapshot` — bootstrap from a Mithril snapshot
-- :func:`parse_immutable_chunks` — iterate blocks from Haskell ImmutableDB chunk files
+There is no import step: the node opens the Mithril ``db/`` directory in
+place (:mod:`vibe.cardano.storage.immutable_db`). What is left:
+
+- :mod:`.mithril` — the Praos nonce bootstrap over the ImmutableDB stream and
+  the ledger-snapshot reads (stake, delegation, protocol parameters).
+- :mod:`.replay` — the ``cred_stakes`` replay from the Mithril anchor.
 """
 
-from .mithril import import_mithril_snapshot, parse_immutable_chunks
+from .mithril import bootstrap_praos_nonce, ensure_mithril_anchor
 
 __all__ = [
-    "import_mithril_snapshot",
-    "parse_immutable_chunks",
+    "bootstrap_praos_nonce",
+    "ensure_mithril_anchor",
 ]

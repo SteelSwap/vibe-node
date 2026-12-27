@@ -12,6 +12,9 @@ Each entry is organized by phase, with specific module and work item details.
     - The Cardano `SnapshotCodec`: db-analyser 11.2.4's ten snapshots load and are rewritten byte for byte
     - Ledger-level snapshot damage fails where Haskell's `loadSnapshot` fails (the ledger oracle agrees on every case)
     - The db-synthesizer devnet database opens in place and replays to Haskell's header state at the tip
+- **[2026-12-25 — The ImmutableDB cutover lands, with Haskell's integrity check](2026-12-25-imm-cutover-on-main.md)** (M7.2.7b, VNODE-480)
+    - #230 merged onto main; both stores get `nodeCheckIntegrity` and the `ensureValidateAll` policies; Byron fallback deleted
+    - Chunk size from the Byron genesis; Haskell-written files and db-analyser 11.2.4 as the oracle; devnet checks pending
 - **[2026-12-25 — M7.8.15a: the forge's leadership step becomes Haskell's](2026-12-25-m7-8-15a-forge-leadership.md)**
     - `checkShouldForge`, the Praos `BlockForging` and the `HotKey` drive every slot; `TraceForgeEvent` texts at Haskell's severities
     - No forging before the opcert's start or past `maxKESEvolutions`; the thread survives an expired key; an absent pool has sigma 0 (EPOCH-M4)

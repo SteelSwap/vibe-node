@@ -14,9 +14,14 @@ import pytest
 
 from vibe.cardano.network.chainsync import ORIGIN, Point
 from vibe.cardano.storage.chaindb import ChainDB
-from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.testing.chain_blocks import ZERO_HASH, SynthBlock, open_volatile_db, synth_block
+from vibe.cardano.testing.chain_blocks import (
+    ZERO_HASH,
+    SynthBlock,
+    open_immutable_db,
+    open_volatile_db,
+    synth_block,
+)
 
 _BLOCKS: dict[int, SynthBlock] = {}
 
@@ -49,7 +54,7 @@ async def _initial_rollback(f) -> None:
 @pytest.fixture
 def chain_db(tmp_path):
     vol = open_volatile_db()
-    imm = ImmutableDB(base_dir=tmp_path / "imm")
+    imm = open_immutable_db(tmp_path / "imm")
     led = LedgerDB()
     db = ChainDB(imm, vol, led, k=10)
     db.start_chain_sel_runner()
