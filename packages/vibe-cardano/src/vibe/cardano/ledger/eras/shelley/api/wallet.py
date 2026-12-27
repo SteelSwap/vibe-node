@@ -7,9 +7,15 @@ or credential, the reward each pool would pay it under non-myopic delegation
 (delegation design spec §5.6). The ranking and the per-pool reward are
 ``ledger.eras.shelley.pool_rank``'s query-side functions.
 
+``poolsByTotalStakeFraction`` answers ``GetStakeDistribution2`` (consensus
+``answerPureBlockQuery``, Query.hs:448-449, with the ledger ``Globals``): the current
+snapshot's pool distribution with each pool's relative stake rescaled from active to
+total stake (M7.4.20b).
+
 Haskell: vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/API/Wallet.hs
-at cardano-ledger 8af7a3a9 (``getNonMyopicMemberRewards`` :217-253, ``currentSnapshot``
-:260-267); ``circulation``
+at cardano-ledger 8af7a3a9 (``poolsByTotalStakeFraction`` :185-202, ``getTotalStake``
+:205-209, ``getNonMyopicMemberRewards`` :217-253, ``currentSnapshot`` :260-267);
+``circulation``
 (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/PulsingReward.hs:304-306).
 """
 
@@ -24,10 +30,17 @@ from vibe.cardano.ledger.core.coin import Coin
 
 if TYPE_CHECKING:
     from vibe.cardano.ledger.core.base_types import Globals
+    from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
     from vibe.cardano.ledger.core.state.snapshots import SnapShot
     from vibe.cardano.ledger.eras.shelley.ledger_state import EpochState, NewEpochState
 
-__all__ = ["circulation", "current_snapshot", "get_non_myopic_member_rewards"]
+__all__ = [
+    "circulation",
+    "current_snapshot",
+    "get_non_myopic_member_rewards",
+    "get_total_stake",
+    "pools_by_total_stake_fraction",
+]
 
 
 def circulation(es: EpochState, supply: Coin) -> Coin:
@@ -52,6 +65,44 @@ def current_snapshot(nes: NewEpochState) -> SnapShot:
     return snap_shot_from_instant_stake(
         ls.ls_utxo_state.utxos_instant_stake, cert.dstate, cert.pstate
     )
+
+
+def pools_by_total_stake_fraction(globals_: Globals, nes: NewEpochState) -> PoolDistr:
+    """``poolsByTotalStakeFraction`` (Wallet.hs:185-202): pool sizes as fractions of total stake.
+
+    ``calculatePoolDistr`` of the current snapshot (active stake), then every pool's
+    ``individualPoolStake`` times ``stakeRatio = unCoin (unNonZero totalActiveStake) %?
+    totalStake``, where ``totalStake`` is :func:`get_total_stake` and ``%?`` is 0 when
+    the denominator is 0 (``Cardano.Ledger.BaseTypes.NonZero``, NonZero.hs:150-153).
+    ``individualTotalPoolStake``, the VRF and BLS keys and ``pdTotalActiveStake`` stay
+    as the active-stake distribution has them. Exact ``Rational`` arithmetic
+    (``Fraction``), as in Haskell; a negative total stake (reserves above
+    ``maxLovelaceSupply``) gives negative fractions there too.
+    """
+    from dataclasses import replace
+
+    from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
+    from vibe.cardano.ledger.core.state.snapshots import calculate_pool_distr
+
+    total_stake = get_total_stake(globals_, nes).un_coin
+    pd = calculate_pool_distr(current_snapshot(nes))
+    total_active = pd.pd_total_active_stake
+    active = total_active.un_non_zero.un_coin
+    stake_ratio = Fraction(0) if total_stake == 0 else Fraction(active, total_stake)
+    return PoolDistr(
+        {
+            pool_id: replace(ips, individual_pool_stake=ips.individual_pool_stake * stake_ratio)
+            for pool_id, ips in pd.un_pool_distr.items()
+        },
+        total_active,
+    )
+
+
+def get_total_stake(globals_: Globals, nes: NewEpochState) -> Coin:
+    """``getTotalStake`` (Wallet.hs:205-209): ``circulation`` of the epoch state at
+    ``maxLovelaceSupply``.
+    """
+    return circulation(nes.nes_es, Coin(globals_.max_lovelace_supply))
 
 
 def get_non_myopic_member_rewards(

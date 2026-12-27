@@ -5,7 +5,8 @@
 #    (packages/vibe-cardano/tests/ledger/api/query_vector_cases.py) and encodes
 #    them with vibe's codecs.
 # 2. query-vectors/ (cardano-ledger-api 1.15.0.0's Cardano.Ledger.Api.State.Query
-#    and cardano-ledger-shelley 1.20.0.1's PoolRank.percentile') is compiled
+#    and cardano-ledger-shelley 1.20.0.1's PoolRank.percentile' and
+#    Shelley.API.Wallet.poolsByTotalStakeFraction) is compiled
 #    inside the oracle's `deps` image, against this repository's cabal.project
 #    and freeze file, with no network, so it links exactly the build the ledger
 #    oracle links. It decodes each state with the ledger's own DecCBOR and
@@ -17,10 +18,16 @@
 #   docker buildx build --target deps -t vibe-node/ledger-oracle-deps:11.2.4 infra/ledger-oracle
 #   infra/ledger-oracle/scripts/gen-query-vectors.sh            # write the vectors
 #   infra/ledger-oracle/scripts/gen-query-vectors.sh --check    # regenerate, compare byte for byte
+#
+# REQUESTS_DIR=DIR skips step 1: DIR already holds the requests.txt and
+# layout.json the cases module wrote (on the devnet host it runs in the shipped
+# commit's devnet-tests image: scripts/query_vectors_devnet.sh). Step 3 needs
+# only the Python standard library, so PYTHON=python3 does there.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
-repo="$(git -C "$here" rev-parse --show-toplevel)"
+# Two levels up, not git rev-parse: a tree devnet-run ships has no .git.
+repo="$(cd "$here/../.." && pwd)"
 out="$repo/tests/conformance/vectors/ledger/state_query"
 image="${DEPS_IMAGE:-vibe-node/ledger-oracle-deps:11.2.4}"
 python="${PYTHON:-$repo/.venv/bin/python}"
@@ -30,7 +37,11 @@ image_id="$(docker image inspect --format '{{.Id}}' "$image")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-(cd "$repo/packages/vibe-cardano" && "$python" -m tests.ledger.api.query_vector_cases "$work")
+if [ -n "${REQUESTS_DIR:-}" ]; then
+  cp "$REQUESTS_DIR/requests.txt" "$REQUESTS_DIR/layout.json" "$work/"
+else
+  (cd "$repo/packages/vibe-cardano" && "$python" -m tests.ledger.api.query_vector_cases "$work")
+fi
 
 docker run --rm -i --network none \
   -v "$here/cabal.project:/oracle/cabal.project:ro" \
@@ -73,7 +84,8 @@ if errors:
     sys.exit(f"Haskell failed {len(errors)} requests, e.g. {errors[0]}")
 doc = {
     "haskell": "cardano-ledger-api 1.15.0.0, cardano-ledger-shelley 1.20.0.1 (cardano-node 11.2.4): "
-    "Cardano.Ledger.Api.State.Query, Cardano.Ledger.Shelley.PoolRank.percentile'",
+    "Cardano.Ledger.Api.State.Query, Cardano.Ledger.Shelley.PoolRank.percentile', "
+    "Cardano.Ledger.Shelley.API.Wallet.poolsByTotalStakeFraction",
     "version": 11,
     "states": layout["states"],
     "cases": [dict(c, answer=a) for c, a in zip(layout["cases"], answers[:n_cases], strict=True)],
