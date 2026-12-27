@@ -644,9 +644,12 @@ def devnet_globals() -> Any:
         sg_network_id=Network.TESTNET if g["networkId"] == "Testnet" else Network.MAINNET,
         sg_system_start=datetime.fromisoformat(g["systemStart"]),
     )
-    # The devnet runs Conway from slot 0 with one epoch size and slot length, so the HFC
-    # epoch info consensus hands the ledger is a fixed one (fixedEpochInfo,
-    # cardano-slotting EpochInfo/Impl.hs:21-31).
+    # The devnet runs Conway from slot 0 with one epoch size and slot length, so a fixed
+    # epoch info (fixedEpochInfo, cardano-slotting EpochInfo/Impl.hs:21-31) gives the
+    # HFC's answers inside the horizon. Haskell's ledger has the HFC Summary's, which
+    # stops at the horizon (slot 2000 on the devnet state): a Plutus validity bound past
+    # it is TimeTranslationPastHorizon there and translated here. Held off (M7.4.21, the
+    # S0/S4 table); M7.4.6's utxo-order test judges with the Summary's epoch info.
     from vibe.cardano.consensus.blockchain_time import SlotLength
     from vibe.cardano.consensus.hardfork.history.epoch_info import fixed_epoch_info
 
