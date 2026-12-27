@@ -125,9 +125,11 @@ and `decode_tx_in` are vibe's (`Summands`/`RecordNamed` through `vibe.cardano.bi
 building the fork types. `from_cbor_both_addr` and `from_cbor_account_address` read the
 address bytes with `decode_byte_array` (cborg's `decodeByteArray`, `expected string` on
 anything but a definite byte string below version 12). A malformed address fails inside the decoder (`DeserialiseFailure`, Haskell's text and offset); the ledger-state codec's account address uses the same port. The pin is the fork's `main` at
-d90657b (fork PRs #15 to #23; M7.1.4e moved it from 91a27fc, the #16 merge, to 049db84,
-the #19 merge, wave O's catch-up with main moved it on to the #22 merge, 796d8a8, and
-M7.1.4d to the #23 merge, the cbor2 6.3.0.post1 index bump); the
+4781d47a (fork PRs #15 to #25; M7.1.4e moved it from 91a27fc, the #16 merge, to 049db84,
+the #19 merge, wave O's catch-up with main moved it on to the #22 merge, 796d8a8,
+M7.1.4d to the #23 merge, d90657b, the cbor2 6.3.0.post1 index bump, and wave R2 to the
+#25 merge: #24, metadata at any nesting depth, M7.1.12, and #25, tag 30 left to cbor2,
+M7.1.4d); the
 [dependency audit](../../reference/dependency-audit.md#cbor2-6x-fork) has it.
 
 What the fork's PRs give vibe, and how it is checked against Haskell
@@ -264,15 +266,15 @@ The walk took 319 s of wall time. db-analyser's four streams took 830 to 1,163 s
 
 The gate was run again over a preview ImmutableDB that a cardano-node 11.2.4 extended from the old tip to slot 131,648,911 (chunks 00000-30474, 4,998,033 blocks, tip block 4,998,032). Chunks 00000-20779 are the earlier DB's bytes; the 11.2.4 node appended to chunk 20780, so the whole history was walked again, and db-analyser 11.2.4 (`vibe-devnet-init:11.2.4`, image `sha256:e68ae13f...`) ran its four streams over it again. The tail crosses the van Rossem hard fork (protocol version 11, May 2026). The walk now also splits every row by the major of the protocol version each header announces (`hbProtVer`). The majors interleave for about twenty epochs around each intra-era hard fork, because a node announces its own software's version, so the split is per block. db-analyser prints no version: its rows are bucketed with the walk's `blockNo` to major map.
 
-**Result: vibe refuses two blocks Haskell adopted.** Blocks 4,821,137 (slot 127,055,999) and 4,821,415 (slot 127,062,625), both epoch 1470 and major 11, each carry a transaction whose auxiliary data nests metadata lists about 16,050 and 4,000 deep (TxIds `ede279c9...`, a 16,384-byte transaction, and `bf46b724...`). The e4 oracle decodes both, with their TxIds and byte-identical re-encodings. vibe's block-body part decoder and `decode_conway_tx` both refuse them: the pycardano fork's metadata decode (`_normalize_immutable`, `_check_metadatum`) recurses once per level and stops at about 989 levels. This is a block and transaction validity disagreement ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-forks-metadata-decode-stops-at-pythons-recursion-limit-haskells-has-no-depth-bound); held off, milestones S1/S3/S5, wave R2). Every other block passes every check, and every counter and digest other than those two blocks' equals db-analyser's.
+**Result at the first freeze: vibe refused two blocks Haskell adopted** (fixed by the repin onto fork main 4781d47a, below). Blocks 4,821,137 (slot 127,055,999) and 4,821,415 (slot 127,062,625), both epoch 1470 and major 11, each carry a transaction whose auxiliary data nests metadata lists about 16,050 and 4,000 deep (TxIds `ede279c9...`, a 16,384-byte transaction, and `bf46b724...`). The e4 oracle decodes both, with their TxIds and byte-identical re-encodings. vibe's block-body part decoder and `decode_conway_tx` both refused them: the pycardano fork's metadata decode (`_normalize_immutable`, `_check_metadatum`) recursed once per level and stopped at about 989 levels. This was a block and transaction validity disagreement ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-forks-metadata-decode-stops-at-pythons-recursion-limit-haskells-has-no-depth-bound), now fixed). Every other block passed every check. The table is the frozen summary since the repin: every row is db-analyser's.
 
 | Era (disk tag) | Blocks (vibe / db-analyser) | First and last slot | Transactions | Outputs | `sizeTxF` total (bytes) | Refused |
 |---|---|---|---|---|---|---|
 | Alonzo (5) | 13,012 / 13,012 | 0 to 259,180 | 4 | 7 | 4,420 | 0 |
 | Babbage (6) | 2,330,997 / 2,330,997 | 259,215 to 55,814,394 | 4,820,144 | 18,559,703 | 6,842,195,057 | 0 |
-| Conway (7) | 2,654,022 / 2,654,024 | 55,814,440 to 131,648,911 | 2,381,164 / 2,381,183 | 8,825,460 / 8,825,496 | 3,847,242,684 / 3,847,293,798 | 2 |
+| Conway (7) | 2,654,024 / 2,654,024 | 55,814,440 to 131,648,911 | 2,381,183 | 8,825,496 | 3,847,293,798 | 0 |
 
-The Alonzo and Babbage rows are byte for byte the earlier freeze's, and `--pre-conway --check` gives 0 differences. Per header major (every digest equal to db-analyser's in each major; db-analyser's two extra Conway blocks, 19 transactions, 36 outputs and 51,114 bytes have no major):
+The Alonzo and Babbage rows are byte for byte the earlier freeze's, and `--pre-conway --check` gives 0 differences. Per header major (every digest equal to db-analyser's in each major; at the first freeze db-analyser's rows of the two refused blocks, 19 transactions, 36 outputs and 51,114 bytes, had no major and major 11 had 739,398 blocks):
 
 | Major | Blocks | Eras | First block (slot, epoch) | Last block (slot, epoch) | Transactions | Outputs | `sizeTxF` total (bytes) |
 |---|---|---|---|---|---|---|---|
@@ -281,12 +283,12 @@ The Alonzo and Babbage rows are byte for byte the earlier freeze's, and `--pre-c
 | 8 | 1,419,196 | Babbage | 13,012 (259,215, 3) | 2,344,008 (55,814,394, 645) | 3,848,570 | 13,340,223 | 5,214,741,911 |
 | 9 | 1,132,282 | Babbage 889,550, Conway 242,732 | 720,261 (16,273,085, 188) | 2,645,975 (64,195,073, 742) | 1,149,848 | 5,953,028 | 1,843,885,893 |
 | 10 | 1,667,855 | Babbage 554, Conway 1,667,301 | 2,234,093 (52,873,445, 611) | 4,372,303 (114,562,573, 1325) | 1,490,410 | 5,449,237 | 2,173,533,395 |
-| 11 | 739,398 | Conway | 4,200,964 (109,853,590, 1271) | 4,998,012 (131,648,510, 1523) | 707,086 | 2,627,666 | 1,450,246,991 |
+| 11 | 739,400 | Conway | 4,200,964 (109,853,590, 1271) | 4,998,012 (131,648,510, 1523) | 707,105 | 2,627,702 | 1,450,298,105 |
 | 12 | 4,591 | Conway | 4,259,486 (111,472,002, 1290) | 4,998,032 (131,648,911, 1523) | 2,548 | 8,282 | 3,314,731 |
 
 The first major-11 header is block 4,200,964 (hash `4c7dd0a5b34c250a0fd7f9f5354dca2315ff1d8d8127e244292145cc0da9c4ae`, chunk 25429), the last major-10 header block 4,372,303 (`b1ee2a23...`) and the first major-12 header block 4,259,486 (`990f4404...`). Minor versions in the tail run up to 5,849,153; `ProtVer`'s minor is a `Word32` in Haskell and in vibe, and every header decodes. The e4 oracle sample grew to 10,390 transactions (the earlier 7,434 unchanged) with Conway protocol-version strata: per major 6 of 7, 4,410 of 8, 1,861 of 9, 2,593 of 10, 1,424 of 11 and 96 of 12. Every TxId and re-encoding is vibe's. The previously failing 4,985-block bootstrap set (about 4.3 million blocks deep) lies wholly below the new tip, so the walk covers it: every block below 4,821,137 decodes.
 
-With the fork's two helpers made iterative (a local fork patch; the fork's own 8,945 tests pass on it, and 40,000 generated metadata items and 20,000 nested values give the recursive helpers' results), the whole walk agrees with db-analyser: 4,998,033 blocks and 7,201,331 transactions, 0 refusals, every per-era and per-major counter and digest equal (major 11: 739,400 blocks). The two deep transactions decode with Haskell's TxIds. The fix needs a fork PR and a repin, then a re-freeze of the summary.
+With the fork's two helpers made iterative (a local fork patch; the fork's own 8,945 tests pass on it, and 40,000 generated metadata items and 20,000 nested values give the recursive helpers' results), the whole walk agrees with db-analyser: 4,998,033 blocks and 7,201,331 transactions, 0 refusals, every per-era and per-major counter and digest equal (major 11: 739,400 blocks). The two deep transactions decode with Haskell's TxIds. The patch merged as theeldermillenial/pycardano#24; vibe pins fork main at the #25 merge (4781d47a) since wave R2, and the summary is frozen again from a fresh walk (656 s on 14 processes): 4,998,033 blocks, 7,201,331 transactions, 0 refusals, 0 link breaks, every per-era, per-major and whole-chain counter and digest db-analyser's, and the vibe sample's digest unchanged (so the e4 oracle sample stands). `test_preview_history_gate_holds` and `test_deep_metadata_transaction_decodes_as_haskells` pass; their strict xfails are deleted.
 
 The walk took 514 s of wall time with 14 processes (strict decode: Alonzo 23.3, Babbage 6.4, Conway 6.4 MB/s per process; whole walk 1.6, 2.1 and 2.3 MB/s; no verdict, M7.1.14's bound). db-analyser's four streams took 1,078 to 1,492 s each, in parallel.
 

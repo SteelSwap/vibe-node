@@ -13,17 +13,18 @@ are in the repository beyond the existing fixtures (chunks 00000, 00001 and
 30380-30382 of `tests/fixtures/haskell-db/preview/immutable` are byte for byte
 this DB's).
 
-Vibe refuses two of these blocks, which Haskell adopted: block 4,821,137 (slot
-127,055,999, chunk 29411) and block 4,821,415 (slot 127,062,625, chunk 29412).
-Each holds a transaction whose metadata nests lists about 16,050 and 4,000
-deep. The pycardano fork's metadata decode recurses once per level and stops at
-Python's recursion limit; Haskell's has no depth bound. The frozen walk records
-the two refusals as they are; every other block agrees with db-analyser
-(`test_preview_history_summary_is_db_analysers`). The C2 gate itself
-(`test_preview_history_gate_holds`) and the two transactions
-(`deep_metadata_txs.oracle.jsonl`) are strict xfails in
-`tests/conformance/divergences/serialization.toml` until the fork's decode is
-iterative.
+Two of these blocks, which Haskell adopted, carry deep metadata: block 4,821,137
+(slot 127,055,999, chunk 29411) and block 4,821,415 (slot 127,062,625, chunk
+29412). Each holds a transaction whose metadata nests lists about 16,050 and 4,000
+deep. Until the repin onto pycardano fork main `4781d47a` (fork PR #24 decodes
+metadata at any depth) vibe refused both, and the first freeze recorded the two
+refusals. The summary is frozen again since: every block agrees with db-analyser,
+per era, per header major and over the whole chain, with 0 refusals
+(`test_preview_history_summary_is_db_analysers`, the C2 gate
+`test_preview_history_gate_holds`), and the two transactions decode with Haskell's
+TxIds and bytes (`deep_metadata_txs.oracle.jsonl`). The re-freeze changed only the
+vibe walk and db-analyser's per-major bucketing; the vibe sample's digest is
+unchanged, so `oracle_sample.jsonl` stands.
 
 | File | Written by | Content |
 |---|---|---|
@@ -31,7 +32,7 @@ iterative.
 | `summary.json`, `protocol_versions` | the same | the same rows split by the major of the protocol version each header announces (6 to 12); db-analyser's rows are bucketed with the walk's `blockNo` to major map, and a block the walk did not decode lands in `unknown` |
 | `oracle_sample.jsonl` | the same, with `--oracle-sample` | the pinned e4 ledger oracle's answer (`decode`, kind `tx`) for 10,390 sampled transactions: TxId, verdict, and whether its re-encoding is the transaction's bytes (per header major: 6 of 7, 4,410 of 8, 1,861 of 9, 2,593 of 10, 1,424 of 11, 96 of 12) |
 | `oracle_sample.meta.json` | the same | the oracle image and ID, the sampling policy, the rows per major and the row format |
-| `deep_metadata_txs.oracle.jsonl` | the e4 oracle (`decode`, kind `tx`) over the deep-metadata transaction of each refused block, rebuilt as `[body, wits, flag, aux]` | the transaction's bytes and Haskell's verdict, TxId and re-encoding check (`test_deep_metadata_transaction_decodes_as_haskells`) |
+| `deep_metadata_txs.oracle.jsonl` | the e4 oracle (`decode`, kind `tx`) over the deep-metadata transaction of each of the two blocks, rebuilt as `[body, wits, flag, aux]` | the transaction's bytes and Haskell's verdict, TxId and re-encoding check (`test_deep_metadata_transaction_decodes_as_haskells`) |
 | `summary.json`, the `txouts` row of Alonzo and Babbage and the `txout` check count | `python -m vibe.tools.oracle.preview_history --pre-conway` (M7.1.15) | per pre-Conway era: the counts of outputs, collateral returns, array and map forms, datum hashes, inline datums, reference scripts and output bytes, and the SHA-256 of every output's bytes concatenated in chain order (each transaction's key-1 items, then its key 16) |
 | `pre_conway_tx.oracle.jsonl` | `python -m vibe.tools.oracle.pre_conway_tx_vectors --group preview-history` (M7.1.15) | the 5,836 Alonzo and Babbage rows of the sample asked of the e4 oracle as `tx` at `eraProtVerLow` and as `gentx` (the `preview` group's format, with the transaction's sample `id`, length and Blake2b-256 instead of its bytes) |
 | `pre_conway_tx.oracle.meta.json` | the same | the oracle image and ID, per-era counts and the row format |

@@ -223,12 +223,12 @@ PER_BLOCK_CHECKS = (
 )
 
 
-#: The two Haskell-accepted preview blocks the walk refuses (the M7.1.12 PV 11 tail,
+#: The two Haskell-accepted preview blocks with deep metadata (the M7.1.12 PV 11 tail,
 #: wave R2): each carries one transaction whose metadata nests lists about 16,050 and
-#: 4,000 deep. The pycardano fork's metadata decode (``serialization._normalize_immutable``
-#: and ``metadata._check_metadatum``) recurses once per level and stops at Python's
-#: recursion limit; Haskell's ``decodeMetadatum`` has no depth bound, and the e4 oracle
-#: decodes both transactions with these TxIds. Held off: milestones, S1/S3/S5, wave R2.
+#: 4,000 deep. Haskell's ``decodeMetadatum`` has no depth bound, and the e4 oracle
+#: decodes both transactions with these TxIds. The pycardano fork's metadata decode
+#: recursed once per level and stopped at Python's recursion limit until fork PR #24
+#: made it iterative (pinned at fork main 4781d47a); the walk now takes both.
 #: ``blockNo: (chunk, offset, slot, header hash, the deep transaction's TxId)``.
 DEEP_METADATA_BLOCKS = {
     4821137: (
@@ -250,13 +250,12 @@ DEEP_METADATA_BLOCKS = {
 
 def test_preview_history_summary_is_db_analysers() -> None:
     """The frozen walk equals db-analyser 11.2.4 on every counter and digest, per era,
-    except for the two deep-metadata blocks it refuses (:data:`DEEP_METADATA_BLOCKS`).
+    per header protocol-version major and over the whole chain (offline).
 
-    Offline: both halves were frozen from the same chunks (the vibe walk and the four
-    db-analyser streams; ``python -m vibe.tools.oracle.preview_history``). Alonzo and
-    Babbage agree in full; Conway and the whole chain differ by exactly those two blocks
-    (db-analyser's rows of them land in no protocol-version major, because the walk
-    decoded no header for them), and every other block passed every check.
+    Both halves were frozen from the same chunks (the vibe walk and the four
+    db-analyser streams; ``python -m vibe.tools.oracle.preview_history``). Every block
+    passed every check, the two deep-metadata blocks (:data:`DEEP_METADATA_BLOCKS`)
+    included.
     """
     from vibe.tools.oracle import preview_history as ph
 
@@ -271,48 +270,29 @@ def test_preview_history_summary_is_db_analysers() -> None:
         hs["tip"]["slot"],
         hs["tip"]["hash"],
     )
-    # Every disagreement is the two refused blocks': the Conway and whole-chain rows, and
-    # db-analyser's rows of no major. Every major's own row agrees (no ``PV<n>.`` line).
-    bad = ph.disagreements(s)
-    kinds = {b.split(":")[0].split(".")[0] for b in bad}
-    assert bad and kinds == {
-        "Conway",
-        "total",
-        "PV unknown",
-        "protocol versions ['6', '7', '8', '9', '10', '11', '12'] != ['6', '7', '8', '9', '10', '11', '12', 'unknown']",
-    }, bad
-    gone = hs["protocol_versions"]["unknown"]
-    assert (gone["blocks"], gone["first_block_no"], gone["last_block_no"]) == (
-        2,
-        *sorted(DEEP_METADATA_BLOCKS),
-    )
-    for where in ("total",):
-        for key in ("blocks", "txs", "outputs", "tx_bytes"):
-            assert hs[where][key] - vibe[where][key] == gone[key], (where, key)
-    for key in ("blocks", "txs", "outputs", "tx_bytes"):
-        assert hs["eras"]["Conway"][key] - vibe["eras"]["Conway"][key] == gone[key], key
-    for era in ("Alonzo", "Babbage"):
+    assert ph.disagreements(s) == []
+    assert "unknown" not in hs["protocol_versions"] and "unknown" not in vibe["protocol_versions"]
+    for era in ("Alonzo", "Babbage", "Conway"):
         for key in COMPARED_KEYS:
             assert vibe["eras"][era][key] == hs["eras"][era][key], (era, key)
-    fails = vibe["eras"]["Conway"]["failures"]
-    assert vibe["total"]["decode_failures"] == vibe["eras"]["Conway"]["decode_failures"] == 2
-    assert [(f["chunk"], f["offset"], f["kind"]) for f in fails] == [
-        (c, o, "tx-part-Conway") for c, o, *_ in DEEP_METADATA_BLOCKS.values()
-    ]
-    assert all("maximum recursion depth exceeded" in f["error"] for f in fails)
-    for era in ("Alonzo", "Babbage"):
         assert vibe["eras"][era]["decode_failures"] == 0 and vibe["eras"][era]["failures"] == []
+    for key in COMPARED_KEYS:
+        assert vibe["total"][key] == hs["total"][key], key
+    assert vibe["total"]["decode_failures"] == 0
+    # The two deep-metadata blocks are inside the Conway rows and the walk's chain.
+    conway = vibe["eras"]["Conway"]
+    assert all(
+        conway["first_block_no"] < b < conway["last_block_no"] for b in DEEP_METADATA_BLOCKS
+    )
+    assert vibe["total"]["blocks"] == vibe["total"]["last_block_no"] + 1 == 4_998_033
     blocks = vibe["total"]["blocks"]
     checks = vibe["checks"]
-    assert checks["crc"] == blocks + 2  # the two refused blocks' CRCs hold
-    for name in PER_BLOCK_CHECKS[1:]:
+    for name in PER_BLOCK_CHECKS:
         assert checks[name] == blocks, name
     assert checks["tx"] == vibe["total"]["txs"]
-    # Each refused block's successor names it as hbPrev: those two links break.
-    assert checks["link"] == blocks - 2 and checks["link-break"] == 2
-    assert [b.split(" prev ")[1] for b in vibe["link_breaks"]] == [
-        h for *_, h, _tx in DEEP_METADATA_BLOCKS.values()
-    ]
+    # Every block's hbPrev is its predecessor's hash: no link breaks.
+    assert checks["link"] == blocks and "link-break" not in checks
+    assert vibe["link_breaks"] == []
     assert checks["primary-index"] == s["chunks"]["count"]
     # The eras follow each other on the chain, in order.
     order = [vibe["eras"][e] for e in ("Alonzo", "Babbage", "Conway")]
@@ -324,9 +304,9 @@ def test_preview_history_summary_is_db_analysers() -> None:
 def test_preview_history_gate_holds() -> None:
     """The C2 gate: 0 refusals and every counter and digest equal to db-analyser's.
 
-    A strict xfail (``tests/conformance/divergences/serialization.toml``) while vibe
-    refuses the two deep-metadata blocks; it passes once the summary is re-frozen with
-    the fork's metadata decode made iterative.
+    It held as a strict xfail while vibe refused the two deep-metadata blocks; it has
+    passed since the repin onto pycardano fork main 4781d47a (fork PR #24 made the
+    metadata decode iterative) and the summary's re-freeze.
     """
     from vibe.tools.oracle import preview_history as ph
 
@@ -359,8 +339,9 @@ def test_deep_metadata_transaction_decodes_as_haskells(row: dict[str, object]) -
 
     The e4 oracle decodes each one (``decode`` kind ``tx``) with its TxId and re-encodes
     it to its bytes; vibe's whole-transaction decoder and the block body's
-    auxiliary-data part decoder must take it too. A strict xfail (divergence registry)
-    while the pycardano fork's metadata decode recurses once per nesting level.
+    auxiliary-data part decoder must take it too, with Haskell's TxId and bytes (since
+    the repin onto pycardano fork main 4781d47a: fork PR #24 decodes metadata at any
+    depth).
     """
     from vibe.cardano.ledger.eras.conway.tx import decode_conway_tx, decode_conway_tx_aux_data
 
@@ -428,9 +409,8 @@ def test_preview_history_protocol_versions_are_db_analysers() -> None:
     """
     s = SUMMARY
     vp, hp = dict(s["vibe"]["protocol_versions"]), dict(s["haskell"]["protocol_versions"])
-    # The two refused blocks (:data:`DEEP_METADATA_BLOCKS`) have no major.
-    assert vp.pop("unknown") == {"decode_failures": 2}
-    assert hp.pop("unknown")["blocks"] == 2
+    # Every block has a major: the deep-metadata blocks decode too.
+    assert "unknown" not in vp and "unknown" not in hp
     assert sorted(vp, key=int) == sorted(hp, key=int)
     assert {"10", "11", "12"} <= set(vp)
     for m, row in vp.items():
@@ -440,10 +420,8 @@ def test_preview_history_protocol_versions_are_db_analysers() -> None:
         for name in PER_BLOCK_CHECKS:
             assert row["checks"][name] == row["blocks"], (m, name)
         assert row["checks"].get("tx", 0) == row["txs"], m
-        # The refused blocks' successors are major 11's: their links break.
-        breaks = 2 if m == "11" else 0
-        assert row["checks"].get("link") == row["blocks"] - breaks, m
-        assert row["checks"].get("link-break", 0) == breaks, m
+        assert row["checks"].get("link") == row["blocks"], m
+        assert "link-break" not in row["checks"], m
         assert sum(row["eras"].values()) == row["blocks"]
     for key in ("blocks", "txs", "outputs", "tx_bytes"):
         assert sum(r[key] for r in vp.values()) == s["vibe"]["total"][key], key
@@ -486,8 +464,8 @@ COMPARED_KEYS = (
 def test_preview_history_summary_catches_a_difference() -> None:
     """Mutation: one changed digest, counter or tip is a new disagreement.
 
-    The frozen summary already disagrees (the two deep-metadata blocks), so each
-    mutant must add a line of its own, naming the changed key, to those.
+    The frozen summary agrees, so each mutant must add a line of its own, naming the
+    changed key.
     """
     import copy
 
@@ -495,6 +473,7 @@ def test_preview_history_summary_catches_a_difference() -> None:
 
     assert ph.COMPARED == COMPARED_KEYS
     base = set(ph.disagreements(SUMMARY))
+    assert base == set()
     for path in (
         ("vibe", "eras", "Conway", "listing_sha256"),
         ("haskell", "eras", "Babbage", "tuples_sha256"),
@@ -599,8 +578,8 @@ def test_full_preview_history() -> None:
 
     result, rows = ph.walk(Path(str(PREVIEW_IMMUTABLE)), jobs=os.cpu_count() or 1, sample=True)
     vibe = result["vibe"]
-    # Only the two deep-metadata blocks are refused (``test_preview_history_gate_holds``).
-    assert vibe["total"]["decode_failures"] == len(DEEP_METADATA_BLOCKS), vibe["eras"]
+    # No block is refused, the deep-metadata ones included (``test_preview_history_gate_holds``).
+    assert vibe["total"]["decode_failures"] == 0, vibe["eras"]
     assert vibe == SUMMARY["vibe"]
     assert ph.sample_digest(rows) == SUMMARY["vibe_sample"]["sha256"]
     assert ph.sample_by_major(rows) == SUMMARY["vibe_sample"]["rows_by_major"]

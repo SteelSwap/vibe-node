@@ -77,7 +77,7 @@
     "txs": 1490410
    },
    "11": {
-    "blocks": 739398,
+    "blocks": 739400,
     "first_block_no": 4200964,
     "first_epoch": 1271,
     "first_hash": "4c7dd0a5b34c250a0fd7f9f5354dca2315ff1d8d8127e244292145cc0da9c4ae",
@@ -86,11 +86,11 @@
     "last_epoch": 1523,
     "last_hash": "f1a5398d0fc55eb11bf419d3cbc2d916d1598eac7a8c19cbfb131da7bab55d52",
     "last_slot": 131648510,
-    "listing_sha256": "c3f852836a46656f0e6f67f3671fcd491c75bbff551833005e925586d645fcb0",
-    "outputs": 2627666,
-    "tuples_sha256": "ba0c57a53f46c00d676261aed91b0817d49e64cf24993bf5bd89f5f1e0a8b0d5",
-    "tx_bytes": 1450246991,
-    "txs": 707086
+    "listing_sha256": "5580b12e75f240e3086e90b59598f4ccb37b069d6ed46c514b3dad66d8928aa5",
+    "outputs": 2627702,
+    "tuples_sha256": "b8eac7a24897b3ec42a41633638e6c99c418d9fce3c0a2f87a9645c8b710896b",
+    "tx_bytes": 1450298105,
+    "txs": 707105
    },
    "12": {
     "blocks": 4591,
@@ -171,22 +171,6 @@
     "tuples_sha256": "8bf399fd3527313ef1c79c93c57684605c3c50ee17b41f94d87f4bb4b9635406",
     "tx_bytes": 1843885893,
     "txs": 1149848
-   },
-   "unknown": {
-    "blocks": 2,
-    "first_block_no": 4821137,
-    "first_epoch": 1470,
-    "first_hash": "e5a2152e974d69023be7e7bb8e96141e65d28c2473836285ef06f4575833cb87",
-    "first_slot": 127055999,
-    "last_block_no": 4821415,
-    "last_epoch": 1470,
-    "last_hash": "1b5ef922899e26ed1a0f9f450e669d0aaea714d63f7341a2d3910d62cd2710c7",
-    "last_slot": 127062625,
-    "listing_sha256": "84b714289038b3dfe5dc00aa6da4bfa928f8688daa8375161e30f9c7e2b7072b",
-    "outputs": 36,
-    "tuples_sha256": "5e08079ec88d9eb046bc8b44e4890989829c3577c6830a1368877a298d9a2943",
-    "tx_bytes": 51114,
-    "txs": 19
    }
   },
   "tip": {
@@ -234,16 +218,15 @@
  "vibe": {
   "checks": {
    "crc": 4998033,
-   "decode": 4998031,
-   "header-hash": 4998031,
-   "header-slice": 4998031,
-   "integrity": 4998031,
-   "link": 4998029,
-   "link-break": 2,
+   "decode": 4998033,
+   "header-hash": 4998033,
+   "header-slice": 4998033,
+   "integrity": 4998033,
+   "link": 4998033,
    "primary-index": 30475,
-   "reencode": 4998031,
-   "slot": 4998031,
-   "tx": 7201312,
+   "reencode": 4998033,
+   "slot": 4998033,
+   "tx": 7201331,
    "txout": 19664815
   },
   "eras": {
@@ -302,43 +285,23 @@
     "txs": 4820144
    },
    "Conway": {
-    "blocks": 2654022,
-    "decode_failures": 2,
-    "failures": [
-     {
-      "chunk": 29411,
-      "era": "Conway",
-      "error": "DecoderErrorDeserialiseFailure: CardanoBlock: at byte 9765: maximum recursion depth exceeded",
-      "kind": "tx-part-Conway",
-      "major": null,
-      "offset": 28594
-     },
-     {
-      "chunk": 29412,
-      "era": "Conway",
-      "error": "DecoderErrorDeserialiseFailure: CardanoBlock: at byte 22855: maximum recursion depth exceeded",
-      "kind": "tx-part-Conway",
-      "major": null,
-      "offset": 1121521
-     }
-    ],
+    "blocks": 2654024,
+    "decode_failures": 0,
+    "failures": [],
     "first_block_no": 2344009,
     "first_slot": 55814440,
     "last_block_no": 4998032,
     "last_hash": "c7a517e1d4c573e30473b619975c47a36e3bd8975bf4741cf4bf1672ced970b7",
     "last_slot": 131648911,
-    "listing_sha256": "90897615edf5d3b314c0f7872f7c65711438deef09215410abdcf4fb0686a9c0",
-    "outputs": 8825460,
-    "tuples_sha256": "314a5619a168725e426fc66d185baca12fee3331f51bab0ce9c8623bcad72115",
-    "tx_bytes": 3847242684,
-    "txids_sha256": "37c28737effcc7b19a9bdb5b25b0636e7fb58a8c0a48b110293c89ef2e014221",
-    "txs": 2381164
+    "listing_sha256": "b64cb0e0714d652c1635f5ac35852309b2563382bd372864e7685ebb20558300",
+    "outputs": 8825496,
+    "tuples_sha256": "047fd94874c57b57be039d0c108efdf278c2e188532221f0244e8b335cfea6ba",
+    "tx_bytes": 3847293798,
+    "txids_sha256": "0e89dbfcbd3f764ec8e817e55b1d6b0e7d00685d5085f4f889fdf9c27f333a41",
+    "txs": 2381183
    }
   },
-  "link_breaks": [
-   "29411: block 4821138 prev e5a2152e974d69023be7e7bb8e96141e65d28c2473836285ef06f4575833cb87",
-   "29412: block 4821416 prev 1b5ef922899e26ed1a0f9f450e669d0aaea714d63f7341a2d3910d62cd2710c7"
-  ],
+  "link_breaks": [],
   "protocol_versions": {
    "10": {
     "blocks": 1667855,
@@ -375,22 +338,21 @@
     "txs": 1490410
    },
    "11": {
-    "blocks": 739398,
+    "blocks": 739400,
     "checks": {
-     "crc": 739398,
-     "decode": 739398,
-     "header-hash": 739398,
-     "header-slice": 739398,
-     "integrity": 739398,
-     "link": 739396,
-     "link-break": 2,
-     "reencode": 739398,
-     "slot": 739398,
-     "tx": 707086
+     "crc": 739400,
+     "decode": 739400,
+     "header-hash": 739400,
+     "header-slice": 739400,
+     "integrity": 739400,
+     "link": 739400,
+     "reencode": 739400,
+     "slot": 739400,
+     "tx": 707105
     },
     "decode_failures": 0,
     "eras": {
-     "Conway": 739398
+     "Conway": 739400
     },
     "first_block_no": 4200964,
     "first_epoch": 1271,
@@ -400,12 +362,12 @@
     "last_epoch": 1523,
     "last_hash": "f1a5398d0fc55eb11bf419d3cbc2d916d1598eac7a8c19cbfb131da7bab55d52",
     "last_slot": 131648510,
-    "listing_sha256": "c3f852836a46656f0e6f67f3671fcd491c75bbff551833005e925586d645fcb0",
-    "outputs": 2627666,
-    "tuples_sha256": "ba0c57a53f46c00d676261aed91b0817d49e64cf24993bf5bd89f5f1e0a8b0d5",
-    "tx_bytes": 1450246991,
-    "txids_sha256": "eae069ec3db75da78e22b0e8d2d3d0f7b9fd8408f77b18348700a930de9e1c56",
-    "txs": 707086
+    "listing_sha256": "5580b12e75f240e3086e90b59598f4ccb37b069d6ed46c514b3dad66d8928aa5",
+    "outputs": 2627702,
+    "tuples_sha256": "b8eac7a24897b3ec42a41633638e6c99c418d9fce3c0a2f87a9645c8b710896b",
+    "tx_bytes": 1450298105,
+    "txids_sha256": "e51ca9c772bc87312e3699935acb763a0f8e09d6d1c544792c492a335f7bad37",
+    "txs": 707105
    },
    "12": {
     "blocks": 4591,
@@ -570,25 +532,22 @@
     "tx_bytes": 1843885893,
     "txids_sha256": "e42539a08094dfed6760f101749c2675f04e66f6a7b848c521c55c034dc6d371",
     "txs": 1149848
-   },
-   "unknown": {
-    "decode_failures": 2
    }
   },
   "total": {
-   "blocks": 4998031,
-   "decode_failures": 2,
+   "blocks": 4998033,
+   "decode_failures": 0,
    "first_block_no": 0,
    "first_slot": 0,
    "last_block_no": 4998032,
    "last_hash": "c7a517e1d4c573e30473b619975c47a36e3bd8975bf4741cf4bf1672ced970b7",
    "last_slot": 131648911,
-   "listing_sha256": "5684a0854be025e5c619a973b50b8b44567d8a3d4e3f503e1b7ba4112e9d2390",
-   "outputs": 27385170,
-   "tuples_sha256": "81c317c04a859dd1c53d1a94ea9293ffeff93232c7dbd163748e3e74b2f81fb6",
-   "tx_bytes": 10689442161,
-   "txids_sha256": "825cf55d1f92de668bc1db64514c2ff9853268b8dcf862eff6163f3248d237dc",
-   "txs": 7201312
+   "listing_sha256": "23a2178e1fa0da391a887796a75133e537265f40e4dd11b52bbbbe99ed09ec2c",
+   "outputs": 27385206,
+   "tuples_sha256": "4f60e1d436a5b272f3fa4d51f0e30a0d4e27253be37a3c1925e71dbe96483374",
+   "tx_bytes": 10689493275,
+   "txids_sha256": "d33c06c732fdfdc22bdb6246f4e82922f85ef704a63b00decffdea547d47926b",
+   "txs": 7201331
   }
  },
  "vibe_sample": {
