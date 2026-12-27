@@ -8,6 +8,9 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-26 — Byron blocks inside the hard fork block](2026-12-26-m7-7-9c-byron-hard-fork-block.md)** (M7.7.9c, VNODE-705, VNODE-590)
+    - Block fetch takes Byron blocks and EBBs; `estimateBlockSize` of a Byron header is its size hint with no wrapper bytes (Haskell's 869 and 94)
+    - The ported ChainDB's codecs take the 46 preprod Byron blocks: Haskell's index, db-analyser's rows, cardano-node's files
 - **[2026-12-26 — A Haskell database opens in place](2026-12-26-m7-6-4c-cardano-snapshot-codec.md)** (M7.6.4c, VNODE-730)
     - The Cardano `SnapshotCodec`: db-analyser 11.2.4's ten snapshots load and are rewritten byte for byte
     - Ledger-level snapshot damage fails where Haskell's `loadSnapshot` fails (the ledger oracle agrees on every case)

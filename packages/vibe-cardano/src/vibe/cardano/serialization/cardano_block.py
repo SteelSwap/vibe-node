@@ -105,6 +105,7 @@ __all__ = [
     "decode_disk_block",
     "decode_disk_block_bytes",
     "decode_disk_block_strict",
+    "decode_disk_dep_strict",
     "decode_n2c_block",
     "decode_n2c_block_strict",
     "decode_n2n_block",
@@ -670,6 +671,25 @@ def reconstruct_nested_ctxt(prefix: bytes, block_size: int) -> NestedCtxt:
     if 2 <= tag <= DIJKSTRA_BLOCK_TAG:
         return NestedCtxt(tag - 1)
     raise ValueError(f"CardanoBlock: invalid prefix {bytes(prefix).hex()}")
+
+
+def decode_disk_dep_strict(ctxt: NestedCtxt, d: Decoder) -> Any:
+    """``decodeDiskDep`` of a header in its block, from its nested context.
+
+    Runs the era's registered header decoder (:func:`register_header_decoder`)
+    on ``d`` at the era's ``eraProtVerLow``, with ``ctxt``: for Byron
+    ``decodeDiskDep ccfg`` with the boundary/regular context and its block
+    size (BS:255-276, then ``nest``), for the Shelley-based eras
+    ``decodeShelleyHeader``. Raises as :func:`decode_disk_block_strict` while
+    the era has no decoder (``ByronBlockNotSupported`` until
+    ``register_byron_codecs`` runs). Needs a ``VersionedDecoder``.
+
+    Haskell: ``decodeDiskDep`` of ``DecodeDiskDep (NestedCtxt Header)
+    (HardForkBlock xs)`` = ``decodeNested``
+    (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Serialisation/SerialiseDisk.hs:83-91).
+    """
+    dec = _HEADER_DECODERS[ctxt.era_index]
+    return _at_era_version(d, ctxt.era_index, lambda x: dec(x, ctxt))
 
 
 def cbor_item_end(buf: Any, offset: int) -> int:
