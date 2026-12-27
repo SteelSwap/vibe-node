@@ -22,6 +22,11 @@ Evidence, all Haskell's or the chain's own, frozen under ``../../golden/chunked_
   one-chunk and ``encodeInteger``-sized, under PlutusV2 and PlutusV3, on a PV 10 devnet
   state (``pre.nes.cbor``). With a zero ``script_data_hash`` Haskell names the hash it
   computed; with vibe's it accepts the transaction (phase 1 and phase 2).
+* ``framing.jsonl`` (``--run --framing``): the same transaction with the witness arrays
+  vibe re-reads after the transaction decoder written indefinite where Haskell's record
+  decoders take that (a ``WitVKey``, a redeemer-map key, a list-form redeemer entry), and
+  two that Haskell's decoder refuses below version 12 (indefinite ex units and an
+  indefinite ``(Data, ExUnits)`` map value).
 """
 
 from __future__ import annotations
@@ -61,6 +66,9 @@ META = json.loads((VECTORS / "meta.json").read_text())
 LINES = [json.loads(x) for x in (VECTORS / "cases.jsonl").read_text().splitlines() if x]
 PREVIEW = LINES[0]["preview"]
 CASES = LINES[1:]
+FRAMING_META = json.loads((VECTORS / "framing.meta.json").read_text())
+FRAMING = [json.loads(x) for x in (VECTORS / "framing.jsonl").read_text().splitlines() if x]
+FRAMING_OK = [r for r in FRAMING if r["tx_ok"]]
 BLOCK = (VECTORS / "preview-01850-126.block.cbor").read_bytes()
 COST_MODEL = json.loads((VECTORS / "preview-plutusv2-cost-model.json").read_text())
 
@@ -404,6 +412,10 @@ def test_vibe_mempool_gives_haskells_verdict(row: dict, monkeypatch: pytest.Monk
     until module 4.9b fills the seam; UTXOW's ``mkScriptIntegrity`` (conway/rules/utxow.py,
     reached from babbage/rules/utxow.py) runs for real.
     """
+    _assert_mempool_verdict(row, monkeypatch)
+
+
+def _assert_mempool_verdict(row: dict, monkeypatch: pytest.MonkeyPatch) -> None:
     from vibe.cardano.ledger.api import mempool
     from vibe.cardano.ledger.core.plutus.ex_units import ExUnits
     from vibe.cardano.ledger.eras.alonzo.plutus import evaluate as seam
@@ -433,6 +445,114 @@ def test_vibe_mempool_gives_haskells_verdict(row: dict, monkeypatch: pytest.Monk
     else:
         assert isinstance(got, mempool.ApplyTxError)
         assert got.to_cbor() == _era_local(row["err_cbor"])
+
+
+# --- the framing of the witness arrays vibe re-reads -------------------------------------
+
+
+def test_the_framing_vectors_were_frozen_by_a_pinned_11_2_4_oracle() -> None:
+    from vibe.tools.oracle.chunked_bignum_vectors import FRAMINGS
+    from vibe.tools.oracle.ledger import is_pinned
+
+    assert is_pinned(FRAMING_META["oracle"]["image_id"])
+    assert FRAMING_META["oracle"]["target"] == "cardano-node 11.2.4"
+    assert FRAMING_META["state"] == "pre.nes.cbor"
+    raw = (VECTORS / "framing.jsonl").read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == FRAMING_META["sha256"]["framing.jsonl"]
+    assert [r["name"] for r in FRAMING] == FRAMING_META["cases"]
+    decodes = {f"{name}_{z}": ok for name, _, _, ok in FRAMINGS for z in ("zero", "vibe")}
+    assert {r["name"]: r["tx_ok"] for r in FRAMING} == decodes
+
+
+def test_the_framing_cases_are_haskells_verdicts() -> None:
+    """Haskell decodes the five record framings and refuses the two others at decode."""
+    assert len(FRAMING) == 14 and len(FRAMING_OK) == 10
+    for r in FRAMING:
+        if not r["tx_ok"]:
+            assert not r["accepted"] and r["stage"] == "decode", r["name"]
+        elif r["name"].endswith("_zero"):
+            assert not r["accepted"] and r["stage"] == "applyTx", r["name"]
+            assert r["era_err_text"].count("Failure") == 1, r["name"]
+            assert "PPViewHashesDontMatch" in r["era_err_text"], r["name"]
+        else:
+            assert r["accepted"], r["name"]
+
+
+@pytest.mark.parametrize("row", FRAMING_OK, ids=[r["name"] for r in FRAMING_OK])
+def test_framing_vibe_reads_the_fields_haskell_reads(row: dict) -> None:
+    """``alonzo_tx_wits_fields`` (UTXOW's witness fields), ``rdmrs_tx_wits`` (the
+    ``TxInfo`` and the script collection) and the integrity hash over each record
+    framing: one ``WitVKey``, the purpose ``(1, 0)`` with its ``Data`` and ex units, and
+    the hash Haskell computed.
+    """
+    from vibe.cardano.ledger.eras.alonzo.tx_wits import alonzo_tx_wits_fields
+
+    wits = _wits(row)
+    fields = alonzo_tx_wits_fields(wits, CONWAY)
+    assert len(fields.addr_tx_wits) == 1
+    assert fields.rdmrs_keys == ((1, 0),)
+    tx = _Tx(TxWits.from_cbor(wits, protocol_version=9))
+    [(purpose, (data, units))] = alonzo.rdmrs_tx_wits(tx, CONWAY_ERA)
+    assert (int(purpose.tag), purpose.index, units) == (1, 0, (1_000_000, 500_000_000))
+    assert data == PlutusInteger(5)
+    if row["name"].endswith("_zero"):
+        pp = _pp()
+        w = si.witness_script_data(wits, CONWAY)
+        view = get_language_view(
+            pp.cpp_protocol_version.major, pp.cpp_cost_models, Language(row["language"])
+        )
+        got = si.hash_script_integrity(w.redeemers, w.datums, [view], era_version=CONWAY)
+        assert bytes(got).hex() == row["expected_hash"]
+
+
+@pytest.mark.parametrize("row", FRAMING_OK, ids=[r["name"] for r in FRAMING_OK])
+def test_framing_vibe_mempool_gives_haskells_verdict(
+    row: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _assert_mempool_verdict(row, monkeypatch)
+
+
+@pytest.mark.parametrize("row", [r for r in FRAMING if not r["tx_ok"]], ids=lambda r: r["name"])
+def test_framing_vibe_refuses_what_haskell_refuses(row: dict) -> None:
+    from vibe.cardano.ledger.eras.conway.tx import decode_conway_tx
+
+    with pytest.raises(DecoderError):
+        decode_full_decoder(CONWAY, "Tx", decode_conway_tx, bytes.fromhex(row["tx"]))
+
+
+@pytest.mark.parametrize("version", [7, 9])
+def test_rdmrs_tx_wits_reads_past_an_indefinite_entry(version: int) -> None:
+    """A list-form redeemer entry written indefinite (``decodeRecordNamed "Redeemer"``,
+    TxWits.hs:604-612; Haskell accepts one, ``rdmr_list_entry_indef``) is followed by
+    another: its break is read, so the second entry is the second purpose, and the same
+    for an indefinite map key before a second key.
+    """
+    ex = "821a000f42401a1dcd6500"
+    first = "9f" + "0100" + "c25f4105ff" + ex + "ff"
+    second = "84" + "0101" + "c35f4101ff" + ex
+    forms = {"list": "82" + first + second}
+    if version >= 9:
+        forms["map"] = "a2" + "9f0100ff" + "82c25f4105ff" + ex + "820101" + "82c35f4101ff" + ex
+    era = babbage.BABBAGE_ERA if version < 9 else CONWAY_ERA
+    for form, rdmrs in forms.items():
+        wits = bytes.fromhex("a105" + rdmrs)
+        tx = _Tx(TxWits.from_cbor(wits, protocol_version=version))
+        got = [(p.index, d, u) for p, (d, u) in alonzo.rdmrs_tx_wits(tx, era)]
+        units = (1_000_000, 500_000_000)
+        assert got == [(0, PlutusInteger(5), units), (1, PlutusInteger(-2), units)], form
+
+
+def test_bootstrap_witness_reads_an_indefinite_array() -> None:
+    """``decodeRecordNamed "BootstrapWitness" (const 4)`` (Bootstrap.hs:110-113) takes an
+    indefinite array as the ``WitVKey`` row above shows for its own record.
+    """
+    from vibe.cardano.ledger.eras.alonzo.tx_wits import _bootstrap_wit
+
+    fields = cbor2.dumps(b"\x01" * 32) + cbor2.dumps(b"\x02" * 64)
+    fields += cbor2.dumps(b"\x03" * 32) + cbor2.dumps(b"\xa0")
+    assert _bootstrap_wit(CONWAY, b"\x9f" + fields + b"\xff") == _bootstrap_wit(
+        CONWAY, b"\x84" + fields
+    )
 
 
 # --- the fix is load-bearing -------------------------------------------------------------

@@ -398,6 +398,13 @@ def rdmrs_tx_wits(
     The list form ``[tag, index, data, [mem, steps]]`` and, from version 9, the map
     form ``{[tag, index]: [data, [mem, steps]]}``; both are ``Map.fromList`` of the
     entries, so a repeated key keeps its last entry (Alonzo/TxWits.hs:566-615).
+
+    The witness set is one the transaction decoder accepted, so only its framing is
+    read. Each array may be indefinite where Haskell's decoder takes one, and its break
+    is read: the map key (``CBORGroup``'s ``decodeRecordNamed``, Binary/Group.hs:33-35),
+    the list entry (``decodeRecordNamed "Redeemer"``, TxWits.hs:604-612), and from
+    version 12 the map value (``decodeTuple``, Binary/Decoding/DecCBOR.hs:297-303) and
+    the ex units (ExUnits.hs:208-216).
     """
     raw, spans = _wits_spans(tx, era)
     off = spans.get(5)
@@ -413,18 +420,24 @@ def rdmrs_tx_wits(
         nonlocal d
         value, end = decode_data_at(raw, d.offset())
         d = VersionedDecoder(raw, version, offset=end)
-        d.decode_list_len_or_indef()
+        units = d.decode_list_len_or_indef()
         mem, steps = d.decode_word64(), d.decode_word64()
+        if units is None:
+            d.decode_break_or()
         return value, (mem, steps)
 
     if d.peek_token_type() in (TokenType.MAP_LEN, TokenType.MAP_LEN64, TokenType.MAP_LEN_INDEF):
         n = d.decode_map_len_or_indef()
         i = 0
         while (i < n) if n is not None else not d.decode_break_or():
-            d.decode_list_len_or_indef()
+            k = d.decode_list_len_or_indef()
             key = (d.decode_word(), d.decode_word32())
-            d.decode_list_len_or_indef()
+            if k is None:
+                d.decode_break_or()
+            v = d.decode_list_len_or_indef()
             out[key] = data_and_units()
+            if v is None:
+                d.decode_break_or()
             i += 1
     else:
         n = d.decode_list_len_or_indef()

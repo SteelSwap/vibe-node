@@ -38,7 +38,7 @@ import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from vibe.cardano.binary.decoder import allow_tag
+from vibe.cardano.binary.decoder import allow_tag, decode_record_named
 from vibe.cardano.binary.decoding import Decoder, TokenType, Version
 from vibe.cardano.binary.decoding import decode_full_decoder as decode_full
 from vibe.cardano.core_types import BootstrapWitness, DataHash, ScriptHash, WitVKey
@@ -121,34 +121,51 @@ def _elements(d: Decoder) -> list[bytes]:
 
 
 def _wit_vkey(version: Version, raw: bytes) -> WitVKey:
-    """``[vkey, signature]`` (WitVKey.hs:100-110)."""
+    """``[vkey, signature]``: ``decodeRecordNamed "WitVKey" (const 2)`` (WitVKey.hs:106-110),
+    so a definite or an indefinite array (whose break is read here).
+    """
 
-    def go(d: Decoder) -> WitVKey:
-        d.decode_list_len_or_indef()
+    def fields(d: Decoder) -> WitVKey:
         vk = d.decode_bytes()
         sig = d.decode_bytes()
         return WitVKey.from_primitive([vk, sig])
+
+    def go(d: Decoder) -> WitVKey:
+        return decode_record_named(d, "WitVKey", lambda _: 2, fields)
 
     return decode_full(version, "WitVKey", go, raw)
 
 
 def _bootstrap_wit(version: Version, raw: bytes) -> BootstrapWitness:
-    """``[vkey, signature, chain code, attributes]`` (Bootstrap.hs:100-113)."""
+    """``[vkey, signature, chain code, attributes]``: ``decodeRecordNamed "BootstrapWitness"
+    (const 4)`` (Bootstrap.hs:110-113), so a definite or an indefinite array.
+    """
 
-    def go(d: Decoder) -> BootstrapWitness:
-        d.decode_list_len_or_indef()
+    def fields(d: Decoder) -> BootstrapWitness:
         vk = d.decode_bytes()
         sig = d.decode_bytes()
         cc = d.decode_bytes()
         attrs = d.decode_bytes()
         return BootstrapWitness.from_primitive([vk, sig, cc, attrs])
 
+    def go(d: Decoder) -> BootstrapWitness:
+        return decode_record_named(d, "BootstrapWitness", lambda _: 4, fields)
+
     return decode_full(version, "BootstrapWitness", go, raw)
+
+
+def _purpose(d: Decoder) -> tuple[int, int]:
+    return d.decode_word(), d.decode_word()
 
 
 def _redeemer_keys(d: Decoder) -> list[tuple[int, int]]:
     """The ``(tag, index)`` of each redeemer: the map form ``{[tag, ix] => [data, ex]}``
     or the list form ``[[tag, ix, data, ex], ...]`` (TxWits.hs:566-615).
+
+    Both arrays may be indefinite, as Haskell reads them: the map key is
+    ``PlutusPurpose AsIx`` through ``CBORGroup``'s ``groupRecord``
+    (``decodeRecordNamed "CBORGroup"``, libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Group.hs:33-35),
+    the list entry ``decodeRecordNamed "Redeemer"`` (TxWits.hs:604-612).
     """
     tt = d.peek_token_type()
     keys: list[tuple[int, int]] = []
@@ -156,19 +173,20 @@ def _redeemer_keys(d: Decoder) -> list[tuple[int, int]]:
         n = d.decode_map_len_or_indef()
         i = 0
         while (i < n) if n is not None else not d.decode_break_or():
-            d.decode_list_len_or_indef()
-            keys.append((d.decode_word(), d.decode_word()))
+            keys.append(decode_record_named(d, "CBORGroup", lambda _: 2, _purpose))
             d.skip_well_formed()  # type: ignore[attr-defined]
             i += 1
         return keys
     for raw in _elements(d):
 
-        def entry(d: Decoder) -> tuple[int, int]:
-            d.decode_list_len_or_indef()
-            k = (d.decode_word(), d.decode_word())
+        def fields(d: Decoder) -> tuple[int, int]:
+            k = _purpose(d)
             d.skip_well_formed()  # type: ignore[attr-defined]
             d.skip_well_formed()  # type: ignore[attr-defined]
             return k
+
+        def entry(d: Decoder) -> tuple[int, int]:
+            return decode_record_named(d, "Redeemer", lambda _: 4, fields)
 
         keys.append(decode_full(d.version, "Redeemer", entry, raw))
     return keys

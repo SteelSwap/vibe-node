@@ -35,11 +35,23 @@ Two kinds of Haskell evidence, frozen under
     reports ``PPViewHashesDontMatch`` with the hash it computed. ``vibe`` carries vibe's
     own hash: Haskell accepts the transaction (phase 1 and phase 2).
 
+``framing`` (``framing.jsonl``, its own ``framing.meta.json``)
+    The same transaction shape with the one-chunk redeemer, varying only the framing
+    of the witness arrays vibe re-reads after the transaction decoder: an
+    indefinite-length ``WitVKey`` (``decodeRecordNamed "WitVKey"``), an indefinite
+    redeemer-map key (``CBORGroup``'s ``groupRecord``), an indefinite list-form
+    redeemer entry (``decodeRecordNamed "Redeemer"``), each also inside an indefinite
+    outer collection. Haskell accepts them all. Two more are refused by Haskell's
+    decoder at version 9 and below 12 (a ``RecD`` ex units array and a ``(Data,
+    ExUnits)`` tuple written indefinite), the negative controls.
+
 Usage (needs a pinned ``vibe-node/ledger-oracle`` image; set
 ``VIBE_LEDGER_ORACLE_IMAGE`` to its tag)::
 
     python -m vibe.tools.oracle.chunked_bignum_vectors --run     # compute and freeze
     python -m vibe.tools.oracle.chunked_bignum_vectors --check   # recompute and compare
+    python -m vibe.tools.oracle.chunked_bignum_vectors --run --framing    # the framing set
+    python -m vibe.tools.oracle.chunked_bignum_vectors --check --framing
 """
 
 from __future__ import annotations
@@ -74,6 +86,8 @@ REPO = dp.REPO
 VECTORS = REPO / "packages/vibe-cardano/tests/ledger/golden/chunked_bignum"
 BLOCK = VECTORS / "preview-01850-126.block.cbor"
 META = VECTORS / "meta.json"
+FRAMING = VECTORS / "framing.jsonl"
+FRAMING_META = VECTORS / "framing.meta.json"
 PV = 10
 
 FEE = 1_000_000
@@ -134,7 +148,9 @@ def datums_bytes(datum: bytes, indef: bool = False) -> bytes:
     return b"\xd9\x01\x02\x9f" + datum + b"\xff" if indef else tag258(datum)
 
 
-def vibe_script_data_hash(pp: Any, lang: int, rdmr: bytes, datum: bytes, indef: bool) -> bytes:
+def vibe_script_data_hash(
+    pp: Any, lang: int, rdmr: bytes, datum: bytes, indef: bool, *, redeemers: bytes | None = None
+) -> bytes:
     """Vibe's ``hashScriptIntegrity`` of the redeemers, the datums and ``lang``'s language view."""
     from vibe.cardano.binary.decoding import Version
     from vibe.cardano.ledger.core.plutus.cost_models import get_language_view
@@ -144,7 +160,9 @@ def vibe_script_data_hash(pp: Any, lang: int, rdmr: bytes, datum: bytes, indef: 
         witness_script_data,
     )
 
-    w = witness_script_data(witness_set(lang, rdmr, datum, None, indef), Version(9))
+    w = witness_script_data(
+        witness_set(lang, rdmr, datum, None, indef, redeemers=redeemers), Version(9)
+    )
     view = get_language_view(pp.cpp_protocol_version.major, pp.cpp_cost_models, Language(lang))
     return bytes(hash_script_integrity(w.redeemers, w.datums, [view], era_version=Version(9)))
 
@@ -173,28 +191,87 @@ def body_bytes(lang: int, datum: bytes, integrity: bytes) -> bytes:
 
 
 def witness_set(
-    lang: int, rdmr: bytes, datum: bytes, body: bytes | None, indef: bool = False
+    lang: int,
+    rdmr: bytes,
+    datum: bytes,
+    body: bytes | None,
+    indef: bool = False,
+    *,
+    redeemers: bytes | None = None,
+    vkey_indef: bool = False,
 ) -> bytes:
-    """``{0: vkeys, 4: datums, 5: redeemers, 6|7: script}``; no vkey witness without ``body``."""
+    """``{0: vkeys, 4: datums, 5: redeemers, 6|7: script}``; no vkey witness without ``body``.
+
+    ``redeemers`` replaces key 5's bytes; ``vkey_indef`` writes the ``WitVKey`` as an
+    indefinite-length array.
+    """
     fields: list[tuple[bytes, bytes]] = []
     if body is not None:
         txid = hashlib.blake2b(body, digest_size=32).digest()
-        fields.append((uint(0), tag258(arr(bstr(dp.vkey("pay")), bstr(dsign_sign("pay", txid))))))
+        vk, sig = bstr(dp.vkey("pay")), bstr(dsign_sign("pay", txid))
+        wit = b"\x9f" + vk + sig + b"\xff" if vkey_indef else arr(vk, sig)
+        fields.append((uint(0), tag258(wit)))
     fields += [
         (uint(4), datums_bytes(datum, indef)),
-        (uint(5), redeemers_bytes(rdmr, indef)),
+        (uint(5), redeemers_bytes(rdmr, indef) if redeemers is None else redeemers),
         (uint(SCRIPT_KEY[lang]), tag258(bstr(bytes.fromhex(SCRIPTS[lang])))),
     ]
     return cmap(fields)
 
 
 def build_tx(
-    pp: Any, lang: int, rdmr: bytes, datum: bytes, *, zero: bool, indef: bool = False
+    pp: Any,
+    lang: int,
+    rdmr: bytes,
+    datum: bytes,
+    *,
+    zero: bool,
+    indef: bool = False,
+    redeemers: bytes | None = None,
+    vkey_indef: bool = False,
 ) -> bytes:
     """``[body, wits, true, null]``; ``script_data_hash`` zero or vibe's."""
-    integrity = bytes(32) if zero else vibe_script_data_hash(pp, lang, rdmr, datum, indef)
+    integrity = (
+        bytes(32)
+        if zero
+        else vibe_script_data_hash(pp, lang, rdmr, datum, indef, redeemers=redeemers)
+    )
     body = body_bytes(lang, datum, integrity)
-    return arr(body, witness_set(lang, rdmr, datum, body, indef), b"\xf5", b"\xf6")
+    wits = witness_set(lang, rdmr, datum, body, indef, redeemers=redeemers, vkey_indef=vkey_indef)
+    return arr(body, wits, b"\xf5", b"\xf6")
+
+
+_SMALL_RDMR, _SMALL_DATUM = DATA[0][1], DATA[0][2]
+_EX = arr(uint(EX_UNITS[0]), uint(EX_UNITS[1]))
+_EX_INDEF = b"\x9f" + uint(EX_UNITS[0]) + uint(EX_UNITS[1]) + b"\xff"
+_KEY_INDEF = b"\x9f" + uint(1) + uint(0) + b"\xff"
+_ENTRY_INDEF = b"\x9f" + uint(1) + uint(0) + _SMALL_RDMR + _EX + b"\xff"
+
+#: ``(name, key 5 bytes or None for the map form, vkey_indef, Haskell decodes it)``.
+FRAMINGS: list[tuple[str, bytes | None, bool, bool]] = [
+    ("vkey_indef", None, True, True),
+    ("rdmr_key_indef", b"\xa1" + _KEY_INDEF + arr(_SMALL_RDMR, _EX), False, True),
+    (
+        "rdmr_key_indef_map_indef",
+        b"\xbf" + _KEY_INDEF + arr(_SMALL_RDMR, _EX) + b"\xff",
+        False,
+        True,
+    ),
+    ("rdmr_list_entry_indef", b"\x81" + _ENTRY_INDEF, False, True),
+    ("rdmr_list_indef_entry_indef", b"\x9f" + _ENTRY_INDEF + b"\xff", False, True),
+    (
+        "ex_units_indef",
+        b"\xa1" + arr(uint(1), uint(0)) + arr(_SMALL_RDMR, _EX_INDEF),
+        False,
+        False,
+    ),
+    (
+        "rdmr_value_indef",
+        b"\xa1" + arr(uint(1), uint(0)) + b"\x9f" + _SMALL_RDMR + _EX + b"\xff",
+        False,
+        False,
+    ),
+]
 
 
 _EXPECTED = re.compile(
@@ -290,6 +367,100 @@ def compute(image: str | None = None) -> tuple[bytes, dict[str, Any], str, objec
     return pre, out, require_freezable(iid), target
 
 
+def compute_framing(image: str | None = None) -> tuple[list[dict[str, Any]], str, object]:
+    """``(rows, image id, target)`` of the :data:`FRAMINGS` on the same set-up state."""
+    from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
+    from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
+    from vibe.tools.oracle.ledger import SubprocessLedgerOracle, require_freezable
+
+    fixture = dp.FIXTURE
+    snap = fixture / "snapshot" / json.loads((fixture / "chain.json").read_text())["snapshot"]
+    cfg = str((fixture / "env/configuration.yaml").resolve())
+    work = Path(tempfile.mkdtemp(prefix="vibe-chunked-bignum-framing-"))
+    kw = {} if image is None else {"image": image}
+    rows: list[dict[str, Any]] = []
+    lang = 1
+    try:
+        with SubprocessLedgerOracle(
+            mounts=[str(fixture.resolve()), str(work.resolve())], **kw
+        ) as oracle:
+            path = dp.write_setup_snapshot(snap, work / "pv", PV, [(dp.pay_address(), COLL)])
+            s = oracle.load_snapshot(str(path.resolve()), cfg)
+            t = oracle.tick(s)
+            pre = bytes.fromhex(str(oracle.digests_detailed(t, nes=True)["nes_cbor"]))
+            if pre != (VECTORS / "pre.nes.cbor").read_bytes():
+                raise SystemExit("the set-up state differs from the frozen pre.nes.cbor")
+            pre_nes = nes_codec.decode_new_epoch_state(pre, nes_codec.CONWAY)
+            pp = cur_pparams_epoch_state(pre_nes.nes_es)
+            for name, rdmrs, vkey_indef, _decodes in FRAMINGS:
+                for zero in (True, False):
+                    tx = build_tx(
+                        pp,
+                        lang,
+                        _SMALL_RDMR,
+                        _SMALL_DATUM,
+                        zero=zero,
+                        redeemers=rdmrs,
+                        vkey_indef=vkey_indef,
+                    )
+                    dt = oracle.decode_detailed("tx", tx, era="Conway")
+                    a = oracle.apply_tx_detailed(t, tx, intervene=True)
+                    text = a.era_err_text or a.err_text or ""
+                    m = _EXPECTED.search(text)
+                    rows.append(
+                        {
+                            "name": f"{name}_{'zero' if zero else 'vibe'}",
+                            "language": lang,
+                            "tx": tx.hex(),
+                            "tx_ok": dt.ok,
+                            "tx_error": dt.error,
+                            "accepted": a.accepted,
+                            "stage": a.stage,
+                            "era_err_text": a.era_err_text,
+                            "err_text": a.err_text,
+                            "err_cbor": None if a.err_cbor is None else a.err_cbor.hex(),
+                            "expected_hash": None if m is None else m.group(2),
+                        }
+                    )
+                    if a.state_id is not None:
+                        oracle.drop_state(a.state_id)
+            oracle.drop_state(t)
+            oracle.drop_state(s)
+            iid = oracle.image_id
+            target = oracle.version().get("target")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return rows, require_freezable(iid), target
+
+
+def _framing_main(check: bool, image: str | None) -> int:
+    rows, iid, target = compute_framing(image)
+    data = ("\n".join(json.dumps(r, sort_keys=True) for r in rows) + "\n").encode()
+    if check:
+        meta = json.loads(FRAMING_META.read_text())
+        print(f"image {iid} (frozen with {meta['oracle']['image_id']})")
+        if FRAMING.read_bytes() != data:
+            print("differ:", FRAMING.name)
+            return 1
+        print("every vector agrees")
+        return 0
+    if FRAMING.exists():
+        raise SystemExit(f"{FRAMING.relative_to(REPO)} is frozen: vectors are never rewritten")
+    FRAMING.write_bytes(data)
+    meta = {
+        "oracle": {"image_id": iid, "target": target},
+        "fixture": str(dp.FIXTURE.relative_to(REPO)),
+        "pv": PV,
+        "state": "pre.nes.cbor",
+        "cases": [r["name"] for r in rows],
+        "sha256": {FRAMING.name: hashlib.sha256(data).hexdigest()},
+        "regenerate": "python -m vibe.tools.oracle.chunked_bignum_vectors --run --framing",
+    }
+    FRAMING_META.write_text(json.dumps(meta, indent=2) + "\n")
+    print(f"froze {len(rows)} framing cases into {FRAMING.relative_to(REPO)}")
+    return 0
+
+
 def _rows_bytes(vectors: dict[str, Any]) -> bytes:
     lines = [json.dumps({"preview": vectors["preview"]}, sort_keys=True)]
     lines += [json.dumps(r, sort_keys=True) for r in vectors["cases"]]
@@ -302,7 +473,10 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--run", action="store_true", help="compute every case and freeze it")
     g.add_argument("--check", action="store_true", help="recompute and compare with the vectors")
     p.add_argument("--image", help="oracle image (default: VIBE_LEDGER_ORACLE_IMAGE or the pin)")
+    p.add_argument("--framing", action="store_true", help="the witness-array framing set")
     args = p.parse_args(argv)
+    if args.framing:
+        return _framing_main(args.check, args.image)
     pre, vectors, iid, target = compute(args.image)
     files = {"pre.nes.cbor": pre, "cases.jsonl": _rows_bytes(vectors)}
     if args.check:

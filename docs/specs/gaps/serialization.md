@@ -1328,6 +1328,26 @@ On the fork branch, the fork alone gives Haskell's verdict on all 119 rows of th
 
 ---
 
+## Serialization — the witness records vibe re-reads after the decoder take an indefinite array, as Haskell's record decoders do
+
+**Spec reference:** none (the CDDL writes these records as definite arrays; CBOR allows either length form). Haskell: `decodeRecordNamed` / `decodeListLikeT` (`vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Decoder.hs:644-698`); `DecCBOR (WitVKey kr)` (`libs/cardano-ledger-core/src/Cardano/Ledger/Keys/WitVKey.hs:106-110`), `DecCBOR BootstrapWitness` (`Keys/Bootstrap.hs:110-113`); the redeemer-map key `PlutusPurpose AsIx` through `CBORGroup`'s `groupRecord` (`libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Group.hs:27-35`, `eras/conway/impl/src/Cardano/Ledger/Conway/Scripts.hs:236-246`) and the list-form entry `decodeRecordNamed "Redeemer"` (`eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxWits.hs:604-612`); below version 12 the map value `(Data, ExUnits)` is `decodeListLenOf 2` (`decodeTuple`, `Binary/Decoding/DecCBOR.hs:297-303`) and the ex units are `RecD` (`decodeCount (RecD cn) n`, `Binary/Decoding/Coders.hs:482`; `Plutus/ExUnits.hs:208-216`), both definite only.
+
+**Era:** Alonzo, Babbage and Conway
+
+**Spec says:** nothing about the length form of these arrays.
+
+**Haskell does:** accepts a `WitVKey`, a `BootstrapWitness`, a redeemer-map key and a list-form redeemer entry written as indefinite arrays, and refuses, below version 12, an indefinite `(Data, ExUnits)` map value (`expected list len`) and indefinite ex units (`An error occured while decoding RecD. Error: Excess terms in array`, the `RecD` quirk). Measured with the e4 image on the chunked-bignum transaction shape (PV 10 devnet state, `framing.jsonl`): `vkey_indef`, `rdmr_key_indef` (also inside an indefinite map), `rdmr_list_entry_indef` (also inside an indefinite list) are accepted, phase 2 included, and on a zero `script_data_hash` fail with `PPViewHashesDontMatch` alone, naming vibe's hash; `ex_units_indef` and `rdmr_value_indef` fail to decode.
+
+**Delta:** the pycardano fork's decoder already gave Haskell's verdict on all seven, but two vibe readers that re-read the accepted witness set did not read the break: `alonzo_tx_wits_fields` (`eras/alonzo/tx_wits.py`, UTXOW's witness fields, m7.4.8) ran `decode_full` over each `WitVKey`, `BootstrapWitness` and list-form redeemer entry and left the break as leftover bytes, and read a redeemer-map key's break as the next item; `rdmrs_tx_wits` (`eras/alonzo/plutus/tx_info.py`, the `TxInfo` redeemers and the phase-2 script collection, m7.5.9a) read the map key's break as the value's array head. So `applyTxWithFullValidation` raised a `DecoderError` on the five transactions Haskell accepts, on the zero-hash ones too. `_wit_vkey`, `_bootstrap_wit` and `_redeemer_keys` now go through `decode_record_named` (the port of `decodeRecordNamed`), and `rdmrs_tx_wits` reads the break of an indefinite key, entry, and (for version 12) value and ex units.
+
+**Implications:** evidence in `packages/vibe-cardano/tests/ledger/eras/alonzo/test_chunked_bignum.py` (the `framing` tests), frozen by `python -m vibe.tools.oracle.chunked_bignum_vectors --run --framing` (e4 image; `--check --framing` regenerates identically; the existing `--check` still agrees). On the ten accepted rows vibe's mempool gives Haskell's verdict and `ApplyTxError` bytes, `alonzo_tx_wits_fields` finds the one `WitVKey` and the purpose `(1, 0)`, and `rdmrs_tx_wits` gives the integer and ex units; vibe's transaction decoder refuses the four others. A two-entry unit test covers an indefinite entry or key followed by another (a single entry hid the missing break in `rdmrs_tx_wits`'s list form). Six planted mutants (each dropping one break) are caught; the two that drop the version 12 value and ex-units breaks survive, since no Plutus era decodes at version 12 yet.
+
+**Status:** repaired (m7.4.8 `alonzo/tx_wits.py`, m7.5.9a `plutus/tx_info.py`; M7.1.12c G3 review).
+
+**Discovered during:** M7 rework, the adversarial review of M7.1.12c G3
+
+---
+
 ## Serialization — a GenTx decode failure has Haskell's verdict and offset; the text inside tag 24 is the fork's
 
 **Spec reference:** none (the `GenTx` wire format is the consensus layer's, not the ledger specs'). Haskell: `fromCBOR` of `GenTx (ShelleyBlock proto era)` = `mkShelleyTx <$> unwrapCBORinCBOR (eraDecoder @era decCBOR)` (`vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Mempool.hs:285-290`), `fromSerialised` (`vendor/ouroboros-network/ouroboros-network/api/lib/Ouroboros/Network/Block.hs:475-504`), `decodeNS` (`.../HardFork/Combinator/AcrossEras.hs:140-158`).
