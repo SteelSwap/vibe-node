@@ -1,0 +1,29 @@
+{
+  "cases": [
+    "mixed",
+    "no_confidence",
+    "update_committee",
+    "constitution",
+    "hard_fork",
+    "committee_too_small",
+    "committee_too_small_update",
+    "no_committee",
+    "elect_committee",
+    "bootstrap",
+    "zero_thresholds",
+    "edges",
+    "word64"
+  ],
+  "generator": "python -m vibe.tools.oracle.ratify_vectors",
+  "oracle": {
+    "image_id": "sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85",
+    "ops": [
+      "load_snapshot",
+      "tick",
+      "digests"
+    ],
+    "target": "cardano-node 11.2.4"
+  },
+  "source_snapshot": "tests/conformance/vectors/ledger/devnet-conway/snapshot/1349_db-analyser",
+  "tick_slot": 1500
+}

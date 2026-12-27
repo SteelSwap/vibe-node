@@ -87,12 +87,12 @@
             "AlonzoGenesisFile": "alonzo-genesis.json",
             "AlonzoGenesisHash": "d9cb5f26ffb1f9d9cd16bb2921bb959ac405ded4dd338f11b21032378531a5bc",
             "ByronGenesisFile": "byron-genesis.json",
-            "ByronGenesisHash": "54e308e5f1f45244b2fc330c30a12041266df6e26b60c7e5531b74f7aa90787e",
+            "ByronGenesisHash": "4e85d4cf0957805d6bb22ac593a16506d3ace7fd2c18e41a41fc28da63507eae",
             "ConwayGenesisFile": "conway-genesis.json",
-            "ConwayGenesisHash": "0a2a51c4ab0af11cb386e78b130dd70b082f60885a2d220777053cbfeda9a8ef",
+            "ConwayGenesisHash": "37c8b50db714d0e88a9a1d6675294f73f9f286f6809cad7117b71431e177fa71",
             "RequiresNetworkMagic": "RequiresMagic",
             "ShelleyGenesisFile": "shelley-genesis.json",
-            "ShelleyGenesisHash": "87f24b10b5e8b494244fd9b8720307f5d1a5912cb6425bd003943930450a25a8"
+            "ShelleyGenesisHash": "4ec1c9e3721d89aa684bea0215573702bea043f671074cf3ef0b343179124dbe"
         },
         "Testing": {
             "ExperimentalHardForksEnabled": false,

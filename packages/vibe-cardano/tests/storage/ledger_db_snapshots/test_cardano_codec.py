@@ -41,8 +41,10 @@ from vibe.cardano.storage.fs.io import io_has_fs
 from vibe.cardano.storage.ledger_db import snapshots as sn
 from vibe.cardano.storage.ledger_db.api import DiskSnapshot, InitFailureRead, ReadSnapshotFailed
 from vibe.cardano.testing.ledger_snapshot_cases import (
+    L12,
     LEDGER_CASES,
     l11_cbor_tx_out,
+    l12_corrupted_tx_out,
     write_case,
 )
 
@@ -203,3 +205,21 @@ def test_a_cbor_tx_out_in_the_tables_is_accepted_by_haskell(tmp_path: Path) -> N
     got = _load(write_case(tmp_path / SOURCE.name, state, tables))
     assert isinstance(got, sn.LoadedSnapshot), got
     assert got.tables == _load(SOURCE).tables
+
+
+@pytest.mark.parametrize("name", sorted(L12))
+def test_a_corrupted_table_value_is_read_failed(name: str, tmp_path: Path) -> None:
+    """L12: a table value that is neither MemPack bytes nor a ``TxOut``. Haskell's
+    ``decShareCBOR`` hands it to ``decodeBabbageTxOut`` (Babbage/TxOut.hs:534-541),
+    which refuses it, so ``readIncremental`` answers ``ReadFailed`` (Util/CBOR.hs:198-232)
+    and ``loadSnapshot`` ``InitFailureRead (ReadSnapshotFailed _)`` (V2/InMemory.hs:260-266).
+    vibe's CBOR ``TxOut`` decoder (``ledger_state_codec.dec_share_tx_out``) must raise a
+    ``DecoderError`` for it, the only exception ``read_incremental`` maps to ``ReadFailed``.
+    """
+    state, tables = l12_corrupted_tx_out(name)(
+        (SOURCE / "state").read_bytes(), (SOURCE / "tables").read_bytes()
+    )
+    got = _load(write_case(tmp_path / SOURCE.name, state, tables))
+    assert isinstance(got, InitFailureRead), got
+    assert isinstance(got.error, ReadSnapshotFailed), got
+    assert got.error.reason.startswith("ReadFailed "), got

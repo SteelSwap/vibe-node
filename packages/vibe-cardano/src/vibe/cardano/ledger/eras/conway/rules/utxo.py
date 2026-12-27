@@ -16,17 +16,12 @@ Ports, at the cardano-node 11.2.4 pins (cardano-ledger 8af7a3a9):
   ``ConwayUtxoPredFailure`` (``babbageToConwayUtxoPredFailure``,
   ``alonzoToConwayUtxoPredFailure``, Utxo.hs:388-430, keep the fields).
 
-Not here yet (each named in docs/development/subsystems/ledger.md, "Conway UTXO"):
-
-* the CBOR of the constructors that carry a ``TxOut``, a ``Value``, an ``Addr`` or an
-  ``AccountAddress`` (``ValueNotConservedUTxO``, ``WrongNetwork``,
-  ``WrongNetworkWithdrawal``, ``OutputTooSmallUTxO``, ``OutputBootAddrAttrsTooBig``,
-  ``OutputTooBigUTxO``, ``ScriptsNotPaidUTxO``, ``CollateralContainsNonADA``,
-  ``BabbageOutputTooSmallUTxO``): m7.1.8 (``MaryValue``, the ``BabbageTxOut`` encoder)
-  and #265 (address serialisation);
-* the validators over outputs, values, addresses and the epoch info, and with them
-  ``babbageUtxoValidation`` as one step (:func:`babbage_utxo_validation` raises
-  ``NotImplementedError``): m7.1.8, m7.1.10, m7.1.11, #265, m7.4.11 and m7.3.0b.
+The constructors that carry a ``TxOut`` write it as ``BabbageTxOut``'s ``EncCBOR``
+(:func:`enc_tx_out`), a ``Value`` as ``MaryValue``
+(:mod:`vibe.cardano.ledger.eras.mary.value`), an ``Addr`` set and an ``AccountAddress``
+set in Haskell's ``Ord`` (:func:`addr_ord`); M7.4.21 filled them, with the validators
+over outputs, values, addresses and the epoch info, and :func:`babbage_utxo_validation`
+as one step.
 
 The rule (m7.4.9a): :class:`UTXO` (``instance STS (UTXO era)``, Utxo.hs:262-299) with
 ``conwayUtxoTransition`` (Utxo.hs:226-256): ``babbageUtxoValidation``, then the UTXOS
@@ -84,14 +79,21 @@ __all__ = [
     "WrongNetwork",
     "WrongNetworkInTxBody",
     "WrongNetworkWithdrawal",
+    "addr_ord",
     "babbage_utxo_validation",
     "coll_ada_balance",
+    "consumed_value",
     "conway_utxo_transition",
     "conway_utxo_transition_after_validation",
     "disjoint_ref_inputs",
     "enc_conway_utxo_pred_failure",
+    "enc_tx_out",
+    "fees_ok",
+    "produced_value",
     "update_treasury_donation",
+    "validate_babbage_output_too_small_utxo",
     "validate_bad_inputs_utxo",
+    "validate_collateral_contains_non_ada",
     "validate_collateral_eq_balance",
     "validate_ex_units_too_big_utxo",
     "validate_fee_too_small_utxo",
@@ -99,9 +101,17 @@ __all__ = [
     "validate_insufficient_collateral",
     "validate_max_tx_size_utxo",
     "validate_no_collateral_inputs",
+    "validate_output_boot_addr_attrs_too_big",
+    "validate_output_too_big_utxo",
+    "validate_outside_forecast",
     "validate_outside_validity_interval_utxo",
+    "validate_scripts_not_paid_utxo",
     "validate_too_many_collateral_inputs",
+    "validate_total_collateral",
+    "validate_value_not_conserved_utxo",
+    "validate_wrong_network",
     "validate_wrong_network_in_tx_body",
+    "validate_wrong_network_withdrawal",
 ]
 
 
@@ -118,8 +128,42 @@ def _enc_tx_in(e: Encoder, txin: TxIn) -> None:
     e.encode_word16(txin.index)
 
 
-def _blocked(owner: str) -> NotImplementedError:
-    return NotImplementedError(f"ConwayUtxoPredFailure CBOR waits on {owner}")
+def enc_tx_out(e: Encoder, out: Any) -> None:
+    """``encCBOR`` of a ``TxOut ConwayEra`` inside a failure: the decoded ``BabbageTxOut``
+    re-encoded (Babbage/TxOut.hs:514-519), never the bytes it was decoded from.
+
+    ``out`` is an in-state ``CompactTxOut`` or a decoded wire output (made compact with
+    ``mkTxOut``, :func:`vibe.cardano.ledger.core.tx_out.tx_out_from_wire`).
+    """
+    from vibe.cardano.ledger.core.tx_out import CompactTxOut, enc_babbage_tx_out, tx_out_from_wire
+
+    enc_babbage_tx_out(e, out if isinstance(out, CompactTxOut) else tx_out_from_wire(out))
+
+
+def addr_ord(a: Any) -> tuple[Any, ...]:
+    """Haskell's derived ``Ord Addr`` (Address.hs:167-170) as a sort key.
+
+    ``Addr`` before ``AddrBootstrap``; then the network (``Testnet`` < ``Mainnet``), the
+    payment credential (``ScriptHashObj`` < ``KeyHashObj``, Credential.hs:98-101) and the
+    stake reference (``StakeRefBase`` < ``StakeRefPtr`` < ``StakeRefNull``, Credential.hs:
+    219-223; a ``Ptr`` by slot, transaction and certificate index). Two bootstrap
+    addresses compare by Byron's derived ``Ord Address``
+    (:func:`~vibe.cardano.ledger.core.address.bootstrap_address_ord`).
+    """
+    from vibe.cardano.ledger.core.address import AddrBootstrap, bootstrap_address_ord
+    from vibe.cardano.ledger.core.credential import StakeRefBase, StakeRefPtr, cred_ord
+
+    if isinstance(a, AddrBootstrap):
+        return (1, bootstrap_address_ord(a.bootstrap))
+    st = a.stake
+    if isinstance(st, StakeRefBase):
+        sk: tuple[Any, ...] = (0, cred_ord(st.credential))
+    elif isinstance(st, StakeRefPtr):
+        p = st.ptr
+        sk = (1, (int(p.slot_no), int(p.tx_ix), int(p.cert_ix)))
+    else:
+        sk = (2,)
+    return (0, int(a.network), cred_ord(a.payment), sk)
 
 
 # ---------------------------------------------------------------------------
@@ -225,7 +269,10 @@ class ValueNotConservedUTxO:
     expected: Any  # produced
 
     def enc_cbor(self, e: Encoder) -> None:
-        raise _blocked("MaryValue (m7.1.8)")
+        e.encode_list_len(3)
+        e.encode_word(self.TAG)
+        self.supplied.enc_cbor(e)
+        self.expected.enc_cbor(e)
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,7 +284,12 @@ class WrongNetwork:
     addrs: frozenset[Any]
 
     def enc_cbor(self, e: Encoder) -> None:
-        raise _blocked("serialise_addr (#265)")
+        from vibe.cardano.ledger.core.address import serialise_addr
+
+        e.encode_list_len(3)
+        e.encode_word(self.TAG)
+        self.expected.enc_cbor(e)
+        encode_set(e, lambda e, a: e.encode_bytes(serialise_addr(a)), self.addrs, key=addr_ord)
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,7 +301,18 @@ class WrongNetworkWithdrawal:
     accounts: frozenset[Any]
 
     def enc_cbor(self, e: Encoder) -> None:
-        raise _blocked("serialise_account_address (#265)")
+        from vibe.cardano.ledger.core.address import serialise_account_address
+        from vibe.cardano.ledger.eras.conway.governance._wire import account_address_key
+
+        e.encode_list_len(3)
+        e.encode_word(self.TAG)
+        self.expected.enc_cbor(e)
+        encode_set(
+            e,
+            lambda e, a: e.encode_bytes(serialise_account_address(a)),
+            self.accounts,
+            key=account_address_key,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,7 +323,9 @@ class OutputTooSmallUTxO:
     outs: tuple[Any, ...]
 
     def enc_cbor(self, e: Encoder) -> None:
-        raise _blocked("the BabbageTxOut encoder (m7.1.8)")
+        e.encode_list_len(2)
+        e.encode_word(self.TAG)
+        encode_list(e, enc_tx_out, self.outs)
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,7 +336,9 @@ class OutputBootAddrAttrsTooBig:
     outs: tuple[Any, ...]
 
     def enc_cbor(self, e: Encoder) -> None:
-        raise _blocked("the BabbageTxOut encoder (m7.1.8)")
+        e.encode_list_len(2)
+        e.encode_word(self.TAG)
+        encode_list(e, enc_tx_out, self.outs)
 
 
 @dataclass(frozen=True, slots=True)
@@ -282,7 +349,15 @@ class OutputTooBigUTxO:
     outs: tuple[tuple[int, int, Any], ...]
 
     def enc_cbor(self, e: Encoder) -> None:
-        raise _blocked("the BabbageTxOut encoder (m7.1.8)")
+        def triple(e: Encoder, t: tuple[int, int, Any]) -> None:
+            e.encode_list_len(3)
+            e.encode_int(t[0])
+            e.encode_int(t[1])
+            enc_tx_out(e, t[2])
+
+        e.encode_list_len(2)
+        e.encode_word(self.TAG)
+        encode_list(e, triple, self.outs)
 
 
 @dataclass(frozen=True, slots=True)
@@ -308,7 +383,14 @@ class ScriptsNotPaidUTxO:
     utxo: Mapping[TxIn, Any]
 
     def enc_cbor(self, e: Encoder) -> None:
-        raise _blocked("the BabbageTxOut encoder (m7.1.8)")
+        from vibe.cardano.binary.encoder import encode_map
+        from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
+
+        e.encode_list_len(2)
+        e.encode_word(self.TAG)
+        encode_map(
+            e, _enc_tx_in, enc_tx_out, self.utxo, key=lambda t: (tx_in_id_bytes(t), t.index)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,7 +416,9 @@ class CollateralContainsNonADA:
     value: Any
 
     def enc_cbor(self, e: Encoder) -> None:
-        raise _blocked("MaryValue (m7.1.8)")
+        e.encode_list_len(2)
+        e.encode_word(self.TAG)
+        self.value.enc_cbor(e)
 
 
 @dataclass(frozen=True, slots=True)
@@ -414,7 +498,14 @@ class BabbageOutputTooSmallUTxO:
     outs: tuple[tuple[Any, Coin], ...]
 
     def enc_cbor(self, e: Encoder) -> None:
-        raise _blocked("the BabbageTxOut encoder (m7.1.8)")
+        def pair(e: Encoder, p: tuple[Any, Coin]) -> None:
+            e.encode_list_len(2)
+            enc_tx_out(e, p[0])
+            p[1].enc_cbor(e)
+
+        e.encode_list_len(2)
+        e.encode_word(self.TAG)
+        encode_list(e, pair, self.outs)
 
 
 @dataclass(frozen=True, slots=True)
@@ -646,17 +737,362 @@ def update_treasury_donation(tx: Any, utxos: Any) -> Any:
     )
 
 
+# ---------------------------------------------------------------------------
+# The validators over outputs, values, addresses and the epoch info (m7.4.21: they
+# change a verdict, so the module that first needs a whole UTXO verdict composes them)
+# ---------------------------------------------------------------------------
+
+
+def _addr_of_compact(raw: bytes) -> Any:
+    """``decompactAddr``: the in-state address bytes as an ``Addr`` (Address.hs:431-440)."""
+    from vibe.cardano.ledger.core.address import decode_addr
+
+    return decode_addr(raw)
+
+
+def validate_outside_forecast(
+    ei: Any, slot: int, vi: ValidityInterval, has_redeemers: bool
+) -> Test:
+    """With redeemers and an upper bound ``ifj``, ``epochInfoSlotToUTCTime ei' sysSt ifj`` must
+    succeed, ``ei' = unsafeLinearExtendEpochInfo slot ei``.
+
+    The linear extension (cardano-slotting EpochInfo/Extend.hs:23-77, ``goTime``) asks the
+    underlying epoch info for ``ifj`` when ``ifj <= slot``, otherwise for the time and the
+    length of ``slot`` and extends linearly; ``fromRelativeTime`` never fails. A
+    ``PastHorizonException`` is the ``Left``.
+
+    Haskell: ``validateOutsideForecast`` (Alonzo/Rules/Utxo.hs:379-398).
+    """
+    from vibe.cardano.consensus.hardfork.history.qry import PastHorizonException
+
+    ifj = vi.invalid_hereafter
+    if ifj is None or not has_redeemers:
+        return []
+    try:
+        if ifj <= slot:
+            ei.epoch_info_slot_to_relative_time(ifj)
+        else:
+            ei.epoch_info_slot_to_relative_time(slot)
+            ei.epoch_info_slot_length(slot)
+    except PastHorizonException:
+        return [OutsideForecast(ifj)]
+    return []
+
+
+def _v_key_locked(out: Any) -> bool:
+    """``vKeyLocked``: a bootstrap address or a key-hash payment credential (Alonzo/Rules/
+    Utxo.hs:265-279).
+    """
+    from vibe.cardano.ledger.core.address import payment_credential_of_bytes
+    from vibe.cardano.ledger.core.credential import is_script_hash_obj
+
+    cred = payment_credential_of_bytes(out.compact_addr())
+    return cred is None or not is_script_hash_obj(cred)
+
+
+def validate_scripts_not_paid_utxo(utxo_collateral: Mapping[TxIn, Any]) -> Test:
+    """``failureOnNonEmptyMap (Map.filter (not . vKeyLocked) utxoCollateral) ScriptsNotPaidUTxO``.
+
+    Haskell: ``validateScriptsNotPaidUTxO`` (Alonzo/Rules/Utxo.hs:340-345).
+    """
+    bad = {i: o for i, o in utxo_collateral.items() if not _v_key_locked(o)}
+    return [ScriptsNotPaidUTxO(bad)] if bad else []
+
+
+def validate_collateral_contains_non_ada(
+    utxo_collateral: Mapping[TxIn, Any], collateral_return: Any | None
+) -> Test:
+    """Babbage's collateral non-ada check (Babbage/Rules/Utxo.hs:270-303).
+
+    Passes when the collateral inputs and the return are ada-only, or when the inputs'
+    balance minus the return's value is ada-only; else reports the return's value (inputs
+    ada-only) or the inputs' balance. ``collateral_return`` is the in-state form of the
+    return output, or ``None``.
+    """
+    from vibe.cardano.ledger.eras.mary.value import sum_values, value_of_compact_tx_out
+
+    values = [value_of_compact_tx_out(o) for o in utxo_collateral.values()]
+    inputs_ada_only = all(v.is_ada_only() for v in values)
+    ret_value = None if collateral_return is None else value_of_compact_tx_out(collateral_return)
+    if inputs_ada_only and (ret_value is None or ret_value.is_ada_only()):
+        return []
+    balance = sum_values(values)
+    total = balance if ret_value is None else balance - ret_value
+    if total.is_ada_only():
+        return []
+    reported = ret_value if (ret_value is not None and inputs_ada_only) else balance
+    return [CollateralContainsNonADA(reported)]
+
+
+def validate_total_collateral(
+    pp: ConwayPParams, body: Any, utxo_collateral: Mapping[TxIn, Any]
+) -> Test:
+    """Parts 3 to 7 of ``feesOK`` (``validateTotalCollateral``, Babbage/Rules/Utxo.hs:231-257).
+
+    ``sequenceA_`` keeps every part's failures, in order.
+    """
+    from vibe.cardano.ledger.core.tx_out import tx_out_from_wire
+
+    raw = body.raw
+    ret = None if raw.collateral_return is None else tx_out_from_wire(raw.collateral_return.value)
+    bal = coll_ada_balance(
+        (Coin(o.coin()) for o in utxo_collateral.values()),
+        None if ret is None else Coin(ret.coin()),
+    )
+    return [
+        *validate_scripts_not_paid_utxo(utxo_collateral),
+        *validate_collateral_contains_non_ada(utxo_collateral, ret),
+        *validate_insufficient_collateral(pp, Coin(raw.fee), bal),
+        *validate_collateral_eq_balance(
+            bal, None if raw.total_collateral is None else Coin(raw.total_collateral)
+        ),
+        *validate_no_collateral_inputs(utxo_collateral),
+    ]
+
+
+def fees_ok(
+    pp: ConwayPParams, tx: Any, utxo: Any, has_redeemers: bool, total_ex_units: ExUnits
+) -> Test:
+    """``feesOK pp tx utxo`` (Babbage/Rules/Utxo.hs:183-212): the minimum fee, then (with
+    redeemers) ``validateTotalCollateral``; ``sequenceA_`` keeps both parts' failures.
+    """
+    from vibe.cardano.ledger.eras.conway.rules.bbody import ref_script_original_size
+    from vibe.cardano.ledger.eras.conway.utxo import get_conway_min_fee_tx_utxo
+
+    raw = tx.body.raw
+    min_fee = get_conway_min_fee_tx_utxo(
+        pp,
+        tx.size(),
+        total_ex_units,
+        utxo,
+        raw.spend_inputs,
+        raw.reference_inputs,
+        ref_script_original_size,
+    )
+    out = validate_fee_too_small_utxo(min_fee, Coin(raw.fee))
+    if has_redeemers:
+        u = utxo.un_utxo
+        coll = {i: u[i] for i in sorted(raw.collateral_inputs) if i in u}
+        out = [*out, *validate_total_collateral(pp, tx.body, coll)]
+    return out
+
+
+def consumed_value(pp: ConwayPParams, cert_state: Any, utxo: Any, body: Any) -> Any:
+    """``shelleyConsumed pp accounts utxo txBody`` at Conway: ``getConsumedMaryValue``.
+
+    ``sumUTxO (txins ◁ utxo) <> inject (refunds <> withdrawals) <> MaryValue 0 minted``
+    (Shelley/UTxO.hs:110-118, Mary/UTxO.hs:65-79), the refunds
+    ``getTotalRefundsTxBody pp (`lookupAccountDeposit` accounts)`` (Conway/TxBody.hs:355-358).
+    """
+    from vibe.cardano.ledger.core.state.account import lookup_account_deposit
+    from vibe.cardano.ledger.eras.conway.tx_body import conway_total_refunds_tx_body
+    from vibe.cardano.ledger.eras.mary.value import (
+        MaryValue,
+        minted_multi_assets,
+        sum_values,
+        value_of_compact_tx_out,
+    )
+
+    raw = body.raw
+    u = utxo.un_utxo
+    accounts = cert_state.conway_cert_d_state.ds_accounts
+    spent = sum_values(value_of_compact_tx_out(u[i]) for i in raw.spend_inputs if i in u)
+    refunds = conway_total_refunds_tx_body(
+        pp, lambda cred: lookup_account_deposit(cred, accounts), body
+    )
+    withdrawals = sum(int(c) for c in raw.withdrawals.values())
+    return (
+        spent
+        + MaryValue.inject(int(refunds.un_coin) + withdrawals)
+        + MaryValue(0, minted_multi_assets(raw.mint))
+    )
+
+
+def produced_value(pp: ConwayPParams, cert_state: Any, body: Any) -> Any:
+    """``produced pp pState txBody`` at Conway: ``conwayProducedValue``.
+
+    ``sumAllValue outputs <+> inject (fee <+> deposits) <> burnedMultiAssets <+> inject
+    treasuryDonation`` (Shelley/UTxO.hs:120-140, Mary/UTxO.hs:81-96, Conway/UTxO.hs:107-117);
+    the deposits ``getTotalDepositsTxBody pp (`Map.member` psStakePools)`` (certificates and
+    proposals).
+    """
+    from vibe.cardano.ledger.eras.conway.tx_body import conway_total_deposits_tx_body
+    from vibe.cardano.ledger.eras.mary.value import (
+        MaryValue,
+        burned_multi_assets,
+        sum_values,
+        value_of_wire,
+    )
+
+    raw = body.raw
+    pools = cert_state.conway_cert_p_state.ps_stake_pools
+    outs = sum_values(value_of_wire(o.value.amount) for o in raw.outputs)
+    deposits = conway_total_deposits_tx_body(pp, lambda kh: kh in pools, body)
+    return (
+        outs
+        + MaryValue.inject(int(raw.fee) + int(deposits.un_coin))
+        + MaryValue(0, burned_multi_assets(raw.mint))
+        + MaryValue.inject(int(raw.treasury_donation))
+    )
+
+
+def validate_value_not_conserved_utxo(
+    pp: ConwayPParams, utxo: Any, cert_state: Any, body: Any
+) -> Test:
+    """``failureUnless (consumed == produced) (ValueNotConservedUTxO (Mismatch consumed produced))``.
+
+    Haskell: ``validateValueNotConservedUTxO`` (Shelley/Rules/Utxo.hs:513-526).
+    """
+    consumed = consumed_value(pp, cert_state, utxo, body)
+    produced = produced_value(pp, cert_state, body)
+    if consumed == produced:
+        return []
+    return [ValueNotConservedUTxO(supplied=consumed, expected=produced)]
+
+
+def validate_babbage_output_too_small_utxo(
+    pp: ConwayPParams, sized_outs: Sequence[tuple[Any, int]]
+) -> Test:
+    """Every output's value pointwise ``>=`` ``inject (getMinCoinSizedTxOut pp out)``.
+
+    ``sized_outs`` are ``allSizedOutputsTxBodyF``: ``(in-state output, sizedSize)``. The
+    failure lists ``(out, minCoin)`` in output order.
+
+    Haskell: ``validateOutputTooSmallUTxO`` (Babbage/Rules/Utxo.hs:317-338) with
+    ``babbageMinUTxOValue`` (Babbage/TxOut.hs:678-701).
+    """
+    from vibe.cardano.ledger.eras.babbage.tx_out import babbage_min_utxo_value
+    from vibe.cardano.ledger.eras.mary.value import MaryValue, value_of_compact_tx_out
+
+    small = []
+    for out, size in sized_outs:
+        min_coin = babbage_min_utxo_value(pp, size)
+        v = value_of_compact_tx_out(out)
+        if not v.pointwise(lambda a, b: a >= b, MaryValue.inject(min_coin.un_coin)):
+            small.append((out, min_coin))
+    return [BabbageOutputTooSmallUTxO(tuple(small))] if small else []
+
+
+def validate_output_too_big_utxo(pp: ConwayPParams, outs: Sequence[Any]) -> Test:
+    """Outputs whose value serialises (at the protocol version's major) to more than
+    ``maxValSize`` bytes; ``foldl'`` with ``(:)``, so the list is in reverse output order.
+
+    Haskell: ``validateOutputTooBigUTxO`` (Alonzo/Rules/Utxo.hs:425-444).
+    """
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import serialize
+    from vibe.cardano.ledger.eras.mary.value import value_of_compact_tx_out
+
+    limit = pp.cpp_max_val_size
+    version = Version(pp.cpp_protocol_version.major)
+    ans: list[tuple[int, int, Any]] = []
+    for out in outs:
+        size = len(serialize(version, value_of_compact_tx_out(out)))
+        if size > limit:
+            ans.insert(0, (size, limit, out))
+    return [OutputTooBigUTxO(tuple(ans))] if ans else []
+
+
+def validate_output_boot_addr_attrs_too_big(outs: Sequence[Any]) -> Test:
+    """Outputs to a bootstrap address whose attributes are bigger than 64 bytes.
+
+    Haskell: ``validateOutputBootAddrAttrsTooBig`` (Shelley/Rules/Utxo.hs:551-565).
+    """
+    from vibe.cardano.ledger.core.address import (
+        BootstrapAddress,
+        bootstrap_address_attrs_size,
+        is_bootstrap_addr_bytes,
+    )
+
+    big = [
+        o
+        for o in outs
+        if is_bootstrap_addr_bytes(raw := o.compact_addr())
+        and bootstrap_address_attrs_size(BootstrapAddress(raw)) > 64
+    ]
+    return [OutputBootAddrAttrsTooBig(tuple(big))] if big else []
+
+
+def validate_wrong_network(net_id: Network, outs: Sequence[Any]) -> Test:
+    """``failureOnNonEmptySet`` of the output addresses not on ``net_id``: ``WrongNetwork``.
+
+    Haskell: ``validateWrongNetwork`` (Shelley/Rules/Utxo.hs:481-492).
+    """
+    from vibe.cardano.ledger.core.address import get_network
+
+    addrs = [_addr_of_compact(o.compact_addr()) for o in outs]
+    wrong = frozenset(a for a in addrs if get_network(a) != net_id)
+    return [WrongNetwork(net_id, wrong)] if wrong else []
+
+
+def validate_wrong_network_withdrawal(net_id: Network, body: Any) -> Test:
+    """``failureOnNonEmptySet`` of the withdrawal accounts not on ``net_id``.
+
+    Haskell: ``validateWrongNetworkWithdrawal`` (Shelley/Rules/Utxo.hs:497-508).
+    """
+    wrong = frozenset(a for a in body.raw.withdrawals if int(a.network_id) != int(net_id))
+    return [WrongNetworkWithdrawal(net_id, wrong)] if wrong else []
+
+
+def _has_redeemers(tx: Any) -> bool:
+    """``not . null $ tx ^. witsTxL . rdmrsTxWitsL . unRedeemersL``."""
+    from vibe.cardano.ledger.eras.conway.rules.utxow import tx_wits_fields
+
+    return bool(tx_wits_fields(tx).rdmrs_keys)
+
+
 def babbage_utxo_validation(r: Any) -> None:
     """``Babbage.babbageUtxoValidation`` (Babbage/Rules/Utxo.hs:340-427) as one rule step.
 
-    Its validators are this module's ``validate_*`` (and those still held off, see the
-    module doc); composing them in Haskell's order into the rule is module 4.6's
-    (``m7.4.6``), which owns ``ConwayUtxoPredFailure`` and the validators.
-
-    Raises:
-        NotImplementedError: always, until module 4.6 composes the validators.
+    In Haskell's order: ``runTest`` for the checks a re-application repeats,
+    ``runTestOnSignal`` (the ``"static"`` label) for those depending on the transaction
+    alone, ``validate`` for ``feesOK``.
     """
-    raise NotImplementedError("m7.4.6: babbageUtxoValidation")
+    from vibe.cardano.ledger.core.rules.validation_mode import run_test, run_test_on_signal
+    from vibe.cardano.ledger.core.tx_out import tx_out_from_wire
+    from vibe.cardano.ledger.eras.alonzo.tx import get_total_ex_units
+
+    ctx = r.judgment_context()
+    env, utxos, st_ann_tx = ctx.env, ctx.state, ctx.signal
+    slot, pp, cert_state = env.ue_slot, env.ue_pparams, env.ue_cert_state
+    tx = st_ann_tx.tx
+    utxo = utxos.utxos_utxo
+    body = tx.body
+    raw = body.raw
+    ident = _identity
+    vi = ValidityInterval(raw.invalid_before, raw.invalid_hereafter)
+    redeemers = _has_redeemers(tx)
+    total_ex_units = get_total_ex_units(tx.wits)
+
+    run_test(r, ident, disjoint_ref_inputs(pp, raw.spend_inputs, raw.reference_inputs))
+    run_test(r, ident, validate_outside_validity_interval_utxo(slot, vi))
+    ei = r.lift_sts(lambda g: g.epoch_info)
+    run_test(r, ident, validate_outside_forecast(ei, slot, vi, redeemers))
+    run_test_on_signal(r, ident, lambda: validate_input_set_empty_utxo(raw.spend_inputs))
+    r.validate(fees_ok(pp, tx, utxo, redeemers, total_ex_units))
+    all_inputs = (*raw.spend_inputs, *raw.collateral_inputs, *raw.reference_inputs)
+    run_test(r, ident, validate_bad_inputs_utxo(utxo.un_utxo, all_inputs))
+    run_test(r, ident, validate_value_not_conserved_utxo(pp, utxo, cert_state, body))
+    sized = [(tx_out_from_wire(o.value), o.size) for o in raw.outputs]
+    if raw.collateral_return is not None:
+        cr = raw.collateral_return
+        sized.append((tx_out_from_wire(cr.value), cr.size))
+    run_test(r, ident, validate_babbage_output_too_small_utxo(pp, sized))
+    outs = [o for o, _ in sized]
+    run_test(r, ident, validate_output_too_big_utxo(pp, outs))
+    run_test_on_signal(r, ident, lambda: validate_output_boot_addr_attrs_too_big(outs))
+    net_id = Network(r.lift_sts(lambda g: g.network_id))
+    run_test_on_signal(r, ident, lambda: validate_wrong_network(net_id, outs))
+    run_test_on_signal(r, ident, lambda: validate_wrong_network_withdrawal(net_id, body))
+    body_net = None if raw.network_id is None else Network(raw.network_id)
+    run_test_on_signal(r, ident, lambda: validate_wrong_network_in_tx_body(net_id, body_net))
+    run_test_on_signal(r, ident, lambda: validate_max_tx_size_utxo(pp, tx.size()))
+    run_test(r, ident, validate_ex_units_too_big_utxo(pp, total_ex_units))
+    run_test(r, ident, validate_too_many_collateral_inputs(pp, raw.collateral_inputs))
+
+
+def _identity(x: Any) -> Any:
+    return x
 
 
 def conway_utxo_transition_after_validation(r: Any) -> Any:

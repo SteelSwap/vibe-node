@@ -491,9 +491,11 @@ def test_no_validation_skips_every_predicate(
 def test_default_ledgers_seam_raises_after_bbodys_own_checks(
     foreign_block: Block, nes0: Any, globals_: Any
 ) -> None:
-    """The default LEDGER is m7.4.21's seam; BBODY's prelude has run by then."""
+    """The default LEDGER is still the seam (Conway's, M7.4.21's, is injected by m7.4.25);
+    BBODY's prelude has run by then.
+    """
     assert conway.BBODY.ledgers is LEDGERS
-    with pytest.raises(NotImplementedError, match=r"^m7\.4\.21"):
+    with pytest.raises(NotImplementedError, match=r"^m7\.4\.25"):
         v.apply_block_either(_DISCARD, VALIDATE_ALL, globals_, nes0, foreign_block)
 
 
