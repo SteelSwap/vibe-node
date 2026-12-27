@@ -178,6 +178,9 @@ def _prev_pparams(es: EpochState) -> Any:
     is read through its typed Conway view (``typed_conway_gov_state``, M7.4.3), as the
     epoch state's other parameter accessors (``cur_pparams_epoch_state``,
     ``future_pparams_epoch_state``) read such a term as Conway's.
+
+    Held off (M7.4.15b, milestones S0/S4): no frozen Haskell case has prev and cur
+    parameters that differ, so returning the current ones is not yet caught by a test.
     """
     gov = es.es_l_state.ls_utxo_state.utxos_gov_state
     if getattr(type(gov), "prev_pparams", None) is None:
