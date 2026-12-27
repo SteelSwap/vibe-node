@@ -493,6 +493,7 @@ def test_preview_sweep_vectors_are_consistent() -> None:
     assert summary["frozen_tx_outs"] == len(wanted)
 
 
+@pytest.mark.oracle  # the preview ledger snapshot is outside the repository (m7.0.15)
 @pytest.mark.slow
 def test_preview_sweep_utxo_is_the_snapshots() -> None:
     """Live: the frozen outputs are the db-analyser snapshot's, and the whole decoded UTxO
