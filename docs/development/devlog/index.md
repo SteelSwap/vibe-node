@@ -8,6 +8,16 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-27 — The mux tests wait in turns, not seconds](2026-12-27-m7-7-2b-mux-test-turns.md)** (M7.7.2b, VNODE-760)
+    - A CI load flake of the full-duplex mux test, traced to its 1 s wall-clock wait, not to the mux: a stall before the muxer's step lets the expired timer cancel a waiter whose segment is already queued
+    - The 56 waits in the mux tests are now bounded in event-loop turns; 0 failures in 50 loaded runs; an injected stall fails the old test 3 of 3
+- **[2026-12-27 — The forge-loop tests tick their own slots](2026-12-27-m7-8-5c-forge-loop-slot-ticks.md)** (M7.8.5c, VNODE-658/659)
+    - A loaded-suite flake of the forecast-edge sibling test, traced to its 0.6 s wall-clock window and a wall-clock tip, not to the loop
+    - The running-loop tests now drive the loop through explicit slot ticks; 0 failures in 1,200 loaded executions; an injected stall fails the old helper 120 of 120
+- **[2026-12-26 — A Haskell database opens in place](2026-12-26-m7-6-4c-cardano-snapshot-codec.md)** (M7.6.4c, VNODE-730)
+    - The Cardano `SnapshotCodec`: db-analyser 11.2.4's ten snapshots load and are rewritten byte for byte
+    - Ledger-level snapshot damage fails where Haskell's `loadSnapshot` fails (the ledger oracle agrees on every case)
+    - The db-synthesizer devnet database opens in place and replays to Haskell's header state at the tip
 - **[2026-12-25 — M7.8.10b: LocalTxSubmission goes live on the N2C socket](2026-12-25-m7-8-10b-lts-wiring.md)** (VNODE-531)
     - Mini-protocol 6 runs Haskell's `aTxSubmissionServer` over the node mempool; the pre-M7 server and its text reasons are deleted
     - While the mempool fails closed a decodable tx gets no reply (decided by Elder, 2026-12-26)

@@ -167,7 +167,7 @@ class CostModel:
     evaluation_context: object = field(default=None, compare=False, hash=False, repr=False)
 
     def __lt__(self, other: CostModel) -> bool:
-        """``compare l1 l2 <> compare x y`` (CostModels.hs:195-196)."""
+        """``compare l1 l2 <> compare x y`` (CostModels.hs:196-197)."""
         return (int(self.language), self.params) < (int(other.language), other.params)
 
 
@@ -586,8 +586,8 @@ def encode_cost_model(cm: CostModel) -> bytes:
 def encode_cost_models(cms: CostModels, version: int = 9) -> bytes:
     """``serialize' version`` of ``encCBOR . flattenCostModels`` (CostModels.hs:548-549).
 
-    ``encodeMap`` and ``encodeList`` (cardano-ledger-binary Encoder.hs:444-456,
-    519-526): keys ascending, each container definite up to 23 entries and
+    ``encodeMap`` and ``encodeList`` (cardano-ledger-binary Encoder.hs:397-408,
+    499-509): keys ascending, each container definite up to 23 entries and
     indefinite above. That rule holds for every version from 2, so the bytes
     are the same at every protocol version that has cost models (5 on).
     """

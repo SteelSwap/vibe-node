@@ -1,0 +1,18 @@
+module = "m7.0.12"
+vnode = "VNODE-468"
+pr = [285, 304]
+state = "merged"
+closes = []
+summary = "Devnet scenario lane: named, seeded scenarios (relay-steady, relay-late-join, relay-restart, relay-isolate, relay-bridge, producer-partition) after ThreadNet's NodeJoinPlan, NodeRestarts and Partition, on per-link Docker networks, with a keyless Haskell 11.2.4 control subject and judges (tip-monitor window rule, settle, an independent probe, bridge, Haskell hard traces). The runner passes only when its control was exercised, and checks the Haskell images against the pins. At seed 7 every Haskell control passes; with m7.7.7e vibe passes five of six, and relay-bridge waits on m7.7.12 (chain-sync from the first peer only). The PV 10 to 11 HardForkInitiation scenario (infra/devnet/scripts/hardfork_pv11.sh, VNODE-689) ran on the devnet host on 2026-12-27: committee elected, hard fork proposed, voted by DReps, pools and the committee, ratified at the boundary into epoch 3 and enacted into epoch 4, protocol version 11.0 on both Haskell nodes, with the chain and db-analyser's snapshots around both boundaries committed (vectors/ledger/hardfork-pv11; M7.4.23's check against them). Two host-run fixes: the proposals' anchor is served inside the run (cardano-cli 11.7's transaction build fetches and hashes it), and the hot keys are authorised in epoch a+1 (an epoch boundary drops authorisations of non-members, Rules/Epoch.hs:350, :426-430). Held off as m7.0.12b (VNODE-749): s1-s6 and the N2C V23 judge; C1's 6 h run belongs to the C1 rehearsal."
+
+[[evidence]]
+label = "Scenario results, seed 7: Haskell controls and vibe"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/results/m7.0.12/README.md"
+
+[[evidence]]
+label = "Scenario runner tests (tests/conformance/scenarios/test_scenarios.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/scenarios/test_scenarios.py"
+
+[[evidence]]
+label = "The PV 10 to 11 hard-fork scenario script (infra/devnet/scripts/hardfork_pv11.sh) and its run (vectors/ledger/hardfork-pv11/run)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/hardfork-pv11/run"

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import dataclasses
 from fractions import Fraction
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -62,10 +61,16 @@ from vibe.cardano.ledger.small_steps import (
     apply_sts_opts_result,
 )
 
-from ._boundary import base_nes, devnet_globals, globals_, hfc_epoch_info, kh, with_ledger
-
-ROOT = Path(__file__).resolve().parents[6]
-PREPROD = ROOT / "tests/conformance/vectors/node/configs/preprod"
+from ._boundary import (
+    PREPROD,
+    base_nes,
+    devnet_globals,
+    globals_,
+    hfc_epoch_info,
+    kh,
+    preprod_transitions,
+    with_ledger,
+)
 
 
 def _gov(nes: Any) -> Any:
@@ -150,9 +155,10 @@ def test_the_slot_of_no_return_across_the_byron_to_shelley_epoch_size_change() -
     """Preprod: Byron epochs of 21600 slots (k = 2160) until the Shelley hard fork at
     epoch 4, then epochs of 432000. The ``EpochInfo`` answers per era; nothing divides a
     slot by one epoch length. In the last Byron epoch the point of no return (the first
-    Shelley slot less two Shelley stability windows) saturates at 0.
+    Shelley slot less two Shelley stability windows) saturates at 0. The transitions are
+    Haskell's preprod telescope (the frozen vector of ``test_epoch_info_preprod.py``).
     """
-    ei = hfc_epoch_info(PREPROD, 10_000_000, (4, 5, 6, 7, 12, 163))
+    ei = hfc_epoch_info(PREPROD, 10_000_000, preprod_transitions())
     g = dataclasses.replace(globals_(), epoch_info=ei, stability_window=129_600)
     assert ei.epoch_info_first(4) == 4 * 21_600
     assert get_the_slot_of_no_return(g, 4 * 21_600 - 1) == (3, 0, 4)

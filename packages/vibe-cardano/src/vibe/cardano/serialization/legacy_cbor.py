@@ -451,9 +451,9 @@ def _dumps(obj: Any) -> bytes:
 # containers reaches dumps before any decoder could refuse it, where Haskell's
 # decoder (decodeDiskHfcBlock, the era's DecCBOR) rejects it and keeps the original
 # bytes for every hash (MemoBytes originalBytes). No live path re-encodes Plutus
-# Data through dumps any more: compute_script_integrity_hash and the legacy
-# validators' _validate_metadata_hash went with ledger/alonzo_types.py and
-# ledger/alonzo.py in m7.4.21. The stacks go with this
+# Data through dumps any more: compute_script_integrity_hash went with
+# ledger/alonzo_types.py, and _validate_metadata_hash with ledger/alonzo.py, when
+# m7.4.21 deleted the flat legacy validators. The stacks go with this
 # module (M7.1.14, after M7.6.9 and M7.7.12 move those paths onto original bytes).
 #
 # NODE_THREAD_STACK_SIZE is the stack the node gives its threads

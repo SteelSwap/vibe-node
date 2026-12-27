@@ -1,4 +1,4 @@
-"""The LedgerDB snapshot container against cardano-node 11.2.4's own ``loadSnapshot`` (m7.6.4a).
+"""The LedgerDB snapshot container and codecs against cardano-node 11.2.4's own ``loadSnapshot`` (m7.6.4a, m7.6.4c).
 
 Every case is a snapshot directory built from the db-analyser 11.2.4 devnet
 snapshot (``tests/conformance/vectors/ledger/devnet-conway/snapshot/1349_db-analyser``),
@@ -15,11 +15,20 @@ read failures, ``crcOfConcat`` mismatches, ``readIncremental``'s 32752-byte
 chunk boundary, missing data files, and every point at which a SIGKILL can
 interrupt a snapshot write (``snapshot_sigkill_child.py``).
 
-vibe uses its opaque codec here (the items of the ``ExtLedgerState`` and the
-table entries as bytes), so the cases keep every MemPack ``TxIn``/``TxOut`` and
-every ledger field well-formed: what they test is the container, not the
-ledger codecs (m7.4.19's ``snapshot_codec`` tests check those). ``Origin``
-(``InitFailureGenesis``) is not covered: no committed snapshot is at Origin.
+Every container case runs twice on the vibe side. With the opaque codec (the
+items of the ``ExtLedgerState`` and the table entries as bytes) it checks the
+container; the cases keep every MemPack ``TxIn``/``TxOut`` and every ledger
+field well-formed. With the Cardano codec
+(``consensus.ledger.snapshot.cardano_snapshot_codec``, m7.6.4c) the same cases
+check the ledger codecs *through* the container, the node's path. The ledger
+cases L1-L10 (``vibe.cardano.testing.ledger_snapshot_cases``) damage the
+ledger fields and the MemPack bytes instead, checksums recomputed, and run
+with the Cardano codec only: they confirm the expectations
+``packages/vibe-cardano/tests/storage/ledger_db_snapshots/test_cardano_codec.py``
+transcribes from the Haskell decoders. L11 (a CBOR ``TxOut`` in the tables)
+checks Haskell's answer only; vibe's side, which loads it since m7.1.8, is
+there. ``Origin`` (``InitFailureGenesis``) is not covered: no committed
+snapshot is at Origin.
 
 Needs the pinned ledger oracle image, so ``oracle``: never in CI, skipped
 without the image.
@@ -40,6 +49,7 @@ import pytest
 from vibe.cardano.binary.decoder import VersionedDecoder
 from vibe.cardano.binary.decoding import Version
 from vibe.cardano.consensus.block.real_point import RealPoint
+from vibe.cardano.consensus.ledger.snapshot import cardano_snapshot_codec
 from vibe.cardano.storage.fs.api import FsError, MountPoint
 from vibe.cardano.storage.fs.io import io_has_fs
 from vibe.cardano.storage.ledger_db import snapshots as sn
@@ -53,6 +63,11 @@ from vibe.cardano.storage.ledger_db.api import (
     ReadSnapshotDataCorruption,
     ReadSnapshotFailed,
     ReadSnapshotIsLegacy,
+)
+from vibe.cardano.testing.ledger_snapshot_cases import (
+    LEDGER_CASES,
+    l11_cbor_tx_out,
+    write_case,
 )
 from vibe.tools.oracle.ledger import (
     DEFAULT_IMAGE,
@@ -77,7 +92,7 @@ if not SRC.is_dir():
 
 _CHAIN = json.loads((ROOT / "chain.json").read_text())
 TIP = RealPoint(_CHAIN["tip_slot"], bytes.fromhex(_CHAIN["tip_hash"]))
-CODEC = sn.opaque_codec(lambda _st: TIP)
+CODECS = {"opaque": sn.opaque_codec(lambda _st: TIP), "cardano": cardano_snapshot_codec()}
 STATE = (SRC / "state").read_bytes()
 TABLES = (SRC / "tables").read_bytes()
 
@@ -319,6 +334,12 @@ def _killed(work: Path, k: int) -> Path:
 CASES = _cases()
 
 
+def _ledger_case(work: Path, name: str) -> Path:
+    damage = LEDGER_CASES[name][0] if name in LEDGER_CASES else l11_cbor_tx_out
+    state, tables = damage(STATE, TABLES)
+    return write_case(work / f"1349_{name.lower()}", state, tables)
+
+
 # ---------------------------------------------------------------------------
 # Outcomes, in one comparable form
 # ---------------------------------------------------------------------------
@@ -360,12 +381,12 @@ def _show_bytes(b: bytes) -> str:
     return '"' + "".join(out) + '"'
 
 
-def _ours(path: Path) -> tuple[str, int | None]:
+def _ours(path: Path, codec: str = "opaque") -> tuple[str, int | None]:
     ds = sn.snapshot_from_path(path.name)
     if ds is None:
         return "not a snapshot name", None
     try:
-        got = sn.load_snapshot(io_has_fs(MountPoint(str(path.parent))), CODEC, ds)
+        got = sn.load_snapshot(io_has_fs(MountPoint(str(path.parent))), CODECS[codec], ds)
     except FsError as e:
         return f"exception: {e.fs_error_type.value}", None
     match got:
@@ -434,12 +455,58 @@ def oracle(work: Path) -> Iterator[SubprocessLedgerOracle]:
         yield o
 
 
+_BUILT: dict[str, Path] = {}
+_THEIRS: dict[str, tuple[str, int | None]] = {}
+
+
+def _case_path(case: str, work: Path) -> Path:
+    """Build each case directory once; both codecs and the oracle open the same one."""
+    if case not in _BUILT:
+        _BUILT[case] = CASES[case](work) if case in CASES else _ledger_case(work, case)
+    return _BUILT[case]
+
+
+def _haskell(case: str, work: Path, oracle: SubprocessLedgerOracle) -> tuple[str, int | None]:
+    if case not in _THEIRS:
+        _THEIRS[case] = _theirs(oracle, _case_path(case, work))
+    return _THEIRS[case]
+
+
 @pytest.mark.parametrize("case", sorted(CASES))
+@pytest.mark.parametrize("codec", sorted(CODECS))
 def test_vibe_loads_as_haskell_loads(
+    codec: str, case: str, work: Path, oracle: SubprocessLedgerOracle
+) -> None:
+    path = _case_path(case, work)
+    assert _ours(path, codec) == _haskell(case, work, oracle)
+
+
+@pytest.mark.parametrize("case", sorted(LEDGER_CASES))
+def test_ledger_damage_loads_as_haskell_loads(
     case: str, work: Path, oracle: SubprocessLedgerOracle
 ) -> None:
-    path = CASES[case](work)
-    assert _ours(path) == _theirs(oracle, path)
+    """L1-L10 through the Cardano codec: vibe's answer is Haskell's, and both are the
+    answer ``ledger_snapshot_cases.LEDGER_CASES`` transcribes from the Haskell decoders.
+    """
+    path = _case_path(case, work)
+    theirs = _haskell(case, work, oracle)
+    assert _ours(path, "cardano") == theirs
+    want = (
+        ("ok", 9)
+        if LEDGER_CASES[case][1]
+        else ("InitFailureRead (ReadSnapshotFailed (ReadFailed))", None)
+    )
+    assert theirs == want
+
+
+def test_haskell_loads_a_cbor_tx_out_in_the_tables(
+    work: Path, oracle: SubprocessLedgerOracle
+) -> None:
+    """L11: Haskell's ``decShareCBOR`` takes a CBOR ``TxOut`` in the tables
+    (Babbage/TxOut.hs:531-541); vibe's side, which loads it since m7.1.8, is
+    ``test_cardano_codec.py::test_a_cbor_tx_out_in_the_tables_is_accepted_by_haskell``.
+    """
+    assert _haskell("L11-tables-cbor-tx-out", work, oracle) == ("ok", 9)
 
 
 def test_the_cases_cover_every_outcome(tmp_path: Path) -> None:

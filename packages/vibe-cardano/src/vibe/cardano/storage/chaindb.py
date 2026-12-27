@@ -51,7 +51,7 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -88,6 +88,7 @@ __all__ = [
     "ChainSelectionError",
     "ChainSelectionResult",
     "FragmentEntry",
+    "RangeBlockGone",
     "SwitchedToAFork",
     "TraceAddBlockEvent",
     "TracePoint",
@@ -342,6 +343,17 @@ class BlockToAdd:
     result: ChainSelectionResult | None = field(default=None, init=False)
     error: Exception | None = field(default=None, init=False)
     done: threading.Event = field(default_factory=threading.Event, init=False)
+
+
+class RangeBlockGone(Exception):
+    """A block of a block-fetch range is gone when the stream reaches it.
+
+    Haskell: ``IteratorBlockGCed`` (Storage/ChainDB/API.hs), on which the
+    block-fetch server throws ``BlockGCed`` (MiniProtocol/BlockFetch/
+    Server.hs:144-146) and the connection ends.
+
+    M7.7.7e interim, deleted with the legacy server (M7.7.12).
+    """
 
 
 class ChainDB:
@@ -1510,69 +1522,170 @@ class ChainDB:
         point_from: Any,
         point_to: Any,
     ) -> list[bytes] | None:
-        """Get blocks in a range [point_from, point_to] for block-fetch.
+        """All of :meth:`stream_blocks`' blocks in one list, or ``None``.
 
-        Walks backward from point_to through VolatileDB predecessor
-        links to build the path, then serves block CBOR bytes from
-        VolatileDB/ImmutableDB. The chain fragment is NOT used.
-
-        Haskell ref:
-            ChainDB.stream in Iterator.hs — creates an iterator that
-            walks backward from end through VolatileDB (computePath
-            in Paths.hs), then serves from both ImmutableDB and
-            VolatileDB. getAnyBlockComponent in Query.hs — searches
-            VolatileDB first, then ImmutableDB.
+        For tests and small ranges only: the block-fetch server streams
+        (:meth:`stream_blocks`), as Haskell's does one ``iteratorNext`` at a
+        time, so a request for a long range never holds the range in memory.
+        A block that goes missing while the list is read gives ``None``.
         """
-        from vibe.cardano.network.chainsync import ORIGIN, Point
-
-        # Extract hashes from points
-        if point_to is ORIGIN or point_to == ORIGIN:
+        stream = await self.stream_blocks(point_from, point_to)
+        if stream is None:
             return None
-        if not isinstance(point_to, Point):
+        blocks: list[bytes] = []
+        try:
+            async for cbor in stream:
+                blocks.append(cbor)
+        except RangeBlockGone:
             return None
-        end_hash = point_to.hash
+        return blocks
 
-        if point_from is ORIGIN or point_from == ORIGIN:
-            start_hash = None  # Walk all the way back
-        elif isinstance(point_from, Point):
-            start_hash = point_from.hash
-        else:
-            start_hash = None
+    async def stream_blocks(
+        self,
+        point_from: Any,
+        point_to: Any,
+    ) -> AsyncIterator[bytes] | None:
+        """An iterator over the blocks of the range ``[point_from, point_to]``
+        for block-fetch, oldest first, or ``None`` (``MsgNoBlocks``) for an
+        unknown range.
 
-        # Walk backward from end_hash through VolatileDB predecessor links
-        # to collect the path of block hashes from start to end.
-        # Haskell ref: computePath / computeReversePath in Paths.hs
-        path: list[bytes] = []
+        The range is checked before the first block is read, as
+        ``ChainDB.stream`` returns ``Left UnknownRange`` before the server
+        sends ``MsgStartBatch`` (MiniProtocol/BlockFetch/Server.hs:120-131).
+        Blocks are then read one at a time (``sendBlocks``, :133-146): only
+        the VolatileDB part's hashes are held, never the blocks. A block that
+        is gone when it is read raises :class:`RangeBlockGone`, where Haskell's
+        iterator gives ``IteratorBlockGCed`` and the server throws
+        ``BlockGCed``.
+
+        Haskell: ``ChainDB.stream`` with ``StreamFromInclusive`` and
+        ``StreamToInclusive`` (``newIterator``, ouroboros-consensus 88ae3dbc,
+        Storage/ChainDB/Impl/Iterator.hs:254-450), as the block-fetch server
+        opens it (``blockFetchServer'``, MiniProtocol/BlockFetch/Server.hs:87-146),
+        across both databases:
+
+        * an end at or below the ImmutableDB tip is streamed from the
+          ImmutableDB (``streamFromImmutableDB``, :276-337, :357-377), both
+          bounds checked by hash and slot (``MissingBlock`` otherwise);
+        * else the path is walked back from the end through the VolatileDB
+          (``computePath``, Paths.hs:148-212): complete if it reaches the
+          start (``CompletelyInVolatileDB``), unknown if the end is not there
+          (``NotInVolatileDB``, ``ForkTooOld``) or it reaches genesis
+          (``InvalidIteratorRange``); if it leaves the VolatileDB first
+          (``PartiallyInVolatileDB``) the start must be in the ImmutableDB and
+          the path must rest on its tip, or pass through it, which is then
+          the switchover (``streamFromBoth``, Iterator.hs:385-450).
+
+        Every ``UnknownRange`` is ``None``. A VolatileDB block garbage-collected
+        before it is read is read from the ImmutableDB (Iterator.hs:188-190);
+        one in neither is ``None`` too, where Haskell's iterator gives
+        ``IteratorBlockGCed`` and the server throws ``BlockGCed``.
+
+        M7.7.7e interim (before: the walk stopped at the first block the
+        VolatileDB did not have and served the rest, so a range starting in the
+        ImmutableDB lost its first blocks), deleted with the legacy server
+        (M7.7.12).
+        """
+        from vibe.cardano.network.chainsync import Point
+
+        if not isinstance(point_from, Point) or not isinstance(point_to, Point):
+            # A bound at genesis: Haskell's server throws NoGenesisBlock.
+            return None
+        if point_from.slot > point_to.slot:
+            # validBounds (Iterator.hs:255-257): InvalidIteratorRange.
+            return None
+        imm = self.immutable_db
+        tip_slot, tip_hash = imm.get_tip_slot(), imm.get_tip_hash()
+        if tip_slot is not None and tip_hash is not None and point_to.slot <= tip_slot:
+            if not self._immutable_bounds_known(point_from, point_to):
+                return None
+            return self._stream_range(point_from, point_to, [])
+
         info_of = self.volatile_db.get_block_info()
-        h = end_hash
-        while h is not None:
-            info = info_of(h)
-            if info is None:
-                # Block not in VolatileDB — might be in ImmutableDB.
-                # For now, stop the backward walk here. A full
-                # implementation would switch to ImmutableDB iteration.
+        info = info_of(point_to.hash)
+        if info is None or info.slot_no != point_to.slot:
+            return None  # NotInVolatileDB: ForkTooOld
+        path: list[BlockInfo] = []
+        rests_on: bytes | None = None
+        while True:
+            path.append(info)
+            if info.hash == point_from.hash and info.slot_no == point_from.slot:
+                break  # CompletelyInVolatileDB
+            prev = _prev_bytes(info)
+            if prev == _ZERO_HASH:
+                return None  # StoppedAtGenesis with an inclusive start
+            nxt = info_of(prev)
+            if nxt is None:
+                rests_on = prev  # PartiallyInVolatileDB
                 break
-            path.append(h)
-            if start_hash is not None and h == start_hash:
-                break  # Reached the start point
-            h = _prev_bytes(info)
-            # Safety: limit to 2*k to avoid infinite loops on corrupt data
-            if len(path) > self._k * 2:
-                break
-
-        if not path:
-            return None
-
-        # Reverse to get oldest-first order
+            info = nxt
         path.reverse()
 
-        # Fetch CBOR bytes for each block in the path
-        blocks: list[bytes] = []
-        for block_hash in path:
-            cbor = await self.get_block(block_hash)
-            if cbor is not None:
-                blocks.append(cbor)
-        return blocks if blocks else None
+        if rests_on is None:
+            return self._stream_range(None, None, [i.hash for i in path])
+        if tip_slot is None or tip_hash is None:
+            return None  # streamFromBoth on an empty ImmutableDB: ForkTooOld
+        hashes = [i.hash for i in path]
+        if rests_on == tip_hash:
+            pass
+        elif tip_hash in hashes:
+            hashes = hashes[hashes.index(tip_hash) + 1 :]
+        else:
+            return None  # the path never fitted onto the tip: ForkTooOld
+        imm_to = Point(slot=tip_slot, hash=tip_hash)
+        if not self._immutable_bounds_known(point_from, imm_to):
+            return None
+        return self._stream_range(point_from, imm_to, hashes)
+
+    def _immutable_bounds_known(self, point_from: Any, point_to: Any) -> bool:
+        """Both bounds are stored in the ImmutableDB at their slots, or the
+        range is ``MissingBlock`` (Storage/ImmutableDB/Impl/Iterator.hs:
+        119-187, checked before the iterator is returned).
+
+        M7.7.7e interim, deleted with the legacy server (M7.7.12).
+        """
+        imm = self.immutable_db
+        return imm.has_point(point_from.slot, point_from.hash) and imm.has_point(
+            point_to.slot, point_to.hash
+        )
+
+    async def _stream_range(
+        self, imm_from: Any, imm_to: Any, volatile_hashes: list[bytes]
+    ) -> AsyncIterator[bytes]:
+        """The ImmutableDB part ``[imm_from, imm_to]`` (none if ``imm_from``
+        is ``None``), then the VolatileDB part, one block at a time.
+
+        Haskell: ``streamFromImmutableDB`` / ``streamFromBoth`` and
+        ``iteratorNext`` (Storage/ChainDB/Impl/Iterator.hs:357-450, 518-600),
+        over ``ImmutableDB.stream`` (Storage/ImmutableDB/Impl/Iterator.hs:
+        119-279). A VolatileDB block garbage-collected before it is read is
+        read from the ImmutableDB (Iterator.hs:188-190, through
+        :meth:`get_block`); one in neither raises :class:`RangeBlockGone`.
+
+        M7.7.7e interim, deleted with the legacy server (M7.7.12).
+        """
+        if imm_from is not None:
+            imm = self.immutable_db
+            first = imm_from.hash[:32].ljust(32, b"\x00")
+            last = imm_to.hash[:32].ljust(32, b"\x00")
+            started = False
+            for entry in imm.entries_between(imm_from.slot, imm_to.slot):
+                started = started or entry.block_hash == first
+                if not started:
+                    continue
+                raw = imm._read_block(entry.chunk_number, entry.offset, entry.size)
+                if raw is None:
+                    raise RangeBlockGone(entry.block_hash)
+                yield raw
+                if entry.block_hash == last:
+                    break
+            else:
+                raise RangeBlockGone(last)
+        for h in volatile_hashes:
+            cbor = await self.get_block(h)
+            if cbor is None:
+                raise RangeBlockGone(h)
+            yield cbor
 
     # ------------------------------------------------------------------
     # Chain selection helpers (out-of-order safe)

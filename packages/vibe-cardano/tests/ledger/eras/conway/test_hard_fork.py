@@ -63,6 +63,7 @@ from vibe.cardano.ledger.eras.shelley.rules.pool import (
     VRFKeyHashAlreadyRegistered,
 )
 from vibe.cardano.ledger.small_steps import TRC, apply_sts_opts
+from vibe.cardano.ledger.state_store.snapshots import StoredPulserGovState
 from vibe.cardano.ledger.state_store.store import StateStore
 
 from ..shelley._boundary import (
@@ -489,12 +490,16 @@ def _pparams(raw_gov: bytes) -> tuple[Any, Any, Any]:
 def _typed_with_versions(nes: Any, raw_gov: bytes | None = None) -> Any:
     """``nes`` with the vector's own gov state decoded typed (``DecCBOR (ConwayGovState
     era)``, Governance.hs:341-356): its ``cur``, ``prev`` and ``future`` parameters carry
-    the hard fork. ``raw_gov`` gives the bytes when ``nes`` holds the store's
-    ``StoredPulserGovState`` (which has no typed view yet, M7.4.3).
+    the hard fork. ``raw_gov`` gives the bytes to decode in memory; without it, a
+    store's ``StoredPulserGovState`` gives its typed view (M7.4.3).
     """
-    if raw_gov is None:
-        raw_gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw
-    gov = decode_full(CONWAY.version, "ConwayGovState", decode_conway_gov_state, raw_gov)
+    held = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+    if raw_gov is None and isinstance(held, StoredPulserGovState):
+        raw_gov, gov = held.encoded(), held.typed()
+    else:
+        if raw_gov is None:
+            raw_gov = held.raw
+        gov = decode_full(CONWAY.version, "ConwayGovState", decode_conway_gov_state, raw_gov)
     assert encode_conway_gov_state(gov) == raw_gov
     return with_ledger(nes, gov=gov)
 
@@ -566,19 +571,16 @@ def test_hard_fork_boundaries_give_haskells_whole_state(name: str) -> None:
 
 @pytest.mark.parametrize("name", ["chain-e1-hf10", "chain-e1-hf11"])
 def test_hard_fork_boundaries_on_the_store_match_haskell(name: str, tmp_path: Path) -> None:
-    """The same boundaries with the accounts and DReps in a ``StateStore`` (the gov
-    state's parameters read from the in-memory decode: the store keeps the gov state as
-    a ``StoredPulserGovState``).
+    """The same boundaries with the accounts and DReps in a ``StateStore``; the store
+    keeps the gov state as a ``StoredPulserGovState``, run through its typed view.
     """
     if name not in HF_CASES:
         pytest.skip("hard-fork vectors not recorded")
     files = _hf_files(name)
     post = nes_codec.decode_new_epoch_state(files["post.nes.cbor"], CONWAY)
-    mem = nes_codec.decode_new_epoch_state(files["pre.nes.cbor"], CONWAY)
-    raw_gov = mem.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw
     with StateStore.open(tmp_path) as store:
         pre = nes_codec.decode_new_epoch_state(files["pre.nes.cbor"], CONWAY, store)
-        nes = _typed_with_versions(pre, raw_gov)
+        nes = _typed_with_versions(pre)
         es = epoch_transition(globals_(), nes.nes_es, post.nes_el)
         _compare_hard_fork(es, post)
 

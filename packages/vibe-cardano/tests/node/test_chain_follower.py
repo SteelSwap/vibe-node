@@ -36,6 +36,16 @@ def _add(db: ChainDB, *, n: int, slot: int, block_no: int, parent: int):
     return db.add_block(**(blk.add_kwargs() | {"header_cbor": _hdr(n)}))
 
 
+async def _initial_rollback(f) -> None:
+    """A new follower is ``FollowerInit``: its first instruction is
+    ``RollBack GenesisPoint`` (ouroboros-consensus 88ae3dbc,
+    Storage/ChainDB/Impl/Follower.hs:108, 245-246, 286-289; M7.7.7e).
+    """
+    action, header, point, _ = await f.instruction()
+    assert (action, header) == ("roll_backward", None)
+    assert point is ORIGIN
+
+
 @pytest.fixture
 def chain_db(tmp_path):
     vol = open_volatile_db()
@@ -70,6 +80,7 @@ class TestFollowerInstruction:
     @pytest.mark.asyncio
     async def test_await_on_empty(self, chain_db):
         f = chain_db.new_follower()
+        await _initial_rollback(f)
         action, _, _, _ = await asyncio.wait_for(f.instruction(), timeout=0.3)
         assert action == "await"
 
@@ -77,6 +88,7 @@ class TestFollowerInstruction:
     async def test_roll_forward(self, chain_db):
         f = chain_db.new_follower()
         _add(chain_db, n=1, slot=1, block_no=1, parent=0)
+        await _initial_rollback(f)
         action, header, point, tip = await f.instruction()
         assert action == "roll_forward"
         assert point == Point(slot=1, hash=_hash(1))
@@ -87,6 +99,7 @@ class TestFollowerInstruction:
         f = chain_db.new_follower()
         _add(chain_db, n=1, slot=1, block_no=1, parent=0)
         _add(chain_db, n=2, slot=2, block_no=2, parent=1)
+        await _initial_rollback(f)
         a1, _, p1, _ = await f.instruction()
         assert a1 == "roll_forward"
         assert p1 == Point(slot=1, hash=_hash(1))
@@ -100,10 +113,12 @@ class TestFollowerInstruction:
         f2 = chain_db.new_follower()
         _add(chain_db, n=1, slot=1, block_no=1, parent=0)
         _add(chain_db, n=2, slot=2, block_no=2, parent=1)
+        await _initial_rollback(f1)
         a1, _, _, _ = await f1.instruction()
         a2, _, _, _ = await f1.instruction()
         assert a1 == "roll_forward"
         assert a2 == "roll_forward"
+        await _initial_rollback(f2)
         b1, _, p1, _ = await f2.instruction()
         assert b1 == "roll_forward"
         assert p1 == Point(slot=1, hash=_hash(1))
@@ -115,6 +130,7 @@ class TestFollowerForkSwitch:
         f = chain_db.new_follower()
         _add(chain_db, n=1, slot=1, block_no=1, parent=0)
         _add(chain_db, n=2, slot=2, block_no=2, parent=1)
+        await _initial_rollback(f)
         await f.instruction()  # block 1
         await f.instruction()  # block 2
         # Fork: 1 → 3 (better, block_number=3)
@@ -132,6 +148,8 @@ class TestFollowerForkSwitch:
         f_safe = chain_db.new_follower()
         _add(chain_db, n=1, slot=1, block_no=1, parent=0)
         _add(chain_db, n=2, slot=2, block_no=2, parent=1)
+        await _initial_rollback(f_affected)
+        await _initial_rollback(f_safe)
         await f_affected.instruction()  # block 1
         await f_affected.instruction()  # block 2
         await f_safe.instruction()  # block 1 only

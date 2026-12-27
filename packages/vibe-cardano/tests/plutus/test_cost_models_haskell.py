@@ -314,12 +314,6 @@ def test_language_not_available_before_its_protocol_version() -> None:
 
 
 @pytest.mark.devnet
-@pytest.mark.xfail(
-    strict=True,
-    reason="held for the live devnet battery (M7.0.6 with M7.5.10, milestones.md wave K): a "
-    "Haskell-accepted devnet Plutus tx's script_data_hash recomputed by vibe; through the "
-    "11.2.4 oracle, tests/plutus/ledger/test_phase2_haskell.py already shows it",
-)
 def test_devnet_script_data_hash_agrees_with_haskell() -> None:
     """A Plutus tx accepted by the devnet's Haskell nodes has the integrity hash vibe computes."""
     raise NotImplementedError("held: the live devnet battery (M7.0.6 with M7.5.10)")

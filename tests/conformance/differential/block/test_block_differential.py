@@ -19,34 +19,71 @@ tests run offline:
 * vibe's chain sink (today's ChainDB) agrees on the tip after every block of
   the valid chain and of the chain with duplicates; adopting the flipped-KES
   blocks is a registered divergence (EVID-MISS-1, m7.6.9);
-* vibe's ledger sink (the extended-ledger library) is compared case by case;
-  every kind is a registered divergence until m7.3.8c, m7.3.13, m7.4.21 and m7.4.25
-  land (tests/conformance/divergences/conformance.toml). BBODY on its own (m7.4.22)
-  is compared in test_bbody_differential.py.
+* the ported ChainSel's chain sink (m7.6.9b: ChainSel, the V2 LedgerDB on
+  ``ExtLedgerState``, the VolatileDB with the ``HardForkBlock`` codec, from
+  db-analyser's slot-0 snapshot) agrees on the tip after every block of the
+  valid chain, the chain with duplicates and the chain with flipped-KES
+  headers; rejects each of the 108 flips with Haskell's full constructor path
+  and the ``BlockItself`` punishment; and its LedgerDB's ``HeaderState`` is
+  db-analyser's, byte for byte, at slots 671, 1293 and 1812;
+* vibe's ledger sink (the LedgerDB's ``ApplyBlock ExtLedgerState`` over the
+  HFC and the era ledgers) is compared case by case: the verdict, a rejection's
+  constructor path down to the era error and, for a ``BlockTransitionError``,
+  every failure's constructors in Haskell's order, and an accepted block's state
+  digests, through the Shelley ledger glue (m7.4.25): all 659 cases agree.
+
+The frozen-side checks and the ledger sink run over both frozen chains: the
+m7.0.11a chain above and m7.4.25's ``devnet-conway-tx-chain`` (a live producer
+node's chain whose blocks carry transactions, Plutus and ``IsValid = False``
+ones among them; infra/devnet/scripts/tx_block_chain.py), 379 cases, all of
+which agree. The chain sinks and the harness tests use the m7.0.11a chain.
+BBODY on its own (m7.4.22) is compared in test_bbody_differential.py, the
+states along the chain and at the db-analyser snapshots in
+test_era_ledger_matches_haskell.py.
 """
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import shutil
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+from vibe.cardano.consensus.block.real_point import RealPoint
+from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state, encode_header_state
+from vibe.cardano.storage.chain_db.api import Invalidity
+from vibe.cardano.storage.chain_db.chain_sel_types import (
+    AddBlockValidation,
+    AddedToCurrentChain,
+    IgnoreBlockAlreadyInVolatileDB,
+    IgnoreBlockOlderThanImmTip,
+    IgnoreInvalidBlock,
+    InvalidBlock,
+)
 from vibe.tools.conformance.blockdiff import (
     BlockCase,
     ChainBlock,
+    ChainSelSink,
     HaskellVerdict,
     LegacyChainDBSink,
     LibraryExtLedgerSink,
     VibeVerdict,
+    _devnet_top_level_config,
     chain_scenario,
+    compare_digests,
     compare_verdicts,
+    haskell_failure_spines,
+    haskell_spine,
+    ledger_digests,
     load_cases,
     read_immutable,
     vibe_err_path,
+    vibe_failure_spines,
 )
 from vibe.tools.oracle.block_vectors import render
 from vibe.tools.oracle.ledger import is_pinned
@@ -56,6 +93,46 @@ pytestmark = pytest.mark.conformance
 ROOT = Path(__file__).resolve().parents[4]
 VECTORS = ROOT / "tests/conformance/vectors/block"
 CHAIN = VECTORS / "devnet-conway-chain"
+
+
+@dataclass(frozen=True, slots=True)
+class Frozen:
+    """One frozen chain: its directory, its verdicts and what the frozen side holds."""
+
+    name: str
+    verdicts: str
+    meta: str
+    blocks: int
+    cases: int
+    control_slots: tuple[int, ...]
+
+
+FROZEN = {
+    f.name: f
+    for f in (
+        Frozen("devnet-conway-chain", "verdicts.jsonl", "verdicts.meta.json", 109, 659,
+               (671, 1293, 1812)),
+        Frozen("devnet-conway-tx-chain", "tx-chain-verdicts.jsonl", "tx-chain-verdicts.meta.json",
+               64, 379, (171, 746, 1214, 1462)),
+    )
+}  # fmt: skip
+
+
+@functools.cache
+def _frozen(name: str) -> tuple[Frozen, Path, list[ChainBlock], list[BlockCase], dict, bytes]:
+    """``(spec, chain dir, blocks, cases, meta, foreign body)`` of a frozen chain."""
+    f = FROZEN[name]
+    d = VECTORS / name
+    return (
+        f,
+        d,
+        read_immutable(d / "immutable"),
+        load_cases(VECTORS / f.verdicts),
+        json.loads((VECTORS / f.meta).read_text()),
+        (d / "foreign-body.cbor").read_bytes(),
+    )
+
+
 KINDS = (
     "valid",
     "valid-reapply",
@@ -96,14 +173,16 @@ def _kind(c: BlockCase) -> str:
 # ---------------------------------------------------------------------------
 
 
-def test_chain_json_lists_the_immutable_db(chain: list[ChainBlock]) -> None:
-    listed = json.loads((CHAIN / "chain.json").read_text())
+@pytest.mark.parametrize("name", FROZEN)
+def test_chain_json_lists_the_immutable_db(name: str) -> None:
+    f, d, chain, *_ = _frozen(name)
+    listed = json.loads((d / "chain.json").read_text())
     assert [(b["slot"], b["block_no"]) for b in listed["blocks"]] == [
         (b.slot, b.index) for b in chain
     ]
-    assert len(chain) == 109
+    assert len(chain) == f.blocks
     for s in listed["snapshots"]:
-        assert (CHAIN / "snapshot" / s["snapshot"] / "state").is_file()
+        assert (d / "snapshot" / s["snapshot"] / "state").is_file()
 
 
 def test_read_immutable_refuses_a_changed_chunk(tmp_path: Path) -> None:
@@ -118,44 +197,50 @@ def test_read_immutable_refuses_a_changed_chunk(tmp_path: Path) -> None:
         read_immutable(imm)
 
 
-def test_every_case_rebuilds_its_block(
-    chain: list[ChainBlock], cases: list[BlockCase], foreign: bytes
-) -> None:
+@pytest.mark.parametrize("name", FROZEN)
+def test_every_case_rebuilds_its_block(name: str) -> None:
+    _f, _d, chain, cases, _meta, foreign = _frozen(name)
     for c in cases:
         c.block_bytes(chain, foreign)  # raises on a SHA-256 mismatch
 
 
-def test_meta_matches_verdicts(cases: list[BlockCase], meta: dict) -> None:
-    text = (VECTORS / "verdicts.jsonl").read_text()
+@pytest.mark.parametrize("name", FROZEN)
+def test_meta_matches_verdicts(name: str) -> None:
+    f, _d, _chain, cases, meta, foreign = _frozen(name)
+    text = (VECTORS / f.verdicts).read_text()
     assert render(cases) == text
     assert meta["verdicts_sha256"] == hashlib.sha256(text.encode()).hexdigest()
-    assert meta["cases"] == len(cases) == 659
+    assert meta["cases"] == len(cases) == f.cases
+    assert meta["chain"] == name
     assert is_pinned(meta["oracle"]["image_id"])
-    assert (
-        hashlib.sha256((CHAIN / "foreign-body.cbor").read_bytes()).hexdigest()
-        == (meta["foreign_body"]["sha256"])
-    )
+    assert hashlib.sha256(foreign).hexdigest() == meta["foreign_body"]["sha256"]
 
 
-def test_control_apply_block_reproduces_db_analyser(cases: list[BlockCase], meta: dict) -> None:
+@pytest.mark.parametrize("name", FROZEN)
+def test_control_apply_block_reproduces_db_analyser(name: str) -> None:
     """``apply_block`` from the first snapshot reaches every later snapshot's tip and digests."""
+    f, _d, _chain, cases, meta, _foreign = _frozen(name)
     valid = {c.block: c.haskell for c in cases if c.kind == "valid" and c.mode == "validate"}
-    assert [c["slot"] for c in meta["control"]] == [671, 1293, 1812]
+    assert tuple(c["slot"] for c in meta["control"]) == f.control_slots
     for ctl in meta["control"]:
         assert ctl["tip_equal"], ctl
         assert all(ctl["digests_equal"].values()), ctl
         assert dict(valid[ctl["block"]].digests) == ctl["digests"]
 
 
-def test_reapply_reaches_the_validated_state(cases: list[BlockCase]) -> None:
+@pytest.mark.parametrize("name", FROZEN)
+def test_reapply_reaches_the_validated_state(name: str) -> None:
     """``tickThenReapply`` of a valid block gives ``tickThenApply``'s state, digest for digest."""
+    cases = _frozen(name)[3]
     by = {(c.block, c.mode): c.haskell for c in cases if c.kind == "valid"}
     for (block, mode), h in by.items():
         if mode == "reapply":
             assert h == by[(block, "validate")], block
 
 
-def test_valid_blocks_extend_the_tip(chain: list[ChainBlock], cases: list[BlockCase]) -> None:
+@pytest.mark.parametrize("name", FROZEN)
+def test_valid_blocks_extend_the_tip(name: str) -> None:
+    _f, _d, chain, cases, _meta, _foreign = _frozen(name)
     for c in cases:
         if c.kind == "valid":
             b = chain[c.block]
@@ -194,14 +279,25 @@ EXPECTED_PATHS = {
 }
 
 
+@pytest.mark.parametrize("name", FROZEN)
 @pytest.mark.parametrize("kind", sorted(EXPECTED_PATHS))
-def test_haskell_rejection_classes(cases: list[BlockCase], kind: str) -> None:
+def test_haskell_rejection_classes(name: str, kind: str) -> None:
     """The constructor paths Haskell gives each mutation (what vibe must reproduce)."""
+    _f, _d, chain, cases, _meta, _foreign = _frozen(name)
     mine = [c for c in cases if c.kind == kind]
     assert mine
+    ledger_first = 0
     for c in mine:
         h = c.haskell
         assert not h.accepted and h.stage == "tickThenApply", c.case_id
+        if kind in ("duplicate", "orphan") and h.err_path[0] == "ExtValidationErrorLedger":
+            # The ledger runs before the header envelope (``applyHelper``,
+            # Ledger/Extended.hs:288-301): a duplicate or orphan whose transactions
+            # fail against the parent's state is a LEDGERS error, not UnexpectedBlockNo.
+            assert not chain[c.block].body.startswith(b"\x80"), c.case_id
+            assert h.err_path[:5] == EXPECTED_PATHS["foreign_body"], c.case_id
+            ledger_first += 1
+            continue
         assert h.err_path[: len(EXPECTED_PATHS[kind])] == EXPECTED_PATHS[kind], c.case_id
         if kind == "body_indefinite":
             # One more byte than the header claims: BBODY reports both checks.
@@ -210,6 +306,14 @@ def test_haskell_rejection_classes(cases: list[BlockCase], kind: str) -> None:
             )
         if kind == "foreign_body":
             assert "InvalidBodyHashBBODY" in h.err_text and "WrongBlockBodySizeBBODY" in h.err_text
+    # Only the transaction chain has them: the duplicates of blocks 1 to 5 (their
+    # inputs are spent) and the orphans 2, 4 and 5 (block 2's script outputs and
+    # block 4's delegation do not exist yet; orphan 3's transactions spend block 1's
+    # outputs, so it reaches the envelope).
+    expected_ledger_first = (
+        {"duplicate": 5, "orphan": 3} if name == "devnet-conway-tx-chain" else {}
+    )
+    assert ledger_first == expected_ledger_first.get(kind, 0)
 
 
 # ---------------------------------------------------------------------------
@@ -226,7 +330,7 @@ def legacy_sink() -> Iterator[LegacyChainDBSink]:
         sink.close()
 
 
-def _run_chain(sink: LegacyChainDBSink, steps) -> None:  # noqa: ANN001
+def _run_chain(sink: LegacyChainDBSink | ChainSelSink, steps) -> None:  # noqa: ANN001
     for step in steps:
         sink.add_block(step.raw)
         tip = sink.tip()
@@ -261,33 +365,270 @@ def test_chain_sink_rejects_kes_flips(
 
 
 # ---------------------------------------------------------------------------
+# vibe: the chain sink over the ported ChainSel (m7.6.9b, the cutover's sink)
+# ---------------------------------------------------------------------------
+
+CONTROL_BLOCKS = (51, 84, 108)
+"""The chain blocks of the db-analyser control snapshots (slots 671, 1293, 1812)."""
+
+
+@pytest.fixture
+def chain_sel_sink() -> Iterator[ChainSelSink]:
+    sink = ChainSelSink(CHAIN)
+    try:
+        yield sink
+    finally:
+        sink.close()
+
+
+def _of(sink: ChainSelSink, *types: type) -> list:
+    return [e for e in sink.events() if isinstance(e, types)]
+
+
+def _invalid_blocks(sink: ChainSelSink) -> list[InvalidBlock]:
+    return [
+        e.event
+        for e in sink.events()
+        if isinstance(e, AddBlockValidation) and isinstance(e.event, InvalidBlock)
+    ]
+
+
+def test_ledger_placeholder_premise_holds(chain: list[ChainBlock], meta: dict) -> None:
+    """The sink's era ledger is the envelope-only test fake: the ``NewEpochState``
+    (UTxO, protocol parameters, pool distribution) stays the slot-0 one. That gives
+    Haskell's verdicts on this chain only if what the header checks read from it
+    does not change a verdict, which is asserted here from Haskell's own data so a
+    regenerated chain that breaks the premise fails loudly:
+
+    * every block is empty (``getBlockKeySets`` reads nothing), and the UTxO and
+      protocol-parameter digests are the same at the three control snapshots;
+    * the pool distribution is the same in epochs 0 to 2 and differs in epoch 3
+      (rewards moved stake), so for every epoch-3 block the VRF leader check
+      (``doValidateVRFSignature``, Praos.hs:576-606) passes on Haskell's epoch-3
+      distribution and nonce (db-analyser's slot-1812 snapshot) as well as on the
+      slot-0 distribution the placeholder keeps.
+    """
+    from vibe.cardano.consensus.protocol import praos as P
+    from vibe.cardano.consensus.shelley.block import get_header, validate_view
+    from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec
+
+    ctl = meta["control"]
+    assert [c["block"] for c in ctl] == list(CONTROL_BLOCKS)
+    assert len({c["digests"]["pparams"] for c in ctl}) == 1
+    assert len({c["digests"]["utxo"] for c in ctl}) == 1
+    assert [c["digests"]["pool_distr"] for c in ctl][:2] == [ctl[0]["digests"]["pool_distr"]] * 2
+
+    def snapshot(name: str):  # noqa: ANN202
+        return decode_ext_ledger_state((CHAIN / "snapshot" / name / "state").read_bytes())
+
+    genesis, epoch3 = snapshot("0_db-analyser"), snapshot("1812_db-analyser")
+    pd0 = genesis.ledger_state.current.current_state.shelley_ledger_state.nes_pd
+    pd3 = epoch3.ledger_state.current.current_state.shelley_ledger_state.nes_pd
+    assert pd0 != pd3
+    nonce3 = epoch3.header_state.header_state_chain_dep.current.current_state
+    codec = HardForkVolatileCodec()
+    genesis_file = json.loads((CHAIN / "env/shelley-genesis.json").read_text())
+    epoch_length = genesis_file["epochLength"]
+    f = _devnet_top_level_config(CHAIN / "env/configuration.yaml").protocol.per_era[6]
+    f = f.praos_leader_f
+    epoch3_blocks = [b for b in chain if b.slot // epoch_length == 3]
+    assert epoch3_blocks and epoch3_blocks[-1].index == 108
+    for b in chain:
+        assert len(codec.decode_disk(b.raw).block.shelley_block_raw.block_body.abb_tx_bodies) == 0
+    for b in epoch3_blocks:
+        view = validate_view(get_header(codec.decode_disk(b.raw).block))
+        for pd in (pd0, pd3):
+            P.do_validate_vrf_signature(nonce3.praos_state_epoch_nonce, pd.un_pool_distr, f, view)
+
+
+def test_chain_sel_sink_valid_chain(
+    chain_sel_sink: ChainSelSink, chain: list[ChainBlock], cases: list[BlockCase], meta: dict
+) -> None:
+    """Block 0 is the ImmutableDB tip (ignored, CS:433-434); each later block becomes the tip.
+
+    Haskell: the 108 ``valid`` verdicts accept every block on its parent's state
+    (``verdicts.meta.json`` counts), so ``chainSelectionForBlock`` adopts each.
+    """
+    assert meta["counts"]["valid"] == {"accepted": 108, "rejected": 0}
+    _run_chain(chain_sel_sink, chain_scenario(chain, cases, kinds=()))
+    assert [e.point.hash for e in _of(chain_sel_sink, IgnoreBlockOlderThanImmTip)] == [
+        chain[0].hash
+    ]
+    added = _of(chain_sel_sink, AddedToCurrentChain)
+    assert [e.info.new_tip_point.hash for e in added] == [b.hash for b in chain[1:]]
+    assert not _invalid_blocks(chain_sel_sink)
+    assert not chain_sel_sink.punishments
+    with pytest.raises(NotImplementedError, match="M7.4.25"):
+        chain_sel_sink.digests()
+
+
+def test_chain_sel_sink_duplicates(
+    chain_sel_sink: ChainSelSink, chain: list[ChainBlock], cases: list[BlockCase]
+) -> None:
+    """A duplicate never moves the tip. The duplicate of block 0 is older than the
+    immutable tip; every other one is already in the VolatileDB (CS:433-437; the
+    immutable block number is the anchor of the newest-``k`` fragment, CS:428).
+    """
+    _run_chain(chain_sel_sink, chain_scenario(chain, cases, kinds=("duplicate",)))
+    ignored = [
+        (type(e).__name__, e.point.hash)
+        for e in _of(chain_sel_sink, IgnoreBlockOlderThanImmTip, IgnoreBlockAlreadyInVolatileDB)
+    ]
+    want = [("IgnoreBlockOlderThanImmTip", chain[0].hash)] * 2 + [
+        ("IgnoreBlockAlreadyInVolatileDB", b.hash) for b in chain[1:-1]
+    ]
+    assert ignored == want
+    # Past k blocks the immutable block number is the anchor of the newest k, not the
+    # ImmutableDB's tip (block 0): block 103 (tip 108, k 5) is older, block 104 is a member.
+    k = chain_sel_sink.top_level_config.protocol.k
+    anchor, member = chain[-1 - k], chain[-k]
+    n = len(chain_sel_sink.events())
+    chain_sel_sink.add_block(anchor.raw)
+    chain_sel_sink.add_block(member.raw)
+    again = chain_sel_sink.events()[n:]
+    assert [
+        (type(e).__name__, e.point.hash)
+        for e in again
+        if isinstance(e, (IgnoreBlockOlderThanImmTip, IgnoreBlockAlreadyInVolatileDB))
+    ] == [
+        ("IgnoreBlockOlderThanImmTip", anchor.hash),
+        ("IgnoreBlockAlreadyInVolatileDB", member.hash),
+    ]
+    assert chain_sel_sink.tip().point.hash == chain[-1].hash
+    assert not _invalid_blocks(chain_sel_sink)
+    assert not chain_sel_sink.punishments
+
+
+def test_chain_sel_sink_rejects_kes_flips(
+    chain_sel_sink: ChainSelSink, chain: list[ChainBlock], cases: list[BlockCase]
+) -> None:
+    """Every flipped-KES header extending the tip is rejected with Haskell's constructor path.
+
+    ``validateCandidate`` (CS:1292-1345) runs the forker's ``tickThenApply``, whose
+    ``validateHeader`` fails ``validateKESSignature`` (Praos.hs:608-646): the
+    trace has ``InvalidBlock e pt`` at the flipped block (CS:1320) with ``e`` the
+    frozen Haskell ``err_path`` in full, and the punishment is ``BlockItself``
+    (CS:1331-1340). The legacy sink's counterpart is the EVID-MISS-1 divergence.
+    """
+    flips = [c for c in cases if c.kind == "kes_flip"]
+    assert len(flips) == 108
+    _run_chain(chain_sel_sink, chain_scenario(chain, cases, kinds=("kes_flip",)))
+    invalid = _invalid_blocks(chain_sel_sink)
+    assert len(invalid) == len(flips)
+    for c, ev in zip(flips, invalid, strict=True):
+        raw = c.block_bytes(chain)
+        b = chain[c.block]
+        assert (ev.point.slot, ev.point.hash) == (b.slot, _header_hash(raw, b)), c.case_id
+        assert vibe_err_path(ev.error) == c.haskell.err_path, c.case_id
+        assert c.haskell.err_path[: len(EXPECTED_PATHS["kes_flip"])] == EXPECTED_PATHS["kes_flip"]
+    assert chain_sel_sink.punishments == [
+        (ev.point.hash, Invalidity.BlockItself) for ev in invalid
+    ]
+
+
+def test_chain_sel_sink_readd_of_an_invalid_block(
+    chain_sel_sink: ChainSelSink, chain: list[ChainBlock], cases: list[BlockCase]
+) -> None:
+    """A rejected block given again is already in the VolatileDB (it was stored before it
+    was validated, and ``isMember`` is checked before ``cdbInvalid``, CS:435-447): the
+    second add is ``IgnoreBlockAlreadyInVolatileDB``, not ``IgnoreInvalidBlock``, and
+    there is no second punishment.
+    """
+    flip = next(c for c in cases if c.kind == "kes_flip" and c.block == 1)
+    raw = flip.block_bytes(chain)
+    h = _header_hash(raw, chain[1])
+    chain_sel_sink.add_block(chain[0].raw)
+    chain_sel_sink.add_block(raw)
+    assert chain_sel_sink.punishments == [(h, Invalidity.BlockItself)]
+    assert [e.point.hash for e in _invalid_blocks(chain_sel_sink)] == [h]
+    n = len(chain_sel_sink.events())
+    chain_sel_sink.add_block(raw)
+    again = chain_sel_sink.events()[n:]
+    ignored = [
+        e for e in again if isinstance(e, (IgnoreBlockAlreadyInVolatileDB, IgnoreInvalidBlock))
+    ]
+    assert ignored == [IgnoreBlockAlreadyInVolatileDB(RealPoint(chain[1].slot, h))]
+    assert chain_sel_sink.punishments == [(h, Invalidity.BlockItself)]
+    assert len(_invalid_blocks(chain_sel_sink)) == 1
+    tip = chain_sel_sink.tip()
+    assert (tip.point.hash, tip.block_number) == (chain[0].hash, 0)
+
+
+def test_chain_sel_sink_header_state_matches_db_analyser(
+    chain_sel_sink: ChainSelSink, chain: list[ChainBlock], cases: list[BlockCase], meta: dict
+) -> None:
+    """The LedgerDB's ``HeaderState`` (tip and ``PraosState``) is db-analyser's, byte for byte.
+
+    At the control snapshots (blocks 51, 84, 108; slots 671, 1293, 1812) the
+    current ``ExtLedgerState``'s ``encodeHeaderState`` (HeaderValidation.hs:728-739)
+    equals the one db-analyser wrote: the epoch, evolving, candidate, lab and
+    previous-epoch nonces and the opcert counters, across the epoch 0/1, 1/2 and
+    2/3 boundaries of the 500-slot epochs. No nonce cache is involved: the
+    ``ChainDepState`` is the LedgerDB's own.
+    """
+    ctl = {c["block"]: c["snapshot"] for c in meta["control"]}
+    seen = []
+    for step in chain_scenario(chain, cases, kinds=()):
+        chain_sel_sink.add_block(step.raw)
+        if step.tip_block_no in ctl:
+            snap = CHAIN / "snapshot" / ctl[step.tip_block_no] / "state"
+            theirs = decode_ext_ledger_state(snap.read_bytes()).header_state
+            mine = chain_sel_sink.current_ledger().header_state
+            assert encode_header_state(mine) == encode_header_state(theirs), step.label
+            seen.append(step.tip_block_no)
+    assert seen == list(CONTROL_BLOCKS)
+
+
+def test_legacy_sink_holds_no_ext_ledger_state(legacy_sink: LegacyChainDBSink) -> None:
+    """Negative control for the header-state test: the legacy ChainDB has no ``ExtLedgerState``."""
+    with pytest.raises(NotImplementedError):
+        legacy_sink.digests()
+
+
+def _header_hash(raw: bytes, b: ChainBlock) -> bytes:
+    """Blake2b-256 of the (mutated) header bytes, which sit where the original header did."""
+    return hashlib.blake2b(
+        raw[b.header_offset : b.header_offset + b.header_size], digest_size=32
+    ).digest()
+
+
+# ---------------------------------------------------------------------------
 # vibe: the ledger sink (the extended-ledger library)
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("name", FROZEN)
 @pytest.mark.parametrize("kind", KINDS)
-def test_ledger_sink_verdicts(
-    chain: list[ChainBlock], cases: list[BlockCase], foreign: bytes, kind: str
-) -> None:
-    """The ledger sink's ``tick_then_apply`` gives Haskell's verdict for every case of ``kind``.
+def test_ledger_sink_verdicts(name: str, kind: str) -> None:
+    """The ledger sink gives Haskell's answer for every case of ``kind``.
 
     vibe replays the chain from the first snapshot with its own states and
-    applies each case to its own state after the case's parent. Registered
-    divergences until vibe's HFC ``ExtLedgerState`` apply (m7.3.8c, m7.3.13), LEDGER
-    (m7.4.21) and the Shelley ledger glue (m7.4.25) exist.
+    applies each case to its own state after the case's parent, with
+    ``tickThenApply`` or ``tickThenReapply`` as the case says: the same verdict,
+    a rejection's error path down to the era error with every
+    ``BlockTransitionError`` failure in Haskell's order
+    (:func:`~vibe.tools.conformance.blockdiff.compare_verdicts`), and an accepted
+    block's digests (``ext_ledger_state``, ``utxo``, ``gov_state``, ``pparams``,
+    ``pool_distr``, ``praos_state``, ``epoch``). On the transaction chain the
+    accepted blocks change the UTxO, so the digests check the forker's key sets
+    and diffs too.
     """
-    listed = json.loads((CHAIN / "chain.json").read_text())
-    sink = LibraryExtLedgerSink(CHAIN / "env/configuration.yaml")
-    state = sink.load(CHAIN / "snapshot" / listed["snapshots"][0]["snapshot"])
+    _f, d, chain, cases, _meta, foreign = _frozen(name)
+    listed = json.loads((d / "chain.json").read_text())
+    sink = LibraryExtLedgerSink(d / "env/configuration.yaml")
+    state = sink.load_state(d / "snapshot" / listed["snapshots"][0]["snapshot"])
     mine = {c.parent: [] for c in cases}
     for c in cases:
         if _kind(c) == kind:
             mine[c.parent].append(c)
+    assert any(mine.values()), kind
     disagreements = []
     for b in chain[1:]:
         for c in mine.get(b.index - 1, ()):
             v = sink.apply(state, c.block_bytes(chain, foreign), c.mode)
             diff = compare_verdicts(c.haskell, v)
+            if diff is None and v.accepted:
+                diff = compare_digests(c.haskell, ledger_digests(v.state))
             if diff:
                 disagreements.append(f"{c.case_id}: {diff}")
         step = sink.apply(state, b.raw, "validate")
@@ -307,10 +648,56 @@ def test_compare_verdicts() -> None:
     assert compare_verdicts(h_ok, VibeVerdict(True)) is None
     assert compare_verdicts(h_kes, VibeVerdict(True)) == "Haskell rejects, vibe accepts"
     assert compare_verdicts(h_ok, VibeVerdict(False)) == "Haskell accepts, vibe rejects"
-    same = VibeVerdict(False, ("ExtValidationErrorHeader", "HeaderProtocolError", "X"))
+    same = VibeVerdict(False, EXPECTED_PATHS["kes_flip"])
     assert compare_verdicts(h_kes, same) is None
+    shallow = VibeVerdict(False, ("ExtValidationErrorHeader", "HeaderProtocolError", "X"))
+    assert compare_verdicts(h_kes, shallow, depth=2) is None
+    assert compare_verdicts(h_kes, shallow) is not None  # the era error differs
+    short = VibeVerdict(False, EXPECTED_PATHS["kes_flip"][:4])
+    assert "error path differs" in (compare_verdicts(h_kes, short) or "")
     other = VibeVerdict(False, ("ExtValidationErrorLedger", "HardForkLedgerErrorFromEra"))
     assert compare_verdicts(h_kes, other) is not None
+
+
+FOREIGN_BODY_FAILURES = (
+    "ExtraRedeemers",
+    "PPViewHashesDontMatch",
+    "ValueNotConservedUTxO",
+    "BadInputsUTxO",
+    "NoCollateralInputs",
+    "IncorrectTotalCollateralField",
+    "InsufficientCollateral",
+    "OutsideValidityIntervalUTxO",
+    "InvalidBodyHashBBODY",
+    "WrongBlockBodySizeBBODY",
+)
+"""Haskell's failures for a foreign body, in order: LEDGERS's, then BBODY's two."""
+
+
+def test_compare_verdicts_checks_every_failure_in_order(cases: list[BlockCase]) -> None:
+    """A ``BlockTransitionError`` agrees only with Haskell's failures, all of them, in order."""
+    c = next(c for c in cases if c.kind == "foreign_body")
+    spines = haskell_failure_spines(c.haskell.err_text or "")
+    assert [next(n for n in s if n in FOREIGN_BODY_FAILURES) for s in spines] == list(
+        FOREIGN_BODY_FAILURES
+    )
+    path = c.haskell.err_path
+    assert compare_verdicts(c.haskell, VibeVerdict(False, path, failures=spines)) is None
+    swapped = (spines[1], spines[0], *spines[2:])
+    assert "failure 0 differs" in (
+        compare_verdicts(c.haskell, VibeVerdict(False, path, failures=swapped)) or ""
+    )
+    assert "10 failures in Haskell, 9 in vibe" in (
+        compare_verdicts(c.haskell, VibeVerdict(False, path, failures=spines[:-1])) or ""
+    )
+
+
+def test_haskell_spine_is_the_oracles() -> None:
+    """``showSpine`` follows parenthesised, list and record arguments; ``bare`` also nullary ones."""
+    text = "UtxoFailure NoCollateralInputs"
+    assert haskell_spine(text) == ("UtxoFailure",)
+    assert haskell_spine(text, bare=True) == ("UtxoFailure", "NoCollateralInputs")
+    assert haskell_spine("A (B [C {f = D 1}])") == ("A", "B", "C", "D")
 
 
 def test_vibe_err_path_uses_haskell_names() -> None:
@@ -323,6 +710,39 @@ def test_vibe_err_path_uses_haskell_names() -> None:
         "ExtValidationErrorHeader",
         "HeaderEnvelopeError",
         "UnexpectedBlockNo",
+    )
+
+
+def test_vibe_err_path_descends_into_the_era_error() -> None:
+    """A ledger rejection's path names the era and every failure's wrappers, as the oracle's does."""
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.consensus.hardfork.combinator.ledger import HardForkLedgerErrorFromEra
+    from vibe.cardano.consensus.ledger.extended import ExtValidationErrorLedger
+    from vibe.cardano.ledger.core.base_types import Mismatch
+    from vibe.cardano.ledger.eras.conway.rules.bbody import LedgersFailure, WrongBlockBodySizeBBODY
+    from vibe.cardano.ledger.eras.conway.rules.ledger import ConwayUtxowFailure
+    from vibe.cardano.ledger.eras.conway.rules.utxo import NoCollateralInputs
+    from vibe.cardano.ledger.eras.conway.rules.utxow import UtxoFailure
+    from vibe.cardano.ledger.eras.shelley.api.validation import BlockTransitionError
+    from vibe.cardano.ledger.eras.shelley.rules.ledgers import LedgerFailure
+
+    ledgers = LedgersFailure(LedgerFailure(ConwayUtxowFailure(UtxoFailure(NoCollateralInputs()))))
+    size = WrongBlockBodySizeBBODY(Mismatch(5, 4))
+    exc = ExtValidationErrorLedger(
+        HardForkLedgerErrorFromEra(CardanoEra.CONWAY, BlockTransitionError((ledgers, size)))
+    )
+    spine = ("LedgersFailure", "LedgerFailure", "ConwayUtxowFailure", "UtxoFailure")
+    assert vibe_err_path(exc) == (
+        "ExtValidationErrorLedger",
+        "HardForkLedgerErrorFromEra",
+        "conway",
+        "BlockTransitionErrorInternal",
+        *spine,
+        "NoCollateralInputs",
+    )
+    assert vibe_failure_spines(exc) == (
+        (*spine, "NoCollateralInputs"),
+        ("WrongBlockBodySizeBBODY",),
     )
 
 

@@ -128,6 +128,7 @@ class CertifiedVRF:
         (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/DecCBOR.hs:627-652).
         """
         from vibe.cardano.binary.decoder import decode_record_named, enforce_size
+        from vibe.cardano.binary.decoding import PRAOS_VRF_PROOF_TYPE
 
         def output() -> bytes:
             out = d.decode_bytes()
@@ -142,10 +143,12 @@ class CertifiedVRF:
                 d,
                 "CertifiedVRF",
                 lambda _: 2,
-                lambda _d: cls(output(), d.decode_fixed_sized(VRF_PROOF_SIZE)),
+                lambda _d: cls(
+                    output(), d.decode_fixed_sized(VRF_PROOF_SIZE, PRAOS_VRF_PROOF_TYPE)
+                ),
             )
         enforce_size(d, "CertifiedVRF", 2)
-        return cls(output(), d.decode_fixed_sized(VRF_PROOF_SIZE))
+        return cls(output(), d.decode_fixed_sized(VRF_PROOF_SIZE, PRAOS_VRF_PROOF_TYPE))
 
 
 def vrf_output_to_nat(output: bytes) -> int:

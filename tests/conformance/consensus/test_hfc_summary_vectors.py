@@ -106,6 +106,7 @@ def test_dijkstra_trigger_adds_the_dijkstra_era_summary() -> None:
     assert all(v == 8 for k, v in n.items() if "dijkstra" in k)
 
 
+@pytest.mark.oracle  # the preview state file is outside the repository (m7.0.15)
 @pytest.mark.parametrize("row", PREVIEW_ROWS, ids=lambda r: r["name"])
 def test_pre_10_7_preview_state_is_rejected_like_haskell(row: dict) -> None:
     """11.2.4 cannot read the pre-10.7 preview state; vibe fails at the same byte, same reason."""
@@ -119,9 +120,7 @@ def test_pre_10_7_preview_state_is_rejected_like_haskell(row: dict) -> None:
     assert hashlib.sha256(data).hexdigest() == row["source_state_sha256"]
     with pytest.raises(DecoderErrorDeserialiseFailure) as e:
         _decode_state(data)
-    assert f"at byte {offset}:" in str(e.value)
-    want = re.fullmatch(
-        r"Number of bytes mismatch\. Expected (\d+) number of bytes, but got (\d+)", reason
-    )
-    assert want, reason
-    assert f"expected {want.group(1)} bytes, got {want.group(2)}" in str(e.value)
+    assert e.value.offset == offset
+    assert (
+        e.value.message == reason
+    )  # "Number of bytes mismatch. Expected 32 ..." (packByteString)

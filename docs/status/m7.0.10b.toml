@@ -1,9 +1,9 @@
 module = "m7.0.10b"
 vnode = "VNODE-545"
 pr = [195, 217, 220]
-state = "merged"
+state = "verified"
 closes = []
-summary = "The short-signature case over raw N2C: the seven 63-byte-signature corpus transactions, sent as MsgSubmitTx (NodeToClientV_23, HFC GenTx) to a live cardano-node 11.2.4, each end the connection with a LocalTxSubmission codec DeserialiseFailure: no MsgRejectTx, no mempool entry, tip unchanged, node still running; controls get MsgAcceptTx/MsgRejectTx. The pinned ledger oracle (new n2c-gentx and n2c-apply-tx-err kinds) agrees on all 12 steps, reject reasons byte for byte; frozen as golden vectors, vibe's N2C codec is strict-xfail (N2C-SUBMIT-CODEC, m7.8.10). The oracle gains encode and update_cost_models (86 frozen encodings around the 23-entry threshold; vibe's BlocksMade matches) and is now a reproducible, pinned image whose ID every vector meta records."
+summary = "The short-signature case over raw N2C: the seven 63-byte-signature corpus transactions, sent as MsgSubmitTx (NodeToClientV_23, HFC GenTx) to a live cardano-node 11.2.4, each end the connection with a LocalTxSubmission codec DeserialiseFailure: no MsgRejectTx, no mempool entry, tip unchanged, node still running; controls get MsgAcceptTx/MsgRejectTx. The pinned ledger oracle (new n2c-gentx and n2c-apply-tx-err kinds) agrees on all 12 steps, reject reasons byte for byte; frozen as golden vectors, vibe's N2C codec is strict-xfail (N2C-SUBMIT-CODEC, m7.8.10). The oracle gains encode and update_cost_models (86 frozen encodings around the 23-entry threshold; vibe's BlocksMade matches) and is now a reproducible, pinned image whose ID every vector meta records. Verified (wave V), each card item Haskell against Haskell: --version of the pinned e7 image (sha256:47a3d1a8) prints the 11.2.4 release-notes versions (test_ledger_oracle_decode.py, m7.0.8's run); gen-header validate accepts every NoMutation header it generates and rejects each Mutation with expectedError's constructor (m7.0.10c's vectors, genheader_vectors --check on e7 regenerated all 104 batches byte for byte); the raw N2C run agrees with the oracle on all 12 steps and is frozen; the image is pinned and the client refuses any other ID (test_ledger_oracle_state.py, 10 passed with --require-oracles on e7, also reproducing the encode and n2c frozen runs); the storage-model traces regenerate byte for byte from their seeds (storage_traces --check on the pinned storage-traces image, both passes identical). runQuery agrees with a live 11.2.4 devnet node transitively through vibe: Haskell's own Qry answers (hfc-history vectors) equal vibe's on every case, and in M7.3.4's devnet run vibe's slotToEpoch/epochToSlot equal the node's query tip and its era history equals query era-history byte for byte. The goal's mempack(TxOut) endpoint was replaced by Haskell-written tables: M7.4.4 checks MemPack TxOuts from a real LedgerDB tables file, M7.4.19 round-trips the tables file. vibe's N2C codec stays a strict xfail (N2C-SUBMIT-CODEC, m7.8.10)."
 
 [[evidence]]
 label = "raw N2C submission run: 12 steps, live 11.2.4 node and oracle agree (n2c_submit.jsonl, n2c_submit.meta.json)"
@@ -40,3 +40,15 @@ url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vector
 [[evidence]]
 label = "offline loader test of the LedgerDB V2 traces (well-formed, Haskell's verdicts, branch coverage; the replay is module 6.3's)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/storage/test_ledger_db_v2_vectors.py"
+
+[[evidence]]
+label = "runQuery against a live 11.2.4 node, through vibe: M7.3.4 devnet run (query tip and query era-history) plus the Haskell Qry vectors vibe replays"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/integration/devnet/test_hfc_history_live.py"
+
+[[evidence]]
+label = "Haskell Qry answers (hfc-history vectors) replayed by vibe"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/consensus/test_hfc_history_replay.py"
+
+[[evidence]]
+label = "pin checks and frozen-run reproduction on the oracle image (oracle-marked; 10 passed on e7, 2026-12-26)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_ledger_oracle_state.py"

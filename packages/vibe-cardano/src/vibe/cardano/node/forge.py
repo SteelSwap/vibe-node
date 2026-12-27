@@ -44,6 +44,7 @@ from vibe.cardano.ledger.core.base_types import Nonce
 from vibe.cardano.ledger.core.keys import hash_key
 
 __all__ = [
+    "FAIL_CLOSED_LEADER_PROTOCOL",
     "INTERIM_PRAOS_LEADER_PROTOCOL",
     "InterimPraosLeaderProtocol",
     "InterimTickedLeaderView",
@@ -153,3 +154,25 @@ class InterimPraosLeaderProtocol:
 
 #: The single :class:`InterimPraosLeaderProtocol`. Interim until M7.8.15.
 INTERIM_PRAOS_LEADER_PROTOCOL = InterimPraosLeaderProtocol()
+
+
+class FailClosedLeaderProtocol:
+    """``checkIsLeader`` that is always ``Nothing``: the forge's fail-closed slots (M7.3.16c).
+
+    NOT in Haskell (a deliberate, liveness-only divergence until C2). The forge
+    loop passes it instead of :data:`INTERIM_PRAOS_LEADER_PROTOCOL` for a slot
+    whose leader-check stake is not provably the ledger's ``nesPd``
+    (``NodeKernel.leader_stake_unproven``). ``checkShouldForge`` still runs
+    ``updateForgeState`` first, so the KES key evolves and its errors are traced
+    as in every other slot; the slot then ends as ``NotLeader``
+    (``TraceNodeNotLeader``). Deleted at C2 with the genesis seed.
+    """
+
+    def check_is_leader(
+        self, _cfg: Any, _can_be_leader: Any, _slot: int, _ticked: Any
+    ) -> PraosIsLeader | None:
+        return None
+
+
+#: The single :class:`FailClosedLeaderProtocol` (M7.3.16c, until C2).
+FAIL_CLOSED_LEADER_PROTOCOL = FailClosedLeaderProtocol()

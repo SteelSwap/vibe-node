@@ -1,0 +1,18 @@
+module = "m7.3.13"
+vnode = "VNODE-516"
+pr = [253, 266]
+state = "merged"
+closes = ["CPH-4", "BHFC-12"]
+summary = "HFC apply and the ExtLedgerState, as a library, in two parts, both on main. 3.13a (VNODE-649, PR #253): the hard fork WrongEra dispatch (HardFork.Combinator.Ledger apply and reapply with WrongEra and FromEra, Protocol update and reupdate, Mempool applyTx through matchTx with the cross-era re-decode), the HFC-enabled encodeEitherMismatch/decodeEitherMismatch and the PerasState codec. 3.13b (VNODE-680, PR #266; item PR #261): Ouroboros.Consensus.Ledger.Extended (applyHelper: ledger rules, then validateHeader, then the Peras step; tickThenApply/tickThenReapply and their LedgerResult forms; the ExtLedgerState codec, three fields written, two or three read), the HFC applyChainTick/protocolLedgerView and tick/align. Closes CPH-4 and BHFC-12 in library form: the block is dispatched on the ledger's era with Haskell's WrongEra, but the era_ledger registry is empty until M7.4.25 and nothing on a live path calls the dispatch before the C2 cutover (M7.6.9). Stays 'merged': the card's devnet check (a Babbage-tagged block on the Conway devnet rejected by vibe and both Haskell nodes, vibe's tip unchanged) is M7.3.13c at the m7.int.c2 rehearsal, and no Haskell vector crosses an era boundary in the ledger tick (two mutations survive; milestones.md, Held off, S1/S3/S5, wave H)."
+
+[[evidence]]
+label = "3.13a: apply_tx on the Byron and Shelley ledger goldens reproduces the CardanoNodeToClientVersion ApplyTxErr_WrongEra goldens byte for byte; the wrong-era Block_* and ChainDepState_* goldens give the Result_EraMismatch values; the HFC reupdate of real preview headers gives the PraosState a Haskell node wrote; the PerasState of every ExtLedgerState golden round-trips (test_hfc_wrong_era.py, PR #253)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/consensus/test_hfc_wrong_era.py"
+
+[[evidence]]
+label = "3.13b: ExtLedgerState_{Shelley..Conway} and shelley/disk/ExtLedgerState decode and re-encode byte for byte (13 divergence entries deleted as strict XPASS); a two-field ExtLedgerState decodes with the default PerasState; tick_then_reapply replays real preview Conway headers to the PraosState a Haskell node wrote, inside epoch 1038 and across 1038/1039, rotating the nonces at slot 89769600 and not 89769599 (test_ext_ledger_tick_apply.py, PR #266)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/consensus/test_ext_ledger_tick_apply.py"
+
+[[evidence]]
+label = "3.13b review: the pinned ledger oracle's load_snapshot/digests on both db-analyser 11.2.4 devnet snapshots give the ext_ledger_state_sha256 and praos_state_cbor that vibe's decode-then-re-encode gives (PR #266)"
+url = "https://github.com/SteelSwap/vibe-node/pull/266"

@@ -16,7 +16,10 @@
 # /dump next to the generated environment at /env.
 # Extra arguments go to pytest. test_leader_f_one_live.py needs an
 # activeSlotsCoeff = 1 genesis and vibe-node as pool 3, so it is left to
-# scripts/run_f_one.sh.
+# scripts/run_f_one.sh. test_power_loss.py (m7.0.14) runs on the operator's
+# machine and starts its own devnet-run runs (killcycle.sh MODE=power-loss),
+# so it is left out too: inside the compose network it would only skip, and
+# --require-oracles fails a skip.
 set -euo pipefail
 : "${PROJECT:?run through infra/devnet/devnet-run}"
 export DEVNET_INIT_ARGS="${DEVNET_INIT_ARGS:---active-slots-coeff 0.2}"
@@ -50,5 +53,6 @@ sample
 echo "tip block $block; $samples query samples in the dump volume"
 
 "${C[@]}" --profile tests run --rm devnet-tests tests/integration/devnet \
-    --ignore=tests/integration/devnet/test_leader_f_one_live.py -p no:cacheprovider -ra --require-oracles "$@" \
+    --ignore=tests/integration/devnet/test_leader_f_one_live.py \
+    --ignore=tests/integration/devnet/test_power_loss.py -p no:cacheprovider -ra --require-oracles "$@" \
     | tee "$DEVNET_LOG_DIR/$PROJECT.pytest.txt"

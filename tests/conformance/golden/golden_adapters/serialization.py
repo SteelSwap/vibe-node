@@ -351,10 +351,69 @@ def _enc_ledger_block(value: object, _case: GoldenCase) -> bytes:
     return serialize_encoding(Version(5), lambda e: lb.encode_block(e, value))  # type: ignore[arg-type]
 
 
+#: ``goldenMinFee``'s parameters and answer (Alonzo/Golden.hs:257-268): ``txFeePerByte``
+#: 44, ``txFeeFixed`` 155381, prices 0.0577 / 0.0000721, and ``Coin 1006053 `shouldBe`
+#: alonzoMinFeeTx pp firstTx``.
+ALONZO_4228_MIN_FEE = 1_006_053
+
+
+def _min_fee_block(case: GoldenCase) -> object:
+    """The 4228 block, decoded as Haskell's ``goldenMinFee`` decodes it, and its first
+    transaction's ``alonzoMinFeeTx`` checked against Haskell's 1006053 (M7.4.5).
+
+    ``alonzoMinFeeTx`` (Alonzo/Tx.hs:498-508) over ``sizeTxF`` (``toCBORForSizeComputation``,
+    :377-385, 485-496) and ``getTotalExUnits`` (:330-331): vibe's
+    :func:`~vibe.cardano.ledger.eras.alonzo.tx.alonzo_min_fee_tx`,
+    :meth:`~vibe.cardano.ledger.eras.alonzo.tx.AlonzoTx.size` and
+    :func:`~vibe.cardano.ledger.eras.alonzo.tx.get_total_ex_units`.
+    """
+    from dataclasses import replace
+    from fractions import Fraction
+
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.ledger.core.base_types import NonNegativeInterval
+    from vibe.cardano.ledger.core.coin import CoinPerByte, CompactCoin
+    from vibe.cardano.ledger.core.plutus.ex_units import Prices
+    from vibe.cardano.ledger.eras.alonzo.pparams import AlonzoPParams
+    from vibe.cardano.ledger.eras.alonzo.tx import (
+        alonzo_min_fee_tx,
+        decode_alonzo_era_tx,
+        get_total_ex_units,
+    )
+
+    blk = _ledger_block(case, case.data)
+    first = blk.block_body.txs()[0]  # type: ignore[attr-defined]  # ``tx :<| _`` (:252-255)
+    raw = (
+        b"\x84"
+        + first.body
+        + first.wits
+        + (b"\xf5" if first.is_valid else b"\xf4")
+        + (b"\xf6" if first.aux_data is None else first.aux_data)
+    )
+    tx = decode_full(
+        Version(int(case.version.removeprefix("pv"))), "Tx", decode_alonzo_era_tx, raw
+    )
+    pp = replace(
+        AlonzoPParams.empty(),
+        app_tx_fee_per_byte=CoinPerByte(CompactCoin(44)),
+        app_tx_fee_fixed=CompactCoin(155_381),
+        app_prices=Prices(
+            NonNegativeInterval.bound_rational(Fraction(577, 10_000)),
+            NonNegativeInterval.bound_rational(Fraction(721, 10_000_000)),
+        ),
+    )
+    fee = alonzo_min_fee_tx(pp, tx.size(), get_total_ex_units(tx.wits)).un_coin
+    if fee != ALONZO_4228_MIN_FEE:
+        raise AssertionError(
+            f"{case.path}: alonzoMinFeeTx of the first tx is {fee}, Haskell's 1006053"
+        )
+    return blk
+
+
 # The Alonzo test-suite blocks (m7.1.15a): ``cborAnnGoldenSpec`` of ``pleBlock
 # ledgerExamplesAlonzo`` at eraProtVerLow (Alonzo/Golden.hs:181-188), and the mainnet
-# block of node issue 4228 (hex text, read as bytes by the loader) decoded at eraProtVerHigh (:230-262; its minimum
-# fee is M7.4.5's, a held row).
+# block of node issue 4228 (hex text, read as bytes by the loader) decoded at eraProtVerHigh
+# (:230-262) with its first transaction's minimum fee checked (:257-268, M7.4.5).
 register_codec(
     Adapter(
         kinds=frozenset({"alonzo-suite/block"}),
@@ -365,7 +424,7 @@ register_codec(
 register_codec(
     Adapter(
         kinds=frozenset({"alonzo-suite/min-fee-block"}),
-        dec=lambda case: _ledger_block(case, case.data),
+        dec=_min_fee_block,
         enc=_enc_ledger_block,
     )
 )

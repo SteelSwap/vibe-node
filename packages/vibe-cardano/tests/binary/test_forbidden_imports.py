@@ -155,7 +155,7 @@ BASELINE_RECORDERS = {
     "benchmarks/block_decode/conway_block_decode.py": {"cbor2pure"},
 }
 CBOR2_FORK = "github.com/theeldermillenial/cbor2"
-CBOR2_FORK_VERSION = "6.1.5.post5"
+CBOR2_FORK_VERSION = "6.3.0.post1"
 
 
 def _repo_python_files() -> list[Path]:
@@ -225,8 +225,12 @@ def test_installed_cbor2_is_the_fork() -> None:
 # (``import m``, ``from m import x``, ``from parent import leaf``, relative), and
 # the files themselves must stay gone. ``ledger/core/_cbor.py`` was S4a's interim
 # cborg reader and byte encoders (m7.4.1); its codecs now read and write through
-# ``vibe.cardano.binary`` (VNODE-625).
-RETIRED_MODULES = ("vibe.cardano.ledger.core._cbor",)
+# ``vibe.cardano.binary`` (VNODE-625). ``ledger/alonzo_types.py`` held
+# ``compute_script_integrity_hash``, which re-encoded the redeemers and datums; the
+# script integrity hash is taken over their original bytes by
+# ``ledger/eras/alonzo/script_integrity.py`` (m7.1.10a, SER-11), and the module went
+# with the flat legacy validators (m7.4.21).
+RETIRED_MODULES = ("vibe.cardano.ledger.core._cbor", "vibe.cardano.ledger.alonzo_types")
 
 
 def _package_of(path: Path) -> str | None:
@@ -275,12 +279,7 @@ def test_retired_modules_are_gone_and_not_imported() -> None:
 
 
 # Retired names: names whose module still exists but that no vibe-node file may import
-# or reach as a module attribute again. ``compute_script_integrity_hash`` re-encoded
-# the redeemers and datums; the script integrity hash is taken over their original
-# bytes by ``ledger/eras/alonzo/script_integrity.py`` (m7.1.10a, SER-11). Its module,
-# ``ledger/alonzo_types.py``, is gone (m7.4.21); the guard stays so it is not re-added.
-# The ``crypto/ocert.py``
-# names are the spec-shaped OCERT check that 3.9b deleted (m7.3.9b): a header's
+# or reach as a module attribute again. The ``crypto/ocert.py`` names are the spec-shaped OCERT check that 3.9b deleted (m7.3.9b): a header's
 # OCERT checks are ``doValidateKESSignature``'s, in consensus/protocol/praos.py
 # (3.9a); ``slot_to_kes_period`` duplicated ``kesPeriod`` (protocol/praos/header.py).
 #
@@ -303,7 +302,6 @@ LEGACY_SERIALIZATION_DELETED = (
     "vibe.cardano.serialization.legacy_cbor.undefined",
 )
 RETIRED_NAMES = (
-    "vibe.cardano.ledger.alonzo_types.compute_script_integrity_hash",
     "vibe.cardano.crypto.ocert.validate_ocert",
     "vibe.cardano.crypto.ocert.OCertFailure",
     "vibe.cardano.crypto.ocert.OCertError",
@@ -414,9 +412,13 @@ def test_retired_name_guard_catches_attribute_use() -> None:
 
 
 def test_retired_name_guard_resolves_relative_imports() -> None:
+    src = "from .ocert import validate_ocert\n"
+    names = {n for _, n in _imported_modules(ast.parse(src), "vibe.cardano.crypto")}
+    assert RETIRED_NAMES[0] in names
     src = "from .alonzo_types import compute_script_integrity_hash\n"
     names = {n for _, n in _imported_modules(ast.parse(src), "vibe.cardano.ledger")}
-    assert RETIRED_NAMES[0] in names
+    assert "vibe.cardano.ledger.alonzo_types" in RETIRED_MODULES
+    assert "vibe.cardano.ledger.alonzo_types" in names
 
 
 def test_retired_module_guard_resolves_every_spelling() -> None:
@@ -500,8 +502,10 @@ def test_the_legacy_serialization_guard_sees_a_transitive_import() -> None:
 # ``test_legacy_serialization_importers_only_shrink``, and a file that stopped
 # importing must leave this table (``..._table_has_no_stale_entries``), so the
 # allowance cannot grow back. Frozen on the wave I base (60 files, 78 file-module
-# pairs, this guard excluded), plus the one file the wave K merge of origin/main
-# brought in.
+# pairs, this guard excluded), plus the files merges of origin/main brought in: one
+# in wave K, and three tests in wave O's catch-up (main's #277: M7.8.15a's
+# test_praos_block_forging.py and test_forge_loop_hotkey.py, M7.7.7d's
+# test_chain_follower_net_m1.py), less forge/block.py, which M7.8.8a moved off.
 LEGACY_SERIALIZATION = ("block", "transaction", "legacy_cbor")
 _LEGACY_PREFIX = "vibe.cardano.serialization."
 LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
@@ -554,11 +558,16 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     ),
     "packages/vibe-cardano/src/vibe/cardano/testing/chain_blocks.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/consensus/test_cardano_era_index.py": frozenset({"block"}),
+    "packages/vibe-cardano/tests/consensus/test_praos_block_forging.py": frozenset(
+        {"legacy_cbor"}
+    ),
     "packages/vibe-cardano/tests/consensus/test_select_view_bridge.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/network/test_network_parity.py": frozenset({"legacy_cbor"}),
+    "packages/vibe-cardano/tests/node/test_chain_follower_net_m1.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/node/test_forge_loop_block_context.py": frozenset(
         {"block", "legacy_cbor"}
     ),
+    "packages/vibe-cardano/tests/node/test_forge_loop_hotkey.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/node/test_node.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/serialization/test_conway_header_decode.py": frozenset({"block"}),
     "packages/vibe-cardano/tests/serialization/test_legacy_cbor.py": frozenset({"legacy_cbor"}),
@@ -585,14 +594,6 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     # differential, built in parallel with the ratchet): its legacy-ChainDB adapter
     # hands the header as ``legacy_cbor.CBORTag(24, ...)``. Leaves with M7.6.9.
     "packages/vibe-tools/src/vibe/tools/conformance/blockdiff.py": frozenset({"legacy_cbor"}),
-    # Entered with the wave Q base's merge of #277 (wave I S7/S8b, built in parallel
-    # with the ratchet): the forge and chain-follower tests build their blocks and
-    # headers with ``legacy_cbor``. They leave by M7.1.14 at the latest.
-    "packages/vibe-cardano/tests/consensus/test_praos_block_forging.py": frozenset(
-        {"legacy_cbor"}
-    ),
-    "packages/vibe-cardano/tests/node/test_chain_follower_net_m1.py": frozenset({"legacy_cbor"}),
-    "packages/vibe-cardano/tests/node/test_forge_loop_hotkey.py": frozenset({"legacy_cbor"}),
     "tests/benchmark/conftest.py": frozenset({"legacy_cbor"}),
     "tests/benchmark/test_bench_cbor.py": frozenset({"block", "legacy_cbor"}),
     "tests/benchmark/test_bench_forge.py": frozenset({"legacy_cbor"}),

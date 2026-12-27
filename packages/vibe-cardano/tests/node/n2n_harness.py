@@ -75,7 +75,6 @@ from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
     PraosChainComparison,
 )
 from vibe.cardano.network.anchored_fragment import (
-    ANCHOR_GENESIS,
     AnchoredFragment,
     anchor_from_block,
     anchor_is_genesis,
@@ -90,10 +89,6 @@ from vibe.cardano.network.block import (
     encode_point,
     encode_tip,
     tip_from_header,
-)
-from vibe.cardano.network.blockfetch.consensus_interface import (
-    ChainSelStarvationOngoing,
-    initial_with_fingerprint,
 )
 from vibe.cardano.network.blockfetch_client_state import (
     AcknowledgedFetchRequest,
@@ -128,22 +123,19 @@ from vibe.cardano.node.n2n_apps import (
     mk_initiator_apps,
 )
 from vibe.cardano.storage.chain_db.chain_sel import (
-    ChainSelCdb,
     add_block_async,
     chain_sel_sync,
-    get_current_chain,
 )
 from vibe.cardano.storage.chain_db.chain_sel_types import (
-    ChainVar,
     InternalChain,
-    Var,
     get_chain_sel_message,
     get_max_slot_no_chain_sel_queue,
     member_chain_sel_queue,
-    new_chain_sel_queue,
     processed_chain_sel_message,
 )
 from vibe.cardano.storage.chain_db.follower_impl import FollowerEnv
+from vibe.cardano.storage.chain_db.query import get_current_chain
+from vibe.cardano.storage.chain_db.types import ChainDbEnv
 from vibe.cardano.storage.immutable_db.api import BlockComponent
 from vibe.cardano.storage.immutable_db.chunks import simple_chunk_info
 from vibe.cardano.storage.immutable_db.impl import ImmutableDbArgs
@@ -578,22 +570,16 @@ class ChainDb:
         self.trace: list[Any] = []
         self.immutable: list[TestBlock] = []
         self.ldb = self._open_ledger_db()
-        self.env: FollowerEnv[TestBlock, TestHeader] = FollowerEnv(
-            self.imm, self.vol, unnest=_unnest
+        self.cdb: ChainDbEnv[TestBlock, TestHeader] = ChainDbEnv(
+            immutable_db=self.imm,
+            volatile_db=self.vol,
+            ledger_db=self.ldb,
+            unnest=_unnest,
+            top_level_config=self.cfg,
+            tracer=self.trace.append,
+            blocks_to_add_size=4,
         )
-        frag = AnchoredFragment.empty(ANCHOR_GENESIS)
-        self.cdb = ChainSelCdb(
-            cdb_immutable_db=self.imm,
-            cdb_volatile_db=self.vol,
-            cdb_ledger_db=self.ldb,
-            cdb_chain=ChainVar(self.env, InternalChain(frag, frag)),
-            cdb_tentative_state=Var(self.cfg.pipelining.initial_tentative_header_state()),
-            cdb_invalid=Var(initial_with_fingerprint({})),
-            cdb_top_level_config=self.cfg,
-            cdb_tracer=self.trace.append,
-            cdb_chain_sel_queue=new_chain_sel_queue(4),
-            cdb_chain_sel_starvation=Var(ChainSelStarvationOngoing()),
-        )
+        self.env: FollowerEnv[TestBlock, TestHeader] = self.cdb.follower_env
         #: Bumped after each processed block, so a decision-loop transaction
         #: that read the chain is retried (the ChainDB's state is not in TVars).
         self.version = TVar(0)

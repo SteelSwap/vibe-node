@@ -10,8 +10,8 @@ FROM python:3.14-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9c
 
 RUN pip install --no-cache-dir pytest==9.0.2 \
  && pip install --no-cache-dir --no-index \
-      --find-links https://github.com/theeldermillenial/cbor2/releases/expanded_assets/6.1.5.post5 \
-      cbor2==6.1.5.post5
+      --find-links https://github.com/theeldermillenial/cbor2/releases/expanded_assets/6.3.0.post1 \
+      cbor2==6.3.0.post1
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     PYTHONPATH=/repo/packages/vibe-core/src:/repo/packages/vibe-cardano/src

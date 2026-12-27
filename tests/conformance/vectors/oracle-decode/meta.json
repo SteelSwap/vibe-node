@@ -1,0 +1,30 @@
+{
+  "counts": {
+    "cli_accepted": 270,
+    "cli_cases": 1018,
+    "decodes": 82,
+    "disagreements": 0
+  },
+  "files": {
+    "cli_mutations.jsonl": "40db1d3887628de2a1238e9a03ad318175846b335c50d9c9cebfbf40017fdcea",
+    "cli_mutations.jsonl.gz": "fd821090546d90e3363dc3bab4ab8ec2b793ed57f704711e4a8e1917f3b03094",
+    "goldens.jsonl": "8f8f11615e93242912db4ad3d26b6b2e7c22c1ea4648a1aa2f85c6ad124ca55d"
+  },
+  "mutation_count": 1000,
+  "mutation_seed": 20261221,
+  "oracle": {
+    "image": "vibe-node/ledger-oracle:11.2.4-e7",
+    "image_id": "sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c",
+    "target": "cardano-node 11.2.4"
+  },
+  "regenerate": "python -m vibe.tools.oracle.decode_vectors",
+  "toolbox": {
+    "cardano_cli": "cardano-cli 11.7.0.0 - linux-aarch64 - ghc-9.6",
+    "image": "vibe-node/haskell-oracle:11.2.4",
+    "image_id": "sha256:66690566d32fb64989f0a1747fa7db48222e9764daf6ff72b5bab7bd3a3c5496"
+  },
+  "vendor": {
+    "cardano-ledger": "8af7a3a915a28ddfb091948dadc90b5609376a07",
+    "ouroboros-consensus": "88ae3dbc203891130b77247d9efd0f5606da1533"
+  }
+}

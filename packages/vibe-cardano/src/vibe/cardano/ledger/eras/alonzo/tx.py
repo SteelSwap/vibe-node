@@ -12,15 +12,6 @@ without the flag (``toCBORForSizeComputation``, ``T``:485-496).
 The parts are decoded as in :mod:`vibe.cardano.ledger.eras.shelley.tx` (the era's key
 tables, then the pycardano fork's decoders at the era's ``eraProtVerLow``).
 
-The rules' side of ``Tx.hs`` (``Tx.hs`` = ``T``; size and minimum fee below):
-
-* :class:`AlonzoStAnnTx`: the statically annotated transaction (Tx.hs:607-617), the
-  signal of the Conway UTXOW, UTXO and UTXOS rules, and :func:`mk_alonzo_st_ann_tx`
-  (``mkAlonzoStAnnTx``, vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo.hs:127-170;
-  Conway's ``mkStAnnTx``, Conway.hs:53).
-* :func:`get_total_ex_units`: ``getTotalExUnits`` (Tx.hs:330-331), the sum of the
-  redeemers' budgets of a decoded transaction (the facade's witness set).
-
 Haskell counterpart (11.2.4 pins, ``T`` =
 vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Tx.hs; the Alonzo body
 vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxBody.hs:462-498, the
@@ -31,12 +22,21 @@ witness set .../Alonzo/TxWits.hs:620-694, the auxiliary data .../Alonzo/TxAuxDat
 :func:`alonzo_min_fee_tx` is ``alonzoMinFeeTx`` (``T``:498-508): the size and the script
 fee of the total execution units. Conway's ``sizeTxF`` is the same function
 (``sizeTxF = conwayTxL . sizeAlonzoTxF``, Conway/Tx.hs:88).
+
+**The statically annotated transaction (M7.4.9a).**
+
+* :class:`AlonzoStAnnTx`: the statically annotated transaction (``T``:607-617), the
+  signal of the Conway UTXOW, UTXO and UTXOS rules, and :func:`mk_alonzo_st_ann_tx`
+  (``mkAlonzoStAnnTx``, vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo.hs:127-170;
+  Conway's ``mkStAnnTx``, Conway.hs:53).
+* :func:`get_total_ex_units`: ``getTotalExUnits`` (``T``:330-331), the sum of the
+  redeemers' budgets of a decoded transaction (the facade's witness set).
 """
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -157,8 +157,6 @@ def decode_alonzo_tx(rules: EraTxRules, d: Decoder) -> AlonzoTx:
 
     Raises:
         DecoderError: Haskell's refusals (the record's length, a part's).
-        NotImplementedError: a form the pinned fork cannot judge
-            (:mod:`vibe.cardano.ledger.eras.shelley.tx`).
     """
     from vibe.cardano.binary.decoder import decode_record_named
 
@@ -297,12 +295,8 @@ class AlonzoStAnnTx:
             integrity check; ``None`` until ``resolveNeededPlutusScriptsWithPurpose`` lands
             (4.7/4.8).
         plutus_runnable_cache: ``asatPlutusRunnableCache`` (``StAnnTxCache``), passed on.
-        plutus_scripts_with_context: ``asatPlutusScriptsWithContext``: the
-            ``Either (NonEmpty CollectError) [PlutusWithContext]`` of
-            ``scriptsWithContextFromLedgerTxInfo``: a
-            :class:`~vibe.cardano.ledger.core.plutus.evaluate.CollectErrors` (``Left``) or a
-            tuple of ``PlutusWithContext`` (``Right``). UTXOS reads it
-            (``plutusScriptsWithContextStAnnTx``, Alonzo/UTxO.hs:206-214).
+        plutus_scripts_with_context_thunk: computes ``asatPlutusScriptsWithContext``
+            (see :attr:`plutus_scripts_with_context`) the first time it is read.
     """
 
     tx: Any
@@ -310,7 +304,27 @@ class AlonzoStAnnTx:
     scripts_provided: Any
     plutus_languages_used: Any
     plutus_runnable_cache: Mapping[Any, Any] = field(default_factory=dict)
-    plutus_scripts_with_context: Any = ()
+    plutus_scripts_with_context_thunk: Callable[[], Any] = field(
+        default=tuple, compare=False, repr=False
+    )
+    _memo: list[Any] = field(default_factory=list, init=False, compare=False, repr=False)
+
+    @property
+    def plutus_scripts_with_context(self) -> Any:
+        """``asatPlutusScriptsWithContext``: the ``Either (NonEmpty CollectError)
+        [PlutusWithContext]`` of ``scriptsWithContextFromLedgerTxInfo``: a
+        :class:`~vibe.cardano.ledger.core.plutus.evaluate.CollectErrors` (``Left``) or a
+        tuple of ``PlutusWithContext`` (``Right``). UTXOS reads it
+        (``plutusScriptsWithContextStAnnTx``, Alonzo/UTxO.hs:206-214).
+
+        The Haskell field is lazy (Tx.hs:607-617, no bang): nothing builds a ``TxInfo``
+        until a rule forces it, and a rule run with ``ValidateNone`` (reapplication)
+        never does (``?!:`` is a ``Predicate`` clause, skipped unforced, small-steps
+        Extended.hs:715-717). It is computed once, on first read.
+        """
+        if not self._memo:
+            self._memo.append(self.plutus_scripts_with_context_thunk())
+        return self._memo[0]
 
 
 def mk_alonzo_st_ann_tx(
@@ -329,9 +343,10 @@ def mk_alonzo_st_ann_tx(
 
     ``asatPlutusScriptsWithContext`` comes from the phase-2 seam,
     :func:`vibe.cardano.ledger.eras.alonzo.plutus.evaluate.collect_plutus_scripts_with_context`
-    (module 4.9a; module 4.9b fills it with module 5.10's evaluator). Haskell builds it
-    lazily from the same inputs (``scriptsWithContextFromLedgerTxInfo``); the seam raises
-    ``NotImplementedError("m7.4.9b")`` for a transaction that provides a Plutus script.
+    (Conway's ``collectPlutusScriptsWithContext``, M7.4.9b), lazily, as Haskell's
+    ``scriptsWithContextFromLedgerTxInfo`` binding: it runs when UTXOS first reads it.
+    ``utxo`` is the restricted in-state UTxO; ``ei`` and ``sysStart`` are only read by the
+    translation of a validity interval (``transVITime``).
 
     ``scripts_needed``, ``scripts_provided`` and ``plutus_languages_used`` are the caller's
     until modules 4.7 and 4.8 compute them here; UTXOS does not read them. The cache is
@@ -348,7 +363,7 @@ def mk_alonzo_st_ann_tx(
         scripts_provided=scripts_provided,
         plutus_languages_used=plutus_languages_used,
         plutus_runnable_cache=cache,
-        plutus_scripts_with_context=collect_plutus_scripts_with_context(
+        plutus_scripts_with_context_thunk=lambda: collect_plutus_scripts_with_context(
             epoch_info, system_start, pp, tx, utxo
         ),
     )

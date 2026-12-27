@@ -8,8 +8,9 @@ the per-era ``applyShelleyBasedTx`` of ``Ouroboros.Consensus.Shelley.Eras``
 
 Module 8.3 put the measure half here: the Conway ``TxMeasure`` (phase 1
 ``AlonzoMeasure``, phase 2 ``RefScriptSize``, Mempool.hs:887-903), the block
-capacity it is measured against, and ``txInBlockSize``. Plan part 8.9b adds the
-rest of the Conway instance:
+capacity it is measured against, and ``txInBlockSize``; m7.4.25 added
+``getTransactionKeySets`` (:func:`get_transaction_key_sets`), the table keys a
+transaction reads. Plan part 8.9b adds the rest of the Conway instance:
 
 * ``Validated (GenTx (ShelleyBlock proto era))`` (:class:`ShelleyValidatedTx`,
   Mempool.hs:144-167), ``mkShelleyTx`` and ``mkShelleyValidatedTx`` (:226-240);
@@ -85,6 +86,7 @@ if TYPE_CHECKING:
     from vibe.cardano.core_types import TxId, TxIn
     from vibe.cardano.ledger.core.plutus.ex_units import ExUnits
     from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+    from vibe.cardano.serialization.gentx import GenTx
 
 __all__ = [
     "CONWAY_LEDGER_SUPPORTS_MEMPOOL",
@@ -106,6 +108,7 @@ __all__ = [
     "block_capacity_tx_measure_conway",
     "ex_units_too_big_utxo",
     "from_ex_units",
+    "get_transaction_key_sets",
     "is_incorrect_claimed_flag",
     "max_tx_size_utxo",
     "mk_conway_mempool_apply_tx_error",
@@ -339,6 +342,32 @@ def block_capacity_tx_measure_conway(pp: ConwayPParams) -> ConwayTxMeasure:
     """``blockCapacityTxMeasure _cfg = uncurry TxMeasure . blockCapacityConwayMeasure`` (Mempool.hs:896)."""
     phase1, phase2 = block_capacity_conway_measure(pp)
     return TxMeasure(phase1, phase2)
+
+
+# ---------------------------------------------------------------------------
+# The table keys of a transaction
+# ---------------------------------------------------------------------------
+
+
+def get_transaction_key_sets(tx: GenTx) -> frozenset[TxIn]:
+    """``getTransactionKeySets``: the UTxO keys the mempool reads before applying ``tx``.
+
+    ``tx ^. bodyTxL . allInputsTxBodyF`` of the ``ShelleyTx`` (spending, collateral and
+    reference inputs; the reference inputs' outputs carry the scripts whose size the
+    measure counts). Only Conway's transaction type is judged here; another era's
+    ``GenTx`` raises ``NotImplementedError``. The instance's method is
+    :meth:`ConwayLedgerSupportsMempool.get_transaction_key_sets` (8.9b).
+
+    Haskell: ``getTransactionKeySets (ShelleyTx _ tx)`` (Mempool.hs:219-223).
+    """
+    from vibe.cardano.ledger.eras.conway.tx_body import all_inputs_tx_body
+
+    if tx.era_index != CardanoEra.CONWAY:
+        raise NotImplementedError(
+            f"getTransactionKeySets of a {CardanoEra(tx.era_index).name} GenTx: its "
+            "transaction type is m7.1.15 pre-conway-tx-decoders"
+        )
+    return all_inputs_tx_body(tx.tx.body)  # type: ignore[attr-defined]
 
 
 # ---------------------------------------------------------------------------

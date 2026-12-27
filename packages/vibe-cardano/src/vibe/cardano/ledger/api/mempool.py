@@ -166,40 +166,24 @@ class Validated:
 
 
 def typed_gov_state(gov: Any) -> Any:
-    """The gov state as a ``ConwayGovState``: the ``NewEpochState`` codec keeps it as one
-    undecoded term (``UndecodedGovState``), or, for a state decoded into the
-    ``StateStore``, as a ``StoredPulserGovState`` (the record's bytes around the pulser's
-    ``psDRepState``, which streams from the store); LEDGER reads its proposals,
-    committee and constitution, so it is decoded here (``DecCBOR (ConwayGovState era)``,
+    """The gov state as a ``ConwayGovState``: LEDGER reads its proposals, committee and
+    constitution, so a state decoded from bytes, which holds it undecoded
+    (``UndecodedGovState``) or with its pulser in the state store
+    (``StoredPulserGovState``), gives its typed view (``typed_conway_gov_state``,
+    M7.4.3; ``DecCBOR (ConwayGovState era)``,
     vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:341-356,
     at Conway's ``eraProtVerLow``).
 
-    A ``StoredPulserGovState`` is decoded from :meth:`~vibe.cardano.ledger.state_store.
-    snapshots.StoredPulserGovState.encoded`: the same ``EncCBOR`` bytes Haskell's record
-    has, so the same value. Each call decodes again; the consensus mempool instance
-    (:mod:`vibe.cardano.consensus.shelley.mempool`, m7.8.9b) decodes once per ticked
+    Each call builds the view again; the consensus mempool instance
+    (:mod:`vibe.cardano.consensus.shelley.mempool`, m7.8.9b) builds it once per ticked
     ledger state, not once per transaction.
 
     Raises:
         TypeError: anything that is not a Conway gov state.
     """
-    from vibe.cardano.binary.decoder import decode_full
-    from vibe.cardano.ledger.eras.conway.governance.state import (
-        ConwayGovState,
-        decode_conway_gov_state,
-    )
-    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY, UndecodedGovState
-    from vibe.cardano.ledger.state_store.snapshots import StoredPulserGovState
+    from vibe.cardano.ledger.eras.conway.governance.state import typed_conway_gov_state
 
-    if isinstance(gov, ConwayGovState):
-        return gov
-    if isinstance(gov, UndecodedGovState):
-        raw = gov.raw
-    elif isinstance(gov, StoredPulserGovState):
-        raw = gov.encoded()
-    else:
-        raise TypeError(f"not a Conway gov state: {type(gov).__name__}")
-    return decode_full(CONWAY.version, "ConwayGovState", decode_conway_gov_state, raw)
+    return typed_conway_gov_state(gov)
 
 
 #: The name 4.21 gave it; kept for its callers.

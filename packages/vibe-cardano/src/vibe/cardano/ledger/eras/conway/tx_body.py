@@ -67,6 +67,7 @@ __all__ = [
     "BODY_GUARDS",
     "ConwayTxBody",
     "ConwayTxBodyRaw",
+    "all_inputs_tx_body",
     "conway_proposals_deposits",
     "conway_total_deposits_tx_body",
     "conway_total_refunds_tx_body",
@@ -185,6 +186,21 @@ class ConwayTxBody:
         (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Core.hs:674-675).
         """
         return TxId(bytes(self.safe_hash()))
+
+
+def all_inputs_tx_body(body: ConwayTxBody) -> frozenset[TxIn]:
+    """``allInputsTxBodyF``: the spending, collateral and reference inputs, as one set.
+
+    Conway's is Babbage's (``allInputsTxBodyF = babbageAllInputsTxBodyF``,
+    vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Tx.hs:96):
+    ``inputsTxBodyL `Set.union` collateralInputsTxBodyL `Set.union`
+    referenceInputsTxBodyL``
+    (vendor/cardano-ledger/eras/babbage/impl/src/Cardano/Ledger/Babbage/TxBody.hs:228-236).
+    The keys the LedgerDB reads for a transaction (``getTransactionKeySets``) and a
+    block (``neededTxInsForBlock``).
+    """
+    raw = body.raw
+    return raw.spend_inputs | raw.collateral_inputs | raw.reference_inputs
 
 
 # ---------------------------------------------------------------------------

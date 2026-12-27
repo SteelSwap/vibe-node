@@ -42,6 +42,7 @@ from vibe.cardano.binary.encoder import (
     encode_strict_maybe,
 )
 from vibe.cardano.ledger.core.base_types import Mismatch
+from vibe.cardano.ledger.core.tx_in import encode_tx_in
 from vibe.cardano.ledger.eras.alonzo.tx_wits import (
     AlonzoTxWitsFields,
     alonzo_tx_wits_fields,
@@ -110,15 +111,6 @@ __all__ = [
 _CONWAY = Version(9)
 
 
-def _enc_tx_in(e: Encoder, txin: TxIn) -> None:
-    """``encCBOR (TxIn txId index)`` = ``[id, index]`` (cardano-ledger-core TxIn.hs:124-128)."""
-    from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
-
-    e.encode_list_len(2)
-    e.encode_bytes(tx_in_id_bytes(txin))
-    e.encode_word16(txin.index)
-
-
 def _enc_bytes(e: Encoder, h: bytes) -> None:
     """A hash (``KeyHash``, ``ScriptHash``, ``DataHash``, ``VKey``): its raw bytes."""
     e.encode_bytes(bytes(h))
@@ -144,7 +136,7 @@ def _enc_purpose_item(e: Encoder, tag: int, item: Any) -> None:
     e.encode_list_len(2)
     e.encode_word8(tag)
     if tag == ConwayPurposeTag.SPENDING:
-        _enc_tx_in(e, item)
+        encode_tx_in(e, item)
     elif tag == ConwayPurposeTag.MINTING:
         _enc_bytes(e, item)
     elif tag == ConwayPurposeTag.CERTIFYING:
@@ -369,7 +361,7 @@ class UnspendableUTxONoDatumHash:
 
     def enc_cbor(self, e: Encoder) -> None:
         _head(e, 2, self.TAG)
-        encode_set(e, _enc_tx_in, self.ins)
+        encode_set(e, encode_tx_in, self.ins)
 
 
 @dataclass(frozen=True, slots=True)

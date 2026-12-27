@@ -16,7 +16,10 @@ at the block's ``eraProtVerLow @ConwayEra`` = 9 (``eraDecoder``,
 vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Core/Era.hs:259-265).
 So a malformed part makes the whole block undecodable: the oracle refuses the block
 for each of the 60 tx-part mutations of ``conway_block.oracle.jsonl`` that it
-refuses, and vibe does too.
+refuses, and vibe does too, and for the 92 refused rows of its ``part-mutation``
+group (M7.1.10c: M7.1.10b's native-script, ``WitVKey``, bootstrap and aux-data head
+classes inside real transactions; the 2000- and 15,000-deep scripts, which Haskell
+accepts, are the fork's strict xfails).
 
 The part decoders are the same as the whole transaction's (m7.1.11,
 :mod:`vibe.cardano.ledger.eras.conway.tx`): :func:`~vibe.cardano.ledger.eras.conway.tx_body.decode_conway_tx_body`,

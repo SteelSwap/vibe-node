@@ -262,6 +262,15 @@ async def _add(chain: Chain, name: str, parent: str | None, **kw: Any) -> Any:
     return await asyncio.to_thread(chain.add, name, parent, **kw)
 
 
+async def _initial_rollback(peer: Peer) -> None:
+    """``FollowerInit`` (ouroboros-consensus 88ae3dbc,
+    Storage/ChainDB/Impl/Follower.hs:108, 245-246, 286-289): a new follower's
+    first reply is ``MsgRollBackward Origin`` (M7.7.7e).
+    """
+    r = await peer.request_next()
+    assert isinstance(r, CsMsgRollBackward) and r.point == ORIGIN
+
+
 # ---------------------------------------------------------------------------
 # T1/T2: the header of an entry without header data is read from the DB
 # ---------------------------------------------------------------------------
@@ -276,6 +285,7 @@ async def test_missing_header_is_read_from_the_volatile_db(chain: Chain) -> None
     await _add(chain, "2", "1", header=False)
     peer = Peer(chain.db.new_follower())
     try:
+        await _initial_rollback(peer)
         r1 = await peer.request_next()
         r2 = await peer.request_next()
         assert _forward_raw(r1) == chain.blocks["1"].raw_header
@@ -294,6 +304,7 @@ async def test_missing_header_in_must_reply_gets_exactly_one_reply(chain: Chain)
     await _add(chain, "1", None)
     peer = Peer(chain.db.new_follower())
     try:
+        await _initial_rollback(peer)
         await peer.request_next()
         assert isinstance(await peer.request_next(), CsMsgAwaitReply)
         await _add(chain, "2", "1", header=False)
@@ -315,6 +326,7 @@ async def test_fork_switch_rebuild_without_header_data(chain: Chain, monkeypatch
     await _add(chain, "2", "1")
     peer = Peer(chain.db.new_follower())
     try:
+        await _initial_rollback(peer)
         await peer.request_next()
         await peer.request_next()
         with monkeypatch.context() as m:
@@ -351,6 +363,7 @@ async def test_a_follower_behind_the_intersection_is_not_rolled_back(chain: Chai
         await _add(chain, n, p)
     peer = Peer(chain.db.new_follower())
     try:
+        await _initial_rollback(peer)
         await peer.request_next()
         chain.make("3'", "2")
         await _add(chain, "4'", "3'")
@@ -358,7 +371,7 @@ async def test_a_follower_behind_the_intersection_is_not_rolled_back(chain: Chai
         assert chain.tip_name() == "4'"
         for name in ("2", "3'", "4'"):
             assert _forward_raw(await peer.request_next()) == chain.blocks[name].raw_header
-        assert not any(isinstance(r, CsMsgRollBackward) for r in peer.replies)
+        assert not any(isinstance(r, CsMsgRollBackward) for r in peer.replies[1:])
     finally:
         await peer.close()
 
@@ -374,6 +387,7 @@ async def test_a_pending_rollback_survives_an_unrelated_second_switch(chain: Cha
         await _add(chain, n, p)
     peer = Peer(chain.db.new_follower())
     try:
+        await _initial_rollback(peer)
         for _ in range(4):
             await peer.request_next()
         chain.make("3'", "2")
@@ -403,6 +417,7 @@ async def test_a_pending_rollback_on_the_old_suffix_is_retargeted(chain: Chain) 
         await _add(chain, n, p)
     peer = Peer(chain.db.new_follower())
     try:
+        await _initial_rollback(peer)
         for _ in range(4):
             await peer.request_next()
         chain.make("3'", "2")
@@ -465,6 +480,8 @@ def test_prop_switch_fork(n: int, data: st.DataObject) -> None:
     point = ORIGIN if pos < 0 else chain[pos]
     pending = data.draw(st.booleans(), label="pending") and pos >= 0
     f = ChainFollower(0, _NoDB())  # type: ignore[arg-type]
+    # switchFork acts on FollowerInMem only (Follower.hs:556-560).
+    f._state = "mem"
     if pending:
         # A follower with RollBackTo pt; its old client point is past pt.
         f.client_point = chain[-1]
@@ -577,6 +594,7 @@ def test_fork_switch_is_atomic_for_a_reading_follower(chain: Chain, monkeypatch)
     chain.add("1", None)
     chain.add("2", "1")
     f = chain.db.new_follower()
+    assert f._try_advance()[:3] == ("roll_backward", None, ORIGIN)
     assert f._try_advance()[2] == chain.point("1")
     assert f._try_advance()[2] == chain.point("2")
 
@@ -635,14 +653,16 @@ async def test_a_missing_block_raises_chain_db_missing_block(chain: Chain) -> No
     chain.db.fragment_tvar._write(([entry], {ghost.hash: 0}))
     follower = chain.db.new_follower()
     feed = Feed()
-    feed.queue.put_nowait(
-        codec_chain_sync_serialised(PeerRole.Initiator).encode(CsMsgRequestNext())
-    )
+    codec = codec_chain_sync_serialised(PeerRole.Initiator)
+    for _ in range(2):
+        feed.queue.put_nowait(codec.encode(CsMsgRequestNext()))
     with pytest.raises(ChainDbMissingBlock) as info:
         await asyncio.wait_for(run_chain_sync_server(feed, follower=follower), 2)
     assert info.value.point.hash == ghost.hash
     assert follower.client_point == ORIGIN
-    assert feed.sent == []
+    # Only the initial MsgRollBackward Origin (FollowerInit) went out.
+    assert len(feed.sent) == 1
+    assert isinstance(codec.decode_in(T.StNextCanAwait, feed.sent[0]), CsMsgRollBackward)
 
 
 class _BrokenFollower:
@@ -674,6 +694,7 @@ async def test_cancellation_in_must_reply_propagates(chain: Chain) -> None:
     cancellation is not turned into a clean return.
     """
     peer = Peer(chain.db.new_follower())
+    await _initial_rollback(peer)
     assert isinstance(await peer.request_next(), CsMsgAwaitReply)
     peer.task.cancel()
     with contextlib.suppress(asyncio.CancelledError):

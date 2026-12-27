@@ -689,6 +689,7 @@ def _live_fixture() -> tuple[list[dict], Any, FakeChainDB, ExtLedgerCfg]:
     return rows, db, cdb, cfg
 
 
+@pytest.mark.golden  # the 11.2.4 node's frozen replies (m7.0.15: never skipped)
 def test_live_session_replays_byte_for_byte() -> None:
     """Rows 0-10 sent to vibe's server give the 11.2.4 node's replies, byte for byte.
 
@@ -819,6 +820,7 @@ async def _balanced(db: Any, before: Any, timeout: float = 2.0) -> bool:
     return True
 
 
+@pytest.mark.golden  # the 11.2.4 node's frozen replies (m7.0.15: never skipped)
 async def test_live_session_over_the_running_listener() -> None:
     """Rows 0-10 sent over the Unix socket get the 11.2.4 node's replies, then a restart.
 

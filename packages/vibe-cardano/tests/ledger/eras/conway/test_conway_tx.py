@@ -289,9 +289,14 @@ def test_the_preview_transactions_are_haskells() -> None:
 
 
 def test_the_fork_verdicts_agree() -> None:
-    """The pycardano fork's 1500 frozen 11.2.4 verdicts: every Conway row agrees."""
+    """The pycardano fork's 2778 frozen 11.2.4 verdicts: every Conway row agrees.
+
+    1500 to the fork's PR #16; PRs #18 and #19 (fork main, M7.1.4e and M7.1.4d)
+    appended 1278, 248 of them Conway rows (the rest are M7.1.15's, in
+    ``test_pre_conway_tx.py``).
+    """
     rows = json.loads(_require(FORK_VECTORS).read_text())["vectors"]
-    assert len(rows) == 1500
+    assert len(rows) == 2778
     seen = {"accepted": 0, "refused": 0, "pre-conway": 0}
     for v in rows:
         version = v.get("protocol_version", 10)
@@ -303,7 +308,7 @@ def test_the_fork_verdicts_agree() -> None:
         if ok:
             assert got.tx_id().hex() == v["haskell_txid"], v["name"]
         seen["accepted" if ok else "refused"] += 1
-    assert seen == {"accepted": 400, "refused": 923, "pre-conway": 177}, seen
+    assert seen == {"accepted": 427, "refused": 1144, "pre-conway": 1207}, seen
 
 
 def _script_rows() -> list[dict]:

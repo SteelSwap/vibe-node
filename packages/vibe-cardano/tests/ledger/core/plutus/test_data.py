@@ -388,6 +388,7 @@ def test_binary_data_round_trip() -> None:
 
 
 @pytest.mark.slow
+@pytest.mark.oracle  # a preview ImmutableDB outside the repository (m7.0.15)
 @pytest.mark.skipif(
     not os.environ.get("VIBE_PREVIEW_IMMUTABLE"),
     reason="set VIBE_PREVIEW_IMMUTABLE to a preview ImmutableDB's immutable directory",

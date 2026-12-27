@@ -91,25 +91,15 @@ from vibe.cardano.mempool.internal_state import (
     chain_db_ledger_interface,
     is_forker_error,
 )
-from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, AnchoredFragment
 from vibe.cardano.network.block import GENESIS_HASH, ORIGIN, BlockHash, Origin, Point
-from vibe.cardano.network.blockfetch.consensus_interface import (
-    ChainSelStarvationOngoing,
-    initial_with_fingerprint,
-)
 from vibe.cardano.storage.chain_db import query
 from vibe.cardano.storage.chain_db.api import no_punishment
-from vibe.cardano.storage.chain_db.chain_sel import ChainSelCdb, add_block_async, chain_sel_sync
+from vibe.cardano.storage.chain_db.chain_sel import add_block_async, chain_sel_sync
 from vibe.cardano.storage.chain_db.chain_sel_types import (
-    ChainVar,
-    InternalChain,
-    Var,
     get_chain_sel_message,
-    new_chain_sel_queue,
     processed_chain_sel_message,
 )
 from vibe.cardano.storage.chain_db.follower_impl import (
-    FollowerEnv,
     get_any_known_block_component,
 )
 from vibe.cardano.storage.chain_db.types import ChainDbEnv
@@ -346,33 +336,21 @@ class MempoolChainDb:
         )
         self.trace: list[Any] = []
         self.ldb = self._open_ledger_db()
-        frag: AnchoredFragment[Any] = AnchoredFragment.empty(ANCHOR_GENESIS)
-        self.cdb = ChainSelCdb(
-            cdb_immutable_db=self.imm,
-            cdb_volatile_db=self.vol,
-            cdb_ledger_db=self.ldb,
-            cdb_chain=ChainVar(
-                FollowerEnv(self.imm, self.vol, unnest=_unnest), InternalChain(frag, frag)
-            ),
-            cdb_tentative_state=Var(self.cfg.pipelining.initial_tentative_header_state()),
-            cdb_invalid=Var(initial_with_fingerprint({})),
-            cdb_top_level_config=self.cfg,
-            cdb_tracer=self.trace.append,
-            cdb_chain_sel_queue=new_chain_sel_queue(4),
-            cdb_chain_sel_starvation=Var(ChainSelStarvationOngoing()),
+        # One ChainDbEnv (m7.6.7b's, ``ChainDbEnv``, Types.hs:295-389) serves ChainSel
+        # and the two ChainDB-record fields the mempool reads.
+        self.cdb: ChainDbEnv[Any, Any] = ChainDbEnv(
+            immutable_db=self.imm,
+            volatile_db=self.vol,
+            ledger_db=self.ldb,
+            unnest=_unnest,
+            top_level_config=self.cfg,
+            security_param=SecurityParam(K),
+            gc_delay=0,
+            gc_interval=1,
+            tracer=self.trace.append,
+            blocks_to_add_size=4,
         )
-        self.record = ChainDbRecord(
-            ChainDbEnv(
-                immutable_db=self.imm,
-                volatile_db=self.vol,
-                ledger_db=self.ldb,
-                unnest=_unnest,
-                top_level_config=self.cfg,
-                security_param=SecurityParam(K),
-                gc_delay=0,
-                gc_interval=1,
-            )
-        )
+        self.record = ChainDbRecord(self.cdb)
 
     def _open_ledger_db(self) -> Any:
         lcfg = LedgerDbCfg(

@@ -92,6 +92,7 @@ from vibe.core.protocols.limits import DecoderFailure
 from vibe.core.protocols.runner import ChannelReader
 from vibe.core.resource_registry import ResourceRegistry, with_registry
 from vibe.core.stm import atomically
+from vibe.tools.conformance.divergences import require_frozen
 
 pytestmark = pytest.mark.conformance
 
@@ -422,7 +423,9 @@ class _LiveConway(nl.FailClosedCardanoMempool):
     ``txInBlockSize`` is ``txsz + perTxOverhead`` with ``txsz = tx ^. sizeTxF``
     and ``perTxOverhead = 4`` (:203-205, :426-439). ``sizeTxF`` is the length of
     ``toCBORForSizeComputation`` (``[body, wits, aux]``, Alonzo/Tx.hs:377-385,
-    485-496), the era tx's ``size()``. No scripts: zero
+    485-496), the era tx's ``size()``: without the is-valid flag, so one byte less
+    than the wire transaction (the live 11.2.4 ``MsgReplyGetSizes`` of
+    ``n2c_ltm_mempool.jsonl`` shows it). No scripts: zero
     ExUnits and zero reference-script bytes. ``msNumBytes`` sums these byte
     measures (Mempool/Impl/Common.hs:201, :679), so ``MsgReplyGetSizes``
     carries ``sizeTxF + 4`` per tx.
@@ -445,6 +448,8 @@ class _LiveConway(nl.FailClosedCardanoMempool):
 
 def test_live_conway_instance_counts_per_tx_overhead() -> None:
     """The replay's test-only instance gives ``sizeInBytes = sizeTxF + perTxOverhead`` per tx.
+
+    ``sizeTxF`` leaves out the is-valid flag: one byte less than the wire bytes.
 
     Mempool.hs:203-205 (``perTxOverhead = 4``), :426-439 (``txInBlockSize``
     adds it), Mempool/Impl/Common.hs:201, :679 (``msNumBytes`` sums the byte
@@ -494,12 +499,12 @@ def test_ltm_mempool_live_session_replays() -> None:
     reference scripts), whose ``sizeInBytes`` the live ``MsgReplyGetSizes``
     confirms.
     """
-    if not LTM_MEMPOOL.is_file():
-        pytest.skip(
-            "tests/conformance/vectors/network/n2c_ltm_mempool.jsonl absent: run "
-            "infra/devnet/devnet-run --purpose 'm7.8.11a LTM mempool session' --duration 20m -- "
-            "infra/ledger-oracle/scripts/n2c_session_capture_devnet.sh --ltm-mempool"
-        )
+    require_frozen(
+        LTM_MEMPOOL,
+        "VNODE-537 (M7.8.11a): run infra/devnet/devnet-run --purpose 'm7.8.11a LTM mempool "
+        "session' --duration 20m -- infra/ledger-oracle/scripts/n2c_session_capture_devnet.sh "
+        "--ltm-mempool",
+    )
     meta = json.loads(LTM_MEMPOOL_META.read_text())
     assert meta["target"] == "cardano-node 11.2.4"
     rows = _jsonl(LTM_MEMPOOL)

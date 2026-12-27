@@ -25,6 +25,7 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.binary.decoding import DecoderError
 from vibe.cardano.core_types import Credential, KeyHash, TxId
 from vibe.cardano.ledger.core.base_types import BlocksMade, unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin, DeltaCoin
@@ -49,6 +50,10 @@ from vibe.cardano.ledger.eras.conway.governance.procedures import (
     ProposalProcedure,
 )
 from vibe.cardano.ledger.eras.conway.governance.proposals import GovActionState
+from vibe.cardano.ledger.eras.conway.governance.state import (
+    ConwayGovState,
+    encode_conway_gov_state,
+)
 from vibe.cardano.ledger.eras.conway.rules import epoch as epoch_rule
 from vibe.cardano.ledger.eras.conway.rules import new_epoch as new_epoch_rule
 from vibe.cardano.ledger.eras.conway.rules.new_epoch import (
@@ -384,22 +389,36 @@ def test_update_rewards_is_the_filtered_apply() -> None:
     assert es == ref
 
 
-@pytest.mark.parametrize("e_no", [E_L, E_L + 1])
-def test_an_untyped_gov_state_raises_its_owner(epoch: _Epoch, e_no: int) -> None:
-    nes0 = _nes()
+def _with_gov(nes0: Any, gov: Any) -> Any:
     es = nes0.nes_es
-    us = dataclasses.replace(
-        es.es_l_state.ls_utxo_state, utxos_gov_state=UndecodedGovState("m7.4.3", b"\x80")
-    )
-    nes0 = dataclasses.replace(
+    us = dataclasses.replace(es.es_l_state.ls_utxo_state, utxos_gov_state=gov)
+    return dataclasses.replace(
         nes0,
         nes_es=dataclasses.replace(
             es, es_l_state=dataclasses.replace(es.es_l_state, ls_utxo_state=us)
         ),
     )
-    with pytest.raises(NotImplementedError, match=r"^m7\.4\.3-conway-gov-types$"):
-        new_epoch_transition(GLOBALS, nes0, e_no)
-    assert epoch.calls == []
+
+
+@pytest.mark.parametrize("e_no", [E_L, E_L + 1])
+def test_an_undecoded_gov_state_is_typed_first(epoch: _Epoch, e_no: int) -> None:
+    """The codec's undecoded form of the gov state gives the typed run's state (M7.4.3,
+    ``typed_conway_gov_state``); a malformed term fails decoding before EPOCH runs, as
+    Haskell's ``DecCBOR (ConwayGovState era)`` fails before any rule.
+    """
+    nes0 = _nes()
+    gov = nes0.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+    raw = encode_conway_gov_state(gov)
+    want = encode_new_epoch_state(new_epoch_transition(GLOBALS, nes0, e_no))
+    calls = len(epoch.calls)
+    undecoded = _with_gov(nes0, UndecodedGovState("m7.4.3-conway-gov-types", raw))
+    out = new_epoch_transition(GLOBALS, undecoded, e_no)
+    assert isinstance(out.nes_es.es_l_state.ls_utxo_state.utxos_gov_state, ConwayGovState)
+    assert encode_new_epoch_state(out) == want
+    assert len(epoch.calls) == 2 * calls
+    with pytest.raises(DecoderError):
+        new_epoch_transition(GLOBALS, _with_gov(nes0, UndecodedGovState("m7.4.3", b"\x80")), e_no)
+    assert len(epoch.calls) == 2 * calls
 
 
 @pytest.mark.parametrize("e_no", [E_L, E_L + 1])

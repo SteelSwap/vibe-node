@@ -78,7 +78,7 @@ Sig = TypeVar("Sig")
 T = TypeVar("T")
 E = TypeVar("E")
 
-#: ``type Label = String`` (Extended.hs:359-361).
+#: ``type Label = String`` (Extended.hs:362-364).
 Label = str
 
 
@@ -284,7 +284,7 @@ class STS:
 
 
 class Rule(Protocol):
-    """The clauses available inside a rule (``Rule sts rtype a``, Extended.hs:310-357).
+    """The clauses available inside a rule (``Rule sts rtype a``, Extended.hs:324-360).
 
     Transition rules are written as ``def rule(r: Rule) -> State``. Each
     method below is one Haskell combinator; the interpreter decides, as
@@ -305,8 +305,14 @@ class Rule(Protocol):
         """``cond ?! onFail``."""
         ...
 
-    def check_either(self, cond: E | None, on_fail: Callable[[E], Any]) -> None:
-        """``cond ?!: onFail`` where ``cond`` is the ``Left`` value or ``None`` for ``Right ()``."""
+    def check_either(
+        self, cond: E | None | Callable[[], E | None], on_fail: Callable[[E], Any]
+    ) -> None:
+        """``cond ?!: onFail`` where ``cond`` is the ``Left`` value or ``None`` for ``Right ()``.
+
+        ``cond`` may be a thunk: like Haskell's lazy ``Either``, it is forced only when the
+        predicate runs (never under ``ValidateNone``, Extended.hs:715-717).
+        """
         ...
 
     def fail_because(self, failure: Any) -> None:
@@ -486,7 +492,11 @@ class _RuleRunner:
         self._predicate(errs, _identity)
 
     def check_either(self, cond: Any, on_fail: Callable[[Any], Any]) -> None:
-        self._predicate(lambda: [] if cond is None else [cond], on_fail)
+        def errs() -> list[Any]:
+            c = cond() if callable(cond) else cond
+            return [] if c is None else [c]
+
+        self._predicate(errs, on_fail)
 
     def fail_because(self, failure: Any) -> None:
         self.check(False, failure)

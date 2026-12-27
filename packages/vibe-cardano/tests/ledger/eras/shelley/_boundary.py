@@ -67,6 +67,8 @@ from vibe.cardano.ledger.small_steps import (
 
 ROOT = Path(__file__).resolve().parents[6]
 ENV = ROOT / "tests/conformance/vectors/ledger/devnet-conway/env"
+PREPROD = ROOT / "tests/conformance/vectors/node/configs/preprod"
+PREPROD_TELESCOPE = ROOT / "tests/conformance/vectors/ledger/epoch-info-preprod/telescope.json"
 OPTS = ApplySTSOpts(AssertionPolicy.ASSERTIONS_OFF, VALIDATE_ALL, EventPolicy.EVENT_POLICY_RETURN)
 
 
@@ -125,28 +127,21 @@ def _load(name: str) -> Any:
     return a.loads((ENV / name).read_bytes())
 
 
-def hfc_epoch_info(
-    env: Path, ledger_tip: int | None, transitions: Sequence[int], n_shelley_eras: int = 6
-) -> Any:
-    """The HFC ``EpochInfo`` a ledger state at ``ledger_tip`` sees, from a config directory.
-
-    ``summaryToEpochInfo (summarize tip shape transitions)`` (EpochInfo.hs:22-23,
-    Summary.hs:400-459): Byron's ``byronEraParams`` from ``byron-genesis.json`` (``k``
-    and ``slotDuration``), then ``n_shelley_eras`` eras of ``shelleyEraParams`` from
-    ``shelley-genesis.json``; the last known era ends one safe zone past the tip, so
-    a slot beyond that raises ``PastHorizonException`` as in Haskell.
+def hfc_era_params(env: Path, n_shelley_eras: int = 6) -> tuple[Any, ...]:
+    """The ``Shape`` of a config directory: Byron's ``byronEraParams`` from
+    ``byron-genesis.json`` (``k`` and ``slotDuration``), then ``n_shelley_eras`` eras of
+    ``shelleyEraParams`` from ``shelley-genesis.json`` (``protocolInfoCardano``'s
+    ``shape``, ouroboros-consensus-cardano Cardano/Node.hs:795-809).
     """
     import json
     from types import SimpleNamespace
 
     from vibe.cardano.consensus.byron.ledger import byron_era_params
-    from vibe.cardano.consensus.hardfork.history.epoch_info import summary_to_epoch_info
-    from vibe.cardano.consensus.hardfork.history.summary import Shape, Transitions, summarize
     from vibe.cardano.consensus.shelley.ledger import shelley_era_params
 
     byron = json.loads((env / "byron-genesis.json").read_text())
     shelley = shelley_genesis_from_json(a.loads((env / "shelley-genesis.json").read_bytes()))
-    eras = (
+    return (
         byron_era_params(
             SimpleNamespace(
                 k=byron["protocolConsts"]["k"],
@@ -155,8 +150,52 @@ def hfc_epoch_info(
         ),
         *(shelley_era_params(shelley, i) for i in range(1, n_shelley_eras + 1)),
     )
-    summary = summarize(ledger_tip, Shape(eras), Transitions(tuple(transitions)))
-    return summary_to_epoch_info(summary)
+
+
+def hfc_summary(
+    env: Path,
+    ledger_tip: int | None,
+    transitions: Sequence[int],
+    n_shelley_eras: int = 6,
+    eras: Sequence[Any] | None = None,
+) -> Any:
+    """``summarize tip shape transitions`` (Summary.hs:400-459) over
+    :func:`hfc_era_params` (or the given ``eras``): the last known era ends one safe
+    zone past the tip, so a slot beyond that raises ``PastHorizonException`` as in
+    Haskell.
+    """
+    from vibe.cardano.consensus.hardfork.history.summary import Shape, Transitions, summarize
+
+    shape = Shape(tuple(eras) if eras is not None else hfc_era_params(env, n_shelley_eras))
+    return summarize(ledger_tip, shape, Transitions(tuple(transitions)))
+
+
+@functools.cache
+def preprod_telescope() -> dict[str, Any]:
+    """The HFC telescope a Haskell 11.2.4 preprod ledger snapshot holds, frozen
+    (``vectors/ledger/epoch-info-preprod/``, ``test_epoch_info_preprod.py``).
+    """
+    import json
+
+    return json.loads(PREPROD_TELESCOPE.read_text())
+
+
+def preprod_transitions() -> tuple[int, ...]:
+    """The epochs the eras after Byron start at in Haskell's preprod telescope."""
+    return tuple(era["start"]["epoch"] for era in preprod_telescope()["eras"][1:])
+
+
+def hfc_epoch_info(
+    env: Path, ledger_tip: int | None, transitions: Sequence[int], n_shelley_eras: int = 6
+) -> Any:
+    """The HFC ``EpochInfo`` a ledger state at ``ledger_tip`` sees, from a config directory.
+
+    ``summaryToEpochInfo (summarize tip shape transitions)`` (EpochInfo.hs:22-23) of
+    :func:`hfc_summary`.
+    """
+    from vibe.cardano.consensus.hardfork.history.epoch_info import summary_to_epoch_info
+
+    return summary_to_epoch_info(hfc_summary(env, ledger_tip, transitions, n_shelley_eras))
 
 
 def devnet_globals(ledger_tip: int | None) -> Globals:

@@ -26,11 +26,13 @@ branches is UTXO's ``Babbage.updateUTxOState`` after it
 Alonzo.UtxosEvent``, Conway/Rules/Utxo.hs:302-310; :func:`embed_utxos_failure`,
 :func:`embed_utxos_event`).
 
-Phase 2 itself is behind one seam,
-:mod:`vibe.cardano.ledger.eras.alonzo.plutus.evaluate` (module 4.9b fills it). Until then
-a transaction without Plutus scripts goes through exactly as in Haskell and one that
-provides a Plutus script raises ``NotImplementedError("m7.4.9b")`` when its annotation is
-built.
+Phase 2 itself is behind one seam, :mod:`vibe.cardano.ledger.eras.alonzo.plutus.evaluate`,
+whose :data:`~vibe.cardano.ledger.eras.alonzo.plutus.evaluate.PHASE2` is Conway's real
+``collectPlutusScriptsWithContext``/``evalPlutusScripts``
+(:class:`~vibe.cardano.ledger.eras.alonzo.plutus.collect.ConwayPlutusEvaluator`, M7.4.9b
+over M7.5.10). The annotation's ``asatPlutusScriptsWithContext`` is built lazily, when
+UTXOS's collect check first reads it, so a reapplication (``ValidateNone``) never builds
+a ``TxInfo``.
 
 Nothing on the live path calls this module before checkpoint C2.
 """
