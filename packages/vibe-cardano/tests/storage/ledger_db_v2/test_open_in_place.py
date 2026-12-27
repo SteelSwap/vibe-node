@@ -105,7 +105,11 @@ from vibe.cardano.storage.ledger_db.open_db import (
 from vibe.cardano.storage.ledger_db.v2.in_memory import InMemoryArgs
 from vibe.cardano.storage.volatile_db.cardano_codec import cardano_check_integrity
 from vibe.cardano.testing.fakes.era_ledger import EnvelopeOnlyEraLedger
-from vibe.cardano.testing.ledger_snapshot_cases import l8_new_epoch_state_of_6, write_case
+from vibe.cardano.testing.ledger_snapshot_cases import (
+    l8_new_epoch_state_of_6,
+    l12_corrupted_tx_out,
+    write_case,
+)
 
 pytestmark = pytest.mark.golden
 
@@ -501,6 +505,42 @@ def test_a_damaged_temporary_snapshot_is_deleted_and_the_next_one_used(tmp_path:
     src = CHAIN / "snapshot" / SNAP[1812]
     shutil.rmtree(db / "ledger" / SNAP[1812])
     state, tables = l8_new_epoch_state_of_6(
+        (src / "state").read_bytes(), (src / "tables").read_bytes()
+    )
+    write_case(db / "ledger" / "1812", state, tables)
+    o = _Opened(db)
+    try:
+        evs = o.snap_events()
+        assert [type(e).__name__ for e in evs] == ["DeletedSnapshot", "InvalidSnapshot"]
+        assert evs[0] == sn.DeletedSnapshot(_ds(1812, None))
+        inv = evs[1]
+        assert inv.snapshot == _ds(1812, None)
+        assert isinstance(inv.failure, InitFailureRead)
+        assert isinstance(inv.failure.error, ReadSnapshotFailed)
+        assert inv.failure.error.reason.startswith("ReadFailed ")
+        assert not (db / "ledger" / "1812").exists()
+        assert o.starts()[0].snapshot == _ds(1293)
+        _assert_reaches_haskells_1812_header_state(o)
+    finally:
+        o.close()
+
+
+@pytest.mark.parametrize("value", ["uint", "list-of-4", "map-without-value"])
+def test_a_corrupted_table_value_deletes_the_snapshot_and_the_next_one_is_used(
+    value: str, tmp_path: Path
+) -> None:
+    """``1812`` (temporary) whose first table value is neither MemPack bytes nor a
+    ``TxOut`` (damage L12, checksum recomputed): ``decShareCBOR``'s ``decodeBabbageTxOut``
+    (Babbage/TxOut.hs:534-541) refuses it, so ``readIncremental`` is ``ReadFailed`` and
+    ``initialize`` deletes the snapshot, traces it and tries ``1293_db-analyser``
+    (API.hs:634-639), which loads and replays to Haskell's 1812 header state. vibe's
+    CBOR ``TxOut`` decoder raises a ``DecoderError`` here, not another exception that
+    would stop ``initialize``.
+    """
+    db = _db(tmp_path)
+    src = CHAIN / "snapshot" / SNAP[1812]
+    shutil.rmtree(db / "ledger" / SNAP[1812])
+    state, tables = l12_corrupted_tx_out(value)(
         (src / "state").read_bytes(), (src / "tables").read_bytes()
     )
     write_case(db / "ledger" / "1812", state, tables)

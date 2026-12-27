@@ -1163,10 +1163,22 @@ work with versions: the version before the boundary must still see its own mark 
 mark, and a rollback of up to k blocks can cross an epoch boundary. A group is retired
 only by a flush, inside the flush's own transaction, and only once the new anchor does
 not refer to it and no live handle does. Every version the LedgerDB still holds keeps
-its groups' handles alive (a weak registry, `StateStore._groups`). The anchor's group ids
-are recorded with the anchor; on open, groups the anchor does not name (built by
-versions a crash discarded) are retired. Group ids are never reused within a process,
-and never reuse the id of a group whose tables wait in `dead_tables`: a restart within
+its groups' handles alive (a weak registry, `StateStore._groups`). No handle is in a
+reference cycle, so dropping the last version that holds one frees it at once and the
+next flush retires the group without a garbage collection. The flush-loop tests run with
+the cyclic GC off and fail if any collection runs inside the loop
+(`test_stake_snapshot_tables.py`, `_without_the_cyclic_gc`). They used to call
+`gc.collect()` after every flush; a full collection costs as much as the whole heap, and
+an xdist worker's heap holds every test it ran before, so on CI's smaller runners each
+collection took about 1.4 s and seed 12's 62 collections passed the 60 s timeout.
+When the timeout's signal landed inside Hypothesis's GC callback, Python dropped the
+exception ("Exception ignored while calling GC callback") and the test passed with only a
+warning, so the module turns `PytestUnraisableExceptionWarning` into an error
+(`test_an_exception_in_a_gc_callback_fails_the_test`).
+The anchor's group ids are recorded with the anchor; on open, groups the anchor does
+not name (built by versions a crash discarded) are retired.
+Group ids are never reused within a process, and never reuse the id of a group whose
+tables wait in `dead_tables`: a restart within
 k blocks after an epoch boundary retires the boundary's new mark, and the replay
 rebuilds it before flushes have reaped the old tables (found by the M7.4.4c fidelity
 review, `test_stake_snapshot_fidelity.py`).
