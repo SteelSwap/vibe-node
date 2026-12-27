@@ -1426,7 +1426,7 @@ What fails closed: from epoch 2 of a genesis start; after a Mithril bootstrap or
 
 **Implications:** none for a node started from a Conway Mithril snapshot. Syncing Byron from genesis needs the Byron block (m7.4.27). No live call site validates headers with this code before the ChainDB cutover.
 
-**Status:** Byron EBB paths kept (DEFER-LOW, m7.4.27, VNODE-584). Which part of M7.3.8 covers what: 3.8a the generic `HeaderValidation` and the HFC header instances; 3.8b (VNODE-645) the Praos envelope checks, the per-era hook and `verifyHeaderIntegrity`; 3.8c (VNODE-646) the block wrappers, `blockMatchesHeader`, the TPraos `verifyHeaderIntegrity` and `verifyBlockIntegrity`, over the body hash of M7.1.12a (VNODE-679); 3.8d (VNODE-747) Byron's `verifyHeaderSignature`, `verifyHeaderIntegrity`, `verifyBlockIntegrity` and `blockMatchesHeader` (`abobMatchesBody`, the body proof and its Merkle root), and the combinator's `blockMatchesHeader` for a Byron pair (next entry: "Byron block integrity").
+**Status:** Byron EBB paths kept (DEFER-LOW, m7.4.27, VNODE-584). Which part of M7.3.8 covers what: 3.8a the generic `HeaderValidation` and the HFC header instances; 3.8b (VNODE-645) the Praos envelope checks, the per-era hook and `verifyHeaderIntegrity`; 3.8c (VNODE-646) the block wrappers, `blockMatchesHeader`, the TPraos `verifyHeaderIntegrity` and `verifyBlockIntegrity`, over the body hash of M7.1.12a (VNODE-679); 3.8d (VNODE-747) Byron's `verifyHeaderSignature`, `verifyHeaderIntegrity`, `verifyBlockIntegrity` and `blockMatchesHeader` (`abobMatchesBody`, the body proof and its Merkle root), and the combinator's `blockMatchesHeader` for a Byron pair (next entry: "Byron block integrity"). All four parts are on main; `docs/status/m7.3.8.toml` records the module as merged (wave X) until the crafted headers are checked against a live 11.2.4 node.
 
 **Discovered during:** M7.3.8a (VNODE-570)
 
@@ -1662,7 +1662,7 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Implications:** a wrong-era block or header, and a transaction across the Byron/Shelley boundary, gets Haskell's verdict and error value now; a transaction tagged with another Shelley-based era gets Haskell's dispatch but a verdict only once m7.1.13's codecs are registered and m7.8.9's era steps land; a matched one gets a verdict only when its era's step lands. m7.8.9 must reconcile the two `Except` conventions when it wires the HFC instance into the mempool. Nothing in the running node calls this code before the ChainDB cutover (6.9), chain-sync header validation (7.13) and the mempool cutover (8.9).
 
-**Status:** open; closes with the rest of M7.3.13: 3.13b (VNODE-680, the tick-then-apply library), 3.13c (the devnet wrong-era block check; no card yet, the work stays on VNODE-516) and the era steps' owners. `matchTx` re-decode ported (M7.8.9a); rematch/reapplyTxs M7.8.9b.
+**Status:** open; closes with the rest of M7.3.13: 3.13c (the devnet wrong-era block check; no card yet, the work stays on VNODE-516) and the era steps' owners. 3.13b (VNODE-680, the tick-then-apply library) merged in wave H (PR #266), and `docs/status/m7.3.13.toml` records the module as merged (wave X). `matchTx` re-decode ported (M7.8.9a); rematch/reapplyTxs M7.8.9b.
 
 **Discovered during:** M7.3.13a (VNODE-649)
 
@@ -1682,7 +1682,7 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Implications:** the block path exists as a library and matches Haskell's order (a block failing both the ledger and the header is a ledger error). It decides nothing until m7.4.25 registers Conway's ledger and m7.6.9 calls it at C2. The devnet wrong-era block check is M7.3.13c.
 
-**Status:** open; closes with m7.4.25 (era ledgers), M7.3.13c (devnet evidence) and m7.6.9 (live). `getHeader` is done (m7.3.8e, next entry).
+**Status:** open; closes with m7.4.25 (era ledgers), M7.3.13c (devnet evidence) and m7.6.9 (live). `getHeader` is done (m7.3.8e, next entry). Module status: `docs/status/m7.3.13.toml`, merged (wave X).
 
 **Discovered during:** M7.3.13b (VNODE-680)
 
