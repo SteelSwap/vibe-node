@@ -20,6 +20,7 @@ import dataclasses
 import gc
 import hashlib
 import json
+import os
 import random
 import subprocess
 import sys
@@ -91,6 +92,16 @@ from .test_state_store import (
 CONWAY = nes_codec.CONWAY
 K = 6  # the model's rollback window (mainnet: 2160)
 _U64 = 1 << 64
+
+# An exception raised while Python runs a GC callback is printed and dropped ("Exception
+# ignored while calling GC callback"), and pytest only reports it as a
+# ``PytestUnraisableExceptionWarning``. Hypothesis installs a GC callback
+# (``junkdrawer.gc_callback``), so pytest-timeout's ``Failed`` from a SIGALRM that lands
+# during a collection ended as a warning and a PASSED test (on CI: the rotation test's seed
+# 12 and both pool-churn cases of seed 42). As an error, such a test fails instead
+# (``test_an_exception_in_a_gc_callback_fails_the_test``).
+_UNRAISABLE_IS_AN_ERROR = "error::pytest.PytestUnraisableExceptionWarning"
+pytestmark = pytest.mark.filterwarnings(_UNRAISABLE_IS_AN_ERROR)
 
 
 # -- goldens and real states ---------------------------------------------------------------
@@ -282,6 +293,49 @@ def _without_the_cyclic_gc() -> Iterator[None]:
         if was:
             gc.enable()
     assert not runs, f"{len(runs)} garbage collections ran inside the flush loop: {runs}"
+
+
+_GC_CALLBACK_CHILD = textwrap.dedent(
+    """
+    import gc
+    import pytest
+
+    pytestmark = pytest.mark.filterwarnings(FILTER)
+
+
+    def test_a_timeout_lands_in_a_gc_callback():
+        def callback(phase, info):
+            if phase == "start":
+                gc.callbacks.remove(callback)
+                pytest.fail("Timeout (>60.0s) from pytest-timeout.")  # the handler's raise
+
+        gc.callbacks.append(callback)
+        gc.collect()
+    """
+)
+
+
+def test_an_exception_in_a_gc_callback_fails_the_test(tmp_path: Path) -> None:
+    """The swallowed timeout (``pytestmark``, above) ends as a failure, not a warning.
+
+    A child pytest runs one test whose GC callback raises pytest-timeout's ``Failed``,
+    under this module's filter; without the filter the same test passes with a warning.
+    """
+    assert pytestmark.args == (_UNRAISABLE_IS_AN_ERROR,)
+    results = {}
+    for name, flt in (("with", repr(_UNRAISABLE_IS_AN_ERROR)), ("without", repr("default"))):
+        (tmp_path / name).mkdir()
+        f = tmp_path / name / "test_child.py"
+        f.write_text(_GC_CALLBACK_CHILD.replace("FILTER", flt))
+        cmd = [sys.executable, "-m", "pytest", "-q", "-c", os.devnull, "--rootdir", str(f.parent)]
+        cmd += ["-p", "no:cacheprovider", str(f)]
+        env = {**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}  # pytest's own plugins only
+        results[name] = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env)
+    out = results["with"].stdout
+    assert results["with"].returncode == 1 and "1 failed" in out, out
+    assert "PytestUnraisableExceptionWarning" in out, out
+    out = results["without"].stdout
+    assert results["without"].returncode == 0 and "1 passed" in out, out
 
 
 @_needs_devnet
