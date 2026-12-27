@@ -103,3 +103,9 @@ Four other modules' status files moved in this wave, each re-checked offline.
   devnet's local roots: 11.2.4 reads pool 3's topology to `haskell-node-1:3001` and
   `haskell-node-2:3001`, and vibe dials exactly those two. The 2026-12-25 devnet log check
   is a recorded run; its log is not in the repository, so that test skips offline.
+- **M7.2.1 (ImmutableDB chunks and indexes, VNODE-444, STOR-IV-16) is verified.** It
+  gains the last check of its brief: in preprod's first chunk, as cardano-node 11.2.4
+  wrote it, the genesis EBB's secondary entry reads as `EBB (EpochNo 0)` the way
+  `validateChunk` reads it, maps through `chunkSlotForBoundaryBlock` to relative slot 0,
+  and Haskell's primary index fills relative slot 0 with that 56-byte entry. BHFC-14
+  waits for PR #291.
