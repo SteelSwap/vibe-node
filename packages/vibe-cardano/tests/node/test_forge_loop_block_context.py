@@ -35,6 +35,8 @@ Evidence, strongest first:
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import functools
 import hashlib
 import threading
 import time
@@ -47,22 +49,34 @@ import pytest
 
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW
-from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, era_of_block_tag
+from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
+    CardanoTriggerHardForkAtDefaultVersion,
+    CardanoTriggerHardForkAtEpoch,
+    read_cardano_protocol_params,
+)
+from vibe.cardano.consensus.protocol.hotkey import HotKey, mk_hot_key_at_evolution
 from vibe.cardano.consensus.protocol.praos import PraosIsLeader
+from vibe.cardano.consensus.protocol.praos_common import (
+    PraosCanBeLeader,
+    PraosCredentialsUnsound,
+)
 from vibe.cardano.consensus.shelley.block import (
     header_block_no,
     header_prev_hash,
     mk_shelley_header,
 )
 from vibe.cardano.consensus.slot_arithmetic import SlotConfig, wall_clock_to_slot
-from vibe.cardano.crypto.kes import CARDANO_KES_DEPTH, kes_derive_vk, kes_keygen
+from vibe.cardano.crypto.kes import CARDANO_KES_DEPTH, kes_derive_vk, kes_keygen, kes_update
 from vibe.cardano.crypto.vrf import VRF_OUTPUT_SIZE, VRF_PROOF_SIZE, CertifiedVRF
 from vibe.cardano.forge.api import BlockContext, TraceBlockFromFuture, TraceSlotIsImmutable
 from vibe.cardano.forge.block import forge_block
+from vibe.cardano.ledger.core.keys import VKey
 from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, Anchor
 from vibe.cardano.network.block import ORIGIN, BlockHash, Point
+from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.node.config import NodeConfig
-from vibe.cardano.node.forge_loop import current_chain, forge_loop, get_block_context
+from vibe.cardano.node.forge_loop import current_chain, forge_era, forge_loop, get_block_context
 from vibe.cardano.node.run import _restore_selected_chain
 from vibe.cardano.protocol.praos.header import OCert, decode_header
 from vibe.cardano.serialization import legacy_cbor
@@ -79,6 +93,8 @@ TESTS = Path(__file__).resolve().parents[1]
 IMMUTABLE = TESTS / "fixtures/haskell-db/preview/immutable"
 CHUNKS = (30380, 30381, 30382)
 EPOCH_LENGTH = 86_400  # preview
+REPO = Path(__file__).resolve().parents[4]
+DEVNET = REPO / "tests/conformance/vectors/ledger/devnet-conway/env/configuration.yaml"
 
 
 # ---------------------------------------------------------------------------
@@ -101,24 +117,52 @@ def _fixture_blocks() -> list[bytes]:
     return out
 
 
+def hot_key_at(ocert: OCert, kes_sk: Any, evolution: int) -> HotKey:
+    """A ``HotKey`` at ``evolution`` (``mkHotKeyAtEvolution``, ouroboros-consensus-protocol
+    Ouroboros/Consensus/Protocol/Ledger/HotKey.hs:229-243): the key is evolved with
+    ``updateKES`` first, as that function expects.
+    """
+    for t in range(evolution):
+        evolved = kes_update(kes_sk, t)
+        assert evolved is not None
+        kes_sk = evolved
+    return mk_hot_key_at_evolution(evolution, ocert, kes_sk, ocert.kes_period, 62)
+
+
 def _is_leader() -> PraosIsLeader:
     return PraosIsLeader(
         CertifiedVRF(output=b"\x22" * VRF_OUTPUT_SIZE, proof=b"\x11" * VRF_PROOF_SIZE)
     )
 
 
+@functools.cache
+def _devnet_params() -> Any:
+    """``CardanoProtocolParams`` of the devnet configuration (every era at epoch 0)."""
+    npc = build_node_configuration(["run", "--config", str(DEVNET)]).protocol_config
+    return read_cardano_protocol_params(npc)
+
+
 def _forge(slot: int, ctx: BlockContext, kes_sk: Any) -> Any:
-    ocert = OCert(vk_hot=kes_derive_vk(kes_sk), n=0, kes_period=0, sigma=b"\x44" * 64)
+    # verifyBlockIntegrity checks the header's KES period: the fresh key's
+    # opcert starts at the slot's period (evolution 0).
+    params = _devnet_params()
+    genesis = params.cardano_ledger_transition_config.shelley_genesis
+    period = slot // genesis.sg_slots_per_kes_period
+    ocert = OCert(vk_hot=kes_derive_vk(kes_sk), n=0, kes_period=period, sigma=b"\x44" * 64)
     return forge_block(
         slot=slot,
         is_leader=_is_leader(),
         block_context=ctx,
         mempool_txs=[],
-        kes_sk=kes_sk,
-        kes_period=0,
-        ocert=ocert,
-        pool_vk=b"\xbb" * 32,
-        vrf_vk=b"\xcc" * 32,
+        hot_key=hot_key_at(ocert, kes_sk, 0),
+        can_be_leader=PraosCanBeLeader(
+            praos_can_be_leader_cold_ver_key=VKey(b"\xbb" * 32),
+            praos_can_be_leader_sign_key_vrf=b"\x00" * 32 + b"\xcc" * 32,
+            praos_can_be_leader_credentials_source=PraosCredentialsUnsound(ocert, kes_sk),
+        ),
+        protocol_version=params.cardano_protocol_version,
+        era=CardanoEra.CONWAY,
+        shelley_genesis=genesis,
     )
 
 
@@ -293,12 +337,14 @@ def _run_loop(
     result: Any = None,
     receive_loop: asyncio.AbstractEventLoop | None = None,
     parent_gap: int = 1,
+    params: Any = True,
 ) -> list[dict[str, Any]]:
     """Run the forge loop for ``seconds`` against a ChainDB whose tip trails the
     wall clock by ``lag`` slots, its parent ``parent_gap`` slots before the tip;
     every block it forges is recorded and answered with ``result`` (default: not
     adopted). ``receive_loop`` is the kernel's receive-thread loop, where the
-    adopted-block apply runs.
+    adopted-block apply runs. ``params`` is the config's ``CardanoProtocolParams``
+    (default: the devnet configuration's).
     """
     keys = _make_pool_keys()
     start = datetime.now(UTC) - timedelta(seconds=100 * SLOT)
@@ -310,6 +356,7 @@ def _run_loop(
         security_param=K,
         active_slot_coeff=F,
         system_start=start,
+        cardano_protocol_params=_devnet_params() if params is True else params,
     )
     sc = SlotConfig(system_start=start, slot_length=SLOT, epoch_length=10_000)
     pool_id = hashlib.blake2b(keys.cold_vk, digest_size=28).digest()
@@ -380,6 +427,32 @@ def test_loop_tip_in_the_forge_slot_forges_a_sibling() -> None:
         assert body[2] == PARENT
 
 
+def test_loop_header_has_the_nodes_protocol_version_and_era() -> None:
+    """The forged header's ``protVer`` is the block config's
+    ``shelleyProtocolVersion`` (Shelley/Ledger/Forge.hs:69), which
+    ``protocolInfoCardano`` sets to ``cardanoProtocolVersion`` (Cardano/Node.hs:627-641):
+    ``ProtVer 11 6`` for cardano-node 11.2.4 (Protocol/Cardano.hs:192-194), not
+    the old fixed ``(11, 0)``. The fragment entry is tagged with the block's era
+    (Conway, era index 6), and the stored block is ``encodeDiskHfcBlock`` with
+    Conway's tag 7 (Cardano/Node.hs:159-180).
+    """
+    added = _run_loop(1)
+    assert added
+    for kw in added:
+        assert _header_body(kw)[9] == [11, 6]
+        assert kw["header_cbor"][0] == CardanoEra.CONWAY
+        assert kw["cbor_bytes"][:2] == b"\x82\x07"
+
+
+def test_loop_without_protocol_params_forges_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    """A config with no ``CardanoProtocolParams`` (only hand-built test configs)
+    has no block config: the forge is logged as failed and nothing is stored.
+    """
+    with caplog.at_level("ERROR", logger="vibe.cardano.node.forge_loop"):
+        assert _run_loop(1, params=None) == []
+    assert any("no CardanoProtocolParams" in r.getMessage() for r in caplog.records)
+
+
 def test_loop_tip_before_the_forge_slot_builds_on_it() -> None:
     """LT branch (Forge.hs:221-225): ``succ (blockNo tip)`` on the tip."""
     added = _run_loop(1)
@@ -419,7 +492,7 @@ def test_loop_sibling_forecasts_from_the_tips_parent(
     """
     with caplog.at_level("DEBUG", logger="vibe.cardano.node.forge_loop"):
         added = _run_loop(0, parent_gap=SWINDOW + 1)
-    contexts = [r for r in caplog.records if getattr(r, "event", None) == "forge.block_context"]
+    contexts = [r for r in caplog.records if getattr(r, "event", None) == "BlockContext"]
     assert contexts, "the loop never reached getBlockContext"
     assert added == []
 
@@ -593,20 +666,45 @@ def test_adapter_byron_tip_in_the_forge_slot_is_not_supported() -> None:
     assert get_block_context(db, 51) == BlockContext(10, Point(50, H[1]))
 
 
-def test_exit_events_are_logged_with_haskells_text(caplog: pytest.LogCaptureFixture) -> None:
-    """``forHuman`` of the two exits, at ``Error`` (tracing/Ouroboros/Consensus/
-    Tracing/Consensus.hs:1562-1575, 1740-1741).
-    """
-    from vibe.cardano.node.forge_loop import _trace_no_block_context
+# ---------------------------------------------------------------------------
+# forge_era: the interim era of the forged block
+# ---------------------------------------------------------------------------
 
-    with caplog.at_level("ERROR", logger="vibe.cardano.node.forge_loop"):
-        _trace_no_block_context(TraceSlotIsImmutable(50, Point(50, H[1]), 9))
-        _trace_no_block_context(TraceBlockFromFuture(49, 50))
-    msgs = [r.getMessage() for r in caplog.records]
-    assert msgs[0].startswith("Couldn't forge block because current slot is immutable: ")
-    assert msgs[0].endswith("immutable tip block no: 9, current slot: 50")
-    assert msgs[1] == (
-        "Couldn't forge block because current tip is in the future: "
-        "current tip slot: 50, current slot: 49"
-    )
-    assert all(r.levelname == "ERROR" for r in caplog.records)
+
+def _with_triggers(**changes: Any) -> Any:
+    params = _devnet_params()
+    triggers = dataclasses.replace(params.cardano_hard_fork_triggers, **changes)
+    return dataclasses.replace(params, cardano_hard_fork_triggers=triggers)
+
+
+def _db_with(*entries: FragmentEntry) -> Any:
+    return SimpleNamespace(fragment_tvar=SimpleNamespace(value=(list(entries), {})))
+
+
+def test_forge_era_is_the_tips_era() -> None:
+    """With a tagged tip, its era (``[era, tag24]``), whatever the triggers say."""
+    tip = FragmentEntry(10, TIP, 7, PARENT, [CardanoEra.BABBAGE, None])
+    old = _with_triggers(babbage=CardanoTriggerHardForkAtDefaultVersion())
+    assert forge_era(_db_with(tip), old, 11, 500) is CardanoEra.BABBAGE
+    untagged = FragmentEntry(11, b"\x01" * 32, 8, TIP, None)
+    assert forge_era(_db_with(tip, untagged), old, 12, 500) is CardanoEra.BABBAGE
+
+
+def test_forge_era_of_a_byron_tip_is_none() -> None:
+    """Byron forging is DEFER-LOW: the Cardano forging has no Byron record."""
+    tip = FragmentEntry(10, TIP, 7, PARENT, [CardanoEra.BYRON, None])
+    assert forge_era(_db_with(tip), _devnet_params(), 11, 500) is None
+
+
+def test_forge_era_on_an_empty_chain_follows_the_epoch_zero_triggers() -> None:
+    """``TestXHardForkAtEpoch 0`` for every era: the genesis ledger is Conway's
+    (the devnet); a later era's trigger elsewhere stops the walk, which answers
+    only inside epoch 0 of a Shelley-based era; Byron at genesis is ``None``.
+    """
+    assert forge_era(None, _devnet_params(), 10_000, 500) is CardanoEra.CONWAY
+    assert forge_era(_db_with(), _devnet_params(), 10_000, 500) is CardanoEra.CONWAY
+    alonzo = _with_triggers(babbage=CardanoTriggerHardForkAtEpoch(3))
+    assert forge_era(None, alonzo, 499, 500) is CardanoEra.ALONZO
+    assert forge_era(None, alonzo, 500, 500) is None
+    byron = _with_triggers(shelley=CardanoTriggerHardForkAtDefaultVersion())
+    assert forge_era(None, byron, 0, 500) is None

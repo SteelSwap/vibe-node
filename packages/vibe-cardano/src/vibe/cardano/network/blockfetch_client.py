@@ -47,8 +47,9 @@ waits for every outstanding reply, then sends ``MsgClientDone``.
 (``DecoderFailure``).
 
 Not here: the fetch logic that runs the decision and registers the clients
-(``blockFetchLogic``, ``FetchClientRegistry``) and the node's wiring are
-m7.7.12's; this module is the library it uses.
+(``blockFetchLogic``, ``FetchClientRegistry``: :mod:`vibe.cardano.network.blockfetch_logic`
+and :mod:`vibe.cardano.network.blockfetch_client_registry`) is m7.7.12a; the
+node's wiring is the m7.7.12 cutover. This module is the library they use.
 
 Implementation module (a ``__haskell_api__`` marker belongs only on the
 contract paths); Haskell counterpart named above.

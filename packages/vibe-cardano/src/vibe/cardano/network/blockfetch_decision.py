@@ -3,8 +3,9 @@
 A pure port (no asyncio, no state) of the Praos branch of
 ``Ouroboros.Network.BlockFetch.Decision`` and of
 ``Ouroboros.Network.BlockFetch.DeltaQ``. The decision loop that calls it
-(``fetchLogicIterations``, the client registry) is M7.7.12; nothing calls this
-module yet, so there is no live change.
+(``fetchLogicIterations``, :mod:`vibe.cardano.network.blockfetch_state`) and
+the client registries are m7.7.12a; the node's wiring is the m7.7.12 cutover,
+so there is no live change yet.
 
 Haskell counterparts (ouroboros-network f4bf3dd0 = 2.1.1.0, the version
 cardano-node 11.2.4 links; ``D`` = ouroboros-network/lib/Ouroboros/Network/
@@ -491,18 +492,18 @@ def default_fetch_decision_policy(
     (Praos), Genesis grace period 10 s.
 
     Haskell: ``defaultBlockFetchConfiguration`` (Configuration.hs:89-99) and
-    ``fetchDecisionPolicy`` in ``blockFetchLogic`` (BlockFetch.hs:219-232).
+    ``fetchDecisionPolicy`` in ``blockFetchLogic`` (BlockFetch.hs:219-232):
+    :func:`vibe.cardano.network.blockfetch_logic.default_block_fetch_configuration`
+    projected by :func:`vibe.cardano.network.blockfetch_logic.fetch_decision_policy`,
+    the one source of the defaults.
     """
-    return FetchDecisionPolicy(
-        max_in_flight_reqs_per_peer=BLOCK_FETCH_PIPELINING_MAX,
-        max_concurrency_bulk_sync=1,
-        max_concurrency_deadline=1,
-        decision_loop_interval_genesis=40 * 10**9,
-        decision_loop_interval_praos=10 * 10**9,
-        peer_salt=salt,
-        bulk_sync_grace_period=10 * PICO,
-        block_fetch_size=block_fetch_size,
-        peer_hash=peer_hash,
+    from vibe.cardano.network.blockfetch_logic import (
+        default_block_fetch_configuration,
+        fetch_decision_policy,
+    )
+
+    return fetch_decision_policy(
+        default_block_fetch_configuration(salt), block_fetch_size, peer_hash
     )
 
 

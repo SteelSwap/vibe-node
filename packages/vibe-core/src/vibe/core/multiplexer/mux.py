@@ -18,10 +18,21 @@ Mini-protocols are keyed by ``(MiniProtocolNum, MiniProtocolDir)``, here
 ``(protocol_id, is_initiator)`` in the local direction; the demuxer flips the
 wire direction (Ingress.hs:127-129).
 
-Not ported here (see docs/specs/gaps/networking.md, the M7.7.2 entry):
-``runMiniProtocol`` and the monitor that starts on-demand responders and
-checks trailing bytes when a mini-protocol ends, and the mux counters. The
-callers start their mini-protocol coroutines themselves.
+* :meth:`MiniProtocolChannel.start` is ``runMiniProtocolSTM``
+  (Mux.hs:930-990) together with the monitor's on-demand start
+  (``EventStartOnDemand``, ``EventStartOnDemandAny``, ``doStartOnDemand``;
+  Mux.hs:581-606, 694-803): a ``StartOnDemand`` direction runs once its own
+  first SDU is queued, a ``StartOnDemandAny`` one on its own first SDU or
+  when any ``StartOnDemand`` direction of the same mux starts. The pending
+  Any directions are :class:`OnDemandStart`, the monitor's
+  ``mcOnDemandAnyProtocols`` (``MonitorCtx``, Mux.hs:472-482).
+
+Not ported here (see docs/specs/gaps/networking.md, the M7.7.2 entry): the
+mini-protocol job pool (``withJobPool``, Mux.hs:280-290; the callers still
+run their mini-protocol coroutines as tasks of their own, after awaiting
+:meth:`MiniProtocolChannel.start`), the end-of-run ``UnexpectedIngress``
+check and push-back of trailing bytes (Mux.hs:360-400), and the mux
+counters.
 """
 
 from __future__ import annotations
@@ -43,6 +54,7 @@ from vibe.core.multiplexer.errors import (
     IngressQueueOverRun,
     MuxClosedError,
     MuxError,
+    ProtocolAlreadyRunning,
 )
 from vibe.core.multiplexer.ingress import (
     IngressQueue,
@@ -69,6 +81,36 @@ class MuxBearer(Protocol):
     async def close(self) -> None: ...
 
 
+class OnDemandStart:
+    """The directions of one mux waiting for a ``StartOnDemandAny`` start.
+
+    Haskell: ``mcOnDemandAnyProtocols`` of the monitor's ``MonitorCtx``
+    (Mux.hs:472-482). A ``StartOnDemand`` direction needs no entry: it waits
+    on its own ingress queue, as the monitor's ``mcOnDemandProtocols`` wait
+    does (Mux.hs:592-598). Every channel a :class:`Multiplexer` registers
+    shares the mux's instance; a channel built on its own has a private one.
+    """
+
+    __slots__ = ("pending",)
+
+    def __init__(self) -> None:
+        #: Each waiting Any channel and the event that releases it.
+        self.pending: dict[MiniProtocolChannel, asyncio.Event] = {}
+
+    def start_all(self) -> None:
+        """``mapM_ (uncurry doStartOnDemand) mcOnDemandAnyProtocols`` and empty the map.
+
+        ``EventStartOnDemand`` (Mux.hs:757-763) and ``EventStartOnDemandAny``
+        (:767-770): each pending Any direction is ``StatusRunning``
+        (``doStartOnDemand``, :786) and its waiter released.
+        """
+        pending, self.pending = self.pending, {}
+        for channel, released in pending.items():
+            if not channel.is_closed:
+                channel.status = MiniProtocolStatus.RUNNING
+            released.set()
+
+
 class MiniProtocolChannel:
     """One mini-protocol direction's byte channel over the mux.
 
@@ -88,6 +130,8 @@ class MiniProtocolChannel:
             queues ingress whatever the status.
         egress_queue: the mux's egress queue. A channel made on its own gets a
             private one, which nothing serves.
+        on_demand: the mux's :class:`OnDemandStart`. A channel made on its
+            own gets a private one, so only its own data starts it.
     """
 
     __slots__ = (
@@ -100,6 +144,7 @@ class MiniProtocolChannel:
         "egress_queue",
         "_wanton",
         "_closed",
+        "_on_demand",
     )
 
     def __init__(
@@ -110,6 +155,7 @@ class MiniProtocolChannel:
         *,
         start_mode: StartMode = StartMode.ON_DEMAND,
         egress_queue: EgressQueue | None = None,
+        on_demand: OnDemandStart | None = None,
     ) -> None:
         self.protocol_id = protocol_id
         self.is_initiator = is_initiator
@@ -121,6 +167,7 @@ class MiniProtocolChannel:
         self.egress_queue = egress_queue if egress_queue is not None else EgressQueue()
         self._wanton = Wanton()
         self._closed = False
+        self._on_demand = on_demand if on_demand is not None else OnDemandStart()
 
     def __repr__(self) -> str:
         d = "initiator" if self.is_initiator else "responder"
@@ -170,6 +217,96 @@ class MiniProtocolChannel:
             if self._closed:
                 raise MuxClosedError(f"channel for protocol {self.protocol_id} is closed")
             await self.ingress.wait()
+
+    async def start(self) -> None:
+        """Start a run of this direction by its start mode; return once it runs.
+
+        Haskell: ``runMiniProtocolSTM`` (Mux.hs:930-990) and the monitor's
+        start of the run (Mux.hs:581-606, 694-803). The caller runs the
+        mini-protocol once this returns and calls :meth:`mark_idle` after a
+        clean end, as the job does (Mux.hs:387).
+
+        * ``StartEagerly``: ``StatusRunning`` at once.
+        * ``StartOnDemand``: ``StatusStartOnDemand`` until the ingress queue
+          is non-empty (``checkNonEmptyQueue``, :805-808), then
+          ``StatusRunning``, and every pending ``StartOnDemandAny``
+          direction of the mux starts with it (``EventStartOnDemand``,
+          :747-765).
+        * ``StartOnDemandAny``: ``StatusStartOnDemandAny`` until its own
+          ingress queue is non-empty, which starts every pending Any
+          direction (``EventStartOnDemandAny``, :767-770), or until a
+          ``StartOnDemand`` direction of the mux starts.
+
+        The queue counts as non-empty while it holds bytes queued or staged
+        (``bool(self.ingress)``): bytes a finished run did not read start the
+        next run at once, as Haskell's pushed-back trailing bytes do
+        (:390-393). The start does not consume them.
+
+        A cancelled start leaves the direction ``StatusIdle`` and out of the
+        pending set.
+
+        Raises:
+            MuxClosedError: The channel is closed, or closes while the start
+                waits (Haskell: ``Shutdown``, :956-961).
+            ProtocolAlreadyRunning: The status is not ``StatusIdle``
+                (:962-965).
+        """
+        if self._closed:
+            raise MuxClosedError(f"channel for protocol {self.protocol_id} is closed")
+        if self.status is not MiniProtocolStatus.IDLE:
+            raise ProtocolAlreadyRunning(self.protocol_id, self.is_initiator, self.status)
+        mode = self.start_mode
+        if mode is StartMode.EAGERLY:
+            self.status = MiniProtocolStatus.RUNNING
+            return
+        if mode is StartMode.ON_DEMAND:
+            self.status = MiniProtocolStatus.START_ON_DEMAND
+            try:
+                while not self.ingress:
+                    if self._closed:
+                        break
+                    await self.ingress.wait()
+            except BaseException:
+                self._abandon_start()
+                raise
+            if self._closed:
+                raise MuxClosedError(f"channel for protocol {self.protocol_id} is closed")
+            self.status = MiniProtocolStatus.RUNNING
+            self._on_demand.start_all()
+            return
+        await self._start_on_demand_any()
+
+    async def _start_on_demand_any(self) -> None:
+        """The ``StartOnDemandAny`` branch of :meth:`start`."""
+        self.status = MiniProtocolStatus.START_ON_DEMAND_ANY
+        released = asyncio.Event()
+        self._on_demand.pending[self] = released
+        try:
+            while not released.is_set():
+                if self._closed:
+                    break
+                if self.ingress:
+                    self._on_demand.start_all()
+                    break
+                own = asyncio.ensure_future(self.ingress.wait())
+                other = asyncio.ensure_future(released.wait())
+                try:
+                    await asyncio.wait((own, other), return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    own.cancel()
+                    other.cancel()
+        except BaseException:
+            self._abandon_start()
+            raise
+        if self._closed:
+            self._on_demand.pending.pop(self, None)
+            raise MuxClosedError(f"channel for protocol {self.protocol_id} is closed")
+
+    def _abandon_start(self) -> None:
+        """Undo a start that did not complete: out of the pending set, ``StatusIdle``."""
+        self._on_demand.pending.pop(self, None)
+        if not self._closed:
+            self.status = MiniProtocolStatus.IDLE
 
     def mark_running(self) -> None:
         """Set ``StatusRunning``, as starting the mini-protocol does (Mux.hs:786, 964-970)."""
@@ -236,6 +373,7 @@ class Multiplexer:
         "_running",
         "_closed",
         "_failure",
+        "_on_demand",
     )
 
     def __init__(
@@ -261,6 +399,8 @@ class Multiplexer:
         self._running = False
         self._closed = False
         self._failure: BaseException | None = None
+        #: The monitor's pending ``StartOnDemandAny`` directions (MonitorCtx).
+        self._on_demand = OnDemandStart()
 
     @property
     def is_initiator(self) -> bool:
@@ -288,6 +428,7 @@ class Multiplexer:
             max_ingress_size=max_ingress_size,
             start_mode=start_mode,
             egress_queue=self._egress,
+            on_demand=self._on_demand,
         )
         self._channels[(protocol_id, is_initiator)] = channel
         return channel

@@ -34,13 +34,17 @@ Haskell (ouroboros-consensus 88ae3dbc):
   ``translateChainDepStateByronToShelley`` (:388-417),
   ``crossEraForecastByronToShelleyWrapper`` (:419-475),
   ``translateLedgerStateShelleyToAllegraWrapper`` (:481-545) and the
-  Allegra..Conway wrappers (:560-711);
+  Allegra..Conway wrappers (:560-711); the HFC tx measures
+  ``HardForkTxMeasurePhase1 = AlonzoMeasure``, ``HardForkTxMeasurePhase2 =
+  RefScriptSize`` (:135-136), ``hardForkInjTxMeasurePhase1``/``Phase2``
+  (:185-231) with ``fromByteSize``/``fromTrivial`` (:295-299);
 * ``Ouroboros.Consensus.Shelley.ShelleyHFC``
   (ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/ShelleyHFC.hs):
   ``translateChainDepStateAcrossShelley`` (:272-287), ``forecastAcrossShelley``
   (:300-345).
 
-Created by plan module 3.15 (m7.3.15-hfc-era-translations).
+Created by plan module 3.15 (m7.3.15-hfc-era-translations); the tx measure
+injections are plan module 8.9 part a (m7.8.9a-matchtx-redecode).
 """
 
 from __future__ import annotations
@@ -69,6 +73,7 @@ from vibe.cardano.consensus.shelley.ledger import (
     ShelleyTip,
     ShelleyTransitionInfo,
 )
+from vibe.cardano.consensus.shelley.mempool import AlonzoMeasure, ExUnitsNatural, RefScriptSize
 from vibe.cardano.ledger.core.base_types import NEUTRAL_NONCE, Nonce
 from vibe.cardano.ledger.core.state_codec import UndecodedTerm
 
@@ -77,6 +82,8 @@ __all__ = [
     "cardano_ledger_translations",
     "forecast_across_shelley",
     "forecast_byron_to_shelley",
+    "hard_fork_inj_tx_measure_phase1",
+    "hard_fork_inj_tx_measure_phase2",
     "translate_chain_dep_state_across_shelley",
     "translate_chain_dep_state_byron_to_shelley",
     "translate_ledger_state_allegra_to_mary",
@@ -404,3 +411,42 @@ def forecast_across_shelley(
     if from_era == CardanoEra.ALONZO:
         return translate_ledger_view_from_tpraos(view)
     return view
+
+
+# ---------------------------------------------------------------------------
+# The HFC tx measures (CHF:135-136, 185-231, 295-299)
+# ---------------------------------------------------------------------------
+
+#: ``CardanoEras`` index 0..7 (Byron .. Dijkstra).
+_CARDANO_ERA_COUNT = 8
+
+
+def hard_fork_inj_tx_measure_phase1(era_index: int, m: Any) -> AlonzoMeasure:
+    """``hardForkInjTxMeasurePhase1``: the era's phase-1 measure as an ``AlonzoMeasure``.
+
+    ``fromByteSize`` for Byron, Shelley, Allegra and Mary (their measure is
+    ``IgnoringOverflow ByteSize32``, vibe's ``ByteSize32``), ``id`` for Alonzo
+    .. Dijkstra (already an ``AlonzoMeasure``); ``fromByteSize x =
+    AlonzoMeasure x mempty`` (CHF:185-207, 295-296). Any other index is
+    Haskell's empty ``nil`` case, a ``ValueError`` here.
+    """
+    if 0 <= era_index < 4:
+        return AlonzoMeasure(m, ExUnitsNatural.zero())
+    if 4 <= era_index < _CARDANO_ERA_COUNT:
+        return m
+    raise ValueError(f"hardForkInjTxMeasurePhase1: invalid CardanoEras index {era_index}")
+
+
+def hard_fork_inj_tx_measure_phase2(era_index: int, m: Any) -> RefScriptSize:
+    """``hardForkInjTxMeasurePhase2``: the era's phase-2 measure as a ``RefScriptSize``.
+
+    ``fromTrivial`` for Byron .. Babbage (``TrivialTxMeasurePhase2``), ``id``
+    for Conway and Dijkstra (already a ``RefScriptSize``); ``fromTrivial
+    TrivialTxMeasurePhase2 = mempty`` (CHF:209-231, 298-299). Any other index
+    is a ``ValueError``.
+    """
+    if 0 <= era_index < 6:
+        return RefScriptSize.zero()
+    if 6 <= era_index < _CARDANO_ERA_COUNT:
+        return m
+    raise ValueError(f"hardForkInjTxMeasurePhase2: invalid CardanoEras index {era_index}")

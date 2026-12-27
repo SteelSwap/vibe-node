@@ -6,9 +6,10 @@ runs one ``blockFetchClient`` per peer (:189) under the fetch logic, lets the
 logical clock run out, writes ``Terminate`` to the control message (:263),
 and checks, per client: no exception (``noException``), and blocks fetched
 (``all (> 0)`` in the Praos modes, ``any (> 0)`` under Genesis). The fetch
-logic that posts the requests is M7.7.12's; here the requests are posted
-with ``addNewFetchRequest`` as the logic does (ClientState.hs:484-538), and
-the same properties are checked on the client:
+logic that posts the requests is m7.7.12a's (its end-to-end run is
+``test_blockfetch_logic.py``); here the requests are posted with
+``addNewFetchRequest`` as the logic does (ClientState.hs:484-538), and the
+same properties are checked on the client:
 
 * the client returns normally once ``Terminate`` is written, after the
   replies in flight are in, and sends ``MsgClientDone`` last;

@@ -17,11 +17,19 @@ the thread bodies are stubs. Files written to ``<out>``:
 ``corrupt-slow-close`` (``corrupt``, and ``close()`` takes 1.5 s),
 ``corrupt-close-raises`` (``corrupt``, and ``close()`` raises ``RuntimeError``),
 ``fail-on-stop`` (the idle thread raises ``ConnectionResetError`` once it sees
-the shutdown event).
+the shutdown event). The ``task-*`` modes run an event loop in a linked thread
+and fork a task on it with ``NodeThreads.fork_linked_task``, as the receive
+thread forks the block processors: ``task-fserror`` (the task raises the
+``FsError`` of an ``ENOTCONN`` write, the M7.0.14 failure), ``task-enospc``
+(the ``FsError`` of a full disk) and ``task-fserror-on-stop`` (the task raises
+the ``ENOTCONN`` ``FsError`` once it sees the shutdown event; ``task-stopping``
+is written just before).
 """
 
 from __future__ import annotations
 
+import asyncio
+import errno
 import json
 import logging
 import sys
@@ -31,6 +39,19 @@ from pathlib import Path
 
 from vibe.cardano.node.run import ChainDbArgs, NodeThreads, run_shell
 from vibe.cardano.storage.chain_db.api import ChainDbFailure
+from vibe.cardano.storage.fs.api import FsError, MountPoint, mk_fs_path
+from vibe.cardano.storage.fs.io import IoHasFS
+
+
+def fs_error(db: Path, code: int, text: str) -> FsError:
+    """The ``FsError`` ``HasFS`` raises for this ``OSError`` (``rethrowFsError``)."""
+    fs = IoHasFS(MountPoint(str(db)))
+    try:
+        with fs._rethrow(mk_fs_path(["volatile", "blocks-0.dat"])):
+            raise OSError(code, text)
+    except FsError as e:
+        return e
+    raise AssertionError("rethrow did not raise")
 
 
 def main() -> None:
@@ -49,6 +70,32 @@ def main() -> None:
                 raise RuntimeError("stub close failure")
             state = "clean-present" if (db / "clean").exists() else "clean-absent"
             (out / "closed").write_text(state)
+
+    def loop_thread(threads: NodeThreads) -> None:
+        loop = asyncio.new_event_loop()
+
+        async def failing() -> None:
+            if mode == "task-fserror-on-stop":
+                while not threads.shutdown.is_set():
+                    await asyncio.sleep(0.01)
+                (out / "task-stopping").write_text("1")
+            else:
+                await asyncio.sleep(0.2)
+                (out / "crash-at").write_text(repr(time.time()))
+            if mode == "task-enospc":
+                raise fs_error(db, errno.ENOSPC, "No space left on device")
+            raise fs_error(db, errno.ENOTCONN, "Transport endpoint is not connected")
+
+        async def main() -> None:
+            task = threads.fork_linked_task(loop, "ChainDB.addBlockRunner", failing())
+            while not threads.shutdown.is_set():
+                await asyncio.sleep(0.01)
+            await asyncio.gather(task, return_exceptions=True)
+
+        try:
+            loop.run_until_complete(main())
+        finally:
+            loop.close()
 
     def open_chain_db(args: ChainDbArgs) -> tuple[StubChainDB, object]:
         (out / "args.json").write_text(
@@ -73,6 +120,8 @@ def main() -> None:
                     raise RuntimeError("stub crash")
 
                 threads.fork_linked_thread("stub-crash", crash)
+            if mode.startswith("task-"):
+                threads.fork_linked_thread("stub-loop", lambda: loop_thread(threads))
             (out / "ready").write_text(threading.current_thread().name)
 
         return StubChainDB(), start

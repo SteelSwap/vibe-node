@@ -2,7 +2,7 @@
 
 Tests cover:
 - Chain-sync server sends AwaitReply when client is at tip
-- Chain-sync server handles client disconnect during await
+- Chain-sync server ends with the error when its channel fails during await
 - Keep-alive prevents idle disconnect
 - BearerClosedError handled gracefully in peer loop
 - Reconnect after disconnect
@@ -169,57 +169,53 @@ async def test_chain_sync_server_sends_await_reply_at_tip():
 
 
 @pytest.mark.asyncio
-async def test_chain_sync_server_handles_client_done_during_await():
-    """The server should exit cleanly if the channel closes during await.
+async def test_chain_sync_server_propagates_a_failure_during_await():
+    """A failure while the server waits in ``StMustReply`` ends the server with it.
 
-    When the chain-sync server is in the AwaitReply polling loop and
-    the underlying channel raises an exception (client disconnected),
-    the server should return without crashing.
+    The server runs on the mux's thread for the protocol; Haskell lets the
+    exception end that thread, and the mux stops the connection (``Left e``,
+    ouroboros-network ``network-mux/src/Network/Mux.hs:607-621``). The server
+    used to swallow it and return, so the bundle restarted the server in
+    ``StIdle`` while the client still waited in ``StMustReply`` (NET-M1).
+    Here the channel fails as the reply is sent.
     """
     provider = StubChainProvider(
         [
-            # Always returns await — forces the server into the polling loop.
             ("await", None, None, SAMPLE_TIP),
             ("await", None, None, SAMPLE_TIP),
-            ("await", None, None, SAMPLE_TIP),
-            ("await", None, None, SAMPLE_TIP),
+            ("roll_forward", SAMPLE_HEADER, SAMPLE_TIP.point, SAMPLE_TIP),
         ]
     )
 
     channel = _make_mock_channel()
     codec = ChainSyncCodec()
-
-    # Client sends FindIntersect, then RequestNext.
-    find_msg = codec.encode(CsMsgFindIntersect(points=[ORIGIN]))
-    req_msg = codec.encode(CsMsgRequestNext())
-
-    call_count = 0
+    recv = [codec.encode(CsMsgFindIntersect(points=[ORIGIN])), codec.encode(CsMsgRequestNext())]
 
     async def mock_recv() -> bytes:
-        nonlocal call_count
-        if call_count == 0:
-            call_count += 1
-            return find_msg
-        elif call_count == 1:
-            call_count += 1
-            return req_msg
-        # Simulate client disconnect after server enters await loop.
-        raise ConnectionError("client disconnected")
+        if recv:
+            return recv.pop(0)
+        await asyncio.sleep(999)
+        return b""
+
+    sent: list[bytes] = []
+
+    async def mock_send(data: bytes) -> None:
+        if len(sent) == 2:  # IntersectFound and AwaitReply went out
+            raise ConnectionError("bearer closed")
+        sent.append(data)
 
     channel.recv = mock_recv
-    channel.send = AsyncMock()
+    channel.send = mock_send
 
-    stop = asyncio.Event()
-
-    # The server should exit cleanly (no exception propagated).
-    try:
+    with pytest.raises(ConnectionError, match="bearer closed"):
         await asyncio.wait_for(
-            run_chain_sync_server(channel, chain_provider=provider, stop_event=stop),
+            run_chain_sync_server(channel, chain_provider=provider, stop_event=asyncio.Event()),
             timeout=5.0,
         )
-    except TimeoutError:
-        stop.set()
-        pytest.fail("Server hung instead of exiting on client disconnect")
+    assert [type(codec.decode(m)).__name__ for m in sent] == [
+        "CsMsgIntersectFound",
+        "CsMsgAwaitReply",
+    ]
 
 
 @pytest.mark.asyncio

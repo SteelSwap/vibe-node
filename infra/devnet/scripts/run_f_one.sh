@@ -17,11 +17,14 @@
 #    validates without a crash"). It enforces that the container is still
 #    running; that vibe-node was elected in a contiguous run of slots (with
 #    f = 1 every checked slot leads, so a gap means the forge loop skipped a
-#    slot); that it forged in every elected slot (no "Skipping forge"); and
-#    that the log has no traceback and no "Failed to forge". It reports,
-#    without enforcing, the first checked slot (the forge loop's peer-sync
-#    gate, gap entry FORGE-6), orphaned forges and asyncio "Task was
-#    destroyed" lines;
+#    slot); that it forged in every elected slot (no "Skipping forge", no
+#    "cannot forge"); and that the log has no traceback and no "Failed to
+#    forge". It reports, without enforcing, the first checked slot (the forge
+#    loop's peer-sync gate, gap entry FORGE-6), orphaned forges (forged but
+#    not adopted), NoForgeEra slots and asyncio "Task was destroyed" lines.
+#    The forge's lines are Haskell's TraceForgeEvent texts, labelled
+#    'With label "Cardano", ' (vibe.cardano.forge.trace; ouroboros-consensus
+#    tracing/Ouroboros/Consensus/Tracing/Consensus.hs, forHuman);
 # 3. reports, without enforcing, the Haskell nodes' trace lines for known
 #    vibe-node network defects: UnknownMiniProtocol 10 teardowns (NET-4),
 #    InvalidIntersection against vibe-node's chain-sync server (NET-9), and
@@ -71,12 +74,27 @@ running="$(docker inspect -f '{{.State.Running}}' "$("${C[@]}" --profile vibe ps
 python3 - "$VLOG" "$running" <<'EOF' | tee "$DEVNET_LOG_DIR/$PROJECT.vibe-summary.txt" || status=1
 import re, sys
 log, running = open(sys.argv[1], errors="replace").read(), sys.argv[2] == "true"
-elected = sorted({int(s) for s in re.findall(r"Elected leader for slot (\d+)", log)})
+# vibe.cardano.forge.trace.for_human_label_creds: 'With label "Cardano", ' + forHuman.
+L = re.escape('With label "Cardano", ')
+# Elected: checkIsLeader gave a proof. TraceNodeIsLeader, or TraceNodeCannotForge
+# when praosCheckCanForge then refused (the old "Elected leader for slot N").
+leading = {int(s) for s in re.findall(L + r"Leading slot (\d+)", log)}
+cannot_forge = {
+    int(s)
+    for s in re.findall(L + r"We are the leader in slot (\d+), but we cannot forge because: ", log)
+}
+elected = sorted(leading | cannot_forge)
 gaps = [(a, b) for a, b in zip(elected, elected[1:]) if b != a + 1]
 counts = {
-    "forged": len(re.findall(r"Forged block #\d+ at slot \d+", log)),
-    "orphaned": len(re.findall(r"orphaned \(tip changed\)", log)),
+    # TraceForgedBlock (the old "Forged block #n at slot s").
+    "forged": len(re.findall(L + r"Forged block in slot \d+", log)),
+    # TraceDidntAdoptBlock: add_block_inline did not adopt the forged block, where
+    # the loop used to log "Forged block #n at slot s orphaned (tip changed)".
+    "orphaned": len(re.findall(L + r"Didn't adopt forged block in slot \d+", log)),
+    "cannot_forge": len(cannot_forge),
+    # FORGE-6 gate 5 is deleted (M7.8.15a): the line should never appear.
     "skipped_behind_peer": len(re.findall(r"Skipping forge at slot", log)),
+    "no_forge_era": len(re.findall(r"Forge\.Loop\.NoForgeEra: slot=\d+", log)),
     "failed_to_forge": len(re.findall(r"Failed to forge block", log)),
     "tracebacks": log.count("Traceback (most recent call last)"),
     "asyncio_task_destroyed": log.count("Task was destroyed but it is pending"),

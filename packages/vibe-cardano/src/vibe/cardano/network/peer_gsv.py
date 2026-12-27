@@ -7,14 +7,11 @@ Haskell counterparts (ouroboros-network at the pin, ``vendor/ouroboros-network``
   (:228-229), ``PeerGSV`` with its EWMA ``Semigroup`` (:238-281),
   ``gsvRequestResponseDuration`` (:303-311), ``defaultGSV`` (:314-321) and
   ``fromSample`` (:323-331).
-* ``Ouroboros.Network.KeepAlive.Registry``
-  (ouroboros-network/lib/Ouroboros/Network/KeepAlive/Registry.hs:28-109): the
-  ``dqRegistry`` map, ``bracketKeepAliveClient`` and ``readPeerGSVs``.
-* the sample update in ``keepAliveClient``
-  (ouroboros-network/lib/Ouroboros/Network/KeepAlive.hs:77-92).
 
-Block-fetch's decision logic reads these estimates; that consumer is not wired
-yet (the block-fetch decision port), so nothing reads the registry today.
+The registry that holds one ``PeerGSV`` per peer (``KeepAliveRegistry``) and
+the keep-alive client's sample update are
+:mod:`vibe.cardano.network.keepalive_registry`; the block-fetch decision loop
+reads it with ``readPeerGSVs``.
 
 Representation:
 
@@ -32,10 +29,7 @@ Representation:
 
 from __future__ import annotations
 
-import asyncio
 import time
-from collections.abc import AsyncIterator, Hashable, Iterable
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 __all__ = [
@@ -43,7 +37,6 @@ __all__ = [
     "GSV",
     "PICO",
     "PeerGSV",
-    "PeerGSVRegistry",
     "ballistic_gsv",
     "from_sample",
     "gsv_request_response_duration",
@@ -161,82 +154,3 @@ def from_sample(start: int, end: int, _size: int) -> PeerGSV:
     g = _div(end - start, 2 * PICO)
     gsv = ballistic_gsv(g, _DEFAULT_S, 0)
     return PeerGSV(sample_time=start, outbound=gsv, inbound=gsv)
-
-
-#: ``payloadSize = 2`` in ``keepAliveClient`` (KeepAlive.hs:61).
-_KEEP_ALIVE_PAYLOAD_SIZE = 2
-
-
-class PeerGSVRegistry:
-    """The ``dqRegistry`` half of ``KeepAliveRegistry`` (Registry.hs:28-41).
-
-    One entry per peer with a running keep-alive client. Haskell's registry
-    also holds the block-fetch clients (``keepRegistry``, ``dyingRegistry``)
-    and ``unregister`` cancels a peer's fetch client; vibe has no block-fetch
-    client registry yet, so callers pass the set of hot peers to
-    :meth:`read_peer_gsvs` instead. Single event loop only.
-    """
-
-    __slots__ = ("_changed", "_dq")
-
-    def __init__(self) -> None:
-        self._dq: dict[Hashable, PeerGSV] = {}
-        self._changed: asyncio.Condition | None = None
-
-    def _cond(self) -> asyncio.Condition:
-        if self._changed is None:
-            self._changed = asyncio.Condition()
-        return self._changed
-
-    async def register(self, peer: Hashable) -> None:
-        """``register`` (Registry.hs:53-62): wait until the peer has no entry, then insert ``defaultGSV``."""
-        cond = self._cond()
-        async with cond:
-            await cond.wait_for(lambda: peer not in self._dq)
-            self._dq[peer] = DEFAULT_GSV
-
-    async def unregister(self, peer: Hashable) -> None:
-        """``unregister`` (Registry.hs:66-96), the branch with no fetch client: delete the entry.
-
-        Haskell's ``assert (peer `Map.member` m)`` is compiled out of an
-        optimised build, where deleting a missing peer is a no-op; so it is here.
-        """
-        cond = self._cond()
-        async with cond:
-            self._dq.pop(peer, None)
-            cond.notify_all()
-
-    @asynccontextmanager
-    async def bracket(self, peer: Hashable) -> AsyncIterator[PeerGSVRegistry]:
-        """``bracketKeepAliveClient`` (Registry.hs:43-50): register, run, unregister."""
-        await self.register(peer)
-        try:
-            yield self
-        finally:
-            await self.unregister(peer)
-
-    def add_sample(self, peer: Hashable, start: int, end: int) -> PeerGSV:
-        """Fold one keep-alive round trip into the peer's entry (KeepAlive.hs:79-91).
-
-        ``start``/``end`` are monotonic times in picoseconds. An entry whose
-        sample time is ``Time 0`` (``defaultGSV``, and also a first sample that
-        started at time 0) is replaced; otherwise the result is ``sample <> old``.
-
-        Raises:
-            KeyError: the peer is not registered (Haskell's ``assert`` and ``fromJust``).
-        """
-        old = self._dq[peer]
-        sample = from_sample(start, end, _KEEP_ALIVE_PAYLOAD_SIZE)
-        new = sample if old.sample_time == 0 else sample.combine(old)
-        self._dq[peer] = new
-        return new
-
-    def read_peer_gsvs(self, hot: Iterable[Hashable] | None = None) -> dict[Hashable, PeerGSV]:
-        """``readPeerGSVs`` (Registry.hs:101-109): a snapshot, limited to ``hot`` when given.
-
-        Haskell intersects with the peers that have a block-fetch client.
-        """
-        if hot is None:
-            return dict(self._dq)
-        keep = set(hot)
-        return {p: g for p, g in self._dq.items() if p in keep}

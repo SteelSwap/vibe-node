@@ -5,7 +5,10 @@ vendor/ouroboros-network/network-mux/src/Network/Mux/Trace.hs:57-91). The
 demuxer throws ``UnknownMiniProtocol``, ``InitiatorOnly``,
 ``UnexpectedIngress`` and ``IngressQueueOverRun`` (Ingress.hs:130-161), the
 bearer throws ``SDUDecodeError`` (Codec.hs:70-83), and any of them fails the
-whole mux (``DemuxerException``, Mux.hs:637-660).
+whole mux (``DemuxerException``, Mux.hs:637-660). ``ProtocolAlreadyRunning``
+is the ``RuntimeError`` constructor (Types.hs:540-543) that
+``runMiniProtocolSTM`` throws for a mini-protocol that is not idle
+(Mux.hs:962-965).
 
 A direction is carried as ``is_initiator`` (``True`` for ``InitiatorDir``),
 the convention the rest of :mod:`vibe.core.multiplexer` uses.
@@ -18,6 +21,7 @@ __all__ = [
     "InitiatorOnly",
     "MuxClosedError",
     "MuxError",
+    "ProtocolAlreadyRunning",
     "SDUDecodeError",
     "UnexpectedIngress",
     "UnknownMiniProtocol",
@@ -92,6 +96,24 @@ class IngressQueueOverRun(MuxError):
         self.num = num
         self.is_initiator = is_initiator
         super().__init__(f"ingress queue overrun for {num} {_dir(is_initiator)}")
+
+
+class ProtocolAlreadyRunning(MuxError):
+    """A start of a mini-protocol direction that is not ``StatusIdle``.
+
+    Haskell: ``ProtocolAlreadyRunning MiniProtocolNum MiniProtocolDir
+    MiniProtocolStatus`` (Types.hs:540-543), thrown by ``runMiniProtocolSTM``
+    (Mux.hs:962-965) when the status is anything but ``StatusIdle``: running,
+    waiting for an on-demand start, or killed. ``status`` is a
+    :class:`~vibe.core.multiplexer.ingress.MiniProtocolStatus`.
+    """
+
+    def __init__(self, num: int, is_initiator: bool, status: object) -> None:
+        self.num = num
+        self.is_initiator = is_initiator
+        self.status = status
+        label = getattr(status, "value", status)
+        super().__init__(f"mini-protocol {num} {_dir(is_initiator)} already running ({label})")
 
 
 class SDUDecodeError(MuxError, ValueError):

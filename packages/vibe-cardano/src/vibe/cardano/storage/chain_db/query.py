@@ -1,23 +1,29 @@
-"""ChainDB queries over the environment (the ones that need no chain selection).
+"""ChainDB queries over the environment.
 
 Haskell: ``Ouroboros.Consensus.Storage.ChainDB.Impl.Query``
 (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Query.hs,
-cited below as ``Query.hs``). Plan module 6.7, part a (m7.6.7a). Each
-function takes the :class:`~vibe.cardano.storage.chain_db.types.ChainDbEnv`,
-as Haskell's take ``ChainDbEnv``; the ``ChainDB`` record (6.7b) wraps them in
+cited below as ``Query.hs``). Plan module 6.7, parts a and b (m7.6.7a,
+m7.6.7b). Each function takes the
+:class:`~vibe.cardano.storage.chain_db.types.ChainDbEnv`, as Haskell's take
+``ChainDbEnv``; the ``ChainDB`` record (:mod:`.impl`) wraps them in
 ``getEnv``, which raises ``ClosedDBError`` once the database is closed.
 
-Effects: Haskell's ``STM`` reads are plain functions that read one
-consistent snapshot under ``ChainDbEnv.lock``. Its ``m`` actions are plain
-functions too: the ImmutableDB, VolatileDB and LedgerDB are synchronous
-(decision C2), so the async wrappers belong to the record.
+Effects: Haskell's ``STM`` reads are plain functions. A read of ``cdbChain``
+alone is lock-free (``ChainVar.read``: one published value), so
+``get_current_chain`` may run inside the LedgerDB's publish section (it is
+the LedgerDB's ``GetVolatileSuffix``, ``mkLedgerDbGetVolatileSuffix``) and
+takes no ChainDB lock; a read of several TVars takes the ``cdbChain`` lock
+for one consistent snapshot. Its ``m`` actions are plain functions too: the
+ImmutableDB, VolatileDB and LedgerDB are synchronous (decision C2), so the
+async wrappers belong to the record. :func:`wait_for_immutable_block`, the
+one query that waits, is a coroutine.
 
-Not here: ``getIsValid`` (it reads the LedgerDB's previously applied set and
-chain selection's ``cdbInvalid``; plan modules 6.7b and 6.6),
-``getHeaderStateHistory`` (plan module 6.3b's LedgerDB call),
-``waitForImmutableBlock`` (6.7b), ``getChainSelStarvation`` (6.6) and the
-Peras queries (NEW in this pin; 11.2.4 runs no Peras, plan §7.2).
+Not here: the Peras queries and ``getTimeResolutionContext`` (NEW in this
+pin; 11.2.4 runs no Peras, plan §7.2).
 """
+
+# Haskell counterpart: Ouroboros.Consensus.Storage.ChainDB.Impl.Query. An
+# implementation module, not a plan §2.2 contract, so no ``__haskell_api__`` marker.
 
 from __future__ import annotations
 
@@ -28,20 +34,30 @@ from typing import Any
 from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.network.anchored_fragment import AnchoredFragment
 from vibe.cardano.network.block import (
-    NO_MAX_SLOT_NO,
     MaxSlotNo,
     Origin,
     PointOrOrigin,
     max_slot_no_from_with_origin,
 )
-from vibe.cardano.network.blockfetch.consensus_interface import WithFingerprint
+from vibe.cardano.network.blockfetch.consensus_interface import (
+    ChainSelStarvation,
+    WithFingerprint,
+)
 from vibe.cardano.storage.chain_db.api import ChainDbMissingBlock
+from vibe.cardano.storage.chain_db.chain_sel_types import (
+    get_max_slot_no_chain_sel_queue,
+    member_chain_sel_queue,
+)
 from vibe.cardano.storage.chain_db.follower_impl import (
     get_any_block_component,
     get_any_known_block_component,
 )
 from vibe.cardano.storage.chain_db.types import ChainDbEnv
-from vibe.cardano.storage.immutable_db.api import BlockComponent, BlockComponentSpec
+from vibe.cardano.storage.immutable_db.api import (
+    BlockComponent,
+    BlockComponentSpec,
+    SeekBlockError,
+)
 from vibe.cardano.storage.immutable_db.api import (
     get_known_block_component as imm_get_known_block_component,
 )
@@ -64,10 +80,13 @@ __all__ = [
     "get_block_component",
     "get_current_chain",
     "get_current_chain_with_time",
+    "get_chain_sel_starvation",
     "get_current_ledger",
+    "get_header_state_history",
     "get_immutable_ledger",
     "get_is_fetched",
     "get_is_invalid_block",
+    "get_is_valid",
     "get_max_slot_no",
     "get_past_ledger",
     "get_statistics",
@@ -76,6 +95,7 @@ __all__ = [
     "get_tip_point",
     "must_exist",
     "open_read_only_forker_at_point",
+    "wait_for_immutable_block",
     "with_read_only_forker_at_point",
 ]
 
@@ -109,11 +129,13 @@ def get_current_chain(cdb: ChainDbEnv[Any, Any]) -> AnchoredFragment[Any]:
     or after the VolatileDB lost blocks; then its anchor is the ImmutableDB
     tip, never anything older.
 
+    Lock-free: it is the LedgerDB's volatile-suffix criterion, read inside
+    the LedgerDB's publish section (:func:`.impl.mk_ledger_db_get_volatile_suffix`).
+
     Haskell: ``getCurrentChain`` (Query.hs:141-151) and ``getCurrentChainLike``
     (:170-185).
     """
-    with cdb.lock:
-        frag = cdb.chain.without_time
+    frag = cdb.cdb_chain.read().ic_without_time
     return _take_volatile_suffix(cdb.security_param.max_rollbacks, frag)
 
 
@@ -122,8 +144,7 @@ def get_current_chain_with_time(cdb: ChainDbEnv[Any, Any]) -> AnchoredFragment[A
 
     Haskell: ``getCurrentChainWithTime`` (Query.hs:153-165).
     """
-    with cdb.lock:
-        frag = cdb.chain.with_time
+    frag = cdb.cdb_chain.read().ic_with_time
     return _take_volatile_suffix(cdb.security_param.max_rollbacks, frag)
 
 
@@ -137,8 +158,7 @@ def get_tip_point(cdb: ChainDbEnv[Any, Any]) -> PointOrOrigin:
 
     Haskell: ``getTipPoint`` (Query.hs:230-235).
     """
-    with cdb.lock:
-        return cdb.chain.without_time.head_point()
+    return cdb.cdb_chain.read().ic_without_time.head_point()
 
 
 def get_tip_block(cdb: ChainDbEnv[Any, Any]) -> Any | None:
@@ -150,7 +170,7 @@ def get_tip_block(cdb: ChainDbEnv[Any, Any]) -> Any | None:
     if isinstance(tip, Origin):
         return None
     return get_any_known_block(
-        cdb.immutable_db, cdb.volatile_db, RealPoint(slot=tip.slot, hash=tip.hash)
+        cdb.cdb_immutable_db, cdb.cdb_volatile_db, RealPoint(slot=tip.slot, hash=tip.hash)
     )
 
 
@@ -164,15 +184,14 @@ def get_tip_header(cdb: ChainDbEnv[Any, Any]) -> Any | None:
 
     Haskell: ``getTipHeader`` (Query.hs:206-228).
     """
-    with cdb.lock:
-        frag = cdb.chain.without_time
+    frag = cdb.cdb_chain.read().ic_without_time
     if not frag.null():
         return frag.head()
     anchor_point = frag.anchor_point()
     if isinstance(anchor_point, Origin):
         return None
     return imm_get_known_block_component(
-        cdb.immutable_db,
+        cdb.cdb_immutable_db,
         BlockComponent.GET_HEADER,
         RealPoint(slot=anchor_point.slot, hash=anchor_point.hash),
     )
@@ -190,15 +209,7 @@ def get_block_component(
 
     Haskell: ``getBlockComponent`` (Query.hs:237-244) = ``getAnyBlockComponent``.
     """
-    return get_any_block_component(cdb.immutable_db, cdb.volatile_db, component, point)
-
-
-def _queue_member(cdb: ChainDbEnv[Any, Any]) -> Callable[[RealPoint], bool]:
-    """``memberChainSelQueue``; an absent queue (before chain selection, 6.6) is empty."""
-    queue = cdb.chain_sel_queue
-    if queue is None:
-        return lambda _pt: False
-    return queue.member
+    return get_any_block_component(cdb.cdb_immutable_db, cdb.cdb_volatile_db, component, point)
 
 
 def get_is_fetched(cdb: ChainDbEnv[Any, Any]) -> Callable[[PointOrOrigin], bool]:
@@ -206,9 +217,9 @@ def get_is_fetched(cdb: ChainDbEnv[Any, Any]) -> Callable[[PointOrOrigin], bool]
 
     Haskell: ``getIsFetched`` (Query.hs:246-256).
     """
-    with cdb.lock:
-        check_queue = _queue_member(cdb)
-        check_vol_db = get_is_member(cdb.volatile_db)
+    with cdb.cdb_chain.lock:
+        check_queue = member_chain_sel_queue(cdb.cdb_chain_sel_queue)
+        check_vol_db = get_is_member(cdb.cdb_volatile_db)
 
     def is_fetched(pt: PointOrOrigin) -> bool:
         if isinstance(pt, Origin):
@@ -224,8 +235,7 @@ def get_is_invalid_block(cdb: ChainDbEnv[Any, Any]) -> WithFingerprint[Callable[
     Haskell: ``getIsInvalidBlock`` (Query.hs:258-264),
     ``fmap (fmap (fmap invalidBlockReason) . flip Map.lookup)``.
     """
-    with cdb.lock:
-        invalid = cdb.invalid
+    invalid = cdb.cdb_invalid.read()
     m = invalid.forget_fingerprint
 
     def lookup(h: bytes) -> Any | None:
@@ -233,6 +243,33 @@ def get_is_invalid_block(cdb: ChainDbEnv[Any, Any]) -> WithFingerprint[Callable[
         return None if info is None else info.invalid_block_reason
 
     return WithFingerprint(lookup, invalid.get_fingerprint)
+
+
+def get_chain_sel_starvation(cdb: ChainDbEnv[Any, Any]) -> ChainSelStarvation:
+    """Haskell: ``getChainSelStarvation CDB{..} = readTVar cdbChainSelStarvation`` (Query.hs:266-271)."""
+    return cdb.cdb_chain_sel_starvation.read()
+
+
+def get_is_valid(cdb: ChainDbEnv[Any, Any]) -> Callable[[RealPoint], bool | None]:
+    """Known validity: ``False`` for an invalid hash, ``True`` for a previously applied point, else ``None``.
+
+    A block cannot be both invalid and previously applied, so the order of
+    the two checks does not matter, nor whether the two published sets are
+    read in one step (each read is one reference).
+
+    Haskell: ``getIsValid`` (Query.hs:273-288).
+    """
+    prev_applied = cdb.cdb_ledger_db.get_prev_applied()
+    invalid = cdb.cdb_invalid.read().forget_fingerprint
+
+    def is_valid(pt: RealPoint) -> bool | None:
+        if pt.hash in invalid:
+            return False
+        if pt in prev_applied:
+            return True
+        return None
+
+    return is_valid
 
 
 def get_max_slot_no(cdb: ChainDbEnv[Any, Any]) -> MaxSlotNo:
@@ -244,11 +281,12 @@ def get_max_slot_no(cdb: ChainDbEnv[Any, Any]) -> MaxSlotNo:
 
     Haskell: ``getMaxSlotNo`` (Query.hs:290-310).
     """
-    with cdb.lock:
-        cur_chain_max = max_slot_no_from_with_origin(cdb.chain.without_time.head_slot())
-        vol_max = cdb.volatile_db.get_max_slot_no()
-        queue = cdb.chain_sel_queue
-        queued_max = NO_MAX_SLOT_NO if queue is None else queue.get_max_slot_no()
+    with cdb.cdb_chain.lock:
+        cur_chain_max = max_slot_no_from_with_origin(
+            cdb.cdb_chain.read().ic_without_time.head_slot()
+        )
+        vol_max = cdb.cdb_volatile_db.get_max_slot_no()
+        queued_max = get_max_slot_no_chain_sel_queue(cdb.cdb_chain_sel_queue)
     return max(cur_chain_max, vol_max, queued_max)
 
 
@@ -259,12 +297,12 @@ def get_max_slot_no(cdb: ChainDbEnv[Any, Any]) -> MaxSlotNo:
 
 def get_current_ledger(cdb: ChainDbEnv[Any, Any]) -> Any:
     """Haskell: ``getCurrentLedger = LedgerDB.getVolatileTip . cdbLedgerDB`` (Query.hs:312-314)."""
-    return cdb.ledger_db.get_volatile_tip()
+    return cdb.cdb_ledger_db.get_volatile_tip()
 
 
 def get_immutable_ledger(cdb: ChainDbEnv[Any, Any]) -> Any:
     """Haskell: ``getImmutableLedger = LedgerDB.getImmutableTip . cdbLedgerDB`` (Query.hs:316-318)."""
-    return cdb.ledger_db.get_immutable_tip()
+    return cdb.cdb_ledger_db.get_immutable_tip()
 
 
 def get_past_ledger(cdb: ChainDbEnv[Any, Any], point: PointOrOrigin) -> Any | None:
@@ -272,12 +310,17 @@ def get_past_ledger(cdb: ChainDbEnv[Any, Any], point: PointOrOrigin) -> Any | No
 
     Haskell: ``getPastLedger = LedgerDB.getPastLedgerState . cdbLedgerDB`` (Query.hs:320-329).
     """
-    return cdb.ledger_db.get_past_ledger_state(point)
+    return cdb.cdb_ledger_db.get_past_ledger_state(point)
+
+
+def get_header_state_history(cdb: ChainDbEnv[Any, Any]) -> Any:
+    """Haskell: ``getHeaderStateHistory = LedgerDB.getHeaderStateHistory . cdbLedgerDB`` (Query.hs:187-190)."""
+    return cdb.cdb_ledger_db.get_header_state_history()
 
 
 def open_read_only_forker_at_point(cdb: ChainDbEnv[Any, Any], target: Target) -> Any:
     """Haskell: ``openReadOnlyForkerAtPoint = LedgerDB.openReadOnlyForker . cdbLedgerDB`` (Query.hs:347-352)."""
-    return open_read_only_forker(cdb.ledger_db, target)
+    return open_read_only_forker(cdb.cdb_ledger_db, target)
 
 
 def alloc_in_registry_read_only_forker_at_point(
@@ -315,7 +358,47 @@ def with_read_only_forker_at_point(cdb: ChainDbEnv[Any, Any], target: Target) ->
 
 def get_statistics(cdb: ChainDbEnv[Any, Any]) -> Statistics:
     """Haskell: ``getStatistics = LedgerDB.getTipStatistics . cdbLedgerDB`` (Query.hs:367-368)."""
-    return get_tip_statistics(cdb.ledger_db)
+    return get_tip_statistics(cdb.cdb_ledger_db)
+
+
+# ---------------------------------------------------------------------------
+# waitForImmutableBlock (Query.hs:488-534)
+# ---------------------------------------------------------------------------
+
+
+async def wait_for_immutable_block(cdb: ChainDbEnv[Any, Any], target: RealPoint) -> RealPoint:
+    """Wait until the ImmutableDB tip's slot reaches ``target``'s, then the block there or next.
+
+    Waits while the ImmutableDB tip is ``Origin`` or older than
+    ``target.slot``; then returns the point of the block at
+    ``target``'s slot or, if that slot is empty, of the next occupied one
+    (``getBlockAtOrAfterPoint``). Haskell's ``Either`` is never ``Left``:
+    a ``SeekBlockError`` there is its ``error "Impossible: ..."``, raised
+    here as an ``AssertionError`` with the same text.
+
+    Python shape: the ImmutableDB has no STM tip to ``retry`` on, so the
+    wait is ``ChainVar.wait_async`` on ``cdbChain``: every ChainDB append is
+    followed by ``removeFromChain``'s ``cdbChain`` write, and the wait
+    re-checks every second, so an appender outside the ChainDB is seen too.
+
+    Haskell: ``waitForImmutableBlock`` (Query.hs:488-534).
+    """
+    imm = cdb.cdb_immutable_db
+
+    def ready(_ic: Any) -> bool | None:
+        tip = imm.get_tip()
+        if isinstance(tip, Origin):
+            return None  # ``Origin -> retry``
+        return True if tip.slot_no >= target.slot else None
+
+    await cdb.cdb_chain.wait_async(ready)
+    res = imm.get_block_at_or_after_point(target)
+    if isinstance(res, SeekBlockError):
+        raise AssertionError(
+            f"Impossible: waitForImmutableBlock called on {target!r} returned {res!r}."
+            " The ImmutableDB could have been concurrently truncated."
+        )
+    return res  # type: ignore[no-any-return]
 
 
 # ---------------------------------------------------------------------------

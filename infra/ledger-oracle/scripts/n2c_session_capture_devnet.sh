@@ -12,6 +12,11 @@
 # land in $DEVNET_LOG_DIR/$PROJECT-n2c-sessions/; copy n2c_sessions.jsonl and
 # n2c_sessions.meta.json from there to tests/conformance/vectors/network/ and
 # run tests/conformance/test_n2c_session_vectors.py.
+#
+# With --ltm-mempool (module m7.8.11a) it records only the LocalTxMonitor
+# session with transactions in the mempool; copy n2c_ltm_mempool.jsonl and
+# n2c_ltm_mempool.meta.json to tests/conformance/vectors/network/ and run
+# packages/vibe-cardano/tests/network/n2c/test_local_tx_monitor_server.py.
 set -euo pipefail
 : "${PROJECT:?run me through infra/devnet/devnet-run}" "${DEVNET_LOG_DIR:?}"
 
@@ -32,7 +37,7 @@ docker run --rm --name "$PROJECT-n2c-sessions" --network none \
     --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$PWD/infra/ledger-oracle/scripts:/scripts:ro" -v "$out:/out" \
     vibe-devnet-init:11.2.4 \
-    python3 /scripts/n2c_session_capture.py --out /out
+    python3 /scripts/n2c_session_capture.py --out /out "$@"
 
 echo "n2c_session_capture_devnet: results in $out"
 ls "$out"

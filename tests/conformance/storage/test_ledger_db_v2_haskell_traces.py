@@ -26,15 +26,30 @@ Trace format (one JSON object per line; ``point`` is ``"origin"`` or
 * ``{"cmd": "GetState", "resp": {"imm": point, "vol": point}}``
 * ``{"cmd": "DropAndRestore", "n": n}``
 * ``{"cmd": "OpenAndCloseForker"}``
-* the snapshot commands (``WipeLedgerDB``, ``TruncateSnapshots``,
-  ``ForceTakeSnapshot``) are recorded and not checked until module 6.4. A
-  trace that contains them still has every other response checked; it passes
-  as "agreed except snapshots" (the ``agreement`` and
-  ``unchecked_snapshot_commands`` test properties), it is not skipped whole.
+* ``{"cmd": "ForceTakeSnapshot"}``, ``{"cmd": "TruncateSnapshots"}``,
+  ``{"cmd": "WipeLedgerDB"}``: ``takeSnapshotNOW TakeAtImmutableTip Nothing``,
+  ``truncateSnapshots`` and ``wipeLedgerDB`` (StateMachine.hs:615-623, :656-662).
 
-Fields the exporter added later (``salt``, ``polarity``, ``post``,
-``precondition``, ``handles``, ``fs``, ``haskell_model_unchanged``) are
-ignored.
+Every line carries ``handles``: ``{"ledgerdb": getNumLedgerTablesHandles,
+"traced": the open handles the tracer counted}`` (``handleCounts``,
+infra/ledger-oracle/storage-traces/app/LedgerDBV2.hs:441-455), and every line
+of a command that touches the disk (``Init``, ``DropAndRestore`` and the
+three snapshot commands) carries ``fs``: every file of Haskell's simulated
+file system and its size (``fsJ``, LedgerDBV2.hs:206-230). Both are checked
+after every line. ``Init`` and ``DropAndRestore`` open the LedgerDB as
+``openLedgerDB`` does (StateMachine.hs:528-597): through ``openDBInternal``,
+so ``initialize`` picks the snapshot Haskell picked and deletes the ones
+Haskell deleted, with the immutable part of the chain as the stream
+(``dbStreamAPI``) and the greatest point of every block ever stored as the
+replay goal (``last . Map.keys`` of ``dbBlocks``; ``ValidateAndCommit``
+stores its blocks before validating them, refused ones included). The
+snapshot files are written by the ``TestBlock`` snapshot codec
+(:mod:`vibe.cardano.testing.ledger_db_test_block_codec`), so their sizes are
+Haskell's sizes, and ``meta``'s length (the digits of its CRC) samples the
+bytes.
+
+Fields the exporter added for its own checks (``salt``, ``polarity``,
+``post``, ``precondition``, ``haskell_model_unchanged``) are ignored.
 
 :func:`test_replayer_self_check` runs the replayer on a hand-written trace
 to keep the loader working; it is not evidence of agreement with Haskell.
@@ -43,18 +58,23 @@ to keep the loader working; it is not evidence of agreement with Haskell.
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from vibe.cardano.consensus.block.real_point import block_real_point, real_point_to_point
 from vibe.cardano.consensus.ledger.extended import ExtValidationErrorLedger
 from vibe.cardano.network.block import ORIGIN, Origin, Point
+from vibe.cardano.storage.fs.api import MountPoint
+from vibe.cardano.storage.fs.io import io_has_fs
 from vibe.cardano.storage.ledger_db.api import (
     ValidateExceededRollBack,
     ValidateLedgerError,
     ValidateSuccessful,
+    WhereToTakeSnapshot,
     with_tip_forker,
 )
 from vibe.cardano.testing.ledger_db_test_block import (
@@ -64,13 +84,13 @@ from vibe.cardano.testing.ledger_db_test_block import (
     Tx,
     test_hash_bytes,
 )
+from vibe.cardano.testing.ledger_db_test_block_codec import test_block_snapshot_codec
 from vibe.cardano.testing.ledger_db_v2 import OpenedLedgerDB, open_ledger_db
 
 TRACE_DIR = Path(__file__).resolve().parents[1] / "vectors" / "storage" / "ledgerdb-v2"
 #: Traces whose blocks include invalid ones (``"valid": false``), kept apart by
 #: the exporter so a replayer that builds every block valid does not see them.
 INVALID_TRACE_DIR = TRACE_DIR.with_name("ledgerdb-v2-invalid")
-SNAPSHOT_COMMANDS = {"WipeLedgerDB", "TruncateSnapshots", "ForceTakeSnapshot"}
 
 
 def _point(p: Any) -> Any:
@@ -124,25 +144,55 @@ def load_trace(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
-class Replayer:
-    """Drives a V2 LedgerDB the way the Haskell ``perform`` does, checking each response."""
+def fs_listing(root: Path) -> dict[str, int]:
+    """Every file under ``root`` and its size, keyed ``"<dir>/<file>"`` (``fsJ``, LedgerDBV2.hs:206-230)."""
+    out: dict[str, int] = {}
+    for d, _dirs, files in os.walk(root):
+        for f in files:
+            p = Path(d, f)
+            out["/".join(p.relative_to(root).parts)] = p.stat().st_size
+    return dict(sorted(out.items()))
 
-    def __init__(self) -> None:
+
+class Replayer:
+    """Drives a V2 LedgerDB the way the Haskell ``perform`` does, checking each response.
+
+    ``blocks``, ``chain`` and ``imm_tip`` are the state machine's ``ChainDB``
+    (``dbBlocks``, ``dbChain`` oldest first, ``dbImmTip``; StateMachine.hs:430-447);
+    ``root`` is the LedgerDB's file system.
+    """
+
+    def __init__(self, root: Path) -> None:
         self.db: OpenedLedgerDB | None = None
         self.k = 1
+        self.blocks: dict[Any, TestBlock] = {}
         self.chain: list[TestBlock] = []
         self.imm_tip: Any = ORIGIN
-        self.skipped: list[str] = []
+        self.root = root
+        root.mkdir(parents=True, exist_ok=True)
+        self.fs = io_has_fs(MountPoint(str(root)))
+        self.codec = test_block_snapshot_codec()
 
-    def _gc(self) -> None:
+    def _gc(self) -> Any:
         assert self.db is not None
         pt = self.db.ldb.get_immutable_tip().last_applied_point
         self.db.ldb.garbage_collect(0 if isinstance(pt, Origin) else pt.slot)
-        self.imm_tip = pt
+        return pt
 
     def _open(self) -> None:
+        """``perform (Init …)``: ``openLedgerDB``, then ``garbageCollect`` (StateMachine.hs:604-611)."""
+        # dbStreamAPI: the chain up to the immutable tip is streamed, the rest
+        # is re-added with validateFork (StateMachine.hs:449-466).
         idx = next((i + 1 for i, b in enumerate(self.chain) if b.point() == self.imm_tip), 0)
-        self.db = open_ledger_db(self.k, self.chain[:idx])
+        goal = real_point_to_point(max(self.blocks)) if self.blocks else ORIGIN
+        self.db = open_ledger_db(
+            self.k,
+            self.chain[:idx],
+            blocks=self.blocks,
+            has_fs=self.fs,
+            codec=self.codec,
+            replay_goal=goal,
+        )
         if self.chain[idx:]:
             assert isinstance(self.db.validate(0, self.chain[idx:]), ValidateSuccessful)
         self._gc()
@@ -162,11 +212,14 @@ class Replayer:
                 blks.append(blk)
                 parent = blk.point()
             if not blks:
-                return
+                return self._check(c)
+            # dbBlocks gets the blocks before validateFork (StateMachine.hs:625-628).
+            for blk in blks:
+                self.blocks[block_real_point(blk)] = blk
             vr = self.db.validate(n, blks)
             if c["resp"] == "exceeded":
                 assert isinstance(vr, ValidateExceededRollBack), vr
-                return
+                return self._check(c)
             if c["resp"] == "invalid":
                 # Haskell's forker is never committed: the chain, the tips
                 # and the handles stay as they were.
@@ -182,10 +235,10 @@ class Replayer:
                 assert self.db.ldb.get_volatile_tip().last_applied_point == (
                     self.chain[-1].point() if self.chain else ORIGIN
                 )
-                return
+                return self._check(c)
             assert isinstance(vr, ValidateSuccessful), vr
             self.chain = self.chain[: len(self.chain) - n] + blks
-            self._gc()
+            self.imm_tip = self._gc()
         elif cmd == "GetState":
             assert self.db is not None
             imm = self.db.ldb.get_immutable_tip().last_applied_point
@@ -200,12 +253,31 @@ class Replayer:
             assert self.db is not None
             with with_tip_forker(self.db.ldb):
                 pass
-        elif cmd in SNAPSHOT_COMMANDS:
-            self.skipped.append(cmd)
+        elif cmd == "ForceTakeSnapshot":
+            assert self.db is not None
+            self.db.internals.take_snapshot_now(WhereToTakeSnapshot.TakeAtImmutableTip, None)
+        elif cmd == "TruncateSnapshots":
+            assert self.db is not None
+            self.db.internals.truncate_snapshots()
+        elif cmd == "WipeLedgerDB":
+            assert self.db is not None
+            self.db.internals.wipe_ledger_db()
         else:
             raise AssertionError(f"unknown trace command {cmd!r}")
-        if self.db is not None:
-            assert self.db.handle_balance() == self.db.internals.get_num_ledger_tables_handles()
+        self._check(c)
+
+    def _check(self, c: dict[str, Any]) -> None:
+        """The line's ``handles`` and ``fs`` against this LedgerDB and its directory."""
+        assert self.db is not None
+        assert self.db.handle_balance() == self.db.internals.get_num_ledger_tables_handles()
+        if "handles" in c:
+            got = {
+                "ledgerdb": self.db.internals.get_num_ledger_tables_handles(),
+                "traced": self.db.handle_balance(),
+            }
+            assert got == c["handles"], (c["cmd"], got, c["handles"])
+        if "fs" in c:
+            assert fs_listing(self.root) == dict(sorted(c["fs"].items())), c["cmd"]
 
 
 def _traces() -> list[Path]:
@@ -216,19 +288,12 @@ def _invalid_traces() -> list[Path]:
     return sorted(INVALID_TRACE_DIR.glob("*.jsonl")) if INVALID_TRACE_DIR.is_dir() else []
 
 
-def _replay(trace: Path, record_property: Any) -> None:
-    """Replay ``trace``; snapshot commands are not checked (module 6.4).
-
-    A trace with snapshot commands still passes when every other response
-    agrees: it is reported "agreed except snapshots" through the
-    ``unchecked_snapshot_commands`` property, not skipped whole.
-    """
-    r = Replayer()
+def _replay(trace: Path, root: Path, record_property: Any) -> None:
+    """Replay ``trace`` on a fresh LedgerDB directory ``root``; every response is checked."""
+    r = Replayer(root)
     for c in load_trace(trace):
         r.step(c)
-    record_property("agreement", "agreed except snapshots" if r.skipped else "agreed")
-    if r.skipped:
-        record_property("unchecked_snapshot_commands", ",".join(sorted(set(r.skipped))))
+    record_property("agreement", "agreed")
 
 
 @pytest.mark.oracle
@@ -237,9 +302,9 @@ def _replay(trace: Path, record_property: Any) -> None:
     reason="Haskell LedgerDB state-machine traces (plan 0.10b) not present",
 )
 @pytest.mark.parametrize("trace", _traces(), ids=lambda p: p.stem)
-def test_replay_haskell_traces(trace: Path, record_property: Any) -> None:
-    """Every exported Haskell trace replays with identical responses."""
-    _replay(trace, record_property)
+def test_replay_haskell_traces(trace: Path, tmp_path: Path, record_property: Any) -> None:
+    """Every exported Haskell trace replays with identical responses, handles and files."""
+    _replay(trace, tmp_path / trace.stem, record_property)
 
 
 @pytest.mark.oracle
@@ -248,12 +313,14 @@ def test_replay_haskell_traces(trace: Path, record_property: Any) -> None:
     reason="Haskell LedgerDB traces with invalid blocks (plan 0.10b) not exported",
 )
 @pytest.mark.parametrize("trace", _invalid_traces(), ids=lambda p: p.stem)
-def test_replay_haskell_invalid_block_traces(trace: Path, record_property: Any) -> None:
+def test_replay_haskell_invalid_block_traces(
+    trace: Path, tmp_path: Path, record_property: Any
+) -> None:
     """The traces with invalid blocks: a refused ``ValidateAndCommit`` gives
     ``ValidateLedgerError`` (``InvalidBlock``) at Haskell's base point and
     leaves the chain unchanged.
     """
-    _replay(trace, record_property)
+    _replay(trace, tmp_path / trace.stem, record_property)
 
 
 def test_replayer_self_check(tmp_path: Path) -> None:
@@ -293,10 +360,14 @@ def test_replayer_self_check(tmp_path: Path) -> None:
             "resp": {"imm": {"slot": 1, "hash": [0]}, "vol": {"slot": 2, "hash": [0, 0]}},
         },
         {"cmd": "ForceTakeSnapshot"},
+        {"cmd": "TruncateSnapshots"},
+        {"cmd": "DropAndRestore", "n": 0},
+        {"cmd": "ForceTakeSnapshot"},
+        {"cmd": "WipeLedgerDB"},
     ]
     path = tmp_path / "self.jsonl"
     path.write_text("\n".join(json.dumps(x) for x in lines))
-    r = Replayer()
+    r = Replayer(tmp_path / "db")
     for c in load_trace(path):
         r.step(c)
-    assert r.skipped == ["ForceTakeSnapshot"]
+    assert fs_listing(tmp_path / "db") == {}

@@ -30,15 +30,21 @@ immutable snapshot swap, not STM"):
   ``cdbFollowers`` are sections under ``FollowerEnv.lock``; the other TVars
   are :class:`~vibe.cardano.storage.chain_db.chain_sel_types.Var` s;
 * :func:`chain_sel_sync` holds the L0 ``chain_sel_lock`` (``v2/locks.py``),
-  so chain selection, ``copyToImmutableDB`` and garbage collection (plan
-  module 6.7) never interleave inside one block's selection;
+  so chain selection runs one block at a time. ``copyToImmutableDB`` and
+  garbage collection do not take it (neither in Haskell nor here): they run
+  concurrently with chain selection, on their own threads
+  (``background.launch_bg_tasks``);
 * the functions that may enact a punishment are ``async``
   (``InvalidBlockPunishment.enact`` is); everything else they call (the
   VolatileDB, the LedgerDB, the followers) is synchronous;
-* ``switchTo``'s transaction is the LedgerDB's ``PublishTxn``: the forker's
-  sequence is staged in it, and its ``on_commit`` action writes ``cdbChain``,
-  clears the tentative header and switches the followers, under
-  ``FollowerEnv.lock``, right after the swap (decision C3).
+* ``switchTo``'s transaction is the LedgerDB's ``PublishTxn`` inside one
+  section under ``FollowerEnv.lock`` (the ``cdbChain`` lock): ``cdbChain``
+  is read in that section, the forker's sequence is staged in the
+  transaction, and its ``on_commit`` action writes ``cdbChain``, clears the
+  tentative header and switches the followers right after the swap
+  (decision C3). A concurrent ``copyToImmutableDB`` (which writes
+  ``cdbChain`` under the same lock) therefore lands wholly before the read
+  or wholly after the publish, as with Haskell's one STM transaction.
 """
 
 # Haskell counterpart: Ouroboros.Consensus.Storage.ChainDB.Impl.ChainSel. An
@@ -49,7 +55,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import cmp_to_key
 from typing import Any, Protocol
 
@@ -63,7 +69,11 @@ from vibe.cardano.consensus.block.supports_diffusion_pipelining import (
     BlockSupportsDiffusionPipelining,
     update_tentative_header_state,
 )
-from vibe.cardano.consensus.protocol.abstract import ShouldSwitch, ShouldSwitchOutcome
+from vibe.cardano.consensus.protocol.abstract import (
+    SecurityParam,
+    ShouldSwitch,
+    ShouldSwitchOutcome,
+)
 from vibe.cardano.consensus.util.anchored_fragment import (
     compare_anchored_fragments,
     prefer_anchored_candidate,
@@ -129,6 +139,7 @@ from vibe.cardano.storage.chain_db.chain_sel_types import (
 )
 from vibe.cardano.storage.chain_db.follower import ChainType
 from vibe.cardano.storage.chain_db.follower_impl import FollowerEnv, FollowerHandle
+from vibe.cardano.storage.chain_db.query import get_current_chain, get_tip_point
 from vibe.cardano.storage.immutable_db.api import BlockComponent, get_tip_anchor
 from vibe.cardano.storage.ledger_db.api import (
     AnnLedgerError,
@@ -140,7 +151,6 @@ from vibe.cardano.storage.ledger_db.v2.locks import LockLevel, ordered
 from vibe.cardano.storage.volatile_db.api import get_is_member, get_known_block_component
 
 __all__ = [
-    "ChainSelCdb",
     "ChainSelConfig",
     "ChainSelDb",
     "ChainSelEnv",
@@ -152,9 +162,7 @@ __all__ = [
     "chain_selection_for_block",
     "compare_chain_diffs",
     "construct_preferable_candidates",
-    "get_current_chain",
     "get_known_header_through_cache",
-    "get_tip_point",
     "ignore_invalid",
     "ignore_invalid_suc",
     "initial_chain_selection",
@@ -216,8 +224,10 @@ class ChainSelDb(Protocol):
     """The ``ChainDbEnv`` fields (``CDB {..}``) chain selection reads.
 
     ``cdb_chain`` carries ``cdbTentativeHeader`` and ``cdbFollowers`` too, in
-    its :class:`FollowerEnv`. The plan module 6.7 ``ChainDbEnv`` satisfies
-    this protocol.
+    its :class:`FollowerEnv`; ``security_param`` is ``configSecurityParam
+    cdbTopLevelConfig`` (``Query.getCurrentChain`` reads it).
+    :class:`~vibe.cardano.storage.chain_db.types.ChainDbEnv` is the one
+    record that satisfies it.
 
     Haskell: ``data ChainDbEnv m blk = CDB {..}`` (Types.hs:295-410).
     """
@@ -233,43 +243,7 @@ class ChainSelDb(Protocol):
     cdb_chain_sel_queue: ChainSelQueue
     cdb_chain_sel_starvation: Var[ChainSelStarvation]
     cdb_chain_sel_lock: threading.Lock
-
-
-@dataclass(slots=True)
-class ChainSelCdb:
-    """A plain record satisfying :class:`ChainSelDb` (tests; the 6.7 ``ChainDbEnv`` replaces it)."""
-
-    cdb_immutable_db: Any
-    cdb_volatile_db: Any
-    cdb_ledger_db: Any
-    cdb_chain: ChainVar[Any]
-    cdb_tentative_state: Var[Any]
-    cdb_invalid: Var[WithFingerprint[InvalidBlocks]]
-    cdb_top_level_config: ChainSelConfig
-    cdb_tracer: Callable[[Any], None]
-    cdb_chain_sel_queue: ChainSelQueue
-    cdb_chain_sel_starvation: Var[ChainSelStarvation]
-    cdb_chain_sel_lock: threading.Lock = field(default_factory=threading.Lock)
-
-
-# ---------------------------------------------------------------------------
-# Queries (Query.hs; plan module 6.7 owns Query, these are the two ChainSel uses)
-# ---------------------------------------------------------------------------
-
-
-def get_current_chain(cdb: ChainSelDb) -> AnchoredFragment[Any]:
-    """The newest ``k`` headers of ``cdbChain`` (with an empty weight snapshot).
-
-    Haskell: ``Query.getCurrentChain`` (Query.hs:141-184): ``takeVolatileSuffix
-    weights k . icWithoutTime``; with no Peras weight that is
-    ``AF.anchorNewest k``.
-    """
-    return cdb.cdb_chain.read().ic_without_time.anchor_newest(cdb.cdb_top_level_config.k)
-
-
-def get_tip_point(cdb: ChainSelDb) -> PointOrOrigin:
-    """Haskell: ``Query.getTipPoint`` (Query.hs:230-235): ``AF.headPoint . icWithoutTime``."""
-    return cdb.cdb_chain.read().ic_without_time.head_point()
+    security_param: SecurityParam
 
 
 # ---------------------------------------------------------------------------
@@ -850,15 +824,26 @@ def switch_to(
 ) -> Callable[[Any], None]:
     """The forker action that adopts ``chain_diff``: new ``cdbChain``, LedgerDB commit, followers.
 
-    One transaction (``PublishTxn``): the forker's states are staged in it
-    and, on commit, ``cdbChain`` becomes ``Diff.apply`` of the internal
-    chain (not ``getCurrentChain``), the tentative header is cleared and,
-    when the diff rolls back, every follower switches fork with the
-    rolled-back suffix of the old chain. Then the orphaned ledger states are
-    closed and ``AddedToCurrentChain`` (no rollback) or ``SwitchedToAFork``
-    is traced, and ``OutdatedTentativeHeader`` if a tentative header was set.
+    One transaction (``PublishTxn``) inside one section under the
+    ``cdbChain`` lock: ``cdbChain`` is read there, the forker's states are
+    staged in the transaction and, on commit, ``cdbChain`` becomes
+    ``Diff.apply`` of the internal chain read (not ``getCurrentChain``), the
+    tentative header is cleared and, when the diff rolls back, every
+    follower switches fork with the rolled-back suffix of the old chain.
+    Then the orphaned ledger states are closed and ``AddedToCurrentChain``
+    (no rollback) or ``SwitchedToAFork`` is traced, and
+    ``OutdatedTentativeHeader`` if a tentative header was set.
 
-    Haskell: ``switchTo`` (CS:884-1028).
+    The read and the write are in one section because ``copyToImmutableDB``
+    writes ``cdbChain`` from its own thread (``removeFromChain``): a copy
+    between them would be undone by the write, leaving copied headers in
+    ``cdbChain`` and its anchor behind the ImmutableDB tip. Lock order:
+    the ``cdbChain`` lock, then the LedgerDB's L2 publish lock; nothing that
+    holds L2 takes the ``cdbChain`` lock (``getCurrentChain``, the
+    LedgerDB's volatile suffix, is lock-free).
+
+    Haskell: ``switchTo`` (CS:884-1028), its one ``atomically`` (CS:907-958,
+    "Not Query.getCurrentChain!").
     """
     cfg = cdb.cdb_top_level_config
 
@@ -871,7 +856,7 @@ def switch_to(
         cvar = cdb.cdb_chain
         fenv = cvar.env
         out: dict[str, Any] = {}
-        with ldb.publish_txn() as txn:
+        with fenv.lock, ldb.publish_txn() as txn:
             ic = cvar.read()
             cur_chain = ic.ic_without_time
             cur_ledger = ldb.get_volatile_tip()

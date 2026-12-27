@@ -3,8 +3,10 @@
 Measures the full block forge cycle from slot tick to block ready,
 targeting < 200ms. Since VRF requires the native extension (which may
 not be built), we mock the leader proof and measure the forge_block
-function directly — this covers header construction, body assembly,
-KES signing, CBOR encoding, and hashing.
+function directly: ``forgeShelleyBlock`` (m7.8.8a), which covers the
+``AlonzoBlockBody`` construction, the header, KES signing, the
+``verifyBlockIntegrity`` assertion (one KES verification), CBOR encoding
+and hashing.
 
 Run: uv run pytest tests/benchmark/test_bench_forge.py -v --benchmark-only
 """
@@ -12,10 +14,18 @@ Run: uv run pytest tests/benchmark/test_bench_forge.py -v --benchmark-only
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
+from typing import Any
 
 import pytest
 
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+from vibe.cardano.consensus.protocol.hotkey import HotKey, mk_hot_key
 from vibe.cardano.consensus.protocol.praos import PraosIsLeader
+from vibe.cardano.consensus.protocol.praos_common import (
+    PraosCanBeLeader,
+    PraosCredentialsUnsound,
+)
 from vibe.cardano.crypto.kes import (
     CARDANO_KES_DEPTH,
     KesSecretKey,
@@ -26,6 +36,10 @@ from vibe.cardano.crypto.kes import (
 from vibe.cardano.crypto.vrf import CertifiedVRF
 from vibe.cardano.forge.api import BlockContext
 from vibe.cardano.forge.block import forge_block
+from vibe.cardano.ledger.core import _aeson as aeson
+from vibe.cardano.ledger.core.base_types import ProtVer
+from vibe.cardano.ledger.core.keys import VKey
+from vibe.cardano.ledger.eras.shelley.genesis import shelley_genesis_from_json
 from vibe.cardano.network.block import Point
 from vibe.cardano.protocol.praos.header import OCert
 from vibe.cardano.serialization import legacy_cbor
@@ -62,6 +76,29 @@ def vrf_vk() -> bytes:
 
 
 @pytest.fixture(scope="session")
+def vrf_sk(vrf_vk: bytes) -> bytes:
+    """VRF signing key (``seed || pk``, 64 bytes); the header's VRF key is its last 32."""
+    return _random_bytes(32, seed=5) + vrf_vk
+
+
+@pytest.fixture(scope="session")
+def genesis() -> Any:
+    """The published preview Shelley genesis (slotsPerKESPeriod, maxKESEvolutions)."""
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "infra/preview-deploy/haskell-preview/config/shelley-genesis.json"
+    )
+    return shelley_genesis_from_json(aeson.loads(path.read_bytes()))
+
+
+def _forge(genesis: Any, *args: Any) -> Any:
+    """``forge_block`` for Conway with the node's ``cardanoProtocolVersion`` 11.6."""
+    return forge_block(
+        *args, protocol_version=ProtVer(11, 6), era=CardanoEra.CONWAY, shelley_genesis=genesis
+    )
+
+
+@pytest.fixture(scope="session")
 def ocert(kes_key: KesSecretKey) -> OCert:
     """Operational certificate for forge benchmarks."""
     kes_vk = kes_derive_vk(kes_key)
@@ -71,6 +108,24 @@ def ocert(kes_key: KesSecretKey) -> OCert:
         n=1,
         kes_period=0,
         sigma=cold_sig,
+    )
+
+
+@pytest.fixture
+def hot_key(ocert: OCert, kes_key: KesSecretKey) -> HotKey:
+    """The ``HotKey`` the forge signs through (``mkHotKey``, HotKey.hs:215-225)."""
+    return mk_hot_key(ocert, kes_key, ocert.kes_period, 62)
+
+
+@pytest.fixture(scope="session")
+def can_be_leader(
+    pool_vk: bytes, vrf_sk: bytes, ocert: OCert, kes_key: KesSecretKey
+) -> PraosCanBeLeader:
+    """The leader credentials ``forgeShelleyBlock hotKey canBeLeader`` reads."""
+    return PraosCanBeLeader(
+        praos_can_be_leader_cold_ver_key=VKey(pool_vk),
+        praos_can_be_leader_sign_key_vrf=vrf_sk,
+        praos_can_be_leader_credentials_source=PraosCredentialsUnsound(ocert, kes_key),
     )
 
 
@@ -172,24 +227,21 @@ class TestForgeEndToEnd:
         benchmark,
         is_leader: PraosIsLeader,
         prev_header_hash: bytes,
-        kes_key: KesSecretKey,
-        ocert: OCert,
-        pool_vk: bytes,
-        vrf_vk: bytes,
+        hot_key: HotKey,
+        can_be_leader: PraosCanBeLeader,
+        genesis: Any,
     ) -> None:
         """Forge a block with no transactions (empty body)."""
         result = benchmark.pedantic(
-            forge_block,
+            _forge,
             args=(
+                genesis,
                 1000,  # slot
                 is_leader,
                 BlockContext(101, Point(999, prev_header_hash)),  # block_context
                 [],  # mempool_txs (empty)
-                kes_key,
-                0,  # kes_period
-                ocert,
-                pool_vk,
-                vrf_vk,
+                hot_key,
+                can_be_leader,
             ),
             rounds=100,
         )
@@ -202,25 +254,22 @@ class TestForgeEndToEnd:
         benchmark,
         is_leader: PraosIsLeader,
         prev_header_hash: bytes,
-        kes_key: KesSecretKey,
-        ocert: OCert,
-        pool_vk: bytes,
-        vrf_vk: bytes,
+        hot_key: HotKey,
+        can_be_leader: PraosCanBeLeader,
         sample_txs: list[bytes],
+        genesis: Any,
     ) -> None:
         """Forge a block with 10 transactions."""
         result = benchmark.pedantic(
-            forge_block,
+            _forge,
             args=(
+                genesis,
                 1000,  # slot
                 is_leader,
                 BlockContext(101, Point(999, prev_header_hash)),  # block_context
                 sample_txs,
-                kes_key,
-                0,
-                ocert,
-                pool_vk,
-                vrf_vk,
+                hot_key,
+                can_be_leader,
             ),
             rounds=100,
         )
@@ -232,10 +281,9 @@ class TestForgeEndToEnd:
         benchmark,
         is_leader: PraosIsLeader,
         prev_header_hash: bytes,
-        kes_key: KesSecretKey,
-        ocert: OCert,
-        pool_vk: bytes,
-        vrf_vk: bytes,
+        hot_key: HotKey,
+        can_be_leader: PraosCanBeLeader,
+        genesis: Any,
     ) -> None:
         """Forge a block with 100 transactions (stress test)."""
         txs = []
@@ -248,17 +296,15 @@ class TestForgeEndToEnd:
             txs.append(legacy_cbor.dumps([tx_body, {}, True, None]))
 
         result = benchmark.pedantic(
-            forge_block,
+            _forge,
             args=(
+                genesis,
                 1000,  # slot
                 is_leader,
                 BlockContext(101, Point(999, prev_header_hash)),  # block_context
                 txs,
-                kes_key,
-                0,
-                ocert,
-                pool_vk,
-                vrf_vk,
+                hot_key,
+                can_be_leader,
             ),
             rounds=100,
         )
@@ -269,11 +315,10 @@ class TestForgeEndToEnd:
         self,
         is_leader: PraosIsLeader,
         prev_header_hash: bytes,
-        kes_key: KesSecretKey,
-        ocert: OCert,
-        pool_vk: bytes,
-        vrf_vk: bytes,
+        hot_key: HotKey,
+        can_be_leader: PraosCanBeLeader,
         sample_txs: list[bytes],
+        genesis: Any,
     ) -> None:
         """Assert the forge loop completes in < 200ms.
 
@@ -286,16 +331,14 @@ class TestForgeEndToEnd:
         times = []
         for _ in range(10):
             start = time.perf_counter()
-            forge_block(
+            _forge(
+                genesis,
                 1000,  # slot
                 is_leader,
                 BlockContext(101, Point(999, prev_header_hash)),  # block_context
                 sample_txs,
-                kes_key,
-                0,
-                ocert,
-                pool_vk,
-                vrf_vk,
+                hot_key,
+                can_be_leader,
             )
             elapsed_ms = (time.perf_counter() - start) * 1000
             times.append(elapsed_ms)

@@ -30,7 +30,9 @@ Praos protocol header (TPraos validation, Shelley to Alonzo, is DEFER-LOW;
 plan module 3.18). The block functions of 3.8c (``mkShelleyBlock``,
 ``getHeader``, ``blockMatchesHeader``, ``pHeaderHash``, ``pHeaderBodyHash``)
 take either protocol header, as Haskell's ``ShelleyProtocolHeader proto``
-does. ``era`` is not a type parameter: the raw block is the era's ledger
+does, and so do the chain-order views (``pHeaderIssuer``,
+``pHeaderIssueNo``, ``pTieBreakVRFValue``, ``tiebreakerView``,
+``selectView``; plan module 6.6b, ``m7.6.6b-chainsel-cardano``). ``era`` is not a type parameter: the raw block is the era's ledger
 block value (``vibe.cardano.ledger.eras.block.Block``).
 
 Types named only in annotations are imported under ``TYPE_CHECKING``:
@@ -71,6 +73,7 @@ from vibe.cardano.consensus.protocol.praos_common import (
 
 if TYPE_CHECKING:
     from vibe.cardano.consensus.ledger.extended import TopLevelConfig
+    from vibe.cardano.ledger.core.keys import VKey
     from vibe.cardano.ledger.eras.shelley.api.validation import ChainChecksPParams
     from vibe.cardano.network.block import ChainHash, HeaderFields
     from vibe.cardano.protocol.praos.header import Header
@@ -97,6 +100,8 @@ __all__ = [
     "mk_shelley_header",
     "p_header_body_hash",
     "p_header_hash",
+    "p_header_issue_no",
+    "p_header_issuer",
     "p_tie_break_vrf_value",
     "protocol_header_view",
     "select_view",
@@ -298,9 +303,10 @@ def get_header(block: ShelleyBlock) -> ShelleyHeader:
 
     For a Shelley to Alonzo block ``shelley_header_raw`` is the TPraos
     ``BHeader``: the header fields, :func:`p_header_hash` and
-    :func:`block_matches_header` read it, but the Praos views
-    (:func:`validate_view`, :func:`tiebreaker_view`) and the envelope checks do
-    not (TPraos is plan module 3.18).
+    :func:`block_matches_header` and the chain-order views
+    (:func:`tiebreaker_view`, :func:`select_view`, plan module 6.6b) read it,
+    but :func:`validate_view` and the envelope checks do not (TPraos is plan
+    module 3.18).
 
     Haskell: ``getHeader`` of ``instance GetHeader (ShelleyBlock proto era)`` (B:211-216).
     """
@@ -388,12 +394,42 @@ def protocol_header_view(raw: Header) -> HeaderView:
     )
 
 
-def p_tie_break_vrf_value(raw: Header) -> bytes:
-    """The unified VRF output of the header (``certifiedOutput . hbVrfRes``).
+def p_header_issuer(raw: object) -> VKey:
+    """The issuer's cold verification key of a Praos ``Header`` or a TPraos ``BHeader``.
 
-    Haskell: ``pTieBreakVRFValue`` (PP:137-142).
+    Haskell: ``pHeaderIssuer`` of ``ProtocolHeaderSupportsProtocol``: Praos
+    ``hbVk . headerBody`` (PP:134), TPraos ``SL.bheaderVk . SL.bhbody``
+    (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Protocol/TPraos.hs:131).
+    Both bodies call the field ``issuer_vk``.
     """
-    return raw.memo.raw_type.body.vrf_res.output
+    return raw.body.issuer_vk  # type: ignore[attr-defined, no-any-return]
+
+
+def p_header_issue_no(raw: object) -> int:
+    """The operational certificate's issue number (``ocertN``) of either protocol header.
+
+    Haskell: ``pHeaderIssueNo``: Praos ``ocertN . hbOCert . headerBody``
+    (PP:135), TPraos ``SL.ocertN . SL.bheaderOCert . SL.bhbody`` (TPraos.hs:132).
+    """
+    return raw.body.ocert.n  # type: ignore[attr-defined, no-any-return]
+
+
+def p_tie_break_vrf_value(raw: object) -> bytes:
+    """The VRF output that breaks ties: Praos's single ``hbVrfRes``, TPraos's *leader* VRF.
+
+    For a TPraos ``BHeader`` (Shelley to Alonzo) it is
+    ``certifiedOutput . bheaderL . bhbody``, the leader value (``BHBody.leader``),
+    not the nonce VRF ``bheaderEta``; Haskell notes that this was not an
+    intentional choice (TPraos.hs:133-138). For a Praos ``Header`` it is
+    ``certifiedOutput . hbVrfRes`` (PP:137-142).
+
+    Haskell: ``pTieBreakVRFValue`` (TPraos.hs:139, PP:142).
+    """
+    from vibe.cardano.protocol.tpraos.header import BHeader
+
+    if isinstance(raw, BHeader):
+        return raw.body.leader.output
+    return raw.memo.raw_type.body.vrf_res.output  # type: ignore[attr-defined, no-any-return]
 
 
 def validate_view(hdr: ShelleyHeader) -> HeaderView:
@@ -402,33 +438,34 @@ def validate_view(hdr: ShelleyHeader) -> HeaderView:
 
 
 def tiebreaker_view(hdr: ShelleyHeader) -> PraosTiebreakerView:
-    """Slot, issuer, opcert issue number and tiebreak VRF of the header.
+    """Slot, issuer, opcert issue number and tiebreak VRF of the header, for either protocol.
 
-    ``ptvSlotNo = blockSlot hdr`` (``hbSlotNo``), ``ptvIssuer = pHeaderIssuer``
-    (``hbVk``, PP:134), ``ptvIssueNo = pHeaderIssueNo`` (``ocertN . hbOCert``,
-    PP:135), ``ptvTieBreakVRF = pTieBreakVRFValue`` (PP:142).
+    ``ptvSlotNo = blockSlot hdr``, ``ptvIssuer = pHeaderIssuer``,
+    ``ptvIssueNo = pHeaderIssueNo``, ``ptvTieBreakVRF = pTieBreakVRFValue``:
+    for a Praos header (Babbage, Conway) ``hbVk``, ``ocertN . hbOCert`` and
+    ``hbVrfRes`` (PP:134-142); for a TPraos ``BHeader`` (Shelley to Alonzo)
+    ``bheaderVk``, ``ocertN . bheaderOCert`` and the leader VRF ``bheaderL``
+    (TPraos.hs:127-139). Every Shelley-based era has ``TiebreakerView =
+    PraosTiebreakerView`` (``HasPraosTiebreakerView``), which is what lets the
+    hard fork combinator compare them across eras.
 
     Haskell: ``tiebreakerView`` of ``instance BlockSupportsProtocol (ShelleyBlock proto era)`` (LP:32-41).
     """
     raw = hdr.shelley_header_raw
-    body = raw.memo.raw_type.body
     return PraosTiebreakerView(
-        ptv_slot_no=body.slot_no,
-        ptv_issuer=body.issuer_vk,
-        ptv_issue_no=body.ocert.n,
+        ptv_slot_no=header_slot(hdr),
+        ptv_issuer=p_header_issuer(raw),
+        ptv_issue_no=p_header_issue_no(raw),
         ptv_tie_break_vrf=p_tie_break_vrf_value(raw),
     )
 
 
 def select_view(hdr: ShelleyHeader) -> SelectView[PraosTiebreakerView]:
-    """``SelectView (blockNo hdr) (tiebreakerView hdr)``.
+    """``SelectView (blockNo hdr) (tiebreakerView hdr)``, for either protocol header.
 
     Haskell: ``selectView`` (SP:53-62).
     """
-    return SelectView(
-        sv_block_no=hdr.shelley_header_raw.memo.raw_type.body.block_no,
-        sv_tiebreaker_view=tiebreaker_view(hdr),
-    )
+    return SelectView(sv_block_no=header_block_no(hdr), sv_tiebreaker_view=tiebreaker_view(hdr))
 
 
 def shelley_vrf_tiebreaker_flavor(is_before_conway: bool) -> VRFTiebreakerFlavor:

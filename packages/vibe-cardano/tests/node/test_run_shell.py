@@ -12,7 +12,11 @@ The Haskell behaviour being reproduced:
   ChainDB with ``ValidateAllChunks``/``ValidateAll``;
 * ``installSigTermHandler`` (TopLevel.hs:100-121): ``SIGTERM`` ends the node
   with ``ExitSuccess``;
-* ``forkLinkedThread``: a crashed thread ends the process with status 1.
+* ``forkLinkedThread``: a crashed thread ends the process with status 1;
+  a linked asyncio task (``NodeThreads.fork_linked_task``, the block
+  processors' fork) too, so a storage ``FsError`` in it ends the node as one
+  in a ChainDB runner does in Haskell (Storage/ChainDB/Impl/
+  Background.hs:107-143, VNODE-711).
 
 * GHC's masking of the exit path: a signal while the node ends, a thread
   failing while it stops, or a ChainDB close error, cannot replace the
@@ -157,14 +161,14 @@ def test_sigint_is_clean(tmp_path: Path) -> None:
     assert (db / "clean").exists()
 
 
-def _crash(tmp_path: Path, db: Path, mode: str) -> tuple[Node, float]:
+def _crash(tmp_path: Path, db: Path, mode: str, label: str = "stub-crash") -> tuple[Node, float]:
     node = Node(tmp_path, db, mode=mode)
     node.wait_ready()
     code = node.finish()
     exited = time.time()
     crash_at = float(node.read("crash-at") or "nan")
     assert code == 1, node.stderr
-    assert "ExceptionInLinkedThread 'stub-crash'" in node.stderr
+    assert f"ExceptionInLinkedThread {label!r}" in node.stderr
     return node, exited - crash_at
 
 
@@ -195,6 +199,59 @@ def test_linked_thread_ordinary_crash_exits_non_zero_and_is_clean(tmp_path: Path
     node, elapsed = _crash(tmp_path, db, "crash")
     assert elapsed < 2.0, elapsed
     assert node.read("closed") == "clean-absent"
+    assert (db / "clean").exists()
+
+
+def test_linked_task_fs_error_exits_non_zero_without_clean(tmp_path: Path) -> None:
+    """The M7.0.14 cut: an ``ENOTCONN`` ``FsError`` in the block-adding runner.
+
+    The 11.2.4 control exited 1 and traced ``LastShutdownUnclean`` on the next
+    start. ``ENOTCONN`` is ``FsInvalidArgument`` (``ioToFsErrorType``), so
+    ``DatabaseCorruption`` (Exit.hs:140-144): no ``clean``, and the next start
+    opens with ``ValidateAllChunks``/``ValidateAll`` (Node.hs:516-522).
+    """
+    db = tmp_path / "db"
+    _clean_boot(tmp_path, db)
+    node, elapsed = _crash(tmp_path, db, "task-fserror", "ChainDB.addBlockRunner")
+    assert elapsed < 2.0, elapsed
+    assert "Transport endpoint is not connected" in node.stderr
+    assert node.read("closed") == "clean-absent"
+    assert not (db / "clean").exists()
+
+    node = Node(tmp_path, db)
+    node.wait_ready()
+    assert node.args() == VALIDATE_ALL
+    assert node.signal(signal.SIGTERM) == 0, node.stderr
+    assert "TraceLastShutdownUnclean" in node.stderr
+
+
+def test_linked_task_disk_full_exits_non_zero_and_is_clean(tmp_path: Path) -> None:
+    """``FsDeviceFull`` is ``DiskFull`` (Exit.hs:140-144), not a corruption.
+
+    The node still exits 1, but ``exceptionRequiresRecovery`` is true only for
+    ``DatabaseCorruption`` (Recovery.hs:66-74), so ``clean`` is written and
+    the next start opens with the default policies.
+    """
+    db = tmp_path / "db"
+    _clean_boot(tmp_path, db)
+    node, elapsed = _crash(tmp_path, db, "task-enospc", "ChainDB.addBlockRunner")
+    assert elapsed < 2.0, elapsed
+    assert (db / "clean").exists()
+
+    node = Node(tmp_path, db)
+    node.wait_ready()
+    assert node.args() == DEFAULTS
+    assert node.signal(signal.SIGTERM) == 0, node.stderr
+
+
+def test_linked_task_failing_while_stopping_keeps_sigterm_clean(tmp_path: Path) -> None:
+    """As for a thread: once the node is ending, the first exception decides."""
+    db = tmp_path / "db"
+    node = Node(tmp_path, db, mode="task-fserror-on-stop")
+    node.wait_ready()
+    assert node.signal(signal.SIGTERM) == 0, node.stderr
+    assert node.read("task-stopping") == "1"
+    assert "Task 'ChainDB.addBlockRunner' failed while stopping" in node.stderr
     assert (db / "clean").exists()
 
 

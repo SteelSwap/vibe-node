@@ -28,12 +28,20 @@ lib/Ouroboros/Network/Mux.hs:288-327``):
   direction of a registered number ``InitiatorOnly``, and a queue past its
   budget ``IngressQueueOverRun`` (network-mux ``Ingress.hs:126-161``).
 
+The responders start by ``miniProtocolStart``: each responder run awaits
+:meth:`~vibe.core.multiplexer.MiniProtocolChannel.start` (the mux's
+``runMiniProtocolSTM`` and on-demand start, network-mux ``Mux.hs:930-990``,
+``581-606``, ``747-770``) before it runs, so chain-sync, block-fetch,
+tx-submission and peer sharing start on their first SDU and keep-alive
+(``StartOnDemandAny``) on its own or with any of them
+(:func:`vibe.cardano.node.miniprotocol_bundle.launch_responder_bundle`).
+
 Not ported: the ``TemperatureBundle`` start and stop of hot, warm and
 established initiators (vibe-node has no peer-selection governor, NET-15),
-and the initiators' ``StartEagerly`` mode: vibe's runners do not mark a
-channel running (``MiniProtocolChannel.mark_running``), so an eagerly started
-initiator would fail on its first reply. Initiators are registered
-``StartOnDemand``, which queues ingress the same way.
+and the initiators' ``StartEagerly`` mode: vibe's initiator runs do not
+start through ``MiniProtocolChannel.start``, so an eagerly started initiator
+would fail on its first reply. Initiators are registered ``StartOnDemand``,
+which queues ingress the same way.
 """
 
 from __future__ import annotations

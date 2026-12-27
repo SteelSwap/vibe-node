@@ -23,8 +23,8 @@ every tx body ``decode_block_body_from_array`` decodes (``node/peer_manager.py``
 arrived with no schema check first. A body that chains indefinite containers is
 bounded only by its size, and reaches ``dumps`` before anything could refuse it.
 No live path re-encodes Plutus Data any more (``compute_script_integrity_hash``
-has no importer; ``_validate_metadata_hash`` is reached only from the legacy
-validators), so the Plutus chains below stand for the deepest valid indefinite
+and ``_validate_metadata_hash`` went with ``ledger/alonzo_types.py`` and
+``ledger/alonzo.py`` when m7.4.21 deleted the flat legacy validators), so the Plutus chains below stand for the deepest valid indefinite
 shape, and the plain indefinite-array chains for the malformed ones. Those chains
 are what the node's ``NODE_THREAD_STACK_SIZE`` threads and the
 ``DEEP_ENCODE_STACK_SIZE`` retry are for. They run in a subprocess at the

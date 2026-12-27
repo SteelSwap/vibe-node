@@ -7,7 +7,7 @@ pin ``release-ouroboros-consensus-5.5.0.0``; line numbers below refer to that fi
 Only the V2 backend exists in this pin (``LedgerDbBackendArgsV2``,
 ``Args.hs:81-82``), so ``lgr_backend_args`` is the V2 backend's argument
 object directly (:class:`vibe.cardano.storage.ledger_db.v2.backend.BackendArgs`).
-The snapshot policy arguments and the file system are module 6.4's.
+The snapshot policy arguments are module 6.4c's.
 """
 
 from __future__ import annotations
@@ -110,8 +110,13 @@ class LedgerDbArgs:
 
     ``lgr_genesis`` returns the genesis ledger state (without tables) and its
     tables (Haskell's ``l blk ValuesMK`` as a pair). ``lgr_tracer`` receives
-    the forker and table-handle trace events. ``lgr_snapshot_policy_args`` and
-    ``lgr_has_fs`` are placeholders for module 6.4.
+    the forker and table-handle trace events. ``lgr_has_fs`` is the LedgerDB's
+    file system (its root is the snapshot directory, ``<db>/ledger/``).
+    ``lgr_snapshot_codec`` is the
+    :class:`~vibe.cardano.storage.ledger_db.snapshots.SnapshotCodec` of the
+    ledger, the stand-in for ``configCodec . getExtLedgerCfg . ledgerDbCfg .
+    lgrConfig`` (Haskell reads it from the config; ``None`` opens no
+    snapshot). ``lgr_snapshot_policy_args`` is a placeholder for module 6.4c.
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Args.LedgerDbArgs`` (Args.hs:47-61).
     """
@@ -123,3 +128,4 @@ class LedgerDbArgs:
     lgr_query_batch_size: QueryBatchSize = DefaultQueryBatchSize()
     lgr_snapshot_policy_args: Any = None
     lgr_has_fs: Any = None
+    lgr_snapshot_codec: Any = None

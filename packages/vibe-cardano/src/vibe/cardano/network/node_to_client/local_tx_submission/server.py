@@ -24,7 +24,10 @@ The peer is a free monad in Haskell, interpreted by ``runPeer``; here
 
 Receiving is the driver's ``recvMessage``: one CBOR item framed from the
 trailing bytes and the channel (:class:`vibe.core.protocols.runner.ChannelReader`
-with no limits, as ``runPeer``), then the codec's decoder for the state. Any
+with no limits, as ``runPeer``), with the codec's ``prefix_check`` run on every
+head as it arrives, so a wrong key or length fails at once as the incremental
+``cborg`` decoder does (``runDecoderWithChannel``, Simple.hs:322-336), then the
+codec's decoder for the state on the complete item. Any
 codec failure, including a payload (``GenTx``) decoder's, is a
 :class:`~vibe.core.protocols.limits.DecoderFailure`: it leaves the run, the
 mux ends the connection, and no ``MsgRejectTx`` is sent. An exception that is
@@ -108,9 +111,10 @@ async def local_tx_submission_server_peer[Tx, Reject, A](
     Raises:
         DecoderFailure: the client's bytes are not a message of ``StIdle``
             (``throwIO (DecoderFailure tok failure)``, Simple.hs:158-170),
-            including a transaction its decoder rejects and end of input.
+            including a transaction its decoder rejects and end of input; a
+            wrong head fails as soon as it arrives.
     """
-    reader = ChannelReader(channel)
+    reader = ChannelReader(channel, prefix_check=codec.prefix_check)
     srv = await server
     while True:
         data = await reader.read(StIdle)

@@ -86,6 +86,7 @@ __all__ = [
     "TFetchRequestVar",
     "TMergeVar",
     "TraceFetchClientState",
+    "TraceLabelPeer",
     "WORD_MASK",
     "acknowledge_fetch_request",
     "add_headers_in_flight",
@@ -121,6 +122,8 @@ __all__ = [
 ]
 
 H = TypeVar("H", bound=HasHeader)
+P = TypeVar("P")
+E = TypeVar("E")
 
 #: ``SizeInBytes`` is a ``Word32``: arithmetic on it wraps modulo ``2**32``.
 WORD32_MASK: int = 0xFFFFFFFF
@@ -760,6 +763,19 @@ type TraceFetchClientState = (
     | RejectedFetchBatch
     | ClientTerminating
 )
+
+
+@dataclass(frozen=True, slots=True)
+class TraceLabelPeer(Generic[P, E]):
+    """A trace event labelled with the peer it is about.
+
+    Haskell: ``data TraceLabelPeer peerid a = TraceLabelPeer peerid a``
+    (network-mux ``network-mux/src/Network/Mux/Trace.hs:129``), re-exported
+    by ``Ouroboros.Network.BlockFetch.ClientState``.
+    """
+
+    peer: P
+    event: E
 
 
 def _no_trace(_ev: object) -> None:

@@ -15,7 +15,10 @@ vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros
 * the generic ``dispatchEncoder``/``dispatchDecoder`` and
   ``dispatchEncoderErr``/``dispatchDecoderErr`` (:224-322) and the
   ``HardForkApplyTxErr xs`` instance (:380-388), the LocalTxSubmission
-  ``MsgRejectTx`` payload (m7.8.10a), at the end of this module.
+  ``MsgRejectTx`` payload (m7.8.10a), at the end of this module;
+* ``SerialiseNodeToClient (HardForkBlock xs) SlotNo`` (:376-381), the
+  LocalTxMonitor ``MsgAcquired`` payload (m7.8.11a): :func:`encode_slot_no`
+  and :func:`decode_slot_no`, the very end of this module.
 
 With the HFC enabled (``CardanoNodeToClientVersion19``) the wire forms are
 ``[0, NS]`` for ``QueryIfCurrent`` (the ``NS`` is ``[era_index, era query]``,
@@ -85,6 +88,7 @@ __all__ = [
     "decode_hard_fork_block_query",
     "decode_query_anytime",
     "decode_query_hard_fork",
+    "decode_slot_no",
     "dispatch_decoder",
     "dispatch_decoder_err",
     "dispatch_encoder",
@@ -96,6 +100,7 @@ __all__ = [
     "encode_hard_fork_block_query_into",
     "encode_query_anytime",
     "encode_query_hard_fork",
+    "encode_slot_no",
 ]
 
 
@@ -638,3 +643,45 @@ def decode_hard_fork_apply_tx_err(
     if era_index == DIJKSTRA_ERA_INDEX:  # an era decoder that read a Dijkstra payload
         raise UnsupportedEra(era_name(DIJKSTRA_ERA_INDEX))
     return HardForkApplyTxErrFromEra(CardanoEra(era_index), error)
+
+
+# ---------------------------------------------------------------------------
+# SlotNo (SerialiseNodeToClient.hs:376-381; m7.8.11a)
+# ---------------------------------------------------------------------------
+
+
+def encode_slot_no(slot: int, version: object = None) -> bytes:
+    """``encodeNodeToClient`` of ``SlotNo`` for the hard fork block: a CBOR ``Word64``.
+
+    Haskell: ``encodeNodeToClient _ _ = Serialise.encode``
+    (SerialiseNodeToClient.hs:376-381), not dispatched to an era: the bytes
+    are the same at every era and version (the ``SlotNo_<Era>`` goldens of
+    ``CardanoNodeToClientVersion19`` are all ``182a``). ``SlotNo``'s
+    ``Serialise`` is the ``Word64`` one (cardano-slotting, not vendored):
+    ``encodeWord64``, the shortest head. ``ByronBlock``'s instance
+    (``toByronCBOR``, Byron/Node/Serialisation.hs:185-187) and
+    ``ShelleyBlock``'s (``toCBOR``, Shelley/Node/Serialisation.hs:423-425)
+    write the same bytes. ``version`` is ignored, as Haskell ignores it.
+
+    Raises:
+        ValueError: ``slot`` is not a ``Word64``.
+    """
+    del version
+    e = Encoder(MIN_VERSION)
+    e.encode_word64(slot)
+    return e.result()
+
+
+def decode_slot_no(d: Decoder, version: object = None) -> int:
+    """``decodeNodeToClient`` of ``SlotNo`` for the hard fork block: cborg's ``decodeWord64``.
+
+    Haskell: ``decodeNodeToClient _ _ = Serialise.decode``
+    (SerialiseNodeToClient.hs:376-381): any unsigned head up to ``2^64 - 1``,
+    a non-canonical (longer than needed) head included; a negative integer,
+    a bignum or any other major type fails. ``fromByronCBOR``
+    (``DecCBOR SlotNo = fromPlainDecoder Serialise.decode``, cardano-ledger
+    ``libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/DecCBOR.hs:659-661``)
+    and ``fromCBOR`` read the same. ``version`` is ignored.
+    """
+    del version
+    return d.decode_word64()

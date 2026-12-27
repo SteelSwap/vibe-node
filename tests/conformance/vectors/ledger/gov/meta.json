@@ -68,28 +68,38 @@
     "v16-unknown-pool",
     "v17-many-voters",
     "v18-proposal-and-votes",
-    "v19-unelected-and-unknown-cc"
+    "v19-unelected-and-unknown-cc",
+    "w01-pc-max-b-b-size-zero",
+    "w02-pc-max-b-h-size-zero",
+    "w03-pc-max-val-size-zero",
+    "w04-pc-collateral-percentage-zero",
+    "w05-pc-committee-max-term-length-zero",
+    "w06-pc-gov-action-lifetime-zero",
+    "w07-pc-pool-deposit-zero",
+    "w08-pc-gov-action-deposit-zero",
+    "w09-pc-d-rep-deposit-zero",
+    "w10-pc-well-formed-fields"
   ],
   "summary": {
     "pv9": {
-      "accepted": 15,
-      "rejected": 44
+      "accepted": 16,
+      "rejected": 53
     },
     "pv10": {
-      "accepted": 21,
-      "rejected": 38
+      "accepted": 22,
+      "rejected": 47
     },
     "pv11": {
-      "accepted": 20,
-      "rejected": 39
+      "accepted": 21,
+      "rejected": 48
     }
   },
   "sha256": {
     "pv9/pre.nes.cbor": "006a447dfaa4d478846fb6198f34d61084c151e4d32afb81caf27e6a55d3c0ec",
-    "pv9/cases.jsonl": "d1344b39b749d2ddfc1aac07160934ef9ab720f6e2c4e15db1d4fa36422c7b33",
+    "pv9/cases.jsonl": "f6fed501d615a6483c9ac787bfe05c9858a2aecba17e1dd9637dd043c5944c50",
     "pv10/pre.nes.cbor": "f6821fe33bf2c3ec2c9e9aae549ef1c770e3212e185a5b32e7a37cf137a24846",
-    "pv10/cases.jsonl": "55f14ba8bd6c77f34596bb61f6c012be9ecfe968e1acbf7877c176f5abeda514",
+    "pv10/cases.jsonl": "23c80317a7c9e51e2834a01844ccf92606e4e994bea384b69804bc1796f77917",
     "pv11/pre.nes.cbor": "5fb48908d8137c5f4ce005a2f3cd2b4e6a2fce45894f14c60c43287be9aa3839",
-    "pv11/cases.jsonl": "352a7c45d2e69e7dbc22f3042e67f42837fed5fa1808ffbd5ede65f5b8d0c071"
+    "pv11/cases.jsonl": "f042e4c185b9b960099f67675ba473f8f4275b75f14faaff3db3b912b9f13a71"
   }
 }

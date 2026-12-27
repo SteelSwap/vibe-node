@@ -194,6 +194,17 @@ class MempoolReader:
         )
         return MempoolReaderSnapshot(self._inst, snap)
 
+    def mempool_get_snapshot_stm(self, tx: Any) -> MempoolReaderSnapshot:
+        """The ``mempoolGetSnapshot`` STM action itself, inside the caller's transaction ``tx``.
+
+        ``convertSnapshot <$> getSnapshot mempool`` (NodeKernel.hs:587); the
+        same ``getSnapshot`` (``readTMVar``, so it retries while a writer
+        holds the state, Init.hs:116). The outbound side composes it with its
+        control message (``timeoutWithControlMessage``, m7.7.11a;
+        ``vibe.cardano.network.txsubmission.mempool.TxSubmissionMempoolReaderSTM``).
+        """
+        return MempoolReaderSnapshot(self._inst, self._mempool.get_snapshot(tx))
+
 
 # ---------------------------------------------------------------------------
 # getMempoolWriter (NodeKernel.hs:611-634)

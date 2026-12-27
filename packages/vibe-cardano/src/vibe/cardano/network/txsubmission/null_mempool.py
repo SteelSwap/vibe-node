@@ -47,8 +47,13 @@ class EmptyMempoolReader:
         """The empty snapshot."""
         return EmptyMempoolSnapshot()
 
+    def mempool_get_snapshot_stm(self, tx: Any) -> EmptyMempoolSnapshot:
+        """The empty snapshot, inside ``tx`` (``TxSubmissionMempoolReaderSTM``)."""
+        return EmptyMempoolSnapshot()
+
+    @property
     def mempool_zero_idx(self) -> int:
-        """Index 0."""
+        """Index 0 (an attribute, as the record's ``mempoolZeroIdx :: idx`` field)."""
         return 0
 
 

@@ -33,6 +33,7 @@ pin (f4bf3dd0). Each part maps to a Haskell function:
 | `Bearer` | `Bearer.hs` `makeSocketBearer` (:79-87) | SDU size 12,288, batch size 131,072 for both node-to-node and node-to-client |
 | `Multiplexer.run` | `Mux.hs` (:637-660) | a demuxer or muxer failure closes every channel and the bearer |
 | `MiniProtocolChannel.close` | `Mux.hs` `withJobPool` (:280-290) | closing a channel wakes a `send` blocked at the soft limit, which raises `MuxClosedError`: Haskell cancels the job that holds it when the mux ends |
+| `MiniProtocolChannel.start`, `OnDemandStart` | `Mux.hs` `runMiniProtocolSTM` (:930-990), the monitor's `EventStartOnDemand` / `EventStartOnDemandAny` (:581-606, 694-803) | a responder run starts on its first SDU; a `StartOnDemandAny` one (keep-alive) also when any `StartOnDemand` one of the mux starts; a start of a direction that is not idle is `ProtocolAlreadyRunning` (M7.7.4c, see [responders start on demand](miniprotocols-n2n.md#responders-start-on-demand-m774c-vnode-460)) |
 
 What is not ported yet is listed in the gap entry
 [M7.7.2: mux pieces not yet ported](../../specs/gaps/networking.md#networking-m772-mux-pieces-not-yet-ported).
@@ -207,6 +208,18 @@ Not ported, all start-up or connectivity only:
 - the `SIGHUP` topology re-read (`updateTopologyConfiguration`,
   `Run.hs:436-444`, `:710-738`);
 - SRV lookups (`RelayAccessSRVDomain`).
+
+## Ledger peer snapshot codec (M7.8.13a)
+
+`network/peer_selection/ledger_peers/type.py` mirrors
+`Ouroboros.Network.PeerSelection.LedgerPeers.Type` and
+`network/peer_selection/relay_access_point.py` mirrors the `LedgerRelayAccessPoint` part of
+`Ouroboros.Network.PeerSelection.RelayAccessPoint` (ouroboros-network f4bf3dd0). They hold the
+CBOR only: `LedgerBigPeerSnapshotV23`/`LedgerAllPeerSnapshotV23` with `encodeLedgerPeerSnapshot`/
+`decodeLedgerPeerSnapshot` (`Type.hs:252-381`) and the relay codec (`RelayAccessPoint.hs:245-295`),
+which the `GetLedgerPeerSnapshot` LocalStateQuery result needs
+([miniprotocols-n2c](miniprotocols-n2c.md#shelley-blockquery-results-m7813a)). Ledger peer
+selection itself, and reading a peer snapshot file at start-up, are not ported here.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

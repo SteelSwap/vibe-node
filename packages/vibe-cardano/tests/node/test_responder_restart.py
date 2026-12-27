@@ -134,6 +134,8 @@ async def test_a_closed_channel_ends_the_responder_instead_of_restarting() -> No
             ch.close()
         done, pending = await asyncio.wait(tasks, timeout=2)
         assert not pending
-        assert chain_db.opened == [0] and chain_db.closed == [0]
+        # The responders were waiting for their on-demand start, so no run
+        # opened a follower (aChainSyncServer opens it inside the run).
+        assert chain_db.opened == [] and chain_db.closed == []
     finally:
         await _stop(stop, tasks)

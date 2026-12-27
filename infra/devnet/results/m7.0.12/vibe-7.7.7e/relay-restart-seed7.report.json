@@ -1,0 +1,561 @@
+{
+  "control_ok": true,
+  "format": 1,
+  "plan": {
+    "actions": [
+      {
+        "at": 0.0,
+        "label": "start",
+        "op": "start"
+      },
+      {
+        "at": 65.0,
+        "label": "stop-1",
+        "op": "stop",
+        "signal": "TERM"
+      },
+      {
+        "at": 67.7,
+        "label": "restart-1",
+        "op": "restart"
+      },
+      {
+        "at": 153.6,
+        "label": "stop-2",
+        "op": "stop",
+        "signal": "KILL"
+      },
+      {
+        "at": 160.4,
+        "label": "restart-2",
+        "op": "restart"
+      },
+      {
+        "at": 228.8,
+        "label": "stop-3",
+        "op": "stop",
+        "signal": "TERM"
+      },
+      {
+        "at": 231.1,
+        "label": "restart-3",
+        "op": "restart"
+      }
+    ],
+    "bridges": [],
+    "duration_s": 300.4,
+    "isolations": [],
+    "max_fork_s": 30.0,
+    "outages": [
+      [
+        "begin",
+        "start"
+      ],
+      [
+        "stop-1",
+        "restart-1"
+      ],
+      [
+        "stop-2",
+        "restart-2"
+      ],
+      [
+        "stop-3",
+        "restart-3"
+      ]
+    ],
+    "params": {
+      "restarts": [
+        {
+          "at": 65.0,
+          "down_s": 2.7,
+          "signal": "TERM"
+        },
+        {
+          "at": 153.6,
+          "down_s": 6.8,
+          "signal": "KILL"
+        },
+        {
+          "at": 228.8,
+          "down_s": 2.3,
+          "signal": "TERM"
+        }
+      ]
+    },
+    "partitions": [],
+    "scenario": "relay-restart",
+    "seed": 7,
+    "settle_bound_s": 120.0,
+    "settles": [
+      "start",
+      "restart-1",
+      "restart-2",
+      "restart-3"
+    ]
+  },
+  "runs": {
+    "haskell": {
+      "bridge": [],
+      "converged": {
+        "after_s": 0.9,
+        "ok": true,
+        "probes": 1
+      },
+      "effects": [],
+      "events": {
+        "begin": {
+          "call": 0.0,
+          "done": 0.0
+        },
+        "end": {
+          "call": 300.466,
+          "done": 300.466
+        },
+        "restart-1": {
+          "call": 67.708,
+          "done": 68.026
+        },
+        "restart-2": {
+          "call": 160.432,
+          "done": 160.739
+        },
+        "restart-3": {
+          "call": 231.106,
+          "done": 231.417
+        },
+        "start": {
+          "call": 0.0,
+          "done": 0.315
+        },
+        "stop-1": {
+          "call": 65.098,
+          "done": 65.485
+        },
+        "stop-2": {
+          "call": 153.622,
+          "done": 153.962
+        },
+        "stop-3": {
+          "call": 228.9,
+          "done": 229.289
+        }
+      },
+      "exercised": true,
+      "genesis": {
+        "epoch_length": 500,
+        "f": "1/20",
+        "k": 5,
+        "slot_length_s": "1/10"
+      },
+      "images": {
+        "haskell-node-1": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+        "haskell-node-2": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+        "subject": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
+      },
+      "logs": {
+        "haskell-node-1": {
+          "hard": {},
+          "records": 10451,
+          "warning_or_above": {}
+        },
+        "haskell-node-2": {
+          "hard": {},
+          "records": 10421,
+          "warning_or_above": {}
+        },
+        "haskell-subject": {
+          "hard": {},
+          "records": 718,
+          "warning_or_above": {
+            "Warning ChainDB.LedgerEvent.Snapshot.ImplausibleSnapshotPolicy": 4,
+            "Warning Startup.DiffusionInit.InsecureLocalSocket.Permissions": 4,
+            "Warning Startup.WarningDevelopmentNodeToNodeVersions": 4
+          }
+        }
+      },
+      "ok": true,
+      "partition_risk": [],
+      "reasons": [],
+      "reported": {
+        "subject": {
+          "forks": 1,
+          "haskell-node-1": {
+            "head_moves": {
+              "advance": 81,
+              "advance_multi": 10,
+              "max_advance": 3,
+              "switch": 0
+            },
+            "last_tip": {
+              "block": 102,
+              "hash": "0x41709fea3fe2583a351a84ef8115ccf26d3f6a2cbcc0276f79300a48f1a7d994",
+              "slot": 3359
+            }
+          },
+          "haskell-node-2": {
+            "head_moves": {
+              "advance": 81,
+              "advance_multi": 10,
+              "max_advance": 3,
+              "switch": 0
+            },
+            "last_tip": {
+              "block": 102,
+              "hash": "0x41709fea3fe2583a351a84ef8115ccf26d3f6a2cbcc0276f79300a48f1a7d994",
+              "slot": 3359
+            }
+          },
+          "haskell-subject": {
+            "head_moves": {
+              "advance": 79,
+              "advance_multi": 10,
+              "max_advance": 3,
+              "switch": 0
+            },
+            "last_tip": {
+              "block": 102,
+              "hash": "0x41709fea3fe2583a351a84ef8115ccf26d3f6a2cbcc0276f79300a48f1a7d994",
+              "slot": 3359
+            }
+          }
+        }
+      },
+      "rounds": 302,
+      "settle": [
+        {
+          "after": "start",
+          "bound_s": 120.0,
+          "settle_s": 1.667
+        },
+        {
+          "after": "restart-1",
+          "bound_s": 120.0,
+          "settle_s": 1.962
+        },
+        {
+          "after": "restart-2",
+          "bound_s": 120.0,
+          "settle_s": 1.256
+        },
+        {
+          "after": "restart-3",
+          "bound_s": 120.0,
+          "settle_s": 0.583
+        }
+      ],
+      "windows": [
+        {
+          "forks": 1,
+          "ok": true,
+          "since": 2.0,
+          "until": 64.6,
+          "watchdog": true,
+          "window_classes": {
+            "control": {
+              "agreed": 62,
+              "failures": {},
+              "max_depth": 0,
+              "rounds": 62,
+              "unconfirmed": 0
+            }
+          }
+        },
+        {
+          "forks": 1,
+          "ok": true,
+          "since": 70.0,
+          "until": 153.1,
+          "watchdog": true,
+          "window_classes": {
+            "control": {
+              "agreed": 84,
+              "failures": {},
+              "max_depth": 0,
+              "rounds": 84,
+              "unconfirmed": 0
+            }
+          }
+        },
+        {
+          "forks": 1,
+          "ok": true,
+          "since": 162.0,
+          "until": 228.4,
+          "watchdog": true,
+          "window_classes": {
+            "control": {
+              "agreed": 67,
+              "failures": {},
+              "max_depth": 0,
+              "rounds": 67,
+              "unconfirmed": 0
+            }
+          }
+        },
+        {
+          "forks": 1,
+          "ok": true,
+          "since": 232.0,
+          "until": 300.5,
+          "watchdog": true,
+          "window_classes": {
+            "control": {
+              "agreed": 68,
+              "failures": {},
+              "max_depth": 0,
+              "rounds": 68,
+              "unconfirmed": 0
+            }
+          }
+        }
+      ]
+    },
+    "vibe": {
+      "bridge": [],
+      "converged": {
+        "after_s": 0.9,
+        "ok": true,
+        "probes": 1
+      },
+      "effects": [],
+      "events": {
+        "begin": {
+          "call": 0.0,
+          "done": 0.0
+        },
+        "end": {
+          "call": 300.5,
+          "done": 300.5
+        },
+        "restart-1": {
+          "call": 67.71,
+          "done": 67.998
+        },
+        "restart-2": {
+          "call": 160.417,
+          "done": 160.71
+        },
+        "restart-3": {
+          "call": 231.108,
+          "done": 231.434
+        },
+        "start": {
+          "call": 0.0,
+          "done": 0.315
+        },
+        "stop-1": {
+          "call": 65.074,
+          "done": 65.733
+        },
+        "stop-2": {
+          "call": 153.7,
+          "done": 154.048
+        },
+        "stop-3": {
+          "call": 228.894,
+          "done": 229.548
+        }
+      },
+      "exercised": true,
+      "genesis": {
+        "epoch_length": 500,
+        "f": "1/20",
+        "k": 5,
+        "slot_length_s": "1/10"
+      },
+      "images": {
+        "haskell-node-1": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+        "haskell-node-2": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+        "subject": "sha256:de42f5722b12b9ea41af85c02e27b3e493cd6bba65a55e024d17a263bdf35730"
+      },
+      "logs": {
+        "haskell-node-1": {
+          "hard": {},
+          "records": 10588,
+          "warning_or_above": {}
+        },
+        "haskell-node-2": {
+          "hard": {},
+          "records": 10553,
+          "warning_or_above": {}
+        }
+      },
+      "ok": true,
+      "partition_risk": [],
+      "reasons": [],
+      "reported": {
+        "subject": {
+          "forks": 1,
+          "haskell-node-1": {
+            "head_moves": {
+              "advance": 106,
+              "advance_multi": 13,
+              "max_advance": 4,
+              "switch": 0
+            },
+            "last_tip": {
+              "block": 137,
+              "hash": "0x341e9392e99e707a36f56167a998b8523b5832dc5b68e3725f42a957b7c953e5",
+              "slot": 3313
+            }
+          },
+          "haskell-node-2": {
+            "head_moves": {
+              "advance": 106,
+              "advance_multi": 13,
+              "max_advance": 4,
+              "switch": 0
+            },
+            "last_tip": {
+              "block": 137,
+              "hash": "0x341e9392e99e707a36f56167a998b8523b5832dc5b68e3725f42a957b7c953e5",
+              "slot": 3313
+            }
+          },
+          "vibe-relay": {
+            "head_moves": {
+              "advance": 101,
+              "advance_multi": 16,
+              "max_advance": 4,
+              "switch": 0
+            },
+            "last_tip": {
+              "block": 137,
+              "hash": "0x341e9392e99e707a36f56167a998b8523b5832dc5b68e3725f42a957b7c953e5",
+              "slot": 3313
+            }
+          }
+        },
+        "vibe_log": {
+          "forge_start": false,
+          "keyless_start": true,
+          "lines": 801,
+          "tracebacks": 2
+        }
+      },
+      "rounds": 302,
+      "settle": [
+        {
+          "after": "start",
+          "bound_s": 120.0,
+          "settle_s": 4.651
+        },
+        {
+          "after": "restart-1",
+          "bound_s": 120.0,
+          "settle_s": 2.974
+        },
+        {
+          "after": "restart-2",
+          "bound_s": 120.0,
+          "settle_s": 2.268
+        },
+        {
+          "after": "restart-3",
+          "bound_s": 120.0,
+          "settle_s": 3.55
+        }
+      ],
+      "windows": [
+        {
+          "forks": 1,
+          "ok": true,
+          "since": 5.0,
+          "until": 64.6,
+          "watchdog": true,
+          "window_classes": {
+            "control": {
+              "agreed": 59,
+              "failures": {},
+              "max_depth": 0,
+              "rounds": 59,
+              "unconfirmed": 0
+            },
+            "vibe": {
+              "agreed": 59,
+              "failures": {},
+              "max_depth": 0,
+              "rounds": 59,
+              "unconfirmed": 0
+            }
+          }
+        },
+        {
+          "forks": 1,
+          "ok": true,
+          "since": 71.0,
+          "until": 153.2,
+          "watchdog": true,
+          "window_classes": {
+            "control": {
+              "agreed": 82,
+              "failures": {},
+              "max_depth": 0,
+              "rounds": 82,
+              "unconfirmed": 0
+            },
+            "vibe": {
+              "agreed": 82,
+              "failures": {},
+              "max_depth": 0,
+              "rounds": 82,
+              "unconfirmed": 0
+            }
+          }
+        },
+        {
+          "forks": 1,
+          "ok": true,
+          "since": 163.0,
+          "until": 228.4,
+          "watchdog": true,
+          "window_classes": {
+            "control": {
+              "agreed": 66,
+              "failures": {},
+              "max_depth": 0,
+              "rounds": 66,
+              "unconfirmed": 0
+            },
+            "vibe": {
+              "agreed": 66,
+              "failures": {},
+              "max_depth": 0,
+              "rounds": 66,
+              "unconfirmed": 0
+            }
+          }
+        },
+        {
+          "forks": 1,
+          "ok": true,
+          "since": 235.0,
+          "until": 300.5,
+          "watchdog": true,
+          "window_classes": {
+            "control": {
+              "agreed": 65,
+              "failures": {},
+              "max_depth": 0,
+              "rounds": 65,
+              "unconfirmed": 0
+            },
+            "vibe": {
+              "agreed": 65,
+              "failures": {},
+              "max_depth": 0,
+              "rounds": 65,
+              "unconfirmed": 0
+            }
+          }
+        }
+      ]
+    }
+  },
+  "scenario": "relay-restart",
+  "seed": 7,
+  "tool": "vibe.tools.oracle.scenarios",
+  "vibe_counts": true,
+  "vibe_ok": true
+}

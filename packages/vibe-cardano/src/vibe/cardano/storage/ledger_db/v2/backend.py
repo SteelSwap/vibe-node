@@ -200,11 +200,24 @@ class Resources[L](Protocol):
         ...
 
     def open_state_ref_from_snapshot(
-        self, snapshot: DiskSnapshot
+        self, tracer: Any, codec: Any, has_fs: Any, snapshot: DiskSnapshot
     ) -> tuple[StateRef[L], RealPoint] | SnapshotFailure:
-        """A ``StateRef`` restored from ``snapshot``, with the snapshot's tip (module 6.4).
+        """A ``StateRef`` restored from ``snapshot``, with the snapshot's tip.
+
+        Haskell's arguments in Haskell's order, without the resources (the
+        method is on them): the V2 tracer, the snapshot codec (the stand-in for
+        ``CodecConfig blk``, a
+        :class:`~vibe.cardano.storage.ledger_db.snapshots.SnapshotCodec`) and
+        the LedgerDB's file system.
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.openStateRefFromSnapshot`` (Backend.hs:67-77).
+        """
+        ...
+
+    def snapshot_manager(self, codec: Any, snap_tracer: Any, has_fs: Any) -> Any:
+        """The backend's :class:`~vibe.cardano.storage.ledger_db.snapshots.SnapshotManager` over ``StateRef`` s.
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.snapshotManager`` (Backend.hs:79-86).
         """
         ...
 

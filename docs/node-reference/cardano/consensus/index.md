@@ -71,6 +71,7 @@ The hard fork combinator (HFC), the era index, the extended ledger state and the
 | `consensus/hardfork/combinator/ledger.py` | `HardFork.Combinator.Ledger` | `HardForkLedgerError` (`FromEra` / `WrongEra`), `HardForkEnvelopeErr`, `TickedHardForkLedgerState` | 3.13; `hard_fork_summary` 3.12 |
 | `consensus/hardfork/combinator/protocol.py` | `HardFork.Combinator.Protocol` | `HardForkValidationErr`, `HardForkLedgerView`, `HardForkConsensusConfig`, tick / update / reupdate | 3.13 |
 | `consensus/hardfork/combinator/mempool.py` | `HardFork.Combinator.Mempool` | `HardForkApplyTxErr` (`FromEra` / `WrongEra`) | 3.13 |
+| `consensus/hardfork/combinator/inject_txs.py` | `HardFork.Combinator.InjectTxs` | `matchTx` (`match_tx`) and the per-era `GenTxEraCodec` registry it decodes through (an implementation module, not a contract; empty until 1.13 registers the codecs) | 8.9a; `rematchValidatedTxs` 8.9b |
 | `consensus/ledger/extended.py` | `Ouroboros.Consensus.Ledger.Extended` | `ExtLedgerState` (ledger, header and Peras state), the four `ExtValidationError` constructors, `PerasState` placeholder, `TopLevelConfig`; codec encodes a list of 3 and decodes 2 or 3 | 3.13, 3.14 |
 | `consensus/hardfork/cardano/protocol_params.py` | `Cardano.Node` (`CardanoProtocolParams`), cardano-node `Protocol/Cardano.hs` | hard fork triggers, `cardanoProtocolVersion` 11.6 (12.0 with experimental hard forks) | 3.7 |
 | `consensus/hardfork/cardano/node.py` | `Node.ProtocolInfo`, `protocolInfoCardano` | `ProtocolInfo` (config + genesis `ExtLedgerState`) | 3.16; `cardano_ledger_config` 3.12 |
@@ -86,7 +87,9 @@ flowchart LR
     S --> P[combinator.protocol<br/>tick / update ChainDepState]
     L --> X[ledger.extended<br/>ExtLedgerState]
     P --> X
-    L --> M[combinator.mempool<br/>applyTx, WrongEra]
+    S --> I[combinator.inject_txs<br/>matchTx, GenTx codec registry]
+    I --> M[combinator.mempool<br/>applyTx, txMeasurePhase1/2, WrongEra]
+    L --> M
     PP[cardano.protocol_params] --> N[cardano.node<br/>ProtocolInfo]
     X --> N
     H --> F[in_future_check<br/>ClockSkew]

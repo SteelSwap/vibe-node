@@ -201,7 +201,7 @@ def test_the_script_integrity_rows_are_reused() -> None:
         assert name in names
 
 
-# --- 3. the mutants: each vibe-side check is load-bearing --------------------------------
+# --- 3. the mutants: each vibe-side check is a second layer since the repin -------------
 
 
 def _skip_item(d: Any) -> None:
@@ -242,11 +242,15 @@ def test_unmutated_agrees_on_every_shallow_row() -> None:
 
 
 @pytest.mark.parametrize(
-    ("mutant", "caught"),
+    ("mutant", "row"),
     [
-        ("witness native scripts skipped", "native script mof int max + 1, witness key 1"),
         ("witness vkeys skipped", "wit vkey key in chunks"),
         ("bootstrap witnesses skipped", "boot chain code in chunks"),
+        (
+            "indefinite script bytes taken",
+            "script ref tag 24 around indefinite-length bytes, output ref",
+        ),
+        ("witness native scripts skipped", "native script mof int max + 1, witness key 1"),
         ("aux scripts skipped", "native script start negative, aux alonzo"),
         ("allegra aux scripts skipped", "native script mof bignum, aux allegra"),
         ("aux tag not checked", "aux metadata map under tag 28"),
@@ -256,13 +260,25 @@ def test_unmutated_agrees_on_every_shallow_row() -> None:
             "8-byte tag head skipped",
             "script ref tag 24 with an 8-byte head, script out of range, output ref",
         ),
-        (
-            "indefinite script bytes taken",
-            "script ref tag 24 around indefinite-length bytes, output ref",
-        ),
     ],
 )
-def test_mutant_is_caught(mutant: str, caught: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_fork_now_refuses_these_too(
+    mutant: str, row: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With vibe's check off, the repinned fork still refuses the row as Haskell does, so
+    these checks are a second layer now; dropping them is the held cleanup row
+    (milestones.md S1/S3/S5, VNODE-686). Fork main since pycardano PR #19 reads bytes
+    definite below version 12; since PRs #21 and #22 (the repin onto 796d8a8) it
+    refuses tag 28 around the auxiliary data and decodes ``NativeScript`` with
+    Haskell's ``Int`` and ``Word64`` bounds, so the seven native-script and tag mutants
+    that caught these rows before (wave K) catch nothing now.
+    """
+    _mutate(mutant, monkeypatch)
+    assert row in {r["name"] for r in WITNESS + list(PROBES.values())}
+    assert row not in set(_disagreements()) - set(_baseline())
+
+
+def _mutate(mutant: str, monkeypatch: pytest.MonkeyPatch) -> None:
     fields = dict(conway_tx_wits._WIT_FIELDS)
     if mutant == "witness native scripts skipped":
         fields[1] = _skip_item
@@ -298,21 +314,24 @@ def test_mutant_is_caught(mutant: str, caught: str, monkeypatch: pytest.MonkeyPa
             "vibe.cardano.ledger.eras.conway.tx_body._COLLATERAL_RETURN", -1, raising=True
         )
     monkeypatch.setattr(conway_tx_wits, "_WIT_FIELDS", fields)
-    got = set(_disagreements()) - set(_baseline())
-    assert caught in got, sorted(got)[:5]
 
 
 # --- 4. a standalone output decodes its native reference script too ----------------------
 
 
 def test_a_standalone_output_checks_its_reference_script() -> None:
-    """``decode_tx_out_bytes`` (UTxO entries, ``SizedTxOut``) refuses as the tx decoder does."""
+    """``decode_tx_out_bytes`` (UTxO entries, ``SizedTxOut``) refuses as the tx decoder does.
+
+    Since the repin onto fork main 796d8a8 the fork's ``NativeScript`` refuses first, with
+    its own text (``expected int``); Haskell's wraps it in ``Script: ...`` (text only, the
+    held row "Text only, script references", VNODE-686).
+    """
     from vibe.cardano.binary.decoding import DecoderErrorDeserialiseFailure
 
     bad = vectors._script_ref_out(vectors.native_script_cases()[1][1])  # mof int max + 1
     good = vectors._script_ref_out(vectors.native_script_cases()[0][1])  # mof int max
     conway_tx_out.decode_tx_out_bytes(good, 9)
-    with pytest.raises(DecoderErrorDeserialiseFailure, match="Script: .*expected int"):
+    with pytest.raises(DecoderErrorDeserialiseFailure, match="expected int"):
         conway_tx_out.decode_tx_out_bytes(bad, 9, offset=100)
 
 

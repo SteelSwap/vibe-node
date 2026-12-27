@@ -84,20 +84,10 @@ services:
       # VNODE-416 Phase 2B: bootstrap_praos_nonce_from_immutabledb is
       # deterministic (Step 3 cbor2pure race fix) and era-aware (VNODE-420).
       # bootstrap_ext_ledger_state + bootstrap_delegation_state still read
-      # /mithril/db/ledger/* for cold-start ledger state. By DEFAULT a legacy
-      # praos_state.json in /data/ is detected at boot, logged WARN, and
-      # ignored — but see VIBE_USE_LEGACY_PRAOS_ORACLE below, which is
-      # currently ON and re-enables that oracle (a known workaround).
+      # /mithril/db/ledger/* for cold-start ledger state. The node reads no
+      # nonce or stake oracle file (RUN-14, M7.8.18a).
       VIBE_MITHRIL_SNAPSHOT_PATH: "/mithril/db"
       VIBE_ERROR_LOG: "/results/errors.log"
-      # ROLLED BACK 2026-06-05: live flip exposed a chain-sync evolution bug —
-      # candidate_nonce freezes after epoch 1255→1256 transition, never refreshes
-      # across subsequent 63 epoch boundaries. Bootstrap anchor is correct
-      # (epoch 1254 = 25f66abf… matches Koios) but evolution diverges to
-      # 3e286ef3… by epoch 1256 and stays stuck — the same value that caused
-      # the June 3 forge rejection. The oracle was masking this. Re-enabled
-      # until the candidate-not-refreshing bug is rooted out.
-      VIBE_USE_LEGACY_PRAOS_ORACLE: "true"
       VIBE_STRICT_SYNC: "true"
     volumes:
       - vibe-preview-data:/data

@@ -34,7 +34,7 @@ from vibe.core.resource_registry import ExceptionInLinkedThread
 
 from .db_marker import DbMarkerError
 
-__all__ = ["ExitReason", "to_exit_reason"]
+__all__ = ["ExitReason", "is_storage_failure", "to_exit_reason"]
 
 
 class ExitReason(enum.Enum):
@@ -91,3 +91,35 @@ def to_exit_reason(error: BaseException) -> ExitReason:
     if isinstance(error, FsError):
         return _fs_error(error)
     return ExitReason.OTHER
+
+
+_STORAGE_EXIT_REASONS = frozenset(
+    {
+        ExitReason.DATABASE_CORRUPTION,
+        ExitReason.DISK_FULL,
+        ExitReason.INSUFFICIENT_PERMISSIONS,
+    }
+)
+
+
+def is_storage_failure(error: BaseException) -> bool:
+    """Whether ``error`` is a storage failure: one the legacy catch-alls must let out.
+
+    No Haskell counterpart: Haskell's ChainDB runners (``addBlockRunner``,
+    ``copyToImmutableDB``, ``snapshotRunner``, Storage/ChainDB/Impl/
+    Background.hs:161-210, 365-394, 670-719) catch nothing, so every failure
+    ends the node. The legacy stand-ins for those runners still catch
+    everything else (gap entry "Storage — the legacy block processor catches
+    every non-storage exception"); this predicate narrows them, and goes
+    with them in M7.6.9.
+
+    True for an error ``toExitReason`` classifies as ``DatabaseCorruption``,
+    ``DiskFull`` or ``InsufficientPermissions`` (the storage contract
+    classes, also inside ``ExceptionInLinkedThread``), and for a plain
+    ``OSError``: the legacy ImmutableDB does raw file I/O, and in Haskell
+    every such ``IOException`` reaches here as an ``FsError`` (``ioHasFS``),
+    which ends the node. Such an ``OSError`` is still ``Other`` to
+    :func:`to_exit_reason` (gap entry "``ExitReason`` classifies only the
+    contract storage errors").
+    """
+    return isinstance(error, OSError) or to_exit_reason(error) in _STORAGE_EXIT_REASONS

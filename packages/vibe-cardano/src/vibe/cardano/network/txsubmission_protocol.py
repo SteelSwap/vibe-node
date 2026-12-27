@@ -4,12 +4,14 @@ The protocol's states, messages, limits and codec are
 :mod:`vibe.cardano.network.txsubmission.codec`; the inbound side (the server
 that pulls transactions) is
 :mod:`vibe.cardano.network.txsubmission.inbound_v1`. What is left here is the
-client the peer manager and the initiator bundle run on mini-protocol 4. It
-answers the peer's requests through two callbacks; the node has no
-transactions to offer over node-to-node yet, so its callbacks announce none.
-It is not a port of Haskell's ``txSubmissionOutbound``
-(``ouroboros-network/lib/Ouroboros/Network/TxSubmission/Outbound.hs``); that
-port reads the mempool and is its own plan module.
+client the peer manager and the initiator bundle still run on
+mini-protocol 4. It answers the peer's requests through two callbacks, and
+the node's callbacks announce no transactions. It is not a port of Haskell's
+``txSubmissionOutbound``
+(``ouroboros-network/lib/Ouroboros/Network/TxSubmission/Outbound.hs``). That
+port now exists, with the ``txSubmissionClientPeer`` driver, in
+:mod:`vibe.cardano.network.txsubmission.outbound` (m7.7.11a); m7.7.11b swaps
+it in for this loop and deletes this module.
 
 Haskell's client peer is ``txSubmissionClientPeer``
 (``ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/TxSubmission2/

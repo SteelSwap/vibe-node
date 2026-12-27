@@ -1,0 +1,34 @@
+cabal-version: 3.0
+name: txsubmission-outbound-traces
+version: 0.1.0.0
+synopsis: Runs Haskell's own tx-submission outbound side and writes JSONL vectors (cardano-node 11.2.4)
+description:
+  m7.7.11a. Reads scripted request sequences (a mempool, a window and the
+  inbound's MsgRequestTxIds/MsgRequestTxs with mempool changes between
+  them) as JSON lines, runs ouroboros-network 2.1.1.0's txSubmissionOutbound
+  over Mempool.Simple in io-sim on each, and writes what the library
+  answers, one JSON line per case. A test oracle for vibe-node, not node
+  code. See ../README.md, "Tx-submission outbound traces".
+
+license: AGPL-3.0-only
+author: vibe-node contributors
+build-type: Simple
+
+executable txsubmission-outbound-traces
+  hs-source-dirs: app
+  main-is: Main.hs
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -threaded -rtsopts "-with-rtsopts=-N1"
+  -- Versions are pinned by ../cabal.project.freeze (the project file imports
+  -- it), not here. Every package is in the 11.2.4 build plan the oracle's
+  -- deps image holds.
+  build-depends:
+    aeson,
+    base,
+    bytestring,
+    containers,
+    contra-tracer,
+    io-classes:{io-classes, strict-stm},
+    io-sim,
+    ouroboros-network:{api, protocols, ouroboros-network},
+    text,

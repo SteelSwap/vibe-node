@@ -14,8 +14,10 @@ branch and mutation checks that need no vectors.
 from __future__ import annotations
 
 import hashlib
+import logging
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 from types import SimpleNamespace
@@ -32,7 +34,14 @@ from vibe.cardano.node.config import NodeConfig
 from vibe.cardano.node.forge_loop import forge_loop, leader_sigma
 from vibe.cardano.node.kernel import NodeKernel, NoHeldLedgerView
 
-from .test_forge_loop_gates import SLOT, _Lock, _TrailingFragment, _TrailingTip
+from .test_forge_loop_gates import (
+    SLOT,
+    _Lock,
+    _sole_pool_view,
+    _TrailingFragment,
+    _TrailingTip,
+)
+from .test_forge_loop_hotkey import _devnet_params, _Records
 from .test_node import _make_pool_keys
 
 #: A devnet pool's relative stake in Haskell's nesPd (epoch 2 of the Conway
@@ -128,7 +137,29 @@ def test_held_state_epochs_and_their_exits(monkeypatch: pytest.MonkeyPatch) -> N
         kernel.ledger_view(149)
 
 
-def _run_forge_loop(kernel: Any, keys: Any = None, seconds: float = 0.6) -> list[int]:
+class _ForgeRun(SimpleNamespace):
+    forged: list[int]
+    records: list[logging.LogRecord]
+    alive_at_end: bool
+
+    def slots(self, event: str) -> list[int]:
+        """The slots of the forge's ``event`` traces (``TraceLabelCreds`` records)."""
+        return [r.slot for r in self.records if getattr(r, "event", None) == event]  # type: ignore[attr-defined]
+
+
+def _run_forge_loop(
+    kernel: Any,
+    keys: Any = None,
+    seconds: float = 0.6,
+    during: Callable[[], None] | None = None,
+) -> _ForgeRun:
+    """The real forge loop on short slots, a tip trailing the clock by a slot.
+
+    The config carries the devnet ``CardanoProtocolParams``, so an elected slot
+    forges (as in test_forge_loop_hotkey) and reaches ``add_block_inline``:
+    a slot that forges nothing does so because of the view, not because the
+    block config is missing. ``during`` replaces the sleep.
+    """
     keys = keys if keys is not None else _make_pool_keys()
     start = datetime.now(UTC) - timedelta(seconds=100 * SLOT)
     config = NodeConfig(
@@ -139,13 +170,14 @@ def _run_forge_loop(kernel: Any, keys: Any = None, seconds: float = 0.6) -> list
         security_param=1,
         active_slot_coeff=0.999,
         system_start=start,
+        cardano_protocol_params=_devnet_params(129600, 62),
     )
     sc = SlotConfig(system_start=start, slot_length=SLOT, epoch_length=10_000)
     forged: list[int] = []
 
     def _add_block_inline(**kw: object) -> SimpleNamespace:
         forged.append(int(kw["slot"]))  # type: ignore[call-overload]
-        return SimpleNamespace(adopted=False)
+        return SimpleNamespace(adopted=False, rollback_depth=0)
 
     chain_db = SimpleNamespace(
         tip_tvar=_TrailingTip(sc, 1),
@@ -153,10 +185,16 @@ def _run_forge_loop(kernel: Any, keys: Any = None, seconds: float = 0.6) -> list
         immutable_db=SimpleNamespace(get_tip_hash=lambda: None, get_tip_slot=lambda: None),
         praos_nonce_tvar=SimpleNamespace(value=b"\x00" * 32),
         praos_state_tvar=None,
+        ledger_db=None,
         _lock=_Lock(),
         _tip=None,
         add_block_inline=_add_block_inline,
     )
+    log = _Records()
+    logger = logging.getLogger("vibe.cardano.node.forge_loop")
+    old_level = logger.level
+    logger.setLevel(logging.DEBUG)
+    logger.addHandler(log)
     shutdown = threading.Event()
     t = threading.Thread(
         target=forge_loop,
@@ -164,12 +202,20 @@ def _run_forge_loop(kernel: Any, keys: Any = None, seconds: float = 0.6) -> list
         kwargs={"chain_db": chain_db, "node_kernel": kernel},
         daemon=True,
     )
-    t.start()
-    time.sleep(seconds)
-    shutdown.set()
-    t.join(5)
-    assert not t.is_alive()
-    return forged
+    try:
+        t.start()
+        if during is None:
+            time.sleep(seconds)
+        else:
+            during()
+        alive = t.is_alive()
+        shutdown.set()
+        t.join(5)
+        assert not t.is_alive()
+    finally:
+        logger.removeHandler(log)
+        logger.setLevel(old_level)
+    return _ForgeRun(forged=forged, records=log.events(), alive_at_end=alive)
 
 
 def test_forge_loop_sigma_is_the_views_exact_individual_pool_stake(
@@ -190,27 +236,83 @@ def test_forge_loop_sigma_is_the_views_exact_individual_pool_stake(
         return False
 
     monkeypatch.setattr(leader, "check_leader_nat_value", capture)
-    assert (
-        _run_forge_loop(
-            SimpleNamespace(epoch_nonce=SimpleNamespace(value=b""), ledger_view=lambda _s: view),
-            keys,
-        )
-        == []
+    run = _run_forge_loop(
+        SimpleNamespace(epoch_nonce=SimpleNamespace(value=b""), ledger_view=lambda _s: view),
+        keys,
     )
+    assert run.forged == []
     assert seen
     assert all(type(s) is Fraction and s == DEVNET_SIGMA for s in seen)
 
 
-def test_forge_loop_forges_nothing_without_a_view() -> None:
-    """Mutation check: NoHeldLedgerView is TraceNoLedgerView; nothing is forged even
-    with a sigma-1 pool otherwise (the gates tests forge with that stake).
+def _sole_pool_kernel(keys: Any) -> SimpleNamespace:
+    """A kernel whose view holds only ``keys``' pool, at sigma 1: elected nearly every slot."""
+    pool_id = hashlib.blake2b(keys.cold_vk, digest_size=28).digest()
+    view = _sole_pool_view(pool_id)
+    kernel = SimpleNamespace(epoch_nonce=SimpleNamespace(value=b""), view=view)
+    kernel.ledger_view = lambda _slot: kernel.view
+    return kernel
+
+
+def test_the_harness_forges_with_a_sole_pool_view() -> None:
+    """Control: the same harness with a sigma-1 view forges, so the cases below that
+    forge nothing do so because of their view.
     """
+    keys = _make_pool_keys()
+    run = _run_forge_loop(_sole_pool_kernel(keys), keys)
+    assert run.forged
+    assert set(run.forged) <= set(run.slots("NodeIsLeader"))
+
+
+def test_forge_loop_forges_nothing_without_a_view() -> None:
+    """NoHeldLedgerView is TraceNoLedgerView, then exitEarly (Forge.hs:343-351):
+    no leadership check and nothing forged, with a sigma-1 pool's keys. The trace
+    keeps the reason in ``err``.
+    """
+    keys = _make_pool_keys()
 
     def no_view(slot: int) -> Any:
         raise NoHeldLedgerView(slot, "test")
 
     kernel = SimpleNamespace(epoch_nonce=SimpleNamespace(value=b""), ledger_view=no_view)
-    assert _run_forge_loop(kernel) == []
+    run = _run_forge_loop(kernel, keys)
+    assert run.forged == []
+    assert run.slots("NodeIsLeader") == []
+    assert run.slots("NodeNotLeader") == []
+    no_view_records = [r for r in run.records if getattr(r, "event", None) == "NoLedgerView"]
+    assert no_view_records
+    for r in no_view_records:
+        assert isinstance(r.err, NoHeldLedgerView)  # type: ignore[attr-defined]
+        assert r.err.slot == r.slot  # type: ignore[attr-defined]
+    assert run.slots("LedgerView") == []
+    assert run.alive_at_end
+
+
+def test_forge_loop_forges_again_once_a_view_is_held() -> None:
+    """``exitEarly`` ends only the slot (Forge.hs:343-351): after slots with no view,
+    the next slot with one is checked and forged, on the same thread.
+    """
+    keys = _make_pool_keys()
+    kernel = _sole_pool_kernel(keys)
+    held = kernel.ledger_view
+    missing: list[int] = []
+
+    def no_view(slot: int) -> Any:
+        missing.append(slot)
+        raise NoHeldLedgerView(slot, "test")
+
+    def during() -> None:
+        kernel.ledger_view = no_view
+        time.sleep(0.3)
+        kernel.ledger_view = held
+        time.sleep(0.5)
+
+    run = _run_forge_loop(kernel, keys, during=during)
+    assert missing
+    assert run.alive_at_end
+    assert run.forged
+    assert min(run.forged) > max(missing)
+    assert not set(run.forged) & set(missing)
 
 
 def test_forge_loop_never_leads_when_the_pool_is_absent() -> None:
@@ -219,4 +321,8 @@ def test_forge_loop_never_leads_when_the_pool_is_absent() -> None:
 
     view = PraosLedgerView(_pd({b"\xee" * 28: Fraction(1)}), 1100, 65536, ProtVer(10, 0))
     kernel = SimpleNamespace(epoch_nonce=SimpleNamespace(value=b""), ledger_view=lambda _s: view)
-    assert _run_forge_loop(kernel) == []
+    run = _run_forge_loop(kernel)
+    assert run.forged == []
+    assert run.slots("NodeIsLeader") == []
+    assert run.slots("NodeNotLeader")
+    assert run.slots("NodeNotLeader") == run.slots("LedgerView")

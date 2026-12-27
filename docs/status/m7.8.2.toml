@@ -1,0 +1,18 @@
+module = "m7.8.2"
+vnode = "VNODE-495"
+pr = [254]
+state = "merged"
+closes = []
+summary = "The LocalTxSubmission, LocalTxMonitor and LocalStateQuery Type and Codec, ported from Ouroboros.Network.Protocol.{LocalTxSubmission,LocalTxMonitor,LocalStateQuery}.{Type,Codec} at the 11.2.4 pins, as libraries in network/node_to_client/. Part a (VNODE-655, PR #254) ported the states, agency, messages and the payload-parametric codecs: LTS [0,tx]/[1]/[2,reject]/[3]; LTM tags 0-12 with MsgAcquire and MsgAwaitAcquire sharing [1], MsgReplyGetSizes as [10,[w32,w32,w32]] and MsgGetMeasures/MsgReplyGetMeasures, always LocalTxMonitor_V2; LSQ Acquire [0,pt]/[8]/[10], Acquired [1], Failure [2,0|1], ReAcquire [6,pt]/[9]/[11], a stateful codec, always LocalStateQuery_V2; the decode tables and cborg leniencies transcribed from each Codec.hs, the CDDL lane (23 strict xfails flipped) and a frozen live 11.2.4 LTM/LSQ/local chain-sync session. Part b (m7.8.2b) gives each codec Haskell's incremental-decoder behaviour: local_tx_submission_prefix_check, local_tx_monitor_prefix_check and local_state_query_prefix_check transcribe each decode case head by head (with decode_word8, decode_map_len, decode_string and decode_integer added to cbor_prefix.py and decodePoint from block_prefix.py), each codec exposes prefix_check, and the LTS and LSQ server peers frame with it, so a wrong key or network-layer token fails at once with DecoderFailure instead of waiting forever for the item to end, and a top-level [] waits for the key decodeWord reads past it; the LSQ peer now raises DecoderFailure for every decoder failure (Stateful.hs:127-128). Checked against the case tables parsed from the vendored Codec.hs (LTS 4, LTM 14, LSQ 12 branches over a 13 x 5 key/length grid), transcribed inner decoders, and every Haskell-produced N2C byte string in the repo passing whole and staying open at every proper prefix (the 72 frozen 11.2.4 session messages, the live MsgSubmitTx frames and answers, every CardanoNodeToClientVersion19 GenTx, GenTxId, ApplyTxErr, SlotNo, Query and Result golden in its message). The findings N2C-03, N2C-10 and LTM-CODEC are fixed in library form; they close live when the N2C wiring (m7.8.10b, m7.8.11, m7.8.12) switches the running servers to these codecs and deletes the flat pre-M7 network/local_txsubmission*.py, local_txmonitor*.py and local_statequery*.py, which still back the node. Devnet check pending: the live bad-prefix differential against cardano-node 11.2.4 over the Unix socket ([5, or a byte-string head then silence closes at once in LTS StIdle, LTM StIdle/StAcquired and LSQ StIdle/StAcquired; [] alone stays open), which also needs that wiring."
+
+[[evidence]]
+label = "part a: types, byte tables and decode tables of the three codecs against each Codec.hs, the CardanoNodeToClientVersion19 goldens and the cborg leniencies"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/node_to_client/test_n2c_protocol_codecs.py"
+
+[[evidence]]
+label = "part b: the prefix checks against the vendored Codec.hs case tables, the inner decoders, the live 11.2.4 sessions and submit frames, every N2C golden at every proper prefix, and the LTS and LSQ peers failing at once"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/node_to_client/test_n2c_codec_prefix.py"
+
+[[evidence]]
+label = "the frozen 11.2.4 LocalTxMonitor, LocalStateQuery and local chain-sync session"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/network/n2c_sessions.jsonl"

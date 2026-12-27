@@ -1,0 +1,302 @@
+{
+  "control_ok": true,
+  "format": 1,
+  "plan": {
+    "actions": [
+      {
+        "at": 0.0,
+        "label": "start",
+        "op": "start"
+      }
+    ],
+    "bridges": [],
+    "duration_s": 300.0,
+    "isolations": [],
+    "max_fork_s": 30.0,
+    "outages": [
+      [
+        "begin",
+        "start"
+      ]
+    ],
+    "params": {
+      "duration_s": 300.0
+    },
+    "partitions": [],
+    "scenario": "relay-steady",
+    "seed": 7,
+    "settle_bound_s": 120.0,
+    "settles": [
+      "start"
+    ]
+  },
+  "runs": {
+    "haskell": {
+      "bridge": [],
+      "converged": {
+        "after_s": 0.9,
+        "ok": true,
+        "probes": 1
+      },
+      "effects": [],
+      "events": {
+        "begin": {
+          "call": 0.0,
+          "done": 0.0
+        },
+        "end": {
+          "call": 300.032,
+          "done": 300.032
+        },
+        "start": {
+          "call": 0.0,
+          "done": 0.275
+        }
+      },
+      "exercised": true,
+      "genesis": {
+        "epoch_length": 500,
+        "f": "1/20",
+        "k": 5,
+        "slot_length_s": "1/10"
+      },
+      "images": {
+        "haskell-node-1": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+        "haskell-node-2": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+        "subject": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
+      },
+      "logs": {
+        "haskell-node-1": {
+          "hard": {},
+          "records": 10352,
+          "warning_or_above": {}
+        },
+        "haskell-node-2": {
+          "hard": {},
+          "records": 10350,
+          "warning_or_above": {}
+        },
+        "haskell-subject": {
+          "hard": {},
+          "records": 256,
+          "warning_or_above": {
+            "Warning ChainDB.LedgerEvent.Snapshot.ImplausibleSnapshotPolicy": 1,
+            "Warning Startup.DiffusionInit.InsecureLocalSocket.Permissions": 1,
+            "Warning Startup.WarningDevelopmentNodeToNodeVersions": 1
+          }
+        }
+      },
+      "ok": true,
+      "partition_risk": [],
+      "reasons": [],
+      "reported": {
+        "subject": {
+          "forks": 0,
+          "haskell-node-1": {
+            "head_moves": {
+              "advance": 76,
+              "advance_multi": 10,
+              "max_advance": 3,
+              "switch": 0
+            },
+            "last_tip": {
+              "block": 97,
+              "hash": "0xd47ea3eb0410257b9bc40e18fb181ca5eaa05607e063ee49b10e225ffd5f9b62",
+              "slot": 3419
+            }
+          },
+          "haskell-node-2": {
+            "head_moves": {
+              "advance": 76,
+              "advance_multi": 10,
+              "max_advance": 3,
+              "switch": 0
+            },
+            "last_tip": {
+              "block": 97,
+              "hash": "0xd47ea3eb0410257b9bc40e18fb181ca5eaa05607e063ee49b10e225ffd5f9b62",
+              "slot": 3419
+            }
+          },
+          "haskell-subject": {
+            "head_moves": {
+              "advance": 76,
+              "advance_multi": 10,
+              "max_advance": 3,
+              "switch": 0
+            },
+            "last_tip": {
+              "block": 97,
+              "hash": "0xd47ea3eb0410257b9bc40e18fb181ca5eaa05607e063ee49b10e225ffd5f9b62",
+              "slot": 3419
+            }
+          }
+        }
+      },
+      "rounds": 301,
+      "settle": [
+        {
+          "after": "start",
+          "bound_s": 120.0,
+          "settle_s": 1.736
+        }
+      ],
+      "windows": [
+        {
+          "forks": 0,
+          "ok": true,
+          "since": 2.0,
+          "until": 300.0,
+          "watchdog": true,
+          "window_classes": {
+            "control": {
+              "agreed": 298,
+              "failures": {},
+              "max_depth": 0,
+              "rounds": 298,
+              "unconfirmed": 0
+            }
+          }
+        }
+      ]
+    },
+    "vibe": {
+      "bridge": [],
+      "converged": {
+        "after_s": 0.9,
+        "ok": true,
+        "probes": 1
+      },
+      "effects": [],
+      "events": {
+        "begin": {
+          "call": 0.0,
+          "done": 0.0
+        },
+        "end": {
+          "call": 300.001,
+          "done": 300.001
+        },
+        "start": {
+          "call": 0.0,
+          "done": 0.555
+        }
+      },
+      "exercised": true,
+      "genesis": {
+        "epoch_length": 500,
+        "f": "1/20",
+        "k": 5,
+        "slot_length_s": "1/10"
+      },
+      "images": {
+        "haskell-node-1": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+        "haskell-node-2": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+        "subject": "sha256:de42f5722b12b9ea41af85c02e27b3e493cd6bba65a55e024d17a263bdf35730"
+      },
+      "logs": {
+        "haskell-node-1": {
+          "hard": {},
+          "records": 10431,
+          "warning_or_above": {}
+        },
+        "haskell-node-2": {
+          "hard": {},
+          "records": 10438,
+          "warning_or_above": {}
+        }
+      },
+      "ok": true,
+      "partition_risk": [],
+      "reasons": [],
+      "reported": {
+        "subject": {
+          "forks": 1,
+          "haskell-node-1": {
+            "head_moves": {
+              "advance": 98,
+              "advance_multi": 16,
+              "max_advance": 2,
+              "switch": 0
+            },
+            "last_tip": {
+              "block": 126,
+              "hash": "0x4e83cee47ac0de017344068ac60bdce940d7883d2a453a6659310899223396ac",
+              "slot": 3327
+            }
+          },
+          "haskell-node-2": {
+            "head_moves": {
+              "advance": 98,
+              "advance_multi": 16,
+              "max_advance": 2,
+              "switch": 0
+            },
+            "last_tip": {
+              "block": 126,
+              "hash": "0x4e83cee47ac0de017344068ac60bdce940d7883d2a453a6659310899223396ac",
+              "slot": 3327
+            }
+          },
+          "vibe-relay": {
+            "head_moves": {
+              "advance": 98,
+              "advance_multi": 16,
+              "max_advance": 2,
+              "switch": 0
+            },
+            "last_tip": {
+              "block": 126,
+              "hash": "0x4e83cee47ac0de017344068ac60bdce940d7883d2a453a6659310899223396ac",
+              "slot": 3327
+            }
+          }
+        },
+        "vibe_log": {
+          "forge_start": false,
+          "keyless_start": true,
+          "lines": 599,
+          "tracebacks": 0
+        }
+      },
+      "rounds": 301,
+      "settle": [
+        {
+          "after": "start",
+          "bound_s": 120.0,
+          "settle_s": 4.404
+        }
+      ],
+      "windows": [
+        {
+          "forks": 1,
+          "ok": true,
+          "since": 5.0,
+          "until": 300.0,
+          "watchdog": true,
+          "window_classes": {
+            "control": {
+              "agreed": 295,
+              "failures": {},
+              "max_depth": 0,
+              "rounds": 295,
+              "unconfirmed": 0
+            },
+            "vibe": {
+              "agreed": 295,
+              "failures": {},
+              "max_depth": 0,
+              "rounds": 295,
+              "unconfirmed": 0
+            }
+          }
+        }
+      ]
+    }
+  },
+  "scenario": "relay-steady",
+  "seed": 7,
+  "tool": "vibe.tools.oracle.scenarios",
+  "vibe_counts": true,
+  "vibe_ok": true
+}

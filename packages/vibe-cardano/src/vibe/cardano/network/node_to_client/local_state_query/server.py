@@ -62,6 +62,8 @@ from vibe.cardano.network.node_to_client.local_state_query.type import (
     Target,
 )
 from vibe.core.protocols.agency import ProtocolError
+from vibe.core.protocols.codec import CodecError
+from vibe.core.protocols.limits import DecoderFailure
 from vibe.core.protocols.runner import ChannelReader
 
 __all__ = [
@@ -169,19 +171,28 @@ async def run_local_state_query_server_peer(
     state (``decode stok f``, ``LocalStateQuery/Codec.hs:143-206``); each
     ``Yield`` is ``encode f msg`` (``Codec.hs:75-141``).
 
+    Each item is framed with the codec's ``prefix_check``, so a head that is
+    wrong for the state fails as soon as it arrives, as the incremental
+    ``cborg`` decoder does (``runDecoderWithChannel``, Stateful.hs:166-180).
+
     Raises:
-        DecoderFailure: The client's bytes are not one CBOR item, or the
-            channel ended.
-        CodecError: They are not a message of the current state.
+        DecoderFailure: The client's bytes are not a message of the current
+            state: not one CBOR item, a head the prefix check rejects, or a
+            failure of the full decode, including the query decoder's
+            (``Left failure -> throwIO (DecoderFailure tok failure)``,
+            Stateful.hs:127-128); or the channel ended.
         ProtocolError: A decoded message is not the client's in the state
             (unreachable with the LocalStateQuery codec, which decodes only
             the state's own messages).
     """
-    reader = ChannelReader(channel)
+    reader = ChannelReader(channel, prefix_check=codec.prefix_check)
 
     async def await_msg(stok: LocalStateQueryState, f: State) -> object:
         data = await reader.read(stok)
-        msg, rest = codec.decode(stok, f, data)
+        try:
+            msg, rest = codec.decode(stok, f, data)
+        except CodecError as exc:
+            raise DecoderFailure(stok, exc) from exc
         if rest:  # the reader framed exactly one item
             raise ProtocolError(f"LocalStateQuery: {len(rest)} bytes after one message")
         return msg

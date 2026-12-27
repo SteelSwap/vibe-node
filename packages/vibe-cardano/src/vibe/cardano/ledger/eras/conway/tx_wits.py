@@ -15,8 +15,10 @@ gets wrong are keys 0 to 2: its ``NativeScript`` takes a ``RequireMOf`` count ou
 of a ``WitVKey`` or ``BootstrapWitness`` as indefinite-length bytes. So
 :func:`check_tx_wits` decodes those keys with vibe's decoders over the original bytes
 (``dec_timelock`` of M7.1.6 for the scripts; M7.1.10b).
-The types below are the witness set's Haskell shape; :func:`decode_alonzo_tx_wits`
-stays a stub until a caller needs vibe's own witness-set value.
+The types below are the witness set's Haskell shape. vibe builds no witness-set value of
+its own: a transaction's witness set and a block's witness-set part are the fork's
+``TxWits`` (``tx.decode_conway_tx_wits``), so the M7.1.10 stub ``decode_alonzo_tx_wits``
+was deleted (M7.1.10c).
 
 Haskell counterpart (11.2.4 pins, ``W`` =
 vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxWits.hs).
@@ -127,23 +129,6 @@ class AlonzoTxWits:
 
 ConwayTxWits = AlonzoTxWits
 """Haskell: ``type TxWits ConwayEra = AlonzoTxWits ConwayEra``."""
-
-
-def decode_alonzo_tx_wits(d: Decoder) -> AlonzoTxWits:
-    """Decode a witness set, memoizing its bytes.
-
-    Version-gated: from 12 ``decodeSparseKeyed``, below 12 the ``SparseKeyed``
-    coder; both reject a repeated map key (``duplicateKey``,
-    vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Coders.hs:562-570)
-    and unknown keys. From 9 the vkey and bootstrap sets are non-empty lists with
-    an optional tag 258 whose duplicate elements are silently collapsed
-    (``Set.fromList``); from 12 duplicate elements are rejected; below 9 plain
-    lists (W:630-649).
-
-    Haskell: ``DecCBOR (Annotator (AlonzoTxWitsRaw era))`` (W:619-721) and the
-    ``Mem`` deriving for ``AlonzoTxWits`` (W:723-729).
-    """
-    raise NotImplementedError("m7.1.10 txwits-script-integrity")
 
 
 def _dec_wit_vkey(d: Decoder) -> None:

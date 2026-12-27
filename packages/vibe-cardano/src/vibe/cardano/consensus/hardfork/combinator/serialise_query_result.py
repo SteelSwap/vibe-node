@@ -1,4 +1,4 @@
-"""Node-to-client codec of the hard fork ``BlockQuery`` *results* (m7.8.12a).
+"""Node-to-client codec of the hard fork ``BlockQuery`` *results* (m7.8.12a; era results m7.8.13a).
 
 Haskell, at ouroboros-consensus 88ae3dbc (cardano-node 11.2.4), ``C`` =
 vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator:
@@ -26,9 +26,12 @@ only Cardano N2C version of 11.2.4):
 
 The era results inside a ``[result]``: Byron's ``encodeByronResult``
 (Byron/Ledger/Ledger.hs:567-576) is DEFER-LOW and raises
-``ByronBlockNotSupported``; Shelley through Conway are ``encodeShelleyResult``
-(Shelley/Ledger/Query.hs), which module m7.8.13 ports, so this hook raises
-``NotImplementedError`` naming it; Dijkstra raises ``UnsupportedEra``.
+``ByronBlockNotSupported``; Shelley through Conway are ``encodeShelleyResult``/
+``decodeShelleyResult`` (Shelley/Ledger/Query.hs:891-981, through
+``SerialiseBlockQueryResult (ShelleyBlock proto era)``,
+Shelley/Node/Serialisation.hs), :mod:`vibe.cardano.consensus.shelley.query_result`
+(m7.8.13a; the constructors a later m7.8.13 part ports raise
+``NotImplementedError`` there); Dijkstra raises ``UnsupportedEra``.
 """
 
 from __future__ import annotations
@@ -84,6 +87,10 @@ from vibe.cardano.consensus.ledger.query import (
     QueryHardForkQuery,
     QueryIfCurrent,
     SingleEraInfo,
+)
+from vibe.cardano.consensus.shelley.query_result import (
+    decode_shelley_result,
+    encode_shelley_result_into,
 )
 from vibe.cardano.serialization.ns import NS_ERA_COUNT
 
@@ -144,18 +151,16 @@ def encode_era_block_query_result_into(
     """``encodeBlockQueryResult`` of the era at ``era_index``, at its block version.
 
     Byron (``encodeByronResult``, Byron/Ledger/Ledger.hs:567-569) is DEFER-LOW;
-    Shelley through Conway are ``encodeShelleyResult`` (Shelley/Ledger/Query.hs,
-    via Shelley/Node/Serialisation.hs), module m7.8.13; Dijkstra is the upgrade
-    track.
+    Shelley through Conway are ``encodeShelleyResult v`` at the era's
+    ``ShelleyNodeToClientVersion`` (Shelley/Ledger/Query.hs:891-935, via
+    Shelley/Node/Serialisation.hs): :func:`encode_shelley_result_into`;
+    Dijkstra is the upgrade track.
     """
-    del e, version, query, result
     if era_index == CardanoEra.BYRON:
         raise ByronBlockNotSupported("query result")
     if era_index == DIJKSTRA_ERA_INDEX:
         raise UnsupportedEra(era_name(DIJKSTRA_ERA_INDEX))
-    raise NotImplementedError(
-        f"m7.8.13 implements encodeShelleyResult ({era_name(era_index)} query results)"
-    )
+    encode_shelley_result_into(e, version, CardanoEra(era_index), query, result)  # type: ignore[arg-type]
 
 
 def decode_era_block_query_result(
@@ -163,16 +168,15 @@ def decode_era_block_query_result(
 ) -> object:
     """``decodeBlockQueryResult`` of the era at ``era_index``; see :func:`encode_era_block_query_result_into`.
 
-    Byron's is ``decodeByronResult`` (Byron/Ledger/Ledger.hs:571-576).
+    Byron's is ``decodeByronResult`` (Byron/Ledger/Ledger.hs:571-576); Shelley
+    through Conway ``decodeShelleyResult v`` (Shelley/Ledger/Query.hs:937-981):
+    :func:`decode_shelley_result`.
     """
-    del d, version, query
     if era_index == CardanoEra.BYRON:
         raise ByronBlockNotSupported("query result")
     if era_index == DIJKSTRA_ERA_INDEX:
         raise UnsupportedEra(era_name(DIJKSTRA_ERA_INDEX))
-    raise NotImplementedError(
-        f"m7.8.13 implements decodeShelleyResult ({era_name(era_index)} query results)"
-    )
+    return decode_shelley_result(d, version, CardanoEra(era_index), query)  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------------------

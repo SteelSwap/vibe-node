@@ -12,10 +12,12 @@ duplicates cannot be closed under it; garbage collection, commit cleanup and
 ``close_db`` take the L1 write lock (lock order in
 :mod:`~vibe.cardano.storage.ledger_db.v2.locks`).
 
-Not in this module (plan module 6.4, snapshots and replay): ``tryTakeSnapshot``
-and the snapshot request queue, ``initialize``'s replay loop, and the
-``TestInternals`` snapshot operations. ``getHeaderStateHistory`` needs the
-ExtLedgerState header state and the HFC summary (m7.3.13) and is not generic.
+Snapshots (m7.6.4b): ``mkInitDb``'s ``initFromSnapshot`` opens a backend
+``StateRef`` from a snapshot, and the ``TestInternals`` take, wipe and truncate
+snapshots through the ``SnapshotManager``. ``initialize`` and its replay are in
+:mod:`vibe.cardano.storage.ledger_db.api`, the opener in
+:mod:`vibe.cardano.storage.ledger_db.open_db`. Not here yet (m7.6.4c):
+``tryTakeSnapshot``, the snapshot policy and the snapshot request queue.
 """
 
 from __future__ import annotations
@@ -27,6 +29,8 @@ from contextlib import contextmanager
 from typing import Any
 
 from vibe.cardano.consensus.block.real_point import RealPoint
+from vibe.cardano.storage.fs.api import AllowExisting, AppendMode, with_file
+from vibe.cardano.storage.ledger_db import snapshots as sn
 from vibe.cardano.storage.ledger_db.api import (
     Diff,
     DiskSnapshot,
@@ -71,9 +75,36 @@ from vibe.cardano.storage.ledger_db.v2.locks import LockLevel, ordered
 from vibe.cardano.storage.ledger_db.v2.publish import CellTxn, PublishCell
 from vibe.core.rwlock import RWLock
 
-__all__ = ["LedgerDBEnv", "V2InitDB", "V2LedgerDB", "V2TestInternals"]
+__all__ = [
+    "NO_SNAPSHOTS",
+    "LedgerDBEnv",
+    "NoSnapshotManagerError",
+    "V2InitDB",
+    "V2LedgerDB",
+    "V2TestInternals",
+]
 
-_NOT_YET = "ledger snapshots: plan module 6.4 (m7.6.4-ledgerdb-snapshots-replay)"
+_NOT_YET = "the snapshot policy and request queue: plan module 6.4c (m7.6.4c)"
+
+
+class NoSnapshotManagerError(Exception):
+    """vibe-only: a snapshot was taken on a LedgerDB built without a ``SnapshotManager``.
+
+    Haskell's ``mkInitDb`` always receives one; :data:`NO_SNAPSHOTS` stands in
+    for the test callers that build a LedgerDB without snapshots.
+    """
+
+
+def _refuse_take(_suffix: str | None, _st: Any) -> None:
+    raise NoSnapshotManagerError("this LedgerDB was built without a snapshot manager")
+
+
+NO_SNAPSHOTS: sn.SnapshotManager[Any] = sn.SnapshotManager(
+    list_snapshots=list,
+    delete_snapshot_if_temporary=lambda _ds: None,
+    take_snapshot=_refuse_take,
+)
+"""vibe-only: a ``SnapshotManager`` that lists nothing and refuses to take a snapshot."""
 
 
 class LedgerDBEnv[L]:
@@ -91,8 +122,10 @@ class LedgerDBEnv[L]:
         resources: Resources[L],
         get_volatile_suffix: GetVolatileSuffix,
         tracer: Callable[[Any], None],
+        has_fs: Any = None,
     ) -> None:
         self.seq: PublishCell[LedgerSeq[L]] = PublishCell(lseq)
+        self.has_fs = has_fs  # ``ldbHasFS``
         self.prev_applied: frozenset[RealPoint] = frozenset()
         self.prev_applied_lock = threading.Lock()
         self.next_forker_key = 0
@@ -211,6 +244,21 @@ class V2LedgerDB[L, Blk, Hdr]:
             if isinstance(st, (PointNotOnChain, PointTooOld)):
                 return st
             return StateRef(st.state, st.tables.duplicate())
+
+    @contextmanager
+    def _with_state_ref(
+        self, env: LedgerDBEnv[L], project: Callable[[LedgerSeq[L]], StateRef[L]]
+    ) -> Iterator[StateRef[L]]:
+        """``openStateRef``, then close the duplicated handle however the body ends.
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.withStateRef`` (V2.hs:623-633), at ``t ~ Solo``.
+        """
+        st = self._open_state_ref(env, project)
+        assert isinstance(st, StateRef)
+        try:
+            yield st
+        finally:
+            st.tables.close()
 
     def _open_state_ref_at_target(
         self, env: LedgerDBEnv[L], target: int | Target
@@ -365,8 +413,11 @@ class V2TestInternals[L, Blk]:
 
     __test__ = False
 
-    def __init__(self, ldb: V2LedgerDB[L, Blk, Any]) -> None:
+    def __init__(
+        self, ldb: V2LedgerDB[L, Blk, Any], snap_manager: sn.SnapshotManager[Any] = NO_SNAPSHOTS
+    ) -> None:
         self._ldb = ldb
+        self._snap_manager = snap_manager
 
     def _prune_ledger_seq(self, env: LedgerDBEnv[L]) -> None:
         close = env.seq.modify(prune_to_imm_tip_only)
@@ -380,12 +431,32 @@ class V2TestInternals[L, Blk]:
         cleanup()
 
     def wipe_ledger_db(self) -> None:
-        """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.wipeLedgerDB`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:369)."""
-        raise NotImplementedError(_NOT_YET)
+        """Delete every temporary snapshot (``destroySnapshots``); permanent ones stay.
+
+        Like Haskell's it does not look at the LedgerDB, so it works after close.
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.mkInternals`` ``wipeLedgerDB = destroySnapshots snapManager`` (V2.hs:219).
+        """
+        sn.destroy_snapshots(self._snap_manager)
 
     def take_snapshot_now(self, where: WhereToTakeSnapshot, suffix: str | None) -> None:
-        """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.takeSnapshotNOW`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:370)."""
-        raise NotImplementedError(_NOT_YET)
+        """Snapshot the anchor (``TakeAtImmutableTip``) or the tip (``TakeAtVolatileTip``) now.
+
+        The state's handle is duplicated for the write and closed afterwards
+        (``withStateRef``), so the handle count is unchanged. Nothing is
+        written at ``Origin`` or when the name is listed already.
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.mkInternals`` ``takeSnapshotNOW`` (V2.hs:209-218).
+        """
+        env = self._ldb.env
+
+        def select(lseq: LedgerSeq[L]) -> StateRef[L]:
+            if where is WhereToTakeSnapshot.TakeAtImmutableTip:
+                return lseq.anchor_handle()
+            return lseq.current_handle()
+
+        with self._ldb._with_state_ref(env, select) as st:
+            self._snap_manager.take_snapshot(suffix, st)
 
     def push(self, state: L, diffs: Diff) -> None:
         """Push on the tip, commit, and prune to the tip only.
@@ -413,8 +484,23 @@ class V2TestInternals[L, Blk]:
             self._prune_ledger_seq(env)
 
     def truncate_snapshots(self) -> None:
-        """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.implIntTruncateSnapshots`` (V2.hs:257-261)."""
-        raise NotImplementedError(_NOT_YET)
+        """Truncate the ``state`` file of every listed snapshot to zero bytes.
+
+        Only ``state``: ``tables`` and ``meta`` are kept. The file is opened
+        ``AppendMode AllowExisting``, so a snapshot without one gets an empty
+        ``state``.
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.implIntTruncateSnapshots`` (V2.hs:257-261), ``truncateSnapshots`` (V2.hs:220).
+        """
+        fs = self._ldb.env.has_fs
+
+        def truncate(ds: Any) -> None:
+            with with_file(
+                fs, sn.snapshot_to_state_path(ds), AppendMode(AllowExisting.ALLOW_EXISTING)
+            ) as h:
+                fs.h_truncate(h, 0)
+
+        sn.snapshots_map_m_(self._snap_manager, truncate)
 
     def close_ledger_db(self) -> None:
         """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.implCloseDB`` (V2.hs:443-459)."""
@@ -433,6 +519,8 @@ class V2InitDB[L, Blk]:
 
     ``project_ledger_state`` is ``ledgerState`` (``currentTip = ledgerState .
     current``); for a ledger type without the projection it is the identity.
+    ``snap_manager`` is the ``SnapshotManager`` ``mkInitDb`` receives; the
+    default (:data:`NO_SNAPSHOTS`) serves the callers that never snapshot.
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.mkInitDb`` (V2.hs:76-166).
     """
@@ -444,12 +532,15 @@ class V2InitDB[L, Blk]:
         get_volatile_suffix: GetVolatileSuffix,
         resources: Resources[L],
         project_ledger_state: Callable[[L], Any] = lambda s: s,
+        *,
+        snap_manager: sn.SnapshotManager[Any] = NO_SNAPSHOTS,
     ) -> None:
         self._args = args
         self._resolve = resolve_block
         self._get_volatile_suffix = get_volatile_suffix
         self._resources = resources
         self._project = project_ledger_state
+        self._snap_manager = snap_manager
 
     @property
     def _ops(self) -> ApplyBlock[L, Blk]:
@@ -464,8 +555,14 @@ class V2InitDB[L, Blk]:
     def init_from_snapshot(
         self, snapshot: DiskSnapshot
     ) -> SnapshotFailure | tuple[LedgerSeq[L], RealPoint]:
-        """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.initFromSnapshot`` (V2.hs:97-106), in ``mkInitDb``."""
-        res = self._resources.open_state_ref_from_snapshot(snapshot)
+        """``openStateRefFromSnapshot v2Tracer codec lgrHasFS res ds``, then a one-state ``LedgerSeq``.
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.initFromSnapshot`` (V2.hs:97-106), in ``mkInitDb``.
+        """
+        a = self._args
+        res = self._resources.open_state_ref_from_snapshot(
+            a.lgr_tracer, a.lgr_snapshot_codec, a.lgr_has_fs, snapshot
+        )
         if not isinstance(res, tuple):
             return res
         sr, pt = res
@@ -494,6 +591,8 @@ class V2InitDB[L, Blk]:
             self._resources,
             self._get_volatile_suffix,
             a.lgr_tracer,
+            a.lgr_has_fs,
         )
         ldb: V2LedgerDB[L, Blk, Any] = V2LedgerDB(env)
-        return ldb, V2TestInternals(ldb)
+        # ``implMkLedgerDb h snapManager``: the internals reach the manager.
+        return ldb, V2TestInternals(ldb, self._snap_manager)

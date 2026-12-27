@@ -21,6 +21,7 @@ sequenceDiagram
     Main->>Main: open ChainDB and ledger (legacy seam)
     Main->>DB: remove clean (only if it was there)
     Main->>Reg: with_registry: fork receive, serve, forge as linked threads
+    Note over Reg: the receive thread forks the block processors (ChainDB.addBlockRunner) and the snapshot loop (ChainDB.snapshotRunner) as linked tasks
     Note over Main: blocks until an exception
     Note over Main: from here on signals are dropped (GHC masks this path)
     alt SIGTERM / SIGINT / ordinary thread crash
@@ -45,8 +46,9 @@ sequenceDiagram
 | Full validation after an unclean stop | `ChainDbArgs.ensure_validate_all` | `maybeValidateAll` (Node.hs:516-522), `ensureValidateAll` (ChainDB/Impl/Args.hs:162-175) |
 | Which exceptions are corruption | `exit.to_exit_reason` | `toExitReason` (Node/Exit.hs:96-144) |
 | Threads | `NodeThreads.fork_linked_thread` on a `vibe.core.resource_registry` registry | `forkLinkedThread` in `initNodeKernel` and the diffusion layer |
+| ChainDB runner stand-ins | the block processors and the snapshot loop, forked by the receive thread with `NodeThreads.fork_linked_task`; their catch-alls let a storage failure out (`exit.is_storage_failure`) | `launchBgTasks`: `addBlockRunner`, `snapshotRunner` and the copy runner as `forkLinkedThread`s that catch nothing (ChainDB/Impl/Background.hs:107-143) |
 
-The node ends only by an exception. `SIGTERM` exits with status 0, `SIGINT` with the default `SIGINT` action, and a crashed thread with status 1 (`ExceptionInLinkedThread`), as a Haskell node does. Whether the `clean` marker is written depends only on whether the exception means database corruption: a `SIGTERM`, a `SIGINT` and an ordinary bug in a thread leave it; a `ChainDbFailure`, an ImmutableDB or VolatileDB `UnexpectedFailure` or a file-system error (other than a full disk or missing permissions) do not. After `kill -9` or a power loss there is no marker either, so the next start validates every ImmutableDB chunk and VolatileDB block.
+The node ends only by an exception. `SIGTERM` exits with status 0, `SIGINT` with the default `SIGINT` action, and a crashed thread or linked task with status 1 (`ExceptionInLinkedThread`), as a Haskell node does. A storage failure while storing a block, copying blocks to the ImmutableDB, writing a ledger snapshot or storing a forged block is such a crash (VNODE-711): it is no longer logged and skipped ([gap entry](../../../specs/gaps/storage.md#storage-the-legacy-block-processor-catches-every-non-storage-exception)). Whether the `clean` marker is written depends only on whether the exception means database corruption: a `SIGTERM`, a `SIGINT` and an ordinary bug in a thread leave it; a `ChainDbFailure`, an ImmutableDB or VolatileDB `UnexpectedFailure` or a file-system error (other than a full disk or missing permissions) do not. After `kill -9` or a power loss there is no marker either, so the next start validates every ImmutableDB chunk and VolatileDB block.
 
 The first exception decides both, as in Haskell, where the exit path runs in `catch` handlers with asynchronous exceptions masked. Once the main thread leaves its wait, a `SIGTERM` or `SIGINT` is logged and dropped (a second one kills the process), a thread that fails while it stops is logged instead of linked, and an error from closing the ChainDB is logged. So a corruption still ends with status 1 and no `clean` when `SIGTERM` arrives during the close, and `SIGTERM` still ends with status 0 and `clean` when a peer connection fails while it is torn down ([gap entry](../../../specs/gaps/block_production.md#kernel-node-threads-get-1-s-to-stop-on-the-shutdown-event-before-the-registry-cancels-them)).
 

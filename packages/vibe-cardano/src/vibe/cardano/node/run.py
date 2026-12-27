@@ -41,9 +41,10 @@ import logging
 import signal
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -61,6 +62,7 @@ from .config import NodeConfig
 from .db_lock import with_lock_db
 from .db_marker import check_db_marker
 from .db_root_fs import DbRootFS
+from .exit import is_storage_failure
 from .forge_loop import forge_loop
 from .inbound_server import (
     run_n2c_server as _run_n2c_server,
@@ -151,10 +153,10 @@ def _legacy_open_chain_db_and_ledger(config: NodeConfig, chain_db_args: ChainDbA
       layout branches: the ImmutableDB cutover (M7.2.7), then the ChainDB
       cutover (M7.6.9) with ``ChainDB.open_db``. The VolatileDB is already
       the Haskell-format port (M7.2.6), opened with ``NoValidation``;
-    * the Praos nonce cache, the ``VIBE_USE_LEGACY_PRAOS_ORACLE`` oracle and
-      the Mithril nonce bootstrap and volatile replay (RUN-14): the
-      ChainDB/LedgerDB system (M7.3.3 deletes the oracle branch, M7.3.14 the
-      nonce bootstrap, M7.6.9 the rest);
+    * the Praos nonce cache and the Mithril nonce bootstrap and volatile
+      replay: the ChainDB/LedgerDB system (M7.3.14 the nonce bootstrap,
+      M7.6.9 the rest). The env-gated legacy nonce oracle branch is gone
+      (RUN-14, M7.8.18a);
     * the Arrow ledger snapshot restore, the Mithril stake, delegation and
       protocol-parameter seeding and the ``replay_cred_stakes`` pass: the
       LedgerDB and ledger systems (M7.6.x, M7.3.16);
@@ -624,78 +626,22 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         config.security_param,
         config.active_slot_coeff,
     )
-    # B-2 Step 4: oracle retirement.
-    #
-    # Before B-2 we restored the per-epoch nonce from praos_state.json (a
-    # Koios-anchored oracle snapshot). After Step 3 (cbor2pure race fix) and
-    # Step 5 (2k checkpoint retention) the ImmutableDB bootstrap is
-    # deterministic and self-sufficient, so the oracle branch is removed.
-    #
-    # Migration: if the legacy praos_state.json file is still present from a
-    # previous deployment, log a loud WARNING and IGNORE it. The deterministic
-    # bootstrap below will recompute the nonce. A fresh praos_state.cache.json
-    # (v3 format) is written by ChainDB on the next checkpoint after boot.
-    import os
-
+    # No nonce oracle file (RUN-14, removed in M7.8.18a). Haskell's
+    # chain-dependent PraosState comes only from LedgerDB.initialize: a disk
+    # snapshot or genesis, then an ImmutableDB replay (ouroboros-consensus
+    # Storage/LedgerDB/API.hs:532-653 at 88ae3dbc). checkIsLeader takes
+    # eta0 from praosStateEpochNonce of that state (Protocol/Praos.hs:426).
+    # The computed cache and the Mithril bootstrap below are vibe's own
+    # derivations of that state; M7.6.9 replaces them with the LedgerDB.
     from vibe.cardano.consensus.praos_state import PraosState
-
-    _legacy_oracle_path = db_path / PraosState.LEGACY_FILENAME
-    _legacy_oracle_loaded = False
-    if _legacy_oracle_path.exists():
-        if os.environ.get("VIBE_USE_LEGACY_PRAOS_ORACLE", "").lower() == "true":
-            # Env-gated escape hatch (Phase 2B-C). A previous deployment's
-            # Koios-anchored v2 oracle snapshot is being re-asserted as the
-            # nonce source. This OVERRIDES both the v3 cache AND the Mithril
-            # bootstrap. Use only when the deterministic bootstrap is known
-            # to be wrong (e.g. cbor2pure regression, ImmutableDB era-7
-            # walk stop) and you have a trusted v2 praos_state.json to
-            # fall back on.
-            try:
-                _legacy_praos = PraosState.load_legacy_v2(_legacy_oracle_path)
-                chain_db._ledger_seq._anchor_state = _legacy_praos
-                chain_db._ledger_seq._checkpoints.clear()
-                # Publish full state alongside bytes so candidate/evolving
-                # nonces are visible to downstream consumers.
-                chain_db.praos_state_tvar._write(_legacy_praos)
-                chain_db.praos_nonce_tvar._write(_legacy_praos.epoch_nonce)
-                logger.warning(
-                    "VIBE_USE_LEGACY_PRAOS_ORACLE=true — using legacy %s "
-                    "as authoritative nonce source (epoch=%d, "
-                    "epoch_nonce=%s, window=%s); overriding both the v3 "
-                    "cache and the Mithril bootstrap",
-                    _legacy_oracle_path,
-                    _legacy_praos.current_epoch,
-                    _legacy_praos.epoch_nonce.hex(),
-                    _legacy_praos.randomness_stabilisation_window,
-                )
-                _mithril_praos_state = None  # skip Mithril bootstrap
-                _legacy_oracle_loaded = True
-            except Exception as exc:
-                logger.error(
-                    "VIBE_USE_LEGACY_PRAOS_ORACLE=true but legacy file at "
-                    "%s failed to load (%s); falling back to deterministic "
-                    "bootstrap",
-                    _legacy_oracle_path,
-                    exc,
-                )
-        else:
-            logger.warning(
-                "Pre-Step-4 oracle file detected at %s — safe to delete; "
-                "bootstrap is now self-sufficient. Ignoring. "
-                "(Set VIBE_USE_LEGACY_PRAOS_ORACLE=true to force-load it.)",
-                _legacy_oracle_path,
-            )
 
     # Try to restore the deterministic cache (praos_state.cache.json). This is
     # written by ChainDB after every block — a node that was cleanly running
     # B-2 code before a restart can short-circuit the ImmutableDB replay by
     # picking up where it left off. If the file is missing or older than the
     # current PERSIST_VERSION, fall through to the Mithril bootstrap.
-    #
-    # If the env-gated legacy oracle was just loaded, skip the cache entirely —
-    # the oracle is authoritative for this boot.
     _cache_path = db_path / PraosState.PERSIST_FILENAME
-    if _cache_path.exists() and not _legacy_oracle_loaded:
+    if _cache_path.exists():
         try:
             _cached_praos = PraosState.load(_cache_path)
             if _cached_praos is None:
@@ -928,6 +874,13 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
     elif _db_empty and config.protocol_info is not None:
         pinfo = config.protocol_info
         node_kernel.set_ext_ledger_state(pinfo.pinfo_config.ledger, pinfo.pinfo_init_ledger)
+        # Interim (M7.3.16b, Elder-approved): the epoch-boundary hook's input
+        # starts from the genesis stake, as the ledger's SNAP does. A failure
+        # leaves the copy unseeded: sigma 0 from epoch 2, as before M7.3.16b.
+        try:
+            seed_legacy_stake_copy_from_genesis(node_kernel, pinfo.pinfo_init_ledger)
+        except Exception as exc:
+            logger.error("Genesis seed of the legacy stake copy failed: %s", exc)
     _final_params = (
         _mithril_protocol_params if _mithril_protocol_params else config.protocol_params
     )
@@ -956,6 +909,144 @@ async def _legacy_async_init(config: NodeConfig) -> dict:
         "slot_clock": slot_clock,
         "ledger_db": ledger_db,
     }
+
+
+@dataclass(frozen=True, slots=True)
+class _LegacyPoolParams:
+    """A pool's parameters as the legacy stake copy's reader takes them (interim, M7.3.16b).
+
+    ``consensus/snap.mark_pool_distr`` reads exactly these five fields of a
+    ``DelegationState.pools`` value; the copy's other writers hold pycardano
+    ``PoolParams`` there, which only ``vibe.cardano.core_types`` and the legacy
+    modules may import. Deleted with :func:`seed_legacy_stake_copy_from_genesis`.
+
+    Haskell: the ``StakePoolParams`` fields ``sppVrf``, ``sppPledge``, ``sppCost``,
+    ``sppMargin`` and ``sppOwners`` (cardano-ledger-core State/StakePool.hs:461-473).
+    """
+
+    vrf_keyhash: bytes
+    pledge: int
+    cost: int
+    margin: Fraction
+    pool_owners: tuple[bytes, ...]
+
+
+def seed_legacy_stake_copy_from_genesis(node_kernel: Any, ext: Any) -> bool:
+    """Seed the kernel's legacy stake copy from the genesis ``ExtLedgerState`` (interim).
+
+    INTERIM (M7.3.16b, VNODE-746, Elder-approved 2026-12-26): deleted when the
+    ledger's own epoch boundary (M7.4.23a, M7.4.15b) runs on applied blocks and
+    the M7.4.25 / M7.6.9 cutover lands (owner m7.6.9 / S6 with m7.4.23a / S4b;
+    gate C2). Recorded in ``docs/specs/gaps/consensus.md`` ("an empty-DB start
+    seeds the legacy stake copy from pInfoInitLedger") and the milestones
+    S1/S3/S5 held-off table.
+
+    On an empty database the kernel holds ``pInfoInitLedger`` (M7.3.16), whose
+    ``nesPd`` gives the leader-check stake of epochs 0 and 1. From epoch 2 the
+    kernel's ledger view reads the pool distribution the epoch-boundary hook
+    (``NodeKernel.rotate_snapshots``) builds from the legacy copy
+    (``_cred_stakes``, ``_delegation_state``), which nothing else seeds on an
+    empty-DB start, so every pool's sigma was 0. This writes into the copy what
+    Haskell's SNAP reads at the next boundary (``snapTransition``: the mark is
+    ``snapShotFromInstantStake instantStake dState pState``, and NEWEPOCH installs
+    its ``calculatePoolDistr`` as ``nesPd`` one boundary later):
+
+    * ``_cred_stakes``: per credential, the instant stake (``instantStakeCredentialsL``)
+      plus the account balance of a registered credential, the sum
+      ``resolveActiveInstantStakeCredentials`` makes for a delegating account;
+    * ``_delegation_state.rewards``: every registered account with its balance
+      (the copy's registration index), ``delegations`` the accounts' pool
+      delegations, ``pools`` / ``future_pools`` / ``retiring`` the ``PState``'s,
+      each pool's ``stakePoolStateToStakePoolParams`` fields kept as
+      :class:`_LegacyPoolParams`, the fields the copy's reader
+      (``consensus/snap.mark_pool_distr``) takes.
+
+    The copy keeps only 28-byte credential hashes (``credential_hash``), as its
+    other writers do, and no pointer stake (``instantStakeCredentialsL`` only; the
+    copy's live path counts none either, Conway's rule). The copy has no reward accounting, so from the third
+    epoch after genesis its stake lacks the rewards the ledger credits at each
+    boundary (held off with the copy itself; ``docs/specs/gaps/consensus.md``).
+
+    A no-op (``False``) when the copy is already seeded (a Mithril bootstrap or a
+    replay wrote it) or the state is in Byron (no Shelley stake).
+
+    Haskell: Cardano.Ledger.Shelley.Rules.Snap.snapTransition
+    (vendor/cardano-ledger eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/Snap.hs:77-102);
+    Cardano.Ledger.State.SnapShots.snapShotFromInstantStake (SnapShots.hs:619-631);
+    Cardano.Ledger.State.Stake.resolveActiveInstantStakeCredentials (Stake.hs:220-246);
+    Cardano.Ledger.State.StakePool.stakePoolStateToStakePoolParams (StakePool.hs:310-328);
+    Ouroboros.Consensus.Cardano.Node.protocolInfoCardano's ``pInfoInitLedger``.
+
+    Returns:
+        ``True`` when the copy was seeded.
+    """
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.ledger.core.credential import credential_hash
+
+    hfs = ext.ledger_state
+    if hfs.era == CardanoEra.BYRON:
+        return False
+    ds = node_kernel._delegation_state
+    if node_kernel._cred_stakes or ds.delegations or ds.pools or ds.rewards:
+        logger.info("Legacy stake copy already seeded; the genesis seed is skipped")
+        return False
+    ls = hfs.current.current_state.shelley_ledger_state.nes_es.es_l_state
+    cert_state = ls.ls_cert_state
+
+    def pool_params(vrf: Any, pledge: Any, cost: Any, margin: Any, owners: Any) -> Any:
+        # stakePoolStateToStakePoolParams's fields, as the copy's reader takes them.
+        return _LegacyPoolParams(
+            vrf_keyhash=bytes(vrf),
+            pledge=pledge.un_coin,
+            cost=cost.un_coin,
+            margin=margin.unbound_rational(),
+            pool_owners=tuple(sorted(bytes(o) for o in owners)),
+        )
+
+    # Built aside and published at the end, so a failure leaves the copy unseeded.
+    cred_stakes: dict[bytes, int] = {}
+    for cred, coin in ls.ls_utxo_state.utxos_instant_stake.instant_stake_credentials.items():
+        h = credential_hash(cred)
+        cred_stakes[h] = cred_stakes.get(h, 0) + coin.un_compact_coin
+    rewards: dict[bytes, int] = {}
+    delegations: dict[bytes, bytes] = {}
+    for cred, acct in cert_state.dstate.ds_accounts.accounts_map.items():
+        h = credential_hash(cred)
+        balance = acct.balance.un_compact_coin
+        rewards[h] = balance
+        if balance:
+            cred_stakes[h] = cred_stakes.get(h, 0) + balance
+        if acct.stake_pool_delegation is not None:
+            delegations[h] = bytes(acct.stake_pool_delegation)
+    pstate = cert_state.pstate
+    pools = {
+        bytes(pool): pool_params(
+            sps.sps_vrf, sps.sps_pledge, sps.sps_cost, sps.sps_margin, sps.sps_owners
+        )
+        for pool, sps in pstate.ps_stake_pools.items()
+    }
+    future_pools = {
+        bytes(pool): pool_params(
+            spp.spp_vrf, spp.spp_pledge, spp.spp_cost, spp.spp_margin, spp.spp_owners
+        )
+        for pool, spp in pstate.ps_future_stake_pool_params.items()
+    }
+    retiring = {bytes(pool): int(epoch) for pool, epoch in pstate.ps_retiring.items()}
+    ds.rewards.update(rewards)
+    ds.delegations.update(delegations)
+    ds.pools.update(pools)
+    ds.future_pools.update(future_pools)
+    ds.retiring.update(retiring)
+    node_kernel._cred_stakes = cred_stakes
+    logger.info(
+        "Legacy stake copy seeded from the genesis ledger state (interim, M7.3.16b): "
+        "%d cred_stakes, %d accounts, %d delegations, %d pools",
+        len(cred_stakes),
+        len(ds.rewards),
+        len(ds.delegations),
+        len(ds.pools),
+    )
+    return True
 
 
 def _legacy_replay_cred_stakes(
@@ -1087,7 +1178,15 @@ async def _snapshot_loop(
     interval_slots: int,
     shutdown_event: asyncio.Event,
 ) -> None:
-    """Periodically snapshot the ledger for crash recovery."""
+    """Periodically snapshot the ledger for crash recovery.
+
+    The stand-in for Haskell's ``snapshotRunner`` (Storage/ChainDB/Impl/
+    Background.hs:365-394), a linked thread of the ChainDB's registry that
+    catches nothing: a storage failure (:func:`is_storage_failure`) is
+    re-raised, and ends the node through the linked task the receive thread
+    forks this loop as. Other errors are still logged until the LedgerDB
+    cutover deletes this loop (M7.6.9).
+    """
     interval_secs = interval_slots * getattr(
         getattr(slot_clock, "slot_config", None), "slot_length", 1.0
     )
@@ -1109,12 +1208,30 @@ async def _snapshot_loop(
                 utxo_count = getattr(ledger_db, "utxo_count", 0)
                 logger.info("Ledger snapshot at slot %d (%d UTxOs)", current, utxo_count)
             except Exception as exc:
+                if is_storage_failure(exc):
+                    raise
                 logger.warning("Snapshot failed: %s", exc)
 
 
 # ---------------------------------------------------------------------------
 # Thread 2: RECEIVE — block reception from peers
 # ---------------------------------------------------------------------------
+
+
+def _cancel_remaining_tasks(loop: asyncio.AbstractEventLoop) -> None:
+    """Cancel the loop's remaining tasks and wait for them, before it closes.
+
+    As ``asyncio.run`` does on exit. A linked task still pending when its loop
+    closed could no longer be cancelled when the registry closes (the loop
+    refuses the callback). A task that fails while it stops is logged by
+    ``NodeThreads.fork_linked_task`` once ``shutdown`` is set.
+    """
+    pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+    if not pending:
+        return
+    for task in pending:
+        task.cancel()
+    loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
 
 
 def _run_receive_thread(
@@ -1126,6 +1243,10 @@ def _run_receive_thread(
     slot_clock: Any,
     ledger_db: Any,
     peer_tip_tvar: Any = None,
+    fork_linked_task: Callable[
+        [asyncio.AbstractEventLoop, str, Coroutine[Any, Any, None]], asyncio.Task[None]
+    ]
+    | None = None,
 ) -> None:
     """Thread 2: block reception (peer_manager + outbound connections).
 
@@ -1133,9 +1254,21 @@ def _run_receive_thread(
     connects to Haskell peers, runs chain-sync clients, and
     block-fetch clients. Sets block_received_event when a new
     block is adopted.
+
+    ``fork_linked_task`` (``NodeThreads.fork_linked_task``) forks the
+    stand-ins for the ChainDB's background runners, the block processors and
+    the snapshot loop, as linked tasks of the node's registry, as Haskell's
+    ``launchBgTasks`` forks the runners with ``forkLinkedThread``
+    (Storage/ChainDB/Impl/Background.hs:107-143). Without it they are plain
+    tasks.
     """
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
+
+    def fork(label: str, coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        if fork_linked_task is None:
+            return loop.create_task(coro, name=label)
+        return fork_linked_task(loop, label, coro)
 
     # Phase 2B: expose this loop on node_kernel so the forge thread
     # can ``loop.call_soon_threadsafe`` post-adoption apply onto the
@@ -1161,6 +1294,7 @@ def _run_receive_thread(
             chain_db=chain_db,
             node_kernel=node_kernel,
             block_received_event=block_received_event,
+            fork_linked_task=fork,
         )
         if peer_tip_tvar is not None:
             peer_manager.peer_tip_block_no_tvar = peer_tip_tvar
@@ -1209,11 +1343,12 @@ def _run_receive_thread(
 
         await peer_manager.start()
 
-        # Snapshot loop runs on receive thread (needs slot_clock)
+        # Snapshot loop runs on receive thread (needs slot_clock); the label
+        # is snapshotRunner's (Background.hs:128-130).
         snapshot_interval = getattr(config, "snapshot_interval_slots", 2000)
-        asyncio.create_task(
+        fork(
+            "ChainDB.snapshotRunner",
             _snapshot_loop(ledger_db, slot_clock, snapshot_interval, async_shutdown),
-            name="snapshot-loop",
         )
 
         # Wait for shutdown
@@ -1228,6 +1363,7 @@ def _run_receive_thread(
         logger.error("Receive thread error: %s", exc, exc_info=True)
         raise
     finally:
+        _cancel_remaining_tasks(loop)
         loop.close()
         logger.info("Receive thread stopped")
 
@@ -1492,6 +1628,43 @@ class NodeThreads:
         self.registry.fork_linked_thread(label, run)
         self._stopped.append(stopped)
 
+    def fork_linked_task(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        label: str,
+        coro: Coroutine[Any, Any, None],
+    ) -> asyncio.Task[None]:
+        """Fork ``coro`` on ``loop`` as a linked task of the registry.
+
+        The asyncio twin of :meth:`fork_linked_thread`, with the same rule:
+        once ``shutdown`` is set, an exception is logged and not linked.
+        Cancellation is not a failure (the registry ignores a cancelled task).
+        Call it from a thread the registry forked, or from its loop.
+
+        Haskell: ``forkLinkedThread`` (resource-registry, ``RR:1431-1449``),
+        here through the vibe-only ``ResourceRegistry.fork_linked_task``.
+        """
+
+        async def run() -> None:
+            try:
+                await coro
+            except Exception as exc:
+                if not self.shutdown.is_set():
+                    raise
+                logger.warning(
+                    "Task %r failed while stopping (not linked: the node is already ending): %r",
+                    label,
+                    exc,
+                )
+
+        body = run()
+        try:
+            return self.registry.fork_linked_task(loop, label, body)
+        except BaseException:
+            body.close()
+            coro.close()
+            raise
+
     def stop(self, grace: float) -> None:
         """Set ``shutdown`` and wait up to ``grace`` seconds for the threads to end."""
         self.shutdown.set()
@@ -1642,9 +1815,14 @@ def _start_node_threads(config: NodeConfig, components: dict, threads: NodeThrea
     mempool, _mempool_ledger = open_node_mempool(threads.registry, config.protocol_params)
 
     # ChainSel: Haskell's addBlockRunner is a linked thread of the ChainDB's
-    # registry (Storage/ChainDB/Impl/Background.hs). The ChainDB cutover
-    # (M7.6.9) forks it on threads.registry; until then the legacy ChainDB
-    # starts its own thread here. It must run before anything adds a block.
+    # registry (Storage/ChainDB/Impl/Background.hs:107-143). The legacy block
+    # processors and the snapshot loop that stand in for the runners are
+    # linked tasks of threads.registry (the receive thread forks them, M7.2.8b),
+    # and a storage failure in them ends the node. Only the legacy ChainSel
+    # runner thread below is still the ChainDB's own unlinked thread: its
+    # per-block errors go back to the add_block caller, and the ChainDB cutover
+    # (M7.6.9) forks the real addBlockRunner on threads.registry. It must run
+    # before anything adds a block.
     chain_db.start_chain_sel_runner()
 
     threads.fork_linked_thread(
@@ -1658,6 +1836,7 @@ def _start_node_threads(config: NodeConfig, components: dict, threads: NodeThrea
             slot_clock,
             ledger_db,
             peer_tip_tvar,
+            threads.fork_linked_task,
         ),
     )
     threads.fork_linked_thread(

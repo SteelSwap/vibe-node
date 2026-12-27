@@ -20,8 +20,9 @@ The samples are built from the frozen ones, deterministically (:data:`EDITS`):
   stake distribution without a counter, another VRF key, another nonce, other
   active slot coefficients, other KES parameters including a ``Word`` wrap
   and an evolution far from 0, flipped bytes in the KES signature and the
-  opcert signature, and the header re-issued with opcert counter ``2^64 - 1``
-  for the ``Word64`` wrap of ``m + 1`` in the counter rule).
+  opcert signature, the header re-issued with opcert counter ``2^64 - 1``
+  for the ``Word64`` wrap of ``m + 1`` in the counter rule, and a last counter
+  seen of ``n + 1``, the smallest the counter rule rejects).
 
 File (``tests/conformance/vectors/consensus/gen-header-crafted/``):
 ``verdicts.jsonl.gz`` (gzipped as :func:`genheader_vectors.gzip_bytes` does)
@@ -212,6 +213,26 @@ def _counter_resigned(s: Sample, m: int, n: int) -> Sample:
     return Sample(dataclasses.replace(ctx, ocert_counters=counters), header, "NoMutation")
 
 
+def _counter_last_seen_n_plus_1(s: Sample) -> Sample:
+    """The last counter seen is the header's opcert counter plus one: ``m = n + 1``.
+
+    The rule is ``m <= n ?! CounterTooSmallOCERT m n`` (Praos.hs:648-652), so
+    this is the smallest ``m`` it rejects. Every frozen ``NoMutation`` sample
+    has ``m = n``, and Haskell's ``MutateCounterUnder`` draws its counter with
+    ``suchThat (> oldCounter)``, so no frozen sample sits on the boundary. The
+    header is unchanged: the KES window and both signatures pass, and only the
+    counter rule decides.
+    """
+    from vibe.cardano.binary.decoding import MAX_VERSION, decode_full_decoder
+    from vibe.cardano.protocol.praos.header import decode_header
+
+    h = decode_full_decoder(MAX_VERSION, "Header", decode_header, s.header)
+    n = h.body.ocert.n
+    if n >= _WORD64_MAX:
+        raise GenHeaderError("the opcert counter has no Word64 successor")
+    return _ctx(s, ocert_counters=((_cold_key_hash(s.context.cold_sign_key), n + 1),))
+
+
 #: ``edit -> (sources, function)``; ``sources`` is ``"mutated"`` (the 6,000
 #: mutated samples) or ``"accepted"`` (the 1,000 ``NoMutation`` ones).
 EDITS: dict[str, tuple[str, Callable[[Sample], Sample]]] = {
@@ -246,6 +267,8 @@ EDITS: dict[str, tuple[str, Callable[[Sample], Sample]]] = {
         "accepted",
         lambda s: _counter_resigned(s, _WORD64_MAX - 1, _WORD64_MAX),
     ),
+    # ``m <= n`` at its boundary: m = n + 1 is CounterTooSmallOCERT (Praos.hs:652).
+    "counter_last_seen_n_plus_1": ("accepted", _counter_last_seen_n_plus_1),
 }
 
 

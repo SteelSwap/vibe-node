@@ -25,6 +25,15 @@ ledger oracle, ``python -m vibe.tools.oracle.conway_block_vectors``):
   body key 6, empty certificates (with and without tag 258), a non-minimal or
   missing fee, an indefinite body, empty vkey witnesses, a repeated vkey witness,
   and auxiliary-data forms. vibe's block verdict must be Haskell's.
+* **Oracle verdicts on the part checks' mutation classes** (M7.1.10c, group
+  ``part-mutation``, 148 rows: 56 accepted, 92 refused), each inside a real Conway
+  transaction of the same blocks: a native script with a ``RequireMOf`` count past
+  ``Int`` or a negative or bignum slot at witness key 1, in the auxiliary data and in
+  a reference script; ``WitVKey`` and ``BootstrapWitness`` fields as indefinite-length
+  bytes; auxiliary data under tags 258, 260 and 55799; tag 55799 around the witness
+  set. vibe's block verdict must be Haskell's, and the checks switched off are caught.
+  The 24 rows with 2000- or 15,000-deep scripts are strict xfails on the fork
+  (VNODE-686; ``tests/conformance/divergences/serialization.toml``).
 * m7.1.12a's structural rows on the Conway bases (index ranges, counts, list heads),
   decoded again with the typed parts: the same outcome as with raw slices, which
   m7.1.12a checks against Haskell.
@@ -90,6 +99,10 @@ needs_goldens = pytest.mark.skipif(
 ROWS = [json.loads(line) for line in VECTORS.read_text().splitlines()]
 CHAIN = [r for r in ROWS if r["group"] == "chain"]
 MUTATIONS = [r for r in ROWS if r["group"] == "mutation"]
+PART_CHECKS = [r for r in ROWS if r["group"] == "part-mutation"]
+#: The 2000- and 15,000-deep native scripts: the pinned fork refuses them before any
+#: vibe code runs; strict xfails owned by the VNODE-686 repin (serialization.toml).
+DEEP = ("native_nested_2000_", "native_nested_15000_")
 
 
 @pytest.fixture(autouse=True)
@@ -287,6 +300,146 @@ def test_block_verdict_is_haskells(row: dict, corpus: dict[str, dict]) -> None:
         for t in conway_block_txs(got.block_body):  # type: ignore[arg-type]
             raw = t.body.original_bytes()
             assert bytes(t.tx_id()) == hashlib.blake2b(raw, digest_size=32).digest()
+
+
+# --- M7.1.10c: the part checks' mutation classes, block-level Haskell verdicts ----------
+
+
+def _part_verdict(data: bytes) -> tuple[bool, object]:
+    try:
+        return True, _strict(data)[1]
+    except DecoderError as e:
+        return False, e
+    except RecursionError as e:  # the fork's NativeScript on a deep script (held off)
+        return False, e
+
+
+def test_the_part_check_corpus_covers_the_classes() -> None:
+    """37 classes on each of the 4 base transactions; both verdicts (M7.1.10c)."""
+    from vibe.tools.oracle.conway_block_vectors import part_check_mutations
+
+    names = [n for n, *_ in part_check_mutations()]
+    assert len(names) == len(set(names)) == 37
+    assert [r["id"].rsplit("/", 1)[1] for r in PART_CHECKS] == names * 4
+    ok = sum(r["ok"] for r in PART_CHECKS)
+    assert (ok, len(PART_CHECKS) - ok) == (56, 92), (ok, len(PART_CHECKS))
+    verdict = {r["id"].rsplit("/", 1)[1]: r["ok"] for r in PART_CHECKS}
+    for place in ("wits", "aux", "out_ref"):
+        for name in ("mof_int_max", "start_word64_max", "nested_2000", "nested_15000"):
+            assert verdict[f"native_{name}_{place}"], (name, place)
+        for name in ("mof_int_max_plus_1", "mof_bignum", "start_negative", "expire_bignum"):
+            assert not verdict[f"native_{name}_{place}"], (name, place)
+    assert verdict["boot_ok"] and verdict["aux_tag_259"]
+    assert not any(verdict[n] for n in names if n.endswith(("_chunked", "55799", "258", "260")))
+
+
+@pytest.mark.parametrize("row", PART_CHECKS, ids=[r["id"] for r in PART_CHECKS])
+def test_part_check_verdict_is_haskells(row: dict, corpus: dict[str, dict]) -> None:
+    """The strict Conway block codec (``decode_disk_block_strict``) gives Haskell's block
+    verdict for each M7.1.10b mutation class inside a real block: a native script out of
+    ``Int`` / ``Word64`` at witness key 1, in the auxiliary data and in a reference
+    script; a ``WitVKey`` or ``BootstrapWitness`` field as indefinite-length bytes; the
+    auxiliary data under a tag other than 259; tag 55799 around the witness set.
+    """
+    ok, got = _part_verdict(bytes.fromhex(corpus[row["id"]]["cbor"]))
+    if ok != row["ok"]:
+        raise AssertionError(
+            f"vibe refuses, Haskell accepts: {got!r}"
+            if row["ok"]
+            else f"vibe accepts, Haskell refuses: {row['error']}"
+        )
+    if ok:
+        assert isinstance(got, lb.Block)
+        assert mk_shelley_block(got).shelley_block_header_hash.hex() == row["header_hash"]
+
+
+def _part_check_failures() -> set[str]:
+    """The classes (deep scripts aside) whose block verdict differs from Haskell's."""
+    from vibe.tools.oracle.conway_block_vectors import cases
+
+    by_id = {r["id"]: r for r in cases()}
+    bad = set()
+    for r in PART_CHECKS:
+        if r["id"].rsplit("/", 1)[1].startswith(DEEP):
+            continue
+        if _part_verdict(bytes.fromhex(by_id[r["id"]]["cbor"]))[0] != r["ok"]:
+            bad.add(r["id"].rsplit("/", 1)[1])
+    return bad
+
+
+#: The out-of-range native-script classes at witness key 1 and in the auxiliary data:
+#: refused by the fork's ``NativeScript`` itself since pycardano PR #22 (the repin onto
+#: fork main 796d8a8).
+NATIVE_OUT_OF_RANGE = frozenset(
+    f"native_{name}_{place}"
+    for name in ("mof_int_max_plus_1", "mof_bignum", "start_negative", "expire_bignum")
+    for place in ("wits", "aux")
+)
+
+#: The same classes in a reference script (the body's outputs).
+NATIVE_OUT_OF_RANGE_REF = frozenset(
+    f"native_{name}_out_ref"
+    for name in ("mof_int_max_plus_1", "mof_bignum", "start_negative", "expire_bignum")
+)
+
+#: Classes the repinned fork refuses on its own: since pycardano PR #19 (M7.1.4e: bytes
+#: are definite below version 12, tag 55799 is refused) and, since PR #22, the
+#: out-of-range native scripts. Haskell refuses them, and with vibe's second decode off
+#: the block verdict is still Haskell's, so vibe's checks are a second layer there (the
+#: VNODE-686 cleanup row, milestones.md S1/S3/S5).
+FORK_REFUSES = (
+    frozenset(
+        {
+            "vkey_key_chunked",
+            "vkey_sig_chunked",
+            "boot_key_chunked",
+            "boot_sig_chunked",
+            "boot_cc_chunked",
+            "boot_attrs_chunked",
+            "aux_tag_55799_map",
+            "aux_tag_55799_tag_259",
+            "wits_tag_55799",  # cbor2 drops the self-describe tag; the fork now refuses it
+        }
+    )
+    | NATIVE_OUT_OF_RANGE
+    | NATIVE_OUT_OF_RANGE_REF
+)
+
+
+@needs_goldens
+def test_part_checks_switched_off_change_no_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mutant: the witness-set and auxiliary-data part decoders without vibe's second
+    decode (the fork's verdict alone). Before the repin onto fork main 796d8a8 they
+    accepted the native scripts out of ``Int`` / ``Word64`` at witness key 1 and in the
+    auxiliary data, which Haskell's block decoder refuses; since pycardano PR #22 the
+    fork refuses them itself, so every class, :data:`FORK_REFUSES` included, keeps
+    Haskell's verdict without the checks.
+    """
+    fork_part = conway_tx._fork_part
+
+    def fork_only(d, label, decode, _check):  # type: ignore[no-untyped-def]
+        return fork_part(d, label, decode, lambda c: c.skip_well_formed())
+
+    verdict = {r["id"].rsplit("/", 1)[1]: r["ok"] for r in PART_CHECKS}
+    assert not any(verdict[n] for n in FORK_REFUSES)
+    monkeypatch.setattr(conway_tx, "_fork_part", fork_only)
+    assert _part_check_failures() == set()
+
+
+@needs_goldens
+def test_body_reference_script_check_switched_off_changes_no_verdict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mutant: the body part decoder without ``tx_out.check_native_script_ref``. The
+    out-of-range reference scripts it caught before the repin onto fork main 796d8a8
+    are refused by the fork's ``NativeScript`` itself (pycardano PR #22).
+    """
+    from vibe.cardano.ledger.eras.conway import tx_out
+
+    verdict = {r["id"].rsplit("/", 1)[1]: r["ok"] for r in PART_CHECKS}
+    assert not any(verdict[n] for n in NATIVE_OUT_OF_RANGE_REF)
+    monkeypatch.setattr(tx_out, "check_native_script_ref", lambda d: d.skip_well_formed())
+    assert _part_check_failures() == set()
 
 
 def test_m7_1_12a_rows_give_the_same_outcome_with_typed_parts() -> None:
@@ -529,16 +682,22 @@ def test_block_parts_give_the_whole_transactions_verdict() -> None:
     rows = _parts_vs_whole()
     differ = [(i, w, p) for i, w, p in rows if w != p]
     assert not differ, differ[:10]
-    # 942 well-formed records at the 11.2.4 pin: 541 accepted, 401 refused, all 119
-    # witness rows among them (79 refused).
+    # 942 well-formed records at the 11.2.4 pin, all 119 witness rows among them: 69
+    # refused (79 before the repin onto fork main 796d8a8; the 10 deep native-script
+    # rows are accepted now, as Haskell accepts them).
     assert len(rows) >= 900
     assert sum(1 for i, w, _ in rows if i.startswith("witness/")) == 119
-    assert sum(1 for i, w, _ in rows if i.startswith("witness/") and not w) >= 75
+    assert sum(1 for i, w, _ in rows if i.startswith("witness/") and not w) >= 65
 
 
-def test_block_parts_without_vibes_checks_would_differ(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Mutant: the part decoders without M7.1.10b's checks accept witness rows the
-    whole transaction (and Haskell) refuses.
+def test_block_parts_without_vibes_checks_give_the_same_verdict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mutant: the part decoders without M7.1.10b's checks. Before the repin onto fork
+    main 796d8a8 they accepted witness rows the whole transaction (and Haskell) refuses;
+    since pycardano PRs #19 and #22 the fork refuses them itself, so the parts still give
+    the whole transaction's verdict (the checks are the VNODE-686 cleanup row's second
+    layer).
     """
     fork_part = conway_tx._fork_part
 
@@ -547,4 +706,4 @@ def test_block_parts_without_vibes_checks_would_differ(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(conway_tx, "_fork_part", fork_only)
     differ = [i for i, w, p in _parts_vs_whole() if w != p]
-    assert any(i.startswith("witness/") for i in differ), differ
+    assert not differ, differ[:10]
