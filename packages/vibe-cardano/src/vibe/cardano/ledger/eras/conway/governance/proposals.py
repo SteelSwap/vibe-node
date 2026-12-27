@@ -677,7 +677,7 @@ def decode_prev_gov_action_ids(d: Decoder) -> GovRelation[GovPurposeId | None]:
 def encode_proposals(proposals: Proposals) -> bytes:
     """``EncCBOR (Proposals era)``: ``encCBOR (toPrevGovActionIds roots, omap)``.
 
-    The ``OMap`` is ``encodeStrictSeq`` of its values in order (Strict.hs:422-423).
+    The ``OMap`` is ``encodeStrictSeq`` of its values in order (Strict.hs:423-424).
 
     Haskell: Proposals.hs:385-388.
     """
@@ -702,7 +702,7 @@ def decode_proposals(d: Decoder) -> Proposals:
 
     The pair is ``decodeTuple 2`` (a definite 2-element list below version 12,
     vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/DecCBOR.hs:297-309);
-    the ``OMap`` is ``decodeOMap`` (Data/OMap/Strict.hs:425-433): a list in which a
+    the ``OMap`` is ``decodeOMap`` (Data/OMap/Strict.hs:426-435): a list in which a
     repeated action id fails ("Final number of elements ...").
 
     Haskell: Proposals.hs:390-391.

@@ -160,7 +160,7 @@ class ShelleyGenesisStaking:
     ``sgs_stake`` a staking key hash to the pool key hash; both ``ListMap``s,
     in key order.
 
-    Haskell: ``ShelleyGenesisStaking`` (Genesis.hs:170-188, 526-531).
+    Haskell: ``ShelleyGenesisStaking`` (Genesis.hs:169-188, 526-531).
     """
 
     sgs_pools: tuple[tuple[KeyHash, StakePoolParams], ...]

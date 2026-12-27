@@ -284,7 +284,7 @@ class STS:
 
 
 class Rule(Protocol):
-    """The clauses available inside a rule (``Rule sts rtype a``, Extended.hs:310-357).
+    """The clauses available inside a rule (``Rule sts rtype a``, Extended.hs:324-360).
 
     Transition rules are written as ``def rule(r: Rule) -> State``. Each
     method below is one Haskell combinator; the interpreter decides, as

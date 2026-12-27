@@ -98,7 +98,7 @@ class UpgradeConwayPParams:
 
 @dataclass(frozen=True, slots=True)
 class ConwayExtraConfig:
-    """``ConwayExtraConfig {cecDelegs, cecInitialDReps}`` (Genesis.hs:87-103).
+    """``ConwayExtraConfig {cecDelegs, cecInitialDReps}`` (Genesis.hs:63-70, 78-103).
 
     ``cec_delegs`` is ``InjectionData (Credential Staking) Delegatee``,
     ``cec_initial_dreps`` ``InjectionData (Credential DRepRole) DRepState``.
