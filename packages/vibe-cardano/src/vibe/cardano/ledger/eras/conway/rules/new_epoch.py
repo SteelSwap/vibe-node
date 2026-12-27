@@ -18,10 +18,12 @@ also takes) it pulses the DRep pulser once and re-predicts next epoch's paramete
 (``nesRu``: none, ``Complete``, or ``Pulsing``, which is completed first with the reward
 pulser's ``completeRupd``, M7.4.15b), runs EPOCH
 (``rules.epoch.epoch_transition``) and builds the result with the two functions above.
-The gov state must be the typed ``ConwayGovState``; an undecoded or store-held one
-raises ``NotImplementedError("m7.4.3-conway-gov-types")`` (the caller types it first,
-e.g. ``consensus.shelley.snapshot_codec.with_typed_gov_state``). Nothing on the live
-node's accept/reject path calls this module before checkpoint C2.
+The gov state may be held in any of the ``NewEpochState`` codec's three forms: the
+typed ``ConwayGovState``, an undecoded term, or the state store's
+``StoredPulserGovState``; the rule first takes its typed view
+(``governance.state.typed_conway_gov_state``, M7.4.3), and the result holds the typed
+record. Nothing on the live node's accept/reject path calls this module before
+checkpoint C2.
 
 Haskell (cardano-ledger 8af7a3a9): ``Cardano.Ledger.Conway.Rules.NewEpoch.newEpochTransition``
 (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/NewEpoch.hs:133-188;
@@ -54,9 +56,6 @@ __all__ = [
     "new_epoch_transition",
     "update_rewards",
 ]
-
-#: A gov state that is not the typed ``ConwayGovState`` (undecoded, or store-held).
-_GOV_TYPES_OWNER = "m7.4.3-conway-gov-types"
 
 
 def new_epoch_pool_distr(es0: EpochState) -> PoolDistr:
@@ -127,12 +126,16 @@ def new_epoch_transition(globals_: Globals, nes: NewEpochState, e_no: int) -> Ne
 
     Haskell: Cardano.Ledger.Conway.Rules.NewEpoch.newEpochTransition (NewEpoch.hs:133-188).
     """
+    from vibe.cardano.ledger.eras.conway.governance.state import typed_conway_gov_state
     from vibe.cardano.ledger.eras.conway.rules import epoch as epoch_rule
     from vibe.cardano.ledger.eras.shelley.reward_update import Complete, Pulsing
 
     # TRC (_, nes@(NewEpochState eL _ bcur es0 ru _ _), eNo)
+    gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+    gov0 = typed_conway_gov_state(gov)
+    if gov0 is not gov:  # the typed view of an undecoded or store-held gov state
+        nes = _with_gov_state(nes, gov0)
     e_l, es0, ru = nes.nes_el, nes.nes_es, nes.nes_ru
-    gov0 = _typed_gov_state(es0)
     if e_no != e_l + 1:  # eNo /= succ eL (:161)
         return _with_gov_state(nes, _non_boundary_gov_state(gov0))
     # es1 <- case ru of (:168-174)
@@ -153,19 +156,6 @@ def new_epoch_transition(globals_: Globals, nes: NewEpochState, e_no: int) -> Ne
     es2 = epoch_rule.epoch_transition(globals_, es1, e_no)
     # pd' = ssStakeMarkPoolDistr (esSnapshots es0) (:178), and the result (:180-188)
     return new_epoch_boundary_state(nes, e_no, es0, es2)
-
-
-def _typed_gov_state(es: EpochState) -> ConwayGovState:
-    """The epoch state's gov state, which must be the typed ``ConwayGovState``.
-
-    The ``NewEpochState`` codec holds it undecoded (``UndecodedGovState``) or, on the
-    state store, as a ``StoredPulserGovState``; neither has the pulser or the proposals
-    as values, so this raises the owner's ``NotImplementedError`` before any work.
-    """
-    gov = es.es_l_state.ls_utxo_state.utxos_gov_state
-    if not hasattr(gov, "cgs_drep_pulsing_state"):
-        raise NotImplementedError(_GOV_TYPES_OWNER)
-    return gov
 
 
 def _non_boundary_gov_state(gov: ConwayGovState) -> ConwayGovState:

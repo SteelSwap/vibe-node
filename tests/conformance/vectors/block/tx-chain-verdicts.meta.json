@@ -1,0 +1,139 @@
+{
+  "cases": 379,
+  "chain": "devnet-conway-tx-chain",
+  "control": [
+    {
+      "block": 5,
+      "digests": {
+        "epoch": "0",
+        "ext_ledger_state": "12577dead7b459d9e2b92703d4e45755dcfc09f7479927003c7cc0faff9edb56",
+        "gov_state": "a1b3c2d2def2dc1a7a2369d96a4d04997de4beefab21bd06f720bb2ab277da27",
+        "pool_distr": "830ba11b2f141a7f0bac0fe45976c1b1c42226e2a9b4bf30ff4e0408007221cb",
+        "pparams": "9fc1736e0c077f4949d6fbeb72d9c3e479ce0f611fcf5883dd7d26f08c721329",
+        "praos_state": "6edd5908c4f297fabae2a6db3953e29a4e5a5cbe9a74ce56f218665f6be449b2",
+        "utxo": "3bed2d11134b39c80ac90ad5768bb248db6b9d67777f7559f3e68e2905b4a6c5"
+      },
+      "digests_equal": {
+        "ext_ledger_state": true,
+        "gov_state": true,
+        "pool_distr": true,
+        "pparams": true,
+        "praos_state": true,
+        "utxo": true
+      },
+      "slot": 171,
+      "snapshot": "171_db-analyser",
+      "tip_equal": true
+    },
+    {
+      "block": 30,
+      "digests": {
+        "epoch": "1",
+        "ext_ledger_state": "321db2ae2bc99bafc2391acf175113c59fb88c0604afa1d8679582ffc1daca25",
+        "gov_state": "8b5fc70b621487bb5bab7139c02b6667bd4d486ec8637b5d81b6748818e6046f",
+        "pool_distr": "830ba11b2f141a7f0bac0fe45976c1b1c42226e2a9b4bf30ff4e0408007221cb",
+        "pparams": "9fc1736e0c077f4949d6fbeb72d9c3e479ce0f611fcf5883dd7d26f08c721329",
+        "praos_state": "7eb7be05b9bbcb85b64918cb9dcc540b9bddfdd6422676cae9b48cfa6f5a08f8",
+        "utxo": "3bed2d11134b39c80ac90ad5768bb248db6b9d67777f7559f3e68e2905b4a6c5"
+      },
+      "digests_equal": {
+        "ext_ledger_state": true,
+        "gov_state": true,
+        "pool_distr": true,
+        "pparams": true,
+        "praos_state": true,
+        "utxo": true
+      },
+      "slot": 746,
+      "snapshot": "746_db-analyser",
+      "tip_equal": true
+    },
+    {
+      "block": 54,
+      "digests": {
+        "epoch": "2",
+        "ext_ledger_state": "298643bbfd498c8a94a80cc35076e6454ba5306d66b0bf40aa3f89445f876704",
+        "gov_state": "50f5e14b9fe203e7f9142e64e1ddfd59196441f35c19b4f797b071d25d54a666",
+        "pool_distr": "55e3f49dcef037afc1b30b5ac459c1f7991f8d3aa8f28eaabff50840ce6d866b",
+        "pparams": "9fc1736e0c077f4949d6fbeb72d9c3e479ce0f611fcf5883dd7d26f08c721329",
+        "praos_state": "5d878f4b33dbe764e0e9e5405c65c6c093de54f9a96711490f2e3b30d0edf320",
+        "utxo": "3bed2d11134b39c80ac90ad5768bb248db6b9d67777f7559f3e68e2905b4a6c5"
+      },
+      "digests_equal": {
+        "ext_ledger_state": true,
+        "gov_state": true,
+        "pool_distr": true,
+        "pparams": true,
+        "praos_state": true,
+        "utxo": true
+      },
+      "slot": 1214,
+      "snapshot": "1214_db-analyser",
+      "tip_equal": true
+    },
+    {
+      "block": 63,
+      "digests": {
+        "epoch": "2",
+        "ext_ledger_state": "b3e7dce8e562cfafcbfe12d6393cc7fed6e3cdbc145d5342308ee6116106cca4",
+        "gov_state": "50f5e14b9fe203e7f9142e64e1ddfd59196441f35c19b4f797b071d25d54a666",
+        "pool_distr": "55e3f49dcef037afc1b30b5ac459c1f7991f8d3aa8f28eaabff50840ce6d866b",
+        "pparams": "9fc1736e0c077f4949d6fbeb72d9c3e479ce0f611fcf5883dd7d26f08c721329",
+        "praos_state": "3153a723f296ac2bfe3295de16866260962ea0dc41c103a0a6ece9b60c591ca6",
+        "utxo": "3bed2d11134b39c80ac90ad5768bb248db6b9d67777f7559f3e68e2905b4a6c5"
+      },
+      "digests_equal": {
+        "ext_ledger_state": true,
+        "gov_state": true,
+        "pool_distr": true,
+        "pparams": true,
+        "praos_state": true,
+        "utxo": true
+      },
+      "slot": 1462,
+      "snapshot": "1462_db-analyser",
+      "tip_equal": true
+    }
+  ],
+  "counts": {
+    "body_indefinite": {
+      "accepted": 0,
+      "rejected": 58
+    },
+    "duplicate": {
+      "accepted": 0,
+      "rejected": 63
+    },
+    "foreign_body": {
+      "accepted": 0,
+      "rejected": 7
+    },
+    "kes_flip": {
+      "accepted": 0,
+      "rejected": 63
+    },
+    "orphan": {
+      "accepted": 0,
+      "rejected": 62
+    },
+    "valid": {
+      "accepted": 63,
+      "rejected": 0
+    },
+    "valid-reapply": {
+      "accepted": 63,
+      "rejected": 0
+    }
+  },
+  "foreign_body": {
+    "chunk": "30380",
+    "entry": 0,
+    "sha256": "3de7bae4c148d7920d6fa939a6e7ea551e0af43fea336998bf7288778e02cde1",
+    "source": "packages/vibe-cardano/tests/fixtures/haskell-db/preview/immutable"
+  },
+  "oracle": {
+    "image_id": "sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060",
+    "target": "cardano-node 11.2.4"
+  },
+  "verdicts_sha256": "8d4d87835e6b4a0af99660a8e0882c89e77eab6f9abdc1d5148e803b290a53bd"
+}

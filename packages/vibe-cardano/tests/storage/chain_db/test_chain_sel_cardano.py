@@ -13,7 +13,8 @@ over a real VolatileDB (in-memory file system) and the 6.3b V2 LedgerDB on
 * the telescope's past-era bounds from a Haskell preview ledger snapshot
   (``tests/conformance/vectors/consensus/hfc-telescope``), so
   ``mkHeaderWithTime`` and ``slotToEpoch'`` run over Haskell's summary;
-* the era ledger is the reapply-only placeholder (until M7.4.25) and the
+* the era ledger is the test fake ``EnvelopeOnlyEraLedger`` (M7.4.25's rename
+  of the reapply-only placeholder) and the
   ledger view comes from the golden ``LedgerState_Conway``, whose
   ``maxBlockHeaderSize`` is 0: the preview blocks are seeded as previously
   applied (Haskell applied them), so ChainSel's ``validateFork`` reapplies
@@ -84,7 +85,6 @@ from vibe.cardano.consensus.hardfork.combinator.protocol_chain_sel import (
     HardForkTiebreakerView,
     OneEraReasonForSwitch,
 )
-from vibe.cardano.consensus.hardfork.combinator.reapply_only import ReapplyOnlyEraLedger
 from vibe.cardano.consensus.hardfork.combinator.state import (
     Current,
     HardForkState,
@@ -161,6 +161,7 @@ from vibe.cardano.storage.ledger_db.v2.in_memory import InMemoryArgs
 from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs
 from vibe.cardano.storage.volatile_db.impl import open_db as open_volatile_db
 from vibe.cardano.storage.volatile_db.types import mk_blocks_per_file
+from vibe.cardano.testing.fakes.era_ledger import EnvelopeOnlyEraLedger
 from vibe.cardano.testing.fakes.fs import SimHasFS
 
 pytestmark = pytest.mark.golden
@@ -182,9 +183,9 @@ CONWAY_HEADER_VERSION = 9
 
 
 @pytest.fixture(autouse=True)
-def _reapply_only_conway() -> Iterator[None]:
-    """The Conway era ledger is the reapply-only placeholder until M7.4.25."""
-    with hfl.with_era_ledgers({CONWAY: ReapplyOnlyEraLedger("Conway")}):
+def _envelope_only_conway() -> Iterator[None]:
+    """The Conway era ledger is the envelope-only test fake (M7.4.25's rename of the placeholder)."""
+    with hfl.with_era_ledgers({CONWAY: EnvelopeOnlyEraLedger("Conway")}):
         yield
 
 

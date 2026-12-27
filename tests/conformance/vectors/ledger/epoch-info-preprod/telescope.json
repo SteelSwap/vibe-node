@@ -1,0 +1,99 @@
+{
+  "network": "preprod",
+  "protocol_magic": 1,
+  "tip": {
+    "slot": 79315141,
+    "block_no": 3018265,
+    "hash": "8d6f7a3f22ba3b8ae49c06f5b81b3872aad6c05c01d2d0457a2eb974e1a68bd6"
+  },
+  "epoch": 187,
+  "eras": [
+    {
+      "era": "Byron",
+      "start": {
+        "slot": 0,
+        "epoch": 0,
+        "time_s": 0
+      },
+      "end": {
+        "slot": 86400,
+        "epoch": 4,
+        "time_s": 1728000
+      }
+    },
+    {
+      "era": "Shelley",
+      "start": {
+        "slot": 86400,
+        "epoch": 4,
+        "time_s": 1728000
+      },
+      "end": {
+        "slot": 518400,
+        "epoch": 5,
+        "time_s": 2160000
+      }
+    },
+    {
+      "era": "Allegra",
+      "start": {
+        "slot": 518400,
+        "epoch": 5,
+        "time_s": 2160000
+      },
+      "end": {
+        "slot": 950400,
+        "epoch": 6,
+        "time_s": 2592000
+      }
+    },
+    {
+      "era": "Mary",
+      "start": {
+        "slot": 950400,
+        "epoch": 6,
+        "time_s": 2592000
+      },
+      "end": {
+        "slot": 1382400,
+        "epoch": 7,
+        "time_s": 3024000
+      }
+    },
+    {
+      "era": "Alonzo",
+      "start": {
+        "slot": 1382400,
+        "epoch": 7,
+        "time_s": 3024000
+      },
+      "end": {
+        "slot": 3542400,
+        "epoch": 12,
+        "time_s": 5184000
+      }
+    },
+    {
+      "era": "Babbage",
+      "start": {
+        "slot": 3542400,
+        "epoch": 12,
+        "time_s": 5184000
+      },
+      "end": {
+        "slot": 68774400,
+        "epoch": 163,
+        "time_s": 70416000
+      }
+    },
+    {
+      "era": "Conway",
+      "start": {
+        "slot": 68774400,
+        "epoch": 163,
+        "time_s": 70416000
+      },
+      "end": null
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+    "committee": {
+        "keyHash-7f4543f995392695b1580ed835126ac78bf69614c8fb909146d516f3": {
+            "expiration": null,
+            "hotCredsAuthStatus": {
+                "contents": {
+                    "keyHash": "fd073ad940ac478c2a5f69318812130db1a9c2910007db8dc0c49570"
+                },
+                "tag": "MemberAuthorized"
+            },
+            "nextEpochChange": {
+                "tag": "ToBeEnacted"
+            },
+            "status": "Unrecognized"
+        },
+        "keyHash-c7ba4545c60d2bd87cdf0a0cba113738b3aa92b7c372c6f4ebfa7e01": {
+            "expiration": null,
+            "hotCredsAuthStatus": {
+                "contents": {
+                    "keyHash": "55f3008959d04e6c87b720d36a881ada0cb84155434be4c3c3ed703a"
+                },
+                "tag": "MemberAuthorized"
+            },
+            "nextEpochChange": {
+                "tag": "ToBeEnacted"
+            },
+            "status": "Unrecognized"
+        },
+        "keyHash-f67e797e71dd23d97faa1a90c5983284b6b088eb04ed9718d494f591": {
+            "expiration": null,
+            "hotCredsAuthStatus": {
+                "contents": {
+                    "keyHash": "1afb764a0aa8eb9f374005773309e91c5705a4437939e2e8f627b392"
+                },
+                "tag": "MemberAuthorized"
+            },
+            "nextEpochChange": {
+                "tag": "ToBeEnacted"
+            },
+            "status": "Unrecognized"
+        }
+    },
+    "epoch": 1,
+    "threshold": 0
+}

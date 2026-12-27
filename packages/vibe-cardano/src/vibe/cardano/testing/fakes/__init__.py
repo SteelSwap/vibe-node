@@ -24,8 +24,11 @@ Fake                                      Owner (contract PR)                   
 ``FakeLedgerOracle`` (recorded answers)   m7.0.2-haskell-oracle-toolbox         ``oracle.py``
 ``FakeQueryAnswerer`` (recorded answers)  m7.8.0a-contracts-n2c                 ``n2c.py``
 ``FakeClock``                             m7.3.0b-contracts-hfc                 ``clock.py``
+``EnvelopeOnlyEraLedger`` (no rules)      m7.4.25-shelley-ledger-glue           ``era_ledger.py``
 ========================================  ====================================  =====================================
 
 Fakes import only contract modules (and the stdlib), so a consumer's unit
-test never pulls in another system's implementation.
+test never pulls in another system's implementation. One exception:
+``era_ledger.py`` builds the Shelley ledger state values it returns, so it
+imports their types from ``vibe.cardano.consensus.shelley.ledger``.
 """

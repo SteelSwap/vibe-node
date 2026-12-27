@@ -38,6 +38,8 @@ import zlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 import cbor2
 
@@ -52,10 +54,14 @@ from vibe.cardano.ledger.core.plutus.cost_models import (
     mk_cost_model_lazy,
 )
 from vibe.cardano.ledger.core.plutus.language import Language
+from vibe.cardano.ledger.core.state.utxo import UTxO
 from vibe.cardano.ledger.core.tx_in import decode_tx_in
 from vibe.cardano.ledger.core.tx_out import pack_tx_in, tx_out_from_wire
 from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
 from vibe.cardano.ledger.eras.conway.tx_out import decode_tx_out_bytes
+
+if TYPE_CHECKING:
+    from vibe.cardano.ledger.eras.conway.tx import ConwayTx
 
 ROOT = Path(__file__).resolve().parents[5]
 DEVNET = ROOT / "tests/conformance/vectors/ledger/devnet-conway"
@@ -149,11 +155,20 @@ def _crc_of_concat(state: bytes, tables: bytes) -> int:
 
 @dataclass
 class Snapshot:
-    """A derived snapshot on disk, and the inputs vibe needs for the same transactions."""
+    """A derived snapshot on disk, and the inputs vibe needs for the same transactions.
+
+    ``utxo`` holds the decoded wire outputs; :attr:`state_utxo` is the ledger's view of
+    the same entries, the compact in-state outputs the oracle's snapshot holds (UTXOS
+    and ``collectPlutusScriptsWithContext`` read this one, M7.4.9b).
+    """
 
     path: Path
     pparams: ConwayPParams
     utxo: dict[TxIn, TxOut]
+
+    @property
+    def state_utxo(self) -> UTxO:
+        return UTxO(MappingProxyType({k: tx_out_from_wire(v) for k, v in self.utxo.items()}))
 
 
 def original_pparams() -> ConwayPParams:
@@ -483,3 +498,11 @@ def build_tx(spec: TxSpec, pparams: ConwayPParams, signers: Sequence[Key] = (KEY
 def facade_tx(tx_bytes: bytes) -> Tx:
     """The facade ``Tx`` of the bytes, as vibe's translation reads it."""
     return Tx.from_cbor(tx_bytes, protocol_version=9)
+
+
+def conway_tx(tx_bytes: bytes) -> ConwayTx:
+    """The ledger's ``ConwayTx`` of the bytes (``decCBOR`` at ``eraProtVerLow`` 9), as UTXOS has it."""
+    from vibe.cardano.binary.decoding import decode_full_decoder
+    from vibe.cardano.ledger.eras.conway.tx import decode_conway_tx
+
+    return decode_full_decoder(CONWAY, "Tx", decode_conway_tx, tx_bytes)

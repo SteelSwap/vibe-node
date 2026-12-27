@@ -38,10 +38,17 @@ vibe's decoder (m7.1.9), runs it through vibe's CERTS and GOV inside the test-on
 stand-in on ``pre`` and must give the same verdict, the same failures as bytes in the same
 order, and the same post-state bytes.
 
+A second, separately frozen set (``--set order``, tests/conformance/vectors/ledger/
+govcert-order/, wave V) holds :data:`ORDER_CASES`: an account's ``UnRegDepositTxCert`` and
+``RegDepositTxCert`` in both orders in one transaction, valid and failing (the card's
+``[UnReg, Reg]`` and ``[Reg, UnReg]`` differential; DELEG, Conway Rules/Deleg.hs). Frozen
+sets are never rewritten, so new cases go into a new set.
+
 Usage (needs the oracle image, see infra/ledger-oracle/README.md)::
 
     python -m vibe.tools.oracle.govcert_vectors --run     # compute and freeze
     python -m vibe.tools.oracle.govcert_vectors --check   # recompute, compare bytes
+    python -m vibe.tools.oracle.govcert_vectors --set order --run
 """
 
 from __future__ import annotations
@@ -66,6 +73,7 @@ LEDGER = REPO / "tests/conformance/vectors/ledger"
 FIXTURE = LEDGER / "devnet-conway"
 VECTORS = LEDGER / "govcert"
 META = VECTORS / "meta.json"
+VECTORS_ORDER = LEDGER / "govcert-order"
 PVS = (9, 10, 11)
 
 E = gv.E  # the epoch of the ticked state (slot 1350)
@@ -237,6 +245,8 @@ def balance(case: dict[str, Any]) -> tuple[int, int]:
                 deposits += DREP_DEPOSIT
             case "unregdrep":
                 refunds += s[2]
+    if "refunds" in case:  # set where a certificate refunds other than the above
+        refunds = case["refunds"]
     return deposits + GOV_DEPOSIT * len(case.get("props", [])), refunds
 
 
@@ -580,10 +590,39 @@ CASES: list[tuple[str, dict[str, Any]]] = [
 ]
 
 
+#: Account registration orderings in one transaction (DELEG, Conway Rules/Deleg.hs): the
+#: ``[UnReg, Reg]`` and ``[Reg, UnReg]`` differential of M7.4.11's card. ``s1`` (no
+#: balance, delegated to ``d1``), ``s3`` (no balance, to ``d2``) and ``s4`` (4 ADA, no
+#: DRep) are registered; ``n2`` is not. (Three identical certificates in one transaction
+#: are not a case: the certificates' ``OSet`` rejects a duplicate at decoding.)
+ORDER_CASES: list[tuple[str, dict[str, Any]]] = [
+    ("u01-unreg-then-reg", _c(["unreg", "s1", K], ["reg", "s1", K])),
+    ("u02-reg-then-unreg-new", _c(["reg", "n2", K], ["unreg", "n2", K])),
+    # an unregistered account's UnReg refunds nothing (``lookupDeposit`` fails)
+    ("u03-unreg-unregistered-then-reg", _c(["unreg", "n2", K], ["reg", "n2", K], refunds=0)),
+    ("u04-reg-registered-then-unreg", _c(["reg", "s1", K], ["unreg", "s1", K])),
+    ("u05-unreg-with-balance-then-reg", _c(["unreg", "s4", K], ["reg", "s4", K])),
+    ("u06-unreg-then-reg-expired-drep", _c(["unreg", "s3", K], ["reg", "s3", K])),
+    (
+        "u07-unreg-reg-then-delegate",
+        _c(["unreg", "s1", K], ["reg", "s1", K], ["deleg", "s1", ["key", "d1"]]),
+    ),
+    ("u08-unreg-then-reg-wrong-deposit", _c(["unreg", "s1", K], ["reg", "s1", K + 1])),
+    ("u09-unreg-wrong-refund-then-reg", _c(["unreg", "s1", K - 1], ["reg", "s1", K])),
+]
+
+SETS: dict[str, tuple[Path, list[tuple[str, dict[str, Any]]]]] = {
+    "govcert": (VECTORS, CASES),
+    "order": (VECTORS_ORDER, ORDER_CASES),
+}
+
+
 # -- running the oracle -----------------------------------------------------------------------
 
 
-def compute(image: str | None = None) -> tuple[dict[int, dict[str, Any]], str, object]:
+def compute(
+    image: str | None = None, cases: Sequence[tuple[str, dict[str, Any]]] = CASES
+) -> tuple[dict[int, dict[str, Any]], str, object]:
     """Every case at every protocol version: ``{pv: {"pre": bytes, "rows": [...]}}``."""
     from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
     from vibe.tools.oracle.ledger import SubprocessLedgerOracle, require_freezable
@@ -609,7 +648,7 @@ def compute(image: str | None = None) -> tuple[dict[int, dict[str, Any]], str, o
                 if pre_nes.nes_el != E:
                     raise ValueError(f"the ticked state is in epoch {pre_nes.nes_el}, not {E}")
                 rows = []
-                for name, case in CASES:
+                for name, case in cases:
                     tx = build_tx(case, pv)
                     a = oracle.apply_tx_detailed(t, tx, intervene=True)
                     row: dict[str, Any] = {
@@ -650,8 +689,11 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--run", action="store_true", help="compute every case and freeze it")
     g.add_argument("--check", action="store_true", help="recompute and compare with the vectors")
     p.add_argument("--image", help="oracle image (default: VIBE_LEDGER_ORACLE_IMAGE or the pin)")
+    p.add_argument("--set", choices=sorted(SETS), default="govcert", help="the vector set")
     args = p.parse_args(argv)
-    got, iid, target = compute(args.image)
+    vectors, cases = SETS[args.set]
+    meta_path = vectors / "meta.json"
+    got, iid, target = compute(args.image, cases)
     files = {
         f"pv{pv}/{f}": data
         for pv, v in got.items()
@@ -661,11 +703,11 @@ def main(argv: list[str] | None = None) -> int:
         bad = [
             f
             for f, data in files.items()
-            if not (VECTORS / f).exists() or (VECTORS / f).read_bytes() != data
+            if not (vectors / f).exists() or (vectors / f).read_bytes() != data
         ]
-        meta = json.loads(META.read_text())
+        meta = json.loads(meta_path.read_text())
         print(
-            f"{len(CASES)} cases x {len(PVS)} PVs; image {iid} "
+            f"{len(cases)} cases x {len(PVS)} PVs; image {iid} "
             f"(frozen with {meta['oracle']['image_id']})"
         )
         if bad:
@@ -673,13 +715,13 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print("every vector agrees")
         return 0
-    if META.exists():
+    if meta_path.exists():
         raise SystemExit(
-            f"{VECTORS.relative_to(REPO)} is frozen; frozen vectors are never rewritten"
+            f"{vectors.relative_to(REPO)} is frozen; frozen vectors are never rewritten"
         )
     for f, data in files.items():
-        (VECTORS / f).parent.mkdir(parents=True, exist_ok=True)
-        (VECTORS / f).write_bytes(data)
+        (vectors / f).parent.mkdir(parents=True, exist_ok=True)
+        (vectors / f).write_bytes(data)
     summary = {
         f"pv{pv}": {
             "accepted": sum(r["accepted"] for r in v["rows"]),
@@ -691,12 +733,12 @@ def main(argv: list[str] | None = None) -> int:
         "oracle": {"image_id": iid, "target": target},
         "fixture": str(FIXTURE.relative_to(REPO)),
         "pvs": list(PVS),
-        "cases": [name for name, _ in CASES],
+        "cases": [name for name, _ in cases],
         "summary": summary,
         "sha256": {f: hashlib.sha256(data).hexdigest() for f, data in files.items()},
     }
-    META.write_text(json.dumps(meta, indent=2) + "\n")
-    print(f"froze {len(CASES)} cases x {len(PVS)} PVs into {VECTORS.relative_to(REPO)}: {summary}")
+    meta_path.write_text(json.dumps(meta, indent=2) + "\n")
+    print(f"froze {len(cases)} cases x {len(PVS)} PVs into {vectors.relative_to(REPO)}: {summary}")
     return 0
 
 

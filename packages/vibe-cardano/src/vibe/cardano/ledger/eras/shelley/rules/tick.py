@@ -67,10 +67,6 @@ __all__ = [
     "validating_tick_transition",
 ]
 
-#: A gov state that is neither the typed ``ConwayGovState`` nor ``ShelleyGovState``.
-_GOV_TYPES_OWNER = "m7.4.3-conway-gov-types"
-
-
 # ---------------------------------------------------------------------------
 # Events
 # ---------------------------------------------------------------------------
@@ -167,17 +163,22 @@ def solidify_next_epoch_pparams(
 
 
 def _with_future_pparams(nes: NewEpochState, future: Any) -> NewEpochState:
-    """``nes & newEpochStateGovStateL . futurePParamsGovStateL .~ future``."""
+    """``nes & newEpochStateGovStateL . futurePParamsGovStateL .~ future``.
+
+    An undecoded or store-held gov state is set through its typed Conway view
+    (``typed_conway_gov_state``, M7.4.3), as ``future_pparams_epoch_state`` read it as
+    Conway's; the result holds the typed record.
+    """
     es = nes.nes_es
     ls = es.es_l_state
     us = ls.ls_utxo_state
     gov = us.utxos_gov_state
-    if hasattr(gov, "cgs_future_pparams"):
-        gov2 = dataclasses.replace(gov, cgs_future_pparams=future)
-    elif hasattr(gov, "sgs_future_pparams"):
+    if hasattr(gov, "sgs_future_pparams"):
         gov2 = dataclasses.replace(gov, sgs_future_pparams=future)
     else:
-        raise NotImplementedError(_GOV_TYPES_OWNER)
+        from vibe.cardano.ledger.eras.conway.governance.state import typed_conway_gov_state
+
+        gov2 = dataclasses.replace(typed_conway_gov_state(gov), cgs_future_pparams=future)
     us2 = dataclasses.replace(us, utxos_gov_state=gov2)
     ls2 = dataclasses.replace(ls, ls_utxo_state=us2)
     return dataclasses.replace(nes, nes_es=dataclasses.replace(es, es_l_state=ls2))

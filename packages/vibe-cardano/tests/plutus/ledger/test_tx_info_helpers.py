@@ -134,6 +134,9 @@ def test_slot_to_posix_time_truncates_and_takes_both_system_starts() -> None:
     assert secs == Fraction(1666656000123456, 1_000_000)
     assert slot_to_posix_time(ei, start, 3) == PV1.POSIXTime(1666656003123)
     assert slot_to_posix_time(ei, secs, 3) == PV1.POSIXTime(1666656003123)
+    # ``Globals.system_start`` (what LEDGERS and the mempool pass) is the bare UTC datetime.
+    assert system_start_posix_seconds(start.utc) == secs
+    assert slot_to_posix_time(ei, start.utc, 3) == PV1.POSIXTime(1666656003123)
     # The goldens' system start (year 55348) only works as POSIX seconds.
     assert slot_to_posix_time(ei, 1684445839000, 2) == PV1.POSIXTime(1684445839002000)
 

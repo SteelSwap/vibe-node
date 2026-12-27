@@ -93,7 +93,7 @@ class Coin:
         return None if w is None else CompactCoin(w)
 
     def enc_cbor(self, e: _Encoder) -> None:
-        """``encCBOR``: the ``Integer`` (``encodeInteger``, newtype-derived, Coin.hs:105)."""
+        """``encCBOR``: the ``Integer`` (``encodeInteger``, newtype-derived, Coin.hs:106)."""
         e.encode_integer(self.un_coin)
 
     def to_cbor(self) -> bytes:

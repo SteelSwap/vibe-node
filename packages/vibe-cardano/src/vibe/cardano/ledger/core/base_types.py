@@ -177,7 +177,7 @@ class ProtVer:
     def enc_cbor(self, e: _Encoder) -> None:
         """``encCBOR`` (``CBORGroup``): ``[major, minor]``, ``encodeVersion`` then ``Word32``.
 
-        Group.hs:28-31; ``encodeVersion = encodeWord32 . getVersion32`` (Encoder.hs:333-334).
+        Group.hs:28-31; ``encodeVersion = encodeWord32 . getVersion32`` (Encoder.hs:284-285).
         """
         e.encode_list_len(2)
         e.encode_word32(self.major)
@@ -1011,7 +1011,7 @@ class BlocksMade:
         object.__setattr__(self, "un_blocks_made", MappingProxyType(m))
 
     def enc_cbor(self, e: _Encoder) -> None:
-        """``encodeMap`` (Encoder.hs:444-456): keys ascending.
+        """``encodeMap`` (Encoder.hs:397-408): keys ascending.
 
         From v2 a map of more than 23 entries is indefinite-length (``bf ...
         ff``), otherwise definite; below v2 always definite. Keys are

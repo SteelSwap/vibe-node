@@ -19,7 +19,7 @@ When a transaction arrives, the ledger runs it through a gauntlet of checks:
 - **Do the inputs exist?** Every UTxO being consumed must actually exist and not have been spent already.
 - **Are the signatures valid?** The owner of each input must have signed the transaction.
 - **Does the balance add up?** Total inputs must equal total outputs plus the fee. No ADA can appear or vanish.
-- **Is the fee sufficient?** The fee must meet the minimum required by the current protocol parameters: a fixed part, a price per byte of the transaction, the price of the script execution budgets it declares, and, since Conway, a fee for the reference scripts it uses. That last fee gets dearer by tiers: every 25,600 bytes of reference script the price per byte goes up by a factor of 1.2, and the total is rounded down only once, at the end. The size that counts is the size of the bytes the transaction arrived with (without its is-valid flag), never a re-encoding. Every output must also hold a minimum amount of ADA: 160 bytes of overhead plus the output's own size, times the per-byte price. vibe-node's fee, size and minimum-ADA arithmetic is checked against the numbers the Haskell node reported for 500 test transactions.
+- **Is the fee sufficient?** The fee must meet the minimum required by the current protocol parameters: a fixed part, a price per byte of the transaction, the price of the script execution budgets it declares, and, since Conway, a fee for the reference scripts it uses. That last fee gets dearer by tiers: every 25,600 bytes of reference script the price per byte goes up by a factor of 1.2, and the total is rounded down only once, at the end. The size that counts is the size of the bytes the transaction arrived with (without its is-valid flag), never a re-encoding. Every output must also hold a minimum amount of ADA: 160 bytes of overhead plus the output's own size, times the per-byte price. vibe-node's fee, size and minimum-ADA arithmetic is checked against the numbers the Haskell ledger reported for 500 test transactions, for 908 real preview transactions (every one's minimum fee is the Haskell ledger's), for reference scripts on both sides of every 25,600-byte tier up to the 200 KiB limit, and for outputs with tokens, inline datums and reference scripts. One subtlety: the output check measures an output's bytes as they arrived, while the "minimum ADA of this output" helper wallets use (`getMinCoinTxOut`) re-encodes the output first, so an output written in an unusual but valid way can get two different answers.
 - **Are native tokens balanced?** If the transaction involves tokens (NFTs, fungible tokens), those must balance too.
 - **Do scripts pass?** If any input is locked by a smart contract, that contract must approve the spend (see [Script Evaluation](plutus.md)). The simplest scripts, native scripts, are just rules about signatures and time: "signed by this key", "all of", "any of", "at least m of" these rules, "not before slot s", "not after slot s". The time rules are judged against the transaction's own validity interval, not against the slot the node happens to be at: a "not before slot s" rule holds only if the transaction itself says it is invalid before some slot at or after s; a transaction with no such lower bound never satisfies it, however late it is submitted. Only ordinary key witnesses count as signatures. The scripts a transaction must run are found by position: each certificate, proposal, withdrawal, vote or input that needs a script gets the index it has among all items of its kind, and that index is how a redeemer points at it.
 - **Is it on time?** A transaction may say "not valid before slot a" and "not valid from slot b on"; the slot it is applied in must fall inside that window.
@@ -124,6 +124,51 @@ flowchart LR
     P2 --> Pn["block: last chunk,<br/>ratify"]
     Pn --> B1["next boundary:<br/>enact the result"]
 ```
+
+## How the Ledger Runs Smart Contracts
+
+Scripts are checked in two phases. Phase 1 is everything above: signatures, balance,
+fees, native scripts, and that every Plutus script the transaction needs is present with
+a redeemer. Only a transaction that passes phase 1 gets phase 2, which runs its Plutus
+scripts. This is the job of a rule called **UTXOS**, ported from the Haskell node
+(Conway's `Rules/Utxos.hs`, Babbage's and Alonzo's beneath it):
+
+```mermaid
+flowchart TB
+    T["transaction<br/>(passed phase 1)"] --> C["collect: for each script the transaction needs,<br/>its redeemer, cost model and the context the script sees"]
+    C -->|a script cannot be prepared| CE["rejected: CollectErrors"]
+    C --> F{"the transaction's own<br/>is-valid flag"}
+    F -->|true| R1["run the scripts"]
+    F -->|false| R2["run the scripts"]
+    R1 -->|all pass| OK1["accepted: inputs spent,<br/>outputs created, fee paid"]
+    R1 -->|one fails| X1["rejected: the flag said true<br/>(ValidationTagMismatch)"]
+    R2 -->|one fails| OK2["accepted: only the collateral is spent<br/>(and its return output created)"]
+    R2 -->|all pass| X2["rejected: the flag said false<br/>(ValidationTagMismatch)"]
+```
+
+Every transaction declares up front whether its scripts will pass. A transaction that
+says "they fail", and whose scripts do fail, still goes on the chain, but all it does is
+hand over its collateral: that is how the block producer gets paid for running scripts
+that failed. A transaction whose flag is wrong either way is rejected.
+
+The collect step can fail before any script runs. Examples: no cost model for the
+script's language, or a transaction feature the script's language cannot see. A Plutus
+V1 or V2 script cannot see an inline datum (V1), a vote, a proposal, a treasury donation
+or a Conway-only certificate. Since protocol version 11 a V3 script also rejects an input
+that is both spent and referenced. Each case gets its own error, and vibe-node gives the
+same error as the Haskell node, in the same order, with the same bytes. The script context is built
+lazily, as in the Haskell node: when a block's transactions are replayed without
+validation, no context is built at all.
+
+The evidence: 42 Plutus transactions, each judged at protocol versions 10 and 11 by the
+pinned Haskell 11.2.4 ledger. 34 of them agree byte for byte with vibe-node, both the
+accepted state and the rejection. In the other 8 a script fails although the transaction
+said it would pass. There the verdict, the failing script and the full script context
+are Haskell's too; only the human-readable text of the error is still being ported. The
+Haskell ledger's own unit tests for this rule (its "Imp" `UtxosSpec` for Conway and
+Babbage) are transcribed as well, and every case passes. The phase-2 cases run the
+script rule alone. The collateral and input-overlap cases run the whole UTXO rule. The
+guardrail-script cases run whole transactions through the ledger's transaction rule.
 
 ## The Ledger State
 
@@ -522,8 +567,10 @@ expired, resigned, key-less and key-sharing members, the bootstrap phase, zero
 thresholds and the 2^64 wrap. In each, Haskell's ratification result, as it writes it
 into the ledger state after a tick, is reproduced byte for byte
 ([ratify vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/ratify)).
-Haskell's ratification property specs (committee, DRep and pool ratios) and its RATIFY
-and ENACT scenario specs are transcribed too.
+Haskell's ratification property specs (committee, DRep and pool ratios) and all of its
+RATIFY and ENACT scenario specs (46 and 16 cases) are transcribed too; the ones that
+depend on epoch timing, such as how long a newly elected committee member's vote counts,
+run through vibe's GOV and its epoch boundary.
 
 **RATIFY inside the pulser (M7.4.16b).** Every DRep pulser carries vibe's RATIFY, so
 whenever the pulser finishes (after its last chunk, at the next boundary, or early for
@@ -548,6 +595,48 @@ reward payout are a library (M7.4.23a, M7.4.23b, M7.4.24 and M7.4.17): nothing o
 node's live accept/reject path calls them yet; nor do the reward pulser (M7.4.15b)
 or the DRep pulser's RATIFY (M7.4.16b). Still to come is the forecast out of Byron and
 the TPraos eras (M7.3.18).
+
+## How a Block Reaches the Ledger Rules
+
+The ledger rules never fetch a block themselves. Consensus hands them one, in three steps,
+through the hard fork combinator (the layer that knows which era a block belongs to):
+
+```mermaid
+flowchart LR
+    B["a block"] --> K["1. which UTxO entries<br/>does it read?"]
+    K --> T["2. tick the ledger<br/>to the block's slot<br/>(TICK: epoch boundary work)"]
+    T --> M{"block's era =<br/>ledger's era?"}
+    M -->|no| W["WrongEra"]
+    M -->|yes| A["3. the era's rules<br/>(BBODY: body hash and size,<br/>then LEDGERS: every transaction)"]
+    A -->|rejected| R["the era's error<br/>(BlockTransitionError)"]
+    A -->|accepted| N["new ledger state:<br/>tip, counters, the UTxO entries after"]
+```
+
+1. **The keys.** The node does not keep the whole UTxO inside the ledger state; it keeps
+   it in tables next to it. Before a block is applied, the node asks which entries it
+   reads: every input of every transaction (spent, collateral and reference inputs),
+   except outputs that a transaction of the same block creates (Haskell drops every
+   input whose transaction is in the block, earlier or later). Only those entries are
+   handed to the rules.
+2. **The tick.** Time passes before the block: the ledger is moved to the block's slot.
+   If that crosses an epoch boundary, the epoch work (rewards, snapshots, governance)
+   happens here, before any transaction of the new block is looked at.
+3. **The rules.** The block is checked by its own era's rules, and only if the block and
+   the ledger are of the same era. A block the rules reject leaves an error naming the
+   failures in the order Haskell lists them; an accepted one gives the next ledger state,
+   with the block as its tip and the UTxO entries after the block.
+
+The node also *re-applies* blocks it has validated before (when it restarts and replays
+its database, or switches back to a fork it knew). Re-applying runs the same rules with
+every check switched off, as the Haskell node does: a block valid once on a state is
+valid again on the same state.
+
+Only the header checks (signatures, the leader proof) are left after this; the node
+runs them after the ledger rules, so a block that fails both is reported as a ledger
+failure, again as in Haskell. Today only Conway's rules are wired in this way (as a
+library: the live node does not call it until the chain-selection cutover). See
+[the ledger subsystem record](../development/subsystems/ledger.md#the-shelley-ledger-glue-how-chainsel-and-ledgerdb-call-the-ledger-m7425)
+for the code path.
 
 ## Rules Belong to an Era
 

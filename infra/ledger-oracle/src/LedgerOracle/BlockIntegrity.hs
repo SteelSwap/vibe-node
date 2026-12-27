@@ -26,6 +26,7 @@
 -- that does not decode, or a Byron block, is an error object.
 module LedgerOracle.BlockIntegrity (
   blockIntegrityOp,
+  decodeBlock,
 ) where
 
 import Cardano.Ledger.Binary (DecoderError)
@@ -94,6 +95,9 @@ verdict era spkp blk =
     , "integrity" .= verifyBlockIntegrity spkp blk
     ]
 
+-- | 'decodeDisk' of @CardanoBlock StandardCrypto@ over the whole input (bytes
+-- left after the block are an error), with the Byron codec at
+-- @byron_epoch_slots@. Also @block_txids@'s decoder ("LedgerOracle.BlockTxIds").
 decodeBlock :: Word64 -> BSL.ByteString -> Either Text (CardanoBlock StandardCrypto)
 decodeBlock epochSlots bytes = case CBOR.deserialiseFromBytes (decodeDisk ccfg) bytes of
   Left err -> Left ("block does not decode: " <> T.pack (show err))

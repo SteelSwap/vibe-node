@@ -50,6 +50,18 @@ graph TD
 | `tests/benchmark/` | Benchmarks (`--benchmark-enable`) |
 | `tests/contracts/`, `tests/docs/` | Cross-package contract and docs checks |
 
+The suite runs with `--import-mode=importlib`. Each `packages/<pkg>/tests` is
+a package named `tests`; the root `tests/` is not a package. pytest names a
+root file in a directory without `__init__.py` from the rootdir
+(`tests.conformance.golden.conftest`), which used to register the root
+`tests/` as the package `tests`. A vibe-cardano test importing through its
+package root (`from ..plutus.ledger import ...`) then failed with
+`ModuleNotFoundError: No module named 'tests.plutus'`, depending on which
+files a run collected first. The root `conftest.py` now registers `tests` first, as the
+`packages/*/tests` roots (vibe-cardano's package, the others on its
+`__path__`); `packages/vibe-cardano/tests/unit/test_tests_package_root.py`
+checks three collection orders (M7.0.4).
+
 ### Frozen legacy directories
 
 The repo-root `tests/unit/`, `tests/property/`, `tests/sync/`, `tests/perf/`,
@@ -129,7 +141,7 @@ flowchart LR
 | Rule | Where | What fails |
 |---|---|---|
 | Frozen evidence never skips | plugin, every run | A `golden` or `conformance` test without `oracle`/`devnet` that is skipped. It reads Haskell output frozen in the repository, so it can always run. The only allowed skips are `no_haskell_check` and evidence not frozen yet (`require_frozen` / `pending_evidence`, which cannot skip once the file exists) |
-| Live oracles may be absent | plugin | Nothing in CI. A test that needs an image, a sidecar, a devnet or a database outside the repository carries `oracle` or `devnet` and may skip; `--require-oracles` fails it on the devnet host |
+| Live oracles may be absent | plugin | Nothing in CI. A test that needs an image, a sidecar, a devnet, a database outside the repository or a host property its frozen answer depends on (a glibc libm) carries `oracle` or `devnet` and may skip; `--require-oracles` fails it on the devnet host |
 | Only the registry expects failures | plugin | An oracle-marked test that reports XFAIL without a registry entry (an inline `pytest.mark.xfail` or `pytest.xfail()`) |
 | No XPASS | `xfail_strict = true` | Any xfail, registered or not, whose test passes |
 | No hidden evidence | plugin | An oracle-marked test that also carries `tcp` (`addopts` deselects `tcp`) |
@@ -241,7 +253,9 @@ long run labels the vibe-node, test and init images it builds with the
 shipped commit and tags them `<repo>:<commit12>` too (the 5 newest such tags
 per image are kept; the init image keeps `vibe-devnet-init:11.2.4` as well),
 and its teardown prints how many untagged images of those builds are on
-the host, without pruning them;
+the host, without pruning them; the power-loss lane's two LazyFS chaos
+images are labelled, tagged and counted the same way, and every run's
+teardown prints the full ID and revision of each chaos image on the host;
 no program the lock script starts, the command included, inherits a lock
 descriptor; every run prints the revision of the images it uses, and a
 short run with `--require-image-commit` uses only the images of its own
@@ -318,6 +332,23 @@ patterns against both layouts, the census, LazyFS's log reader, the report
 rules, the dry run and the compose override, without docker. The details
 are in `infra/devnet/README.md` ("Power-loss cycles") and
 `infra/devnet/chaos/README.md` (what LazyFS keeps and drops).
+
+`tests/integration/devnet/test_power_loss.py` is the pytest wrapper over the
+lane. It runs on the operator's machine, not in the compose network: it
+starts the control and then (only if the control passed) vibe through
+`devnet-run`, with the same seed (run A's defaults: 50 cycles, seed 1414),
+and fails on a non-zero exit or a console that does not show the harness
+running those cycles. It is a `devnet` test, so it skips with no devnet host
+configured, and it also skips unless `VIBE_POWER_LOSS=1`, because a run
+holds the devnet lock for hours. `run_devnet_tests.sh` leaves it out. Its
+settings and the exact command are in its docstring; its offline checks
+(a fake runner, and `devnet-run` against a stub ssh) are
+`tests/conformance/devnet_lock/test_power_loss_wrapper.py`.
+
+```bash
+VIBE_POWER_LOSS=1 .venv/bin/python -m pytest -p no:sugar -s --require-oracles \
+    tests/integration/devnet/test_power_loss.py
+```
 
 ### Devnet scenarios (m7.0.12)
 
@@ -568,12 +599,49 @@ are left out here; their per-kind summary is on the
 
 <!-- m7:divergence-registry -->
 
+## Contract citation audit
+
+The S0b ruling of 2026-12-26 (rework plan, Conventions) verifies a contract
+module against the pinned Haskell source: its records' fields and
+constructors, and every citation in its docstrings. The audit
+(`packages/vibe-tools/src/vibe/tools/conformance/citations.py`) reads the
+docstrings and `#:` attribute comments of the files it is given and checks,
+against the `vendor/` checkouts at the commits in `vendor/pins.toml` (it stops
+if one is not):
+
+| Citation | Checked |
+|---|---|
+| `Coin.hs:93-112`, `Core/PParams.hs:204-219`, a full `vendor/` path, a `P:256` alias | the file exists (a short name resolves through the paths the docstring names, else must be unique), every range is inside it, and the cited lines name the symbol written in double backticks before it |
+| `Cardano.Ledger.Coin`, `O.C.Storage.ChainDB.API` | the module is a `.hs` file at the pins |
+| `Cardano.Ledger.Coin.unCoin` | the module defines (or re-exports) the symbol |
+| "there is no `Cardano.Ledger.Api.Mempool`" | the module really is absent |
+
+A source outside `vendor/` (fs-api, resource-registry, io-classes, base) is
+reported as unvendored, not checked. `test_contract_citations.py` runs the
+audit over every contract module whose status file says `verified`, so a
+contract module flips to `verified` only with a clean audit; M7.4.0b's card
+also requires every public symbol to cite a line range.
+
+"Names the symbol" is checked as name occurrence: the identifier appears in
+the cited lines. A range that drifted onto other lines using the same name
+still passes, so until the audit checks for the definition (held-off row in
+the milestones page, S0/S4), each flip also reviews by hand the citations
+whose symbol is defined outside the range or whose range starts on a blank
+line.
+
+```bash
+# Audit some files by hand (-v lists every citation and the symbol it matched)
+uv run python -m vibe.tools.conformance.citations -v packages/vibe-cardano/src/vibe/cardano/ledger/core/coin.py
+```
+
 ## Golden corpus lane
 
-Every golden file the Haskell repositories ship (cardano-node 11.2.4 pins)
-runs through vibe-node in the default CI selection, Haskell-free and
-Docker-free. The files are read where the submodules put them; nothing is
-copied into the repo.
+Every golden file the consensus, ledger and cardano-base repositories ship
+(cardano-node 11.2.4 pins) runs through vibe-node in the default CI
+selection, Haskell-free and Docker-free. The files are read where the
+submodules put them; nothing is copied into the repo. Every other
+golden-named file under the Haskell pins is accounted for outside the corpus
+(below, "Outside the corpus").
 
 | Piece | Where | What it does |
 |-------|-------|--------------|
@@ -585,7 +653,7 @@ copied into the repo.
 | Crypto test | `tests/conformance/golden/test_crypto_vectors.py` | cardano-base VRF (`Test.Crypto.VRF`) vectors against `vibe.cardano.crypto`, and the BLS12-381 (`Test.Crypto.EllipticCurve`) vectors through the uplc fork's Plutus BLS builtins (pyblst) |
 | Hash pairs | `tests/conformance/golden/test_hash_pairs.py` | From the golden bytes alone: every hash golden that is a real hash is paired with the file it hashes and the Haskell hash of that file matches; the dummy ones (`mkDummyHash 0`, `serializeCborHash "golden"`) stay unpaired |
 | Unread guard | `tests/conformance/golden/test_unread_goldens.py` | An unread file can never count as passing: its test carries `no_haskell_check` with the reason, `check_codec_case` refuses it, the table counts it as skipped (not pass, not divergent), and a registry entry for one fails `kind_table` and `golden_status --check` |
-| Accounting | `tests/conformance/golden/test_corpus_accounting.py` | The manifest equals the checkout byte-for-byte, every case has exactly one test, every golden registry entry names a manifest case; prints the per-kind table |
+| Accounting | `tests/conformance/golden/test_corpus_accounting.py` | The manifest equals the checkout byte-for-byte, every case has exactly one test, every golden registry entry names a manifest case; prints the per-kind table. Outside the corpus: every golden-named file under the Haskell pins that is not in the manifest has an `OUTSIDE_CORPUS` entry, no entry is stale, each duplicate equals its primary pin's file and each `run` file is named by the test that reads it |
 
 A case that vibe cannot pass yet is a registered divergence (strict xfail) in
 its system's registry file, never a skip; each names the finding and owner
@@ -600,7 +668,7 @@ raises `MissingCodecError` (not an `AssertionError`), so a golden entry's
 lands and its bytes differ.
 
 ```bash
-# The lane (707 tests: about 15 s serial, of it 6 s CPU; about 5 s with -n auto)
+# The lane (734 tests: about 15 s serial, of it 6 s CPU; about 5 s with -n auto)
 uv run pytest tests/conformance/golden
 # The per-kind table in the terminal
 uv run python -m vibe.tools.conformance.golden
@@ -615,6 +683,33 @@ example` with the file (ouroboros-consensus
 and must re-encode the same bytes. Without the submodules the codec and crypto
 tests skip locally and fail under `CI`; `--require-oracles` turns the skips
 into failures too.
+
+### Outside the corpus
+
+The audit (M7.0.4, finding EVID-5) looks at every file under a `[[pin]]` of
+`vendor/pins.toml` with a path component that says `golden` or
+`test_vectors`, in any case (`GOLDEN_NAME`). A file not in the manifest must
+match an entry of `OUTSIDE_CORPUS` in
+`packages/vibe-tools/src/vibe/tools/conformance/golden.py`, the first that
+matches. Each entry says how the files are accounted for:
+
+- `run`: another vibe test reads them;
+- `duplicate`: a second checkout's copy, byte-identical to the primary pin's file;
+- `held`: an owner holds them off (a row of the S0/S4 held-off table in the
+  [milestones](../development/milestones.md));
+- `no-counterpart`: the node has nothing that could be compared;
+- `not-golden`: not a golden file, such as a vector generator or a Haskell test
+  source. Some of those sources hold their expected values inline (Shelley's
+  `Serialisation/Golden/Encoding.hs`, the eras' `Binary/Golden.hs`); those inline
+  cases are outside this audit, which covers golden files and vectors.
+
+The table is generated from `OUTSIDE_CORPUS` when the docs are built:
+
+<!-- m7:golden-outside -->
+
+Other Haskell-shipped vectors are not golden-named and have their own lanes:
+the CDDL schemas (CDDL lane, below) and the plutus-conformance corpus
+(`packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py`, M7.5.6).
 
 ## Haskell oracle toolbox
 
@@ -792,7 +887,17 @@ every consensus and ledger golden, its GenTxId hashes equal the goldens, its
 `--version` matches the 11.2.4 release notes, and its verdicts on 17
 short-signature-class and 1,000 seeded byte mutations of the Conway golden transaction
 equal `cardano-cli 11.2.4`) is
-`tests/conformance/test_ledger_oracle_decode.py`. Since m7.0.10 the oracle
+`tests/conformance/test_ledger_oracle_decode.py`. Its run on the pinned `e7`
+image and the pinned toolbox is frozen (module m7.0.8, table below), so every
+one of those claims is also checked offline. The decode questions cover every
+golden of the decode kinds: the `Block`, `Header` and `GenTx` goldens, the
+node-to-client `GenTx` and `ApplyTxErr` goldens, and each era's `tx.cbor`.
+The `SerialisedBlock_*` and `SerialisedHeader_*` goldens wrap placeholder
+strings (`Serialised "<CARDANO_BLOCK>"`, `"<HEADER>"`;
+`Test/Consensus/Cardano/Examples.hs:190`, `Test/Consensus/Shelley/Examples.hs:124,282`),
+not blocks. The disk-state goldens (`AnnTip`, `ChainDepState`,
+`ExtLedgerState`, `LedgerState`) are ledger state, not decode kinds; state
+belongs to `load_snapshot` (m7.0.10). Since m7.0.10 the oracle
 also loads real ledger snapshots and applies transactions on the mempool's
 path (`load_snapshot`, `tick`, `apply_tx`, `digests`) and runs single
 cardano-ledger-binary decoders (`decode_primitive`). Since m7.0.10b it also
@@ -812,7 +917,8 @@ repository as `golden` vectors, each with the command that regenerates it:
 
 | Vectors | Produced by | Checked offline by | Regenerate |
 |---|---|---|---|
-| `packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl`: the oracle's `decodeFullDecoder` verdict on all 769 (case, version) rows of the m7.1.1 primitive corpus | `decode_primitive` | `packages/vibe-cardano/tests/binary/test_decoder_oracle.py`: the corpus's own expectations and vibe's decoder both equal it | `python -m vibe.tools.oracle.primitive_table` (`--check` to compare) |
+| `packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl`: the oracle's `decodeFullDecoder` verdict on every (case, version) row of the m7.1.1 primitive corpus (769 when m7.0.10 froze it, 904 now; re-checked on the pinned `e7` image) | `decode_primitive` | `packages/vibe-cardano/tests/binary/test_decoder_oracle.py`: the corpus's own expectations and vibe's decoder both equal it | `python -m vibe.tools.oracle.primitive_table` (`--check` to compare) |
+| `tests/conformance/vectors/oracle-decode/` (`goldens.jsonl`, `cli_mutations.jsonl.gz`, `meta.json`): the oracle's own acceptance run (m7.0.8). Its answer to each of the 82 decode questions of `test_ledger_oracle_decode.py` (every consensus golden of the decode kinds, each era's `tx.cbor`, the Conway header list-length variants at decoder versions 9 to 12), and, on the Conway golden tx, its 17 short-signature-class and 1,000 seeded byte mutations, the oracle's `tx` decode next to `cardano-cli 11.7.0.0 conway transaction txid` (the CLI of the 11.2.4 release), equal on all 1,018. Each input has its SHA-256 | the pinned oracle image `11.2.4-e7` (`sha256:47a3d1a8…`) and the pinned toolbox (`sha256:66690566…`); nothing is frozen unless oracle and cardano-cli agree on every case | `tests/conformance/test_ledger_oracle_decode_vectors.py` (pins, the questions and their SHA-256s against `vendor/`, the mutation corpus from its seed, and every acceptance claim on the frozen answers; the era indices are vibe's `ERA_NAMES`) | `python -m vibe.tools.oracle.decode_vectors` (`--check` re-runs and compares) |
 | `tests/conformance/vectors/ledger/apply_tx.jsonl` + `apply_tx.meta.json` + `devnet-conway/`: 500 devnet transactions, each accepted (with its TxId) or rejected (with the `ApplyTxErr` text and N2C CBOR, or the decoder failure), from a real 11.2.4 ledger snapshot ticked to `S + 1` | `load_snapshot`, `tick`, `apply_tx` in order, and a live cardano-node 11.2.4 answering `cardano-cli transaction submit` at the same tip; nothing is frozen unless the two agree on every transaction | `tests/conformance/test_ledger_apply_tx_vectors.py` | `infra/ledger-oracle/README.md`, "Ledger-rule vectors" |
 | `tests/conformance/vectors/ledger/n2c_submit.jsonl` + `n2c_submit.meta.json` + `devnet-conway-n2c/`: the short-signature case over raw N2C. The seven 63-byte-signature corpus transactions and five controls, sent as `MsgSubmitTx` to a live 11.2.4 node: its answer (connection closed by a codec failure, `MsgAcceptTx`, or `MsgRejectTx` with reason bytes), trace lines, mempool and tip | a live cardano-node 11.2.4 (`infra/ledger-oracle/scripts/n2c_submit.py`) and the oracle's `n2c-gentx`, `apply_tx` and `n2c-apply-tx-err`; frozen only because they agree on all 12 steps | `tests/conformance/test_ledger_n2c_submit_vectors.py` (vibe's N2C codec: strict xfail, N2C-SUBMIT-CODEC, m7.8.10) | `infra/ledger-oracle/README.md`, "Raw N2C submission" |
 | `tests/conformance/differential/tx/vectors/mutations.jsonl.gz` + `mutations.meta.json`: the tx differential's mutation corpus, 444 seeded edits (37 kinds, 12 each) of the transactions Haskell accepted in the m7.0.10 corpus, each with Haskell's verdict (accepted with its TxId, rejected with the `ApplyTxErr` CBOR and constructor classes, or undecodable) and the N2C GenTx codec's answer | the pinned oracle image `11.2.4-e3` (`sha256:04ad95cf…`): `load_snapshot`, `tick`, the corpus threaded, then `apply_tx` of each mutation against the state before its base, `decode` (`tx`, `n2c-gentx`) | `tests/conformance/differential/tx/test_tx_differential.py` (pin, counts, seed reproducibility, the short-signature class; vibe's four sinks are strict xfails) | `python -m vibe.tools.conformance.txdiff --freeze` (`--check` replays and compares) |
@@ -935,6 +1041,10 @@ design, the pin and the JSON form. The loader test runs in default CI without
 Docker. It checks only that the files load and agree with their metas, and
 that Haskell's answers are consistent with their inputs. It never claims
 agreement with vibe. The replay is the consumer module's test.
+`python -m vibe.tools.oracle.storage_traces --check` reruns the pinned
+`storage-traces` image on the recorded seeds and compares byte for byte; on
+2026-12-26 (wave V) both passes, the ChainDB Paths cases and the LedgerDB V2
+traces, came out identical.
 
 The `chaindb-paths` replay is `tests/conformance/storage/test_chaindb_paths_replay.py`
 (module 6.2, VNODE-520). It also runs in default CI without Docker. It runs vibe's
@@ -1064,6 +1174,11 @@ batch's seed, and the SHA-256 of the content (and, for the samples, of the
 - `--preview DIR` is for a dev build: it writes to a scratch directory
   outside `tests/`.
 
+On 2026-12-26 (wave V) `--check --image vibe-node/ledger-oracle:11.2.4-e7` (the
+pinned e7 image, which carries the same `gen-header`) regenerated all 104
+batches byte for byte and re-validated the 7,000 samples with identical
+verdicts.
+
 The Docker-free tests are `tests/conformance/consensus/test_genheader_client.py`.
 They cover the parsers on recorded dev-build output (Haskell's `generate` and
 the seeded exporter's), the fail-closed paths, the seed and meta handling,
@@ -1113,6 +1228,29 @@ flowchart LR
   db-analyser snapshots after the first block and near slots 700, 1300 and
   the tip. The ImmutableDB, the snapshots and the genesis files are kept;
   the keys are not.
+* **The transaction chain** (m7.4.25). `db-synthesizer` forges empty blocks
+  only, so `infra/devnet/scripts/tx_block_chain.py` makes a second chain,
+  `devnet-conway-tx-chain/`, with a live peerless 11.2.4 producer node
+  (`--bulk-credentials-file`, the three pools) fed 16 transactions over
+  node-to-client LocalTxSubmission: payments, a mint and a burn, native-script,
+  PlutusV1/V2/V3 and reference-script spends, two `IsValid = False`
+  transactions, certificates, a withdrawal and metadata, in blocks 1 to 5 of 64.
+  chain.json lists which block carries which transaction, the devnet-init image
+  ID and the node's version. `block_vectors --run <out> --chain
+  devnet-conway-tx-chain` freezes its cases into `tx-chain-verdicts.jsonl`;
+  the indefinite-length-body case is made only for blocks with no transactions.
+* **The snapshot-to-slot replays** (m7.4.25). `python -m
+  vibe.tools.oracle.replay_vectors` applies every block after a db-analyser
+  snapshot A up to the first at or after an end slot through e5's
+  `apply_block`, freezing each block's tip and its `ExtLedgerState`, UTxO and
+  (with `--nes-every`) whole `NewEpochState` digests, the SHA-256 of every
+  input file and a control against db-analyser's own snapshot B.
+  `test_preview_replay.py` replays the same blocks through vibe's
+  `ExtLedgerApplyBlock` in both modes and compares every row and, at the end,
+  B's `state` and `tables` files byte for byte: `devnet-replay/` (the
+  db-synthesizer chain, 0 to 1812) and `tx-chain-replay/` (the transaction
+  chain, 95 to 1462) run offline; `preview-replay/` (1,211 preview blocks) is
+  gated on `VIBE_PREVIEW_DB`, `VIBE_PREVIEW_SNAPSHOT_A` and `_B`.
 * **The cases** (`vibe.tools.conformance.blockdiff`), each applied to its
   parent's state: every block (validated, and reapplied with the same
   digests), the block with one KES-signature byte flipped, the body re-encoded
@@ -1134,9 +1272,9 @@ flowchart LR
   first two constructors of the error path (`compare_verdicts`).
 * **Today.** The legacy ChainDB agrees on the valid chain and on duplicates
   and adopts every flipped-KES block (EVID-MISS-1, owned by m7.6.9). The
-  ledger sink stops at `protocol_info_cardano` (m7.3.16), then needs the HFC
-  apply (m7.3.13) and the Shelley block body rules (m7.4.22, m7.4.25). Each is
-  a strict xfail in `tests/conformance/divergences/conformance.toml`.
+  ledger sink (`ExtLedgerApplyBlock` through the Shelley ledger glue, m7.4.25)
+  agrees on every case of both chains, 659 and 379, down to the era error and
+  each failure in Haskell's order, and on every accepted block's digests.
 * **The second chain sink (m7.6.9b).** `ChainSelSink` runs the code the C2
   cutover switches the node onto: the ported ChainSel (`addBlockAsync`, one
   `chainSelSync` round per block) over the V2 LedgerDB on `ExtLedgerState`
@@ -1148,8 +1286,9 @@ flowchart LR
   rejects each flip with Haskell's full constructor path and the `BlockItself`
   punishment. Its LedgerDB's `HeaderState` (tip and `PraosState`) equals
   db-analyser's byte for byte at slots 671, 1293 and 1812. Its ledger half is
-  a placeholder: the Conway era ledger is the test-only reapply-only one, so
-  `digests` raises until M7.4.25, and the body mutations stay out of its
+  a placeholder: the Conway era ledger is the test fake `EnvelopeOnlyEraLedger`
+  (M7.4.25's rename of the reapply-only one), so `digests` raises until the
+  sink runs M7.4.25's Conway ledger, and the body mutations stay out of its
   scenarios. That is sound only because every block of this chain is empty and
   the header checks give the same verdicts on the slot-0 pool distribution
   (`test_ledger_placeholder_premise_holds` asserts both from Haskell's data).
@@ -1158,6 +1297,34 @@ flowchart LR
 `test_block_oracle_live.py` (marker `oracle`) recomputes every verdict and
 the control with the local image and skips without one that has
 `apply_block`.
+
+`test_e7_ops_oracle_live.py` (marker `oracle`; m7.0.11c) checks the ops
+from the e7 image against Haskell output frozen before e7: `block_txids` of every
+tx-chain block against the TxIds and `IsValid` flags of the 11.2.4
+producer's blocks recorded in `devnet-conway-tx-chain/chain.json` (the TxIds
+are the generator's blake2b-256 of the blocks' body bytes, `txIdTx`'s
+definition, not a `cardano-cli` answer), and
+`digests_ext` and `apply_block`'s `ext_digest` against e5's per-block
+`ext_ledger_state_sha256` in `tx-chain-replay` and the db-analyser
+snapshots' `state` files. It also compares vibe's `get_conway_scripts_needed`
+with Haskell's `getScriptsNeeded` (the e7 `scripts_needed` op, VNODE-713, for
+M7.4.7) on the same questions: a hand-built Conway transaction that reaches
+every purpose (withdrawals out of `Ord AccountAddress` order, every kind of
+voter, script and key certificates, two policies, guardrails proposals) and
+the tx chain's 16 transactions over the UTxO they spend (the slot-95
+snapshot's table and the chain's own outputs). The vibe half runs before the
+oracle is asked. It runs against the ops from the e7 image (pinned; its 9
+tests pass) and skips, naming e7, on an image without them.
+
+`tests/conformance/differential/tx/test_scripts_needed_haskell.py` (marker
+`conformance`; M7.4.7) holds the same comparison without Docker: e7's
+`scripts_needed` answers for the 908 preview-window transactions (each over its
+restricted UTxO) and the 840 M7.4.7 cases (over the corpus PV 10 pre-state UTxO)
+are frozen as `haskell.jsonl.gz` beside each set's vectors by
+`python -m vibe.tools.conformance.scripts_needed_haskell {cases,preview} --freeze`
+(`--check` re-asks the oracle), and vibe's ordered list and hash set must equal
+them. The cases are recomputed on every run; the preview transactions through
+vibe's frozen rows, and directly when the preview inputs are set.
 
 ## Chain-selection differential (m7.0.11 part b)
 
