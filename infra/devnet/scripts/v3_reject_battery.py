@@ -18,7 +18,8 @@ and stderr. Phases:
 ``P0``  preflight: both pools forge, the tip moves, protocol version 10.0, cost
         models for PlutusV1/V2/V3, non-zero DRep stake.
 ``S``   one setup transaction from the first genesis UTxO: key outputs (one per
-        case), a collateral output, a plain output used as a reference input, and
+        case), a collateral output, two outputs used as reference inputs (a plain
+        one and one with inline datum 42), and
         script outputs (inline datum 42) at the always-succeeding V2 and V3 scripts.
 ``P2``  one transaction with two proposals, an ``InfoAction`` (index 0) and a
         ``HardForkInitiation`` to protocol version 11.0 (index 1); then, while the
@@ -28,8 +29,13 @@ and stderr. Phases:
         yes votes on the hard fork from the three DReps and the three pools. The
         constitutional committee is empty with threshold 0 (cardano-testnet's
         ``defaultConwayGenesis``), which counts as accepted.
-``P3``  after the enactment (protocol version 11.0): ``v1_mint_with_reference_input``
-        (Babbage TxInfo ``ReferenceInputsNotSupported``, wrapped by Conway),
+``P3``  after the enactment (protocol version 11.0): the V1 mints with a reference
+        input. The card expects ``ReferenceInputsNotSupported``, but that is Babbage's
+        V1 rule (Babbage/TxInfo.hs:369); Conway's V1 ``toPlutusTxInfo``
+        (Conway/TxInfo.hs:421-454) translates reference inputs with
+        ``transTxInInfoV1`` and drops them, so ``v1_mint_with_plain_reference_input``
+        (a key output) is accepted and ``v1_mint_with_inline_datum_reference_input``
+        is refused with ``InlineDatumsNotSupported (TxOutFromInput _)``. Then
         ``v3_spend_input_also_referenced`` (``ReferenceInputsNotDisjointFromInputs``,
         TxInfo.hs:512, :825-836), ``v2_spend_input_also_referenced`` (the control:
         accepted, since UTXO's disjointness rule stops at PV 10,
@@ -74,7 +80,7 @@ SCRIPTS = {
     "v3_fail": ("PlutusScriptV3", "450101002601"),
 }
 ASSET = "76696265"  # "vibe"
-KEY_OUTPUTS = ("k_votes", "k_v1", "k_v3", "k_v2", "k_fail", "k_gov", "k_hfvotes")
+KEY_OUTPUTS = ("k_votes", "k_v1", "k_v1d", "k_v3", "k_v2", "k_fail", "k_gov", "k_hfvotes")
 SCRIPT_COIN = 20 * ADA
 KEY_COIN = 50 * ADA
 
@@ -262,6 +268,7 @@ def setup(r: Run, pp: dict) -> dict:
         outs.append((name, f"{addr}+{KEY_COIN}", []))
     outs.append(("collateral", f"{addr}+{20 * ADA}", []))
     outs.append(("reference", f"{addr}+{5 * ADA}", []))
+    outs.append(("reference_datum", f"{addr}+{5 * ADA}", ["--tx-out-inline-datum-value", "42"]))
     for name in ("v3_always", "v2_spend"):
         outs.append(
             (
@@ -472,17 +479,15 @@ def wait_pv11(r: Run, timeout: float) -> None:
     raise Fail("protocol version 11 not enacted in time")
 
 
-def pv11_cases(r: Run, pp: dict, s: dict) -> None:
-    ex = ex_units(pp)
-    ppf = str(r.work / "pp.json")
-    # V1 mint with a (plain, key-locked) reference input.
-    pid = r.policy_id("v1_mint")
+def v1_mint(
+    r: Run, s: dict, pid: str, ex: str, ppf: str, key: str, ref: str, name: str, expect: str
+) -> None:
     tx = r.build_sign(
         [
             "--tx-in",
-            s["ins"]["k_v1"],
+            s["ins"][key],
             "--read-only-tx-in-reference",
-            s["ins"]["reference"],
+            s["ins"][ref],
             "--tx-in-collateral",
             s["ins"]["collateral"],
             "--tx-out",
@@ -502,7 +507,22 @@ def pv11_cases(r: Run, pp: dict, s: dict) -> None:
         ],
         [s["sk"]],
     )
-    case(r, "v1_mint_with_reference_input", tx, "reject")
+    row = case(r, name, tx, expect)
+    if row["node"].get("outcome") == "MsgAcceptTx":
+        r.wait_utxo(f"{row['txid']}#0")
+        emit("included", case=name, tip=r.tip())
+
+
+def pv11_cases(r: Run, pp: dict, s: dict) -> None:
+    ex = ex_units(pp)
+    ppf = str(r.work / "pp.json")
+    # V1 mints with a reference input: a plain key output, then one with an inline datum.
+    pid = r.policy_id("v1_mint")
+    for key, ref, name, expect in (
+        ("k_v1", "reference", "v1_mint_with_plain_reference_input", "accept"),
+        ("k_v1d", "reference_datum", "v1_mint_with_inline_datum_reference_input", "reject"),
+    ):
+        v1_mint(r, s, pid, ex, ppf, key, ref, name, expect)
     # V3 and V2 spends whose spent script input is also a reference input.
     for lang, script, key, expect in (
         ("v3", "v3_always", "k_v3", "reject"),
