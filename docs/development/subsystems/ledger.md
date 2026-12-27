@@ -3888,14 +3888,41 @@ Mutants: Babbage ending one epoch late (163 to 164) keeps every epoch number, si
 Babbage and Conway epochs are the same length, and fails only on the bounds; Shelley
 starting at epoch 5, and Byron given Shelley's 432,000-slot epochs, fail on both.
 `test_tick_rule.py`'s slot-of-no-return case now takes the preprod transitions from the
-vector instead of typing them. Mainnet still needs a Haskell answer that is not on hand
-(held row).
+vector instead of typing them. Mainnet is covered by construction (below).
+
+**The forecast inside the next epoch (wave V verification, the card's last item).** The
+card asks that `futureForecast` at slots of epoch e+1, before e+1's first block, give the
+pool distribution Haskell has after the boundary. Haskell's answer is the `nesPd` of the
+11.2.4 oracle's tick from each devnet snapshot (1349 and 1358, epoch 2; the frozen chains
+have no block of epoch 3) to slot 1500, the `epoch-boundary` cases' `post.pd.cbor`;
+Haskell's frozen `protocolLedgerView` of that tick agrees. No block of e+1 changes it:
+BBODY does not write `nesPd`, and only SNAP writes the snapshots NEWEPOCH took it from.
+It is what `GetPoolDistr2` answers (`querySetSnapshotStakePoolDistr nes ∅ = nesPd`,
+cardano-ledger-api `State/Query.hs:830-838`). The card's wording names
+`GetStakeDistribution2`, but that is `poolsByTotalStakeFraction` (Shelley
+`API/Wallet.hs:185-202`): the *instant* stake over the circulation, not a ledger-view
+distribution, so Haskell's own `futureForecast` does not equal it either (the forecast's
+sigmas sum to 1, and on these devnets the active stake is about half the circulation).
+The item is read as the post-boundary pool distribution and checked as that.
+
+`test_kernel_ledger_view_vectors.py::test_future_forecast_in_the_next_epoch_is_haskells_post_boundary_pool_distr`
+runs consensus's `ledgerViewForecastAt` under the HFC-completed Conway config
+(`complete_ledger_config` with the summary's `EpochInfo`) at every slot from 1500 to
+`maxFor - 1` (150 and 159 slots) and compares the view's `PoolDistr` with Haskell's pool by
+pool (the exact sigma, the stake, the VRF key hash, the total) and as bytes. It does so on
+two forms of the held state: the kernel's snapshot decode, whose gov state is undecoded,
+and a `StateStore` decode of the same `NewEpochState` (`StoredPulserGovState`); TICKF's
+boundary branch reads both through M7.4.3's `typed_conway_gov_state`. The tip's `nesPd`
+is checked to differ from the answer. Two TICKF mutants fail it
+(`test_post_boundary_forecast_mutants_are_killed`): one keeps the tip's `nesPd`, the other
+installs the `set` snapshot's distribution instead of the mark's.
 
 **Not yet** (rows in the milestones held-off table): NEWEPOCH's and EPOCH's events
 surfacing through TICK (M7.4.23); un-skipping the future-branch and boundary-tick rows of
 `tests/conformance/consensus/test_ledger_view_forecast_vectors.py` and rewording the
-consensus pages that still call `future_forecast` a stub (M7.3.11b, which needs the
-HFC-completed ledger config in that test); the Byron to Shelley forecast and TPraos
+consensus pages that still call `future_forecast` a stub (M7.3.11b: with the
+HFC-completed ledger config in that test its future rows give Haskell's views, checked
+in wave V); the Byron to Shelley forecast and TPraos
 TICKF (M7.3.18); the live block-then-tick and `// epoch_length` sites (M7.4.25, M7.6,
 M7.3.11b, M7.8). Mainnet's `EpochInfo` needs no mainnet run: it is covered by construction (the same HFC summary
 code checked against Haskell's preview and preprod telescopes above), since D8 rules out
