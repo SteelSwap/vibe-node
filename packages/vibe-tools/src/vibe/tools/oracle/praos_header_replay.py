@@ -72,6 +72,25 @@ Haskell's ``HeaderState`` at each snapshot, the oracle's views). To regenerate:
 4. ``VIBE_PREVIEW_HEADER_REPLAY=OUT pytest
    tests/conformance/consensus/test_praos_header_replay.py`` re-runs the
    replay against the frozen evidence.
+
+The PV 11 preview tail (VNODE-683; after the van Rossem hard fork, header
+majors 11 and 12) is two windows of a later preview ImmutableDB (tip slot
+131,648,911), chained the same way from the node's own V2 snapshot at slot
+129,202,559 (``--analyse-from 129202559``; each run's ``ledger/`` holds only
+its start snapshot) to T = 129600000, 129686400, 129772800, 129859200
+(epochs 1500-1503), 131241600 (epoch 1519), 131328000, 131414400, 131500800,
+131587200 (epochs 1520-1523) and 131648911 (the tip):
+
+* ``pv11-cut``: ``--chunks 30000 30060``, ``--start`` the 129600000 snapshot,
+  the four snapshots of epochs 1500-1503. A header sits exactly on epoch
+  1500's candidate-nonce cut-off slot (129,651,840).
+* ``pv11-tip``: ``--chunks 30400 30474``, ``--start`` the 131328000 snapshot,
+  the five snapshots of epochs 1520-1523 and the tip.
+
+Each is frozen with ``--freeze-live OUT --net preview --out
+tests/conformance/vectors/consensus/praos-header-replay-preview-pv11-<window>``
+and re-run with ``VIBE_PREVIEW_PV11_CUT_HEADER_REPLAY`` /
+``VIBE_PREVIEW_PV11_TIP_HEADER_REPLAY``.
 """
 
 from __future__ import annotations
