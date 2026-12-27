@@ -13,7 +13,7 @@
 # default P0,P1). Every result is a "BATTERY <json>" line of the console; freeze
 # them with
 #
-#   python -m vibe.tools.oracle.plutus_devnet_vectors --console <saved console>
+#   cd packages/vibe-cardano && uv run python -m tests.plutus.ledger.plutus_devnet freeze <console>
 #
 # vibe-node takes no part: the Haskell nodes are the oracle. Keys: create-env puts
 # every key under the env volume's *-keys/ and stake-delegators/ directories; only

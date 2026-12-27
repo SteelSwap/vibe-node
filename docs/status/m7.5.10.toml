@@ -1,0 +1,14 @@
+module = "m7.5.10"
+vnode = "VNODE-571"
+pr = 280
+state = "merged"
+closes = ["CRYPTO-17", "PLU-15"]
+summary = "The ledger's phase 2 for Conway: collectPlutusScriptsWithContext with its merge order, evalPlutusScripts, ConwayPlutusEvaluator, the PlutusWithContext CBOR of the PlutusFailure debug blob, the lazy failure text (header lines; the pretty pwcArgs tail is M7.8.10's) and the CollectError encoder (ledger/core/plutus/evaluate.py, ledger/eras/alonzo/plutus/collect.py). It is not wired into any live path; M7.4.9b does that. Checked on 52 transactions sent to the 11.2.4 node's applyTx through the ledger oracle on a snapshot derived from the devnet's: every verdict agrees, and every rejection's CollectErrors or PlutusFailure blob equals vibe's. Stays merged, not verified: the live devnet battery (m7.5.10c, infra/devnet/scripts/plutus_battery.{sh,py}, 37 transactions to haskell-node-1 as raw N2C MsgSubmitTx) is built and vibe's verdict on each of its cases is the recorded one, but it has not run yet (the 2026-12-27 attempt never reached the devnet host), so no node answer is frozen and the devnet script_data_hash strict xfail stays. The 'and to vibe' half of the live row waits for M7.4.9b, which wires UTXOS."
+
+[[evidence]]
+label = "52 phase-2 transactions through the 11.2.4 ledger oracle's applyTx on a derived devnet snapshot"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/ledger/test_phase2_haskell.py"
+
+[[evidence]]
+label = "the live devnet battery: runner input, vibe's verdict on each of its 37 cases, the env-gated live comparison"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.5.10c-devnet-battery/packages/vibe-cardano/tests/plutus/ledger/test_plutus_devnet_haskell.py"

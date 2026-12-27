@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import cbor2
 
@@ -299,7 +300,211 @@ def _hash_hex(p: Plutus) -> str:
     return bytes(hash_plutus_script(p)).hex()
 
 
-def main() -> int:
+# --- the console of a run, and the comparison ------------------------------------------
+
+#: Host-side text never belongs in a frozen record: the runner prints only container
+#: paths, and the freezer refuses a record that holds one of these anyway.
+_FORBIDDEN = ("/Users/", "/home/", "/private/", "~/")
+
+
+def parse_console(text: str) -> list[dict]:
+    """The ``BATTERY <json>`` records of a run's console, in order (other lines ignored)."""
+    out = []
+    for line in text.splitlines():
+        line = line.rstrip("\r")
+        at = line.find("BATTERY {")
+        if at >= 0:
+            out.append(json.loads(line[at + len("BATTERY ") :]))
+    return out
+
+
+def _utxos_failure(failures: list) -> list | None:
+    """``[ConwayUtxowFailure [UtxoFailure [UtxosFailure x]]]`` -> ``x`` (else ``None``)."""
+    if len(failures) != 1:
+        return None
+    try:
+        ((t1, (t2, (t3, x))),) = failures
+    except TypeError, ValueError:
+        return None
+    return x if (t1, t2, t3) == (1, 0, 0) else None
+
+
+def _malformed(failures: list) -> list[bytes] | None:
+    """``[ConwayUtxowFailure (MalformedScriptWitnesses hashes)]`` (Conway/Rules/Utxow.hs:254)."""
+    if len(failures) != 1:
+        return None
+    t1, inner = failures[0]
+    if t1 != 1 or inner[0] != 16:
+        return None
+    hashes = inner[1].value if isinstance(inner[1], cbor2.CBORTag) else inner[1]
+    return sorted(bytes(h) for h in hashes)
+
+
+def script_data_hash_agrees(tx_bytes: bytes, pparams: ConwayPParams) -> bool:
+    """Vibe's ``hashScriptIntegrity`` of the transaction equals its body's key 11.
+
+    The redeemer and datum bytes are the witness set's own (M7.1.10a's
+    :func:`~vibe.cardano.ledger.eras.alonzo.script_integrity.witness_script_data`),
+    the language views 5.8's over the languages of the witness scripts.
+    """
+    from vibe.cardano.ledger.core.plutus.cost_models import get_language_view
+    from vibe.cardano.ledger.eras.alonzo.script_integrity import (
+        hash_script_integrity,
+        tx_witness_set_bytes,
+        witness_script_data,
+    )
+
+    body = cbor2.loads(tx_bytes)[0]
+    wsd = witness_script_data(tx_witness_set_bytes(tx_bytes, F.CONWAY), F.CONWAY)
+    pv = int(pparams.cpp_protocol_version.major)
+    langs = {p.language for p in witness_scripts(tx_bytes)}
+    views = [get_language_view(pv, pparams.cpp_cost_models, lang) for lang in langs]
+    ours = hash_script_integrity(wsd.redeemers, wsd.datums, views, era_version=F.CONWAY)
+    return bytes(ours) == bytes(body[11])
+
+
+def compare_case(row: dict, pparams: ConwayPParams, utxo: Mapping[TxIn, TxOut]) -> list[str]:
+    """Every way vibe's answer differs from the node's on one case (empty: they agree).
+
+    Accepted: vibe accepts, and its script integrity hash is the body's. Rejected:
+    vibe rejects for the same reason, compared part by part as
+    :mod:`.test_phase2_haskell` does (the ``MalformedScriptWitnesses`` hashes; the
+    ``ValidationTagMismatch`` direction; per ``PlutusFailure``, the debug blob
+    byte for byte and the text's header lines, ``show`` of the evaluation error
+    with its ``NamedDeBruijn`` cause included; the ``pretty pwcArgs`` tail is
+    M7.8.10's).
+    """
+    import base64
+
+    from vibe.cardano.ledger.core.plutus.evaluate import (
+        encode_plutus_with_context,
+        script_failure_header_lines,
+    )
+
+    tx = bytes.fromhex(row["cbor"])
+    vibe = vibe_answer(tx, pparams, utxo)
+    outcome = row["outcome"]
+    if outcome == "MsgAcceptTx":
+        bad = [] if vibe.accepted else ["Haskell accepted, vibe rejected"]
+        if not script_data_hash_agrees(tx, pparams):
+            bad.append("script_data_hash differs")
+        return bad
+    if outcome != "MsgRejectTx":
+        return [f"node outcome {outcome}"]
+    if vibe.accepted:
+        return ["Haskell rejected, vibe accepted"]
+    ((era, failures),) = cbor2.loads(bytes.fromhex(row["node"]["reason_hex"]))
+    if era != 6:
+        return [f"era {era}"]
+    malformed = _malformed(failures)
+    if malformed is not None or vibe.malformed:
+        if malformed != sorted(vibe.malformed):
+            return [f"MalformedScriptWitnesses: Haskell {malformed}, vibe {vibe.malformed}"]
+        return []
+    utxos = _utxos_failure(failures)
+    if utxos is None:
+        return [f"not a UTXOS failure: {failures!r}"[:300]]
+    if vibe.collect is not None:
+        return [] if utxos[0] == 1 else ["Haskell ran the scripts, vibe failed collecting"]
+    if utxos[0] != 0:
+        return ["Haskell failed collecting, vibe ran the scripts"]
+    _, is_valid, description = utxos
+    if not is_valid:
+        return [] if description == [0] else ["is_valid false: not PassedUnexpectedly"]
+    if not isinstance(vibe.result, Fails):
+        return ["Haskell FailedUnexpectedly, vibe passed"]
+    tag, descriptions = description
+    if tag != 1 or len(descriptions) != len(vibe.result.failures):
+        return ["FailedUnexpectedly: failure count differs"]
+    bad = []
+    for i, ((ftag, text, b64), failure) in enumerate(
+        zip(descriptions, vibe.result.failures, strict=True)
+    ):
+        if ftag != 1:
+            bad.append(f"failure {i}: not PlutusFailure")
+            continue
+        if base64.b64decode(b64) != encode_plutus_with_context(failure.plutus):
+            bad.append(f"failure {i}: PlutusWithContext bytes differ")
+        header = "\n".join(script_failure_header_lines(failure)) + "\n"
+        if not text.startswith(header):
+            bad.append(f"failure {i}: PlutusFailure header text differs")
+    return bad
+
+
+@dataclass
+class Run:
+    """A run's records, split by kind."""
+
+    records: list[dict]
+
+    def one(self, kind: str) -> dict:
+        (r,) = [r for r in self.records if r.get("kind") == kind]
+        return r
+
+    @property
+    def cases(self) -> list[dict]:
+        return [r for r in self.records if r.get("kind") == "case"]
+
+    def pparams(self) -> ConwayPParams:
+        return pparams_from_json(self.one("preflight")["pparams"])
+
+    def utxo(self) -> dict[TxIn, TxOut]:
+        f = self.one("funding")
+        return resolved_utxo(f["txid"], bytes.fromhex(f["cbor"]))
+
+
+def compare_run(run: Run) -> dict[str, list[str]]:
+    """``label -> disagreements`` for every case the node answered."""
+    pparams, utxo = run.pparams(), run.utxo()
+    return {
+        r["label"]: compare_case(r, pparams, utxo)
+        for r in run.cases
+        if r.get("outcome") in ("MsgAcceptTx", "MsgRejectTx")
+    }
+
+
+def freeze(console: Path, out: Path = VECTORS) -> None:
+    """Write a run's records to the vector folder, with ``battery.meta.json``."""
+    run = Run(parse_console(console.read_text()))
+    blob = json.dumps(run.records)
+    for word in _FORBIDDEN:
+        if word in blob:
+            raise SystemExit(f"refusing to freeze: a record holds {word!r}")
+    images = run.one("images")
+    out.mkdir(parents=True, exist_ok=True)
+    keep = [r for r in run.records if r.get("kind") != "images"]
+    (out / "battery.jsonl").write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in keep))
+    meta = {
+        "what": "the 5.10 live Plutus battery (VNODE-571): haskell-node-1's answers, raw N2C",
+        "devnet": {
+            "script": "infra/devnet/scripts/plutus_battery.sh",
+            "profile": images["profile"],
+            "commit": images["revision"],
+            "haskell_oracle_image_id": images["haskell_oracle_image_id"],
+            "devnet_init_image_id": images["devnet_init_image_id"],
+        },
+        "regenerate": [
+            "infra/devnet/devnet-run --purpose '5.10 Plutus devnet battery' --duration 30m "
+            "--profile conway -- infra/devnet/scripts/plutus_battery.sh 2>&1 | tee run.console",
+            "cd packages/vibe-cardano && uv run python -m tests.plutus.ledger.plutus_devnet "
+            "freeze run.console",
+        ],
+        "outcomes": {
+            o: sum(1 for r in run.cases if r.get("outcome") == o)
+            for o in sorted({str(r.get("outcome")) for r in run.cases})
+        },
+    }
+    (out / "battery.meta.json").write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
+
+
+def main(argv: list[str] | None = None) -> int:
+    import sys
+
+    args = sys.argv[1:] if argv is None else argv
+    if args[:1] == ["freeze"]:
+        freeze(Path(args[1]))
+        print(f"froze {VECTORS.relative_to(ROOT)}")
+        return 0
     INPUT.write_text(dumps_input(battery_input()))
     print(f"wrote {INPUT.relative_to(ROOT)}")
     return 0

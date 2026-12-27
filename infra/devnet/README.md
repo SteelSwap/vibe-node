@@ -152,6 +152,13 @@ infra/devnet/devnet-run --purpose "m7.2.6 kill cycles" --duration 4h \
 infra/devnet/devnet-run --purpose "m7.7.4b N2N both ways" --duration 80m \
     -- infra/devnet/scripts/n2n_both_ways.sh
 
+# The 5.10 live Plutus battery (VNODE-571): 37 phase-2 transactions to
+# haskell-node-1 as raw N2C MsgSubmitTx, one BATTERY <json> console line per
+# answer (no vibe-node; freeze the console with
+# `python -m tests.plutus.ledger.plutus_devnet freeze` from packages/vibe-cardano):
+infra/devnet/devnet-run --purpose "5.10 Plutus devnet battery" --duration 30m \
+    --profile conway -- infra/devnet/scripts/plutus_battery.sh 2>&1 | tee run.console
+
 # The m7.7.8 chain-sync client pcap (Haskell as the client; a tcpdump sidecar,
 # vibe-devnet-tcpdump:local, in haskell-node-1's namespace; the raw pcap is
 # deleted on the host and only the extracted payload hex is kept):
