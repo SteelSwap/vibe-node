@@ -11,37 +11,65 @@ Plutus Core interpreter implementing the CEK abstract machine, cost models for r
 | plutus specs, cost model docs | See [specs index](../../specs/index.md) |
 | Haskell reference | `vendor/plutus` at tag `1.71.0.0`, `vendor/cardano-ledger` (`Cardano.Ledger.Plutus.*`, `Cardano.Ledger.Conway.TxInfo`) |
 
-## Haskell Package Structure
+## Haskell module map
 
-plutus-core (1,084 functions), untyped-plutus-core (558), cost-model (302), plutus-ledger-api (179). Key namespace: `PlutusCore.Evaluation.Machine` (144 functions). The ledger side lives in cardano-ledger-core (`Cardano.Ledger.Plutus.{Language,CostModels,Evaluate,ExUnits}`) and in each era's `TxInfo`.
+The node reaches Plutus through cardano-ledger; cardano-ledger reaches plutus-ledger-api; plutus-ledger-api runs plutus-core's CEK machine. vibe keeps that layering: the ledger half is vibe's own port, the plutus half is the uplc fork (Elder Millenial's, `vendor/uplc`, MIT), reached only through the core-types facade `vibe.cardano.core_types`.
+
+| Haskell module (11.2.4 pins) | vibe or fork module | What it does |
+|---|---|---|
+| `Cardano.Ledger.Alonzo.Plutus.Evaluate` (`collectPlutusScriptsWithContext`, `scriptsWithContextFromLedgerTxInfoWithResult`, `evalPlutusScripts`) | `ledger/eras/alonzo/plutus/collect.py` (5.10) | which scripts run, with which context, in which order; run them all |
+| `Cardano.Ledger.Conway.UTxO` (`getConwayScriptsNeeded`), `Cardano.Ledger.Babbage.UTxO` (`getBabbageScriptsProvided`), `Cardano.Ledger.Alonzo.UTxO` (`resolveNeededPlutusScriptsWithPurpose`), `Cardano.Ledger.Conway.TxCert` (`getScriptWitnessConwayTxCert`) | `ledger/eras/alonzo/plutus/collect.py` (5.10) | scripts needed and provided, for Conway |
+| `Cardano.Ledger.Alonzo.Plutus.TxInfo` (`mkPlutusWithContext`) | `collect.py` (5.10) | one script's `PlutusWithContext`, or the `ContextError` |
+| `Cardano.Ledger.Plutus.Evaluate` | `ledger/core/plutus/evaluate.py` (5.0 contract, 5.10) | `PlutusWithContext` and its CBOR, `ScriptResult`, `runPlutusScript`, `evaluatePlutusWithContext`, `explainPlutusEvaluationError`, `CollectError` |
+| `Cardano.Ledger.Plutus.Language` | `ledger/core/plutus/language.py` (5.0, 5.8, 5.10) | `Language`, `Plutus`, `PlutusRunnable`, `decodePlutusRunnable`, `PlutusArgs` with `legacyPlutusArgsToData` and its CBOR |
+| `Cardano.Ledger.Plutus.CostModels`, `Cardano.Ledger.Alonzo.PParams` (language views) | `ledger/core/plutus/cost_models.py` (5.8) | cost models, the evaluation context per language, language views |
+| `Cardano.Ledger.Plutus.ExUnits`, `Cardano.Ledger.Plutus.TxInfo` (`transExUnits`, ...) | `ledger/core/plutus/ex_units.py`, `ledger/core/plutus/tx_info.py`, `evaluate.trans_ex_units` | budgets and the shared translations |
+| `Cardano.Ledger.{Alonzo,Babbage,Conway}.TxInfo`, `Cardano.Ledger.Plutus.ToPlutusData` | `ledger/eras/{alonzo,babbage,conway}/…tx_info*.py`, `ledger/core/plutus/to_plutus_data.py` (5.9a, 5.9b) | the `ScriptContext` translation |
+| `PlutusLedgerApi.Common.{Eval,SerialisedScript,Versions,ProtocolVersions,ParamName}`, `PlutusLedgerApi.V{1,2,3}.EvaluationContext` | `uplc.ledger_api.*` (fork) | `deserialiseScript`, `mkEvaluationContext`, `evaluateScriptRestricting`/`Counting`, the availability tables |
+| `PlutusLedgerApi.V{1,2,3}` types (`ScriptContext`, `TxInfo`, ...) | `uplc.ledger_api.v1/v2/v3` (fork) | the script-context types and their `ToData`/`FromData` |
+| `UntypedPlutusCore.Evaluation.Machine.Cek`, `PlutusCore.Default.Builtins`, `PlutusCore.Evaluation.Machine.*` (costing) | `uplc.machine`, `uplc.ast`, `uplc.cost_model` (fork) | the CEK machine, builtins, costing |
+| `PlutusCore.Data`, `PlutusCore.Flat`, `UntypedPlutusCore.Core` | `uplc.ast`, `uplc.data_codec`, `uplc.flat_decoder`/`flat_encoder` (fork) | `Data`, its CBOR, the flat script format |
+
+Size of the Haskell side, for scale: plutus-core 1,084 functions, untyped-plutus-core 558, cost-model 302, plutus-ledger-api 179.
+
+```mermaid
+flowchart TB
+    subgraph S4["S4 ledger rules (not wired yet: M7.4.9b)"]
+        UTXOS["UTXOS rule<br/>Babbage expectScriptsToPass"]
+    end
+    subgraph vibe_era["vibe: era level"]
+        COL["eras/alonzo/plutus/collect.py<br/>Alonzo.Plutus.Evaluate + Conway.UTxO"]
+        TXI["eras/{alonzo,babbage,conway}/…tx_info*.py<br/>era TxInfo (5.9a/b)"]
+    end
+    subgraph vibe_core["vibe: ledger core"]
+        EV["core/plutus/evaluate.py<br/>Plutus.Evaluate"]
+        LANG["core/plutus/language.py<br/>Plutus.Language"]
+        CM["core/plutus/cost_models.py<br/>Plutus.CostModels"]
+    end
+    FAC["core_types.py (facade)"]
+    subgraph fork["uplc fork (vendor/uplc)"]
+        API["uplc.ledger_api<br/>plutus-ledger-api 1.71"]
+        CEK["uplc.machine, uplc.ast, uplc.cost_model<br/>plutus-core 1.71"]
+    end
+    UTXOS -. "PlutusEvaluator protocol" .-> COL
+    COL --> TXI
+    COL --> EV
+    EV --> LANG & CM
+    TXI --> FAC
+    EV & LANG & CM --> FAC
+    FAC --> API --> CEK
+```
 
 ## Module Decomposition
 
 The contract modules (m7.5.0) fix the public API every other system codes against. Each carries `__haskell_api__` naming its Haskell module, imports only the standard library and other contracts, and is checked by `tests/contracts/test_api_layering.py`. Functions owned by a later module raise `NotImplementedError` naming that module.
 
-```mermaid
-flowchart LR
-    subgraph contracts["S5 contracts (m7.5.0)"]
-        L["ledger/core/plutus/language.py<br/>Cardano.Ledger.Plutus.Language"]
-        C["ledger/core/plutus/cost_models.py<br/>Cardano.Ledger.Plutus.CostModels<br/>(+ ExUnits, language views)"]
-        E["ledger/core/plutus/evaluate.py<br/>Cardano.Ledger.Plutus.Evaluate"]
-        T["ledger/eras/conway/tx_info.py<br/>Cardano.Ledger.Conway.TxInfo"]
-    end
-    L --> C --> E
-    U["uplc fork<br/>uplc.ast PlutusData, uplc.data_codec,<br/>uplc.ledger_api"] --> CT["core_types.py<br/>(facade)"]
-    CT --> L & T
-    L --> T
-    E -. "PlutusEvaluator protocol" .-> F["testing/fakes/plutus.py<br/>FakePlutusEvaluator"]
-    S1["S1 serialization"] --> L & C
-    S4["S4 ledger rules (UTXOS)"] --> E & T
-```
-
 | Contract | Haskell module | Implemented now | Filled in by |
 |---|---|---|---|
-| `ledger/core/plutus/language.py` | `Cardano.Ledger.Plutus.Language` | `Language`, text forms, script tags, `guardPlutus`, the `PlutusArgs` shapes; `hashPlutusScript`, `decodePlutusRunnable`, `isValidPlutus` (5.8) | 5.10 |
-| `ledger/core/plutus/cost_models.py` | `Cardano.Ledger.Plutus.CostModels` (also the Alonzo language view) | the whole module (5.8): `CostModel`, `CostModels`, JSON, CBOR, `updateCostModels`, `getLanguageView`, `encodeLangViews` | 5.7 (the evaluation context) |
-| `ledger/core/plutus/evaluate.py` | `Cardano.Ledger.Plutus.Evaluate` | `PlutusWithContext`, `ScriptResult` and its monoid, `CollectError`, the `PlutusEvaluator` protocol | 5.10 |
-| `ledger/eras/conway/tx_info.py` | `Cardano.Ledger.Conway.TxInfo` | `ConwayContextError` constructors and CBOR tags (8-15); the PlutusV1/V2 `toPlutusTxInfo`, `toPlutusScriptPurpose`, `toPlutusArgs` and `guardConwayFeaturesForPlutusV1V2` (5.9a, run in `tx_info_v1v2.py`) | 5.9b (PlutusV3, the PV 11 disjointness check, the `ContextError` encoder) |
+| `ledger/core/plutus/language.py` | `Cardano.Ledger.Plutus.Language` | `Language`, text forms, script tags, `guardPlutus`, the `PlutusArgs` shapes; `hashPlutusScript`, `decodePlutusRunnable`, `isValidPlutus` (5.8); `legacyPlutusArgsToData` and the `PlutusArgs` CBOR (5.10) | done |
+| `ledger/core/plutus/cost_models.py` | `Cardano.Ledger.Plutus.CostModels` (also the Alonzo language view) | the whole module (5.8): `CostModel`, `CostModels`, JSON, CBOR, `updateCostModels`, `getLanguageView`, `encodeLangViews` | done |
+| `ledger/core/plutus/evaluate.py` | `Cardano.Ledger.Plutus.Evaluate` | `PlutusWithContext` and its CBOR, `ScriptResult` and its monoid, `transExUnits`, `evaluatePlutusWithContext`, `runPlutusScript(WithLogs)`, `explainPlutusEvaluationError` (lazy text), `CollectError` and its encoder, the `PlutusEvaluator` protocol (5.10) | M7.8.10 (the `pretty pwcArgs` text and the held `CollectError` payloads) |
+| `ledger/eras/conway/tx_info.py` | `Cardano.Ledger.Conway.TxInfo` | `ConwayContextError` constructors and CBOR tags (8-15); `toPlutusTxInfo`, `toPlutusScriptPurpose` and `toPlutusArgs` for PlutusV1/V2 (5.9a, run in `tx_info_v1v2.py`) and PlutusV3 (5.9b, run in `tx_info_v3.py`), `guardConwayFeaturesForPlutusV1V2`, `scriptPurposeToScriptInfo`, `checkReferenceInputsNotDisjointFromInputs` | M7.8.10 (the `ContextError` encoder, held) |
 
 Module 5.9a added the implementation modules of the PlutusV1/V2 translation, each a port of one cardano-ledger module at the 11.2.4 pin:
 
@@ -53,14 +81,15 @@ Module 5.9a added the implementation modules of the PlutusV1/V2 translation, eac
 | `ledger/eras/alonzo/plutus/tx_info.py` | `Cardano.Ledger.Alonzo.Plutus.TxInfo` | `AlonzoContextError`, `transValidityInterval` (closed `to`), `transTxOut`, `transTxBodyCerts`, `transWithdrawals`, `transTxWitsDatums`, `transMintValue` (zero-ADA entry), `transValue`, `transTxCert(Common)`, `transPlutusPurpose`, `toPlutusV1Args`; the lenses over the facade's `Tx` |
 | `ledger/eras/babbage/tx_info.py` | `Cardano.Ledger.Babbage.TxInfo` | `BabbageContextError`, `transTxOutV1` (reference script, inline datum, Byron refused), `transTxOutV2`, `transTxInInfoV1/V2`, `transTxRedeemers`, Babbage's V1/V2 `toPlutusTxInfo` (reference inputs refused first), `toPlutusV2Args` |
 | `ledger/eras/conway/tx_info_v1v2.py` | `Cardano.Ledger.Conway.TxInfo` (V1/V2 half) | Conway's `Inject` instances, its `transTxOutV1` (no reference-script check), `guardConwayFeaturesForPlutusV1V2`, `transTxCertV1V2`, its `transValidityInterval` (strict upper bound), the V1/V2 `toPlutusTxInfo` |
+| `ledger/eras/conway/tx_info_v3.py` (5.9b) | `Cardano.Ledger.Conway.TxInfo` (V3 half) | the V3 `transTxId`/`transTxIn`/`transTxInInfoV3`, `transMintValue` (no zero-ADA entry), Conway's `transTxBodyWithdrawals`, `transTxCert` (the PV 9 deposit omission), `transDRep`, `transDelegatee`, `transPlutusPurposeV3`, the governance translations (`transVoter`, `transGovActionId`, `transGovAction`, `transVotingProcedures`, `transProposal`, `ToPlutusData PParamsUpdate`), `toPlutusV3Args`, `scriptPurposeToScriptInfo`, `checkReferenceInputsNotDisjointFromInputs` and the V3 `toPlutusTxInfo` |
 
-The inputs are the facade's `Tx`, `TxOut` and `TxIn` (decision 1; the card's "no pycardano types on this path" predates it). The evidence is in `packages/vibe-cardano/tests/plutus/ledger/` and the [script-context gaps](../../specs/gaps/plutus.md#script-context-m759a-plutusv1v2-translation).
+The inputs are the facade's `Tx`, `TxOut` and `TxIn` (decision 1; the card's "no pycardano types on this path" predates it). The evidence is in `packages/vibe-cardano/tests/plutus/ledger/` and the script-context gaps for [V1/V2](../../specs/gaps/plutus.md#script-context-m759a-plutusv1v2-translation) and [V3](../../specs/gaps/plutus.md#script-context-m759b-plutusv3-translation). The newcomer view of a V3 script's single argument is in [how Plutus works](../../how-it-works/plutus.md).
 
 The flat layer (m7.5.1) is the uplc fork's: the untyped AST, `DefaultUni` and the strict, iterative flat decoder and encoder (`uplc.ast`, `uplc.universe`, `uplc.value`, `uplc.flat_decoder`, `uplc.flat_encoder`; Haskell `UntypedPlutusCore.Core.{Type,Instance.Flat}`, `PlutusCore.Default.Universe`, `PlutusCore.Flat.Decoder`, `PlutusCore.Flat.Filler`, `PlutusCore.FlatInstances`), reached only through `vibe.cardano.core_types` (`unflatten`). vibe keeps no copy.
 
 The language-view symbols live in `cost_models.py` because the contract list in the layering test has no `language_view.py`; `ExUnits` and `Prices` are in `ex_units.py`.
 
-The `vibe.cardano.plutus` package root no longer re-exports the old evaluator, so importing the package does not pull in the `uplc` dependency (the layering guard). Module 5.8 deleted the old bridge, `plutus/evaluate.py` and `plutus/cost_model.py`, with its tests and the timing benchmark that called it (nothing in production imported them). Module 5.9a deleted the V1/V2 builders of `plutus/context.py` (`build_v1`, `build_v2`, `build_script_context_v1`/`_v2`) and their tests; the V3 part stays until 5.9b replaces it.
+The `vibe.cardano.plutus` package root no longer re-exports the old evaluator, so importing the package does not pull in the `uplc` dependency (the layering guard). Module 5.8 deleted the old bridge, `plutus/evaluate.py` and `plutus/cost_model.py`, with its tests and the timing benchmark that called it (nothing in production imported them). Module 5.9a deleted the V1/V2 builders of `plutus/context.py` (`build_v1`, `build_v2`, `build_script_context_v1`/`_v2`) and their tests; module 5.9b deleted the rest (`build_v3`, `build_script_context_v3`, the file itself) with `tests/plutus/test_context.py` and `tests/unit/test_txinfo_translation.py`. The package is now empty.
 
 ### One owner per type: the core-types facade (m7.5.2b)
 
@@ -140,6 +169,48 @@ The evaluation context is plutus-ledger-api's (module 5.7, the uplc fork's `mk_e
 
 The legacy Alonzo-era validators (`ledger/alonzo_types.py`, `alonzo.py`, `babbage.py`, `conway.py`) now re-export `ExUnits`, `Prices`, `Language` and `CostModels` from these modules, and their script fee is Haskell's `txscriptfee` (the ceiling of the summed price). They are kept as shims until S4a removes them.
 
+## Phase 2: collect and evaluate (m7.5.10)
+
+Module 5.10 ports the ledger's evaluation surface for Conway and publishes it as `ConwayPlutusEvaluator` (`ledger/eras/alonzo/plutus/collect.py`), an implementation of the `PlutusEvaluator` protocol. Nothing calls it yet: the UTXOS rule is S4's, and module M7.4.9b swaps it in for the pending seam. Until then no block or transaction verdict depends on it.
+
+```mermaid
+sequenceDiagram
+    participant U as UTXOS (M7.4.9b)
+    participant C as collect.py
+    participant T as era TxInfo (5.9a/b)
+    participant E as evaluate.py
+    participant F as uplc fork (facade)
+    U->>C: collect_plutus_scripts_with_context(epochInfo, systemStart, pp, tx, utxo)
+    C->>C: scripts needed (spend, withdraw, cert, mint, vote, propose)<br/>∩ scripts provided (reference + witness), decoded at pp's PV
+    loop each needed script, merge
+        C->>C: redeemer? cost model for its language?
+        C->>T: toPlutusTxInfo (once per language), toPlutusArgs
+        C->>C: PlutusWithContext, or NoRedeemer / NoCostModel / BadTranslation
+    end
+    C-->>U: [PlutusWithContext] (reversed) or CollectErrors
+    U->>C: eval_plutus_scripts(pwcs)
+    loop every script (no short-circuit)
+        C->>E: run_plutus_script(pwc)
+        E->>F: evaluate_script_restricting(ll, pv, Quiet, the cost model's context, transExUnits, script, args)
+        F-->>E: spent budget, or EvaluationError
+    end
+    E-->>U: Passes / Fails (ScriptFailure keeps the EvaluationError)
+```
+
+The rules that decide verdicts, each traced to the pinned source:
+
+- **Scripts needed** (`getConwayScriptsNeeded`, Conway/UTxO.hs:62-105): spending (ascending inputs at a script address), withdrawing (ascending account addresses), certifying (`getScriptWitnessConwayTxCert`, Conway/TxCert.hs:808-830: a registration without a deposit and pool certificates need none), minting (ascending policies), voting (committee and DRep script voters), proposing (the guardrails script of a `ParameterChange` or `TreasuryWithdrawals`). The index of each item is its place in its whole collection, which is the redeemer index.
+- **Scripts provided** (`getBabbageScriptsProvided`, Babbage/UTxO.hs): the reference scripts of the outputs the spending and reference inputs point at, and the witness scripts; only Plutus scripts are kept (`resolveNeededPlutusScriptsWithPurpose`, Alonzo/UTxO.hs:431-465), decoded at the protocol parameters' major version.
+- **`merge`** (Alonzo/Plutus/Evaluate.hs:169-184): the contexts come back in reverse order; every `NoRedeemer` is collected; after the first failure a script with a redeemer is skipped, so no `NoCostModel` or `BadTranslation` is computed for it. A cost model that cannot build its evaluation context is `BadTranslation (ImpossibleContextError (show err))` (`mkPlutusWithContext`, Alonzo/Plutus/TxInfo.hs:104-136). The `TxInfo` of a language is built once and only if a script of that language asks (`ConwayTxInfoResult`'s lazy fields).
+- **Evaluation** (`evaluatePlutusWithContext`, Evaluate.hs:383-393): `Quiet` mode, the budget is `transExUnits` (steps and memory swap places and saturate at `maxBound :: SatInt`), the machine parameters are the cost model's own evaluation context (`mkEvaluationContext` per language, the semantics variant per protocol version). Nothing on this path reaches uplc's default cost models or default budget (`tools.eval`'s); `test_evaluate.py` patches them to raise. A script that did not deserialise is `CodecError` without evaluation. A Python exception that is not a plutus evaluation failure propagates: a bug is never a failed script.
+- **`evalPlutusScripts`** (Evaluate.hs:187-206): every script runs and the results concatenate, so a `Fails` lists every failure in order.
+- **The failure text** (`explainPlutusEvaluationError`, Evaluate.hs:402-420): `ScriptFailure` keeps the `EvaluationError` and renders text only when its `message` is read, which only the N2C `ApplyTxErr` encoder does (M7.8.10). The header lines (`script_failure_header_lines`) match Haskell's byte for byte; the arguments' `pretty` lines are held for M7.8.10. The error is quoted with `str()` (Haskell's `show`), never `pretty`.
+- **The debug blob**: `encode_plutus_with_context` is `ToCBOR PlutusWithContext` (Evaluate.hs:186-203); its base64 is the second field of `PlutusFailure`. `decode_plutus_with_context` reads it back at its own protocol version.
+
+**CRYPTO-17** (the uplc Ed25519 length checks were `assert` statements, so `python -O` skipped them) is fixed on the pinned fork: uplc#12 (e9428d5) removed the asserts, uplc#14 (8b85de8) made them explicit checks, and uplc#16 (b49ecda) turned them into `BuiltinEvaluationFailure`, as `verifyEd25519Signature` fails (PlutusCore/Crypto/Ed25519.hs:23-45). `test_evaluate.py::test_ed25519_length_checks_hold_under_python_O` runs a 31-byte key under `python -O`, and the Haskell battery rejects the same script.
+
+**PLU-15** (`vendor/uplc` is third-party and cited a non-Haskell implementation): under decision B5 the uplc fork stays, as Elder Millenial's fork, MIT-licensed (`vendor/uplc/LICENSE.txt`), with the plutus sources it copies listed in `vendor/uplc/NOTICE.md`. uplc#17 (df52e07) removed the legacy text dialect, and at the pin (c425ecff, the uplc#22 merge) no file of the fork mentions another implementation. Each known behaviour difference from plutus 1.71 is in `vendor/uplc/docs/divergences.md` with whether the ledger path can reach it, and `tests/plutus/test_ledger_path_guard.py` fails if vibe's sources call the fork's tooling instead of its ledger path (its exceptions list has been empty since 5.7b).
+
 ## Oracle
 
 Plutus verification uses the Haskell evaluator itself: the **plutus oracle sidecar** (`infra/plutus-oracle/`) runs the `uplc` executable from the plutus `1.71.0.0` release behind a small HTTP API. It follows the Dependency Sidecar pattern: a Dockerfile pinned by digest (base image) and checksum (the release binary), a Flask app, and its own compose file. The image is built locally and never pushed to a registry, and nothing in CI needs it.
@@ -195,7 +266,7 @@ Result (5 runs each, on a development workstation with Python 3.14, not the devn
 
 The machine-bound script, which spends the memory budget on about 140,000 CEK steps, takes 2.6 to 3.4 times the whole-tx gate for Plutus alone, before phase 1 and the script context. The builtin-bound scripts are within the gate. Today's evaluator therefore cannot meet the timing gate. Module 5.6 (the new CEK machine) repeats this measurement on the devnet host. If it still fails there, module 5.12 (a faster implementation of the same machine) starts the same day (decision D4).
 
-**Module 5.6 (the new CEK machine).** The uplc fork carries the measurement now, so it no longer needs vibe's evaluator (theeldermillenial/uplc#20, draft). Its `tests/oracle/max_budget_cases.py` ports the four workloads above. The plutus 1.71.0.0 `uplc` fits the iteration counts and records the results and budgets in `tests/golden/max_budget.golden.json`: at `n` and `n + 1`, in counting mode, and in restricting mode at the transaction budget, where `n + 1` runs out at Haskell's exact point. The fork's `tests/test_max_budget.py` checks the machine against them, and `benchmarks/cek_max_budget.py` times it. The counts equal the table above.
+**Module 5.6 (the new CEK machine).** The uplc fork carries the measurement now, so it no longer needs vibe's evaluator (theeldermillenial/uplc#20, merged and in vibe's `vendor/uplc` pin since wave K; the devnet timing run is its only open item). Its `tests/oracle/max_budget_cases.py` ports the four workloads above. The plutus 1.71.0.0 `uplc` fits the iteration counts and records the results and budgets in `tests/golden/max_budget.golden.json`: at `n` and `n + 1`, in counting mode, and in restricting mode at the transaction budget, where `n + 1` runs out at Haskell's exact point. The fork's `tests/test_max_budget.py` checks the machine against them, and `benchmarks/cek_max_budget.py` times it. The counts equal the table above.
 
 Fork master's iterative CEK (theeldermillenial/uplc#16), on a development workstation (20 runs, not the devnet host):
 
@@ -208,14 +279,30 @@ Fork master's iterative CEK (theeldermillenial/uplc#16), on a development workst
 
 The Plutus share of the worst case now fits inside 250 ms, but the gate is set on the whole `applyTx`, phase 1 included. These are workstation numbers, so neither gate item is decided yet: devnet verification pending. The new machine is in vibe's `vendor/uplc` pin since module 5.7b.
 
-## Test Strategy
+## Verification
+
+What is checked against Haskell, how, and with what result at the 5.10 branch (`vendor/uplc` at c425ecff, the uplc#22 merge, the 11.2.4 ledger oracle image `vibe-node/ledger-oracle:11.2.4-e4`). "Live" needs the oracle image and is skipped without it (`oracle` marker); "golden" replays frozen Haskell answers and runs in CI.
+
+| Component | Test | Haskell side | Kind | Result |
+|---|---|---|---|---|
+| Phase 2 end to end: collect, evaluate, verdict, `CollectErrors`, `PlutusFailure` bytes and header text | `tests/plutus/ledger/test_phase2_haskell.py` | `applyTx` of cardano-node 11.2.4 on a snapshot derived from the devnet's (UTxO, protocol version and cost models patched, `crcOfConcat` recomputed) | live | 52 transactions, all agree (an accepted one must have run a script per redeemer): V1/V2/V3 spending and minting pass; V2/V3 spending and V3 minting with the script from a reference input, and a failing V3 reference script on a reference input and on a spent input; a V3 certifying script for a stake registration with a deposit, passing and failing; at PV 11 a V3 spend whose input is also a reference input (`BadTranslation`) and its V2 twin (accepted); failing scripts with `is_valid` true and false; a passing script with `is_valid` false; three failures in order; one step and one memory unit short of the budget; a V3 non-unit return; `consByteString 256` under V2 at PV 10 and 11 and under V3 at PV 11; `serialiseData` of 64 and 65 bytes; a 65-byte ECDSA key; a 31-byte Ed25519 key; `NoCostModel`; `BadTranslation`; each of the 14 batch-6 builtins at PV 11; a cost-model change before and after |
+| Negative cost-model parameters | `tests/plutus/ledger/test_evaluate.py` | `plutus.evaluate_script` (plutus-ledger-api 1.71.0.0) | live | 15 runs (5 parameter sets × 3 budgets), budgets and errors equal |
+| `merge` order, `NoRedeemer`, scripts needed over all six purposes | `tests/plutus/ledger/test_collect.py` | Evaluate.hs:142-206, Conway/UTxO.hs:62-105 (not reachable through `applyTx`: UTXOW rejects a missing redeemer first) | source | 11 tests |
+| `PlutusWithContext` CBOR, `transExUnits`, no default eval, internal errors, CRYPTO-17 | `tests/plutus/ledger/test_evaluate.py` | Evaluate.hs:186-203, TxInfo.hs:192-194, Eval.hs:306-323 | source | 11 tests |
+| Translation (`TxInfo`) | `tests/plutus/ledger/test_txinfo_v1v2.py`, `test_txinfo_v3.py` | cardano-ledger's Babbage and Conway `translations.cbor` goldens | golden | pass (the Conway goldens match) |
+| Script decoding, evaluation contexts, evaluation | `tests/plutus/test_ledger_api_eval_haskell.py` | the fork's `ledger_api_1.71.0.0.golden.json` and the live `plutus.*` ops | golden, live | pass |
+| CEK machine | `tests/plutus/conformance/test_conformance_1_71.py` | the plutus 1.71.0.0 conformance corpus | golden | 4,739 tests, none skipped (gate C2) |
+| Cost models and language views | `tests/plutus/test_cost_models_haskell.py` | `Golden.hs` vectors and recorded oracle answers | golden | pass; the devnet `script_data_hash` check stays a strict xfail (held, below) |
+
+Details by module:
 
 - **CEK machine and conformance corpus (5.6):** `packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py` (markers `golden`, `conformance`) runs the plutus 1.71.0.0 corpus from `vendor/plutus/plutus-conformance/test-cases/uplc/evaluation` through the uplc fork's CEK machine as plutus-conformance's `haskell/Spec.hs` runs Haskell's (`mkCekEvaluator runCekNoEmit`, `PlutusConformance.CekEvaluator`): counting mode, semantics variant G (`def` = `maxBound`), cost model E (`defaultCostModelParamsForTesting`) and `defaultCaserBuiltinFor newestPV`. Each case runs from its `.uplc` text and from its `.flat` bytes, with an evaluation test (alpha-equivalent to `.uplc.expected` or `.flat.expected`, failure markers exactly) and a budget test (the printed budget or the failure marker exactly equal to `.budget.expected`), following `PlutusConformance.Common` (`discoverTests`, `getInputProg`, `getTestedValue`, `compareAlphaEq`, `decodeFlatExpected`). A free variable is a decode error, as `mkCekEvaluator` makes it, and only the parser's, the de Bruijn pass's and the flat decoder's rejection exceptions count as a parse/decode error, and only the machine's own `RuntimeError` failures (with no `NotImplementedError`, `RecursionError` or `MemoryError` in the cause chain) count as an evaluation failure; any other exception fails the test. A further tier checks that the flat encoder reproduces Haskell's `.flat` and `.flat.expected` bytes. As in `Spec.hs` (`failingEvaluationTests = []`, `failingBudgetTests = []`) nothing is skipped or expected to fail: at the `vendor/uplc` pin every case passes in every tier. The fork's own suite runs the same corpus (`tests/test_plutus_conformance.py`), with typed evaluation errors and deep-term goldens (theeldermillenial/uplc#16, in the pin since 5.7b).
+- **Random-term differential (5.6):** in the uplc fork (theeldermillenial/uplc#20, in vibe's `vendor/uplc` pin since wave K). `tests/oracle/random_term_cases.py` draws 2702 closed terms with fixed Hypothesis seeds (and `PYTHONHASHSEED=0`) from the fork's own strategies in `tests/test_roundtrips.py` (`uplc_program_valid`, `uplc_expr_valid`, `uplc_constant`, `uplc_data`): 401 generic programs, 254 closed terms applied and forced so their bodies run, 1503 type-directed applications of all 106 builtins (`toBuiltinMeaning` signatures; some mistyped, mis-forced or partial; real Ed25519, BIP-340 and ECDSA signatures, sometimes with one bit flipped), 225 `case` terms over `constr` values and builtin constants, 79 `delay`/`force`/`error` terms, and 240 `sizes` terms: the size-dependent integer and bytestring builtins on arguments whose sizes differ by many words or bytes (added in the wave K review, after a constant memory cost for six builtins, `divideInteger` and `quotientInteger`'s `subtracted_sizes` among them, went unseen by the small draws and, for those two, by the plutus-conformance corpus). `tests/oracle/record_random_terms.py` records each one from the plutus 1.71.0.0 `uplc evaluate` in the oracle sidecar image (by image ID) under the default variant G, whose cost model is E (`cekCostModelForVariant DefaultFunSemanticsVariantG = cekCostModelVariantE`, `ExBudgetingDefaults.hs:159`): in counting mode the result (as flat) or the error class and the exact budget, and in restricting mode at a seeded limit the outcome and the remaining budget. `tests/test_random_term_differential.py` checks the fork's CEK against them with no sidecar, in the fork's CI (`pytest tests`, green on Python 3.10, 3.13 and 3.14 at the pinned commit c425ecff, with `tests/test_max_budget.py`; the fork's dev dependencies, which vibe does not install, are needed to collect them): every term agrees (1614 values and 1088 failures in 9 error classes; 1757 restricting runs out of budget and 549 within it). It also asserts the corpus applies every builtin in a term Haskell evaluates, and has mutation checks: one more unit of any step cost (CPU or memory) or of the startup cost, a flipped `lessThanInteger`, the pre-van-Rossem caser, a constant `divideInteger`/`quotientInteger` memory cost and a slippage of 1 are each caught; so is a constant in place of any one builtin's CPU or memory costing function (212 mutants, run in review).
 - **Versions and parameter names (5.3):** in the uplc fork's suite (`tests/test_ledger_api_versions.py`, `tests/test_ledger_api_param_name.py`), which re-reads the batches, the availability tables, `maxBoundsByPV`, the protocol-version names and the four `ParamName` enums from the plutus 1.71 sources and ports the assertions of plutus-ledger-api's `Spec/Versions.hs` and `Spec/CostModelParams.hs`. The fork reads a frozen copy of those sources (`tests/plutus_sources/1.71.0.0`), so vibe's `packages/vibe-cardano/tests/plutus/test_ledger_api_haskell_pin.py` keeps them tied to vibe's own `vendor/plutus`: every file of the fork's snapshot must be byte-identical to `vendor/plutus`, and the protocol-version names, `knownPVs`, the `PlutusLedgerLanguage` constructors, `ledgerLanguageIntroducedIn` and the four `ParamName` enums are re-parsed from `vendor/plutus` and compared with the facade. A plutus bump (for example while tracking 11.3, VNODE-598) therefore fails vibe's CI until the fork's tables follow. The halves of those Haskell tests that run `deserialiseScript` or `mkEvaluationContext` are ported by 5.7, in the fork (`tests/test_ledger_api_eval.py`).
-- **Cost models, language views and script checks (5.8):** `packages/vibe-cardano/tests/plutus/test_cost_models_haskell.py` (markers `golden`, `conformance`). It checks `get_language_view` against cardano-ledger's own `Golden.hs` vectors (`exampleLangDepViewPV1/PV2`, read from `vendor/`). It replays the pinned ledger oracle's answers in `packages/vibe-cardano/tests/ledger/golden/cost_models.oracle.jsonl` (`python -m vibe.tools.oracle.cost_model_vectors`, `--check` to compare). These cover the `costModels` of the cardano-ledger `pparams.json` goldens, 34 hand-built CBOR inputs on both sides of version 9 (with cborg's offset and message for each rejection), and seven Conway minting transactions. Each transaction has a zero `script_data_hash`, so Haskell's `PPViewHashesDontMatch` reports the hash it computed; vibe's `encode_lang_views` gives the same hash, the policy ids equal `hash_plutus_script`, and `MalformedScriptWitnesses` names exactly the scripts `is_valid_plutus` rejects. The test also replays m7.0.10b's `cost_models` and `updateCostModels` rows. A devnet check (a Haskell-accepted Plutus transaction) is a strict xfail owned by 5.10.
+- **Cost models, language views and script checks (5.8):** `packages/vibe-cardano/tests/plutus/test_cost_models_haskell.py` (markers `golden`, `conformance`). It checks `get_language_view` against cardano-ledger's own `Golden.hs` vectors (`exampleLangDepViewPV1/PV2`, read from `vendor/`). It replays the pinned ledger oracle's answers in `packages/vibe-cardano/tests/ledger/golden/cost_models.oracle.jsonl` (`python -m vibe.tools.oracle.cost_model_vectors`, `--check` to compare). These cover the `costModels` of the cardano-ledger `pparams.json` goldens, 34 hand-built CBOR inputs on both sides of version 9 (with cborg's offset and message for each rejection), and seven Conway minting transactions. Each transaction has a zero `script_data_hash`, so Haskell's `PPViewHashesDontMatch` reports the hash it computed; vibe's `encode_lang_views` gives the same hash, the policy ids equal `hash_plutus_script`, and `MalformedScriptWitnesses` names exactly the scripts `is_valid_plutus` rejects. The test also replays m7.0.10b's `cost_models` and `updateCostModels` rows. A devnet check (a Haskell-accepted Plutus transaction) stays a strict xfail, held for the live devnet battery (M7.0.6 with M7.5.10). Meanwhile the 5.10 battery shows the same thing through the oracle: all 52 of its transactions carry a `script_data_hash` vibe computed (PlutusV1, V2 and V3 language views, protocol versions 10 and 11, with and without a PlutusV1 cost model), and Haskell's `applyTx` raises no `PPViewHashesDontMatch` for any of them (33 are accepted, the other 19 fail only in UTXOS).
 - **Script decoding, evaluation contexts and evaluation (5.7):** `packages/vibe-cardano/tests/plutus/test_ledger_api_eval_haskell.py` (markers `golden`, `conformance`) runs vibe's path, `decode_plutus_runnable`, `mk_cost_model_lazy` with `get_cost_model_evaluation_context`, then the facade's `evaluate_script_restricting` / `evaluate_script_counting`, against plutus-ledger-api 1.71.0.0. The Haskell answers are the PlutusV1-V3 rows of the uplc fork's `ledger_api_1.71.0.0.golden.json` (recorded from the pinned m7.5.7 ledger-oracle image): 49 decode cases with `show` of the `ScriptDecodeError`, the plutus-conformance `.flat` corpus as PlutusV1-V3 scripts at protocol versions 9 to 11 (8163 decodes), 11 cost-model cases and 37 evaluations with logs, budgets and `show` of the `EvaluationError`. When the pinned m7.5.7r image is built, the same cases run against the live oracle, with a script returning `(con integer 1)` that passes as PlutusV1/V2 and is `InvalidReturnValue` as PlutusV3 (PLU-8). The golden's PlutusV4 rows are left out: the ledger evaluates PlutusV4 with the PlutusV3 functions (Language.hs:587-596). A flat failure's text is compared with its memory addresses normalised (gap "flat failure text inside `CBORDeserialiseError` is not reproducible").
 - **Contracts:** `packages/vibe-cardano/tests/plutus/test_contracts.py` reads `Language`'s constructors, text forms, script tags and `guardPlutus` thresholds and the Conway context-error CBOR tags from the vendored Haskell sources, so a submodule bump that changes them fails the test.
-- **Oracle:** the sidecar corpus check above. Later modules use the same client (`vibe.cardano.testing.plutus_oracle`) for differentials the corpus cannot cover: builtin semantics variants A-F, mutated flat programs and random terms.
+- **Oracle:** the sidecar corpus check above. Later modules use the same client (`vibe.cardano.testing.plutus_oracle`) for differentials the corpus cannot cover: builtin semantics variants A-F and mutated flat programs. The random-term differential above runs the `uplc` executable of the same sidecar image directly, in bulk, and keeps its answers as goldens in the fork.
 - **Data (5.2, through the facade since 5.2b):** the codec is the uplc fork's, and its suite runs the Haskell vectors. vibe keeps the ledger goldens as integration tests of what it imports, in `packages/vibe-cardano/tests/plutus/data/`. `test_data_golden.py` (marker `golden`) decodes the `DataStability.hs` pairs and re-encodes the expected value to Haskell's bytes, checks every datum, redeemer and inline datum of cardano-ledger's Alonzo/Babbage/Conway `golden/tx.cbor` against the `Examples.hs` values and every `Data` in `golden/translations.cbor` (about 6,900) for a byte-exact round trip, and replays the recorded `uplc` 1.71.0.0 answers (`golden/data_oracle_1.71.0.0.json`) for 80 decode and 26 encode boundary cases (64/65-byte strings, bignums at ±2^64, constructor tags 6/7/127/128/1400/1401/2^64-1/2^64, tag 102 forms, non-minimal heads, other CBOR types, depth 100,000) and for `memory_usage`, read off `equalsData` CPU budgets. `test_data_oracle.py` (marker `oracle`) asks the live sidecar the same cases; `python -m vibe.cardano.testing.plutus_data_oracle --record PATH` re-records them. The decode cases embed the CBOR as a flat `data` constant, which `uplc` decodes with `deserialiseOrFail`: that path ignores bytes after the value, while the ledger's `decodeFull'` (`decode_data`) rejects them, so the flat decoder must use `decode_data_at`.
 - **Consumers:** other systems' unit tests use `FakePlutusEvaluator` (`vibe.cardano.testing.fakes.plutus`), which replays recorded per-script verdicts and combines them as `evalPlutusScripts` does. A fake test is never Haskell verification.
 
@@ -229,21 +316,27 @@ Work in this lane that is known but held, as of 2026-12-24. Every row names the 
 
 | Held item | Why it is held | Owner | Unblocked when |
 |---|---|---|---|
-| Budgets with negative on-chain cost-model parameters, checked through the 11.2.4 ledger oracle | Haskell's `uplc evaluate` cannot load such a model; the ledger allows them | VNODE-571 (M7.5.10), comment of 2026-12-23 | 5.10 runs the differential |
 | The Hypothesis differential of every variant-dependent builtin against the 1.71 sidecar under A-G | not committed with 5.5a | VNODE-461 (M7.5.5a) | the differential is committed |
 | pyblst built against blst 0.3.15, the version cardano-node 11.2.4 links | approved by Elder, not done | VNODE-467 (M7.5.5b), comment of 2026-12-23 | the fork pins it; 5.5b stays *merged* until then |
 | The Ed25519 builtin's verdicts against IOG's libsodium (decision B4), or routing it through M7.1.2's DSIGN | not done | VNODE-467 (M7.5.5b) | the differential or the reroute |
 | `blsDeserialize` for the cardano-base serde vectors (strict xfail) | pyblst has no uncompressed decode; no 11.2.4 builtin uses one | VNODE-467 (M7.5.5b) | pyblst or the fork gains `blst_p{1,2}_deserialize` |
 | libsecp256k1 0.3.2 in CI and the node images ([gap](../../specs/gaps/plutus.md#plutus-ci-and-the-node-images-use-the-distributions-libsecp256k1-not-the-pinned-032)) | belongs to the CI and image owners | VNODE-490 (M7.0.15) | 0.15 builds 0.3.2 |
-| The random-term differential against the 1.71 sidecar under E and G | not done | VNODE-479 (M7.5.6) | it is run; 5.6 stays *merged* until then |
-| The timing gate on the devnet host | no devnet; the benchmark is theeldermillenial/uplc#20, still open | VNODE-479 (M7.5.6); the faster CEK, M7.5.12 (VNODE-578, Backlog), only if the gate fails | a devnet run |
+| ~~The random-term differential against the 1.71 sidecar under E and G~~ | **done** (wave K): 2702 seeded closed terms, every builtin (and the size-dependent ones on far-apart sizes), case/constr, delay/force and error; every term agrees with the plutus 1.71.0.0 `uplc` on result or error class and exact budget, in counting and restricting mode (theeldermillenial/uplc#20, `tests/test_random_term_differential.py`) | VNODE-479 (M7.5.6) | done |
+| The timing gate on the devnet host | no devnet; the benchmark is theeldermillenial/uplc#20's `benchmarks/cek_max_budget.py` (merged, in the pin) | VNODE-479 (M7.5.6); the faster CEK, M7.5.12 (VNODE-578, Backlog), only if the gate fails | a devnet run |
 | A plan for a native CEK machine in Rattle or Rust (decision B6): design note, Python binding, platform matrix, verification plan | plan only, not scheduled | VNODE-595 (M7.5.12b), Backlog (low) | Elder schedules it |
 | 5.9a: the PlutusV1/V2 translation (Babbage and Conway) and the fork's V1/V2 types (uplc#19, merged; `vendor/uplc` at 9fcabb1d) | built on branch `m7.5.9a-txinfo-common-v1v2`, awaiting review | VNODE-555 (M7.5.9a), In Progress | Elder merges it |
 | Haskell's own `ContextError` for the V1-restriction cases (`test_context_error_live` is skipped) | no ledger-oracle op runs `toPlutusTxInfo` on a transaction; the cases are checked against the Haskell source | VNODE-555 (M7.5.9a), comment | an oracle op `plutus.tx_info` |
 | Wiring the V1/V2 translation into UTXOS (`collectPlutusScriptsWithContext`) | UTXOS is S4's | M7.4.9b | 4.9b wires it, after 5.10 |
-| Pre-Conway genesis-delegation and MIR certificates in the Babbage translation (90 of the Babbage golden's 100 V1/V2 instances carry one) | no decoder for them (the fork's or vibe's) | M7.1.15 | M7.1.15 decodes them |
-| 5.9b: Conway `TxInfo` and `ScriptContext` (the Conway `translations.cbor` xfail) | needs 5.9a, M7.1.11 and M7.4.3 | VNODE-564 (M7.5.9b), Todo | those merge |
-| 5.10: the ledger's `PlutusEvaluator`, the devnet `script_data_hash` check (strict xfail), the lazily rendered `PlutusFailure` text, the live battery for the printer, `collectPlutusScriptsWithContext`'s merge order, and no default `eval` | needs 5.7 and 5.9b | VNODE-571 (M7.5.10), Todo; the items are in its comments | 5.9b merges |
+| ~~Pre-Conway genesis-delegation and MIR certificates in the Babbage translation (90 of the Babbage golden's 100 V1/V2 instances carry one)~~ | **done** (M7.1.4e repin, 2026-12-26): the fork decodes them and `trans_tx_cert` gives `DCertGenesis` / `DCertMir`; all 100 Babbage V1/V2 instances are compared byte for byte | M7.1.4e (VNODE-687) | done |
+| 5.9b: the PlutusV3 translation (Conway) and the fork's V3 types (uplc#22, merged; `vendor/uplc` at the #22 merge c425ecff) | built on branch `m7.5.9b-txinfo-conway-v3`, awaiting review; the Conway `translations.cbor` xfail is gone | VNODE-564 (M7.5.9b), In Progress | Elder merges the vibe branch |
+| Haskell's own `ContextError` for the V3 cases (5.9b's `test_context_error_live` is skipped; the PV 11 disjointness verdict itself is checked live by 5.10's battery) | the same missing oracle op `plutus.tx_info` (or the derived-snapshot fixture); the error order and payloads are checked against the Haskell source | VNODE-564 (M7.5.9b), comment | the op exists |
+| The `ConwayContextError` CBOR encoder ([gap](../../specs/gaps/plutus.md#plutus-the-conwaycontexterror-cbor-encoder-is-not-ported)) | text only (N2C `ApplyTxErr` bytes); needs `TxCert`, `PlutusPurpose` and `VotingProcedures` encoders | M7.8.10 (VNODE-531), with M7.1.9 | those encoders exist |
+| 5.10: the ledger's `PlutusEvaluator` (`collect.py`), the `PlutusWithContext` CBOR, the lazy failure text, the merge order, no default `eval`, the 43-transaction `applyTx` battery and the negative cost-model differential | built on branch `m7.5.10-ledger-evaluate`, awaiting review | VNODE-571 (M7.5.10) | Elder merges it |
+| The live cardano-cli battery on the devnet: the devnet `script_data_hash` strict xfail in `test_cost_models_haskell.py` and the deep NamedDeBruijn printer layouts | no devnet run in this lane | M7.0.6 (devnet) with M7.5.10 | a devnet run |
+| A cost-model change enacted through governance (proposal, votes, ratification, enactment at the epoch boundary), then a script affordable only under the new model | the devnet snapshot has no keys for its DReps, pools or committee; 5.10 shows the same verdicts with the before and after protocol parameters as two snapshots | VNODE-571 (oracle-op spec) | the oracle can apply blocks or governance actions to a snapshot with known keys |
+| The `pretty pwcArgs` lines of the `PlutusFailure` text (`script_failure_message` raises) | text only: N2C `ApplyTxErr` bytes, never a verdict; needs plutus-ledger-api's `Pretty ScriptContext` and `Pretty (LegacyPlutusArgs l)` | M7.8.10 (VNODE-531) | the printer is ported (best in the fork) |
+| `CollectError` payload encoders for certifying, voting and proposing purposes and for `BadTranslation` | text only, as above; needs `TxCert`, `Voter` and `ProposalProcedure` encoders | M7.8.10 (VNODE-531) with M7.1.9 | those encoders exist |
+| Wiring `ConwayPlutusEvaluator` into UTXOS, bridging 4.9a's `ConwayTx` and in-state `UTxO` (`CompactTxOut`) to the facade `Tx` and `TxOut` the translation reads | UTXOS is S4's; 4.9a's seam is still pending | M7.4.9b | 4.9b swaps the seam |
 | Alonzo and Babbage `TxInfo` (2 golden xfails): the Alonzo era's V1 instance and the Alonzo/Babbage `EraPlutusContext` instances (5.9a built Babbage's two `toPlutusTxInfo` functions, which the restriction tests use) | DEFER-LOW: Mithril start, no genesis sync | VNODE-575 (M7.5.11), Backlog | Elder's go-ahead |
 | Builtin failure logs in `Verbose` mode ([gap](../../specs/gaps/plutus.md#plutus-builtin-failure-logs-are-not-emitted-in-verbose-mode)) | log output only; the ledger validates in `Quiet` mode | no card yet | Elder files one |
 | How the Haskell node bounds a deep `PlutusFailure` text in an N2C reply | not measured | no card yet; it belongs with M7.8.10 (VNODE-531) | it is measured |

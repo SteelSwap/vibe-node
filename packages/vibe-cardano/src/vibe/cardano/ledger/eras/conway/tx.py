@@ -22,16 +22,33 @@ Not yet called by the live paths: N2C local tx-submission (M7.6), the mempool
 (M7.8.7), forging (M7.8.9) and N2N tx-submission (M7.8.10) still use the legacy
 decode and ``tx_id``; each switches when its module lands. A fork refusal is reported
 at the transaction's start with the fork's text (the fork tracks no offsets; held off,
-text only). The native scripts inside (witness set, auxiliary data, reference scripts)
-are the fork's ``NativeScript`` until M7.1.10b wires ``dec_timelock`` in.
+text only). The native scripts inside are decoded twice: by the fork's ``NativeScript``
+and, over their original bytes, by vibe's ``dec_timelock`` (M7.1.6), which refuses the
+``RequireMOf`` counts outside ``Int`` and the slots outside ``Word64`` that the fork
+takes (M7.1.10b, :func:`check_tx_native_scripts`): witness key 1
+(``tx_wits.check_tx_wits``), the auxiliary data's scripts and every reference
+script, the collateral return's included (``tx_out.check_native_script_ref``).
+
+**Inside a block (m7.1.12b).** A block body decodes each transaction part on its
+own, never the ``[body, wits, flag, aux]`` record. The part decoders are the same
+as this record's parts, at the block's ``eraProtVerLow`` (9): ``decode_conway_tx_body``
+for the body, :func:`decode_conway_tx_wits` (the fork's ``TxWits.from_cbor``) for the
+witness set and :func:`decode_conway_tx_aux_data` (the fork's ``TxAuxData.from_cbor``)
+for the auxiliary data; :mod:`vibe.cardano.ledger.eras.conway.block_body` groups them
+as the strict block codec's ``TX_PARTS``, so a part Haskell refuses makes the block
+undecodable. :func:`conway_seg_wit_tx` assembles a typed :class:`ConwayTx` from the
+parts (``alonzoSegwitTx``); :meth:`ConwayTx.seg_wit_tx` is what
+``AlonzoBlockBody.from_txs`` reads.
 
 Haskell counterpart (11.2.4 pins, ``T`` =
-vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Tx.hs).
+vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Tx.hs; ``I`` =
+vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/BlockBody/Internal.hs).
 """
 
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from vibe.cardano.binary.decoding import Decoder, DecoderErrorDeserialiseFailure
@@ -49,6 +66,10 @@ __haskell_api__ = "Cardano.Ledger.Alonzo.Tx"
 
 __all__ = [
     "ConwayTx",
+    "check_tx_native_scripts",
+    "conway_seg_wit_tx",
+    "decode_conway_tx_aux_data",
+    "decode_conway_tx_wits",
     "decode_conway_gen_tx_id_payload",
     "decode_conway_gen_tx_payload",
     "decode_conway_tx",
@@ -171,13 +192,105 @@ class ConwayTx:
         """``EncCBOR``: :meth:`to_cbor` as pre-encoded bytes."""
         e.encode_pre_encoded(self.to_cbor())  # type: ignore[attr-defined]
 
+    def seg_wit_tx(self) -> object:
+        """The parts' ``originalBytes`` and the flag, as the block body's constructor reads them.
+
+        Returns an ``AlonzoSegWitTx`` (:mod:`vibe.cardano.ledger.eras.alonzo.block_body`,
+        imported when called: this contract module imports only contracts).
+
+        Haskell: ``originalBytes . view bodyTxL``, ``witsTxL``, ``auxDataTxL`` and
+        ``isPhase2ValidTxL`` in ``pattern AlonzoBlockBody`` (I:126-160).
+        """
+        from vibe.cardano.ledger.eras.alonzo.block_body import AlonzoSegWitTx
+
+        return AlonzoSegWitTx(
+            self.body.original_bytes(),
+            _original(self.wits, "TxWits"),
+            self.is_valid,
+            None if self.aux_data is None else _aux_bytes_of(self.aux_data),
+        )
+
+
+_ALONZO_AUX_TAG = 259
+_ALONZO_AUX_NATIVE_KEY = 1
+
+
+def _check_aux_native_scripts(d: Decoder) -> None:
+    """Consume one auxiliary-data item (or null); ``dec_timelock`` over its native scripts.
+
+    Haskell: ``DecCBOR (Annotator (AlonzoTxAuxDataRaw era))`` below version 12
+    (eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxAuxData.hs:215-300), chosen by
+    ``decodeTxAuxDataByTokenType`` on the next token: a map is Shelley metadata (no
+    scripts), a list is the Allegra ``[metadata, scripts]`` record (``decodeStrictSeq``
+    of ``Timelock``), and tag 259 is the Alonzo sparse map whose key 1 holds native
+    scripts (``decodeStrictSeq``). The fork has already judged the item; only the
+    native scripts are decoded here. The heads read on the way (list, tag, map, keys)
+    are read as Haskell reads them, so a tag other than 259 is refused (``assertTag``:
+    ``Expecteg tag 259 but got tag N``) as Haskell refuses it.
+    """
+    from vibe.cardano.binary.decoder import assert_tag, decode_list
+    from vibe.cardano.binary.decoding import TokenType
+    from vibe.cardano.ledger.eras.allegra.scripts import dec_timelock
+
+    tt = d.peek_token_type()
+    if tt in (TokenType.LIST_LEN, TokenType.LIST_LEN64, TokenType.LIST_LEN_INDEF):
+        n = d.decode_list_len_or_indef()
+        d.skip_well_formed()  # type: ignore[attr-defined]  # the metadata
+        decode_list(d, dec_timelock)
+        if n is None:
+            d.decode_break_or()
+        return
+    if tt in (TokenType.TAG, TokenType.TAG64):
+        assert_tag(d, _ALONZO_AUX_TAG)  # ``TagD 259``: any other tag is refused
+        n = d.decode_map_len_or_indef()
+        i = 0
+        while (i < n) if n is not None else not d.decode_break_or():
+            if d.decode_word() == _ALONZO_AUX_NATIVE_KEY:
+                decode_list(d, dec_timelock)
+            else:
+                d.skip_well_formed()  # type: ignore[attr-defined]
+            i += 1
+        return
+    d.skip_well_formed()  # type: ignore[attr-defined]
+
+
+def check_tx_native_scripts(data: bytes, version: int) -> None:
+    """Decode every native script outside the body with ``dec_timelock`` (M7.1.10b).
+
+    ``data`` is one transaction the fork accepted: ``[body, wits, is_valid?, aux]``.
+    The witness set's key 1 and the auxiliary data's scripts are decoded with the
+    Allegra ``Timelock`` decoder over their original bytes; the body's reference
+    scripts are the body view's (:func:`conway_tx_body_view`). Haskell refuses the
+    transaction where its ``Timelock`` decoder fails; so does this.
+
+    Raises:
+        DecoderErrorDeserialiseFailure: a native script Haskell refuses (offsets into
+            ``data``).
+    """
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.binary.decoding import DecoderError, TokenType, Version
+    from vibe.cardano.ledger.eras.conway.tx_wits import check_tx_wits
+
+    d = VersionedDecoder(data, Version(version))
+    try:
+        n = d.decode_list_len_or_indef()
+        d.skip_well_formed()  # type: ignore[attr-defined]  # the body
+        check_tx_wits(d)
+        if n == 4 or (n is None and d.peek_token_type() is TokenType.BOOL):
+            d.decode_bool()
+        _check_aux_native_scripts(d)
+    except DecoderErrorDeserialiseFailure:
+        raise
+    except DecoderError as e:
+        raise DecoderErrorDeserialiseFailure("Tx", d.offset(), str(e)) from e
+
 
 def conway_tx_view(tx: Tx, data: bytes, version: int) -> ConwayTx:
     """The view over a transaction the fork decoded from all of ``data`` at ``version``.
 
     Raises:
-        DecoderErrorDeserialiseFailure: vibe's decoder of body field 4, 19 or 20 refuses
-            (offsets into ``data``).
+        DecoderErrorDeserialiseFailure: vibe's decoder of body field 4, 19 or 20, or of
+            a native script, refuses (offsets into ``data``).
     """
     from vibe.cardano.binary.decoder import VersionedDecoder
     from vibe.cardano.binary.decoding import Version
@@ -185,6 +298,7 @@ def conway_tx_view(tx: Tx, data: bytes, version: int) -> ConwayTx:
     d = VersionedDecoder(data, Version(version))
     d.decode_list_len_or_indef()
     body = conway_tx_body_view(tx.transaction_body, data, d.offset(), Version(version))
+    check_tx_native_scripts(data, version)
     return ConwayTx(
         tx=tx,
         body=body,
@@ -258,3 +372,109 @@ def decode_conway_gen_tx_id_payload(d: Decoder) -> TxId:
     a fixed-size byte string.
     """
     return TxId(d.decode_fixed_sized(32))
+
+
+# ---------------------------------------------------------------------------
+# Inside a block: the parts on their own (m7.1.12b)
+# ---------------------------------------------------------------------------
+
+
+def _check_version(version: int, what: str) -> None:
+    if version > _FORK_MAX_VERSION:
+        raise NotImplementedError(
+            f"{what} at protocol version {version}: the pycardano fork decodes up to "
+            f"{_FORK_MAX_VERSION} (Dijkstra is upgrade-track)"
+        )
+
+
+def _fork_part(d: Decoder, label: str, decode: object, check: Callable[[Decoder], None]) -> object:
+    """The next item, judged in full by the fork's ``from_cbor`` at ``d``'s version,
+    then by vibe's ``check`` over the same bytes.
+
+    ``check`` is the whole transaction's own second decode of that part
+    (:func:`check_tx_native_scripts`, M7.1.10b): the witness set's ``WitVKey``,
+    bootstrap and native-script fields (``tx_wits.check_tx_wits``) and the auxiliary
+    data's head and native scripts (:func:`_check_aux_native_scripts`). Haskell's block
+    body decodes each part with the same ``DecCBOR (Annotator ...)`` instance as the
+    transaction does (I:212-255), so a part the transaction refuses makes the block
+    undecodable. A fork refusal is reported at the item's start with the fork's text
+    (text only, held off, as for the whole transaction); a ``check`` refusal at
+    vibe's offset.
+    """
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.binary.decoding import DecoderError, Version
+
+    version = int(d.version)
+    _check_version(version, label)
+    start = d.offset()
+    _, raw = _slice(d)
+    try:
+        value = decode(raw, protocol_version=version)  # type: ignore[operator]
+    except Exception as e:  # the fork's DeserializeException / DecodingException
+        raise DecoderErrorDeserialiseFailure(label, start, str(e)) from e
+    c = VersionedDecoder(raw, Version(version))
+    try:
+        check(c)
+    except DecoderErrorDeserialiseFailure as e:
+        raise DecoderErrorDeserialiseFailure(label, start + e.offset, e.message) from e
+    except DecoderError as e:
+        raise DecoderErrorDeserialiseFailure(label, start + c.offset(), str(e)) from e
+    return value
+
+
+def decode_conway_tx_wits(d: Decoder) -> TxWits:
+    """A Conway witness set on its own, memoizing its bytes (the facade's ``TxWits``).
+
+    The fork's ``TxWits.from_cbor`` at ``d``'s version, then ``tx_wits.check_tx_wits``
+    over the same bytes: what the whole transaction runs on its second item
+    (``AlonzoTxWits``: the ``SparseKeyed`` map, the fixed 64-byte ``WitVKey`` signature,
+    the version-9 sets, ``PlutusCore.Data`` in datums and redeemers; vibe's
+    ``WitVKey``, bootstrap and ``Timelock`` decoders, M7.1.10b).
+
+    Haskell: ``DecCBOR (Annotator (AlonzoTxWits era))``
+    (vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxWits.hs:619-729),
+    ``type TxWits ConwayEra = AlonzoTxWits ConwayEra``.
+
+    Raises:
+        DecoderErrorDeserialiseFailure: on bytes Haskell rejects.
+        NotImplementedError: at version 12 (Dijkstra, upgrade track).
+    """
+    from vibe.cardano.ledger.eras.conway.tx_wits import check_tx_wits
+
+    return _fork_part(d, "TxWits", TxWits.from_cbor, check_tx_wits)  # type: ignore[return-value]
+
+
+def decode_conway_tx_aux_data(d: Decoder) -> TxAuxData:
+    """Conway auxiliary data on its own, memoizing its bytes (the facade's ``TxAuxData``).
+
+    The fork's ``TxAuxData.from_cbor`` at ``d``'s version (Shelley metadata, the
+    Allegra ``[metadata, scripts]`` pair or the Alonzo tag-259 map), then
+    :func:`_check_aux_native_scripts` over the same bytes (the head as Haskell reads
+    it, and every native script through ``dec_timelock``, M7.1.10b).
+
+    Haskell: ``DecCBOR (Annotator (AlonzoTxAuxData era))``
+    (vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/TxAuxData.hs:215-340),
+    ``type TxAuxData ConwayEra = AlonzoTxAuxData ConwayEra``.
+
+    Raises:
+        DecoderErrorDeserialiseFailure: on bytes Haskell rejects.
+        NotImplementedError: at version 12 (Dijkstra, upgrade track).
+    """
+    return _fork_part(d, "TxAuxData", TxAuxData.from_cbor, _check_aux_native_scripts)  # type: ignore[return-value]
+
+
+def conway_seg_wit_tx(
+    body: ConwayTxBody, wits: TxWits, is_valid: bool, aux_data: TxAuxData | None
+) -> ConwayTx:
+    """A transaction from its decoded parts.
+
+    Haskell: ``alonzoSegwitTx`` (I:294-309): ``mkBasicTx txBody & witsTxL .~ txWits &
+    auxDataTxL .~ maybeToStrictMaybe txAuxData & isPhase2ValidTxL .~ txIsPhase2Valid``.
+    """
+    return ConwayTx(
+        tx=Tx(body.tx_body, wits, is_valid, aux_data),
+        body=body,
+        wits=wits,
+        is_valid=is_valid,
+        aux_data=aux_data,
+    )

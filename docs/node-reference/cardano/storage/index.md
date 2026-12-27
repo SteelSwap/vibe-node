@@ -242,8 +242,8 @@ The node passes it since M7.2.7b (`volatile_db.cardano_codec.cardano_check_integ
 `nodeCheckIntegrity` both stores get): blocks written with their secondary entry pass on their
 CRC without calling it; a block whose entry is missing or wrong (a crash between the chunk
 write and the index writes) is kept when it verifies and ends the chunk when it does not, as in
-Haskell. A Byron block reaching the check stops the open (not ported, M7.3.8; see the gap
-analysis). The library default, `integrity_unavailable`, rejects every block; only library
+Haskell. A Byron block or EBB gets Byron's check (`verifyBlockIntegrity . getByronBlockConfig`,
+M7.3.8d; an EBB always passes) with the Byron genesis's `ByronBlockConfig`. The library default, `integrity_unavailable`, rejects every block; only library
 tests use it (Haskell has no default, `immCheckIntegrity = noDefault`).
 
 The chunk file is read through `mmap` on the real file system and the mapping is closed
@@ -1143,15 +1143,13 @@ aside a nonce cache that does not match the restored chain. The replay anchor
 `mithril_anchor.json` is the ImmutableDB tip of the first boot, written only if absent
 (`ensure_mithril_anchor`; `TODO(chaindb-ledgerdb: delete with replay.py)`).
 
-Two differences from Haskell remain, both recorded in the
-[storage gap analysis](../../../specs/gaps/storage.md):
+Byron chunks are parsed under both policies since M7.2.13b (the M7.2.7 fallback to
+`VALIDATE_MOST_RECENT_CHUNK` is deleted at M7.2.7b), and a Byron block without a matching CRC
+is checked with Byron's `verifyBlockIntegrity` (M7.3.8d) and the `ByronBlockConfig` that
+`node_byron_block_config` builds from the Byron genesis, so it is kept or truncated as
+cardano-node 11.2.4 keeps or truncates it (`test_byron_node_integrity.py`). One difference from
+Haskell remains, recorded in the [storage gap analysis](../../../specs/gaps/storage.md):
 
-- The Byron integrity check is not ported (M7.3.8). Byron chunks are parsed under both
-  policies since M7.2.13b (the M7.2.7 fallback to `VALIDATE_MOST_RECENT_CHUNK` is deleted at
-  M7.2.7b), but a Byron block without a matching CRC stops the open before anything is
-  truncated (`ByronBlockNotSupported`), where Haskell would verify and keep it. Decided by
-  Elder (2026-12-26); the S1/S3/S5 lane's next wave ports Byron's `verifyBlockIntegrity` (an
-  M7.3.8 part), which removes this case.
 - The ImmutableDB has no hash index, as in Haskell, but the legacy ChainDB API still looks blocks
   up by hash. `ChainDB.get_block` finds an ImmutableDB block when its slot is given or known
   (on the chain fragment, or the ImmutableDB tip); `get_blocks` passes the slots of its

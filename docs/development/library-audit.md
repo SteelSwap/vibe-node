@@ -37,7 +37,7 @@ Every candidate is scored on six dimensions (1–5 scale):
 | **Crypto (hashing)** | USE | `hashlib` (stdlib) | Blake2b-224/256 |
 | **Crypto (KES)** | BUILD | Sum6KES port of cardano-base over `_sodium` Ed25519 | Key-evolving signatures; byte layout and seed expansion must match cardano-base |
 | **Networking** | USE | asyncio (stdlib) | Zero-dependency; sufficient for multiplexed TCP; broader ecosystem support |
-| **Plutus** | USE | uplc (OpShin) + pyaiken for conformance testing | All 87 builtins, full cost model, 811 conformance tests; contribute fixes upstream |
+| **Plutus** | USE (Elder's fork) | uplc, Elder Millenial's fork (`vendor/uplc`, decision B5) | plutus 1.71 structure and semantics; verified against Haskell only (the 1.71 conformance corpus, the ledger-API goldens, the 11.2.4 node's `applyTx`) |
 | **Storage** | USE | PyArrow + DuckDB + SQLite (stdlib) | Arrow tables + dict for hot state; DuckDB for analytics; SQLite for metadata |
 
 ---
@@ -222,55 +222,46 @@ pycardano's ledger type coverage is evaluated in **Section 1** above (Serializat
 
 A Cardano node must evaluate Plutus Core scripts (UPLC) with exact cost accounting to determine transaction validity. This is one of the hardest subsystems — the evaluator must match the Haskell node's behavior bit-for-bit on cost model outputs.
 
-#### uplc (OpShin)
+#### uplc (Elder Millenial's fork)
+
+The evaluator is the uplc package as forked by Elder Millenial (`vendor/uplc`, `https://github.com/theeldermillenial/uplc`, MIT, `LICENSE.txt`). The fork began as OpShin's uplc and has been reworked module by module into a port of plutus 1.71.0.0, the version cardano-node 11.2.4 links: `PlutusCore.Data`, the flat codec, the CEK machine with typed errors, the builtins with their semantics variants A-G, costing, and plutus-ledger-api's `deserialiseScript`, `mkEvaluationContext` and `evaluateScriptRestricting`/`Counting` with the V1-V3 script-context types. Elder holds the copyright of the vibe-node code moved into it and has granted it under the fork's MIT licence.
 
 | Criterion | Score | Notes |
 |-----------|-------|-------|
-| Maintenance | 4 | v1.3.2 (Oct 2025); active development; last push Mar 2026 |
-| License | 5 | MIT — fully compatible with AGPL-3.0 |
-| Python 3.14 | 5 | CI tests 3.9 through 3.14 |
-| Performance | 2 | Pure Python CEK machine; adequate for wallet use, likely bottleneck for node sync |
-| Coupling | 3 | Depends on pycardano, pyblst, pycryptodome, secp256k1; heavy but we already use pycardano |
-| Bus Factor | 2 | Primarily nielstron (OpShin creator); small community |
+| Maintenance | 5 | maintained in step with vibe-node; pinned by commit (c425ecff, fork master at the uplc#22 merge) |
+| License | 5 | MIT, compatible with AGPL-3.0; copied plutus sources listed in `NOTICE.md` (Apache-2.0) |
+| Python 3.14 | 5 | tested on 3.14 with vibe-node |
+| Performance | 3 | pure-Python iterative CEK; the Plutus share of the worst case fits the 250 ms gate on a workstation (devnet run pending); native CEK planned (B6) |
+| Coupling | 4 | reached only through `vibe.cardano.core_types`; the ledger path is guarded (`tests/plutus/test_ledger_path_guard.py`) |
+| Provenance | 5 | ported from plutus 1.71 only; the legacy text dialect was removed (uplc#17); every known difference from Haskell is in `docs/divergences.md` with its ledger-path reachability (review finding PLU-15, closed by M7.5.10) |
 
-**Verdict: USE** and contribute back. The `uplc` package is far more complete than initially assessed:
+**Verdict: USE, as Elder's fork** (decision B5, 2026-12-22). The plan to replace it by an in-repo plutus port (rework plan, PLU-15) was withdrawn by B5: the port lives in the fork, and vibe-node keeps no evaluator of its own.
 
-- **All 87 builtins** implemented through Conway/PlutusV3, including BLS12-381 and bitwise ops
-- **Full cost model system** with budget tracking, slippage, and per-Plutus-version cost parameters
-- **Complete flat encoding/decoding** of UPLC scripts
-- **Stack-based CEK machine** (not recursive) with proper partial application and polymorphic builtin handling
-- **811 acceptance tests** from the official Haskell `plutus-conformance` test suite, with 247 cost budget tests
-- **PlutusV1, V2, V3** all supported (V3 adds Constr/Case terms)
+#### What the fork gives us, and how it is checked
 
-This covers the full UPLC evaluation pipeline. Building our own would duplicate ~3,000 lines of well-tested code that already passes the Haskell conformance suite.
-
-#### What uplc gives us
-
-| Capability | Implementation | Quality |
+| Capability | Haskell (plutus 1.71.0.0) | Checked against |
 |-----------|---------------|---------|
-| CEK machine | Stack-based iterative, budget-tracked | 811 conformance tests |
-| All builtins (87) | Integer, ByteString, Crypto, BLS12-381, Bitwise | Complete through Conway |
-| Cost model | Full costing function hierarchy, network config overlay | 247 cost tests (via Aiken) |
-| Flat encoding | Serialize/deserialize UPLC to binary | Hypothesis roundtrip tests |
-| PlutusV1/V2/V3 | Version-aware term validation | Conformance tested |
-| Optimizer | 5 passes (dedup, inline, pre-eval, etc.) | Semantic preservation tested |
+| CEK machine and builtins (batches 1-6) | `UntypedPlutusCore.Evaluation.Machine.Cek`, `PlutusCore.Default.Builtins` | the 1.71 conformance corpus: 4,739 tests, none skipped (`tests/plutus/conformance/test_conformance_1_71.py`) |
+| Costing and semantics variants | `PlutusCore.Evaluation.Machine.ExBudgetingDefaults`, `MachineParameters` | the corpus budgets; negative on-chain parameters through the 11.2.4 ledger oracle (`tests/plutus/ledger/test_evaluate.py`) |
+| `deserialiseScript`, `mkEvaluationContext`, `evaluateScript*` | `PlutusLedgerApi.Common.*` | the fork's `ledger_api_1.71.0.0.golden.json` and the live oracle (`tests/plutus/test_ledger_api_eval_haskell.py`) |
+| V1-V3 script-context types | `PlutusLedgerApi.V1/V2/V3` | cardano-ledger's `translations.cbor` goldens through the oracle (`tests/plutus/ledger/test_txinfo_*.py`) |
+| The whole phase 2 of a transaction | cardano-ledger's UTXOS over all of the above | 43 transactions through the 11.2.4 node's `applyTx` (`tests/plutus/ledger/test_phase2_haskell.py`) |
 
-#### Consensus-Critical Issues to Fix
+#### Consensus-critical issues (status at M7.5.10)
 
 !!! success "Issue #35: PlutusMap Duplicate Keys (resolved by the port)"
-    The Haskell node preserves duplicate keys in CBOR-encoded PlutusData maps. The `uplc` package deduplicates them because `cbor2` drops duplicates during decoding ([OpShin/uplc#35](https://github.com/OpShin/uplc/issues/35)), so a script that looks at duplicate keys would see different data than the Haskell node.
+    The Haskell node preserves duplicate keys in CBOR-encoded PlutusData maps. The original `uplc` package deduplicated them because `cbor2` drops duplicates during decoding (OpShin/uplc#35), so a script that looks at duplicate keys would see different data than the Haskell node.
 
-    **Status:** resolved for vibe-node by porting `PlutusCore.Data` instead of patching `uplc`. The port (module m7.5.2) decodes maps as association lists, keeping every key in order, and is checked against plutus 1.71.0.0's `uplc` on duplicate and unsorted keys (`packages/vibe-cardano/tests/plutus/data/`). Since m7.5.2b it lives in the uplc fork (`uplc.data_codec`, decision B5) and vibe imports it through `vibe.cardano.core_types`.
+    **Status:** resolved by porting `PlutusCore.Data` (module m7.5.2), which decodes maps as association lists, keeping every key in order, checked against plutus 1.71.0.0's `uplc` on duplicate and unsorted keys (`packages/vibe-cardano/tests/plutus/data/`). It lives in the fork (`uplc.data_codec`) and vibe imports it through `vibe.cardano.core_types`. Module 5.10 deleted the property test in `tests/property/test_cbor_roundtrip.py` that only documented cbor2's last-writer-wins behaviour for this issue.
 
-Other issues to verify and contribute back:
-
-| Issue | Severity | Plan |
+| Issue | Severity | Status |
 |-------|----------|------|
-| **Cost model verified against Aiken, not Haskell** | High | Run uplc against `cardano-cli evaluate-script` for independent verification |
-| **`SerialiseData` CBOR fidelity** | High | Resolved by the `PlutusCore.Data` port (m7.5.2): `encode_data` equals the 1.71 `serialiseData` builtin byte for byte on the boundary corpus and on every `Data` in the cardano-ledger goldens |
-| **Integer division edge cases** | Medium | Verify truncation-toward-zero behavior against Haskell for MIN_INT, division by zero |
-| **Per-era base cost model TODO** | Medium | Code has a TODO about version-specific base models; audit impact |
-| **`ConsByteString` byte truncation** | Low | Verify values outside 0-255 truncate to low 8 bits (matching Haskell) |
+| Cost model verified against a non-Haskell evaluator | High | resolved: every budget check is against Haskell (the 1.71 corpus, the ledger oracle) |
+| `SerialiseData` CBOR fidelity | High | resolved by the `PlutusCore.Data` port (m7.5.2); the 64/65-byte boundary also through `applyTx` (5.10) |
+| Integer division edge cases | Medium | covered by the 1.71 conformance corpus |
+| Per-era base cost model | Medium | resolved: the cost model and semantics come from the variant the (language, protocol version) selects, with the on-chain parameters applied (`mkEvaluationContext`) |
+| `ConsByteString` out of range | Low | resolved: modulo 256 in variants A, B, D, F, a failure in C, E, G; PlutusV2 at PV 10 and 11 and PlutusV3 at PV 11 agree with `applyTx` (5.10) |
+| Ed25519 length checks were `assert` statements (CRYPTO-17) | Low | resolved in the fork (uplc#12, #14, #16); held under `python -O` (`tests/plutus/ledger/test_evaluate.py`) |
 
 #### Plutus crypto bindings
 
@@ -318,20 +309,12 @@ Pure Python CEK machine will be **10-100x slower than Haskell** for compute-heav
 | **1. Profile first** | Identify actual bottlenecks during sync | Baseline | Low |
 | **2. Cython** | Compile CEK step loop + builtin dispatch | 5-20x | Low — drop-in, same code |
 | **3. Rust/PyO3** | Rewrite CEK inner loop if Cython isn't enough | 50-100x | High |
-| **4. pyaiken fallback** | Use Aiken's Rust evaluator as alternative backend | ~100x | Low — but may diverge from Haskell |
 
 **Phase 1 is mandatory before any optimization.** We don't know yet whether UPLC evaluation is actually the bottleneck vs. CBOR deserialization, storage I/O, or network latency. Profile against real mainnet blocks first.
 
-#### pyaiken (Conformance Testing Oracle)
+#### pyaiken: not used
 
-| Criterion | Score | Notes |
-|-----------|-------|-------|
-| Maintenance | 3 | Maintained by OpShin team; bindings to Rust aiken library |
-| License | 4 | Apache-2.0 — compatible with AGPL-3.0 |
-| Python 3.14 | 2 | Rust extension; may need rebuild for 3.14 |
-| Performance | 4 | Rust-backed evaluation; much faster than pure Python |
-
-**Verdict: USE as conformance testing oracle.** We run the same scripts through both `uplc` and `pyaiken` and compare results + budgets. Any divergence flags a potential consensus issue. We also compare against the Haskell node directly via `cardano-cli` for ground truth.
+The audit once proposed pyaiken as a second evaluator to compare against. It is not a dependency and is not used: the project's verification sources are the Haskell node, its libraries and the specs only, so every Plutus check compares with plutus 1.71 or the 11.2.4 node. A faster evaluator, if needed, is decision B6's native CEK (Backlog).
 
 ---
 
@@ -522,5 +505,5 @@ Total runtime dependencies added by this audit:
 | Python dict memory at mainnet scale (1.4 GiB for 15M entries) | NumPy hash table fallback (0.3 GiB) available; total architecture still well under Haskell's 24 GiB |
 | Native extension build across platforms | libsodium is built from the vendored submodule and linked statically by `uv sync`, so every platform runs the same commit |
 | uplc PlutusMap duplicate key bug (issue #35) causes consensus divergence | Resolved by porting `PlutusCore.Data` (m7.5.2) into the uplc fork, verified against the 1.71 `uplc` oracle |
-| uplc cost model verified against Aiken, not Haskell | Run independent verification against `cardano-cli evaluate-script`; compare budgets on real mainnet scripts |
+| uplc budgets differ from Haskell's | Checked against Haskell only: the plutus 1.71 conformance corpus and the 11.2.4 node's `applyTx` (M7.5.10); real-chain scripts with the live devnet battery (M7.0.6 with M7.5.10) |
 | uplc pure Python CEK machine too slow for sync | Profile first; Cython compilation of hot path as Phase 2; Rust/PyO3 rewrite as Phase 3 if needed |

@@ -1,0 +1,109 @@
+{
+  "accepted": 138,
+  "mutation_bases": [
+    [
+      "GenTx_Conway golden",
+      "2e94b16f463ac064c77d6d13142b08dc2a1c3fc5359f3af3c7138f8696e16dc5"
+    ],
+    [
+      "conway tx.cbor golden",
+      "1d836f96a87b376f403e677d28873baa6cc2466439aad015b792eecefdeda140"
+    ],
+    [
+      "n2c control_flip",
+      "2fc7459e8f7ae6b20a42ca143f2b86ea769da12223f24b0395be9a41dd504b1a"
+    ],
+    [
+      "n2c control_valid",
+      "c5232240057a785533e6780f5484184c532f7a7b0f74102b870dc2b134714d83"
+    ],
+    [
+      "apply_tx 0",
+      "658abcacdf0a00cfc68ab8d2408195e5f0308e788ebb050dbfb971cc2a39fb54"
+    ],
+    [
+      "apply_tx 40",
+      "5ebddfb1c0fc34fd1c5ec676ede5f4cc7e515b71cd5d58293fe0b46e4df4ec72"
+    ],
+    [
+      "apply_tx 87",
+      "aa0a7eb5346efa3acafa8f05a8abdb73f35ce837e385ec17dbb4ebe07977c0a6"
+    ],
+    [
+      "apply_tx 129",
+      "7119aa9fca3341eb11b849b7ef8f10fc2e12a2fbc214719ef8e26d471a7a511e"
+    ],
+    [
+      "apply_tx 175",
+      "52c7e0cc05b07f90bafae2fec5f263842c336ca27dd3396eff32ad5ed923a092"
+    ],
+    [
+      "apply_tx 224",
+      "339cebb15db80955cac4beb9f825a49b8b0b5a9130f50ffc40e4307c344de43e"
+    ],
+    [
+      "apply_tx 283",
+      "6cddea23f41117bfe525556354ce20189da00cc9fa14408476ad6cfffd27a000"
+    ],
+    [
+      "apply_tx 357",
+      "ef599e111220b147054cf51246e81a2d9579c8c8bd719d1ce249d67745d01be3"
+    ],
+    [
+      "apply_tx 410",
+      "e0ca13125d583ab87df88dadb11ccb6cbde91471646defb3022b1ddd2504c3a1"
+    ],
+    [
+      "apply_tx 459",
+      "93cd77c9ac619748416e677d938349ad3c3c3b1907da5a2ce8de6dea27d20859"
+    ],
+    [
+      "preview tx 0",
+      "d9ce14b47fe5415a988f0c285637b9458dee2ed593fcc6f98705c6db80658e35"
+    ],
+    [
+      "preview tx 42",
+      "55893997609457de3f74129340c6b9b359f639be66ef6d47dc07833a515b3f74"
+    ],
+    [
+      "preview tx 84",
+      "3afe5ebb3918d287db7f70a3b44ecd7964845475835afe30b656dc0a783054b1"
+    ],
+    [
+      "preview tx 126",
+      "bd066b7334650676106fc7ccecd1e06e15a87027250560210ba3a55faefa435d"
+    ],
+    [
+      "preview tx 168",
+      "01eb36f0d93b9798e21e28be4e15b7e2e64c52db9af3ab5517031ac25619ad56"
+    ],
+    [
+      "preview tx 210",
+      "8c3e8edaa470b478c5419bfe68cafe45262232a5fd04c704c51cfa70921cec79"
+    ],
+    [
+      "preview tx 252",
+      "565a9d3f8c30579fedd87215f075cdb3bee2e5416de68e740177ff3c777971aa"
+    ],
+    [
+      "preview tx 294",
+      "20f67c61b4c9541db468c41fd3beac28f6f438767040121a73e520e00b378242"
+    ],
+    [
+      "preview tx 336",
+      "70e106545520016abb470fafc4f3618a2aa5f25a3c1cd9da75684e689dec9df2"
+    ],
+    [
+      "preview tx 378",
+      "4a83ab84dacc3d04f03f590d22cd3e0eedd63dd6091d6cf949a3579b63ed8c14"
+    ]
+  ],
+  "mutations": 1100,
+  "oracle": {
+    "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+    "target": "cardano-node 11.2.4"
+  },
+  "probes": 79,
+  "regenerate": "python -m vibe.tools.oracle.gentx_vectors",
+  "rows": 1179
+}
