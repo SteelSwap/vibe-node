@@ -325,19 +325,9 @@ class ChainSelLibrarySink:
         )
         from vibe.cardano.consensus.ledger.extended import ComputeLedgerEvents, ExtLedgerCfg
         from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, AnchoredFragment
-        from vibe.cardano.network.blockfetch.consensus_interface import (
-            ChainSelStarvationOngoing,
-            initial_with_fingerprint,
-        )
         from vibe.cardano.node.cardano_config import build_node_configuration
-        from vibe.cardano.storage.chain_db.chain_sel import ChainSelCdb
-        from vibe.cardano.storage.chain_db.chain_sel_types import (
-            ChainVar,
-            InternalChain,
-            Var,
-            new_chain_sel_queue,
-        )
-        from vibe.cardano.storage.chain_db.follower_impl import FollowerEnv
+        from vibe.cardano.storage.chain_db.chain_sel_types import InternalChain
+        from vibe.cardano.storage.chain_db.types import ChainDbEnv
         from vibe.cardano.storage.fs.api import MountPoint
         from vibe.cardano.storage.fs.io import io_has_fs
         from vibe.cardano.storage.immutable_db.cardano_codec import CardanoImmutableCodec
@@ -412,19 +402,20 @@ class ChainSelLibrarySink:
 
         self.events: list[Any] = []
         cfg = cardano_chain_sel_config(k, epoch_length)
-        frag = AnchoredFragment.empty(ANCHOR_GENESIS)
-        env: FollowerEnv[Any, Any] = FollowerEnv(imm, vol, unnest=_unnest)
-        self.cdb = ChainSelCdb(
-            cdb_immutable_db=imm,
-            cdb_volatile_db=vol,
-            cdb_ledger_db=self._ldb,
-            cdb_chain=ChainVar(env, InternalChain(frag, frag)),
-            cdb_tentative_state=Var(cfg.pipelining.initial_tentative_header_state()),
-            cdb_invalid=Var(initial_with_fingerprint({})),
-            cdb_top_level_config=cfg,
-            cdb_tracer=self.events.append,
-            cdb_chain_sel_queue=new_chain_sel_queue(4),
-            cdb_chain_sel_starvation=Var(ChainSelStarvationOngoing()),
+        frag: AnchoredFragment[Any] = AnchoredFragment.empty(ANCHOR_GENESIS)
+        # M7.6.7b's one ChainDbEnv (it replaced ChainSel's test-only record):
+        # the follower env over the same stores, the tentative state from the
+        # pipelining config, empty cdbInvalid (fingerprint 0) and an ongoing
+        # starvation, as the record had.
+        self.cdb: Any = ChainDbEnv(
+            immutable_db=imm,
+            volatile_db=vol,
+            ledger_db=self._ldb,
+            unnest=_unnest,
+            top_level_config=cfg,
+            chain=InternalChain(frag, frag),
+            tracer=self.events.append,
+            blocks_to_add_size=4,
         )
 
     def add_block(self, block_cbor: bytes) -> None:
@@ -453,7 +444,7 @@ class ChainSelLibrarySink:
     def tip(self) -> Any:
         """``getTipPoint`` with the tip header's block number, as ``vibe.cardano.network.block.Tip``."""
         from vibe.cardano.network.block import TIP_GENESIS, Point, Tip
-        from vibe.cardano.storage.chain_db.chain_sel import get_tip_point
+        from vibe.cardano.storage.chain_db.query import get_tip_point
 
         frag = self.cdb.cdb_chain.read().ic_without_time
         p = get_tip_point(self.cdb)
