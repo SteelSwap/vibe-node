@@ -101,6 +101,7 @@ HF_MAJOR=11 HF_MINOR=0
 OUT="$DEVNET_LOG_DIR/$PROJECT.hf-pv11"
 W=/data/hf # work directory inside haskell-node-1, on its data volume
 STORE="$PROJECT-hf-store"
+ANCHOR_SRV="$PROJECT-anchor" # serves the proposals' anchor file on the compose network
 C=(docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT")
 mkdir -p "$OUT/cli-help"
 : >"$OUT/cli-commands.txt"
@@ -120,7 +121,7 @@ print(json.dumps({"run": "haskell-control", "ok": False, "reason": sys.argv[1]},
 on_exit() {
     local rc=$?
     set +e
-    docker rm -f "$STORE" >/dev/null 2>&1
+    docker rm -f "$STORE" "$ANCHOR_SRV" >/dev/null 2>&1
     "${C[@]}" logs --no-color --timestamps haskell-node-1 haskell-node-2 \
         >"$OUT/haskell-nodes.log" 2>&1
     "${C[@]}" --profile probe down -v --remove-orphans >/dev/null 2>&1
@@ -348,8 +349,19 @@ gov_state start >/dev/null
 # (a proposal's return account must be registered after bootstrap,
 # Rules/Gov.hs:504-508).
 RETURN_VK="$E/stake-delegators/delegator1/staking.vkey"
-x haskell-node-1 sh -c "printf '%s\n' 'vibe-node M7.0.12: devnet hard fork from protocol version 10.0 to 11.0' >$W/anchor.txt"
-ANCHOR_URL="https://github.com/SteelSwap/vibe-node"
+# cardano-cli 11.7's `transaction build` downloads every proposal's anchor and
+# checks its hash ("Hash of the file is not valid" otherwise). As cardano-testnet's
+# own governance tests do (Testnet/Process/Cli/DRep.hs:383-398, serveFilesWhile),
+# the anchor is served from inside the run: a python3 http.server in the
+# devnet-init image on the compose network, with no other network.
+ANCHOR_TEXT='vibe-node M7.0.12: devnet hard fork from protocol version 10.0 to 11.0'
+mkdir -p "$OUT/anchor"
+printf '%s\n' "$ANCHOR_TEXT" >"$OUT/anchor/anchor.txt"
+docker run -d --rm --name "$ANCHOR_SRV" --network "${PROJECT}_default" \
+    -v "$OUT/anchor:/srv:ro" --entrypoint python3 vibe-devnet-init:11.2.4 \
+    -m http.server 8000 --bind 0.0.0.0 --directory /srv >/dev/null
+x haskell-node-1 sh -c "printf '%s\n' '$ANCHOR_TEXT' >$W/anchor.txt"
+ANCHOR_URL="http://$ANCHOR_SRV:8000/anchor.txt"
 ANCHOR_HASH="$(cli hash anchor-data --file-text "$W/anchor.txt" | tr -d '[:space:]')"
 ANCHOR=(--anchor-url "$ANCHOR_URL" --anchor-data-hash "$ANCHOR_HASH")
 
