@@ -56,13 +56,12 @@ When 3.14 lands, :func:`decode_snapshot_state` calls its
 ``decode_disk_ext_ledger_state`` and :class:`SnapshotExtLedgerState` goes.
 
 **Typed governance state.** ``ledger_state_codec`` keeps the ``GovState`` as one
-undecoded term. With ``typed_gov=True`` the Conway ``ConwayGovState`` is decoded
-into m7.4.3's types after the ``NewEpochState`` is read, and written back with
-m7.4.3's encoder. Its credentials decode for real (m7.1.4); its DRep-state and
-proposal-procedure leaves are still stubs of m7.1.0b and m7.1.9
-(``governance._wire``), so a real snapshot's typed decode raises
-``NotImplementedError`` until they land; the tests run it with stand-ins for those
-leaves. The default stays undecoded.
+undecoded term (or, with a store, as a ``StoredPulserGovState``). With
+``typed_gov=True`` the Conway ``ConwayGovState`` is decoded into m7.4.3's types after
+the ``NewEpochState`` is read (the store-held form gets its typed view, its pulser's
+``psDRepState`` still the store's map), and written back with m7.4.3's encoder. Every
+leaf decodes for real (credentials m7.1.4, procedures m7.1.9, ``DRepState`` through the
+voting state's port). The default stays undecoded.
 """
 
 from __future__ import annotations
@@ -130,8 +129,11 @@ __all__ = [
     "decode_snapshot_tables",
     "encode_snapshot_state",
     "encode_snapshot_tables",
+    "encode_tables_with_hint",
+    "read_tables_with_hint",
     "snapshot_encoding_version",
     "with_typed_gov_state",
+    "with_typed_gov_state_nes",
     "with_undecoded_gov_state",
 ]
 
@@ -216,18 +218,33 @@ def with_typed_gov_state(era: CardanoEra, st: ShelleyLedgerState) -> ShelleyLedg
     failure's offset is within the ``GovState`` term, not the file (the term's
     position is not kept; docs/specs/gaps/storage.md).
     """
+    nes = st.shelley_ledger_state
+    typed = with_typed_gov_state_nes(era, nes)
+    return st if typed is nes else replace(st, shelley_ledger_state=typed)
+
+
+def with_typed_gov_state_nes(era: CardanoEra, nes: NewEpochState) -> NewEpochState:
+    """:func:`with_typed_gov_state` on a bare ``NewEpochState`` (``nes`` itself when its
+    ``GovState`` is already typed).
+
+    A gov state decoded into the state store (``StoredPulserGovState``) gets its typed
+    view (``StoredPulserGovState.typed``, M7.4.3): the same record, its pulser's
+    ``psDRepState`` still the store's map.
+    """
     if era != CardanoEra.CONWAY:
         raise GovStateNotDecoded(era)
     from vibe.cardano.ledger.eras.conway.governance.state import decode_conway_gov_state
+    from vibe.cardano.ledger.state_store.snapshots import StoredPulserGovState
 
-    nes = st.shelley_ledger_state
     gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+    if isinstance(gov, StoredPulserGovState):
+        return _with_gov(nes, gov.typed())
     if not isinstance(gov, UndecodedTerm):
-        return st
+        return nes
     typed = decode_full(
         Version(era_codec(era).version), "ConwayGovState", decode_conway_gov_state, gov.raw
     )
-    return replace(st, shelley_ledger_state=_with_gov(nes, typed))
+    return _with_gov(nes, typed)
 
 
 def with_undecoded_gov_state(st: ShelleyLedgerState) -> ShelleyLedgerState:
@@ -445,64 +462,74 @@ def _dec_tx_out(d: Decoder, era: TxOutEra) -> CompactTxOut:
     return nes_codec.dec_share_tx_out(d, era)  # type: ignore[arg-type]
 
 
-def decode_snapshot_tables(ledger: HardForkLedgerState, data: bytes | mmap.mmap) -> UTxOTables:
-    """``valuesMKDecoder`` of a ``tables`` file, with the decoded ``state`` as the hint.
+def read_tables_with_hint(ledger: HardForkLedgerState, d: Decoder) -> dict[TxIn, CompactTxOut]:
+    """``decodeTablesWithHint`` of the Cardano block: the UTxO map, without ``valuesMK``'s list.
 
-    ``decodeListLenOf 1``, then the current era's ``decodeTablesWithHint``:
-    Byron reads a map header and returns no entries; a Shelley-based era reads
-    ``decodeMap decodeMemPack (decShareCBOR certInterns)`` at its
-    ``eraProtVerLow`` (``eraDecoder``), each value the era's ``TxOut`` (MemPack
-    bytes, or its CBOR form). Interning the credentials
-    of the accounts map only shares memory in Haskell; it accepts the same bytes.
+    The current era of ``ledger`` (the decoded ``state``, the hint) chooses the arm:
 
-    Haskell: Tables.hs:286-292; Cardano/Ledger.hs:213-255.
+    * Byron: ``decodeMapLen >> pure Map.empty``. Only the map header is read, so
+      entries after it are left in the file (``readIncremental`` then reports
+      ``TrailingBytes``), and an indefinite map fails (``decodeMapLen``);
+    * a Shelley-based era: ``eraDecoder @era (decodeMap decodeMemPack (toCardanoTxOut
+      <$> decShareCBOR certInterns))``: the map at the era's ``eraProtVerLow``
+      (definite or indefinite, a repeated key an error from version 9, any key
+      order), each key a ``BigEndianTxIn`` (:func:`_dec_mem_pack_tx_in`), each
+      value the era's ``TxOut``, MemPack bytes or its CBOR form (:func:`_dec_tx_out`).
+      Interning the credentials of the accounts map only shares memory in
+      Haskell; it accepts the same bytes;
+    * Dijkstra: Haskell has an eighth arm. vibe's telescope decoder raises
+      ``UnsupportedEra`` for a Dijkstra state before a tables file is opened
+      (no 11.2.4 network reaches Dijkstra), so no hint here is Dijkstra.
+
+    Returns the plain ``dict``: the LedgerDB's in-memory handle takes its
+    tables as a ``Mapping`` (``newInMemoryLedgerTablesHandle``).
+
+    Haskell: ``SerializeTablesWithHint LedgerState (HardForkBlock (CardanoEras c))``,
+    ``decodeTablesWithHint``
+    (ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Ledger.hs:213-255).
     """
     from vibe.cardano.binary.decoder import decode_map
 
     era = ledger.era
+    if era == CardanoEra.BYRON:
+        d.decode_map_len()
+        return {}
+    codec = era_codec(era)
 
-    def body(d: Decoder) -> InMemoryUTxOTables:
-        d.decode_list_len_of(1)
-        if era == CardanoEra.BYRON:
-            d.decode_map_len()
-            return InMemoryUTxOTables({})
-        codec = era_codec(era)
-
-        def entries(d: Decoder) -> dict[TxIn, CompactTxOut]:
-            return decode_map(
-                d,
-                _dec_mem_pack_tx_in,
-                lambda d: _dec_tx_out(d, codec.tx_out_era),
-            )
-
-        return InMemoryUTxOTables(
-            d.enforce_decoder_version(Version(codec.version), entries)  # type: ignore[attr-defined]
+    def entries(d: Decoder) -> dict[TxIn, CompactTxOut]:
+        return decode_map(
+            d,
+            _dec_mem_pack_tx_in,
+            lambda d: _dec_tx_out(d, codec.tx_out_era),
         )
 
-    return decode_full(_DISK_VERSION, "", body, data)  # readIncremental's empty label
+    return d.enforce_decoder_version(Version(codec.version), entries)  # type: ignore[attr-defined, no-any-return]
 
 
-def encode_snapshot_tables(ledger: HardForkLedgerState, tables: UTxOTables) -> bytes:
-    """``valuesMKEncoder``: ``[map]``, streamed from ``tables`` in ``TxIn`` order.
+def encode_tables_with_hint(ledger: HardForkLedgerState, tables: UTxOTables) -> bytes:
+    """``encodeTablesWithHint`` of the Cardano block: the UTxO map, without ``valuesMK``'s list.
 
     A Byron tip writes ``encodeMapLen 0`` whatever the tables hold; a
     Shelley-based era ``toPlainEncoding (eraProtVerLow @era) (encodeMap
     encodeMemPack encodeMemPack tbs)``: ``encodeMap`` is
     ``variableMapLenEncoding`` from version 2 (definite up to 23 entries,
-    Encoder.hs:397-408, :436-443), each key (a ``BigEndianTxIn``) and value
-    ``encodeMemPack`` (a byte string of the packed bytes, Encoding.hs:109-110).
+    Encoder.hs:397-408, :436-443), streamed from ``tables`` in ``Ord TxIn``
+    order, each key (a ``BigEndianTxIn``) and value ``encodeMemPack`` (a byte
+    string of the packed bytes, Encoding.hs:109-110). Dijkstra as in
+    :func:`read_tables_with_hint`.
 
-    Haskell: Tables.hs:276-282; Cardano/Ledger.hs:191-211.
+    Haskell: ``encodeTablesWithHint``
+    (ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Ledger.hs:187-211).
     """
     from vibe.cardano.binary.encoder import variable_map_len_encoding
     from vibe.cardano.consensus.ledger.tables import iter_tables
 
     era = ledger.era
-    e = Encoder(_DISK_VERSION if era == CardanoEra.BYRON else Version(era_codec(era).version))
-    e.encode_list_len(1)
     if era == CardanoEra.BYRON:
+        e = Encoder(_DISK_VERSION)
         e.encode_map_len(0)
         return e.result()
+    e = Encoder(Version(era_codec(era).version))
     n = tables.tables_size
 
     def contents(e: Encoder) -> None:
@@ -516,3 +543,30 @@ def encode_snapshot_tables(ledger: HardForkLedgerState, tables: UTxOTables) -> b
 
     variable_map_len_encoding(e, n, contents)
     return e.result()
+
+
+def decode_snapshot_tables(ledger: HardForkLedgerState, data: bytes | mmap.mmap) -> UTxOTables:
+    """``valuesMKDecoder`` of a whole ``tables`` file, with the decoded ``state`` as the hint.
+
+    ``decodeListLenOf 1``, then :func:`read_tables_with_hint`; a decoder failure
+    is ``DecoderErrorDeserialiseFailure`` with ``readIncremental``'s empty label,
+    leftover bytes ``DecoderErrorLeftover``. The LedgerDB reads the file through
+    ``consensus.ledger.snapshot.cardano_snapshot_codec`` instead; this
+    whole-file form is kept for the oracle vector tools.
+
+    Haskell: Tables.hs:286-292; Cardano/Ledger.hs:213-255.
+    """
+
+    def body(d: Decoder) -> InMemoryUTxOTables:
+        d.decode_list_len_of(1)
+        return InMemoryUTxOTables(read_tables_with_hint(ledger, d))
+
+    return decode_full(_DISK_VERSION, "", body, data)  # readIncremental's empty label
+
+
+def encode_snapshot_tables(ledger: HardForkLedgerState, tables: UTxOTables) -> bytes:
+    """``valuesMKEncoder``: ``encodeListLen 1 <> encodeTablesWithHint st tbs`` as a whole file.
+
+    Haskell: Tables.hs:276-282; Cardano/Ledger.hs:191-211 (:func:`encode_tables_with_hint`).
+    """
+    return b"\x81" + encode_tables_with_hint(ledger, tables)

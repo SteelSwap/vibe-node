@@ -1,0 +1,130 @@
+{
+  "chain_image": {
+    "image": "vibe-devnet-init:11.2.4",
+    "image_id": "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1"
+  },
+  "checkpoints": [
+    {
+      "bytes": 11695,
+      "epoch": 1036,
+      "haskell_sha256": "d6ed4d57d7577452a25148683cb2f720a41ae572ce9760ab877bfd5e69f785c8",
+      "role": "start",
+      "slot": 89510405,
+      "snapshot": "89510405_db-analyser",
+      "vibe_sha256": "d6ed4d57d7577452a25148683cb2f720a41ae572ce9760ab877bfd5e69f785c8",
+      "vibe_source": "decode"
+    },
+    {
+      "bytes": 11726,
+      "epoch": 1037,
+      "haskell_sha256": "d0242102a45953ebfe1a5ade15c7b4713e82bd320294a2b2f1e1cb19c80f8b09",
+      "role": "checkpoint",
+      "slot": 89596804,
+      "snapshot": "89596804_db-analyser",
+      "vibe_sha256": "d0242102a45953ebfe1a5ade15c7b4713e82bd320294a2b2f1e1cb19c80f8b09",
+      "vibe_source": "replay"
+    },
+    {
+      "bytes": 11788,
+      "epoch": 1038,
+      "haskell_sha256": "28779a0116e235ca46cbb310cb4dd2ec97679e212d2abe8ed9aca31805fafecf",
+      "role": "checkpoint",
+      "slot": 89683249,
+      "snapshot": "89683249_db-analyser",
+      "vibe_sha256": "28779a0116e235ca46cbb310cb4dd2ec97679e212d2abe8ed9aca31805fafecf",
+      "vibe_source": "replay"
+    },
+    {
+      "bytes": 11788,
+      "epoch": 1038,
+      "haskell_sha256": "26aed3491049272e4332a7d4e1bbec1b4abf3e7fb525fd05f49bbd908d2f556c",
+      "role": "checkpoint",
+      "slot": 89735034,
+      "snapshot": "89735034_db-analyser",
+      "vibe_sha256": "26aed3491049272e4332a7d4e1bbec1b4abf3e7fb525fd05f49bbd908d2f556c",
+      "vibe_source": "replay"
+    },
+    {
+      "bytes": 11788,
+      "epoch": 1038,
+      "haskell_sha256": "2e5276782d91e45379d7bb0aa2e0b4d0b04999622114c34ba3ad7d8462ca2319",
+      "role": "checkpoint",
+      "slot": 89743744,
+      "snapshot": "89743744_db-analyser",
+      "vibe_sha256": "2e5276782d91e45379d7bb0aa2e0b4d0b04999622114c34ba3ad7d8462ca2319",
+      "vibe_source": "replay"
+    },
+    {
+      "bytes": 11788,
+      "epoch": 1039,
+      "haskell_sha256": "e2a3fc7e941a5e0b8e00e54bd3e8a9582a8e59a8b401ffd174eef8d950a2d1ca",
+      "role": "checkpoint",
+      "slot": 89769610,
+      "snapshot": "89769610_db-analyser",
+      "vibe_sha256": "e2a3fc7e941a5e0b8e00e54bd3e8a9582a8e59a8b401ffd174eef8d950a2d1ca",
+      "vibe_source": "replay"
+    },
+    {
+      "bytes": 11788,
+      "epoch": 1039,
+      "haskell_sha256": "1b5748e0543fc4d492d019912f61d0ec947f04b6cf5948173848182a60997cdd",
+      "role": "final",
+      "slot": 89771093,
+      "snapshot": "89771093_db-analyser",
+      "vibe_sha256": "1b5748e0543fc4d492d019912f61d0ec947f04b6cf5948173848182a60997cdd",
+      "vibe_source": "replay"
+    }
+  ],
+  "chunks": [
+    20720,
+    20780
+  ],
+  "epoch_length": 86400,
+  "epochs": [
+    1036,
+    1037,
+    1038,
+    1039
+  ],
+  "eras": [
+    6
+  ],
+  "first": {
+    "block_no": 3550149,
+    "hash": "ab66e2e16c0c6996eadc3455588549311ad281e09ee6aea0a8f5b2c467b367e5",
+    "slot": 89510414
+  },
+  "generator": "python -m vibe.tools.oracle.praos_header_replay_vectors --freeze-live",
+  "headers": 8814,
+  "last": {
+    "block_no": 3558962,
+    "hash": "4ac8bf7229b0c3db8080d645b05fa65cc5ea61fc6566eaf6550e04bfec2ae487",
+    "slot": 89771093
+  },
+  "network": "preview",
+  "oracle": {
+    "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+    "ops": [
+      "load_snapshot",
+      "tick",
+      "protocol_ledger_view"
+    ],
+    "target": "cardano-node 11.2.4"
+  },
+  "rejections": 0,
+  "seconds": {
+    "load": 10.4,
+    "oracle_views": 329.1,
+    "replay": 9.9
+  },
+  "validated": 8814,
+  "views_per_snapshot": {
+    "89510405_db-analyser": 2910,
+    "89596804_db-analyser": 2937,
+    "89683249_db-analyser": 1755,
+    "89735034_db-analyser": 282,
+    "89743744_db-analyser": 875,
+    "89769610_db-analyser": 54,
+    "89771093_db-analyser": 1
+  }
+}

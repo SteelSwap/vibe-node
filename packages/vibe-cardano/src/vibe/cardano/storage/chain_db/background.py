@@ -1,9 +1,17 @@
-"""ChainDB background tasks: copying to the ImmutableDB and the VolatileDB GC schedule.
+"""ChainDB background tasks: the chain-selection runner, copying, the GC schedule, the LedgerDB watcher.
 
 Haskell: ``Ouroboros.Consensus.Storage.ChainDB.Impl.Background``
 (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Background.hs,
-cited below as ``Background.hs``). Plan module 6.7, part a (m7.6.7a):
+cited below as ``Background.hs``). Plan module 6.7, parts a and b
+(m7.6.7a, m7.6.7b):
 
+* :func:`launch_bg_tasks` (``launchBgTasks``, :96-143): four of its five
+  threads as ``forkLinkedThread`` threads of ``cdbRegistry``, in Haskell
+  order, and ``cdbKillBgThreads``. The fifth, ``snapshotRunner``
+  (:128-130, :365-435), needs the LedgerDB's snapshot request queue (plan
+  module 6.4c) and is plan module 6.7c's;
+* :func:`add_block_runner` (``addBlockRunner``, :668-722): the
+  chain-selection loop, under the chain-selection fuse;
 * :func:`copy_to_immutable_db` (``copyToImmutableDB``, :161-227): the oldest
   headers of ``cdbChain`` beyond its volatile suffix (``getCurrentChain``)
   are copied, oldest first, from the VolatileDB to the ImmutableDB and
@@ -11,22 +19,23 @@ cited below as ``Background.hs``). Plan module 6.7, part a (m7.6.7a):
   chain's own, so a fork's block at the same height is never copied
   (findings STOR-IV-1, CDB-04, RUN-8). Every exception propagates: a missing
   or corrupt block, or an ImmutableDB that refuses the append, stops the
-  thread, and its registry link stops the node, as Haskell's does.
+  thread, and its registry link stops the node, as Haskell's does;
 * :func:`copy_to_immutable_db_runner` (``copyToImmutableDBRunner``,
-  :258-297) with :class:`LedgerDbTasksTrigger` (:303-319);
+  :258-297) with :class:`LedgerDbTasksTrigger` (:303-319) and
+  :func:`ledger_db_task_watcher` (``ledgerDbTaskWatcher``, :321-341);
 * :func:`garbage_collect_blocks` (``garbageCollectBlocks``, :453-458): the
   VolatileDB's GC (blocks with a slot strictly below) and the pruning of
   ``cdbInvalid``;
 * the GC schedule (:476-662): :class:`GcSchedule`, :class:`ScheduledGc`,
   :class:`GcParams`, :func:`new_gc_schedule`, :func:`schedule_gc`,
   :func:`compute_time_for_gc`, :func:`round_up_to_interval`,
-  :func:`gc_schedule_runner` and :func:`dump_gc_schedule`;
-* :func:`launch_copy_and_gc_tasks`: the two ``launch`` lines of
-  ``launchBgTasks`` (:117-126) that these runners need, as
-  ``forkLinkedThread`` threads of ``cdbRegistry``. The rest of
-  ``launchBgTasks`` (``addBlockRunner``, ``ledgerDbTaskWatcher``,
-  ``snapshotRunner``) needs chain selection and the LedgerDB snapshot queue
-  and is plan module 6.7b's.
+  :func:`gc_schedule_runner` and :func:`dump_gc_schedule`.
+
+None of these takes ``cdbChainSelLock``: the copy, the VolatileDB GC and the
+LedgerDB GC run concurrently with chain selection, as in Haskell. The copy's
+``cdbChain`` writes and chain selection's ``switchTo`` are each one section
+under the ``cdbChain`` lock (the followers' lock), so neither undoes the
+other.
 
 Python shape. Haskell's functions are polymorphic in an ``IOLike m``; the GC
 schedule's three effects (``getMonotonicTime``, ``threadDelay``,
@@ -35,24 +44,45 @@ node and a simulated clock in the tests, as Haskell's test runs the same
 code in io-sim (GcSchedule.hs test, :353-397). ``Time`` and ``DiffTime`` are
 integer picoseconds (``DiffTime``'s resolution), so the rounding of
 ``computeTimeForGC`` is exact. The queue is a ``vibe.core.stm`` ``TVar``
-holding a tuple. ``Peras`` GC (``garbageCollectPeras``) is absent: 11.2.4 runs
-no Peras.
+holding a tuple. ``chainSelSync`` is a coroutine (a punishment may be
+enacted), so :func:`add_block_runner`'s thread owns one ``asyncio.Runner``
+and runs each block's chain selection on it. ``Peras`` GC
+(``garbageCollectPeras``) is absent: 11.2.4 runs no Peras.
 """
+
+# Haskell counterpart: Ouroboros.Consensus.Storage.ChainDB.Impl.Background.
+# An implementation module, not a plan §2.2 contract, so no ``__haskell_api__`` marker.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
+from vibe.cardano.consensus.block.real_point import block_real_point
+from vibe.cardano.consensus.util.fuse import Fuse, with_fuse
 from vibe.cardano.network.block import ORIGIN, Origin, Point, PointOrOrigin
+from vibe.cardano.network.blockfetch.consensus_interface import WithFingerprint
+from vibe.cardano.storage.chain_db.api import FailedToAddBlock
+from vibe.cardano.storage.chain_db.chain_sel import chain_sel_sync
+from vibe.cardano.storage.chain_db.chain_sel_types import (
+    AddBlockTraceEvent,
+    ChainSelMessage,
+    ChainSelStarvationTraceEvent,
+    InternalChain,
+    PoppedBlockFromQueue,
+    PoppingFromQueue,
+    close_chain_sel_queue,
+    get_chain_sel_message,
+    processed_chain_sel_message,
+)
 from vibe.cardano.storage.chain_db.query import get_current_chain
 from vibe.cardano.storage.chain_db.types import (
     NO_BLOCKS_TO_COPY_TO_IMMUTABLE_DB,
     ChainDbEnv,
     CopiedBlockToImmutableDB,
-    InternalChain,
     PerformedGC,
     ScheduledGC,
     TraceCopyToImmutableDBEvent,
@@ -61,6 +91,14 @@ from vibe.cardano.storage.chain_db.types import (
 from vibe.cardano.storage.immutable_db.api import BlockComponent, get_tip_slot
 from vibe.cardano.storage.volatile_db.api import get_known_block_component
 from vibe.core import stm
+from vibe.core.resource_registry import (
+    ExitCaseException,
+    ExitCaseSuccess,
+    Watcher,
+    fork_linked_watcher,
+    general_bracket,
+    masked,
+)
 from vibe.core.stm import TVar
 
 __all__ = [
@@ -70,6 +108,7 @@ __all__ = [
     "GcSchedule",
     "IOLike",
     "LedgerDbTasksTrigger",
+    "add_block_runner",
     "ScheduledGc",
     "compute_time_for_gc",
     "copy_to_immutable_db",
@@ -78,7 +117,8 @@ __all__ = [
     "dump_gc_schedule",
     "garbage_collect_blocks",
     "gc_schedule_runner",
-    "launch_copy_and_gc_tasks",
+    "launch_bg_tasks",
+    "ledger_db_task_watcher",
     "new_gc_schedule",
     "new_ledger_db_tasks_trigger",
     "round_up_to_interval",
@@ -168,14 +208,17 @@ def _remove_from_chain(cdb: ChainDbEnv[Any, Any], pt: Point) -> None:
 
     Haskell: ``removeFromChain`` (Background.hs:214-227).
     """
-    with cdb.lock:
-        ic = cdb.chain
-        if ic.without_time.null() or ic.with_time.null():
+    cvar = cdb.cdb_chain
+    with cvar.lock:
+        ic = cvar.read()
+        if ic.ic_without_time.null() or ic.ic_with_time.null():
             raise AssertionError("header to remove not on the current chain")
-        hdr = ic.without_time.to_oldest_first()[0]
+        hdr = ic.ic_without_time.to_oldest_first()[0]
         if _header_point(hdr) != pt:
             raise AssertionError("header to remove not on the current chain")
-        cdb.write_chain(InternalChain(ic.without_time.split_at(1)[1], ic.with_time.split_at(1)[1]))
+        cvar.write(
+            InternalChain(ic.ic_without_time.split_at(1)[1], ic.ic_with_time.split_at(1)[1])
+        )
 
 
 def copy_to_immutable_db(cdb: ChainDbEnv[Any, Any]) -> PointOrOrigin | int:
@@ -192,9 +235,9 @@ def copy_to_immutable_db(cdb: ChainDbEnv[Any, Any]) -> PointOrOrigin | int:
     Haskell: ``copyToImmutableDB`` (Background.hs:161-212), under
     ``withWriteAccess cdbImmutableDBLock``.
     """
-    with cdb.immutable_db_lock:
-        with cdb.lock:
-            cur_chain = cdb.chain.without_time
+    with cdb.cdb_immutable_db_lock:
+        with cdb.cdb_chain.lock:
+            cur_chain = cdb.cdb_chain.read().ic_without_time
             cur_chain_vol_suffix = get_current_chain(cdb)
             nb_to_copy = max(0, cur_chain.length() - cur_chain_vol_suffix.length())
             to_copy = [
@@ -203,22 +246,22 @@ def copy_to_immutable_db(cdb: ChainDbEnv[Any, Any]) -> PointOrOrigin | int:
         if not to_copy:
             # Only reachable when called by hand (the tests): the runner
             # waits for blocks to copy (Background.hs:183-188).
-            cdb.tracer(TraceCopyToImmutableDBEvent(NO_BLOCKS_TO_COPY_TO_IMMUTABLE_DB))
+            cdb.cdb_tracer(TraceCopyToImmutableDBEvent(NO_BLOCKS_TO_COPY_TO_IMMUTABLE_DB))
         for pt in to_copy:
             # Haskell reads the tip slot here only for ``assert (pointSlot pt
             # >= slotNoAtImmutableDBTip)`` (Background.hs:189-195,
             # ``Control.Exception.assert``), which GHC drops under ``-O``;
             # ``appendBlock`` refuses an append not newer than the tip.
             blk = get_known_block_component(
-                cdb.volatile_db, BlockComponent.GET_VERIFIED_BLOCK, pt.hash
+                cdb.cdb_volatile_db, BlockComponent.GET_VERIFIED_BLOCK, pt.hash
             )
             # Only this thread appends, so the tip cannot have moved.
-            cdb.immutable_db.append_block(blk)
+            cdb.cdb_immutable_db.append_block(blk)
             # Haskell's own TODO: the ``cdbChain`` invariant is broken
             # between the append and this line.
             _remove_from_chain(cdb, pt)
-            cdb.tracer(TraceCopyToImmutableDBEvent(CopiedBlockToImmutableDB(pt)))
-        return get_tip_slot(cdb.immutable_db)
+            cdb.cdb_tracer(TraceCopyToImmutableDBEvent(CopiedBlockToImmutableDB(pt)))
+        return get_tip_slot(cdb.cdb_immutable_db)
 
 
 # ---------------------------------------------------------------------------
@@ -228,7 +271,7 @@ def copy_to_immutable_db(cdb: ChainDbEnv[Any, Any]) -> PointOrOrigin | int:
 
 @dataclass(frozen=True, slots=True)
 class LedgerDbTasksTrigger:
-    """The ImmutableDB tip slot after the last copy, watched by ``ledgerDbTaskWatcher`` (6.7b).
+    """The ImmutableDB tip slot after the last copy, watched by :func:`ledger_db_task_watcher`.
 
     Haskell: ``newtype LedgerDbTasksTrigger m = LedgerDbTasksTrigger
     (StrictTVar m (WithOrigin SlotNo))`` (Background.hs:303-306).
@@ -257,7 +300,7 @@ def trigger_ledger_db_tasks(
 def _has_blocks_to_copy(cdb: ChainDbEnv[Any, Any]) -> Callable[[InternalChain[Any]], bool | None]:
     def ready(ic: InternalChain[Any]) -> bool | None:
         # ``check $ AF.length curChain > AF.length curChainVolSuffix``
-        return True if ic.without_time.length() > get_current_chain(cdb).length() else None
+        return True if ic.ic_without_time.length() > get_current_chain(cdb).length() else None
 
     return ready
 
@@ -272,15 +315,15 @@ def copy_and_trigger(
 
     Haskell: ``copyAndTrigger`` and ``scheduleGC'`` (Background.hs:270-297).
     """
-    cdb.wait_chain(_has_blocks_to_copy(cdb))
+    cdb.cdb_chain.wait(_has_blocks_to_copy(cdb))
     gc_slot_no = copy_to_immutable_db(cdb)
     trigger_ledger_db_tasks(ledger_db_tasks_trigger, gc_slot_no, io)
     if isinstance(gc_slot_no, Origin):  # ``scheduleGC' Origin = return ()``
         return
     schedule_gc(
-        lambda ev: cdb.tracer(TraceGCEvent(ev)),
+        lambda ev: cdb.cdb_tracer(TraceGCEvent(ev)),
         gc_slot_no,
-        GcParams(gc_delay=cdb.gc_delay, gc_interval=cdb.gc_interval),
+        GcParams(gc_delay=cdb.cdb_gc_delay, gc_interval=cdb.cdb_gc_interval),
         gc_schedule,
         io,
     )
@@ -321,11 +364,20 @@ def garbage_collect_blocks(cdb: ChainDbEnv[Any, Any], slot_no: int) -> None:
 
     Haskell: ``garbageCollectBlocks`` (Background.hs:453-458).
     """
-    cdb.volatile_db.garbage_collect(slot_no)
-    cdb.modify_invalid(
-        lambda m: {h: info for h, info in m.items() if info.invalid_block_slot_no >= slot_no}
+    cdb.cdb_volatile_db.garbage_collect(slot_no)
+    # ``modifyTVar cdbInvalid (fmap (Map.filter ((>= slotNo) . invalidBlockSlotNo)))``:
+    # ``fmap`` keeps the fingerprint.
+    cdb.cdb_invalid.modify(
+        lambda w: WithFingerprint(
+            {
+                h: info
+                for h, info in w.forget_fingerprint.items()
+                if info.invalid_block_slot_no >= slot_no
+            },
+            w.get_fingerprint,
+        )
     )
-    cdb.tracer(TraceGCEvent(PerformedGC(slot_no)))
+    cdb.cdb_tracer(TraceGCEvent(PerformedGC(slot_no)))
 
 
 # ---------------------------------------------------------------------------
@@ -465,42 +517,182 @@ def dump_gc_schedule(tx: stm.Transaction, gc_schedule: GcSchedule) -> list[Sched
 
 
 # ---------------------------------------------------------------------------
-# Launching the two runners (Background.hs:96-143, the GC and copy lines)
+# The LedgerDB maintenance watcher (Background.hs:321-341)
 # ---------------------------------------------------------------------------
 
 
-def launch_copy_and_gc_tasks(
-    cdb: ChainDbEnv[Any, Any], io: IOLike = REAL_IO
-) -> tuple[LedgerDbTasksTrigger, Callable[[], None]]:
-    """Fork the GC schedule runner and the copy runner as linked threads of ``cdbRegistry``.
+class _NoSlotYet:
+    """The watcher's initial fingerprint: equal to no slot (see :func:`ledger_db_task_watcher`)."""
 
-    Returns the LedgerDB tasks trigger (for ``ledgerDbTaskWatcher``, 6.7b)
-    and the action that cancels both threads (part of ``cdbKillBgThreads``).
-    A failure in either thread is re-raised in the registry's owner.
+    __slots__ = ()
 
-    Haskell: the ``gcSchedule`` and ``copyToImmutableDBThread`` lines of
-    ``launchBgTasks`` (Background.hs:112-126), ``launch = fmap cancelThread
-    .: forkLinkedThread cdbRegistry`` (:142-143). The GC callback is
-    ``garbageCollectBlocks`` (``garbageCollectPeras`` is absent: no Peras).
+    def __repr__(self) -> str:
+        return "NoSlotYet"
+
+
+_NO_SLOT_YET = _NoSlotYet()
+
+
+def ledger_db_task_watcher(
+    cdb: ChainDbEnv[Any, Any], trigger: LedgerDbTasksTrigger
+) -> Watcher[int, Any]:
+    """Run the LedgerDB's maintenance whenever the trigger's slot changes.
+
+    The reader blocks until the trigger is not ``Origin``
+    (``blockUntilJust``); each new slot asks the LedgerDB for a snapshot
+    (``tryTakeSnapshot``, which only hands a request to the snapshot runner)
+    and then garbage-collects its states older than the slot.
+
+    ``w_initial`` is a fingerprint no slot equals instead of Haskell's
+    ``Nothing``: both notify the first slot as soon as there is one, but
+    ``vibe.core.resource_registry``'s first read for ``Nothing`` gives up
+    after ``atomically``'s default 1000 retries, while its change loop waits
+    without bound.
+
+    Haskell: ``ledgerDbTaskWatcher`` (Background.hs:321-341), ``wFingerprint = id``.
     """
-    registry = cdb.registry
+    ldb = cdb.cdb_ledger_db
+
+    def reader(tx: stm.Transaction) -> int:
+        slot = tx.read(trigger.var)
+        if isinstance(slot, Origin):
+            raise stm.RetryTransaction  # ``blockUntilJust`` of ``withOriginToMaybe``
+        return slot  # type: ignore[no-any-return]
+
+    def notify(slot_no: int) -> None:
+        ldb.try_take_snapshot()
+        ldb.garbage_collect(slot_no)
+
+    return Watcher(
+        w_fingerprint=lambda slot: slot, w_initial=_NO_SLOT_YET, w_notify=notify, w_reader=reader
+    )
+
+
+# ---------------------------------------------------------------------------
+# Adding blocks to the ChainDB (Background.hs:664-722)
+# ---------------------------------------------------------------------------
+
+
+def add_block_runner(fuse: Fuse, cdb: ChainDbEnv[Any, Any]) -> NoReturn:
+    """Forever: take the oldest queued block and run chain selection for it, under ``fuse``.
+
+    Each round traces ``PoppingFromQueue``, then, with full load on the fuse
+    (a second runner on the same fuse raises ``FuseBlownException``), takes
+    a message (``getChainSelMessage``, tracing the starvation), traces
+    ``PoppedBlockFromQueue`` and runs ``chainSelSync`` and
+    ``processedChainSelMessage`` for it. If that raises, or the thread is
+    cancelled meanwhile, the block's ``varBlockWrittenToDisk`` gets ``False``
+    and its ``varBlockProcessed`` ``FailedToAddBlock "Failed to add block
+    synchronously"`` (unless already filled), the queue is closed (every
+    queued block fails with ``"Queue flushed"``) and the exception is
+    re-raised; the fuse then stays blown (``withFuse``'s WARNING).
+
+    The message is taken masked (``bracketOnError``'s acquire); the wait for
+    one stays interruptible (an STM ``retry``), so a cancel while the queue
+    is empty ends the runner with nothing taken and nothing closed.
+
+    Python shape: the body of a thread (``cdbRegistry``'s linked thread in
+    :func:`launch_bg_tasks`). The thread owns one ``asyncio.Runner`` and runs
+    each ``chain_sel_sync`` coroutine on it; promise variables wake their
+    waiters on any loop.
+
+    Haskell: ``addBlockRunner`` (Background.hs:668-722), its ``bracketOnError``
+    inside ``withFuse``.
+    """
+    queue = cdb.cdb_chain_sel_queue
+
+    def trace(ev: Any) -> None:
+        cdb.cdb_tracer(AddBlockTraceEvent(ev))
+
+    def starvation_tracer(ev: Any) -> None:
+        cdb.cdb_tracer(ChainSelStarvationTraceEvent(ev))
+
+    runner = asyncio.Runner()
+    try:
+        # The loop is built and closed masked: a cancel landing inside either
+        # would leave a half-built loop for the garbage collector.
+        with masked():
+            runner.get_loop()
+
+        def acquire() -> ChainSelMessage:
+            return get_chain_sel_message(starvation_tracer, cdb.cdb_chain_sel_starvation, queue)
+
+        def release(
+            msg: ChainSelMessage, exit_case: ExitCaseSuccess[None] | ExitCaseException
+        ) -> None:
+            if isinstance(exit_case, ExitCaseSuccess):
+                return  # ``bracketOnError``: nothing to release on success
+            bta = msg.block_to_add
+            bta.var_block_written_to_disk.try_put(False)
+            bta.var_block_processed.try_put(FailedToAddBlock("Failed to add block synchronously"))
+            close_chain_sel_queue(queue)
+
+        def use(msg: ChainSelMessage) -> None:
+            trace(PoppedBlockFromQueue(block_real_point(msg.block_to_add.block_to_add)))
+            runner.run(chain_sel_sync(cdb, msg))
+            processed_chain_sel_message(queue, msg)
+
+        while True:
+            trace(PoppingFromQueue())
+            with_fuse(fuse, lambda: general_bracket(acquire, release, use))
+    finally:
+        with masked():
+            runner.close()
+
+
+# ---------------------------------------------------------------------------
+# Launching the background threads (Background.hs:96-143)
+# ---------------------------------------------------------------------------
+
+
+def launch_bg_tasks(cdb: ChainDbEnv[Any, Any], io: IOLike = REAL_IO) -> None:
+    """Fork the ChainDB's background threads as linked threads of ``cdbRegistry``.
+
+    In Haskell order: ``ChainDB.addBlockRunner`` (on ``cdbChainSelFuse``),
+    ``ChainDB.ledgerDbTaskWatcher`` (a linked watcher of the LedgerDB tasks
+    trigger), ``ChainDB.gcBlocksAndPerasScheduleRunner`` (the GC schedule,
+    collecting with ``garbageCollectBlocks``) and
+    ``ChainDB.copyToImmutableDBRunner``; then ``cdbKillBgThreads`` becomes
+    the action that cancels them in that order. A failure in any of them is
+    re-raised in the registry's owner (``forkLinkedThread``).
+
+    Haskell: ``launchBgTasks`` (Background.hs:96-143), ``launch = fmap
+    cancelThread .: forkLinkedThread cdbRegistry``. ``garbageCollectPeras``
+    is absent (no Peras); ``ChainDB.snapshotRunner`` is plan module 6.7c.
+    """
+    registry = cdb.cdb_registry
     if registry is None:
-        raise ValueError("launch_copy_and_gc_tasks needs cdbRegistry")
-    trigger = new_ledger_db_tasks_trigger()
+        raise ValueError("launchBgTasks needs cdbRegistry")
+
+    def launch(label: str, body: Callable[[], Any]) -> Callable[[], None]:
+        return registry.fork_linked_thread(label, body).cancel_thread  # type: ignore[no-any-return]
+
+    add_block_thread = launch(
+        "ChainDB.addBlockRunner", lambda: add_block_runner(cdb.cdb_chain_sel_fuse, cdb)
+    )
+    ledger_db_tasks_trigger = new_ledger_db_tasks_trigger()
+    ledger_db_maintenance_thread = fork_linked_watcher(
+        registry,
+        "ChainDB.ledgerDbTaskWatcher",
+        ledger_db_task_watcher(cdb, ledger_db_tasks_trigger),
+    )
     gc_schedule = new_gc_schedule()
-    gc_thread = registry.fork_linked_thread(
+    gc_thread = launch(
         "ChainDB.gcBlocksAndPerasScheduleRunner",
         lambda: gc_schedule_runner(
             gc_schedule, lambda slot: garbage_collect_blocks(cdb, slot), io
         ),
     )
-    copy_thread = registry.fork_linked_thread(
+    copy_to_immutable_db_thread = launch(
         "ChainDB.copyToImmutableDBRunner",
-        lambda: copy_to_immutable_db_runner(cdb, trigger, gc_schedule, io),
+        lambda: copy_to_immutable_db_runner(cdb, ledger_db_tasks_trigger, gc_schedule, io),
     )
+    # ``ChainDB.snapshotRunner`` (Background.hs:128-130): plan module 6.7c.
 
-    def kill() -> None:
-        gc_thread.cancel_thread()
-        copy_thread.cancel_thread()
+    def kill_bg_threads() -> None:
+        add_block_thread()
+        ledger_db_maintenance_thread.cancel_thread()
+        gc_thread()
+        copy_to_immutable_db_thread()
 
-    return trigger, kill
+    cdb.cdb_kill_bg_threads.write(kill_bg_threads)

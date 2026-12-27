@@ -134,6 +134,9 @@ def test_slot_to_posix_time_truncates_and_takes_both_system_starts() -> None:
     assert secs == Fraction(1666656000123456, 1_000_000)
     assert slot_to_posix_time(ei, start, 3) == PV1.POSIXTime(1666656003123)
     assert slot_to_posix_time(ei, secs, 3) == PV1.POSIXTime(1666656003123)
+    # ``Globals.system_start`` (what LEDGERS and the mempool pass) is the bare UTC datetime.
+    assert system_start_posix_seconds(start.utc) == secs
+    assert slot_to_posix_time(ei, start.utc, 3) == PV1.POSIXTime(1666656003123)
     # The goldens' system start (year 55348) only works as POSIX seconds.
     assert slot_to_posix_time(ei, 1684445839000, 2) == PV1.POSIXTime(1684445839002000)
 
@@ -403,9 +406,10 @@ def test_voting_purpose_is_not_supported() -> None:
     )
 
 
-def test_v3_is_left_to_5_9b() -> None:
-    with pytest.raises(NotImplementedError, match="m7.5.9b"):
-        conway.to_plutus_tx_info(2, None)  # type: ignore[arg-type]
+def test_conway_has_no_v4_instance() -> None:
+    """Conway's ``SupportedLanguage`` stops at PlutusV3 (V3 is module 5.9b's, ``test_txinfo_v3.py``)."""
+    with pytest.raises(ValueError, match="language 3"):
+        conway.to_plutus_tx_info(3, None)  # type: ignore[arg-type]
 
 
 def test_context_error_tags() -> None:

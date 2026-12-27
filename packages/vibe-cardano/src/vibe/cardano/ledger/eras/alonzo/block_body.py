@@ -30,33 +30,46 @@ Haskell counterparts:
 * :meth:`AlonzoBlockBody.enc_cbor_group`: ``instance EncCBORGroup (AlonzoBlockBody era)`` (I:182-187);
 * :func:`hash_alonzo_seg_wits`: ``hashAlonzoSegWits`` (I:189-210);
 * :func:`decode_alonzo_block_body`: ``instance DecCBOR (Annotator (AlonzoBlockBody era))`` (I:212-255);
-* :func:`non_validating_indices`, :func:`aligned_valid_flags`: I:261-291.
+* :func:`non_validating_indices`, :func:`aligned_valid_flags`: I:261-291;
+* :meth:`AlonzoBlockBody.from_txs`: the pattern constructor over typed transactions
+  (``originalBytes`` of each part, I:126-160);
+* :meth:`AlonzoBlockBody.typed_txs`: ``abbTxs``, ``Seq.zipWith4 alonzoSegwitTx``
+  over the decoded parts (I:248-250, I:294-309).
+
+**Typed parts (m7.1.12b).** A strict decode (a :class:`TxPartDecoders` of the
+era, e.g. Conway's ``TX_PARTS`` in :mod:`vibe.cardano.ledger.eras.conway.block_body`)
+also keeps each part's decoded value (:attr:`AlonzoBlockBody.abb_tx_values`),
+so the body's transactions are Haskell's typed ``Tx TopTx era`` values, built
+by the era's ``alonzoSegwitTx`` (:meth:`AlonzoBlockBody.typed_txs`). The
+values are not compared: two bodies are equal when their bytes are, as two
+memoized ``Tx`` values are.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any, Protocol, TypeVar
 
-from vibe.cardano.binary.decoder import decode_list, decode_seq
+from vibe.cardano.binary.decoder import decode_list, decode_map, decode_seq
 from vibe.cardano.binary.decoding import Decoder, Version
 from vibe.cardano.binary.encoder import Encoder, encode_list, serialize_encoding
 from vibe.cardano.ledger.eras.shelley.block_body import (
     RAW_TX_PARTS,
     TxPartDecoders,
-    decode_aux_data_segment,
+    aux_data_seq_decoder,
     different_counts_message,
     hash_seg_wits,
     raw_item,
     serialize_aux_segment,
     serialize_segment,
-    sliced_element,
 )
 
 __all__ = [
     "ALONZO_BODY_LIST_LEN",
     "AlignedValidFlagsError",
     "AlonzoBlockBody",
+    "AlonzoEraTx",
     "AlonzoSegWitTx",
     "aligned_valid_flags",
     "block_body_size",
@@ -111,6 +124,30 @@ class AlonzoSegWitTx:
             return cls(body, wits, is_valid, null_or_raw_item(d))
 
         return decode_full(Version(5), "AlonzoTx", split, tx)
+
+
+class AlonzoEraTx(Protocol):
+    """A typed transaction of an Alonzo-family era, as the body constructor reads it.
+
+    Haskell: the ``AlonzoEraTx era`` lenses the ``AlonzoBlockBody`` pattern uses
+    (``bodyTxL``, ``witsTxL``, ``auxDataTxL``, ``isPhase2ValidTxL``; I:126-160).
+    :meth:`seg_wit_tx` gives the parts' ``originalBytes`` and the flag; the
+    three attributes are the parts themselves.
+    """
+
+    @property
+    def body(self) -> Any: ...
+
+    @property
+    def wits(self) -> Any: ...
+
+    @property
+    def aux_data(self) -> Any: ...
+
+    def seg_wit_tx(self) -> AlonzoSegWitTx: ...
+
+
+_T = TypeVar("_T")
 
 
 class AlignedValidFlagsError(ValueError):
@@ -181,6 +218,10 @@ class AlonzoBlockBody:
         abb_txs_wits_bytes: ``abbTxsWitsBytes``.
         abb_txs_aux_data_bytes: ``abbTxsAuxDataBytes``.
         abb_txs_is_valid_bytes: ``abbTxsIsValidBytes``.
+        abb_tx_values: each transaction's decoded parts ``(body, wits,
+            aux_data or None)``, as the era's :class:`TxPartDecoders` (or
+            :meth:`from_txs`) gave them; ``None`` entries for raw slices
+            (:data:`RAW_TX_PARTS`). Not compared.
     """
 
     abb_tx_bodies: tuple[bytes, ...]
@@ -192,6 +233,43 @@ class AlonzoBlockBody:
     abb_txs_wits_bytes: bytes
     abb_txs_aux_data_bytes: bytes
     abb_txs_is_valid_bytes: bytes
+    abb_tx_values: tuple[tuple[Any, Any, Any], ...] = field(default=(), compare=False, repr=False)
+
+    @classmethod
+    def from_txs(cls, txs: Iterable[AlonzoEraTx], version: Version) -> AlonzoBlockBody:
+        """The ``AlonzoBlockBody`` pattern constructor over typed transactions.
+
+        Each segment is built from the parts' ``originalBytes`` (``originalBytes .
+        view bodyTxL``, ``witsTxL``, ``auxDataTxL``) and the IsValid segment from
+        the flags, exactly as :func:`mk_alonzo_block_body`; the typed parts are
+        kept (:attr:`abb_tx_values`), as ``abbTxs = txns``. ``version`` is the
+        era's ``eraProtVerLow``.
+
+        Haskell: ``pattern AlonzoBlockBody`` (I:126-160).
+        """
+        txs = tuple(txs)
+        body = mk_alonzo_block_body((t.seg_wit_tx() for t in txs), version)
+        return replace(body, abb_tx_values=tuple((t.body, t.wits, t.aux_data) for t in txs))
+
+    def typed_txs(self, seg_wit_tx: Callable[[Any, Any, bool, Any], _T]) -> tuple[_T, ...]:
+        """``abbTxs``: the era's typed transactions, built from the decoded parts.
+
+        ``seg_wit_tx(body, wits, is_valid, aux_data_or_None)`` is the era's
+        ``alonzoSegwitTx`` (``mkBasicTx body & witsTxL .~ wits & auxDataTxL .~
+        aux & isPhase2ValidTxL .~ flag``, I:294-309). The flags are aligned as
+        in :meth:`txs`.
+
+        Raises:
+            ValueError: the body was decoded with raw slices (no typed parts).
+            AlignedValidFlagsError: see :func:`aligned_valid_flags`.
+        """
+        n = len(self.abb_tx_bodies)
+        if len(self.abb_tx_values) != n or any(v[0] is None for v in self.abb_tx_values):
+            raise ValueError("this body was decoded without the era's tx part decoders")
+        flags = aligned_valid_flags(n, self.abb_is_valid_indices)
+        return tuple(
+            seg_wit_tx(b, w, v, a) for (b, w, a), v in zip(self.abb_tx_values, flags, strict=True)
+        )
 
     def txs(self) -> tuple[AlonzoSegWitTx, ...]:
         """``abbTxs``: the transactions, with their validity flags aligned.
@@ -303,23 +381,49 @@ def decode_alonzo_block_body(d: Decoder, parts: TxPartDecoders = RAW_TX_PARTS) -
         DecoderErrorDeserialiseFailure: a segment is malformed, an aux-data
             or IsValid index is out of range, or the counts differ (Haskell's texts).
     """
-    bodies, bodies_bytes = d.with_slice(lambda d: decode_seq(d, sliced_element(parts.body)))
-    wits, wits_bytes = d.with_slice(lambda d: decode_seq(d, sliced_element(parts.wits)))
+    bodies, bodies_bytes = d.with_slice(lambda d: decode_seq(d, _typed_element(parts.body)))
+    wits, wits_bytes = d.with_slice(lambda d: decode_seq(d, _typed_element(parts.wits)))
     n = len(bodies)
-    aux, aux_bytes = d.with_slice(lambda d: decode_aux_data_segment(d, n, parts.aux_data))
+    aux, aux_bytes = d.with_slice(lambda d: _decode_aux_data_segment(d, n, parts.aux_data))
     idxs, is_valid_bytes = d.with_slice(lambda d: decode_list(d, lambda d: d.decode_int()))
     if n != len(wits):
         d.fail(different_counts_message(n, len(wits)))
     if not all(0 <= x <= n - 1 for x in idxs):
         d.fail(is_valid_range_message(n, idxs))
     return AlonzoBlockBody(
-        abb_tx_bodies=tuple(bodies),
-        abb_tx_wits=tuple(wits),
-        abb_tx_aux_data=tuple(aux),
+        abb_tx_bodies=tuple(raw for raw, _ in bodies),
+        abb_tx_wits=tuple(raw for raw, _ in wits),
+        abb_tx_aux_data=tuple(None if a is None else a[0] for a in aux),
         abb_is_valid_indices=tuple(idxs),
         abb_hash=hash_alonzo_seg_wits(bodies_bytes, wits_bytes, aux_bytes, is_valid_bytes),
         abb_txs_body_bytes=bodies_bytes,
         abb_txs_wits_bytes=wits_bytes,
         abb_txs_aux_data_bytes=aux_bytes,
         abb_txs_is_valid_bytes=is_valid_bytes,
+        abb_tx_values=tuple(
+            (b, w, None if a is None else a[1])
+            for (_, b), (_, w), a in zip(bodies, wits, aux, strict=True)
+        ),
     )
+
+
+def _typed_element(dec: Callable[[Decoder], Any]) -> Callable[[Decoder], tuple[bytes, Any]]:
+    """One segment element: its original bytes (``withSlice``) and the part decoder's value."""
+
+    def element(d: Decoder) -> tuple[bytes, Any]:
+        value, raw = d.with_slice(dec)
+        return raw, value
+
+    return element
+
+
+def _decode_aux_data_segment(
+    d: Decoder, bodies_length: int, aux: Callable[[Decoder], Any]
+) -> list[tuple[bytes, Any] | None]:
+    """The aux-data map (``decCBOR :: IntMap``, ``decodeInt`` keys) and ``auxDataSeqDecoder``.
+
+    As :func:`~vibe.cardano.ledger.eras.shelley.block_body.decode_aux_data_segment`,
+    keeping each value's bytes and decoded value (I:221-223, Shelley I:240-252).
+    """
+    m = decode_map(d, lambda d: d.decode_int(), _typed_element(aux))
+    return aux_data_seq_decoder(d, bodies_length, m)

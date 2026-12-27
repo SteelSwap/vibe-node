@@ -11,6 +11,8 @@ Haskell reference:
 from __future__ import annotations
 
 import asyncio
+import contextlib
+from collections.abc import Awaitable
 
 import pytest
 
@@ -21,6 +23,28 @@ from vibe.core.multiplexer.mux import (
     MuxClosedError,
 )
 from vibe.core.multiplexer.segment import MuxSegment
+
+#: The most event-loop turns ``settle`` waits. The waits here run on in-memory
+#: queues with no timer, so they finish in a fixed number of turns however
+#: loaded the machine is, where a wall-clock deadline fails when the process is
+#: held off (M7.7.2b; the rationale is ``SETTLE_TURNS`` in tests/unit/test_mux.py).
+SETTLE_TURNS = 100
+
+
+async def settle[T](aw: Awaitable[T], turns: int = SETTLE_TURNS) -> T:
+    """Await ``aw``; fail if it is not done within ``turns`` event-loop turns."""
+    fut = asyncio.ensure_future(aw)
+    for _ in range(turns):
+        if fut.done():
+            return fut.result()
+        await asyncio.sleep(0)
+    if fut.done():
+        return fut.result()
+    fut.cancel()
+    with contextlib.suppress(asyncio.CancelledError, Exception):
+        await fut
+    raise AssertionError(f"not done within {turns} event-loop turns")
+
 
 # ---------------------------------------------------------------------------
 # MockBearer — in-memory bearer for unit tests
@@ -247,7 +271,7 @@ class TestReceiverDirectionFlip:
             MuxSegment(timestamp=0, protocol_id=2, is_initiator=remote_initiator, payload=payload)
         )
         bearer.feed_segment(None)  # type: ignore[arg-type]
-        await asyncio.wait_for(mux.run(), timeout=1.0)
+        await settle(mux.run())
 
         target, other = (resp_ch, init_ch) if remote_initiator else (init_ch, resp_ch)
         assert await target.recv() == payload

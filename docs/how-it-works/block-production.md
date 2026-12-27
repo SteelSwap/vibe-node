@@ -20,6 +20,26 @@ The Haskell node never computes that power. It rewrites the test as `1 / (1 - p)
 
 One special case: with `f = 1` (used on some test networks) the logarithm is undefined, and Haskell lets every VRF value win, so every pool leads every slot. vibe-node does the same.
 
+### Where σ comes from, and when vibe-node refuses to guess
+
+The arithmetic is only half of the lottery. The other half is `σ`, and Haskell reads it from the ledger: its pool distribution `nesPd`, which the ledger rebuilds at every epoch boundary after paying that epoch's rewards. vibe-node does not run the ledger's epoch boundary on its blocks yet (that is gate C2 of the rework). Until then its σ comes from two places:
+
+- the ledger state it holds (from a Mithril snapshot, or the genesis state on an empty database). That covers the epoch of that state and the next one, and it is exactly Haskell's;
+- for later epochs, an older "legacy" stake copy that the node updates from block bodies. That copy does not count rewards.
+
+A wrong σ cannot make vibe-node accept a bad block, because block validation does not read it. It can make vibe-node *forge* a bad block: if its σ is a little higher than Haskell's, it can win a slot Haskell says it lost, and the Haskell nodes reject that block (`VRFLeaderValueTooBig`). So vibe-node **fails closed** on purpose: it forges only when the σ it would use comes straight from the ledger state it holds (Elder Millenial's decision, 2026-12-26). In every other slot it acts as if it lost the lottery and logs one `forge.FailClosed` warning per epoch with the reason.
+
+```mermaid
+flowchart TD
+    S["slot in epoch e"] --> H{"e is the held state's epoch<br/>or the next one?"}
+    H -- yes --> L["lead as Haskell would<br/>(σ from the held ledger state)"]
+    H -- no --> N["not our slot: σ would come from the legacy copy<br/>(forge.FailClosed, once per epoch)"]
+```
+
+Why not trust the copy, even right after genesis? The copy misses rewards, which reach Haskell's σ from epoch 3 of a genesis start. But it is wrong earlier too, as soon as anyone sends a transaction: on an empty database the node's UTxO table does not hold the genesis outputs, so spending one never takes its value out of the copy, and the copy takes its epoch snapshot after the new epoch's first block, where Haskell takes it before. Either one can move epoch 2's σ well away from Haskell's (a review test shows 1/2 where Haskell has 1/3). So from epoch 2 of a genesis start, and from the second epoch after a Mithril start, a replay, or a restart on an existing database, vibe-node does not lead.
+
+This costs liveness, never safety: vibe-node forges in fewer slots than Haskell would, and never forges a block Haskell rejects for its leader value. It goes away at C2, when the ledger's own epoch boundary runs on applied blocks: the check and the genesis seed are deleted together, and M7.8.18 deletes the legacy copy. The gap entry has the Haskell references: [the forge fails closed when its leader-check stake is not the ledger's](../specs/gaps/consensus.md#consensus-the-forge-fails-closed-when-its-leader-check-stake-is-not-the-ledgers).
+
 ## Forging a Block
 
 When your pool wins a slot, the node has about one second to forge the block and get it out to the network. Here's what happens:
@@ -85,22 +105,52 @@ index is in range. An invalid-transaction list that is in range but out of
 order still decodes, as in Haskell, whose node throws an exception only
 later, when it builds the transactions.
 
+Inside a Conway block every transaction part is decoded too, with the same
+decoders a lone transaction gets: the body, the witness set and the auxiliary
+data, each at Conway's decoder version. So a block that carries one bad part
+(a 63-byte signature, a duplicate map key, an empty certificate list, a
+witness with a trailing item) cannot be decoded at all, exactly as the Haskell
+node refuses it, while spellings Haskell accepts (a non-minimal fee, an
+open-ended body map, a repeated key witness) decode. The decoded parts are
+kept, so the block's transactions come out typed, with the TxIds Haskell
+computes from the original body bytes.
+
+```mermaid
+flowchart LR
+    B["Conway block bytes"] --> D["strict block codec<br/>(eraProtVerLow 9)"]
+    D --> P1["each body:<br/>ConwayTxBody"]
+    D --> P2["each witness set:<br/>TxWits"]
+    D --> P3["each aux data:<br/>TxAuxData"]
+    P1 & P2 & P3 -- "alonzoSegwitTx + IsValid flags" --> T["typed ConwayTx list (abbTxs)"]
+    T -- "from_txs: original part bytes" --> R["rebuilt body = same bytes, same hash"]
+    P1 -. "any part refused" .-> X["block undecodable"]
+```
+
 For forging, vibe-node ports the constructor Haskell uses. It builds the
 segments from each transaction's original part bytes, with definite lengths
 up to 23 items and open-ended lists above that, so a body built with it has
 the body hash every Haskell node computes. Rebuilt from their transactions,
 the 866 fixture bodies with definite-length segments come out byte for byte.
+`AlonzoBlockBody.from_txs` takes typed transactions (a decoded block's
+`ConwayTx` values, or the mempool's) and does the same: over the typed
+transactions of the 460 fixture Conway blocks it gives the exact bytes and
+hash of the 434 with definite segments, and the same parts under Haskell's
+own heads for the other 26.
 
 vibe-node ports both bodies (`vibe.cardano.ledger.eras.shelley.block_body`,
 `vibe.cardano.ledger.eras.alonzo.block_body`) and the per-era block codec
 (`vibe.cardano.ledger.eras.block`). They are checked against 892 blocks an
 11.2.4 Haskell node wrote and adopted, the ledger's Alonzo goldens and 202
-Haskell verdicts on deliberately malformed bodies. Since M7.8.8a the forge
-builds its body with this constructor too, stamps the header with the node's
-protocol version (11.6 for cardano-node 11.2.4) and writes the block with the
-era tag of the era it was forged in. Re-forged from their own transactions,
-1,125 blocks Haskell's `db-synthesizer` made and 434 preview blocks come out
-byte for byte.
+Haskell verdicts on deliberately malformed bodies. The Conway transaction
+parts (`vibe.cardano.ledger.eras.conway.block_body`, `TX_PARTS`) are checked against
+the TxIds the Haskell oracle gives for all 418 fixture transactions and its
+verdicts on 80 blocks with one mutated part. Pre-Conway transactions inside a
+body still stop the strict codec with an error naming their module (M7.1.15).
+Since M7.8.8a the forge builds its body with this constructor too, stamps the
+header with the node's protocol version (11.6 for cardano-node 11.2.4) and
+writes the block with the era tag of the era it was forged in. Re-forged from
+their own transactions, 1,125 blocks Haskell's `db-synthesizer` made and 434
+preview blocks come out byte for byte.
 
 ## The Operational Certificate
 

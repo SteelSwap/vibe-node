@@ -17,24 +17,6 @@
 # with "Failed" (pytest.fail).
 # A test_id may appear in only one file. See docs/reference/testing.md.
 
-# m7.4.19: the typed GovState of a real 11.2.4 snapshot needs the DRepState leaf, still a
-# stub (m7.1.0b); credentials landed with m7.1.4 and proposal procedures with m7.1.9. The
-# same snapshots pass today with that leaf by a stand-in (test_typed_gov_state_round_trips).
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/test_mithril_nes.py::test_typed_gov_state_without_stand_ins[devnet-1349]"
-finding = "EPOCH-10"
-owner_branch = "m7.1.0b-drep-hashes"
-raises = ["NotImplementedError"]
-note = "The DRep pulser's DRep-state map holds DRepState values (m7.1.0b stub); its credential keys decode since m7.1.4 and its proposals since m7.1.9"
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/ledger/test_mithril_nes.py::test_typed_gov_state_without_stand_ins[devnet-1358]"
-finding = "EPOCH-10"
-owner_branch = "m7.1.0b-drep-hashes"
-raises = ["NotImplementedError"]
-note = "The DRep pulser's DRep-state map holds DRepState values (m7.1.0b stub); its credential keys decode since m7.1.4 and its proposals since m7.1.9"
-
 # m7.4.19: the snapshot ExtLedgerState strip keeps the WithOrigin AnnTip and the
 # PerasState as well-formed terms, so a malformed one that 11.2.4 refuses is read.
 # 3.14's typed HeaderState / PerasState decoders replace the strip and see the XPASS.

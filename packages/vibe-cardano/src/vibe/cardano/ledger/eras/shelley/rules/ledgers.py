@@ -20,10 +20,11 @@ accumulates, small-steps Extended.hs:721-731), each wrapped in :class:`LedgerFai
 
 The LEDGER rule and ``mkStAnnTx`` (``class ApplyTx``,
 vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/API/Mempool.hs:183-190)
-are m7.4.21's. They are injected (:func:`make_ledgers`); the default :class:`LEDGERS`
-uses :class:`LedgerSeam`, which raises ``NotImplementedError("m7.4.21")`` as soon as a
-block has a transaction. A block without transactions needs neither and leaves the
-state unchanged, as in Haskell.
+are the era's (Haskell's ``era`` type argument), so :class:`LEDGERS` has neither: an
+era's LEDGERS is :func:`make_ledgers` over its LEDGER rule and ``mkStAnnTx``. Conway's
+is :func:`vibe.cardano.ledger.eras.conway.rules.ledger.conway_ledgers` (M7.4.21), the
+default of Conway's BBODY since m7.4.25. A block without transactions runs no LEDGER
+and leaves the state unchanged, as in Haskell.
 
 Nothing on the live path calls this rule before checkpoint C2.
 """
@@ -43,17 +44,12 @@ __all__ = [
     "LEDGERS",
     "LedgerEvent",
     "LedgerFailure",
-    "LedgerSeam",
     "MkStAnnTx",
     "ShelleyLedgersEnv",
     "ShelleyLedgersPredFailure",
     "ledgers_transition",
     "make_ledgers",
-    "seam_mk_st_ann_tx",
 ]
-
-#: The owner of the LEDGER rule and of ``mkStAnnTx``.
-LEDGER_OWNER = "m7.4.21"
 
 #: ``TxIx`` is a ``Word16``: ``zip [minBound ..]`` stops after 2^16 transactions.
 _TX_IX_COUNT = 2**16
@@ -109,31 +105,6 @@ class LedgerEvent:
     event: Any
 
 
-def seam_mk_st_ann_tx(
-    epoch_info: Any, system_start: Any, pp: Any, utxo: Any, cache: Mapping[Any, Any], tx: Any
-) -> Any:
-    """The ``mkStAnnTx`` seam: raises until m7.4.21 provides Conway's ``mkAlonzoStAnnTx``."""
-    raise NotImplementedError(f"{LEDGER_OWNER}: mkStAnnTx (Conway's mkAlonzoStAnnTx)")
-
-
-class LedgerSeam(STS):
-    """The LEDGER seam: the rule LEDGERS embeds until m7.4.21 ports Conway's LEDGER.
-
-    It never runs for a block without transactions; for any transaction it raises
-    ``NotImplementedError("m7.4.21")`` instead of returning a verdict Haskell might
-    not give.
-    """
-
-    name = "LEDGER"
-
-    @classmethod
-    def transition_rules(cls) -> Sequence[Callable[[Rule], Any]]:
-        def seam(_r: Rule) -> Any:
-            raise NotImplementedError(f"{LEDGER_OWNER}: the Conway LEDGER rule")
-
-        return (seam,)
-
-
 def ledgers_transition(r: Rule, sts: type[LEDGERS]) -> Any:
     """``ledgersTransition`` (L:203-221): fold LEDGER over the transactions, in order.
 
@@ -174,14 +145,14 @@ class LEDGERS(STS):
     :class:`LedgerFailure`; ``Event`` :class:`LedgerEvent`; ``BaseM`` ``ShelleyBase``
     (``Globals``: ``epochInfo`` and ``systemStart`` are read).
 
-    ``ledger`` (the embedded LEDGER rule) and ``mk_st_ann_tx`` are the era's; this
-    default holds the seams. ``Embed LEDGER LEDGERS`` is :meth:`wrap_failed` and
-    :meth:`wrap_event` (L:223-232).
+    ``ledger`` (the embedded LEDGER rule) and ``mk_st_ann_tx`` are the era's, set by
+    :func:`make_ledgers`; this base class has neither, so it is never run itself.
+    ``Embed LEDGER LEDGERS`` is :meth:`wrap_failed` and :meth:`wrap_event` (L:223-232).
     """
 
     name = "LEDGERS"
-    ledger: ClassVar[type[STS]] = LedgerSeam
-    mk_st_ann_tx: ClassVar[MkStAnnTx] = staticmethod(seam_mk_st_ann_tx)  # type: ignore[assignment]
+    ledger: ClassVar[type[STS]]
+    mk_st_ann_tx: ClassVar[MkStAnnTx]
 
     @classmethod
     def transition_rules(cls) -> Sequence[Callable[[Rule], Any]]:
@@ -204,7 +175,9 @@ class LEDGERS(STS):
 
 
 def make_ledgers(ledger: type[STS], mk_st_ann_tx: MkStAnnTx) -> type[LEDGERS]:
-    """The LEDGERS rule over the era's LEDGER rule and ``mkStAnnTx`` (m7.4.21 supplies both)."""
+    """The LEDGERS rule over the era's LEDGER rule and ``mkStAnnTx`` (Conway's:
+    ``conway_ledgers()``, M7.4.21).
+    """
     return type(
         "LEDGERS",
         (LEDGERS,),

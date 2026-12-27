@@ -91,6 +91,7 @@ from vibe.cardano.network.node_to_client.local_tx_submission import server as lt
 from vibe.cardano.network.node_to_client.local_tx_submission import type as lts
 from vibe.cardano.network.txsubmission.cardano_codec import WireGenTx, decode_wire_gentx
 from vibe.cardano.testing import mock_ledger as m
+from vibe.core.protocols.codec import CodecError
 from vibe.core.protocols.limits import DecoderFailure
 from vibe.core.protocols.runner import ChannelReader
 from vibe.core.resource_registry import ResourceRegistry, with_registry
@@ -227,10 +228,14 @@ def test_era_payload_is_the_ledger_hook(name: str, raises: type[Exception]) -> N
 
 
 def test_era_encoder_is_the_ledger_hook() -> None:
-    """``toEraCBOR @era`` of the era's ``ApplyTxError`` (Shelley/Node/Serialisation.hs:398-401), a 4.21 stub."""
-    conway = HardForkApplyTxErrFromEra(CardanoEra.CONWAY, ApplyTxError((object(),)))
-    with pytest.raises(NotImplementedError, match="ApplyTxError.to_cbor"):
-        hfc.encode_hard_fork_apply_tx_err(conway, V19)
+    """``toEraCBOR @era`` of the era's ``ApplyTxError`` (Shelley/Node/Serialisation.hs:398-401):
+    M7.4.21's ``ApplyTxError.to_cbor``, inside ``[[6, payload]]``.
+    """
+    from vibe.cardano.ledger.eras.conway.rules.ledger import ConwayMempoolFailure
+
+    err = ApplyTxError((ConwayMempoolFailure("x"),))
+    conway = HardForkApplyTxErrFromEra(CardanoEra.CONWAY, err)
+    assert hfc.encode_hard_fork_apply_tx_err(conway, V19) == b"\x81\x82\x06" + err.to_cbor()
     with pytest.raises(ByronBlockNotSupported):
         hfc.encode_hard_fork_apply_tx_err(HardForkApplyTxErrFromEra(CardanoEra.BYRON, b"x"), V19)
     with pytest.raises(TypeError):
@@ -263,7 +268,7 @@ def test_live_node_rejections_are_conway_right_values() -> None:
 def _fails(data: bytes, text: str, version: Any = V19) -> None:
     with pytest.raises(DecoderError) as info:
         _decode(data, version)
-    assert text in str(info.value), str(info.value)
+    assert text in info.value.message, info.value.message
 
 
 def test_decode_either_mismatch_failures() -> None:
@@ -395,13 +400,14 @@ SUBMIT_ROWS = _jsonl(LEDGER_VECTORS / "n2c_submit.jsonl")
 def test_frozen_frames_decode_up_to_the_gentx_hook() -> None:
     """``codecLocalTxSubmission enc dec enc dec`` (NodeToClient.hs:209-213): ``[0, [6, #6.24(tx)]]``.
 
-    With the 1.13 ``GenTx`` decoder still a stub, the frames are read with
-    the envelope decoder of :mod:`vibe.cardano.network.txsubmission.cardano_codec`
+    With the envelope decoder of :mod:`vibe.cardano.network.txsubmission.cardano_codec`
     (``decodeNS`` and ``unwrapCBORinCBOR``, the same encoding for N2C,
-    Shelley/Node/Serialisation.hs:385-389): era 6 and the row's tx bytes. The
-    accept/close split (63-byte signatures fail the ledger decode) needs the
-    1.13/1.10 decoder and stays the strict xfail of
-    ``tests/conformance/test_ledger_n2c_submit_vectors.py``.
+    Shelley/Node/Serialisation.hs:385-389) every frame gives era 6 and the row's
+    tx bytes. With the production decoder (m7.1.13a's ``decode_gentx``) the
+    frames split as the node split them: a GenTx the node closed on (63-byte
+    signature) is a codec error at the oracle's offset, the others decode with
+    the node's TxId. (The legacy codec's strict xfail in
+    ``tests/conformance/test_ledger_n2c_submit_vectors.py`` is M7.8.10's.)
     """
     codec = consensus_codec.default_codec_local_tx_submission(V19, decode_gentx=decode_wire_gentx)
     assert len(SUBMIT_ROWS) == 12
@@ -412,8 +418,15 @@ def test_frozen_frames_decode_up_to_the_gentx_hook() -> None:
         assert isinstance(msg.tx, WireGenTx)
         assert msg.tx.era_index == CONWAY and msg.tx.tx_bytes == bytes.fromhex(r["cbor"])
     production = consensus_codec.default_codec_local_tx_submission(V19)
-    with pytest.raises(NotImplementedError, match="m7.1.13"):
-        production.decode(lts.StIdle, bytes.fromhex(SUBMIT_ROWS[0]["sent_hex"]))
+    for r in SUBMIT_ROWS:
+        frame = bytes.fromhex(r["sent_hex"])
+        if r["node"]["outcome"] == "connection_closed":
+            offset = int(r["oracle"]["gentx_error"].split()[1])
+            with pytest.raises(CodecError, match=f"^DeserialiseFailure {offset + 2} "):
+                production.decode(lts.StIdle, frame)
+        else:
+            msg, _ = production.decode(lts.StIdle, frame)
+            assert isinstance(msg, lts.MsgSubmitTx) and msg.tx.tx_id.hex() == r["txid"], r["label"]
 
 
 def test_codec_reject_frames_are_the_live_answers() -> None:
@@ -641,13 +654,15 @@ def test_end_of_input_is_a_decoder_failure() -> None:
 
 
 def test_a_tx_decoder_exception_propagates() -> None:
-    """The 1.13 ``GenTx`` stub raises out of the run: no ``MsgRejectTx``, no mempool call."""
+    """A ``GenTx`` the production decoder refuses (a 63-byte signature) ends the run with a
+    codec failure: no ``MsgRejectTx``, no mempool call (the live node closed the connection).
+    """
     calls: list[object] = []
 
     async def main() -> list[bytes]:
         client_end, server_end, s2c = _channels()
         await client_end.send(bytes.fromhex(SUBMIT_ROWS[0]["sent_hex"]))
-        with pytest.raises(NotImplementedError, match="m7.1.13"):
+        with pytest.raises(DecoderFailure):
             await lts_server.local_tx_submission_server_peer(
                 consensus_codec.default_codec_local_tx_submission(V19),
                 server_end,

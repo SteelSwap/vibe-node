@@ -51,8 +51,8 @@ Comparison (:func:`compare`)
     The stage first. Then an accepted case's TxId, and a rejection's
     ``ApplyTxErr``: byte-equal when both sides have the N2C bytes, else the
     Haskell constructor class (:func:`failure_classes`, parsed from the
-    ``Show`` text; brittle on purpose to be short-lived, replaced by bytes
-    once M7.4.21's ``ApplyTxError.to_cbor`` lands). An undecodable case
+    ``Show`` text; brittle on purpose to be short-lived). The library sink has
+    the bytes since M7.4.21 (``ApplyTxError.to_cbor``). An undecodable case
     compares the stage only: nothing goes on the wire but the closed
     connection. A sink's ``scope`` narrows this: ``decode`` compares
     decodability and the TxId, ``n2c`` everything but the TxId (``MsgAcceptTx``
@@ -622,8 +622,63 @@ class DecodeOnlySink:
         return self.judge(TxCase(-1, "submit", 0, -1, tx_cbor)).result()
 
 
-def devnet_globals() -> Any:
-    """``mkShelleyGlobals`` of the fixture's Shelley genesis (fixed 500-slot epochs, Genesis.hs:768-791)."""
+#: The ledger tip of the devnet states the apply_tx vectors and the gate corpus judge on
+#: (their mempool slot is the tip's successor, 1350).
+DEVNET_LEDGER_TIP = 1349
+
+
+def devnet_summary(ledger_tip: int | None = DEVNET_LEDGER_TIP) -> Any:
+    """The HFC ``Summary`` of a devnet state at ``ledger_tip``.
+
+    ``summarize tip shape transitions`` (ouroboros-consensus HardFork/History/Summary.hs):
+    Byron's ``byronEraParams``
+    then the six Shelley-based eras' ``shelleyEraParams`` from the fixture's genesis files,
+    every transition at epoch 0 (the devnet runs Conway from slot 0). The last era ends a
+    safe zone (``3k/f``, 300 slots) past the tip, rounded up to an epoch boundary: slot
+    2000 for the tip 1349, as Haskell's own ``devnet-1349`` summary says
+    (tests/conformance/vectors/consensus/hfc-summary). A slot past it raises
+    ``PastHorizonException``.
+    """
+    from vibe.cardano.consensus.byron.ledger import byron_era_params
+    from vibe.cardano.consensus.hardfork.history.summary import Shape, Transitions, summarize
+    from vibe.cardano.consensus.shelley.ledger import shelley_era_params
+    from vibe.cardano.ledger.core import _aeson
+    from vibe.cardano.ledger.eras.shelley.genesis import shelley_genesis_from_json
+
+    env = FIXTURE / "env"
+    byron = json.loads((env / "byron-genesis.json").read_text())
+    shelley = shelley_genesis_from_json(_aeson.loads((env / "shelley-genesis.json").read_bytes()))
+    eras = (
+        byron_era_params(
+            SimpleNamespace(
+                k=byron["protocolConsts"]["k"],
+                slot_duration_ms=int(byron["blockVersionData"]["slotDuration"]),
+            )
+        ),
+        *(shelley_era_params(shelley, i) for i in range(1, 7)),
+    )
+    return summarize(ledger_tip, Shape(eras), Transitions((0,) * 6))
+
+
+def devnet_epoch_info(ledger_tip: int | None = DEVNET_LEDGER_TIP) -> Any:
+    """``summaryToEpochInfo`` (HardFork/History/EpochInfo.hs:22-23) of :func:`devnet_summary`:
+    the ``EpochInfo`` the HFC gives the ledger. A slot past the horizon raises
+    ``PastHorizonException``, so a Plutus validity bound past it fails as
+    ``TimeTranslationPastHorizon`` (Alonzo Plutus/TxInfo.hs:230, 273-274), as in the node.
+    """
+    from vibe.cardano.consensus.hardfork.history.epoch_info import summary_to_epoch_info
+
+    return summary_to_epoch_info(devnet_summary(ledger_tip))
+
+
+def devnet_globals(ledger_tip: int | None = DEVNET_LEDGER_TIP) -> Any:
+    """``mkShelleyGlobals`` of the fixture's Shelley genesis (Genesis.hs:768-791) with the
+    epoch info the node's ledger has: the HFC summary's at ``ledger_tip``
+    (:func:`devnet_epoch_info`), as ``completeLedgerConfig'`` puts it into the era's
+    ``Globals`` (ouroboros-consensus HardFork/Combinator/Basics.hs:217-225; vibe
+    ``complete_ledger_config``). A fixed epoch info would have no horizon and translate a
+    Plutus bound Haskell refuses (M7.4.21, found in wave V).
+    """
     from vibe.cardano.ledger.core.base_types import (
         Network,
         PositiveUnitInterval,
@@ -644,9 +699,7 @@ def devnet_globals() -> Any:
         sg_network_id=Network.TESTNET if g["networkId"] == "Testnet" else Network.MAINNET,
         sg_system_start=datetime.fromisoformat(g["systemStart"]),
     )
-    return mk_shelley_globals(
-        source, epoch_info={"epoch_size": g["epochLength"], "slot_length": g["slotLength"]}
-    )
+    return mk_shelley_globals(source, epoch_info=devnet_epoch_info(ledger_tip))
 
 
 class LibraryMempoolSink:
@@ -654,7 +707,8 @@ class LibraryMempoolSink:
 
     Starting state: the ticked ``NewEpochState`` at ``S + 1``
     (``mkMempoolEnv``/``mkMempoolState``, Shelley/API/Mempool.hs:363-385);
-    each accepted base feeds the next (Update.hs:342-347). Owner: m7.4.21.
+    each accepted base feeds the next (Update.hs:342-347). The entry point is
+    M7.4.21's ``apply_tx_with_full_validation``.
     The consensus steps around ``applyTx`` (``txMeasurePhase1``'s size
     check) are not here; they are the mempool's (:class:`MempoolImplSink`).
     """
@@ -673,7 +727,7 @@ class LibraryMempoolSink:
         self.state: Any = None
 
     def prepare(self, rows: Sequence[Mapping[str, Any]]) -> None:
-        """Decode the starting state and thread the corpus (raises while the entry points are stubs)."""
+        """Decode the starting state and thread the corpus's accepted transactions."""
         from vibe.cardano.ledger.api import mempool
         from vibe.cardano.ledger.eras.shelley.ledger_state import decode_new_epoch_state
 

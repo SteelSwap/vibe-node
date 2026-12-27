@@ -12,7 +12,13 @@ the plutus-ledger-api ``plutus.*`` endpoints (m7.5.7), ``apply_block``
 (m7.0.11a: the LedgerDB forker's ``tickThenApply``/``tickThenReapply``) and the
 ChainDB session ops ``chaindb_*`` (m7.0.11 part b: a real ChainDB's
 ``addBlockAsync``, ``getTipPoint``, ``getCurrentChain`` and
-``getIsInvalidBlock``).
+``getIsInvalidBlock``), and from the e7 image ``block_txids`` (every
+transaction of a disk-encoded block: ``txIdTx``, ``sizeTxF``, the outputs and
+the phase-2 flag) and ``digests_ext`` (the ``ExtLedgerState`` file digest
+alone, without encoding the UTxO; also ``apply_block``'s ``ext_digest``)
+and ``scripts_needed`` (``getScriptsNeeded`` of a Conway transaction body
+over a given UTxO). The e7 image is pinned: those methods answer from it, and
+raise on an older image without the op.
 
 The image is pinned by image ID, like the toolbox (:data:`PINNED_IMAGES`,
 ``infra/ledger-oracle/README.md`` "Pinned image"): the client refuses an image
@@ -82,6 +88,10 @@ __all__ = [
     "LedgerDecodeAnswer",
     "LedgerOracleError",
     "PrimitiveAnswer",
+    "BlockTx",
+    "BlockTxIds",
+    "ScriptNeeded",
+    "ScriptsNeededAnswer",
     "SubprocessLedgerOracle",
     "default_command",
     "image_available",
@@ -152,6 +162,11 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:56c884a4f9039bd6bbd31a7f7c1dddc2b70a1bb34a7a079ebf74378bf1d5b900",
         config_digest="sha256:c0c024df525f2e2b6467d6a7adae794f6d61079f4293f6c37d54af63f64cc7d9",
     ),
+    ImagePin(
+        arch="arm64",
+        manifest_digest="sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c",
+        config_digest="sha256:13c243d8bf7c334fb74b3a3196ac60eb4b3259dd5f3eb4ba84c41db9aa0964a8",
+    ),
 )
 """Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
 m7.1.3 (adds ``encode_primitive`` and the Coders decoders), then m7.3.6 (m7.1.3
@@ -176,7 +191,9 @@ decoders; ``11.2.4-e4`` and, uncached, ``11.2.4-e4-c``), then e5 (e4 plus m7.0.1
 disk-encoded block on a held state; ``11.2.4-e5`` and, uncached, ``11.2.4-e5-c``),
 then e6 (e5 plus m7.0.11 part b's ChainDB session ops ``chaindb_open``,
 ``chaindb_add_block``, ``chaindb_tip``, ``chaindb_reopen``, ``chaindb_blocks`` and
-``chaindb_close``; ``11.2.4-e6`` and, uncached, ``11.2.4-e6-c``).
+``chaindb_close``; ``11.2.4-e6`` and, uncached, ``11.2.4-e6-c``), then e7 (e6 plus
+m7.0.11c's ``block_txids``, ``digests_ext``, ``apply_block``'s ``ext_digest`` option and
+``scripts_needed``; ``11.2.4-e7`` and, uncached, ``11.2.4-e7-c``).
 Each later build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,
@@ -292,6 +309,108 @@ class ApplyTxAnswer:
         return ApplyTxResult(self.accepted, self.txid, self.err_cbor, text)
 
 
+@dataclass(frozen=True, slots=True)
+class BlockTx:
+    """One transaction of a ``block_txids`` answer, as Haskell holds it in the block.
+
+    ``txid`` is ``txIdTx`` (cardano-ledger-core Core.hs:671-675), ``size`` is
+    ``tx ^. sizeTxF`` (Core.hs:200) and ``outputs`` the length of the body's
+    outputs, as db-analyser counts them
+    (unstable-cardano-tools Cardano/Tools/DBAnalyser/Block/Shelley.hs:52-61).
+    ``is_valid`` is the ``IsPhase2Valid`` flag (Alonzo/Tx.hs:314-333), None
+    before Alonzo, where transactions carry none.
+    """
+
+    txid: bytes
+    size: int
+    outputs: int
+    is_valid: bool | None
+
+
+@dataclass(frozen=True, slots=True)
+class BlockTxIds:
+    """A ``block_txids`` answer: the block's HFC era index, header hash and transactions."""
+
+    era: int
+    header_hash: bytes
+    txs: tuple[BlockTx, ...]
+
+
+def _block_txids(answer: Mapping[str, object]) -> BlockTxIds:
+    txs = answer["txs"]
+    assert isinstance(txs, list)
+    return BlockTxIds(
+        era=int(answer["era"]),  # type: ignore[call-overload]
+        header_hash=bytes.fromhex(str(answer["header_hash"])),
+        txs=tuple(
+            BlockTx(
+                txid=bytes.fromhex(str(t["txid"])),
+                size=int(t["size"]),
+                outputs=int(t["outputs"]),
+                is_valid=None if t.get("is_valid") is None else bool(t["is_valid"]),
+            )
+            for t in txs
+        ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptNeeded:
+    """One entry of Haskell's ``AlonzoScriptsNeeded`` list (a ``scripts_needed`` answer).
+
+    ``purpose`` names the ``ConwayPlutusPurpose`` constructor (``spending``,
+    ``minting``, ``certifying``, ``withdrawing``, ``voting``, ``proposing``) and
+    ``tag`` is its redeemer tag, 0 to 5 in that order (Conway/Scripts.hs:202-209);
+    ``index`` is the ``AsIxItem`` index, ``item`` the item's ``EncCBOR`` at
+    Conway's ``eraProtVerLow`` (a ``TxIn``, ``PolicyID``, ``TxCert``,
+    ``AccountAddress``, ``Voter`` or ``ProposalProcedure``) and ``script_hash``
+    the needed script's hash.
+    """
+
+    purpose: str
+    tag: int
+    index: int
+    item: bytes
+    script_hash: bytes
+
+    def as_ix(self) -> tuple[int, int]:
+        """``(tag, index)``: the redeemer pointer this entry needs."""
+        return (self.tag, self.index)
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptsNeededAnswer:
+    """A ``scripts_needed`` answer: the list in Haskell's order, and its set of hashes.
+
+    ``needed`` is ``getScriptsNeeded`` = ``getConwayScriptsNeeded``
+    (cardano-ledger Conway/UTxO.hs:62-105): spending, withdrawing, certifying,
+    minting, voting, then proposing. ``script_hashes`` is
+    ``getScriptsHashesNeeded`` of it (Alonzo/UTxO.hs:241-242).
+    """
+
+    needed: tuple[ScriptNeeded, ...]
+    script_hashes: frozenset[bytes]
+
+
+def _scripts_needed(answer: Mapping[str, object]) -> ScriptsNeededAnswer:
+    rows = answer["scripts_needed"]
+    hashes = answer["script_hashes"]
+    assert isinstance(rows, list) and isinstance(hashes, list)
+    return ScriptsNeededAnswer(
+        needed=tuple(
+            ScriptNeeded(
+                purpose=str(r["purpose"]),
+                tag=int(r["tag"]),
+                index=int(r["index"]),
+                item=bytes.fromhex(str(r["item"])),
+                script_hash=bytes.fromhex(str(r["script_hash"])),
+            )
+            for r in rows
+        ),
+        script_hashes=frozenset(bytes.fromhex(str(h)) for h in hashes),
+    )
+
+
 def default_command(image: str = DEFAULT_IMAGE, mounts: Sequence[str] = ()) -> list[str]:
     """Return the command that starts the oracle in JSON-lines server mode.
 
@@ -395,7 +514,10 @@ class SubprocessLedgerOracle:
     """``LedgerOracle`` backed by one long-running oracle process.
 
     Requests are serialised: one JSON line out, one JSON line back, matched by
-    the request ``id``. After an interrupted request the next one
+    the request ``id``. Both pipes are buffered (``bufsize=-1``): an answer is
+    read in pipe-sized chunks, not byte by byte, which is what makes a
+    gigabyte-sized answer (a preview ``nes_cbor``) readable; every write is
+    flushed. After an interrupted request the next one
     resynchronises: it ends any half-written line and drops every answer (or
     fragment) that is not its own, so a timeout in one test never hands its
     answer to the next. Use it as a context manager, or call :meth:`close`.
@@ -424,12 +546,15 @@ class SubprocessLedgerOracle:
             # between the check and ``docker run`` must not answer.
             command = default_command(self.image_id, mounts)
         self._command = list(command)
+        # Buffered both ways (io.BufferedReader / io.BufferedWriter). With
+        # bufsize=0 the pipes were raw FileIO, whose readline() reads one byte
+        # per system call, so an answer of N bytes cost N reads.
         self._proc = subprocess.Popen(
             self._command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            bufsize=0,
+            bufsize=-1,
         )
         self._lock = threading.Lock()
         self._next_id = 0
@@ -507,6 +632,60 @@ class SubprocessLedgerOracle:
                     self.discarded += 1
                     continue
                 raise LedgerOracleError(f"out-of-order answer {answer!r} for request {rid}")
+
+    def request_many(self, payloads: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+        """Send independent requests pipelined; their answers, in order.
+
+        The oracle answers one line per request in order (``ledger-oracle
+        serve``), so the requests are written by a helper thread while the
+        answers are read: the per-request round trip through ``docker run -i``
+        is paid once, not per request. Use it only for requests that do not
+        depend on each other's answers (a state id a later request names must
+        come from an earlier call). An out-of-order or missing answer raises.
+        """
+        with self._lock:
+            stdin, stdout = self._proc.stdin, self._proc.stdout
+            if stdin is None or stdout is None or self._proc.poll() is not None:
+                raise LedgerOracleError(f"oracle is not running: {self._stderr_tail()}")
+            if self._dirty:
+                raise LedgerOracleError(
+                    "an interrupted request is pending; send one request first"
+                )
+            first = self._next_id + 1
+            self._next_id += len(payloads)
+            lines = [
+                json.dumps({**dict(p), "id": first + i}).encode() + b"\n"
+                for i, p in enumerate(payloads)
+            ]
+            self._dirty = True
+            failure: list[BaseException] = []
+
+            def write() -> None:
+                try:
+                    for chunk in range(0, len(lines), 256):
+                        stdin.write(b"".join(lines[chunk : chunk + 256]))
+                        stdin.flush()
+                except BaseException as e:  # reported by the reader below
+                    failure.append(e)
+
+            writer = threading.Thread(target=write, daemon=True)
+            writer.start()
+            out: list[dict[str, object]] = []
+            for i in range(len(lines)):
+                line = stdout.readline()
+                if not line:
+                    raise LedgerOracleError(f"oracle closed its output: {self._stderr_tail()}")
+                answer = json.loads(line)
+                if not isinstance(answer, dict) or answer.get("id") != first + i:
+                    raise LedgerOracleError(
+                        f"out-of-order answer {answer!r} for request {first + i}"
+                    )
+                out.append(answer)
+            writer.join()
+            if failure:
+                raise LedgerOracleError(f"writing the requests failed: {failure[0]!r}")
+            self._dirty = False
+            return out
 
     def _stderr_tail(self) -> str:
         if self._proc.poll() is None or self._proc.stderr is None:
@@ -809,6 +988,72 @@ class SubprocessLedgerOracle:
             payload["nes"] = True
         return self._checked(payload, "utxo_sha256")
 
+    def digests_ext(self, state_id: str) -> dict[str, object]:
+        """The ``ExtLedgerState`` file digest of an unticked state, without the UTxO (e7).
+
+        ``{era, ext_ledger_state_sha256, praos_state_cbor, tip_slot,
+        tip_hash}``: ``ext_ledger_state_sha256`` is the ``digests`` field of
+        that name, SHA-256 of the state as the V2 LedgerDB writes a
+        snapshot's ``state`` file (``writeExtLedgerState`` of
+        ``encodeDiskExtLedgerState`` through ``encodeL``, ouroboros-consensus
+        Storage/LedgerDB/Snapshots.hs:401-414,467-469; V2/InMemory.hs:218).
+        The UTxO is in the ``tables`` file, so the call does not encode it:
+        ``digests`` encodes the whole UTxO (about 20 s and 6 GB on preview).
+        Any era, Byron included; a ticked state is an error. Needs the e7
+        image (``digests_ext`` in ``version()["ops"]``).
+        """
+        return self._checked(
+            {"op": "digests_ext", "state": int(state_id)}, "ext_ledger_state_sha256"
+        )
+
+    def block_txids_detailed(
+        self, block_cbor: bytes, *, byron_epoch_slots: int | None = None
+    ) -> dict[str, object]:
+        """The raw ``block_txids`` answer for a disk-encoded block (e7).
+
+        ``{era, header_hash, txs: [{txid, size, outputs, is_valid?}]}``, the
+        transactions in block order. The block is decoded as the ChainDB
+        decodes it (``decodeDisk`` of ``CardanoBlock StandardCrypto``,
+        HardFork/Combinator/Serialisation/SerialiseDisk.hs:52-58), its body
+        walked with ``txSeqBlockBodyL`` as db-analyser walks it. A block that
+        does not decode, bytes left after it, or a Byron block raise
+        :class:`LedgerOracleError`. Needs the e7 image (``block_txids`` in
+        ``version()["ops"]``).
+        """
+        payload: dict[str, object] = {"op": "block_txids", "block": block_cbor.hex()}
+        if byron_epoch_slots is not None:
+            payload["byron_epoch_slots"] = byron_epoch_slots
+        return self._checked(payload, "txs")
+
+    def block_txids(self, block_cbor: bytes) -> BlockTxIds:
+        """Every transaction of a disk-encoded Shelley-based block, as Haskell holds it (e7)."""
+        return _block_txids(self.block_txids_detailed(block_cbor))
+
+    def scripts_needed_detailed(self, tx_cbor: bytes, utxo_cbor: bytes) -> dict[str, object]:
+        """The raw ``scripts_needed`` answer for a Conway transaction and a UTxO (e7).
+
+        ``tx_cbor`` is a Conway ``Tx``, decoded as ``apply_tx`` decodes one
+        (``decodeFullAnnotator`` at Conway's ``eraProtVerLow``); ``utxo_cbor``
+        is ``serialize' eraProtVerLow`` of a ``UTxO ConwayEra``, a CBOR map of
+        ``TxIn`` to ``TxOut`` (cardano-ledger-core State/UTxO.hs:112-128), the
+        bytes ``vibe.tools.conformance.blockdiff._enc_utxo`` writes. Only the
+        spent inputs' entries matter. ``{era, scripts_needed: [{purpose, tag,
+        index, item, script_hash}], script_hashes}``. Bytes that do not decode
+        raise :class:`LedgerOracleError`. Needs the e7 image
+        (``scripts_needed`` in ``version()["ops"]``).
+
+        Haskell: ``getScriptsNeeded`` (State/UTxO.hs:275), Conway's
+        ``getConwayScriptsNeeded`` (Conway/UTxO.hs:62-105,128).
+        """
+        return self._checked(
+            {"op": "scripts_needed", "tx": tx_cbor.hex(), "utxo": utxo_cbor.hex()},
+            "scripts_needed",
+        )
+
+    def scripts_needed(self, tx_cbor: bytes, utxo_cbor: bytes) -> ScriptsNeededAnswer:
+        """Haskell's ``getScriptsNeeded`` of a Conway transaction's body over a UTxO (e7)."""
+        return _scripts_needed(self.scripts_needed_detailed(tx_cbor, utxo_cbor))
+
     def digests(self, state_id: str) -> LedgerDigests:
         """``LedgerOracle.digests`` of an unticked state (a loaded snapshot)."""
         d = self.digests_detailed(state_id)
@@ -944,6 +1189,7 @@ class SubprocessLedgerOracle:
         mode: Literal["validate", "reapply"] = "validate",
         *,
         digests: bool = False,
+        ext_digest: bool = False,
     ) -> dict[str, object]:
         """The raw ``apply_block`` answer (infra/ledger-oracle/README.md, "apply_block").
 
@@ -956,6 +1202,9 @@ class SubprocessLedgerOracle:
         block_slot, block_hash, era, digests}`` or ``{accepted: false, stage,
         err_text, err_path, era_err_text, block_slot, block_no, block_hash}``
         (``stage`` ``decode`` or ``tickThenApply``). Needs the e5 image or later.
+        ``ext_digest`` (the e7 image) adds ``ext_ledger_state_sha256`` of the
+        new state, the :meth:`digests_ext` hash, without encoding the UTxO;
+        it is sent only when set, so other requests are the e5/e6 ones.
 
         Haskell: ``applyBlock`` of ouroboros-consensus
         Storage/LedgerDB/Forker.hs:424-457, ``tickThenApply``/``tickThenReapply``
@@ -968,6 +1217,8 @@ class SubprocessLedgerOracle:
             "mode": mode,
             "digests": digests,
         }
+        if ext_digest:
+            payload["ext_digest"] = True
         return self._checked(payload, "accepted")
 
     def apply_block(

@@ -1,0 +1,3332 @@
+{
+"cases": {
+"conway/13/certifying": {
+"answer": {
+"data_sha256": "03501b6b775e40c51af50ee4af4bbacb40749e06ac7381f50d6314f148fbe7e0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b57e1fd23b598a226c450ed1ba734116c2e2cbc02295a9ca165eaa1a37791ff8"
+},
+"conway/13/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e54b6fc25132a53be1bd51db83b709ea0fb812365cc973ab3e900427ecd723eb"
+},
+"conway/13/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c22db2be6bf05d24c5ddb79fa61f6399622d962ab8ed5e4df7db9b4ce9f0b662"
+},
+"conway/13/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8c5b09114f1d3ed28e2b21efbfd9acff38ed45511e16760658c7045286c70d4d"
+},
+"conway/13/donation-just-zero": {
+"answer": {
+"data_sha256": "db41cc0ef576bcb2dd1ec54f170f38bb50a626266ba70dbfb62bb7af3d6720e0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f7a250fc464d361d82517a2fcadbe032bbec5b2bbe2a60f74dfdabac303df31e"
+},
+"conway/13/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "efcd6828006f1e3ab8b31d3ed995861219baf6b3dc89ed54426b131b584ca813"
+},
+"conway/13/info-extra-field": {
+"answer": {
+"data_sha256": "a21b9b020e998df2190c528bb95b193be28dff1e27c436f6e9d70cb90d783850",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "771e64c94acc8591ffffd35a744c7dfd47a9a7327bd8f07829dfad46a7abc4c1"
+},
+"conway/13/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ee49c7105d45c4a2ff750d816dba51f622e66cad3479574e963bbbbde5530806"
+},
+"conway/13/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "28fc2a2826e32eb506b27464ba01c586bbce2f6510abe58e47bd2686a81dfe87",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "cca5896081aacd1ba7ec72fe130feed3e6af4e747b54608b7035818ecae8bbfc"
+},
+"conway/13/minting": {
+"answer": {
+"data_sha256": "f37553de520a718577abdaed14dd5f47815eceae756ac1021235f1db2a946299",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2a931d8c1d267ac4cf3b69fb9893e81f0b57fa60578603b2b04cfd33ab09912b"
+},
+"conway/13/proposing": {
+"answer": {
+"data_sha256": "922e924aa6fadf22e0b272218176a4136fafb82f0e016a65d6f5d75c2b7bed87",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9a81af660e9998655d42dd635e45f33998f160e03d6f90e27a3a2253c67d1c5c"
+},
+"conway/13/rewarding": {
+"answer": {
+"data_sha256": "d5aa92438770b62f3bc40951cc40eefbe2901dd9881cb6e1749ccbc111d0a038",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f5106ce7e35ad9fed58431b72962688bcedd1f77a5a541336a0da191945e5110"
+},
+"conway/13/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d666db586ea680e5f385bd667a525cf83deab88de97b23ecd118d0a99c26b313"
+},
+"conway/13/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6cf320ef3801737660b7f2244aaf2d2ef26cf27021286bbcd3bb781731451f7e"
+},
+"conway/13/spending": {
+"answer": {
+"data_sha256": "a21b9b020e998df2190c528bb95b193be28dff1e27c436f6e9d70cb90d783850",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "35223dbd58e6804d3d5cda71f1c012513dd28f6b528c1b5ddef81a23c020248a"
+},
+"conway/13/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ae1b975f54c0da0df13f58a4b507a606ec74d052e0db7ba148cd8ac8683a3a13"
+},
+"conway/13/voting": {
+"answer": {
+"data_sha256": "957f6e844a3c1db73a9a891b2df6ce327e009bb48f5fd162375d0e743be4465f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a7cf6a0ca65a8cf356bfe138f16d3b5f7c9c628e094e33cbdd0f2cf7fd73facf"
+},
+"conway/18/certifying": {
+"answer": {
+"data_sha256": "a107e6ff0023120899d1d020c0e76b89938b032519913fb6a084f2ac57c43fb1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "25495de16171bb15982e42ead76bed8e3d6cff6ffef4a4bd435171d7df8ef39e"
+},
+"conway/18/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8b18c0226355c7335b43e36853af0b5a7d5e18d5e4aa3fd473bd0b7ccd87eef6"
+},
+"conway/18/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "19594734915d7d66817bfbcfa18954f2b578fa211dc4cc1c1b2ec74a19df8c7a"
+},
+"conway/18/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0bb4b572aa8b4f4b600f1d7a39c0e584f03b4b223d3b560fdc66369ecd8801a6"
+},
+"conway/18/donation-just-zero": {
+"answer": {
+"data_sha256": "2a60b4ff022d66ab79043919c5be5ab633b9c2da1bd0a3cfb93e678c3d55058a",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "52e24ab565d742ed5dc0839d6a2592477d9bdd29f3928bf295fb18fb6f97a973"
+},
+"conway/18/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "38cc3287f69af91e7c9fc06ad6253298f2fe5518ef8b721155de338c565112ca"
+},
+"conway/18/info-extra-field": {
+"answer": {
+"data_sha256": "cd03e45f580a71b89ffccd4bbab89a8859a5ce9a55e68748f520faaecef76f64",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1bf4a48ca3a18b36ba33e998e9174c01e90aa36ddc4cc50bb1ef884550bacec2"
+},
+"conway/18/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6e72fa87dc38e028d3c98761f2c98bab1f90f42ee8dd4c58e3c074f43f7236aa"
+},
+"conway/18/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "fb59c6479bf764ff24bd41c16755aa30667e399ee210acb1a38a6e5a9d452ac5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f759af9ba6ab20e066b7f308e67ac6fc4ed4dda012d1c9fab889a0d86444d26a"
+},
+"conway/18/minting": {
+"answer": {
+"data_sha256": "ff9d7724262cf22a4d56363121c7323d70d5019e97aa942ac5d38d1d4f93f0b6",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ee33af0641f0298aea1d284b789a4813eaa0e9af2ddd9be765da9330abbed067"
+},
+"conway/18/proposing": {
+"answer": {
+"data_sha256": "fdffa54fad7048f0da1fb89d86278258ab1c29e166f2212c69990989085110e6",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "10b9eee423335a707e686c671cdc470736f3d37244e1d3df7494030bb82f5355"
+},
+"conway/18/rewarding": {
+"answer": {
+"data_sha256": "19eb78b80735c390a3046f9ab819634866967b33756329aaf08916fff6b38513",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b69a2f6be524488ba3c2fad0f47f6c56409442f8280ff85bc86d1b4f00d24298"
+},
+"conway/18/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6ff6aada2e0ab86824a1943c69bfa6bf52593dca49f26bd314be56c4fe2f4926"
+},
+"conway/18/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "625c1e38a3e99a45c5d5475e641edadbd017ecd2b50338436992cc537cfdb2e4"
+},
+"conway/18/spending": {
+"answer": {
+"data_sha256": "cd03e45f580a71b89ffccd4bbab89a8859a5ce9a55e68748f520faaecef76f64",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2ac431ed43c912b3d5a46769b3751dd9c8ea23ca23f518daec009816a02c330d"
+},
+"conway/18/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "adbf5aed46fbd6cdd20d43b82e3230a6e46a80dbb18cc9fb35042b11ce34d589"
+},
+"conway/18/voting": {
+"answer": {
+"data_sha256": "756b9e3d4ed661bb08b504cb081aed64b03534566948ed169e12f69fd3543f1b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2effc0c2a7dbf595097fb5884b1d90230bde7026b6698ea601ddf43f52e2c9d3"
+},
+"conway/28/certifying": {
+"answer": {
+"data_sha256": "1d488a8b52900fb27bf0fc1878fd95d30b9259c1fd0d4202e80c558303ba3598",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2e2f16dd0ddbc35ad8c00240ac76cf667e04b914968c275793fed4ade0270752"
+},
+"conway/28/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e7aebfce02c0373add092c5d21b14f4c3c2d20472877ce6ec399d7972c3a65a2"
+},
+"conway/28/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a84bb30ee4418384ec1185e6e25246b831769d45ae7a74c878a257c6c03b0bf3"
+},
+"conway/28/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "eaeaeecc3f3bbf0f176e9f977325cb5310590fa0993f52af9b1e18b4be9b9174"
+},
+"conway/28/donation-just-zero": {
+"answer": {
+"data_sha256": "d571fd39b4febbf0794f06280308e12c532c95012d6125e93c60bb5eda428a4f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "be2d145d58033fdb1f0786caa9852dc3835a03a17908dd4b4cb71b502b3220b6"
+},
+"conway/28/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6766f58768391ffba02b586c5107b214b187384737c8df7f53a108a06d349f5a"
+},
+"conway/28/info-extra-field": {
+"answer": {
+"data_sha256": "92fc51d50e4ebd6647377f638656da316e4f9874f2d1df5d96969c96d15fce2c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "83e70506a3297184d99226ee8d444435fa4f66b4fa2a72d12d66c64822ae0909"
+},
+"conway/28/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "19c3d6f3cbee34a9b5275e003321e52ae339075f44f9bb3517dab4d10c07fe94"
+},
+"conway/28/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "a39ac5d9a769d935fd36f8a20f0d570d859e56420a393ee11fe3f9ba201122fa",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "970fec4192c35f067f46306f6783cfda4c51c4d10988e0bd33293e86ac013ca4"
+},
+"conway/28/minting": {
+"answer": {
+"data_sha256": "1c868d1f00beaf14168b61d684e57b72fb736e6da3ea7e65e5e4ca2a7485263d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "13c1f8f62d440cb13aa028dd98c643f474be556846ab12dc1ac06c733b8e3daf"
+},
+"conway/28/proposing": {
+"answer": {
+"data_sha256": "37e5be6832a1f74d7aeaa0ff995321d571c3faac38d8d6712f1eee2cc9e748f1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "38d01683aa3eb6adcfb1da79bf9142f5d7ff7de35399eaa52db490b09ed7a78b"
+},
+"conway/28/rewarding": {
+"answer": {
+"data_sha256": "fbc8272b3743a03d19977831e946b04d7ec84a2ae2491459cfc2ff8c30990ab9",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "73b6b510c6f7ff7e8b88e57b8f6fe8818d94239289e8154a63fea8bbb05365d0"
+},
+"conway/28/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "131f9ce18b0e69818c2aa0c100fa57ba64a64f94cecaf2ee4307b24472f926c4"
+},
+"conway/28/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cdb7d1dfb5c7b149e2fd9a41a0288e9d8a2c39b699c2d242e6f7d9ce14834e9b"
+},
+"conway/28/spending": {
+"answer": {
+"data_sha256": "92fc51d50e4ebd6647377f638656da316e4f9874f2d1df5d96969c96d15fce2c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9547f17aa56cc2c304078cd53a90d0dea44a0702531df4c1365df53b9b3759a0"
+},
+"conway/28/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "40e695c7f48dba8621cba8b825439ef0dc08c2e4367e0609eac1c3c6b742b773"
+},
+"conway/28/voting": {
+"answer": {
+"data_sha256": "09d031472187bc5c17a2386707b30c5c42a4fb358d7ae9655bdb97671db25dac",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "46e98548360329bdf21d95a639a29f6424906ad95b1d0d9d7d36f5ef8bcd9034"
+},
+"conway/34/certifying": {
+"answer": {
+"data_sha256": "7020315b79580f2fbd0a70985af637dfd48692272adbebc28b0b8cb609dcdcdd",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9c580d8bd338638c60a48c0708de7d3dd985a7e9a9cb120935d524068b64742b"
+},
+"conway/34/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a1032b243cea1eb6cf6acae6582d4a93f345ca40fa1f37a9d1978345b274fd1a"
+},
+"conway/34/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "acad4510ec022e613a46f55b5ee54523cc73e682db549b316f202c421072e89b"
+},
+"conway/34/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "dd73f952301df07d1d8b2baed408c464b81c6d3e267573990ac1f87f74bab29e"
+},
+"conway/34/donation-just-zero": {
+"answer": {
+"data_sha256": "239fda3e898151bf6eee22879952ace1650164a8bfa911ea89e55236e5c8a9b6",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1db43ed009af2b78ee2fe73c3df8e744921977d9807f56ca36c1717f4ba9d4b1"
+},
+"conway/34/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "30b28257f338755f84f1a4add12f3f07eb4f1a64bda88172d05cef6b773cfac3"
+},
+"conway/34/info-extra-field": {
+"answer": {
+"data_sha256": "592202eb6c12f67d70a0105165a1255f6f7f7a769035e7e671575a25bc8c4385",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2ace76af797f95c83270b378a03861bdeb490522c8a2542d44c9a5d28003b03d"
+},
+"conway/34/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d37d03d07e1caaa188c2acbeeb271c587a9e5705d96e02b39637ad2cad31d3b3"
+},
+"conway/34/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "3a75e98a6b56e5d844e20b630267821a3f7fe04cbc9b30c1a5e68a3a899d90dc",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "36228a89837dce462d55b5035c2edd7e6a821f50476b6c254fd43a91bffdaba1"
+},
+"conway/34/minting": {
+"answer": {
+"data_sha256": "71b42d7bbb81ae63e220d130984dc1ba1cfe25286158070ace6eadf8caaa9be3",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2345316bfb32de7005a004890e0cb2150c0d89834d01cd4dd12f5384fcf33b28"
+},
+"conway/34/proposing": {
+"answer": {
+"data_sha256": "4e6ca6a98d617bcce77695cfa3dd70a7725badf69f99ab039c7bb77db9ccb03f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3c83bdd5a8e8765413a379e11102120fd812e2a901436b64e6baaa014bd00d58"
+},
+"conway/34/rewarding": {
+"answer": {
+"data_sha256": "f582d3ec4b47dd8aea680c09fa16e6ecee3291d4065fcacc418ab0fa255fe6b0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9696240adc196a406452f40c72373553889c8a8034cc24735839accaf23d1331"
+},
+"conway/34/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6aaab2f68aecd9acc55c6919eb476fc31c7272261769e2412455500b744d3239"
+},
+"conway/34/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "04a9e025545a837e5ab283e57f149e0df2c9300cb856416da4ad85bb3d0e7867"
+},
+"conway/34/spending": {
+"answer": {
+"data_sha256": "592202eb6c12f67d70a0105165a1255f6f7f7a769035e7e671575a25bc8c4385",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "215803aa6caf8390da0116eb9afdb77059ec5e5f6e274f3d68c639aaee92dd50"
+},
+"conway/34/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "eb6699bd020bc58ef169a50d5cf8132808a0fa38985959837bcf0e24c0fc4b55"
+},
+"conway/34/voting": {
+"answer": {
+"data_sha256": "4f85ef5484f62c25ef2c1873ecf6269f7425c4477d63fbbd6063f56438d83400",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "58cb85c6451065c2e0cfdad07ca9ca0b4ba80e8b0770168a93a5b5cd7fd6db81"
+},
+"conway/37/certifying": {
+"answer": {
+"data_sha256": "143c1ade3118b742b4b2f487c4d7840be1379a6901d3a0999dcb88a7f8409d6b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4f9f610b13918bbd661b736d6dc21b320667a882cf15f95e01172a1a4c5a52c7"
+},
+"conway/37/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "29f127b5d3b29abb09cae3a43ab8aa015695c966032a16e12a9ecba95667192b"
+},
+"conway/37/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "08b4b35375b1641a237747f5e48b3b5679a446040a79ddebfb04eadba015069b"
+},
+"conway/37/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "743e3721ac6375327a63f442ff553e460b7988e668aa685d5b450abc1a95a189"
+},
+"conway/37/donation-just-zero": {
+"answer": {
+"data_sha256": "b8705ff5963abbd74cf055837513d6c0acbb39a52b807b4bfae07d06af089bdd",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5b9a5bbed917841eee81eedd9a8da471868c3d5eedfa259ef2b1ae4404e9830d"
+},
+"conway/37/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ae73256365366b7a83349516a79c6b742ce817ef00e775dfc8cda5ee5c34690d"
+},
+"conway/37/info-extra-field": {
+"answer": {
+"data_sha256": "2164e5f1546549cb072207dd22db940ddd5e7d42931759b671f2c39dc37eaf1b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "fd8cde0d621a86c5a5ee2fdb65f86c59474523194b253014dbd9edbdc9924e47"
+},
+"conway/37/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1e47349ce9f186a90342628fd619489a599b3bcd7b85bcadffb1596dc8f405c4"
+},
+"conway/37/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "0313d428cfc7cc4a47fcee17dff0b1b8fa142cc535f8eee4bf56096a7399782f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4c8aa5d30d08f65f3f690b000c9494580efeb621e67e30722a57062beba00ac2"
+},
+"conway/37/minting": {
+"answer": {
+"data_sha256": "a2479e18b3f16e417aa86c86bf37a2dfa6acec8994a8fd878b2bcdfd970805fa",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "118d7faecac539e11d05a21dedbf516ed2b0f72429a755dad55389d9b9f72cd1"
+},
+"conway/37/proposing": {
+"answer": {
+"data_sha256": "49116c74480758c92e51ad87acd7ca4114eb0aa8c15447b32f4e28333b177c5e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "253f3641dbb98973bbc688ed8131bf9812abf4412893de0cdf2d34f0b205c3ff"
+},
+"conway/37/rewarding": {
+"answer": {
+"data_sha256": "9ff352c9e1f467471ba40546a9abeda02eccbe9a27c0c24fd3b85428deb495fb",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "12ce7145ae64d1075c349e3aff686631dc595ad7cc3134a3572e67705d518be8"
+},
+"conway/37/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c6a686b5f5df8a345a25af475894c8f34b08c906a48808ae98d63618c78a8780"
+},
+"conway/37/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "fcbbff9c55c0019a4601721756ea370eb0785a76fe4b5d782e791af7d2cc701f"
+},
+"conway/37/spending": {
+"answer": {
+"data_sha256": "2164e5f1546549cb072207dd22db940ddd5e7d42931759b671f2c39dc37eaf1b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "78bd1aa40f1f0a26b709291722fafa4f34a755f86a56b078be95502f169f1783"
+},
+"conway/37/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d253efc8a1e9f5366c6c4d35fc34a4a31aa59a268c8ed268b53cb540e7f00464"
+},
+"conway/37/voting": {
+"answer": {
+"data_sha256": "d0f9a602e0102727f501675e07ca4dd9c8ad121307c33c82dfd347416eba4f22",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a9c23e2b6933c066de4691ba5cb06c03b91fc04ae00015d998b63c9f741167d9"
+},
+"conway/39/certifying": {
+"answer": {
+"data_sha256": "c5559115d2b6bb568cfe68b8413b54f65687f5d2fa3d2761adb8e056433b8162",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c62dbe2882210a0e568ded7ffcf8dd41d0ff5efb0f3712d72bacd2e33c507ecc"
+},
+"conway/39/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e14b823d870040f170959cdccefd2d3123c6282ee659324effaab1cfe783951e"
+},
+"conway/39/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "135e1a62ec6d34a5b6aeebc49fcc845ea427439f3d2b4143335d59d6db0cc3a6"
+},
+"conway/39/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "18667a6af72591dd04bb3cabece29e04e768c35208a16e000f05141ecd35d37e"
+},
+"conway/39/donation-just-zero": {
+"answer": {
+"data_sha256": "d22f459afe059d1b4603676edddf9aaf93ca6ac40753162107aef6a2809784e5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "6270b9bbf8e6628b8ba6a5bf1d9f8999e4286729713d39e8e71cf179945752a5"
+},
+"conway/39/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3b9c9cd6dc0b8026f488bc3f1434f61073bd0be12ca27b55e5eb39defedab913"
+},
+"conway/39/info-extra-field": {
+"answer": {
+"data_sha256": "9087614b5202896b4e52328db9bb7b44b651d2542f67fb509e3b9a3d3595617d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "967902e5d28efb8450c8d079888a775df3075a4c7bb2513506fd4b6ef247ca21"
+},
+"conway/39/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3ddff240df292e29cc63f9b7163f5268acdafaee37291eb1c5310aabd2923abf"
+},
+"conway/39/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "5983e91fae3addb23dd888f68d7a08daf1527e3104e74a5ffc774351ee105c2b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2d1569f4820cee9d7a2fff2ee8e69344f9cd35d022c0506de7f08d1a6f19ca59"
+},
+"conway/39/minting": {
+"answer": {
+"data_sha256": "0da69df3f1e34e4d5fa54a817184dcb303e0586497b6d67b6495054a44914d8c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1c9e55465adea8b3ff04d28e0d2eb6e95b1ae903aaef3e8d5f87319228bf93ca"
+},
+"conway/39/proposing": {
+"answer": {
+"data_sha256": "b46920dcffb29bff3583b1428dacbd8d4acad7cb2b69ee327715dc694b5860e1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "99dcd4e5164861723195a4f8a2eff3bd266bc13e2c9541a242bf319606d1bee1"
+},
+"conway/39/rewarding": {
+"answer": {
+"data_sha256": "b442c011aca904aee2b25df99c6c3398c65f224ec197fc177d13e047a26437a8",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "76cf6366dc342e0b0d07021457dfb6de040b93092e31e7c01d243e475718e352"
+},
+"conway/39/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "af5f7366984a6280aec970d019bb38750cec84ea3a8ebb805ad8951868353231"
+},
+"conway/39/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1c9729097dc43ad9ce931cc972af204849ce82a3963eb69d1f64b2618f06644f"
+},
+"conway/39/spending": {
+"answer": {
+"data_sha256": "9087614b5202896b4e52328db9bb7b44b651d2542f67fb509e3b9a3d3595617d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2190b4e760609830abdbcdafa046dcdb6981d469b8db1664d2a0afa31ba77b41"
+},
+"conway/39/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "062ec9050ecd56437d9125572f317281940eff46269412aaa142e62ddf3ea007"
+},
+"conway/39/voting": {
+"answer": {
+"data_sha256": "63ef331f75ed1e32c5b41af177da6082a71428c0132ab04345b21ad6e1e2b646",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d524f467a7b248f6af52923f386a1734717966d728986fd065c25dc5b6c21eaa"
+},
+"conway/42/certifying": {
+"answer": {
+"data_sha256": "3842901109d04a7baf6cf005129597e02484130c0745e4d158153eb5fd22a167",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5d7943d076b18532f0294d2f06ee9aac6f0f8935c505705911d40dc1a260cd42"
+},
+"conway/42/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6a47ae603c762a57e52216b5919362a7c0456f2c08d7c1f0db93b1ed89440807"
+},
+"conway/42/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "dfda3f7171fe11391c851a927b258d27b78513b2f128f2b4e1a60253fbcf7cd1"
+},
+"conway/42/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c4cdeeb64214ce30bbbf4b289198a18ce6129235cec0800e50310a202bb49c2e"
+},
+"conway/42/donation-just-zero": {
+"answer": {
+"data_sha256": "caf2827a32eb1818a50058f1d33b7a73c3a64a05fc0074ce01ac90aa3f352421",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3056eda2c656f4b31c164da7645529a055ad7cdac654fa0c32ecfb5233a50f0a"
+},
+"conway/42/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b4857c3737841c552170f7c5aaba8c8c8519015ac8b8c0c25e21ac2c4b0ee770"
+},
+"conway/42/info-extra-field": {
+"answer": {
+"data_sha256": "53cbca51d6c92b73deec6ab659e91aaf3b8a41e59377744f153020b2f4d4ea22",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "36172e18fb556af987628ed8e9d5f3b1e2a349ff0cfac9019f33afb7822b85bc"
+},
+"conway/42/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5140676848fd96ebb5fd2cc62151873baedcf411839a96131691b4ea4c3fc5c2"
+},
+"conway/42/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "c49bd556d362887b9ca8ac80167078c33238fc0b374563992410512c7c35322c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4567f1b33fa497c000991f789af80b581ecdbdcabc93a605a70baf81f200b382"
+},
+"conway/42/minting": {
+"answer": {
+"data_sha256": "ebac3cfd76ca89eb0953067726139e346cc65124dde14874b3c3894dd4726c01",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f2ea61c34bfde1856c1d86029cfe7983a371126f55ad6fe91c7f4bf73b6cb36d"
+},
+"conway/42/proposing": {
+"answer": {
+"data_sha256": "ae4d5a91bc6f1bfcb47fe022fc8030a2844ecfc7f4d89a7c03e0e778ab9535b1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7a07658cb1cc6c9206b6e25835f0770d742df5a8cd841cfcc118140ae3b4b21e"
+},
+"conway/42/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "aebf7f2c79e8a30edf40e736ca24aee8e20d094f3f09ac60fe869483c7bf5fe7"
+},
+"conway/42/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f658c4ea8347bc998d68533de57ef70c7129ba6241eca7115c508077b7bf3e93"
+},
+"conway/42/spending": {
+"answer": {
+"data_sha256": "53cbca51d6c92b73deec6ab659e91aaf3b8a41e59377744f153020b2f4d4ea22",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7b9633198f04f1a13c2f7e3aa26751af2eed9649597f25aa0d3aee42bf556038"
+},
+"conway/42/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "73f7139ec28cc93f31914fe27ca69c285da7343307581c67491e0286075d215e"
+},
+"conway/42/voting": {
+"answer": {
+"data_sha256": "4e2b55442862c94b098c5d4d28b7d200904cb7ebbb35a4ebb56092af53ff3b7c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1e9456db2f7a2b174238f81d65ce10d11ebec4290c059ad6ac746d6393ec1d0d"
+},
+"conway/43/certifying": {
+"answer": {
+"data_sha256": "d7f611b61ffc3e4cf741229b5ecadc4251880e5da37abbf4e6034892992cd145",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "10260cb80fd5397da4d55dadc62f41bb692bd65acfb026c4e5a58f18f253f7a0"
+},
+"conway/43/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "da4afbdee3543230f803bba1813aba7c3184918cd5067ebdbdf75f6ed9f780bf"
+},
+"conway/43/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "17b09e91742f0e67d53f4a670ddbc4d53897feb446ffe9d5091d473cbdc41e26"
+},
+"conway/43/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "34d666d4df08f97bb4c0fd5dddef491affeaa030a06f843f0b180edf20d47ff5"
+},
+"conway/43/donation-just-zero": {
+"answer": {
+"data_sha256": "185fce5053ef29bac55df3ef1b5bfc714452a9524cb10282beeb46901f4fdc31",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "78e6fd6e0d8fcd9f5d3a963d324c7e4cae4a86b1dcf997fa6ac864ebe7352c61"
+},
+"conway/43/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3ff78ace86cc03aae7a4d384dd4091a6e59dabe72c5186cead06bc13d59591e3"
+},
+"conway/43/info-extra-field": {
+"answer": {
+"data_sha256": "d07480162399ad759ef777c466ca5db2fa215d8800bc3166ad4335bb36605afe",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b8590d036e5006724e6e42bcad50f7d5cf3a653da7a6e2197e4117b2b7452e8a"
+},
+"conway/43/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "926780d039c268b984dfe576d95ee46c6fc04dbb2b7a8a1e928b6108832af431"
+},
+"conway/43/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "75be70f12528aef6d32e362cf64e44e7c677cb65bece213b17e82c45a343ccb1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e0edf68f417ff53791888ff697155ae14e8ae98265f91b5e27b113a1a8787b32"
+},
+"conway/43/minting": {
+"answer": {
+"data_sha256": "998771cebc5fdf965f6e7d8ba6e926e8a475702f66b56f44a7d5416dfc2b2527",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7a59f1d57c30d593dde8fc9f2b862c7b19e0c837be58d32516885f7f446d64ce"
+},
+"conway/43/proposing": {
+"answer": {
+"data_sha256": "92ab8d8dc80cda77babc8b1a37df58b9cf3a04799c8d3d8a8611538c2022e14c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4362b277a90dbb3fa58551b412f19c2b9b011b4a6be52484739d7b0df761935a"
+},
+"conway/43/rewarding": {
+"answer": {
+"data_sha256": "f29ffc091971cc42ac92214f3eb2f7b59c2160ba06e7b35e75a8df87e964e67c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "36f00e8875a8d064c5f238bacb26e492dbf91065d1e45d696fcc3892bf47786f"
+},
+"conway/43/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "83d6fcb80057d534853812cdecb9321675e47781f1b7259d065dd45f6747b019"
+},
+"conway/43/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "aac699da38bee4807c2d97eccff80a6d71204f4154159ea691a95d9b67726c90"
+},
+"conway/43/spending": {
+"answer": {
+"data_sha256": "d07480162399ad759ef777c466ca5db2fa215d8800bc3166ad4335bb36605afe",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4929eb23e7ebb44d71763f4eed9ed913e260a1612421a221143ab5cf07564e51"
+},
+"conway/43/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f347806f0fb0a0a0890de4148befa515f5851fc7a28a97f1045b6086853a3489"
+},
+"conway/43/voting": {
+"answer": {
+"data_sha256": "d8260302e7008a771d86c72d77e659563f938fea671978d1ef1ca37de7b0b597",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e52bfe69cf1b3846de3d8183120b667418be9efb25c0fc8b183f89888e74fc4b"
+},
+"conway/46/certifying": {
+"answer": {
+"data_sha256": "e9ed6b56cc6fd58e55098bb9502435f7339fb90bf906197bc7b90f882d756beb",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "25ddbcf955792237d0adc7aa2a5b274898d8f9b7587158c9437bf0e0eb4ee3b1"
+},
+"conway/46/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cd0e6b2b977c17eed67be29d43a2acf7da641268612d74300033a1b1dd4eabbc"
+},
+"conway/46/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "59229d9a57eeb41e2eb383b934f21223fb2c1d03f66644942c1e3bba607a055a"
+},
+"conway/46/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e70f1ba05bb26eb04563571ee411066c6300d118b17b6e3ffd83174db5cbae38"
+},
+"conway/46/donation-just-zero": {
+"answer": {
+"data_sha256": "ea05140877a9b5038509aba8feebc3ee45bc783c53b59cfe41c29964f28225d3",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a2fcb977407142e162bc280556d2d63ddb23356eb17311a7779a238ab1353145"
+},
+"conway/46/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "685b5ac07d89c1a32ba1e364555ae02180a4d872048a521442be58b06646bdc4"
+},
+"conway/46/info-extra-field": {
+"answer": {
+"data_sha256": "efeb07da1909758ee1579237804df4ea33eec679b9f4f65cd0835902a8edec0a",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "43ef02081741918cf9b7cd309c3a37c3d359fb4f404a410a324d07513ed3247a"
+},
+"conway/46/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "42a332279b9584e108a07b07be50e797c55249c43a7a406eb8eb5ab0dd28c723"
+},
+"conway/46/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "01dd250eefd141dd0158baaa4d046d2c8c456cfa87cd1c7ae0a228bf58835a29",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "459141d9282bd56273686a88378f8d9471a23f53af9be4b92211aac17e766200"
+},
+"conway/46/minting": {
+"answer": {
+"data_sha256": "e4c191fe72fd3e654748251257876ae1cb3928d909ad0e0455f0e1c70155a5e5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2aea3c114fb34d2a59b71834fca7fad128eda96e5910af53800f4b45d631df76"
+},
+"conway/46/proposing": {
+"answer": {
+"data_sha256": "b23d22a1bc871f1ca9a160a0745f3417d69b92dbaaba08450889dadb12fa106c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "02505325d8f396bb6fc04a59d2aa120011e4d7104b52163208eded22e2039f9d"
+},
+"conway/46/rewarding": {
+"answer": {
+"data_sha256": "edf992607fd5bbdc4607a20e9f74b518ec22a75013d79fdd9f2ad06b13d05390",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8c0389ab5eadf377ed7f4b3f5c876ca31f9d53aea919a9ab7be3367459ddf02b"
+},
+"conway/46/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2c316d5c4cc04db0c929d1f86e817a3fc2f5cd309a761b531fd9b76b633d6768"
+},
+"conway/46/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f4ac00a55bc04d3e0993941a0535884b1a07760637c78976f5dba7936482c3cb"
+},
+"conway/46/spending": {
+"answer": {
+"data_sha256": "efeb07da1909758ee1579237804df4ea33eec679b9f4f65cd0835902a8edec0a",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "cf97b6745ed516aa87d501ba06ee97fedb8044e7fc0e602d15a604bfc22a5090"
+},
+"conway/46/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "188e9d58e49c0b9409d45872a5cf13e3190c41a1339150673b24a50650dcc1ff"
+},
+"conway/46/voting": {
+"answer": {
+"data_sha256": "7d1421652150a519b794bd7ccdb8bd1bc37836349c1a0e8412f53fc411316ae8",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "65e09ecb7292b5c62eb502563bd19bdee11b070c266d4e93a859b64e76157f4b"
+},
+"conway/48/certifying": {
+"answer": {
+"data_sha256": "8da4f031d216550e4c775a062e4f4770150192c9f5ce00c22937351435a72f72",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f5cc4fe1ff85fcd59bfe45054b8c301506b955658089c1551c458aba5404ea8d"
+},
+"conway/48/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cbb654a4f9438f3d5ba5762dc974b30df0a1343891e69934233225e81338d471"
+},
+"conway/48/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4b98dfd9b79915e61d12eda14cd3678e28c8bda6847f57de212e3c264cf7977e"
+},
+"conway/48/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "22fbb8e1b0faa1824396db3fd58a509022a5453d0f4bf3681061fc8f086c6b0f"
+},
+"conway/48/donation-just-zero": {
+"answer": {
+"data_sha256": "0ce4b10a34d22aa2c792f219766f101a267d34cc13d64429ccafd315dc52f6e1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "6e774f930a3af4f6441140c8fcd826e787de6c730d65eaa1d101e108d35fdb37"
+},
+"conway/48/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6e15164b558c441eaf32c3c6d475516950b77cee8677dc4100fe78653f65c77c"
+},
+"conway/48/info-extra-field": {
+"answer": {
+"data_sha256": "c2d9b113785769d715b907f954788ff243da540c86c647dc1e99dcd006141882",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4aed70ff8a0c6c9da555b8353c12840997b340ecdefae14191170471764a6e14"
+},
+"conway/48/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1d8ba68a64b4287ccc0a7d0ff04d4c3a805336ab71855c18a610b5ef2000ae0b"
+},
+"conway/48/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "78150cd25a030ed82163d7de6df41caf5d5845c9f72fcd685662488c25dccf7e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d1007c8e6e941ef34e2990c4a83d53b68ecd5017fa639982dbdbe7d0509cb7d2"
+},
+"conway/48/minting": {
+"answer": {
+"data_sha256": "70fda38b06f0e942015a23114e708929b2193e3f5e03bcb84ac7bde3b763cfca",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "770610930a31c43a1a9d46798ea70cbc8494042ea0d30988d472197cb2f41b26"
+},
+"conway/48/proposing": {
+"answer": {
+"data_sha256": "8d44661693e53f3f271ed2a00ac9b17532800e605e754bdd1592d5e3a498468c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3b7b6b70ff28a1b6c11ef89fc00a40ccfc53201c8435ae57688650733ce9b20f"
+},
+"conway/48/rewarding": {
+"answer": {
+"data_sha256": "ead878bf751f66e3fe3fa3e5eb1af61d3d42dab13947490a13a45cbfc72b6cf6",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "607bfbe78d8e4a07b41821c42a99aa09e418b42f589009ee0675162bffaada66"
+},
+"conway/48/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8b9ff3f15576e97c4a92ee3745c76c61dc6191fb0496bf9dc57c3b186a1e0797"
+},
+"conway/48/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f2ec0bcab9f3b09c360b0707ef166201d47bbacc3e29b39d788235bfe03ef077"
+},
+"conway/48/spending": {
+"answer": {
+"data_sha256": "c2d9b113785769d715b907f954788ff243da540c86c647dc1e99dcd006141882",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "90598ac441f30b2d92c08af3e1c7cdaf60c2b2eb0a467404b318e32e59c375cf"
+},
+"conway/48/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b3018192d1b2f1dc1616aa405ada7a33169d59fc00971ea1407c7ab928e13f53"
+},
+"conway/48/voting": {
+"answer": {
+"data_sha256": "54094aa8ae2dc37328d061491e8efa23736163654ac32abce0b63d55cf11df48",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5f7aecabbf49dfb06c1180e2cbb49ec484b68bb67475bbeb407ef4c9383d20d4"
+},
+"conway/49/certifying": {
+"answer": {
+"data_sha256": "2c09809ca162c3f9298e90390642c0c672e1f39b2cc74ae497af7c0212f2fbfc",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "59d961bb9b0dc6c374164bd4b809675374933a2a40f99f36502337710c4173b4"
+},
+"conway/49/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "366af9142fc8a43b3c2870cd7f7f6bb8cbd84e4c244802e0b2777b13efd8e044"
+},
+"conway/49/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "737ccb33ebf522eb169c35dbd984cf918b766d1841a55aa19fab9edf2310c810"
+},
+"conway/49/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "84c5cd12162f7b9d465c403465ea04443300decfb685bb9a676257459bc1af41"
+},
+"conway/49/donation-just-zero": {
+"answer": {
+"data_sha256": "eafaa1c156a2551880fe1342d636bcf5199211ee1b5e6d3b307ed449e808a500",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f58b13053e8fa3e855c851f1be8b31e3e3b138692d5726045e7d3ba44dbf2130"
+},
+"conway/49/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3f7387fe8cae4a9a85734b33c09b961e3ee588286efea50264f8a95abb6d4e4b"
+},
+"conway/49/info-extra-field": {
+"answer": {
+"data_sha256": "1052bb4bcf72a718582a2b9fef99b0f9db0aa31642186513b7b284f53a58aad3",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "bb231e0b4b589311ca1e00420abe6a6a24146af04ea2ea1c4c6f451ea7b96fe8"
+},
+"conway/49/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "319f8141fdc1f6c7feb3b7d12debd22ed6a172d341465ee3bdcdb52e8846d680"
+},
+"conway/49/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "79dff54ec5fddb4f4dd4d4848c403b333971580fddcb2d99edd0c2cf4d8e2896",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b7d3c7c2172c0e2e76ca38cffc0ab958858ced8d95337b51e4ab901c5daea3d2"
+},
+"conway/49/minting": {
+"answer": {
+"data_sha256": "bd11c08efacdf9e8da8d6bbb9efd224867818577cb9d4cb179510ec67f6f9399",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9b01a18164df3ff291b43d515e640d3302f705c6d8b484aa176b473a77591fa7"
+},
+"conway/49/proposing": {
+"answer": {
+"data_sha256": "403a58d4484f5fa75abb6dfa1651a60929ff0b5819b17410dd7a547732e8736e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1cfd555c7812c60209a02c410561e59fde066eb54456276df81da999642c801f"
+},
+"conway/49/rewarding": {
+"answer": {
+"data_sha256": "cd3ab080b2594d03b97c1bef46fea28f9f420b7fe6da9094ae1e4c24dcfb4d12",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8ca4374943c36c082834ad2b894be25c09df24342841884cfddc5c0b3b3d8277"
+},
+"conway/49/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0b13d728d9132bd3863daa94c1a4e976757f99502eb9b70df55bca1c3e53d21c"
+},
+"conway/49/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1ccc599f00c733ad744adc8cc5ca78293339e9933aa4f3b9e2a74fbc71e2e0d3"
+},
+"conway/49/spending": {
+"answer": {
+"data_sha256": "1052bb4bcf72a718582a2b9fef99b0f9db0aa31642186513b7b284f53a58aad3",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c58455f478c36e40334777421168b6b1a556a176993c14c65ee5cd9879eed863"
+},
+"conway/49/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c1be2fbeb05e7b15d3b57fdf000856a8b5362d2af392c7dc2944304ee79e6c69"
+},
+"conway/49/voting": {
+"answer": {
+"data_sha256": "3f0fedcc3216bdffcf3070a688212087255535d002e0281ec501b5a7ecea671a",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a11d6e6ec9a2fe4a512e788efd081c9d9fff69b52bcc4fee29864b8c49b09be6"
+},
+"conway/51/certifying": {
+"answer": {
+"data_sha256": "34123bc5c4dfce7c2cf1f32977b4254b5998ba685f53cd20a2c7b6a9c846ecd7",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "475eae6bd6bd32bdace1937fb1cda07ccd1215920ce9083631a75a789ba390a5"
+},
+"conway/51/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8551c8d4d5cbe1758d0ff124ebe5f6165121f990ee8f0478f1fb99ae4765ae71"
+},
+"conway/51/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "35854aad6773b9e635f481bc92700d68a0bc3e54a0aab22da5d7a2467d182e52"
+},
+"conway/51/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d314ae489746b4684c92ac800647d3fbca805257f838224020e71c1337b4602f"
+},
+"conway/51/donation-just-zero": {
+"answer": {
+"data_sha256": "6d3f24e5583e48f5b15da7452de8ad1ec13b4d0933fd2b8bc9cf729166f36d5c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "65c0dc5ff9164d578cc48964a6117152ad6e61c77ee9bd8c15bc86f71ad7ccc4"
+},
+"conway/51/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "75d2bb2eba34e172ab7b245672190cdbe5fcdb146c7aa87c082080b70dbb38e0"
+},
+"conway/51/info-extra-field": {
+"answer": {
+"data_sha256": "9086a9b1cc1c72d1acd587e79fe1c2e72baca4d43031b6b01e52cc20a0b11c52",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "5ce2d6aa0a5cc64ae3771f053e5206f85d417e3edde461652dca3094235596f9"
+},
+"conway/51/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "18019fbdc1384321ce3dac403260026bbe0a74e39d69058bc9179f68ac8d57bf"
+},
+"conway/51/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "5f5f81246437b375dfbaf6fd08dc460467c6c9dc8725c57ccd3a73452f4906e1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8f3f3c97a22e0bc92c54f5ce10b99ca99a3d6b1902bfef301f56a451169e5acd"
+},
+"conway/51/minting": {
+"answer": {
+"data_sha256": "c51041d3cf303a26f5a22027e0c1dd6608cc9b579ef8f655787ac8a4a92eb2ae",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1af6c38471b0abd7c3bdcc0e740ed96c32cb4295142abc1f0f9de5a351224405"
+},
+"conway/51/proposing": {
+"answer": {
+"data_sha256": "6b8a16e85a24c550e8792dbf69b4b7644c9d8307acf71ecd79fa864eeaa9bbdb",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "aa1d12155b662fb3df12abc291479fc1e8f28c259546a5b5cfb684199a7464be"
+},
+"conway/51/rewarding": {
+"answer": {
+"data_sha256": "9366aa531276e87b0c44940d19575cb2de15ec1f109d645d0e212c6bc344bed5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "967f3184093ca4f60c9cddbedfbe9804ccde38351f206f9834b36cb3521a3bf3"
+},
+"conway/51/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "31294d1aa41a407539cdbb30022596e5b7719b9a94588c5eee85fb5efb81e173"
+},
+"conway/51/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "65fbd2b4a96cdedaef0a71b0b640dcc2f51cd4c3aac8d1bb8f7e69cc6436ccc3"
+},
+"conway/51/spending": {
+"answer": {
+"data_sha256": "9086a9b1cc1c72d1acd587e79fe1c2e72baca4d43031b6b01e52cc20a0b11c52",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "aabed72084f06e30dfa8b4bc8db07c81bfc4eafea085223aedddaee56c075fb1"
+},
+"conway/51/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cf7593d0ff7b4dd83a00364815c4f9e1abd17389018d949ac2251cb008ca63ef"
+},
+"conway/51/voting": {
+"answer": {
+"data_sha256": "09b714b0b6c902144a6435e3f944b54f56b98423ec7b8549756d8fb378373d33",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "50f661d5ad621dbf9ac90a121d8242fe4303619c95c938b1a58ea1aee1b5bd08"
+},
+"conway/62/certifying": {
+"answer": {
+"data_sha256": "824d61458689725eed295b18a62f752dadf02afd296607e16456dc74a6863fea",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "448223459cb4466f729d97a7c07592d2aa6718c6718d0ba738f8148fd3a87660"
+},
+"conway/62/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d54030b49f9d81d715218a092f17023e442011a3ab5ac45af1da1c579c99eebf"
+},
+"conway/62/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3bc33d02cf6c0dd67863c3028f9f7697d2bdcd0abfaa5ad97ef763df7923244b"
+},
+"conway/62/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e1eee6180b8b9e18aaddcf10cebf61db9c21aa908756d55e1e95848f6f499f6b"
+},
+"conway/62/donation-just-zero": {
+"answer": {
+"data_sha256": "fb6412d5dd671813717044fc80846bed76e17c4e330c57aa9ddee1fef94c881c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4cc50ad5e4c3b37827c27f2fe94ff7694a015e9623b41906ad882a609cd14e0f"
+},
+"conway/62/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ff818d3f29ac6ce0bcabae5f16c0e4b627bc2d295965c4f45d0244e89419237a"
+},
+"conway/62/info-extra-field": {
+"answer": {
+"data_sha256": "e0792055b464d95090cc7ffcdc554fe02138d43ee92f412f9b5e32ae2b336d93",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8cfb4fae0b32761350694ead299623740bfb0d7ec3f5cc2b14839529e15ee782"
+},
+"conway/62/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "92fed4c6b8d82951f70ee60b0ed89537b8eb442ae897461b66ee1e51d6c8844b"
+},
+"conway/62/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "19e870eb3a9278c24572d813cd5bc53482325df6f5ade927fbafb5ea4c5e4f47",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e8bc2958abed5a5d4b353d95a85f7ed69b8d575ab3baf7526d5f53b2e44bab23"
+},
+"conway/62/minting": {
+"answer": {
+"data_sha256": "6dd1824ca1818c7c7267d5b5035e54a11d5a143d631ba178cf9a0694e13e0c20",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b375a43467d52b9d13e270d2096e738f7f991b82a336a2832a6434381f771d0c"
+},
+"conway/62/proposing": {
+"answer": {
+"data_sha256": "6b2c03b3841552e4912a87bce160adf5a37b8087a036525fdc926e5087e55517",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "34870b38e0a97540ae39a0b9c475d445d6da107774f895646ec105fc4d25a41d"
+},
+"conway/62/rewarding": {
+"answer": {
+"data_sha256": "6a5285e0610518740f41099f69fd15db2d5a22768fb7e4a3864d4491461570ca",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9e4472c9e7fee6737f3c7fa4b525c82df89b85906b0f2d929e4ef81d129eab1f"
+},
+"conway/62/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "64a3f76a5ccdd836c0f3878d3448e6bba8d47d409fd5e2bd9bd5ef3d44818d54"
+},
+"conway/62/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7d40f741cc2111f41b1405621f666141f7828db19d3d87aee811c62d9082134e"
+},
+"conway/62/spending": {
+"answer": {
+"data_sha256": "e0792055b464d95090cc7ffcdc554fe02138d43ee92f412f9b5e32ae2b336d93",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "de743261d3fdadc6959a3da2a76df522f503b9cb94e16cf44a4ab09eeb0dc571"
+},
+"conway/62/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3bcea842ab6d1edac37258d9430aa7dcd0db6a61f9135b62895573b8454c5a62"
+},
+"conway/62/voting": {
+"answer": {
+"data_sha256": "934cd96681a7b104058b1bdb2ef250e15ab74e881598a9ea66da1aa722ea588d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8d106fcd0a38bb06421bff8e3193e701ca6e9a5cbcd887e3c2977277bf372ed5"
+},
+"conway/63/certifying": {
+"answer": {
+"data_sha256": "1209a60f33ccdfa6357018f753514630627db4a1f724dacd196e6b25a6fe757c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "565d9571a0880258029038a899ffe94458e140974c447ce6e0961bace63cf745"
+},
+"conway/63/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "fe5480c9e3f37ceb97447b467e0b2d6be8dae94d1b5214f9102c3aac62403dca"
+},
+"conway/63/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5d4253f25db328906b2ab50597a6827956762c90dd10878804f6cf978195c49d"
+},
+"conway/63/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e0ccd094a49e40376d8ab5cf9ec1361181a41cbafb7214b606509d2899680814"
+},
+"conway/63/donation-just-zero": {
+"answer": {
+"data_sha256": "8927db5c898cc86cd33695ef8ba479c1dc48411cea9aa581158d27b864153228",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "172cd642061cb37e94a7374976236daab8090cbc9a012cc3e12aca3dfef45c45"
+},
+"conway/63/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c400e454e6e2cd25eb93b2943d7c33d0ac8fb926bc808c2ceb3ea83d6f4226e7"
+},
+"conway/63/info-extra-field": {
+"answer": {
+"data_sha256": "229125dbca2414b0b13f4c1880b2aa2c7ae658da59397587611658d4ad7cd26b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7aa391c41a55d46b319199ec8d43e25b2d1582a49832e104b7ba7a5579e917d9"
+},
+"conway/63/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1072cb3ede22ab5d773df3cca7c534263c65e079d8bdc5741765539e91ea8194"
+},
+"conway/63/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "4f17cb8af3249828093f7547571500b8384e9a51b27439e2c3d1aacbd22534af",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "16cc189b1aeb8bf13713d73d19c36cc687ca66c12e1b98f3d56cff1aceea9be1"
+},
+"conway/63/minting": {
+"answer": {
+"data_sha256": "2c28a3366623e24c574556d6269858338531ae456338efa9da822dd39881c989",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b0db7c23bb80d9f8c114afe5405aebfcbaf8b5039f392a5a5e5da2c9b4800d28"
+},
+"conway/63/proposing": {
+"answer": {
+"data_sha256": "b4ea481803bd4ea8092f6298e7106864430250fc37ee127af215fa5da6594eb2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e4caa7ea19924d4404ec2f3598dfda111c113a70cdc951d192624668d80ef377"
+},
+"conway/63/rewarding": {
+"answer": {
+"data_sha256": "ce641c876f492acf3bde157c116710b5469747c5e8b109bd90d2667885dcdfb2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "af1f59865bf1c38980b238348fac49a5b304d3661c9584e798c77a760c5b09c7"
+},
+"conway/63/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4a818d2dfe4b769e2f4e6fc665a15ee711995ddc527d04182da40f51b2787d7b"
+},
+"conway/63/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b3da5e0da570a7e0d5a3142099f1656d70b26784afb0e51f1a589ae38ba05943"
+},
+"conway/63/spending": {
+"answer": {
+"data_sha256": "229125dbca2414b0b13f4c1880b2aa2c7ae658da59397587611658d4ad7cd26b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d1301248941350a9e8c0512ee78bec824471c3fe3b1052ca27360c6dc971fe06"
+},
+"conway/63/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7b85a56b57a1f900e5e223769dd7ce1cf8f18a7d8613d210e87d1b8ebba73a1f"
+},
+"conway/63/voting": {
+"answer": {
+"data_sha256": "0efc1209cfd8e8a44b3ec4f91a2ddd670e8780b25cae00ff8cdbd392db057e74",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a823d70141250f68d91a257f15d65472075e975a77207e5223a547d111c1397d"
+},
+"conway/71/certifying": {
+"answer": {
+"data_sha256": "c1859d8de1081aecc52d9e3ede27894cd046399bf3839ae3465ba70b078f4419",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "ef4c6d6ae2dda040bdb70fcae4842a8e798359affc246d9999ada16ad2943caf"
+},
+"conway/71/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8ad7f9c726803eb6d45dfc1d1fcf09213355ff293c34a308b3c8e85890ccfebb"
+},
+"conway/71/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "66d6c21d5cdb0816b1ea1b504100a796bfbd2fae62b5f718ea12f03b3fe2e890"
+},
+"conway/71/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a6dc5ab28bb589ef92600bf376148a6fdd98e1dd5ccbef08830f273601fa0892"
+},
+"conway/71/donation-just-zero": {
+"answer": {
+"data_sha256": "39821254d31f053cdd1d12f78ee960dd31724346b40688bff3f77218e8763db9",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2db21c5b1515620e94872977bbc888dec0d0459cb669f92d7e4d2b12336dce1a"
+},
+"conway/71/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ea6784ca85ee7d43f64219b06e86a4dc9281c44134258e7bdb817d1c9708b441"
+},
+"conway/71/info-extra-field": {
+"answer": {
+"data_sha256": "b9fa1e69710c2bfe29373839bf27d38bada931ecfb81f01d88a03a8deaa09108",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "36aac1e95860336dea5bad87174513009ccda11cbaab3a74c5087fcc7f4c0a0c"
+},
+"conway/71/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1d0339e53ecaed6d973594334656337734457b7f049f104c1d0e3ec2b47ad47f"
+},
+"conway/71/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "0ec24324a762dc70e6ad155024f2adf376cfc34736b61805225148492aed3dca",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3b6224577f097460021e6ade015fa01ce2b70d55a5f6109e1b6dd640265b7340"
+},
+"conway/71/minting": {
+"answer": {
+"data_sha256": "58fb5d350c7c1736b45ed87a8b6cc4f1089c290b322291b84dcf20a4749abb6f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "634302119d836b97e01329fbab5050570176719433b7c9ee215e54ddf2548e8a"
+},
+"conway/71/proposing": {
+"answer": {
+"data_sha256": "843b9bfd06e71f7e8b18a9ae896be240fb5e5df930b5fb0a50790d84f985fef4",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "79a7769738b6238a6aa047066bf69783600aed58950506d2e5f83ad9e87e0b39"
+},
+"conway/71/rewarding": {
+"answer": {
+"data_sha256": "b8633ff4598ad0284e0804f75ecb3f0a963a8e0380ad42ccf85c85b93dc962d5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f329e6934203fbb474e689188a6116f9855863637cef571f6f818a728b5a0613"
+},
+"conway/71/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "108c31e5963e78f5e58f7a86fb4c46922702dfe31fb6c67b6a9902a4e0d25b65"
+},
+"conway/71/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "74ec3da9fdeccdef1adb68ef5104fa603e0495b3945aa365a8071073e0ebc47b"
+},
+"conway/71/spending": {
+"answer": {
+"data_sha256": "b9fa1e69710c2bfe29373839bf27d38bada931ecfb81f01d88a03a8deaa09108",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "dcb0e79b94c5aae394c854cb549e13c2911051e69e541f4217b9e3f839d497b1"
+},
+"conway/71/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c0806a8e0eacb88fbdb6bb8fec6f9cce1ab9ce1b840947ad6bce87ced19d1ead"
+},
+"conway/71/voting": {
+"answer": {
+"data_sha256": "5911a6b86db33dca48b0da5fcac1ab7dd2cf3761ad6020ea5d4834e2e9e9891b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a01909ccfe285502af770faeae582ee48bf992a27eeb30f205919298fa174644"
+},
+"conway/77/certifying": {
+"answer": {
+"data_sha256": "f43cc1206e2092efc21432cbe3b63877f8443fb24f14d2eb249eec32745eb1f0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "005ea9c43c99d8ae29027f982f810701b980de8b3c0b4b7bc8aa8f85eb8b06c0"
+},
+"conway/77/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e7432b590a9ae315d8d3a03c8013a1eec874473c68717a6bd3ffe1a486559f90"
+},
+"conway/77/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f1b984a92b88a6f08723bb219552bbc7845e3663a02884ed714df148962c00f1"
+},
+"conway/77/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7cb01968c1a9f309b8c5e841ea3e7ab29ff371c273d046f74225f263a2a2b903"
+},
+"conway/77/donation-just-zero": {
+"answer": {
+"data_sha256": "60c8227ef14b9a36bff54cff498cdd911f1df24123cdbc3618271e567f3f1966",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e71c6ee1507a94eb283ebd98a8b56fdca855f106a45d874826289c5bf628944a"
+},
+"conway/77/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4b283d3c7666f9bb8a0a16cdd1d64a911317ac6bf1f2e57f06a25a69768b95fc"
+},
+"conway/77/info-extra-field": {
+"answer": {
+"data_sha256": "a54a6e7952f6dabecd71f1df417fe31c279b396856972b748f57cc46079b7524",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1d70d3d546bd07edde3e15981c646832d21758851c9b7c702e6018929c4f3dbf"
+},
+"conway/77/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1b871db866ad0ab57aec20c9858902564b782fb7d50fabe30f99934451cbcf68"
+},
+"conway/77/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "d8a78eb921f483fa96dd1e9251cb715aa2dc12a5e767dc7875dca5b5bf7e6b1a",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "68aa4de432b2d090d892e5fdef95bc06e76c38db456f10fb2bac383e74bc94cc"
+},
+"conway/77/minting": {
+"answer": {
+"data_sha256": "e5341900c03231a2c66f282460230ae84bda8b3fe2215b6a5c2aac4a0bc7dde0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "216c3afb00665385ca1e291ffa64fcd93e337da8c68867404b80c781781c09b2"
+},
+"conway/77/proposing": {
+"answer": {
+"data_sha256": "dad24f5df67c1daf933988bdb2a82c11af838e6374a8bf4c3ea63a9775bbbe5a",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "727a0290774af4b1428d98f43c32eac584a1326db65a4d3d9282e08546e8b315"
+},
+"conway/77/rewarding": {
+"answer": {
+"data_sha256": "b6c64dbf6965356ed3744c7ec18d5859bf20f4be7ff7a408981f5215ea60d56f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "565cea0373cc7db779327d549fac17363ace5e3484007979f3c1fd7e48cb89bb"
+},
+"conway/77/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f55ccb9f9104b437d8078a02ea6151cbdfc04b175c5c5aca831037a126cf1419"
+},
+"conway/77/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cbbb6936bf5ef7bef0e701660949727f4d294657be86c58b3a4401375a06ea17"
+},
+"conway/77/spending": {
+"answer": {
+"data_sha256": "a54a6e7952f6dabecd71f1df417fe31c279b396856972b748f57cc46079b7524",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "dea617f73fa139852830729caf2c97feb62e221427a107b85c3f6a65189173f2"
+},
+"conway/77/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c1134a097c9ad23230adec6558c11e7704aeeb4751945000ee811a2cff3a49a3"
+},
+"conway/77/voting": {
+"answer": {
+"data_sha256": "c5234c2ff4820c9e1edd0ec3b4ec6531cd29c420e6f1f3f81165f97f03f5a314",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b1a34839902199dade493fbd576f1342ededd40850c168e20816e190f54aa224"
+},
+"conway/78/certifying": {
+"answer": {
+"data_sha256": "6a8f2650ab3ad926896de3884efaef545a2ee34fbfccc27d5a44a8023b3e35a0",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "16a50ea5145d2e617191db2547e0b918c78be31164f5175f225a0326cdf3cf99"
+},
+"conway/78/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8762c616004c50f3af8e45c4eb9bdde4be878f45587bafa12fe632eda092b112"
+},
+"conway/78/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f06d465e84a61500b040b973827f44e96c460ea27fb5ae45d164bb59b6a49b53"
+},
+"conway/78/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b129e967fd0a9feba8026e66aa3760056aaf1ce290cbce95e3e0b4214bd8ca74"
+},
+"conway/78/donation-just-zero": {
+"answer": {
+"data_sha256": "bef6641c7a92414b2b06facde44e8ca657ab0b6bcbfdcf052529c7604a8213e8",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "236b700381d3648567f2afe9ea6e9b752e14ecf0ef3dcd1f5b2248d5f07fe108"
+},
+"conway/78/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f41c1526bcb115f98e1aa226b2d86a9ccf466d3f8b2e093c653d500bc38a2e1f"
+},
+"conway/78/info-extra-field": {
+"answer": {
+"data_sha256": "2c5b3514bf2b8ce1064cc009031d88ea66d625fc7383dcd79c88dbc71554b760",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "670d6a8d8d6446aef4562102d38d06afee3ca5150a7dc8bc1be6f2876fda67e0"
+},
+"conway/78/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1ca4d51b1504796a2d92ef7209bea3f83247b3034c6b1f2908887a75ea9f09d8"
+},
+"conway/78/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "718dd07d8060500436080cb986f73ac2c615299d360d3a919377d4d1d6529eb4",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "6c48315b458d398a2fb2347dfb37055804c670570948ff07959e049234a0b685"
+},
+"conway/78/minting": {
+"answer": {
+"data_sha256": "93dca2efd9caa63d9bc602e00839baea21c656dc019987cf36f01d788e9e5e09",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8e9845eeb1f149ddf84b487a60ebaf670d4f47e18d3099a892baa9a6c9d9e3f2"
+},
+"conway/78/proposing": {
+"answer": {
+"data_sha256": "2ea6c8a73b5fe649323a67d46fe58a2f6a811849c8ac82421f6c163f2febfae7",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "145e1115e521c895df51eab969f0f6f961db8e74c5dca92639f6e0a8c2f46bd4"
+},
+"conway/78/rewarding": {
+"answer": {
+"data_sha256": "7f083cdbf69cdb899faef54c878ac6b7308098b091615ff54f114868dd23be1a",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "cdb64fd3f89b7e19dc37a27444a45e3e01a807610ddfa4f1c8ff1fdeb61a7345"
+},
+"conway/78/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8c1e223b7008ec66e3bcdbd86c71ee7a36e6e8973f59fc6a6c0b691679738d53"
+},
+"conway/78/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e0236b9349f3d78b2f836094bd0191bcaf4ab5e511220bd87000058eb33d1bc1"
+},
+"conway/78/spending": {
+"answer": {
+"data_sha256": "2c5b3514bf2b8ce1064cc009031d88ea66d625fc7383dcd79c88dbc71554b760",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d2ec1ddaf069669bc1eb58ef21ca16a96676a822aaba55b96c476a846d3eac5e"
+},
+"conway/78/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f4c063a3da6289ceb8434bc734e644580149e8ea4cec2e9abdbec79a569f4c47"
+},
+"conway/78/voting": {
+"answer": {
+"data_sha256": "f1748cfd0a0935e11a93cc8feffb4c93a23defea11429fe625551fc0f508bfaa",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "52a55c285de3de6062a4f93ec3f3b73eae418d9adecabde6d2f127a6aaacc10f"
+},
+"conway/84/certifying": {
+"answer": {
+"data_sha256": "4dd187aba547345c1e0a136ccf9ff9ea7ca240445e8576d2bf139261c155390a",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1d915e6df76c971fed8ad03367295aab6b8eb9e3db393783b6f9183c22b04500"
+},
+"conway/84/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "819fefca6d3458c0cccf6be4c2747b8628c2d062d82cd0b4327367ed157b5a14"
+},
+"conway/84/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6704a7c3363dddfebcd1f63bd63682230026563c804184ad25c14408fac35804"
+},
+"conway/84/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c04a739688b191f730bc257048034a9887e39c44f169af43cf3a08c994b05e20"
+},
+"conway/84/donation-just-zero": {
+"answer": {
+"data_sha256": "8f83c1f7bcb3b150d71f8eaface7dc5620c18d54cee3c6eb38ad19078a72dfe1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "dc686188df5310f1c93aa750f8bf57edc29b66e911917b249e8540fe9b005c36"
+},
+"conway/84/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e8df948caff79ebcbbe6ac79e3467801cae49c847364830974ecf23f947582a5"
+},
+"conway/84/info-extra-field": {
+"answer": {
+"data_sha256": "ecc5e5cced050648ea1a90e7dd2a6a253238ba4d0f58bf469542f71be6b42736",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "dc21763639d4e2dba821fa6280474d43d0037ed3c06b33a24e87f22f65b8ec33"
+},
+"conway/84/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ae886541a55fec3085017c4f57fdb148d35097048ef45829ef0daeec5e15c323"
+},
+"conway/84/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "5694c7334f2eada25fdb9e5ef9c32e2c95fb280cb8513351243c33f713b0338a",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c84f8387b5c4db5be82f210b3e0e8bdc67bcd3f66b51386e2e0b92cea5487886"
+},
+"conway/84/minting": {
+"answer": {
+"data_sha256": "f1594c9c33041bbe586d1d969befd3d0600e70be19dec32e0b006d0488d69dfc",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b08281d67b6080ea9008fdd631c2cfdb436345a311906cda7fff882d2bcf1cae"
+},
+"conway/84/proposing": {
+"answer": {
+"data_sha256": "99518fe374e417f9416c39dd01eb86e001e859c5dcbe23f0f5e39206dc30ca87",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c557c71813c336e0ca7cbeb9148ad8b0a1bdd6941d632af0681344da3b2fbf19"
+},
+"conway/84/rewarding": {
+"answer": {
+"data_sha256": "9fbb03b180f0ac79c49a48fcbba5669a77ba8ee61bfaa78a1bc25d754b9658f2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "fe4af5cdf2e98cf719191df05013ff891de1d548c484ef6386db0bbcdaf461ed"
+},
+"conway/84/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0673569d736ffa894710b97d3af7fe238b2146d7a8f2d269892da70c74b7604d"
+},
+"conway/84/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "e321e410e03ea457c7fe4783232dfb2cca694567ecb3bf6b273598f106037e22"
+},
+"conway/84/spending": {
+"answer": {
+"data_sha256": "ecc5e5cced050648ea1a90e7dd2a6a253238ba4d0f58bf469542f71be6b42736",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "aa04671e329a75c3980101f1489568aeec8396f2cb0c4df7085ede8226094ecd"
+},
+"conway/84/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "83ce8b45c29716be8cfc5cae4c8b414792ded739e77dfd71dd09af8c97c4df03"
+},
+"conway/84/voting": {
+"answer": {
+"data_sha256": "aa38afab809224af6e5160feb916a8d16b328f63953f1d47f98b624f00eeba1d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "04036b82255d7252f824f2dac199fab03d9c900ea3ce736c8bffc09960192cc5"
+},
+"conway/86/certifying": {
+"answer": {
+"data_sha256": "49e8176df3b0d11494c4e7ff344871c1e1446ff3a6e8752bdb0bf193c95c42dc",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "dfc636d985516d14aed6f767b7e24c48b0f45c4b3da49132c3970ba2b8bf700b"
+},
+"conway/86/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b34f7885076b9ba7d7cebe06b4eaea3628ac3ccf9e830eaf1dd30b641d3a428e"
+},
+"conway/86/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f88619af488e130f78d9aaae59f5ae22d7ec0cbb03ea3f099947da55fee021af"
+},
+"conway/86/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "47a83f0540b01beadf5da32926f32e404a2e23c0facfdcd98bea7c352db9ec02"
+},
+"conway/86/donation-just-zero": {
+"answer": {
+"data_sha256": "eddd1f9e01e7867fa94215d301bd501e337b618cedba015e5a928b8cfc01af2d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d669f1c111c3903e113f4289c80b105c00a726ddbdf78d467e5c4326ee35c942"
+},
+"conway/86/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ca8b52cd98d8957428d50ecdbe45c9b2eb1a620c5f2f187008e2a6285ee53bd7"
+},
+"conway/86/info-extra-field": {
+"answer": {
+"data_sha256": "305d4bb3bd4ecc70e0e696c9a41ca3718087483be07a798018c98402acc5a1f1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3eb12bbec9f7efd197646b8e59009b0496982e78242152b521841e85e6b36a86"
+},
+"conway/86/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b4b6dc9d8ac2d4f9c084699c300d9891b05b8dfba1f4a161ae59072c17c0be50"
+},
+"conway/86/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "e87de09913a072ad9fe65e4b35adf53610fff9d6d83761edda24e58419d78541",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "4e56843717cdfd295b33b587f12bb5262d5d1dd5e2ca56fc6a2a356e7708148d"
+},
+"conway/86/minting": {
+"answer": {
+"data_sha256": "0c174d5fa7f5e67e0b0716c5499781c46bdc5d3aba303cc05b559fe5dcf0d8f8",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9e89e835e63cacff0b230fc165a184d87367445314c42ea75fa09c6eeebc1b1b"
+},
+"conway/86/rewarding": {
+"answer": {
+"data_sha256": "62aaf0f99eca8bb9a392c068c62348dda4835b65087ab1cd1adced60bb8e5d1b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d74cf08dcb5d7bf3514cfb8a1bb934bf1d567ca13e110ac0b38d8d7d23f40fed"
+},
+"conway/86/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "004e5eb2810efa18f9d2c14809c4b70295f88209311620f27661cf018789c28a"
+},
+"conway/86/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "acd76c2b86f6a93340a196b92efc10446b09e181c9f6e252b10c68e29d560844"
+},
+"conway/86/spending": {
+"answer": {
+"data_sha256": "305d4bb3bd4ecc70e0e696c9a41ca3718087483be07a798018c98402acc5a1f1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d9bdc02f767887fd49e90e94313169c1082f6843d177bdf8b2bf684230b8c9da"
+},
+"conway/86/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2162ea862a637b024764e41e31d4377fed0ca2cfbb4b190e8cd07857515d1576"
+},
+"conway/86/voting": {
+"answer": {
+"data_sha256": "d0feb2ed411906dbe0aedec49ca03b7fc7df9587019b49d69f14fe47f448a776",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "343b37e6f0c4c8f569a5e243003b168a7e8d97760ff63340f8357c679489b276"
+},
+"conway/87/certifying": {
+"answer": {
+"data_sha256": "6696ade356af0f4e16bd1f2c68e30b3b6f9fead6ac3e2f9f9ebc381b34f7c34f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8eca1b56794c632461f574195e03c1b78949088096a84a37fb331d49d5b6b915"
+},
+"conway/87/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ea160099ecb54526515b40355381e7ec129b6f623ce872b3f330e5c1f3894615"
+},
+"conway/87/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cf02c4c7051425e40c4ea37ec56aa26cdc9a6a6d9a6b8c83b61f91949ff67bb9"
+},
+"conway/87/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b402fe27b8ca9fe4f83a01b78c3fbbcb4a59a851137b728e736448117a565ac4"
+},
+"conway/87/donation-just-zero": {
+"answer": {
+"data_sha256": "704059609e826b819f6996edd653ee8df08e138dfb3a27293285677b562ce845",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "0b6606fc82f49afc112238c5b0a879636bab3bfd8f093fb82899250eec6c1585"
+},
+"conway/87/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "2e9c3ad5b10337a7239f9dc19199b3da64c08206e42d607537c59a3c6751013b"
+},
+"conway/87/info-extra-field": {
+"answer": {
+"data_sha256": "2941d11f8f0f65a561619ba4c04828c3cf1085def6c2652477aea9c4720f353d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9c277f02295c7f01c2e07bdb759704cc7e741e7f0a41395304b0a720632f9bf2"
+},
+"conway/87/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8b667443bde4f262b09420ad67b88a56a63e993f6811fbaab7ad874c3d4a0b30"
+},
+"conway/87/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "9f11ff521969a0f0e603a5cc45632994899023120b45f94bf879ea0ecc252cf1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "9ae7fba8d4be2931850725153e34ab532a64cc6f4de93f22406519414853c603"
+},
+"conway/87/minting": {
+"answer": {
+"data_sha256": "e65211978e45a120e5054806bd090bcdcbb7d754b0dbd921bd7e621ab555276d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8c23ca75188188b4a7e1a9bf2639b4313f8bc49434a305fee2e8eb0ed2e2968e"
+},
+"conway/87/proposing": {
+"answer": {
+"data_sha256": "1b43258183cd692e68fd0df8373385c4ebabda4a9488e2f4382e7156999624a1",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2c67c81c576e927243e6d6db66e61324a2e8c7075e533a1a2547b2c0bd1ffb93"
+},
+"conway/87/rewarding": {
+"answer": {
+"data_sha256": "c6ad71a6cadcfd4b7216c63a6147b0d8a03ab78a5ec451371c9918b962eb6260",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "1dbfe460afa322a00078e395b010b0d1a95bafbed84b32d617f8d507ef8f52c9"
+},
+"conway/87/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "309557948e8f4119aa23afd2ba65fb798aef43e7e2ef66b253b754e7e81f0383"
+},
+"conway/87/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "542be7d349d5f53f3284c1b1fe7926b1f50978134f5679943c90511a39cf3298"
+},
+"conway/87/spending": {
+"answer": {
+"data_sha256": "2941d11f8f0f65a561619ba4c04828c3cf1085def6c2652477aea9c4720f353d",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e2cf5a1066e7dba2bb6b77dcf9e83b2f22d6fc306017c27a1cd814eb3bf958e9"
+},
+"conway/87/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b772ba4f986d5a98ddcc61f9aecb46389b1aba9c73c2a07d9831d6bebd391cb2"
+},
+"conway/87/voting": {
+"answer": {
+"data_sha256": "0989120a22d6814df14bf19fe85d5699d796b8241359fa5cef53541bdea4adb5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3a89c912a256bc997a6be66cf8b28bd63b8b068624c2d2277384338dbd3f0464"
+},
+"conway/89/certifying": {
+"answer": {
+"data_sha256": "2e6d46709f520f301cc1b11e92d3bf5dbf179e0e4695d45bd08f10fe0fce63c8",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7086718c252f5cad293a54219ab1ab6320613def685fc3e07f2f71fae39f9277"
+},
+"conway/89/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "34246bdb5ecd7393a108eb21dbdb2e60591af773a5ab5446deca66d5e3473ddd"
+},
+"conway/89/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6fc489cfe4158c64597d227c05747c95e44d9e5b838245396a3f9aee4f6c24e5"
+},
+"conway/89/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "00887109e6cebe2ff494b5dfa115958cd006c385a70e4a92edb1f0664dec43bd"
+},
+"conway/89/donation-just-zero": {
+"answer": {
+"data_sha256": "41b8033c483964dc88e7b4b0d0a6e5476754eb7f3a11ff4078642e2294d3ee94",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "bfcf2c349311bf3a692ea2af768580c8156869a72c60e0b47c2f8f6eb90e8769"
+},
+"conway/89/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "049f44e08e4237b60c0255f658ec7249082b9fedbcd8955cd629f8f7ee2cb3ac"
+},
+"conway/89/info-extra-field": {
+"answer": {
+"data_sha256": "c0bbee8a6231fbd2164d1731905354b35157b4ae2feaa3bf8291d10731362c8e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "6e05a9f3865b2f686d590f6d2c56e23348ed29e6f38012d7ab5a231e5e03e09d"
+},
+"conway/89/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f4ec53eea8f67cce503dc83d714511d5c1609c3693558b5cc6c819b7f85d30ac"
+},
+"conway/89/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "b2f43db9fc4c4de80341bf0280dc99d8c2ecf256bcc3d9ac5c762d85922403bb",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "615f60fc9d6794425d61f306168e4e80148335034cefdb2bc3bfba909d9951a8"
+},
+"conway/89/minting": {
+"answer": {
+"data_sha256": "fec61486c22ddfa382e60cdac193bc881700c061c8952174e4657192dca7a861",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e36d869efcb77c75127c9c807937c4f52f1593eea5ce54c074f6f36c50172eee"
+},
+"conway/89/proposing": {
+"answer": {
+"data_sha256": "b5c51f159d8ac649eaad471336dd4a5edeb8ecd6feb634f51683c613c9401f68",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "200f4052400faeab8083de6daf1323222fa1bc8b1b511498ae0c1dcb46732549"
+},
+"conway/89/rewarding": {
+"answer": {
+"data_sha256": "d3e9b5cec0900ede9d78c8a8c4a4b8204d1aac943e314c1caa4a748de305a081",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "e6b1d33caeb2e78e4ad5ec181f3b4afd2942f882f9060d98be72d7f1318f083b"
+},
+"conway/89/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "53782d692fb1638d04db6f0db050f2b50b5b070326da6a8250a0303593730358"
+},
+"conway/89/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "572dd117f16062d18f5a676b798ba8d278013bae285f40947bdbede3d8c5c063"
+},
+"conway/89/spending": {
+"answer": {
+"data_sha256": "c0bbee8a6231fbd2164d1731905354b35157b4ae2feaa3bf8291d10731362c8e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "67cd44de7831d2cd4cb24851018b8dcea27cde770a051e17d4b128095c7230ad"
+},
+"conway/89/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "40a072b416f89e1a6a3a002e10a21b8ff957ae4e4587bb3b4eb6e6d9323ea41f"
+},
+"conway/89/voting": {
+"answer": {
+"data_sha256": "d5e3d4fd81d9cddfbade917a44fe861846c50ea584abf3583f90c9646a916a4c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "20296d762403edac3c1fccbd7aa589bff8b70290675cd359de5fdd1b89183d2c"
+},
+"conway/90/certifying": {
+"answer": {
+"data_sha256": "f194ade3546cc4f7c0d790617807c62c8e54b5731024c1b184143ce5661dda0e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "631b4fa69520687c46e5bc695786d9683f92be94c80118ff5bf5ee3e3a81e7f0"
+},
+"conway/90/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f3b61e369654a57739518c39289f4c1ada7bc7f999d1a1852bd66ab3b24196d0"
+},
+"conway/90/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "44dc9eb1d68efdb3a0974be08ec4432390032d10395a3a6c2ffeb486ef3abd52"
+},
+"conway/90/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0ebc494cfe25eede107610f7a0417fef8591b07016878cb49a1e3ea126da8772"
+},
+"conway/90/donation-just-zero": {
+"answer": {
+"data_sha256": "702557756da97ba073fcb7a2f2c12518e970c760ca1da638b02bc28810ad33ba",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a572263ef01c59629c913e5119e54609ee6c8acb061efeb09404e2b0972a395d"
+},
+"conway/90/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4799c283c966d4718ed4f65d9bf7f8b9b721449e720584bacda61ae19a5b9666"
+},
+"conway/90/info-extra-field": {
+"answer": {
+"data_sha256": "7d20231e6d7f76f711ae9b95d53df3a772d0b57d7f73c3e05b6da6979c4e932f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2003035de38e9a37c685b3df91bcfc4019ccf59dccaeb60b7c13560f8ceab101"
+},
+"conway/90/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "4f53cbf68279fe587792f495329aa4cd24eb2e5820c36b1ea8832496ae6ecff6"
+},
+"conway/90/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "2bfa06a51254e474ad7fda3b7f742866070f6d0952f17b02dd1f55c9da4c8cde",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f963f01f0ef63d4fa47a6e752df341dcd7f73f18f5a843206c301f1dcfab0fff"
+},
+"conway/90/minting": {
+"answer": {
+"data_sha256": "9c22a8a2b21f1b9457a8fa06b0a085202af4655291a07aed607b262f43964d48",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "b4b03e328f5fe8d32016e23efb35340181f2c8d322934f731c1e2e0131df39e3"
+},
+"conway/90/proposing": {
+"answer": {
+"data_sha256": "5fd29eff917cb0a9542c651414d91743fcac2c67374c65451b6ca9cd66db9c1e",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "687e630e5d68fc6570ac1adb52eea02ac5bc45f5ca763b740aab5758e7f59c76"
+},
+"conway/90/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7615e76d3c37d614643dfa72622fbcddd420d6a671b4e364c8e83ba66abcde71"
+},
+"conway/90/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "5160a67626b37cb9b7ab6084042930f933f2eb3d65c54193644de4307e8a5be9"
+},
+"conway/90/spending": {
+"answer": {
+"data_sha256": "7d20231e6d7f76f711ae9b95d53df3a772d0b57d7f73c3e05b6da6979c4e932f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "728d148646cb2aa1430f860ea7d50439f76759d7bbd28dadce662f4157a46133"
+},
+"conway/90/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b80edb3db2a49b161e822729e6bf47a8a9dfc44e5f56c144de421e52190362d3"
+},
+"conway/90/voting": {
+"answer": {
+"data_sha256": "03d46066d63bc71b57c2e1a453f0b5a7548501e1879535f1735b85cc44485d55",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c063a842c428846635ffc4433d42b7547ef1a90bcb33e3019e39f72e53aa6605"
+},
+"conway/91/certifying": {
+"answer": {
+"data_sha256": "797658a01936f33b36898725b92dc313cf960842434aad8375aedbed01c36314",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2b0d7310a4663e22573956e2bf6e8c79321c2960669828a414410d2acff1fc47"
+},
+"conway/91/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d0b9bbd2da066ffab155f88a8f3f847c46d4ddb88f69b4426d9dc663048b86fa"
+},
+"conway/91/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b4271b29e0db67b84d9c9aadeac10c42223ffa15c963314064ca9e860193e650"
+},
+"conway/91/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f323463cc5d1018d8616f539b46f6dc79a6cedfd946eca3756e6493c44a79765"
+},
+"conway/91/donation-just-zero": {
+"answer": {
+"data_sha256": "4221364ed92e69cb96bf850d9d4cdb9870a23ed798e3afd96ac7df0c790a7474",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8c2337ec9214a8d27b3849074ab0f6b7817d4ef556ffcba319bb3e50e901f986"
+},
+"conway/91/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "51c6fd2d0f8178385166c5d1b9dd81cd0dfbeab86a2efc24a4398759c6b38cab"
+},
+"conway/91/info-extra-field": {
+"answer": {
+"data_sha256": "f16f8b0cb63ca3f1f3484f755499d568ffee6c779ee8847edeb6bcde2bebd843",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "c1312781986dcaf03ae4a16cb6e1e1a621f06d677076f228335097df213926d2"
+},
+"conway/91/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6d0b3c160dbbbe151e833096bce43f2752c377d9bb8749f23fc116d83b9140e6"
+},
+"conway/91/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "378da9fbafc243f6cc092a73add147ce4575a0ea79456a91df2243b5b2f80f61",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f608a40ff6ecdeb91499f840b06176f8f33a9f301b13af7532b0ac51123921aa"
+},
+"conway/91/minting": {
+"answer": {
+"data_sha256": "2f904f3dc3556cca025fd2ebd4a72b4e3bc3bdd48987bca9fb294bd63a091ceb",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f496441225b835ae3e7fea86d3be0199dee5ef7db99fd2888e8163e87e3618df"
+},
+"conway/91/proposing": {
+"answer": {
+"data_sha256": "cd16460548c0c40f46fe1972cc436606dfe86b576a94cbd7699845c4d005c518",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "fc2ac7d5c254c3af41df6cfd10cc9f34f963471128044b4f64f3a2a4260e79c6"
+},
+"conway/91/rewarding": {
+"answer": {
+"data_sha256": "717998465f79ba0856ec596b5067672fcd6a15d136ce97cb81c6f23b644add75",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7cb850a81e1fa5742f38f96aa05d192a0529446f964bfcf756b0a908e36abc28"
+},
+"conway/91/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "46a6f7b5398cd70ac47a896b4cbebc4f0ad66a7d0ee480db9745d70b32c45485"
+},
+"conway/91/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "6e8dc6c65f0b549933949a205d7782ac6aa9863b4c200e2c72ed0304f72e59d0"
+},
+"conway/91/spending": {
+"answer": {
+"data_sha256": "f16f8b0cb63ca3f1f3484f755499d568ffee6c779ee8847edeb6bcde2bebd843",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "71e17b223860856e1628066333494cb06e4ecafcc2ce218fe382902b9f317b0a"
+},
+"conway/91/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "1d7297f1388364cc62bdfd8a2a57ff5f03f3508cf32608f49072b8667351ebf7"
+},
+"conway/91/voting": {
+"answer": {
+"data_sha256": "475aeeca0a1b789943fb1a9a3ab733eefc882b4b3e345f50813b5ea04065a84c",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7efea2a6d60aaa07edc2a618034fc6785651c56510edbdab25e080de5e17a2e8"
+},
+"conway/92/certifying": {
+"answer": {
+"data_sha256": "69a0166fe7f4a64c01c59d463451bcd5e8bd4627b8c48108a807bbc3b52ea4b2",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "a183c906ddff20a2eb415a3f4d8fc2d1ba12b9333ff37fd6f7e65020b9363978"
+},
+"conway/92/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "63247399268faae90b98dde3cd847f3edd391d28652cf106ae302fc0e5de85bc"
+},
+"conway/92/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cd7a590ca801937b973d548c16849adaa0f32029854ee10cfdc44c20fd0b43ae"
+},
+"conway/92/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "de4d7b435b82b4c2cd01eeb1bfb5beecc1de76bb1d140b9c7e83086ac7420671"
+},
+"conway/92/donation-just-zero": {
+"answer": {
+"data_sha256": "f17fb0d2a60f20d79394f7a5e7c30b5f49b709f5d7c038e1f8b72bd9bbc0b898",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "8d8c2b96b2adc4bbb5faf955af91deaac1e57cc791bce1145ee49a73321fd78e"
+},
+"conway/92/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "c37283950312c02658393fc6429960d292cf3071355b55920ddb160d6e630763"
+},
+"conway/92/info-extra-field": {
+"answer": {
+"data_sha256": "7ae410120811850df6bdd91e9c38b8b23f091c3e6e0af3586d3efb7f87677ed4",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "86b6c1c5b976381f9fb68ae7602e6c2053756d1935bd883d74200a69c391a33a"
+},
+"conway/92/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "604965f85f346c313002094cc20157016a2108ce7f706facefe0bf8aac8f1665"
+},
+"conway/92/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "09c9b30d1cd8198b9eaf82e2c4a5e5671b65a7578a013d0d4a4d68e6418d21c9",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "861dab3c3142c2369bd24cffdddcfdde3d87f0ddde9ff64553c7dc5c68b97cae"
+},
+"conway/92/minting": {
+"answer": {
+"data_sha256": "8d02686701df496e1b11253a27a07802ee4113bbb62326bdc93cb8e5577c206f",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "67cd428b76c2eb810700e7f08fffb084e5bceb921661edd0e35a89950b3552f0"
+},
+"conway/92/proposing": {
+"answer": {
+"data_sha256": "d9e2fcec83885e6687c96d14dafd569104c050fd1e6f05df16f64bda2db275e8",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "0e71dd977f261abb8216f43a29804928f38b786b2bb0e0bb78375e71baa475ec"
+},
+"conway/92/rewarding": {
+"answer": {
+"data_sha256": "1b20c25abf1c3faa7345be074c48cb698da47bf97fd176077c8f4fd8eeb8ef43",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d02036a27fce230bdc2e86acda2b8cc998ec33fd93a768e809dadf200e7e9418"
+},
+"conway/92/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "466deea2a5c7e3b9696c9d10c2542196811feaad72e2aa1acd2c6ff08c2136c1"
+},
+"conway/92/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "7b270e93570cfa3cc96c3722dbdd84454d640c49abcc392cbeffb3a6fc0e9259"
+},
+"conway/92/spending": {
+"answer": {
+"data_sha256": "7ae410120811850df6bdd91e9c38b8b23f091c3e6e0af3586d3efb7f87677ed4",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "84461b2e2fd34462002f1299d0a01769e35ac697b42e6ed360fc4608b4e9785b"
+},
+"conway/92/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cd32b545a6e89573e2bb1626c956a51a4d69e653d06b9ad910de6bbbc8a78ee9"
+},
+"conway/92/voting": {
+"answer": {
+"data_sha256": "9c61fce165aaa426e839e3be200ca0355bdf39397489ede84773c265d24ca1a4",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "6a07fbb0137b06159bebd2ff5985a030f81a540f9efc57a11a048b5e0f8b672d"
+},
+"conway/94/certifying": {
+"answer": {
+"data_sha256": "4b4695dff58d2b688d23b4ef488de0c90befa2b89d065e5b9c402c61658a0b66",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "65a22a565fb5a7e064239c004aeb6c35a437b25be83e065a8b01122c628beaa0"
+},
+"conway/94/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "b1d218e4bba350af0629c8a148708aaa99b72b712712f411cfeb6b96341a0f53"
+},
+"conway/94/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cd0723be7b158692badaa57001a21bb92682ab6e5a4705cbd02abe400945c87c"
+},
+"conway/94/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "d6b53a5863a0cc2d9ce0df2c5b1dd7cde649edd0df1c0a9062313f7488edc6a6"
+},
+"conway/94/donation-just-zero": {
+"answer": {
+"data_sha256": "19c21add0f4231dc9ac48d2ec0617e7b5b1b53fdc90cf615b6a2968ee4b28887",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "3321af16e4fff1ecf850132bfdeeee8b6182723f88daf9a932799df92f80495f"
+},
+"conway/94/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3036e5b3ee420ad57f946825876e28e0e6273bec4fd5d86cd125c2ed9fc03118"
+},
+"conway/94/info-extra-field": {
+"answer": {
+"data_sha256": "7a2b6eb334a8cd85907eb1424f2c741fd4420229e259335a8250fad347f29ca5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "03436bacb7ee4968075d941f9b21e45ee03ec88ab13a885f61c41c82a79a8c2b"
+},
+"conway/94/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "8fd8b7b308c33f7bbc1565c630fdaba724175fa9907f68871992c121e0253e7b"
+},
+"conway/94/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "40258b0a645f4209d999af32aaef3f9b28bb51bdadb061162facb9823bda0409",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "dc9a191c3464a2dcf62a351d3b6ed64c1b71c15f7dddbae82809e1dc43ff0de2"
+},
+"conway/94/minting": {
+"answer": {
+"data_sha256": "900dbef7125726d1ebba4af90727b4076a664104200c61651ccb193cf44259ce",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "09cefa4a67e771e522d45ca4a8854ab12022d22878469728f90cf6e252ec439d"
+},
+"conway/94/proposing": {
+"answer": {
+"data_sha256": "754f95a451f6bf3e9289078b4a574f168c42d78824990a2fbd43c0a869246ce9",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "36485febe6a5ea47c9220a867db2fa576d48ba9badc9b9db6afb2b32371c2004"
+},
+"conway/94/rewarding": {
+"answer": {
+"data_sha256": "da35bba06ed5040a0a4db898b9b15d0e02130e915cc3a2b8342432279eb45061",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "2787d050da5db048d4dd002d37416e39b80536c8a09392f046517a814d591141"
+},
+"conway/94/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "f138f676f5d12b15119279184da2341fb943098803dc0dff247bd95a29048c58"
+},
+"conway/94/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3cbdac1529b4f7f8ece4d52ea915a8282b9a6ea0ef1f8f26d9a9540bc5234c0a"
+},
+"conway/94/spending": {
+"answer": {
+"data_sha256": "7a2b6eb334a8cd85907eb1424f2c741fd4420229e259335a8250fad347f29ca5",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "563645f35312890d4b4b30cc0eb5a75fa1ce91777291d189196740856754d7de"
+},
+"conway/94/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "a7fa3d111255ba45bf740991fe308e4a2881977fc9c743b618c1c75e37b756c2"
+},
+"conway/94/voting": {
+"answer": {
+"data_sha256": "ddf4f95681307c2cd743940765b2763877f396b08198dc7ebd7d1d081ea86e45",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "d9c388f14a9a4014b16060b73e1b3e1467c242f0388184e547535ebdfb247401"
+},
+"conway/98/certifying": {
+"answer": {
+"data_sha256": "7eeca126a2723e04de288dbcc5ef375ec8b4fd3971074ce7dd41d9d063093a58",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "fa2fd64da30c6e2138eacc87c0db961a0b7dba1c9fe40944720831bc207ac1ab"
+},
+"conway/98/ctx-as-v2": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "ae03b0816f85746f22d6f85cc2c6322e5ef360f8dd7786e44ba7240ab7f0186d"
+},
+"conway/98/ctx-index-1": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "fc2c153537304d7bd8970e72ac7ae66171e153f97267f08f1d3815ed1ccf3ff7"
+},
+"conway/98/ctx-no-redeemer": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "0ac70f330e2738d4609ac0009f5c0edbb4b5a49b7ad429e118a7b9eab7582c34"
+},
+"conway/98/donation-just-zero": {
+"answer": {
+"data_sha256": "961b751d332090e02d7c89731f9a8453aa0e63e57c055ec1d606600ac20f7d94",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "660b1ae47dcc3d06ed725bad95aca15c98d58ceff44d0061c07f6c0185ab0bed"
+},
+"conway/98/fee-as-value": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "74a6ce2597e67d82cf62fbf73bca796e196616c398ed3ac13a4c99811efc2e13"
+},
+"conway/98/info-extra-field": {
+"answer": {
+"data_sha256": "6fb13761c73db84876366dcd1b3281db745a63571b21ea0735457b6260d5fcbe",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "fd5a634bf3200c1af7a3f8c17d626733cfde3e8923bf6a033fb8f57cd5841607"
+},
+"conway/98/info-short": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "cf927eede623de1f9c1645e4f35670f2c9a618714622774ae580b3f8ae2387c0"
+},
+"conway/98/mint-with-zero-ada": {
+"answer": {
+"data_sha256": "40a3a70f0adefe19f3cf98aa7b6a35b80a7eab6b009ecb36d3a5f85c2051040b",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "bbe7787eaa270048d768c863f6c151f65fbd82cfb269ee39cee702a7df596822"
+},
+"conway/98/minting": {
+"answer": {
+"data_sha256": "a6e2c8795127fd3188287e6e1fee9ee4881f5a942ccc704246e6ec7ba14727b3",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "cef75daa3fc9e22202f08ccb5e04d9fbf6e8457ad927b9ec4125f14ea2e7d620"
+},
+"conway/98/proposing": {
+"answer": {
+"data_sha256": "6b6d09d1e5fd399c91afebe7d684f571226cd2de3370494f2c672d8e816441ae",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "51cbecf9d2e4ef30d8e1823b25521b23ecec798491e32544044b777566be9c71"
+},
+"conway/98/rewarding": {
+"answer": {
+"data_sha256": "3eb2b2f2359842c440b03d615635e457e8902311b76d318dbbd70308a4ede8df",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "f189ffdefd5124e8eb88a199996b5eefa389179613aef32b6e19d7e7e1be80dc"
+},
+"conway/98/script-info-as-purpose": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "160833efc1fc0c90b0dc149f1a2d3a240c899339fcce99575e1df68b70d6ed3f"
+},
+"conway/98/script-info-index-6": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "13e0cae51ebf35feb5ec174c2898f50cf7cc5b4c48fed253fdec09dffa124743"
+},
+"conway/98/spending": {
+"answer": {
+"data_sha256": "6fb13761c73db84876366dcd1b3281db745a63571b21ea0735457b6260d5fcbe",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "7a1f58953310e856060cdde4a60e2d43605add2f62b3b1be588cb8f19632b459"
+},
+"conway/98/txid-wrapped": {
+"answer": {
+"ok": true,
+"parsed": false
+},
+"request_sha256": "3e0a248661d1a16f7c0abed9b0c50744552deebfa16918ba3dbc22b007c714d0"
+},
+"conway/98/voting": {
+"answer": {
+"data_sha256": "0df1b214e21336254e4a9a2c79795484e5dd1f28d4f1d938998bc1eeb636e759",
+"ok": true,
+"parsed": true
+},
+"request_sha256": "032abc863ba74a2bec43cc202848c580806c0ddd4613a1e7495390431cb64f75"
+}
+},
+"oracle": {
+"image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+"target": "cardano-node 11.2.4"
+},
+"regenerate": "python -m vibe.tools.oracle.script_context_v3_vectors",
+"verdicts": {
+"certifying:True": 26,
+"ctx-as-v2:False": 26,
+"ctx-index-1:False": 26,
+"ctx-no-redeemer:False": 26,
+"donation-just-zero:True": 26,
+"fee-as-value:False": 26,
+"info-extra-field:True": 26,
+"info-short:False": 26,
+"mint-with-zero-ada:True": 26,
+"minting:True": 26,
+"proposing:True": 25,
+"rewarding:True": 24,
+"script-info-as-purpose:False": 26,
+"script-info-index-6:False": 26,
+"spending:True": 26,
+"txid-wrapped:False": 26,
+"voting:True": 26
+}
+}

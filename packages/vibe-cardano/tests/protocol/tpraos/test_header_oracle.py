@@ -10,7 +10,8 @@ one-detail mutations of them, at decoder versions 2 to 6):
 * accept exactly the bytes Haskell accepts, with the same ``bhHash``
   (Blake2b-256 of the original bytes, however they were written);
 * reject exactly the bytes Haskell rejects, with the same ``DecoderError``
-  constructor and, for a token-level failure, at the same byte offset.
+  constructor, for a token-level failure at the same byte offset, and with
+  the same whole text (Haskell's derived ``Show DecoderError``).
 
 Among the answers, the same at every version 2 to 6: the body and the header
 are ``decodeRecordNamed`` records, so an indefinite list is accepted and a
@@ -32,6 +33,7 @@ from vibe.cardano.binary.decoding import (
     DecoderErrorDeserialiseFailure,
     DecoderErrorLeftover,
     Version,
+    show_decoder_error,
 )
 from vibe.cardano.crypto.kes import CARDANO_KES_DEPTH, kes_verify
 from vibe.cardano.protocol.praos.header import kes_period
@@ -49,6 +51,11 @@ pytestmark = [pytest.mark.serialization, pytest.mark.golden]
 GOLDEN = Path(__file__).parents[1] / "golden" / "tpraos_header.oracle.jsonl"
 ROWS = [json.loads(line) for line in GOLDEN.read_text().splitlines() if line]
 FAILURE = re.compile(r'DecoderErrorDeserialiseFailure "BHeader" \(DeserialiseFailure (\d+) ')
+#: Rows whose verdict and offset are Haskell's but whose text is not: ``DecCBOR
+#: (OutputVRF v)`` reads a ``ByteArray`` (``decCBOR``, DecCBOR.hs:627-637), whose
+#: cborg failure is ``expected string``; vibe's ``CertifiedVRF.decode`` reads bytes
+#: (``expected bytes``). Held off in docs/development/milestones.md (M7.1.5).
+TEXT_ONLY = {"preview/eta_output_chunked"}
 GENESIS = json.loads(
     (
         header_corpus.REPO / "infra/preview-deploy/haskell-preview/config/shelley-genesis.json"
@@ -88,11 +95,15 @@ def test_vibe_verdict_is_haskells(row: dict) -> None:
     error = row["error"]
     if error.startswith("DecoderErrorLeftover"):
         assert kind == "Leftover", f"vibe {kind} {got!r}, Haskell {error}"
-        return
-    m = FAILURE.match(error)
-    assert m, error
-    assert kind == "DeserialiseFailure", f"vibe {kind} {got!r}, Haskell {error}"
-    assert got.offset == int(m.group(1)), f"vibe {got}, Haskell {error}"  # type: ignore[attr-defined]
+    else:
+        m = FAILURE.match(error)
+        assert m, error
+        assert kind == "DeserialiseFailure", f"vibe {kind} {got!r}, Haskell {error}"
+        assert got.offset == int(m.group(1)), f"vibe {got}, Haskell {error}"  # type: ignore[attr-defined]
+    # The whole error, as Haskell's derived ``Show DecoderError`` prints it (m7.1.1b),
+    # but for the rows in ``TEXT_ONLY``.
+    same = show_decoder_error(got) == error  # type: ignore[arg-type]
+    assert same != (row["id"] in TEXT_ONLY), (show_decoder_error(got), error)  # type: ignore[arg-type]
 
 
 def test_records_accept_indefinite_lists_at_every_version() -> None:

@@ -1,0 +1,13 @@
+{
+  "generator": "python -m vibe.tools.oracle.praos_header_replay_vectors",
+  "oracle": {
+    "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+    "ops": [
+      "load_snapshot",
+      "tick",
+      "protocol_ledger_view"
+    ],
+    "target": "cardano-node 11.2.4"
+  },
+  "views": 161
+}

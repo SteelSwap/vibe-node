@@ -1,6 +1,14 @@
 module = "m7.3.1"
 vnode = "VNODE-532"
 pr = 162
-state = "merged"
+state = "verified"
 closes = ["CDB-19", "CPH-21"]
-summary = "Dead consensus duplicates deleted: second PraosState/apply_header/leader_check (consensus/praos.py), chain_selection.py, the invented header checkpoints, and the consensus __init__ re-export hub, with the tests that only covered them."
+summary = "Dead consensus duplicates deleted: second PraosState/apply_header/leader_check (consensus/praos.py), chain_selection.py, the invented header checkpoints, and the consensus __init__ re-export hub, with the tests that only covered them. A deletion has no behaviour to diff with Haskell, so the card's acceptance is the grep gate, the full suite, the strict docs build and Elder's merge. The card's literal grep cannot stay empty (chain_selection is also the name of the ChainSel.chainSelection and initialChainSelection ports, and an unescaped consensus.praos matches the praos-header-replay vector paths), so the narrowed gate is a test, packages/vibe-cardano/tests/consensus/test_dead_code_gate.py: the two module files are gone, no import (absolute, relative or importlib) and no text file names either module, apply_header, validate_checkpoint, CHECKPOINT_MISMATCH and leader_check appear nowhere under packages, tests and infra, header_validation.py defines no Checkpoints, no third PraosState exists beside the legacy praos_state.py (VNODE-638) and its port in protocol/praos.py, and consensus/__init__.py imports and exports nothing. Haskell keeps one chain order (comparePraos, Praos/Common.hs:125-168) and a config-driven, block-number-keyed validateIfCheckpoint (HeaderValidation.hs:431-441), which m7.3.8a ports."
+
+[[evidence]]
+label = "PR #162 merged by Elder (62fa5a8e, 2026-12-21): full suite and mkdocs build --strict passed; the word-bounded gate was empty, the literal one matched only the ChainDB port of ChainSel.initialChainSelection (initial_chain_selection) and its test_chain_selection_* tests"
+url = "https://github.com/SteelSwap/vibe-node/pull/162"
+
+[[evidence]]
+label = "Narrowed grep gate as a test (7 checks; 8 mutants planted by the build and 10 by the review, each caught by at least one check): test_dead_code_gate.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.3.x-status-closeouts/packages/vibe-cardano/tests/consensus/test_dead_code_gate.py"

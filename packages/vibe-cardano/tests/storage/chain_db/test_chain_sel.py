@@ -47,7 +47,6 @@ from vibe.cardano.network.anchored_fragment import (
 from vibe.cardano.network.block import ORIGIN, AddBlock, Point, RollBack
 from vibe.cardano.network.blockfetch.consensus_interface import (
     ChainSelStarvationEndedAt,
-    ChainSelStarvationOngoing,
     initial_with_fingerprint,
 )
 from vibe.cardano.storage.chain_db import block_cache as BC
@@ -61,12 +60,9 @@ from vibe.cardano.storage.chain_db.api import (
     no_punishment,
 )
 from vibe.cardano.storage.chain_db.chain_sel import (
-    ChainSelCdb,
     add_block_async,
     chain_sel_sync,
     compare_chain_diffs,
-    get_current_chain,
-    get_tip_point,
     ignore_invalid,
     ignore_invalid_suc,
     initial_chain_selection,
@@ -80,7 +76,6 @@ from vibe.cardano.storage.chain_db.chain_sel_types import (
     AddedBlockToVolatileDB,
     AddedToCurrentChain,
     ChainSelStarvationEvent,
-    ChainVar,
     FallingEdgeWith,
     IgnoreBlockAlreadyInVolatileDB,
     IgnoreBlockOlderThanImmTip,
@@ -110,6 +105,8 @@ from vibe.cardano.storage.chain_db.chain_sel_types import (
 )
 from vibe.cardano.storage.chain_db.follower import ChainType
 from vibe.cardano.storage.chain_db.follower_impl import FollowerEnv, new_follower
+from vibe.cardano.storage.chain_db.query import get_current_chain, get_tip_point
+from vibe.cardano.storage.chain_db.types import ChainDbEnv
 from vibe.cardano.storage.immutable_db.api import BlockComponent
 from vibe.cardano.storage.immutable_db.chunks import simple_chunk_info
 from vibe.cardano.storage.immutable_db.impl import ImmutableDbArgs
@@ -193,22 +190,16 @@ class ChainDb:
         self.trace: list[Any] = []
         self.immutable: list[TestBlock] = []
         self.ldb = self._open_ledger_db()
-        self.env: FollowerEnv[TestBlock, TestHeader] = FollowerEnv(
-            self.imm, self.vol, unnest=_unnest
+        self.cdb: ChainDbEnv[TestBlock, TestHeader] = ChainDbEnv(
+            immutable_db=self.imm,
+            volatile_db=self.vol,
+            ledger_db=self.ldb,
+            unnest=_unnest,
+            top_level_config=self.cfg,
+            tracer=self.trace.append,
+            blocks_to_add_size=4,
         )
-        frag = AnchoredFragment.empty(ANCHOR_GENESIS)
-        self.cdb = ChainSelCdb(
-            cdb_immutable_db=self.imm,
-            cdb_volatile_db=self.vol,
-            cdb_ledger_db=self.ldb,
-            cdb_chain=ChainVar(self.env, InternalChain(frag, frag)),
-            cdb_tentative_state=Var(self.cfg.pipelining.initial_tentative_header_state()),
-            cdb_invalid=Var(initial_with_fingerprint({})),
-            cdb_top_level_config=self.cfg,
-            cdb_tracer=self.trace.append,
-            cdb_chain_sel_queue=new_chain_sel_queue(4),
-            cdb_chain_sel_starvation=Var(ChainSelStarvationOngoing()),
-        )
+        self.env: FollowerEnv[TestBlock, TestHeader] = self.cdb.follower_env
 
     def _open_vol(self) -> Any:
         return open_volatile_db(

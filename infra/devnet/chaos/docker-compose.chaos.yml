@@ -31,6 +31,15 @@
 # Nothing on the host changes at run time (no sudo, no host mount: the LazyFS
 # mount lives and dies in the container's own mount namespace).
 #
+# Images (infra/devnet/lib/host-run.sh): both builds carry the shipped
+# revision and the repository label dev.vibe-node.devnet.repository. The
+# label says which repository an untagged build was, for a long run's
+# dangling count: this file's vibe-relay builds vibe-devnet-chaos-vibe, but
+# its compose service name is the base file's vibe-relay, which builds
+# vibe-devnet-vibe-node. A long run tags both images <repo>:<commit12> as
+# well and keeps the 5 newest such tags; every run's teardown prints their
+# full IDs.
+#
 # Keyless only: neither service names a key flag (killcycle.sh checks the
 # argv before the first start, and vibe's startup line after it).
 
@@ -57,6 +66,7 @@ services:
         VIBE_IMAGE: vibe-devnet-vibe-node:${VIBE_DEVNET_IMAGE_TAG:-local}
       labels:
         org.opencontainers.image.revision: ${VIBE_DEVNET_REVISION:-}
+        dev.vibe-node.devnet.repository: vibe-devnet-chaos-vibe
     image: vibe-devnet-chaos-vibe:${VIBE_DEVNET_IMAGE_TAG:-local}
     environment:
       <<: *lazyfs-env
@@ -88,6 +98,7 @@ services:
         HASKELL_IMAGE: ${HASKELL_IMAGE:-vibe-node/haskell-oracle:11.2.4}
       labels:
         org.opencontainers.image.revision: ${VIBE_DEVNET_REVISION:-}
+        dev.vibe-node.devnet.repository: vibe-devnet-chaos-haskell
     image: vibe-devnet-chaos-haskell:11.2.4
     restart: "no"
     depends_on:

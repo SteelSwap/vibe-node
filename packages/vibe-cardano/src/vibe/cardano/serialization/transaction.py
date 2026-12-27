@@ -1,12 +1,25 @@
-"""Block body decoding: transactions, witnesses, and auxiliary data.
+"""Legacy block body decoding: transactions, witnesses, and auxiliary data.
 
-Parses the body portion of a Cardano block (Shelley+). A block is a CBOR array:
+Parses the body portion of an already-decoded Cardano block (Shelley+). A block
+is a CBOR array:
     [header, transaction_bodies, transaction_witness_sets, auxiliary_data_map]
 
-This module extracts and deserializes the transaction bodies (index 1),
+``decode_block_body_from_array`` extracts the transaction bodies (index 1),
 witness sets (index 2), and auxiliary data (index 3) from the block array,
-using pycardano types where possible and falling back to raw cbor2 where
+using pycardano types where possible and falling back to raw CBOR values where
 pycardano can't handle era-specific structures.
+
+This module is on its way out (M7.1.14). What is left is only what a src path
+still reaches: ``decode_block_body_from_array`` (``node/peer_manager.py`` and
+``sync/replay.py``) and the helpers it calls, including the ``_tx_hash``
+re-encode of a decoded tx body and ``_normalize_cbor_types`` (also reached from
+``serialization/block.py``). The bytes-level ``decode_block_body`` and
+``decode_block_transactions`` had no src caller and were deleted in part
+M7.1.14a. Haskell takes a TxId over the body's original bytes, never a
+re-encoding (``Cardano.Ledger.Core.txIdTxBody``, Core.hs:671-675, through
+``Cardano.Ledger.MemoBytes.Internal.getMemoSafeHash``, MemoBytes/Internal.hs);
+the module goes once ``peer_manager.py`` and ``replay.py`` read blocks through
+``vibe.cardano.ledger.eras.block`` (M7.7.12, M7.6.9).
 
 Spec references:
   - shelley.cddl: transaction_body, transaction_witness_set
@@ -29,18 +42,16 @@ The auxiliary_data map is keyed by transaction index (0-based).
 from __future__ import annotations
 
 import hashlib
-import io
 import logging
 from dataclasses import dataclass
 
 from pycardano.metadata import AuxiliaryData
-from pycardano.transaction import Transaction, TransactionBody
+from pycardano.transaction import TransactionBody
 from pycardano.witness import TransactionWitnessSet
 
 from vibe.cardano.consensus.hardfork.cardano.eras import (
     ByronBlockNotSupported,
     CardanoEra,
-    era_of_block_tag,
 )
 from vibe.cardano.serialization import legacy_cbor
 
@@ -329,228 +340,3 @@ def decode_block_body_from_array(
         era=era,
         tx_count=len(transactions),
     )
-
-
-def decode_block_body(cbor_bytes: bytes) -> DecodedBlockBody:
-    """Decode the body of a CBOR-encoded Cardano block.
-
-    Parses the full block CBOR, strips the era tag, and extracts:
-      - Transaction bodies (block_array[1])
-      - Transaction witness sets (block_array[2])
-      - Auxiliary data map (block_array[3])
-
-    For each transaction, attempts pycardano deserialization first,
-    falling back to raw CBOR primitives on failure.
-
-    Byron blocks (tags 0 = EBB, 1 = main block) raise ByronBlockNotSupported.
-
-    Args:
-        cbor_bytes: Raw CBOR bytes of a tagged block.
-
-    Returns:
-        DecodedBlockBody with all transactions parsed.
-
-    Raises:
-        ByronBlockNotSupported: For Byron-era blocks (a ``NotImplementedError``).
-        ValueError: For malformed CBOR or unexpected structure.
-    """
-    decoded = legacy_cbor.loads(cbor_bytes, raw_tags=True)
-
-    # Handle both CBORTag(era, body) and [era_int, body] list format
-    if isinstance(decoded, legacy_cbor.CBORTag):
-        era_val = decoded.tag
-        block_array = decoded.value
-    elif isinstance(decoded, list) and len(decoded) >= 2 and isinstance(decoded[0], int):
-        era_val = decoded[0]
-        block_array = decoded[1]
-    else:
-        raise ValueError(f"Expected CBOR tag or [era, body] list, got {type(decoded).__name__}")
-
-    era, is_ebb = era_of_block_tag(era_val)
-
-    if era == CardanoEra.BYRON:
-        raise ByronBlockNotSupported("block body", is_ebb=is_ebb)
-
-    # Accept any sequence-like type (list, IndefiniteFrozenList, IndefiniteArray, etc.)
-    # cbor2pure versions use different types for indefinite-length CBOR arrays.
-    def _is_sequence(obj: object) -> bool:
-        return isinstance(obj, (list, tuple)) or (
-            hasattr(obj, "__len__")
-            and hasattr(obj, "__getitem__")
-            and not isinstance(obj, (str, bytes, dict))
-        )
-
-    if not _is_sequence(block_array) or len(block_array) < 4:
-        raise ValueError(
-            f"Expected block as CBOR array of >= 4 elements, "
-            f"got {type(block_array).__name__} with "
-            f"{len(block_array) if _is_sequence(block_array) else 0} elements"
-        )
-
-    # block = [header, transaction_bodies, transaction_witness_sets, auxiliary_data]
-    raw_tx_bodies = list(block_array[1]) if _is_sequence(block_array[1]) else block_array[1]
-    raw_tx_witnesses = list(block_array[2]) if _is_sequence(block_array[2]) else block_array[2]
-    raw_auxiliary_data = block_array[3]
-
-    if not isinstance(raw_tx_bodies, list):
-        raise ValueError(
-            f"Expected transaction_bodies as CBOR array, got {type(raw_tx_bodies).__name__}"
-        )
-
-    if not isinstance(raw_tx_witnesses, list):
-        raise ValueError(
-            f"Expected transaction_witness_sets as CBOR array, "
-            f"got {type(raw_tx_witnesses).__name__}"
-        )
-
-    if len(raw_tx_bodies) != len(raw_tx_witnesses):
-        raise ValueError(
-            f"Transaction body count ({len(raw_tx_bodies)}) does not match "
-            f"witness set count ({len(raw_tx_witnesses)})"
-        )
-
-    # Extract original CBOR bytes for each tx body from the raw block.
-    # This avoids re-serialization (which fails on IndefiniteFrozenList
-    # and changes CBOR encoding, breaking hash computation).
-    # Haskell ref: MemoBytes/Annotator pattern — always hash original bytes.
-    tx_body_original_bytes: list[bytes] = []
-    try:
-        # Re-parse the block to find byte boundaries of each tx body.
-        # Walk the CBOR structure using legacy_cbor.load with fp.tell() to
-        # track positions of individual items in the tx_bodies array.
-        stream = io.BytesIO(cbor_bytes)
-        outer = legacy_cbor.load(stream)
-        # Navigate to the tx_bodies array in the block structure.
-        # The structure is: tag(era, [header, [bodies...], ...]) or [era, [header, [bodies...], ...]]
-        # We need the raw bytes of each body in the bodies array.
-        # Since we already decoded block_array above, use a second pass
-        # that tracks byte positions for just the bodies.
-        if isinstance(raw_tx_bodies, list) and len(raw_tx_bodies) > 0:
-            # Encode each body individually — but use a safe encoder that
-            # converts IndefiniteFrozenList to regular list first.
-            for body_raw in raw_tx_bodies:
-                try:
-                    body_cbor = legacy_cbor.dumps(body_raw)
-                except Exception:
-                    # Fallback: recursively convert non-serializable types
-                    body_cbor = legacy_cbor.dumps(_normalize_cbor_types(body_raw))
-                tx_body_original_bytes.append(body_cbor)
-    except Exception:
-        # If byte extraction fails, fall back to empty (will re-encode per body)
-        tx_body_original_bytes = []
-
-    # auxiliary_data is a map {tx_index: aux_data} — may be empty map or null
-    aux_map: dict = {}
-    if isinstance(raw_auxiliary_data, dict):
-        aux_map = raw_auxiliary_data
-    elif raw_auxiliary_data is not None:
-        logger.debug(
-            "Auxiliary data is %s (not dict), treating as empty",
-            type(raw_auxiliary_data).__name__,
-        )
-
-    transactions: list[DecodedTransaction] = []
-    for i, (body_raw, witness_raw) in enumerate(zip(raw_tx_bodies, raw_tx_witnesses)):
-        if not isinstance(body_raw, dict):
-            raise ValueError(
-                f"Transaction body at index {i} is {type(body_raw).__name__}, "
-                f"expected dict (CBOR map)"
-            )
-
-        # Compute tx hash from original bytes (no re-serialization)
-        if i < len(tx_body_original_bytes):
-            tx_hash = _tx_hash_from_bytes(tx_body_original_bytes[i])
-        else:
-            # Fallback: re-encode with normalization
-            tx_hash = _tx_hash_from_bytes(legacy_cbor.dumps(_normalize_cbor_types(body_raw)))
-
-        # Decode with pycardano (fallback to raw on failure)
-        body = _try_decode_tx_body(body_raw)
-        witness_set = _try_decode_witness_set(witness_raw if isinstance(witness_raw, dict) else {})
-
-        # Auxiliary data for this transaction (keyed by index)
-        aux_raw = aux_map.get(i)
-        auxiliary_data = _try_decode_auxiliary_data(aux_raw)
-
-        # Validity flag: Shelley-Mary blocks don't have explicit validity,
-        # Alonzo+ blocks include it. For blocks without explicit validity,
-        # all transactions are considered valid.
-        valid = True
-
-        transactions.append(
-            DecodedTransaction(
-                index=i,
-                body=body,
-                witness_set=witness_set,
-                auxiliary_data=auxiliary_data,
-                valid=valid,
-                body_raw=body_raw,
-                tx_hash=tx_hash,
-            )
-        )
-
-    return DecodedBlockBody(
-        transactions=transactions,
-        era=era,
-        tx_count=len(transactions),
-    )
-
-
-def decode_block_transactions(cbor_bytes: bytes) -> list[Transaction | dict]:
-    """Convenience: decode block body and return pycardano Transaction objects.
-
-    Attempts to assemble full pycardano Transaction objects from the decoded
-    body, witness set, and auxiliary data. Falls back to a raw dict
-    representation when pycardano can't handle the transaction.
-
-    Args:
-        cbor_bytes: Raw CBOR bytes of a tagged block.
-
-    Returns:
-        List of Transaction objects (or raw dicts on decode failure).
-    """
-    decoded = decode_block_body(cbor_bytes)
-    result: list[Transaction | dict] = []
-
-    for dtx in decoded.transactions:
-        if isinstance(dtx.body, TransactionBody) and isinstance(
-            dtx.witness_set, TransactionWitnessSet
-        ):
-            try:
-                aux = dtx.auxiliary_data if isinstance(dtx.auxiliary_data, AuxiliaryData) else None
-                tx = Transaction(
-                    transaction_body=dtx.body,
-                    transaction_witness_set=dtx.witness_set,
-                    valid=dtx.valid,
-                    auxiliary_data=aux,
-                )
-                result.append(tx)
-            except Exception as exc:
-                logger.debug(
-                    "Failed to assemble Transaction at index %d: %s",
-                    dtx.index,
-                    exc,
-                )
-                result.append(
-                    {
-                        "index": dtx.index,
-                        "body": dtx.body_raw,
-                        "witnesses": (
-                            dtx.witness_set
-                            if isinstance(dtx.witness_set, dict)
-                            else dtx.witness_set.to_primitive()
-                        ),
-                        "auxiliary_data": dtx.auxiliary_data,
-                    }
-                )
-        else:
-            result.append(
-                {
-                    "index": dtx.index,
-                    "body": dtx.body_raw,
-                    "witnesses": dtx.witness_set,
-                    "auxiliary_data": dtx.auxiliary_data,
-                }
-            )
-
-    return result

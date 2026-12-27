@@ -316,4 +316,4 @@ def test_language_not_available_before_its_protocol_version() -> None:
 @pytest.mark.devnet
 def test_devnet_script_data_hash_agrees_with_haskell() -> None:
     """A Plutus tx accepted by the devnet's Haskell nodes has the integrity hash vibe computes."""
-    raise NotImplementedError("owned by m7.5.10 (devnet Plutus transactions)")
+    raise NotImplementedError("held: the live devnet battery (M7.0.6 with M7.5.10)")

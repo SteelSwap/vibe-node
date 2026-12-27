@@ -10,7 +10,8 @@ one-detail mutations of them, at decoder versions 7, 9 and 12):
 * accept exactly the bytes Haskell accepts, with the same ``headerHash``
   (Blake2b-256 of the original bytes, however they were written);
 * reject exactly the bytes Haskell rejects, with the same ``DecoderError``
-  constructor and, for a token-level failure, at the same byte offset.
+  constructor, for a token-level failure at the same byte offset, and with
+  the same whole text (Haskell's derived ``Show DecoderError``).
 
 Among the answers: below version 12 an indefinite-length header or body is
 rejected by ``RecD`` before any field is read; a CBORGroup (the OCert and the
@@ -31,6 +32,7 @@ from vibe.cardano.binary.decoding import (
     DecoderErrorDeserialiseFailure,
     DecoderErrorLeftover,
     Version,
+    show_decoder_error,
 )
 from vibe.cardano.crypto.kes import CARDANO_KES_DEPTH, kes_verify
 from vibe.cardano.protocol.praos.header import (
@@ -80,11 +82,13 @@ def test_vibe_verdict_is_haskells(row: dict) -> None:
     error = row["error"]
     if error.startswith("DecoderErrorLeftover"):
         assert kind == "Leftover", f"vibe {kind} {got!r}, Haskell {error}"
-        return
-    m = FAILURE.match(error)
-    assert m, error
-    assert kind == "DeserialiseFailure", f"vibe {kind} {got!r}, Haskell {error}"
-    assert got.offset == int(m.group(1)), f"vibe {got}, Haskell {error}"  # type: ignore[attr-defined]
+    else:
+        m = FAILURE.match(error)
+        assert m, error
+        assert kind == "DeserialiseFailure", f"vibe {kind} {got!r}, Haskell {error}"
+        assert got.offset == int(m.group(1)), f"vibe {got}, Haskell {error}"  # type: ignore[attr-defined]
+    # The whole error, as Haskell's derived ``Show DecoderError`` prints it (m7.1.1b).
+    assert show_decoder_error(got) == error  # type: ignore[arg-type]
 
 
 # Accepted non-canonical encodings of the KES-signed preview header: the hash

@@ -19,9 +19,9 @@ and the ledger-core records (:mod:`vibe.cardano.ledger.core.address`,
 | :func:`trans_coin_to_value`, :func:`trans_data_pair`, :func:`trans_ex_units` | ``transCoinToValue``, ``transDataPair``, ``transExUnits`` (:192-200) |
 | :func:`trans_epoch_no`, :func:`trans_datum` | ``transEpochNo`` (:221-222), ``transDatum`` (:227-228) |
 
-Not ported here: the PlutusV3 ones (``transBoundedRational``,
-``transCoinToLovelace``, ``transEpochInterval``) and ``exBudgetToExUnits`` belong to
-module 5.9b and the evaluator (5.10).
+| :func:`trans_bounded_rational`, :func:`trans_coin_to_lovelace`, :func:`trans_epoch_interval` | ``transBoundedRational`` (:119-120), ``transCoinToLovelace`` (:207-208), ``transEpochInterval`` (:213-214): the PlutusV3 ones (module 5.9b) |
+
+Not ported here: ``exBudgetToExUnits`` belongs to the evaluator (5.10).
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ from vibe.cardano.core_types import (
     TxId,
     TxIn,
     ledger_api_v1,
+    ledger_api_v3,
 )
 from vibe.cardano.ledger.core.address import (
     AccountAddress,
@@ -68,11 +69,14 @@ __all__ = [
     "system_start_posix_seconds",
     "trans_account_address",
     "trans_addr",
+    "trans_bounded_rational",
+    "trans_coin_to_lovelace",
     "trans_coin_to_value",
     "trans_cred",
     "trans_data_hash",
     "trans_data_pair",
     "trans_datum",
+    "trans_epoch_interval",
     "trans_epoch_no",
     "trans_ex_units",
     "trans_key_hash",
@@ -202,17 +206,21 @@ def system_start_posix_seconds(system_start: object) -> Fraction:
     """The POSIX time of a ``SystemStart``, in exact seconds.
 
     ``system_start`` is a :class:`~vibe.cardano.consensus.blockchain_time.SystemStart`
-    (an aware UTC ``datetime``, microsecond resolution), or the POSIX seconds
-    themselves as an ``int`` or ``Fraction``: Haskell's ``UTCTime`` has no year
-    limit, Python's ``datetime`` stops at 9999, and the translation goldens use a
-    system start in the year 55348 (``posixSecondsToUTCTime 1684445839000``,
+    (an aware UTC ``datetime``, microsecond resolution), that aware ``datetime``
+    itself (the ledger's ``Globals.system_start``, which keeps Haskell's
+    ``systemStart :: SystemStart`` unwrapped: base_types.Globals, and so what
+    LEDGERS and the mempool hand ``mkStAnnTx``), or the POSIX seconds themselves
+    as an ``int`` or ``Fraction``: Haskell's ``UTCTime`` has no year limit,
+    Python's ``datetime`` stops at 9999, and the translation goldens use a system
+    start in the year 55348 (``posixSecondsToUTCTime 1684445839000``,
     TranslatableGen.hs). See ``docs/specs/gaps/plutus.md``.
     """
     if isinstance(system_start, (int, Fraction)):
         return Fraction(system_start)
     from datetime import UTC, datetime
 
-    delta = system_start.utc - datetime(1970, 1, 1, tzinfo=UTC)  # type: ignore[attr-defined]
+    utc = system_start if isinstance(system_start, datetime) else system_start.utc  # type: ignore[attr-defined]
+    delta = utc - datetime(1970, 1, 1, tzinfo=UTC)
     micros = (delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds
     return Fraction(micros, 1_000_000)
 
@@ -300,3 +308,26 @@ def trans_datum(d: Data | PlutusData) -> ledger_api_v1.Datum:
     from vibe.cardano.ledger.core.plutus.data import Data, un_data
 
     return PV1.Datum(un_data(d) if isinstance(d, Data) else d)
+
+
+# --- the PlutusV3 helpers (TxInfo.hs:119-120, 207-214) ------------------------------
+
+
+def trans_bounded_rational(r: object) -> ledger_api_v3.Rational:
+    """``transBoundedRational = PV3.fromHaskellRatio . unboundRational`` (TxInfo.hs:119-120).
+
+    ``unboundRational`` is already reduced with a positive denominator, so
+    ``fromHaskellRatio`` keeps numerator and denominator as they are.
+    """
+    q = r.unbound_rational()  # type: ignore[attr-defined]
+    return ledger_api_v3.Rational(q.numerator, q.denominator)
+
+
+def trans_coin_to_lovelace(coin: int) -> ledger_api_v1.Lovelace:
+    """``transCoinToLovelace (Coin c) = PV1.Lovelace c`` (TxInfo.hs:207-208)."""
+    return PV1.Lovelace(int(coin))
+
+
+def trans_epoch_interval(interval: object) -> int:
+    """``transEpochInterval = toInteger . unEpochInterval`` (TxInfo.hs:213-214)."""
+    return int(interval.un_epoch_interval)  # type: ignore[attr-defined]

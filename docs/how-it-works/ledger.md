@@ -19,7 +19,7 @@ When a transaction arrives, the ledger runs it through a gauntlet of checks:
 - **Do the inputs exist?** Every UTxO being consumed must actually exist and not have been spent already.
 - **Are the signatures valid?** The owner of each input must have signed the transaction.
 - **Does the balance add up?** Total inputs must equal total outputs plus the fee. No ADA can appear or vanish.
-- **Is the fee sufficient?** The fee must meet the minimum required by the current protocol parameters: a fixed part, a price per byte of the transaction, the price of the script execution budgets it declares, and, since Conway, a fee for the reference scripts it uses. That last fee gets dearer by tiers: every 25,600 bytes of reference script the price per byte goes up by a factor of 1.2, and the total is rounded down only once, at the end. The size that counts is the size of the bytes the transaction arrived with (without its is-valid flag), never a re-encoding. Every output must also hold a minimum amount of ADA: 160 bytes of overhead plus the output's own size, times the per-byte price. vibe-node's fee, size and minimum-ADA arithmetic is checked against the numbers the Haskell node reported for 500 test transactions.
+- **Is the fee sufficient?** The fee must meet the minimum required by the current protocol parameters: a fixed part, a price per byte of the transaction, the price of the script execution budgets it declares, and, since Conway, a fee for the reference scripts it uses. That last fee gets dearer by tiers: every 25,600 bytes of reference script the price per byte goes up by a factor of 1.2, and the total is rounded down only once, at the end. The size that counts is the size of the bytes the transaction arrived with (without its is-valid flag), never a re-encoding. Every output must also hold a minimum amount of ADA: 160 bytes of overhead plus the output's own size, times the per-byte price. vibe-node's fee, size and minimum-ADA arithmetic is checked against the numbers the Haskell ledger reported for 500 test transactions, for 908 real preview transactions (every one's minimum fee is the Haskell ledger's), for reference scripts on both sides of every 25,600-byte tier up to the 200 KiB limit, and for outputs with tokens, inline datums and reference scripts. One subtlety: the output check measures an output's bytes as they arrived, while the "minimum ADA of this output" helper wallets use (`getMinCoinTxOut`) re-encodes the output first, so an output written in an unusual but valid way can get two different answers.
 - **Are native tokens balanced?** If the transaction involves tokens (NFTs, fungible tokens), those must balance too.
 - **Do scripts pass?** If any input is locked by a smart contract, that contract must approve the spend (see [Script Evaluation](plutus.md)). The simplest scripts, native scripts, are just rules about signatures and time: "signed by this key", "all of", "any of", "at least m of" these rules, "not before slot s", "not after slot s". The time rules are judged against the transaction's own validity interval, not against the slot the node happens to be at: a "not before slot s" rule holds only if the transaction itself says it is invalid before some slot at or after s; a transaction with no such lower bound never satisfies it, however late it is submitted. Only ordinary key witnesses count as signatures. The scripts a transaction must run are found by position: each certificate, proposal, withdrawal, vote or input that needs a script gets the index it has among all items of its kind, and that index is how a redeemer points at it.
 - **Is it on time?** A transaction may say "not valid before slot a" and "not valid from slot b on"; the slot it is applied in must fall inside that window.
@@ -125,6 +125,51 @@ flowchart LR
     Pn --> B1["next boundary:<br/>enact the result"]
 ```
 
+## How the Ledger Runs Smart Contracts
+
+Scripts are checked in two phases. Phase 1 is everything above: signatures, balance,
+fees, native scripts, and that every Plutus script the transaction needs is present with
+a redeemer. Only a transaction that passes phase 1 gets phase 2, which runs its Plutus
+scripts. This is the job of a rule called **UTXOS**, ported from the Haskell node
+(Conway's `Rules/Utxos.hs`, Babbage's and Alonzo's beneath it):
+
+```mermaid
+flowchart TB
+    T["transaction<br/>(passed phase 1)"] --> C["collect: for each script the transaction needs,<br/>its redeemer, cost model and the context the script sees"]
+    C -->|a script cannot be prepared| CE["rejected: CollectErrors"]
+    C --> F{"the transaction's own<br/>is-valid flag"}
+    F -->|true| R1["run the scripts"]
+    F -->|false| R2["run the scripts"]
+    R1 -->|all pass| OK1["accepted: inputs spent,<br/>outputs created, fee paid"]
+    R1 -->|one fails| X1["rejected: the flag said true<br/>(ValidationTagMismatch)"]
+    R2 -->|one fails| OK2["accepted: only the collateral is spent<br/>(and its return output created)"]
+    R2 -->|all pass| X2["rejected: the flag said false<br/>(ValidationTagMismatch)"]
+```
+
+Every transaction declares up front whether its scripts will pass. A transaction that
+says "they fail", and whose scripts do fail, still goes on the chain, but all it does is
+hand over its collateral: that is how the block producer gets paid for running scripts
+that failed. A transaction whose flag is wrong either way is rejected.
+
+The collect step can fail before any script runs. Examples: no cost model for the
+script's language, or a transaction feature the script's language cannot see. A Plutus
+V1 or V2 script cannot see an inline datum (V1), a vote, a proposal, a treasury donation
+or a Conway-only certificate. Since protocol version 11 a V3 script also rejects an input
+that is both spent and referenced. Each case gets its own error, and vibe-node gives the
+same error as the Haskell node, in the same order, with the same bytes. The script context is built
+lazily, as in the Haskell node: when a block's transactions are replayed without
+validation, no context is built at all.
+
+The evidence: 42 Plutus transactions, each judged at protocol versions 10 and 11 by the
+pinned Haskell 11.2.4 ledger. 34 of them agree byte for byte with vibe-node, both the
+accepted state and the rejection. In the other 8 a script fails although the transaction
+said it would pass. There the verdict, the failing script and the full script context
+are Haskell's too; only the human-readable text of the error is still being ported. The
+Haskell ledger's own unit tests for this rule (its "Imp" `UtxosSpec` for Conway and
+Babbage) are transcribed as well, and every case passes. The phase-2 cases run the
+script rule alone. The collateral and input-overlap cases run the whole UTXO rule. The
+guardrail-script cases run whole transactions through the ledger's transaction rule.
+
 ## The Ledger State
 
 Everything the rules need to judge the next block lives in one structure, the
@@ -188,8 +233,68 @@ Two checks against the Haskell node: the exact numbers of the Shelley test suite
 PoolLifetime example (Alice's leader reward of 11,654,787,878 lovelace and Bob's member
 reward of 1,038,545,454), and, for six pools on two devnets, the per-pool reward
 information and all 600 likelihood weights the 11.2.4 ledger oracle computed, byte for
-byte. Running the calculation across the epoch and paying the rewards out are the next
-modules (M7.4.15 and M7.4.23).
+byte. Paying a finished reward update out at the epoch boundary is ported (M7.4.23a,
+below), and so is running the calculation across the epoch (M7.4.15b, next).
+
+### The rewards timeline: the reward pulser
+
+Computing every delegator's reward in one go would make one block pay for a few seconds
+of work on mainnet. The Haskell node spreads it over the epoch instead, with a
+**reward pulser** (`Cardano.Ledger.Shelley.LedgerState.PulsingReward` and the RUPD rule,
+ported in M7.4.15b: `ledger/eras/shelley/pulsing_reward.py` and
+`ledger/eras/shelley/rules/rupd.py`). The ledger state carries the calculation in its
+`nesRu` field, and every tick moves it along:
+
+```mermaid
+timeline
+    title One epoch of the reward calculation (devnet numbers in brackets)
+    section Too early
+        First 4k/f slots : nesRu is empty : the randomness is not settled yet [slots 1000-1400]
+    section Just right
+        First tick past 4k/f : startStep fixes the pots, every pool's reward and likelihood, the leader rewards [1417]
+        Every later tick : pulseStep rewards the next ceil(delegators / 4k) delegators [1419, 1432, 1451]
+        First tick after the last delegator : pulseStep completes the update [1462]
+    section Too late
+        Past 8k/f, if still pulsing : completeStep rewards everyone left at once [from 1800]
+    section Epoch boundary
+        First slot of the next epoch : NEWEPOCH completes a still-pulsing update, then pays it out [1500, 1519]
+```
+
+- **Too early.** For the first `4k/f` slots of an epoch nothing happens: the reward
+  update depends on the epoch's randomness, and until then it is not stable.
+- **Start** (`startStep`). On the first tick past that point the node fixes everything
+  that does not depend on individual delegators: how much leaves the reserves (scaled by
+  how many blocks the pools made against how many were expected), the treasury's cut,
+  each pool's reward information and ranking likelihood, and each pool's leader reward.
+  It also sets the **pulse size**: the number of delegators to reward per tick, chosen so
+  that the whole go snapshot is done within `4k` ticks.
+- **Pulse** (`pulseStep`). Each later tick takes the next pulse's worth of delegators
+  from the go snapshot, in order, and adds their member rewards to the running answer.
+  The answer is persistent: a new pulse adds to it without copying what is there.
+- **Complete** (`completeStep`, `completeRupd`). When the pulser runs out of delegators,
+  when the epoch is `8k/f` slots in, or at the boundary at the latest, the rest is done
+  at once and the result becomes a finished **reward update**: the moves of the reserves,
+  the treasury and the fee pot, each account's rewards, and the new pool rankings. At
+  the boundary NEWEPOCH pays it out (below).
+
+**Memory.** The delegators the pulser still has to reward are the go snapshot itself,
+which lives in the node's state store (SQLite). A pulse reads its few rows and nothing
+else, so the pulser never holds the whole delegator list. When a saved ledger state
+with a running pulser is loaded, the pulser's own copy goes into the store too. Measured
+with Python's `tracemalloc` on a synthetic update (`tests/benchmark/test_bench_rupd_pulser.py`):
+decoding 400,000 delegators into ordinary Python objects keeps 139 MiB (364 bytes a
+delegator, with a 293 MiB peak); decoding them into the store keeps 0.3 MiB (3.1 MiB
+peak) at both 100,000 and 400,000 delegators, and one pulse peaks at 0.7 MiB.
+
+**Checked against the Haskell node.** The 11.2.4 ledger oracle applied a real devnet
+chain block by block and recorded the reward update after each block: started at 1417,
+pulsed at 1419, 1432 and 1451, complete from 1462 and paid out at the boundary
+(`tests/conformance/vectors/ledger/rupd/`). vibe's own pulser, carried from block to
+block, matches Haskell's update byte for byte after every block, and after the boundary
+every account balance, the pots and the pool rankings match too. A finished update
+recorded from Haskell's pulser re-encodes byte for byte. The three reward updates of the
+Shelley test suite's PoolLifetime example (`rewardUpdateEx4`, `Ex6`, `Ex8`) come out
+exactly.
 
 ## The First Ledger State: Genesis
 
@@ -234,22 +339,67 @@ succeed it gives Haskell's pool distribution and mark snapshot exactly.
 
 ## The Epoch Boundary
 
-At the first block of a new epoch, the ledger takes a new stake snapshot, retires the
-pools whose time is up, and carries out governance. Consensus decides who may make blocks
-from the result. vibe runs the same rules as the Haskell ledger, in the same order. Each
-rule is a port of the Haskell rule, with the same name:
+At the first block of a new epoch, the ledger closes the books on the old one. It pays
+out the rewards, takes a new stake snapshot, retires the pools whose time is up, carries
+out the governance decisions of the epoch that ended, and switches to the new protocol
+parameters. Consensus decides who may make blocks from the result. vibe runs the same
+rules as the Haskell ledger, in the same order. Each rule is a port of the Haskell rule,
+with the same name.
+
+The boundary starts in **TICK**, which runs before every block. Once the slot is within two
+stability windows of the end of the epoch, TICK fixes ("solidifies") the parameters
+the next epoch will use. Then it runs **NEWEPOCH** with the epoch of the block's slot.
+NEWEPOCH does the boundary work only when that epoch is the one right after the last
+epoch it saw. At every other tick it does one small step of the DRep pulser (the DRep
+stake count that is spread over the epoch) and renews its prediction of the next
+parameters. After NEWEPOCH, TICK adopts the genesis delegations whose slot has come
+(the latest one per genesis key), and last it runs **RUPD**, the reward-update step.
+RUPD waits until the randomness stabilisation window (4k/f slots) of the epoch has
+passed, then spreads the reward calculation over the remaining blocks of the epoch.
+
+"Two stability windows before the end of the epoch" is the *point of no return*:
+the first slot of the next epoch less 2 × 3k/f slots, never below slot 0. The epoch
+of a slot, and the first slot of an epoch, always come from the hard fork
+combinator's era history (`EpochInfo`), never from dividing by one epoch length: on
+preprod and mainnet the Byron epochs are a different size from the Shelley ones. On
+a devnet with short epochs two stability windows can reach back before the start of
+the epoch, so there every slot is past the point of no return. A tick further ahead
+than the era history knows fails, in vibe as in Haskell, with a "past the horizon"
+error.
 
 ```mermaid
 flowchart TD
-    T["First block of epoch e"] --> N["NEWEPOCH"]
-    N --> RU["Apply the reward update<br/>(rewards of epoch e-2)"]
-    RU --> E["EPOCH"]
-    E --> S["SNAP<br/>new mark from the instant stake;<br/>mark becomes set, set becomes go"]
-    S --> P["POOLREAP<br/>promote re-registered pool parameters;<br/>retire the pools of epoch e"]
-    P --> G["RATIFY / ENACT results<br/>(governance)"]
-    G --> PD["nesPd = the old mark's pool distribution<br/>(what consensus reads this epoch)"]
+    T["TICK, before each block<br/>solidify next epoch's parameters<br/>once past the point of no return"] --> N{"NEWEPOCH<br/>is epoch e the last epoch + 1?"}
+    N -- "no: same epoch, or a jump" --> NB["One pulse of the DRep pulser,<br/>then predictFuturePParams (lazy)"]
+    N -- "yes" --> RU["Apply the reward update<br/>treasury, reserves, fees, registered balances;<br/>rewards of deregistered accounts to the treasury"]
+    RU --> E1
+    subgraph EPOCH["EPOCH, in Haskell order"]
+        E1["1. SNAP: new mark from the instant stake;<br/>mark becomes set, set becomes go"] --> E2["2. POOLREAP: promote new pool parameters;<br/>retire the pools of epoch e, refund deposits"]
+        E2 --> E3["3. Finish the DRep pulser started a boundary ago:<br/>RATIFY's result says what is enacted"]
+        E3 --> E4["4. Pay enacted treasury withdrawals<br/>to registered accounts"]
+        E4 --> E5["5. Remove enacted, expired<br/>and superseded proposals"]
+        E5 --> E6["6. New committee and constitution;<br/>rotate the parameters: prev = cur, cur = next"]
+        E6 --> E7["7. Refund the removed proposals' deposits<br/>(to the treasury if the account is gone)"]
+        E7 --> E8["8. Dormant-epoch counter;<br/>hot keys kept for committee members only"]
+        E8 --> E9["9. Donations and unclaimed deposits<br/>to the treasury"]
+        E9 --> E10["10. Recompute the deposit pot;<br/>clear the donations"]
+        E10 --> E11["11. HARDFORK if the protocol version changed:<br/>v10 rebuilds DRep delegations, v11 counts VRF keys"]
+        E11 --> E12["12. Start a fresh DRep pulser,<br/>then predictFuturePParams (lazy)"]
+    end
+    E12 --> PD["nesPd = the previous mark's pool distribution<br/>(what consensus reads this epoch)"]
+    PD --> AG["Adopt the genesis delegations that are due"]
+    NB --> AG
+    AG --> RP{"RUPD: past the first 4k/f slots of the epoch?"}
+    RP -- "no" --> RN["No reward update yet"]
+    RP -- "yes" --> RW["Start, step or complete the reward calculation<br/>(the reward pulser)"]
 ```
 
+- **The reward update** (`updateRewards`, `applyRUpdFiltered`) is the one the reward
+  calculation finished during the epoch. The treasury and reserves move by their
+  deltas, the fee pot by its delta, and each registered account's rewards are added
+  to its balance. Rewards of an account that was deregistered in the meantime go to the
+  treasury. The update is either absent, finished, or still being computed
+  ("pulsing"); a pulsing one is completed first (`completeRupd`), then paid out.
 - **SNAP** (`snapTransition`) builds the new *mark* snapshot from every registered,
   delegating credential's stake: its ADA in outputs plus its reward balance. For each pool
   it records the pool's stake and its share of the total, as an exact fraction. The old
@@ -261,17 +411,232 @@ flowchart TD
   Delegations to it are cleared. The snapshot just taken still holds the pool, so it
   keeps its place in the leader schedule for two more epochs. Haskell's tests check the
   same lag.
+- **Governance.** The DRep pulser started at the previous boundary is finished, and
+  its RATIFY result lists what is enacted and what expired. Enacted treasury
+  withdrawals are paid, but only to registered accounts; the rest stays in the
+  treasury. Enacted, expired and superseded proposals leave the proposal tree, and
+  their deposits go back to the return account, or to the treasury if that account is
+  gone. The committee and constitution come from the enacted state. If no proposal can
+  still be voted on, the **dormant-epoch** counter goes up (those epochs are later
+  added to the DReps' expiry, so DReps do not expire while there is nothing to vote on). Hot-key authorizations are kept only for committee
+  members, expired members included; with no committee, all are dropped.
+- **Parameters rotate.** The new current parameters are the solidified update if there
+  is one, else the old current ones; the old current ones become the previous ones; the
+  prediction is reset. The donations of the epoch move to the treasury, and the
+  deposit pot is recomputed from what is owed (stake, pool, DRep and proposal
+  deposits).
+- **HARDFORK** runs when the rotation changed the protocol version, and only then.
+  Entering version 10 (the end of the bootstrap phase) rebuilds every DRep's list of
+  delegators from the accounts: an account delegating to a DRep that is not registered
+  loses that delegation, and stale entries left by the bootstrap-phase delegation rule
+  are dropped. Entering version 11 records each pool's VRF key in the table that, from
+  then on, stops two pools from sharing one. Haskell 11.2.4 adds these counts on top
+  of whatever the table already holds and counts a pool's pending re-registration key
+  even when it is the same key, and vibe does exactly the same, rather than a
+  "corrected" count that would make a block or transaction verdict differ later. A
+  minor-version bump within 10 or 11 runs the step again. Any other version (the move
+  to the next era, Dijkstra, included) changes nothing here; crossing into Dijkstra
+  stops vibe loudly in the hard fork combinator instead.
+- **A fresh DRep pulser** starts over the new state, to be pulsed one slice of accounts
+  per block during the epoch and finished at the next boundary.
 - **`nesPd`**, the pool distribution consensus uses for the leader check, is the pool
   distribution of the *previous* mark. Stake therefore counts for leader election two
   epochs after the snapshot. A pool appears in it only if someone delegates to it, even
   with zero stake. A pool with no delegators is left out, as in Haskell.
 
-These rules are checked against the 11.2.4 Haskell ledger on five real devnet
-boundaries, three of them in a row on one chain. Vibe's snapshots, pool distribution and
-pool state match Haskell's value for value and byte for byte, with no tolerance
+**Why `nesPd` lags one epoch.** NEWEPOCH reads `nesPd` from the state *before* EPOCH:
+it is the mark SNAP built one boundary earlier, which this boundary's SNAP turns into the
+set snapshot. The specification computes the pool distribution of the new set; Haskell
+keeps the one it already computed for the mark (ADR-7), and its source records that
+the two are equal. vibe takes the same value from the same place.
+
+**The second lag (ledger issue 5014).** The fresh DRep pulser counts stake-pool votes
+with the *new* mark's pool distribution, which SNAP took before POOLREAP refunded the
+retired pools' deposits. Its DRep side reads the accounts after the refunds. So for one
+epoch an account that just got a pool deposit back has it in its DRep voting stake but
+not in its pool's voting stake. Haskell's own test suite reproduces this (the Conway `SnapSpec` cases
+named "Reproduces #5014"), and vibe's transcription of that test gives the same
+difference: exactly one pool deposit.
+
+**The parameter prediction stays lazy.** Through the epoch the ledger holds a guess of
+the next epoch's parameters (`predictFuturePParams`). The guess depends on RATIFY's
+result, and that exists only once the DRep pulser is finished. Haskell stores the guess
+as an unevaluated value: nothing computes it until TICK solidifies it, two stability
+windows before the end of the epoch, or until the state is written to disk. Working it
+out at once would finish the pulser (a walk over every account, then RATIFY) at every
+block, millions of accounts per block on mainnet. vibe's `PotentialPParamsUpdate` is a
+computed-once value in the same way, so the guess is worked out at the same moment as
+in Haskell, and only once.
+
+These rules are checked against the 11.2.4 Haskell ledger on nine boundaries: five real
+devnet boundaries, three of them in a row on one chain, and four edited ones
+(retirements, promotions and refunds, pools with no stake or no delegators, and a
+64-bit wrap-around). Vibe's snapshots, pool distribution and pool state
+match Haskell's value for value and byte for byte, with no tolerance
 ([epoch-boundary vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/epoch-boundary)).
-The reward update, governance and the rest of NEWEPOCH are separate modules (M7.4.14 to
-M7.4.23).
+The whole EPOCH rule reproduces Haskell's post-boundary state on the same nine
+boundaries, in memory and on the state store: with the governance state decoded, the
+whole post-boundary ledger state is Haskell's, byte for byte. Four more edited boundaries change the protocol
+version (9 to 10 and 10 to 10.1 over inconsistent DRep delegations, 10 to 11 and 11 to
+11.1 over existing VRF counts); there vibe's whole delegation and pool state equals
+Haskell's byte for byte, the double counting included
+([hard-fork vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/epoch-boundary-hardfork)).
+Haskell's own epoch-boundary and hard-fork tests are transcribed too.
+
+TICK as a whole is checked on all of those boundaries and on nine more ticks the
+11.2.4 ledger made at chosen slots: inside an epoch, at the last slot before the
+reward window, across a boundary deep into the next epoch, and on edited states where
+a pending parameter update is solidified (to new parameters, or to none) and where
+four future genesis delegations, two for one key, come due at three different slots
+([tick vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/tick)).
+A tick two epochs ahead of the devnet state at slot 1349 fails in Haskell's ledger
+with "past the horizon", and in vibe's too.
+
+**Forecasting the ledger view (TICKF).** To check the headers of blocks that are
+ahead of its ledger, consensus needs the pool distribution and the protocol
+parameters at a later slot. TICKF is a reduced tick for that: it solidifies the
+parameters at the point of no return, and at the next epoch's boundary it only
+installs the mark's pool distribution as `nesPd` and rotates the parameters. It skips
+SNAP, POOLREAP, governance, HARDFORK, the reward update and the genesis delegations,
+because the ledger view reads none of their results. A block that relied on a wrong
+forecast would still fail in TICK when it is applied. vibe's forecast of the devnet
+ledger view at every slot of the recorded range, before and after the boundary,
+equals the Haskell node's `ledgerViewForecastAt`.
+
+### Ratification: which proposals pass
+
+When the DRep pulser finishes, it runs **RATIFY** over every live proposal, in a fixed
+order: no-confidence motions first, then committee updates, new constitutions, hard
+forks, parameter changes, treasury withdrawals and info actions last; proposals of the
+same kind keep the order they were submitted in. RATIFY walks that list once, carrying
+an *enact state* (the committee, constitution, parameters, treasury and the last
+enacted proposal of each kind). Each proposal is checked against the enact state as it
+stands at that point, so a parameter change enacted earlier in the list changes the
+thresholds the later ones are measured against.
+
+```mermaid
+flowchart TD
+    S["Next proposal in priority order"] --> P{"Does it build on the last<br/>enacted proposal of its kind?"}
+    P -- no --> X
+    P -- yes --> T{"New committee terms within<br/>committeeMaxTermLength?"}
+    T -- no --> X
+    T -- yes --> D{"Has a delaying action<br/>already been enacted?"}
+    D -- yes --> X
+    D -- no --> W{"Withdrawals fit<br/>in the treasury?"}
+    W -- no --> X
+    W -- yes --> V{"Committee, DReps and pools<br/>each meet their threshold?"}
+    V -- no --> X
+    V -- yes --> E["ENACT: apply it to the enact state<br/>(parameters, version, committee,<br/>constitution, withdrawals)"]
+    E --> DL["Delaying action? (no-confidence, committee,<br/>constitution, hard fork): stop enacting this epoch"]
+    DL --> S
+    X{"Expired?<br/>gasExpiresAfter < current epoch"} -- yes --> EX["Record as expired"] --> S
+    X -- no --> K["Keep for a later epoch"] --> S
+```
+
+- **The three voting bodies.** The committee counts members, not stake: a yes vote
+  over the members that did not abstain, where a member with no hot key, a resigned
+  member or one past its term counts as abstaining, and several members can share one
+  hot key. The committee can approve only while enough members are active
+  (`committeeMinSize`), except during the bootstrap phase (protocol version 9). DReps
+  and pools count stake. A DRep whose activity has lapsed does not count;
+  `AlwaysAbstain` stake abstains and `AlwaysNoConfidence` stake votes yes on a
+  no-confidence motion and no on everything else. A pool that did not vote counts as
+  no on a hard fork; otherwise it abstains during the bootstrap phase and, after it,
+  follows the DRep its reward account delegates to (`AlwaysAbstain`: abstain,
+  `AlwaysNoConfidence`: yes on a no-confidence motion), else no.
+- **Who votes on what.** Each kind of proposal has its own threshold per body; some
+  bodies cannot vote on some kinds (the committee on a committee change, the pools on
+  a constitution), and a threshold of zero passes without any vote. A parameter change
+  needs the highest threshold among the parameter groups it touches, and the pools
+  only vote on it when it touches a security-relevant parameter. During the bootstrap
+  phase every DRep threshold is zero.
+- **Delaying actions.** Once a no-confidence motion, committee update, constitution or
+  hard fork is enacted, nothing else is enacted at that boundary; the rest waits for
+  the next one, and expires if its time runs out while it waits.
+- **ENACT.** A parameter change updates the parameters, a hard fork the protocol
+  version, a committee update adds and removes members and sets the new threshold, a
+  no-confidence motion removes the committee, a constitution replaces it, and a
+  treasury withdrawal takes its total from the treasury and adds it to the withdrawals
+  EPOCH pays out. Each records itself as the last enacted proposal of its kind.
+- **Exact arithmetic.** Ratios are exact fractions (`0` when nothing counts), and the
+  DRep and pool sums wrap at 2^64 as Haskell's do.
+
+vibe's RATIFY and ENACT (M7.4.17) are checked against the 11.2.4 Haskell ledger on
+thirteen edited devnet states covering every kind of proposal, committees with
+expired, resigned, key-less and key-sharing members, the bootstrap phase, zero
+thresholds and the 2^64 wrap. In each, Haskell's ratification result, as it writes it
+into the ledger state after a tick, is reproduced byte for byte
+([ratify vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/ratify)).
+Haskell's ratification property specs (committee, DRep and pool ratios) and all of its
+RATIFY and ENACT scenario specs (46 and 16 cases) are transcribed too; the ones that
+depend on epoch timing, such as how long a newly elected committee member's vote counts,
+run through vibe's GOV and its epoch boundary.
+
+**RATIFY inside the pulser (M7.4.16b).** Every DRep pulser carries vibe's RATIFY, so
+whenever the pulser finishes (after its last chunk, at the next boundary, or early for
+a query or a state snapshot) it ratifies over its own totals. A ledger state written
+while the pulser is still running is written in its finished form, as Haskell writes
+it. For every frozen Haskell state that holds a fresh pulser, sixteen earlier ones and
+five new ones, vibe pulses its own pulser one chunk at a time and, after every chunk,
+writes the ratification result, the governance state and the whole ledger state byte
+for byte as Haskell did, both in memory and with the accounts on disk. Three of the new
+states put each kind of stake exactly on a voting threshold: a delegator's UTxO stake,
+its reward balance and the deposits of proposals paid back to it count for its DRep
+and its pool, so a lovelace less fails and the exact amount passes, in Haskell and in
+vibe ([pulser RATIFY vectors](https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/drep-pulser-ratify)).
+The other two check that a pool which does not vote takes its default from its reward
+account's delegation, and that the proposals are ratified in priority order (a
+no-confidence motion before a withdrawal), not in the order they were submitted.
+Haskell's own scenario tests for this ("Active voting stake") are transcribed and run
+through vibe's epoch boundary.
+
+**What is not done yet.** TICK, TICKF, NEWEPOCH, EPOCH, HARDFORK, RATIFY, ENACT and the
+reward payout are a library (M7.4.23a, M7.4.23b, M7.4.24 and M7.4.17): nothing on the
+node's live accept/reject path calls them yet; nor do the reward pulser (M7.4.15b)
+or the DRep pulser's RATIFY (M7.4.16b). Still to come is the forecast out of Byron and
+the TPraos eras (M7.3.18).
+
+## How a Block Reaches the Ledger Rules
+
+The ledger rules never fetch a block themselves. Consensus hands them one, in three steps,
+through the hard fork combinator (the layer that knows which era a block belongs to):
+
+```mermaid
+flowchart LR
+    B["a block"] --> K["1. which UTxO entries<br/>does it read?"]
+    K --> T["2. tick the ledger<br/>to the block's slot<br/>(TICK: epoch boundary work)"]
+    T --> M{"block's era =<br/>ledger's era?"}
+    M -->|no| W["WrongEra"]
+    M -->|yes| A["3. the era's rules<br/>(BBODY: body hash and size,<br/>then LEDGERS: every transaction)"]
+    A -->|rejected| R["the era's error<br/>(BlockTransitionError)"]
+    A -->|accepted| N["new ledger state:<br/>tip, counters, the UTxO entries after"]
+```
+
+1. **The keys.** The node does not keep the whole UTxO inside the ledger state; it keeps
+   it in tables next to it. Before a block is applied, the node asks which entries it
+   reads: every input of every transaction (spent, collateral and reference inputs),
+   except outputs that a transaction of the same block creates (Haskell drops every
+   input whose transaction is in the block, earlier or later). Only those entries are
+   handed to the rules.
+2. **The tick.** Time passes before the block: the ledger is moved to the block's slot.
+   If that crosses an epoch boundary, the epoch work (rewards, snapshots, governance)
+   happens here, before any transaction of the new block is looked at.
+3. **The rules.** The block is checked by its own era's rules, and only if the block and
+   the ledger are of the same era. A block the rules reject leaves an error naming the
+   failures in the order Haskell lists them; an accepted one gives the next ledger state,
+   with the block as its tip and the UTxO entries after the block.
+
+The node also *re-applies* blocks it has validated before (when it restarts and replays
+its database, or switches back to a fork it knew). Re-applying runs the same rules with
+every check switched off, as the Haskell node does: a block valid once on a state is
+valid again on the same state.
+
+Only the header checks (signatures, the leader proof) are left after this; the node
+runs them after the ledger rules, so a block that fails both is reported as a ledger
+failure, again as in Haskell. Today only Conway's rules are wired in this way (as a
+library: the live node does not call it until the chain-selection cutover). See
+[the ledger subsystem record](../development/subsystems/ledger.md#the-shelley-ledger-glue-how-chainsel-and-ledgerdb-call-the-ledger-m7425)
+for the code path.
 
 ## Rules Belong to an Era
 

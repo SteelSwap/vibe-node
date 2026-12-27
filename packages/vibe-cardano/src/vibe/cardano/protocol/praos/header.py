@@ -32,7 +32,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from vibe.cardano.binary.decoding import Decoder, Version
+from vibe.cardano.binary.decoding import (
+    ED25519_SIG_TYPE,
+    ED25519_VKEY_TYPE,
+    PRAOS_VRF_VKEY_TYPE,
+    SUM6_KES_SIG_TYPE,
+    Decoder,
+    Version,
+)
 from vibe.cardano.binary.memo_bytes import MemoBytes, SafeHash
 from vibe.cardano.crypto.vrf import VRF_PK_SIZE, CertifiedVRF
 from vibe.cardano.ledger.core.base_types import ProtVer
@@ -125,7 +132,7 @@ class OCert:
         vk_hot = d.decode_fixed_sized(KES_VK_SIZE)
         n = d.decode_word64()
         period = d.decode_word()
-        sigma = d.decode_fixed_sized(OCERT_SIGMA_SIZE)
+        sigma = d.decode_fixed_sized(OCERT_SIGMA_SIZE, ED25519_SIG_TYPE)
         return cls(vk_hot=vk_hot, n=n, kes_period=period, sigma=sigma)
 
     def enc_cbor(self, e: Any) -> None:
@@ -206,11 +213,11 @@ def _decode_prev_hash(d: Decoder) -> bytes | None:
 
 def _decode_vkey(d: Decoder) -> VKey:
     # DecCBOR (VKey kd) = VerKeyDSIGN's decodeFixedSized (DecCBOR.hs:535-537).
-    return VKey(d.decode_fixed_sized(_VKEY_SIZE))
+    return VKey(d.decode_fixed_sized(_VKEY_SIZE, ED25519_VKEY_TYPE))
 
 
 def _decode_vrf_vk(d: Decoder) -> bytes:
-    return d.decode_fixed_sized(VRF_PK_SIZE)
+    return d.decode_fixed_sized(VRF_PK_SIZE, PRAOS_VRF_VKEY_TYPE)
 
 
 def _decode_prot_ver(d: Decoder) -> ProtVer:
@@ -368,7 +375,7 @@ class HeaderRaw:
 
 def _decode_kes_sig(d: Decoder) -> bytes:
     # DecCBOR (SignedKES k a) = decodeFixedSized (DecCBOR.hs:567-573).
-    return d.decode_fixed_sized(KES_SIG_SIZE)
+    return d.decode_fixed_sized(KES_SIG_SIZE, SUM6_KES_SIG_TYPE)
 
 
 def decode_header_raw(d: Decoder) -> HeaderRaw:

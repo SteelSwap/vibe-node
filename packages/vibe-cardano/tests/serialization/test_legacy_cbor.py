@@ -13,7 +13,8 @@ recreate it. Rows, each input with ``raw_tags`` off and on:
   random structures): the decoded value (described by ``_describe``; ``IAK`` marks an
   indefinite array in an immutable position), the bytes ``dumps`` and
   ``dumps(canonical=True)`` gave (or the error), and the same through pycardano's
-  ``default_encoder``;
+  ``default_encoder``. The ``canonical`` fields are no longer checked: no src path
+  encoded canonically, so m7.1.14a deleted ``dumps(canonical=True)``;
 * ``path``: every vendored consensus golden and ledger ``.cbor`` file, as SHA-256
   digests of the same;
 * ``error_cbor``: 4,743 mutated and random inputs with the decode outcome (both
@@ -156,28 +157,23 @@ def test_small_inputs_match_main_runtime(row: dict) -> None:
         return
     value = legacy_cbor.loads(data, raw_tags=row["raw_tags"])
     assert _describe(value) == _immutable_as_tuple(row["value"])
-    for field, canonical in (("dumps", False), ("canonical", True)):
-        got = legacy_cbor.dumps(value, canonical=canonical).hex()
-        if _has_iak(row["value"]):
-            # main could not encode these at all; the key re-encodes definite here.
-            assert isinstance(row[field], dict)
-            assert _describe(legacy_cbor.loads(bytes.fromhex(got), raw_tags=row["raw_tags"])) == (
-                _describe(value)
-            )
-        else:
-            assert got == _expected_bytes(row, field)
+    got = legacy_cbor.dumps(value).hex()
+    if _has_iak(row["value"]):
+        # main could not encode these at all; the key re-encodes definite here.
+        assert isinstance(row["dumps"], dict)
+        assert _describe(legacy_cbor.loads(bytes.fromhex(got), raw_tags=row["raw_tags"])) == (
+            _describe(value)
+        )
+    else:
+        assert got == _expected_bytes(row, "dumps")
 
 
 def test_vendored_goldens_match_main_runtime() -> None:
     mismatches = []
     for row in REAL:
         value = legacy_cbor.loads((ROOT / row["path"]).read_bytes(), raw_tags=row["raw_tags"])
-        got = (
-            _sha_json(_describe(value)),
-            _sha(legacy_cbor.dumps(value)),
-            _sha(legacy_cbor.dumps(value, canonical=True)),
-        )
-        want = (row["value"], _expected_bytes(row, "dumps"), _expected_bytes(row, "canonical"))
+        got = (_sha_json(_describe(value)), _sha(legacy_cbor.dumps(value)))
+        want = (row["value"], _expected_bytes(row, "dumps"))
         if got != want:
             mismatches.append((row["path"], row["raw_tags"]))
     # The one vendored file with an indefinite array inside a map key (IAK): main
@@ -237,16 +233,21 @@ def test_decode_outcomes_match_main_runtime() -> None:
 # E = EOFError, T = TypeError. Each off-diagonal entry is a documented difference:
 EXPECTED_OUTCOMES: dict[tuple[str, str], int] = {
     ("ok", "ok"): 4094,
-    ("V", "V"): 1904,
-    ("E", "E"): 3195,
+    ("V", "V"): 1905,
+    ("E", "E"): 3181,
     # main read on past a lone break code or a 0xf8 simple value below 32 and ran
-    # out of input; cbor2 6 rejects the byte itself.
-    ("E", "V"): 79,
+    # out of input; cbor2 6 rejects the byte itself (79). Since cbor2 6.3.0.post1
+    # (M7.1.4d, theeldermillenial/cbor2#4 and #7) also a malformed tag-30 element
+    # that main read on past (14): cbor2 refuses it in place, "error decoding
+    # rational: expected integer", as Haskell's decodeRationalWithoutTag does.
+    ("E", "V"): 93,
     # malformed standard tags (tag 0/1 content, bignum content): main raised
     # TypeError from the tag decoder; now a decode error (a ValueError).
     ("T", "V"): 58,
-    # a length beyond sys.maxsize: main said ValueError, cbor2 6 says end of input.
-    ("V", "E"): 18,
+    # a length beyond sys.maxsize: main said ValueError, cbor2 6 says end of input
+    # (one more such row, behind a malformed tag-30 element, is a ValueError again
+    # since 6.3.0.post1, counted in ("V", "V")).
+    ("V", "E"): 17,
     # an empty bignum (c240, c25fff): main rejected it, cbor2 6 decodes 0.
     ("V", "ok"): 2,
     # main accepted, cbor2 6 rejects: a top-level lone break code, 0xf8 below 32,
@@ -302,9 +303,10 @@ def test_text_chunk_splitting_a_character_fails() -> None:
         legacy_cbor.loads(bytes.fromhex("7f61c361a9ff"))
 
 
-def test_canonical_indefinite_map_sorts_keys_length_first() -> None:
-    m = IndefiniteMap({b"aa": 1, 24: 2, -1: 3, 1: 4})
-    assert legacy_cbor.dumps(m, canonical=True).hex() == "bf0104200318180242616101ff"
+def test_canonical_encoding_is_retired() -> None:
+    """``dumps(canonical=True)`` had no src caller and was deleted (m7.1.14a)."""
+    with pytest.raises(TypeError):
+        legacy_cbor.dumps(IndefiniteMap({1: 2}), canonical=True)  # type: ignore[call-arg]
 
 
 # --- tags --------------------------------------------------------------------------

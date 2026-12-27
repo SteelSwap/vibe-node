@@ -8,8 +8,8 @@ their modules land (their ``NotImplementedError`` names the module):
   ``decodeDiskHfcBlock``, Cardano/Node.hs:159-207; N2N/N2C
   ``wrapCBORinCBOR``), which run the era block's decoder where Haskell runs
   it (the Shelley-based ones registered here from m7.1.12a's
-  ``vibe.cardano.ledger.eras.block``, whose transaction parts wait on
-  m7.1.12b and m7.1.15; Byron m7.2.13); a
+  ``vibe.cardano.ledger.eras.block``, with Conway's transaction parts from
+  m7.1.12b; the pre-Conway parts wait on m7.1.15; Byron m7.2.13); a
   block's hash is ``blockHash`` (``vibe.cardano.network.block.block_hash``)
   of the decoded era block, which must equal ``HeaderHash_Byron`` for
   ``Block_Byron_regular`` (Byron/Examples.hs:259-260);
@@ -147,9 +147,9 @@ def _register_shelley_headers() -> None:
 _register_shelley_headers()
 
 # The Shelley-based era blocks (m7.1.12a): header, then the body segments; each
-# transaction part goes to its era's strict decoder, and until m7.1.12b
-# (Conway) and m7.1.15 (Shelley to Babbage) register theirs the first part
-# raises NotImplementedError naming them (vibe.cardano.ledger.eras.block).
+# transaction part goes to its era's strict decoder: Conway's (m7.1.12b) are
+# installed here too; until m7.1.15 registers Shelley to Babbage's the first
+# part raises NotImplementedError naming it (vibe.cardano.ledger.eras.block).
 register_block_decoders()
 
 
@@ -275,15 +275,38 @@ register_codec(
 )
 
 
+def _era_tx_decoders() -> dict[str, tuple[int, object]]:
+    """Each era's ``DecCBOR (Annotator (Tx TopTx era))`` and its ``eraProtVerLow``
+    (m7.1.11 Conway, m7.1.15a Shelley to Babbage).
+    """
+    from vibe.cardano.ledger.eras.allegra.tx import decode_allegra_era_tx
+    from vibe.cardano.ledger.eras.alonzo.tx import decode_alonzo_era_tx
+    from vibe.cardano.ledger.eras.babbage.tx import decode_babbage_era_tx
+    from vibe.cardano.ledger.eras.mary.tx import decode_mary_era_tx
+    from vibe.cardano.ledger.eras.shelley.tx import decode_shelley_era_tx
+
+    return {
+        "shelley": (2, decode_shelley_era_tx),
+        "allegra": (3, decode_allegra_era_tx),
+        "mary": (4, decode_mary_era_tx),
+        "alonzo": (5, decode_alonzo_era_tx),
+        "babbage": (7, decode_babbage_era_tx),
+        "conway": (9, decode_conway_tx),
+    }
+
+
 def _dec_tx(case: GoldenCase) -> object:
-    if case.era != "conway":
+    era = _era_tx_decoders().get(case.era)
+    if era is None:
         raise NotImplementedError(f"no vibe tx decoder for the {case.era} era")
-    return decode_full(9, "Tx", decode_conway_tx, case.data)
+    version, dec = era
+    return decode_full(version, "Tx", dec, case.data)  # type: ignore[arg-type]
 
 
 def _enc_tx(value: object, _case: GoldenCase) -> bytes:
-    # ``toCBORForMempoolSubmission`` (Alonzo/Tx.hs:530-566): the body, the
-    # witness set and the auxiliary data write their memoized original bytes.
+    # ``toCBORForMempoolSubmission`` (Alonzo/Tx.hs:530-566) from Alonzo, ``ShelleyTx``'s
+    # ``EncCBOR`` (Shelley/Tx.hs:294-303) before: the body, the witness set and the
+    # auxiliary data write their memoized original bytes.
     return value.to_cbor()  # type: ignore[attr-defined]
 
 
@@ -302,3 +325,106 @@ def _hash_tx(value: object) -> bytes:
 
 
 register_codec(Adapter(kinds=frozenset({"ledger/tx"}), dec=_dec_tx, enc=_enc_tx, hsh=_hash_tx))
+
+
+def _ledger_block(case: GoldenCase, data: bytes) -> object:
+    """``decodeFullAnnotator`` of ``Block (BHeader StandardCrypto) AlonzoEra`` at the case's
+    version (``pv5`` / ``pv6``), the transaction parts through m7.1.15a's Alonzo decoders.
+    """
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.ledger.eras import block as lb
+
+    version = int(case.version.removeprefix("pv"))
+    return decode_full(
+        Version(version),
+        "Block",
+        lambda d: lb.decode_block(d, "Alonzo", lb._TX_PARTS["Alonzo"]),
+        data,
+    )
+
+
+def _enc_ledger_block(value: object, _case: GoldenCase) -> bytes:
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import serialize_encoding
+    from vibe.cardano.ledger.eras import block as lb
+
+    return serialize_encoding(Version(5), lambda e: lb.encode_block(e, value))  # type: ignore[arg-type]
+
+
+#: ``goldenMinFee``'s parameters and answer (Alonzo/Golden.hs:257-268): ``txFeePerByte``
+#: 44, ``txFeeFixed`` 155381, prices 0.0577 / 0.0000721, and ``Coin 1006053 `shouldBe`
+#: alonzoMinFeeTx pp firstTx``.
+ALONZO_4228_MIN_FEE = 1_006_053
+
+
+def _min_fee_block(case: GoldenCase) -> object:
+    """The 4228 block, decoded as Haskell's ``goldenMinFee`` decodes it, and its first
+    transaction's ``alonzoMinFeeTx`` checked against Haskell's 1006053 (M7.4.5).
+
+    ``alonzoMinFeeTx`` (Alonzo/Tx.hs:498-508) over ``sizeTxF`` (``toCBORForSizeComputation``,
+    :377-385, 485-496) and ``getTotalExUnits`` (:330-331): vibe's
+    :func:`~vibe.cardano.ledger.eras.alonzo.tx.alonzo_min_fee_tx`,
+    :meth:`~vibe.cardano.ledger.eras.alonzo.tx.AlonzoTx.size` and
+    :func:`~vibe.cardano.ledger.eras.alonzo.tx.get_total_ex_units`.
+    """
+    from dataclasses import replace
+    from fractions import Fraction
+
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.ledger.core.base_types import NonNegativeInterval
+    from vibe.cardano.ledger.core.coin import CoinPerByte, CompactCoin
+    from vibe.cardano.ledger.core.plutus.ex_units import Prices
+    from vibe.cardano.ledger.eras.alonzo.pparams import AlonzoPParams
+    from vibe.cardano.ledger.eras.alonzo.tx import (
+        alonzo_min_fee_tx,
+        decode_alonzo_era_tx,
+        get_total_ex_units,
+    )
+
+    blk = _ledger_block(case, case.data)
+    first = blk.block_body.txs()[0]  # type: ignore[attr-defined]  # ``tx :<| _`` (:252-255)
+    raw = (
+        b"\x84"
+        + first.body
+        + first.wits
+        + (b"\xf5" if first.is_valid else b"\xf4")
+        + (b"\xf6" if first.aux_data is None else first.aux_data)
+    )
+    tx = decode_full(
+        Version(int(case.version.removeprefix("pv"))), "Tx", decode_alonzo_era_tx, raw
+    )
+    pp = replace(
+        AlonzoPParams.empty(),
+        app_tx_fee_per_byte=CoinPerByte(CompactCoin(44)),
+        app_tx_fee_fixed=CompactCoin(155_381),
+        app_prices=Prices(
+            NonNegativeInterval.bound_rational(Fraction(577, 10_000)),
+            NonNegativeInterval.bound_rational(Fraction(721, 10_000_000)),
+        ),
+    )
+    fee = alonzo_min_fee_tx(pp, tx.size(), get_total_ex_units(tx.wits)).un_coin
+    if fee != ALONZO_4228_MIN_FEE:
+        raise AssertionError(
+            f"{case.path}: alonzoMinFeeTx of the first tx is {fee}, Haskell's 1006053"
+        )
+    return blk
+
+
+# The Alonzo test-suite blocks (m7.1.15a): ``cborAnnGoldenSpec`` of ``pleBlock
+# ledgerExamplesAlonzo`` at eraProtVerLow (Alonzo/Golden.hs:181-188), and the mainnet
+# block of node issue 4228 (hex text, read as bytes by the loader) decoded at eraProtVerHigh
+# (:230-262) with its first transaction's minimum fee checked (:257-268, M7.4.5).
+register_codec(
+    Adapter(
+        kinds=frozenset({"alonzo-suite/block"}),
+        dec=lambda case: _ledger_block(case, case.data),
+        enc=_enc_ledger_block,
+    )
+)
+register_codec(
+    Adapter(
+        kinds=frozenset({"alonzo-suite/min-fee-block"}),
+        dec=_min_fee_block,
+        enc=_enc_ledger_block,
+    )
+)

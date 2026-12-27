@@ -35,10 +35,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
-from fractions import Fraction
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -50,10 +47,6 @@ from vibe.cardano.binary.decoding import (
 )
 from vibe.cardano.ledger.core.base_types import (
     Globals,
-    Network,
-    PositiveUnitInterval,
-    mk_active_slot_coeff,
-    mk_shelley_globals,
 )
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
@@ -165,29 +158,16 @@ def test_vibe_apply_tx_error_cbor_round_trips() -> None:
 
 
 def _devnet_globals() -> Globals:
-    """``mkShelleyGlobals`` from the fixture's Shelley genesis.
-
-    Every era starts at epoch 0 on this devnet, so the HFC ``EpochInfo`` is
-    the Shelley one: fixed 500-slot epochs (Genesis.hs:768-791). vibe has no
-    ``EpochInfo`` type yet (``Globals.epoch_info`` is ``object`` until the
-    m7.3.0b history contract lands), so it is passed as its description.
+    """``mkShelleyGlobals`` from the fixture's Shelley genesis with the epoch info the node's
+    ledger has: the HFC ``Summary``'s at the snapshot tip ``S`` = 1349 (``summaryToEpochInfo``;
+    ``completeLedgerConfig'``, ouroboros-consensus HardFork/Combinator/Basics.hs:217-225),
+    horizon slot 2000. :func:`vibe.tools.conformance.txdiff.devnet_globals` builds it for
+    the gate sink too (M7.4.21); a fixed epoch info would have no forecast horizon.
     """
-    g = json.loads((VECTORS / "devnet-conway/env/shelley-genesis.json").read_text())
-    asc = PositiveUnitInterval.bound_rational(Fraction(str(g["activeSlotsCoeff"])))
-    assert asc is not None
-    source = SimpleNamespace(
-        sg_security_param=g["securityParam"],
-        sg_active_slot_coeff=mk_active_slot_coeff(asc),
-        sg_slots_per_kes_period=g["slotsPerKESPeriod"],
-        sg_max_kes_evolutions=g["maxKESEvolutions"],
-        sg_update_quorum=g["updateQuorum"],
-        sg_max_lovelace_supply=g["maxLovelaceSupply"],
-        sg_network_id=Network.TESTNET if g["networkId"] == "Testnet" else Network.MAINNET,
-        sg_system_start=datetime.fromisoformat(g["systemStart"]),
-    )
-    return mk_shelley_globals(
-        source, epoch_info={"epoch_size": g["epochLength"], "slot_length": g["slotLength"]}
-    )  # type: ignore[arg-type]
+    from vibe.tools.conformance import txdiff
+
+    assert META["mempool_start"]["slot"] == txdiff.DEVNET_LEDGER_TIP + 1
+    return txdiff.devnet_globals(txdiff.DEVNET_LEDGER_TIP)
 
 
 def test_vibe_mempool_gives_the_haskell_verdicts() -> None:

@@ -56,6 +56,8 @@ from vibe.cardano.binary.decoding import Decoder, Version, decode_full_decoder
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from vibe.cardano.consensus.hardfork.history.epoch_info import EpochInfo
+
 T = TypeVar("T")
 
 #: ``vibe.cardano.binary.encoder.Encoder``. The encoder is not a contract module,
@@ -175,7 +177,7 @@ class ProtVer:
     def enc_cbor(self, e: _Encoder) -> None:
         """``encCBOR`` (``CBORGroup``): ``[major, minor]``, ``encodeVersion`` then ``Word32``.
 
-        Group.hs:28-31; ``encodeVersion = encodeWord32 . getVersion32`` (Encoder.hs:333-334).
+        Group.hs:28-31; ``encodeVersion = encodeWord32 . getVersion32`` (Encoder.hs:284-285).
         """
         e.encode_list_len(2)
         e.encode_word32(self.major)
@@ -1009,7 +1011,7 @@ class BlocksMade:
         object.__setattr__(self, "un_blocks_made", MappingProxyType(m))
 
     def enc_cbor(self, e: _Encoder) -> None:
-        """``encodeMap`` (Encoder.hs:444-456): keys ascending.
+        """``encodeMap`` (Encoder.hs:397-408): keys ascending.
 
         From v2 a map of more than 23 entries is indefinite-length (``bf ...
         ff``), otherwise definite; below v2 always definite. Keys are
@@ -1142,8 +1144,12 @@ class Globals:
     """``Globals``: the ``ShelleyBase`` reader environment of every STS rule.
 
     Field names are the Haskell record fields in snake_case. ``epoch_info`` is
-    the HFC system's ``EpochInfo (Either Text)`` (m7.3.0b contract,
-    ``vibe.cardano.consensus.hardfork.history``); ``system_start`` is the
+    the HFC system's ``EpochInfo (Either Text)``: an :class:`EpochInfo`
+    (``vibe.cardano.consensus.hardfork.history.epoch_info``, the
+    ``Cardano.Slotting.EpochInfo.API.EpochInfo`` record), whose methods may
+    raise ``PastHorizonException`` where Haskell's return ``Left``. The ledger
+    reads it only through ``epochInfoPure`` (``epoch_info_epoch``,
+    ``epoch_info_first``), never by dividing a slot by an epoch length. ``system_start`` is the
     ``SystemStart`` UTC time. ``security_parameter`` is Haskell's
     ``NonZero Word64``, kept as a plain ``int`` with the non-zero check in
     ``__post_init__``: wrapping it in :class:`NonZero` would change the type
@@ -1154,7 +1160,7 @@ class Globals:
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes.hs:768-801).
     """
 
-    epoch_info: object
+    epoch_info: EpochInfo
     slots_per_kes_period: int
     stability_window: int
     randomness_stabilisation_window: int
@@ -1204,7 +1210,7 @@ def compute_randomness_stabilisation_window(k: int, asc: ActiveSlotCoeff) -> int
     return math.ceil(Fraction(4 * k) / asc.val.unbound_rational())
 
 
-def mk_shelley_globals(genesis: ShelleyGenesisGlobalsSource, epoch_info: object) -> Globals:
+def mk_shelley_globals(genesis: ShelleyGenesisGlobalsSource, epoch_info: EpochInfo) -> Globals:
     """``mkShelleyGlobals``: ``Globals`` from the Shelley genesis and the HFC ``EpochInfo``.
 
     Haskell: Cardano.Ledger.Shelley.Genesis.mkShelleyGlobals
