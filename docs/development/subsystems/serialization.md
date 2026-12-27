@@ -167,8 +167,9 @@ Alonzo and Babbage outputs and collateral returns on its own, equal to db-analys
 11.2.4's counts and digests, and every Conway output inside the 1,069,626 strictly
 decoded Conway transactions. A tables value that is neither MemPack bytes nor a `TxOut`
 (damage L12) is `ReadFailed`, and `initialize` deletes the snapshot and uses the next.
-`docs/status/m7.1.8.toml` is *verified*; the preprod sample and the PV 11 tail ride on
-the M7.1.12 and M7.1.15 held rows.
+`docs/status/m7.1.8.toml` stays *merged*: the card's real-chain corpus also names a
+preprod sample, which the repo does not have, and the preview history now has a PV 11
+tail past wave R's tip. Both are held (milestones, the wave I table).
 
 Held for later (each is in the
 [credential gap entry](../../specs/gaps/serialization.md#serialization-credentials-are-pycardanos-role-blind-records-haskells-roles-are-phantoms)):
