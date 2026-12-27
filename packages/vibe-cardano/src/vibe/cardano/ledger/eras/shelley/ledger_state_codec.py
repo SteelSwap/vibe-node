@@ -119,7 +119,11 @@ _GOV_OWNER = "m7.4.3-conway-gov-types"
 
 @dataclass(frozen=True, slots=True)
 class UndecodedGovState(UndecodedTerm):
-    """The era's ``GovState`` as one undecoded term, until m7.4.3's typed codec lands."""
+    """The era's ``GovState`` as one undecoded term: the codec's default.
+
+    The typed form is the caller's (``typed_conway_gov_state`` for Conway, M7.4.3);
+    typing it here at load is held until C2 (milestones, held row, owner M7.4.3).
+    """
 
     def obligation_gov_state(self) -> Any:
         """``obligationGovState`` needs the proposals, which this does not decode."""

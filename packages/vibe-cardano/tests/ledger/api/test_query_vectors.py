@@ -110,14 +110,14 @@ def test_non_myopic_cases_pay_rewards() -> None:
 
 
 def test_queries_on_a_decoded_state() -> None:
-    """A state decoded from bytes keeps its gov state undecoded (``UndecodedGovState``) until
-    m7.4.3's typed hook lands in the ``NewEpochState`` codec.
+    """A state decoded from bytes keeps its gov state undecoded (``UndecodedGovState``):
+    the ``NewEpochState`` codec's default.
 
     The queries that read only the protocol parameters go through
     ``curPParamsEpochStateL``/``futurePParamsEpochStateL`` as Haskell does
-    (``cur_pparams_epoch_state``, which projects them out of the undecoded term), so they
-    answer on such a state exactly as on the typed one. The others raise
-    ``NotImplementedError`` naming the owner, never a bare ``AttributeError``.
+    (``cur_pparams_epoch_state``, which projects them out of the undecoded term); the
+    other gov-state queries read its typed view (``typed_conway_gov_state``, M7.4.3). Both
+    answer on such a state exactly as on the typed one.
     """
     from types import SimpleNamespace
 
@@ -147,5 +147,4 @@ def test_queries_on_a_decoded_state() -> None:
             lambda n: sq.query_proposals(n, frozenset()),
             lambda n: sq.query_ratify_state(n),
         ):
-            with pytest.raises(NotImplementedError, match=owner):
-                query(loaded)
+            assert query(loaded) == query(nes)

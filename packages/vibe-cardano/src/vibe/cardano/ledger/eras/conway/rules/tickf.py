@@ -32,9 +32,6 @@ if TYPE_CHECKING:
 
 __all__ = ["TICKF", "tickf_transition"]
 
-#: A gov state that is not the typed ``ConwayGovState``.
-_GOV_TYPES_OWNER = "m7.4.3-conway-gov-types"
-
 
 def tickf_transition(globals_: Globals, nes0: NewEpochState, slot: int) -> NewEpochState:
     """TICKF ``nes0`` to ``slot``. The input is not modified.
@@ -43,12 +40,14 @@ def tickf_transition(globals_: Globals, nes0: NewEpochState, slot: int) -> NewEp
     ``curEpochNo /= succ (nesEL nes)`` (also a jump of two or more epochs) ``nes``;
     otherwise ``nes {nesPd = ssStakeMarkPoolDistr (esSnapshots (nesEs nes))}`` with the
     gov state's ``cur = nextEpochPParams govState``, ``prev = cur`` (the old one) and
-    ``future = NoPParamsUpdate``. The boundary branch needs the typed
-    ``ConwayGovState`` (``NotImplementedError("m7.4.3-conway-gov-types")`` otherwise).
+    ``future = NoPParamsUpdate``. The boundary branch works on the typed view of the gov
+    state (``typed_conway_gov_state``: an undecoded or store-held one is typed first,
+    M7.4.3).
 
     Haskell: the ``transitionRules`` of ``instance STS (ConwayTICKF era)`` (Tickf.hs:34-66).
     """
     from vibe.cardano.ledger.core.state.governance import NoPParamsUpdate, next_epoch_pparams
+    from vibe.cardano.ledger.eras.conway.governance.state import typed_conway_gov_state
     from vibe.cardano.ledger.eras.shelley.rules.tick import solidify_next_epoch_pparams
 
     cur_epoch_no, nes = solidify_next_epoch_pparams(globals_, nes0, slot)
@@ -58,9 +57,7 @@ def tickf_transition(globals_: Globals, nes0: NewEpochState, slot: int) -> NewEp
         return nes
     ls = es.es_l_state
     us = ls.ls_utxo_state
-    gov = us.utxos_gov_state
-    if not hasattr(gov, "cgs_cur_pparams"):
-        raise NotImplementedError(_GOV_TYPES_OWNER)
+    gov = typed_conway_gov_state(us.utxos_gov_state)
     gov2 = dataclasses.replace(
         gov,
         cgs_cur_pparams=next_epoch_pparams(gov),
