@@ -32,7 +32,12 @@ Two departures, both to run real threads instead of IOSim:
   thread throws (``Network/Mux.hs``, ``monitor``) and keeps it while the
   others run. The peer simulator's runners catch every exception, so there
   any end is ``waitAnyThread``'s (``Run.hs:482``). Each app's outcome is
-  recorded, as the simulator's ``StateViewTracers`` record them.
+  recorded, as the simulator's ``StateViewTracers`` record them. As in the
+  mux, the teardown can reach an app that is still in a masked bracket
+  release (a sibling's unregister, R:43-96, CR:75-207), so a recorded
+  outcome can be the teardown's ``AsyncCancelled``: tests check what an app
+  raised with :meth:`Outcome.raised` and what it sent with
+  :meth:`Peer.sent_done`, both recorded before the teardown can intervene.
 * The test moves a peer's ``NodeState`` and waits on the node's state
   instead of a point schedule on a simulated clock.
 
@@ -881,6 +886,47 @@ class Outcome:
     result: Any = None
     error: BaseException | None = None
 
+    def raised(self, cls: type[BaseException]) -> bool:
+        """Whether the app's thread raised ``cls``, as its last exception or one it superseded.
+
+        A connection's teardown can reach an app while it is in a masked bracket
+        release (``bracketFetchClient``'s unregister waiting for its chain-sync
+        client, CR:75-207): the registry's ``AsyncCancelled`` is deferred to the
+        end of the mask and then raised in place of the exception the release
+        was cleaning up after (``resource_registry`` ``_pop_mask_raising``), which
+        stays the ``__context__``. GHC would leave that ``AsyncCancelled``
+        pending and report the original. So the exception an app's own code
+        raised is looked for down the chain, not only at the top.
+        """
+        exc = self.error
+        seen: set[int] = set()
+        while exc is not None and id(exc) not in seen:
+            if isinstance(exc, cls):
+                return True
+            seen.add(id(exc))
+            exc = exc.__cause__ or exc.__context__
+        return False
+
+
+class _SentLog(LoopChannel):
+    """A :class:`LoopChannel` that records each payload the node's app sends, when it sends it.
+
+    The record is taken in the app's own thread before the bytes reach the mux,
+    so a test can check which messages an app sent even when the connection's
+    teardown then cancels the app (or the peer's server) before either records
+    how it ended.
+    """
+
+    def __init__(
+        self, channel: Any, mux_loop: asyncio.AbstractEventLoop, log: list[bytes]
+    ) -> None:
+        super().__init__(channel, mux_loop)
+        self._log = log
+
+    async def send(self, payload: bytes) -> None:
+        self._log.append(bytes(payload))
+        await super().send(payload)
+
 
 @dataclass
 class Peer:
@@ -891,6 +937,8 @@ class Peer:
     state: NodeState = field(default_factory=NodeState)
     with_keep_alive: bool = True
     outcomes: dict[str, Outcome] = field(default_factory=dict)
+    #: Per mini-protocol number, every payload the node's app sent (:class:`_SentLog`).
+    sent: dict[int, list[bytes]] = field(default_factory=dict)
     served_log: list[Any] = field(default_factory=list)
     control: TVar = field(default_factory=lambda: TVar(ControlMessage.CONTINUE))
     pending_on_mux_loop: int | None = None
@@ -952,7 +1000,11 @@ class Peer:
 
     def channel(self, num: int) -> LoopChannel:
         assert self._ready.wait(5) and self._loop is not None
-        return LoopChannel(self._channels[num], self._loop)
+        return _SentLog(self._channels[num], self._loop, self.sent.setdefault(num, []))
+
+    def sent_done(self, num: int, done: bytes) -> bool:
+        """Whether the node's app on mini-protocol ``num`` sent the ``done`` message."""
+        return done in self.sent.get(num, [])
 
     def _record(self, label: str, body: Callable[[], Any]) -> Callable[[], None]:
         def run() -> None:

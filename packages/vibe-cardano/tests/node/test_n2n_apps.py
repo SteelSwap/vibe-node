@@ -328,9 +328,12 @@ def test_invalid_block_punishes_the_fetching_thread_only(registry: Any) -> None:
         registry, DiffusionPipeliningSupport.DIFFUSION_PIPELINING_OFF
     )
     assert b.ended.wait(10)
-    assert isinstance(b.outcomes["BlockFetchClient"].error, PeerSentAnInvalidBlockException), (
-        b.outcomes
-    )
+    # The punishment kills B's fetch-client thread (mkPunishThisThread, the throwTo landing in
+    # its action). Its unregister then stops B's chain-sync client (bracketFetchClient,
+    # CR:75-207), which ends B's connection, so the connection's teardown can reach the fetch
+    # client in that masked release and supersede the punishment (Outcome.raised).
+    fetch = b.outcomes["BlockFetchClient"]
+    assert fetch.raised(PeerSentAnInvalidBlockException), b.outcomes
     assert a.outcomes == {} and not a.ended.is_set()
     assert node.db.tip() == block_point(trunk[-1])
     assert node.pipelining_stand_in.headers == []
@@ -409,12 +412,25 @@ def test_terminate_ends_the_apps_and_leaves_nothing_behind(registry: Any) -> Non
     )  # the chain-sync client reads the control message on its next message
     assert peer.ended.wait(10)
     outs = peer.outcomes
-    assert isinstance(outs["ChainSyncClient"].result, AskedToTerminate), outs
-    assert outs["KeepAliveClient"].error is None, outs
+    # Each app ends by sending its protocol's Done, recorded as it sends: chain-sync's MsgDone
+    # (nextStep's SendMsgDone AskedToTerminate) and keep-alive's MsgDone after its pong.
+    assert peer.sent_done(H.CS, b"\x81\x07"), peer.sent.get(H.CS)
+    assert peer.sent_done(H.KA, b"\x81\x02"), peer.sent.get(H.KA)
+    # How each thread then ended can be the connection's teardown: an app whose sibling's
+    # unregister throws (R:43-96, CR:75-207) ends the connection as a mini-protocol exception
+    # does (network-mux ``monitor``), and the teardown cancels an app still in its own masked
+    # unregister; Haskell's mux does the same. Otherwise chain-sync returns AskedToTerminate and
+    # keep-alive returns.
+    cs, ka = outs["ChainSyncClient"], outs["KeepAliveClient"]
+    assert isinstance(cs.result, AskedToTerminate) or isinstance(cs.error, AsyncCancelled), outs
+    assert ka.error is None or isinstance(ka.error, AsyncCancelled), outs
     # The fetch client returns after MsgClientDone, unless the keep-alive client ended first:
     # its unregister then throws AsyncCancelled to the peer's fetch client (R:43-96), in
     # Haskell as here.
-    assert isinstance(outs["BlockFetchClient"].error, type(None) | AsyncCancelled), outs
+    fetch = outs["BlockFetchClient"]
+    assert (fetch.error is None and peer.sent_done(H.BF, b"\x81\x01")) or isinstance(
+        fetch.error, AsyncCancelled
+    ), outs
     fcr, kar = node.kernel.get_fetch_client_registry, node.kernel.get_keep_alive_registry
     assert atomically(lambda tx: read_fetch_clients_status(tx, fcr)) == {}
     assert atomically(lambda tx: read_peer_gsvs(tx, kar)) == {}
