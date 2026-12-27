@@ -4511,9 +4511,12 @@ Evidence, all against the Haskell node (cardano-node 11.2.4, cardano-ledger 8af7
   unextended epoch info, and Haskell rejects it with `CollectErrors [BadTranslation
   (TimeTranslationPastHorizon _)]`. vibe gives that failure when it is given the epoch
   info Haskell's ledger has (the devnet HFC `Summary`, horizon slot 2000); its bytes
-  carry Haskell's `show` of the exception and wait on M7.8.10. The gate sink's fixed
-  epoch info (`txdiff.devnet_globals`) has no horizon, so with it vibe would accept
-  this transaction: a harness gap, not a rule gap (held-off row, M7.4.21).
+  carry Haskell's `show` of the exception and wait on M7.8.10. The gate sink once had a
+  fixed epoch info with no horizon and would have accepted this transaction (a harness
+  gap, not a rule gap). *Fixed in wave V (M7.4.21):* `txdiff.devnet_globals` now builds
+  the HFC summary's epoch info (`devnet_summary`, equal to Haskell's `devnet-1349`
+  summary), so the gate sink itself refuses it, and a mutant that puts the fixed epoch
+  info back accepts it (`test_tx_corpus.py`, `test_a_fixed_epoch_info_in_the_gate_sink_would_disagree`).
 - **`OutsideForecast`** on the epoch info of Haskell's own devnet HFC `Summary`
   (the hfc-summary vectors, horizon slot 2000). It cannot be reached through `applyTx`
   or `applyBlock`: `unsafeLinearExtendEpochInfo slot` (cardano-slotting

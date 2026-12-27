@@ -393,16 +393,19 @@ def _order_rows() -> tuple[dict[str, Any], ...]:
 
 @functools.cache
 def _order_sink(pv: int) -> tx_corpus.CorpusLibrarySink:
-    """The vibe MEMPOOL on the gate corpus's pre-state, with the epoch info Haskell's ledger
-    has: the HFC ``Summary`` of the devnet state (horizon slot 2000), as the node's
-    ``completeLedgerConfig'`` gives it (ouroboros-consensus HardFork/Combinator/Basics.hs,
-    vibe ``complete_ledger_config``). The gate sink's fixed epoch info has no horizon.
+    """The gate sink, the vibe MEMPOOL on the gate corpus's pre-state. Its epoch info is
+    the one Haskell's ledger has: the HFC ``Summary`` of the devnet state (horizon slot
+    2000), as the node's ``completeLedgerConfig'`` gives it (ouroboros-consensus
+    HardFork/Combinator/Basics.hs, vibe ``complete_ledger_config``; ``txdiff.devnet_globals``
+    since the M7.4.21 harness fix of wave V).
     """
-    import dataclasses
-
     s = tx_corpus.CorpusLibrarySink(pv)
     s.prepare((), ())
-    s.globals = dataclasses.replace(s.globals, epoch_info=_devnet_epoch_info())
+    from vibe.cardano.consensus.hardfork.history.qry import PastHorizonException
+
+    s.globals.epoch_info.epoch_info_slot_to_relative_time(1999)
+    with pytest.raises(PastHorizonException):  # the summary's horizon, slot 2000
+        s.globals.epoch_info.epoch_info_slot_to_relative_time(2000)
     return s
 
 
