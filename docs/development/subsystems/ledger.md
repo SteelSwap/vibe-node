@@ -3868,9 +3868,9 @@ surfacing through TICK (M7.4.23); un-skipping the future-branch and boundary-tic
 consensus pages that still call `future_forecast` a stub (M7.3.11b, which needs the
 HFC-completed ledger config in that test); the Byron to Shelley forecast and TPraos
 TICKF (M7.3.18); the live block-then-tick and `// epoch_length` sites (M7.4.25, M7.6,
-M7.3.11b, M7.8); mainnet's `EpochInfo` against a Haskell answer (M7.4.24 itself: a Haskell
-`Summary` or the telescope and epoch number of a mainnet state; preview and preprod are
-done above).
+M7.3.11b, M7.8). Mainnet's `EpochInfo` needs no mainnet run: it is covered by construction (the same HFC summary
+code checked against Haskell's preview and preprod telescopes above), since D8 rules out
+mainnet runs and data; the card's acceptance is amended to preview and preprod (2026-12-26).
 
 ### RATIFY inside the DRep pulser (m7.4.16b)
 
