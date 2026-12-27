@@ -9,8 +9,8 @@ What changes against the base replay:
 * each opened ChainDB is a :class:`~vibe.cardano.storage.chain_db.types.ChainDbEnv`
   (``openDBInternal``, Impl.hs:212-290): the followers and iterators see its
   :attr:`follower_env` and :attr:`iterator_env` views, and a fork switch
-  writes ``cdbChain`` through :meth:`ChainDbEnv.write_chain` (both halves of
-  the ``InternalChain``);
+  writes ``cdbChain`` through ``ChainDbEnv.cdb_chain`` (both halves of the
+  ``InternalChain``);
 * ``PersistBlks`` and ``PersistBlksThenGC`` run Haskell's ``persistBlks``
   (StateMachine.hs:553-559) over vibe's code instead of copying the model's
   ImmutableDB: :func:`~vibe.cardano.storage.chain_db.background.copy_to_immutable_db`,
@@ -60,6 +60,7 @@ from vibe.cardano.storage.chain_db.background import (
     copy_to_immutable_db,
     garbage_collect_blocks,
 )
+from vibe.cardano.storage.chain_db.chain_sel_types import InternalChain, check_internal_chain
 from vibe.cardano.storage.chain_db.follower_impl import notify_switch_fork
 from vibe.cardano.storage.chain_db.query import (
     get_block_component,
@@ -68,7 +69,7 @@ from vibe.cardano.storage.chain_db.query import (
     get_tip_block,
     get_tip_point,
 )
-from vibe.cardano.storage.chain_db.types import ChainDbEnv, InternalChain, check_internal_chain
+from vibe.cardano.storage.chain_db.types import ChainDbEnv
 from vibe.cardano.storage.immutable_db.api import (
     BlockComponent,
     get_tip_anchor,
@@ -158,15 +159,15 @@ class BackgroundReplay(Replay):
         """``switchTo`` (ChainSel.hs:903-958) writing ``cdbChain`` through the ``ChainDbEnv``."""
         cdb = self.cdb
         new = self._fragment()
-        with cdb.lock:
-            cur = cdb.chain.without_time
+        with cdb.cdb_chain.lock:
+            cur = cdb.cdb_chain.read().ic_without_time
             d = chain_diff.diff(cur, new)
             if d.get_rollback > 0:
                 notify_switch_fork(cdb.follower_env, cur.anchor_newest(d.get_rollback))
             applied = chain_diff.apply(cur, d)
             assert applied is not None
             assert applied.to_oldest_first() == new.to_oldest_first()
-            cdb.write_chain(InternalChain(applied, with_time(applied)))
+            cdb.cdb_chain.write(InternalChain(applied, with_time(applied)))
 
     def copy_to_immutable(self, imm_now: list[int], gc: bool) -> None:
         """The real copy ran in :meth:`step`; the base replay's model copy must agree with it."""
@@ -182,7 +183,7 @@ class BackgroundReplay(Replay):
     def _persist(self, name: str, s: dict[str, Any]) -> None:
         cdb = self.cdb
         before = len(self.imm_chain)
-        chain_now = cdb.chain.without_time
+        chain_now = cdb.cdb_chain.read().ic_without_time
         to_copy = chain_now.length() - get_current_chain(cdb).length()
         if to_copy > 0:
             member = get_is_member(self.vol)
@@ -248,9 +249,9 @@ class BackgroundReplay(Replay):
         if not self.gen.open:
             return
         cdb = self.cdb
-        ic = cdb.chain
+        ic = cdb.cdb_chain.read()
         assert check_internal_chain(ic) is None
-        anchor = ic.without_time.anchor
+        anchor = ic.ic_without_time.anchor
         assert anchor == get_tip_anchor(self.imm), (anchor, get_tip_anchor(self.imm))
         if anchor != ANCHOR_GENESIS and self.blocks.by_hash[anchor.hash].header.is_ebb:
             self.stats.ebb_anchors += 1

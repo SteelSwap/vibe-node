@@ -138,23 +138,49 @@ def get_block_key_sets(blk: Any) -> frozenset[TxIn]:
     A Shelley-based block's keys are its transactions' inputs (spending,
     collateral and reference) minus the outputs created earlier in the same
     block (cardano-ledger ``neededTxInsForBlock``, Block.hs:99-109). A block
-    object provides ``needed_tx_ins_for_block()``; the raw
-    :class:`~vibe.cardano.serialization.cardano_block.CardanoBlock` needs the
-    era transaction decoders of plan module 4.25, so it raises naming it.
+    object provides ``needed_tx_ins_for_block()``. A ``HardForkBlock`` (an era
+    ``ShelleyBlock`` under ``block``) whose body has no transactions reads no
+    keys: ``neededTxInsForBlock`` filters the union of the inputs of an empty
+    ``txSeqBlockBodyL``, which is ``Set.empty`` (cardano-ledger
+    ``libs/cardano-ledger-core/src/Cardano/Ledger/Block.hs:99-109`` at
+    ``8af7a3a9``). A body with transactions, and the raw
+    :class:`~vibe.cardano.serialization.cardano_block.CardanoBlock`, need the
+    era transaction decoders of plan module 4.25, so they raise naming it.
 
     Haskell: ``GetBlockKeySets (HardForkBlock xs)`` (HardFork/Combinator/Ledger.hs:286-296);
     Byron ``getBlockKeySets _ = emptyLedgerTables`` (Byron/Ledger/Ledger.hs:239-240);
-    Shelley (Shelley/Ledger/Ledger.hs:619-628).
+    Shelley ``getBlockKeySets = ... Core.neededTxInsForBlock . shelleyBlockRaw``
+    (Shelley/Ledger/Ledger.hs:620-628).
     """
     if blk.era_index == CardanoEra.BYRON:
         return frozenset()
     needed = getattr(blk, "needed_tx_ins_for_block", None)
-    if needed is None:
-        raise NotImplementedError(
-            "neededTxInsForBlock of a CardanoBlock body lands with the era ledgers in "
-            "M7.4.25 (m7.4.25-shelley-ledger-glue)"
-        )
-    return frozenset(needed())
+    if needed is not None:
+        return frozenset(needed())
+    if _body_has_no_transactions(blk):
+        return frozenset()
+    raise NotImplementedError(
+        "neededTxInsForBlock of a block body with transactions lands with the era ledgers in "
+        "M7.4.25 (m7.4.25-shelley-ledger-glue)"
+    )
+
+
+def _body_has_no_transactions(blk: Any) -> bool:
+    """Is ``blk`` a hard fork block whose era block's body has no transactions?
+
+    ``blk.block`` is the era's ``ShelleyBlock`` (``shelleyBlockRaw`` the ledger
+    ``Block``); the body is a ``ShelleyBlockBody`` (``sbbTxs``) or an
+    ``AlonzoBlockBody`` (``abbTxs``, one body per transaction). Anything else
+    (the raw ``CardanoBlock`` envelope) is not known to be empty.
+    """
+    raw = getattr(getattr(blk, "block", None), "shelley_block_raw", None)
+    body = getattr(raw, "block_body", None)
+    if body is None:
+        return False
+    txs = getattr(body, "sbb_txs", None)
+    if txs is None:
+        txs = getattr(body, "abb_tx_bodies", None)
+    return txs is not None and len(txs) == 0
 
 
 # ---------------------------------------------------------------------------

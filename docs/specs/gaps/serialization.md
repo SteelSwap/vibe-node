@@ -959,6 +959,29 @@ Held for later, each with its owner:
 
 ---
 
+## Serialization — tag-30 rationals on the cbor2 fork's 6.3.0.post1 release (M7.1.4d)
+
+**Spec reference:** RFC 8949 tag 30 (rational number, IANA CBOR tag registry); Conway CDDL `unit_interval = #6.30([uint, uint])` and `nonnegative_interval = #6.30([uint, positive_int])` (`vendor/cardano-ledger/eras/conway/impl/cddl/data/conway.cddl`). Haskell: `decodeRationalWithTag` and `decodeRationalWithoutTag` (`vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Decoder.hs:464-525`), cborg's `decodeInteger`, and `BoundedRatio`'s bounds (`vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes.hs:394-428`).
+
+**Era:** Conway (the six places measured); every era for cbor2 itself
+
+**Spec says:** a tag-30 rational is an array of two integers, the second non-zero. The registration also allows a bignum element in any tag-head form and says nothing about indefinite arrays.
+
+**Haskell does:** `assertTag 30`, then `decodeListLenOrIndef` (a definite or indefinite array), both elements through cborg's `decodeInteger` (an integer head, or a bignum whose tag head is the single byte `0xc2`/`0xc3` around a definite byte string; anything else is "expected integer"), exactly two elements ("Size mismatch when decoding Rational"), a denominator other than zero ("Denominator cannot be zero"), then the `BoundedRatio` bounds.
+
+**Delta:** none in vibe's Conway verdict. `conway_rationals.oracle.jsonl` (`python -m vibe.tools.oracle.rational_vectors`, image 11.2.4-e4) puts 46 rational forms (the card's `30([n, null])`, `30([null, d])`, `30([n, 0])`, float elements and lengths 0, 1 and 3, and the forms around them: indefinite arrays, every bignum head, a missing, longer or different tag, other element types, the bounds) and a fixed-seed sweep of 1200 rationals (`SEED = 74686`) into a whole Conway transaction, in a pool margin, a committee threshold, the first pool and DRep voting thresholds, and the `ParameterChange` ratios rho and a0. Haskell accepts 174 of the 1476 rows. `decode_conway_tx` gives Haskell's verdict and error class (`DecoderErrorDeserialiseFailure`) on every row and Haskell's TxId on every accepted one (`test_conway_rationals.py`). It did so on main's pins too, because vibe's own certificate, proposal and `PParamsUpdate` decoders (m7.1.9) read the rationals with `decodeRationalWithTag`'s rules. What the release changes is each fork on its own:
+
+- cbor2 6.3.0.post1 (theeldermillenial/cbor2#4 and #7) reads tag 30 as `decodeRationalWithoutTag` does: on the 1102 rows whose rational starts with the one-byte tag-30 head, `cbor2.loads` gives Haskell's verdict and its text after `error decoding rational: ` on every row. 6.1.5.post5 disagreed in verdict on 178 of them (`30([1, null])` read as `1`, floats, wrong lengths, longer bignum heads).
+- The pycardano fork keeps its own tag-30 decoder in its `semantic_decoders` (`_strict.decode_rational`, fork PR #19), which sees the elements after cbor2 has resolved their tags. Since fork PR #19 it refuses null, float and wrong-length elements and zero denominators. On main's pins (fork PR #16, cbor2 6.1.5.post5) `Tx.from_cbor` alone accepted 128 of the rows Haskell refuses; on this pin (fork `main` through PR #22, plus PR #23) it accepts 26, all of them a bignum element with a longer tag head (`d8 02`, `d9 00 02`, `da 00 00 00 02`).
+
+**Implications:** no verdict change for Conway transactions. The fork-only gap matters where vibe takes the fork's rationals without a second decode: pre-Conway pool margins (Haskell refuses a longer bignum head in a Babbage pool margin at version 7 too) and the pre-Conway update proposals, which `check_update_integers` (fork PR #18) re-reads over the original bytes. Dropping tag 30 from the fork's `semantic_decoders` lets cbor2's check run there too; then `check_update_integers` can go (held off: milestones S1/S3/S5, owner the pycardano fork lane).
+
+**Status:** the cbor2 half is fixed and pinned (`6.3.0.post1`, with the merge commits of pycardano#23, `d90657b`, and uplc#23, `a87125d1`); this closes the "null denominator" entry above. The pycardano tag-30 override stays with VNODE-686 (M7.1.4d), held off.
+
+**Discovered during:** M7.1.4d vibe repin (VNODE-686), the oracle differential of `test_conway_rationals.py`.
+
+---
+
 ## Serialization — the pycardano fork does not decode genesis delegation or MIR certificates
 
 **Spec reference:** Shelley ledger spec, delegation certificates (`DCert`: `DCertGen`, `DCertMir`); Babbage CDDL `genesis_delegation_cert = (5, genesis_hash, genesis_delegate_hash, vrf_keyhash)` and `move_instantaneous_rewards_cert = (6, move_instantaneous_reward)` (`vendor/cardano-ledger/eras/babbage/impl/cddl/data/babbage.cddl:454-460`). Haskell: `GenesisDelegCert` and `MIRCert` (`vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/TxCert.hs:294, 396`) and the tag 5 and tag 6 branches of `DecCBOR (ShelleyTxCert era)` (:529-537).
