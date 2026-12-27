@@ -667,6 +667,26 @@ Held for later, each with its owner:
 
 ---
 
+## Serialization — `skip_term` accepted an indefinite map that ends after a key
+
+**Spec reference:** RFC 8949 §3.2.2 (an indefinite map holds pairs; a break after a key is not well-formed); Haskell: cborg `decodeTerm` and `decodeMapIndefLen`, cborg-0.2.10.0 `src/Codec/CBOR/Term.hs:197, 244-250`.
+
+**Era:** all
+
+**Spec says:** a map's items come in key-value pairs, so a break where a value is due makes the item malformed.
+
+**Haskell does:** `decodeMapIndefLen` checks for the break with `decodeBreakOr`, then reads a key and a value with `decodeTerm`. When the break follows a key, the value's `decodeTerm` peeks it and fails `unexpected break` without consuming it. So the failure offset is the break's: the pinned 11.2.4 ledger oracle answers `DeserialiseFailure 2 "unexpected break"` for `bf 00 ff`, 4 for `bf 00 01 02 ff`, 3 for `82 bf 00 ff 00` and 3 for `9f bf 00 ff ff`.
+
+**Delta:** vibe's `decode_term` gave that verdict, but `skip_term` (`decode_term(build=False)`) did not. The parity check counted the items that build mode collects, and skip mode collects none, so it accepted all four inputs. Every `skip_term` caller (the `Term` fields of the snapshot, HFC and N2C codecs, `binary_block_info`, the Byron transaction id) accepted such bytes where Haskell's decoder refuses them.
+
+**Implications:** a malformed opaque field went through vibe's skip, where Haskell's decoder fails on it.
+
+**Status:** repaired in M7.1.1 (found in the M7.1.12c review). Each indefinite list or map frame keeps the parity of its item count in one int, flipped as each item ends, in both modes, and a break at odd parity in a map fails `unexpected break` at the break. `packages/vibe-cardano/tests/binary/test_skip_term_parity.py` freezes the oracle's `decodeTerm` verdict on 411 inputs (the four above, seven controls and 400 generated small terms with indefinite maps of even and odd length, lists and tags nested in each other; `golden/skip_term_parity.oracle.jsonl`, e4 image `0d75268a`). Both modes give every verdict, offset and message. `test_decode_term_oracle_fuzz.py` now checks `skip_term`'s verdict on each fuzz input too. Three planted mutants (the check dropped in skip mode, the offset one byte late, the count kept only when building) are caught.
+
+**Discovered during:** M7.1.12c, review of the `decodeTerm` sweep
+
+---
+
 ## Serialization — Coders apply constructors to all fields at once, and the `Annotator` coders are not ported
 
 **Spec reference:** none. Haskell: cardano-ledger-binary `Cardano.Ledger.Binary.Decoding.Coders` and `Encoding.Coders` (`Decode`/`Encode` GADTs, `<!`, `!>`, `Ann`, `ApplyAnn`, `fieldA`, `fieldAA`).
