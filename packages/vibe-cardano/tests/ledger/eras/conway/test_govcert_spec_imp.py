@@ -13,14 +13,16 @@ An ``UpdateCommittee`` proposal is put in the proposals as GOV would leave it
 transcription). A reward is set as a balance (``submitAndExpireProposalToMakeReward``
 needs the epoch boundary's proposal expiry, M7.4.17).
 
-Transcribed: 15 of the 17 cases, 2 of them in part. Not transcribed, or in part, with owners:
+Transcribed: 15 of the 17 cases here, 2 of them in part; the other two and the vote half
+of a third run through GOV, GOVCERT and EPOCH in ``test_govcert_spec_votes_imp.py``:
 
 * GovCertSpec "at protocol version 10, the vote is counted once the committee update is
   enacted" and "... the vote is discarded when the committee update is rejected"
-  (GovCertSpec.hs:208-246): RATIFY and ENACT at the epoch boundary (M7.4.17).
-* GovCertSpec "from protocol version 11, cannot vote until elected" (:247-263), in part:
-  the hot-key authorization of a proposed member is here; the vote failures
-  (``UnelectedCommitteeVoters``, ``VotersDoNotExist``) are GOV's (M7.4.12).
+  (GovCertSpec.hs:208-246): ``test_govcert_spec_votes_imp.py``.
+* GovCertSpec "from protocol version 11, cannot vote until elected" (:247-263): the
+  hot-key authorization of a proposed member is here; the vote failures
+  (``UnelectedCommitteeVoters``, ``VotersDoNotExist``) are in
+  ``test_govcert_spec_votes_imp.py``.
 * CertsSpec "Withdrawing with the wrong network" (CertsSpec.hs:91-105), in part:
   ``ConwayWithdrawalsMissingAccounts`` is here; the whole list, UTXO's
   ``WrongNetworkWithdrawal`` first, through the real LEDGER rule, is M7.4.6's

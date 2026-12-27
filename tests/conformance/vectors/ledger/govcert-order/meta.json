@@ -1,0 +1,45 @@
+{
+  "oracle": {
+    "image_id": "sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060",
+    "target": "cardano-node 11.2.4"
+  },
+  "fixture": "tests/conformance/vectors/ledger/devnet-conway",
+  "pvs": [
+    9,
+    10,
+    11
+  ],
+  "cases": [
+    "u01-unreg-then-reg",
+    "u02-reg-then-unreg-new",
+    "u03-unreg-unregistered-then-reg",
+    "u04-reg-registered-then-unreg",
+    "u05-unreg-with-balance-then-reg",
+    "u06-unreg-then-reg-expired-drep",
+    "u07-unreg-reg-then-delegate",
+    "u08-unreg-then-reg-wrong-deposit",
+    "u09-unreg-wrong-refund-then-reg"
+  ],
+  "summary": {
+    "pv9": {
+      "accepted": 4,
+      "rejected": 5
+    },
+    "pv10": {
+      "accepted": 4,
+      "rejected": 5
+    },
+    "pv11": {
+      "accepted": 4,
+      "rejected": 5
+    }
+  },
+  "sha256": {
+    "pv9/pre.nes.cbor": "72ee4dffcb43bfa21cc3d97320949b8992040b901c6a4043372a6165c060abb5",
+    "pv9/cases.jsonl": "87589e44d6554456277d7fe99d3389e71f95c38d479b7353dbba9a1548174ddf",
+    "pv10/pre.nes.cbor": "de9c0afafd9287cce970f4d57fac845975bdbbc9f00b1c4429aa1ee05ff55979",
+    "pv10/cases.jsonl": "1ed656d19c3335e68bb52b8f48c7e14c3b70bc88af4508674ec088971c866aac",
+    "pv11/pre.nes.cbor": "f695e7bfc2935f8b8d154ac06c090d16b709dff40e7186ef3516635d61652d34",
+    "pv11/cases.jsonl": "fb363d7d68577b30b209b9dd270192b0b98916e35606f9246353c92c745cc4dd"
+  }
+}
