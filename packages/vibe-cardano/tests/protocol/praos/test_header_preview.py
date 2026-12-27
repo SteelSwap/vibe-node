@@ -483,12 +483,17 @@ COMPARED_KEYS = (
 
 
 def test_preview_history_summary_catches_a_difference() -> None:
-    """Mutation: one changed digest, counter or tip is a disagreement."""
+    """Mutation: one changed digest, counter or tip is a new disagreement.
+
+    The frozen summary already disagrees (the two deep-metadata blocks), so each
+    mutant must add a line of its own, naming the changed key, to those.
+    """
     import copy
 
     from vibe.tools.oracle import preview_history as ph
 
     assert ph.COMPARED == COMPARED_KEYS
+    base = set(ph.disagreements(SUMMARY))
     for path in (
         ("vibe", "eras", "Conway", "listing_sha256"),
         ("haskell", "eras", "Babbage", "tuples_sha256"),
@@ -503,11 +508,12 @@ def test_preview_history_summary_catches_a_difference() -> None:
         for k in path[:-1]:
             d = d[k]
         d[path[-1]] = 0 if isinstance(d[path[-1]], int) else "00" * 32
-        assert ph.disagreements(s), path
+        new = set(ph.disagreements(s)) - base
+        assert new and all(path[-1] in b for b in new), (path, new)
     # A block the walk could not decode has no major: db-analyser's row lands in none.
     s = copy.deepcopy(SUMMARY)
     s["haskell"]["protocol_versions"]["unknown"] = s["haskell"]["protocol_versions"].pop("12")
-    assert ph.disagreements(s)
+    assert set(ph.disagreements(s)) - base
 
 
 def test_preview_history_oracle_sample_is_vibes() -> None:
@@ -594,6 +600,7 @@ def test_full_preview_history() -> None:
     assert vibe["total"]["decode_failures"] == len(DEEP_METADATA_BLOCKS), vibe["eras"]
     assert vibe == SUMMARY["vibe"]
     assert ph.sample_digest(rows) == SUMMARY["vibe_sample"]["sha256"]
+    assert ph.sample_by_major(rows) == SUMMARY["vibe_sample"]["rows_by_major"]
 
 
 # --- the walker's branches, on a Haskell-written chunk and its mutants ----------------
