@@ -1,12 +1,12 @@
 {
-  "cases": 8,
+  "cases": 11,
   "chain": "devnet-conway-tx-chain",
   "check": "python -m vibe.tools.conformance.bbody_cases --check",
   "module": "m7.4.22",
   "oracle": {
-    "image_id": "sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c",
+    "image_id": "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",
     "target": "cardano-node 11.2.4"
   },
-  "sources_sha256": "f07189cd5d70a36959b0bbd4dd047e3261f8a4cb6cd419dd50bf4846a5c5cf22",
+  "sources_sha256": "bf8a4af747b12a546e2c817e8478be231fec26cb904d9e86927cd6e3a93e2ed4",
   "start_snapshot": "95_db-analyser"
 }

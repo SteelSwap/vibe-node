@@ -4654,9 +4654,12 @@ the mempool's `txMeasurePhase1` refuses a transaction over `maxTxSize` or
 645-656), and the oracle's `apply_tx` runs it. The block path can: three block-path
 cases (`utxo_order_cases.BLOCK_TAIL_CASES`, block 2 of the 11.2.4 transaction chain with
 its PlutusV3 transaction failing two neighbouring checks; vibe reports both failures of
-each pair, `test_block_tail_cases_fail_both_checks_of_their_pair`) wait to be frozen
-through `bbody_cases` with the pinned e7 image, so m7.4.6 is back to merged (held-off
-row, M7.4.6). `InputSetEmptyUTxO`'s evidence is the Shelley unit-test transcription; a
+each pair, `test_block_tail_cases_fail_both_checks_of_their_pair`) are frozen through
+`bbody_cases` with the pinned amd64 e7 image (2026-12-27). Haskell rejects each with both
+failures of its pair, the later check listed first (on the block path UTXO's failures
+come last check first: `BadInputsUTxO`, its first check, follows both in the
+ex-units/collateral case); vibe gives the same list, text and payloads on all three, and
+each of the three order mutants fails its case, so m7.4.6 is verified. `InputSetEmptyUTxO`'s evidence is the Shelley unit-test transcription; a
 block-level oracle case (an input-less transaction through `applyBlock`) waits on the
 signing path (M7.0.11 part b, VNODE-712). The `OutsideForecast` rows' expected values are
 transcribed from `unsafeLinearExtendEpochInfo`, not oracle answers. Library only: the
@@ -4671,7 +4674,7 @@ UTxO, deposit pot, fee pot and donation are updated by UTXO after it
 
 ```mermaid
 flowchart TB
-    U["UTXO: conwayUtxoTransition<br/>(conway/rules/utxo.py)"] --> V["babbageUtxoValidation<br/>(m7.4.6, held off)"]
+    U["UTXO: conwayUtxoTransition<br/>(conway/rules/utxo.py)"] --> V["babbageUtxoValidation<br/>(m7.4.6)"]
     V --> S["UTXOS: utxosTransition<br/>(conway/rules/utxos.py)"]
     S -->|IsValid True| E["expectScriptsToPass<br/>collect ?!: CollectErrors<br/>when2Phase: scripts must pass"]
     S -->|IsValid False| I["babbageEvalScriptsTxInvalid<br/>collect ?!: CollectErrors<br/>when2Phase: scripts must fail"]
