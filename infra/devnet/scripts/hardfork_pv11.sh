@@ -53,14 +53,21 @@
 # needs dvtCommitteeNormal and pvtCommitteeNormal (Internal.hs:400-405,
 # :528-532) and admits no committee vote (Internal.hs:460). A hot key may be
 # authorised while the UpdateCommittee proposal naming its cold key is
-# pending (Rules/GovCert.hs:205). At PV 10 the mempool rejects votes by
+# pending (Rules/GovCert.hs:205), but every epoch boundary keeps only the
+# authorisations of the committee it leaves in place (updateCommitteeState,
+# Rules/Epoch.hs:350, :426-430: Map.intersection with the members, after
+# enactment), so an authorisation made in epoch a is dropped at a's own
+# boundary (the committee is enacted one boundary later). The keys are
+# therefore authorised in epoch a+1: the proposal is still pending, and the
+# boundary into a+2 enacts the committee before it intersects. At PV 10 the mempool rejects votes by
 # unelected committee members (Rules/Mempool.hs:129-143,
 # hardforkConwayDisallowUnelectedCommitteeFromVoting, Era.hs:261-262), so the
 # committee votes only once it is enacted.
 #
 # Timeline, epoch a being the first with room for the setup:
-#   a      UpdateCommittee proposal; hot-key authorisations; DRep + SPO votes
-#   a+1    (the pulser started at a's end ratifies it; the HF proposal is built)
+#   a      UpdateCommittee proposal; DRep + SPO votes
+#   a+1    (the pulser started at a's end ratifies it) hot-key authorisations;
+#          the HF proposal is built
 #   a+2    committee enacted (EPOCH, Rules/Epoch.hs:300-319); HF proposal and
 #          DRep + SPO + committee votes, all as early in the epoch as possible
 #   a+3    ratify boundary passed: the pulser started here (Epoch.hs:376) lists
@@ -431,6 +438,18 @@ tx uc 1 --proposal-file "$W/uc.action" --
 UC_ID="$TXID"
 wait_tx "$UC_ID" 1
 
+CC=0 vote_files uc "$UC_ID"
+tx uc-votes 2 "${VOTE_ARGS[@]}" -- "${DREP_SKEYS[@]}" "${SPO_SKEYS[@]}"
+UC_VOTES_ID="$TXID"
+wait_tx "$UC_VOTES_ID" 2
+[ "$(votes_on "uc-voted" "$UC_ID")" = "3 3 0" ] \
+    || die "UpdateCommittee $UC_ID does not hold 3 DRep and 3 SPO votes: $(votes_on uc-voted "$UC_ID")"
+[ "$(py 'a[0]["epoch"]' "$(tip)")" = "$A" ] \
+    || die "the committee setup spilled out of epoch $A; raise the epoch length (DEVNET_INIT_ARGS)"
+
+# Epoch a+1: authorise the hot keys (the proposal is still pending), build
+# the hard-fork proposal now, submit it at a+2's start.
+wait_epoch $((A + 1))
 AUTH=()
 for i in 1 2 3; do
     cli conway governance committee create-hot-key-authorization-certificate \
@@ -440,20 +459,10 @@ for i in 1 2 3; do
 done
 tx cc-auth 1 "${AUTH[@]}" -- "$W/cc1-cold.skey" "$W/cc2-cold.skey" "$W/cc3-cold.skey"
 AUTH_ID="$TXID"
-
-CC=0 vote_files uc "$UC_ID"
-tx uc-votes 2 "${VOTE_ARGS[@]}" -- "${DREP_SKEYS[@]}" "${SPO_SKEYS[@]}"
-UC_VOTES_ID="$TXID"
 wait_tx "$AUTH_ID" 1
-wait_tx "$UC_VOTES_ID" 2
-[ "$(votes_on "uc-voted" "$UC_ID")" = "3 3 0" ] \
-    || die "UpdateCommittee $UC_ID does not hold 3 DRep and 3 SPO votes: $(votes_on uc-voted "$UC_ID")"
-[ "$(py 'a[0]["epoch"]' "$(tip)")" = "$A" ] \
-    || die "the committee setup spilled out of epoch $A; raise the epoch length (DEVNET_INIT_ARGS)"
+[ "$(py 'a[0]["epoch"]' "$(tip)")" = "$((A + 1))" ] \
+    || die "the hot-key authorisation spilled out of epoch $((A + 1)); raise the epoch length (DEVNET_INIT_ARGS)"
 cli conway query committee-state >"$OUT/committee-state.authorised.json" || true
-
-# Epoch a+1: build the hard-fork proposal now, submit it at a+2's start.
-wait_epoch $((A + 1))
 cli conway governance action create-hardfork --testnet "${ANCHOR[@]}" \
     --governance-action-deposit "$DEPOSIT" --deposit-return-stake-verification-key-file "$RETURN_VK" \
     --protocol-major-version "$HF_MAJOR" --protocol-minor-version "$HF_MINOR" \
@@ -469,6 +478,11 @@ for h in "${CC_HASHES[@]}"; do
         || die "the committee was not enacted at epoch $P (cold key hash $h missing; gov-state.committee-enacted)"
 done
 log "committee enacted: $(py 'json.dumps(a[0]["committee"])' "$GS")"
+cli conway query committee-state >"$OUT/committee-state.enacted.json"
+[ "$(py 'sorted(m["status"] + "/" + m["hotCredsAuthStatus"]["tag"] for m in a[0]["committee"].values())' \
+    "$(cat "$OUT/committee-state.enacted.json")")" \
+    = "['Active/MemberAuthorized', 'Active/MemberAuthorized', 'Active/MemberAuthorized']" ] \
+    || die "the committee's hot keys are not all authorised at epoch $P (committee-state.enacted.json)"
 tx hf 1 --proposal-file "$W/hf.action" --
 HF_ID="$TXID"
 CC=1 vote_files hf "$HF_ID"
