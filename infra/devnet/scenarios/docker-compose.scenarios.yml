@@ -1,0 +1,105 @@
+# The m7.0.12 devnet scenarios (vibe.tools.oracle.scenarios): a compose
+# override for infra/devnet/docker-compose.yml. Only the scenario runner uses
+# it (infra/devnet/scripts/scenario.sh, inside infra/devnet/devnet-run):
+#
+#   docker compose -f infra/devnet/docker-compose.yml \
+#       -f infra/devnet/scenarios/docker-compose.scenarios.yml -p <project> ...
+#
+# The node under test, the "subject", is pool 3's place in the devnet: a
+# keyless relay that follows both Haskell producers (node3's topology.json)
+# and that both producers dial (their topologies name pool 3 vibe-node:3001).
+# It is vibe-relay (vibe-node, the base file's keyless relay) in a vibe run and
+# haskell-subject (cardano-node 11.2.4 with the same flags) in the Haskell
+# control run; each scenario runs the control first.
+#
+# The networks give the runner links it can cut one at a time with docker
+# network disconnect, so a partition is between two named nodes rather than
+# "a node and everything":
+#
+#   default        haskell-node-1 <-> haskell-node-2 (the producers' direct link)
+#   side-1         haskell-node-1 <-> the subject
+#   side-2         haskell-node-2 <-> the subject
+#   tipmon-*       the tip monitor (and the probe) to each node; never cut
+#
+# The subject is on side-1 and side-2 only, so it reaches each producer over
+# that producer's side network and a cut of one side is a cut of one link.
+# Docker's embedded DNS answers a name only on a network both containers
+# share, so once a producer leaves a network its name stops resolving there.
+# Nothing here publishes a port, fixes a subnet or names a container: two
+# projects run side by side.
+
+x-subject-networks: &subject-networks
+  side-1:
+    aliases: [vibe-node]
+  side-2:
+    aliases: [vibe-node]
+  tipmon-subject:
+    aliases: [tipmon-subject]
+
+services:
+  haskell-node-1:
+    networks:
+      side-1:
+        aliases: [haskell-node-1]
+
+  haskell-node-2:
+    networks:
+      side-2:
+        aliases: [haskell-node-2]
+
+  # The vibe subject: the base file's keyless vibe-relay, moved onto the
+  # subject's networks (it keeps its image, flags, volume and
+  # VIBE_TRACE_ADD_BLOCK=1).
+  vibe-relay:
+    networks: *subject-networks
+
+  # The Haskell control subject: cardano-node 11.2.4, keyless, vibe-relay's
+  # flags (cardano-testnet's, Testnet/Start/Cardano.hs:408-460, minus every
+  # key flag), node3's topology, its own volume.
+  haskell-subject:
+    profiles: [haskell-subject]
+    image: ${HASKELL_IMAGE:-vibe-node/haskell-oracle:11.2.4}
+    restart: "no"
+    depends_on:
+      devnet-init:
+        condition: service_completed_successfully
+    stop_grace_period: 30s
+    volumes:
+      - env:/env:ro
+      - subject:/data
+    command:
+      - cardano-node
+      - run
+      - --config
+      - /env/configuration.yaml
+      - --topology
+      - /env/node-data/node3/topology.json
+      - --database-path
+      - /data/db
+      - --socket-path
+      - /data/node.socket
+      - --host-addr
+      - 0.0.0.0
+      - --port
+      - "3001"
+    networks: *subject-networks
+
+  tipmon:
+    networks:
+      tipmon-subject:
+
+  # The runner's tip probe (scripts/probe_tip.py) asks every node over the
+  # tip monitor's networks, which no scenario cuts.
+  probe:
+    networks:
+      tipmon-haskell-node-1:
+      tipmon-haskell-node-2:
+      tipmon-subject:
+
+networks:
+  side-1:
+  side-2:
+  tipmon-subject:
+
+volumes:
+  subject:

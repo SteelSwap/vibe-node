@@ -208,6 +208,7 @@ def _run(
         view=stake(pool_id) if stake is not None else _sole_pool_view(pool_id),
     )
     kernel.ledger_view = lambda _slot: kernel.view
+    kernel.leader_stake_unproven = lambda _slot: None
 
     def _add_block_inline(**kw: Any) -> SimpleNamespace:
         run.added.append(kw)
