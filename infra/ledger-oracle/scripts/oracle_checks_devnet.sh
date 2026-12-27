@@ -33,6 +33,12 @@
 # (utxo_order_cases.BLOCK_TAIL_CASES, on bbody_cases' chain) (one JSON line
 # each, "=== BBODY-PREVIEW" first) without freezing anything.
 #
+# ONLY="step ..." runs just the named steps.
+#
+# The oracle containers are started by the host's daemon, so every path a
+# step hands the oracle must exist on the host: the tree is mounted at its
+# own path, and TMPDIR points into it (.oracle-tmp, removed at the end).
+#
 # Each step's output goes to $DEVNET_LOG_DIR/$PROJECT-oracle-checks/<step>.txt
 # and to the console; the run exits 1 if any step failed.
 set -euo pipefail
@@ -53,7 +59,8 @@ sock="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
 sock="${sock#unix://}"
 [ -S "$sock" ] || { echo "oracle_checks: no docker socket at $sock" >&2; exit 2; }
 out="$DEVNET_LOG_DIR/$PROJECT-oracle-checks"
-mkdir -p "$out"
+mkdir -p "$out" "$PWD/.oracle-tmp"
+trap 'rm -rf "$PWD/.oracle-tmp"' EXIT
 echo "oracle_checks: oracle image $IMAGE = $(docker image inspect --format '{{.Id}}' "$IMAGE")"
 
 n=0
@@ -64,7 +71,8 @@ py() {  # py NAME ARG...: /app/.venv/bin/python ARG... in the test image, from t
     docker run --rm --name "$PROJECT-oc-$n" --network none \
         --user "$(id -u):$(id -g)" --group-add "$(stat -c %g "$sock")" \
         -v "$dockerbin:/usr/local/bin/docker:ro" -v "$sock:/var/run/docker.sock" \
-        -v "$PWD:$PWD" -w "$PWD" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
+        -v "$PWD:$PWD" -w "$PWD" -e HOME=/tmp -e TMPDIR="$PWD/.oracle-tmp" \
+        -e PYTHONDONTWRITEBYTECODE=1 \
         -e PYTHONPATH="$PWD/packages/vibe-tools/src" -e VIBE_LEDGER_ORACLE_IMAGE="$IMAGE" \
         -e VIBE_LEDGER_ORACLE_ALLOW_UNPINNED="$UNPINNED" \
         --entrypoint /app/.venv/bin/python "$TESTS_IMAGE" "$@"
@@ -72,6 +80,9 @@ py() {  # py NAME ARG...: /app/.venv/bin/python ARG... in the test image, from t
 failed=()
 step() {  # step NAME ARG...: py, logged; a failure is recorded, not fatal
     local name=$1 start=$SECONDS rc=0
+    if [ -n "${ONLY:-}" ] && [[ " $ONLY " != *" $name "* ]]; then
+        return 0
+    fi
     echo "=== step $name"
     py "$@" 2>&1 | tee "$out/$name.txt" || rc=$?
     echo "=== step $name: exit $rc after $((SECONDS - start)) s"
@@ -94,6 +105,8 @@ if [ "${SKIP_CHECKS:-0}" != 1 ]; then
     step scripts-needed-cases -m vibe.tools.conformance.scripts_needed_cases --check
     step utxo-order -m vibe.tools.conformance.utxo_order_cases --check
     step chaindb-vectors -m vibe.tools.oracle.chaindb_vectors --check
+    # (consensus/test_block_integrity_oracle.py reads vendor/ouroboros-consensus's
+    # golden blocks, which devnet-run does not ship.)
     step oracle-tests -m pytest -p no:cacheprovider -o timeout=1800 -ra -m oracle \
         tests/conformance/differential/block/test_e7_ops_oracle_live.py \
         tests/conformance/differential/block/test_block_oracle_live.py \
@@ -107,7 +120,6 @@ if [ "${SKIP_CHECKS:-0}" != 1 ]; then
         tests/conformance/test_govcert_oracle.py \
         tests/conformance/test_epoch_boundary_oracle.py \
         tests/conformance/test_deleg_pool_oracle.py \
-        tests/conformance/consensus/test_block_integrity_oracle.py \
         tests/conformance/consensus/test_envelope_oracle.py \
         tests/conformance/consensus/test_hfc_summary_vectors.py
 fi

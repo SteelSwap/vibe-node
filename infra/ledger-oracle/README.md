@@ -346,6 +346,41 @@ producer's transaction ids in `devnet-conway-tx-chain/chain.json`,
 against vibe's `get_conway_scripts_needed` on a hand-built transaction and
 the tx chain's 16 transactions. All twelve stay pinned.
 
+**No amd64 e7 pin yet (m7.0.11c).** An amd64 build of the e7 source, made
+natively on the devnet host with the two commands above
+(`scripts/build_e7_native.sh`, a Docker daemon with the classic image
+store), did not reproduce: `11.2.4-e7` is
+`sha256:66cca6c9…` and `11.2.4-e7-c` is `sha256:07af9711…` (config digests,
+shortened here because every full digest in this README counts as a pin for
+the evidence gate; the classic store has no manifest digest). Every file the
+runtime stage copies is the same in both: `ledger-oracle`
+`c9fb15a2…`, `gen-header` `cc179674…`, `gen-header-seeded` `8892be54…`,
+`gen-header/versions.json` `be68bfc8…`, `libsodium.so.23.3.0` `3a0c58ff…`,
+`libsecp256k1.so.2.0.2` `e395bbdf…` (SHA-256). What differs is the file
+times: they are the build's own, not `SOURCE_DATE_EPOCH`, so every layer
+after the base differs. The classic store's exporter does not apply
+`rewrite-timestamp=true`; the containerd image store (which the arm64 pins
+were built on) does. Neither ID is pinned, so nothing is frozen from them;
+the build is pinned once it is made where `rewrite-timestamp` takes effect
+(the containerd image store, or a BuildKit builder whose OCI output is then
+loaded) and two builds agree.
+
+`scripts/oracle_checks_devnet.sh` runs the frozen-vector `--check` modes and
+the oracle-marked conformance tests on the devnet host (`infra/devnet/devnet-run
+--slot long … -- infra/ledger-oracle/scripts/oracle_checks_devnet.sh`), in the
+shipped commit's devnet-tests image, against `VIBE_LEDGER_ORACLE_IMAGE`
+(default `11.2.4-e7`); `ALLOW_UNPINNED=1` lets a build that is not pinned
+answer (never a freeze). With the unpinned amd64 build above, every answer the
+checks compare was the arm64 pins' byte for byte: `block_vectors --check`
+(659 cases and the control; with `--chain devnet-conway-tx-chain` 379 and the
+control), `replay_vectors --check` of `devnet-replay` (108 blocks) and
+`tx-chain-replay` (63 blocks, the end state and the control),
+`scripts_needed_haskell cases --check` and `chaindb_vectors --check`; of the
+oracle tests, `test_e7_ops_oracle_live.py` (`block_txids`, `digests_ext`,
+`apply_block`'s `ext_digest`, `scripts_needed`; 9), the envelope tests and the
+state tests that run unpinned passed. The tests that need a pinned image
+skipped or (the three that check the pin) failed, as they must.
+
 The ghcup pin changes the toolchain stage's instructions, and every image
 here is built on that stage. The exporter images (storage-traces,
 hfc-history, consensus-traces) were pinned from builds before m7.5.7, so a
