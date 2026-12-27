@@ -45,6 +45,9 @@ from vibe.cardano.consensus.hardfork.cardano.node import cardano_ledger_config
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
     read_cardano_protocol_params,
 )
+from vibe.cardano.consensus.hardfork.combinator.basics import complete_ledger_config
+from vibe.cardano.consensus.hardfork.combinator.ledger import hard_fork_summary
+from vibe.cardano.consensus.hardfork.history.epoch_info import summary_to_epoch_info
 from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
 from vibe.cardano.consensus.protocol.praos import PraosLedgerView
 from vibe.cardano.node.cardano_config import build_node_configuration
@@ -68,12 +71,18 @@ def _rows() -> list[Any]:
     return ROWS or [pytest.param(None, marks=pytest.mark.skip(reason=PENDING))]
 
 
-def _kernel(row: dict[str, Any]) -> NodeKernel:
+def _ledger_cfg_and_state(row: dict[str, Any]) -> tuple[Any, Any]:
+    """The Cardano ledger config of the row's devnet and its snapshot's ExtLedgerState."""
     ext = decode_ext_ledger_state((VECTORS / row["snapshot"] / "state").read_bytes())
     path = VECTORS / row["env"] / "env/configuration.yaml"
     npc = build_node_configuration(["run", "--config", str(path)]).protocol_config
+    return cardano_ledger_config(read_cardano_protocol_params(npc)), ext
+
+
+def _kernel(row: dict[str, Any]) -> NodeKernel:
+    ledger_cfg, ext = _ledger_cfg_and_state(row)
     kernel = NodeKernel(chain_db=None)
-    kernel.set_ext_ledger_state(cardano_ledger_config(read_cardano_protocol_params(npc)), ext)
+    kernel.set_ext_ledger_state(ledger_cfg, ext)
     return kernel
 
 
@@ -177,10 +186,23 @@ def test_one_slot_past_max_for_is_outside_the_forecast_range(row: dict[str, Any]
     with pytest.raises(fc.OutsideForecastRange) as e:
         f.forecast_for(max_for)
     assert e.value == fc.OutsideForecastRange(row["forecast_at"], max_for, max_for)
-    # Mutation check: the bound is exclusive, so maxFor - 1 is still in range
-    # (the future branch, TICKF, is M7.4.24's: it raises that module's error).
-    with pytest.raises(NotImplementedError, match="m7.4.24"):
+    # Mutation check: the bound is exclusive, so maxFor - 1 is still in range and takes
+    # the future branch (TICKF, M7.4.24). The kernel holds the era's partial config,
+    # whose EpochInfo is ``dummyEpochInfo``; the HFC forecast completes it with the
+    # summary's EpochInfo first (``completeLedgerConfig'``, Basics.hs:217-225). The
+    # completed forecast then runs TICKF, which needs the typed ConwayGovState of the
+    # held snapshot: M7.4.3 (VNODE-491, held off). When it lands, delete the raises and
+    # the forecast must equal Haskell's frozen view at that slot.
+    with pytest.raises(RuntimeError, match="dummyEpochInfo used"):
         f.forecast_for(max_for - 1)
+    ledger_cfg, ext = _ledger_cfg_and_state(row)
+    era = held.era
+    ei = summary_to_epoch_info(hard_fork_summary(ledger_cfg, ext.ledger_state))
+    completed = complete_ledger_config(ledger_cfg.per_era[era], ei)
+    (haskell,) = [v for v in row["views"] if v["ok"] and v["slot"] == max_for - 1]
+    with pytest.raises(NotImplementedError, match="m7.4.3-conway-gov-types"):
+        view = fc.ledger_view_forecast_at(completed, held.state).forecast_for(max_for - 1)
+        _same_view(view, haskell)
 
 
 @pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")

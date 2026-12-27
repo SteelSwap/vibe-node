@@ -56,6 +56,7 @@ from vibe.cardano.ledger.eras.shelley import tx as shelley_tx
 from vibe.cardano.ledger.eras.shelley.tx import EraTxRules, era_tx_part_decoders
 from vibe.cardano.serialization import cardano_block as cb
 from vibe.cardano.serialization import gentx as gt
+from vibe.tools.conformance.divergences import PendingEvidence
 from vibe.tools.oracle import conway_tx_vectors as conway_vectors
 from vibe.tools.oracle import pre_conway_tx_vectors as vectors
 from vibe.tools.oracle.certs_governance_vectors import arr, bstr, cmap, tag, uint
@@ -576,7 +577,7 @@ def test_match_tx_is_haskells(row: dict) -> None:
 
 @pytest.mark.parametrize("era", ["shelley", "allegra", "mary", "alonzo"])
 def test_match_tx_other_eras_need_the_oracle_op(era: str) -> None:
-    pytest.skip(
+    raise PendingEvidence(
         f"the ledger oracle's apply_tx takes no {era} GenTx (LedgerOracle/Ledger.hs decodeGenTx);"
         f" the op is {APPLY_TX_OP_CARD}'s"
     )
@@ -739,6 +740,7 @@ def test_preview_pre_conway_oracle_rows_are_vibes() -> None:
         assert _history_row_problems([bad, *HISTORY_ROWS[1:]], pre)
 
 
+@pytest.mark.oracle  # the preview ImmutableDB is outside the repository (m7.0.15)
 @needs_preview_db
 def test_preview_pre_conway_oracle_rows_rebuilt_from_the_db() -> None:
     """With the DB: each row's transaction, and vibe's verdict, TxId, re-encoding and
@@ -777,13 +779,14 @@ def test_preview_pre_conway_history() -> None:
     assert ph.pre_conway_differences(result["vibe"], HISTORY_SUMMARY) == []
 
 
-@pytest.mark.skip(
-    reason="VNODE-561: Haskell's TxId for every pre-Conway transaction of the history needs "
-    "the block_txids oracle op (specified for VNODE-534, not built); the frozen sample covers "
-    "the preview-history rows"
-)
 def test_preview_pre_conway_every_txid_is_haskells() -> None:
     """Haskell's TxIds over every Alonzo and Babbage block equal vibe's ``txids_sha256``."""
+    if "oracle_full" not in HISTORY_SUMMARY:  # pending evidence (m7.0.15): runs once frozen
+        raise PendingEvidence(
+            "VNODE-561: Haskell's TxId for every pre-Conway transaction of the history needs "
+            "the block_txids oracle op (specified for VNODE-534, not built); the frozen sample "
+            "covers the preview-history rows"
+        )
     oracle_full = HISTORY_SUMMARY["oracle_full"]
     for era in PREVIEW_PRE_CONWAY:
         d = HISTORY_SUMMARY["vibe"]["eras"][era]

@@ -20,9 +20,10 @@ vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway.hs:59-62:
 ``vibe.cardano.ledger.eras.shelley.ledger_state``); the block is the ledger
 ``Block`` of a Conway block (``vibe.cardano.ledger.eras.block``, a Praos header and
 an ``AlonzoBlockBody``). BBODY is m7.4.22's
-(``vibe.cardano.ledger.eras.conway.rules.bbody``); its LEDGERS sub-rule waits on
-m7.4.21's LEDGER (a block with transactions raises ``NotImplementedError``). TICK is
-m7.4.24's; ``apply_tick`` is a stub until then.
+(``vibe.cardano.ledger.eras.conway.rules.bbody``); its default LEDGERS sub-rule is a
+seam until m7.4.25 injects M7.4.21's ``conway_ledgers()`` (a block with transactions
+raises ``NotImplementedError``). TICK is m7.4.24's (``apply_tick``, ``apply_tick_no_events``:
+TICK under the caller's event policy, Validation.hs:55-86 and :186-193).
 
 ``BlockTransitionError`` has no CBOR codec in 11.2.4 (``ShelleyLedgerError`` is
 not serialised; ``ExtValidationError`` has ``Show`` only), so none is offered here.
@@ -150,13 +151,35 @@ def chain_checks(
 def apply_tick(
     events_policy: EventPolicy, globals_: Globals, nes: Any, slot: int
 ) -> tuple[Any, tuple[Any, ...]]:
-    """``applyTick``: TICK under ``ValidateNone``; returns ``(nes', events)`` (Validation.hs:55-86)."""
-    raise NotImplementedError("apply_tick lands in m7.4.24")
+    """``applyTick``: TICK under ``ValidateNone``; returns ``(nes', events)`` (Validation.hs:55-86).
+
+    ``ApplySTSOpts {asoAssertions = globalAssertionPolicy, asoValidation =
+    ValidateNone, asoEvents = eventsPolicy}`` and ``applySTSOptsResult @(EraRule
+    "TICK" era)`` with ``globals_`` as the reader; the result's state and events
+    (none under ``EVENT_POLICY_DISCARD``). TICK is
+    ``eras.shelley.rules.tick.TICK`` (Conway's ``EraRule "TICK"`` is Shelley's, with
+    Conway's NEWEPOCH); inside the reward-update window its RUPD starts, pulses or
+    completes the reward pulser (``eras.shelley.rules.rupd``, M7.4.15b).
+    """
+    from vibe.cardano.ledger.eras.shelley.rules.tick import TICK
+    from vibe.cardano.ledger.small_steps import (
+        GLOBAL_ASSERTION_POLICY,
+        TRC,
+        VALIDATE_NONE,
+        ApplySTSOpts,
+        apply_sts_opts_result,
+    )
+
+    opts = ApplySTSOpts(GLOBAL_ASSERTION_POLICY, VALIDATE_NONE, events_policy)
+    res = apply_sts_opts_result(TICK, opts, TRC((), nes, slot), globals_)
+    return res.state, res.events
 
 
 def apply_tick_no_events(globals_: Globals, nes: Any, slot: int) -> Any:
-    """``applyTickNoEvents`` (Validation.hs:186-193)."""
-    raise NotImplementedError("apply_tick_no_events lands in m7.4.24")
+    """``applyTickNoEvents``: ``fst $ applyTick EPDiscard globals nes slot`` (Validation.hs:186-193)."""
+    from vibe.cardano.ledger.small_steps import EventPolicy
+
+    return apply_tick(EventPolicy.EVENT_POLICY_DISCARD, globals_, nes, slot)[0]
 
 
 def mk_bbody_env(nes: Any) -> Any:
@@ -225,8 +248,8 @@ def apply_block(
     returned even when there are failures (callers must check them).
 
     ``bbody`` is the era's BBODY rule (default: Conway's,
-    :class:`vibe.cardano.ledger.eras.conway.rules.bbody.BBODY`); tests and m7.4.21
-    pass one built with ``make_conway_bbody``.
+    :class:`vibe.cardano.ledger.eras.conway.rules.bbody.BBODY`); tests and m7.4.25
+    pass one built with ``make_conway_bbody(conway_ledgers())``.
     """
     from vibe.cardano.ledger.eras.block import PraosBbodySignal
     from vibe.cardano.ledger.eras.shelley.rules.bbody import BbodyState

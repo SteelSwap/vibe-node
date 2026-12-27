@@ -40,6 +40,7 @@ from vibe.cardano.network.peersharing_protocol import run_peer_sharing_server
 from vibe.core.protocols.agency import ProtocolError
 from vibe.core.protocols.codec import CodecError
 from vibe.core.protocols.limits import ProtocolLimitFailure
+from vibe.tools.conformance.divergences import require_frozen
 
 pytestmark = [pytest.mark.conformance]
 
@@ -47,9 +48,8 @@ VECTORS = Path(__file__).parent / "vectors" / "network" / "n2n_peer_sharing.json
 
 
 def _rows(kind: str) -> list[dict]:
-    if not VECTORS.exists():
-        pytest.skip(f"{VECTORS.name} not captured yet (devnet run, see the module docstring)")
-    rows = [json.loads(x) for x in VECTORS.read_text().splitlines() if x]
+    reason = "a devnet run captures it (the module docstring)"
+    rows = [json.loads(x) for x in require_frozen(VECTORS, reason).read_text().splitlines() if x]
     picked = [r for r in rows if r["kind"] == kind]
     if not picked:
         pytest.skip(f"no {kind} rows in {VECTORS.name}")

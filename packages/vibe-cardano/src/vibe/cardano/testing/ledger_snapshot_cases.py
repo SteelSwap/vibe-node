@@ -29,7 +29,12 @@ L8    the ``NewEpochState``, last field dropped (``DecCBOR``, 7 fields)  ReadFai
 L9    the table map indefinite-length (``decodeMap``)                    ok
 L10   two table entries out of ``Ord TxIn`` order (``decodeMap``)        ok
 L11   a table ``TxOut`` as CBOR ``[addr, coin]`` (``decShareCBOR``)      ok
+L12   a table value that is neither bytes nor a ``TxOut`` (:data:`L12`)  ReadFailed
 ====  =================================================================  ==========
+
+L12 is transcribed from the Haskell decoders only (``decShareCBOR`` hands any
+non-bytes token to ``decodeBabbageTxOut``, Babbage/TxOut.hs:534-541 and :555-583,
+``decodeTxOut`` :618-651); the oracle container test does not run it yet.
 
 Haskell (paths at the pins): ouroboros-consensus-cardano
 ``Ouroboros/Consensus/Shelley/Ledger/Ledger.hs:341-354`` (``BigEndianTxIn``),
@@ -235,6 +240,52 @@ def l11_cbor_tx_out(state: bytes, tables: bytes) -> Files:
     addr = out.compact_addr()
     cbor = _head(2, 4) + _head(len(addr), 2) + addr + _head(out.coin(), 0)
     return state, _replace(tables, v, end, cbor)
+
+
+_HASH32 = _head(32, 2) + bytes(32)
+
+L12: dict[str, Callable[[bytes, int], bytes]] = {
+    # ``oldTxOut``'s ``decodeListLenOrIndef`` on a token that is not a list
+    "uint": lambda a, c: b"\x07",
+    "text": lambda a, c: b"\x63abc",
+    "null": lambda a, c: b"\xf6",
+    "tag-24": lambda a, c: b"\xd8\x18\x41\x00",
+    # ``oldTxOut``: "Wrong number of terms in TxOut", "Excess terms in TxOut"
+    "list-of-0": lambda a, c: b"\x80",
+    "list-of-1": lambda a, c: b"\x81" + a,
+    "list-of-4": lambda a, c: b"\x84" + a + _head(c, 0) + _HASH32 + b"\x00",
+    "indef-list-of-4": lambda a, c: b"\x9f" + a + _head(c, 0) + _HASH32 + b"\x00\xff",
+    # the address (``decodeAddrStateLenientT``) or the value (``decCBOR``) refuses
+    "list-address-text": lambda a, c: b"\x82\x61x" + _head(c, 0),
+    "list-address-1-byte": lambda a, c: b"\x82\x41\x00" + _head(c, 0),
+    "list-value-text": lambda a, c: b"\x82" + a + b"\x61x",
+    # ``decodeTxOut``: a required key missing, a key outside 0-3
+    "map-empty": lambda a, c: b"\xa0",
+    "map-without-value": lambda a, c: b"\xa1\x00" + a,
+    "map-key-7": lambda a, c: b"\xa3\x00" + a + b"\x01" + _head(c, 0) + b"\x07\x00",
+}
+"""L12: a first table value that is neither MemPack bytes nor a ``TxOut``, by name; each
+maps the source value's CBOR address item and coin to the corrupted value. Haskell's
+``decShareCBOR`` decodes any non-bytes token with ``decodeBabbageTxOut
+fromCborBackwardsBothAddr`` (Babbage/TxOut.hs:534-541), which refuses each, so
+``readIncremental`` answers ``ReadFailed`` (Util/CBOR.hs:198-232) and ``initialize``
+deletes a temporary snapshot and tries the next (API.hs:634-639)."""
+
+
+def l12_corrupted_tx_out(name: str) -> LedgerCase:
+    """L12: the first table value replaced by the corrupted value :data:`L12` names."""
+
+    def damage(state: bytes, tables: bytes) -> Files:
+        _, ents = _entries(tables)
+        _, v, end = ents[0]
+        r = CborReader(tables[v:end])
+        assert r.peek_token_type() is TokenType.BYTES
+        out = CompactTxOut.from_mempack(r.decode_bytes())
+        addr = out.compact_addr()
+        value = L12[name](_head(len(addr), 2) + addr, out.coin())
+        return state, _replace(tables, v, end, value)
+
+    return damage
 
 
 type LedgerCase = Callable[[bytes, bytes], Files]

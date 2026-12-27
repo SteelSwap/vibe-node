@@ -274,8 +274,8 @@ them is a direct vibe-node dependency.
 | Binding | C library | cardano-node 11.2.4 links | Pin (decision B7) |
 |---|---|---|---|
 | python-secp256k1-cardano (`pysecp256k1`, ctypes) | system libsecp256k1 | libsecp256k1 0.3.2 (`acf5c55a`, iohk-nix) | fork master's `install_secp256k1.sh` builds 0.3.2 with the iohk-nix flags (theeldermillenial/uplc#14) |
-| pyblst | blst compiled into the wheel | blst 0.3.15 | open: the fork's lock has pyblst 0.3.14, which bundles blst 0.3.16 (approved follow-up on VNODE-467) |
-| PyNaCl | libsodium bundled in the wheel | IOG libsodium `dbb48cce` | open: decision B4 allows PyNaCl only if its verdicts match Haskell's (follow-up on VNODE-467) |
+| pyblst | blst compiled into the wheel | blst 0.3.15 | open: the fork's lock has pyblst 0.3.14, which bundles blst 0.3.16 (the 0.3.15 pin is approved; the pyblst fork it needs waits for Elder's approval, VNODE-467) |
+| PyNaCl | libsodium bundled in the wheel | IOG libsodium `dbb48cce` | PyNaCl 1.6.2 (decision B4): the builtin gives the IOG libsodium's verdict on all 103,110 cases of M7.1.2's corpus (`tests/plutus/test_ed25519_builtin_haskell_corpus.py`) |
 
 - **Size checks before the C call.** The fork checks every argument size
   before it calls the library, in Haskell's order and with Haskell's messages:

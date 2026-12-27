@@ -37,6 +37,7 @@ from vibe.cardano.binary.decoding import (
 )
 from vibe.cardano.binary.encoder import encode_term, serialize_encoding
 from vibe.cardano.binary.term import Term, TermKind
+from vibe.tools.conformance.divergences import require_frozen
 
 from .term_ord_corpus import CASES, FAIL, Case, project_value, to_jsonl
 
@@ -123,9 +124,11 @@ def test_vibe_matches_the_corpus(case: Case, version: int) -> None:
 
 
 def _golden_rows() -> list[dict]:
-    if not GOLDEN.exists():
-        pytest.skip(PENDING)
-    return [json.loads(line) for line in GOLDEN.read_text().splitlines() if line]
+    return [
+        json.loads(line)
+        for line in require_frozen(GOLDEN, PENDING).read_text().splitlines()
+        if line
+    ]
 
 
 def _same(a: object, b: object) -> bool:

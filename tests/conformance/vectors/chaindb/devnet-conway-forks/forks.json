@@ -1,0 +1,81 @@
+{
+  "fork_slots": 300,
+  "forks": {
+    "all": {
+      "db_synthesizer": "--> forged and adopted 14 blocks; reached SlotNo 597",
+      "pools": [
+        1,
+        2,
+        3
+      ],
+      "slots": [
+        300,
+        599
+      ]
+    },
+    "p1": {
+      "db_synthesizer": "--> forged and adopted 7 blocks; reached SlotNo 597",
+      "pools": [
+        1
+      ],
+      "slots": [
+        300,
+        599
+      ]
+    },
+    "p12": {
+      "db_synthesizer": "--> forged and adopted 8 blocks; reached SlotNo 597",
+      "pools": [
+        1,
+        2
+      ],
+      "slots": [
+        300,
+        599
+      ]
+    },
+    "p13": {
+      "db_synthesizer": "--> forged and adopted 13 blocks; reached SlotNo 597",
+      "pools": [
+        1,
+        3
+      ],
+      "slots": [
+        300,
+        599
+      ]
+    },
+    "p2": {
+      "db_synthesizer": "--> forged and adopted 1 blocks; reached SlotNo 597",
+      "pools": [
+        2
+      ],
+      "slots": [
+        300,
+        599
+      ]
+    },
+    "p23": {
+      "db_synthesizer": "--> forged and adopted 7 blocks; reached SlotNo 597",
+      "pools": [
+        2,
+        3
+      ],
+      "slots": [
+        300,
+        599
+      ]
+    },
+    "p3": {
+      "db_synthesizer": "--> forged and adopted 6 blocks; reached SlotNo 597",
+      "pools": [
+        3
+      ],
+      "slots": [
+        300,
+        599
+      ]
+    }
+  },
+  "prefix_slots": 300
+}

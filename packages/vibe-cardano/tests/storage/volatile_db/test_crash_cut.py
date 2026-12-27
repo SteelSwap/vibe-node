@@ -141,7 +141,8 @@ def test_byron_tag_on_a_conway_block_truncates(tmp_path: Path, tag: int, i: int)
     assert isinstance(ev, Truncate) and ev.path == PATH and ev.offset == b.offset
     assert isinstance(ev.error, BlockReadErr) and isinstance(ev.error.error, ReadFailed)
     label = "BoundaryBlock" if tag == 0 else "Block"
-    assert f"{label}: expected size 3, got 5" in str(ev.error.error.error)
+    err = ev.error.error.error
+    assert err.message == f"Size mismatch when decoding {label}.\nExpected 3, but found 5."
     assert after == DATA[: b.offset]
     assert _hashes(db) == {x.hash for x in EXPECTED[:i]}
     db.close_db()

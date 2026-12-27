@@ -27,6 +27,7 @@ library
   hs-source-dirs: src
   exposed-modules:
     LedgerOracle.BlockIntegrity
+    LedgerOracle.ChainDB
     LedgerOracle.Coders
     LedgerOracle.Decode
     LedgerOracle.Encode
@@ -70,6 +71,7 @@ library
     cborg,
     containers,
     contra-tracer,
+    directory,
     fs-api,
     microlens,
     mtl,
@@ -81,6 +83,7 @@ library
     plutus-core,
     plutus-ledger-api,
     prettyprinter,
+    random,
     serialise,
     sop-core,
     sop-extras,
