@@ -125,3 +125,27 @@ def test_corpus_exports_for_the_oracle() -> None:
     assert len(rows) == sum(len(c.versions) for c in CASES)
     assert {r["version"] for r in rows} == {1, 2, 8, 9, 12}
     assert all(set(r) >= {"id", "decoder", "version", "cbor", "expect"} for r in rows)
+
+
+@pytest.mark.parametrize("version", [1, 9, 12])
+def test_nested_cbor_inner_failure_fails_the_outer_decoder_with_its_text(version: int) -> None:
+    """An inner ``DeserialiseFailure`` reaches the outer decoder through ``cborError``.
+
+    ``decodeNestedCbor`` is ``either cborError pure $ decodeFull' version bs``
+    (cardano-ledger-binary Decoding.hs:222-226): the inner failure is rendered with
+    ``Buildable DecoderError`` (cardano-binary FromCBOR.hs:131-183) under the inner
+    type's label, and the outer decoder fails with that text where it stands, after
+    the tag-24 bytes (offset 4), not at the inner offset. The oracle table has no
+    such row (its nested cases are accepted, a leftover or a bad tag), so this pins
+    the Haskell source's behaviour.
+    """
+    with pytest.raises(DecoderErrorDeserialiseFailure) as ei:
+        # 24(h'f6'): the inner item is ``null`` where an ``Int`` is due.
+        decode_full_decoder(
+            Version(version), "outer", DECODERS["nested_int"], bytes.fromhex("d81841f6")
+        )
+    assert ei.value.offset == 4
+    assert ei.value.message == (
+        "Deserialisation failure while decoding Int.\n"
+        'CBOR failed with error: DeserialiseFailure 0 "expected int"'
+    )
