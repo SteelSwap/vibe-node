@@ -170,21 +170,29 @@ def test_no_file_uses_a_name_only_the_deleted_code_had() -> None:
     assert not hits, "names of the deleted consensus code:\n" + "\n".join(hits)
 
 
+def _bound_names(tree: ast.Module) -> set[str]:
+    """Every name a module binds: defs, classes, plain, annotated and ``type``
+    assignments, and import aliases (``from typing import Dict as Checkpoints``).
+    """
+    names: set[str] = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+            names.add(n.name)
+        elif isinstance(n, ast.Assign):
+            names |= {t.id for t in n.targets if isinstance(t, ast.Name)}
+        elif isinstance(n, ast.AnnAssign | ast.AugAssign) and isinstance(n.target, ast.Name):
+            names.add(n.target.id)
+        elif isinstance(n, ast.TypeAlias) and isinstance(n.name, ast.Name):
+            names.add(n.name.id)
+        elif isinstance(n, ast.Import | ast.ImportFrom):
+            names |= {(a.asname or a.name).split(".")[0] for a in n.names}
+    return names
+
+
 def test_header_validation_has_no_invented_checkpoints() -> None:
     tree = ast.parse((CONSENSUS / "header_validation.py").read_text(encoding="utf-8"))
-    defined = {
-        n.name
-        for n in ast.walk(tree)
-        if isinstance(n, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
-    }
-    assigned = {
-        t.id
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Assign)
-        for t in n.targets
-        if isinstance(t, ast.Name)
-    }
-    assert not {"Checkpoints", "validate_checkpoint", "CHECKPOINT_MISMATCH"} & (defined | assigned)
+    invented = {"Checkpoints", "validate_checkpoint", "CHECKPOINT_MISMATCH"}
+    assert not invented & _bound_names(tree)
 
 
 def test_no_third_praos_state() -> None:
@@ -201,12 +209,17 @@ def test_no_third_praos_state() -> None:
 
 
 def test_consensus_init_re_exports_nothing() -> None:
+    # The card cuts ``consensus/__init__.py`` to a docstring. Anything else (an
+    # import, ``__all__``, a lazy ``__getattr__`` hub) could re-export.
     tree = ast.parse((CONSENSUS / "__init__.py").read_text(encoding="utf-8"))
-    for node in tree.body:
-        assert not isinstance(node, ast.Import | ast.ImportFrom), (
-            f"consensus/__init__.py imports at line {node.lineno}"
+    extra = [
+        f"line {node.lineno}: {type(node).__name__}"
+        for i, node in enumerate(tree.body)
+        if not (
+            i == 0
+            and isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
         )
-        if isinstance(node, ast.Assign | ast.AnnAssign):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            names = {t.id for t in targets if isinstance(t, ast.Name)}
-            assert "__all__" not in names, "consensus/__init__.py declares __all__"
+    ]
+    assert not extra, "consensus/__init__.py is more than its docstring:\n" + "\n".join(extra)
