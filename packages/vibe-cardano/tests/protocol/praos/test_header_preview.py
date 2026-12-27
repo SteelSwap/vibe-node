@@ -344,7 +344,12 @@ def _vibe_decodes(label: str, dec, data: bytes):  # type: ignore[no-untyped-def]
     try:
         return decode_full(ERA_PROT_VER_LOW["Conway"], label, dec, data)
     except DecoderError as e:
-        raise AssertionError(f"vibe refuses a {label} Haskell decodes: {e}") from e
+        refusal = f"vibe refuses a {label} Haskell decodes: {e}"
+    # Raised without the DecoderError's chain: its cause is a RecursionError about 1,000
+    # frames deep, and pytest's report of that chain (``recursionindex`` compares every
+    # pair of frames' locals) took 75 to over 300 seconds per test, past pytest-timeout,
+    # which then ends the whole session with an INTERNALERROR.
+    raise AssertionError(refusal)
 
 
 @pytest.mark.parametrize("row", DEEP_METADATA_TXS, ids=[r["id"] for r in DEEP_METADATA_TXS])
