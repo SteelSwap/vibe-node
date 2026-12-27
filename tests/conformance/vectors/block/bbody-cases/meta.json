@@ -2,6 +2,9 @@
   "cases": 8,
   "chain": "devnet-conway-tx-chain",
   "check": "python -m vibe.tools.conformance.bbody_cases --check",
+  "covers": [
+    "verdicts.jsonl"
+  ],
   "module": "m7.4.22",
   "oracle": {
     "image_id": "sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c",

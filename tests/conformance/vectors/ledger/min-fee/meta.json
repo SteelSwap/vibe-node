@@ -36,6 +36,9 @@
     "outputs-non-canonical"
   ],
   "cases_sha256": "1fd1410396dcf5f0b00fc4f71e5f8e71b0b9e86871d6b8c50671589cdb7a228e",
+  "covers": [
+    "cases.jsonl"
+  ],
   "fixture": "tests/conformance/vectors/ledger/devnet-conway",
   "golden_tx_sha256": "af8e6ddbe10cf726dd56ffb41a92830bca723954c287413a4c1077774d5679b3",
   "oracle": {

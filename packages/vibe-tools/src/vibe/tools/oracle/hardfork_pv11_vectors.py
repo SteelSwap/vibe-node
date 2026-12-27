@@ -211,6 +211,11 @@ def adopt(src: Path, toolbox_image_id: str) -> None:
         "toolbox_image_id": toolbox_image_id,
         "chain_sha256": _tree_sha256(CHAIN),
         "run_sha256": _tree_sha256(RUN),
+        # The files this record vouches for, by path from it (the evidence gate, m7.0.15b).
+        "covers": sorted(
+            [f"{CHAIN.name}/{f}" for f in _tree_sha256(CHAIN)]
+            + [f"{RUN.name}/{f}" for f in _tree_sha256(RUN)]
+        ),
     }
     META.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
 

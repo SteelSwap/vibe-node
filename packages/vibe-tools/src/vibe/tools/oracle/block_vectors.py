@@ -309,6 +309,8 @@ def main(argv: list[str] | None = None) -> int:
         "oracle": {"image_id": iid, "target": extra["target"]},
         "chain": args.chain,
         "foreign_body": {
+            # the file, by path from this record (the evidence gate, m7.0.15b)
+            "file": f"{target.chain.name}/foreign-body.cbor",
             "source": "packages/vibe-cardano/tests/fixtures/haskell-db/preview/immutable",
             "chunk": FOREIGN_SOURCE[0],
             "entry": FOREIGN_SOURCE[1],

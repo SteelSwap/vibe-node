@@ -220,6 +220,27 @@ PraosState, gen-header, cardano-cli keys) and eleven groups no record names
 pcap, the N2N handshake and ping captures, the n2n-limits probes,
 `primitive_decoders.oracle.jsonl`).
 
+At its merge of main (df8bcd18) the stricter gate met the evidence frozen
+since its base. Where a record of the run already existed, it now names its
+files: a `covers` list in the tick, hard-fork, PV 11 hard-fork, min-fee,
+UTxO-order and BBODY-case metas, a `file` key in the pre-Conway and Dijkstra
+`apply_tx` parts and the tx chain's `foreign_body` (their generators write the
+same, except `bbody_cases.py` and `utxo_order_cases.py`, whose metas record
+their own source hash: a re-freeze there must add the list again, or the gate
+fails), and each `header_state` file in the three hand-written preview replay
+records. Where the producing image was recorded only inside a data file the
+gate does not read as a record, a record copies it: `chain.meta.json` for the
+Praos header replay's devnet chain and the M7.4.25 tx chain (from their
+`chain.json`), `summary.meta.json` for the preview history and `meta.json` for
+the epoch-1519 script-data-hash sweep. The last two are written by their
+generators from now on; the two `chain.meta.json` are hand-written, and a
+re-adopt, which replaces the directory, must write them again. The arm64
+`vibe-devnet-init:11.2.4` build M7.3.9b pinned in the devnet README is in
+`README_PINS`. Two files with no recorded build are registered (EVID-4): the
+deep-metadata transactions' oracle answers (M7.1.12) and the preview epoch
+1038 likelihoods (M7.4.14). `test_ledger_oracle_decode_vectors.py` skipped at
+collection when the vendored trees were absent; the skip is gone.
+
 To skip a test because its frozen data is not committed yet (only then:
 `require_frozen` and `pending_evidence` fail once the file exists, so the PR
 that freezes it replaces them with a direct read, and a later deletion fails
@@ -266,8 +287,8 @@ them from the never-skip rule; held off, milestones S0/S4). The gate keeps
 the module-level part (no `golden`/`conformance` module skips at collection);
 the per-test guards have no automatic check.
 
-**Cost.** On the same machine, `test_evidence_gate.py` (851 tests, most of
-them one per evidence group) takes about 2.4 s of one worker, collection
+**Cost.** On the same machine, `test_evidence_gate.py` (1,071 tests, most of
+them one per evidence group) takes about 2 s of one worker, collection
 included, and the plugin's extra checks add no measurable time; the unit job
 (about 17 minutes today) grows by about a second at `-n auto`.
 

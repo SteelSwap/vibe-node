@@ -150,6 +150,10 @@ README_PINS: Mapping[str, str] = {
     "sha256:413cd90ec9a4846e0b331f2950fc1b2e017066522b5ef5f9d34b5a312f8b8f1a": (
         "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit fbb0f581)"
     ),
+    "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1": (
+        "infra/devnet/README.md, pinned vibe-devnet-init builds (arm64, tree of commit "
+        "c49011c6; pinned by M7.3.9b, VNODE-683)"
+    ),
     "sha256:3989755b0321da8c9115f2f9ec4d9fa3be1d61b1fe63786b504c568bf392a15a": (
         "infra/ledger-oracle/README.md, Mempool traces: the ledger-oracle-deps:11.2.4-m7010 "
         "stage the hotkey and mempool-trace builds used"

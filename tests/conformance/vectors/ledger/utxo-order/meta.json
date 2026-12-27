@@ -2,6 +2,9 @@
   "cases": 23,
   "cases_sha256": "f00780ffef60bb2f2412567cd751fafd9f875e4a16393aa2fd2fbdab522e91da",
   "check": "python -m vibe.tools.conformance.utxo_order_cases --check",
+  "covers": [
+    "cases.jsonl"
+  ],
   "generator": {
     "seed": 421,
     "sources_sha256": {

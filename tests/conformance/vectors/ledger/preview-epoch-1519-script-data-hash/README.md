@@ -12,6 +12,7 @@ body. Haskell accepted all 184 in blocks.
 | `pparams.cbor` | epoch 1519's `PParams` (protocol version 11.0, the PlutusV1/V2/V3 cost models), 2,993 bytes | the 11.2.4 ledger oracle (e4 image `sha256:0d75268a…`), `load_snapshot` of `131241693_db-analyser` then `digests` → `pparams_cbor` (`curPParamsEpochStateL` at `eraProtVerLow`) |
 | `utxo.jsonl` | 228 outputs: every spending, collateral and reference input of the 184 transactions that the chunks do not create themselves. Each is `{"txin": "<txid>#<ix>", "txout_mempack": "<MemPack TxOut>"}` | the `tables` file of `131241582_db-analyser`, read with vibe's `decode_snapshot_tables` |
 | `summary.json` | the oracle's digests of both snapshots, the image ID, the counts | `python -m vibe.tools.oracle.script_data_hash_sweep` |
+| `meta.json` | the provenance record the evidence gate reads (M7.0.15b): the oracle's image ID copied from `summary.json`, and the three files it covers | the same |
 
 ## The two snapshots
 
