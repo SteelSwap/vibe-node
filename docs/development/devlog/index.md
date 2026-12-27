@@ -8,6 +8,9 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-27 — The mux tests wait in turns, not seconds](2026-12-27-m7-7-2b-mux-test-turns.md)** (M7.7.2b, VNODE-760)
+    - A CI load flake of the full-duplex mux test, traced to its 1 s wall-clock wait, not to the mux: a stall before the muxer's step lets the expired timer cancel a waiter whose segment is already queued
+    - The 56 waits in the mux tests are now bounded in event-loop turns; 0 failures in 50 loaded runs; an injected stall fails the old test 3 of 3
 - **[2026-12-26 — A Haskell database opens in place](2026-12-26-m7-6-4c-cardano-snapshot-codec.md)** (M7.6.4c, VNODE-730)
     - The Cardano `SnapshotCodec`: db-analyser 11.2.4's ten snapshots load and are rewritten byte for byte
     - Ledger-level snapshot damage fails where Haskell's `loadSnapshot` fails (the ledger oracle agrees on every case)

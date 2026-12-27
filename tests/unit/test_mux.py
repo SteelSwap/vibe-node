@@ -23,6 +23,8 @@ are in packages/vibe-core/tests/multiplexer/.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+from collections.abc import Awaitable
 
 import pytest
 
@@ -33,6 +35,45 @@ from vibe.core.multiplexer.mux import (
     MuxClosedError,
 )
 from vibe.core.multiplexer.segment import MuxSegment, decode_segment, encode_segment
+
+# ---------------------------------------------------------------------------
+# settle — waits bounded in event-loop turns, not seconds
+# ---------------------------------------------------------------------------
+
+#: The most event-loop turns a wait in this file may take. Every wait here is
+#: on a path with no timer and no I/O (the muxer's ``egress_interval`` is 0,
+#: the bearer is in-memory queues): ``send`` -> muxer -> ``write_many``, and
+#: an injected segment -> demuxer -> ``recv``. Such a path finishes in a fixed
+#: number of turns, at most 13 here today, however loaded the machine is. A
+#: wall-clock deadline instead fails when the runner holds the process off for
+#: it: the expired timer then runs in the turn the result arrives and cancels
+#: the waiter (M7.7.2b). No wall-clock bound decides network-mux's own
+#: bidirectional test (``prop_mux_snd_recv_bi``, network-mux
+#: test/Test/Mux.hs:472-639 at ouroboros-network f4bf3dd0): its exchanges block
+#: on its queues, its queue bearer's SDU timeout is -1, and its one ``timeout
+#: 10`` caps a wait for the counters to settle, failing nothing by itself (the
+#: counters are then checked by value).
+SETTLE_TURNS = 100
+
+
+async def settle[T](aw: Awaitable[T], turns: int = SETTLE_TURNS) -> T:
+    """Await ``aw``; fail if it is not done within ``turns`` event-loop turns.
+
+    Logical time, not seconds: a mux that never delivers fails here at once,
+    and a stalled process cannot fail a mux that delivers.
+    """
+    fut = asyncio.ensure_future(aw)
+    for _ in range(turns):
+        if fut.done():
+            return fut.result()
+        await asyncio.sleep(0)
+    if fut.done():
+        return fut.result()
+    fut.cancel()
+    with contextlib.suppress(asyncio.CancelledError, Exception):
+        await fut
+    raise AssertionError(f"not done within {turns} event-loop turns")
+
 
 # ---------------------------------------------------------------------------
 # MockBearer — in-memory bearer for testing without TCP
@@ -225,7 +266,7 @@ class TestMultiplexerSingleProtocol:
         # Run mux briefly.
         run_task = asyncio.create_task(mux.run())
         # Wait for the segment to appear on the bearer outbound queue.
-        segment = await asyncio.wait_for(mock_bearer.outbound.get(), timeout=1.0)
+        segment = await settle(mock_bearer.outbound.get())
 
         assert segment.protocol_id == 0
         assert segment.is_initiator is True
@@ -247,7 +288,7 @@ class TestMultiplexerSingleProtocol:
         mock_bearer.inject_segment(make_segment(0, b"from-remote"))
 
         run_task = asyncio.create_task(mux.run())
-        payload = await asyncio.wait_for(ch.recv(), timeout=1.0)
+        payload = await settle(ch.recv())
 
         assert payload == b"from-remote"
 
@@ -282,8 +323,8 @@ class TestMultiplexerTwoProtocols:
 
         run_task = asyncio.create_task(mux.run())
 
-        payload_a = await asyncio.wait_for(ch_a.recv(), timeout=1.0)
-        payload_b = await asyncio.wait_for(ch_b.recv(), timeout=1.0)
+        payload_a = await settle(ch_a.recv())
+        payload_b = await settle(ch_b.recv())
 
         assert payload_a == b"for-proto-0"
         assert payload_b == b"for-proto-2"
@@ -308,7 +349,7 @@ class TestMultiplexerTwoProtocols:
 
         segments = []
         for _ in range(2):
-            seg = await asyncio.wait_for(mock_bearer.outbound.get(), timeout=1.0)
+            seg = await settle(mock_bearer.outbound.get())
             segments.append(seg)
 
         payloads = {seg.payload for seg in segments}
@@ -365,7 +406,7 @@ class TestBearerDisconnect:
         mock_bearer.disconnect()
 
         # run() should complete (both tasks exit on bearer disconnect).
-        await asyncio.wait_for(run_task, timeout=2.0)
+        await settle(run_task)
 
         # Channels should be closed.
         assert ch_a._closed
@@ -381,7 +422,7 @@ class TestBearerDisconnect:
         await asyncio.sleep(0.02)
 
         mock_bearer.disconnect()
-        await asyncio.wait_for(run_task, timeout=2.0)
+        await settle(run_task)
 
         with pytest.raises(MuxClosedError):
             await ch.recv()
@@ -440,7 +481,7 @@ class TestMultiplexerLifecycle:
         await ch.send(b"init-msg")
 
         run_task = asyncio.create_task(mux_init.run())
-        seg = await asyncio.wait_for(mock_bearer.outbound.get(), timeout=1.0)
+        seg = await settle(mock_bearer.outbound.get())
 
         assert seg.is_initiator is True
 
@@ -459,7 +500,7 @@ class TestMultiplexerLifecycle:
         await ch.send(b"resp-msg")
 
         run_task = asyncio.create_task(mux_resp.run())
-        seg = await asyncio.wait_for(bearer.outbound.get(), timeout=1.0)
+        seg = await settle(bearer.outbound.get())
 
         assert seg.is_initiator is False
 
@@ -499,17 +540,17 @@ class TestFullDuplex:
 
         # Initiator sends, responder receives.
         await ch_init.send(b"hello-from-init")
-        seg = await asyncio.wait_for(bearer_init.outbound.get(), timeout=1.0)
+        seg = await settle(bearer_init.outbound.get())
         # Forward to responder's inbound.
         bearer_resp.inject_segment(seg)
-        payload = await asyncio.wait_for(ch_resp.recv(), timeout=1.0)
+        payload = await settle(ch_resp.recv())
         assert payload == b"hello-from-init"
 
         # Responder sends, initiator receives.
         await ch_resp.send(b"hello-from-resp")
-        seg = await asyncio.wait_for(bearer_resp.outbound.get(), timeout=1.0)
+        seg = await settle(bearer_resp.outbound.get())
         bearer_init.inject_segment(seg)
-        payload = await asyncio.wait_for(ch_init.recv(), timeout=1.0)
+        payload = await settle(ch_init.recv())
         assert payload == b"hello-from-resp"
 
         await mux_init.close()
@@ -561,7 +602,7 @@ class TestDirectionHandling:
         mock_bearer.inject_segment(make_segment(0, b"from-responder", is_initiator=False))
 
         run_task = asyncio.create_task(mux.run())
-        payload = await asyncio.wait_for(ch.recv(), timeout=1.0)
+        payload = await settle(ch.recv())
 
         assert payload == b"from-responder"
 
@@ -594,7 +635,7 @@ class TestDirectionHandling:
         mock_bearer.inject_segment(make_segment(0, b"resp-sdu", is_initiator=False))
 
         run_task = asyncio.create_task(mux.run())
-        payload = await asyncio.wait_for(ch.recv(), timeout=1.0)
+        payload = await settle(ch.recv())
         assert payload == b"resp-sdu"
 
         await mux.close()
@@ -647,7 +688,7 @@ class TestReassembly:
 
         received = []
         for _ in range(3):
-            payload = await asyncio.wait_for(ch.recv(), timeout=1.0)
+            payload = await settle(ch.recv())
             received.append(payload)
 
         # Each chunk delivered exactly, in order.
@@ -695,7 +736,7 @@ class TestFairnessPropertyNProtocols:
 
         segments: list[MuxSegment] = []
         for _ in range(n_protocols):
-            seg = await asyncio.wait_for(bearer.outbound.get(), timeout=2.0)
+            seg = await settle(bearer.outbound.get())
             segments.append(seg)
 
         # All N protocols got scheduled.
@@ -794,9 +835,9 @@ class TestProtocolCompositeKey:
 
         run_task = asyncio.create_task(mux.run())
 
-        p0 = await asyncio.wait_for(ch_0.recv(), timeout=1.0)
-        p1 = await asyncio.wait_for(ch_1.recv(), timeout=1.0)
-        p2 = await asyncio.wait_for(ch_2.recv(), timeout=1.0)
+        p0 = await settle(ch_0.recv())
+        p1 = await settle(ch_1.recv())
+        p2 = await settle(ch_2.recv())
 
         assert p0 == b"for-0"
         assert p1 == b"for-1"
@@ -842,7 +883,7 @@ class TestIOExceptionIsolation:
         bearer_a.disconnect()
 
         # Mux A should shut down.
-        await asyncio.wait_for(run_a, timeout=2.0)
+        await settle(run_a)
         assert ch_a._closed
 
         # Mux B should still be running.
@@ -851,7 +892,7 @@ class TestIOExceptionIsolation:
 
         # Mux B can still process messages.
         bearer_b.inject_segment(make_segment(0, b"still-alive"))
-        payload = await asyncio.wait_for(ch_b.recv(), timeout=1.0)
+        payload = await settle(ch_b.recv())
         assert payload == b"still-alive"
 
         await mux_b.close()
@@ -887,7 +928,7 @@ class TestErrorPathCleanup:
         mock_bearer.disconnect()
 
         # run() should exit cleanly.
-        await asyncio.wait_for(run_task, timeout=2.0)
+        await settle(run_task)
 
         # All channels closed.
         assert ch_a._closed
@@ -929,7 +970,7 @@ class TestBearerClosePropagatesToChannels:
         await mux.close()
 
         try:
-            await asyncio.wait_for(run_task, timeout=2.0)
+            await settle(run_task)
         except asyncio.CancelledError, MuxClosedError:
             pass
 
@@ -1098,7 +1139,7 @@ class TestInvalidSDU:
         ch = mux.add_protocol(0)
 
         # run() should exit cleanly when the bearer delivers a truncated header.
-        await asyncio.wait_for(mux.run(), timeout=2.0)
+        await settle(mux.run())
 
         # Channel should be closed after the receiver exits.
         assert ch._closed
@@ -1123,11 +1164,11 @@ class TestInvalidSDU:
         run_task = asyncio.create_task(mux.run())
 
         # Empty payload should be delivered as b"".
-        payload_empty = await asyncio.wait_for(ch.recv(), timeout=1.0)
+        payload_empty = await settle(ch.recv())
         assert payload_empty == b""
 
         # Next segment also arrives.
-        payload_after = await asyncio.wait_for(ch.recv(), timeout=1.0)
+        payload_after = await settle(ch.recv())
         assert payload_after == b"after-empty"
 
         await mux.close()
@@ -1174,7 +1215,7 @@ class TestInvalidSDU:
         ch = mux.add_protocol(0)
 
         # The mux should handle the IncompleteReadError gracefully.
-        await asyncio.wait_for(mux.run(), timeout=2.0)
+        await settle(mux.run())
 
         assert ch._closed
         assert not mux.is_running
@@ -1206,11 +1247,11 @@ class TestBearerFaults:
         run_task = asyncio.create_task(mux.run())
 
         # First segment should arrive before the fault.
-        payload = await asyncio.wait_for(ch_a.recv(), timeout=2.0)
+        payload = await settle(ch_a.recv())
         assert payload == b"before-fault"
 
         # run() exits after the fault.
-        await asyncio.wait_for(run_task, timeout=2.0)
+        await settle(run_task)
 
         # Both channels closed.
         assert ch_a._closed
@@ -1232,7 +1273,7 @@ class TestBearerFaults:
         await ch.send(b"will-fail")
 
         # run() should exit after the write fault.
-        await asyncio.wait_for(mux.run(), timeout=2.0)
+        await settle(mux.run())
 
         # Channel closed, mux stopped.
         assert ch._closed
@@ -1248,7 +1289,7 @@ class TestBearerFaults:
         mux = Multiplexer(bearer, is_initiator=True)
         ch = mux.add_protocol(0)
 
-        await asyncio.wait_for(mux.run(), timeout=2.0)
+        await settle(mux.run())
 
         assert ch._closed
         assert not mux.is_running
@@ -1275,7 +1316,7 @@ class TestMuxLifecycleAdvanced:
         run1 = asyncio.create_task(mux1.run())
         await asyncio.sleep(0.02)
         bearer1.disconnect()
-        await asyncio.wait_for(run1, timeout=2.0)
+        await settle(run1)
 
         assert ch1._closed
         assert not mux1.is_running
@@ -1288,7 +1329,7 @@ class TestMuxLifecycleAdvanced:
         bearer2.inject_segment(make_segment(0, b"second-life"))
 
         run2 = asyncio.create_task(mux2.run())
-        payload = await asyncio.wait_for(ch2.recv(), timeout=1.0)
+        payload = await settle(ch2.recv())
         assert payload == b"second-life"
 
         await mux2.close()
@@ -1320,7 +1361,7 @@ class TestMuxLifecycleAdvanced:
         # Close it.
         await mux.close()
         try:
-            await asyncio.wait_for(run_task, timeout=2.0)
+            await settle(run_task)
         except asyncio.CancelledError, MuxClosedError:
             pass
 
@@ -1359,16 +1400,16 @@ class TestMuxLifecycleAdvanced:
         await ch_resp.send(b"resp-handshake")
 
         # Relay initiator -> responder.
-        seg_from_init = await asyncio.wait_for(bearer_init.outbound.get(), timeout=1.0)
+        seg_from_init = await settle(bearer_init.outbound.get())
         bearer_resp.inject_segment(seg_from_init)
 
         # Relay responder -> initiator.
-        seg_from_resp = await asyncio.wait_for(bearer_resp.outbound.get(), timeout=1.0)
+        seg_from_resp = await settle(bearer_resp.outbound.get())
         bearer_init.inject_segment(seg_from_resp)
 
         # Both sides receive the other's handshake.
-        init_received = await asyncio.wait_for(ch_init.recv(), timeout=1.0)
-        resp_received = await asyncio.wait_for(ch_resp.recv(), timeout=1.0)
+        init_received = await settle(ch_init.recv())
+        resp_received = await settle(ch_resp.recv())
 
         assert resp_received == b"init-handshake"
         assert init_received == b"resp-handshake"
@@ -1475,7 +1516,7 @@ class TestDemuxInvalidPayloadLength:
         mux = Multiplexer(bearer, is_initiator=True)
         ch = mux.add_protocol(0)
 
-        await asyncio.wait_for(mux.run(), timeout=2.0)
+        await settle(mux.run())
 
         assert ch._closed
         assert not mux.is_running
@@ -1519,7 +1560,7 @@ class TestTrailingBytesAfterClose:
         await mux.close()
 
         try:
-            await asyncio.wait_for(run_task, timeout=2.0)
+            await settle(run_task)
         except asyncio.CancelledError, MuxClosedError:
             pass
 
@@ -1559,10 +1600,10 @@ class TestTrailingBytesAfterClose:
         await mux.close()
 
         with pytest.raises(MuxClosedError):
-            await asyncio.wait_for(recv_task, timeout=2.0)
+            await settle(recv_task)
 
         try:
-            await asyncio.wait_for(run_task, timeout=2.0)
+            await settle(run_task)
         except asyncio.CancelledError, MuxClosedError:
             pass
 
@@ -1607,13 +1648,13 @@ class TestMuxStartStopLifecycle:
 
         # Can still send/receive
         await ch.send(b"alive")
-        seg = await asyncio.wait_for(bearer.outbound.get(), timeout=1.0)
+        seg = await settle(bearer.outbound.get())
         assert seg.payload == b"alive"
 
         # Stop
         await mux.close()
         try:
-            await asyncio.wait_for(run_task, timeout=2.0)
+            await settle(run_task)
         except asyncio.CancelledError, MuxClosedError:
             pass
 
@@ -1647,7 +1688,7 @@ class TestMuxStartStopLifecycle:
         # segments for protocol 1 should work.
         bearer.inject_segment(make_segment(1, b"late-arrival"))
 
-        payload = await asyncio.wait_for(ch_late.recv(), timeout=1.0)
+        payload = await settle(ch_late.recv())
         assert payload == b"late-arrival"
 
         await mux.close()
@@ -1680,7 +1721,7 @@ class TestMuxRestartAfterStop:
         await asyncio.sleep(0.02)
         await mux.close()
         try:
-            await asyncio.wait_for(run_task, timeout=2.0)
+            await settle(run_task)
         except asyncio.CancelledError, MuxClosedError:
             pass
 
@@ -1702,7 +1743,7 @@ class TestMuxRestartAfterStop:
 
         bearer1.inject_segment(make_segment(0, b"gen-1"))
         run1 = asyncio.create_task(mux1.run())
-        p1 = await asyncio.wait_for(ch1.recv(), timeout=1.0)
+        p1 = await settle(ch1.recv())
         assert p1 == b"gen-1"
 
         await mux1.close()
@@ -1721,7 +1762,7 @@ class TestMuxRestartAfterStop:
 
         bearer2.inject_segment(make_segment(0, b"gen-2"))
         run2 = asyncio.create_task(mux2.run())
-        p2 = await asyncio.wait_for(ch2.recv(), timeout=1.0)
+        p2 = await settle(ch2.recv())
         assert p2 == b"gen-2"
 
         # The new instance is fully functional
@@ -1801,7 +1842,7 @@ class TestCompatInterface:
         await ch.send(b"hello-compat")
 
         # Verify it appears on the bearer
-        seg = await asyncio.wait_for(bearer.outbound.get(), timeout=1.0)
+        seg = await settle(bearer.outbound.get())
         assert seg.protocol_id == 0
         assert seg.payload == b"hello-compat"
 
@@ -1809,7 +1850,7 @@ class TestCompatInterface:
         bearer.inject_segment(make_segment(0, b"response-compat"))
 
         # Receive it
-        resp = await asyncio.wait_for(ch.recv(), timeout=1.0)
+        resp = await settle(ch.recv())
         assert resp == b"response-compat"
 
         await mux.close()
@@ -1845,7 +1886,7 @@ class TestCompatInterface:
         await ch.send(propose_bytes)
 
         # Verify the proposal made it to the bearer
-        seg = await asyncio.wait_for(bearer.outbound.get(), timeout=1.0)
+        seg = await settle(bearer.outbound.get())
         assert seg.protocol_id == 0
         assert seg.payload == propose_bytes
 
@@ -1862,7 +1903,7 @@ class TestCompatInterface:
         bearer.inject_segment(make_segment(0, accept_bytes))
 
         # Client receives and decodes
-        response_raw = await asyncio.wait_for(ch.recv(), timeout=1.0)
+        response_raw = await settle(ch.recv())
         response = decode_handshake_response(response_raw)
         from vibe.cardano.network.handshake.codec import MsgAcceptVersion
 
@@ -1885,11 +1926,11 @@ class TestCompatInterface:
         run_task = asyncio.create_task(mux.run())
 
         await ch.send(b"")
-        seg = await asyncio.wait_for(bearer.outbound.get(), timeout=1.0)
+        seg = await settle(bearer.outbound.get())
         assert seg.payload == b""
 
         bearer.inject_segment(make_segment(0, b""))
-        resp = await asyncio.wait_for(ch.recv(), timeout=1.0)
+        resp = await settle(ch.recv())
         assert resp == b""
 
         await mux.close()
