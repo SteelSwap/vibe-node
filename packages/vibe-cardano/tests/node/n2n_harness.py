@@ -39,7 +39,11 @@ Two departures, both to run real threads instead of IOSim:
   ``monitor``) and keeps it while the others run. The peer simulator's
   runners catch every exception, so there any end is ``waitAnyThread``'s
   (``Run.hs:482``). Each app's outcome is recorded, as the simulator's
-  ``StateViewTracers`` record them.
+  ``StateViewTracers`` record them. As in the
+  mux, the runner's teardown can reach an app that is still in a masked
+  bracket release (a sibling's unregister, R:43-96, CR:75-207), so a recorded
+  outcome can be the teardown's ``AsyncCancelled``: tests check what an app
+  raised with :func:`raised`.
 * The test moves a peer's ``NodeState`` and waits on the node's state
   instead of a point schedule on a simulated clock.
 
@@ -177,7 +181,7 @@ from vibe.cardano.testing.chain_db_test_block import (
 )
 from vibe.cardano.testing.fakes.fs import SimHasFS
 from vibe.core.multiplexer import Multiplexer
-from vibe.core.resource_registry import asyncio_run, with_registry
+from vibe.core.resource_registry import AsyncCancelled, asyncio_run, with_registry
 from vibe.core.stm import Transaction, TVar, atomically
 
 #: ``k`` of the ChainSel unit tests (Unit.hs:379-380).
@@ -886,6 +890,28 @@ _SLICE = 0.05
 
 #: How a thread ended (the runner's record).
 Outcome = MiniProtocolOutcome
+
+
+def raised(outcome: Outcome, cls: type[BaseException]) -> bool:
+    """Whether the app whose thread ended with ``outcome`` raised ``cls``: as its outcome, or under the teardown's cancel.
+
+    A connection's teardown can reach an app while it is in a masked bracket
+    release (``bracketFetchClient``'s unregister waiting for its chain-sync
+    client, CR:75-207). vibe then raises the teardown's ``AsyncCancelled``
+    in place of the exception the release was cleaning up after, which is
+    left as its ``__context__``, at either of two points: inside the
+    release, where ``_Uninterruptible.reraise`` (``keepalive_registry``)
+    raises the throw its uninterruptible wait held, or when the mask pops
+    (``resource_registry`` ``general_bracket``, ``_pop_mask_raising``). GHC
+    keeps the original: the throw stays pending while the bracket's handler
+    runs masked and rethrows it (network-mux ``Network/Mux.hs:1036-1047``
+    relies on this). So the outcome counts if it is ``cls``, or an
+    ``AsyncCancelled`` raised directly over a ``cls``; nothing deeper.
+    """
+    exc = outcome.error
+    if isinstance(exc, cls):
+        return True
+    return isinstance(exc, AsyncCancelled) and isinstance(exc.__context__, cls)
 
 
 class _CountingMux(Multiplexer):

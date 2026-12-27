@@ -331,9 +331,15 @@ def test_invalid_block_punishes_the_fetching_thread_only(registry: Any) -> None:
         registry, DiffusionPipeliningSupport.DIFFUSION_PIPELINING_OFF
     )
     assert b.ended.wait(10)
-    assert isinstance(b.outcomes["BlockFetchClient"].error, PeerSentAnInvalidBlockException), (
-        b.outcomes
-    )
+    # The punishment kills B's fetch-client thread (mkPunishThisThread, the throwTo landing in
+    # its action). Its unregister then stops B's chain-sync client (bracketFetchClient,
+    # CR:75-207), which ends B's connection, so the connection's teardown can reach the fetch
+    # client in that masked release and supersede the punishment (``H.raised``). Haskell's
+    # B would usually end first on chain-sync's InvalidBlock (invalidBlockRejector,
+    # ChainSync/Client.hs:2103-2163), which vibe defers to M7.7.13; here the unregister's
+    # 1 s wait for chain-sync times out and kills it.
+    fetch = b.outcomes["BlockFetchClient"]
+    assert H.raised(fetch, PeerSentAnInvalidBlockException), b.outcomes
     assert a.outcomes == {} and not a.ended.is_set()
     assert node.db.tip() == block_point(trunk[-1])
     assert node.pipelining_stand_in.headers == []
