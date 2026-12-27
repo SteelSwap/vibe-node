@@ -4579,11 +4579,22 @@ Evidence (Haskell, 11.2.4):
 * The 218 accepted apply_tx transactions, applied in order from the mempool's start
   state: the resulting UTxO's SHA-256 and size equal Haskell's mempool digest.
 
-Held off: `babbageUtxoValidation` (m7.4.6); the scripts-needed, scripts-provided and
-languages fields of `AlonzoStAnnTx` (m7.4.7, m7.4.8: UTXOS does not read them); the
-reference-script language of an in-state output (m7.4.4); the size assertion
-`validSizeComputationCheck` (assertions are off in the node, and vibe's size is the
-bytes' length). Nothing on the live path calls these modules before checkpoint C2.
+Against the card (VNODE-487): the Conway and Babbage Imp `UtxosSpec`s are transcribed
+whole (`packages/vibe-cardano/tests/plutus/ledger/test_{conway,babbage}_utxos_spec_imp.py`,
+m7.4.9b; their one native-script case is govPolicySpec's `failing native script
+govPolicy`, UtxosSpec.hs:411-441); the oracle differential on transactions without
+scripts gives Haskell's verdicts and `UTxOState` bytes (UTxO, deposits, fees, instant
+stake, donation; above); and the collateral branch, which the card asked for with a
+stub evaluator, is checked with the real one against Haskell (the `IsValid False`
+vectors above: collateral consumed, the return output at `TxIn txId (length outputs)`).
+That makes the module verified.
+
+Held off: the scripts-needed, scripts-provided and languages fields of `AlonzoStAnnTx`
+(m7.4.7, m7.4.8: UTXOS does not read them); the reference-script language of an in-state
+output (m7.4.4); the size assertion `validSizeComputationCheck` (assertions are off in the
+node, and vibe's size is the bytes' length). Done since: `babbageUtxoValidation`
+(m7.4.6) runs before UTXOS in Conway's UTXO. Nothing on the live path calls these
+modules before checkpoint C2.
 
 ### Conway UTXOS phase 2 (m7.4.9b)
 
