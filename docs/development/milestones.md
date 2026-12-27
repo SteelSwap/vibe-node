@@ -498,6 +498,7 @@ doc line that records it, and what it waits for. Each lane keeps its own subsect
 | GovCertSpec "vote counted / discarded" at PV 10; "cannot vote until elected" (vote half); CertsSpec "wrong network" | M7.4.17 / M7.4.12 / M7.4.6, S4 | none | `test_govcert_spec_imp.py` docstring | RATIFY, and the GOV and UTXO Imp harnesses |
 | BBODY keeps local `_txouts`/`_coll_outs` (wire outputs) for the PV 11 reference-script fold; use `babbage/collateral.coll_outs` and `txouts` | M7.4.25, S4a | VNODE-529 | `eras/conway/rules/bbody.py` | the block's UTxO keys are restored before BBODY |
 | The block's UTxO keys (tables) restored before BBODY | M7.4.25, S4a | VNODE-529 | ledger record (M7.4.22) | 4.25's glue |
+| Contract citations that do not resolve at the pins (wrong or out-of-file ranges, ranges naming another symbol, ambiguous short file names), found by the m7.0.0 citation audit: m7.1.0 9, m7.2.0 2, m7.3.0a 4, m7.3.0b 16, m7.7.0 1, m7.8.0a 5, m7.8.0b 5 (a few may be a citation form the audit should learn rather than a wrong citation; the lane decides) | each contract module's lane (S1, S2, S3, S7, S8) | none yet | `python -m vibe.tools.conformance.citations` over the module's files (testing.md, "Contract citation audit") | The module is verified under the S0b ruling: its fixes land with its flip, and `test_contract_citations.py` then gates it |
 
 #### S2/S6/S7/S8
 

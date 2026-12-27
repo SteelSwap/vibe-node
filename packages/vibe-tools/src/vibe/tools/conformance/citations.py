@@ -745,8 +745,9 @@ class _Auditor:
         for m in _DOTTED_RE.finditer(text):
             if "." not in m.group("name") or any(s <= m.start() < e for s, e in file_spans):
                 continue
-            if text[m.end() : m.end() + 2] in (".{", ".*"):
-                continue  # a namespace (``Cardano.Ledger.{Shelley,Conway}``), not a module
+            if text[m.end() : m.end() + 2] in (".{", ".*", ".<"):
+                # a namespace (``Cardano.Ledger.{Shelley,Conway}``, ``Cardano.Ledger.<Era>.Era``)
+                continue
             events.append((m.start(), m.end(), "dotted", m))
         events.sort(key=lambda e: e[0])
         prev_end = 0

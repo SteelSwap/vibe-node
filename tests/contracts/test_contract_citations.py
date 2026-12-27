@@ -163,6 +163,7 @@ def test_right_citations_pass(tmp_path: Path, index: VendorIndex) -> None:
         'def integer_to_word64(c):\n    """``integerToWord64`` (Coin.hs:176-182)."""',
         'def un_coin(c):\n    """Haskell: ``Cardano.Ledger.Coin.unCoin``."""',
         'def absent():\n    """There is no ``Cardano.Ledger.Api.Mempool`` module at the pin."""',
+        'def eras():\n    """Each ``Cardano.Ledger.<Era>.Era``, ``Cardano.Ledger.{Shelley,Conway}``."""',
     )
     audit = _audit(tmp_path, index, src)
     assert not audit.failures, [c.render(tmp_path) for c in audit.failures]
