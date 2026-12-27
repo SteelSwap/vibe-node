@@ -157,11 +157,19 @@ be CBOR rather than MemPack (`DecShareCBOR`). The Shelley form is
 `decodeBabbageTxOut fromCborBackwardsBothAddr`, which reads the address leniently at
 every version and keeps the consumed bytes as they are. Shelley's stashed AVVM
 addresses are a typed `UTxO ShelleyEra`. The oracle differential has 265 rows
-(`txbody` and `tx` kinds, Conway at 9 and Babbage at 7). vibe agrees on 253 of them.
-The other 12 are strict xfails that fork branches not yet pinned fix (below): the
-compact bound, the Babbage PlutusV3 reference script and a null datum or reference
-script key. The M7.1.4e repin onto fork main deleted the 9 rows with an indefinite-length
-asset name or tag 24 over indefinite bytes.
+(`txbody` and `tx` kinds, Conway at 9 and Babbage at 7), and vibe agrees on all of
+them with no strict xfail left. The M7.1.4e repin onto fork main deleted the rows with
+an indefinite-length asset name or tag 24 over indefinite bytes; the repin onto fork
+main 796d8a8 (#286) deleted the rest (the compact bound, the Babbage PlutusV3 reference
+script, a null datum or reference-script key). On the real chain, wave R's preview
+walk (#288, `preview-history/summary.json`) decodes every one of the 19,664,815
+Alonzo and Babbage outputs and collateral returns on its own, equal to db-analyser
+11.2.4's counts and digests, and every Conway output inside the 1,069,626 strictly
+decoded Conway transactions. A tables value that is neither MemPack bytes nor a `TxOut`
+(damage L12) is `ReadFailed`, and `initialize` deletes the snapshot and uses the next.
+`docs/status/m7.1.8.toml` stays *merged*: the card's real-chain corpus also names a
+preprod sample, which the repo does not have, and the preview history now has a PV 11
+tail past wave R's tip. Both are held (milestones, the wave I table).
 
 Held for later (each is in the
 [credential gap entry](../../specs/gaps/serialization.md#serialization-credentials-are-pycardanos-role-blind-records-haskells-roles-are-phantoms)):
