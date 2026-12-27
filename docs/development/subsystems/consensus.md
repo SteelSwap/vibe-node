@@ -67,7 +67,7 @@ flowchart LR
 | `consensus/protocol/leader.py` | `checkIsLeader`/`meetsLeaderThreshold` (`…Protocol.Praos`), `Cardano.Protocol.TPraos.BlockHeader` (`checkLeaderNatValue`), `Cardano.Ledger.NonIntegral` (`taylorExpCmp`) | m7.3.6 |
 | `consensus/protocol/hotkey.py` | `Ouroboros.Consensus.Protocol.Ledger.HotKey` | m7.3.10 |
 | `consensus/header_validation.py` | `Ouroboros.Consensus.HeaderValidation`, `Ouroboros.Consensus.HeaderStateHistory` | m7.3.8a |
-| `consensus/hardfork/combinator/block.py` | `Ouroboros.Consensus.HardFork.Combinator.Block` (`OneEraTipInfo`, `distribAnnTip`, `BasicEnvelopeValidation (HardForkBlock xs)`) | m7.3.8a |
+| `consensus/hardfork/combinator/block.py` | `Ouroboros.Consensus.HardFork.Combinator.Block` (`OneEraTipInfo`, `distribAnnTip`, `BasicEnvelopeValidation (HardForkBlock xs)`, `GetHeader (HardForkBlock xs)`) | m7.3.8a, m7.3.8d (`blockMatchesHeader` for Byron), m7.3.8e (`getHeader`) |
 | `consensus/shelley/block.py` | `Ouroboros.Consensus.Shelley.Ledger.Block` (+ `.Ledger.Protocol`, `.Protocol.Praos`, `.Protocol.EnvelopeChecks`) | m7.3.5 (views), m7.3.8a (header accessors and fields), m7.3.8b (`EnvelopeError`, `envelopeCheck`, `envelopeChecks`, `additionalEnvelopeChecks`), m7.3.8c (block wrappers, `pHeaderHash`, `pHeaderBodyHash`, `blockMatchesHeader`) |
 | `consensus/shelley/integrity.py` | `Ouroboros.Consensus.Shelley.Ledger.Integrity` (+ `verifyHeaderIntegrity` of `.Protocol.Praos`) | m7.3.8b (`verifyHeaderIntegrity`, Praos), m7.3.8c (`verifyBlockIntegrity`, the TPraos `verifyHeaderIntegrity`) |
 | `consensus/byron/integrity.py` | `Ouroboros.Consensus.Byron.Ledger.Integrity` (+ `validateView` of `.Ledger.PBFT`, `verifyDSIGN` of `.Crypto.DSIGN`, `ByronConfig` of `.Ledger.Config`) | m7.3.8d (`verifyHeaderSignature`, `verifyHeaderIntegrity`, `verifyBlockIntegrity`) |
@@ -331,6 +331,29 @@ Each era's ledger comes from the `era_ledger` registry of
 `hardfork/combinator/ledger.py`, which is empty until m7.4.25; tests install
 `ReapplyOnlyEraLedger` with `with_era_ledgers`. Nothing on a live path calls
 any of it before m7.6.9.
+
+m7.3.8e (VNODE-646, CPH-M1 prep for C2) gives the extended ledger Haskell's
+`getHeader` for every block shape it is handed. Haskell has one block type,
+a decoded `HardForkBlock`; vibe has three, and `_get_header` maps each to the
+same `HardForkHeader`:
+
+```mermaid
+flowchart LR
+    R[raw CardanoBlock<br/>era block bytes] -->|decode_block at eraProtVerLow,<br/>mk_shelley_block| F
+    F[HardForkBlock<br/>era_index + ShelleyBlock] -->|combinator get_header<br/>Block.hs:58-60| H[HardForkHeader<br/>ShelleyHeader + cached hash]
+    D[HardForkDbBlock<br/>ChainSel] -->|get_header| H
+```
+
+The new `hardfork/combinator/block.py` `get_header` is
+`HardForkHeader . oneEraBlockHeader . getHardForkBlock` (Byron's
+`getHeader` for a `ByronBlock`, Shelley's for a `ShelleyBlock`). On the
+Shelley-based blocks of the Haskell-written preview ImmutableDB fixture and
+of the devnet Conway chain, the header's bytes are the secondary index's
+header slice, it equals `decodeDiskDep` of that slice, and its hash is the
+index's `headerHash` (`tests/consensus/test_ext_ledger_get_header.py`). A
+raw Byron block stays DEFER-LOW (its decode needs the Byron codec config);
+gap entry "`getHeader` of the extended ledger's block takes raw bytes as
+well as decoded blocks".
 
 `consensus/ledger/snapshot.py` (m7.3.14a) is the Cardano disk codec of it:
 `decode_header_state`/`encode_header_state` (`[WithOrigin AnnTip,
