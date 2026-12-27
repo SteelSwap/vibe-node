@@ -233,3 +233,69 @@ def test_switch_to_and_copy_to_immutable_db_write_through_the_tvar(monkeypatch: 
         assert not tx._validate()
         assert env.cdb_chain.read().ic_without_time.length() == 2
         runner.cancel_thread()
+
+
+# ---------------------------------------------------------------------------
+# Abandoned waiters (M7.6.5 held-off row, VNODE-542)
+# ---------------------------------------------------------------------------
+
+
+def test_a_timed_out_or_cancelled_wait_leaves_no_waiter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``ChainVar.wait_async`` drops its registration when it times out or is cancelled.
+
+    A GHC transaction blocked in ``retry`` leaves its ``TVar`` watch queues
+    when it is woken or interrupted. Before the fix, each re-check period added
+    a waiter that stayed until the next ``cdbChain`` write, and a cancelled
+    wait left its own.
+    """
+    import asyncio
+
+    from vibe.cardano.storage.chain_db import chain_sel_types
+
+    monkeypatch.setattr(chain_sel_types, "CHAIN_WAIT_RECHECK_S", 0.01)
+    with with_registry() as reg:
+        db, internal = open_internal(mk_args(reg, Fs(), []))
+        cvar = env_of(db).cdb_chain
+        env = cvar.env
+
+        async def scenario() -> tuple[int, int]:
+            task = asyncio.ensure_future(cvar.wait_async(lambda _ic: None))
+            await asyncio.sleep(0.2)  # some 20 re-check periods
+            during = len(env._waiters)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            return during, len(env._waiters)
+
+        during, after = asyncio.run(scenario())
+        assert during <= 1, during
+        assert after == 0, after
+
+
+def test_a_write_skips_a_waiter_whose_loop_has_closed() -> None:
+    """A ``cdbChain`` write does not raise on a waiter registered from a loop that has closed.
+
+    ``FollowerEnv._wake`` catches the ``RuntimeError`` of ``call_soon_threadsafe``
+    on a closed loop, as ``chain_sel_types._wake_all`` does, so the write on
+    the runner or copy thread goes on.
+    """
+    import asyncio
+
+    with with_registry() as reg:
+        db, internal = open_internal(mk_args(reg, Fs(), []))
+        runner = run_runner(reg, internal)
+        env = env_of(db).cdb_chain.env
+
+        async def register() -> None:
+            with env.lock:
+                env._register_waiter()
+
+        loop = asyncio.new_event_loop()
+        loop.run_until_complete(register())
+        loop.close()
+        assert len(env._waiters) == 1
+        blocks = chain(2)
+        add_all(db, blocks)  # chain selection writes cdbChain on the runner
+        assert db.get_tip_point() == pt(blocks[-1])
+        assert env._waiters == []
+        runner.cancel_thread()

@@ -375,6 +375,8 @@ class ChainVar[H]:
                 await asyncio.wait_for(ev.wait(), CHAIN_WAIT_RECHECK_S)
             except TimeoutError:
                 pass
+            finally:  # a timed-out or cancelled wait leaves no waiter behind
+                self._env._unregister_waiter(ev)
 
 
 # ---------------------------------------------------------------------------
