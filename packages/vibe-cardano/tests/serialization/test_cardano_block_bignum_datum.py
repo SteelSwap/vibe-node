@@ -19,8 +19,9 @@ Evidence, all produced by Haskell (cardano-node 11.2.4 pins):
   with ``encodeShelleyBlock = toEraCBOR @era``) on that block, on a copy with
   an indefinite (``0x9f``) era list head, on a synthetic variant whose second
   transaction also carries such a bignum in a witness datum (witness key 4),
-  on its indefinite-headed copy, and on prefixes of the real block and its
-  indefinite copy (truncations).
+  on its indefinite-headed copy, on prefixes of the real block and its
+  indefinite copy (truncations), and on prefixes of a copy whose metadata
+  text is invalid UTF-8 (a cut past that text fails at the text).
 
 Haskell, paths under ``vendor/``:
 
@@ -105,6 +106,25 @@ _CUTS = sorted(
 )
 
 
+def _bad_utf8() -> bytes:
+    """The real block with its second metadata text (``64 f0 9f 91 8b`` at 4368) made invalid UTF-8.
+
+    Haskell refuses the whole block (``DeserialiseFailure 4368 "invalid
+    UTF8"``, cborg ``decodeString``); the envelope-only decode accepts it, by
+    design (it judges no era payload). Only its cuts are rows.
+    """
+    real = _real()
+    assert real[4368:4371] == bytes.fromhex("64f09f")
+    return real[:4370] + b"\xff" + real[4371:]
+
+
+#: Where the invalid-UTF-8 copy is cut: before, inside and after the bad text,
+#: all inside the auxiliary data. A cut past the bad text fails at the text
+#: (``invalid UTF8``), not at the cut, because cborg's decoder stops at the
+#: first token it cannot take.
+_UTF8_CUTS = (4368, 4369, 4370, 4372, 4373, 4374, 4380, 4400, 4440, 4470)
+
+
 def cases() -> Iterator[tuple[str, bytes]]:
     """``(id, bytes)`` of every row the oracle judged: each whole block, then the cuts."""
     for name, make in BLOCKS.items():
@@ -114,6 +134,9 @@ def cases() -> Iterator[tuple[str, bytes]]:
         for n in _CUTS:
             if n < len(data):
                 yield f"{name}/cut{n}", data[:n]
+    bad = _bad_utf8()
+    for n in _UTF8_CUTS:
+        yield f"bad_utf8/cut{n}", bad[:n]
 
 
 def ask(oracle, row_id: str, data: bytes) -> dict:  # type: ignore[no-untyped-def]

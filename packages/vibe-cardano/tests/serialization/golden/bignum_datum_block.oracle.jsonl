@@ -745,3 +745,13 @@
 {"error": "DeserialiseFailure 4471 \"end of input\"", "id": "real_indef/cut4474", "ok": false}
 {"error": "DeserialiseFailure 4475 \"end of input\"", "id": "real_indef/cut4475", "ok": false}
 {"error": "DeserialiseFailure 4476 \"end of input\"", "id": "real_indef/cut4476", "ok": false}
+{"error": "DeserialiseFailure 4368 \"end of input\"", "id": "bad_utf8/cut4368", "ok": false}
+{"error": "DeserialiseFailure 4369 \"end of input\"", "id": "bad_utf8/cut4369", "ok": false}
+{"error": "DeserialiseFailure 4369 \"end of input\"", "id": "bad_utf8/cut4370", "ok": false}
+{"error": "DeserialiseFailure 4369 \"end of input\"", "id": "bad_utf8/cut4372", "ok": false}
+{"error": "DeserialiseFailure 4368 \"invalid UTF8\"", "id": "bad_utf8/cut4373", "ok": false}
+{"error": "DeserialiseFailure 4368 \"invalid UTF8\"", "id": "bad_utf8/cut4374", "ok": false}
+{"error": "DeserialiseFailure 4368 \"invalid UTF8\"", "id": "bad_utf8/cut4380", "ok": false}
+{"error": "DeserialiseFailure 4368 \"invalid UTF8\"", "id": "bad_utf8/cut4400", "ok": false}
+{"error": "DeserialiseFailure 4368 \"invalid UTF8\"", "id": "bad_utf8/cut4440", "ok": false}
+{"error": "DeserialiseFailure 4368 \"invalid UTF8\"", "id": "bad_utf8/cut4470", "ok": false}

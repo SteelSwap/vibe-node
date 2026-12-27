@@ -308,11 +308,16 @@ again and fails at the token the input is cut in, not at the item's start. That 
 the frozen truncation rows exact (for example `disk/Byron_regular/truncated` at 861).
 `binary_block_info` still uses `skip_term` over the header, because no header Haskell
 accepts holds a bignum. The evidence is
-`tests/serialization/test_cardano_block_bignum_datum.py`, checked against 747 frozen
+`tests/serialization/test_cardano_block_bignum_datum.py`, checked against 757 frozen
 verdicts of the pinned 11.2.4 ledger oracle. The rows cover the real block, its
-`0x9f`-headed copy, a synthetic variant with such a bignum also in a witness datum, and
-cuts of the block. Each row checks the verdict, the error offset, the header hash and
-Haskell's re-encode.
+`0x9f`-headed copy, a synthetic variant with such a bignum also in a witness datum,
+cuts of the block, and cuts of a copy whose metadata text is invalid UTF-8 (cut past
+that text, Haskell and vibe fail at the text with `invalid UTF8`, not at the cut). Each
+row checks the verdict, the error offset, the header hash and Haskell's re-encode.
+Because the lazy decode no longer applies `decodeTerm` rules, it also passes an era
+block whose text is invalid UTF-8 when the input is whole; every Haskell era decoder
+refuses that text (cborg `decodeString`). This is the envelope-only contract (it judges
+no era payload); `decode_disk_block_strict` gives Haskell's verdict.
 
 ### Byron blocks (m7.2.13a)
 
