@@ -150,6 +150,22 @@ def test_substitutes_only_the_marker_line(tmp_path: Path) -> None:
     assert hook.on_page_markdown("no marker", None, Config(), None) == "no marker"
 
 
+def test_outside_marker_renders_every_outside_entry(tmp_path: Path) -> None:
+    """The outside-corpus table comes from ``OUTSIDE_CORPUS`` alone, one row an entry."""
+    from vibe.tools.conformance.golden import OUTSIDE_CORPUS
+
+    root = _repo_copy(tmp_path)
+
+    class Config:
+        config_file_path = str(root / "mkdocs.yml")
+
+    out = hook.on_page_markdown(f"x\n{hook.OUTSIDE_MARKER}\ny\n", None, Config(), None)
+    rows = [line for line in out.split("\n") if line.startswith("| `")]
+    assert hook.OUTSIDE_MARKER not in out and out.startswith("x\n") and out.endswith("\ny\n")
+    assert [r.split("`")[1] for r in rows] == [e.pattern for e in OUTSIDE_CORPUS]
+    assert all(f"| {e.use} | {e.owner} |" in r for r, e in zip(rows, OUTSIDE_CORPUS, strict=True))
+
+
 def test_stray_golden_entry_fails_the_build(tmp_path: Path) -> None:
     root = _repo_copy(tmp_path)
     reg = root / "tests/conformance/divergences/serialization.toml"

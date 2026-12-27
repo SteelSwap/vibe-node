@@ -497,6 +497,8 @@ doc line that records it, and what it waits for. Each lane keeps its own subsect
 | GovCertSpec "vote counted / discarded" at PV 10; "cannot vote until elected" (vote half); CertsSpec "wrong network" | M7.4.17 / M7.4.12 / M7.4.6, S4 | none | `test_govcert_spec_imp.py` docstring | RATIFY, and the GOV and UTXO Imp harnesses |
 | BBODY keeps local `_txouts`/`_coll_outs` (wire outputs) for the PV 11 reference-script fold; use `babbage/collateral.coll_outs` and `txouts` | M7.4.25, S4a | VNODE-529 | `eras/conway/rules/bbody.py` | the block's UTxO keys are restored before BBODY |
 | The block's UTxO keys (tables) restored before BBODY | M7.4.25, S4a | VNODE-529 | ledger record (M7.4.22) | 4.25's glue |
+| Plutus repository goldens next to the evaluator that no vibe test reads: untyped Plutus Core evaluation results and budgets, flat encoding stability, hash-builtin parity, plutus-ledger-api cost-model parameter names and `Eq`/`Ord`, benchmark-validator and guardrail-script budgets (the compiler and tooling goldens have no node counterpart) | S5 plutus, M7.5.6 lane | none yet (VNODE-447 audit) | `OUTSIDE_CORPUS` in `vibe.tools.conformance.golden` (`held`); [testing](../reference/testing.md), "Outside the corpus" | S5 decides per directory: port the check, or record that the plutus-conformance corpus already covers it |
+| The cardano-testnet `cardano-cli` output goldens (`cardano-testnet-test/files/golden`, except `queries/tipOut.json`, which `test_n2c_cli_vectors.py` reads) | M7.0.12b, S0b | VNODE-749 | `OUTSIDE_CORPUS` (`held`); [testing](../reference/testing.md), "Outside the corpus" | Scenario s2 runs `cardano-cli` against vibe |
 
 #### S2/S6/S7/S8
 
