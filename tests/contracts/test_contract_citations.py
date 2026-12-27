@@ -71,6 +71,20 @@ VERIFIED = sorted(m for m in FILES if _state(m) == "verified" and FILES[m])
 #: 11.2.4 line range"). For the others the audit checks the citations they make.
 EVERY_SYMBOL_CITED = {"m7.4.0b"}
 
+#: Public symbols with no Haskell function to cite, and why.
+NO_HASKELL_SYMBOL: dict[str, str] = dict.fromkeys(
+    (
+        "ledger/core/state/state_map.py:StateMap",
+        "ledger/core/state/state_map.py:InMemoryStateMap",
+        "ledger/core/state/state_map.py:as_state_map",
+        "ledger/core/state/state_map.py:StateSet",
+        "ledger/core/state/state_map.py:set_with_delta",
+    ),
+    "the Python storage interface under Haskell's Data.Map.Strict / Data.Set "
+    "(containers, not vendored); the module docstring cites each ledger field it stores",
+)
+VC = ROOT / "packages/vibe-cardano/src/vibe/cardano"
+
 
 @pytest.fixture(scope="module")
 def index() -> VendorIndex:
@@ -111,7 +125,11 @@ def test_verified_contract_citations_resolve(module: str | None, index: VendorIn
     if module not in EVERY_SYMBOL_CITED:
         return
     missing = [
-        f"{f.relative_to(ROOT)}:{s}" for f in FILES[module] for s in uncited_symbols(f, index)
+        key
+        for f in FILES[module]
+        for s in uncited_symbols(f, index)
+        if (key := f"{f.relative_to(VC) if f.is_relative_to(VC) else f}:{s}")
+        not in NO_HASKELL_SYMBOL
     ]
     assert not missing, f"{module}: public symbols that cite no Haskell line range: {missing}"
 
