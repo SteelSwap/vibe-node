@@ -1,0 +1,479 @@
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-2: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query protocol-parameters --out-file /data/hf/pp.json
+haskell-node-1: cardano-cli conway query drep-stake-distribution --all-dreps
+haskell-node-1: cardano-cli conway query gov-state
+haskell-node-1: cardano-cli hash anchor-data --file-text /data/hf/anchor.txt
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway governance committee key-gen-cold --cold-verification-key-file /data/hf/cc1-cold.vkey --cold-signing-key-file /data/hf/cc1-cold.skey
+haskell-node-1: cardano-cli conway governance committee key-gen-hot --verification-key-file /data/hf/cc1-hot.vkey --signing-key-file /data/hf/cc1-hot.skey
+haskell-node-1: cardano-cli conway governance committee key-hash --verification-key-file /data/hf/cc1-cold.vkey
+haskell-node-1: cardano-cli conway governance committee key-gen-cold --cold-verification-key-file /data/hf/cc2-cold.vkey --cold-signing-key-file /data/hf/cc2-cold.skey
+haskell-node-1: cardano-cli conway governance committee key-gen-hot --verification-key-file /data/hf/cc2-hot.vkey --signing-key-file /data/hf/cc2-hot.skey
+haskell-node-1: cardano-cli conway governance committee key-hash --verification-key-file /data/hf/cc2-cold.vkey
+haskell-node-1: cardano-cli conway governance committee key-gen-cold --cold-verification-key-file /data/hf/cc3-cold.vkey --cold-signing-key-file /data/hf/cc3-cold.skey
+haskell-node-1: cardano-cli conway governance committee key-gen-hot --verification-key-file /data/hf/cc3-hot.vkey --signing-key-file /data/hf/cc3-hot.skey
+haskell-node-1: cardano-cli conway governance committee key-hash --verification-key-file /data/hf/cc3-cold.vkey
+haskell-node-1: cardano-cli conway governance action update-committee --testnet --anchor-url http://vibe-devnet-s0b-20261227t191227-73f5-anchor:8000/anchor.txt --anchor-data-hash 52a6cce8b68f3c25bcdcae5d62391ee9ef95d672cf780a113f89c4ddcb3da21f --governance-action-deposit 1000000 --deposit-return-stake-verification-key-file /env/stake-delegators/delegator1/staking.vkey --threshold 0.6 --add-cc-cold-verification-key-file /data/hf/cc1-cold.vkey --epoch 100 --add-cc-cold-verification-key-file /data/hf/cc2-cold.vkey --epoch 100 --add-cc-cold-verification-key-file /data/hf/cc3-cold.vkey --epoch 100 --out-file /data/hf/uc.action
+haskell-node-1: cardano-cli conway address build --payment-verification-key-file /env/utxo-keys/utxo1/utxo.vkey --testnet-magic 42
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vrvg6r9rlsc5c3jt4pts6tr2ryhte2dae5gt92x208v8jmsyn0xzp --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway transaction build --tx-in 2af0d99630a01b73fd8f7f58ff5228e6ae93ebbfc8ba2e86cc37357839907317#0 --change-address addr_test1vrvg6r9rlsc5c3jt4pts6tr2ryhte2dae5gt92x208v8jmsyn0xzp --proposal-file /data/hf/uc.action --witness-override 1 --out-file /data/hf/uc.body
+haskell-node-1: cardano-cli conway transaction sign --tx-body-file /data/hf/uc.body --signing-key-file /env/utxo-keys/utxo1/utxo.skey --out-file /data/hf/uc.tx
+haskell-node-1: cardano-cli conway transaction txid --tx-file /data/hf/uc.tx
+haskell-node-1: cardano-cli conway transaction submit --tx-file /data/hf/uc.tx
+haskell-node-1: cardano-cli conway address build --payment-verification-key-file /env/utxo-keys/utxo1/utxo.vkey --testnet-magic 42
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vrvg6r9rlsc5c3jt4pts6tr2ryhte2dae5gt92x208v8jmsyn0xzp --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vrvg6r9rlsc5c3jt4pts6tr2ryhte2dae5gt92x208v8jmsyn0xzp --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway governance vote create --yes --governance-action-tx-id dd0ff7b34c4fb69032f597ac82092ac7a9786922021ca14e678d724c7883667e --governance-action-index 0 --drep-verification-key-file /env/drep-keys/drep1/drep.vkey --out-file /data/hf/uc.drep1.vote
+haskell-node-1: cardano-cli conway governance vote create --yes --governance-action-tx-id dd0ff7b34c4fb69032f597ac82092ac7a9786922021ca14e678d724c7883667e --governance-action-index 0 --cold-verification-key-file /env/pools-keys/pool1/cold.vkey --out-file /data/hf/uc.spo1.vote
+haskell-node-1: cardano-cli conway governance vote create --yes --governance-action-tx-id dd0ff7b34c4fb69032f597ac82092ac7a9786922021ca14e678d724c7883667e --governance-action-index 0 --drep-verification-key-file /env/drep-keys/drep2/drep.vkey --out-file /data/hf/uc.drep2.vote
+haskell-node-1: cardano-cli conway governance vote create --yes --governance-action-tx-id dd0ff7b34c4fb69032f597ac82092ac7a9786922021ca14e678d724c7883667e --governance-action-index 0 --cold-verification-key-file /env/pools-keys/pool2/cold.vkey --out-file /data/hf/uc.spo2.vote
+haskell-node-1: cardano-cli conway governance vote create --yes --governance-action-tx-id dd0ff7b34c4fb69032f597ac82092ac7a9786922021ca14e678d724c7883667e --governance-action-index 0 --drep-verification-key-file /env/drep-keys/drep3/drep.vkey --out-file /data/hf/uc.drep3.vote
+haskell-node-1: cardano-cli conway governance vote create --yes --governance-action-tx-id dd0ff7b34c4fb69032f597ac82092ac7a9786922021ca14e678d724c7883667e --governance-action-index 0 --cold-verification-key-file /env/pools-keys/pool3/cold.vkey --out-file /data/hf/uc.spo3.vote
+haskell-node-1: cardano-cli conway address build --payment-verification-key-file /env/utxo-keys/utxo2/utxo.vkey --testnet-magic 42
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vr2r6hk0jn8q89n64ee7dmqulg2tvw3fcvemxl7uq6n8qjg7gxud3 --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway transaction build --tx-in 06b87ada4c8e1080fb77abd3b49b8e1b6ed29a002dbdd95b667ea739ab1e470a#0 --change-address addr_test1vr2r6hk0jn8q89n64ee7dmqulg2tvw3fcvemxl7uq6n8qjg7gxud3 --vote-file /data/hf/uc.drep1.vote --vote-file /data/hf/uc.spo1.vote --vote-file /data/hf/uc.drep2.vote --vote-file /data/hf/uc.spo2.vote --vote-file /data/hf/uc.drep3.vote --vote-file /data/hf/uc.spo3.vote --witness-override 7 --out-file /data/hf/uc-votes.body
+haskell-node-1: cardano-cli conway transaction sign --tx-body-file /data/hf/uc-votes.body --signing-key-file /env/utxo-keys/utxo2/utxo.skey --signing-key-file /env/drep-keys/drep1/drep.skey --signing-key-file /env/drep-keys/drep2/drep.skey --signing-key-file /env/drep-keys/drep3/drep.skey --signing-key-file /env/pools-keys/pool1/cold.skey --signing-key-file /env/pools-keys/pool2/cold.skey --signing-key-file /env/pools-keys/pool3/cold.skey --out-file /data/hf/uc-votes.tx
+haskell-node-1: cardano-cli conway transaction txid --tx-file /data/hf/uc-votes.tx
+haskell-node-1: cardano-cli conway transaction submit --tx-file /data/hf/uc-votes.tx
+haskell-node-1: cardano-cli conway address build --payment-verification-key-file /env/utxo-keys/utxo2/utxo.vkey --testnet-magic 42
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vr2r6hk0jn8q89n64ee7dmqulg2tvw3fcvemxl7uq6n8qjg7gxud3 --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vr2r6hk0jn8q89n64ee7dmqulg2tvw3fcvemxl7uq6n8qjg7gxud3 --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vr2r6hk0jn8q89n64ee7dmqulg2tvw3fcvemxl7uq6n8qjg7gxud3 --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vr2r6hk0jn8q89n64ee7dmqulg2tvw3fcvemxl7uq6n8qjg7gxud3 --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vr2r6hk0jn8q89n64ee7dmqulg2tvw3fcvemxl7uq6n8qjg7gxud3 --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vr2r6hk0jn8q89n64ee7dmqulg2tvw3fcvemxl7uq6n8qjg7gxud3 --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vr2r6hk0jn8q89n64ee7dmqulg2tvw3fcvemxl7uq6n8qjg7gxud3 --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vr2r6hk0jn8q89n64ee7dmqulg2tvw3fcvemxl7uq6n8qjg7gxud3 --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway query gov-state
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway governance committee create-hot-key-authorization-certificate --cold-verification-key-file /data/hf/cc1-cold.vkey --hot-verification-key-file /data/hf/cc1-hot.vkey --out-file /data/hf/cc1-auth.cert
+haskell-node-1: cardano-cli conway governance committee create-hot-key-authorization-certificate --cold-verification-key-file /data/hf/cc2-cold.vkey --hot-verification-key-file /data/hf/cc2-hot.vkey --out-file /data/hf/cc2-auth.cert
+haskell-node-1: cardano-cli conway governance committee create-hot-key-authorization-certificate --cold-verification-key-file /data/hf/cc3-cold.vkey --hot-verification-key-file /data/hf/cc3-hot.vkey --out-file /data/hf/cc3-auth.cert
+haskell-node-1: cardano-cli conway address build --payment-verification-key-file /env/utxo-keys/utxo1/utxo.vkey --testnet-magic 42
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vrvg6r9rlsc5c3jt4pts6tr2ryhte2dae5gt92x208v8jmsyn0xzp --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway transaction build --tx-in dd0ff7b34c4fb69032f597ac82092ac7a9786922021ca14e678d724c7883667e#0 --change-address addr_test1vrvg6r9rlsc5c3jt4pts6tr2ryhte2dae5gt92x208v8jmsyn0xzp --certificate-file /data/hf/cc1-auth.cert --certificate-file /data/hf/cc2-auth.cert --certificate-file /data/hf/cc3-auth.cert --witness-override 4 --out-file /data/hf/cc-auth.body
+haskell-node-1: cardano-cli conway transaction sign --tx-body-file /data/hf/cc-auth.body --signing-key-file /env/utxo-keys/utxo1/utxo.skey --signing-key-file /data/hf/cc1-cold.skey --signing-key-file /data/hf/cc2-cold.skey --signing-key-file /data/hf/cc3-cold.skey --out-file /data/hf/cc-auth.tx
+haskell-node-1: cardano-cli conway transaction txid --tx-file /data/hf/cc-auth.tx
+haskell-node-1: cardano-cli conway transaction submit --tx-file /data/hf/cc-auth.tx
+haskell-node-1: cardano-cli conway address build --payment-verification-key-file /env/utxo-keys/utxo1/utxo.vkey --testnet-magic 42
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vrvg6r9rlsc5c3jt4pts6tr2ryhte2dae5gt92x208v8jmsyn0xzp --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vrvg6r9rlsc5c3jt4pts6tr2ryhte2dae5gt92x208v8jmsyn0xzp --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query committee-state
+haskell-node-1: cardano-cli conway governance action create-hardfork --testnet --anchor-url http://vibe-devnet-s0b-20261227t191227-73f5-anchor:8000/anchor.txt --anchor-data-hash 52a6cce8b68f3c25bcdcae5d62391ee9ef95d672cf780a113f89c4ddcb3da21f --governance-action-deposit 1000000 --deposit-return-stake-verification-key-file /env/stake-delegators/delegator1/staking.vkey --protocol-major-version 11 --protocol-minor-version 0 --out-file /data/hf/hf.action
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query gov-state
+haskell-node-1: cardano-cli conway query committee-state
+haskell-node-1: cardano-cli conway address build --payment-verification-key-file /env/utxo-keys/utxo1/utxo.vkey --testnet-magic 42
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vrvg6r9rlsc5c3jt4pts6tr2ryhte2dae5gt92x208v8jmsyn0xzp --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway transaction build --tx-in 06f412b281d7b9c5fea69724f7071e891920bf195152ea6c3f0c1dae9d2463ed#0 --change-address addr_test1vrvg6r9rlsc5c3jt4pts6tr2ryhte2dae5gt92x208v8jmsyn0xzp --proposal-file /data/hf/hf.action --witness-override 1 --out-file /data/hf/hf.body
+haskell-node-1: cardano-cli conway transaction sign --tx-body-file /data/hf/hf.body --signing-key-file /env/utxo-keys/utxo1/utxo.skey --out-file /data/hf/hf.tx
+haskell-node-1: cardano-cli conway transaction txid --tx-file /data/hf/hf.tx
+haskell-node-1: cardano-cli conway transaction submit --tx-file /data/hf/hf.tx
+haskell-node-1: cardano-cli conway governance vote create --yes --governance-action-tx-id 32721643dc52a4ccbc71b7fe9b4420086109cb92b60ff11e0c6ea0726fb84333 --governance-action-index 0 --drep-verification-key-file /env/drep-keys/drep1/drep.vkey --out-file /data/hf/hf.drep1.vote
+haskell-node-1: cardano-cli conway governance vote create --yes --governance-action-tx-id 32721643dc52a4ccbc71b7fe9b4420086109cb92b60ff11e0c6ea0726fb84333 --governance-action-index 0 --cold-verification-key-file /env/pools-keys/pool1/cold.vkey --out-file /data/hf/hf.spo1.vote
+haskell-node-1: cardano-cli conway governance vote create --yes --governance-action-tx-id 32721643dc52a4ccbc71b7fe9b4420086109cb92b60ff11e0c6ea0726fb84333 --governance-action-index 0 --cc-hot-verification-key-file /data/hf/cc1-hot.vkey --out-file /data/hf/hf.cc1.vote
+haskell-node-1: cardano-cli conway governance vote create --yes --governance-action-tx-id 32721643dc52a4ccbc71b7fe9b4420086109cb92b60ff11e0c6ea0726fb84333 --governance-action-index 0 --drep-verification-key-file /env/drep-keys/drep2/drep.vkey --out-file /data/hf/hf.drep2.vote
+haskell-node-1: cardano-cli conway governance vote create --yes --governance-action-tx-id 32721643dc52a4ccbc71b7fe9b4420086109cb92b60ff11e0c6ea0726fb84333 --governance-action-index 0 --cold-verification-key-file /env/pools-keys/pool2/cold.vkey --out-file /data/hf/hf.spo2.vote
+haskell-node-1: cardano-cli conway governance vote create --yes --governance-action-tx-id 32721643dc52a4ccbc71b7fe9b4420086109cb92b60ff11e0c6ea0726fb84333 --governance-action-index 0 --cc-hot-verification-key-file /data/hf/cc2-hot.vkey --out-file /data/hf/hf.cc2.vote
+haskell-node-1: cardano-cli conway governance vote create --yes --governance-action-tx-id 32721643dc52a4ccbc71b7fe9b4420086109cb92b60ff11e0c6ea0726fb84333 --governance-action-index 0 --drep-verification-key-file /env/drep-keys/drep3/drep.vkey --out-file /data/hf/hf.drep3.vote
+haskell-node-1: cardano-cli conway governance vote create --yes --governance-action-tx-id 32721643dc52a4ccbc71b7fe9b4420086109cb92b60ff11e0c6ea0726fb84333 --governance-action-index 0 --cold-verification-key-file /env/pools-keys/pool3/cold.vkey --out-file /data/hf/hf.spo3.vote
+haskell-node-1: cardano-cli conway governance vote create --yes --governance-action-tx-id 32721643dc52a4ccbc71b7fe9b4420086109cb92b60ff11e0c6ea0726fb84333 --governance-action-index 0 --cc-hot-verification-key-file /data/hf/cc3-hot.vkey --out-file /data/hf/hf.cc3.vote
+haskell-node-1: cardano-cli conway address build --payment-verification-key-file /env/utxo-keys/utxo2/utxo.vkey --testnet-magic 42
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vr2r6hk0jn8q89n64ee7dmqulg2tvw3fcvemxl7uq6n8qjg7gxud3 --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway transaction build --tx-in 1b193124aa2d52fa441e96e76f964399365ef3135704ced67c37e29ebecdbea1#0 --change-address addr_test1vr2r6hk0jn8q89n64ee7dmqulg2tvw3fcvemxl7uq6n8qjg7gxud3 --vote-file /data/hf/hf.drep1.vote --vote-file /data/hf/hf.spo1.vote --vote-file /data/hf/hf.cc1.vote --vote-file /data/hf/hf.drep2.vote --vote-file /data/hf/hf.spo2.vote --vote-file /data/hf/hf.cc2.vote --vote-file /data/hf/hf.drep3.vote --vote-file /data/hf/hf.spo3.vote --vote-file /data/hf/hf.cc3.vote --witness-override 10 --out-file /data/hf/hf-votes.body
+haskell-node-1: cardano-cli conway transaction sign --tx-body-file /data/hf/hf-votes.body --signing-key-file /env/utxo-keys/utxo2/utxo.skey --signing-key-file /env/drep-keys/drep1/drep.skey --signing-key-file /env/drep-keys/drep2/drep.skey --signing-key-file /env/drep-keys/drep3/drep.skey --signing-key-file /env/pools-keys/pool1/cold.skey --signing-key-file /env/pools-keys/pool2/cold.skey --signing-key-file /env/pools-keys/pool3/cold.skey --signing-key-file /data/hf/cc1-hot.skey --signing-key-file /data/hf/cc2-hot.skey --signing-key-file /data/hf/cc3-hot.skey --out-file /data/hf/hf-votes.tx
+haskell-node-1: cardano-cli conway transaction txid --tx-file /data/hf/hf-votes.tx
+haskell-node-1: cardano-cli conway transaction submit --tx-file /data/hf/hf-votes.tx
+haskell-node-1: cardano-cli conway address build --payment-verification-key-file /env/utxo-keys/utxo1/utxo.vkey --testnet-magic 42
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vrvg6r9rlsc5c3jt4pts6tr2ryhte2dae5gt92x208v8jmsyn0xzp --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vrvg6r9rlsc5c3jt4pts6tr2ryhte2dae5gt92x208v8jmsyn0xzp --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway address build --payment-verification-key-file /env/utxo-keys/utxo2/utxo.vkey --testnet-magic 42
+haskell-node-1: cardano-cli conway query utxo --address addr_test1vr2r6hk0jn8q89n64ee7dmqulg2tvw3fcvemxl7uq6n8qjg7gxud3 --out-file /data/hf/utxo.json
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query gov-state
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query gov-state
+haskell-node-2: cardano-cli conway query gov-state
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query protocol-parameters --out-file /data/hf/pp.json
+haskell-node-1: cardano-cli conway query gov-state
+haskell-node-2: cardano-cli conway query tip
+haskell-node-2: cardano-cli conway query protocol-parameters --out-file /data/hf/pp.json
+haskell-node-2: cardano-cli conway query gov-state
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-1: cardano-cli conway query tip
+haskell-node-2: cardano-cli conway query tip

@@ -33,7 +33,7 @@ The stake distribution computed at the epoch boundary (``ActiveStake``,
 
 Haskell: the maps are ``Data.Map.Strict.Map`` (containers); the ledger fields are
 ``caStates`` (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/State/Account.hs:158-162),
-``cisCredentialStake`` (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/State/Stake.hs:45-48),
+``cisCredentialStake`` (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/State/Stake.hs:49-51),
 ``vsDReps`` (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/State/VState.hs:56-60),
 ``saStates``/``saPtrs`` (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/State/Account.hs:96-101)
 and ``sisCredentialStake``/``sisPtrStake`` (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/State/Stake.hs:57-62).

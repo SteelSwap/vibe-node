@@ -9,14 +9,18 @@ Ports, at the cardano-node 11.2.4 pins, ``txNonDistinctRefScriptsSize`` and
 
 It also holds ``getConwayScriptsNeeded`` (UTxO.hs:62-105): the certifying and
 proposing parts over typed certificates and proposals (m7.4.7), and the spending,
-withdrawing, minting and voting parts with the whole (m7.4.8, for UTXOW), and
+withdrawing, minting and voting parts with the whole (m7.4.8, for UTXOW), each index
+over the ``Ord`` of ``TxIn``, ``AccountAddress``, ``PolicyID`` and ``Voter``
+(``credScriptHash``, cardano-ledger-core Credential.hs:214-217). Checked against
+Haskell in m7.4.7 (tests/conformance/differential/tx/test_scripts_needed_oracle.py,
+test_scripts_needed_preview.py), and
 ``getConwayWitsVKeyNeeded`` (UTxO.hs:172-194) over ``getShelleyWitsVKeyNeededNoGov``
 (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/UTxO.hs:205-245).
 
-The in-state output (:class:`vibe.cardano.ledger.core.tx_out.CompactTxOut`, m7.4.4)
-does not yet expose its reference script, and the transaction body's input sets
-come from m7.1.11's typed transaction. So the caller passes the two input sets and a
-function from an output to the original-bytes size of its reference script.
+:func:`tx_non_distinct_ref_scripts_size` takes the two input sets and a function from an
+output to the original-bytes size of its reference script (the in-state
+:class:`vibe.cardano.ledger.core.tx_out.CompactTxOut` exposes it, m7.4.4);
+:func:`get_conway_min_fee_tx_utxo` reads them from the typed transaction (M7.4.5).
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ from vibe.cardano.ledger.eras.conway.scripts import (
     ConwayPurposeAsIxItem,
     ConwayPurposeTag,
 )
+from vibe.cardano.ledger.eras.conway.tx import get_conway_min_fee_tx
 from vibe.cardano.ledger.eras.conway.tx_cert import (
     ConwayAuthCommitteeHotKey,
     ConwayDelegCert,
@@ -54,15 +59,14 @@ from vibe.cardano.ledger.eras.conway.tx_cert import (
     RegPool,
     RetirePool,
 )
-from vibe.cardano.ledger.eras.conway.tx_fee import get_conway_min_fee_tx
 
 if TYPE_CHECKING:
     from vibe.cardano.core_types import Credential, KeyHash, ScriptHash, TxIn
     from vibe.cardano.ledger.core.address import AccountAddress
     from vibe.cardano.ledger.core.coin import Coin
-    from vibe.cardano.ledger.core.plutus.ex_units import ExUnits
     from vibe.cardano.ledger.core.state.utxo import UTxO
     from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+    from vibe.cardano.ledger.eras.conway.tx import ConwayTx
     from vibe.cardano.ledger.eras.conway.tx_body import ConwayTxBodyRaw
 
 __all__ = [
@@ -125,33 +129,35 @@ def tx_non_distinct_ref_scripts_size(
 
 def get_conway_min_fee_tx_utxo(
     pp: ConwayPParams,
-    size: int,
-    total_ex_units: ExUnits,
+    tx: ConwayTx,
     utxo: UTxO,
-    inputs: Iterable[TxIn],
-    reference_inputs: Iterable[TxIn],
-    ref_script_size: RefScriptSize,
+    ref_script_size: RefScriptSize | None = None,
 ) -> Coin:
     """``getMinFeeTx pparams tx (txNonDistinctRefScriptsSize utxo tx)``.
 
-    Haskell: ``getConwayMinFeeTxUtxo`` (UTxO.hs:149-158), Conway's
-    ``getMinFeeTxUtxo`` (UTxO.hs:134). The transaction is passed as its parts until
-    m7.1.11 lands the typed one.
+    The inputs are the body's spending inputs (``inputsTxBodyL``) and reference inputs
+    (``referenceInputsTxBodyL``). ``ref_script_size`` reads an output's reference-script
+    size; the default is
+    :func:`vibe.cardano.ledger.eras.conway.rules.bbody.ref_script_original_size`
+    (``originalBytesSize``, for an in-state ``CompactTxOut`` or a wire output).
+
+    Haskell: ``getConwayMinFeeTxUtxo`` (UTxO.hs:149-158), Conway's ``getMinFeeTxUtxo``
+    (UTxO.hs:134).
     """
-    ref_size = tx_non_distinct_ref_scripts_size(utxo, inputs, reference_inputs, ref_script_size)
-    return get_conway_min_fee_tx(pp, size, total_ex_units, ref_size)
+    if ref_script_size is None:
+        from vibe.cardano.ledger.eras.conway.rules.bbody import ref_script_original_size
+
+        ref_script_size = ref_script_original_size
+    raw = tx.body.raw
+    ref_size = tx_non_distinct_ref_scripts_size(
+        utxo, raw.spend_inputs, raw.reference_inputs, ref_script_size
+    )
+    return get_conway_min_fee_tx(pp, tx, ref_size)
 
 
 # ---------------------------------------------------------------------------
 # getConwayScriptsNeeded: the certifying and proposing parts (UTxO.hs:62-105)
 # ---------------------------------------------------------------------------
-
-
-def _cred_script_hash(cred: Credential) -> ScriptHash | None:
-    """``credScriptHash`` (cardano-ledger-core Credential.hs:214-217): the hash of a script
-    credential (:func:`vibe.cardano.ledger.core.credential.cred_script_hash`, #265).
-    """
-    return cred_script_hash(cred)
 
 
 def get_script_witness_conway_tx_cert(cert: ConwayTxCert) -> ScriptHash | None:
@@ -269,7 +275,7 @@ def withdrawing_scripts_needed(withdrawals: Mapping[AccountAddress, int]) -> Scr
     return _zip_as_ix_item(
         ConwayPurposeTag.WITHDRAWING,
         accounts,
-        lambda a: _cred_script_hash(a.account_id.credential),
+        lambda a: cred_script_hash(a.account_id.credential),
     )
 
 
@@ -288,7 +294,7 @@ def voting_scripts_needed(voting_procedures: VotingProcedures) -> ScriptsNeeded:
 
     def script_of(voter: Voter) -> ScriptHash | None:
         if isinstance(voter, CommitteeVoter | DRepVoter):
-            return _cred_script_hash(voter.credential)
+            return cred_script_hash(voter.credential)
         return None  # StakePoolVoter
 
     voters = sorted(voting_procedures.procedures, key=voter_ord)

@@ -18,9 +18,10 @@ Each pre-state's own gov state is decoded typed (``decode_conway_gov_state``: th
 credential leaf of m7.1.4 and the ``DRepState`` leaf, DRep.hs:178-199), so the vector's
 own committee, pulser and parameters drive EPOCH; NEWEPOCH's result is compared with
 Haskell's post-state byte for byte, the whole ``NewEpochState``. On the store the gov
-state loads as a ``StoredPulserGovState``, which has no typed view yet (m7.4.3; NEWEPOCH
-raises its ``NotImplementedError``), so the store tests type the same gov bytes in
-memory; accounts, instant stake and snapshots stay store-backed.
+state loads as a ``StoredPulserGovState``; the store tests run on its typed view
+(``StoredPulserGovState.typed``, M7.4.3: its pulser's ``psDRepState`` stays the store's
+map), and accounts, instant stake and snapshots stay store-backed. NEWEPOCH and TICK on
+an untyped store-loaded state are ``test_stored_gov_state_view.py``'s.
 """
 
 from __future__ import annotations
@@ -851,14 +852,17 @@ def _files(name: str) -> dict[str, bytes]:
 def _typed(nes: Any) -> Any:
     """``nes`` with its own gov state decoded typed, from the bytes it holds.
 
-    ``UndecodedGovState`` (the plain decode) holds them as ``raw``; the store's
-    ``StoredPulserGovState`` writes them back with ``encoded()`` (its ``psDRepState``
-    streamed from the store). The typed decode is ``with_typed_gov_state``'s
-    (``DecCBOR (ConwayGovState era)``, Governance.hs:341-356, at Conway's version).
+    ``UndecodedGovState`` (the plain decode) holds them as ``raw``, decoded with
+    ``with_typed_gov_state``'s decode (``DecCBOR (ConwayGovState era)``,
+    Governance.hs:341-356, at Conway's version); the store's ``StoredPulserGovState``
+    gives its typed view (M7.4.3), whose bytes are the ones ``encoded()`` writes.
     """
     gov = _gov(nes)
-    raw = gov.encoded() if isinstance(gov, StoredPulserGovState) else gov.raw
-    typed = decode_full(Version(9), "ConwayGovState", decode_conway_gov_state, raw)
+    if isinstance(gov, StoredPulserGovState):
+        raw, typed = gov.encoded(), gov.typed()
+    else:
+        raw = gov.raw
+        typed = decode_full(Version(9), "ConwayGovState", decode_conway_gov_state, raw)
     assert encode_conway_gov_state(typed) == raw
     return with_ledger(nes, gov=typed)
 

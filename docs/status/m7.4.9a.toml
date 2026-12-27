@@ -1,9 +1,9 @@
 module = "m7.4.9a"
 vnode = "VNODE-487"
 pr = [284]
-state = "merged"
+state = "verified"
 closes = []
-summary = "UTXOS structure for Alonzo, Babbage and Conway (eras/{alonzo,babbage,conway}/rules/utxos.py; Rules/Utxos.hs of each era, cardano-ledger 8af7a3a9): conwayUtxosTransition with the isValid split, updateUTxOState (deposits, refunds, fees, treasury donation, the collateral return of Babbage), the stake-pointer and instant-stake updates. Script evaluation is M7.4.9b; this part enables LTX-5, LTX-12, PLU-1 and PLU-M1 for it. Library only: it goes live at the C2 cutover."
+summary = "UTXOS structure for Alonzo, Babbage and Conway (eras/{alonzo,babbage,conway}/rules/utxos.py; Rules/Utxos.hs of each era, cardano-ledger 8af7a3a9): conwayUtxosTransition with the isValid split, updateUTxOState (deposits, refunds, fees, treasury donation, the collateral return of Babbage), the stake-pointer and instant-stake updates. Verified against Haskell: the twelve transactions the pinned 11.2.4 oracle accepts (of thirteen) give Haskell's UTxOState field by field (UTxO, deposits, fees, instant stake, donation), IsValid False ones with the collateral consumed and the return output at TxIn txId (length outputs), through the real evaluator rather than the card's stub; the 12 is_valid_false mutations give Haskell's ValidationTagMismatch bytes; the 218 accepted apply_tx transactions give Haskell's mempool UTxO; the Conway and Babbage Imp UtxosSpecs are transcribed (with M7.4.9b). Closes nothing on its own (the card); it enables LTX-5, LTX-12, PLU-1 and PLU-M1, which M7.4.9b closes. Library only: it goes live at the C2 cutover."
 
 [[evidence]]
 label = "UTXOS against the 11.2.4 ledger oracle (tests/conformance/test_utxos_matches_haskell.py, test_utxos_oracle.py)"
@@ -12,3 +12,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_u
 [[evidence]]
 label = "Frozen UTXOS and instant-stake vectors (tests/conformance/vectors/ledger/utxos, utxos-stake)"
 url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/utxos"
+
+[[evidence]]
+label = "Imp UtxosSpec transcriptions, Conway and Babbage (packages/vibe-cardano/tests/plutus/ledger/test_{conway,babbage}_utxos_spec_imp.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/ledger/test_conway_utxos_spec_imp.py"

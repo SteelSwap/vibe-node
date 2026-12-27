@@ -1,9 +1,9 @@
 module = "m7.4.11"
 vnode = "VNODE-517"
 pr = [284]
-state = "merged"
+state = "verified"
 closes = ["EPOCH-05", "EPOCH-M3"]
-summary = "Conway CERTS, CERT and GOVCERT as STS rules (eras/conway/rules/{certs,cert,govcert}.py; Conway Rules/Certs.hs, Cert.hs and GovCert.hs, cardano-ledger 8af7a3a9) over the existing DELEG and POOL rules: the committee and DRep certificate checks, deposits and refunds, and the withdrawals drain of CERTS, with predicate failures in Haskell's order and encoding. EPOCH-05 and EPOCH-M3 are closed in the library; the live verdict changes at the M7.4.26 cutover. Credits the CERTS half of EPOCH-M1."
+summary = "Conway CERTS, CERT and GOVCERT as STS rules (eras/conway/rules/{certs,cert,govcert}.py; Conway Rules/Certs.hs, Cert.hs and GovCert.hs, cardano-ledger 8af7a3a9) over the existing DELEG and POOL rules: the committee and DRep certificate checks, deposits and refunds, and the withdrawals drain of CERTS, with predicate failures in Haskell's order and encoding. EPOCH-05 and EPOCH-M3 are closed in the library; the live verdict changes at the M7.4.26 cutover. Credits the CERTS half of EPOCH-M1. Verified against Haskell, item by item (wave V). (1) Imp: GovCertSpec 14/14 and CertsSpec 3/3 at PV 9-11 (test_govcert_spec_imp.py; the vote halves of GovCertSpec.hs:208-263 through vibe's GOV, GOVCERT and EPOCH in test_govcert_spec_votes_imp.py; CertsSpec 'wrong network' in full in M7.4.6). (2) The [UnReg, Reg] and [Reg, UnReg] differential: 9 account-registration orderings x PV 9/10/11 frozen with the pinned e5 ledger oracle (govcert-order vectors; 4 accepted and 5 rejected per version), plus the DRep orderings of the 65-case govcert set; verdict, ApplyTxError bytes and post CertState/Proposals bytes all equal. (3) Preview: the 75 certificates (tags 3, 7, 9, 16, 17, 18) of the 1,211-block A to B window, through M7.4.25's replay, end on db-analyser's snapshot B byte for byte; the other tags are covered by the oracle sets. Mutants killed: a failed unregistration keeping the account, an unregistration leaving the DRep's delegators, EPOCH keeping a non-member's hot key, GOV's PV 11 vote check run at PV 10. Also transcribed through the same harness: DelegSpec 'unregistered and reregistered DRep' (DelegSpec.hs:230-252)."
 
 [[evidence]]
 label = "CERTS/GOVCERT against the 11.2.4 ledger oracle: 65 cases x 3 protocol versions (tests/conformance/test_govcert_matches_haskell.py, test_govcert_oracle.py)"
@@ -16,3 +16,15 @@ url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vector
 [[evidence]]
 label = "Conway Imp GovCertSpec transcriptions (packages/vibe-cardano/tests/ledger/eras/conway/test_govcert_spec_imp.py)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_govcert_spec_imp.py"
+
+[[evidence]]
+label = "[UnReg, Reg] and [Reg, UnReg] of an account against the e5 oracle: 9 cases x 3 PVs (tests/conformance/test_govcert_order_matches_haskell.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_govcert_order_matches_haskell.py"
+
+[[evidence]]
+label = "GovCertSpec vote halves through GOV, GOVCERT and EPOCH (test_govcert_spec_votes_imp.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_govcert_spec_votes_imp.py"
+
+[[evidence]]
+label = "Preview A to B replay ending on db-analyser's snapshot B (tests/conformance/differential/block/test_preview_replay.py, gated)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/block/test_preview_replay.py"

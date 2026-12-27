@@ -74,6 +74,8 @@ __all__ = [
     "mk_require_signature",
     "mk_time_expire",
     "mk_time_start",
+    "validity_interval_from_json",
+    "validity_interval_to_json",
 ]
 
 _HASH28: Final = 28
@@ -132,6 +134,41 @@ def enc_validity_interval(e: Encoder, vi: ValidityInterval) -> None:
     e.encode_list_len(2)
     for bound in (vi.invalid_before, vi.invalid_hereafter):
         encode_maybe(e, lambda e, s: e.encode_word64(s), bound)
+
+
+_WORD64_MAX: Final = 2**64 - 1
+
+
+def validity_interval_to_json(vi: ValidityInterval) -> dict[str, int]:
+    """``ToJSON ValidityInterval``: an object of the bounds that are ``SJust``, under
+    ``invalidBefore`` and ``invalidHereafter`` (Scripts.hs:172-180).
+    """
+    return {
+        k: v
+        for k, v in (
+            ("invalidBefore", vi.invalid_before),
+            ("invalidHereafter", vi.invalid_hereafter),
+        )
+        if v is not None
+    }
+
+
+def validity_interval_from_json(obj: object) -> ValidityInterval:
+    """``FromJSON ValidityInterval``: ``withObject``, each bound ``.:?`` (absent or
+    ``null`` is ``SNothing``) and a ``SlotNo`` (a ``Word64``) (Scripts.hs:182-186).
+    """
+    if not isinstance(obj, dict):
+        raise ValueError("ValidityInterval: expected Object")
+
+    def slot(key: str) -> int | None:
+        v = obj.get(key)
+        if v is None:
+            return None
+        if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= _WORD64_MAX:
+            raise ValueError(f"ValidityInterval: {key} is not a SlotNo")
+        return v
+
+    return ValidityInterval(slot("invalidBefore"), slot("invalidHereafter"))
 
 
 # ---------------------------------------------------------------------------

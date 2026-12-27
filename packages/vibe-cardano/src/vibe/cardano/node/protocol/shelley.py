@@ -26,10 +26,9 @@ only ``readGenesis``, ``readGenesisAny``, ``readLeaderCredentials`` and
 genesis, so neither may vibe.
 
 ``ExceptT e IO a`` actions raise the error types below. ``PraosCanBeLeader``
-belongs to the Praos contract (m7.3.0a, ``vibe.cardano.consensus.protocol
-.praos_common``) and ``Nonce`` to the ledger base types (m7.4.0a,
-``vibe.cardano.ledger.core.base_types``); until those merge they are opaque
-aliases here.
+is the Praos contract's (m7.3.0a, ``vibe.cardano.consensus.protocol
+.praos_common``) and ``Nonce`` the ledger base types' (m7.4.0a,
+``vibe.cardano.ledger.core.base_types``); both are imported from there.
 """
 
 from __future__ import annotations
@@ -37,6 +36,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, fields
 
+from vibe.cardano.consensus.protocol.praos_common import PraosCanBeLeader
+from vibe.cardano.ledger.core.base_types import Nonce
 from vibe.cardano.node.configuration import ProtocolFilepaths
 
 __haskell_api__ = "Cardano.Node.Protocol.Shelley"
@@ -61,10 +62,6 @@ __all__ = [
     "read_leader_credentials",
     "show_io_error",
 ]
-
-# Opaque until m7.3.0a / m7.4.0a land (see the module docstring).
-type PraosCanBeLeader = object
-type Nonce = object
 
 
 @dataclass(frozen=True, slots=True)
@@ -368,6 +365,4 @@ def genesis_hash_to_praos_nonce(genesis_hash: bytes) -> Nonce:
 
     Haskell: ``genesisHashToPraosNonce`` (Shelley.hs:99-100), ``Nonce (castHash h)``.
     """
-    from vibe.cardano.ledger.core.base_types import Nonce as _Nonce
-
-    return _Nonce(genesis_hash)
+    return Nonce(genesis_hash)

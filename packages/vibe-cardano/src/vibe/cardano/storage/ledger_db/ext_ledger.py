@@ -33,8 +33,8 @@ unless stated):
   (HardForkBlock (CardanoEras c)) (CardanoTxOut c)`` (:162-185);
 * ouroboros-consensus-cardano ``Shelley/Ledger/Ledger.hs`` — ``GetTip``
   (``shelleyTipToPoint``, :264-270, :507), ``getBlockKeySets =
-  neededTxInsForBlock`` (:619-628), ``applyHelper``'s ``calculateDifference``
-  (:661-722), ``upgradeTables _ _ = id`` (:871); ``Byron/Ledger/Ledger.hs``
+  neededTxInsForBlock`` (:618-627), ``applyHelper``'s ``calculateDifference``
+  (:639-721), ``upgradeTables _ _ = id`` (:871); ``Byron/Ledger/Ledger.hs``
   ``getBlockKeySets _ = emptyLedgerTables`` (:239-240), ``upgradeTables _ _ =
   id`` (:579).
 
@@ -43,7 +43,7 @@ Two deliberate differences (gap entries in ``docs/specs/gaps/storage.md``):
 * **The block's table difference is taken here.** Haskell's Shelley
   ``applyHelper`` returns its state with ``DiffMK`` tables
   (``trackingToDiffs . calculateDifference stBefore . unstowLedgerTables``).
-  vibe's era ledger (plan module 4.25) returns the values after the block,
+  vibe's era ledger (``ShelleyEraLedger``, plan module 4.25) returns the values after the block,
   and this dictionary takes ``Diff.diff`` of the values it handed in and
   those, which is the same map.
 * **Values carry no era.** A Haskell ``CardanoTxOut`` is tagged with its era
@@ -136,51 +136,27 @@ def get_block_key_sets(blk: Any) -> frozenset[TxIn]:
 
     The HFC dispatches on the block's era (``hcimap``); Byron has no tables.
     A Shelley-based block's keys are its transactions' inputs (spending,
-    collateral and reference) minus the outputs created earlier in the same
-    block (cardano-ledger ``neededTxInsForBlock``, Block.hs:99-109). A block
-    object provides ``needed_tx_ins_for_block()``. A ``HardForkBlock`` (an era
-    ``ShelleyBlock`` under ``block``) whose body has no transactions reads no
-    keys: ``neededTxInsForBlock`` filters the union of the inputs of an empty
-    ``txSeqBlockBodyL``, which is ``Set.empty`` (cardano-ledger
-    ``libs/cardano-ledger-core/src/Cardano/Ledger/Block.hs:99-109`` at
-    ``8af7a3a9``). A body with transactions, and the raw
-    :class:`~vibe.cardano.serialization.cardano_block.CardanoBlock`, need the
-    era transaction decoders of plan module 4.25, so they raise naming it.
+    collateral and reference) minus those whose transaction is one of the
+    block's own, earlier or later (cardano-ledger ``neededTxInsForBlock``, Block.hs:90-109), through
+    the era's ``getBlockKeySets``
+    (:meth:`vibe.cardano.consensus.shelley.ledger.ShelleyEraLedger.get_block_key_sets`)
+    on a ``ShelleyBlock``, a ``HardForkBlock`` (its ``.block``) or a raw
+    :class:`~vibe.cardano.serialization.cardano_block.CardanoBlock` (decoded).
+    A test block may provide ``needed_tx_ins_for_block()`` itself.
 
     Haskell: ``GetBlockKeySets (HardForkBlock xs)`` (HardFork/Combinator/Ledger.hs:286-296);
     Byron ``getBlockKeySets _ = emptyLedgerTables`` (Byron/Ledger/Ledger.hs:239-240);
-    Shelley ``getBlockKeySets = ... Core.neededTxInsForBlock . shelleyBlockRaw``
-    (Shelley/Ledger/Ledger.hs:620-628).
+    Shelley (Shelley/Ledger/Ledger.hs:618-627).
     """
     if blk.era_index == CardanoEra.BYRON:
         return frozenset()
     needed = getattr(blk, "needed_tx_ins_for_block", None)
     if needed is not None:
         return frozenset(needed())
-    if _body_has_no_transactions(blk):
-        return frozenset()
-    raise NotImplementedError(
-        "neededTxInsForBlock of a block body with transactions lands with the era ledgers in "
-        "M7.4.25 (m7.4.25-shelley-ledger-glue)"
-    )
+    from vibe.cardano.consensus.hardfork.cardano.eras import era_of_index
+    from vibe.cardano.consensus.shelley.ledger import ShelleyEraLedger
 
-
-def _body_has_no_transactions(blk: Any) -> bool:
-    """Is ``blk`` a hard fork block whose era block's body has no transactions?
-
-    ``blk.block`` is the era's ``ShelleyBlock`` (``shelleyBlockRaw`` the ledger
-    ``Block``); the body is a ``ShelleyBlockBody`` (``sbbTxs``) or an
-    ``AlonzoBlockBody`` (``abbTxs``, one body per transaction). Anything else
-    (the raw ``CardanoBlock`` envelope) is not known to be empty.
-    """
-    raw = getattr(getattr(blk, "block", None), "shelley_block_raw", None)
-    body = getattr(raw, "block_body", None)
-    if body is None:
-        return False
-    txs = getattr(body, "sbb_txs", None)
-    if txs is None:
-        txs = getattr(body, "abb_tx_bodies", None)
-    return txs is not None and len(txs) == 0
+    return ShelleyEraLedger(era_of_index(blk.era_index)).get_block_key_sets(blk)
 
 
 # ---------------------------------------------------------------------------

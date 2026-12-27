@@ -2013,7 +2013,17 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** we follow Haskell's split: `UTXOS` in `vibe.cardano.ledger.eras.conway.rules.utxos` is the pure judgment, and `UTXO` in `conway/rules/utxo.py` runs it and then `update_utxo_state` (`eras/babbage/rules/utxo.py`). Failures and events therefore nest as Haskell's do (`UtxosFailure` inside `UtxoFailure`), which is what the N2C `ApplyTxErr` bytes show.
 
-**Our status:** matches Haskell in the library (M7.4.9a, VNODE-487): the `UTxOState` bytes of twelve oracle-applied transactions (both branches; the five `IsValid False` ones with Haskell's recorded script verdict; three of them with staked addresses, so the instant stake moves), the 12 `is_valid_false` differential mutations and the 218-transaction apply_tx replay. Script evaluation is M7.4.9b's: until then a transaction that provides a Plutus script raises `NotImplementedError`. Not on the live path.
+**Our status:** matches Haskell in the library (M7.4.9a, VNODE-487): the `UTxOState` bytes of twelve oracle-applied transactions (both branches; the five `IsValid False` ones with Haskell's recorded script verdict; three of them with staked addresses, so the instant stake moves), the 12 `is_valid_false` differential mutations and the 218-transaction apply_tx replay. Script evaluation was left to M7.4.9b.
+
+M7.4.9b (VNODE-497) wires the real collect and evaluation, in the library only (not on
+the live path before C2). On 42 Plutus transactions at PV 10 and 11
+(tests/conformance/vectors/ledger/utxos-phase2/), vibe agrees with the 11.2.4 ledger byte
+for byte on 34. The other 8 agree on the verdict and the reconstruction; the
+`PlutusFailure` text is M7.8.10's. Haskell's `CollectErrors` routes that the spec cannot
+produce are also covered: `NoRedeemer`, `NoCostModel`, and `BadTranslation` for an
+inline datum in V1, the Conway-only fields and certificates in V1 and V2, a Byron output,
+and PV 11's spent-and-referenced input in V3. They are checked by the oracle vectors and
+the transcribed Imp `UtxosSpec` (Conway's, and Babbage's Conway instance).
 
 **Discovered during:** M7.4.9a Conway UTXOS structure (VNODE-487)
 
@@ -2135,7 +2145,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Delta:** `ledger/eras/shelley/pool_rank.py` (M7.4.14) does the same in Python `float`, rounding every `Float` result to single precision; `+`, `-` and `*` of singles are exact under that emulation. `log` and `**` are the platform's. The ranking that only the `GetNonMyopicMemberRewards` query reads is ported too (M7.4.20): `posteriorDistribution`, `normalize`, `percentile`, `percentile'`, `calcStakePoolDesirability`, `getTopRankedPools`, `nonMyopicStake` and `calcNonMyopicMemberReward`. `percentile'` equals Haskell's bit for bit on 163 likelihoods, and the query's answers equal Haskell's on 60 requests (`tests/conformance/vectors/ledger/state_query/`, next entry).
 
-**Implications:** no block, transaction or tip decision reads these values. They appear in the ledger state's bytes and in one query. The 6 devnet pools of `tests/conformance/vectors/ledger/reward_info/` agree with the 11.2.4 oracle bit for bit on all 600 weights, computed with the local C library; a C library that rounds `log` or `pow` differently could change a weight's last bit, which would also be true of the Haskell node built against it.
+**Implications:** no block, transaction or tip decision reads these values. They appear in the ledger state's bytes and in one query. The 6 devnet pools of `tests/conformance/vectors/ledger/reward_info/` agree with the 11.2.4 oracle bit for bit on all 600 weights, computed with the local C library; a C library that rounds `log` or `pow` differently could change a weight's last bit, which would also be true of the Haskell node built against it. Measured on preview (M7.4.14 verification, wave V): the 517 pools of epoch 1037's reward calculation in preview snapshot A (51,700 weights, `a0 = 0.3`, stake shares down to about 1e-7) equal Haskell's bit for bit with glibc's `log` and `pow` (checked in a glibc container, and by `test_reward_info_preview.py` wherever the C library is glibc, as on CI). With another C library 3 weights of one small pool came out one single-precision ulp away: for a pool with no blocks `l x = m * log (1 - t * x)` with `t` about 5e-8 magnifies a last-bit difference in `pow (0.95, sigma)` by about 2^24. So vibe agrees with a Haskell node only where both use the same C library's `log` and `pow` (glibc's agreed with the Haskell 11.2.4 build that wrote snapshot A on every weight). Not a verdict: a state and `GetNonMyopicMemberRewards` difference on a host whose C library differs.
 
 **Status:** kept (Haskell's own semantics). The query-side ranking is ported (M7.4.20) and agrees with Haskell's (next entry).
 
@@ -2367,3 +2377,27 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 **Implications:** we follow Haskell. `vibe.cardano.ledger.eras.conway.rules.mempool` ports the rule, and the frozen vectors' 15 `resubmit` rows give Haskell's bytes. Block validation must use LEDGERS, never MEMPOOL.
 **Status:** matches Haskell (M7.4.21, VNODE-515).
 **Discovered during:** M7.4.21 Conway LEDGER and MEMPOOL (VNODE-515)
+
+## Ledger — consensus splits the spec's CHAIN into a tick, BBODY and header validation, and runs BBODY first
+
+**Spec reference:** Shelley ledger spec, Chain Transition (`inference[Chain]`, [Shelley chain](../ledger/shelley-chain.md#chain-transition)): one rule over `chainChecks` and `prtlSeqChecks`, TICK, PRTCL and BBODY
+**Era:** Shelley to Conway (every Shelley-based era)
+**Spec says:** a block is one CHAIN transition: its premises are the header checks (`chainChecks`, `prtlSeqChecks`), the tick to the block's slot, PRTCL on the header and BBODY on the body. The relation has no order, and a block is valid only if every premise holds.
+**Haskell does:** cardano-ledger has no CHAIN rule. Consensus applies a block in steps (the comment at ouroboros-consensus-cardano 88ae3dbc, src/shelley/Ouroboros/Consensus/Shelley/Ledger/Ledger.hs:590-598): `applyChainTickLedgerResult` runs TICK (:541-577); `applyHelper` of `ExtLedgerState` (ouroboros-consensus Ledger/Extended.hs:266-333) runs the era's `applyBlockLedgerResult` (BBODY through `applyHelper`, Shelley/Ledger/Ledger.hs:639-721) **first**, and only for a block the ledger accepts `validateHeader` (the envelope, which holds `chainChecks` and the `prtlSeqChecks`, then the protocol's `updateChainDepState`, PRTCL). The first failing step is the verdict: a block failing both is `ExtValidationErrorLedger`, with BBODY's failures only. The voting-deadline count `shelleyAfterVoting` and the `ShelleyTip` live in this consensus layer, not in the ledger state.
+**Delta:** the same blocks are valid. A block that breaks both a header check and a body rule is reported by its body failures in Haskell, by all of them (or none in particular) in the spec. The tick happens even for a block that is then rejected (the ticked state is dropped).
+**Implications:** we follow Haskell. `vibe.cardano.consensus.shelley.ledger.ShelleyEraLedger` is the era step and `vibe.cardano.consensus.ledger.extended` the order (ledger, then header). Checked on the frozen m7.0.11a block verdicts: every case agrees with Haskell's verdict path, including `kes_flip` (header) and `body_indefinite`/`foreign_body` (ledger). This supersedes entry 24's "no Haskell code for CHAIN": the Haskell counterpart is this consensus split.
+**Status:** matches Haskell (M7.4.25, VNODE-529). Not on the live path before checkpoint C2 (M7.6.9d / M7.7.12c).
+**Discovered during:** M7.4.25 Shelley ledger glue (VNODE-529, LTX-1)
+
+---
+
+## Ledger — the consensus ledger glue computes no ledger events
+
+**Spec reference:** none (the specification has no events). Haskell: `ShelleyLedgerEvent` (`ShelleyLedgerEventBBODY`, `ShelleyLedgerEventTICK`, ouroboros-consensus-cardano 88ae3dbc Shelley/Ledger/Ledger.hs:579-584), produced under `ComputeLedgerEvents` by `SL.applyTick STS.EPReturn` (:571-577) and `SL.applyBlockEither STS.EPReturn` (:600-611)
+**Era:** Shelley to Conway
+**Spec says:** nothing.
+**Haskell does:** with `ComputeLedgerEvents` the tick and the block return the TICK and BBODY events (reward and governance outcomes, among others) in their `LedgerResult`; with `OmitLedgerEvents` they run `applyTickNoEvents` and `applyBlockEitherNoEvents` and return none. Validation, chain selection and the LedgerDB pass `OmitLedgerEvents` except where a tool or tracer asks for them.
+**Delta:** `ShelleyEraLedger` always runs the no-events path and returns `()`, whatever the `ComputeLedgerEvents` argument. Under `OmitLedgerEvents` this is Haskell exactly; under `ComputeLedgerEvents` the events are missing. No verdict and no ledger state depends on events.
+**Implications:** nothing in vibe reads ledger events yet. When a consumer does (an events tracer, `db-analyser`-style tooling), the glue switches to `apply_tick(EVENT_POLICY_RETURN, …)` and `apply_block_either(EVENT_POLICY_RETURN, …)`, which already return the events, and wraps them as `ShelleyLedgerEvent`s.
+**Status:** open, held off: the M7.4.25 card excludes ledger events (VNODE-529).
+**Discovered during:** M7.4.25 Shelley ledger glue (VNODE-529, LTX-1)

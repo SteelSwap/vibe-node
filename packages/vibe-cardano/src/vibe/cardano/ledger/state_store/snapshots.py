@@ -1431,9 +1431,10 @@ class StoredPulserGovState:
     ``head``: the bytes from the start of the record to ``psDRepState`` (proposals,
     committee, constitution, the three protocol-parameter fields, the ``DRComplete``
     and ``PulsingSnapshot`` headers, ``psProposals``, ``psDRepDistr``); ``tail``: the
-    bytes after it (``psPoolDistr``, ``RatifyState``, the record's end). Both stay
-    undecoded until m7.4.3's typed codec lands, as the whole record was before. The
-    encoding writes ``head``, ``psDRepState`` streamed from the store in ``Ord``
+    bytes after it (``psPoolDistr``, ``RatifyState``, the record's end). Both are kept
+    as bytes, as the whole record is without a store; :meth:`typed` is the typed
+    ``ConwayGovState`` view of them (M7.4.3), whose ``psDRepState`` is this store map.
+    The encoding writes ``head``, ``psDRepState`` streamed from the store in ``Ord``
     (``encodeMap``), and ``tail``: the original bytes.
     """
 
@@ -1442,8 +1443,24 @@ class StoredPulserGovState:
     ps_drep_state: FrozenMap[Credential, Any]
     tail: bytes
 
+    def typed(self) -> Any:
+        """The record as a typed ``ConwayGovState`` (``DecCBOR (ConwayGovState era)``,
+        Governance.hs:341-358), its pulser a ``DRComplete`` whose ``psDRepState`` is
+        :attr:`ps_drep_state` (the store's map, not a copy). Decoded on each call at
+        Conway's version 9, the version :meth:`encoded` writes; ``encode_conway_gov_state``
+        of it gives :meth:`encoded`'s bytes.
+        """
+        from vibe.cardano.ledger.eras.conway.governance.state import (
+            decode_conway_gov_state_around,
+        )
+
+        return decode_conway_gov_state_around(9, self.head, self.ps_drep_state, self.tail)
+
     def obligation_gov_state(self) -> Any:
-        raise NotImplementedError(self.owner)
+        """``obligationGovState`` (Governance.hs:418-424): the proposal deposits, read
+        from the typed view.
+        """
+        return self.typed().obligation_gov_state()
 
     def encoded(self) -> bytes:
         """The record's CBOR (Conway, version 9: the only era this form exists in)."""
