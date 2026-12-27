@@ -140,6 +140,22 @@ same harness's chain sink is the acceptance check for 6.6 and 6.9. Since 6.9b a
 second chain sink runs that harness on the ported ChainSel, which rejects every
 one of those blocks with Haskell's constructor path (see 6.9b below).
 
+The chain-selection differential (m7.0.11 part b, "Chain-selection
+differential" in
+[the testing guide](../../reference/testing.md#chain-selection-differential-m7011-part-b))
+puts 380 block sequences over seven forks of one 11.2.4 chain to a real
+Haskell ChainDB (the ledger oracle's ChainDB sessions) and to the legacy
+ChainDB, and compares the tip after every block. The legacy ChainDB agrees on
+every valid sequence: a longer fork, a shorter one, a fork deeper than `k`,
+equal-length ties (both orders), duplicates and all forks interleaved. It
+disagrees when a block arrives before its predecessor (it selects the
+disconnected block; Haskell waits: CDB-08) and on every sequence with an
+invalid block on the better fork (it adopts the block; Haskell's
+`validateCandidate` rejects it and its invalid set then ignores a genuine
+block of the same hash: CDB-01, CDB-11). Those kinds are strict xfails owned
+by the 6.9 cutover, so they are the acceptance check for 6.2, 6.6 and 6.9 on
+the Cardano block type.
+
 Module 6.2 is implemented: `chain_db/chain_diff.py` (all of `Fragment.Diff`) and
 `chain_db/paths.py` (all of `ChainDB.Impl.Paths`), on the network `AnchoredFragment`.
 They are not called on the live path until ChainSel (6.6) and the cutover (6.9), which
@@ -836,9 +852,9 @@ touching the live one. Two pieces are new, and neither is wired into the node:
   `pInfoConfig` fields ChainSel and header validation read, `Cardano/Node.hs:495-1052`,
   hand-built until M7.3.16), the V2 LedgerDB on db-analyser's slot-0 `ExtLedgerState`, the
   VolatileDB with the new codec on an in-memory file system, an ImmutableDB stand-in holding
-  block 0 as its tip, and a `ChainSelCdb` anchored there. It feeds the frozen 11.2.4 devnet
-  chain of the block differential through `addBlockAsync` and one `chainSelSync` round per
-  block. 6.7b's `open_db` replaces the assembly.
+  block 0 as its tip, and a `ChainDbEnv` (M7.6.7b's one record) anchored there. It feeds
+  the frozen 11.2.4 devnet chain of the block differential through `addBlockAsync` and one
+  `chainSelSync` round per block. 6.7b's `open_db` replaces the assembly.
 
 `ext_ledger.get_block_key_sets` now returns the empty set for a `HardForkBlock` whose body has
 no transactions. That is `neededTxInsForBlock` over an empty `txSeqBlockBodyL` (cardano-ledger

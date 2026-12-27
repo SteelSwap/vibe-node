@@ -426,14 +426,14 @@ def test_query_committee_members_state_runs_ratify_only_when_haskell_does() -> N
     """``nextComMembers`` is a lazy binding (Query.hs:319): Haskell finishes the pulser (runs
     RATIFY) only if a member is built or the ``Unrecognized`` branch asks for its keys.
 
-    With a still-pulsing pulser that cannot finish here (RATIFY is m7.4.17's), an
+    With a still-pulsing pulser that cannot finish here (a stand-in that raises), an
     ``Active``-only query of a state with no current committee member answers without
     finishing it, as in Haskell; one with a member has to finish it.
     """
 
     class Unfinishable:
         def __getattr__(self, name: str) -> Any:
-            raise NotImplementedError("m7.4.17-ratify-enact")
+            raise NotImplementedError("unfinishable pulser")
 
     pulsing = with_gov(
         dataclasses.replace(def_nes(), nes_el=10),
@@ -443,9 +443,9 @@ def test_query_committee_members_state_runs_ratify_only_when_haskell_does() -> N
     empty = sq.query_committee_members_state(NONE, NONE, active, pulsing)
     assert empty.cs_committee == {} and empty.cs_epoch_no == 10
     with_member = with_gov(pulsing, cgs_committee=Committee({key(1): 20}, unit(1, 2)))
-    with pytest.raises(NotImplementedError, match="m7.4.17"):
+    with pytest.raises(NotImplementedError, match="unfinishable pulser"):
         sq.query_committee_members_state(NONE, NONE, active, with_member)
-    with pytest.raises(NotImplementedError, match="m7.4.17"):
+    with pytest.raises(NotImplementedError, match="unfinishable pulser"):
         sq.query_committee_members_state(NONE, NONE, NONE, pulsing)
 
 

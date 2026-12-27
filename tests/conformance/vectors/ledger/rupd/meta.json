@@ -1,0 +1,108 @@
+{
+  "oracle": {
+    "image_id": "sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060",
+    "target": "cardano-node 11.2.4"
+  },
+  "chain": "tests/conformance/vectors/block/devnet-conway-chain",
+  "start": {
+    "slot": 1293,
+    "snapshot": "1293_db-analyser"
+  },
+  "blocks": [
+    1328,
+    1345,
+    1346,
+    1399,
+    1417,
+    1419,
+    1432,
+    1451,
+    1462,
+    1463,
+    1496,
+    1519,
+    1535,
+    1549,
+    1558,
+    1604,
+    1615,
+    1620,
+    1673,
+    1710,
+    1751,
+    1761,
+    1803,
+    1812
+  ],
+  "ticks": [
+    {
+      "name": "start-without-block",
+      "after": 1399,
+      "tick_slot": 1401
+    },
+    {
+      "name": "pulse-without-block",
+      "after": 1419,
+      "tick_slot": 1425
+    },
+    {
+      "name": "complete-without-block",
+      "after": 1451,
+      "tick_slot": 1460
+    },
+    {
+      "name": "start-to-boundary",
+      "after": 1417,
+      "tick_slot": 1500
+    },
+    {
+      "name": "pulsed-to-boundary",
+      "after": 1432,
+      "tick_slot": 1500
+    },
+    {
+      "name": "complete-to-boundary",
+      "after": 1462,
+      "tick_slot": 1500
+    }
+  ],
+  "control": {
+    "slot": 1812,
+    "snapshot": "1812_db-analyser",
+    "ext_ledger_state_equal": true,
+    "tip_equal": true
+  },
+  "sha256": {
+    "block-1328.nes.cbor": "c85c6a2b201032b75c2e3655bf648c005eeece5f2ebd11774cf8af5b59d40577",
+    "block-1345.nes.cbor": "0f488beb7e41292b874ac7010aea619bd3d0670b5b18f0dd5203c9e2b4c6fd30",
+    "block-1346.nes.cbor": "341fcf72c04411e4ae7b9fc9276e7b8cd23f2a95bbd249463496d83179822038",
+    "block-1399.nes.cbor": "e5cb126bdcf3a1c38b1861c011c180d511a2d7f13612251fcc4af3a2980f9e0c",
+    "block-1417.nes.cbor": "41a037a92f6eb3be73c0698e6d716b9c065550acac1513827c57b35a8abad601",
+    "block-1419.nes.cbor": "4b6e656aa5a1e50a30c6092f4f4dee246a7651f551766024c883e391444ba3fb",
+    "block-1432.nes.cbor": "b46799145890bf977ce66cb87debd6eabff83000f891d29c28bcacc17fe62932",
+    "block-1451.nes.cbor": "e8990bb13294d6a5f4ee71594ad9cb1e9879810a067704cb5341ba508670dda1",
+    "block-1462.nes.cbor": "804d28ca76bf201e68218188de7f1cded2cec2be20704978ebcd636917a5cc38",
+    "block-1463.nes.cbor": "0005f6f36e9313a9b87bf7fa23f3d526cb01fff3a1048a9ef025fc361e8b2306",
+    "block-1496.nes.cbor": "a734002dbd2b84c714bd420ef51a695a8a88367e2b626d4a76b264581ea59844",
+    "block-1519.nes.cbor": "1ab1b1978d10752e1c1c2b035dd221e68796424c114f9b42a4d51bb80aa78f34",
+    "block-1535.nes.cbor": "e5f80a5eeebc1469ea7d8834f357bf1b9b8ad368c1c0311c93fa89e4e1963ae9",
+    "block-1549.nes.cbor": "50afcbf96bbc0136c32c990daf80de0ef1dd3709b28a70a53b9ad360473521d7",
+    "block-1558.nes.cbor": "3f9e12a4bed29744719b097a9e8d451b656f2cbf60f92335dbf3ba9c174e7ec8",
+    "block-1604.nes.cbor": "5805aafb6f2b2f2a5d65a2b3e07ec86fde08fc020177071d551a5d68423ace20",
+    "block-1615.nes.cbor": "05e1331715d32d6e0106c953df262804058ed4828858b7d4df48e6e936bc7f8c",
+    "block-1620.nes.cbor": "1243f22ff3c370e75fe8fc90bdcae87326b3184af4d4d52dcf93377d356afa17",
+    "block-1673.nes.cbor": "0c055a9a6ebb925712010e4031e703e78d1ad92286f823d1acd027ca55af304c",
+    "block-1710.nes.cbor": "49e9899dd9f07f5af0d093422ebcde7d9f16993a54e51d93e7f16fe846ddc888",
+    "block-1751.nes.cbor": "4bed56505780f6a28fcc4afcf8b13eab40231fc5e7839cb4279ab1a0906352b5",
+    "block-1761.nes.cbor": "ca36f2237a7966dc3df86a31621f5a686edc44bde80a8506112fb2e3c23fd590",
+    "block-1803.nes.cbor": "c07bd45ede5c6c9c70a951d2552012c0bdcc9a7bc136b960f229317a5730e0d8",
+    "block-1812.nes.cbor": "2ea08f15a334843a6d0d6ca6980e9cb9c8417b944066280afb567c1891254c66",
+    "pre.nes.cbor": "0aba72700dc8f149ea357c05dbd9d63f38f76b30fec3d0098cb7300f83ac539a",
+    "tick-complete-to-boundary.nes.cbor": "3c5050c378302d877ee69afbefced2c3f0b79bd6e84b0b1cb65e31d0f9bd274f",
+    "tick-complete-without-block.nes.cbor": "9886483d0a36b564c4ec88ceb4d968a8094099b3d083da1d3e9f52eafabc8211",
+    "tick-pulse-without-block.nes.cbor": "14e05fa8ab42c0f65ea82c4fade00fa5f73a2c9743a7077dff41d3e394b44f35",
+    "tick-pulsed-to-boundary.nes.cbor": "04a0722e1af0b9ad8c6bf78e754accf60aaeb166d958d7553809fa13444f7628",
+    "tick-start-to-boundary.nes.cbor": "217e8e2445a0fdf65c15731468a6ea2e777533245d39dd264d7bfea487d7ee10",
+    "tick-start-without-block.nes.cbor": "6b7280781de0eee48c7fe728af4311a833396ae60faea65694fcb6afeb7bbc7b"
+  }
+}

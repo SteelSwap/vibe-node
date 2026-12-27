@@ -314,13 +314,17 @@ def test_pulser_with_no_accounts_completes_on_the_first_pulse() -> None:
 
 
 def test_finish_does_not_run_ratify_for_the_snapshot() -> None:
-    """``fst . finishDRepPulser`` is lazy in the ratify state: ``psDRepDistrG`` works
-    before m7.4.17 ports RATIFY.
+    """``fst . finishDRepPulser`` is lazy in the ratify state: ``psDRepDistrG`` and the
+    snapshot never run RATIFY (here a rule that raises); ``finishDRepPulser`` does.
     """
-    state = DRPulsing(mk_pulser(_accounts(4), size=1))
+
+    def boom(*_: Any) -> Any:
+        raise RuntimeError("RATIFY ran")
+
+    state = DRPulsing(mk_pulser(_accounts(4), size=1, ratify=boom))
     assert coins(ps_drep_distr_g(state)) == {DRepAlwaysAbstain(): 10}
     assert coins(finish_pulsing_snapshot(state).ps_drep_distr) == {DRepAlwaysAbstain(): 10}
-    with pytest.raises(NotImplementedError, match="m7.4.17"):
+    with pytest.raises(RuntimeError, match="RATIFY ran"):
         finish_drep_pulser(state)
 
 

@@ -44,6 +44,7 @@ __all__ = [
     "OneEraTipInfo",
     "block_matches_header",
     "distrib_ann_tip",
+    "get_header",
     "undistrib_ann_tip",
 ]
 
@@ -253,6 +254,31 @@ class _HardForkProtocol:
 
 
 _HARD_FORK_PROTOCOL = _HardForkProtocol()
+
+
+def get_header(blk: Any) -> HardForkHeader:
+    """``getHeader``: the :class:`HardForkHeader` of the era block's own ``getHeader``.
+
+    ``blk`` is a hard fork block of one era: an object with ``era_index`` and
+    ``block``, the era's consensus block, as for :func:`block_matches_header`.
+    For the Shelley-based eras the era header is
+    :func:`vibe.cardano.consensus.shelley.block.get_header` of the
+    ``ShelleyBlock`` (its protocol header with the block's cached hash), for
+    Byron :func:`vibe.cardano.consensus.byron.serialisation.get_header` of the
+    ``ByronBlock``. A Dijkstra block raises ``UnsupportedEra``.
+
+    Haskell: ``getHeader = HardForkHeader . oneEraBlockHeader . getHardForkBlock``
+    of ``instance CanHardFork xs => GetHeader (HardForkBlock xs)`` (Block.hs:58-60;
+    ``oneEraBlockHeader``, AcrossEras.hs:535-538).
+    """
+    era = era_of_index(blk.era_index)
+    if era == CardanoEra.BYRON:
+        from vibe.cardano.consensus.byron.serialisation import get_header as byron_get_header
+
+        return HardForkHeader(blk.era_index, byron_get_header(blk.block))
+    from vibe.cardano.consensus.shelley.block import get_header as shelley_get_header
+
+    return HardForkHeader(blk.era_index, shelley_get_header(blk.block))
 
 
 def block_matches_header(hdr: HardForkHeader, blk: Any) -> bool:

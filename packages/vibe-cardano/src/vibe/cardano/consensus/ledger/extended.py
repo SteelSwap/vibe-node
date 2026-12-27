@@ -51,9 +51,13 @@ the block path goes live only through plan module 6.9 at checkpoint C2 (§2.4,
 view, then the header state), then the **ledger rules**, then
 ``validateHeader`` (envelope, then the protocol's ``updateChainDepState``),
 then the Peras step (a no-op in 11.2.4). A block both the ledger and the
-header reject is :class:`ExtValidationErrorLedger`. A ``getHeader`` of a raw
-:class:`CardanoBlock` is plan module 3.8c's; the functions take any block
-object with ``era_index`` and ``get_header()``.
+header reject is :class:`ExtValidationErrorLedger`.
+
+**The block** (``getHeader``, plan module 3.8e). The functions take a raw
+:class:`CardanoBlock`, a decoded hard fork block (``era_index`` and the era's
+consensus ``block``, the block-fetch ``HardForkBlock``) or any block object
+with ``get_header()`` (ChainSel's ``HardForkDbBlock``, the test blocks); see
+:func:`_get_header`.
 """
 
 from __future__ import annotations
@@ -382,14 +386,74 @@ class ExtValidationErrorPerasCertInBlock(ExtValidationError):
 def _get_header(blk: Any) -> Any:
     """``getHeader blk``: the block's ``HardForkHeader``.
 
-    A block object provides ``get_header()``. ``getHeader`` of a raw
-    :class:`CardanoBlock` needs the era block decoders of plan module 3.8c
-    (``mkShelleyBlock``, ``getHeader``), so it raises naming that module.
+    * A block object with ``get_header()`` answers itself (ChainSel's
+      ``HardForkDbBlock``, the ChainDB test blocks).
+    * A raw :class:`CardanoBlock` (the era block's bytes) is first the value
+      Haskell's decoder makes of it: the era's ledger ``Block`` decoded at the
+      era's ``eraProtVerLow``, then ``mkShelleyBlock`` (:func:`_decode_era_block`).
+    * A decoded hard fork block (``era_index`` and the era's consensus
+      ``block``) goes through the combinator's ``getHeader``
+      (:func:`vibe.cardano.consensus.hardfork.combinator.block.get_header`).
+
+    For the Shelley-based eras the header is the block's protocol header with
+    the block's cached ``pHeaderHash`` (Shelley/Ledger/Block.hs:211-216), so its
+    bytes and hash are those the era's header decoder gives for the header's
+    own bytes (``decodeShelleyHeader``, Block.hs:347-357).
+
+    Haskell: ``getHeader = HardForkHeader . oneEraBlockHeader . getHardForkBlock``
+    (HardFork/Combinator/Block.hs:58-60), over the value ``decodeDiskHfcBlock``
+    decodes (ouroboros-consensus-cardano Cardano/Node.hs:181-207,
+    ``decodeShelleyBlock``, Shelley/Ledger/Block.hs:320-327).
+
+    Raises:
+        ByronBlockNotSupported: a raw Byron :class:`CardanoBlock` (DEFER-LOW: its
+            decode needs the Byron codec config's epoch slots, and the Byron
+            ledger is DEFER-LOW too).
+        UnsupportedEra: a Dijkstra block.
+        DecoderError: the era block's bytes do not decode (Haskell has no block
+            value then).
     """
     get = getattr(blk, "get_header", None)
-    if get is None:
-        raise NotImplementedError("getHeader of a CardanoBlock lands in m7.3.8c-block-integrity")
-    return get()
+    if get is not None:
+        return get()
+    from vibe.cardano.consensus.hardfork.combinator.block import get_header
+
+    if isinstance(blk, CardanoBlock):
+        return get_header(_decode_era_block(blk))
+    return get_header(blk)
+
+
+def _decode_era_block(blk: CardanoBlock) -> Any:
+    """The decoded hard fork block of a raw :class:`CardanoBlock`, for ``getHeader``.
+
+    The era's ledger ``Block`` (``decodeRecordNamed "Block"`` over the header
+    and the body) at the era's ``eraProtVerLow``, wrapped by ``mkShelleyBlock``
+    (which caches ``pHeaderHash`` and raises ``AlignedValidFlagsError`` where
+    Haskell's block value is bottom). The header is decoded strictly; the
+    transactions stay raw slices, since ``getHeader`` reads none of them and
+    the strict transaction decode is the block codec's and the era ledger's
+    (``docs/specs/gaps/consensus.md``, the 3.8e entry).
+
+    Haskell: ``decodeShelleyBlock = eraDecoder @era ((. Full) . runAnnotator <$>
+    decCBOR)`` and ``mkShelleyBlock`` (Shelley/Ledger/Block.hs:172-180, 320-327).
+    """
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.consensus.hardfork.cardano.eras import (
+        ByronBlockNotSupported,
+        CardanoEra,
+        era_name,
+        era_of_index,
+    )
+    from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import hard_fork_block
+    from vibe.cardano.ledger.eras.block import decode_block, era_version
+
+    if era_of_index(blk.era_index) == CardanoEra.BYRON:
+        raise ByronBlockNotSupported("getHeader of a raw Byron CardanoBlock")
+    name = era_name(blk.era_index)
+    ledger_block = decode_full(
+        era_version(name), "Block", lambda d: decode_block(d, name), blk.raw
+    )
+    return hard_fork_block(blk.era_index, ledger_block, blk)
 
 
 def _hard_fork_protocol() -> Any:

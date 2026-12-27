@@ -47,6 +47,7 @@ from vibe.cardano.binary.decoding import (
     DecoderErrorCanonicityViolation,
     DecoderErrorDeserialiseFailure,
     DecoderErrorUnknownTag,
+    fixed_size_failure,
 )
 from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.consensus.byron.network_protocol_version import ByronNodeToClientVersion
@@ -590,7 +591,11 @@ def test_non_myopic_member_rewards_value_and_order() -> None:
                 bytes.fromhex(("8202" + SET + body).replace(" ", "")), CardanoEra.CONWAY
             )
         assert isinstance(ei.value.__cause__, DecoderErrorCanonicityViolation), body
-        assert _fail_message(ei) == "Set", body
+        assert _fail_message(ei) == "Canonicity violation while decoding Set", body
+
+
+#: ``Buildable`` of ``DecoderErrorCanonicityViolation "Set"`` (cardano-binary FromCBOR.hs:133-134).
+_SET_ORDER = "Canonicity violation while decoding Set"
 
 
 def test_from_cbor_set_rejections() -> None:
@@ -599,14 +604,23 @@ def test_from_cbor_set_rejections() -> None:
         # No tag: decodeTag of an array fails (cborg).
         "8211 81" + _hash(H1): (None, "expected tag"),
         # Another tag: DecoderErrorUnknownTag "Set" 259.
-        "8211 d90103 81" + _hash(H1): (DecoderErrorUnknownTag, "Set: unknown tag 259"),
+        "8211 d90103 81" + _hash(H1): (
+            DecoderErrorUnknownTag,
+            "Found unknown tag 259 while decoding Set",
+        ),
         # An indefinite array: cborg's decodeListLen accepts only a definite one.
         "8211 " + SET + "9f" + _hash(H1) + "ff": (None, "expected list len"),
         # Not strictly ascending (H1 > H2), and a duplicate: CanonicityViolation "Set".
-        "8211 " + SET + "82" + _hash(H1) + _hash(H2): (DecoderErrorCanonicityViolation, "Set"),
-        "8211 " + SET + "82" + _hash(H1) + _hash(H1): (DecoderErrorCanonicityViolation, "Set"),
-        # A 27-byte key hash: decodeFixedSized (PackedBytes/Internal.hs:172-173).
-        "8211 " + SET + "81 581b" + H1[:27].hex(): (None, "expected 28 bytes, got 27"),
+        "8211 " + SET + "82" + _hash(H1) + _hash(H2): (
+            DecoderErrorCanonicityViolation,
+            _SET_ORDER,
+        ),
+        "8211 " + SET + "82" + _hash(H1) + _hash(H1): (
+            DecoderErrorCanonicityViolation,
+            _SET_ORDER,
+        ),
+        # A 27-byte key hash: packByteString (PackedBytes/Internal.hs:391-405).
+        "8211 " + SET + "81 581b" + H1[:27].hex(): (None, fixed_size_failure(28, 27)),
     }
     for hexs, (cause, message) in cases.items():
         for era in (CardanoEra.SHELLEY, CardanoEra.CONWAY):
@@ -640,7 +654,7 @@ def test_pool_id_set_arguments() -> None:
             with pytest.raises(DecoderErrorDeserialiseFailure) as ei:
                 _decode_shelley(bytes.fromhex(prefix + "82" + SET + "80" + SET + "80"), era)
             assert isinstance(ei.value.__cause__, DecoderErrorUnknownTag)
-            assert _fail_message(ei) == "Maybe: unknown tag 2"
+            assert _fail_message(ei) == "Found unknown tag 2 while decoding Maybe"
             # D.decodeListLen: definite only.
             with pytest.raises(DecoderErrorDeserialiseFailure) as ei:
                 _decode_shelley(bytes.fromhex(prefix + "9fff"), era)
@@ -672,7 +686,7 @@ def test_stake_deleg_deposits_from_cbor_credentials() -> None:
 def test_either_rejections() -> None:
     """``FromCBOR (Either a b)``: ``decodeListLenOf 2``, ``decodeWord`` 0/1 (FromCBOR.hs:418-429)."""
     cases = {
-        "81 8202 00": "Either: unknown tag 2",  # DecoderErrorUnknownTag "Either" 2
+        "81 8202 00": "Found unknown tag 2 while decoding Either",  # DecoderErrorUnknownTag "Either" 2
         "81 830000 00": "expected list of length 2",  # decodeListLenOf 2
         "81 8200 20": None,  # Coin: decodeWord64 of -1
         "81 8200 c249010000000000000000": None,  # Coin: 2^64 is no Word64
@@ -928,8 +942,14 @@ def test_drep_state_reads_the_credentials_with_from_cbor() -> None:
         # An indefinite array: cborg's decodeListLen is definite only.
         "821819 " + SET + "9f" + _cred(SC1) + _cred(KC2) + "ff": (None, "expected list len"),
         # Descending in Ord Credential (KC2 before SC1), and a duplicate.
-        "821819 " + SET + "82" + _cred(KC2) + _cred(SC1): (DecoderErrorCanonicityViolation, "Set"),
-        "821819 " + SET + "82" + _cred(KC2) + _cred(KC2): (DecoderErrorCanonicityViolation, "Set"),
+        "821819 " + SET + "82" + _cred(KC2) + _cred(SC1): (
+            DecoderErrorCanonicityViolation,
+            _SET_ORDER,
+        ),
+        "821819 " + SET + "82" + _cred(KC2) + _cred(KC2): (
+            DecoderErrorCanonicityViolation,
+            _SET_ORDER,
+        ),
         # Credential tag 2 is no constructor; a 27-byte hash is no KeyHash.
         "821819 " + SET + "81 8202" + _hash(H1): (None, None),
         "821819 " + SET + "81 8200 581b" + H1[:27].hex(): (None, None),
@@ -1029,7 +1049,7 @@ def test_committee_members_state_reads_two_codecs() -> None:
         ("84181b 82" + _cred(SC1) + _cred(KC2) + hot + SET + "80", "expected tag"),
         ("84181b " + cold + "81" + _cred(KC3) + SET + "80", "expected tag"),
         ("84181b " + cold + SET + "9f" + _cred(KC3) + "ff" + SET + "80", "expected list len"),
-        ("84181b " + SET + "82" + _cred(KC2) + _cred(SC1) + hot + SET + "80", "Set"),
+        ("84181b " + SET + "82" + _cred(KC2) + _cred(SC1) + hot + SET + "80", _SET_ORDER),
         # cold is read first: its failure wins over a bad status after it.
         ("84181b 81" + _cred(SC1) + hot + SET + "81 03", "expected tag"),
     ):
@@ -1363,6 +1383,23 @@ CONWAY_MSG_QUERY = "8203" + "8200" + "8200" + "8206"
 GOV_HEADS = ("821819", "82181a", "84181b", "82181f", "821827")
 
 
+def _sent_payloads(record: object) -> list[str]:
+    """The client-sent payloads of one capture row.
+
+    ``n2c_cli.jsonl`` (``infra/ledger-oracle/scripts/n2c_cli_capture.py``) records each
+    cardano-cli command as ``{id, argv, connections: [{sdus: [{dir, payload_hex}]}]}``;
+    a ``sent_hex`` row is the older one-message form.
+    """
+    if not isinstance(record, dict):
+        return []
+    sent = [record["sent_hex"]] if isinstance(record.get("sent_hex"), str) else []
+    for conn in record.get("connections") or ():
+        for sdu in conn.get("sdus") or ():
+            if sdu.get("dir") == "c2s" and isinstance(sdu.get("payload_hex"), str):
+                sent.append(sdu["payload_hex"])
+    return sent
+
+
 def _cli_gov_queries() -> list[tuple[str, bytes]]:
     """The Conway governance ``MsgQuery`` messages in the cardano-cli captures, if any."""
     import json
@@ -1376,27 +1413,34 @@ def _cli_gov_queries() -> list[tuple[str, bytes]]:
             if not line.strip():
                 continue
             record = json.loads(line)
-            sent = record.get("sent_hex") if isinstance(record, dict) else None
-            if not isinstance(sent, str) or not sent.startswith(CONWAY_MSG_QUERY):
-                continue
-            inner = sent[len(CONWAY_MSG_QUERY) :]
-            while inner.startswith("8209"):  # GetCBOR (Query.hs:846)
-                inner = inner[4:]
-            if inner.startswith(GOV_HEADS):
-                found.append((f"{path.name}:{record.get('step', '?')}", bytes.fromhex(sent)))
+            for sent in _sent_payloads(record):
+                if not sent.startswith(CONWAY_MSG_QUERY):
+                    continue
+                inner = sent[len(CONWAY_MSG_QUERY) :]
+                while inner.startswith("8209"):  # GetCBOR (Query.hs:846)
+                    inner = inner[4:]
+                if inner.startswith(GOV_HEADS):
+                    step = record.get("id", record.get("step", "?"))
+                    found.append((f"{path.name}:{step}", bytes.fromhex(sent)))
     return found
 
 
 def test_cardano_cli_governance_queries_round_trip() -> None:
     """Each governance query cardano-cli 11.2.4 sent decodes in vibe and re-encodes byte for byte.
 
-    The bytes are recorded against the 2-Haskell-node Conway devnet by the
-    M7.8.17 capture (``conway query drep-state``, ``drep-stake-distribution``,
-    ``committee-state``, ``proposals``); this skips until that capture exists.
+    The bytes are cardano-cli 11.7.0.0's against a cardano-node 11.2.4 Conway chain,
+    frozen by the M7.8.17a capture in ``n2c_cli.jsonl`` (``query-drep-state-all``,
+    ``query-drep-stake-distribution-all``, ``query-committee-state``,
+    ``query-proposals-all``).
     """
     captured = _cli_gov_queries()
-    if not captured:
-        pytest.skip("no cardano-cli governance MsgQuery capture yet (M7.8.17 devnet item)")
+    labels = {label.split(":", 1)[1] for label, _ in captured}
+    assert {
+        "query-drep-state-all",
+        "query-drep-stake-distribution-all",
+        "query-committee-state",
+        "query-proposals-all",
+    } <= labels, labels
 
     def decode_msg_query(d: object) -> q.Query:
         d.decode_list_len_of(2)  # type: ignore[attr-defined]

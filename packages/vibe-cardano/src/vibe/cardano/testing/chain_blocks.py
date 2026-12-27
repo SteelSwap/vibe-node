@@ -57,6 +57,7 @@ __all__ = [
     "immutable_raw_block",
     "open_immutable_db",
     "open_volatile_db",
+    "filler_body_items",
     "synth_block",
     "synth_chain",
 ]
@@ -73,6 +74,27 @@ def _bytes(n: int, *parts: object) -> bytes:
         out += hashlib.blake2b(seed + i.to_bytes(2), digest_size=64).digest()
         i += 1
     return out[:n]
+
+
+def filler_body_items(filler: int) -> list[Any]:
+    """The four body items of a Conway block that Haskell's era decoder reads,
+    with about ``filler`` bytes in them: ``[tx_bodies, witnesses, auxiliary_data,
+    invalid_txs]``.
+
+    With ``filler`` 0 the block has no transactions. Otherwise it has one
+    minimal transaction body (one input, no outputs, fee 0) whose metadata
+    (label 0) is a list of byte strings of at most 64 bytes holding the
+    filler, so the block decodes as the stores now decode it: in full, by
+    ``decodeDiskHfcBlock`` (VNODE-763). It is not valid for the ledger, and
+    the header's body hash does not match it.
+    """
+    if not filler:
+        return [[], [], {}, []]
+    chunks = [b"\x00" * 64] * (filler // 64)
+    if filler % 64:
+        chunks.append(b"\x00" * (filler % 64))
+    tx = {0: [[b"\x00" * 32, 0]], 1: [], 2: 0}
+    return [[tx], [{}], {0: {0: chunks}}, []]
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,9 +149,11 @@ def synth_block(
     """A Conway-shaped disk block at ``slot`` with ``block_no`` after ``prev_hash``.
 
     ``vrf_output`` defaults to 64 bytes derived from the other arguments;
-    ``b""`` writes ``null`` in its place, a header with no usable VRF output.
+    ``b""`` writes an empty output, a header with no usable VRF output that
+    Haskell's decoder still reads (``OutputVRF`` is any byte string).
     ``salt`` makes otherwise equal blocks (siblings at one slot) distinct;
-    ``filler`` adds that many bytes to the transaction bodies.
+    ``filler`` adds about that many bytes to the body
+    (:func:`filler_body_items`).
     """
     prev = None if prev_hash is None or prev_hash == ZERO_HASH else prev_hash
     vrf = vrf_output if vrf_output is not None else _bytes(64, "vrf", slot, block_no, prev, salt)
@@ -141,14 +165,14 @@ def synth_block(
         prev,
         _bytes(32, "issuer", salt),
         _bytes(32, "vrf_vkey", salt),
-        [vrf or None, _bytes(80, "proof", slot, block_no, prev, salt)],
+        [vrf, _bytes(80, "proof", slot, block_no, prev, salt)],
         filler,
         _bytes(32, "body", slot, block_no, salt),
         [_bytes(32, "hot", salt), 0, 0, _bytes(64, "sigma", salt)],
         [10, 0],
     ]
     header = [body, _bytes(448, "kes", slot, block_no, prev, salt)]
-    raw = legacy_cbor.dumps([7, [header, [b"\x00" * filler] if filler else [], [], {}, []]])
+    raw = legacy_cbor.dumps([7, [header, *filler_body_items(filler)]])
     blk = decode_cardano_disk_block(raw)
     return SynthBlock(
         hash=blk.header.hash,
