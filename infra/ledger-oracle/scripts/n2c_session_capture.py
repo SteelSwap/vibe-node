@@ -95,6 +95,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -104,6 +105,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import apply_tx_corpus as corpus  # noqa: E402
 import n2c_submit as raw  # noqa: E402
+
+
+def _provenance(out: Path) -> dict[str, object]:
+    """The build behind the capture: the node's ``--version`` and the image IDs.
+
+    ``images.json`` is written by n2c_session_capture_devnet.sh (as
+    n2c_cli_capture_devnet.sh does); the evidence gate needs ``image_id`` to be a
+    pinned build (tests/conformance/test_evidence_gate.py).
+    """
+    images: dict[str, object] = {}
+    try:
+        images = json.loads((out / "images.json").read_text())
+    except FileNotFoundError:
+        pass
+    version = subprocess.run(
+        ["cardano-node", "--version"], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    return {"node_version": version, **images}
+
 
 LOCAL_CHAIN_SYNC = 5
 LOCAL_STATE_QUERY = 7
@@ -328,6 +348,7 @@ def capture(out: Path) -> None:
                 "tip": tip,
                 "chain_points": [[slot, h.hex()] for slot, h in points],
                 "script": "infra/ledger-oracle/scripts/n2c_session_capture.py",
+                **_provenance(out),
             },
             indent=2,
         )
@@ -436,6 +457,7 @@ def capture_ltm_mempool(out: Path) -> None:
                     {"txid": raw.txid_of(tx), "gentx_hex": raw.gentx_n2c(tx).hex()} for tx in txs
                 ],
                 "script": "infra/ledger-oracle/scripts/n2c_session_capture.py --ltm-mempool",
+                **_provenance(out),
             },
             indent=2,
         )

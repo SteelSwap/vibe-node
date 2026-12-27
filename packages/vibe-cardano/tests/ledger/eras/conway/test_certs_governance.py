@@ -49,10 +49,9 @@ from vibe.cardano.binary import decoder as binary_decoder
 from vibe.cardano.binary.decoder import VersionedDecoder
 from vibe.cardano.binary.decoding import (
     DecoderError,
-    DecoderErrorCustom,
     DecoderErrorDeserialiseFailure,
-    DecoderErrorSizeMismatch,
     Version,
+    build_decoder_error,
 )
 from vibe.cardano.core_types import Tx
 from vibe.cardano.ledger.core import _aeson, state_codec
@@ -103,10 +102,6 @@ TEXT_ONLY = {
     "proposal update committee threshold above one": "BoundedRatio text",
     # decodeProtVer shows ``Version 13``; m7.4.1's decode_prot_ver.
     "proposal hard fork 13": "ProtVer text",
-    # ``decodeHash``'s size text; m7.1.1's decode_fixed_sized says "expected N bytes".
-    "cert 16 reg drep anchor hash 31 bytes": "decodeHash text",
-    "cert 0 key hash 27 bytes": "decodeHash text",
-    "votes gov action tx id 31 bytes": "decodeHash text",
     # The SparseKeyed texts of m7.4.2's PParamsUpdate decoder.
     "proposal parameter change duplicate key": "PParamsUpdate text",
     "proposal parameter change unknown key": "PParamsUpdate text",
@@ -138,17 +133,11 @@ def haskell_text(e: DecoderError) -> str:
     """The text cborg's ``DeserialiseFailure`` carries for ``e`` (``cborError``/``fail``).
 
     ``cborError`` renders the ``DecoderError`` with its ``Buildable`` instance
-    (cardano-base cardano-binary FromCBOR.hs).
+    (cardano-base cardano-binary FromCBOR.hs:131-183), which is ``str(e)``.
     """
     if isinstance(e, DecoderErrorDeserialiseFailure):
         return e.message
-    if isinstance(e, DecoderErrorCustom):
-        return f"An error occured while decoding {e.label}.\nError: {e.message}"
-    if isinstance(e, DecoderErrorSizeMismatch):
-        return (
-            f"Size mismatch when decoding {e.label}.\nExpected {e.expected}, but found {e.actual}."
-        )
-    return str(e)
+    return build_decoder_error(e)
 
 
 def _haskell_message(row_answer: dict) -> str:

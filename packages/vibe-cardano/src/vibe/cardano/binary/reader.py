@@ -492,7 +492,7 @@ class CborReader:
     def decode_bytes_indef(self) -> None:
         """The start of an indefinite byte string (``0x5f``). Haskell: ``decodeBytesIndef`` (Decoder.hs:1395-1396)."""
         if self._initial() != 0x5F:
-            self.fail("expected indefinite bytes")
+            self.fail("expected bytes start")
         self.read_token()
 
     def decode_string(self) -> str:
@@ -504,7 +504,7 @@ class CborReader:
     def decode_string_indef(self) -> None:
         """The start of an indefinite text string (``0x7f``). Haskell: ``decodeStringIndef`` (Decoder.hs:1567-1568)."""
         if self._initial() != 0x7F:
-            self.fail("expected indefinite string")
+            self.fail("expected string start")
         self.read_token()
 
     # ------------------------------------------------------------------
@@ -527,7 +527,7 @@ class CborReader:
     def decode_list_len_indef(self) -> None:
         """The start of an indefinite array (``0x9f``). Haskell: ``decodeListLenIndef`` (Decoder.hs:1487-1488)."""
         if self._initial() != 0x9F:
-            self.fail("expected indefinite list")
+            self.fail("expected list start")
         self.read_token()
 
     def decode_list_len_or_indef(self) -> int | None:
@@ -550,7 +550,7 @@ class CborReader:
     def decode_map_len_indef(self) -> None:
         """The start of an indefinite map (``0xbf``). Haskell: ``decodeMapLenIndef`` (Decoder.hs:1507-1508)."""
         if self._initial() != 0xBF:
-            self.fail("expected indefinite map")
+            self.fail("expected map start")
         self.read_token()
 
     def decode_map_len_or_indef(self) -> int | None:

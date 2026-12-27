@@ -819,7 +819,7 @@ Held for later, each with its owner:
 
 ---
 
-## Serialization — cardano-ledger-binary failure messages are worded differently from Haskell's
+## Serialization — cardano-ledger-binary failure messages are worded differently from Haskell's (closed)
 
 **Spec reference:** none (failure text is not specified). Haskell: cardano-binary `Cardano.Binary.FromCBOR` (`DecoderError`, its `Buildable` instance at FromCBOR.hs:131-183, `cborError` at FromCBOR.hs:639-640), which most cardano-ledger-binary 1.10.1.0 checks fail through; the checks that `fail` with their own text: cardano-binary `Cardano.Binary.FixedSizeCodec.guardFixedSized` (FixedSizeCodec.hs:31-49, behind cardano-ledger-binary's `decodeFixedSized`, which decodes keys, signatures and hashes) and cardano-ledger-binary `decodeSparseKeyed` (Decoder.hs:1236-1250).
 
@@ -829,13 +829,41 @@ Held for later, each with its owner:
 
 **Haskell does:** most cardano-ledger-binary checks that fail (a negative `Natural`, a zero denominator, a record or sum of the wrong size, an unknown `Either` tag, an unsorted set or map at version 1, bytes left inside nested CBOR) call `cborError`, which renders the `DecoderError` with `Buildable` and fails cborg with that text; a few `fail` with their own text: a fixed-size byte string of the wrong length (`<type>: wrong length, expected N bytes but got M`, the type being, for example, a verification key or signature) and a missing sparse field. The 11.2.4 ledger oracle (`decode_primitive`) answers, for example, `DeserialiseFailure 1 "An error occured while decoding Natural.\nError: got a negative number"`, `DeserialiseFailure 3 "Size mismatch when decoding Record R.\nExpected 3, but found 2."`, `DeserialiseFailure 6 "Canonicity violation while decoding Set"` and `DeserialiseFailure 2 "Fixed2: wrong length, expected 2 bytes but got 1"`. The leftover message keeps Haskell's literal `./n` (FromCBOR.hs:161).
 
-**Delta:** vibe's `vibe.cardano.binary` decoders give the same verdict and fail at the same byte offset on every row of the frozen oracle table, but word their own failures differently: `Natural: got a negative number`, `Record R: expected size 3, got 2`, `Set`. Measured on `packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl` (2026-12-24): of the 141 `DeserialiseFailure` rows that come from decoders other than the cborg primitives, 60 have Haskell's text and 81 (23 cases, 11 decoders) do not. `test_decoder_oracle.py::test_failure_offset_and_message_match_oracle` compares the whole text only for the cborg primitives and the offset alone for the rest, so these rows pass and have no divergence-registry entry.
+**Delta:** closed by m7.1.1b (branch `m7.1.1b-decoder-error-texts`, wave X). Before it, vibe's `vibe.cardano.binary` decoders gave the same verdict and offset on every row of the frozen oracle table but worded their own failures differently (`Natural: got a negative number`, `Record R: expected size 3, got 2`, `Set`): of the 141 `DeserialiseFailure` rows from decoders other than the cborg primitives, 81 (23 cases, 11 decoders) had another text (measured 2026-12-24). m7.1.1b ports the texts:
 
-**Implications:** no accept or reject verdict and no offset depends on it. It matters wherever the text of a decoder error leaves the node or is compared with Haskell's. The fix is to port the `Buildable DecoderError` rendering and compare the whole text for every decoder in that test. Until then the binary decoder (m7.1.1) stays *merged*, not *Haskell-verified*.
+- `build_decoder_error` in `binary/decoding.py` is the `Buildable DecoderError` instance, every constructor (the `./n` typo and `occured` kept), and `str()` of every `DecoderError` is that text. A typed error raised inside a decoder reaches the `DeserialiseFailure` of `decode_full` with it, as `cborError = fail . formatToString build` does. `show_decoder_error` is the derived `Show` that the oracles print.
+- `decode_fixed_sized(size, type_name)` fails with the type's `rawDecodeFixedSized` text (`fixed_size_failure`): a hash's `packedBytesSizeGuard` text (`Number of bytes mismatch. Expected N number of bytes, but got M`, cardano-crypto-class PackedBytes/Internal.hs:391-405) by default, or `guardFixedSized`'s for the named type. The Ed25519 key and signature (`PinnedSizedBytes 32`/`64`), the Praos VRF key and proof (`VerKey`, `Proof`) and the Sum6 KES signature are named at their decode sites.
+- `decode_sparse_keyed` shows its type name bare and the missing field names as string literals (`show (TypeNameString n) = n`, cardano-base Typeable.hs:20-23).
+- `decode_nested_cbor` fails the outer decoder at its offset with the inner error's text and takes the inner `decodeFull'`'s label (`label (Proxy @a)`).
+- the cborg indefinite-start primitives say `expected list start`, `expected map start`, `expected bytes start` and `expected string start` (cborg-0.2.10.0 `Codec.CBOR.Read`, Read.hs:1172-1190).
 
-**Status:** open; owned by the binary decoder (module 1.1, VNODE-465, `binary/decoding.py`). This is why m7.1.1's status file says *merged*, not *verified*.
+`test_decoder_oracle.py::test_failure_offset_and_message_match_oracle` now compares the whole text on all 466 `DeserialiseFailure` rows of `primitive_decoders.oracle.jsonl`, and `test_leftover_bytes_match_oracle` the bytes of the 14 `Leftover` rows. The Praos header oracle rows (85 refused) and the TPraos ones (185 refused; 5 text-only, the next entry's, which is not this layer's) now compare Haskell's whole `Show DecoderError` too.
+
+**Implications:** none left for this layer. Texts that other decoders write themselves stay with their owners (the S1/S3/S5 held rows in the [M7 milestones](../../development/milestones.md#s1s3s5)).
+
+**Status:** closed (m7.1.1b, VNODE-465).
 
 **Discovered during:** M7 docs bookkeeping, the review of m7.1.1's verification evidence (2026-12-24)
+
+---
+
+## Serialization — a VRF output in indefinite-length chunks: vibe says `expected bytes`, Haskell `expected string`
+
+**Spec reference:** none (failure text is not specified). Haskell: `DecCBOR (OutputVRF v)` (`vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/DecCBOR.hs:627-637`) reads its bytes as a `ByteArray` (`decCBOR` = `decodeByteArray`, Decoder.hs:1379-1384), whose cborg primitive fails with `expected string`.
+
+**Era:** Shelley to Alonzo headers (TPraos, versions 2 to 6); Praos headers below version 12 alike.
+
+**Spec says:** nothing.
+
+**Haskell does:** refuses a VRF output given as indefinite-length chunks below version 12 with `DeserialiseFailure <offset> "expected string"` (TPraos oracle row `preview/eta_output_chunked`, versions 2 to 6).
+
+**Delta:** vibe's `CertifiedVRF.decode` (`crypto/vrf.py`) reads the output with `decode_bytes`, so it refuses at the same offset with `expected bytes`. The verdicts agree (`decode_byte_array` and `decode_bytes` take the same forms at every version).
+
+**Implications:** text only; header decode failures reach traces only.
+
+**Status:** held (`TEXT_ONLY` in `tpraos/test_header_oracle.py`; the S1/S3/S5 held rows of the [M7 milestones](../../development/milestones.md#s1s3s5), owner M7.1.5).
+
+**Discovered during:** m7.1.1b decoder-error texts (VNODE-465), comparing the whole header oracle texts (2026-12-26)
 
 ---
 
@@ -1160,7 +1188,7 @@ Shelley to Babbage (m7.1.15a) do not depend on the fork here: their era rules re
 
 **Haskell does:** names each failure: `Genesis delegation certificates are no longer supported`, `Script objects are not allowed for StakePool votes`, `VotingProcedures require votes, but Voter: ... didn't have any`, `invalidKey`'s `(Int,(ConwayTxCert ConwayEra))` / `(Int,Voter)` / `(Int,(GovAction ConwayEra))` / `(Int,DRep)`, `decodeRecordSum`'s size text, and `decodeHash`'s `Number of bytes mismatch. Expected N number of bytes, but got M`.
 
-**Delta:** m7.1.9's decoders give Haskell's verdict and failure offset on all 363 decode rows of `packages/vibe-cardano/tests/ledger/golden/certs_governance.oracle.jsonl` (121 cases at versions 9, 10 and 11; 64 cases accepted, 57 refused; each answered through both the `txbody` and `tx` kinds), and Haskell's whole text on all but the rows in the test's `TEXT_ONLY` table. Those texts come from leaf decoders other modules own: a fixed-size hash of the wrong length (m7.1.1's `decode_fixed_sized`, `expected N bytes, got M`), the `Url`/`DnsName` size text (m7.4.1), the `BoundedRatio` and `ProtVer` texts (m7.4.1), the `PParamsUpdate` `decodeSparseKeyed` texts (m7.4.2), and a credential's role-named unknown-key text (m7.1.4).
+**Delta:** m7.1.9's decoders give Haskell's verdict and failure offset on all 363 decode rows of `packages/vibe-cardano/tests/ledger/golden/certs_governance.oracle.jsonl` (121 cases at versions 9, 10 and 11; 64 cases accepted, 57 refused; each answered through both the `txbody` and `tx` kinds), and Haskell's whole text on all but the rows in the test's `TEXT_ONLY` table. Those texts come from leaf decoders other modules own: the `Url`/`DnsName` size text (m7.4.1), the `BoundedRatio` and `ProtVer` texts (m7.4.1), the `PParamsUpdate` `decodeSparseKeyed` texts (m7.4.2), and a credential's role-named unknown-key text (m7.1.4). A fixed-size hash of the wrong length had vibe's own text (`expected N bytes, got M`) until m7.1.1b gave `decode_fixed_sized` the `decodeHash` text: its three rows now compare whole.
 
 **Implications:** no verdict and no offset depends on them. A decode failure on N2C local tx-submission closes the connection and sends no `MsgRejectTx` (VNODE-545), so these texts reach traces only.
 

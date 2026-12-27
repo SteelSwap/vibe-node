@@ -15,15 +15,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import gc
 import hashlib
 import json
+import os
 import random
 import subprocess
 import sys
 import textwrap
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -90,6 +92,16 @@ from .test_state_store import (
 CONWAY = nes_codec.CONWAY
 K = 6  # the model's rollback window (mainnet: 2160)
 _U64 = 1 << 64
+
+# An exception raised while Python runs a GC callback is printed and dropped ("Exception
+# ignored while calling GC callback"), and pytest only reports it as a
+# ``PytestUnraisableExceptionWarning``. Hypothesis installs a GC callback
+# (``junkdrawer.gc_callback``), so pytest-timeout's ``Failed`` from a SIGALRM that lands
+# during a collection ended as a warning and a PASSED test (on CI: the rotation test's seed
+# 12 and both pool-churn cases of seed 42). As an error, such a test fails instead
+# (``test_an_exception_in_a_gc_callback_fails_the_test``).
+_UNRAISABLE_IS_AN_ERROR = "error::pytest.PytestUnraisableExceptionWarning"
+pytestmark = pytest.mark.filterwarnings(_UNRAISABLE_IS_AN_ERROR)
 
 
 # -- goldens and real states ---------------------------------------------------------------
@@ -250,6 +262,82 @@ def _referenced(w: _World) -> set[int]:
     return {g for nes in w.sys for g in ledger_state_groups(nes)}
 
 
+@contextlib.contextmanager
+def _without_the_cyclic_gc() -> Iterator[None]:
+    """Run the body with the cyclic GC off, and fail if any collection ran in it.
+
+    A frozen group is retired by the first flush after its last handle is dropped
+    (``StateStore._collect_groups``: ``frozen_groups`` minus the anchor's groups minus the
+    live ``FrozenGroup`` handles). No handle is in a reference cycle, so dropping the
+    versions that hold one frees it at once, and the flush retires the group without a
+    collection. The flush loops below check exactly that by running with the cyclic GC off.
+    They used to call ``gc.collect()`` after every flush instead: a full collection costs
+    as much as the whole heap, and an xdist worker's heap holds everything it ran before
+    (about 1.4 s a collection on CI's smaller runners, 62 collections in seed 12, the 60 s
+    timeout). A collection run here anyway (an explicit ``gc.collect()``) fails the test, so
+    the loops' cost never depends on the worker's heap again.
+    """
+    runs: list[int] = []
+
+    def seen(phase: str, info: dict[str, int]) -> None:
+        if phase == "start":
+            runs.append(info["generation"])
+
+    was = gc.isenabled()
+    gc.disable()
+    gc.callbacks.append(seen)
+    try:
+        yield
+    finally:
+        gc.callbacks.remove(seen)
+        if was:
+            gc.enable()
+    assert not runs, f"{len(runs)} garbage collections ran inside the flush loop: {runs}"
+
+
+_GC_CALLBACK_CHILD = textwrap.dedent(
+    """
+    import gc
+    import pytest
+
+    pytestmark = pytest.mark.filterwarnings(FILTER)
+
+
+    def test_a_timeout_lands_in_a_gc_callback():
+        def callback(phase, info):
+            if phase == "start":
+                gc.callbacks.remove(callback)
+                pytest.fail("Timeout (>60.0s) from pytest-timeout.")  # the handler's raise
+
+        gc.callbacks.append(callback)
+        gc.collect()
+    """
+)
+
+
+def test_an_exception_in_a_gc_callback_fails_the_test(tmp_path: Path) -> None:
+    """The swallowed timeout (``pytestmark``, above) ends as a failure, not a warning.
+
+    A child pytest runs one test whose GC callback raises pytest-timeout's ``Failed``,
+    under this module's filter; without the filter the same test passes with a warning.
+    """
+    assert pytestmark.args == (_UNRAISABLE_IS_AN_ERROR,)
+    results = {}
+    for name, flt in (("with", repr(_UNRAISABLE_IS_AN_ERROR)), ("without", repr("default"))):
+        (tmp_path / name).mkdir()
+        f = tmp_path / name / "test_child.py"
+        f.write_text(_GC_CALLBACK_CHILD.replace("FILTER", flt))
+        cmd = [sys.executable, "-m", "pytest", "-q", "-c", os.devnull, "--rootdir", str(f.parent)]
+        cmd += ["-p", "no:cacheprovider", str(f)]
+        env = {**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}  # pytest's own plugins only
+        results[name] = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env)
+    out = results["with"].stdout
+    assert results["with"].returncode == 1 and "1 failed" in out, out
+    assert "PytestUnraisableExceptionWarning" in out, out
+    out = results["without"].stdout
+    assert results["without"].returncode == 0 and "1 passed" in out, out
+
+
 @_needs_devnet
 @pytest.mark.parametrize("seed", [11, 12, 13])
 def test_rotation_matches_the_in_memory_reference(tmp_path: Path, seed: int) -> None:
@@ -258,6 +346,8 @@ def test_rotation_matches_the_in_memory_reference(tmp_path: Path, seed: int) -> 
     The model's pool delegator sets drift from the accounts' pool delegations on
     purpose (``_block`` changes them independently) and balances reach 2^64: the per-pool
     stake must follow ``spsDelegators`` (``mkStakePoolSnapShot``), and Word64 sums wrap.
+    The flushes retire every group no live version refers to with the cyclic GC off
+    (``_without_the_cyclic_gc``): reference counting alone frees a dropped version's handles.
     """
     rng = random.Random(seed)
     raw = _devnet_state()
@@ -272,35 +362,37 @@ def test_rotation_matches_the_in_memory_reference(tmp_path: Path, seed: int) -> 
     ]
     epoch, boundaries, crossed, flushes = 100, 0, 0, 0
     try:
-        for step in range(90):
-            r = rng.random()
-            if r < 0.12 and len(w.sys) > 1:
-                n = rng.randrange(1, min(K, len(w.sys) - 1) + 1)
-                tips = w.sys[-n:]
-                if any(
-                    t.nes_es.es_snapshots is not w.sys[-n - 1].nes_es.es_snapshots for t in tips
-                ):
-                    crossed += 1  # this rollback undoes an epoch boundary
-                del w.sys[-n:], w.ref[-n:], tips  # (a held version keeps its groups alive)
-            elif r < 0.27:
-                epoch += 1
-                boundaries += 1
-                _boundary(w, epoch)
-            else:
-                _block(w, rng, pool_ids)
-            if len(w.sys) > K + 1:
-                j = len(w.sys) - 1 - K
-                flush_ledger_state(store, w.sys[j], f"slot-{step}".encode())
-                del w.sys[:j], w.ref[:j]
-                flushes += 1
-                gc.collect()
-                # one more flush-time collection now that dropped versions are gone
-                store.flush([], label=f"slot-{step}".encode())
-                live = _referenced(w)
-                assert set(store.anchor_groups()) <= live
-                assert set(store.group_ids()) == live
-            for i in {len(w.sys) - 1, rng.randrange(len(w.sys))}:
-                _check_snapshots(w, i)
+        with _without_the_cyclic_gc():
+            for step in range(90):
+                r = rng.random()
+                if r < 0.12 and len(w.sys) > 1:
+                    n = rng.randrange(1, min(K, len(w.sys) - 1) + 1)
+                    tips = w.sys[-n:]
+                    if any(
+                        t.nes_es.es_snapshots is not w.sys[-n - 1].nes_es.es_snapshots
+                        for t in tips
+                    ):
+                        crossed += 1  # this rollback undoes an epoch boundary
+                    del w.sys[-n:], w.ref[-n:], tips  # (a held version keeps its groups alive)
+                elif r < 0.27:
+                    epoch += 1
+                    boundaries += 1
+                    _boundary(w, epoch)
+                else:
+                    _block(w, rng, pool_ids)
+                if len(w.sys) > K + 1:
+                    j = len(w.sys) - 1 - K
+                    flush_ledger_state(store, w.sys[j], f"slot-{step}".encode())
+                    del w.sys[:j], w.ref[:j]
+                    flushes += 1
+                    # one more flush-time collection now that the dropped versions are gone
+                    # (freed by their last reference, no collection: _without_the_cyclic_gc)
+                    store.flush([], label=f"slot-{step}".encode())
+                    live = _referenced(w)
+                    assert set(store.anchor_groups()) <= live
+                    assert set(store.group_ids()) == live
+                for i in {len(w.sys) - 1, rng.randrange(len(w.sys))}:
+                    _check_snapshots(w, i)
         assert boundaries >= 5 and flushes > 0 and crossed > 0
         for i in range(len(w.sys)):
             _check_snapshots(w, i)
@@ -690,53 +782,54 @@ def test_pool_ids_and_pulser_follow_the_reference_through_pool_churn(
     epoch, boundaries, crossed, pulsers = 200, 0, 0, 0
     seen: dict[int, bytes] = {}
     try:
-        for step in range(80):
-            r = rng.random()
-            if r < 0.12 and len(w.sys) > 1:
-                n = rng.randrange(1, min(K, len(w.sys) - 1) + 1)
-                tips = w.sys[-n:]
-                if any(
-                    t.nes_es.es_snapshots is not w.sys[-n - 1].nes_es.es_snapshots for t in tips
-                ):
-                    crossed += 1
-                del w.sys[-n:], w.ref[-n:], tips
-            elif r < 0.3:
-                epoch += 1
-                boundaries += 1
-                _boundary(w, epoch)
-                acc, ist, _ps, vs = _parts(w.sys[-1])
-                racc, rist, _rps, rvs = _parts(w.ref[-1])
-                pulser = freeze_drep_pulser_inputs(
-                    store, acc.ca_states, ist.cis_credential_stake, vs.vs_dreps
-                )
-                assert dict(pulser.dp_accounts) == _pulser_view(racc.ca_states)
-                assert [k for k, _v in pulser.dp_accounts.ordered_items()] == sorted(
-                    racc.ca_states, key=cred_ord
-                )
-                assert dict(pulser.dp_instant_stake) == dict(rist.cis_credential_stake)
-                assert [k for k, _v in pulser.dp_instant_stake.ordered_items()] == sorted(
-                    rist.cis_credential_stake, key=cred_ord
-                )
-                assert _dreps_bytes(pulser.dp_drep_state) == _dreps_bytes(rvs.vs_dreps)
-                assert "integer" not in _pool_types(store, pulser.group.tables["accounts"])
-                mark = w.sys[-1].nes_es.es_snapshots.ss_stake_mark.ms_snap_shot
-                mtable = mark.ss_active_stake.un_active_stake.group.tables["active"]
-                assert _pool_types(store, mtable).get("integer", 0) > 0
-                pulsers += 1
-                del pulser, mark
-            else:
-                _block(w, rng, pool_ids)
-            if len(w.sys) > K + 1:
-                j = len(w.sys) - 1 - K
-                flush_ledger_state(store, w.sys[j], f"slot-{step}".encode())
-                del w.sys[:j], w.ref[:j]
-                gc.collect()
-            for i in {len(w.sys) - 1, rng.randrange(len(w.sys))}:
-                _check_snapshots(w, i)
-            ids = dict(store._db.execute("SELECT id, pool FROM pool_ids"))
-            assert all(ids[i] == p for i, p in seen.items())  # never renumbered
-            assert len(set(ids.values())) == len(ids)
-            seen = ids
+        with _without_the_cyclic_gc():
+            for step in range(80):
+                r = rng.random()
+                if r < 0.12 and len(w.sys) > 1:
+                    n = rng.randrange(1, min(K, len(w.sys) - 1) + 1)
+                    tips = w.sys[-n:]
+                    if any(
+                        t.nes_es.es_snapshots is not w.sys[-n - 1].nes_es.es_snapshots
+                        for t in tips
+                    ):
+                        crossed += 1
+                    del w.sys[-n:], w.ref[-n:], tips
+                elif r < 0.3:
+                    epoch += 1
+                    boundaries += 1
+                    _boundary(w, epoch)
+                    acc, ist, _ps, vs = _parts(w.sys[-1])
+                    racc, rist, _rps, rvs = _parts(w.ref[-1])
+                    pulser = freeze_drep_pulser_inputs(
+                        store, acc.ca_states, ist.cis_credential_stake, vs.vs_dreps
+                    )
+                    assert dict(pulser.dp_accounts) == _pulser_view(racc.ca_states)
+                    assert [k for k, _v in pulser.dp_accounts.ordered_items()] == sorted(
+                        racc.ca_states, key=cred_ord
+                    )
+                    assert dict(pulser.dp_instant_stake) == dict(rist.cis_credential_stake)
+                    assert [k for k, _v in pulser.dp_instant_stake.ordered_items()] == sorted(
+                        rist.cis_credential_stake, key=cred_ord
+                    )
+                    assert _dreps_bytes(pulser.dp_drep_state) == _dreps_bytes(rvs.vs_dreps)
+                    assert "integer" not in _pool_types(store, pulser.group.tables["accounts"])
+                    mark = w.sys[-1].nes_es.es_snapshots.ss_stake_mark.ms_snap_shot
+                    mtable = mark.ss_active_stake.un_active_stake.group.tables["active"]
+                    assert _pool_types(store, mtable).get("integer", 0) > 0
+                    pulsers += 1
+                    del pulser, mark
+                else:
+                    _block(w, rng, pool_ids)
+                if len(w.sys) > K + 1:
+                    j = len(w.sys) - 1 - K
+                    flush_ledger_state(store, w.sys[j], f"slot-{step}".encode())
+                    del w.sys[:j], w.ref[:j]
+                for i in {len(w.sys) - 1, rng.randrange(len(w.sys))}:
+                    _check_snapshots(w, i)
+                ids = dict(store._db.execute("SELECT id, pool FROM pool_ids"))
+                assert all(ids[i] == p for i, p in seen.items())  # never renumbered
+                assert len(set(ids.values())) == len(ids)
+                seen = ids
         assert boundaries >= 5 and crossed > 0 and pulsers >= 5
         flush_ledger_state(store, w.sys[-1], b"end")
         want = [_enc_snap(v) for v in _three(w.ref[-1].nes_es.es_snapshots)]

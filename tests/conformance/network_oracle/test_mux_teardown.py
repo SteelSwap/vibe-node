@@ -29,8 +29,8 @@ Three layers of evidence:
 1. ``test_vibe_node_*``: vibe-node's real N2N listener against the source
    expectation (always runs).
 2. ``test_recorded_haskell_*``: the outcomes ``capture_mux_teardown.py``
-   recorded from a Haskell 11.2.4 node on the devnet (skips while
-   ``vectors/mux_teardown.json`` is absent).
+   recorded from a Haskell 11.2.4 node on the devnet
+   (``vectors/mux_teardown.json``, frozen: a ``golden`` test, never skipped).
 3. ``test_live_haskell_*``: the same scripts against a live Haskell node
    (skips unless ``VIBE_HASKELL_N2N`` and ``VIBE_HASKELL_MAGIC`` are set).
 """
@@ -51,8 +51,6 @@ _IDS = [s.name for s in mux_peer.SCRIPTS]
 
 
 def _recorded() -> dict[str, dict]:
-    if not VECTORS.exists():
-        pytest.skip(f"no recorded Haskell vectors: run capture_mux_teardown.py ({VECTORS.name})")
     doc = json.loads(VECTORS.read_text())
     return {r["script"]: r for r in doc["results"]}
 
@@ -65,7 +63,7 @@ async def test_vibe_node_matches_the_haskell_mux(vibe_n2n_target, script) -> Non
     assert result["torn_down"] is script.expect_teardown, (script.name, script.haskell_ref, result)
 
 
-@pytest.mark.oracle
+@pytest.mark.golden  # frozen Haskell outcomes (m7.0.15: frozen evidence never skips)
 @pytest.mark.parametrize("script", mux_peer.SCRIPTS, ids=_IDS)
 def test_recorded_haskell_outcome_matches_the_source(script) -> None:
     rec = _recorded()[script.name]

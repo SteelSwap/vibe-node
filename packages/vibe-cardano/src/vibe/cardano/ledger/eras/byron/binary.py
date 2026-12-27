@@ -12,8 +12,10 @@ This module adds what Byron needs on top:
   CRC-protected address envelope (``decodeCrcProtected``);
 * the canonical primitives Byron uses (``decodeWord8Canonical``,
   ``decodeWord32Canonical``, ``decodeBytesCanonical``) and ``decodeVector``;
-* :func:`build_decoder_error`, the ``Buildable DecoderError`` text a nested
-  failure is reported with (``cborError = fail . formatToString build``).
+* :func:`haskell_failure_message`, the ``fail`` text of a nested failure
+  (``cborError = fail . formatToString build``); the ``Buildable
+  DecoderError`` text itself, ``build_decoder_error``, is the binary layer's
+  (``vibe.cardano.binary.decoding``) and is re-exported here.
 
 Haskell (``LB`` = vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary,
 ``CB`` = vendor/cardano-base/cardano-binary/src/Cardano/Binary,
@@ -44,18 +46,12 @@ from vibe.cardano.binary.decoder import decode_full, match_size
 from vibe.cardano.binary.decoding import (
     Decoder,
     DecoderError,
-    DecoderErrorCanonicityViolation,
-    DecoderErrorCustom,
     DecoderErrorDeserialiseFailure,
-    DecoderErrorEmptyList,
-    DecoderErrorLeftover,
-    DecoderErrorSizeMismatch,
     DecoderErrorUnknownTag,
-    DecoderErrorVoid,
     TokenType,
     Version,
+    build_decoder_error,
 )
-from vibe.cardano.binary.term_show import show_string
 
 __all__ = [
     "BYRON_PROT_VER",
@@ -98,55 +94,13 @@ def haskell_failure_message(e: DecoderError) -> str:
 
     A typed error (``enforceSize``'s ``DecoderErrorSizeMismatch``, a
     ``DecoderErrorUnknownTag`` ...) reaches cborg through ``cborError``, so
-    its text is :func:`build_decoder_error`; a plain ``fail`` keeps its own
-    words. vibe raises the typed error and converts it to a
-    ``DecoderErrorDeserialiseFailure`` only at the top (``decode_full``),
-    with ``str(cause)`` as the message: the cause is rendered instead.
+    its text is :func:`build_decoder_error`; a ``DeserialiseFailure`` already
+    carries cborg's message (``decode_full`` renders a typed cause with
+    ``build_decoder_error`` when it wraps it).
     """
     if isinstance(e, DecoderErrorDeserialiseFailure):
-        cause = e.__cause__
-        if (
-            isinstance(cause, DecoderError)
-            and not isinstance(cause, DecoderErrorDeserialiseFailure)
-            and e.message == str(cause)
-        ):
-            return build_decoder_error(cause)
         return e.message
     return build_decoder_error(e)
-
-
-def build_decoder_error(e: DecoderError) -> str:
-    """``Buildable DecoderError`` (CB/FromCBOR.hs:132-183), every constructor.
-
-    ``DecoderErrorDeserialiseFailure`` shows cborg's ``DeserialiseFailure
-    offset message`` with ``show`` (derived ``Show``: the message as a
-    Haskell string literal); ``DecoderErrorLeftover`` shows the strict
-    ``ByteString`` (a ``Char8`` string literal) and keeps Haskell's ``./n``
-    typo.
-    """
-    if isinstance(e, DecoderErrorCanonicityViolation):
-        return f"Canonicity violation while decoding {e.label}"
-    if isinstance(e, DecoderErrorCustom):
-        return f"An error occured while decoding {e.label}.\nError: {e.message}"
-    if isinstance(e, DecoderErrorDeserialiseFailure):
-        failure = f"DeserialiseFailure {e.offset} {show_string(haskell_failure_message(e))}"
-        return (
-            f"Deserialisation failure while decoding {e.label}.\nCBOR failed with error: {failure}"
-        )
-    if isinstance(e, DecoderErrorEmptyList):
-        return f"Found unexpected empty list while decoding {e.label}"
-    if isinstance(e, DecoderErrorLeftover):
-        shown = show_string(bytes(e.leftover).decode("latin-1"))
-        return f"Found unexpected leftover bytes while decoding {e.label}./nLeftover: {shown}"
-    if isinstance(e, DecoderErrorSizeMismatch):
-        return (
-            f"Size mismatch when decoding {e.label}.\nExpected {e.expected}, but found {e.actual}."
-        )
-    if isinstance(e, DecoderErrorUnknownTag):
-        return f"Found unknown tag {e.tag} while decoding {e.label}"
-    if isinstance(e, DecoderErrorVoid):
-        return "Attempted to decode Void"
-    return str(e)
 
 
 def _fail_with(d: Decoder, inner: DecoderError) -> None:

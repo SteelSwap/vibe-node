@@ -59,9 +59,11 @@ from vibe.cardano.binary.decoding import (
     DecoderErrorUnknownTag,
     TokenType,
     Version,
+    fixed_size_failure,
 )
 from vibe.cardano.binary.reader import CborReader
 from vibe.cardano.binary.term import Term, decode_term
+from vibe.cardano.binary.term_show import show_string
 
 __all__ = [
     "SET_TAG",
@@ -294,16 +296,20 @@ class VersionedDecoder(CborReader):
             return self.decode_byte_array_def_or_indef()
         return CborReader.decode_byte_array(self)
 
-    def decode_fixed_sized(self, size: int) -> bytes:
-        """Bytes of exactly ``size`` octets.
+    def decode_fixed_sized(self, size: int, type_name: str | None = None) -> bytes:
+        """Bytes of exactly ``size`` octets, failing with Haskell's text for the type.
+
+        ``type_name=None`` is a hash (``PackedBytes``): ``DecCBOR (Hash h a)`` and
+        ``decodeFixedSized`` at ``PackedBytes n`` both run ``packByteString``.
+        Otherwise the type's ``rawDecodeFixedSized`` runs ``guardFixedSized`` and
+        ``type_name`` is its ``show (typeRep ...)``; see ``vibe.cardano.binary.decoding.fixed_size_failure``.
 
         Haskell: ``decodeFixedSized = FSC.rawDecodeFixedSized =<< decodeBytes``
-        (Decoder.hs:365-366); ``rawDecodeFixedSized`` fails on any other length
-        (vendor/cardano-base/cardano-binary/src/Cardano/Binary/FixedSizeCodec.hs).
+        (Decoder.hs:365-366).
         """
         b = self.decode_bytes()
         if len(b) != size:
-            self.fail(f"expected {size} bytes, got {len(b)}")
+            self.fail(fixed_size_failure(size, len(b), type_name))
         return b
 
     def decode_string_definite(self) -> str:
@@ -1200,9 +1206,12 @@ def decode_sparse_keyed(
     The map may be definite or indefinite. Each key is read with
     ``decodeWord``; a repeated key fails, a key for which ``decoder_by_key``
     returns ``None`` fails, and after the map every key in
-    ``required_fields`` must have been seen.
+    ``required_fields`` must have been seen. The failure texts are Haskell's:
+    ``show name`` of a ``TypeNameString`` is the bare name, each missing field is
+    ``show n <> ": " <> show k`` (the field name as a string literal).
 
-    Haskell: ``decodeSparseKeyed`` (Decoder.hs:1219-1280).
+    Haskell: ``decodeSparseKeyed`` (Decoder.hs:1219-1280), ``Show (TypeName a)``
+    (cardano-base cardano-base/src/Cardano/Base/Typeable.hs:20-23).
     """
     seen: set[int] = set()
     acc = initial
@@ -1211,10 +1220,10 @@ def decode_sparse_keyed(
         nonlocal acc
         k = d.decode_word()
         if k in seen:
-            d.fail(f"{name!r}: Duplicate field key {k}")
+            d.fail(f"{name}: Duplicate field key {k}")
         field = decoder_by_key(acc, k)
         if field is None:
-            d.fail(f"{name!r}: Unknown field key {k}")
+            d.fail(f"{name}: Unknown field key {k}")
         acc = field(d)
         seen.add(k)
 
@@ -1225,7 +1234,7 @@ def decode_sparse_keyed(
     else:
         while not d.decode_break_or():
             step()
-    missing = [f"{fname!r}: {k}" for k, fname in required_fields if k not in seen]
+    missing = [f"{show_string(fname)}: {k}" for k, fname in required_fields if k not in seen]
     if missing:
-        d.fail(f"{name!r}: Missing required field(s): " + ", ".join(missing))
+        d.fail(f"{name}: Missing required field(s): " + ", ".join(missing))
     return acc
