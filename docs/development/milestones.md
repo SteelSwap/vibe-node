@@ -877,6 +877,13 @@ Wave X, status close-outs for M7.3.1 (VNODE-532), M7.3.8 (VNODE-570) and M7.3.13
 | Haskell verdicts for the crafted generic-envelope mutations (block number, slot, previous hash, checkpoint) of M7.3.8a: no ledger-oracle op answers `validateHeader` on its own, so these tests are supporting only (the Haskell-adopted preview chain passing the envelope is the direct evidence) | M7.3.8a (S3a), with the oracle lane | VNODE-570 | [consensus subsystem](subsystems/consensus.md#header-validation-m738a) "Header validation (m7.3.8a)" evidence; [consensus gaps](../specs/gaps/consensus.md) "header validation has no Byron `TipInfoIsEBB` rules" | an op in a pinned ledger-oracle image (Elder's image order), or the devnet row above |
 | CPH-M1 (no `blockMatchesHeader` on the receive path): stays open on `m7.3.8.toml`. The library is done for Shelley-based and Byron blocks; the call sites are the wave H row "Receive-path body check (CPH-M1) and the BBODY body-size check" above | M7.7.9 blockfetch-client, M7.4.22 bbody-ledgers-api | VNODE-646 comment | `docs/status/m7.3.8.toml` summary | those modules call `block_matches_header` / BBODY |
 
+Wave X, M7.5.5b builtins-crypto, the Ed25519 half of the card's follow-ups (VNODE-467, branch `m7.5.5d-uplc-ed25519-corpus`; CRYPTO-9 is already closed). The uplc fork's `verifyEd25519Signature` gives the IOG libsodium `dbb48cce` verdict on all 103,110 cases of M7.1.2's corpus and, as programs, under every variant A to G (`packages/vibe-cardano/tests/plutus/test_ed25519_builtin_haskell_corpus.py`); no fork patch was needed. `docs/status/m7.5.5b.toml` stays *merged*; these items stay held.
+
+| Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
+|---|---|---|---|---|
+| pyblst built against blst 0.3.15, the version cardano-node 11.2.4 links (its wheel bundles 0.3.16): the pin is approved, but it needs a new pyblst fork | M7.5.5b builtins-crypto (S5), uplc fork lane | VNODE-467, comment of 2026-12-23 | `subsystems/plutus.md` "Held for later (S5)"; `library-audit.md` "Plutus crypto bindings"; `docs/status/m7.5.5b.toml` | Elder approves the pyblst fork, and the uplc fork pins it |
+| `blsDeserialize` for the cardano-base serde vectors (strict xfail; no 11.2.4 builtin decodes an uncompressed point) | M7.5.5b builtins-crypto (S5) | VNODE-467 | `subsystems/plutus.md` "Held for later (S5)"; `docs/status/m7.5.5b.toml` | pyblst or the fork gains `blst_p{1,2}_deserialize` |
+
 ---
 
 ## Acceptance Criteria
