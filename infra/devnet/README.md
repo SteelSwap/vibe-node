@@ -550,6 +550,17 @@ A `docker run`/`create` cannot claim another project: the wrapper's own
 `--label` comes last in docker's reading, after any `--label-file`, and a
 `--label` naming another project is refused.
 
+**Pinned `vibe-devnet-init` builds (frozen Haskell evidence).** A record frozen
+from a devnet-init container names that image's ID, and the evidence gate
+(m7.0.15, `tests/conformance/test_evidence_gate.py`) accepts it only when the
+ID is pinned here. The build must come from the pinned haskell-oracle base
+(`infra/haskell-oracle/README.md`); the capture scripts record both IDs and
+check that the base's layers are a prefix of the build's (`images.json`).
+
+| Arch | `vibe-devnet-init:11.2.4` image ID | haskell-oracle base | Built by | Records frozen from it |
+|---|---|---|---|---|
+| arm64 | `sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1` | `sha256:66690566d32fb64989f0a1747fa7db48222e9764daf6ff72b5bab7bd3a3c5496` (containerd store) | a local build outside the slots (containerd image store, created 2026-12-22T00:27Z); its five layers start with the base's three. It holds the release's `cardano-node` 11.2.4, `cardano-cli` 11.7.0.0 and `db-analyser` (git rev `206291115de9cc2c6661827e60748468062f421b`) | `tests/conformance/vectors/consensus/praos-header-replay-preview/` (`replay.meta.json`; m7.3.9b, VNODE-683), `praos-header-replay-preview-pv11-cut/`, `praos-header-replay-preview-pv11-tip/`, `praos-header-replay/chain.json` (m7.3.9b); `tests/conformance/vectors/network/n2c_cli.meta.json`, `n2c_cli_vibe.json` (m7.8.1c); `tests/conformance/vectors/node/genesis/errors.json` (m7.3.7); `tests/conformance/vectors/serialization/preview-history/summary.json` |
+
 **Image tags and `--require-image-commit`.** Three images are built from the
 repo's own tree: `vibe-devnet-vibe-node` and `vibe-devnet-tests` (the compose
 services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`,

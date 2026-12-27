@@ -867,6 +867,7 @@ Wave R2, M7.3.9b part 3.9b, the PV 11 preview tail (VNODE-683, branch `m7.3.9b-p
 | Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |
 |---|---|---|---|---|
 | No verdict: the replay across the PV 10 to PV 11 enactment, where header majors interleave (first major 11 at slot 109,853,590, block 4,200,964, hash `4c7dd0a5…c4ae`, epoch 1271; last major 10 at slot 114,562,573, epoch 1325). It needs a ledger run of about 21M to 25M slots from the 89,771,093 db-analyser snapshot. It changes no verdict: the replay harness has no protocol-version-dependent check (the envelope's `ObsoleteNode` is M7.3.8's) | M7.3.9b (S3a) | VNODE-683 | `subsystems/consensus.md` 3.9b (a) on the PV 11 preview tail | Elder wants the enactment window replayed (a ledger run with preprod stopped) |
+| EVID-4 provenance of the two PV 11 windows: `praos-header-replay-preview-pv11-cut/` and `-pv11-tip/` have no `*meta.json` record yet (their `summary.json` names the e4 oracle and the now-pinned `vibe-devnet-init:11.2.4`, but the `header_state_*.cbor`, `views.oracle.json` and README beside it are covered by no record). The preview window got its `replay.meta.json` in the wave R2 catch-up; the same record for these two is held, as it changes no verdict against Haskell | M7.3.9b (S3a) | VNODE-683 | this row; `tests/conformance/vectors/consensus/praos-header-replay-preview/replay.meta.json` (the shape to copy) | the m7.0.15 evidence gate (EVID-4) lands, or the coordinator schedules it |
 
 ---
 
