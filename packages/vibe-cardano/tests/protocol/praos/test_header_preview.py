@@ -52,6 +52,7 @@ from vibe.cardano.protocol.praos.header import (
     mk_header,
     signable_representation,
 )
+from vibe.tools.conformance.divergences import PendingEvidence
 
 from . import header_corpus as hc
 
@@ -305,6 +306,7 @@ def test_preview_history_oracle_sample_is_vibes() -> None:
     assert ph.sample_digest(bad) != digest
 
 
+@pytest.mark.oracle  # the preview ImmutableDB is outside the repository (m7.0.15)
 @needs_preview_db
 def test_preview_history_oracle_sample_rebuilt_from_the_db() -> None:
     """With the DB: each sample row's bytes, and vibe's whole-transaction decoders on them."""
@@ -329,12 +331,13 @@ def test_preview_history_oracle_sample_rebuilt_from_the_db() -> None:
     assert n == len(SAMPLE)
 
 
-@pytest.mark.skip(
-    reason="VNODE-534: block_txids oracle op not built (Haskell's TxId for every one of the "
-    "history's transactions; the frozen sample covers the oracle_sample rows)"
-)
 def test_preview_history_every_txid_is_haskells() -> None:
     """Haskell's TxIds over the whole history equal vibe's ``txids_sha256``, per era."""
+    if "oracle_full" not in SUMMARY:  # pending evidence (m7.0.15): runs once it is frozen
+        raise PendingEvidence(
+            "VNODE-534: block_txids oracle op not built (Haskell's TxId for every one of the "
+            "history's transactions; the frozen sample covers the oracle_sample rows)"
+        )
     oracle_full = SUMMARY["oracle_full"]
     for era, d in SUMMARY["vibe"]["eras"].items():
         assert oracle_full["eras"][era]["txids_sha256"] == d["txids_sha256"]
