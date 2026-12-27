@@ -1,0 +1,144 @@
+{
+  "control": {
+    "linear_vs_recorded": {
+      "all": {
+        "chain_equal": true,
+        "tip_equal": true
+      },
+      "p1": {
+        "chain_equal": true,
+        "tip_equal": true
+      },
+      "p12": {
+        "chain_equal": true,
+        "tip_equal": true
+      },
+      "p13": {
+        "chain_equal": true,
+        "tip_equal": true
+      },
+      "p2": {
+        "chain_equal": true,
+        "tip_equal": true
+      },
+      "p23": {
+        "chain_equal": true,
+        "tip_equal": true
+      },
+      "p3": {
+        "chain_equal": true,
+        "tip_equal": true
+      }
+    },
+    "restart_invalid": {
+      "differs": 8,
+      "same": 64
+    },
+    "restart_tip": {
+      "other_tip": 73,
+      "same_tip": 307
+    },
+    "restart_tip_differs": [
+      "invalid_body/p13/all/4",
+      "tie/all/p1/3",
+      "tie/all/p1/4",
+      "tie/all/p1/5",
+      "tie/all/p12/3",
+      "tie/all/p12/4",
+      "tie/all/p12/5",
+      "tie/all/p13/1",
+      "tie/all/p13/3",
+      "tie/all/p2/1",
+      "tie/all/p23/1",
+      "tie/all/p23/3",
+      "tie/all/p23/4",
+      "tie/all/p23/5",
+      "tie/all/p3/1",
+      "tie/all/p3/3",
+      "tie/all/p3/4",
+      "tie/all/p3/5",
+      "tie/p1/all/1",
+      "tie/p1/all/2",
+      "tie/p1/p13/1",
+      "tie/p1/p13/2",
+      "tie/p1/p2/1",
+      "tie/p1/p23/1",
+      "tie/p1/p23/3",
+      "tie/p1/p23/4",
+      "tie/p1/p23/5",
+      "tie/p1/p3/1",
+      "tie/p1/p3/3",
+      "tie/p1/p3/4",
+      "tie/p12/all/1",
+      "tie/p12/all/2",
+      "tie/p12/p1/1",
+      "tie/p12/p13/1",
+      "tie/p12/p13/2",
+      "tie/p12/p2/1",
+      "tie/p12/p23/1",
+      "tie/p12/p23/3",
+      "tie/p12/p23/4",
+      "tie/p12/p23/5",
+      "tie/p12/p3/1",
+      "tie/p12/p3/3",
+      "tie/p12/p3/4",
+      "tie/p13/all/4",
+      "tie/p13/p1/3",
+      "tie/p13/p1/4",
+      "tie/p13/p1/5",
+      "tie/p13/p12/3",
+      "tie/p13/p12/4",
+      "tie/p13/p12/5",
+      "tie/p13/p2/1",
+      "tie/p13/p23/1",
+      "tie/p13/p23/3",
+      "tie/p13/p23/4",
+      "tie/p13/p23/5",
+      "tie/p13/p3/1",
+      "tie/p13/p3/3",
+      "tie/p13/p3/4",
+      "tie/p13/p3/5",
+      "tie/p2/p23/1",
+      "tie/p2/p3/1",
+      "tie/p23/all/2",
+      "tie/p23/p1/2",
+      "tie/p23/p12/2",
+      "tie/p23/p13/2",
+      "tie/p23/p3/1",
+      "tie/p23/p3/3",
+      "tie/p3/all/2",
+      "tie/p3/p1/2",
+      "tie/p3/p1/5",
+      "tie/p3/p12/2",
+      "tie/p3/p12/5",
+      "tie/p3/p13/2"
+    ]
+  },
+  "counts": {
+    "duplicate": 7,
+    "interleaved": 1,
+    "interleaved_reverse": 1,
+    "invalid_body": 59,
+    "invalid_first": 21,
+    "invalid_kes": 59,
+    "linear": 7,
+    "pair": 42,
+    "reverse": 7,
+    "tie": 176
+  },
+  "fixture": "devnet-conway-forks",
+  "fixture_sha256": {
+    "blocks.bin": "8f216d818459e353e4acc64d39ebe579647248827a8bb8e7318c294ee0561c67",
+    "blocks.json": "669c6d0f54e44181743f45af515157d59acff19b17359bcf878e3275229c27cd",
+    "chains.json": "79cb81789c05bdb42286f90e089e1d5e1e04f60c1c301d4f55c776a0f64e5b5d",
+    "forks.json": "343a9b17af898b615ab749fcf66508af8b809f642b1457f1a5b94cbdff962045"
+  },
+  "k": 5,
+  "oracle": {
+    "image_id": "sha256:56c884a4f9039bd6bbd31a7f7c1dddc2b70a1bb34a7a079ebf74378bf1d5b900",
+    "target": "cardano-node 11.2.4"
+  },
+  "scenarios": 380,
+  "scenarios_sha256": "7ea1654a18a013277e957b5e4800b7068ccb8a0305c625e899802503e8242837",
+  "steps": 3097
+}

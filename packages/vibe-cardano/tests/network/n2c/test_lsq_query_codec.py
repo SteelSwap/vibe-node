@@ -1363,6 +1363,23 @@ CONWAY_MSG_QUERY = "8203" + "8200" + "8200" + "8206"
 GOV_HEADS = ("821819", "82181a", "84181b", "82181f", "821827")
 
 
+def _sent_payloads(record: object) -> list[str]:
+    """The client-sent payloads of one capture row.
+
+    ``n2c_cli.jsonl`` (``infra/ledger-oracle/scripts/n2c_cli_capture.py``) records each
+    cardano-cli command as ``{id, argv, connections: [{sdus: [{dir, payload_hex}]}]}``;
+    a ``sent_hex`` row is the older one-message form.
+    """
+    if not isinstance(record, dict):
+        return []
+    sent = [record["sent_hex"]] if isinstance(record.get("sent_hex"), str) else []
+    for conn in record.get("connections") or ():
+        for sdu in conn.get("sdus") or ():
+            if sdu.get("dir") == "c2s" and isinstance(sdu.get("payload_hex"), str):
+                sent.append(sdu["payload_hex"])
+    return sent
+
+
 def _cli_gov_queries() -> list[tuple[str, bytes]]:
     """The Conway governance ``MsgQuery`` messages in the cardano-cli captures, if any."""
     import json
@@ -1376,27 +1393,34 @@ def _cli_gov_queries() -> list[tuple[str, bytes]]:
             if not line.strip():
                 continue
             record = json.loads(line)
-            sent = record.get("sent_hex") if isinstance(record, dict) else None
-            if not isinstance(sent, str) or not sent.startswith(CONWAY_MSG_QUERY):
-                continue
-            inner = sent[len(CONWAY_MSG_QUERY) :]
-            while inner.startswith("8209"):  # GetCBOR (Query.hs:846)
-                inner = inner[4:]
-            if inner.startswith(GOV_HEADS):
-                found.append((f"{path.name}:{record.get('step', '?')}", bytes.fromhex(sent)))
+            for sent in _sent_payloads(record):
+                if not sent.startswith(CONWAY_MSG_QUERY):
+                    continue
+                inner = sent[len(CONWAY_MSG_QUERY) :]
+                while inner.startswith("8209"):  # GetCBOR (Query.hs:846)
+                    inner = inner[4:]
+                if inner.startswith(GOV_HEADS):
+                    step = record.get("id", record.get("step", "?"))
+                    found.append((f"{path.name}:{step}", bytes.fromhex(sent)))
     return found
 
 
 def test_cardano_cli_governance_queries_round_trip() -> None:
     """Each governance query cardano-cli 11.2.4 sent decodes in vibe and re-encodes byte for byte.
 
-    The bytes are recorded against the 2-Haskell-node Conway devnet by the
-    M7.8.17 capture (``conway query drep-state``, ``drep-stake-distribution``,
-    ``committee-state``, ``proposals``); this skips until that capture exists.
+    The bytes are cardano-cli 11.7.0.0's against a cardano-node 11.2.4 Conway chain,
+    frozen by the M7.8.17a capture in ``n2c_cli.jsonl`` (``query-drep-state-all``,
+    ``query-drep-stake-distribution-all``, ``query-committee-state``,
+    ``query-proposals-all``).
     """
     captured = _cli_gov_queries()
-    if not captured:
-        pytest.skip("no cardano-cli governance MsgQuery capture yet (M7.8.17 devnet item)")
+    labels = {label.split(":", 1)[1] for label, _ in captured}
+    assert {
+        "query-drep-state-all",
+        "query-drep-stake-distribution-all",
+        "query-committee-state",
+        "query-proposals-all",
+    } <= labels, labels
 
     def decode_msg_query(d: object) -> q.Query:
         d.decode_list_len_of(2)  # type: ignore[attr-defined]
