@@ -1,10 +1,14 @@
 module = "m7.2.1"
 vnode = "VNODE-444"
 pr = 202
-state = "merged"
+state = "verified"
 closes = ["STOR-IV-16"]
-summary = "ImmutableDB on-disk format in Haskell's layout: chunk geometry (10·k slots from the first era, EBB at relative slot 0), primary and secondary index codecs and file functions, the file-backed Index, the OpenState and impl skeletons for 2.2-2.4, and the fs-api IO HasFS. Every primary and secondary file of five Haskell-written preview chunks decodes and re-encodes byte-identical; CRC-32 and the blake2b-256 header hash match all 892 entries."
+summary = "ImmutableDB on-disk format in Haskell's layout: chunk geometry (10·k slots from the first era, EBB at relative slot 0), primary and secondary index codecs and file functions, the file-backed Index, the OpenState and impl skeletons for 2.2-2.4, and the fs-api IO HasFS. Every primary and secondary file of five Haskell-written preview chunks decodes and re-encodes byte-identical; CRC-32 and the blake2b-256 header hash match all 892 entries. In preprod chunk 00000 as cardano-node 11.2.4 wrote it, read as validateChunk reads it (readAllEntries with IsEBB, Validation.hs:395), the genesis EBB's entry is EBB (EpochNo 0), the 10 later entries are slots, the file re-encodes byte-identical, and chunkSlotForBoundaryBlock (Layout.hs:206-214) maps the EBB to relative slot 0 of chunk 0, which Haskell's primary index fills with that entry."
 
 [[evidence]]
 label = "Fixture tests over 5 Haskell-written preview chunk triples (892 blocks): byte-identical index round trips, CRC and header-hash checks"
 url = "https://github.com/SteelSwap/vibe-node/pull/202"
+
+[[evidence]]
+label = "preprod chunk 00000 (cardano-node 11.2.4): the genesis EBB's secondary entry is an EpochNo at relative slot 0"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/immutable_db/test_secondary.py"
