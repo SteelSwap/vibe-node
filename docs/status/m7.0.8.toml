@@ -1,6 +1,22 @@
 module = "m7.0.8"
 vnode = "VNODE-488"
 pr = 166
-state = "merged"
+state = "verified"
 closes = []
-summary = "Ledger oracle: a Haskell program linking the exact cardano-node 11.2.4 libraries (frozen build plan, GHC 9.6.7) answers strict decodes and original-bytes hashes over JSON lines; Python client vibe.tools.oracle.ledger."
+summary = "Ledger oracle: a Haskell program linking the exact cardano-node 11.2.4 libraries (frozen build plan, GHC 9.6.7) answers strict decodes and original-bytes hashes over JSON lines; Python client vibe.tools.oracle.ledger. Verified (wave V): its acceptance tests (95) pass with --require-oracles on the pinned e7 image (sha256:47a3d1a8) and the pinned toolbox (sha256:66690566). Every consensus golden of the decode kinds and each era's tx.cbor decode in their era; disk and N2N codecs give one block hash; GenTx txIds equal the GenTxId goldens (Shelley-based eras), Dijkstra's hashTx equals hashtx.hex, HeaderHash_Byron equals the Byron block hash (the Shelley-based HeaderHash goldens are mkDummyHash 0); on 1,018 Conway-tx mutations (17 short-signature-class, 1,000 seeded) verdict and txid equal cardano-cli 11.7.0.0 (the 11.2.4 release's CLI); 11-field, 9-field and indefinite headers are rejected at decoder versions 9 to 11 (indefinite accepted from 12); --version matches the release notes. The run is frozen with image IDs and input SHA-256s and checked offline."
+
+[[evidence]]
+label = "frozen acceptance run: 82 decode answers and 1,018 oracle/cardano-cli verdicts, pinned e7 and toolbox image IDs, input SHA-256s (tests/conformance/vectors/oracle-decode/meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/oracle-decode/meta.json"
+
+[[evidence]]
+label = "offline check of the frozen run against vendor/ and each acceptance claim"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_ledger_oracle_decode_vectors.py"
+
+[[evidence]]
+label = "the oracle's acceptance tests (oracle-marked; 95 passed with --require-oracles on e7, 2026-12-26)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_ledger_oracle_decode.py"
+
+[[evidence]]
+label = "PR: the ledger oracle"
+url = "https://github.com/SteelSwap/vibe-node/pull/166"

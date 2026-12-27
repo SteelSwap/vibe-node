@@ -26,7 +26,11 @@ decoders.
 reader can check them without opening the freeze file. `ledger-oracle
 --version` prints the versions the solver actually linked (cabal's
 `VERSION_<pkg>` macros); `tests/conformance/test_ledger_oracle_decode.py`
-compares them with the release notes.
+compares them with the release notes. That test's whole run (goldens, header
+list lengths, the cardano-cli cross-check) is frozen in
+`tests/conformance/vectors/oracle-decode/` by
+`python -m vibe.tools.oracle.decode_vectors` (`--check` re-runs it) and
+checked offline by `tests/conformance/test_ledger_oracle_decode_vectors.py`.
 
 ouroboros-consensus 5.5.0.0 is a single package with public sublibraries; the
 former `ouroboros-consensus-cardano` and `ouroboros-consensus-protocol`
