@@ -176,6 +176,13 @@ infra/devnet/devnet-run --purpose "m7.7.8 chain-sync client pcap" --duration 20m
 infra/devnet/devnet-run --purpose "M7.2.11b metrics scrape" --duration 20m \
     -- infra/devnet/scripts/metrics_scrape.sh
 
+# The m7.5.8 cost-model governance run (PV 11 hard fork, then a costModels
+# ParameterChange, with minting scripts before and after; vibe-node takes no part).
+# Every result is a GOVREC line on the console: tee it, then freeze it with
+# infra/devnet/scripts/freeze_cost_model_governance.py --log <console>:
+infra/devnet/devnet-run --purpose "m7.5.8 cost-model governance" --duration 40m \
+    -- infra/devnet/scripts/cost_model_governance.sh
+
 # The m7.0.14 power-loss cycles: the Haskell control first, then vibe (LazyFS):
 infra/devnet/devnet-run --purpose "m7.0.14 power loss" --duration 4h \
     -- env MODE=power-loss SERVICE=haskell-relay CYCLES=50 infra/devnet/scripts/killcycle.sh
@@ -1383,7 +1390,7 @@ runs are in `results/m7.0.14/`.
 
 | Path | What it is |
 |---|---|
-| `docker-compose.yml` | `devnet-init`, `haskell-node-1`, `haskell-node-2`, `vibe-node` (profile `vibe`), `devnet-tests` (profile `tests`), `vibe-uv-standin` (profile `standin`, the `uv run` wrapper shape for the memory sampler's proof; a keyless relay on port 3001), `tipmon` (profile `monitor`, the tip monitor), `vibe-relay` (profile `vibe-relay`, the keyless vibe-node for the kill cycles), `probe` (profile `probe`) |
+| `docker-compose.yml` | `devnet-init`, `haskell-node-1`, `haskell-node-2`, `vibe-node` (profile `vibe`), `devnet-tests` (profile `tests`), `vibe-uv-standin` (profile `standin`, the `uv run` wrapper shape for the memory sampler's proof; a keyless relay on port 3001), `tipmon` (profile `monitor`, the tip monitor), `vibe-relay` (profile `vibe-relay`, the keyless vibe-node for the kill cycles), `gov-runner` (profile `governance`, the m7.5.8 governance runner), `probe` (profile `probe`) |
 | `Dockerfile.init` | the toolbox image plus `python3`, for `init_env.py` and the probe |
 | `Dockerfile.vibe-node` | the vibe-node image (pinned base images; the entrypoint runs the venv's python directly) and the `devnet-tests` stage |
 | `devnet-run`, `lib/host-run.sh` | the lock wrapper (local half and host half) |
@@ -1402,6 +1409,7 @@ runs are in `results/m7.0.14/`.
 | `scripts/tipmon-check.sh` | the tip monitor's verification phases (control, partition, stop-vibe, freeze) and the m7.0.7b acceptance checks |
 | `scripts/tipmon-capture.sh` | records the chain-sync follower's transcripts from the devnet's nodes and smokes the monitor (m7.0.7b) |
 | `results/m7.0.7/` | recorded tip-monitor summaries from the devnet (no host details) |
+| `scripts/cost_model_governance.{sh,py}`, `scripts/freeze_cost_model_governance.py` | the m7.5.8 (PLU-9) run: a PV 11 hard fork and a `costModels` `ParameterChange` through Conway governance, with minting scripts before and after, printed as `GOVREC` lines; the freezer writes them to `tests/conformance/vectors/plutus/cost-model-governance/` |
 
 ## Troubleshooting
 
