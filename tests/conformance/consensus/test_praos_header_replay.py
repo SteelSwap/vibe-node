@@ -46,6 +46,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
@@ -611,6 +612,37 @@ def test_preview_evidence_mutation_is_caught() -> None:
         != (PRAOS_FIXTURES / "praos_state_89735034.cbor").read_bytes()
     )
     assert hashlib.sha256(bytes(raw)).hexdigest() != c["vibe_sha256"]
+
+
+#: A pin row of an infra README's image table: arch, then the (containerd) image ID.
+_PIN_ROW = re.compile(r"^\| (?:amd64|arm64) \| `(sha256:[0-9a-f]{64})`", re.MULTILINE)
+
+
+def test_preview_replay_meta_names_the_summarys_pinned_images() -> None:
+    """EVID-4 (m7.3.9b, VNODE-683): ``replay.meta.json``, the hand-written provenance
+    record of the preview evidence (``--freeze-live`` rewrites ``summary.json`` and
+    leaves it alone), names the images ``summary.json`` recorded. The chain image is
+    pinned in ``infra/devnet/README.md``, its base in ``infra/haskell-oracle/README.md``
+    and the oracle in the ledger oracle's ``PINNED_IMAGES``. A re-freeze with another
+    image fails here until the record follows it. The record covers every other file.
+    """
+    from vibe.tools.oracle.ledger import PINNED_IMAGES
+
+    meta = json.loads((EVIDENCE["preview"] / "replay.meta.json").read_text())
+    s = _summary("preview")
+    chain, oracle = meta["chain_image"], meta["oracle"]
+    assert (chain["image"], chain["image_id"]) == (
+        s["chain_image"]["image"],
+        s["chain_image"]["image_id"],
+    )
+    assert (oracle["image_id"], oracle["ops"]) == (s["oracle"]["image_id"], s["oracle"]["ops"])
+    assert chain["image_id"] in _PIN_ROW.findall((REPO / "infra/devnet/README.md").read_text())
+    base_pins = _PIN_ROW.findall((REPO / "infra/haskell-oracle/README.md").read_text())
+    assert chain["base_image_id"] in base_pins
+    assert oracle["image_id"] in {p.manifest_digest for p in PINNED_IMAGES}
+    covered = {*meta["covers"], "replay.meta.json"}
+    for f in EVIDENCE["preview"].iterdir():
+        assert re.sub(r"_\d+\.cbor$", "_<slot>.cbor", f.name) in covered, f.name
 
 
 #: The header on the epoch-1500 candidate-nonce cut-off slot
