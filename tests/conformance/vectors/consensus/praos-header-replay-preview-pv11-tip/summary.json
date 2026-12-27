@@ -1,0 +1,174 @@
+{
+  "chain_image": {
+    "image": "vibe-devnet-init:11.2.4",
+    "image_id": "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1"
+  },
+  "checkpoints": [
+    {
+      "bytes": 16594,
+      "epoch": 1520,
+      "haskell_sha256": "834ac2f926d4bd9c44e2e1a530a0f3e45becc597c295230ef9dc8b923b42c9f7",
+      "role": "start",
+      "slot": 131328027,
+      "snapshot": "131328027_db-analyser",
+      "vibe_sha256": "834ac2f926d4bd9c44e2e1a530a0f3e45becc597c295230ef9dc8b923b42c9f7",
+      "vibe_source": "decode"
+    },
+    {
+      "bytes": 16625,
+      "epoch": 1521,
+      "haskell_sha256": "6bec14b4e3c7bf7458d6e7d53258d1308c101dff9c6d76a53b87d4a6f79726ba",
+      "role": "checkpoint",
+      "slot": 131414402,
+      "snapshot": "131414402_db-analyser",
+      "vibe_sha256": "6bec14b4e3c7bf7458d6e7d53258d1308c101dff9c6d76a53b87d4a6f79726ba",
+      "vibe_source": "replay"
+    },
+    {
+      "bytes": 16625,
+      "epoch": 1522,
+      "haskell_sha256": "9a2ccec525f48d216de5015e6e221de25119945e9676403ed08c625e01ca235d",
+      "role": "checkpoint",
+      "slot": 131500828,
+      "snapshot": "131500828_db-analyser",
+      "vibe_sha256": "9a2ccec525f48d216de5015e6e221de25119945e9676403ed08c625e01ca235d",
+      "vibe_source": "replay"
+    },
+    {
+      "bytes": 16656,
+      "epoch": 1523,
+      "haskell_sha256": "0d68202caf7233bdb7db524ab8d80d0433fc133c20b26acdde3f5d48e1bba940",
+      "role": "checkpoint",
+      "slot": 131587257,
+      "snapshot": "131587257_db-analyser",
+      "vibe_sha256": "0d68202caf7233bdb7db524ab8d80d0433fc133c20b26acdde3f5d48e1bba940",
+      "vibe_source": "replay"
+    },
+    {
+      "bytes": 16718,
+      "epoch": 1523,
+      "haskell_sha256": "71754f231ab1cb370741cb8bb304431da3067c8c3d0bd3cc131a9c85c40f28d9",
+      "role": "final",
+      "slot": 131648911,
+      "snapshot": "131648911_db-analyser",
+      "vibe_sha256": "71754f231ab1cb370741cb8bb304431da3067c8c3d0bd3cc131a9c85c40f28d9",
+      "vibe_source": "replay"
+    }
+  ],
+  "chunks": [
+    30400,
+    30474
+  ],
+  "epoch_length": 86400,
+  "epochs": [
+    1520,
+    1521,
+    1522,
+    1523
+  ],
+  "eras": [
+    6
+  ],
+  "first": {
+    "block_no": 4985322,
+    "hash": "4f9378a45835d33aa7f875b94f5b1c4cbe2f3494627235ded0ae8d309f4cc36c",
+    "slot": 131328041
+  },
+  "generator": "python -m vibe.tools.oracle.praos_header_replay_vectors --freeze-live",
+  "header_protocol_versions": {
+    "11.0": 950,
+    "11.1": 196,
+    "11.2": 1659,
+    "11.264514": 47,
+    "11.5521473": 21,
+    "11.5619777": 30,
+    "11.5734465": 427,
+    "11.5849153": 188,
+    "11.6": 4074,
+    "11.65": 8,
+    "11.67": 152,
+    "11.69": 522,
+    "11.7": 634,
+    "12.0": 11,
+    "12.786448": 3792
+  },
+  "headers": 12711,
+  "last": {
+    "block_no": 4998032,
+    "hash": "c7a517e1d4c573e30473b619975c47a36e3bd8975bf4741cf4bf1672ced970b7",
+    "slot": 131648911
+  },
+  "network": "preview",
+  "nonce_cutoffs": {
+    "epochs": [
+      {
+        "cutoff_slot": 131379840,
+        "epoch": 1520,
+        "nearest": [
+          {
+            "distance": -6,
+            "hash": "b16aaced2cf6c8f53b96ad736c99a6790a2658a03dde61f02127f65760b04338",
+            "slot": 131379834
+          }
+        ]
+      },
+      {
+        "cutoff_slot": 131466240,
+        "epoch": 1521,
+        "nearest": [
+          {
+            "distance": 12,
+            "hash": "751b01752d75665a639938c6e57ac63f074ef1b80a6ee967afb949b7a5b08826",
+            "slot": 131466252
+          }
+        ]
+      },
+      {
+        "cutoff_slot": 131552640,
+        "epoch": 1522,
+        "nearest": [
+          {
+            "distance": 6,
+            "hash": "a89cefc531bbe95b46ee91abe5b707d64b9c97be7f7af9bcf3e3c5877fa5a555",
+            "slot": 131552646
+          }
+        ]
+      },
+      {
+        "cutoff_slot": 131639040,
+        "epoch": 1523,
+        "nearest": [
+          {
+            "distance": -8,
+            "hash": "82676ec99abbf55678e00c72e583bfe62c0ee6f4605265cf0e31779f4ab0ca7f",
+            "slot": 131639032
+          }
+        ]
+      }
+    ],
+    "window": 34560
+  },
+  "oracle": {
+    "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+    "ops": [
+      "load_snapshot",
+      "tick",
+      "protocol_ledger_view"
+    ],
+    "target": "cardano-node 11.2.4"
+  },
+  "rejections": 0,
+  "seconds": {
+    "load": 19.9,
+    "oracle_views": 847.9,
+    "replay": 14.1
+  },
+  "validated": 12711,
+  "views_per_snapshot": {
+    "131328027_db-analyser": 3197,
+    "131414402_db-analyser": 3285,
+    "131500828_db-analyser": 3258,
+    "131587257_db-analyser": 2970,
+    "131648911_db-analyser": 1
+  }
+}
