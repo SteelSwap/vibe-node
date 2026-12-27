@@ -133,7 +133,7 @@ def raw_item(d: Decoder) -> bytes:
     """One well-formed CBOR item (RFC 8949), as its original bytes; content judged by the era decoders.
 
     Not cborg ``decodeTerm``: Haskell slices each part with ``withSlice`` over
-    the era's typed part decoder (I:254-262; Alonzo/BlockBody/Internal.hs:216-260),
+    the era's typed part decoder (I:258-265; Alonzo/BlockBody/Internal.hs:222-232),
     and the witness decoder reads Plutus ``Data`` with plutus-core
     ``decodeData``, whose ``decodeBoundedBigInteger`` takes a bignum over an
     indefinite byte string (plutus 261766ad ``PlutusCore/Data.hs:232-246``).

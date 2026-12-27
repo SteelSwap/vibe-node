@@ -10,9 +10,9 @@ bytes that Haskell's era decoders accept.
 
 Haskell takes each part of a block body with ``withSlice`` over the era's
 typed part decoders (cardano-ledger 8af7a3a9,
-``Shelley/BlockBody/Internal.hs:253-291``,
-``Alonzo/BlockBody/Internal.hs:216-260``), and ``extractTx`` (consensus
-88ae3dbc ``Shelley/Ledger/Forge.hs:88-89``) reads no CBOR at all. So the
+``Shelley/BlockBody/Internal.hs:258-265``,
+``Alonzo/BlockBody/Internal.hs:222-232``), and ``extractTx`` (consensus
+88ae3dbc ``Shelley/Ledger/Forge.hs:78-79``) reads no CBOR at all. So the
 slice extent is RFC 8949 well-formedness (``block_body._skip``) and content
 is judged by the era part decoders, never by ``decodeTerm``.
 
@@ -179,6 +179,42 @@ def test_raw_tx_parts_still_refuses_a_cut_item() -> None:
     for cut in (CHUNKED_BIG[:-1], CHUNKED_BIG[:10]):
         with pytest.raises(DecoderError, match="end of input"):
             decode_full(Version(9), "Data", RAW_TX_PARTS.wits, cut)
+
+
+def test_strict_disk_decode_accepts_the_block() -> None:
+    """The verdict path agrees with the oracle's ``disk-block`` ok: the era part decoders read it."""
+    from vibe.cardano.serialization import cardano_block as cb
+
+    lb.register_block_decoders()
+    blk, value = decode_full(Version(0), "CardanoBlock", cb.decode_disk_block_strict, DISK)
+    assert blk.raw == ERA_BLOCK
+    assert hashlib.blake2b(value.block_header.memo.original_bytes, digest_size=32).hexdigest() == (
+        HEADER_HASH
+    )
+    assert value.block_body.abb_tx_wits == _block().block_body.abb_tx_wits
+
+
+def test_every_raw_part_slices_without_judging_content() -> None:
+    """Body, witnesses and auxiliary data alike: well-formedness only, as ``_skip`` (m7.1.12c review).
+
+    ``c2 5f 41 05 ff`` is well-formed and refused by ``decodeTerm``; in the
+    auxiliary data it is content the era decoder refuses, not the slicer.
+    """
+    for parts in (
+        (CHUNKED_FIVE, b"\xa0", None),
+        (b"\xa0", CHUNKED_FIVE, None),
+        (b"\xa0", b"\xa0", CHUNKED_FIVE),
+    ):
+        seg = AlonzoSegWitTx.from_tx_bytes(_tx(*parts))
+        assert (seg.body, seg.wits, seg.aux_data) == parts
+        shelley = SegWitTx.from_tx_bytes(b"\x83" + parts[0] + parts[1] + (parts[2] or b"\xf6"))
+        assert (shelley.body, shelley.wits, shelley.aux_data) == parts
+        v = lb.era_version("Babbage")
+        group = b"".join(mk_alonzo_block_body([seg], v).segments())
+        raw = decode_full(v, "BlockBody", decode_alonzo_block_body, group)
+        assert (raw.abb_tx_bodies, raw.abb_tx_wits, raw.abb_tx_aux_data) == tuple(
+            (p,) for p in parts
+        )
 
 
 def test_get_header_of_the_raw_cardano_block() -> None:
