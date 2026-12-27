@@ -350,6 +350,23 @@ def _runner_threads() -> list[threading.Thread]:
     return [t for t in threading.enumerate() if t.name == "ChainDB.snapshotRunner"]
 
 
+def _assert_runner_cancelled(spy: Any, mine: set[threading.Thread]) -> None:
+    """``closeDB`` returned with the runner's cancel complete (``uninterruptibleCancel``).
+
+    The guarantee is the registry thread's outcome: ``cancel_thread`` waits for
+    it, as ``uninterruptibleCancel`` waits for the thread's result. The OS
+    thread itself exits a moment after that outcome is recorded, so its
+    ``is_alive()`` is checked only after a bounded ``join``: on a loaded
+    2-core runner the main thread can run before the runner's OS thread has
+    finished unwinding.
+    """
+    (runner,) = [t for t in spy.threads if t.thread_label == "ChainDB.snapshotRunner"]
+    assert runner._done.is_set(), "close_db returned before the runner's cancel completed"
+    for t in mine:
+        t.join(5)
+    assert not any(t.is_alive() for t in mine)
+
+
 def test_close_db_cancels_the_runner_inside_a_delay_and_abandons_its_request() -> None:
     """``closeDB`` runs ``cdbKillBgThreads`` before closing the databases (Impl.hs:430-466).
 
@@ -388,7 +405,7 @@ def test_close_db_cancels_the_runner_inside_a_delay_and_abandons_its_request() -
         assert snapshot_request_in_flight(q)
         impl.close_db(db.handle)
         assert spy.cancelled == LABELS  # the snapshot runner last
-        assert not any(t.is_alive() for t in mine)
+        _assert_runner_cancelled(spy, mine)
         assert not snapshot_request_in_flight(q)  # freed by the ``finally``
         stm.atomically(lambda tx: tx.write(gate_open, True))
         left: list[SnapshotRequest] = []
@@ -419,12 +436,14 @@ def test_close_db_cancels_a_waiting_runner_and_leaves_the_queue_undrained() -> N
     with with_registry() as reg:
         db, _ = _open(reg, sim, rng=random.Random(5))
         env = env_of(db)
+        spy = _SpyRegistry(reg)
+        env.cdb_registry = spy
         bg.launch_bg_tasks(env, sim.io())
         mine = set(_runner_threads()) - before
         assert len(mine) == 1
         q = env.cdb_ledger_db.snapshot_request_queue
         impl.close_db(db.handle)
-        assert not any(t.is_alive() for t in mine)
+        _assert_runner_cancelled(spy, mine)
         assert try_enqueue_snapshot_request(q, _request(env, sim, (4,)))
         assert snapshot_request_in_flight(q)
     assert _completed(sim) == 0 and sim.log.count(("write", (4,))) == 0
