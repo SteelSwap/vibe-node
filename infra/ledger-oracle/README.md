@@ -397,6 +397,18 @@ oracle tests, `test_e7_ops_oracle_live.py` (`block_txids`, `digests_ext`,
 state tests that run unpinned passed. The tests that need a pinned image
 skipped or (the three that check the pin) failed, as they must.
 
+With the pinned amd64 build (`sha256:b6c7702c…`, 2026-12-27; no
+`ALLOW_UNPINNED`), the same checks again give every frozen answer byte for
+byte: `block_vectors --check` (659 and the control; tx chain 379 and the
+control), both `replay_vectors --check`, `scripts_needed_haskell cases
+--check`, `scripts_needed_cases --check` and `chaindb_vectors --check` (380
+scenarios and the controls). The oracle tests all pass (32; the one skip is
+`test_hfc_summary_vectors.py`'s preview-state case, which needs a preview
+snapshot). `utxo_order_cases --check` differs on the one row of the finding
+below, and only there, equal with the unit IDs masked. The same run froze
+M7.4.6's block-tail cases (`BBODY_FREEZE=1`) and M7.4.23's tick-only
+boundaries (`HFPV11_FREEZE=1`) with this image.
+
 **Finding (cross-arch, m7.0.11c; owner M7.8.10's text row):**
 `utxo_order_cases --check` differs on one of its 23 cases, at both PVs:
 `plutus-upper-bound-past-horizon`, Haskell's `CollectErrors
