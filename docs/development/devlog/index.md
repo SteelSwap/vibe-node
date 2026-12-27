@@ -8,6 +8,10 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-27 — The snapshot runner serves the LedgerDB's queue](2026-12-27-m7-6-7c-snapshot-runner.md)** (M7.6.7c, VNODE-558)
+    - `snapshotRunner` is the ChainDB's fifth background thread: copy, a random delay, `SnapshotRequestDelayed`, write
+    - `intTryTakeSnapshot` is the LedgerDB's `tryTakeSnapshot`, then the request served at once
+    - Checked against Haskell's `LedgerSnapshots` model through a ChainDB over the frozen devnet chain
 - **[2026-12-26 — When the LedgerDB asks for a snapshot](2026-12-26-m7-6-4d-snapshot-policy.md)** (M7.6.4d, VNODE-730)
     - `SnapshotPolicy`, `defaultSnapshotPolicy` (Mithril's default), `sanityCheckSnapshotPolicyArgs` and the one-request `SnapshotRequestQueue`
     - `tryTakeSnapshot` selects immutable states and enqueues; the 6.7c runner will serve it
