@@ -301,13 +301,17 @@ tx() {
     k=("$E/utxo-keys/utxo$payer/utxo.skey" "$@")
     addr="$(addr_of "$payer")"
     txin="$(largest_txin "$addr")"
+    # Each step returns on failure: called as `if ! tx ...` (the hard-fork votes),
+    # errexit is off inside, and a failed submit must not report success.
+    [ -n "$txin" ] || return 1
     cli conway transaction build --tx-in "$txin" --change-address "$addr" "${a[@]}" \
-        --witness-override "${#k[@]}" --out-file "$W/$name.body" >/dev/null
+        --witness-override "${#k[@]}" --out-file "$W/$name.body" >/dev/null || return 1
     for f in "${k[@]}"; do sk+=(--signing-key-file "$f"); done
     cli conway transaction sign --tx-body-file "$W/$name.body" "${sk[@]}" \
-        --out-file "$W/$name.tx" >/dev/null
-    TXID="$(txid_of "$W/$name.tx")"
-    cli conway transaction submit --tx-file "$W/$name.tx" >/dev/null
+        --out-file "$W/$name.tx" >/dev/null || return 1
+    TXID="$(txid_of "$W/$name.tx")" || return 1
+    [ -n "$TXID" ] || return 1
+    cli conway transaction submit --tx-file "$W/$name.tx" >/dev/null || return 1
     log "$name: submitted $TXID"
 }
 wait_tx() {  # wait_tx TXID PAYER: until the change output is in the UTxO
