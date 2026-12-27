@@ -32,7 +32,7 @@ test_id = "tests/conformance/differential/block/test_block_differential.py::test
 finding = "CPH-4"
 owner_branch = "m7.3.13-hfc-apply-ext-ledger"
 raises = ["NotImplementedError"]
-note = "no vibe ExtLedgerState apply over the HFC yet; today the sink stops at protocol_info_cardano (m7.3.16), then needs m7.3.13 and the Shelley ledger (m7.4.22, m7.4.25)"
+note = "no vibe ExtLedgerState apply over the HFC yet: getHeader of the raw CardanoBlock works since m7.3.8e, and the sink now stops at the HFC tick's Conway era ledger (NotImplementedError naming m7.4.25-shelley-ledger-glue); it then needs the Shelley ledger (m7.4.22, m7.4.25)"
 
 [[divergence]]
 test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[valid-reapply]"
@@ -67,7 +67,7 @@ test_id = "tests/conformance/differential/block/test_block_differential.py::test
 finding = "CPH-4"
 owner_branch = "m7.3.13-hfc-apply-ext-ledger"
 raises = ["NotImplementedError"]
-note = "Haskell: BBODY InvalidBodyHashBBODY and WrongBlockBodySizeBBODY; vibe's BBODY (m7.4.22) gives the same failures, as text, on every case (test_bbody_differential.py); the sink is blocked as test_ledger_sink_verdicts[valid] (getHeader of a CardanoBlock, m7.3.8c, then the HFC apply)"
+note = "Haskell: BBODY InvalidBodyHashBBODY and WrongBlockBodySizeBBODY; vibe's BBODY (m7.4.22) gives the same failures, as text, on every case (test_bbody_differential.py); the sink is blocked as test_ledger_sink_verdicts[valid] (the HFC era ledger, m7.4.25; getHeader of a CardanoBlock landed in m7.3.8e)"
 
 [[divergence]]
 test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[foreign_body]"
