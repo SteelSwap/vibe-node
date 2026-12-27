@@ -97,3 +97,9 @@ Four other modules' status files moved in this wave, each re-checked offline.
   300 `isReachable`, 150 `isReachable` on inputs `ReachableSetup` never makes, 300
   `computePath`, 200 `maximalCandidates`) replay with Haskell's answer, and a deliberately
   wrong runner is caught on every one of them.
+- **M7.2.10 (the topology reader, VNODE-588, the topology half of RUN-12) is verified** on
+  the 89 topologies the 11.2.4 binary read (39 with traces, 50 refusals; 47 of the 50
+  refusal texts exact, the 3 aeson syntax texts strict xfails for M7.2.10c) and on the
+  devnet's local roots: 11.2.4 reads pool 3's topology to `haskell-node-1:3001` and
+  `haskell-node-2:3001`, and vibe dials exactly those two. The 2026-12-25 devnet log check
+  is a recorded run; its log is not in the repository, so that test skips offline.
