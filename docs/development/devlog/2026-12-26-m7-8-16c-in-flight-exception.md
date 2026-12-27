@@ -133,3 +133,38 @@ Recorded in [the kernel's masking entry](../../specs/gaps/block_production.md#ke
 
 The n2n harness test itself (`test_invalid_block_punishes_the_fetching_thread_only`) lives
 on the PR #289 branch, not on `main`. The test above is its shape.
+
+## The stall-warning flake (VNODE-660)
+
+CI saw `test_the_stall_warning_never_changes_a_liveness_decision[off]` fail with
+`decisions[0] = (True, False, 0, True, False)`: the first reward flush woke no driver. The
+store was right and the test was wrong. The test hung the driver's PASSIVE pass through a
+hook that checks `box["hang"]` in Python and then makes the real C call. It set the flag and
+ended the reader's scan straight away. A pass that had already read the flag unset began
+its real PASSIVE just after the scan ended, with no reader left, and copied every frame
+(passes `[(0,626,0), (0,626,626)]`). The next pass hung. The first flush found the WAL
+fully checkpointed and rewound it (SQLite wal.html, "Concurrency"), so the file did not
+grow (WAL size 2,579,152 = `_maint_wal_base`). `_tip_fold` measures growth by file size,
+so it rightly woke no one.
+
+The fix is in the test only. It holds the step at its hung pass while the scan still pins
+the WAL, and only then ends the scan. A precondition assertion names the failure if that
+premise is ever lost. The sibling `test_a_section_that_progresses_then_stalls_again_warns_again`
+had the same order and is fixed the same way.
+
+The 50 loaded runs of the file turned up a second, unrelated flake in the same file:
+`test_a_long_but_progressing_checkpoint_section_never_warns` failed 2 times in 50. Its
+passes were the hook's 0.2 s sleep plus the real copy, and the first copy of a section moves
+the whole backlog. Under load that copy took 0.93 s, so one pass went 1.13 s without
+progress against a 0.6 s ceiling, and the store rightly warned. The test now runs 24
+passes of 0.1 s against a 2.0 s ceiling. A section still outlasts the ceiling, and the
+copy has about 1.9 s of headroom.
+
+| Check | Result |
+|---|---|
+| 50 loaded runs of the file (8 busy loops, `-n 6`), with the fix | 50 / 50 green |
+| The same 50 runs of the file before the fix (no forced window) | 50 / 50 green: the race is about 1 in 150, too rare to show in a bounded run |
+| Forced window (20 ms between flag check and call, 50 ms before the flag), before the fix | the main test fails in 5 of 5 runs; the sibling fails in 3 of 3 ("pass 2 never ran") |
+| Forced window, with the fix | 5 / 5 and 3 / 3 green |
+| Forced window, main-test order reverted / sibling order reverted | 5 / 5 fail / 3 / 3 fail |
+| Progressing test at 0.6 s, whole file under load (6 copies per run) | 4 of 60 failed; at 2.0 s, 0 of 60 |
