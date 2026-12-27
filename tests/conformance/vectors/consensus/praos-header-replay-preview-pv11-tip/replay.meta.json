@@ -33,7 +33,7 @@
   },
   "regenerate": [
     "db-analyser --db <preview-db-copy> --config <preview-config-dir>/config.json --in-mem --analyse-from S --store-ledger T  # in vibe-devnet-init:11.2.4 (docker run --rm --network none); chained from --analyse-from 129202559 (the node's own V2 snapshot) through T = 129600000 129686400 129772800 129859200 131241600 131328000 131414400 131500800 131587200 131648911, each run --analyse-from the previous run's snapshot, its ledger/ holding only that snapshot",
-    "python -m vibe.tools.oracle.praos_header_replay_vectors --assemble <replay-dir> --net preview --immutable <preview-immutable-dir> --config-dir infra/preview-deploy/haskell-preview/config --chunks 30400 30474 --start 131328000_db-analyser <snapshot-dir>...",
+    "python -m vibe.tools.oracle.praos_header_replay_vectors --assemble <replay-dir> --net preview --immutable <preview-immutable-dir> --config-dir infra/preview-deploy/haskell-preview/config --chunks 30400 30474 --start 131328027_db-analyser <snapshot-dir>...",
     "VIBE_LEDGER_ORACLE_IMAGE=vibe-node/ledger-oracle:11.2.4-e4 python -m vibe.tools.oracle.praos_header_replay_vectors --freeze-live <replay-dir> --net preview --out tests/conformance/vectors/consensus/praos-header-replay-preview-pv11-tip",
     "VIBE_PREVIEW_PV11_TIP_HEADER_REPLAY=<replay-dir> pytest tests/conformance/consensus/test_praos_header_replay.py"
   ],
