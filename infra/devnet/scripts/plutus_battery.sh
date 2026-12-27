@@ -15,6 +15,9 @@
 #
 #   cd packages/vibe-cardano && uv run python -m tests.plutus.ledger.plutus_devnet freeze <console>
 #
+# (<console> in a scratch directory outside the repository: the raw console names
+# the host.)
+#
 # vibe-node takes no part: the Haskell nodes are the oracle. Keys: create-env puts
 # every key under the env volume's *-keys/ and stake-delegators/ directories; only
 # cardano-cli reads them, nothing prints them, and the volumes (keys and chain
@@ -77,7 +80,7 @@ docker run --rm --name "$BATTERY" --network none \
     -v "$PWD/infra/devnet/scripts:/battery:ro" \
     -v "$PWD/infra/ledger-oracle/scripts:/oracle-scripts:ro" \
     -e PYTHONDONTWRITEBYTECODE=1 \
-    vibe-devnet-init:11.2.4 \
+    "$init_id" \
     python3 /battery/plutus_battery.py --socket /node1/node.socket --env /env \
     --cases /battery/plutus_battery_cases.json --phases "$PHASES"
 

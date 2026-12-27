@@ -54,6 +54,7 @@ sys.path.insert(0, "/oracle-scripts")
 
 import n2c_submit as n2c  # noqa: E402  (infra/ledger-oracle/scripts, mounted read only)
 
+#: The run's testnet magic, read from ``/env/devnet.json`` (``init_env.py``) by :func:`main`.
 MAGIC = 42
 LANG_TYPE = {
     "PlutusV1": "PlutusScriptV1",
@@ -173,7 +174,12 @@ def cbor_bytes(b: bytes) -> bytes:
 # ---------------------------------------------------------------------------
 
 
-def preflight(cli: Cli) -> dict:
+def preflight(cli: Cli, devnet: dict) -> dict:
+    """The tip, the protocol parameters, the DRep stake, and the genesis timing.
+
+    ``devnet`` is ``/env/devnet.json``: its ``system_start``, ``epoch_length`` and
+    ``slot_length`` are what the comparison converts validity intervals with.
+    """
     tip = cli.tip()
     pp = cli.query_json("protocol-parameters")
     assert isinstance(pp, dict)
@@ -185,6 +191,9 @@ def preflight(cli: Cli) -> dict:
         "kind": "preflight",
         "cli_version": cli.run("--version").stdout.strip(),
         "tip": tip,
+        "devnet": {
+            k: devnet[k] for k in ("system_start", "epoch_length", "slot_length", "testnet_magic")
+        },
         "protocol_version": pp.get("protocolVersion"),
         "cost_model_lengths": languages,
         "pparams": pp,
@@ -602,10 +611,13 @@ def main() -> int:
         args.work = Path(tempfile.mkdtemp(prefix="battery-"))
     args.work.mkdir(parents=True, exist_ok=True)
     WORK["dir"] = str(args.work)
+    global MAGIC
+    devnet = json.loads((args.env / "devnet.json").read_text())
+    MAGIC = int(devnet["testnet_magic"])
     cli = Cli(args.socket, args.work)
     battery = json.loads(args.cases.read_text())
     try:
-        pre = preflight(cli)
+        pre = preflight(cli, devnet)
         pp_file = args.work / "pparams.json"
         pp_file.write_text(json.dumps(pre["pparams"]))
         utxo1 = genesis_utxo1(cli, args.env)
