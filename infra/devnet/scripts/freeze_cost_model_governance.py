@@ -2,8 +2,9 @@
 """Freeze the console of a cost_model_governance.sh run as test vectors (m7.5.8 PLU-9).
 
 Reads the console a ``devnet-run ... -- infra/devnet/scripts/cost_model_governance.sh``
-printed (tee'd to a local file) and writes, next to ``inputs.json`` in
-``tests/conformance/vectors/plutus/cost-model-governance/``:
+printed (tee'd to a local file) and writes, in
+``tests/conformance/vectors/plutus/cost-model-governance/`` (the run's input is
+``infra/devnet/scripts/cost_model_governance_inputs.json``):
 
 * ``records.jsonl``: every ``GOVREC`` record, in order, as the runner printed it;
 * ``cost_model_governance.meta.json``: the provenance: the shipped commit (resolved to

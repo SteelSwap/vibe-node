@@ -299,7 +299,7 @@ services:
       - node2:/sockets/haskell-node-2:ro
       - ./scripts:/opt/gov:ro
       - ../ledger-oracle/scripts:/opt/ledger-oracle:ro
-      - ../../tests/conformance/vectors/plutus/cost-model-governance/inputs.json:/in/inputs.json:ro
+      - ./scripts/cost_model_governance_inputs.json:/in/inputs.json:ro
     environment:
       PYTHONDONTWRITEBYTECODE: "1"
     entrypoint: ["python3", "/opt/gov/cost_model_governance.py"]

@@ -2,7 +2,8 @@
 
 ``infra/devnet/scripts/cost_model_governance.py`` runs on the devnet host in the
 devnet-init image, which has cardano-cli 11.2.4 and python3 but no vibe and no uplc.
-It reads one JSON file, ``tests/conformance/vectors/plutus/cost-model-governance/inputs.json``,
+It reads one JSON file, ``infra/devnet/scripts/cost_model_governance_inputs.json``
+(vibe's input to the run, not Haskell evidence, so it is kept out of ``vectors/``),
 written by :func:`inputs` from the same definitions the 5.10 tests use
 (:mod:`.phase2_cases`):
 
@@ -61,7 +62,7 @@ from . import phase2_cases as C
 from . import phase2_fixture as F
 
 VECTORS = F.ROOT / "tests/conformance/vectors/plutus/cost-model-governance"
-INPUTS = VECTORS / "inputs.json"
+INPUTS = F.ROOT / "infra/devnet/scripts/cost_model_governance_inputs.json"
 #: The protocol version the scripts run at, after the run's hard fork.
 PV11 = 11
 #: The one existing V3 value the change re-prices (as 5.10's ``devnet_v3_cheaper_add``).
