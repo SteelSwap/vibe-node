@@ -3830,8 +3830,37 @@ each of the 51 digested blocks of the frozen preview replay equals Haskell's (10
 NEWEPOCH into 1039 at 89,769,600. A Byron era of one epoch instead of none moves the
 crossing (caught). On preview every Shelley-based era has 86,400-slot epochs and Byron
 has none, so `slot // 86400` would agree here too: the `// epoch_length` guard, not this
-test, keeps the division out. Preprod and mainnet need a Haskell answer that is not on
-hand (held row).
+test, keeps the division out.
+
+**Preprod `EpochInfo` (wave V verification).** Haskell's answer is a ledger snapshot
+cardano-node 11.2.4 wrote during a preprod sync from genesis (slot 79,315,141, block
+3,018,265, Conway): its HFC telescope (every era's start and end bound, time included)
+and `nesEL` (187), frozen in `tests/conformance/vectors/ledger/epoch-info-preprod/`
+(`telescope.meta.json` names the release and the SHA-256s of the snapshot's `meta` and
+`state` files). Byron ends at epoch 4 (slot 86,400, 1,728,000 s: four epochs of 21,600
+slots of 20 s), Shelley at 5, Allegra at 6, Mary at 7, Alonzo at 12, Babbage at 163
+(slot 68,774,400); Conway is current. `test_epoch_info_preprod.py` builds `summarize`
+at the snapshot's tip over `tests/conformance/vectors/node/configs/preprod` with those
+transitions and checks:
+
+* the summary gives every bound back (slot, epoch and time), and each era's epoch size
+  is its bounds' slots over epochs (21,600 for Byron, 432,000 after);
+* its `EpochInfo` gives Haskell's epoch at each era's first and last slot, one slot
+  either side of each bound, and 187 at the snapshot slot;
+* TICK from `nesEL = e - 1` keeps it at the slot before `epochInfoFirst e` and runs
+  NEWEPOCH into `e` there, for every era's first epoch (4, 5, 6, 7, 12, 163: each
+  Haskell's bound) and for 187 (whose first slot is at or before the snapshot slot);
+* the vector's protocol magic (1) is the committed config's `protocolMagic` and
+  `networkMagic` (it is the network's, not in a ledger state);
+* where `VIBE_PREPROD_SNAPSHOT` names the snapshot, decoding its `state` again gives
+  the vector (inputs checked by SHA-256).
+
+Mutants: Babbage ending one epoch late (163 to 164) keeps every epoch number, since
+Babbage and Conway epochs are the same length, and fails only on the bounds; Shelley
+starting at epoch 5, and Byron given Shelley's 432,000-slot epochs, fail on both.
+`test_tick_rule.py`'s slot-of-no-return case now takes the preprod transitions from the
+vector instead of typing them. Mainnet still needs a Haskell answer that is not on hand
+(held row).
 
 **Not yet** (rows in the milestones held-off table): NEWEPOCH's and EPOCH's events
 surfacing through TICK (M7.4.23); un-skipping the future-branch and boundary-tick rows of
@@ -3839,8 +3868,9 @@ surfacing through TICK (M7.4.23); un-skipping the future-branch and boundary-tic
 consensus pages that still call `future_forecast` a stub (M7.3.11b, which needs the
 HFC-completed ledger config in that test); the Byron to Shelley forecast and TPraos
 TICKF (M7.3.18); the live block-then-tick and `// epoch_length` sites (M7.4.25, M7.6,
-M7.3.11b, M7.8); preprod's and mainnet's `EpochInfo` against a Haskell answer (M7.4.24
-itself: a Haskell `Summary` or epoch numbers of a preprod and a mainnet state).
+M7.3.11b, M7.8); mainnet's `EpochInfo` against a Haskell answer (M7.4.24 itself: a Haskell
+`Summary` or the telescope and epoch number of a mainnet state; preview and preprod are
+done above).
 
 ### RATIFY inside the DRep pulser (m7.4.16b)
 
