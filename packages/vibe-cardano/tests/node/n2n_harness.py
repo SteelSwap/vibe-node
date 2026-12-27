@@ -179,7 +179,7 @@ from vibe.cardano.testing.chain_db_test_block import (
 from vibe.cardano.testing.fakes.fs import SimHasFS
 from vibe.core.multiplexer import Multiplexer
 from vibe.core.multiplexer.thread_channel import LoopChannel
-from vibe.core.resource_registry import asyncio_run, with_registry
+from vibe.core.resource_registry import AsyncCancelled, asyncio_run, with_registry
 from vibe.core.stm import Transaction, TVar, atomically
 
 #: ``k`` of the ChainSel unit tests (Unit.hs:379-380).
@@ -887,31 +887,32 @@ class Outcome:
     error: BaseException | None = None
 
     def raised(self, cls: type[BaseException]) -> bool:
-        """Whether the app's thread raised ``cls``, as its last exception or one it superseded.
+        """Whether the app's thread raised ``cls``: as its outcome, or under the teardown's cancel.
 
         A connection's teardown can reach an app while it is in a masked bracket
         release (``bracketFetchClient``'s unregister waiting for its chain-sync
-        client, CR:75-207): the registry's ``AsyncCancelled`` is deferred to the
-        end of the mask and then raised in place of the exception the release
-        was cleaning up after (``resource_registry`` ``_pop_mask_raising``), which
-        stays the ``__context__``. GHC would leave that ``AsyncCancelled``
-        pending and report the original. So the exception an app's own code
-        raised is looked for down the chain, not only at the top.
+        client, CR:75-207). vibe then raises the teardown's ``AsyncCancelled``
+        in place of the exception the release was cleaning up after, which is
+        left as its ``__context__``, at either of two points: inside the
+        release, where ``_Uninterruptible.reraise`` (``keepalive_registry``)
+        raises the throw its uninterruptible wait held, or when the mask pops
+        (``resource_registry`` ``general_bracket``, ``_pop_mask_raising``). GHC
+        keeps the original: the throw stays pending while the bracket's handler
+        runs masked and rethrows it (network-mux ``Network/Mux.hs:1036-1047``
+        relies on this). So the outcome counts if it is ``cls``, or an
+        ``AsyncCancelled`` raised directly over a ``cls``; nothing deeper.
         """
         exc = self.error
-        seen: set[int] = set()
-        while exc is not None and id(exc) not in seen:
-            if isinstance(exc, cls):
-                return True
-            seen.add(id(exc))
-            exc = exc.__cause__ or exc.__context__
-        return False
+        if isinstance(exc, cls):
+            return True
+        return isinstance(exc, AsyncCancelled) and isinstance(exc.__context__, cls)
 
 
 class _SentLog(LoopChannel):
-    """A :class:`LoopChannel` that records each payload the node's app sends, when it sends it.
+    """A :class:`LoopChannel` that records each payload the node's app hands it to send.
 
-    The record is taken in the app's own thread before the bytes reach the mux,
+    The record is taken in the app's own thread before the bytes reach the mux
+    (a send the closing mux then refuses still counts: it was handed over),
     so a test can check which messages an app sent even when the connection's
     teardown then cancels the app (or the peer's server) before either records
     how it ended.

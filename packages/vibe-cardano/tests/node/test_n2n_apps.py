@@ -331,7 +331,10 @@ def test_invalid_block_punishes_the_fetching_thread_only(registry: Any) -> None:
     # The punishment kills B's fetch-client thread (mkPunishThisThread, the throwTo landing in
     # its action). Its unregister then stops B's chain-sync client (bracketFetchClient,
     # CR:75-207), which ends B's connection, so the connection's teardown can reach the fetch
-    # client in that masked release and supersede the punishment (Outcome.raised).
+    # client in that masked release and supersede the punishment (Outcome.raised). Haskell's
+    # B would usually end first on chain-sync's InvalidBlock (invalidBlockRejector,
+    # ChainSync/Client.hs:2103-2163), which vibe defers to M7.7.13; here the unregister's
+    # 1 s wait for chain-sync times out and kills it.
     fetch = b.outcomes["BlockFetchClient"]
     assert fetch.raised(PeerSentAnInvalidBlockException), b.outcomes
     assert a.outcomes == {} and not a.ended.is_set()
@@ -398,8 +401,9 @@ def test_keep_alive_gates_the_fetch_client(registry: Any) -> None:
 def test_terminate_ends_the_apps_and_leaves_nothing_behind(registry: Any) -> None:
     """``Terminate`` ends the three apps: chain-sync with ``AskedToTerminate`` at its next
     message (``nextStep``, C:1258-1261), keep-alive with ``MsgDone`` after its pong, block fetch
-    with ``MsgClientDone``; each leaves its registry, and no thread or pending ``LoopChannel``
-    call is left.
+    with ``MsgClientDone`` unless keep-alive's unregister kills it first (R:43-96; so this test
+    cannot tell a fetch client that ignores ``Terminate``); each leaves its registry, and no
+    thread or pending ``LoopChannel`` call is left.
     """
     node = H.Node(registry)
     trunk = H.chain(4)
