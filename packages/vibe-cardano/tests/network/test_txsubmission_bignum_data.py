@@ -25,6 +25,7 @@ re-asked live by the ``oracle`` test.
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 
 import pytest
@@ -202,6 +203,50 @@ REFUSED = (
     (_DIJKSTRA, lambda: _dijkstra_tx(b"\xf8\x10")),
 )
 
+_CONWAY_WITS = b"\xa1\x04\xd9\x01\x02\x81"  # {4: #6.258([datum])}
+_SHELLEY_BODY = b"\xa4\x00\x81\x82\x58\x20" + bytes([0xAA]) * 32 + b"\x00\x01\x80\x02\x00\x03\x01"
+
+# The other items the well-formed skip refuses, each where a transaction
+# decoder reads it: the oracle's error, then vibe's. A two-byte simple value is
+# no Bool to Alonzo's ``peekTokenType`` (``Alonzo/Tx.hs:594-599``), so it falls
+# to the auxiliary data, which no simple value is (``decodeNullStrictMaybe``);
+# Shelley's auxiliary data the same. An indefinite map that ends after a key is
+# refused by ``decodeData`` (and by cborg ``decodeTerm``, "unexpected break";
+# the build-free ``skip_term`` passed it). A bignum's chunk that is itself an
+# indefinite string is refused by ``decodeBoundedBytes``.
+REFUSED_BY_BOTH = {
+    "conway isValid as f8 14": (
+        _CONWAY,
+        lambda: b"\x84" + _CONWAY_BODY + _CONWAY_WITS + _BIG + b"\xf8\x14\xf6",
+        "Failed to decode AlonzoTxAuxData",
+        "invalid two-byte encoding of simple value 20",
+    ),
+    "conway aux data as f8 16": (
+        _CONWAY,
+        lambda: b"\x84" + _CONWAY_BODY + _CONWAY_WITS + _BIG + b"\xf5\xf8\x16",
+        "Failed to decode AlonzoTxAuxData",
+        "invalid two-byte encoding of simple value 22",
+    ),
+    "shelley aux data as f8 16": (
+        1,
+        lambda: b"\x83" + _SHELLEY_BODY + b"\xa0\xf8\x16",
+        "expected map len or indef",
+        "invalid two-byte encoding of simple value 22",
+    ),
+    "conway datum bf 00 ff (a key without its value)": (
+        _CONWAY,
+        lambda: b"\x84" + _CONWAY_BODY + _CONWAY_WITS + b"\xbf\x00\xff\xf5\xf6",
+        "Unrecognized value of type TypeBreak",
+        "missing value for key in indefinite-length map",
+    ),
+    "conway datum c2 5f 5f ff ff (a chunk that is indefinite)": (
+        _CONWAY,
+        lambda: b"\x84" + _CONWAY_BODY + _CONWAY_WITS + b"\xc2\x5f\x5f\xff\xff\xf5\xf6",
+        "expected bytes",
+        "invalid chunk (initial byte 0x5f)",
+    ),
+}
+
 
 def test_the_fixture_is_the_preview_block() -> None:
     """The header hash is the block's, and its body hash commits to the stored parts.
@@ -273,6 +318,14 @@ def test_a_simple_value_haskell_refuses_is_still_refused() -> None:
         CODEC.decode(bytes([0x82, 0x03, 0x9F]) + wire + b"\xff")
 
 
+@pytest.mark.parametrize("name", list(REFUSED_BY_BOTH))
+def test_what_the_well_formed_skip_refuses_haskell_refuses(name: str) -> None:
+    """Each other form the codec now refuses, Haskell (the oracle) refuses too."""
+    era, tx, _, vibe = REFUSED_BY_BOTH[name]
+    with pytest.raises(CodecError, match=re.escape(vibe)):
+        run_decoder(decode_wire_gentx, _gentx(era, tx()))
+
+
 def test_a_truncated_transaction_still_ends_in_end_of_input() -> None:
     """A transaction cut inside its witness set fails with cborg's ``end of input``.
 
@@ -309,3 +362,7 @@ def test_frozen_answers_are_the_live_oracles() -> None:
             refused = oracle.decode_detailed("gentx", _gentx(era, tx()))
             assert not refused.ok
             assert "TypeSimple" in (refused.error or "")
+        for era, tx, haskell, _ in REFUSED_BY_BOTH.values():
+            refused = oracle.decode_detailed("gentx", _gentx(era, tx()))
+            assert not refused.ok
+            assert haskell in (refused.error or "")
