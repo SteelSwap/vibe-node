@@ -644,7 +644,10 @@ matches. Each entry says how the files are accounted for:
 - `held`: an owner holds them off (a row of the S0/S4 held-off table in the
   [milestones](../development/milestones.md));
 - `no-counterpart`: the node has nothing that could be compared;
-- `not-golden`: not golden data, such as Haskell test sources or a vector generator.
+- `not-golden`: not a golden file, such as a vector generator or a Haskell test
+  source. Some of those sources hold their expected values inline (Shelley's
+  `Serialisation/Golden/Encoding.hs`, the eras' `Binary/Golden.hs`); those inline
+  cases are outside this audit, which covers golden files and vectors.
 
 The table is generated from `OUTSIDE_CORPUS` when the docs are built:
 

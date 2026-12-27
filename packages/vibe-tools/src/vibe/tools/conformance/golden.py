@@ -240,7 +240,10 @@ OUTSIDE_CORPUS: tuple[Outside, ...] = (
         "*.hs",
         "not-golden",
         "m7.0.4, S0b",
-        "Haskell test source (a golden test's driver or helper), not golden data",
+        "Haskell test source, not a golden file: a golden test's driver or helper, or a "
+        "spec that holds its expected values inline (Shelley's Serialisation/Golden/"
+        "Encoding.hs, the eras' Binary/Golden.hs); inline cases are outside this file "
+        "audit, which covers the golden files and vectors (EVID-5, EVID-16)",
     ),
     Outside(
         "vendor/cardano-base*/cardano-crypto-class/bls12-381-test-vectors/[!t]*",
