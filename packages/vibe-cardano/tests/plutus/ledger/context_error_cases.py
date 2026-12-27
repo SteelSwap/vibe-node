@@ -143,7 +143,7 @@ class Vibe:
 def vibe(snap: F.Snapshot, tx: bytes) -> Vibe:
     """Vibe's collect and evaluate (UTXOS's phase 2) on ``tx``."""
     collected = collect_plutus_scripts_with_context(
-        C.epoch_info(), C.SYSTEM_START, snap.pparams, F.facade_tx(tx), snap.utxo
+        C.epoch_info(), C.SYSTEM_START, snap.pparams, F.conway_tx(tx), snap.state_utxo
     )
     if isinstance(collected, CollectErrors):
         (err,) = collected.errors

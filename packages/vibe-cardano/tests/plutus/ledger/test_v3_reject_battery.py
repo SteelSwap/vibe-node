@@ -198,7 +198,7 @@ def _vibe(name: str) -> tuple[bool, object]:
         return False, utxo_failures
     epoch_info, start = _time()
     collected = collect_plutus_scripts_with_context(
-        epoch_info, start, pp, F.facade_tx(tx), _utxo()
+        epoch_info, start, pp, F.conway_tx(tx), F.Snapshot(Path(), pp, _utxo()).state_utxo
     )
     if isinstance(collected, CollectErrors):
         return False, collected

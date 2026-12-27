@@ -314,7 +314,7 @@ def vibe_verdict(
 ) -> tuple[bool, object]:
     """Vibe's phase 2 on ``tx``: accepted, and the collect errors or the script result."""
     collected = collect_plutus_scripts_with_context(
-        epoch_info(), system_start, pp, F.facade_tx(tx), utxo
+        epoch_info(), system_start, pp, F.conway_tx(tx), F.Snapshot(Path(), pp, utxo).state_utxo
     )
     if isinstance(collected, CollectErrors):
         return False, collected

@@ -307,7 +307,11 @@ def vibe_answer(
     is_valid = cbor2.loads(tx_bytes)[2]
     epoch_info, system_start = timing if timing is not None else (C.epoch_info(), C.SYSTEM_START)
     collected = collect_plutus_scripts_with_context(
-        epoch_info, system_start, pparams, F.facade_tx(tx_bytes), dict(utxo)
+        epoch_info,
+        system_start,
+        pparams,
+        F.conway_tx(tx_bytes),
+        F.Snapshot(Path(), pparams, dict(utxo)).state_utxo,
     )
     if isinstance(collected, CollectErrors):
         return VibeAnswer(False, collect=collected)
