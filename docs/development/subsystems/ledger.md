@@ -3782,9 +3782,25 @@ epoch 4 rotates it in and runs HARDFORK (the VRF key hash counts grow by one per
 A RATIFY that rejects the hard fork fails the test. That second tick has no Haskell twin: the
 oracle ticks only an unticked snapshot, and the snapshot's horizon ends at slot 2000.
 
-**Not yet.** A devnet PV 10 to 11 `HardForkInitiation` scenario through the Haskell
-nodes is M7.0.12's; a Mithril or preview replay across the PV 10 to 11 boundary is
-M7.4.22's and M7.4.19's (rows in the milestones held-off table).
+**The devnet hard fork (verified 2026-12-27).** M7.0.12's scenario
+(`infra/devnet/scripts/hardfork_pv11.sh`) runs on two Haskell 11.2.4 nodes: a
+three-member committee is elected by `UpdateCommittee` (the genesis committee would
+pass a hard fork with no vote), its hot keys are authorised in the epoch after the
+proposal (every boundary keeps only the members' authorisations,
+`updateCommitteeState`, Rules/Epoch.hs:350, :426-430), the `HardForkInitiation` to 11.0
+is voted Yes by the DReps, the pools and the committee, ratified at the boundary into
+epoch 3 and enacted into epoch 4, where both nodes report 11.0. The run's chain,
+db-analyser's snapshots around both boundaries and the nodes' answers are in
+`tests/conformance/vectors/ledger/hardfork-pv11`. From those snapshots vibe replays the
+chain (265 blocks, five governance transactions, every boundary) and each boundary
+alone, in validate and reapply mode, and encodes db-analyser's `state` and `tables`
+files byte for byte at each end: the whole `NewEpochState` after HARDFORK, the VRF key
+hash counts of `oldPopulateVRFKeyHashes` included (`test_preview_replay.py`, "The PV 10
+to 11 hard fork"). Mutants that skip HARDFORK's PV 11 update, never run HARDFORK, or
+make ENACT ignore the hard fork each fail it. Haskell's state there is after the first
+(empty) block of epoch 4; the oracle's tick-only freeze of the boundaries waits on a
+pinned e7 image where the run is. A Mithril or preview replay across the PV 10 to 11
+boundary is M7.4.22's and M7.4.19's (rows in the milestones held-off table).
 
 ### TICK, TICKF and the forecast (m7.4.24)
 
@@ -5401,8 +5417,9 @@ last two, Haskell's full list of failures matches in Haskell's order (for the sw
 body, the eight LEDGERS failures followed by BBODY's hash and size checks). The second
 frozen chain, `devnet-conway-tx-chain`, covers blocks whose transactions change the UTxO,
 and the preview replay adds a real network's blocks, Plutus scripts included, and an epoch
-boundary (both above). Not yet covered: a hard-fork boundary (both frozen chains are
-Conway from their first block).
+boundary (both above). The devnet hard-fork chain adds the PV 10 to 11 boundary
+(M7.4.23, "The devnet hard fork"): there the Haskell side is db-analyser's snapshots,
+not the oracle.
 
 Held off: Haskell digests after *every* preview block
 (the e5 `digests` op encodes the whole UTxO; `digests_ext` and `apply_block` `ext_digest`

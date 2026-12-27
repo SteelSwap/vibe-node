@@ -62,6 +62,11 @@ Three instances:
   block, the first and the last (51 blocks), and a Haskell control whose end state equals
   db-analyser's B on every field (replay_vectors).
 
+Also always on (m7.4.23, m7.0.12): the devnet PV 10 to 11 hard-fork chain
+(``tests/conformance/vectors/ledger/hardfork-pv11``), three segments frozen without
+the oracle (``hardfork_pv11_vectors --replay``), each checked against db-analyser's
+snapshot at its end; the last section below.
+
 Haskell: ``tickThenApply``/``tickThenReapply`` (Ledger/Abstract.hs:244-262) over
 ``ApplyBlock ExtLedgerState`` (Ledger/Extended.hs:371-405), the HFC ``ApplyBlock``
 (HardFork/Combinator/Ledger.hs:244-284), ouroboros-consensus-cardano
@@ -574,3 +579,116 @@ def test_preview_replay_through_the_glue(mode: str) -> None:
     assert (outcome.blocks, outcome.digested) == (meta["blocks"], meta["digested"])
     if mode == "reapply":
         assert outcome.blocks >= REAPPLY_BLOCKS
+
+
+# ---------------------------------------------------------------------------
+# The PV 10 to 11 hard fork (m7.4.23, m7.0.12)
+# ---------------------------------------------------------------------------
+#
+# infra/devnet/scripts/hardfork_pv11.sh: two Haskell 11.2.4 nodes elect a committee,
+# propose a HardForkInitiation to 11.0, vote it with DReps, pools and the committee,
+# ratify it at the boundary into epoch 3 and enact it at the boundary into epoch 4
+# (Conway Rules/Epoch.hs:300-319, :350, :371-376; HARDFORK, HardFork.hs:66-118). The
+# chain, db-analyser's snapshots around both boundaries (the pinned toolbox's
+# --store-ledger) and the nodes' own answers are in vectors/ledger/hardfork-pv11
+# (vibe.tools.oracle.hardfork_pv11_vectors --adopt); the segments' blocks and input
+# digests are frozen without the oracle (--replay, replay_vectors --inputs-only).
+# Haskell's state at each segment's end is db-analyser's own snapshot: vibe replays
+# every block and must encode that snapshot's state and tables files byte for byte.
+
+HF = ROOT / "tests/conformance/vectors/ledger/hardfork-pv11"
+HF_CHAIN = HF / "chain"
+TOOLBOX_AMD64 = "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
+#: segment -> (start snapshot slot, end snapshot slot, blocks, transactions: the
+#: UpdateCommittee, its votes, the hot-key authorisations, the hard fork, its votes)
+HF_SEGMENTS = {
+    "whole": (31, 8013, 265, 5),
+    "ratify": (5996, 6037, 1, 0),
+    "enact": (7999, 8013, 1, 0),
+}
+
+
+def _hf_inputs(segment: str) -> ReplayInputs:
+    a, b, _, _ = HF_SEGMENTS[segment]
+    return ReplayInputs(
+        HF_CHAIN / f"snapshot/{a}_db-analyser",
+        HF_CHAIN / "immutable",
+        HF_CHAIN / "env/configuration.yaml",
+        b,
+        HF_CHAIN / f"snapshot/{b}_db-analyser",
+    )
+
+
+def _hf_run(name: str) -> Any:
+    return json.loads((HF / "run" / name).read_text())
+
+
+def _pv(st: LedgerSinkState) -> tuple[int, int]:
+    from vibe.cardano.consensus.shelley.snapshot_codec import with_typed_gov_state
+
+    hfs = st.ext.ledger_state
+    nes = with_typed_gov_state(hfs.era, hfs.current.current_state).shelley_ledger_state
+    pv = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.cgs_cur_pparams.cpp_protocol_version
+    return (int(pv.major), int(pv.minor))
+
+
+def test_the_hard_fork_run_is_haskells_and_pinned() -> None:
+    """The run passed, both nodes report 11.0 after the enacting boundary (10.0 at the
+    start), the nodes and db-analyser ran from the pinned toolbox, and the ratifying
+    boundary's pulser lists the hard fork as enacted while the version is still 10.0.
+    """
+    meta = json.loads((HF / "meta.json").read_text())
+    assert meta["devnet"]["toolbox_image_id"] == TOOLBOX_AMD64
+    facts = _hf_run("facts.json")
+    assert (
+        _hf_run("result.json")["ok"]
+        and facts == json.loads((HF_CHAIN / "chain.json").read_text())["governance"]
+    )
+    assert (facts["protocol_version_from"], facts["protocol_version_to"]) == ([10, 0], [11, 0])
+    assert _hf_run("protocol-parameters.start.haskell-node-1.json")["protocolVersion"] == {
+        "major": 10,
+        "minor": 0,
+    }
+    for node in (1, 2):
+        pp = _hf_run(f"protocol-parameters.enacted.haskell-node-{node}.json")
+        assert pp["protocolVersion"] == {"major": 11, "minor": 0}
+        gs = _hf_run(f"gov-state.ratified.haskell-node-{node}.json")
+        enacted = gs["nextRatifyState"]["enactedGovActions"]
+        hf_tx, hf_ix = facts["hard_fork_action"].split("#")
+        assert [(a["actionId"]["txId"], a["actionId"]["govActionIx"]) for a in enacted] == [
+            (hf_tx, int(hf_ix))
+        ]
+        assert gs["currentPParams"]["protocolVersion"] == {"major": 10, "minor": 0}
+
+
+@pytest.mark.parametrize("segment", HF_SEGMENTS)
+def test_hard_fork_inputs_are_the_frozen_ones(segment: str) -> None:
+    a, b, blocks, txs = HF_SEGMENTS[segment]
+    out = HF / "replay" / segment
+    meta = load_meta(out)
+    assert meta["oracle"] is None and (meta["start_slot"], meta["end_slot"]) == (a, b)
+    assert (meta["blocks"], meta["txs"]) == (blocks, txs)
+    assert check_inputs(_hf_inputs(segment), meta) == []
+    assert len(list(iter_frozen(out, _hf_inputs(segment)))) == blocks
+
+
+def test_db_analysers_snapshots_hold_the_hard_fork() -> None:
+    """Haskell's own states, as vibe reads them: 10.0 up to the enacting boundary, 11.0 after."""
+    sink = LibraryExtLedgerSink(HF_CHAIN / "env/configuration.yaml")
+    want = {31: (10, 0), 5996: (10, 0), 6037: (10, 0), 7999: (10, 0), 8013: (11, 0)}
+    got = {s: _pv(sink.load_state(HF_CHAIN / f"snapshot/{s}_db-analyser")) for s in want}
+    assert got == want
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("segment", HF_SEGMENTS)
+def test_replay_across_the_hard_fork(segment: str, mode: str) -> None:
+    """Every block of the segment accepted with Haskell's tip; at the end vibe's state and
+    tables files are db-analyser's snapshot's, byte for byte: the governance
+    transactions, the ratifying boundary, and the enacting one with HARDFORK at 11.
+    """
+    outcome = run_instance(_hf_inputs(segment), HF / "replay" / segment, mode)
+    assert outcome.disagreements == [], outcome.disagreements[:5]
+    assert outcome.blocks == HF_SEGMENTS[segment][2]
+    assert outcome.state is not None
+    assert _pv(outcome.state) == ((10, 0) if segment == "ratify" else (11, 0))

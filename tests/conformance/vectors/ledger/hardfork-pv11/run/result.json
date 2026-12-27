@@ -1,0 +1,80 @@
+{
+  "run": "haskell-control",
+  "ok": true,
+  "facts": {
+    "committee_epoch": 0,
+    "proposal_epoch": 2,
+    "ratify_boundary_epoch": 3,
+    "enact_boundary_epoch": 4,
+    "update_committee_action": "dd0ff7b34c4fb69032f597ac82092ac7a9786922021ca14e678d724c7883667e#0",
+    "hot_key_authorisation_tx": "06f412b281d7b9c5fea69724f7071e891920bf195152ea6c3f0c1dae9d2463ed",
+    "update_committee_votes_tx": "1b193124aa2d52fa441e96e76f964399365ef3135704ced67c37e29ebecdbea1",
+    "hard_fork_action": "32721643dc52a4ccbc71b7fe9b4420086109cb92b60ff11e0c6ea0726fb84333#0",
+    "hard_fork_votes_tx": "24686ee1e036f5a2bfcf09586a5948b3eae05d6c9bf06bbadcca394bafd11b7d",
+    "hard_fork_votes_seen_by_slot": 4071,
+    "protocol_version_from": [
+      10,
+      0
+    ],
+    "protocol_version_to": [
+      11,
+      0
+    ],
+    "committee_cold_key_hashes": [
+      "f67e797e71dd23d97faa1a90c5983284b6b088eb04ed9718d494f591",
+      "7f4543f995392695b1580ed835126ac78bf69614c8fb909146d516f3",
+      "c7ba4545c60d2bd87cdf0a0cba113738b3aa92b7c372c6f4ebfa7e01"
+    ],
+    "committee_threshold": "0.6"
+  },
+  "snapshots": [
+    {
+      "boundary": "ratify",
+      "role": "early",
+      "epoch": 2,
+      "tip_slot": 4369,
+      "snapshot": "4369_db-analyser",
+      "tick_slot": 6000
+    },
+    {
+      "boundary": "ratify",
+      "role": "before",
+      "epoch": 2,
+      "tip_slot": 5996,
+      "snapshot": "5996_db-analyser",
+      "tick_slot": 6000
+    },
+    {
+      "boundary": "ratify",
+      "role": "after",
+      "epoch": 3,
+      "tip_slot": 6037,
+      "snapshot": "6037_db-analyser",
+      "tick_slot": null
+    },
+    {
+      "boundary": "enact",
+      "role": "early",
+      "epoch": 3,
+      "tip_slot": 6392,
+      "snapshot": "6392_db-analyser",
+      "tick_slot": 8000
+    },
+    {
+      "boundary": "enact",
+      "role": "before",
+      "epoch": 3,
+      "tip_slot": 7999,
+      "snapshot": "7999_db-analyser",
+      "tick_slot": 8000
+    },
+    {
+      "boundary": "enact",
+      "role": "after",
+      "epoch": 4,
+      "tip_slot": 8013,
+      "snapshot": "8013_db-analyser",
+      "tick_slot": null
+    }
+  ]
+}
