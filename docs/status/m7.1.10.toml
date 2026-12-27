@@ -1,0 +1,25 @@
+module = "m7.1.10"
+vnode = "VNODE-519"
+state = "verified"
+closes = ["LTX-3", "SER-11", "CRYPTO-14"]
+summary = "Conway witness sets and the script integrity hash agree with the 11.2.4 node. The module has four parts. 1.10a (VNODE-682, SER-11) hashes the witness set's original redeemer and datum bytes with the language views, as hashScriptIntegrity does over MemoBytes (ledger/eras/alonzo/script_integrity.py: witness_script_data, mk_script_integrity, empty_redeemers_bytes). On the oracle's 52 witness sets the decode verdict agrees on all 52, and on the 31 Conway transactions Haskell decodes, the hash ppViewHashesMatch expected is vibe's. 1.10b (VNODE-715, LTX-3, CRYPTO-14) is the witness-set differential: 119 oracle rows, plus M7.1.10a's Conway rows and M7.1.11's witness probes. decode_conway_tx runs every native script through dec_timelock and every WitVKey and BootstrapWitness through Haskell's record and fixed-size decoders, and every source file signs and verifies through crypto/dsign.py. 1.10b2 fixed the native scripts nested 2000 and 15,000 deep and the out-of-range counts and slots in the pycardano fork (fork PR #22, repinned at 796d8a8); the 35 strict xfails XPASSed and were deleted. 1.10c gives Haskell's block-level verdicts on the same checks inside real preview blocks (148 part-mutation rows of conway_block.oracle.jsonl) and deletes the decode_alonzo_tx_wits stub. The real-chain sweep (wave R2, branch m7.1.10b-preview-script-data-hash-sweep) covers the 184 Plutus transactions of the preview chunks 30380-30382 (epoch 1519; 138 blocks, every header PV 11, ledger PV 11.0, PV 10: none). For each one, mk_script_integrity_tx with st_ann_tx_fields' languages gives the body's script_data_hash, and checkScriptIntegrityHash passes: 184 of 184. The inputs are frozen from Haskell. Epoch 1519's PParams are the e4 oracle's pparams_cbor of a db-analyser 11.2.4 snapshot. The 228 spent, collateral and reference outputs come from the tables of the db-analyser 11.2.4 snapshot at the last block before the chunks; that whole decoded UTxO (3,205,905 entries) hashes to the oracle's utxo_sha256. Mutants: with no frozen UTxO 113 transactions disagree, and with no PlutusV3 cost model 115 do. Elsewhere: UTXOW's call of mk_script_integrity_tx is M7.4.8's, the devnet script_data_hash check is M7.0.6's with M7.5.10, pre-Conway witness sets are M7.1.15's, and the failure texts are M7.1.1's."
+
+[[evidence]]
+label = "the real-chain script_data_hash sweep: 184 of 184 preview Plutus transactions, against Haskell's pparams and UTxO (wave R2)"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.1.10b-preview-script-data-hash-sweep/packages/vibe-cardano/tests/ledger/eras/conway/test_tx_wits.py"
+
+[[evidence]]
+label = "the frozen epoch-1519 pparams (e4 oracle pparams_cbor) and the 228 outputs read from a db-analyser 11.2.4 snapshot, with the oracle's utxo_sha256 (python -m vibe.tools.oracle.script_data_hash_sweep)"
+url = "https://github.com/SteelSwap/vibe-node/tree/m7.1.10b-preview-script-data-hash-sweep/tests/conformance/vectors/ledger/preview-epoch-1519-script-data-hash"
+
+[[evidence]]
+label = "the script integrity hash over the original redeemer and datum bytes: 52 oracle witness sets (1.10a)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/alonzo/test_script_integrity.py"
+
+[[evidence]]
+label = "the witness-set differential, WitVKey and BootstrapWitness, native scripts through dec_timelock: 119 oracle rows (1.10b, 1.10b2)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_tx_wits.py"
+
+[[evidence]]
+label = "Haskell's block-level verdicts on the part checks: 148 part-mutation rows inside real preview blocks (1.10c)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_conway_block.py"

@@ -21,10 +21,15 @@ Evidence, every row decoded at Conway's ``eraProtVerLow`` (9):
   65-byte signatures, the 31-byte key, the empty and duplicate vkey sets);
 * M7.1.10a's 40 Conway rows (``script_integrity.oracle.jsonl``: empty, mixed, duplicate
   and non-canonical redeemer and datum forms), now through ``decode_conway_tx``;
-* the Plutus transactions of the preview chunks 30380-30382 (their witness sets decode,
-  and the redeemer and datum spans are the fork's memoized bytes). Their
-  ``script_data_hash`` is not recomputed: that needs preview's cost models at epoch 1519
-  and the reference scripts' languages, held off (docs/development/milestones.md).
+* the 184 Plutus transactions of the preview chunks 30380-30382 (epoch 1519, PV 11):
+  their witness sets decode, the redeemer and datum spans are the fork's memoized bytes,
+  and the ``script_data_hash`` vibe's ``mk_script_integrity_tx`` computes equals the
+  body's on all 184 (wave R2 sweep). The languages come from ``st_ann_tx_fields`` over
+  Haskell's UTxO (228 outputs read from a db-analyser 11.2.4 snapshot's ``tables``, the
+  whole read equal to the oracle's ``utxo_sha256``), the cost models from the oracle's
+  ``pparams_cbor`` of epoch 1519 (``tests/conformance/vectors/ledger/
+  preview-epoch-1519-script-data-hash``, ``python -m
+  vibe.tools.oracle.script_data_hash_sweep``).
 
 The 2000- and 15,000-deep native scripts are strict xfails
 (``tests/conformance/divergences/serialization.toml``): the pinned fork refuses them
@@ -53,6 +58,7 @@ from vibe.cardano.ledger.eras.conway import tx_out as conway_tx_out
 from vibe.cardano.ledger.eras.conway import tx_wits as conway_tx_wits
 from vibe.cardano.ledger.eras.conway.tx import ConwayTx, decode_conway_tx
 from vibe.tools.oracle import conway_tx_vectors as vectors
+from vibe.tools.oracle import script_data_hash_sweep as sweep_tool
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
@@ -382,8 +388,8 @@ def test_a_standalone_output_checks_its_reference_script() -> None:
 def test_preview_plutus_witness_sets() -> None:
     """Every Plutus tx of the preview chunks 30380-30382: the witness set decodes with
     vibe's checks, the redeemer and datum spans are the fork's memoized bytes, and the
-    body carries a ``script_data_hash``. (Recomputing that hash is held off: it needs
-    preview's cost models at epoch 1519 and the languages of the reference scripts.)
+    body carries a ``script_data_hash`` (recomputed in
+    :func:`test_preview_plutus_script_data_hash`).
     """
     seen = 0
     for raw in vectors._chunk_txs():
@@ -401,3 +407,111 @@ def test_preview_plutus_witness_sets() -> None:
 
 
 PREVIEW_PLUTUS_TXS = 184  # of the 418 Conway txs; none carries witness datums
+PREVIEW_LEDGER_PV = (11, 0)  # epoch 1519's PParams protocol version
+PREVIEW_HEADER_MAJORS = {11: 184}  # in 138 blocks; PV 10: none (the chunks are post-fork)
+PREVIEW_LANGUAGE_SETS = {(1,): 69, (2,): 104, (1, 2): 11}  # Language: 1 = PlutusV2, 2 = V3
+PREVIEW_NEEDS_UTXO = 113  # mismatches with no frozen UTxO (reference scripts, script inputs)
+PREVIEW_NEEDS_V3_COST_MODEL = 115  # mismatches with PlutusV3's cost model dropped
+
+
+# --- 6. the preview script_data_hash sweep (Haskell's pparams and UTxO, frozen) -----------
+
+
+@cache
+def _sweep() -> tuple[Any, list[sweep_tool.SweepRow]]:
+    pp = sweep_tool.frozen_pparams()
+    return pp, sweep_tool.sweep(sweep_tool.frozen_utxo(), pp)
+
+
+def test_preview_plutus_script_data_hash() -> None:
+    """Every Plutus tx of the preview chunks 30380-30382 carries the ``script_data_hash``
+    vibe's ``mk_script_integrity_tx`` computes, and ``checkScriptIntegrityHash`` passes.
+
+    The languages are ``st_ann_tx_fields``' (the needed scripts, the reference scripts of
+    the frozen UTxO among them), the cost models and protocol version epoch 1519's
+    ``PParams`` as the 11.2.4 oracle encoded them. Haskell accepted every one in a block.
+    """
+    pp, rows = _sweep()
+    assert (pp.cpp_protocol_version.major, pp.cpp_protocol_version.minor) == PREVIEW_LEDGER_PV
+    assert len(rows) == PREVIEW_PLUTUS_TXS
+    bad = [(r.txid, r.supplied, r.computed) for r in rows if r.supplied != r.computed]
+    assert bad == []
+    assert all(r.failures == () for r in rows)
+    majors: dict[int, int] = {}
+    for r in rows:
+        majors[r.tx.header_pv[0]] = majors.get(r.tx.header_pv[0], 0) + 1
+    assert majors == PREVIEW_HEADER_MAJORS  # no PV 10 header: the chunks are post-fork
+
+
+def test_preview_sweep_languages() -> None:
+    """The language sets the sweep binds, so a change in ``st_ann_tx_fields`` shows here."""
+    _, rows = _sweep()
+    counts: dict[tuple[int, ...], int] = {}
+    for r in rows:
+        counts[r.languages] = counts.get(r.languages, 0) + 1
+    assert counts == PREVIEW_LANGUAGE_SETS
+
+
+def test_preview_sweep_needs_the_frozen_utxo() -> None:
+    """Mutant: without the frozen outputs the reference scripts' languages are lost and
+    the hash no longer matches, so the sweep depends on Haskell's UTxO.
+    """
+    pp = sweep_tool.frozen_pparams()
+    rows = sweep_tool.sweep({}, pp)
+    assert sum(r.supplied != r.computed for r in rows) == PREVIEW_NEEDS_UTXO
+
+
+def test_preview_sweep_needs_the_frozen_cost_models() -> None:
+    """Mutant: without PlutusV3's cost model the language views change and every
+    transaction that runs a V3 script disagrees, so the sweep depends on Haskell's pparams.
+    """
+    import dataclasses
+    from types import MappingProxyType
+
+    from vibe.cardano.ledger.core.plutus.language import Language
+
+    pp = sweep_tool.frozen_pparams()
+    cm = pp.cpp_cost_models
+    valid = {k: v for k, v in cm.valid.items() if k != Language.PlutusV3}
+    pp = dataclasses.replace(
+        pp, cpp_cost_models=dataclasses.replace(cm, valid=MappingProxyType(valid))
+    )
+    rows = sweep_tool.sweep(sweep_tool.frozen_utxo(), pp)
+    assert sum(r.supplied != r.computed for r in rows) == PREVIEW_NEEDS_V3_COST_MODEL
+
+
+def test_preview_sweep_vectors_are_consistent() -> None:
+    """``summary.json`` names what was frozen: one row per input the chunks do not create."""
+    summary = json.loads((sweep_tool.VECTORS / "summary.json").read_text())
+    pp_raw = (sweep_tool.VECTORS / "pparams.cbor").read_bytes()
+    assert summary["pparams_snapshot"]["pparams_sha256"] == hashlib.sha256(pp_raw).hexdigest()
+    assert summary["utxo_snapshot"]["utxo_sha256"] == summary["utxo_snapshot"]["vibe_utxo_sha256"]
+    assert summary["plutus_txs"] == PREVIEW_PLUTUS_TXS
+    wanted, plutus = sweep_tool.wanted_inputs(sweep_tool.chunk_txs())
+    assert plutus == PREVIEW_PLUTUS_TXS
+    assert set(sweep_tool.frozen_utxo()) == wanted
+    assert summary["frozen_tx_outs"] == len(wanted)
+
+
+@pytest.mark.oracle  # the preview ledger snapshot is outside the repository (m7.0.15)
+@pytest.mark.slow
+def test_preview_sweep_utxo_is_the_snapshots() -> None:
+    """Live: the frozen outputs are the db-analyser snapshot's, and the whole decoded UTxO
+    hashes to the oracle's ``utxo_sha256``. ``VIBE_PREVIEW_SDH_UTXO_SNAPSHOT`` names the
+    snapshot directory (``<slot>_db-analyser``) of ``summary.json``.
+    """
+    import os
+
+    path = os.environ.get("VIBE_PREVIEW_SDH_UTXO_SNAPSHOT")
+    if not path:
+        pytest.skip("VIBE_PREVIEW_SDH_UTXO_SNAPSHOT is unset (VNODE-715: the preview snapshot)")
+    snap = Path(path)
+    summary = json.loads((sweep_tool.VECTORS / "summary.json").read_text())["utxo_snapshot"]
+    assert snap.name == summary["name"]
+    utxo = sweep_tool.read_snapshot_utxo(snap)
+    keys = sorted(utxo, key=lambda t: (bytes(t.transaction_id), t.index))
+    assert len(keys) == summary["utxo_size"]
+    assert (
+        sweep_tool.utxo_digest(((k, utxo[k]) for k in keys), len(keys)) == summary["utxo_sha256"]
+    )
+    assert all(utxo[k] == v for k, v in sweep_tool.frozen_utxo().items())

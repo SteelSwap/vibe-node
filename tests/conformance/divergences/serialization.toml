@@ -148,3 +148,11 @@ note = "Byron's GenTx codec (decodeByronGenTx, Byron/Ledger/Mempool.hs) is DEFER
 # --- m7.1.10c block-part-rows (VNODE-715): the 24 deep native scripts of the
 # block-level part-mutation group (conway_block.oracle.jsonl) XPASSed at the repin onto
 # pycardano fork main 796d8a8 (PRs #20, #21 and #22; cbor2 unchanged) and were deleted.
+
+# --- m7.1.12 PV 11 preview tail (VNODE-534, wave R2): two Haskell-accepted preview
+# blocks (4,821,137 and 4,821,415, epoch 1470) carry one transaction each whose
+# metadata nests lists about 16,050 and 4,000 deep. The pycardano fork's metadata
+# decode recursed once per level and stopped at Python's recursion limit; Haskell's
+# decodeMetadatum has no depth bound. Fork PR #24 made it iterative; at the repin onto
+# fork main 4781d47a (#24 and #25) the C2 gate and the two transactions XPASSed, the
+# summary was frozen again with 0 refusals, and the three entries were deleted.
