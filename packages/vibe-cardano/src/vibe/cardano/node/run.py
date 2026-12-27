@@ -1687,6 +1687,22 @@ class NodeThreads:
 
 _FOREVER = threading.Event()
 
+_MAIN_WAIT_SLICE_S = 0.5
+"""How long the main thread's wait for the node's end blocks at a time (vibe-only).
+
+CPython runs a Python signal handler only in the main thread, at its next
+bytecode. When the kernel delivers a process-directed ``SIGTERM`` to another
+thread while the main thread is parked in an ``Event.wait()`` without a
+timeout (a ``pthread_cond_wait`` in CPython 3.14 on macOS), nothing wakes the
+main thread and the handler never runs: the stub node hung on ``SIGTERM``
+once in 150 loaded runs, and a probe that blocks ``SIGTERM`` in the main
+thread hangs every time. A bounded wait returns, and the handler runs, at most
+this much later. GHC's RTS turns a signal into a ``throwTo`` to the main
+thread whichever OS thread received it (TopLevel.hs:101-105), so Haskell has
+no such wait. Linked failures and cancels wake the main thread directly
+(``vibe.core.resource_registry``'s ``SIGUSR2``) and are not delayed by it.
+"""
+
 
 def _close_chain_db(chain_db: Any) -> None:
     """Stop ChainSel and close the ChainDB; log an error instead of raising it.
@@ -1727,7 +1743,7 @@ def _run_threads_until_exception(
             try:
                 start_threads(threads)
                 while True:
-                    _FOREVER.wait()
+                    _FOREVER.wait(_MAIN_WAIT_SLICE_S)  # a signal is handled within one slice
             except BaseException as exc:
                 _SHUTDOWN_MASK.masked = True
                 first = exc
