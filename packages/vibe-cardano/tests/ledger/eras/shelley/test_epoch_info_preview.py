@@ -2,8 +2,8 @@
 
 The card asks, for preview, preprod and mainnet, that the tick at an epoch's first slot
 crosses exactly where Haskell's epoch number changes, from the configuration files
-alone. This is preview's (preprod and mainnet are held rows: no Haskell answer for them
-is on hand).
+alone. This is preview's; preprod's is ``test_epoch_info_preprod.py`` and mainnet is a
+held row (no Haskell answer for it is on hand).
 
 * The era transitions are those of the HFC telescope Haskell wrote into preview
   snapshot A's ``state`` file (db-analyser 11.2.4, slot 89,735,034): Byron, Shelley,
