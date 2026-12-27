@@ -21,14 +21,12 @@ re-encoded; the bytes must be identical.
 
 Two levels:
 
-* ``test_golden_roundtrip``: the full typed decode/encode. ``Constitution`` and
-  ``SafeHash`` need nothing from other lanes and pass now. The governance-state
-  goldens also contain credentials (m7.1.4), proposal procedures (m7.1.9) and
-  protocol parameters (m7.4.2), whose decoders are still stubs; those cases are
-  strict-xfail divergences (tests/conformance/divergences/ledger-state.toml) and turn
-  green when the owners land.
-* ``test_golden_structure_roundtrip``: the same goldens with those three foreign
-  leaves read by test stand-ins: credentials by a transcription of Haskell's
+* ``test_golden_roundtrip``: the full typed decode/encode with vibe's own decoders for
+  every leaf, credentials (m7.1.4), proposal procedures (m7.1.9) and protocol
+  parameters (m7.4.2) included. All six goldens (the five queries and
+  ``LedgerState_Conway``) pass; no divergence entry is registered.
+* ``test_golden_structure_roundtrip``: kept as a second level, the same goldens with
+  those three foreign leaves read by test stand-ins: credentials by a transcription of Haskell's
   ``DecCBOR (Credential kr)`` (Credential.hs:327-344), procedures and protocol
   parameters as opaque byte slices re-emitted verbatim. Everything m7.4.3 owns
   (record layouts, vote maps and their key order, ``GovRelation``, ``Proposals``,
