@@ -264,7 +264,7 @@ def test_live_node_rejections_are_conway_right_values() -> None:
 def _fails(data: bytes, text: str, version: Any = V19) -> None:
     with pytest.raises(DecoderError) as info:
         _decode(data, version)
-    assert text in str(info.value), str(info.value)
+    assert text in info.value.message, info.value.message
 
 
 def test_decode_either_mismatch_failures() -> None:
