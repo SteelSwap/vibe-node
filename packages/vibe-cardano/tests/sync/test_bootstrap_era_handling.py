@@ -36,6 +36,7 @@ import json
 import logging
 import math
 
+import cbor2
 import pytest
 
 from vibe.cardano.consensus.praos_state import (
@@ -44,7 +45,6 @@ from vibe.cardano.consensus.praos_state import (
     genesis_praos_state,
 )
 from vibe.cardano.crypto.vrf import vrf_nonce_value
-from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 from vibe.cardano.sync.mithril import bootstrap_praos_nonce
 from vibe.cardano.testing.chain_blocks import open_immutable_db
@@ -108,7 +108,7 @@ def era_block(
     parts: list[object] = [[body, b"k" * 448], [], [], {}]
     if era_tag >= 5:
         parts.append([])
-    return legacy_cbor.dumps([era_tag, parts])
+    return cbor2.dumps([era_tag, parts])
 
 
 def db_with(blocks: list[tuple[int, int, bytes | None]]):
