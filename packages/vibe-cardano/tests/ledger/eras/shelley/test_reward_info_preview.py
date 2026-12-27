@@ -135,6 +135,7 @@ def _enc(info: PoolRewardInfo) -> bytes:
     return e.result()
 
 
+@pytest.mark.oracle  # preview snapshot A is outside the repository (m7.0.15)
 @needs_a
 def test_a_holds_haskells_pulsing_update_with_a0_and_pledges() -> None:
     nes = _nes_a()
@@ -147,6 +148,7 @@ def test_a_holds_haskells_pulsing_update_with_a0_and_pledges() -> None:
     assert sum(1 for s in pools.values() if s.spss_pledge.un_coin > 0) > 400
 
 
+@pytest.mark.oracle  # preview snapshot A is outside the repository (m7.0.15)
 @needs_a
 def test_every_pools_reward_info_equals_haskells() -> None:
     nes = _nes_a()
@@ -166,6 +168,7 @@ def test_every_pools_reward_info_equals_haskells() -> None:
             assert out == Fraction(pools[pid].spss_stake.un_compact_coin, total)
 
 
+@pytest.mark.oracle  # preview snapshot A is outside the repository (m7.0.15)
 @needs_a
 def test_the_leader_rewards_equal_haskells() -> None:
     nes = _nes_a()
@@ -184,6 +187,7 @@ def test_the_leader_rewards_equal_haskells() -> None:
     assert {c: tuple(sorted(rs, key=reward_ord)) for c, rs in leaders.items()} == want
 
 
+@pytest.mark.oracle  # preview snapshot A is outside the repository (m7.0.15)
 @needs_a
 def test_the_pledge_term_is_exercised() -> None:
     """``maxPool'``'s pledge term moves the pots Haskell computed: pools with pledge > 0
@@ -245,6 +249,7 @@ def test_every_pools_likelihood_equals_haskells_bit_for_bit() -> None:
         assert _f32_hex(pool_rank.likelihood(n, t, v["slots_per_epoch"])) == want, pool
 
 
+@pytest.mark.oracle  # preview snapshot A is outside the repository (m7.0.15)
 @needs_a
 def test_the_likelihood_vector_is_as_in_a() -> None:
     """The committed vector is A's: the same pools, ``nesBprev`` blocks, the ``sigma``

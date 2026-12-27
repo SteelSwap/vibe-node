@@ -431,7 +431,9 @@ def decode_conway_gov_state_around(
 def typed_conway_gov_state(gov: Any) -> ConwayGovState:
     """A Conway ``GovState`` as the typed ``ConwayGovState``, however the state holds it.
 
-    Haskell holds one ``ConwayGovState``; vibe's ``NewEpochState`` codec has three forms
+    Haskell holds one ``ConwayGovState`` (``data ConwayGovState``,
+    vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:246-263),
+    so it has no such function; vibe's ``NewEpochState`` codec has three forms
     of it (``ledger_state_codec``): the typed record, one undecoded term
     (``UndecodedGovState``, the codec's default) and, decoded into the state store, a
     ``StoredPulserGovState`` (the completed pulser's ``psDRepState`` in the store). The

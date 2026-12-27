@@ -552,6 +552,7 @@ def test_replay_through_the_glue(name: str, mode: str) -> None:
     assert outcome.blocks == outcome.digested == outcome.nes_checked == f.blocks
 
 
+@pytest.mark.oracle  # the preview ChainDB and snapshots A and B are outside the repository (m7.0.15)
 @pytest.mark.slow
 @pytest.mark.skipif(preview_inputs() is None, reason=PREVIEW_SKIP)
 @pytest.mark.parametrize("mode", MODES)

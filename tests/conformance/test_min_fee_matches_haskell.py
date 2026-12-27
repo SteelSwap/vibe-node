@@ -260,6 +260,7 @@ needs_preview = pytest.mark.skipif(
 )
 
 
+@pytest.mark.oracle  # the preview ChainDB and snapshot A are outside the repository (m7.0.15)
 @needs_preview
 def test_preview_min_fee_equals_haskell() -> None:
     """Every preview transaction: vibe's ``getConwayMinFeeTxUtxo`` over the UTxO it decodes

@@ -69,6 +69,7 @@ def test_every_plutus_transaction_has_haskells_hash() -> None:
     assert c["by_language"]["1"] > 0 and c["by_language"]["2"] > 0
 
 
+@pytest.mark.oracle  # the preview ChainDB and snapshots A and B are outside the repository (m7.0.15)
 @pytest.mark.skipif(snp.inputs_from_env() is None, reason=f"set {', '.join(snp.ENV)}")
 def test_vibe_integrity_hashes_on_preview() -> None:
     """Recompute every row from the preview inputs: the frozen rows."""

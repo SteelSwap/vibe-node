@@ -263,6 +263,7 @@ def test_byron_with_shelleys_epoch_length_misplaces_the_epochs() -> None:
 
 
 @pytest.mark.conformance
+@pytest.mark.oracle  # the preprod ledger snapshot is outside the repository (m7.0.15)
 def test_the_vector_is_the_snapshots() -> None:
     """Decode the snapshot's ``state`` and recompute the vector (inputs by SHA-256)."""
     if not os.environ.get(ENV):

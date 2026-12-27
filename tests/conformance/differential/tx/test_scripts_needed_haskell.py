@@ -118,6 +118,7 @@ def test_vibe_frozen_rows_match_haskell_on_preview() -> None:
     assert sum(bool(r["needed"]) for r in rows) == 666
 
 
+@pytest.mark.oracle  # the preview ChainDB and snapshots A and B are outside the repository (m7.0.15)
 @pytest.mark.skipif(snp.inputs_from_env() is None, reason=f"set {', '.join(snp.ENV)}")
 def test_vibe_matches_haskell_on_preview() -> None:
     """Recompute vibe's list from the preview inputs and compare it with Haskell's directly."""

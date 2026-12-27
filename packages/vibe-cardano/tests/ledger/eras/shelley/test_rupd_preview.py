@@ -60,6 +60,7 @@ GLIBC = platform.libc_ver()[0] == "glibc"
 SLOTS_PER_EPOCH = 86_400  # preview shelley-genesis epochLength
 
 pytestmark = [
+    pytest.mark.oracle,  # preview snapshot A is outside the repository (m7.0.15)
     pytest.mark.conformance,
     pytest.mark.skipif(
         not os.environ.get("VIBE_PREVIEW_SNAPSHOT_A"), reason="VIBE_PREVIEW_SNAPSHOT_A is not set"

@@ -1,4 +1,4 @@
-"""``getBlockKeySets`` of a ``HardForkBlock`` (m7.6.9b): the empty set for a body with no transactions.
+"""``getBlockKeySets`` of a ``HardForkBlock`` (m7.6.9b, with M7.4.25's era ledger).
 
 The LedgerDB forker reads the block's keys before it applies the block
 (``getBlockKeySets``; ``applyDiffForKeys`` over them). For the hard fork block
@@ -14,8 +14,10 @@ Evidence: the 109 blocks of the frozen 11.2.4 devnet chain
 (``tests/conformance/vectors/block/devnet-conway-chain``), all Conway blocks
 with an empty body, written by Haskell's db-synthesizer; and the M7.0.11a
 ``foreign-body.cbor``, a body with transactions from a Haskell node, grafted
-onto a chain block's header, whose keys need the era transaction decoders of
-M7.4.25.
+onto a chain block's header, whose keys are its transaction's spending,
+collateral and reference inputs (``babbageAllInputsTxBodyF``) since M7.4.25's
+era ledger (``ShelleyEraLedger.get_block_key_sets``; its own tests are
+packages/vibe-cardano/tests/consensus/test_shelley_ledger_glue.py).
 """
 
 from __future__ import annotations
@@ -73,17 +75,27 @@ def test_every_devnet_block_reads_no_keys(chain: list) -> None:
         assert xl.get_block_key_sets(_lenient_hard_fork_block(b.raw)) == frozenset()
 
 
-def test_a_body_with_transactions_still_needs_m7_4_25(chain: list) -> None:
-    """A body with transactions needs the era's transaction decoders (``allInputsTxBodyF``)."""
+def test_a_body_with_transactions_reads_its_transactions_inputs(chain: list) -> None:
+    """A body with transactions: ``neededTxInsForBlock`` is the union of its transactions'
+    spending, collateral and reference inputs (``allInputsTxBodyF``, Block.hs:99-109); the
+    foreign body's one transaction creates none of them.
+    """
+    from vibe.cardano.ledger.eras.conway.rules.bbody import tx_seq_block_body
+
     foreign = (CHAIN / "foreign-body.cbor").read_bytes()
     blk = _lenient_hard_fork_block(foreign_body(chain[9], foreign))
     assert len(blk.block.shelley_block_raw.block_body.abb_tx_bodies) > 0
-    with pytest.raises(NotImplementedError, match="M7.4.25"):
-        xl.get_block_key_sets(blk)
+    (tx,) = tx_seq_block_body(blk.block.shelley_block_raw.block_body)
+    raw = tx.body.raw
+    want = raw.spend_inputs | raw.collateral_inputs | raw.reference_inputs
+    assert want
+    assert xl.get_block_key_sets(blk) == want
 
 
-def test_a_raw_cardano_block_still_needs_m7_4_25(chain: list) -> None:
-    """The envelope alone (``CardanoBlock``, era block as bytes) is unchanged: it raises."""
+def test_a_raw_cardano_block_reads_the_keys_of_its_era_block(chain: list) -> None:
+    """The envelope alone (``CardanoBlock``, era block as bytes) is decoded first: its keys
+    are the decoded block's (empty for this empty body).
+    """
     env = decode_full(MIN_VERSION, "CardanoBlock", decode_disk_block, chain[1].raw)
-    with pytest.raises(NotImplementedError, match="M7.4.25"):
-        xl.get_block_key_sets(env)
+    decoded = HardForkVolatileCodec().decode_disk(chain[1].raw)
+    assert xl.get_block_key_sets(env) == xl.get_block_key_sets(decoded) == frozenset()

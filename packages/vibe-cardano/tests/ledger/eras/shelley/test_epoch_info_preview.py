@@ -131,6 +131,7 @@ def _telescope(env: str) -> tuple[tuple[int, int], ...]:
 
 
 @pytest.mark.conformance
+@pytest.mark.oracle  # preview snapshots A and B are outside the repository (m7.0.15)
 @pytest.mark.parametrize("env", ["VIBE_PREVIEW_SNAPSHOT_A", "VIBE_PREVIEW_SNAPSHOT_B"])
 def test_the_bounds_are_haskells_telescope(env: str) -> None:
     if not os.environ.get(env):

@@ -65,6 +65,7 @@ def test_the_sample_exercises_scripts() -> None:
     assert by["0"] > 0 and by["1"] > 0 and by["3"] > 0 and by["5"] > 0
 
 
+@pytest.mark.oracle  # the preview ChainDB and snapshots A and B are outside the repository (m7.0.15)
 @pytest.mark.skipif(snp.inputs_from_env() is None, reason=f"set {', '.join(snp.ENV)}")
 def test_vibe_scripts_needed_on_preview() -> None:
     """Recompute every row from the preview inputs: the frozen rows, and Haskell's checks hold."""
