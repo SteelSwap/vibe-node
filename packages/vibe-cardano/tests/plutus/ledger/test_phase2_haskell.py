@@ -24,8 +24,8 @@ part by part:
 The protocol version and the cost models are the snapshot's ``PParams``: a cost-model
 change is two snapshots, the protocol parameters before and after the change is
 enacted (``cost_model_change_before``/``_after``). The same change enacted through
-governance on the live devnet (proposal, DRep and SPO votes, ratification and enactment
-at the epoch boundary), with the scripts sent before and after, is
+governance on the live devnet (proposal, DRep votes, ratification and enactment at the
+epoch boundary, after a DRep- and SPO-voted hard fork to PV 11), with the scripts sent before and after, is
 :mod:`.test_cost_model_governance_live` (m7.5.8 PLU-9; the devnet run replaces the
 snapshot keys this module lacks).
 """

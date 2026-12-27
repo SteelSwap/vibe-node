@@ -3,10 +3,14 @@
 The live counterpart of 5.10's ``cost_model_change_before``/``_after`` (two derived
 snapshots, :mod:`.test_phase2_haskell`). ``infra/devnet/scripts/cost_model_governance.sh``
 drives the two Haskell 11.2.4 nodes of the devnet through a ``HardForkInitiation`` to PV
-11 and a ``ParameterChange`` of ``costModels`` (proposal, DRep and SPO votes, an empty
-committee with threshold 0, ratification and enactment at the epoch boundary), and sends
-the same minting transactions before and after the change. The Haskell nodes are the
-oracle; ``freeze_cost_model_governance.py`` freezes their answers in
+11 (DRep and SPO yes votes) and a ``ParameterChange`` of ``costModels`` (DRep yes votes
+only: ``cppCostModels`` is ``NoStakePoolGroup``), each ratified with the empty committee
+at threshold 0 (which counts as yes; no committee vote is cast) and enacted at the epoch
+boundary, and sends the same minting transactions before and after the change. The
+change re-prices an existing V3 value (``addInteger``'s CPU intercept, so ``WORK`` is
+over budget before and exact after) and appends the batch-6 values (the genesis model
+pads them with ``maxBound``). The Haskell nodes are the oracle;
+``freeze_cost_model_governance.py`` freezes their answers in
 ``tests/conformance/vectors/plutus/cost-model-governance/records.jsonl``. Here vibe gets
 the same inputs:
 
@@ -15,10 +19,18 @@ the same inputs:
 * the enactment: vibe's ``apply_pp_update`` of the proposal's ``PParamsUpdate``
   (``updateCostModels``) on the parameters before gives the parameters after;
 * every script transaction: the script integrity hash from ``get_language_view`` and
-  ``encode_lang_views`` under the parameters in effect, and vibe's
-  ``collect_plutus_scripts_with_context`` and ``eval_plutus_scripts`` with its inputs
-  resolved from the frozen fan-out transaction, against the node's verdict
-  (``MsgAcceptTx``, or the ``UtxosFailure`` of ``MsgRejectTx``, part by part as in 5.10).
+  ``encode_lang_views`` under the parameters in effect (cardano-cli's ``build-raw``
+  computed the transaction's), and vibe's ``collect_plutus_scripts_with_context`` and
+  ``eval_plutus_scripts`` with its inputs resolved from the frozen fan-out transaction,
+  against the node's verdict (``MsgAcceptTx``, or the ``UtxosFailure`` of
+  ``MsgRejectTx``, part by part as in 5.10). After the change every script is also sent
+  one step and one memory unit short of vibe's budget: Haskell evaluates in restricting
+  mode, so accepted at the budget and rejected one unit short pins its cost to vibe's.
+
+vibe's side is ``updateCostModels`` and evaluation only. Vibe's own governance path
+(GOV's proposal checks, RATIFY, ENACT and the HARDFORK step) is not compared here; the
+run only observes Haskell's (``test_hard_fork_enacted_pv11`` reads Haskell's parameters
+on both sides of the fork). That comparison is a held row of milestones.md (M7.4.17).
 
 ``VIBE_COST_MODEL_GOV_LOG`` names the console of a fresh run: the same checks then run
 on it as well (the live, env-gated form). Without frozen records the record tests skip:
@@ -33,6 +45,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 from fractions import Fraction
@@ -157,10 +170,12 @@ def _utxo(records: list[dict]) -> dict[TxIn, TxOut]:
 
 def _haskell_expected(label: str) -> bool:
     """Haskell's verdict, written down so that an agreeing but wrong pair still fails."""
-    if label.endswith("_one_step_short"):
+    if label.endswith(("_short_steps", "_short_memory")):
+        return False  # restricting mode: one unit under the exact cost
+    if label.startswith("p3_before_"):
+        # batch 6: priced out (the genesis model pads the new builtins with maxBound);
+        # WORK: over budget (the genesis addInteger intercept is the higher one).
         return False
-    if label.startswith("p3_before_batch6_"):
-        return False  # priced out: the genesis model pads the new builtins with maxBound
     return True
 
 
@@ -182,12 +197,31 @@ def test_inputs_are_the_phase2_definitions() -> None:
     assert I.INPUTS.read_text() == I.render()
 
 
+#: cardano-node 11.2.4's git rev; its release ships cardano-cli 11.7.0.0
+#: (infra/haskell-oracle/README.md).
+NODE_REV = "206291115de9cc2c6661827e60748468062f421b"
+
+
 def test_run_finished(run: list[dict]) -> None:
     assert run[-1]["kind"] == "end" and run[-1]["ok"], run[-1]
-    if RECORDS.exists():
-        meta = json.loads(META.read_text())
-        ids = meta["devnet"]["images"].values()
-        assert all(i.startswith("sha256:") for i in ids) and len(ids) == 2, meta
+    assert not [r for r in run if r["kind"] == "build_error"]
+    assert _one(run, "start")["cli_version"] == f"cardano-cli 11.7.0.0\ngit rev {NODE_REV}"
+
+
+def test_frozen_provenance() -> None:
+    """The frozen run names the pinned toolbox image and the full commit it ran."""
+    if not META.exists():
+        pytest.skip("no frozen run yet (milestones.md, M7.5.8 PLU-9 / VNODE-571)")
+    from vibe.tools.oracle.toolbox import PINNED_IMAGES
+
+    meta = json.loads(META.read_text())
+    dev = meta["devnet"]
+    pinned = {d for p in PINNED_IMAGES for d in (p.manifest_digest, p.config_digest)}
+    assert dev["toolbox_image_id"] in pinned, dev
+    assert dev["init_image_id"].startswith("sha256:"), dev
+    assert set(dev["images"].values()) == {dev["toolbox_image_id"], dev["init_image_id"]}
+    assert re.fullmatch(r"[0-9a-f]{40}", dev["commit"] or ""), dev
+    assert meta["ok"] is True
 
 
 def test_preflight_is_the_genesis_model(run: list[dict]) -> None:
@@ -211,13 +245,17 @@ def test_hard_fork_enacted_pv11(run: list[dict]) -> None:
 
 
 def _proposed_update(run: list[dict]) -> PParamsUpdate:
+    """The ``PParamsUpdate`` of the run's one ``ParameterChange``, from its own bytes."""
     prop = _one(run, "submit", label="p4_cost_models_proposal")
     body, _ = _body_and_witnesses(bytes.fromhex(prop["cbor"]))
-    procedures = cbor2.loads(_field(body, 0, 20))  # type: ignore[arg-type]
-    procedures = getattr(procedures, "value", procedures)  # the set tag 258
-    ((_deposit, _ret, action, _anchor),) = procedures
-    assert action[0] == 0, action  # ParameterChange
-    return PParamsUpdate.from_cbor(cbor2.dumps(action[2]), 10)
+    procedures = _field(body, 0, 20)  # proposal_procedures, under the set tag 258
+    assert procedures is not None
+    (proc_at,) = F._children(procedures, 0)
+    action_at = F._children(procedures, proc_at)[2]  # [deposit, reward_account, action, anchor]
+    tag_at, _prev, ppu_at, _policy = F._children(procedures, action_at)
+    assert cbor2.loads(procedures[tag_at:_prev]) == 0  # ParameterChange
+    # Proposed (and enacted) at PV 11, after the run's hard fork.
+    return PParamsUpdate.from_cbor(procedures[ppu_at : F._skip(procedures, ppu_at)], I.PV11)
 
 
 def test_cost_model_change_enacted_as_vibe_applies_it(run: list[dict]) -> None:
@@ -232,12 +270,17 @@ def test_cost_model_change_enacted_as_vibe_applies_it(run: list[dict]) -> None:
     before = _pparams_for(run, "p3_before")
     after = _pparams_for(run, "p5_after")
     assert before.apply_pp_update(ppu) == after
-    assert len(after.cpp_cost_models.valid[Language.PlutusV3].params) == 369
+    v3_before = before.cpp_cost_models.valid[Language.PlutusV3].params
+    v3_after = after.cpp_cost_models.valid[Language.PlutusV3].params
+    assert (len(v3_before), len(v3_after)) == (251, 369)
+    # An existing on-chain value is re-priced, not only appended to.
+    changed = [i for i in range(251) if v3_before[i] != v3_after[i]]
+    assert changed == [0] and v3_after[0] == I.CHEAPER_ADD["addInteger-cpu-arguments-intercept"]
 
 
 def test_script_integrity_hash_from_vibe_language_views(run: list[dict]) -> None:
     rows = _script_rows(run)
-    assert len(rows) == 2 * len(I.cases()) + 2
+    assert len(rows) == 4 * len(I.cases())  # before, after, one step and one unit short
     for r in rows:
         pp = _pparams_for(run, r["phase"])
         tx = bytes.fromhex(r["cbor"])
@@ -320,34 +363,59 @@ def test_accepted_transactions_reached_the_chain(run: list[dict]) -> None:
 
 
 def _synthetic_run() -> list[dict]:
-    """The run's shape with vibe-built transactions: a fan-out, then the same mints under
-    the genesis model and the new one at PV 11 (the committed devnet snapshot's
-    parameters otherwise). Pins vibe's side and exercises the helpers above.
+    """The run's shape with vibe-built transactions: a fan-out, the ``ParameterChange``
+    proposal (its ``PParamsUpdate`` written here from the CDDL, ``protocol_param_update``
+    key 18, not by vibe's encoder), then the same mints under the genesis model and the
+    new one at PV 11. The "before" parameters are the committed devnet snapshot's at PV
+    11 without PlutusV2, the live devnet's shape (its Alonzo genesis has PlutusV1 only);
+    the "after" ones are written here as the change should leave them, independently of
+    ``apply_pp_update``. Pins vibe's side and exercises the helpers above.
     """
     from vibe.cardano.ledger.core.base_types import ProtVer
     from vibe.cardano.ledger.core.plutus.cost_models import CostModels, mk_cost_model_lazy
 
-    from .phase2_cases import UNIT, v3_params
+    from .phase2_cases import UNIT
 
-    before = dataclasses.replace(F.original_pparams(), cpp_protocol_version=ProtVer(11, 0))
-    valid = dict(before.cpp_cost_models.valid)
-    valid[Language.PlutusV3] = mk_cost_model_lazy(Language.PlutusV3, v3_params())
-    valid[Language.PlutusV2] = mk_cost_model_lazy(Language.PlutusV2, I.v2_params())
+    inputs = json.loads(I.INPUTS.read_text())
+    cms = inputs["cost_models"]
+    base = dataclasses.replace(F.original_pparams(), cpp_protocol_version=ProtVer(11, 0))
+    valid = dict(base.cpp_cost_models.valid)
+    del valid[Language.PlutusV2]
+    before = dataclasses.replace(base, cpp_cost_models=CostModels(dict(valid), {}))
+    valid[Language.PlutusV3] = mk_cost_model_lazy(Language.PlutusV3, cms["PlutusV3"])
+    valid[Language.PlutusV2] = mk_cost_model_lazy(Language.PlutusV2, cms["PlutusV2"])
     after = dataclasses.replace(before, cpp_cost_models=CostModels(valid, {}))
-    outs = [F.tx_out(F.KEY.address, 20 * F.ADA) for _ in range(40)]
+    outs = [F.tx_out(F.KEY.address, 20 * F.ADA) for _ in range(80)]
     fan = F.build_tx(F.TxSpec(inputs=[F.tx_in(1)], outputs=outs, fee=F.ADA), before)
     fid = hashlib.blake2b(_body_and_witnesses(fan)[0], digest_size=32).digest()
+    proposal = [
+        int(before.cpp_gov_action_deposit.un_compact_coin),
+        b"\xe0" + bytes(28),  # a testnet key reward account
+        [0, None, {18: {1: cms["PlutusV2"], 2: cms["PlutusV3"]}}, None],
+        ["https://example.invalid/cost-models", bytes(32)],
+    ]
+    ptx = F.build_tx(
+        F.TxSpec(
+            inputs=[F.decode_tx_in_bytes(fid, 1)],
+            outputs=[F.tx_out(F.KEY.address, 10 * F.ADA)],
+            fee=F.ADA,
+            extra_body={20: cbor2.CBORTag(258, [proposal])},
+        ),
+        before,
+    )
     run: list[dict] = [
         {"kind": "start", "devnet": {"system_start": "2026-12-22T01:04:47Z"}},
         {"kind": "submit", "label": "setup_fan_out", "txid": fid.hex(), "cbor": fan.hex()},
         {"kind": "battery_pparams", "phase": "p3_before", "pparams": before.to_json()},
+        {"kind": "submit", "label": "p4_cost_models_proposal", "cbor": ptx.hex()},
+        {"kind": "enacted", "phase": "p4_cost_models"},
         {"kind": "battery_pparams", "phase": "p5_after", "pparams": after.to_json()},
     ]
-    inputs = json.loads(I.INPUTS.read_text())
-    plan = [("p3_before", n, 0) for n in sorted(inputs["scripts"])]
-    plan += [("p5_after", n, 0) for n in sorted(inputs["scripts"])]
-    plan += [("p5_after", n, -1) for n in inputs["one_step_short"]]
-    for k, (phase, name, delta) in enumerate(plan, start=1):
+    plan = [("p3_before", n, 0, 0, "") for n in sorted(inputs["scripts"])]
+    plan += [("p5_after", n, 0, 0, "") for n in sorted(inputs["scripts"])]
+    plan += [("p5_after", n, -1, 0, "_short_steps") for n in inputs["one_unit_short"]]
+    plan += [("p5_after", n, 0, -1, "_short_memory") for n in inputs["one_unit_short"]]
+    for k, (phase, name, d_steps, d_mem, suffix) in enumerate(plan, start=2):
         script, ex = I.cases()[name], inputs["scripts"][name]["ex_units"]
         token = {script.hash: {b"t": 1}}
         spec = F.TxSpec(
@@ -357,19 +425,35 @@ def _synthetic_run() -> list[dict]:
             collateral=[F.decode_tx_in_bytes(fid, 0)],
             mint=token,
             scripts=[script],
-            redeemers=[F.Redeemer(1, 0, UNIT, (ex["memory"], ex["steps"] + delta))],
+            redeemers=[F.Redeemer(1, 0, UNIT, (ex["memory"] + d_mem, ex["steps"] + d_steps))],
         )
         tx = F.build_tx(spec, before if phase == "p3_before" else after)
-        label = f"{phase}_{name}" + ("_one_step_short" if delta else "")
-        run.append({"kind": "submit", "phase": phase, "label": label, "cbor": tx.hex()})
+        run.append(
+            {
+                "kind": "submit",
+                "phase": phase,
+                "label": f"{phase}_{name}{suffix}",
+                "cbor": tx.hex(),
+            }
+        )
     return run
 
 
-def test_vibe_predicts_priced_out_before_and_accepted_after() -> None:
+def test_vibe_applies_the_synthetic_proposal() -> None:
+    """``_proposed_update`` and ``apply_pp_update`` on an offline ``ParameterChange``."""
+    test_cost_model_change_enacted_as_vibe_applies_it(_synthetic_run())
+
+
+def test_vibe_predicts_over_budget_before_and_exact_after() -> None:
+    """Vibe's verdicts on the run's transactions built offline (``build_tx`` computes the
+    script integrity hash with vibe's own language views, so that check is left to the
+    recorded run, where cardano-cli computed it).
+    """
     run = _synthetic_run()
-    test_script_integrity_hash_from_vibe_language_views(run)
     utxo, start = _utxo(run), _system_start(run)
-    for r in _script_rows(run):
+    rows = _script_rows(run)
+    assert len(rows) == 4 * len(I.cases())
+    for r in rows:
         mine, result = vibe_verdict(
             utxo, start, _pparams_for(run, r["phase"]), bytes.fromhex(r["cbor"])
         )

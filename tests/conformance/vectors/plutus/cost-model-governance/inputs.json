@@ -355,7 +355,7 @@
    36
   ],
   "PlutusV3": [
-   100788,
+   1000,
    420,
    1,
    1,
@@ -726,9 +726,22 @@
    36
   ]
  },
- "one_step_short": [
-  "work",
-  "batch6_expModInteger"
+ "one_unit_short": [
+  "batch6_bls12_381_G1_multiScalarMul",
+  "batch6_bls12_381_G2_multiScalarMul",
+  "batch6_dropList",
+  "batch6_expModInteger",
+  "batch6_indexArray",
+  "batch6_insertCoin",
+  "batch6_lengthOfArray",
+  "batch6_listToArray",
+  "batch6_lookupCoin",
+  "batch6_scaleValue",
+  "batch6_unValueData",
+  "batch6_unionValue",
+  "batch6_valueContains",
+  "batch6_valueData",
+  "work"
  ],
  "scripts": {
   "batch6_bls12_381_G1_multiScalarMul": {
@@ -907,7 +920,7 @@
    },
    "ex_units": {
     "memory": 1202,
-    "steps": 277308
+    "steps": 177520
    },
    "policy_id": "c30a6eb56c2c0e10ea27f608a2d318d7e0ff2120458cfc4a55141de5"
   }

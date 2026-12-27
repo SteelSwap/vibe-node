@@ -8,15 +8,25 @@ written by :func:`inputs` from the same definitions the 5.10 tests use
 
 * ``cost_models``: the ``ParameterChange`` the run proposes, ``costModels`` with
   ``PlutusV3`` set to plutus 1.71's full 369-parameter list for semantics variant E
-  (:func:`.phase2_cases.v3_params`, the ``pv11`` variant of 5.10) and ``PlutusV2`` to
-  the 351-parameter list for variant D (V2 at PV 11, plutus-ledger-api
-  ``PlutusLedgerApi/V2/EvaluationContext.hs:58-63``), since the devnet's Alonzo genesis
-  carries ``PlutusV1`` only;
+  (:func:`.phase2_cases.v3_params`, the ``pv11`` variant of 5.10) with
+  ``addInteger-cpu-arguments-intercept`` lowered to 1000 (:data:`CHEAPER_ADD`, 5.10's
+  ``cheaper_add`` change), and ``PlutusV2`` to the 351-parameter list for variant D (V2
+  at PV 11, plutus-ledger-api ``PlutusLedgerApi/V2/EvaluationContext.hs:58-63``), since
+  the devnet's Alonzo genesis carries ``PlutusV1`` only. The first 251 V3 values of
+  plutus 1.71 equal the devnet genesis model, so the lowered intercept is the change
+  that re-prices an existing on-chain value (``WORK`` is over budget before the change
+  and exact after it); the 118 appended values price batch 6, which the genesis model
+  pads with ``maxBound``;
 * ``scripts``: ``WORK`` and the 14 batch-6 scripts of :data:`.phase2_cases.BATCH6_SCRIPTS`
   as cardano-cli text envelopes (``cborHex`` is the CBOR bytestring around the flat
   program, ``PlutusBinary``), each with vibe's counting-mode budget under the new
   model at PV 11 (``ex_units``: memory, steps). The scripts ignore their argument, so
-  the budget does not depend on the script context.
+  the budget does not depend on the script context;
+* ``one_unit_short``: every script again after the change, once one step and once one
+  memory unit short of that budget. Haskell evaluates in restricting mode with the
+  declared units (cardano-ledger ``Plutus/Evaluate.hs:383-393``,
+  ``evaluateScriptRestricting``), so acceptance at the budget and rejection one unit
+  short in each dimension pins Haskell's cost to vibe's exactly.
 
 Regenerate with ``python -m tests.plutus.ledger.cost_model_governance_inputs`` from
 ``packages/vibe-cardano``; ``test_cost_model_governance_live.py`` checks the committed
@@ -54,6 +64,13 @@ VECTORS = F.ROOT / "tests/conformance/vectors/plutus/cost-model-governance"
 INPUTS = VECTORS / "inputs.json"
 #: The protocol version the scripts run at, after the run's hard fork.
 PV11 = 11
+#: The one existing V3 value the change re-prices (as 5.10's ``devnet_v3_cheaper_add``).
+CHEAPER_ADD = {"addInteger-cpu-arguments-intercept": 1_000}
+
+
+def v3_new() -> list[int]:
+    """The proposed PlutusV3 list: plutus 1.71's variant E with :data:`CHEAPER_ADD`."""
+    return C.v3_params(**CHEAPER_ADD)
 
 
 def v2_params() -> list[int]:
@@ -94,7 +111,7 @@ def _envelope(script: F.Script) -> dict[str, str]:
 
 
 def inputs() -> dict[str, object]:
-    v3 = C.v3_params()
+    v3 = v3_new()
     scripts = {}
     for name, script in cases().items():
         mem, steps = budget(script, v3)
@@ -110,8 +127,9 @@ def inputs() -> dict[str, object]:
         ),
         "cost_models": {"PlutusV2": v2_params(), "PlutusV3": v3},
         "scripts": scripts,
-        #: Rejected after the change too: one step short of vibe's exact budget.
-        "one_step_short": ["work", "batch6_expModInteger"],
+        #: Rejected after the change too: one step, then one memory unit, short of
+        #: vibe's exact budget, for every script.
+        "one_unit_short": sorted(scripts),
     }
 
 

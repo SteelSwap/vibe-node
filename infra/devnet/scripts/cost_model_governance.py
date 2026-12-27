@@ -10,19 +10,26 @@ Phases (each prints ``GOVREC <compact JSON>`` lines; nothing else is kept):
 
 ``P0``  preflight: both nodes' tips, the protocol parameters (PV 10.0, the genesis
         251-parameter PlutusV3 model, no PlutusV2), the DRep stake distribution.
-``S``   one fan-out transaction from the first genesis UTxO key to 40 outputs of 20 ada
+``S``   one fan-out transaction from the first genesis UTxO key to 80 outputs of 20 ada
         at the same address: the inputs and the collateral of every later transaction.
+        The input of a rejected transaction (or of one that failed to build) is unspent
+        and goes back to the pool.
 ``P2``  ``HardForkInitiation`` 11.0 and an ``InfoAction`` (deposit 1 ada each, returned
         to the registered stake key of delegator 1), then, in the same epoch, one vote
         transaction with a yes from every DRep (drep-keys/drep{1,2,3}) and every pool
         (pools-keys/pool{1,2,3}/cold) on both actions. The committee is empty with
-        threshold 0, so its vote counts as yes (Conway/Rules/Ratify.hs:121-165,
-        Conway/Governance/Internal.hs:432-475). govActionLifetime is 1 epoch
-        (cardano-testnet Testnet/Defaults.hs:157-200), so the votes go in the
-        proposal's own epoch. Waits until ``query protocol-parameters`` gives PV 11.
+        threshold 0, so its vote counts as yes (Conway/Rules/Ratify.hs:121-135,
+        Conway/Governance/Internal.hs:458-482). The votes go in the proposal's own
+        epoch: the DRep pulser snapshots the proposals, with their votes, at the epoch
+        boundary (``setFreshDRepPulsingState``, Conway/Governance.hs:473-500), and
+        govActionLifetime is 1 epoch (cardano-testnet Testnet/Defaults.hs:157-200), so
+        a vote cast after that boundary would come after the only ratification that
+        could count it. Waits until ``query protocol-parameters`` gives PV 11.
 ``P3``  "before": at PV 11 under the genesis model, one minting transaction per script
         of ``inputs.json`` (``WORK`` and the 14 batch-6 builtins), with the ex units
-        vibe computed under the new model, built with ``transaction build-raw`` from
+        vibe computed under the new model (all over budget under the genesis model:
+        ``WORK`` because the change lowers an existing addInteger value, batch 6
+        because the genesis model pads it with ``maxBound``), built with ``transaction build-raw`` from
         the current protocol parameters (so the script integrity hash is theirs) and
         sent as a raw N2C ``MsgSubmitTx`` (infra/ledger-oracle/scripts/n2c_submit.py):
         ``MsgAcceptTx``, or ``MsgRejectTx`` with the ledger's reason bytes.
@@ -31,12 +38,16 @@ Phases (each prints ``GOVREC <compact JSON>`` lines; nothing else is kept):
         NoStakePoolGroup (Conway/PParams.hs:676). Run strictly after P2's enactment
         (a ratified HardForkInitiation delays every other ratification for one epoch).
         Waits until the V3 model has 369 parameters.
-``P5``  "after": the same transactions again under the new parameters, plus two of them
-        one step short of vibe's budget; then which accepted ones reached the chain.
+``P5``  "after": the same transactions again under the new parameters, plus each of
+        them once one step and once one memory unit short of vibe's budget (restricting
+        mode, so these pin Haskell's cost to vibe's exactly); then which accepted ones
+        reached the chain. A transaction that fails to build is a ``build_error``
+        record and makes the run's ``end`` record ``ok: false``.
 
 Every transaction is recorded with its CBOR, so the offline tests can resolve every
 input and recompute vibe's verdict. Signing keys are the devnet's throwaway keys,
-read in place from the env volume; none is ever printed.
+read in place from the env volume; none is ever printed. The runner's temporary
+directory is printed as ``<tmp>``, so the freezer can refuse any other host path.
 """
 
 from __future__ import annotations
@@ -57,7 +68,7 @@ import n2c_submit  # noqa: E402  (infra/ledger-oracle/scripts, mounted read-only
 
 MAGIC = 42
 ADA = 1_000_000
-FAN_OUT = 40
+FAN_OUT = 80
 FAN_COIN = 20 * ADA
 SCRIPT_FEE = 2 * ADA
 ASSET = "74"  # asset name "t"
@@ -67,12 +78,14 @@ ENACT_EPOCHS = 5  # give up on an enactment after this many epoch changes
 
 T0 = time.monotonic()
 TMP = Path(tempfile.mkdtemp(prefix="gov-"))
+BUILD_ERRORS = 0
 
 
 def rec(kind: str, **fields: object) -> None:
     fields["kind"] = kind
     fields["t"] = round(time.monotonic() - T0, 1)
-    print("GOVREC " + json.dumps(fields, sort_keys=True, separators=(",", ":")), flush=True)
+    line = json.dumps(fields, sort_keys=True, separators=(",", ":"))
+    print("GOVREC " + line.replace(str(TMP), "<tmp>"), flush=True)
 
 
 class CliError(RuntimeError):
@@ -205,6 +218,10 @@ class Wallet:
 
     def take(self) -> str:
         return self.fan.pop(0)
+
+    def give_back(self, txin: str) -> None:
+        """Return an input whose transaction was rejected or never built (still unspent)."""
+        self.fan.append(txin)
 
 
 def sign(body: Path, *skeys: Path) -> bytes:
@@ -404,10 +421,11 @@ def govern(
 # --- the script transactions ----------------------------------------------------------
 
 
-def script_tx(w: Wallet, name: str, s: dict, pp_file: Path, steps_delta: int = 0) -> bytes:
+def script_tx(
+    w: Wallet, s: dict, pp_file: Path, txin: str, steps_delta: int = 0, memory_delta: int = 0
+) -> bytes:
     sfile = write_json(s["envelope"], "plutus")
     pid, ex = s["policy_id"], s["ex_units"]
-    txin = w.take()
     asset = f"1 {pid}.{ASSET}"
     body = tmp("body")
     cli(
@@ -426,7 +444,7 @@ def script_tx(w: Wallet, name: str, s: dict, pp_file: Path, steps_delta: int = 0
         "--mint-redeemer-value",
         "0",
         "--mint-execution-units",
-        f"({ex['steps'] + steps_delta},{ex['memory']})",
+        f"({ex['steps'] + steps_delta},{ex['memory'] + memory_delta})",
         "--fee",
         str(SCRIPT_FEE),
         "--protocol-params-file",
@@ -450,20 +468,35 @@ def battery(w: Wallet, phase: str, inputs: dict, short: bool) -> list[dict]:
         summary=pp_summary(text),
         pparams=json.loads(text),
     )
+    global BUILD_ERRORS
     rows = []
-    plan = [(n, 0) for n in sorted(inputs["scripts"])]
+    plan = [(n, 0, 0, "") for n in sorted(inputs["scripts"])]
     if short:
-        plan += [(n, -1) for n in inputs["one_step_short"]]
-    for name, delta in plan:
-        label = f"{phase}_{name}" + ("_one_step_short" if delta else "")
+        plan += [(n, -1, 0, "_short_steps") for n in inputs["one_unit_short"]]
+        plan += [(n, 0, -1, "_short_memory") for n in inputs["one_unit_short"]]
+    for name, d_steps, d_mem, suffix in plan:
+        label = f"{phase}_{name}{suffix}"
+        txin = w.take()
         try:
-            tx = script_tx(w, name, inputs["scripts"][name], pp_file, delta)
+            tx = script_tx(w, inputs["scripts"][name], pp_file, txin, d_steps, d_mem)
         except CliError as e:
+            BUILD_ERRORS += 1
+            w.give_back(txin)
             rec("build_error", label=label, error=str(e)[:4000])
             continue
-        rows.append(
-            submit(label, tx, phase=phase, script=name, steps_delta=delta, epoch=t["epoch"])
+        row = submit(
+            label,
+            tx,
+            phase=phase,
+            script=name,
+            steps_delta=d_steps,
+            memory_delta=d_mem,
+            epoch=t["epoch"],
+            spends=txin,
         )
+        if row["outcome"] == "MsgRejectTx":
+            w.give_back(txin)
+        rows.append(row)
     return rows
 
 
@@ -497,8 +530,12 @@ def main() -> int:
     epoch_length = devnet["epoch_length"]
     version = subprocess.run(
         ["cardano-cli", "--version"], capture_output=True, text=True, check=False
-    )
-    rec("start", devnet=devnet, cli_version=version.stdout.strip())
+    ).stdout.strip()
+    # "cardano-cli X - <platform> - ghc-Y" and "git rev <sha>": keep the version and the
+    # rev only (the platform names the build, not something the vectors need).
+    lines = version.splitlines() or [""]
+    cli_version = "\n".join([lines[0].split(" - ")[0], *lines[1:]])
+    rec("start", devnet=devnet, cli_version=cli_version)
     try:
         # P0
         wait_blocks(5)
@@ -562,8 +599,9 @@ def main() -> int:
         # P5
         after = battery(w, "p5_after", inputs, short=True)
         included(w, before + after)
-        rec("end", tip1=N1.tip(), tip2=N2.tip(), ok=True)
-        return 0
+        ok = BUILD_ERRORS == 0
+        rec("end", tip1=N1.tip(), tip2=N2.tip(), ok=ok, build_errors=BUILD_ERRORS)
+        return 0 if ok else 1
     except Exception as e:  # noqa: BLE001  (record, then fail the run)
         rec("end", ok=False, error=f"{type(e).__name__}: {e}"[:4000])
         return 1

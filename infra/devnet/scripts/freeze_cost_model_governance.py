@@ -6,13 +6,19 @@ printed (tee'd to a local file) and writes, next to ``inputs.json`` in
 ``tests/conformance/vectors/plutus/cost-model-governance/``:
 
 * ``records.jsonl``: every ``GOVREC`` record, in order, as the runner printed it;
-* ``cost_model_governance.meta.json``: the provenance: the shipped commit and the two
-  image IDs (the pinned haskell-oracle toolbox, which host-run.sh checks, and the
-  devnet-init image built on it), the record counts and the regeneration command.
+* ``cost_model_governance.meta.json``: the provenance: the shipped commit (resolved to
+  all 40 hex digits in this checkout) and the two image IDs (the pinned haskell-oracle
+  toolbox, which host-run.sh checks, and the devnet-init image built on it), the
+  record counts and the regeneration command.
 
-The console names no host and no host path (README "Project runs"); every string is
-checked again here, and a record that names a home or temporary directory of the
-host is refused rather than frozen. Standard library only.
+A log is refused, and nothing is written, when the commit line or either image line is
+missing, when the run did not end with ``ok: true`` (a ``build_error`` makes the runner
+end with ``ok: false``), or when any string of any record names a host detail: a home,
+root or temporary directory (the runner prints its own temporary directory as
+``<tmp>``), an IPv4 or IPv6 address, or a ``.lan``/``.local``/``.internal``/
+``.localdomain``/``.home`` host name. The console should name none (README "Project
+runs"); this is the second check, and the fix for a hit is in the runner, not the
+vector. Standard library only.
 """
 
 from __future__ import annotations
@@ -20,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
@@ -27,12 +34,25 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 OUT = ROOT / "tests/conformance/vectors/plutus/cost-model-governance"
 REGEN = (
-    'VIBE_DEVNET_SESSION=s5-batteries infra/devnet/devnet-run --purpose "m7.5.8 cost-model '
-    'governance" --duration 40m -- infra/devnet/scripts/cost_model_governance.sh | tee <log>; '
+    'infra/devnet/devnet-run --ref <devnet.commit> --purpose "m7.5.8 cost-model governance" '
+    "--duration 40m -- infra/devnet/scripts/cost_model_governance.sh | tee <log>; "
     "python infra/devnet/scripts/freeze_cost_model_governance.py --log <log>"
 )
+INIT_IMAGE = "vibe-devnet-init:11.2.4"
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-_PRIVATE = re.compile(r"/(Users|home|private|root)/|~/")
+_HEX = r"[0-9A-Fa-f]{1,4}"
+_PRIVATE = re.compile(
+    r"/(Users|home|private|root|tmp|var/folders)/|~/"
+    r"|(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])"  # IPv4
+    rf"|(?<![\w:])(?:{_HEX}:){{7}}{_HEX}(?![\w:])"  # IPv6, full
+    rf"|(?<![\w:])(?:{_HEX}:)+:(?:{_HEX}(?::{_HEX})*)?(?![\w:])"  # IPv6, compressed
+    rf"|(?<![\w:])::{_HEX}(?::{_HEX})*(?![\w:])"
+    r"|\b[\w-]+\.(?:lan|local|internal|localdomain|home)\b",
+    re.IGNORECASE,
+)
+#: The runner's ``cli_version`` (``cardano-cli 11.7.0.0`` and the git rev line of
+#: ``cardano-cli --version``): the one string whose dotted version reads as an IPv4 address.
+_CLI_VERSION = re.compile(r"cardano-cli \d+(\.\d+){3}\ngit rev [0-9a-f]{40}")
 
 
 def _strings(obj: object):
@@ -65,33 +85,67 @@ def parse(text: str) -> tuple[list[dict], dict[str, str], str | None]:
     return records, images, commit
 
 
+def private_hits(record: dict) -> list[str]:
+    """The strings of ``record`` that name a host detail (see the module docstring)."""
+    hits = []
+    for s in _strings(record):
+        if record.get("kind") == "start" and s == record.get("cli_version"):
+            if _CLI_VERSION.fullmatch(s):
+                continue
+        if _PRIVATE.search(s):
+            hits.append(s)
+    return hits
+
+
+def full_commit(prefix: str) -> str | None:
+    r = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", f"{prefix}^{{commit}}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    sha = r.stdout.strip()
+    return sha if r.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", sha) else None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--log", type=Path, required=True)
     ap.add_argument("--out", type=Path, default=OUT)
     args = ap.parse_args(argv)
-    records, images, commit = parse(args.log.read_text(errors="replace"))
+    records, images, prefix = parse(args.log.read_text(errors="replace"))
     if not records:
         sys.exit("no GOVREC lines in the log")
     for r in records:
-        for s in _strings(r):
-            if _PRIVATE.search(s):
-                sys.exit(
-                    f"record {r.get('kind')} names a private path; scrub the runner, not the vector"
-                )
+        if private_hits(r):
+            sys.exit(
+                f"record {r.get('kind')} names a host detail; scrub the runner, not the vector"
+            )
     end = records[-1]
     if end.get("kind") != "end":
         sys.exit("the run did not finish (no end record)")
+    if not end.get("ok"):
+        sys.exit(f"the run ended with ok: false ({end.get('error') or end.get('build_errors')})")
+    if prefix is None:
+        sys.exit("no 'devnet-run: project ... commit <sha>' line in the log")
+    commit = full_commit(prefix)
+    if commit is None:
+        sys.exit(f"commit {prefix} is not in this checkout (git fetch it first)")
+    toolbox = [n for n in images if n != INIT_IMAGE]
+    if INIT_IMAGE not in images or len(toolbox) != 1:
+        sys.exit(f"expected two GOVIMG lines (the toolbox and {INIT_IMAGE}), got {images}")
     submits = [r for r in records if r["kind"] == "submit"]
     meta = {
         "module": "m7.5.8",
         "findings": ["PLU-9"],
-        "card": "VNODE-498; held row VNODE-571 (oracle-op spec governance.enact)",
+        "card": "VNODE-498 (PLU-9); VNODE-571 governance row (live devnet route)",
         "target": "cardano-node 11.2.4 (cardano-ledger 8af7a3a9, plutus 261766ad)",
         "devnet": {
             "commit": commit,
             "script": "infra/devnet/scripts/cost_model_governance.sh",
             "images": images,
+            "toolbox_image_id": images[toolbox[0]],
+            "init_image_id": images[INIT_IMAGE],
         },
         "ok": bool(end.get("ok")),
         "records": dict(sorted(Counter(r["kind"] for r in records).items())),
@@ -105,7 +159,9 @@ def main(argv: list[str] | None = None) -> int:
     (args.out / "cost_model_governance.meta.json").write_text(
         json.dumps(meta, indent=2, sort_keys=True) + "\n"
     )
-    print(f"froze {len(records)} records ({meta['outcomes']}) into {args.out.relative_to(ROOT)}")
+    out = args.out.resolve()
+    shown = out.relative_to(ROOT) if out.is_relative_to(ROOT) else args.out
+    print(f"froze {len(records)} records ({meta['outcomes']}) into {shown}")
     return 0
 
 
