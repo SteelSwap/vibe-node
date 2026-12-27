@@ -236,6 +236,10 @@ def _likelihood_vector() -> dict[str, Any]:
     return json.loads(LIKELIHOODS.read_text())
 
 
+# oracle: the frozen answer holds only on a glibc libm, a property of the host outside the
+# repository (docs/reference/testing.md, 'Live oracles may be absent'); CI and the devnet
+# host are glibc, so it runs there and only skips elsewhere.
+@pytest.mark.oracle
 @pytest.mark.skipif(not GLIBC, reason=LIBM_GAP)
 def test_every_pools_likelihood_equals_haskells_bit_for_bit() -> None:
     v = _likelihood_vector()

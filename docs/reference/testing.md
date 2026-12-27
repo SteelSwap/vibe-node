@@ -141,7 +141,7 @@ flowchart LR
 | Rule | Where | What fails |
 |---|---|---|
 | Frozen evidence never skips | plugin, every run | A `golden` or `conformance` test without `oracle`/`devnet` that is skipped. It reads Haskell output frozen in the repository, so it can always run. The only allowed skips are `no_haskell_check` and evidence not frozen yet (`require_frozen` / `pending_evidence`, which cannot skip once the file exists) |
-| Live oracles may be absent | plugin | Nothing in CI. A test that needs an image, a sidecar, a devnet or a database outside the repository carries `oracle` or `devnet` and may skip; `--require-oracles` fails it on the devnet host |
+| Live oracles may be absent | plugin | Nothing in CI. A test that needs an image, a sidecar, a devnet, a database outside the repository or a host property its frozen answer depends on (a glibc libm) carries `oracle` or `devnet` and may skip; `--require-oracles` fails it on the devnet host |
 | Only the registry expects failures | plugin | An oracle-marked test that reports XFAIL without a registry entry (an inline `pytest.mark.xfail` or `pytest.xfail()`) |
 | No XPASS | `xfail_strict = true` | Any xfail, registered or not, whose test passes |
 | No hidden evidence | plugin | An oracle-marked test that also carries `tcp` (`addopts` deselects `tcp`) |
