@@ -166,6 +166,12 @@ infra/devnet/devnet-run --purpose "M7.2.11b metrics scrape" --duration 20m \
 # The m7.0.14 power-loss cycles: the Haskell control first, then vibe (LazyFS):
 infra/devnet/devnet-run --purpose "m7.0.14 power loss" --duration 4h \
     -- env MODE=power-loss SERVICE=haskell-relay CYCLES=50 infra/devnet/scripts/killcycle.sh
+
+# The M7.0.12 hard fork from protocol version 10.0 to 11.0 (Haskell only),
+# with the ledger stored around both boundaries:
+infra/devnet/devnet-run --slot long --profile conway \
+    --purpose 'M7.0.12 PV10-11 HardForkInitiation' --duration 2h \
+    -- infra/devnet/scripts/hardfork_pv11.sh
 ```
 
 ```mermaid
@@ -1366,6 +1372,76 @@ same files as the kill cycles (`<service>.log` for the node's log) plus
 and class, the un-fsynced bytes dropped, and lost adopted blocks. Recorded
 runs are in `results/m7.0.14/`.
 
+## The PV 10 to 11 hard fork (`hardfork_pv11.sh`, M7.0.12)
+
+*Status: written, waiting for its first host run.* The Haskell-side evidence
+for a hard fork that the ledger itself enacts (M7.4.23 HARDFORK, M7.4.17
+RATIFY; Plane VNODE-689). On the `conway` profile the two Haskell 11.2.4 nodes
+go through the whole Conway governance path from protocol version 10.0 to
+11.0, with no vibe-node (the result is labelled `"run": "haskell-control"`).
+`epoch_boundary_chain.py` cannot do this: `db-synthesizer` submits no
+transactions.
+
+The generated environment already has three DReps with the three stake
+delegators' stake delegated to them, and the three pools (their cold keys in
+`pools-keys/`). The thresholds are cardano-testnet's (1/2 for DReps and SPOs on
+a hard fork, `committeeMinSize` 0, `govActionLifetime` 1 epoch). Its genesis
+committee has no members and threshold 0, which passes any hard fork with no
+vote (`Ratify.hs:132`). So the script first elects a three-member committee of
+its own, so that the hard fork is ratified on real committee votes:
+
+```mermaid
+sequenceDiagram
+    participant S as hardfork_pv11.sh
+    participant N as haskell-node-1 (cardano-cli 11.7)
+    Note over S,N: epoch a
+    S->>N: UpdateCommittee proposal (3 new cold keys, threshold 0.6)
+    S->>N: 3 hot-key authorisation certificates
+    S->>N: Yes votes: 3 DReps, 3 SPOs
+    Note over S,N: epoch a+2: committee enacted
+    S->>N: HardForkInitiation to 11.0
+    S->>N: Yes votes: 3 DReps, 3 SPOs, 3 committee members
+    Note over S,N: epoch a+3 (ratify boundary)
+    S->>N: query gov-state: the HF in nextRatifyState.enactedGovActions, PV still 10
+    Note over S,N: epoch a+4 (enact boundary)
+    S->>N: query protocol-parameters and gov-state on BOTH nodes: PV 11.0
+    S->>S: stop the nodes; db-analyser --store-ledger (hardfork_pv11_store.py)
+```
+
+The thresholds it relies on, with their Haskell source, are in the script's
+header comment. Before any transaction the script saves the `--help` text of
+every `cardano-cli` subcommand it uses (`cli-help/`) and stops if one lacks a
+flag it passes; `cli-commands.txt` lists every command line it ran. All votes
+of an action go in during the action's own epoch, so the boundaries are known
+in advance; if a step spills into the next epoch the script fails and says to
+raise the epoch length.
+
+The epoch length is the one knob (`DEVNET_INIT_ARGS`, default
+`--epoch-length 2000`: 200 s epochs at 0.1 s slots), so a run takes about five
+epochs, under 20 minutes plus the image build; `--duration 2h` leaves room.
+
+After the enacting boundary and `EXTRA_BLOCKS` (default 20) more blocks, both
+nodes stop and `scripts/hardfork_pv11_store.py` runs in the `devnet-init`
+image with no network. For each boundary it stores the ledger
+(`db-analyser --store-ledger`) at three blocks: `early` (at or before 4k/f
+slots into the epoch before the boundary, no reward update yet, the
+epoch-boundary vectors' convention), `before` (the epoch's last block) and
+`after` (the first block past the boundary). Everything lands in
+`$DEVNET_LOG_DIR/<project>.hf-pv11/`:
+
+| File | What it is |
+|---|---|
+| `result.json` | `ok`, the governance facts and the stored snapshots |
+| `facts.json` | the epochs, action IDs, vote transactions and committee key hashes |
+| `thresholds.json`, `gov-state.*.json`, `protocol-parameters.*.json`, `committee-state.*.json`, `drep-stake-distribution.*.json` | the nodes' own answers at each step |
+| `cli-help/`, `cli-commands.txt` | the CLI's help for every subcommand used, and every command line |
+| `env/`, `snapshot/<slot>_db-analyser`, `chain-db/`, `chain.json` | the genesis and configuration files (no keys), the stored ledgers, the ImmutableDB to replay them, and the cases in the layout `vibe.tools.oracle.epoch_boundary_vectors` adopts |
+| `haskell-nodes.log` | both nodes' logs |
+
+No key leaves the run: the environment's keys stay in its `env` volume and the
+committee keys the script generates stay in `haskell-node-1`'s data volume
+(`/data/hf`); the exit trap takes the project down with `down -v`.
+
 ## Files
 
 | Path | What it is |
@@ -1377,6 +1453,7 @@ runs are in `results/m7.0.14/`.
 | `devnet.local.env.example` | template for the gitignored host settings |
 | `scripts/init_env.py` | `create-env` plus the profile patches and topology rewrite |
 | `scripts/smoke.sh` | the acceptance smoke check |
+| `scripts/hardfork_pv11.sh`, `scripts/hardfork_pv11_store.py` | the M7.0.12 PV 10 to 11 `HardForkInitiation` scenario and its ledger store step |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
 | `scripts/probe_tip.py` | a stdlib N2N client that prints each node's tip (chain-sync `FindIntersect`) |
 | `scripts/killcycle.sh` | the M7.2.6 kill cycles (`vibe.tools.devnet.killcycle` on the host, `vibe.tools.devnet.killcheck` in the vibe image) and, with `MODE=power-loss`, the m7.0.14 power-loss cycles (`vibe.tools.oracle.chaos`) |
