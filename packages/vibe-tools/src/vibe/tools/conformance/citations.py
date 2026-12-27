@@ -46,6 +46,16 @@ checkouts read for one package only (``pins.toml`` notes):
 module name resolves to those packages there and to every other package in
 the primary checkout.
 
+Limits
+    "Names the symbol" means the symbol's identifier occurs in the cited lines
+    (an equal token, or a token containing it when it has six or more
+    characters). A range that drifted onto other lines that use the same name
+    (an instance, a call, ``encodeListLen`` for ``encodeList``) still passes;
+    the audit does not check that the range holds the symbol's definition.
+    Until it does (``docs/development/milestones.md``, S0/S4 held-off rows),
+    a module's flip also lists by hand the citations whose symbol is defined
+    outside the range, or whose range starts on a blank line.
+
 Usage::
 
     python -m vibe.tools.conformance.citations [--root DIR] [-v] FILE...

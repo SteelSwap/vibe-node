@@ -23,7 +23,7 @@ PAGES = ["docs/development/haskell-fidelity-review.md", "docs/development/rework
 # Written with character classes so this file itself names no such path.
 LOCAL_PATH = re.compile(
     r"(?<![\w.])(?:/(?:[U]sers|[h]ome|[p]rivate|[t]mp|[v]ar/folders|[r]oot)/"
-    r"|[~]/|[A-Za-z]:\\\\|[f]ile://)"
+    r"|[~]/|[A-Za-z]:\\|[f]ile://)"
 )
 
 
@@ -46,6 +46,7 @@ def test_public_page_has_no_local_paths(page: str) -> None:
         "scratch " + "/" + "private/tmp/x",
         "copy " + "~" + "/Cardano/plan",
         "file" + "://localhost/x",
+        "copied from C:" + "\\" + "Users\\someone\\plan.md",
     ],
 )
 def test_local_path_pattern_catches(line: str) -> None:
