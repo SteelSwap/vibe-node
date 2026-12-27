@@ -100,8 +100,10 @@ sequenceDiagram
 - `packages/vibe-core/tests/fixtures/ghc/masked_handler_order.hs` runs the same scenarios in
   GHC, with MVars and `threadStatus` instead of delays. `capture_masked_handler_order.sh
   <image>` compiles and runs it in a GHC container and writes `masked_handler_order.json` and
-  its `.meta.json`. Docker is down on the build machine, so the vector is **not captured
-  yet**, and the comparison test skips with "GHC vector not captured yet".
+  its `.meta.json`. The vector is captured from GHC 9.6.7 (the official `haskell:9.6-slim`
+  image, pinned by digest in the `.meta.json`; non-threaded RTS, `-O0`), the GHC series
+  cardano-node is built with, and vibe matches it in all 11 scenarios:
+  `test_vibe_matches_the_ghc_vector` runs instead of skipping.
 - `packages/vibe-cardano/tests/network/test_fetch_client_keeps_its_failure.py` is the n2n
   shape over the real registries. A fetch client fails, kills chain-sync, and is killed by
   keep-alive's teardown during its uninterruptible wait: it ends with its own failure 11 times

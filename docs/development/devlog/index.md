@@ -11,7 +11,7 @@ Each entry is organized by phase, with specific module and work item details.
 - **[2026-12-26 — A failure survives the cancel that arrives while it is cleaned up](2026-12-26-m7-8-16c-in-flight-exception.md)** (M7.8.16c, VNODE-660)
     - A throw that reaches a bracket's release during `e`'s cleanup waits for `e`'s handler, as GHC's masked `catch` makes it; a linked thread ends with `e`
     - Both sites fixed: `general_bracket`'s unmask and the registries' `uninterruptibleMask` wait (`hand_back`)
-    - Eleven scenarios against GHC's semantics, a GHC program and capture script for the reference vector (not captured yet: Docker down); review fixes for the watcher's snapshot order and holds left by ended threads
+    - Eleven scenarios against GHC's semantics, a GHC program whose GHC 9.6.7 vector vibe matches in all 11; review fixes for the watcher's snapshot order and holds left by ended threads
 - **[2026-12-26 — A Haskell database opens in place](2026-12-26-m7-6-4c-cardano-snapshot-codec.md)** (M7.6.4c, VNODE-730)
     - The Cardano `SnapshotCodec`: db-analyser 11.2.4's ten snapshots load and are rewritten byte for byte
     - Ledger-level snapshot damage fails where Haskell's `loadSnapshot` fails (the ledger oracle agrees on every case)
