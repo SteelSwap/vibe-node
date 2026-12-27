@@ -21,10 +21,13 @@ Stdlib only. Usage::
 
     prof = ComponentProfiler()
     prof.start()
-    with prof.step("ImmutableDB index"):
-        db = open_immutable_db(...)
-    prof.register("ImmutableDB index", db)
-    report = prof.report()
+    try:
+        with prof.step("ImmutableDB index"):
+            db = open_immutable_db(...)
+        prof.register("ImmutableDB index", db)
+        report = prof.report()
+    finally:
+        prof.stop()
 """
 
 from __future__ import annotations
@@ -119,12 +122,25 @@ class ComponentProfiler:
     _roots: dict[str, list[Any]] = field(default_factory=dict)
     _steps: dict[str, dict[str, float]] = field(default_factory=dict)
     _rss0: int = 0
+    _started_tracing: bool = False
 
     def start(self) -> None:
         gc.collect()
         self._rss0 = rss_bytes()
         if self.trace and not tracemalloc.is_tracing():
             tracemalloc.start(self.nframes)
+            self._started_tracing = True
+
+    def stop(self) -> None:
+        """End the tracing :meth:`start` began; a trace someone else started is left on.
+
+        Tracing with ``nframes`` frames slows every allocation in the process until it
+        stops: left on by a test, it made each later test in that pytest worker about
+        14 times slower.
+        """
+        if self._started_tracing:
+            tracemalloc.stop()
+            self._started_tracing = False
 
     def register(self, component: str, *roots: Any) -> None:
         """Charge the objects reachable from ``roots`` to ``component``."""
