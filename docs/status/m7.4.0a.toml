@@ -1,6 +1,14 @@
 module = "m7.4.0a"
 vnode = "VNODE-439"
 pr = 161
-state = "merged"
+state = "verified"
 closes = []
-summary = "Ledger tx-rule contracts at their final paths: base types and Coin (value types; codecs in 4.1), the STS framework API, ConwayPParams/PParamsUpdate, the Shelley mempool and block-validation APIs."
+summary = "Ledger tx-rule contracts at their final paths: base types and Coin (value types; codecs in 4.1), the STS framework API, ConwayPParams/PParamsUpdate, the Shelley mempool and block-validation APIs. Verified (S0b ruling, 2026-12-26): record fields and constructors in Haskell's order at the 11.2.4 pins, every docstring citation resolves at the pins and names its symbol, the card's method names exist, layering passes; the codecs are the 4.1/4.1b/4.2 modules' own goldens."
+
+[[evidence]]
+label = "golden: tx-rule contract layout vs vendored Haskell 11.2.4 (test_tx_contract_layout.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_tx_contract_layout.py"
+
+[[evidence]]
+label = "Contract citation audit at the pins (test_contract_citations.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/contracts/test_contract_citations.py"
