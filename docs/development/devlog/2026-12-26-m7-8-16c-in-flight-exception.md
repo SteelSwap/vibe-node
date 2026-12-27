@@ -168,3 +168,20 @@ copy has about 1.9 s of headroom.
 | Forced window, with the fix | 5 / 5 and 3 / 3 green |
 | Forced window, main-test order reverted / sibling order reverted | 5 / 5 fail / 3 / 3 fail |
 | Progressing test at 0.6 s, whole file under load (6 copies per run) | 4 of 60 failed; at 2.0 s, 0 of 60 |
+
+## A `SIGTERM` that the kernel hands to another thread
+
+The node suite also failed once, in `test_linked_task_failing_while_stopping_keeps_sigterm_clean`:
+the stub node never exited after `SIGTERM`. A stack dump of a reproduction (1 hang in 150
+loaded runs) showed the main thread still parked in the run shell's `_FOREVER.wait()`, with
+the event loop still running. The cause is CPython, not this wave. A Python signal handler
+runs only in the main thread, at its next bytecode. A process-directed signal can be
+delivered by the kernel to any thread, and a main thread parked in an untimed
+`Event.wait()` (a `pthread_cond_wait` in CPython 3.14 on macOS) is then never woken. A
+probe that blocks `SIGTERM` in the main thread hangs every time. This wave's code is not
+involved: the dump shows no held-throw watcher thread, and the wait is in `run.py`. The run
+shell now waits in 0.5 s slices
+(`run._MAIN_WAIT_SLICE_S`), and a stub mode with `SIGTERM` blocked in the main thread
+pins it. GHC's RTS throws to the main thread whichever OS thread got the signal
+(TopLevel.hs:101-105). With the old untimed wait the new test hangs every time; with the
+fix it passes.
