@@ -35,7 +35,9 @@ The redeemer and datum decoders themselves (their version 9 non-empty gates,
 the list and map forms, the version 12 duplicate gates) are the pycardano
 fork's (``witness.py`` ``_decode_redeemers``, ``_memoized_datums``). This module
 takes the two byte spans out of a witness set's bytes with the vibe decoder
-(:func:`witness_script_data`) and hashes them.
+(:func:`witness_script_data`, framing each value as a well-formed item, so a
+chunked-bignum ``Data`` is sliced as Haskell's typed decoders slice it) and
+hashes them.
 """
 
 from __future__ import annotations
@@ -94,16 +96,24 @@ def empty_redeemers_bytes(era_version: Version) -> bytes:
 
 
 def _skip_entries(d: Decoder, n: int | None, per_entry: int) -> int:
-    """Skip a collection's entries (``per_entry`` terms each) after its head; count them."""
+    """Skip a collection's entries (``per_entry`` items each) after its head; count them.
+
+    The entries are skipped as well-formed items (:meth:`CborReader.skip_well_formed`),
+    not with ``decodeTerm``'s rules: Haskell's ``null`` (Tx.hs:466-476) is of the
+    maps the typed ``TxDats`` and ``Redeemers`` decoders built, and those read their
+    ``Data`` with plutus-core's ``decodeData``, which takes a bignum (tag 2 or 3)
+    over an indefinite chunked byte string (what ``encodeInteger`` writes above 64
+    bytes) where ``decodeTerm`` refuses it.
+    """
     count = 0
     if n is None:
         while not d.decode_break_or():
             for _ in range(per_entry):
-                d.skip_term()  # type: ignore[attr-defined]
+                d.skip_well_formed()  # type: ignore[attr-defined]
             count += 1
         return count
     for _ in range(n * per_entry):
-        d.skip_term()  # type: ignore[attr-defined]
+        d.skip_well_formed()  # type: ignore[attr-defined]
     return n
 
 
@@ -248,6 +258,13 @@ def witness_script_data(wits_bytes: bytes, era_version: Version) -> WitnessScrip
     skipped, not decoded: the field decoders, and the verdict on the witness
     set, are the pycardano fork's.
 
+    Values are stepped over as well-formed items
+    (:meth:`~vibe.cardano.binary.reader.CborReader.skip_well_formed`), not with
+    ``decodeTerm``'s rules (``skip_term``): Haskell reads them with typed
+    decoders whose ``Data`` is plutus-core's ``decodeData``, which accepts a
+    bignum over an indefinite chunked byte string (``encodeInteger`` above 64
+    bytes; preview block ``89340fd7…``) where ``decodeTerm`` refuses it.
+
     The map's keys follow ``DecCBOR (Annotator (AlonzoTxWitsRaw era))``
     (TxWits.hs:620-721): a repeated key fails (``duplicateKey``, both the
     ``SparseKeyed`` coder and ``decodeSparseKeyed``), and so does a key outside
@@ -272,9 +289,9 @@ def witness_script_data(wits_bytes: bytes, era_version: Version) -> WitnessScrip
                 d.fail(f"Unknown field in TxWits {key}")
             seen.add(key)
             if key in (_DATS_KEY, _RDMRS_KEY):
-                spans[key] = d.with_slice(lambda d: d.skip_term())[1]  # type: ignore[attr-defined]
+                spans[key] = d.with_slice(lambda d: d.skip_well_formed())[1]  # type: ignore[attr-defined]
             else:
-                d.skip_term()  # type: ignore[attr-defined]
+                d.skip_well_formed()  # type: ignore[attr-defined]
             i += 1
         return WitnessScriptData(redeemers=spans.get(_RDMRS_KEY), datums=spans.get(_DATS_KEY))
 
@@ -284,22 +301,23 @@ def witness_script_data(wits_bytes: bytes, era_version: Version) -> WitnessScrip
 def tx_witness_set_bytes(tx_bytes: bytes, era_version: Version) -> bytes:
     """The original bytes of a transaction's witness set (its second element).
 
-    Haskell: ``AlonzoTx`` is ``[body, wits, isValid, auxData]`` (Alonzo/Tx.hs,
-    ``DecCBOR (Annotator (AlonzoTx l era))``); only the span is taken here.
+    Haskell: ``AlonzoTx`` is ``[body, wits, isValid, auxData]`` (Alonzo/Tx.hs:587,
+    ``DecCBOR (Annotator (AlonzoTx l era))``); only the span is taken here, the
+    items stepped over as well-formed items (see :func:`witness_script_data`).
     """
 
     def walk(d: Decoder) -> bytes:
         n = d.decode_list_len_or_indef()
         if n is not None and n < 2:
             d.fail(f"a transaction has {n} elements")
-        d.skip_term()  # type: ignore[attr-defined]
-        wits = d.with_slice(lambda d: d.skip_term())[1]  # type: ignore[attr-defined]
+        d.skip_well_formed()  # type: ignore[attr-defined]
+        wits = d.with_slice(lambda d: d.skip_well_formed())[1]  # type: ignore[attr-defined]
         if n is None:
             while not d.decode_break_or():
-                d.skip_term()  # type: ignore[attr-defined]
+                d.skip_well_formed()  # type: ignore[attr-defined]
         else:
             for _ in range(n - 2):
-                d.skip_term()  # type: ignore[attr-defined]
+                d.skip_well_formed()  # type: ignore[attr-defined]
         return wits
 
     return decode_full(era_version, "Tx", walk, tx_bytes)

@@ -215,7 +215,17 @@ def _raw(x: object) -> bytes:
 
 
 def _map_spans(raw: bytes, version: Version) -> dict[int, int]:
-    """Offsets of the values of a CBOR map with ``Word`` keys, by key."""
+    """Offsets of the values of a CBOR map with ``Word`` keys, by key.
+
+    The map is a witness set or a transaction body the transaction decoder (the
+    pycardano fork's) has already accepted; the values are only stepped over, as
+    well-formed items (:meth:`CborReader.skip_well_formed`). Haskell reads these
+    fields with their typed decoders (``DecCBOR (Annotator (AlonzoTxWitsRaw era))``,
+    Alonzo/TxWits.hs:620-721, and the era's body decoder), never ``decodeTerm``:
+    a ``Data`` value there may hold a bignum over an indefinite chunked byte string
+    (plutus-core's ``encodeInteger`` above 64 bytes), which ``decodeData`` accepts
+    and ``decodeTerm`` refuses.
+    """
     d = VersionedDecoder(raw, version)
     n = d.decode_map_len_or_indef()
     out: dict[int, int] = {}
@@ -223,7 +233,7 @@ def _map_spans(raw: bytes, version: Version) -> dict[int, int]:
     while (i < n) if n is not None else not d.decode_break_or():
         key = d.decode_word()
         out[key] = d.offset()
-        d.skip_term()
+        d.skip_well_formed()
         i += 1
     return out
 
@@ -314,7 +324,7 @@ def certs_tx_body(body: TxBody, era: PlutusEra) -> list[object]:
             tag = peek.decode_word()
             if tag in (5, 6):
                 start = d.offset()
-                d.skip_term()
+                d.skip_well_formed()
                 cert = raw[start : d.offset()]
                 return GenesisDelegTxCert(cert) if tag == 5 else MirTxCert(cert)
         return decode_conway_tx_cert(d)
@@ -355,20 +365,28 @@ def dats_tx_wits(tx: object, era: PlutusEra) -> list[tuple[bytes, PlutusData]]:
 
     ``TxDats`` is ``Map.fromElems hashData``: each datum keyed by the Blake2b-256 of
     the bytes it was decoded from (Alonzo/TxWits.hs:344-364).
+
+    Each datum's extent is the one ``decodeData`` read (``decode_data_at``'s end),
+    as the ``Annotator`` slice of ``TxDats`` keeps it (TxWits.hs:344-379), and the
+    next element is read from there.
     """
     raw, spans = _wits_spans(tx, era)
     off = spans.get(4)
     if off is None:
         return []
+    version = _version(era)
+    d = VersionedDecoder(raw, version, offset=off)
+    if d.peek_token_type() in (TokenType.TAG, TokenType.TAG64):
+        allow_tag(d, 258)
+    n = d.decode_list_len_or_indef()
     out: dict[bytes, PlutusData] = {}
-
-    def element(d: VersionedDecoder) -> None:
+    i = 0
+    while (i < n) if n is not None else not d.decode_break_or():
         start = d.offset()
         value, end = decode_data_at(raw, start)
         out[hashlib.blake2b(raw[start:end], digest_size=32).digest()] = value
-        d.skip_term()
-
-    _seq_at(raw, off, _version(era), element)
+        d = VersionedDecoder(raw, version, offset=end)
+        i += 1
     return sorted(out.items(), key=lambda e: e[0])
 
 
@@ -390,9 +408,11 @@ def rdmrs_tx_wits(
     out: dict[tuple[int, int], tuple[PlutusData, tuple[int, int]]] = {}
 
     def data_and_units() -> tuple[PlutusData, tuple[int, int]]:
-        start = d.offset()
-        value, _ = decode_data_at(raw, start)
-        d.skip_term()
+        # The redeemer's ``Data`` ends where ``decodeData`` stopped (``RedeemersRaw``,
+        # TxWits.hs:566-615); the ex units are read from there.
+        nonlocal d
+        value, end = decode_data_at(raw, d.offset())
+        d = VersionedDecoder(raw, version, offset=end)
         d.decode_list_len_or_indef()
         mem, steps = d.decode_word64(), d.decode_word64()
         return value, (mem, steps)
