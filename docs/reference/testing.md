@@ -568,6 +568,34 @@ are left out here; their per-kind summary is on the
 
 <!-- m7:divergence-registry -->
 
+## Contract citation audit
+
+The S0b ruling of 2026-12-26 (rework plan, Conventions) verifies a contract
+module against the pinned Haskell source: its records' fields and
+constructors, and every citation in its docstrings. The audit
+(`packages/vibe-tools/src/vibe/tools/conformance/citations.py`) reads the
+docstrings and `#:` attribute comments of the files it is given and checks,
+against the `vendor/` checkouts at the commits in `vendor/pins.toml` (it stops
+if one is not):
+
+| Citation | Checked |
+|---|---|
+| `Coin.hs:93-112`, `Core/PParams.hs:204-219`, a full `vendor/` path, a `P:256` alias | the file exists (a short name resolves through the paths the docstring names, else must be unique), every range is inside it, and the cited lines name the symbol written in double backticks before it |
+| `Cardano.Ledger.Coin`, `O.C.Storage.ChainDB.API` | the module is a `.hs` file at the pins |
+| `Cardano.Ledger.Coin.unCoin` | the module defines (or re-exports) the symbol |
+| "there is no `Cardano.Ledger.Api.Mempool`" | the module really is absent |
+
+A source outside `vendor/` (fs-api, resource-registry, io-classes, base) is
+reported as unvendored, not checked. `test_contract_citations.py` runs the
+audit over every contract module whose status file says `verified`, so a
+contract module flips to `verified` only with a clean audit; M7.4.0b's card
+also requires every public symbol to cite a line range.
+
+```bash
+# Audit some files by hand (-v lists every citation and the symbol it matched)
+uv run python -m vibe.tools.conformance.citations -v packages/vibe-cardano/src/vibe/cardano/ledger/core/coin.py
+```
+
 ## Golden corpus lane
 
 Every golden file the Haskell repositories ship (cardano-node 11.2.4 pins)
