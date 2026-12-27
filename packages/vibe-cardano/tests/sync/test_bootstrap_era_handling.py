@@ -247,7 +247,9 @@ def test_header_without_vrf_output_aborts() -> None:
     """A non-Byron header without a 64-byte VRF output stops the bootstrap
     with ``RuntimeError`` instead of being skipped (VNODE-416 Step 3).
     """
-    db = db_with([(7, 1, b"\x01" * 64), (7, 2, None)])
+    # An empty output: Haskell's decoder reads it (OutputVRF is any byte
+    # string), where a null in its place fails the block's decode (VNODE-763).
+    db = db_with([(7, 1, b"\x01" * 64), (7, 2, b"")])
     with pytest.raises(RuntimeError, match="header decode failed at slot=2"):
         bootstrap(db)
     db.close_db()

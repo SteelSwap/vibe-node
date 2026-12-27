@@ -224,57 +224,61 @@ def test_get_verified_block(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _body_rows() -> tuple[list[tuple[str, int, bytes]], list[tuple[str, int, bytes]]]:
-    """(Haskell decode failures, Haskell exceptions), as disk blocks the
-    lenient adapter still decodes.
+def _body_rows() -> tuple[
+    list[tuple[str, int, bytes]], list[tuple[str, int, bytes]], list[tuple[str, int, bytes]]
+]:
+    """(Haskell decode failures, Haskell exceptions, Haskell-decoded), as disk
+    blocks, by the frozen 11.2.4 verdict of each row.
     """
     from vibe.tools.oracle.block_body_vectors import cases
 
     rows = {r["id"]: r for r in map(json.loads, BODY_VECTORS.read_text().splitlines())}
-    failed, thrown = [], []
+    failed, thrown, decoded = [], [], []
     for case in cases():
         row = rows[case["id"]]
         tag = ERA_NAMES.index(case["era"]) + 1
         disk = _disk(tag, bytes.fromhex(case["cbor"]))
-        try:
-            decode_cardano_disk_block(disk)
-        except Exception:  # the adapter refuses it too: both truncate alike
-            continue
-        if row["ok"] is False:
-            failed.append((case["id"], tag, disk))
-        elif row["ok"] is None:
-            thrown.append((case["id"], tag, disk))
-    return failed, thrown
+        {False: failed, None: thrown, True: decoded}[row["ok"]].append((case["id"], tag, disk))
+    return failed, thrown, decoded
 
 
 @needs_goldens
-def test_a_body_haskell_fails_to_decode_fails_the_check() -> None:
-    """Haskell's decoder rejects these (``DecoderError``); the adapter decodes
-    them, so the check answers ``False`` where Haskell's ``decodeDisk``
-    fails at the same block.
+def test_the_codec_gives_haskells_decode_verdict() -> None:
+    """``decodeDisk`` is Haskell's decoder (VNODE-763): every body Haskell's
+    decoder rejects (``DecoderError``) is refused by the codec, and every body
+    it decodes is decoded, so a rejected body never reaches the integrity
+    check, as in Haskell. (The exact texts are the era decoder's, checked
+    against the same rows in tests/ledger/eras.)
     """
-    failed, _ = _body_rows()
-    assert len(failed) >= 20, len(failed)
+    from vibe.cardano.binary.decoding import DecoderError
+
+    failed, _thrown, decoded = _body_rows()
+    assert len(failed) >= 20 and len(decoded) >= 20, (len(failed), len(decoded))
     ids = {f[0].rsplit("/", 1)[1] for f in failed}
     assert {"is_valid_index_at_count", "wits_one_fewer", "aux_index_at_count"} <= ids
     for rid, tag, disk in failed:
-        assert (
-            node_check_integrity(CardanoStorageConfig(TEST_SPKP), decode_cardano_disk_block(disk))
-            is False
-        ), (rid, tag)
+        with pytest.raises(DecoderError):
+            decode_cardano_disk_block(disk)
+        assert rid and tag
+    for _rid, _tag, disk in decoded:
+        decode_cardano_disk_block(disk)
 
 
 @needs_goldens
 def test_a_body_haskell_fails_to_decode_is_truncated_at_its_offset(tmp_path: Path) -> None:
     """Under ``ValidateAll`` the file is cut where Haskell's ``BlockReadErr``
-    cuts it: at the start of that block (the trace constructor differs,
-    gap entry).
+    cuts it, at the start of that block, with Haskell's constructor: the
+    codec's decode fails (``ReadFailed``), not the integrity check.
     """
-    failed, _ = _body_rows()
+    from vibe.cardano.storage.volatile_db.types import BlockReadErr, ReadFailed
+
+    failed, _, _ = _body_rows()
     rid, _tag, disk = next(f for f in failed if f[0].endswith("/is_valid_index_at_count"))
-    blk = decode_cardano_disk_block(disk)
     db, events, after = _open(tmp_path, DATA + disk, BlockValidationPolicy.VALIDATE_ALL)
-    assert events == [Truncate(BlockCorruptedErr(blk.header.hash), PATH, len(DATA))], rid
+    assert len(events) == 1, rid
+    (ev,) = events
+    assert isinstance(ev, Truncate) and (ev.path, ev.offset) == (PATH, len(DATA)), ev
+    assert isinstance(ev.error, BlockReadErr) and isinstance(ev.error.error, ReadFailed), ev
     assert after == DATA
     db.close_db()
 
@@ -285,7 +289,7 @@ def test_a_body_haskell_cannot_build_raises() -> None:
     (``replicate takes a nonnegative integer argument``), so its open throws;
     the check raises instead of answering, under ``ValidateAll`` too.
     """
-    _, thrown = _body_rows()
+    _, thrown, _ = _body_rows()
     assert len(thrown) >= 6
     for _rid, _tag, disk in thrown:
         with pytest.raises(AlignedValidFlagsError):
@@ -294,7 +298,7 @@ def test_a_body_haskell_cannot_build_raises() -> None:
 
 @needs_goldens
 def test_validate_all_over_a_body_haskell_cannot_build_raises(tmp_path: Path) -> None:
-    _, thrown = _body_rows()
+    _, thrown, _ = _body_rows()
     _rid, _tag, disk = thrown[0]
     with pytest.raises(AlignedValidFlagsError):
         _open(tmp_path / "va", DATA + disk, BlockValidationPolicy.VALIDATE_ALL)

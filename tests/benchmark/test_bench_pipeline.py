@@ -300,7 +300,9 @@ class TestBlockDecodePipeline:
         for t in range(num_txs):
             tx_body = {
                 0: [[_hash(n * 100 + t), t]],  # inputs
-                1: [[b"\x05" * 57, 1000000]],  # outputs
+                # a mainnet key/key base address: Haskell's decoder refuses
+                # the network id 5 the old b"\x05" * 57 carried (VNODE-763)
+                1: [[b"\x01" + b"\x05" * 56, 1000000]],  # outputs
                 2: 200000,  # fee
             }
             tx_bodies_list.append(tx_body)

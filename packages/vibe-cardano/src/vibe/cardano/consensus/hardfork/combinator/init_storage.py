@@ -141,8 +141,8 @@ def node_check_integrity(cfg: CardanoStorageConfig, blk: CardanoDiskBlock) -> bo
     from vibe.cardano.binary.decoding import Version
     from vibe.cardano.consensus.hardfork.cardano.eras import (
         DIJKSTRA_ERA_INDEX,
-        ERA_NAMES,
         UnsupportedEra,
+        era_index_of_block_tag,
     )
     from vibe.cardano.consensus.shelley.block import mk_shelley_block
     from vibe.cardano.consensus.shelley.integrity import verify_block_integrity
@@ -150,16 +150,25 @@ def node_check_integrity(cfg: CardanoStorageConfig, blk: CardanoDiskBlock) -> bo
     from vibe.cardano.ledger.eras.alonzo.block_body import AlignedValidFlagsError
     from vibe.cardano.serialization import cardano_block as cb
 
-    disk = decode_full(Version(0), "CardanoBlock", cb.decode_disk_block, blk.raw)
-    if disk.era_index == 0:
+    raw = blk.raw
+    if len(raw) > 1 and raw[0] == 0x82 and raw[1] <= 8:
+        # The envelope Haskell writes (encodeDiskHfcBlock, N:159-180). Not
+        # cardano_block.decode_disk_block, whose decodeTerm-rules skip refuses
+        # a Plutus bignum over a chunked byte string (VNODE-763).
+        era_index = era_index_of_block_tag(raw[1])[0]
+    else:
+        era_index = decode_full(Version(0), "CardanoBlock", cb.decode_disk_block, raw).era_index
+    if era_index == 0:
         return _byron_check_integrity(cfg, blk.raw)
-    if disk.era_index == DIJKSTRA_ERA_INDEX:
+    if era_index == DIJKSTRA_ERA_INDEX:
         raise UnsupportedEra(f"nodeCheckIntegrity of a Dijkstra block {blk.header.hash.hex()}")
-    era = ERA_NAMES[disk.era_index]
+    # ``decodeDisk``: the era's registered block decoder, with its landed
+    # transaction decoders (not lb.decode_block's raw transaction slices, which
+    # cut with decodeTerm's rules; VNODE-763).
+    lb.register_block_decoders()
     try:
-        shelley_block = mk_shelley_block(
-            decode_full(lb.era_version(era), "Block", lambda d: lb.decode_block(d, era), disk.raw)
-        )
+        _env, value = decode_full(Version(0), "CardanoBlock", cb.decode_disk_block_strict, raw)
+        shelley_block = mk_shelley_block(value)
     except AlignedValidFlagsError:
         # Haskell throws here (see Raises), under either policy.
         raise

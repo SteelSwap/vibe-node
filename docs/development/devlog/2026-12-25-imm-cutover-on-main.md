@@ -95,3 +95,47 @@ The adversarial review then planted four more, and the tests grew to catch each 
 | `str.splitlines` broke a MachineFormat line, because `ChunkErrHashMismatch` renders raw hashes as Latin-1. | The capture splits on `\n` only. |
 | With the corrupted EBB, cardano-node stops in ledger replay ("can't be from other era") after both stores opened. | The comparison is of the store opens, which were complete; recorded in the test's docstring. |
 
+
+## The c1 rehearsal: a valid preview chunk truncated (VNODE-763)
+
+The m7.int.c1 check opens a migrated preview Mithril database three times, in a container with no network: a clean open, a `SIGKILL`, then the open after the unclean stop, which applies `ValidateAllChunks` and `ValidateAll`. The first open matched db-analyser 11.2.4's tip exactly (slot 108419517, block 4156506), in about 200 s. The second **truncated the ImmutableDB to slot 7995187**, in chunk 01850, where cardano-node 11.2.4's `validate-all-blocks` keeps every block.
+
+The block it stopped at is block 126 of chunk 01850, a Babbage block at slot 7995211 whose CRC matches the secondary index. One of its transactions carries a Plutus datum holding an integer longer than 64 bytes. plutus-core's `encodeInteger` writes such an integer as a bignum, tag 2, over an *indefinite, chunked* byte string (`c2 5f … ff`). The Plutus `Data` decoder reads it; cborg's generic `decodeTerm` refuses it ("expected integer"). We checked both against the pinned oracle: Haskell's `decodeTerm` refuses the same bytes at the same offset. So vibe's term decoder is faithful, and the bug is that **the storage adapter judged block bodies with `decodeTerm`'s rules instead of the era decoder's.**
+
+```mermaid
+flowchart TD
+    B["block 126 of chunk 01850<br/>(Plutus datum: tag 2 over chunked bytes)"] --> H["Haskell decodeDisk<br/>= the era decoder"]
+    B --> O["vibe adapter before the fix<br/>= decodeTerm skip over the body"]
+    H --> K["decodes: block kept"]
+    O --> T["'expected integer':<br/>ChunkErrRead, truncate"]
+    B --> N["vibe adapter after the fix<br/>= the M7.1.7 strict codec, then<br/>an RFC 8949 well-formed skip"]
+    N --> K2["decodes: block kept"]
+```
+
+There were three places with the same cut, all on stored-block paths:
+
+1. `storage/cardano_disk.py`, the adapter both stores decode with, skipped the body items with `decodeTerm`. A Shelley-based block (tags 2-7) is now first decoded in full by `cardano_block.decode_disk_block_strict`, Haskell's `decodeDiskHfcBlock` with each era's decoder at its `eraProtVerLow`. The adapter then steps over the body as well-formed CBOR to read the header fields it needs. A block is now refused exactly when, and with the error with which, Haskell's decoder refuses it. The adapter also accepts an indefinite-length block list, as the era decoder does.
+2. `storage/volatile_db/parser.py` found each block's extent in the block file with `skip_term`, so after (1) a reopen still truncated the file. It now frames with `skip_well_formed`.
+3. `init_storage.node_check_integrity` re-read the envelope with `cardano_block.decode_disk_block`, whose skip is also `decodeTerm`, and decoded the body with raw transaction slices that cut the same way. It now takes the era from the envelope byte and decodes with the registered strict decoder.
+
+The regression lives in `tests/storage/test_chunked_bignum_block.py`, over Haskell's own files for chunk 01850 (`tests/fixtures/haskell-db/preview/immutable-01850/`, with SHA-256s):
+
+- both store codecs decode the block;
+- `ValidateAllChunks` with Haskell's CRCs keeps all 170 blocks;
+- a received block is written to the VolatileDB and read back, through a `ValidateAll` reopen;
+- `decodeTerm` still refuses it, at Haskell's offset.
+
+Five planted mutants each fail at least one test: restoring each of the three cuts, dropping the strict pre-decode, and reverting the indefinite-list support. The VolatileDB integrity tests that pinned the old leniency now assert Haskell's verdict: a body Haskell's decoder rejects is refused by the codec, as `BlockReadErr`, at the block's offset, before the integrity check runs.
+
+The cost is decode time. Over chunk 01850's blocks the strict decode takes about 0.7 ms a block where the adapter took 0.1 ms, so a full preview `ValidateAllChunks` (about 4.16 million blocks) runs roughly 50 minutes longer. It only runs after an unclean stop. We kept the correct decoder and recorded the cost.
+
+Haskell's `encodeInteger` output also reaches two places that are not on stored-block paths: the default raw-transaction slices of the ledger block decoder and the tx-submission codec. Their framing is M7.1.12c.
+
+| Issue | Fix |
+|---|---|
+| The first c1 run stopped at once: the scratch database it migrated from had been removed. | The job migrates from the read-only Mithril snapshot into a new scratch volume. |
+| Switching `cardano_block.decode_disk_block`'s own skip to `skip_well_formed` broke four Haskell error-offset goldens for truncated blocks (cborg reports "end of input" at the cut, the structural skip at the item's start). | That codec is left as is; the stores no longer use it for judging, and its framing is M7.1.12c. |
+| The rewritten integrity tests found that the adapter refused an indefinite-length block list, which Haskell's decoder accepts (`block_indefinite` rows). | The adapter reads either list form. |
+| The full suite found three block builders whose bodies no Haskell decoder accepts: a byte string in place of each transaction body (the VolatileDB and ChainDB synthetic blocks), and an output address with network id 5 (a pipeline benchmark). They passed only because the adapter never read the body. | `testing.chain_blocks.filler_body_items`: one minimal transaction whose metadata carries the filler bytes, which the era decoder reads; the benchmark uses a mainnet base address. |
+| Three tests of a header with no VRF output wrote `null` in its place, which Haskell's decoder refuses, so the block never reached the path under test. | They write an empty output, which Haskell's `OutputVRF` decoder (any byte string) reads. |
+| The VolatileDB memory test went over its bound: the first full decode imports the ledger's decoders inside the measured window, and one block's full decode peaks at about 62 KB of transient heap (2.7 KB for the header alone). Retention per stored block is unchanged, 885 bytes against 870. | The test warms the codec before its baseline, and the peak bound allows one block's decode (256 KB). The per-block bound is unchanged. |
