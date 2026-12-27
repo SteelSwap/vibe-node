@@ -977,6 +977,30 @@ class Peer:
         assert self.connection is not None
         self.connection.start_protocols(ProtocolTemperature.ESTABLISHED)
 
+    def wait_ended(self, timeout: float) -> None:
+        """Wait up to ``timeout`` for the connection to end; if it does not, fail with what
+        was running: the runner's outcomes and the stack of every live thread.
+
+        A diagnostic for teardown stalls that only show on loaded CI runners
+        (VNODE-596): which app, mux or registry wait held the connection open.
+        """
+        if self.ended.wait(timeout):
+            return
+        import sys
+        import traceback
+
+        frames = sys._current_frames()
+        stacks = []
+        for t in threading.enumerate():
+            f = frames.get(t.ident) if t.ident is not None else None
+            body = "".join(traceback.format_stack(f)) if f is not None else "  (no frame)\n"
+            stacks.append(f"--- thread {t.name!r}:\n{body}")
+        outs = {} if self.connection is None else self.connection.results()
+        raise AssertionError(
+            f"peer {self.pid}'s connection did not end in {timeout} s\n"
+            f"outcomes: {outs!r}\n" + "".join(stacks)
+        )
+
     @property
     def pending_on_mux_loop(self) -> int | None:
         """``LoopChannel`` calls pending on the node's mux loop when the runner closed the mux."""

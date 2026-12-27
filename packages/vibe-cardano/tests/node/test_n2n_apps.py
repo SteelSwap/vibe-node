@@ -201,7 +201,7 @@ def test_chain_sync_kills_block_fetch(registry: Any, monkeypatch: pytest.MonkeyP
     peer = node.connect(H.Peer(1, H.BlockTree(dull), H.NodeState(tip=dull[1], header=dull[0])))
     other = H.chain(3, fork_no=2)
     honest = node.connect(H.Peer(2, H.BlockTree(other), H.banal(other[-1])))
-    assert peer.ended.wait(10)
+    peer.wait_ended(10)
     node.wait_tip(other[-1])
     cs, bf = peer.outcomes["ChainSyncClient"], peer.outcomes["BlockFetchClient"]
     assert isinstance(cs.error, ExceededTimeLimit), cs
@@ -336,7 +336,7 @@ def test_invalid_block_punishes_the_fetching_thread_only(registry: Any) -> None:
     node, a, b, trunk, bad = _invalid_run(
         registry, DiffusionPipeliningSupport.DIFFUSION_PIPELINING_OFF
     )
-    assert b.ended.wait(10)
+    b.wait_ended(10)
     # The punishment kills B's fetch-client thread (mkPunishThisThread, the throwTo landing in
     # its action). Its unregister then stops B's chain-sync client (bracketFetchClient,
     # CR:75-207), which ends B's connection, so the connection's teardown can reach the fetch
@@ -461,7 +461,7 @@ def test_terminate_ends_the_apps_and_leaves_nothing_behind(
     time.sleep(0.2)
     assert "KeepAliveClient" not in peer.outcomes and not peer.ended.is_set()
     peer.control.terminate()
-    assert peer.ended.wait(5)
+    peer.wait_ended(5)
     assert peer.outcomes["KeepAliveClient"].error is None, peer.outcomes
     assert ("KeepAliveDone", None) in peer.served_log
     _assert_left_cleanly(node, peer)
@@ -489,7 +489,7 @@ def test_close_at_once_tears_the_connection_down(
     peer.control.terminate()
     H.wait_until(lambda: "KeepAliveClient" in peer.outcomes, 5, "keep-alive ends")
     peer.set_state(H.banal(trunk[-1]))
-    assert peer.ended.wait(5)
+    peer.wait_ended(5)
     outs = peer.outcomes
     ended = list(outs)  # in the order the outcomes were recorded
     ka, bf, cs = outs["KeepAliveClient"], outs["BlockFetchClient"], outs["ChainSyncClient"]
