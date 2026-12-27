@@ -3,11 +3,11 @@ vnode = "VNODE-481"
 pr = 163
 state = "verified"
 closes = []
-summary = "Ledger-state, governance-state, transition, forecast and state-query contracts (NewEpochState down to SnapShots, ConwayGovState/Proposals/EnactState/RatifyState, ConwayTransitionConfig, Forecast, api.state_query); field and constructor order checked against the vendored 11.2.4 Haskell by a golden test. Verified (S0b ruling, 2026-12-26): every docstring citation resolves at the pins and names its symbol, every public symbol cites a Haskell line range (StateMap/StateSet, the Python storage interface over containers' Data.Map/Data.Set, are listed exceptions), layering passes."
+summary = "Ledger-state, governance-state, transition, forecast and state-query contracts (NewEpochState down to SnapShots, ConwayGovState/Proposals/EnactState/RatifyState, ConwayTransitionConfig, Forecast, api.state_query); field and constructor order checked against the vendored 11.2.4 Haskell by a golden test. Verified (S0b ruling, 2026-12-26): every docstring citation resolves at the pins and names its symbol (the audit checks that the name occurs in the cited lines; the citations whose symbol is defined outside the range were also read by hand, and four wrong ranges fixed), every public symbol cites a Haskell line range (StateMap/StateSet, the Python storage interface over containers' Data.Map/Data.Set, are listed exceptions), layering passes."
 
 [[evidence]]
 label = "golden: state contract layout vs vendored Haskell 11.2.4"
-url = "https://github.com/SteelSwap/vibe-node/blob/m7.4.0b-contracts-state/packages/vibe-cardano/tests/ledger/test_state_contract_layout.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_state_contract_layout.py"
 
 [[evidence]]
 label = "Contract citation audit at the pins, every symbol cited (test_contract_citations.py)"
