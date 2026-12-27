@@ -29,7 +29,8 @@ and stderr. Phases:
         yes votes on the hard fork from the three DReps and the three pools. The
         constitutional committee is empty with threshold 0 (cardano-testnet's
         ``defaultConwayGenesis``), which counts as accepted.
-``P3``  after the enactment (protocol version 11.0): the V1 mints with a reference
+``P3``  after the enactment (protocol version 11.0; every case records the protocol
+        version it was judged at): the V1 mints with a reference
         input. The card expects ``ReferenceInputsNotSupported``, but that is Babbage's
         V1 rule (Babbage/TxInfo.hs:369); Conway's V1 ``toPlutusTxInfo``
         (Conway/TxInfo.hs:421-454) translates reference inputs with
@@ -41,7 +42,8 @@ and stderr. Phases:
         accepted, since UTXO's disjointness rule stops at PV 10,
         Babbage/Rules/Utxo.hs:222-228) and ``v3_always_fails_is_valid_true`` (the
         debug blob: ``PlutusFailure`` with the base64 ``PlutusWithContext``,
-        Alonzo/Rules/Utxos.hs:259-288).
+        Alonzo/Rules/Utxos.hs:259-288; it also reads the plain reference output, so the
+        blob's V3 ``ScriptContext`` carries a ``txInfoReferenceInputs`` entry).
 
 Output: one ``V3REJ <json>`` line per record on stdout (the console is the only copy
 back). Records never carry key material: only addresses, scripts,
@@ -207,6 +209,12 @@ class Run:
         emit("pparams", label=label, tip=self.tip(), pparams=pp)
         return pp
 
+    def protocol_version(self) -> dict:
+        """The ledger's current ``protocolVersion`` (``query protocol-parameters``)."""
+        f = self.work / "pp-poll.json"
+        self.cli("conway", "query", "protocol-parameters", *self.net, "--out-file", str(f))
+        return json.loads(f.read_text())["protocolVersion"]
+
 
 # --- the phases ----------------------------------------------------------------------
 
@@ -303,8 +311,17 @@ def ex_units(pp: dict) -> str:
 
 
 def case(r: Run, name: str, tx: bytes, expect: str) -> dict:
+    # The protocol version the node judged the case at, measured right before it.
+    pv = r.protocol_version()
     res = r.submit_raw(tx)
-    row = {"case": name, "tx": tx.hex(), "txid": n2c.txid_of(tx), "expect": expect, "node": res}
+    row = {
+        "case": name,
+        "tx": tx.hex(),
+        "txid": n2c.txid_of(tx),
+        "expect": expect,
+        "node": res,
+        "protocol_version": pv,
+    }
     if res.get("outcome") == "MsgRejectTx":
         row["cli"] = r.submit_cli(tx)
     row["tip"] = r.tip()
@@ -462,9 +479,7 @@ def wait_pv11(r: Run, timeout: float) -> None:
     deadline = time.monotonic() + timeout
     last = None
     while time.monotonic() < deadline:
-        f = r.work / "pp-poll.json"
-        r.cli("conway", "query", "protocol-parameters", *r.net, "--out-file", str(f))
-        pv = json.loads(f.read_text())["protocolVersion"]
+        pv = r.protocol_version()
         tip = r.tip()
         if tip.get("epoch") != last:
             last = tip.get("epoch")
@@ -559,12 +574,15 @@ def pv11_cases(r: Run, pp: dict, s: dict) -> None:
         if expect == "accept" and row["node"].get("outcome") == "MsgAcceptTx":
             r.wait_utxo(f"{row['txid']}#0")
             emit("included", case=row["case"], tip=r.tip())
-    # The debug blob: an always-failing V3 mint with is_valid = true.
+    # The debug blob: an always-failing V3 mint with is_valid = true. It also reads the
+    # plain reference output, so the blob's ScriptContext covers txInfoReferenceInputs.
     pid = r.policy_id("v3_fail")
     tx = r.build_sign(
         [
             "--tx-in",
             s["ins"]["k_fail"],
+            "--read-only-tx-in-reference",
+            s["ins"]["reference"],
             "--tx-in-collateral",
             s["ins"]["collateral"],
             "--tx-out",
@@ -595,7 +613,12 @@ def main() -> int:
     p.add_argument("--pv11-timeout", type=float, default=900.0)
     args = p.parse_args()
     r = Run(args.env, args.socket, args.work)
-    emit("start", cardano_cli=r.cli("--version").stdout.strip().splitlines()[:1])
+    emit(
+        "start",
+        cardano_cli=r.cli("--version").stdout.strip().splitlines()[:1],
+        # The commit devnet-run shipped (host-run.sh exports it; the .sh passes it in).
+        revision=os.environ.get("VIBE_DEVNET_REVISION", ""),
+    )
     try:
         pp = preflight(r)
         s = setup(r, pp)

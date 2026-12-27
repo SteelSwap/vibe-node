@@ -6,11 +6,16 @@ answer; ``vibe.tools.oracle.v3_reject_vectors`` froze it in
 ``tests/conformance/vectors/ledger/v3_reject/``. Here vibe gets the same transaction,
 the UTxO it spends (every input and reference input is an output of the frozen setup
 transaction) and the node's cost models and protocol version at that point
-(``query protocol-parameters`` before and after the hard fork to 11.0), and runs
+(``query protocol-parameters`` before and after the hard fork to 11.0, and the
+protocol version measured right before each case), and runs UTXO's
+:func:`~vibe.cardano.ledger.eras.conway.rules.utxo.disjoint_ref_inputs` (the one UTXO
+check whose outcome differs between these cases), then
 :func:`~vibe.cardano.ledger.eras.alonzo.plutus.collect.collect_plutus_scripts_with_context`
 and :func:`~vibe.cardano.ledger.eras.alonzo.plutus.collect.eval_plutus_scripts`.
 
-The comparison, per case:
+So vibe's verdict here is UTXO's reference-input disjointness plus phase 2, not the
+whole ``LEDGER`` rule: the other UTXO/UTXOW checks (fees, balance, witnesses, ...)
+pass alike for every case and are covered elsewhere. The comparison, per case:
 
 * the verdict (``MsgAcceptTx`` or ``MsgRejectTx``), and Haskell's written down;
 * a rejection is the one ``UtxosFailure`` of the hard-fork ``ApplyTxErr``; for
@@ -57,7 +62,13 @@ from vibe.cardano.ledger.eras.alonzo.plutus.collect import (
 )
 from vibe.cardano.ledger.eras.babbage import tx_info as babbage
 from vibe.cardano.ledger.eras.conway import tx_info as conway
+from vibe.cardano.ledger.eras.conway.governance._wire import enc_voting_procedures
 from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+from vibe.cardano.ledger.eras.conway.rules.utxo import (
+    BabbageNonDisjointRefInputs,
+    disjoint_ref_inputs,
+)
+from vibe.tools.oracle.toolbox import PINNED_IMAGES
 
 from . import phase2_cases as C
 from . import phase2_fixture as F
@@ -151,10 +162,31 @@ def _time() -> tuple[object, Fraction]:
     return fixed_epoch_info(int(env["epoch_length"]), slot_length_from_sec(slot)), start  # type: ignore[arg-type]
 
 
+def _ins_and_refs(tx: bytes) -> tuple[list[TxIn], list[TxIn]]:
+    """The body's spending inputs (field 0) and reference inputs (field 18)."""
+    body = cbor2.loads(tx)[0]
+
+    def txins(v: object) -> list[TxIn]:
+        items = v.value if isinstance(v, cbor2.CBORTag) else (v or [])
+        return [F.decode_tx_in_bytes(bytes(t), int(i)) for t, i in items]  # type: ignore[union-attr]
+
+    return txins(body[0]), txins(body.get(18))
+
+
+def _case_pparams(name: str) -> ConwayPParams:
+    pv = _cases()[name]["protocol_version"]
+    assert pv in (10, 11), (name, pv)
+    return _pparams("pparams_pv10" if pv == 10 else "pparams_pv11")
+
+
 def _vibe(name: str) -> tuple[bool, object]:
+    """The verdict of vibe: UTXO's ``disjointRefInputs``, then phase 2 (see the module doc)."""
     row = _cases()[name]
     tx = bytes.fromhex(row["tx"])
-    pp = _pparams("pparams_pv10" if row["protocol_version"] == 10 else "pparams_pv11")
+    pp = _case_pparams(name)
+    utxo_failures = disjoint_ref_inputs(pp, *_ins_and_refs(tx))
+    if utxo_failures:
+        return False, utxo_failures
     epoch_info, start = _time()
     collected = collect_plutus_scripts_with_context(
         epoch_info, start, pp, F.facade_tx(tx), _utxo()
@@ -202,6 +234,10 @@ def test_the_run_is_complete_and_haskell_answered_as_written_down() -> None:
     meta = json.loads((VEC / "meta.json").read_text())
     assert meta["outcomes"] == EXPECTED
     assert all(v.startswith("sha256:") for v in meta["images"].values())
+    pinned = {p.config_digest for p in PINNED_IMAGES} | {p.manifest_digest for p in PINNED_IMAGES}
+    (haskell,) = (i for n, i in meta["images"].items() if "haskell-oracle" in n)
+    assert haskell in pinned, meta["images"]
+    assert meta["init_image_built_from"] == haskell
     run = _run()
     assert run["pparams_pv10"]["protocolVersion"] == {"major": 10, "minor": 0}
     assert run["pparams_pv11"]["protocolVersion"] == {"major": 11, "minor": 0}
@@ -231,7 +267,8 @@ def test_runner_scripts_are_the_phase2_cases_scripts() -> None:
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
-def test_vibe_verdict_matches_haskell(name: str) -> None:
+def test_vibe_ref_input_and_phase2_verdict_matches_haskell(name: str) -> None:
+    """UTXO ``disjointRefInputs`` plus phase 2 (not the whole LEDGER rule; module doc)."""
     accepted, _ = _vibe(name)
     assert accepted is (_cases()[name]["outcome"] == "MsgAcceptTx")
 
@@ -243,8 +280,11 @@ def test_v2_with_votes_is_voting_procedures_field_not_supported() -> None:
     assert tag == conway.CONWAY_CONTEXT_ERROR_TAGS[conway.VotingProceduresFieldNotSupported]
     assert isinstance(vibe, conway.VotingProceduresFieldNotSupported)
     tx = bytes.fromhex(_cases()["v2_mint_with_drep_vote"]["tx"])
-    # The payload is the transaction's VotingProcedures, as Haskell re-encodes them.
+    # The payload is the transaction's VotingProcedures, as Haskell re-encodes them,
+    # and vibe's error carries the same ones (EncCBOR VotingProcedures, not the
+    # ContextError encoder held for M7.8.10).
     assert payload == cbor2.loads(tx)[0][19]
+    assert enc_voting_procedures(vibe.voting_procedures) == cbor2.dumps(payload)
 
 
 def test_v1_with_a_plain_reference_input_is_accepted_in_conway() -> None:
@@ -282,16 +322,37 @@ def test_v1_with_an_inline_datum_reference_input_is_inline_datums_not_supported(
     assert list(txin) == list(ref)
 
 
+def _same_shape_utxo_rule(name: str) -> tuple[TxIn, ...]:
+    """UTXO ``disjointRefInputs`` (Babbage/Rules/Utxo.hs:215-228) on the spend case.
+
+    At the case's PV 11 it is off, so the overlap reaches phase 2; at PV 10 the same
+    body would already fail UTXO with ``BabbageNonDisjointRefInputs`` (tag 22).
+    """
+    tx = bytes.fromhex(_cases()[name]["tx"])
+    inputs, refs = _ins_and_refs(tx)
+    common = tuple(sorted(set(inputs) & set(refs)))
+    assert len(common) == 1, common
+    assert _cases()[name]["protocol_version"] == 11
+    assert disjoint_ref_inputs(_pparams("pparams_pv11"), inputs, refs) == []
+    assert disjoint_ref_inputs(_pparams("pparams_pv10"), inputs, refs) == [
+        BabbageNonDisjointRefInputs(common)
+    ]
+    return common
+
+
 def test_v3_spend_input_also_referenced_is_not_disjoint() -> None:
     """PV 11 (TxInfo.hs:512, :825-836): ``ReferenceInputsNotDisjointFromInputs`` (tag 15)."""
+    common_utxo = _same_shape_utxo_rule("v3_spend_input_also_referenced")
     haskell, vibe = _bad_translation("v3_spend_input_also_referenced")
     tag, common = haskell
     assert tag == conway.CONWAY_CONTEXT_ERROR_TAGS[conway.ReferenceInputsNotDisjointFromInputs]
     assert isinstance(vibe, conway.ReferenceInputsNotDisjointFromInputs)
-    assert _txins(common) == tuple(vibe.common)
+    assert _txins(common) == tuple(vibe.common) == common_utxo
 
 
 def test_v2_control_of_the_same_shape_is_accepted() -> None:
+    """UTXO's disjointness stops at PV 10 and V2's TxInfo has no PV 11 check: accepted."""
+    _same_shape_utxo_rule("v2_spend_input_also_referenced")
     accepted, result = _vibe("v2_spend_input_also_referenced")
     assert accepted and isinstance(result, Passes)
     assert len(result.pwcs) == 1
@@ -320,6 +381,9 @@ def test_debug_blob_is_vibes_plutus_with_context_byte_for_byte() -> None:
     assert haskell_ctx == encode_data(vibe_ctx)
     # Haskell's blob decodes with vibe's codec (M7.5.10) and re-encodes to itself.
     assert encode_plutus_with_context(decode_plutus_with_context(blob)) == blob
+    # The transaction reads one reference input, so that byte compare covers
+    # txInfoReferenceInputs too.
+    assert len(_ins_and_refs(bytes.fromhex(_cases()[name]["tx"]))[1]) == 1
     header = "\n".join(script_failure_header_lines(failure)) + "\n"
     assert text.startswith(header), (text[: len(header) + 200], header)
 
@@ -335,7 +399,7 @@ def test_a_new_live_run_gives_the_frozen_answers(tmp_path: Path) -> None:
     from vibe.tools.oracle.v3_reject_vectors import freeze
 
     console = Path(os.environ["VIBE_V3REJ_CONSOLE"]).read_text()
-    meta = freeze(console, "live", tmp_path)
+    meta = freeze(console, None, tmp_path)
     assert meta["outcomes"] == EXPECTED
     fresh = {
         json.loads(x)["case"]: json.loads(x)

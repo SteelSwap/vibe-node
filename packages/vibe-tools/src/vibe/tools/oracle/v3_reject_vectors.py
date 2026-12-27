@@ -13,7 +13,7 @@ saved console, checks the run is complete, scrubs container paths, and writes:
 
 Usage::
 
-    python -m vibe.tools.oracle.v3_reject_vectors --console FILE --commit SHA
+    python -m vibe.tools.oracle.v3_reject_vectors --console FILE [--commit SHA]
 """
 
 from __future__ import annotations
@@ -41,7 +41,12 @@ COMMAND = (
     "-- infra/devnet/scripts/v3_reject_battery.sh"
 )
 #: The runner's scratch directory inside its container (never a host path).
-_WORK = re.compile(r"/tmp/v3rej/[0-9]+\.[a-z]+")
+_WORK = re.compile(r"/tmp/v3rej/[A-Za-z0-9_.-]+")
+#: What must not survive the scrub: host-looking paths and IPv4 addresses.
+_HOSTLIKE_PATH = re.compile(r"/(?:home|Users|private)/|(?<![\w/])~/")
+_HOSTLIKE = re.compile(_HOSTLIKE_PATH.pattern + r"|(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+#: The phase each case runs in, and the protocol version it must be judged at.
+PHASE = {n: ("P2", 10) if n == "v2_mint_with_drep_vote" else ("P3", 11) for n in CASES}
 
 
 def records(console: str) -> list[dict]:
@@ -64,23 +69,66 @@ def _scrub(obj: object) -> object:
     return obj
 
 
-def freeze(console: str, commit: str, out: Path = OUT) -> dict:
+def _refuse_hostlike(obj: object, where: str = "") -> None:
+    if isinstance(obj, str):
+        m = _HOSTLIKE.search(obj)
+        if m:
+            raise SystemExit(f"host-looking text survives the scrub at {where or '/'}")
+    elif isinstance(obj, list):
+        for i, x in enumerate(obj):
+            _refuse_hostlike(x, f"{where}/{i}")
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            _refuse_hostlike(v, f"{where}/{k}")
+
+
+def _one(by: dict[str, list[dict]], rec: str) -> dict:
+    got = by.get(rec, [])
+    if len(got) != 1:
+        raise SystemExit(
+            f"expected exactly one {rec!r} record, got {len(got)} (one run per console)"
+        )
+    return got[0]
+
+
+def freeze(console: str, commit: str | None, out: Path = OUT) -> dict:
     recs = [_scrub(r) for r in records(console)]
     by: dict[str, list[dict]] = {}
     for r in recs:
         by.setdefault(r["rec"], []).append(r)
-    end = by.get("end", [{}])[-1]
+    if not by.get("end"):
+        raise SystemExit("the run did not finish: no end record")
+    end = _one(by, "end")
     if not end.get("ok"):
         raise SystemExit(f"the run did not finish: {end}")
+    start = _one(by, "start")
+    revision = start.get("revision") or ""
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision):
+        raise SystemExit(
+            f"the console names no shipped commit (VIBE_DEVNET_REVISION): {revision!r}"
+        )
+    if commit is not None and not (len(commit) >= 7 and revision.startswith(commit)):
+        raise SystemExit(f"--commit {commit} is not the shipped commit {revision}")
+    for rec in ("preflight", "preflight_checks", "setup", "proposals", "hardfork_votes"):
+        _one(by, rec)
     images = {r["name"]: r["id"] for r in by.get("image", [])}
     pinned = {p.config_digest for p in PINNED_IMAGES} | {p.manifest_digest for p in PINNED_IMAGES}
     haskell = [i for n, i in images.items() if "haskell-oracle" in n]
-    if not haskell or haskell[0] not in pinned:
+    if len(haskell) != 1 or haskell[0] not in pinned:
         raise SystemExit(f"the Haskell image is not a pinned one: {images}")
-    cases = by["case"]
+    cases = by.get("case", [])
     names = [c["case"] for c in cases]
     if sorted(names) != sorted(CASES):
         raise SystemExit(f"cases {names} != {CASES}")
+    for c in cases:
+        pv = (c.get("protocol_version") or {}).get("major")
+        if pv != PHASE[c["case"]][1]:
+            raise SystemExit(
+                f"{c['case']} was judged at protocol version {pv}, not {PHASE[c['case']][1]}"
+            )
+    labels = [r["label"] for r in by.get("pparams", [])]
+    if sorted(labels) != ["P0", "P3"]:
+        raise SystemExit(f"expected one P0 and one P3 pparams record, got {labels}")
     pparams = {r["label"]: r for r in by["pparams"]}
     pre = by["preflight"][0]
     run = {
@@ -96,18 +144,15 @@ def freeze(console: str, commit: str, out: Path = OUT) -> dict:
         "epochs": by.get("epoch", []),
         "end": end,
     }
-    phase = {
-        "v2_mint_with_drep_vote": "P2",
-        **{n: "P3" for n in CASES if n != "v2_mint_with_drep_vote"},
-    }
     rows = []
     for c in cases:
         node = c["node"]
         rows.append(
             {
                 "case": c["case"],
-                "phase": phase[c["case"]],
-                "protocol_version": 10 if phase[c["case"]] == "P2" else 11,
+                "phase": PHASE[c["case"]][0],
+                # Measured by the runner right before the submission (checked above).
+                "protocol_version": c["protocol_version"]["major"],
                 "expect": c["expect"],
                 "tx": c["tx"],
                 "txid": c["txid"],
@@ -119,6 +164,8 @@ def freeze(console: str, commit: str, out: Path = OUT) -> dict:
                 "tip": c["tip"],
             }
         )
+    _refuse_hostlike(rows, "cases")
+    _refuse_hostlike(run, "run")
     out.mkdir(parents=True, exist_ok=True)
     (out / "cases.jsonl").write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
     (out / "run.json").write_text(json.dumps(run, indent=1, sort_keys=True) + "\n")
@@ -126,8 +173,11 @@ def freeze(console: str, commit: str, out: Path = OUT) -> dict:
         "module": "m7.5.9b",
         "card": "VNODE-564",
         "target": "cardano-node 11.2.4",
-        "commit": commit,
+        "commit": revision,
         "images": images,
+        # Not pinned: built on the devnet host (Dockerfile.init) FROM the pinned Haskell
+        # image above, adding Debian's python3; its ID is not reproducible.
+        "init_image_built_from": haskell[0],
         "profile": pre["environment"].get("profile"),
         "regenerate": [
             COMMAND + "  # save the console (the V3REJ lines)",
@@ -136,8 +186,13 @@ def freeze(console: str, commit: str, out: Path = OUT) -> dict:
         ],
         "elapsed_s": end.get("elapsed_s"),
         "outcomes": {r["case"]: r["outcome"] for r in rows},
-        "cardano_cli": by["start"][0].get("cardano_cli"),
+        "cardano_cli": start.get("cardano_cli"),
     }
+    # cardano_cli is the pinned binary's ``--version`` line, whose four-part version
+    # number reads like an IPv4 address; it is checked for paths only.
+    _refuse_hostlike({k: v for k, v in meta.items() if k != "cardano_cli"}, "meta")
+    if any(_HOSTLIKE_PATH.search(x) for x in meta["cardano_cli"] or []):
+        raise SystemExit("host-looking path in the cardano-cli version line")
     (out / "meta.json").write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
     return meta
 
@@ -145,7 +200,10 @@ def freeze(console: str, commit: str, out: Path = OUT) -> dict:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--console", type=Path, required=True)
-    p.add_argument("--commit", required=True)
+    p.add_argument(
+        "--commit",
+        help="the commit devnet-run shipped (checked against the console's own record)",
+    )
     p.add_argument("--out", type=Path, default=OUT)
     a = p.parse_args(argv)
     print(json.dumps(freeze(a.console.read_text(), a.commit, a.out), indent=2))

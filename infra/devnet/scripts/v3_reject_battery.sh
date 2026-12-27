@@ -13,11 +13,14 @@
 # lines (no key material); nothing is written on the host. Freeze them with
 #
 #   python -m vibe.tools.oracle.v3_reject_vectors --console <saved console> \
-#       --haskell-image <image ID> --init-image <image ID> --commit <commit>
+#       --commit <the shipped commit>
 #
-# (packages/vibe-tools/src/vibe/tools/oracle/v3_reject_vectors.py).
+# (packages/vibe-tools/src/vibe/tools/oracle/v3_reject_vectors.py). The image IDs
+# and the shipped commit (VIBE_DEVNET_REVISION, which devnet-run exports) come from
+# the console itself; the freeze refuses a --commit that is not that commit.
 set -euo pipefail
 : "${PROJECT:?run me through infra/devnet/devnet-run}" "${DEVNET_LOG_DIR:?}"
+: "${VIBE_DEVNET_REVISION:?run me through infra/devnet/devnet-run (it exports the shipped commit)}"
 
 C=(docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT")
 "${C[@]}" build -q devnet-init
@@ -27,7 +30,7 @@ for img in vibe-devnet-init:11.2.4 "${HASKELL_IMAGE:-vibe-node/haskell-oracle:11
 done
 
 rc=0
-docker run --rm --name "$PROJECT-v3rej" --network none -e HOME=/tmp \
+docker run --rm --name "$PROJECT-v3rej" --network none -e HOME=/tmp -e VIBE_DEVNET_REVISION \
     -v "${PROJECT}_env:/env:ro" -v "${PROJECT}_node1:/node1:ro" \
     -v "$PWD/infra/devnet/scripts:/scripts:ro" -v "$PWD/infra/ledger-oracle/scripts:/oracle:ro" \
     vibe-devnet-init:11.2.4 python3 /scripts/v3_reject_battery.py || rc=$?
