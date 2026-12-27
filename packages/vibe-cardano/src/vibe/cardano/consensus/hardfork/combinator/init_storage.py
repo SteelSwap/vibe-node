@@ -13,10 +13,13 @@ Haskell (``OC`` = ouroboros-consensus 88ae3dbc):
   :func:`vibe.cardano.consensus.shelley.integrity.verify_block_integrity`;
 * Byron: ``nodeCheckIntegrity = verifyBlockIntegrity . getByronBlockConfig``
   (OC ``ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Node.hs:333``,
-  ``.../Byron/Ledger/Integrity.hs:63-67``): not ported, the Byron ledger and
-  PBFT block config are m7.4.27 (byron-ledger-pbft, DEFER-LOW);
-* the storage config: ``CardanoStorageConfig`` gives every Shelley-based era
-  ``ShelleyStorageConfig tpraosSlotsPerKESPeriod k`` or ``praosSlotsPerKESPeriod``
+  ``.../Byron/Ledger/Integrity.hs:63-68``),
+  :func:`vibe.cardano.consensus.byron.integrity.verify_block_integrity` (m7.3.8d);
+* the storage config: ``CardanoStorageConfig`` gives Byron ``configStorage
+  topLevelConfigByron``, which is ``ByronStorageConfig blockConfig`` of
+  ``protocolInfoByron`` (OC N:866-867; Byron/Node.hs:236, 257), and every
+  Shelley-based era ``ShelleyStorageConfig tpraosSlotsPerKESPeriod k`` or
+  ``praosSlotsPerKESPeriod``
   (OC ``ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:866-876``),
   both ``sgSlotsPerKESPeriod`` of the Shelley genesis and asserted equal (N:630, N:1014),
   so one number serves every era here;
@@ -40,12 +43,21 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from vibe.cardano.consensus.byron.integrity import ByronBlockConfig
     from vibe.cardano.storage.cardano_disk import CardanoDiskBlock
 
-__all__ = ["CardanoStorageConfig", "node_check_integrity"]
+__all__ = ["CardanoStorageConfig", "NoByronStorageConfig", "node_check_integrity"]
 
-BYRON_INTEGRITY_OWNER = "m7.4.27 byron-ledger-pbft"
-"""The module that ports Byron's ``verifyBlockIntegrity`` (Byron/Ledger/Integrity.hs:63-67)."""
+
+class NoByronStorageConfig(ValueError):
+    """A Byron block reached a :class:`CardanoStorageConfig` built without
+    Byron's entry (no Byron genesis was given).
+
+    Haskell's ``CardanoStorageConfig`` always holds the Byron
+    ``StorageConfig`` (Cardano/Node.hs:866-867); a config without it is a
+    caller error here (tests and tools that open stores of Shelley-based
+    blocks only), not a verdict on the block.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,11 +67,17 @@ class CardanoStorageConfig:
     Attributes:
         slots_per_kes_period: ``shelleyStorageConfigSlotsPerKESPeriod`` of
             every Shelley-based era (the Shelley genesis's
-            ``slotsPerKESPeriod``; Cardano/Node.hs:866-876). Byron's
-            ``BlockConfig`` (protocol magic, genesis) is added by m7.4.27.
+            ``slotsPerKESPeriod``; Cardano/Node.hs:866-876).
+        byron: ``getByronBlockConfig`` of Byron's ``ByronStorageConfig``
+            (Byron/Ledger/Config.hs:87-88), the two projections
+            ``verifyBlockIntegrity`` reads: the node builds it from the Byron
+            genesis (``node/run.py`` ``node_byron_block_config``). ``None``
+            for a store opened without a Byron genesis; a Byron block then
+            raises :class:`NoByronStorageConfig`.
     """
 
     slots_per_kes_period: int
+    byron: ByronBlockConfig | None = None
 
 
 def node_check_integrity(cfg: CardanoStorageConfig, blk: CardanoDiskBlock) -> bool:
@@ -78,16 +96,21 @@ def node_check_integrity(cfg: CardanoStorageConfig, blk: CardanoDiskBlock) -> bo
       (Block.hs:172-180) and checked with ``verifyBlockIntegrity``
       (Shelley/Ledger/Integrity.hs:15-22): the header's KES signature, then
       ``blockMatchesHeader``;
-    * Byron (``verifyBlockIntegrity . getByronBlockConfig``, Byron/Node.hs:333):
-      not ported. A Byron block or EBB raises
-      :class:`~vibe.cardano.consensus.hardfork.cardano.eras.ByronBlockNotSupported`
-      (a ``NotImplementedError``) instead of passing or failing a block it
-      cannot check, so the open stops before it truncates anything (gap entry
-      "the Byron integrity check fails closed", docs/specs/gaps/storage.md;
-      decided by Elder, 2026-12-26: under ``ValidateAllChunks`` a Byron block
-      whose CRC does not match stops the open and truncates nothing, where
-      Haskell would verify and keep it, until the S1/S3/S5 lane's next wave
-      ports Byron's ``verifyBlockIntegrity``, an M7.3.8 part);
+    * Byron, disk tags 0 (EBB) and 1 (main block), both era index 0
+      (``verifyBlockIntegrity . getByronBlockConfig``, Byron/Node.hs:333):
+      Byron's disk encoding is the block's own ``[0|1, block]`` (no HFC
+      envelope, ``encodeDiskHfcBlock``, N:159-180), so the whole disk bytes
+      decode with ``decodeByronBoundaryBlock``/``decodeByronRegularBlock
+      epochSlots`` as ``decodeDiskHfcBlock`` dispatches them (N:194-196;
+      ``decCBORABlockOrBoundary`` reads the same tag), at the epoch size of
+      the config (``mkByronCodecConfig`` and ``byronEpochSlots`` are both
+      ``configEpochSlots`` of the one genesis, Byron/Ledger/Config.hs:65-66,
+      77-81), and the answer is
+      :func:`~vibe.cardano.consensus.byron.integrity.verify_block_integrity`'s:
+      the block signature, the header's protocol magic against the genesis's,
+      the body against the header's proof; always ``True`` for an EBB,
+      which has nothing to verify (Byron/Ledger/Integrity.hs:58-68).
+      Without a Byron entry in ``cfg``, :class:`NoByronStorageConfig`;
     * Dijkstra: raises ``UnsupportedEra``, as the decoders do.
 
     A block that does not decode as its era is ``False``. On the node's path
@@ -110,8 +133,7 @@ def node_check_integrity(cfg: CardanoStorageConfig, blk: CardanoDiskBlock) -> bo
             Alonzo/BlockBody/Internal.hs:233, 248-251, 284-291), so its
             ``decodeDisk`` throws ``ErrorCall`` out of the store's open under
             either validation policy; it is not a ``False``.
-        ByronBlockNotSupported: a Byron block, until the Byron check is
-            ported (M7.3.8, with the Byron ledger m7.4.27).
+        NoByronStorageConfig: a Byron block and ``cfg.byron`` is ``None``.
         UnsupportedEra: a Dijkstra block (upgrade track).
         ZeroDivisionError: ``slots_per_kes_period`` is 0 (Haskell's ``div``).
     """
@@ -120,7 +142,6 @@ def node_check_integrity(cfg: CardanoStorageConfig, blk: CardanoDiskBlock) -> bo
     from vibe.cardano.consensus.hardfork.cardano.eras import (
         DIJKSTRA_ERA_INDEX,
         ERA_NAMES,
-        ByronBlockNotSupported,
         UnsupportedEra,
     )
     from vibe.cardano.consensus.shelley.block import mk_shelley_block
@@ -131,10 +152,7 @@ def node_check_integrity(cfg: CardanoStorageConfig, blk: CardanoDiskBlock) -> bo
 
     disk = decode_full(Version(0), "CardanoBlock", cb.decode_disk_block, blk.raw)
     if disk.era_index == 0:
-        raise ByronBlockNotSupported(
-            "nodeCheckIntegrity of a block (Byron/Node.hs:333) is not ported "
-            f"(M7.3.8; {BYRON_INTEGRITY_OWNER}): block {blk.header.hash.hex()}"
-        )
+        return _byron_check_integrity(cfg, blk.raw)
     if disk.era_index == DIJKSTRA_ERA_INDEX:
         raise UnsupportedEra(f"nodeCheckIntegrity of a Dijkstra block {blk.header.hash.hex()}")
     era = ERA_NAMES[disk.era_index]
@@ -149,3 +167,27 @@ def node_check_integrity(cfg: CardanoStorageConfig, blk: CardanoDiskBlock) -> bo
         # Not reachable on the node's path in Haskell (see above).
         return False
     return verify_block_integrity(cfg.slots_per_kes_period, shelley_block)
+
+
+def _byron_check_integrity(cfg: CardanoStorageConfig, raw: bytes) -> bool:
+    """Byron's ``nodeCheckIntegrity = verifyBlockIntegrity . getByronBlockConfig``
+    (Byron/Node.hs:333) on a Byron block's disk bytes (``[0|1, block]``).
+
+    The disk adapter (:func:`~vibe.cardano.storage.cardano_disk.decode_cardano_disk_block`)
+    decoded the same bytes with the same Byron decoders before the store
+    called the check, so a decoder failure here is not a verdict: it
+    propagates.
+    """
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.consensus.byron import integrity as byron_integrity
+    from vibe.cardano.consensus.byron import serialisation as byron
+
+    if cfg.byron is None:
+        raise NoByronStorageConfig(
+            "nodeCheckIntegrity of a Byron block needs the Byron BlockConfig "
+            "(CardanoStorageConfig has no Byron genesis entry)"
+        )
+    codec = byron.ByronCodecConfig(cfg.byron.epoch_slots)
+    blk = decode_full(Version(0), "ByronBlock", lambda d: byron.decode_byron_block(codec, d), raw)
+    return byron_integrity.verify_block_integrity(cfg.byron, blk)

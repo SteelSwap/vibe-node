@@ -331,3 +331,15 @@ finding = "LTX-8"
 owner_branch = "m7.4.21-conway-ledger-mempool"
 raises = ["NotImplementedError"]
 note = "the m7.0.10 corpus resubmit transactions: Haskell 15 ledger_reject; the MEMPOOL entry points (mk_mempool_env, apply_tx_with_full_validation, ApplyTxError.to_cbor) are stubs"
+
+# m7.4.9a's UTXOS vectors after module 5.10 (encode_plutus_with_context) landed:
+# the FailedUnexpectedly envelope's base64 reconstruction encodes the fake
+# evaluator's PlutusWithContext (placeholder script arguments). The verdict and
+# message are Haskell's (test_failed_unexpectedly_unsubstituted_gives_haskells_verdict).
+
+[[divergence]]
+test_id = "tests/conformance/test_utxos_matches_haskell.py::test_failed_unexpectedly_unsubstituted_is_haskells_bytes"
+finding = "LTX-12"
+owner_branch = "m7.4.9b-utxos-phase2"
+raises = ["AssertionError"]
+note = "the PlutusFailure reconstruction (28 bytes, placeholder args) is not Haskell's (1568 bytes, the transaction's ScriptContext) until 4.9b's collect builds the real PlutusWithContext; failure text only, the verdict agrees"

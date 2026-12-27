@@ -997,7 +997,8 @@ flowchart LR
     S --> H["apply_block (e5)<br/>tickThenApply / tickThenReapply"]
     M --> H
     H --> V["verdicts.jsonl<br/>+ control"]
-    V --> T1["vibe chain sink<br/>(ChainDB tip)"]
+    V --> T1["vibe chain sink<br/>(legacy ChainDB tip)"]
+    V --> T3["vibe chain sink<br/>(ported ChainSel, m7.6.9b)"]
     V --> T2["vibe ledger sink<br/>(tick_then_apply)"]
 ```
 
@@ -1031,6 +1032,23 @@ flowchart LR
   ledger sink stops at `protocol_info_cardano` (m7.3.16), then needs the HFC
   apply (m7.3.13) and the Shelley block body rules (m7.4.22, m7.4.25). Each is
   a strict xfail in `tests/conformance/divergences/conformance.toml`.
+* **The second chain sink (m7.6.9b).** `ChainSelSink` runs the code the C2
+  cutover switches the node onto: the ported ChainSel (`addBlockAsync`, one
+  `chainSelSync` round per block) over the V2 LedgerDB on `ExtLedgerState`
+  and a VolatileDB with the `HardForkBlock` codec
+  (`storage/volatile_db/hard_fork_codec.py`). It starts from db-analyser's
+  slot-0 snapshot (`snapshot/0_db-analyser`, the state after block 0, which is
+  the ImmutableDB tip). It agrees on the tip after every block of the valid
+  chain, the chain with duplicates and the chain with flipped-KES headers, and
+  rejects each flip with Haskell's full constructor path and the `BlockItself`
+  punishment. Its LedgerDB's `HeaderState` (tip and `PraosState`) equals
+  db-analyser's byte for byte at slots 671, 1293 and 1812. Its ledger half is
+  a placeholder: the Conway era ledger is the test-only reapply-only one, so
+  `digests` raises until M7.4.25, and the body mutations stay out of its
+  scenarios. That is sound only because every block of this chain is empty and
+  the header checks give the same verdicts on the slot-0 pool distribution
+  (`test_ledger_placeholder_premise_holds` asserts both from Haskell's data).
+  6.7b's `open_db` replaces its hand-built assembly.
 
 `test_block_oracle_live.py` (marker `oracle`) recomputes every verdict and
 the control with the local image and skips without one that has

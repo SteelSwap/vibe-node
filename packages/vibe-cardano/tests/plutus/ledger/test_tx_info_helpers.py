@@ -403,9 +403,10 @@ def test_voting_purpose_is_not_supported() -> None:
     )
 
 
-def test_v3_is_left_to_5_9b() -> None:
-    with pytest.raises(NotImplementedError, match="m7.5.9b"):
-        conway.to_plutus_tx_info(2, None)  # type: ignore[arg-type]
+def test_conway_has_no_v4_instance() -> None:
+    """Conway's ``SupportedLanguage`` stops at PlutusV3 (V3 is module 5.9b's, ``test_txinfo_v3.py``)."""
+    with pytest.raises(ValueError, match="language 3"):
+        conway.to_plutus_tx_info(3, None)  # type: ignore[arg-type]
 
 
 def test_context_error_tags() -> None:

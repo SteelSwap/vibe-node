@@ -1,0 +1,272 @@
+{
+ "image": "vibe-node/blockfetch-client-traces:11.2.4-m779b",
+ "image_id": "sha256:34542e0af22804f809d61d417fe5aabf0b6129173e89ff839bcbae956731ce02",
+ "command": "blockfetch-client-traces golden (blockMatchesHeader of each row's pair)",
+ "cases": [
+  {
+   "case": "preprod/ebb",
+   "block_sha256": "aa00b6b148ad5b055473a595697d0c61aa351e86825f2b492f74a4a1acad7551",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1",
+   "block_sha256": "b376861d5ee233e6a23f110a9a69e33bc00c3dec24a90a1533fc9a183aea5cd5",
+   "haskell": true
+  },
+  {
+   "case": "preprod/2-update",
+   "block_sha256": "671b770c90272a08dcb7140ca3cd74d026aa7a8e51c5f62d72b20db343b55639",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1/block-signature",
+   "block_sha256": "877ed98ea3215ef965adfaf15ac60cfb6ff9406385d43ac34d9e068d2f63de1e",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1/prev-hash",
+   "block_sha256": "87c78700bac77b550439fdaf194776311c006cc464f145654ad1720d3ff7c12f",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1/slot",
+   "block_sha256": "fc86e04e908e811c981bf423cca688e6db9f6c8ad3c17580590e86367c42a5b1",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1/difficulty",
+   "block_sha256": "86ae04115e593914ba917f4937106fcbee930f22f5e7af540153c50e76512013",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1/extra-data",
+   "block_sha256": "7ec67a4328837d1afe1ab3618df627f7fa9367443f1e33b7eb2bbe29e6efc6a7",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1/proof-delegation",
+   "block_sha256": "9e560dbc6e4db62d1ab79c71090805df3b2380992a72c5633474de041cd4020b",
+   "haskell": false
+  },
+  {
+   "case": "preprod/1/proof-tx-root",
+   "block_sha256": "ead8b8f6ec46b36d9635e52e038941a3ba0142ed0bc27a60f8f22cbeb8f40394",
+   "haskell": false
+  },
+  {
+   "case": "preprod/1/genesis-key",
+   "block_sha256": "25afd076983788c01b9859c7b1436dfcad144711f52d7141fccea373d9e7d068",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1/genesis-key-chain-code",
+   "block_sha256": "51a5809a287b6338f682fb3176b78ad8ca30c114c35adaa56b1759335194a5ef",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1/config-magic",
+   "block_sha256": "b376861d5ee233e6a23f110a9a69e33bc00c3dec24a90a1533fc9a183aea5cd5",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1/header-magic",
+   "block_sha256": "d006d65337872ed0bf468d0230343a61a2d9095dab672283b1134ef00957a759",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1/delegate-vk",
+   "block_sha256": "48a3245503227fcbc3d276812fb7cd97fd29ccf5d10dfcc59f65834472d4b07e",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1/delegate-vk-chain-code",
+   "block_sha256": "22accc3694977d8311cde3835a3f2948b2ddc3c943f0f86999c58ce31a5c0977",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1/cert-issuer-vk",
+   "block_sha256": "272e88ca92906abea934b3afc98cc2bb78297ecf45cddef4daa77264a492cd22",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1/cert-signature",
+   "block_sha256": "6b07dcb75add05390df82c3df1ed556d244b5a1a68b676f221294cec44407296",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1/cert-epoch",
+   "block_sha256": "1744ce57e3decb02714da88511c8a2d66ed5219827990fc0be59648b3b627bb3",
+   "haskell": true
+  },
+  {
+   "case": "preprod/2/update-vote-signature",
+   "block_sha256": "e4e333d8b27300a37404fede777b4884eb1d1d0a05edaf90c4eb8a1e2c019a52",
+   "haskell": false
+  },
+  {
+   "case": "preprod/1/ssc-openings",
+   "block_sha256": "6836e015d12e8e27b969fd55ba99f1e828616fcb8e9d34e3ac51a32bec9fbb53",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1/ssc-vss-certificate",
+   "block_sha256": "72bc2ccaf2983866c934b81d37cd99574cc9973e6ebfe28c5d4a218874af38d3",
+   "haskell": true
+  },
+  {
+   "case": "preprod/1-over-2",
+   "block_sha256": "b3e7275d7da6748865ac7ca1371ab8b5fc199363ba8bf18cec657276e36f4048",
+   "haskell": false
+  },
+  {
+   "case": "preprod/3-over-4",
+   "block_sha256": "0802042f92975ec98773f6ae787f356409031768be9afe496557d5984e11a6a7",
+   "haskell": true
+  },
+  {
+   "case": "preprod/ebb/prev-hash",
+   "block_sha256": "ac5fe4fd75ab6fd807d934f65ab468a1d7338b5ed3dd19c4a9bf51a36bb089b4",
+   "haskell": true
+  },
+  {
+   "case": "preprod/ebb/body-proof",
+   "block_sha256": "69e9d6787150df101468a8ae770410ad09e49291e1b5d97cf3495b3863bb8ff9",
+   "haskell": true
+  },
+  {
+   "case": "preprod/ebb/config-magic",
+   "block_sha256": "aa00b6b148ad5b055473a595697d0c61aa351e86825f2b492f74a4a1acad7551",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular",
+   "block_sha256": "99618d84c796d28124cdfbe60c943e2475896a551860bca6764d332ba2f9992d",
+   "haskell": true
+  },
+  {
+   "case": "golden/ebb",
+   "block_sha256": "b736240c07d01d409ac392c7b244b6d127806426cf2083986cd10261369843c1",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular/tx-input",
+   "block_sha256": "0f960a558e05bf216d9ded3c8b335a29a25a4f168bed47fa623db92f8c62969f",
+   "haskell": false
+  },
+  {
+   "case": "golden/regular/witness-signature",
+   "block_sha256": "e0998b2b9e40a085b0774b9ee9ca3b4d71cbdc40edc9a2f28b176e82aaf11153",
+   "haskell": false
+  },
+  {
+   "case": "ledger-golden",
+   "block_sha256": "6d2d0a39198834c69cadda2676d217f9c10f58f49e47a29b4058942845172a17",
+   "haskell": true
+  },
+  {
+   "case": "ledger-golden/dlg-cert-signature",
+   "block_sha256": "43aae1de885020ad94d57f27e3e6639c0117db74406b915222b6fbf0186dbea5",
+   "haskell": false
+  },
+  {
+   "case": "ledger-golden/dlg-cert-epoch",
+   "block_sha256": "9df53bfeb9e06f0d08989d420686e3ff29a78dc861468e591b4c1ae7e606cddb",
+   "haskell": false
+  },
+  {
+   "case": "ledger-golden/update-proposal",
+   "block_sha256": "e1de1efc8d97d017e63007a50b4f18e56d125f25a722c230a1c263ff6ee18733",
+   "haskell": false
+  },
+  {
+   "case": "golden/regular/txs-x2",
+   "block_sha256": "057f646a534cc5d125f4434471788475c87e90575480680318796733c9ed1b9e",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular/txs-x3",
+   "block_sha256": "aae54eee1a52e71e84ebd7a27efb813f78827ce8146882b874730d283c5ae5c5",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular/txs-x5",
+   "block_sha256": "e738d35ddd5d5e13cf84af816e040f42179ac6455164120006efe7d1be2d4ce6",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular/txs-x8",
+   "block_sha256": "2532c5145bc2de21ea934acd34f6c04e8672cd67b55292aaa6e377e09ea3cd85",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular/txs-x9",
+   "block_sha256": "1d48e63043db2fc4e1504b9ade23ae7ef5c137744b70d178ecf3ddba3524618f",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular/distinct-txs-x2",
+   "block_sha256": "03ea0688ba74db7562f7c05c21bf6a4cdf073e0b7d3fd5e53c8224de1b498f68",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular/distinct-txs-x3",
+   "block_sha256": "fdf455e3f3197bedb7d4b90166cb8c42dc224c8ba3b58014fca6b859b26920ad",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular/distinct-txs-x4",
+   "block_sha256": "d5ed15c71ba00ab8a5fab0798e93bbd0dd195e9e82e00b87ff6d1d1486f47726",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular/distinct-txs-x5",
+   "block_sha256": "3d89e0b6969a4dd3cda87f244ebc3cb7d68fb354805d51f4e97f0b4d761b264d",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular/distinct-txs-x6",
+   "block_sha256": "73b508784693d890e55b8b0cbfbff5bdb9b86e075ca22f4d5775426c32890ba6",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular/distinct-txs-x7",
+   "block_sha256": "515f67d9625be0e0bd245c085b7e346eed9cb4b40645a5dfc41d03565dbba6cf",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular/distinct-txs-x8",
+   "block_sha256": "f5c23caed9953fc956537e05529b90481ea9e84716203e2f26397eeff69b9495",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular/distinct-txs-x9",
+   "block_sha256": "f8485d7848cc547f5147e84deb3d3a859b7e57bb23d16aba4aeac0efd1da95fe",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular/distinct-txs-x13",
+   "block_sha256": "ea72c38a4612d84299ae817e35f89dfcac171727074704d2d11b3852d540daf3",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular/distinct-txs-x17",
+   "block_sha256": "2df930f9906fb09a977bef103b0d9d4bdb92e00cc20172df7d207a8a7d106fc6",
+   "haskell": true
+  },
+  {
+   "case": "golden/regular/distinct-txs-x2/children-swapped",
+   "block_sha256": "96bfc5e59b7c9d59b54244c90870a69780172e7c89b038f6e5c722ce2545e470",
+   "haskell": false
+  },
+  {
+   "case": "golden/regular/distinct-txs-x3/children-swapped",
+   "block_sha256": "32877e9bb38dbdddcccbaa66ac9f0b5786e9b1fe590daed6439b1dde20d2aadd",
+   "haskell": false
+  },
+  {
+   "case": "golden/regular/distinct-txs-x5/children-swapped",
+   "block_sha256": "f6f69d3336cef5bba4669d0ee51634aea1ffbc9843cd4b7288fb655de93e0382",
+   "haskell": false
+  }
+ ]
+}

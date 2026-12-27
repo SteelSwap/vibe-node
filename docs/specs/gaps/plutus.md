@@ -747,7 +747,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** results and budgets must be identical, checked against the plutus-conformance corpus. Speed is a validity question because the 11.2.4 mempool has wall-clock timeouts (see [mempool](mempool.md#mempool-python-validation-speed-under-haskells-wall-clock-mempool-timeouts)): the worst measured script took 2.6 to 3.4 times the 250 ms timing gate.
 
-**Status:** kept by decision (B5); native CEK in the Backlog (B6).
+**Status:** kept by decision (B5); native CEK in the Backlog (B6). Provenance (review finding PLU-15, closed by M7.5.10 under B5): the fork is Elder Millenial's, MIT-licensed (`vendor/uplc/LICENSE.txt`), its copied plutus sources listed in `vendor/uplc/NOTICE.md`; uplc#17 removed its legacy text dialect, and at the pin (c425ecff, the uplc#22 merge) no file of the fork cites another implementation. Its known differences from plutus 1.71, each with whether the ledger path reaches it, are in `vendor/uplc/docs/divergences.md`.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
@@ -1047,7 +1047,7 @@ ledger oracle, plus the V3-must-return-unit pair (PLU-8).
 
 **Implications:** catching it as a script failure would turn a uplc bug into a consensus disagreement.
 
-**Status:** accepted (PLU-13 design).
+**Status:** accepted (PLU-13 design). Module 5.10's evaluator catches nothing: `evaluate_plutus_with_context` and `run_plutus_script` turn only an `EvaluationError` into a `ScriptFailure`, and `tests/plutus/ledger/test_evaluate.py::test_a_python_exception_propagates` makes the machine return a `RuntimeError` and checks it reaches the caller. 4.9b's wiring must keep it that way.
 
 **Discovered during:** M7.5.6 / M7.5.7
 
@@ -1075,7 +1075,7 @@ ledger oracle, plus the V3-must-return-unit pair (PLU-8).
 
 **Implications:** 5.10's `ScriptFailure` must hold the `EvaluationError` and render it only when the N2C `ApplyTxErr` encoder (M7.8.10) needs it. It must never render on block validation, chain replay or N2N transaction submission (unless a detailed mempool trace is added, as in Haskell at `DDetailed`). Rendering it eagerly would cost the node memory and time that Haskell never spends, a risk for the memory criterion and for keeping up with the chain. How the Haskell node bounds the same text in an N2C reply is not measured yet; a card is proposed.
 
-**Status:** open (design requirement for 5.10 and M7.8.10). The requirement is recorded on VNODE-571 (5.10, comment of 2026-12-23). The measurement of how the Haskell node bounds the text in an N2C reply has no card yet.
+**Status:** met by 5.10 for its part: `ScriptFailure` keeps the `EvaluationError` and builds text only when its `message` is read (`vibe.cardano.ledger.core.plutus.evaluate`); evaluation, collection and the verdict never read it. Open for M7.8.10: render it only in the N2C `ApplyTxErr` encoder. The measurement of how the Haskell node bounds the text in an N2C reply has no card yet.
 
 **Discovered during:** M7.5.7 review (uplc#18)
 
@@ -1097,9 +1097,31 @@ ledger oracle, plus the V3-must-return-unit pair (PLU-8).
 
 **Implications:** a layout case outside the goldens could make our reject text differ from Haskell's for the same transaction (text only, M7.8.10). The 5.10 live battery extends the coverage.
 
-**Status:** open (verification coverage); the live battery of module 5.10 (VNODE-571) extends it.
+**Status:** open (verification coverage). Module 5.10's `applyTx` battery (`tests/plutus/ledger/test_phase2_haskell.py`) compares the header of 13 real `PlutusFailure` texts with Haskell's, `show` of the `EvaluationError` included: explicit `error`, budget exhaustion in steps and in memory, `InvalidReturnValue`, the V3 `consByteString` range failure, the ECDSA and Ed25519 key-length failures. Their causes are shallow, so deep `NamedDeBruijn` layouts still rest on the `Name` goldens; the live devnet battery (M7.0.6 with M7.5.10, milestones.md wave K) is where deeper ones are added.
 
 **Discovered during:** M7.5.7 (uplc#18)
+
+---
+
+## Plutus — the `PlutusFailure` text stops before the script's arguments
+
+**Spec reference:** none (the text is not in the formal spec). Haskell: `explainPlutusEvaluationError` (cardano-ledger-core Plutus/Evaluate.hs:402-420): `unlines` of an empty line, `The <lang> script failed:`, `Base64-encoded script bytes:`, the quoted base64, `The script hash is:` with `show` of the `ScriptHash`, `The plutus evaluation error is: ` with `show` of the `EvaluationError`, `The protocol version is: ` with `show` of the `Version`, then `show (pretty pwcArgs)`.
+
+**Era:** Alonzo onwards
+
+**Spec says:** nothing.
+
+**Haskell does:** it prints the arguments with plutus-ledger-api's `Pretty` instances (`Pretty ScriptContext`, `Pretty TxInfo`, ...) and the ledger's `Pretty (LegacyPlutusArgs l)` (Language.hs:423-447).
+
+**Delta:** vibe's `script_failure_header_lines` gives the seven header lines, equal to Haskell's on every failing case of the 5.10 battery; `script_failure_message`, which would add the arguments, raises `NotImplementedError` because those `Pretty` instances are not ported (the fork has none for its ledger-API types).
+
+**Node-path reachability:** text only. The text is the first field of `PlutusFailure` inside a rejected transaction's `ApplyTxErr`, which only the N2C LocalTxSubmission reply carries. The base64 blob (the second field) is complete and byte-equal to Haskell's. No verdict, budget or block depends on the text.
+
+**Implications:** until it is ported, M7.8.10 cannot send Haskell's reject bytes for a transaction whose script fails with `is_valid = true`.
+
+**Status:** held, owner M7.8.10 (VNODE-531); the printer belongs in the uplc fork next to the ledger-API types.
+
+**Discovered during:** M7.5.10
 
 ---
 
@@ -1189,17 +1211,17 @@ entry, set order, past-horizon injection) are pinned by unit tests.
 
 **Node-path reachability:** text only: a transaction whose validity bound is past the horizon fails phase 1 in both nodes; the text reaches a client only inside an N2C `ApplyTxErr` (M7.8.10).
 
-**Implications:** the reject text differs (and the CBOR of the error, once the `ContextError` encoder of module 5.9b exists).
+**Implications:** the reject text differs (and the CBOR of the error, once the `ContextError` encoder exists: module 5.9b held it for M7.8.10, see "the `ConwayContextError` CBOR encoder is not ported" below).
 
-**Status:** open, text only; recorded for M7.8.10 with the `ContextError` encoder (5.9b).
+**Status:** open, text only; recorded for M7.8.10 with the `ContextError` encoder (held by 5.9b).
 
 **Discovered during:** M7.5.9a
 
 ---
 
-## Plutus — Babbage transactions with genesis-delegation or MIR certificates cannot be translated yet
+## Plutus — Babbage transactions with genesis-delegation or MIR certificates could not be translated (fixed)
 
-**Spec reference:** Shelley CDDL `genesis_key_delegation`, `move_instantaneous_rewards_cert`; Haskell: `transTxCert` (Alonzo/Plutus/TxInfo.hs:408-417): `DCertGenesis`, `DCertMir`.
+**Spec reference:** Shelley CDDL `genesis_key_delegation`, `move_instantaneous_rewards_cert`; Haskell: `transTxCert` (Alonzo/Plutus/TxInfo.hs:429-438): `DCertGenesis`, `DCertMir`.
 
 **Era:** Alonzo, Babbage
 
@@ -1207,13 +1229,13 @@ entry, set order, past-horizon injection) are pinned by unit tests.
 
 **Haskell does:** `transTxCert` translates them to `DCertGenesis` and `DCertMir`.
 
-**Delta:** neither the pycardano fork nor vibe's certificate decoder (M7.1.9's `decode_conway_tx_cert`, Conway's shapes) decodes them; vibe's translation raises `NotImplementedError` naming M7.1.15. 90 of the Babbage golden's 100 V1/V2 instances carry one, so only 10 are compared byte for byte (the restriction checks run on all 100 with the certificates removed: they come before the certificates).
+**Delta:** none since the M7.1.4e repin onto the pycardano fork's main (PR #18 decodes both certificates). `certs_tx_body` keeps a tag 5 or 6 before version 9 as `GenesisDelegTxCert` / `MirTxCert` over its original bytes, and `trans_tx_cert` maps them to `DCertGenesis` / `DCertMir`, as `transTxCert` does without reading their fields. Before the repin the fork refused these transactions and vibe's translation raised `NotImplementedError` naming M7.1.15, so only 10 of the Babbage golden's 100 V1/V2 instances were compared byte for byte.
 
 **Node-path reachability:** genesis sync of the Alonzo and Babbage eras only (the Babbage `EraPlutusContext` instance is M7.5.11's). No Conway transaction carries them.
 
-**Implications:** none at tip; a Babbage-era Plutus transaction with such a certificate cannot be re-validated until M7.1.15 and M7.5.11.
+**Implications:** none at tip. All 100 Babbage V1/V2 instances (47 V1, 53 V2) now give Haskell's `TxInfo` bytes, and their 990 more `ScriptContext` `fromData` cases have Haskell's verdict (frozen from the e4 oracle; the 924 earlier answers are unchanged). Re-validating a Babbage-era Plutus transaction still needs the Babbage `EraPlutusContext` instance (M7.5.11).
 
-**Status:** held off (M7.1.15, M7.5.11).
+**Status:** fixed (M7.1.4e repin, 2026-12-26; folded in because the repin made the 90 instances decodable). The Babbage era context stays with M7.5.11.
 
 **Discovered during:** M7.5.9a
 
@@ -1240,3 +1262,105 @@ entry, set order, past-horizon injection) are pinned by unit tests.
 **Discovered during:** M7.5.9a
 
 ---
+
+## Script context (M7.5.9b, PlutusV3 translation)
+
+Module M7.5.9b (Plane VNODE-564; the fork half is uplc#22) ports the PlutusV3
+half of `Cardano.Ledger.Conway.TxInfo` at the 11.2.4 pin (cardano-ledger
+8af7a3a9) as `vibe.cardano.ledger.eras.conway.tx_info_v3`, behind the contract
+`vibe.cardano.ledger.eras.conway.tx_info`. The values are plutus-ledger-api
+1.71.0.0's `PlutusLedgerApi.V3` types from the uplc fork (uplc#22, `vendor/uplc`
+at the #22 merge c425ecff), reached through the facade as `ledger_api_v3`. With
+5.9a's V1/V2 half it closes PLU-11 (the `TxInfo`/`ScriptContext` `Data` shapes)
+and PLU-12 (the translation and its `ContextError` layer).
+
+Evidence (`packages/vibe-cardano/tests/plutus/ledger/test_txinfo_v3.py`):
+
+- all 26 PlutusV3 instances of the Conway `translations.cbor` give a `TxInfo`
+  whose `toData` bytes are Haskell's (`plutus.tx_info_to_data` on the pinned
+  oracle, frozen in the fork's `ledger_api_v1v2_1.71.0.0.golden.json` and re-asked
+  live), so all 100 Conway instances (40 V1, 34 V2, 26 V3) now match, as the
+  Haskell `GoldenTranslation` test requires. The corpus golden
+  (`tests/conformance/golden`, adapter `golden_adapters/plutus.py`) runs the same
+  recompute, and its PLU-11 strict xfail is gone;
+- seven implementation mutants (V1/V2's zero-ADA mint, no PV 9 deposit rule, the
+  PV 9 rule everywhere, V1/V2's withdrawal merge, V1's wrapped `TxId`, votes out of
+  order, an empty `ChangedParameters`) fail 26, 5, 15, 20, 26, 26 and 22 of the 26;
+- 439 vibe-built V3 `ScriptContext` values (one per purpose kind of each V3
+  instance: 26 spending, 26 minting, 26 certifying, 24 rewarding, 26 voting,
+  25 proposing) and eleven mutations of each spending one get plutus-ledger-api's
+  `fromBuiltinData` verdict at `V3.ScriptContext`
+  (`script_context_v3_from_data.golden.json`, `python -m
+  vibe.tools.oracle.script_context_v3_vectors`, frozen and live). All of vibe's
+  parse; the PLU-11 shapes (fee as a `Value`, a wrapped `TxId`, a `ScriptPurpose`
+  where the `ScriptInfo` belongs, the V2 two-field context) do not;
+- the rules the goldens cannot reach are pinned against the Haskell source: the
+  PV 11 disjointness rule and its place in the order (below), every purpose and
+  its `ScriptInfo`, `toPlutusV3Args` with and without a datum, `UpdateDRep`,
+  duplicate-credential withdrawals, and the governance map and set orders.
+
+---
+
+## Plutus — the legacy V3 builder gave the wrong `TxInfo` and `ScriptContext` shapes (PLU-11)
+
+**Spec reference:** CIP-0069 (the V3 script signature) and the Conway formal ledger spec's `txInfo`; Haskell: `toPlutusTxInfo` of `EraPlutusTxInfo 'PlutusV3 ConwayEra` (Conway/TxInfo.hs:497-543), `toPlutusV3Args` (:742-767), plutus-ledger-api 1.71.0.0 `PlutusLedgerApi/V3/Contexts.hs`.
+
+**Era:** Conway
+
+**Spec says:** a V3 script takes one argument, a `ScriptContext` of the `TxInfo`, the redeemer and a `ScriptInfo`.
+
+**Haskell does:** `txInfoFee` is a `Lovelace` (`transCoinToLovelace`), `txInfoId` a bare `TxId` bytestring, `txInfoMint` a `MintValue` with no zero-ADA entry, the withdrawals a `Credential -> Lovelace` map with one entry per account address, the certificates the V3 `TxCert` (deposits dropped at protocol version 9), and the last argument a `ScriptInfo` (`SpendingScript` carries the datum).
+
+**Delta:** the hand-written `build_v3`/`build_script_context_v3` of `vibe.cardano.plutus.context` built the fee as a `Value`, wrapped the `TxId`, put a `ScriptPurpose` where the `ScriptInfo` belongs (the review's PLU-11 cases); plutus-ledger-api's `fromBuiltinData` refuses three of those shapes (`test_v3_script_context_from_data_matches_haskell`). Module 5.9b deleted the file and its tests (`tests/plutus/test_context.py`, `tests/unit/test_txinfo_translation.py`); the port gives Haskell's bytes on all 26 V3 goldens.
+
+**Node-path reachability:** none: phase 2 is not wired yet (M7.5.10), and no node path called the builder.
+
+**Implications:** a V3 script would have run on a context Haskell never builds (and most would fail decoding it), so script verdicts could differ in both directions.
+
+**Status:** fixed (m7.5.9b).
+
+**Discovered during:** the Haskell fidelity review (PLU-11), M7.5.9b
+
+---
+
+## Plutus — PlutusV3 reference inputs must be disjoint from the inputs from protocol version 11
+
+**Spec reference:** none in the Conway formal ledger spec; the rule is the ledger's (protocol version 11). Haskell: `toPlutusTxInfo` for PlutusV3 (Conway/TxInfo.hs:512: `when (pvMajor ltiProtVer >= natVersion @11) $ checkReferenceInputsNotDisjointFromInputs txBody`) and `checkReferenceInputsNotDisjointFromInputs` (:825-836).
+
+**Era:** Conway, protocol version 11 onwards (van Rossem)
+
+**Spec says:** nothing: the Conway formal spec has no disjointness rule.
+
+**Haskell does:** from protocol version 11 a transaction run by a PlutusV3 script whose reference inputs overlap its inputs fails translation with `ReferenceInputsNotDisjointFromInputs (toList (inputs `Set.intersection` refInputs))` (all the shared inputs, ascending). The check comes after both input lists are resolved against the UTxO (so a missing reference input is `TranslationLogicMissingInput` first) and before the outputs (so a later Byron output does not hide it). Before version 11, and for V1 and V2 at every version, the shared input appears in both lists.
+
+**Delta:** none. vibe's `check_reference_inputs_not_disjoint_from_inputs` and `conway_tx_info_v3` follow the same order; the tests build the overlap on every V3 golden at versions 9, 10 and 11 and on every V2 golden at 11.
+
+**Node-path reachability:** phase 1 of every Plutus V3 transaction once M7.5.10 wires the translation in (a `CollectErrors` `BadTranslation`, so the transaction is rejected, not run).
+
+**Implications:** without the rule vibe would accept, from version 11, a transaction Haskell rejects. The verdict is checked live through the 11.2.4 node's `applyTx` (M7.5.10's `test_phase2_haskell.py`): a PlutusV3 spend whose spent input is also a reference input is rejected at version 11 with `CollectErrors [BadTranslation (ReferenceInputsNotDisjointFromInputs ...)]` by both, and its PlutusV2 twin is accepted by both. The payload bytes (the `ContextError` encoder) and the per-case order checks of `test_context_error_live` (VNODE-564) stay held; the cardano-cli reject battery is M7.5.10's.
+
+**Status:** fixed (m7.5.9b); verdict checked live (m7.5.10); payload bytes held (milestones.md, wave K, M7.5.9b).
+
+**Discovered during:** the Haskell fidelity review (PLU-12), M7.5.9b
+
+---
+
+## Plutus — the `ConwayContextError` CBOR encoder is not ported
+
+**Spec reference:** none. Haskell: `EncCBOR (ConwayContextError era)` (Conway/TxInfo.hs:244-268): `[tag, payload]` with tags 8 to 15, the Babbage error under tag 8.
+
+**Era:** Conway
+
+**Spec says:** nothing.
+
+**Haskell does:** encodes the error inside `CollectErrors` (`BadTranslation`) of the `UTXOW` failure, which an N2C client receives in `ApplyTxErr`.
+
+**Delta:** `encode_conway_context_error` raises `NotImplementedError`: its payloads need encoders for `TxCert`, `PlutusPurpose AsItem`/`AsIx` and `VotingProcedures` that vibe does not have (M7.1.9 decodes certificates and voters but does not encode them in the ledger's codec).
+
+**Node-path reachability:** text only: the error decides nothing (the transaction is rejected in both nodes); only the bytes of a rejection sent to an N2C client depend on it (M7.8.10).
+
+**Implications:** a client sees a different rejection body until the encoder exists.
+
+**Status:** held off (M7.8.10, with M7.1.9's encoders; milestones.md, wave K, M7.5.9b).
+
+**Discovered during:** M7.5.9b

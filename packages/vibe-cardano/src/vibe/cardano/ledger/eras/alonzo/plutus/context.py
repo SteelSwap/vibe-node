@@ -7,7 +7,8 @@ Ports the parts of cardano-ledger-alonzo at the cardano-node 11.2.4 pins
 
 * the language-indexed type families ``PlutusTxInfo``, ``PlutusScriptPurpose`` and
   ``PlutusScriptContext`` (Context.hs:282-311) as :func:`plutus_tx_info_type` and
-  :func:`plutus_script_context_type`, for V1 and V2 (V3 is module 5.9b's);
+  :func:`plutus_script_context_type`, for V1 and V2 (module 5.9a) and V3 (module
+  5.9b); V4 is Dijkstra's (upgrade track);
 * ``Either (ContextError era)``: a translation step that fails raises
   :class:`ContextFailure` carrying the era's ``ContextError`` value; the public
   entry points catch it and return the error value, as Haskell returns ``Left``;
@@ -40,7 +41,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import IntEnum
 
-from vibe.cardano.core_types import ledger_api_v1, ledger_api_v2
+from vibe.cardano.core_types import ledger_api_v1, ledger_api_v2, ledger_api_v3
 
 __all__ = [
     "ContextFailure",
@@ -129,18 +130,22 @@ class PlutusEra:
 
 
 def plutus_tx_info_type(lang: int) -> type:
-    """``type family PlutusTxInfo l`` (Context.hs:294-298) for PlutusV1 (0) and V2 (1)."""
+    """``type family PlutusTxInfo l`` (Context.hs:294-298) for PlutusV1 (0), V2 (1) and V3 (2)."""
     if lang == 0:
         return ledger_api_v1.TxInfo
     if lang == 1:
         return ledger_api_v2.TxInfo
-    raise NotImplementedError("PlutusV3/V4 TxInfo: m7.5.9b-txinfo-conway-v3")
+    if lang == 2:
+        return ledger_api_v3.TxInfo
+    raise NotImplementedError("PlutusV4 TxInfo: Dijkstra, upgrade track (VNODE-598)")
 
 
 def plutus_script_context_type(lang: int) -> type:
-    """``type family PlutusScriptContext l`` (cardano-ledger-core Plutus/Language.hs) for V1/V2."""
+    """``type family PlutusScriptContext l`` (cardano-ledger-core Plutus/Language.hs) for V1-V3."""
     if lang == 0:
         return ledger_api_v1.ScriptContext
     if lang == 1:
         return ledger_api_v2.ScriptContext
-    raise NotImplementedError("PlutusV3/V4 ScriptContext: m7.5.9b-txinfo-conway-v3")
+    if lang == 2:
+        return ledger_api_v3.ScriptContext
+    raise NotImplementedError("PlutusV4 ScriptContext: Dijkstra, upgrade track (VNODE-598)")

@@ -149,7 +149,10 @@ def _policy_reaching_the_open(
         volatile_dir: Path,
         slots_per_kes_period: int,
         validation_policy: BlockValidationPolicy = BlockValidationPolicy.NO_VALIDATION,
+        byron_block_config: object = None,
     ) -> None:
+        # No genesis files in this config, so no Byron entry (node_byron_block_config).
+        assert byron_block_config is None
         seen.append((volatile_dir, slots_per_kes_period, validation_policy))
         raise _Stop
 
@@ -184,7 +187,9 @@ def test_legacy_async_init_takes_the_chain_db_args(
     """The signature the ImmutableDB cutover (M7.2.7) also uses."""
     seen: list[BlockValidationPolicy] = []
 
-    def fake_open(_d: Path, _spkp: int, validation_policy: BlockValidationPolicy) -> None:
+    def fake_open(
+        _d: Path, _spkp: int, validation_policy: BlockValidationPolicy, _byron: object
+    ) -> None:
         seen.append(validation_policy)
         raise _Stop
 

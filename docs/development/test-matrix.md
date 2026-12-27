@@ -168,7 +168,10 @@ Haskell sources.
 One `round-trip` kind checks less than Haskell in the same way (found in the
 M7.0.4b review): the Haskell translation test never re-encodes
 `translations.cbor`; it decodes each instance, recomputes the TxInfo and
-compares it with the stored one. `CHECK_GAPS` adds it to `DECODE_GAPS`.
+compares it with the stored one. `CHECK_GAPS` adds it to `DECODE_GAPS`. Since
+M7.5.9b the Conway file runs the same recompute (adapter
+`golden_adapters/plutus.py`: all 100 instances' TxInfo `toData` bytes equal
+Haskell's); Alonzo and Babbage are still strict xfails, so the gap stays.
 
 | Kind | Files | Haskell also checks | Gap |
 |------|------:|---------------------|-----|

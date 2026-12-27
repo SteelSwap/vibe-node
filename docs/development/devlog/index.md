@@ -8,6 +8,10 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-26 — A Haskell database opens in place](2026-12-26-m7-6-4c-cardano-snapshot-codec.md)** (M7.6.4c, VNODE-730)
+    - The Cardano `SnapshotCodec`: db-analyser 11.2.4's ten snapshots load and are rewritten byte for byte
+    - Ledger-level snapshot damage fails where Haskell's `loadSnapshot` fails (the ledger oracle agrees on every case)
+    - The db-synthesizer devnet database opens in place and replays to Haskell's header state at the tip
 - **[2026-12-25 — The ImmutableDB cutover lands, with Haskell's integrity check](2026-12-25-imm-cutover-on-main.md)** (M7.2.7b, VNODE-480)
     - #230 merged onto main; both stores get `nodeCheckIntegrity` and the `ensureValidateAll` policies; Byron fallback deleted
     - Chunk size from the Byron genesis; Haskell-written files and db-analyser 11.2.4 as the oracle; devnet checks pending

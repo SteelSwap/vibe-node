@@ -28,14 +28,17 @@ from pathlib import Path
 import cbor2
 import pytest
 
-from vibe.cardano.consensus.hardfork.cardano.eras import ByronBlockNotSupported
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
     read_cardano_protocol_params,
 )
 from vibe.cardano.network.block import Origin
 from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.node.config import NodeConfig
-from vibe.cardano.node.run import _open_immutable_db, node_immutable_db_chunk_info
+from vibe.cardano.node.run import (
+    _open_immutable_db,
+    node_byron_block_config,
+    node_immutable_db_chunk_info,
+)
 from vibe.cardano.storage import cardano_disk
 from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info, simple_chunk_info
 from vibe.cardano.storage.immutable_db.types import ValidationPolicy
@@ -228,49 +231,75 @@ def test_node_path_streams_preprod_byron_chunks(
         db.close_db()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ByronBlockNotSupported,
-    reason="Byron verifyBlockIntegrity (Byron/Node.hs:333) is M7.3.8; gaps/storage.md",
-)
-def test_byron_block_without_crc_is_fail_closed(tmp_path: Path, byron_registered: int) -> None:
-    """Preprod chunk 00000 without its ``.secondary``: Haskell verifies each
-    Byron block with ``verifyBlockIntegrity . getByronBlockConfig`` and keeps
-    them all (db-analyser's rows). vibe has no Byron integrity check, so the
-    open stops (``ByronBlockNotSupported``) before it truncates anything:
-    the recorded divergence, gap entry "Storage — the Byron integrity check
-    fails closed".
+def test_node_byron_block_config_is_the_genesis() -> None:
+    """The Byron entry of the node's storage config, built as
+    ``protocolInfoByron`` builds ``ByronStorageConfig (mkByronConfig
+    compactedGenesisConfig ...)`` (Byron/Node.hs:236, 255-257): preprod's
+    ``gdProtocolMagicId`` 1 and ``kEpochSlots`` 21600 (Byron/Ledger/Config.hs:
+    59-66). Both come from the Byron genesis, not the NodeConfig's own
+    ``network_magic`` and ``security_param`` (set apart here, 42 and 7, so a
+    build from those fails). A config without the genesis files has none.
     """
-    imm = copy_chunks(PREPROD_IMMUTABLE, tmp_path / "immutable", (0, 1, 2, 3))
-    (imm / "00000.secondary").unlink()
-    db = _open_immutable_db(
-        imm,
-        simple_chunk_info(byron_registered),
-        ValidationPolicy.VALIDATE_ALL_CHUNKS,
-        PREPROD_SPKP,
+    from vibe.cardano.consensus.byron.integrity import ByronBlockConfig
+
+    cfg = NodeConfig(
+        network_magic=42,
+        security_param=7,
+        cardano_protocol_params=_protocol_params(PREPROD_CONFIG),
     )
-    try:
-        expected = parse_show_slot_block_no(ROWS.read_text())
-        assert our_rows(db) == expected
-    finally:
-        db.close_db()
+    assert node_byron_block_config(cfg) == ByronBlockConfig(1, 21_600)
+    assert node_byron_block_config(NodeConfig(network_magic=2, security_param=432)) is None
 
 
-def test_byron_fail_closed_leaves_the_files(tmp_path: Path, byron_registered: int) -> None:
-    """The fail-closed Byron check truncates and rewrites nothing: the open
-    raises before ``validateAndReopen`` changes a file.
+class _Stop(Exception):
+    """Ends the legacy open once both stores' openers have been called."""
+
+
+def test_the_node_passes_one_byron_config_to_both_stores(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The node's own call site: ``_legacy_open_chain_db_and_ledger`` (via
+    ``_legacy_async_init``) builds the Byron entry from the config's Byron
+    genesis and gives the same object to the ImmutableDB and the VolatileDB
+    opener, as ``openChainDB`` passes one ``nodeCheckIntegrity (configStorage
+    cfg)`` as ``immCheckIntegrity`` and ``volCheckIntegrity``
+    (ouroboros-consensus-diffusion Ouroboros/Consensus/Node.hs:869-879;
+    ``CardanoStorageConfig``'s Byron entry, Cardano/Node.hs:866-867). Without
+    it a restart after an unclean stop with Byron blocks in either store
+    would raise ``NoByronStorageConfig`` where Haskell keeps or truncates.
+    The NodeConfig's own magic and ``k`` differ from preprod's (42, 7).
     """
-    imm = copy_chunks(PREPROD_IMMUTABLE, tmp_path / "immutable", (0, 1, 2, 3))
-    (imm / "00000.secondary").unlink()
-    before = {p.name: p.read_bytes() for p in imm.iterdir()}
-    with pytest.raises(ByronBlockNotSupported):
-        _open_immutable_db(
-            imm,
-            simple_chunk_info(byron_registered),
-            ValidationPolicy.VALIDATE_ALL_CHUNKS,
-            PREPROD_SPKP,
-        )
-    assert {p.name: p.read_bytes() for p in imm.iterdir()} == before
+    from vibe.cardano.consensus.byron.integrity import ByronBlockConfig
+    from vibe.cardano.node import run
+    from vibe.cardano.node.run import ChainDbArgs
+
+    seen: dict[str, object] = {}
+
+    def fake_immutable(*args: object) -> object:
+        seen["immutable"] = args[4]
+        return object()
+
+    def fake_volatile(*args: object) -> None:
+        seen["volatile"] = args[3]
+        raise _Stop
+
+    monkeypatch.setattr(run, "_open_immutable_db", fake_immutable)
+    monkeypatch.setattr(run, "_open_volatile_db", fake_volatile)
+    cfg = NodeConfig(
+        network_magic=42,
+        security_param=7,
+        db_path=tmp_path / "db",
+        cardano_protocol_params=_protocol_params(PREPROD_CONFIG),
+    )
+    with pytest.raises(_Stop):
+        run._legacy_open_chain_db_and_ledger(cfg, ChainDbArgs().ensure_validate_all())
+    assert seen["immutable"] == ByronBlockConfig(1, 21_600)
+    assert seen["volatile"] is seen["immutable"]
+
+
+# The Byron integrity check's verdicts on the node path (a block without its
+# CRC kept or truncated, in both stores) are compared with cardano-node
+# 11.2.4's own open in test_byron_node_integrity.py.
 
 
 # ---------------------------------------------------------------------------

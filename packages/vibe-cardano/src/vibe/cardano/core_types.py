@@ -56,7 +56,10 @@ Versions,ParamName}``) and plutus-core's ``CostModelInterface``, through
   ``evaluate_script_counting`` from ``uplc.ledger_api.eval``, with
   ``VerboseMode``; they return ``(logs, result)``, ``result`` the spent
   ``Budget`` (plutus-core's ``ExBudget``) or the ``EvaluationError``, whose
-  ``show()`` is the text the ledger's ``PlutusFailure`` quotes.
+  ``show()`` is the text the ledger's ``PlutusFailure`` quotes. ``PlutusCodecError``
+  is its ``CodecError`` constructor (``P.CodecError``; renamed here because the
+  network layer has its own ``CodecError``), which the ledger builds itself for a
+  script that did not deserialise (``withRunnablePlutusWithContext``).
 * ``PlutusLedgerLanguage`` is plutus-ledger-api's enum. The ledger's
   ``Cardano.Ledger.Plutus.Language`` is a different Haskell type, owned by
   :mod:`vibe.cardano.ledger.core.plutus.language`; the two have the same
@@ -64,20 +67,24 @@ Versions,ParamName}``) and plutus-core's ``CostModelInterface``, through
   ``Language`` alias of ``PlutusLedgerLanguage`` is deliberately not
   re-exported, so the two never share a name here.
 
-The script-context types of plutus-ledger-api 1.71.0.0 (``PlutusLedgerApi.V1``
-and ``PlutusLedgerApi.V2``, plutus 261766ad ``plutus-ledger-api/src/PlutusLedgerApi/V{1,2}``)
-come from the uplc fork's ``uplc.ledger_api.v1`` and ``uplc.ledger_api.v2``, re-exported
-as two namespaces named after the Haskell modules, as Haskell code imports them
+The script-context types of plutus-ledger-api 1.71.0.0 (``PlutusLedgerApi.V1``,
+``PlutusLedgerApi.V2`` and ``PlutusLedgerApi.V3``, plutus 261766ad
+``plutus-ledger-api/src/PlutusLedgerApi/V{1,2,3}``) come from the uplc fork's
+``uplc.ledger_api.v1``, ``v2`` and ``v3``, re-exported as three namespaces named after
+the Haskell modules, as Haskell code imports them
 (``import qualified PlutusLedgerApi.V1 as PV1``): ``ledger_api_v1.TxInfo`` is
 ``PV1.TxInfo``. Every type has ``to_data()`` (``toBuiltinData``) and ``from_data(d)``
 (``fromBuiltinData``, ``None`` for ``Nothing``). V2 defines only what changed and
 re-exports the rest of V1, as ``PlutusLedgerApi.V2`` does, so
-``ledger_api_v2.Address is ledger_api_v1.Address``:
+``ledger_api_v2.Address is ledger_api_v1.Address``; V3 likewise re-exports V2's
+``TxOut`` and the V1 types, and redefines ``TxId``/``TxOutRef``, ``TxInInfo``,
+``TxInfo``, ``ScriptPurpose`` and ``ScriptContext``:
 
 | Facade name | Haskell (plutus-ledger-api 1.71.0.0) | Source |
 |---|---|---|
 | `ledger_api_v1` | `PlutusLedgerApi.V1`: `PubKeyHash` (`V1.Crypto`), `ScriptHash`/`DatumHash`/`RedeemerHash`/`Datum`/`Redeemer` (`V1.Scripts`), `Credential`/`StakingCredential` (`V1.Credential`), `Address` (`V1.Address`), `CurrencySymbol`/`TokenName`/`Value` (`V1.Value`), `Interval`/`LowerBound`/`UpperBound`/`Extended` (`V1.Interval`), `POSIXTime` (`V1.Time`), `TxId`/`TxOutRef`/`TxOut` (`V1.Tx`), `DCert` (`V1.DCert`), `TxInInfo`/`ScriptPurpose`/`TxInfo`/`ScriptContext` (`V1.Contexts`), `Map` (`PlutusTx.AssocMap`) | `uplc.ledger_api.v1` |
 | `ledger_api_v2` | `PlutusLedgerApi.V2`: `OutputDatum` and the V2 `TxOut` (`V2.Tx`), the V2 `TxInInfo`/`TxInfo`/`ScriptContext` (`V2.Contexts`), the rest re-exported from V1 | `uplc.ledger_api.v2` |
+| `ledger_api_v3` | `PlutusLedgerApi.V3`: the V3 `TxId`/`TxOutRef` (`V3.Tx`), `MintValue` (`V3.MintValue`), `TxCert`, the CIP-1694 governance types, `ScriptPurpose`/`ScriptInfo`/`TxInInfo`/`TxInfo`/`ScriptContext` (`V3.Contexts`), `Rational` (`PlutusTx.Ratio`), the rest re-exported from V2 | `uplc.ledger_api.v3` |
 
 The ledger's shared wire and state types come from the pycardano fork (Elder
 Millenial's decision 1, 2026-12-23): pycardano is imported nowhere else. The fork's
@@ -177,6 +184,8 @@ from uplc.data_codec import (
 )
 from uplc.ledger_api import v1 as ledger_api_v1
 from uplc.ledger_api import v2 as ledger_api_v2
+from uplc.ledger_api import v3 as ledger_api_v3
+from uplc.ledger_api.eval import CodecError as PlutusCodecError
 from uplc.ledger_api.eval import (
     EvaluationError,
     VerboseMode,
@@ -258,6 +267,7 @@ __all__ = [
     "MultiAsset",
     "PlcVersion",
     "PlutusByteString",
+    "PlutusCodecError",
     "PlutusConstr",
     "PlutusData",
     "PlutusInteger",
@@ -298,6 +308,7 @@ __all__ = [
     "future_pv",
     "ledger_api_v1",
     "ledger_api_v2",
+    "ledger_api_v3",
     "ledger_language_introduced_in",
     "ledger_languages_available_in",
     "mary_pv",
