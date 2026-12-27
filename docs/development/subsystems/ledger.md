@@ -4619,10 +4619,11 @@ vectors above: collateral consumed, the return output at `TxIn txId (length outp
 That makes the module verified.
 
 Held off: the scripts-needed, scripts-provided and languages fields of `AlonzoStAnnTx`
-(m7.4.7, m7.4.8: UTXOS does not read them); the reference-script language of an in-state
-output (m7.4.4); the size assertion `validSizeComputationCheck` (assertions are off in the
-node, and vibe's size is the bytes' length). Done since: `babbageUtxoValidation`
-(m7.4.6) runs before UTXOS in Conway's UTXO. Nothing on the live path calls these
+(m7.4.7, m7.4.8: UTXOS does not read them); the size assertion
+`validSizeComputationCheck` (assertions are off in the node, and vibe's size is the
+bytes' length). Done since: `babbageUtxoValidation` (m7.4.6) runs before UTXOS in
+Conway's UTXO, and the reference-script language of an in-state output is read by
+`CompactTxOut.reference_script` (m7.4.4, wave V; "Ledger state: `NewEpochState`"). Nothing on the live path calls these
 modules before checkpoint C2.
 
 ### Conway UTXOS phase 2 (m7.4.9b)
