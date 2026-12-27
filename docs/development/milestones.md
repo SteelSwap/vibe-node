@@ -376,6 +376,7 @@ Since 2026-12-24 a module may be split into parts (`a`, `b`, ...), each with its
 | VNODE-641 | M7.8.16b masked lock delivery in the thread supervisor | S8b | In Progress |
 | VNODE-660 | M7.8.16b part b: the ledger store's locks | S8b | In Progress |
 | VNODE-663 | M7.8.16b part c: `ResourceRegistry.allocate()` masked | S8b | In Progress |
+| VNODE-660 | M7.8.16c the in-flight exception swap: a throw that reaches a bracket's release while it cleans up after `e` stays pending until `e`'s handler is done, and a linked thread ends with `e` ([devlog](devlog/2026-12-26-m7-8-16c-in-flight-exception.md); GHC reference vector not captured yet) | S8b | In Progress |
 
 **Planned parts with no card yet.** Each stays on its parent's card until Elder files it:
 
