@@ -683,7 +683,9 @@ instances: `GetRewardProvenance`, `GetRewardInfoPools` (cborg's `encodeDouble`, 
 canonical-set refusals, the `TxOut` compact tags 3 and 4 and the pre-Conway `GetFuturePParams`. Open:
 `query-gov-state`'s reply holds a pulsing snapshot whose `psDRepState` is the m7.1.0b stub; Allegra, Mary and
 Alonzo `UTxO` results with CBOR `TxOut`s do not decode (M7.1.15). See the gap entry "the m7.8.13b Shelley results:
-what is checked against what".
+what is checked against what". The 24 `itGoldenToJSON` goldens of the same examples
+(`ledger-api/conway/json`) print byte for byte through `ledger.api.query_json` (a `ledger-api/json` golden
+adapter that decodes the sibling CBOR golden).
 
 ## Local chain-sync server (m7.8.14a)
 

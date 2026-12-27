@@ -219,6 +219,19 @@ The two entries below come from porting `Ouroboros.Network.Protocol.{LocalTxSubm
 
 ---
 
+## Miniprotocols (N2C) — the ledger-api `itGoldenToJSON` results print IPv4/IPv6 text and aeson-pretty's layout from libraries outside the pins
+
+**Spec reference:** none (JSON is not on the wire). Haskell: `itGoldenToJSON` (`vendor/cardano-ledger/libs/cardano-ledger-core/testlib/Test/Cardano/Ledger/Common.hs:172-221`, `encodePretty value <> "\n"`), the per-type `ToJSON` instances cited in `vibe.cardano.ledger.api.query_json`, `ToJSON StakePoolRelay` (`.../Cardano/Ledger/State/StakePool.hs:396-418`).
+**Era:** Conway (the Dijkstra JSON goldens are the upgrade track's)
+**Spec says:** nothing.
+**Haskell does:** `StakePoolRelay`'s addresses go through iproute's `ToJSON IPv4`/`IPv6` (its `show`), and the layout is aeson-pretty's `defConfig`; neither library is vendored at the pins.
+**Delta:** vibe prints the addresses with Python's `ipaddress` (dotted quad, RFC 5952 compressed IPv6) and lays out the text as `golden_adapters.ledger_tx.pretty` does. Both are checked only by the 24 Conway goldens, whose relays hold three plain IPv4 addresses and one IPv6 documentation address (`2001:db8::/32`).
+**Implications:** none on the node: the JSON is a test-suite view of the results, not part of N2C. An IPv4-mapped or zero-run IPv6 address could print differently; it is checked against iproute's source once vendored read-only (VNODE-437).
+**Our status:** PARTIAL (m7.8.13b): all 24 Conway goldens match byte for byte.
+**Discovered during:** M7.8.13b Shelley results (VNODE-556)
+
+---
+
 ## Miniprotocols (N2C) — the Cardano `GetSystemStart` is Byron's genesis `startTime`, unchecked against the Shelley eras
 
 **Spec reference:** the Shelley genesis `systemStart` (`vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Genesis.hs`, `sgSystemStart`) and the Byron genesis `startTime` (`vendor/cardano-ledger/eras/byron/ledger/impl/src/Cardano/Chain/Genesis/Data.hs:95`, `gdStartTime`). Haskell: `getSameConfigValue` (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Node.hs:36-56`), the Byron and Shelley `ConfigSupportsNode` instances (`ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Node.hs:292-299`, `src/shelley/Ouroboros/Consensus/Shelley/Node/Common.hs:93-95`).

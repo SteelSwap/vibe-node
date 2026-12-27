@@ -10,7 +10,8 @@ answers, and Haskell picks the codec per `BlockQuery` constructor (`encodeShelle
 `Result_*` goldens cover: eight of the 37 constructors, as `GetLedgerPeerSnapshot` counts once per
 peer kind. The other 24 constructors, and the five Conway governance constructors m7.8.6c added,
 raised `NotImplementedError`. So vibe could not read a single `cardano-cli query utxo`,
-`query ledger-state` or `query gov-state` reply from a Haskell node, nor write one (N2C-06).
+`query ledger-state` or `query gov-state` reply from a Haskell node, nor write one (N2C-06). The 24
+`itGoldenToJSON` goldens of the cardano-ledger-api query results were strict xfails (EVID-5).
 
 ## What Haskell does
 
@@ -42,6 +43,8 @@ Haskell cannot even build one for an earlier era.
   `enc_`/`dec_epoch_state` and `ERA_CODECS`.
 - `ledger/eras/shelley/reward_provenance.py` (new) and `shelley/api/wallet.py`: `RewardProvenance`,
   `RewardProvenancePool`, `Desirability`, `RewardParams`, `RewardInfoPool` and their `Rec` codecs.
+- `ledger/api/query_json.py` (new): the `ToJSON` of the 24 ledger-api query results, each traced to
+  its instance, with aeson's `Generic` conventions (`tag`/`contents`, nullary sums as strings).
 
 ## Verification
 
@@ -57,7 +60,9 @@ Haskell-written bytes, decoded and re-encoded exactly:
   written back by the new `TxOut` encoder;
 - 22 frozen cardano-cli 11.2.4 replies now round-trip (their strict xfails are deleted), and the
   node's `GetCBOR` payloads are opened and decoded by the wrapped query: its 13 KB
-  `DebugNewEpochState`, `DebugChainDepState`, `GetPoolState`, `GetStakeSnapshots`, `GetPoolDistr2`.
+  `DebugNewEpochState`, `DebugChainDepState`, `GetPoolState`, `GetStakeSnapshots`, `GetPoolDistr2`;
+- the 24 Conway `itGoldenToJSON` goldens, printed from the sibling CBOR golden's values (their
+  strict xfails are deleted).
 
 Structure only, with no Haskell bytes in the repo: `GetRewardProvenance`, `GetRewardInfoPools`, the
 compact `TxOut` tags 3 and 4 and the pre-Conway `GetFuturePParams`. Their expected bytes are
@@ -78,6 +83,8 @@ replace that server.
 | Issue | Fix |
 |---|---|
 | The first Haskell line numbers cited for `RewardProvenance` and the wallet records were off. | Re-read the `data`, `instance` and `deriving` lines and corrected every citation. |
+| `MemberStatus` printed as `ACTIVE`: vibe's enum names are Python's, not the constructors'. | An explicit constructor-name table, as aeson's `Generic` prints it. |
+| `Url` and `DnsName` printed as their Python `repr`. | Print their text, as the `deriving newtype ToJSON` instances do. |
 | The tx goldens never use the compact tags 3 and 4. | A structure test transcribed from `encodeTxOut`, labelled as such, and a gap entry. |
 | The frozen `query-gov-state` reply fails in the pulser's `DRepState` stub, outside this module. | Not fixed here: the entry is re-owned to m7.1.0b with the real cause. |
 | Review: the pair in `GetRewardInfoPools` was read with `decodeRecordNamed`, which also takes an indefinite array. | `decodeTuple 2` as Haskell has it (`DecCBOR.hs:297-309`): `decodeListLenOf 2` below version 12, with a test. |
