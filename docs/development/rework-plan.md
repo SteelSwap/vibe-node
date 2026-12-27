@@ -367,6 +367,7 @@ Conventions:
 - Names are the Haskell names in snake_case. Every symbol's docstring cites its Haskell module, function and line range at the 11.2.4 pins.
 - Changing a merged contract takes a PR that updates every consumer at once, or Elder's approval.
 - Each owner ships a fake with its contract. Fakes are for consumer unit tests only. A test that uses a fake never counts as "verified against Haskell".
+- **When a contract module is verified** (S0b ruling, 2026-12-26). A contract module claims the shape of Haskell's API, not its behaviour, so its verification checks that shape against the pinned Haskell source: every record's fields, in order, and every constructor are Haskell's; every cited module, function and line range exists at the 11.2.4 pins and names that symbol (a citation audit over `vendor/`); any codec it defines matches the goldens; the layering test passes; and its fake exists. Stubs that still raise `NotImplementedError` do not hold it back: filling them, and checking their behaviour against Haskell, is the implementing module's acceptance. A contract module whose card asks for behaviour of its own stays `merged` until that behaviour is checked.
 
 ### Contract owners
 
