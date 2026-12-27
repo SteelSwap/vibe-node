@@ -1026,15 +1026,20 @@ def test_alonzo_bbody_succeeds_with_eight_plutus_scripts(
         U.submit_phase2_invalid(imp, tx)
         txs.append(U.flip_is_valid(tx))
 
+    # alwaysSucceedsWithDatum's and alwaysFailsWithDatum's scriptTestContexts entry,
+    # PlutusArgs (P.I 0) (Just (P.I 0)) (Alonzo/ImpTest.hs:402, :404): produceScript gives
+    # the output that datum's hash and fixupTx adds the datum and that redeemer.
+    ctx0 = PlutusInteger(0)
+
     def produce(script: Any) -> Any:
         from vibe.cardano.core_types import TxId, TxIn
 
-        o = U.out(U.script_addr(script.hash), 5 * U.ADA, datum_hash=U.hash_data(U.DATUM))
+        o = U.out(U.script_addr(script.hash), 5 * U.ADA, datum_hash=U.hash_data(ctx0))
         return TxIn(TxId(TxImp.tx_id(submit(U.mk(imp, [], outputs=[o])))), 0)
 
     def spend(script: Any) -> bytes:
         txin = produce(script)
-        return U.mk(imp, [txin], scripts=[script], datums=[U.DATUM], redeemers=[U.spend(txin)])
+        return U.mk(imp, [txin], scripts=[script], datums=[ctx0], redeemers=[U.spend(txin, ctx0)])
 
     def withdraw(i: int) -> bytes:
         return U.mk(
