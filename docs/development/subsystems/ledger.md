@@ -3511,6 +3511,20 @@ the number of delegators.
   version diff that registers and deregisters accounts gives that version's keys, keeps
   them as the accounts move on, and its group is the anchor's once the holding state is
   flushed (`tests/ledger/test_stake_snapshot_tables.py`).
+* Verification (wave V), the held `a0 > 0` row: `test_rupd_preview.py` runs `start_step`
+  on preview snapshot A (db-analyser 11.2.4, slot 89,735,034, epoch 1038, `a0 = 0.3`,
+  517 pools with real pledges, costs and margins), whose `nesRu` is Haskell's `Pulsing`
+  part way through. `startStep`'s inputs do not change inside an epoch, so vibe's start
+  must be Haskell's: the `RewardSnapShot` (`deltaR1`, `rewR`, `deltaT1`, the fee pot,
+  `NonMyopic`, the leader rewards) and `FreeVars` (`fvTotalStake`, all 120
+  `fvPoolRewardInfo`) equal it byte for byte, and the pulse size (6). The one input that
+  moved is the account set behind `fvAddrsRew` (26 accounts registered since the start);
+  with Haskell's set, 560 `pulseStep`s from vibe's start reach A's whole update, balance
+  and 3,360 member rewards included, byte for byte. The likelihoods equal Haskell's
+  where the C library is glibc (ledger gaps, the pool-ranking likelihoods entry; the
+  test uses Haskell's elsewhere). Mutants (pulse size + 1, `eta = 1`, owners not
+  excluded, the circulation + 1) each fail a test. The test is gated on
+  `VIBE_PREVIEW_SNAPSHOT_A`, and checks its SHA-256 against the preview-replay meta.
 
 **Not wired.** Nothing on the live path calls RUPD, NEWEPOCH or the pulser (the C2
 cutover). **Cleanup.** `apply_pending_rewards` (`ledger/shelley_delegation.py`) had no
