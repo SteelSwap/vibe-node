@@ -315,7 +315,10 @@ def test_query_anytime_results() -> None:
         _decode_block_result(bytes.fromhex("81850000000000"), query)
     assert isinstance(ei.value.__cause__, DecoderErrorCustom)
     # cborError renders it with Buildable (FromCBOR.hs:131-183, 638-640).
-    assert _fail_message(ei) == "An error occured while decoding Bound.\nError: unexpected list length"
+    assert (
+        _fail_message(ei)
+        == "An error occured while decoding Bound.\nError: unexpected list length"
+    )
     # QueryAnytime has no envelope whatever the version: the HFC-disabled one too.
     disabled = HardForkNodeToClientDisabled(ByronNodeToClientVersion.ByronNodeToClientVersion1)
     assert hfr.encode_block_query_result(query, INIT_BOUND, disabled) == bytes.fromhex(
