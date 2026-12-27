@@ -4584,8 +4584,15 @@ Against the card (VNODE-478), each item checked against Haskell:
   decoder rejects them too: `decodeMetadatum`, and `decodeOSet` =
   `decodeSetLikeEnforceNoDuplicates`.
 
-  The cases Haskell marks `disableInConformanceIt` are left out where a helper test
-  covers them: bootstrap witnesses, and malformed script witnesses.
+  Seven cases that run at Conway are not transcribed (the wave V review): Shelley
+  `UtxowSpec.hs` :40 "Valid Witnesses" and :47 "InvalidWitnessesUTXOW" (bootstrap
+  witnesses), Alonzo `Valid.hs` :102 "Validating MINT script" and :107 "Not validating
+  MINT script", Babbage `Invalid.hs` :67 "MalformedScriptWitnesses", :80
+  "MalformedReferenceScripts" and :125 "Use a collateral output". They were left out as
+  `disableInConformanceIt`, but that only turns off the post-submit conformance hook
+  (Shelley/ImpTest.hs:836-842): Haskell runs them. Helper-level tests with hand-derived
+  expectations cover parts of them (bootstrap witnesses, malformed scripts, a passing
+  minting script); none is a Haskell answer.
 
   Seven mutants of the Alonzo and Babbage validators are all killed: redeemer order,
   supplemental datums, received datums, the PV 11 integrity gate, reference scripts in
@@ -4605,7 +4612,8 @@ Against the card (VNODE-478), each item checked against Haskell:
   the preview inputs are set. When the preimage drops the datums, `--check` fails.
   The window holds no PlutusV1 spend; the devnet transaction chain's V1 spend covers it.
 
-That makes the module verified.
+The second and third items are met; the first is not, for the seven cases above, so the
+module stays merged (held-off row, M7.4.8).
 
 Held off, with owners: the CBOR of `MissingRedeemers` for a certifying purpose (the
 `ConwayTxCert` encoder, m7.1.9); the `ConwayContextError` CBOR inside `BadTranslation`

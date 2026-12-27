@@ -37,19 +37,24 @@ What differs from the Haskell set-up, none of it a verdict:
 * ``arbitrary`` auxiliary data and hashes are fixed values; ``registerPool`` is a pool the
   devnet state already holds.
 
-Not transcribed, with the reason:
+Not transcribed yet (so m7.4.8 is merged, not verified). Each of these runs at Conway:
+``disableInConformanceIt`` only drops the post-submit conformance hook
+(Shelley/ImpTest.hs:836-842), the case still runs. The helper-level tests named below
+check parts of them with hand-derived expectations, not Haskell answers:
 
-* the Bootstrap Witness cases (S :40, :47): ``disableInConformanceIt``, and the bootstrap
-  witness is checked at helper level (``test_conway_utxow.py``,
-  ``test_invalid_witnesses_lists_vkeys_then_bootstrap_keys``,
-  ``test_bootstrap_input_needs_its_byron_root_witness``) and by the M7.4.21 gate corpus;
-* AV "Validating MINT script" / "Not validating MINT script" and BI "MalformedScriptWitnesses",
-  "MalformedReferenceScripts", "Use a collateral output": ``disableInConformanceIt``. The
-  minting scripts run in :func:`test_av_validating_scripts_everywhere`; the malformed
-  scripts are checked at helper level (``test_conway_utxow.py``, ``test_malformed_scripts``,
-  ``test_malformed_reference_script_in_an_output``). C "PPViewHashesDontMatchInformative
-  after PV 11" is ``disableInConformanceIt`` too and is transcribed anyway
-  (:func:`test_c_pp_view_hashes_dont_match` at PV 11).
+* the Bootstrap Witness cases (S :40 "Valid Witnesses", :47 "InvalidWitnessesUTXOW"):
+  ``test_conway_utxow.py``, ``test_invalid_witnesses_lists_vkeys_then_bootstrap_keys``,
+  ``test_bootstrap_input_needs_its_byron_root_witness``;
+* AV :102 "Validating MINT script" and :107 "Not validating MINT script": a passing
+  minting script runs in :func:`test_av_validating_scripts_everywhere`, a failing one
+  nowhere here;
+* BI :67 "MalformedScriptWitnesses" and :80 "MalformedReferenceScripts":
+  ``test_conway_utxow.py``, ``test_malformed_scripts``,
+  ``test_malformed_reference_script_in_an_output``;
+* BI :125 "Use a collateral output" (a phase-2 failure with a collateral return).
+
+C "PPViewHashesDontMatchInformative after PV 11" is ``disableInConformanceIt`` too and is
+transcribed (:func:`test_c_pp_view_hashes_dont_match` at PV 11).
 
 Two Imp cases build a transaction the wire cannot carry, and each test says so: S "A
 malformed metadatum does nothing" (a metadatum over 64 bytes does not decode) and the
