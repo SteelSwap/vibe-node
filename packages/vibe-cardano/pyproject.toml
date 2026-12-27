@@ -6,7 +6,7 @@ requires-python = ">=3.14"
 dependencies = [
     # The cbor2 6.x fork (Rust core), the only CBOR library; the source is
     # pinned in the root pyproject.toml. Exact: wire bytes depend on it.
-    "cbor2==6.1.5.post5",
+    "cbor2==6.3.0.post1",
     "httpx>=0.28.1",
     "pyarrow>=19.0.0",
     "pycardano>=0.19.2",
