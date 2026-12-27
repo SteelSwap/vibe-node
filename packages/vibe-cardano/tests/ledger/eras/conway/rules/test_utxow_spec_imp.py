@@ -106,7 +106,10 @@ FEE = 2 * ADA
 EX = (2_000_000, 1_000_000_000)
 SPEND, MINT, CERT, REWARD = 0, 1, 2, 3
 DATUM = PlutusInteger(3)
-"""``spendDatum`` of ``redeemerSameAsDatum`` and ``alwaysSucceedsWithDatum`` (``P.I 3``)."""
+"""``spendDatum`` of ``redeemerSameAsDatum`` (``PlutusArgs (P.I 3) (Just (P.I 3))``,
+Alonzo/ImpTest.hs:405). The always-succeeding and always-failing scripts ignore their
+datum and redeemer; where this file gives them this one, Imp's context has ``P.I 0``
+(:402, :404), which changes bytes, not a verdict."""
 
 
 def _fixture() -> Any:
@@ -1343,7 +1346,7 @@ TOKEN = b"vibe-token"
 """``mkTokenMintingTx``'s ``arbitrary`` asset name, fixed; its count is 7 (``choose (1, 10)``)."""
 NO_DATUM_REDEEMER = PlutusInteger(0)
 """The redeemer of ``alwaysSucceedsNoDatum`` and ``alwaysFailsNoDatum`` in
-``scriptTestContexts`` (``PlutusArgs (P.I 0) Nothing``, Alonzo/ImpTest.hs:395-404)."""
+``scriptTestContexts`` (``PlutusArgs (P.I 0) Nothing``, Alonzo/ImpTest.hs:401, :403)."""
 
 
 def mint_tx(imp: TxImp, script: F.Script, **kw: Any) -> bytes:
@@ -1374,7 +1377,8 @@ def test_av_validating_mint_script(lang: Language) -> None:
     tx = mint_tx(imp, SUCCEEDS_NO_DATUM[lang])
     ledger_accepts(imp, tx)
     minted = imp.state.ls_utxo_state.utxos_utxo.un_utxo[TxIn(TxId(TxImp.tx_id(tx)), 0)]
-    assert minted.coin() == 5 * ADA
+    policy = SUCCEEDS_NO_DATUM[lang].hash
+    assert minted.value() == (5 * ADA, {bytes(policy): {TOKEN: 7}})
 
 
 @lang_each
@@ -1393,7 +1397,7 @@ def malformed(lang: Language) -> F.Script:
 
 MALFORMED_DATUM = PlutusInteger(7)
 """``malformedPlutus``'s ``scriptTestContexts`` entry: ``PlutusArgs (P.I 0) (Just (P.I 7))``
-(Alonzo/ImpTest.hs:395): ``produceScript`` gives its output this datum's hash
+(Alonzo/ImpTest.hs:400): ``produceScript`` gives its output this datum's hash
 (``fixupOutputDatums``) and ``fixupDatums`` adds the datum."""
 
 
