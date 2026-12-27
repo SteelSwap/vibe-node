@@ -123,8 +123,6 @@ from vibe.cardano.ledger.eras.conway.tx_cert import (
     DRepScriptHash,
 )
 
-__haskell_api__ = "Cardano.Ledger.Api.State.Query"
-
 Json = Any
 ToJson = Callable[[Any], Json]
 
