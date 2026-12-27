@@ -615,6 +615,7 @@ class _RecordingViews(R.EpochLedgerViews):
         return view
 
 
+@pytest.mark.oracle  # the replay directory is outside the repository (m7.0.15)
 @pytest.mark.timeout(3600)
 @pytest.mark.parametrize("net", sorted(LIVE_ENV))
 def test_live_chain_last_epochs_replay_equals_db_analyser(net: str) -> None:
@@ -687,6 +688,7 @@ def test_live_chain_last_epochs_replay_equals_db_analyser(net: str) -> None:
     assert slots == [h.slot for h in inputs.headers]
 
 
+@pytest.mark.oracle  # the replay directory is outside the repository (m7.0.15)
 @pytest.mark.timeout(3600)
 def test_live_preview_mutations_are_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     """The preview replay is not vacuous: on real preview headers, a nonce that never

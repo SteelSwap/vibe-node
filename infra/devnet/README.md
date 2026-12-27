@@ -164,6 +164,10 @@ infra/devnet/devnet-run --purpose "m7.7.8 chain-sync client pcap" --duration 20m
 infra/devnet/devnet-run --purpose "M7.2.11b metrics scrape" --duration 20m \
     -- infra/devnet/scripts/metrics_scrape.sh
 
+# The m7.0.12 devnet scenarios: each one's Haskell control, then vibe, on fresh devnets:
+infra/devnet/devnet-run --purpose "m7.0.12 scenarios" --duration 2h30m \
+    -- infra/devnet/scripts/scenario.sh --all --seed 7
+
 # The m7.0.14 power-loss cycles: the Haskell control first, then vibe (LazyFS):
 infra/devnet/devnet-run --purpose "m7.0.14 power loss" --duration 4h \
     -- env MODE=power-loss SERVICE=haskell-relay CYCLES=50 infra/devnet/scripts/killcycle.sh
@@ -556,20 +560,41 @@ A `docker run`/`create` cannot claim another project: the wrapper's own
 `--label` comes last in docker's reading, after any `--label-file`, and a
 `--label` naming another project is refused.
 
+**Pinned `vibe-devnet-init` builds (frozen Haskell evidence).** A record frozen
+from a devnet-init container names that image's ID, and the evidence gate
+(m7.0.15, `tests/conformance/test_evidence_gate.py`) accepts it only when the
+ID is pinned here. The build must come from the pinned haskell-oracle base
+(`infra/haskell-oracle/README.md`); the capture scripts record both IDs and
+check that the base's layers are a prefix of the build's (`images.json`).
+
+| Arch | `vibe-devnet-init:11.2.4` image ID | haskell-oracle base | Built by | Records frozen from it |
+|---|---|---|---|---|
+| amd64 | `sha256:5136ef347798bee256e8ceb0bf2893556b02abc9e1f4f9e70045d815523c2fd9` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit 645cd23c | `tests/conformance/vectors/network/n2c_cli.jsonl`, `n2c_cli.meta.json`, `n2c_cli_haskell.json`, `n2c-cli/` (m7.8.1c, m7.8.17a) |
+| amd64 | `sha256:413cd90ec9a4846e0b331f2950fc1b2e017066522b5ef5f9d34b5a312f8b8f1a` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit fbb0f581 | `tests/conformance/vectors/network/n2c_ltm_mempool.jsonl`, `n2c_ltm_mempool.meta.json` (m7.8.11a) |
+
 **Image tags and `--require-image-commit`.** Three images are built from the
 repo's own tree: `vibe-devnet-vibe-node` and `vibe-devnet-tests` (the compose
 services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`,
 tag `:local`), and `vibe-devnet-init` (the service `devnet-init`, Dockerfile.init
 and `scripts/init_env.py`, one tag `:11.2.4`, which `probe`, the tip monitor
-and the ledger-oracle devnet scripts also use).
+and the ledger-oracle devnet scripts also use). The power-loss lane's
+override (`chaos/docker-compose.chaos.yml`, m7.0.14) builds two more:
+`vibe-devnet-chaos-vibe` (its `vibe-relay`, FROM the vibe-node image, tag
+`:local` or `VIBE_DEVNET_IMAGE_TAG`) and `vibe-devnet-chaos-haskell` (its
+`haskell-relay`, FROM the pinned oracle image, one tag `:11.2.4`). They are
+labelled, tagged, trimmed and counted like the init image, and recorded as
+below.
 
 - *Labels.* `devnet-run` passes the full ID of the commit it ships to the host
   as `VIBE_DEVNET_REVISION`. The compose file labels every build of those
   three images `org.opencontainers.image.revision=$VIBE_DEVNET_REVISION`
-  (empty outside `devnet-run`, shown as "unlabelled").
+  (empty outside `devnet-run`, shown as "unlabelled"), and so does the chaos
+  override for its two. The chaos builds also carry
+  `dev.vibe-node.devnet.repository=<repo>`, for the untagged count below.
 - *Per-commit tags.* At the end of a long run (in its teardown, still under
-  the long lock), each `<repo>:local`, and `vibe-devnet-init:11.2.4`, whose
-  label is the shipped commit is tagged `<repo>:<commit12>` as well (the
+  the long lock), each `<repo>:local`, `vibe-devnet-init:11.2.4`, and the
+  two chaos images (`vibe-devnet-chaos-vibe:local`,
+  `vibe-devnet-chaos-haskell:11.2.4`), whose label is the shipped commit is tagged `<repo>:<commit12>` as well (the
   first 12 digits of the commit). A long run that built nothing leaves the
   tags as they were. `:local` and `vibe-devnet-init:11.2.4` keep working as
   before for every caller, every compose file and the `host-run.sh` of older
@@ -579,6 +604,17 @@ and the ledger-oracle devnet scripts also use).
   whether that is the shipped commit, or that the image is not on the host.
   In a long run that line is from before the run's own builds; the teardown
   then prints the tags it made.
+- *The chaos-image record* (m7.0.14). Every run's teardown, in both slots,
+  prints each chaos image on the host, under the tag its compose names
+  (`vibe-devnet-chaos-vibe:<VIBE_DEVNET_IMAGE_TAG>`,
+  `vibe-devnet-chaos-haskell:11.2.4`), with its full image ID and revision:
+  `devnet-run: chaos image vibe-devnet-chaos-haskell:11.2.4 = sha256:...
+  revision <commit> (the shipped commit)`. A power-loss run builds both
+  before its first cut, so in a long run the line names the images it ran
+  (what `results/m7.0.14/README.md` once copied by hand); a short run never
+  builds, so it ran the ones named. A run with no chaos image on the host
+  prints no such line. The line says what was on the host, not that the run
+  used it: a smoke run after a power-loss run prints it too.
 - *The opt-in.* `devnet-run --slot short --require-image-commit` (or
   `VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1`, which only short runs read) makes a
   short run use `<repo>:<commit12>` of the shipped commit instead of `:local`
@@ -604,7 +640,7 @@ and the ledger-oracle devnet scripts also use).
   this code makes `<repo>:<commit12>`, always from an image labelled with
   that commit, so the tag the check reads is the image compose starts.
 - *Retention.* After tagging, a long run keeps the 5 newest `<commit12>`
-  tags of each of the three repositories (by exact repository name) and
+  tags of each of the five repositories (by exact repository name) and
   untags the older ones with a plain `docker image rm <repo>:<tag>` (the
   image goes when its last tag does). It never removes `:local`,
   `:11.2.4` or any tag that is not
@@ -636,7 +672,14 @@ and the ledger-oracle devnet scripts also use).
   `com.docker.compose.service` is a service that builds one of the three
   repositories (`vibe-node` and `vibe-relay`: `vibe-devnet-vibe-node`;
   `devnet-tests` and `vibe-uv-standin`: `vibe-devnet-tests`; `devnet-init`:
-  `vibe-devnet-init`). Not by the revision label: the init image inherits the
+  `vibe-devnet-init`; the chaos override's `haskell-relay`:
+  `vibe-devnet-chaos-haskell`). A build whose
+  `dev.vibe-node.devnet.repository` label names one of the five
+  repositories is counted there instead: the chaos override's `vibe-relay`
+  builds `vibe-devnet-chaos-vibe` under the base file's service name, which
+  alone would count it as `vibe-devnet-vibe-node`. Chaos vibe builds from
+  before the label (m7.0.14 run A and earlier) still count that way. The
+  line lists all five repositories, the chaos two last. Not by the revision label: the init image inherits the
   toolbox image's (the cardano-node commit), and other images carry one too.
   An image built outside compose or by another project is not counted. A
   short teardown prints nothing: the short slot builds nothing.
@@ -1122,6 +1165,143 @@ puts its result in the soak report (`tip_agreement`). The recorded results
 of the sampled rule are in `results/m7.0.7/`; the follower's recorded node
 exchanges are in `tests/conformance/tipmon/recorded/transcripts/`.
 
+## Scenarios (`scenario.sh`, m7.0.12)
+
+`vibe.tools.oracle.scenarios` runs named, seeded, reproducible scenarios on
+the devnet. A scenario is a timeline of disruptions drawn from a seed. Each
+scenario runs twice, each time on a fresh devnet: first with a keyless
+Haskell 11.2.4 node in pool 3's place (the **control**), then with vibe-node's
+keyless relay. Judges that share no code with vibe give each run its verdict.
+A vibe result counts only next to a control of the same scenario and seed
+that passed and whose disruptions had their effect (`vibe_counts`). That
+shows the scenario is fair, as the power-loss lane's control does. The
+runner's exit status (and so `scenario.sh --all`'s) follows the same rule
+(`report_passes`): 0 only when every run passed, the control also exercised
+its disruptions, and a vibe run has such a control beside it. A vibe run
+alone (`--subject vibe`), or beside a control that did nothing, exits 1.
+
+The Haskell counterpart is ouroboros-consensus's ThreadNet harness
+(`ouroboros-consensus-diffusion/src/unstable-diffusion-testlib/Test/ThreadNet/`),
+which runs several nodes over a simulated network under a plan:
+
+| ThreadNet | Here |
+|---|---|
+| `NodeJoinPlan` (`Util/NodeJoinPlan.hs:35`): the slot each node joins | `relay-late-join` |
+| `NodeRestarts` (`Util/NodeRestarts.hs:20-34`): which node restarts when | `relay-restart` |
+| `Partition` (`ouroboros-consensus-cardano/src/unstable-cardano-testlib/Test/ThreadNet/Infra/TwoEras.hs:83-90`), as message delays (`mkMessageDelay`, `:465-477`) | `producer-partition`, `relay-isolate`, `relay-bridge`, as `docker network disconnect` of one link |
+| `genPartition` (`TwoEras.hs:160-215`): one side forges fewer than k blocks | the partition heals once each side forged a block, within 15-25 s, and records the chance both sides forged more than k (`partition_risk`) |
+| `prop_general` (`Test/ThreadNet/General.hs:426-520`): no block rejections, no invalid blocks, common prefix of the final chains (`prop_all_common_prefix`, `Test/ThreadNet/Util.hs:64-90`) | the judges below |
+
+```mermaid
+flowchart LR
+    h1["haskell-node-1<br/>pool 1"] <-->|"default<br/>(link h1-h2)"| h2["haskell-node-2<br/>pool 2"]
+    h1 <-->|"side-1<br/>(link h1-subject)"| s["subject: vibe-relay or haskell-subject<br/>pool 3's place, keyless"]
+    h2 <-->|"side-2<br/>(link h2-subject)"| s
+    tm["tipmon + probe"] -.->|"tipmon-* networks, never cut"| h1 & h2 & s
+```
+
+The override `scenarios/docker-compose.scenarios.yml` gives each link its own
+Docker network. The subject is on `side-1` and `side-2` only, with the alias
+`vibe-node` (the name the producers' topologies give pool 3), so both
+producers dial it and it dials both of them. A cut is `docker network
+disconnect` of one endpoint from one network. Docker's embedded DNS answers a
+name only on a network both containers share, so a cut link stays cut until
+the heal (`docker network connect` with the service's aliases). The control
+subject `haskell-subject` is cardano-node 11.2.4 with `vibe-relay`'s flags,
+node3's topology and no key flag. A forge guard refuses to start either
+subject if its argv names a key, and an image pin check fails the run before
+the timeline if either producer, or the control subject, runs an image that
+is not a pinned Haskell 11.2.4 build (`unpinned_haskell`, against
+`vibe.tools.oracle.toolbox.PINNED_IMAGES`; the pins are in
+`infra/haskell-oracle/README.md`).
+
+| Scenario | Timeline (seeded) | Evidence that it did something (`effects`) |
+|---|---|---|
+| `relay-steady` | the subject relays for `--duration` s (300; the C1 battery runs 21600) | |
+| `relay-late-join` | the subject starts 60-180 s after the timeline | |
+| `relay-restart` | three restarts, each SIGTERM (`docker stop -t 30`) or SIGKILL, 2-15 s down, 60-90 s apart | |
+| `relay-isolate` | both subject links cut for 20-40 s, then healed | the subject fell behind (`subject_lag_blocks` at least 1) |
+| `relay-bridge` | the producers' direct link cut for 120-180 s: every block between them crosses the subject | the chain grew by at least 2 blocks across the bridge |
+| `producer-partition` | haskell-node-2 cut off from everyone, healed once each side has forged a block of its own (from 5 s, at most 15-25 s) | the producers were on two forks at the heal (`depth` per side) |
+
+The judges (all must pass for `ok`):
+
+- **tips**: the tip monitor's window rule (criterion 7) over each judged
+  window. A judged window is the run minus each planned outage (the subject
+  stopped, or not yet started), from the outage's start to the moment every
+  node met again after it. Each window is a `tipmon replay` of the run's
+  samples, `--haskell-control` for the control. The stall watchdog
+  (`chainStallWatchdog`, ChainWatchdog.hs:93-169) is on, except from an
+  isolation's cut to the moment every node met again: an isolated node sees
+  no block by design (the seed-7 control's relay took 24.7 s to reconnect
+  after a 31 s cut, past the 60 s stall timeout), so those rounds are judged
+  by the window rule alone.
+- **settle**: after each disruption (the start, each restart, each heal)
+  every followed node reaches one head within 120 s.
+- **converged**: at the end, `scripts/probe_tip.py` (a different N2N client
+  from the monitor's) sees one tip on all three nodes within 120 s.
+- **bridge**: while the subject bridges them, the producers' chains are
+  never apart (strict ancestry, the two producers alone) for more than 30 s,
+  the m7.0.7b short-fork bar.
+- **logs**: the Haskell nodes' own traces (JSON on stdout) contain no
+  `ChainSync.Client.Exception` (a `ChainSyncClientException` raised against
+  the peer: `HeaderError`, `InvalidIntersection`, `InvalidBlock`, ...;
+  ouroboros-consensus `MiniProtocol/ChainSync/Client.hs:906-909`,
+  `:2158-2163`, `:2274`) and no
+  `ChainDB.AddBlockEvent.AddBlockValidation.InvalidBlock`
+  (`Tracing/ChainDB.hs:891`, `:1536`, severity Error `:1541`). Both pass the
+  default trace configuration's filters (`ChainSync.Client` at Warning,
+  `AddBlockValidation` unfiltered, cardano-node
+  `Tracing/DefaultTraceConfig.hs:27-32`). Every other trace of severity
+  Warning or above is counted per namespace, so the two runs compare. In the
+  control the subject's traces are judged too. A node with no trace record
+  fails closed.
+- **subject_running**: the subject did not stop on its own.
+
+Reported, not judged: each node's head moves (advances, multi-block advances,
+fork switches), the forks the monitor saw, and for vibe its keyless start
+line and Python tracebacks.
+
+```bash
+# One scenario's Haskell control, in the short slot (no image is built)
+infra/devnet/devnet-run --slot short --purpose "m7.0.12 relay-bridge control" --duration 15m \
+    -- infra/devnet/scripts/scenario.sh relay-bridge --seed 7 --subject haskell
+# Control then vibe, the same seed (builds this commit's vibe image: long slot)
+infra/devnet/devnet-run --purpose "m7.0.12 relay-bridge" --duration 40m \
+    -- infra/devnet/scripts/scenario.sh relay-bridge --seed 7
+# Every scenario, control then vibe each
+infra/devnet/devnet-run --purpose "m7.0.12 scenarios" --duration 2h30m \
+    -- infra/devnet/scripts/scenario.sh --all --seed 7
+# The C1 battery's 6 h relay run
+infra/devnet/devnet-run --purpose "C1 relay 6 h" --duration 13h \
+    -- infra/devnet/scripts/scenario.sh relay-steady --seed 1 --duration 21600
+# No docker: the scenarios, a plan, the commands a run would issue
+PYTHONPATH=packages/vibe-tools/src python3 -m vibe.tools.oracle.scenarios list
+PYTHONPATH=packages/vibe-tools/src python3 -m vibe.tools.oracle.scenarios plan relay-restart --seed 7
+PYTHONPATH=packages/vibe-tools/src python3 -m vibe.tools.oracle.scenarios run relay-restart --seed 7 --dry-run
+```
+
+Each run writes `report.json`, and per subject `samples.jsonl`,
+`summary.json`, `shelley-genesis.json` and `compose.log`, to
+`$VIBE_DEVNET_DIR/logs/<project>.scenario-<name>-<seed>/` (or under
+`short/`). The console's `SCENARIO-REPORT {...}` line is the compact report,
+which is what `results/m7.0.12/` records. `python3 -m
+vibe.tools.oracle.scenarios judge --report report.json --samples
+haskell/samples.jsonl --genesis haskell/shelley-genesis.json --subject
+haskell` judges a recorded run again; the judges that need the live devnet
+(the final probe, the subject's state, the traces) keep their recorded
+verdicts. The tests are `tests/conformance/scenarios/` (Docker-free), with
+one recorded control run (`recorded/relay-isolate-7-haskell/`).
+
+The seed-7 results (every control passing, vibe failing every scenario on
+its chain-sync server) are in `results/m7.0.12/README.md`.
+
+Not covered here yet (held off): vibe
+forging as pool 3 with the Haskell nodes adopting its blocks, cardano-cli
+against vibe's socket, the governance hard fork to PV 11, netem partitions,
+a block over 64 KiB and the max-size Conway block, and tx-submission in both
+directions.
+
 ## Kill cycles (`killcycle.sh`)
 
 The M7.2.6 acceptance (Plane VNODE-470): with the two Haskell 11.2.4 nodes
@@ -1301,7 +1481,19 @@ infra/devnet/devnet-run --purpose "m7.0.14 vibe" --duration 6h \
     -- env MODE=power-loss SERVICE=vibe-relay SEED=1414 CYCLES=50 infra/devnet/scripts/killcycle.sh
 # The schedule and the commands, without docker:
 DRY_RUN=1 MODE=power-loss SERVICE=haskell-relay SEED=1414 CYCLES=5 infra/devnet/scripts/killcycle.sh
+# Both, the control first, as one pytest test (the wrapper; VIBE_POWER_LOSS=1 opts in):
+VIBE_POWER_LOSS=1 .venv/bin/python -m pytest -p no:sugar -s --require-oracles \
+    tests/integration/devnet/test_power_loss.py
 ```
+
+The wrapper (`tests/integration/devnet/test_power_loss.py`) runs the two
+`devnet-run` commands above from the operator's machine. It does not run
+vibe after a failed control, and it fails on a non-zero exit, an abort, or a
+console without the harness's seed and power-loss start lines. Its
+settings (`VIBE_POWER_LOSS_SERVICES`, `_CYCLES`, `_SEED`, `_REF`,
+`_DURATION`, `_KILLCYCLE_ENV`) are in its docstring. Without a configured
+devnet host, or without `VIBE_POWER_LOSS=1`, it skips (a `devnet` test).
+`run_devnet_tests.sh` leaves it out.
 
 ```mermaid
 sequenceDiagram
@@ -1465,6 +1657,8 @@ committee keys the script generates stay in `haskell-node-1`'s data volume
 | `scripts/sample_haskell_queries.sh` | one sample of `query tip`, `protocol-state` and `era-history`, run inside `haskell-node-1` |
 | `scripts/memsoak.sh` | memory soak with the m7.0.13 sampler (`vibe.tools.oracle.memsampler`, run on the host) and the tip monitor; see `docs/development/preview-sync-benchmark.md` |
 | `scripts/tipmon-check.sh` | the tip monitor's verification phases (control, partition, stop-vibe, freeze) and the m7.0.7b acceptance checks |
+| `scripts/scenario.sh`, `scenarios/docker-compose.scenarios.yml` | the m7.0.12 devnet scenarios (`vibe.tools.oracle.scenarios`, run on the host) and their per-link networks plus the Haskell control subject `haskell-subject` |
+| `results/m7.0.12/` | recorded scenario reports (no host details) |
 | `scripts/tipmon-capture.sh` | records the chain-sync follower's transcripts from the devnet's nodes and smokes the monitor (m7.0.7b) |
 | `results/m7.0.7/` | recorded tip-monitor summaries from the devnet (no host details) |
 

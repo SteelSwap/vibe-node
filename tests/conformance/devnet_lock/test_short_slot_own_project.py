@@ -479,6 +479,40 @@ def script_docker_calls(script: Path, project: str) -> list[list[str]]:
     return calls
 
 
+SCENARIO_SH = REPO / "infra/devnet/scripts/scenario.sh"
+
+
+def scenario_docker_calls(argv: list[str], project: str) -> list[list[str]]:
+    """The docker calls of ``scenario.sh ARGV``, which hands off to the Python
+    scenario runner: its dry run, with ``$PROJECT`` set, lists them (each
+    ``docker ...`` command it would run, container IDs as ``<service>``).
+    """
+    import argparse
+
+    from vibe.tools.oracle import scenarios as sc
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("scenario")
+    ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--subject", default="both")
+    ap.add_argument("--duration", type=int, default=None)
+    a, _ = ap.parse_known_args(argv)
+    subjects = {"both": ["haskell", "vibe"], "haskell": ["haskell"], "vibe": ["vibe"]}[a.subject]
+    said: list[str] = []
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as out:
+        sc.run_scenario(
+            sc.make_plan(a.scenario, a.seed, a.duration),
+            subjects,
+            project,
+            Path(out),
+            dry_run=True,
+            say=said.append,
+        )
+    return [shlex.split(line[2:])[1:] for line in said if line.startswith("+ docker ")]
+
+
 SHORT_COMMANDS = doc_short_commands()
 
 
@@ -493,7 +527,10 @@ def test_documented_short_run_examples_pass_the_wrapper(
 ):
     script = REPO / command[0]
     assert script.is_file(), where
-    calls = script_docker_calls(script, OWN)
+    if script == SCENARIO_SH:
+        calls = scenario_docker_calls(command[1:], OWN)
+    else:
+        calls = script_docker_calls(script, OWN)
     assert len(calls) >= 4, (where, calls)
     for repo in ("vibe-devnet-vibe-node", "vibe-devnet-tests"):
         host.add_image(
@@ -502,8 +539,25 @@ def test_documented_short_run_examples_pass_the_wrapper(
             "2026-12-23T00:00:00Z",
         )
     for args in calls:
+        if script == SCENARIO_SH and args[0] != "compose":
+            # The dry run names containers as <service> (each resolved by the
+            # runner's own `compose -p PROJECT-h|-v ps -q SERVICE`), so the
+            # fake host cannot replay these. Check what they reach instead: only
+            # the run's own sub-projects' networks and containers.
+            assert_own_object_call(args, OWN, where)
+            continue
         r = shim(host, *args)
         assert r.returncode == 0, (where, args, r.stderr)
+
+
+def assert_own_object_call(args: list[str], project: str, where: str) -> None:
+    """A dry-run docker call of the scenario runner reaches only its own sub-projects."""
+    refs = [a for a in args[1:] if not a.startswith("-") and a not in ("disconnect", "connect")]
+    for ref in refs:
+        if args[0] == "network" and "_" in ref:
+            assert re.fullmatch(rf"{re.escape(project)}-[hv]_[\w-]+", ref), (where, args)
+        elif ref.startswith("<"):
+            assert re.fullmatch(r"<[\w-]+>(:/out/[\w./-]*)?", ref), (where, args)
 
 
 # -- decision 3: the dangling count in a long teardown -------------------------

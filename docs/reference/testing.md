@@ -50,6 +50,18 @@ graph TD
 | `tests/benchmark/` | Benchmarks (`--benchmark-enable`) |
 | `tests/contracts/`, `tests/docs/` | Cross-package contract and docs checks |
 
+The suite runs with `--import-mode=importlib`. Each `packages/<pkg>/tests` is
+a package named `tests`; the root `tests/` is not a package. pytest names a
+root file in a directory without `__init__.py` from the rootdir
+(`tests.conformance.golden.conftest`), which used to register the root
+`tests/` as the package `tests`. A vibe-cardano test importing through its
+package root (`from ..plutus.ledger import ...`) then failed with
+`ModuleNotFoundError: No module named 'tests.plutus'`, depending on which
+files a run collected first. The root `conftest.py` now registers `tests` first, as the
+`packages/*/tests` roots (vibe-cardano's package, the others on its
+`__path__`); `packages/vibe-cardano/tests/unit/test_tests_package_root.py`
+checks three collection orders (M7.0.4).
+
 ### Frozen legacy directories
 
 The repo-root `tests/unit/`, `tests/property/`, `tests/sync/`, `tests/perf/`,
@@ -84,6 +96,7 @@ Do not edit the allowlist by hand to add a file.
 | `tcp` | Real localhost sockets; excluded by default (`addopts = -m 'not tcp'`) | no |
 | `requires_immutabledb` | Needs a production ImmutableDB on disk | no |
 | `no_haskell_check(reason=...)` | Nothing to compare: no Haskell check exists to port (a golden file no Haskell test reads). Registered by the divergence plugin | n/a |
+| `pending_evidence(path=..., reason=...)` | The frozen Haskell evidence at `path` is not committed yet: skipped while the file is missing, a failure once it exists (M7.0.15). Registered by the divergence plugin | n/a |
 
 `--require-oracles` applies to tests carrying the four oracle markers
 (`golden`, `conformance`, `oracle`, `devnet`).
@@ -104,6 +117,72 @@ and frozen Haskell vectors are ordinary tests in that suite. The budget is
 about **5 minutes**: if the suite outgrows it, speed tests up or delete them,
 never add a job. Nothing that needs a running Haskell node (oracle runs,
 devnets, differentials, soaks) runs in CI; those run on the devnet host.
+
+### Conformance CI gate (M7.0.15)
+
+The conformance evidence is gated inside that one job; no workflow was added
+or changed. The Haskell repositories gate a PR the same way: their golden,
+CDDL and property suites run on every PR, and a known failure is a tasty
+`expectFailBecause`, which fails the suite when the test starts passing.
+
+```mermaid
+flowchart LR
+    T["tests.yml unit job<br/>(one pytest run)"] --> P["divergences plugin<br/>(every run)"]
+    T --> G["test_evidence_gate.py"]
+    P --> P1["golden / conformance test skipped<br/>→ FAILED"]
+    P --> P2["unregistered xfail on an oracle test<br/>→ FAILED"]
+    P --> P3["registered divergence passes (XPASS)<br/>→ FAILED (xfail_strict)"]
+    P --> P4["oracle test marked tcp<br/>→ FAILED (CI would deselect it)"]
+    G --> G1["CI command and pytest config<br/>select every test tree"]
+    G --> G2["every frozen record names a<br/>pinned image or the pinned rev"]
+    G --> G3["EVID-11's retired tests<br/>stay deleted"]
+```
+
+| Rule | Where | What fails |
+|---|---|---|
+| Frozen evidence never skips | plugin, every run | A `golden` or `conformance` test without `oracle`/`devnet` that is skipped. It reads Haskell output frozen in the repository, so it can always run. The only allowed skips are `no_haskell_check` and evidence not frozen yet (`require_frozen` / `pending_evidence`, which cannot skip once the file exists) |
+| Live oracles may be absent | plugin | Nothing in CI. A test that needs an image, a sidecar, a devnet or a database outside the repository carries `oracle` or `devnet` and may skip; `--require-oracles` fails it on the devnet host |
+| Only the registry expects failures | plugin | An oracle-marked test that reports XFAIL without a registry entry (an inline `pytest.mark.xfail` or `pytest.xfail()`) |
+| No XPASS | `xfail_strict = true` | Any xfail, registered or not, whose test passes |
+| No hidden evidence | plugin | An oracle-marked test that also carries `tcp` (`addopts` deselects `tcp`) |
+| CI selects everything | `test_evidence_gate.py` | `tests.yml` narrowing its pytest run (`-m`, `-k`, `--deselect`, an `--ignore` other than `tests/benchmark`, disabling the plugin); `testpaths` missing a package suite; `addopts` deselecting more than `tcp`; an oracle marker in `tests/benchmark` |
+| Evidence names a pinned Haskell build | `test_evidence_gate.py`, `vibe.tools.conformance.provenance` | A frozen record (every `*meta.json` and every evidence JSON with its own `meta`/`oracle`) naming an image digest that is not pinned, or naming none and no `cardano-node --version` at the pinned rev (the `vendor/cardano-node` gitlink); a frozen file no record covers |
+| EVID-11 stays closed | `test_evidence_gate.py` | A deleted self-referential test or its assertion coming back (stake total, chain order, N2C V16 to V19, the `10.` devnet image) |
+
+**Evidence** is every tracked file under a `vectors/` directory of
+`tests/conformance/` (`vectors/`, `differential/*/vectors/`,
+`network_oracle/vectors/`, ...), and every `*.oracle.*` file in a
+test tree, except upstream inputs (`provenance.INPUTS`: the published preprod
+configuration). **Pins** are every `PINNED_IMAGES` tuple in
+`vibe.tools.oracle` (read from the source, so an import error cannot hide one)
+and the image IDs the build recipes record in `infra/**/README.md`. A run's
+results README (`infra/**/results/`) is not a recipe, and it records
+vibe-node's own images too; a base image row (`| Base ...`) names no Haskell
+build. Neither gives a pin. A record
+is covered by itself, by `<stem>.meta.json` beside the file, or by a record in
+its directory or a parent below the evidence root.
+
+Frozen evidence whose producer is not pinned is a registered divergence
+(finding EVID-4) owned by the module that froze it, in
+`tests/conformance/divergences/conformance.toml`: the data is Haskell's, but
+nothing says which build answered. The owner re-freezes with a pinned image
+(or records the pin) and deletes the entry.
+
+To skip a test because its frozen data is not committed yet (only then: a
+committed file is read directly, so deleting it fails the test instead of
+turning it into a pending skip):
+
+```python
+from vibe.tools.conformance.divergences import require_frozen
+
+rows = require_frozen(VECTORS, "VNODE-637: the e4 image's ops are not frozen").read_text()
+# or, for a parametrized placeholder:
+pytest.param(None, marks=pytest.mark.pending_evidence(path="<repo-relative path>", reason="..."))
+```
+
+**Cost.** On the same machine, `test_evidence_gate.py` (163 tests) takes
+about 0.7 s of one worker and the plugin's extra checks add no measurable time;
+the unit job (about 17 minutes today) grows by about a second.
 
 The job builds the mandatory `_sodium` extension (the Praos VRF from the
 libsodium cardano-node pins) through `scripts/build-vrf.sh`, a shim for
@@ -174,7 +253,9 @@ long run labels the vibe-node, test and init images it builds with the
 shipped commit and tags them `<repo>:<commit12>` too (the 5 newest such tags
 per image are kept; the init image keeps `vibe-devnet-init:11.2.4` as well),
 and its teardown prints how many untagged images of those builds are on
-the host, without pruning them;
+the host, without pruning them; the power-loss lane's two LazyFS chaos
+images are labelled, tagged and counted the same way, and every run's
+teardown prints the full ID and revision of each chaos image on the host;
 no program the lock script starts, the command included, inherits a lock
 descriptor; every run prints the revision of the images it uses, and a
 short run with `--require-image-commit` uses only the images of its own
@@ -209,6 +290,10 @@ infra/devnet/devnet-run --exclusive --purpose "memory soak" --duration 1h \
 infra/devnet/devnet-run --purpose "tip monitor" --duration 2h30m \
     -- sh -c 'TIPMON_SUFFIX=p PARTITION_SECONDS=25 infra/devnet/scripts/tipmon-check.sh partition; \
         infra/devnet/scripts/tipmon-check.sh control stop-vibe freeze'
+
+# Devnet scenarios (m7.0.12): each scenario's Haskell control, then vibe, on fresh devnets
+infra/devnet/devnet-run --purpose "m7.0.12 scenarios" --duration 2h30m \
+    -- infra/devnet/scripts/scenario.sh --all --seed 7
 
 # Power loss (criterion 8): the Haskell control, then vibe, the same seed (LazyFS)
 infra/devnet/devnet-run --purpose "power loss control" --duration 3h \
@@ -247,6 +332,54 @@ patterns against both layouts, the census, LazyFS's log reader, the report
 rules, the dry run and the compose override, without docker. The details
 are in `infra/devnet/README.md` ("Power-loss cycles") and
 `infra/devnet/chaos/README.md` (what LazyFS keeps and drops).
+
+`tests/integration/devnet/test_power_loss.py` is the pytest wrapper over the
+lane. It runs on the operator's machine, not in the compose network: it
+starts the control and then (only if the control passed) vibe through
+`devnet-run`, with the same seed (run A's defaults: 50 cycles, seed 1414),
+and fails on a non-zero exit or a console that does not show the harness
+running those cycles. It is a `devnet` test, so it skips with no devnet host
+configured, and it also skips unless `VIBE_POWER_LOSS=1`, because a run
+holds the devnet lock for hours. `run_devnet_tests.sh` leaves it out. Its
+settings and the exact command are in its docstring; its offline checks
+(a fake runner, and `devnet-run` against a stub ssh) are
+`tests/conformance/devnet_lock/test_power_loss_wrapper.py`.
+
+```bash
+VIBE_POWER_LOSS=1 .venv/bin/python -m pytest -p no:sugar -s --require-oracles \
+    tests/integration/devnet/test_power_loss.py
+```
+
+### Devnet scenarios (m7.0.12)
+
+`vibe.tools.oracle.scenarios` runs named, seeded, reproducible scenarios on
+the devnet, after ouroboros-consensus's ThreadNet plans (`NodeJoinPlan`,
+`NodeRestarts`, `Partition`) and its `prop_general` verdict. Each scenario
+runs first with a keyless Haskell 11.2.4 node in pool 3's place (the
+control), then with vibe-node's keyless relay, each on a fresh devnet. A vibe
+result counts only next to a control of the same seed that passed and whose
+disruptions had their effect.
+
+| Scenario | What happens to the node under test |
+|---|---|
+| `relay-steady` | relays for `--duration` s (300; the C1 battery's 6 h run is `--duration 21600`) |
+| `relay-late-join` | starts 60-180 s late |
+| `relay-restart` | three SIGTERM or SIGKILL restarts |
+| `relay-isolate` | both its links cut for 20-40 s |
+| `relay-bridge` | is the producers' only path for 120-180 s |
+| `producer-partition` | follows one side of a producer partition that ends once each side has forged a block |
+
+The verdict comes from judges that share no code with vibe: the tip
+monitor's window rule over the run minus the planned outages, a common head
+within 120 s of every disruption, one tip on all three nodes at the end (an
+independent N2N probe), the producers never apart for more than 30 s while
+the subject bridges them, and the Haskell nodes' own traces (no
+`ChainSync.Client.Exception`, no `AddBlockValidation.InvalidBlock`). Each
+run also records whether its disruption did anything (`effects`, for
+example a real fork in the partition). The details, the per-link networks
+and the commands are in `infra/devnet/README.md` ("Scenarios"); recorded
+reports are in `infra/devnet/results/m7.0.12/`. The Docker-free tests are
+`tests/conformance/scenarios/`.
 
 ### Tip monitor (criterion 7)
 
@@ -369,9 +502,12 @@ If an oracle test skips, CI still reports green but nothing was checked. With
   it might be hiding oracle tests.
 - Registered divergences (strict xfails, below) are not affected.
 
-Without the flag nothing changes. The flag comes from the
-`vibe.tools.conformance.divergences` plugin, which the root `conftest.py`
-loads.
+Without the flag, oracle and devnet tests may skip where their oracle is
+absent, but frozen evidence may not (M7.0.15): a `golden` or `conformance`
+test that is neither `oracle` nor `devnet` fails when it is skipped, in every
+run, CI's included (see [Conformance CI gate](#conformance-ci-gate-m7015)).
+The flag and the rule come from the `vibe.tools.conformance.divergences`
+plugin, which the root `conftest.py` loads.
 
 ## Divergence registry
 
@@ -463,12 +599,49 @@ are left out here; their per-kind summary is on the
 
 <!-- m7:divergence-registry -->
 
+## Contract citation audit
+
+The S0b ruling of 2026-12-26 (rework plan, Conventions) verifies a contract
+module against the pinned Haskell source: its records' fields and
+constructors, and every citation in its docstrings. The audit
+(`packages/vibe-tools/src/vibe/tools/conformance/citations.py`) reads the
+docstrings and `#:` attribute comments of the files it is given and checks,
+against the `vendor/` checkouts at the commits in `vendor/pins.toml` (it stops
+if one is not):
+
+| Citation | Checked |
+|---|---|
+| `Coin.hs:93-112`, `Core/PParams.hs:204-219`, a full `vendor/` path, a `P:256` alias | the file exists (a short name resolves through the paths the docstring names, else must be unique), every range is inside it, and the cited lines name the symbol written in double backticks before it |
+| `Cardano.Ledger.Coin`, `O.C.Storage.ChainDB.API` | the module is a `.hs` file at the pins |
+| `Cardano.Ledger.Coin.unCoin` | the module defines (or re-exports) the symbol |
+| "there is no `Cardano.Ledger.Api.Mempool`" | the module really is absent |
+
+A source outside `vendor/` (fs-api, resource-registry, io-classes, base) is
+reported as unvendored, not checked. `test_contract_citations.py` runs the
+audit over every contract module whose status file says `verified`, so a
+contract module flips to `verified` only with a clean audit; M7.4.0b's card
+also requires every public symbol to cite a line range.
+
+"Names the symbol" is checked as name occurrence: the identifier appears in
+the cited lines. A range that drifted onto other lines using the same name
+still passes, so until the audit checks for the definition (held-off row in
+the milestones page, S0/S4), each flip also reviews by hand the citations
+whose symbol is defined outside the range or whose range starts on a blank
+line.
+
+```bash
+# Audit some files by hand (-v lists every citation and the symbol it matched)
+uv run python -m vibe.tools.conformance.citations -v packages/vibe-cardano/src/vibe/cardano/ledger/core/coin.py
+```
+
 ## Golden corpus lane
 
-Every golden file the Haskell repositories ship (cardano-node 11.2.4 pins)
-runs through vibe-node in the default CI selection, Haskell-free and
-Docker-free. The files are read where the submodules put them; nothing is
-copied into the repo.
+Every golden file the consensus, ledger and cardano-base repositories ship
+(cardano-node 11.2.4 pins) runs through vibe-node in the default CI
+selection, Haskell-free and Docker-free. The files are read where the
+submodules put them; nothing is copied into the repo. Every other
+golden-named file under the Haskell pins is accounted for outside the corpus
+(below, "Outside the corpus").
 
 | Piece | Where | What it does |
 |-------|-------|--------------|
@@ -480,7 +653,7 @@ copied into the repo.
 | Crypto test | `tests/conformance/golden/test_crypto_vectors.py` | cardano-base VRF (`Test.Crypto.VRF`) vectors against `vibe.cardano.crypto`, and the BLS12-381 (`Test.Crypto.EllipticCurve`) vectors through the uplc fork's Plutus BLS builtins (pyblst) |
 | Hash pairs | `tests/conformance/golden/test_hash_pairs.py` | From the golden bytes alone: every hash golden that is a real hash is paired with the file it hashes and the Haskell hash of that file matches; the dummy ones (`mkDummyHash 0`, `serializeCborHash "golden"`) stay unpaired |
 | Unread guard | `tests/conformance/golden/test_unread_goldens.py` | An unread file can never count as passing: its test carries `no_haskell_check` with the reason, `check_codec_case` refuses it, the table counts it as skipped (not pass, not divergent), and a registry entry for one fails `kind_table` and `golden_status --check` |
-| Accounting | `tests/conformance/golden/test_corpus_accounting.py` | The manifest equals the checkout byte-for-byte, every case has exactly one test, every golden registry entry names a manifest case; prints the per-kind table |
+| Accounting | `tests/conformance/golden/test_corpus_accounting.py` | The manifest equals the checkout byte-for-byte, every case has exactly one test, every golden registry entry names a manifest case; prints the per-kind table. Outside the corpus: every golden-named file under the Haskell pins that is not in the manifest has an `OUTSIDE_CORPUS` entry, no entry is stale, each duplicate equals its primary pin's file and each `run` file is named by the test that reads it |
 
 A case that vibe cannot pass yet is a registered divergence (strict xfail) in
 its system's registry file, never a skip; each names the finding and owner
@@ -495,7 +668,7 @@ raises `MissingCodecError` (not an `AssertionError`), so a golden entry's
 lands and its bytes differ.
 
 ```bash
-# The lane (707 tests: about 15 s serial, of it 6 s CPU; about 5 s with -n auto)
+# The lane (734 tests: about 15 s serial, of it 6 s CPU; about 5 s with -n auto)
 uv run pytest tests/conformance/golden
 # The per-kind table in the terminal
 uv run python -m vibe.tools.conformance.golden
@@ -510,6 +683,33 @@ example` with the file (ouroboros-consensus
 and must re-encode the same bytes. Without the submodules the codec and crypto
 tests skip locally and fail under `CI`; `--require-oracles` turns the skips
 into failures too.
+
+### Outside the corpus
+
+The audit (M7.0.4, finding EVID-5) looks at every file under a `[[pin]]` of
+`vendor/pins.toml` with a path component that says `golden` or
+`test_vectors`, in any case (`GOLDEN_NAME`). A file not in the manifest must
+match an entry of `OUTSIDE_CORPUS` in
+`packages/vibe-tools/src/vibe/tools/conformance/golden.py`, the first that
+matches. Each entry says how the files are accounted for:
+
+- `run`: another vibe test reads them;
+- `duplicate`: a second checkout's copy, byte-identical to the primary pin's file;
+- `held`: an owner holds them off (a row of the S0/S4 held-off table in the
+  [milestones](../development/milestones.md));
+- `no-counterpart`: the node has nothing that could be compared;
+- `not-golden`: not a golden file, such as a vector generator or a Haskell test
+  source. Some of those sources hold their expected values inline (Shelley's
+  `Serialisation/Golden/Encoding.hs`, the eras' `Binary/Golden.hs`); those inline
+  cases are outside this audit, which covers golden files and vectors.
+
+The table is generated from `OUTSIDE_CORPUS` when the docs are built:
+
+<!-- m7:golden-outside -->
+
+Other Haskell-shipped vectors are not golden-named and have their own lanes:
+the CDDL schemas (CDDL lane, below) and the plutus-conformance corpus
+(`packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py`, M7.5.6).
 
 ## Haskell oracle toolbox
 

@@ -856,9 +856,9 @@ touching the live one. Two pieces are new, and neither is wired into the node:
   `pInfoConfig` fields ChainSel and header validation read, `Cardano/Node.hs:495-1052`,
   hand-built until M7.3.16), the V2 LedgerDB on db-analyser's slot-0 `ExtLedgerState`, the
   VolatileDB with the new codec on an in-memory file system, an ImmutableDB stand-in holding
-  block 0 as its tip, and a `ChainSelCdb` anchored there. It feeds the frozen 11.2.4 devnet
-  chain of the block differential through `addBlockAsync` and one `chainSelSync` round per
-  block. 6.7b's `open_db` replaces the assembly.
+  block 0 as its tip, and a `ChainDbEnv` (M7.6.7b's one record) anchored there. It feeds
+  the frozen 11.2.4 devnet chain of the block differential through `addBlockAsync` and one
+  `chainSelSync` round per block. 6.7b's `open_db` replaces the assembly.
 
 `ext_ledger.get_block_key_sets` now returns the empty set for a `HardForkBlock` whose body has
 no transactions. That is `neededTxInsForBlock` over an empty `txSeqBlockBodyL` (cardano-ledger
