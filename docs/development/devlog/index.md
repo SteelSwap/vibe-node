@@ -12,6 +12,10 @@ Each entry is organized by phase, with specific module and work item details.
     - `SnapshotPolicy`, `defaultSnapshotPolicy` (Mithril's default), `sanityCheckSnapshotPolicyArgs` and the one-request `SnapshotRequestQueue`
     - `tryTakeSnapshot` selects immutable states and enqueues; the 6.7c runner will serve it
     - Checked against Haskell's `SnapshotPolicySanityCheck` properties and the `ChainDB.LedgerSnapshots` model
+- **[2026-12-26 — Every Shelley-era query result is Haskell's](2026-12-26-m7-8-13b-shelley-results.md)** (M7.8.13b, VNODE-556)
+    - All 37 Shelley `BlockQuery` result constructors; the Conway-only ones refuse earlier eras
+    - Checked against the ledger-api and consensus goldens, the ledger tx outputs and 22 frozen cardano-cli replies, `GetCBOR` payloads opened
+    - The 24 `itGoldenToJSON` ledger-api goldens print byte for byte
 - **[2026-12-26 — A Haskell database opens in place](2026-12-26-m7-6-4c-cardano-snapshot-codec.md)** (M7.6.4c, VNODE-730)
     - The Cardano `SnapshotCodec`: db-analyser 11.2.4's ten snapshots load and are rewritten byte for byte
     - Ledger-level snapshot damage fails where Haskell's `loadSnapshot` fails (the ledger oracle agrees on every case)
