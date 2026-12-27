@@ -579,7 +579,11 @@ def test_a_corrupted_table_value_deletes_the_snapshot_and_the_next_one_is_used(
     o = _Opened(db)
     try:
         evs = o.snap_events()
-        assert [type(e).__name__ for e in evs] == ["DeletedSnapshot", "InvalidSnapshot"]
+        assert [type(e).__name__ for e in evs] == [
+            "DeletedSnapshot",
+            "InvalidSnapshot",
+            "ConfiguredSnapshotPolicy",
+        ]
         assert evs[0] == sn.DeletedSnapshot(_ds(1812, None))
         inv = evs[1]
         assert inv.snapshot == _ds(1812, None)
