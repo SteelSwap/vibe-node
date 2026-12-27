@@ -167,7 +167,7 @@ class CostModel:
     evaluation_context: object = field(default=None, compare=False, hash=False, repr=False)
 
     def __lt__(self, other: CostModel) -> bool:
-        """``compare l1 l2 <> compare x y`` (CostModels.hs:195-196)."""
+        """``compare l1 l2 <> compare x y`` (CostModels.hs:196-197)."""
         return (int(self.language), self.params) < (int(other.language), other.params)
 
 
