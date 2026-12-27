@@ -639,6 +639,9 @@ def _clone_tree(src: Path, dst: Path) -> None:
 
 
 @pytest.mark.slow
+# Reads Haskell databases outside the repository, so it may skip (m7.0.15:
+# "live oracles may be absent"; --require-oracles fails the skip).
+@pytest.mark.oracle
 def test_preview_snapshot_a_replays_to_snapshot_b(tmp_path: Path) -> None:
     """Booting from Haskell's preview snapshot A over the ImmutableDB up to
     snapshot B reaches B's header state byte for byte.
