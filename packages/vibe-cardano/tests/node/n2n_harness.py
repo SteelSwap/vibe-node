@@ -39,7 +39,10 @@ Two departures, both to run real threads instead of IOSim:
   ``monitor``) and keeps it while the others run. The peer simulator's
   runners catch every exception, so there any end is ``waitAnyThread``'s
   (``Run.hs:482``). Each app's outcome is recorded, as the simulator's
-  ``StateViewTracers`` record them. As in the
+  ``StateViewTracers`` record them. The peer's side keeps its end open once
+  its servers have returned, as a Haskell node's inbound governor keeps an
+  idle connection for ``protocolIdleTimeout`` (:meth:`Peer.peer_side`), so
+  the node's runner closes the connection. As in the
   mux, the runner's teardown can reach an app that is still in a masked
   bracket release (a sibling's unregister, R:43-96, CR:75-207), so a recorded
   outcome can be the teardown's ``AsyncCancelled``: tests check what an app
@@ -889,6 +892,11 @@ APPS = ("ChainSyncClient", "BlockFetchClient", "KeepAliveClient")
 #: How long a harness thread blocks at a time, so that a ``throwTo`` reaches it.
 _SLICE = 0.05
 
+#: ``defaultProtocolIdleTimeout = 5`` (ouroboros-network
+#: ``framework/lib/Ouroboros/Network/ConnectionManager/Core.hs:279-280``), the N2N
+#: server's ``IG.idleTimeout`` (``lib/Ouroboros/Network/Diffusion.hs:762``).
+PROTOCOL_IDLE_TIMEOUT = 5.0
+
 #: How a thread ended (the runner's record).
 Outcome = MiniProtocolOutcome
 
@@ -984,7 +992,22 @@ class Peer:
     # -- the peer's side ----------------------------------------------------------
 
     def peer_side(self, bearer: _PipeEnd) -> None:
-        """The peer's loop: its mux and its servers; ends with the bearer or when every server has."""
+        """The peer's loop: its mux and its servers.
+
+        It ends when the bearer closes or a server fails. A server that
+        returns leaves the connection up; once every server has returned the
+        peer keeps its end open for :data:`PROTOCOL_IDLE_TIMEOUT`, as a
+        Haskell node's inbound governor does with a connection whose
+        responders are all idle (``WaitIdleRemote`` then ``RemoteIdle``,
+        ``CommitRemote`` when ``idleTimeout`` expires: ouroboros-network
+        ``framework/lib/Ouroboros/Network/InboundGovernor.hs:479-498, 545-562,
+        728-731, 977-989``). So the node's runner, not the peer, closes the
+        connection its apps end, as ``closePeerConnection`` does.
+        """
+
+        async def keep_alive_server(channel: Any) -> None:
+            await run_keep_alive_server(channel)
+            self.served_log.append(("KeepAliveDone", None))  # it read MsgDone
 
         async def main() -> None:
             resp = Multiplexer(bearer, is_initiator=False)
@@ -994,19 +1017,25 @@ class Peer:
             servers = [
                 asyncio.ensure_future(chain_sync_server(rcs, self._served, self.served_log)),
                 asyncio.ensure_future(block_fetch_server(rbf, self._served, self.served_log)),
-                asyncio.ensure_future(run_keep_alive_server(rka)),
+                asyncio.ensure_future(keep_alive_server(rka)),
             ]
             self._loop = asyncio.get_running_loop()
             self._ready.set()
-            all_served = asyncio.gather(*servers)
             try:
-                await asyncio.wait([run, all_served], return_when="FIRST_COMPLETED")
+                waiting: set[asyncio.Future[None]] = {run, *servers}
+                while run in waiting:
+                    if waiting == {run}:  # every server returned: RemoteIdle
+                        await asyncio.wait(waiting, timeout=PROTOCOL_IDLE_TIMEOUT)
+                        break
+                    done, waiting = await asyncio.wait(waiting, return_when="FIRST_COMPLETED")
+                    if any(t is not run and not t.cancelled() and t.exception() for t in done):
+                        break
             finally:
                 for t in servers:
                     t.cancel()
                 await resp.close()
                 run.cancel()
-                await asyncio.gather(*servers, run, all_served, return_exceptions=True)
+                await asyncio.gather(*servers, run, return_exceptions=True)
 
         asyncio_run(main())
 

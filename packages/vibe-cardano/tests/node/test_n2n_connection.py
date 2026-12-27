@@ -278,8 +278,8 @@ def test_an_established_return_closes_the_connection(running: Any) -> None:
 
 
 def test_an_app_exception_tears_the_connection_down(running: Any) -> None:
-    """``MiniProtocolException`` fails the mux (Mux.hs:614-620): the runner closes it at once
-    and the other apps, which would run forever, end with ``AsyncCancelled``.
+    """``MiniProtocolException`` fails the mux (Mux.hs:614-620): the runner cancels the other
+    apps, which would run forever, so they end with ``AsyncCancelled``, then closes the mux.
     """
     boom = ValueError("peer misbehaved")
 
@@ -297,6 +297,53 @@ def test_an_app_exception_tears_the_connection_down(running: Any) -> None:
     assert isinstance(r.result["KeepAliveClient"].error, AsyncCancelled)
     assert conn.failure is boom
     assert mux.closed.is_set()
+
+
+class _SnapshotMux(FakeMux):
+    """A ``FakeMux`` that takes the runner's outcomes when the runner closes it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.conn: InitiatorConnection | None = None
+        self.at_close: dict[str, Any] | None = None
+
+    async def close(self) -> None:
+        if self.at_close is None and self.conn is not None:
+            self.at_close = self.conn.results()
+        await super().close()
+
+
+def test_the_apps_are_cancelled_oldest_first_before_the_mux_closes(running: Any) -> None:
+    """``withJobPool``'s release (network-mux ``Control/Concurrent/JobPool.hs:105-109``):
+    ``mapM_ uninterruptibleCancel`` over the jobs keyed ``(group, ThreadId)`` (:131), so the
+    apps still running are cancelled in the order they were forked, keep-alive (the established
+    set) before block fetch (the hot set), each waited for. A network-mux channel never fails
+    because the mux stops (``recv``, ``Network/Mux.hs:902-916``), so they end with the cancel.
+
+    Here the runner must have ended every app before it closes the mux: closing vibe's mux
+    first fails a ``recv`` with ``MuxClosedError``, which a fetch client blocked waiting for a
+    block then recorded on a slow runner (CI on e9b7f709). A ``FakeMux`` fails no channel, so the
+    order is read at its ``close``: the outcomes, in the order they were recorded.
+    """
+    boom = ValueError("peer misbehaved")
+
+    def fail(_ctx: Any) -> None:
+        wait_until(lambda: {"bf", "ka"} <= set(apps.calls), 5, "the other apps start")
+        raise boom
+
+    apps = FakeApps(cs=fail, bf=lambda _c: _forever(), ka=lambda _c: _forever())
+    mux = _SnapshotMux()
+    conn = InitiatorConnection(apps, None, CONN, mux)  # type: ignore[arg-type]
+    mux.conn = conn
+    r = running(conn)
+    assert r.done.wait(5)
+    assert mux.at_close is not None
+    assert list(mux.at_close) == ["ChainSyncClient", "KeepAliveClient", "BlockFetchClient"], (
+        mux.at_close
+    )
+    assert mux.at_close["ChainSyncClient"].error is boom
+    assert isinstance(mux.at_close["KeepAliveClient"].error, AsyncCancelled)
+    assert isinstance(mux.at_close["BlockFetchClient"].error, AsyncCancelled)
 
 
 def test_the_mux_ending_ends_the_apps(running: Any) -> None:

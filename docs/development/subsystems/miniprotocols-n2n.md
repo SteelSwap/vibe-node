@@ -1366,7 +1366,7 @@ stateDiagram-v2
     Closing --> Closed: every app returned, or spsCloseConnectionTimeout (120 s)
     Hot --> Closed: an app raises, or the mux ends
     Established --> Closed: an app raises, or the mux ends
-    Closed --> [*]: close the mux, cancel the apps still running
+    Closed --> [*]: cancel the apps still running, oldest first, then close the mux
 ```
 
 - **The connection runner.** `InitiatorConnection` starts each app of
@@ -1379,7 +1379,14 @@ stateDiagram-v2
   `peerMonitoringLoop` and the mux's `monitor`: an exception or the mux's
   end tears the connection down; a hot app's return deactivates; an
   established app's return closes; once every started app has returned, the
-  connection ends. A finished deactivation leaves the connection warm, with
+  connection ends. Ending it, the runner cancels the apps still running,
+  oldest first and each waited for (at most 1 s, the registry's bound), and closes the mux after them, as
+  `closeJobPool` cancels the mux's jobs (network-mux
+  `Control/Concurrent/JobPool.hs:105-109`): an app blocked in `recv` ends
+  with `AsyncCancelled`, never with the channel's `MuxClosedError`, since a
+  network-mux channel does not fail when the mux stops (`Network/Mux.hs:902-916`;
+  the order was the other way round until a CI run caught a fetch client
+  ending with `MuxClosedError`). A finished deactivation leaves the connection warm, with
   no deactivate timeout left, and a later hot start request re-activates it
   on the same mux (`activatePeerConnection`, `PeerStateActions.hs:952-979`:
   `Continue` to the hot variable, the hot apps forked again). Who asks for
@@ -1455,10 +1462,21 @@ Tests:
   harness's real `getPastLedger`. Teardown is two tests: a hot `Terminate`
   then a close (chain-sync ends with `AskedToTerminate`, block fetch with
   `MsgClientDone`, keep-alive running on until the close), and a close
-  alone. In both the block-fetch fallback poll is set to an hour.
+  alone. In both the block-fetch fallback poll is set to an hour, and the
+  peer's side checks that keep-alive sent `MsgDone`. The peer keeps its end
+  open once its servers have returned, as a Haskell node's inbound governor
+  keeps an idle connection for `protocolIdleTimeout` (5 s,
+  `InboundGovernor.hs:479-498`, `:977-989`), so the runner closes the
+  connection; a peer that closed at once raced keep-alive's last record. In
+  the close alone, keep-alive's unregister kills a fetch client still
+  registered, the mux's teardown follows, and keep-alive may be cancelled
+  before its return is recorded, in Haskell too (`miniProtocolKilled`'s
+  `cancelGroup`, `Network/Mux.hs:547-575`); the test accepts that only
+  after the fetch client's end.
 - `packages/vibe-cardano/tests/node/test_n2n_connection.py`: the runner's
   outcomes (contexts and channels, deactivate, close, an exception, the
-  mux's end, the deactivate timeout and its end once the hot apps are done,
+  teardown's order (every app still running cancelled, oldest first,
+  before the mux is closed, read at a fake mux's close), the mux's end, the deactivate timeout and its end once the hot apps are done,
   the close timeout, re-activating a warm connection, a held temperature
   started from another thread, a mux that runs elsewhere),
   `mkInitiatorContext`, the one-transaction `terminate`, the control-message

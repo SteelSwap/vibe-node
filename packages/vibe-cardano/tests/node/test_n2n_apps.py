@@ -188,6 +188,12 @@ def test_chain_sync_kills_block_fetch(registry: Any, monkeypatch: pytest.MonkeyP
     at the second block, header point at the first), then nothing. The chain-sync client ends
     with ``ExceededTimeLimit``, the fetch client with ``AsyncCancelled``, and the block is never
     served; another peer's apps keep running.
+
+    The fetch client has asked for the first block and waits in ``recv`` for it. The mux's
+    teardown cancels it (``closeJobPool``, network-mux ``Control/Concurrent/JobPool.hs:105-109``)
+    and a network-mux channel never fails because the mux stops (``recv``,
+    ``Network/Mux.hs:902-916``), so its end is the cancel, never the channel's
+    ``MuxClosedError`` (the runner cancels before it closes the mux, m7.7.12d).
     """
     monkeypatch.setattr(csc, "time_limits_chain_sync", _scaled_limits)
     node = H.Node(registry)
@@ -412,6 +418,10 @@ def _assert_left_cleanly(node: Any, peer: Any) -> None:
     fcr, kar = node.kernel.get_fetch_client_registry, node.kernel.get_keep_alive_registry
     assert atomically(lambda tx: read_fetch_clients_status(tx, fcr)) == {}
     assert atomically(lambda tx: read_peer_gsvs(tx, kar)) == {}
+    # read_peer_gsvs is an intersection, and a keep-alive entry left alone would block the
+    # peer's next keep-alive register (check(peer not in dr)): read each map on its own
+    assert not kar.dq_registry.value and not kar.keep_registry.value
+    assert not kar.dying_registry.value
     assert node.handles() == set()
     try:
         H.wait_until(lambda: peer_threads(1) == [], 5, "the peer's threads end")
@@ -428,7 +438,9 @@ def test_terminate_ends_the_apps_and_leaves_nothing_behind(
     next message (``nextStep``, C:1258-1261) and block fetch with ``MsgClientDone``, while
     keep-alive and the connection run on; ``Terminate`` to every variable then ends keep-alive
     with ``MsgDone``, and the connection. Each app leaves its registry, and no thread or pending
-    ``LoopChannel`` call is left.
+    ``LoopChannel`` call is left. Keep-alive's return is recorded before the connection ends:
+    the runner closes it once every app has returned, and the peer does not close first (a
+    Haskell node keeps an idle inbound connection for ``protocolIdleTimeout``, ``H.Peer.peer_side``).
     """
     _no_poll(monkeypatch)
     node = H.Node(registry)
@@ -451,6 +463,7 @@ def test_terminate_ends_the_apps_and_leaves_nothing_behind(
     peer.control.terminate()
     assert peer.ended.wait(5)
     assert peer.outcomes["KeepAliveClient"].error is None, peer.outcomes
+    assert ("KeepAliveDone", None) in peer.served_log
     _assert_left_cleanly(node, peer)
 
 
@@ -458,12 +471,14 @@ def test_close_at_once_tears_the_connection_down(
     registry: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``closePeerConnection`` alone (``Terminate`` to every variable in one transaction): the
-    apps end without a poll. Keep-alive returns after its ``MsgDone``. If its ``unregister``
+    apps end without a poll. Keep-alive sends ``MsgDone`` and returns. If its ``unregister``
     finds the fetch client still registered it throws ``AsyncCancelled`` to it (R:43-96); an
     app killed by an asynchronous exception shuts the mux down (``miniProtocolKilled``,
     network-mux ``Network/Mux.hs:547-575``), which cancels chain-sync, still waiting for the
-    server. Otherwise the fetch client returns after ``MsgClientDone`` and chain-sync ends at
-    its next message.
+    server, and keep-alive too if its return is not recorded yet: its release waits for the
+    fetch client to go (R:67-96), then races the mux's ``cancelGroup``, in Haskell as here.
+    Otherwise the fetch client returns after ``MsgClientDone``, chain-sync ends at its next
+    message, and keep-alive's return is recorded.
     """
     _no_poll(monkeypatch)
     node = H.Node(registry)
@@ -476,13 +491,19 @@ def test_close_at_once_tears_the_connection_down(
     peer.set_state(H.banal(trunk[-1]))
     assert peer.ended.wait(5)
     outs = peer.outcomes
-    assert outs["KeepAliveClient"].error is None, outs
-    bf, cs = outs["BlockFetchClient"], outs["ChainSyncClient"]
+    ended = list(outs)  # in the order the outcomes were recorded
+    ka, bf, cs = outs["KeepAliveClient"], outs["BlockFetchClient"], outs["ChainSyncClient"]
+    assert ("KeepAliveDone", None) in peer.served_log, outs
     if isinstance(bf.error, AsyncCancelled):
+        assert ka.error is None or (
+            isinstance(ka.error, AsyncCancelled)
+            and ended.index("BlockFetchClient") < ended.index("KeepAliveClient")
+        ), outs
         assert isinstance(cs.error, AsyncCancelled) or isinstance(cs.result, AskedToTerminate), (
             outs
         )
     else:
+        assert ka.error is None, outs
         assert bf.error is None, outs
         assert isinstance(cs.result, AskedToTerminate), outs
     _assert_left_cleanly(node, peer)

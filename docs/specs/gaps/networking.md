@@ -1649,6 +1649,26 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
+## Networking — the initiator runner closed the mux before it cancelled its apps, so an app blocked in `recv` ended with `MuxClosedError`
+
+**Spec reference:** Haskell: network-mux at ouroboros-network f4bf3dd0. `withJobPool` and `closeJobPool` (`network-mux/src/Control/Concurrent/JobPool.hs:69-73, 105-109`: `mapM_ uninterruptibleCancel` over the jobs, keyed `(group, ThreadId)` at :131); `run` (`Network/Mux.hs:280-290`); the channel's `recv` (`Network/Mux.hs:902-916`); the monitor's `MiniProtocolException` branch and `miniProtocolKilled` (`Network/Mux.hs:547-575`, :614-621).
+
+**Era:** all
+
+**Spec says:** nothing on the order of a connection's teardown.
+
+**Haskell does:** when one mini-protocol thread throws, the monitor rethrows and `withJobPool`'s release cancels every job, the muxer and demuxer first (the `MuxJob` group sorts first), then the mini-protocol threads in the order they were forked, each waited for. A mini-protocol's channel never fails because the mux stops: `recv` retries while the ingress queue is empty, so a thread blocked there ends only with the cancel, `AsyncCancelled`.
+
+**Delta:** `InitiatorConnection.run` (`node/n2n_connection.py`, m7.7.12d) closed the mux first and left the apps to the private registry's close. `Multiplexer.close` closes every channel, and a closed channel's `recv` raises `MuxClosedError`, so a fetch client waiting for a block in `recv` when its chain-sync client failed ended with `MuxClosedError('channel for protocol 3 is closed')` whenever its thread left its event loop before the registry's cancel reached it (CI on e9b7f709, `test_chain_sync_kills_block_fetch`). On a fast machine the cancel usually arrived while the thread was still inside `asyncio_run`'s mask, which raises the deferred cancel in place of the in-flight error, so the outcome looked right by accident. Reproduced 3 of 3 by holding the runner after the mux close until the fetch client recorded its outcome.
+
+**Implications:** the connection's outcome named a channel error where Haskell's names the teardown's cancel. Nothing in the node reads a fetch client's outcome after the connection has failed yet, but m7.7.12c's peer state actions will, and a non-cancel exception there is a different `MiniProtocolException`.
+
+**Status:** repaired in m7.7.12d (VNODE-756, PR #292). The runner cancels the apps still running, oldest first and each waited for (`_cancel_apps`), and only then closes the mux. The muxer and demuxer are stopped after the apps, not before, so the difference is one of timing: until its own cancel lands, an app still running can receive what the demuxer delivers and send through the muxer, where Haskell has stopped both. Each wait is bounded by `THREAD_CANCEL_GRACE_S` (1 s), where `uninterruptibleCancel` waits without bound (the registry's bound: ["Kernel — cancelling a thread waits at most 1 s"](block_production.md#kernel-cancelling-a-thread-waits-at-most-1-s)). The same channel close still ends an app whose mux ended on its own (the peer closed the bearer), because `Multiplexer.run` closes its channels as it returns and vibe's mux has no job pool; that residual stays open with the job pool (the M7.7.2 entry above), and the runner then cancels what is left.
+
+**Discovered during:** m7.7.12d, CI-only failures of `packages/vibe-cardano/tests/node/test_n2n_apps.py`.
+
+---
+
 ## Deliberate deviations (vibe-node vs Haskell)
 
 The entries below come from the kept-divergence review of 2026-12-21 and are updated for Elder Millenial's [technology decisions of 2026-12-22](../../development/rework-plan.md#technology-decisions-2026-12-22). The status values are defined in the [gap analysis](../gap-analysis.md#deliberate-deviations-found-in-the-2026-12-21-review). The thread and event-loop model is recorded in the [gap analysis](../gap-analysis.md#runtime-os-threads-with-asyncio-event-loops-instead-of-ghc-lightweight-threads).

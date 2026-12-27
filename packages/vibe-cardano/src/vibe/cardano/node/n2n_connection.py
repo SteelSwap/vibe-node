@@ -50,9 +50,16 @@ waits in STM on the apps' results, on start requests and on the two
 timeouts (``registerDelay`` variables, :func:`vibe.core.timer.register_delay`),
 with no polling. The
 first app to raise, the mux's end, or a timeout ends the connection: the
-runner closes the mux and closing the registry cancels the other apps
-(``AsyncCancelled``, the job pool's cancel). Once every started app has
-returned, the runner closes the mux too. Tx-submission stays the legacy
+runner cancels the apps still running, oldest first, each waited for, and
+only then closes the mux. That is ``withJobPool``'s ``closeJobPool``
+(network-mux ``Control/Concurrent/JobPool.hs:105-109``, ``mapM_
+uninterruptibleCancel`` over the jobs keyed ``(group, ThreadId)``, :131),
+which ends every mini-protocol thread with ``AsyncCancelled``: a channel of
+network-mux never fails because the mux stops (``recv`` retries on an
+empty ingress queue, Mux.hs:902-916), so a thread the teardown reaches
+blocked in ``recv`` ends with the cancel, not with this mux's
+``MuxClosedError`` (m7.7.12d; ``docs/specs/gaps/networking.md``). Once
+every started app has returned, the runner closes the mux too. Tx-submission stays the legacy
 stub until m7.7.11b and peer sharing in the responder bundle, so the hot set
 here is chain-sync and block-fetch and the established set keep-alive. Peer
 selection's side of the loop (the peer status, ``PeerCooling``, the
@@ -83,7 +90,7 @@ from vibe.cardano.network.node_to_node import (
 )
 from vibe.cardano.node.n2n_apps import ExpandedInitiatorContext, N2NInitiatorApps
 from vibe.core.multiplexer.thread_channel import LoopChannel
-from vibe.core.resource_registry import asyncio_run, with_registry
+from vibe.core.resource_registry import Thread, asyncio_run, with_registry
 from vibe.core.stm import BLOCKING, RetryTransaction, Transaction, TVar, atomically
 from vibe.core.timer import register_delay
 
@@ -267,6 +274,8 @@ class InitiatorConnection:
         self._initial.append(ProtocolTemperature.HOT)
         self._started: set[ProtocolTemperature] = set()
         self._expected: set[str] = set()
+        #: Each app's latest thread, oldest first (``jobsVar``, in ``ThreadId`` order).
+        self._threads: dict[str, Thread[None]] = {}
         #: Labels whose outcome the monitor has handled.
         self._seen: set[str] = set()
         #: ``PeerWarm``: the hot protocols ran and all returned (deactivated).
@@ -353,7 +362,9 @@ class InitiatorConnection:
             self._expected.add(label)
             channel = LoopChannel(self._channels[num], loop)
             fn = getattr(self.apps, app)
-            registry.fork_linked_thread(
+            # a re-activated app's previous thread has returned: the new one is the newest
+            self._threads.pop(label, None)
+            self._threads[label] = registry.fork_linked_thread(
                 f"{label} {self.connection_id}",
                 self._record(label, lambda fn=fn, channel=channel: fn(self.version, ctx, channel)),
             )
@@ -395,8 +406,9 @@ class InitiatorConnection:
         * every hot app returned after a deactivation: the connection is
           warm, and a hot start request re-activates it.
 
-        The runner then closes the mux, and leaving the registry cancels the
-        threads still running.
+        The runner then cancels the apps still running, oldest first, and
+        closes the mux once they have ended (:meth:`_cancel_apps`); leaving
+        the registry ends the mux's thread.
         """
         with with_registry() as reg:
             if self._owns_mux:
@@ -411,10 +423,34 @@ class InitiatorConnection:
                 for temp in self._initial:
                     self._fork(reg, temp)
                 self._monitor(reg)
+            self._cancel_apps()
             self._close_mux()
             if self._owns_mux:
                 self._await_mux_end()
         return self.results()
+
+    def _cancel_apps(self) -> None:
+        """``closeJobPool``: cancel every app thread still running, oldest first, each waited for.
+
+        Haskell: ``withJobPool``'s release, ``mapM_ uninterruptibleCancel``
+        over ``jobsVar`` (network-mux ``Control/Concurrent/JobPool.hs:105-109``),
+        a ``Map`` keyed ``(group, ThreadId)`` (:131), so the mini-protocol jobs
+        go in the order they were forked. It runs before the mux is closed:
+        closing it would fail an app's blocked ``recv`` with
+        ``MuxClosedError`` first, and in network-mux a channel never fails
+        because the mux stops (``recv``, ``Network/Mux.hs:902-916``), so the
+        apps there end with the cancel (``AsyncCancelled``). Haskell cancels
+        the muxer and demuxer jobs first (the ``MuxJob`` group sorts first,
+        Mux.hs:202-204); here the mux is closed after the apps, so the
+        difference is one of timing: until its own cancel lands, an app still
+        running can receive what the demuxer delivers and send through the
+        muxer. Each wait is bounded by
+        :data:`~vibe.core.resource_registry.THREAD_CANCEL_GRACE_S`, where
+        ``uninterruptibleCancel`` waits without bound. A thread that has
+        ended is skipped.
+        """
+        for thread in list(self._threads.values()):
+            thread.cancel_thread()
 
     def _await_mux_end(self, timeout: float = 5.0) -> None:
         """Let the closed mux's thread return before the registry cancels it (at most ``timeout``)."""
