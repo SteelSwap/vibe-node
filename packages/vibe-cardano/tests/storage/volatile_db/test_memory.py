@@ -36,6 +36,12 @@ header was read). It holds no block beyond the one being decoded."""
 
 @pytest.fixture
 def traced():
+    # The codec decodes each block in full (VNODE-763); its first decode imports
+    # and registers the ledger's era decoders once per process. Do that before
+    # tracing starts: the bound then measures only what each stored block keeps,
+    # and the import's many allocations are not traced. Traced, they slowed
+    # every later allocation threefold and took the test past CI's 60 s timeout.
+    next(synthetic_chain(1, filler=FILLER, salt=b"warm-up"))
     gc.collect()
     tracemalloc.start()
     try:
@@ -51,11 +57,6 @@ def _retained(base: int) -> tuple[int, int]:
 
 
 def test_index_only_in_ram(tmp_path: Path, traced: None) -> None:
-    # The codec decodes each block in full (VNODE-763); its first decode imports
-    # and registers the ledger's era decoders once per process. Do that before
-    # the baseline, so the bound measures what each stored block keeps.
-    next(synthetic_chain(1, filler=FILLER, salt=b"warm-up"))
-    gc.collect()
     tracemalloc.reset_peak()
     base = tracemalloc.get_traced_memory()[0]
     db = open_dir(tmp_path)
