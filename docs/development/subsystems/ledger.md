@@ -3810,8 +3810,10 @@ files byte for byte at each end: the whole `NewEpochState` after HARDFORK, the V
 hash counts of `oldPopulateVRFKeyHashes` included (`test_preview_replay.py`, "The PV 10
 to 11 hard fork"). Mutants that skip HARDFORK's PV 11 update, never run HARDFORK, or
 make ENACT ignore the hard fork each fail it. Haskell's state there is after the first
-(empty) block of epoch 4; the oracle's tick-only freeze of the boundaries waits on a
-pinned e7 image where the run is. A Mithril or preview replay across the PV 10 to 11
+(empty) block of epoch 4. The tick alone is frozen too: the pinned amd64 e7 oracle ticked
+each boundary's `before` snapshot to the boundary's first slot (`hardfork_pv11_vectors
+--freeze`), and vibe's `applyTick` gives Haskell's whole post `NewEpochState` and pool
+distribution on both (`test_hardfork_pv11_devnet.py`; the three mutants each fail one). A Mithril or preview replay across the PV 10 to 11
 boundary is M7.4.22's and M7.4.19's (rows in the milestones held-off table).
 
 ### TICK, TICKF and the forecast (m7.4.24)
