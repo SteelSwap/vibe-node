@@ -592,7 +592,7 @@ needs_preview_db = pytest.mark.skipif(
     not PREVIEW_IMMUTABLE,
     reason="VNODE-561 (m7.1.15 full-history gate): set VIBE_PREVIEW_IMMUTABLE to the "
     "immutable/ directory of the preview ImmutableDB the frozen summary was taken from "
-    "(chunks 00000-20780)",
+    "(chunks 00000-30474)",
 )
 #: Preview hard-forks through Alonzo at epoch 0: its pre-Conway history is Alonzo and Babbage.
 PREVIEW_PRE_CONWAY = ("Alonzo", "Babbage")

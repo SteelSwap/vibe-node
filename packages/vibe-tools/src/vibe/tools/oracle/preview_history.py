@@ -66,6 +66,17 @@ key 16).
 Each is a SHA-256 per era (by disk tag; db-analyser prints no era, so its rows are
 split at the first slot of each era as the walk found it) and over the whole chain.
 
+The same rows are also split by the major of the protocol version each header
+announces (``hbProtVer`` of the Praos ``HeaderBody``,
+vendor/cardano-ledger-protocol/libs/cardano-protocol/src/Cardano/Protocol/Praos/BlockHeader.hs;
+``bprotver`` of the TPraos ``BHBody``; ``pvMajor`` of ``ProtVer``, BaseTypes.hs:212): preview went through the van Rossem hard fork (protocol version 11)
+inside Conway in May 2026, and the majors interleave for about twenty epochs around
+it (a node announces its own software's version), so the split is per block, not per
+slot. db-analyser prints no protocol version either; its rows are bucketed with the
+walk's ``blockNo`` to major map, so a block the walk did not decode lands in no major
+and every digest of that split differs. The whole-chain digests do not depend on
+either split.
+
 Usage::
 
     python -m vibe.tools.oracle.preview_history --immutable DIR --haskell DIR [--jobs N]
@@ -87,6 +98,8 @@ it writes those rows into it.
 from __future__ import annotations
 
 import argparse
+import array
+import functools
 import hashlib
 import json
 import re
@@ -106,7 +119,11 @@ SAMPLE = OUT_DIR / "oracle_sample.jsonl"
 SAMPLE_META = OUT_DIR / "oracle_sample.meta.json"
 GENESIS = REPO / "infra/preview-deploy/haskell-preview/config/shelley-genesis.json"
 
-PROVENANCE = "a preview ImmutableDB written by a 10.x Haskell node, chunks 00000-20780"
+PROVENANCE = (
+    "a preview ImmutableDB, chunks 00000-30474: written by a 10.x Haskell node up to slot "
+    "89,771,093 and by a cardano-node 11.2.4 after it; ImmutableDB tip slot 131,648,911 hash "
+    "c7a517e1d4c573e30473b619975c47a36e3bd8975bf4741cf4bf1672ced970b7, block 4,998,032"
+)
 
 #: The Shelley-based disk tags (``encodeDiskHfcBlock``, Node.hs:159-180: era index + 1).
 ERA_OF_TAG = {2: "Shelley", 3: "Allegra", 4: "Mary", 5: "Alonzo", 6: "Babbage", 7: "Conway"}
@@ -128,6 +145,7 @@ FAILURES_KEPT = 20
 
 #: The pre-Conway disk tags (Shelley to Babbage): M7.1.15's eras (preview has 5 and 6).
 PRE_CONWAY_TAGS = frozenset({2, 3, 4, 5, 6})
+CONWAY_TAG = 7
 OWNER["txout"] = "M7.1.15 (pre-Conway TxOut)"
 
 #: The counters of a ``txouts`` row, in their order in the summary.
@@ -163,6 +181,8 @@ class BlockRow:
     header_size: int
     block_size: int
     txids: list[str] = field(default_factory=list)
+    #: The major of the header's protocol version (``pvMajor`` of ``hbProtVer``).
+    major: int = -1
 
 
 @dataclass(slots=True)
@@ -177,6 +197,8 @@ class ChunkResult:
     decode_seconds: dict[int, float] = field(default_factory=dict)
     #: Per pre-Conway tag: the :data:`TXOUT_COUNTS` and the outputs' bytes, in order.
     txouts: dict[int, tuple[dict[str, int], bytearray]] = field(default_factory=dict)
+    #: The per-block checks (and ``tx``, ``txout``) again, per header protocol major.
+    major_checks: dict[int, dict[str, int]] = field(default_factory=dict)
 
 
 _setup_done = False
@@ -348,13 +370,25 @@ def walk_chunk(
     sample: list[dict[str, Any]] = []
     decode_seconds: dict[int, float] = {}
     txouts: dict[int, tuple[dict[str, int], bytearray]] = {}
+    major_checks: dict[int, dict[str, int]] = {}
+    # The current block's passed checks, credited to its header's major once it decodes.
+    passed: list[str] = []
+    major: int | None = None
 
-    def ok(name: str) -> None:
-        checks[name] = checks.get(name, 0) + 1
+    def ok(name: str, n: int = 1) -> None:
+        checks[name] = checks.get(name, 0) + n
+        passed.extend([name] * n)
 
     def fail(kind: str, at: int, what: str, era: str = "?") -> None:
         failures.append(
-            {"chunk": chunk, "offset": at, "era": era, "kind": kind, "error": what[:300]}
+            {
+                "chunk": chunk,
+                "offset": at,
+                "era": era,
+                "kind": kind,
+                "error": what[:300],
+                "major": major,
+            }
         )
 
     # The primary index: the filled slots are the entries, at their slots.
@@ -372,6 +406,8 @@ def walk_chunk(
         fail("index", 0, "primary filled slots differ from the secondary entries")
 
     sampled_first = False
+    # The Conway header majors whose first non-empty block this chunk has sampled.
+    sampled_majors: set[int] = set()
     for w in entries:
         e = w.without_block_size
         raw = data[e.block_offset : e.block_offset + w.block_size]
@@ -380,6 +416,8 @@ def walk_chunk(
         if tags is not None and tag not in tags:
             continue
         era = ERA_OF_TAG.get(tag, f"tag{tag}")
+        passed.clear()
+        major = None
         t0 = time.perf_counter()
         if zlib.crc32(raw) == e.checksum:
             ok("crc")
@@ -400,6 +438,7 @@ def walk_chunk(
             continue
         hdr = blk.block_header
         hb = hdr.body
+        major = int(hb.prot_ver.major)
         hraw = hdr.memo.original_bytes
         ho, hs = e.header_offset, e.header_size
         if raw[ho : ho + hs] == hraw and cb.binary_block_info(env) == (ho, hs):
@@ -430,6 +469,12 @@ def walk_chunk(
             fail("reencode", at, "the re-encoded block differs from the written bytes", era)
         txids: list[str] = []
         tx_bytes = outputs = 0
+        # The PV strata: in a sampled chunk, the first non-empty Conway block of each
+        # header major, as well as the chunk's first non-empty block.
+        take = sample_policy == "all" or (
+            sample_policy == "first"
+            and (not sampled_first or (tag == CONWAY_TAG and major not in sampled_majors))
+        )
         try:
             txs = _typed_txs(era, body)
             flat = body.txs()
@@ -469,8 +514,8 @@ def walk_chunk(
                     for what in check_tx_outs(era, tx, counts, out_bytes):
                         fail("txout", at, f"tx {i}: {what}", era)
                     n1 = counts["outputs"] + counts["collateral_returns"]
-                    checks["txout"] = checks.get("txout", 0) + n1 - n0
-                if sample_policy == "all" or (sample_policy == "first" and not sampled_first):
+                    ok("txout", n1 - n0)
+                if take:
                     sample.append(
                         {
                             "id": f"{chunk:05d}/{len(rows)}/{i}",
@@ -478,14 +523,20 @@ def walk_chunk(
                             "tx": tx_digest(full),
                             "txid": tid.hex(),
                             "reencode": reencode_mark(tx.to_cbor(), full),
+                            "major": major,
                         }
                     )
-            if txs and sample_policy == "first":
+            if txs and take:
                 sampled_first = True
+                if tag == CONWAY_TAG:
+                    sampled_majors.add(major)
         except Exception as exc:  # noqa: BLE001
             kind = "tx-part-Conway" if era == "Conway" else "tx-part-pre-Conway"
             fail(kind, at, f"typed txs: {type(exc).__name__}: {exc}", era)
         prev = hb.prev_hash
+        mc = major_checks.setdefault(major, {})
+        for name in passed:
+            mc[name] = mc.get(name, 0) + 1
         seconds[tag] = seconds.get(tag, 0.0) + time.perf_counter() - t0
         nbytes[tag] = nbytes.get(tag, 0) + len(raw)
         rows.append(
@@ -501,10 +552,20 @@ def walk_chunk(
                 hs,
                 w.block_size,
                 txids,
+                major,
             )
         )
     return ChunkResult(
-        chunk, rows, failures, checks, seconds, nbytes, sample, decode_seconds, txouts
+        chunk,
+        rows,
+        failures,
+        checks,
+        seconds,
+        nbytes,
+        sample,
+        decode_seconds,
+        txouts,
+        major_checks,
     )
 
 
@@ -528,6 +589,20 @@ def genesis_params() -> tuple[int, int]:
     """``(slotsPerKESPeriod, securityParam)`` of the preview Shelley genesis."""
     g = json.loads(GENESIS.read_text())
     return g["slotsPerKESPeriod"], g["securityParam"]
+
+
+def epoch_of_slot(slot: int) -> int:
+    """The preview epoch of ``slot``: ``slot / epochLength`` of the Shelley genesis.
+
+    Preview has no Byron epochs (it hard-forks through Alonzo at epoch 0), so every
+    epoch has the Shelley genesis length from slot 0.
+    """
+    return slot // _epoch_length()
+
+
+@functools.cache
+def _epoch_length() -> int:
+    return int(json.loads(GENESIS.read_text())["epochLength"])
 
 
 @dataclass
@@ -557,6 +632,7 @@ class _EraAcc:
     first_block_no: int | None = None
     last_block_no: int | None = None
     last_hash: str | None = None
+    first_hash: str | None = None
     listing: Any = field(default_factory=hashlib.sha256)
     tuples: Any = field(default_factory=hashlib.sha256)
     txids: Any = field(default_factory=hashlib.sha256)
@@ -568,12 +644,15 @@ class _EraAcc:
         self.outputs += nout
         self.tx_bytes += size
         if self.first_slot is None:
-            self.first_slot, self.first_block_no = slot, block_no
+            self.first_slot, self.first_block_no, self.first_hash = slot, block_no, h
         self.last_slot, self.last_block_no, self.last_hash = slot, block_no, h
         self.listing.update(f"{block_no}\t{slot}\t{h}\n".encode())
         self.tuples.update(("\t".join(map(str, (block_no, slot, *row))) + "\n").encode())
 
-    def out(self, with_txids: bool = True) -> dict[str, Any]:
+    def out(self, with_txids: bool = True, with_first: bool = False) -> dict[str, Any]:
+        """The row; ``with_first`` adds the first block's hash and the first and last
+        block's epochs (the protocol-version rows; the era rows stay as frozen).
+        """
         d: dict[str, Any] = {
             "blocks": self.blocks,
             "txs": self.txs,
@@ -589,6 +668,10 @@ class _EraAcc:
         }
         if with_txids:
             d["txids_sha256"] = self.txids.hexdigest()
+        if with_first:
+            d["first_hash"] = self.first_hash
+            d["first_epoch"] = None if self.first_slot is None else epoch_of_slot(self.first_slot)
+            d["last_epoch"] = None if self.last_slot is None else epoch_of_slot(self.last_slot)
         return d
 
 
@@ -607,6 +690,14 @@ def walk(
     the oracle sample's transactions are kept (:func:`sample_policy`). With ``tags``
     (disk tags, which never decrease along the chain), only the chunks up to the last
     one that starts with one of them are walked, and only those tags' blocks.
+
+    Every row is also split by the header's protocol-version major
+    (``protocol_versions``: the era row's counters and digests, the first block's hash
+    and epoch, the blocks per era, the checks and the failures of that major). The
+    result's ``majors`` maps each walked ``blockNo`` to its major (:data:`NO_MAJOR` where
+    no block was walked), for :func:`haskell_summary`. With ``sample``, the chunks that
+    hold the first or the last Conway block of each major are sampled whole
+    (:func:`pv_transition_chunks`).
     """
     spkp, k = genesis_params()
     numbers = chunk_numbers(immutable)
@@ -630,13 +721,26 @@ def walk(
     prev_hash: str | None = None
     prev_block_no: int | None = None
     link_breaks: list[str] = []
+    pvs: dict[int, _EraAcc] = {}
+    pv_checks: dict[int, dict[str, int]] = {}
+    pv_eras: dict[int, dict[str, int]] = {}
+    pv_fail: dict[str, int] = {}
+    majors = array.array("I")
+    #: Per Conway major: the chunks of its first and its last block.
+    conway_ends: dict[int, list[int]] = {}
     t0 = time.time()
 
     def merge(res: ChunkResult) -> None:
         nonlocal prev_hash, prev_block_no
         for name, n in res.checks.items():
             checks[name] = checks.get(name, 0) + n
+        for m, mc in res.major_checks.items():
+            into = pv_checks.setdefault(m, {})
+            for name, n in mc.items():
+                into[name] = into.get(name, 0) + n
         for f in res.failures:
+            key = "unknown" if f.get("major") is None else str(f["major"])
+            pv_fail[key] = pv_fail.get(key, 0) + 1
             nfail[f["era"]] = nfail.get(f["era"], 0) + 1
             kept = failures.setdefault(f["era"], [])
             if len(kept) < FAILURES_KEPT:
@@ -655,9 +759,20 @@ def walk(
             tup = (r.txs, r.tx_bytes, r.outputs, r.header_size, r.block_size)
             acc.add(r.block_no, r.slot, r.hash, tup)
             total.add(r.block_no, r.slot, r.hash, tup)
+            pv = pvs.setdefault(r.major, _EraAcc())
+            pv.add(r.block_no, r.slot, r.hash, tup)
+            by_era = pv_eras.setdefault(r.major, {})
+            by_era[era] = by_era.get(era, 0) + 1
+            if r.tag == CONWAY_TAG:
+                ends = conway_ends.setdefault(r.major, [res.chunk, res.chunk])
+                ends[1] = res.chunk
+            if len(majors) <= r.block_no:
+                majors.extend([NO_MAJOR] * (r.block_no + 1 - len(majors)))
+            majors[r.block_no] = r.major
             for t in r.txids:
                 acc.txids.update(f"{t}\n".encode())
                 total.txids.update(f"{t}\n".encode())
+                pv.txids.update(f"{t}\n".encode())
             # ``hbPrev`` and the block number chain the blocks (Origin before the first).
             if r.prev != prev_hash or (
                 prev_block_no is not None and r.block_no != prev_block_no + 1
@@ -665,8 +780,12 @@ def walk(
                 if len(link_breaks) < FAILURES_KEPT:
                     link_breaks.append(f"{res.chunk:05d}: block {r.block_no} prev {r.prev}")
                 checks["link-break"] = checks.get("link-break", 0) + 1
+                name = "link-break"
             else:
                 checks["link"] = checks.get("link", 0) + 1
+                name = "link"
+            mc = pv_checks.setdefault(r.major, {})
+            mc[name] = mc.get(name, 0) + 1
             prev_hash, prev_block_no = r.hash, r.block_no
         rows_out.extend(res.sample)
 
@@ -681,6 +800,15 @@ def walk(
                     merge(res)
                 if progress and i % 40 == 0:
                     progress(f"{results[-1].chunk:05d} {time.time() - t0:.0f}s")
+    if sample:
+        # The PV strata: every transaction of the chunks where a Conway major starts or ends.
+        whole = sorted(
+            c for c in pv_transition_chunks(conway_ends) if policy.get(c, "none") != "all"
+        )
+        rows_out = [r for r in rows_out if int(r["id"].split("/")[0]) not in whole]
+        for c in whole:
+            rows_out.extend(walk_chunk(immutable, c, spkp, k, "all", tags).sample)
+        rows_out.sort(key=lambda r: tuple(int(x) for x in r["id"].split("/")))
     for era in nfail:
         eras.setdefault(era, _EraAcc())
     summary = {
@@ -696,7 +824,18 @@ def walk(
         "total": {**total.out(), "decode_failures": sum(nfail.values())},
         "checks": dict(sorted(checks.items())),
         "link_breaks": link_breaks,
+        "protocol_versions": {
+            str(m): {
+                **acc.out(with_first=True),
+                "eras": dict(sorted(pv_eras[m].items())),
+                "checks": dict(sorted(pv_checks.get(m, {}).items())),
+                "decode_failures": pv_fail.get(str(m), 0),
+            }
+            for m, acc in sorted(pvs.items())
+        },
     }
+    if "unknown" in pv_fail:
+        summary["protocol_versions"]["unknown"] = {"decode_failures": pv_fail["unknown"]}
     timing = {
         "wall_seconds": round(time.time() - t0, 1),
         "jobs": jobs,
@@ -708,7 +847,16 @@ def walk(
         },
         "bytes": nbytes,
     }
-    return {"vibe": summary, "timing": timing}, rows_out
+    return {"vibe": summary, "timing": timing, "majors": majors}, rows_out
+
+
+#: ``walk``'s ``majors`` entry for a block number no walked block has.
+NO_MAJOR = 0xFFFFFFFF
+
+
+def pv_transition_chunks(conway_ends: dict[int, list[int]]) -> set[int]:
+    """The chunks holding the first or the last Conway block of each header major."""
+    return {c for ends in conway_ends.values() for c in ends}
 
 
 # ---------------------------------------------------------------------------
@@ -783,6 +931,12 @@ def sample_policy(immutable: Path, numbers: list[int]) -> dict[int, str]:
     """The stratified sample: every transaction of the first non-empty block of every
     10th chunk, every transaction of the chunks where the era changes, and every
     transaction of the first era's chunks (preview's Alonzo has four).
+
+    The protocol-version strata (:data:`SAMPLE_POLICY`) come on top, from the walk:
+    :func:`walk_chunk` also takes the first non-empty Conway block of each header major
+    in a ``"first"`` chunk, and :func:`walk` samples whole the chunks that hold a Conway
+    major's first or last block. The pre-Conway rows stay those of the era policy
+    (M7.1.15 freezes them).
     """
     policy = {c: "first" for c in numbers if c % 10 == 0}
     changes = era_change_chunks(immutable, numbers)
@@ -962,10 +1116,16 @@ def haskell_rows(haskell: Path) -> Iterator[tuple[int, int, str, tuple[int, ...]
         yield int(bn), int(sl), h, (int(ntx), int(size), int(nout), int(hs), int(bs))
 
 
-def haskell_summary(haskell: Path, era_first_slots: dict[str, int]) -> dict[str, Any]:
-    """The db-analyser half of the summary, split into eras at ``era_first_slots``."""
+def haskell_summary(
+    haskell: Path, era_first_slots: dict[str, int], majors: Any = ()
+) -> dict[str, Any]:
+    """The db-analyser half of the summary, split into eras at ``era_first_slots``, and
+    into header protocol-version majors with ``majors`` (``walk``'s ``blockNo`` to major
+    map; a block number it lacks goes to ``unknown``, which the walk never has).
+    """
     bounds = sorted((s, e) for e, s in era_first_slots.items())
     eras: dict[str, _EraAcc] = {}
+    pvs: dict[str, _EraAcc] = {}
     total = _EraAcc()
     last: tuple[int, int, str] | None = None
     i = 0
@@ -973,6 +1133,8 @@ def haskell_summary(haskell: Path, era_first_slots: dict[str, int]) -> dict[str,
         while i + 1 < len(bounds) and sl >= bounds[i + 1][0]:
             i += 1
         eras.setdefault(bounds[i][1], _EraAcc()).add(bn, sl, h, row)
+        m = majors[bn] if bn < len(majors) else NO_MAJOR
+        pvs.setdefault("unknown" if m == NO_MAJOR else str(m), _EraAcc()).add(bn, sl, h, row)
         total.add(bn, sl, h, row)
         last = (bn, sl, h)
     tips = {a: _tip(haskell / f"{a}.txt") for a in ANALYSES}
@@ -990,7 +1152,15 @@ def haskell_summary(haskell: Path, era_first_slots: dict[str, int]) -> dict[str,
         "tip": {"block_no": last[0], "slot": tip[0], "hash": tip[1]},
         "eras": {e: acc.out(with_txids=False) for e, acc in eras.items()},
         "total": total.out(with_txids=False),
+        "protocol_versions": {
+            m: acc.out(with_txids=False, with_first=True)
+            for m, acc in sorted(pvs.items(), key=lambda kv: _major_key(kv[0]))
+        },
     }
+
+
+def _major_key(m: str) -> tuple[int, int]:
+    return (1, 0) if m == "unknown" else (0, int(m))
 
 
 # ---------------------------------------------------------------------------
@@ -1027,6 +1197,17 @@ def disagreements(summary: dict[str, Any]) -> list[str]:
     for key in COMPARED:
         if v["total"][key] != h["total"][key]:
             out.append(f"total.{key}: vibe {v['total'][key]} != db-analyser {h['total'][key]}")
+    vp, hp = v.get("protocol_versions", {}), h.get("protocol_versions", {})
+    walked = sorted((m for m in vp if m != "unknown"), key=_major_key)
+    if "unknown" in vp:
+        out.append(f"PV unknown: {vp['unknown']['decode_failures']} blocks of no major")
+    if set(walked) != set(hp):
+        out.append(f"protocol versions {walked} != {sorted(hp, key=_major_key)}")
+    for m in walked:
+        for key in (*COMPARED, "first_hash"):
+            a, b = vp[m].get(key), hp.get(m, {}).get(key)
+            if a != b:
+                out.append(f"PV{m}.{key}: vibe {a} != db-analyser {b}")
     return out
 
 
@@ -1092,7 +1273,7 @@ def build_summary(
     result, rows = walk(immutable, jobs=jobs, sample=sample, progress=progress)
     vibe = result["vibe"]
     firsts = {e: d["first_slot"] for e, d in vibe["eras"].items()}
-    hs = haskell_summary(haskell, firsts)
+    hs = haskell_summary(haskell, firsts, result["majors"])
     numbers = chunk_numbers(immutable)
     magic = immutable.parent / "protocolMagicId"
     summary = {
@@ -1106,8 +1287,29 @@ def build_summary(
         "generator": "python -m vibe.tools.oracle.preview_history",
     }
     if sample:
-        summary["vibe_sample"] = {"rows": len(rows), "sha256": sample_digest(rows)}
+        summary["vibe_sample"] = {
+            "rows": len(rows),
+            "sha256": sample_digest(rows),
+            "rows_by_major": sample_by_major(rows),
+        }
     return summary, result["timing"], rows
+
+
+def sample_by_major(rows: Iterable[dict[str, Any]]) -> dict[str, int]:
+    """The sample's rows per header protocol-version major of their block."""
+    out: dict[str, int] = {}
+    for r in rows:
+        out[str(r["major"])] = out.get(str(r["major"]), 0) + 1
+    return dict(sorted(out.items(), key=lambda kv: int(kv[0])))
+
+
+#: How :func:`sample_policy` and :func:`walk` choose the oracle sample.
+SAMPLE_POLICY = (
+    "every tx of the first non-empty block of every 10th chunk and, in those chunks, of "
+    "the first non-empty Conway block of each header protocol-version major; every tx of "
+    "the chunks where the era changes, of the chunks that hold the first or the last "
+    "Conway block of each major, and of the first era's chunks"
+)
 
 
 def _dumps(obj: Any) -> str:
@@ -1158,8 +1360,19 @@ def main(argv: list[str] | None = None) -> int:
             "rows": len(answers),
             "sha256": sample_digest(answers),
             "refused": sum(not a["ok"] for a in answers),
+            "rows_by_major": sample_by_major(rows),
         }
     bad = disagreements(summary)
+    if (
+        args.oracle_sample
+        and summary["oracle_sample"]["sha256"] != summary["vibe_sample"]["sha256"]
+    ):
+        mine = {r["id"]: r for r in rows}
+        bad += [
+            f"oracle sample {a['id']}: {a}"
+            for a in answers
+            if (a["txid"], a["reencode"]) != (mine[a["id"]]["txid"], mine[a["id"]]["reencode"])
+        ][:20]
     if args.check:
         frozen = json.loads(SUMMARY.read_text())
         if not args.oracle_sample:
@@ -1185,9 +1398,8 @@ def main(argv: list[str] | None = None) -> int:
                     "image": DEFAULT_IMAGE,
                     "image_id": iid,
                     "rows": len(answers),
-                    "policy": "every tx of the first non-empty block of every 10th chunk, "
-                    "every tx of the chunks where the era changes, and every tx of the "
-                    "first era's chunks",
+                    "rows_by_major": sample_by_major(rows),
+                    "policy": SAMPLE_POLICY,
                     "row": "tx = first 16 bytes of the SHA-256 of [body, wits, flag, aux / null]; "
                     "reencode = true when the oracle's canonical re-encoding is those bytes",
                     "provenance": PROVENANCE,

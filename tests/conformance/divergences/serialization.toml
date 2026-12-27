@@ -155,3 +155,33 @@ note = "Byron's GenTx codec (decodeByronGenTx, Byron/Ledger/Mempool.hs) is DEFER
 # --- m7.1.10c block-part-rows (VNODE-715): the 24 deep native scripts of the
 # block-level part-mutation group (conway_block.oracle.jsonl) XPASSed at the repin onto
 # pycardano fork main 796d8a8 (PRs #20, #21 and #22; cbor2 unchanged) and were deleted.
+
+# --- m7.1.12 PV 11 preview tail (VNODE-534, wave R2): two Haskell-accepted preview
+# blocks (4,821,137 and 4,821,415, epoch 1470) carry one transaction each whose
+# metadata nests lists about 16,050 and 4,000 deep. The pycardano fork's metadata
+# decode (serialization._normalize_immutable, metadata._check_metadatum) recurses once
+# per level and stops at Python's recursion limit (about 989 levels); Haskell's
+# decodeMetadatum has no depth bound and the e4 oracle decodes both transactions.
+# Fixed by making those two iterative in the fork, then repinning; the summary is then
+# re-frozen and these three entries XPASS.
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/protocol/praos/test_header_preview.py::test_preview_history_gate_holds"
+finding = "LTX-16"
+owner_branch = "m7.1.12-block-body-integrity-forge"
+raises = ["AssertionError"]
+note = "the frozen preview walk refuses 2 deep-metadata Conway blocks Haskell adopted (the fork's metadata decode recurses per nesting level)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/protocol/praos/test_header_preview.py::test_deep_metadata_transaction_decodes_as_haskells[29411/7]"
+finding = "LTX-16"
+owner_branch = "m7.1.12-block-body-integrity-forge"
+raises = ["AssertionError"]
+note = "metadata nested about 16,050 lists deep: the e4 oracle decodes the tx, vibe's decode_conway_tx and aux-data part decoder hit RecursionError"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/protocol/praos/test_header_preview.py::test_deep_metadata_transaction_decodes_as_haskells[29412/7]"
+finding = "LTX-16"
+owner_branch = "m7.1.12-block-body-integrity-forge"
+raises = ["AssertionError"]
+note = "metadata nested about 4,000 lists deep: the e4 oracle decodes the tx, vibe's decode_conway_tx and aux-data part decoder hit RecursionError"
