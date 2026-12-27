@@ -662,13 +662,13 @@ def decode_gov_relation[T](d: Decoder, dec: Callable[[Decoder], T]) -> GovRelati
 
 
 def encode_prev_gov_action_ids(prev: GovRelation[GovPurposeId | None]) -> bytes:
-    """``EncCBOR (GovRelation StrictMaybe)``: four ``[]``/``[gaid]`` (``encodeStrictMaybe``)."""
+    """``EncCBOR (GovRelation StrictMaybe)`` (Procedures.hs:797-807): four ``[]``/``[gaid]``."""
     w = _w()
     return encode_gov_relation(prev, lambda x: w.enc_strict_maybe(x, w.enc_gov_action_id))
 
 
 def decode_prev_gov_action_ids(d: Decoder) -> GovRelation[GovPurposeId | None]:
-    """``DecCBOR (GovRelation StrictMaybe)``: four ``decodeStrictMaybe`` ids."""
+    """``DecCBOR (GovRelation StrictMaybe)`` (Procedures.hs:785-795): four ``decodeStrictMaybe`` ids."""
     w = _w()
     bd = _bd()
     return decode_gov_relation(d, lambda d: bd.decode_strict_maybe(d, w.dec_gov_action_id))

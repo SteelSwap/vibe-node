@@ -78,7 +78,7 @@ Sig = TypeVar("Sig")
 T = TypeVar("T")
 E = TypeVar("E")
 
-#: ``type Label = String`` (Extended.hs:359-361).
+#: ``type Label = String`` (Extended.hs:362-364).
 Label = str
 
 

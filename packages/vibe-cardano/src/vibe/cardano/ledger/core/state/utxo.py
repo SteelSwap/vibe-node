@@ -31,8 +31,9 @@ class UTxO:
     """Unspent outputs keyed by ``TxIn``.
 
     Inside ``UTxOState`` the map is encoded with MemPack keys and values
-    (``encodeMap encodeMemPack encodeMemPack``, Types.hs:259-261); elsewhere (queries)
-    with the CBOR instances.
+    (``encodeMap encodeMemPack encodeMemPack``,
+    Shelley/LedgerState/Types.hs:259-261); elsewhere (queries) with the CBOR
+    instances.
 
     Haskell: Cardano.Ledger.State.UTxO.UTxO
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/UTxO.hs:91-93).
