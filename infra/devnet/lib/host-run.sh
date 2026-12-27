@@ -72,6 +72,17 @@
 # A long run's teardown also prints how many untagged (dangling) images built
 # from the tree are on the host (follow-ups part 3), read-only: it never
 # prunes or removes one (count_dangling, below).
+# The power-loss lane's two LazyFS chaos images (m7.0.14,
+# infra/devnet/chaos/docker-compose.chaos.yml) are built from the tree too:
+# vibe-devnet-chaos-vibe (tag :local, or VIBE_DEVNET_IMAGE_TAG; built FROM
+# the vibe-node image) and vibe-devnet-chaos-haskell (its one tag :11.2.4,
+# FROM the pinned oracle image). A long run tags and trims them as it does
+# the init image, and counts their untagged builds. Their builds carry the
+# repository label (REPO_LABEL), because the chaos vibe image's compose
+# service is vibe-relay, which also builds vibe-devnet-vibe-node. Every
+# run's teardown records each chaos image on the host by its full ID and
+# revision (show_chaos_images), so a power-loss run's console names exactly
+# the images it ran.
 # Every run prints the revision of the vibe-node and test images it uses. A
 # short run with VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1 runs <repo>:<commit12> of
 # those two (compose reads VIBE_DEVNET_IMAGE_TAG) and refuses unless both
@@ -91,15 +102,22 @@ REQUIRE="${VIBE_DEVNET_REQUIRE_IMAGE_COMMIT:-0}"
 # checks; their :local tag is what every compose file before this one names.
 REPO_IMAGES="vibe-devnet-vibe-node vibe-devnet-tests"
 # Every image built from the tree, under the tag its build gives it: those
-# two, and the init image, which keeps its one name for every caller. A long
-# run tags each <repo>:<commit12> and trims those tags.
-BUILT_IMAGES="vibe-devnet-vibe-node:local vibe-devnet-tests:local vibe-devnet-init:11.2.4"
+# two, the init image, which keeps its one name for every caller, and the
+# two LazyFS chaos images (CHAOS_IMAGES). A long run tags each
+# <repo>:<commit12> and trims those tags.
+CHAOS_IMAGES="vibe-devnet-chaos-vibe:local vibe-devnet-chaos-haskell:11.2.4"
+BUILT_IMAGES="vibe-devnet-vibe-node:local vibe-devnet-tests:local vibe-devnet-init:11.2.4 $CHAOS_IMAGES"
 REVISION_LABEL="org.opencontainers.image.revision"
+# The repository a build tags, where the compose service alone does not say
+# it (the chaos override's build.labels).
+REPO_LABEL="dev.vibe-node.devnet.repository"
 # The compose services whose builds make those images, with the repository
-# each builds (docker-compose.yml), for the dangling count.
+# each builds (docker-compose.yml), for the dangling count. haskell-relay
+# exists only in the chaos override. The chaos override's vibe-relay builds
+# vibe-devnet-chaos-vibe; its builds say so with REPO_LABEL, which wins.
 BUILT_SERVICES="vibe-node:vibe-devnet-vibe-node vibe-relay:vibe-devnet-vibe-node"
 BUILT_SERVICES="$BUILT_SERVICES devnet-tests:vibe-devnet-tests vibe-uv-standin:vibe-devnet-tests"
-BUILT_SERVICES="$BUILT_SERVICES devnet-init:vibe-devnet-init"
+BUILT_SERVICES="$BUILT_SERVICES devnet-init:vibe-devnet-init haskell-relay:vibe-devnet-chaos-haskell"
 KEEP_TAGS=5
 SHORT_CEILING=900
 GRACE_CEILING=30
@@ -156,9 +174,11 @@ nofd() { "$@" 7>&- 8>&- 9>&-; }
 dk() { nofd docker "$@"; }
 # A bare {{index . "label"}} prints "<no value>" for a missing label; inside
 # {{with}} an absent or empty label prints nothing.
-# The dangling count's read: ID, compose project and service (empty if absent).
+# The dangling count's read: ID, compose project and service, and the
+# repository label (each empty if absent).
 DANGLING_FMT="{{.Id}} p={{with .Config}}{{with .Labels}}{{with index . \"com.docker.compose.project\"}}{{.}}{{end}}{{end}}{{end}}"
 DANGLING_FMT="$DANGLING_FMT s={{with .Config}}{{with .Labels}}{{with index . \"com.docker.compose.service\"}}{{.}}{{end}}{{end}}{{end}}"
+DANGLING_FMT="$DANGLING_FMT r={{with .Config}}{{with .Labels}}{{with index . \"$REPO_LABEL\"}}{{.}}{{end}}{{end}}{{end}}"
 IMAGE_FMT="{{.Id}} {{.Created}} {{json .Metadata.LastTagTime}} {{with .Config}}{{with .Labels}}{{with index . \"$REVISION_LABEL\"}}{{.}}{{end}}{{end}}{{end}}"
 # image_info IMAGE: "ID CREATED "LAST-TAG-TIME" REVISION" (REVISION empty if
 # unlabelled); fails if absent.
@@ -565,11 +585,13 @@ tag_images() {
 # image it builds: com.docker.compose.project, a long run's vibe-devnet-*
 # (only long runs build, and only under that prefix), and
 # com.docker.compose.service, one of BUILT_SERVICES, which names the
-# repository the build tagged. Not by the revision label: the init image
-# inherits the toolbox image's, and other images carry one too. An image
-# built outside compose, or by another project, is not counted.
+# repository the build tagged, unless the build's REPO_LABEL names one of
+# BUILT_IMAGES' repositories (the chaos images), which wins. Not by the
+# revision label: the init image inherits the toolbox image's, and other
+# images carry one too. An image built outside compose, or by another
+# project, is not counted.
 count_dangling() {
-    local ids info id p s svc img repo r c found="" total=0 line=""
+    local ids info id p s rl svc img repo r c known found="" total=0 line=""
     [ "$SLOT" = long ] || return 0
     if ! ids="$(dk image ls -q --no-trunc --filter dangling=true 2>/dev/null)"; then
         echo "devnet-run: could not count untagged images (docker image ls failed)"
@@ -580,8 +602,14 @@ count_dangling() {
         # An image removed meanwhile is left out (its error is dropped).
         # shellcheck disable=SC2086  # one image ID per word
         info="$(dk image inspect -f "$DANGLING_FMT" $ids 2>/dev/null || true)"
-        while read -r id p s; do
+        while read -r id p s rl; do
             case "$p" in "p=$LONG_PREFIX"?*) ;; *) continue ;; esac
+            known=""
+            for img in $BUILT_IMAGES; do [ "r=${img%:*}" != "$rl" ] || known="${img%:*}"; done
+            if [ -n "$known" ]; then
+                found="$found $known"
+                continue
+            fi
             for svc in $BUILT_SERVICES; do
                 [ "s=${svc%%:*}" = "$s" ] && found="$found ${svc#*:}"
             done
@@ -615,6 +643,26 @@ show_images() {
         echo "devnet-run: $img = ${id:0:19} revision ${rev:-unlabelled}$note"
     done
 }
+# show_chaos_images: the full ID and revision of each LazyFS chaos image on
+# the host, under the tag this run's compose names (the vibe one under
+# IMAGE_TAG), in the teardown of either slot. Silent for an image that is not
+# on the host, so a run that never built one prints nothing. A power-loss
+# run builds both (killcycle.sh) before its first cut, so in a long run this
+# names exactly the images it ran; a short run never builds, so it ran the
+# ones named here.
+show_chaos_images() {
+    local img info id created tagged rev note
+    for img in $CHAOS_IMAGES; do
+        case "$img" in *:local) img="${img%:local}:$IMAGE_TAG" ;; esac
+        info="$(image_info "$img")" || continue
+        read -r id created tagged rev <<<"$info"
+        note=""
+        if [ -n "$REVISION" ]; then
+            if [ "$rev" = "$REVISION" ]; then note=" (the shipped commit)"; else note=" (not the shipped commit $C12)"; fi
+        fi
+        echo "devnet-run: chaos image $img = $id revision ${rev:-unlabelled}$note"
+    done
+}
 
 CHILD=""
 teardown() {
@@ -633,6 +681,7 @@ teardown() {
             --profile vibe --profile probe --profile tests --profile standin --profile monitor \
             --profile vibe-relay down -v --remove-orphans >/dev/null 2>&1)
     fi
+    show_chaos_images
     tag_images
     sweep_all teardown
     count_dangling

@@ -241,7 +241,9 @@ long run labels the vibe-node, test and init images it builds with the
 shipped commit and tags them `<repo>:<commit12>` too (the 5 newest such tags
 per image are kept; the init image keeps `vibe-devnet-init:11.2.4` as well),
 and its teardown prints how many untagged images of those builds are on
-the host, without pruning them;
+the host, without pruning them; the power-loss lane's two LazyFS chaos
+images are labelled, tagged and counted the same way, and every run's
+teardown prints the full ID and revision of each chaos image on the host;
 no program the lock script starts, the command included, inherits a lock
 descriptor; every run prints the revision of the images it uses, and a
 short run with `--require-image-commit` uses only the images of its own
@@ -318,6 +320,23 @@ patterns against both layouts, the census, LazyFS's log reader, the report
 rules, the dry run and the compose override, without docker. The details
 are in `infra/devnet/README.md` ("Power-loss cycles") and
 `infra/devnet/chaos/README.md` (what LazyFS keeps and drops).
+
+`tests/integration/devnet/test_power_loss.py` is the pytest wrapper over the
+lane. It runs on the operator's machine, not in the compose network: it
+starts the control and then (only if the control passed) vibe through
+`devnet-run`, with the same seed (run A's defaults: 50 cycles, seed 1414),
+and fails on a non-zero exit or a console that does not show the harness
+running those cycles. It is a `devnet` test, so it skips with no devnet host
+configured, and it also skips unless `VIBE_POWER_LOSS=1`, because a run
+holds the devnet lock for hours. `run_devnet_tests.sh` leaves it out. Its
+settings and the exact command are in its docstring; its offline checks
+(a fake runner, and `devnet-run` against a stub ssh) are
+`tests/conformance/devnet_lock/test_power_loss_wrapper.py`.
+
+```bash
+VIBE_POWER_LOSS=1 .venv/bin/python -m pytest -p no:sugar -s --require-oracles \
+    tests/integration/devnet/test_power_loss.py
+```
 
 ### Devnet scenarios (m7.0.12)
 

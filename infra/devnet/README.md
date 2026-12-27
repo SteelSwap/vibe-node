@@ -571,15 +571,24 @@ repo's own tree: `vibe-devnet-vibe-node` and `vibe-devnet-tests` (the compose
 services `vibe-node`, `vibe-relay`, `devnet-tests` and `vibe-uv-standin`,
 tag `:local`), and `vibe-devnet-init` (the service `devnet-init`, Dockerfile.init
 and `scripts/init_env.py`, one tag `:11.2.4`, which `probe`, the tip monitor
-and the ledger-oracle devnet scripts also use).
+and the ledger-oracle devnet scripts also use). The power-loss lane's
+override (`chaos/docker-compose.chaos.yml`, m7.0.14) builds two more:
+`vibe-devnet-chaos-vibe` (its `vibe-relay`, FROM the vibe-node image, tag
+`:local` or `VIBE_DEVNET_IMAGE_TAG`) and `vibe-devnet-chaos-haskell` (its
+`haskell-relay`, FROM the pinned oracle image, one tag `:11.2.4`). They are
+labelled, tagged, trimmed and counted like the init image, and recorded as
+below.
 
 - *Labels.* `devnet-run` passes the full ID of the commit it ships to the host
   as `VIBE_DEVNET_REVISION`. The compose file labels every build of those
   three images `org.opencontainers.image.revision=$VIBE_DEVNET_REVISION`
-  (empty outside `devnet-run`, shown as "unlabelled").
+  (empty outside `devnet-run`, shown as "unlabelled"), and so does the chaos
+  override for its two. The chaos builds also carry
+  `dev.vibe-node.devnet.repository=<repo>`, for the untagged count below.
 - *Per-commit tags.* At the end of a long run (in its teardown, still under
-  the long lock), each `<repo>:local`, and `vibe-devnet-init:11.2.4`, whose
-  label is the shipped commit is tagged `<repo>:<commit12>` as well (the
+  the long lock), each `<repo>:local`, `vibe-devnet-init:11.2.4`, and the
+  two chaos images (`vibe-devnet-chaos-vibe:local`,
+  `vibe-devnet-chaos-haskell:11.2.4`), whose label is the shipped commit is tagged `<repo>:<commit12>` as well (the
   first 12 digits of the commit). A long run that built nothing leaves the
   tags as they were. `:local` and `vibe-devnet-init:11.2.4` keep working as
   before for every caller, every compose file and the `host-run.sh` of older
@@ -589,6 +598,17 @@ and the ledger-oracle devnet scripts also use).
   whether that is the shipped commit, or that the image is not on the host.
   In a long run that line is from before the run's own builds; the teardown
   then prints the tags it made.
+- *The chaos-image record* (m7.0.14). Every run's teardown, in both slots,
+  prints each chaos image on the host, under the tag its compose names
+  (`vibe-devnet-chaos-vibe:<VIBE_DEVNET_IMAGE_TAG>`,
+  `vibe-devnet-chaos-haskell:11.2.4`), with its full image ID and revision:
+  `devnet-run: chaos image vibe-devnet-chaos-haskell:11.2.4 = sha256:...
+  revision <commit> (the shipped commit)`. A power-loss run builds both
+  before its first cut, so in a long run the line names the images it ran
+  (what `results/m7.0.14/README.md` once copied by hand); a short run never
+  builds, so it ran the ones named. A run with no chaos image on the host
+  prints no such line. The line says what was on the host, not that the run
+  used it: a smoke run after a power-loss run prints it too.
 - *The opt-in.* `devnet-run --slot short --require-image-commit` (or
   `VIBE_DEVNET_REQUIRE_IMAGE_COMMIT=1`, which only short runs read) makes a
   short run use `<repo>:<commit12>` of the shipped commit instead of `:local`
@@ -614,7 +634,7 @@ and the ledger-oracle devnet scripts also use).
   this code makes `<repo>:<commit12>`, always from an image labelled with
   that commit, so the tag the check reads is the image compose starts.
 - *Retention.* After tagging, a long run keeps the 5 newest `<commit12>`
-  tags of each of the three repositories (by exact repository name) and
+  tags of each of the five repositories (by exact repository name) and
   untags the older ones with a plain `docker image rm <repo>:<tag>` (the
   image goes when its last tag does). It never removes `:local`,
   `:11.2.4` or any tag that is not
@@ -646,7 +666,14 @@ and the ledger-oracle devnet scripts also use).
   `com.docker.compose.service` is a service that builds one of the three
   repositories (`vibe-node` and `vibe-relay`: `vibe-devnet-vibe-node`;
   `devnet-tests` and `vibe-uv-standin`: `vibe-devnet-tests`; `devnet-init`:
-  `vibe-devnet-init`). Not by the revision label: the init image inherits the
+  `vibe-devnet-init`; the chaos override's `haskell-relay`:
+  `vibe-devnet-chaos-haskell`). A build whose
+  `dev.vibe-node.devnet.repository` label names one of the five
+  repositories is counted there instead: the chaos override's `vibe-relay`
+  builds `vibe-devnet-chaos-vibe` under the base file's service name, which
+  alone would count it as `vibe-devnet-vibe-node`. Chaos vibe builds from
+  before the label (m7.0.14 run A and earlier) still count that way. The
+  line lists all five repositories, the chaos two last. Not by the revision label: the init image inherits the
   toolbox image's (the cardano-node commit), and other images carry one too.
   An image built outside compose or by another project is not counted. A
   short teardown prints nothing: the short slot builds nothing.
@@ -1448,7 +1475,19 @@ infra/devnet/devnet-run --purpose "m7.0.14 vibe" --duration 6h \
     -- env MODE=power-loss SERVICE=vibe-relay SEED=1414 CYCLES=50 infra/devnet/scripts/killcycle.sh
 # The schedule and the commands, without docker:
 DRY_RUN=1 MODE=power-loss SERVICE=haskell-relay SEED=1414 CYCLES=5 infra/devnet/scripts/killcycle.sh
+# Both, the control first, as one pytest test (the wrapper; VIBE_POWER_LOSS=1 opts in):
+VIBE_POWER_LOSS=1 .venv/bin/python -m pytest -p no:sugar -s --require-oracles \
+    tests/integration/devnet/test_power_loss.py
 ```
+
+The wrapper (`tests/integration/devnet/test_power_loss.py`) runs the two
+`devnet-run` commands above from the operator's machine. It does not run
+vibe after a failed control, and it fails on a non-zero exit, an abort, or a
+console without the harness's seed and power-loss start lines. Its
+settings (`VIBE_POWER_LOSS_SERVICES`, `_CYCLES`, `_SEED`, `_REF`,
+`_DURATION`, `_KILLCYCLE_ENV`) are in its docstring. Without a configured
+devnet host, or without `VIBE_POWER_LOSS=1`, it skips (a `devnet` test).
+`run_devnet_tests.sh` leaves it out.
 
 ```mermaid
 sequenceDiagram
