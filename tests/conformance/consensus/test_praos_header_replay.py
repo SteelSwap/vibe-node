@@ -31,9 +31,13 @@ The preview run (the Conway tail: epochs 1036-1038 whole and the head of
 tests/conformance/vectors/consensus/praos-header-replay-preview/ and checked
 offline below; the full replay re-runs when ``VIBE_PREVIEW_HEADER_REPLAY``
 names its replay directory (the recipe is in the docstring of
-:mod:`vibe.tools.oracle.praos_header_replay`). Preprod
-(``VIBE_PREPROD_HEADER_REPLAY``) and the crafted mutations against a live
-11.2.4 node are held off (VNODE-683).
+:mod:`vibe.tools.oracle.praos_header_replay`). The two PV 11 windows of the
+post-May-2026 preview tail (epochs 1500-1503, through a header on a
+candidate-nonce cut-off slot, and epochs 1520-1523 to the tip, with the 11.7
+and 12.786448 headers) are frozen in ``praos-header-replay-preview-pv11-cut/``
+and ``-pv11-tip/`` and re-run with ``VIBE_PREVIEW_PV11_CUT_HEADER_REPLAY`` /
+``VIBE_PREVIEW_PV11_TIP_HEADER_REPLAY``. Preprod (``VIBE_PREPROD_HEADER_REPLAY``)
+and the crafted mutations against a live 11.2.4 node are held off (VNODE-683).
 """
 
 from __future__ import annotations
@@ -42,6 +46,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
@@ -63,6 +68,7 @@ from vibe.cardano.ledger.core.base_types import compute_stability_window
 from vibe.cardano.ledger.core.keys import hash_key
 from vibe.cardano.protocol.praos.header import OCert
 from vibe.tools.oracle import praos_header_replay as R
+from vibe.tools.oracle import praos_header_replay_vectors as V
 from vibe.tools.oracle.praos_preview_fixtures import praos_state_slice
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
@@ -72,10 +78,26 @@ CHAIN = REPO / "tests/conformance/vectors/consensus/praos-header-replay"
 #: The public-chain replay directories (the layout of ``ReplayInputs``, with
 #: ``start`` naming the first snapshot) are too large for the repository: an env
 #: var names each. Their frozen evidence is in the repository.
-LIVE_ENV = {"preview": "VIBE_PREVIEW_HEADER_REPLAY", "preprod": "VIBE_PREPROD_HEADER_REPLAY"}
+#: ``preview-pv11-cut`` and ``preview-pv11-tip`` are the two PV 11 windows of the
+#: preview tail (post-May-2026 headers, protocol major 11 and 12): epochs
+#: 1500-1502, through a header exactly on a candidate-nonce cut-off slot, and
+#: epochs 1520-1522 with the head of 1523, to the ImmutableDB tip.
+LIVE_ENV = {
+    "preview": "VIBE_PREVIEW_HEADER_REPLAY",
+    "preprod": "VIBE_PREPROD_HEADER_REPLAY",
+    "preview-pv11-cut": "VIBE_PREVIEW_PV11_CUT_HEADER_REPLAY",
+    "preview-pv11-tip": "VIBE_PREVIEW_PV11_TIP_HEADER_REPLAY",
+}
 EVIDENCE = {
     net: REPO / f"tests/conformance/vectors/consensus/praos-header-replay-{net}"
     for net in LIVE_ENV
+}
+#: The frozen PV 11 windows (``EVIDENCE`` keys).
+PV11 = ("preview-pv11-cut", "preview-pv11-tip")
+#: Per PV 11 window: headers, and the sub-totals by header major (``hbProtVer``).
+PV11_COUNTS = {
+    "preview-pv11-cut": (9_728, {11: 9_723, 12: 5}),
+    "preview-pv11-tip": (12_711, {11: 8_908, 12: 3_803}),
 }
 HELD = (
     "VNODE-683: set {env} to a {net} replay directory (db-analyser snapshots of the "
@@ -592,6 +614,110 @@ def test_preview_evidence_mutation_is_caught() -> None:
     assert hashlib.sha256(bytes(raw)).hexdigest() != c["vibe_sha256"]
 
 
+#: A pin row of an infra README's image table: arch, then the (containerd) image ID.
+_PIN_ROW = re.compile(r"^\| (?:amd64|arm64) \| `(sha256:[0-9a-f]{64})`", re.MULTILINE)
+
+
+@pytest.mark.parametrize("run", ("preview", *PV11))
+def test_preview_replay_meta_names_the_summarys_pinned_images(run: str) -> None:
+    """EVID-4 (m7.3.9b, VNODE-683): ``replay.meta.json``, the hand-written provenance
+    record of each preview evidence directory (the preview window and the two PV 11
+    windows; ``--freeze-live`` rewrites ``summary.json`` and leaves it alone), names
+    the images ``summary.json`` recorded. The chain image is pinned in
+    ``infra/devnet/README.md``, its base in ``infra/haskell-oracle/README.md`` and the
+    oracle in the ledger oracle's ``PINNED_IMAGES``. A re-freeze with another image
+    fails here until the record follows it. The record covers every other file.
+    """
+    from vibe.tools.oracle.ledger import PINNED_IMAGES
+
+    meta = json.loads((EVIDENCE[run] / "replay.meta.json").read_text())
+    s = _summary(run)
+    chain, oracle = meta["chain_image"], meta["oracle"]
+    assert (chain["image"], chain["image_id"]) == (
+        s["chain_image"]["image"],
+        s["chain_image"]["image_id"],
+    )
+    assert (oracle["image_id"], oracle["ops"]) == (s["oracle"]["image_id"], s["oracle"]["ops"])
+    assert chain["image_id"] in _PIN_ROW.findall((REPO / "infra/devnet/README.md").read_text())
+    base_pins = _PIN_ROW.findall((REPO / "infra/haskell-oracle/README.md").read_text())
+    assert chain["base_image_id"] in base_pins
+    assert oracle["image_id"] in {p.manifest_digest for p in PINNED_IMAGES}
+    covered = {*meta["covers"], "replay.meta.json"}
+    for f in EVIDENCE[run].iterdir():
+        assert re.sub(r"_\d+\.cbor$", "_<slot>.cbor", f.name) in covered, f.name
+
+
+#: The header on the epoch-1500 candidate-nonce cut-off slot
+#: (1500 * 86400 + 86400 - 34560): its slot + window equals ``firstSlotNextEpoch``.
+CUTOFF_HEADER = (129_651_840, "d23af03103c1b862a1f60f04c2333f22b23af3af626fb431fbef8f40ddda72c1")
+
+
+@pytest.mark.parametrize("run", PV11)
+def test_preview_pv11_evidence_has_zero_rejections_and_equal_header_states(run: str) -> None:
+    """The frozen PV 11 windows: every header validated, 3 or more epochs, every
+    Haskell ``HeaderState`` 3.14a's decode re-encoded and equal to vibe's replay.
+    """
+    s = _summary(run)
+    assert s["network"] == "preview"
+    assert s["rejections"] == 0
+    assert s["validated"] == s["headers"] > 0
+    assert s["eras"] == [int(CardanoEra.CONWAY)]
+    epochs = s["epochs"]
+    assert epochs == list(range(epochs[0], epochs[-1] + 1)) and len(epochs) >= 4
+    assert s["last"]["block_no"] - s["first"]["block_no"] + 1 == s["headers"]
+    assert s["last"]["slot"] == next(c for c in s["checkpoints"] if c["role"] == "final")["slot"]
+    assert {c["epoch"] for c in s["checkpoints"]} == set(epochs)
+    assert sum(s["views_per_snapshot"].values()) == s["headers"]
+    for c in s["checkpoints"]:
+        raw = _frozen_header_state(run, c["slot"])
+        assert hashlib.sha256(raw).hexdigest() == c["haskell_sha256"] == c["vibe_sha256"]
+        st = decode_header_state(raw)
+        assert encode_header_state(st) == raw, c["snapshot"]
+        assert int(st.header_state_tip.ann_tip_slot_no) == c["slot"]
+        assert c["vibe_source"] == ("decode" if c["role"] == "start" else "replay")
+
+
+@pytest.mark.parametrize("run", PV11)
+def test_preview_pv11_headers_are_major_11_and_12_only(run: str) -> None:
+    """Sub-totals by header ``hbProtVer``: no major-10 header is left in either window
+    (the last one is a 10.0 header at slot 114,562,573), and every header is counted once.
+    """
+    s = _summary(run)
+    headers, majors = PV11_COUNTS[run]
+    assert s["headers"] == headers
+    pv = s["header_protocol_versions"]
+    assert sum(pv.values()) == s["headers"]
+    got: dict[int, int] = {}
+    for k, n in pv.items():
+        got[int(k.split(".")[0])] = got.get(int(k.split(".")[0]), 0) + n
+    assert got == majors
+
+
+def test_preview_pv11_tip_window_has_the_11_7_and_12_786448_headers() -> None:
+    """The tip window carries the minor versions the header decode must take whole
+    (``pvMinor`` is a ``Word32``): 11.7 and 12.786448.
+    """
+    pv = _summary("preview-pv11-tip")["header_protocol_versions"]
+    assert pv.get("11.7", 0) > 0 and pv.get("12.786448", 0) > 0
+
+
+def test_preview_pv11_cut_window_passes_a_header_on_the_nonce_cutoff() -> None:
+    """Real data through the strict ``<`` of ``reupdateChainDepState`` (Praos.hs:519): a
+    replayed header sits exactly on epoch 1500's cut-off slot, and the replay still
+    ends every later ``HeaderState`` (epoch 1501's nonces included) equal to Haskell's.
+    """
+    s = _summary("preview-pv11-cut")
+    cut = s["nonce_cutoffs"]
+    assert cut["window"] == 34_560
+    e1500 = next(e for e in cut["epochs"] if e["epoch"] == 1500)
+    assert e1500["cutoff_slot"] == CUTOFF_HEADER[0]
+    assert [(n["slot"], n["hash"], n["distance"]) for n in e1500["nearest"]] == [
+        (*CUTOFF_HEADER, 0)
+    ]
+    later = [c for c in s["checkpoints"] if c["slot"] > CUTOFF_HEADER[0]]
+    assert later and all(c["vibe_sha256"] == c["haskell_sha256"] for c in later)
+
+
 class _RecordingViews(R.EpochLedgerViews):
     """The replay's views, recording each slot's Praos view in the comparable form."""
 
@@ -659,6 +785,11 @@ def test_live_chain_last_epochs_replay_equals_db_analyser(net: str) -> None:
         return
     s = _summary(net)
     assert s["headers"] == len(inputs.headers)
+    if "header_protocol_versions" in s:
+        # The PV sub-totals and the cut-off placement are re-derived from the
+        # chunks, not only read back from the frozen summary.
+        assert s["header_protocol_versions"] == V.header_protocol_versions(inputs.headers)
+        assert s["nonce_cutoffs"] == V.nonce_cutoffs(Path(root), inputs)
     assert (s["first"]["hash"], s["last"]["hash"]) == (
         inputs.headers[0].hash.hex(),
         inputs.headers[-1].hash.hex(),
@@ -725,4 +856,36 @@ def test_live_preview_mutations_are_rejected(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(P, "is_new_epoch", lambda *_a: False)
     h, err = _rejected(_replay(inputs))
     assert h == _first_of_epoch(inputs, _epoch(inputs, inputs.headers[0].slot) + 1)
+    assert isinstance(err, P.VRFKeyBadProof)
+
+
+@pytest.mark.oracle  # the replay directory is outside the repository (m7.0.15)
+@pytest.mark.timeout(3600)
+def test_live_pv11_cut_nonce_cutoff_le_mutant_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ``pv11-cut`` header on the cut-off slot is load-bearing: a ``<=`` of
+    ``reupdateChainDepState``'s ``slot + window < firstSlotNextEpoch`` (Praos.hs:519)
+    lets that header's VRF output into the candidate nonce, so epoch 1501's nonce
+    differs and the first header of 1501 fails its VRF proof (``VRFKeyBadProof``).
+    """
+    env = LIVE_ENV["preview-pv11-cut"]
+    root = os.environ.get(env)
+    if not root:
+        pytest.skip(HELD.format(env=env, net="preview-pv11-cut"))
+    inputs = R.load_replay_dir(Path(root))
+    strict = P.reupdate_chain_dep_state
+    hits: list[int] = []
+
+    def le(cfg: P.PraosConfig, view: P.HeaderView, slot: int, ticked: Any) -> Any:
+        st = strict(cfg, view, slot, ticked)
+        ei = cfg.praos_epoch_info
+        window = cfg.praos_params.praos_randomness_stabilisation_window
+        if slot + window == ei.epoch_info_first(ei.epoch_info_epoch(slot) + 1):
+            hits.append(slot)
+            st = dataclasses.replace(st, praos_state_candidate_nonce=st.praos_state_evolving_nonce)
+        return st
+
+    monkeypatch.setattr(P, "reupdate_chain_dep_state", le)
+    h, err = _rejected(_replay(inputs))
+    assert hits == [CUTOFF_HEADER[0]]
+    assert h == _first_of_epoch(inputs, 1501)
     assert isinstance(err, P.VRFKeyBadProof)
