@@ -4949,15 +4949,21 @@ LEDGER; with the real one in the oracle cases above), Alonzo `enforces
 ppMaxBlockExUnits` (:94-122), Conway `BodyRefScriptsSizeTooBig` (:43-84), `... with
 reference scripts in the same block` (:86-120, PV 11), `totalRefScriptSizeInBlock`
 (:122-190, all six transactions) and the collateral-return case (:195-240), and the
-CBOR of every constructor. Alonzo's `succeeds with eight Plutus scripts` (:49-91) is not
-transcribed, so m7.4.22 stays merged, not verified. `disableInConformanceIt` only turns
-off the post-submit conformance hook (Shelley/ImpTest.hs:836-842), and Conway runs the
-case for PlutusV1 to V3 through `Babbage.spec` and `Alonzo.spec` (Conway/Imp.hs:55, Babbage/Imp.hs:36,
-Alonzo/Imp.hs:32-34). The transaction chain's block 2, which Haskell forged and vibe
-accepts with Haskell's state after it, covers only part of it: seven transactions, V1 to
-V3 spends passing and V2/V3 spends failing phase 2, all with spending redeemers. The
-case's minting, withdrawing and certifying redeemers, passing and failing in one block,
-are not run on the block path.
+CBOR of every constructor, and Alonzo's `succeeds with eight Plutus scripts` (:49-91,
+transcribed in wave V). `disableInConformanceIt` only turns off the post-submit
+conformance hook (Shelley/ImpTest.hs:836-842), and Conway runs that case for PlutusV1 to
+V3 through `Babbage.spec` and `Alonzo.spec` (Conway/Imp.hs:55, Babbage/Imp.hs:36,
+Alonzo/Imp.hs:32-34). The transcription registers an `evenRedeemerNoDatum` script
+credential, then submits through LEDGER, as `withTxsInBlock_` does, the case's ten
+transactions: an output to `alwaysFailsWithDatum` and its phase-2-invalid spend, the
+same for `alwaysSucceedsWithDatum` and a valid spend, a failing and a passing mint, a
+zero withdrawal with redeemer 1 (invalid) and 0, and the `UnRegTxCert` with redeemer 1
+(invalid) and 0, the last four at `maxTxExUnits` (Imp's parameters, Alonzo/ImpTest.hs:435-444,
+because the devnet's per-transaction memory limit is above its block limit). The ten go
+into one block that the real Conway BBODY and LEDGERS apply on the state before them.
+Haskell's answer is success, and vibe's BBODY accepts the block, its LEDGERS fold leaving
+the UTxO the ten submissions left (V1, V2, V3). Four mutants are killed: the block path
+ignoring the IsValid indices, and certifying, withdrawing or minting scripts not needed.
 
 Held off, with owners: the TPraos BBODY of the Shelley to Alonzo eras (not in scope).
 Done since: Conway's LEDGER (`conway_ledgers()`, M7.4.21's) is BBODY's default LEDGERS,

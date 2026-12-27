@@ -23,12 +23,11 @@ vendor/cardano-ledger/eras/<era>/impl/testlib/Test/Cardano/Ledger/<Era>/Imp/):
   and with the real LEDGERS against the 11.2.4 oracle's ``apply_block`` in
   tests/conformance/differential/block/test_bbody_cases.py (``double_spend``);
 * Alonzo BbodySpec.hs:94-122 ``enforces ppMaxBlockExUnits``: :func:`test_too_many_ex_units`,
-  and against the oracle in test_bbody_cases.py (``ex_units_*``). Alonzo BbodySpec.hs:49-91
-  ``succeeds with eight Plutus scripts`` is not transcribed (it runs at Conway for
-  PlutusV1 to V3; ``disableInConformanceIt`` only drops the conformance hook). The
-  11.2.4 transaction chain's block 2, which Haskell forged and vibe accepts with
-  Haskell's state after it (test_block_differential.py), covers its spending redeemers
-  only, not its minting, withdrawing and certifying ones;
+  and against the oracle in test_bbody_cases.py (``ex_units_*``); Alonzo BbodySpec.hs:49-91
+  ``succeeds with eight Plutus scripts`` (it runs at Conway for PlutusV1 to V3;
+  ``disableInConformanceIt`` only drops the conformance hook): spending, minting,
+  withdrawing and certifying redeemers, passing and failing, in one block through the
+  real BBODY and LEDGERS, :func:`test_alonzo_bbody_succeeds_with_eight_plutus_scripts`;
 * Conway BbodySpec.hs:43-84 ``BodyRefScriptsSizeTooBig``:
   :func:`test_body_ref_scripts_size_too_big`; :86-120 ``BodyRefScriptsSizeTooBig with
   reference scripts in the same block`` (PV 11 on):
@@ -932,3 +931,158 @@ def test_no_validation_never_computes_the_predicates_inputs(
     assert out.nes_bcur != nes.nes_bcur
     with pytest.raises(RuntimeError, match="forced"):
         v.apply_block(_DISCARD, VALIDATE_ALL, globals_, nes, blk, bbody=sts)
+
+
+# ---------------------------------------------------------------------------
+# Alonzo BbodySpec.hs:49-91 "succeeds with eight Plutus scripts" (wave V)
+# ---------------------------------------------------------------------------
+
+#: ``evenRedeemerNoDatum`` (Test.Cardano.Ledger.Plutus.Examples): the redeemer an even
+#: integer. Its arguments are the redeemer and the context in V1 and V2; in V3 the context
+#: alone, the redeemer its second field (``ScriptContext txInfo redeemer scriptInfo``).
+_EVEN = (
+    "(force [(force (builtin ifThenElse)) [(builtin equalsInteger) [(builtin modInteger)"
+    " [(builtin unIData) r] (con integer 2)] (con integer 0)] (delay (con unit ()))"
+    " (delay (error))])"
+)
+_EVEN_REDEEMER_NO_DATUM = {
+    "PlutusV1": f"(lam r (lam ctx {_EVEN}))",
+    "PlutusV2": f"(lam r (lam ctx {_EVEN}))",
+    "PlutusV3": (
+        f"(lam ctx [(lam r {_EVEN}) [(force (builtin headList)) [(force (builtin tailList))"
+        " [(force (force (builtin sndPair))) [(builtin unConstrData) ctx]]]]])"
+    ),
+}
+
+#: Imp's ``maxTxExUnits`` and ``maxBlockExUnits`` (``initGenesis``,
+#: alonzo/impl/testlib/Test/Cardano/Ledger/Alonzo/ImpTest.hs:435-444). The devnet's
+#: ``maxTxExUnits`` memory (140,000,000) is over its block limit (62,000,000), so the
+#: case's four ``maxExUnits`` redeemers need Imp's parameters to fit in one block.
+_IMP_MAX_TX_EX_UNITS = ExUnits(10_000_000, 10_000_000_000)
+_IMP_MAX_BLOCK_EX_UNITS = ExUnits(200_000_000, 200_000_000_000)
+
+
+@pytest.mark.parametrize("lang_name", ["PlutusV1", "PlutusV2", "PlutusV3"])
+def test_alonzo_bbody_succeeds_with_eight_plutus_scripts(
+    lang_name: str, blocks: list[Block]
+) -> None:
+    """Alonzo/Imp/BbodySpec.hs:49-91 (``disableInConformanceIt``, which only drops the
+    conformance hook; it runs at Conway for V1 to V3 through Babbage.spec and Alonzo.spec).
+
+    A script stake credential (``evenRedeemerNoDatum``) is registered first. Then, in one
+    block (``withTxsInBlock_``, Shelley/ImpTest.hs:1678-1737): an output to
+    ``alwaysFailsWithDatum`` and its spend, phase-2 invalid; an output to
+    ``alwaysSucceedsWithDatum`` and its spend; a mint under ``alwaysFailsNoDatum``,
+    invalid, and one under ``alwaysSucceedsNoDatum``; a zero withdrawal from the script's
+    account with redeemer 1 (invalid) and 0; its ``UnRegTxCert`` with redeemer 1 (invalid)
+    and 0, each of those four at ``maxTxExUnits``. Each is first submitted through LEDGER
+    as Imp does (``submitTx_``, ``submitPhase2Invalid_`` whole), then the ten transactions
+    go into one block that BBODY, with the real LEDGERS, applies on the state before them:
+    Haskell's answer is success (``expectRightDeepExpr``). Vibe's BBODY accepts it, and its
+    LEDGERS fold leaves the UTxO the ten submissions left.
+    """
+    from vibe.cardano.core_types import PlutusInteger
+    from vibe.cardano.ledger.core.plutus.language import Language
+    from vibe.cardano.ledger.core.state.utxo import UTxO
+    from vibe.cardano.ledger.eras.alonzo.block_body import AlonzoSegWitTx, mk_alonzo_block_body
+    from vibe.cardano.ledger.eras.shelley.ledger_state import decode_new_epoch_state
+
+    from .rules import test_utxow_spec_imp as U
+    from .rules._imp import META, TxImp
+    from .rules.test_utxo_spec_imp import ledger_accepts
+
+    lang = Language[lang_name]
+    imp = TxImp(10)
+    imp.set_pparams(
+        cpp_max_tx_ex_units=OrdExUnits(_IMP_MAX_TX_EX_UNITS),
+        cpp_max_block_ex_units=OrdExUnits(_IMP_MAX_BLOCK_EX_UNITS),
+    )
+    even = U._s(lang, _EVEN_REDEEMER_NO_DATUM[lang_name])
+    account = U.register(imp, even)
+    unreg = [1, [1, even.hash]]  # genUnRegTxCert: the UnRegTxCert branch
+    dep = U._key_deposit(imp)
+    max_ex = (_IMP_MAX_TX_EX_UNITS.mem, _IMP_MAX_TX_EX_UNITS.steps)
+
+    # The state the block starts from, and every output the harness plants for a
+    # transaction (freshFundedTxIn, collateral): Imp's root UTxO holds them before the block.
+    before = imp.state
+    planted: dict[Any, Any] = {}
+    plant = imp.add_output
+
+    def add_output(o: Any) -> Any:
+        txin = plant(o)
+        planted[txin] = imp.state.ls_utxo_state.utxos_utxo.un_utxo[txin]
+        return txin
+
+    imp.add_output = add_output  # type: ignore[method-assign]
+    txs: list[bytes] = []
+
+    def submit(tx: bytes) -> bytes:
+        ledger_accepts(imp, tx)
+        txs.append(tx)
+        return tx
+
+    def submit_invalid(tx: bytes) -> None:
+        U.submit_phase2_invalid(imp, tx)
+        txs.append(U.flip_is_valid(tx))
+
+    def produce(script: Any) -> Any:
+        from vibe.cardano.core_types import TxId, TxIn
+
+        o = U.out(U.script_addr(script.hash), 5 * U.ADA, datum_hash=U.hash_data(U.DATUM))
+        return TxIn(TxId(TxImp.tx_id(submit(U.mk(imp, [], outputs=[o])))), 0)
+
+    def spend(script: Any) -> bytes:
+        txin = produce(script)
+        return U.mk(imp, [txin], scripts=[script], datums=[U.DATUM], redeemers=[U.spend(txin)])
+
+    def withdraw(i: int) -> bytes:
+        return U.mk(
+            imp,
+            [],
+            withdrawals={account: 0},
+            scripts=[even],
+            redeemers=[(U.REWARD, 0, PlutusInteger(i), max_ex)],
+        )
+
+    def unregister(i: int, *, refund: int) -> bytes:
+        return U.mk(
+            imp,
+            [],
+            certs=[unreg],
+            refunds=refund,
+            scripts=[even],
+            redeemers=[(U.CERT, 0, PlutusInteger(i), max_ex)],
+        )
+
+    submit_invalid(spend(U.FAILS[lang]))  # notValidatingTx
+    submit(spend(U.SUCCEEDS[lang]))  # validatingTx
+    submit_invalid(U.mint_tx(imp, U.FAILS_NO_DATUM[lang]))  # notValidatingTxWithMint
+    submit(U.mint_tx(imp, U.SUCCEEDS_NO_DATUM[lang]))  # validatingTxWithMint
+    submit_invalid(withdraw(1))  # notValidatingTxWithWithdrawal
+    submit(withdraw(0))  # validatingTxWithWithdrawal
+    submit_invalid(unregister(1, refund=dep))  # notValidatingTxWithCert
+    submit(unregister(0, refund=dep))  # validatingTxWithCert
+    assert len(txs) == 10 and sum(not AlonzoSegWitTx.from_tx_bytes(t).is_valid for t in txs) == 4
+
+    utxo0 = dict(before.ls_utxo_state.utxos_utxo.un_utxo) | planted
+    start = dataclasses.replace(
+        before,
+        ls_utxo_state=dataclasses.replace(before.ls_utxo_state, utxos_utxo=UTxO(utxo0)),
+    )
+    nes = decode_new_epoch_state(bytes.fromhex(META["mempool_start"]["nes_cbor"]))
+    nes = dataclasses.replace(nes, nes_es=dataclasses.replace(nes.nes_es, es_l_state=start))
+    body = mk_alonzo_block_body([AlonzoSegWitTx.from_tx_bytes(t) for t in txs], Version(9))
+    blk = _with_header(
+        dataclasses.replace(blocks[1], block_body=body),
+        body_size=body.size,
+        body_hash=body.hash,
+        slot_no=int(imp.env.ledger_slot_no),
+    )
+    env = BbodyEnv(imp.pparams, nes.nes_es.es_chain_account_state)
+    ctx = TRC(env, BbodyState(start, nes.nes_bcur), PraosBbodySignal(blk))
+    opts = ApplySTSOpts(GLOBAL_ASSERTION_POLICY, VALIDATE_ALL, _DISCARD)
+    res = apply_sts_opts_result(conway.BBODY, opts, ctx, imp.globals)
+    assert res.failures == ()
+    after = res.state.ls.ls_utxo_state.utxos_utxo.un_utxo
+    assert dict(after) == dict(imp.state.ls_utxo_state.utxos_utxo.un_utxo)
