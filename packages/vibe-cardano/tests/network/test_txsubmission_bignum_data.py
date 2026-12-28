@@ -310,9 +310,7 @@ def test_gentx_with_chunked_bignum_data_is_accepted(name: str) -> None:
 
 def test_txid_is_the_hash_of_the_body_slice() -> None:
     """``txIdTx`` (``Shelley/Ledger/Mempool.hs:228-230``): the body's original bytes."""
-    value, _ = run_decoder(
-        decode_node_to_node_gentx, _gentx(_CONWAY, _conway_tx(_SMALL_CHUNKED))
-    )
+    value, _ = run_decoder(decode_node_to_node_gentx, _gentx(_CONWAY, _conway_tx(_SMALL_CHUNKED)))
     assert bytes(value.tx_id) == _blake(_CONWAY_BODY)
     _, bodies, _, _, _, _ = _block_parts()
     for i in range(2):
