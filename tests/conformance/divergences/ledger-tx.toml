@@ -155,7 +155,7 @@ note = "verdict and failure path agree; the BadTranslation payload's EncCBOR (Co
 # kinds whose transactions provide a PlutusV3 script (tx_corpus.PHASE2_KINDS).
 # Haskell's UTXOS collects their scripts with context even after an earlier
 # failure (CollectErrors, Babbage/Rules/Utxos.hs:139-155) and evaluates them when
-# none came before; both wait on m7.4.9b's evaluator. Every other case of the
+# none came before; M7.4.9b's collect and evaluator do both. Every other case of the
 # corpus agrees (test_vibe_matches_haskell).
 
 # --- M7.4.21's gate corpus with the real phase 2 (M7.4.9b): 14 of the 15 phase-2 kinds

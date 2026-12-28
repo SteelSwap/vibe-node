@@ -18,10 +18,12 @@ them).
 library ``MEMPOOL`` (:class:`~vibe.tools.conformance.tx_corpus.CorpusLibrarySink`,
 ``applyTxWithFullValidation``, Shelley/API/Mempool.hs:406-413) over one shard of
 250 cases must give Haskell's stage, TxId and error bytes. The cases of
-:data:`~vibe.tools.conformance.tx_corpus.PHASE2_KINDS` provide a Plutus script;
-collecting and evaluating it is m7.4.9b's (LTX-12), so they are judged apart in
-``test_phase2_kinds_wait_on_m7_4_9b[pv<N>-<kind>]``, strict xfails in
-tests/conformance/divergences/ledger-tx.toml. ``test_vibe_reapply_matches_haskell``
+:data:`~vibe.tools.conformance.tx_corpus.PHASE2_KINDS` provide a Plutus script,
+collected and evaluated by m7.4.9b's UTXOS phase 2 (LTX-12); they are judged apart,
+one kind at a time, in ``test_phase2_kinds_wait_on_m7_4_9b[pv<N>-<kind>]``. All 15
+kinds agree on Haskell's verdict; 14 agree byte for byte and ``plutus_extra_redeemer``
+is a strict xfail in tests/conformance/divergences/ledger-tx.toml until M7.8.10 ports
+its context-error encoder. ``test_vibe_reapply_matches_haskell``
 checks ``reapplyValidatedTx`` and ``reapplyTx`` (Mempool.hs:420-474) against the
 same frozen verdicts.
 """
@@ -271,12 +273,13 @@ def test_vibe_matches_haskell(pv: int, shard: int) -> None:
     ids=[f"pv{pv}-{k}" for pv in PVS for k in sorted(PHASE2)],
 )
 def test_phase2_kinds_wait_on_m7_4_9b(pv: int, kind: str) -> None:
-    """The Plutus kinds: Haskell's verdicts once m7.4.9b collects and evaluates scripts.
+    """The Plutus kinds: Haskell's verdicts and bytes with m7.4.9b's collect and evaluate.
 
-    Every case of the kind is judged. A disagreement on a case that does not stop at the
-    seam is a plain failure; a case that stops there (``NotImplementedError("m7.4.9b")``)
-    makes the whole kind the registered strict xfail, and when none stops and all agree
-    the XPASS tells m7.4.9b to delete the entry.
+    Every case of the kind is judged. A disagreement is a plain failure. A case that
+    still stops at the old phase-2 seam (``NotImplementedError("m7.4.9b")``) fails the
+    kind too; a held encoder's ``NotImplementedError`` (another message) is re-raised,
+    which makes the kind its registered strict xfail, and the XPASS tells the encoder's
+    owner to delete the entry.
     """
     sink = _prepared(pv)
     stopped = 0
