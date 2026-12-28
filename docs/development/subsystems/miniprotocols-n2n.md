@@ -119,9 +119,13 @@ run without limits, as Haskell runs them with `runPeer`
 (ouroboros-consensus `Network/NodeToClient.hs:448-487`).
 
 The chain-sync server always treats its peer as untrusted (`IsNotTrustable`,
-NodeToNode.hs:875-880). The client takes `peer_trustable` from its caller. The
-topology plumbing that sets it is not wired yet, so every peer is untrusted for
-now. The tables are checked against the vendored Haskell sources line by line in
+NodeToNode.hs:875-880). The client takes its time limits from its caller
+(m7.7.8b): `chain_sync_client(..., time_limits=...)` is handed
+`chainSyncTimeouts peerTrustable` by the initiator app (NodeToNode.hs:840), where
+`chainSyncTimeouts` is the `mkApps` argument (NodeToNode.hs:785-787) and the
+node's is `timeLimitsChainSync llrnChainSyncIdleTimeout` (ouroboros-consensus
+`Ouroboros/Consensus/Node.hs:700`). The topology plumbing that sets
+`PeerTrustable` is not wired yet, so every peer is untrusted for now. The tables are checked against the vendored Haskell sources line by line in
 `packages/vibe-cardano/tests/network/test_n2n_driver_limits.py`, which also ports
 the five chain-sync time-limit properties of
 `Cardano.Network.Protocol.ChainSync.Codec.TimeLimits.Test`.
@@ -1503,6 +1507,16 @@ stateDiagram-v2
   seed, and every peer's chain-sync client starts its time-limit draws from
   that seed, so every peer draws the same sequence, as Haskell's
   `chainSyncRng` (`NodeToNode.hs:796`, `:835-837`).
+- **`chainSyncTimeouts` (m7.7.8b).** `mk_initiator_apps` takes
+  `chain_sync_timeouts`, a function from `PeerTrustable` to the chain-sync
+  time limits, as Haskell's `mkApps` takes `chainSyncTimeouts`
+  (`NodeToNode.hs:785-787`). `a_chain_sync_client` applies it to the
+  context's `eic_extra_flags` and hands the result to `chain_sync_client`
+  (`NodeToNode.hs:840`). Without one it is
+  `functools.partial(time_limits_chain_sync, 3373)`, the node's
+  `timeLimitsChainSync llrnChainSyncIdleTimeout` (`Node.hs:700`); tests pass
+  scaled limits there instead of monkeypatching the module, as Haskell's
+  ThreadNet passes `waitForever` limits (`Test/ThreadNet/Network.hs:1118-1119`).
 - **Forge gate 1's feed (Q5(b)).** `max_candidate_head_block_no` reads the
   largest head block number of the current chain-sync candidates, and
   `CandidatePeerTip` gives it in the gate's encoding (`0` for none). It is

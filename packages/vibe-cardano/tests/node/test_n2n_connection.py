@@ -40,6 +40,7 @@ from vibe.cardano.network.chainsync_client_state import (
     ChainSyncState,
     new_chain_sync_client_handle_collection,
 )
+from vibe.cardano.network.chainsync_protocol import ChainSyncStateToken
 from vibe.cardano.network.connection_id import ConnectionId, SockAddrInet
 from vibe.cardano.network.control_message import ControlMessageVar
 from vibe.cardano.network.node_to_node import (
@@ -675,6 +676,63 @@ def test_chain_sync_rng_is_split_once_and_shared_by_every_peer(
         None, mk_initiator_context(ProtocolTemperature.HOT, "x", bundle), "peer 3"
     )
     assert draws["peer 3"] != draws["peer 1"]
+
+
+def test_chain_sync_client_runs_under_chain_sync_timeouts_of_the_peer_trustable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``aChainSyncClient`` runs the driver with ``chainSyncTimeouts peerTrustable`` (NTN:840):
+    the ``mkApps`` argument (NTN:785-787) applied to the context's ``eicExtraFlags``. Without
+    one, ``mk_initiator_apps`` uses the node's ``timeLimitsChainSync llrnChainSyncIdleTimeout``
+    (``Node.hs:700``) with the default 3373 s: no ``StMustReply`` limit for a trustable peer.
+    """
+    got: dict[Any, Any] = {}
+
+    async def client(_cfg: Any, _dyn: Any, ch: Any, *, time_limits: Any, **_k: Any) -> None:
+        got[ch] = time_limits
+
+    @contextlib.asynccontextmanager
+    async def bracket(_handles: Any, _peer: Any) -> Any:
+        yield None
+
+    monkeypatch.setattr(n2n_apps, "chain_sync_client", client)
+    monkeypatch.setattr(n2n_apps, "bracket_chain_sync_client", bracket)
+    monkeypatch.setattr(n2n_apps, "bracket_sync_with_fetch_client", lambda _r, _p, body: body())
+    monkeypatch.setattr(n2n_apps, "default_chain_db_view", lambda _db: None)
+    monkeypatch.setattr(
+        n2n_apps.DynamicEnv, "from_state_view", staticmethod(lambda *_a, **_k: None)
+    )
+    kernel = SimpleNamespace(
+        get_chain_sync_handles=None,
+        get_fetch_client_registry=None,
+        security_param=2,
+        get_chain_db=None,
+        header_checks=None,
+    )
+    asked: list[bool] = []
+
+    def timeouts(peer_trustable: bool) -> Any:
+        asked.append(peer_trustable)
+        return ("limits", peer_trustable)
+
+    apps = n2n_apps.mk_initiator_apps(
+        kernel, mk_codecs=lambda _v: n2n_apps.N2NCodecs(), chain_sync_timeouts=timeouts
+    )  # type: ignore[arg-type]
+    bundle = ControlMessageBundle()
+    for peer, trustable in (("trusted", True), ("untrusted", False)):
+        ctx = mk_initiator_context(ProtocolTemperature.HOT, peer, bundle, peer_trustable=trustable)
+        apps.a_chain_sync_client(None, ctx, peer)
+    assert asked == [True, False]
+    assert got == {"trusted": ("limits", True), "untrusted": ("limits", False)}
+
+    default = n2n_apps.mk_initiator_apps(kernel)  # type: ignore[arg-type]
+    rnd = random.Random(1)
+    trusted, untrusted = default.chain_sync_timeouts(True), default.chain_sync_timeouts(False)
+    idle = ChainSyncStateToken.StIdle
+    must_reply = ChainSyncStateToken.StNextMustReply
+    assert trusted.time_limit_for_state_with_rnd(idle, rnd)[0] == 3373
+    assert trusted.time_limit_for_state_with_rnd(must_reply, rnd)[0] is None
+    assert 601 <= untrusted.time_limit_for_state_with_rnd(must_reply, rnd)[0] <= 911
 
 
 # ---------------------------------------------------------------------------

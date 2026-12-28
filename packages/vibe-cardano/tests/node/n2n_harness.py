@@ -1124,6 +1124,7 @@ class Node:
         *,
         k: int = K,
         pipelining: DiffusionPipeliningSupport = DiffusionPipeliningSupport.DIFFUSION_PIPELINING_OFF,
+        chain_sync_timeouts: Any = None,
     ) -> None:
         self.registry = registry
         self.db = ChainDb(k)
@@ -1150,7 +1151,10 @@ class Node:
             header_matches_block=lambda h, b: hash_body(b.body) == h.body_hash,
             get_header=lambda b: b.header,
         )
-        self.apps = mk_initiator_apps(self.kernel, mk_codecs=test_codecs)
+        # ``chainSyncTimeouts`` of ``mkApps`` (NTN:785-787); ``None`` is the node's.
+        self.apps = mk_initiator_apps(
+            self.kernel, mk_codecs=test_codecs, chain_sync_timeouts=chain_sync_timeouts
+        )
         self.peers: dict[int, Peer] = {}
         registry.fork_linked_thread("ChainDB.addBlockRunner", self.db.add_block_runner)
         start_block_fetch_logic(

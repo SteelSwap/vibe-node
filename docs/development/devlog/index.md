@@ -8,6 +8,9 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-28 — The chain-sync client takes its time limits](2026-12-28-m7-7-8b-chainsync-time-limits.md)** (M7.7.8b, VNODE-496)
+    - `chain_sync_client` takes `time_limits`; `mk_initiator_apps` takes `chain_sync_timeouts`, Haskell's `chainSyncTimeouts` of `mkApps`, applied to the peer's `PeerTrustable`
+    - The `ChainSync kills BlockFetch` test passes its scaled limits instead of monkeypatching
 - **[2026-12-28 — The mux owns its runs, and hands back what they did not read](2026-12-28-m7-7-4d-mux-job-pool-pushback.md)** (M7.7.4d, M7.8.1, VNODE-460)
     - Each mini-protocol run is a job of the mux's pool (`runMiniProtocol`, `withJobPool`): a throw fails the mux, the mux's end cancels the rest
     - At a clean end the run's trailing bytes go back to the front of the ingress queue (`pushBackIngressQueue`), so `82 02 00` and `81 03 ff ff` close the connection as on a Haskell node
