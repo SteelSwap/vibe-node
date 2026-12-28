@@ -54,7 +54,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import pycardano as pc
 import pytest
 
 from vibe.cardano.binary.decoder import decode_full
@@ -314,18 +313,37 @@ def _txin(n: int, ix: int) -> TxIn:
     return TxIn(TxId(bytes([n]) * 32), ix)
 
 
-_ADDR = pc.Address(pc.VerificationKeyHash(bytes(28)), network=pc.Network.TESTNET)
+def _head(major: int, n: int) -> bytes:
+    """A CBOR item head: major type ``major`` with argument ``n``."""
+    if n < 24:
+        return bytes([major << 5 | n])
+    for ai, width in ((24, 1), (25, 2), (26, 4), (27, 8)):
+        if n < 1 << (8 * width):
+            return bytes([major << 5 | ai]) + n.to_bytes(width, "big")
+    raise ValueError(n)
+
+
+def _bstr(b: bytes) -> bytes:
+    return _head(2, len(b)) + b
+
+
+#: An enterprise testnet address (header 0x61) of the all-zero key hash.
+_ADDR = _bstr(b"\x61" + bytes(28))
 
 
 def _out(size: int | None) -> TxOut:
     """A wire output whose PlutusV3 reference script is ``size`` bytes (none for ``None``).
 
-    The block's own outputs reach the fold through ``txouts``/``collOuts`` as in-state
-    compact outputs; :func:`_size` reads either form.
+    Decoded from its Babbage map form (``{0: address, 1: coin, 3: #6.24(script)}``,
+    the script ``[3, bytes]``), so the fork keeps its original bytes. The block's own
+    outputs reach the fold through ``txouts``/``collOuts`` as in-state compact outputs;
+    :func:`_size` reads either form.
     """
-    if size is None:
-        return TxOut(_ADDR, 2_000_000)
-    return TxOut(_ADDR, 2_000_000, script=pc.PlutusV3Script(bytes(size)))
+    fields = [(0, _ADDR), (1, _head(0, 2_000_000))]
+    if size is not None:
+        script = _head(4, 2) + _head(0, 3) + _bstr(bytes(size))
+        fields.append((3, _head(6, 24) + _bstr(script)))
+    return TxOut.from_cbor(_head(5, len(fields)) + b"".join(_head(0, k) + v for k, v in fields))
 
 
 def _tx(
