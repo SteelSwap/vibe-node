@@ -44,8 +44,8 @@
 # (node 1's ImmutableDB and the db-analyser snapshots), load-*.jsonl and
 # haskell-nodes.log; and, between "=== CAPTURE-TAR-BEGIN" and
 # "=== CAPTURE-TAR-END" on the console, the directory without the log as a
-# base64 tar.gz, which `python -m vibe.tools.oracle.chaindb_vectors --run`
-# and `block_vectors --run` adopt.
+# base64 tar.gz, which `python -m vibe.tools.oracle.chaindb_vectors --capture`
+# adopts (the fork fixture, and the ImmutableDB as block_vectors' chain).
 #
 # Every key is the run's own (the environment's generated keys, in its env
 # volume); none is copied out, and the exit trap takes the project down with
