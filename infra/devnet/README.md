@@ -158,6 +158,11 @@ infra/devnet/devnet-run --purpose "m7.7.4b N2N both ways" --duration 80m \
 infra/devnet/devnet-run --purpose "m7.7.8 chain-sync client pcap" --duration 20m \
     -- infra/devnet/scripts/chainsync_pcap.sh
 
+# The M7.7.2 part 1 (NET-2) SDU pcap: a passive battery step beside the N2N
+# soak (see "SDU pcap"); it starts, stops or recreates no service.
+# Re-judge a step folder's capture by hand (no docker):
+DEVNET_LOG_DIR=<step folder> PROJECT=vibe-devnet-x infra/devnet/scripts/sdu_pcap.sh --judge
+
 # The M7.2.11b metrics scrape (PrometheusSimple on 127.0.0.1:12798 in every
 # node's container; Mem.resident against the process's RSS around each scrape,
 # for haskell-node-1 and vibe-node):
@@ -1722,6 +1727,58 @@ printed as a base64 tar between `=== CAPTURE-TAR-BEGIN` and
 are a prefix of its own; `facts.json` itself is not frozen: the adopt copies
 these into `capture.meta.json` and `chain.meta.json`. No key leaves the run.
 
+## SDU pcap (`sdu_pcap.sh`, M7.7.2 part 1)
+
+`scripts/sdu_pcap.sh` checks vibe-node's egress SDU framing to a Haskell
+11.2.4 node (NET-2, part 1; the message over 65,535 bytes is part 2). It is a
+passive battery step that runs in the same group as the N2N soak
+(`n2n_both_ways.sh`). Its tcpdump sidecar is the one in `chainsync_pcap.sh`
+(`vibe-devnet-tcpdump:local`, `--rm`, `NET_RAW` and `NET_ADMIN` only, in
+`haskell-node-1`'s network namespace), but this step does not stop
+`haskell-node-2`. It calls only `docker ps`, `inspect`, `image inspect`, a
+`build` of the sidecar image if it is missing, and `run`/`stop` of its own
+sidecar `<project>-sdupcap`.
+
+| Switch | Default | What it does |
+|---|---|---|
+| (none) | | capture, then judge |
+| `--capture-only` | | capture only; `pass` once `sdu.pcap` is written |
+| `--judge` | | judge the `sdu.pcap` already in `DEVNET_LOG_DIR` again (no docker) |
+| `--build-image` | | build the sidecar image if it is missing. Run this in a setup step, so the capture starts before `vibe-relay` dials |
+| `CAPTURE_S` | 4800 | the longest capture: the soak's `DURATION` of 4500 plus its setup |
+| `UNTIL_STEP` | | stop as soon as the battery step with this name has written its `summary.json` (`$BATTERY_DIR/NN-<name>/`) |
+| `VIBE_SERVICE`, `HS_SERVICE`, `SKIP_SERVICE` | `vibe-relay`, `haskell-node-1`, `haskell-node-2` | the checked sender, the receiver whose namespace is captured, and the peer whose traffic is left out |
+| `PEER_PORT` | 3001 | the receiver's N2N port |
+| `REQUIRE_FULL_SDU` | 1 | with 0, a capture with no 12,288-byte SDU passes, and the count is still reported |
+
+The capture keeps `tcp port 3001 and not host <haskell-node-2>`. The judge is
+`tests/conformance/network_oracle/pcap_sdus.py --src-host <vibe-relay>
+--dst-host <haskell-node-1> --dst-port 3001 --summary`. It splits the
+segments per TCP connection, and a SYN starts a new connection, so redials and
+both dial directions are counted separately. It walks only the connections
+whose SYN is in the capture, each up to its first missing segment, with
+`decodeSDUHeader`'s rules (network-mux `Codec.hs`:70-99). The verdict:
+
+- **fail**: any zero-length SDU, or any SDU over 12,288 bytes (`Bearer.hs`:86);
+- **void**: no connection opened inside the capture, no SDU, the capture
+  could not be read, or, with `REQUIRE_FULL_SDU=1`, no SDU of exactly 12,288
+  bytes. Only a message over the SDU size produces one; the soak carries no
+  transaction load, so its blocks may all be smaller;
+- **pass**: otherwise.
+
+Exit codes: 0 pass, 1 fail, 2 void.
+
+The step folder gets these files:
+
+- `sdu.pcap`: the raw capture. It holds container addresses, so it never leaves the devnet host. tcpdump writes it as root.
+- `sdu_hosts.env`: the two addresses.
+- `sdus.json`: the per-connection report.
+- `summary.json`: carries no addresses.
+- `marks.json`: `CAPTURE_START` and `CAPTURE_END`.
+
+`tests/conformance/network_oracle/test_pcap_sdus_filter.py` tests the
+filter on synthetic pcaps, and tests the step against a fake `docker`.
+
 ## Files
 
 | Path | What it is |
@@ -1734,6 +1791,7 @@ these into `capture.meta.json` and `chain.meta.json`. No key leaves the run.
 | `scripts/init_env.py` | `create-env` plus the profile patches and topology rewrite |
 | `scripts/smoke.sh` | the acceptance smoke check |
 | `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
+| `scripts/sdu_pcap.sh` | the M7.7.2 part 1 SDU pcap: a passive tcpdump sidecar beside the N2N soak and its `pcap_sdus.py` judge (see "SDU pcap") |
 | `scripts/hardfork_pv11.sh`, `scripts/hardfork_pv11_store.py` | the M7.0.12 PV 10 to 11 `HardForkInitiation` scenario and its ledger store step |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
 | `scripts/probe_tip.py` | a stdlib N2N client that prints each node's tip (chain-sync `FindIntersect`) |
