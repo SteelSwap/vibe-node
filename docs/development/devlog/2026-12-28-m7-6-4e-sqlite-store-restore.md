@@ -65,18 +65,24 @@ So `initialize` keeps restoring through the in-memory backend until then.
 
 All the evidence was written by Haskell: the ten db-analyser 11.2.4 snapshots the M7.6.4c
 tests use. `packages/vibe-cardano/tests/storage/ledger_db_snapshots/test_sqlite_restore.py`
-has 55 tests:
+has 56 tests:
 
 - Each snapshot restores to the in-memory restore's table. Every key and value matches, and
   each reads back through the backend's `fromTxOutBytes` as the in-memory `CompactTxOut`.
   The state encodes as the in-memory one, and the label is the snapshot's point.
 - `sqlite_take_snapshot` with suffix `db-analyser` writes the three files db-analyser wrote,
   byte for byte.
-- Every damage case answers exactly what `load_snapshot` answers, and the store's label,
+- Every damage case outside the Conway gov state answers exactly what `load_snapshot`
+  answers, and the store's label,
   UTxO rows and account rows are unchanged afterwards. The cases are L1-L12, a flipped key
   with the original checksum, an off-by-one checksum, truncated or trailing `state` and
   `tables` bytes, an empty `tables`, three `meta` failures, `Origin`, and a missing
   `tables` file (the same `FsError`).
+- Inside the Conway gov state the two restores differ, and one test pins it. With a store
+  the `state` decoder decodes the gov state's pulser `psDRepState`, as Haskell decodes the
+  whole gov state; `load_snapshot` keeps the gov state as one undecoded term. A
+  `drepDelegs` set tagged 259 instead of 258 is `ReadSnapshotFailed` from the store
+  restore (Haskell's `allowTag 258`) and loads in memory.
 - A 60,000-entry table restores with chunk commits every 5,000 rows. Its peak Python
   allocation beyond the input is 4.2 MB, against 33.5 MB for the in-memory restore. A
   checksum mismatch at the end discards a staging file that already holds committed
@@ -90,6 +96,7 @@ has 55 tests:
 | Issue | Fix |
 |---|---|
 | The flipped-key case first restored successfully: `write_case` recomputes the checksum over the damaged bytes by default. | The case passes the original snapshot's checksum, so only the data changed. |
+| Review found the module and these docs claiming the store restore answers every snapshot as `load_snapshot`. That is false inside the Conway gov state: the store path decodes `psDRepState`, the in-memory path keeps the gov state undecoded. A tag-259 `drepDelegs` set loads in memory and fails here; a random byte-flip fuzz (1 to 3 flips, 1,500 cases) gave 20 cases where both fail with different texts. | The store path is the one that fails where Haskell fails, so the code stays. The claims are narrowed to what was tested, the storage gap entry records the difference, and a test pins the tag-259 case as the known in-memory laxity (the held row on typing the gov state at load). |
 | The restore's peak memory still grew with the table: 6.5 MB at 30,000 entries, 9.7 MB at 60,000. `tracemalloc` traced the growth to cbor2's `CBORTokenReader`, which copies a mapped input onto the heap (an 8 MB `mmap` allocates 8 MB). | This one is outside this module, and the in-memory restore makes the same copy. The test now compares the memory beyond the input's bytes, and the copy is reported as a finding. Note that `load.release_behind` cannot drop pages the reader has already copied. |
 
 Still pending: the store backend's `openStateRefFromSnapshot` and `snapshotManager`, which

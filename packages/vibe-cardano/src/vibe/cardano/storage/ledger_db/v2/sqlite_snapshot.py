@@ -53,17 +53,29 @@ cbor2's ``CBORTokenReader`` copies a mapped input onto the heap (measured: an
 8 MB ``mmap`` allocates 8 MB), so the file's bytes are held once while it is
 decoded, whatever the path; that is the decoder's, not this module's.
 
-**Failure equivalence.** The decoders are the in-memory restore's: the
-``state`` decoder of the Cardano codec with a store
-(``read_disk_ext_ledger_state(d, store)``), and the Cardano
-``decodeTablesWithHint`` read entry by entry
+**Failures.** The checks, their order and the ``SnapshotFailure`` classes are
+:func:`~vibe.cardano.storage.ledger_db.snapshots.load_snapshot`'s, and a missing
+``state`` or ``tables`` file raises the same ``FsError``. The ``tables`` decoder
+is the in-memory restore's, read entry by entry
 (:func:`~vibe.cardano.consensus.shelley.snapshot_codec.stream_tables_with_hint`,
-the same arms, version gates and messages as ``read_tables_with_hint``).
+the same arms, version gates and messages as ``read_tables_with_hint``), and
 ``readIncremental``'s chunk rule (``TrailingBytes`` only inside the chunk the
 decoder ended in) is :func:`~vibe.cardano.storage.ledger_db.snapshots._read_incremental_over`'s.
-So the restore answers every snapshot with the same ``SnapshotFailure`` as
-:func:`~vibe.cardano.storage.ledger_db.snapshots.load_snapshot`, and a missing
-``state`` or ``tables`` file raises the same ``FsError``.
+The ``state`` decoder is the Cardano codec's *with a store*
+(``read_disk_ext_ledger_state(d, store)``), and that is not the in-memory
+restore's decode: with a store the Conway gov state's record headers are
+checked and its pulser's ``psDRepState`` is decoded into the store
+(``dec_gov_state_into_store``), as Haskell decodes the whole gov state, while
+``load_snapshot`` keeps the gov state as one undecoded term
+(``UndecodedGovState``). So a snapshot whose gov state is well-formed CBOR but
+not a valid ``ConwayGovState`` there (a ``drepDelegs`` set tagged 259, say)
+loads in memory and is ``ReadSnapshotFailed`` here, as in Haskell
+(``allowTag``, cardano-ledger-binary ``Decoding/Decoder.hs:1338-1345``); and
+damage inside the gov state that both paths refuse can be reported at a
+different offset with a different text. Every other damage case tested
+(``test_sqlite_restore.py``) answers exactly as ``load_snapshot``; the
+in-memory laxity waits for the held milestones row on typing the Conway gov
+state at load.
 
 What is not here: the layered table handle that would put this store under
 the LedgerDB (``Resources.open_state_ref_from_snapshot`` and

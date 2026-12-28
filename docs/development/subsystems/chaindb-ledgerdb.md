@@ -396,7 +396,15 @@ files db-analyser wrote. Every damaged snapshot (L1-L12, a flipped key and an of
 checksum found after the last row, truncated or trailing `state` and `tables` bytes, an
 empty `tables`, `meta` failures, a legacy file, `Origin`, a missing `tables` file's
 `FsError`) answers exactly what `load_snapshot` answers and leaves the label, the UTxO
-rows and the account rows as they were. Not here: the store backend's
+rows and the account rows as they were. The one place the two restores differ is the
+Conway gov state: with a store the `state` decoder checks its record headers and decodes
+its pulser's `psDRepState` into the store, as Haskell decodes the whole `ConwayGovState`,
+while `load_snapshot` keeps it as one undecoded term. So a `drepDelegs` set tagged 259
+(well-formed CBOR) is `ReadSnapshotFailed` from the store restore, as from Haskell's
+`allowTag 258`, and loads in memory (pinned by
+`test_a_bad_set_tag_in_the_gov_state_fails_the_store_restore_only`); damage there that
+both refuse can carry a different offset and text. The in-memory laxity waits for the held
+row on typing the Conway gov state at load. Not here: the store backend's
 `openStateRefFromSnapshot` and `snapshotManager` need the layered table handle, so
 `initialize` still restores through the in-memory backend until then
 ([storage gap](../../specs/gaps/storage.md#storage-ledgerdb-the-sqlite-store-backend-restores-a-snapshot-but-initialize-does-not-use-it-yet)).
