@@ -10,7 +10,10 @@ the thread bodies are stubs. Files written to ``<out>``:
 * ``closing``: ``close()`` started;
 * ``closed``: written when ``close()`` ends, saying whether ``clean`` existed then;
 * ``idle-stopped``: the idle thread saw the shutdown event;
-* ``crash-at``: wall-clock time just before a crashing thread raises.
+* ``crash-at``: wall-clock time just before a crashing thread raises;
+* ``lock-refused-after``: seconds from this process's lock attempt
+  (``with_lock_db``) to its ``DbLocked``, so the lock-retry span is measured
+  without the process's start-up and exit.
 
 ``mode``: ``idle`` (run until a signal), ``crash`` (a linked thread raises
 ``RuntimeError``), ``corrupt`` (a linked thread raises ``ChainDbFailure``),
@@ -31,6 +34,7 @@ is written just before).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import json
 import logging
@@ -38,8 +42,11 @@ import signal
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
+from vibe.cardano.node import run as node_run
+from vibe.cardano.node.db_lock import DbLocked
 from vibe.cardano.node.run import ChainDbArgs, NodeThreads, run_shell
 from vibe.cardano.storage.chain_db.api import ChainDbFailure
 from vibe.cardano.storage.fs.api import FsError, MountPoint, mk_fs_path
@@ -132,6 +139,20 @@ def main() -> None:
 
         return StubChainDB(), start
 
+    production_lock = node_run.with_lock_db
+
+    @contextlib.contextmanager
+    def timed_lock(mount_point: MountPoint) -> Iterator[None]:
+        with contextlib.ExitStack() as stack:
+            started = time.monotonic()
+            try:
+                stack.enter_context(production_lock(mount_point))
+            except DbLocked:
+                (out / "lock-refused-after").write_text(repr(time.monotonic() - started))
+                raise
+            yield
+
+    node_run.with_lock_db = timed_lock
     run_shell(db, magic, ChainDbArgs(), open_chain_db)
 
 

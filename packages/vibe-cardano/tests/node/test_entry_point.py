@@ -23,7 +23,6 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[NodeConfig]:
     import vibe.cardano.node.run as run_module
 
     monkeypatch.setattr(run_module, "run_node", calls.append)
-    monkeypatch.delenv("VIBE_MITHRIL_SNAPSHOT_PATH", raising=False)
     return calls
 
 

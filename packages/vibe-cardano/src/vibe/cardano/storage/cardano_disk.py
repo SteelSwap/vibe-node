@@ -12,10 +12,14 @@ disk encoding ``[tag, era_block]`` with the existing token-level CBOR reader
 (:class:`~vibe.cardano.binary.decoder.VersionedDecoder`) at the era's
 ``eraProtVerLow``, keeps the block's original bytes, finds the header's extent
 and reads the three header fields storage needs (block number, slot, previous
-hash). The other header fields and the body are skipped as well-formed CBOR
-terms, not decoded, so a block the era decoder would reject still decodes
-here instead of raising Haskell's ``ParseError`` (recorded in
-``docs/specs/gaps/storage.md``).
+hash). A Shelley-based block (disk tag 2 to 7) is first decoded in full by
+Haskell's decoder (``decodeDiskHfcBlock``: the M7.1.7 strict codec, each era's
+decoder at its ``eraProtVerLow``), so it is refused exactly when, and where,
+Haskell's ``decodeDisk`` refuses it (VNODE-763: the body used to be skipped
+by cborg ``decodeTerm``'s rules, which refuse a Plutus bignum over a chunked
+byte string that the era decoder reads, so ``ValidateAllChunks`` truncated a
+valid preview chunk). The header's other fields are skipped by
+``decodeTerm``'s rules, which every Shelley-based header field satisfies.
 
 A Byron block (disk tag 0 or 1) is decoded in full by Byron's own decoders
 (:mod:`vibe.cardano.consensus.byron.serialisation`, m7.2.13a) with the Byron
@@ -46,6 +50,7 @@ from vibe.cardano.binary.decoding import (
     DecoderErrorDeserialiseFailure,
     DecoderErrorUnknownTag,
     TokenType,
+    Version,
 )
 from vibe.cardano.binary.term import decode_term
 from vibe.cardano.consensus.hardfork.cardano.eras import (
@@ -184,7 +189,46 @@ class CardanoDiskBlock:
 
 
 def _skip(d: Decoder) -> None:
+    """One header field, unbuilt, by cborg ``decodeTerm``'s rules.
+
+    Only for header fields: a Shelley-based header holds words of at most 64
+    bits, definite byte strings and arrays, which ``decodeTerm`` accepts. It
+    is not a block-body skip: ``decodeTerm`` refuses a bignum over a chunked
+    byte string, which a Plutus datum may hold (VNODE-763).
+    """
     decode_term(d, build=False)  # type: ignore[arg-type]
+
+
+_strict_ready = False
+
+
+def _decode_like_haskell(raw: bytes) -> None:
+    """Haskell's verdict on a Shelley-based block: ``decodeDiskHfcBlock`` in full.
+
+    The envelope, then the era's own block decoder at its ``eraProtVerLow``
+    (:func:`~vibe.cardano.serialization.cardano_block.decode_disk_block_strict`,
+    M7.1.7), so a block is refused exactly when, and where, Haskell's
+    ``decodeDisk`` refuses it, with its error. The value is not kept: the
+    stores need only the bytes and the header fields.
+
+    Raises:
+        DecoderError: Haskell's decoder fails (the chunk and block-file
+            parsers truncate there, as ``BlockReadErr``/``ChunkErrRead``).
+        AlignedValidFlagsError: an Alonzo-family body Haskell's decoder
+            throws on (``ErrorCall`` out of ``decodeDisk``), under any
+            validation policy.
+    """
+    global _strict_ready
+    from vibe.cardano.serialization import cardano_block as cb
+
+    if not _strict_ready:
+        # The ledger's era decoders (idempotent); a contract module imports
+        # only contracts at import time (tests/contracts/test_api_layering.py).
+        from vibe.cardano.ledger.eras import block as lb
+
+        lb.register_block_decoders()
+        _strict_ready = True
+    decode_full(Version(0), "CardanoBlock", cb.decode_disk_block_strict, raw)
 
 
 def _decode_header(d: Decoder, disk_tag: int, data: bytes) -> CardanoDiskHeader:
@@ -301,12 +345,25 @@ def decode_cardano_disk_block(
         if tag in (0, 1):
             assert epoch_slots is not None
             return _byron_block(d, tag, raw, epoch_slots)
-        n_items = d.decode_list_len()
+        # Definite or indefinite, as the era decoder accepts (its block is a
+        # decodeRecordNamed list; the block_indefinite rows of
+        # block_body.oracle.jsonl decode in Haskell).
+        n_items = d.decode_list_len_or_indef()
         header_offset = d.offset()
         header = _decode_header(d, tag, raw)
-        for _ in range(n_items - 1):
-            _skip(d)
+        # The body items' extent only: _decode_like_haskell has judged them.
+        if n_items is None:
+            while not d.decode_break_or():
+                d.skip_well_formed()  # type: ignore[attr-defined]
+        else:
+            for _ in range(n_items - 1):
+                d.skip_well_formed()  # type: ignore[attr-defined]
         return CardanoDiskBlock(raw, header, header_offset)
+
+    if len(raw) > 1 and raw[0] == 0x82 and 2 <= raw[1] <= 7:
+        # A Shelley-based block, by the envelope Haskell writes (a 2-list,
+        # then the tag as one byte, encodeDiskHfcBlock, N:159-180).
+        _decode_like_haskell(raw)
 
     # Each era decodes at its own eraProtVerLow; the tag is the second byte
     # of a well-formed envelope (an ill-formed one fails in ``block``).

@@ -1,5 +1,5 @@
-"""Synthetic Cardano disk blocks and a VolatileDB to put them in, for the
-tests of the pre-M7 ChainDB (``vibe.cardano.storage.chaindb``).
+"""Synthetic Cardano disk blocks and the ImmutableDB and VolatileDB to put
+them in, for the tests of the pre-M7 ChainDB (``vibe.cardano.storage.chaindb``).
 
 The ChainDB stores what it is given in the Haskell-format VolatileDB
 (:mod:`vibe.cardano.storage.volatile_db`), which decodes every block and
@@ -24,10 +24,26 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from vibe.cardano.consensus.block.real_point import RealPoint
+from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
-from vibe.cardano.storage.fs.api import MountPoint
+from vibe.cardano.storage.fs.api import AllowExisting, MountPoint, mk_fs_path
 from vibe.cardano.storage.fs.io import io_has_fs
+from vibe.cardano.storage.immutable_db.api import BlockComponent
+from vibe.cardano.storage.immutable_db.cardano_codec import CardanoImmutableCodec
+from vibe.cardano.storage.immutable_db.chunks import simple_chunk_info
+from vibe.cardano.storage.immutable_db.impl import (
+    DEFAULT_CACHE_CONFIG,
+    ImmutableDbArgs,
+    ImmutableDBImpl,
+    integrity_unavailable,
+)
+from vibe.cardano.storage.immutable_db.impl import open_db as open_imm_db
+from vibe.cardano.storage.immutable_db.index import cached_index
+from vibe.cardano.storage.immutable_db.state import DbOpen, ImmutableDBEnv, mk_open_state
+from vibe.cardano.storage.immutable_db.types import ValidationPolicy
+from vibe.cardano.storage.immutable_db.util import db_files_on_disk
 from vibe.cardano.storage.volatile_db.cardano_codec import CardanoVolatileCodec
 from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs, VolatileDBImpl, open_db
 from vibe.cardano.storage.volatile_db.types import BlocksPerFile, mk_blocks_per_file
@@ -38,7 +54,10 @@ __all__ = [
     "SynthBlock",
     "add",
     "add_inline",
+    "immutable_raw_block",
+    "open_immutable_db",
     "open_volatile_db",
+    "filler_body_items",
     "synth_block",
     "synth_chain",
 ]
@@ -55,6 +74,27 @@ def _bytes(n: int, *parts: object) -> bytes:
         out += hashlib.blake2b(seed + i.to_bytes(2), digest_size=64).digest()
         i += 1
     return out[:n]
+
+
+def filler_body_items(filler: int) -> list[Any]:
+    """The four body items of a Conway block that Haskell's era decoder reads,
+    with about ``filler`` bytes in them: ``[tx_bodies, witnesses, auxiliary_data,
+    invalid_txs]``.
+
+    With ``filler`` 0 the block has no transactions. Otherwise it has one
+    minimal transaction body (one input, no outputs, fee 0) whose metadata
+    (label 0) is a list of byte strings of at most 64 bytes holding the
+    filler, so the block decodes as the stores now decode it: in full, by
+    ``decodeDiskHfcBlock`` (VNODE-763). It is not valid for the ledger, and
+    the header's body hash does not match it.
+    """
+    if not filler:
+        return [[], [], {}, []]
+    chunks = [b"\x00" * 64] * (filler // 64)
+    if filler % 64:
+        chunks.append(b"\x00" * (filler % 64))
+    tx = {0: [[b"\x00" * 32, 0]], 1: [], 2: 0}
+    return [[tx], [{}], {0: {0: chunks}}, []]
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,9 +149,11 @@ def synth_block(
     """A Conway-shaped disk block at ``slot`` with ``block_no`` after ``prev_hash``.
 
     ``vrf_output`` defaults to 64 bytes derived from the other arguments;
-    ``b""`` writes ``null`` in its place, a header with no usable VRF output.
+    ``b""`` writes an empty output, a header with no usable VRF output that
+    Haskell's decoder still reads (``OutputVRF`` is any byte string).
     ``salt`` makes otherwise equal blocks (siblings at one slot) distinct;
-    ``filler`` adds that many bytes to the transaction bodies.
+    ``filler`` adds about that many bytes to the body
+    (:func:`filler_body_items`).
     """
     prev = None if prev_hash is None or prev_hash == ZERO_HASH else prev_hash
     vrf = vrf_output if vrf_output is not None else _bytes(64, "vrf", slot, block_no, prev, salt)
@@ -123,14 +165,14 @@ def synth_block(
         prev,
         _bytes(32, "issuer", salt),
         _bytes(32, "vrf_vkey", salt),
-        [vrf or None, _bytes(80, "proof", slot, block_no, prev, salt)],
+        [vrf, _bytes(80, "proof", slot, block_no, prev, salt)],
         filler,
         _bytes(32, "body", slot, block_no, salt),
         [_bytes(32, "hot", salt), 0, 0, _bytes(64, "sigma", salt)],
         [10, 0],
     ]
     header = [body, _bytes(448, "kes", slot, block_no, prev, salt)]
-    raw = legacy_cbor.dumps([7, [header, [b"\x00" * filler] if filler else [], [], {}, []]])
+    raw = legacy_cbor.dumps([7, [header, *filler_body_items(filler)]])
     blk = decode_cardano_disk_block(raw)
     return SynthBlock(
         hash=blk.header.hash,
@@ -204,3 +246,70 @@ def open_volatile_db(
             **kwargs,
         )
     )
+
+
+def open_immutable_db(
+    directory: Path | None = None,
+    *,
+    chunk_size: int = 100,
+    first_chunk: int | None = None,
+    validation_policy: ValidationPolicy = ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK,
+    tracer: Callable[[Any], None] | None = None,
+) -> ImmutableDBImpl[Any, Any]:
+    """The Haskell-format ImmutableDB with the Cardano codec, opened (and
+    validated) in ``directory`` on the real file system, or in memory
+    (:class:`SimHasFS`) when ``None``.
+
+    Chunks of ``chunk_size`` slots (``simpleChunkInfo``; a node uses 10·k),
+    the default fail-closed integrity check (validation keeps the blocks
+    whose CRC matches) and no cache-expiry thread.
+
+    ``first_chunk``: when the directory holds no chunk file yet, start the
+    empty DB writing chunk ``first_chunk`` instead of chunk 0, as
+    ``validateAndReopen``'s last step does for a tip in that chunk
+    (Impl/Validation.hs:96-123), without validation. A test that appends
+    preview blocks (slot 131 million, chunk 30380) to an empty DB then does
+    not create the 30,380 empty chunk triples before them, which the first
+    append would write (``startNewChunk`` per skipped chunk, Impl.hs:533-539)
+    and which a real, Mithril-restored database already has. Once the
+    directory holds a chunk file, the DB is opened with :func:`open_db` and
+    validated as usual.
+    """
+    has_fs: Any = SimHasFS() if directory is None else io_has_fs(MountPoint(str(directory)))
+    chunk_info = simple_chunk_info(chunk_size)
+    codec = CardanoImmutableCodec()
+    if first_chunk is not None:
+        has_fs.create_directory_if_missing(True, mk_fs_path([]))
+        chunk_files, _, _ = db_files_on_disk(has_fs.list_directory(mk_fs_path([])))
+        if not chunk_files:
+            index = cached_index(has_fs, None, DEFAULT_CACHE_CONFIG, chunk_info, first_chunk)
+            ost = mk_open_state(has_fs, index, first_chunk, ORIGIN, AllowExisting.MUST_BE_NEW)
+            return ImmutableDBImpl(
+                ImmutableDBEnv(
+                    has_fs=has_fs,
+                    internal_state=DbOpen(ost),
+                    check_integrity=integrity_unavailable,
+                    chunk_info=chunk_info,
+                    tracer=tracer,
+                    cache_config=DEFAULT_CACHE_CONFIG,
+                    codec_config=codec,
+                )
+            )
+    return open_imm_db(
+        ImmutableDbArgs(
+            has_fs=has_fs,
+            chunk_info=chunk_info,
+            codec_config=codec,
+            tracer=tracer,
+            validation_policy=validation_policy,
+            spawn=None,
+        )
+    )
+
+
+def immutable_raw_block(immutable_db: Any, slot: int, block_hash: bytes) -> bytes | None:
+    """The bytes of the ImmutableDB block at ``(slot, block_hash)``, or ``None``."""
+    got = immutable_db.get_block_component(
+        BlockComponent.GET_RAW_BLOCK, RealPoint(slot, block_hash)
+    )
+    return got if isinstance(got, bytes) else None

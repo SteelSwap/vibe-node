@@ -17,18 +17,23 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.storage.chaindb import ChainDB
-from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.immutable_db.api import BlockComponent
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.testing.chain_blocks import add_inline, open_volatile_db, synth_block
+from vibe.cardano.testing.chain_blocks import (
+    add_inline,
+    open_immutable_db,
+    open_volatile_db,
+    synth_block,
+)
 
 K = 2
 N_BLOCKS = 30
 
 
 def test_first_block_of_a_chain_from_genesis_reaches_the_immutable_db(tmp_path: Path) -> None:
-    imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=432_000)
+    imm = open_immutable_db(tmp_path / "immutable")
     # One block per file: a copied block's file is collected at once, so a
     # block found nowhere was not copied.
     vol = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
@@ -42,35 +47,29 @@ def test_first_block_of_a_chain_from_genesis_reaches_the_immutable_db(tmp_path: 
         blocks.append(blk)
         prev = blk.hash
 
-    async def in_immutable(h: bytes) -> bool:
-        return await imm.get_block(h) is not None
+    def in_immutable(b) -> bool:
+        found = imm.get_block_component(BlockComponent.GET_RAW_BLOCK, RealPoint(b.slot, b.hash))
+        return isinstance(found, bytes)
 
     def in_volatile(h: bytes) -> bool:
         return vol.get_block_component(BlockComponent.GET_RAW_BLOCK, h) is not None
 
     first = blocks[0]
-    assert asyncio.run(in_immutable(first.hash)), "block 0 was never copied to the ImmutableDB"
-    lost = [
-        b.block_no
-        for b in blocks
-        if not asyncio.run(in_immutable(b.hash)) and not in_volatile(b.hash)
-    ]
+    assert in_immutable(first), "block 0 was never copied to the ImmutableDB"
+    lost = [b.block_no for b in blocks if not in_immutable(b) and not in_volatile(b.hash)]
     assert lost == []
     # Everything but the newest k blocks is in the ImmutableDB.
-    copied = [b.block_no for b in blocks if asyncio.run(in_immutable(b.hash))]
+    copied = [b.block_no for b in blocks if in_immutable(b)]
     assert copied == list(range(N_BLOCKS - K))
     chain_db.close()
 
 
-def _stored(imm: ImmutableDB, vol, blocks) -> tuple[list[int], list[int]]:
+def _stored(imm, vol, blocks) -> tuple[list[int], list[int]]:
     """The block numbers of ``blocks`` in the ImmutableDB, and those in neither DB."""
-
-    async def in_immutable(h: bytes) -> bool:
-        return await imm.get_block(h) is not None
-
     copied, lost = [], []
     for b in blocks:
-        if asyncio.run(in_immutable(b.hash)):
+        found = imm.get_block_component(BlockComponent.GET_RAW_BLOCK, RealPoint(b.slot, b.hash))
+        if isinstance(found, bytes):
             copied.append(b.block_no)
         elif vol.get_block_component(BlockComponent.GET_RAW_BLOCK, b.hash) is None:
             lost.append(b.block_no)
@@ -82,7 +81,7 @@ def test_chain_of_k_plus_one_blocks_copies_exactly_block_0(tmp_path: Path) -> No
     (copyToImmutableDB's nbToCopy is the chain's length minus its volatile
     suffix of k blocks).
     """
-    imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=432_000)
+    imm = open_immutable_db(tmp_path / "immutable")
     vol = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
     chain_db = ChainDB(imm, vol, LedgerDB(k=K), k=K)
     blocks, prev = [], None
@@ -101,7 +100,7 @@ def test_restart_after_a_copy_whose_gc_never_ran(tmp_path: Path) -> None:
     still holds them. Copying resumes after the ImmutableDB tip, with no
     block lost or skipped and none copied twice.
     """
-    imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=432_000)
+    imm = open_immutable_db(tmp_path / "immutable")
     vol = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
     vol.garbage_collect = lambda slot_no: None  # the kill lands before every GC
     chain_db = ChainDB(imm, vol, LedgerDB(k=K), k=K)
@@ -112,9 +111,9 @@ def test_restart_after_a_copy_whose_gc_never_ran(tmp_path: Path) -> None:
         blocks.append(blk)
         prev = blk.hash
     assert _stored(imm, vol, blocks) == (list(range(10 - K)), [])
-    imm.close()  # nothing else is flushed: the process is gone
+    imm.close_db()  # nothing else is flushed: the process is gone
 
-    imm2 = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=432_000)
+    imm2 = open_immutable_db(tmp_path / "immutable")
     vol2 = open_volatile_db(tmp_path / "volatile", max_blocks_per_file=1)
     chain_db2 = ChainDB(imm2, vol2, LedgerDB(k=K), k=K)
     asyncio.run(chain_db2.initial_chain_selection())
@@ -127,5 +126,5 @@ def test_restart_after_a_copy_whose_gc_never_ran(tmp_path: Path) -> None:
     assert lost == []
     assert copied == list(range(25 - K))
     # Each block once, in slot order: the ImmutableDB tip is the newest copied.
-    assert imm2.get_tip_slot() == blocks[25 - K - 1].slot
+    assert imm2.get_tip().slot_no == blocks[25 - K - 1].slot
     chain_db2.close()

@@ -41,6 +41,9 @@ from pathlib import Path
 SLOTS_PER_KES_PERIOD = 129_600
 EPOCH_LENGTH = 86_400
 ACTIVE_SLOT_COEFF = 0.05
+#: The ImmutableDB's chunk size (preview's 10k) and the fixture chain's first chunk.
+IMM_CHUNK_SIZE = 4320
+IMM_FIRST_CHUNK = 30380
 #: The initial nonce of the test chain (any 32 bytes).
 GENESIS_SEED = bytes(range(32))
 
@@ -68,10 +71,14 @@ async def open_storage(base: Path, k: int):
         _restore_selected_chain,
     )
     from vibe.cardano.storage.chaindb import ADD_BLOCK_TRACE_ENV, ChainDB, log_add_block_event
-    from vibe.cardano.storage.immutable import ImmutableDB
     from vibe.cardano.storage.ledger import LedgerDB
+    from vibe.cardano.testing.chain_blocks import open_immutable_db
 
-    immutable_db = ImmutableDB(base_dir=base / "immutable", epoch_size=EPOCH_LENGTH)
+    # Preview's chunk size (10k); an empty DB starts at the fixture's first
+    # chunk, as a Mithril-restored one already holds the chunks before it.
+    immutable_db = open_immutable_db(
+        base / "immutable", chunk_size=IMM_CHUNK_SIZE, first_chunk=IMM_FIRST_CHUNK
+    )
     volatile_db = _open_volatile_db(base / "volatile", SLOTS_PER_KES_PERIOD)
     tracer = log_add_block_event if os.environ.get(ADD_BLOCK_TRACE_ENV) == "1" else None
     chain_db = ChainDB(

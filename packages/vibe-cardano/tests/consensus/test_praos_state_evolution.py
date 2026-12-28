@@ -261,11 +261,10 @@ class TestChainDBPublishBoundary:
 
     def _build_chaindb(self, tmp_path):
         from vibe.cardano.storage.chaindb import ChainDB
-        from vibe.cardano.storage.immutable import ImmutableDB
         from vibe.cardano.storage.ledger import LedgerDB
-        from vibe.cardano.testing.chain_blocks import open_volatile_db
+        from vibe.cardano.testing.chain_blocks import open_immutable_db, open_volatile_db
 
-        immutable = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=100)
+        immutable = open_immutable_db(tmp_path / "immutable")
         volatile = open_volatile_db()
         ledger = LedgerDB(k=SECURITY_PARAM)
         chain_db = ChainDB(

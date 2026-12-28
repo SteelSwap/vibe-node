@@ -24,7 +24,9 @@ state; :func:`run_local_state_query_server_peer` is the one loop that
 awaits the client's message (the state's ``Await``), updates the protocol
 state ``State`` as the ``Await`` does (``StateAcquiring``, ``StateQuerying
 query``, ``StateIdle``, ``StateDone``), runs the handler (the ``Effect``), and
-sends what the handler answers (the ``Yield``) encoded in that protocol state.
+sends what the handler answers (the ``Yield``) encoded in that protocol state
+(a ``SendMsgResult`` with ``encode_in`` is encoded through it, off the loop;
+vibe-only, see :class:`SendMsgResult`).
 A decode failure, a closed channel, or an exception from a handler
 propagates: the connection is torn down, as the Haskell mux does with an
 exception from a mini-protocol thread.
@@ -138,10 +140,19 @@ class SendMsgResult(Generic[A]):
     """``StQuerying``: the answer, then back to acquired.
 
     Haskell: ``SendMsgResult`` (Server.hs:83-87).
+
+    ``encode_in`` is vibe-only: when set, the peer runs the ``MsgResult``'s
+    ``encode f msg`` through it (it gets the encoding as a thunk and returns
+    the bytes) instead of on the loop that runs the peer. The consensus server
+    sets it for the traversing queries, whose result is the whole UTxO, so the
+    O(UTxO) encoding runs on a worker thread as their table read does (gap
+    entry "LocalStateQuery answers the traversing queries on a worker
+    thread"). The bytes are the same either way.
     """
 
     result: Any
     next: ServerStAcquired[A]
+    encode_in: Callable[[Callable[[], bytes]], Awaitable[bytes]] | None = None
 
 
 type ServerStQuerying[A] = SendMsgResult[A]
@@ -202,8 +213,16 @@ async def run_local_state_query_server_peer(
             raise ProtocolError(f"LocalStateQuery: {len(rest)} bytes after one message")
         return msg
 
-    async def yield_msg(f: State, msg: object) -> None:
-        await channel.send(codec.encode(f, msg))  # type: ignore[attr-defined]
+    async def yield_msg(
+        f: State,
+        msg: object,
+        encode_in: Callable[[Callable[[], bytes]], Awaitable[bytes]] | None = None,
+    ) -> None:
+        if encode_in is None:
+            data = codec.encode(f, msg)
+        else:  # vibe-only: the encoding off this loop (SendMsgResult.encode_in)
+            data = await encode_in(lambda: codec.encode(f, msg))
+        await channel.send(data)  # type: ignore[attr-defined]
 
     idle: ServerStIdle[A] = await server.run_local_state_query_server()
     while True:
@@ -238,7 +257,7 @@ async def run_local_state_query_server_peer(
 async def _serve_acquired(
     acquired: ServerStAcquired[A],
     await_msg: Callable[[LocalStateQueryState, State], Awaitable[object]],
-    yield_msg: Callable[[State, object], Awaitable[None]],
+    yield_msg: Callable[..., Awaitable[None]],
 ) -> ServerStIdle[A] | ServerStAcquiring[A]:
     """``handleStAcquired``/``handleStQuerying`` (Server.hs:124-146) until a re-acquire or a release."""
     while True:
@@ -249,7 +268,7 @@ async def _serve_acquired(
                 querying = await acquired.recv_msg_query(query)
                 if not isinstance(querying, SendMsgResult):
                     raise TypeError(f"not a ServerStQuerying: {querying!r}")
-                await yield_msg(f, MsgResult(querying.result))
+                await yield_msg(f, MsgResult(querying.result), querying.encode_in)
                 acquired = querying.next
             case MsgReAcquire(target=target):
                 return await acquired.recv_msg_re_acquire(target)

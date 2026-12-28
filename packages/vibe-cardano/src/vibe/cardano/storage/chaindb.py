@@ -56,8 +56,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.consensus.hardfork.cardano.eras import (
-    ByronBlockNotSupported,
     CardanoEra,
     UnknownBlockTag,
     UnsupportedEra,
@@ -69,13 +69,23 @@ from vibe.cardano.consensus.shelley.select_view_bridge import (
     compare_block_views,
     prefer_block_view,
 )
-from vibe.cardano.network.block import GENESIS_HASH, NO_MAX_SLOT_NO, BlockHash, ChainHash
+from vibe.cardano.network.block import GENESIS_HASH, NO_MAX_SLOT_NO, BlockHash, ChainHash, Origin
 from vibe.cardano.node.exit import is_storage_failure as _is_storage_failure
 from vibe.cardano.serialization.block import decode_block_header_raw
 
 from .cardano_disk import CardanoNestedCtxt, decode_cardano_disk_block
-from .immutable import ImmutableDB
-from .immutable_db.api import BlockComponent, tuple_component
+from .immutable_db.api import (
+    BlockComponent,
+    EmptySlot,
+    ImmutableDB,
+    IteratorExhausted,
+    NewerThanTip,
+    StreamFromInclusive,
+    StreamToInclusive,
+    WrongHash,
+    has_block,
+    tuple_component,
+)
 from .ledger import LedgerDB
 from .ledger_seq import LedgerSeq, compute_retention_window
 from .volatile_db.api import BlockInfo, VolatileDB
@@ -114,6 +124,16 @@ def _prev_bytes(info: BlockInfo) -> bytes:
 def _chain_hash(block_hash: bytes) -> ChainHash:
     """The ``ChainHash`` the VolatileDB's successor index is keyed by."""
     return GENESIS_HASH if block_hash == _ZERO_HASH else BlockHash(block_hash)
+
+
+def _immutable_tip(immutable_db: Any) -> Any:
+    """The ImmutableDB tip, a :class:`~.immutable_db.api.Tip`, or ``None``
+    for an empty ImmutableDB.
+
+    Haskell: ``ImmutableDB.getTip`` (ImmutableDB/API.hs:467-470).
+    """
+    tip = immutable_db.get_tip()
+    return None if isinstance(tip, Origin) else tip
 
 
 def _stored_header_era(ctxt: object) -> CardanoEra | None:
@@ -367,7 +387,9 @@ class ChainDB:
         Ouroboros.Consensus.Storage.ChainDB.Impl.openDBInternal
 
     Args:
-        immutable_db: The ImmutableDB.
+        immutable_db: The open ImmutableDB
+            (:func:`vibe.cardano.storage.immutable_db.impl.open_db` with the
+            Cardano codec), which the ChainDB closes.
         volatile_db: The open VolatileDB
             (:func:`vibe.cardano.storage.volatile_db.impl.open_db` with the
             Cardano codec), which the ChainDB closes.
@@ -384,7 +406,7 @@ class ChainDB:
 
     def __init__(
         self,
-        immutable_db: ImmutableDB,
+        immutable_db: ImmutableDB[Any],
         volatile_db: VolatileDB[Any],
         ledger_db: LedgerDB,
         k: int = 2160,
@@ -602,13 +624,11 @@ class ChainDB:
         # ImmutableDB is empty.
         # Haskell ref: ImmutableDB.getTipAnchor — anchor of the chain fragment
         # (ChainSel.hs:161), AnchorGenesis for an empty ImmutableDB.
-        immutable_tip_hash = self.immutable_db.get_tip_hash()
-        if immutable_tip_hash is not None:
-            anchor_hash = immutable_tip_hash
-        else:
-            anchor_hash = _ZERO_HASH
-        # We don't have block_number from ImmutableDB directly
-        anchor_block_number = -1
+        imm_tip = _immutable_tip(self.immutable_db)
+        anchor_hash = imm_tip.hash if imm_tip is not None else _ZERO_HASH
+        # The anchor's real block number (getTipAnchor, ImmutableDB/API.hs:612-615);
+        # -1 for genesis.
+        anchor_block_number = imm_tip.block_no if imm_tip is not None else -1
 
         # Step 3: Walk successor chains from anchor to find all maximal candidates
         # Haskell ref: Paths.maximalCandidates — DFS through successor map
@@ -660,13 +680,6 @@ class ChainDB:
             len(chain),
             len(succ_of(_chain_hash(anchor_hash))),
         )
-        # ImmutableDB doesn't track block_number; derive it from the first
-        # block on the volatile chain — anchor block_number = chain[0] - 1.
-        # Without this fix, _immutable_tip_block_number stays at -1 and
-        # _maybe_advance_immutable looks for block #0 in volatile_db
-        # forever, so promotion is silently stuck since startup.
-        if chain:
-            anchor_block_number = chain[0].block_no - 1
         candidates = [chain] if chain else []
 
         if not candidates:
@@ -1506,16 +1519,36 @@ class ChainDB:
             return None
         return (self._tip.slot, self._tip.block_hash, self._tip.block_number)
 
-    async def get_block(self, block_hash: bytes) -> bytes | None:
+    async def get_block(self, block_hash: bytes, slot: int | None = None) -> bytes | None:
         """Look up a block by hash, searching volatile then immutable.
 
+        The ImmutableDB is read by point (slot and hash) only, as in Haskell:
+        it has no hash index. A block not in the VolatileDB is found there
+        when its slot is known: given as ``slot``, or found on the chain
+        fragment or as the ImmutableDB tip. Without one, ``None``.
+
         Haskell reference:
-            Ouroboros.Consensus.Storage.ChainDB.API.getBlockComponent
+            Ouroboros.Consensus.Storage.ChainDB.API.getBlockComponent (a
+            ``RealPoint``), ``getAnyBlockComponent`` (ChainDB/Impl/Query.hs):
+            VolatileDB first, then ``ImmutableDB.getBlockComponent``.
         """
         result = self.volatile_db.get_block_component(BlockComponent.GET_RAW_BLOCK, block_hash)
         if result is not None:
             return result
-        return await self.immutable_db.get_block(block_hash)
+        if slot is None:
+            idx = self._fragment_index.get(block_hash)
+            if idx is not None:
+                slot = self._chain_fragment[idx].slot
+            else:
+                imm_tip = _immutable_tip(self.immutable_db)
+                if imm_tip is not None and imm_tip.hash == block_hash:
+                    slot = imm_tip.slot_no
+        if slot is None:
+            return None
+        found = self.immutable_db.get_block_component(
+            BlockComponent.GET_RAW_BLOCK, RealPoint(slot, block_hash)
+        )
+        return found if isinstance(found, bytes) else None
 
     async def get_blocks(
         self,
@@ -1594,9 +1627,8 @@ class ChainDB:
         if point_from.slot > point_to.slot:
             # validBounds (Iterator.hs:255-257): InvalidIteratorRange.
             return None
-        imm = self.immutable_db
-        tip_slot, tip_hash = imm.get_tip_slot(), imm.get_tip_hash()
-        if tip_slot is not None and tip_hash is not None and point_to.slot <= tip_slot:
+        imm_tip = _immutable_tip(self.immutable_db)
+        if imm_tip is not None and point_to.slot <= imm_tip.slot_no:
             if not self._immutable_bounds_known(point_from, point_to):
                 return None
             return self._stream_range(point_from, point_to, [])
@@ -1621,21 +1653,25 @@ class ChainDB:
             info = nxt
         path.reverse()
 
+        # The VolatileDB part as (hash, slot): the slot finds a block in the
+        # ImmutableDB if it was copied there and garbage-collected since the
+        # walk (the ImmutableDB is read by point; it has no hash index).
+        blocks = [(i.hash, i.slot_no) for i in path]
         if rests_on is None:
-            return self._stream_range(None, None, [i.hash for i in path])
-        if tip_slot is None or tip_hash is None:
+            return self._stream_range(None, None, blocks)
+        if imm_tip is None:
             return None  # streamFromBoth on an empty ImmutableDB: ForkTooOld
-        hashes = [i.hash for i in path]
-        if rests_on == tip_hash:
+        hashes = [h for h, _ in blocks]
+        if rests_on == imm_tip.hash:
             pass
-        elif tip_hash in hashes:
-            hashes = hashes[hashes.index(tip_hash) + 1 :]
+        elif imm_tip.hash in hashes:
+            blocks = blocks[hashes.index(imm_tip.hash) + 1 :]
         else:
             return None  # the path never fitted onto the tip: ForkTooOld
-        imm_to = Point(slot=tip_slot, hash=tip_hash)
+        imm_to = Point(slot=imm_tip.slot_no, hash=imm_tip.hash)
         if not self._immutable_bounds_known(point_from, imm_to):
             return None
-        return self._stream_range(point_from, imm_to, hashes)
+        return self._stream_range(point_from, imm_to, blocks)
 
     def _immutable_bounds_known(self, point_from: Any, point_to: Any) -> bool:
         """Both bounds are stored in the ImmutableDB at their slots, or the
@@ -1645,12 +1681,12 @@ class ChainDB:
         M7.7.7e interim, deleted with the legacy server (M7.7.12).
         """
         imm = self.immutable_db
-        return imm.has_point(point_from.slot, point_from.hash) and imm.has_point(
-            point_to.slot, point_to.hash
+        return has_block(imm, RealPoint(point_from.slot, point_from.hash)) and has_block(
+            imm, RealPoint(point_to.slot, point_to.hash)
         )
 
     async def _stream_range(
-        self, imm_from: Any, imm_to: Any, volatile_hashes: list[bytes]
+        self, imm_from: Any, imm_to: Any, volatile_blocks: list[tuple[bytes, int]]
     ) -> AsyncIterator[bytes]:
         """The ImmutableDB part ``[imm_from, imm_to]`` (none if ``imm_from``
         is ``None``), then the VolatileDB part, one block at a time.
@@ -1665,24 +1701,22 @@ class ChainDB:
         M7.7.7e interim, deleted with the legacy server (M7.7.12).
         """
         if imm_from is not None:
-            imm = self.immutable_db
-            first = imm_from.hash[:32].ljust(32, b"\x00")
-            last = imm_to.hash[:32].ljust(32, b"\x00")
-            started = False
-            for entry in imm.entries_between(imm_from.slot, imm_to.slot):
-                started = started or entry.block_hash == first
-                if not started:
-                    continue
-                raw = imm._read_block(entry.chunk_number, entry.offset, entry.size)
-                if raw is None:
-                    raise RangeBlockGone(entry.block_hash)
-                yield raw
-                if entry.block_hash == last:
-                    break
-            else:
-                raise RangeBlockGone(last)
-        for h in volatile_hashes:
-            cbor = await self.get_block(h)
+            it = self.immutable_db.stream(
+                BlockComponent.GET_RAW_BLOCK,
+                StreamFromInclusive(RealPoint(imm_from.slot, imm_from.hash)),
+                StreamToInclusive(RealPoint(imm_to.slot, imm_to.hash)),
+            )
+            if isinstance(it, EmptySlot | WrongHash | NewerThanTip):
+                # Checked before the stream was returned; the ImmutableDB
+                # only grows, so a bound cannot go missing since.
+                raise RangeBlockGone(imm_from.hash)
+            try:
+                while not isinstance(step := it.next(), IteratorExhausted):
+                    yield step.value
+            finally:
+                it.close()
+        for h, slot in volatile_blocks:
+            cbor = await self.get_block(h, slot)
             if cbor is None:
                 raise RangeBlockGone(h)
             yield cbor
@@ -1805,7 +1839,8 @@ class ChainDB:
         if self._chain_fragment:
             anchor_hash = self._chain_fragment[0].predecessor_hash
 
-        imm_tip_hash = self.immutable_db.get_tip_hash()
+        imm_tip = _immutable_tip(self.immutable_db)
+        imm_tip_hash = imm_tip.hash if imm_tip is not None else None
         info_of = self.volatile_db.get_block_info()
 
         h = block_hash
@@ -1875,8 +1910,9 @@ class ChainDB:
         Storage/ChainDB/Impl/Follower.hs:313-345), with the header read from
         disk as ``getAnyBlockComponent`` reads any component
         (Storage/ChainDB/Impl/Query.hs:576-626): the VolatileDB first; if it
-        does not have the block and ``slot`` is at or below the ImmutableDB's
-        tip slot, the ImmutableDB; otherwise nothing. The caller raises
+        does not have the block, the ImmutableDB by ``RealPoint`` (its
+        ``getBlockComponent``, ImmutableDB/Impl.hs:447-496, which answers a
+        slot past its tip with ``NewerThanTip``); otherwise nothing. The caller raises
         ``ChainDbMissingBlock`` for ``None`` (``getAnyKnownBlockComponent``,
         Query.hs:558-574). The disk tag becomes the N2N index as in
         ``serialisedHeaderFromPair`` (Storage/Serialisation.hs:245-250;
@@ -1897,21 +1933,16 @@ class ChainDB:
             ctxt, raw_header = got
             era_index, _is_ebb = era_index_of_block_tag(ctxt.disk_tag)
             return [era_index, legacy_cbor.CBORTag(24, bytes(raw_header))]
-        imm_tip_slot = self.immutable_db.get_tip_slot()
-        if imm_tip_slot is None or slot > imm_tip_slot:
+        # getBlockComponent by RealPoint (ImmutableDB/Impl.hs:447-496): the
+        # ImmutableDB answers a slot past its tip with NewerThanTip, an empty
+        # slot with EmptySlot and another block in it with WrongHash, all of
+        # them Nothing here (eitherToMaybe, Query.hs:597-620).
+        got = self.immutable_db.get_block_component(_GET_VRF_VIEW, RealPoint(slot, block_hash))
+        if isinstance(got, EmptySlot | WrongHash | NewerThanTip):
             return None
-        entry = self.immutable_db._hash_index.get(block_hash[:32].ljust(32, b"\x00"))
-        if entry is None:
-            return None
-        raw = self.immutable_db._read_block(entry.chunk_number, entry.offset, entry.size)
-        if raw is None:
-            return None
-        try:
-            blk = decode_cardano_disk_block(raw)
-        except ByronBlockNotSupported:
-            return self._extract_header_from_block(raw)
-        era_index, _is_ebb = era_index_of_block_tag(blk.header.disk_tag)
-        return [era_index, legacy_cbor.CBORTag(24, bytes(blk.header.raw))]
+        ctxt, raw_header = got
+        era_index, _is_ebb = era_index_of_block_tag(ctxt.disk_tag)
+        return [era_index, legacy_cbor.CBORTag(24, bytes(raw_header))]
 
     def _rebuild_fragment_from_tip(
         self,
@@ -2067,18 +2098,18 @@ class ChainDB:
             if cbor_bytes is None:
                 continue
             try:
-                await self.immutable_db.append_block(
-                    slot=info.slot_no,
-                    block_hash=info.hash,
-                    cbor_bytes=cbor_bytes,
-                )
+                self.immutable_db.append_block(decode_cardano_disk_block(cbor_bytes))
                 copied += 1
                 self._immutable_tip_block_number = info.block_no
             except Exception as exc:
                 # copyToImmutableDB catches nothing: "This exception will make
                 # sure that we shut down the node and that the next time we
                 # start, validation will be enabled" (Background.hs:196-202).
-                # Other errors keep the legacy skip (STOR-IV-1, M7.6.7).
+                # The ported ImmutableDB raises FileSystemError for an I/O
+                # failure and UnexpectedFailure once it has closed itself
+                # (withOpenState, ImmutableDB/Impl/State.hs:228-280); both are
+                # storage failures. Other errors keep the legacy skip
+                # (STOR-IV-1, M7.6.7).
                 if _is_storage_failure(exc):
                     raise
                 logger.debug(
@@ -2151,11 +2182,9 @@ class ChainDB:
             if cbor_bytes is None:
                 break
             try:
-                await self.immutable_db.append_block(
-                    slot=target_block.slot_no,
-                    block_hash=target_block.hash,
-                    cbor_bytes=cbor_bytes,
-                )
+                # appendBlock (ImmutableDB/Impl.hs:498-623) of the decoded disk
+                # block, the bytes the VolatileDB stored.
+                self.immutable_db.append_block(decode_cardano_disk_block(cbor_bytes))
             except Exception as exc:
                 # As in advance_immutable (Background.hs:196-202).
                 if _is_storage_failure(exc):
@@ -2202,37 +2231,22 @@ class ChainDB:
         """Close the ChainDB and its sub-stores."""
         self._closed = True
         self.volatile_db.close_db()
-        if hasattr(self.immutable_db, "close"):
-            self.immutable_db.close()
+        self.immutable_db.close_db()
 
     @property
     def is_closed(self) -> bool:
         return getattr(self, "_closed", False)
 
-    def set_immutable_tip(
-        self, slot: int, block_hash: bytes, block_number: int | None = None
-    ) -> None:
-        """Set the chain tip from an imported immutable tip (e.g. Mithril).
+    def set_immutable_tip(self, slot: int, block_hash: bytes, block_number: int) -> None:
+        """Set the chain tip to the ImmutableDB tip (no volatile block extends it).
 
-        Called after bulk-importing blocks into the ImmutableDB when no
-        volatile blocks exist yet. Sets ``_tip`` and updates the tip TVar
-        so that chain-sync can find an intersection point.
-
-        ``block_number`` is the tip block's number from its header, as in
-        the anchor Haskell's ``ImmutableDB.getTipAnchor`` returns
-        (ChainSel.hs:161). Without it the number is estimated from the
-        ImmutableDB secondary index count.
+        Sets ``_tip`` and updates the tip TVar so that chain-sync can find an
+        intersection point. ``slot``, ``block_hash`` and ``block_number`` are
+        the ImmutableDB tip's (``ImmutableDB.get_tip()``), the anchor
+        Haskell's ``ImmutableDB.getTipAnchor`` returns (ChainSel.hs:161,
+        ImmutableDB/API.hs:612-615): a real block number, never an estimate.
         """
         padded_hash = block_hash[:32].ljust(32, b"\x00")
-
-        if block_number is None:
-            # Estimate block_number from secondary index if possible.
-            # Block numbers are 0-indexed, so the last block_number = count - 1.
-            block_number = 0
-            imm_tip_slot = self.immutable_db.get_tip_slot()
-            if imm_tip_slot is not None:
-                count = len(self.immutable_db._hash_index)
-                block_number = max(0, count - 1)
 
         self._tip = _ChainTip(
             slot=slot,
