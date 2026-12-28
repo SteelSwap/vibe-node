@@ -102,10 +102,6 @@ TEXT_ONLY = {
     "proposal update committee threshold above one": "BoundedRatio text",
     # decodeProtVer shows ``Version 13``; m7.4.1's decode_prot_ver.
     "proposal hard fork 13": "ProtVer text",
-    # The SparseKeyed texts of m7.4.2's PParamsUpdate decoder.
-    "proposal parameter change duplicate key": "PParamsUpdate text",
-    "proposal parameter change unknown key": "PParamsUpdate text",
-    "proposal parameter change protocol version key": "PParamsUpdate text",
 }
 
 #: Refused fork rows (pycardano PR #19's stage 7, M7.1.4d) whose verdict is Haskell's but
