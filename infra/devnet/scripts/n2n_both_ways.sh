@@ -9,10 +9,12 @@
 # or as battery steps (battery.sh exports COMPOSE_FILE, BATTERY_DIR and a
 # per-step DEVNET_LOG_DIR; the pinned compose set must hold
 # infra/devnet/docker-compose.relay-alias.yml after docker-compose.yml):
-#   PRECAPTURE_ONLY=1 SKIP_SETUP=1   the pre-captures alone (N1 step 1);
-#   SKIP_SETUP=1 SKIP_PRECAPTURE=1   the soak alone (N1 step 2).
+#   PRECAPTURE_ONLY=1   the pre-captures alone (N1 step 1);
+#   SKIP_PRECAPTURE=1   the soak alone (N1 step 2).
 # SKIP_SETUP=1: no build, no devnet-init, no Haskell start (the runner owns
-# them). SKIP_PRECAPTURE=1: no pre-captures. vibe-relay is always started by
+# them). It is the default in a battery (BATTERY_DIR set), where SKIP_SETUP=0
+# is void, because setup would run `up` on the running Haskell nodes; by hand
+# the default stays 0. SKIP_PRECAPTURE=1: no pre-captures. vibe-relay is always started by
 # this script (up --no-deps), after the SOAK_START mark; a vibe-relay already
 # running makes the run void. POLL_S (default 60) is the liveness poll.
 #
@@ -37,9 +39,10 @@
 #    vibe-relay still running; its startup line is the keyless one (the forge
 #    guard of scripts/killcycle.sh); vibe dialled each Haskell node exactly
 #    once (a second "Peer haskell-node-N:3001 connecting" is a redial) and
-#    both dialled vibe; no handshake failure on either side (vibe: "handshake
-#    outcome", "N2N handshake refused", "N2N handshake failed"; Haskell: a
-#    Handshake trace naming an error or a refusal); no Python traceback;
+#    both dialled vibe; no handshake failure on either side (vibe outbound:
+#    "handshake outcome", peer_manager's refusal; vibe inbound: "N2N inbound
+#    <peer>: handshake failed", inbound_server's; Haskell: a Handshake trace
+#    naming an error or a refusal); no Python traceback;
 #    M7.7.4c: no time-limit failure in StIdle in vibe's log; M7.7.5: none in
 #    keep-alive's StClient and no DecoderFailure in either log; the follower
 #    checks: at least one ChainSync.Server.RollBack per inbound connection,
@@ -59,7 +62,7 @@
 set -euo pipefail
 : "${PROJECT:?run through infra/devnet/devnet-run}" "${DEVNET_LOG_DIR:?}"
 DURATION="${DURATION:-4500}"
-SKIP_SETUP="${SKIP_SETUP:-0}" SKIP_PRECAPTURE="${SKIP_PRECAPTURE:-0}" PRECAPTURE_ONLY="${PRECAPTURE_ONLY:-0}"
+SKIP_SETUP="${SKIP_SETUP:-$([ -n "${BATTERY_DIR:-}" ] && echo 1 || echo 0)}" SKIP_PRECAPTURE="${SKIP_PRECAPTURE:-0}" PRECAPTURE_ONLY="${PRECAPTURE_ONLY:-0}"
 if [ -n "${BATTERY_DIR:-}" ]; then
     OUT="$DEVNET_LOG_DIR"
     C=(docker compose) # COMPOSE_FILE and COMPOSE_PROJECT_NAME come from the runner
@@ -80,6 +83,8 @@ on_exit() {
     [ -s "$OUT/summary.json" ] || { summary void "setup error: exit $rc before a verdict"; exit 2; }
 }
 trap on_exit EXIT
+[ -z "${BATTERY_DIR:-}" ] || [ "$SKIP_SETUP" = 1 ] \
+    || void "SKIP_SETUP=$SKIP_SETUP in a battery: the runner owns the build, devnet-init and the Haskell nodes"
 [ "$PRECAPTURE_ONLY$SKIP_PRECAPTURE" != 11 ] || void "PRECAPTURE_ONLY=1 with SKIP_PRECAPTURE=1 runs nothing"
 
 if [ "$SKIP_SETUP" != 1 ]; then
@@ -185,7 +190,9 @@ inbound = {
     n: sum(len(re.findall(rf"Peer \('{re.escape(a)}', \d+\) connected \(inbound\)", vlog)) for a in addrs)
     for n, addrs in hosts.items()
 }
-vibe_hs_fail = sum(vlog.count(x) for x in ("handshake outcome", "N2N handshake refused", "N2N handshake failed"))
+# vibe's outbound refusal (peer_manager: "handshake outcome ...") and its inbound
+# failure (inbound_server: "N2N inbound <peer>: handshake failed: ...").
+vibe_hs_fail = vlog.count("handshake outcome") + len(re.findall(r"N2N inbound .*: handshake failed", vlog))
 haskell_hs_fail = sum(
     1 for line in hlines if "Handshake" in line and re.search(r"Error|Refuse|VersionMismatch|DecodeError", line)
 )

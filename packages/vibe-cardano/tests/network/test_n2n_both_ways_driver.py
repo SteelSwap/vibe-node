@@ -107,7 +107,8 @@ def _run(tmp_path: Path, vibe: str = CLEAN_VIBE, haskell: str = CLEAN_HASKELL, *
 
 
 def _battery(tmp_path: Path, **env: str) -> dict[str, str]:
-    return {"BATTERY_DIR": str(tmp_path), "SKIP_SETUP": "1", "SKIP_PRECAPTURE": "1", **env}
+    # SKIP_SETUP is left out on purpose: a battery implies it.
+    return {"BATTERY_DIR": str(tmp_path), "SKIP_PRECAPTURE": "1", **env}
 
 
 def test_battery_soak_passes_and_marks_the_window(tmp_path: Path) -> None:
@@ -183,7 +184,17 @@ NEEDLES = [
         "M7.7.7d legacy-server needles",
     ),
     ("vibe", "Traceback (most recent call last):", "no traceback"),
-    ("vibe", "N2N handshake refused by haskell-node-1", "no handshake failure"),
+    (
+        "vibe",
+        "ConnectionError: handshake outcome HandshakeRefused(version=14)",
+        "no handshake failure",
+    ),
+    (
+        "vibe",
+        "N2N inbound ('192.0.2.11', 40005): handshake failed: "
+        "HandshakeProtocolError(kind='VersionMismatch')",
+        "no handshake failure",
+    ),
 ]
 
 
@@ -296,3 +307,11 @@ def test_override_gives_the_relay_its_alias() -> None:
     services = json.loads(proc.stdout)["services"]
     assert "vibe-node" in services["vibe-relay"]["networks"]["default"]["aliases"]
     assert services["vibe-cli"]["entrypoint"] == ["cardano-cli"]
+
+
+def test_a_battery_refuses_setup(tmp_path: Path) -> None:
+    proc, calls, out = _run(tmp_path, **_battery(tmp_path, SKIP_SETUP="0"))
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["verdict"] == "void" and "SKIP_SETUP=0 in a battery" in summary["reason"]
+    assert not calls  # no build, no init, no up
