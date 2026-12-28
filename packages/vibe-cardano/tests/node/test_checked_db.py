@@ -185,21 +185,23 @@ def test_marker_bytes_equal_a_haskell_written_marker(tmp_path: Path) -> None:
     assert (db / "protocolMagicId").read_bytes() == haskell
 
 
-_HASKELL_DB = os.environ.get("VIBE_HASKELL_PREVIEW_DB")
-
-
 @pytest.mark.oracle
-@pytest.mark.skipif(
-    _HASKELL_DB is None,
-    reason=(
-        "needs VIBE_HASKELL_PREVIEW_DB: the database directory of a Haskell preview "
-        "node, for example a Mithril-restored preview db"
-    ),
-)
-def test_marker_bytes_equal_a_haskell_preview_db_marker() -> None:
-    assert _HASKELL_DB is not None
-    marker = Path(_HASKELL_DB) / "protocolMagicId"
-    assert marker.read_bytes() == db_marker.db_marker_contents(2)
+@pytest.mark.skipif(HASKELL_NODE_SKIP is not None, reason=HASKELL_NODE_SKIP or "")
+def test_marker_bytes_equal_a_haskell_preview_db_marker(tmp_path: Path) -> None:
+    """The ``protocolMagicId`` file cardano-node 11.2.4 writes into a fresh
+    preview database has the bytes vibe writes for preview's magic 2
+    (``checkDbMarker``, DbMarker.hs:85-130; the file is the magic in decimal,
+    no newline).
+    """
+    db = tmp_path / "db"
+    node = HaskellNodeOnDb(db, PREVIEW_CONFIG)
+    try:
+        node.start()
+        node.wait_ready()
+        assert node.stop() == 0, node.logs()
+    finally:
+        node.close()
+    assert (db / "protocolMagicId").read_bytes() == db_marker.db_marker_contents(2)
 
 
 # ---------------------------------------------------------------------------
