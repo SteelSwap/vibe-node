@@ -9,6 +9,8 @@
 #   sdu_pcap.sh                 capture, then judge (the battery step)
 #   sdu_pcap.sh --capture-only  capture, summary "pass" once the pcap is written
 #   sdu_pcap.sh --judge         judge the pcap already in DEVNET_LOG_DIR again
+#                               (or, with FROM_STEP=<step>, the pcap of that
+#                               earlier battery step's folder)
 #   sdu_pcap.sh --build-image   build the sidecar image if missing (a setup step)
 #
 # The capture holds haskell-node-1's port PEER_PORT (3001) traffic except
@@ -37,11 +39,27 @@ PROJ="${COMPOSE_PROJECT_NAME:-$PROJECT}"
 CAPTURE_S="${CAPTURE_S:-4800}" UNTIL_STEP="${UNTIL_STEP:-}" PEER_PORT="${PEER_PORT:-3001}"
 VIBE_SERVICE="${VIBE_SERVICE:-vibe-relay}" HS_SERVICE="${HS_SERVICE:-haskell-node-1}"
 SKIP_SERVICE="${SKIP_SERVICE:-haskell-node-2}" REQUIRE_FULL_SDU="${REQUIRE_FULL_SDU:-1}"
+JOIN_MID_STREAM="${JOIN_MID_STREAM:-0}"
 SIDECAR="$PROJ-sdupcap" IMAGE=vibe-devnet-tcpdump:local
 case "$PROJ" in vibe-devnet-*) ;; *) echo "PROJECT must start with vibe-devnet-" >&2; exit 2 ;; esac
 mkdir -p "$DEVNET_LOG_DIR"
 LOG="$(cd "$DEVNET_LOG_DIR" && pwd)"
 PCAP="$LOG/sdu.pcap" HOSTS="$LOG/sdu_hosts.env" SIDECAR_UP=""
+# FROM_STEP=<step> (with --judge only): judge the capture an earlier battery
+# step took, e.g. M7.7.2 part 1 on the tx-load capture that the JUDGE=mp4
+# step wrote, instead of a capture of this step's own.
+FROM_STEP="${FROM_STEP:-}"
+if [ -n "$FROM_STEP" ]; then
+    if [ "${1:-}" != --judge ]; then
+        python3 -c 'import json,sys; json.dump({"verdict": "void", "reason": "FROM_STEP needs --judge"}, open(sys.argv[1], "w"))' \
+            "$LOG/summary.json"
+        echo "FROM_STEP needs --judge" >&2
+        exit 2
+    fi
+    from="$(compgen -G "${BATTERY_DIR:-/nonexistent}/[0-9]*-$FROM_STEP" | head -n 1 || true)"
+    if [ -z "$from" ]; then echo "no battery step folder for FROM_STEP=$FROM_STEP" >&2; fi
+    PCAP="${from:-/nonexistent}/sdu.pcap" HOSTS="${from:-/nonexistent}/sdu_hosts.env"
+fi
 cd "$(dirname "$0")/../../.."
 # A summary from an earlier run of this folder (e.g. --capture-only before
 # --judge) must not stand in for this run's verdict.
@@ -139,6 +157,7 @@ judge() {
     [ -s "$PCAP" ] && [ -s "$HOSTS" ] || summary void "no capture (sdu.pcap, sdu_hosts.env) in the step folder" 2
     vibe="$(sed -n 's/^VIBE_ADDR=//p' "$HOSTS")" hs="$(sed -n 's/^HS_ADDR=//p' "$HOSTS")"
     [ "$REQUIRE_FULL_SDU" = 1 ] || flag=(--no-require-full-sdu)
+    [ "$JOIN_MID_STREAM" != 1 ] || flag+=(--join-mid-stream)
     # Not exec: a judge crash (no summary.json) must still reach on_exit.
     local rc=0
     python3 tests/conformance/network_oracle/pcap_sdus.py "$PCAP" --dst-port "$PEER_PORT" \

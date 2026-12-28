@@ -339,3 +339,115 @@ def test_a_judge_crash_replaces_the_old_summary_with_a_void(tmp_path: Path) -> N
     assert run.returncode == 2, run.stdout + run.stderr
     summary = json.loads((step / "summary.json").read_text())
     assert summary == {"verdict": "void", "reason": "setup error: exit 1 before a verdict"}
+
+
+def test_from_step_judges_an_earlier_steps_capture(tmp_path: Path) -> None:
+    """M7.7.2 part 1 on the tx-load capture: a later ``--judge`` step with
+    ``FROM_STEP`` reads the capture step's folder, writes only its own.
+    """
+    run, capture_step, before = _run_driver(
+        tmp_path, "haskell-node-1,haskell-node-2,vibe-relay", "--capture-only"
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    judge_step = tmp_path / "battery" / "05-sdu-judge"
+    run, step, after = _run_driver(
+        tmp_path, "", "--judge", FROM_STEP="sdu-pcap", DEVNET_LOG_DIR=str(judge_step)
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert step == capture_step  # the helper's default; the judge wrote judge_step
+    assert json.loads((judge_step / "summary.json").read_text())["verdict"] == "pass"
+    assert (judge_step / "sdus.json").exists() and not (judge_step / "sdu.pcap").exists()
+    assert after == before  # the judge calls no docker
+
+
+def test_from_step_without_a_capture_is_void(tmp_path: Path) -> None:
+    (tmp_path / "calls.jsonl").write_text("")
+    run, _, _ = _run_driver(
+        tmp_path,
+        "",
+        "--judge",
+        FROM_STEP="no-such-step",
+        DEVNET_LOG_DIR=str(tmp_path / "battery" / "05-sdu-judge"),
+    )
+    assert run.returncode == 2
+    summary = json.loads((tmp_path / "battery" / "05-sdu-judge" / "summary.json").read_text())
+    assert summary["verdict"] == "void"
+
+
+def test_from_step_needs_the_judge_mode(tmp_path: Path) -> None:
+    (tmp_path / "calls.jsonl").write_text("")
+    run, step, calls = _run_driver(tmp_path, "haskell-node-1,vibe-relay", FROM_STEP="sdu-pcap")
+    assert run.returncode == 2
+    assert json.loads((step / "summary.json").read_text())["verdict"] == "void"
+    assert calls == []  # refused before any docker call
+
+
+def _joined(stream: bytes, cut: int) -> list:
+    """Vibe to haskell-node-1 on a connection open before the capture: its
+    bytes from ``cut`` (mid-SDU) on, no SYN.
+    """
+    return pcap_sdus.read_connections(
+        _pcap(_segments(VIBE, 40000, HS1, 3001, stream[cut:], syn=False)), 3001, VIBE, HS1
+    )
+
+
+LOAD = _sdus(4, b"\x02" * 300) + _sdus(3, BLOCK, responder=True) + _sdus(2, b"\x03" * 500)
+
+
+def test_a_joined_connection_is_walked_from_its_first_n2n_sdu_start() -> None:
+    conns = _joined(LOAD, 100)  # inside the first SDU's payload
+    assert pcap_sdus.judge(conns)["verdict"] == "void"  # not joined: nothing to walk
+    rep = pcap_sdus.judge(conns, join_mid_stream=True)
+    assert rep["verdict"] == "pass", rep
+    assert rep["per_connection"][0]["skipped"] == 8 + 300 - 100
+    assert rep["full_sdus"] == 5 and rep["unsynced"] == 0
+
+
+def test_an_oversized_sdu_after_the_start_of_a_joined_connection_fails() -> None:
+    over = struct.pack(">IHH", 0, 0x8003, pcap_sdus.SDU_SIZE + 1) + b"\x00" * (
+        pcap_sdus.SDU_SIZE + 1
+    )
+    keep_alive = _sdus(8, b"\x82\x00\x00") * pcap_sdus.SYNC_RUN  # the start is found before it
+    rep = pcap_sdus.judge(_joined(LOAD + keep_alive + over, 100), join_mid_stream=True)
+    assert rep["verdict"] == "fail" and rep["oversized"] == 1
+
+
+def test_an_oversized_sdu_inside_the_sync_run_is_void_not_pass() -> None:
+    over = struct.pack(">IHH", 0, 0x8003, pcap_sdus.SDU_SIZE + 1) + b"\x00" * (
+        pcap_sdus.SDU_SIZE + 1
+    )
+    rep = pcap_sdus.judge(_joined(LOAD + over, 100), join_mid_stream=True)
+    assert rep["verdict"] == "void" and rep["unsynced"] == 1
+
+
+def test_a_joined_connection_with_no_n2n_start_is_void() -> None:
+    rep = pcap_sdus.judge(_joined(b"\xff" * 20_000, 0), join_mid_stream=True)
+    assert rep["verdict"] == "void" and rep["unsynced"] == 1
+
+
+def test_a_joined_tail_shorter_than_an_sdu_is_only_counted() -> None:
+    conns = [*_joined(b"\xff" * 300, 0)]
+    conns += pcap_sdus.read_connections(
+        _pcap(_segments(VIBE, 40001, HS1, 3001, LOAD)), 3001, VIBE, HS1
+    )
+    rep = pcap_sdus.judge(conns, join_mid_stream=True)
+    assert rep["verdict"] == "pass" and rep["too_short"] == 1
+
+
+def test_the_judge_step_passes_join_mid_stream_to_the_judge(tmp_path: Path) -> None:
+    (tmp_path / "battery" / "04-sdu-pcap").mkdir(parents=True)
+    run, _, _ = _run_driver(tmp_path, "haskell-node-1,haskell-node-2,vibe-relay", "--capture-only")
+    assert run.returncode == 0, run.stdout + run.stderr
+    judge_step = tmp_path / "battery" / "06-sdu-judge"
+    run, _, _ = _run_driver(
+        tmp_path,
+        "",
+        "--judge",
+        FROM_STEP="sdu-pcap",
+        JOIN_MID_STREAM="1",
+        DEVNET_LOG_DIR=str(judge_step),
+    )
+    report = json.loads((judge_step / "sdus.json").read_text())
+    # The soak capture's mid-stream vibe connection is 5,000 bytes of 0xff:
+    # shorter than one SDU, so it is counted, and the verdict stays the soak's.
+    assert report["too_short"] == 1 and report["verdict"] == "pass", report
