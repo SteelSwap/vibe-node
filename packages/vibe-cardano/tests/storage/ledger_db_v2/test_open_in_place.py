@@ -20,7 +20,8 @@ checked is Haskell's ``initialize`` (Storage/LedgerDB/API.hs:532-662) on real
 Cardano data: which snapshot is picked, which are deleted, the traces, and
 that the replay reaches the header state Haskell wrote at the tip.
 
-The era ledger is the test-only reapply-only placeholder until M7.4.25, so the
+The era ledger is the test fake ``EnvelopeOnlyEraLedger`` (M7.4.25's rename of the
+reapply-only placeholder), so the
 replay moves the ledger tip and the header state (``reupdateChainDepState``)
 but does not run the ledger rules: the ``NewEpochState`` after a replay is not
 compared (its epoch-boundary work is M7.4.25's). The block bodies are empty, so
@@ -42,6 +43,7 @@ import pytest
 from vibe.cardano.binary.decoder import VersionedDecoder
 from vibe.cardano.binary.reader import CborReader
 from vibe.cardano.consensus.block.real_point import RealPoint
+from vibe.cardano.consensus.blockchain_time import SlotLength
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.consensus.hardfork.cardano.node import cardano_ledger_config
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
@@ -51,7 +53,6 @@ from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
 from vibe.cardano.consensus.hardfork.combinator import ledger as hfl
 from vibe.cardano.consensus.hardfork.combinator import protocol as hfp
 from vibe.cardano.consensus.hardfork.combinator.block import HardForkHeader
-from vibe.cardano.consensus.hardfork.combinator.reapply_only import ReapplyOnlyEraLedger
 from vibe.cardano.consensus.ledger.extended import ExtLedgerCfg, TopLevelConfig
 from vibe.cardano.consensus.ledger.snapshot import (
     cardano_snapshot_codec,
@@ -102,8 +103,17 @@ from vibe.cardano.storage.ledger_db.open_db import (
     LedgerReplayEvent,
     open_db,
 )
+from vibe.cardano.storage.ledger_db.snapshot_policy import (
+    DEFAULT_SNAPSHOT_POLICY_ARGS,
+    ConfiguredSnapshotPolicy,
+    SnapshotPolicyMismatch,
+    snapshot_policy_info,
+    snapshot_policy_interval_time,
+    snapshot_policy_mismatches,
+)
 from vibe.cardano.storage.ledger_db.v2.in_memory import InMemoryArgs
 from vibe.cardano.storage.volatile_db.cardano_codec import cardano_check_integrity
+from vibe.cardano.testing.fakes.era_ledger import EnvelopeOnlyEraLedger
 from vibe.cardano.testing.ledger_snapshot_cases import (
     l8_new_epoch_state_of_6,
     l12_corrupted_tx_out,
@@ -254,6 +264,13 @@ def _files(d: Path) -> dict[str, bytes]:
     return {str(p.relative_to(d)): p.read_bytes() for p in sorted(d.rglob("*")) if p.is_file()}
 
 
+def _configured() -> ConfiguredSnapshotPolicy:
+    """``ConfiguredSnapshotPolicy`` for k = 5, the default policy and 0.1 s slots."""
+    return ConfiguredSnapshotPolicy(
+        snapshot_policy_info(K, DEFAULT_SNAPSHOT_POLICY_ARGS, SlotLength(Fraction(1, 10)))
+    )
+
+
 class _Opened:
     """``open_db`` over a Haskell ``db/``, with every LedgerDB trace recorded."""
 
@@ -295,7 +312,7 @@ class _Opened:
             return self.init_log, db0
 
         with (
-            hfl.with_era_ledgers({CONWAY: ReapplyOnlyEraLedger("Conway")}),
+            hfl.with_era_ledgers({CONWAY: EnvelopeOnlyEraLedger("Conway")}),
             mock.patch.object(open_db_module, "initialize", spy),
         ):
             self.ldb, self.internals = open_db(
@@ -397,7 +414,18 @@ def test_a_haskell_database_opens_in_place_at_its_newest_snapshot(tmp_path: Path
             ReplayFromSnapshot(_ds(1812), ReplayStart(Point(1812, _haskell_point(1812).hash)))
         ]
         assert o.replayed() == []
-        assert o.snap_events() == []
+        # ``mkLedgerDb`` traces the policy it opened with (V2.hs:115-120): the
+        # Mithril default, 40 k = 200 slots of 0.1 s (shelley-genesis.json
+        # ``slotLength``), 20 s, under both the 6 h write delay and the 10 min rate
+        # limit (``snapshotPolicyMismatches``, Snapshots.hs:774-789).
+        assert o.snap_events() == [_configured()]
+        info = o.snap_events()[0].info
+        assert info.interval_slots == 200
+        assert snapshot_policy_interval_time(info) == 20
+        assert snapshot_policy_mismatches(info) == [
+            SnapshotPolicyMismatch.WriteDelayExceedsInterval,
+            SnapshotPolicyMismatch.RateLimitExceedsInterval,
+        ]
         assert _files(db / "ledger") == before
         st = o.ldb.get_volatile_tip()
         assert encode_disk_ext_ledger_state(st) == encode_disk_ext_ledger_state(_haskell(1812))
@@ -453,7 +481,7 @@ def test_a_permanent_snapshot_beyond_the_immutable_tip_is_kept(tmp_path: Path) -
         assert 1293 < o.tip.slot_no < 1812
         goal = tip_to_point(o.tip)
         too_recent = InitFailureTooRecent(_ds(1812), goal)
-        assert o.snap_events() == [sn.InvalidSnapshot(_ds(1812), too_recent)]
+        assert o.snap_events() == [sn.InvalidSnapshot(_ds(1812), too_recent), _configured()]
         # The InitLog nests the skipped snapshot outside the one that loaded
         # (``acc . InitFailure s e``, API.hs:575-578).
         assert o.init_log == InitFailure(
@@ -485,6 +513,7 @@ def test_a_mithril_layout_temporary_snapshot_too_recent_is_deleted(tmp_path: Pat
         assert o.snap_events() == [
             sn.DeletedSnapshot(_ds(1812, None)),
             sn.InvalidSnapshot(_ds(1812, None), InitFailureTooRecent(_ds(1812, None), goal)),
+            _configured(),
         ]
         assert not (db / "ledger" / "1812").exists()
         assert o.starts()[0].snapshot == _ds(1293)
@@ -510,7 +539,11 @@ def test_a_damaged_temporary_snapshot_is_deleted_and_the_next_one_used(tmp_path:
     o = _Opened(db)
     try:
         evs = o.snap_events()
-        assert [type(e).__name__ for e in evs] == ["DeletedSnapshot", "InvalidSnapshot"]
+        assert [type(e).__name__ for e in evs] == [
+            "DeletedSnapshot",
+            "InvalidSnapshot",
+            "ConfiguredSnapshotPolicy",
+        ]
         assert evs[0] == sn.DeletedSnapshot(_ds(1812, None))
         inv = evs[1]
         assert inv.snapshot == _ds(1812, None)
@@ -546,7 +579,11 @@ def test_a_corrupted_table_value_deletes_the_snapshot_and_the_next_one_is_used(
     o = _Opened(db)
     try:
         evs = o.snap_events()
-        assert [type(e).__name__ for e in evs] == ["DeletedSnapshot", "InvalidSnapshot"]
+        assert [type(e).__name__ for e in evs] == [
+            "DeletedSnapshot",
+            "InvalidSnapshot",
+            "ConfiguredSnapshotPolicy",
+        ]
         assert evs[0] == sn.DeletedSnapshot(_ds(1812, None))
         inv = evs[1]
         assert inv.snapshot == _ds(1812, None)
@@ -569,7 +606,11 @@ def test_take_snapshot_now_after_open_rewrites_haskells_files(tmp_path: Path) ->
     o = _Opened(db)
     try:
         o.internals.take_snapshot_now(WhereToTakeSnapshot.TakeAtVolatileTip, "vibe")
-        assert [type(e).__name__ for e in o.snap_events()] == ["TookSnapshot", "TookSnapshot"]
+        assert [type(e).__name__ for e in o.snap_events()] == [
+            "ConfiguredSnapshotPolicy",
+            "TookSnapshot",
+            "TookSnapshot",
+        ]
         ours, theirs = db / "ledger" / "1812_vibe", CHAIN / "snapshot" / SNAP[1812]
         for f in ("state", "tables", "meta"):
             assert (ours / f).read_bytes() == (theirs / f).read_bytes(), f

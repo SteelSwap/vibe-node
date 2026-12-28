@@ -1,14 +1,18 @@
 module = "m7.4.3"
 vnode = "VNODE-491"
 pr = 190
-state = "merged"
+state = "verified"
 closes = []
-summary = "Conway governance state: GovActionState, Proposals (OMap plus the four proposal trees, mkProposals and the add/vote/remove/enact operations), EnactState, RatifyState, Committee, FuturePParams and the DRep pulser's completed form, with their CBOR. The cardano-ledger-api queryProposals/queryGovState/queryRatifyState/queryConstitution/queryConstitutionHash goldens and the consensus LedgerState_Conway governance state round-trip byte for byte (credential, procedure and PParams leaves by stand-ins until m7.1.4, m7.1.9 and m7.4.2 land; the fully typed round trips are strict-xfail). Haskell's Proposals and GovActionReorderSpec properties are ported."
+summary = "Conway governance state: GovActionState, Proposals (OMap plus the four proposal trees, mkProposals and the add/vote/remove/enact operations), EnactState, RatifyState, Committee, FuturePParams and the DRep pulser's completed form, with their CBOR. Verified against Haskell (wave V): the cardano-ledger-api queryProposals, queryGovState, queryRatifyState, queryConstitution and queryConstitutionHash goldens and the consensus LedgerState_Conway disk golden decode fully typed with vibe's own decoders (credentials m7.1.4, procedures m7.1.9 and PParams m7.4.2 have landed; no stand-ins, no divergence entry) and re-encode to Haskell's bytes (test_gov_state_goldens.py::test_golden_roundtrip); the stand-in structure round trip is kept as a second level. Mutant killed: RatifyState's expired ids encoded as a list instead of the tag-258 set. Haskell's Proposals and GovActionReorderSpec properties are ported (test_proposals.py). The store-held typed view (the held row, not a card item; it serves finding EPOCH-10, which m7.4.19 closes) is done and Haskell-checked (wave X): StoredPulserGovState.typed() and typed_conway_gov_state give the typed ConwayGovState of a store-loaded or undecoded gov state, psDRepState left in the store; it re-encodes to Haskell's gov-state bytes on 108 frozen 11.2.4 states, one mutant per field family (10) is killed, and TICK on a store-loaded pre-state gives Haskell's post NewEpochState byte for byte on all 28 frozen tick, epoch-boundary and hard-fork cases, with TICKF's forecast views and the kernel's past-the-tip forecast equal to Haskell's (test_stored_gov_state_view.py). Still held: typing the gov state at load in the NewEpochState codec (after C2, the live-path rule)."
 
 [[evidence]]
-label = "Haskell governance-state goldens (ledger-api queries, consensus disk state)"
+label = "Haskell governance-state goldens, fully typed: five ledger-api queries and LedgerState_Conway (test_gov_state_goldens.py::test_golden_roundtrip)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/governance/test_gov_state_goldens.py"
 
 [[evidence]]
 label = "Proposals and reorder properties ported from Haskell's test suite"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/governance/test_proposals.py"
+
+[[evidence]]
+label = "Store-loaded gov state: the typed view against Haskell's bytes, ten field-family mutants, TICK/TICKF on a store-loaded state (test_stored_gov_state_view.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_stored_gov_state_view.py"

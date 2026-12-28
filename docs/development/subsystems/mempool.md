@@ -189,7 +189,7 @@ sequenceDiagram
 | the Cardano `LedgerSupportsMempool`, `TxLimits` | `node_ledger.FailClosedCardanoMempool` | `txMeasurePhase1` rejects every tx (`MempoolFailClosed`); no ledger tables |
 | `chainDBLedgerInterface` | `node_ledger.InterimNodeLedger` | a `TVar` at `Origin` that nothing writes: the slot stays 0 (MEMP-3, RUN-M2 open until 8.9) |
 | `NodeToNode.hs:364-374`: the V1 inbound's reader and writer | `node.miniprotocol_bundle` | `map_tx_submission_mempool_reader(txForgetValidated, get_mempool_reader(...))`, `get_mempool_writer(...)`, over a registry of the connection's own |
-| `localTxSubmissionServer`: `addLocalTxs` | `node_ledger.submit_local_tx` | the add runs in a registry thread; the reject reason is a CBOR text, not the `ApplyTxErr` (M7.8.10) |
+| `localTxSubmissionServer`: `addLocalTxs` | `consensus/miniprotocol/local_tx_submission/server.py` (M7.8.10, was `node_ledger.submit_local_tx`) | the add runs in a registry thread; the reject is `encodeNodeToClient` of the `ApplyTxErr`, and a fail-closed refusal gets no reply (`node_ledger.MempoolFailClosedNoReply`); see [N2C](miniprotocols-n2c.md#wired-into-the-node-m7810b) |
 | `localTxMonitorServer` | `consensus/miniprotocol/local_tx_monitor/server.py` (M7.8.11a, was `node_ledger.TxMonitorSession`) | acquire = capacity and snapshot in one read, slot = `snapshotSlotNo`; `NextTx`, `HasTx`, `GetSizes` on the acquired snapshot, `GetMeasures` on the remaining cursor, `AwaitAcquire` until `not isSameSnapshot`; see [N2C](miniprotocols-n2c.md#localtxmonitor-server-m7811a) |
 
 ```mermaid

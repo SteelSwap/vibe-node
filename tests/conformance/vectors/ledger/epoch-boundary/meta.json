@@ -125,5 +125,34 @@
         "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
       }
     }
+  ],
+  "covers": [
+    "chain-e1-promote/post.nes.cbor",
+    "chain-e1-promote/post.pd.cbor",
+    "chain-e1-promote/pre.nes.cbor",
+    "chain-e1-reap/post.nes.cbor",
+    "chain-e1-reap/post.pd.cbor",
+    "chain-e1-reap/pre.nes.cbor",
+    "chain-e1-wrap/post.nes.cbor",
+    "chain-e1-wrap/post.pd.cbor",
+    "chain-e1-wrap/pre.nes.cbor",
+    "chain-e1-zero/post.nes.cbor",
+    "chain-e1-zero/post.pd.cbor",
+    "chain-e1-zero/pre.nes.cbor",
+    "chain-e1/post.nes.cbor",
+    "chain-e1/post.pd.cbor",
+    "chain-e1/pre.nes.cbor",
+    "chain-e2/post.nes.cbor",
+    "chain-e2/post.pd.cbor",
+    "chain-e2/pre.nes.cbor",
+    "chain-e3/post.nes.cbor",
+    "chain-e3/post.pd.cbor",
+    "chain-e3/pre.nes.cbor",
+    "devnet-conway-e2/post.nes.cbor",
+    "devnet-conway-e2/post.pd.cbor",
+    "devnet-conway-e2/pre.nes.cbor",
+    "devnet-conway-n2c-e2/post.nes.cbor",
+    "devnet-conway-n2c-e2/post.pd.cbor",
+    "devnet-conway-n2c-e2/pre.nes.cbor"
   ]
 }

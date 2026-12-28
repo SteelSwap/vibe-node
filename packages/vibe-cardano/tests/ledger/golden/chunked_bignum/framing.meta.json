@@ -1,0 +1,29 @@
+{
+  "oracle": {
+    "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+    "target": "cardano-node 11.2.4"
+  },
+  "fixture": "tests/conformance/vectors/ledger/devnet-conway",
+  "pv": 10,
+  "state": "pre.nes.cbor",
+  "cases": [
+    "vkey_indef_zero",
+    "vkey_indef_vibe",
+    "rdmr_key_indef_zero",
+    "rdmr_key_indef_vibe",
+    "rdmr_key_indef_map_indef_zero",
+    "rdmr_key_indef_map_indef_vibe",
+    "rdmr_list_entry_indef_zero",
+    "rdmr_list_entry_indef_vibe",
+    "rdmr_list_indef_entry_indef_zero",
+    "rdmr_list_indef_entry_indef_vibe",
+    "ex_units_indef_zero",
+    "ex_units_indef_vibe",
+    "rdmr_value_indef_zero",
+    "rdmr_value_indef_vibe"
+  ],
+  "sha256": {
+    "framing.jsonl": "f3fbc72bd83172d3ea93e9b762747b4a53cc9701329850831ad0abf79ce106e7"
+  },
+  "regenerate": "python -m vibe.tools.oracle.chunked_bignum_vectors --run --framing"
+}

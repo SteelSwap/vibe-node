@@ -16,10 +16,9 @@ vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Utxow.hs
   is Babbage's (:func:`vibe.cardano.ledger.eras.babbage.rules.utxow.babbage_utxow_transition`),
   and ``Embed (UTXO era) (UTXOW era)`` (Utxow.hs:212-224): ``wrapFailed = UtxoFailure``.
 
-The UTXO sub-rule is m7.4.6's :mod:`vibe.cardano.ledger.eras.conway.rules.utxo`; its STS
-(``conwayUtxoTransition``, which calls UTXOS) is built by m7.4.9a, and
-:func:`utxo_rule` finds it there when it lands. Until then UTXOW's own checks run and the
-call to UTXO raises ``NotImplementedError``; the tests stand a stub in for it.
+The UTXO sub-rule is :class:`vibe.cardano.ledger.eras.conway.rules.utxo.UTXO`
+(``conwayUtxoTransition``, which calls UTXOS), found by :func:`utxo_rule`. The tests run
+UTXOW with it, on the real ``UtxoEnv`` and ``AlonzoStAnnTx`` (M7.4.21).
 
 Not here yet (docs/development/subsystems/ledger.md, "Conway UTXOW"): the CBOR of
 ``MissingRedeemers`` for a certifying purpose, which needs the ``ConwayTxCert`` encoder
@@ -42,6 +41,7 @@ from vibe.cardano.binary.encoder import (
     encode_strict_maybe,
 )
 from vibe.cardano.ledger.core.base_types import Mismatch
+from vibe.cardano.ledger.core.tx_in import encode_tx_in
 from vibe.cardano.ledger.eras.alonzo.tx_wits import (
     AlonzoTxWitsFields,
     alonzo_tx_wits_fields,
@@ -110,15 +110,6 @@ __all__ = [
 _CONWAY = Version(9)
 
 
-def _enc_tx_in(e: Encoder, txin: TxIn) -> None:
-    """``encCBOR (TxIn txId index)`` = ``[id, index]`` (cardano-ledger-core TxIn.hs:124-128)."""
-    from vibe.cardano.ledger.core.tx_in import tx_in_id_bytes
-
-    e.encode_list_len(2)
-    e.encode_bytes(tx_in_id_bytes(txin))
-    e.encode_word16(txin.index)
-
-
 def _enc_bytes(e: Encoder, h: bytes) -> None:
     """A hash (``KeyHash``, ``ScriptHash``, ``DataHash``, ``VKey``): its raw bytes."""
     e.encode_bytes(bytes(h))
@@ -144,7 +135,7 @@ def _enc_purpose_item(e: Encoder, tag: int, item: Any) -> None:
     e.encode_list_len(2)
     e.encode_word8(tag)
     if tag == ConwayPurposeTag.SPENDING:
-        _enc_tx_in(e, item)
+        encode_tx_in(e, item)
     elif tag == ConwayPurposeTag.MINTING:
         _enc_bytes(e, item)
     elif tag == ConwayPurposeTag.CERTIFYING:
@@ -369,7 +360,7 @@ class UnspendableUTxONoDatumHash:
 
     def enc_cbor(self, e: Encoder) -> None:
         _head(e, 2, self.TAG)
-        encode_set(e, _enc_tx_in, self.ins)
+        encode_set(e, encode_tx_in, self.ins)
 
 
 @dataclass(frozen=True, slots=True)
@@ -673,20 +664,13 @@ def st_ann_tx_fields(
 
 
 def utxo_rule() -> type[STS]:
-    """``EraRule "UTXO" ConwayEra``: :attr:`UTXOW.sub_rule` when set, else m7.4.6's module's
-    ``UTXO`` STS, once m7.4.9a adds it.
-
-    Raises:
-        NotImplementedError: the UTXO transition (``conwayUtxoTransition``,
-            vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/
-            Utxo.hs:226-256) is not on this branch yet.
+    """``EraRule "UTXO" ConwayEra``: Conway's UTXO STS (``conwayUtxoTransition``,
+    vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Utxo.hs:226-256),
+    imported when called.
     """
-    from vibe.cardano.ledger.eras.conway.rules import utxo
+    from vibe.cardano.ledger.eras.conway.rules.utxo import UTXO
 
-    rule = UTXOW.sub_rule or getattr(utxo, "UTXO", None)
-    if rule is None:
-        raise NotImplementedError("UTXOW's sub-rule UTXO (conwayUtxoTransition) waits on m7.4.9a")
-    return rule  # type: ignore[no-any-return]
+    return UTXO
 
 
 @dataclass(frozen=True, slots=True)
@@ -702,11 +686,10 @@ class UTXOW(STS):
     Environment ``Shelley.UtxoEnv`` (slot, ``PParams``, ``CertState``); state
     ``UTxOState``; signal ``StAnnTx TopTx``; ``PredicateFailure``
     :data:`ConwayUtxowPredFailure`; ``transitionRules = [babbageUtxowTransition]``; no
-    initial rules. :attr:`sub_rule` is ``EraRule "UTXO"`` (``None``: :func:`utxo_rule`).
+    initial rules. ``EraRule "UTXO"`` is :func:`utxo_rule`.
     """
 
     name = "UTXOW"
-    sub_rule: ClassVar[type[STS] | None] = None
 
     @classmethod
     def transition_rules(cls) -> Sequence[Callable[[Rule], Any]]:

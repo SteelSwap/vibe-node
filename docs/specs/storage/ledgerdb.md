@@ -287,7 +287,7 @@ take (V2/InMemory.hs:189-275 at 88ae3dbc):
 |---|---|---|
 | `state` item | `decodeDiskExtLedgerState` / `encodeDiskExtLedgerState` (Extended.hs:440-453, 507-520) | `read_disk_ext_ledger_state` / `encode_disk_ext_ledger_state` (M7.3.14a) |
 | old-format tip hash | `decode @(HeaderHash (CardanoBlock c))`, `OneEraHash` (AcrossEras.hs:436-437) | `decode_bytes` |
-| tip | `pointToWithOriginRealPoint . castPoint . getTip` | `cardano_snapshot_get_tip` (`ext_get_tip`, `Origin` as `None`) |
+| tip | `pointToWithOriginRealPoint . castPoint . getTip` | `cardano_snapshot_get_tip` (`ext_get_tip`; `Origin`, matched by type, as `None`; any other shape raises) |
 | `tables` | `SerializeTablesWithHint LedgerState (HardForkBlock (CardanoEras c))` (Cardano/Ledger.hs:187-255) | `consensus/shelley/snapshot_codec.py` `read_tables_with_hint` / `encode_tables_with_hint` |
 
 The table hint functions are the map only; the `valuesMK*` 1-list around it is the
@@ -327,4 +327,64 @@ counters, last slot) and the tip are.
 Not yet measured, on the devnet after 6.9: the `db/` of a stopped 11.2.4 node opened in
 place (its temporary snapshots), and a Haskell node restarted on a `ledger/` vibe wrote. A
 fresh preview Mithril snapshot through `open_db` is an opt-in local run. The snapshot
-policy and request queue are M7.6.4d; the sqlite store restore is M7.6.4e.
+policy and request queue are M7.6.4d (next section); the sqlite store restore is M7.6.4e.
+
+## vibe-node: the snapshot policy and the request queue (M7.6.4d)
+
+`ledger_db/snapshot_policy.py` ports the policy half of `LedgerDB.Snapshots`
+(Snapshots.hs:515-1076 at 88ae3dbc) and `v2/impl.py` `try_take_snapshot` ports
+`implTryTakeSnapshot` (V2.hs:357-441). Snapshots are only ever taken of **immutable**
+states. For every slot `offset + n * interval` the policy picks the newest immutable state
+before it, so two nodes with the same settings snapshot the same slots. The default is
+Mithril's: an interval of `40 k` slots (a day on mainnet), offset 0, at least 10 minutes
+between snapshots, a random delay of 5 minutes to 6 hours before the write, and 2 kept.
+
+```mermaid
+sequenceDiagram
+    participant W as ChainDB watcher<br/>(ledgerDbTaskWatcher)
+    participant L as LedgerDB<br/>try_take_snapshot
+    participant Q as SnapshotRequestQueue<br/>(one slot)
+    participant R as snapshotRunner<br/>(M7.6.7c)
+    W->>L: immutable tip moved
+    L->>L: in flight? stop
+    L->>L: selector(immutable slots, time since last)
+    L->>L: duplicate the chosen states' handles
+    L->>Q: tryEnqueue (dropped: close the handles)
+    W->>L: garbageCollect(slot)
+    R->>Q: withSnapshotRequest (waits)
+    R->>R: random delay in the range
+    R->>L: write_snapshots: take, close, record time, trim, SnapshotRequestCompleted
+```
+
+The selector gets the distinct tip slots of the anchor and the immutable states
+(`Origin` left out) and selects a slot when the next one reaches the next multiple of the
+interval. With a rate limit only the last such slot is kept, and nothing is selected
+while the last completed request is younger than the limit. The queue holds one request,
+and stays occupied while it is served, so a slow write cannot pile up pinned ledger
+states. `mkLedgerDb` traces `ConfiguredSnapshotPolicy` with the resolved interval and the
+slot length of the tip's era. On a test ledger with no hard-fork history that slot
+length is `None`, a vibe-only case: Haskell's field is a strict `SlotLength`, and the
+Cardano ledger always computes it from the hard-fork summary. `snapshotPolicyMismatches` flags a write delay or rate limit
+at least as long as the interval: the Mithril default on a 0.1 s-slot devnet with k = 5
+has both, since 200 slots are 20 s.
+
+### What was measured against Haskell
+
+- **Haskell's own policy tests, as fixed cases**
+  (`packages/vibe-cardano/tests/storage/ledger_db_v2/test_snapshot_policy.py`): the eight
+  `SnapshotPolicySanityCheck` properties, each at and around its boundary (a zero count,
+  an inverted or negative delay range, a disabled or day-long rate limit, an interval
+  not dividing 432000, `DefaultSnapshotInterval` resolving to `40 k`, nothing to check
+  under `DisableSnapshots`), and the `displayException` texts.
+- **`ChainDB.LedgerSnapshots`'s model.** Blocks are added one by one and, as the
+  ChainDB's watcher does, each move of the immutable tip runs `tryTakeSnapshot` and then
+  `garbageCollect`, with every request served at once (`cdbsDelaySnapshots = False`).
+  Without a rate limit the snapshots taken equal the test's `expectedSnapshots` (the last
+  immutable slot of each interval group but the last), on five interval and offset
+  pairs. With a rate limit they are a subset, at least the limit apart. In both cases
+  they are strictly increasing and `min (taken, num)` remain on disk.
+- The queue: one request at a time, dropped while one is queued or being served, freed
+  when the server raises; a dropped request's duplicated handles are closed.
+
+Not yet measured: the cadence and trim against a running Haskell node's `ledger/`. That
+needs 6.7c's runner and the 6.9 cutover; the node still runs the legacy snapshot loop.

@@ -21,14 +21,22 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from vibe.cardano.binary.decoding import Decoder
+from vibe.cardano.binary.decoder import decode_full
+from vibe.cardano.binary.decoding import Decoder, Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import TxId, TxIn
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.plutus.ex_units import ExUnits
 from vibe.cardano.ledger.core.state.utxo import UTxO
 from vibe.cardano.ledger.eras.alonzo.tx import alonzo_min_fee_tx, size_alonzo_tx
-from vibe.cardano.ledger.eras.babbage.tx_out import babbage_min_utxo_value
-from vibe.cardano.ledger.eras.conway.tx_fee import get_conway_min_fee_tx, tier_ref_script_fee
+from vibe.cardano.ledger.eras.babbage.tx_out import babbage_min_utxo_value, get_min_coin_tx_out
+from vibe.cardano.ledger.eras.conway.tx import (
+    ConwayTx,
+    decode_conway_tx,
+    get_conway_min_fee_tx,
+    min_fee_of_size,
+    tier_ref_script_fee,
+)
 from vibe.cardano.ledger.eras.conway.utxo import (
     get_conway_min_fee_tx_utxo,
     tx_non_distinct_ref_scripts_size,
@@ -110,9 +118,9 @@ def test_conway_ref_script_fee_uses_the_conway_constants() -> None:
     base = alonzo_min_fee_tx(PP, 300, NO_EX_UNITS)
     for size in (0, 1, 25_599, 25_600, 25_601, 51_200, 200 * 1024):
         want = tier_ref_script_fee(Fraction(6, 5), 25_600, cost, size)
-        assert get_conway_min_fee_tx(PP, 300, NO_EX_UNITS, size) == base + want
+        assert min_fee_of_size(PP, 300, NO_EX_UNITS, size) == base + want
     # One full tier at 15/byte, then 1 byte at 18/byte.
-    assert get_conway_min_fee_tx(PP, 0, NO_EX_UNITS, 25_601) - alonzo_min_fee_tx(
+    assert min_fee_of_size(PP, 0, NO_EX_UNITS, 25_601) - alonzo_min_fee_tx(
         PP, 0, NO_EX_UNITS
     ) == Coin(25_600 * 15 + 18)
 
@@ -201,11 +209,27 @@ def test_imp_utxo_spec_reference_scripts(script_sizes: list[int]) -> None:
     )
     utxo = _utxo({i: s for i, s in enumerate(script_sizes)})
     refs = [_txin(i) for i in range(len(script_sizes))]
-    spend = [_txin(200)]
-    diff = get_conway_min_fee_tx_utxo(
-        pp, 400, NO_EX_UNITS, utxo, spend, refs, _size_of
-    ) - alonzo_min_fee_tx(pp, 400, NO_EX_UNITS)
+    tx = _StubTx(400, spend=[_txin(200)], refs=refs)
+    diff = get_conway_min_fee_tx_utxo(pp, tx, utxo, _size_of) - alonzo_min_fee_tx(  # type: ignore[arg-type]
+        pp, 400, NO_EX_UNITS
+    )
     assert diff == Coin(sum(script_sizes) * 10)
+
+
+class _StubTx:
+    """A transaction as ``getConwayMinFeeTxUtxo`` reads it: ``sizeTxF``, the witness set
+    (no redeemers: ``getTotalExUnits`` is ``mempty``), the spending and reference inputs.
+    """
+
+    def __init__(self, size: int, spend: list[TxIn], refs: list[TxIn]) -> None:
+        from types import SimpleNamespace
+
+        self._size = size
+        self.wits = SimpleNamespace(redeemer=None)
+        self.body = SimpleNamespace(raw=SimpleNamespace(spend_inputs=spend, reference_inputs=refs))
+
+    def size(self) -> int:
+        return self._size
 
 
 # ---------------------------------------------------------------------------
@@ -264,9 +288,28 @@ def test_min_fee_equals_haskell_fee_too_small_utxo() -> None:
     assert len(rows) == 25
     for r in rows:
         expected, supplied = _two_words(_utxo_failure(r, 5))
-        assert get_conway_min_fee_tx(PP, _size(r), NO_EX_UNITS, 0) == Coin(expected), r["n"]
+        assert min_fee_of_size(PP, _size(r), NO_EX_UNITS, 0) == Coin(expected), r["n"]
         fee = decode(map_items(tx_parts(r["cbor"]).body)[2], lambda d: d.decode_word64())
         assert supplied == fee < expected, r["n"]
+
+
+def _typed(r: dict) -> ConwayTx:
+    return decode_full(Version(9), "Tx", decode_conway_tx, bytes.fromhex(r["cbor"]))
+
+
+def test_typed_tx_size_and_min_fee_equal_haskell() -> None:
+    """``sizeTxF`` and ``getConwayMinFeeTx`` over the decoded :class:`ConwayTx` (M7.4.5):
+    the size Haskell put in each ``MaxTxSizeUTxO`` and the fee in each ``FeeTooSmallUTxO``.
+    """
+    for r in [r for r in JUDGED if r["kind"] == "too_big"]:
+        supplied, _ = _two_words(_utxo_failure(r, 3))
+        assert _typed(r).size() == supplied, r["n"]
+    rows = [r for r in JUDGED if r["kind"] == "fee_too_small"]
+    for r in rows:
+        expected, _ = _two_words(_utxo_failure(r, 5))
+        tx = _typed(r)
+        assert get_conway_min_fee_tx(PP, tx, 0) == Coin(expected), r["n"]
+        assert get_conway_min_fee_tx_utxo(PP, tx, UTxO({})) == Coin(expected), r["n"]
 
 
 def test_every_accepted_tx_pays_at_least_the_min_fee() -> None:
@@ -274,7 +317,7 @@ def test_every_accepted_tx_pays_at_least_the_min_fee() -> None:
     assert len(accepted) == 218
     for r in accepted:
         fee = decode(map_items(tx_parts(r["cbor"]).body)[2], lambda d: d.decode_word64())
-        assert Coin(fee) >= get_conway_min_fee_tx(PP, _size(r), NO_EX_UNITS, 0), r["n"]
+        assert Coin(fee) >= min_fee_of_size(PP, _size(r), NO_EX_UNITS, 0), r["n"]
 
 
 def _outputs(r: dict) -> list[bytes]:
@@ -315,6 +358,30 @@ def test_min_coin_equals_haskell_babbage_output_too_small_utxo() -> None:
             if Coin(output_coin(o)) < babbage_min_utxo_value(PP, len(o))
         ]
         assert mine == _too_small(r), r["n"]
+
+
+def test_get_min_coin_tx_out_reencodes_as_haskell() -> None:
+    """``getMinCoinTxOut`` (Core.hs:405-408): the output re-serialised at the parameters' PV.
+
+    Each ``(TxOut, Coin)`` of a ``BabbageOutputTooSmallUTxO`` carries the output as Haskell
+    re-encodes it (``EncCBOR (BabbageTxOut era)``): vibe's ``mkTxOut`` and encoder give
+    those bytes, and ``babbageMinUTxOValue`` of their length is Haskell's minimum.
+    """
+    from vibe.cardano.ledger.core.tx_out import enc_babbage_tx_out, tx_out_from_wire
+    from vibe.cardano.ledger.eras.conway.tx_out import decode_tx_out_bytes
+
+    rows = [r for r in JUDGED if r["kind"] == "output_too_small"]
+    n = 0
+    for r in rows:
+        for out, coin in _too_small(r):
+            compact = tx_out_from_wire(decode_tx_out_bytes(out, 9))
+            e = Encoder(Version(9))
+            enc_babbage_tx_out(e, compact)
+            assert e.result() == out, r["n"]
+            assert get_min_coin_tx_out(PP, compact) == Coin(coin), r["n"]
+            assert get_min_coin_tx_out(PP, decode_tx_out_bytes(out, 9)) == Coin(coin), r["n"]
+            n += 1
+    assert n >= 20
 
 
 def test_every_accepted_output_clears_the_min_coin() -> None:

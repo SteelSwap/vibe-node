@@ -314,8 +314,9 @@ Payloads > 12,288 bytes sent as single segments. Haskell splits at `sduSize`.
 **Era:** Alonzo
 **Spec says:** the minimum fee is linear in the transaction size plus the script fee for its execution units.
 **Haskell does:** cardano-ledger `eras/alonzo/test-suite/test/Test/Cardano/Ledger/Alonzo/Golden.hs:230-268` (`goldenMinFee`): decodes the hex block with `decodeFullAnnotator` at `eraProtVerHigh @AlonzoEra` (:249), takes its first transaction (:252-255), sets `txFeePerByte` 44, `txFeeFixed` 155381 and prices 0.0577 / 0.0000721 (:259-266), and asserts `` Coin 1006053 `shouldBe` alonzoMinFeeTx pp firstTx `` (:268). The comment at :237-242 says nodes with the bug computed 1001829.
-**Delta:** vibe's case (`alonzo-suite/hex-block-node-issue-4228.cbor`, check mode `decode`) passes on a successful decode, and never computes the fee. The fee check, the reason the golden exists, is missing.
-**Implications:** none today: the case is a strict xfail (`MissingCodecError`, owner `m7.1.15-pre-conway-tx-decoders`, DEFER-LOW). Deepen later: once the pre-Conway decoder lands, compute the Alonzo minimum fee of the first transaction with those parameters (the fee half is m7.4.5's) and assert 1006053.
+**Delta:** none since M7.4.5. vibe's adapter (`tests/conformance/golden/golden_adapters/serialization.py`, `_min_fee_block`) decodes the block at `eraProtVerHigh` (6), takes its first transaction, and asserts that `alonzo_min_fee_tx` of its `sizeTxF` (5238 bytes) and `getTotalExUnits` (7,000,000 memory, 3,000,000,000 steps) with Haskell's parameters is 1006053. Before M7.4.5 the case (check mode `decode`) passed on a successful decode alone.
+**Implications:** none: the case passes, and a size counted with the is-valid flag, a re-encoded part or a script fee rounded down fails it.
+**Status:** closed (M7.4.5); kept as the record of the deepened check.
 **Discovered during:** M7.0.4b (golden follow-up), the review of the decode-only goldens.
 
 ### Conformance — the Shelley genesis golden is decoded but not compared with exampleShelleyGenesis
@@ -409,11 +410,11 @@ Status values:
 
 **Haskell does:** runs thousands of preemptively scheduled green threads, coordinated by STM.
 
-**Delta:** vibe-node's main thread owns the resource registry and only waits. Its linked threads are the forge loop (`vibe-forge`), one `vibe-receive` thread with one event loop for all outbound peers and one `vibe-serve` thread with one loop for all inbound N2N and N2C connections; the legacy ChainDB still starts its `vibe-chainsel` thread outside the registry. They are bridged with `threading.Event` and `call_soon_threadsafe`; each peer's mini-protocols are cooperative asyncio tasks, linked to the resource registry (`fork_linked_task`).
+**Delta:** vibe-node's main thread owns the resource registry and only waits. Its linked threads are the forge loop (`vibe-forge`), the `vibe-receive` thread whose event loop runs the outbound connections' muxes, and one `vibe-serve` thread with one loop for all inbound N2N and N2C connections; the legacy ChainDB still starts its `vibe-chainsel` thread outside the registry. Per upstream peer, the chain-sync, block-fetch and keep-alive clients each get an OS thread and an event loop of their own (`node/n2n_apps.py`, m7.7.12b), as Haskell runs one thread per mini-protocol; each reaches the connection's mux on the receive loop through `LoopChannel` (`vibe-core: multiplexer/thread_channel.py`). The loops are bridged with `threading.Event`, `call_soon_threadsafe` and `run_coroutine_threadsafe`; the tasks on a shared loop are cooperative asyncio tasks, linked to the resource registry (`fork_linked_task`). Until the m7.7.12c cutover the running node still runs the legacy per-peer tasks on the receive loop.
 
-**Implications:** no rule changes. A CPU-heavy step on a shared loop stalls every peer on that loop, so keep-alive and chain-sync replies are late and time limits can fire. Cross-loop hand-offs have caused ordering races before (`UnexpectedBlockNo`).
+**Implications:** no rule changes. The cost is 3 OS threads and about 290 KiB of peak RSS per upstream peer (measured locally with the m7.7.12b harness), plus one cross-thread hop per message. A CPU-heavy step on a shared loop (the receive loop's muxes, the serve loop) still stalls everything on that loop, so replies are late and time limits can fire. Cross-loop hand-offs have caused ordering races before (`UnexpectedBlockNo`).
 
-**Status:** kept by decision (approved threading design; C1 keeps the supervisor).
+**Status:** kept by decision (approved threading design; C1 keeps the supervisor). The thread per mini-protocol client was decided by Elder (2026-12-26): the block-fetch registries' `throwTo` and `mkPunishThisThread` target a whole thread (VNODE-701), so the clients cannot share a loop. The gate is the m7.7.12c devnet re-check of RSS per peer against the memory gate ([networking gap](gaps/networking.md), "each initiator mini-protocol runs on its own thread and event loop").
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
@@ -645,7 +646,7 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Implications:** start-up only; the node refuses exactly the files Haskell refuses. Registered as strict xfails (`tests/conformance/divergences/consensus.toml`, `*_bad_json`).
 
-**Status:** kept; owner m7.4.18 (genesis initial state). The aeson syntax-error texts themselves come from M7.2.10c (VNODE-677, lane S2), which m7.4.18 consumes.
+**Status:** kept; owner M7.2.10c (VNODE-677, lane S2), which ports aeson's syntax-error texts (the strict xfails' `owner_branch` is `m7.2.10c-aeson-error-texts` since the M7.4.18 verification, wave V). Held off under the scope rule ([milestones](../development/milestones.md#held-off-with-owner-and-tracking)).
 
 **Discovered during:** M7.3.7
 
@@ -663,7 +664,7 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Implications:** start-up only. Strict xfails `*/byron_bad_json`.
 
-**Status:** kept; owner m7.4.18.
+**Status:** kept; owner M7.4.27 (VNODE-584, DEFER-LOW), with the other Byron genesis divergences (moved from m7.4.18 in its wave V verification).
 
 **Discovered during:** M7.3.7
 
@@ -751,9 +752,9 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 
 **Delta:** M7.4.18 ports `createInitialState` and the whole injection (`vibe.cardano.ledger.eras.conway._transition`). The translation chain is m7.3.15's and the start-up path m7.3.16's. Until they land, vibe can build the state Haskell's ledger tooling builds, but not yet the devnet node's: that state has the committee and constitution from the Conway genesis, the set and go snapshots, and the Byron-translated parts. M7.4.13 ported `emptySnapShots`, `snapShotFromInstantStake` and `calculatePoolDistr`, so the injection now runs to the end. The state is measured: for 39 genesis cases (the conway devnet, its legacy-field form, every `processDelegation` branch, file sources with repeated keys, and the error cases) the 11.2.4 ledger's `createInitialState` plus `injectIntoTestState`, run in GHCi, gives the same reserves, UTxO, instant stake, accounts, pools and delegators, DReps and their delegators, protocol parameters and governance defaults as vibe, or the same error text (`tests/conformance/vectors/node/genesis/injection.json`). The `PoolDistr` and mark snapshot `resetStakeDistribution` sets are equal too, on all 17 cases that succeed (m7.4.13).
 
-**Implications:** the devnet's sigma = 0 at epoch 0 (EPOCH-16) is fixed only once m7.3.15 and m7.3.16 land on top of this module and m7.4.13. The oracle check, our epoch-0 state equal to the Haskell `DebugNewEpochState` at an empty first block, waits for them and for the NES codec (m7.4.19).
+**Implications:** the devnet's sigma = 0 at epoch 0 (EPOCH-16) was fixed once m7.3.15 and m7.3.16 landed on top of this module and m7.4.13. The oracle check is done (M7.4.18 verification, wave V): vibe's `pInfoInitLedger`, built from the 11.2.4 `conway` devnet's `env/` with block 0 (empty, slot 0) applied through the M7.4.25 ledger glue in both `tickThenApply` and `tickThenReapply`, writes the `state` file (the whole `ExtLedgerState`, `NewEpochState` included) and the `tables` file byte for byte as db-analyser 11.2.4 wrote them after block 0 (`tests/conformance/test_genesis_block0_state.py`, against `tests/conformance/vectors/block/devnet-conway-chain/snapshot/0_db-analyser`).
 
-**Status:** open; owners m7.3.15, m7.3.16.
+**Status:** closed (M7.4.18, EPOCH-16).
 
 **Discovered during:** M7.4.18
 

@@ -38,6 +38,8 @@ After processing all pending tags for a repo, the pipeline restores the submodul
 
 The newest release the index must contain is `release_tag = '11.2.4'` for cardano-node; check it with `SELECT DISTINCT release_tag FROM code_tag_manifest WHERE repo = 'cardano-node'`.
 
+That re-run at the 11.2.4 pins has not happened yet: ParadeDB was not running when M7.0.1 merged or at its close-out. It is owned by M7.0.1 (S0b, VNODE-437) and held in the [milestones](../../development/milestones.md#s0s4) held-off table, with the exact commands. A fresh checkout has no tags, so fetch each pinned tag into its indexed checkout before `--pinned`.
+
 Tag patterns are compiled regex in `packages/vibe-tools/src/vibe/tools/ingest/config.py`. They filter out pre-release tags, component sub-tags, and other noise that would bloat the index without adding value.
 
 ## tree-sitter-haskell Parsing

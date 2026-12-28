@@ -1,0 +1,7 @@
+{
+  "image": "haskell@sha256:3abe1175a5466fe760ed90937b32b42be340281b6707dace6d5addea2148d05e",
+  "ghc_version": "9.6.7",
+  "program": "masked_handler_order.hs",
+  "program_sha256": "8ee78fd5be1ea38cc4ce141d23427b35e4f0f79eb797a8fa886ea8d229561374",
+  "rts": "non-threaded, -O0"
+}

@@ -36,8 +36,10 @@ __all__ = [
     "DisengagedInitState",
     "initial_chain_sync_state",
     "new_chain_sync_client_handle_collection",
+    "view_chain_sync_state",
 ]
 
+A = TypeVar("A")
 H = TypeVar("H")
 P = TypeVar("P")
 
@@ -175,3 +177,19 @@ def new_chain_sync_client_handle_collection() -> ChainSyncClientHandleCollection
     Haskell: ``newChainSyncClientHandleCollection`` (ST:144-158).
     """
     return ChainSyncClientHandleCollection(_map=TVar({}), _seq=TVar(()))
+
+
+def view_chain_sync_state(
+    tx: Transaction,
+    read_handles: Callable[[Transaction], dict[P, ChainSyncClientHandle]],
+    f: Callable[[ChainSyncState[Any]], A],
+) -> dict[P, A]:
+    """``Map.map f`` over the ``ChainSyncState`` of every handle, read in ``tx``.
+
+    ``read_handles`` is the ``STM m (Map peer handle)`` action, usually
+    :meth:`ChainSyncClientHandleCollection.cschc_map`. Haskell:
+    ``viewChainSyncState readHandles f = Map.map f <$> (traverse (readTVar .
+    cschState) =<< readHandles)`` (ouroboros-consensus
+    ``.../MiniProtocol/ChainSync/Client.hs:255-263``).
+    """
+    return {p: f(tx.read(h.csch_state)) for p, h in read_handles(tx).items()}

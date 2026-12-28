@@ -7,6 +7,7 @@
       "tip_hash": "a83a2c99ace75ea35c3954abd08e6b87ba50b040e1241bd379dc654d072391d1",
       "tip_slot": 1349
     },
+    "file": "dijkstra_apply_tx.oracle.jsonl",
     "final_digests_equal": true,
     "final_utxo_sha256": "c16f8bc7402529d997c7e7ae172627ff074b502a0d62c85a027a7dfa70f0b92e",
     "oracle": {

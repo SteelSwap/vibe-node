@@ -31,6 +31,8 @@ import ipaddress
 from dataclasses import dataclass, field
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as hst
 
 from vibe.cardano.network import peersharing_protocol
 from vibe.cardano.network.mux.api import ExceededTimeLimit
@@ -60,6 +62,8 @@ from vibe.cardano.network.peersharing_protocol import (
     run_peer_sharing_server,
 )
 from vibe.core.protocols import Agency, ProtocolError
+from vibe.core.protocols.limits import DecoderFailure, ExceededSizeLimit
+from vibe.core.protocols.runner import ChannelReader
 
 V4 = PeerAddress
 V6 = lambda ip, port: PeerAddress(ip, port, is_ipv6=True)  # noqa: E731
@@ -198,7 +202,11 @@ def test_definite_peer_list_decodes() -> None:
 
 
 def test_declared_lengths_are_ignored() -> None:
-    """``_ <- decodeListLen`` in both decoders: the length read is not checked."""
+    """``_ <- decodeListLen`` in both decoders: the length read is not checked.
+
+    On a whole buffer. The driver frames peer sharing by decoder, so it hands
+    the codec exactly these bytes too (see the runner tests below).
+    """
     # MsgShareRequest written as a 1-element list followed by its amount.
     assert decode_message(bytes.fromhex("810005")) == MsgShareRequest(5)
     # An address list of length 2 whose port follows it, inside an indefinite list.
@@ -219,7 +227,9 @@ def test_declared_lengths_are_ignored() -> None:
         "82019f83001b0000000100000000190bb9ff",  # word32 out of range
         "82019f83001a0100007f1a00010000ff",  # port 65536: decodeWord16 fails
         "82019f83001a0100007f",  # truncated
-        "820200",  # MsgDone with leftover bytes (see the gap entry)
+        # Leftover bytes after MsgDone. On a whole buffer this is rejected; the
+        # driver reads ``82 02`` as MsgDone and leaves ``00`` trailing.
+        "820200",
         "8204",  # unknown key
         "",
     ],
@@ -397,3 +407,254 @@ def test_protocol_module_reexports_the_type_names() -> None:
     ):
         assert hasattr(peersharing_protocol, name), name
     assert peersharing_protocol.PsMsgShareRequest is MsgShareRequest
+
+
+# ---------------------------------------------------------------------------
+# On the driver (m7.7.5b): decoder framing, token-level failure, byte limits.
+#
+# ``aPeerSharingClient``/``aPeerSharingServer`` run ``runPeerWithLimits
+# codecPeerSharing byteLimitsPeerSharing timeLimitsPeerSharing`` (ouroboros-consensus
+# 88ae3dbc, ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/
+# Ouroboros/Consensus/Network/NodeToNode.hs:1146-1169, ``blPeerSharing`` at :749-750).
+# The driver ends a message where ``decodeMsg`` returns and keeps the rest as
+# trailing input (ouroboros-network framework/lib/Ouroboros/Network/Driver/Limits.hs:325-328).
+# ``decodeMsg`` (Codec.hs:62-70) reads ``_ <- decodeListLen``, ``decodeWord`` and
+# the key's fields, so every expectation below is that token sequence:
+#
+# * ``81 00 05``: decodeListLen 1, decodeWord 0, decodeWord8 5 = MsgShareRequest 5;
+# * ``80 02``: decodeListLen 0, decodeWord 2 = MsgDone;
+# * ``83 00 05 81 02``: MsgShareRequest 5, then MsgDone from the trailing bytes.
+# ---------------------------------------------------------------------------
+
+
+def _server(server_end: _End, asked: list[int] | None = None) -> asyncio.Task:
+    async def provider(amount: int) -> list[PeerAddress]:
+        if asked is not None:
+            asked.append(amount)
+        return [V4("192.0.2.1", 3001)]
+
+    return asyncio.create_task(run_peer_sharing_server(server_end, peer_provider=provider))
+
+
+async def test_server_reads_a_request_of_declared_length_one() -> None:
+    """``81 00 05`` is MsgShareRequest 5 (FAILS on item framing: ``81 00`` alone)."""
+    client_end, server_end = _pair()
+    asked: list[int] = []
+    server = _server(server_end, asked)
+    await client_end.send(bytes.fromhex("810005"))
+    reply = decode_message(await asyncio.wait_for(client_end.recv(), 1))
+    assert asked == [5]
+    assert _norm(reply.peers) == _norm([V4("192.0.2.1", 3001)])
+    await client_end.send(encode_done())
+    await asyncio.wait_for(server, 1)
+
+
+async def test_server_reads_done_of_declared_length_zero() -> None:
+    """``80 02`` is MsgDone: the server returns cleanly."""
+    client_end, server_end = _pair()
+    server = _server(server_end)
+    await client_end.send(bytes.fromhex("8002"))
+    await asyncio.wait_for(server, 1)
+    assert server_end.sent == []
+
+
+async def test_server_reads_request_then_done_from_one_chunk() -> None:
+    """``83 00 05 81 02`` in one chunk: reply to MsgShareRequest 5, then MsgDone."""
+    client_end, server_end = _pair()
+    asked: list[int] = []
+    server = _server(server_end, asked)
+    await client_end.send(bytes.fromhex("8300058102"))
+    await asyncio.wait_for(server, 1)
+    assert asked == [5]
+    assert len(server_end.sent) == 1
+    assert isinstance(decode_message(server_end.sent[0]), MsgSharePeers)
+
+
+async def _client_receives(reply: bytes, amount: int = 10) -> list[PeerAddress]:
+    """Run the client for one request; the server side answers with ``reply``."""
+    client_end, server_end = _pair()
+    stop = asyncio.Event()
+    got: list[list[PeerAddress]] = []
+
+    async def on_peers(peers: list[PeerAddress]) -> None:
+        got.append(peers)
+        stop.set()
+
+    client = asyncio.create_task(
+        run_peer_sharing_client(
+            client_end,
+            on_peers_received=on_peers,
+            request_interval=0,
+            max_peers_per_request=amount,
+            stop_event=stop,
+        )
+    )
+    assert decode_message(await asyncio.wait_for(server_end.recv(), 1)) == MsgShareRequest(amount)
+    await server_end.send(reply)
+    await asyncio.wait_for(client, 1)
+    assert await asyncio.wait_for(server_end.recv(), 1) == encode_done()
+    return got[0]
+
+
+async def test_client_reads_an_address_of_declared_length_two() -> None:
+    """``decodeRemoteAddress`` ignores its ``decodeListLen`` (PeerSelection/PeerSharing/Codec.hs:51):
+    an address declared ``82`` with three fields, in a definite peer list, is
+    127.0.0.1:3001 (FAILS on item framing: the item ends before the port).
+    """
+    peers = await _client_receives(bytes.fromhex("8201818200" + "1a0100007f" + "190bb9"))
+    assert _norm(peers) == _norm([V4("127.0.0.1", 3001)])
+
+
+@pytest.mark.parametrize(
+    "hex_",
+    [
+        "9f000aff",  # decodeListLen on an indefinite list fails
+        "820400",  # (SingIdle, 4): unexpected key
+        "8200190100",  # decodeWord8 of 256
+        "8204",  # an incomplete item: the key alone fails it
+        "8201",  # MsgSharePeers in StIdle
+    ],
+)
+async def test_server_rejects_at_once(hex_: str) -> None:
+    """A wrong token is a DecoderFailure as soon as it arrives, in StIdle's
+    ``waitForever`` (FAILS without the prefix check: ``82 04`` waits forever).
+    """
+    client_end, server_end = _pair()
+    server = _server(server_end)
+    await client_end.send(bytes.fromhex(hex_))
+    with pytest.raises(DecoderFailure) as info:
+        await asyncio.wait_for(server, 1)
+    assert info.value.state is PeerSharingState.StIdle
+
+
+def _padded_ipv4(size: int) -> bytes:
+    """127.0.0.1:3001 as a ``peerAddress`` of exactly ``size`` bytes.
+
+    The padding is non-canonical heads, which ``decodeListLen``, ``decodeWord``,
+    ``decodeWord32`` and ``decodeWord16`` accept (cborg reads any argument width
+    and checks only that the value fits).
+    """
+    lens = ["83", "9803", "990003", "9a00000003", "9b0000000000000003"]
+    keys = ["00", "1800", "190000", "1a00000000", "1b0000000000000000"]
+    words = ["1a0100007f", "1b000000000100007f"]
+    ports = ["190bb9", "1a00000bb9", "1b0000000000000bb9"]
+    for a in lens:
+        for b in keys:
+            for c in words:
+                for d in ports:
+                    if len(a + b + c + d) == 2 * size:
+                        return bytes.fromhex(a + b + c + d)
+    raise ValueError(size)
+
+
+def _share_peers_of(size: int) -> tuple[bytes, int]:
+    """A valid MsgSharePeers of exactly ``size`` bytes with at most 255 addresses."""
+    v6 = encode_peer_address(V6("2001:db8:1:2:3:4:5:6", 3001))
+    assert len(v6) == 25
+    count = (size - 4 - 10) // 25
+    data = (
+        bytes.fromhex("82019f")
+        + v6 * count
+        + _padded_ipv4(size - 4 - 25 * count)
+        + bytes.fromhex("ff")
+    )
+    assert len(data) == size
+    assert count + 1 <= 255
+    return data, count + 1
+
+
+async def test_client_accepts_a_reply_of_exactly_the_byte_limit() -> None:
+    """``byteLimitsPeerSharing`` StBusy: ``maxTransmissionUnit`` = 5752 (Codec.hs:129-142)."""
+    reply, n = _share_peers_of(5752)
+    peers = await _client_receives(reply, amount=255)
+    assert len(peers) == n
+    assert _norm(peers[-1:]) == _norm([V4("127.0.0.1", 3001)])
+
+
+async def test_client_rejects_a_reply_one_byte_over_the_byte_limit() -> None:
+    """5753 bytes is ``ExceededSizeLimit`` StBusy (``DecodeDone`` with ``sz' > limit``,
+    Limits.hs:325-328). FAILS on the old runners, which had no byte limit.
+    """
+    reply, _n = _share_peers_of(5753)
+    client_end, server_end = _pair()
+
+    async def on_peers(_peers: list[PeerAddress]) -> None:
+        raise AssertionError("an oversized reply must not be delivered")
+
+    client = asyncio.create_task(
+        run_peer_sharing_client(
+            client_end, on_peers_received=on_peers, request_interval=0, max_peers_per_request=255
+        )
+    )
+    await asyncio.wait_for(server_end.recv(), 1)
+    await server_end.send(reply)
+    with pytest.raises(ExceededSizeLimit) as info:
+        await asyncio.wait_for(client, 1)
+    assert info.value.state is PeerSharingState.StBusy
+
+
+def test_codec_frames_by_decoder() -> None:
+    assert PeerSharingCodec.frames_by_decoder is True
+    assert PeerSharingCodec.prefix_check(PeerSharingState.StDone) is None
+
+
+_ADDRESSES = hst.one_of(
+    hst.builds(lambda ip, port: V4(str(ip), port), hst.ip_addresses(v=4), hst.integers(0, 0xFFFF)),
+    hst.builds(lambda ip, port: V6(str(ip), port), hst.ip_addresses(v=6), hst.integers(0, 0xFFFF)),
+)
+
+#: ``ps_POLICY_PEER_SHARE_MAX_PEERS = 10`` (ouroboros-network
+#: lib/Ouroboros/Network/PeerSharing.hs:174): the most a Haskell server shares.
+_MESSAGES = hst.one_of(
+    hst.builds(MsgShareRequest, hst.integers(0, 255)),
+    hst.builds(MsgSharePeers, hst.lists(_ADDRESSES, max_size=10)),
+    hst.just(MsgDone()),
+)
+
+
+@settings(derandomize=True, max_examples=300, deadline=None)
+@given(_MESSAGES)
+def test_prop_byte_limits(msg) -> None:
+    """``prop_byteLimits`` (protocols/tests-lib/.../PeerSharing/Test.hs:187-195):
+    every message fits its state's limit. Haskell's property draws ``Int``
+    addresses; with ``SockAddr`` addresses it holds up to the 10 peers a
+    Haskell server ever shares.
+    """
+    size = PEER_SHARING_BYTE_LIMITS.data_size(encode_message(msg))
+    assert size <= PEER_SHARING_BYTE_LIMITS.size_limit_for_state(msg.from_state)
+
+
+class _Chunks:
+    def __init__(self, chunks: list[bytes]) -> None:
+        self.chunks = list(chunks)
+
+    async def recv(self) -> bytes | None:
+        return self.chunks.pop(0) if self.chunks else None
+
+
+@settings(derandomize=True, max_examples=200, deadline=None)
+@given(_MESSAGES, hst.data())
+def test_prop_codec_splits(msg, data) -> None:
+    """``prop_codec_splits2``/``splits3`` (PeerSharing/Test.hs:177-185): framed by
+    decoder over any 2 or 3 chunks, with MsgDone after it in the stream, the
+    message is its encoding and decodes to itself; MsgDone is the trailing input.
+    """
+    wire = encode_message(msg) + encode_done()
+    n = len(wire)
+    cuts = sorted(data.draw(hst.lists(hst.integers(0, n), min_size=1, max_size=2)))
+    pieces = [wire[a:b] for a, b in zip([0, *cuts], [*cuts, n], strict=True)]
+    codec = PeerSharingCodec()
+
+    async def body() -> None:
+        reader = ChannelReader(
+            _Chunks(pieces),
+            size_limits=PEER_SHARING_BYTE_LIMITS,
+            prefix_check=codec.prefix_check,
+            decoder_framing=True,
+        )
+        first = await reader.read(msg.from_state)
+        assert first == encode_message(msg)
+        assert codec.decode(first) == msg
+        assert await reader.read(PeerSharingState.StIdle) == encode_done()
+
+    asyncio.run(body())

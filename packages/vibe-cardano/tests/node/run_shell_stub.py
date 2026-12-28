@@ -10,14 +10,19 @@ the thread bodies are stubs. Files written to ``<out>``:
 * ``closing``: ``close()`` started;
 * ``closed``: written when ``close()`` ends, saying whether ``clean`` existed then;
 * ``idle-stopped``: the idle thread saw the shutdown event;
-* ``crash-at``: wall-clock time just before a crashing thread raises.
+* ``crash-at``: wall-clock time just before a crashing thread raises;
+* ``lock-refused-after``: seconds from this process's lock attempt
+  (``with_lock_db``) to its ``DbLocked``, so the lock-retry span is measured
+  without the process's start-up and exit.
 
 ``mode``: ``idle`` (run until a signal), ``crash`` (a linked thread raises
 ``RuntimeError``), ``corrupt`` (a linked thread raises ``ChainDbFailure``),
 ``corrupt-slow-close`` (``corrupt``, and ``close()`` takes 1.5 s),
 ``corrupt-close-raises`` (``corrupt``, and ``close()`` raises ``RuntimeError``),
 ``fail-on-stop`` (the idle thread raises ``ConnectionResetError`` once it sees
-the shutdown event). The ``task-*`` modes run an event loop in a linked thread
+the shutdown event), ``idle-sigterm-elsewhere`` (``idle``, with ``SIGTERM``
+blocked in the main thread once the threads run, so the kernel hands it to
+another thread, as it may for any process-directed signal). The ``task-*`` modes run an event loop in a linked thread
 and fork a task on it with ``NodeThreads.fork_linked_task``, as the receive
 thread forks the block processors: ``task-fserror`` (the task raises the
 ``FsError`` of an ``ENOTCONN`` write, the M7.0.14 failure), ``task-enospc``
@@ -29,14 +34,19 @@ is written just before).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import json
 import logging
+import signal
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
+from vibe.cardano.node import run as node_run
+from vibe.cardano.node.db_lock import DbLocked
 from vibe.cardano.node.run import ChainDbArgs, NodeThreads, run_shell
 from vibe.cardano.storage.chain_db.api import ChainDbFailure
 from vibe.cardano.storage.fs.api import FsError, MountPoint, mk_fs_path
@@ -122,10 +132,27 @@ def main() -> None:
                 threads.fork_linked_thread("stub-crash", crash)
             if mode.startswith("task-"):
                 threads.fork_linked_thread("stub-loop", lambda: loop_thread(threads))
+            if mode == "idle-sigterm-elsewhere":
+                # after the fork: the threads keep SIGTERM unblocked, the main thread not
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
             (out / "ready").write_text(threading.current_thread().name)
 
         return StubChainDB(), start
 
+    production_lock = node_run.with_lock_db
+
+    @contextlib.contextmanager
+    def timed_lock(mount_point: MountPoint) -> Iterator[None]:
+        with contextlib.ExitStack() as stack:
+            started = time.monotonic()
+            try:
+                stack.enter_context(production_lock(mount_point))
+            except DbLocked:
+                (out / "lock-refused-after").write_text(repr(time.monotonic() - started))
+                raise
+            yield
+
+    node_run.with_lock_db = timed_lock
     run_shell(db, magic, ChainDbArgs(), open_chain_db)
 
 

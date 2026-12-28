@@ -29,37 +29,127 @@ owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
 note = "ApplyTxError.to_cbor is m7.4.21's and gives every frozen rejection byte for byte (test_vibe_mempool_gives_the_haskell_verdicts); from_cbor (DecCBOR of the ~95 nested failure constructors) is the LocalTxSubmission client's, the only reader"
 
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[alonzo-suite/FailureDescription.json]"
-finding = "EVID-5"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["MissingCodecError"]
-note = "itGoldenToJSON of PlutusFailure (ToJSON == golden; Alonzo/Golden.hs:215-216): no FailureDescription JSON codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[alonzo-suite/IsValid.json]"
-finding = "EVID-5"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["MissingCodecError"]
-note = "aesonGoldenSpec of [Phase2Valid, Phase2Invalid] (Alonzo/Golden.hs:211-214): no IsValid JSON codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[alonzo-suite/TagMismatchDescription.json]"
-finding = "EVID-5"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["MissingCodecError"]
-note = "itGoldenToJSON of [PassedUnexpectedly, FailedUnexpectedly ..] (Alonzo/Golden.hs:217-220): no TagMismatchDescription JSON codec"
-
-[[divergence]]
-test_id = "tests/conformance/golden/test_codec_goldens.py::test_golden[alonzo-suite/ValidityInterval.json]"
-finding = "EVID-5"
-owner_branch = "m7.4.6-conway-utxo"
-raises = ["MissingCodecError"]
-note = "aesonGoldenSpec of four ValidityInterval values (ToJSON == golden, FromJSON round-trip; Alonzo/Golden.hs:193-210): no ValidityInterval JSON codec"
-
 # m7.0.9 tx differential, library sink (VNODE-552): the ledger's MEMPOOL entry
 # point against Haskell's applyTx verdict and ApplyTxErr bytes, for the kinds
 # Haskell decodes and measures (tests/conformance/differential/tx/).
+
+# --- Plutus phase 2 against the 11.2.4 ledger at PV 10 and PV 11
+# (tests/conformance/vectors/ledger/utxos-phase2/, frozen by
+# vibe.tools.oracle.utxos_phase2_vectors). M7.4.9b (VNODE-497) wired the evaluator: 34 of
+# the 42 rows agree byte for byte. The 8 IsValid-True rows with a failing script still
+# differ only in the ApplyTxErr text: PlutusFailure's message ends with show (pretty
+# pwcArgs), the arguments' Pretty printer, held for M7.8.10.
+
+[[divergence]]
+test_id = "tests/conformance/test_utxos_phase2_matches_haskell.py::test_vibe_failures_are_haskells_bytes[pv10-v1-fail-valid]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "pretty pwcArgs"
+note = "ValidationTagMismatch Phase2Valid (FailedUnexpectedly [PlutusFailure]): verdict, collect, evaluation and the base64 reconstruction run (M7.4.9b); the PlutusFailure text needs show (pretty pwcArgs), held for M7.8.10"
+
+[[divergence]]
+test_id = "tests/conformance/test_utxos_phase2_matches_haskell.py::test_vibe_failures_are_haskells_bytes[pv10-v2-fail-valid]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "pretty pwcArgs"
+note = "ValidationTagMismatch Phase2Valid (FailedUnexpectedly [PlutusFailure]): verdict, collect, evaluation and the base64 reconstruction run (M7.4.9b); the PlutusFailure text needs show (pretty pwcArgs), held for M7.8.10"
+
+[[divergence]]
+test_id = "tests/conformance/test_utxos_phase2_matches_haskell.py::test_vibe_failures_are_haskells_bytes[pv10-v3-fail-valid]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "pretty pwcArgs"
+note = "ValidationTagMismatch Phase2Valid (FailedUnexpectedly [PlutusFailure]): verdict, collect, evaluation and the base64 reconstruction run (M7.4.9b); the PlutusFailure text needs show (pretty pwcArgs), held for M7.8.10"
+
+[[divergence]]
+test_id = "tests/conformance/test_utxos_phase2_matches_haskell.py::test_vibe_failures_are_haskells_bytes[pv10-v3-mixed-valid]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "pretty pwcArgs"
+note = "ValidationTagMismatch Phase2Valid (FailedUnexpectedly [PlutusFailure]): verdict, collect, evaluation and the base64 reconstruction run (M7.4.9b); the PlutusFailure text needs show (pretty pwcArgs), held for M7.8.10"
+
+[[divergence]]
+test_id = "tests/conformance/test_utxos_phase2_matches_haskell.py::test_vibe_failures_are_haskells_bytes[pv11-v1-fail-valid]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "pretty pwcArgs"
+note = "ValidationTagMismatch Phase2Valid (FailedUnexpectedly [PlutusFailure]): verdict, collect, evaluation and the base64 reconstruction run (M7.4.9b); the PlutusFailure text needs show (pretty pwcArgs), held for M7.8.10"
+
+[[divergence]]
+test_id = "tests/conformance/test_utxos_phase2_matches_haskell.py::test_vibe_failures_are_haskells_bytes[pv11-v2-fail-valid]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "pretty pwcArgs"
+note = "ValidationTagMismatch Phase2Valid (FailedUnexpectedly [PlutusFailure]): verdict, collect, evaluation and the base64 reconstruction run (M7.4.9b); the PlutusFailure text needs show (pretty pwcArgs), held for M7.8.10"
+
+[[divergence]]
+test_id = "tests/conformance/test_utxos_phase2_matches_haskell.py::test_vibe_failures_are_haskells_bytes[pv11-v3-fail-valid]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "pretty pwcArgs"
+note = "ValidationTagMismatch Phase2Valid (FailedUnexpectedly [PlutusFailure]): verdict, collect, evaluation and the base64 reconstruction run (M7.4.9b); the PlutusFailure text needs show (pretty pwcArgs), held for M7.8.10"
+
+[[divergence]]
+test_id = "tests/conformance/test_utxos_phase2_matches_haskell.py::test_vibe_failures_are_haskells_bytes[pv11-v3-mixed-valid]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "pretty pwcArgs"
+note = "ValidationTagMismatch Phase2Valid (FailedUnexpectedly [PlutusFailure]): verdict, collect, evaluation and the base64 reconstruction run (M7.4.9b); the PlutusFailure text needs show (pretty pwcArgs), held for M7.8.10"
+
+[[divergence]]
+test_id = "tests/conformance/test_utxos_phase2_matches_haskell.py::test_vibe_review_failures_are_haskells_bytes[review-pv10-v13-two-fail-valid]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "pretty pwcArgs"
+note = "the review set's two failing scripts (FailedUnexpectedly with two PlutusFailures): every other byte is Haskell's (test_vibe_failed_unexpectedly_is_haskells_but_the_text); the text needs show (pretty pwcArgs), held for M7.8.10"
+
+[[divergence]]
+test_id = "tests/conformance/test_utxos_phase2_matches_haskell.py::test_vibe_review_failures_are_haskells_bytes[review-pv11-v13-two-fail-valid]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "pretty pwcArgs"
+note = "the review set's two failing scripts (FailedUnexpectedly with two PlutusFailures): every other byte is Haskell's (test_vibe_failed_unexpectedly_is_haskells_but_the_text); the text needs show (pretty pwcArgs), held for M7.8.10"
+
+[[divergence]]
+test_id = "tests/conformance/test_utxos_matches_haskell.py::test_failed_unexpectedly_is_haskells_bytes"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "pretty pwcArgs"
+note = "r01's ApplyTxErr: the failure, its reconstruction and the header lines are Haskell's (test_failed_unexpectedly_is_haskells_failure); the PlutusFailure text ends with show (pretty pwcArgs), held for M7.8.10"
+
+# --- M7.4.6's utxo-order cases (tests/conformance/vectors/ledger/utxo-order), compared byte
+# for byte since M7.4.21 (the inline verdict-only set is gone). plutus-upper-bound-past-horizon:
+# Haskell's CollectErrors [BadTranslation (TimeTranslationPastHorizon _)], which vibe gives
+# (test_upper_bound_past_the_horizon_is_a_collect_error); its bytes need the ConwayContextError
+# EncCBOR (TxInfo.hs:244-268) and Haskell's PastHorizonException show text, whose call stack
+# names GHC unit IDs of one build (M7.8.10's TimeTranslationPastHorizon text row).
+
+[[divergence]]
+test_id = "tests/conformance/test_conway_utxo_matches_haskell.py::test_order_cases_give_haskells_verdict_and_bytes[plutus-upper-bound-past-horizon-10]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "encode_conway_context_error"
+note = "verdict and failure path agree; the BadTranslation payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) and the PastHorizon text are held"
+
+[[divergence]]
+test_id = "tests/conformance/test_conway_utxo_matches_haskell.py::test_order_cases_give_haskells_verdict_and_bytes[plutus-upper-bound-past-horizon-11]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "encode_conway_context_error"
+note = "verdict and failure path agree; the BadTranslation payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) and the PastHorizon text are held"
 
 # m7.4.21 gate corpus (tests/conformance/differential/tx/corpus/): the generated
 # kinds whose transactions provide a PlutusV3 script (tx_corpus.PHASE2_KINDS).
@@ -68,254 +158,41 @@ note = "aesonGoldenSpec of four ValidityInterval values (ToJSON == golden, FromJ
 # none came before; both wait on m7.4.9b's evaluator. Every other case of the
 # corpus agrees (test_vibe_matches_haskell).
 
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_insufficient]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_missing]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_non_ada]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_return]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_script_address]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_too_many]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_total_wrong]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-coll_unknown]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_bad_integrity]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+# --- M7.4.21's gate corpus with the real phase 2 (M7.4.9b): 14 of the 15 phase-2 kinds
+# per PV agree with Haskell byte for byte. plutus_extra_redeemer (20 cases) agrees on the
+# verdict and on every byte but one payload: Haskell's ApplyTxError holds
+# CollectErrors (BadTranslation (BabbageContextError (RedeemerPointerPointsToNothing
+# (ConwaySpending (AsIx 5))))), which vibe builds too; its EncCBOR (TxInfo.hs:244-268) is
+# held for M7.8.10 with the TxCert/Voter purpose encoders. Checked with a diagnostic
+# encoder of that one payload: both PVs then agree on every byte.
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_extra_redeemer]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_is_valid_false]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_no_integrity]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_no_redeemer]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_ref_spend]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_spend]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_insufficient]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_missing]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_non_ada]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_return]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_script_address]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_too_many]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_total_wrong]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-coll_unknown]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_bad_integrity]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+match = "encode_conway_context_error"
+note = "verdict agrees; only the BadTranslation payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) is held (text only)"
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_extra_redeemer]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
+match = "encode_conway_context_error"
+note = "verdict agrees; only the BadTranslation payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) is held (text only)"
+
+# --- M7.4.7's scripts-needed cases (tests/conformance/vectors/ledger/scripts-needed): 48
+# `purposes` cases where Haskell's CollectErrors hold a NoRedeemer of a certificate or a
+# voter. vibe rejects them with the same purposes in the same order
+# (test_vibe_mempool_rejects_the_held_purpose_cases_as_haskell); only the EncCBOR of
+# ConwayPlutusPurpose AsItem for a TxCert or Voter item (Conway/Scripts.hs:262-283) is
+# held with M7.8.10's TxCert/Voter encoders (`_enc_purpose_as_item`).
 
 [[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_is_valid_false]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
+test_id = "tests/conformance/differential/tx/test_scripts_needed_oracle.py::test_vibe_mempool_held_purpose_bytes"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_no_integrity]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_no_redeemer]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_ref_spend]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv11-plutus_spend]"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["NotImplementedError"]
-match = "m7\\.4\\.9b"
-note = "collectPlutusScriptsWithContext and evalPlutusScripts (Alonzo/Plutus/Evaluate.hs:83-119, 187-191) for a PlutusV3 spend: the phase-2 seam stops at it"
-
-# m7.4.9a's UTXOS vectors after module 5.10 (encode_plutus_with_context) landed:
-# the FailedUnexpectedly envelope's base64 reconstruction encodes the fake
-# evaluator's PlutusWithContext (placeholder script arguments). The verdict and
-# message are Haskell's (test_failed_unexpectedly_unsubstituted_gives_haskells_verdict).
-
-[[divergence]]
-test_id = "tests/conformance/test_utxos_matches_haskell.py::test_failed_unexpectedly_unsubstituted_is_haskells_bytes"
-finding = "LTX-12"
-owner_branch = "m7.4.9b-utxos-phase2"
-raises = ["AssertionError"]
-note = "the PlutusFailure reconstruction (28 bytes, placeholder args) is not Haskell's (1568 bytes, the transaction's ScriptContext) until 4.9b's collect builds the real PlutusWithContext; failure text only, the verdict agrees"
+match = "EncCBOR of a purpose with tag"
+note = "verdict and NoRedeemer order agree; only the TxCert/Voter purpose item's EncCBOR is held (text only)"

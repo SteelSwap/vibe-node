@@ -4,7 +4,8 @@
 owner per type): ``TxIn`` is the fork's ``TransactionInput``, immutable and slotted,
 with Haskell's derived ``Eq``/``Ord`` (by transaction id bytes, then index), and it
 keeps the id as exact ``bytes``. This module keeps what the fork lacks: a
-constructor and a view over those exact bytes, and the node-``Decoder`` codec.
+constructor and a view over those exact bytes, and the node ``Decoder``/``Encoder``
+codec.
 
 A ``TxId`` is the Blake2b-256 of a transaction body's *original* bytes (``txIdTxBody
 = TxId . hashAnnotated``, vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 from vibe.cardano.binary.decoding import Decoder
 from vibe.cardano.core_types import TxIn
+from vibe.cardano.ledger.core.base_types import _Encoder
 
 __haskell_api__ = "Cardano.Ledger.TxIn"
 
@@ -44,3 +46,12 @@ def decode_tx_in(d: Decoder) -> TxIn:
         return TxIn(tx_id, d.decode_word16())  # type: ignore[arg-type]
 
     return decode_record_named(d, "TxIn", lambda _: 2, body)
+
+
+def encode_tx_in(e: _Encoder, txin: TxIn) -> None:
+    """Haskell: ``EncCBOR TxIn``: ``encodeListLen 2 <> encCBOR txId <> encCBOR index``, the
+    32 id bytes and the ``Word16`` ``TxIx`` (TxIn.hs:124-128).
+    """
+    e.encode_list_len(2)
+    e.encode_bytes(tx_in_id_bytes(txin))
+    e.encode_word16(txin.index)

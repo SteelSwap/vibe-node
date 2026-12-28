@@ -28,9 +28,19 @@ then fails after a random delay. The phases:
 Every run must end with ``ExceptionInLinkedThread`` on the owner within 2 s of the failure
 (plan module 8.16's bound), with every store lock free (another thread takes and releases
 each within 2 s), no maintenance driver left and the store's writer closed. A run that
-hangs is reported by the watchdog (exit status 3); a broken check exits with status 4.
+hangs is reported by the watchdog (exit status 3); a broken check exits with status 4,
+and a run that ends correctly but past the 2 s bound with status 5 (``OVER-BOUND``).
 The last run is not caught: the process exits with status 1, as a node does
 (TopLevel.hs:151-161, see ``vibe.core.resource_registry``).
+
+ROOT is on a RAM filesystem where the machine has one (the test's ``ram_store_dir``,
+``vibe.cardano.testing.ram_dir``; M7.8.16d, VNODE-761). The bounds here are about locks,
+but each run opens, flushes and closes a store, and each of those pays ``fsync`` calls
+(``synchronous=FULL``; an open autocommits each of its 13 schema statements). On a disk
+shared with a loaded test suite an ``fsync`` took 0.44 s at the median, 0.77 s at p90 and
+1.36 s at most (ext4, the devnet host, 2026-12-27), so the watchdog's 10 s caught runs
+that were waiting on the disk: every stuck frame of those HUNG reports was a sqlite sync,
+none a held lock. On RAM the syncs return at once; a stranded lock still hangs a run.
 """
 
 from __future__ import annotations
@@ -78,6 +88,14 @@ def _watchdog(deadline: list[Any]) -> None:
 def _broken(what: str) -> None:
     print(f"BROKEN {what}", file=sys.stderr, flush=True)
     os._exit(4)
+
+
+def _over_bound(what: str) -> None:
+    """A run ended correctly but later than ``EXIT_BOUND_S``: a timing failure, kept apart
+    from ``BROKEN`` (a wrong outcome or a lock left held) so that a report names it.
+    """
+    print(f"OVER-BOUND {what}", file=sys.stderr, flush=True)
+    os._exit(5)
 
 
 def _free(lock: Any) -> bool:
@@ -283,7 +301,7 @@ def main(argv: list[str]) -> None:
         if not isinstance(exc, ExceptionInLinkedThread):
             _broken(f"{what}: the owner ended with {exc!r}")
         if took >= EXIT_BOUND_S:
-            _broken(f"{what}: {took:.2f} s from the failure to the exit")
+            _over_bound(f"{what}: {took:.2f} s from the failure to the exit")
         worst[phase] = max(worst.get(phase, 0.0), took)
         _check(store, what)
     print("WORST " + " ".join(f"{p}={t:.3f}" for p, t in sorted(worst.items())), file=sys.stderr)

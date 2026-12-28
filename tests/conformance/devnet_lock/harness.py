@@ -17,8 +17,13 @@ with stubs first on PATH:
   vibe-uv-standin) makes a new image under ``<repo>:$VIBE_DEVNET_IMAGE_TAG``
   (default ``local``) labelled with ``$VIBE_DEVNET_REVISION``, as the compose
   file's ``build.labels`` does, and so does ``compose build devnet-init``,
-  under its one tag ``vibe-devnet-init:11.2.4``; other builds and ``buildx``
-  are only recorded. ``tag``, ``image ls REPO`` and ``image rm`` work on the image
+  under its one tag ``vibe-devnet-init:11.2.4``. With the chaos override
+  (``-f ...docker-compose.chaos.yml``) ``vibe-relay`` builds
+  ``vibe-devnet-chaos-vibe:$VIBE_DEVNET_IMAGE_TAG`` and ``haskell-relay``
+  ``vibe-devnet-chaos-haskell:11.2.4``, each also labelled with its
+  repository (``dev.vibe-node.devnet.repository``), as the override's
+  ``build.labels`` do (m7.0.14). Other builds and ``buildx`` are only
+  recorded. ``tag``, ``image ls REPO`` and ``image rm`` work on the image
   file; ``image inspect -f`` fills in ``{{.Id}}``, ``{{.Created}}``,
   ``{{json .Metadata.LastTagTime}}`` and the revision label
   (``image-meta.json`` holds each image ID's creation time, label and last
@@ -302,12 +307,23 @@ def now():
 
 # The services built from the tree under a fixed tag (labelled as well).
 FIXED_SERVICES = {"devnet-init": "vibe-devnet-init:11.2.4"}
+# With the chaos override (m7.0.14) named by -f: its two LazyFS images, each
+# build labelled with its repository (the override's build.labels).
+CHAOS_OVERRIDE = "docker-compose.chaos.yml"
+CHAOS_SERVICES = {
+    "vibe-relay": f"vibe-devnet-chaos-vibe:{TAG}",
+    "haskell-relay": "vibe-devnet-chaos-haskell:11.2.4",
+}
+REPO_LABEL = "dev.vibe-node.devnet.repository"
 
-def build(services):
+def build(services, files=()):
     table, m = images(), meta()
+    chaos = any(f.endswith(CHAOS_OVERRIDE) for f in files)
     for svc in services:
         repo = REPO_SERVICES.get(svc)
         name = FIXED_SERVICES.get(svc) or (repo and f"{repo}:{TAG}")
+        if chaos and svc in CHAOS_SERVICES:
+            name = CHAOS_SERVICES[svc]
         if name is None:
             continue
         revision = os.environ.get("VIBE_DEVNET_REVISION", "")
@@ -317,6 +333,8 @@ def build(services):
         created = os.environ.get("STUB_BUILD_CREATED") or now()
         table[name] = ident
         m[ident] = {"created": created, "revision": revision, "tagged": now()}
+        if chaos and svc in CHAOS_SERVICES:
+            m[ident]["labels"] = {REPO_LABEL: name.rpartition(":")[0]}
     put_images(table)
     (state / "image-meta.json").write_text(json.dumps(m))
 
@@ -346,10 +364,12 @@ def render(fmt, ident):
 VALUED = {"-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory"}
 
 def compose(args):
-    project, i = None, 0
+    project, i, files = None, 0, []
     while i < len(args) and args[i].startswith("-"):
         if args[i] in ("-p", "--project-name"):
             project = args[i + 1]
+        if args[i] in ("-f", "--file"):
+            files.append(args[i + 1])
         i += 2 if args[i] in VALUED else 1
     project = project or os.environ.get("COMPOSE_PROJECT_NAME")
     sub, rest = (args[i], args[i + 1:]) if i < len(args) else ("", [])
@@ -362,7 +382,7 @@ def compose(args):
         elif not a.startswith("-"):
             services.append(a)
     if sub == "build":
-        build(services)
+        build(services, files)
     elif sub == "config" and "--images" in rest:
         svcs = services or ["devnet-init", "haskell-node-1", "haskell-node-2"]
         print("\n".join(sorted({IMAGES[s] for s in svcs})))

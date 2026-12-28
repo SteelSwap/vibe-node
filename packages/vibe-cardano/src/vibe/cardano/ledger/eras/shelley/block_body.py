@@ -130,12 +130,22 @@ class SegWitTx:
 
 
 def raw_item(d: Decoder) -> bytes:
-    """One well-formed CBOR item, as its original bytes (cborg ``decodeTerm`` acceptance)."""
+    """One well-formed CBOR item (RFC 8949), as its original bytes; content judged by the era decoders.
+
+    Not cborg ``decodeTerm``: Haskell slices each part with ``withSlice`` over
+    the era's typed part decoder (I:258-265; Alonzo/BlockBody/Internal.hs:222-232),
+    and the witness decoder reads Plutus ``Data`` with plutus-core
+    ``decodeData``, whose ``decodeBoundedBigInteger`` takes a bignum over an
+    indefinite byte string (plutus 261766ad ``PlutusCore/Data.hs:232-246``).
+    plutus-core's ``encodeInteger`` writes exactly that above 64 bytes
+    (``c2 5f 58 40 ... ff``), which ``decodeTerm`` refuses.
+    """
     return d.with_slice(_skip)[1]
 
 
 def _skip(d: Decoder) -> None:
-    d.skip_term()  # type: ignore[attr-defined]
+    """Consume one well-formed item without judging it (see :func:`raw_item`)."""
+    d.skip_well_formed()  # type: ignore[attr-defined]
 
 
 def null_or_raw_item(d: Decoder) -> bytes | None:
@@ -156,7 +166,9 @@ class TxPartDecoders:
     era))`` and ``DecCBOR (Annotator (TxAuxData era))`` (I:254-262). The
     body keeps each element's original bytes whatever the decoder returns;
     :data:`RAW_TX_PARTS` checks only that each element is one well-formed
-    CBOR item.
+    CBOR item (RFC 8949, not cborg ``decodeTerm``): its content is judged by
+    the era decoders, as plutus-core ``decodeData`` judges a witness set's
+    ``Data`` (``PlutusCore/Data.hs:232-246``).
     """
 
     body: Callable[[Decoder], Any]
@@ -165,7 +177,12 @@ class TxPartDecoders:
 
 
 RAW_TX_PARTS = TxPartDecoders(_skip, _skip, _skip)
-"""Well-formedness only: the parts of a transaction are kept as raw slices."""
+"""Well-formedness only: the parts of a transaction are kept as raw slices.
+
+Each part is one well-formed item; content is judged by the era decoders
+(:func:`raw_item`), so a chunked Plutus bignum (``c2 5f ...``) slices here as
+it decodes there (``PlutusCore/Data.hs:232-246``).
+"""
 
 
 def sliced_element(dec: Callable[[Decoder], Any]) -> Callable[[Decoder], bytes]:

@@ -163,7 +163,7 @@ async def _listener_replies(magic: int, proposals: list[bytes]) -> list[bytes]:
     tmp = tempfile.mkdtemp(prefix="vn-cddl-")
     path = os.path.join(tmp, "node.socket")
     shutdown = asyncio.Event()
-    server = asyncio.create_task(run_n2c_server(path, magic, None, None, None, shutdown))
+    server = asyncio.create_task(run_n2c_server(path, magic, None, None, shutdown))
     try:
         for _ in range(500):
             if os.path.exists(path):

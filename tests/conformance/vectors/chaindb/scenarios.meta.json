@@ -126,6 +126,12 @@
     "reverse": 7,
     "tie": 176
   },
+  "covers": [
+    "devnet-conway-forks/blocks.bin",
+    "devnet-conway-forks/blocks.json",
+    "devnet-conway-forks/chains.json",
+    "devnet-conway-forks/forks.json"
+  ],
   "fixture": "devnet-conway-forks",
   "fixture_sha256": {
     "blocks.bin": "8f216d818459e353e4acc64d39ebe579647248827a8bb8e7318c294ee0561c67",

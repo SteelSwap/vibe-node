@@ -1,6 +1,6 @@
 {
   "oracle": {
-    "image_id": "sha256:04ad95cf9927c106081debb205aef13eafb5d07d161f9b4778f1af704d723f85",
+    "image_id": "sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c",
     "target": "cardano-node 11.2.4"
   },
   "cases": [
@@ -189,6 +189,101 @@
         "post.nes.cbor": "777a0406793f604a735b359b7d474f1215a456195cd189b8384492455b92997f",
         "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
       }
+    },
+    {
+      "name": "devnet-conway-prev-pparams-t1401",
+      "fixture": "devnet-conway",
+      "snapshot": "1349_db-analyser",
+      "tip_slot": 1349,
+      "tick_slot": 1401,
+      "mutation": "prev-pparams",
+      "sha256": {
+        "pre.nes.cbor": "b9460bd59542ba36a1ea8ec233dc590e478d3f918a36eb22deae5b842f97b1ce",
+        "post.nes.cbor": "d11db492692aa465a46807be3f697ba68fcaee5723a268cea1205c3706c9b30d",
+        "post.pd.cbor": "513a2e34b6206d5689293f7ee19a3204989a0f3f9bc18acef275c461308b0335"
+      }
+    },
+    {
+      "name": "devnet-conway-prev-pparams-t1900",
+      "fixture": "devnet-conway",
+      "snapshot": "1349_db-analyser",
+      "tip_slot": 1349,
+      "tick_slot": 1900,
+      "mutation": "prev-pparams",
+      "sha256": {
+        "pre.nes.cbor": "b9460bd59542ba36a1ea8ec233dc590e478d3f918a36eb22deae5b842f97b1ce",
+        "post.nes.cbor": "4c0b084f6a13987ac40fbcdbb123beb6746f1da28eb3c10456d412c4ab9e0fdf",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "devnet-conway-cur-pparams-t1401",
+      "fixture": "devnet-conway",
+      "snapshot": "1349_db-analyser",
+      "tip_slot": 1349,
+      "tick_slot": 1401,
+      "mutation": "cur-pparams",
+      "sha256": {
+        "pre.nes.cbor": "16820d803e8eb43f186b52de542e9f0d5f15b69afb1a2594822ecddebee98f9d",
+        "post.nes.cbor": "4f736ee92b35195a696223e9b9fe2acd887efa4ebe9b4cdf9ba4375db568640d",
+        "post.pd.cbor": "513a2e34b6206d5689293f7ee19a3204989a0f3f9bc18acef275c461308b0335"
+      }
     }
+  ],
+  "covers": [
+    "chain-e1-gendelegs-t1000/post.nes.cbor",
+    "chain-e1-gendelegs-t1000/post.pd.cbor",
+    "chain-e1-gendelegs-t1000/pre.nes.cbor",
+    "chain-e1-gendelegs-t880/post.nes.cbor",
+    "chain-e1-gendelegs-t880/post.pd.cbor",
+    "chain-e1-gendelegs-t880/pre.nes.cbor",
+    "chain-e1-gendelegs-t900/post.nes.cbor",
+    "chain-e1-gendelegs-t900/post.pd.cbor",
+    "chain-e1-gendelegs-t900/pre.nes.cbor",
+    "chain-e1-potential-none-t874/post.nes.cbor",
+    "chain-e1-potential-none-t874/post.pd.cbor",
+    "chain-e1-potential-none-t874/pre.nes.cbor",
+    "chain-e1-potential-t1000/post.nes.cbor",
+    "chain-e1-potential-t1000/post.pd.cbor",
+    "chain-e1-potential-t1000/pre.nes.cbor",
+    "chain-e1-potential-t874/post.nes.cbor",
+    "chain-e1-potential-t874/post.pd.cbor",
+    "chain-e1-potential-t874/pre.nes.cbor",
+    "chain-e1-t901/post.nes.cbor",
+    "chain-e1-t901/post.pd.cbor",
+    "chain-e1-t901/pre.nes.cbor",
+    "chain-e1-t950/post.nes.cbor",
+    "chain-e1-t950/post.pd.cbor",
+    "chain-e1-t950/pre.nes.cbor",
+    "chain-e1-t999/post.nes.cbor",
+    "chain-e1-t999/post.pd.cbor",
+    "chain-e1-t999/pre.nes.cbor",
+    "devnet-conway-cur-pparams-t1401/post.nes.cbor",
+    "devnet-conway-cur-pparams-t1401/post.pd.cbor",
+    "devnet-conway-cur-pparams-t1401/pre.nes.cbor",
+    "devnet-conway-prev-pparams-t1401/post.nes.cbor",
+    "devnet-conway-prev-pparams-t1401/post.pd.cbor",
+    "devnet-conway-prev-pparams-t1401/pre.nes.cbor",
+    "devnet-conway-prev-pparams-t1900/post.nes.cbor",
+    "devnet-conway-prev-pparams-t1900/post.pd.cbor",
+    "devnet-conway-prev-pparams-t1900/pre.nes.cbor",
+    "devnet-conway-t1350/post.nes.cbor",
+    "devnet-conway-t1350/post.pd.cbor",
+    "devnet-conway-t1350/pre.nes.cbor",
+    "devnet-conway-t1400/post.nes.cbor",
+    "devnet-conway-t1400/post.pd.cbor",
+    "devnet-conway-t1400/pre.nes.cbor",
+    "devnet-conway-t1401/post.nes.cbor",
+    "devnet-conway-t1401/post.pd.cbor",
+    "devnet-conway-t1401/pre.nes.cbor",
+    "devnet-conway-t1450/post.nes.cbor",
+    "devnet-conway-t1450/post.pd.cbor",
+    "devnet-conway-t1450/pre.nes.cbor",
+    "devnet-conway-t1499/post.nes.cbor",
+    "devnet-conway-t1499/post.pd.cbor",
+    "devnet-conway-t1499/pre.nes.cbor",
+    "devnet-conway-t1900/post.nes.cbor",
+    "devnet-conway-t1900/post.pd.cbor",
+    "devnet-conway-t1900/pre.nes.cbor"
   ]
 }

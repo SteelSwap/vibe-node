@@ -19,12 +19,13 @@ Filters follow Haskell exactly: some queries read an empty set as "all"
 are read through the ``Mapping`` interface only (a lookup per requested key, a scan for
 "all").
 
-A state decoded from a snapshot still holds its gov state undecoded until m7.4.3's
-typed hook lands in the ``NewEpochState`` codec. The parameter queries
-(``queryCurrentPParams``, ``queryFuturePParams``, ``queryStakeSnapshots``'s version,
-the wallet's ``pp``) read through ``curPParamsEpochStateL`` (``cur_pparams_epoch_state``),
-as Haskell does, and so answer on such a state. The other gov-state queries raise
-``NotImplementedError`` naming that owner.
+A state decoded from a snapshot holds its gov state undecoded (``UndecodedGovState``),
+or with its pulser's ``psDRepState`` in the state store (``StoredPulserGovState``). The
+parameter queries (``queryCurrentPParams``, ``queryFuturePParams``,
+``queryStakeSnapshots``'s version, the wallet's ``pp``) read through
+``curPParamsEpochStateL`` (``cur_pparams_epoch_state``), as Haskell does; the other
+gov-state queries read its typed view (``typed_conway_gov_state``, M7.4.3), so both
+answer on such a state as on the typed one.
 
 Haskell: Cardano.Ledger.Api.State.Query
 (vendor/cardano-ledger/libs/cardano-ledger-api/src/Cardano/Ledger/Api/State/Query.hs),
@@ -170,19 +171,19 @@ class MemberStatus(enum.IntEnum):
 
 @dataclass(frozen=True, slots=True)
 class MemberAuthorized:
-    """``MemberAuthorized`` (tag 0): the member's hot credential."""
+    """``MemberAuthorized`` (tag 0, Query/Governance.hs:51, 60): the member's hot credential."""
 
     credential: Credential
 
 
 @dataclass(frozen=True, slots=True)
 class MemberNotAuthorized:
-    """``MemberNotAuthorized`` (tag 1): enacted, but no hot credential registered."""
+    """``MemberNotAuthorized`` (tag 1, Query/Governance.hs:53, 61): enacted, no hot credential registered."""
 
 
 @dataclass(frozen=True, slots=True)
 class MemberResigned:
-    """``MemberResigned`` (tag 2): resigned, with the optional resignation anchor."""
+    """``MemberResigned`` (tag 2, Query/Governance.hs:54, 62): resigned, with the optional anchor."""
 
     anchor: Anchor | None
 
@@ -204,27 +205,27 @@ class NextEpochChangeTag(enum.IntEnum):
 
 @dataclass(frozen=True, slots=True)
 class ToBeEnacted:
-    """``ToBeEnacted`` (tag 0): not a member yet; will be at the next epoch."""
+    """``ToBeEnacted`` (tag 0, Query/Governance.hs:74, 85): not a member yet; will be at the next epoch."""
 
 
 @dataclass(frozen=True, slots=True)
 class ToBeRemoved:
-    """``ToBeRemoved`` (tag 1)."""
+    """``ToBeRemoved`` (tag 1, Query/Governance.hs:76, 86)."""
 
 
 @dataclass(frozen=True, slots=True)
 class NoChangeExpected:
-    """``NoChangeExpected`` (tag 2)."""
+    """``NoChangeExpected`` (tag 2, Query/Governance.hs:77, 87)."""
 
 
 @dataclass(frozen=True, slots=True)
 class ToBeExpired:
-    """``ToBeExpired`` (tag 3)."""
+    """``ToBeExpired`` (tag 3, Query/Governance.hs:78, 88)."""
 
 
 @dataclass(frozen=True, slots=True)
 class TermAdjusted:
-    """``TermAdjusted`` (tag 4): the member's new expiry epoch."""
+    """``TermAdjusted`` (tag 4, Query/Governance.hs:79, 89): the member's new expiry epoch."""
 
     epoch_no: int
 
@@ -293,16 +294,18 @@ def _all_or_restrict[K, V](m: Mapping[K, V], keys: Set[K]) -> Mapping[K, V]:
 def _gov(nes: NewEpochState) -> ConwayGovState:
     """``nesEpochStateL . epochStateGovStateL``: the UTxO state's governance state.
 
-    It must be a typed ``ConwayGovState``. A state decoded from bytes still holds it
-    undecoded (``UndecodedGovState``, or ``StoredPulserGovState`` over a store) until
-    m7.4.3's typed hook lands in the ``NewEpochState`` codec; then this raises
-    ``NotImplementedError`` with that owner. The parameter queries do not come here
+    The typed ``ConwayGovState``, or the typed view of an undecoded or store-held one
+    (``typed_conway_gov_state``, M7.4.3): a state decoded from bytes holds it as an
+    ``UndecodedGovState``, or as a ``StoredPulserGovState`` over a store, and these
+    queries are Conway's. The parameter queries do not come here
     (``cur_pparams_epoch_state``).
     """
+    from vibe.cardano.ledger.eras.conway.governance.state import typed_conway_gov_state
+
     gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
-    if not hasattr(gov, "cgs_drep_pulsing_state"):
-        raise NotImplementedError(getattr(gov, "owner", type(gov).__name__))
-    return gov
+    if hasattr(gov, "cgs_drep_pulsing_state"):  # typed (a test may pass a stand-in record)
+        return gov
+    return typed_conway_gov_state(gov)
 
 
 def _accounts_map(nes: NewEpochState) -> Mapping[Credential, object]:
@@ -377,7 +380,7 @@ def query_drep_state(nes: NewEpochState, creds: Set[Credential]) -> Mapping[Cred
 
 
 def _drep_to_cred(drep: DRep) -> Credential | None:
-    """``dRepToCred`` (DRep.hs:74-78): the credential of a ``DRepCredential``, else ``Nothing``."""
+    """``dRepToCred`` (DRep.hs:121-124): the credential of a ``DRepCredential``, else ``Nothing``."""
     from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
     from vibe.cardano.ledger.eras.conway.tx_cert import DRepKeyHash, DRepScriptHash
 
@@ -389,7 +392,7 @@ def _drep_to_cred(drep: DRep) -> Credential | None:
 
 
 def _cred_to_drep(cred: Credential) -> DRep:
-    """``credToDRep`` (DRep.hs:80-82)."""
+    """``credToDRep`` (DRep.hs:126-128)."""
     from vibe.cardano.ledger.core.credential import credential_hash, is_key_hash_obj
     from vibe.cardano.ledger.eras.conway.tx_cert import DRepKeyHash, DRepScriptHash
 

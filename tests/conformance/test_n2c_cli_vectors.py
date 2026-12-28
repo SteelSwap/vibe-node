@@ -31,10 +31,11 @@ What is checked:
    payload codecs and re-encodes to the same bytes;
 8. so does every server reply;
 9. each LocalStateQuery connection replayed into vibe's m7.8.12b server over
-   the capture's own ledger snapshot gives Haskell's replies, byte for byte;
-10. the ``query tip`` connection sent to the running listener gives Haskell's
-    replies (the wiring of m7.8.12);
-11. the submit rows: accepted, a ledger rejection, and cardano-cli's
+   the capture's own ledger snapshot gives Haskell's replies, byte for byte,
+   and so does the same connection sent to the running listener's socket
+   with the node's ``TopLevelConfig`` and a ChainDB over that snapshot
+   (the wiring of m7.8.12c);
+10. the submit rows: accepted, a ledger rejection, and cardano-cli's
     client-side refusal of a 63-byte signature.
 
 Connections with byte-identical exchanges (cardano-cli opens the same
@@ -67,7 +68,9 @@ from vibe.cardano.consensus.hardfork.cardano.node_to_client_versions import (
     CARDANO_NODE_TO_CLIENT_VERSION_19,
 )
 from vibe.cardano.consensus.ledger import query as q
-from vibe.cardano.consensus.ledger import query_result as qr
+from vibe.cardano.consensus.miniprotocol.local_state_query.codec import (
+    default_codec_local_state_query,
+)
 from vibe.cardano.network.block import encode_point, read_point
 from vibe.cardano.network.handshake import api as hs_api
 from vibe.cardano.network.handshake.codec import (
@@ -475,14 +478,16 @@ def test_cli_proposal_gets_haskells_reply(cmd: str) -> None:
 
 
 async def _listener(
-    magic: int, chain_db: Any = None, ledger_db: Any = None
+    magic: int, chain_db: Any = None, top_level_config: Any = None
 ) -> tuple[str, asyncio.Event, asyncio.Task, str]:
     from vibe.cardano.node.inbound_server import run_n2c_server
 
     tmp = tempfile.mkdtemp(prefix="vn-cli-")
     path = os.path.join(tmp, "node.socket")
     shutdown = asyncio.Event()
-    task = asyncio.create_task(run_n2c_server(path, magic, chain_db, ledger_db, None, shutdown))
+    task = asyncio.create_task(
+        run_n2c_server(path, magic, chain_db, None, shutdown, top_level_config=top_level_config)
+    )
     for _ in range(500):
         if os.path.exists(path):
             break
@@ -577,17 +582,22 @@ def _word64(n: int) -> bytes:
 
 
 def _lsq(results: bool) -> Any:
-    """The node's LocalStateQuery codec at NodeToClientV_23 (NodeToClient.hs:215-223)."""
+    """The node's LocalStateQuery codec at NodeToClientV_23 (NodeToClient.hs:215-223).
+
+    With ``results`` it is the node's own, ``default_codec_local_state_query``;
+    without, the same codec with the result payloads kept as raw bytes, so a
+    client message is checked even where no result codec exists yet.
+    """
+    if results:
+        return default_codec_local_state_query(V19, N2C_V23)
     return lsq_codec.cardano_codec_local_state_query(
         N2C_V23,
         encode_point,
         lambda d: read_point(d, hash_size=None),
         lambda query: q.query_encode_node_to_client(query, QV3, V19),
         lambda d: q.query_decode_node_to_client(d, QV3, V19),
-        (lambda query, r: qr.encode_result(query, r, V19)) if results else (lambda _q, r: r),
-        (lambda query, d: qr.decode_result(d, query, V19))
-        if results
-        else (lambda _q, d: _read_raw(d)),
+        lambda _q, r: r,
+        lambda _q, d: _read_raw(d),
     )
 
 
@@ -785,8 +795,89 @@ def test_server_replies_round_trip(conn_id: str) -> None:
     _round_trip(conn_id, "s2c")
 
 
+def _get_cbor_replies() -> list[tuple[str, Any, bytes]]:
+    """Each ``QueryIfCurrent (GetCBOR q)`` the node answered: (connection, ``q``, raw result)."""
+    from vibe.cardano.consensus.shelley import query as sq
+
+    out: list[tuple[str, Any, bytes]] = []
+    for conn_id, conn in CONNECTIONS:
+        codec = _lsq(results=False)
+        state: tuple[Any, Any] = (lsq.StIdle, lsq.STATE_IDLE)
+        for ex in n2c_cli.exchanges(conn, n2c_cli.LOCAL_STATE_QUERY):
+            msg, _ = codec.decode(*state, ex.sent)
+            match msg:
+                case lsq.MsgAcquire() | lsq.MsgReAcquire():
+                    state = (lsq.StAcquiring, lsq.STATE_ACQUIRING)
+                case lsq.MsgQuery(query=query):
+                    state = (lsq.StQuerying, lsq.StateQuerying(query))
+                case lsq.MsgRelease():
+                    state = (lsq.StIdle, lsq.STATE_IDLE)
+                    continue
+                case _:
+                    break
+            got, _ = codec.decode(*state, ex.replies[0])
+            if isinstance(msg, lsq.MsgQuery) and isinstance(msg.query, q.BlockQuery):
+                block_query = msg.query.query
+                if isinstance(block_query, q.QueryIfCurrent) and isinstance(
+                    block_query.query, sq.GetCBOR
+                ):
+                    out.append((conn_id, block_query.query, got.result))
+            state = (
+                (lsq.StIdle, lsq.STATE_IDLE)
+                if isinstance(got, lsq.MsgFailure)
+                else (lsq.StAcquired, lsq.STATE_ACQUIRED)
+            )
+    return out
+
+
+GET_CBOR_REPLIES = _get_cbor_replies() if _CAPTURED else []
+
+
+@pytest.mark.parametrize(
+    "conn_id, query, raw",
+    GET_CBOR_REPLIES or [pytest.param("not-captured", None, b"", id="not-captured")],
+    ids=[f"{c}:{type(g.query).__name__}" for c, g, _ in GET_CBOR_REPLIES] or None,
+)
+def test_get_cbor_inner_results_round_trip(conn_id: str, query: Any, raw: bytes) -> None:
+    """The node's ``GetCBOR`` replies, opened: the wrapped Conway result re-encodes exactly (m7.8.13b).
+
+    The s2c round trip keeps a ``GetCBOR`` result as the ``Serialised`` bytes
+    (``encodeShelleyResult``'s ``GetCBOR`` case, S:906, :952), so it never
+    parses them. Here ``decodeEitherMismatch``'s ``[result]`` is unwrapped
+    (Serialisation/Common.hs:73-95), ``tag 24`` opened by vibe's ``GetCBOR``
+    decoder, and the bytes inside decoded and re-encoded by the wrapped query's
+    own Conway codec: ``DebugNewEpochState`` (``query ledger-state``),
+    ``DebugChainDepState`` (``query protocol-state``, ``kes-period-info``,
+    ``leadership-schedule``), ``GetPoolState``, ``GetStakeSnapshots`` and
+    ``GetPoolDistr2`` as cardano-cli asked the 11.2.4 node for them.
+    """
+    _need_capture()
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.consensus.shelley import query_result as sqr
+    from vibe.cardano.consensus.shelley.network_protocol_version import (
+        ShelleyNodeToClientVersion,
+    )
+
+    v15 = ShelleyNodeToClientVersion.ShelleyNodeToClientVersion15
+    assert raw[:1] == b"\x81"  # Right: [result]
+
+    def shelley(query: Any, data: bytes) -> Any:
+        return decode_full(
+            MIN_VERSION,
+            "Result",
+            lambda d: sqr.decode_shelley_result(d, v15, CardanoEra.CONWAY, query),
+            data,
+        )
+
+    inner = shelley(query, raw[1:])
+    assert sqr.encode_shelley_result(v15, CardanoEra.CONWAY, query, inner) == raw[1:]
+    value = shelley(query.query, inner)
+    assert sqr.encode_shelley_result(v15, CardanoEra.CONWAY, query.query, value) == inner
+
+
 # ---------------------------------------------------------------------------
-# 9-10. LocalStateQuery sessions through vibe's server
+# 9. LocalStateQuery sessions through vibe's server and the running listener
 # ---------------------------------------------------------------------------
 
 
@@ -820,8 +911,11 @@ def _snapshot_ledger() -> tuple[Any, Any]:
     The configuration is the capture's ``configuration.yaml``
     (``build_node_configuration``, ``cardano_ledger_config``) with the
     block configs ``GetSystemStart`` reads (the first era's ``SystemStart``,
-    ``getSameConfigValue``, Node.hs:43-56). The LedgerDB holds no UTxO
-    tables: the queries that read them are m7.8.13's.
+    ``getSameConfigValue``, Node.hs:43-56). The LedgerDB's UTxO table is the
+    snapshot's ``tables`` file (``valuesMKDecoder``, m7.4.19), which the
+    traversing queries read through the forker (m7.8.13c), in chunks of two
+    entries so that every range read after the first continues from
+    ``PreviousQueryWasUpTo``.
     """
     from datetime import UTC, datetime
 
@@ -833,6 +927,8 @@ def _snapshot_ledger() -> tuple[Any, Any]:
     )
     from vibe.cardano.consensus.ledger import snapshot as S
     from vibe.cardano.consensus.ledger.extended import ExtLedgerCfg, TopLevelConfig
+    from vibe.cardano.consensus.ledger.tables import iter_tables
+    from vibe.cardano.consensus.shelley.snapshot_codec import decode_snapshot_tables
     from vibe.cardano.node.cardano_config import build_node_configuration
     from vibe.cardano.storage.ledger_db.ext_ledger import ExtLedgerApplyBlock
     from vibe.cardano.testing.ledger_db_v2 import open_ledger_db
@@ -854,8 +950,14 @@ def _snapshot_ledger() -> tuple[Any, Any]:
     cfg = ExtLedgerCfg(TopLevelConfig(None, lcfg, block_cfgs, None, None, {}))
     snap = FIXTURE / "snapshot" / json.loads((FIXTURE / "chain.json").read_text())["snapshot"]
     ext = S.decode_ext_ledger_state((snap / "state").read_bytes())
+    values = dict(
+        iter_tables(decode_snapshot_tables(ext.ledger_state, (snap / "tables").read_bytes()))
+    )
     db = open_ledger_db(
-        int(sg["securityParam"]), ops=ExtLedgerApplyBlock(cfg), genesis_fn=lambda: (ext, {})
+        int(sg["securityParam"]),
+        ops=ExtLedgerApplyBlock(cfg),
+        genesis_fn=lambda: (ext, values),
+        query_batch_size=2,
     )
     return cfg, db
 
@@ -897,57 +999,66 @@ async def _replay_lsq(conn: dict) -> None:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
     assert db.handle_balance() == before
+    await _replay_lsq_on_listener(conn, cfg, db, cdb)
 
 
-@pytest.mark.parametrize("conn_id", LSQ_CONNS or ["not-captured"])
-def test_lsq_session_through_vibe_server(conn_id: str) -> None:
-    """Each LocalStateQuery connection, replayed into vibe's server, gets Haskell's replies in order."""
-    _need_capture()
-    asyncio.run(_replay_lsq(BY_CONN[conn_id]))
+async def _replay_lsq_on_listener(conn: dict, cfg: Any, db: Any, cdb: Any) -> None:
+    """The same connection sent to ``run_n2c_server`` over its Unix socket.
 
-
-async def test_running_listener_query_tip() -> None:
-    """The ``query tip`` connections sent to ``run_n2c_server``: the replies must be Haskell's.
-
-    The listener gets a ChainDB and LedgerDB over the capture's snapshot
-    (:func:`_snapshot_ledger`), as the node gives it its own.
+    The listener has the node's ``TopLevelConfig`` and a ChainDB over the
+    capture's snapshot, as ``mkHandlers NodeKernelArgs{cfg} NodeKernel{getChainDB}``
+    gives ``aStateQueryServer`` (NodeToClient.hs:132-148, 467-479). The recorded
+    handshake SDU goes on protocol 0, then each LocalStateQuery exchange as an
+    initiator SDU on protocol 7; the responder's protocol-7 bytes for each must
+    be that exchange's recorded replies.
     """
-    from vibe.cardano.testing.fakes.chain_db import FakeChainDB
-
-    _need_capture()
-    _cfg, db = _snapshot_ledger()
-    cdb = FakeChainDB([], codec=None, ledger_db=db.ldb)
-    path, shutdown, task, tmp = await _listener(META["network_magic"], cdb, db.ldb)
+    before = db.handle_balance()
+    path, shutdown, task, tmp = await _listener(META["network_magic"], cdb, cfg.top_level_config)
     try:
-        for conn in BY_ID["query-tip"].connections:
-            reader, writer = await asyncio.open_unix_connection(path)
-            (hs,) = n2c_cli.exchanges(conn, n2c_cli.HANDSHAKE)
-            writer.write(_sdu(0, 0, hs.sent))
-            for ex in n2c_cli.exchanges(conn, n2c_cli.LOCAL_STATE_QUERY):
-                writer.write(_sdu(0, n2c_cli.LOCAL_STATE_QUERY, ex.sent))
+        reader, writer = await asyncio.open_unix_connection(path)
+        (hs,) = n2c_cli.exchanges(conn, n2c_cli.HANDSHAKE)
+        writer.write(_sdu(0, 0, hs.sent))
+        await writer.drain()
+        got = b""
+        while len(got) < len(hs.replies[0]):
+            sdu = await _read_sdu(reader, 5.0)
+            assert sdu is not None, "listener: closed before the handshake reply"
+            assert sdu[0] == 0x8000, f"listener: SDU {sdu[0]:#06x} before the handshake reply"
+            got += sdu[1]
+        assert got == hs.replies[0], "listener: handshake reply"
+        for i, ex in enumerate(n2c_cli.exchanges(conn, n2c_cli.LOCAL_STATE_QUERY)):
+            for at in range(0, len(ex.sent), 12288):
+                writer.write(_sdu(0, n2c_cli.LOCAL_STATE_QUERY, ex.sent[at : at + 12288]))
             await writer.drain()
-            want = {0: hs.replies[0]}
-            want[7] = b"".join(
-                r for ex in n2c_cli.exchanges(conn, n2c_cli.LOCAL_STATE_QUERY) for r in ex.replies
-            )
-            got: dict[int, bytes] = {0: b"", 7: b""}
-            deadline = time.monotonic() + 10
-            while any(len(got[p]) < len(want[p]) for p in want) and time.monotonic() < deadline:
-                sdu = await _read_sdu(reader, max(0.1, deadline - time.monotonic()))
-                if sdu is None:
-                    break
-                got[sdu[0] & 0x7FFF] = got.get(sdu[0] & 0x7FFF, b"") + sdu[1]
-            writer.close()
-            assert got[0] == want[0]
-            assert got[7].hex() == want[7].hex()
+            want = b"".join(ex.replies)
+            got = b""
+            while len(got) < len(want):
+                sdu = await _read_sdu(reader, 10.0)
+                assert sdu is not None, (
+                    f"listener: exchange {i}: closed with {got.hex()} of {want.hex()}"
+                )
+                assert sdu[0] == 0x8000 | n2c_cli.LOCAL_STATE_QUERY, (
+                    f"listener: exchange {i}: SDU on {sdu[0]:#06x}"
+                )
+                got += sdu[1]
+            assert got.hex() == want.hex(), f"listener: exchange {i}"
+        writer.close()
     finally:
         shutdown.set()
         await asyncio.wait_for(task, 10)
         shutil.rmtree(tmp, ignore_errors=True)
+    assert db.handle_balance() == before, "listener: a forker was left open"
+
+
+@pytest.mark.parametrize("conn_id", LSQ_CONNS or ["not-captured"])
+def test_lsq_session_through_vibe_server(conn_id: str) -> None:
+    """Each LocalStateQuery connection gets Haskell's replies in order, into the server and over the listener."""
+    _need_capture()
+    asyncio.run(_replay_lsq(BY_CONN[conn_id]))
 
 
 # ---------------------------------------------------------------------------
-# 11. transaction submit
+# 10. transaction submit
 # ---------------------------------------------------------------------------
 
 

@@ -198,9 +198,9 @@ def test_the_stop_stays_sticky_and_a_restart_takes_per_loop_stop_events(tmp_path
 # -- 2. two drivers, an abandoned cancel and its replacement --------------------------------
 
 
-def test_two_linked_drivers_one_cancelled_the_other_keeps_the_backlog(tmp_path: Path) -> None:
+def test_two_linked_drivers_one_cancelled_the_other_keeps_the_backlog(ram_store_dir: Path) -> None:
     rng = random.Random(211)
-    store = StateStore.open(tmp_path)
+    store = StateStore.open(ram_store_dir)
     try:
         m = _seed_map(store, rng)
         with with_registry() as rr:
@@ -227,7 +227,7 @@ def test_two_linked_drivers_one_cancelled_the_other_keeps_the_backlog(tmp_path: 
 
 
 def test_an_abandoned_cancel_never_unregisters_its_replacement(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ram_store_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``cancel_thread`` times out (the step is in a 1.5 s checkpoint) and the LedgerDB forks
     a new driver at once, in a new registry. The old loop's exception lands later; its exit
@@ -244,7 +244,7 @@ def test_an_abandoned_cancel_never_unregisters_its_replacement(
         return real(db, mode)
 
     monkeypatch.setattr(store_mod, "_wal_checkpoint", slow_checkpoint)
-    store = StateStore.open(tmp_path)
+    store = StateStore.open(ram_store_dir)
     try:
         m = _seed_map(store, rng)
         _groups, scan = _backlog(store, rng, 2_000)
@@ -313,7 +313,7 @@ def test_the_wrong_order_still_shuts_down_cleanly(tmp_path: Path, order: str) ->
         assert reopened._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
 
-def test_the_registry_closes_the_store_while_a_scan_is_open(tmp_path: Path) -> None:
+def test_the_registry_closes_the_store_while_a_scan_is_open(ram_store_dir: Path) -> None:
     """The owner keeps a scan open (pinning a backlog) across the registry's close.
 
     The close cancels the loop, then closes the store: neither waits for the scan. The scan
@@ -322,7 +322,7 @@ def test_the_registry_closes_the_store_while_a_scan_is_open(tmp_path: Path) -> N
     """
     rng = random.Random(229)
     with with_registry() as rr:
-        _k, store = rr.allocate(lambda _rid: StateStore.open(tmp_path), StateStore.close)
+        _k, store = rr.allocate(lambda _rid: StateStore.open(ram_store_dir), StateStore.close)
         th = rr.fork_linked_thread("ledgerdb-maintenance", store.run_maintenance)
         m = _seed_map(store, rng)
         _groups, scan = _backlog(store, rng, 2_000)
@@ -336,21 +336,21 @@ def test_the_registry_closes_the_store_while_a_scan_is_open(tmp_path: Path) -> N
     # the scan's snapshot is still readable, or it fails cleanly; it must not hang or crash
     _bounded(lambda s=scan: _drain_or_error(s), "the scan after the close")
     del scan, _groups
-    with StateStore.open(tmp_path) as reopened:
+    with StateStore.open(ram_store_dir) as reopened:
         assert not reopened.maintenance_pending
         assert _size(Path(f"{reopened.path}-wal")) < 1 << 20  # folded by the open
         assert dict(reopened.anchor_map(INSTANT_STAKE).items()) == expected
         assert reopened._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
 
-def test_stop_maintenance_racing_close_and_a_fresh_load(tmp_path: Path) -> None:
+def test_stop_maintenance_racing_close_and_a_fresh_load(ram_store_dir: Path) -> None:
     """``stop_maintenance`` hammered on one thread, a fresh load then ``close`` on another.
 
     A loop runs meanwhile. Nothing deadlocks, the loop ends, and the store reopens with
     the loaded state.
     """
     rng = random.Random(233)
-    store = StateStore.open(tmp_path)
+    store = StateStore.open(ram_store_dir)
     _seed_map(store, rng)
     _groups, scan = _backlog(store, rng, 2_000)
     sum(1 for _ in scan)
@@ -382,7 +382,7 @@ def test_stop_maintenance_racing_close_and_a_fresh_load(tmp_path: Path) -> None:
         hm.join(5)
         assert _done(th, 2.0), "the loop did not end"
     th.wait_thread()
-    with StateStore.open(tmp_path) as reopened:
+    with StateStore.open(ram_store_dir) as reopened:
         assert reopened.label == b"loaded"
         assert reopened.count_rows(INSTANT_STAKE, b"") == len(entries)
         assert reopened._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
@@ -455,7 +455,7 @@ def test_a_slow_but_progressing_driver_keeps_its_backlog_through_large_flushes(
 
 
 def test_a_driver_making_no_progress_outside_a_checkpoint_is_still_bounded(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ram_store_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The other side: a driver attached that never gets to a checkpoint.
 
@@ -465,7 +465,7 @@ def test_a_driver_making_no_progress_outside_a_checkpoint_is_still_bounded(
     monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", 1 << 20, raising=False)
     monkeypatch.setattr(store_mod, "MAINTENANCE_LIVENESS_S", 0.25, raising=False)
     rng = random.Random(241)
-    store = StateStore.open(tmp_path)
+    store = StateStore.open(ram_store_dir)
     try:
         with with_registry() as rr:
             th = rr.fork_linked_thread(
@@ -622,16 +622,27 @@ def _hang_the_step(
 
     The real checkpoint is one C call; a hang there (a stalled disk) never returns to
     Python, so neither ``_note_progress`` nor any check on the loop thread runs.
+
+    Every real PASSIVE pass of the driver is recorded in ``box["passes"]`` as
+    ``(busy, log, checkpointed)``. The ``box["hang"]`` check and the real call are not one
+    step as far as the test thread is concerned: any thread switch between them (and the
+    sqlite3 module drops the GIL around the call) lets a pass that read the flag unset start
+    its copy after the test has moved on. A test that needs the backlog still in the WAL
+    while the step hangs holds the step (``entered``) before it lets any reader go.
     """
     entered, release = threading.Event(), threading.Event()
     real = store_mod._wal_checkpoint
+    passes: list[tuple[int, int, int]] = box.setdefault("passes", [])
 
     def hung(db: sqlite3.Connection, mode: str) -> tuple[int, int, int]:
         s = box.get("store")
         if box.get("hang") and s is not None and db is s._maint_db and mode == "PASSIVE":
             entered.set()
             release.wait(30)
-        return real(db, mode)
+        out = real(db, mode)
+        if s is not None and db is s._maint_db and mode == "PASSIVE":
+            passes.append(out)
+        return out
 
     monkeypatch.setattr(store_mod, "_wal_checkpoint", hung)
     return entered, release
@@ -688,18 +699,25 @@ def test_a_hung_checkpoint_section_warns_once_per_stall_after_the_ceiling(
 
 
 def test_a_long_but_progressing_checkpoint_section_never_warns(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ram_store_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A section longer than the ceiling whose passes keep progressing: no warning.
 
-    Each step's section runs ``_PASSIVE_PASSES`` (8) passes (``_TAIL_FRAMES`` patched so no
-    pass counts as short), each 0.2 s long, so a section lasts 1.6 s or more against a
-    0.6 s ceiling; every pass is progress (``_note_progress``), so the time without progress
-    never exceeds one pass.
+    Each step's section runs ``_PASSIVE_PASSES`` passes (patched to 24; ``_TAIL_FRAMES``
+    patched so no pass counts as short), each at least 0.1 s long, so a section lasts 2.4 s
+    or more against a 2.0 s ceiling; every pass is progress (``_note_progress``), so the time
+    without progress never exceeds one pass.
+
+    One pass is the hook's sleep plus the real PASSIVE copy, and the first pass of a section
+    copies the whole backlog, so the ceiling must stay well above the slowest such copy. It
+    was 0.6 s against 0.2 s passes, and the store rightly warned when the first copy took
+    0.93 s under load (8 busy loops, ``-n 6``, the whole file: 4 of 60 runs; 2 of 50 runs of
+    the file), so the 0.2 s pass took 1.13 s without progress (VNODE-660, wave 8.16c).
     """
-    ceiling = 0.6
+    ceiling = 2.0
     monkeypatch.setattr(store_mod, "MAINTENANCE_STALL_WARN_S", ceiling, raising=False)
     monkeypatch.setattr(store_mod, "_TAIL_FRAMES", -1)
+    monkeypatch.setattr(store_mod, "_PASSIVE_PASSES", 24)
     caplog.set_level(logging.WARNING, logger=store_mod.__name__)
     real = store_mod._wal_checkpoint
     box: dict[str, StateStore] = {}
@@ -708,12 +726,12 @@ def test_a_long_but_progressing_checkpoint_section_never_warns(
     def slow(db: sqlite3.Connection, mode: str) -> tuple[int, int, int]:
         if "store" in box and db is box["store"]._maint_db and mode == "PASSIVE":
             passes.append(time.monotonic())
-            time.sleep(0.2)  # a long copy that returns, and so progresses
+            time.sleep(0.1)  # a long copy that returns, and so progresses
         return real(db, mode)
 
     monkeypatch.setattr(store_mod, "_wal_checkpoint", slow)
     rng = random.Random(277)
-    store = box["store"] = StateStore.open(tmp_path)
+    store = box["store"] = StateStore.open(ram_store_dir)
     try:
         with with_registry() as rr:
             rr.fork_linked_thread("ledgerdb-maintenance", lambda: store.run_maintenance(poll=0.05))
@@ -721,8 +739,8 @@ def test_a_long_but_progressing_checkpoint_section_never_warns(
             _wait_for(lambda: _autocheckpoint(store) == 0, "the driver never attached")
             sum(1 for _ in scan)
             n = store_mod._PASSIVE_PASSES
-            _wait_for(lambda: len(passes) >= 2 * n, "two long sections never ran", 20)
-            assert passes[n - 1] + 0.2 - passes[0] > ceiling  # one section outlasted it
+            _wait_for(lambda: len(passes) >= 2 * n, "two long sections never ran", 40)
+            assert passes[n - 1] + 0.1 - passes[0] > ceiling  # one section outlasted it
             assert _stalls(caplog) == [], "a progressing section was reported as stalled"
             monkeypatch.setattr(store_mod, "_TAIL_FRAMES", store_mod._AUTOCHECKPOINT_PAGES)
             _wait_for(lambda: not store.maintenance_pending, "the driver never folded it", 20)
@@ -758,6 +776,16 @@ def test_the_stall_warning_never_changes_a_liveness_decision(
     it folds. Every input of that decision (``_tip_fold``'s) is the same before and after the
     warning. Any decision the warning code took (clearing the step mark, tripping the bound,
     moving the progress time, turning the checkpoint on, folding) fails the ``on`` run.
+
+    The step is held at its hung pass while the scan still pins the WAL, and only then does
+    the scan end, so the whole backlog is still in the WAL when the flushes come. Ending the
+    scan first raced the driver (VNODE-660, a CI flake of the ``off`` run, 1 in 150 runs
+    under load here): a pass that had read the hang flag unset started its real PASSIVE
+    just after the scan ended and copied every frame (``log == checkpointed``), the next pass
+    hung, and the first reward flush found the WAL fully checkpointed and rewound it
+    (wal.html, "Concurrency"), so it wrote over the old frames, the WAL file did not grow,
+    the bound was not passed and the store rightly woke no one. The store's decision was
+    right for that state; the test had lost its premise.
     """
     monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", 1 << 20, raising=False)
     monkeypatch.setattr(store_mod, "MAINTENANCE_LIVENESS_S", 0.25, raising=False)
@@ -775,8 +803,11 @@ def test_the_stall_warning_never_changes_a_liveness_decision(
             m, _big, scan = _boundary_with_a_reader(store, rng, 20_000)
             _wait_for(lambda: _autocheckpoint(store) == 0, "the driver never attached")
             box["hang"] = True
-            sum(1 for _ in scan)
+            # held at its pass with the scan still open: every real pass so far was pinned
             assert entered.wait(5), "the step never reached its checkpoint"
+            sum(1 for _ in scan)  # the reader ends; the held step can copy nothing meanwhile
+            copied = list(box["passes"])
+            assert not any(not busy and log == done for busy, log, done in copied), copied
             inputs = _liveness_inputs(store)  # what ``_tip_fold`` reads, before the warning
             if warning == "on":
                 _wait_for(lambda: len(_stalls(caplog)) == 1, "never warned", 10)
@@ -863,6 +894,12 @@ def test_a_section_that_progresses_then_stalls_again_warns_again(
     """Two stalls inside one checkpoint section: the first pass hangs, returns, and the
     second pass of the same section hangs too. The returned pass is progress, so the
     second stall is a separate one and warns once more: two warnings, never three.
+
+    The first pass is held while the scan still pins the WAL, and only then does the scan
+    end (as in ``test_the_stall_warning_never_changes_a_liveness_decision``). Ending it first
+    let a pass that had read the hang flag unset copy the whole backlog (the scan already
+    gone); the hung pass after it then found nothing new, was short, and the section ended
+    before a second pass ("pass 2 never ran": 3 of 3 runs with that window forced).
     """
     ceiling = 0.6
     monkeypatch.setattr(store_mod, "MAINTENANCE_STALL_WARN_S", ceiling, raising=False)
@@ -893,7 +930,9 @@ def test_a_section_that_progresses_then_stalls_again_warns_again(
             m, _big, scan = _boundary_with_a_reader(store, rng, 20_000)
             _wait_for(lambda: _autocheckpoint(store) == 0, "the driver never attached")
             box["passes"], box["hang"] = 0, True
-            sum(1 for _ in scan)
+            # held at its first pass with the scan still open: every real pass so far was pinned
+            assert entered[0].wait(5), "pass 1 never ran"
+            sum(1 for _ in scan)  # the reader ends; the held pass copies the backlog once let go
             for i in range(2):
                 assert entered[i].wait(5), f"pass {i + 1} never ran"
                 time.sleep(ceiling / 2)

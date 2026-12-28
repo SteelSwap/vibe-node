@@ -67,9 +67,6 @@ CHAINS = {
 ORACLE_META = LEDGER_VECTORS / "apply_tx.meta.json"
 PREVIEW_TX_OUTS = Path(__file__).parent / "golden/tx_out_mempack_preview.json"
 
-if not all(p.is_dir() for p in SNAPSHOTS.values()):
-    pytest.skip("m7.0.10 ledger snapshot vectors not present", allow_module_level=True)
-
 
 def _files(name: str) -> tuple[bytes, bytes]:
     d = SNAPSHOTS[name]

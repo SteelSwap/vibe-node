@@ -22,7 +22,19 @@ Slots inside the reward-update window (m7.4.15b): ``devnet-conway`` to 1401 (the
 slot RUPD starts the pulser, ``startStep``), 1450 and 1499, and the unedited ``chain-e1``
 to 901, 950 and 999 (its epoch 1). A tick from a state before the window can only start
 the pulser; the pulses themselves are ``vibe.tools.oracle.rupd_vectors``'s (block by
-block). The ledger oracle loads each snapshot and
+block).
+
+Previous against current parameters (M7.4.15b): ``devnet-conway`` edited by the
+``prev-pparams`` mutation (``prevPParams`` with other ``rho``, ``tau``, ``a0`` and
+``nOpt``) to 1401, where ``startStep`` reads them (``pr = es ^. prevPParamsEpochStateL``,
+Shelley LedgerState/PulsingReward.hs:120), and to 1900, across the boundary, where EPOCH
+sets ``prevPParams`` to ``curPParams`` (Conway Rules/Epoch.hs:328; no update is paid:
+the tick passes the window without one, as ``devnet-conway`` to 1900 does); and edited
+by ``cur-pparams`` (the same values in ``curPParams`` instead) to 1401, where Haskell's
+pulser is the unedited state's. Completing the update reads no parameters
+(``completeRupd``, :242-280): the pulser carries all it needs from ``startStep``.
+
+The ledger oracle loads each snapshot and
 ticks it (``tick``: ``applyChainTick``); both ``NewEpochState`` encodings are frozen
 in tests/conformance/vectors/ledger/tick/. The offline test
 packages/vibe-cardano/tests/ledger/eras/conway/test_tick_vectors.py runs vibe's TICK
@@ -63,6 +75,9 @@ _TICKS: tuple[tuple[str, str | None, int], ...] = (
     ("chain-e1", None, 901),
     ("chain-e1", None, 950),
     ("chain-e1", None, 999),
+    ("devnet-conway", "prev-pparams", 1401),
+    ("devnet-conway", "prev-pparams", 1900),
+    ("devnet-conway", "cur-pparams", 1401),
 )
 
 
@@ -131,6 +146,8 @@ def main(argv: list[str] | None = None) -> int:
             }
             for c in cases
         ],
+        # The files this record vouches for, by path (the evidence gate, m7.0.15b).
+        "covers": sorted(f"{name}/{f}" for name, files in got.items() for f in files),
     }
     META.write_text(json.dumps(meta, indent=2) + "\n")
     print(f"froze {len(got)} cases into {VECTORS.relative_to(REPO)}")

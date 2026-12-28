@@ -23,6 +23,10 @@ Rows:
   (``ssStakeMarkPoolDistr`` of the held snapshots, what TICKF installs,
   Conway Rules/Tickf.hs:47), and the same for Haskell's ``protocolLedgerView`` of
   the state ticked across the boundary;
+* every slot of the next epoch inside the forecast range (M7.4.24's acceptance): the
+  library's ``futureForecast`` (TICKF), on the snapshot-loaded and on a
+  ``StateStore``-loaded state, gives the ``nesPd`` Haskell's ledger holds after the
+  boundary (the ``epoch-boundary`` vectors' ``post.pd.cbor``), with two TICKF mutants;
 * past ``maxFor``: the library forecast raises ``OutsideForecastRange`` with
   Haskell's ``outsideForecastMaxFor``; the kernel's interim (decision D-I2) has no
   range exit and answers from the epoch's held pool distribution, or raises
@@ -31,8 +35,11 @@ Rows:
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
 import shutil
+from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -50,6 +57,13 @@ from vibe.cardano.consensus.hardfork.combinator.ledger import hard_fork_summary
 from vibe.cardano.consensus.hardfork.history.epoch_info import summary_to_epoch_info
 from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
 from vibe.cardano.consensus.protocol.praos import PraosLedgerView
+from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.ledger.core.state_codec import enc_pool_distr
+from vibe.cardano.ledger.eras.conway.rules import tickf as tickf_mod
+from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
+from vibe.cardano.ledger.eras.shelley.ledger_state_codec import UndecodedGovState
+from vibe.cardano.ledger.state_store import StateStore
+from vibe.cardano.ledger.state_store.snapshots import StoredPulserGovState
 from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.node.forge_loop import leader_sigma
 from vibe.cardano.node.kernel import NodeKernel, NoHeldLedgerView
@@ -66,6 +80,9 @@ ROWS: list[dict[str, Any]] = (
     [json.loads(line) for line in OUT.read_text().splitlines()] if OUT.exists() else []
 )
 EPOCH_LENGTH = 500  # the devnet's shelley-genesis epochLength
+CONWAY = 6  # the Cardano HFC era index
+CONWAY_VERSION = nes_codec.CONWAY.version
+EPOCH_BOUNDARY = VECTORS / "ledger/epoch-boundary"
 
 
 def _rows() -> list[Any]:
@@ -191,9 +208,9 @@ def test_one_slot_past_max_for_is_outside_the_forecast_range(row: dict[str, Any]
     # the future branch (TICKF, M7.4.24). The kernel holds the era's partial config,
     # whose EpochInfo is ``dummyEpochInfo``; the HFC forecast completes it with the
     # summary's EpochInfo first (``completeLedgerConfig'``, Basics.hs:217-225). The
-    # completed forecast then runs TICKF, which needs the typed ConwayGovState of the
-    # held snapshot: M7.4.3 (VNODE-491, held off). When it lands, delete the raises and
-    # the forecast must equal Haskell's frozen view at that slot.
+    # completed forecast then runs TICKF on the typed view of the held snapshot's
+    # undecoded gov state (M7.4.3, ``typed_conway_gov_state``) and equals Haskell's
+    # frozen view at that slot.
     with pytest.raises(RuntimeError, match="dummyEpochInfo used"):
         f.forecast_for(max_for - 1)
     ledger_cfg, ext = _ledger_cfg_and_state(row)
@@ -201,9 +218,149 @@ def test_one_slot_past_max_for_is_outside_the_forecast_range(row: dict[str, Any]
     ei = summary_to_epoch_info(hard_fork_summary(ledger_cfg, ext.ledger_state))
     completed = complete_ledger_config(ledger_cfg.per_era[era], ei)
     (haskell,) = [v for v in row["views"] if v["ok"] and v["slot"] == max_for - 1]
-    with pytest.raises(NotImplementedError, match="m7.4.3-conway-gov-types"):
-        view = fc.ledger_view_forecast_at(completed, held.state).forecast_for(max_for - 1)
-        _same_view(view, haskell)
+    view = fc.ledger_view_forecast_at(completed, held.state).forecast_for(max_for - 1)
+    _same_view(view, haskell)
+
+
+def _boundary_file(row: dict[str, Any], name: str) -> bytes:
+    """A file of the row's ``epoch-boundary`` case (the tick from the row's own
+    snapshot to the next epoch's first slot), checked against its recorded sha256.
+    """
+    fixture = row["env"].split("/", 1)[1]
+    snapshot = row["snapshot"].rsplit("/", 1)[1]
+    meta = json.loads((EPOCH_BOUNDARY / "meta.json").read_text())
+    (case,) = [
+        c
+        for c in meta["cases"]
+        if c["fixture"] == fixture and c["snapshot"] == snapshot and not c.get("mutation")
+    ]
+    assert case["tick_slot"] == (row["tip"] // EPOCH_LENGTH + 1) * EPOCH_LENGTH
+    data = (EPOCH_BOUNDARY / case["name"] / name).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == case["sha256"][name]
+    return data
+
+
+def _post_boundary_pool_distr(row: dict[str, Any]) -> bytes:
+    """Haskell's ``nesPd`` after the tick from the row's snapshot to the next epoch's
+    first slot: ``post.pd.cbor`` of the row's ``epoch-boundary`` case (11.2.4 ledger
+    oracle, m7.4.13).
+    """
+    return _boundary_file(row, "post.pd.cbor")
+
+
+def _completed_forecast(row: dict[str, Any], state: Any) -> Any:
+    """``ledgerViewForecastAt`` of ``state`` under the HFC-completed Conway config."""
+    ledger_cfg, ext = _ledger_cfg_and_state(row)
+    ei = summary_to_epoch_info(hard_fork_summary(ledger_cfg, ext.ledger_state))
+    return fc.ledger_view_forecast_at(
+        complete_ledger_config(ledger_cfg.per_era[CONWAY], ei), state
+    )
+
+
+def _store_loaded(row: dict[str, Any], held_state: Any, store: StateStore) -> Any:
+    """The held state with the row's ``NewEpochState`` decoded into a ``StateStore``
+    (gov state a ``StoredPulserGovState``): the epoch-boundary case's ``pre.nes.cbor``,
+    Haskell's ``NewEpochState`` of the same snapshot.
+    """
+    raw = _boundary_file(row, "pre.nes.cbor")
+    nes = nes_codec.decode_new_epoch_state(raw, nes_codec.CONWAY, store)
+    assert isinstance(nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state, StoredPulserGovState)
+    return dataclasses.replace(held_state, shelley_ledger_state=nes)
+
+
+def _next_epoch_forecasts_are(row: dict[str, Any], state: Any, want: bytes) -> int:
+    """Every slot of the next epoch inside the forecast range, from its first slot to
+    ``maxFor - 1``, gets the pool distribution ``want`` (pool by pool and as bytes).
+    """
+    f = _completed_forecast(row, state)
+    first = (row["tip"] // EPOCH_LENGTH + 1) * EPOCH_LENGTH
+    max_for = next(v for v in row["views"] if not v["ok"])["outside"]["max_for"]
+    assert first < max_for <= first + EPOCH_LENGTH
+    pools = _haskell_pools(want.hex())
+    for slot in range(first, max_for):
+        view = f.forecast_for(slot)
+        assert _ours(view) == pools, slot
+        e = Enc(CONWAY_VERSION)
+        enc_pool_distr(e, view.plv_pool_distr)
+        assert e.result() == want, slot
+    return max_for - first
+
+
+@pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")
+def test_future_forecast_in_the_next_epoch_is_haskells_post_boundary_pool_distr(
+    row: dict[str, Any], tmp_path: Path
+) -> None:
+    """The card's acceptance (M7.4.24, VNODE-581): ``futureForecast`` at every slot of
+    epoch e+1 inside the forecast range, from the held state at the tip (no block of
+    e+1 yet), gives the pool distribution Haskell's ledger holds after the boundary.
+
+    Haskell's answer is the ``nesPd`` of the 11.2.4 oracle's tick to e+1's first slot
+    (``epoch-boundary`` ``post.pd.cbor``). It is what ``GetPoolDistr2`` answers
+    (``querySetSnapshotStakePoolDistr nes ∅ = nesPd``, cardano-ledger-api
+    State/Query.hs:830-838) and what ``protocolLedgerView`` of the ticked state reads,
+    whose frozen answer at that slot agrees. No block of e+1 changes it (BBODY does
+    not write ``nesPd``, and only SNAP writes the snapshots NEWEPOCH took it from).
+    The card's wording names ``GetStakeDistribution2``, which is
+    ``poolsByTotalStakeFraction`` (Shelley API/Wallet.hs:185-202): the *instant* stake
+    over the circulation, not a ledger-view distribution, so Haskell's own
+    ``futureForecast`` does not equal it (its sigmas sum to 1; over the circulation the
+    same pools' stake is about half of it on these devnets).
+
+    Two forms of the held state, each through consensus's ``ledgerViewForecastAt``
+    under the HFC-completed config: the snapshot decode the kernel holds (gov state
+    undecoded) and the ``StateStore`` decode (``StoredPulserGovState``); both reach
+    TICKF's boundary branch through M7.4.3's ``typed_conway_gov_state``.
+    """
+    want = _post_boundary_pool_distr(row)
+    first = (row["tip"] // EPOCH_LENGTH + 1) * EPOCH_LENGTH
+    (plv,) = [p for p in row["protocol_ledger_views"] if p["slot"] == first]
+    assert plv["pool_distr_cbor"] == want.hex()
+    kernel = _kernel(row)
+    held = kernel._held
+    assert held is not None and held.era == CONWAY
+    nes = held.state.shelley_ledger_state
+    assert isinstance(nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state, UndecodedGovState)
+    e = Enc(CONWAY_VERSION)
+    enc_pool_distr(e, nes.nes_pd)
+    assert e.result() != want  # the pre-boundary nesPd is not the answer
+    assert _next_epoch_forecasts_are(row, held.state, want) >= 100
+    with StateStore.open(tmp_path / "store") as store:
+        assert _next_epoch_forecasts_are(row, _store_loaded(row, held.state, store), want) >= 100
+
+
+def _keeps_pre_boundary_pool_distr(real: Callable[..., Any]) -> Callable[..., Any]:
+    """TICKF that never installs the mark's ``PoolDistr`` (forecasts from the tip's)."""
+
+    def tickf(g: Any, nes0: Any, slot: int) -> Any:
+        return dataclasses.replace(real(g, nes0, slot), nes_pd=nes0.nes_pd)
+
+    return tickf
+
+
+def _reads_the_set_snapshot(real: Callable[..., Any]) -> Callable[..., Any]:
+    """TICKF that installs the ``set`` snapshot's distribution, one epoch older than
+    the mark's (an off-by-one in which snapshot the boundary reads).
+    """
+
+    def tickf(g: Any, nes0: Any, slot: int) -> Any:
+        nes = real(g, nes0, slot)
+        return dataclasses.replace(nes, nes_pd=nes.nes_es.es_snapshots.ss_stake_set.ss_pool_distr)
+
+    return tickf
+
+
+@pytest.mark.parametrize("mutant", [_keeps_pre_boundary_pool_distr, _reads_the_set_snapshot])
+@pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")
+def test_post_boundary_forecast_mutants_are_killed(
+    row: dict[str, Any], mutant: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each wrong TICKF fails the post-boundary comparison above."""
+    want = _post_boundary_pool_distr(row)
+    kernel = _kernel(row)
+    assert kernel._held is not None
+    monkeypatch.setattr(tickf_mod, "tickf_transition", mutant(tickf_mod.tickf_transition))
+    with pytest.raises(AssertionError):
+        _next_epoch_forecasts_are(row, kernel._held.state, want)
 
 
 @pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")

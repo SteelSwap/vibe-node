@@ -27,55 +27,6 @@ raises = ["AssertionError"]
 match = "after kes_flip/"
 note = "the legacy ChainDB validates no header: it adopts a block whose KES signature Haskell rejects (InvalidKesSignatureOCERT); ChainSel's validateCandidate arrives with the cutover"
 
-[[divergence]]
-test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[valid]"
-finding = "CPH-4"
-owner_branch = "m7.3.13-hfc-apply-ext-ledger"
-raises = ["NotImplementedError"]
-note = "no vibe ExtLedgerState apply over the HFC yet: getHeader of the raw CardanoBlock works since m7.3.8e, and the sink now stops at the HFC tick's Conway era ledger (NotImplementedError naming m7.4.25-shelley-ledger-glue); it then needs the Shelley ledger (m7.4.22, m7.4.25)"
-
-[[divergence]]
-test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[valid-reapply]"
-finding = "CPH-4"
-owner_branch = "m7.3.13-hfc-apply-ext-ledger"
-raises = ["NotImplementedError"]
-note = "tick_then_reapply over the HFC; blocked as test_ledger_sink_verdicts[valid]"
-
-[[divergence]]
-test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[kes_flip]"
-finding = "CPH-4"
-owner_branch = "m7.3.13-hfc-apply-ext-ledger"
-raises = ["NotImplementedError"]
-note = "Haskell: ExtValidationErrorHeader (HeaderProtocolError ... InvalidKesSignatureOCERT) from validateHeader inside applyHelper; blocked as test_ledger_sink_verdicts[valid]"
-
-[[divergence]]
-test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[duplicate]"
-finding = "CPH-4"
-owner_branch = "m7.3.13-hfc-apply-ext-ledger"
-raises = ["NotImplementedError"]
-note = "Haskell: ExtValidationErrorHeader (HeaderEnvelopeError (UnexpectedBlockNo ..)); blocked as test_ledger_sink_verdicts[valid]"
-
-[[divergence]]
-test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[orphan]"
-finding = "CPH-4"
-owner_branch = "m7.3.13-hfc-apply-ext-ledger"
-raises = ["NotImplementedError"]
-note = "Haskell: ExtValidationErrorHeader (HeaderEnvelopeError (UnexpectedBlockNo ..)); blocked as test_ledger_sink_verdicts[valid]"
-
-[[divergence]]
-test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[body_indefinite]"
-finding = "CPH-4"
-owner_branch = "m7.3.13-hfc-apply-ext-ledger"
-raises = ["NotImplementedError"]
-note = "Haskell: BBODY InvalidBodyHashBBODY and WrongBlockBodySizeBBODY; vibe's BBODY (m7.4.22) gives the same failures, as text, on every case (test_bbody_differential.py); the sink is blocked as test_ledger_sink_verdicts[valid] (the HFC era ledger, m7.4.25; getHeader of a CardanoBlock landed in m7.3.8e)"
-
-[[divergence]]
-test_id = "tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[foreign_body]"
-finding = "LTX-1"
-owner_branch = "m7.4.25-shelley-ledger-glue"
-raises = ["NotImplementedError"]
-note = "Haskell: LEDGERS failures of the foreign transactions, then BBODY's hash and size; vibe's BBODY (m7.4.22) gives the hash and size failures (test_bbody_differential.py) but its LEDGER is m7.4.21's seam (NotImplementedError); the sink is blocked as test_ledger_sink_verdicts[valid]"
-
 # m7.0.11 part b chain-selection differential (tests/conformance/differential/chainsel/):
 # vibe's ChainDB against the frozen ChainDB outcomes of the e6 ledger oracle.
 [[divergence]]
@@ -145,13 +96,6 @@ raises = ["AssertionError"]
 note = "the live N2C sessions record only 'target: cardano-node 11.2.4', not the devnet-init image ID or the node's --version; re-capture with either"
 
 [[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/node/genesis/errors.json]"
-finding = "EVID-4"
-owner_branch = "m7.3.7-protocol-config-genesis"
-raises = ["AssertionError"]
-note = "frozen in the devnet-init image (sha256:e68ae13f...), which is not pinned"
-
-[[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/node/genesis/injection.json]"
 finding = "EVID-4"
 owner_branch = "m7.3.7-protocol-config-genesis"
@@ -193,16 +137,145 @@ owner_branch = "m7.8.18-node-kernel-record"
 raises = ["AssertionError"]
 note = "test_snap_rotation.py asserts the legacy ring's total_stake (every registered credential, not Haskell's active stake); it is diagnostic only since M7.3.11b, and M7.8.18 deletes the legacy copy with it"
 
+# --- m7.0.15b: provenance per file and for recorded data outside vectors/. Each
+# record below names its producer but no pinned image or --version, or each file
+# below is named by no record (a directory meta beside it records another run).
+# Not verdict-changing: the data is Haskell's; which build produced it is not
+# recorded. The owner re-records with a pinned image or the node's --version (or
+# adds a record naming the files) and deletes the entry.
+
 [[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/network/n2c_cli_vibe.json]"
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/tipmon/recorded/meta.json]"
+finding = "EVID-4"
+owner_branch = "m7.0.7b-chain-sync-follower"
+raises = ["AssertionError"]
+note = "the tip-monitor rounds and the follow --record transcripts name the vibe-devnet-init:11.2.4 image but not its ID or the nodes' --version; VNODE-643's re-capture records either"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/memsampler/recorded/meta.json]"
+finding = "EVID-4"
+owner_branch = "m7.0.13-soak-memory"
+raises = ["AssertionError"]
+note = "the memsoak.sh run's Haskell nodes are recorded by kind only (no image ID, no --version); a memsoak.sh re-run records them (VNODE-473)"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/scenarios/recorded/meta.json]"
+finding = "EVID-4"
+owner_branch = "m7.0.12-devnet-scenarios"
+raises = ["AssertionError"]
+note = "the recorded relay-isolate run's report names no image ID and no --version for its Haskell nodes; a re-run records them (VNODE-468)"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[packages/vibe-cardano/tests/fixtures/praos/preview/meta.json]"
+finding = "EVID-4"
+owner_branch = "m7.3.3-praos-state"
+raises = ["AssertionError"]
+note = "the preview PraosState vectors name no db-analyser image or --version, and two states come from a 10.x node's own snapshots; re-cut them with a pinned 11.2.4 db-analyser (VNODE-541)"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/consensus/fixtures/gen-header/meta.json]"
+finding = "EVID-4"
+owner_branch = "m7.0.10c-gen-header"
+raises = ["AssertionError"]
+note = "the gen-header parser fixtures come from two dev builds (sha256:59d9f3e5..., sha256:6dace1ff...) that nothing pins; re-record with the pinned m7.0.10c image or later (VNODE-545)"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[packages/vibe-cardano/tests/crypto/fixtures/cardano-cli/meta.json]"
+finding = "EVID-4"
+owner_branch = "m7.1.2-dsign-libsodium"
+raises = ["AssertionError"]
+note = "the cardano-cli key and opcert fixtures record only 'cardano-cli 11.7.0.0' (no image ID, no git rev), and the KES pair predates 11.2.4; regenerating them in the pinned toolbox means new keys and expected values (VNODE-472)"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl]"
+finding = "EVID-4"
+owner_branch = "m7.1.1-binary-decoder"
+raises = ["AssertionError"]
+note = "primitive_table.py writes no meta; coders.oracle.meta.json beside it records the coders table's run, not this one. Re-freeze with a meta naming the image (VNODE-465)"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/block/devnet-conway-chain]"
+finding = "EVID-4"
+owner_branch = "m7.0.11a-apply-block"
+raises = ["AssertionError"]
+note = "block_chain.py's ImmutableDB, env and db-analyser snapshots (devnet-init image) are named by no record: verdicts.meta.json records the oracle's verdicts, not the capture. Add a capture meta naming a pinned devnet-init ID (VNODE-560)"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/chaindb/devnet-conway-forks]"
+finding = "EVID-4"
+owner_branch = "m7.0.11b-chaindb-session"
+raises = ["AssertionError"]
+note = "fork_chains.py's env/ genesis and configuration files (devnet-init image) are named by no record; scenarios.meta.json covers only the four oracle-exported files (VNODE-560)"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/ledger/devnet-conway]"
+finding = "EVID-4"
+owner_branch = "m7.0.10-ledger-oracle-apply-tx"
+raises = ["AssertionError"]
+note = "apply_tx_corpus.py's chain.json, env and 1349 snapshot (devnet-init image) are named by no record: apply_tx.meta.json records the oracle run (VNODE-499)"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/ledger/devnet-conway-n2c]"
+finding = "EVID-4"
+owner_branch = "m7.0.10b-oracle-extras"
+raises = ["AssertionError"]
+note = "the N2C submit chain's chain.json, env and 1358 snapshot (devnet-init image) are named by no record: n2c_submit.meta.json records the submissions (VNODE-499)"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/ledger/epoch-boundary/chain]"
+finding = "EVID-4"
+owner_branch = "m7.4.13-snap-poolreap"
+raises = ["AssertionError"]
+note = "epoch_boundary_chain.py's chain.json, env and snapshots (devnet-init image) are named by no record; meta.json covers the oracle's case files only"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/network/chainsync_client_haskell.jsonl]"
+finding = "EVID-4"
+owner_branch = "m7.7.8-chainsync-client"
+raises = ["AssertionError"]
+note = "the Haskell chain-sync client capture records 'cardano-node 11.2.4 - linux-x86_64 - ghc-9.6' without its git rev line and no image ID, and no meta names it (VNODE-496)"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/network/n2n_handshake.json]"
+finding = "EVID-4"
+owner_branch = "m7.7.4-handshake-n2n-bundle"
+raises = ["AssertionError"]
+note = "the live N2N handshake capture records node_version without its git rev line and no image ID, and no meta names it"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/network/n2n_ping.json]"
+finding = "EVID-4"
+owner_branch = "m7.7.4-handshake-n2n-bundle"
+raises = ["AssertionError"]
+note = "the cardano-cli ping capture records the cli's --version and the image tag vibe-devnet-init:11.2.4, not the image ID or the node's --version, and no meta names it (VNODE-691)"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/network/n2n_limits]"
+finding = "EVID-4"
+owner_branch = "m7.7.6a-txsubmission-inbound"
+raises = ["AssertionError"]
+note = "the n2n-limits probe captures name no node build at all, and no meta names them (VNODE-672)"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/network/n2c-cli]"
 finding = "EVID-4"
 owner_branch = "m7.8.1c-n2c-cli-differential"
 raises = ["AssertionError"]
-note = "cardano-cli from the devnet-init image (sha256:e68ae13f...), which is not pinned; VNODE-486"
+note = "the N2C cli chain's chain.json, env and 1441 snapshot are named by no record: n2c_cli.meta.json names the pinned devnet-init build for the transcripts only (VNODE-486)"
+
+# --- m7.0.15b, at its merge of main (df8bcd18): evidence frozen since its base whose
+# producing build no record names. Not verdict-changing, as above.
 
 [[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/consensus/praos-header-replay-preview]"
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/serialization/preview-history/deep_metadata_txs.oracle.jsonl]"
 finding = "EVID-4"
-owner_branch = "m7.3.9b-praos-header-evidence"
+owner_branch = "m7.1.12-pv11-preview-tail"
 raises = ["AssertionError"]
-note = "the M7.3.9b preview header replay (merged in #288) has no meta record: summary.json names the vibe-devnet-init image (sha256:e68ae13f...), which is not pinned, and the e4 oracle; add a meta naming a pinned build, or re-cut from one; VNODE-683"
+note = "the two deep-metadata transactions' e4 oracle answers were frozen by hand with no record: the README names the e4 tag, not an image ID (VNODE-534); re-ask the pinned e4 image and write a record naming its ID"
+
+[[divergence]]
+test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/ledger/reward_info/preview-1038-likelihoods.json]"
+finding = "EVID-4"
+owner_branch = "m7.4.14-verify"
+raises = ["AssertionError"]
+note = "rewLikelihoods read from preview snapshot A record 'db-analyser 11.2.4 (--store-ledger)' and the state file's SHA-256, no image ID and no --version, and reward_info.meta.json records the devnet vectors only (VNODE-533); a record naming the db-analyser build that wrote snapshot A closes it"

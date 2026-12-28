@@ -20,8 +20,10 @@ Rules/Utxos.hs:168-187), every ``CollectError`` is kept, ``BadTranslation`` incl
 (``?!:`` on the whole ``Either``).
 
 The scripts come from the transaction's annotation (``plutusScriptsWithContextStAnnTx``,
-Alonzo/UTxO.hs:206-214) and run through the phase-2 seam
-(:func:`vibe.cardano.ledger.eras.alonzo.plutus.evaluate.eval_plutus_scripts`). Babbage's
+Alonzo/UTxO.hs:206-214), read lazily (the collect check is a ``Predicate`` clause, skipped
+unforced under ``ValidateNone``), and run through the phase-2 seam
+(:func:`vibe.cardano.ledger.eras.alonzo.plutus.evaluate.eval_plutus_scripts`, Conway's
+real evaluator since M7.4.9b). Babbage's
 own ``utxosTransition`` and ``babbageEvalScriptsTxValid`` (:104-126, :157-190) run the PPUP
 sub-rule for Babbage and are not ported.
 
@@ -64,12 +66,15 @@ def expect_scripts_to_pass(
     from vibe.cardano.ledger.eras.alonzo.plutus.evaluate import eval_plutus_scripts
 
     tx = st_ann_tx.tx
-    swc = st_ann_tx.plutus_scripts_with_context
-    left = _collect_left(swc)
-    r.check_either(left, lambda errs: inject_failure(alonzo.CollectErrors(tuple(errs))))
+    # The annotation's field is lazy: read only when the predicate or the labelled clause runs.
+    r.check_either(
+        lambda: _collect_left(st_ann_tx.plutus_scripts_with_context),
+        lambda errs: inject_failure(alonzo.CollectErrors(tuple(errs))),
+    )
 
     def evaluate() -> None:
-        if left is not None:  # forM_ over a Left does nothing
+        swc = st_ann_tx.plutus_scripts_with_context
+        if _collect_left(swc) is not None:  # forM_ over a Left does nothing
             return
         res = eval_plutus_scripts(tuple(swc))
         if isinstance(res, Fails):
@@ -105,12 +110,14 @@ def babbage_eval_scripts_tx_invalid(
     from vibe.cardano.ledger.eras.alonzo.plutus.evaluate import eval_plutus_scripts
 
     tx = st_ann_tx.tx
-    swc = st_ann_tx.plutus_scripts_with_context
-    left = _collect_left(swc)
-    r.check_either(left, lambda errs: inject_failure(alonzo.CollectErrors(tuple(errs))))
+    r.check_either(
+        lambda: _collect_left(st_ann_tx.plutus_scripts_with_context),
+        lambda errs: inject_failure(alonzo.CollectErrors(tuple(errs))),
+    )
 
     def evaluate() -> None:
-        if left is not None:
+        swc = st_ann_tx.plutus_scripts_with_context
+        if _collect_left(swc) is not None:
             return
         res = eval_plutus_scripts(tuple(swc))
         if isinstance(res, Passes):

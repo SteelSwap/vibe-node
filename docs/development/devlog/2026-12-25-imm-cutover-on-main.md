@@ -49,7 +49,7 @@ All the tests below compare against files the Haskell node wrote and against db-
 - The preprod Byron chunks stream db-analyser's 46 rows through the node's open.
 - `cardano_check_integrity` gives the 11.2.4 ledger oracle's answer on all 319 integrity cases, 169 of them invalid.
 
-Still pending on the devnet and the preview host: the m7.int.c1 rehearsal, db-analyser over the whole migrated preview database, a 1 h sync next to an 11.2.4 node, boot RSS, and the power-loss re-run with the policies applied.
+Still pending on the devnet and the preview host: the m7.int.c1 rehearsal (since done: it passed on 2026-12-27, below), db-analyser over the whole migrated preview database, a 1 h sync next to an 11.2.4 node, boot RSS, and the power-loss re-run with the policies applied.
 
 ## Issues Encountered & Fixed
 
@@ -129,6 +129,18 @@ Five planted mutants each fail at least one test: restoring each of the three cu
 
 The cost is decode time. Over chunk 01850's blocks the strict decode takes about 0.7 ms a block where the adapter took 0.1 ms, so a full preview `ValidateAllChunks` (about 4.16 million blocks) runs roughly 50 minutes longer. It only runs after an unclean stop. We kept the correct decoder and recorded the cost.
 
+### The re-run (2026-12-27): c1 passes
+
+We re-ran c1 on the devnet host with the fix (commit d26f16d0), over the same migrated snapshot, in a container with no network and a 16 GiB limit:
+
+| Open | Validation | Ready after | Peak memory | End | Tip |
+|---|---|---|---|---|---|
+| 1 | the fast path (last chunk, nothing in the VolatileDB) | 191 s | 680.8 MiB | `SIGKILL` | slot 108419517, block 4156506 |
+| 2 | `TraceLastShutdownUnclean`, so `ValidateAllChunks` and `ValidateAll` | 2935 s | 3.76 GiB | clean | slot 108419517, block 4156506 |
+| 3 | the fast path after a clean stop | 101 s | 200.8 MiB | clean | slot 108419517, block 4156506 |
+
+All three opens reached db-analyser's tip, chunk 25097 included, and none truncated: chunk 01850 and its block 126 survive the full validation. The full-validation open's 3.76 GiB peak is the figure to watch for the memory criterion. It applies only to the open after an unclean stop, and c1 does not judge it.
+
 Haskell's `encodeInteger` output also reaches two places that are not on stored-block paths: the default raw-transaction slices of the ledger block decoder and the tx-submission codec. Their framing is M7.1.12c.
 
 | Issue | Fix |
@@ -139,3 +151,6 @@ Haskell's `encodeInteger` output also reaches two places that are not on stored-
 | The full suite found three block builders whose bodies no Haskell decoder accepts: a byte string in place of each transaction body (the VolatileDB and ChainDB synthetic blocks), and an output address with network id 5 (a pipeline benchmark). They passed only because the adapter never read the body. | `testing.chain_blocks.filler_body_items`: one minimal transaction whose metadata carries the filler bytes, which the era decoder reads; the benchmark uses a mainnet base address. |
 | Three tests of a header with no VRF output wrote `null` in its place, which Haskell's decoder refuses, so the block never reached the path under test. | They write an empty output, which Haskell's `OutputVRF` decoder (any byte string) reads. |
 | The VolatileDB memory test went over its bound: the first full decode imports the ledger's decoders inside the measured window, and one block's full decode peaks at about 62 KB of transient heap (2.7 KB for the header alone). Retention per stored block is unchanged, 885 bytes against 870. | The test warms the codec before its baseline, and the peak bound allows one block's decode (256 KB). The per-block bound is unchanged. |
+| M7.2.8's `test_second_process_gets_db_locked_after_two_seconds` failed on a loaded CI runner (6.07 s against `< 6.0`). Its clock started before the second process launched, so the span held interpreter start-up and imports (about 1.2 s idle: 3.16 s measured from the test, 2.005 s inside the process). | The stub records the span from its own lock attempt to its `DbLocked` (`lock-refused-after`), and the test asserts that, with the bounds unchanged: the 2.0 floor is Haskell's `dbLockTimeout`. A 0.5 s timeout mutant fails it. |
+| #291's CI: the VolatileDB memory test went past the 60 s per-test timeout (61 s locally too). The warm-up added for VNODE-763 ran inside `tracemalloc`. Tracing the one-time era-decoder import left so many live traces that every later allocation slowed threefold (the put loop took 30.6 s against 10.2 s). | The warm-up runs before tracing starts, which also keeps the import out of the trace. The test takes 17.9 s (17.1-17.3 s over 10 rounds beside 8 busy loops) with the bounds unchanged. A mutant that keeps each block's bytes still fails (59.6 MB against 10.2 MB). |
+| #291's CI on c08f0336: the VolatileDB memory test went past the 60 s per-test timeout again, now in the reopen (17.9 s locally; CI's runner is at least 3.4 times slower). The test decodes every block twice under `tracemalloc`, once for the puts and once for the reopen, each a full decode (VNODE-763) through the filler metadata's per-item type checks. The bounds are per block, so 10,000 blocks were more than the claim needs: 2,500 keep the same 880-900 bytes each (903 after the puts, 885 after the reopen; 883 and 878 with 10,000) | `N_BLOCKS` is 2,500 (12.6 MB written): 4.5 s here, 4.6-5.9 s in 10 rounds beside 8 busy loops. A mutant that keeps each block's bytes still fails (14.9 MB against the 2.56 MB bound) |

@@ -1,0 +1,16 @@
+{
+  "what": "Throwaway credentials cardano-cli wrote (README.md; M7.1.2, commits 4741c32f and 95091b4a)",
+  "producer": "cardano-cli 11.7.0.0 of the cardano-node 11.2.4 release; throwaway.kes.{skey,vkey} by an earlier cardano-cli node key-gen-KES",
+  "unpinned": "no image ID or git rev was recorded, and the KES pair predates 11.2.4: registered as EVID-4; regenerating means new keys, opcerts and expected values",
+  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py)",
+  "covers": [
+    "cold.vkey",
+    "other.kes.vkey",
+    "throwaway.kes.skey",
+    "throwaway.kes.vkey",
+    "throwaway.opcert",
+    "throwaway.vrf.hash",
+    "throwaway.vrf.vkey",
+    "throwaway2.opcert"
+  ]
+}

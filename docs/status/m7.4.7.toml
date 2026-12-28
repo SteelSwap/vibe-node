@@ -1,0 +1,26 @@
+module = "m7.4.7"
+vnode = "VNODE-469"
+pr = [284, 304]
+state = "verified"
+closes = ["LTX-11"]
+summary = "evalTimelock (eras/allegra/scripts.py; Allegra/Scripts.hs:489-533: the time locks judged against the validity interval, a missing bound fails the lock, isValidMOf with m <= 0 true) and validateTimelock over the vkey witnesses only (Allegra/Tx.hs:108-114); getConwayScriptsNeeded's certifying and proposing parts with zipAsIxItem's indices (Conway/UTxO.hs:62-105, Alonzo/UTxO.hs:364-368; the spending, withdrawing, minting and voting parts are M7.4.8's), AsIxItem purposes and redeemer keys (Conway/Scripts.hs:202-209). Checked against Haskell: 840 transactions judged by the pinned e5 oracle's applyTx (the full timelock truth table, combinators, 480 seeded trees: eval_timelock agrees on all 1,098 scripts; script DReps and stake credentials registering and voting with Plutus redeemers at Haskell's indices or moved: vibe's needed set passes hasExactSetOfRedeemers and babbageMissingScripts exactly when Haskell does, Ord Voter included; vibe's MEMPOOL gives Haskell's bytes on 792, the other 48 agree on verdict and NoRedeemer order, bytes held for M7.8.10's purpose encoders), and all 908 transactions of the M7.4.25 preview window satisfy the scripts-needed equalities Haskell's acceptance implies. Compared directly with Haskell's getScriptsNeeded (the pinned e7 oracle's scripts_needed, image sha256:47a3d1a8243b): all 908 preview-window transactions over their restricted UTxO and all 840 cases over the corpus PV 10 pre-state UTxO give Haskell's ordered list (purpose tag, AsIx index, script hash; 2,289 and 2,095 entries: spending, minting, withdrawing, proposing on preview; minting, certifying, voting in the cases) and Haskell's getScriptsHashesNeeded set, no disagreement; the withdrawing index over two or more script withdrawals (Ord AccountAddress) is pinned by test_e7_ops_oracle_live.py's hand-built transaction (four withdrawals, three script accounts out of order; reversed, wire and reversed-wire order mutants all fail it). Library only: no live call site before C2."
+
+[[evidence]]
+label = "evalTimelock and scripts needed against 11.2.4 applyTx: 840 frozen e5 verdicts, vibe's eval_timelock per script, scripts-needed indices and hash sets, MEMPOOL bytes (tests/conformance/differential/tx/test_scripts_needed_oracle.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_scripts_needed_oracle.py"
+
+[[evidence]]
+label = "frozen cases and Haskell verdicts (python -m vibe.tools.conformance.scripts_needed_cases --check)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/scripts-needed"
+
+[[evidence]]
+label = "908 preview transactions: vibe's scripts needed against the UTXOW checks Haskell's acceptance passed (gated on the preview inputs; tests/conformance/differential/tx/test_scripts_needed_preview.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_scripts_needed_preview.py"
+
+[[evidence]]
+label = "Haskell's getScriptsNeeded list against vibe's on 908 preview transactions and 840 cases, frozen from the pinned e7 oracle's scripts_needed (tests/conformance/differential/tx/test_scripts_needed_haskell.py; python -m vibe.tools.conformance.scripts_needed_haskell {cases,preview} --check)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_scripts_needed_haskell.py"
+
+[[evidence]]
+label = "evalTimelock truth tables and the differential against a transcription of go/isValidMOf (packages/vibe-cardano/tests/ledger/eras/allegra/test_eval_timelock.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/allegra/test_eval_timelock.py"

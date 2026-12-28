@@ -78,9 +78,6 @@ QUERIES = REPO / "vendor/cardano-ledger/libs/cardano-ledger-api/golden/conway/cb
 BINARY = REPO / "vendor/cardano-ledger/libs/cardano-ledger-binary/golden"
 PREVIEW_TX_OUTS = Path(__file__).parent / "golden/tx_out_mempack_preview.json"
 
-if not CONSENSUS.is_dir() or not QUERIES.is_dir():
-    pytest.skip("vendor submodules not checked out", allow_module_level=True)
-
 
 # ---------------------------------------------------------------------------
 # Stepping over the consensus envelope (m7.3.14 owns its codec)

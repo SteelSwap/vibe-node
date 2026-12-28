@@ -1,0 +1,37 @@
+{
+  "cases": 23,
+  "cases_sha256": "f00780ffef60bb2f2412567cd751fafd9f875e4a16393aa2fd2fbdab522e91da",
+  "check": "python -m vibe.tools.conformance.utxo_order_cases --check",
+  "covers": [
+    "cases.jsonl"
+  ],
+  "generator": {
+    "seed": 421,
+    "sources_sha256": {
+      "packages/vibe-tools/src/vibe/tools/conformance/tx_corpus_gen.py": "c617eacffbdfec505dcd49f9621f063315e7e9c9cb3969371ab4606235bff35d",
+      "packages/vibe-tools/src/vibe/tools/conformance/utxo_order_cases.py": "ee8ec8cb2045c16963361422217c7cd0b543ba1c37f8d29fff0e2862a4ff37e9"
+    }
+  },
+  "module": "m7.4.6",
+  "oracle": {
+    "image_id": "sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c",
+    "target": "cardano-node 11.2.4"
+  },
+  "pre_state": "tests/conformance/differential/tx/corpus/pv<N>/pre.nes.cbor.gz",
+  "states": {
+    "pv10": {
+      "pre_nes_sha256": "4f833809a74a7486e04dd09ce1e00c217930181b13bda0b0f40d0bf2da9444b4",
+      "protocol_version": [
+        10,
+        0
+      ]
+    },
+    "pv11": {
+      "pre_nes_sha256": "334415a564e3c6f8733d1bc5dacfeaa21e9f4d59f85f2d588acb99e859550a6a",
+      "protocol_version": [
+        11,
+        0
+      ]
+    }
+  }
+}

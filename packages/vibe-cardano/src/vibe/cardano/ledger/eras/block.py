@@ -20,6 +20,9 @@ Haskell (11.2.4 pins, under ``vendor/cardano-ledger/``):
   checked after both (``matchSize "Record Block"``);
 * :func:`encode_block`: ``encodeListLen 4|5 <> encCBOR h <> encCBORGroup txns``
   (the same files);
+* :func:`needed_tx_ins_for_block`: ``neededTxInsForBlock``
+  (libs/cardano-ledger-core/src/Cardano/Ledger/Block.hs:90-109), the inputs the
+  LedgerDB reads before applying the block;
 * :func:`hash_block_body`, :func:`block_body_size`: ``hashBlockBody`` and
   ``blockBodySize`` of ``class EraBlockBody`` (libs/cardano-ledger-core/src/Cardano/Ledger/Core.hs);
 * :func:`block_issuer_block_header`, :func:`block_header_size_block_header`,
@@ -54,6 +57,7 @@ raw slices (the body hash and size need nothing else).
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -84,8 +88,10 @@ __all__ = [
     "decode_block",
     "encode_block",
     "hash_block_body",
+    "needed_tx_ins_for_block",
     "prot_ver_block_header",
     "register_block_decoders",
+    "register_header_decoders",
     "register_tx_part_decoders",
     "slot_no_block_header",
 ]
@@ -195,6 +201,44 @@ def hash_block_body(body: BlockBody) -> bytes:
 def block_body_size(body: BlockBody, version: Version | None = None) -> int:
     """``blockBodySize (ProtVer v _)``: the length of the body's segments (``v`` changes nothing)."""
     return body.size
+
+
+def needed_tx_ins_for_block(blk: Block, era: str) -> frozenset[Any]:
+    """``neededTxInsForBlock``: every input of the block's transactions that an earlier
+    block created.
+
+    The union of each transaction's ``allInputsTxBodyF`` (spending, collateral and
+    reference inputs), less those whose transaction id is one of this block's own
+    transactions (an output created and spent in the same block is not read from the
+    UTxO). The consensus layer reads these keys from the LedgerDB tables and hands
+    only their values to the ledger (``getBlockKeySets``).
+
+    Only Conway's transactions are decoded here (``txSeqBlockBodyL`` through
+    :func:`~vibe.cardano.ledger.eras.conway.rules.bbody.tx_seq_block_body`); a block of
+    an earlier era with transactions raises ``NotImplementedError`` naming the owner
+    of its transaction decoders. A block without transactions needs nothing.
+
+    Haskell: ``neededTxInsForBlock`` (libs/cardano-ledger-core/src/Cardano/Ledger/Block.hs:90-109).
+    """
+    _check_era(era)
+    body = blk.block_body
+    n_txs = len(body.sbb_txs) if isinstance(body, ShelleyBlockBody) else len(body.abb_tx_bodies)
+    if n_txs == 0:
+        return frozenset()
+    if era != "Conway":
+        raise NotImplementedError(
+            f"neededTxInsForBlock of a {era} block: its transaction decoders are "
+            f"{_TX_PARTS_OWNER[era]}"
+        )
+    from vibe.cardano.ledger.eras.conway.rules.bbody import tx_seq_block_body
+    from vibe.cardano.ledger.eras.conway.tx_body import all_inputs_tx_body
+
+    bodies = [tx.body for tx in tx_seq_block_body(body)]
+    new_tx_ids = {bytes(b.tx_id()) for b in bodies}
+    all_tx_ins: set[Any] = set()
+    for b in bodies:
+        all_tx_ins |= all_inputs_tx_body(b)
+    return frozenset(i for i in all_tx_ins if bytes(i.transaction_id) not in new_tx_ids)
 
 
 # ---------------------------------------------------------------------------
@@ -337,6 +381,47 @@ def _register_landed_tx_parts() -> None:
     for era, module in _TX_PARTS_MODULE.items():
         if _TX_PARTS[era] is _DEFAULT_TX_PARTS[era]:
             register_tx_part_decoders(era, import_module(module).TX_PARTS)
+
+
+def register_header_decoders() -> None:
+    """Install the strict header decoder of every Shelley-based era (NS indices 1 to 6).
+
+    TPraos ``BHeader`` for Shelley to Alonzo, Praos ``Header`` for Babbage and
+    Conway (:func:`_header_decoder`), run by the HFC's N2N header codec at the
+    era's ``eraProtVerLow`` over the tag-24 contents. Idempotent: an era that
+    already has this module's decoder is left alone. Byron's is
+    ``consensus.byron.serialisation.register_byron_codecs`` (it needs the
+    node's epoch slots). Called by the N2N initiator codecs
+    (``node.n2n_apps``, m7.7.12d).
+
+    Haskell: the Shelley-based ``decodeNodeToNode`` of ``Header`` (``Header
+    (ShelleyBlock proto era)``: ``unwrapCBORinCBOR decodeShelleyHeader``,
+    ``decodeShelleyHeader = eraDecoder @era (... <$> decCBOR)``,
+    ouroboros-consensus-cardano ``Shelley/Ledger/Block.hs:347-357`` and
+    ``Shelley/Node/Serialisation.hs:206-212``).
+    """
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.serialization import cardano_block as cb
+
+    # One lock over check-then-register: the initiator runner forks the
+    # chain-sync and block-fetch apps on their own threads and each builds its
+    # codecs, so two threads can reach here at once. Haskell's codecs are
+    # pure values with no registration, hence no race to mirror.
+    with _HEADER_REGISTRATION_LOCK:
+        for era in SHELLEY_BASED_ERAS:
+            index = int(CardanoEra[era.upper()])
+            if getattr(cb._HEADER_DECODERS[index], "__vibe_ledger_header__", False):
+                continue
+            decode = _header_decoder(era)
+
+            def dec(d: Decoder, _ctxt: object, _decode: Callable[[Decoder], Any] = decode) -> Any:
+                return _decode(d)
+
+            dec.__vibe_ledger_header__ = True  # type: ignore[attr-defined]
+            cb.register_header_decoder(index, dec)
+
+
+_HEADER_REGISTRATION_LOCK = threading.Lock()
 
 
 def era_version(era: str) -> Version:

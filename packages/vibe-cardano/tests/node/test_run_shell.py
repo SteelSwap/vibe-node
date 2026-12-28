@@ -244,6 +244,24 @@ def test_linked_task_disk_full_exits_non_zero_and_is_clean(tmp_path: Path) -> No
     assert node.signal(signal.SIGTERM) == 0, node.stderr
 
 
+def test_sigterm_taken_by_another_thread_still_stops_the_node(tmp_path: Path) -> None:
+    """The kernel may hand ``SIGTERM`` to any thread; the main thread still runs its handler.
+
+    CPython runs the Python handler in the main thread at its next bytecode, and a main
+    thread parked in an ``Event.wait()`` without a timeout never got there: this hung every
+    time (wave 8.16c; once in 150 loaded runs of the ``task-fserror-on-stop`` stub, when the
+    kernel picked another thread). The main thread's wait is bounded
+    (``run._MAIN_WAIT_SLICE_S``), as GHC's RTS throws to the main thread whichever thread
+    received the signal (TopLevel.hs:101-105).
+    """
+    db = tmp_path / "db"
+    node = Node(tmp_path, db, mode="idle-sigterm-elsewhere")
+    node.wait_ready()
+    assert node.signal(signal.SIGTERM) == 0, node.stderr
+    assert node.read("idle-stopped") == "1"
+    assert (db / "clean").exists()
+
+
 def test_linked_task_failing_while_stopping_keeps_sigterm_clean(tmp_path: Path) -> None:
     """As for a thread: once the node is ending, the first exception decides."""
     db = tmp_path / "db"
@@ -256,15 +274,23 @@ def test_linked_task_failing_while_stopping_keeps_sigterm_clean(tmp_path: Path) 
 
 
 def test_second_process_gets_db_locked_after_two_seconds(tmp_path: Path) -> None:
+    """``withLockDB`` (DbLock.hs:51-91) gives up after ``dbLockTimeout`` (2 s).
+
+    The span is the second process's own, from its lock attempt to its
+    ``DbLocked`` (``lock-refused-after``): timed from the test, it also held
+    the process's start-up and imports, which went past the bound on a loaded
+    CI runner (6.07 s).
+    """
     db = tmp_path / "db"
     first = Node(tmp_path, db)
     first.wait_ready()
-    started = time.monotonic()
     second = Node(tmp_path, db)
     code = second.finish()
-    elapsed = time.monotonic() - started
     assert code == 1
     assert f'The db is used by another process. File "{db / "lock"}" is locked' in second.stderr
+    refused_after = second.read("lock-refused-after")
+    assert refused_after is not None, second.stderr
+    elapsed = float(refused_after)
     assert 2.0 <= elapsed < 6.0, elapsed
     assert second.read("args.json") is None  # never opened the ChainDB
     assert first.signal(signal.SIGTERM) == 0
