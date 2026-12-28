@@ -5047,6 +5047,21 @@ Against the card (VNODE-478), each item checked against Haskell:
 All three items are met against Haskell, so the module is verified (wave V; the held-off
 row of the seven cases is done).
 
+**Scripts provided by a spent output (LTX-10, the close-out).** `getBabbageScriptsProvided`
+takes the reference scripts of `referenceInputs ∪ inputs`, and no frozen transaction took
+a needed script from an output it *spends*. `vibe.tools.conformance.scripts_provided_cases`
+builds four signed devnet transactions on the gate corpus's derived states, judged by the
+pinned e7 ledger oracle at PV 10 and 11 and frozen in
+`tests/conformance/vectors/ledger/scripts-provided/`: a PlutusV3 spend and a native mint
+whose script sits only in a spent planted output's reference script (both accepted), the
+mint with that output as a reference input (accepted), and the mint with the script
+nowhere (`MissingScriptWitnessesUTXOW`). vibe's mempool gives Haskell's stage, TxId and
+bytes on all eight (`test_scripts_provided_haskell.py`). A `get_babbage_scripts_provided`
+that drops the spending inputs now fails the Plutus spend. On the native mint that mutant
+is equivalent, in Haskell too: UTXOW's missing-script check reads its own
+`getReferenceScripts` of the same union (`sRefs`, Babbage Rules/Utxow.hs:354-369), and a
+native script outside `ScriptsProvided` is only not evaluated.
+
 Held off, with owners: the CBOR of `MissingRedeemers` for a certifying purpose (the
 `ConwayTxCert` encoder, m7.1.9); the `ConwayContextError` CBOR inside `BadTranslation`
 (m7.8.10). Done since: the UTXO rule and the `UtxoEnv`/`AlonzoStAnnTx` types (m7.4.9a),
