@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import struct
+from typing import Any
 
 import pytest
 
@@ -72,6 +73,7 @@ def test_every_query_has_cases() -> None:
         "queryStakePoolDelegsAndRewards",
         "queryStakePoolRelays",
         "queryStakeSnapshots",
+        "poolsByTotalStakeFraction",
     }
 
 
@@ -85,6 +87,142 @@ def test_query_answers_match_haskell(query: str) -> None:
         if ours != stored["answer"]:
             wrong.append((built.state, stored["args"], ours, stored["answer"]))
     assert not wrong, f"{len(wrong)} answers differ, first: {wrong[0]}"
+
+
+# -- GetStakeDistribution2: Wallet.poolsByTotalStakeFraction (M7.4.20b) ------------------
+
+_SD2 = [
+    (built, stored)
+    for built, stored in zip(BUILT.cases, DOC["cases"], strict=True)
+    if built.query == "poolsByTotalStakeFraction"
+]
+
+
+def _sd2(globals_: object, nes: object) -> Any:
+    from vibe.cardano.ledger.eras.shelley.api import wallet
+
+    return wallet.pools_by_total_stake_fraction(globals_, nes)  # type: ignore[arg-type]
+
+
+def _supply(stored: dict) -> int:
+    return int(stored["args"][0], 16)
+
+
+def test_stake_distribution2_equals_haskell_by_value() -> None:
+    """Haskell's answer decoded with vibe's ``PoolDistr`` codec equals vibe's ``PoolDistr``.
+
+    The bytes are compared in ``test_query_answers_match_haskell``; this compares the
+    values, so an encoder that hid a difference would not pass both. Five random states
+    hold more than ``2^64`` lovelace of active stake: ``EncCBOR Coin`` writes that total
+    as a bignum, which ``DecCBOR Coin`` (``decodeWord64``, Coin.hs:108-112) refuses, in
+    Haskell as in vibe, so those answers are compared by their bytes only.
+    """
+    from types import SimpleNamespace
+
+    from vibe.cardano.binary.decoding import DecoderErrorDeserialiseFailure
+    from vibe.cardano.ledger.core.state_codec import dec_pool_distr
+
+    assert len(_SD2) == 201
+    beyond_word64 = 0
+    for built, stored in _SD2:
+        g = SimpleNamespace(max_lovelace_supply=_supply(stored))
+        ours = _sd2(g, BUILT.states[built.state])
+        raw = bytes.fromhex(stored["answer"])
+        if ours.pd_total_active_stake.un_non_zero.un_coin >= 1 << 64:
+            beyond_word64 += 1
+            with pytest.raises(DecoderErrorDeserialiseFailure, match="expected word"):
+                decode_full(11, "PoolDistr", dec_pool_distr, raw)
+            continue
+        assert ours == decode_full(11, "PoolDistr", dec_pool_distr, raw), (
+            built.state,
+            stored["args"],
+        )
+    assert beyond_word64 == 5
+
+
+def test_stake_distribution2_cases_reach_every_branch() -> None:
+    """The cases cover the total stake's cases and the pool shapes that matter.
+
+    Total stake 0 (``%?``'s 0), negative, equal to, below and above the active stake;
+    pools with zero stake; states with no instant stake; fractions other than 0 and 1.
+    """
+    from types import SimpleNamespace
+
+    from vibe.cardano.ledger.eras.shelley.api import wallet
+
+    kinds, zero_pools, no_active, scaled = set(), 0, 0, 0
+    for built, stored in _SD2:
+        nes = BUILT.states[built.state]
+        g = SimpleNamespace(max_lovelace_supply=_supply(stored))
+        pd = _sd2(g, nes)  # equal to Haskell's answer (test_query_answers_match_haskell)
+        total = wallet.get_total_stake(g, nes).un_coin  # type: ignore[arg-type]
+        active = pd.pd_total_active_stake.un_non_zero.un_coin
+        if total <= 0:
+            kinds.add("zero" if total == 0 else "negative")
+        else:
+            kinds.add("equal" if total == active else "above" if total > active else "below")
+        zero_pools += any(
+            s.individual_total_pool_stake.un_compact_coin == 0 for s in pd.un_pool_distr.values()
+        )
+        stake = nes.nes_es.es_l_state.ls_utxo_state.utxos_instant_stake.cis_credential_stake
+        no_active += not len(stake)
+        scaled += any(s.individual_pool_stake not in (0, 1) for s in pd.un_pool_distr.values())
+    assert kinds == {"zero", "negative", "equal", "above", "below"}
+    assert zero_pools > 0 and no_active > 0 and scaled > 50
+
+
+@pytest.mark.parametrize(
+    "mutant",
+    ["no_scaling", "scales_total_pool_stake", "inverted_ratio", "total_on_zero"],
+)
+def test_stake_distribution2_mutants_disagree_with_haskell(mutant: str) -> None:
+    """Each wrong reading of ``poolsByTotalStakeFraction`` differs from Haskell somewhere.
+
+    ``no_scaling``: the active-stake distribution as is (``calculatePoolDistr``).
+    ``scales_total_pool_stake``: ``individualTotalPoolStake`` rescaled too.
+    ``inverted_ratio``: ``totalStake %? totalActiveStake``.
+    ``total_on_zero``: a zero total stake read as 1 instead of ``%?``'s 0.
+    """
+    import dataclasses
+    from fractions import Fraction
+    from types import SimpleNamespace
+
+    from vibe.cardano.ledger.core.coin import CompactCoin
+    from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
+    from vibe.cardano.ledger.core.state.snapshots import calculate_pool_distr
+    from vibe.cardano.ledger.core.state_codec import enc_pool_distr
+    from vibe.cardano.ledger.eras.shelley.api import wallet
+
+    def run(supply: int, nes: object) -> PoolDistr:
+        g = SimpleNamespace(max_lovelace_supply=supply)
+        pd = calculate_pool_distr(wallet.current_snapshot(nes))  # type: ignore[arg-type]
+        if mutant == "no_scaling":
+            return pd
+        total = wallet.get_total_stake(g, nes).un_coin  # type: ignore[arg-type]
+        active = pd.pd_total_active_stake.un_non_zero.un_coin
+        if mutant == "inverted_ratio":
+            ratio = Fraction(total, active)
+        elif mutant == "total_on_zero":
+            ratio = Fraction(active, total or 1)
+        else:
+            ratio = Fraction(0) if total == 0 else Fraction(active, total)
+        out = {}
+        for k, s in pd.un_pool_distr.items():
+            s = dataclasses.replace(s, individual_pool_stake=s.individual_pool_stake * ratio)
+            if mutant == "scales_total_pool_stake":
+                c = s.individual_total_pool_stake.un_compact_coin
+                s = dataclasses.replace(
+                    s, individual_total_pool_stake=CompactCoin(max(0, int(c * ratio)) % (1 << 64))
+                )
+            out[k] = s
+        return PoolDistr(out, pd.pd_total_active_stake)
+
+    differ = 0
+    for built, stored in _SD2:
+        e = cases.Enc(11)
+        enc_pool_distr(e, run(_supply(stored), BUILT.states[built.state]))
+        differ += e.result().hex() != stored["answer"]
+    assert differ > 0, f"mutant {mutant} agrees with Haskell on every case"
 
 
 def test_percentile_matches_haskell() -> None:

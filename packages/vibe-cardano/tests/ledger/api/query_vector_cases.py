@@ -16,6 +16,15 @@ wrap, committee terms ending this epoch, and the non-myopic pledge check at pled
 owners' stake. The rest are random within the ranges Haskell decodes. No state holds
 proposals: encoding a ``GovActionState`` waits for m7.1.4's ``serialise_account_address``.
 
+``poolsByTotalStakeFraction`` (``GetStakeDistribution2``, M7.4.20b) is asked of every
+state at the default ``maxLovelaceSupply``. The non-myopic states and three states of
+its own (no active stake; pools with delegators but no stake; stake delegated to an
+unregistered pool or held by an unregistered credential) are also asked at supplies
+that make the total stake 0 (the ``%?`` branch), 1, equal to the active stake, and -1
+(reserves above the supply: unreachable on a chain, but Haskell answers it). These
+cases are appended after every earlier draw, so the earlier states and requests are
+unchanged.
+
 Usage (from packages/vibe-cardano): ``python -m tests.ledger.api.query_vector_cases DIR``
 writes ``DIR/requests.txt`` (one exporter request per line) and ``DIR/layout.json``.
 """
@@ -62,7 +71,12 @@ from vibe.cardano.ledger.core.state.snapshots import (
     empty_snap_shots,
 )
 from vibe.cardano.ledger.core.state.stake_pool import SingleHostName, mk_stake_pool_state
-from vibe.cardano.ledger.core.state_codec import cred_ord, enc_credential, enc_drep
+from vibe.cardano.ledger.core.state_codec import (
+    cred_ord,
+    enc_credential,
+    enc_drep,
+    enc_pool_distr,
+)
 from vibe.cardano.ledger.eras.conway.governance._wire import drep_key
 from vibe.cardano.ledger.eras.conway.governance.drep_pulser import PulsingSnapshot
 from vibe.cardano.ledger.eras.conway.governance.state import Committee
@@ -76,6 +90,7 @@ from vibe.cardano.ledger.eras.conway.tx_cert import (
     DRepScriptHash,
 )
 from vibe.cardano.ledger.eras.shelley import pool_rank as pr
+from vibe.cardano.ledger.eras.shelley.api import wallet
 from vibe.cardano.ledger.eras.shelley.ledger_state import NewEpochState, encode_new_epoch_state
 from vibe.cardano.ledger.eras.shelley.pool_rank import NonMyopic
 
@@ -469,6 +484,87 @@ def _targeted_states() -> list[NewEpochState]:
     return out
 
 
+def _stake_distribution_states() -> list[NewEpochState]:
+    """States aimed at ``poolsByTotalStakeFraction``'s inputs (M7.4.20b).
+
+    0. Two pools with registered delegators but no instant stake at all: the total
+       active stake is ``nonZeroOr`` 1, both pools are in the distribution with 0
+       stake; a third pool has no delegators and is left out.
+    1. Active stake far below the total: lovelace-sized stakes, a pool whose one
+       delegator's account delegates elsewhere (in the distribution with 0 stake),
+       stake delegated to an unregistered pool (in the total active stake only) and
+       instant stake of an unregistered credential (dropped).
+    2. One pool holding all the stake, with large stakes.
+    """
+    g = _Gen(SEED + 2)
+    p1, p2, p3, p9 = (mk_key_hash(700 + i) for i in (1, 2, 3, 9))
+
+    def pool(p: bytes, delegs: Sequence[Credential]) -> Any:
+        return mk_stake_pool_state(0, CompactCoin(500_000_000), frozenset(delegs), g.spp(p))
+
+    def state(
+        pools: dict[bytes, Any],
+        accts: dict[Credential, Any],
+        inst: dict[Credential, int],
+        reserves: int,
+    ) -> NewEpochState:
+        nes = with_pstate(def_nes(), ps_stake_pools=pools)
+        nes = with_accounts(nes, accts)
+        nes = with_utxo_state(
+            nes,
+            utxos_instant_stake=ConwayInstantStake({c: CompactCoin(v) for c, v in inst.items()}),
+        )
+        return with_es(nes, es_chain_account_state=ChainAccountState(Coin(10**15), Coin(reserves)))
+
+    c = [key(800 + i) for i in range(4)] + [script(800 + i) for i in range(4, 8)]
+    out = [
+        state(
+            {p1: pool(p1, c[:2]), p2: pool(p2, c[2:3]), p3: pool(p3, [])},
+            {c[0]: account(pool=p1), c[1]: account(pool=p1), c[2]: account(pool=p2)},
+            {},
+            10**16,
+        ),
+        state(
+            {p1: pool(p1, c[:2]), p2: pool(p2, [c[2], c[4]]), p3: pool(p3, [c[3]])},
+            {
+                c[0]: account(pool=p1),
+                c[1]: account(pool=p1),
+                c[2]: account(pool=p2),
+                c[3]: account(pool=p1),
+                c[4]: account(pool=p2),
+                c[5]: account(pool=p9),
+                c[6]: account(),
+            },
+            {
+                c[0]: 1,
+                c[1]: 10**6,
+                c[2]: 3,
+                c[3]: 7 * 10**5,
+                c[4]: 0,
+                c[5]: 10**9,
+                c[6]: 5,
+                c[7]: 10**12,
+            },
+            2 * 10**16,
+        ),
+        state(
+            {p1: pool(p1, c[:3])},
+            {c[0]: account(pool=p1), c[1]: account(pool=p1), c[2]: account(pool=p1)},
+            {c[0]: 10**15, c[1]: 3 * 10**15 + 7, c[2]: 1},
+            MAX_SUPPLY - 5 * 10**15,
+        ),
+    ]
+    return out
+
+
+def _total_stake_supplies(nes: NewEpochState) -> list[int]:
+    """``maxLovelaceSupply`` values putting the total stake at 0, 1, the active stake and -1."""
+    reserves = nes.nes_es.es_chain_account_state.cas_reserves.un_coin
+    snap = wallet.current_snapshot(nes)
+    active = snap.ss_total_active_stake.un_non_zero.un_coin
+    return _uniq([reserves, reserves + 1, reserves + active, *([reserves - 1] * (reserves > 0))])
+
+
 def build() -> Built:
     """Every state and request, in vector order."""
     g = _Gen(SEED)
@@ -672,6 +768,29 @@ def build() -> Built:
         if r.random() < 0.5:
             lk = pr.apply_decay(pr._f32(r.uniform(0.0, 1.0)), lk)
         pct.append(lk)
+
+    # poolsByTotalStakeFraction (M7.4.20b), after every earlier draw: every state at
+    # MAX_SUPPLY, then the edge supplies of the non-myopic and the aimed states.
+    nmm = range(len(states) - 30, len(states))
+    states.extend(_stake_distribution_states())
+    aimed = range(len(states) - 3, len(states))
+
+    def stake_distribution(i: int, supply: int) -> None:
+        add(
+            i,
+            "poolsByTotalStakeFraction",
+            [format(supply, "x")],
+            enc_pool_distr,
+            lambda n, s=supply: wallet.pools_by_total_stake_fraction(
+                SimpleNamespace(max_lovelace_supply=s), n
+            ),
+        )
+
+    for i in range(len(states)):
+        stake_distribution(i, MAX_SUPPLY)
+    for i in [*nmm, *aimed]:
+        for supply in _total_stake_supplies(states[i]):
+            stake_distribution(i, supply)
     return Built(states, cases, pct)
 
 

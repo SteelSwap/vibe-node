@@ -5,7 +5,8 @@
 #    (packages/vibe-cardano/tests/ledger/api/query_vector_cases.py) and encodes
 #    them with vibe's codecs.
 # 2. query-vectors/ (cardano-ledger-api 1.15.0.0's Cardano.Ledger.Api.State.Query
-#    and cardano-ledger-shelley 1.20.0.1's PoolRank.percentile') is compiled
+#    and cardano-ledger-shelley 1.20.0.1's PoolRank.percentile' and
+#    Shelley.API.Wallet.poolsByTotalStakeFraction) is compiled
 #    inside the oracle's `deps` image, against this repository's cabal.project
 #    and freeze file, with no network, so it links exactly the build the ledger
 #    oracle links. It decodes each state with the ledger's own DecCBOR and
@@ -73,7 +74,8 @@ if errors:
     sys.exit(f"Haskell failed {len(errors)} requests, e.g. {errors[0]}")
 doc = {
     "haskell": "cardano-ledger-api 1.15.0.0, cardano-ledger-shelley 1.20.0.1 (cardano-node 11.2.4): "
-    "Cardano.Ledger.Api.State.Query, Cardano.Ledger.Shelley.PoolRank.percentile'",
+    "Cardano.Ledger.Api.State.Query, Cardano.Ledger.Shelley.PoolRank.percentile', "
+    "Cardano.Ledger.Shelley.API.Wallet.poolsByTotalStakeFraction",
     "version": 11,
     "states": layout["states"],
     "cases": [dict(c, answer=a) for c, a in zip(layout["cases"], answers[:n_cases], strict=True)],
