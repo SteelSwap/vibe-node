@@ -364,7 +364,12 @@ fails, the runs still going are cancelled, oldest first and each waited for,
 before any channel closes (`closeJobPool`), and their completions answer
 `MuxShutdown`. A `StartEagerly` direction that ends with bytes left is
 `UnexpectedIngress` (Mux.hs:374-380); no N2N direction is registered
-`StartEagerly` yet (the initiators' start mode is M7.7.3). Tests:
+`StartEagerly` yet (the initiators' start mode is M7.7.3). The N2C responders
+run the same way (`_n2c_responder`, M7.8.1's push-back row): they now start on
+demand, as their `StartOnDemand` registrations say
+(`cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:147-189`), and
+`81 03 ff ff` on local tx-submission closes the connection, as on a Haskell
+node. Tests:
 `packages/vibe-core/tests/multiplexer/test_mini_protocol_job.py` and
 `packages/vibe-cardano/tests/node/test_responder_push_back.py`.
 

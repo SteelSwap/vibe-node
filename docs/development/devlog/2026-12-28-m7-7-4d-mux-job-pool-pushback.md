@@ -42,6 +42,15 @@ flowchart TD
 
 `82 02 00` now fails the restarted peer-sharing responder and closes the connection, as on a Haskell node. Because the behaviour now matches, a passing test pins it (`test_peer_sharing_done_then_garbage_fails_the_connection_as_haskell`), not a strict xfail.
 
+## The N2C responders on the same job (M7.8.1)
+
+The N2C push-back row of the milestones is the same fix on the local socket. `_n2c_responder` now runs each responder through `run_mini_protocol` on its channel. The local tx-submission, state-query and tx-monitor wrappers return what their `runPeer` ports already returned: the result and the bytes after `MsgDone`. So `81 03 ff ff` on local tx-submission and `81 00 ff` on local tx-monitor close the connection, as on a Haskell node. `81 00 81 01` (`MsgDone`, then `MsgAcquire`) gets `MsgAcquired` from the restarted run. Two more things follow from the job:
+
+- The N2C responders now start on demand, as their `StartOnDemand` registrations say (`NodeToClient.hs:147-189`).
+- A responder that throws fails the mux through the pool.
+
+The pre-M7 local chain-sync body returns no trailing bytes. Its port, wired in by M7.8.14c, will return them.
+
 ## Not ported, and why
 
 - The job does not wait for its Wanton to drain before it marks the direction idle (Mux.hs:386). A restart can begin while the last reply is still queued; the bytes keep their order on the wire.
@@ -55,9 +64,11 @@ flowchart TD
 - `packages/vibe-cardano/tests/node/test_responder_push_back.py`: the N2N bundle on a real mux. `82 02 00` fails the connection, `82 02 82 00 05` and a keep-alive `MsgDone` + ping in one SDU are answered by the restarted run, and closing the mux cancels a run mid-protocol.
 - With `push_back` stubbed to a no-op, 5 of these tests fail. With the job's `JobPool.fail` call removed, the 3 tests that expect a failed mux fail.
 - Every wait in these tests is bounded in event-loop turns, not seconds (the M7.7.2b rule).
+- `packages/vibe-cardano/tests/network/n2c/test_n2c_server_cutover.py`: the N2C listener on a Unix socket. `81 03 ff ff` and `81 00 ff` close the connection, and `81 00 81 01` is answered. All three fail with `push_back` stubbed out.
 
 ## Issues Encountered & Fixed
 
 | Issue | Fix |
 |---|---|
 | `test_responder_restart.py` expected cancelling the bundle's tasks to close the chain-sync follower of the run in progress | The mux owns the run now: the test registers its channels on a mux and closes it, as the connection handler does |
+| N2C runs needed a `(result, trailing)` from the wrappers that dropped it | The local tx-submission, state-query and tx-monitor wrappers return what their `runPeer` ports already returned |

@@ -357,7 +357,12 @@ async def test_decoder_failure_in_one_protocol_closes_the_connection(
 async def test_exception_in_one_protocol_closes_the_connection(
     n2c_socket_mempool: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Any exception of one mini-protocol tears the connection down (Mux.hs:614-621)."""
+    """Any exception of one mini-protocol tears the connection down (Mux.hs:614-621).
+
+    The responders start on demand (``StartOnDemand``,
+    cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:147-189): the run
+    begins when the client's first local tx-monitor bytes arrive.
+    """
     from vibe.cardano.network.node_to_client.local_tx_monitor import server as ltm_server
 
     started = asyncio.Event()
@@ -371,6 +376,9 @@ async def test_exception_in_one_protocol_closes_the_connection(
     monkeypatch.setattr(ltm_server, "local_tx_monitor_server_peer", failing_monitor)
     conn = await _handshake_v23(n2c_socket_mempool)
     try:
+        assert not await conn.closes_within(0.2)
+        assert not started.is_set()
+        await conn.send(LOCAL_TX_MONITOR, b"\x81\x01")  # MsgAcquire starts the run
         await asyncio.wait_for(started.wait(), 1.0)
         assert await conn.closes_within(1.0)
     finally:
@@ -405,6 +413,45 @@ async def test_responder_that_returns_is_restarted(n2c_socket_mempool: str) -> N
         assert not await conn.closes_within(0.3)
         await conn.send(6, b"\xff\xff")
         assert await conn.closes_within(1.0)
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(
+    ("protocol", "data"),
+    [(6, b"\x81\x03\xff\xff"), (LOCAL_TX_MONITOR, b"\x81\x00\xff")],
+    ids=["local-tx-submission", "local-tx-monitor"],
+)
+async def test_bytes_after_msg_done_are_pushed_back_to_the_next_run(
+    n2c_socket_mempool: str, protocol: int, data: bytes
+) -> None:
+    """Bytes in the ``MsgDone`` SDU start the restarted run, which fails on them (M7.8.1, N2C mux push-back).
+
+    The run returns ``runPeer``'s trailing bytes and its mux job pushes them
+    back to the ingress queue (``pushBackIngressQueue``, network-mux
+    Mux.hs:390-393); the inbound governor restarts the responder, the new run
+    reads ``ff`` first, and its ``DecoderFailure`` fails the mux (Mux.hs:614-621).
+    A Haskell node closes such a connection; before the push-back vibe dropped
+    the bytes and kept it open.
+    """
+    conn = await _handshake_v23(n2c_socket_mempool)
+    try:
+        await conn.send(protocol, data)
+        assert await conn.closes_within(5.0)
+    finally:
+        conn.close()
+
+
+async def test_message_after_msg_done_is_answered_by_the_next_run(n2c_socket_mempool: str) -> None:
+    """``MsgDone`` and ``MsgAcquire`` in one SDU: the restarted tx-monitor run answers ``MsgAcquired``."""
+    conn = await _handshake_v23(n2c_socket_mempool)
+    try:
+        await conn.send(LOCAL_TX_MONITOR, b"\x81\x00\x81\x01")
+        sdu = await conn.read_sdu(5.0)
+        assert sdu is not None
+        mode_proto, payload = sdu
+        assert mode_proto == _RESPONDER | LOCAL_TX_MONITOR
+        assert payload[:2] == b"\x82\x02"  # MsgAcquired slot (Codec.hs:87-88)
     finally:
         conn.close()
 
