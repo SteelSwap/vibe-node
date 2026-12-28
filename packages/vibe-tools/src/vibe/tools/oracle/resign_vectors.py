@@ -333,16 +333,26 @@ def scenario_codec(chain: ResignChain) -> Codec:
 
 
 def chain_files(chain_dir: Path = CHAIN) -> list[str]:
-    """Every file of the adopted chain but its record, relative to it."""
+    """Every data file of the adopted chain, relative to it.
+
+    The record itself and ``README.md`` files (they describe the data; the
+    evidence gate reads them the same way) are left out.
+    """
     return sorted(
         str(p.relative_to(chain_dir))
         for p in chain_dir.rglob("*")
-        if p.is_file() and p.name != "chain.meta.json"
+        if p.is_file() and p.name not in ("chain.meta.json", "README.md")
     )
 
 
 def adopt(src: Path, dst: Path = CHAIN) -> None:
-    """Copy ``block_chain.py --keep-keys``'s output into ``dst`` and write its record."""
+    """Copy ``block_chain.py --keep-keys``'s output into ``dst`` and write its record.
+
+    The keys folder's ``README.md`` (why these throwaway keys are committed) is
+    kept across a re-adoption.
+    """
+    keys_readme = dst / "keys" / "README.md"
+    readme = keys_readme.read_text() if keys_readme.is_file() else None
     shutil.rmtree(dst, ignore_errors=True)
     (dst / "env").mkdir(parents=True)
     for name in GENESIS:
@@ -352,6 +362,8 @@ def adopt(src: Path, dst: Path = CHAIN) -> None:
         for name in KEY_FILES:
             shutil.copy2(pool / name, dst / "keys" / pool.name / name)
             (dst / "keys" / pool.name / name).chmod(0o644)
+    if readme is not None:
+        keys_readme.write_text(readme)
     shutil.copytree(src / "immutable", dst / "immutable")
     shutil.copytree(src / "snapshot", dst / "snapshot")
     shutil.copy2(src / "chain.json", dst / "chain.json")

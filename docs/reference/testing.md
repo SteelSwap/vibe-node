@@ -1578,6 +1578,18 @@ flowchart LR
   pools' keys and opcerts as cardano-cli wrote them: throwaway test keys,
   `tests/conformance/vectors/block/devnet-resign-chain/keys/`. Each epoch's
   nonce is the `praosStateEpochNonce` of db-analyser's snapshot in it.
+* **Why signing keys are committed (Elder's ruling, 2026-12-28).** The
+  repository commits no keys, credentials or node signing keys. These nine
+  `.skey` files are the one exception besides the crypto tests' throwaway KES
+  fixture: they belong to a private test chain no network runs and control
+  nothing (the folder's `README.md` says so), and the re-signing path needs
+  them as inputs. `create-env` makes random keys, so without them the strict
+  control and the mutants Haskell's verdicts are recorded against could not be
+  rebuilt from a clone. `tests/conformance/test_signing_keys.py` scans every
+  tracked file (by name, `*.skey`, and by content, a cardano-cli text envelope
+  whose `type` names a signing key) and fails on any signing key outside its
+  allowlist of those ten files, so a real key committed anywhere else fails
+  the suite.
 * **The strict control.** Every block, re-signed with no mutation, is its
   own bytes (104 of 104), and so are the 5,000 frozen `gen-header` samples
   whose header the context's key signed in its period (M7.0.10c's
