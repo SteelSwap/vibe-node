@@ -21,8 +21,10 @@ With ``--src-host`` and/or ``--dst-host`` it keeps only the segments between
 those addresses and splits them per TCP connection (a SYN starts a new one,
 so a 4-tuple reused by a redial is two). Only connections whose SYN is in
 the capture are walked: a connection already open when the capture started
-does not begin at an SDU boundary. Each stream is walked up to its first
-missing segment. That mode reports per connection and judges the M7.7.2
+does not begin at an SDU boundary. With ``--join-mid-stream`` those are walked
+too, from the first offset at which ``SYNC_RUN`` SDUs in a row have N2N
+headers (N1 judges part 1 on its tx-load capture, whose connections are up
+since the soak). Each stream is walked up to its first missing segment. That mode reports per connection and judges the M7.7.2
 part 1 (NET-2) criteria, written as a battery ``summary.json`` with
 ``--summary``: no malformed SDU, none over 12,288 bytes, and at least one
 SDU of exactly 12,288 bytes, which only a message over the SDU size makes
@@ -48,6 +50,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SDU_SIZE = 12_288
+#: The N2N mini-protocol numbers (handshake, Handshake.hs:59; NodeToNode.hs:542-560).
+N2N_NUMS = frozenset({0, 2, 3, 4, 8, 10, 16, 17})
+#: How many whole SDUs in a row must have N2N headers where a stream joined
+#: mid-stream is taken to start.
+SYNC_RUN = 8
 
 
 @dataclass
@@ -90,6 +97,36 @@ def walk_sdus(stream: bytes) -> Report:
         rep.sdus.append((word & 0x7FFF, (word & 0x8000) == 0, length))
         off += 8 + length
     return rep
+
+
+def _n2n_run(stream: bytes, off: int, run: int) -> bool:
+    """``run`` whole SDUs from ``off`` with N2N headers (a NodeToNode
+    mini-protocol number and 1..SDU_SIZE bytes), or every SDU to the end of
+    a shorter stream, at least one of them whole.
+    """
+    whole = 0
+    while whole < run and off + 8 <= len(stream):
+        word, n = struct.unpack_from(">xxxxHH", stream, off)
+        if (word & 0x7FFF) not in N2N_NUMS or not 0 < n <= SDU_SIZE:
+            return False
+        if off + 8 + n > len(stream):
+            break
+        whole += 1
+        off += 8 + n
+    return whole > 0
+
+
+def sync_mid_stream(stream: bytes, run: int = SYNC_RUN) -> int | None:
+    """Where a stream the capture joined mid-stream starts: the first offset,
+    within one SDU's length (8 + SDU_SIZE bytes), from which ``run`` SDUs in a
+    row have N2N headers; ``None`` if there is none. An SDU boundary must lie
+    in that span. From there :func:`walk_sdus` judges every later SDU, so an
+    oversized or zero-length SDU after the start still fails; one inside the
+    first ``run`` leaves the stream unsynced, which the judge counts as void.
+    """
+    return next(
+        (o for o in range(min(len(stream), 8 + SDU_SIZE)) if _n2n_run(stream, o, run)), None
+    )
 
 
 def _ip_tcp_addrs(pkt: bytes) -> tuple[str, str, int, int, int, bytes] | None:
@@ -271,18 +308,43 @@ def split_connections(pcap: bytes, keep) -> list[tuple[Key, Connection]]:
     return [*done, *live.items()]
 
 
-def judge(conns: list[Connection], *, require_full_sdu: bool = True) -> dict:
-    """The M7.7.2 part 1 (NET-2) verdict over the connections opened inside the capture."""
+def judge(
+    conns: list[Connection], *, require_full_sdu: bool = True, join_mid_stream: bool = False
+) -> dict:
+    """The M7.7.2 part 1 (NET-2) verdict over the connections opened inside the
+    capture, and with ``join_mid_stream`` also over those already open when it
+    started (N1's tx-load capture: vibe's connections are up since the soak),
+    each from :func:`sync_mid_stream`. A joined stream longer than one SDU
+    with no such start makes the verdict void; a shorter one cannot hold a
+    whole SDU there and is only counted (``too_short``).
+    """
     opened = [c for c in conns if c.opened]
-    per = []
-    for c in opened:
+    walked: list[tuple[Connection, bytes, bool, int]] = []
+    unsynced = too_short = 0
+    for c in conns:
         data, gap = c.stream()
+        if c.opened:
+            walked.append((c, data, gap, 0))
+        elif join_mid_stream:
+            start = sync_mid_stream(data)
+            if start is not None:
+                walked.append((c, data[start:], gap, start))
+            elif len(data) > 8 + SDU_SIZE:
+                unsynced += 1
+            else:
+                too_short += 1
+    per = []
+    for c, data, gap, start in walked:
         rep = walk_sdus(data)
-        per.append({**rep.summary(), "bytes": len(data), "gap": gap})
+        per.append(
+            {**rep.summary(), "bytes": len(data), "gap": gap, "opened": c.opened, "skipped": start}
+        )
     malformed = [m for p in per for m in p["malformed"]]
     out = {
-        "connections": len(opened),
+        "connections": len(walked),
         "joined_mid_stream": len(conns) - len(opened),
+        "unsynced": unsynced,
+        "too_short": too_short,
         "with_gap": sum(p["gap"] for p in per),
         "sdus": sum(p["sdus"] for p in per),
         "max_len": max((p["max_len"] for p in per), default=0),
@@ -294,15 +356,23 @@ def judge(conns: list[Connection], *, require_full_sdu: bool = True) -> dict:
     if malformed or out["oversized"]:
         verdict = "fail"
         reason = f"{len(malformed)} malformed SDUs, {out['oversized']} over {SDU_SIZE} bytes"
+    elif unsynced:
+        verdict = "void"
+        reason = f"{unsynced} connections joined mid-stream have no N2N SDU start to judge from"
     elif out["sdus"] == 0:
-        verdict, reason = "void", "no SDU on a connection opened inside the capture"
+        verdict = "void"
+        reason = (
+            "no SDU on a connection the capture could walk"
+            if join_mid_stream
+            else "no SDU on a connection opened inside the capture"
+        )
     elif require_full_sdu and out["full_sdus"] == 0:
         verdict = "void"
         reason = f"no SDU of {SDU_SIZE} bytes: no message over the SDU size was sent"
     else:
         verdict = "pass"
         reason = (
-            f"{out['sdus']} SDUs on {len(opened)} connections, none malformed or over "
+            f"{out['sdus']} SDUs on {len(walked)} connections, none malformed or over "
             f"{SDU_SIZE} bytes, {out['full_sdus']} of exactly {SDU_SIZE}"
         )
     return {"verdict": verdict, "reason": reason, **out}
@@ -318,13 +388,22 @@ def main() -> int:
     ap.add_argument("--dst-host", help="keep only segments to this address (per-connection mode)")
     ap.add_argument("--summary", type=Path, help="write the judge's verdict here (summary.json)")
     ap.add_argument("--no-require-full-sdu", action="store_true")
+    ap.add_argument(
+        "--join-mid-stream",
+        action="store_true",
+        help="also walk connections open before the capture, from their first N2N SDU start",
+    )
     args = ap.parse_args()
     if args.src_host or args.dst_host or args.summary:
         try:
             conns = read_connections(
                 args.pcap.read_bytes(), args.dst_port, args.src_host, args.dst_host
             )
-            result = judge(conns, require_full_sdu=not args.no_require_full_sdu)
+            result = judge(
+                conns,
+                require_full_sdu=not args.no_require_full_sdu,
+                join_mid_stream=args.join_mid_stream,
+            )
         except (OSError, ValueError, struct.error) as e:
             result = {"verdict": "void", "reason": f"capture unreadable: {e}"}
         text = json.dumps(result, indent=2)
