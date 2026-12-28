@@ -389,8 +389,10 @@ def test_a_fail_closed_tx_is_refused_without_a_reply(monkeypatch: pytest.MonkeyP
     def stop(*_args: Any) -> Any:
         raise NotImplementedError("a rule the ledger has not ported (test stand-in)")
 
-    monkeypatch.setattr(shelley_mempool, "apply_alonzo_based_tx", stop)
+    # Build (or reuse) the sink before the stand-in: its prepare() checks the corpus
+    # against Haskell, and must not see the stopped ledger.
     sink = _sink(10)
+    monkeypatch.setattr(shelley_mempool, "apply_alonzo_based_tx", stop)
     row = next(
         r for r, v in tx_corpus.iter_rows(10) if r["kind"] in PHASE2 and v["stage"] == "accepted"
     )
