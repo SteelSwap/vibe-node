@@ -59,7 +59,13 @@ from itertools import combinations, permutations
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from vibe.tools.conformance.blockdiff import ChainBlock, body_indefinite, body_swap, kes_flip
+from vibe.tools.conformance.blockdiff import (
+    ChainBlock,
+    body_indefinite,
+    body_swap,
+    cbor_item_end,
+    kes_flip,
+)
 
 __all__ = [
     "MUTATIONS",
@@ -100,44 +106,6 @@ BODY_FROM = "body_from:"
 # ---------------------------------------------------------------------------
 # Blocks
 # ---------------------------------------------------------------------------
-
-
-def cbor_item_end(buf: bytes, off: int) -> int:
-    """The offset just past the CBOR data item that starts at ``off`` (RFC 8949 §3).
-
-    Structural only: lengths and nesting, never values, so it accepts any
-    well-formed item, including indefinite-length ones.
-    """
-    ib = buf[off]
-    major, info = ib >> 5, ib & 0x1F
-    off += 1
-    if info < 24:
-        arg = info
-    elif info in (24, 25, 26, 27):
-        n = 1 << (info - 24)
-        arg = int.from_bytes(buf[off : off + n], "big")
-        off += n
-    elif info == 31 and major in (2, 3, 4, 5):
-        while buf[off] != 0xFF:
-            off = cbor_item_end(buf, off)
-            if major == 5:
-                off = cbor_item_end(buf, off)
-        return off + 1
-    else:
-        raise ValueError(f"unsupported CBOR initial byte {ib:#04x}")
-    if major in (0, 1, 7):
-        return off
-    if major in (2, 3):
-        return off + arg
-    if major == 4:
-        for _ in range(arg):
-            off = cbor_item_end(buf, off)
-        return off
-    if major == 5:
-        for _ in range(2 * arg):
-            off = cbor_item_end(buf, off)
-        return off
-    return cbor_item_end(buf, off)  # major 6: a tag and its content
 
 
 @dataclass(frozen=True, slots=True)

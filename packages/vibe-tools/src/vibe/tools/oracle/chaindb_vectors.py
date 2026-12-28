@@ -493,8 +493,16 @@ def live_control(outcomes: Sequence[ScenarioOutcome], fixture: Path = LIVE) -> d
                     "healed_extends"
                 ) == [longer]
         rounds.append(entry)
+    # Node 2's stopped ChainDB, opened by the oracle: the same exported blocks as
+    # node 1's, and the same selected tip and fragment as ``final`` (node 1's).
+    final = json.loads((fixture / "chains.json").read_text())["final"]
+    n2 = forks["node2_db"]
     return {
-        "node2_db_selects_node1_tip": forks["node2_db"]["hashes_equal_node1"],
+        "node2_db_selects_node1_tip": bool(
+            n2["hashes_equal_node1"]
+            and n2["tip"] == final["recorded_tip"]
+            and n2["chain"] == final["recorded_chain"]
+        ),
         "served_bytes_equal_disk": not forks["served_vs_disk"]["differ"],
         "served_blocks_on_disk": forks["served_vs_disk"]["same_bytes"],
         "rounds": rounds,

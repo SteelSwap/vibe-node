@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -50,6 +51,7 @@ from vibe.tools.conformance.chainsel_diff import (
     steps_sha256,
 )
 from vibe.tools.conformance.chainsel_library import ChainSelLibrarySink
+from vibe.tools.oracle.chaindb_vectors import live_control
 from vibe.tools.oracle.ledger import is_pinned
 
 pytestmark = pytest.mark.conformance
@@ -221,13 +223,93 @@ def test_control_the_live_heal_is_the_oracles_selection(meta: dict, forks: dict)
     for r in rounds:
         if "longer" in r:
             assert r["agree"] is True, r
+    # Every round of this capture forked into forks of different lengths, so the
+    # control compares a selection in each (never vacuous).
+    assert [("longer" in r) for r in rounds] == [True] * len(forks["rounds"]) == [True] * 3
+
+
+def test_the_live_controls_recompute_from_the_frozen_files(
+    outcomes: list[ScenarioOutcome], meta: dict
+) -> None:
+    """The meta's ``control.live`` is what the frozen forks and outcomes give (no oracle)."""
+    assert live_control(outcomes, LIVE) == meta["control"]["live"]
+
+
+def test_control_the_live_heal_from_the_frozen_record(
+    by_id: dict[str, ScenarioOutcome], fixture: tuple[dict[str, ForkBlock], dict], forks: dict
+) -> None:
+    """The heal control, recomputed from the frozen files instead of the meta's booleans.
+
+    In each round: the oracle's ``pair`` outcome, in both orders, is the
+    longer split fork's tip; the tip both live nodes selected when they healed
+    is on node 1's final chain and extends that fork's tip; the shorter fork's
+    tip is not on it.
+    """
+    _, chains = fixture
+    final = chains["final"]["hashes"]
+    for rd in forks["rounds"]:
+        a, b = rd["chains"]["n1"], rd["chains"]["n2"]
+        ta, tb = rd["split_tips"]["n1"], rd["split_tips"]["n2"]
+        assert rd["forked"] and a != b and ta[2] != tb[2], rd["round"]
+        longer, shorter = (ta, tb) if ta[2] > tb[2] else (tb, ta)
+        for x, y in ((a, b), (b, a)):
+            assert list(by_id[f"pair/{x}/{y}"].final.tip) == longer, (rd["round"], x, y)
+        healed = rd["healed_tip"]
+        assert final[healed[2]] == healed[1], rd["round"]
+        assert healed[2] >= longer[2] and final[longer[2]] == longer[1], rd["round"]
+        assert shorter[1] not in final, rd["round"]
+        assert rd["healed_extends"] == ["n1" if longer is ta else "n2"], rd["round"]
+
+
+def _mutated_live(tmp_path: Path, change: Callable[[dict], None]) -> Path:
+    """A copy of the live fixture's ``forks.json`` and ``chains.json`` with ``change`` applied."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    for n in ("forks.json", "chains.json"):
+        (tmp_path / n).write_bytes((LIVE / n).read_bytes())
+    forks = json.loads((tmp_path / "forks.json").read_text())
+    change(forks)
+    (tmp_path / "forks.json").write_text(json.dumps(forks))
+    return tmp_path
+
+
+def test_the_live_controls_catch_a_mutant(outcomes: list[ScenarioOutcome], tmp_path: Path) -> None:
+    """Mutants: each live control fails when its live side says something else.
+
+    A heal to the shorter fork, a split whose longer fork is the other one
+    (the oracle's ``pair`` tips then differ from it), node 2's ChainDB on
+    another tip, and a served block with other bytes.
+    """
+
+    def heal_to_shorter(f: dict) -> None:
+        r = f["rounds"][0]
+        r["healed_extends"] = ["n1" if r["healed_extends"] == ["n2"] else "n2"]
+
+    def swap_lengths(f: dict) -> None:
+        t = f["rounds"][1]["split_tips"]
+        t["n1"][2], t["n2"][2] = t["n2"][2], t["n1"][2]
+
+    def node2_elsewhere(f: dict) -> None:
+        f["node2_db"]["tip"] = f["rounds"][2]["split_tips"]["n2"]
+
+    def served_differ(f: dict) -> None:
+        f["served_vs_disk"]["differ"] = [f["node2_db"]["tip"][1]]
+
+    for i, change in enumerate((heal_to_shorter, swap_lengths)):
+        live = live_control(outcomes, _mutated_live(tmp_path / f"m{i}", change))
+        assert [r.get("agree") for r in live["rounds"]].count(False) == 1, change.__name__
+    d = _mutated_live(tmp_path / "n2", node2_elsewhere)
+    assert live_control(outcomes, d)["node2_db_selects_node1_tip"] is False
+    d = _mutated_live(tmp_path / "served", served_differ)
+    assert live_control(outcomes, d)["served_bytes_equal_disk"] is False
 
 
 def test_control_restart_selects_the_same_tip(outcomes: list[ScenarioOutcome], meta: dict) -> None:
+    """As part b's control: a restart may pick the other tip only between equal-length forks."""
     differ = [o for o in outcomes if o.reopen.tip != o.final.tip]
     assert sorted(o.scenario.sid for o in differ) == meta["control"]["restart_tip_differs"]
     for o in differ:
         assert o.reopen.tip[2] == o.final.tip[2], o.scenario.sid  # same length
+        assert o.scenario.kind in ("tie", "invalid_body"), o.scenario.sid
     assert meta["control"]["restart_tip"] == {
         k: v
         for k, v in (("other_tip", len(differ)), ("same_tip", len(outcomes) - len(differ)))
@@ -244,12 +326,66 @@ def test_haskell_linear_extends_the_tip(outcomes: list[ScenarioOutcome]) -> None
     for o in _kind(outcomes, "linear"):
         for st, h in zip(o.scenario.steps, o.steps, strict=True):
             assert h.tip[1] == st.block and h.written and h.valid, o.scenario.sid
+            assert "AddedToCurrentChain" in h.events, o.scenario.sid
 
 
 def test_haskell_reverse_waits_for_the_predecessor(outcomes: list[ScenarioOutcome]) -> None:
     for o in _kind(outcomes, "reverse"):
         assert all(h.tip == GENESIS for h in o.steps[:-1]), o.scenario.sid
+        assert o.steps[-1].tip == o.final.tip, o.scenario.sid
         assert o.final.tip[1] == o.scenario.steps[0].block
+
+
+def test_haskell_duplicates_change_nothing(outcomes: list[ScenarioOutcome]) -> None:
+    for o in _kind(outcomes, "duplicate"):
+        for h in o.steps:
+            assert h.tip == o.setup_tip, o.scenario.sid
+            assert h.events in (
+                ("IgnoreBlockOlderThanImmTip",),
+                ("IgnoreBlockAlreadyInVolatileDB",),
+            ), o.scenario.sid
+            assert h.written == (h.events == ("IgnoreBlockAlreadyInVolatileDB",))
+
+
+def test_haskell_tie_keeps_the_incumbent_but_for_the_tiebreaker(
+    outcomes: list[ScenarioOutcome],
+) -> None:
+    """As part b: an equal-length fork wins only by the Praos tiebreaker."""
+    switched = 0
+    for o in _kind(outcomes, "tie"):
+        assert o.final.tip in (o.setup_tip, o.steps[-1].tip), o.scenario.sid
+        if o.final.tip != o.setup_tip:
+            switched += 1
+            assert o.final.tip[1] == o.scenario.steps[-1].block
+            assert o.final.tip[2] == o.setup_tip[2]
+            assert "SwitchedToAFork" in o.steps[-1].events
+    assert 0 < switched < len(_kind(outcomes, "tie"))
+
+
+def test_haskell_interleaved_selects_the_live_final_chain(
+    by_id: dict[str, ScenarioOutcome], fixture: tuple[dict[str, ForkBlock], dict]
+) -> None:
+    """Every fork's blocks together: Haskell selects the longest, node 1's final chain."""
+    _, chains = fixture
+    for sid in ("interleaved", "interleaved_reverse"):
+        assert list(by_id[sid].final.tip) == chains["final"]["recorded_tip"], sid
+
+
+def test_haskell_invalid_body_blocks_its_hash(outcomes: list[ScenarioOutcome]) -> None:
+    """As part b: the indefinite-length body is a ledger error and its genuine block is ignored."""
+    marked = 0
+    for o in _kind(outcomes, "invalid_body"):
+        bad = next(st.block for st in o.scenario.steps if st.mutation)
+        assert o.steps[-1].events in (
+            ("IgnoreBlockAlreadyInVolatileDB",),
+            ("IgnoreBlockOlderThanImmTip",),
+        ), o.scenario.sid
+        inv = dict(o.final.invalid)
+        if bad in inv:
+            marked += 1
+            assert inv[bad] == LEDGER_ERR
+            assert bad not in o.final.chain
+    assert marked
 
 
 def test_haskell_pair_longer_fork_within_k(
@@ -291,11 +427,14 @@ def test_haskell_same_hash_invalid_blocks(outcomes: list[ScenarioOutcome]) -> No
 def test_haskell_invalid_kes_then_genuine(
     outcomes: list[ScenarioOutcome], by_id: dict[str, ScenarioOutcome]
 ) -> None:
+    marked = 0
     for o in _kind(outcomes, "invalid_kes"):
         x, y = o.scenario.sid.split("/")[1:3]
         assert o.final.tip == by_id[f"pair/{x}/{y}"].final.tip, o.scenario.sid
         for _, path in o.final.invalid:
+            marked += 1
             assert path == HEADER_ERR
+    assert marked
 
 
 # ---------------------------------------------------------------------------

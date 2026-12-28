@@ -88,6 +88,7 @@ __all__ = [
     "VibeVerdict",
     "body_indefinite",
     "body_swap",
+    "cbor_item_end",
     "UtxoDigest",
     "chain_scenario",
     "chunks_between",
@@ -273,12 +274,17 @@ def body_indefinite(b: ChainBlock) -> bytes:
         raise ValueError(f"block {b.index}: transaction bodies are not a short definite list")
     end = 1
     for _ in range(head[0] & 0x1F):
-        end = _cbor_end(body, end)
+        end = cbor_item_end(body, end)
     return b.raw[: b.header_offset + b.header_size] + b"\x9f" + body[1:end] + b"\xff" + body[end:]
 
 
-def _cbor_end(buf: bytes, off: int) -> int:
-    """The offset just past the CBOR item at ``off`` (structure only, RFC 8949 §3)."""
+def cbor_item_end(buf: bytes, off: int) -> int:
+    """The offset just past the CBOR data item that starts at ``off`` (RFC 8949 §3).
+
+    Structural only: lengths and nesting, never values, so it accepts any
+    well-formed item, including indefinite-length ones (also
+    :mod:`~vibe.tools.conformance.chainsel_diff`'s, which imports it).
+    """
     ib = buf[off]
     major, info = ib >> 5, ib & 0x1F
     off += 1
@@ -290,9 +296,9 @@ def _cbor_end(buf: bytes, off: int) -> int:
         off += n
     elif info == 31 and major in (2, 3, 4, 5):
         while buf[off] != 0xFF:
-            off = _cbor_end(buf, off)
+            off = cbor_item_end(buf, off)
             if major == 5:
-                off = _cbor_end(buf, off)
+                off = cbor_item_end(buf, off)
         return off + 1
     else:
         raise ValueError(f"unsupported CBOR initial byte {ib:#04x}")
@@ -302,9 +308,9 @@ def _cbor_end(buf: bytes, off: int) -> int:
         return off + arg
     if major in (4, 5):
         for _ in range(arg * (2 if major == 5 else 1)):
-            off = _cbor_end(buf, off)
+            off = cbor_item_end(buf, off)
         return off
-    return _cbor_end(buf, off)  # a tag and its content
+    return cbor_item_end(buf, off)  # major 6: a tag and its content
 
 
 def foreign_body(b: ChainBlock, body: bytes) -> bytes:

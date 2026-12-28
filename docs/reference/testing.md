@@ -1582,9 +1582,11 @@ sequenceDiagram
   ImmutableDB with three db-analyser snapshots into
   `tests/conformance/vectors/block/devnet-live-chain/`.
 * **The run of 2026-12-28.** All three rounds forked: node 1 forged 1, 1
-  and 3 blocks of its own, node 2 5, 3 and 2; each round healed within 6 s
-  to the longer fork. The final chain has 50 blocks, 20 of them with a
-  transaction (24 payments accepted by the mempools, 20 on the final chain).
+  and 3 blocks of its own, node 2 5, 3 and 2; each round healed to the
+  longer fork (`forks.json`: split tips, heal tips). The final chain has 50
+  blocks, 20 of them with a transaction. (The heal times and the count of
+  payments the mempools accepted are in the run's console log only, not in
+  a frozen record.)
 * **The scenarios** are `build_scenarios` over the seven chains with
   `body_swaps`: 252 of them (3,931 steps), the kinds above (the
   indefinite-length body now also re-encodes a non-empty transaction list)
@@ -1597,6 +1599,10 @@ sequenceDiagram
   served have the bytes the ChainDB exports; and in each round, where the two
   forks differ in length (all three), the oracle's ChainDB given both, in
   either order, selects the longer one, and both live nodes healed to it.
+  The test recomputes the live controls offline from the frozen files (not
+  only the meta's booleans), and checks that they fail on mutants: a heal to
+  the shorter fork, swapped split lengths, node 2's ChainDB on another tip,
+  and a served block with other bytes.
 * **Today.** The legacy ChainDB agrees on every linear, duplicate, pair, tie
   and interleaved scenario; it fails the same kinds as above, and
   `body_swap` (CDB-01). `ChainSelLibrarySink` cannot run these chains yet:
@@ -1606,7 +1612,8 @@ sequenceDiagram
   `tests/conformance/divergences/conformance.toml`.
 * **The block differential** gets the same run's ImmutableDB as a third
   chain, `devnet-live-chain` (45 blocks, 267 cases with `body_swap`: each of
-  the 20 transaction-bearing blocks with the next such block's body).
+  the 20 transaction-bearing blocks with the next such block's body, the
+  last one with the previous one's).
   Haskell rejects every body swap with `LedgersFailure` (the donor's
   payment spends outputs the parent state does not hold) and then
   `InvalidBodyHashBBODY` (the bodies have the same size, so no
