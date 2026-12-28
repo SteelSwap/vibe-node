@@ -16,3 +16,23 @@
 # An optional `match` regex narrows `raises` to a message; it is required
 # with "Failed" (pytest.fail).
 # A test_id may appear in only one file. See docs/reference/testing.md.
+
+# m7.0.11c re-signed header mutations (tests/conformance/differential/block/test_resigned_headers.py):
+# the legacy ChainDB against the frozen e7 ChainDB outcomes of the re-signed scenarios.
+# Registered here, not in conformance.toml, because the cutover that removes them is
+# the chaindb system's (M7.6.9). The match pins the count the docs give (90 of 156).
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_resigned_headers.py::test_vibe_legacy_chain_sink[rs_first]"
+finding = "CDB-01"
+owner_branch = "m7.6.9-chaindb-cutover"
+raises = ["AssertionError"]
+match = "^legacy ChainDB differs on 60 of 78 rs_first scenarios: "
+note = "a validly re-signed mutant given before the genuine block: the legacy ChainDB validates no header (EVID-MISS-1), so it adopts mutants Haskell rejects (UnexpectedBlockNo, UnexpectedPrevHash, VRFLeaderValueTooBig, VRFKeyBadProof, VRFKeyWrongVRFKey, CounterOverIncrementedOCERT, KESBeforeStartOCERT, InvalidSignatureOCERT, NoCounterForKeyHashOCERT) in all 60 scenarios of those 10 mutations; the 3 Haskell accepts agree. Module 6.6a's library agrees on all 78 (test_vibe_chainsel_library_sink[rs_first/...]); validateCandidate arrives with the cutover"
+
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_resigned_headers.py::test_vibe_legacy_chain_sink[rs_second]"
+finding = "CDB-01"
+owner_branch = "m7.6.9-chaindb-cutover"
+raises = ["AssertionError"]
+match = "^legacy ChainDB differs on 30 of 78 rs_second scenarios: "
+note = "a validly re-signed mutant given after the genuine block: the legacy ChainDB, with no header validation (EVID-MISS-1), leaves the genuine block for a mutant Haskell rejects (rs_block_no, rs_ocert_n2, rs_ocert_unsigned and rs_issuer_other on all 6; rs_issuer_unregistered and rs_slot on 3 of 6): 30 of 78. Module 6.6a's library agrees on all 78 (test_vibe_chainsel_library_sink[rs_second/...]); validateCandidate arrives with the cutover"

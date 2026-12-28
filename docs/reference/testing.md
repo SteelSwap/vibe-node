@@ -1582,7 +1582,9 @@ flowchart LR
   own bytes (104 of 104), and so are the 5,000 frozen `gen-header` samples
   whose header the context's key signed in its period (M7.0.10c's
   `samples.jsonl.gz`: other keys, KES parameters, nonces and protocol version
-  0). Every mutant's KES signature verifies at its period.
+  0). Every mutant's KES signature verifies at its period, but
+  `rs_ocert_period`'s, whose opcert starts after the slot (Haskell refuses it
+  with `KESBeforeStartOCERT` before the signature).
 * **Block verdicts.** Fifteen mutations (slot, block number, previous hash,
   body hash and size, protocol version, opcert counter and period, the
   opcert's cold signature, the issuing pool, the VRF key) of each of blocks 1
@@ -1607,9 +1609,12 @@ flowchart LR
   set of the 156 scenarios. Its error-path helper now names vibe's
   `HeaderEnvelopeFailure` class by Haskell's constructor, `HeaderEnvelopeError`,
   as the block harness does: these are the first scenarios whose invalid
-  block fails the envelope. The legacy ChainDB is not compared here: it
-  adopts blocks Haskell rejects (90 of the 156 differ; EVID-MISS-1, CDB-01,
-  owned by the M7.6.9 cutover).
+  block fails the envelope. The legacy ChainDB (the live path until the
+  cutover) adopts blocks Haskell rejects: it differs on 90 of the 156
+  scenarios (60 `rs_first`, 30 `rs_second`), registered as strict xfails in
+  `tests/conformance/divergences/chaindb.toml` whose `match` pins those counts
+  (`test_vibe_legacy_chain_sink`; EVID-MISS-1, CDB-01, owned by the M7.6.9
+  cutover).
 
 `python -m vibe.tools.oracle.resign_vectors --check` re-asks the oracle
 (Docker; the pinned e5, e6 and e7 images all give the frozen bytes).

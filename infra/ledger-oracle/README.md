@@ -932,7 +932,9 @@ corpus):
 | `rs_issuer_unregistered` | a seeded pool no genesis registers | `NoCounterForKeyHashOCERT` |
 | `rs_vrf_vk_other` | another pool's VRF key, the issuer's proof | `VRFKeyWrongVRFKey` |
 
-No case is `InvalidKesSignatureOCERT`: every mutant's KES signature verifies.
+No case is `InvalidKesSignatureOCERT`: every mutant's KES signature verifies
+at its period, but `rs_ocert_period`'s, whose opcert starts after the slot
+(`KESBeforeStartOCERT` comes first).
 
 `python -m vibe.tools.oracle.resign_vectors --run DIR` adopts `block_chain.py
 --keep-keys`'s output into `tests/conformance/vectors/block/devnet-resign-chain/`

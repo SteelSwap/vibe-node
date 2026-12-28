@@ -26,7 +26,10 @@ These tests run offline:
   on every case;
 * **vibe's ChainSel** (module 6.6a's library, the C2 cutover's) selects
   Haskell's tip after every step of every scenario and ends with Haskell's
-  invalid set.
+  invalid set;
+* **the legacy ChainDB** (the live path until the C2 cutover) adopts re-signed
+  mutants Haskell rejects on 90 of the 156 scenarios: strict xfails in
+  ``tests/conformance/divergences/chaindb.toml`` (EVID-MISS-1, CDB-01, M7.6.9).
 
 Nothing here touches the live path.
 """
@@ -47,6 +50,7 @@ from vibe.cardano.protocol.praos.header import signable_representation
 from vibe.tools.conformance import resign as R
 from vibe.tools.conformance.blockdiff import (
     BlockCase,
+    LegacyChainDBSink,
     LibraryExtLedgerSink,
     compare_digests,
     compare_verdicts,
@@ -60,6 +64,7 @@ from vibe.tools.conformance.chainsel_diff import (
     steps_sha256,
 )
 from vibe.tools.conformance.chainsel_library import ChainSelLibrarySink
+from vibe.tools.conformance.provenance import README_PINS
 from vibe.tools.oracle import resign_vectors as V
 from vibe.tools.oracle.block_vectors import counts, render
 from vibe.tools.oracle.ledger import is_pinned
@@ -241,7 +246,8 @@ def test_a_mutant_that_cannot_exist_is_refused() -> None:
 def test_chain_record_names_every_file() -> None:
     record = json.loads((CHAIN / "chain.meta.json").read_text())
     assert record["covers"] == V.chain_files(CHAIN)
-    assert is_pinned(record["image_id"]) or record["image_id"] == V.DEVNET_INIT_IMAGE_ID
+    assert record["image_id"] == V.DEVNET_INIT_IMAGE_ID
+    assert record["image_id"] in README_PINS  # infra/devnet/README.md's pinned devnet-init builds
     listed = json.loads((CHAIN / "chain.json").read_text())
     assert [(b["slot"], b["block_no"]) for b in listed["blocks"]] == [
         (b.slot, b.index) for b in _chain().blocks
@@ -433,6 +439,38 @@ def test_vibe_chainsel_library_sink_needs_its_validators() -> None:
         if diff is not None:
             return
     pytest.fail("every rejected mutant is refused without validation")
+
+
+#: How many scenarios of each kind the legacy ChainDB gets wrong today; the
+#: registry's ``match`` (divergences/chaindb.toml) pins the same counts.
+LEGACY_DIFFERS = {"rs_first": 60, "rs_second": 30}
+
+
+@pytest.mark.parametrize("kind", sorted(LEGACY_DIFFERS))
+def test_vibe_legacy_chain_sink(kind: str) -> None:
+    """The legacy ChainDB (the live path until the C2 cutover, M7.6.9) selects Haskell's tip
+    after every step of every scenario of ``kind``.
+
+    It validates no header (EVID-MISS-1, CDB-01), so it adopts re-signed mutants
+    Haskell rejects; both kinds are registered strict xfails whose ``match`` pins
+    :data:`LEGACY_DIFFERS`. The message lists every differing scenario.
+    """
+    codec = V.scenario_codec(_chain())
+    scenarios = [o for o in _outcomes() if o.scenario.kind == kind]
+    assert len(scenarios) == 78
+    differ: list[str] = []
+    for o in scenarios:
+        sink = LegacyChainDBSink()
+        try:
+            diff = run_vibe(sink, o, codec.blocks)
+        finally:
+            sink.close()
+        if diff is not None:
+            differ.append(diff)
+    assert not differ, (
+        f"legacy ChainDB differs on {len(differ)} of {len(scenarios)} {kind} scenarios: "
+        + "; ".join(differ)
+    )
 
 
 def test_chainsel_error_paths_use_haskell_names() -> None:
