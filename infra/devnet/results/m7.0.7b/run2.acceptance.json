@@ -1,0 +1,259 @@
+{
+  "control": {
+    "bursts": 900,
+    "control": {
+      "agreed": 7199,
+      "failures": {},
+      "match": {},
+      "max_slot_distance": 154,
+      "ratio": 1.0,
+      "rounds": 7199
+    },
+    "false_divergence_rounds": 0,
+    "head_moves": {
+      "haskell-node-1": {
+        "advance": 2134,
+        "advance_multi": 301,
+        "max_advance": 4,
+        "switch": 0
+      },
+      "haskell-node-2": {
+        "advance": 2135,
+        "advance_multi": 300,
+        "max_advance": 4,
+        "switch": 0
+      },
+      "vibe-uv-standin": {
+        "advance": 2136,
+        "advance_multi": 299,
+        "max_advance": 4,
+        "switch": 0
+      }
+    },
+    "longest_span_s": 0.0,
+    "ok": true,
+    "strict": true,
+    "vibe": {
+      "agreed": 7199,
+      "failures": {},
+      "match": {},
+      "max_slot_distance": 154,
+      "ratio": 1.0,
+      "rounds": 7199
+    }
+  },
+  "freeze": {
+    "ok": true,
+    "trips": [
+      {
+        "at": 1798452095.399,
+        "elapsed_s": 60.005,
+        "last_advance": 1798452035.394,
+        "last_block": 2607,
+        "last_slot": 76800,
+        "node": "haskell-node-1",
+        "stall_timeout_s": 60.0
+      },
+      {
+        "at": 1798452095.399,
+        "elapsed_s": 60.005,
+        "last_advance": 1798452035.394,
+        "last_block": 2607,
+        "last_slot": 76800,
+        "node": "haskell-node-2",
+        "stall_timeout_s": 60.0
+      }
+    ]
+  },
+  "short-fork/control": {
+    "forks": [
+      {
+        "block": 59,
+        "hashes": [
+          "0x66b6b971287f2bec26f816c049b45848253190b0f60af0e4d9a84b92c2b19c40",
+          "0x83ea0bc02464c67e84e1b402277d1a2848bfa8f083fa0a78fcef24577fbe3e45"
+        ],
+        "ts": 1798444527.765
+      },
+      {
+        "block": 141,
+        "hashes": [
+          "0x3c1b342797a84f3e052a3fc1b33d3a10f044ba27f3b4148fd08f6558bb269f42",
+          "0xfb7fa565d85f6b7ab44a597acfe9a153f85a67e0d967dd925395a3c579414ac1"
+        ],
+        "ts": 1798444760.784
+      },
+      {
+        "block": 167,
+        "hashes": [
+          "0xbabc9f85773d9a01d64e9aed50c43b85138dbc04d3a45c019945f3bbc1ebf450",
+          "0xdea85c344971914e34b0215f4f6c68ca2f4ed13d667f6937d185622252bd48c3"
+        ],
+        "ts": 1798444834.79
+      },
+      {
+        "block": 305,
+        "hashes": [
+          "0x393f13d5013e677777f39e3be0c31663afe29b2b12bf2e5b6fd7f95363306211",
+          "0xff0b5cf02613b622fd79979d102deb882e29988301c1657444c6f54252141a6e"
+        ],
+        "ts": 1798445174.818
+      },
+      {
+        "block": 337,
+        "hashes": [
+          "0xb54600d28628468eb9915b3253ed816e4cc188b0830b36c4b91e860bf92127be",
+          "0xfb7d5b64cc1026574b35629b5a351633ed1ac4a5271a7567840c447f475c69ef"
+        ],
+        "ts": 1798445274.826
+      },
+      {
+        "block": 362,
+        "hashes": [
+          "0x337a6233f0d5b3421fac7218b0c140029a3d0002f30db97d7cf1aa2280cb4459",
+          "0xaff0f763c492b8c4e66a2287e95639d6085dcda4f9f9d265110e1f064e635ada"
+        ],
+        "ts": 1798445340.831
+      },
+      {
+        "block": 437,
+        "hashes": [
+          "0x2e072f3099a49b68dc067a0d236df51fcf36b73d1a231a43e5d9afa56f5092bc",
+          "0xb6b3de2f0e7af239a061a216b6e99a4b13da1f6c6d5d9452bfca59cbd6bc92df"
+        ],
+        "ts": 1798445583.852
+      },
+      {
+        "block": 727,
+        "hashes": [
+          "0x49f0374522acc699cfdc0098c0f36e61ee505dd178c3dc2acc39016b3a010661",
+          "0xe33020d5858566cf7dd25f493984e1564d7cc72836074c900576061a68fac872"
+        ],
+        "ts": 1798446500.933
+      },
+      {
+        "block": 829,
+        "hashes": [
+          "0x611207e709390974a5f05b25b95ec9fb0a66b7779dc86d89809210a599561756",
+          "0x7e6c95260117d80bc6d39563aab5a02e2292166d34fc2a3a2b25ca0acd065829"
+        ],
+        "ts": 1798446818.961
+      },
+      {
+        "block": 937,
+        "hashes": [
+          "0x340c91d5c24013afb1e899b9f1bbbe9378a014505545d2203401c92eadfb05f5",
+          "0x72b3506826250071389615df1410d5d10f6ea75940e18f6b2323c859c45f5136"
+        ],
+        "ts": 1798447142.989
+      },
+      {
+        "block": 1145,
+        "hashes": [
+          "0x9ed66e10c39bf789871cfad4e9df780dd13dc4f25fc0601e605d9c715aa6d7eb",
+          "0xbf630de4e061571c32aba1f9fe73f512b892a63de6cf2ccf027668b4df49eb4e"
+        ],
+        "ts": 1798447730.038
+      },
+      {
+        "block": 1587,
+        "hashes": [
+          "0x7a0028ec65e470ea0ca39a7e77680a347d3e707bc14c6c22013445e5fa523b5e",
+          "0xe2550e6fb626defcd38432a76fbac264d9ae48cf45a9fe2d89c7ab836f90dbc9"
+        ],
+        "ts": 1798449030.141
+      },
+      {
+        "block": 1634,
+        "hashes": [
+          "0x7b33b194a8870a46b8300e03b2d3ceab5998b52ced78069930df42d79e5a3f62",
+          "0x9d89448204a5d388ac7bef46a3fd474a5812ee784714aa0813b9e445809899ad"
+        ],
+        "ts": 1798449161.15
+      },
+      {
+        "block": 1721,
+        "hashes": [
+          "0x683f150210196ea85ecc34f8bb6deef1dc2ceb28d3aee1e2316c396f4df5e283",
+          "0xfd04567cbd170e11ecb9908d8cfe7e6a57a7be28430c689f4fb51d4fe30542f9"
+        ],
+        "ts": 1798449448.173
+      },
+      {
+        "block": 1811,
+        "hashes": [
+          "0x952ed2690aec6974a188d986f62ca399e1c4eb0011cf613511b275f3214fcfc5",
+          "0x9981c157ca193c83923ec19af5f6b1b585e2030df1f7d2ad8832312024680213"
+        ],
+        "ts": 1798449679.192
+      },
+      {
+        "block": 1821,
+        "hashes": [
+          "0x8fed0310b972ea0ea72bb261aff0ecd87a768ecdd9c944f0df5a36bbdeb7c5e5",
+          "0xefdf6bd9496420a76695d5fb7a0176968a7066a9c69c6fb21bebd26fa7e2dfcc"
+        ],
+        "ts": 1798449709.194
+      },
+      {
+        "block": 1853,
+        "hashes": [
+          "0x138292656225831576a0cc2b2de9666b9c7bd527d04ee05649b75b5733b677ce",
+          "0xb167e6fcf208ddc8a3bf12e08e14940a09c3f371adf200254e1338ab5d084ae4"
+        ],
+        "ts": 1798449797.201
+      },
+      {
+        "block": 1934,
+        "hashes": [
+          "0x438c7d6938ba8f4488738c9ad4ba5b41f9f81397e327f90b76e7243c33aadd96",
+          "0xab78377d8bf11ac0397092e1438407a114ebf9f4b0181762d206461801a07b19"
+        ],
+        "ts": 1798450031.22
+      },
+      {
+        "block": 2010,
+        "hashes": [
+          "0x812dfdeb13303b8157f3ea97bae72661dcb51cab7e1083721d7377b47fa5f6c5",
+          "0xfa7879fb2f896a6b87a16086b0c9ed21deca90456fdec33551b0abee03897f3e"
+        ],
+        "ts": 1798450249.239
+      },
+      {
+        "block": 2319,
+        "hashes": [
+          "0x803d0f8348b770ecc9d5f58175661851052f81e8b2b4e3351733e88b4ced2a78",
+          "0xd0df4199a31a3377679a4498d83adecf0840c1368990cb35fe5611f647d7c5b5"
+        ],
+        "ts": 1798451131.316
+      }
+    ],
+    "forks_received": 24,
+    "ok": false,
+    "proven_diverged_rounds": 0
+  },
+  "stop-vibe": {
+    "ok": true,
+    "vibe_after_stop": {
+      "agreed": 0,
+      "failures": {
+        "unreachable": 290
+      },
+      "match": {},
+      "max_slot_distance": null,
+      "ratio": 0.0,
+      "rounds": 290
+    },
+    "vibe_agreed_before_stop": true,
+    "vibe_before_stop": {
+      "agreed": 7309,
+      "failures": {
+        "unreachable": 1
+      },
+      "match": {},
+      "max_slot_distance": 154,
+      "ratio": 0.9998632010943912,
+      "rounds": 7310
+    }
+  }
+}
