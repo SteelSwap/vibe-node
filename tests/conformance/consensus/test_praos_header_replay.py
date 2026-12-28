@@ -94,6 +94,8 @@ EVIDENCE = {
 }
 #: The frozen PV 11 windows (``EVIDENCE`` keys).
 PV11 = ("preview-pv11-cut", "preview-pv11-tip")
+#: The runs with frozen evidence (a ``summary.json``); preprod's is not frozen.
+FROZEN = ("preview", *PV11)
 #: Per PV 11 window: headers, and the sub-totals by header major (``hbProtVer``).
 PV11_COUNTS = {
     "preview-pv11-cut": (9_728, {11: 9_723, 12: 5}),
@@ -584,14 +586,17 @@ def test_preview_header_states_match_m733_praos_state_fixtures() -> None:
     (cut from db-analyser runs over the same DB), the frozen ``PraosState`` is the
     fixture byte for byte, by slicing and through 3.14a's decode.
     """
+    checkpoints = {c["slot"] for c in _summary("preview")["checkpoints"]}
+    fixtures = {
+        int(p.stem.removeprefix("praos_state_")): p
+        for p in PRAOS_FIXTURES.glob("praos_state_*.cbor")
+    }
     shared = 0
-    for c in _summary("preview")["checkpoints"]:
-        fixture = PRAOS_FIXTURES / f"praos_state_{c['slot']}.cbor"
-        if not fixture.exists():
-            continue
-        raw = _frozen_header_state("preview", c["slot"])
+    for slot in sorted(checkpoints & fixtures.keys()):
+        fixture = fixtures[slot]
+        raw = _frozen_header_state("preview", slot)
         want = fixture.read_bytes()
-        assert _praos_state_bytes(raw) == want, c["slot"]
+        assert _praos_state_bytes(raw) == want, slot
         praos = decode_header_state(raw).header_state_chain_dep.current.current_state
         assert P.encode_praos_state(praos) == want
         shared += 1
@@ -781,7 +786,7 @@ def test_live_chain_last_epochs_replay_equals_db_analyser(net: str) -> None:
     assert res.state is not None
     final = R.encode_replayed_header_state(res.state)
     assert final == R.header_state_bytes(inputs.final.data)
-    if not (EVIDENCE[net] / "summary.json").exists():
+    if net not in FROZEN:
         return
     s = _summary(net)
     assert s["headers"] == len(inputs.headers)

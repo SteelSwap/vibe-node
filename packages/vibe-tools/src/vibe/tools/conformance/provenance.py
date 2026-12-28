@@ -88,6 +88,7 @@ __all__ = [
     "coverage_groups",
     "evidence_files",
     "image_digests",
+    "in_evidence_roots",
     "named_files",
     "pinned_image_ids",
     "pinned_node_rev",
@@ -211,6 +212,21 @@ def _is_evidence(f: str) -> bool:
     if PurePosixPath(f).name == _DOCS or f.startswith(tuple(INPUTS)):
         return False
     return bool(_VECTORS.match(f) or _ORACLE_FILE.match(f) or f.startswith(tuple(RECORDED_ROOTS)))
+
+
+def in_evidence_roots(path: str) -> bool:
+    """``path`` (repo-relative, POSIX; a file or a directory) is, or is under, a place the
+    gate treats as evidence: a ``vectors/``/``recorded/`` directory of
+    ``tests/conformance/``, an ``*.oracle.*`` file of a test tree, or a
+    :data:`RECORDED_ROOTS` prefix; not an :data:`INPUTS` prefix (M7.0.15b guard check).
+    """
+    if (path + "/").startswith(tuple(INPUTS)) or path.startswith(tuple(INPUTS)):
+        return False
+    return bool(
+        _VECTORS.match(path + "/")
+        or _ORACLE_FILE.match(path)
+        or (path + "/").startswith(tuple(RECORDED_ROOTS))
+    )
 
 
 def evidence_files(repo: Path) -> list[str]:

@@ -38,7 +38,7 @@ from vibe.tools.oracle.certs_standin import apply_certs, enc_ledger_failure
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 VECTORS = Path(__file__).resolve().parent / "vectors/ledger/deleg-pool"
-META = json.loads((VECTORS / "meta.json").read_text()) if (VECTORS / "meta.json").exists() else {}
+META = json.loads((VECTORS / "meta.json").read_text())
 CONWAY = nes_codec.CONWAY
 
 
@@ -129,8 +129,6 @@ def test_deleg_pool_on_the_state_store_takes_point_updates(
 
 def test_the_vectors_are_not_vacuous() -> None:
     """All three PVs, every DELEG and POOL failure constructor, and the PV 10 and 11 gates."""
-    if not CASES:
-        pytest.skip("deleg-pool vectors not recorded")
     assert META["oracle"]["target"] == "cardano-node 11.2.4"
     assert sorted(META["pvs"]) == [9, 10, 11]
     texts = {pv: " ".join(r["era_err_text"] or "" for r in _rows(pv)) for pv in META["pvs"]}

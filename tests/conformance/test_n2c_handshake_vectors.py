@@ -33,19 +33,10 @@ VECTORS = Path(__file__).parent / "vectors" / "network"
 ROWS_PATH = VECTORS / "n2c_handshake.jsonl"
 META_PATH = VECTORS / "n2c_handshake.meta.json"
 
-ROWS = (
-    [json.loads(x) for x in ROWS_PATH.read_text().splitlines() if x] if ROWS_PATH.exists() else []
-)
-META = json.loads(META_PATH.read_text()) if META_PATH.exists() else {}
-
-needs_capture = pytest.mark.skipif(
-    not ROWS or not META,
-    reason="no n2c_handshake vectors yet: run infra/ledger-oracle/scripts/n2c_handshake_devnet.sh "
-    "through infra/devnet/devnet-run and copy its output to tests/conformance/vectors/network/",
-)
+ROWS = [json.loads(x) for x in ROWS_PATH.read_text().splitlines() if x]
+META = json.loads(META_PATH.read_text())
 
 
-@needs_capture
 def test_capture_is_complete() -> None:
     """Every row is an answer of a running 11.2.4 node."""
     assert "11.2.4" in META["node_version"]
@@ -56,8 +47,7 @@ def test_capture_is_complete() -> None:
         assert r["outcome"] in ("reply", "closed", "no_reply"), r["label"]
 
 
-@needs_capture
-@pytest.mark.parametrize("label", [r["label"] for r in ROWS] or ["none"])
+@pytest.mark.parametrize("label", [r["label"] for r in ROWS])
 def test_vibe_answers_like_haskell(label: str) -> None:
     """Same bytes in, same answer out."""
     row = next(r for r in ROWS if r["label"] == label)

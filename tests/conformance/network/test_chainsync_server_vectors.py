@@ -53,8 +53,6 @@ def _ids(rs: list[dict[str, Any]]) -> list[str]:
 
 
 def _cs() -> list[dict[str, Any]]:
-    if not nsr.TRACES.exists():
-        return []
     return nsr.results(CHAIN_SYNC)
 
 
@@ -81,8 +79,7 @@ def test_fixture_and_config_are_pinned() -> None:
         assert nsr.sha256(nsr.FIXTURE / name) == sha, name
     for name, sha in m["config"].items():
         assert nsr.sha256(nsr.CONFIG / name) == sha, name
-    if nsr.TRACES.exists():
-        assert nsr.sha256(nsr.TRACES) == m["traces_sha256"]
+    assert nsr.sha256(nsr.TRACES) == m["traces_sha256"]
 
 
 def test_capture_script_parses_as_python_3_11() -> None:

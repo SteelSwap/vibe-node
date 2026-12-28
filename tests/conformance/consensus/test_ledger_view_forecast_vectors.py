@@ -43,31 +43,19 @@ from vibe.tools.oracle.ledger_view_forecast_vectors import META, OUT, VECTORS
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
-PENDING = (
-    "ledger-view-forecast vectors not frozen: run "
-    "python -m vibe.tools.oracle.ledger_view_forecast_vectors with the pinned e3 image"
-)
-ROWS: list[dict[str, Any]] = (
-    [json.loads(line) for line in OUT.read_text().splitlines()] if OUT.exists() else []
-)
+ROWS: list[dict[str, Any]] = [json.loads(line) for line in OUT.read_text().splitlines()]
 CONWAY = 6
 EPOCH_LENGTH = 500  # the devnet's shelley-genesis epochLength
 
 
 def test_meta_records_a_pinned_image() -> None:
     """The frozen answers name the pinned image that wrote them (README, "Pinned image")."""
-    if not META.exists():
-        pytest.skip(PENDING)
     meta = json.loads(META.read_text())
     pins = {d for p in PINNED_IMAGES for d in (p.manifest_digest, p.config_digest)}
     assert meta["oracle"]["image_id"] in pins
     assert meta["oracle"]["target"] == "cardano-node 11.2.4"
     assert meta["oracle"]["ops"] == ["ledger_view_forecast", "protocol_ledger_view"]
     assert meta["cases"] == len(ROWS)
-
-
-def _rows() -> list[Any]:
-    return ROWS or [pytest.param(None, marks=pytest.mark.skip(reason=PENDING))]
 
 
 def _ledger(row: dict[str, Any]) -> ShelleyLedgerState:
@@ -103,7 +91,7 @@ def _view_json(view: PraosLedgerView) -> dict[str, Any]:
     }
 
 
-@pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")
+@pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
 def test_forecast_matches_haskell(row: dict[str, Any]) -> None:
     st = _ledger(row)
     f = fc.ledger_view_forecast_at(_config(row), st)
@@ -126,7 +114,7 @@ def test_forecast_matches_haskell(row: dict[str, Any]) -> None:
     assert checked >= 1
 
 
-@pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")
+@pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
 def test_protocol_ledger_view_matches_haskell(row: dict[str, Any]) -> None:
     st = _ledger(row)
     cfg = _config(row)

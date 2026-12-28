@@ -1097,7 +1097,6 @@ _RUPD_VECTORS = Path(__file__).resolve().parents[4] / "tests/conformance/vectors
 
 
 @_needs_devnet
-@pytest.mark.skipif(not _RUPD_VECTORS.is_dir(), reason="reward pulser vectors not recorded")
 def test_rupd_fv_addrs_rew_is_the_versions_account_keys_and_stays_referenced(
     tmp_path: Path,
 ) -> None:

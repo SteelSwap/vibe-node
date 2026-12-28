@@ -103,8 +103,6 @@ def haskell_start(u: Any) -> HaskellRewardStart:
 
 
 def _vectors() -> list[dict]:  # type: ignore[type-arg]
-    if not META.is_file():
-        return []
     return json.loads(META.read_text())["vectors"]
 
 
