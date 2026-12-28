@@ -152,6 +152,12 @@ infra/devnet/devnet-run --purpose "m7.2.6 kill cycles" --duration 4h \
 infra/devnet/devnet-run --purpose "m7.7.4b N2N both ways" --duration 80m \
     -- infra/devnet/scripts/n2n_both_ways.sh
 
+# The M7.8.1e C1 N2C cases (cardano-cli handshake, ping and query tip against a
+# running vibe-relay's N2C socket, judged against the frozen Haskell half; a
+# read-only battery step, or by hand next to a running relay; see "The C1 N2C
+# cases" below):
+COMPOSE_PROJECT_NAME=<project> DEVNET_LOG_DIR=<dir> infra/devnet/scripts/n2c_c1_cases.py
+
 # The m7.7.8 chain-sync client pcap (Haskell as the client; a tcpdump sidecar,
 # vibe-devnet-tcpdump:local, in haskell-node-1's namespace; the raw pcap is
 # deleted on the host and only the extracted payload hex is kept):
@@ -1722,6 +1728,54 @@ printed as a base64 tar between `=== CAPTURE-TAR-BEGIN` and
 are a prefix of its own; `facts.json` itself is not frozen: the adopt copies
 these into `capture.meta.json` and `chain.meta.json`. No key leaves the run.
 
+## The C1 N2C cases (`n2c_c1_cases.py`, M7.8.1e)
+
+The C1 handshake gate of M7.8.1 (N2C-15) inside a running devnet. cardano-cli
+11.7.0.0 runs seven of the eight M7.8.1c handshake cases (`CASES` in
+`infra/ledger-oracle/scripts/n2c_cli_capture.py`: ping in query and handshake
+mode, text and JSON, the wrong magics, `query tip`) against vibe-relay's N2C
+socket. `submit-wrong-magic` is left out: it needs a transaction file in the cli
+container, and `query-tip-wrong-magic` checks the same refusal. The expected
+outcome is the frozen Haskell half, `tests/conformance/vectors/network/n2c_cli_haskell.json`,
+not a live node: the wrong-magic cases against `haskell-node-1` would put
+handshake refusals in the Haskell log that a concurrent soak counts. On vibe
+they log `N2C handshake refused` (`inbound_server.py`), which no soak needle
+matches. In N1 the battery starts it at SOAK_START + 10 min, as a read-only step
+that needs `haskell-node-1` and `vibe-relay`.
+
+- **Pass, per case:** vibe's exit code, stdout and stderr equal the Haskell
+  half's after scrubbing only round-trip times, GHC unit ids and the socket path
+  (the scrub of `test_n2c_cli_handshake_vectors.py`), and vibe-relay's log over the
+  case has the matching line (`N2C handshake refused`, `N2C handshake version query
+  answered` or `N2C handshake accepted`). `query-tip` is handshake-only: on the legacy
+  path LocalStateQuery fails closed (M7.6.9), so only a `HandshakeError` or a missing
+  accept line fails it. If vibe does answer, the tip must match `haskell-node-1`'s
+  live `query tip` (right magic, so an accepted handshake) in keys and era, within
+  `TIP_SLACK_SLOTS` (2160) slots.
+- **Void (exit 2):** `haskell-node-1` or `vibe-relay` not running, the devnet's magic
+  not 42 (the frozen half's), a docker error, or `haskell-node-1`'s `query tip`
+  failing. Any failed case is a fail (exit 1).
+- **Read-only:** `docker compose ps`, `exec`, `logs` and `config`, and the cli in a
+  one-shot container: `run --rm --no-deps` of the `vibe-cli` service when the compose
+  set has it (the one `n2n_both_ways.sh`'s override defines, the relay volume at
+  `/vibe`), else `docker run --rm --network none` of `vibe-devnet-init:11.2.4` with the
+  relay volume (its name from `docker compose config`) mounted read-only. It never
+  runs `up` and never starts, stops or restarts a service.
+- **Inputs:** `DEVNET_LOG_DIR` (required), `COMPOSE_FILE` (default
+  `infra/devnet/docker-compose.yml`), `COMPOSE_PROJECT_NAME` (default `PROJECT`), and
+  the switches `HASKELL_SERVICE` (`haskell-node-1`), `VIBE_SERVICE` (`vibe-relay`),
+  `VIBE_PROFILE` (`vibe-relay`), `CLI_SERVICE` (`vibe-cli`), `CLI_IMAGE`,
+  `CLI_SOCKET` (`/vibe/node.socket`), `CASE_TIMEOUT` (60 s, coreutils `timeout`
+  around each cli), `TIP_SLACK_SLOTS` (2160) and `LOG_SETTLE_S` (1 s before reading
+  the relay's log).
+- **Outputs, in `DEVNET_LOG_DIR`:** `cases.json` (per case: argv, vibe's exit code,
+  stdout and stderr, the expected log line, the relay's N2C log lines, the Haskell
+  tip for `query-tip`, the verdict and why) and `summary.json` (`verdict`, `reason`,
+  `magic`, and `cases`, label to verdict).
+
+Checked without a devnet by `tests/conformance/network_oracle/test_n2c_c1_cases.py`
+(a fake `docker` on `PATH`).
+
 ## Files
 
 | Path | What it is |
@@ -1736,6 +1790,7 @@ these into `capture.meta.json` and `chain.meta.json`. No key leaves the run.
 | `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
 | `scripts/hardfork_pv11.sh`, `scripts/hardfork_pv11_store.py` | the M7.0.12 PV 10 to 11 `HardForkInitiation` scenario and its ledger store step |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
+| `scripts/n2c_c1_cases.py` | the M7.8.1e C1 N2C cases against a running vibe-relay (see "The C1 N2C cases") |
 | `scripts/probe_tip.py` | a stdlib N2N client that prints each node's tip (chain-sync `FindIntersect`) |
 | `scripts/killcycle.sh` | the M7.2.6 kill cycles (`vibe.tools.devnet.killcycle` on the host, `vibe.tools.devnet.killcheck` in the vibe image) and, with `MODE=power-loss`, the m7.0.14 power-loss cycles (`vibe.tools.oracle.chaos`) |
 | `chaos/` | the power-loss lane: the LazyFS image (two targets), `lazyfs-run`, `lazyfs-ctl`, the compose override with `haskell-relay` (see `chaos/README.md`) |
