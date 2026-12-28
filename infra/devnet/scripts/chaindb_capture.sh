@@ -124,6 +124,12 @@ done
 NODE_VERSION="$(x haskell-node-1 cardano-node --version)"
 NODE_IMAGE_ID="$(docker image inspect -f '{{.Id}}' "$HASKELL_IMAGE")"
 INIT_IMAGE_ID="$(docker image inspect -f '{{.Id}}' vibe-devnet-init:11.2.4)"
+# devnet-init (create-env, db-analyser) must be built FROM the pinned base: the
+# base's layers a prefix of its own.
+base_layers="$(docker image inspect -f '{{range .RootFS.Layers}}{{.}} {{end}}' "$HASKELL_IMAGE")"
+init_layers="$(docker image inspect -f '{{range .RootFS.Layers}}{{.}} {{end}}' vibe-devnet-init:11.2.4)"
+FROM_BASE=false
+[ "${init_layers#"$base_layers"}" = "$init_layers" ] || FROM_BASE=true
 CID1="$("${C[@]}" ps -aq haskell-node-1)" CID2="$("${C[@]}" ps -aq haskell-node-2)"
 vol() { docker inspect -f "{{range .Mounts}}{{if eq .Destination \"$2\"}}{{.Name}}{{end}}{{end}}" "$1"; }
 VOL1="$(vol "$CID1" /data)" VOL2="$(vol "$CID2" /data)" ENV_VOL="$(vol "$CID1" /env)"
@@ -206,15 +212,16 @@ cap store --db /out/db/node1 --out /out | tee "$OUT/store.txt"
 
 python3 - "$OUT/facts.json" "$NODE_VERSION" "$NODE_IMAGE_ID" "$INIT_IMAGE_ID" \
     "$HASKELL_IMAGE" "$(printf '%s\n' "${ROUND_FACTS[@]}" | paste -sd, -)" \
-    "$PARTITION_SECONDS" "$CONNECTED_SECONDS" <<'EOF'
+    "$PARTITION_SECONDS" "$CONNECTED_SECONDS" "$FROM_BASE" <<'EOF'
 import json, sys
-out, version, node_iid, init_iid, image, rounds, part, conn = sys.argv[1:9]
+out, version, node_iid, init_iid, image, rounds, part, conn, from_base = sys.argv[1:10]
 json.dump({
     "script": "infra/devnet/scripts/chaindb_capture.sh",
     "node_image": image,
     "node_image_id": node_iid,
     "node_version": version,
     "devnet_init_build": init_iid,
+    "devnet_init_built_from_node_image": from_base == "true",
     "partition_seconds": int(part),
     "connected_seconds": int(conn),
     "rounds": json.loads("[" + rounds + "]"),
