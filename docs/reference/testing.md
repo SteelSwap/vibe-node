@@ -1548,6 +1548,72 @@ flowchart LR
 `test_chainsel_oracle_live.py` (marker `oracle`) replays every scenario on
 the local image and skips without one that has the ChainDB session ops.
 
+## Re-signed header mutations (M7.0.11c)
+
+The block and chain-selection differentials above mutate headers byte by
+byte, and a changed byte breaks the KES signature: Haskell then says
+`InvalidKesSignatureOCERT` whatever the field (EVID-MISS-1).
+`tests/conformance/differential/block/test_resigned_headers.py` asks the
+question about the field itself. `vibe.tools.conformance.resign` re-signs a
+mutated header with the pool's own keys, through vibe's port of the forge
+(`forgePraosFields`, the KES `HotKey`, `evalCertified` of `mkInputVRF`, an
+opcert re-issued by the cold key), so the mutant carries a valid signature
+and only the mutated field is wrong (or not). The API and the mutation table
+are in `infra/ledger-oracle/README.md`, "Re-signed header mutations".
+
+```mermaid
+flowchart LR
+    C["block_chain.py --keep-keys<br/>db-synthesizer chain + pool keys"] --> R["resign: forge_header<br/>(HotKey, VRF, opcert)"]
+    R --> K{"re-signed unchanged<br/>= original bytes?"}
+    K -->|"every block (strict control)"| M["15 mutations x 103 blocks"]
+    M --> A["apply_block (e7)<br/>resign-verdicts.jsonl"]
+    M --> S["ChainDB sessions (e7)<br/>resign-scenarios.jsonl"]
+    A --> L["vibe ledger sink"]
+    S --> CS["vibe ChainSel library sink"]
+```
+
+* **The chain and its keys.** `infra/devnet/scripts/block_chain.py
+  --keep-keys`, run in the pinned arm64 devnet-init image, forged a
+  104-block Conway chain over 2,000 slots (four epochs) and kept the three
+  pools' keys and opcerts as cardano-cli wrote them: throwaway test keys,
+  `tests/conformance/vectors/block/devnet-resign-chain/keys/`. Each epoch's
+  nonce is the `praosStateEpochNonce` of db-analyser's snapshot in it.
+* **The strict control.** Every block, re-signed with no mutation, is its
+  own bytes (104 of 104), and so are the 5,000 frozen `gen-header` samples
+  whose header the context's key signed in its period (M7.0.10c's
+  `samples.jsonl.gz`: other keys, KES parameters, nonces and protocol version
+  0). Every mutant's KES signature verifies at its period.
+* **Block verdicts.** Fifteen mutations (slot, block number, previous hash,
+  body hash and size, protocol version, opcert counter and period, the
+  opcert's cold signature, the issuing pool, the VRF key) of each of blocks 1
+  to 103, plus the chain's own blocks: 1,648 `apply_block` verdicts with
+  state digests for the accepted ones, and the Haskell-vs-Haskell control at
+  the snapshots. Haskell's classes are pinned in the test; none is a KES
+  failure. What they show: Haskell 11.2.4 accepts a Conway header with
+  protocol version 12.6 or 11.7, an opcert counter one higher (and updates the
+  counter), and a slot or another pool when that pool leads it; a pool with
+  no counter fails with `NoCounterForKeyHashOCERT` before any VRF check.
+* **Chain selection.** For the 13 header-level mutations (the two BBODY ones
+  are left out: the vibe ChainSel sinks run a stand-in era ledger) of block 1
+  and every 20th block, a fresh ChainDB holds the blocks before it and is
+  given the mutant and the genuine block in both orders, then the next block:
+  156 scenarios. An accepted mutant ties with the genuine block; the incumbent
+  stays unless the mutant has the same issuer and a higher opcert counter
+  (Praos's tiebreak). A rejected mutant is never selected, and the next block
+  always wins.
+* **Today.** vibe's ledger sink (`ExtLedgerApplyBlock` through the Shelley
+  ledger glue) agrees on all 1,648 verdicts, error paths and digests. Module
+  6.6a's ChainSel library (the C2 cutover's) agrees on every tip and invalid
+  set of the 156 scenarios. Its error-path helper now names vibe's
+  `HeaderEnvelopeFailure` class by Haskell's constructor, `HeaderEnvelopeError`,
+  as the block harness does: these are the first scenarios whose invalid
+  block fails the envelope. The legacy ChainDB is not compared here: it
+  adopts blocks Haskell rejects (90 of the 156 differ; EVID-MISS-1, CDB-01,
+  owned by the M7.6.9 cutover).
+
+`python -m vibe.tools.oracle.resign_vectors --check` re-asks the oracle
+(Docker; the pinned e5, e6 and e7 images all give the frozen bytes).
+
 ## Running Subsets
 
 ```bash

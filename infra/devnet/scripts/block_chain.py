@@ -40,6 +40,17 @@ from pathlib import Path
 
 CHAIN_SLOTS = 2000
 CHECKPOINTS = (700, 1300)
+#: The files of ``pools-keys/pool<i>`` that ``--keep-keys`` keeps.
+KEPT_KEYS = (
+    "cold.skey",
+    "cold.vkey",
+    "kes.skey",
+    "kes.vkey",
+    "opcert.cert",
+    "opcert.counter",
+    "vrf.skey",
+    "vrf.vkey",
+)
 
 
 def run(*argv: str) -> str:
@@ -70,7 +81,9 @@ def store_ledger(db: Path, config: Path, slot: int, out: Path) -> str:
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", type=Path, required=True)
-    out = p.parse_args().out
+    p.add_argument("--keep-keys", action="store_true", help="keep the pools' keys in keys/")
+    args = p.parse_args()
+    out = args.out
     env = out / "env"
     env.mkdir(parents=True, exist_ok=True)
     run("python3", "/opt/devnet/init_env.py", "--profile", "conway", "--out", str(env))
@@ -83,6 +96,12 @@ def main() -> int:
         )
     creds_file = out / "bulk-creds.json"
     creds_file.write_text(json.dumps(creds))
+    if args.keep_keys:
+        for i in (1, 2, 3):
+            kept = out / "keys" / f"pool{i}"
+            kept.mkdir(parents=True, exist_ok=True)
+            for f in KEPT_KEYS:
+                shutil.copy(env / "pools-keys" / f"pool{i}" / f, kept / f)
     db = out / "chain-db"
     shutil.rmtree(db, ignore_errors=True)
     try:
