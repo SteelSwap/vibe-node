@@ -179,7 +179,7 @@ tracked file but Python (`.py`, `.pyi`), shell scripts (`.sh`), `README.md` and
 `.gitkeep`: the data there has no single set of suffixes (ImmutableDB
 `.chunk`/`.primary`/`.secondary`, a VolatileDB `.dat`, extensionless VRF
 vectors, `.toml`, a `.hs` excerpt), so a list of data suffixes would miss the
-next one. The 17 entries cover 82 files in four kinds:
+next one. The 17 entries cover 89 files in four kinds:
 
 | Kind | Entries |
 |---|---|
