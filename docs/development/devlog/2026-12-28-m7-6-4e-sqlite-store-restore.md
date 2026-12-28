@@ -65,7 +65,7 @@ So `initialize` keeps restoring through the in-memory backend until then.
 
 All the evidence was written by Haskell: the ten db-analyser 11.2.4 snapshots the M7.6.4c
 tests use. `packages/vibe-cardano/tests/storage/ledger_db_snapshots/test_sqlite_restore.py`
-has 56 tests:
+has 57 tests (one a strict xfail, below):
 
 - Each snapshot restores to the in-memory restore's table. Every key and value matches, and
   each reads back through the backend's `fromTxOutBytes` as the in-memory `CompactTxOut`.
