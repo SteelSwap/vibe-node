@@ -12,6 +12,9 @@ Each entry is organized by phase, with specific module and work item details.
     - `GetUTxOWhole`, `GetUTxOByAddress` and `GetCBOR` of either: Haskell's range-read loop through the forker, `anachrony` for an earlier era
     - Answered in a worker thread of the run's registry; the worker ends before the forker closes when the connection drops
     - The ledger oracle's UTxO digest of a devnet snapshot, and cardano-cli's `query utxo` sessions byte for byte over the listener
+- **[2026-12-28 — The integrity check answers only for decoder errors](2026-12-28-m7-2-7c-review-nits.md)** (M7.2.7c, VNODE-480)
+    - `node_check_integrity` answers `False` only for a `DecoderError`; other exceptions propagate; the envelope decode is guarded too
+    - Stale docstrings in `immutable_db/impl.py` and `node/exit.py` and a dead test `delenv` cleaned up
 - **[2026-12-27 — The mux tests wait in turns, not seconds](2026-12-27-m7-7-2b-mux-test-turns.md)** (M7.7.2b, VNODE-760)
     - A CI load flake of the full-duplex mux test, traced to its 1 s wall-clock wait, not to the mux: a stall before the muxer's step lets the expired timer cancel a waiter whose segment is already queued
     - The 56 waits in the mux tests are now bounded in event-loop turns; 0 failures in 50 loaded runs; an injected stall fails the old test 3 of 3

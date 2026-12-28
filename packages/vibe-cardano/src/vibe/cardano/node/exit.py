@@ -116,7 +116,10 @@ def is_storage_failure(error: BaseException) -> bool:
     True for an error ``toExitReason`` classifies as ``DatabaseCorruption``,
     ``DiskFull`` or ``InsufficientPermissions`` (the storage contract
     classes, also inside ``ExceptionInLinkedThread``), and for a plain
-    ``OSError``: the legacy ImmutableDB does raw file I/O, and in Haskell
+    ``OSError``: the ImmutableDB and VolatileDB ports go through ``HasFS``
+    and raise ``FsError`` (M7.2.7, M7.2.6), but legacy code next to them
+    still does raw file I/O (the Praos nonce cache,
+    ``PraosState.save``), and in Haskell
     every such ``IOException`` reaches here as an ``FsError`` (``ioHasFS``),
     which ends the node. Such an ``OSError`` is still ``Other`` to
     :func:`to_exit_reason` (gap entry "``ExitReason`` classifies only the
