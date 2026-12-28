@@ -3601,6 +3601,28 @@ the number of delegators.
   test uses Haskell's elsewhere). Mutants (pulse size + 1, `eta = 1`, owners not
   excluded, the circulation + 1) each fail a test. The test is gated on
   `VIBE_PREVIEW_SNAPSHOT_A`, and checks its SHA-256 against the preview-replay meta.
+* Previous against current parameters (M7.4.15b, the milestones S0/S4 held row):
+  `startStep` reads `pr = es ^. prevPParamsEpochStateL` (`PulsingReward.hs:120`): `rho`
+  (`:121-124`), `tau` (`:139`), `a0` and `nOpt` through `mkPoolRewardInfo pr`
+  (`:144-151`, `Rewards.hs:382-384`) and the protocol version (`:189`, `:203`). Until
+  now every frozen Haskell state had equal `prevPParams` and `curPParams`, so reading the
+  current ones passed every Haskell vector. Two tick mutations
+  (`epoch_boundary_mutations`, `prev-pparams` and `cur-pparams`) put rho 1/5, tau 1/4,
+  a0 3/10, nOpt 2 and protocol version 9.0 (the devnet has 1/10, 1/10, 0, 100, 10.0)
+  into one of the two fields of `devnet-conway`'s state at 1349 (26 blocks made the
+  epoch before). The e7 ledger oracle
+  (`sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c`) ticks
+  them to 1401, where RUPD starts the pulser, and `prev-pparams` also to 1900, across the
+  boundary, where EPOCH sets `prevPParams` to `curPParams` (Conway `Epoch.hs:328`).
+  Haskell's own answers tell the readings apart: with the edit in `prevPParams`
+  `deltaR1` doubles (1,976,883,598,132 against 988,441,799,066) and `deltaT1`, the
+  pool reward info and `rewProtocolVersion` change; with it in `curPParams` the
+  `Pulsing` update is the unedited state's, byte for byte. vibe's TICK gives Haskell's
+  whole `NewEpochState` byte for byte on all three (`conway/test_tick_vectors.py`), and
+  the mutants reading the current parameters, the whole record and `rho`, `tau`, `a0`,
+  `nOpt` and the protocol version one at a time, each fail both 1401 cases (the whole
+  one is pinned in the suite: `test_reading_the_current_parameters_misses_haskells_pulser`).
+  Completing the update reads no parameters (`completeRupd`, `:242-280`).
 
 **Not wired.** Nothing on the live path calls RUPD, NEWEPOCH or the pulser (the C2
 cutover). **Cleanup.** `apply_pending_rewards` (`ledger/shelley_delegation.py`) had no
@@ -3878,6 +3900,11 @@ and `conway/test_tick_vectors.py` (29):
 
 Since M7.4.15b the pulsing RUPD is `TICK.rupd`, and six reward-window ticks (devnet to
 1401, 1450 and 1499; `chain-e1` to 901, 950 and 999) compare `nesRu` byte for byte.
+Three more (M7.4.15b) tick `devnet-conway` with previous and current parameters that
+differ (`prev-pparams` to 1401 and 1900, `cur-pparams` to 1401; section "The reward
+pulser"). With them the tick record was re-frozen with the e7 image
+(`sha256:47a3d1a8...`); its `--check` first reproduced the 15 earlier cases of the e3
+image byte for byte, so none of their files changed.
 
 **Preview `EpochInfo` (wave V verification).** `test_epoch_info_preview.py` builds the
 `EpochInfo` from `infra/preview-deploy/haskell-preview/config` with the era transitions of
