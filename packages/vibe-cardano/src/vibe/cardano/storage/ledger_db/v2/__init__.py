@@ -12,6 +12,7 @@ Haskell                                   Python
 ``LedgerDB.V2.Backend``                   :mod:`.backend` (the backend seam)
 (no counterpart: the store seam)          :mod:`.reference_store` (store, registry)
 ``LedgerDB.V2.LSM`` (the on-disk table)   :mod:`.sqlite_backend` (the sqlite UTxO group)
+``V2.InMemory.loadSnapshot`` into it      :mod:`.sqlite_snapshot` (restore, write back)
 ``LedgerDB.V2`` (env, ``mkInitDb``)       :mod:`.impl`
 ``RAWLock`` / ``TVar`` (no module)        :mod:`.locks`, :mod:`.publish`
 ========================================  =============================================

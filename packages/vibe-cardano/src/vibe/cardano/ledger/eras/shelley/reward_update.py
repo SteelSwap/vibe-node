@@ -24,7 +24,7 @@ map as a tuple of chunks, one per pulse: a pulse appends one chunk (the credenti
 one ``splitAt``, all above the previous chunk's in ``Ord``), never copies the earlier
 ones, and iterates in ascending ``Ord``.
 
-**Versions.** Every codec runs at the version of the ``Enc``/decoder it is given,
+**Versions.** Every codec runs at the version of the ``Encoder``/decoder it is given,
 which for ``nesRu`` is the era's ``eraProtVerLow`` (``toEraCBOR``). The encodings
 that change with the version are the generic ones: a ``Set`` gets tag 258 from
 version 9 (``encodeSet``), a decoded ``Set``/``Map`` rejects duplicates from
@@ -62,8 +62,8 @@ from vibe.cardano.binary.decoder import (
     decode_set,
     decode_vmap,
 )
+from vibe.cardano.binary.encoder import Encoder, encode_map, encode_seq, encode_set
 from vibe.cardano.core_types import Credential, KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import ProtVer
 from vibe.cardano.ledger.core.coin import Coin, DeltaCoin
 from vibe.cardano.ledger.core.rewards import (
@@ -147,25 +147,25 @@ def _ix(ix: Interns | None) -> Interns:
     return ix if ix is not None else Interns()
 
 
-def _enc_reward_event(e: Enc, m: Mapping[Credential, RewardSet]) -> None:
+def _enc_reward_event(e: Encoder, m: Mapping[Credential, RewardSet]) -> None:
     """``EncCBOR (Map (Credential Staking) (Set Reward))``: ``encodeMap``, ascending ``Ord``."""
-    e.map_(m, enc_credential, enc_reward_set, key=cred_ord)
+    encode_map(e, enc_credential, enc_reward_set, m, key=cred_ord)
 
 
 def _dec_reward_event(d: D, ix: Interns) -> dict[Credential, RewardSet]:
     return decode_map(d, lambda d: dec_credential(d, ix), dec_reward_set, key=cred_ord)
 
 
-def _enc_prot_ver(e: Enc, pv: ProtVer) -> None:
+def _enc_prot_ver(e: Encoder, pv: ProtVer) -> None:
     """``EncCBOR ProtVer`` (``CBORGroup``: ``[major, minor]``, BaseTypes.hs:214-245)."""
-    e.list_len(2)
-    e.word(pv.major)
-    e.word(pv.minor)
+    e.encode_list_len(2)
+    e.encode_word(pv.major)
+    e.encode_word(pv.minor)
 
 
-def _enc_likelihood(e: Enc, lk: Likelihood) -> None:
+def _enc_likelihood(e: Encoder, lk: Likelihood) -> None:
     """``EncCBOR Likelihood``: its ``StrictSeq LogWeight``, each an ``encodeFloat``."""
-    e.seq(lk, lambda e, x: e.float32(x))
+    encode_seq(e, lambda e, x: e.encode_float(x), lk)
 
 
 def _dec_likelihood(d: D) -> Likelihood:
@@ -189,10 +189,10 @@ class RewardAns:
     recent_reward_ans: Mapping[Credential, RewardSet]
 
 
-def enc_reward_ans(e: Enc, a: RewardAns) -> None:
+def enc_reward_ans(e: Encoder, a: RewardAns) -> None:
     """``encodeListLen 2 <> encCBOR accum <> encCBOR recent`` (:96-97)."""
-    e.list_len(2)
-    e.map_(a.accum_reward_ans, enc_credential, enc_reward, key=cred_ord)
+    e.encode_list_len(2)
+    encode_map(e, enc_credential, enc_reward, a.accum_reward_ans, key=cred_ord)
     _enc_reward_event(e, a.recent_reward_ans)
 
 
@@ -227,13 +227,13 @@ class RewardUpdate:
     non_myopic: NonMyopic
 
 
-def enc_reward_update(e: Enc, u: RewardUpdate) -> None:
+def enc_reward_update(e: Encoder, u: RewardUpdate) -> None:
     """``encodeListLen 5``, then ``dt``, ``invert dr``, ``rs``, ``invert df``, ``nm`` (:126-133)."""
-    e.list_len(5)
-    e.integer(u.delta_t.delta)
-    e.integer(-u.delta_r.delta)
+    e.encode_list_len(5)
+    e.encode_integer(u.delta_t.delta)
+    e.encode_integer(-u.delta_r.delta)
     _enc_reward_event(e, u.rs)
-    e.integer(-u.delta_f.delta)
+    e.encode_integer(-u.delta_f.delta)
     enc_non_myopic(e, u.non_myopic)
 
 
@@ -276,16 +276,16 @@ class RewardSnapShot:
     rew_leaders: Mapping[Credential, RewardSet]
 
 
-def enc_reward_snap_shot(e: Enc, s: RewardSnapShot) -> None:
+def enc_reward_snap_shot(e: Encoder, s: RewardSnapShot) -> None:
     """``Rec RewardSnapShot`` of 8 fields (:174-187)."""
-    e.list_len(8)
+    e.encode_list_len(8)
     enc_coin(e, s.rew_fees)
     _enc_prot_ver(e, s.rew_protocol_version)
     enc_non_myopic(e, s.rew_non_myopic)
     enc_coin(e, s.rew_delta_r1)
     enc_coin(e, s.rew_r)
     enc_coin(e, s.rew_delta_t1)
-    e.map_(s.rew_likelihoods, enc_bytes, _enc_likelihood)
+    encode_map(e, enc_bytes, _enc_likelihood, s.rew_likelihoods)
     _enc_reward_event(e, s.rew_leaders)
 
 
@@ -328,13 +328,13 @@ class FreeVars:
     fv_pool_reward_info: Mapping[KeyHash, PoolRewardInfo]
 
 
-def enc_free_vars(e: Enc, f: FreeVars) -> None:
+def enc_free_vars(e: Encoder, f: FreeVars) -> None:
     """``Rec FreeVars`` of 4 fields (:224-236); ``fvAddrsRew`` is an ``encodeSet``."""
-    e.list_len(4)
-    e.set_(f.fv_addrs_rew, enc_credential, key=cred_ord)
+    e.encode_list_len(4)
+    encode_set(e, enc_credential, f.fv_addrs_rew, key=cred_ord)
     enc_coin(e, f.fv_total_stake)
     _enc_prot_ver(e, f.fv_prot_ver)
-    e.map_(f.fv_pool_reward_info, enc_bytes, enc_pool_reward_info)
+    encode_map(e, enc_bytes, enc_pool_reward_info, f.fv_pool_reward_info)
 
 
 def dec_free_vars(d: D, ix: Interns | None = None) -> FreeVars:
@@ -378,12 +378,12 @@ class RewardPulser:
 Pulser = RewardPulser
 
 
-def enc_pulser(e: Enc, p: RewardPulser) -> None:
+def enc_pulser(e: Encoder, p: RewardPulser) -> None:
     """``Rec RSLP !> To n !> To free !> To balance !> To ans`` (:332-334)."""
-    e.list_len(4)
-    e.integer(p.pulse_size)
+    e.encode_list_len(4)
+    e.encode_integer(p.pulse_size)
     enc_free_vars(e, p.free_vars)
-    e.map_(p.balance, enc_credential, enc_stake_with_delegation, key=cred_ord)
+    encode_map(e, enc_credential, enc_stake_with_delegation, p.balance, key=cred_ord)
     enc_reward_ans(e, p.ans)
 
 
@@ -429,16 +429,16 @@ class Complete:
 PulsingRewUpdate = Pulsing | Complete
 
 
-def enc_pulsing_rew_update(e: Enc, u: PulsingRewUpdate) -> None:
+def enc_pulsing_rew_update(e: Encoder, u: PulsingRewUpdate) -> None:
     """``Sum Pulsing 0 !> To s !> To p`` / ``Sum Complete 1 !> To r`` (:347-349)."""
     if isinstance(u, Pulsing):
-        e.list_len(3)
-        e.word(0)
+        e.encode_list_len(3)
+        e.encode_word(0)
         enc_reward_snap_shot(e, u.snapshot)
         enc_pulser(e, u.pulser)
     else:
-        e.list_len(2)
-        e.word(1)
+        e.encode_list_len(2)
+        e.encode_word(1)
         enc_reward_update(e, u.reward_update)
 
 

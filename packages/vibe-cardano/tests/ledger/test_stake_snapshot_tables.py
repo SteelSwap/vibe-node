@@ -37,9 +37,9 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_vmap, decode_vmap_into
-from vibe.cardano.binary.decoding import DecoderError
+from vibe.cardano.binary.decoding import DecoderError, Version
+from vibe.cardano.binary.encoder import Encoder, encode_map
 from vibe.cardano.core_types import KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import (
@@ -174,7 +174,7 @@ def test_reattach_the_anchor_snapshots_after_a_restart(tmp_path: Path) -> None:
 def _enc_snap(s: SnapShot) -> bytes:
     from vibe.cardano.ledger.core.state_codec import enc_snap_shot
 
-    e = Enc(9)
+    e = Encoder(Version(9))
     enc_snap_shot(e, s)
     return e.result()
 
@@ -248,7 +248,7 @@ def _boundary(w: _World, epoch: int) -> None:
 
 def _check_snapshots(w: _World, i: int) -> None:
     s, r = w.sys[i].nes_es.es_snapshots, w.ref[i].nes_es.es_snapshots
-    es, er = Enc(9), Enc(9)
+    es, er = Encoder(Version(9)), Encoder(Version(9))
     enc_snap_shots(es, s)
     enc_snap_shots(er, r)
     assert es.result() == er.result()
@@ -444,8 +444,8 @@ def test_drep_pulser_copies_keep_the_boundary_values(tmp_path: Path) -> None:
 
 
 def _dreps_bytes(m: Any) -> bytes:
-    e = Enc(9)
-    e.map_(m, enc_credential, enc_drep_state, key=cred_ord)
+    e = Encoder(Version(9))
+    encode_map(e, enc_credential, enc_drep_state, m, key=cred_ord)
     return e.result()
 
 
@@ -851,7 +851,8 @@ _CRASH_CHILD = textwrap.dedent(
     import gc, hashlib, os, signal, sys
     sys.path.insert(0, sys.argv[3])
     from ledger.test_state_store import _devnet_state
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.encoder import Encoder, encode_map
+    from vibe.cardano.binary.decoding import Version
     from vibe.cardano.ledger.core.state_codec import enc_snap_shot
     from vibe.cardano.ledger.eras.shelley import ledger_state_codec as c
     from vibe.cardano.ledger.state_store import StateStore
@@ -868,7 +869,7 @@ _CRASH_CHILD = textwrap.dedent(
         ss = n.nes_es.es_snapshots
         for snap in (ss.ss_stake_mark.ms_snap_shot, ss.ss_stake_set.ss_snap_shot,
                      ss.ss_stake_go.gs_snap_shot):
-            e = Enc(9)
+            e = Encoder(Version(9))
             enc_snap_shot(e, snap)
             out.append(hashlib.sha256(e.result()).hexdigest()[:16])
         return ",".join(out)
@@ -1038,9 +1039,9 @@ def test_frozen_active_stake_is_in_haskell_ord(
         assert len(rest.un_active_stake) == len(order[cut:])
         for c in order[:cut]:
             assert c not in rest.un_active_stake
-        e1, e2 = Enc(9), Enc(9)
-        e1.map_(m, enc_credential, enc_stake_with_delegation, key=cred_ord)
-        e2.map_(active, enc_credential, enc_stake_with_delegation, key=cred_ord)
+        e1, e2 = Encoder(Version(9)), Encoder(Version(9))
+        encode_map(e1, enc_credential, enc_stake_with_delegation, m, key=cred_ord)
+        encode_map(e2, enc_credential, enc_stake_with_delegation, active, key=cred_ord)
         assert e1.result() == e2.result()
 
 
@@ -1052,16 +1053,16 @@ def test_streamed_decode_vmap_keeps_the_verdicts(version: int, dup: bool, indef:
     creds = [_cred(rng) for _ in range(30)]
     if dup:
         creds.append(creds[3])
-    e = Enc(version)
+    e = Encoder(version)
     if indef:
-        e.buf.append(0xBF)
+        e.encode_map_len_indef()
     else:
-        e.map_len(len(creds))
+        e.encode_map_len(len(creds))
     for c in creds:
         enc_credential(e, c)
         enc_stake_with_delegation(e, _swd(rng))
     if indef:
-        e.buf.append(0xFF)
+        e.encode_break()
     data = e.result()
 
     def mem() -> Any:
@@ -1097,7 +1098,6 @@ _RUPD_VECTORS = Path(__file__).resolve().parents[4] / "tests/conformance/vectors
 
 
 @_needs_devnet
-@pytest.mark.skipif(not _RUPD_VECTORS.is_dir(), reason="reward pulser vectors not recorded")
 def test_rupd_fv_addrs_rew_is_the_versions_account_keys_and_stays_referenced(
     tmp_path: Path,
 ) -> None:

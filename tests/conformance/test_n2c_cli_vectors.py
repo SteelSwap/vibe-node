@@ -107,18 +107,9 @@ QV3 = q.QueryVersion.QueryVersion3
 N2C_V23 = NodeToClientVersion.NodeToClientV_23
 CONWAY_INDEX = 6
 
-_CAPTURED = TRANSCRIPT.is_file()
-ROWS: list[n2c_cli.CliRow] = n2c_cli.load_transcript() if _CAPTURED else []
+ROWS: list[n2c_cli.CliRow] = n2c_cli.load_transcript()
 BY_ID = {r.id: r for r in ROWS}
-META: dict[str, Any] = json.loads(META_PATH.read_text()) if META_PATH.is_file() else {}
-
-
-def _need_capture() -> None:
-    if not _CAPTURED:
-        pytest.skip(
-            "n2c_cli.jsonl not captured yet: run infra/ledger-oracle/scripts/n2c_cli_capture_devnet.sh "
-            "and copy n2c_cli.jsonl, n2c_cli.meta.json and n2c-cli/ to tests/conformance/vectors/network/"
-        )
+META: dict[str, Any] = json.loads(META_PATH.read_text())
 
 
 def _distinct_connections() -> list[tuple[str, dict]]:
@@ -407,7 +398,6 @@ def test_diff_refuses_on_macos(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
 
 
 def test_capture_is_the_11_2_4_node() -> None:
-    _need_capture()
     assert META["node_version"].startswith("cardano-node 11.2.4 ")
     assert "git rev 206291115de9cc2c6661827e60748468062f421b" in META["node_version"]
     assert META["cli_version"].startswith("cardano-cli 11.7.0.0 ")
@@ -422,7 +412,6 @@ def test_capture_is_the_11_2_4_node() -> None:
 
 def test_query_tip_stdout() -> None:
     """``query tip`` prints Haskell's golden key set and the capture chain's tip."""
-    _need_capture()
     row = BY_ID["query-tip"]
     assert row.exit_code == 0 and row.stderr == ""
     out = json.loads(row.stdout or "")
@@ -460,14 +449,13 @@ def test_query_tip_stdout() -> None:
 
 
 def _first_handshake(cmd: str) -> tuple[bytes, bytes]:
-    _need_capture()
     conn = BY_ID[cmd].connections[0]
     (ex,) = n2c_cli.exchanges(conn, n2c_cli.HANDSHAKE)
     (reply,) = ex.replies
     return ex.sent, reply
 
 
-@pytest.mark.parametrize("cmd", FIRST_CONN or ["not-captured"])
+@pytest.mark.parametrize("cmd", FIRST_CONN)
 def test_cli_proposal_gets_haskells_reply(cmd: str) -> None:
     """The vibe handshake server answers cardano-cli's real proposal with Haskell's bytes."""
     proposal, reply = _first_handshake(cmd)
@@ -527,7 +515,7 @@ async def _handshake_on_listener(proposal: bytes, reply: bytes) -> tuple[Any, An
     return reader, writer, stop
 
 
-@pytest.mark.parametrize("cmd", FIRST_CONN or ["not-captured"])
+@pytest.mark.parametrize("cmd", FIRST_CONN)
 async def test_running_listener_handshake(cmd: str) -> None:
     """``run_n2c_server`` gets the proposal and writes the same bytes as the 11.2.4 node."""
     proposal, reply = _first_handshake(cmd)
@@ -773,7 +761,6 @@ _CHECKS = {
 
 
 def _round_trip(conn_id: str, side: str) -> None:
-    _need_capture()
     conn = BY_CONN[conn_id]
     total = sum(len(ms) for (_p, d), ms in n2c_cli.messages(conn).items() if d == side)
     checked = sum(
@@ -784,13 +771,13 @@ def _round_trip(conn_id: str, side: str) -> None:
     assert checked == total, f"{checked} of {total} {side} messages checked"
 
 
-@pytest.mark.parametrize("conn_id", CONN_IDS or ["not-captured"])
+@pytest.mark.parametrize("conn_id", CONN_IDS)
 def test_client_messages_round_trip(conn_id: str) -> None:
     """Every message cardano-cli sent decodes in its state and re-encodes to the same bytes."""
     _round_trip(conn_id, "c2s")
 
 
-@pytest.mark.parametrize("conn_id", CONN_IDS or ["not-captured"])
+@pytest.mark.parametrize("conn_id", CONN_IDS)
 def test_server_replies_round_trip(conn_id: str) -> None:
     """Every message the 11.2.4 node sent decodes (by the query it answers) and re-encodes exactly."""
     _round_trip(conn_id, "s2c")
@@ -831,13 +818,13 @@ def _get_cbor_replies() -> list[tuple[str, Any, bytes]]:
     return out
 
 
-GET_CBOR_REPLIES = _get_cbor_replies() if _CAPTURED else []
+GET_CBOR_REPLIES = _get_cbor_replies()
 
 
 @pytest.mark.parametrize(
     "conn_id, query, raw",
-    GET_CBOR_REPLIES or [pytest.param("not-captured", None, b"", id="not-captured")],
-    ids=[f"{c}:{type(g.query).__name__}" for c, g, _ in GET_CBOR_REPLIES] or None,
+    GET_CBOR_REPLIES,
+    ids=[f"{c}:{type(g.query).__name__}" for c, g, _ in GET_CBOR_REPLIES],
 )
 def test_get_cbor_inner_results_round_trip(conn_id: str, query: Any, raw: bytes) -> None:
     """The node's ``GetCBOR`` replies, opened: the wrapped Conway result re-encodes exactly (m7.8.13b).
@@ -852,7 +839,6 @@ def test_get_cbor_inner_results_round_trip(conn_id: str, query: Any, raw: bytes)
     ``leadership-schedule``), ``GetPoolState``, ``GetStakeSnapshots`` and
     ``GetPoolDistr2`` as cardano-cli asked the 11.2.4 node for them.
     """
-    _need_capture()
     from vibe.cardano.binary.decoder import decode_full
     from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
     from vibe.cardano.consensus.shelley import query_result as sqr
@@ -1051,10 +1037,9 @@ async def _replay_lsq_on_listener(conn: dict, cfg: Any, db: Any, cdb: Any) -> No
     assert db.handle_balance() == before, "listener: a forker was left open"
 
 
-@pytest.mark.parametrize("conn_id", LSQ_CONNS or ["not-captured"])
+@pytest.mark.parametrize("conn_id", LSQ_CONNS)
 def test_lsq_session_through_vibe_server(conn_id: str) -> None:
     """Each LocalStateQuery connection gets Haskell's replies in order, into the server and over the listener."""
-    _need_capture()
     asyncio.run(_replay_lsq(BY_CONN[conn_id]))
 
 
@@ -1083,7 +1068,6 @@ def test_submit_rows() -> None:
       refuses the 63-byte ``SignedDSIGN``, so no connection is made; the node
       sees these bytes only over a raw client (``n2c_submit.jsonl``).
     """
-    _need_capture()
     valid = _lts_exchanges("submit-valid")
     assert [n2c_cli.message_key(e.sent) for e in valid] == [0, 3]
     assert valid[0].replies == (b"\x81\x01",)

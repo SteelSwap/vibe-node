@@ -44,8 +44,17 @@ from vibe.cardano.binary.decoder import (
     decode_vmap,
 )
 from vibe.cardano.binary.decoding import TokenType
+from vibe.cardano.binary.encoder import (
+    Encoder,
+    encode_list,
+    encode_map,
+    encode_null_maybe,
+    encode_rational,
+    encode_seq,
+    encode_set,
+    encode_strict_maybe,
+)
 from vibe.cardano.core_types import Credential, KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import (
     AccountAddress,
     AccountId,
@@ -171,8 +180,8 @@ def dec_key_hash(d: D, ix: Interns | None = None) -> KeyHash:
     return ix.hash(h) if ix is not None else h  # type: ignore[return-value]
 
 
-def enc_bytes(e: Enc, b: bytes) -> None:
-    e.bytes_(b)
+def enc_bytes(e: Encoder, b: bytes) -> None:
+    e.encode_bytes(b)
 
 
 def dec_coin(d: D) -> Coin:
@@ -180,8 +189,8 @@ def dec_coin(d: D) -> Coin:
     return Coin(d.decode_word64())
 
 
-def enc_coin(e: Enc, c: Coin) -> None:
-    e.integer(c.un_coin)
+def enc_coin(e: Encoder, c: Coin) -> None:
+    e.encode_integer(c.un_coin)
 
 
 def dec_compact_coin(d: D) -> CompactCoin:
@@ -189,8 +198,8 @@ def dec_compact_coin(d: D) -> CompactCoin:
     return CompactCoin(d.decode_word64())
 
 
-def enc_compact_coin(e: Enc, c: CompactCoin) -> None:
-    e.word(c.un_compact_coin)
+def enc_compact_coin(e: Encoder, c: CompactCoin) -> None:
+    e.encode_word(c.un_compact_coin)
 
 
 def dec_non_zero_compact_coin(d: D) -> NonZero[CompactCoin]:
@@ -222,8 +231,8 @@ def dec_unit_interval(d: D) -> UnitInterval:
     return UnitInterval.decode(d)
 
 
-def enc_unit_interval(e: Enc, u: UnitInterval) -> None:
-    e.raw(u.to_cbor())
+def enc_unit_interval(e: Encoder, u: UnitInterval) -> None:
+    e.encode_pre_encoded(u.to_cbor())
 
 
 def dec_url(d: D) -> Url:
@@ -231,16 +240,16 @@ def dec_url(d: D) -> Url:
     return Url.decode(d)
 
 
-def enc_url(e: Enc, u: Url) -> None:
-    e.text(u.text)
+def enc_url(e: Encoder, u: Url) -> None:
+    e.encode_string(u.text)
 
 
 def dec_blocks_made(d: D) -> BlocksMade:
     return BlocksMade.from_cbor(_slice(d), d.version)
 
 
-def enc_blocks_made(e: Enc, b: BlocksMade) -> None:
-    e.raw(b.to_cbor(e.version))
+def enc_blocks_made(e: Encoder, b: BlocksMade) -> None:
+    e.encode_pre_encoded(b.to_cbor(e.version))
 
 
 # ---------------------------------------------------------------------------
@@ -271,11 +280,11 @@ def dec_credential_key(d: D) -> bytes:
     return decode_record_sum(d, "Credential", body)
 
 
-def enc_credential(e: Enc, c: Credential) -> None:
+def enc_credential(e: Encoder, c: Credential) -> None:
     """``EncCBOR (Credential kr)`` (Credential.hs:322-325)."""
-    e.list_len(2)
-    e.word(KEY_HASH_TAG if is_key_hash_obj(c) else SCRIPT_HASH_TAG)
-    e.bytes_(credential_hash(c))
+    e.encode_list_len(2)
+    e.encode_word(KEY_HASH_TAG if is_key_hash_obj(c) else SCRIPT_HASH_TAG)
+    e.encode_bytes(credential_hash(c))
 
 
 def dec_ptr(d: D) -> Ptr:
@@ -296,11 +305,11 @@ def dec_ptr(d: D) -> Ptr:
     return decode_record_named(d, "Ptr", lambda _p: 3, body)
 
 
-def enc_ptr(e: Enc, p: Ptr) -> None:
-    e.list_len(3)
-    e.word(p.slot_no)
-    e.word(p.tx_ix)
-    e.word(p.cert_ix)
+def enc_ptr(e: Encoder, p: Ptr) -> None:
+    e.encode_list_len(3)
+    e.encode_word(p.slot_no)
+    e.encode_word(p.tx_ix)
+    e.encode_word(p.cert_ix)
 
 
 def ptr_ord(p: Ptr) -> tuple[int, int, int]:
@@ -324,21 +333,21 @@ def dec_drep(d: D, ix: Interns | None = None) -> DRep:
     return decode_record_sum(d, "DRep", body)
 
 
-def enc_drep(e: Enc, x: DRep) -> None:
+def enc_drep(e: Encoder, x: DRep) -> None:
     if isinstance(x, DRepKeyHash):
-        e.list_len(2)
-        e.word(0)
-        e.bytes_(x.key_hash)
+        e.encode_list_len(2)
+        e.encode_word(0)
+        e.encode_bytes(x.key_hash)
     elif isinstance(x, DRepScriptHash):
-        e.list_len(2)
-        e.word(1)
-        e.bytes_(x.script_hash)
+        e.encode_list_len(2)
+        e.encode_word(1)
+        e.encode_bytes(x.script_hash)
     elif isinstance(x, DRepAlwaysAbstain):
-        e.list_len(1)
-        e.word(2)
+        e.encode_list_len(1)
+        e.encode_word(2)
     else:
-        e.list_len(1)
-        e.word(3)
+        e.encode_list_len(1)
+        e.encode_word(3)
 
 
 def dec_anchor(d: D) -> Anchor:
@@ -356,10 +365,10 @@ def dec_anchor(d: D) -> Anchor:
     return decode_rec_d(d, 2, body)
 
 
-def enc_anchor(e: Enc, a: Anchor) -> None:
-    e.list_len(2)
-    e.text(a.url)
-    e.bytes_(bytes(a.data_hash))
+def enc_anchor(e: Encoder, a: Anchor) -> None:
+    e.encode_list_len(2)
+    e.encode_string(a.url)
+    e.encode_bytes(bytes(a.data_hash))
 
 
 # ---------------------------------------------------------------------------
@@ -376,9 +385,9 @@ def dec_account_address(d: D) -> AccountAddress:
     return from_cbor_account_address(d)
 
 
-def enc_account_address(e: Enc, a: AccountAddress) -> None:
+def enc_account_address(e: Encoder, a: AccountAddress) -> None:
     """``EncCBOR AccountAddress`` = ``encCBOR . runPut . putAccountAddress`` (Address.hs:383-385)."""
-    e.bytes_(serialise_account_address(a))
+    e.encode_bytes(serialise_account_address(a))
 
 
 def dec_account_id(d: D, ix: Interns | None = None) -> AccountId:
@@ -386,7 +395,7 @@ def dec_account_id(d: D, ix: Interns | None = None) -> AccountId:
     return AccountId(dec_credential(d, ix))
 
 
-def enc_account_id(e: Enc, a: AccountId) -> None:
+def enc_account_id(e: Encoder, a: AccountId) -> None:
     enc_credential(e, a.credential)
 
 
@@ -426,10 +435,10 @@ def dec_bls_key(d: D) -> BlsKey:
     return decode_record_named(d, "BlsKey", lambda _b: 2, body)
 
 
-def enc_bls_key(e: Enc, k: BlsKey) -> None:
-    e.list_len(2)
-    e.bytes_(k.bls_pub_key)
-    e.bytes_(k.bls_possession_proof)
+def enc_bls_key(e: Encoder, k: BlsKey) -> None:
+    e.encode_list_len(2)
+    e.encode_bytes(k.bls_pub_key)
+    e.encode_bytes(k.bls_possession_proof)
 
 
 def dec_bls_key_state(d: D) -> BlsKeyState:
@@ -441,10 +450,10 @@ def dec_bls_key_state(d: D) -> BlsKeyState:
     return decode_rec_d(d, 2, body)
 
 
-def enc_bls_key_state(e: Enc, k: BlsKeyState) -> None:
-    e.list_len(2)
+def enc_bls_key_state(e: Encoder, k: BlsKeyState) -> None:
+    e.encode_list_len(2)
     enc_bls_key(e, k.bks_key)
-    e.word(k.bks_registered_in)
+    e.encode_word(k.bks_registered_in)
 
 
 def dec_pool_metadata(d: D) -> PoolMetadata:
@@ -456,10 +465,10 @@ def dec_pool_metadata(d: D) -> PoolMetadata:
     return decode_record_named(d, "PoolMetadata", lambda _m: 2, body)
 
 
-def enc_pool_metadata(e: Enc, m: PoolMetadata) -> None:
-    e.list_len(2)
+def enc_pool_metadata(e: Encoder, m: PoolMetadata) -> None:
+    e.encode_list_len(2)
     enc_url(e, m.pm_url)
-    e.bytes_(m.pm_hash)
+    e.encode_bytes(m.pm_hash)
 
 
 def _dec_ipv4(d: D) -> IPv4Address:
@@ -479,9 +488,9 @@ def _dec_ipv6(d: D) -> IPv6Address:
     return IPv6Address((w1 << 96) | (w2 << 64) | (w3 << 32) | w4)
 
 
-def _enc_ipv6(e: Enc, ip: IPv6Address) -> None:
+def _enc_ipv6(e: Encoder, ip: IPv6Address) -> None:
     n = int(ip)
-    e.bytes_(
+    e.encode_bytes(
         struct.pack(
             "<4I",
             (n >> 96) & 0xFFFFFFFF,
@@ -519,23 +528,23 @@ def dec_relay(d: D) -> StakePoolRelay:
     return decode_record_sum(d, "StakePoolRelay", body)
 
 
-def enc_relay(e: Enc, r: StakePoolRelay) -> None:
+def enc_relay(e: Encoder, r: StakePoolRelay) -> None:
     """``EncCBOR StakePoolRelay`` (StakePool.hs:426-439)."""
     if isinstance(r, SingleHostAddr):
-        e.list_len(4)
-        e.word(0)
-        e.null_maybe(r.port, lambda e, p: e.word(p.port))
-        e.null_maybe(r.ipv4, lambda e, ip: e.bytes_(ip.packed))
-        e.null_maybe(r.ipv6, _enc_ipv6)
+        e.encode_list_len(4)
+        e.encode_word(0)
+        encode_null_maybe(e, lambda e, p: e.encode_word(p.port), r.port)
+        encode_null_maybe(e, lambda e, ip: e.encode_bytes(ip.packed), r.ipv4)
+        encode_null_maybe(e, _enc_ipv6, r.ipv6)
     elif isinstance(r, SingleHostName):
-        e.list_len(3)
-        e.word(1)
-        e.null_maybe(r.port, lambda e, p: e.word(p.port))
-        e.text(r.dns_name.text)
+        e.encode_list_len(3)
+        e.encode_word(1)
+        encode_null_maybe(e, lambda e, p: e.encode_word(p.port), r.port)
+        e.encode_string(r.dns_name.text)
     else:
-        e.list_len(2)
-        e.word(2)
-        e.text(r.dns_name.text)
+        e.encode_list_len(2)
+        e.encode_word(2)
+        e.encode_string(r.dns_name.text)
 
 
 def dec_stake_pool_state(d: D, ix: Interns, pool_id: bytes | None = None) -> StakePoolState:
@@ -577,23 +586,23 @@ def _dec_delegators(d: D, ix: Interns, pool_id: bytes | None) -> Any:
     return dec_set_into_store(d, ix.store, POOL_DELEGATORS, bytes(pool_id))
 
 
-def enc_stake_pool_state(e: Enc, s: StakePoolState) -> None:
+def enc_stake_pool_state(e: Encoder, s: StakePoolState) -> None:
     """``EncCBOR StakePoolState`` (StakePool.hs:220-233): ``Rec`` of ``To`` fields.
 
     ``To (spsMetadata sps)`` is ``encodeStrictMaybe`` (EncCBOR.hs:315-316): ``[]`` / ``[x]``.
     """
-    e.list_len(11)
-    e.bytes_(s.sps_vrf)
-    e.strict_maybe(s.sps_bls_key, enc_bls_key_state)
+    e.encode_list_len(11)
+    e.encode_bytes(s.sps_vrf)
+    encode_strict_maybe(e, enc_bls_key_state, s.sps_bls_key)
     enc_coin(e, s.sps_pledge)
     enc_coin(e, s.sps_cost)
     enc_unit_interval(e, s.sps_margin)
     enc_account_id(e, s.sps_account_id)
-    e.set_(s.sps_owners, enc_bytes)
-    e.seq(s.sps_relays, enc_relay)
-    e.strict_maybe(s.sps_metadata, enc_pool_metadata)
+    encode_set(e, enc_bytes, s.sps_owners)
+    encode_seq(e, enc_relay, s.sps_relays)
+    encode_strict_maybe(e, enc_pool_metadata, s.sps_metadata)
     enc_compact_coin(e, s.sps_deposit)
-    e.set_(s.sps_delegators, enc_credential, key=cred_ord)
+    encode_set(e, enc_credential, s.sps_delegators, key=cred_ord)
 
 
 def dec_stake_pool_params(d: D) -> StakePoolParams:
@@ -635,21 +644,21 @@ def dec_stake_pool_params_flat(d: D) -> tuple[int, StakePoolParams]:
     return 9 + extra, params
 
 
-def enc_stake_pool_params(e: Enc, p: StakePoolParams) -> None:
+def enc_stake_pool_params(e: Encoder, p: StakePoolParams) -> None:
     """``EncCBOR StakePoolParams`` (StakePool.hs:686-725)."""
     bls = p.spp_bls_key if e.version >= _V12 else None
-    e.list_len(10 if bls is not None else 9)
-    e.bytes_(p.spp_id)
-    e.bytes_(p.spp_vrf)
+    e.encode_list_len(10 if bls is not None else 9)
+    e.encode_bytes(p.spp_id)
+    e.encode_bytes(p.spp_vrf)
     if bls is not None:
         enc_bls_key(e, bls)
     enc_coin(e, p.spp_pledge)
     enc_coin(e, p.spp_cost)
     enc_unit_interval(e, p.spp_margin)
     enc_account_address(e, p.spp_account_address)
-    e.set_(p.spp_owners, enc_bytes)
-    e.seq(p.spp_relays, enc_relay)
-    e.null_maybe(p.spp_metadata, enc_pool_metadata)
+    encode_set(e, enc_bytes, p.spp_owners)
+    encode_seq(e, enc_relay, p.spp_relays)
+    encode_null_maybe(e, enc_pool_metadata, p.spp_metadata)
 
 
 # ---------------------------------------------------------------------------
@@ -677,13 +686,13 @@ def dec_individual_pool_stake(d: D) -> IndividualPoolStake:
     return IndividualPoolStake(stake, coin, vrf, bls)
 
 
-def enc_individual_pool_stake(e: Enc, s: IndividualPoolStake) -> None:
-    e.list_len(3 if s.individual_pool_stake_bls is None else 4)
-    e.rational(s.individual_pool_stake)
+def enc_individual_pool_stake(e: Encoder, s: IndividualPoolStake) -> None:
+    e.encode_list_len(3 if s.individual_pool_stake_bls is None else 4)
+    encode_rational(e, s.individual_pool_stake)
     enc_compact_coin(e, s.individual_total_pool_stake)
-    e.bytes_(s.individual_pool_stake_vrf)
+    e.encode_bytes(s.individual_pool_stake_vrf)
     if s.individual_pool_stake_bls is not None:
-        e.strict_maybe(s.individual_pool_stake_bls, enc_bls_key)
+        encode_strict_maybe(e, enc_bls_key, s.individual_pool_stake_bls)
 
 
 def dec_pool_distr(d: D, ix: Interns | None = None) -> PoolDistr:
@@ -696,9 +705,9 @@ def dec_pool_distr(d: D, ix: Interns | None = None) -> PoolDistr:
     return decode_rec_d(d, 2, body)
 
 
-def enc_pool_distr(e: Enc, p: PoolDistr) -> None:
-    e.list_len(2)
-    e.map_(p.un_pool_distr, enc_bytes, enc_individual_pool_stake)
+def enc_pool_distr(e: Encoder, p: PoolDistr) -> None:
+    e.encode_list_len(2)
+    encode_map(e, enc_bytes, enc_individual_pool_stake, p.un_pool_distr)
     enc_coin(e, p.pd_total_active_stake.un_non_zero)
 
 
@@ -716,10 +725,10 @@ def dec_stake_with_delegation(d: D, ix: Interns | None = None) -> StakeWithDeleg
     return decode_record_named(d, "SnapShot", lambda _s: 2, body)
 
 
-def enc_stake_with_delegation(e: Enc, s: StakeWithDelegation) -> None:
-    e.list_len(2)
-    e.word(s.swd_stake.un_non_zero.un_compact_coin)
-    e.bytes_(s.swd_delegation)
+def enc_stake_with_delegation(e: Encoder, s: StakeWithDelegation) -> None:
+    e.encode_list_len(2)
+    e.encode_word(s.swd_stake.un_non_zero.un_compact_coin)
+    e.encode_bytes(s.swd_delegation)
 
 
 def dec_stake_pool_snap_shot(d: D, ix: Interns) -> StakePoolSnapShot:
@@ -743,19 +752,19 @@ def dec_stake_pool_snap_shot(d: D, ix: Interns) -> StakePoolSnapShot:
     return decode_record_named(d, "StakePoolSnapShot", lambda _s: 11, body)
 
 
-def enc_stake_pool_snap_shot(e: Enc, s: StakePoolSnapShot) -> None:
+def enc_stake_pool_snap_shot(e: Encoder, s: StakePoolSnapShot) -> None:
     """``EncCBOR StakePoolSnapShot`` (SnapShots.hs:280-292)."""
-    e.list_len(11)
+    e.encode_list_len(11)
     enc_compact_coin(e, s.spss_stake)
-    e.rational(s.spss_stake_ratio)
-    e.set_(s.spss_self_delegated_owners, enc_bytes)
+    encode_rational(e, s.spss_stake_ratio)
+    encode_set(e, enc_bytes, s.spss_self_delegated_owners)
     enc_coin(e, s.spss_self_delegated_owners_stake)
-    e.bytes_(s.spss_vrf)
-    e.strict_maybe(s.spss_bls_key, enc_bls_key_state)
+    e.encode_bytes(s.spss_vrf)
+    encode_strict_maybe(e, enc_bls_key_state, s.spss_bls_key)
     enc_coin(e, s.spss_pledge)
     enc_coin(e, s.spss_cost)
     enc_unit_interval(e, s.spss_margin)
-    e.integer(s.spss_num_delegators)
+    e.encode_integer(s.spss_num_delegators)
     enc_account_id(e, s.spss_account_id)
 
 
@@ -840,12 +849,16 @@ def dec_snap_shot_old_fields(
     return active, pools
 
 
-def enc_snap_shot(e: Enc, s: SnapShot) -> None:
-    e.list_len(2)
-    e.map_(
-        s.ss_active_stake.un_active_stake, enc_credential, enc_stake_with_delegation, key=cred_ord
+def enc_snap_shot(e: Encoder, s: SnapShot) -> None:
+    e.encode_list_len(2)
+    encode_map(
+        e,
+        enc_credential,
+        enc_stake_with_delegation,
+        s.ss_active_stake.un_active_stake,
+        key=cred_ord,
     )
-    e.map_(s.ss_stake_pools_snap_shot, enc_bytes, enc_stake_pool_snap_shot)
+    encode_map(e, enc_bytes, enc_stake_pool_snap_shot, s.ss_stake_pools_snap_shot)
 
 
 def dec_leios_committee(d: D) -> LeiosCommittee:
@@ -864,15 +877,15 @@ def dec_leios_committee(d: D) -> LeiosCommittee:
     return LeiosCommittee(tuple(decode_list(d, seat)))
 
 
-def enc_leios_committee(e: Enc, c: LeiosCommittee) -> None:
+def enc_leios_committee(e: Encoder, c: LeiosCommittee) -> None:
     """``encCBOR . toList . leiosCommitteeSeats`` (EncCBOR.hs:487-496): a list (``encodeList``)."""
 
-    def seat(e: Enc, s: LeiosSeat) -> None:
-        e.list_len(2)
-        e.rational(s.seat_weight)
-        e.strict_maybe(s.seat_vkey, enc_bytes)
+    def seat(e: Encoder, s: LeiosSeat) -> None:
+        e.encode_list_len(2)
+        encode_rational(e, s.seat_weight)
+        encode_strict_maybe(e, enc_bytes, s.seat_vkey)
 
-    e.list_(c.leios_committee_seats, seat)
+    encode_list(e, seat, c.leios_committee_seats)
 
 
 def dec_snap_shots(d: D, ix: Interns) -> SnapShots:
@@ -909,17 +922,17 @@ def dec_snap_shots(d: D, ix: Interns) -> SnapShots:
     return decode_record_named(d, "SnapShots", lambda _s: 4, body)
 
 
-def enc_snap_shots(e: Enc, s: SnapShots) -> None:
+def enc_snap_shots(e: Encoder, s: SnapShots) -> None:
     """``EncCBOR SnapShots`` (SnapShots.hs:543-550): mark, set, go, fee."""
-    e.list_len(4)
-    e.list_len(3)
+    e.encode_list_len(4)
+    e.encode_list_len(3)
     enc_snap_shot(e, s.ss_stake_mark.ms_snap_shot)
-    e.word(s.ss_stake_mark.ms_epoch_no)
-    e.word(s.ss_stake_mark.ms_leios_committee_size)
-    e.list_len(2)
+    e.encode_word(s.ss_stake_mark.ms_epoch_no)
+    e.encode_word(s.ss_stake_mark.ms_leios_committee_size)
+    e.encode_list_len(2)
     enc_snap_shot(e, s.ss_stake_set.ss_snap_shot)
     enc_leios_committee(e, s.ss_stake_set.ss_leios_committee)
-    e.list_len(1)
+    e.encode_list_len(1)
     enc_snap_shot(e, s.ss_stake_go.gs_snap_shot)
     enc_coin(e, s.ss_fee)
 
@@ -935,8 +948,8 @@ def dec_chain_account_state(d: D) -> ChainAccountState:
     )
 
 
-def enc_chain_account_state(e: Enc, c: ChainAccountState) -> None:
-    e.list_len(2)
+def enc_chain_account_state(e: Encoder, c: ChainAccountState) -> None:
+    e.encode_list_len(2)
     enc_coin(e, c.cas_treasury)
     enc_coin(e, c.cas_reserves)
 
@@ -956,10 +969,10 @@ def _dec_gen_deleg_pair(d: D) -> GenDelegPair:
     )
 
 
-def _enc_gen_deleg_pair(e: Enc, g: GenDelegPair) -> None:
-    e.list_len(2)
-    e.bytes_(g.key_hash)
-    e.bytes_(g.vrf_hash)
+def _enc_gen_deleg_pair(e: Encoder, g: GenDelegPair) -> None:
+    e.encode_list_len(2)
+    e.encode_bytes(g.key_hash)
+    e.encode_bytes(g.vrf_hash)
 
 
 def _dec_future_gen_deleg(d: D) -> FutureGenDeleg:
@@ -971,10 +984,10 @@ def _dec_future_gen_deleg(d: D) -> FutureGenDeleg:
     )
 
 
-def _enc_future_gen_deleg(e: Enc, f: FutureGenDeleg) -> None:
-    e.list_len(2)
-    e.word(f.f_gen_deleg_slot)
-    e.bytes_(f.f_gen_deleg_gen_key_hash)
+def _enc_future_gen_deleg(e: Encoder, f: FutureGenDeleg) -> None:
+    e.encode_list_len(2)
+    e.encode_word(f.f_gen_deleg_slot)
+    e.encode_bytes(f.f_gen_deleg_gen_key_hash)
 
 
 def _dec_i_rewards(d: D, ix: Interns) -> InstantaneousRewards:
@@ -988,12 +1001,12 @@ def _dec_i_rewards(d: D, ix: Interns) -> InstantaneousRewards:
     return decode_record_named(d, "InstantaneousRewards", lambda _i: 4, body)
 
 
-def _enc_i_rewards(e: Enc, i: InstantaneousRewards) -> None:
-    e.list_len(4)
-    e.map_(i.ir_reserves, enc_credential, enc_coin, key=cred_ord)
-    e.map_(i.ir_treasury, enc_credential, enc_coin, key=cred_ord)
-    e.integer(i.delta_reserves.delta)
-    e.integer(i.delta_treasury.delta)
+def _enc_i_rewards(e: Encoder, i: InstantaneousRewards) -> None:
+    e.encode_list_len(4)
+    encode_map(e, enc_credential, enc_coin, i.ir_reserves, key=cred_ord)
+    encode_map(e, enc_credential, enc_coin, i.ir_treasury, key=cred_ord)
+    e.encode_integer(i.delta_reserves.delta)
+    e.encode_integer(i.delta_treasury.delta)
 
 
 def dec_dstate(d: D, ix: Interns, dec_accounts: Callable[[D, Interns], Any]) -> DState:
@@ -1008,11 +1021,11 @@ def dec_dstate(d: D, ix: Interns, dec_accounts: Callable[[D, Interns], Any]) -> 
     return decode_record_named(d, "DState", lambda _s: 4, body)
 
 
-def enc_dstate(e: Enc, s: DState, enc_accounts: Callable[[Enc, Any], None]) -> None:
-    e.list_len(4)
+def enc_dstate(e: Encoder, s: DState, enc_accounts: Callable[[Encoder, Any], None]) -> None:
+    e.encode_list_len(4)
     enc_accounts(e, s.ds_accounts)
-    e.map_(s.ds_future_gen_delegs, _enc_future_gen_deleg, _enc_gen_deleg_pair)
-    e.map_(s.ds_gen_delegs.gen_delegs, enc_bytes, _enc_gen_deleg_pair)
+    encode_map(e, _enc_future_gen_deleg, _enc_gen_deleg_pair, s.ds_future_gen_delegs)
+    encode_map(e, enc_bytes, _enc_gen_deleg_pair, s.ds_gen_delegs.gen_delegs)
     _enc_i_rewards(e, s.ds_i_rewards)
 
 
@@ -1042,12 +1055,12 @@ def _dec_non_zero_word64(d: D) -> NonZero[int]:
     return unsafe_non_zero(w)
 
 
-def enc_pstate(e: Enc, p: PState) -> None:
-    e.list_len(4)
-    e.map_(p.ps_vrf_key_hashes, enc_bytes, lambda e, n: e.word(n.un_non_zero))
-    e.map_(p.ps_stake_pools, enc_bytes, enc_stake_pool_state)
-    e.map_(p.ps_future_stake_pool_params, enc_bytes, enc_stake_pool_params)
-    e.map_(p.ps_retiring, enc_bytes, lambda e, n: e.word(n))
+def enc_pstate(e: Encoder, p: PState) -> None:
+    e.encode_list_len(4)
+    encode_map(e, enc_bytes, lambda e, n: e.encode_word(n.un_non_zero), p.ps_vrf_key_hashes)
+    encode_map(e, enc_bytes, enc_stake_pool_state, p.ps_stake_pools)
+    encode_map(e, enc_bytes, enc_stake_pool_params, p.ps_future_stake_pool_params)
+    encode_map(e, enc_bytes, lambda e, n: e.encode_word(n), p.ps_retiring)
 
 
 def _dec_committee_authorization(
@@ -1066,15 +1079,15 @@ def _dec_committee_authorization(
 
 
 def _enc_committee_authorization(
-    e: Enc, a: CommitteeHotCredential | CommitteeMemberResigned
+    e: Encoder, a: CommitteeHotCredential | CommitteeMemberResigned
 ) -> None:
-    e.list_len(2)
+    e.encode_list_len(2)
     if isinstance(a, CommitteeHotCredential):
-        e.word(0)
+        e.encode_word(0)
         enc_credential(e, a.hot_credential)
     else:
-        e.word(1)
-        e.strict_maybe(a.anchor, enc_anchor)
+        e.encode_word(1)
+        encode_strict_maybe(e, enc_anchor, a.anchor)
 
 
 def dec_committee_state(d: D, ix: Interns) -> CommitteeState:
@@ -1089,8 +1102,8 @@ def dec_committee_state(d: D, ix: Interns) -> CommitteeState:
     )
 
 
-def enc_committee_state(e: Enc, c: CommitteeState) -> None:
-    e.map_(c.cs_committee_creds, enc_credential, _enc_committee_authorization, key=cred_ord)
+def enc_committee_state(e: Encoder, c: CommitteeState) -> None:
+    encode_map(e, enc_credential, _enc_committee_authorization, c.cs_committee_creds, key=cred_ord)
 
 
 # ---------------------------------------------------------------------------
@@ -1114,5 +1127,5 @@ def dec_undecoded(d: D, owner: str) -> UndecodedTerm:
     return UndecodedTerm(owner, _slice(d))
 
 
-def enc_undecoded(e: Enc, t: UndecodedTerm) -> None:
-    e.raw(t.raw)
+def enc_undecoded(e: Encoder, t: UndecodedTerm) -> None:
+    e.encode_pre_encoded(t.raw)

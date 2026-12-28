@@ -22,7 +22,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.ledger.eras.conway.governance.procedures import GovPurposeId
 from vibe.cardano.ledger.eras.conway.governance.proposals import GovActionState
 from vibe.cardano.ledger.eras.conway.governance.state import Committee
@@ -134,18 +134,18 @@ ConwayCertEvent = PoolEvent
 carry ``Void`` and never occur."""
 
 
-def enc_conway_cert_pred_failure(e: Enc, f: ConwayCertPredFailure) -> None:
+def enc_conway_cert_pred_failure(e: Encoder, f: ConwayCertPredFailure) -> None:
     """``EncCBOR (ConwayCertPredFailure era)``: ``Sum`` tags 1-3 (Cert.hs:267-281)."""
-    e.list_len(2)
+    e.encode_list_len(2)
     match f:
         case DelegFailure(x):
-            e.word(1)
+            e.encode_word(1)
             enc_conway_deleg_pred_failure(e, x)
         case PoolFailure(x):
-            e.word(2)
+            e.encode_word(2)
             enc_shelley_pool_pred_failure(e, x)
         case GovCertFailure(x):
-            e.word(3)
+            e.encode_word(3)
             enc_conway_gov_cert_pred_failure(e, x)
         case _:
             raise TypeError(f"not a ConwayCertPredFailure: {f!r}")

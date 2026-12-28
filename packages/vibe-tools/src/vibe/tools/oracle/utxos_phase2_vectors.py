@@ -133,14 +133,21 @@ def _languages(names: Sequence[str]) -> list[Any]:
 
 def _redeemers(indices: Sequence[int]) -> bytes:
     """``{[1, ix]: [0, [mem, steps]]}``: mint redeemers ``I 0`` (the map format)."""
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
 
-    e = Enc(11)
-    e.map_len(len(indices))
+    e = Encoder(Version(11))
+    e.encode_map_len(len(indices))
     mem, steps = uv.SCRIPT_EX_UNITS
     for ix in indices:
-        e.list_len(2), e.word(1), e.word(ix)
-        e.list_len(2), e.word(0), e.list_len(2), e.word(mem), e.word(steps)
+        e.encode_list_len(2), e.encode_word(1), e.encode_word(ix)
+        (
+            e.encode_list_len(2),
+            e.encode_word(0),
+            e.encode_list_len(2),
+            e.encode_word(mem),
+            e.encode_word(steps),
+        )
     return e.result()
 
 
@@ -172,7 +179,8 @@ def build_tx(case: dict[str, Any], pp: Any) -> bytes:
     Fee, output coin and budgets are module m7.4.9a's
     (:data:`~vibe.tools.oracle.utxos_vectors.SCRIPT_FEE`, ``OUT_COIN``).
     """
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
 
     mints = case["mints"]
     policies = sorted(script_hash(n) for n in mints)
@@ -185,53 +193,64 @@ def build_tx(case: dict[str, Any], pp: Any) -> bytes:
     fee = uv.SCRIPT_FEE
     change = dp.FUNDS - fee - uv.OUT_COIN
 
-    def value(e: Enc, coin: int) -> None:
-        e.list_len(2), e.word(coin), e.map_len(len(policies))
+    def value(e: Encoder, coin: int) -> None:
+        e.encode_list_len(2), e.encode_word(coin), e.encode_map_len(len(policies))
         for h in policies:
-            e.bytes_(h), e.map_len(1), e.bytes_(uv.ASSET), e.word(1)
+            e.encode_bytes(h), e.encode_map_len(1), e.encode_bytes(uv.ASSET), e.encode_word(1)
 
-    b = Enc(11)
+    b = Encoder(Version(11))
     fields: list[tuple[int, Any]] = [
         (
             0,
             lambda e: (
-                e.tag(258),
-                e.list_len(1),
-                e.list_len(2),
-                e.bytes_(dp.FUND_TXID),
-                e.word(0),
+                e.encode_tag(258),
+                e.encode_list_len(1),
+                e.encode_list_len(2),
+                e.encode_bytes(dp.FUND_TXID),
+                e.encode_word(0),
             ),
         ),
         (
             1,
             lambda e: (
-                e.list_len(2),
-                e.list_len(2),
-                e.bytes_(dp.pay_address()),
-                e.word(change),
-                e.list_len(2),
-                e.bytes_(dp.pay_address()),
+                e.encode_list_len(2),
+                e.encode_list_len(2),
+                e.encode_bytes(dp.pay_address()),
+                e.encode_word(change),
+                e.encode_list_len(2),
+                e.encode_bytes(dp.pay_address()),
                 value(e, uv.OUT_COIN),
             ),
         ),
-        (2, lambda e: e.word(fee)),
+        (2, lambda e: e.encode_word(fee)),
         (
             9,
             lambda e: (
-                e.map_len(len(policies)),
-                *[(e.bytes_(h), e.map_len(1), e.bytes_(uv.ASSET), e.word(1)) for h in policies],
+                e.encode_map_len(len(policies)),
+                *[
+                    (
+                        e.encode_bytes(h),
+                        e.encode_map_len(1),
+                        e.encode_bytes(uv.ASSET),
+                        e.encode_word(1),
+                    )
+                    for h in policies
+                ],
             ),
         ),
-        (11, lambda e: e.bytes_(_script_data_hash(pp, redeemers, _languages(attached)))),
+        (11, lambda e: e.encode_bytes(_script_data_hash(pp, redeemers, _languages(attached)))),
     ]
     coll = case["collateral"]
     fields.append(
         (
             13,
             lambda e: (
-                e.tag(258),
-                e.list_len(len(coll)),
-                *[(e.list_len(2), e.bytes_(dp.FUND_TXID), e.word(ix)) for ix in coll],
+                e.encode_tag(258),
+                e.encode_list_len(len(coll)),
+                *[
+                    (e.encode_list_len(2), e.encode_bytes(dp.FUND_TXID), e.encode_word(ix))
+                    for ix in coll
+                ],
             ),
         )
     )
@@ -240,17 +259,17 @@ def build_tx(case: dict[str, Any], pp: Any) -> bytes:
             (
                 16,
                 lambda e: (
-                    e.list_len(2),
-                    e.bytes_(dp.pay_address()),
-                    e.word(case["collateral_return"]),
+                    e.encode_list_len(2),
+                    e.encode_bytes(dp.pay_address()),
+                    e.encode_word(case["collateral_return"]),
                 ),
             )
         )
     if case.get("total_collateral") is not None:
-        fields.append((17, lambda e: e.word(case["total_collateral"])))
-    b.map_len(len(fields))
+        fields.append((17, lambda e: e.encode_word(case["total_collateral"])))
+    b.encode_map_len(len(fields))
     for k, enc in fields:
-        b.word(k)
+        b.encode_word(k)
         enc(b)
     body = b.result()
     txid = hashlib.blake2b(body, digest_size=32).digest()
@@ -259,20 +278,20 @@ def build_tx(case: dict[str, Any], pp: Any) -> bytes:
     for n in sorted(attached, key=script_hash):
         tag, binary = SCRIPTS[n]
         scripts_by_key.setdefault(_WITS_KEY[tag], []).append(binary)
-    t = Enc(11)
-    t.list_len(4)
-    t.raw(body)
-    wits: list[tuple[int, Any]] = [(5, lambda e: e.raw(redeemers))]
+    t = Encoder(Version(11))
+    t.encode_list_len(4)
+    t.encode_pre_encoded(body)
+    wits: list[tuple[int, Any]] = [(5, lambda e: e.encode_pre_encoded(redeemers))]
     if not case.get("unsigned"):
         wits.append(
             (
                 0,
                 lambda e: (
-                    e.tag(258),
-                    e.list_len(1),
-                    e.list_len(2),
-                    e.bytes_(dp.vkey("pay")),
-                    e.bytes_(dp_sign("pay", txid)),
+                    e.encode_tag(258),
+                    e.encode_list_len(1),
+                    e.encode_list_len(2),
+                    e.encode_bytes(dp.vkey("pay")),
+                    e.encode_bytes(dp_sign("pay", txid)),
                 ),
             )
         )
@@ -280,15 +299,19 @@ def build_tx(case: dict[str, Any], pp: Any) -> bytes:
         wits.append(
             (
                 key,
-                lambda e, s=scripts: (e.tag(258), e.list_len(len(s)), *[e.bytes_(x) for x in s]),
+                lambda e, s=scripts: (
+                    e.encode_tag(258),
+                    e.encode_list_len(len(s)),
+                    *[e.encode_bytes(x) for x in s],
+                ),
             )
         )
     wits.sort(key=lambda kv: kv[0])
-    t.map_len(len(wits))
+    t.encode_map_len(len(wits))
     for k, enc in wits:
-        t.word(k)
+        t.encode_word(k)
         enc(t)
-    t.bool_(case.get("is_valid", True)), t.null()
+    t.encode_bool(case.get("is_valid", True)), t.encode_null()
     return t.result()
 
 

@@ -246,7 +246,7 @@ def _read_path(path: Path) -> Path:
 
 def _preview_past() -> tuple[tuple[Past, ...], Any]:
     """The past-era bounds of preview's Conway telescope, from a Haskell snapshot."""
-    vec = json.loads(_read(PREVIEW_BOUNDS))
+    vec = json.loads(PREVIEW_BOUNDS.read_bytes())
     raw = bytes.fromhex("87" + "".join(vec["past"]) + "82" + vec["current_start"] + "00")
     st = decode_telescope_from(VersionedDecoder(raw, 2), lambda d, _era: d.decode_word8())
     return st.past, st.current.current_start
@@ -270,7 +270,7 @@ def _praos_state(name: str) -> P.PraosState:
     nonce (ouroboros-consensus 5598d9fbbb added the field; the first epoch
     boundary overwrites it).
     """
-    data = _read(PREVIEW / name)
+    data = (PREVIEW / name).read_bytes()
     if data[2] == 0x87:
         r = CborReader(data)
         r.decode_list_len(), r.decode_word(), r.decode_list_len()
@@ -293,7 +293,7 @@ class _Block:
 
 
 def _blocks(era: CardanoEra, name: str) -> list[_Block]:
-    data = _read(PREVIEW / name)
+    data = (PREVIEW / name).read_bytes()
     r = VersionedDecoder(data, 9)
     out = []
     while not r.at_end():
@@ -364,7 +364,7 @@ def test_tick_then_reapply_replays_preview_to_the_haskell_praos_state(
             st = tick_then_reapply(EVS, cfg, blk, st)
     last = blocks[-1].get_header().get_header_fields()
     assert P.encode_praos_state(st.header_state.header_state_chain_dep.current.current_state) == (
-        _read(PREVIEW / end)
+        (PREVIEW / end).read_bytes()
     )
     assert st.header_state.header_state_tip == AnnTip(
         last.slot, last.block_no, OneEraTipInfo(int(era), last.hash)

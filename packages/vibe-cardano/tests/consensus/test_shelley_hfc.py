@@ -109,8 +109,6 @@ def test_mainnet_era_params_encode_as_the_haskell_exporter_did() -> None:
     """The exporter's ``byronK2160``/``shelleyK2160`` are mainnet's ``byronEraParams``
     and ``shelleyEraParams`` (k = 2160, f = 1/20); they encode identically.
     """
-    if not NETWORK.exists():
-        pytest.skip("hfc-history vectors missing")
     case = next(
         c
         for c in map(json.loads, NETWORK.read_text().splitlines())

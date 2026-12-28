@@ -97,9 +97,10 @@ carries a label but no UTxO rows of this backend (``utxo_schema`` and
 ``rows:utxo`` missing in ``meta``: #200's ``flush`` or ``flush_ledger_state``
 with a label, a fresh load followed by a flush) is refused on open and by
 :meth:`SqliteTableBackend.committed` with the same error, never adopted as an
-empty UTxO. A snapshot restore must rebuild the tables and the UTxO together
-and open the backend after it (handle-style note §11; module 6.4c,
-VNODE-535).
+empty UTxO. A snapshot restore rebuilds the tables and the UTxO together
+and opens the backend after it (handle-style note §11):
+:func:`vibe.cardano.storage.ledger_db.v2.sqlite_snapshot.restore_snapshot_into_store`
+(module 6.4e, VNODE-730).
 """
 
 from __future__ import annotations

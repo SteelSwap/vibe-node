@@ -29,6 +29,14 @@ from vibe.cardano.binary.decoder import (
     decode_record_named,
     enforce_size,
 )
+from vibe.cardano.binary.encoder import (
+    Encoder,
+    encode_map,
+    encode_rational,
+    encode_seq,
+    encode_set,
+    encode_strict_maybe,
+)
 from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.api.state_query import (
     CommitteeMembersState,
@@ -42,7 +50,6 @@ from vibe.cardano.ledger.api.state_query import (
     StakeSnapshot,
     StakeSnapshots,
 )
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.credential import cred_ord
 from vibe.cardano.ledger.core.state.stake_pool import StakePoolParams, StakePoolRelay
@@ -141,8 +148,8 @@ def dec_pool_parameters(d: D) -> dict[KeyHash, StakePoolParams]:
     return decode_map(d, dec_key_hash, dec_stake_pool_params)
 
 
-def enc_pool_parameters(e: Enc, m: Mapping[KeyHash, StakePoolParams]) -> None:
-    e.map_(m, enc_bytes, enc_stake_pool_params)
+def enc_pool_parameters(e: Encoder, m: Mapping[KeyHash, StakePoolParams]) -> None:
+    encode_map(e, enc_bytes, enc_stake_pool_params, m)
 
 
 def dec_query_pool_state_result(d: D) -> QueryPoolStateResult:
@@ -159,13 +166,13 @@ def dec_query_pool_state_result(d: D) -> QueryPoolStateResult:
     return decode_record_named(d, "QueryPoolStateResult", lambda _r: 4, body)
 
 
-def enc_query_pool_state_result(e: Enc, r: QueryPoolStateResult) -> None:
+def enc_query_pool_state_result(e: Encoder, r: QueryPoolStateResult) -> None:
     """``EncCBOR QueryPoolStateResult`` (Query.hs:474-476)."""
-    e.list_len(4)
+    e.encode_list_len(4)
     enc_pool_parameters(e, r.qpsr_stake_pool_params)
     enc_pool_parameters(e, r.qpsr_future_stake_pool_params)
-    e.map_(r.qpsr_retiring, enc_bytes, lambda e, n: e.word(n))
-    e.map_(r.qpsr_deposits, enc_bytes, enc_coin)
+    encode_map(e, enc_bytes, lambda e, n: e.encode_word(n), r.qpsr_retiring)
+    encode_map(e, enc_bytes, enc_coin, r.qpsr_deposits)
 
 
 def _dec_stake_snapshot(d: D) -> StakeSnapshot:
@@ -174,8 +181,8 @@ def _dec_stake_snapshot(d: D) -> StakeSnapshot:
     return StakeSnapshot(dec_coin(d), dec_coin(d), dec_coin(d))
 
 
-def _enc_stake_snapshot(e: Enc, s: StakeSnapshot) -> None:
-    e.list_len(3)
+def _enc_stake_snapshot(e: Encoder, s: StakeSnapshot) -> None:
+    e.encode_list_len(3)
     enc_coin(e, s.ss_mark_pool)
     enc_coin(e, s.ss_set_pool)
     enc_coin(e, s.ss_go_pool)
@@ -188,10 +195,10 @@ def dec_stake_snapshots(d: D) -> StakeSnapshots:
     return StakeSnapshots(m, dec_non_zero_coin(d), dec_non_zero_coin(d), dec_non_zero_coin(d))
 
 
-def enc_stake_snapshots(e: Enc, s: StakeSnapshots) -> None:
+def enc_stake_snapshots(e: Encoder, s: StakeSnapshots) -> None:
     """``EncCBOR StakeSnapshots`` (Query.hs:598-610)."""
-    e.list_len(4)
-    e.map_(s.ss_stake_snapshots, enc_bytes, _enc_stake_snapshot)
+    e.encode_list_len(4)
+    encode_map(e, enc_bytes, _enc_stake_snapshot, s.ss_stake_snapshots)
     enc_coin(e, s.ss_mark_total.un_non_zero)
     enc_coin(e, s.ss_set_total.un_non_zero)
     enc_coin(e, s.ss_go_total.un_non_zero)
@@ -202,8 +209,8 @@ def dec_accounts_deposits(d: D) -> dict[Credential, Coin]:
     return decode_map(d, dec_credential, dec_coin, key=cred_ord)
 
 
-def enc_accounts_deposits(e: Enc, m: Mapping[Credential, Coin]) -> None:
-    e.map_(m, enc_credential, enc_coin, key=cred_ord)
+def enc_accounts_deposits(e: Encoder, m: Mapping[Credential, Coin]) -> None:
+    encode_map(e, enc_credential, enc_coin, m, key=cred_ord)
 
 
 def dec_drep_state_map(d: D) -> dict[Credential, DRepState]:
@@ -211,8 +218,8 @@ def dec_drep_state_map(d: D) -> dict[Credential, DRepState]:
     return decode_map(d, dec_credential, dec_drep_state, key=cred_ord)
 
 
-def enc_drep_state_map(e: Enc, m: Mapping[Credential, DRepState]) -> None:
-    e.map_(m, enc_credential, enc_drep_state, key=cred_ord)
+def enc_drep_state_map(e: Encoder, m: Mapping[Credential, DRepState]) -> None:
+    encode_map(e, enc_credential, enc_drep_state, m, key=cred_ord)
 
 
 def dec_stake_pool_delegs_and_rewards(
@@ -231,11 +238,11 @@ def dec_stake_pool_delegs_and_rewards(
 
 
 def enc_stake_pool_delegs_and_rewards(
-    e: Enc, p: tuple[Mapping[Credential, KeyHash], Mapping[Credential, Coin]]
+    e: Encoder, p: tuple[Mapping[Credential, KeyHash], Mapping[Credential, Coin]]
 ) -> None:
-    e.list_len(2)
-    e.map_(p[0], enc_credential, enc_bytes, key=cred_ord)
-    e.map_(p[1], enc_credential, enc_coin, key=cred_ord)
+    e.encode_list_len(2)
+    encode_map(e, enc_credential, enc_bytes, p[0], key=cred_ord)
+    encode_map(e, enc_credential, enc_coin, p[1], key=cred_ord)
 
 
 # ---------------------------------------------------------------------------
@@ -254,45 +261,45 @@ def _w():  # type: ignore[no-untyped-def]
     return _wire
 
 
-def enc_epoch_no(e: Enc, n: int) -> None:
+def enc_epoch_no(e: Encoder, n: int) -> None:
     """``queryCurrentEpochNo``: ``EpochNo`` is a ``Word64``."""
-    e.word(n)
+    e.encode_word(n)
 
 
 def dec_epoch_no(d: D) -> int:
     return d.decode_word64()
 
 
-def enc_constitution(e: Enc, c: Constitution) -> None:
+def enc_constitution(e: Encoder, c: Constitution) -> None:
     """``queryConstitution``: ``EncCBOR Constitution`` (Procedures.hs:1058-1063)."""
-    e.raw(_w().enc_constitution(c))
+    e.encode_pre_encoded(_w().enc_constitution(c))
 
 
 def dec_constitution(d: D) -> Constitution:
     return _w().dec_constitution(d)
 
 
-def enc_constitution_hash(e: Enc, h: bytes) -> None:
+def enc_constitution_hash(e: Encoder, h: bytes) -> None:
     """``queryConstitutionHash``: a ``SafeHash`` is its 32 hash bytes."""
-    e.bytes_(h)
+    e.encode_bytes(h)
 
 
 def dec_constitution_hash(d: D) -> bytes:
     return _w().dec_safe_hash(d)
 
 
-def enc_pparams(e: Enc, pp: ConwayPParams) -> None:
+def enc_pparams(e: Encoder, pp: ConwayPParams) -> None:
     """``queryCurrentPParams``: ``EncCBOR (PParams ConwayEra)`` (m7.4.2)."""
-    e.raw(_w().enc_pparams(pp))
+    e.encode_pre_encoded(_w().enc_pparams(pp))
 
 
 def dec_pparams(d: D) -> ConwayPParams:
     return _w().dec_pparams(d)
 
 
-def enc_future_pparams(e: Enc, pp: ConwayPParams | None) -> None:
+def enc_future_pparams(e: Encoder, pp: ConwayPParams | None) -> None:
     """``queryFuturePParams``: ``Maybe (PParams era)``, ``encodeMaybe`` (``[]`` / ``[pp]``)."""
-    e.strict_maybe(pp, enc_pparams)
+    encode_strict_maybe(e, enc_pparams, pp)
 
 
 def dec_future_pparams(d: D) -> ConwayPParams | None:
@@ -301,11 +308,11 @@ def dec_future_pparams(d: D) -> ConwayPParams | None:
     return decode_maybe(d, dec_pparams)
 
 
-def enc_gov_state(e: Enc, gs: ConwayGovState) -> None:
+def enc_gov_state(e: Encoder, gs: ConwayGovState) -> None:
     """``queryGovState``: ``EncCBOR (ConwayGovState era)`` (Governance.hs:358-368)."""
     from vibe.cardano.ledger.eras.conway.governance.state import encode_conway_gov_state
 
-    e.raw(encode_conway_gov_state(gs))
+    e.encode_pre_encoded(encode_conway_gov_state(gs))
 
 
 def dec_gov_state(d: D) -> ConwayGovState:
@@ -314,11 +321,11 @@ def dec_gov_state(d: D) -> ConwayGovState:
     return decode_conway_gov_state(d)
 
 
-def enc_proposals(e: Enc, ps: Sequence[GovActionState]) -> None:
+def enc_proposals(e: Encoder, ps: Sequence[GovActionState]) -> None:
     """``queryProposals``: ``Seq (GovActionState era)``, ``encodeSeq``."""
     from vibe.cardano.ledger.eras.conway.governance.proposals import encode_gov_action_state
 
-    e.seq(ps, lambda e, g: e.raw(encode_gov_action_state(g)))
+    encode_seq(e, lambda e, g: e.encode_pre_encoded(encode_gov_action_state(g)), ps)
 
 
 def dec_proposals(d: D) -> list[GovActionState]:
@@ -328,11 +335,11 @@ def dec_proposals(d: D) -> list[GovActionState]:
     return decode_seq(d, decode_gov_action_state)
 
 
-def enc_ratify_state(e: Enc, rs: RatifyState) -> None:
+def enc_ratify_state(e: Encoder, rs: RatifyState) -> None:
     """``queryRatifyState``: ``EncCBOR (RatifyState era)`` (Internal.hs:670-678)."""
     from vibe.cardano.ledger.eras.conway.governance.enact import encode_ratify_state
 
-    e.raw(encode_ratify_state(rs))
+    e.encode_pre_encoded(encode_ratify_state(rs))
 
 
 def dec_ratify_state(d: D) -> RatifyState:
@@ -345,36 +352,38 @@ def _drep_key(x: DRep) -> tuple[int, bytes]:
     return _w().drep_key(x)
 
 
-def enc_drep_stake_distr(e: Enc, m: Mapping[DRep, Coin]) -> None:
+def enc_drep_stake_distr(e: Encoder, m: Mapping[DRep, Coin]) -> None:
     """``queryDRepStakeDistr``: ``Map DRep Coin`` in ``Ord DRep``."""
-    e.map_(m, enc_drep, enc_coin, key=_drep_key)
+    encode_map(e, enc_drep, enc_coin, m, key=_drep_key)
 
 
 def dec_drep_stake_distr(d: D) -> dict[DRep, Coin]:
     return decode_map(d, dec_drep, dec_coin, key=_drep_key)
 
 
-def enc_registered_drep_stake_distr(e: Enc, m: Mapping[Credential, Coin]) -> None:
+def enc_registered_drep_stake_distr(e: Encoder, m: Mapping[Credential, Coin]) -> None:
     """``queryRegisteredDRepStakeDistr``: ``Map (Credential DRepRole) Coin``."""
-    e.map_(m, enc_credential, enc_coin, key=cred_ord)
+    encode_map(e, enc_credential, enc_coin, m, key=cred_ord)
 
 
 def dec_registered_drep_stake_distr(d: D) -> dict[Credential, Coin]:
     return decode_map(d, dec_credential, dec_coin, key=cred_ord)
 
 
-def enc_spo_stake_distr(e: Enc, m: Mapping[KeyHash, Coin]) -> None:
+def enc_spo_stake_distr(e: Encoder, m: Mapping[KeyHash, Coin]) -> None:
     """``querySPOStakeDistr``: ``Map (KeyHash StakePool) Coin``."""
-    e.map_(m, enc_bytes, enc_coin)
+    encode_map(e, enc_bytes, enc_coin, m)
 
 
 def dec_spo_stake_distr(d: D) -> dict[KeyHash, Coin]:
     return decode_map(d, dec_key_hash, dec_coin)
 
 
-def enc_drep_delegations(e: Enc, m: Mapping[DRep, Set[Credential]]) -> None:
+def enc_drep_delegations(e: Encoder, m: Mapping[DRep, Set[Credential]]) -> None:
     """``queryDRepDelegations``: ``Map DRep (Set (Credential Staking))``."""
-    e.map_(m, enc_drep, lambda e, s: e.set_(s, enc_credential, key=cred_ord), key=_drep_key)
+    encode_map(
+        e, enc_drep, lambda e, s: encode_set(e, enc_credential, s, key=cred_ord), m, key=_drep_key
+    )
 
 
 def dec_drep_delegations(d: D) -> dict[DRep, frozenset[Credential]]:
@@ -385,18 +394,18 @@ def dec_drep_delegations(d: D) -> dict[DRep, frozenset[Credential]]:
     )
 
 
-def enc_drep_delegatees(e: Enc, m: Mapping[Credential, DRep]) -> None:
+def enc_drep_delegatees(e: Encoder, m: Mapping[Credential, DRep]) -> None:
     """``queryDRepDelegatees``: ``Map (Credential Staking) DRep``."""
-    e.map_(m, enc_credential, enc_drep, key=cred_ord)
+    encode_map(e, enc_credential, enc_drep, m, key=cred_ord)
 
 
 def dec_drep_delegatees(d: D) -> dict[Credential, DRep]:
     return decode_map(d, dec_credential, dec_drep, key=cred_ord)
 
 
-def enc_default_vote(e: Enc, v: DefaultVote) -> None:
+def enc_default_vote(e: Encoder, v: DefaultVote) -> None:
     """``queryStakePoolDefaultVote``: ``encodeWord8`` of the constructor (Governance.hs:542-546)."""
-    e.word(int(v))
+    e.encode_word(int(v))
 
 
 def dec_default_vote(d: D) -> DefaultVote:
@@ -409,15 +418,15 @@ def dec_default_vote(d: D) -> DefaultVote:
     return DefaultVote(tag)
 
 
-def _enc_individual_stake(e: Enc, s: QueryResultIndividualPoolStake) -> None:
+def _enc_individual_stake(e: Encoder, s: QueryResultIndividualPoolStake) -> None:
     """``EncCBOR QueryResultIndividualPoolStake`` (Query.hs:794-802): 3 fields, 4 from version 12."""
     v12 = e.version >= 12
-    e.list_len(4 if v12 else 3)
-    e.rational(s.qrips_stake)
+    e.encode_list_len(4 if v12 else 3)
+    encode_rational(e, s.qrips_stake)
     enc_compact_coin(e, s.qrips_total_stake)
-    e.bytes_(s.qrips_vrf)
+    e.encode_bytes(s.qrips_vrf)
     if v12:
-        e.strict_maybe(s.qrips_bls, enc_bls_key)
+        encode_strict_maybe(e, enc_bls_key, s.qrips_bls)
 
 
 def _dec_individual_stake(d: D) -> QueryResultIndividualPoolStake:
@@ -438,10 +447,10 @@ def _dec_individual_stake(d: D) -> QueryResultIndividualPoolStake:
     )
 
 
-def enc_query_result_pool_distr(e: Enc, r: QueryResultPoolDistr) -> None:
+def enc_query_result_pool_distr(e: Encoder, r: QueryResultPoolDistr) -> None:
     """``querySetSnapshotStakePoolDistr``: ``[distr, total]`` (Query.hs:814-818)."""
-    e.list_len(2)
-    e.map_(r.qrpd_distr, enc_bytes, _enc_individual_stake)
+    e.encode_list_len(2)
+    encode_map(e, enc_bytes, _enc_individual_stake, r.qrpd_distr)
     enc_coin(e, r.qrpd_total_active_stake.un_non_zero)
 
 
@@ -456,19 +465,19 @@ def dec_query_result_pool_distr(d: D) -> QueryResultPoolDistr:
 
 
 def enc_stake_pool_relays(
-    e: Enc, m: Mapping[KeyHash, tuple[Fraction, Sequence[StakePoolRelay]]]
+    e: Encoder, m: Mapping[KeyHash, tuple[Fraction, Sequence[StakePoolRelay]]]
 ) -> None:
     """``queryStakePoolRelays``: ``Map (KeyHash StakePool) (Rational, StrictSeq StakePoolRelay)``.
 
     A pair is ``[a, b]``; the relays are ``encodeStrictSeq``.
     """
 
-    def value(e: Enc, p: tuple[Fraction, Sequence[StakePoolRelay]]) -> None:
-        e.list_len(2)
-        e.rational(p[0])
-        e.seq(p[1], enc_relay)
+    def value(e: Encoder, p: tuple[Fraction, Sequence[StakePoolRelay]]) -> None:
+        e.encode_list_len(2)
+        encode_rational(e, p[0])
+        encode_seq(e, enc_relay, p[1])
 
-    e.map_(m, enc_bytes, value)
+    encode_map(e, enc_bytes, value, m)
 
 
 def dec_stake_pool_relays(d: D) -> dict[KeyHash, tuple[Fraction, tuple[StakePoolRelay, ...]]]:
@@ -486,21 +495,21 @@ def dec_stake_pool_relays(d: D) -> dict[KeyHash, tuple[Fraction, tuple[StakePool
 # -- CommitteeMembersState (Query/Governance.hs) ------------------------------------
 
 
-def _enc_hot_cred_auth_status(e: Enc, s: HotCredAuthStatus) -> None:
+def _enc_hot_cred_auth_status(e: Encoder, s: HotCredAuthStatus) -> None:
     """``EncCBOR HotCredAuthStatus`` (Governance.hs:57-62): ``Sum`` tags 0-2."""
     from vibe.cardano.ledger.api.state_query import MemberAuthorized, MemberResigned
 
     if isinstance(s, MemberAuthorized):
-        e.list_len(2)
-        e.word(0)
+        e.encode_list_len(2)
+        e.encode_word(0)
         enc_credential(e, s.credential)
     elif isinstance(s, MemberResigned):
-        e.list_len(2)
-        e.word(2)
-        e.strict_maybe(s.anchor, enc_anchor)
+        e.encode_list_len(2)
+        e.encode_word(2)
+        encode_strict_maybe(e, enc_anchor, s.anchor)
     else:
-        e.list_len(1)
-        e.word(1)
+        e.encode_list_len(1)
+        e.encode_word(1)
 
 
 def _dec_hot_cred_auth_status(d: D) -> HotCredAuthStatus:
@@ -525,7 +534,7 @@ def _dec_hot_cred_auth_status(d: D) -> HotCredAuthStatus:
     return decode_record_sum(d, "HotCredAuthStatus", body)
 
 
-def _enc_next_epoch_change(e: Enc, c: NextEpochChange) -> None:
+def _enc_next_epoch_change(e: Encoder, c: NextEpochChange) -> None:
     """``EncCBOR NextEpochChange`` (Governance.hs:82-89): ``Sum`` tags 0-4."""
     from vibe.cardano.ledger.api.state_query import (
         NoChangeExpected,
@@ -536,13 +545,13 @@ def _enc_next_epoch_change(e: Enc, c: NextEpochChange) -> None:
     )
 
     if isinstance(c, TermAdjusted):
-        e.list_len(2)
-        e.word(4)
-        e.word(c.epoch_no)
+        e.encode_list_len(2)
+        e.encode_word(4)
+        e.encode_word(c.epoch_no)
         return
     tags = {ToBeEnacted: 0, ToBeRemoved: 1, NoChangeExpected: 2, ToBeExpired: 3}
-    e.list_len(1)
-    e.word(tags[type(c)])
+    e.encode_list_len(1)
+    e.encode_word(tags[type(c)])
 
 
 def _dec_next_epoch_change(d: D) -> NextEpochChange:
@@ -569,12 +578,12 @@ def _dec_next_epoch_change(d: D) -> NextEpochChange:
     return decode_record_sum(d, "NextEpochChange", body)
 
 
-def _enc_member_state(e: Enc, s: CommitteeMemberState) -> None:
+def _enc_member_state(e: Encoder, s: CommitteeMemberState) -> None:
     """``EncCBOR CommitteeMemberState``: ``Rec`` of 4 (Governance.hs:114-121)."""
-    e.list_len(4)
+    e.encode_list_len(4)
     _enc_hot_cred_auth_status(e, s.cms_hot_cred_auth_status)
-    e.word(int(s.cms_status))  # encodeEnum
-    e.strict_maybe(s.cms_expiration, lambda e, n: e.word(n))
+    e.encode_word(int(s.cms_status))  # encodeEnum
+    encode_strict_maybe(e, lambda e, n: e.encode_word(n), s.cms_expiration)
     _enc_next_epoch_change(e, s.cms_next_epoch_change)
 
 
@@ -592,12 +601,12 @@ def _dec_member_state(d: D) -> CommitteeMemberState:
     return decode_rec_d(d, 4, body)
 
 
-def enc_committee_members_state(e: Enc, s: CommitteeMembersState) -> None:
+def enc_committee_members_state(e: Encoder, s: CommitteeMembersState) -> None:
     """``queryCommitteeMembersState``: ``Rec`` of 3 (Governance.hs:152-159)."""
-    e.list_len(3)
-    e.map_(s.cs_committee, enc_credential, _enc_member_state, key=cred_ord)
-    e.strict_maybe(s.cs_threshold, enc_unit_interval)
-    e.word(s.cs_epoch_no)
+    e.encode_list_len(3)
+    encode_map(e, enc_credential, _enc_member_state, s.cs_committee, key=cred_ord)
+    encode_strict_maybe(e, enc_unit_interval, s.cs_threshold)
+    e.encode_word(s.cs_epoch_no)
 
 
 def dec_committee_members_state(d: D) -> CommitteeMembersState:
@@ -620,25 +629,26 @@ def _either_key(k: Coin | Credential) -> tuple[int, Any]:
     return (0, k.un_coin) if isinstance(k, Coin) else (1, cred_ord(k))
 
 
-def enc_non_myopic_member_rewards(e: Enc, r: QueryResultNonMyopicMemberRewards) -> None:
+def enc_non_myopic_member_rewards(e: Encoder, r: QueryResultNonMyopicMemberRewards) -> None:
     """``EncCBOR QueryResultNonMyopicMemberRewards``: the map itself (Query.hs:848-849).
 
     Keys are ``Either Coin (Credential Staking)`` (``[0, coin]`` / ``[1, cred]``).
     """
 
-    def key(e: Enc, k: Coin | Credential) -> None:
-        e.list_len(2)
+    def key(e: Encoder, k: Coin | Credential) -> None:
+        e.encode_list_len(2)
         if isinstance(k, Coin):
-            e.word(0)
+            e.encode_word(0)
             enc_coin(e, k)
         else:
-            e.word(1)
+            e.encode_word(1)
             enc_credential(e, k)
 
-    e.map_(
-        r.un_non_myopic_member_rewards,
+    encode_map(
+        e,
         key,
-        lambda e, m: e.map_(m, enc_bytes, enc_coin),
+        lambda e, m: encode_map(e, enc_bytes, enc_coin, m),
+        r.un_non_myopic_member_rewards,
         key=_either_key,
     )
 

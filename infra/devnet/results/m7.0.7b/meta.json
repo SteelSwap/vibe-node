@@ -1,0 +1,48 @@
+{
+  "what": "M7.0.7b tip-monitor acceptance (VNODE-643): the short-slot smoke and the 2.5 h long-slot pass of infra/devnet/scripts/tipmon-check.sh, the monitor following every node over N2N chain-sync (the default n2n mode), on the conway profile (k = 5, f = 0.05, 0.1 s slots)",
+  "commit": "738b57708574eb14c6beb5326200d6aa0ab2e0e0",
+  "producer": "two cardano-node 11.2.4 block producers (haskell-node-1, haskell-node-2) in the pinned vibe-node/haskell-oracle:11.2.4 image, and vibe-node as the keyless relay vibe-uv-standin (vibe-devnet-tests image built from the commit above); the monitor is python3 in the vibe-devnet-init toolbox image with packages/vibe-tools/src of the commit above",
+  "image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "haskell_image": "vibe-node/haskell-oracle:11.2.4 (amd64, classic store config digest, infra/haskell-oracle/README.md)",
+  "vibe_images": {
+    "smoke": "vibe-devnet-tests sha256:1273f94b87142c55244e47aa62d1cbc544f00e8e8ee787359ffc154c48bbd69b (revision 738b57708574, built by the long-slot build run, used by the short slot with --require-image-commit)",
+    "run1": "vibe-devnet-tests built from revision 738b57708574 by tipmon-check.sh (control part: sha256:dfb712718179af0630ae577eb426898b18e78fe41d6a8296256115607d32d088)",
+    "run2-partition": "vibe-devnet-tests sha256:9d2e8e1ace738439ff9775f2988b8f52b782aa055323aa515e3453820af6721b (revision 738b57708574, rebuilt by tipmon-check.sh in the long slot)",
+    "run2": "vibe-devnet-tests sha256:e51a77464844560b9dee29ae8968bba343bdc5ad75414fb755d75b3b1bd12054 (revision 738b57708574, rebuilt by tipmon-check.sh in the long slot)"
+  },
+  "toolbox_images": {
+    "smoke": "vibe-devnet-init:11.2.4 sha256:74ecd8ebfc01544ac7e072d98f2a12b3ae51c33c0abffb15ba3a0c3b9546e22b",
+    "run2-partition": "vibe-devnet-init:11.2.4 sha256:b269203e0bfff92f5ecdd5e3a8ef0f71003a3f86763e9eb5e47daaf9aa7b6b35",
+    "run2": "vibe-devnet-init:11.2.4 sha256:7cf546bb9cbbad4f81e050b27e5634614684f0768c01136677b358d96f9dfdfc"
+  },
+  "runs_utc": {
+    "build": "2026-12-28T06:32Z to 06:34Z, long slot",
+    "smoke": "2026-12-28T06:34Z to 06:44Z, short slot",
+    "run1": "2026-12-28T07:08Z to 07:41Z, long slot, stopped after the chain halted",
+    "run2": "2026-12-28T07:43Z to 10:04Z, long slot"
+  },
+  "covers": [
+    "run1-halted.summary.json",
+    "run1-partition.acceptance.json",
+    "run1-partition.events.json",
+    "run1-partition.summary.json",
+    "run1.events.json",
+    "run2-control.summary.json",
+    "run2-freeze.summary.json",
+    "run2-partition-heal.summary.json",
+    "run2-partition.acceptance.json",
+    "run2-partition.events.json",
+    "run2-partition.samples.jsonl.gz",
+    "run2-partition.summary.json",
+    "run2-stop-vibe.summary.json",
+    "run2.acceptance.json",
+    "run2.events.json",
+    "run2.samples.jsonl.gz",
+    "run2.summary.json",
+    "smoke-control.summary.json",
+    "smoke-stop-vibe.summary.json",
+    "smoke.acceptance.json",
+    "smoke.events.json",
+    "smoke.samples.jsonl.gz"
+  ]
+}

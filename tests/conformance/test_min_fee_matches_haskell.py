@@ -213,9 +213,7 @@ def test_the_output_cases_cover_every_kind() -> None:
 # preview
 # ---------------------------------------------------------------------------
 
-PREVIEW_ROWS, PREVIEW_META = (
-    _load(m.PREVIEW_VECTORS) if (m.PREVIEW_VECTORS / "meta.json").exists() else ([], {})
-)
+PREVIEW_ROWS, PREVIEW_META = _load(m.PREVIEW_VECTORS)
 
 
 def test_the_preview_freeze_has_haskell_min_fees() -> None:

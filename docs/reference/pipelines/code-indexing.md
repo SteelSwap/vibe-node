@@ -38,7 +38,36 @@ After processing all pending tags for a repo, the pipeline restores the submodul
 
 The newest release the index must contain is `release_tag = '11.2.4'` for cardano-node; check it with `SELECT DISTINCT release_tag FROM code_tag_manifest WHERE repo = 'cardano-node'`.
 
-That re-run at the 11.2.4 pins has not happened yet: ParadeDB was not running when M7.0.1 merged or at its close-out. It is owned by M7.0.1 (S0b, VNODE-437) and held in the [milestones](../../development/milestones.md#s0s4) held-off table, with the exact commands. A fresh checkout has no tags, so fetch each pinned tag into its indexed checkout before `--pinned`.
+### The index at the 11.2.4 pins (M7.0.1, checked 2026-12-28)
+
+Every indexed pin in `vendor/pins.toml` is in `code_tag_manifest`. Each one is at exactly its pinned commit (`code_chunks.commit_hash`), and every chunk has its embedding. The check below was run read-only against the project's ParadeDB (`docker compose` service `paradedb`) on 2026-12-28:
+
+| repo | release_tag (pin) | `code_tag_manifest` rows | `code_chunks` rows | commit | chunks without an embedding |
+|---|---|---|---|---|---|
+| cardano-node | `11.2.4` | 3,951 | 4,277 | `206291115de9` | 0 |
+| ouroboros-consensus | `release-ouroboros-consensus-5.5.0.0` | 8,545 | 10,036 | `88ae3dbc2038` | 0 |
+| ouroboros-network | `ouroboros-network-2.1.1.0` | 4,603 | 5,055 | `f4bf3dd06655` | 0 |
+| cardano-ledger | `cardano-ledger-conway-1.24.0.2` | 12,235 | 15,829 | `8af7a3a915a2` | 0 |
+| cardano-ledger | `cardano-protocol-0.2.0.3` | 12,234 | 15,828 | `526942ec923c` | 0 |
+| cardano-base | `c42ce806…` (untagged pin) | 1,569 | 2,070 | `c42ce806b7be` | 0 |
+| cardano-base | `cardano-crypto-leios-0.3.0.0` | 1,579 | 2,080 | `242f1ebde40b` | 0 |
+| plutus | `1.71.0.0` | 43,656 | 44,934 | `261766ad1d58` | 0 |
+| formal-ledger-specs | `15b60af6…` (no release) | 226 | 245 | `15b60af624de` | 0 |
+
+```sql
+SELECT repo, release_tag, count(*) FROM code_tag_manifest
+WHERE release_tag IN ('11.2.4', 'release-ouroboros-consensus-5.5.0.0', 'ouroboros-network-2.1.1.0',
+  'cardano-ledger-conway-1.24.0.2', 'cardano-protocol-0.2.0.3', '1.71.0.0',
+  'cardano-crypto-leios-0.3.0.0', 'c42ce806b7be04108982de6b9cedbbd70caab6c2',
+  '15b60af624de190ad6c27841377a31dd227d0ec6')
+GROUP BY repo, release_tag ORDER BY repo;
+-- and, per pin, the commit and the embeddings:
+SELECT repo, release_tag, min(commit_hash), count(DISTINCT commit_hash), count(*),
+       count(*) FILTER (WHERE embedding IS NULL)
+FROM code_chunks WHERE release_tag IN (...) GROUP BY repo, release_tag;
+```
+
+So the re-run this page used to list as owed needs no new ingest: `ingest code` skips tags already in the manifest and reuses embeddings by `content_hash`, and nothing is missing. To check a database of your own, or after a pin bump, fetch each pinned tag into its indexed checkout first, because a fresh checkout has no tags: `git -C vendor/<repo> fetch --no-tags <pin repo URL> refs/tags/<tag>:refs/tags/<tag>`. Then run `docker compose up -d paradedb`, `uv run vibe-node ingest code --pinned` and the query above.
 
 Tag patterns are compiled regex in `packages/vibe-tools/src/vibe/tools/ingest/config.py`. They filter out pre-release tags, component sub-tags, and other noise that would bloat the index without adding value.
 

@@ -47,6 +47,7 @@ from typing import Any
 import cbor2
 import pytest
 
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.consensus import forecast as fc
 from vibe.cardano.consensus.hardfork.cardano.node import cardano_ledger_config
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
@@ -57,7 +58,6 @@ from vibe.cardano.consensus.hardfork.combinator.ledger import hard_fork_summary
 from vibe.cardano.consensus.hardfork.history.epoch_info import summary_to_epoch_info
 from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
 from vibe.cardano.consensus.protocol.praos import PraosLedgerView
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.state_codec import enc_pool_distr
 from vibe.cardano.ledger.eras.conway.rules import tickf as tickf_mod
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
@@ -71,21 +71,11 @@ from vibe.tools.oracle.ledger_view_forecast_vectors import OUT, VECTORS
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
-PENDING = (
-    "ledger-view-forecast vectors not frozen: run "
-    "python -m vibe.tools.oracle.ledger_view_forecast_vectors with the pinned e3 image"
-)
-ROWS: list[dict[str, Any]] = (
-    [json.loads(line) for line in OUT.read_text().splitlines()] if OUT.exists() else []
-)
+ROWS: list[dict[str, Any]] = [json.loads(line) for line in OUT.read_text().splitlines()]
 EPOCH_LENGTH = 500  # the devnet's shelley-genesis epochLength
 CONWAY = 6  # the Cardano HFC era index
 CONWAY_VERSION = nes_codec.CONWAY.version
 EPOCH_BOUNDARY = VECTORS / "ledger/epoch-boundary"
-
-
-def _rows() -> list[Any]:
-    return ROWS or [pytest.param(None, marks=pytest.mark.skip(reason=PENDING))]
 
 
 def _ledger_cfg_and_state(row: dict[str, Any]) -> tuple[Any, Any]:
@@ -138,7 +128,7 @@ def _same_view(view: PraosLedgerView, expected: dict[str, Any]) -> None:
     assert [int(pv.major), pv.minor] == expected["protocol_version"]
 
 
-@pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")
+@pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
 def test_kernel_view_in_the_tips_epoch_equals_haskell(row: dict[str, Any]) -> None:
     """The tip slot and the later in-range slots of its epoch: the whole view."""
     kernel = _kernel(row)
@@ -150,7 +140,7 @@ def test_kernel_view_in_the_tips_epoch_equals_haskell(row: dict[str, Any]) -> No
         _same_view(kernel.ledger_view(v["slot"]), v)
 
 
-@pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")
+@pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
 def test_kernel_view_of_the_next_epoch_has_haskells_pool_distr(row: dict[str, Any]) -> None:
     """A slot of the next epoch: the pool distribution TICKF and NEWEPOCH install.
 
@@ -169,7 +159,7 @@ def test_kernel_view_of_the_next_epoch_has_haskells_pool_distr(row: dict[str, An
         assert ours != tip_pools
 
 
-@pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")
+@pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
 def test_forge_sigma_of_each_devnet_pool_is_haskells(row: dict[str, Any]) -> None:
     """The sigma the forge loop's leader check reads, per devnet pool, is Haskell's.
 
@@ -191,7 +181,7 @@ def test_forge_sigma_of_each_devnet_pool_is_haskells(row: dict[str, Any]) -> Non
     assert checked >= 9
 
 
-@pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")
+@pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
 def test_one_slot_past_max_for_is_outside_the_forecast_range(row: dict[str, Any]) -> None:
     """The library forecast at ``maxFor`` raises Haskell's ``OutsideForecastRange``."""
     kernel = _kernel(row)
@@ -279,13 +269,13 @@ def _next_epoch_forecasts_are(row: dict[str, Any], state: Any, want: bytes) -> i
     for slot in range(first, max_for):
         view = f.forecast_for(slot)
         assert _ours(view) == pools, slot
-        e = Enc(CONWAY_VERSION)
+        e = Encoder(CONWAY_VERSION)
         enc_pool_distr(e, view.plv_pool_distr)
         assert e.result() == want, slot
     return max_for - first
 
 
-@pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")
+@pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
 def test_future_forecast_in_the_next_epoch_is_haskells_post_boundary_pool_distr(
     row: dict[str, Any], tmp_path: Path
 ) -> None:
@@ -319,7 +309,7 @@ def test_future_forecast_in_the_next_epoch_is_haskells_post_boundary_pool_distr(
     assert held is not None and held.era == CONWAY
     nes = held.state.shelley_ledger_state
     assert isinstance(nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state, UndecodedGovState)
-    e = Enc(CONWAY_VERSION)
+    e = Encoder(CONWAY_VERSION)
     enc_pool_distr(e, nes.nes_pd)
     assert e.result() != want  # the pre-boundary nesPd is not the answer
     assert _next_epoch_forecasts_are(row, held.state, want) >= 100
@@ -349,7 +339,7 @@ def _reads_the_set_snapshot(real: Callable[..., Any]) -> Callable[..., Any]:
 
 
 @pytest.mark.parametrize("mutant", [_keeps_pre_boundary_pool_distr, _reads_the_set_snapshot])
-@pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")
+@pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
 def test_post_boundary_forecast_mutants_are_killed(
     row: dict[str, Any], mutant: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -362,7 +352,7 @@ def test_post_boundary_forecast_mutants_are_killed(
         _next_epoch_forecasts_are(row, kernel._held.state, want)
 
 
-@pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")
+@pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
 def test_kernel_interim_past_max_for(row: dict[str, Any]) -> None:
     """Decision D-I2: the kernel has no range exit of its own.
 
@@ -388,7 +378,7 @@ def test_kernel_interim_past_max_for(row: dict[str, Any]) -> None:
                 kernel.ledger_view(slot)
 
 
-@pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")
+@pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
 def test_mithril_boot_reads_the_highest_numbered_ledger_snapshot(
     row: dict[str, Any], tmp_path: Path
 ) -> None:

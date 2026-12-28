@@ -207,10 +207,11 @@ services:
 
   # The tip monitor (m7.0.7, m7.0.7b; vibe.tools.oracle.tipmon) on the toolbox
   # image, plain python3: it follows every node's chain over N2N chain-sync
-  # (the `n2n` method, through each node's tipmon-* network). The `cli` method
-  # (cardano-cli query tip on a node's socket, the data volumes mounted
-  # read-only) and `ping` remain for the m7.0.7 sampled rule. Results go to
-  # the tipmon volume (/out); scripts/tipmon-check.sh copies them out.
+  # (the `n2n` method, through each node's tipmon-* network). The m7.0.7 `cli`
+  # and `ping` methods were removed after the m7.0.7b acceptance pass; the
+  # Haskell sockets stay mounted read-only for scripts/tipmon-capture.sh's
+  # `cardano-cli query tip` cross-check. Results go to the tipmon volume
+  # (/out); scripts/tipmon-check.sh copies them out.
   # TIPMON_NODES, TIPMON_DURATION (seconds; empty = until stopped) and
   # TIPMON_ARGS (extra `run` options) select what it watches.
   tipmon:

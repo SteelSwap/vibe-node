@@ -56,12 +56,10 @@ _HANDLER_JSON = (
 
 
 def _golden() -> dict[str, Any]:
-    if not GOLDEN.exists():
-        pytest.skip(f"{GOLDEN.name} not recorded")
     return json.loads(GOLDEN.read_text())["cases"]
 
 
-CASES: dict[str, Any] = json.loads(GOLDEN.read_text())["cases"] if GOLDEN.exists() else {}
+CASES: dict[str, Any] = json.loads(GOLDEN.read_text())["cases"]
 
 
 # ---------------------------------------------------------------------------
@@ -695,8 +693,6 @@ def startup(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[list[Any], _Recor
 
     import vibe.cardano.node.run as run_module
 
-    if not (DEVNET_ENV / "configuration.yaml").exists():
-        pytest.skip("devnet vectors not present")
     calls: list[Any] = []
     monkeypatch.setattr(run_module, "run_node", calls.append)
     records = _Records()

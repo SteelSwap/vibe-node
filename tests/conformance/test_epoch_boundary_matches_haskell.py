@@ -36,8 +36,8 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.state.snapshots import calculate_pool_distr
 from vibe.cardano.ledger.core.state_codec import enc_pool_distr, enc_pstate, enc_snap_shots
 from vibe.cardano.ledger.eras.conway.rules.new_epoch import new_epoch_boundary_state
@@ -50,7 +50,7 @@ from vibe.cardano.ledger.state_store.store import StateStore
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 VECTORS = Path(__file__).resolve().parent / "vectors/ledger/epoch-boundary"
-META = json.loads((VECTORS / "meta.json").read_text()) if (VECTORS / "meta.json").exists() else {}
+META = json.loads((VECTORS / "meta.json").read_text())
 CASES = {c["name"]: c for c in META.get("cases", [])}
 CONWAY = nes_codec.CONWAY
 
@@ -64,7 +64,7 @@ def _files(name: str) -> dict[str, bytes]:
 
 
 def _bytes(fn: Any, v: Any) -> bytes:
-    e = Enc(CONWAY.version)
+    e = Encoder(CONWAY.version)
     fn(e, v)
     return e.result()
 
@@ -155,8 +155,6 @@ def test_epoch_boundary_on_the_state_store_equals_the_ledger(name: str, tmp_path
 
 
 def test_three_consecutive_boundaries_are_covered() -> None:
-    if not CASES:
-        pytest.skip("epoch-boundary vectors not recorded")
     chain = sorted(
         c["epoch"]
         for c in CASES.values()
@@ -192,8 +190,6 @@ def test_the_mutated_boundaries_are_not_vacuous() -> None:
     vectors exercise retirement, promotion, refunds, the treasury, the ``Word64``
     pot drop and ``calculatePoolDistr``'s filter, not an unchanged pool state.
     """
-    if not any("mutation" in c for c in CASES.values()):
-        pytest.skip("mutated epoch-boundary vectors not recorded")
     # reap: every pool retired; 500 + 300 ADA refunded to one account (pool 2 through
     # its promoted parameters), 200 ADA unclaimed into the treasury; delegations gone;
     # only pool 3's second VRF reference is left.

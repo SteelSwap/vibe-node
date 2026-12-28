@@ -9,9 +9,9 @@ from __future__ import annotations
 import pytest
 
 from vibe.cardano.binary.decoder import decode_full
-from vibe.cardano.binary.decoding import DecoderError
+from vibe.cardano.binary.decoding import DecoderError, Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.rewards import (
     Reward,
@@ -46,7 +46,7 @@ def test_set_from_list_keeps_the_last_equal_element_and_union_is_left_biased() -
 
 
 def _enc(r: Reward) -> bytes:
-    e = Enc(9)
+    e = Encoder(Version(9))
     enc_reward(e, r)
     return e.result()
 

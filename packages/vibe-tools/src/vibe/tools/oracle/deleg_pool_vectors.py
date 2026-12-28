@@ -234,6 +234,7 @@ def signers(specs: Iterable[Sequence[Any]]) -> list[str]:
 
 def enc_cert(e: Any, c: Any) -> None:
     """``EncCBOR ConwayTxCert`` (Conway TxCert.hs): the Conway certificate tags 0-13."""
+    from vibe.cardano.binary.encoder import encode_null_maybe, encode_set
     from vibe.cardano.ledger.core.coin import Coin
     from vibe.cardano.ledger.core.state_codec import (
         enc_account_address,
@@ -256,9 +257,9 @@ def enc_cert(e: Any, c: Any) -> None:
 
     def deleg_tail(d: Any) -> None:
         if isinstance(d, DelegStake):
-            e.bytes_(d.pool_id)
+            e.encode_bytes(d.pool_id)
         elif isinstance(d, DelegStakeVote):
-            e.bytes_(d.pool_id)
+            e.encode_bytes(d.pool_id)
             enc_drep(e, d.drep)
         else:
             enc_drep(e, d.drep)
@@ -270,44 +271,45 @@ def enc_cert(e: Any, c: Any) -> None:
 
     match c:
         case ConwayRegCert(cr, None):
-            e.list_len(2), e.word(0), enc_credential(e, cr)
+            e.encode_list_len(2), e.encode_word(0), enc_credential(e, cr)
         case ConwayRegCert(cr, dep):
-            e.list_len(3), e.word(7), enc_credential(e, cr), enc_coin(e, Coin(dep))
+            e.encode_list_len(3), e.encode_word(7), enc_credential(e, cr), enc_coin(e, Coin(dep))
         case ConwayUnRegCert(cr, None):
-            e.list_len(2), e.word(1), enc_credential(e, cr)
+            e.encode_list_len(2), e.encode_word(1), enc_credential(e, cr)
         case ConwayUnRegCert(cr, dep):
-            e.list_len(3), e.word(8), enc_credential(e, cr), enc_coin(e, Coin(dep))
+            e.encode_list_len(3), e.encode_word(8), enc_credential(e, cr), enc_coin(e, Coin(dep))
         case ConwayDelegCert(cr, d):
             tag = {DelegStake: 2, DelegStakeVote: 10}.get(type(d), 9)
-            e.list_len(4 if tag == 10 else 3), e.word(tag), enc_credential(e, cr)
+            e.encode_list_len(4 if tag == 10 else 3), e.encode_word(tag), enc_credential(e, cr)
             deleg_tail(d)
         case ConwayRegDelegCert(cr, d, dep):
             tag = deleg_tag(d, 11)
-            e.list_len(5 if tag == 13 else 4), e.word(tag), enc_credential(e, cr)
+            e.encode_list_len(5 if tag == 13 else 4), e.encode_word(tag), enc_credential(e, cr)
             deleg_tail(d)
             enc_coin(e, Coin(dep))
         case RegPool(p):
             # [3, poolParams as a group] (encCBORGroup, State/StakePool.hs)
-            e.list_len(10), e.word(3)
-            e.bytes_(p.spp_id), e.bytes_(p.spp_vrf)
+            e.encode_list_len(10), e.encode_word(3)
+            e.encode_bytes(p.spp_id), e.encode_bytes(p.spp_vrf)
             enc_coin(e, p.spp_pledge), enc_coin(e, p.spp_cost)
             enc_unit_interval(e, p.spp_margin)
             enc_account_address(e, p.spp_account_address)
-            e.set_(p.spp_owners, lambda e, k: e.bytes_(k))
-            e.list_len(0)
-            e.null_maybe(p.spp_metadata, enc_pool_metadata)
+            encode_set(e, lambda e, k: e.encode_bytes(k), p.spp_owners)
+            e.encode_list_len(0)
+            encode_null_maybe(e, enc_pool_metadata, p.spp_metadata)
         case RetirePool(pid, ep):
-            e.list_len(3), e.word(4), e.bytes_(pid), e.word(ep)
+            e.encode_list_len(3), e.encode_word(4), e.encode_bytes(pid), e.encode_word(ep)
         case _:
             raise TypeError(c)
 
 
 def cert_bytes(certs: Sequence[Any]) -> list[bytes]:
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
 
     out = []
     for c in certs:
-        e = Enc(11)
+        e = Encoder(Version(11))
         enc_cert(e, c)
         out.append(e.result())
     return out
@@ -352,29 +354,43 @@ def pay_address() -> bytes:
 
 def build_tx(specs: Sequence[Sequence[Any]], cs: Any) -> bytes:
     """``[body, {0: vkey witnesses}, true, null]`` spending the funding output."""
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
 
     deposits, refunds = balance(specs, cs)
     change = FUNDS - FEE - deposits + refunds
     certs = cert_bytes(typed_certs(specs))
-    b = Enc(11)
-    b.map_len(4)
-    b.word(0), b.tag(258), b.list_len(1), b.list_len(2), b.bytes_(FUND_TXID), b.word(0)
-    b.word(1), b.list_len(1), b.list_len(2), b.bytes_(pay_address()), b.word(change)
-    b.word(2), b.word(FEE)
-    b.word(4), b.tag(258), b.list_len(len(certs))
+    b = Encoder(Version(11))
+    b.encode_map_len(4)
+    (
+        b.encode_word(0),
+        b.encode_tag(258),
+        b.encode_list_len(1),
+        b.encode_list_len(2),
+        b.encode_bytes(FUND_TXID),
+        b.encode_word(0),
+    )
+    (
+        b.encode_word(1),
+        b.encode_list_len(1),
+        b.encode_list_len(2),
+        b.encode_bytes(pay_address()),
+        b.encode_word(change),
+    )
+    b.encode_word(2), b.encode_word(FEE)
+    b.encode_word(4), b.encode_tag(258), b.encode_list_len(len(certs))
     for c in certs:
-        b.raw(c)
+        b.encode_pre_encoded(c)
     body = b.result()
     txid = hashlib.blake2b(body, digest_size=32).digest()
     names = signers(specs)
-    t = Enc(11)
-    t.list_len(4)
-    t.raw(body)
-    t.map_len(1), t.word(0), t.tag(258), t.list_len(len(names))
+    t = Encoder(Version(11))
+    t.encode_list_len(4)
+    t.encode_pre_encoded(body)
+    t.encode_map_len(1), t.encode_word(0), t.encode_tag(258), t.encode_list_len(len(names))
     for n in names:
-        t.list_len(2), t.bytes_(vkey(n)), t.bytes_(sign(n, txid))
-    t.bool_(True), t.null()
+        t.encode_list_len(2), t.encode_bytes(vkey(n)), t.encode_bytes(sign(n, txid))
+    t.encode_bool(True), t.encode_null()
     return t.result()
 
 

@@ -39,6 +39,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from vibe.cardano.binary.decoder import VersionedDecoder, enforce_size
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.consensus import forecast as fc
 from vibe.cardano.consensus.hardfork.cardano.node import cardano_ledger_config
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
@@ -56,7 +57,6 @@ from vibe.cardano.consensus.shelley.ledger import (
     ShelleyLedgerState,
     TickedShelleyLedgerState,
 )
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import NEUTRAL_NONCE, UnitInterval
 from vibe.cardano.ledger.core.keys import GenDelegs
 from vibe.cardano.ledger.core.state_codec import enc_pool_distr
@@ -84,15 +84,9 @@ CONWAY = 6  # CardanoEras index
 CONWAY_VERSION = 9  # eraProtVerLow @ConwayEra: what the oracle's digests encode with
 
 
-def _read(path: Path) -> bytes:
-    if not path.exists():
-        pytest.skip(f"not checked out: {path.relative_to(ROOT)}")
-    return path.read_bytes()
-
-
 def _devnet_ledger() -> ShelleyLedgerState:
     """The Conway ``ShelleyLedgerState`` of the snapshot's ``ExtLedgerState``."""
-    d = VersionedDecoder(_read(DEVNET_STATE), 2)
+    d = VersionedDecoder(DEVNET_STATE.read_bytes(), 2)
     enforce_size(d, "snapshot", 2)
     assert d.decode_word8() == 1
     enforce_size(d, "ExtLedgerState", 3)
@@ -108,7 +102,7 @@ def _conway_config() -> ShelleyLedgerConfig:
 
 
 def _digests(key: str) -> dict[str, Any]:
-    return json.loads(_read(APPLY_TX_META))[key]
+    return json.loads(APPLY_TX_META.read_bytes())[key]
 
 
 def _within_epoch_tick(st: ShelleyLedgerState) -> TickedShelleyLedgerState:
@@ -125,7 +119,7 @@ def _within_epoch_tick(st: ShelleyLedgerState) -> TickedShelleyLedgerState:
 
 
 def _pool_distr_bytes(view: PraosLedgerView) -> bytes:
-    e = Enc(CONWAY_VERSION)
+    e = Encoder(CONWAY_VERSION)
     enc_pool_distr(e, view.plv_pool_distr)
     return e.result()
 
@@ -220,7 +214,7 @@ def _haskell_stability_window() -> int:
     """The Conway era's safe zone in Haskell's summary of the 1349 snapshot."""
     row = next(
         json.loads(line)
-        for line in _read(SUMMARY).decode().splitlines()
+        for line in SUMMARY.read_bytes().decode().splitlines()
         if json.loads(line)["name"] == "devnet-1349"
     )
     summary = decode_interpreter(bytes.fromhex(row["interpreter_cbor"]), 8).summary

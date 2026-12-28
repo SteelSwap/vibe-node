@@ -70,14 +70,13 @@ TOOLBOX = Path(__file__).parent / "toolbox" / "recorded"
 
 
 def _load(name: str) -> dict:
-    path = VECTORS / name
-    return json.loads(path.read_text()) if path.exists() else {}
+    return json.loads((VECTORS / name).read_text())
 
 
 VIBE = _load("n2c_cli_vibe.json")
 HASKELL = _load("n2c_cli_haskell.json")  # frozen from the pinned amd64 devnet-init build
-VIBE_CASES = {c["label"]: c for c in VIBE.get("cases", [])}
-HASKELL_CASES = {c["label"]: c for c in HASKELL.get("cases", [])}
+VIBE_CASES = {c["label"]: c for c in VIBE["cases"]}
+HASKELL_CASES = {c["label"]: c for c in HASKELL["cases"]}
 RAW_ROWS = {
     r["label"]: r
     for r in (
@@ -87,11 +86,6 @@ RAW_ROWS = {
     )
 }
 
-needs_vibe = pytest.mark.skipif(
-    not VIBE_CASES,
-    reason="no n2c_cli_vibe vectors: run tests/conformance/network_oracle/capture_n2c_cli.py "
-    "under the docker lock",
-)
 LABELS = list(capture.CASES)
 #: The command whose LocalStateQuery part is not compared (m7.8.12/13): the
 #: vibe half runs with no ledger, so only the handshake of its first connection
@@ -209,7 +203,6 @@ def test_tx_envelope_is_the_toolboxs() -> None:
 # ---------------------------------------------------------------------------
 
 
-@needs_vibe
 def test_vibe_capture_is_cardano_cli_11_2_4() -> None:
     assert NODE_GIT_REV in VIBE["cardano_cli_version"]
     assert CLI_VERSION in VIBE["cardano_cli_version"]
@@ -220,7 +213,6 @@ def test_vibe_capture_is_cardano_cli_11_2_4() -> None:
         assert len(case["connections"]) == 1, case["label"]
 
 
-@needs_vibe
 @pytest.mark.parametrize("label", LABELS)
 def test_cli_proposal_is_the_one_version_table(label: str) -> None:
     """cardano-cli proposes ``NodeToClientV_23`` only, on the initiator direction.
@@ -235,7 +227,6 @@ def test_cli_proposal_is_the_one_version_table(label: str) -> None:
     assert bytes.fromhex(cli["payload_hex"]) == _proposal(*PROPOSED[label])
 
 
-@needs_vibe
 @pytest.mark.parametrize("label", sorted(RAW_ROW_OF))
 def test_vibe_wire_reply_is_the_11_2_4_nodes(label: str) -> None:
     """The same Haskell-written proposal got the same bytes from a live 11.2.4 node."""
@@ -246,7 +237,6 @@ def test_vibe_wire_reply_is_the_11_2_4_nodes(label: str) -> None:
     assert reply.hex() == row["reply_hex"]
 
 
-@needs_vibe
 @pytest.mark.parametrize("label", ["query-tip-wrong-magic", "submit-wrong-magic"])
 def test_vibe_wire_refusal_for_magic_43(label: str) -> None:
     """No raw row proposes magic 43: the bytes are transcribed from Version.hs and Codec.hs."""
@@ -254,7 +244,6 @@ def test_vibe_wire_refusal_for_magic_43(label: str) -> None:
     assert reply == _refused(43, False)
 
 
-@needs_vibe
 @pytest.mark.parametrize("label", LABELS)
 def test_vibe_reply_is_one_responder_sdu(label: str) -> None:
     """The reply is one SDU on mini-protocol 0 with the responder bit set.
@@ -267,7 +256,6 @@ def test_vibe_reply_is_one_responder_sdu(label: str) -> None:
     assert server["initiator_dir"] is False
 
 
-@needs_vibe
 @pytest.mark.parametrize("label", LABELS)
 def test_pure_server_gives_the_recorded_reply(label: str) -> None:
     """The pure server, fed the recorded cardano-cli proposal, writes the recorded reply.
@@ -280,7 +268,6 @@ def test_pure_server_gives_the_recorded_reply(label: str) -> None:
         assert _wire(HASKELL_CASES[label])[1] == reply
 
 
-@needs_vibe
 def test_haskell_client_decodes_vibes_query_reply() -> None:
     """``MsgQueryReply`` printed by ``LogNodeToClientVersionData`` in ``WithHost``.
 
@@ -302,7 +289,6 @@ def test_haskell_client_decodes_vibes_query_reply() -> None:
     assert t["stdout"] == host + "NodeToClientV_23 NetworkMagic 42 False\n"
 
 
-@needs_vibe
 def test_haskell_client_accepts_vibes_accept() -> None:
     """Haskell's client re-checked vibe's ``MsgAcceptVersion`` and agreed V23.
 
@@ -324,7 +310,6 @@ def test_haskell_client_accepts_vibes_accept() -> None:
     assert conn["closed_by"] == "client"
 
 
-@needs_vibe
 @pytest.mark.parametrize("label", ["ping-query-wrong-magic", "ping-handshake-wrong-magic"])
 def test_haskell_client_reads_vibes_refusal(label: str) -> None:
     """A decoded ``MsgRefuse``: the handshake RTT is logged, then ``HandshakeException``.
@@ -343,7 +328,6 @@ def test_haskell_client_reads_vibes_refusal(label: str) -> None:
     assert conn["closed_by"] == "server"
 
 
-@needs_vibe
 def test_refusal_text_is_local_then_remote() -> None:
     """``acceptableVersion local remote``: the node's data before ``/=`` (Version.hs:130-132)."""
     stderr = VIBE_CASES["query-tip-wrong-magic"]["stderr"]
@@ -354,7 +338,6 @@ def test_refusal_text_is_local_then_remote() -> None:
     assert "NetworkMagic 42" in local and "NetworkMagic 43" in remote
 
 
-@needs_vibe
 def test_submit_refusal_matches_toolbox_recording() -> None:
     """Byte for byte what the same cardano-cli printed against an 11.2.4 node.
 
@@ -369,7 +352,6 @@ def test_submit_refusal_matches_toolbox_recording() -> None:
     assert is_ledger_rejection(case["stderr"]) is False
 
 
-@needs_vibe
 def test_query_tip_handshake_is_accepted() -> None:
     """``query tip`` agreed V23 and went on to LocalStateQuery (mini-protocol 7).
 
@@ -618,7 +600,6 @@ def _encode_sdus(sdus: list[dict], who: str) -> bytes:
     )
 
 
-@needs_vibe
 @pytest.mark.parametrize("label", LABELS)
 def test_both_recorders_give_the_frozen_rows(label: str) -> None:
     """The row format is the capture script's, whichever recorder saw the bytes.

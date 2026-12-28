@@ -19,6 +19,8 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import decode_full
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.ledger.api import query_codec as q
 from vibe.cardano.ledger.eras.shelley import pool_rank as pr
 from vibe.cardano.ledger.eras.shelley.ledger_state import encode_new_epoch_state
@@ -219,7 +221,7 @@ def test_stake_distribution2_mutants_disagree_with_haskell(mutant: str) -> None:
 
     differ = 0
     for built, stored in _SD2:
-        e = cases.Enc(11)
+        e = Encoder(Version(11))
         enc_pool_distr(e, run(_supply(stored), BUILT.states[built.state]))
         differ += e.result().hex() != stored["answer"]
     assert differ > 0, f"mutant {mutant} agrees with Haskell on every case"

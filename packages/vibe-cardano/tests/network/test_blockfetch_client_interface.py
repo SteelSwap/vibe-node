@@ -303,26 +303,34 @@ def test_block_fetch_size_and_block_matches_header_use_hwt_header() -> None:
 
 
 def test_default_chain_db_view_reads_the_chain_db() -> None:
-    """``defaultChainDbView`` (CI:74-84): each field is the ChainDB's; the Peras snapshot is empty."""
+    """``defaultChainDbView`` (CI:74-84): each field is the ChainDB's; the Peras snapshot is empty.
+
+    The three ``cdbChain`` readers get the decision loop's own transaction (m7.6.9c's
+    ``TVar`` readers); ``getIsFetched`` and ``getChainSelStarvation`` take none.
+    """
 
     class FakeChainDb:
         def __init__(self) -> None:
             self.calls: list[str] = []
+            self.txs: list[Any] = []
 
-        def get_current_chain(self) -> str:
+        def get_current_chain(self, tx: Any) -> str:
             self.calls.append("get_current_chain")
+            self.txs.append(tx)
             return "chain"
 
-        def get_current_chain_with_time(self) -> str:
+        def get_current_chain_with_time(self, tx: Any) -> str:
             self.calls.append("get_current_chain_with_time")
+            self.txs.append(tx)
             return "chain_with_time"
 
         def get_is_fetched(self) -> str:
             self.calls.append("get_is_fetched")
             return "is_fetched"
 
-        def get_max_slot_no(self) -> int:
+        def get_max_slot_no(self, tx: Any) -> int:
             self.calls.append("get_max_slot_no")
+            self.txs.append(tx)
             return 9
 
         async def add_block_async(self, punish: Any, blk: Any) -> str:
@@ -334,8 +342,10 @@ def test_default_chain_db_view_reads_the_chain_db() -> None:
 
     db = FakeChainDb()
     v = default_chain_db_view(db)
+    seen: list[Any] = []
     got = atomically(
         lambda tx: (
+            seen.append(tx),
             v.get_current_chain(tx),
             v.get_current_chain_with_time(tx),
             v.get_is_fetched(tx),
@@ -343,8 +353,9 @@ def test_default_chain_db_view_reads_the_chain_db() -> None:
             v.get_chain_sel_starvation(tx),
             v.get_peras_weight_snapshot(tx),
         )
-    )
+    )[1:]
     assert got[:5] == ("chain", "chain_with_time", "is_fetched", 9, "starvation")
+    assert len(db.txs) == 3 and all(t is seen[-1] for t in db.txs)
     assert got[5] is EMPTY_PERAS_WEIGHT_SNAPSHOT
     assert dict(got[5].forget_fingerprint) == {} and got[5].get_fingerprint == 0
     assert v.add_block_async == db.add_block_async
