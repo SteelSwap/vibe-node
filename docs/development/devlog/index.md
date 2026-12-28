@@ -8,6 +8,10 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-28 — The mux owns its runs, and hands back what they did not read](2026-12-28-m7-7-4d-mux-job-pool-pushback.md)** (M7.7.4d, M7.8.1, VNODE-460)
+    - Each mini-protocol run is a job of the mux's pool (`runMiniProtocol`, `withJobPool`): a throw fails the mux, the mux's end cancels the rest
+    - At a clean end the run's trailing bytes go back to the front of the ingress queue (`pushBackIngressQueue`), so `82 02 00` and `81 03 ff ff` close the connection as on a Haskell node
+    - The end-of-run `UnexpectedIngress` check for `StartEagerly` directions, ready for the initiators
 - **[2026-12-28 — The whole UTxO, a chunk at a time, off the event loop](2026-12-28-m7-8-13c-lsq-traverse-worker.md)** (M7.8.13c, VNODE-556)
     - `GetUTxOWhole`, `GetUTxOByAddress` and `GetCBOR` of either: Haskell's range-read loop through the forker, `anachrony` for an earlier era
     - Answered in a worker thread of the run's registry; the worker ends before the forker closes when the connection drops
