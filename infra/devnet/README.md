@@ -185,6 +185,15 @@ infra/devnet/devnet-run --purpose "m7.7.4b N2N both ways" --duration 95m \
 infra/devnet/devnet-run --purpose "m7.7.8 chain-sync client pcap" --duration 20m \
     -- infra/devnet/scripts/chainsync_pcap.sh
 
+# The M7.7.2 part 1 (NET-2) SDU pcap: a passive battery step beside the N2N
+# soak (see "SDU pcap"); it starts, stops or recreates no service.
+# Re-judge a step folder's capture by hand (no docker):
+DEVNET_LOG_DIR=<step folder> PROJECT=vibe-devnet-x infra/devnet/scripts/sdu_pcap.sh --judge
+# The same capture beside N1's tx load, judged for M7.7.6 (NET-18): the
+# mini-protocol 4 messages both ways (see "Mini-protocol 4 pcap"). Its
+# re-judge runs the judge in the devnet-tests image (docker run, no network):
+DEVNET_LOG_DIR=<step folder> PROJECT=vibe-devnet-x JUDGE=mp4 infra/devnet/scripts/sdu_pcap.sh --judge
+
 # The M7.2.11b metrics scrape (PrometheusSimple on 127.0.0.1:12798 in every
 # node's container; Mem.resident against the process's RSS around each scrape,
 # for haskell-node-1 and vibe-node):
@@ -1749,6 +1758,114 @@ printed as a base64 tar between `=== CAPTURE-TAR-BEGIN` and
 are a prefix of its own; `facts.json` itself is not frozen: the adopt copies
 these into `capture.meta.json` and `chain.meta.json`. No key leaves the run.
 
+## SDU pcap (`sdu_pcap.sh`, M7.7.2 part 1)
+
+`scripts/sdu_pcap.sh` checks vibe-node's egress SDU framing to a Haskell
+11.2.4 node (NET-2, part 1; the message over 65,535 bytes is part 2). It is a
+passive battery step that runs in the same group as the N2N soak
+(`n2n_both_ways.sh`). Its tcpdump sidecar is the one in `chainsync_pcap.sh`
+(`vibe-devnet-tcpdump:local`, `--rm`, `NET_RAW` and `NET_ADMIN` only, in
+`haskell-node-1`'s network namespace), but this step does not stop
+`haskell-node-2`. It calls only `docker ps`, `inspect`, `image inspect`, a
+`build` of the sidecar image if it is missing, and `run`/`stop` of its own
+sidecar `<project>-sdupcap`.
+
+| Switch | Default | What it does |
+|---|---|---|
+| (none) | | capture, then judge |
+| `--capture-only` | | capture only; `pass` once `sdu.pcap` is written |
+| `--judge` | | judge the `sdu.pcap` already in `DEVNET_LOG_DIR` again (no docker) |
+| `--build-image` | | build the sidecar image if it is missing. Run this in a setup step, so the capture starts before `vibe-relay` dials |
+| `CAPTURE_S` | 4800 | the longest capture: the soak's `DURATION` of 4500 plus its setup |
+| `UNTIL_STEP` | | stop as soon as the battery step with this name has written its `summary.json` (`$BATTERY_DIR/NN-<name>/`) |
+| `VIBE_SERVICE`, `HS_SERVICE`, `SKIP_SERVICE` | `vibe-relay`, `haskell-node-1`, `haskell-node-2` | the checked sender, the receiver whose namespace is captured, and the peer whose traffic is left out |
+| `PEER_PORT` | 3001 | the receiver's N2N port |
+| `REQUIRE_FULL_SDU` | 1 | with 0, a capture with no 12,288-byte SDU passes, and the count is still reported |
+
+The capture keeps `tcp port 3001 and not host <haskell-node-2>`. The judge is
+`tests/conformance/network_oracle/pcap_sdus.py --src-host <vibe-relay>
+--dst-host <haskell-node-1> --dst-port 3001 --summary`. It splits the
+segments per TCP connection, and a SYN starts a new connection, so redials and
+both dial directions are counted separately. It walks only the connections
+whose SYN is in the capture, each up to its first missing segment, with
+`decodeSDUHeader`'s rules (network-mux `Codec.hs`:70-99). The verdict:
+
+- **fail**: any zero-length SDU, or any SDU over 12,288 bytes (`Bearer.hs`:86);
+- **void**: no connection opened inside the capture, no SDU, the capture
+  could not be read, or, with `REQUIRE_FULL_SDU=1`, no SDU of exactly 12,288
+  bytes. Only a message over the SDU size produces one; the soak carries no
+  transaction load, so its blocks may all be smaller;
+- **pass**: otherwise.
+
+Exit codes: 0 pass, 1 fail, 2 void. A run that ends before a verdict (a
+failed image build or `docker run`, a judge crash, a signal) stops the sidecar
+and writes a void summary, `setup error: exit N before a verdict`, with exit 2,
+so the runner never sees a missing summary. Each run first removes the
+folder's old `summary.json`, so a `--judge` re-run never leaves an earlier
+verdict standing.
+
+The step folder gets these files:
+
+- `sdu.pcap`: the raw capture. It holds container addresses, so it never leaves the devnet host. tcpdump writes it as root.
+- `sdu_hosts.env`: the two addresses.
+- `sdus.json`: the per-connection report.
+- `summary.json`: carries no addresses.
+- `marks.json`: `CAPTURE_START` and `CAPTURE_END`.
+
+`tests/conformance/network_oracle/test_pcap_sdus_filter.py` tests the
+filter on synthetic pcaps, and tests the step against a fake `docker`.
+
+### Mini-protocol 4 pcap (`JUDGE=mp4`, M7.7.6, NET-18)
+
+NET-18: the preview host logged tx-submission decode failures on 44- and
+84-byte messages from Haskell peers. Those are the sizes of a `MsgReplyTxIds`
+with one or two Conway `GenTxId`s and a transaction size of 256 to 65,535
+bytes. `sdu_pcap.sh` with `JUDGE=mp4` checks that on the wire. It runs as a
+passive step beside N1's tx-load step, with `UNTIL_STEP` set to the load
+step's name. The load submits to `haskell-node-1`, and its tx-submission
+outbound offers the transactions to `vibe-relay`'s inbound. The capture is
+the one above. The judge is
+`tests/conformance/network_oracle/pcap_mp4.py --vibe-host <vibe-relay>
+--haskell-host <haskell-node-1> --port 3001 --summary`, and it differs from
+the SDU judge in four ways:
+
+- It reads both directions of every connection between the two hosts that
+  has one end on port 3001.
+- It also reads the connections that were already open when the capture
+  started, since they have been up since the soak. Such a stream starts at
+  the first offset, within one SDU's length, from which every SDU header to
+  the end has an N2N mini-protocol number (`NodeToNode.hs`:542-560) and a
+  length of 1 to 12,288 bytes. A channel joined mid-stream starts at its first
+  SDU from which a whole message decodes.
+- It joins the mini-protocol 4 payloads per sender and mux direction (the
+  header's mode bit) and splits them into CBOR items.
+- It decodes each item with vibe's port of consensus's `cTxSubmission2Codec`
+  (`cardano_codec_tx_submission2`).
+
+The verdict:
+
+- **fail**: a mini-protocol 4 item is not well-formed CBOR or does not
+  decode, or a 44- or 84-byte message from `haskell-node-1` is not a
+  `MsgReplyTxIds` with one or two Conway `GenTxId`s (NET-18's hypothesis
+  is refuted);
+- **void**: no mini-protocol 4 message between the two hosts, no
+  `MsgReplyTxIds` with a txid from `haskell-node-1` (the load never reached
+  vibe), no 44-byte message from `haskell-node-1`, an unreadable capture,
+  or no `TESTS_IMAGE`;
+- **pass**: otherwise. The reason counts each NET-18 shape seen.
+
+| Switch | Default | What it does |
+|---|---|---|
+| `JUDGE` | `sdu` | `mp4` selects this judge |
+| `TESTS_IMAGE` | `vibe-devnet-tests:${VIBE_DEVNET_IMAGE_TAG:-local}` | the image the judge runs in (`--network none`, as the calling user), because it needs vibe's codec. In this mode `--judge` also calls docker |
+
+The step folder gets `sdu.pcap`, `sdu_hosts.env`, `summary.json` and
+`marks.json` as above, and `mp4.json` in place of `sdus.json`. `mp4.json`
+holds the per-channel message kinds, the NET-18 shapes, and the first 20
+failures with their hex (no addresses). The judge walks each stream only up to
+its first missing segment. `tests/conformance/network_oracle/test_pcap_mp4.py`
+tests the judge on synthetic pcaps and the mode against a fake `docker`.
+
 ## Files
 
 | Path | What it is |
@@ -1761,6 +1878,7 @@ these into `capture.meta.json` and `chain.meta.json`. No key leaves the run.
 | `scripts/init_env.py` | `create-env` plus the profile patches and topology rewrite |
 | `scripts/smoke.sh` | the acceptance smoke check |
 | `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
+| `scripts/sdu_pcap.sh` | the M7.7.2 part 1 SDU pcap: a passive tcpdump sidecar beside the N2N soak and its `pcap_sdus.py` judge (see "SDU pcap"); with `JUDGE=mp4`, the M7.7.6 NET-18 capture beside the tx load and its `pcap_mp4.py` judge |
 | `scripts/hardfork_pv11.sh`, `scripts/hardfork_pv11_store.py` | the M7.0.12 PV 10 to 11 `HardForkInitiation` scenario and its ledger store step |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
 | `scripts/probe_tip.py` | a stdlib N2N client that prints each node's tip (chain-sync `FindIntersect`) |
