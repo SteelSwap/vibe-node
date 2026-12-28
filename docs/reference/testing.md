@@ -424,8 +424,21 @@ nothing if a working build is present and fails unless
 
 The Plutus crypto builtins live in the uplc fork (`vendor/uplc`), which brings
 its own bindings: python-secp256k1-cardano over a system libsecp256k1, pyblst
-(blst compiled into the wheel) and PyNaCl (libsodium bundled). Only
+(blst compiled into the extension) and PyNaCl (libsodium bundled). Only
 libsecp256k1 has to be installed separately.
+
+- **pyblst builds from source.** cardano-node 11.2.4 links blst **0.3.15**
+  (tag `v0.3.15`, commit `6d960cd0`, portable build, iohk-nix
+  `overlays/crypto/libblst.nix`); PyPI's pyblst 0.3.15 compiles in blst
+  0.3.16. The uplc fork therefore pins the theeldermillenial/pyblst fork
+  (`pyblst==0.3.15+blst.0.3.15`, a git source in `vendor/uplc/pyproject.toml`,
+  theeldermillenial/uplc#24), which compiles that commit in. The fork has no
+  wheels, so `uv sync` builds it with maturin and needs a Rust toolchain
+  (`cargo`) and git; the GitHub runners and the node images
+  (`infra/devnet/Dockerfile.vibe-node`, `infra/preview-sync/Dockerfile.preview-sync`)
+  have both. `uplc.crypto_libs.BLST_VERSION` reports the blst it was built
+  with (`"0.3.15"`); the local version label makes an install that cannot use
+  the fork fail rather than fall back to PyPI's pyblst.
 
 - **Version.** cardano-node 11.2.4 links libsecp256k1 **0.3.2** (tag `v0.3.2`,
   commit `acf5c55a`, built by its iohk-nix pin). The fork's
