@@ -44,8 +44,13 @@ throw it into the loop's thread and end every connection on it. When the
 connection goes down while the thread runs, the server's cancellation
 cancels the thread and waits for it to end before it propagates, and the
 registry then closes the forker, so the forker is never closed under a
-running read. Every other query (``QFNoTables``, ``QFLookupTables`` and the
-four top-level ones) is O(1) or O(keys) and stays on the loop. Gap entry
+running read. The ``MsgResult`` of such a query, the whole UTxO or a
+traversal's share of it, is O(UTxO) to encode too, so the server's ``SendMsgResult`` carries
+``encode_in``: the peer runs its codec's ``encode f (MsgResult result)`` in
+another thread of the registry, labelled :data:`ENCODE_THREAD_LABEL`, and
+sends the bytes from the loop, the same bytes the loop would have written. A
+connection that goes down meanwhile cancels that thread the same way. Every
+other query (``QFNoTables``, ``QFLookupTables`` and the four top-level ones) is O(1) or O(keys) and stays on the loop. Gap entry
 "LocalStateQuery answers the traversing queries on a worker thread".
 
 Implementation module (plan module 8.12, parts b and c). The N2C listener
@@ -81,6 +86,7 @@ from vibe.cardano.network.node_to_client.local_state_query.type import (
 from vibe.cardano.storage.ledger_db import api as ldb
 
 __all__ = [
+    "ENCODE_THREAD_LABEL",
     "QUERY_THREAD_LABEL",
     "GetView",
     "chain_db_get_view",
@@ -95,6 +101,10 @@ type GetView = Callable[[Target], ldb.GetForkerError | tuple[Any, ldb.ReadOnlyFo
 #: The label of the thread a traversing query's ``answerQuery`` runs in; Haskell
 #: labels the server's thread ``LocalStateQueryServer`` (NodeToClient.hs:471-472).
 QUERY_THREAD_LABEL = "LocalStateQueryServer.answerQuery"
+
+#: The label of the thread a traversing query's ``MsgResult`` is encoded in
+#: (``SendMsgResult.encode_in``); vibe-only, as :data:`QUERY_THREAD_LABEL`.
+ENCODE_THREAD_LABEL = "LocalStateQueryServer.encodeResult"
 
 
 def traverses_tables(query: Any) -> bool:
@@ -165,6 +175,11 @@ def local_state_query_server(
     async def done() -> None:
         return None
 
+    async def encode_result_in_worker(encode: Callable[[], bytes]) -> bytes:
+        # vibe-only: the peer's ``encode f (MsgResult result)`` of a traversing
+        # query, O(UTxO), in a thread of the run's registry (module docstring).
+        return await call_in_registry_thread(registry, ENCODE_THREAD_LABEL, encode)
+
     async def handle_acquire(target: Target) -> ServerStAcquiring[None]:
         e_forker = get_view(target)
         if isinstance(e_forker, (ldb.PointTooOld, ldb.PointNotOnChain)):
@@ -181,9 +196,8 @@ def local_state_query_server(
                 result = await call_in_registry_thread(
                     registry, QUERY_THREAD_LABEL, lambda: answer_query(cfg, forker, query)
                 )
-            else:
-                result = answer_query(cfg, forker, query)
-            return SendMsgResult(result, acquired(rk, forker))
+                return SendMsgResult(result, acquired(rk, forker), encode_result_in_worker)
+            return SendMsgResult(answer_query(cfg, forker, query), acquired(rk, forker))
 
         async def re_acquire(target: Target) -> ServerStAcquiring[None]:
             close()

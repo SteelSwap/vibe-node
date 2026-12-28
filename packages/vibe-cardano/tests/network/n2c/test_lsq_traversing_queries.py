@@ -26,7 +26,9 @@ The worker thread is vibe-only (gap entry "LocalStateQuery answers the
 traversing queries on a worker thread"): Haskell answers in the connection's
 own thread. These tests pin what the worker must preserve: the reply, an
 exception ending the run with that exception, and the forker closed only after
-the worker ended when the connection goes down mid-query.
+the worker ended when the connection goes down mid-query. The ``MsgResult`` of
+a traversing query is encoded on a worker thread too, and the peer sends the
+same bytes the loop would have encoded.
 """
 
 from __future__ import annotations
@@ -60,6 +62,9 @@ from vibe.cardano.consensus.shelley.query_result import encode_shelley_result
 from vibe.cardano.consensus.shelley.snapshot_codec import decode_snapshot_tables
 from vibe.cardano.ledger.core.address import decode_addr
 from vibe.cardano.ledger.core.state.utxo import UTxO
+from vibe.cardano.network.node_to_client.local_state_query import codec as lsq_codec
+from vibe.cardano.network.node_to_client.local_state_query import server as ns
+from vibe.cardano.network.node_to_client.local_state_query import type as lsq
 from vibe.cardano.network.node_to_client.local_state_query.type import VolatileTip
 from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.storage.ledger_db import api as ldb
@@ -366,3 +371,164 @@ def test_a_closed_connection_cancels_the_worker_before_the_forker_closes() -> No
     asyncio.run(main())
     assert frk.events == ["enter", "exit", "close"]
     assert not frk.gate.is_set()
+
+
+# ---------------------------------------------------------------------------
+# C. The MsgResult of a traversing query is encoded on a worker thread too
+# ---------------------------------------------------------------------------
+
+
+class _GatedEncode:
+    """A result encoder that waits for ``gate`` and records the thread it runs in.
+
+    Run on ``loop_thread`` for a traversing answer, it fails at once instead of
+    waiting: a gate the loop's own test code must open would never open.
+    """
+
+    def __init__(self) -> None:
+        self.gate = threading.Event()
+        self.entered = threading.Event()
+        self.threads: list[str] = []
+        self.events: list[str] = []
+        self.loop_thread: str | None = None
+
+    def __call__(self, _query: Any, result: Any) -> bytes:
+        self.threads.append(threading.current_thread().name)
+        if isinstance(result, UTxO) and not self.gate.is_set():
+            self._wait_at_gate()  # the traversing query's answer, before the test opens the gate
+        body = repr(sorted(result.un_utxo.items()) if isinstance(result, UTxO) else result)
+        return b"\x59" + len(body).to_bytes(2, "big") + body.encode()  # a CBOR byte string
+
+    def _wait_at_gate(self) -> None:
+        self.events.append("enter")
+        self.entered.set()
+        if threading.current_thread().name == self.loop_thread:
+            raise AssertionError("the traversing result was encoded on the event loop")
+        try:
+            deadline = time.monotonic() + GATE_TIMEOUT_S
+            while not self.gate.wait(0.01):  # short waits: a cancel lands between them
+                if time.monotonic() > deadline:
+                    raise TimeoutError("the gate was never opened")
+        finally:
+            self.events.append("exit")
+
+
+def _query_codec(enc: _GatedEncode) -> lsq_codec.LocalStateQueryCodec[Any, Any, Any]:
+    """A codec whose one query is ``GetUTxOWhole`` (``[0]``) or ``GetChainBlockNo`` (``[1]``)."""
+
+    def no_point(*_: Any) -> Any:
+        raise AssertionError("no point is sent")
+
+    def dec_query(d: Any) -> Any:
+        assert d.decode_list_len() == 1
+        return _whole() if d.decode_word() == 0 else q.GetChainBlockNo()
+
+    def enc_query(query: Any) -> bytes:
+        return b"\x81\x00" if cs.traverses_tables(query) else b"\x81\x01"
+
+    return lsq_codec.codec_local_state_query(
+        lsq.LocalStateQueryVersion.LocalStateQuery_V2,
+        no_point,
+        no_point,
+        enc_query,
+        dec_query,
+        enc,
+        no_point,
+    )
+
+
+class _Pipe:
+    """One direction of an in-memory channel: ``send`` puts, ``recv`` takes."""
+
+    def __init__(self) -> None:
+        self.q: asyncio.Queue[bytes] = asyncio.Queue()
+
+    async def send(self, data: bytes) -> None:
+        await self.q.put(data)
+
+    async def recv(self) -> bytes:
+        return await self.q.get()
+
+
+class _End:
+    def __init__(self, out: _Pipe, inp: _Pipe) -> None:
+        self.out, self.inp = out, inp
+
+    async def send(self, data: bytes) -> None:
+        await self.out.send(data)
+
+    async def recv(self) -> bytes:
+        return await self.inp.recv()
+
+
+async def _peer_acquired(frk: _GatedForker, rr: Any, codec: Any) -> tuple[_End, asyncio.Task[Any]]:
+    """The peer on a channel, its forker acquired; the client's end and the peer's task."""
+    a, b = _Pipe(), _Pipe()
+    client, server_end = _End(a, b), _End(b, a)
+    server = cs.local_state_query_server(NO_CFG, _get_view(frk, rr), rr)
+    peer = asyncio.create_task(ns.run_local_state_query_server_peer(server, codec, server_end))
+    await client.send(codec.encode(lsq.STATE_IDLE, lsq.MsgAcquire(VolatileTip())))
+    assert await client.recv() == codec.encode(lsq.STATE_ACQUIRING, lsq.MsgAcquired())
+    return client, peer
+
+
+def test_a_traversing_querys_result_is_encoded_off_the_event_loop() -> None:
+    """The loop keeps running while ``MsgResult`` of ``GetUTxOWhole`` is encoded; the bytes are the loop's."""
+    frk, enc = _GatedForker(), _GatedEncode()
+    frk.gate.set()
+    codec = _query_codec(enc)
+
+    async def main() -> tuple[str, bytes, bytes, bytes]:
+        loop_thread = enc.loop_thread = threading.current_thread().name
+        with with_registry() as rr:
+            client, peer = await _peer_acquired(frk, rr, codec)
+            await client.send(codec.encode(lsq.STATE_ACQUIRED, lsq.MsgQuery(_whole())))
+            reply = asyncio.create_task(client.recv())
+            await _until(enc.entered)
+            assert not peer.done(), peer.exception()
+            for _ in range(5):  # the loop is free while the encoder waits at the gate
+                await asyncio.sleep(0)
+            assert not reply.done()
+            enc.gate.set()
+            got = await reply
+            await client.send(codec.encode(lsq.STATE_ACQUIRED, lsq.MsgQuery(q.GetChainBlockNo())))
+            small = await client.recv()
+            await client.send(codec.encode(lsq.STATE_ACQUIRED, lsq.MsgRelease()))
+            await client.send(codec.encode(lsq.STATE_IDLE, lsq.MsgDone()))
+            await peer
+        want = codec.encode(lsq.StateQuerying(_whole()), lsq.MsgResult(UTxO(frk.values)))
+        return loop_thread, got, want, small
+
+    loop_thread, got, want, small = asyncio.run(main())
+    assert got == want
+    assert small == _query_codec(_GatedEncode()).encode(
+        lsq.StateQuerying(q.GetChainBlockNo()), lsq.MsgResult(5)
+    )
+    # The traversal's encode ran in the worker; the O(1) answer's on the loop,
+    # and so did the test's own encode of ``want``.
+    assert enc.threads == [cs.ENCODE_THREAD_LABEL, loop_thread, loop_thread]
+    assert frk.events == ["enter", "exit", "close"]
+
+
+def test_a_closed_connection_cancels_the_encoding_thread() -> None:
+    """Cancelling the peer mid-encode ends the encoding thread before the cancellation propagates."""
+    frk, enc = _GatedForker(), _GatedEncode()
+    frk.gate.set()
+    codec = _query_codec(enc)
+
+    async def main() -> None:
+        enc.loop_thread = threading.current_thread().name
+        with with_registry() as rr:
+            client, peer = await _peer_acquired(frk, rr, codec)
+            await client.send(codec.encode(lsq.STATE_ACQUIRED, lsq.MsgQuery(_whole())))
+            await _until(enc.entered)
+            assert not peer.done(), peer.exception()
+            peer.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await peer
+            assert enc.events == ["enter", "exit"]  # the thread ended first
+            assert frk.events == ["enter", "exit"]  # the forker is still open
+
+    asyncio.run(main())
+    assert frk.events == ["enter", "exit", "close"]
+    assert not enc.gate.is_set()

@@ -990,8 +990,8 @@ connection, on `MsgAcquire VolatileTip`. See the [gap entry](../../specs/gaps/mi
 Two things are left to other modules. A client that pipelines a new `MsgAcquire` in the same SDU as `MsgDone`
 loses it: Haskell's mux pushes a finished run's trailing bytes back into the ingress queue (`Mux.hs:390-393`), and
 `_n2c_responder` drops them (as for local tx-monitor; cardano-cli never pipelines that way). `answer_query`
-runs on the listener's event loop for every query but the traversing ones, which m7.8.13c moved to a worker
-thread of the run's registry ([next section](#the-traversing-queries-on-a-worker-thread-m7813c)).
+runs on the listener's event loop for every query but the traversing ones, which m7.8.13c moved, with the
+encoding of their results, to worker threads of the run's registry ([next section](#the-traversing-queries-on-a-worker-thread-m7813c)).
 
 **Evidence.**
 
@@ -1020,7 +1020,8 @@ thread of the run's registry ([next section](#the-traversing-queries-on-a-worker
 ## The traversing queries on a worker thread (m7.8.13c)
 
 Part c of M7.8.13 (VNODE-556, finding N2C-06) answers the two `QFTraverseTables` queries, `GetUTxOWhole` and
-`GetUTxOByAddress` (and `GetCBOR` of either), and moves them off the listener's event loop.
+`GetUTxOByAddress` (and `GetCBOR` of either), and moves their reads and the encoding of their results off
+the listener's event loop.
 
 **The answer.** The Cardano `answerBlockQueryHFTraverse` (`Cardano/QueryHF.hs:93-100`) calls the Shelley
 `answerShelleyTraversingQueries` (`Shelley/Ledger/Query.hs:1078-1139`) with the era's `ejectHardForkTxOut` and
@@ -1036,17 +1037,23 @@ The table's outputs are always in the forker's ledger era, because the V2 handle
 era boundary. So a query of an earlier era than the ledger's fails with Haskell's `error "anachrony"` on the first
 output it keeps, and the connection closes. Byron has no traversing query.
 
-**The worker thread.** Haskell answers every query in the connection's own mini-protocol thread. vibe's server
-runs on the listener's event loop, which every N2C connection shares, and a whole-table read would stall them all.
-So the server answers a query whose footprint is `QFTraverseTables` in a thread of the run's own registry
-(`LocalStateQueryServer.answerQuery`), through m7.8.7b's `call_in_registry_thread`. Every other query stays on the
-loop: they are O(1), or O(keys) for the lookups.
+**The worker threads.** Haskell answers every query, and encodes its `MsgResult`, in the connection's own
+mini-protocol thread. vibe's server runs on the listener's event loop, the one `vibe-serve` loop of every inbound
+N2N and N2C connection, and a whole-table read would stall them all. So the server answers a query whose footprint
+is `QFTraverseTables` in a thread of the run's own registry (`LocalStateQueryServer.answerQuery`), through
+m7.8.7b's `call_in_registry_thread`. Encoding the answer is O(UTxO) too: about 2.9 µs per entry in our
+measurement (200 000 Conway outputs of the devnet snapshot in 0.58 s), tens of seconds for a mainnet-sized table.
+So its `SendMsgResult` carries `encode_in`, and the peer runs the codec's `encode f (MsgResult r)` through it, in a
+second thread of the registry (`LocalStateQueryServer.encodeResult`). The peer then queues the bytes on the loop,
+the same bytes the loop would have written, and the muxer cuts SDUs from them. Every other query, and its
+encoding, stays on the loop: they are O(1), or O(keys) for the lookups.
 
 ```mermaid
 sequenceDiagram
   participant C as client
   participant S as LSQ server (event loop)
-  participant W as worker (thread of rr)
+  participant W as answerQuery worker (thread of rr)
+  participant E as encodeResult worker (thread of rr)
   participant F as read-only forker (in rr)
   C->>S: MsgQuery GetUTxOWhole [3, q]
   S->>W: call_in_registry_thread(rr, answer_query)
@@ -1054,16 +1061,20 @@ sequenceDiagram
     W->>F: roforker_range_read_tables(prev)
     F-->>W: chunk, last key
   end
-  W-->>S: UTxO (the loop served other connections meanwhile)
+  W-->>S: UTxO
+  S->>E: encode_in(encode f (MsgResult r))
+  E-->>S: bytes [4, r]
+  Note over S: the loop served other connections during both threads
   S->>C: MsgResult [4, r]
-  Note over S,W: connection closed mid-query: the server is cancelled,<br/>cancels the worker and waits for it, then the registry closes the forker
+  Note over S,W: connection closed mid-query or mid-encode: the server is cancelled,<br/>cancels that thread and waits for it, then the registry closes the forker
 ```
 
 The worker's exception is re-raised in the server coroutine that awaits it. That ends this run and closes this
 connection, as an exception in Haskell's mini-protocol thread does. The worker is not linked to the registry with
 `fork_linked_thread`: that would throw the exception into the event loop's thread and end every connection on the
 loop. When the connection goes down mid-query, the cancelled server cancels the worker and waits for it to end.
-Only then does the registry close the forker, so the forker is never closed under a running read. The deviation
+Only then does the registry close the forker, so the forker is never closed under a running read. A connection
+that goes down mid-encode cancels the encoding thread the same way. The deviation
 is recorded in the [N2C gap file](../../specs/gaps/miniprotocols_n2c.md), "LocalStateQuery answers the traversing
 queries on a worker thread".
 
@@ -1072,7 +1083,8 @@ queries on a worker thread".
 | `consensus/shelley/query_tables.py`: `answer_shelley_traversing_queries`, `shelley_qf_traverse_tables_predicate` | `answerShelleyTraversingQueries`, `shelleyQFTraverseTablesPredicate` (`Shelley/Ledger/Query.hs:1053-1139`) |
 | `consensus/hardfork/cardano/query_hf.py`: `answer_block_query_hf_traverse`, `query_ledger_get_traversing_filter`, `eject_hard_fork_tx_out`, `Anachrony` | `answerBlockQueryHFTraverse`, `answerCardanoQueryHF`, `queryLedgerGetTraversingFilter`, `shelleyCardanoFilter` (`Cardano/QueryHF.hs:40-119`); `ejectHardForkTxOut` (`Cardano/Ledger.hs:149-162`) |
 | `consensus/hardfork/combinator/query_answer.py`: `answer_block_query_hf_traverse` | the `BlockSupportsHFLedgerQuery` method the walk calls (`HardFork/Combinator/Ledger/Query.hs:451-452`) |
-| `consensus/miniprotocol/local_state_query/server.py`: `traverses_tables`, `QUERY_THREAD_LABEL` | none: `handleQuery` runs `answerQuery` in the server's thread (`MiniProtocol/LocalStateQuery/Server.hs:73-81`); gap entry |
+| `consensus/miniprotocol/local_state_query/server.py`: `traverses_tables`, `QUERY_THREAD_LABEL`, `ENCODE_THREAD_LABEL` | none: `handleQuery` runs `answerQuery` in the server's thread (`MiniProtocol/LocalStateQuery/Server.hs:73-81`); gap entry |
+| `network/node_to_client/local_state_query/server.py`: `SendMsgResult.encode_in` | none: the driver encodes each `Yield` in the connection's thread (`Stateful.runPeer`, `NodeToClient.hs:471-481`); gap entry |
 
 The lookup query `GetUTxOByTxIn` (`answerShelleyLookupQueries`) and the pure Shelley queries are still other
 parts of M7.8.13 and fail closed.
@@ -1086,8 +1098,11 @@ parts of M7.8.13 and fail closed.
   address, `GetCBOR` wraps the encoded whole result, and a Babbage query of the Conway table raises `anachrony`.
   The same file checks the worker: the loop keeps running while a gated read waits, the read runs in the worker
   thread, an O(1) query stays on the loop, the worker's exception ends the run with that exception, and a
-  cancelled query ends the worker before the forker closes. Running every query on the loop fails the worker
-  tests; stopping the loop after one chunk fails the digest.
+  cancelled query ends the worker before the forker closes. Over the peer and a channel, the `GetUTxOWhole`
+  result is encoded in the encoding thread while the loop runs, the bytes sent are the ones the codec writes on
+  the loop, an O(1) result is encoded on the loop, and a connection cancelled mid-encode ends that thread before
+  the forker closes. Running every query on the loop fails the worker tests, and encoding every result on the loop
+  fails the two encoding tests at once; stopping the loop after one chunk fails the digest.
 - `tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-utxo-whole/1]` and
   `[query-utxo-address/1]` replay cardano-cli's sessions into the server and over the listener's Unix socket, with
   the capture's snapshot table in the LedgerDB, read two entries per chunk. Every reply is the 11.2.4 node's,
