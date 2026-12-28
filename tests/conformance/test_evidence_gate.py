@@ -534,6 +534,14 @@ Empty: every guard the check found was replaced by a direct read. A new entry is
 reviewed change here, as a README-only pin is."""
 
 UNPLACED: dict[str, str] = {
+    "packages/vibe-cardano/tests/storage/immutable_db/capture_byron_node_integrity.py::d": (
+        "a capture script's scratch copy of a Byron database: it hashes the immutable/ and "
+        "volatile/ files cardano-node left behind (an absent directory means the node removed "
+        "it); not committed evidence, and the frozen answers it writes are read directly"
+    ),
+    "tests/test_mithril_nonce.py::MITHRIL_DB / 'immutable'": (
+        "a Mithril-restored preview database outside the repository (MITHRIL_SNAPSHOT_PATH)"
+    ),
     "tests/benchmark/test_bench_sqlite_utxo_backend.py::d / f'{FILE_NAME}-wal'": (
         "the SQLite WAL file of a benchmark's temporary database"
     ),
