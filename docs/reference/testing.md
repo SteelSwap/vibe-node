@@ -975,6 +975,8 @@ uv run pytest tests/conformance/cddl -q -n 8 --require-oracles
 docker compose -f infra/cddl/compose.yml down
 ```
 
+The M7.0.5 verification run (2026-12-28, main at aed12879, sidecar image `sha256:b17631c2ea52`): 385 passed, no skips, 4 strict xfails (Byron `GenTx`, `GenTxId` and `ExtLedgerState`, DEFER-LOW; `ExtLedgerState` Dijkstra, upgrade track).
+
 Where vibe has no codec yet, or its bytes fail, the case is a strict xfail in
 `tests/conformance/divergences/{network,n2c,serialization,consensus,storage}.toml`
 with the owning module; it XPASSes, and the owner deletes the entry, when the
