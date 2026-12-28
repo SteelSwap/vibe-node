@@ -173,13 +173,13 @@ for r in $(seq 1 "$ROUNDS"); do
     while [ $SECONDS -lt $deadline ]; do
         s="$(snap "r$r-heal")" || { sleep 1; continue; }
         if [ "$(py 'a[0]["n1"] == a[0]["n2"] and a[0]["n1"] is not None' "$s")" = True ]; then
-            cp "$OUT/snaps/r$r-heal.json" "$OUT/snaps/r$r-healed.json"
+            docker exec "$CAP" cp "/out/snaps/r$r-heal.json" "/out/snaps/r$r-healed.json"
             healed="$s"
             break
         fi
         sleep 1
     done
-    rm -f "$OUT/snaps/r$r-heal.json"
+    docker exec "$CAP" rm -f "/out/snaps/r$r-heal.json"
     event "r$r.healed $healed"
     ROUND_FACTS+=("{\"round\": $r, \"split\": $split, \"healed\": $healed}")
     sleep "$CONNECTED_SECONDS"
@@ -205,8 +205,7 @@ event "final $s"
 event stopped
 docker exec "$CAP" sh -c 'set -e; for n in 1 2; do mkdir -p /out/db/node$n;
     cp -a /n$n/db/immutable /n$n/db/volatile /out/db/node$n/; done'
-mkdir -p "$OUT/env"
-docker exec "$CAP" sh -c 'for f in configuration.yaml byron-genesis.json shelley-genesis.json \
+docker exec "$CAP" sh -c 'mkdir -p /out/env; for f in configuration.yaml byron-genesis.json shelley-genesis.json \
     alonzo-genesis.json conway-genesis.json; do cp /env/$f /out/env/$f; done'
 cap store --db /out/db/node1 --out /out | tee "$OUT/store.txt"
 
