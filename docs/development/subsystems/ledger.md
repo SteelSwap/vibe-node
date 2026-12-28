@@ -4872,7 +4872,7 @@ The checks it composes live in the era that defines them, as in Haskell:
 | `eras.shelley.rules.utxow` | Shelley/Rules/Utxow.hs:377-454 | failed native scripts, missing scripts, `validateVerifiedWits` (vkey and bootstrap signatures), `validateNeededWitnesses`, `validateMetadata` |
 | `eras.alonzo.rules.utxow` | Alonzo/Rules/Utxow.hs:222-298 | `missingRequiredDatums`, `hasExactSetOfRedeemers`, `checkScriptIntegrityHash` |
 | `eras.babbage.rules.utxow` | Babbage/Rules/Utxow.hs:208-406 | `babbageMissingScripts`, `validateFailedBabbageScripts`, well-formed scripts, the transition |
-| `eras.alonzo.tx_wits` | WitVKey.hs:71-80, Bootstrap.hs:115-116 | the witness set's fields with Haskell's `Set` order |
+| `eras.alonzo.tx_wits` | WitVKey.hs:71-80, Bootstrap.hs:115-116 | the witness set's fields with Haskell's `Set` order; its records read as `decodeRecordNamed` reads them, definite or indefinite ([gap](../../specs/gaps/serialization.md#serialization-the-witness-records-vibe-re-reads-after-the-decoder-take-an-indefinite-array-as-haskells-record-decoders-do)) |
 | `eras.alonzo.tx_aux_data` | Alonzo/TxAuxData.hs:362-515 | `validateAlonzoTxAuxData` |
 | `eras.babbage.utxo` | Babbage/UTxO.hs:74-166 | scripts provided (reference scripts first), supplemental datums |
 | `eras.conway.utxo` | Conway/UTxO.hs:62-194 | scripts needed, witnesses needed (inputs, collateral, certificates, pool owners, withdrawals, required signers, voters) |

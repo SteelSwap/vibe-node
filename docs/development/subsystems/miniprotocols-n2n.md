@@ -523,7 +523,12 @@ sequenceDiagram
 
 The tests are `packages/vibe-cardano/tests/network/test_txsubmission.py`
 (goldens, the decode table, `encodeTxSubmission2` bytes, the 44- and
-84-byte NET-18 shapes) and `test_txsubmission_inbound.py`. The second runs
+84-byte NET-18 shapes), `test_txsubmission_bignum_data.py` (transactions
+whose plutus `Data` holds a bignum over indefinite byte chunks, as
+plutus-core writes integers above 64 bytes: a preview Babbage block's
+transactions, kept in `tests/fixtures/preview/`, and Conway and Dijkstra
+ones, each with the 11.2.4 ledger oracle's verdict and TxId) and
+`test_txsubmission_inbound.py`. The last runs
 the inbound against `network/txsubmission/outbound.py` (the next section)
 over a `Mempool.Simple` mempool and Haskell's `prop_txSubmission`
 (`AppV1.hs:146-205`), and walks the V1 scenarios above.
