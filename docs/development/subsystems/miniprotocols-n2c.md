@@ -891,9 +891,10 @@ which splits again:
   later era returns `Nothing`.
 - `QueryIfCurrent`: a pure query from another era than the ledger's returns the `Left` mismatch. A lookup or
   traverse query returns it only when its era is later than the ledger's; for an earlier era Haskell still runs
-  that era's table answer. When an era must answer, it reaches an era hook that raises `UnsupportedQuery`
-  until the Shelley `answerPureBlockQuery` and `BlockSupportsHFLedgerQuery` are ported. The result codecs
-  those answers will go out through exist for every constructor since m7.8.13b.
+  that era's table answer. A traverse query reaches the Cardano `answerBlockQueryHFTraverse` since m7.8.13c
+  ([below](#the-traversing-queries-on-a-worker-thread-m7813c)). A pure or lookup query reaches an era hook that
+  raises `UnsupportedQuery` until the Shelley `answerPureBlockQuery` and `answerBlockQueryHFLookup` are ported.
+  The result codecs those answers will go out through exist for every constructor since m7.8.13b.
 
 `distribExtLedgerState`'s `mustMatchNS` checks run exactly where Haskell's pattern matches force them, with
 Haskell's `"HeaderState from wrong era"` and `"AnnTip from wrong era"` errors, and the per-era configs are built
@@ -988,9 +989,9 @@ connection, on `MsgAcquire VolatileTip`. See the [gap entry](../../specs/gaps/mi
 
 Two things are left to other modules. A client that pipelines a new `MsgAcquire` in the same SDU as `MsgDone`
 loses it: Haskell's mux pushes a finished run's trailing bytes back into the ingress queue (`Mux.hs:390-393`), and
-`_n2c_responder` drops them (as for local tx-monitor; cardano-cli never pipelines that way). And `answer_query`
-runs on the listener's event loop: the answers reachable now are O(1), but m7.8.13's traverse queries
-(`GetUTxOWhole`) need a worker thread that owns the run's registry.
+`_n2c_responder` drops them (as for local tx-monitor; cardano-cli never pipelines that way). `answer_query`
+runs on the listener's event loop for every query but the traversing ones, which m7.8.13c moved to a worker
+thread of the run's registry ([next section](#the-traversing-queries-on-a-worker-thread-m7813c)).
 
 **Evidence.**
 
@@ -998,7 +999,9 @@ runs on the listener's event loop: the answers reachable now are O(1), but m7.8.
   11.7.0.0 LocalStateQuery connection into the server and then through `run_n2c_server` over its Unix socket, with
   the capture's `TopLevelConfig` and a ChainDB over the capture's snapshot. The four connections whose answers vibe
   has (`query-tip/1`, `query-era-history/1`, `query-protocol-parameters/1`, `query-slot-number/1`) get the 11.2.4
-  node's bytes on both paths, and the forkers balance. The other 27 stay strict xfails, all owned by m7.8.13.
+  node's bytes on both paths, and the forkers balance. Since m7.8.13c the test's LedgerDB also holds the
+  snapshot's UTxO table, and `query-utxo-whole/1` and `query-utxo-address/1` pass too. The other 25 stay strict
+  xfails, all owned by m7.8.13.
   This replaces `test_running_listener_query_tip`: `query-tip/1` now passes through the listener, and `query-tip/0`
   (the era probe's `GetGenesisConfig`) is m7.8.13's.
 - `packages/vibe-cardano/tests/network/n2c/test_lsq_server.py::test_live_session_over_the_running_listener` sends
@@ -1013,6 +1016,82 @@ runs on the listener's event loop: the answers reachable now are O(1), but m7.8.
 - `packages/vibe-cardano/tests/network/n2c/test_n2c_server_cutover.py`: without a config the connection stays
   open while nothing is sent on 7, `8108` then closes it with no protocol-7 bytes, and local tx-monitor is
   answered first on the same connection.
+
+## The traversing queries on a worker thread (m7.8.13c)
+
+Part c of M7.8.13 (VNODE-556, finding N2C-06) answers the two `QFTraverseTables` queries, `GetUTxOWhole` and
+`GetUTxOByAddress` (and `GetCBOR` of either), and moves them off the listener's event loop.
+
+**The answer.** The Cardano `answerBlockQueryHFTraverse` (`Cardano/QueryHF.hs:93-100`) calls the Shelley
+`answerShelleyTraversingQueries` (`Shelley/Ledger/Query.hs:1078-1139`) with the era's `ejectHardForkTxOut` and
+`shelleyCardanoFilter`. Its `loop` reads the forker's UTxO table one `roforkerRangeReadTables` chunk at a time.
+A chunk holds at most `QueryBatchSize` entries (100 000 by default). The first read starts from
+`NoPreviousQuery`; each next one starts after the previous chunk's last key (`PreviousQueryWasUpTo`). The loop
+ends at the first empty chunk. Each chunk is filtered by the query's predicate: every output for
+`GetUTxOWhole`, or the outputs whose serialised address is one of the queried addresses for `GetUTxOByAddress`.
+The kept outputs are ejected to the query's era and unioned into the result. `GetCBOR q` is the bytes of
+`encodeShelleyResult maxBound q`.
+
+The table's outputs are always in the forker's ledger era, because the V2 handle upgrades the whole table at an
+era boundary. So a query of an earlier era than the ledger's fails with Haskell's `error "anachrony"` on the first
+output it keeps, and the connection closes. Byron has no traversing query.
+
+**The worker thread.** Haskell answers every query in the connection's own mini-protocol thread. vibe's server
+runs on the listener's event loop, which every N2C connection shares, and a whole-table read would stall them all.
+So the server answers a query whose footprint is `QFTraverseTables` in a thread of the run's own registry
+(`LocalStateQueryServer.answerQuery`), through m7.8.7b's `call_in_registry_thread`. Every other query stays on the
+loop: they are O(1), or O(keys) for the lookups.
+
+```mermaid
+sequenceDiagram
+  participant C as client
+  participant S as LSQ server (event loop)
+  participant W as worker (thread of rr)
+  participant F as read-only forker (in rr)
+  C->>S: MsgQuery GetUTxOWhole [3, q]
+  S->>W: call_in_registry_thread(rr, answer_query)
+  loop until an empty chunk
+    W->>F: roforker_range_read_tables(prev)
+    F-->>W: chunk, last key
+  end
+  W-->>S: UTxO (the loop served other connections meanwhile)
+  S->>C: MsgResult [4, r]
+  Note over S,W: connection closed mid-query: the server is cancelled,<br/>cancels the worker and waits for it, then the registry closes the forker
+```
+
+The worker's exception is re-raised in the server coroutine that awaits it. That ends this run and closes this
+connection, as an exception in Haskell's mini-protocol thread does. The worker is not linked to the registry with
+`fork_linked_thread`: that would throw the exception into the event loop's thread and end every connection on the
+loop. When the connection goes down mid-query, the cancelled server cancels the worker and waits for it to end.
+Only then does the registry close the forker, so the forker is never closed under a running read. The deviation
+is recorded in the [N2C gap file](../../specs/gaps/miniprotocols_n2c.md), "LocalStateQuery answers the traversing
+queries on a worker thread".
+
+| vibe (`packages/vibe-cardano/src/vibe/cardano/…`) | Haskell counterpart (11.2.4 pins) |
+|---|---|
+| `consensus/shelley/query_tables.py`: `answer_shelley_traversing_queries`, `shelley_qf_traverse_tables_predicate` | `answerShelleyTraversingQueries`, `shelleyQFTraverseTablesPredicate` (`Shelley/Ledger/Query.hs:1053-1139`) |
+| `consensus/hardfork/cardano/query_hf.py`: `answer_block_query_hf_traverse`, `query_ledger_get_traversing_filter`, `eject_hard_fork_tx_out`, `Anachrony` | `answerBlockQueryHFTraverse`, `answerCardanoQueryHF`, `queryLedgerGetTraversingFilter`, `shelleyCardanoFilter` (`Cardano/QueryHF.hs:40-119`); `ejectHardForkTxOut` (`Cardano/Ledger.hs:149-162`) |
+| `consensus/hardfork/combinator/query_answer.py`: `answer_block_query_hf_traverse` | the `BlockSupportsHFLedgerQuery` method the walk calls (`HardFork/Combinator/Ledger/Query.hs:451-452`) |
+| `consensus/miniprotocol/local_state_query/server.py`: `traverses_tables`, `QUERY_THREAD_LABEL` | none: `handleQuery` runs `answerQuery` in the server's thread (`MiniProtocol/LocalStateQuery/Server.hs:73-81`); gap entry |
+
+The lookup query `GetUTxOByTxIn` (`answerShelleyLookupQueries`) and the pure Shelley queries are still other
+parts of M7.8.13 and fail closed.
+
+**Evidence.**
+
+- `packages/vibe-cardano/tests/network/n2c/test_lsq_traversing_queries.py` reads the Haskell-written devnet
+  snapshot `1349_db-analyser` through a real V2 LedgerDB, two entries per chunk. The encoded `GetUTxOWhole` result
+  has the ledger oracle's `utxo_sha256` and `utxo_size` for that snapshot. The reads are `NoPreviousQuery`, five
+  `PreviousQueryWasUpTo`, then the empty chunk. `GetUTxOByAddress` keeps exactly the outputs at each queried
+  address, `GetCBOR` wraps the encoded whole result, and a Babbage query of the Conway table raises `anachrony`.
+  The same file checks the worker: the loop keeps running while a gated read waits, the read runs in the worker
+  thread, an O(1) query stays on the loop, the worker's exception ends the run with that exception, and a
+  cancelled query ends the worker before the forker closes. Running every query on the loop fails the worker
+  tests; stopping the loop after one chunk fails the digest.
+- `tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-utxo-whole/1]` and
+  `[query-utxo-address/1]` replay cardano-cli's sessions into the server and over the listener's Unix socket, with
+  the capture's snapshot table in the LedgerDB, read two entries per chunk. Every reply is the 11.2.4 node's,
+  byte for byte, and the forkers balance. Their strict xfails are deleted.
 
 ## cardano-cli conformance (m7.8.17a)
 
@@ -1091,8 +1170,8 @@ once. "pass" is green today; a module name is a strict xfail in `tests/conforman
 | `query-tip` | the era probe itself, then LSQ | 0 | pass | m7.8.13 (the probe); the LSQ connection passes |
 | `query-era-history` | LSQ | 0 | pass | pass |
 | `query-protocol-parameters` | LSQ, LSQ | 0 | pass | m7.8.13 |
-| `query-utxo-whole` | LSQ | 0 | pass | m7.8.13 |
-| `query-utxo-address` | LSQ | 0 | pass | m7.8.13 |
+| `query-utxo-whole` | LSQ | 0 | pass | pass (m7.8.13c) |
+| `query-utxo-address` | LSQ | 0 | pass | pass (m7.8.13c) |
 | `query-utxo-txin` | LSQ | 0 | pass | m7.8.13 |
 | `query-stake-pools` | LSQ | 0 | pass | m7.8.13 |
 | `query-pool-state` | LSQ | 0 | pass | m7.8.13 |

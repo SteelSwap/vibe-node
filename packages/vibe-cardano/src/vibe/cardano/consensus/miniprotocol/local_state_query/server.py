@@ -28,6 +28,26 @@ Every handler runs on the thread that runs the server, the registry's owner:
 (``alloc_in_registry_read_only_forker_at_point``: a read lock and an O(1)
 duplicate, never I/O).
 
+**The traversing queries run on a worker thread (vibe-only, m7.8.13c).** In
+Haskell ``handleQuery`` runs ``answerQuery`` in the connection's own
+mini-protocol thread. Here that thread is the N2C listener's event loop, which
+every connection shares, and a ``QFTraverseTables`` query (``GetUTxOWhole``,
+``GetUTxOByAddress``, ``GetCBOR`` of either) reads the whole UTxO table in
+``QueryBatchSize`` chunks. So a query whose footprint is ``QFTraverseTables``
+is answered in a thread of ``registry``, the run's own registry, labelled
+:data:`QUERY_THREAD_LABEL`, through
+:func:`vibe.cardano.mempool.tx_submission.call_in_registry_thread`; the
+coroutine awaits it without stopping the loop. The thread's exception is
+re-raised in the awaiting server, so it ends this run and its connection, as
+an exception in Haskell's mini-protocol thread does; a registry link would
+throw it into the loop's thread and end every connection on it. When the
+connection goes down while the thread runs, the server's cancellation
+cancels the thread and waits for it to end before it propagates, and the
+registry then closes the forker, so the forker is never closed under a
+running read. Every other query (``QFNoTables``, ``QFLookupTables`` and the
+four top-level ones) is O(1) or O(keys) and stays on the loop. Gap entry
+"LocalStateQuery answers the traversing queries on a worker thread".
+
 Implementation module (plan module 8.12, parts b and c). The N2C listener
 runs it as the responder of mini-protocol 7 (``aStateQueryServer``, in
 :func:`vibe.cardano.node.inbound_server._n2c_responders`) when it has the
@@ -40,7 +60,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from vibe.cardano.consensus.ledger.query import answer_query
+from vibe.cardano.consensus.ledger.query import BlockQuery, QueryFootprint, answer_query
+from vibe.cardano.mempool.tx_submission import call_in_registry_thread
 from vibe.cardano.network.node_to_client.local_state_query.server import (
     LocalStateQueryServer,
     SendMsgAcquired,
@@ -60,14 +81,28 @@ from vibe.cardano.network.node_to_client.local_state_query.type import (
 from vibe.cardano.storage.ledger_db import api as ldb
 
 __all__ = [
+    "QUERY_THREAD_LABEL",
     "GetView",
     "chain_db_get_view",
     "ledger_db_target",
     "local_state_query_server",
+    "traverses_tables",
 ]
 
 type GetView = Callable[[Target], ldb.GetForkerError | tuple[Any, ldb.ReadOnlyForker[Any]]]
 """``Target (Point blk) -> m (Either GetForkerError (ResourceKey m, ReadOnlyForker' m blk))``."""
+
+#: The label of the thread a traversing query's ``answerQuery`` runs in; Haskell
+#: labels the server's thread ``LocalStateQueryServer`` (NodeToClient.hs:471-472).
+QUERY_THREAD_LABEL = "LocalStateQueryServer.answerQuery"
+
+
+def traverses_tables(query: Any) -> bool:
+    """Whether ``query`` is a ``BlockQuery`` whose footprint is ``QFTraverseTables``.
+
+    vibe-only: picks the queries answered on the worker thread (module docstring).
+    """
+    return isinstance(query, BlockQuery) and query.footprint is QueryFootprint.QFTraverseTables
 
 
 def ledger_db_target(target: Target) -> ldb.Target:
@@ -142,7 +177,12 @@ def local_state_query_server(
             registry.release(rk)  # close = void $ release rk
 
         async def handle_query(query: Any) -> SendMsgResult[None]:
-            result = answer_query(cfg, forker, query)
+            if traverses_tables(query):
+                result = await call_in_registry_thread(
+                    registry, QUERY_THREAD_LABEL, lambda: answer_query(cfg, forker, query)
+                )
+            else:
+                result = answer_query(cfg, forker, query)
             return SendMsgResult(result, acquired(rk, forker))
 
         async def re_acquire(target: Target) -> ServerStAcquiring[None]:
