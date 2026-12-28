@@ -11,7 +11,7 @@ M7.8.8a ported `forgeShelleyBlock` for the Praos eras, Babbage and Conway (FORGE
 
 ## Row 2 was already done
 
-The VNODE-723 card says the live forge already builds its body with `mk_alonzo_block_body`. Checked on main (738b5770): `forge/block.py:222-226` builds the body with `mk_alonzo_block_body` and takes its size and hash from `ledger/eras/block.py` (`block_body_size`, `hash_block_body`, which read the M7.1.12a body's own fields). No hand-built body or hash is left in `forge/`. M7.8.8a did this in commit 019b3165 (PR #272). The row is struck with that evidence; no code changed for it.
+The VNODE-723 card says the live forge already builds its body with `mk_alonzo_block_body`. Checked on main (738b5770): `forge/block.py:222-226` builds the body with `mk_alonzo_block_body` and takes its size and hash from `ledger/eras/block.py` (`block_body_size`, `hash_block_body`, which read the M7.1.12a body's own fields). No hand-built body or hash is left in `forge/`. M7.8.8a did this in commit 019b3165 (PR #277). The row is struck with that evidence; no code changed for it.
 
 ## What changed
 
