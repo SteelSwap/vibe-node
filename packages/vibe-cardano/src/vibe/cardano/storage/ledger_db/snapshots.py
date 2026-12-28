@@ -869,8 +869,16 @@ def read_incremental[A](
 
 
 def _read_incremental_over[A](
-    data: bytes | mmap.mmap, decoder: Callable[[Decoder], A]
+    data: bytes | mmap.mmap,
+    decoder: Callable[[Decoder], A],
+    crc_upto: Callable[[int], int] | None = None,
 ) -> tuple[A, int] | ReadIncrementalErr:
+    """``readIncremental``'s answer for the bytes ``data``.
+
+    ``crc_upto(end)`` is the CRC-32 of ``data[:end]``; by default it is computed
+    here. The sqlite store restore (m7.6.4e) passes a running CRC it updates as
+    the decoder advances, so the file's pages are never read a second time.
+    """
     d = VersionedDecoder(data, _PLAIN_CBOR)
     try:
         value = decoder(d)
@@ -882,7 +890,7 @@ def _read_incremental_over[A](
     view = memoryview(data)
     try:
         if end == len(data) or end % DEFAULT_CHUNK_SIZE == 0:
-            return value, zlib.crc32(view[:end])
+            return value, (zlib.crc32(view[:end]) if crc_upto is None else crc_upto(end))
         chunk_end = min(len(data), -(-end // DEFAULT_CHUNK_SIZE) * DEFAULT_CHUNK_SIZE)
         return TrailingBytes(bytes(view[end:chunk_end]))
     finally:

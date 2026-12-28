@@ -970,6 +970,11 @@ flowchart LR
       show_source: false
       members_order: source
 
+::: vibe.cardano.storage.ledger_db.v2.sqlite_snapshot
+    options:
+      show_source: false
+      members_order: source
+
 ::: vibe.cardano.storage.ledger_db.v2.locks
     options:
       show_source: false
