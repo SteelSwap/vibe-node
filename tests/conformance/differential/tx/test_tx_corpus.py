@@ -23,7 +23,8 @@ collected and evaluated by m7.4.9b's UTXOS phase 2 (LTX-12); they are judged apa
 one kind at a time, in ``test_phase2_kinds_wait_on_m7_4_9b[pv<N>-<kind>]``. All 15
 kinds agree on Haskell's verdict; 14 agree byte for byte and ``plutus_extra_redeemer``
 is a strict xfail in tests/conformance/divergences/ledger-tx.toml until M7.8.10 ports
-its context-error encoder. ``test_vibe_reapply_matches_haskell``
+its context-error encoder; ``test_plutus_extra_redeemer_is_haskells_but_the_payload``
+checks its verdict, TxId and every other byte meanwhile. ``test_vibe_reapply_matches_haskell``
 checks ``reapplyValidatedTx`` and ``reapplyTx`` (Mempool.hs:420-474) against the
 same frozen verdicts.
 """
@@ -297,6 +298,66 @@ def test_phase2_kinds_wait_on_m7_4_9b(pv: int, kind: str) -> None:
     if stopped:
         raise NotImplementedError(f"m7.4.9b: {kind} stops at the phase-2 seam in {stopped} shards")
     assert report is not None
+
+
+@pytest.mark.parametrize("pv", PVS, ids=[f"pv{pv}" for pv in PVS])
+def test_plutus_extra_redeemer_is_haskells_but_the_payload(
+    pv: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``plutus_extra_redeemer`` while its strict xfail waits: Haskell's stage, TxId and
+    every ``ApplyTxError`` byte but the held ``BadTranslation`` payload.
+
+    The held encoder (``encode_conway_context_error``, M7.8.10) is replaced by a sentinel
+    that records each context error vibe builds. Then every byte of vibe's error around
+    the sentinels must be Haskell's, each gap in Haskell's bytes must be one CBOR item,
+    and that item must be the ``EncCBOR`` of the error vibe built:
+    ``BabbageContextError`` is ``[8, e]`` (Conway/TxInfo.hs:252-253), its
+    ``RedeemerPointerPointsToNothing ptr`` is ``[2, ptr]`` (Babbage/TxInfo.hs:304-305) and
+    the ``ConwaySpending (AsIx i)`` pointer is ``[0, i]``. When M7.8.10 ports the
+    encoder, the strict xfail's XPASS takes over and this test goes with the entry.
+    """
+    import io
+
+    import cbor2
+
+    from vibe.cardano.ledger.eras.babbage.tx_info import RedeemerPointerPointsToNothing
+    from vibe.cardano.ledger.eras.conway import tx_info
+
+    sentinel = cbor2.dumps("m7.8.10: held ConwayContextError payload")
+    seen: list[object] = []
+
+    def held(err: object) -> bytes:
+        seen.append(err)
+        return sentinel
+
+    monkeypatch.setattr(tx_info, "encode_conway_context_error", held)
+    sink = _prepared(pv)
+    judged = 0
+    for r, v in zip(ROWS, tx_corpus.load_verdicts(pv), strict=True):
+        if r["kind"] != "plutus_extra_redeemer":
+            continue
+        h = tx_corpus.frozen_verdict(v)
+        seen.clear()
+        got = sink.judge(r)
+        assert (got.stage, got.txid) == (h.stage, h.txid), r["n"]
+        assert got.err_cbor is not None and h.err_cbor is not None, r["n"]
+        pieces = got.err_cbor.split(sentinel)
+        assert len(pieces) == len(seen) + 1 and seen, r["n"]
+        at = 0
+        for i, err in enumerate(seen):
+            assert h.err_cbor.startswith(pieces[i], at), r["n"]
+            at += len(pieces[i])
+            stream = io.BytesIO(h.err_cbor[at:])
+            payload = cbor2.CBORDecoder(stream).decode()
+            at += stream.tell()
+            assert isinstance(err, tx_info.BabbageContextError), r["n"]
+            assert isinstance(err.error, RedeemerPointerPointsToNothing), r["n"]
+            ptr = err.error.ptr
+            assert ptr.item is None and ptr.index is not None, r["n"]
+            assert payload == [8, [2, [int(ptr.tag), ptr.index]]], r["n"]
+        assert h.err_cbor[at:] == pieces[-1], r["n"]
+        judged += 1
+    assert judged == 20, judged
 
 
 @pytest.mark.parametrize(

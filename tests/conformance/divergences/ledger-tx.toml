@@ -163,8 +163,9 @@ note = "verdict and failure path agree; the BadTranslation payload's EncCBOR (Co
 # verdict and on every byte but one payload: Haskell's ApplyTxError holds
 # CollectErrors (BadTranslation (BabbageContextError (RedeemerPointerPointsToNothing
 # (ConwaySpending (AsIx 5))))), which vibe builds too; its EncCBOR (TxInfo.hs:244-268) is
-# held for M7.8.10 with the TxCert/Voter purpose encoders. Checked with a diagnostic
-# encoder of that one payload: both PVs then agree on every byte.
+# held for M7.8.10 with the TxCert/Voter purpose encoders.
+# test_plutus_extra_redeemer_is_haskells_but_the_payload checks the verdict, the TxId,
+# every other byte, and that Haskell's payload is the EncCBOR of the error vibe builds.
 
 [[divergence]]
 test_id = "tests/conformance/differential/tx/test_tx_corpus.py::test_phase2_kinds_wait_on_m7_4_9b[pv10-plutus_extra_redeemer]"
