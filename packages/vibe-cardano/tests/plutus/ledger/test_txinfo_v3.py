@@ -83,8 +83,9 @@ from vibe.tools.oracle.ledger import (
 from .translation_instance import (
     ERA_PROT_VER_HIGH,
     Instance,
+    golden,
+    instance,
     ledger_tx_info,
-    read_golden,
     rewrite_tx,
     uint,
 )
@@ -93,17 +94,26 @@ pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 PV3 = ledger_api_v3
 ROOT = Path(__file__).resolve().parents[5]
-FORK_GOLDEN = json.loads(
-    (ROOT / "vendor/uplc/tests/golden/ledger_api_v1v2_1.71.0.0.golden.json").read_text()
-)
-CONTEXT_GOLDEN = json.loads(
-    (Path(__file__).parent / "golden" / "script_context_v3_from_data.golden.json").read_text()
-)
 
 
 @cache
+def _fork_golden() -> dict:
+    """The uplc fork's frozen ``tx_info_to_data`` answers (read on first use)."""
+    return json.loads(
+        (ROOT / "vendor/uplc/tests/golden/ledger_api_v1v2_1.71.0.0.golden.json").read_text()
+    )
+
+
+@cache
+def _context_golden() -> dict:
+    """The frozen V3 ``fromBuiltinData`` verdicts (read on first use)."""
+    return json.loads(
+        (Path(__file__).parent / "golden" / "script_context_v3_from_data.golden.json").read_text()
+    )
+
+
 def _conway() -> tuple[Instance, ...]:
-    return tuple(read_golden("conway"))
+    return golden("conway")
 
 
 def _v3() -> list[Instance]:
@@ -112,6 +122,27 @@ def _v3() -> list[Instance]:
 
 def _v2() -> list[Instance]:
     return [i for i in _conway() if i.language == Language.PlutusV2]
+
+
+def _v3_id(i: Instance) -> str:
+    return i.key
+
+
+# Collection keeps only the keys and ids of the V3 instances; the tests resolve each
+# instance from the shared cache, which is dropped here and at teardown.
+_V3_KEYS = [i.key for i in _v3()]
+_V3_IDS = [_v3_id(i) for i in _v3()]
+golden.cache_clear()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _release_module_caches() -> Iterator[None]:
+    """Drop the decoded goldens, the context cases and the JSON goldens at module end."""
+    yield
+    golden.cache_clear()
+    _context_cases.cache_clear()
+    _fork_golden.cache_clear()
+    _context_golden.cache_clear()
 
 
 def _case_sha(inst: Instance) -> str:
@@ -124,7 +155,7 @@ def _bytes(info: object) -> str:
 
 
 def _haskell(inst: Instance) -> str:
-    return FORK_GOLDEN["tx_info"][inst.key]["answer"]["data"]
+    return _fork_golden()["tx_info"][inst.key]["answer"]["data"]
 
 
 def _lti(
@@ -164,16 +195,17 @@ def _set_cbor(items: list) -> bytes:
 def test_golden_counts_and_pins() -> None:
     """26 V3 instances (40 V1 and 34 V2 in 5.9a's tests); the frozen answers are pinned."""
     assert Counter(i.version for i in _conway()) == {"PV1": 40, "PV2": 34, "PV3": 26}
-    assert is_pinned(FORK_GOLDEN["oracle_image"]), FORK_GOLDEN["oracle_image"]
+    assert is_pinned(_fork_golden()["oracle_image"]), _fork_golden()["oracle_image"]
     for inst in _conway():
-        rec = FORK_GOLDEN["tx_info"][inst.key]
+        rec = _fork_golden()["tx_info"][inst.key]
         assert rec["request_sha256"] == _case_sha(inst), inst.key
         assert rec["answer"]["ok"] and rec["answer"]["version"] == inst.version, inst.key
 
 
-@pytest.mark.parametrize("inst", _v3(), ids=lambda i: i.key)
-def test_v3_tx_info_bytes_match_haskell(inst: Instance) -> None:
+@pytest.mark.parametrize("key", _V3_KEYS, ids=_V3_IDS)
+def test_v3_tx_info_bytes_match_haskell(key: str) -> None:
     """Vibe's V3 ``TxInfo`` ``toData`` bytes are Haskell's ``serialise (toData tiResult)``."""
+    inst = instance(key)
     info = conway.to_plutus_tx_info(Language.PlutusV3, ledger_tx_info(inst))
     assert type(info) is PV3.TxInfo, info
     assert _bytes(info) == _haskell(inst)
@@ -248,7 +280,7 @@ def test_v3_tx_info_bytes_match_live_oracle(oracle: SubprocessLedgerOracle) -> N
     n = 0
     for inst in _v3():
         live = {k: v for k, v in oracle.plutus_tx_info_to_data(inst.result).items() if k != "id"}
-        assert live == FORK_GOLDEN["tx_info"][inst.key]["answer"], inst.key
+        assert live == _fork_golden()["tx_info"][inst.key]["answer"], inst.key
         info = conway.to_plutus_tx_info(Language.PlutusV3, ledger_tx_info(inst))
         assert _bytes(info) == live["data"], inst.key
         n += 1
@@ -625,9 +657,9 @@ def _verdict(data: bytes) -> dict[str, object]:
 def test_v3_script_context_cases_are_current() -> None:
     """The frozen cases are the ones vibe builds now."""
     cases = _context_cases()
-    recorded = CONTEXT_GOLDEN["cases"]
+    recorded = _context_golden()["cases"]
     assert set(cases) == set(recorded)
-    assert is_pinned(CONTEXT_GOLDEN["oracle"]["image_id"]), CONTEXT_GOLDEN["oracle"]
+    assert is_pinned(_context_golden()["oracle"]["image_id"]), _context_golden()["oracle"]
     for name, case in cases.items():
         assert recorded[name]["request_sha256"] == scv3.request_sha256(case), name
 
@@ -636,7 +668,7 @@ def test_v3_script_context_from_data_matches_haskell() -> None:
     """The facade's ``from_data`` gives Haskell's ``fromBuiltinData`` verdict on every case."""
     verdicts: Counter = Counter()
     for name, case in _context_cases().items():
-        want = CONTEXT_GOLDEN["cases"][name]["answer"]
+        want = _context_golden()["cases"][name]["answer"]
         if case["type"] == "V3.ScriptContext":
             got = _verdict(bytes.fromhex(case["data"]))
         else:
@@ -648,7 +680,7 @@ def test_v3_script_context_from_data_matches_haskell() -> None:
                 got["data_sha256"] = hashlib.sha256(encode_data(parsed.to_data())).hexdigest()
         assert got == want, name
         verdicts[f"{name.rsplit('/', 1)[1]}:{want['parsed']}"] += 1
-    assert dict(verdicts) == CONTEXT_GOLDEN["verdicts"], verdicts
+    assert dict(verdicts) == _context_golden()["verdicts"], verdicts
     # vibe's own contexts parse, every ScriptInfo kind; the PLU-11 shapes do not.
     for kind in ("spending", "minting", "certifying", "rewarding", "voting", "proposing"):
         assert verdicts[f"{kind}:True"] > 0, kind
@@ -663,7 +695,7 @@ def test_v3_script_context_from_data_live(oracle: SubprocessLedgerOracle) -> Non
 
     for name, case in _context_cases().items():
         live = oracle.plutus_ledger_api_from_data(case["type"], bytes.fromhex(case["data"]))
-        assert _digest(live) == CONTEXT_GOLDEN["cases"][name]["answer"], name
+        assert _digest(live) == _context_golden()["cases"][name]["answer"], name
 
 
 @pytest.mark.oracle
