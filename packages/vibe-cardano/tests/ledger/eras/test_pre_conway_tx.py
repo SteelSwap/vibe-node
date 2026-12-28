@@ -209,7 +209,7 @@ def test_the_vectors_are_the_pinned_oracles() -> None:
     assert META["oracle"]["image_id"] == PINNED_IMAGE
     assert META["oracle"]["target"] == "cardano-node 11.2.4"
     rows = _rows()
-    assert len(rows) == META["rows"]
+    assert len(rows) == len(ROW_REFS) == META["rows"]  # the parametrized refs are every row
     assert [r["case"] for r in rows] == list(range(len(rows)))
     for era in ERAS:
         per = META["per_era"][era]
@@ -218,7 +218,7 @@ def test_the_vectors_are_the_pinned_oracles() -> None:
         assert per["mutations"] == vectors.MUTATIONS
         assert {r["version"] for r in mine} == {int(RULES[era].version)}
         assert 100 < per["accepted"] < per["rows"] - 100, (era, per)
-    assert META["apply_tx"]["rows"] == len(_apply_rows()) == 2398
+    assert META["apply_tx"]["rows"] == len(_apply_rows()) == len(APPLY_REFS) == 2398
 
 
 def test_the_frozen_probes_are_the_generators() -> None:

@@ -141,7 +141,9 @@ def test_traces_hold_every_chain_selection_response() -> None:
     """The files hold the response counts the batches' coverage records (no truncation)."""
     resps: Counter[str] = Counter()
     cmds: Counter[str] = Counter()
+    ids = []
     for case in stream_cases(_FILES):
+        ids.append(str(case.header["case"]))
         for s in case.steps:
             name = s["cmd"]["cmd"]
             cmds[name] += 1
@@ -152,3 +154,5 @@ def test_traces_hold_every_chain_selection_response() -> None:
         assert resps[kind] == n, (kind, resps[kind], n)
     for name, n in EXPECTED_COMMANDS.items():
         assert cmds[name] == n, (name, cmds[name], n)
+    # The parametrized refs are these cases, in this order.
+    assert ids == [r.id.rsplit(":", 1)[1] for r in _CASES]

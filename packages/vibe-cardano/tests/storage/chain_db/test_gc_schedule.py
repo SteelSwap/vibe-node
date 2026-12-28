@@ -262,7 +262,8 @@ def test_vectors_are_the_pinned_haskell_sources() -> None:
         vendored = REPO / "vendor/ouroboros-consensus" / path
         assert hashlib.sha256(vendored.read_bytes()).hexdigest() == sha, path
     cov = meta["coverage"]
-    assert cov["cases"] == len(_vector_cases()) == vectors.COUNT
+    # The parametrized refs are every case the strict loader reads.
+    assert cov["cases"] == len(_vector_cases()) == len(CASE_REFS) == vectors.COUNT
     # The branches the replay must reach: a zero delay (the GC fires at the
     # arrival time, before the main thread's 1 ps wait), batching, a delay
     # the interval divides and one it does not.
