@@ -1,9 +1,9 @@
 module = "m7.5.8"
 vnode = "VNODE-498"
 pr = 237
-state = "merged"
-closes = ["PLU-16"]
-summary = "Port of Cardano.Ledger.Plutus.CostModels: CostModel, CostModels, JSON parsing (genesis and pparams forms), the CBOR codec (lenient from version 9, exact V1/V2 counts before), updateCostModels and flattenCostModels; the Alonzo getLanguageView and encodeLangViews; and Language's hashPlutusScript, decodePlutusRunnable and isValidPlutus on the uplc fork's deserialiseScript. It is now the node's one cost-model type: pparams, genesis and the legacy Alonzo-era validators use it. The old evaluator bridge (plutus/evaluate.py, plutus/cost_model.py) is deleted with its tests. The evaluation context is filled by module 5.7."
+state = "verified"
+closes = ["PLU-9", "PLU-16"]
+summary = "Port of Cardano.Ledger.Plutus.CostModels: CostModel, CostModels, JSON parsing (genesis and pparams forms), the CBOR codec (lenient from version 9, exact V1/V2 counts before), updateCostModels and flattenCostModels; the Alonzo getLanguageView and encodeLangViews; and Language's hashPlutusScript, decodePlutusRunnable and isValidPlutus on the uplc fork's deserialiseScript. It is now the node's one cost-model type: pparams, genesis and the legacy Alonzo-era validators use it. The old evaluator bridge (plutus/evaluate.py, plutus/cost_model.py) is deleted with its tests. The evaluation context is filled by module 5.7. Verified in devnet window 1 (2026-12-28): a costModels ParameterChange enacted through Conway governance on the live 11.2.4 devnet (cost_model_governance.sh at ee1eab9f, frozen in tests/conformance/vectors/plutus/cost-model-governance/) re-prices an existing V3 value and adds the batch-6 values; Haskell rejects WORK and the 14 batch-6 mints before it, accepts them after it at vibe's budget and rejects each one step and one memory unit short, and vibe agrees on every record: the parameters of every epoch, apply_pp_update (updateCostModels) of the proposal, every script integrity hash and every verdict (PLU-9). The cardano-cli V1/V2/V3 transactions of the live Plutus battery (M7.5.10, frozen in tests/conformance/vectors/ledger/plutus-devnet/) give the body's script_data_hash from vibe's language views, as the golden tx.cbor witness sets do through the oracle (m7.1.10a)."
 
 [[evidence]]
 label = "getLanguageView vs cardano-ledger Golden.hs (exampleLangDepViewPV1/PV2), read from vendor/"
@@ -16,3 +16,15 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "m7.0.10b encode rows: cost_models re-encoding and updateCostModels precedence"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/golden/encode.oracle.jsonl"
+
+[[evidence]]
+label = "live devnet: a costModels ParameterChange through Conway governance (PV 11 hard fork, mints before and after and one unit short), Haskell 11.2.4 answers frozen; vibe agrees on every record (PLU-9)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/ledger/test_cost_model_governance_live.py"
+
+[[evidence]]
+label = "the frozen governance run: 95 records, commit ee1eab9f, pinned oracle and devnet-init images"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/plutus/cost-model-governance/cost_model_governance.meta.json"
+
+[[evidence]]
+label = "devnet script_data_hash: cardano-cli V1/V2/V3 transactions accepted by haskell-node-1 carry the hash vibe's language views give"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/test_cost_models_haskell.py"
