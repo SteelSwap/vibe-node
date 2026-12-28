@@ -66,6 +66,20 @@ ticks them to slots inside the epoch and across the boundary:
 * ``gendelegs``: four future genesis delegations, two for the same genesis key at slots
   880 and 890, one at 950 and one at 1200: ``adoptGenesisDelegs`` adopts those at or
   before the tick's slot, the latest per key.
+
+Two more (module M7.4.15b) make the previous epoch's parameters differ from the current
+ones in what RUPD's ``startStep`` reads from ``pr = es ^. prevPParamsEpochStateL``
+(Shelley LedgerState/PulsingReward.hs:120): ``rho`` (``deltaR1``, :121-124), ``tau``
+(``deltaT1``, :140), through ``mkPoolRewardInfo pr`` (:144-151, Rewards.hs:382-384)
+``a0`` and ``nOpt``, and the protocol version (``rewProtocolVersion``, :189, and the
+``FreeVars``', :203); ``d`` is constant from Babbage on. They edit ``devnet-conway``'s
+state (slot 1349, before its reward window, with 26 blocks made the epoch before, so
+``eta > 0``):
+
+* ``prev-pparams``: ``prevPParams`` with :data:`_REWARD_PP` (``rho`` 1/5, ``tau`` 1/4,
+  ``a0`` 3/10, ``nOpt`` 2, protocol version 9.0, as after a hard fork), ``curPParams``
+  as it was;
+* ``cur-pparams``: the reverse, ``curPParams`` with them and ``prevPParams`` as it was.
 """
 
 from __future__ import annotations
@@ -484,10 +498,83 @@ def _gendelegs(nes: Any) -> Any:
     return dc.replace(nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_cert_state=cs2)))
 
 
+# -- reward-parameter mutations (M7.4.15b) -----------------------------------------------
+
+#: The reward parameters the edited ``prevPParams``/``curPParams`` carry: ``rho``, ``tau``,
+#: ``a0``, ``nOpt`` and the protocol version, each unlike devnet-conway's (1/10, 1/10, 0,
+#: 100, 10.0).
+_REWARD_PP = {
+    "rho": Fraction(1, 5),
+    "tau": Fraction(1, 4),
+    "a0": Fraction(3, 10),
+    "n_opt": 2,
+    "protocol_version": (9, 0),
+}
+
+
+def _reward_pp(pp: Any) -> Any:
+    from vibe.cardano.ledger.core.base_types import NonNegativeInterval, ProtVer, UnitInterval
+
+    return dc.replace(
+        pp,
+        cpp_rho=UnitInterval.bound_rational(_REWARD_PP["rho"]),
+        cpp_tau=UnitInterval.bound_rational(_REWARD_PP["tau"]),
+        cpp_a0=NonNegativeInterval.bound_rational(_REWARD_PP["a0"]),
+        cpp_n_opt=_REWARD_PP["n_opt"],
+        cpp_protocol_version=ProtVer(*_REWARD_PP["protocol_version"]),
+    )
+
+
+def _gov_reward_pp(nes: Any, field: int) -> Any:
+    """``nes`` with gov-state field ``field`` (3: ``curPParams``, 4: ``prevPParams``,
+    Governance.hs:358-373) re-encoded with :data:`_REWARD_PP`; the others kept as bytes.
+    """
+    from vibe.cardano.binary.reader import CborReader
+    from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY, UndecodedGovState
+
+    es = nes.nes_es
+    ls = es.es_l_state
+    us = ls.ls_utxo_state
+    gov = us.utxos_gov_state
+    if not isinstance(gov, UndecodedGovState):
+        raise TypeError(f"expected an undecoded gov state, not {type(gov).__name__}")
+    raw = gov.raw
+    r = CborReader(raw)
+    if r.decode_list_len() != 7:
+        raise ValueError("ConwayGovState is a record of 7 fields")
+    items = []
+    for _ in range(7):
+        start = r.offset()
+        r.skip_term()
+        items.append(raw[start : r.offset()])
+    if not r.at_end():
+        raise ValueError("trailing bytes after ConwayGovState")
+    if items[3] != items[4]:
+        raise ValueError("expected equal curPParams and prevPParams")
+    pp = ConwayPParams.from_cbor(items[field], CONWAY.version)
+    if pp.to_cbor() != items[field]:
+        raise ValueError("the parameters do not round-trip")
+    items[field] = _reward_pp(pp).to_cbor()
+    gov2 = UndecodedGovState(gov.owner, b"\x87" + b"".join(items))
+    us2 = dc.replace(us, utxos_gov_state=gov2)
+    return dc.replace(nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_utxo_state=us2)))
+
+
+def _prev_pparams(nes: Any) -> Any:
+    return _gov_reward_pp(nes, 4)
+
+
+def _cur_pparams(nes: Any) -> Any:
+    return _gov_reward_pp(nes, 3)
+
+
 TICK_MUTATIONS: dict[str, Callable[[Any], Any]] = {
     "potential": _potential,
     "potential-none": _potential_none,
     "gendelegs": _gendelegs,
+    "prev-pparams": _prev_pparams,
+    "cur-pparams": _cur_pparams,
 }
 
 
