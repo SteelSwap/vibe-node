@@ -2,14 +2,17 @@
 
 Haskell: ``Ouroboros.Consensus.Storage.ChainDB.Impl.Background``
 (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Background.hs,
-cited below as ``Background.hs``). Plan module 6.7, parts a and b
-(m7.6.7a, m7.6.7b):
+cited below as ``Background.hs``). Plan module 6.7, parts a, b and c
+(m7.6.7a, m7.6.7b, m7.6.7c):
 
-* :func:`launch_bg_tasks` (``launchBgTasks``, :96-143): four of its five
-  threads as ``forkLinkedThread`` threads of ``cdbRegistry``, in Haskell
-  order, and ``cdbKillBgThreads``. The fifth, ``snapshotRunner``
-  (:128-130, :365-435), needs the LedgerDB's snapshot request queue (plan
-  module 6.4c) and is plan module 6.7c's;
+* :func:`launch_bg_tasks` (``launchBgTasks``, :96-143): its five threads as
+  ``forkLinkedThread`` threads of ``cdbRegistry``, in Haskell order, and
+  ``cdbKillBgThreads``;
+* :func:`snapshot_runner` (``snapshotRunner``, :347-400) with
+  :func:`mk_random_snapshot_delay` (``mkRandomSnapshotDelay``, :422-435),
+  serving the LedgerDB's ``SnapshotRequestQueue`` (m7.6.4d), and
+  :func:`try_serve_snapshot_request_now` (``tryServeSnapshotRequestNow``,
+  :402-420), which ``Internal``'s ``intTryTakeSnapshot`` uses;
 * :func:`add_block_runner` (``addBlockRunner``, :668-722): the
   chain-selection loop, under the chain-selection fuse;
 * :func:`copy_to_immutable_db` (``copyToImmutableDB``, :161-227): the oldest
@@ -56,6 +59,7 @@ and runs each block's chain selection on it. ``Peras`` GC
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -87,8 +91,17 @@ from vibe.cardano.storage.chain_db.types import (
     ScheduledGC,
     TraceCopyToImmutableDBEvent,
     TraceGCEvent,
+    TraceLedgerDBEvent,
 )
 from vibe.cardano.storage.immutable_db.api import BlockComponent, get_tip_slot
+from vibe.cardano.storage.ledger_db.open_db import LedgerDBSnapshotEvent
+from vibe.cardano.storage.ledger_db.snapshot_policy import (
+    SnapshotDelayRange,
+    SnapshotRequest,
+    SnapshotRequestDelayed,
+    try_with_snapshot_request,
+    with_snapshot_request,
+)
 from vibe.cardano.storage.volatile_db.api import get_known_block_component
 from vibe.core import stm
 from vibe.core.resource_registry import (
@@ -119,12 +132,15 @@ __all__ = [
     "gc_schedule_runner",
     "launch_bg_tasks",
     "ledger_db_task_watcher",
+    "mk_random_snapshot_delay",
     "new_gc_schedule",
     "new_ledger_db_tasks_trigger",
     "round_up_to_interval",
     "schedule_gc",
     "seconds_to_diff_time",
+    "snapshot_runner",
     "trigger_ledger_db_tasks",
+    "try_serve_snapshot_request_now",
 ]
 
 #: ``DiffTime`` has picosecond resolution (``diffTimeToPicoseconds``).
@@ -346,6 +362,100 @@ def copy_to_immutable_db_runner(
     """
     while True:
         copy_and_trigger(cdb, ledger_db_tasks_trigger, gc_schedule, io)
+
+
+# ---------------------------------------------------------------------------
+# Writing LedgerDB snapshots (Background.hs:343-435)
+# ---------------------------------------------------------------------------
+
+
+def mk_random_snapshot_delay(cdb: ChainDbEnv[Any, Any], sdr: SnapshotDelayRange) -> int:
+    """Draw the delay before writing a requested snapshot: whole seconds in the range, both ends included.
+
+    The bounds are floored to whole seconds and the draw is uniform between
+    them (``uniformR (floor minimumDelay, floor maximumDelay)``, an
+    ``Integer`` then ``fromInteger`` to a ``DiffTime``, so whole seconds).
+    ``cdbSnapshotDelayRNG`` holds a ``random.Random`` (vibe's stand-in for
+    ``StdGen``; see docs/specs/gaps/storage.md, "the snapshot delay is drawn
+    with Python's ``random.Random``"); the snapshot runner is its one user,
+    so the draw needs no transaction. A range whose minimum exceeds its
+    maximum, which ``sanityCheckSnapshotPolicyArgs`` reports as
+    ``SnapshotDelayRangeInverted`` ("sampled from an inverted range",
+    Block/SupportsSanityCheck.hs:81-89), is sampled between its two ends.
+
+    Haskell: ``mkRandomSnapshotDelay`` (Background.hs:422-435), ``stateTVar
+    cdbSnapshotDelayRNG randomSnapshotDelay``.
+    """
+    lo = math.floor(sdr.minimum_delay)
+    hi = math.floor(sdr.maximum_delay)
+    rng = cdb.cdb_snapshot_delay_rng.read()
+    if rng is None:
+        # ``cdbsSnapshotDelayRNG = noDefault`` (Args.hs:137): Haskell cannot
+        # open a ChainDB without one; vibe's argument record defaults to None,
+        # which ``open_db_internal`` and ``launch_bg_tasks`` refuse up front.
+        raise ValueError("cdbsSnapshotDelayRNG has no default: pass a random.Random")
+    return rng.randint(min(lo, hi), max(lo, hi))  # type: ignore[no-any-return]
+
+
+def snapshot_runner(cdb: ChainDbEnv[Any, Any], io: IOLike = REAL_IO) -> NoReturn:
+    """Serve the LedgerDB's snapshot requests one at a time, forever.
+
+    Parked on the LedgerDB's ``SnapshotRequestQueue`` until a request is
+    there (``withSnapshotRequest``, which keeps the queue occupied until the
+    request is served or the serving raises). Serving one: copy the immutable
+    blocks to the ImmutableDB first (the LedgerDB assumes every snapshot is
+    of an immutable block), ask ``cdbDelaySnapshots`` whether to delay
+    (asked for every request; it may block), draw the delay
+    (:func:`mk_random_snapshot_delay` over the queue's delay range, read
+    once), trace ``SnapshotRequestDelayed`` with the request's time, the
+    delay and its slots, wait the delay out (``threadDelay``), then run the
+    request's ``writeSnapshots`` (write, close the handles, record the time,
+    trim, trace ``SnapshotRequestCompleted``).
+
+    A cancel (``closeDB``'s ``cdbKillBgThreads``) ends the runner wherever it
+    is: waiting for a request, nothing is taken; during the copy, the delay
+    or the write, the request is abandoned unwritten (its duplicated handles
+    are not closed, as in Haskell's ``write``) and ``withSnapshotRequest``'s
+    ``finally`` frees the queue. A request still pending in the queue stays
+    there: nothing drains it.
+
+    ``io.thread_delay`` takes picoseconds; the delay is whole seconds
+    (``DiffTime``), the unit of ``SnapshotRequestDelayed``.
+
+    Haskell: ``snapshotRunner`` (Background.hs:347-400).
+    """
+    queue = cdb.cdb_ledger_db.snapshot_request_queue
+    # ``delayRange = LedgerDB.snapshotQueueDelayRange queue``: fixed by the
+    # policy the LedgerDB was opened with, so read once.
+    delay_range = queue.delay_range
+
+    def serve(req: SnapshotRequest) -> None:
+        copy_to_immutable_db(cdb)  # ``void $ copyToImmutableDB cdb``
+        delay = mk_random_snapshot_delay(cdb, delay_range) if cdb.cdb_delay_snapshots() else 0
+        cdb.cdb_tracer(
+            TraceLedgerDBEvent(
+                LedgerDBSnapshotEvent(SnapshotRequestDelayed(req.requested_at, delay, req.slots))
+            )
+        )
+        io.thread_delay(seconds_to_diff_time(delay))
+        req.write_snapshots()
+
+    while True:
+        with_snapshot_request(queue, serve)
+
+
+def try_serve_snapshot_request_now(cdb: ChainDbEnv[Any, Any]) -> None:
+    """Serve the queued snapshot request, if any, at once: no copy, no delay; return when there is none.
+
+    For ``Internal``'s ``intTryTakeSnapshot``: the q-s-m tests run without a
+    snapshot runner, whose requests would otherwise stay unserved.
+
+    Haskell: ``tryServeSnapshotRequestNow`` (Background.hs:402-420),
+    ``tryWithSnapshotRequest (snapshotRequestQueue cdbLedgerDB) writeSnapshots``.
+    """
+    try_with_snapshot_request(
+        cdb.cdb_ledger_db.snapshot_request_queue, lambda req: req.write_snapshots()
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -651,18 +761,24 @@ def launch_bg_tasks(cdb: ChainDbEnv[Any, Any], io: IOLike = REAL_IO) -> None:
     In Haskell order: ``ChainDB.addBlockRunner`` (on ``cdbChainSelFuse``),
     ``ChainDB.ledgerDbTaskWatcher`` (a linked watcher of the LedgerDB tasks
     trigger), ``ChainDB.gcBlocksAndPerasScheduleRunner`` (the GC schedule,
-    collecting with ``garbageCollectBlocks``) and
-    ``ChainDB.copyToImmutableDBRunner``; then ``cdbKillBgThreads`` becomes
-    the action that cancels them in that order. A failure in any of them is
-    re-raised in the registry's owner (``forkLinkedThread``).
+    collecting with ``garbageCollectBlocks``),
+    ``ChainDB.copyToImmutableDBRunner`` and ``ChainDB.snapshotRunner``; then
+    ``cdbKillBgThreads`` becomes the action that cancels them in that order
+    (each ``cancelThread`` waits for its thread to end). A failure in any of
+    them is re-raised in the registry's owner (``forkLinkedThread``).
 
     Haskell: ``launchBgTasks`` (Background.hs:96-143), ``launch = fmap
     cancelThread .: forkLinkedThread cdbRegistry``. ``garbageCollectPeras``
-    is absent (no Peras); ``ChainDB.snapshotRunner`` is plan module 6.7c.
+    is absent (no Peras).
     """
     registry = cdb.cdb_registry
     if registry is None:
         raise ValueError("launchBgTasks needs cdbRegistry")
+    if cdb.cdb_snapshot_delay_rng.read() is None:
+        # ``cdbsSnapshotDelayRNG = noDefault`` (Args.hs:137): Haskell's
+        # ``openDB`` does not type-check without one. Refuse before any
+        # thread is forked, not at the snapshot runner's first delayed request.
+        raise ValueError("launchBgTasks needs cdbsSnapshotDelayRNG (a random.Random)")
 
     def launch(label: str, body: Callable[[], Any]) -> Callable[[], None]:
         return registry.fork_linked_thread(label, body).cancel_thread  # type: ignore[no-any-return]
@@ -687,12 +803,13 @@ def launch_bg_tasks(cdb: ChainDbEnv[Any, Any], io: IOLike = REAL_IO) -> None:
         "ChainDB.copyToImmutableDBRunner",
         lambda: copy_to_immutable_db_runner(cdb, ledger_db_tasks_trigger, gc_schedule, io),
     )
-    # ``ChainDB.snapshotRunner`` (Background.hs:128-130): plan module 6.7c.
+    snapshot_thread = launch("ChainDB.snapshotRunner", lambda: snapshot_runner(cdb, io))
 
     def kill_bg_threads() -> None:
         add_block_thread()
         ledger_db_maintenance_thread.cancel_thread()
         gc_thread()
         copy_to_immutable_db_thread()
+        snapshot_thread()
 
     cdb.cdb_kill_bg_threads.write(kill_bg_threads)

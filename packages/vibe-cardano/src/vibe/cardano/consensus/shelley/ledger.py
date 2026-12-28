@@ -61,7 +61,6 @@ from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
 )
 from vibe.cardano.consensus.hardfork.history.era_params import EraParams, StandardSafeZone
 from vibe.cardano.consensus.hardfork.history.summary import Bound
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import (
     MAX_VERSION,
     MIN_VERSION,
@@ -308,7 +307,7 @@ def encode_shelley_ledger_state_into(
         head.encode_word64(tip.shelley_tip_block_no)
         head.encode_bytes(tip.shelley_tip_hash)
     buf += head.result()
-    e = Enc(codec.version)
+    e = Encoder(codec.version)
     nes_codec.enc_new_epoch_state(e, st.shelley_ledger_state, codec, st.shelley_ledger_tables)
     buf += e.result()
     after = st.shelley_ledger_transition.shelley_after_voting

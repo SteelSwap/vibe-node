@@ -96,7 +96,6 @@ from vibe.tools.conformance.blockdiff import (
     read_immutable,
 )
 from vibe.tools.oracle.replay_vectors import (
-    META,
     ROWS,
     ReplayInputs,
     check_inputs,
@@ -168,7 +167,7 @@ FROZEN = {
 def preview_inputs() -> ReplayInputs | None:
     """The preview inputs the environment names, or ``None`` when any variable is unset."""
     env = [os.environ.get(v) for v in PREVIEW_ENV]
-    if not all(env) or not (PREVIEW_OUT / META).exists():
+    if not all(env):
         return None
     db, a, b = (Path(str(p)) for p in env)
     immutable = db / "immutable" if (db / "immutable").is_dir() else db

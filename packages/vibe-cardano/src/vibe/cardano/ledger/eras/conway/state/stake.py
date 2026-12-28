@@ -18,8 +18,8 @@ from dataclasses import dataclass
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_map
 from vibe.cardano.binary.decoding import TokenType
+from vibe.cardano.binary.encoder import Encoder, encode_map
 from vibe.cardano.core_types import Credential
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import CompactCoin
 from vibe.cardano.ledger.core.credential import cred_ord
@@ -158,6 +158,6 @@ def dec_conway_instant_stake(d: VersionedDecoder, ix: Interns) -> ConwayInstantS
     return ConwayInstantStake(InMemoryStateMap(cred_ord, m))
 
 
-def enc_conway_instant_stake(e: Enc, s: ConwayInstantStake) -> None:
+def enc_conway_instant_stake(e: Encoder, s: ConwayInstantStake) -> None:
     """``EncCBOR ConwayInstantStake``: the newtype-derived ``Map`` encoding."""
-    e.map_(s.cis_credential_stake, enc_credential, enc_compact_coin, key=cred_ord)
+    encode_map(e, enc_credential, enc_compact_coin, s.cis_credential_stake, key=cred_ord)

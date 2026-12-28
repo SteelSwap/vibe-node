@@ -90,8 +90,6 @@ def _server() -> Any:
 
 
 def _rows(session: str) -> list[dict[str, Any]]:
-    if not SESSIONS.is_file():
-        pytest.skip("n2c_sessions.jsonl not captured: run n2c_session_capture_devnet.sh")
     rows = [json.loads(x) for x in SESSIONS.read_text().splitlines() if x]
     rows = [r for r in rows if r["session"] == session]
     if not rows:
@@ -320,8 +318,6 @@ async def test_the_tip_in_every_reply_is_the_current_chains() -> None:
 
 
 def _failed() -> list[dict[str, Any]]:
-    if not nsr.TRACES.exists():
-        return []
     return [r for r in nsr.results(CHAIN_SYNC) if r["outcome"] == "failed"]
 
 

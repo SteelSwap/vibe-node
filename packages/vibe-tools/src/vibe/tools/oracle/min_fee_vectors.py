@@ -343,31 +343,32 @@ GOLDEN_REF_SCRIPT = 30_000
 
 
 def _enc() -> Any:
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
 
-    return Enc(11)
+    return Encoder(Version(11))
 
 
 def _signed(body: bytes, redeemers: bytes | None = None) -> bytes:
     """``[body, {0: [pay's witness], 5: redeemers?}, true, null]``."""
     txid = hashlib.blake2b(body, digest_size=32).digest()
     t = _enc()
-    t.list_len(4)
-    t.raw(body)
-    t.map_len(1 if redeemers is None else 2)
-    t.word(0), t.tag(258), t.list_len(1)
-    t.list_len(2), t.bytes_(dp.vkey("pay")), t.bytes_(dp_sign("pay", txid))
+    t.encode_list_len(4)
+    t.encode_pre_encoded(body)
+    t.encode_map_len(1 if redeemers is None else 2)
+    t.encode_word(0), t.encode_tag(258), t.encode_list_len(1)
+    t.encode_list_len(2), t.encode_bytes(dp.vkey("pay")), t.encode_bytes(dp_sign("pay", txid))
     if redeemers is not None:
-        t.word(5)
-        t.raw(redeemers)
-    t.bool_(True), t.null()
+        t.encode_word(5)
+        t.encode_pre_encoded(redeemers)
+    t.encode_bool(True), t.encode_null()
     return t.result()
 
 
 def _ins(e: Any, ins: Sequence[tuple[bytes, int]]) -> None:
-    e.tag(258), e.list_len(len(ins))
+    e.encode_tag(258), e.encode_list_len(len(ins))
     for txid, ix in sorted(ins):
-        e.list_len(2), e.bytes_(txid), e.word(ix)
+        e.encode_list_len(2), e.encode_bytes(txid), e.encode_word(ix)
 
 
 def ref_tx(spend: Sequence[int], refs: Sequence[int], redeemers: bytes | None = None) -> bytes:
@@ -377,22 +378,34 @@ def ref_tx(spend: Sequence[int], refs: Sequence[int], redeemers: bytes | None = 
     ins = [(FUND_TXID, 0), *(_ref(i) for i in spend)]
     total = FUNDS + 10_000_000 * len(spend)
     b = _enc()
-    b.map_len(4 if refs else 3)
-    b.word(0), _ins(b, ins)
-    b.word(1), b.list_len(1), b.list_len(2), b.bytes_(dp.pay_address()), b.word(total - LOW_FEE)
-    b.word(2), b.word(LOW_FEE)
+    b.encode_map_len(4 if refs else 3)
+    b.encode_word(0), _ins(b, ins)
+    (
+        b.encode_word(1),
+        b.encode_list_len(1),
+        b.encode_list_len(2),
+        b.encode_bytes(dp.pay_address()),
+        b.encode_word(total - LOW_FEE),
+    )
+    b.encode_word(2), b.encode_word(LOW_FEE)
     if refs:
-        b.word(18), _ins(b, [_ref(i) for i in refs])
+        b.encode_word(18), _ins(b, [_ref(i) for i in refs])
     return _signed(b.result(), redeemers)
 
 
 def _redeemers(units: Sequence[tuple[int, int]]) -> bytes:
     """The map form ``{[tag, ix]: [data, [mem, steps]]}`` of spending redeemers."""
     e = _enc()
-    e.map_len(len(units))
+    e.encode_map_len(len(units))
     for ix, (mem, steps) in enumerate(units):
-        e.list_len(2), e.word(0), e.word(ix)
-        e.list_len(2), e.word(0), e.list_len(2), e.word(mem), e.word(steps)
+        e.encode_list_len(2), e.encode_word(0), e.encode_word(ix)
+        (
+            e.encode_list_len(2),
+            e.encode_word(0),
+            e.encode_list_len(2),
+            e.encode_word(mem),
+            e.encode_word(steps),
+        )
     return e.result()
 
 
@@ -485,13 +498,13 @@ def outputs_tx(outs: Sequence[bytes]) -> bytes:
     """
     fee = 1_000_000
     b = _enc()
-    b.map_len(3)
-    b.word(0), _ins(b, [(FUND_TXID, 0)])
-    b.word(1), b.list_len(len(outs) + 1)
+    b.encode_map_len(3)
+    b.encode_word(0), _ins(b, [(FUND_TXID, 0)])
+    b.encode_word(1), b.encode_list_len(len(outs) + 1)
     for o in outs:
-        b.raw(o)
-    b.list_len(2), b.bytes_(dp.pay_address()), b.word(FUNDS - fee - len(outs))
-    b.word(2), b.word(fee)
+        b.encode_pre_encoded(o)
+    b.encode_list_len(2), b.encode_bytes(dp.pay_address()), b.encode_word(FUNDS - fee - len(outs))
+    b.encode_word(2), b.encode_word(fee)
     return _signed(b.result())
 
 

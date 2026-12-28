@@ -42,7 +42,7 @@ from storage.chaindb_sm_replay import cases as load_cases
 
 from vibe.tools.oracle import chaindb_sm_traces as sm
 
-_FILES = sorted(sm.OUT_DIR.glob("*.jsonl")) if sm.OUT_DIR.exists() else []
+_FILES = sorted(p for p in sm.OUT_DIR.iterdir() if p.suffix == ".jsonl")
 pytestmark = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 
 _CASES = [

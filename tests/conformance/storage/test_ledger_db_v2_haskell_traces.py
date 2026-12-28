@@ -3,9 +3,10 @@
 Plan module 0.10b runs Haskell's own LedgerDB state machine
 (``Test.Ouroboros.Storage.LedgerDB.StateMachine``, in-memory V2 backend,
 fixed seeds) in the oracle image and exports each run as a command/response
-trace. vibe must replay every trace with identical responses; the tests skip
-only when the trace directories are absent, and never pass on data vibe made
-itself.
+trace. vibe must replay every trace with identical responses. The traces are
+committed, so the replays are ``conformance`` tests read directly (M7.0.15b's
+guard check): a missing trace directory fails the collection instead of
+skipping, and the tests never pass on data vibe made itself.
 
 * ``tests/conformance/vectors/storage/ledgerdb-v2/*.jsonl``: every block valid.
 * ``tests/conformance/vectors/storage/ledgerdb-v2-invalid/*.jsonl``: blocks with
@@ -281,11 +282,11 @@ class Replayer:
 
 
 def _traces() -> list[Path]:
-    return sorted(TRACE_DIR.glob("*.jsonl")) if TRACE_DIR.is_dir() else []
+    return sorted(p for p in TRACE_DIR.iterdir() if p.suffix == ".jsonl")
 
 
 def _invalid_traces() -> list[Path]:
-    return sorted(INVALID_TRACE_DIR.glob("*.jsonl")) if INVALID_TRACE_DIR.is_dir() else []
+    return sorted(p for p in INVALID_TRACE_DIR.iterdir() if p.suffix == ".jsonl")
 
 
 def _replay(trace: Path, root: Path, record_property: Any) -> None:
@@ -296,22 +297,14 @@ def _replay(trace: Path, root: Path, record_property: Any) -> None:
     record_property("agreement", "agreed")
 
 
-@pytest.mark.oracle
-@pytest.mark.skipif(
-    not _traces(),
-    reason="Haskell LedgerDB state-machine traces (plan 0.10b) not present",
-)
+@pytest.mark.conformance
 @pytest.mark.parametrize("trace", _traces(), ids=lambda p: p.stem)
 def test_replay_haskell_traces(trace: Path, tmp_path: Path, record_property: Any) -> None:
     """Every exported Haskell trace replays with identical responses, handles and files."""
     _replay(trace, tmp_path / trace.stem, record_property)
 
 
-@pytest.mark.oracle
-@pytest.mark.skipif(
-    not _invalid_traces(),
-    reason="Haskell LedgerDB traces with invalid blocks (plan 0.10b) not exported",
-)
+@pytest.mark.conformance
 @pytest.mark.parametrize("trace", _invalid_traces(), ids=lambda p: p.stem)
 def test_replay_haskell_invalid_block_traces(
     trace: Path, tmp_path: Path, record_property: Any

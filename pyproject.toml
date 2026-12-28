@@ -108,6 +108,11 @@ asyncio_mode = "auto"
 timeout = 300
 # m7.0.15: an XPASS fails everywhere, so no xfail can hide an agreement change.
 xfail_strict = true
+# A test still running after 50 s dumps every thread's stack to stderr; it is
+# not failed. This sits below CI's 60 s pytest-timeout: a hang inside a masked
+# registry close retries past pytest-timeout's exception, so this dump is
+# what names it.
+faulthandler_timeout = 50
 addopts = "-m 'not tcp' --import-mode=importlib --dist worksteal"
 markers = [
     "unit: Unit tests — isolated function/module correctness",

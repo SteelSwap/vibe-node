@@ -36,8 +36,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import Credential, KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import Mismatch
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
@@ -177,40 +177,40 @@ ConwayDelegPredFailure = (
 """``data ConwayDelegPredFailure era`` (Deleg.hs:106-115); the union is in constructor order."""
 
 
-def _enc_mismatch_coin(e: Enc, m: Mismatch[Coin]) -> None:
+def _enc_mismatch_coin(e: Encoder, m: Mismatch[Coin]) -> None:
     """``EncCBOR (Mismatch r a)``: ``Rec Mismatch`` of supplied, expected (BaseTypes.hs:861-865)."""
-    e.list_len(2)
+    e.encode_list_len(2)
     enc_coin(e, m.supplied)
     enc_coin(e, m.expected)
 
 
-def enc_conway_deleg_pred_failure(e: Enc, f: ConwayDelegPredFailure) -> None:
+def enc_conway_deleg_pred_failure(e: Encoder, f: ConwayDelegPredFailure) -> None:
     """``EncCBOR (ConwayDelegPredFailure era)``: ``Sum`` tags 1-8 (Deleg.hs:128-146)."""
-    e.list_len(2)
+    e.encode_list_len(2)
     match f:
         case IncorrectDepositDELEG(coin):
-            e.word(1)
+            e.encode_word(1)
             enc_coin(e, coin)
         case DelegAccountAlreadyRegistered(failure):
-            e.word(2)
+            e.encode_word(2)
             enc_account_already_registered(e, failure)
         case StakeKeyNotRegisteredDELEG(cred):
-            e.word(3)
+            e.encode_word(3)
             enc_credential(e, cred)
         case StakeKeyHasNonZeroAccountBalanceDELEG(coin):
-            e.word(4)
+            e.encode_word(4)
             enc_coin(e, coin)
         case DelegateeDRepNotRegisteredDELEG(cred):
-            e.word(5)
+            e.encode_word(5)
             enc_credential(e, cred)
         case DelegateeStakePoolNotRegisteredDELEG(pool):
-            e.word(6)
-            e.bytes_(pool)
+            e.encode_word(6)
+            e.encode_bytes(pool)
         case DepositIncorrectDELEG(mm):
-            e.word(7)
+            e.encode_word(7)
             _enc_mismatch_coin(e, mm)
         case RefundIncorrectDELEG(mm):
-            e.word(8)
+            e.encode_word(8)
             _enc_mismatch_coin(e, mm)
         case _:
             raise TypeError(f"not a ConwayDelegPredFailure: {f!r}")

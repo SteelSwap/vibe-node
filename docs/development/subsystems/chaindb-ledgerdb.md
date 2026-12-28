@@ -123,7 +123,7 @@ range.
 | 6.5 follower and iterator | `ChainDB.Impl.{Follower,Iterator}` | `chain_db/follower.py`, `chain_db/follower_impl.py`, `chain_db/iterator.py`, `chain_db/iterator_impl.py` |
 | 6.6 ChainSel | `ChainDB.Impl.ChainSel`, its parts of `.Types`, `.BlockCache`, `Block.SupportsDiffusionPipelining` | `chain_db/chain_sel.py`, `chain_db/chain_sel_types.py`, `chain_db/block_cache.py`, `consensus/block/supports_diffusion_pipelining.py` (6.6a, generic; not wired into the node) |
 | 6.7 open, background, query | `ChainDB.Impl`, `.Impl.Types`, `.Background`, `.Query`, `.Args` | `chain_db/types.py`, `args.py`, `background.py`, `query.py` (6.7a); `chain_db/impl.py` (6.7b) |
-| 6.9 cutover | `Node.openChainDB`, `ChainDB.Impl.openDB`; the disk codec of `HardForkBlock` (`Cardano/Node.hs:159-248`, `HardFork/Combinator/Serialisation/SerialiseDisk.hs:33-91`) | manifest and gates landed (6.9a, `chain_db/c2_cutover_manifest.toml`); the VolatileDB codec of the ported ChainDB's block, `volatile_db/hard_fork_codec.py`, and the acceptance sink over the ported ChainSel, `vibe.tools.conformance.blockdiff.ChainSelSink` (6.9b, neither wired into the node); cutover pending: the running node uses the new ChainDB and the legacy `storage/{chaindb,ledger,ledger_seq,chain_follower}.py` are deleted |
+| 6.9 cutover | `Node.openChainDB`, `ChainDB.Impl.openDB`; the disk codec of `HardForkBlock` (`Cardano/Node.hs:159-248`, `HardFork/Combinator/Serialisation/SerialiseDisk.hs:33-91`); `mkForDiffusionPipelining` | manifest and gates landed (6.9a, `chain_db/c2_cutover_manifest.toml`); the VolatileDB codec of the ported ChainDB's block, `volatile_db/hard_fork_codec.py`, and the acceptance sink over the ported ChainSel, `vibe.tools.conformance.blockdiff.ChainSelSink` (6.9b, neither wired into the node); the open path `node/chain_db_open.py`, the ImmutableDB codec `HardForkImmutableCodec`, `cdbChain` as a `vibe.core.stm` TVar and `chain_db/invalid_block_punishment.py` (6.9c, library; the sink runs on it); cutover pending: the running node uses the new ChainDB and the legacy `storage/{chaindb,ledger,ledger_seq,chain_follower}.py` are deleted |
 
 Until 6.9 the running node still uses the legacy `vibe.cardano.storage.chaindb`
 and `vibe.cardano.storage.ledger`; the contracts and the V2 core change no
@@ -193,9 +193,10 @@ Haskell `TestBlock` ledger (`vibe.cardano.testing.ledger_db_test_block`):
 | `tests/storage/ledger_db_snapshots/test_cardano_codec.py` | the Cardano `SnapshotCodec` (6.4c): db-analyser 11.2.4's ten snapshots load and are rewritten byte for byte; ledger-level damage L1-L10 fails where `loadSnapshot` fails (confirmed by the ledger oracle) |
 | `tests/storage/ledger_db_v2/test_open_in_place.py` | `ChainDB.Impl.openDBInternal`'s `LedgerDB.openDB` call on the db-synthesizer 11.2.4 devnet database (6.4c): the snapshot Haskell would pick, the delete and keep rules on Cardano snapshots, and the replay to the header state Haskell wrote at the tip; the `ConfiguredSnapshotPolicy` traced at the open (6.4d) |
 | `tests/storage/ledger_db_v2/test_snapshot_policy.py` | the snapshot policy (6.4d): `SnapshotPolicySanityCheck`'s eight properties as fixed cases, `defaultSnapshotPolicy`'s selector and rate limit, `snapshotPolicyMismatches`, the `SnapshotRequestQueue`, and `tryTakeSnapshot` driven as the ChainDB's watcher drives it, against the `expectedSnapshots` model of Haskell's `ChainDB.LedgerSnapshots` test |
+| `tests/storage/ledger_db_snapshots/test_sqlite_restore.py` | the sqlite store restore (6.4e): db-analyser 11.2.4's ten snapshots restore into the ledger store with the in-memory restore's table and state and are written back byte for byte; the damage cases (container, L1-L12, `Origin`, a checksum mismatch after the last row) answer as `loadSnapshot` and leave the store unchanged; a 60,000-entry table restores without the UTxO `dict` |
 
 `try_take_snapshot`, the snapshot policy and the request queue are module 6.4d (below), the
-sqlite (store) restore 6.4e;
+sqlite (store) restore 6.4e (below);
 `get_header_state_history` is 6.3b's
 (next section). The sqlite UTxO backend of the single
 ledger store (`v2/sqlite_backend.py`) implements `v2/backend.py`'s seam on PR #200's
@@ -352,6 +353,62 @@ Haskell's own tests: the `SnapshotPolicySanityCheck` properties as fixed cases, 
 `ChainDB.LedgerSnapshots`'s `expectedSnapshots` model, which the snapshots
 `tryTakeSnapshot` requests equal without a rate limit and are a subset of with one, on
 fixed chains and policies.
+
+Module 6.4 part e (m7.6.4e, VNODE-730) restores a Haskell snapshot into the node's
+ledger store, `v2/sqlite_snapshot.py`. `restore_snapshot_into_store` is the in-memory
+`loadSnapshot` (V2/InMemory.hs:227-275) with the store as the target: the same checks in
+the same order (`ReadSnapshotIsLegacy`, the `meta` errors, `MetadataBackendMismatch`, the
+`state` file's `ReadSnapshotFailed`, `InitFailureGenesis`, the `tables` file's
+`ReadSnapshotFailed`, `ReadSnapshotDataCorruption`) inside one `StateStore.loading(body,
+fresh=True)`. The `state` is decoded with the store, so its large `NewEpochState` maps
+stream into the staging file; the `tables` file streams into the `utxo` table entry by
+entry (`stream_tables_with_hint`, the Cardano `decodeTablesWithHint` with its arms,
+version gates and messages), in `_LOAD_BATCH` batches with `toTxInBytes`/`toTxOutBytes`,
+as `yieldInMemoryS` feeds `sinkLsmS` (InMemory.hs:349-413, LSM.hs:831-876); the CRC runs
+as the decoder advances; and the backend's `utxo_schema`, `rows:utxo` and the label
+`GenLabel(slot, hash, gen_no)` are written into the same file. Only if every check passes
+is the staging file renamed over the store, and the `SqliteTableBackend` is opened after
+the swap. `sqlite_take_snapshot` writes a store version back as an in-memory snapshot: the
+`tables` file from the backend's key-ordered batches in pieces
+(`encode_tables_with_hint_chunks`, `implTakeHandleSnapshot`'s bytes, written as
+`sinkInMemoryS` writes them).
+
+```mermaid
+flowchart TD
+    M["meta: legacy, read, backend"] -->|fails| F1["SnapshotFailure (store untouched)"]
+    M --> L["StateStore.loading(fresh=True): staging file"]
+    L --> S["state: decode with the store<br/>(maps stream in)"]
+    S -->|ReadFailed / TrailingBytes| X["discard staging"]
+    S -->|Origin| X
+    S --> T["tables: entry by entry<br/>into utxo, running CRC"]
+    T -->|ReadFailed / TrailingBytes| X
+    T --> C{"crcOfConcat = meta?"}
+    C -->|no| X
+    C -->|yes| W["rows:utxo, utxo_schema, label"] --> R["rename over the store;<br/>open SqliteTableBackend"]
+    X --> F2["the same SnapshotFailure as load_snapshot"]
+```
+
+Checked against Haskell's own files: the ten db-analyser 11.2.4 snapshots restore to the
+in-memory restore's table (every key and value, read back through the backend and
+`fromTxOutBytes`), a state that encodes as the in-memory one, and the label of the
+snapshot's point, and `sqlite_take_snapshot` with suffix `db-analyser` writes the three
+files db-analyser wrote. Every damaged snapshot (L1-L12, a flipped key and an off-by-one
+checksum found after the last row, truncated or trailing `state` and `tables` bytes, an
+empty `tables`, `meta` failures, a legacy file, `Origin`, a missing `tables` file's
+`FsError`) answers exactly what `load_snapshot` answers and leaves the label, the UTxO
+rows and the account rows as they were. The one place the two restores differ is the
+Conway gov state: with a store the `state` decoder checks its record headers and decodes
+its pulser's `psDRepState` into the store, as Haskell decodes the whole `ConwayGovState`,
+while `load_snapshot` keeps it as one undecoded term. So a `drepDelegs` set tagged 259
+(well-formed CBOR) is `ReadSnapshotFailed` from the store restore, as from Haskell's
+`allowTag 258`, and loads in memory: a Haskell disagreement of `load_snapshot`,
+registered as a strict-xfail divergence (`chaindb.toml`, EPOCH-10,
+`test_a_bad_set_tag_in_the_gov_state_fails_the_in_memory_load`, owner M7.4.3, whose typing
+of the gov state at load is held to C2). Damage there that both refuse can carry a
+different offset and text. Not here: the store backend's
+`openStateRefFromSnapshot` and `snapshotManager` need the layered table handle, so
+`initialize` still restores through the in-memory backend until then
+([storage gap](../../specs/gaps/storage.md#storage-ledgerdb-the-sqlite-store-backend-restores-a-snapshot-but-initialize-does-not-use-it-yet)).
 
 Module 6.5 is implemented in three parts. The iterator half is m7.6.5a (VNODE-652): `chain_db/iterator_impl.py` ports all of
 `ChainDB.Impl.Iterator` (`newIterator`, `implIteratorNext`, `implIteratorClose`,
@@ -595,8 +652,8 @@ warnings) is trace-only and keeps ChainSel's default of no events.
 Module 6.7 is split in three. M7.6.7a is the half of the ChainDB that needs no chain
 selection; 6.7b (`openDBInternal`, the `ChainDB` and `Internal` records, `addBlockRunner` and
 the rest of `launchBgTasks`, below) followed ChainSel (6.6); 6.7c (the snapshot runner and
-`intTryTakeSnapshot`) serves the LedgerDB's snapshot queue that `tryTakeSnapshot` fills (6.4d;
-`initialize` and `openDBInternal` are 6.4b's, the Cardano snapshot codec 6.4c's).
+`intTryTakeSnapshot`, below) serves the LedgerDB's snapshot queue that `tryTakeSnapshot` fills
+(6.4d; `initialize` and `openDBInternal` are 6.4b's, the Cardano snapshot codec 6.4c's).
 
 * `chain_db/types.py`: `ChainDbEnv` (`Impl.Types.ChainDbEnv`) and the
   `TraceCopyToImmutableDBEvent` and `TraceGCEvent` constructors. The followers'
@@ -689,7 +746,7 @@ sequenceDiagram
     Open->>Env: cdbChain (with slot times), cdbInvalid, queue, fuse
     Open->>Ldb: setGetCurrentChain: suffix = anchorNewest (length getCurrentChain)
     Open->>Env: handle, ChainDB record, Internal; trace OpenedDB anchor, head
-    Open->>Bg: addBlockRunner, ledgerDbTaskWatcher, GC schedule, copy runner
+    Open->>Bg: addBlockRunner, ledgerDbTaskWatcher, GC schedule, copy runner, snapshot runner (6.7c)
     Open->>Env: allocate in cdbsRegistry (closing it runs closeDB)
 ```
 
@@ -699,15 +756,96 @@ one transaction (`ChainSel.hs:907-958`); before, the copied headers could be wri
 LedgerDB's volatile suffix keeps every state while the ChainDB opens and the length of
 `getCurrentChain` after, so a restart with more than `k` volatile blocks keeps their states and
 the copy runner then moves the surplus to the ImmutableDB (STOR-IV-M4, CDB-18). The snapshot
-runner and `intTryTakeSnapshot` are 6.7c; the node calls `open_db` only from 6.9.
+runner and `intTryTakeSnapshot` are 6.7c's (next section); the node calls `open_db` only from 6.9.
 
 Verification:
 
 | Test | What it checks |
 |---|---|
-| `tests/conformance/storage/test_chaindb_chainsel_traces.py` | the 882 pass-3 q-s-m cases replayed as Haskell's q-s-m runs them (`StateMachine.hs:446-559`): `open_db_internal(args, False)` with `intAddBlockRunner` in a linked thread, every command through the record or `Internal` (`ChainDbReplay`). All answers equal Haskell's: 14,159 `AddBlock`, 1,290 `GetCurrentChain`, 1,246 `GetTipBlock`, 1,237 `GetTipPoint`, 1,243 `GetIsValid`, 1,240 `GetMaxSlotNo`, 1,011 `GetBlockComponent`, 349 `GetGCedBlockComponent`, 1,248 `PersistBlks` and 1,350 `PersistBlksThenGC` (vibe's ImmutableDB equals the model's after each), 770 `Close`, 725 `WipeVolatileDB`, 365 `UpdateLedgerSnapshots` on a closed ChainDB, all follower and iterator answers, and 4,220 selected-chain comparisons with `cdbChain` anchored at the ImmutableDB tip after every step; the 886 `UpdateLedgerSnapshots` on an open ChainDB are skipped and counted (6.7c). With `getIsValid` answering `True` for an invalid block 130 cases fail; with `getMaxSlotNo` ignoring the VolatileDB 345 fail |
-| `packages/vibe-cardano/tests/storage/chain_db/test_impl.py` | the open trace order (`Impl.hs:165-231, 364-368`) and `ClosedDB`; `closeDB` idempotent, `ClosedDBError` from every record and `Internal` field, the registry closing the ChainDB, the LedgerDB closed when opening fails after it; `mkLedgerDbGetVolatileSuffix` (`id`, then `anchorNewest (length getCurrentChain)`) and a reopen over `k + 3` volatile blocks whose one copy moves 3; `getIsValid`'s three answers; `waitForImmutableBlock` (waits on `Origin` and an older tip, returns the next occupied slot, the `Impossible` error); `withFuse`, two runners on one fuse, a failing `chainSelSync` (the block's promises, `"Queue flushed"`, the blown fuse), a cancel while waiting; `launch_bg_tasks`' labels and kill order, the watcher's `tryTakeSnapshot` then `garbageCollect`, a runner's exception in the registry owner; the `switchTo` race, which fails without the fix; and a strict xfail gate for 6.7c over the real LedgerDB's `tryTakeSnapshot` |
+| `tests/conformance/storage/test_chaindb_chainsel_traces.py` | the 882 pass-3 q-s-m cases replayed as Haskell's q-s-m runs them (`StateMachine.hs:446-559`): `open_db_internal(args, False)` with `intAddBlockRunner` in a linked thread, every command through the record or `Internal` (`ChainDbReplay`). All answers equal Haskell's: 14,159 `AddBlock`, 1,290 `GetCurrentChain`, 1,246 `GetTipBlock`, 1,237 `GetTipPoint`, 1,243 `GetIsValid`, 1,240 `GetMaxSlotNo`, 1,011 `GetBlockComponent`, 349 `GetGCedBlockComponent`, 1,248 `PersistBlks` and 1,350 `PersistBlksThenGC` (vibe's ImmutableDB equals the model's after each), 770 `Close`, 725 `WipeVolatileDB`, 365 `UpdateLedgerSnapshots` on a closed ChainDB, all follower and iterator answers, and 4,220 selected-chain comparisons with `cdbChain` anchored at the ImmutableDB tip after every step; since 6.7c the 886 `UpdateLedgerSnapshots` on an open ChainDB are `intTryTakeSnapshot` and answer Haskell's `Unit` (none selects a snapshot: the default 80-slot interval is past every case's immutable tip, slot 47 at most). With `getIsValid` answering `True` for an invalid block 130 cases fail; with `getMaxSlotNo` ignoring the VolatileDB 345 fail |
+| `packages/vibe-cardano/tests/storage/chain_db/test_impl.py` | the open trace order (`Impl.hs:165-231, 364-368`) and `ClosedDB`; `closeDB` idempotent, `ClosedDBError` from every record and `Internal` field, the registry closing the ChainDB, the LedgerDB closed when opening fails after it; `mkLedgerDbGetVolatileSuffix` (`id`, then `anchorNewest (length getCurrentChain)`) and a reopen over `k + 3` volatile blocks whose one copy moves 3; `getIsValid`'s three answers; `waitForImmutableBlock` (waits on `Origin` and an older tip, returns the next occupied slot, the `Impossible` error); `withFuse`, two runners on one fuse, a failing `chainSelSync` (the block's promises, `"Queue flushed"`, the blown fuse), a cancel while waiting; `launch_bg_tasks`' labels and kill order, the watcher's `tryTakeSnapshot` then `garbageCollect`, a runner's exception in the registry owner; the `switchTo` race, which fails without the fix (since 6.7c it waits until the copy has finished or met the `cdbChain` lock, not a 0.3 s window); `waitForImmutableBlock`'s `>=` at the tip's own slot (6.7c); the watcher over the real LedgerDB's `tryTakeSnapshot` |
 | `packages/vibe-cardano/tests/storage/chain_db/test_chain_sel.py`, `test_chain_sel_cardano.py`, `test_query.py`, `tests/conformance/storage/test_chaindb_background_traces.py` | the 6.6 and 6.7a tests over the one `ChainDbEnv` (the 148-block preview run among them) |
+
+### ChainDB snapshot runner and `intTryTakeSnapshot` (6.7c, VNODE-558)
+
+`chain_db/background.py` adds `snapshotRunner` (Background.hs:347-400),
+`mkRandomSnapshotDelay` (:422-435) and `tryServeSnapshotRequestNow` (:402-420), and
+`launch_bg_tasks` forks `ChainDB.snapshotRunner` as the fifth linked thread of `cdbRegistry`
+and cancels it last in `cdbKillBgThreads`, as `launchBgTasks` does (:96-143).
+`Internal.int_try_take_snapshot` is `intTryTakeSnapshot` (Impl.hs:354-359): the LedgerDB's
+`tryTakeSnapshot`, then the request served at once, without a copy or a delay.
+
+The runner parks on the LedgerDB's `SnapshotRequestQueue` (`withSnapshotRequest`, M7.6.4d's
+API, unchanged) and serves one request at a time: `copyToImmutableDB` first (the LedgerDB
+assumes every snapshot is of an immutable block), then `cdbDelaySnapshots` (asked per
+request), a whole-second delay drawn from `cdbSnapshotDelayRNG` in the queue's delay range,
+`SnapshotRequestDelayed (requested at, delay, slots)` on the ChainDB tracer, `threadDelay`
+through the ChainDB's `IOLike` (the one the GC schedule already takes), and the request's
+`writeSnapshots`. The delay draw uses Python's `random.Random`
+([gap entry](../../specs/gaps/storage.md#storage-chaindb-the-snapshot-delay-is-drawn-with-pythons-randomrandom-not-stdgen)).
+
+```mermaid
+sequenceDiagram
+    participant Copy as copyToImmutableDBRunner
+    participant W as ledgerDbTaskWatcher
+    participant L as LedgerDB
+    participant Q as SnapshotRequestQueue
+    participant R as snapshotRunner (6.7c)
+    Copy->>W: trigger: the new ImmutableDB tip slot
+    W->>L: tryTakeSnapshot (select, duplicate, enqueue)
+    W->>L: garbageCollect slot
+    R->>Q: withSnapshotRequest (waits, then busy)
+    R->>Copy: copyToImmutableDB (nothing left, usually)
+    R->>R: cdbDelaySnapshots? draw a delay in the range
+    R->>R: trace SnapshotRequestDelayed, threadDelay
+    R->>L: writeSnapshots: take, close, record, trim, SnapshotRequestCompleted
+    R->>Q: release (finally)
+```
+
+**`closeDB` with a request in flight.** `closeDB` runs `cdbKillBgThreads` before it closes
+the three databases (Impl.hs:430-466). The kill ends with the snapshot thread's
+`cancelThread`, which throws `AsyncCancelled` and waits (Background.hs:132-141); vibe's waits
+at most 1 s, so a write stuck in a long C call past that can still be running while `closeDB`
+closes the databases ([kernel gap](../../specs/gaps/block_production.md#kernel-cancelling-a-thread-waits-at-most-1-s)). A runner
+waiting on the empty queue takes nothing. A runner inside the copy, the delay or the write
+abandons its request: `writeSnapshots` does not run (or stops where the cancel lands, its
+duplicated handles not closed, as in Haskell's `write`), and `withSnapshotRequest`'s
+`finally` frees the queue (Snapshots.hs:1034-1042). Nothing drains the queue: a request
+still pending stays pending, unserved.
+
+**What the model test showed.** A slot can be requested twice. After the watcher's
+`garbageCollect slot`, the newest state before `slot` stays as the anchor (`prune`'s
+`splitAtMeasure`, V2/LedgerSeq.hs:285-290), so the next `tryTakeSnapshot` selects it again;
+`takeSnapshot` then skips the snapshot already on disk (V2/InMemory.hs:203-210) and the
+request completes without a `TookSnapshot`. Haskell does the same, and its test counts
+`TookSnapshot`s, as ours does.
+
+Verification:
+
+| Test | What it checks against Haskell |
+|---|---|
+| `packages/vibe-cardano/tests/node/test_chain_db_open.py::test_the_watcher_queue_and_runner_take_haskells_model_snapshots` | `prop_ledgerSnapshots` (LedgerSnapshots.hs) on four fixed policies over the frozen 11.2.4 devnet chain: block 0 in the ImmutableDB, the LedgerDB from `0_db-analyser`, blocks 1 to 108 through chain selection, the five threads on a simulated clock. `checkTestOutcome`: the immutable tip, strictly increasing snapshots, `min (length actual) num` on disk, the rate limit, `actual == expectedSnapshots` without a rate limit (16 snapshots for interval 100) and a subset with one, and each request written exactly its delay after it was traced, the delay in the range. The snapshots at 671 and 1293 carry db-analyser's header state, byte for byte |
+| `test_chain_db_open.py::test_open_chain_db_serves_the_snapshot_requests_on_the_real_clock` | `open_chain_db` itself (`openDBInternal args True`, the real clock): with `cdbsDelaySnapshots = False` or a 0-0 range the snapshots follow the model and `closeDB` stops all five threads |
+| `test_chain_db_open.py::test_open_chain_db_without_a_snapshot_delay_rng_is_refused_before_opening` and `test_impl.py::test_launch_needs_a_snapshot_delay_rng` | `cdbsSnapshotDelayRNG = noDefault` (Args.hs:137): `open_chain_db`, `openDBInternal args True` and `launch_bg_tasks` refuse a missing RNG before anything is traced, opened or forked; with the background threads off the ChainDB opens |
+| `test_chain_db_open.py::test_int_try_take_snapshot_writes_what_the_ledger_dbs_own_try_take_snapshot_writes` | two ChainDBs over the chain: `intTryTakeSnapshot` and the LedgerDB's own `try_take_snapshot` plus `tryWithSnapshotRequest` leave identical `ledger/` directories, byte for byte, with the model's snapshots, nothing in flight after each call; `intTryTakeSnapshot` never copies and never traces a delay |
+| `packages/vibe-cardano/tests/storage/chain_db/test_snapshot_runner.py` | on the TestBlock ChainDB and a simulated clock: delays drawn per request in four ranges, traced with the request's time and slots and waited exactly; `cdbDelaySnapshots = False` gives 0 and draws nothing; floored bounds, an inverted range, no RNG; copy, trace, delay, write, one request at a time, a second refused while busy; `closeDB` inside a delay (the runner killed last, nothing written, the queue freed, no request put back) and while waiting (a later request stays pending); a failing `writeSnapshots` reaching the registry owner as `ExceptionInLinkedThread` with the queue freed; the trace carrying the request's own time, not the serving time; `floor`, not truncation, of a negative minimum; `intTryTakeSnapshot` takes then serves the request that call queued (nothing left in flight), without copy or delay, and raises `ClosedDBError` when closed |
+| `tests/conformance/storage/test_chaindb_chainsel_traces.py` | the 886 open `UpdateLedgerSnapshots` steps answer Haskell's `Unit` |
+
+Planted mutants, each caught: no `threadDelay`; a delay of 0 always; the write before the
+delay; the copy after the write; the trace after the delay; the runner not cancelled at
+close; the runner not launched; `intTryTakeSnapshot` without the serve, without
+`tryTakeSnapshot`, with a copy first, or doing nothing. After the review, also: `intTryTakeSnapshot`
+serving before it takes; a swallowed `writeSnapshots` failure; the trace reading the clock
+instead of `snapshotRequestedAt`; `int` instead of `floor`; and either missing
+`cdbsSnapshotDelayRNG` check (`open_db_internal` and `launch_bg_tasks` refuse a ChainDB
+without the RNG before opening or forking, the run-time stand-in for `noDefault`,
+Args.hs:137). The two test nits of the 6.7b review
+are fixed (milestones table): `waitForImmutableBlock`'s `>=` (a `>` mutant is caught) and the
+`switchTo` race without a time window (a `switchTo` that reads `cdbChain` outside its lock is
+caught).
+
+Not yet measured: the cadence and trim against a running 11.2.4 node's `ledger/`, which
+needs the 6.9d boot.
 
 ### ChainDB cutover (6.9): plan, manifest and gates (6.9a, VNODE-566, VNODE-710)
 
@@ -724,7 +862,7 @@ flowchart TD
     A["handleSimpleNode<br/>cardano-node Run.hs:302-496<br/><i>vibe: node/run.py run_node (live, legacy boot)</i>"]
     B["Node.run / runWith<br/>Node.hs:405, 467-540<br/><i>vibe: run_shell (live)</i>"]
     C["llrnWithCheckedDB, ensureValidateAll on an unclean shutdown<br/>Node.hs:482, 516-522<br/><i>vibe: std_with_checked_db (merged, M7.2.8)</i>"]
-    D["openChainDB<br/>Node.hs:850-883<br/><i>vibe: none yet (6.9)</i>"]
+    D["openChainDB<br/>Node.hs:850-883<br/><i>vibe: node/chain_db_open.py open_chain_db (6.9c, library; the boot calls it at 6.9d)</i>"]
     E["ChainDB.openDB -> openDBInternal<br/>ChainDB/Impl.hs:125-381<br/><i>vibe: chain_db/impl.py open_db (6.7b built; not called by the node until 6.9)</i>"]
     F["ImmutableDB.openDB<br/>ChainDB/Impl.hs:167<br/><i>vibe: immutable_db/impl.py open_db (2.7 cutover pending)</i>"]
     G["VolatileDB.openDB<br/>ChainDB/Impl.hs:177<br/><i>vibe: volatile_db/impl.py open_db (live since 2.6)</i>"]
@@ -738,7 +876,7 @@ flowchart TD
     E --> I
     E --> J
     classDef built fill:#e8f5e9,stroke:#2e7d32
-    class E,J built
+    class D,E,J built
 ```
 
 **The manifest.** `packages/vibe-cardano/tests/storage/chain_db/c2_cutover_manifest.toml`
@@ -871,9 +1009,12 @@ touching the live one. Two pieces are new, and neither is wired into the node:
   Shelley-based header (`SerialiseDisk.hs:83-91` over `decodeShelleyHeader`,
   `Shelley/Ledger/Block.hs:347-357`). It decodes into `HardForkDbBlock`, a `HardForkBlock`
   with `getHeader` (`HardFork/Combinator/Block.hs:58-60`) as a method, because the extended
-  ledger and the LedgerDB forker call `blk.get_header()`. A Byron block raises
+  ledger and the LedgerDB forker call `blk.get_header()`. (6.9c moved `get_header` onto
+  `HardForkBlock` itself and removed `HardForkDbBlock`.) A Byron block raises
   `ByronBlockNotSupported`. That is not a `DecoderError`, so the VolatileDB parser lets it out
-  and the open stops instead of truncating, the same as the legacy adapter. The live
+  and the open stops instead of truncating, the same as the legacy adapter. (Since M7.7.9c a
+  Byron block decodes once `register_byron_codecs` has run, as the node does at boot; see
+  the 6.9c limits below.) The live
   VolatileDB keeps `CardanoVolatileCodec` until the cutover; 6.7b's `open_db` and the cutover
   take the new codec.
 * **The chain sink over ChainSel.** `vibe.tools.conformance.blockdiff.ChainSelSink` is a test
@@ -883,7 +1024,7 @@ touching the live one. Two pieces are new, and neither is wired into the node:
   VolatileDB with the new codec on an in-memory file system, an ImmutableDB stand-in holding
   block 0 as its tip, and a `ChainDbEnv` (M7.6.7b's one record) anchored there. It feeds
   the frozen 11.2.4 devnet chain of the block differential through `addBlockAsync` and one
-  `chainSelSync` round per block. 6.7b's `open_db` replaces the assembly.
+  `chainSelSync` round per block. 6.9c replaced the assembly with `chain_db_open` (below).
 
 `ext_ledger.get_block_key_sets` now returns the empty set for a `HardForkBlock` whose body has
 no transactions. That is `neededTxInsForBlock` over an empty `txSeqBlockBodyL` (cardano-ledger
@@ -897,7 +1038,7 @@ sequenceDiagram
     participant V as VolatileDB
     participant L as LedgerDB V2 forker
     T->>C: disk block bytes
-    C->>S: HardForkDbBlock -> addBlockAsync (CS:292-299)
+    C->>S: HardForkBlock -> addBlockAsync (CS:292-299)
     S->>S: chainSelSync: olderThanImmTip, isMember, cdbInvalid (CS:419-486)
     S->>V: putBlock (encodeDiskHfcBlock)
     S->>L: validateCandidate -> validateFork (CS:1292-1345)
@@ -918,7 +1059,7 @@ sequenceDiagram
 | `test_hard_fork_codec.py::test_codec_reproduces_haskells_index_for_every_block` | for each of the 109 blocks: `encode_disk(decode_disk(raw)) == raw`; `(headerOffset, headerSize)`, header hash, slot, block number and previous hash equal Haskell's secondary index and `chain.json`; the nested context equals `reconstructHfcNestedCtxt` of the prefix; `decodeDiskDep` of the header bytes gives the header hash |
 | `test_hard_fork_codec.py::test_codec_refuses_what_haskells_decoder_refuses` | trailing bytes, a 3-item envelope and tag 9 fail as `decodeDiskHfcBlock` does |
 | `test_hard_fork_codec.py::test_volatile_db_round_trips_the_chain_across_files` | 14 files of 8 blocks, closed and reopened: every block parses back with the same block info, successors, raw block and raw header |
-| `test_hard_fork_codec.py::test_a_byron_block_*` | the vendored `Block_Byron_regular` golden raises `ByronBlockNotSupported`, and a file holding one stops the open with the file left whole |
+| `test_hard_fork_codec.py::test_a_byron_block_*` | the vendored `Block_Byron_regular` golden raises `ByronBlockNotSupported` while no Byron decoder is registered, and a file holding one stops the open with the file left whole (since M7.7.9c the Byron goldens also round-trip once registered: `test_byron_golden_blocks_round_trip`) |
 | `test_block_key_sets.py` | every devnet block reads no keys; the grafted `foreign-body.cbor` block (with transactions) and the raw `CardanoBlock` still raise naming M7.4.25 |
 | `test_block_differential.py::test_ledger_placeholder_premise_holds` | from Haskell's data: every block is empty, UTxO and protocol-parameter digests are constant, and each epoch-3 block passes `doValidateVRFSignature` on both the slot-0 and Haskell's epoch-3 pool distribution |
 | `test_block_differential.py::test_chain_sel_sink_valid_chain` | block 0 is `IgnoreBlockOlderThanImmTip` (CS:433-434); each of the other 108 blocks becomes the tip, as Haskell's 108 `valid` verdicts imply |
@@ -948,3 +1089,133 @@ at three snapshots.
 **Limits.** The ledger half is the reapply-only placeholder, so `digests` raises until
 M7.4.25. The sink starts from db-analyser's slot-0 snapshot, not from genesis through
 `protocol_info_cardano`. The body mutations and forks deeper than 1 are not in its scenarios.
+
+### ChainDB cutover (6.9): the open path and the block-path prerequisites (6.9c, VNODE-757)
+
+Part 6.9c builds, as library code, every piece the cutover's boot and block path need that
+6.9a and 6.9b did not. The node does not call any of it yet. `node/run.py`, `peer_manager.py`,
+`forge_loop.py`, `kernel.py` and the mempool are untouched, all six C2 gates stay strict
+xfails, and `test_gate_boot_through_open_db` stays red. It moves RUN-2, RUN-M1, EPOCH-17 and
+CDB-03 forward in library form. They close live at the 6.9d cutover.
+
+**What is built, each piece traced to Haskell** (ouroboros-consensus `88ae3dbc`):
+
+| Piece | Haskell | Vibe |
+|---|---|---|
+| `openChainDB`: `completeChainDbArgs` over the node's chunk info and integrity check, `customiseArgs`, `ChainDB.openDB` | `Node.hs:850-883` | `node/chain_db_open.py` `open_chain_db` (and `open_chain_db_internal`, which returns `Internal` and can leave the background threads off) |
+| `stdMkChainDbHasFS`, `updateChainDbDefaults`, `maybeValidateAll` | `Node.hs:1035-1040`, `:1154-1164`, `:516-522` | `std_mk_chain_db_has_fs`, `update_chain_db_defaults`, `maybe_validate_all` |
+| `nodeImmutableDbChunkInfo`, `nodeCheckIntegrity` of the hard fork block, `CardanoStorageConfig` | `HardFork/Combinator/Node/InitStorage.hs:21-41`; `Cardano/Node.hs:866-876` | `cardano_storage_config`, `hard_fork_check_integrity` |
+| `updateTracer`, `updateSnapshotPolicyArgs`, `updateQueryBatchSize`; `ensureValidateAll` over both functors | `ChainDB/Impl/Args.hs:162-175, 249-278` | `chain_db/args.py`; `TraceLedgerDBEvent`, `TraceImmutableDBEvent`, `TraceVolatileDBEvent` (`Impl/Types.hs:810-812`) in `chain_db/types.py` |
+| The ImmutableDB's view of the hard fork block's disk instances, and the followers' `unnest` | `Cardano/Node.hs:159-248`; `ImmutableDB/Impl.hs:196-202`; `Follower.hs:342-348` | `volatile_db/hard_fork_codec.py` `HardForkImmutableCodec`, `unnest_header` |
+| `getHeader` of the hard fork block; `headerIsEBB` of its header | `HardFork/Combinator/Block.hs:58-60, 73-77` | `HardForkBlock.get_header`, `HardForkHeader.header_is_ebb`; `HardForkDbBlock` is gone |
+| Forged blocks carry their envelope bytes | `encodeDiskHfcBlock`, `getHfcBinaryBlockInfo` (`Cardano/Node.hs:159-248`) of a forged `ShelleyBlock` | `hardForkForgeBlock` (`combinator/forging.py`) returns `HardForkBlock(era, blk, era_block_envelope(...))`; `forge_loop.py` untouched |
+| `cdbChain :: StrictTVar`, written in `switchTo`'s transaction and by `copyToImmutableDB`; `getEnvSTM` reading the handle's `varState` in the caller's transaction | `Impl/Types.hs:300`, `:167-168`, `:224-233`; `ChainSel.hs:884-903`; `Background.hs:200-212` | `ChainVar` holds a `vibe.core.stm.TVar`; each write is one commit. `getCurrentChain`, `getCurrentChainWithTime`, `getTipPoint` and `getMaxSlotNo` take an optional transaction, on `ChainDbRecord` and in the `api.ChainDB` contract. The handle's state is a `TVar` too, so `closeDB` invalidates a reader's transaction and wakes one in `retry` with `ClosedDBError`. |
+| `mkForDiffusionPipelining` | `API/Types/InvalidBlockPunishment.hs:64-87` | `chain_db/invalid_block_punishment.py`, generic over a `BlockSupportsDiffusionPipelining` (6.6b's Cardano instance) |
+
+```mermaid
+flowchart LR
+    P["protocol_info_cardano(env)<br/>pInfoConfig, pInfoInitLedger"] --> O
+    S["cardano_storage_config<br/>chunk info, slotsPerKESPeriod"] --> O
+    D["update_chain_db_defaults(defaultArgs)<br/>tracer, validate override"] --> O
+    O["open_chain_db<br/>Node.hs:850-883"] --> C["complete_chain_db_args<br/>Args.hs:177-247"]
+    C --> X["customise: maybe_validate_all, ..."]
+    X --> I["open_db_internal<br/>ChainDB/Impl.hs:141-390"]
+    I --> IM["ImmutableDB<br/>HardForkImmutableCodec"]
+    I --> VO["VolatileDB<br/>HardForkVolatileCodec"]
+    I --> LG["LedgerDB V2 in memory<br/>cardano_snapshot_codec"]
+    I --> CS["initialChainSelection<br/>Cardano ChainSel config"]
+```
+
+**What 6.9d does with it.** The cutover's boot calls `open_chain_db` inside
+`std_with_checked_db`. It passes the node's registry, `std_mk_chain_db_has_fs` of the
+database path for both file systems, `protocol_info_cardano`'s config and genesis state,
+`cardano_storage_config` of the protocol parameters, `update_chain_db_defaults` of the
+node's tracer and validation override, and `maybe_validate_all` of the clean-shutdown
+answer. At shutdown the registry runs `close_db` (VNODE-711). It reads
+`get_current_ledger` where the legacy boot read the nonce cache and the stake copies.
+
+Then the block path swaps over:
+
+* Fetched blocks go through block fetch's `mkAddFetchedBlock`, which M7.7.12c owns
+  (`client_interface.py`), not `peer_manager.py`. It allocates one
+  `mk_for_diffusion_pipelining(CARDANO_DIFFUSION_PIPELINING)` and hands
+  `add_block_async` Haskell's `branch` over the `Invalidity`
+  (`ClientInterface.hs:176-229`):
+  * `BlockPrefix` disconnects, always;
+  * `BlockItself` disconnects under `DiffusionPipeliningOff`;
+  * under `DiffusionPipeliningOn`, `BlockItself` gets
+    `for_diffusion_pipelining(bcfg, blk.get_header(), disconnect)`.
+
+  Block fetch never passes `no_punishment`. Blocks decode with `HardForkVolatileCodec`.
+* The live forge loop forges through `praos_block_forging`, which returns `forge/block.py`'s
+  `ForgedBlock(block, cbor, era, shelley_block)`, not a `HardForkBlock`. Only
+  `HardForkBlockForging.forge_block` (`combinator/forging.py`) builds the envelope. So 6.9d
+  does one of two things before `add_block_async(no_punishment, ...)`:
+  * wraps the forge's block as `HardForkBlock(int(forged.era), forged.shelley_block,
+    era_block_envelope(forged.era, forged.shelley_block))`;
+  * or waits for M7.8.15 (VNODE-579), which moves the forge onto `hard_fork_block_forging`.
+* `default_chain_db_view` reads the chain inside the decision loop's transaction:
+  `lambda tx: chain_db.get_current_chain(tx)`, and the same for
+  `get_current_chain_with_time` and `get_max_slot_no`. `get_is_fetched` and
+  `get_chain_sel_starvation` stay lock-guarded calls. The view lives on wave N-a's branch
+  (M7.7.12c), so whichever of N-a and 6.9c merges onto main second applies the change.
+
+**Runbook steps this shortens.**
+
+* Step 2 (swap the boot seam) is now one call to `open_chain_db` instead of building the
+  arguments, codecs, chunk info and integrity check in `run.py`.
+* Step 3's block-fetch swap no longer needs a block type, a codec or the pipelining
+  punishment. The forge swap still needs the one-line `HardForkBlock` wrap above, until
+  M7.8.15.
+* The 0.11 block differential (step 6) already runs on the opened ChainDB.
+
+**Verification** (offline, on Haskell-written data):
+
+| Test | What it checks against Haskell |
+|---|---|
+| `node/test_chain_db_open.py::test_open_in_place_replays_from_1293_to_haskells_1812_header_state` | The frozen 11.2.4 devnet database is opened in place through a read-only view, with `1812_db-analyser` hidden. `initialize` takes 1293 (`tryNewestFirst`, `LedgerDB/API.hs:586-639`) and replays one `ReplayedBlock` per block to `chain.json`'s tip. `encodeHeaderState` of the LedgerDB tip equals db-analyser's at slot 1812. The open traces come in Haskell's order, `cdbChain` is empty at the ImmutableDB tip, and the stores return `HardForkBlock`. |
+| `node/test_chain_db_open.py::test_open_in_place_at_the_newest_snapshot_replays_nothing` | With all four snapshots visible, 1812 loads and nothing is replayed. |
+| `node/test_chain_db_open.py::test_open_chain_db_launches_the_background_threads_and_closes` | `open_chain_db` (`openDBInternal args True`) starts `launchBgTasks`' four threads, returns what `customise` returned, and `close_db` stops them. |
+| `node/test_chain_db_open.py::test_maybe_validate_all_after_an_unclean_shutdown_validates_every_chunk` | After an unclean shutdown both stores validate everything and all 109 blocks stay. The only write is Haskell's own: `RewriteSecondaryIndex 0`, with the same bytes (`fixupEBB` reads chunk 0's first entry as `EBB 0`, `Validation.hs:450-455, 547-553`). The files come out byte for byte. |
+| `node/test_chain_db_open.py::test_the_read_only_view_refuses_the_validate_all_rewrite` | Negative control: in place, that rewrite is refused. |
+| `node/test_chain_db_open.py` (others) | The chunk info is 50 slots; `updateChainDbDefaults`, `stdMkChainDbHasFS` and the genesis table split work; `nodeCheckIntegrity` passes every Haskell block, fails a flipped KES byte and raises for Byron. |
+| `volatile_db/test_hard_fork_codec.py::test_the_immutable_codec_rewrites_haskells_chunks_byte_for_byte` | Appending the 109 decoded blocks writes db-synthesizer's 37 chunk, primary and secondary files byte for byte. A `ValidateAllChunks` reopen (integrity always `False`, so the CRCs alone decide) streams them back with their headers. |
+| `forge/test_forge_shelley_block_golden.py::test_hard_fork_forging_reforges_every_db_synthesizer_block` | Each of the 1,125 Haskell-forged db-synthesizer blocks, reforged through `HardForkBlockForging`, encodes through `HardForkVolatileCodec` to Haskell's disk bytes. `getHfcBinaryBlockInfo` equals the `headerOffset`/`headerSize` in Haskell's secondary index. |
+| `test_block_differential.py::test_chain_sel_sink_followers_serve_haskells_headers` | A follower of the opened ChainDB answers `GetRawHeader`, `GetNestedCtxt` and `GetHeaderSize` with Haskell's header slice and the Conway context. Block 0 comes from the ImmutableDB and blocks 1 to 8 from memory through `unnest_header`. |
+| `consensus/test_hfc_forging.py::test_a_forged_block_round_trips_through_the_chain_db_codec` | A forged Babbage and Conway block encodes to `disk_block_bytes`. `getHfcBinaryBlockInfo` is `(3, header size)` and slices the memoised header. The VolatileDB serves the raw block and the raw header. |
+| `storage/chain_db/test_chain_var_stm.py` | STM and committed reads agree. For each of the four `cdbChain` readers, a switch invalidates a transaction that read it and steps the version once, and a retrying reader wakes well inside the 1 s recheck. `close_db` invalidates a reader's transaction and wakes a retrying one with `ClosedDBError` (`getEnvSTM`). Both writers commit under the lock, after the LedgerDB commit. Mutations each fail a test: a write that bypasses the commit, each reader dropping `tx`, the handle state read outside the transaction, and a close that is not a commit. |
+| `tests/conformance/storage/test_chaindb_chainsel_traces.py` | The 882 Haskell q-s-m traces still replay, with 883 passed. |
+| `consensus/test_for_diffusion_pipelining.py` | A Haskell-written Conway header is forgiven once and punished on repeat, with the `Invalidity` given. Each allocation has its own state, and the transaction runs at `enact`. With the seeded `prop_cardanoDiffusionPipeliningSubsequenceConsistency` generator (300 examples), every sublist is forgiven and a repeat is punished. |
+| `test_block_differential.py` (the `chain_sel_sink` tests) | The sink is now opened by `open_chain_db_internal` over `protocol_info_cardano`. Valid chain, duplicates, 108 KES flips, re-add of an invalid block and db-analyser header states at blocks 51, 84 and 108 all pass unchanged. A new test checks the open traces and the slot-0 state. |
+
+**Limits and what stays for 6.9d.**
+
+* `protocol_info_cardano` leaves `configStorage` unset, so the storage config is an explicit
+  argument.
+* ~~The background threads' snapshot path still raises in V2 (6.7c).~~ Done in 6.7c:
+  `open_chain_db` with its five background threads grows the devnet chain from block 0
+  and writes the snapshots Haskell's `LedgerSnapshots` model predicts (next section).
+  The sink and the replay tests still open without background threads, as Haskell's
+  q-s-m does. 6.9d's boot must pass `snapshot_delay_rng` (a `random.Random`):
+  `open_chain_db` refuses to open without one.
+* `default_chain_db_view` lives on the unmerged wave N-a branch (M7.7.12c). Whichever of
+  the two merges second makes it read `chain_db.get_current_chain(tx)`,
+  `get_current_chain_with_time(tx)` and `get_max_slot_no(tx)` in the transaction. It also
+  binds N-a's `mk_pipelining_punishment` as
+  `lambda _tx: mk_for_diffusion_pipelining(CARDANO_DIFFUSION_PIPELINING)`.
+* ~~`HardForkImmutableCodec`, the integrity check and `unnest_header` refuse Byron~~ Since
+  M7.7.9c (VNODE-705) the codecs and `unnest_header` take Byron blocks and EBBs:
+  `HardForkBlock` wraps the `ByronBlock` of Byron's registered decoders, `getHeader`,
+  `headerIsEBB`, `headerPrevHash`, `unnest`, `decodeDiskDep` and `getHfcBinaryBlockInfo`
+  answer as Haskell's (the 46 preprod Byron blocks append to the files cardano-node wrote
+  and open under `ValidateAllChunks` to db-analyser's rows,
+  `immutable_db/test_byron_hard_fork_codec.py`). Still refused: `hard_fork_check_integrity`
+  of a Byron block (`ByronBlockNotSupported`; the ported check is
+  `consensus.byron.integrity`, but `cardano_storage_config` builds no Byron `BlockConfig`
+  yet) and the Byron ledger (M7.4.27). A database with Byron blocks therefore opens only if
+  the integrity check never runs on one (an ImmutableDB block whose CRC does not match its
+  secondary entry or that has no secondary entry, `checkEntries` in
+  `ImmutableDB/Impl/Parser.hs:113-157`, or a VolatileDB opened with `ValidateAll` that holds one) and replay
+  never applies one (a Shelley-era snapshot).
+* The ledger half of the sink is still the reapply-only placeholder (M7.4.25).
+

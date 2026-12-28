@@ -13,7 +13,7 @@ same snapshot (``tests/conformance/vectors/ledger/apply_tx.meta.json``,
 infra/ledger-oracle/src/LedgerOracle/Ledger.hs:527-545).
 
 The encoder here is the test's: ``encodeMap`` (definite up to 23 entries,
-cardano-ledger-binary Encoder.hs:397-443) of ``EncCBOR TxIn`` (``[txid, ix]``,
+cardano-ledger-binary Encoder.hs:397-408, 433-443) of ``EncCBOR TxIn`` (``[txid, ix]``,
 TxIn.hs:124-128) and ``EncCBOR (BabbageTxOut era)`` (Babbage/TxOut.hs:514-519)
 for the ``TxOutCompact`` pattern with an ada-only value (``[addr, coin]``:
 ``CompactAddr`` as its bytes, Address.hs:957-959; an ada-only ``CompactValue``

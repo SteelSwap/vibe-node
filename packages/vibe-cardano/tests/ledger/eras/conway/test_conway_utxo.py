@@ -263,7 +263,7 @@ def test_scripts_not_paid_and_non_ada_collateral() -> None:
 
 
 def test_set_encoding_is_untagged_before_version_9() -> None:
-    """``encodeSet``: tag 258 from version 9 only (cardano-ledger-binary Encoder.hs:503-514)."""
+    """``encodeSet``: tag 258 from version 9 only (cardano-ledger-binary Encoder.hs:479-491)."""
     assert serialize(Version(8), U.BadInputsUTxO(frozenset({TXIN_A}))).hex() == "820181" + _TXIN_A
 
 

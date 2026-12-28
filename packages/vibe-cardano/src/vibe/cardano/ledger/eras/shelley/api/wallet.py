@@ -32,8 +32,8 @@ from fractions import Fraction
 from typing import TYPE_CHECKING
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_rec_d
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import Credential, KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import NonNegativeInterval, UnitInterval
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.state_codec import (
@@ -243,28 +243,25 @@ class RewardParams:
     total_stake: Coin
 
 
-def enc_double(e: Enc, x: float) -> None:
+def enc_double(e: Encoder, x: float) -> None:
     """``encodeDouble``: cborg's ``TkFloat64``, always 8 bytes; a NaN is the canonical half NaN.
 
-    cborg ``doubleMP`` (Codec/CBOR/Write.hs:593-595), as
-    :meth:`vibe.cardano.binary.encoder.Encoder.encode_double`.
+    cborg ``doubleMP`` (Codec/CBOR/Write.hs:593-595), which
+    :meth:`vibe.cardano.binary.encoder.Encoder.encode_double` writes.
     """
-    import math
-    import struct
-
-    e.raw(b"\xf9\x7e\x00" if math.isnan(x) else b"\xfb" + struct.pack(">d", x))
+    e.encode_double(x)
 
 
-def enc_reward_params(e: Enc, p: RewardParams) -> None:
+def enc_reward_params(e: Encoder, p: RewardParams) -> None:
     """``EncCBOR RewardParams``: ``Rec RewardParams !> To nOpt !> To a0 !> To rPot !> To totalStake``.
 
     Haskell: Wallet.hs:406-413. ``nOpt`` is ``encodeWord16``.
     """
     if not 0 <= p.n_opt < 2**16:
         raise ValueError(f"nOpt {p.n_opt} is not a Word16")
-    e.list_len(4)
-    e.word(p.n_opt)
-    e.raw(p.a0.to_cbor())
+    e.encode_list_len(4)
+    e.encode_word(p.n_opt)
+    e.encode_pre_encoded(p.a0.to_cbor())
     enc_coin(e, p.r_pot)
     enc_coin(e, p.total_stake)
 
@@ -280,9 +277,9 @@ def dec_reward_params(d: VersionedDecoder) -> RewardParams:
     return decode_rec_d(d, 4, body)
 
 
-def enc_reward_info_pool(e: Enc, p: RewardInfoPool) -> None:
+def enc_reward_info_pool(e: Encoder, p: RewardInfoPool) -> None:
     """``EncCBOR RewardInfoPool``: five ``To`` fields then ``E encodeDouble`` (Wallet.hs:424-433)."""
-    e.list_len(6)
+    e.encode_list_len(6)
     enc_coin(e, p.stake)
     enc_coin(e, p.owner_pledge)
     enc_coin(e, p.owner_stake)

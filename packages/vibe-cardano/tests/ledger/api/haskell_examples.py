@@ -24,9 +24,10 @@ from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_full, decode_list
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import Credential, KeyHash, ScriptHash, TxId, VRFVerKeyHash
 from vibe.cardano.crypto.dsign import ed25519_derive_vk, gen_key_dsign
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import DnsName, NonZero, Port, UnitInterval, Url
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
@@ -61,8 +62,8 @@ TESTNET = 0
 
 
 def _enc_int(n: int) -> bytes:
-    e = Enc(2)
-    e.integer(n)
+    e = Encoder(Version(2))
+    e.encode_integer(n)
     return e.result()
 
 

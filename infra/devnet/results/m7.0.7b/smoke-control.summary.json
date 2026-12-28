@@ -1,0 +1,358 @@
+{
+  "classes": {
+    "control": {
+      "agreed": 360,
+      "failures": {},
+      "match": {},
+      "max_slot_distance": 0,
+      "ratio": 1.0,
+      "rounds": 360
+    },
+    "vibe": {
+      "agreed": 360,
+      "failures": {},
+      "match": {},
+      "max_slot_distance": 0,
+      "ratio": 1.0,
+      "rounds": 360
+    }
+  },
+  "ended": 1798440130.331,
+  "failures_by_kind": {},
+  "first_round": 1798439771.276,
+  "forks": {
+    "count": 1,
+    "listed": [
+      {
+        "block": 82,
+        "hashes": [
+          "0x1eaf82d8893087916fa80dda89e4efaec4616009a3ba6caffccfd92227bcc80d",
+          "0xdb8704e848416c20a3605dd4fbbb56e8cf7506fba92e94368b8abd91b348a5f8"
+        ],
+        "ts": 1798439908.287
+      }
+    ]
+  },
+  "format": 3,
+  "grace_s": 10.0,
+  "interrupted": false,
+  "interval_s": 1.0,
+  "last_round": 1798440130.304,
+  "nodes": {
+    "haskell-node-1": {
+      "failures": {},
+      "first_tip": {
+        "block": 28,
+        "hash": "0x68541b3f61e8fe13d6a3e5e7d07094a15d9305ffaaee3a405261136544bf17c6",
+        "slot": 794
+      },
+      "head_moves": {
+        "advance": 107,
+        "advance_multi": 20,
+        "max_advance": 2,
+        "switch": 0
+      },
+      "kind": "haskell",
+      "last_tip": {
+        "block": 154,
+        "hash": "0x02a16f4b9852c81763a9cf950d8e15dafa70844f9763d510ddd211b0fd1f0201",
+        "slot": 4338
+      },
+      "max_quiet_s": 12.001,
+      "method": "n2n",
+      "ok": 360,
+      "past_genesis": 360,
+      "samples": 360,
+      "target": "tipmon-haskell-node-1:3001"
+    },
+    "haskell-node-2": {
+      "failures": {},
+      "first_tip": {
+        "block": 28,
+        "hash": "0x68541b3f61e8fe13d6a3e5e7d07094a15d9305ffaaee3a405261136544bf17c6",
+        "slot": 794
+      },
+      "head_moves": {
+        "advance": 107,
+        "advance_multi": 20,
+        "max_advance": 2,
+        "switch": 0
+      },
+      "kind": "haskell",
+      "last_tip": {
+        "block": 154,
+        "hash": "0x02a16f4b9852c81763a9cf950d8e15dafa70844f9763d510ddd211b0fd1f0201",
+        "slot": 4338
+      },
+      "max_quiet_s": 12.001,
+      "method": "n2n",
+      "ok": 360,
+      "past_genesis": 360,
+      "samples": 360,
+      "target": "tipmon-haskell-node-2:3001"
+    },
+    "vibe-uv-standin": {
+      "failures": {},
+      "first_tip": {
+        "block": 28,
+        "hash": "0x68541b3f61e8fe13d6a3e5e7d07094a15d9305ffaaee3a405261136544bf17c6",
+        "slot": 794
+      },
+      "head_moves": {
+        "advance": 107,
+        "advance_multi": 20,
+        "max_advance": 2,
+        "switch": 0
+      },
+      "kind": "vibe",
+      "last_tip": {
+        "block": 154,
+        "hash": "0x02a16f4b9852c81763a9cf950d8e15dafa70844f9763d510ddd211b0fd1f0201",
+        "slot": 4338
+      },
+      "max_quiet_s": 12.001,
+      "method": "n2n",
+      "ok": 360,
+      "past_genesis": 360,
+      "samples": 360,
+      "target": "tipmon-vibe-uv-standin:3001"
+    }
+  },
+  "pairs": {
+    "haskell-node-1|haskell-node-2": {
+      "agreed": 360,
+      "class": "control",
+      "failures": {},
+      "match": {
+        "same": 360
+      },
+      "max_slot_distance": 0,
+      "ratio": 1.0,
+      "rounds": 360
+    },
+    "haskell-node-1|vibe-uv-standin": {
+      "agreed": 360,
+      "class": "vibe",
+      "failures": {},
+      "match": {
+        "same": 360
+      },
+      "max_slot_distance": 0,
+      "ratio": 1.0,
+      "rounds": 360
+    },
+    "haskell-node-2|vibe-uv-standin": {
+      "agreed": 360,
+      "class": "vibe",
+      "failures": {},
+      "match": {
+        "same": 360
+      },
+      "max_slot_distance": 0,
+      "ratio": 1.0,
+      "rounds": 360
+    }
+  },
+  "probe_timeout_s": 5.0,
+  "rule": "ancestry",
+  "run": "vibe",
+  "spans": {
+    "control": [],
+    "vibe": []
+  },
+  "spans_dropped": {
+    "control": 0,
+    "vibe": 0
+  },
+  "started": 1798439770.321,
+  "tool": "vibe.tools.oracle.tipmon",
+  "verdict": {
+    "control_agreed": true,
+    "ok": true,
+    "reasons": [],
+    "run": "vibe",
+    "vibe_agreed": true,
+    "vibe_observed": true,
+    "watchdog_ok": true
+  },
+  "verdict_rule": "window",
+  "verdicts": {
+    "strict": {
+      "control_agreed": true,
+      "ok": true,
+      "reasons": [],
+      "run": "vibe",
+      "vibe_agreed": true,
+      "vibe_observed": true,
+      "watchdog_ok": true
+    },
+    "window": {
+      "control_agreed": true,
+      "ok": true,
+      "reasons": [],
+      "run": "vibe",
+      "vibe_agreed": true,
+      "vibe_observed": true,
+      "watchdog_ok": true
+    }
+  },
+  "watchdog": {
+    "horizon": {
+      "active_slots_coeff": "1/20",
+      "horizon_s": 30.0,
+      "security_param": 5,
+      "slot_length_s": "1/10",
+      "stability_window_slots": 300,
+      "stall_timeout_s": 60.0,
+      "system_start": 1798439691.0
+    },
+    "trip_count": 0,
+    "trips": []
+  },
+  "window": {
+    "classes": {
+      "control": {
+        "agreed": 360,
+        "failures": {},
+        "match": {},
+        "max_depth": 0,
+        "max_slot_distance": 0,
+        "not_started": 0,
+        "ratio": 1.0,
+        "rounds": 360,
+        "unconfirmed": 0
+      },
+      "vibe": {
+        "agreed": 360,
+        "failures": {},
+        "match": {},
+        "max_depth": 0,
+        "max_slot_distance": 0,
+        "not_started": 0,
+        "ratio": 1.0,
+        "rounds": 360,
+        "unconfirmed": 0
+      }
+    },
+    "failures_by_kind": {},
+    "pairs": {
+      "haskell-node-1|haskell-node-2": {
+        "agreed": 360,
+        "class": "control",
+        "failures": {},
+        "match": {
+          "same": 360
+        },
+        "max_depth": 0,
+        "max_slot_distance": 0,
+        "not_started": 0,
+        "ratio": 1.0,
+        "rounds": 360,
+        "unconfirmed": 0
+      },
+      "haskell-node-1|vibe-uv-standin": {
+        "agreed": 360,
+        "class": "vibe",
+        "failures": {},
+        "match": {
+          "same": 360
+        },
+        "max_depth": 0,
+        "max_slot_distance": 0,
+        "not_started": 0,
+        "ratio": 1.0,
+        "rounds": 360,
+        "unconfirmed": 0
+      },
+      "haskell-node-2|vibe-uv-standin": {
+        "agreed": 360,
+        "class": "vibe",
+        "failures": {},
+        "match": {
+          "same": 360
+        },
+        "max_depth": 0,
+        "max_slot_distance": 0,
+        "not_started": 0,
+        "ratio": 1.0,
+        "rounds": 360,
+        "unconfirmed": 0
+      }
+    },
+    "spans": {
+      "control": [],
+      "vibe": []
+    },
+    "spans_dropped": {
+      "control": 0,
+      "vibe": 0
+    },
+    "startup": {
+      "first_reachable": {
+        "haskell-node-1": 12.001,
+        "haskell-node-2": 12.001,
+        "vibe-uv-standin": 17.002
+      },
+      "first_round": 1798439680.269,
+      "startup_timeout_s": 120.0
+    },
+    "unconfirmed_episodes": {
+      "vibe-uv-standin": {
+        "count": 0,
+        "max_seconds": 0.0,
+        "max_slots": 0
+      }
+    },
+    "windows": [
+      {
+        "classes": {
+          "control": {
+            "agreed": 360,
+            "failures": {},
+            "match": {},
+            "max_slot_distance": 0,
+            "ratio": 1.0,
+            "rounds": 360
+          },
+          "vibe": {
+            "agreed": 360,
+            "failures": {},
+            "match": {},
+            "max_slot_distance": 0,
+            "ratio": 1.0,
+            "rounds": 360
+          }
+        },
+        "end": 1798443370.321,
+        "start": 1798439770.321
+      }
+    ]
+  },
+  "window_seconds": 3600.0,
+  "window_slots": 2160,
+  "windows": [
+    {
+      "classes": {
+        "control": {
+          "agreed": 360,
+          "failures": {},
+          "match": {},
+          "max_slot_distance": 0,
+          "ratio": 1.0,
+          "rounds": 360
+        },
+        "vibe": {
+          "agreed": 360,
+          "failures": {},
+          "match": {},
+          "max_slot_distance": 0,
+          "ratio": 1.0,
+          "rounds": 360
+        }
+      },
+      "end": 1798443370.321,
+      "start": 1798439770.321,
+      "watchdog_trips": 0
+    }
+  ]
+}

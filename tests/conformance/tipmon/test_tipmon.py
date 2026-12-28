@@ -1,8 +1,9 @@
-"""The devnet tip monitor (m7.0.7, VNODE-462): agreement rule, fail-closed paths, watchdog.
+"""The devnet tip monitor (m7.0.7, VNODE-462): the sampled rule, fail-closed paths, watchdog.
 
-Docker-free. The tip parsers are checked against tips the 11.2.4 binaries
-printed (``tests/conformance/toolbox/recorded/``: ``cardano-cli query tip``
-and ``cardano-cli ping --mode tip`` of the same block). The watchdog numbers
+Docker-free. The ``cli`` and ``ping`` modes that sampled tips with
+``cardano-cli`` were removed after the m7.0.7b acceptance pass (VNODE-643);
+the sampled rule they fed is kept to replay the stored m7.0.7 samples, and is
+checked here on constructed and recorded rounds. The watchdog numbers
 are checked against ``Testnet.ChainWatchdog``'s definitions
 (vendor/cardano-node/cardano-testnet/src/Testnet/ChainWatchdog.hs:63-76) and
 ``computeStabilityWindow`` (cardano-ledger StabilityWindow.hs:18-21). The
@@ -12,7 +13,6 @@ agreement rule is checked on constructed and recorded round sequences.
 from __future__ import annotations
 
 import json
-import subprocess
 from fractions import Fraction
 from pathlib import Path
 
@@ -21,7 +21,6 @@ import pytest
 from vibe.tools.oracle import tipmon
 from vibe.tools.oracle.tipmon import (
     GENESIS_TIP,
-    CliProbe,
     Evaluator,
     Horizon,
     NodeSample,
@@ -36,16 +35,16 @@ from vibe.tools.oracle.tipmon import (
     read_rounds,
     replay,
 )
-from vibe.tools.oracle.toolbox import parse_ping_tip, parse_query_tip
+from vibe.tools.oracle.toolbox import parse_ping_tip
 from vibe.tools.oracle.types import TipMonitor
 
 TOOLBOX = Path(__file__).parent.parent / "toolbox" / "recorded"
 RECORDED = Path(__file__).parent / "recorded"
 REPO = Path(__file__).resolve().parents[3]
 
-H1 = NodeSpec("haskell-node-1", "haskell", "cli", "/sockets/haskell-node-1/node.socket")
-H2 = NodeSpec("haskell-node-2", "haskell", "cli", "/sockets/haskell-node-2/node.socket")
-V = NodeSpec("vibe", "vibe", "ping", "vibe-uv-standin:3001")
+H1 = NodeSpec("haskell-node-1", "haskell", "n2n", "tipmon-haskell-node-1:3001")
+H2 = NodeSpec("haskell-node-2", "haskell", "n2n", "tipmon-haskell-node-2:3001")
+V = NodeSpec("vibe", "vibe", "n2n", "tipmon-vibe-uv-standin:3001")
 NODES = [H1, H2, V]
 
 
@@ -76,36 +75,31 @@ def evaluate(rows, nodes=NODES, grace=3.0, **kw):
 # ---------------------------------------------------------------------------
 
 
-def test_query_tip_and_ping_tip_of_the_same_block_are_the_same_tip():
-    """cardano-cli's hash rendered with hexStr equals ping's (no zero padding, Ping.hs:530-531)."""
-    q = Tip.from_query(parse_query_tip((TOOLBOX / "query-tip.json").read_text()))
-    p = Tip.from_ping(parse_ping_tip((TOOLBOX / "ping-tip.json").read_text()))
-    assert q == p
-    assert (q.slot, q.block) == (1096, 57)
-    # The recorded hash has a 0x01 byte, which ping prints as "1".
-    assert len(q.hash) < 66
-
-
-def test_genesis_tips_from_both_tools_are_genesis():
-    q = Tip.from_query(parse_query_tip((TOOLBOX / "query-tip-genesis.json").read_text()))
-    p = Tip.from_ping(parse_ping_tip((TOOLBOX / "ping-tip-genesis.json").read_text()))
-    assert q == p == GENESIS_TIP
-    assert q.origin
-
-
 def test_tip_to_ping_keeps_the_printed_hash():
-    p = Tip.from_ping(parse_ping_tip((TOOLBOX / "ping-tip.json").read_text()))
+    """A tip as ``cardano-cli ping`` printed it (hexStr, no zero padding, Ping.hs:530-531)."""
+    raw = parse_ping_tip((TOOLBOX / "ping-tip.json").read_text())
+    p = Tip(raw.slot_no, raw.block_no, raw.hash_hex)
+    assert len(p.hash) < 66  # the recorded hash has a 0x01 byte, printed as "1"
     pt = p.to_ping(0.5)
     assert (pt.slot_no, pt.block_no, pt.hash_hex) == (p.slot, p.block, p.hash)
     assert pt.hash is None  # ambiguous rendering: fewer than 64 digits
 
 
 def test_node_spec_parse():
-    assert NodeSpec.parse("vibe=vibe:ping:vibe-uv-standin:3001") == V
-    assert NodeSpec.parse("h=haskell:cli:/s/node.socket").target == "/s/node.socket"
-    for bad in ("h", "h=haskell:cli", "h=other:cli:/s", "h=haskell:n2c:/s", "v=vibe:ping:host"):
+    assert NodeSpec.parse("vibe=vibe:n2n:tipmon-vibe-uv-standin:3001") == V
+    assert NodeSpec.parse("h=haskell:n2n:[::1]:3001").target == "[::1]:3001"
+    for bad in ("h", "h=haskell:n2n", "h=other:n2n:h:1", "h=haskell:n2c:/s", "v=vibe:n2n:host"):
         with pytest.raises(ValueError):
             NodeSpec.parse(bad)
+
+
+@pytest.mark.parametrize(
+    "spec", ["h=haskell:cli:/s/node.socket", "v=vibe:ping:vibe-uv-standin:3001"]
+)
+def test_the_removed_cli_and_ping_modes_are_refused(spec):
+    """m7.0.7b: the sampling modes were removed after the acceptance pass (VNODE-643)."""
+    with pytest.raises(ValueError, match="cli and ping modes were removed"):
+        NodeSpec.parse(spec)
 
 
 # ---------------------------------------------------------------------------
@@ -282,80 +276,18 @@ def test_a_gap_between_rounds_counts_the_skipped_rounds_as_missing():
     assert d["verdict"]["ok"] is False
 
 
-def test_probe_classifies_every_failure():
-    node = H1
-
-    def runner(result):
-        def run(argv, **kw):
-            if isinstance(result, BaseException):
-                raise result
-            return result
-
-        return run
-
-    def cp(rc, out="", err=""):
-        return subprocess.CompletedProcess([], rc, out, err)
-
-    query = (TOOLBOX / "query-tip.json").read_text()
-    cases = [
-        (cp(0, query), None),
-        (cp(1, "", "cardano-cli: Network.Socket.connect: does not exist\n"), "unreachable"),
-        (subprocess.TimeoutExpired("cardano-cli", 5), "timeout"),
-        (FileNotFoundError("cardano-cli"), "unreachable"),
-        (cp(0, "not json"), "parse"),
-        (cp(0, '{"era": "Conway", "hash": "ab"}'), "parse"),
-    ]
-    for result, kind in cases:
-        s = CliProbe(42, run=runner(result))(node)
-        assert s.error == kind, (result, s)
-        assert (s.tip is None) == (kind is not None)
-
-
-def test_ping_resolves_the_name_first():
-    seen = []
-
-    def run(argv, **kw):
-        seen.append(argv[-1])
-        return subprocess.CompletedProcess([], 0, (TOOLBOX / "ping-tip.json").read_text(), "")
-
-    s = CliProbe(42, run=run, resolve=lambda h, p: f"192.0.2.4:{p}")(V)
-    assert s.tip is not None and seen == ["192.0.2.4:3001"]
-
-    def nxdomain(host, port):
-        raise OSError("Name or service not known")
-
-    s = CliProbe(42, run=run, resolve=nxdomain)(V)
-    assert s.error == "unreachable" and "vibe-uv-standin" in s.detail
-    assert tipmon._resolve("127.0.0.1", 3001) == "127.0.0.1:3001"
-
-
-def test_probe_command_lines():
-    p = CliProbe(42)
-    assert p.argv(H1) == [
-        "cardano-cli",
-        "query",
-        "tip",
-        "--socket-path",
-        "/sockets/haskell-node-1/node.socket",
-        "--testnet-magic",
-        "42",
-    ]
-    assert p.argv(V)[1:4] == ["ping", "--mode", "tip"]
-    assert p.argv(V)[-3:] == ["--network-magic", "42", "vibe-uv-standin:3001"]
-
-
 def test_a_crashing_probe_is_a_failure():
     def probe(node):
         raise RuntimeError("boom")
 
-    mon = TipMon([H1, H2], probe, grace_s=0.0)
+    mon = TipMon([H1, H2], probe, rule="sampled", grace_s=0.0)
     mon.poll()
     assert mon.agreement().agreed is False
     assert isinstance(mon, TipMonitor)
 
 
 def test_agreement_before_any_sample_fails_closed():
-    mon = TipMon([H1, H2], lambda n: NodeSample(tip(1, 1)))
+    mon = TipMon([H1, H2], lambda n: NodeSample(tip(1, 1)), rule="sampled")
     rep = mon.agreement()
     assert rep.agreed is False and rep.reason == "no sample yet"
     assert mon.sample()["haskell-node-1"].slot_no == 1
@@ -427,6 +359,7 @@ def _run_fake(rows, nodes=NODES, horizon=None, **kw):
         return current.get(node.name, tipmon.MISSING)
 
     sunk: list[Round] = []
+    kw.setdefault("rule", "sampled")
     mon = TipMon(nodes, probe, horizon=horizon, clock=clock, sink=sunk.append, **kw)
     for row in it:
         current.clear()
@@ -663,7 +596,7 @@ def test_a_haskell_control_run_refuses_a_vibe_node():
                 "--samples",
                 "x",
                 "--node",
-                f"vibe=vibe:ping:{V.target}",
+                f"vibe=vibe:n2n:{V.target}",
             ]
         )
 
@@ -673,17 +606,19 @@ def test_the_cli_exit_status_follows_the_verdict(tmp_path):
     _, sunk = _run_fake(_chain_rows(20), nodes=[H1, H2], grace_s=2.0)
     samples = tmp_path / "samples.jsonl"
     samples.write_text("".join(r.to_json() + "\n" for r in sunk))
-    nodes = [a for n in (H1, H2) for a in ("--node", f"{n.name}=haskell:cli:{n.target}")]
+    nodes = [a for n in (H1, H2) for a in ("--node", f"{n.name}=haskell:n2n:{n.target}")]
     base = ["replay", "--samples", str(samples), "--grace", "2", *nodes]
     assert tipmon.main([*base, "--out", str(tmp_path / "a.json")]) == 1
     assert tipmon.main([*base, "--haskell-control", "--out", str(tmp_path / "b.json")]) == 0
     assert json.loads((tmp_path / "b.json").read_text())["run"] == "haskell-control"
 
 
+# The recorded rounds were sampled with cli (Haskell) and ping (vibe); a
+# replay names each node's kind, whatever its method.
 RECORDED_NODES = [
-    NodeSpec.parse("haskell-node-1=haskell:cli:/sockets/haskell-node-1/node.socket"),
-    NodeSpec.parse("haskell-node-2=haskell:cli:/sockets/haskell-node-2/node.socket"),
-    NodeSpec.parse("vibe-uv-standin=vibe:ping:vibe-uv-standin:3001"),
+    NodeSpec.parse("haskell-node-1=haskell:n2n:tipmon-haskell-node-1:3001"),
+    NodeSpec.parse("haskell-node-2=haskell:n2n:tipmon-haskell-node-2:3001"),
+    NodeSpec.parse("vibe-uv-standin=vibe:n2n:tipmon-vibe-uv-standin:3001"),
 ]
 
 
@@ -900,37 +835,6 @@ def test_a_vibe_tip_while_every_haskell_node_is_at_genesis_is_not_agreement():
     ]
     out = evaluate(rows, grace=0.0)
     assert out[0].pairs[("haskell-node-1", "vibe")].match == "origin"
-
-
-@pytest.mark.parametrize(
-    "out",
-    [
-        # Ping's decoder takes any ByteString as the hash (HeaderHash
-        # ChainSyncBlock = ByteString, Ping.hs:782): an empty hash with a
-        # non-zero slot prints "0x" but is no genesis (genesis is (0, "", 0),
-        # Ping.hs:813).
-        '{"blockNo":90,"hash":"0x","rtt":0.001,"slotNo":2000}',
-        '{"blockNo":0,"hash":"0x","rtt":0.001,"slotNo":7}',
-        # Not a 32-byte header hash: hexStr prints 32 bytes as 32 to 64 digits.
-        '{"blockNo":9,"hash":"0x' + "ab" * 33 + '","rtt":0.001,"slotNo":20}',
-        '{"blockNo":9,"hash":"0xabcd","rtt":0.001,"slotNo":20}',
-    ],
-)
-def test_a_garbage_ping_tip_is_a_parse_failure_not_genesis(out):
-    probe = CliProbe(
-        42,
-        run=lambda argv, **kw: subprocess.CompletedProcess(argv, 0, out, ""),
-        resolve=lambda h, p: f"10.0.0.1:{p}",
-    )
-    s = probe(V)
-    assert (s.tip, s.error) == (None, "parse"), s
-
-
-def test_a_query_tip_with_a_slot_but_no_hash_is_a_parse_failure_not_genesis():
-    out = '{"era":"Conway","slot":2000,"block":90,"epoch":1,"syncProgress":"100.00"}'
-    probe = CliProbe(42, run=lambda argv, **kw: subprocess.CompletedProcess(argv, 0, out, ""))
-    s = probe(H1)
-    assert (s.tip, s.error) == (None, "parse"), s
 
 
 def test_a_backward_clock_step_does_not_hide_fork_evidence():

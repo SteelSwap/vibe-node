@@ -434,7 +434,7 @@ via `slUtxoL` :494-501). vibe does the same:
   (a golden's single entry; the empty map of a V2 snapshot's `state` file), and
   `unstow_ledger_tables` moves it into a table;
 - `encode_new_epoch_state(nes, era, tables)` streams the table into the `utxosUtxo` field
-  in `TxIn` order (`Enc.map_ascending`, header from `tables_size`), giving the bytes of
+  in `TxIn` order (`encode_map_ascending`, header from `tables_size`), giving the bytes of
   the stowed state without building it. Without `tables` it writes the state's own,
   empty, UTxO: the `EmptyMK` state a V2 snapshot stores;
 - the table must hand its entries over in Haskell's `Ord TxIn` (transaction id, then the
@@ -1052,7 +1052,7 @@ medians of 15 flushes of 1,000 changes. Raw: `benchmarks/state_store/results/del
 | One pool's set: mean, median, largest (44,775) | 77 µs, 13 µs, 7.3 ms | 76 µs, 13 µs, 7.1 ms | 92 µs, 14 µs, 9.2 ms |
 | All pool sets in `Ord`: read, cold / warm; read + encode | 0.31 / 0.30 s; 0.84 s | 0.31 / 0.31 s; 0.84 s | 0.97 / 0.96 s; 0.89 s |
 | All DRep sets in `Ord`, read + encode | 0.51 s (one scan) | 0.47 s per DRep; 0.59 s (two scans) | 0.50 s per DRep; 0.64 s (two scans) |
-| Encoded bytes equal to `Enc.set_` over the in-memory sets | yes | yes (not with one `ORDER BY drep` scan) | yes (not with one scan) |
+| Encoded bytes equal to `encodeSet` over the in-memory sets (`Enc.set_` when measured; `encode_set` since M7.4.1b) | yes | yes (not with one `ORDER BY drep` scan) | yes (not with one scan) |
 | Stake-distribution query: plan; time cold / warm | `SCAN a` + PK join; 0.80 / 0.77 s | same plan; 0.92 / 0.80 s | same plan; 0.99 / 0.78 s |
 | Per flush: visit every pool's set (`flush_ledger_state`) | about 5 ms | none | none |
 
@@ -1414,8 +1414,8 @@ one is redone after each later flush until it completes
 `scan()` holds one read transaction for a whole scan, and it is *not* exempt from #209's
 rule that no read transaction outlives one call (corrected in follow-up 2, below): view
 iteration (`views.py` `ordered_items` / `ordered`, the only callers of `StateStore.scan`)
-and the ledger CBOR encoder (`core/_encoder.py`: `Enc.map_` and the set encoder stream a
-store view through them) go through it, and VNODE-597's pinned, paged reads (one short
+and the ledger CBOR encoder (`binary/encoder.py`: `encode_map` and `encode_set` stream a
+store view through them, M7.4.1b) go through it, and VNODE-597's pinned, paged reads (one short
 read transaction per batch, with pre-images) convert them. Only the epoch boundary's
 active-stake pass (`state_store/ledger.py` `_active_stake`, its own reader transaction)
 and SNAP's bounded aggregation readers (`snapshots._read_parallel`) keep one
@@ -5262,8 +5262,23 @@ review added 270), one
 Removed with it: the flat legacy validators `ledger/{shelley,allegra_mary,alonzo,babbage,conway}.py`,
 their `*_types.py` and their tests (no live caller).
 
-Held off, with owners: `ApplyTxError.from_cbor` (m7.8.10, the only reader); the
-`applyTx` timing on the devnet host (m7.4.21, lane S4a); the mempool state of
+Measured on the devnet host (M7.4.21, 2026-12-28, `infra/devnet/scripts/applytx_timing.sh`
+through `devnet-run --exclusive`; results and every file in `infra/devnet/results/m7.4.21/`):
+the 8,206 gate-corpus cases per protocol version that reach Haskell's `applyTx` (the Plutus
+kinds included, `plutus_extra_redeemer`'s 20 left out for PLU-1), on the same states on both
+sides. Haskell is the pinned e7 oracle (`sha256:b6c7702c…`), timed per `apply_tx` request
+round trip (transport floor 0.08 ms median); vibe is the library `MEMPOOL` path at commit
+`f9545681`, decode, `apply_tx_with_full_validation` and `ApplyTxError.to_cbor`. Both sides
+gave the frozen verdict on every case. At PV 10, Haskell: median 0.329 ms, p90 0.498, p99
+1.246, max 26.7; vibe: median 1.173 ms, p90 1.575, p99 32.8, max 121.1 (PV 11: Haskell
+0.328/0.544/1.048/34.3, vibe 1.178/1.597/32.9/119.8). vibe is 3.6 times slower per case at
+the median; its tail is the transactions near the 200 KiB reference-script limit (up to
+121 ms, where Haskell averages 0.5 to 1.2 ms on those kinds and takes 1.7 ms at worst). This
+is the gate corpus's mix, not the rework plan's timing gate (a worst-case transaction, and
+the preview/preprod mix): that gate, in M7.4.21's acceptance, is not met by this run and is
+still to be measured with full `applyTx` at M7.8.9 and at the C2 rehearsal.
+
+Held off, with owners: `ApplyTxError.from_cbor` (m7.8.10, the only reader); the mempool state of
 a node whose gov state is in the state store (m7.8.9); the Shelley-era
 `ApplyTxErr` golden (pre-Conway rules are not ported). LEDGERS/BBODY's default LEDGER
 is Conway's since m7.4.25. Nothing on the live path calls these rules before checkpoint C2

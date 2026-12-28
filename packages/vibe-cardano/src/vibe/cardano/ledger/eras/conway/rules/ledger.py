@@ -87,15 +87,6 @@ def _enc_coin(e: Encoder, c: Any) -> None:
     e.encode_integer(int(getattr(c, "un_coin", c)))
 
 
-def _enc_enc(e: Encoder, write: Callable[[Any], None]) -> None:
-    """Splice what an ``Enc`` writer (the rules' other encoder API) writes."""
-    from vibe.cardano.ledger.core._encoder import Enc
-
-    inner = Enc(int(e.version))
-    write(inner)
-    e.encode_pre_encoded(inner.result())
-
-
 # ---------------------------------------------------------------------------
 # ConwayLedgerPredFailure (L:121-131), EncCBOR (L:236-255)
 # ---------------------------------------------------------------------------
@@ -128,7 +119,7 @@ class ConwayCertsFailure:
 
         e.encode_list_len(2)
         e.encode_word(self.TAG)
-        _enc_enc(e, lambda x: enc_conway_certs_pred_failure(x, self.failure))
+        enc_conway_certs_pred_failure(e, self.failure)
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +134,7 @@ class ConwayGovFailure:
 
         e.encode_list_len(2)
         e.encode_word(self.TAG)
-        _enc_enc(e, lambda x: enc_conway_gov_pred_failure(x, self.failure))
+        enc_conway_gov_pred_failure(e, self.failure)
 
 
 @dataclass(frozen=True, slots=True)

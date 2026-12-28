@@ -38,8 +38,9 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import Credential, KeyHash, ScriptHash, TxId
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
@@ -606,8 +607,8 @@ def _example_world() -> tuple[DRepPulser, dict[Any, DRepState], dict[Any, int], 
 
 
 def _query_golden(rows: list[Mapping[Any, Coin]], enc_key: Any, key: Any) -> bytes:
-    e = Enc(11)
-    e.list_len(len(rows))
+    e = Encoder(Version(11))
+    e.encode_list_len(len(rows))
     out = e.result()
     for r in rows:
         out += w.enc_map(r, enc_key, lambda c: w.enc_coin(c), key)

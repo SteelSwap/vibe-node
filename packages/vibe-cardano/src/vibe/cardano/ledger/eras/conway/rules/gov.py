@@ -42,8 +42,14 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
+from vibe.cardano.binary.encoder import (
+    Encoder,
+    encode_list,
+    encode_map,
+    encode_set,
+    encode_strict_maybe,
+)
 from vibe.cardano.core_types import Credential, ScriptHash, TxId
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import AccountAddress
 from vibe.cardano.ledger.core.base_types import EpochInterval, Mismatch, Network, ProtVer
 from vibe.cardano.ledger.core.coin import Coin
@@ -381,36 +387,36 @@ _TAGS: Mapping[type, int] = MappingProxyType(
 # ---------------------------------------------------------------------------
 
 
-def _enc_list(e: Enc, xs: Sequence[Any], enc: Callable[[Enc, Any], None]) -> None:
+def _enc_list(e: Encoder, xs: Sequence[Any], enc: Callable[[Encoder, Any], None]) -> None:
     """``EncCBOR (NonEmpty a)`` = ``encodeList`` (definite up to 23, then indefinite)."""
-    e.list_(xs, enc)
+    encode_list(e, enc, xs)
 
 
-def _enc_vote_pair(e: Enc, p: tuple[Voter, GovActionId]) -> None:
+def _enc_vote_pair(e: Encoder, p: tuple[Voter, GovActionId]) -> None:
     """``EncCBOR (a, b)``: ``[voter, govActionId]`` (EncCBOR.hs:228-229)."""
-    e.list_len(2)
-    e.raw(_wire.enc_voter(p[0]))
-    e.raw(_wire.enc_gov_action_id(p[1]))
+    e.encode_list_len(2)
+    e.encode_pre_encoded(_wire.enc_voter(p[0]))
+    e.encode_pre_encoded(_wire.enc_gov_action_id(p[1]))
 
 
-def _enc_prot_ver(e: Enc, pv: ProtVer) -> None:
+def _enc_prot_ver(e: Encoder, pv: ProtVer) -> None:
     """``EncCBOR ProtVer`` (``CBORGroup``): ``[major, minor]`` (BaseTypes.hs:214-245)."""
-    e.list_len(2)
-    e.word(pv.major)
-    e.word(pv.minor)
+    e.encode_list_len(2)
+    e.encode_word(pv.major)
+    e.encode_word(pv.minor)
 
 
-def _enc_script_hash_maybe(e: Enc, h: ScriptHash | None) -> None:
+def _enc_script_hash_maybe(e: Encoder, h: ScriptHash | None) -> None:
     """``EncCBOR (StrictMaybe ScriptHash)`` = ``encodeStrictMaybe``: ``[]`` or ``[hash]``."""
-    e.strict_maybe(h, lambda e, x: e.bytes_(bytes(x)))
+    encode_strict_maybe(e, lambda e, x: e.encode_bytes(bytes(x)), h)
 
 
-def _enc_account_set(e: Enc, accounts: Set[AccountAddress]) -> None:
+def _enc_account_set(e: Encoder, accounts: Set[AccountAddress]) -> None:
     """``EncCBOR (NonEmptySet AccountAddress)`` = ``encodeSet`` (tag 258 from version 9)."""
-    e.set_(accounts, enc_account_address, key=_wire.account_address_key)
+    encode_set(e, enc_account_address, accounts, key=_wire.account_address_key)
 
 
-def enc_conway_gov_pred_failure(e: Enc, f: ConwayGovPredFailure) -> None:
+def enc_conway_gov_pred_failure(e: Encoder, f: ConwayGovPredFailure) -> None:
     """``EncCBOR (ConwayGovPredFailure era)``: ``Sum`` with tags 0-18 (G:258-298).
 
     ``Sum c t !> To x`` is ``[t, x]``; ``ToGroup`` writes a ``Mismatch``'s two fields
@@ -420,58 +426,60 @@ def enc_conway_gov_pred_failure(e: Enc, f: ConwayGovPredFailure) -> None:
     tag = _TAGS[type(f)]
     match f:
         case GovActionsDoNotExist(gids):
-            e.list_len(2), e.word(tag)
-            _enc_list(e, gids, lambda e, g: e.raw(_wire.enc_gov_action_id(g)))
+            e.encode_list_len(2), e.encode_word(tag)
+            _enc_list(e, gids, lambda e, g: e.encode_pre_encoded(_wire.enc_gov_action_id(g)))
         case MalformedProposal(ga) | ZeroTreasuryWithdrawals(ga):
-            e.list_len(2), e.word(tag)
-            e.raw(_wire.enc_gov_action(ga))
+            e.encode_list_len(2), e.encode_word(tag)
+            e.encode_pre_encoded(_wire.enc_gov_action(ga))
         case ProposalProcedureNetworkIdMismatch(acct, nid):
-            e.list_len(3), e.word(tag)
+            e.encode_list_len(3), e.encode_word(tag)
             enc_account_address(e, acct)
-            e.word(int(nid))
+            e.encode_word(int(nid))
         case TreasuryWithdrawalsNetworkIdMismatch(accts, nid):
-            e.list_len(3), e.word(tag)
+            e.encode_list_len(3), e.encode_word(tag)
             _enc_account_set(e, accts)
-            e.word(int(nid))
+            e.encode_word(int(nid))
         case ProposalDepositIncorrect(mm):
-            e.list_len(3), e.word(tag)
+            e.encode_list_len(3), e.encode_word(tag)
             enc_coin(e, mm.supplied)
             enc_coin(e, mm.expected)
         case DisallowedVoters(votes) | VotingOnExpiredGovAction(votes):
-            e.list_len(2), e.word(tag)
+            e.encode_list_len(2), e.encode_word(tag)
             _enc_list(e, votes, _enc_vote_pair)
         case DisallowedVotesDuringBootstrap(votes):
-            e.list_len(2), e.word(tag)
+            e.encode_list_len(2), e.encode_word(tag)
             _enc_list(e, votes, _enc_vote_pair)
         case ConflictingCommitteeUpdate(members):
-            e.list_len(2), e.word(tag)
-            e.set_(members, enc_credential, key=cred_ord)
+            e.encode_list_len(2), e.encode_word(tag)
+            encode_set(e, enc_credential, members, key=cred_ord)
         case ExpirationEpochTooSmall(members):
-            e.list_len(2), e.word(tag)
-            e.map_(members, enc_credential, lambda e, n: e.word(n), key=cred_ord)
+            e.encode_list_len(2), e.encode_word(tag)
+            encode_map(e, enc_credential, lambda e, n: e.encode_word(n), members, key=cred_ord)
         case InvalidPrevGovActionId(proposal) | DisallowedProposalDuringBootstrap(proposal):
-            e.list_len(2), e.word(tag)
-            e.raw(_wire.enc_proposal_procedure(proposal))
+            e.encode_list_len(2), e.encode_word(tag)
+            e.encode_pre_encoded(_wire.enc_proposal_procedure(proposal))
         case ProposalCantFollow(prev, mm):
-            e.list_len(4), e.word(tag)
-            e.strict_maybe(prev, lambda e, g: e.raw(_wire.enc_gov_action_id(g)))
+            e.encode_list_len(4), e.encode_word(tag)
+            encode_strict_maybe(
+                e, lambda e, g: e.encode_pre_encoded(_wire.enc_gov_action_id(g)), prev
+            )
             _enc_prot_ver(e, mm.supplied)
             _enc_prot_ver(e, mm.expected)
         case InvalidGuardrailsScriptHash(got, expected):
-            e.list_len(3), e.word(tag)
+            e.encode_list_len(3), e.encode_word(tag)
             _enc_script_hash_maybe(e, got)
             _enc_script_hash_maybe(e, expected)
         case VotersDoNotExist(voters):
-            e.list_len(2), e.word(tag)
-            _enc_list(e, voters, lambda e, v: e.raw(_wire.enc_voter(v)))
+            e.encode_list_len(2), e.encode_word(tag)
+            _enc_list(e, voters, lambda e, v: e.encode_pre_encoded(_wire.enc_voter(v)))
         case ProposalReturnAccountDoesNotExist(acct):
-            e.list_len(2), e.word(tag)
+            e.encode_list_len(2), e.encode_word(tag)
             enc_account_address(e, acct)
         case TreasuryWithdrawalReturnAccountsDoNotExist(accts):
-            e.list_len(2), e.word(tag)
+            e.encode_list_len(2), e.encode_word(tag)
             _enc_list(e, accts, enc_account_address)
         case UnelectedCommitteeVoters(creds):
-            e.list_len(2), e.word(tag)
+            e.encode_list_len(2), e.encode_word(tag)
             _enc_list(e, creds, enc_credential)
         case _:
             raise TypeError(f"not a ConwayGovPredFailure: {f!r}")

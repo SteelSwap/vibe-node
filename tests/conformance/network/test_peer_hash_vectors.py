@@ -39,7 +39,6 @@ REPO = Path(__file__).resolve().parents[3]
 pytestmark = [
     pytest.mark.conformance,
     pytest.mark.golden,
-    pytest.mark.skipif(not ph.META.exists(), reason="peer-hash vectors absent"),
 ]
 
 

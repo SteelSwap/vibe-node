@@ -13,8 +13,9 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import KeyHash, ScriptHash, VRFVerKeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import Mismatch, Network, ProtVer
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import credential_hash, key_hash_obj, script_hash_obj
@@ -64,8 +65,8 @@ SH = ScriptHash(b"\x22" * 28)
 VRF = VRFVerKeyHash(b"\x33" * 32)
 
 
-def _hex(enc: Callable[[Enc, Any], None], f: Any) -> str:
-    e = Enc(11)
+def _hex(enc: Callable[[Encoder, Any], None], f: Any) -> str:
+    e = Encoder(Version(11))
     enc(e, f)
     return e.result().hex()
 

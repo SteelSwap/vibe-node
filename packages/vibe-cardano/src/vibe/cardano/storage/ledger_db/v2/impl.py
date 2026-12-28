@@ -21,7 +21,7 @@ builds the ``SnapshotPolicy`` (``defaultSnapshotPolicy k lgrSnapshotPolicyArgs``
 traces ``ConfiguredSnapshotPolicy`` and creates the ``SnapshotRequestQueue``,
 and ``tryTakeSnapshot`` selects immutable states and enqueues a request
 (:mod:`vibe.cardano.storage.ledger_db.snapshot_policy`). The thread serving
-the queue is the ChainDB's ``snapshotRunner`` (module 6.7c).
+the queue is the ChainDB's ``snapshotRunner`` (``chain_db.background.snapshot_runner``, m7.6.7c).
 """
 
 from __future__ import annotations
@@ -439,7 +439,7 @@ class V2LedgerDB[L, Blk, Hdr]:
         with :func:`try_enqueue_snapshot_request`; if another request got in
         first, the duplicated handles are closed. Nothing is written here:
         the queue's server runs ``write_snapshots`` (the ChainDB's
-        ``snapshotRunner``, module 6.7c), which takes the snapshots without a
+        ``snapshotRunner``, m7.6.7c), which takes the snapshots without a
         suffix, closes the handles, records the request time as the last
         successful one, trims to ``onDiskNumSnapshots`` and traces
         ``SnapshotRequestCompleted``.

@@ -1,0 +1,178 @@
+{
+  "capture": {
+    "node_image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+    "node_version": "cardano-node 11.2.4 - linux-x86_64 - ghc-9.6\ngit rev 206291115de9cc2c6661827e60748468062f421b"
+  },
+  "control": {
+    "linear_vs_recorded": {
+      "final": {
+        "chain_equal": true,
+        "tip_equal": true
+      },
+      "r1-n1": {
+        "chain_equal": true,
+        "tip_equal": true
+      },
+      "r1-n2": {
+        "chain_equal": true,
+        "tip_equal": true
+      },
+      "r2-n1": {
+        "chain_equal": true,
+        "tip_equal": true
+      },
+      "r2-n2": {
+        "chain_equal": true,
+        "tip_equal": true
+      },
+      "r3-n1": {
+        "chain_equal": true,
+        "tip_equal": true
+      },
+      "r3-n2": {
+        "chain_equal": true,
+        "tip_equal": true
+      }
+    },
+    "live": {
+      "node2_db_selects_node1_tip": true,
+      "rounds": [
+        {
+          "agree": true,
+          "forked": true,
+          "healed_extends": [
+            "n2"
+          ],
+          "longer": "n2",
+          "oracle_pair_tips": {
+            "r1-n1_then_r1-n2": [
+              496,
+              "1ae55dce831433ab83560597469bb297133b24d7ab57717df90c21c0417d48e2",
+              13
+            ],
+            "r1-n2_then_r1-n1": [
+              496,
+              "1ae55dce831433ab83560597469bb297133b24d7ab57717df90c21c0417d48e2",
+              13
+            ]
+          },
+          "round": 1,
+          "split_block_nos": [
+            9,
+            13
+          ]
+        },
+        {
+          "agree": true,
+          "forked": true,
+          "healed_extends": [
+            "n2"
+          ],
+          "longer": "n2",
+          "oracle_pair_tips": {
+            "r2-n1_then_r2-n2": [
+              877,
+              "7ac343bce59a9481cbb15d65f823be612c3c49fb2d85c98980fad5987895628e",
+              23
+            ],
+            "r2-n2_then_r2-n1": [
+              877,
+              "7ac343bce59a9481cbb15d65f823be612c3c49fb2d85c98980fad5987895628e",
+              23
+            ]
+          },
+          "round": 2,
+          "split_block_nos": [
+            21,
+            23
+          ]
+        },
+        {
+          "agree": true,
+          "forked": true,
+          "healed_extends": [
+            "n1"
+          ],
+          "longer": "n1",
+          "oracle_pair_tips": {
+            "r3-n1_then_r3-n2": [
+              1286,
+              "1914263d68b837ce85e81b4d7093575374d0f2280e3e475d16cca53e20fa49c2",
+              33
+            ],
+            "r3-n2_then_r3-n1": [
+              1286,
+              "1914263d68b837ce85e81b4d7093575374d0f2280e3e475d16cca53e20fa49c2",
+              33
+            ]
+          },
+          "round": 3,
+          "split_block_nos": [
+            33,
+            32
+          ]
+        }
+      ],
+      "served_blocks_on_disk": 50,
+      "served_bytes_equal_disk": true
+    },
+    "restart_invalid": {
+      "differs": 42,
+      "same": 113
+    },
+    "restart_tip": {
+      "other_tip": 14,
+      "same_tip": 238
+    },
+    "restart_tip_differs": [
+      "invalid_body/r2-n1/r2-n2/1",
+      "invalid_body/r3-n2/r3-n1/2",
+      "tie/final/r1-n1/1",
+      "tie/r1-n2/r1-n1/1",
+      "tie/r2-n1/final/1",
+      "tie/r2-n1/r1-n1/1",
+      "tie/r2-n1/r2-n2/1",
+      "tie/r2-n1/r3-n1/1",
+      "tie/r2-n1/r3-n2/1",
+      "tie/r2-n2/r1-n1/1",
+      "tie/r3-n1/r1-n1/1",
+      "tie/r3-n2/final/2",
+      "tie/r3-n2/r1-n1/1",
+      "tie/r3-n2/r3-n1/2"
+    ]
+  },
+  "counts": {
+    "body_swap": 21,
+    "duplicate": 7,
+    "interleaved": 1,
+    "interleaved_reverse": 1,
+    "invalid_body": 63,
+    "invalid_first": 21,
+    "invalid_kes": 63,
+    "linear": 7,
+    "pair": 33,
+    "reverse": 7,
+    "tie": 28
+  },
+  "covers": [
+    "devnet-live-forks/blocks.bin",
+    "devnet-live-forks/blocks.json",
+    "devnet-live-forks/chains.json",
+    "devnet-live-forks/forks.json"
+  ],
+  "fixture": "devnet-live-forks",
+  "fixture_sha256": {
+    "blocks.bin": "52bb561fc7162a325c39a146fa64745e5d6d2b38019eedc28dd0641f006bc158",
+    "blocks.json": "59d21f6e3198e92e5f8a84dc4e0edae2de7afaec71a3c20181998d649099c23c",
+    "chains.json": "91ec2caf8a8cbebc57474ae43821323f3247c5bc87e373055c6bfb52024d6a53",
+    "forks.json": "2c7b98b200d5eba6a863170ad447b680530e4bed01c403ec28f50a9fb38b6fc8"
+  },
+  "k": 5,
+  "oracle": {
+    "image_id": "sha256:56c884a4f9039bd6bbd31a7f7c1dddc2b70a1bb34a7a079ebf74378bf1d5b900",
+    "target": "cardano-node 11.2.4"
+  },
+  "scenarios": 252,
+  "scenarios_sha256": "d6724579f8eeb6c3248802c0fa7af9db40e2e53839b827a295f6ff3ad142fb59",
+  "steps": 3931
+}

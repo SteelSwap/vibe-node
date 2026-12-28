@@ -227,7 +227,7 @@ def _top_level_config() -> TopLevelConfig:
 
 
 def _preview_past() -> tuple[tuple[Any, ...], Any]:
-    vec = json.loads(_read(PREVIEW_BOUNDS))
+    vec = json.loads(PREVIEW_BOUNDS.read_bytes())
     raw = bytes.fromhex("87" + "".join(vec["past"]) + "82" + vec["current_start"] + "00")
     st = decode_telescope_from(VersionedDecoder(raw, 2), lambda d, _era: d.decode_word8())
     return st.past, st.current.current_start
@@ -237,7 +237,7 @@ def _praos_bytes(name: str) -> bytes:
     """A preview ``PraosState``; a 10.x 7-field state gets a neutral previous epoch nonce
     (the first epoch boundary overwrites it), as the 6.3b test reads it.
     """
-    data = _read(PREVIEW / name)
+    data = (PREVIEW / name).read_bytes()
     if data[2] == 0x87:
         r = CborReader(data)
         r.decode_list_len(), r.decode_word(), r.decode_list_len()
@@ -282,7 +282,7 @@ class _Block:
 
 
 def _blocks(name: str) -> list[_Block]:
-    data = _read(PREVIEW / name)
+    data = (PREVIEW / name).read_bytes()
     r = VersionedDecoder(data, CONWAY_HEADER_VERSION)
     out = []
     while not r.at_end():
@@ -570,7 +570,7 @@ def test_chain_sel_adopts_the_haskell_chain_and_ends_in_haskells_praos_state() -
     _run(db, volatile)
     assert db.chain_hashes() == [b.get_header_fields().hash for b in volatile]
     tip = db.ldb.get_volatile_tip()
-    assert _praos_of(tip) == _read(PREVIEW / "praos_state_89771093.cbor")
+    assert _praos_of(tip) == (PREVIEW / "praos_state_89771093.cbor").read_bytes()
     added = [e for e in db.events(n0) if isinstance(e, AddedToCurrentChain)]
     assert [e.info.new_tip_point for e in added] == [block_real_point(b) for b in volatile]
     assert not [e for e in db.events(n0) if isinstance(e, SwitchedToAFork)]

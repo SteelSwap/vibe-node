@@ -157,9 +157,10 @@ def read_cardano_block(d: Any) -> Any:
     ``decode_n2n_block_strict`` reads the CBOR-in-CBOR wrapper and decodes
     the whole of its contents with the era's block decoder. The result is a
     :class:`~vibe.cardano.consensus.miniprotocol.blockfetch.client_interface.HardForkBlock`
-    built at once (``hard_fork_block``): a Byron block, or an Alonzo-family
-    body whose IsValid indices are not strictly ascending, fails the decode,
-    as the latter's decode is bottom in Haskell.
+    built at once (``hard_fork_block``; a Byron block or EBB is the
+    ``ByronBlock`` of Byron's registered decoders, M7.7.9c). An Alonzo-family
+    body whose IsValid indices are not strictly ascending fails the decode,
+    as its decode is bottom in Haskell; Dijkstra raises ``UnsupportedEra``.
 
     Haskell: ``decodeNodeToNode ccfg _ = unwrapCBORinCBOR (decodeDiskHfcBlock ccfg)``
     (ouroboros-consensus ``.../HardFork/Combinator/Serialisation/SerialiseNodeToNode.hs:118-123``).

@@ -111,8 +111,9 @@ class _Golden:
     """The golden's ``nesRu`` and its parts, found by vibe's own encoder at version 7."""
 
     def __init__(self, data: bytes) -> None:
+        from vibe.cardano.binary.decoding import Version
+        from vibe.cardano.binary.encoder import Encoder
         from vibe.cardano.consensus.hardfork.combinator import serialise_disk as sd
-        from vibe.cardano.ledger.core._encoder import Enc
         from vibe.cardano.ledger.eras.shelley import reward_update as ru
 
         st = sd.decode_disk_ledger_state(data).current.current_state
@@ -121,7 +122,7 @@ class _Golden:
         assert isinstance(u, ru.Pulsing)
 
         def enc(f, x) -> bytes:  # type: ignore[no-untyped-def]
-            e = Enc(7)
+            e = Encoder(Version(7))
             f(e, x)
             return e.result()
 
