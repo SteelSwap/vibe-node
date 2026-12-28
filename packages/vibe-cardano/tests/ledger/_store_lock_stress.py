@@ -32,6 +32,15 @@ hangs is reported by the watchdog (exit status 3); a broken check exits with sta
 and a run that ends correctly but past the 2 s bound with status 5 (``OVER-BOUND``).
 The last run is not caught: the process exits with status 1, as a node does
 (TopLevel.hs:151-161, see ``vibe.core.resource_registry``).
+
+ROOT is on a RAM filesystem where the machine has one (the test's ``ram_store_dir``,
+``vibe.cardano.testing.ram_dir``; M7.8.16d, VNODE-761). The bounds here are about locks,
+but each run opens, flushes and closes a store, and each of those pays ``fsync`` calls
+(``synchronous=FULL``; an open autocommits each of its 13 schema statements). On a disk
+shared with a loaded test suite an ``fsync`` took 0.44 s at the median, 0.77 s at p90 and
+1.36 s at most (ext4, the devnet host, 2026-12-27), so the watchdog's 10 s caught runs
+that were waiting on the disk: every stuck frame of those HUNG reports was a sqlite sync,
+none a held lock. On RAM the syncs return at once; a stranded lock still hangs a run.
 """
 
 from __future__ import annotations

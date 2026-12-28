@@ -20,11 +20,17 @@ Evidence:
   transcribed from the Imp ``UtxowSpec`` of the Shelley, Alonzo, Babbage and Conway
   testlibs.
 
-The UTXO sub-rule is a stand-in that returns the state, so the comparison leaves out the
-frozen ``UtxoFailure`` items. The real UTXO composes since m7.4.21, but these tests build
-their own ``Env`` and ``StAnnTx`` without ``Globals``; UTXOW through the real UTXO is
-checked end to end against Haskell by m7.4.21's gate corpus. Held off (M7.4.21, VNODE-515):
-move to the real ``UtxoEnv`` and ``AlonzoStAnnTx`` when m7.4.9b reworks ``StAnnTx``.
+UTXOW runs as LEDGER runs it (Conway/Rules/Ledger.hs:439-451): ``Shelley.UtxoEnv slot pp
+certState`` with the certificate state before CERTS, the ``UTxOState`` (without the
+proposals GOV puts into it, Ledger.hs:433-435: no UTXOW, UTXO or UTXOS check reads them,
+and only the failures are compared), and the ``AlonzoStAnnTx`` of ``mkStAnnTx`` (``mkAlonzoStAnnTx ei sysStart pp utxo mempty tx``,
+Alonzo.hs:127-170; Shelley/API/Mempool.hs ``defaultApplyTxWithValidation``), with the
+devnet ``Globals`` the node's ledger has (``txdiff.devnet_globals``). Its sub-rule is the
+real ``EraRule "UTXO"`` (``trans @(EraRule "UTXO" era)``, Babbage/Rules/Utxow.hs:406), so
+the comparison covers every ``ConwayUtxowFailure`` item, the ``UtxoFailure`` ones too. The
+state each transaction is judged on is the library MEMPOOL's, threaded through the corpus's
+accepted transactions (the UTxO and the certificate state as Haskell's mempool holds them,
+consensus Mempool/Update.hs:342-347). M7.4.21 moved these tests off their stand-in UTXO.
 """
 
 from __future__ import annotations
@@ -35,7 +41,6 @@ import gzip
 import hashlib
 import json
 import zlib
-from collections.abc import Iterator
 from functools import cache
 from typing import Any
 
@@ -62,7 +67,6 @@ from vibe.cardano.ledger.core.tx_out import (
     InlineDatum,
     NativeScript,
     mk_tx_out,
-    tx_out_from_wire,
 )
 from vibe.cardano.ledger.eras.allegra.scripts import (
     ValidityInterval,
@@ -95,6 +99,7 @@ from vibe.cardano.ledger.eras.conway.governance.procedures import (
 )
 from vibe.cardano.ledger.eras.conway.rules import utxo as U
 from vibe.cardano.ledger.eras.conway.rules import utxow as W
+from vibe.cardano.ledger.eras.conway.rules.ledger import conway_mk_st_ann_tx
 from vibe.cardano.ledger.eras.conway.scripts import (
     AsIxItem,
     ConwayPurposeAsIxItem,
@@ -116,9 +121,9 @@ from vibe.cardano.ledger.eras.conway.utxo import (
 )
 from vibe.cardano.ledger.eras.shelley.ledger_state import decode_new_epoch_state
 from vibe.cardano.ledger.eras.shelley.rules import utxow as S
+from vibe.cardano.ledger.eras.shelley.rules.utxo import UtxoEnv
 from vibe.cardano.ledger.small_steps import (
     GLOBAL_ASSERTION_POLICY,
-    STS,
     TRC,
     VALIDATE_ALL,
     ApplySTSOpts,
@@ -149,73 +154,48 @@ OPTS = ApplySTSOpts(GLOBAL_ASSERTION_POLICY, VALIDATE_ALL, EventPolicy.EVENT_POL
 _MEMPOOL_FAILURE = 7
 
 
-@dataclasses.dataclass(frozen=True)
-class Env:
-    """``Shelley.UtxoEnv``'s fields as UTXOW reads them (m7.4.9a owns the class)."""
-
-    ue_slot: int
-    ue_pparams: Any
-    ue_cert_state: Any
-
-
-@dataclasses.dataclass(frozen=True)
-class StAnnTx:
-    """The ``AlonzoStAnnTx`` fields UTXOW reads (m7.4.9a owns the class)."""
-
-    tx: Any
-    scripts_needed: Any
-    scripts_provided: Any
-    plutus_languages_used: Any
-    plutus_runnable_cache: Any = None
-
-
-class StubUTXO(STS):
-    """Stands in for ``EraRule "UTXO"`` (m7.4.9a): the state, no failures."""
-
-    name = "UTXO"
-
-    @classmethod
-    def transition_rules(cls) -> Any:
-        return (lambda r: r.judgment_context().state,)
-
-
-@pytest.fixture(autouse=True)
-def _stub_utxo(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setattr(W.UTXOW, "sub_rule", StubUTXO)
-    yield
-
-
 @cache
-def _start() -> tuple[Any, Any]:
+def _mempool_start() -> tuple[Any, Any, Any]:
+    """The globals, ``LedgerEnv`` and ``LedgerState`` the mempool starts from: the ticked
+    ``NewEpochState`` at ``S + 1`` (``mkMempoolEnv``/``mkMempoolState``,
+    Shelley/API/Mempool.hs:363-385) and the devnet ``Globals`` with the HFC summary's epoch
+    info (horizon slot 2000), as ``test_ledger_apply_tx_vectors`` runs the MEMPOOL.
+    """
+    from vibe.cardano.ledger.api import mempool
+    from vibe.tools.conformance.txdiff import devnet_globals
+
     nes = decode_new_epoch_state(bytes.fromhex(META["mempool_start"]["nes_cbor"]))
-    ls = nes.nes_es.es_l_state
-    return ls.ls_utxo_state, ls.ls_cert_state
+    return devnet_globals(), mempool.mk_mempool_env(nes, SLOT), mempool.mk_mempool_state(nes)
+
+
+def _hand_state(utxo: dict[TxIn, Any]) -> Any:
+    """The mempool's starting ``LedgerState`` with ``utxo`` as its UTxO."""
+    _, _, ls = _mempool_start()
+    us = dataclasses.replace(ls.ls_utxo_state, utxos_utxo=UTxO(utxo))
+    return dataclasses.replace(ls, ls_utxo_state=us)
 
 
 def _decode_tx(cbor: bytes) -> Any:
     return decode_full_decoder(CONWAY, "Tx", decode_conway_tx, cbor)
 
 
-def _run_utxow(
-    utxo: dict[TxIn, Any], cbor: bytes, opts: ApplySTSOpts = OPTS
-) -> tuple[Any, list[Any]]:
-    """UTXOW on ``cbor`` against ``utxo``: the decoded transaction and the failures."""
-    us, cert_state = _start()
+def _run_utxow(ls: Any, cbor: bytes, opts: ApplySTSOpts = OPTS) -> tuple[Any, list[Any]]:
+    """UTXOW on ``cbor`` against the ledger state ``ls``, as LEDGER runs it
+    (Conway/Rules/Ledger.hs:439-451): the decoded transaction and the failures.
+    """
+    g, env, _ = _mempool_start()
     tx = _decode_tx(cbor)
-    u = UTxO(utxo)
-    needed, provided, langs = W.st_ann_tx_fields(u, tx)
-    ctx = TRC(
-        Env(SLOT, PP, cert_state),
-        dataclasses.replace(us, utxos_utxo=u),
-        StAnnTx(tx, needed, provided, langs),
-    )
-    _, failures = apply_sts_opts(W.UTXOW, opts, ctx)
+    us = ls.ls_utxo_state
+    pp = env.ledger_pp
+    ann = conway_mk_st_ann_tx(g.epoch_info, g.system_start, pp, us.utxos_utxo, {}, tx)
+    ctx = TRC(UtxoEnv(env.ledger_slot_no, pp, ls.ls_cert_state), us, ann)
+    _, failures = apply_sts_opts(W.UTXOW, opts, ctx, g)
     return tx, failures
 
 
-def _utxow_items(err_cbor_hex: str) -> tuple[list[bytes], set[int]]:
-    """The frozen ``ConwayUtxowFailure`` items that are not ``UtxoFailure``, and the tags of
-    the other ``ConwayLedgerPredFailure`` items.
+def _utxow_items(err_cbor_hex: str, with_utxo: bool = False) -> tuple[list[bytes], set[int]]:
+    """The frozen ``ConwayUtxowFailure`` items (without the ``UtxoFailure`` ones unless
+    ``with_utxo``), and the tags of the other ``ConwayLedgerPredFailure`` items.
     """
     items: list[bytes] = []
     other: set[int] = set()
@@ -232,44 +212,69 @@ def _utxow_items(err_cbor_hex: str) -> tuple[list[bytes], set[int]]:
         tag, utxow = decode(item, peel)
         if utxow is None:
             other.add(tag)
-        elif utxow[1] != 0:  # [0, utxo]: the UTXO sub-rule's (m7.4.9a)
+        elif with_utxo or utxow[1] != 0:  # [0, utxo]: the UTXO sub-rule's
             items.append(utxow)
     return items, other
 
 
-def _encoded(failures: list[Any]) -> list[bytes]:
-    return [serialize(CONWAY, f) for f in failures if not isinstance(f, W.UtxoFailure)]
+def _encoded(failures: list[Any], with_utxo: bool = False) -> list[bytes]:
+    return [
+        serialize(CONWAY, f) for f in failures if with_utxo or not isinstance(f, W.UtxoFailure)
+    ]
+
+
+@dataclasses.dataclass(frozen=True)
+class Judged:
+    """One judged transaction: vibe's and Haskell's ``ConwayUtxowFailure`` items, without
+    the ``UtxoFailure`` ones (``got``, ``want``) and with them (``got_all``, ``want_all``).
+    """
+
+    kind: str
+    n: int
+    got: list[bytes]
+    want: list[bytes]
+    got_all: list[bytes]
+    want_all: list[bytes]
 
 
 @cache
-def _corpus() -> tuple[
-    dict[int, dict[TxIn, Any]], list[tuple[str, int, list[bytes], list[bytes]]]
-]:
-    """Thread the corpus: the UTxO before each row, and ``(kind, n, vibe, haskell)`` per judged row."""
-    us, _ = _start()
-    utxo = dict(us.utxos_utxo.un_utxo)
-    pre: dict[int, dict[TxIn, Any]] = {}
+def _corpus() -> tuple[dict[int, Any], list[Judged]]:
+    """Thread the corpus through the library MEMPOOL: the ``LedgerState`` before each row,
+    and the UTXOW items of every judged row.
+    """
+    from vibe.cardano.ledger.api import mempool
+
+    g, env, state = _mempool_start()
+    pre: dict[int, Any] = {}
     judged = []
     for r in ROWS:
         n = int(r["n"])
-        pre[n] = dict(utxo)
+        pre[n] = state
         if not r["accepted"] and r["stage"] != "applyTx":
             continue  # refused by the decoder or by txMeasure: UTXOW never ran
-        tx, failures = _run_utxow(utxo, bytes.fromhex(r["cbor"]))
-        if r["accepted"]:
-            expected: list[bytes] = []
-        else:
+        cbor = bytes.fromhex(r["cbor"])
+        _, failures = _run_utxow(state, cbor)
+        expected: list[bytes] = []
+        expected_all: list[bytes] = []
+        if not r["accepted"]:
             expected, other = _utxow_items(r["err_cbor"])
             if _MEMPOOL_FAILURE in other:
                 continue
-        judged.append((r["kind"], n, _encoded(failures), expected))
+            expected_all, _ = _utxow_items(r["err_cbor"], with_utxo=True)
+        judged.append(
+            Judged(
+                r["kind"],
+                n,
+                _encoded(failures),
+                expected,
+                _encoded(failures, with_utxo=True),
+                expected_all,
+            )
+        )
         if r["accepted"]:
-            body = tx.body.raw
-            for txin in body.spend_inputs:
-                utxo.pop(txin, None)
-            tid = bytes(tx.tx_id())
-            for ix, out in enumerate(body.outputs):
-                utxo[TxIn(TxId(tid), ix)] = tx_out_from_wire(out.value)  # type: ignore[arg-type]
+            got = mempool.apply_tx_with_full_validation(g, env, state, _decode_tx(cbor))
+            assert not isinstance(got, mempool.ApplyTxError), n
+            state = got[0]
     return pre, judged
 
 
@@ -300,17 +305,20 @@ def _mutation_kinds() -> list[str]:
 @pytest.mark.parametrize("kind", _corpus_kinds())
 def test_corpus_utxow_failures_equal_haskell(kind: str) -> None:
     _, judged = _corpus()
-    rows = [j for j in judged if j[0] == kind]
-    for _, n, got, want in rows:
-        assert [g.hex() for g in got] == [w.hex() for w in want], n
+    rows = [j for j in judged if j.kind == kind]
+    for j in rows:
+        assert [g.hex() for g in j.got] == [w.hex() for w in j.want], j.n
+        assert [g.hex() for g in j.got_all] == [w.hex() for w in j.want_all], j.n
     if kind in ("bad_signature", "missing_witness", "wrong_signer"):
-        assert rows and all(want for *_, want in rows)
+        assert rows and all(j.want for j in rows)
 
 
 def test_corpus_counts() -> None:
     _, judged = _corpus()
     assert len(judged) == 413
-    assert sum(1 for *_, want in judged if want) == 70
+    assert sum(1 for j in judged if j.want) == 70
+    # The rows whose UTXOW failures hold UTXO's: compared byte for byte since M7.4.21.
+    assert sum(1 for j in judged if len(j.want_all) > len(j.want)) == 125
 
 
 @pytest.mark.parametrize("kind", _mutation_kinds())
@@ -322,12 +330,16 @@ def test_mutation_utxow_failures_equal_haskell(kind: str) -> None:
         if r["kind"] != kind or h["mempool_stage"] not in (None, "applyTx"):
             continue  # txMeasurePhase1 (oversize_over_limit) refuses before the ledger
         want: list[bytes] = []
+        want_all: list[bytes] = []
         if h["err_cbor"]:
             want, other = _utxow_items(h["err_cbor"])
             if _MEMPOOL_FAILURE in other:
                 continue
+            want_all, _ = _utxow_items(h["err_cbor"], with_utxo=True)
         _, failures = _run_utxow(pre[int(r["base_n"])], bytes.fromhex(r["cbor"]))
         assert [g.hex() for g in _encoded(failures)] == [w.hex() for w in want], r["n"]
+        got_all = _encoded(failures, with_utxo=True)
+        assert [g.hex() for g in got_all] == [w.hex() for w in want_all], r["n"]
         compared += 1
     if kind not in ("missing_input", "oversize_over_limit"):
         assert compared == 12
@@ -426,11 +438,14 @@ def test_injections() -> None:
         W.inject_failure(S.MIRInsufficientGenesisSigsUTXOW(frozenset()))
 
 
-def test_utxo_sub_rule_is_m7_4_9a(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(W.UTXOW, "sub_rule", None)
-    if getattr(U, "UTXO", None) is None:
-        with pytest.raises(NotImplementedError, match=r"m7\.4\.9a"):
-            W.utxo_rule()
+def test_utxo_sub_rule_is_conway_utxo() -> None:
+    """``Embed (UTXO era) (UTXOW era)`` (Conway/Rules/Utxow.hs:212-224): UTXOW's sub-rule is
+    Conway's UTXO, and its failures are wrapped in ``UtxoFailure``.
+    """
+    assert W.utxo_rule() is U.UTXO
+    assert W.UTXOW.wrap_failed(U.UTXO, U.BadInputsUTxO(frozenset({TXIN}))) == W.UtxoFailure(
+        U.BadInputsUTxO(frozenset({TXIN}))
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -972,9 +987,9 @@ def test_a_reference_input_script_needs_no_witness() -> None:
     """``babbageMissingScripts`` over ``getReferenceScripts utxo (referenceInputs ∪ inputs)``
     (Babbage/Rules/Utxow.hs:359-362): the Babbage Imp spec's reference-script cases.
     """
-    _, failures = _run_utxow(HAND_UTXO, _hand_tx())
+    _, failures = _run_utxow(_hand_state(HAND_UTXO), _hand_tx())
     assert list(failures) == []
-    _, failures = _run_utxow(HAND_UTXO, _hand_tx(ref_input=False))
+    _, failures = _run_utxow(_hand_state(HAND_UTXO), _hand_tx(ref_input=False))
     assert list(failures) == [W.MissingScriptWitnessesUTXOW(frozenset({ALL_OF_SH}))]
 
 
@@ -983,11 +998,11 @@ def test_auxiliary_data_with_a_malformed_plutus_script_is_invalid_metadata() -> 
     a hash that matches, but a Plutus script that does not deserialise; a static check.
     """
     bad = bytes.fromhex("d90103a1038141ff")  # 259 {3: [h'ff']}
-    _, failures = _run_utxow(HAND_UTXO, _hand_tx(aux=bad))
+    _, failures = _run_utxow(_hand_state(HAND_UTXO), _hand_tx(aux=bad))
     assert list(failures) == [W.InvalidMetadata()]
-    _, failures = _run_utxow(HAND_UTXO, _hand_tx(aux=bad), NO_STATIC)
+    _, failures = _run_utxow(_hand_state(HAND_UTXO), _hand_tx(aux=bad), NO_STATIC)
     assert list(failures) == []
-    _, failures = _run_utxow(HAND_UTXO, _hand_tx(aux=bytes.fromhex("a10101")))
+    _, failures = _run_utxow(_hand_state(HAND_UTXO), _hand_tx(aux=bytes.fromhex("a10101")))
     assert list(failures) == []
 
 
@@ -1000,9 +1015,11 @@ def test_malformed_reference_script_in_an_output() -> None:
     bh = bytes(
         hash_script(mk_plutus_script("Conway", Plutus(Language.PlutusV2, PlutusBinary(b"\xff"))))
     )
-    _, failures = _run_utxow(HAND_UTXO, _hand_tx(script_ref=bad))
+    _, failures = _run_utxow(_hand_state(HAND_UTXO), _hand_tx(script_ref=bad))
     assert list(failures) == [W.MalformedReferenceScripts(frozenset({bh}))]
-    _, failures = _run_utxow(HAND_UTXO, _hand_tx(script_ref=bad), NO_STATIC)
+    _, failures = _run_utxow(_hand_state(HAND_UTXO), _hand_tx(script_ref=bad), NO_STATIC)
     assert list(failures) == []
-    _, failures = _run_utxow(HAND_UTXO, _hand_tx(script_ref=bytes.fromhex("8200") + ALL_OF))
+    _, failures = _run_utxow(
+        _hand_state(HAND_UTXO), _hand_tx(script_ref=bytes.fromhex("8200") + ALL_OF)
+    )
     assert list(failures) == []

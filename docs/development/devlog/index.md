@@ -8,6 +8,10 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-28 — The whole UTxO, a chunk at a time, off the event loop](2026-12-28-m7-8-13c-lsq-traverse-worker.md)** (M7.8.13c, VNODE-556)
+    - `GetUTxOWhole`, `GetUTxOByAddress` and `GetCBOR` of either: Haskell's range-read loop through the forker, `anachrony` for an earlier era
+    - Answered in a worker thread of the run's registry; the worker ends before the forker closes when the connection drops
+    - The ledger oracle's UTxO digest of a devnet snapshot, and cardano-cli's `query utxo` sessions byte for byte over the listener
 - **[2026-12-27 — The mux tests wait in turns, not seconds](2026-12-27-m7-7-2b-mux-test-turns.md)** (M7.7.2b, VNODE-760)
     - A CI load flake of the full-duplex mux test, traced to its 1 s wall-clock wait, not to the mux: a stall before the muxer's step lets the expired timer cancel a waiter whose segment is already queued
     - The 56 waits in the mux tests are now bounded in event-loop turns; 0 failures in 50 loaded runs; an injected stall fails the old test 3 of 3
@@ -22,6 +26,9 @@ Each entry is organized by phase, with specific module and work item details.
     - All 37 Shelley `BlockQuery` result constructors; the Conway-only ones refuse earlier eras
     - Checked against the ledger-api and consensus goldens, the ledger tx outputs and 22 frozen cardano-cli replies, `GetCBOR` payloads opened
     - The 24 `itGoldenToJSON` ledger-api goldens print byte for byte
+- **[2026-12-28 — The store's lock tests stop timing the disk](2026-12-28-m7-8-16d-store-tests-on-ram.md)** (M7.8.16d, VNODE-761)
+    - Every stuck frame was a sqlite sync (13 per open, 0.44 s each on a loaded disk), none a held lock
+    - Lock-liveness tests run on `/dev/shm`; durability tests stay on disk; a stranded-lock mutant still hangs
 - **[2026-12-26 — A failure survives the cancel that arrives while it is cleaned up](2026-12-26-m7-8-16c-in-flight-exception.md)** (M7.8.16c, VNODE-660)
     - A throw that reaches a bracket's release during `e`'s cleanup waits for `e`'s handler, as GHC's masked `catch` makes it; a linked thread ends with `e`
     - Both sites fixed: `general_bracket`'s unmask and the registries' `uninterruptibleMask` wait (`hand_back`)
@@ -30,6 +37,9 @@ Each entry is organized by phase, with specific module and work item details.
     - The Cardano `SnapshotCodec`: db-analyser 11.2.4's ten snapshots load and are rewritten byte for byte
     - Ledger-level snapshot damage fails where Haskell's `loadSnapshot` fails (the ledger oracle agrees on every case)
     - The db-synthesizer devnet database opens in place and replays to Haskell's header state at the tip
+- **[2026-12-25 — The ImmutableDB cutover lands, with Haskell's integrity check](2026-12-25-imm-cutover-on-main.md)** (M7.2.7b, VNODE-480)
+    - #230 merged onto main; both stores get `nodeCheckIntegrity` and the `ensureValidateAll` policies; Byron fallback deleted
+    - Chunk size from the Byron genesis; Haskell-written files and db-analyser 11.2.4 as the oracle; devnet checks pending
 - **[2026-12-25 — M7.8.10b: LocalTxSubmission goes live on the N2C socket](2026-12-25-m7-8-10b-lts-wiring.md)** (VNODE-531)
     - Mini-protocol 6 runs Haskell's `aTxSubmissionServer` over the node mempool; the pre-M7 server and its text reasons are deleted
     - While the mempool fails closed a decodable tx gets no reply (decided by Elder, 2026-12-26)

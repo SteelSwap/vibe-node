@@ -274,15 +274,23 @@ def test_linked_task_failing_while_stopping_keeps_sigterm_clean(tmp_path: Path) 
 
 
 def test_second_process_gets_db_locked_after_two_seconds(tmp_path: Path) -> None:
+    """``withLockDB`` (DbLock.hs:51-91) gives up after ``dbLockTimeout`` (2 s).
+
+    The span is the second process's own, from its lock attempt to its
+    ``DbLocked`` (``lock-refused-after``): timed from the test, it also held
+    the process's start-up and imports, which went past the bound on a loaded
+    CI runner (6.07 s).
+    """
     db = tmp_path / "db"
     first = Node(tmp_path, db)
     first.wait_ready()
-    started = time.monotonic()
     second = Node(tmp_path, db)
     code = second.finish()
-    elapsed = time.monotonic() - started
     assert code == 1
     assert f'The db is used by another process. File "{db / "lock"}" is locked' in second.stderr
+    refused_after = second.read("lock-refused-after")
+    assert refused_after is not None, second.stderr
+    elapsed = float(refused_after)
     assert 2.0 <= elapsed < 6.0, elapsed
     assert second.read("args.json") is None  # never opened the ChainDB
     assert first.signal(signal.SIGTERM) == 0

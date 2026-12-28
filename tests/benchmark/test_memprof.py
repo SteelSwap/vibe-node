@@ -5,6 +5,8 @@ Benchmark tooling: lives under tests/benchmark/, which the default suite skips.
 
 from __future__ import annotations
 
+import tracemalloc
+
 import pytest
 
 from vibe.tools.memprof import ComponentProfiler, deep_size
@@ -22,12 +24,18 @@ def test_deep_size_counts_shared_objects_once() -> None:
 
 
 def test_owner_and_site_attribution() -> None:
+    was_tracing = tracemalloc.is_tracing()
     prof = ComponentProfiler(components={"here": ("test_memprof",)})
     prof.start()
-    with prof.step("here"):
-        big = [bytes(64) + i.to_bytes(4, "little") for i in range(20_000)]
-    prof.register("here", big)
-    rep = prof.report()
+    try:
+        with prof.step("here"):
+            big = [bytes(64) + i.to_bytes(4, "little") for i in range(20_000)]
+        prof.register("here", big)
+        rep = prof.report()
+    finally:
+        prof.stop()
+    # Left on, the 25-frame trace slowed every later test in the worker.
+    assert tracemalloc.is_tracing() == was_tracing
     owned = rep["by_owner"]["here"]["bytes"]
     assert owned >= 20_000 * 68
     assert rep["by_allocation_site"].get("here", 0) >= 20_000 * 68

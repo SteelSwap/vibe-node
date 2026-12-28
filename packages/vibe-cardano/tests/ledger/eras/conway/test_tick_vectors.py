@@ -1,10 +1,12 @@
 """TICK and TICKF against the 11.2.4 ledger on real devnet states (m7.4.24).
 
-Three sets of frozen answers, all written by the pinned e3 oracle image:
+Three sets of frozen answers, each written by a pinned oracle image its meta names:
 
 * ``tests/conformance/vectors/ledger/tick/`` (``python -m vibe.tools.oracle.tick_vectors``):
   states ticked to chosen slots inside an epoch and across a boundary, some edited so
-  that ``solidifyNextEpochPParams`` and ``adoptGenesisDelegs`` change them;
+  that ``solidifyNextEpochPParams`` and ``adoptGenesisDelegs`` change them, or so that
+  the previous epoch's parameters, which RUPD's ``startStep`` reads, are not the current
+  ones (M7.4.15b);
 * ``epoch-boundary/`` and ``epoch-boundary-hardfork/`` (m7.4.13, m7.4.23b): states
   ticked to the first slot of the next epoch, here run through the whole of vibe's
   TICK (``apply_tick``) rather than EPOCH alone;
@@ -173,13 +175,71 @@ def test_the_tick_vectors_are_not_vacuous() -> None:
     assert _tick_case("devnet-conway-t1401")[1].nes_ru.pulser.free_vars.fv_pool_reward_info
 
 
+def _reward_pp(p: Any) -> tuple[Any, ...]:
+    return (p.cpp_rho, p.cpp_tau, p.cpp_a0, p.cpp_n_opt, p.cpp_protocol_version)
+
+
+def test_the_prev_pparams_vectors_tell_prev_from_cur() -> None:
+    """M7.4.15b: RUPD's ``startStep`` reads ``pr = es ^. prevPParamsEpochStateL`` (Shelley
+    LedgerState/PulsingReward.hs:120): ``rho`` (:121-124), ``tau`` (:140), ``a0`` and
+    ``nOpt`` (``mkPoolRewardInfo pr``, :144-151, Rewards.hs:382-384) and the protocol
+    version (:180, :189, :203). The edited states' previous and current parameters differ in
+    all five, and Haskell's own answers tell
+    the readings apart: with the edit in ``prevPParams`` its pulser is not the unedited
+    state's (``deltaR1`` doubles with ``rho``), with it in ``curPParams`` it is, byte for
+    byte. Across the boundary (1900) EPOCH sets ``prevPParams`` to ``curPParams`` (Conway
+    Rules/Epoch.hs:328).
+    """
+    gov = lambda n: _pparams(n.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw)  # noqa: E731
+    ru = lambda n: _bytes(enc_pulsing_rew_update, n.nes_ru)  # noqa: E731
+    _pre, unedited = _tick_case("devnet-conway-t1401")
+    pre, prev_post = _tick_case("devnet-conway-prev-pparams-t1401")
+    cur, prev, _f = gov(pre)
+    assert all(a != b for a, b in zip(_reward_pp(cur), _reward_pp(prev), strict=True))
+    assert ru(prev_post) != ru(unedited)
+    want, got = unedited.nes_ru.snapshot, prev_post.nes_ru.snapshot
+    assert got.rew_delta_r1.un_coin == 2 * want.rew_delta_r1.un_coin  # rho 1/5, not 1/10
+    assert got.rew_delta_t1 != want.rew_delta_t1
+    assert got.rew_protocol_version != want.rew_protocol_version
+    assert prev_post.nes_ru.pulser.free_vars != unedited.nes_ru.pulser.free_vars
+    pre, cur_post = _tick_case("devnet-conway-cur-pparams-t1401")
+    cur, prev, _f = gov(pre)
+    assert all(a != b for a, b in zip(_reward_pp(cur), _reward_pp(prev), strict=True))
+    assert ru(cur_post) == ru(unedited)
+    pre, post = _tick_case("devnet-conway-prev-pparams-t1900")
+    assert gov(post)[1] == gov(pre)[0] != gov(pre)[1]
+
+
+@pytest.mark.parametrize(
+    "name", ["devnet-conway-prev-pparams-t1401", "devnet-conway-cur-pparams-t1401"]
+)
+def test_reading_the_current_parameters_misses_haskells_pulser(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mutant of M7.4.15b: ``startStep`` reading ``curPParams`` instead of
+    ``prevPParams`` gives a ``Pulsing`` update other than Haskell's on both edited states.
+    """
+    from vibe.cardano.ledger.eras.shelley import pulsing_reward
+
+    c = next(c for c in SETS["tick"]["cases"] if c["name"] == name)
+    pre, post = _tick_case(name)
+    monkeypatch.setattr(
+        pulsing_reward,
+        "_prev_pparams",
+        lambda es: es.es_l_state.ls_utxo_state.utxos_gov_state.cur_pparams,
+    )
+    got = apply_tick_no_events(devnet_globals(c["tip_slot"]), _typed_with_versions(pre), 1401)
+    assert type(got.nes_ru).__name__ == "Pulsing"
+    assert _bytes(enc_pulsing_rew_update, got.nes_ru) != _bytes(
+        enc_pulsing_rew_update, post.nes_ru
+    )
+
+
 def test_a_tick_past_the_horizon_fails_as_in_haskell() -> None:
     """The 11.2.4 oracle fails the tick of the devnet state at 1349 to slot 2000 with
     ``PastHorizon`` from ``getTheSlotOfNoReturn`` (vibe.tools.oracle.tick_vectors);
     vibe's TICK raises ``PastHorizonException`` there too.
     """
-    if not SETS["tick"]:
-        pytest.skip("tick vectors not recorded")
     pre, _post = _tick_case("devnet-conway-t1350")
     with pytest.raises(PastHorizonException):
         apply_tick_no_events(devnet_globals(1349), _typed_with_versions(pre), 2000)

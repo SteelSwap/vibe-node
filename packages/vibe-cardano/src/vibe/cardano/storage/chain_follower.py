@@ -39,16 +39,28 @@ import asyncio
 import logging
 import threading
 import time
-from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
+from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.network.chainsync import ORIGIN, Point, PointOrOrigin, Tip
 
 from .chaindb import _ZERO_HASH, FragmentEntry, _prev_bytes
+from .immutable_db.api import (
+    BlockComponent,
+    EmptySlot,
+    IteratorExhausted,
+    NewerThanTip,
+    WrongHash,
+    get_tip_point,
+    has_block,
+    stream_after_point,
+    tuple_component,
+)
 
 if TYPE_CHECKING:
     from vibe.cardano.storage.chaindb import ChainDB
-    from vibe.cardano.storage.immutable import ImmutableDB
+    from vibe.cardano.storage.immutable_db.api import ImmutableDB
+    from vibe.cardano.storage.immutable_db.api import Iterator as ImmIterator
 
 logger = logging.getLogger(__name__)
 
@@ -75,10 +87,7 @@ def _imm_tip_point(imm: ImmutableDB) -> PointOrOrigin:
 
     M7.7.7e interim, deleted with the legacy server (M7.7.12).
     """
-    slot, block_hash = imm.get_tip_slot(), imm.get_tip_hash()
-    if slot is None or block_hash is None:
-        return ORIGIN
-    return Point(slot=slot, hash=block_hash)
+    return get_tip_point(imm)
 
 
 def _missing_block(slot: int, block_hash: bytes) -> Exception:
@@ -88,43 +97,46 @@ def _missing_block(slot: int, block_hash: bytes) -> Exception:
     return ChainDbMissingBlock(RealPoint(slot, block_hash))
 
 
+_SLOT_AND_HASH = tuple_component(BlockComponent.GET_SLOT, BlockComponent.GET_HASH)
+"""The component the follower's ImmutableDB iterator reads: ``(slot, hash)``;
+the header is then read by point (:meth:`ChainFollower._header_of`)."""
+
+
+class _ImmEntry:
+    """A block the ImmutableDB iterator streamed: its slot and hash."""
+
+    __slots__ = ("block_hash", "slot")
+
+    def __init__(self, slot: int, block_hash: bytes) -> None:
+        self.slot = slot
+        self.block_hash = block_hash
+
+
 class _ImmutableIterator:
-    """The iterator of ``FollowerInImmutableDB``: positioned on ``point``
-    (its next block is ``point``'s successor), streaming to what was the
+    """The iterator of ``FollowerInImmutableDB``: positioned on a point (its
+    next block is the point's successor), streaming to what was the
     ImmutableDB's tip when it was opened.
 
     Haskell: ``ImmutableDB.streamAfterPoint`` (ouroboros-consensus 88ae3dbc,
     Storage/ImmutableDB/API.hs:542-576), ``StreamFromExclusive point`` to
     ``StreamToInclusive tip``, and the invariant of ``FollowerInImmutableDB``
-    (Types.hs:512-515). The entries are read one chunk at a time
-    (``ImmutableDB.entries_between``); the caller has checked that ``point``
-    is stored or is Origin.
+    (Types.hs:512-515), over the Haskell-format ImmutableDB's own iterator
+    (``immutable_db.api.stream_after_point``), which reads each chunk's
+    secondary index as it reaches it.
 
     M7.7.7e interim, deleted with the legacy server (M7.7.12).
     """
 
-    def __init__(self, imm: ImmutableDB, point: PointOrOrigin, tip_slot: int | None) -> None:
-        self._entries = self._after(imm, point, tip_slot)
+    def __init__(self, it: ImmIterator[Any]) -> None:
+        self._it = it
 
-    @staticmethod
-    def _after(imm: ImmutableDB, point: PointOrOrigin, tip_slot: int | None) -> Iterator[Any]:
-        if tip_slot is None:
-            return
-        if _is_origin(point):
-            yield from imm.entries_between(0, tip_slot)
-            return
-        own = point.hash[:32].ljust(32, b"\x00")  # type: ignore[union-attr]
-        passed = False
-        for entry in imm.entries_between(point.slot, tip_slot):  # type: ignore[union-attr]
-            if not passed:
-                # Skip to ``point`` itself; an EBB before it shares its slot.
-                passed = entry.slot == point.slot and entry.block_hash == own  # type: ignore[union-attr]
-                continue
-            yield entry
-
-    def next(self) -> Any | None:
-        """``iteratorNext``: the next stored entry, or ``None`` when exhausted."""
-        return next(self._entries, None)
+    def next(self) -> _ImmEntry | None:
+        """``iteratorNext``: the next stored block, or ``None`` when exhausted."""
+        step = self._it.next()
+        if isinstance(step, IteratorExhausted):
+            return None
+        slot, block_hash = step.value
+        return _ImmEntry(slot, block_hash)
 
 
 class ChainFollower:
@@ -289,8 +301,11 @@ class ChainFollower:
         iterator: _ImmutableIterator | None = None,
     ) -> None:
         """``updateState`` (Follower.hs:527-538): the new state, the old
-        iterator dropped (it holds no file handle here: its entries are read a
-        chunk at a time and the chunk files opened per block).
+        iterator dropped. The dropped ImmutableDB iterator can still hold its
+        open chunk file: it is released when the iterator reaches its end bound
+        or is collected (``weakref.finalize``), where Haskell's ``updateState``
+        closes it explicitly (and the follower closes it on exhaustion,
+        Follower.hs:372-375). Held off until M7.7.12c deletes this follower.
 
         M7.7.7e interim, deleted with the legacy server (M7.7.12).
         """
@@ -320,12 +335,18 @@ class ChainFollower:
         """
         imm = self._chain_db.immutable_db
         if not fragment:
-            tip_hash = imm.get_tip_hash()
-            return [], _ZERO_HASH if tip_hash is None else tip_hash
+            tip = _imm_tip_point(imm)
+            return [], _ZERO_HASH if _is_origin(tip) else tip.hash  # type: ignore[union-attr]
         info_of = self._chain_db.volatile_db.get_block_info()
         below: list[FragmentEntry] = []
         h = fragment[0].predecessor_hash
-        while h != _ZERO_HASH and h not in imm._hash_index and (info := info_of(h)) is not None:
+        # The ImmutableDB is read by point (it has no hash index): a block the
+        # VolatileDB still has is checked at its slot.
+        while (
+            h != _ZERO_HASH
+            and (info := info_of(h)) is not None
+            and not has_block(imm, RealPoint(info.slot_no, h))
+        ):
             below.append(
                 FragmentEntry(
                     slot=info.slot_no,
@@ -384,15 +405,10 @@ class ChainFollower:
 
         M7.7.7e interim, deleted with the legacy server (M7.7.12).
         """
-        imm = self._chain_db.immutable_db
-        tip_slot = imm.get_tip_slot()
-        if _is_origin(point):
-            return _ImmutableIterator(imm, ORIGIN, tip_slot)
-        if tip_slot is None or point.slot > tip_slot:  # type: ignore[union-attr]
+        it = stream_after_point(self._chain_db.immutable_db, _SLOT_AND_HASH, point)
+        if isinstance(it, EmptySlot | WrongHash | NewerThanTip):
             return None
-        if not imm.has_point(point.slot, point.hash):  # type: ignore[union-attr]
-            return None
-        return _ImmutableIterator(imm, point, tip_slot)
+        return _ImmutableIterator(it)
 
     def _stream_after_known_point(self, point: PointOrOrigin) -> _ImmutableIterator:
         """``ImmutableDB.streamAfterKnownPoint`` (API.hs:578-589): as

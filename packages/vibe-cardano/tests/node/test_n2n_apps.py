@@ -194,12 +194,20 @@ def test_chain_sync_kills_block_fetch(registry: Any, monkeypatch: pytest.MonkeyP
     and a network-mux channel never fails because the mux stops (``recv``,
     ``Network/Mux.hs:902-916``), so its end is the cancel, never the channel's
     ``MuxClosedError`` (the runner cancels before it closes the mux, m7.7.12d).
+
+    Haskell's test has one peer. The second, honest peer here has :data:`H.K` blocks, never
+    more, so peer 1's fork from Origin stays within ``k`` whatever the threads' order. With
+    ``K + 1`` blocks adopted first, the honest fork's first block becomes the fragment's
+    anchor, ``findIntersectionTop`` no longer offers Origin, and peer 1's client ends with
+    ``ForkTooDeep GenesisPoint`` (ChainSync/Client.hs:876): a clean result, which demotes
+    the peer (``RepromoteDelay 120``, Node/ExitPolicy.hs:29) and leaves its connection up.
+    That order failed this test on CI.
     """
     monkeypatch.setattr(csc, "time_limits_chain_sync", _scaled_limits)
     node = H.Node(registry)
     dull = H.chain(5, fork_no=1)
     peer = node.connect(H.Peer(1, H.BlockTree(dull), H.NodeState(tip=dull[1], header=dull[0])))
-    other = H.chain(3, fork_no=2)
+    other = H.chain(H.K, fork_no=2)
     honest = node.connect(H.Peer(2, H.BlockTree(other), H.banal(other[-1])))
     peer.wait_ended(10)
     node.wait_tip(other[-1])
