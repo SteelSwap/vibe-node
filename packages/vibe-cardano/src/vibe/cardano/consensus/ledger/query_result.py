@@ -196,8 +196,9 @@ def decode_with_origin_block_no(d: Decoder) -> Origin | int:
     expected=<fields> got=<length>``) and ``At`` reads a ``Word64``. The same
     port, and the same texts, as ``WithOrigin SlotNo`` in
     ``vibe.cardano.consensus.protocol.praos``. Haskell: serialise 0.2.6.1's
-    generic sum decoder (vendor/serialise/serialise/src/Codec/Serialise/
-    Class.hs:1631-1641, ``fieldsForCon`` :1733-1734); see the gap entry.
+    generic sum decoder, ``gdecode`` of ``GSerialiseDecode (f :+: g)``
+    (vendor/serialise/serialise/src/Codec/Serialise/Class.hs:1631-1641), and
+    ``fieldsForCon`` (Class.hs:1733-1734); see the gap entry.
     """
     n = d.decode_list_len()
     if n == 0:
