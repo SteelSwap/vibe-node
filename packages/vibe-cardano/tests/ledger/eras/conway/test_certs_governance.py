@@ -89,19 +89,9 @@ CONWAY_GOLDEN = REPO / "vendor/cardano-ledger/eras/conway/impl/golden"
 #: Rows whose verdict and offset match Haskell's but whose ``fail`` text does not.
 #: Text-only: recorded in docs/development/milestones.md (held off, S1), not built.
 TEXT_ONLY = {
-    # textSizeN appends ``show t`` (BaseTypes.hs:645-661); m7.4.1's Url/DnsName decoder.
-    "cert 3 pool reg metadata url 129 bytes": "Url text",
-    "cert 16 reg drep url 129 bytes": "Url text",
-    "proposal new constitution url 129 bytes": "Url text",
-    "proposal anchor url 129 bytes": "Url text",
     # ``invalidKey`` names the credential's role (``Credential Staking``); m7.1.4's
     # decode_credential has no role.
     "cert 0 credential tag 2": "Credential invalidKey text",
-    # BoundedRatio's ``show`` of the rational (``3 % 2``); m7.4.1's decoder.
-    "cert 3 pool reg margin above one": "BoundedRatio text",
-    "proposal update committee threshold above one": "BoundedRatio text",
-    # decodeProtVer shows ``Version 13``; m7.4.1's decode_prot_ver.
-    "proposal hard fork 13": "ProtVer text",
     # The SparseKeyed texts of m7.4.2's PParamsUpdate decoder.
     "proposal parameter change duplicate key": "PParamsUpdate text",
     "proposal parameter change unknown key": "PParamsUpdate text",
@@ -109,12 +99,10 @@ TEXT_ONLY = {
 }
 
 #: Refused fork rows (pycardano PR #19's stage 7, M7.1.4d) whose verdict is Haskell's but
-#: whose offset is not: a bignum where a tag-30 rational is due. ``assertTag 30``
-#: (cardano-ledger-binary Plain.hs:180-189) peeks the token (``decodeTagMaybe``), which
-#: for a bignum is an integer, not a tag, and fails at its start ("Expected tag");
-#: m7.4.1's ``BoundedRatio.decode`` reads the tag and fails after it ("Expected tag 30").
-#: Text and offset only: held off in docs/development/milestones.md (wave O), not built.
-OFFSET_ONLY = {"s7 rational bignum as pool margin": "assertTag offset and text"}
+#: whose offset is not. Empty since M7.4.1 ported ``assertTag 30`` into
+#: ``BoundedRatio.decode``: ``test_a_bignum_margin_fails_at_haskells_assert_tag`` pins the
+#: one row that was here.
+OFFSET_ONLY: dict[str, str] = {}
 
 #: What the corpora hold (and the walk reached): transactions the fork decodes as
 #: Conway, and the certificates, voters, votes and proposals in them.
@@ -575,6 +563,25 @@ def test_the_fork_vector_refusals_inside_these_fields_fail_where_haskell_fails()
                 assert (got[0] == offset - 1) != (v["name"] in OFFSET_ONLY), (v["name"], got, err)
                 checked += 1
     assert checked == REFUSED_IN_FIELDS, checked
+
+
+def test_a_bignum_margin_fails_at_haskells_assert_tag() -> None:
+    """A bignum where the pool margin's tag-30 rational is due (fork row, M7.1.4d).
+
+    ``assertTag 30`` peeks the token (``decodeTagMaybe``); a bignum header is not a
+    ``TypeTag``, so Haskell fails at the bignum's first byte with "Expected tag"
+    (cardano-ledger-binary Plain.hs:180-196). vibe's ``BoundedRatio.decode`` (M7.4.1)
+    gives the same offset and the same text.
+    """
+    (v,) = [v for v in _fork_rows() if v["name"] == "s7 rational bignum as pool margin"]
+    prefix = 'DecoderErrorDeserialiseFailure "Tx" (DeserialiseFailure '
+    assert v["haskell_error"] == prefix + '165 "Expected tag")'
+    raw = bytes.fromhex(v["cbor"])
+    body = _body_of(raw)
+    start = _fields(body, v.get("protocol_version", 10))[4]
+    ok, got = vibe_answer(body, start, 4, v.get("protocol_version", 10))
+    # Haskell's offset counts the tx array head (1 byte).
+    assert (ok, got) == (False, (165 - 1, "Expected tag"))
 
 
 # --- 4. the PParams goldens against the oracle's encode -----------------------------

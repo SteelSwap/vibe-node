@@ -15,7 +15,7 @@ from fractions import Fraction
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder
-from vibe.cardano.binary.decoding import DecoderError, Version
+from vibe.cardano.binary.decoding import DecoderError, DecoderErrorDeserialiseFailure, Version
 from vibe.cardano.binary.encoder import serialize_encoding
 from vibe.cardano.ledger.core.base_types import (
     MAX_VERSION,
@@ -73,6 +73,83 @@ def test_bounded_ratio_decoding(cls, version, hexs, expected):
     else:
         v = cls.from_cbor(data, version)
         assert (v.numerator, v.denominator) == expected
+
+
+def _failure(decode, hexs: str, version: int) -> tuple[int, str]:
+    """``(offset, text)`` of a failing decode: what cborg's ``DeserialiseFailure`` carries.
+
+    A ``fail`` keeps its own text; a ``cborError`` is its ``Buildable`` text
+    (cardano-base cardano-binary FromCBOR.hs:131-183, 638-640), ``str(e)``.
+    """
+    d = VersionedDecoder(H(hexs), Version(version))
+    with pytest.raises(DecoderError) as info:
+        decode(d)
+    e = info.value
+    if isinstance(e, DecoderErrorDeserialiseFailure):
+        return e.offset, e.message
+    return d.offset(), str(e)
+
+
+#: Haskell's text and offset for each failing rational step (M7.4.1, the held texts):
+#: ``assertTag`` (Plain.hs:180-196: peeks, "Expected tag" at the token's start; a wrong
+#: tag "Expecteg tag", Haskell's spelling, after it), ``decodeRationalWithTag`` /
+#: ``decodeIntegralRational`` (Plain.hs:159-168, DecCBOR.hs:271-280: all values read,
+#: then ``DecoderErrorSizeMismatch "Rational" 2 n`` or "Denominator cannot be zero")
+#: and ``boundRational``'s ``DecoderErrorCustom "BoundedRatio" (show r)``
+#: (BaseTypes.hs:396-403, 419-427; ``show`` of a ``Rational`` parenthesises a negative
+#: numerator, GHC.Real ``showsPrec``).
+RATIONAL_FAILURES = [
+    (10, "820102", 0, "Expected tag"),
+    (10, "c249010000000000000000", 0, "Expected tag"),  # a bignum is no TypeTag
+    (10, "d81f820102", 2, "Expecteg tag 30 but got tag 31"),
+    (10, "d81e83010203", 6, "Size mismatch when decoding Rational.\nExpected 2, but found 3."),
+    (10, "d81e9f01ff", 5, "Size mismatch when decoding Rational.\nExpected 2, but found 1."),
+    (10, "d81e820100", 5, "Denominator cannot be zero"),
+    (10, "d81e820302", 5, "An error occured while decoding BoundedRatio.\nError: 3 % 2"),
+    (10, "d81e822002", 5, "An error occured while decoding BoundedRatio.\nError: (-1) % 2"),
+    (10, "d81e820220", 5, "An error occured while decoding BoundedRatio.\nError: (-2) % 1"),
+    (12, "d81e83010203", 6, "Size mismatch when decoding Rational.\nExpected 2, but found 3."),
+    (12, "d81e820100", 5, "Denominator cannot be zero"),
+    (12, "d81e820604", 5, "An error occured while decoding BoundedRatio.\nError: 3 % 2"),
+    (12, "820102", 0, "Expected tag"),
+]
+
+
+@pytest.mark.parametrize(("version", "hexs", "offset", "text"), RATIONAL_FAILURES)
+def test_bounded_ratio_failures_are_haskells_texts(version, hexs, offset, text):
+    assert _failure(UnitInterval.decode, hexs, version) == (offset, text)
+
+
+def test_text_size_n_failure_shows_the_text():
+    """``textSizeN``: ``Text exceeds n bytes:`` ``show t`` and the UTF-8 length (BaseTypes.hs:645-658).
+
+    ``show`` of a ``Text`` escapes a non-ASCII character as its decimal code point
+    (GHC.Show ``showLitChar``). The oracle rows of ``test_certs_governance.py`` pin
+    the ASCII text against the 11.2.4 node.
+    """
+    data = serialize_encoding(Version(10), lambda e: e.encode_string("é" * 65))
+    want = "Text exceeds 128 bytes:" + '"' + "\\233" * 65 + '"' + "\n  Got 130 bytes instead.\n"
+    assert _failure(Url.decode, data.hex(), 10) == (len(data), want)
+    with pytest.raises(ValueError) as info:
+        Url.text_to_url(4, "abcde")
+    assert str(info.value) == 'Text exceeds 4 bytes:"abcde"\n  Got 5 bytes instead.\n'
+
+
+def test_decode_prot_ver_texts():
+    """``decodeProtVer``'s ``show`` of a ``Version`` is ``Version n`` (BaseTypes.hs:255-263)."""
+
+    def dec(high):
+        return lambda d: decode_prot_ver(d, high)
+
+    assert _failure(dec(11), "820d00", 3) == (
+        3,
+        "Protocol version Version 13 exceeds the maximum expected version of Version 12",
+    )
+    # succVersion 13 = mkVersion32 14 (Version.hs:111-123, 153-156), before any byte.
+    assert _failure(dec(13), "820900", 10) == (
+        0,
+        "Unsupported version value: 14. Expected value in bounds: [0, 13]",
+    )
 
 
 @pytest.mark.parametrize(
