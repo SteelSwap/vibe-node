@@ -8,6 +8,9 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-28 — The chain-sync client takes its time limits](2026-12-28-m7-7-8b-chainsync-time-limits.md)** (M7.7.8b, VNODE-496)
+    - `chain_sync_client` takes `time_limits`; `mk_initiator_apps` takes `chain_sync_timeouts`, Haskell's `chainSyncTimeouts` of `mkApps`, applied to the peer's `PeerTrustable`
+    - The `ChainSync kills BlockFetch` test passes its scaled limits instead of monkeypatching
 - **[2026-12-28 — The whole UTxO, a chunk at a time, off the event loop](2026-12-28-m7-8-13c-lsq-traverse-worker.md)** (M7.8.13c, VNODE-556)
     - `GetUTxOWhole`, `GetUTxOByAddress` and `GetCBOR` of either: Haskell's range-read loop through the forker, `anachrony` for an earlier era
     - Answered in a worker thread of the run's registry; the worker ends before the forker closes when the connection drops

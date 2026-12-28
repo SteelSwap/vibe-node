@@ -30,7 +30,7 @@ from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
     DiffusionPipeliningSupport,
 )
 from vibe.cardano.network import blockfetch_client_state as bcs
-from vibe.cardano.network import chainsync_client as csc
+from vibe.cardano.network import chainsync_protocol as csp
 from vibe.cardano.network.block import block_point
 from vibe.cardano.network.blockfetch_client_registry import read_fetch_clients_status
 from vibe.cardano.network.blockfetch_client_state import AddedFetchRequest
@@ -169,8 +169,12 @@ def test_cannot_rollback(registry: Any) -> None:
 _SHORT = 0.5
 
 
-def _scaled_limits(idle_timeout: float | None, peer_trustable: bool) -> Any:
-    real = _REAL_LIMITS(idle_timeout, peer_trustable)
+def _scaled_limits(peer_trustable: bool) -> Any:
+    """``chainSyncTimeouts`` for the test: the node's ``timeLimitsChainSync`` with ``shortWait``
+    scaled in ``StNext StCanAwait``, passed to ``mkApps`` as the node passes its own
+    (``Node.hs:700``).
+    """
+    real = csp.time_limits_chain_sync(csp.DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT, peer_trustable)
 
     def limit(token: object, rnd: Any) -> Any:
         if token is ChainSyncStateToken.StNextCanAwait:
@@ -180,10 +184,7 @@ def _scaled_limits(idle_timeout: float | None, peer_trustable: bool) -> Any:
     return ProtocolTimeLimitsWithRnd(time_limit_for_state_with_rnd=limit)
 
 
-_REAL_LIMITS = csc.time_limits_chain_sync
-
-
-def test_chain_sync_kills_block_fetch(registry: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_chain_sync_kills_block_fetch(registry: Any) -> None:
     """``ChainSync kills BlockFetch`` (LinkedThreads.hs:61-117): the server sends one header (tip
     at the second block, header point at the first), then nothing. The chain-sync client ends
     with ``ExceededTimeLimit``, the fetch client with ``AsyncCancelled``, and the block is never
@@ -203,8 +204,7 @@ def test_chain_sync_kills_block_fetch(registry: Any, monkeypatch: pytest.MonkeyP
     the peer (``RepromoteDelay 120``, Node/ExitPolicy.hs:29) and leaves its connection up.
     That order failed this test on CI.
     """
-    monkeypatch.setattr(csc, "time_limits_chain_sync", _scaled_limits)
-    node = H.Node(registry)
+    node = H.Node(registry, chain_sync_timeouts=_scaled_limits)
     dull = H.chain(5, fork_no=1)
     peer = node.connect(H.Peer(1, H.BlockTree(dull), H.NodeState(tip=dull[1], header=dull[0])))
     other = H.chain(H.K, fork_no=2)
