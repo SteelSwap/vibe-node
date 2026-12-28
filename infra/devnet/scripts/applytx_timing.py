@@ -99,8 +99,11 @@ def timed_rows(pv: int) -> list[tuple[dict[str, Any], dict[str, Any]]]:
 
 
 def _same(v: Mapping[str, Any], got: Mapping[str, Any]) -> bool:
-    """A Haskell answer (``tx_corpus._verdict`` form) is the frozen verdict."""
-    if got["stage"] != v["stage"] or got["err"] != v["err"]:
+    """A Haskell answer (``tx_corpus._verdict`` form) is the frozen verdict: the stage, the
+    mempool stage (a timed rejection must still come from ``applyTx``, not ``txMeasure``),
+    the error bytes, and an accepted transaction's TxId.
+    """
+    if any(got[k] != v[k] for k in ("stage", "mempool_stage", "err")):
         return False
     return v["stage"] != "accepted" or got["txid"] == v["txid"]
 

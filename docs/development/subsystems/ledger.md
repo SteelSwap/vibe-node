@@ -5258,8 +5258,10 @@ gave the frozen verdict on every case. At PV 10, Haskell: median 0.329 ms, p90 0
 1.246, max 26.7; vibe: median 1.173 ms, p90 1.575, p99 32.8, max 121.1 (PV 11: Haskell
 0.328/0.544/1.048/34.3, vibe 1.178/1.597/32.9/119.8). vibe is 3.6 times slower per case at
 the median; its tail is the transactions near the 200 KiB reference-script limit (up to
-121 ms, where Haskell takes under 1 ms). This is the gate corpus's mix, not the rework
-plan's timing gate (a worst-case transaction, and the preview/preprod mix).
+121 ms, where Haskell averages 0.5 to 1.2 ms on those kinds and takes 1.7 ms at worst). This
+is the gate corpus's mix, not the rework plan's timing gate (a worst-case transaction, and
+the preview/preprod mix): that gate, in M7.4.21's acceptance, is not met by this run and is
+still to be measured with full `applyTx` at M7.8.9 and at the C2 rehearsal.
 
 Held off, with owners: `ApplyTxError.from_cbor` (m7.8.10, the only reader); the mempool state of
 a node whose gov state is in the state store (m7.8.9); the Shelley-era

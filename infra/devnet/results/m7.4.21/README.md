@@ -5,7 +5,9 @@ One run of `infra/devnet/scripts/applytx_timing.sh` through `infra/devnet/devnet
 the harness itself ran for 46 s. This closes the M7.4.21 held-off row "`applyTx` timing on the
 devnet host" (`docs/development/milestones.md`, S0/S4). It is a measurement, not a verdict:
 both sides gave the frozen Haskell verdict on every timed case (0 differences each), and
-nothing here changes a test.
+nothing here changes a test. The run's Haskell-side check compared the stage, the error bytes
+and an accepted transaction's TxId; the harness now also compares the mempool stage
+(so a timed rejection must come from `applyTx`), which this run did not record.
 
 ## What was timed
 
@@ -28,7 +30,8 @@ ticked state (`tx_corpus.judge`). Each side first judged 250 generated cases unt
   `f9545681e0cf49e2a4a3c5f1864980233a9eba8f`, in that commit's `devnet-tests` image
   (`sha256:d161ff32f27164e8f70e1912b23af003e35ea71b1ea46712a2fb4d8ebf01cb01`, CPython
   3.14.11): the Conway `Tx` decode, `apply_tx_with_full_validation`, and for a rejection
-  `ApplyTxError.to_cbor`. "Total" is the three, the span of `txdiff.run`'s timing column.
+  `ApplyTxError.to_cbor`. "Total" is the span from the decode to the finished verdict (the
+  three, plus the TxId), the span of `txdiff.run`'s timing column.
 
 Percentiles are nearest-rank, in milliseconds per transaction.
 
@@ -57,7 +60,8 @@ Per family and the five slowest cases of each side are in the summary JSON.
   10 ms against one on Haskell's side. They are the generated transactions that carry up to the
   200 KiB of reference scripts the limit allows: at PV 10 vibe averages 53.7 ms on
   `ref_size_at_limit` (113.6 ms at worst), 35.4 ms on `ref_fee_minus_one` (121.1 ms) and
-  30.1 ms on `ref_scripts_under_limit`, where Haskell takes 0.5 to 0.7 ms. The ledger record
+  30.0 ms on `ref_scripts_under_limit`, where Haskell averages 0.5 to 0.6 ms (1.2 ms at worst;
+  at PV 11 0.6 to 1.2 ms on average, 1.7 ms at worst). The ledger record
   notes that vibe decodes those scripts from the UTxO in both the scripts-provided annotation
   and UTXOW (`getReferenceScripts`).
 - Haskell's own maximum is its first `plutus_spend` case (26.7 ms at PV 10, 34.3 ms at PV 11);
@@ -67,7 +71,10 @@ Per family and the five slowest cases of each side are in the summary JSON.
 `docs/development/rework-plan.md`) asks for a worst-case transaction (maximum ex-units, size,
 inputs and reference-script bytes) within 250 ms at p99, and a mean of at most 10 ms over the
 preview/preprod transaction mix. This corpus is neither: it is the M7.4.21 gate corpus's mix.
-These numbers are a reference point for that gate, not its result.
+These numbers are a reference point for that gate, not its result. The gate is in VNODE-515's
+acceptance and the rework plan lists M7.4.21 among its measurement points, so it is not met
+here; it is still to be measured, at the plan's later points with full `applyTx` (M7.8.9) and
+at the C2 rehearsal (`m7.int.c2`).
 
 ## Files
 
