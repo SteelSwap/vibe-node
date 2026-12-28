@@ -17,12 +17,28 @@
 # session with transactions in the mempool; copy n2c_ltm_mempool.jsonl and
 # n2c_ltm_mempool.meta.json to tests/conformance/vectors/network/ and run
 # packages/vibe-cardano/tests/network/n2c/test_local_tx_monitor_server.py.
+#
+# SKIP_BUILD=1 builds nothing and uses the vibe-devnet-init:11.2.4 image
+# already on the host (as n2c_cli_capture_devnet.sh's SKIP_BUILD does), for
+# the short slot, which never builds; it refuses (exit 2) before running
+# anything if that image is missing. images.json records the image ID either
+# way.
 set -euo pipefail
 : "${PROJECT:?run me through infra/devnet/devnet-run}" "${DEVNET_LOG_DIR:?}"
 
 image=vibe-devnet-init:11.2.4
 base=vibe-node/haskell-oracle:11.2.4
-docker compose -f infra/devnet/docker-compose.yml build -q devnet-init
+case "${SKIP_BUILD:-0}" in
+    0) docker compose -f infra/devnet/docker-compose.yml build -q devnet-init ;;
+    1)
+        docker image inspect "$image" >/dev/null 2>&1 || {
+            echo "n2c_session_capture_devnet: SKIP_BUILD=1 but $image is not on this host;" \
+                 "run once without SKIP_BUILD in the long slot (it builds the image)" >&2
+            exit 2
+        }
+        ;;
+    *) echo "n2c_session_capture_devnet: SKIP_BUILD must be 0 or 1, not '$SKIP_BUILD'" >&2; exit 2 ;;
+esac
 
 out="$DEVNET_LOG_DIR/$PROJECT-n2c-sessions"
 mkdir -p "$out"
