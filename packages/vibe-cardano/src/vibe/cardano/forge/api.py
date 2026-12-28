@@ -441,10 +441,10 @@ def forge_shelley_block(
     era-polymorphic Haskell function; the hard fork dispatch passes the era
     of the ticked ledger state.
 
-    Haskell: Shelley/Ledger/Forge.hs:41-86. Implemented by m7.8.8a in
-    :mod:`vibe.cardano.forge.block` for the Praos eras (Babbage, Conway), imported
-    here lazily (contract-layering rule); the TPraos eras raise
-    ``NotImplementedError`` until m7.8.8b.
+    Haskell: Shelley/Ledger/Forge.hs:41-86. Implemented in
+    :mod:`vibe.cardano.forge.block` (m7.8.8a for the Praos eras, Babbage and
+    Conway; m7.8.8b for the TPraos eras, Shelley to Alonzo), imported here
+    lazily (contract-layering rule).
     """
     from vibe.cardano.forge.block import forge_shelley_block as impl
 

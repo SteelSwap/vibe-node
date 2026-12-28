@@ -151,6 +151,12 @@ header with the node's protocol version (11.6 for cardano-node 11.2.4) and
 writes the block with the era tag of the era it was forged in. Re-forged from
 their own transactions, 1,125 blocks Haskell's `db-synthesizer` made and 434
 preview blocks come out byte for byte.
+Since M7.8.8b the earlier Shelley-based eras forge too: Shelley, Allegra and
+Mary with the three-segment Shelley body, Alonzo with the Alonzo body, all
+under a TPraos header, which carries two VRF certificates (one for the nonce,
+one for the leader value) where a Praos header has one. Signed with keys
+derived from the ledger's fixed test seeds, vibe-node writes Haskell's golden
+TPraos headers byte for byte, and 432 preview Alonzo blocks re-forge exactly.
 
 ## The Operational Certificate
 

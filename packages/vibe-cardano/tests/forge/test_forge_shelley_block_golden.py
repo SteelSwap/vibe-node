@@ -182,8 +182,9 @@ def hfc_config(genesis: Any, pv: ProtVer) -> TopLevelConfig:
 
     Consensus: ``PraosParams`` for Babbage and Conway (Node.hs:627-641,
     731-741); block: ``mkShelleyBlockConfig pv`` per Shelley-based era
-    (Node.hs:647-777). Byron..Alonzo hold no Praos config (TPraos, m7.8.8b),
-    and no ledger config is read by ``forgeShelleyBlock``: placeholders.
+    (Node.hs:647-777). Byron..Alonzo hold no consensus config (every block
+    here is Conway, so their ``TPraosParams`` are never read), and no ledger
+    config is read by ``forgeShelleyBlock``: placeholders.
     """
     shape = Shape(tuple(shelley_era_params(genesis, max(i, 1)) for i in range(8)))
     consensus = (

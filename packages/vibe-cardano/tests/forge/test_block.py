@@ -15,7 +15,8 @@ Haskell-written blocks and Haskell rules:
 * the header carries the block config's protocol version, the block is
   written with its era's disk tag, and it passes ``verifyBlockIntegrity`` (the
   ``assert``, Forge.hs:65-67) at any KES evolution of the HotKey;
-* the TPraos eras wait for m7.8.8b; Byron is never a Shelley block.
+* the TPraos eras (Shelley to Alonzo) forge TPraos headers over their era's
+  body (m7.8.8b); Byron is never a Shelley block.
 
 The byte-for-byte reproductions are in test_forge_shelley_block_golden.py.
 """
@@ -36,6 +37,7 @@ from vibe.cardano.consensus.protocol.praos_common import (
     PraosCanBeLeader,
     PraosCredentialsUnsound,
 )
+from vibe.cardano.consensus.protocol.tpraos import TPraosIsLeader
 from vibe.cardano.consensus.shelley.block import (
     ShelleyHeader,
     header_block_no,
@@ -51,10 +53,12 @@ from vibe.cardano.ledger.core import _aeson as aeson
 from vibe.cardano.ledger.core.base_types import ProtVer
 from vibe.cardano.ledger.core.keys import VKey
 from vibe.cardano.ledger.eras.alonzo.block_body import AlonzoBlockBody, mk_alonzo_block_body
+from vibe.cardano.ledger.eras.shelley.block_body import ShelleyBlockBody
 from vibe.cardano.ledger.eras.shelley.genesis import shelley_genesis_from_json
 from vibe.cardano.network.anchored_fragment import AnchoredFragment, anchor_from_block
 from vibe.cardano.network.block import ORIGIN, BlockHash, GenesisHash, Point
 from vibe.cardano.protocol.praos.header import OCert, decode_header
+from vibe.cardano.protocol.tpraos.header import BHeader
 
 from .test_block_context import chain  # noqa: F401  (the Haskell-written fixture chain)
 from .test_forge_shelley_block_golden import (
@@ -82,14 +86,18 @@ def kes() -> tuple[Any, OCert]:
     return kes_sk, OCert(vk_hot=kes_derive_vk(kes_sk), n=0, kes_period=0, sigma=b"\x44" * 64)
 
 
-def _is_leader() -> PraosIsLeader:
-    """A synthetic leader proof (``PraosIsLeader``): fixed VRF output and proof bytes.
+def _is_leader(era: CardanoEra = CardanoEra.CONWAY) -> PraosIsLeader | TPraosIsLeader:
+    """A synthetic leader proof: fixed VRF output and proof bytes.
 
-    ``forgeShelleyBlock`` copies it into the header unchecked.
+    ``PraosIsLeader`` for Babbage and Conway; ``TPraosIsLeader`` (a nonce and a
+    leader certificate) for Shelley to Alonzo. ``forgeShelleyBlock`` copies it
+    into the header unchecked.
     """
-    return PraosIsLeader(
-        CertifiedVRF(output=b"\x22" * VRF_OUTPUT_SIZE, proof=b"\x11" * VRF_PROOF_SIZE)
-    )
+    leader = CertifiedVRF(output=b"\x22" * VRF_OUTPUT_SIZE, proof=b"\x11" * VRF_PROOF_SIZE)
+    if era < CardanoEra.BABBAGE:
+        eta = CertifiedVRF(output=b"\x33" * VRF_OUTPUT_SIZE, proof=b"\x44" * VRF_PROOF_SIZE)
+        return TPraosIsLeader(eta, leader)
+    return PraosIsLeader(leader)
 
 
 def _ctx(block_no: int, prev_hash: bytes | None, prev_slot: int = 0) -> BlockContext:
@@ -128,7 +136,7 @@ def _forge(
     )
     return forge_block(
         slot=slot,
-        is_leader=_is_leader(),
+        is_leader=_is_leader(era),
         block_context=ctx,
         mempool_txs=[] if txs is None else txs,
         hot_key=hot_key,
@@ -260,12 +268,68 @@ def test_block_hash_is_the_header_hash(genesis: Any, kes: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    "era", [CardanoEra.SHELLEY, CardanoEra.ALLEGRA, CardanoEra.MARY, CardanoEra.ALONZO]
+    ("era", "tag", "body"),
+    [
+        (CardanoEra.SHELLEY, 2, ShelleyBlockBody),
+        (CardanoEra.ALLEGRA, 3, ShelleyBlockBody),
+        (CardanoEra.MARY, 4, ShelleyBlockBody),
+        (CardanoEra.ALONZO, 5, AlonzoBlockBody),
+    ],
 )
-def test_tpraos_eras_wait_for_m7_8_8b(genesis: Any, kes: Any, era: CardanoEra) -> None:
-    """TPraos ``mkHeader`` (``forgeTPraosFields``) is m7.8.8b's."""
-    with pytest.raises(NotImplementedError, match="m7.8.8b"):
-        _forge(genesis, kes, 500, _ctx(1, b"\xaa" * 32), era=era)
+def test_tpraos_eras_forge_tpraos_blocks(
+    genesis: Any, kes: Any, era: CardanoEra, tag: int, body: type
+) -> None:
+    """A TPraos era forges a TPraos header (``BHeader``, TPraos ``mkHeader``,
+    Shelley/Protocol/TPraos.hs:99-125) over its era's body
+    (``mkBasicBlockBody``: ``ShelleyBlockBody`` for Shelley, Allegra and Mary,
+    ``AlonzoBlockBody`` for Alonzo), with the era's disk tag; its KES signature
+    verifies at ``tpraosSlotsPerKESPeriod`` (TPraos.hs:80-98).
+    """
+    sk, ocert = kes
+    tx = _shelley_tx() if body is ShelleyBlockBody else _alonzo_tx()
+    forged = _forge(genesis, kes, 500, _ctx(7, b"\xaa" * 32), era=era, txs=[tx])
+    assert forged.cbor[:2] == bytes((0x82, tag))
+    blk = forged.shelley_block.shelley_block_raw
+    assert isinstance(blk.block_header, BHeader)
+    assert isinstance(blk.block_body, body)
+    hb = blk.block_header.body
+    leader = _is_leader(era)
+    assert (hb.eta, hb.leader) == (leader.tpraos_is_leader_eta, leader.tpraos_is_leader_proof)  # type: ignore[union-attr]
+    assert (hb.block_no, hb.slot_no, hb.prev_hash, hb.prot_ver) == (7, 500, b"\xaa" * 32, PV)
+    assert (hb.body_size, hb.body_hash) == (blk.block_body.size, blk.block_body.hash)
+    assert verify_header_integrity(genesis.sg_slots_per_kes_period, blk.block_header)
+
+
+def test_a_tpraos_era_needs_a_tpraos_leader_proof(genesis: Any, kes: Any) -> None:
+    """The forge loop's leadership step is Praos's ``checkIsLeader`` (a
+    ``PraosIsLeader``); in a TPraos era the interim adapter refuses it by name
+    instead of failing inside ``forgeTPraosFields`` (Haskell's types rule the
+    case out; the TPraos leader check is M7.3.18's).
+    """
+    sk, ocert = kes
+    hot_key = mk_hot_key_at_evolution(0, ocert, sk, 0, genesis.sg_max_kes_evolutions)
+    with pytest.raises(TypeError, match="TPraosIsLeader"):
+        forge_block(
+            slot=500,
+            is_leader=_is_leader(CardanoEra.CONWAY),
+            block_context=_ctx(1, b"\xaa" * 32),
+            mempool_txs=[],
+            hot_key=hot_key,
+            can_be_leader=_can_be_leader(ocert, sk),
+            protocol_version=PV,
+            era=CardanoEra.ALONZO,
+            shelley_genesis=genesis,
+        )
+
+
+def _shelley_tx() -> bytes:
+    """A structurally valid Shelley-family transaction ``[body, wits, null]``."""
+    return bytes.fromhex("83a0a0f6")
+
+
+def _alonzo_tx() -> bytes:
+    """A structurally valid Alonzo-family transaction ``[body, wits, true, null]``."""
+    return bytes.fromhex("84a0a0f5f6")
 
 
 def test_byron_is_not_a_shelley_block(genesis: Any, kes: Any) -> None:
