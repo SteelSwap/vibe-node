@@ -50,7 +50,7 @@ from vibe.cardano.ledger.state_store.store import StateStore
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 VECTORS = Path(__file__).resolve().parent / "vectors/ledger/epoch-boundary"
-META = json.loads((VECTORS / "meta.json").read_text()) if (VECTORS / "meta.json").exists() else {}
+META = json.loads((VECTORS / "meta.json").read_text())
 CASES = {c["name"]: c for c in META.get("cases", [])}
 CONWAY = nes_codec.CONWAY
 
@@ -155,8 +155,6 @@ def test_epoch_boundary_on_the_state_store_equals_the_ledger(name: str, tmp_path
 
 
 def test_three_consecutive_boundaries_are_covered() -> None:
-    if not CASES:
-        pytest.skip("epoch-boundary vectors not recorded")
     chain = sorted(
         c["epoch"]
         for c in CASES.values()
@@ -192,8 +190,6 @@ def test_the_mutated_boundaries_are_not_vacuous() -> None:
     vectors exercise retirement, promotion, refunds, the treasury, the ``Word64``
     pot drop and ``calculatePoolDistr``'s filter, not an unchanged pool state.
     """
-    if not any("mutation" in c for c in CASES.values()):
-        pytest.skip("mutated epoch-boundary vectors not recorded")
     # reap: every pool retired; 500 + 300 ADA refunded to one account (pool 2 through
     # its promoted parameters), 200 ADA unclaimed into the treasury; delegations gone;
     # only pool 3's second VRF reference is left.

@@ -17,6 +17,9 @@ only the registry may expect a failure, ``xfail_strict``). Three checks:
 4. **Nothing hides frozen data or a test lane** (m7.0.15b): no frozen-evidence
    module skips at collection time, and the ``tcp`` lane script runs every
    ``tcp``-marked test file.
+5. **No existence guard on committed evidence** (M7.0.15b, :mod:`vibe.tools.conformance.guards`):
+   no test-tree code skips, returns nothing or yields an empty parameter list
+   when a committed file under the evidence roots is missing; it reads the file.
 
 Haskell analogue: the Haskell repositories gate a PR on their golden, CDDL
 and property suites with known failures as tasty ``expectFailBecause``
@@ -36,6 +39,7 @@ from pathlib import Path
 
 import pytest
 
+from vibe.tools.conformance import guards
 from vibe.tools.conformance import provenance as prov
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -443,3 +447,350 @@ def test_the_tcp_lane_runs_every_tcp_test() -> None:
     assert _tcp_marked_files() == listed
     assert "-m tcp" in text
     assert "--require-oracles" not in text  # tcp tests are not oracle tests
+
+
+# --- 5. no existence guard on committed evidence (M7.0.15b) ----------------------------
+
+GUARD_EXCEPTIONS: dict[str, str] = {}
+"""Guards on committed evidence the gate accepts, as ``file::guarded expression``, with why.
+
+Empty: every guard the check found was replaced by a direct read. A new entry is a
+reviewed change here, as a README-only pin is."""
+
+UNPLACED: dict[str, str] = {
+    "tests/benchmark/test_bench_sqlite_utxo_backend.py::d / f'{FILE_NAME}-wal'": (
+        "the SQLite WAL file of a benchmark's temporary database"
+    ),
+    "tests/benchmark/test_bench_state_store.py::path": (
+        "a /proc file of the benchmark process (Linux only)"
+    ),
+    "tests/conformance/cddl/cddl_helpers.py::directory": (
+        "a vendored CDDL directory (vendor/ submodules; out of scope)"
+    ),
+    "tests/conformance/differential/block/test_preview_replay.py::db / 'immutable'": (
+        "the preview ChainDB outside the repository (an environment variable; oracle-marked)"
+    ),
+    "tests/conformance/golden/golden_support.py::path": (
+        "a vendored golden file (vendor/ submodules; fails in CI, skips locally without them)"
+    ),
+    "tests/conformance/golden/test_corpus_accounting.py::REPO / c.root": (
+        "the vendored golden corpora's roots (vendor/ submodules; fails in CI)"
+    ),
+    "tests/conformance/golden/test_corpus_accounting.py::d": (
+        "the pinned Haskell checkouts (vendor/ submodules; fails in CI)"
+    ),
+    "tests/conformance/test_evidence_gate.py::ROOT / s": (
+        "the package test directories pyproject's testpaths must name (not evidence)"
+    ),
+    "tests/conformance/test_evidence_gate.py::ROOT / p": (
+        "EVID-11's deleted tests and their replacements, asserted absent and present"
+    ),
+    "tests/contracts/test_api_layering.py::p": "a planned contract module under packages/*/src",
+    "tests/contracts/test_api_layering.py::f": "a planned contract module under packages/*/src",
+    "tests/contracts/test_api_layering.py::path": "a planned contract module under packages/*/src",
+    "tests/contracts/test_contract_citations.py::f": (
+        "a planned contract module under packages/*/src"
+    ),
+    "packages/vibe-cardano/tests/consensus/test_dead_code_gate.py::p": (
+        "a source file of the scanned package trees (a listing's type filter)"
+    ),
+    "packages/vibe-cardano/tests/ledger/test_state_contract_layout.py::path": (
+        "a vendored cardano-ledger source file (vendor/ submodules; out of scope)"
+    ),
+    "packages/vibe-cardano/tests/storage/chain_db/test_c2_cutover_manifest.py::src": (
+        "a package's src tree"
+    ),
+    "tests/conformance/devnet_lock/harness.py::p": (
+        "the stub docker's state files in the harness's temporary directory"
+    ),
+    "tests/conformance/test_min_fee_matches_haskell.py::snap_a / 'tables'": (
+        "a preview LedgerDB snapshot outside the repository (an environment variable)"
+    ),
+    "tests/integration/devnet/conftest.py::d": "a devnet run's dump directory (live devnet)",
+    "tests/integration/devnet/conftest.py::dump": "a devnet run's dump directory (live devnet)",
+    "tests/integration/devnet/conftest.py::env / 'configuration.yaml'": (
+        "a devnet run's environment volume (live devnet)"
+    ),
+    "tests/integration/devnet/conftest.py::root": "a devnet run's dump directory (live devnet)",
+    "tests/integration/devnet/test_power_loss.py::config": (
+        "the power-loss lane's devnet configuration (live devnet)"
+    ),
+    "tests/unit/test_ledgerdb_snapshot_policy.py::snapshot_dir": (
+        "a LedgerDB snapshot directory the test writes in a temporary directory"
+    ),
+    "packages/vibe-cardano/tests/consensus/test_cardano_era_index.py::path": (
+        "vendored ouroboros-consensus goldens (vendor/ submodules; out of scope)"
+    ),
+    "packages/vibe-cardano/tests/ledger/eras/conway/test_tx_out.py::f": (
+        "a type filter over a listing of the vendored ouroboros-consensus goldens"
+    ),
+    "packages/vibe-cardano/tests/ledger/test_state_store_maintenance.py::p": (
+        "a StateStore file in a temporary directory"
+    ),
+    "packages/vibe-cardano/tests/node/test_run_shell.py::p": (
+        "the run-shell stub's output files in a temporary directory"
+    ),
+    "packages/vibe-cardano/tests/plutus/conformance/test_conformance_1_71.py::_file(c, '.flat')": (
+        "the vendored Plutus conformance corpus (vendor/ submodules; out of scope)"
+    ),
+    "packages/vibe-cardano/tests/plutus/test_oracle_sidecar.py::case / f'{case.name}.{fmt}'": (
+        "the vendored Plutus conformance corpus (vendor/ submodules; out of scope)"
+    ),
+    "packages/vibe-cardano/tests/storage/chaindb_sigkill_child.py::cache": (
+        "the SIGKILL child's cache file in the parent test's temporary directory"
+    ),
+}
+"""Guards whose path the fold cannot place (a parameter passed from another module,
+an attribute of an object, a function's result), or can place only as "something
+under" a directory that holds evidence (the repository root, a test tree), each with
+what it tests (:func:`guards.unplaced`). A guard the fold cannot place is listed here
+or the gate fails: nothing is out of scope silently."""
+
+
+def _guard_lines(found: list[guards.Guard]) -> list[str]:
+    return [f"{g.file}:{g.line} ({g.kind}) {g.target}" for g in found]
+
+
+def test_no_existence_guard_on_committed_evidence() -> None:
+    """Committed evidence is read directly: no skip, no empty parameter list, no
+    ``continue`` or empty ``return`` when it is missing (M7.0.15b).
+
+    The sanctioned forms: a direct read (a missing file fails), ``require_frozen``
+    or the ``pending_evidence`` marker for evidence not committed yet (both fail
+    once it is), or a :data:`GUARD_EXCEPTIONS` entry with its reason.
+    """
+    every = list(guards.evidence_guards(ROOT))
+    found = [g for g in every if g.key not in GUARD_EXCEPTIONS]
+    assert not found, "existence guards on committed evidence: " + "; ".join(_guard_lines(found))
+    stale = set(GUARD_EXCEPTIONS) - {g.key for g in every}
+    assert not stale, f"GUARD_EXCEPTIONS entries that match no guard any more: {sorted(stale)}"
+
+
+def test_every_guard_is_placed_or_listed() -> None:
+    """A guard whose path the fold cannot place is in :data:`UNPLACED`, with its reason."""
+    unplaced = {
+        g.key: g
+        for path in guards.test_files(ROOT)
+        for g in guards.find_guards(ROOT, path)
+        if guards.unplaced(ROOT, g)
+    }
+    new = [g for k, g in unplaced.items() if k not in UNPLACED]
+    assert not new, (
+        "existence guards the check cannot place (list each in UNPLACED with what it tests, or read the file): "
+        + "; ".join(_guard_lines(new))
+    )
+    stale = sorted(set(UNPLACED) - set(unplaced))
+    assert not stale, f"UNPLACED entries that match no unplaced guard any more: {stale}"
+
+
+_MUTANT_HEAD = """\
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from helper import VECTORS as HV
+
+HERE = Path(__file__).resolve().parent
+VECTORS = HERE / "vectors" / "x"
+PENDING = HERE / "vectors" / "x" / "not-frozen.json"
+VENDOR = HERE.parents[1] / "vendor" / "golden.cbor"
+"""
+
+#: Each guard form of the M7.0.15b audit, on committed evidence: the check must find it.
+GUARDED = {
+    "if-skip": """
+def test_a():
+    if not (VECTORS / "meta.json").exists():
+        pytest.skip("not recorded")
+""",
+    "empty-else": """
+META = json.loads((VECTORS / "meta.json").read_text()) if (VECTORS / "meta.json").exists() else {}
+""",
+    "empty-param-list": """
+@pytest.mark.parametrize("p", sorted(VECTORS.glob("*.json")) if VECTORS.is_dir() else [])
+def test_b(p):
+    pass
+""",
+    "skipif": """
+@pytest.mark.skipif(not VECTORS.is_dir(), reason="vectors not recorded")
+def test_c():
+    pass
+""",
+    "helper-parameter": """
+def _load(name):
+    path = VECTORS / f"{name}.json"
+    if not path.is_file():
+        pytest.skip(f"{name} not recorded")
+    return path.read_bytes()
+
+def test_d():
+    _load("meta")
+""",
+    "flag-variable": """
+_CAPTURED = (VECTORS / "meta.json").is_file()
+
+def test_e():
+    if not _CAPTURED:
+        pytest.skip("not captured")
+""",
+    "return-empty": """
+def _rows():
+    if not (VECTORS / "meta.json").exists():
+        return []
+    return [1]
+""",
+    "loop-continue": """
+def test_f():
+    for name in ("meta.json", "other.json"):
+        if not (VECTORS / name).exists():
+            continue
+""",
+    "assert-if-present": """
+def test_g():
+    if (VECTORS / "meta.json").exists():
+        assert json.loads((VECTORS / "meta.json").read_text())
+""",
+    "imported-constant": """
+def test_h():
+    if not HV.exists():
+        pytest.skip("absent")
+""",
+    "os-path": """
+def test_i():
+    if not os.path.exists(str(VECTORS / "meta.json")):
+        pytest.skip("absent")
+""",
+    "oracle-file": """
+GOLDEN = HERE / "golden" / "x.oracle.jsonl"
+ROWS = GOLDEN.read_text().splitlines() if GOLDEN.exists() else []
+""",
+    "if-else-statement": """
+if (VECTORS / "meta.json").exists():
+    META = json.loads((VECTORS / "meta.json").read_text())
+else:
+    META = {}
+""",
+    "predicate-function": """
+def _captured():
+    return (VECTORS / "meta.json").is_file()
+
+def test_m():
+    if not _captured():
+        pytest.skip("not captured")
+""",
+    "imported-flag": """
+from helper import CAPTURED
+
+def test_n():
+    if not CAPTURED:
+        pytest.skip("not captured")
+""",
+    "imported-predicate": """
+import helper
+
+def test_o():
+    if not helper.captured():
+        pytest.skip("not captured")
+""",
+    "except-missing": """
+def test_p():
+    try:
+        meta = (VECTORS / "meta.json").read_text()
+    except FileNotFoundError:
+        pytest.skip("not recorded")
+""",
+    "walrus": """
+def test_q():
+    if not (p := VECTORS / "meta.json").exists():
+        pytest.skip("absent")
+""",
+    "text-path": """
+def test_r():
+    if not os.path.isfile("tests/conformance/vectors/x/meta.json"):
+        pytest.skip("absent")
+""",
+}
+
+#: Forms the check must leave alone: a direct read, evidence not committed yet,
+#: a vendored file, a temporary file, and a type filter of a listing.
+UNGUARDED = {
+    "direct-read": """
+META = json.loads((VECTORS / "meta.json").read_text())
+""",
+    "pending-evidence": """
+def test_j():
+    if not PENDING.exists():
+        pytest.skip("not frozen yet")
+""",
+    "vendored": """
+def test_k():
+    if not VENDOR.is_file():
+        pytest.skip("submodule not checked out")
+""",
+    "tmp-path": """
+def test_l(tmp_path):
+    out = tmp_path / "x"
+    if not out.exists():
+        pytest.skip("nothing written")
+""",
+    "listing-filter": """
+FILES = [p for p in VECTORS.iterdir() if p.is_file()]
+""",
+}
+
+
+def _mutant_repo(tmp_path: Path, body: str) -> Path:
+    """A repository with committed evidence and one test module holding ``body``."""
+    import subprocess
+
+    root = tmp_path / "repo"
+    tests = root / "tests" / "conformance"
+    (tests / "vectors" / "x").mkdir(parents=True)
+    (tests / "golden").mkdir()
+    (tests / "vectors" / "x" / "meta.json").write_text("{}")
+    (tests / "golden" / "x.oracle.jsonl").write_text("{}\n")
+    (tests / "helper.py").write_text(
+        "from pathlib import Path\n"
+        "VECTORS = Path(__file__).parent / 'vectors' / 'x' / 'meta.json'\n"
+        "CAPTURED = VECTORS.is_file()\n"
+        "def captured():\n    return VECTORS.is_file()\n"
+    )
+    (tests / "test_mutant.py").write_text(_MUTANT_HEAD + body)
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    return root
+
+
+@pytest.mark.parametrize("form", sorted(GUARDED))
+def test_a_guard_on_committed_evidence_is_caught(form: str, tmp_path: Path) -> None:
+    """The mutant: a synthetic test module guarding committed evidence fails the check."""
+    root = _mutant_repo(tmp_path, GUARDED[form])
+    found = list(guards.evidence_guards(root))
+    assert found, f"{form}: the guard was not caught"
+    assert {g.file for g in found} == {"tests/conformance/test_mutant.py"}
+
+
+#: A guard the fold can place only as "something under" a directory holding evidence:
+#: :func:`guards.unplaced` must report it, so the gate makes UNPLACED list it.
+UNPLACEABLE = """
+def _name():
+    return "vectors/x/" + "meta.json"
+
+def test_s():
+    if not (HERE / _name()).exists():
+        pytest.skip("absent")
+"""
+
+
+def test_a_guard_above_evidence_is_unplaced(tmp_path: Path) -> None:
+    root = _mutant_repo(tmp_path, UNPLACEABLE)
+    found = guards.find_guards(root, root / "tests" / "conformance" / "test_mutant.py")
+    assert [g.target for g in found if guards.unplaced(root, g)] == ["HERE / _name()"]
+
+
+@pytest.mark.parametrize("form", sorted(UNGUARDED))
+def test_a_direct_read_or_an_out_of_scope_guard_passes(form: str, tmp_path: Path) -> None:
+    root = _mutant_repo(tmp_path, UNGUARDED[form])
+    assert list(guards.evidence_guards(root)) == []

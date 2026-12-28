@@ -1672,7 +1672,7 @@ committee keys the script generates stay in `haskell-node-1`'s data volume
 | `results/m7.0.14/` | recorded power-loss runs (no host details) |
 | `scripts/run_devnet_tests.sh` | runs `tests/integration/devnet` against `haskell-node-1`, sampling its query answers into the dump volume |
 | `scripts/run_f_one.sh` | the M7.3.6 check on an `activeSlotsCoeff = 1` devnet with vibe-node as pool 3 |
-| `scripts/run_tcp_tests.sh` | the `tcp`-marked tests (real localhost sockets, deselected everywhere else) in the `devnet-tests` image, in the short slot with `--require-image-commit` (m7.0.15b; not run yet, see `docs/reference/testing.md`, "The tcp lane") |
+| `scripts/run_tcp_tests.sh` | the `tcp`-marked tests (real localhost sockets, deselected everywhere else) in the `devnet-tests` image, in the short slot with `--require-image-commit`, after a long-slot build of the same commit (m7.0.15b; first run 2026-12-28 at `b2e2fc50`: 8 of 8 passed; see `docs/reference/testing.md`, "The tcp lane") |
 | `scripts/sample_haskell_queries.sh` | one sample of `query tip`, `protocol-state` and `era-history`, run inside `haskell-node-1` |
 | `scripts/memsoak.sh` | memory soak with the m7.0.13 sampler (`vibe.tools.oracle.memsampler`, run on the host) and the tip monitor; see `docs/development/preview-sync-benchmark.md` |
 | `scripts/tipmon-check.sh` | the tip monitor's verification phases (control, partition, stop-vibe, freeze) and the m7.0.7b acceptance checks |

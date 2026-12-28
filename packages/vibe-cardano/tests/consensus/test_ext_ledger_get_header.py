@@ -108,8 +108,6 @@ def shelley_based() -> list[tuple[IndexedBlock, CardanoBlock]]:
     """Every Shelley-based block of the preview fixture and of the devnet chain."""
     out = []
     for directory, name in ((PREVIEW, "preview"), (DEVNET, "devnet")):
-        if not directory.is_dir():
-            pytest.skip(f"{directory} is missing")
         for b in _read(directory, name):
             blk = _cardano_block(b)
             if blk.era_index != 0:

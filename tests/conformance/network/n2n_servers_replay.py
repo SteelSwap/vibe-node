@@ -40,8 +40,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from vibe.cardano.network.anchored_fragment import AnchoredFragment
 from vibe.cardano.storage.chain_db.follower_impl import FollowerEnv, new_follower
 from vibe.cardano.storage.chain_db.iterator_impl import IteratorEnv, new_iterator
@@ -72,8 +70,6 @@ K = 2160
 
 
 def load() -> dict[str, Any]:
-    if not TRACES.exists():
-        pytest.skip("no recorded Haskell server vectors: run n2n-server-traces/capture.sh")
     return json.loads(TRACES.read_text())
 
 

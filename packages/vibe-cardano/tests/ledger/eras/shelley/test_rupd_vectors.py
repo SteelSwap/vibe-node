@@ -53,8 +53,7 @@ pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 CONWAY = nes_codec.CONWAY
 VECTORS = ROOT / "tests/conformance/vectors/ledger/rupd"
-META = json.loads((VECTORS / "meta.json").read_text()) if (VECTORS / "meta.json").exists() else {}
-pytestmark.append(pytest.mark.skipif(not META, reason="reward pulser vectors not recorded"))
+META = json.loads((VECTORS / "meta.json").read_text())
 
 
 def _raw(name: str) -> bytes:

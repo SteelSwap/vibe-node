@@ -836,7 +836,7 @@ def test_the_result_encodes_with_the_empty_signal_ratify() -> None:
 # ---------------------------------------------------------------------------
 
 VECTORS = ROOT / "tests/conformance/vectors/ledger/epoch-boundary"
-META = json.loads((VECTORS / "meta.json").read_text()) if (VECTORS / "meta.json").exists() else {}
+META = json.loads((VECTORS / "meta.json").read_text())
 CASES = {c["name"]: c for c in META.get("cases", [])}
 CONWAY = nes_codec.CONWAY
 
@@ -974,8 +974,6 @@ def test_epoch_on_the_store_matches_memory_and_haskell(
 
 
 def _a_store_case() -> str:
-    if "chain-e1" not in CASES:
-        pytest.skip("epoch-boundary vectors not recorded")
     return "chain-e1"
 
 
@@ -1022,8 +1020,6 @@ def test_a_hard_fork_on_the_store_matches_memory(
 
 
 def test_the_vectors_are_present_and_not_vacuous() -> None:
-    if not CASES:
-        pytest.skip("epoch-boundary vectors not recorded")
     pre = nes_codec.decode_new_epoch_state(_files("chain-e1")["pre.nes.cbor"], CONWAY)
     post = nes_codec.decode_new_epoch_state(_files("chain-e1")["post.nes.cbor"], CONWAY)
     pre_vs, post_vs = _ls(pre.nes_es).ls_cert_state.vstate, _ls(post.nes_es).ls_cert_state.vstate

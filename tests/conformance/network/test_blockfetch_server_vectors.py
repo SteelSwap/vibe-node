@@ -64,8 +64,6 @@ EXCEPTIONS: dict[str, type[BaseException]] = {
 
 
 def _bf() -> list[dict[str, Any]]:
-    if not nsr.TRACES.exists():
-        return []
     return nsr.results(BLOCK_FETCH)
 
 
