@@ -21,8 +21,12 @@ File citation, with or without lines
     must hold the head of a declaration of a symbol the citation is about: an
     identifier written in double backticks (or the last part of a dotted
     Haskell name) in the same sentence before the citation, else the one the
-    previous citation in the same docstring used, else any the docstring
-    names, else the documented Python object's own name.
+    previous citation in the same docstring used. When one of those names is
+    declared in the cited file (other than as its module name), it is the
+    cited definition and nothing else counts. Only when none is (the sentence
+    names nothing, or only names used there or defined elsewhere) may a range
+    hold any name the docstring writes in double backticks, or the documented
+    Python object's own name.
 
 Module citation
     A dotted name under a vendored root (``Cardano.``, ``Ouroboros.``,
@@ -70,11 +74,12 @@ Limits
     quasi-quote generates are not seen, and a case alternative ``x | guard``
     reads as an equation of ``x``. A range that holds another genuine
     declaration of the same name (the ``EncCBOR`` instance of another type,
-    another instance's ``decCBOR``) still passes. Before the tightening the
+    another instance's ``decCBOR``) still passes, and so does a range holding
+    another docstring name when the sentence names nothing the file declares. Before the tightening the
     check was name occurrence (an equal token, or a containing one of six or
     more characters): shifting every ranged citation of the verified ledger
-    and Plutus contract modules by 30 lines left 300 of 584 passing, now 119
-    of 582; by 200 lines 122 of 311, now 17.
+    and Plutus contract modules by 30 lines left 301 of 585 passing, now 94
+    of 583; by 200 lines 122 of 311, now 5.
 
 Usage::
 
@@ -447,6 +452,8 @@ class Declarations:
     """
 
     by_name: dict[str, list[int]] = field(default_factory=lambda: defaultdict(list))
+    #: The line of the ``module`` header (it declares the module's last component).
+    module_lines: set[int] = field(default_factory=set)
 
     def add(self, name: str, line: int) -> None:
         if name in _KEYWORDS:
@@ -483,6 +490,10 @@ class Declarations:
         if python_name:
             return sorted(self._loosest.get(_norm(symbol), ()))
         return sorted(self._loose.get((_upper(symbol), _norm(symbol)), ()))
+
+    def declares_any(self, symbols: Iterable[str]) -> bool:
+        """Whether the file declares one of ``symbols`` other than as its module name."""
+        return any(set(self.lines_of(s)) - self.module_lines for s in symbols)
 
 
 def _upper(name: str) -> bool:
@@ -638,6 +649,7 @@ def declarations(source: str) -> Declarations:
             # indented ``module X`` is a re-export in the export list: nothing.
             if _indent(raw) == 0 and (m := re.match(r"module\s+(?P<name>[A-Z][\w'.]*)", t)):
                 out.add(m.group("name").rsplit(".", 1)[-1], ln)
+                out.module_lines.add(ln)
         elif word == "pattern":
             m = re.match(rf"pattern\s+(?P<names>(?:{_CON}|{_OP})(?:\s*,\s*(?:{_CON}|{_OP}))*)", t)
             if m:
@@ -892,7 +904,19 @@ def _join_wrapped(text: str) -> tuple[str, list[int]]:
 
 
 def _sentence_before(text: str, start: int, floor: int) -> str:
-    """Text from the last sentence boundary (or ``floor``) up to ``start``."""
+    """Text from the last sentence boundary (or ``floor``) up to ``start``.
+
+    Code spans are found in the whole text, not in the window: a ``floor``
+    inside a span (the previous citation was a file name written as code,
+    "``X.hs`` below") would otherwise pair the span's closing backticks with
+    the next opening ones and hide every boundary after it.
+    """
+    for m in _BACKTICK_RE.finditer(text, 0, start):
+        if m.start() < floor < m.end():
+            floor = m.end()
+            break
+        if m.start() >= floor:
+            break
     window = text[floor:start]
     # Ignore boundaries inside double-backtick code spans.
     masked = _BACKTICK_RE.sub(lambda m: "x" * len(m.group(0)), window)
@@ -1234,13 +1258,17 @@ class _Auditor:
                 problems.append(f"range {bad[0][0]}-{bad[0][1]} outside {target} ({n} lines)")
                 continue
             decls = self.index.declarations(target)
-            # Every range must hold the head of a symbol the text names.
+            # Every range must hold the head of a symbol the text names. When
+            # the sentence (or the previous citation) names a symbol this file
+            # declares, that is the cited definition: only its head counts, so
+            # a range off it cannot pass on another name of the docstring.
+            tiers = levels[:1] if decls.declares_any(syms) else levels
             found: list[tuple[str, str]] = []
             for a, c in ranges:
                 hit = next(
                     (
                         (level, h)
-                        for level, cands, py in levels
+                        for level, cands, py in tiers
                         if cands and (h := _declared_in(decls, a, c, cands, python_name=py))
                     ),
                     None,

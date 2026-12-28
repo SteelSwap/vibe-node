@@ -234,6 +234,20 @@ def test_right_citations_pass(tmp_path: Path, index: VendorIndex) -> None:
         # A function citation needs a declaration, not an occurrence: Coin.hs
         # only uses ``coerce`` (imported from base's Data.Coerce).
         ("Haskell: ``Cardano.Ledger.Coin.coerce``.", "coerce not found"),
+        # M7.0.0 review: the sentence names ``addDeltaCoin`` (declared at 124),
+        # and the range holds only ``DeltaCoin``'s head, a name from another
+        # sentence of the docstring: the cited definition is not in the range.
+        (
+            "Uses ``DeltaCoin``. Then ``addDeltaCoin`` adds (Coin.hs:115).",
+            "lines 115 of",
+        ),
+        # The same after a file name written as code: the previous citation
+        # ended inside the span ``Coin.hs``, which once hid the sentence break.
+        (
+            f"See {COIN}, ``Coin.hs`` below. ``DeltaCoin`` is a type. "
+            "Then ``addDeltaCoin`` adds (Coin.hs:115).",
+            "lines 115 of",
+        ),
     ],
 )
 def test_wrong_citations_fail(tmp_path: Path, index: VendorIndex, doc: str, problem: str) -> None:
@@ -265,6 +279,9 @@ BASE_TYPES = "vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/
         f"``P`` = {BASE_TYPES}. ``(⭒)`` (P:607-614).",
         # The module header declares the module.
         "``Cardano.Ledger.Coin`` (Coin.hs:17-20).",
+        # The sentence names only things Coin.hs does not declare (``fromInteger``
+        # is base's), so a name from elsewhere in the docstring may hold the range.
+        "``Coin`` wraps an Integer. Built by ``fromInteger`` (Coin.hs:93).",
     ],
 )
 def test_declaration_heads_pass(tmp_path: Path, index: VendorIndex, doc: str) -> None:
