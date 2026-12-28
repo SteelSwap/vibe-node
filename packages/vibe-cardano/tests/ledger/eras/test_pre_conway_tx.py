@@ -38,7 +38,7 @@ import dataclasses
 import hashlib
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -60,19 +60,20 @@ from vibe.tools.conformance.divergences import PendingEvidence
 from vibe.tools.oracle import conway_tx_vectors as conway_vectors
 from vibe.tools.oracle import pre_conway_tx_vectors as vectors
 from vibe.tools.oracle.certs_governance_vectors import arr, bstr, cmap, tag, uint
+from vibe.tools.testing import lazy_jsonl
+from vibe.tools.testing.lazy_jsonl import RowRef
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 GOLDEN = Path(__file__).resolve().parent / "golden"
 META = json.loads((GOLDEN / "pre_conway_tx.oracle.meta.json").read_text())
-ROWS = [
-    json.loads(x) for x in (GOLDEN / "pre_conway_tx.oracle.jsonl").read_text().splitlines() if x
-]
-APPLY_ROWS = [
-    json.loads(x)
-    for x in (GOLDEN / "pre_conway_apply_tx.oracle.jsonl").read_text().splitlines()
-    if x
-]
+ROWS_FILE = GOLDEN / "pre_conway_tx.oracle.jsonl"
+APPLY_FILE = GOLDEN / "pre_conway_apply_tx.oracle.jsonl"
+#: The rows as parametrize values: a :class:`RowRef` per line with the fields the ids
+#: read (:mod:`vibe.tools.testing.lazy_jsonl`). Each parametrized test parses its own
+#: line (the ``row`` fixture), so no xdist worker keeps the decoded files for the session.
+ROW_REFS = lazy_jsonl.index(ROWS_FILE, ("era", "group", "name", "case"))
+APPLY_REFS = lazy_jsonl.index(APPLY_FILE, ("n", "name"))
 PINNED_IMAGE = "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f"
 ERAS = ("shelley", "allegra", "mary", "alonzo", "babbage")
 RULES: dict[str, EraTxRules] = {
@@ -87,7 +88,34 @@ FLAGGED = frozenset({"alonzo", "babbage"})
 APPLY_TX_OP_CARD = "VNODE-721"
 
 
-def _row_id(r: dict) -> str:
+@cache
+def _rows() -> list[dict]:
+    """Every row, for the tests that read the whole file (dropped at the module's end)."""
+    return [json.loads(x) for x in ROWS_FILE.read_text().splitlines() if x]
+
+
+@cache
+def _apply_rows() -> list[dict]:
+    """Every ``apply_tx`` row, for the tests that read the whole file."""
+    return [json.loads(x) for x in APPLY_FILE.read_text().splitlines() if x]
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _release_rows() -> Iterator[None]:
+    """The whole files are kept while the module runs and released after it."""
+    yield
+    _rows.cache_clear()
+    _apply_rows.cache_clear()
+
+
+@pytest.fixture
+def row(request: pytest.FixtureRequest) -> dict:
+    """The parametrized row: a fresh parse of its line, for this test alone."""
+    ref: RowRef = request.param
+    return ref.load()
+
+
+def _row_id(r: RowRef) -> str:
     return f"{r['era']}:{r['name'] if r['group'] != 'mutation' else 'case' + str(r['case'])}"
 
 
@@ -180,23 +208,24 @@ def _raw(r: dict) -> bytes:
 def test_the_vectors_are_the_pinned_oracles() -> None:
     assert META["oracle"]["image_id"] == PINNED_IMAGE
     assert META["oracle"]["target"] == "cardano-node 11.2.4"
-    assert len(ROWS) == META["rows"]
-    assert [r["case"] for r in ROWS] == list(range(len(ROWS)))
+    rows = _rows()
+    assert len(rows) == META["rows"]
+    assert [r["case"] for r in rows] == list(range(len(rows)))
     for era in ERAS:
         per = META["per_era"][era]
-        mine = [r for r in ROWS if r["era"] == era]
+        mine = [r for r in rows if r["era"] == era]
         assert len(mine) == per["rows"] >= 1000
         assert per["mutations"] == vectors.MUTATIONS
         assert {r["version"] for r in mine} == {int(RULES[era].version)}
         assert 100 < per["accepted"] < per["rows"] - 100, (era, per)
-    assert META["apply_tx"]["rows"] == len(APPLY_ROWS) == 2398
+    assert META["apply_tx"]["rows"] == len(_apply_rows()) == 2398
 
 
 def test_the_frozen_probes_are_the_generators() -> None:
     """The probes are what the generator builds today (mutations are read from patches)."""
     for era in ERAS:
         probes = [
-            (r["name"], r["cbor"]) for r in ROWS if r["era"] == era and r["group"] == "probe"
+            (r["name"], r["cbor"]) for r in _rows() if r["era"] == era and r["group"] == "probe"
         ]
         assert probes == [(n, raw.hex()) for n, raw in vectors.probe_cases(era)]
         assert len({n for n, _ in probes}) == len(probes)
@@ -215,17 +244,18 @@ def test_frozen_vectors_are_the_live_oracles() -> None:
 
     if not image_available(DEFAULT_IMAGE) or not is_pinned(image_id(DEFAULT_IMAGE)):
         pytest.skip(f"pinned ledger oracle image {DEFAULT_IMAGE} is not available")
+    rows = _rows()
     with SubprocessLedgerOracle(mounts=[str(vectors.FIXTURE.resolve())]) as oracle:
-        answers = [vectors.ask(oracle, r["era"], _raw(r)) for r in ROWS]
+        answers = [vectors.ask(oracle, r["era"], _raw(r)) for r in rows]
         apply_rows = vectors.run_apply(oracle)
-    assert answers == [r["haskell"] for r in ROWS]
-    assert apply_rows == APPLY_ROWS
+    assert answers == [r["haskell"] for r in rows]
+    assert apply_rows == _apply_rows()
 
 
 def test_the_probes_cover_the_brief() -> None:
     """The era-defining probes are there, with Haskell's verdicts."""
     verdict = {
-        (r["era"], r["name"]): r["haskell"]["tx"]["ok"] for r in ROWS if r["group"] == "probe"
+        (r["era"], r["name"]): r["haskell"]["tx"]["ok"] for r in _rows() if r["group"] == "probe"
     }
     expect = {
         ("shelley", "base"): True,
@@ -258,21 +288,21 @@ def test_the_probes_cover_the_brief() -> None:
     assert {k: verdict[k] for k in expect} == expect
 
 
-PROBE_ROWS = [r for r in ROWS if r["group"] != "mutation"]
-MUTATION_ROWS = [r for r in ROWS if r["group"] == "mutation"]
+PROBE_ROWS = [r for r in ROW_REFS if r["group"] != "mutation"]
+MUTATION_ROWS = [r for r in ROW_REFS if r["group"] == "mutation"]
 
 
-@pytest.mark.parametrize("row", PROBE_ROWS, ids=_row_id)
+@pytest.mark.parametrize("row", PROBE_ROWS, ids=_row_id, indirect=True)
 def test_probe_tx_verdict_is_haskells(row: dict) -> None:
     _check_tx(row["era"], bytes.fromhex(row["cbor"]), row["haskell"]["tx"])
 
 
-@pytest.mark.parametrize("row", PROBE_ROWS, ids=_row_id)
+@pytest.mark.parametrize("row", PROBE_ROWS, ids=_row_id, indirect=True)
 def test_probe_gentx_verdict_is_haskells(row: dict) -> None:
     _check_gentx(row["era"], bytes.fromhex(row["cbor"]), row["haskell"]["gentx"])
 
 
-@pytest.mark.parametrize("row", MUTATION_ROWS, ids=_row_id)
+@pytest.mark.parametrize("row", MUTATION_ROWS, ids=_row_id, indirect=True)
 def test_mutation_verdict_is_haskells(row: dict) -> None:
     """1000 seeded mutations per era, as ``tx`` and as ``gentx``."""
     raw = _raw(row)
@@ -282,7 +312,7 @@ def test_mutation_verdict_is_haskells(row: dict) -> None:
 
 def test_the_mutation_corpus_has_both_verdicts() -> None:
     for era in ERAS:
-        mine = [r for r in MUTATION_ROWS if r["era"] == era]
+        mine = [r for r in _rows() if r["group"] == "mutation" and r["era"] == era]
         accepted = sum(r["haskell"]["tx"]["ok"] for r in mine)
         assert 50 < accepted < 900, (era, accepted)
         assert {r["base"] for r in mine} == set(range(len(_bases()[era])))
@@ -382,7 +412,7 @@ def test_the_era_version_gates_its_update_and_certificates(
 
 
 def _probe_rows(era: str) -> list[dict]:
-    return [r for r in PROBE_ROWS if r["era"] == era and r["group"] == "probe"]
+    return [r for r in _rows() if r["era"] == era and r["group"] == "probe"]
 
 
 def _disagreements(era: str, rules: EraTxRules) -> int:
@@ -508,7 +538,7 @@ def test_the_preview_alonzo_blocks_decode_with_haskells_txids(preview_blocks: li
     from vibe.cardano.consensus.shelley.block import mk_shelley_block
     from vibe.cardano.consensus.shelley.integrity import verify_block_integrity
 
-    preview = [r for r in ROWS if r["group"] == "preview"]
+    preview = [r for r in _rows() if r["group"] == "preview"]
     assert len(preview) == 2 and all(r["haskell"]["tx"]["ok"] for r in preview)
     assert len(preview_blocks) == 432
     txids = []
@@ -546,13 +576,16 @@ def _apply_raw(n: int, name: str) -> bytes:
 
 def test_the_apply_rows_rebuild() -> None:
     """Each ``apply_tx`` row's transaction is the generator's (the file keeps no bytes)."""
-    assert vectors.apply_row_bytes(APPLY_ROWS[0]) == _apply_raw(
-        APPLY_ROWS[0]["n"], APPLY_ROWS[0]["name"]
+    apply_rows = _apply_rows()
+    assert vectors.apply_row_bytes(apply_rows[0]) == _apply_raw(
+        apply_rows[0]["n"], apply_rows[0]["name"]
     )
-    assert all(r["name"] in _apply_variants(r["n"]) for r in APPLY_ROWS)
+    assert all(r["name"] in _apply_variants(r["n"]) for r in apply_rows)
 
 
-@pytest.mark.parametrize("row", APPLY_ROWS, ids=lambda r: f"babbage:{r['n']}:{r['name']}")
+@pytest.mark.parametrize(
+    "row", APPLY_REFS, ids=lambda r: f"babbage:{r['n']}:{r['name']}", indirect=True
+)
 def test_match_tx_is_haskells(row: dict) -> None:
     """A Babbage ``GenTx`` on the Conway ledger: Haskell's ``decode`` refusal iff vibe's
     Babbage decoder refuses; ``WrongEra`` iff ``rematch_gentx(tx, 6)`` (re-serialise, decode
@@ -586,8 +619,6 @@ def test_match_tx_other_eras_need_the_oracle_op(era: str) -> None:
 # --- 5. the preview history (M7.1.15's full-history gate, VNODE-561) -----------------
 
 HISTORY_SUMMARY = json.loads((vectors.HISTORY_DIR / "summary.json").read_text())
-HISTORY_ROWS = [json.loads(x) for x in vectors.HISTORY_OUT.read_text().splitlines() if x]
-HISTORY_META = json.loads(vectors.HISTORY_META.read_text())
 PREVIEW_IMMUTABLE = os.environ.get("VIBE_PREVIEW_IMMUTABLE")
 needs_preview_db = pytest.mark.skipif(
     not PREVIEW_IMMUTABLE,
@@ -747,6 +778,11 @@ def test_preview_pre_conway_cli_checks_the_era_changes(
     assert (vectors.HISTORY_DIR / "summary.json").read_bytes() == frozen
 
 
+def _history_rows() -> list[dict]:
+    """The frozen ``preview-history`` oracle rows, read by the tests that use them."""
+    return [json.loads(x) for x in vectors.HISTORY_OUT.read_text().splitlines() if x]
+
+
 def _history_row_problems(rows: list[dict], sample: list[dict]) -> list[str]:
     """What the frozen ``preview-history`` rows get wrong, offline (empty: nothing)."""
     out = []
@@ -779,19 +815,21 @@ def test_preview_pre_conway_oracle_rows_are_vibes() -> None:
     from vibe.tools.oracle.ledger import is_pinned
     from vibe.tools.oracle.preview_history import SAMPLE
 
-    assert HISTORY_META["oracle"]["image_id"] == PINNED_IMAGE and is_pinned(PINNED_IMAGE)
-    assert HISTORY_META["oracle"]["image"].endswith(":11.2.4-e4")
-    assert HISTORY_META["oracle"]["target"] == "cardano-node 11.2.4"
+    history_rows = _history_rows()
+    history_meta = json.loads(vectors.HISTORY_META.read_text())
+    assert history_meta["oracle"]["image_id"] == PINNED_IMAGE and is_pinned(PINNED_IMAGE)
+    assert history_meta["oracle"]["image"].endswith(":11.2.4-e4")
+    assert history_meta["oracle"]["target"] == "cardano-node 11.2.4"
     sample = [json.loads(x) for x in SAMPLE.read_text().splitlines() if x]
     pre = [r for r in sample if r["era"] in ("alonzo", "babbage")]
     assert pre == vectors.history_sample_rows()
-    assert HISTORY_META["rows"] == len(HISTORY_ROWS) == len(pre)
-    assert HISTORY_META["per_era"]["alonzo"]["rows"] == 4  # every preview Alonzo transaction
-    assert HISTORY_META["per_era"]["babbage"]["rows"] > 5000
-    assert _history_row_problems(HISTORY_ROWS, pre) == []
+    assert history_meta["rows"] == len(history_rows) == len(pre)
+    assert history_meta["per_era"]["alonzo"]["rows"] == 4  # every preview Alonzo transaction
+    assert history_meta["per_era"]["babbage"]["rows"] > 5000
+    assert _history_row_problems(history_rows, pre) == []
     # The fixture chunks' two Alonzo transactions (the ``preview`` group) are the first two.
-    preview = [r["haskell"]["tx"]["txid"] for r in ROWS if r["group"] == "preview"]
-    assert preview == [r["haskell"]["tx"]["txid"] for r in HISTORY_ROWS[:2]]
+    preview = [r["haskell"]["tx"]["txid"] for r in _rows() if r["group"] == "preview"]
+    assert preview == [r["haskell"]["tx"]["txid"] for r in history_rows[:2]]
     # Mutation: a wrong TxId, re-encoding or refusal is caught.
     for edit in (
         lambda r: r["haskell"]["tx"].update(txid="00" * 32),
@@ -800,9 +838,9 @@ def test_preview_pre_conway_oracle_rows_are_vibes() -> None:
         lambda r: r["haskell"]["gentx"].update(ok=False),
         lambda r: r.update(version=7),
     ):
-        bad = json.loads(json.dumps(HISTORY_ROWS[0]))
+        bad = json.loads(json.dumps(history_rows[0]))
         edit(bad)
-        assert _history_row_problems([bad, *HISTORY_ROWS[1:]], pre)
+        assert _history_row_problems([bad, *history_rows[1:]], pre)
 
 
 @pytest.mark.oracle  # the preview ImmutableDB is outside the repository (m7.0.15)
@@ -813,7 +851,8 @@ def test_preview_pre_conway_oracle_rows_rebuilt_from_the_db() -> None:
     """
     from vibe.tools.oracle.preview_history import sample_bytes
 
-    by_id = {r["id"]: r for r in HISTORY_ROWS}
+    history_rows = _history_rows()
+    by_id = {r["id"]: r for r in history_rows}
     n = 0
     for s, raw in sample_bytes(Path(str(PREVIEW_IMMUTABLE)), vectors.history_sample_rows()):
         r = by_id[s["id"]]
@@ -821,7 +860,7 @@ def test_preview_pre_conway_oracle_rows_rebuilt_from_the_db() -> None:
         _check_tx(r["era"], raw, r["haskell"]["tx"])
         _check_gentx(r["era"], raw, r["haskell"]["gentx"])
         n += 1
-    assert n == len(HISTORY_ROWS)
+    assert n == len(history_rows)
 
 
 @pytest.mark.devnet
