@@ -55,6 +55,7 @@ a file.
 from __future__ import annotations
 
 import asyncio
+import functools
 import io
 from dataclasses import dataclass, field
 from typing import Any
@@ -663,12 +664,21 @@ class Replay:
 
 
 def cases(files: list[Any]) -> list[tuple[str, sm.Case]]:
-    """Every case of the part files, with a test id ``<file stem>:<case>``."""
-    out: list[tuple[str, sm.Case]] = []
-    for f in files:
-        for c in sm.load(f.read_bytes()):
-            out.append((f"{f.stem}:{c.header['case']}", c))
-    return out
+    """Every case of the part files, with a test id ``<file stem>:<case>``.
+
+    The four trace modules parse the same files, so one parse is shared
+    (test memory: each parse holds about 80 MB of decoded steps for the
+    whole session). No replay mutates a ``Case``: ``Case`` is frozen and
+    every replay only reads ``header`` and ``steps``.
+    """
+    return list(_cases(tuple(files)))
+
+
+@functools.cache
+def _cases(files: tuple[Any, ...]) -> tuple[tuple[str, sm.Case], ...]:
+    return tuple(
+        (f"{f.stem}:{c.header['case']}", c) for f in files for c in sm.load(f.read_bytes())
+    )
 
 
 # ---------------------------------------------------------------------------
