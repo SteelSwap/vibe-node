@@ -200,7 +200,11 @@ def _open_volatile_db(
         cardano_check_integrity,
     )
     from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs, open_db
-    from vibe.cardano.storage.volatile_db.types import InvalidFileNames, Truncate
+    from vibe.cardano.storage.volatile_db.types import (
+        BlockCorruptedErr,
+        InvalidFileNames,
+        Truncate,
+    )
 
     def trace(ev: object) -> None:
         if isinstance(ev, InvalidFileNames):
@@ -214,9 +218,14 @@ def _open_volatile_db(
                 ", ".join(names[:3]),
             )
         elif isinstance(ev, Truncate):
-            logger.warning(
-                "VolatileDB: truncated %s at offset %d (%s)", ev.path, ev.offset, ev.error
+            # A corrupted block's hash in hex, as Haskell's trace shows a
+            # HeaderHash (VolatileDB/Impl/Types.hs:80-82 BlockCorruptedErr).
+            err = (
+                f"BlockCorruptedErr {ev.error.hash.hex()}"
+                if isinstance(ev.error, BlockCorruptedErr)
+                else ev.error
             )
+            logger.warning("VolatileDB: truncated %s at offset %d (%s)", ev.path, ev.offset, err)
 
     integrity = cardano_check_integrity(slots_per_kes_period, byron_block_config)
     checked = 0

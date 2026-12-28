@@ -8,6 +8,7 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-28 — The refused lock attempt exits, as the node does](2026-12-28-m7-2-8b-lock-test-child-process.md)** (M7.2.8b)
 - **[2026-12-28 — The integrity check answers only for decoder errors](2026-12-28-m7-2-7c-review-nits.md)** (M7.2.7c, VNODE-480)
     - `node_check_integrity` answers `False` only for a `DecoderError`; other exceptions propagate; the envelope decode is guarded too
     - Stale docstrings in `immutable_db/impl.py` and `node/exit.py` and a dead test `delenv` cleaned up
