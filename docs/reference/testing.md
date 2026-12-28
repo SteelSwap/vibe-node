@@ -740,9 +740,9 @@ if one is not):
 
 | Citation | Checked |
 |---|---|
-| `Coin.hs:93-112`, `Core/PParams.hs:204-219`, a full `vendor/` path, a `P:256` alias | the file exists (a short name resolves through the paths the docstring names, else must be unique), every range is inside it, and the cited lines name the symbol written in double backticks before it |
+| `Coin.hs:93-112`, `Core/PParams.hs:204-219`, a full `vendor/` path, a `P:256` alias | the file exists (a short name resolves through the paths the docstring names, else must be unique), every range is inside it, and every range holds the declaration or instance head of a symbol the text names (written in double backticks in the sentence before it, else at the previous citation; when the file declares none of those, any name the docstring writes in double backticks, or the documented object's own name) |
 | `Cardano.Ledger.Coin`, `O.C.Storage.ChainDB.API` | the module is a `.hs` file at the pins |
-| `Cardano.Ledger.Coin.unCoin` | the module defines (or re-exports) the symbol |
+| `Cardano.Ledger.Coin.unCoin` | the module declares (or re-exports) the symbol |
 | "there is no `Cardano.Ledger.Api.Mempool`" | the module really is absent |
 
 A source outside `vendor/` (fs-api, resource-registry, io-classes, base) is
@@ -751,12 +751,35 @@ audit over every contract module whose status file says `verified`, so a
 contract module flips to `verified` only with a clean audit; M7.4.0b's card
 also requires every public symbol to cite a line range.
 
-"Names the symbol" is checked as name occurrence: the identifier appears in
-the cited lines. A range that drifted onto other lines using the same name
-still passes, so until the audit checks for the definition (held-off row in
-the milestones page, S0/S4), each flip also reviews by hand the citations
-whose symbol is defined outside the range or whose range starts on a blank
-line.
+**Declarations, not occurrences** (M7.0.0, 2026-12-28). A cited range passes
+only when it holds the head of a declaration of the named symbol: its type
+signature, an equation (top-level, method or local), its `data`, `newtype`,
+`type`, `class` or `pattern` head, a data constructor or record field, the
+`module` header, or an instance head naming it (`instance`, `deriving
+instance`, a class in a `deriving` clause, a `type`/`data instance`). Names
+match whole: `rationalToCoin` is not found in `rationalToCoinViaFloor`, and a
+capitalised name never matches a lower-case one (`Inject` is not the method
+`inject`). A class context, a `via` type, a use in a body, a comment or a
+pragma declares nothing. When the sentence before a citation names a symbol
+the cited file declares, that symbol is the cited definition: a range off its
+head fails even if it holds another name the docstring mentions (the first
+cut of the tightening let any docstring name rescue the range; the M7.0.0
+review closed that, which cost M7.4.0a six rewordings and M7.5.0 one more
+hold). Before this the check was name occurrence, and a
+range that drifted onto lines merely using the name passed: shifted 30 lines,
+300 of the 584 ranged citations of the verified ledger and Plutus contract
+modules still passed; now 94 of 583 do (by 200 lines: 122 of 311, now 5). The
+test file's mutants (a range one line off the head, a name found only as a
+substring, an instance head outside the range, a function citation of a name
+the module only uses) passed the old audit and fail this one.
+
+Verified modules that carry citations the tightened audit fails list each one,
+with the finding, under their module ID in `tests/contracts/citation_holds.py`.
+The test fails on any other failing citation of a verified module and on a
+held citation that now passes: the module's owner fixes the citation and
+deletes its entry in the same change. Unverified contract modules have no
+holds; each fixes its citations before it flips (the held-off row in the
+milestones page lists the counts per module).
 
 ```bash
 # Audit some files by hand (-v lists every citation and the symbol it matched)
