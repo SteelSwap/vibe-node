@@ -1150,7 +1150,7 @@ criterion-7 score is the `vibe` class beside it. A first
 attempt was stopped after the devnet's chain halted 13 minutes into the
 control (no block for the 300-slot horizon, then `TraceNoLedgerView` in both
 Haskell nodes' logs): with k = 5 a 2 h control can end that way, and the
-summary's watchdog trips show it. `tipmon-check.sh` rebuilds `vibe-uv-standin` and
+summary's watchdog trips show it. With vibe not forging, the two Haskell pools hold two thirds of the stake, which puts the odds of a 300-slot gap at about 8% over a 2 h control (about 3.5e-5 after each block, 0.966^300 at f = 0.05); a halted run is stopped and run again (the abort is held in the milestones table). `tipmon-check.sh` rebuilds `vibe-uv-standin` and
 `devnet-init` at every invocation in the long slot, so a long run uses a
 rebuild of its commit, not the image ID a smoke used (`meta.json` names
 each).

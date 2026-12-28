@@ -64,7 +64,8 @@ on the devnet host; the logs are not frozen here) (no block for the 300-slot
 forecast horizon, so no node could forge again; `infra/devnet/README.md`,
 "What the horizon means here"). Both Haskell pools had been forging (263
 blocks over 8,633 slots, 0.030 a slot, as expected for two thirds of the
-stake). All three nodes stayed on the halted tip (control 1,370/1,371 and vibe
+stake).
+With vibe not forging, only the two Haskell pools (two thirds of the stake) forge, so a slot is empty with probability 0.95^(2/3), about 0.966, and a 300-slot gap follows a block with probability 0.966^300, about 3.5e-5: about a 1% chance over the first 13 minutes (8,745 slots) and about 8% over a 2 h control (72,000 slots of 0.1 s). This is Haskell's behaviour, not a vibe failure; the profile (k = 5, f = 0.05) is left as is, and the abort is a known cause, held in the milestones table. All three nodes stayed on the halted tip (control 1,370/1,371 and vibe
 1,368/1,371 agreed, only start-up failures) and the watchdog tripped for all
 three. The rest of the control would have measured agreement on a dead chain,
 so the run was stopped by hand and run again. `run1-*` keep what it wrote.
