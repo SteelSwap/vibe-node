@@ -30,14 +30,6 @@
     }
   ],
   "check": "python -m vibe.tools.oracle.hardfork_pv11_vectors --check",
-  "covers": [
-    "enact-before/post.nes.cbor",
-    "enact-before/post.pd.cbor",
-    "enact-before/pre.nes.cbor",
-    "ratify-before/post.nes.cbor",
-    "ratify-before/post.pd.cbor",
-    "ratify-before/pre.nes.cbor"
-  ],
   "devnet": {
     "chain_sha256": {
       "chain.json": "446603a1f486ec8e769d3eb5ff5ecc7a8d45f06f1cb9140435e2fd74f600c26f",
@@ -1181,6 +1173,14 @@
     "toolbox_image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
   },
   "oracle": {
+    "covers": [
+      "enact-before/post.nes.cbor",
+      "enact-before/post.pd.cbor",
+      "enact-before/pre.nes.cbor",
+      "ratify-before/post.nes.cbor",
+      "ratify-before/post.pd.cbor",
+      "ratify-before/pre.nes.cbor"
+    ],
     "image_id": "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",
     "target": "cardano-node 11.2.4"
   },
