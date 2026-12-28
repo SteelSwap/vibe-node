@@ -14,6 +14,10 @@
 #                 tests/conformance/vectors/network/ to freeze it.
 #   HALF=vibe     (default) the running SERVICE (default vibe-relay) over its
 #                 socket, compared with FROZEN (default the committed vector).
+#                 FROZEN_STEP=<step> takes it from an earlier battery step's
+#                 output instead, $BATTERY_DIR/NN-<step>/n2c_bad_prefix.jsonl
+#                 (a HALF=haskell SERVICE=haskell-node-1 step), because a
+#                 manifest cannot name a path inside the battery's folder.
 #
 # Writes into $DEVNET_LOG_DIR: n2c_bad_prefix.jsonl (one row per case),
 # summary.json ({"verdict": "pass|fail|void", "reason": ...}), and in service
@@ -22,7 +26,10 @@
 # answering a fresh handshake) is a fail with the reason, never a driver error.
 # Knobs: WAIT_S (3, seconds to wait for a close), SOCKET (/data/node.socket),
 # IMAGE (vibe-devnet-init:11.2.4, never built here), PYTHON (python3, the
-# host's, for the summary). No compose up, no build: COMPOSE_FILE as exported.
+# host's, for the summary). No compose up, no build: COMPOSE_FILE and
+# COMPOSE_PROJECT_NAME as exported (a battery), else infra/devnet/docker-compose.yml
+# and PROJECT, so a hand run under devnet-run (which exports neither file nor
+# cds to infra/devnet) finds vibe-relay instead of the repository root's file.
 set -uo pipefail
 : "${PROJECT:?run me through infra/devnet/devnet-run}" "${DEVNET_LOG_DIR:?}"
 
@@ -37,6 +44,8 @@ SOCKET=${SOCKET:-/data/node.socket}
 IMAGE=${IMAGE:-vibe-devnet-init:11.2.4}
 PYTHON=${PYTHON:-python3}
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
+: "${COMPOSE_FILE:=$repo/infra/devnet/docker-compose.yml}" "${COMPOSE_PROJECT_NAME:=$PROJECT}"
+export COMPOSE_FILE COMPOSE_PROJECT_NAME
 FROZEN=${FROZEN:-$repo/tests/conformance/vectors/network/n2c_bad_prefix.jsonl}
 scripts="$repo/infra/ledger-oracle/scripts"
 out=$DEVNET_LOG_DIR
@@ -48,6 +57,15 @@ summary() {
         --summary "$out/summary.json" "$@"
 }
 void() { summary --void "$1"; exit 2; }
+
+if [ "$HALF" = vibe ] && [ -n "${FROZEN_STEP:-}" ]; then
+    case "$FROZEN_STEP" in *[!a-z0-9-]*) void "FROZEN_STEP must be a step name ([a-z0-9-]+)" ;; esac
+    [ -d "${BATTERY_DIR:-}" ] || void "FROZEN_STEP needs BATTERY_DIR (a battery run)"
+    FROZEN="$BATTERY_DIR/NN-$FROZEN_STEP/n2c_bad_prefix.jsonl"  # missing: summarize voids
+    for d in "$BATTERY_DIR"/[0-9]*-"$FROZEN_STEP"; do
+        [[ "${d##*/}" =~ ^[0-9]+-${FROZEN_STEP}$ ]] && FROZEN="$d/n2c_bad_prefix.jsonl"
+    done
+fi
 
 docker image inspect "$IMAGE" >/dev/null 2>&1 || void "image $IMAGE is not on the host"
 

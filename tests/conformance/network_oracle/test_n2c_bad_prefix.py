@@ -196,7 +196,8 @@ def test_run_preflight_exits_3_without_a_node(tmp_path: Path) -> None:
 _FAKE_DOCKER = r"""#!/bin/sh
 case "$1 $2" in
   "image inspect") [ -n "$FAKE_NO_IMAGE" ] && exit 1; exit 0 ;;
-  "compose ps") [ -n "$FAKE_NOT_RUNNING" ] || echo c0ffee; exit 0 ;;
+  "compose ps") echo "$COMPOSE_FILE|$COMPOSE_PROJECT_NAME" >"$FAKE_DIR/compose_env"
+                [ -n "$FAKE_NOT_RUNNING" ] || echo c0ffee; exit 0 ;;
   "compose logs") echo "fake log"; exit 0 ;;
 esac
 case "$1" in
@@ -268,3 +269,34 @@ def test_driver_haskell_half_observer_and_service(driver) -> None:
     assert (rc, s["verdict"]) == (0, "pass")
     rc, s = driver(HALF="haskell", FAKE_RC="1")
     assert (rc, s["verdict"]) == (2, "void")
+
+
+def test_driver_defaults_the_devnet_compose_file(driver, tmp_path: Path) -> None:
+    # By hand under devnet-run neither variable is exported, and the cwd's
+    # compose file (the repository root's) has no vibe-relay.
+    rc, _s = driver()
+    assert rc == 0
+    [seen] = [p.read_text().strip() for p in tmp_path.glob("log*/compose_env")]
+    assert seen == f"{_ROOT}/infra/devnet/docker-compose.yml|p"
+    rc, _s = driver(COMPOSE_FILE="a.yml:b.yml", COMPOSE_PROJECT_NAME="vibe-devnet-x")
+    assert rc == 0
+    assert {p.read_text().strip() for p in tmp_path.glob("log*/compose_env")} == {
+        seen,
+        "a.yml:b.yml|vibe-devnet-x",
+    }
+
+
+def test_driver_takes_the_frozen_half_from_an_earlier_step(driver, tmp_path: Path) -> None:
+    battery = tmp_path / "battery"
+    (battery / "05-bad-prefix-haskell").mkdir(parents=True)
+    (battery / "05-bad-prefix-haskell" / "n2c_bad_prefix.jsonl").write_bytes(
+        (tmp_path / "rows.jsonl").read_bytes()
+    )
+    (battery / "06-x-bad-prefix-haskell").mkdir()  # only a suffix match: not it
+    env = {"BATTERY_DIR": str(battery), "FROZEN": str(tmp_path / "missing.jsonl")}
+    rc, s = driver(FROZEN_STEP="bad-prefix-haskell", **env)
+    assert (rc, s["verdict"]) == (0, "pass"), s
+    rc, s = driver(FROZEN_STEP="no-such-step", **env)
+    assert (rc, s["verdict"]) == (2, "void") and "no frozen Haskell half" in s["reason"]
+    rc, s = driver(FROZEN_STEP="bad-prefix-haskell", FROZEN=str(tmp_path / "missing.jsonl"))
+    assert (rc, s["verdict"]) == (2, "void") and "needs BATTERY_DIR" in s["reason"]

@@ -1753,14 +1753,36 @@ In service mode a helper container of the devnet-init image, with no
 network, takes the service's volumes read-only (`--volumes-from`: its
 `/data/node.socket` and `/env/devnet.json` for the magic). Nothing is built
 and nothing is started: `IMAGE` (default `vibe-devnet-init:11.2.4`) must be
-on the host, and plain `docker compose` reads `COMPOSE_FILE` as a battery
-exports it.
+on the host, and plain `docker compose` reads `COMPOSE_FILE` and
+`COMPOSE_PROJECT_NAME` as a battery exports them. By hand they default to
+`infra/devnet/docker-compose.yml` and `PROJECT`: devnet-run exports neither
+file nor directory, and the repository root's `docker-compose.yml` has no
+`vibe-relay`.
+
+N1 step 6 (the vibe half in a battery) has three preconditions:
+
+- **The frozen Haskell half.** `tests/conformance/vectors/network/n2c_bad_prefix.jsonl`
+  is not committed yet, and without it the vibe half is void ("no frozen
+  Haskell half"). Either freeze it into the shipped ref first (the Haskell
+  half above, then copy its `n2c_bad_prefix.jsonl`), or run a
+  `HALF=haskell SERVICE=haskell-node-1` step earlier in the battery and give
+  this step `FROZEN_STEP=<that step's name>`. A manifest cannot name a path
+  inside the battery's folder, so `FROZEN` itself cannot point there.
+- **Kind `state-changing`.** A vibe crash is this module's finding, a fail.
+  Declared `passive` or `read-only`, the runner's start-time check turns that
+  fail into a void ("container restarted during a passive step").
+- **Step 7 (peer sharing) must not list `vibe-relay` in `needs_services`.**
+  A vibe-relay that is down after this step is recorded as broken by it, and
+  a later step that needs vibe-relay is then voided without running. Step 7
+  recreates vibe-relay itself.
 
 | Switch | Default | Meaning |
 |---|---|---|
 | `HALF` | `vibe` | `haskell` (freeze) or `vibe` (compare) |
 | `SERVICE` | `vibe-relay` for `vibe`; empty (network-less observer) for `haskell` | the running service whose socket is driven |
 | `FROZEN` | `tests/conformance/vectors/network/n2c_bad_prefix.jsonl` | the Haskell half's rows the vibe half is compared with |
+| `FROZEN_STEP` | empty | an earlier battery step's name: `FROZEN` becomes `$BATTERY_DIR/NN-<step>/n2c_bad_prefix.jsonl` (vibe half only) |
+| `COMPOSE_FILE`, `COMPOSE_PROJECT_NAME` | `infra/devnet/docker-compose.yml`, `PROJECT` | when not exported (a battery exports both) |
 | `WAIT_S` | `3` | seconds to wait for a close before a case is `open` |
 | `SOCKET` | `/data/node.socket` | the socket inside the service's data volume |
 | `IMAGE`, `PYTHON` | `vibe-devnet-init:11.2.4`, `python3` | the helper image; the host's python3 (3.11 or later) for the summary |
