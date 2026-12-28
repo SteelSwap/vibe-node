@@ -1,6 +1,6 @@
 # 2026-12-28 — The chain-sync client takes its time limits (M7.7.8b, VNODE-496)
 
-**Previous entry:** [2026-12-28 — The whole UTxO, a chunk at a time, off the event loop](2026-12-28-m7-8-13c-lsq-traverse-worker.md)
+**Previous entry:** [2026-12-28 — The mux owns its runs, and hands back what they did not read](2026-12-28-m7-7-4d-mux-job-pool-pushback.md)
 
 ## The problem
 

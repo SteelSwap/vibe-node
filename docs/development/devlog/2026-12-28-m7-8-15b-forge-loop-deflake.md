@@ -1,6 +1,6 @@
 # 2026-12-28 — A held view, waited for, not slept for (M7.8.15b, VNODE-579)
 
-**Previous entry:** [2026-12-28 — The whole UTxO, a chunk at a time, off the event loop](2026-12-28-m7-8-13c-lsq-traverse-worker.md)
+**Previous entry:** [2026-12-28 — Three review nits on the LocalStateQuery listener](2026-12-28-m7-8-12d-review-nits.md)
 
 ## The problem
 

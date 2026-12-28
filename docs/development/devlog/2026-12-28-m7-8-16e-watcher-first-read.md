@@ -1,6 +1,6 @@
 # 2026-12-28 — A watcher's first read waits like Haskell's (M7.8.16e, VNODE-660)
 
-**Previous entry:** [2026-12-28 — The store's lock tests stop timing the disk](2026-12-28-m7-8-16d-store-tests-on-ram.md)
+**Previous entry:** [2026-12-28 — A held view, waited for, not slept for](2026-12-28-m7-8-15b-forge-loop-deflake.md)
 
 ## The problem
 

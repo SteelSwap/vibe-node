@@ -1,6 +1,6 @@
 # 2026-12-28 — A version query ends the connection (M7.8.1d, VNODE-486)
 
-**Previous entry:** [2026-12-28 — The whole UTxO, a chunk at a time, off the event loop](2026-12-28-m7-8-13c-lsq-traverse-worker.md)
+**Previous entry:** [2026-12-28 — The chain-sync client takes its time limits](2026-12-28-m7-7-8b-chainsync-time-limits.md)
 
 ## The problem
 

@@ -1,6 +1,6 @@
 # 2026-12-28 — The kill checker opens the copy as the node does (M7.2.6c, VNODE-698)
 
-**Previous entry:** [2026-12-28 — The whole UTxO, a chunk at a time, off the event loop](2026-12-28-m7-8-13c-lsq-traverse-worker.md)
+**Previous entry:** [2026-12-28 — A watcher's first read waits like Haskell's](2026-12-28-m7-8-16e-watcher-first-read.md)
 
 ## The problem
 

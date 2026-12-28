@@ -1,6 +1,6 @@
 # 2026-12-28 — The integrity check answers only for decoder errors (M7.2.7c, VNODE-480)
 
-**Previous entry:** [2026-12-28 — The whole UTxO, a chunk at a time, off the event loop](2026-12-28-m7-8-13c-lsq-traverse-worker.md)
+**Previous entry:** [2026-12-28 — The kill checker opens the copy as the node does](2026-12-28-m7-2-6c-killcheck-parent-of.md)
 
 The reviews of the ImmutableDB cutover (M7.2.7b) left four small items in the milestones
 "Held off" table. Each was to be fixed at the next edit of its file. This module makes those
