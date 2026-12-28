@@ -3603,8 +3603,8 @@ the number of delegators.
   `VIBE_PREVIEW_SNAPSHOT_A`, and checks its SHA-256 against the preview-replay meta.
 * Previous against current parameters (M7.4.15b, the milestones S0/S4 held row):
   `startStep` reads `pr = es ^. prevPParamsEpochStateL` (`PulsingReward.hs:120`): `rho`
-  (`:121-124`), `tau` (`:139`), `a0` and `nOpt` through `mkPoolRewardInfo pr`
-  (`:144-151`, `Rewards.hs:382-384`) and the protocol version (`:189`, `:203`). Until
+  (`:121-124`), `tau` (`:140`), `a0` and `nOpt` through `mkPoolRewardInfo pr`
+  (`:144-151`, `Rewards.hs:382-384`) and the protocol version (`:180`, `:189`, `:203`). Until
   now every frozen Haskell state had equal `prevPParams` and `curPParams`, so reading the
   current ones passed every Haskell vector. Two tick mutations
   (`epoch_boundary_mutations`, `prev-pparams` and `cur-pparams`) put rho 1/5, tau 1/4,
@@ -3878,7 +3878,8 @@ and `conway/test_tick_vectors.py` (29):
   key, union); solidify before and at the point; `determineRewardTiming` and every RUPD
   branch; TICK's order, environment and event wrapping with stand-in sub-rules; TICKF
   inside the epoch, at the boundary, two epochs ahead, and with an unsolidified update.
-* The 11.2.4 ledger oracle (pinned image `sha256:04ad95cf...`), with the devnet's HFC
+* The 11.2.4 ledger oracle (pinned image `sha256:04ad95cf...`; the tick record
+  re-frozen with `sha256:47a3d1a8...` in M7.4.15b, below), with the devnet's HFC
   `EpochInfo` built from the genesis files (`summarize` at the state's tip, as the
   oracle's is): nine ticks at chosen slots (`vibe.tools.oracle.tick_vectors`, frozen in
   `tests/conformance/vectors/ledger/tick/`: inside the epoch, the last slot before the

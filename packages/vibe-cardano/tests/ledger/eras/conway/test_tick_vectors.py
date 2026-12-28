@@ -181,9 +181,9 @@ def _reward_pp(p: Any) -> tuple[Any, ...]:
 
 def test_the_prev_pparams_vectors_tell_prev_from_cur() -> None:
     """M7.4.15b: RUPD's ``startStep`` reads ``pr = es ^. prevPParamsEpochStateL`` (Shelley
-    LedgerState/PulsingReward.hs:120): ``rho`` (:121-124), ``tau`` (:139), ``a0`` and
+    LedgerState/PulsingReward.hs:120): ``rho`` (:121-124), ``tau`` (:140), ``a0`` and
     ``nOpt`` (``mkPoolRewardInfo pr``, :144-151, Rewards.hs:382-384) and the protocol
-    version (:189, :203). The edited states' previous and current parameters differ in
+    version (:180, :189, :203). The edited states' previous and current parameters differ in
     all five, and Haskell's own answers tell
     the readings apart: with the edit in ``prevPParams`` its pulser is not the unedited
     state's (``deltaR1`` doubles with ``rho``), with it in ``curPParams`` it is, byte for

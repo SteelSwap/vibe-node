@@ -70,7 +70,7 @@ ticks them to slots inside the epoch and across the boundary:
 Two more (module M7.4.15b) make the previous epoch's parameters differ from the current
 ones in what RUPD's ``startStep`` reads from ``pr = es ^. prevPParamsEpochStateL``
 (Shelley LedgerState/PulsingReward.hs:120): ``rho`` (``deltaR1``, :121-124), ``tau``
-(``deltaT1``, :139), through ``mkPoolRewardInfo pr`` (:144-151, Rewards.hs:382-384)
+(``deltaT1``, :140), through ``mkPoolRewardInfo pr`` (:144-151, Rewards.hs:382-384)
 ``a0`` and ``nOpt``, and the protocol version (``rewProtocolVersion``, :189, and the
 ``FreeVars``', :203); ``d`` is constant from Babbage on. They edit ``devnet-conway``'s
 state (slot 1349, before its reward window, with 26 blocks made the epoch before, so
