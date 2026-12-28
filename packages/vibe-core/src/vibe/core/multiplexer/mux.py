@@ -371,7 +371,8 @@ class MiniProtocolChannel:
 
         When the mux stops or fails, the job is cancelled with the rest of
         the pool (``closeJobPool``) and the completion answers
-        :class:`~vibe.core.multiplexer.errors.MuxShutdown`.
+        :class:`~vibe.core.multiplexer.errors.MuxShutdown`, also for a job
+        cancelled before it first ran (:meth:`_job_ended`).
 
         Raises:
             MuxShutdown: The channel is closed: the mux has stopped or
@@ -387,14 +388,35 @@ class MiniProtocolChannel:
         d = "initiator" if self.is_initiator else "responder"
         self._run_pending = True
         try:
-            self._jobs.fork_job(
+            job = self._jobs.fork_job(
                 self._mini_protocol_job(action, completion),
                 name=f"prtcl-{self.protocol_id}.{d}",
             )
         except BaseException:
             self._run_pending = False
             raise
+        job.add_done_callback(lambda _job: self._job_ended(completion))
         return completion
+
+    def _job_ended(self, completion: MiniProtocolCompletion[Any]) -> None:
+        """The job's task is done: answer ``Shutdown`` if the job never did.
+
+        A task cancelled before its first step never runs the coroutine
+        body, so the job's own handlers in :meth:`_mini_protocol_job` never
+        run either: ``closeJobPool`` cancels a run forked in the same turn
+        the mux stops in this way. Haskell answers the completion from the
+        mux status, not from the job (``completionAction``, Mux.hs:992-1003:
+        ``Shutdown`` once the status is ``Stopping``, ``Stopped`` or
+        ``Failed`` and the completion is empty), and a job cancelled from
+        outside the mux kills its direction first (``handleAsyncException``,
+        Mux.hs:428-436). This callback does both for a job that ended without
+        setting its completion, and frees the direction for the next run.
+        """
+        if not completion.done():
+            if not self._jobs.closing:
+                self.kill()
+            completion.set_exception(MuxShutdown(self._jobs.failure))
+        self._run_pending = False
 
     async def _mini_protocol_job[A](
         self,

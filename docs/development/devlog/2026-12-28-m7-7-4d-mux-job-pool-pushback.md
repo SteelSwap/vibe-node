@@ -60,7 +60,7 @@ The pre-M7 local chain-sync body returns no trailing bytes. Its port, wired in b
 
 ## Verification
 
-- `packages/vibe-core/tests/multiplexer/test_mini_protocol_job.py`: the push-back's order and byte count, a restart on pushed-back bytes, `UnexpectedIngress` from the remainder and from late ingress, `ProtocolAlreadyRunning`, a throwing run failing a running mux and cancelling a blocked sibling with `MuxShutdown`, `closeJobPool`'s oldest-first order, and a peer close.
+- `packages/vibe-core/tests/multiplexer/test_mini_protocol_job.py`: the push-back's order and byte count, a restart on pushed-back bytes, `UnexpectedIngress` from the remainder and from late ingress, `ProtocolAlreadyRunning`, a throwing run failing a running mux and cancelling a blocked sibling with `MuxShutdown`, `closeJobPool`'s oldest-first order, and a peer close. Three more pin a job cancelled before its first step: forked in the turn the mux closes, cancelled from outside, and a restart loop ended by a peer close. Each fails without the job's done callback.
 - `packages/vibe-cardano/tests/node/test_responder_push_back.py`: the N2N bundle on a real mux. `82 02 00` fails the connection, `82 02 82 00 05` and a keep-alive `MsgDone` + ping in one SDU are answered by the restarted run, and closing the mux cancels a run mid-protocol.
 - With `push_back` stubbed to a no-op, 5 of these tests fail. With the job's `JobPool.fail` call removed, the 3 tests that expect a failed mux fail.
 - Every wait in these tests is bounded in event-loop turns, not seconds (the M7.7.2b rule).
@@ -72,3 +72,4 @@ The pre-M7 local chain-sync body returns no trailing bytes. Its port, wired in b
 |---|---|
 | `test_responder_restart.py` expected cancelling the bundle's tasks to close the chain-sync follower of the run in progress | The mux owns the run now: the test registers its channels on a mux and closes it, as the connection handler does |
 | N2C runs needed a `(result, trailing)` from the wrappers that dropped it | The local tx-submission, state-query and tx-monitor wrappers return what their `runPeer` ports already returned |
+| Review finding R1: a job cancelled before its first step never runs its body, so its handlers never set the completion, and `wait()` and a restart loop blocked forever | A done callback on the job's task (`MiniProtocolChannel._job_ended`) answers `MuxShutdown` when the completion is still empty, kills the direction if the mux is not closing, and frees the direction. Haskell answers from the mux status (`completionAction`, Mux.hs:992-1003) |

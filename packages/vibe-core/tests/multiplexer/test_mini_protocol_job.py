@@ -283,6 +283,82 @@ async def test_the_peer_closing_ends_the_runs_with_the_mux() -> None:
     assert info.value.cause is None
 
 
+async def test_a_run_cancelled_before_its_first_step_answers_shutdown() -> None:
+    """A run forked in the turn the mux closes: ``completionAction`` answers ``Shutdown``.
+
+    ``closeJobPool`` cancels the job before the event loop has stepped it
+    once, so the coroutine body, and its handlers, never run. Haskell answers
+    from the mux status, not from the job (``completionAction``,
+    Mux.hs:992-1003): the completion still holds ``Shutdown`` and the
+    direction takes no new run.
+    """
+    mux = Multiplexer(RecordingBearer(), is_initiator=False)
+    ch = mux.add_protocol(8)
+    entered: list[str] = []
+
+    async def action(channel):
+        entered.append("run")
+        return None, None
+
+    completion = ch.run_mini_protocol(action)
+    await mux.close()  # no task is running: nothing yields before closeJobPool
+    with pytest.raises(MuxShutdown) as info:
+        await _within(completion.wait())
+    assert info.value.cause is None
+    assert entered == []
+    with pytest.raises(MuxShutdown):
+        ch.run_mini_protocol(action)
+
+
+async def test_a_run_cancelled_from_outside_before_its_first_step_kills_the_direction() -> None:
+    """``handleAsyncException`` (Mux.hs:428-436) for a job cancelled before it ran.
+
+    The mux is not closing, so the direction is ``StatusKilled`` with its
+    ingress dropped, and the completion answers ``Shutdown``.
+    """
+    mux = Multiplexer(RecordingBearer(), is_initiator=False)
+    ch = mux.add_protocol(8)
+
+    async def action(channel):
+        return None, None
+
+    _feed(ch, b"\x80")
+    completion = ch.run_mini_protocol(action)
+    (job,) = [t for t in asyncio.all_tasks() if t.get_name() == "prtcl-8.responder"]
+    job.cancel()
+    with pytest.raises(MuxShutdown):
+        await _within(completion.wait())
+    assert ch.status is MiniProtocolStatus.KILLED
+    assert not ch.ingress
+    with pytest.raises(ProtocolAlreadyRunning):
+        ch.run_mini_protocol(action)
+    await mux.close()
+
+
+async def test_a_restart_loop_ends_when_the_peer_closes() -> None:
+    """A responder restarted after each run ends with the mux, whatever the timing."""
+    bearer = RecordingBearer()
+    mux = Multiplexer(bearer, is_initiator=False)
+    ch = mux.add_protocol(8)
+
+    async def one_message(channel):
+        await channel.recv()
+        return None, None
+
+    async def restarting() -> None:
+        while True:
+            await ch.run_mini_protocol(one_message).wait()
+
+    mux_task = asyncio.create_task(mux.run())
+    restarter = asyncio.create_task(restarting())
+    for _ in range(3):
+        bearer.inject(sdu(8, b"\x80", from_initiator=True))
+    bearer.inject(None)
+    await _within(mux_task)
+    with pytest.raises(MuxShutdown):
+        await _within(restarter)
+
+
 async def test_job_pool_close_cancels_oldest_first_and_waits_for_each() -> None:
     pool = JobPool()
     order: list[str] = []
