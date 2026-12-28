@@ -8,6 +8,9 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-28 — A version query ends the connection](2026-12-28-m7-8-1d-version-query-close.md)** (M7.8.1d, VNODE-486)
+    - After `MsgQueryReply` the N2C listener closes the socket at once, as 11.2.4's server does on the connection manager's `Disconnected`
+    - The 20 s `handshake_QUERY_SHUTDOWN_DELAY` only keeps Haskell's handler thread alive; one strict xfail deleted, two wait on the vibe-half re-capture
 - **[2026-12-28 — The whole UTxO, a chunk at a time, off the event loop](2026-12-28-m7-8-13c-lsq-traverse-worker.md)** (M7.8.13c, VNODE-556)
     - `GetUTxOWhole`, `GetUTxOByAddress` and `GetCBOR` of either: Haskell's range-read loop through the forker, `anachrony` for an earlier era
     - Answered in a worker thread of the run's registry; the worker ends before the forker closes when the connection drops
