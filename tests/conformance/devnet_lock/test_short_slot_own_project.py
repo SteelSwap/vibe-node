@@ -515,6 +515,10 @@ def scenario_docker_calls(argv: list[str], project: str) -> list[list[str]]:
 
 SHORT_COMMANDS = doc_short_commands()
 
+#: Documented scripts with fewer docker calls than the smoke runs' four or more, by
+#: their exact count: the tcp lane (m7.0.15b) is one ``compose run`` of devnet-tests.
+EXACT_CALLS = {REPO / "infra/devnet/scripts/run_tcp_tests.sh": 1}
+
 
 def test_the_docs_have_short_run_examples():
     # Both docs show the plain short smoke and the --require-image-commit run.
@@ -531,7 +535,10 @@ def test_documented_short_run_examples_pass_the_wrapper(
         calls = scenario_docker_calls(command[1:], OWN)
     else:
         calls = script_docker_calls(script, OWN)
-    assert len(calls) >= 4, (where, calls)
+    if script in EXACT_CALLS:
+        assert len(calls) == EXACT_CALLS[script], (where, calls)
+    else:
+        assert len(calls) >= 4, (where, calls)
     for repo in ("vibe-devnet-vibe-node", "vibe-devnet-tests"):
         host.add_image(
             f"{repo}:local",

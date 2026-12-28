@@ -109,7 +109,7 @@ def _vectors() -> list[dict]:  # type: ignore[type-arg]
 
 
 VECTORS = _vectors()
-pytestmark = pytest.mark.skipif(not VECTORS, reason="reward-info vectors not present")
+pytestmark = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 
 
 def _load(v: dict) -> tuple[Any, HaskellRewardStart, dict]:  # type: ignore[type-arg]

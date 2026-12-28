@@ -26,7 +26,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -133,8 +132,6 @@ def test_a_new_opcert_is_a_new_identity() -> None:
 
 
 def _read(path: Path) -> bytes:
-    if not path.is_file():
-        pytest.skip(f"{path.name} not checked out")
     return path.read_bytes()
 
 

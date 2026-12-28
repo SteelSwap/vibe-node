@@ -289,6 +289,8 @@ def main(argv: list[str] | None = None) -> int:
             "seed": SEED,
             "rows": {"leader_value": len(value_rows), "check_is_leader": len(is_leader_rows)},
             "regenerate": "python -m vibe.tools.oracle.leader_vectors",
+            # The files this record vouches for, by name (the evidence gate, m7.0.15b).
+            "covers": sorted(p.name for p in (VALUE_OUT, IS_LEADER_OUT)),
         }
     texts = {VALUE_OUT: _text(value_rows), IS_LEADER_OUT: _text(is_leader_rows)}
     if args.check:

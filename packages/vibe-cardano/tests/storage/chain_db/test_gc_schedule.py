@@ -231,9 +231,7 @@ def _vector_cases() -> list[dict[str, Any]]:
 
 
 CASES = _vector_cases()
-needs_vectors = pytest.mark.skipif(
-    not CASES, reason="no gc-schedule vectors (python -m vibe.tools.oracle.gc_schedule_vectors)"
-)
+needs_vectors = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 
 
 @needs_vectors

@@ -366,8 +366,6 @@ def test_complete_ledger_config_on_the_cardano_ledger_config() -> None:
     from vibe.cardano.consensus.shelley.ledger import ShelleyPartialLedgerConfig
     from vibe.cardano.node.cardano_config import build_node_configuration
 
-    if not PREVIEW_CONFIG.exists():
-        pytest.skip("preview config not present")
     npc = build_node_configuration(["run", "--config", str(PREVIEW_CONFIG)]).protocol_config
     per_era = cardano_ledger_config(read_cardano_protocol_params(npc)).per_era
     assert isinstance(per_era[0], ByronPartialLedgerConfig)

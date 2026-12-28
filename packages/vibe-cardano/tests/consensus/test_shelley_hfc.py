@@ -69,16 +69,12 @@ NETWORK = ROOT / "tests/conformance/vectors/consensus/hfc-history/network.jsonl"
 
 def _params(name: str):  # noqa: ANN202
     path = CONFIGS[name]
-    if not path.exists():
-        pytest.skip(f"not checked out: {path.relative_to(ROOT)}")
     npc = build_node_configuration(["run", "--config", str(path)]).protocol_config
     return read_cardano_protocol_params(npc)
 
 
 def _conway_golden() -> ShelleyLedgerState:
     path = DISK / "LedgerState_Conway"
-    if not path.exists():
-        pytest.skip("vendor/ouroboros-consensus not checked out")
     return sd.decode_disk_ledger_state(path.read_bytes()).current.current_state
 
 
