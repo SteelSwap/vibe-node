@@ -8,6 +8,9 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-28 — A version query ends the connection](2026-12-28-m7-8-1d-version-query-close.md)** (M7.8.1d, VNODE-486)
+    - After `MsgQueryReply` the N2C listener closes the socket at once, as 11.2.4's server does on the connection manager's `Disconnected`
+    - The 20 s `handshake_QUERY_SHUTDOWN_DELAY` only keeps Haskell's handler thread alive; one strict xfail deleted, two wait on the vibe-half re-capture
 - **[2026-12-28 — The chain-sync client takes its time limits](2026-12-28-m7-7-8b-chainsync-time-limits.md)** (M7.7.8b, VNODE-496)
     - `chain_sync_client` takes `time_limits`; `mk_initiator_apps` takes `chain_sync_timeouts`, Haskell's `chainSyncTimeouts` of `mkApps`, applied to the peer's `PeerTrustable`
     - The `ChainSync kills BlockFetch` test passes its scaled limits instead of monkeypatching

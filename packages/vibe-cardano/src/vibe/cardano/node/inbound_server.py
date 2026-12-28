@@ -687,8 +687,12 @@ async def run_n2c_server(
        * a refusal, a proposal that does not decode, or one past the byte
          limit: the handler returns and the socket closes (with the
          ``MsgRefuse`` written first, for a refusal);
-       * a version query: ``MsgQueryReply`` is written, the handler waits
-         ``handshake_QUERY_SHUTDOWN_DELAY`` (20 s) and the socket closes;
+       * a version query: ``MsgQueryReply`` is written and the socket closes
+         at once: the connection manager ends a query connection
+         (``HandshakeConnectionQuery``, ConnectionManager/Core.hs:903-905) and
+         the server closes the socket of a ``Disconnected`` one
+         (``Server.hs:241-248``) while the handler thread still sleeps
+         ``handshake_QUERY_SHUTDOWN_DELAY`` (ConnectionHandler.hs:475-479);
        * an agreed version: the mux runs the four N2C mini-protocols until
          the client closes or the mux fails; a mini-protocol that throws
          fails the mux and closes the socket (network-mux Mux.hs:614-621),
@@ -781,8 +785,15 @@ async def run_n2c_server(
                     "N2C handshake version query answered",
                     extra={"event": "n2c.handshake.query"},
                 )
-                # Wait for the client to read the reply and close (ConnectionHandler.hs:478-479).
-                await asyncio.sleep(hs_server.HANDSHAKE_QUERY_SHUTDOWN_DELAY_S)
+                # The socket closes now, right after MsgQueryReply (the
+                # ``finally`` below). Haskell's handler writes
+                # HandshakeConnectionQuery to its promise and then sleeps
+                # handshake_QUERY_SHUTDOWN_DELAY (ConnectionHandler.hs:475-479),
+                # but the connection manager reads the promise first and
+                # returns Disconnected (terminateInboundWithErrorOrQuery,
+                # ConnectionManager/Core.hs:903-905), and the server closes the
+                # socket on Disconnected (Server.hs:241-248). Only the sleeping
+                # thread outlives the reply, and nothing observes it.
             elif isinstance(outcome, HandshakeError):
                 logger.info("N2C handshake refused: %s", outcome.reason)
             else:

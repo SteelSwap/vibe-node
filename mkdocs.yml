@@ -122,6 +122,7 @@ nav:
       - "2026-12-26 — M7.6.4d: when the LedgerDB asks for a snapshot": development/devlog/2026-12-26-m7-6-4d-snapshot-policy.md
       - "2026-12-28 — M7.8.16d: the store's lock tests on RAM": development/devlog/2026-12-28-m7-8-16d-store-tests-on-ram.md
       - "2026-12-26 — M7.8.16c: the in-flight exception": development/devlog/2026-12-26-m7-8-16c-in-flight-exception.md
+      - "2026-12-28 — M7.8.1d: a version query ends the connection": development/devlog/2026-12-28-m7-8-1d-version-query-close.md
       - "2026-12-28 — M7.8.13c: the whole UTxO, off the event loop": development/devlog/2026-12-28-m7-8-13c-lsq-traverse-worker.md
       - "2026-12-28 — M7.7.4d: the mux owns its runs, with push-back": development/devlog/2026-12-28-m7-7-4d-mux-job-pool-pushback.md
       - "2026-12-28 — M7.7.8b: the chain-sync client takes its time limits": development/devlog/2026-12-28-m7-7-8b-chainsync-time-limits.md

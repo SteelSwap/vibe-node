@@ -248,33 +248,29 @@ note = "shelley/n2c/LedgerConfig: no vibe N2C LedgerConfig codec (DebugLedgerCon
 # "<command>/<connection index>"; connection 0 of every query is the same era
 # probe (GetCurrentEra, GetGenesisConfig), tested once under query-tip/0. The owner deletes the entries its PR turns into XPASS.
 
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_version_query_connection_closes_like_haskell"
-finding = "N2C-16"
-owner_branch = "m7.8.1-n2c-handshake-v23"
-raises = ["Failed"]
-match = "held the version-query connection open"
-note = "after MsgQueryReply the 11.2.4 node ends the connection at once (ConnectionHandler.hs:474-479 writes HandshakeConnectionQuery, ConnectionManager/Core.hs:903-905 terminateInboundWithErrorOrQuery removes it; the capture's server close came within a few ms of the reply); vibe's listener waits handshake_QUERY_SHUTDOWN_DELAY (20 s) first"
-
-# The same held-off close, seen by m7.8.1c's cardano-cli handshake differential
-# (tests/conformance/test_n2c_cli_handshake_vectors.py). These skip until
-# n2c_cli_haskell.json is captured; then the node's end comes first and the
-# frozen vibe half's (n2c_cli_vibe.json) does not. The owner's fix re-captures
-# the vibe half and deletes these with the entry above.
+# The version-query close, seen by m7.8.1c's cardano-cli handshake
+# differential (tests/conformance/test_n2c_cli_handshake_vectors.py): in the
+# Haskell half (n2c_cli_haskell.json) the node's end comes first; in the frozen
+# vibe half (n2c_cli_vibe.json) cardano-cli's does. M7.8.1d made the listener
+# close right after MsgQueryReply (test_n2c_cli_vectors.py::
+# test_version_query_connection_closes_like_haskell passes), but the vibe half
+# was captured before that. Re-capturing it needs cardano-cli in Docker against
+# the running listener, a devnet-window job (window 3); that capture deletes
+# these two entries.
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_handshake_vectors.py::test_cli_connection_ends_like_haskell[ping-query]"
 finding = "N2C-16"
 owner_branch = "m7.8.1-n2c-handshake-v23"
 raises = ["AssertionError"]
-note = "cardano-cli ping --mode query -j: the 11.2.4 node ends the connection right after MsgQueryReply (closed_by server, as ping-query in n2c_cli.jsonl); vibe's listener holds it 20 s, so cardano-cli ends first (closed_by client in n2c_cli_vibe.json)"
+note = "cardano-cli ping --mode query -j: the 11.2.4 node ends the connection right after MsgQueryReply (closed_by server, as ping-query in n2c_cli.jsonl); n2c_cli_vibe.json was captured while vibe's listener held it 20 s, so cardano-cli ends first there (closed_by client). M7.8.1d fixed the listener; the vibe-half re-capture (devnet window 3) deletes this entry"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_handshake_vectors.py::test_cli_connection_ends_like_haskell[ping-query-text]"
 finding = "N2C-16"
 owner_branch = "m7.8.1-n2c-handshake-v23"
 raises = ["AssertionError"]
-note = "cardano-cli ping --mode query (text output): the same version-query close as ping-query; vibe's listener holds the connection 20 s after MsgQueryReply, the 11.2.4 node closes it at once"
+note = "cardano-cli ping --mode query (text output): the same version-query close as ping-query; n2c_cli_vibe.json was captured while vibe's listener held the connection 20 s after MsgQueryReply, where the 11.2.4 node closes it at once. M7.8.1d fixed the listener; the vibe-half re-capture (devnet window 3) deletes this entry"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_server_replies_round_trip[submit-double-spend/0]"

@@ -17,9 +17,11 @@ bytes each). The answers are the committed capture,
 What happens after the reply is read off the Haskell connection handler
 (vendor/ouroboros-network/ouroboros-network/framework/lib/Ouroboros/Network/
 ConnectionHandler.hs:443-479): a refusal (``Left err``) ends the handler, so
-the socket closes; an agreed version starts the mux on the socket; a version
-query waits ``handshake_QUERY_SHUTDOWN_DELAY`` (20 s, Protocol/Handshake.hs:279-283)
-and then closes.
+the socket closes; an agreed version starts the mux on the socket; after a
+version query the handler sleeps ``handshake_QUERY_SHUTDOWN_DELAY`` (20 s,
+Protocol/Handshake.hs:279-283), but the connection manager ends the connection
+first (ConnectionManager/Core.hs:903-905) and the server closes the socket
+(Server.hs:241-248), so the socket closes right after the reply.
 
 After the handshake the mux runs the four node-to-client mini-protocols
 (5, 6, 7 and 9, ``nodeToClientProtocols``,
@@ -275,25 +277,23 @@ async def test_agreed_version_keeps_the_connection(n2c_socket: str, label: str) 
         conn.close()
 
 
-async def test_query_holds_the_connection_then_closes(
-    n2c_socket: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """After ``MsgQueryReply`` the node waits ``handshake_QUERY_SHUTDOWN_DELAY``, then closes.
+async def test_query_reply_closes_the_connection(n2c_socket: str) -> None:
+    """After ``MsgQueryReply`` the socket closes at once, as the 11.2.4 node's does.
 
-    ConnectionHandler.hs:475-479 and Protocol/Handshake.hs:279-283 (20 s). The
-    delay is shortened here; :func:`test_query_shutdown_delay_is_haskells`
-    checks its value.
+    The handler writes ``HandshakeConnectionQuery`` and then sleeps
+    ``handshake_QUERY_SHUTDOWN_DELAY`` (ConnectionHandler.hs:475-479), but the
+    connection manager returns ``Disconnected`` for it
+    (ConnectionManager/Core.hs:903-905) and the server closes the socket
+    (Server.hs:241-248). The capture of the same proposal (row ``query``)
+    traced the connection gone 37 µs after ``Send.QueryReply``. The bound is
+    far below the 20 s delay, so a listener that held the connection fails.
     """
-    from vibe.cardano.network.handshake import server as srv
-
-    monkeypatch.setattr(srv, "HANDSHAKE_QUERY_SHUTDOWN_DELAY_S", 0.6)
     row = _BY_LABEL["query"]
     conn = await _connect(n2c_socket)
     try:
         await conn.send(0, bytes.fromhex(row["proposal_hex"]))
         assert (await conn.read_handshake(len(row["reply_hex"]) // 2)).hex() == row["reply_hex"]
-        assert not await conn.closes_within(0.2)
-        assert await conn.closes_within(2.0)
+        assert await conn.closes_within(2.0), "the listener held the version-query connection"
     finally:
         conn.close()
 
