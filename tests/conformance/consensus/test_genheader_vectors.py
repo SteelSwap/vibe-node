@@ -40,10 +40,10 @@ import functools
 import hashlib
 import json
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from fractions import Fraction
 from types import MappingProxyType
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -142,12 +142,54 @@ FROZEN_SHA256 = {
     "invalid": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
 }
 
-CONTENT, ON_DISK = read_files(OUT_DIR)
-METAS: dict[str, dict[str, Any]] = {
-    n: json.loads((OUT_DIR / f"{n}.meta.json").read_text()) for n in FILES
-}
-SAMPLES = samples_from_files(CONTENT, "samples")
-ROWS = [json.loads(line) for line in CONTENT["samples"].splitlines()]
+
+class Frozen(NamedTuple):
+    """The frozen gen-header and gen-header-crafted files, read once per module.
+
+    They are read by the module-scoped :func:`frozen` fixture, not at import:
+    every xdist worker collects every module, and read at import they held
+    about 80 MB (tracemalloc) per worker from collection to the end of the
+    session. Now they live from this module's first test to its teardown,
+    which also clears :func:`_crafted`. A missing or unreadable file still
+    fails: every test that reads it errors at fixture setup, instead of the
+    module failing collection.
+    """
+
+    content: dict[str, bytes]
+    on_disk: dict[str, bytes]
+    metas: dict[str, dict[str, Any]]
+    samples: list[Sample]
+    rows: list[dict[str, Any]]
+    crafted_content: bytes
+    crafted_on_disk: bytes
+    crafted_rows: list[dict[str, Any]]
+    crafted_meta: dict[str, Any]
+
+
+@pytest.fixture(scope="module")
+def frozen() -> Iterator[Frozen]:
+    content, on_disk = read_files(OUT_DIR)
+    metas: dict[str, dict[str, Any]] = {
+        n: json.loads((OUT_DIR / f"{n}.meta.json").read_text()) for n in FILES
+    }
+    crafted_content, crafted_on_disk, crafted_rows = genheader_crafted.read_rows()
+    crafted_meta: dict[str, Any] = json.loads(
+        (genheader_crafted.OUT_DIR / "verdicts.meta.json").read_text()
+    )
+    yield Frozen(
+        content=content,
+        on_disk=on_disk,
+        metas=metas,
+        samples=samples_from_files(content, "samples"),
+        rows=[json.loads(line) for line in content["samples"].splitlines()],
+        crafted_content=crafted_content,
+        crafted_on_disk=crafted_on_disk,
+        crafted_rows=crafted_rows,
+        crafted_meta=crafted_meta,
+    )
+    # The rebuilt crafted samples are kept for the module's cases (one fill),
+    # then released with the files.
+    _crafted.cache_clear()
 
 
 def _sha(data: bytes) -> str:
@@ -160,36 +202,36 @@ def _sha(data: bytes) -> str:
 
 
 @pytest.mark.parametrize("name", FILES)
-def test_file_matches_its_meta(name: str) -> None:
-    meta = METAS[name]
+def test_file_matches_its_meta(name: str, frozen: Frozen) -> None:
+    meta = frozen.metas[name]
     assert meta["file"] == FILENAMES[name]
-    assert _sha(CONTENT[name]) == FROZEN_SHA256[name]
-    assert meta["sha256"] == _sha(CONTENT[name])
-    assert meta["bytes"] == len(CONTENT[name])
+    assert _sha(frozen.content[name]) == FROZEN_SHA256[name]
+    assert meta["sha256"] == _sha(frozen.content[name])
+    assert meta["bytes"] == len(frozen.content[name])
     assert meta["fields"] == FIELDS[name]
     if FILENAMES[name].endswith(".gz"):
         assert meta["gzip"] == {
             "level": GZIP_LEVEL,
             "mtime": 0,
             "filename": None,
-            "sha256": _sha(ON_DISK[name]),
-            "bytes": len(ON_DISK[name]),
+            "sha256": _sha(frozen.on_disk[name]),
+            "bytes": len(frozen.on_disk[name]),
         }
         # The .gz is exactly gzip_bytes of the content: the same bytes on rewrite.
-        assert ON_DISK[name] == gzip_bytes(CONTENT[name])
+        assert frozen.on_disk[name] == gzip_bytes(frozen.content[name])
     else:
         assert "gzip" not in meta
-        assert ON_DISK[name] == CONTENT[name]
+        assert frozen.on_disk[name] == frozen.content[name]
 
 
-def test_samples_gzip_header_is_the_reproducible_one() -> None:
+def test_samples_gzip_header_is_the_reproducible_one(frozen: Frozen) -> None:
     """``1f8b 08 00 00000000 02 ff``: deflate, no FNAME, MTIME 0, level 9, OS 255."""
-    assert ON_DISK["samples"][:10] == bytes.fromhex("1f8b08000000000002ff")
+    assert frozen.on_disk["samples"][:10] == bytes.fromhex("1f8b08000000000002ff")
 
 
 @pytest.mark.parametrize("name", FILES)
-def test_meta_records_the_m7010c_pin(name: str) -> None:
-    exporter = METAS[name]["exporter"]
+def test_meta_records_the_m7010c_pin(name: str, frozen: Frozen) -> None:
+    exporter = frozen.metas[name]["exporter"]
     assert exporter["image_id"] == M7010C_PIN.manifest_digest
     assert M7010C_PIN in ledger.PINNED_IMAGES
     assert ledger.is_pinned(exporter["image_id"])
@@ -199,20 +241,20 @@ def test_meta_records_the_m7010c_pin(name: str) -> None:
     assert exporter["seeded_main"]["path"] == "infra/ledger-oracle/gen-header/seeded/Main.hs"
     assert exporter["seeded_main"]["sha256"] == _sha(SEEDED_MAIN.read_bytes())
     assert exporter["compiler"] == "ghc-9.6.7"
-    haskell = METAS[name]["haskell"]
+    haskell = frozen.metas[name]["haskell"]
     assert haskell["target"] == "cardano-node 11.2.4"
     assert haskell["package"] == "ouroboros-consensus-5.5.0.0"
     assert haskell["ouroboros_consensus_commit"] == CONSENSUS_COMMIT
     assert haskell["sources"] == dict(HASKELL_SOURCES)
 
 
-def test_generation_is_the_recorded_seeds() -> None:
+def test_generation_is_the_recorded_seeds(frozen: Frozen) -> None:
     """One batch per seed ``0, 1, ...``, ``BATCH`` headers each, the same in every meta."""
-    generation = METAS["samples"]["generation"]
-    assert all(METAS[n]["generation"] == generation for n in FILES)
+    generation = frozen.metas["samples"]["generation"]
+    assert all(frozen.metas[n]["generation"] == generation for n in FILES)
     per_mutation, batch, base_seed, seeds = parse_seeds(generation)
     assert (per_mutation, batch, base_seed) == (PER_MUTATION, BATCH, BASE_SEED)
-    assert len(CONTENT["contexts"].splitlines()) == len(seeds) == generation["batches"]
+    assert len(frozen.content["contexts"].splitlines()) == len(seeds) == generation["batches"]
     assert sum(generation["generated"].values()) == len(seeds) * batch
     assert generation["weights"] == dict(MUTATION_WEIGHTS)
     # Generation stopped at the first batch that gave every mutation enough.
@@ -224,22 +266,24 @@ def test_generation_is_the_recorded_seeds() -> None:
 # --------------------------------------------------------------------------
 
 
-def test_rows_are_haskells_valid_verdicts() -> None:
+def test_rows_are_haskells_valid_verdicts(frozen: Frozen) -> None:
     """``Valid``: NoMutation accepted, every mutation rejected with expectedError's constructor."""
-    assert len(SAMPLES) == len(ROWS) == PER_MUTATION * len(MUTATIONS)
-    assert [r["i"] for r in ROWS] == sorted({r["i"] for r in ROWS})
-    for row, sample in zip(ROWS, SAMPLES, strict=True):
+    assert len(frozen.samples) == len(frozen.rows) == PER_MUTATION * len(MUTATIONS)
+    assert [r["i"] for r in frozen.rows] == sorted({r["i"] for r in frozen.rows})
+    for row, sample in zip(frozen.rows, frozen.samples, strict=True):
         assert row["verdict"] == "Valid"
         assert row["expected_error"] == EXPECTED_ERROR[sample.mutation]
-    assert Counter(s.mutation for s in SAMPLES) == dict.fromkeys(MUTATIONS, PER_MUTATION)
-    assert METAS["samples"]["coverage"] == coverage(ROWS)
+    assert Counter(s.mutation for s in frozen.samples) == dict.fromkeys(MUTATIONS, PER_MUTATION)
+    assert frozen.metas["samples"]["coverage"] == coverage(frozen.rows)
 
 
-def test_haskell_called_no_sample_invalid() -> None:
-    assert CONTENT["invalid"] == b""
-    assert samples_from_files(CONTENT, "invalid") == []
-    assert METAS["invalid"]["coverage"] == coverage([])
-    assert METAS["contexts"]["coverage"] == {"rows": len(CONTENT["contexts"].splitlines())}
+def test_haskell_called_no_sample_invalid(frozen: Frozen) -> None:
+    assert frozen.content["invalid"] == b""
+    assert samples_from_files(frozen.content, "invalid") == []
+    assert frozen.metas["invalid"]["coverage"] == coverage([])
+    assert frozen.metas["contexts"]["coverage"] == {
+        "rows": len(frozen.content["contexts"].splitlines())
+    }
 
 
 # --------------------------------------------------------------------------
@@ -312,12 +356,12 @@ def _vibe_verdict(
     return None if err is None else type(err).__name__
 
 
-def test_vibe_derives_the_pool_keys_like_haskell() -> None:
+def test_vibe_derives_the_pool_keys_like_haskell(frozen: Frozen) -> None:
     """Each context's VRF key hash, as vibe derives it, is the one Haskell printed.
 
     Haskell: ``vrfVKeyHash`` of ``ToJSON GeneratorContext`` (Header.hs:357-361).
     """
-    for s in SAMPLES:
+    for s in frozen.samples:
         ctx = s.context
         assert hash_vrf_vkey(_vrf_vkey(ctx)) == ctx.vrf_vkey_hash
         # genContext keys the counter map by the pool's cold key hash (Header.hs:417-418);
@@ -325,7 +369,7 @@ def test_vibe_derives_the_pool_keys_like_haskell() -> None:
         assert [k for k, _ in ctx.ocert_counters] == [_cold_key_hash(ctx)]
 
 
-def test_vibe_decodes_every_header_like_haskell() -> None:
+def test_vibe_decodes_every_header_like_haskell(frozen: Frozen) -> None:
     """The m7.1.5 Praos header decoder reads all 7,000 headers Haskell's ``validate`` read.
 
     Haskell decodes each with ``decodeFullAnnotator testVersion "Header" decCBOR``
@@ -339,7 +383,7 @@ def test_vibe_decodes_every_header_like_haskell() -> None:
     ``serialize'`` wrote the body canonically, so it is the body's own bytes.
     """
     wrong = []
-    for row, s in zip(ROWS, SAMPLES, strict=True):
+    for row, s in zip(frozen.rows, frozen.samples, strict=True):
         h = decode_full_decoder(MAX_VERSION, "Header", decode_header, s.header)
         ok = (
             h.memo.original_bytes == s.header
@@ -350,21 +394,21 @@ def test_vibe_decodes_every_header_like_haskell() -> None:
         )
         if not ok:
             wrong.append((row["i"], s.mutation))
-    assert not wrong, f"{len(wrong)} of {len(ROWS)} headers, first: {wrong[:5]}"
+    assert not wrong, f"{len(wrong)} of {len(frozen.rows)} headers, first: {wrong[:5]}"
 
 
-def test_vibe_validates_the_headers_like_haskell() -> None:
+def test_vibe_validates_the_headers_like_haskell(frozen: Frozen) -> None:
     """Every frozen header gets Haskell's verdict from vibe's Praos header checks."""
     wrong = []
-    for row, sample in zip(ROWS, SAMPLES, strict=True):
+    for row, sample in zip(frozen.rows, frozen.samples, strict=True):
         ours = _vibe_verdict(sample)
         if ours != EXPECTED_ERROR[sample.mutation]:
             wrong.append((row["i"], sample.mutation, EXPECTED_ERROR[sample.mutation], ours))
-    assert not wrong, f"{len(wrong)} of {len(ROWS)} disagree, first: {wrong[:5]}"
+    assert not wrong, f"{len(wrong)} of {len(frozen.rows)} disagree, first: {wrong[:5]}"
 
 
 @pytest.mark.parametrize("mutation", MUTATIONS)
-def test_praos_checks_give_haskells_verdicts(mutation: str) -> None:
+def test_praos_checks_give_haskells_verdicts(mutation: str, frozen: Frozen) -> None:
     """The Praos KES and VRF checks (m7.3.9a) give the 1,000 headers of each mutation Haskell's verdict.
 
     The same comparison as :func:`test_vibe_validates_the_headers_like_haskell`,
@@ -374,7 +418,7 @@ def test_praos_checks_give_haskells_verdicts(mutation: str) -> None:
     """
     wrong = []
     n = 0
-    for row, sample in zip(ROWS, SAMPLES, strict=True):
+    for row, sample in zip(frozen.rows, frozen.samples, strict=True):
         if sample.mutation != mutation:
             continue
         n += 1
@@ -388,11 +432,6 @@ def test_praos_checks_give_haskells_verdicts(mutation: str) -> None:
 # --------------------------------------------------------------------------
 # Haskell's errors with their fields (m7.3.9a, gen-header-crafted)
 # --------------------------------------------------------------------------
-
-CRAFTED_CONTENT, CRAFTED_ON_DISK, CRAFTED_ROWS = genheader_crafted.read_rows()
-CRAFTED_META: dict[str, Any] = json.loads(
-    (genheader_crafted.OUT_DIR / "verdicts.meta.json").read_text()
-)
 
 _ASCII_TAB = (
     "NUL SOH STX ETX EOT ENQ ACK BEL BS HT LF VT FF CR SO SI DLE DC1 DC2 DC3 "
@@ -511,13 +550,13 @@ def test_show_bytes_is_haskells_show() -> None:
     assert decode_haskell_string(_show_bytes(data)) == data.decode("latin-1")
 
 
-def test_crafted_file_matches_its_meta() -> None:
-    meta = CRAFTED_META
+def test_crafted_file_matches_its_meta(frozen: Frozen) -> None:
+    meta = frozen.crafted_meta
     assert meta["file"] == genheader_crafted.FILENAME
-    assert meta["sha256"] == _sha(CRAFTED_CONTENT)
-    assert meta["bytes"] == len(CRAFTED_CONTENT)
-    assert meta["gzip"]["sha256"] == _sha(CRAFTED_ON_DISK)
-    assert CRAFTED_ON_DISK == gzip_bytes(CRAFTED_CONTENT)
+    assert meta["sha256"] == _sha(frozen.crafted_content)
+    assert meta["bytes"] == len(frozen.crafted_content)
+    assert meta["gzip"]["sha256"] == _sha(frozen.crafted_on_disk)
+    assert frozen.crafted_on_disk == gzip_bytes(frozen.crafted_content)
     assert meta["fields"] == genheader_crafted.FIELDS
     assert meta["exporter"]["image_id"] == M7010C_PIN.manifest_digest
     assert meta["exporter"]["pinned"] is True
@@ -526,20 +565,20 @@ def test_crafted_file_matches_its_meta() -> None:
     assert meta["source"]["sha256"] == FROZEN_SHA256["samples"]
 
 
-def test_crafted_rows_are_the_edits_of_the_frozen_samples() -> None:
+def test_crafted_rows_are_the_edits_of_the_frozen_samples(frozen: Frozen) -> None:
     """Each row is one edit of one frozen sample, in ``crafted_samples`` order.
 
     Its SHA-256 is the JSON Haskell's ``validate`` read; the coverage is recomputed.
     """
     crafted = list(genheader_crafted.crafted_samples())
-    assert len(crafted) == len(CRAFTED_ROWS) == 6 * PER_MUTATION + 18 * PER_MUTATION
-    for c, row in zip(crafted, CRAFTED_ROWS, strict=True):
+    assert len(crafted) == len(frozen.crafted_rows) == 6 * PER_MUTATION + 18 * PER_MUTATION
+    for c, row in zip(crafted, frozen.crafted_rows, strict=True):
         assert list(row) == list(genheader_crafted.FIELDS)
         assert (row["i"], row["edit"]) == (c.i, c.edit)
         assert row["sample_sha256"] == genheader_crafted.sample_sha256(c.sample)
         assert c.sample.mutation == "NoMutation"
         assert (row["verdict"] == "Valid") == (row["message"] is None)
-    assert CRAFTED_META["coverage"] == genheader_crafted._coverage(CRAFTED_ROWS)
+    assert frozen.crafted_meta["coverage"] == genheader_crafted._coverage(frozen.crafted_rows)
 
 
 @functools.cache
@@ -554,7 +593,9 @@ _CRAFTED_CASES = [("relabel", m) for m in MUTATIONS if m != "NoMutation"] + [
 
 
 @pytest.mark.parametrize(("edit", "source"), _CRAFTED_CASES, ids=lambda x: str(x))
-def test_praos_checks_give_haskells_errors_field_for_field(edit: str, source: str) -> None:
+def test_praos_checks_give_haskells_errors_field_for_field(
+    edit: str, source: str, frozen: Frozen
+) -> None:
     """The Praos checks (m7.3.9a) raise exactly the error Haskell showed, field for field.
 
     The 6,000 mutated headers relabelled ``NoMutation`` give each mutation's
@@ -567,10 +608,10 @@ def test_praos_checks_give_haskells_errors_field_for_field(edit: str, source: st
     ``m + 1`` in the counter rule, and that rule's lower bound at ``m = n + 1``.
     The per-edit tally is the meta's coverage.
     """
-    by_i = dict(zip((r["i"] for r in ROWS), SAMPLES, strict=True))
+    by_i = dict(zip((r["i"] for r in frozen.rows), frozen.samples, strict=True))
     wrong = []
     by: Counter[str] = Counter()
-    for c, row in zip(_crafted(), CRAFTED_ROWS, strict=True):
+    for c, row in zip(_crafted(), frozen.crafted_rows, strict=True):
         if c.edit != edit or by_i[c.i].mutation != source:
             continue
         err = vibe_check(c.sample, _validate_view)
@@ -581,7 +622,7 @@ def test_praos_checks_give_haskells_errors_field_for_field(edit: str, source: st
     assert by.total() == PER_MUTATION
     assert not wrong, f"{len(wrong)} of {by.total()} disagree, first: {wrong[:3]}"
     if edit != "relabel":
-        assert dict(by) == CRAFTED_META["coverage"]["by_edit"][edit]
+        assert dict(by) == frozen.crafted_meta["coverage"]["by_edit"][edit]
     else:
         # Relabelled, each mutation shows exactly the constructor expectedError requires.
         assert dict(by) == {EXPECTED_ERROR[source]: PER_MUTATION}
@@ -636,7 +677,7 @@ def _praos_setup(ctx: GeneratorContext) -> tuple[P.PraosConfig, P.TickedPraosSta
     return cfg, P.TickedPraosState(state, lv)
 
 
-def test_update_chain_dep_state_gives_haskells_verdicts() -> None:
+def test_update_chain_dep_state_gives_haskells_verdicts(frozen: Frozen) -> None:
     """``updateChainDepState`` = the KES check (on the state's counters and the ledger
     view's pool distribution), then the VRF check (on the ticked epoch nonce and
     ``praosLeaderF``), then ``reupdateChainDepState`` (Praos.hs:470-497).
@@ -646,7 +687,7 @@ def test_update_chain_dep_state_gives_haskells_verdicts() -> None:
     exactly what ``reupdate_chain_dep_state`` returns.
     """
     wrong = []
-    for row, sample in zip(ROWS, SAMPLES, strict=True):
+    for row, sample in zip(frozen.rows, frozen.samples, strict=True):
         cfg, ticked = _praos_setup(sample.context)
         header = decode_full_decoder(MAX_VERSION, "Header", decode_header, sample.header)
         view = _validate_view(header)
@@ -661,4 +702,4 @@ def test_update_chain_dep_state_gives_haskells_verdicts() -> None:
                 wrong.append((row["i"], sample.mutation, "state differs from reupdate"))
         if ours != EXPECTED_ERROR[sample.mutation]:
             wrong.append((row["i"], sample.mutation, EXPECTED_ERROR[sample.mutation], ours))
-    assert not wrong, f"{len(wrong)} of {len(ROWS)} disagree, first: {wrong[:5]}"
+    assert not wrong, f"{len(wrong)} of {len(frozen.rows)} disagree, first: {wrong[:5]}"
