@@ -36,9 +36,12 @@ lookup or traverse query of an era after the first).
 
 The era's own answer (``answerPureBlockQuery`` of the Shelley block,
 ``answerBlockQueryHFLookup``/``answerBlockQueryHFTraverse`` of
-``BlockSupportsHFLedgerQuery``) is plan module 8.13: until then the era hooks
-here raise :class:`~vibe.cardano.consensus.ledger.query.UnsupportedQuery`, so
-the connection closes instead of answering (gap entry "LocalStateQuery fails
+``BlockSupportsHFLedgerQuery``) is plan module 8.13. The traverse hook is the
+Cardano instance's since m7.8.13c
+(:mod:`vibe.cardano.consensus.hardfork.cardano.query_hf`); until their parts
+land the pure and lookup hooks raise
+:class:`~vibe.cardano.consensus.ledger.query.UnsupportedQuery`, so the
+connection closes instead of answering (gap entry "LocalStateQuery fails
 closed on the queries vibe cannot answer yet").
 
 Implementation module (plan module 8.12, part b), called by
@@ -226,8 +229,17 @@ def answer_block_query_hf_lookup(
 def answer_block_query_hf_traverse(
     era: int, cfgs: EraConfigs, query: object, forker: object
 ) -> object:
-    """``answerBlockQueryHFTraverse idx c qry forker`` (HFQ:451-452); fails closed until 8.13."""
-    raise _not_yet(era, "answerBlockQueryHFTraverse", query)
+    """``answerBlockQueryHFTraverse idx c qry forker`` (HFQ:451-452): the Cardano instance's (m7.8.13c).
+
+    :func:`vibe.cardano.consensus.hardfork.cardano.query_hf.answer_block_query_hf_traverse`
+    range-reads the forker's tables. ``cfgs`` is not forced: no traversing
+    answer reads the era's ``ExtLedgerCfg``.
+    """
+    from vibe.cardano.consensus.hardfork.cardano.query_hf import (
+        answer_block_query_hf_traverse as cardano_traverse,
+    )
+
+    return cardano_traverse(era, query, forker)
 
 
 # ---------------------------------------------------------------------------

@@ -299,25 +299,11 @@ raises = ["AssertionError"]
 note = "query-protocol-parameters/2: the server fails closed (UnsupportedQuery) on GetCurrentPParams, a Conway era query m7.8.13 answers"
 
 [[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-utxo-whole/1]"
-finding = "N2C-16"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["AssertionError"]
-note = "query-utxo-whole/1: the server fails closed (UnsupportedQuery) on GetUTxOWhole, a Conway era query m7.8.13 answers (it also needs the snapshot's UTxO tables in the test's LedgerDB)"
-
-[[divergence]]
-test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-utxo-address/1]"
-finding = "N2C-16"
-owner_branch = "m7.8.13-lsq-shelley-results"
-raises = ["AssertionError"]
-note = "query-utxo-address/1: the argument decodes since m7.1.4b; the server then fails closed (UnsupportedQuery) on GetUTxOByAddress, a Conway era query m7.8.13 answers (it also needs the snapshot's UTxO tables in the test's LedgerDB)"
-
-[[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-utxo-txin/1]"
 finding = "N2C-16"
 owner_branch = "m7.8.13-lsq-shelley-results"
 raises = ["AssertionError"]
-note = "query-utxo-txin/1: the argument decodes since m7.1.4b; the server then fails closed (UnsupportedQuery) on GetUTxOByTxIn, a Conway era query m7.8.13 answers (it also needs the snapshot's UTxO tables in the test's LedgerDB)"
+note = "query-utxo-txin/1: the argument decodes since m7.1.4b; the server then fails closed (UnsupportedQuery) on GetUTxOByTxIn, a Conway era lookup query (answerShelleyLookupQueries) m7.8.13 answers; the test's LedgerDB holds the snapshot's UTxO tables since m7.8.13c"
 
 [[divergence]]
 test_id = "tests/conformance/test_n2c_cli_vectors.py::test_lsq_session_through_vibe_server[query-stake-pools/1]"

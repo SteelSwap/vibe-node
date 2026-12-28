@@ -9,16 +9,21 @@ from __future__ import annotations
 import pytest
 
 from vibe.cardano.storage.chaindb import ChainDB
-from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.testing.chain_blocks import ZERO_HASH, add, open_volatile_db, synth_block
+from vibe.cardano.testing.chain_blocks import (
+    ZERO_HASH,
+    add,
+    open_immutable_db,
+    open_volatile_db,
+    synth_block,
+)
 
 
 @pytest.fixture
 def chain_db(tmp_path):
     """Create a ChainDB with in-memory volatile and minimal immutable/ledger."""
     vol = open_volatile_db()  # in-memory
-    imm = ImmutableDB(base_dir=tmp_path / "immutable")
+    imm = open_immutable_db(tmp_path / "immutable")
     led = LedgerDB()
     db = ChainDB(imm, vol, led, k=10)
     db.start_chain_sel_runner()

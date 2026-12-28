@@ -5,7 +5,8 @@ synopsis: Runs Haskell's ledger state queries on fixed NewEpochStates (cardano-n
 description:
   Decodes Conway NewEpochStates and query arguments with the ledger's own
   DecCBOR, runs cardano-ledger-api 1.15.0.0's Cardano.Ledger.Api.State.Query
-  functions and cardano-ledger-shelley 1.20.0.1's PoolRank.percentile' on
+  functions and cardano-ledger-shelley 1.20.0.1's PoolRank.percentile' and
+  Shelley.API.Wallet.poolsByTotalStakeFraction on
   them, and prints each answer's EncCBOR. A test oracle for vibe-node, not
   node code. See ../README.md, "State-query vectors".
 

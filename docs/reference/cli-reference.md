@@ -47,7 +47,7 @@ is an error (exit status 1), as with optparse-applicative.
 |------|---------|---------|-----------|
 | `--config FILEPATH` | `configuration/cardano/mainnet-config.json` | The node configuration, either dialect (below) | supported |
 | `--topology FILEPATH` | `configuration/cardano/mainnet-topology.json` | The peer topology | supported: read at start-up as `readTopologyFileOrError` does, after the genesis files and before the database opens (a refused file exits 1 with Haskell's text); the node dials its local roots, public roots and `bootstrapPeers` (SRV entries are skipped with a warning). See the [networking subsystem](../development/subsystems/networking.md#the-node-reads-it-m7210b-vnode-588) |
-| `--database-path FILEPATH` | `mainnet/db/` (or the config's `DatabasePath`) | One directory for all databases | supported |
+| `--database-path FILEPATH` | `mainnet/db/` (or the config's `DatabasePath`) | One directory for all databases, in the Haskell layout (`immutable/`, `volatile/`, `ledger/`, `protocolMagicId`): a Haskell node's database or a Mithril download is opened in place | supported |
 | `--immutable-database-path FILEPATH` + `--volatile-database-path FILEPATH` | | Split database directories | refused |
 | `--validate-db` | off | Validate every on-disk block at startup | refused |
 | `--socket-path FILEPATH` | none | The node-to-client socket | supported |
@@ -181,11 +181,12 @@ can be added there without touching the genesis readers.
 ### Environment variables
 
 Configuration does not come from the environment. These variables are still
-read, each by the module that owns it, until that module replaces it:
+read, each by the module that owns it, until that module replaces it.
+`VIBE_MITHRIL_SNAPSHOT_PATH` is gone since M7.2.7: `--database-path` is the
+Mithril download (a Haskell-layout database), opened in place.
 
 | Variable | Read by | Until |
 |----------|---------|-------|
-| `VIBE_MITHRIL_SNAPSHOT_PATH` | the entry point (Mithril bootstrap) | its owner's rework |
 | `VIBE_LEDGER_ORACLE_CONFIG`, `VIBE_STRICT_SYNC`, `VIBE_ERROR_LOG` | run loop and sync | their owners' rework |
 | `VIBE_LOG_FORMAT` | logging | |
 | `VIBE_TRACE_ADD_BLOCK` | the ChainDB (`1`: log every change of the selected chain, Haskell's `TraceAddBlockEvent` `AddedToCurrentChain` / `SwitchedToAFork`; read by the devnet kill-cycle harness) | the tracing port reads `TraceOptions` |

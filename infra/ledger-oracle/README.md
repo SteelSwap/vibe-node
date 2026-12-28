@@ -1629,14 +1629,17 @@ message and state.
 ## State-query vectors (m7.4.20)
 
 vibe's ledger state queries (`vibe.cardano.ledger.api.state_query`, with the
-wallet's `getNonMyopicMemberRewards` and PoolRank's query-side ranking) are
+wallet's `getNonMyopicMemberRewards`, PoolRank's query-side ranking and, since
+M7.4.20b, the wallet's `poolsByTotalStakeFraction`, which answers
+`GetStakeDistribution2`) are
 checked against what **Haskell's own query functions** answer for the same
 `NewEpochState`. `query-vectors/` (`exe:query-vectors`) links
 cardano-ledger-api 1.15.0.0 and cardano-ledger-shelley 1.20.0.1. It decodes
 each Conway `NewEpochState` and each argument with the ledger's `DecCBOR` at
 Conway's `eraProtVerHigh` (11), calls the
 `Cardano.Ledger.Api.State.Query` function named by the request (or
-`PoolRank.percentile'`), and prints the hex of the answer's `EncCBOR`.
+`PoolRank.percentile'`, or `Shelley.API.Wallet.poolsByTotalStakeFraction` with
+`maxLovelaceSupply` as its argument), and prints the hex of the answer's `EncCBOR`.
 Nothing re-implements a query: `app/Main.hs` only parses the request.
 
 - **Same build plan, no network.** `query-vectors.project` imports
@@ -1646,14 +1649,20 @@ Nothing re-implements a query: `app/Main.hs` only parses the request.
 - **The inputs are vibe's.**
   `packages/vibe-cardano/tests/ledger/api/query_vector_cases.py` builds the
   states from one seed and encodes them with vibe's `NewEpochState` codec.
-  Haskell decoding them is itself a check of that encoder. The states are 67:
+  Haskell decoding them is itself a check of that encoder. The states are 70:
   7 aimed at boundaries Haskell decides (the PV 11 change of
   `queryStakeSnapshots` with a `Word64` wrap, `updateDormantDRepExpiry` at
   `expiry + dormant == epoch` and past `Word64`, committee terms ending this
-  epoch), 30 random ones for every query, and 30 with delegating pools and
-  self-delegating owners for `getNonMyopicMemberRewards`. That makes 1,392
-  queries over 19 query functions, plus 163 `percentile'` likelihoods (empty,
-  short, over-long, extreme, and real decayed ones). No state holds proposals,
+  epoch), 30 random ones for every query, 30 with delegating pools and
+  self-delegating owners for `getNonMyopicMemberRewards`, and 3 for
+  `poolsByTotalStakeFraction` (M7.4.20b: no instant stake, pools with no stake,
+  stake to an unregistered pool). That makes 1,593 queries over 20 functions:
+  1,392 over the 19 `Query.hs` functions, and 201 of `poolsByTotalStakeFraction`
+  (every state at the default supply; the non-myopic and the 3 aimed states also
+  at supplies that put the total stake at 0, 1, the active stake and -1). There
+  are also 163 `percentile'` likelihoods (empty, short, over-long, extreme, and
+  real decayed ones). The M7.4.20b cases are appended after every earlier draw,
+  so the earlier states, requests and answers did not move. No state holds proposals,
   because encoding a `GovActionState` waits for m7.1.4.
 
 ```bash
