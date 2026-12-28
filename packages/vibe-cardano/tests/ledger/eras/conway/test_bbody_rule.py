@@ -54,13 +54,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pycardano as pc
 import pytest
 
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.binary.decoding import Version
 from vibe.cardano.consensus.blockchain_time import SlotLength
 from vibe.cardano.consensus.hardfork.history.epoch_info import FixedEpochInfo
-from vibe.cardano.core_types import TxId, TxIn
+from vibe.cardano.core_types import TxId, TxIn, TxOut
 from vibe.cardano.ledger.core.base_types import Mismatch, Network, ProtVer
 from vibe.cardano.ledger.core.plutus.ex_units import ExUnits, OrdExUnits
 from vibe.cardano.ledger.core.slot import is_overlay_slot, slot_to_epoch_boundary
@@ -313,8 +314,18 @@ def _txin(n: int, ix: int) -> TxIn:
     return TxIn(TxId(bytes([n]) * 32), ix)
 
 
-def _out(size: int | None) -> SimpleNamespace:
-    return SimpleNamespace(ref=size)
+_ADDR = pc.Address(pc.VerificationKeyHash(bytes(28)), network=pc.Network.TESTNET)
+
+
+def _out(size: int | None) -> TxOut:
+    """A wire output whose PlutusV3 reference script is ``size`` bytes (none for ``None``).
+
+    The block's own outputs reach the fold through ``txouts``/``collOuts`` as in-state
+    compact outputs; :func:`_size` reads either form.
+    """
+    if size is None:
+        return TxOut(_ADDR, 2_000_000)
+    return TxOut(_ADDR, 2_000_000, script=pc.PlutusV3Script(bytes(size)))
 
 
 def _tx(
@@ -337,7 +348,7 @@ def _tx(
 
 
 def _size(out: Any) -> int | None:
-    return out.ref
+    return conway.ref_script_original_size(out)
 
 
 PV10, PV11 = ProtVer(10, 0), ProtVer(11, 0)
