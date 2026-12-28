@@ -35,8 +35,9 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_full, decode_rec_d
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder, encode_seq
 from vibe.cardano.core_types import Credential, KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import PositiveUnitInterval, ProtVer, mk_active_slot_coeff
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.rewards import Reward, RewardSet, reward_ord
@@ -70,7 +71,7 @@ class HaskellRewardStart:
 
 
 def _bytes(f: Any, x: Any) -> bytes:
-    e = Enc(9)
+    e = Encoder(Version(9))
     f(e, x)
     return e.result()
 
@@ -85,8 +86,8 @@ def haskell_start(u: Any) -> HaskellRewardStart:
     snap, free = u.snapshot, u.pulser.free_vars
     lks = {k: tuple(v) for k, v in snap.rew_likelihoods.items()}
 
-    def enc_lk(e: Enc, lk: tuple[float, ...]) -> None:
-        e.seq(lk, lambda e, x: e.float32(x))
+    def enc_lk(e: Encoder, lk: tuple[float, ...]) -> None:
+        encode_seq(e, lambda e, x: e.encode_float(x), lk)
 
     return HaskellRewardStart(
         prot_ver=snap.rew_protocol_version,
@@ -158,7 +159,7 @@ def test_pool_reward_info_equals_haskells(v: dict) -> None:  # type: ignore[type
     assert len(ours) >= 3
     for pool_id, info in ours.items():
         assert info == hs.pool_info[pool_id], pool_id.hex()
-        e = Enc(9)
+        e = Encoder(Version(9))
         rewards.enc_pool_reward_info(e, info)
         assert e.result() == hs.pool_info_bytes[pool_id]
     # the leader rewards (collectLRs; from Babbage every pool's account is credited)
@@ -200,6 +201,6 @@ def test_likelihoods_equal_haskells_bit_for_bit(v: dict) -> None:  # type: ignor
         ours = pool_rank.likelihood(n, pool_rank.leader_probability(asc, sigma, pp.pp_d), slots)
         theirs = hs.likelihoods[pool_id]
         assert [_f32_bits(x) for x in ours] == [_f32_bits(x) for x in theirs], pool_id.hex()
-        e = Enc(9)
-        e.seq(ours, lambda e, x: e.float32(x))
+        e = Encoder(Version(9))
+        encode_seq(e, lambda e, x: e.encode_float(x), ours)
         assert e.result() == hs.likelihood_bytes[pool_id]

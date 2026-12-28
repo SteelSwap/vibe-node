@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import pytest
 
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import TxId
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import MAX_VERSION, ProtVer
 from vibe.cardano.ledger.eras.conway.governance.procedures import (
     GovActionId,
@@ -83,7 +84,7 @@ def test_failure_tags_follow_the_constructor_order() -> None:
 
 
 def _enc(f: object) -> bytes:
-    e = Enc(11)
+    e = Encoder(Version(11))
     gov.enc_conway_gov_pred_failure(e, f)  # type: ignore[arg-type]
     return e.result()
 

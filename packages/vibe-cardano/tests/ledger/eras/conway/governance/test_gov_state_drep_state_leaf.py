@@ -24,7 +24,7 @@ import pytest
 
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.binary.decoding import Version
-from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.ledger.core.coin import CompactCoin
 from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
 from vibe.cardano.ledger.eras.conway.governance import _wire
@@ -102,7 +102,7 @@ def test_the_vectors_exercise_the_leaf() -> None:
 
 def _leaf_round_trip(s: DRepState) -> bytes:
     data = _wire.enc_drep_state(s)
-    e = Enc(9)
+    e = Encoder(Version(9))
     vstate.enc_drep_state(e, s)
     assert data == e.result()
     assert decode_full(CONWAY_VERSION, "DRepState", _wire.dec_drep_state, data) == s

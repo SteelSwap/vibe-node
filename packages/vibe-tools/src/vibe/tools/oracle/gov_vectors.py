@@ -615,7 +615,8 @@ def tx_body(case: dict[str, Any], pv: int) -> bytes:
     """``[inputs, outputs, fee, 19: votes, 20: proposals]`` spending the funding output
     (Conway TxBody.hs:600-616; field 20 is an ``OSet``: tag 258 then the list).
     """
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
     from vibe.cardano.ledger.eras.conway.governance import _wire
 
     props, vps = signal(case, pv)
@@ -623,40 +624,54 @@ def tx_body(case: dict[str, Any], pv: int) -> bytes:
     # proposal says (Conway TxBody.hs:382-390).
     change = FUNDS - FEE - GOV_DEPOSIT * len(props)
     n = 3 + (1 if vps.procedures else 0) + (1 if props else 0)
-    b = Enc(11)
-    b.map_len(n)
-    b.word(0), b.tag(258), b.list_len(1), b.list_len(2), b.bytes_(FUND_TXID), b.word(0)
-    b.word(1), b.list_len(1), b.list_len(2), b.bytes_(pay_address()), b.word(change)
-    b.word(2), b.word(FEE)
+    b = Encoder(Version(11))
+    b.encode_map_len(n)
+    (
+        b.encode_word(0),
+        b.encode_tag(258),
+        b.encode_list_len(1),
+        b.encode_list_len(2),
+        b.encode_bytes(FUND_TXID),
+        b.encode_word(0),
+    )
+    (
+        b.encode_word(1),
+        b.encode_list_len(1),
+        b.encode_list_len(2),
+        b.encode_bytes(pay_address()),
+        b.encode_word(change),
+    )
+    b.encode_word(2), b.encode_word(FEE)
     if vps.procedures:
-        b.word(19), b.raw(_wire.enc_voting_procedures(vps))
+        b.encode_word(19), b.encode_pre_encoded(_wire.enc_voting_procedures(vps))
     if props:
-        b.word(20), b.tag(258), b.list_len(len(props))
+        b.encode_word(20), b.encode_tag(258), b.encode_list_len(len(props))
         for p in props:
-            b.raw(_wire.enc_proposal_procedure(p))
+            b.encode_pre_encoded(_wire.enc_proposal_procedure(p))
     return b.result()
 
 
 def build_tx(case: dict[str, Any], pv: int) -> bytes:
     """``[body, {0: vkey witnesses, 1: native scripts}, true, null]``."""
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
 
     body = tx_body(case, pv)
     txid = hashlib.blake2b(body, digest_size=32).digest()
     names = _signers(case)
     scripts = _scripts(signal(case, pv)[0])
-    t = Enc(11)
-    t.list_len(4)
-    t.raw(body)
-    t.map_len(2 if scripts else 1)
-    t.word(0), t.tag(258), t.list_len(len(names))
+    t = Encoder(Version(11))
+    t.encode_list_len(4)
+    t.encode_pre_encoded(body)
+    t.encode_map_len(2 if scripts else 1)
+    t.encode_word(0), t.encode_tag(258), t.encode_list_len(len(names))
     for n in names:
-        t.list_len(2), t.bytes_(vkey(n)), t.bytes_(sign(n, txid))
+        t.encode_list_len(2), t.encode_bytes(vkey(n)), t.encode_bytes(sign(n, txid))
     if scripts:
-        t.word(1), t.tag(258), t.list_len(len(scripts))
+        t.encode_word(1), t.encode_tag(258), t.encode_list_len(len(scripts))
         for s in scripts:
-            t.raw(s)
-    t.bool_(True), t.null()
+            t.encode_pre_encoded(s)
+    t.encode_bool(True), t.encode_null()
     return t.result()
 
 

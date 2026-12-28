@@ -355,7 +355,8 @@ def generate(path: Path, n_accounts: int) -> dict[str, int]:
     """Encode the four components to ``path`` (CBOR list of 4, version 9)."""
     import dataclasses
 
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
     from vibe.cardano.ledger.core.coin import CompactCoin
     from vibe.cardano.ledger.core.credential import (
         credential_hash,
@@ -417,8 +418,8 @@ def generate(path: Path, n_accounts: int) -> dict[str, int]:
             for c, s in zip(drep_creds, dsets, strict=True)
         },
     )
-    e = Enc(9)
-    e.list_len(4)
+    e = Encoder(Version(9))
+    e.encode_list_len(4)
     enc_conway_accounts(e, ConwayAccounts(accounts))
     enc_conway_instant_stake(e, ConwayInstantStake(stake))
     enc_vstate(e, vstate)

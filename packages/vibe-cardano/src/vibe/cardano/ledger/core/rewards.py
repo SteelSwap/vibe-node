@@ -32,8 +32,8 @@ from vibe.cardano.binary.decoder import (
     decode_set,
     decode_set_like_enforce_no_duplicates,
 )
+from vibe.cardano.binary.encoder import Encoder, encode_set
 from vibe.cardano.core_types import KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import Coin
 
 __all__ = [
@@ -108,9 +108,9 @@ def reward_set_union(left: RewardSet, right: RewardSet) -> RewardSet:
     return tuple(by_key[k] for k in sorted(by_key))
 
 
-def enc_reward_type(e: Enc, t: RewardType) -> None:
+def enc_reward_type(e: Encoder, t: RewardType) -> None:
     """``EncCBOR RewardType``: ``encodeWord 0`` / ``encodeWord 1`` (Rewards.hs:50-52)."""
-    e.word(int(t))
+    e.encode_word(int(t))
 
 
 def dec_reward_type(d: VersionedDecoder) -> RewardType:
@@ -123,12 +123,12 @@ def dec_reward_type(d: VersionedDecoder) -> RewardType:
     invalid_key(w, "RewardType")
 
 
-def enc_reward(e: Enc, r: Reward) -> None:
+def enc_reward(e: Encoder, r: Reward) -> None:
     """``encode $ Rec Reward !> To rt !> To pool !> To c``: a 3-element list (:89-91)."""
-    e.list_len(3)
+    e.encode_list_len(3)
     enc_reward_type(e, r.reward_type)
-    e.bytes_(r.reward_pool)
-    e.integer(r.reward_amount.un_coin)
+    e.encode_bytes(r.reward_pool)
+    e.encode_integer(r.reward_amount.un_coin)
 
 
 def dec_reward(d: VersionedDecoder) -> Reward:
@@ -142,12 +142,12 @@ def dec_reward(d: VersionedDecoder) -> Reward:
     return decode_rec_d(d, 3, body)
 
 
-def enc_reward_set(e: Enc, rs: RewardSet) -> None:
+def enc_reward_set(e: Encoder, rs: RewardSet) -> None:
     """``EncCBOR (Set Reward)``: ``encodeSet`` in ascending :func:`reward_ord`.
 
-    Tag 258 from version 9 (``Enc.set_``, Encoder.hs ``encodeSet``).
+    Tag 258 from version 9 (``encode_set``, Encoder.hs ``encodeSet``).
     """
-    e.set_(rs, enc_reward, key=reward_ord)
+    encode_set(e, enc_reward, rs, key=reward_ord)
 
 
 def _finalize_reward_set(items: list[Reward]) -> tuple[int, RewardSet]:

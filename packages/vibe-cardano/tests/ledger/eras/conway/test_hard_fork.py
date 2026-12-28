@@ -20,9 +20,9 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_full
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.binary.reader import CborReader
 from vibe.cardano.core_types import ScriptHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import ProtVer, unsafe_non_zero
 from vibe.cardano.ledger.core.coin import CompactCoin
 from vibe.cardano.ledger.core.credential import credential_hash, script_hash_obj
@@ -505,7 +505,7 @@ def _typed_with_versions(nes: Any, raw_gov: bytes | None = None) -> Any:
 
 
 def _enc(fn: Any, v: Any) -> bytes:
-    e = Enc(CONWAY.version)
+    e = Encoder(CONWAY.version)
     fn(e, v)
     return e.result()
 

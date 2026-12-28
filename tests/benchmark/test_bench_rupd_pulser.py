@@ -36,8 +36,9 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import ProtVer, unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import key_hash_obj
@@ -72,7 +73,7 @@ def synthetic(n: int) -> bytes:
     snap = RewardSnapShot(Coin(0), pv, NonMyopic({}, Coin(0)), Coin(1), Coin(1), Coin(0), {}, {})
     free = FreeVars(frozenset(creds), Coin(10**15), pv, {})
     u = Pulsing(snap, RewardPulser(pulse_size(n, K), free, balance, RewardAns({}, {})))
-    e = Enc(9)
+    e = Encoder(Version(9))
     enc_pulsing_rew_update(e, u)
     return e.result()
 
@@ -102,7 +103,7 @@ def measure(n: int) -> dict[str, int]:
             lambda: dec_pulsing_rew_update(VersionedDecoder(raw, 9), Interns(store))
         )
         assert len(stored.pulser.balance) == n
-        e = Enc(9)
+        e = Encoder(Version(9))
         enc_pulsing_rew_update(e, stored)
         assert e.result() == raw  # the same bytes back, streamed from the store
         pulsed, pulse_kept, pulse_peak = _traced(partial(pulse_step, stored))

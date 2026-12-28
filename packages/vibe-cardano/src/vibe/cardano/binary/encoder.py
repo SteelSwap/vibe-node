@@ -50,7 +50,7 @@ import io
 import ipaddress
 import math
 import struct
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from typing import Any, Protocol, TypeVar, runtime_checkable
 
@@ -62,6 +62,8 @@ from vibe.cardano.binary.term import Term, TermKind
 __all__ = [
     "LENGTH_THRESHOLD",
     "SET_TAG",
+    "OrderedMap",
+    "OrderedSet",
     "EncCBOR",
     "Encoder",
     "Encoding",
@@ -74,6 +76,7 @@ __all__ = [
     "encode_ipv6",
     "encode_list",
     "encode_map",
+    "encode_map_ascending",
     "encode_maybe",
     "encode_nested_cbor",
     "encode_nested_cbor_bytes",
@@ -594,6 +597,36 @@ def encode_foldable_map_encoder(
 # ---------------------------------------------------------------------------
 
 
+class OrderedMap(Protocol[K, V]):
+    """A map that scans its entries in the ascending order of its own ``key_order``.
+
+    ``vibe.cardano.ledger.core.state.state_map.StateMap`` is one: a ledger map a
+    disk store may hold. ``encode_map`` streams it when asked for that order.
+    """
+
+    @property
+    def key_order(self) -> Callable[[K], Any]: ...
+
+    def ordered_items(self) -> Iterator[tuple[K, V]]: ...
+
+    def __len__(self) -> int: ...
+
+
+class OrderedSet(Protocol[A]):
+    """A set that scans its elements in the ascending order of its own ``key_order``.
+
+    ``vibe.cardano.ledger.core.state.state_map.StateSet`` is one (a delegator set
+    a store holds). ``encode_set`` streams it when asked for that order.
+    """
+
+    @property
+    def key_order(self) -> Callable[[A], Any]: ...
+
+    def ordered(self) -> Iterator[A]: ...
+
+    def __len__(self) -> int: ...
+
+
 def _sorted_items(m: Mapping[K, V] | Iterable[tuple[K, V]], key: Callable[[K], Any] | None):
     items = list(m.items()) if isinstance(m, Mapping) else list(m)
     if key is None:
@@ -616,7 +649,17 @@ def encode_map(
     the Haskell ``Ord`` of the keys when Python's own order differs.
 
     Haskell: ``encodeMap`` (Encoder.hs:444-456).
+
+    A map that already scans in ``key`` order (an ``OrderedMap`` whose
+    ``key_order`` is ``key``, such as a ledger ``StateMap`` a store holds) is
+    streamed with ``encode_map_ascending`` instead of being collected and
+    sorted: ``Map.foldMapWithKey`` walks the map in ascending order without
+    copying it (Encoder.hs:397-408).
     """
+    if key is not None and getattr(m, "key_order", None) is key:
+        om: OrderedMap[K, V] = m  # type: ignore[assignment]
+        encode_map_ascending(e, enc_k, enc_v, len(om), om.ordered_items())
+        return
     items = _sorted_items(m, key)
 
     def contents(e: Encoder) -> None:
@@ -635,6 +678,39 @@ encode_vmap = encode_map
 """Haskell: ``encodeVMap`` (Encoder.hs:461-474), the same rule as ``encodeMap``."""
 
 
+def encode_map_ascending(
+    e: Encoder,
+    enc_k: Callable[[Encoder, K], None],
+    enc_v: Callable[[Encoder, V], None],
+    n: int,
+    items: Iterable[tuple[K, V]],
+) -> None:
+    """``encodeMap`` of ``n`` entries that ``items`` yields already in ascending ``Ord``.
+
+    Streams ``items`` (a ledger table is never collected into a list) under the
+    same length rule as ``encode_map``. Fails if ``items`` yields a different
+    number of entries than ``n``, the size the header was written with.
+
+    Haskell: ``encodeMap`` (Encoder.hs:397-408): ``Map.size`` heads the map and
+    ``Map.foldMapWithKey`` writes the entries in ascending key order.
+    """
+
+    def contents(e: Encoder) -> None:
+        count = 0
+        for k, v in items:
+            enc_k(e, k)
+            enc_v(e, v)
+            count += 1
+        if count != n:
+            raise ValueError(f"encode_map_ascending: header says {n} entries, got {count}")
+
+    if e.version >= _V2:
+        variable_map_len_encoding(e, n, contents)
+    else:
+        e.encode_map_len(n)
+        contents(e)
+
+
 def encode_set(
     e: Encoder,
     enc: Callable[[Encoder, A], None],
@@ -647,18 +723,39 @@ def encode_set(
     variable rule, no tag. From 9: tag 258 and the variable rule.
 
     Haskell: ``encodeSet`` (Encoder.hs:503-514).
+
+    A set that already scans in ``key`` order (an ``OrderedSet`` whose
+    ``key_order`` is ``key``, such as a ledger ``StateSet`` a store holds) is
+    streamed instead of being sorted, as ``foldMap'`` walks a ``Set`` in
+    ascending order (Encoder.hs:479-491); it fails if the scan yields a
+    different number of elements than the set's size.
     """
-    items = sorted(xs, key=key)  # type: ignore[arg-type]
-    contents = _each(enc, items)
+    if key is not None and getattr(xs, "key_order", None) is key:
+        os_: OrderedSet[A] = xs  # type: ignore[assignment]
+        n = len(os_)
+        scan = os_.ordered()
+
+        def contents(e: Encoder) -> None:
+            count = 0
+            for x in scan:
+                enc(e, x)
+                count += 1
+            if count != n:
+                raise ValueError(f"encode_set: header says {n} elements, got {count}")
+
+    else:
+        items = sorted(xs, key=key)  # type: ignore[arg-type]
+        n = len(items)
+        contents = _each(enc, items)
     v = e.version
     if v >= _V9:
         e.encode_tag(SET_TAG)
-        variable_list_len_encoding(e, len(items), contents)
+        variable_list_len_encoding(e, n, contents)
     elif v >= _V2:
-        variable_list_len_encoding(e, len(items), contents)
+        variable_list_len_encoding(e, n, contents)
     else:
         e.encode_tag(SET_TAG)
-        e.encode_list_len(len(items))
+        e.encode_list_len(n)
         contents(e)
 
 

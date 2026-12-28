@@ -995,12 +995,12 @@ def ledger_digests(st: LedgerSinkState) -> dict[str, str]:
     ``utxo``; the others locate a difference. Haskell: infra/ledger-oracle
     ``digestsOp``/``digestNes``/``chainDepBytes``.
     """
+    from vibe.cardano.binary.encoder import Encoder
     from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
     from vibe.cardano.consensus.ledger.snapshot import encode_ext_ledger_state_file
     from vibe.cardano.consensus.protocol.praos import encode_praos_state
     from vibe.cardano.consensus.shelley.ledger import era_codec
     from vibe.cardano.consensus.shelley.snapshot_codec import with_typed_gov_state
-    from vibe.cardano.ledger.core._encoder import Enc
     from vibe.cardano.ledger.core.state_codec import enc_pool_distr
     from vibe.cardano.ledger.eras.conway.governance._wire import enc_pparams
     from vibe.cardano.ledger.eras.conway.governance.state import encode_conway_gov_state
@@ -1019,7 +1019,7 @@ def ledger_digests(st: LedgerSinkState) -> dict[str, str]:
         gov = typed.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
         out["gov_state"] = _sha(encode_conway_gov_state(gov))
         out["pparams"] = _sha(enc_pparams(gov.cgs_cur_pparams))
-    e = Enc(version)
+    e = Encoder(version)
     enc_pool_distr(e, nes.nes_pd)
     out["pool_distr"] = _sha(e.result())
     out["praos_state"] = _sha(

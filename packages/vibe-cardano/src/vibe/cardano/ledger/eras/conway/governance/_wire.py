@@ -65,7 +65,6 @@ from vibe.cardano.binary.encoder import (
     variable_map_len_encoding,
 )
 from vibe.cardano.core_types import Credential, KeyHash, ScriptHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import (
     KEY_HASH_TAG,
@@ -345,7 +344,7 @@ def enc_drep_state(state: DRepState) -> bytes:
     """
     from vibe.cardano.ledger.eras.conway.state import vstate
 
-    e = Enc(int(_CONWAY_VERSION))
+    e = Encoder(Version(_CONWAY_VERSION))
     vstate.enc_drep_state(e, state)
     return e.result()
 

@@ -47,6 +47,7 @@ from typing import Any
 import cbor2
 import pytest
 
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.consensus import forecast as fc
 from vibe.cardano.consensus.hardfork.cardano.node import cardano_ledger_config
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
@@ -57,7 +58,6 @@ from vibe.cardano.consensus.hardfork.combinator.ledger import hard_fork_summary
 from vibe.cardano.consensus.hardfork.history.epoch_info import summary_to_epoch_info
 from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
 from vibe.cardano.consensus.protocol.praos import PraosLedgerView
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.state_codec import enc_pool_distr
 from vibe.cardano.ledger.eras.conway.rules import tickf as tickf_mod
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
@@ -279,7 +279,7 @@ def _next_epoch_forecasts_are(row: dict[str, Any], state: Any, want: bytes) -> i
     for slot in range(first, max_for):
         view = f.forecast_for(slot)
         assert _ours(view) == pools, slot
-        e = Enc(CONWAY_VERSION)
+        e = Encoder(CONWAY_VERSION)
         enc_pool_distr(e, view.plv_pool_distr)
         assert e.result() == want, slot
     return max_for - first
@@ -319,7 +319,7 @@ def test_future_forecast_in_the_next_epoch_is_haskells_post_boundary_pool_distr(
     assert held is not None and held.era == CONWAY
     nes = held.state.shelley_ledger_state
     assert isinstance(nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state, UndecodedGovState)
-    e = Enc(CONWAY_VERSION)
+    e = Encoder(CONWAY_VERSION)
     enc_pool_distr(e, nes.nes_pd)
     assert e.result() != want  # the pre-boundary nesPd is not the answer
     assert _next_epoch_forecasts_are(row, held.state, want) >= 100
