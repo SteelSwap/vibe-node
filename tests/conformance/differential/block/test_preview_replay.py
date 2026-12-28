@@ -248,9 +248,13 @@ def replay(
             got["ext_ledger_state_sha256"] = hashlib.sha256(
                 encode_ext_ledger_state_file(st.ext)
             ).hexdigest()
-            got["utxo_sha256"] = utxo.hexdigest()
-            got["epoch"] = st.ext.ledger_state.current.current_state.shelley_ledger_state.nes_el
             out.digested += 1
+        # An ``--ext-digest`` freeze has the ExtLedgerState digest on every block
+        # and the UTxO digest and epoch on the scheduled ones only.
+        if "utxo_sha256" in row:
+            got["utxo_sha256"] = utxo.hexdigest()
+        if "epoch" in row:
+            got["epoch"] = st.ext.ledger_state.current.current_state.shelley_ledger_state.nes_el
         if "nes_sha256" in row:
             got["nes_sha256"] = _nes_sha256(st)
             out.nes_checked += 1
