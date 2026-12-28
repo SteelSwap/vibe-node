@@ -8,6 +8,9 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-28 — A watcher's first read waits like Haskell's](2026-12-28-m7-8-16e-watcher-first-read.md)** (M7.8.16e, VNODE-660)
+    - `runWatcher`'s first read for `wInitial = Nothing` no longer gives up after 1000 wake-ups; the ChainDB's LedgerDB watcher starts from `Nothing`, as Haskell's
+    - 1,100 wakes of the first read pass, and kill the watcher on the old code
 - **[2026-12-28 — A held view, waited for, not slept for](2026-12-28-m7-8-15b-forge-loop-deflake.md)** (M7.8.15b, VNODE-579)
     - The load flake of `test_forge_loop_forges_again_once_a_view_is_held` was its start race: the loop forged on the held view before the test removed it
     - The kernel holds no view from the first slot; the test waits on the loop's `TraceNoLedgerView` and then its forged block's trace

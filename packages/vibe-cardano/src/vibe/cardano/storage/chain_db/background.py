@@ -521,21 +521,9 @@ def dump_gc_schedule(tx: stm.Transaction, gc_schedule: GcSchedule) -> list[Sched
 # ---------------------------------------------------------------------------
 
 
-class _NoSlotYet:
-    """The watcher's initial fingerprint: equal to no slot (see :func:`ledger_db_task_watcher`)."""
-
-    __slots__ = ()
-
-    def __repr__(self) -> str:
-        return "NoSlotYet"
-
-
-_NO_SLOT_YET = _NoSlotYet()
-
-
 def ledger_db_task_watcher(
     cdb: ChainDbEnv[Any, Any], trigger: LedgerDbTasksTrigger
-) -> Watcher[int, Any]:
+) -> Watcher[int, int]:
     """Run the LedgerDB's maintenance whenever the trigger's slot changes.
 
     The reader blocks until the trigger is not ``Origin``
@@ -543,11 +531,8 @@ def ledger_db_task_watcher(
     (``tryTakeSnapshot``, which only hands a request to the snapshot runner)
     and then garbage-collects its states older than the slot.
 
-    ``w_initial`` is a fingerprint no slot equals instead of Haskell's
-    ``Nothing``: both notify the first slot as soon as there is one, but
-    ``vibe.core.resource_registry``'s first read for ``Nothing`` gives up
-    after ``atomically``'s default 1000 retries, while its change loop waits
-    without bound.
+    ``w_initial`` is ``None`` (Haskell's ``Nothing``): the first read waits
+    without bound for a slot and notifies it (``runWatcher``, STM.hs:132-136).
 
     Haskell: ``ledgerDbTaskWatcher`` (Background.hs:321-341), ``wFingerprint = id``.
     """
@@ -564,7 +549,7 @@ def ledger_db_task_watcher(
         ldb.garbage_collect(slot_no)
 
     return Watcher(
-        w_fingerprint=lambda slot: slot, w_initial=_NO_SLOT_YET, w_notify=notify, w_reader=reader
+        w_fingerprint=lambda slot: slot, w_initial=None, w_notify=notify, w_reader=reader
     )
 
 
