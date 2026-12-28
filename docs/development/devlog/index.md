@@ -16,6 +16,9 @@ Each entry is organized by phase, with specific module and work item details.
     - `restore_snapshot_into_store`: `loadSnapshot`'s checks and failures, one fresh load of the state's maps, the streamed `utxo` table and the label
     - `sqlite_take_snapshot` writes a store version back; db-analyser 11.2.4's ten snapshots round-trip byte for byte
     - Every damage case answers as `load_snapshot` and leaves the store unchanged; no UTxO `dict` on the way
+- **[2026-12-28 — Peer sharing refuses a 2^63 list length at its head](2026-12-28-m7-7-5d-peer-sharing-list-len-bound.md)** (M7.7.5d, NET-16, VNODE-653)
+    - The decoder-framed peer-sharing check took any `Word64` list length; cborg reads it into an `Int` and fails above 2^63-1 at the head (oracle row `list-len-too-big`)
+    - The message, peer-list and address lengths now carry the bound: a bare `9b 80 ..` is a `DecoderFailure` at once instead of a wait
 - **[2026-12-27 — The mux tests wait in turns, not seconds](2026-12-27-m7-7-2b-mux-test-turns.md)** (M7.7.2b, VNODE-760)
     - A CI load flake of the full-duplex mux test, traced to its 1 s wall-clock wait, not to the mux: a stall before the muxer's step lets the expired timer cancel a waiter whose segment is already queued
     - The 56 waits in the mux tests are now bounded in event-loop turns; 0 failures in 50 loaded runs; an injected stall fails the old test 3 of 3

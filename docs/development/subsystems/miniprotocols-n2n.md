@@ -423,6 +423,14 @@ heads with no item structure, each sent once to the prefix check, the message
 ending at the check's last head. Keep-alive and every other protocol keep item
 framing, which is the same thing for a decoder that checks its lengths.
 
+The check holds every list length to cborg's `Int` bound, as the full decoder
+does (M7.7.5d, NET-16): cborg reads a length into an `Int`, so a `9b` head above
+2^63-1 is `DeserialiseFailure "expected list len"` at the head (the 11.2.4
+oracle row `list-len-too-big`). Because the check decides where a message ends,
+a bare `9b 80 00 00 00 00 00 00 00` in `StIdle`, or a peer list or address of
+that length in `StBusy`, is a `DecoderFailure` as soon as it arrives instead of
+a wait for the rest of a message Haskell has already refused.
+
 ```mermaid
 flowchart LR
     A["chunk from the mux"] --> B["CborHeadStream:<br/>next head"]
