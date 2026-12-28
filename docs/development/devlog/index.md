@@ -8,6 +8,10 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-28 — The kill checker opens the copy as the node does](2026-12-28-m7-2-6c-killcheck-parent-of.md)** (M7.2.6c, VNODE-698)
+    - The copy's VolatileDB opens with `ValidateAll`, the ImmutableDB with the node's chunk size, both with the Byron genesis's codec and `BlockConfig`
+    - `parent_of` reads the ImmutableDB copy when a block's VolatileDB file is gone, so #218's unlinked restarts can join
+    - Checked on Haskell-written preview and preprod fixtures; seven planted mutants each fail a test
 - **[2026-12-28 — The whole UTxO, a chunk at a time, off the event loop](2026-12-28-m7-8-13c-lsq-traverse-worker.md)** (M7.8.13c, VNODE-556)
     - `GetUTxOWhole`, `GetUTxOByAddress` and `GetCBOR` of either: Haskell's range-read loop through the forker, `anachrony` for an earlier era
     - Answered in a worker thread of the run's registry; the worker ends before the forker closes when the connection drops

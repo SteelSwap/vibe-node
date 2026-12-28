@@ -120,6 +120,7 @@ nav:
       - "2026-12-25 — M7.2.7b: the ImmutableDB cutover lands": development/devlog/2026-12-25-imm-cutover-on-main.md
       - "2026-12-25 — M7.8.10b: LocalTxSubmission goes live on the N2C socket": development/devlog/2026-12-25-m7-8-10b-lts-wiring.md
       - "2026-12-26 — M7.6.4d: when the LedgerDB asks for a snapshot": development/devlog/2026-12-26-m7-6-4d-snapshot-policy.md
+      - "2026-12-28 — M7.2.6c: the kill checker opens the copy as the node does": development/devlog/2026-12-28-m7-2-6c-killcheck-parent-of.md
       - "2026-12-28 — M7.8.16d: the store's lock tests on RAM": development/devlog/2026-12-28-m7-8-16d-store-tests-on-ram.md
       - "2026-12-26 — M7.8.16c: the in-flight exception": development/devlog/2026-12-26-m7-8-16c-in-flight-exception.md
       - "2026-12-28 — M7.8.13c: the whole UTxO, off the event loop": development/devlog/2026-12-28-m7-8-13c-lsq-traverse-worker.md
