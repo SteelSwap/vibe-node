@@ -1793,6 +1793,14 @@ sidecar `<project>-sdupcap`.
 | `VIBE_SERVICE`, `HS_SERVICE`, `SKIP_SERVICE` | `vibe-relay`, `haskell-node-1`, `haskell-node-2` | the checked sender, the receiver whose namespace is captured, and the peer whose traffic is left out |
 | `PEER_PORT` | 3001 | the receiver's N2N port |
 | `REQUIRE_FULL_SDU` | 1 | with 0, a capture with no 12,288-byte SDU passes, and the count is still reported |
+| `FROM_STEP` | | with `--judge`: judge the `sdu.pcap` of that earlier battery step's folder (`$BATTERY_DIR/NN-<name>/`) and write only this step's verdict; void if there is none |
+| `JOIN_MID_STREAM` | 0 | with 1, also judge connections that were open before the capture started, each from the first offset at which 8 SDUs in a row have N2N headers. A connection longer than one SDU with no such start makes the step void |
+
+In N1, M7.7.2 part 1 is judged on the tx-load capture, which has real
+transaction traffic: the `JUDGE=mp4` step beside the load takes the capture,
+and a later step runs `sdu_pcap.sh --judge` with `FROM_STEP=<that step>` and
+`JOIN_MID_STREAM=1`, because vibe's connections have been up since the soak.
+The judge is still void, not pass, when no SDU of 12,288 bytes appears.
 
 The capture keeps `tcp port 3001 and not host <haskell-node-2>`. The judge is
 `tests/conformance/network_oracle/pcap_sdus.py --src-host <vibe-relay>
