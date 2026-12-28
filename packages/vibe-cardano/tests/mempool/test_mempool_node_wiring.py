@@ -476,7 +476,10 @@ def test_tx_monitor_acquire_waits_off_the_loop_while_the_state_is_held() -> None
             await asyncio.to_thread(_wait, lambda: len(waiting()) == 1)
         finally:
             await ltm.close()
-        assert waiting() == []
+        # The cancel waits at most THREAD_CANCEL_GRACE_S for the thread
+        # (call_in_registry_thread), so on a loaded machine it can still be
+        # unwinding when close returns: it must end, bounded, not instantly.
+        await asyncio.to_thread(_wait, lambda: waiting() == [])
         atomically(lambda t: put_tmvar(t, var, held))
         return reply, ticks
 
