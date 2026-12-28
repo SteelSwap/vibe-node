@@ -39,6 +39,10 @@
 # The judge runs in TESTS_IMAGE (vibe-devnet-tests:${VIBE_DEVNET_IMAGE_TAG:-local},
 # --network none, as the calling user), so --judge also calls docker in this
 # mode; its report is mp4.json.
+#
+# Whatever ends the run before a verdict (a failed image build or docker run,
+# a judge crash, a signal) stops the sidecar and leaves a void summary "setup
+# error: exit N before a verdict" with exit 2, as the battery interface wants.
 set -euo pipefail
 : "${PROJECT:?run through infra/devnet/devnet-run or scripts/battery.sh}" "${DEVNET_LOG_DIR:?}"
 PROJ="${COMPOSE_PROJECT_NAME:-$PROJECT}"
@@ -51,8 +55,27 @@ case "$JUDGE" in sdu | mp4) ;; *) echo "JUDGE must be sdu or mp4" >&2; exit 2 ;;
 case "$PROJ" in vibe-devnet-*) ;; *) echo "PROJECT must start with vibe-devnet-" >&2; exit 2 ;; esac
 mkdir -p "$DEVNET_LOG_DIR"
 LOG="$(cd "$DEVNET_LOG_DIR" && pwd)"
-PCAP="$LOG/sdu.pcap" HOSTS="$LOG/sdu_hosts.env"
+PCAP="$LOG/sdu.pcap" HOSTS="$LOG/sdu_hosts.env" SIDECAR_UP=""
 cd "$(dirname "$0")/../../.."
+# A summary from an earlier run of this folder (e.g. --capture-only before
+# --judge) must not stand in for this run's verdict.
+rm -f -- "$LOG/summary.json"
+
+on_exit() {  # stop the sidecar; no summary yet means a setup error: void, exit 2
+    local rc=$?
+    trap - EXIT
+    [ -z "$SIDECAR_UP" ] || docker stop -t 2 "$SIDECAR" >/dev/null 2>&1 || true
+    if [ ! -s "$LOG/summary.json" ]; then
+        python3 -c 'import json,sys; json.dump({"verdict": "void", "reason": sys.argv[2]}, open(sys.argv[1], "w"))' \
+            "$LOG/summary.json" "setup error: exit $rc before a verdict" || true
+        echo "void: setup error: exit $rc before a verdict"
+        exit 2
+    fi
+    exit "$rc"
+}
+trap on_exit EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 
 summary() {  # verdict reason exit
     python3 -c 'import json,sys; json.dump({"verdict": sys.argv[2], "reason": sys.argv[3]}, open(sys.argv[1], "w"))' \
@@ -99,7 +122,7 @@ capture() {
     [ -n "$hs" ] || summary void "$HS_SERVICE has no address on the default network" 2
     [ -z "$skip" ] || filter="$filter and not host $skip"
     build_image
-    trap 'docker stop -t 2 "$SIDECAR" >/dev/null 2>&1 || true' EXIT
+    SIDECAR_UP=1
     docker run -d --rm --name "$SIDECAR" --network "container:$cid" \
         --cap-add NET_RAW --cap-add NET_ADMIN -v "$LOG:/out" "$IMAGE" \
         tcpdump -Z root -i any -U -w /out/sdu.pcap "$filter" >/dev/null
@@ -116,7 +139,9 @@ capture() {
             || summary void "the tcpdump sidecar exited early" 2
         sleep "${POLL_S:-10}"
     done
-    docker stop -t 2 "$SIDECAR" >/dev/null
+    # --rm: a sidecar that exited during the last sleep is already gone.
+    docker stop -t 2 "$SIDECAR" >/dev/null 2>&1 || true
+    SIDECAR_UP=""
     mark CAPTURE_END
     [ -n "$vibe" ] || vibe="$(addr_of "$VIBE_SERVICE")"
     [ -n "$vibe" ] || summary void "$VIBE_SERVICE never ran during the capture" 2
@@ -129,9 +154,12 @@ judge() {
     vibe="$(sed -n 's/^VIBE_ADDR=//p' "$HOSTS")" hs="$(sed -n 's/^HS_ADDR=//p' "$HOSTS")"
     [ "$JUDGE" = sdu ] || judge_mp4 "$vibe" "$hs"
     [ "$REQUIRE_FULL_SDU" = 1 ] || flag=(--no-require-full-sdu)
-    exec python3 tests/conformance/network_oracle/pcap_sdus.py "$PCAP" --dst-port "$PEER_PORT" \
+    # Not exec: a judge crash (no summary.json) must still reach on_exit.
+    local rc=0
+    python3 tests/conformance/network_oracle/pcap_sdus.py "$PCAP" --dst-port "$PEER_PORT" \
         --src-host "$vibe" --dst-host "$hs" ${flag[@]+"${flag[@]}"} --summary "$LOG/summary.json" \
-        >"$LOG/sdus.json"
+        >"$LOG/sdus.json" || rc=$?
+    exit "$rc"
 }
 
 judge_mp4() {  # vibe hs
