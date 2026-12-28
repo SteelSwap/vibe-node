@@ -8,6 +8,10 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-28 — A held view, waited for, not slept for](2026-12-28-m7-8-15b-forge-loop-deflake.md)** (M7.8.15b, VNODE-579)
+    - The load flake of `test_forge_loop_forges_again_once_a_view_is_held` was its start race: the loop forged on the held view before the test removed it
+    - The kernel holds no view from the first slot; the test waits on the loop's `TraceNoLedgerView` and then its forged block's trace
+    - Old test: 3 of 30 runs fail under 16 busy loops; new test: 0 of 60 under 6 and 16; a mutant that ends the thread on a missing view fails
 - **[2026-12-28 — The whole UTxO, a chunk at a time, off the event loop](2026-12-28-m7-8-13c-lsq-traverse-worker.md)** (M7.8.13c, VNODE-556)
     - `GetUTxOWhole`, `GetUTxOByAddress` and `GetCBOR` of either: Haskell's range-read loop through the forker, `anachrony` for an earlier era
     - Answered in a worker thread of the run's registry; the worker ends before the forker closes when the connection drops
