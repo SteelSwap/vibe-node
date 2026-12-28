@@ -55,6 +55,7 @@ import cbor2
 import pytest
 
 from vibe.cardano.core_types import TxIn, TxOut
+from vibe.cardano.ledger.core import _aeson
 from vibe.cardano.ledger.core.plutus.cost_models import encode_lang_views, get_language_view
 from vibe.cardano.ledger.core.plutus.evaluate import (
     CollectErrors,
@@ -128,7 +129,15 @@ def _one(records: list[dict], kind: str, **match: object) -> dict:
 
 
 def _pp(record: dict) -> ConwayPParams:
-    return ConwayPParams.from_json(record["pparams"])
+    """The record's ``query protocol-parameters`` JSON, read as aeson reads it.
+
+    The runner and the freezer hold its numbers as Python floats. ``from_json`` takes
+    a ``Scientific`` (``_aeson.loads``: ``int`` or exact ``Decimal``), so the record
+    is re-read from its JSON text. That is exact here: ``repr`` of a float is the
+    shortest text that reads back to it, and every non-integral parameter
+    ``cardano-cli`` prints has far fewer than 15 significant digits.
+    """
+    return ConwayPParams.from_json(_aeson.loads(json.dumps(record["pparams"])))
 
 
 # --- CBOR spans (the bytes as the node saw them) --------------------------------------

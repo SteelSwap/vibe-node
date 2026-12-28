@@ -159,9 +159,21 @@ def pp_summary(text: str) -> dict:
 
 
 def wait_blocks(n: int, timeout: float = 300) -> dict:
+    """haskell-node-1's tip once it has block ``n``.
+
+    The runner starts right after ``docker compose up``: until the node has opened
+    its socket, ``query tip`` fails (``Network.Socket.connect``), which is waiting,
+    not an error, up to ``timeout``.
+    """
     deadline = time.monotonic() + timeout
     while True:
-        t = N1.tip()
+        try:
+            t = N1.tip()
+        except CliError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(1)
+            continue
         if t.get("block", 0) >= n:
             return t
         if time.monotonic() > deadline:
