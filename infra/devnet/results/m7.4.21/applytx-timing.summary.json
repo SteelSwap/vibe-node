@@ -1,0 +1,347 @@
+{
+  "corpus": {
+    "dir": "tests/conformance/differential/tx/corpus",
+    "files_sha256": {
+      "cases.jsonl.gz": "ddbbfe37a6e98437fd959a0ca5e29bd745ae63d4878a2e330663d007e3eb6105",
+      "pv10/pre.nes.cbor.gz": "c73d68d450708e5f5f3b2caa5cede2103de71aa171365b1b4b2d42fca5ced17c",
+      "pv10/verdicts.jsonl.gz": "bbf1e118dce58226dedeb7f7bbb0505385add870c6fa89e530f6f42b4ab45ab1",
+      "pv11/pre.nes.cbor.gz": "77b505f59b5bad3d8178bd400be968b4f71b771766ae8414e9ca3e6d1ffb247e",
+      "pv11/verdicts.jsonl.gz": "192d84be6236156f9c2c72f8d1c3f2c637bca5c7fdbfbeb409eac15896517b28"
+    },
+    "meta_sha256": "ff5298843d08a65f4b15cb64c55f2f39fee60a8574da4d46450ad0b1ba028b72"
+  },
+  "elapsed_s": 46,
+  "every": 1,
+  "excluded_kinds": {
+    "plutus_extra_redeemer": "PLU-1: the BadTranslation payload's EncCBOR is held (M7.8.10)"
+  },
+  "module": "m7.4.21",
+  "oracle": {
+    "image_id": "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",
+    "target": "cardano-node 11.2.4"
+  },
+  "per_case": {
+    "file": "applytx-timing.per-case.jsonl.gz",
+    "rows": 16412,
+    "sha256": "251175f6fe99f69f37a161a8b1a0ed0656fde297eadf00294f0b2eafaa66d390"
+  },
+  "pv": {
+    "pv10": {
+      "accepted": 4230,
+      "by_family": {
+        "corpus": {
+          "haskell": {
+            "max_ms": 7.712,
+            "mean_ms": 0.282,
+            "median_ms": 0.254,
+            "n": 483,
+            "p90_ms": 0.327,
+            "p99_ms": 0.638
+          },
+          "vibe_total": {
+            "max_ms": 14.214,
+            "mean_ms": 0.865,
+            "median_ms": 0.885,
+            "n": 483,
+            "p90_ms": 0.964,
+            "p99_ms": 1.116
+          }
+        },
+        "corpus_mutation": {
+          "haskell": {
+            "max_ms": 0.857,
+            "mean_ms": 0.298,
+            "median_ms": 0.287,
+            "n": 660,
+            "p90_ms": 0.384,
+            "p99_ms": 0.531
+          },
+          "vibe_total": {
+            "max_ms": 11.529,
+            "mean_ms": 1.04,
+            "median_ms": 0.969,
+            "n": 660,
+            "p90_ms": 1.159,
+            "p99_ms": 1.339
+          }
+        },
+        "generated": {
+          "haskell": {
+            "max_ms": 26.695,
+            "mean_ms": 0.384,
+            "median_ms": 0.338,
+            "n": 7063,
+            "p90_ms": 0.516,
+            "p99_ms": 1.327
+          },
+          "vibe_total": {
+            "max_ms": 121.132,
+            "mean_ms": 2.137,
+            "median_ms": 1.213,
+            "n": 7063,
+            "p90_ms": 1.637,
+            "p99_ms": 33.858
+          }
+        }
+      },
+      "cases": 8206,
+      "haskell_differs_from_frozen": [],
+      "haskell_round_trip": {
+        "max_ms": 26.695,
+        "mean_ms": 0.371,
+        "median_ms": 0.329,
+        "n": 8206,
+        "p90_ms": 0.498,
+        "p99_ms": 1.246
+      },
+      "haskell_transport_floor": {
+        "max_ms": 0.262,
+        "mean_ms": 0.082,
+        "median_ms": 0.078,
+        "n": 2000,
+        "p90_ms": 0.102,
+        "p99_ms": 0.129
+      },
+      "slowest_haskell": [
+        {
+          "kind": "plutus_spend",
+          "ms": 26.695,
+          "n": 7505
+        },
+        {
+          "kind": "corpus_bad_signature",
+          "ms": 7.712,
+          "n": 200
+        },
+        {
+          "kind": "ledger_failures_together",
+          "ms": 4.4,
+          "n": 11069
+        },
+        {
+          "kind": "ledger_failures_together",
+          "ms": 4.182,
+          "n": 11070
+        },
+        {
+          "kind": "ledger_failures_together",
+          "ms": 3.315,
+          "n": 11068
+        }
+      ],
+      "slowest_vibe": [
+        {
+          "kind": "ref_fee_minus_one",
+          "ms": 121.132,
+          "n": 7429
+        },
+        {
+          "kind": "ref_size_at_limit",
+          "ms": 113.621,
+          "n": 10821
+        },
+        {
+          "kind": "ref_size_at_limit",
+          "ms": 105.775,
+          "n": 10825
+        },
+        {
+          "kind": "ref_size_at_limit",
+          "ms": 105.49,
+          "n": 10830
+        },
+        {
+          "kind": "ref_fee_minus_one",
+          "ms": 105.046,
+          "n": 7423
+        }
+      ],
+      "vibe_apply_only": {
+        "max_ms": 120.88,
+        "mean_ms": 1.747,
+        "median_ms": 0.953,
+        "n": 8206,
+        "p90_ms": 1.268,
+        "p99_ms": 32.57
+      },
+      "vibe_decode_only": {
+        "max_ms": 6.429,
+        "mean_ms": 0.215,
+        "median_ms": 0.193,
+        "n": 8206,
+        "p90_ms": 0.287,
+        "p99_ms": 0.444
+      },
+      "vibe_differs_from_frozen": [],
+      "vibe_total": {
+        "max_ms": 121.132,
+        "mean_ms": 1.974,
+        "median_ms": 1.173,
+        "n": 8206,
+        "p90_ms": 1.575,
+        "p99_ms": 32.755
+      }
+    },
+    "pv11": {
+      "accepted": 4274,
+      "by_family": {
+        "corpus": {
+          "haskell": {
+            "max_ms": 1.041,
+            "mean_ms": 0.306,
+            "median_ms": 0.264,
+            "n": 483,
+            "p90_ms": 0.449,
+            "p99_ms": 0.635
+          },
+          "vibe_total": {
+            "max_ms": 11.233,
+            "mean_ms": 0.856,
+            "median_ms": 0.894,
+            "n": 483,
+            "p90_ms": 0.964,
+            "p99_ms": 1.069
+          }
+        },
+        "corpus_mutation": {
+          "haskell": {
+            "max_ms": 0.588,
+            "mean_ms": 0.299,
+            "median_ms": 0.28,
+            "n": 660,
+            "p90_ms": 0.424,
+            "p99_ms": 0.527
+          },
+          "vibe_total": {
+            "max_ms": 18.764,
+            "mean_ms": 1.056,
+            "median_ms": 0.967,
+            "n": 660,
+            "p90_ms": 1.168,
+            "p99_ms": 2.482
+          }
+        },
+        "generated": {
+          "haskell": {
+            "max_ms": 34.295,
+            "mean_ms": 0.388,
+            "median_ms": 0.335,
+            "n": 7063,
+            "p90_ms": 0.57,
+            "p99_ms": 1.074
+          },
+          "vibe_total": {
+            "max_ms": 119.775,
+            "mean_ms": 2.162,
+            "median_ms": 1.22,
+            "n": 7063,
+            "p90_ms": 1.66,
+            "p99_ms": 34.158
+          }
+        }
+      },
+      "cases": 8206,
+      "haskell_differs_from_frozen": [],
+      "haskell_round_trip": {
+        "max_ms": 34.295,
+        "mean_ms": 0.376,
+        "median_ms": 0.328,
+        "n": 8206,
+        "p90_ms": 0.544,
+        "p99_ms": 1.048
+      },
+      "haskell_transport_floor": {
+        "max_ms": 0.187,
+        "mean_ms": 0.074,
+        "median_ms": 0.072,
+        "n": 2000,
+        "p90_ms": 0.09,
+        "p99_ms": 0.125
+      },
+      "slowest_haskell": [
+        {
+          "kind": "plutus_spend",
+          "ms": 34.295,
+          "n": 7505
+        },
+        {
+          "kind": "drep_reg_and_vote",
+          "ms": 2.893,
+          "n": 10868
+        },
+        {
+          "kind": "out_value_too_big",
+          "ms": 1.863,
+          "n": 3357
+        },
+        {
+          "kind": "out_value_too_big",
+          "ms": 1.86,
+          "n": 3356
+        },
+        {
+          "kind": "out_value_too_big",
+          "ms": 1.824,
+          "n": 3359
+        }
+      ],
+      "slowest_vibe": [
+        {
+          "kind": "ref_fee_minus_one",
+          "ms": 119.775,
+          "n": 7400
+        },
+        {
+          "kind": "ref_size_at_limit",
+          "ms": 118.645,
+          "n": 10824
+        },
+        {
+          "kind": "ref_size_at_limit",
+          "ms": 114.587,
+          "n": 10829
+        },
+        {
+          "kind": "ref_size_at_limit",
+          "ms": 114.297,
+          "n": 10815
+        },
+        {
+          "kind": "ref_size_at_limit",
+          "ms": 107.861,
+          "n": 10834
+        }
+      ],
+      "vibe_apply_only": {
+        "max_ms": 119.541,
+        "mean_ms": 1.769,
+        "median_ms": 0.96,
+        "n": 8206,
+        "p90_ms": 1.298,
+        "p99_ms": 32.701
+      },
+      "vibe_decode_only": {
+        "max_ms": 2.914,
+        "mean_ms": 0.215,
+        "median_ms": 0.194,
+        "n": 8206,
+        "p90_ms": 0.289,
+        "p99_ms": 0.44
+      },
+      "vibe_differs_from_frozen": [],
+      "vibe_total": {
+        "max_ms": 119.775,
+        "mean_ms": 1.996,
+        "median_ms": 1.178,
+        "n": 8206,
+        "p90_ms": 1.597,
+        "p99_ms": 32.896
+      }
+    }
+  },
+  "python": "CPython 3.14.11",
+  "tests_image_id": "sha256:d161ff32f27164e8f70e1912b23af003e35ea71b1ea46712a2fb4d8ebf01cb01",
+  "vibe_commit": "f9545681e0cf49e2a4a3c5f1864980233a9eba8f",
+  "warmup_cases": 250,
+  "what": "applyTx per-transaction time on the M7.4.21 gate corpus, Haskell and vibe"
+}
