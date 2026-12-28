@@ -874,7 +874,9 @@ touching the live one. Two pieces are new, and neither is wired into the node:
   ledger and the LedgerDB forker call `blk.get_header()`. (6.9c moved `get_header` onto
   `HardForkBlock` itself and removed `HardForkDbBlock`.) A Byron block raises
   `ByronBlockNotSupported`. That is not a `DecoderError`, so the VolatileDB parser lets it out
-  and the open stops instead of truncating, the same as the legacy adapter. The live
+  and the open stops instead of truncating, the same as the legacy adapter. (Since M7.7.9c a
+  Byron block decodes once `register_byron_codecs` has run, as the node does at boot; see
+  the 6.9c limits below.) The live
   VolatileDB keeps `CardanoVolatileCodec` until the cutover; 6.7b's `open_db` and the cutover
   take the new codec.
 * **The chain sink over ChainSel.** `vibe.tools.conformance.blockdiff.ChainSelSink` is a test
@@ -919,7 +921,7 @@ sequenceDiagram
 | `test_hard_fork_codec.py::test_codec_reproduces_haskells_index_for_every_block` | for each of the 109 blocks: `encode_disk(decode_disk(raw)) == raw`; `(headerOffset, headerSize)`, header hash, slot, block number and previous hash equal Haskell's secondary index and `chain.json`; the nested context equals `reconstructHfcNestedCtxt` of the prefix; `decodeDiskDep` of the header bytes gives the header hash |
 | `test_hard_fork_codec.py::test_codec_refuses_what_haskells_decoder_refuses` | trailing bytes, a 3-item envelope and tag 9 fail as `decodeDiskHfcBlock` does |
 | `test_hard_fork_codec.py::test_volatile_db_round_trips_the_chain_across_files` | 14 files of 8 blocks, closed and reopened: every block parses back with the same block info, successors, raw block and raw header |
-| `test_hard_fork_codec.py::test_a_byron_block_*` | the vendored `Block_Byron_regular` golden raises `ByronBlockNotSupported`, and a file holding one stops the open with the file left whole |
+| `test_hard_fork_codec.py::test_a_byron_block_*` | the vendored `Block_Byron_regular` golden raises `ByronBlockNotSupported` while no Byron decoder is registered, and a file holding one stops the open with the file left whole (since M7.7.9c the Byron goldens also round-trip once registered: `test_byron_golden_blocks_round_trip`) |
 | `test_block_key_sets.py` | every devnet block reads no keys; the grafted `foreign-body.cbor` block (with transactions) and the raw `CardanoBlock` still raise naming M7.4.25 |
 | `test_block_differential.py::test_ledger_placeholder_premise_holds` | from Haskell's data: every block is empty, UTxO and protocol-parameter digests are constant, and each epoch-3 block passes `doValidateVRFSignature` on both the slot-0 and Haskell's epoch-3 pool distribution |
 | `test_block_differential.py::test_chain_sel_sink_valid_chain` | block 0 is `IgnoreBlockOlderThanImmTip` (CS:433-434); each of the other 108 blocks becomes the tip, as Haskell's 108 `valid` verdicts imply |
@@ -1063,8 +1065,19 @@ Then the block path swaps over:
   `get_current_chain_with_time(tx)` and `get_max_slot_no(tx)` in the transaction. It also
   binds N-a's `mk_pipelining_punishment` as
   `lambda _tx: mk_for_diffusion_pipelining(CARDANO_DIFFUSION_PIPELINING)`.
-* `HardForkImmutableCodec`, the integrity check and `unnest_header` refuse Byron (DEFER-LOW,
-  M7.4.27). A database with Byron blocks therefore opens only if neither validation nor
-  replay reaches them: most-recent-chunk validation and a Shelley-era snapshot.
+* ~~`HardForkImmutableCodec`, the integrity check and `unnest_header` refuse Byron~~ Since
+  M7.7.9c (VNODE-705) the codecs and `unnest_header` take Byron blocks and EBBs:
+  `HardForkBlock` wraps the `ByronBlock` of Byron's registered decoders, `getHeader`,
+  `headerIsEBB`, `headerPrevHash`, `unnest`, `decodeDiskDep` and `getHfcBinaryBlockInfo`
+  answer as Haskell's (the 46 preprod Byron blocks append to the files cardano-node wrote
+  and open under `ValidateAllChunks` to db-analyser's rows,
+  `immutable_db/test_byron_hard_fork_codec.py`). Still refused: `hard_fork_check_integrity`
+  of a Byron block (`ByronBlockNotSupported`; the ported check is
+  `consensus.byron.integrity`, but `cardano_storage_config` builds no Byron `BlockConfig`
+  yet) and the Byron ledger (M7.4.27). A database with Byron blocks therefore opens only if
+  the integrity check never runs on one (an ImmutableDB block whose CRC does not match its
+  secondary entry or that has no secondary entry, `checkEntries` in
+  `ImmutableDB/Impl/Parser.hs:113-157`, or a VolatileDB opened with `ValidateAll` that holds one) and replay
+  never applies one (a Shelley-era snapshot).
 * The ledger half of the sink is still the reapply-only placeholder (M7.4.25).
 

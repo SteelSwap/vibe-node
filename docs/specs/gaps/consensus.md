@@ -1820,11 +1820,11 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Haskell does:** a Byron header has the PBFT tiebreaker view (`PBftTiebreakerView (headerToIsEBB hdr)`, `score IsEBB = 1`), its select view is `SelectView (blockNo hdr) view` and its tentative header view is that select view. Byron against a Shelley-based era is `NoTiebreakerAcrossEras`.
 
-**Delta:** the PBFT view, its order and `SimpleChainOrder` are ported (`consensus/protocol/pbft.py`), and so are `SelectViewDiffusionPipelining` for Byron's slot of the HFC pipelining dictionary and the Byron/Shelley `NoTiebreakerAcrossEras` rule (`consensus/hardfork/cardano/chain_sel.py`). Reading the view from a Byron header is not: vibe has no typed Byron header (the Byron block is DEFER-LOW), so `tiebreaker_view`, `select_view`, `tentative_header_view`, `header_to_is_ebb` and `get_header` raise `ByronBlockNotSupported` for era 0. The Dijkstra slot (era 7) raises `UnsupportedEra`.
+**Delta:** the PBFT view, its order and `SimpleChainOrder` are ported (`consensus/protocol/pbft.py`), and so are `SelectViewDiffusionPipelining` for Byron's slot of the HFC pipelining dictionary and the Byron/Shelley `NoTiebreakerAcrossEras` rule (`consensus/hardfork/cardano/chain_sel.py`). Reading the view from a Byron header is not: `tiebreaker_view`, `select_view` and `tentative_header_view` raise `ByronBlockNotSupported` for era 0. Since M7.7.9c the hard fork block carries the typed Byron block and header (`consensus/byron/serialisation.py`, M7.2.13a), and `get_header` and `header_to_is_ebb` answer for them as Haskell's `GetHeader` does (`HardFork/Combinator/Block.hs:58-76`, `Byron/Ledger/Block.hs:154-189`); the views were left to the Byron chain-selection work. The Dijkstra slot (era 7) raises `UnsupportedEra`.
 
-**Implications:** none on preview, preprod or mainnet today: their volatile chains are Conway, and the ChainDB never compares a Byron header. A node syncing Byron from genesis through the ported ChainSel needs the typed Byron header first.
+**Implications:** none on preview, preprod or mainnet today: their volatile chains are Conway, and the ChainDB never compares a Byron header. A node syncing Byron from genesis through the ported ChainSel needs the Byron views; the typed Byron header they read exists since M7.7.9c.
 
-**Status:** DEFER-LOW; closes with the typed Byron block.
+**Status:** DEFER-LOW; closes when the Byron views are read from the typed header (`tiebreakerView _ = mkPBftTiebreakerView`, `Byron/Ledger/PBFT.hs:76`; `mkPBftTiebreakerView`, PBFT.hs:151-153).
 
 **Discovered during:** M7.6.6b, ChainSel's Cardano instances
 

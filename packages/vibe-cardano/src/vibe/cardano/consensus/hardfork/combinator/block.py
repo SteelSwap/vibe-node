@@ -16,7 +16,9 @@ Every era's ``HeaderHash`` is the same 32-byte hash, so ``OneEraHash``
 Shelley-based eras use the class defaults of ``BasicEnvelopeValidation``
 (Shelley/Ledger/Ledger.hs:742-744); Byron's ``TipInfoIsEBB`` instance is
 DEFER-LOW (raises :class:`ByronBlockNotSupported`), and Dijkstra raises
-``UnsupportedEra`` (the 11.2.4 repair target stops there).
+``UnsupportedEra`` (the 11.2.4 repair target stops there). A Byron header's
+``HasHeader``, ``GetPrevHash`` and ``headerIsEBB`` answer (M7.7.9c): they are
+Byron's own (:class:`vibe.cardano.consensus.byron.serialisation.ByronHeader`).
 
 Implementation module (plan module 3.8a, ``m7.3.8a-header-validation``).
 """
@@ -118,7 +120,8 @@ class HardForkHeader:
 
     Attributes:
         era_index: The ``NS`` index (``CardanoEra``).
-        header: The era's header (``ShelleyHeader`` for the Shelley-based eras).
+        header: The era's header (``ByronHeader`` for Byron, ``ShelleyHeader``
+            for the Shelley-based eras).
     """
 
     era_index: int
@@ -127,6 +130,10 @@ class HardForkHeader:
     def get_header_fields(self) -> HeaderFields:
         """The era header's fields, the hash as ``OneEraHash`` (the same bytes).
 
+        For Byron: ``byronHeaderHash``, ``byronHeaderSlotNo`` and the chain
+        difficulty as the block number (ouroboros-consensus-cardano
+        ``src/byron/Ouroboros/Consensus/Byron/Ledger/Block.hs:232-238``).
+
         Haskell: ``getHeaderFields`` of ``HasHeader (Header (HardForkBlock xs))`` (Block.hs:88-108).
         """
         return self.header.get_header_fields()  # type: ignore[no-any-return]
@@ -134,26 +141,35 @@ class HardForkHeader:
     def header_prev_hash(self) -> ChainHash:
         """The era header's previous hash; ``BlockHash`` re-wrapped as ``OneEraHash``.
 
+        For Byron ``fromByronPrevHash . abobHdrPrevHash``: ``GenesisHash``
+        when the header names no previous header (the boundary header of
+        epoch 0, whose previous hash is the genesis file's), else
+        ``BlockHash`` of the previous header's hash (ouroboros-consensus-cardano
+        ``src/byron/Ouroboros/Consensus/Byron/Ledger/Block.hs:240-246``).
+
         Haskell: ``headerPrevHash`` of ``GetPrevHash (HardForkBlock xs)`` (Block.hs:110-124).
         """
+        if self.era_index == CardanoEra.BYRON:
+            return self.header.prev_hash()  # type: ignore[no-any-return]
         return self.header.header_prev_hash()  # type: ignore[no-any-return]
 
     def header_is_ebb(self) -> int | None:
-        """The era header's ``headerIsEBB``: ``None`` for every Shelley-based header.
+        """The era header's ``headerIsEBB``: an EBB's epoch, else ``None``.
 
         What the ImmutableDB's chunk parser and ``headerToTip`` read
-        (``blockToTip``) when the ChainDB stores hard fork blocks.
+        (``blockToTip``) when the ChainDB stores hard fork blocks. A Byron
+        boundary header answers its epoch (``boundaryEpoch``), a Byron main
+        header ``None`` (ouroboros-consensus-cardano
+        ``src/byron/Ouroboros/Consensus/Byron/Ledger/Block.hs:183-189``); every
+        Shelley-based header ``None``.
 
         Haskell: ``headerIsEBB`` of ``GetHeader (HardForkBlock xs)``
         (Block.hs:73-77, ``hcollapse . hcmap proxySingle (K . headerIsEBB)``);
         the Shelley instance is ``const Nothing``
         (ouroboros-consensus-cardano ``src/shelley/Ouroboros/Consensus/Shelley/Ledger/Block.hs:226``).
-
-        Raises:
-            ByronBlockNotSupported: a Byron header (DEFER-LOW, M7.4.27).
         """
         if era_of_index(self.era_index) == CardanoEra.BYRON:
-            raise ByronBlockNotSupported("headerIsEBB of a Byron header")
+            return self.header.header_is_ebb()  # type: ignore[no-any-return]
         return None
 
     def get_tip_info(self) -> OneEraTipInfo:
