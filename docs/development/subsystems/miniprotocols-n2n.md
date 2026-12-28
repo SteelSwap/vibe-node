@@ -323,17 +323,50 @@ stateDiagram-v2
     RUNNING --> KILLED: failure or close
 ```
 
-SDUs a finished run did not read stay in the channel and start the next run at
-once, as Haskell's pushed-back bytes do. Tests:
-`packages/vibe-core/tests/multiplexer/test_on_demand_start.py`, including a
-port of `prop_mux_start` (`network-mux/test/Test/Mux.hs:1762-1810, 2040-2068`),
-and `packages/vibe-cardano/tests/node/test_responder_on_demand.py`. Still open:
-the initiators' `StartEagerly` (M7.7.3, VNODE-452), the mux-owned job pool, the
-end-of-run `UnexpectedIngress` check and push-back of the driver's trailing
-bytes; node-to-client responders still start at once (they run without time
-limits, so the start mode is not observable). Devnet verification is pending:
+Tests: `packages/vibe-core/tests/multiplexer/test_on_demand_start.py`,
+including a port of `prop_mux_start` (`network-mux/test/Test/Mux.hs:1762-1810,
+2040-2068`), and `packages/vibe-cardano/tests/node/test_responder_on_demand.py`.
+Still open: the initiators' `StartEagerly` (M7.7.3, VNODE-452). Devnet verification is pending:
 a 70-minute `n2n_both_ways.sh` run with two Haskell 11.2.4 nodes, with no
 `ExceededTimeLimit` and no redial on vibe's outbound connections.
+
+## Responder runs are jobs of the mux, with push-back (M7.7.4d, VNODE-460)
+
+Haskell's inbound governor runs a responder with `runResponder`
+(`InboundGovernor.hs:793-827`), which is `runMiniProtocol` on the connection's
+mux; the mux's monitor forks the run, `miniProtocolJob` (network-mux
+`Network/Mux.hs:321-396`), into the job pool the mux holds for its whole life
+(`withJobPool`, :280-290). The run returns `runPeerWithLimits`'s result and the
+bytes its driver read past the last message, `(a, Maybe trailing)`. Since
+M7.7.4d `launch_responder_bundle` does the same through
+`MiniProtocolChannel.run_mini_protocol`, and each N2N server returns
+`ProtocolRunner.trailing`:
+
+```mermaid
+sequenceDiagram
+    participant P as peer
+    participant D as demuxer
+    participant J as mux job (run_mini_protocol)
+    participant R as restart loop (_restarting)
+    P->>D: one SDU: 82 02 | 00
+    D->>J: queued; the on-demand start runs the job
+    J->>J: peer sharing reads MsgDone (82 02); trailing = 00
+    J->>D: clean end: StatusIdle, push 00 back to the ingress queue
+    J-->>R: completion: Right ()
+    R->>J: run_mini_protocol again (Right () restarts)
+    J->>J: starts at once on 00: DecoderFailure
+    J-->>D: MiniProtocolException: the mux fails, the connection closes
+```
+
+A run that throws fails the mux (`MiniProtocolException`, Mux.hs:614-621), so
+the connection ends even if nothing else watches the run; when the mux stops or
+fails, the runs still going are cancelled, oldest first and each waited for,
+before any channel closes (`closeJobPool`), and their completions answer
+`MuxShutdown`. A `StartEagerly` direction that ends with bytes left is
+`UnexpectedIngress` (Mux.hs:374-380); no N2N direction is registered
+`StartEagerly` yet (the initiators' start mode is M7.7.3). Tests:
+`packages/vibe-core/tests/multiplexer/test_mini_protocol_job.py` and
+`packages/vibe-cardano/tests/node/test_responder_push_back.py`.
 
 ## Keep-alive and peer sharing (M7.7.5a, VNODE-653; M7.7.5b)
 
@@ -434,9 +467,10 @@ flowchart LR
     E --> G["trailing bytes stay buffered:<br/>start of the next message"]
 ```
 
-Trailing bytes left when a run ends (`82 02 00`) are still dropped, where
-Haskell pushes them back to the mux ingress queue (`pushBackIngressQueue`,
-network-mux `Network/Mux.hs:392`); that is M7.7.4d. The live oracle for these
+Trailing bytes left when a run ends (`82 02 00`) are pushed back to the mux
+ingress queue since M7.7.4d (`pushBackIngressQueue`, network-mux
+`Network/Mux.hs:392`), so the restarted responder fails on `00`, as Haskell's
+does; see [responder runs are jobs of the mux](#responder-runs-are-jobs-of-the-mux-with-push-back-m774d-vnode-460). The live oracle for these
 inputs is the `--raw-request-hex` option of
 `infra/ledger-oracle/scripts/n2n_peer_sharing_capture.py`, checked by
 `tests/conformance/test_n2n_peer_sharing_devnet_vectors.py` once a devnet run

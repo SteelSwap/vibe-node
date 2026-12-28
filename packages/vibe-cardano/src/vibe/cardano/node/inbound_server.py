@@ -317,6 +317,14 @@ async def run_n2n_server(
                     await mux_task
                 except asyncio.CancelledError, Exception:
                     pass
+            elif mux_task is not None and not mux_task.cancelled():
+                # The mux failed (a mux error, or a responder run that threw:
+                # MiniProtocolException, network-mux Mux.hs:614-621).
+                exc = mux_task.exception()
+                if exc is not None:
+                    logger.info(
+                        "N2N inbound %s: mux failed: %s (%s)", peer_info, exc, type(exc).__name__
+                    )
             await bearer.close()
 
     try:
