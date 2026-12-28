@@ -985,7 +985,9 @@ client's first LocalStateQuery bytes arrive, then raises `LocalStateQueryUnavail
 connection with no reply. Haskell always answers. The shim is a `[[symbol]]` of the C2 cutover manifest, so the
 cutover must delete it. A responder is always registered: the old code registered none without a LedgerDB, and a
 client then waited forever. The behaviour cardano-cli observes does not change: the pre-M7 body also closed the
-connection, on `MsgAcquire VolatileTip`. See the [gap entry](../../specs/gaps/miniprotocols_n2c.md).
+connection, on `MsgAcquire VolatileTip`. The listener logs the fail-closed warning once, when it starts listening
+without them, not once per connection (m7.8.12d; `test_fail_closed_warning_is_logged_once_per_listener`). See the
+[gap entry](../../specs/gaps/miniprotocols_n2c.md).
 
 Two things are left to other modules. A client that pipelines a new `MsgAcquire` in the same SDU as `MsgDone`
 loses it: Haskell's mux pushes a finished run's trailing bytes back into the ingress queue (`Mux.hs:390-393`), and
@@ -1230,12 +1232,10 @@ probe's `GetGenesisConfig` answer is m7.8.13's, so the probe's server session (`
 it; `query tip`'s own connection (`GetChainPoint`, `GetChainBlockNo`, the HFC queries) already gets Haskell's
 bytes from the server.
 
-Two more checks fail today on the running listener and are held off:
-
-- `test_running_listener_query_tip` sends `query tip`'s connections to `run_n2c_server`; its pre-M7 LSQ body
-  fails on `MsgAcquire VolatileTip` `[8]` and closes the connection (m7.8.12, the server wiring);
-- `test_version_query_connection_closes_like_haskell`: the listener holds a version-query connection 20 s
-  (m7.8.1).
+One more check fails today on the running listener and is held off:
+`test_version_query_connection_closes_like_haskell`: the listener holds a version-query connection 20 s
+(m7.8.1). (`test_running_listener_query_tip` was the other until m7.8.12c replaced it with
+`test_lsq_session_through_vibe_server`, [above](#localstatequery-on-the-listener-m7812c).)
 
 ### The differential (deferred to C3)
 

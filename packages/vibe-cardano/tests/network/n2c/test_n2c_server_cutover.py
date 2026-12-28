@@ -533,6 +533,29 @@ async def test_local_state_query_without_chain_db_fails_closed(n2c_socket: str) 
         conn.close()
 
 
+async def test_fail_closed_warning_is_logged_once_per_listener(
+    n2c_socket: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The fail-closed warning comes once, when the listener starts, not once per connection.
+
+    No Haskell counterpart: the shim and its warning are vibe-only (gap entry
+    "LocalStateQuery fails closed") and go at the ChainDB cutover (M7.6.9).
+    """
+    fail_closed = "N2C local state-query: fails closed"
+    for _ in range(2):
+        conn = await _handshake_v23(n2c_socket)
+        try:
+            await conn.send(LOCAL_STATE_QUERY, b"\x81\x08")  # MsgAcquire VolatileTip
+            assert await conn.closes_within(1.0)
+        finally:
+            conn.close()
+    # The listener starts in the fixture, so its warning is a setup record.
+    at_start = [r for r in caplog.get_records("setup") if fail_closed in r.getMessage()]
+    later = [r for r in caplog.get_records("call") if fail_closed in r.getMessage()]
+    assert len(at_start) == 1, at_start
+    assert later == [], later
+
+
 async def test_local_state_query_shim_leaves_other_protocols_alone(
     n2c_socket_mempool: str,
 ) -> None:

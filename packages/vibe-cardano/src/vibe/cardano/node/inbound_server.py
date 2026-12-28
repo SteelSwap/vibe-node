@@ -522,7 +522,8 @@ def _n2c_responders(
     # (NodeToClient.hs:142-144, 215-223, 467-479). Each run (the responder is
     # restarted after MsgDone) has its own registry, which closes a forker still
     # acquired when the run ends. Without the node's TopLevelConfig and ChainDB
-    # (the running node until M7.6.9 and m7.3.16) protocol 7 fails closed.
+    # (the running node until M7.6.9 and m7.3.16) protocol 7 fails closed;
+    # run_n2c_server says so once, when it starts listening.
     lsq_channel = channels[LOCAL_STATE_QUERY_ID]
     if top_level_config is not None and chain_db is not None:
         from vibe.cardano.consensus.ledger.extended import ExtLedgerCfg
@@ -547,9 +548,6 @@ def _n2c_responders(
 
         responders.append(("n2c-local-statequery", _local_state_query))
     else:
-        logger.warning(
-            "N2C local state-query: fails closed (no TopLevelConfig and ChainDB until M7.6.9)"
-        )
         responders.append(
             ("n2c-local-statequery", lambda: _local_state_query_unavailable(lsq_channel))
         )
@@ -773,6 +771,14 @@ async def run_n2c_server(
             socket_path,
             extra={"event": "server.n2c.listening", "socket": socket_path},
         )
+        if top_level_config is None or chain_db is None:
+            # Once per listener, not per connection: every connection's
+            # protocol 7 fails closed the same way (_n2c_responders). No
+            # Haskell counterpart (gap entry "LocalStateQuery fails closed");
+            # it goes with the shim at the ChainDB cutover (M7.6.9).
+            logger.warning(
+                "N2C local state-query: fails closed (no TopLevelConfig and ChainDB until M7.6.9)"
+            )
 
         await shutdown_event.wait()
     except asyncio.CancelledError:
