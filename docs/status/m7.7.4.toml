@@ -1,0 +1,30 @@
+module = "m7.7.4"
+vnode = "VNODE-460"
+pr = [259, 268, 277]
+state = "merged"
+closes = ["NET-1", "NET-4", "LIVE-1"]
+summary = "The N2N connection: the handshake, the negotiated protocol set and the responders, in four parts on the network-mux and handshake ports. The first part (wave D, PR #250) agrees peer sharing as Haskell's acceptableVersion does (local <> remote, query local || remote, initiator-only if either side asks, a refusal on a magic mismatch) and runs the peer-sharing responder only when PeerSharingEnabled was agreed (NET-4), and starts each responder once per connection instead of twice on the same channels (NET-1). M7.7.4a (VNODE-671, PR #259) registers only the negotiated nodeToNodeProtocols set after the handshake, with Haskell's ingress budgets, so a flood past a budget is IngressQueueOverRun and an SDU on an unagreed protocol is UnknownMiniProtocol; it also puts a MsgNoBlocks range back for another fetch and fails the connection on an undecodable block (LIVE-1 and LIVE-10, an interim: M7.7.10's fetch decision, wired by M7.7.12, replaces the shared range queue). M7.7.4b (VNODE-691, PR #268) runs the handshake on the bearer before the mux at both N2N entry points, on the M7.8.1 handshake framework, so protocol 0 is not in the mux; checked on the devnet on 2026-12-25: 31 raw proposals answered byte for byte as a live 11.2.4 node answers them, cardano-cli ping against the listener, and the mux-teardown recapture. M7.7.4c (PR #277) starts every N2N responder on demand through the mux (runMiniProtocolSTM and the monitor's EventStartOnDemand and EventStartOnDemandAny), so an idle duplex connection runs no chain-sync idle limit. M7.7.4d makes each responder run a job of the mux's pool (runMiniProtocol, withJobPool), with the end-of-run UnexpectedIngress check and the push-back of the trailing bytes (pushBackIngressQueue), so peer sharing's 82 02 00 fails the connection as on a Haskell node; its PR is not merged yet. Open: the initiators' StartEagerly and their runs on the pool (M7.7.3 with the m7.7.12c cutover), deleting the pre-M7.7.4b handshake helpers (m7.7.12c), offering V16 under ExperimentalProtocolsEnabled, and the devnet checks of the on-demand start and the push-back. Not verified: the 4c and 4d behaviour has no devnet run yet."
+
+[[evidence]]
+label = "N2N handshake: 31 raw proposals against a live cardano-node 11.2.4, replayed against vibe's listener (tests/conformance/vectors/network/n2n_handshake.json, test_n2n_handshake_vectors.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/network/n2n_handshake.json"
+
+[[evidence]]
+label = "cardano-cli ping against vibe's N2N listener (tests/conformance/vectors/network/n2n_ping.json, test_n2n_ping_vectors.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/network/n2n_ping.json"
+
+[[evidence]]
+label = "Mux teardown recaptured against a live 11.2.4 node (tests/conformance/network_oracle/vectors/mux_teardown.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/network_oracle/vectors/mux_teardown.json"
+
+[[evidence]]
+label = "nodeToNodeProtocols ingress budgets and the negotiated protocol set (packages/vibe-cardano/tests/network/test_node_to_node_limits.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/test_node_to_node_limits.py"
+
+[[evidence]]
+label = "On-demand start, with a port of network-mux's prop_mux_start (packages/vibe-core/tests/multiplexer/test_on_demand_start.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-core/tests/multiplexer/test_on_demand_start.py"
+
+[[evidence]]
+label = "N2N responders start on demand (packages/vibe-cardano/tests/node/test_responder_on_demand.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/node/test_responder_on_demand.py"
