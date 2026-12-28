@@ -129,3 +129,133 @@ bytes), so the LazyFS mount was live under the profile. At the end the relay
 was running and converged on the Haskell tip (slot 1920, block 51). Docker
 refuses to start a container whose named profile is not loaded, so the run
 also shows the profile was in force.
+
+## Run B (2026-12-28): the re-run on the Haskell-format stores
+
+**Verdict: vibe fails. After one power cut it never recovers, and it sits
+on a block that is on neither Haskell node's chain.** The Haskell control passed
+50 of 50 cycles. vibe passed cycles 1 to 42. After the cut of cycle 43 it
+restarted onto the losing sibling of a one-block fork and stayed there. It
+failed to resync after cycles 43, 44, 45 and 46, waiting 600 s each time.
+The harness was stopped by an outside SIGTERM during cycle 47 (see "What is
+missing" below). This is the held re-run of the 50 vibe cycles (caveat 3
+above). It also gives the devnet evidence that M7.2.6 and M7.2.7 wait for:
+the Haskell-format VolatileDB and ImmutableDB with `nodeCheckIntegrity`,
+and `ValidateAllChunks` and `ValidateAll` after an unclean stop.
+
+The run is the wrapper's first live run
+(`VIBE_POWER_LOSS=1 ... pytest -s --require-oracles tests/integration/devnet/test_power_loss.py`),
+at commit `aed12879`, with the killcycle defaults (sync 10-60 s,
+`ARM_TIMEOUT_S=60`, `LAZYFS_WRITEBACK_S=30`, `RESTART_TIMEOUT_S=600`,
+`FINAL_TIMEOUT_S=600`, the default weights) and seed 1414. It took two
+holds of the devnet lock, one after the other: the control from 18:27 to
+19:11 UTC, then vibe from 19:12 to 20:37 UTC. `run-b.meta.json` names every
+file and every image by ID:
+
+| Image | ID |
+|---|---|
+| `vibe-node/haskell-oracle:11.2.4` (pinned; the producers, and the chaos Haskell relay's base) | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` |
+| `vibe-devnet-chaos-haskell:11.2.4` (built at `aed12879`) | `sha256:5bc965529c7bd5de283a9d0b75fd9f8f78f9e37ff6da004f44318f6c7f49ffc1` |
+| `vibe-devnet-chaos-vibe:local` (built at `aed12879`) | `sha256:86e05ab7af11603fc58f09ea9c35dac101ae1ce6fa790377990a80de7338ce96` |
+| `vibe-devnet-vibe-node:local` (built at `aed12879`) | `sha256:64462c72fc87dfe2c06c04ef8ee63a3cfafa20c80a20495e7261506487b88c13` |
+| `vibe-devnet-init:11.2.4` (built at `aed12879`) | `sha256:2049e1802d54db356072c6fc303ae598b88df23a63df074245085b7fd54b0440` |
+
+The teardown printed the two chaos images' IDs and revisions and tagged
+each image `<repo>:aed12879e59a`. That confirms the wrapper's chaos-image
+record live, which before this run had been checked only against the docker
+stub.
+
+| Run | Service | Cycles run | ok | Cuts (fault / timed / timed-fallback / died) | Cuts that dropped data | Un-fsynced bytes dropped (p50, max) | Lost adopted blocks | Restart to resync (p50, max, n) | Resync timeouts | Exit at the cut |
+|---|---|---|---|---|---|---|---|---|---|---|
+| run B | `haskell-relay` (control) | 50 of 50 | **yes** | 36 / 5 / 9 / 0 | 43 | 11,392, 46,067 | n/a | 3.5 s, 3.8 s, 50 | 0 | 1 in 35, 137 in 15 |
+| run B | `vibe-relay` | 46 of 50 | **no** | 32 / 5 / 9 / 0 | 37 | 9,843, 36,363 | 264 (up to 18 a cut) | 3.4 s, 3.6 s, 42 | 4 (cycles 43-46) | 137 in 46 |
+
+The control ended on both Haskell nodes' tip (slot 26214, block 857). In all
+96 cycles the census passed with the clean-shutdown marker gone, the restart
+traced `LastShutdownUnclean`, and no node stopped before its cut. vibe's
+copy of what the volume held opened with the node's own storage code every
+time (the killcheck verdict `pass` in 46 of 46). `ledger-snapshot` again
+never fired; its 9 cycles were cut by the clock.
+
+### What went wrong in cycle 43
+
+At slot 22833 the two Haskell producers forged sibling blocks on block 743
+(`f2f1b47c`): haskell-node-2 forged `d302fcec`, haskell-node-1 forged
+`ed2cd84a`. Haskell-node-2 adopted its own block, then switched to
+`ed2cd84a` by the Praos VRF tiebreak (`SwitchedToAFork`: equal block
+numbers, a lower `tieBreakVRF`). Both Haskell nodes then built blocks 745 to
+749 on `ed2cd84a` (`run-b-fork-744.haskell.jsonl`, the producers' own
+traces). vibe did the same at run time: it added `d302fcec`, switched to
+`ed2cd84a`, and followed the Haskell chain to block 749.
+
+The cycle-43 cut was a `volatile-block` fault. It dropped 6,167
+un-fsynced bytes, and with them block 749, the only adopted block lost. The
+ImmutableDB tip was block 743. The VolatileDB still held both siblings and
+blocks 745 to 748 on `ed2cd84a` (752 blocks in all). After the restart
+(`run-b-vibe-relay.cycle-043.log`):
+
+1. **Initial chain selection took a one-block dead end over the five-block
+   Haskell chain.** Haskell's `initialChainSelection` (ChainSel.hs:135-217)
+   builds every maximal chain from the ImmutableDB tip through the
+   VolatileDB's successor map (`constructChains`, `maximalCandidates`) and
+   keeps the best by `preferAnchoredCandidate`. On this database that is
+   `ed2cd84a` to 748, five blocks, chosen on block number alone. vibe's
+   legacy `initial_chain_selection` (`storage/chaindb.py`) walks greedily
+   instead: at each block it takes one successor, the highest block number
+   and then the highest slot, keeping the first of a tie in hash order. At
+   block 743 the two siblings tie on block number and slot, and `d302…`
+   sorts before `ed2c…`, so the walk took `d302fcec`. That block has no
+   successor, and the walk stopped there ("chain walk from anchor found 1
+   blocks (successors at anchor: 2)"). The fallback has no VRF tiebreak
+   either, but here none was needed: the candidates differ in length.
+2. **Chain-sync then never finds an intersection.** vibe resumed chain-sync
+   from one known point, its tip `d302fcec` ("Resuming chain-sync from 1
+   known points"). haskell-node-1 answered that there was no intersection,
+   about once a second for the next 45 minutes (173 times in the last 3,000
+   lines of the log alone). Haskell's `findIntersection` offers
+   `AF.selectPoints (mkOffsets k (AF.length ourFrag))` (ChainSync/Client.hs:1050-1061,
+   2039-2043). The last offset is the fragment's length, which is the
+   anchor point (AnchoredFragment.hs:389-391), so a Haskell node always
+   offers the ImmutableDB tip too. Here that would have intersected at
+   block 743, and vibe would have fetched the Haskell chain again. vibe's legacy point list
+   (`node/run.py`, the "Resuming chain-sync" block) skips the offset equal
+   to the fragment length, so it never offers the anchor.
+
+Together the two differences hang the node for good. The first makes
+vibe restart on a different tip from the one Haskell would select on the
+same database: a chain-selection disagreement. The second means it can never
+leave a tip the peers do not have. The node never stopped and needed a human to recover:
+cycles 44 to 46 restarted it onto the same `d302fcec` each time.
+
+Both are on the legacy live path that the C2 cutover replaces. The new
+`chainsync_client.mk_offsets` follows Haskell (M7.7.8, NET-14). It goes live
+in M7.7.12. The ported ChainSel `initialChainSelection` (M7.6.6) goes live in
+the ChainDB cutover (M7.6.9). Neither is fixed here.
+
+### Other observations
+
+- **H2 still holds.** The praos nonce cache was unreadable after 36 of 46
+  cuts and absent after 3. Every start logged `Discarding corrupt
+  praos_state.cache.json`. The owner is M7.6.9 (VNODE-710).
+- **H3, partly.** On a storage failure vibe now ends its threads. In cycle
+  43 the addBlock runner's `FileSystemError` raised `ExceptionInLinkedThread`
+  and the receive, serve and chain-selection threads stopped. But every
+  vibe cut still exited 137 (killed), where cardano-node exited 1 by itself
+  in 35 of 50 (VNODE-711).
+- **The fault arming of `a12bd210` works.** Run B is the first devnet run
+  after it. Every targeted `immutable-chunk` and `volatile-block` cut fired
+  as a LazyFS fault: 36 in the control, 32 in vibe.
+
+### What is missing
+
+- **Cycles 47 to 50 and vibe's final comparison.** During cycle 47's restart
+  wait, at 20:36:57 UTC, `killcycle.sh` got a SIGTERM (exit 143). It wrote
+  the partial `report.json` and `devnet-run` tore the project down. The
+  session that ran the lane sent no signal, and the sender is not known.
+  The node had been stuck on `d302fcec` for 45 minutes by then. With four
+  failed cycles already recorded, the missing four could not change the
+  verdict.
+- **A Haskell-run initial chain selection over this VolatileDB.** The proof
+  that Haskell picks `ed2cd84a` is its own `SwitchedToAFork` at slot 22833,
+  the same select-view comparison, not a cardano-node restart on the same
+  database. The stopped volume was removed by the teardown.
