@@ -8,8 +8,14 @@ m7.6.7b). Each function takes the
 ``ChainDbEnv``; the ``ChainDB`` record (:mod:`.impl`) wraps them in
 ``getEnv``, which raises ``ClosedDBError`` once the database is closed.
 
-Effects: Haskell's ``STM`` reads are plain functions. A read of ``cdbChain``
-alone is lock-free (``ChainVar.read``: one published value), so
+Effects: Haskell's ``STM`` reads are plain functions. ``cdbChain`` is a
+``vibe.core.stm`` ``TVar`` (m7.6.9c): the queries that read only it
+(:func:`get_current_chain`, :func:`get_current_chain_with_time`,
+:func:`get_tip_point`) and :func:`get_max_slot_no` take an optional
+``vibe.core.stm`` transaction and then read it inside that transaction, so
+a caller's ``STM`` block (the block-fetch decision loop's) is invalidated by,
+and wakes at, the next chain switch. Without one, a read of ``cdbChain``
+alone is lock-free (``ChainVar.read``: one committed value), so
 ``get_current_chain`` may run inside the LedgerDB's publish section (it is
 the LedgerDB's ``GetVolatileSuffix``, ``mkLedgerDbGetVolatileSuffix``) and
 takes no ChainDB lock; a read of several TVars takes the ``cdbChain`` lock
@@ -71,6 +77,7 @@ from vibe.cardano.storage.ledger_db.api import (
     open_read_only_forker,
 )
 from vibe.cardano.storage.volatile_db.api import get_is_member
+from vibe.core import stm
 
 __all__ = [
     "alloc_in_registry_read_only_forker_at_point",
@@ -121,7 +128,15 @@ def _take_volatile_suffix[H](k: int, frag: AnchoredFragment[H]) -> AnchoredFragm
     return frag.anchor_newest(k)
 
 
-def get_current_chain(cdb: ChainDbEnv[Any, Any]) -> AnchoredFragment[Any]:
+def _read_chain(cdb: ChainDbEnv[Any, Any], tx: stm.Transaction | None) -> Any:
+    """``readTVar cdbChain``: in ``tx`` when one is given, else the committed value."""
+    cvar = cdb.cdb_chain
+    return cvar.read() if tx is None else cvar.read_stm(tx)
+
+
+def get_current_chain(
+    cdb: ChainDbEnv[Any, Any], tx: stm.Transaction | None = None
+) -> AnchoredFragment[Any]:
     """The newest ``k`` headers of ``cdbChain``, anchored at the newest immutable block.
 
     ``cdbChain`` may be longer than ``k`` until its oldest blocks are copied
@@ -131,20 +146,23 @@ def get_current_chain(cdb: ChainDbEnv[Any, Any]) -> AnchoredFragment[Any]:
 
     Lock-free: it is the LedgerDB's volatile-suffix criterion, read inside
     the LedgerDB's publish section (:func:`.impl.mk_ledger_db_get_volatile_suffix`).
+    With ``tx`` it reads ``cdbChain`` in that ``vibe.core.stm`` transaction.
 
     Haskell: ``getCurrentChain`` (Query.hs:141-151) and ``getCurrentChainLike``
     (:170-185).
     """
-    frag = cdb.cdb_chain.read().ic_without_time
+    frag = _read_chain(cdb, tx).ic_without_time
     return _take_volatile_suffix(cdb.security_param.max_rollbacks, frag)
 
 
-def get_current_chain_with_time(cdb: ChainDbEnv[Any, Any]) -> AnchoredFragment[Any]:
+def get_current_chain_with_time(
+    cdb: ChainDbEnv[Any, Any], tx: stm.Transaction | None = None
+) -> AnchoredFragment[Any]:
     """``get_current_chain`` over the headers with their slot times (``icWithTime``).
 
     Haskell: ``getCurrentChainWithTime`` (Query.hs:153-165).
     """
-    frag = cdb.cdb_chain.read().ic_with_time
+    frag = _read_chain(cdb, tx).ic_with_time
     return _take_volatile_suffix(cdb.security_param.max_rollbacks, frag)
 
 
@@ -153,12 +171,12 @@ def get_current_chain_with_time(cdb: ChainDbEnv[Any, Any]) -> AnchoredFragment[A
 # ---------------------------------------------------------------------------
 
 
-def get_tip_point(cdb: ChainDbEnv[Any, Any]) -> PointOrOrigin:
+def get_tip_point(cdb: ChainDbEnv[Any, Any], tx: stm.Transaction | None = None) -> PointOrOrigin:
     """The head point of ``cdbChain``: its newest header, or its anchor when empty.
 
     Haskell: ``getTipPoint`` (Query.hs:230-235).
     """
-    return cdb.cdb_chain.read().ic_without_time.head_point()
+    return _read_chain(cdb, tx).ic_without_time.head_point()  # type: ignore[no-any-return]
 
 
 def get_tip_block(cdb: ChainDbEnv[Any, Any]) -> Any | None:
@@ -272,18 +290,21 @@ def get_is_valid(cdb: ChainDbEnv[Any, Any]) -> Callable[[RealPoint], bool | None
     return is_valid
 
 
-def get_max_slot_no(cdb: ChainDbEnv[Any, Any]) -> MaxSlotNo:
+def get_max_slot_no(cdb: ChainDbEnv[Any, Any], tx: stm.Transaction | None = None) -> MaxSlotNo:
     """The highest slot of the chain's head, the VolatileDB and the chain selection queue.
 
     All three are needed even with a full VolatileDB, which may have been
     damaged: with blocks 1-10 in the ImmutableDB and only 9' in the
     VolatileDB, the empty chain's anchor (10) is the maximum.
 
+    With ``tx``, ``cdbChain`` is read in that ``vibe.core.stm`` transaction
+    (the VolatileDB and the queue are not ``TVar`` s).
+
     Haskell: ``getMaxSlotNo`` (Query.hs:290-310).
     """
     with cdb.cdb_chain.lock:
         cur_chain_max = max_slot_no_from_with_origin(
-            cdb.cdb_chain.read().ic_without_time.head_slot()
+            _read_chain(cdb, tx).ic_without_time.head_slot()
         )
         vol_max = cdb.cdb_volatile_db.get_max_slot_no()
         queued_max = get_max_slot_no_chain_sel_queue(cdb.cdb_chain_sel_queue)

@@ -1516,9 +1516,12 @@ flowchart LR
   cutover switches the node onto: the ported ChainSel (`addBlockAsync`, one
   `chainSelSync` round per block) over the V2 LedgerDB on `ExtLedgerState`
   and a VolatileDB with the `HardForkBlock` codec
-  (`storage/volatile_db/hard_fork_codec.py`). It starts from db-analyser's
-  slot-0 snapshot (`snapshot/0_db-analyser`, the state after block 0, which is
-  the ImmutableDB tip). It agrees on the tip after every block of the valid
+  (`storage/volatile_db/hard_fork_codec.py`). Since m7.6.9c the ChainDB is
+  opened by `node/chain_db_open.py` (`openChainDB`) over
+  `protocol_info_cardano` of the chain's `env/`: an ImmutableDB holding
+  block 0 and the LedgerDB on the chain's `snapshot/` directory, read-only,
+  with only db-analyser's slot-0 snapshot visible (`snapshot/0_db-analyser`,
+  the state after block 0, which is the ImmutableDB tip). It agrees on the tip after every block of the valid
   chain, the chain with duplicates and the chain with flipped-KES headers, and
   rejects each flip with Haskell's full constructor path and the `BlockItself`
   punishment. Its LedgerDB's `HeaderState` (tip and `PraosState`) equals

@@ -827,7 +827,10 @@ def switch_to(
     One transaction (``PublishTxn``) inside one section under the
     ``cdbChain`` lock: ``cdbChain`` is read there, the forker's states are
     staged in the transaction and, on commit, ``cdbChain`` becomes
-    ``Diff.apply`` of the internal chain read (not ``getCurrentChain``), the
+    ``Diff.apply`` of the internal chain read (not ``getCurrentChain``), in
+    one ``vibe.core.stm`` commit of its ``TVar`` (``ChainVar.write``, m7.6.9c:
+    an ``STM`` reader of the chain, such as the block-fetch decision loop, is
+    woken by the switch itself), the
     tentative header is cleared and, when the diff rolls back, every
     follower switches fork with the rolled-back suffix of the old chain.
     Then the orphaned ledger states are closed and ``AddedToCurrentChain``

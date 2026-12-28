@@ -5,8 +5,8 @@ block (``HardForkHeader . oneEraBlockHeader . getHardForkBlock``,
 HardFork/Combinator/Block.hs:58-60; ``getHeader`` of ``ShelleyBlock``,
 Shelley/Ledger/Block.hs:211-216) for every block shape the ledger is handed:
 a raw ``CardanoBlock`` (the era block's bytes), a decoded block-fetch
-``HardForkBlock``, and a block with its own ``get_header()`` (ChainSel's
-``HardForkDbBlock``).
+``HardForkBlock`` (which has its own ``get_header()`` since m7.6.9c, Haskell's
+``getHeader`` of the hard fork block), and ChainSel's ``HardForkDbBlock``.
 
 Evidence (frozen, Haskell-written; no live oracle):
 
@@ -146,7 +146,11 @@ def test_raw_cardano_block_header_is_the_header_decoders(
 def test_the_three_block_shapes_give_one_header(
     shelley_based: list[tuple[IndexedBlock, CardanoBlock]],
 ) -> None:
-    """Raw ``CardanoBlock``, block-fetch ``HardForkBlock``, ChainSel's ``HardForkDbBlock``."""
+    """Raw ``CardanoBlock``, block-fetch ``HardForkBlock``, ChainSel's ``HardForkDbBlock``.
+
+    Since m7.6.9c the block-fetch ``HardForkBlock`` answers ``getHeader`` itself
+    (HardFork/Combinator/Block.hs:58-60); it gives the same header.
+    """
     codec = HardForkVolatileCodec()
     picked = shelley_based[:8] + shelley_based[-8:]
     for b, blk in picked:
@@ -156,9 +160,9 @@ def test_the_three_block_shapes_give_one_header(
             lb.era_version(era), "Block", lambda d, era=era: lb.decode_block(d, era), blk.raw
         )
         fetched = hard_fork_block(blk.era_index, ledger_block, blk)
-        assert not hasattr(fetched, "get_header")
         db_block = codec.decode_disk(b.raw)
-        assert from_raw == _get_header(fetched) == _get_header(db_block) == db_block.get_header()
+        assert from_raw == fetched.get_header() == _get_header(fetched)
+        assert from_raw == _get_header(db_block) == db_block.get_header()
 
 
 def test_a_block_with_get_header_answers_itself() -> None:
