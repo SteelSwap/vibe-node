@@ -911,8 +911,11 @@ def _snapshot_ledger() -> tuple[Any, Any]:
     The configuration is the capture's ``configuration.yaml``
     (``build_node_configuration``, ``cardano_ledger_config``) with the
     block configs ``GetSystemStart`` reads (the first era's ``SystemStart``,
-    ``getSameConfigValue``, Node.hs:43-56). The LedgerDB holds no UTxO
-    tables: the queries that read them are m7.8.13's.
+    ``getSameConfigValue``, Node.hs:43-56). The LedgerDB's UTxO table is the
+    snapshot's ``tables`` file (``valuesMKDecoder``, m7.4.19), which the
+    traversing queries read through the forker (m7.8.13c), in chunks of two
+    entries so that every range read after the first continues from
+    ``PreviousQueryWasUpTo``.
     """
     from datetime import UTC, datetime
 
@@ -924,6 +927,8 @@ def _snapshot_ledger() -> tuple[Any, Any]:
     )
     from vibe.cardano.consensus.ledger import snapshot as S
     from vibe.cardano.consensus.ledger.extended import ExtLedgerCfg, TopLevelConfig
+    from vibe.cardano.consensus.ledger.tables import iter_tables
+    from vibe.cardano.consensus.shelley.snapshot_codec import decode_snapshot_tables
     from vibe.cardano.node.cardano_config import build_node_configuration
     from vibe.cardano.storage.ledger_db.ext_ledger import ExtLedgerApplyBlock
     from vibe.cardano.testing.ledger_db_v2 import open_ledger_db
@@ -945,8 +950,14 @@ def _snapshot_ledger() -> tuple[Any, Any]:
     cfg = ExtLedgerCfg(TopLevelConfig(None, lcfg, block_cfgs, None, None, {}))
     snap = FIXTURE / "snapshot" / json.loads((FIXTURE / "chain.json").read_text())["snapshot"]
     ext = S.decode_ext_ledger_state((snap / "state").read_bytes())
+    values = dict(
+        iter_tables(decode_snapshot_tables(ext.ledger_state, (snap / "tables").read_bytes()))
+    )
     db = open_ledger_db(
-        int(sg["securityParam"]), ops=ExtLedgerApplyBlock(cfg), genesis_fn=lambda: (ext, {})
+        int(sg["securityParam"]),
+        ops=ExtLedgerApplyBlock(cfg),
+        genesis_fn=lambda: (ext, values),
+        query_batch_size=2,
     )
     return cfg, db
 
