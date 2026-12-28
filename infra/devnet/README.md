@@ -220,6 +220,12 @@ infra/devnet/devnet-run --slot long --profile conway \
     --purpose 'M7.0.12 PV10-11 HardForkInitiation' --duration 2h \
     -- infra/devnet/scripts/hardfork_pv11.sh
 
+# The M7.7.5 peer-sharing check (NET-16, LIVE-5): vibe-relay recreated with an
+# IP-literal topology and a keyless PeerSharing: true Haskell relay warm to it
+# (see "Peer sharing"):
+infra/devnet/devnet-run --purpose "M7.7.5 peer sharing" --duration 30m \
+    -- infra/devnet/scripts/peer_sharing_capture.sh
+
 # The M7.4.21 applyTx timing: Haskell (the pinned ledger oracle) and vibe's
 # library MEMPOOL on the gate corpus, alone on the host (both slots); results in
 # infra/devnet/results/m7.4.21/:
@@ -2023,6 +2029,96 @@ Verdicts (exit 0 pass, 1 fail, 2 void):
   frozen half is missing, the frozen half has another case list, the service
   is not running, or it gives no handshake before the first case.
 
+## Peer sharing (`peer_sharing_capture.sh`, M7.7.5)
+
+The devnet check of NET-16 and LIVE-5: a Haskell 11.2.4 node with
+`PeerSharing: true`, warm to vibe-node for more than 300 s, learns from vibe
+the addresses vibe shares, with the right octets. It is the last step of the N1
+battery (state-changing: it recreates vibe-relay) and also runs on its own in
+the long slot (the command above).
+
+```mermaid
+sequenceDiagram
+    participant D as peer_sharing_capture.sh
+    participant V as vibe-relay
+    participant R as haskell-psrelay
+    participant H as haskell-node-1/2
+    D->>D: docker inspect: H's addresses on <project>_default
+    D->>D: peer_sharing_devnet.py prepare: PeerSharing true, node3's roots as IP literals
+    D->>V: up -d --force-recreate --no-deps (override; alias vibe-node kept)
+    V->>H: dial the IP-literal roots
+    D->>R: up -d --no-deps (one local root: vibe-relay's IP, no ledger peers)
+    R->>V: connect; warm for WARM_S (> 300 s activation delay)
+    R->>V: MsgShareRequest
+    V-->>R: MsgSharePeers [H1, H2] (little-endian IPv4 words)
+    R->>H: connect to the learned peers
+    D->>R: n2n_peer_sharing_capture.py (keep-alive, MsgShareRequest 10, raw rows)
+    R-->>D: MsgSharePeers: the peers it connected to
+    D->>D: peer_sharing_devnet.py check: the octet check, summary.json
+```
+
+Both nodes run a copy of the environment's configuration with
+`PeerSharing: true` (cardano-testnet writes `false`, and the handshake agrees
+`PeerSharingEnabled` only if both sides offer it) and the genesis files named
+by `/env` paths, and with the governor's traces (`Net.PeerSelection.Selection`)
+at `Debug`: the environment silences `Net.PeerSelection`, and
+`PeerShareResults` is a `Debug` trace. The copies are mounted with the
+topologies from `$DEVNET_LOG_DIR/ps` by
+`peer-sharing/docker-compose.peer-sharing.yml`. That override is appended to
+`COMPOSE_FILE` (the battery's pinned set, or by hand the base file), so
+vibe-relay keeps its image, volume, environment, keyless flags and the
+`vibe-node` alias. `haskell-psrelay` is keyless (no flag names a key), uses no
+ledger peers and no bootstrap peers, and its one local root is vibe-relay,
+not advertised. The Haskell nodes run with `PeerSharing: false` and do not
+dial it, so vibe is its only source of new peers.
+
+A Haskell node shares a peer only after connecting to it with no failure
+(`getPeerSharingResponsePeers`, ouroboros-network
+`PeerSelection/State/KnownPeers.hs:580-592`). So when the relay shares
+haskell-node-1 or haskell-node-2, it got their right octets from vibe; a
+byte-reversed address (`5.113.0.203` for `203.0.113.5`) cannot be dialled and is
+never shared. The check decodes the relay's `MsgSharePeers` itself, reading
+each IPv4 word as Haskell writes it on a little-endian host
+(`encodeRemoteAddress`, `PeerSharing/Codec.hs:29-42`), and the verdict is:
+
+| Verdict | When |
+|---|---|
+| pass | the relay shares at least one of the addresses vibe was given (`learned`), and nothing else is wrong |
+| fail | vibe-relay stopped, logged a traceback or did not start keyless; the relay shares a byte-reversed address, or one of its peer-sharing trace lines names one; it shares an address vibe was not given; or it shares none of vibe's and its log shows why vibe is to blame: a `PeerShareResults` answer from vibe that names neither Haskell node, or a failed request to vibe (`Left`) |
+| void | a setup error: the environment unreadable, a node without an address, a recreate or start failing, the relay stopped, the capture refused or closed before `MsgSharePeers`; or the relay shares none of vibe's addresses without blaming vibe: no `PeerShareResults` answer from vibe in its log (it has not asked yet, or only `PeerSharingNotRegisteredYet`), or vibe's answer names a Haskell node the relay has not connected to yet |
+
+`summary.json` carries the relay's `PeerShareResults` entries for vibe
+(`psrelay_results_from_vibe`) and its count of peer-sharing trace lines.
+
+A failed attempt is retried (`TRIES`, `RETRY_S`). The `--raw-request-hex`
+rows (`81000a`; `8002,82000a`) are recorded for the decoder-framing test and
+reported in `summary.json` (`raw_requests`), not judged here. vibe has no
+peer-sharing client (no governor), so only the direction vibe to Haskell is
+checked.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WARM_S` | 420 | seconds between the relay's start and the first capture (`policyPeerShareActivationDelay` is 300 s, `Diffusion/Policies.hs:169`) |
+| `TRIES`, `RETRY_S` | 3, 60 | capture attempts and the pause between them |
+| `SKIP_SETUP` | unset | `1`: by hand, skip the build, `devnet-init` and the Haskell nodes' start (already up). Under the battery (`BATTERY_DIR` set) the setup is always skipped |
+
+Outputs in `$DEVNET_LOG_DIR`:
+
+| File | What it is |
+|---|---|
+| `summary.json` | `verdict`, `reason`, `shared`, `learned`, `reversed`, `unknown`, `expected`, `raw_requests`, `vibe` (running, keyless, tracebacks), `attempt` |
+| `marks.json` | `VIBE_RECREATE`, `PSRELAY_START`, `CAPTURE_START` |
+| `n2n_peer_sharing.jsonl` | the last attempt's capture: frozen into `tests/conformance/vectors/network/n2n_peer_sharing.jsonl`, it un-skips `tests/conformance/test_n2n_peer_sharing_devnet_vectors.py` |
+| `n2n_peer_sharing.<k>.jsonl` | each attempt's capture |
+| `vibe-relay.log`, `haskell-psrelay.log` | the two nodes' logs since the recreate |
+| `ps/`, `env-configuration.yaml`, `env-node3-topology.json` | the generated configuration and topologies, and the environment's originals (no keys) |
+
+Exit 0 pass, 1 fail, 2 void. The services stay up; the devnet-run teardown
+(`down -v --remove-orphans` and the name sweep) removes them. As a battery step
+it is `kind = "state-changing"` with `needs_services` haskell-node-1,
+haskell-node-2 and vibe-relay, a `timeout_s` of at least 900 (`WARM_S` plus
+up to three captures and two pauses), and runs last.
+
 ## Files
 
 | Path | What it is |
@@ -2037,6 +2133,7 @@ Verdicts (exit 0 pass, 1 fail, 2 void):
 | `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
 | `scripts/sdu_pcap.sh` | the M7.7.2 part 1 SDU pcap: a passive tcpdump sidecar beside the N2N soak and its `pcap_sdus.py` judge (see "SDU pcap"); with `JUDGE=mp4`, the M7.7.6 NET-18 capture beside the tx load and its `pcap_mp4.py` judge |
 | `scripts/n2c_bad_prefix.sh` | the M7.8.2b / M7.8.10 protocol-6 N2C bad-prefix differential, both halves (`infra/ledger-oracle/scripts/n2c_bad_prefix.py`; see "The N2C bad-prefix differential") |
+| `scripts/peer_sharing_capture.sh`, `scripts/peer_sharing_devnet.py`, `peer-sharing/docker-compose.peer-sharing.yml` | the M7.7.5 peer-sharing check: vibe-relay recreated with IP-literal roots, the keyless `PeerSharing: true` relay `haskell-psrelay`, the capture and the octet check (see "Peer sharing") |
 | `scripts/hardfork_pv11.sh`, `scripts/hardfork_pv11_store.py` | the M7.0.12 PV 10 to 11 `HardForkInitiation` scenario and its ledger store step |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
 | `scripts/n2c_c1_cases.py` | the M7.8.1e C1 N2C cases against a running vibe-relay (see "The C1 N2C cases") |
