@@ -1,4 +1,35 @@
 {
+  "cases": [
+    {
+      "boundary": "ratify",
+      "epoch": 2,
+      "fixture": "hardfork-pv11/chain",
+      "name": "ratify-before",
+      "sha256": {
+        "post.nes.cbor": "75254a17e27a1619e143531679c49a3c2e93d5db94756ade35cfa63f99f7800d",
+        "post.pd.cbor": "5fe298bc6a4b5d3f5b865f7965b3136d168aac028d49726910f9a8ed1659b64f",
+        "pre.nes.cbor": "5b4d1baa016cb6a8e7af38457cfe84790cfa4030eff1f5bdb5c735f4b4029daf"
+      },
+      "snapshot": "5996_db-analyser",
+      "tick_slot": 6000,
+      "tip_slot": 5996
+    },
+    {
+      "boundary": "enact",
+      "epoch": 3,
+      "fixture": "hardfork-pv11/chain",
+      "name": "enact-before",
+      "sha256": {
+        "post.nes.cbor": "9de6377cbf061ac345c436c50ecc6e69382cb6cc2bd2b5a4ed75225652028942",
+        "post.pd.cbor": "bc1ba68dcb2978fe30fbd31a5cb69f1c174a834a3f9a9ee81ab9abb24afe6718",
+        "pre.nes.cbor": "931ae628b4fabf4116e1090eb085e4c38050e64768618ad4e53e6361c1630b10"
+      },
+      "snapshot": "7999_db-analyser",
+      "tick_slot": 8000,
+      "tip_slot": 7999
+    }
+  ],
+  "check": "python -m vibe.tools.oracle.hardfork_pv11_vectors --check",
   "devnet": {
     "chain_sha256": {
       "chain.json": "446603a1f486ec8e769d3eb5ff5ecc7a8d45f06f1cb9140435e2fd74f600c26f",
@@ -1140,5 +1171,11 @@
       "thresholds.json": "afe0d16cf672510e59fa9f01c8ac3d223730426e1d62842bd0c25b0b20ec4fc3"
     },
     "toolbox_image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
-  }
+  },
+  "oracle": {
+    "image_id": "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",
+    "target": "cardano-node 11.2.4"
+  },
+  "replay": "python -m vibe.tools.oracle.hardfork_pv11_vectors --replay --check",
+  "sources_sha256": "38fe41c63976e19a1b78e4a522e42a34871b39db16f8dd189be351d2452532d7"
 }

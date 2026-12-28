@@ -3810,8 +3810,10 @@ files byte for byte at each end: the whole `NewEpochState` after HARDFORK, the V
 hash counts of `oldPopulateVRFKeyHashes` included (`test_preview_replay.py`, "The PV 10
 to 11 hard fork"). Mutants that skip HARDFORK's PV 11 update, never run HARDFORK, or
 make ENACT ignore the hard fork each fail it. Haskell's state there is after the first
-(empty) block of epoch 4; the oracle's tick-only freeze of the boundaries waits on a
-pinned e7 image where the run is. A Mithril or preview replay across the PV 10 to 11
+(empty) block of epoch 4. The tick alone is frozen too: the pinned amd64 e7 oracle ticked
+each boundary's `before` snapshot to the boundary's first slot (`hardfork_pv11_vectors
+--freeze`), and vibe's `applyTick` gives Haskell's whole post `NewEpochState` and pool
+distribution on both (`test_hardfork_pv11_devnet.py`; the three mutants each fail one). A Mithril or preview replay across the PV 10 to 11
 boundary is M7.4.22's and M7.4.19's (rows in the milestones held-off table).
 
 ### TICK, TICKF and the forecast (m7.4.24)
@@ -4654,9 +4656,12 @@ the mempool's `txMeasurePhase1` refuses a transaction over `maxTxSize` or
 645-656), and the oracle's `apply_tx` runs it. The block path can: three block-path
 cases (`utxo_order_cases.BLOCK_TAIL_CASES`, block 2 of the 11.2.4 transaction chain with
 its PlutusV3 transaction failing two neighbouring checks; vibe reports both failures of
-each pair, `test_block_tail_cases_fail_both_checks_of_their_pair`) wait to be frozen
-through `bbody_cases` with the pinned e7 image, so m7.4.6 is back to merged (held-off
-row, M7.4.6). `InputSetEmptyUTxO`'s evidence is the Shelley unit-test transcription; a
+each pair, `test_block_tail_cases_fail_both_checks_of_their_pair`) are frozen through
+`bbody_cases` with the pinned amd64 e7 image (2026-12-27). Haskell rejects each with both
+failures of its pair, the later check listed first (on the block path UTXO's failures
+come last check first: `BadInputsUTxO`, its first check, follows both in the
+ex-units/collateral case); vibe gives the same list, text and payloads on all three, and
+each of the three order mutants fails its case, so m7.4.6 is verified. `InputSetEmptyUTxO`'s evidence is the Shelley unit-test transcription; a
 block-level oracle case (an input-less transaction through `applyBlock`) waits on the
 signing path (M7.0.11 part b, VNODE-712). The `OutsideForecast` rows' expected values are
 transcribed from `unsafeLinearExtendEpochInfo`, not oracle answers. Library only: the
@@ -4671,7 +4676,7 @@ UTxO, deposit pot, fee pot and donation are updated by UTXO after it
 
 ```mermaid
 flowchart TB
-    U["UTXO: conwayUtxoTransition<br/>(conway/rules/utxo.py)"] --> V["babbageUtxoValidation<br/>(m7.4.6, held off)"]
+    U["UTXO: conwayUtxoTransition<br/>(conway/rules/utxo.py)"] --> V["babbageUtxoValidation<br/>(m7.4.6)"]
     V --> S["UTXOS: utxosTransition<br/>(conway/rules/utxos.py)"]
     S -->|IsValid True| E["expectScriptsToPass<br/>collect ?!: CollectErrors<br/>when2Phase: scripts must pass"]
     S -->|IsValid False| I["babbageEvalScriptsTxInvalid<br/>collect ?!: CollectErrors<br/>when2Phase: scripts must fail"]

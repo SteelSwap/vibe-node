@@ -25,6 +25,11 @@
 # that image, runs its --check twice, and prints the frozen directory as a
 # base64 tar between "=== BBODY-TAR-BEGIN" and "=== BBODY-TAR-END".
 #
+# HFPV11_FREEZE=1 (M7.4.23) freezes vibe.tools.oracle.hardfork_pv11_vectors (the
+# tick of each boundary's ``before`` snapshot) with that image, runs its --check,
+# and prints the case directories and meta.json as a base64 tar between
+# "=== HFPV11-TAR-BEGIN" and "=== HFPV11-TAR-END".
+#
 # ALLOW_UNPINNED=1 lets an image that is not pinned answer the --check modes and
 # the tests (VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1): a cross-architecture reading
 # of a build that cannot be pinned yet. Nothing can be frozen then (the client's
@@ -46,8 +51,8 @@ set -euo pipefail
 
 IMAGE="${VIBE_LEDGER_ORACLE_IMAGE:-vibe-node/ledger-oracle:11.2.4-e7}"
 UNPINNED="${ALLOW_UNPINNED:-0}"
-if [ "$UNPINNED" = 1 ] && [ "${BBODY_FREEZE:-0}" = 1 ]; then
-    echo "oracle_checks: BBODY_FREEZE needs a pinned image; ALLOW_UNPINNED=1 is set" >&2
+if [ "$UNPINNED" = 1 ] && { [ "${BBODY_FREEZE:-0}" = 1 ] || [ "${HFPV11_FREEZE:-0}" = 1 ]; }; then
+    echo "oracle_checks: BBODY_FREEZE and HFPV11_FREEZE need a pinned image; ALLOW_UNPINNED=1 is set" >&2
     exit 2
 fi
 C=(docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT")
@@ -155,6 +160,16 @@ if [ "${BBODY_FREEZE:-0}" = 1 ]; then
     tar -C "$V" -czf - bbody-cases | base64 -w 0
     echo
     echo "=== BBODY-TAR-END"
+fi
+
+if [ "${HFPV11_FREEZE:-0}" = 1 ]; then
+    H=tests/conformance/vectors/ledger/hardfork-pv11
+    step hfpv11-freeze -m vibe.tools.oracle.hardfork_pv11_vectors --freeze
+    step hfpv11-check -m vibe.tools.oracle.hardfork_pv11_vectors --check
+    echo "=== HFPV11-TAR-BEGIN"
+    tar -C "$H" -czf - meta.json ratify-before enact-before | base64 -w 0
+    echo
+    echo "=== HFPV11-TAR-END"
 fi
 
 if [ ${#failed[@]} -gt 0 ]; then
