@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main, 'm7.**']
 
+# A new push to a pull request (or to main) cancels the run it supersedes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   unit:
     runs-on: ubuntu-latest
@@ -13,6 +18,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          # The pull request's merge commit and its first parent, the base it merges into.
+          fetch-depth: 2
 
       - name: Install uv
         uses: astral-sh/setup-uv@v6
@@ -47,5 +54,36 @@ jobs:
             echo "WARNING: libsecp256k1 not found"
           fi
 
+      # A pull request that changes only documentation (files under docs/, mkdocs.yml or
+      # Markdown files) runs only the test files that read the docs. Any other change, and
+      # every push to main, runs the whole suite, so main still gets a full run after
+      # each merge.
+      - name: Choose the test scope
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          scope=all
+          if [ "$EVENT" = pull_request ]; then
+            changed=$(git diff --name-only HEAD^1 HEAD)
+            if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -qvE '^docs/|^mkdocs\.yml$|\.md$'; then
+              scope=docs
+            fi
+          fi
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Test scope: $scope"
+
       - name: Run tests
-        run: uv run pytest -n auto -v --tb=short -p no:sugar -p no:benchmark --ignore=tests/benchmark --timeout=60
+        env:
+          SCOPE: ${{ steps.scope.outputs.scope }}
+        run: |
+          args=(-n auto -v --tb=short -p no:sugar -p no:benchmark --ignore=tests/benchmark --timeout=60)
+          if [ "$SCOPE" = docs ]; then
+            mapfile -t files < <(git grep -l -E "\"docs\"|'docs'|docs/|mkdocs|\.md\b" -- \
+              'tests/*.py' 'tests/**/*.py' 'packages/*/tests/**/*.py' ':(exclude)tests/benchmark/**')
+            [ ${#files[@]} -gt 0 ] || files=(tests/docs)
+            echo "Docs-only change: running the ${#files[@]} test files that read the docs"
+            uv run pytest "${args[@]}" "${files[@]}"
+          else
+            uv run pytest "${args[@]}"
+          fi
