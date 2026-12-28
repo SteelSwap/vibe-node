@@ -1548,6 +1548,80 @@ flowchart LR
 `test_chainsel_oracle_live.py` (marker `oracle`) replays every scenario on
 the local image and skips without one that has the ChainDB session ops.
 
+### Forks two live nodes made (M7.0.11c)
+
+The forks above come from `db-synthesizer`, offline. M7.0.11c adds forks two
+live 11.2.4 nodes made on the devnet, so the control runs on a real devnet
+chain and the forks are ones Haskell's own nodes resolved.
+
+```mermaid
+sequenceDiagram
+    participant L as tx load (cardano-cli)
+    participant N1 as haskell-node-1 (pool 1)
+    participant N2 as haskell-node-2 (pool 2)
+    participant C as chain-sync reader
+    L->>N1: payments (utxo1)
+    L->>N2: payments (utxo2)
+    Note over N1,N2: 3 rounds
+    N2--xN1: partition, 15 s: each forges its own fork
+    C->>N1: chain from Origin (rN-n1)
+    C->>N2: chain from Origin (rN-n2)
+    N2->>N1: reconnect: both select one tip (healed)
+    Note over N1,N2: stop both; copy both ChainDBs; db-analyser on node 1's ImmutableDB
+```
+
+* **The capture.** `infra/devnet/scripts/chaindb_capture.sh`, through
+  `devnet-run`'s long slot, on the `conway` profile (k 5): both Haskell nodes
+  under a transaction load, three 15 s partitions, each node's selected chain
+  read over node-to-client chain-sync at each split and until both select one
+  tip, then both nodes stop and their ChainDBs are copied out.
+  `python -m vibe.tools.oracle.chaindb_vectors --capture DIR` adopts it into
+  `tests/conformance/vectors/chaindb/devnet-live-forks/` (chains `r1-n1` to
+  `r3-n2` as the nodes served them, and `final`, the chain Haskell's
+  `chaindb_open` selects over node 1's stopped ChainDB) and node 1's
+  ImmutableDB with three db-analyser snapshots into
+  `tests/conformance/vectors/block/devnet-live-chain/`.
+* **The run of 2026-12-28.** All three rounds forked: node 1 forged 1, 1
+  and 3 blocks of its own, node 2 5, 3 and 2; each round healed to the
+  longer fork (`forks.json`: split tips, heal tips). The final chain has 50
+  blocks, 20 of them with a transaction. (The heal times and the count of
+  payments the mempools accepted are in the run's console log only, not in
+  a frozen record.)
+* **The scenarios** are `build_scenarios` over the seven chains with
+  `body_swaps`: 252 of them (3,931 steps), the kinds above (the
+  indefinite-length body now also re-encodes a non-empty transaction list)
+  plus `body_swap`: a block carrying the body of another block of its fork,
+  both with transactions, then the genuine block. Frozen with the pinned e6
+  image in `live-scenarios.jsonl` and `live-scenarios.meta.json`.
+* **The controls** (Haskell against Haskell), all of which hold: each chain
+  given block by block ends at the tip and fragment the live node selected;
+  node 2's stopped ChainDB selects node 1's chain; all 50 blocks chain-sync
+  served have the bytes the ChainDB exports; and in each round, where the two
+  forks differ in length (all three), the oracle's ChainDB given both, in
+  either order, selects the longer one, and both live nodes healed to it.
+  The test recomputes the live controls offline from the frozen files (not
+  only the meta's booleans), and checks that they fail on mutants: a heal to
+  the shorter fork, swapped split lengths, node 2's ChainDB on another tip,
+  and a served block with other bytes.
+* **Today.** The legacy ChainDB agrees on every linear, duplicate, pair, tie
+  and interleaved scenario; it fails the same kinds as above, and
+  `body_swap` (CDB-01). `ChainSelLibrarySink` cannot run these chains yet:
+  its era ledger is the envelope-only stand-in, which refuses a block with
+  transactions (`NotImplementedError`, registered until the library sink
+  installs the real Conway era ledger). Both are in
+  `tests/conformance/divergences/conformance.toml`.
+* **The block differential** gets the same run's ImmutableDB as a third
+  chain, `devnet-live-chain` (45 blocks, 267 cases with `body_swap`: each of
+  the 20 transaction-bearing blocks with the next such block's body, the
+  last one with the previous one's).
+  Haskell rejects every body swap with `LedgersFailure` (the donor's
+  payment spends outputs the parent state does not hold) and then
+  `InvalidBodyHashBBODY` (the bodies have the same size, so no
+  `WrongBlockBodySizeBBODY`); vibe's ledger sink gives the same failures in
+  the same order on all 20, and agrees on all 267 cases. The control:
+  `apply_block` from the first snapshot reaches db-analyser's tip and digests
+  at slots 839 and 1564.
+
 ## Running Subsets
 
 ```bash
