@@ -23,9 +23,11 @@ Python shape:
   ``cdbTentativeHeader``, ``cdbFollowers``, ``cdbNextFollowerKey``) live in
   :attr:`ChainDbEnv.follower_env`, the followers' view, under its re-entrant
   lock; ``cdbChain`` is the
-  :class:`~vibe.cardano.storage.chain_db.chain_sel_types.ChainVar` over it
-  (lock-free reads, writes under that lock, ``ChainVar.wait`` for a thread
-  that would ``retry``). The other TVars are
+  :class:`~vibe.cardano.storage.chain_db.chain_sel_types.ChainVar` over it:
+  a ``vibe.core.stm`` ``TVar`` (since m7.6.9c) committed under that lock, so
+  lock-free and in-transaction reads, and ``ChainVar.wait`` for a thread
+  that would ``retry``. The handle's ``varState`` is a ``vibe.core.stm``
+  ``TVar`` too (:class:`ChainDbHandle`, :func:`get_env_stm`). The other TVars are
   :class:`~vibe.cardano.storage.chain_db.chain_sel_types.Var` s.
 * :attr:`ChainDbEnv.iterator_env` is ``fromChainDbEnv`` (Iterator.hs:192-236)
   built once, holding ``cdbIterators`` and ``cdbNextIteratorKey``.
@@ -72,6 +74,7 @@ from vibe.cardano.storage.chain_db.chain_sel_types import (
 )
 from vibe.cardano.storage.chain_db.follower_impl import FollowerEnv
 from vibe.cardano.storage.chain_db.iterator_impl import IteratorEnv
+from vibe.core import stm
 from vibe.core.resource_registry import MaskedLock
 
 __all__ = [
@@ -101,9 +104,13 @@ __all__ = [
     "TraceCopyToImmutableDBEvent",
     "TraceFollowerEvent",
     "TraceGCEvent",
+    "TraceImmutableDBEvent",
     "TraceIteratorEvent",
+    "TraceLedgerDBEvent",
     "TraceOpenEvent",
+    "TraceVolatileDBEvent",
     "get_env",
+    "get_env_stm",
 ]
 
 #: ``cdbsBlocksToAddSize = 10`` (Args.hs:129), the queue's default capacity.
@@ -220,6 +227,31 @@ class TraceIteratorEvent:
     event: Any
 
 
+@dataclass(frozen=True, slots=True)
+class TraceLedgerDBEvent:
+    """``TraceEvent``'s ``TraceLedgerDBEvent`` constructor (Types.hs:810): a LedgerDB event.
+
+    The ChainDB's tracer receives it once ``updateTracer`` (Args.hs:249-264)
+    has set the LedgerDB's ``lgrTracer`` (m7.6.9c).
+    """
+
+    event: Any
+
+
+@dataclass(frozen=True, slots=True)
+class TraceImmutableDBEvent:
+    """``TraceEvent``'s ``TraceImmutableDBEvent`` constructor (Types.hs:811): an ImmutableDB event."""
+
+    event: Any
+
+
+@dataclass(frozen=True, slots=True)
+class TraceVolatileDBEvent:
+    """``TraceEvent``'s ``TraceVolatileDBEvent`` constructor (Types.hs:812): a VolatileDB event."""
+
+    event: Any
+
+
 # ---------------------------------------------------------------------------
 # Trace events: copying and GC (Types.hs:1075-1088)
 # ---------------------------------------------------------------------------
@@ -308,8 +340,8 @@ class ChainDbEnv[Blk, Hdr]:
     * ``cdb_immutable_db``, ``cdb_immutable_db_lock``, ``cdb_volatile_db``,
       ``cdb_ledger_db`` (``cdbImmutableDB``, ``cdbImmutableDBLock``,
       ``cdbVolatileDB``, ``cdbLedgerDB``);
-    * ``cdb_chain`` (``cdbChain``): a ``ChainVar`` over the
-      ``InternalChain``. INVARIANT: its anchor is the tip of the
+    * ``cdb_chain`` (``cdbChain``): a ``ChainVar`` (a ``vibe.core.stm``
+      ``TVar``) over the ``InternalChain``. INVARIANT: its anchor is the tip of the
       ImmutableDB, so it never holds a block that is in the ImmutableDB; it
       may be shorter than ``k`` (a short chain, a damaged VolatileDB) or
       longer (blocks not copied yet);
@@ -440,10 +472,16 @@ type ChainDbState = ChainDbOpen[Any, Any] | ChainDbClosed
 class ChainDbHandle:
     """A handle to the internal ChainDB state.
 
+    ``var_state`` is a :class:`vibe.core.stm.TVar` holding the
+    :data:`ChainDbState` (since m7.6.9c), so a reader given a transaction
+    reads it there, as ``getEnvSTM`` does: ``closeDB``'s write invalidates a
+    transaction that read the ChainDB and wakes one blocked in ``retry``
+    (which then raises ``ClosedDBError``).
+
     Haskell: ``newtype ChainDbHandle m blk = CDBHandle (StrictTVar m (ChainDbState m blk))`` (Types.hs:167-168).
     """
 
-    var_state: Var[ChainDbState]
+    var_state: stm.TVar
 
 
 def get_env[R](h: ChainDbHandle, f: Callable[..., R], *args: Any) -> R:
@@ -457,9 +495,27 @@ def get_env[R](h: ChainDbHandle, f: Callable[..., R], *args: Any) -> R:
 
     Haskell: ``getEnv`` (Types.hs:170-180) and its variants (:182-245).
     """
-    st = h.var_state.read()
+    st = h.var_state.value
     if isinstance(st, ChainDbOpen):
         return f(st.env, *args)
+    raise ClosedDBError()
+
+
+def get_env_stm[R](
+    h: ChainDbHandle, f: Callable[..., R], tx: stm.Transaction | None, *args: Any
+) -> R:
+    """``getEnvSTM``: ``f env tx *args``, the handle's state read inside ``tx`` when one is given.
+
+    ``readTVar varState`` runs in the caller's transaction, so ``closeDB``
+    invalidates it, and a transaction ``retry``-ing on what ``f`` read
+    (``cdbChain``) wakes at the close and raises ``ClosedDBError``. Without
+    ``tx`` it is :func:`get_env` with ``tx = None`` passed to ``f``.
+
+    Haskell: ``getEnvSTM`` (Types.hs:224-233).
+    """
+    st = h.var_state.value if tx is None else tx.read(h.var_state)
+    if isinstance(st, ChainDbOpen):
+        return f(st.env, tx, *args)
     raise ClosedDBError()
 
 

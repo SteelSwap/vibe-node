@@ -138,6 +138,24 @@ class HardForkHeader:
         """
         return self.header.header_prev_hash()  # type: ignore[no-any-return]
 
+    def header_is_ebb(self) -> int | None:
+        """The era header's ``headerIsEBB``: ``None`` for every Shelley-based header.
+
+        What the ImmutableDB's chunk parser and ``headerToTip`` read
+        (``blockToTip``) when the ChainDB stores hard fork blocks.
+
+        Haskell: ``headerIsEBB`` of ``GetHeader (HardForkBlock xs)``
+        (Block.hs:73-77, ``hcollapse . hcmap proxySingle (K . headerIsEBB)``);
+        the Shelley instance is ``const Nothing``
+        (ouroboros-consensus-cardano ``src/shelley/Ouroboros/Consensus/Shelley/Ledger/Block.hs:226``).
+
+        Raises:
+            ByronBlockNotSupported: a Byron header (DEFER-LOW, M7.4.27).
+        """
+        if era_of_index(self.era_index) == CardanoEra.BYRON:
+            raise ByronBlockNotSupported("headerIsEBB of a Byron header")
+        return None
+
     def get_tip_info(self) -> OneEraTipInfo:
         """``OneEraTipInfo . hcmap (WrapTipInfo . getTipInfo)``.
 

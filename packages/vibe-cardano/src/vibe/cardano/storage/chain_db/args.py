@@ -49,6 +49,9 @@ __all__ = [
     "default_args",
     "default_specific_args",
     "ensure_validate_all",
+    "update_query_batch_size",
+    "update_snapshot_policy_args",
+    "update_tracer",
 ]
 
 #: ``cdbsBlocksToAddSize = 10`` (Args.hs:129).
@@ -148,11 +151,26 @@ def default_args() -> IncompleteChainDbArgs:
     return IncompleteChainDbArgs()
 
 
-def ensure_validate_all(args: IncompleteChainDbArgs) -> IncompleteChainDbArgs:
+def ensure_validate_all[A: (IncompleteChainDbArgs, ChainDbArgs)](args: A) -> A:
     """Validate every ImmutableDB chunk and every VolatileDB block on open (after an unclean shutdown).
+
+    Haskell's is polymorphic in the ``Incomplete`` / ``Complete`` functor;
+    so is this: ``updateChainDbDefaults`` applies it to the defaults
+    (``srnChainDbValidateOverride``) and ``maybeValidateAll`` to the
+    complete arguments (Node.hs:516-522).
 
     Haskell: ``ensureValidateAll`` (Args.hs:162-175).
     """
+    if isinstance(args, ChainDbArgs):
+        return dataclasses.replace(
+            args,
+            imm_db_args=dataclasses.replace(
+                args.imm_db_args, validation_policy=ValidationPolicy.VALIDATE_ALL_CHUNKS
+            ),
+            vol_db_args=dataclasses.replace(
+                args.vol_db_args, validation_policy=BlockValidationPolicy.VALIDATE_ALL
+            ),
+        )
     return dataclasses.replace(
         args,
         imm_overrides={
@@ -164,6 +182,68 @@ def ensure_validate_all(args: IncompleteChainDbArgs) -> IncompleteChainDbArgs:
             "validation_policy": BlockValidationPolicy.VALIDATE_ALL,
         },
     )
+
+
+def update_tracer[A: (IncompleteChainDbArgs, ChainDbArgs)](
+    trcr: Callable[[object], None], args: A
+) -> A:
+    """Send every database's events to the ChainDB tracer, wrapped in their ``TraceEvent`` constructor.
+
+    ``immTracer = TraceImmutableDBEvent >$< trcr``, the VolatileDB's and
+    LedgerDB's alike, and ``cdbsTracer = trcr``. No Peras databases (11.2.4
+    runs no Peras).
+
+    Haskell: ``updateTracer`` (Args.hs:249-264).
+    """
+    from vibe.cardano.storage.chain_db.types import (
+        TraceImmutableDBEvent,
+        TraceLedgerDBEvent,
+        TraceVolatileDBEvent,
+    )
+
+    def imm(ev: object) -> None:
+        trcr(TraceImmutableDBEvent(ev))
+
+    def vol(ev: object) -> None:
+        trcr(TraceVolatileDBEvent(ev))
+
+    def lgr(ev: object) -> None:
+        trcr(TraceLedgerDBEvent(ev))
+
+    specific = dataclasses.replace(args.specific, tracer=trcr)
+    if isinstance(args, ChainDbArgs):
+        return dataclasses.replace(
+            args,
+            imm_db_args=dataclasses.replace(args.imm_db_args, tracer=imm),
+            vol_db_args=dataclasses.replace(args.vol_db_args, tracer=vol),
+            lgr_db_args=dataclasses.replace(args.lgr_db_args, lgr_tracer=lgr),
+            specific=specific,
+        )
+    return dataclasses.replace(
+        args,
+        imm_overrides={**args.imm_overrides, "tracer": imm},
+        vol_overrides={**args.vol_overrides, "tracer": vol},
+        lgr_overrides={**args.lgr_overrides, "lgr_tracer": lgr},
+        specific=specific,
+    )
+
+
+def update_snapshot_policy_args[A: (IncompleteChainDbArgs, ChainDbArgs)](spa: Any, args: A) -> A:
+    """``lgrSnapshotPolicyArgs = spa``. Haskell: ``updateSnapshotPolicyArgs`` (Args.hs:266-271)."""
+    return _update_lgr(args, lgr_snapshot_policy_args=spa)
+
+
+def update_query_batch_size[A: (IncompleteChainDbArgs, ChainDbArgs)](qbs: Any, args: A) -> A:
+    """``lgrQueryBatchSize = qbs``. Haskell: ``updateQueryBatchSize`` (Args.hs:273-278)."""
+    return _update_lgr(args, lgr_query_batch_size=qbs)
+
+
+def _update_lgr[A: (IncompleteChainDbArgs, ChainDbArgs)](args: A, **fields: Any) -> A:
+    if isinstance(args, ChainDbArgs):
+        return dataclasses.replace(
+            args, lgr_db_args=dataclasses.replace(args.lgr_db_args, **fields)
+        )
+    return dataclasses.replace(args, lgr_overrides={**args.lgr_overrides, **fields})
 
 
 def complete_chain_db_args(

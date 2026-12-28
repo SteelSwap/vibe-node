@@ -273,6 +273,24 @@ class HardForkBlock:
             slot=header_slot(hdr), block_no=header_block_no(hdr), hash=hdr.shelley_header_hash
         )
 
+    def get_header(self) -> Any:
+        """``getHeader``: the ``HardForkHeader`` of the era block's header, in the same era.
+
+        The extended ledger (``applyHelper``'s ``validateHeader``), the
+        reapply-only era ledger, the LedgerDB forker's tick, the ImmutableDB's
+        chunk parser (``blockToTip``) and ChainSel read it. The header keeps
+        the block's cached hash.
+
+        Haskell: ``getHeader = HardForkHeader . oneEraBlockHeader .
+        getHardForkBlock`` (``HardFork/Combinator/Block.hs:58-60``).
+
+        Raises:
+            ByronBlockNotSupported: a Byron block (DEFER-LOW).
+        """
+        from vibe.cardano.consensus.hardfork.cardano import chain_sel as cardano_chain_sel
+
+        return cardano_chain_sel.get_header(self)
+
 
 def hard_fork_block(era_index: int, ledger_block: Any, envelope: Any = None) -> HardForkBlock:
     """The :class:`HardForkBlock` of a decoded ledger block of one era.
