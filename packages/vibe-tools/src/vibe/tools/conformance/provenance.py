@@ -171,18 +171,22 @@ NOT_EVIDENCE: Mapping[str, str] = {
     # Recorded from Haskell, kept outside the evidence roots (Elder, 2026-12-28)
     _VC + "fixtures/haskell-db/": (
         "ImmutableDB chunks and a VolatileDB file Haskell nodes wrote (preprod Byron, "
-        "preview), with db-analyser and blockMatchesHeader answers on them; read by the "
-        "storage, consensus, ledger and network tests; each directory's README gives the "
-        "origin and the SHA-256s the tests check"
+        "preview), with Haskell's answers on them (db-analyser, blockMatchesHeader); the "
+        "chunk and VolatileDB directories' READMEs give their origin and SHA-256s, and each "
+        "answer names its image in its own JSON, a meta.json or a README; read by the "
+        "storage, consensus, ledger, protocol, forge, node, network, serialization and "
+        "conformance tests"
     ),
     _VC + "ledger/golden/chunked_bignum/": (
         "the ledger oracle's verdicts on chunked-bignum transactions (meta.json and "
-        "framing.meta.json name the image), with the preview block and PlutusV2 cost model "
-        "they use (m7.1.10, m7.5.9a); read by the chunked-bignum tests"
+        "framing.meta.json name the image), with the ledger state (pre.nes.cbor), preview "
+        "block and PlutusV2 cost model they use (m7.1.10, m7.5.9a); read by the "
+        "chunked-bignum tests"
     ),
     _VC + "ledger/golden/tx_out_mempack_preview.json": (
         "MemPack TxIn/TxOut bytes from a preview LedgerDB snapshot a Haskell node wrote "
-        "(its 'source' field); read by the compact TxOut tests"
+        "(its 'source' field); read by test_compact_tx_out_cbor.py, conway/test_tx_out.py, "
+        "test_ledger_state_golden.py and test_mithril_nes.py"
     ),
     _VC + "plutus/ledger/golden/": (
         "the ledger oracle's fromBuiltinData verdicts on script contexts, each file naming "
