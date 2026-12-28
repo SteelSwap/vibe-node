@@ -524,9 +524,11 @@ or `AwaitAcquire`'s `check` retries). Cancelling the connection ends that thread
 10. `tests/conformance/cddl/test_n2c_local_tx_monitor.py` (CDDL sidecar): every frame the server writes in the frozen
     session, the six measure sessions and a session over every era's golden is a `localTxMonitorMessage`.
 
-**Not verified here (devnet).** A live session with transactions in the mempool
-(`n2c_session_capture.py --ltm-mempool`, replayed by `test_ltm_mempool_live_session_replays`, which skips until it is
-captured), and the `cardano-cli query tx-mempool` differential against an 11.2.4 node. Until m7.8.9 gives the mempool
+11. A live 11.2.4 session with transactions in the mempool (`n2c_ltm_mempool.jsonl`, captured by
+    `n2c_session_capture.py --ltm-mempool` from the pinned devnet-init build) replays through the server byte for
+    byte in `test_ltm_mempool_live_session_replays`.
+
+**Not verified here (devnet).** The `cardano-cli query tx-mempool` differential against an 11.2.4 node. Until m7.8.9 gives the mempool
 the real ledger tip, `MsgAcquired` carries the interim ledger's slot. See the
 [gap entries](../../specs/gaps/miniprotocols_n2c.md).
 
