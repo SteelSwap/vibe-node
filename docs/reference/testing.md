@@ -154,7 +154,7 @@ flowchart LR
 | CI selects everything | `test_evidence_gate.py` | `tests.yml` narrowing its pytest run (`-m`, `-k`, `--deselect`, an `--ignore` other than `tests/benchmark`, disabling the plugin); `testpaths` missing a package suite; `addopts` deselecting more than `tcp`; an oracle marker in `tests/benchmark` |
 | Evidence names a pinned Haskell build | `test_evidence_gate.py`, `vibe.tools.conformance.provenance` | A frozen record (every `*meta.json` and every evidence JSON with its own `meta`/`oracle`) naming an image digest that is not pinned, or naming none and no version field with the pinned cardano-node (version and full rev, exactly); a frozen file no record names (per file, M7.0.15b); a build-recipe README image ID that no client and no `README_PINS` entry pins |
 | No hidden test lane | `test_evidence_gate.py` (M7.0.15b) | A `tcp`-marked test file missing from `infra/devnet/scripts/run_tcp_tests.sh`, the lane that runs them; a `golden`/`conformance` module that skips at collection |
-| No existence guard on committed evidence | `test_evidence_gate.py`, `vibe.tools.conformance.guards` (M7.0.15b) | Test-tree code that skips, returns nothing, `continue`s, yields an empty value or parameter list, conditions a `skipif`, filters a fixed path list or guards an `assert` on an existence test of a committed file under the evidence roots (below, "The guard check"); a guard whose path the check cannot place and `UNPLACED` does not list |
+| No existence guard on committed evidence | `test_evidence_gate.py`, `vibe.tools.conformance.guards` (M7.0.15b) | Test-tree code that skips, returns nothing, `continue`s, yields an empty value or parameter list, conditions a `skipif`, filters a fixed path list or guards an `assert` on an existence test of a committed file under the evidence roots, or skips on a caught read of one (below, "The guard check"); a guard whose path the check cannot place and `UNPLACED` does not list |
 | EVID-11 stays closed | `test_evidence_gate.py` | A deleted self-referential test or its assertion coming back (stake total, chain order, N2C V16 to V19, the `10.` devnet image) |
 
 **Evidence** is every tracked file under a `vectors/` or `recorded/`
@@ -292,16 +292,22 @@ the guard check's (next).
 **The guard check (M7.0.15b).** `vibe.tools.conformance.guards` reads every
 Python file of `tests/` and `packages/*/tests` (helpers and conftests too)
 and finds the existence guards: an existence test (`p.exists()`,
-`p.is_file()`, `p.is_dir()`, `os.path.exists/isfile/isdir`, or a name bound
-to one, such as `_CAPTURED = p.is_file()`) that is the test of an `if` whose
-branch skips (`pytest.skip`/`xfail`/`importorskip`), `continue`s or returns
-nothing or an empty value (in a `test*` function, any `return`); the test of
-an `if p.exists():` that guards an `assert`; the test of a conditional
-expression with an empty branch (`... if p.exists() else []`); the condition
-of a `skipif`; or the filter of a comprehension over a fixed list of paths (a
-type filter of a directory listing is not a guard). It constant-folds the
-guarded path from the module's `pathlib` expressions (`Path(__file__)`,
-`parents`, `/` and `joinpath`, module and imported constants, a helper's
+`p.is_file()`, `p.is_dir()`, `os.path.exists/isfile/isdir`; a name bound to
+one, such as `_CAPTURED = p.is_file()`; a function that returns one; either
+imported from another module of the repository) that is the test of an `if`
+whose branch skips (`pytest.skip`/`xfail`/`importorskip`/`skipTest`),
+`continue`s or returns nothing or an empty value (in a `test*` function, any
+`return`); the test of an `if p.exists():` that guards an `assert`; the test
+of a conditional expression with an empty branch (`... if p.exists() else
+[]`) or of an `if` statement with a branch that only binds empty values
+(`else: META = {}`); the condition of a `skipif`; or the filter of a
+comprehension over a fixed list of paths (a type filter of a directory
+listing is not a guard). With no existence test, a read whose missing file
+is caught (`try: p.read_text()` with an `except FileNotFoundError`,
+`OSError`, `Exception` or bare `except` that skips or returns nothing) is a
+guard too. It constant-folds the guarded path from the module's `pathlib`
+expressions (`Path(__file__)`, `parents`, `/` and `joinpath`, text paths
+relative to the repository root, module and imported constants, a helper's
 parameter through its callers, `parametrize` values and loop items), and
 `test_evidence_gate.py` fails on a guard whose path is under the evidence
 roots and committed (a tracked file, or a directory with tracked files).
@@ -310,11 +316,23 @@ Evidence not committed yet stays with `require_frozen` and
 devnet-tests image), temporary files and live inputs are out of its scope.
 `GUARD_EXCEPTIONS` (empty) would list an accepted guard with its reason;
 `UNPLACED` lists, with what each tests, the guards whose path the fold cannot
-place (stub-docker state, devnet mounts, vendored corpora, temporary
-files), and a new one fails the gate until it is listed or reads its file. A
-mutant repository proves it: each guard form (12, from an `if ... skip` to an
-imported constant) must be caught, and a direct read, a pending file, a
-vendored file, a `tmp_path` file and a listing filter must not.
+place, or can place only as "something under" a directory that holds
+evidence (the repository root, a test tree): 31 today (stub-docker state,
+devnet mounts, vendored corpora, source-tree scans, temporary files). A new
+one fails the gate until it is listed or reads its file. A mutant repository
+proves it: each guard form (19, from an `if ... skip` to an imported
+predicate and an `except FileNotFoundError` skip) must be caught, a guard
+placed only under the test tree must be reported unplaced, and a direct
+read, a pending file, a vendored file, a `tmp_path` file and a listing
+filter must not be caught.
+
+Haskell has the same failure mode and closes it in CI, not in the tests:
+tasty-golden writes a missing golden and passes unless `--no-create` is
+given, and ouroboros-consensus's CI passes it to each golden suite
+(vendor/ouroboros-consensus/nix/haskell.nix:69-83); the cardano-ledger
+goldens are written on a first run (`failFirstTime = False`,
+`Test/Cardano/Ledger/Binary/Golden.hs:135`). The guard check is the gate's
+counterpart of `--no-create`.
 
 Its first run over the tree found the guards the audit had missed or that
 derived from a guarded read: 97 sites in 55 modules (`META = ... if
@@ -324,14 +342,19 @@ returned `[]`, the four ChainDB trace modules' `... if exists() else []`).
 Each is now a direct read. The LedgerDB V2 trace replays
 (`test_ledger_db_v2_haskell_traces.py`) read their committed traces directly
 and are marked `conformance` instead of `oracle`, and the praos header
-replay names its frozen runs instead of testing for a summary.
+replay names its frozen runs instead of testing for a summary. Its review
+added the `if`/`else`, predicate-function, imported-flag, `except`, walrus
+and text-path forms; on main 738b5770 they find 8 more sites, all in
+modules the first run had already fixed, and none on the tree after it.
 
-**Cost.** On the same machine, `test_evidence_gate.py` (1,101 tests, most of
-them one per evidence group) takes about 4 s of one worker, collection
-included; the guard check is about 1.4 s of that (it parses only the files
-that test a path's existence), its 17 mutant repositories about 0.5 s. The
-plugin's extra checks add no measurable time; the unit job (about 17 minutes
-today) grows by about a second at `-n auto`.
+**Cost.** On the same machine, `test_evidence_gate.py` (1,109 tests, most of
+them one per evidence group) takes about 5 s of one worker, collection
+included; the guard check is about 2.2 s of that (it parses the files that
+test a path's existence, read a file under an `except`, or name a flag or
+predicate another module binds to an existence test), its 25 mutant
+repositories about 0.6 s. The plugin's extra checks add no measurable time;
+the unit job (about 17 minutes today) grows by about two seconds at
+`-n auto`.
 
 ### The tcp lane (M7.0.15b)
 

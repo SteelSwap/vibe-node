@@ -467,6 +467,39 @@ UNPLACED: dict[str, str] = {
     "tests/conformance/cddl/cddl_helpers.py::directory": (
         "a vendored CDDL directory (vendor/ submodules; out of scope)"
     ),
+    "tests/conformance/differential/block/test_preview_replay.py::db / 'immutable'": (
+        "the preview ChainDB outside the repository (an environment variable; oracle-marked)"
+    ),
+    "tests/conformance/golden/golden_support.py::path": (
+        "a vendored golden file (vendor/ submodules; fails in CI, skips locally without them)"
+    ),
+    "tests/conformance/golden/test_corpus_accounting.py::REPO / c.root": (
+        "the vendored golden corpora's roots (vendor/ submodules; fails in CI)"
+    ),
+    "tests/conformance/golden/test_corpus_accounting.py::d": (
+        "the pinned Haskell checkouts (vendor/ submodules; fails in CI)"
+    ),
+    "tests/conformance/test_evidence_gate.py::ROOT / s": (
+        "the package test directories pyproject's testpaths must name (not evidence)"
+    ),
+    "tests/conformance/test_evidence_gate.py::ROOT / p": (
+        "EVID-11's deleted tests and their replacements, asserted absent and present"
+    ),
+    "tests/contracts/test_api_layering.py::p": "a planned contract module under packages/*/src",
+    "tests/contracts/test_api_layering.py::f": "a planned contract module under packages/*/src",
+    "tests/contracts/test_api_layering.py::path": "a planned contract module under packages/*/src",
+    "tests/contracts/test_contract_citations.py::f": (
+        "a planned contract module under packages/*/src"
+    ),
+    "packages/vibe-cardano/tests/consensus/test_dead_code_gate.py::p": (
+        "a source file of the scanned package trees (a listing's type filter)"
+    ),
+    "packages/vibe-cardano/tests/ledger/test_state_contract_layout.py::path": (
+        "a vendored cardano-ledger source file (vendor/ submodules; out of scope)"
+    ),
+    "packages/vibe-cardano/tests/storage/chain_db/test_c2_cutover_manifest.py::src": (
+        "a package's src tree"
+    ),
     "tests/conformance/devnet_lock/harness.py::p": (
         "the stub docker's state files in the harness's temporary directory"
     ),
@@ -508,9 +541,10 @@ UNPLACED: dict[str, str] = {
     ),
 }
 """Guards whose path the fold cannot place (a parameter passed from another module,
-an attribute of an object, a function's result), each with what it tests. A guard
-the fold cannot place is listed here or the gate fails: nothing is out of scope
-silently."""
+an attribute of an object, a function's result), or can place only as "something
+under" a directory that holds evidence (the repository root, a test tree), each with
+what it tests (:func:`guards.unplaced`). A guard the fold cannot place is listed here
+or the gate fails: nothing is out of scope silently."""
 
 
 def _guard_lines(found: list[guards.Guard]) -> list[str]:
@@ -538,7 +572,7 @@ def test_every_guard_is_placed_or_listed() -> None:
         g.key: g
         for path in guards.test_files(ROOT)
         for g in guards.find_guards(ROOT, path)
-        if not g.places
+        if guards.unplaced(ROOT, g)
     }
     new = [g for k, g in unplaced.items() if k not in UNPLACED]
     assert not new, (
@@ -632,6 +666,51 @@ def test_i():
 GOLDEN = HERE / "golden" / "x.oracle.jsonl"
 ROWS = GOLDEN.read_text().splitlines() if GOLDEN.exists() else []
 """,
+    "if-else-statement": """
+if (VECTORS / "meta.json").exists():
+    META = json.loads((VECTORS / "meta.json").read_text())
+else:
+    META = {}
+""",
+    "predicate-function": """
+def _captured():
+    return (VECTORS / "meta.json").is_file()
+
+def test_m():
+    if not _captured():
+        pytest.skip("not captured")
+""",
+    "imported-flag": """
+from helper import CAPTURED
+
+def test_n():
+    if not CAPTURED:
+        pytest.skip("not captured")
+""",
+    "imported-predicate": """
+import helper
+
+def test_o():
+    if not helper.captured():
+        pytest.skip("not captured")
+""",
+    "except-missing": """
+def test_p():
+    try:
+        meta = (VECTORS / "meta.json").read_text()
+    except FileNotFoundError:
+        pytest.skip("not recorded")
+""",
+    "walrus": """
+def test_q():
+    if not (p := VECTORS / "meta.json").exists():
+        pytest.skip("absent")
+""",
+    "text-path": """
+def test_r():
+    if not os.path.isfile("tests/conformance/vectors/x/meta.json"):
+        pytest.skip("absent")
+""",
 }
 
 #: Forms the check must leave alone: a direct read, evidence not committed yet,
@@ -673,7 +752,10 @@ def _mutant_repo(tmp_path: Path, body: str) -> Path:
     (tests / "vectors" / "x" / "meta.json").write_text("{}")
     (tests / "golden" / "x.oracle.jsonl").write_text("{}\n")
     (tests / "helper.py").write_text(
-        "from pathlib import Path\nVECTORS = Path(__file__).parent / 'vectors' / 'x' / 'meta.json'\n"
+        "from pathlib import Path\n"
+        "VECTORS = Path(__file__).parent / 'vectors' / 'x' / 'meta.json'\n"
+        "CAPTURED = VECTORS.is_file()\n"
+        "def captured():\n    return VECTORS.is_file()\n"
     )
     (tests / "test_mutant.py").write_text(_MUTANT_HEAD + body)
     subprocess.run(["git", "init", "-q", str(root)], check=True)
@@ -688,6 +770,24 @@ def test_a_guard_on_committed_evidence_is_caught(form: str, tmp_path: Path) -> N
     found = list(guards.evidence_guards(root))
     assert found, f"{form}: the guard was not caught"
     assert {g.file for g in found} == {"tests/conformance/test_mutant.py"}
+
+
+#: A guard the fold can place only as "something under" a directory holding evidence:
+#: :func:`guards.unplaced` must report it, so the gate makes UNPLACED list it.
+UNPLACEABLE = """
+def _name():
+    return "vectors/x/" + "meta.json"
+
+def test_s():
+    if not (HERE / _name()).exists():
+        pytest.skip("absent")
+"""
+
+
+def test_a_guard_above_evidence_is_unplaced(tmp_path: Path) -> None:
+    root = _mutant_repo(tmp_path, UNPLACEABLE)
+    found = guards.find_guards(root, root / "tests" / "conformance" / "test_mutant.py")
+    assert [g.target for g in found if guards.unplaced(root, g)] == ["HERE / _name()"]
 
 
 @pytest.mark.parametrize("form", sorted(UNGUARDED))
