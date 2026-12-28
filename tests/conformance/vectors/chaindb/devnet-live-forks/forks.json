@@ -1,0 +1,120 @@
+{
+  "capture": {
+    "connected_seconds": 20,
+    "node_image": "vibe-node/haskell-oracle:11.2.4",
+    "node_image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+    "node_version": "cardano-node 11.2.4 - linux-x86_64 - ghc-9.6\ngit rev 206291115de9cc2c6661827e60748468062f421b",
+    "partition_seconds": 15,
+    "script": "infra/devnet/scripts/chaindb_capture.sh"
+  },
+  "k": 5,
+  "node2_db": {
+    "chain": [
+      "4d144c41777540723efcbdd556650548d28ce0a5922ea039eac1312d43eab74c",
+      "10c7645aa9ca871455c4cf267769dd35cdf96bb250cb30857846e4a254109fb0",
+      "86ec4506e9cff421359f6599705357726e528b9cfbf1c100412e7149c8948aff",
+      "100cd8b707a11f32bda562aa82247520cd445001ac72c6f0fbd3942302c4e727",
+      "c9c8fca2e7a4dab795173c37f7585d5bf60c251a55df0e2e916f4f1633f14749"
+    ],
+    "hashes_equal_node1": true,
+    "tip": [
+      1682,
+      "c9c8fca2e7a4dab795173c37f7585d5bf60c251a55df0e2e916f4f1633f14749",
+      49
+    ]
+  },
+  "rounds": [
+    {
+      "chains": {
+        "n1": "r1-n1",
+        "n2": "r1-n2"
+      },
+      "fork_after_block_no": 8,
+      "forked": true,
+      "healed_extends": [
+        "n2"
+      ],
+      "healed_tip": [
+        496,
+        "1ae55dce831433ab83560597469bb297133b24d7ab57717df90c21c0417d48e2",
+        13
+      ],
+      "round": 1,
+      "split_tips": {
+        "n1": [
+          440,
+          "aaa1662d261e91ccc22bdeaeb2b95418025c0006cb6bde6afd26b0510f7de089",
+          9
+        ],
+        "n2": [
+          496,
+          "1ae55dce831433ab83560597469bb297133b24d7ab57717df90c21c0417d48e2",
+          13
+        ]
+      }
+    },
+    {
+      "chains": {
+        "n1": "r2-n1",
+        "n2": "r2-n2"
+      },
+      "fork_after_block_no": 20,
+      "forked": true,
+      "healed_extends": [
+        "n2"
+      ],
+      "healed_tip": [
+        956,
+        "5a71be4c734d6d758d2d59cabace2bfe4fa8ee31cc2748c869791a13471f0b95",
+        25
+      ],
+      "round": 2,
+      "split_tips": {
+        "n1": [
+          812,
+          "f007a43c775234321c3a59d896533256621bc16f362cb77004115ecfd66fefb6",
+          21
+        ],
+        "n2": [
+          877,
+          "7ac343bce59a9481cbb15d65f823be612c3c49fb2d85c98980fad5987895628e",
+          23
+        ]
+      }
+    },
+    {
+      "chains": {
+        "n1": "r3-n1",
+        "n2": "r3-n2"
+      },
+      "fork_after_block_no": 30,
+      "forked": true,
+      "healed_extends": [
+        "n1"
+      ],
+      "healed_tip": [
+        1351,
+        "75b65ba26f15c8c7d6d974f3c381eaca78b13cad936c83584fea65f8c2fce7fb",
+        35
+      ],
+      "round": 3,
+      "split_tips": {
+        "n1": [
+          1286,
+          "1914263d68b837ce85e81b4d7093575374d0f2280e3e475d16cca53e20fa49c2",
+          33
+        ],
+        "n2": [
+          1282,
+          "e61f9f605d6c6222377f1030fe3823d48b2392054f90a79babe6b80afddd9177",
+          32
+        ]
+      }
+    }
+  ],
+  "served_vs_disk": {
+    "differ": [],
+    "same_bytes": 50
+  },
+  "skipped_equal_chains": {}
+}

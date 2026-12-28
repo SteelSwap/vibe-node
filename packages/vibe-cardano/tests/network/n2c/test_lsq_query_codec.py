@@ -979,7 +979,7 @@ def test_drep_sets_use_the_conway_set_rules(prefix: str, cls: type) -> None:
     length checked against the constructor's arity (``decodeRecordSum``,
     Decoder.hs:660-665) and any tag past 3 ``Invalid``. ``LC.toEraCBOR``
     writes ``encodeSet`` at 9: tag 258, ascending, indefinite past 23 elements
-    (Encoder.hs:458-467, 479-491).
+    (Encoder.hs:458-468, 479-491).
     """
     conway = CardanoEra.CONWAY
     value = cls(ALL_DREPS)

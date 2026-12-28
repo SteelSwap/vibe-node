@@ -231,7 +231,11 @@ _WORD32 = 0xFFFFFFFF
 class HardForkBlock:
     """A block of one era, as block fetch decodes it: ``HardForkBlock (OneEraBlock xs)``.
 
-    ``block`` is the era's consensus block: for the Shelley-based eras the
+    ``block`` is the era's consensus block: for Byron the ``ByronBlock``
+    (a main block or an EBB) that Byron's decoders build
+    (:func:`vibe.cardano.consensus.byron.serialisation.decode_byron_regular_block`
+    / ``decode_byron_boundary_block``, ``mkByronBlock``, m7.2.13a); for the
+    Shelley-based eras the
     ``ShelleyBlock`` that ``mk_shelley_block`` builds from the ledger
     ``Block``, as the era's ``decCBOR`` does (``fmap mkShelleyBlock``).
     :func:`hard_fork_block` builds it when the block is decoded: Haskell's
@@ -252,7 +256,7 @@ class HardForkBlock:
 
     Attributes:
         era_index: the ``NS`` index (``CardanoEra``).
-        block: the era's consensus block (a ``ShelleyBlock``).
+        block: the era's consensus block (a ``ByronBlock`` or a ``ShelleyBlock``).
         envelope: the HFC envelope with the era block's original bytes, for storage.
     """
 
@@ -263,9 +267,22 @@ class HardForkBlock:
     def get_header_fields(self) -> HeaderFields:
         """``getBlockHeaderFields``: the fields of ``getHeader`` of the era block.
 
-        For a ``ShelleyBlock`` the hash is the cached ``shelleyBlockHeaderHash``
-        (``getHeader``, Shelley/Ledger/Block.hs:211-216).
+        For a ``ByronBlock`` they are those of Byron's header (``HasHeader
+        (Header ByronBlock)``, ouroboros-consensus-cardano
+        ``src/byron/Ouroboros/Consensus/Byron/Ledger/Block.hs:232-238``): the
+        cached ``byronBlockHash`` (the wrapped hash of the main or boundary
+        header, ``mkByronBlock``, Block.hs:117-124), the cached slot (an EBB's
+        is ``boundaryBlockSlot epochSlots epoch``, the first slot of its
+        epoch) and the block number ``fromByronBlockNo .
+        abobHdrChainDifficulty``, the chain difficulty the main or boundary
+        header carries. For a ``ShelleyBlock`` the hash is the
+        cached ``shelleyBlockHeaderHash`` (``getHeader``,
+        Shelley/Ledger/Block.hs:211-216).
         """
+        from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+
+        if self.era_index == CardanoEra.BYRON:
+            return self.block.get_header_fields()  # type: ignore[no-any-return]
         from vibe.cardano.consensus.shelley.block import get_header, header_block_no, header_slot
 
         hdr = get_header(self.block)
@@ -273,27 +290,52 @@ class HardForkBlock:
             slot=header_slot(hdr), block_no=header_block_no(hdr), hash=hdr.shelley_header_hash
         )
 
+    def get_header(self) -> Any:
+        """``getHeader``: the ``HardForkHeader`` of the era block's header, in the same era.
+
+        The extended ledger (``applyHelper``'s ``validateHeader``), the
+        era ledgers, the LedgerDB forker's tick, the ImmutableDB's
+        chunk parser (``blockToTip``) and ChainSel read it. The header keeps
+        the block's cached hash; a Byron block's header is Byron's
+        ``getHeader`` (its size hint is the block's length plus 9).
+
+        Haskell: ``getHeader = HardForkHeader . oneEraBlockHeader .
+        getHardForkBlock`` (``HardFork/Combinator/Block.hs:58-60``).
+        """
+        from vibe.cardano.consensus.hardfork.cardano import chain_sel as cardano_chain_sel
+
+        return cardano_chain_sel.get_header(self)
+
 
 def hard_fork_block(era_index: int, ledger_block: Any, envelope: Any = None) -> HardForkBlock:
-    """The :class:`HardForkBlock` of a decoded ledger block of one era.
+    """The :class:`HardForkBlock` of a decoded block of one era.
 
-    Raises ``ByronBlockNotSupported`` for Byron and ``UnsupportedEra`` for
-    Dijkstra (no consensus blocks for either yet), and
+    For Byron, ``ledger_block`` is already the consensus block: Byron's
+    registered disk decoders (``register_byron_codecs``) return the
+    ``ByronBlock`` of ``mkByronBlock``, as Haskell's
+    ``decodeByronBoundaryBlock`` / ``decodeByronRegularBlock`` do, so it is
+    wrapped as it is (anything else is a ``TypeError``: no decoder hands
+    one over). For the Shelley-based eras it is the ledger ``Block`` and
+    ``mk_shelley_block`` builds the ``ShelleyBlock``. Raises
+    ``UnsupportedEra`` for Dijkstra (no consensus block yet) and
     ``AlignedValidFlagsError`` where Haskell's decode is bottom.
 
-    Haskell: ``fmap mkShelleyBlock`` in the era's block decoder
-    (ouroboros-consensus-cardano ``src/shelley/Ouroboros/Consensus/Shelley/Ledger/Block.hs``,
-    ``decodeShelleyBlock``), under ``decodeNS`` of the combinator.
+    Haskell: ``decodeDiskHfcBlock`` (ouroboros-consensus-cardano
+    ``src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:181-207``):
+    tags 0 and 1 are ``BlockByron <$> decodeByronBoundaryBlock`` /
+    ``decodeByronRegularBlock epochSlots`` (``src/byron/Ouroboros/Consensus/Byron/Ledger/Serialisation.hs:209-242``),
+    tags 2 to 7 the era's ``decodeDisk``, ``fmap mkShelleyBlock`` in
+    ``decodeShelleyBlock`` (``src/shelley/Ouroboros/Consensus/Shelley/Ledger/Block.hs:320-327``).
     """
-    from vibe.cardano.consensus.hardfork.cardano.eras import (
-        ByronBlockNotSupported,
-        CardanoEra,
-        era_of_index,
-    )
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, era_of_index
     from vibe.cardano.consensus.shelley.block import mk_shelley_block
 
     if era_of_index(era_index) == CardanoEra.BYRON:
-        raise ByronBlockNotSupported("HardForkBlock of a Byron block")
+        from vibe.cardano.consensus.byron.serialisation import ByronBlock
+
+        if not isinstance(ledger_block, ByronBlock):
+            raise TypeError(f"a Byron HardForkBlock needs a ByronBlock, not {ledger_block!r}")
+        return HardForkBlock(era_index, ledger_block, envelope)
     return HardForkBlock(era_index, mk_shelley_block(ledger_block), envelope)
 
 
@@ -317,25 +359,39 @@ def block_matches_header(hwt: Any, block: Any) -> Any | None:
 def estimate_block_size(hdr: Any) -> int:
     """The size of the block a header announces, in bytes (``SizeInBytes``).
 
-    For a hard fork header: the era's estimate plus 2 for the era wrapper
-    (``estimateHfcBlockSize``). For a Shelley-based era: ``7`` (the tag-24
-    CBOR-in-CBOR head) ``+ 1`` (the list length) ``+`` the header's original
-    size ``+`` the body size the header claims (``hbBodySize``), all in
-    ``Word32``. Byron raises ``ByronBlockNotSupported`` (no Byron headers
-    yet) and Dijkstra ``UnsupportedEra``.
+    The Cardano instance's ``estimateHfcBlockSize`` dispatches on the era
+    (it overrides the combinator's default, which adds 2 for every era):
 
-    Haskell: ``estimateHfcBlockSize`` (HardFork/Combinator/Serialisation/Common.hs:313-319),
-    ``estimateBlockSizeShelley`` (ouroboros-consensus-cardano
-    ``src/shelley/Ouroboros/Consensus/Shelley/Node/Serialisation.hs:129-145``).
+    * Byron: ``estimateBlockSize = byronHeaderBlockSizeHint``, with **no**
+      wrapper bytes added (``encodeDiskHfcBlock`` writes a Byron block as
+      Byron's own ``[0|1, block]``, whose tag is already the hard fork tag,
+      and the hint already counts those bytes). The hint is the block's length
+      plus ``7 + 2`` for a header taken from its block (``getHeader``), or
+      the size the header's nested context carried for a header decoded
+      from the wire or a database (``nest``);
+    * the Shelley-based eras: ``7`` (the tag-24 CBOR-in-CBOR head) ``+ 1``
+      (the list length) ``+`` the header's original size ``+`` the body
+      size the header claims (``hbBodySize``), then ``+ 2`` for the era
+      wrapper;
+
+    all in ``Word32``. Dijkstra raises ``UnsupportedEra``.
+
+    Haskell: ``estimateHfcBlockSize`` of ``SerialiseHFC (CardanoEras c)``
+    (ouroboros-consensus-cardano
+    ``src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Node.hs:250-260``),
+    used as ``estimateBlockSize`` of the hard fork block
+    (HardFork/Combinator/Serialisation/SerialiseNodeToNode.hs:42); Byron's
+    ``estimateBlockSize = byronHeaderBlockSizeHint``
+    (``src/byron/Ouroboros/Consensus/Byron/Node/Serialisation.hs:79-80``;
+    the hint, ``src/byron/Ouroboros/Consensus/Byron/Ledger/Block.hs:154-174``
+    and ``Byron/Ledger/Serialisation.hs:112-124``);
+    ``estimateBlockSizeShelley``
+    (``src/shelley/Ouroboros/Consensus/Shelley/Node/Serialisation.hs:129-145``).
     """
-    from vibe.cardano.consensus.hardfork.cardano.eras import (
-        ByronBlockNotSupported,
-        CardanoEra,
-        era_of_index,
-    )
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, era_of_index
 
     if era_of_index(hdr.era_index) == CardanoEra.BYRON:
-        raise ByronBlockNotSupported("estimateBlockSize (byronHeaderBlockSizeHint)")
+        return hdr.header.block_size_hint & _WORD32  # type: ignore[no-any-return]
     raw = hdr.header.shelley_header_raw
     overhead = 7 + 1
     shelley = (overhead + raw.memo.original_bytes_size() + raw.body.body_size) & _WORD32
@@ -408,21 +464,22 @@ class BlockFetchChainDbView:
 def default_chain_db_view(chain_db: Any) -> BlockFetchChainDbView:
     """The view of a :class:`vibe.cardano.storage.chain_db.api.ChainDB`.
 
-    The contract's readers are plain methods that return one consistent
-    snapshot (lock-guarded, not ``vibe.core.stm``), so they are called inside
-    the transaction as they are: a change they report wakes the decision
-    loop only at the next ``vibe.core.stm`` commit or its one-second
-    re-check (``docs/specs/gaps/networking.md``, "the decision loop wakes
-    only on a ``TVar`` commit"). The contract has no
+    The three ``cdbChain`` readers (``getCurrentChain``,
+    ``getCurrentChainWithTime``, ``getMaxSlotNo``) take the decision loop's
+    transaction: since m7.6.9c ``cdbChain`` is a ``vibe.core.stm`` ``TVar``,
+    so a new selection on the ported ChainDB wakes the loop at its commit, as
+    Haskell's ``STM`` readers do. ``getIsFetched`` and
+    ``getChainSelStarvation`` take none (lock-guarded snapshots) and are
+    called inside the transaction as they are. The contract has no
     ``getPerasWeightSnapshot``: it is the empty snapshot.
 
     Haskell: ``defaultChainDbView`` (CI:74-84).
     """
     return BlockFetchChainDbView(
-        get_current_chain=lambda _tx: chain_db.get_current_chain(),
-        get_current_chain_with_time=lambda _tx: chain_db.get_current_chain_with_time(),
+        get_current_chain=lambda tx: chain_db.get_current_chain(tx),
+        get_current_chain_with_time=lambda tx: chain_db.get_current_chain_with_time(tx),
         get_is_fetched=lambda _tx: chain_db.get_is_fetched(),
-        get_max_slot_no=lambda _tx: chain_db.get_max_slot_no(),
+        get_max_slot_no=lambda tx: chain_db.get_max_slot_no(tx),
         add_block_async=chain_db.add_block_async,
         get_chain_sel_starvation=lambda _tx: chain_db.get_chain_sel_starvation(),
     )
@@ -448,7 +505,8 @@ class DiffusionPipeliningSupport(enum.Enum):
 
 #: The allocated ``mkForDiffusionPipelining`` punishment:
 #: ``BlockConfig blk -> Header blk -> InvalidBlockPunishment m ->
-#: InvalidBlockPunishment m``.
+#: InvalidBlockPunishment m``; the same type as m7.6.9c's
+#: :data:`vibe.cardano.storage.chain_db.invalid_block_punishment.ForDiffusionPipelining`.
 type PipeliningPunishment = Callable[[Any, Any, InvalidBlockPunishment], InvalidBlockPunishment]
 
 
@@ -633,8 +691,12 @@ def mk_block_fetch_consensus_interface(
     keyword arguments:
 
     * ``mk_pipelining_punishment``: ``InvalidBlockPunishment.mkForDiffusionPipelining``
-      (CC ``Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:66-88``), an
-      ``STM`` allocation; the Cardano instance is M7.4.25/M7.6.9's.
+      (CC ``Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:64-87``), an
+      ``STM`` allocation. For the Cardano block it binds as
+      ``lambda _tx: mk_for_diffusion_pipelining(CARDANO_DIFFUSION_PIPELINING)``
+      (``storage/chain_db/invalid_block_punishment.py``, m7.6.9c): a
+      ``vibe.core.stm`` ``TVar`` needs no transaction to allocate. The live
+      binding is the M7.6.9 cutover's.
     * ``chain_comparison``: ``mkChainComparison`` of the empty weight
       snapshot (``plausibleCandidateChain`` and ``compareCandidateChains``,
       CI:245-293), for Cardano a :class:`PraosChainComparison` over

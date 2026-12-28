@@ -104,6 +104,7 @@ from vibe.cardano.storage.ledger_db.snapshots import (
 if TYPE_CHECKING:
     from vibe.cardano.core_types import TxIn
     from vibe.cardano.ledger.core.tx_out import CompactTxOut
+    from vibe.cardano.storage.ledger_db.v2.sqlite_snapshot import StoreSnapshotCodec
 
 __all__ = [
     "SNAPSHOT_ENCODING_VERSION1",
@@ -113,6 +114,7 @@ __all__ = [
     "UnknownSnapshotEncodingVersion",
     "cardano_snapshot_codec",
     "cardano_snapshot_get_tip",
+    "cardano_store_snapshot_codec",
     "decode_disk_ext_ledger_state",
     "decode_ext_ledger_state",
     "decode_header_state",
@@ -375,4 +377,40 @@ def cardano_snapshot_codec() -> SnapshotCodec[CardanoExtLedgerState, dict[TxIn, 
         get_tip=cardano_snapshot_get_tip,
         decode_tables_with_hint=_decode_tables,
         encode_tables_with_hint=_encode_tables,
+    )
+
+
+def cardano_store_snapshot_codec() -> StoreSnapshotCodec[CardanoExtLedgerState]:
+    """The Cardano codecs of the sqlite store restore and write (m7.6.4e).
+
+    * ``snapshot``: :func:`cardano_snapshot_codec` (the ``state`` encoder, the
+      header hash, ``getTip``);
+    * ``decode_ext_ledger_state_into``: :func:`read_disk_ext_ledger_state` with
+      the store, so the current era's large ``NewEpochState`` maps stream into
+      it (decision A3);
+    * ``stream_tables_with_hint``/``encode_tables_with_hint_chunks``: the Cardano
+      ``SerializeTablesWithHint`` entry by entry and in pieces, with the state's
+      ledger state as the hint
+      (:func:`~vibe.cardano.consensus.shelley.snapshot_codec.stream_tables_with_hint`,
+      :func:`~vibe.cardano.consensus.shelley.snapshot_codec.encode_tables_with_hint_chunks`).
+
+    Haskell: the ``CodecConfig blk`` of ``loadSnapshot``/``implTakeSnapshot``
+    (Storage/LedgerDB/V2/InMemory.hs:189-275) and the Cardano
+    ``SerializeTablesWithHint`` (ouroboros-consensus-cardano Cardano/Ledger.hs:187-255).
+    """
+    from vibe.cardano.consensus.shelley.snapshot_codec import (
+        encode_tables_with_hint_chunks,
+        stream_tables_with_hint,
+    )
+    from vibe.cardano.storage.ledger_db.v2.sqlite_snapshot import StoreSnapshotCodec
+
+    return StoreSnapshotCodec(
+        snapshot=cardano_snapshot_codec(),
+        decode_ext_ledger_state_into=read_disk_ext_ledger_state,
+        stream_tables_with_hint=lambda st, d, sink: stream_tables_with_hint(
+            st.ledger_state, d, sink
+        ),
+        encode_tables_with_hint_chunks=lambda st, n, batches: encode_tables_with_hint_chunks(
+            st.ledger_state, n, batches
+        ),
     )

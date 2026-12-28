@@ -333,10 +333,7 @@ def test_wrong_era_header_is_hard_fork_validation_err_wrong_era(
 
 
 def _preview(name: str) -> bytes:
-    path = PREVIEW / name
-    if not path.is_file():
-        pytest.skip(f"fixture {name} not present")
-    return path.read_bytes()
+    return (PREVIEW / name).read_bytes()
 
 
 def _headers(name: str) -> list[tuple[int, P.HeaderView]]:

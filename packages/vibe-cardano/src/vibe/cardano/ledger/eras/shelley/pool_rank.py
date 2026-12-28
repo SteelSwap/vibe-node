@@ -41,8 +41,8 @@ from vibe.cardano.binary.decoder import (
     decode_seq,
     decode_vmap,
 )
+from vibe.cardano.binary.encoder import Encoder, encode_map, encode_seq
 from vibe.cardano.core_types import KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import ActiveSlotCoeff, UnitInterval
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.state_codec import Interns, dec_coin, dec_key_hash, enc_coin
@@ -104,13 +104,14 @@ def dec_non_myopic(d: VersionedDecoder, ix: Interns) -> NonMyopic:
     return decode_record_named(d, "NonMyopic", lambda _n: 2, body)
 
 
-def enc_non_myopic(e: Enc, n: NonMyopic) -> None:
+def enc_non_myopic(e: Encoder, n: NonMyopic) -> None:
     """``EncCBOR NonMyopic`` (PoolRank.hs:245-250)."""
-    e.list_len(2)
-    e.map_(
+    e.encode_list_len(2)
+    encode_map(
+        e,
+        lambda e, k: e.encode_bytes(k),
+        lambda e, xs: encode_seq(e, lambda e, x: e.encode_float(x), xs),
         n.likelihoods_nm,
-        lambda e, k: e.bytes_(k),
-        lambda e, xs: e.seq(xs, lambda e, x: e.float32(x)),
     )
     enc_coin(e, n.reward_pot_nm)
 

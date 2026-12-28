@@ -67,7 +67,7 @@ voting state's port). The default stays undecoded.
 from __future__ import annotations
 
 import mmap
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -130,8 +130,10 @@ __all__ = [
     "encode_snapshot_state",
     "encode_snapshot_tables",
     "encode_tables_with_hint",
+    "encode_tables_with_hint_chunks",
     "read_tables_with_hint",
     "snapshot_encoding_version",
+    "stream_tables_with_hint",
     "with_typed_gov_state",
     "with_typed_gov_state_nes",
     "with_undecoded_gov_state",
@@ -506,6 +508,103 @@ def read_tables_with_hint(ledger: HardForkLedgerState, d: Decoder) -> dict[TxIn,
     return d.enforce_decoder_version(Version(codec.version), entries)  # type: ignore[attr-defined, no-any-return]
 
 
+def stream_tables_with_hint(
+    ledger: HardForkLedgerState,
+    d: Decoder,
+    sink: Callable[[Iterator[tuple[bytes, bytes]]], int],
+) -> int:
+    """:func:`read_tables_with_hint` without the ``dict``: each entry goes to ``sink`` as it is read.
+
+    The same arms, version gates and failures as :func:`read_tables_with_hint`:
+    the era of ``ledger`` chooses Byron (``decodeMapLen`` only, the sink gets
+    nothing) or the Shelley-based era's map at its ``eraProtVerLow``, each key
+    read by ``decodeMemPack`` of a ``BigEndianTxIn`` and each value by
+    ``decShareCBOR`` of the era's ``TxOut``. The entries reach ``sink`` in
+    file order as LSM's bytes: the key as ``toTxInBytes`` (the 34 packed
+    ``BigEndianTxIn`` bytes, which sort as ``Ord TxIn``) and the value as
+    ``toTxOutBytes`` (the value's own MemPack bytes, ``indexedPackM``).
+    ``sink`` must consume the whole iterator and return the number of distinct
+    keys it holds, the last of equal keys winning (``decode_map_into``); from
+    version 9 a repeated key then fails with ``decodeMapLikeEnforceNoDuplicates``'s
+    message, as the ``dict`` form does. Returns that number.
+
+    Haskell: ``decodeTablesWithHint`` (OCC/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Ledger.hs:213-255)
+    read entry by entry, as ``yieldInMemoryS`` streams a ``tables`` file into
+    ``sinkLsmS`` (OC/Storage/LedgerDB/V2/InMemory.hs:349-413,
+    ouroboros-consensus-lsm/Ouroboros/Consensus/Storage/LedgerDB/V2/LSM.hs:831-876)
+    with ``toTxInBytes``/``toTxOutBytes`` (LSM.hs:139-173).
+    """
+    from vibe.cardano.binary.decoder import decode_map_into
+
+    era = ledger.era
+    if era == CardanoEra.BYRON:
+        d.decode_map_len()
+        return sink(iter(()))
+    codec = era_codec(era)
+    tx_out_era = codec.tx_out_era
+
+    def as_bytes(it: Iterator[tuple[TxIn, CompactTxOut]]) -> int:
+        return sink((_pack_big_endian_tx_in(k), bytes(v.mempack())) for k, v in it)
+
+    def entries(d: Decoder) -> int:
+        return decode_map_into(
+            d, _dec_mem_pack_tx_in, lambda d, _k: _dec_tx_out(d, tx_out_era), as_bytes
+        )
+
+    return d.enforce_decoder_version(Version(codec.version), entries)  # type: ignore[attr-defined, no-any-return]
+
+
+def encode_tables_with_hint_chunks(
+    ledger: HardForkLedgerState, size: int, batches: Iterable[Iterable[tuple[bytes, bytes]]]
+) -> Iterator[bytes]:
+    """``encodeTablesWithHint``'s bytes in pieces, from table entries as LSM's bytes.
+
+    ``batches`` yields ``(toTxInBytes, toTxOutBytes)`` pairs in ``Ord TxIn``
+    order (a store's key order) and ``size`` is their number, which fixes the
+    map header (definite up to 23 entries, otherwise indefinite with a break,
+    ``variableMapLenEncoding``). One piece per batch, so a whole table is
+    never held as one byte string. Each key and value is ``encodeMemPack``, a
+    byte string of the packed bytes. A Byron tip writes ``encodeMapLen 0``
+    whatever the batches hold. A count that differs from ``size`` raises
+    ``ValueError``.
+
+    Haskell: ``encodeTablesWithHint`` (OCC/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Ledger.hs:187-211),
+    written chunk by chunk as ``sinkInMemoryS`` writes a ``tables`` file
+    (OC/Storage/LedgerDB/V2/InMemory.hs:415-449; that sink always writes an
+    indefinite map, ``implTakeHandleSnapshot`` the variable one, which this follows).
+    """
+    from vibe.cardano.binary.encoder import LENGTH_THRESHOLD
+
+    era = ledger.era
+    if era == CardanoEra.BYRON:
+        e = Encoder(_DISK_VERSION)
+        e.encode_map_len(0)
+        yield e.result()
+        return
+    version = Version(era_codec(era).version)
+    e = Encoder(version)
+    definite = size <= LENGTH_THRESHOLD
+    if definite:
+        e.encode_map_len(size)
+    else:
+        e.encode_map_len_indef()
+    yield e.result()
+    count = 0
+    for batch in batches:
+        e = Encoder(version)
+        for k, v in batch:
+            e.encode_bytes(k)
+            e.encode_bytes(v)
+            count += 1
+        yield e.result()
+    if count != size:
+        raise ValueError(f"UTxO table: tables_size {size}, but {count} entries read")
+    if not definite:
+        e = Encoder(version)
+        e.encode_break()
+        yield e.result()
+
+
 def encode_tables_with_hint(ledger: HardForkLedgerState, tables: UTxOTables) -> bytes:
     """``encodeTablesWithHint`` of the Cardano block: the UTxO map, without ``valuesMK``'s list.
 
@@ -513,36 +612,19 @@ def encode_tables_with_hint(ledger: HardForkLedgerState, tables: UTxOTables) -> 
     Shelley-based era ``toPlainEncoding (eraProtVerLow @era) (encodeMap
     encodeMemPack encodeMemPack tbs)``: ``encodeMap`` is
     ``variableMapLenEncoding`` from version 2 (definite up to 23 entries,
-    Encoder.hs:397-408, :436-443), streamed from ``tables`` in ``Ord TxIn``
+    Encoder.hs:397-408, :433-443), streamed from ``tables`` in ``Ord TxIn``
     order, each key (a ``BigEndianTxIn``) and value ``encodeMemPack`` (a byte
     string of the packed bytes, Encoding.hs:109-110). Dijkstra as in
-    :func:`read_tables_with_hint`.
+    :func:`read_tables_with_hint`. The bytes are
+    :func:`encode_tables_with_hint_chunks`' pieces joined.
 
     Haskell: ``encodeTablesWithHint``
     (ouroboros-consensus-cardano/src/ouroboros-consensus-cardano/Ouroboros/Consensus/Cardano/Ledger.hs:187-211).
     """
-    from vibe.cardano.binary.encoder import variable_map_len_encoding
     from vibe.cardano.consensus.ledger.tables import iter_tables
 
-    era = ledger.era
-    if era == CardanoEra.BYRON:
-        e = Encoder(_DISK_VERSION)
-        e.encode_map_len(0)
-        return e.result()
-    e = Encoder(Version(era_codec(era).version))
-    n = tables.tables_size
-
-    def contents(e: Encoder) -> None:
-        count = 0
-        for k, v in iter_tables(tables):
-            e.encode_bytes(_pack_big_endian_tx_in(k))
-            e.encode_bytes(v.mempack())
-            count += 1
-        if count != n:
-            raise ValueError(f"UTxO table: tables_size {n}, but {count} entries read")
-
-    variable_map_len_encoding(e, n, contents)
-    return e.result()
+    entries = ((_pack_big_endian_tx_in(k), bytes(v.mempack())) for k, v in iter_tables(tables))
+    return b"".join(encode_tables_with_hint_chunks(ledger, tables.tables_size, (entries,)))
 
 
 def decode_snapshot_tables(ledger: HardForkLedgerState, data: bytes | mmap.mmap) -> UTxOTables:

@@ -38,7 +38,9 @@ from vibe.cardano.binary.decoder import VersionedDecoder
 from vibe.cardano.binary.decoding import (
     DecoderErrorDeserialiseFailure,
     DecoderErrorLeftover,
+    Version,
 )
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.consensus.hardfork.combinator.state import Current, HardForkState
 from vibe.cardano.consensus.ledger.tables import InMemoryUTxOTables, iter_tables
@@ -46,7 +48,6 @@ from vibe.cardano.consensus.protocol.praos import encode_praos_state
 from vibe.cardano.consensus.shelley import snapshot_codec as sc
 from vibe.cardano.consensus.shelley.ledger import GovStateNotDecoded
 from vibe.cardano.core_types import TxIn
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.state_codec import enc_pool_distr
 from vibe.cardano.ledger.core.tx_out import CompactTxOut, TxOutEra
 from vibe.cardano.ledger.eras.conway.governance.state import ConwayGovState
@@ -188,7 +189,7 @@ def test_snapshot_equals_the_haskell_oracle_digests() -> None:
     )
     assert nes.nes_el == want["epoch"]
     assert sc.decode_snapshot_tables(ext.ledger_state, tables).tables_size == want["utxo_size"]
-    e = Enc(9)
+    e = Encoder(Version(9))
     enc_pool_distr(e, nes.nes_pd)
     assert e.result().hex() == want["pool_distr_cbor"]
     praos = ext.header_state.header_state_chain_dep.current.current_state

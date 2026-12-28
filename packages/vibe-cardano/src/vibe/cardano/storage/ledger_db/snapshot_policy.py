@@ -7,7 +7,7 @@ names and trimming are :mod:`vibe.cardano.storage.ledger_db.snapshots` (6.4a);
 ``implTryTakeSnapshot``, which uses everything here, is in
 :mod:`vibe.cardano.storage.ledger_db.v2.impl`. The thread serving the queue
 (``Background.snapshotRunner``, which draws the randomised delay and traces
-``SnapshotRequestDelayed``) is the ChainDB's, module 6.7c.
+``SnapshotRequestDelayed``) is the ChainDB's, ``chain_db.background.snapshot_runner`` (m7.6.7c).
 
 Haskell, paths under ``vendor/ouroboros-consensus/`` at 88ae3dbc (cardano-node
 11.2.4; ``OC`` is ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus``):
@@ -715,7 +715,7 @@ class ConfiguredSnapshotPolicy:
 class SnapshotRequestDelayed:
     """A request taken at ``time`` will be served after ``delay``, for ``slots``.
 
-    Emitted by the snapshot runner (module 6.7c).
+    Emitted by the ChainDB's snapshot runner (``chain_db.background.snapshot_runner``, m7.6.7c).
 
     Haskell: ``TraceSnapshotEvent`` constructor ``SnapshotRequestDelayed Time DiffTime (NonEmpty SlotNo)`` (Snapshots.hs:1067-1069).
     """

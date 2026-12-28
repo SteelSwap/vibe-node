@@ -30,7 +30,7 @@ import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder
 from vibe.cardano.binary.decoding import DecoderError
-from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.ledger.eras.conway.governance import _wire
 from vibe.cardano.ledger.eras.conway.governance.procedures import (
     decode_proposal_procedure,
@@ -46,7 +46,7 @@ from vibe.tools.oracle.gov_standin import apply_gov, enc_ledger_gov_failure
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 VECTORS = Path(__file__).resolve().parent / "vectors/ledger/gov"
-META = json.loads((VECTORS / "meta.json").read_text()) if (VECTORS / "meta.json").exists() else {}
+META = json.loads((VECTORS / "meta.json").read_text())
 CONWAY = nes_codec.CONWAY
 
 #: ``ConwayGovPredFailure``'s constructors (Conway Rules/Gov.hs:177-226).
@@ -103,7 +103,7 @@ def haskell_failures(err_cbor: bytes) -> list[bytes]:
 
 
 def _bytes(fn: Any, v: Any) -> bytes:
-    e = Enc(CONWAY.version)
+    e = Encoder(CONWAY.version)
     fn(e, v)
     return e.result()
 
@@ -212,8 +212,6 @@ def test_gov_procedures_decode_from_the_transaction(pv: int) -> None:
 
 def test_the_vectors_are_not_vacuous() -> None:
     """All three PVs; every ``ConwayGovPredFailure`` constructor; the PV gates."""
-    if not CASES:
-        pytest.skip("gov vectors not recorded")
     assert META["oracle"]["target"] == "cardano-node 11.2.4"
     assert sorted(META["pvs"]) == [9, 10, 11]
     texts = {pv: " ".join(r["era_err_text"] or "" for r in _rows(pv)) for pv in META["pvs"]}

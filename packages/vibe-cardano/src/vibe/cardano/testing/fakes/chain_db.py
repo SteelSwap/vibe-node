@@ -181,7 +181,10 @@ class FakeChainDB[Blk, Hdr]:
     async def chain_sel_async(self) -> _ChainSelPromise:
         return _ChainSelPromise()
 
-    def get_current_chain(self) -> Any:
+    # The contract's ``cdbChain`` readers take an optional ``vibe.core.stm``
+    # transaction (m7.6.9c). The fake holds no ``TVar``: it accepts ``tx`` and
+    # reads its plain state.
+    def get_current_chain(self, tx: Any = None) -> Any:
         suffix = self.blocks[-self.k :] if self.k else []
         before = len(self.blocks) - len(suffix)
         anchor = (
@@ -189,7 +192,7 @@ class FakeChainDB[Blk, Hdr]:
         )
         return self.codec.fragment(anchor, [self.codec.header_of(b) for b in suffix])
 
-    def get_current_chain_with_time(self) -> Any:
+    def get_current_chain_with_time(self, tx: Any = None) -> Any:
         raise NotImplementedError("FakeChainDB has no HeaderWithTime (m7.3.0a)")
 
     def get_current_ledger(self) -> Any:
@@ -243,7 +246,7 @@ class FakeChainDB[Blk, Hdr]:
     async def get_tip_header(self) -> Hdr | None:
         return self.codec.header_of(self.blocks[-1]) if self.blocks else None
 
-    def get_tip_point(self) -> Hashable:
+    def get_tip_point(self, tx: Any = None) -> Hashable:
         return self.codec.point_of(self.blocks[-1]) if self.blocks else self.codec.genesis_point
 
     async def get_block_component(self, component: Callable[[Blk], Any], point: RealPoint) -> Any:
@@ -261,7 +264,7 @@ class FakeChainDB[Blk, Hdr]:
         invalid = set(self._invalid_real_points)
         return lambda p: True if p in valid else (False if p in invalid else None)
 
-    def get_max_slot_no(self) -> int | None:
+    def get_max_slot_no(self, tx: Any = None) -> int | None:
         slots = [self.codec.slot_of(b) for b in self.blocks] + self._invalid_slots
         return max(slots, default=None)
 

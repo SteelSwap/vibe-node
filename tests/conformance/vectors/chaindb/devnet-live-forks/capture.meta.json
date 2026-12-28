@@ -1,0 +1,18 @@
+{
+  "what": "the M7.0.11c two-node capture: each node's chain at each split (chain-sync), node 1's stopped ChainDB (exported by the oracle), the rounds' facts, and the genesis and configuration files",
+  "generator": "infra/devnet/scripts/chaindb_capture.sh",
+  "node_image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "node_version": "cardano-node 11.2.4 - linux-x86_64 - ghc-9.6\ngit rev 206291115de9cc2c6661827e60748468062f421b",
+  "devnet_init_image_id": "sha256:74ecd8ebfc01544ac7e072d98f2a12b3ae51c33c0abffb15ba3a0c3b9546e22b",
+  "covers": [
+    "blocks.bin",
+    "blocks.json",
+    "chains.json",
+    "env/alonzo-genesis.json",
+    "env/byron-genesis.json",
+    "env/configuration.yaml",
+    "env/conway-genesis.json",
+    "env/shelley-genesis.json",
+    "forks.json"
+  ]
+}

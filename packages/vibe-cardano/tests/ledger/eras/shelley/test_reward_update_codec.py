@@ -31,9 +31,9 @@ import pytest
 
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.binary.decoding import DecoderError
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.consensus.hardfork.combinator import serialise_disk as sd
 from vibe.cardano.core_types import KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import ProtVer, unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin, DeltaCoin
 from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
@@ -54,7 +54,7 @@ VERSIONS = {"Shelley": 2, "Allegra": 3, "Mary": 4, "Alonzo": 5, "Babbage": 7, "C
 
 
 def _enc(version: int, f, x) -> bytes:  # type: ignore[no-untyped-def]
-    e = Enc(version)
+    e = Encoder(version)
     f(e, x)
     return e.result()
 
@@ -105,8 +105,7 @@ def test_disk_golden_nes_ru_is_typed_and_round_trips(era: str) -> None:
 
 
 def _reward_info_vectors() -> list[dict]:  # type: ignore[type-arg]
-    meta = REWARD_INFO / "reward_info.meta.json"
-    return json.loads(meta.read_text())["vectors"] if meta.is_file() else []
+    return json.loads((REWARD_INFO / "reward_info.meta.json").read_text())["vectors"]
 
 
 RI = _reward_info_vectors()

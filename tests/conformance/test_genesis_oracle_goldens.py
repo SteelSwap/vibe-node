@@ -40,17 +40,10 @@ pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 
 def _load(name: str) -> dict[str, Any]:
-    path = VECTORS / f"{name}.json"
-    if not path.exists():
-        pytest.skip(f"{path.name} not recorded")
-    return json.loads(path.read_text())
+    return json.loads((VECTORS / f"{name}.json").read_text())
 
 
-ERRORS = (
-    json.loads((VECTORS / "errors.json").read_text())["cases"]
-    if (VECTORS / "errors.json").exists()
-    else {}
-)
+ERRORS = json.loads((VECTORS / "errors.json").read_text())["cases"]
 
 
 def vibe_startup(config: Path) -> list[str] | None:
@@ -99,8 +92,6 @@ def test_startup_matches_haskell(case_id: str, tmp_path: Path) -> None:
 def test_every_case_was_recorded() -> None:
     from vibe.tools.oracle.genesis_oracle import BASES, CASES
 
-    if not ERRORS:
-        pytest.skip("errors.json not recorded")
     assert set(ERRORS) == {f"{d}/{n}" for d in BASES for n in CASES}
 
 

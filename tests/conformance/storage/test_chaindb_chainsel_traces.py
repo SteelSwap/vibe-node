@@ -28,9 +28,8 @@ Every one of these responses must equal Haskell's:
   model's, and each ``Close``;
 * each ``WipeVolatileDB`` tip, which is ``initialChainSelection`` from the
   ImmutableDB tip over an empty VolatileDB (STOR-IV-8);
-* each ``UpdateLedgerSnapshots`` on a closed ChainDB (``ClosedDBError``);
-  on an open one ``intTryTakeSnapshot`` is plan module 6.7c and the step is
-  skipped, and counted;
+* each ``UpdateLedgerSnapshots``: ``Unit`` on an open ChainDB
+  (``intTryTakeSnapshot``, m7.6.7c), ``ClosedDBError`` on a closed one;
 * each follower and iterator response (the 6.5b/6.5c checks, now over the
   chain vibe selected), and the model's selected chain after every step.
 
@@ -48,7 +47,6 @@ from collections.abc import Iterator
 import pytest
 from storage.chaindb_sm_replay import (
     CHAIN_SEL_COMMANDS,
-    SKIPPED_SNAPSHOT,
     case_at,
     case_refs,
     gced_block_eq,
@@ -61,7 +59,7 @@ from storage.chaindb_sm_replay import (
 
 from vibe.tools.oracle import chaindb_sm_traces as sm
 
-_FILES = sorted(sm.OUT_DIR.glob("*.jsonl")) if sm.OUT_DIR.exists() else []
+_FILES = sorted(p for p in sm.OUT_DIR.iterdir() if p.suffix == ".jsonl")
 pytestmark = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 _CASES = case_refs(_FILES)
 
@@ -114,27 +112,18 @@ def _drop_loaded_part() -> Iterator[None]:
 def test_chain_selection_responses_equal_haskell(case: sm.Case) -> None:
     """Every checked response of the case equals Haskell's, through vibe's opened ChainDB.
 
-    Every ChainDB command of the case is checked; only an
-    ``UpdateLedgerSnapshots`` on an open ChainDB is skipped (6.7c), and each
-    skip is counted.
+    Every ChainDB command of the case is checked, ``UpdateLedgerSnapshots``
+    on an open ChainDB too since m7.6.7c.
     """
     assert case.header["real_ok"], case.header
     checked: Counter[str] = Counter()
-    results, skipped = asyncio.run(replay_chain_sel(case))
+    results = asyncio.run(replay_chain_sel(case))
     for step, kind, got, want in results:
         assert _eq(kind, got, want), (case.header["seed"], step, kind, got, want)
         checked[kind] += 1
     in_case = Counter(s["cmd"]["cmd"] for s in case.steps)
     for kind in CHAIN_SEL_COMMANDS:
         assert checked[kind] == in_case[kind], (kind, checked[kind], in_case[kind])
-    assert checked[SKIPPED_SNAPSHOT] == skipped
-    assert checked["UpdateLedgerSnapshots"] + skipped == in_case["UpdateLedgerSnapshots"]
-    closed_snapshots = sum(
-        1
-        for s in case.steps
-        if s["cmd"]["cmd"] == "UpdateLedgerSnapshots" and "error" in s["resp"]
-    )
-    assert checked["UpdateLedgerSnapshots"] == closed_snapshots
 
 
 def test_traces_hold_every_chain_selection_response() -> None:

@@ -32,7 +32,7 @@ from vibe.tools.oracle import chaindb_sm_traces as sm
 REPO = Path(__file__).resolve().parents[3]
 VENDOR = REPO / "vendor/ouroboros-consensus"
 
-_FILES = sorted(sm.OUT_DIR.glob("*.jsonl")) if sm.OUT_DIR.exists() else []
+_FILES = sorted(p for p in sm.OUT_DIR.iterdir() if p.suffix == ".jsonl")
 pytestmark = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 
 _CASES = case_refs(_FILES)

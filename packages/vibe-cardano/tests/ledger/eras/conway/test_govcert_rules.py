@@ -15,8 +15,9 @@ import sys
 
 import pytest
 
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import EpochInterval, Mismatch, Network, ProtVer
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
@@ -80,7 +81,7 @@ def kcred(n: int):
 
 
 def enc(f, fn) -> str:
-    e = Enc(10)
+    e = Encoder(Version(10))
     fn(e, f)
     return e.result().hex()
 

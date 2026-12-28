@@ -386,5 +386,8 @@ has both, since 200 slots are 20 s.
 - The queue: one request at a time, dropped while one is queued or being served, freed
   when the server raises; a dropped request's duplicated handles are closed.
 
+Since M7.6.7c the ChainDB's `snapshotRunner` serves the queue, and the whole path (watcher,
+queue, runner) writes `expectedSnapshots` over the devnet chain, delays included (the
+[6.7c section](../../development/subsystems/chaindb-ledgerdb.md#chaindb-snapshot-runner-and-inttrytakesnapshot-67c-vnode-558)).
 Not yet measured: the cadence and trim against a running Haskell node's `ledger/`. That
-needs 6.7c's runner and the 6.9 cutover; the node still runs the legacy snapshot loop.
+needs the 6.9 cutover; the node still runs the legacy snapshot loop.

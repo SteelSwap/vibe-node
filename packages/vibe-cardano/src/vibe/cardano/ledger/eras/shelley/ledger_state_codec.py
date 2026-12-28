@@ -54,8 +54,13 @@ from vibe.cardano.binary.decoder import (
     decode_strict_maybe,
 )
 from vibe.cardano.binary.decoding import TokenType
+from vibe.cardano.binary.encoder import (
+    Encoder,
+    encode_map,
+    encode_map_ascending,
+    encode_strict_maybe,
+)
 from vibe.cardano.core_types import TxIn
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.state.utxo import UTxO
 from vibe.cardano.ledger.core.state_codec import (
     Interns,
@@ -146,9 +151,9 @@ class EraCodec:
     version: int
     tx_out_era: TxOutEra
     dec_cert_state: Callable[[D, Interns], Any]
-    enc_cert_state: Callable[[Enc, Any], None]
+    enc_cert_state: Callable[[Encoder, Any], None]
     dec_instant_stake: Callable[[D, Interns], Any]
-    enc_instant_stake: Callable[[Enc, Any], None]
+    enc_instant_stake: Callable[[Encoder, Any], None]
     stashed_avvm: str
 
 
@@ -339,28 +344,30 @@ def dec_utxo_mempack(d: D, era: TxOutEra) -> UTxO:
     return UTxO(decode_map(d, _dec_tx_in, lambda d: dec_share_tx_out(d, era), key=_tx_in_ord))
 
 
-def enc_utxo_mempack(e: Enc, utxo: UTxO) -> None:
+def enc_utxo_mempack(e: Encoder, utxo: UTxO) -> None:
     """``encodeMap encodeMemPack encodeMemPack . unUTxO`` (Types.hs:256-259)."""
-    e.map_(
+    encode_map(
+        e,
+        lambda e, k: e.encode_bytes(pack_tx_in(k)),
+        lambda e, v: e.encode_bytes(v.mempack()),
         utxo.un_utxo,
-        lambda e, k: e.bytes_(pack_tx_in(k)),
-        lambda e, v: e.bytes_(v.mempack()),
         key=_tx_in_ord,
     )
 
 
-def enc_utxo_tables_mempack(e: Enc, tables: UTxOTables) -> None:
+def enc_utxo_tables_mempack(e: Encoder, tables: UTxOTables) -> None:
     """``enc_utxo_mempack`` of the stowed table, streamed in ``TxIn`` order.
 
     Haskell: ``toCBOR . stowLedgerTables`` (Ledger.hs:428-442, then Types.hs:256-259).
     """
     from vibe.cardano.consensus.ledger.tables import iter_tables
 
-    e.map_ascending(
+    encode_map_ascending(
+        e,
+        lambda e, k: e.encode_bytes(pack_tx_in(k)),
+        lambda e, v: e.encode_bytes(v.mempack()),
         tables.tables_size,
         iter_tables(tables),
-        lambda e, k: e.bytes_(pack_tx_in(k)),
-        lambda e, v: e.bytes_(v.mempack()),
     )
 
 
@@ -391,9 +398,9 @@ def _dec_utxo_state(d: D, ix: Interns, era: EraCodec) -> UTxOState:
     return decode_record_named(d, "UTxOState", lambda _s: 6, body)
 
 
-def _enc_utxo_state(e: Enc, s: UTxOState, era: EraCodec, tables: UTxOTables | None) -> None:
+def _enc_utxo_state(e: Encoder, s: UTxOState, era: EraCodec, tables: UTxOTables | None) -> None:
     """``EncCBOR UTxOState`` (Types.hs:248-261); the UTxO from ``tables`` when given."""
-    e.list_len(6)
+    e.encode_list_len(6)
     if tables is None:
         enc_utxo_mempack(e, s.utxos_utxo)
     elif s.utxos_utxo.un_utxo:
@@ -407,7 +414,7 @@ def _enc_utxo_state(e: Enc, s: UTxOState, era: EraCodec, tables: UTxOTables | No
     enc_coin(e, s.utxos_donation)
 
 
-def _enc_gov_state(e: Enc, g: Any) -> None:
+def _enc_gov_state(e: Encoder, g: Any) -> None:
     if isinstance(g, UndecodedTerm):
         enc_undecoded(e, g)
         return
@@ -427,11 +434,11 @@ def _enc_gov_state(e: Enc, g: Any) -> None:
 
     if isinstance(g, ShelleyGovState):
         # A pre-Conway state an era translation built (m7.3.15).
-        e.raw(g.to_cbor(e.version))
+        e.encode_pre_encoded(g.to_cbor(e.version))
         return
     if isinstance(g, ConwayGovState):
         # The Babbage -> Conway translation's ``translateGovState`` result (m7.3.15).
-        e.raw(encode_conway_gov_state(g))
+        e.encode_pre_encoded(encode_conway_gov_state(g))
         return
     raise NotImplementedError(f"{_GOV_OWNER}: GovState encoding of {type(g).__name__}")
 
@@ -446,8 +453,10 @@ def _dec_ledger_state(d: D, ix: Interns, era: EraCodec) -> LedgerState:
     return decode_record_named(d, "LedgerState", lambda _s: 2, body)
 
 
-def _enc_ledger_state(e: Enc, s: LedgerState, era: EraCodec, tables: UTxOTables | None) -> None:
-    e.list_len(2)
+def _enc_ledger_state(
+    e: Encoder, s: LedgerState, era: EraCodec, tables: UTxOTables | None
+) -> None:
+    e.encode_list_len(2)
     era.enc_cert_state(e, s.ls_cert_state)
     _enc_utxo_state(e, s.ls_utxo_state, era, tables)
 
@@ -464,9 +473,9 @@ def _dec_epoch_state(d: D, ix: Interns, era: EraCodec) -> EpochState:
     return decode_record_named(d, "EpochState", lambda _s: 4, body)
 
 
-def _enc_epoch_state(e: Enc, s: EpochState, era: EraCodec, tables: UTxOTables | None) -> None:
+def _enc_epoch_state(e: Encoder, s: EpochState, era: EraCodec, tables: UTxOTables | None) -> None:
     """``EncCBOR EpochState`` (Types.hs:128-143)."""
-    e.list_len(4)
+    e.encode_list_len(4)
     enc_chain_account_state(e, s.es_chain_account_state)
     _enc_ledger_state(e, s.es_l_state, era, tables)
     enc_snap_shots(e, s.es_snapshots)
@@ -508,7 +517,7 @@ def _dec_new_epoch_state(d: D, era: EraCodec, ix: Interns) -> NewEpochState:
 
 
 def enc_new_epoch_state(
-    e: Enc, nes: NewEpochState, era: EraCodec, tables: UTxOTables | None = None
+    e: Encoder, nes: NewEpochState, era: EraCodec, tables: UTxOTables | None = None
 ) -> None:
     """``EncCBOR NewEpochState`` (Types.hs:388-405); ``nesRu`` is ``encodeStrictMaybe``
     of ``EncCBOR PulsingRewUpdate`` (RewardUpdate.hs:347-349) at ``e``'s version.
@@ -516,20 +525,20 @@ def enc_new_epoch_state(
     With ``tables`` the ``utxosUtxo`` field is the table (the state's own must be
     empty): the bytes of the stowed state, without building it.
     """
-    e.list_len(7)
-    e.word(nes.nes_el)
+    e.encode_list_len(7)
+    e.encode_word(nes.nes_el)
     enc_blocks_made(e, nes.nes_bprev)
     enc_blocks_made(e, nes.nes_bcur)
     _enc_epoch_state(e, nes.nes_es, era, tables)
-    e.strict_maybe(nes.nes_ru, enc_pulsing_rew_update)
+    encode_strict_maybe(e, enc_pulsing_rew_update, nes.nes_ru)
     enc_pool_distr(e, nes.nes_pd)
     if era.stashed_avvm == "null":
-        e.null()
+        e.encode_null()
     else:
         _enc_stashed_avvm(e, nes.stashed_avvm_addresses)  # type: ignore[arg-type]
 
 
-def _enc_stashed_avvm(e: Enc, utxo: UTxO) -> None:
+def _enc_stashed_avvm(e: Encoder, utxo: UTxO) -> None:
     """``encCBOR (UTxO ShelleyEra)``: :func:`enc_utxo_cbor` of Shelley's ``TxOut``.
 
     Unlike ``utxosUtxo`` (``encodeMemPack``, Types.hs:256-259) it is plain CBOR: each
@@ -538,14 +547,14 @@ def _enc_stashed_avvm(e: Enc, utxo: UTxO) -> None:
     enc_utxo_cbor(e, utxo, TxOutEra.SHELLEY)
 
 
-def _enc_tx_in(e: Enc, t: TxIn) -> None:
+def _enc_tx_in(e: Encoder, t: TxIn) -> None:
     """``EncCBOR TxIn``: ``[txId, txIx]`` (TxIn.hs:124-128)."""
-    e.list_len(2)
-    e.bytes_(tx_in_id_bytes(t))
-    e.word(t.index)
+    e.encode_list_len(2)
+    e.encode_bytes(tx_in_id_bytes(t))
+    e.encode_word(t.index)
 
 
-def enc_utxo_cbor(e: Enc, utxo: UTxO, era: TxOutEra) -> None:
+def enc_utxo_cbor(e: Encoder, utxo: UTxO, era: TxOutEra) -> None:
     """``EncCBOR (UTxO era)``: the newtype-derived ``Map TxIn (TxOut era)`` codec.
 
     ``encodeMap`` in ``Ord TxIn`` order, each value the era's CBOR ``TxOut``
@@ -555,7 +564,9 @@ def enc_utxo_cbor(e: Enc, utxo: UTxO, era: TxOutEra) -> None:
     """
     from vibe.cardano.ledger.core.tx_out import enc_tx_out_cbor
 
-    e.map_(utxo.un_utxo, _enc_tx_in, lambda e, out: enc_tx_out_cbor(e, out, era), key=_tx_in_ord)
+    encode_map(
+        e, _enc_tx_in, lambda e, out: enc_tx_out_cbor(e, out, era), utxo.un_utxo, key=_tx_in_ord
+    )
 
 
 def dec_epoch_state(d: D, era: EraCodec) -> EpochState:
@@ -563,7 +574,7 @@ def dec_epoch_state(d: D, era: EraCodec) -> EpochState:
     return _dec_epoch_state(d, Interns(None), era)
 
 
-def enc_epoch_state(e: Enc, s: EpochState, era: EraCodec) -> None:
+def enc_epoch_state(e: Encoder, s: EpochState, era: EraCodec) -> None:
     """``EncCBOR EpochState`` of the state's own UTxO (Types.hs:128-143, 163-164)."""
     _enc_epoch_state(e, s, era, None)
 
@@ -600,6 +611,6 @@ def encode_new_epoch_state(
     snapshots); without them the state's own (normally empty) UTxO is written, which
     is the ``EmptyMK`` state a V2 snapshot's ``state`` file holds.
     """
-    e = Enc(era.version)
+    e = Encoder(era.version)
     enc_new_epoch_state(e, nes, era, tables)
     return e.result()

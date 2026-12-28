@@ -314,16 +314,12 @@ def test_alonzo_measure_is_componentwise() -> None:
 
 
 def _vector_cases() -> list[dict]:
-    if not VECTORS.is_file():
-        return []
     return json.loads(VECTORS.read_text())["cases"]
 
 
 @pytest.mark.conformance
-@pytest.mark.parametrize(
-    "case", _vector_cases() or [None], ids=lambda c: c["label"] if c else "absent"
-)
-def test_capacity_in_bytes_matches_cardano_node(case: dict | None) -> None:
+@pytest.mark.parametrize("case", _vector_cases(), ids=lambda c: c["label"])
+def test_capacity_in_bytes_matches_cardano_node(case: dict) -> None:
     """The vibe byte capacity equals ``capacityInBytes`` from a live 11.2.4 node.
 
     ``capacityInBytes = unByteSize32 (txMeasureByteSize capacity)``
@@ -333,11 +329,6 @@ def test_capacity_in_bytes_matches_cardano_node(case: dict | None) -> None:
     state ticked to slot 0, whose ``maxBlockBodySize`` and
     ``maxBlockExUnits`` are the genesis values recorded in the case.
     """
-    if case is None:
-        pytest.skip(
-            "tests/conformance/vectors/mempool/capacity.json absent: "
-            "run python -m vibe.tools.oracle.mempool_capacity_vectors"
-        )
     assert case["tx_mempool_info"]["slot"] == 0, case  # the mempool ledger is ticked to slot 0
     pp = _pp(case["max_block_body_size"], *case["max_block_ex_units"])
     raw = case["override"]
@@ -359,11 +350,6 @@ def test_capacity_in_bytes_matches_devnet_node() -> None:
     reads are taken from ``query protocol-parameters`` (``maxBlockBodySize``,
     ``maxBlockExecutionUnits``, the ``ppName``s of Conway PParams.hs).
     """
-    if not DEVNET_VECTOR.is_file():
-        pytest.skip(
-            "tests/conformance/vectors/mempool/capacity_devnet.json absent: run "
-            "infra/ledger-oracle/scripts/mempool_capacity_devnet.sh through infra/devnet/devnet-run"
-        )
     doc = json.loads(DEVNET_VECTOR.read_text())
     assert doc["tip"]["era"] == "Conway" and doc["meta"]["override"] is None
     pp_json = doc["protocol_parameters"]
@@ -556,27 +542,17 @@ def test_every_capacity_component_matches_the_frozen_get_measures() -> None:
 
 
 def _measures_cases() -> list[dict]:
-    if not MEASURES_VECTOR.is_file():
-        return []
     return json.loads(MEASURES_VECTOR.read_text())["cases"]
 
 
 @pytest.mark.conformance
-@pytest.mark.parametrize(
-    "case", _measures_cases() or [None], ids=lambda c: c["label"] if c else "absent"
-)
-def test_every_capacity_component_matches_cardano_node(case: dict | None) -> None:
+@pytest.mark.parametrize("case", _measures_cases(), ids=lambda c: c["label"])
+def test_every_capacity_component_matches_cardano_node(case: dict) -> None:
     """Sizes, measures and parameters from one 11.2.4 node run per case, with and without an override.
 
     The parameters are the node's own ``query protocol-parameters`` answer in
     the same run, so the comparison needs no provenance argument.
     """
-    if case is None:
-        pytest.skip(
-            "tests/conformance/vectors/mempool/measures_devnet.json absent: run "
-            "infra/devnet/devnet-run --purpose 'm7.8.3b mempool measures' --duration 20m -- "
-            "python3 tests/conformance/mempool_oracle/capture_mempool_measures.py"
-        )
     meta = json.loads(MEASURES_VECTOR.read_text())["meta"]
     assert meta["target"] == "cardano-node 11.2.4" and meta["profile"] == "conway"
     assert case["tip"]["era"] == "Conway"
