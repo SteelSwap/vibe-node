@@ -1740,8 +1740,24 @@ outcome is the frozen Haskell half, `tests/conformance/vectors/network/n2c_cli_h
 not a live node: the wrong-magic cases against `haskell-node-1` would put
 handshake refusals in the Haskell log that a concurrent soak counts. On vibe
 they log `N2C handshake refused` (`inbound_server.py`), which no soak needle
-matches. In N1 the battery starts it at SOAK_START + 10 min, as a read-only step
-that needs `haskell-node-1` and `vibe-relay`.
+matches. In N1 it runs beside the soak as a read-only step with
+`START_ANCHOR=<soak step>:SOAK_START START_AFTER_S=600`, so the cases start at
+SOAK_START + 10 min. It must not list `vibe-relay` in `needs_services`: the soak
+starts vibe-relay after the group starts, and the driver waits for it itself.
+(While the runner cannot group the soak with passive steps, see
+`n2n_both_ways.sh`, the step runs after the soak has started vibe-relay, and
+the delay switches can be left out.)
+
+- **Delayed start:** `START_ANCHOR=<step>:<MARK>` reads the anchor from
+  `$BATTERY_DIR/NN-<step>/marks.json`, polling until the mark appears; without it
+  the anchor is the driver's own start. `START_AFTER_S` waits that many seconds
+  past the anchor. With either switch set, the driver then polls every
+  `READY_POLL_S` (10 s) until `haskell-node-1` and `vibe-relay` run and a
+  right-magic `cardano-cli ping --mode query` on the relay's socket exits 0. It is
+  void if that has not happened `READY_TIMEOUT_S` (900 s) after the start time, or
+  if the mark is still missing `READY_TIMEOUT_S` after the driver started. With
+  neither switch set (a hand run), a service not running is void at once, as
+  before.
 
 - **Pass, per case:** vibe's exit code, stdout and stderr equal the Haskell
   half's after scrubbing only round-trip times, GHC unit ids and the socket path
@@ -1766,8 +1782,9 @@ that needs `haskell-node-1` and `vibe-relay`.
   the switches `HASKELL_SERVICE` (`haskell-node-1`), `VIBE_SERVICE` (`vibe-relay`),
   `VIBE_PROFILE` (`vibe-relay`), `CLI_SERVICE` (`vibe-cli`), `CLI_IMAGE`,
   `CLI_SOCKET` (`/vibe/node.socket`), `CASE_TIMEOUT` (60 s, coreutils `timeout`
-  around each cli), `TIP_SLACK_SLOTS` (2160) and `LOG_SETTLE_S` (1 s before reading
-  the relay's log).
+  around each cli), `TIP_SLACK_SLOTS` (2160), `LOG_SETTLE_S` (1 s before reading
+  the relay's log), and the delayed-start switches `START_ANCHOR`, `START_AFTER_S`,
+  `READY_POLL_S` and `READY_TIMEOUT_S` (with `BATTERY_DIR` for the anchor).
 - **Outputs, in `DEVNET_LOG_DIR`:** `cases.json` (per case: argv, vibe's exit code,
   stdout and stderr, the expected log line, the relay's N2C log lines, the Haskell
   tip for `query-tip`, the verdict and why) and `summary.json` (`verdict`, `reason`,

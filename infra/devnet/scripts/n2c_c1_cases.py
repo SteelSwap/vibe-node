@@ -29,6 +29,17 @@ read-only). Nothing is started, stopped or restarted. Writes cases.json and
 summary.json to $DEVNET_LOG_DIR; exit 0 pass, 1 fail, 2 void (a service not
 running, the devnet's magic not the frozen one, a docker error, a cli timeout
 on the Haskell side of query-tip).
+
+Delayed start (for a step that runs beside the soak that starts vibe-relay):
+START_ANCHOR=<step>:<MARK> (e.g. n2n-soak:SOAK_START) takes the anchor from
+$BATTERY_DIR/NN-<step>/marks.json, polled until the mark appears; without it
+the anchor is this driver's start. START_AFTER_S waits that many seconds past
+the anchor. With either set, the driver then polls every READY_POLL_S (10 s)
+until HASKELL_SERVICE and VIBE_SERVICE run and a right-magic ``ping --mode
+query`` on the relay's socket exits 0, and is void if that has not happened
+READY_TIMEOUT_S (900 s) after the start time (or the mark is still missing
+READY_TIMEOUT_S after the driver started). With neither set, a service not
+running is void at once, as before.
 """
 
 import json
@@ -51,6 +62,9 @@ TIMEOUT, SLACK = E("CASE_TIMEOUT", "60"), int(E("TIP_SLACK_SLOTS", "2160"))
 SOCK = E("CLI_SOCKET", "/vibe/node.socket")  # where the cli container sees the relay volume
 HASKELL_SOCK = "/data/node.socket"  # docker-compose.yml, haskell-node-1's --socket-path
 SETTLE = float(E("LOG_SETTLE_S", "1"))
+ANCHOR, AFTER = E("START_ANCHOR", ""), float(E("START_AFTER_S", "0") or 0)
+WAIT = bool(ANCHOR or E("START_AFTER_S"))
+READY_TIMEOUT, READY_POLL = float(E("READY_TIMEOUT_S", "900")), float(E("READY_POLL_S", "10"))
 DC = ["docker", "compose", "--profile", E("VIBE_PROFILE", "vibe-relay")]
 FROZEN = ROOT / "tests/conformance/vectors/network/n2c_cli_haskell.json"
 SCRUB = [
@@ -117,18 +131,65 @@ def judge(label: str, vibe: dict, want: dict, log: str, tip: dict | None) -> str
     return ""
 
 
-def main() -> int:
-    out = Path(os.environ["DEVNET_LOG_DIR"])
-    os.environ.setdefault("COMPOSE_FILE", "infra/devnet/docker-compose.yml")
-    if E("PROJECT"):
-        os.environ.setdefault("COMPOSE_PROJECT_NAME", E("PROJECT"))
-    running = sh(DC + ["ps", "--status", "running", "--services"]).stdout.split()
-    if HASKELL not in running or VIBE not in running:
-        raise Void(f"not running: {sorted({HASKELL, VIBE} - set(running))}")
+def anchor_time(t0: float) -> float:
+    """START_ANCHOR's mark as epoch seconds; the driver's start without one."""
+    if not ANCHOR:
+        return t0
+    step, _, mark = ANCHOR.partition(":")
+    battery = Path(E("BATTERY_DIR") or "/nonexistent")
+    if not step or not mark:
+        raise Void(f"START_ANCHOR={ANCHOR!r}: want <step>:<MARK>")
+    while True:
+        dirs = battery.is_dir() and [
+            d for d in battery.iterdir() if re.fullmatch(rf"\d+-{re.escape(step)}", d.name)
+        ]
+        for d in dirs or []:
+            try:
+                value = json.loads((d / "marks.json").read_text()).get(mark)
+            except (OSError, ValueError):
+                continue
+            if value:
+                return datetime.fromisoformat(value).timestamp()
+        if time.time() - t0 >= READY_TIMEOUT:
+            raise Void(f"no {mark} mark from step {step} in {battery} after {READY_TIMEOUT:.0f}s")
+        time.sleep(READY_POLL)
+
+
+def running_services() -> list[str]:
+    return sh(DC + ["ps", "--status", "running", "--services"]).stdout.split()
+
+
+def devnet_magic() -> int:
     env = json.loads(sh(DC + ["exec", "-T", HASKELL, "cat", "/env/devnet.json"]).stdout)
-    magic = env["testnet_magic"]
-    if magic != capture.MAGIC:
-        raise Void(f"devnet magic {magic}, the frozen Haskell half is at {capture.MAGIC}")
+    return env["testnet_magic"]
+
+
+def wait_ready(cli: list[str], t0: float) -> int:
+    """Sleep to the start time, then poll until both services run and vibe answers; the magic."""
+    start = anchor_time(t0) + AFTER
+    time.sleep(max(0.0, start - time.time()))
+    deadline, magic, why = max(time.time(), start) + READY_TIMEOUT, None, ""
+    while True:
+        running = running_services()
+        if HASKELL in running and magic is None:
+            magic = devnet_magic()
+            if magic != capture.MAGIC:
+                return magic  # main() voids on it at once
+        if magic is not None and VIBE in running:
+            ping = ["ping", "--mode", "query", "-m", str(magic), "-j", "-q", SOCK]
+            p = sh(cli + [TIMEOUT, "cardano-cli", *ping], check=False)
+            if p.returncode == 0:
+                return magic
+            why = f"ping --mode query on {SOCK} exit {p.returncode}"
+        else:
+            why = f"not running: {sorted({HASKELL, VIBE} - set(running))}"
+        if time.time() >= deadline:
+            raise Void(f"not ready {READY_TIMEOUT:.0f}s after the start time: {why}")
+        time.sleep(READY_POLL)
+
+
+def cli_argv() -> list[str]:
+    """The one-shot cli container's argv prefix (ends with the image or service)."""
     if CLI_SERVICE in sh(DC + ["--profile", CLI_SERVICE, "config", "--services"]).stdout.split():
         cli = DC + ["--profile", CLI_SERVICE, "run", "--rm", "-T", "--no-deps"]
         cli += ["--entrypoint", "timeout", CLI_SERVICE]
@@ -137,6 +198,27 @@ def main() -> int:
         vol = vols.get("relay", {}).get("name") or f"{os.environ['COMPOSE_PROJECT_NAME']}_relay"
         cli = ["docker", "run", "--rm", "--network", "none", "-v", f"{vol}:{Path(SOCK).parent}:ro"]
         cli += ["--entrypoint", "timeout", CLI_IMAGE]
+    return cli
+
+
+def main() -> int:
+    t0 = time.time()
+    out = Path(os.environ["DEVNET_LOG_DIR"])
+    os.environ.setdefault("COMPOSE_FILE", "infra/devnet/docker-compose.yml")
+    if E("PROJECT"):
+        os.environ.setdefault("COMPOSE_PROJECT_NAME", E("PROJECT"))
+    if WAIT:
+        cli = cli_argv()
+        magic = wait_ready(cli, t0)
+    else:
+        running = running_services()
+        if HASKELL not in running or VIBE not in running:
+            raise Void(f"not running: {sorted({HASKELL, VIBE} - set(running))}")
+        magic = devnet_magic()
+    if magic != capture.MAGIC:
+        raise Void(f"devnet magic {magic}, the frozen Haskell half is at {capture.MAGIC}")
+    if not WAIT:
+        cli = cli_argv()
     frozen = {c["label"]: c for c in json.loads(FROZEN.read_text())["cases"]}
     rows, failed = [], []
     for label, case in capture.CASES.items():

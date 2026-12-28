@@ -54,7 +54,10 @@ if "cardano-cli" in argv:
             f.write(json.dumps([now(), r["line"]]) + "\n")
     out(r["stdout"], r["stderr"], r["exit_code"])
 if "ps" in argv:
-    out("\n".join(sc["running"]) + "\n")
+    # "vibe_after_ps": vibe-relay is missing from the first N `ps` answers.
+    n = len([1 for line in open(os.path.join(d, "calls.jsonl")) if '"ps"' in line])
+    running = [s for s in sc["running"] if s != "vibe-relay" or n > sc.get("vibe_after_ps", 0)]
+    out("\n".join(running) + "\n")
 if "exec" in argv and "cat" in argv:
     out(json.dumps({"testnet_magic": sc["magic"]}))
 if "config" in argv and "--services" in argv:
@@ -99,7 +102,9 @@ def _vibe_like_haskell() -> dict:
     return rows
 
 
-def _run(tmp_path: Path, **over) -> tuple[int, dict, list[list[str]]]:
+def _run(
+    tmp_path: Path, env_over: dict | None = None, **over
+) -> tuple[int, dict, list[list[str]]]:
     tmp_path.mkdir(exist_ok=True)
     fake = tmp_path / "bin"
     fake.mkdir()
@@ -133,6 +138,7 @@ def _run(tmp_path: Path, **over) -> tuple[int, dict, list[list[str]]]:
         "DEVNET_LOG_DIR": str(log_dir),
         "PROJECT": "proj",
         "LOG_SETTLE_S": "0",
+        **(env_over or {}),
     }
     p = subprocess.run([sys.executable, str(DRIVER)], env=env, capture_output=True, text=True)
     summary = json.loads((log_dir / "summary.json").read_text())
@@ -238,3 +244,53 @@ def test_scrub_and_expected_lines() -> None:
     assert drv.expected_line(cases["ping-handshake-wrong-magic"], 42) == "N2C handshake refused"
     assert drv.expected_line(cases["query-tip"], 42) == "N2C handshake accepted"
     assert drv.expected_line(cases["query-tip-wrong-magic"], 42) == "N2C handshake refused"
+
+
+def _readiness_pings(calls: list[list[str]]) -> list[list[str]]:
+    ping = ["ping", "--mode", "query", "-m", "42", "-j", "-q", drv.SOCK]
+    return [c for c in calls if c[-len(ping) :] == ping]
+
+
+def test_a_delayed_start_waits_for_the_relay_and_its_socket(tmp_path: Path) -> None:
+    env = {"START_AFTER_S": "0", "READY_POLL_S": "0"}
+    code, summary, calls = _run(tmp_path, env, vibe_after_ps=3)
+    assert (code, summary["verdict"]) == (0, "pass"), summary
+    assert sum("ps" in c for c in calls) == 4  # three polls without vibe-relay, then ready
+    # one readiness ping, plus the ping-query case itself
+    assert len(_readiness_pings(calls)) == 2
+    _assert_read_only(calls)
+
+
+def test_a_delayed_start_is_void_when_the_relay_never_comes(tmp_path: Path) -> None:
+    env = {"START_AFTER_S": "0", "READY_POLL_S": "0", "READY_TIMEOUT_S": "0"}
+    code, summary, calls = _run(tmp_path, env, vibe_after_ps=99)
+    assert (code, summary["verdict"]) == (2, "void")
+    assert "not ready 0s after the start time: not running: ['vibe-relay']" in summary["reason"]
+    assert not _readiness_pings(calls)
+
+
+def test_the_anchor_is_the_soak_steps_mark(tmp_path: Path) -> None:
+    battery = tmp_path / "battery"
+    (battery / "03-n2n-soak").mkdir(parents=True)
+    (battery / "03-n2n-soak" / "marks.json").write_text(
+        json.dumps({"SOAK_START": "2026-01-01T00:00:00.000Z"})
+    )
+    # A step whose name only starts with the anchor's is not it.
+    (battery / "04-n2n-soak-extra").mkdir()
+    (battery / "04-n2n-soak-extra" / "marks.json").write_text(
+        json.dumps({"SOAK_END": "2026-01-01T00:00:00.000Z"})
+    )
+    env = {
+        "BATTERY_DIR": str(battery),
+        "START_ANCHOR": "n2n-soak:SOAK_START",
+        "START_AFTER_S": "600",  # long past
+        "READY_POLL_S": "0",
+    }
+    code, summary, _ = _run(tmp_path / "a", env)
+    assert (code, summary["verdict"]) == (0, "pass"), summary
+    env["START_ANCHOR"] = "n2n-soak:SOAK_END"
+    env["READY_TIMEOUT_S"] = "0"
+    code, summary, calls = _run(tmp_path / "b", env)
+    assert (code, summary["verdict"]) == (2, "void")
+    assert "no SOAK_END mark from step n2n-soak" in summary["reason"]
+    assert not any("cardano-cli" in c for c in calls)
