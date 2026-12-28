@@ -59,7 +59,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, "/opt/ledger-oracle")
@@ -72,7 +74,14 @@ FAN_OUT = 80
 FAN_COIN = 20 * ADA
 SCRIPT_FEE = 2 * ADA
 ASSET = "74"  # asset name "t"
-ANCHOR_URL = "https://example.invalid/vibe-node/m7.5.8-cost-model-governance"
+#: cardano-cli 11.7's ``transaction build`` downloads every proposal's anchor and checks
+#: its hash ("Hash of the file is not valid" otherwise; measured on the first devnet run,
+#: which could not resolve a placeholder host). As cardano-testnet's own governance
+#: tests do (Testnet/Process/Cli/DRep.hs, ``serveFilesWhile``) and hardfork_pv11.sh does,
+#: the anchors are served from inside the run: :func:`serve_anchors`, on the runner's own
+#: loopback, which is where cardano-cli runs.
+ANCHOR_PORT = 8000
+ANCHOR_URL = f"http://localhost:{ANCHOR_PORT}/m7.5.8-cost-model-governance"
 EPOCH_MARGIN = 200  # only start a proposal in the first (epoch length - margin) slots
 ENACT_EPOCHS = 5  # give up on an enactment after this many epoch changes
 
@@ -288,6 +297,29 @@ def setup(w: Wallet) -> None:
 
 def anchor_hash(text: str) -> str:
     return hashlib.blake2b(text.encode(), digest_size=32).hexdigest()
+
+
+class _Anchor(BaseHTTPRequestHandler):
+    """``GET {ANCHOR_URL}/<label>``: the bytes of ``<label>``, whose hash :func:`anchor_hash` is."""
+
+    def do_GET(self) -> None:  # noqa: N802  (the http.server hook's name)
+        prefix = ANCHOR_URL.split(str(ANCHOR_PORT), 1)[1] + "/"
+        if not self.path.startswith(prefix):
+            self.send_error(404)
+            return
+        body = self.path[len(prefix) :].encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args: object) -> None:  # the console holds GOVREC lines only
+        pass
+
+
+def serve_anchors() -> None:
+    server = ThreadingHTTPServer(("localhost", ANCHOR_PORT), _Anchor)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
 def action_common(label: str) -> list[str]:
@@ -548,6 +580,7 @@ def main() -> int:
     lines = version.splitlines() or [""]
     cli_version = "\n".join([lines[0].split(" - ")[0], *lines[1:]])
     rec("start", devnet=devnet, cli_version=cli_version)
+    serve_anchors()
     try:
         # P0
         wait_blocks(5)
