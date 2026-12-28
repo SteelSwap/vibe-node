@@ -560,6 +560,9 @@ def _listing_filter(comp: ast.comprehension, target: ast.expr) -> bool:
 
 def find_guards(root: Path, path: Path) -> list[Guard]:
     """Every existence guard in the Python file ``path`` (under ``root``), with its places."""
+    text = path.read_text()
+    if not any(f"{word}(" in text for word in (*_EXISTS, *_OS_EXISTS)):
+        return []  # no existence test, so no guard (names are followed within the module)
     module = _tree(path)
     resolver = _Resolver(root, path)
     rel = path.relative_to(root).as_posix()
@@ -608,22 +611,26 @@ def find_guards(root: Path, path: Path) -> list[Guard]:
     return out
 
 
-def _committed(root: Path, place: Place) -> bool:
-    try:
-        rel = place.path.relative_to(PurePosixPath(root)).as_posix()
-    except ValueError:
-        return False
-    files = prov.tracked_files(root)
-    return rel in files or any(f.startswith(rel + "/") for f in files)
+@cache
+def _committed(root: Path) -> frozenset[str]:
+    """Every tracked file of the test trees and every directory above one."""
+    out: set[str] = set()
+    for f in prov.tracked_files(root):
+        p = PurePosixPath(f)
+        out.add(f)
+        out.update(str(d) for d in p.parents if str(d) != ".")
+    return frozenset(out)
 
 
 def in_scope(root: Path, place: Place) -> bool:
-    """``place`` is under the evidence roots and holds committed data."""
+    """``place`` is under the evidence roots and holds committed data (a tracked file, or
+    a directory with tracked files under it).
+    """
     try:
         rel = place.path.relative_to(PurePosixPath(root)).as_posix()
     except ValueError:
         return False
-    return prov.in_evidence_roots(rel) and _committed(root, place)
+    return prov.in_evidence_roots(rel) and rel in _committed(root)
 
 
 def evidence_guards(root: Path, files: Iterable[Path] | None = None) -> Iterator[Guard]:

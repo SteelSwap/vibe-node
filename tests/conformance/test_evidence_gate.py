@@ -525,9 +525,10 @@ def test_no_existence_guard_on_committed_evidence() -> None:
     or the ``pending_evidence`` marker for evidence not committed yet (both fail
     once it is), or a :data:`GUARD_EXCEPTIONS` entry with its reason.
     """
-    found = [g for g in guards.evidence_guards(ROOT) if g.key not in GUARD_EXCEPTIONS]
+    every = list(guards.evidence_guards(ROOT))
+    found = [g for g in every if g.key not in GUARD_EXCEPTIONS]
     assert not found, "existence guards on committed evidence: " + "; ".join(_guard_lines(found))
-    stale = set(GUARD_EXCEPTIONS) - {g.key for g in guards.evidence_guards(ROOT)}
+    stale = set(GUARD_EXCEPTIONS) - {g.key for g in every}
     assert not stale, f"GUARD_EXCEPTIONS entries that match no guard any more: {sorted(stale)}"
 
 

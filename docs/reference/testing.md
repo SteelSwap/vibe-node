@@ -140,6 +140,7 @@ flowchart LR
     G --> G4["every frozen file is named<br/>by a record (per file)"]
     G --> G3["EVID-11's retired tests<br/>stay deleted"]
     G --> G5["the tcp lane lists every<br/>tcp-marked test file"]
+    G --> G6["no existence guard on<br/>committed evidence"]
 ```
 
 | Rule | Where | What fails |
@@ -153,6 +154,7 @@ flowchart LR
 | CI selects everything | `test_evidence_gate.py` | `tests.yml` narrowing its pytest run (`-m`, `-k`, `--deselect`, an `--ignore` other than `tests/benchmark`, disabling the plugin); `testpaths` missing a package suite; `addopts` deselecting more than `tcp`; an oracle marker in `tests/benchmark` |
 | Evidence names a pinned Haskell build | `test_evidence_gate.py`, `vibe.tools.conformance.provenance` | A frozen record (every `*meta.json` and every evidence JSON with its own `meta`/`oracle`) naming an image digest that is not pinned, or naming none and no version field with the pinned cardano-node (version and full rev, exactly); a frozen file no record names (per file, M7.0.15b); a build-recipe README image ID that no client and no `README_PINS` entry pins |
 | No hidden test lane | `test_evidence_gate.py` (M7.0.15b) | A `tcp`-marked test file missing from `infra/devnet/scripts/run_tcp_tests.sh`, the lane that runs them; a `golden`/`conformance` module that skips at collection |
+| No existence guard on committed evidence | `test_evidence_gate.py`, `vibe.tools.conformance.guards` (M7.0.15b) | Test-tree code that skips, returns nothing, `continue`s, yields an empty value or parameter list, conditions a `skipif`, filters a fixed path list or guards an `assert` on an existence test of a committed file under the evidence roots (below, "The guard check"); a guard whose path the check cannot place and `UNPLACED` does not list |
 | EVID-11 stays closed | `test_evidence_gate.py` | A deleted self-referential test or its assertion coming back (stake total, chain order, N2C V16 to V19, the `10.` devnet image) |
 
 **Evidence** is every tracked file under a `vectors/` or `recorded/`
@@ -283,14 +285,53 @@ outside the repository, docker, Linux `/proc`), a placeholder for evidence
 not captured yet (`test_blockfetch_client_vectors.py`'s devnet captures), and
 `oracle`-marked tests that replay committed data behind an existence
 `skipif` (`test_ledger_db_v2_haskell_traces.py`: the oracle marker exempts
-them from the never-skip rule; held off, milestones S0/S4). The gate keeps
-the module-level part (no `golden`/`conformance` module skips at collection);
-the per-test guards have no automatic check.
+them from the never-skip rule). The gate keeps the module-level part (no
+`golden`/`conformance` module skips at collection); the per-test guards are
+the guard check's (next).
 
-**Cost.** On the same machine, `test_evidence_gate.py` (1,071 tests, most of
-them one per evidence group) takes about 2 s of one worker, collection
-included, and the plugin's extra checks add no measurable time; the unit job
-(about 17 minutes today) grows by about a second at `-n auto`.
+**The guard check (M7.0.15b).** `vibe.tools.conformance.guards` reads every
+Python file of `tests/` and `packages/*/tests` (helpers and conftests too)
+and finds the existence guards: an existence test (`p.exists()`,
+`p.is_file()`, `p.is_dir()`, `os.path.exists/isfile/isdir`, or a name bound
+to one, such as `_CAPTURED = p.is_file()`) that is the test of an `if` whose
+branch skips (`pytest.skip`/`xfail`/`importorskip`), `continue`s or returns
+nothing or an empty value (in a `test*` function, any `return`); the test of
+an `if p.exists():` that guards an `assert`; the test of a conditional
+expression with an empty branch (`... if p.exists() else []`); the condition
+of a `skipif`; or the filter of a comprehension over a fixed list of paths (a
+type filter of a directory listing is not a guard). It constant-folds the
+guarded path from the module's `pathlib` expressions (`Path(__file__)`,
+`parents`, `/` and `joinpath`, module and imported constants, a helper's
+parameter through its callers, `parametrize` values and loop items), and
+`test_evidence_gate.py` fails on a guard whose path is under the evidence
+roots and committed (a tracked file, or a directory with tracked files).
+Evidence not committed yet stays with `require_frozen` and
+`pending_evidence`; vendored goldens (a submodule may be absent, as in the
+devnet-tests image), temporary files and live inputs are out of its scope.
+`GUARD_EXCEPTIONS` (empty) would list an accepted guard with its reason;
+`UNPLACED` lists, with what each tests, the guards whose path the fold cannot
+place (stub-docker state, devnet mounts, vendored corpora, temporary
+files), and a new one fails the gate until it is listed or reads its file. A
+mutant repository proves it: each guard form (12, from an `if ... skip` to an
+imported constant) must be caught, and a direct read, a pending file, a
+vendored file, a `tmp_path` file and a listing filter must not.
+
+Its first run over the tree found the guards the audit had missed or that
+derived from a guarded read: 97 sites in 55 modules (`META = ... if
+exists() else {}` and the "not recorded" skips that followed from it,
+`needs_capture` markers, `or ["not-captured"]` placeholders, helpers that
+returned `[]`, the four ChainDB trace modules' `... if exists() else []`).
+Each is now a direct read. The LedgerDB V2 trace replays
+(`test_ledger_db_v2_haskell_traces.py`) read their committed traces directly
+and are marked `conformance` instead of `oracle`, and the praos header
+replay names its frozen runs instead of testing for a summary.
+
+**Cost.** On the same machine, `test_evidence_gate.py` (1,101 tests, most of
+them one per evidence group) takes about 4 s of one worker, collection
+included; the guard check is about 1.4 s of that (it parses only the files
+that test a path's existence), its 17 mutant repositories about 0.5 s. The
+plugin's extra checks add no measurable time; the unit job (about 17 minutes
+today) grows by about a second at `-n auto`.
 
 ### The tcp lane (M7.0.15b)
 
@@ -308,9 +349,18 @@ It lists the files (the image holds no `vendor/` tree, so it cannot collect
 every test path), and `test_evidence_gate.py` fails when a `tcp`-marked file is
 missing from the list. Today that is `test_mux_transport.py` (the multiplexer
 over real sockets; Haskell runs its mux properties over sockets too,
-vendor/ouroboros-network/network-mux/test/Test/Mux.hs:109-110). The lane has not run
-yet: the first run waits for a devnet-host slot (held off, M7.0.15b's row in
-the [milestones](../development/milestones.md)).
+vendor/ouroboros-network/network-mux/test/Test/Mux.hs:109-110).
+
+**First run (2026-12-28, commit `b2e2fc50`).** The short slot refuses image
+builds, so a long-slot run of the same commit built the two images first
+(`--profile tests build devnet-tests`, `--profile vibe build vibe-node`;
+`--require-image-commit` checks both) and its teardown tagged them
+`<repo>:b2e2fc5021af`. The short-slot run then used those tags: all 8
+`tcp`-marked tests of `test_mux_transport.py` passed (single, two-protocol,
+close, bidirectional, trailing-bytes, timeout, large-payload and starvation
+muxes over real sockets), in 0.89 s of pytest, inside the slot's 900 s
+limit. A later commit needs its own long-slot build before the lane runs
+on it.
 
 The job builds the mandatory `_sodium` extension (the Praos VRF from the
 libsodium cardano-node pins) through `scripts/build-vrf.sh`, a shim for
