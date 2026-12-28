@@ -666,7 +666,7 @@ def test_a_throw_at_every_point_of_a_build_or_an_in_place_load_ends_its_transact
 
 @pytest.mark.timeout(600)
 def test_a_throw_at_every_point_of_the_maintenance_loop_with_its_masks_kept(
-    tmp_path: Path,
+    ram_store_dir: Path,
 ) -> None:
     """Review of part b: ``test_state_store_cancellation``'s loop sweep, masks kept.
 
@@ -682,7 +682,7 @@ def test_a_throw_at_every_point_of_the_maintenance_loop_with_its_masks_kept(
 
     rng = random.Random(311)
     inj = _ThrowInjector()
-    store = StateStore.open(tmp_path)
+    store = StateStore.open(ram_store_dir)
     try:
         m = _seed_map(store, rng)
         k, fired_at = 0, 0

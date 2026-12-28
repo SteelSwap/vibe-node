@@ -15,10 +15,15 @@ The split:
 
 * **On a RAM filesystem** (this helper): the tests of liveness, cancellation and lock
   ordering, whose bounds are about threads and locks. A RAM ``fsync`` returns at once, so
-  their clocks measure what they test. ``test_state_store_masked_locks``'s stress runs,
-  ``test_state_store_cancellation``'s lease-finaliser and every-point loop tests,
-  ``test_state_store_driver_review``'s progressing-checkpoint test, and the LedgerDB V2
-  state machine over the sqlite store.
+  their clocks measure what they test. ``test_state_store_masked_locks``'s stress runs and
+  its throw-at-every-point sweep of the maintenance loop, every
+  ``test_state_store_cancellation`` and ``test_state_store_driver_review`` test that checks
+  a lock is free with a bounded wait (``_bounded``, ``_assert_consistent``,
+  ``_assert_free``), and the LedgerDB V2 state machine over the sqlite store.
+  ``_bounded`` gives "the next tip flush" 5 s, and a flush ends in a ``COMMIT`` that syncs:
+  on the loaded disk the masked-lock sweep failed there 3 times in 8 (the flush returned
+  after 5.55, 7.25 and 7.63 s, its thread in the ``COMMIT``, no lock held) and never in 8
+  runs on ``/dev/shm``.
 * **On the real disk** (``tmp_path``): every test of durability, sync ordering or power
   loss. Their subject is what reaches the disk and in what order, so a RAM filesystem
   would test nothing.

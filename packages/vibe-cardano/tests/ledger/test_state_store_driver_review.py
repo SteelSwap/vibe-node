@@ -198,9 +198,9 @@ def test_the_stop_stays_sticky_and_a_restart_takes_per_loop_stop_events(tmp_path
 # -- 2. two drivers, an abandoned cancel and its replacement --------------------------------
 
 
-def test_two_linked_drivers_one_cancelled_the_other_keeps_the_backlog(tmp_path: Path) -> None:
+def test_two_linked_drivers_one_cancelled_the_other_keeps_the_backlog(ram_store_dir: Path) -> None:
     rng = random.Random(211)
-    store = StateStore.open(tmp_path)
+    store = StateStore.open(ram_store_dir)
     try:
         m = _seed_map(store, rng)
         with with_registry() as rr:
@@ -227,7 +227,7 @@ def test_two_linked_drivers_one_cancelled_the_other_keeps_the_backlog(tmp_path: 
 
 
 def test_an_abandoned_cancel_never_unregisters_its_replacement(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ram_store_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``cancel_thread`` times out (the step is in a 1.5 s checkpoint) and the LedgerDB forks
     a new driver at once, in a new registry. The old loop's exception lands later; its exit
@@ -244,7 +244,7 @@ def test_an_abandoned_cancel_never_unregisters_its_replacement(
         return real(db, mode)
 
     monkeypatch.setattr(store_mod, "_wal_checkpoint", slow_checkpoint)
-    store = StateStore.open(tmp_path)
+    store = StateStore.open(ram_store_dir)
     try:
         m = _seed_map(store, rng)
         _groups, scan = _backlog(store, rng, 2_000)
@@ -313,7 +313,7 @@ def test_the_wrong_order_still_shuts_down_cleanly(tmp_path: Path, order: str) ->
         assert reopened._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
 
-def test_the_registry_closes_the_store_while_a_scan_is_open(tmp_path: Path) -> None:
+def test_the_registry_closes_the_store_while_a_scan_is_open(ram_store_dir: Path) -> None:
     """The owner keeps a scan open (pinning a backlog) across the registry's close.
 
     The close cancels the loop, then closes the store: neither waits for the scan. The scan
@@ -322,7 +322,7 @@ def test_the_registry_closes_the_store_while_a_scan_is_open(tmp_path: Path) -> N
     """
     rng = random.Random(229)
     with with_registry() as rr:
-        _k, store = rr.allocate(lambda _rid: StateStore.open(tmp_path), StateStore.close)
+        _k, store = rr.allocate(lambda _rid: StateStore.open(ram_store_dir), StateStore.close)
         th = rr.fork_linked_thread("ledgerdb-maintenance", store.run_maintenance)
         m = _seed_map(store, rng)
         _groups, scan = _backlog(store, rng, 2_000)
@@ -336,21 +336,21 @@ def test_the_registry_closes_the_store_while_a_scan_is_open(tmp_path: Path) -> N
     # the scan's snapshot is still readable, or it fails cleanly; it must not hang or crash
     _bounded(lambda s=scan: _drain_or_error(s), "the scan after the close")
     del scan, _groups
-    with StateStore.open(tmp_path) as reopened:
+    with StateStore.open(ram_store_dir) as reopened:
         assert not reopened.maintenance_pending
         assert _size(Path(f"{reopened.path}-wal")) < 1 << 20  # folded by the open
         assert dict(reopened.anchor_map(INSTANT_STAKE).items()) == expected
         assert reopened._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
 
-def test_stop_maintenance_racing_close_and_a_fresh_load(tmp_path: Path) -> None:
+def test_stop_maintenance_racing_close_and_a_fresh_load(ram_store_dir: Path) -> None:
     """``stop_maintenance`` hammered on one thread, a fresh load then ``close`` on another.
 
     A loop runs meanwhile. Nothing deadlocks, the loop ends, and the store reopens with
     the loaded state.
     """
     rng = random.Random(233)
-    store = StateStore.open(tmp_path)
+    store = StateStore.open(ram_store_dir)
     _seed_map(store, rng)
     _groups, scan = _backlog(store, rng, 2_000)
     sum(1 for _ in scan)
@@ -382,7 +382,7 @@ def test_stop_maintenance_racing_close_and_a_fresh_load(tmp_path: Path) -> None:
         hm.join(5)
         assert _done(th, 2.0), "the loop did not end"
     th.wait_thread()
-    with StateStore.open(tmp_path) as reopened:
+    with StateStore.open(ram_store_dir) as reopened:
         assert reopened.label == b"loaded"
         assert reopened.count_rows(INSTANT_STAKE, b"") == len(entries)
         assert reopened._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
@@ -455,7 +455,7 @@ def test_a_slow_but_progressing_driver_keeps_its_backlog_through_large_flushes(
 
 
 def test_a_driver_making_no_progress_outside_a_checkpoint_is_still_bounded(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ram_store_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The other side: a driver attached that never gets to a checkpoint.
 
@@ -465,7 +465,7 @@ def test_a_driver_making_no_progress_outside_a_checkpoint_is_still_bounded(
     monkeypatch.setattr(store_mod, "MAINTENANCE_WAL_GROWTH", 1 << 20, raising=False)
     monkeypatch.setattr(store_mod, "MAINTENANCE_LIVENESS_S", 0.25, raising=False)
     rng = random.Random(241)
-    store = StateStore.open(tmp_path)
+    store = StateStore.open(ram_store_dir)
     try:
         with with_registry() as rr:
             th = rr.fork_linked_thread(

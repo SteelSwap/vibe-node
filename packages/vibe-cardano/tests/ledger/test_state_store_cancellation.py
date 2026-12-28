@@ -187,7 +187,7 @@ def _assert_consistent(
 
 @pytest.mark.parametrize("where", ["attach", "detach"])
 def test_an_asynchronous_exception_in_attach_or_detach_leaves_no_driver(
-    tmp_path: Path, where: str
+    ram_store_dir: Path, where: str
 ) -> None:
     """``AsyncCancelled`` landing inside the driver's registration (or its undo).
 
@@ -199,7 +199,7 @@ def test_an_asynchronous_exception_in_attach_or_detach_leaves_no_driver(
     checkpoint off, with the same effect.
     """
     rng = random.Random(131)
-    store = StateStore.open(tmp_path)
+    store = StateStore.open(ram_store_dir)
     try:
         m = _seed_map(store, rng)
         _groups, scan = _backlog(store, rng, 2_000)
@@ -246,7 +246,7 @@ def test_an_asynchronous_exception_in_attach_or_detach_leaves_no_driver(
 # -- 2. stopping: the registry's cancel and stop_maintenance ----------------------------------
 
 
-def test_a_registry_cancel_ends_an_idle_loop_well_within_the_grace(tmp_path: Path) -> None:
+def test_a_registry_cancel_ends_an_idle_loop_well_within_the_grace(ram_store_dir: Path) -> None:
     """``cancel_thread`` waits at most ``THREAD_CANCEL_GRACE_S`` (1 s), and so does the close.
 
     Before follow-up 5 the idle loop waited ``_MAINTENANCE_POLL_S`` = 1.0 s inside one C
@@ -255,7 +255,7 @@ def test_a_registry_cancel_ends_an_idle_loop_well_within_the_grace(tmp_path: Pat
     slices of ``_MAINTENANCE_CANCEL_SLICE_S``.
     """
     rng = random.Random(137)
-    store = StateStore.open(tmp_path)
+    store = StateStore.open(ram_store_dir)
     try:
         m = _seed_map(store, rng)
         with with_registry() as rr:
@@ -275,7 +275,7 @@ def test_a_registry_cancel_ends_an_idle_loop_well_within_the_grace(tmp_path: Pat
         store.close()
 
 
-def test_stop_maintenance_ends_the_loop_at_once(tmp_path: Path) -> None:
+def test_stop_maintenance_ends_the_loop_at_once(ram_store_dir: Path) -> None:
     """``stop_maintenance`` is the public stop: it wakes the loop, which returns at once.
 
     It does not wait for the loop (call ``wait_thread`` for that); a step in progress
@@ -284,7 +284,7 @@ def test_stop_maintenance_ends_the_loop_at_once(tmp_path: Path) -> None:
     ``test_state_store_driver_review.py``).
     """
     rng = random.Random(139)
-    store = StateStore.open(tmp_path)
+    store = StateStore.open(ram_store_dir)
     try:
         m = _seed_map(store, rng)
         t = threading.Thread(target=store.run_maintenance, kwargs={"poll": 30.0}, daemon=True)
@@ -479,7 +479,7 @@ def test_an_asynchronous_exception_at_every_point_of_the_loop_leaves_the_store_c
 
 
 def test_registry_cancellation_at_random_delays_leaves_the_store_consistent(
-    tmp_path: Path,
+    ram_store_dir: Path,
 ) -> None:
     """``cancel_thread`` and ``_throw_to`` into a running loop, many seeds, time-bounded.
 
@@ -489,7 +489,7 @@ def test_registry_cancellation_at_random_delays_leaves_the_store_consistent(
     land in its waits, its steps and its re-arms alike.
     """
     rng = random.Random(151)
-    store = StateStore.open(tmp_path)
+    store = StateStore.open(ram_store_dir)
     try:
         m = _seed_map(store, rng)
         budget = time.monotonic() + 20
@@ -553,7 +553,7 @@ def test_registry_cancellation_at_random_delays_leaves_the_store_consistent(
 
 @pytest.mark.parametrize("then", ["store-open", "registry-closes-store"])
 def test_a_cancel_abandoned_after_the_grace_still_leaves_a_consistent_store(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, then: str
+    ram_store_dir: Path, monkeypatch: pytest.MonkeyPatch, then: str
 ) -> None:
     """The step is inside a checkpoint longer than ``THREAD_CANCEL_GRACE_S`` when cancelled.
 
@@ -575,7 +575,7 @@ def test_a_cancel_abandoned_after_the_grace_still_leaves_a_consistent_store(
 
     monkeypatch.setattr(store_mod, "_wal_checkpoint", slow_checkpoint)
     if then == "store-open":
-        store = StateStore.open(tmp_path)
+        store = StateStore.open(ram_store_dir)
         m = _seed_map(store, rng)
         try:
             _groups, scan = _backlog(store, rng, 2_000)
@@ -598,7 +598,7 @@ def test_a_cancel_abandoned_after_the_grace_still_leaves_a_consistent_store(
             store.close()
         return
     with with_registry() as rr:
-        _key, store = rr.allocate(lambda _rid: StateStore.open(tmp_path), StateStore.close)
+        _key, store = rr.allocate(lambda _rid: StateStore.open(ram_store_dir), StateStore.close)
         m = _seed_map(store, rng)
         _groups, scan = _backlog(store, rng, 2_000)
         sum(1 for _ in scan)
@@ -609,7 +609,7 @@ def test_a_cancel_abandoned_after_the_grace_still_leaves_a_consistent_store(
         )
         _wait_for(lambda: not slow["on"], "the step never started")
     assert th._done.wait(5)  # type: ignore[attr-defined]
-    with StateStore.open(tmp_path) as reopened:
+    with StateStore.open(ram_store_dir) as reopened:
         assert dict(reopened.anchor_map(INSTANT_STAKE).items()) == expected
         assert reopened._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         # the open folded what was left (its own small commit follows)
