@@ -434,7 +434,7 @@ via `slUtxoL` :494-501). vibe does the same:
   (a golden's single entry; the empty map of a V2 snapshot's `state` file), and
   `unstow_ledger_tables` moves it into a table;
 - `encode_new_epoch_state(nes, era, tables)` streams the table into the `utxosUtxo` field
-  in `TxIn` order (`Enc.map_ascending`, header from `tables_size`), giving the bytes of
+  in `TxIn` order (`encode_map_ascending`, header from `tables_size`), giving the bytes of
   the stowed state without building it. Without `tables` it writes the state's own,
   empty, UTxO: the `EmptyMK` state a V2 snapshot stores;
 - the table must hand its entries over in Haskell's `Ord TxIn` (transaction id, then the
@@ -1052,7 +1052,7 @@ medians of 15 flushes of 1,000 changes. Raw: `benchmarks/state_store/results/del
 | One pool's set: mean, median, largest (44,775) | 77 µs, 13 µs, 7.3 ms | 76 µs, 13 µs, 7.1 ms | 92 µs, 14 µs, 9.2 ms |
 | All pool sets in `Ord`: read, cold / warm; read + encode | 0.31 / 0.30 s; 0.84 s | 0.31 / 0.31 s; 0.84 s | 0.97 / 0.96 s; 0.89 s |
 | All DRep sets in `Ord`, read + encode | 0.51 s (one scan) | 0.47 s per DRep; 0.59 s (two scans) | 0.50 s per DRep; 0.64 s (two scans) |
-| Encoded bytes equal to `Enc.set_` over the in-memory sets | yes | yes (not with one `ORDER BY drep` scan) | yes (not with one scan) |
+| Encoded bytes equal to `encodeSet` over the in-memory sets (`Enc.set_` when measured; `encode_set` since M7.4.1b) | yes | yes (not with one `ORDER BY drep` scan) | yes (not with one scan) |
 | Stake-distribution query: plan; time cold / warm | `SCAN a` + PK join; 0.80 / 0.77 s | same plan; 0.92 / 0.80 s | same plan; 0.99 / 0.78 s |
 | Per flush: visit every pool's set (`flush_ledger_state`) | about 5 ms | none | none |
 
@@ -1414,8 +1414,8 @@ one is redone after each later flush until it completes
 `scan()` holds one read transaction for a whole scan, and it is *not* exempt from #209's
 rule that no read transaction outlives one call (corrected in follow-up 2, below): view
 iteration (`views.py` `ordered_items` / `ordered`, the only callers of `StateStore.scan`)
-and the ledger CBOR encoder (`core/_encoder.py`: `Enc.map_` and the set encoder stream a
-store view through them) go through it, and VNODE-597's pinned, paged reads (one short
+and the ledger CBOR encoder (`binary/encoder.py`: `encode_map` and `encode_set` stream a
+store view through them, M7.4.1b) go through it, and VNODE-597's pinned, paged reads (one short
 read transaction per batch, with pre-images) convert them. Only the epoch boundary's
 active-stake pass (`state_store/ledger.py` `_active_stake`, its own reader transaction)
 and SNAP's bounded aggregation readers (`snapshots._read_parallel`) keep one

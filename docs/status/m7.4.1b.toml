@@ -1,10 +1,26 @@
 module = "m7.4.1b"
 vnode = "VNODE-625"
 pr = 249
-state = "merged"
+state = "verified"
 closes = []
-summary = "First half of VNODE-625: the interim ledger/core/_cbor.py reader is deleted; every former importer (base types, Coin, ExUnits/Prices, Conway PParams, the governance wire helpers, the hard-fork history and telescope encoders, the Praos state encoder) reads through vibe.cardano.binary's VersionedDecoder and writes through binary/encoder.py, byte-identical on 6,300 seeded values and verdict-identical on 67,500 mutated decodes, except a bignum behind a wide tag head, which Haskell rejects and vibe now rejects too. The forbidden-imports guard refuses _cbor.py. The _encoder.py (Enc) half follows once #208 merges."
+summary = "VNODE-625, both halves. Decode half (PR #249): the interim ledger/core/_cbor.py reader is deleted; every former importer (base types, Coin, ExUnits/Prices, Conway PParams, the governance wire helpers, the hard-fork history and telescope encoders, the Praos state encoder) reads through vibe.cardano.binary's VersionedDecoder and writes through binary/encoder.py, byte-identical on 6,300 seeded values and verdict-identical on 67,500 mutated decodes, except a bignum behind a wide tag head, which Haskell rejects and vibe now rejects too. Encoder half: the interim ledger/core/_encoder.py (Enc) is deleted; all 81 files that used it (the ledger-state, LSQ query, rule-failure, reward and snapshot codecs, the oracle vector builders, tests and benchmarks) write through binary/encoder.py. binary/encoder.py gains encode_map_ascending, and encode_map/encode_set stream a StateMap/StateSet kept in the requested Ord (Map.foldMapWithKey and foldMap', Encoder.hs:397-408, 479-491), so a store-held table is still never collected. Bytes: 13,961 of 13,963 seeded encodings of 56 converted encoders at versions 1, 2, 9, 11 and 12 are the same (2,008 seeded failures fail alike), and so is every one of the 2,321,296 encoder calls made by 6,915 tests, the Haskell goldens and query vectors among them; 20,000 random token programs give the same bytes from the deleted Enc and the binary encoder. The two seeded differences are the one rule change: below version 2 a sequence of more than 23 elements is now indefinite, as Haskell's encodeSeq is at every version (Encoder.hs:512-514; oracle row seq-24 at version 1), where Enc wrote it definite; no ledger, query or rule encoder runs below version 2. No mempool or tx-differential site used Enc, so nothing is held: the forbidden-imports guard refuses _encoder.py and _cbor.py everywhere, with no allowance."
 
 [[evidence]]
-label = "Integration PR #249 (wave E, S4a/S4b)"
+label = "Integration PR #249 (decode half)"
 url = "https://github.com/SteelSwap/vibe-node/pull/249"
+
+[[evidence]]
+label = "Forbidden-import guard: RETIRED_MODULES refuses ledger/core/_cbor.py and ledger/core/_encoder.py in every spelling (tests/binary/test_forbidden_imports.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/binary/test_forbidden_imports.py"
+
+[[evidence]]
+label = "Haskell's ledger-binary encoders on the coders corpus, seq-24 at version 1 included (coders.oracle.jsonl, test_encoder_oracle.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/binary/golden/coders.oracle.jsonl"
+
+[[evidence]]
+label = "Haskell's NewEpochState goldens re-encode byte for byte through the converted codecs (test_ledger_state_golden.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_ledger_state_golden.py"
+
+[[evidence]]
+label = "StateMap/StateSet streaming and its count checks (test_state_maps.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_state_maps.py"
