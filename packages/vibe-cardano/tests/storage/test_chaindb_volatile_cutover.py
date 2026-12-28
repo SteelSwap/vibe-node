@@ -10,34 +10,27 @@
   against the tip the running node selected.
 * A database in the legacy ``<hash>.block`` layout opens as an empty
   VolatileDB and its files stay where they are.
-* Boot (``node/run.py``): with no volatile chain the tip is the ImmutableDB
-  tip with the block number from its header (``_restore_selected_chain``);
-  ``praos_state.cache.json`` is kept when it is at the restored tip, caught up
-  when it lags behind it, and set aside when it belongs to another tip, such
-  as the old tip of a pre-cutover database (``_reconcile_praos_cache``).
+
+The boot cases of the legacy helpers (``_restore_selected_chain``,
+``_reconcile_praos_cache``) went with them in M7.6.9d: the node opens through
+``open_chain_db``, whose initial chain selection and LedgerDB replay
+``test_chain_db_open.py`` covers, and keeps no nonce cache.
 """
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 
 import pytest
 
 from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
-from vibe.cardano.consensus.praos_state import PraosState
-from vibe.cardano.node.run import (
-    STALE_PRAOS_CACHE_SUFFIX,
-    _open_volatile_db,
-    _reconcile_praos_cache,
-    _restore_selected_chain,
-)
 from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.serialization.block import decode_block_header_from_array
 from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 from vibe.cardano.storage.chaindb import ChainDB, header_vrf_output
 from vibe.cardano.storage.immutable_db.api import BlockComponent, tuple_component
 from vibe.cardano.storage.ledger import LedgerDB
+from vibe.cardano.storage.volatile_db.types import InvalidFileNames
 from vibe.cardano.testing.chain_blocks import (
     ZERO_HASH,
     add,
@@ -47,7 +40,6 @@ from vibe.cardano.testing.chain_blocks import (
 )
 
 from .immutable_db.haskell_db import CHUNKS, entries_of, fixture_bytes
-from .test_chaindb_sigkill import fixture_chain, nonce_state
 from .volatile_db.fixture import fixture_bytes as volatile_fixture_bytes
 from .volatile_db.fixture import independent_blocks
 
@@ -197,9 +189,7 @@ class TestLegacyLayoutBoot:
     files, so they are never touched.
     """
 
-    async def test_old_block_files_are_ignored_and_kept(
-        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
-    ) -> None:
+    async def test_old_block_files_are_ignored_and_kept(self, tmp_path: Path) -> None:
         vol_dir = tmp_path / "volatile"
         vol_dir.mkdir()
         old_files = []
@@ -209,9 +199,10 @@ class TestLegacyLayoutBoot:
             path.write_bytes(raw)
             old_files.append((path, raw))
 
-        with caplog.at_level(logging.WARNING, logger="vibe.cardano.node.run"):
-            vol = _open_volatile_db(vol_dir, SLOTS_PER_KES_PERIOD)
-        assert any("ignoring 5 files without a file id" in r.getMessage() for r in caplog.records)
+        events: list[object] = []
+        vol = open_volatile_db(vol_dir, tracer=events.append)
+        invalid = [e for e in events if isinstance(e, InvalidFileNames)]
+        assert len(invalid) == 1 and len(invalid[0].paths) == 5
         db = _chain_db(vol, tmp_path)
         assert await db.initial_chain_selection() == 0
         assert db._tip is None
@@ -230,134 +221,6 @@ class TestLegacyLayoutBoot:
         )
         for path, raw in old_files:
             assert path.read_bytes() == raw
-
-
-class TestBootNonceCache:
-    """The boot helpers of ``node/run.py`` on real preview blocks (a
-    contiguous Conway chain, ImmutableDB fixture chunks 30380-30382).
-
-    ``praos_state.cache.json`` is the nonce state after the last adopted
-    block; its ``lab_nonce`` is that block's predecessor
-    (``praosStateLabNonce``, ouroboros-consensus-protocol Praos.hs:505-516).
-    """
-
-    CHAIN = fixture_chain()[:8]
-
-    @staticmethod
-    def _header(raw: bytes):
-        return decode_cardano_disk_block(raw).get_header()
-
-    async def _open(self, base: Path, imm_blocks: list[bytes], vol_blocks: list[bytes]):
-        # Preview's chunk size (10k), starting at the first block's chunk.
-        first_slot = self._header(imm_blocks[0]).slot
-        imm = open_immutable_db(
-            base / "immutable", chunk_size=4320, first_chunk=first_slot // 4320
-        )
-        for raw in imm_blocks:
-            imm.append_block(decode_cardano_disk_block(raw))
-        vol = _open_volatile_db(base / "volatile", SLOTS_PER_KES_PERIOD)
-        for raw in vol_blocks:
-            vol.put_block(decode_cardano_disk_block(raw))
-        db = ChainDB(imm, vol, LedgerDB(k=2160), k=2160, db_path=base)
-        restored = await _restore_selected_chain(db, imm)
-        return db, imm, restored
-
-    async def test_immutable_tip_takes_its_header_block_number(self, tmp_path: Path) -> None:
-        imm_blocks = self.CHAIN[:3]
-        db, imm, restored = await self._open(tmp_path, imm_blocks, [])
-        assert restored == 0
-        tip_hdr = self._header(imm_blocks[-1])
-        # The index-count estimate would be 2; the real number is far above.
-        assert tip_hdr.block_no > 2
-        assert db._tip is not None
-        assert (db._tip.block_hash, db._tip.block_number) == (tip_hdr.hash, tip_hdr.block_no)
-
-        # The next block extends the tip instead of being ignored as at or
-        # below the immutable tip.
-        nxt = self._header(self.CHAIN[3])
-        db.start_chain_sel_runner()
-        try:
-            stored = stored_vrf_output(self.CHAIN[3])
-            res = db.add_block(
-                nxt.slot, nxt.hash, tip_hdr.hash, nxt.block_no, self.CHAIN[3], vrf_output=stored
-            )
-        finally:
-            db.stop_chain_sel_runner()
-        assert res.adopted
-        assert db._tip.block_hash == nxt.hash
-        db.close()
-
-    async def test_cache_at_immutable_tip_is_kept(self, tmp_path: Path) -> None:
-        cache = tmp_path / PraosState.PERSIST_FILENAME
-        nonce_state(self.CHAIN[:3]).save(cache)
-        before = cache.read_bytes()
-        db, imm, restored = await self._open(tmp_path, self.CHAIN[:3], [])
-        await _reconcile_praos_cache(db, imm, cache, restored, can_rebuild=True)
-        assert cache.read_bytes() == before
-        db.close()
-
-    async def test_pre_cutover_cache_ahead_of_immutable_tip_is_set_aside(
-        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        # The old store kept blocks 3-5 as <hash>.block files and the cache
-        # at block 5; the ImmutableDB ends at block 2.
-        vol_dir = tmp_path / "volatile"
-        vol_dir.mkdir()
-        for raw in self.CHAIN[3:6]:
-            (vol_dir / f"{self._header(raw).hash.hex()}.block").write_bytes(raw)
-        cache = tmp_path / PraosState.PERSIST_FILENAME
-        nonce_state(self.CHAIN[:6]).save(cache)
-        before = cache.read_bytes()
-
-        db, imm, restored = await self._open(tmp_path, self.CHAIN[:3], [])
-        assert restored == 0
-        with caplog.at_level(logging.WARNING, logger="vibe.cardano.node.run"):
-            await _reconcile_praos_cache(db, imm, cache, restored, can_rebuild=True)
-        assert not cache.exists()
-        stale = cache.with_name(cache.name + STALE_PRAOS_CACHE_SUFFIX)
-        assert stale.read_bytes() == before
-        assert any("does not match the restored chain" in r.getMessage() for r in caplog.records)
-        db.close()
-
-    @pytest.mark.parametrize("cached_blocks", [1, 3, 5])
-    async def test_lagging_cache_catches_up_with_restored_tip(
-        self, tmp_path: Path, caplog: pytest.LogCaptureFixture, cached_blocks: int
-    ) -> None:
-        # ImmutableDB: block 0; VolatileDB: blocks 1-5; the cache stopped
-        # after block ``cached_blocks - 1`` (1: at the anchor, the ImmutableDB
-        # tip).
-        cache = tmp_path / PraosState.PERSIST_FILENAME
-        nonce_state(self.CHAIN[:cached_blocks]).save(cache)
-        db, imm, restored = await self._open(tmp_path, self.CHAIN[:1], self.CHAIN[1:6])
-        assert restored == 5
-        with caplog.at_level(logging.WARNING, logger="vibe.cardano.node.run"):
-            await _reconcile_praos_cache(db, imm, cache, restored, can_rebuild=True)
-        assert PraosState.load(cache) == nonce_state(self.CHAIN[:6])
-        behind = 6 - cached_blocks
-        assert any(f"was {behind} block(s) behind" in r.getMessage() for r in caplog.records)
-        db.close()
-
-    async def test_cache_at_restored_tip_is_kept(self, tmp_path: Path) -> None:
-        cache = tmp_path / PraosState.PERSIST_FILENAME
-        nonce_state(self.CHAIN[:6]).save(cache)
-        before = cache.read_bytes()
-        db, imm, restored = await self._open(tmp_path, self.CHAIN[:1], self.CHAIN[1:6])
-        await _reconcile_praos_cache(db, imm, cache, restored, can_rebuild=True)
-        assert cache.read_bytes() == before
-        db.close()
-
-    async def test_unmatched_cache_without_mithril_is_kept_and_reported(
-        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        cache = tmp_path / PraosState.PERSIST_FILENAME
-        nonce_state(self.CHAIN[:8]).save(cache)
-        before = cache.read_bytes()
-        db, imm, restored = await self._open(tmp_path, self.CHAIN[:1], self.CHAIN[1:6])
-        with caplog.at_level(logging.ERROR, logger="vibe.cardano.node.run"):
-            await _reconcile_praos_cache(db, imm, cache, restored, can_rebuild=False)
-        assert cache.read_bytes() == before
-        assert any(r.levelno == logging.ERROR for r in caplog.records)
-        db.close()
 
 
 class TestCopyToImmutableFailure:

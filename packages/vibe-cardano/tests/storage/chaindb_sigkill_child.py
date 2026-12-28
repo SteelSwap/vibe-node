@@ -4,15 +4,11 @@ Usage::
 
     python chaindb_sigkill_child.py <db dir> <chain file> <k> run|tip
 
-It opens the storage the way the node does (``node/run.py``
-``_legacy_async_init``): the ImmutableDB, the Haskell-format VolatileDB from
-``_open_volatile_db``, the ChainDB, ``_restore_selected_chain``
-(``initial_chain_selection``, and the ImmutableDB tip as the chain tip when no
-volatile block extends it), the Praos state from genesis, and
-``_reconcile_praos_cache`` on ``praos_state.cache.json``, which is then loaded
-as the state at the tip (the cache load of ``_legacy_async_init``, without its
-epoch-freshness check). A Mithril snapshot counts as configured, so a cache
-that does not match the restored chain is renamed to ``.stale``.
+It opens the legacy storage the way the pre-M7.6.9d node did: the
+ImmutableDB, the Haskell-format VolatileDB, the legacy ChainDB, its
+``initial_chain_selection`` (and the ImmutableDB tip as the chain tip when no
+volatile block extends it), and the Praos state from genesis. The node keeps
+no nonce cache since M7.6.9d, so none is read.
 
 ``tip`` prints ``tip <hash hex>`` and exits. ``run`` prints ``ready <index>``,
 then adds the chain file's blocks from the one after the restored tip, one at a
@@ -23,9 +19,10 @@ fetched block), and writes each block's hash on its own line only after
 
 The chain file is a sequence of ``[4-byte big-endian length][disk block]``.
 
-With ``VIBE_TRACE_ADD_BLOCK=1`` in the environment the ChainDB gets the node's
-adoption tracer (``node/run.py``), which logs every change of the selected
-chain to stderr, as the node does; ``test_killcheck.py`` reads those lines.
+With ``VIBE_TRACE_ADD_BLOCK=1`` in the environment the ChainDB gets the legacy
+adoption tracer, which logs every change of the selected chain to stderr in
+the node's line format (``node/chain_db_trace.py``); ``test_killcheck.py``
+reads those lines.
 """
 
 from __future__ import annotations
@@ -64,35 +61,29 @@ def say(line: str) -> None:
 
 
 async def open_storage(base: Path, k: int):
-    from vibe.cardano.consensus.praos_state import PraosState
-    from vibe.cardano.node.run import (
-        _open_volatile_db,
-        _reconcile_praos_cache,
-        _restore_selected_chain,
-    )
-    from vibe.cardano.storage.chaindb import ADD_BLOCK_TRACE_ENV, ChainDB, log_add_block_event
+    from vibe.cardano.network.block import Origin
+    from vibe.cardano.node.chain_db_trace import add_block_trace_enabled
+    from vibe.cardano.storage.chaindb import ChainDB, log_add_block_event
     from vibe.cardano.storage.ledger import LedgerDB
-    from vibe.cardano.testing.chain_blocks import open_immutable_db
+    from vibe.cardano.testing.chain_blocks import open_immutable_db, open_volatile_db
 
     # Preview's chunk size (10k); an empty DB starts at the fixture's first
     # chunk, as a Mithril-restored one already holds the chunks before it.
     immutable_db = open_immutable_db(
         base / "immutable", chunk_size=IMM_CHUNK_SIZE, first_chunk=IMM_FIRST_CHUNK
     )
-    volatile_db = _open_volatile_db(base / "volatile", SLOTS_PER_KES_PERIOD)
-    tracer = log_add_block_event if os.environ.get(ADD_BLOCK_TRACE_ENV) == "1" else None
+    volatile_db = open_volatile_db(base / "volatile")
+    tracer = log_add_block_event if add_block_trace_enabled() else None
     chain_db = ChainDB(
         immutable_db, volatile_db, LedgerDB(k=k), k=k, db_path=base, add_block_tracer=tracer
     )
-    restored = await _restore_selected_chain(chain_db, immutable_db)
+    # The legacy initial chain selection; with no volatile candidate the tip
+    # is the ImmutableDB's (``curChain = Empty``, ChainSel.hs:166-169).
+    restored = await chain_db.initial_chain_selection()
+    imm_tip = immutable_db.get_tip()
+    if restored == 0 and not isinstance(imm_tip, Origin):
+        chain_db.set_immutable_tip(imm_tip.slot_no, imm_tip.hash, block_number=imm_tip.block_no)
     chain_db.init_praos_state(GENESIS_SEED, EPOCH_LENGTH, k, ACTIVE_SLOT_COEFF)
-    cache = base / PraosState.PERSIST_FILENAME
-    await _reconcile_praos_cache(chain_db, immutable_db, cache, restored, can_rebuild=True)
-    if cache.exists():
-        cached = PraosState.load(cache)
-        assert cached is not None
-        chain_db._ledger_seq._anchor_state = cached
-        chain_db._ledger_seq._checkpoints.clear()
     return chain_db
 
 

@@ -143,6 +143,10 @@ class NodeConfig:
         trace_config: the tracing settings the metrics use
             (:class:`vibe.cardano.node.trace_config.TraceConfig`); ``None``
             means none (no metrics endpoint).
+        snapshot_policy_args: the LedgerDB's ``SnapshotPolicyArgs`` from the
+            configuration file's ``LedgerDB`` section (``srnSnapshotPolicyArgs``
+            of ``ncLedgerDbConfig``, Node.hs:1154-1164); ``None`` keeps the
+            LedgerDB's default (``defaultSnapshotPolicyArgs``).
     """
 
     network_magic: int
@@ -166,6 +170,7 @@ class NodeConfig:
     peer_sharing: bool = True
     topology: NetworkTopology | None = None
     trace_config: Any = None
+    snapshot_policy_args: Any = None
 
     @property
     def is_block_producer(self) -> bool:

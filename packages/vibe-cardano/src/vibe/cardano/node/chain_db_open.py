@@ -34,25 +34,31 @@ What it opens (m7.6.9c), every piece the one 6.9d's boot will use:
 * the genesis ``ExtLedgerState`` of ``protocolInfoCardano`` (``pInfoInitLedger``),
   split into its state and its ``ValuesMK`` tables for ``lgrGenesis``.
 
-Library only: ``node/run.py`` does not call it yet. The 6.9d cutover calls it
-from the boot (``runWith``) with the node's resource registry, ``maybeValidateAll``
-of ``stdWithCheckedDB``'s answer, and closes it with ``closeDB`` at shutdown.
+The node's boot (``node/run.py`` ``_open_node``, ``runWith``) calls it since
+M7.6.9d, with the node's resource registry, ``maybeValidateAll`` of
+``stdWithCheckedDB``'s answer and :func:`delay_snapshots_once_caught_up`; the
+registry closes it (``closeDB`` is allocated there by ``openDBInternal``).
 
 Deviations: ``protocol_info_cardano`` leaves ``configStorage`` unset, so the
 storage config is an explicit argument (:func:`cardano_storage_config` builds
-it from the protocol parameters); the LoE and ``delaySnapshotsOnceCaughtUp``
-customisations of ``runWith`` (ND:541-545) are the GSM's (not here).
+it from the protocol parameters); the LoE customisation of ``runWith``
+(``setLoEinChainDbArgs``, ND:541) is Genesis mode's (not ported).
 """
 
 from __future__ import annotations
 
 import dataclasses
+import functools
+import random
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from vibe.cardano.consensus.hardfork.combinator.init_storage import CardanoStorageConfig
+from vibe.cardano.consensus.hardfork.combinator.init_storage import (
+    CardanoStorageConfig,
+    node_check_integrity,
+)
 from vibe.cardano.storage.chain_db.args import (
     ChainDbArgs,
     IncompleteChainDbArgs,
@@ -66,14 +72,17 @@ from vibe.cardano.storage.chain_db.args import (
 )
 from vibe.cardano.storage.chain_db.impl import ChainDbRecord, Internal, open_db_internal
 
+from .gsm import HasBeenCaughtUp, await_has_been_caught_up
+
 __all__ = [
     "NodeStorageConfig",
     "cardano_storage_config",
+    "delay_snapshots_once_caught_up",
     "genesis_ledger",
-    "hard_fork_check_integrity",
     "maybe_validate_all",
     "open_chain_db",
     "open_chain_db_internal",
+    "split_gen",
     "std_mk_chain_db_has_fs",
     "update_chain_db_defaults",
 ]
@@ -92,8 +101,9 @@ class NodeStorageConfig:
         chunk_info: ``nodeImmutableDbChunkInfo``: the HFC takes the first
             era's (InitStorage.hs:21-28), Byron's ``simpleChunkInfo .
             kEpochSlots`` of its genesis ``k`` (Byron/Node.hs:313-319).
-        integrity: The Shelley-based eras' ``ShelleyStorageConfig`` part
-            ``nodeCheckIntegrity`` reads (``slotsPerKESPeriod``).
+        integrity: The parts of ``CardanoStorageConfig`` ``nodeCheckIntegrity``
+            reads: Byron's ``BlockConfig`` and the Shelley-based eras'
+            ``slotsPerKESPeriod``.
     """
 
     chunk_info: Any
@@ -103,54 +113,38 @@ class NodeStorageConfig:
 def cardano_storage_config(params: Any) -> NodeStorageConfig:
     """``CardanoStorageConfig`` of the Cardano protocol parameters (Cardano/Node.hs:866-876).
 
-    The chunk size is the Byron genesis's ``kEpochSlots`` (``10 * k``) and
-    ``slotsPerKESPeriod`` the Shelley genesis's (``sgSlotsPerKESPeriod``, the
-    same for every Shelley-based era, Node.hs:630, :1014).
+    The Byron entry is ``ByronStorageConfig blockConfig`` of
+    ``protocolInfoByron``: ``mkByronConfig compactedGenesisConfig pVer sVer``
+    (Byron/Node.hs:236, 255-257, 276-286; compacting empties ``gdAvvmDistr``
+    only, Byron/Ledger/Config.hs:105-112), of which Byron's
+    ``nodeCheckIntegrity = verifyBlockIntegrity . getByronBlockConfig``
+    (Byron/Node.hs:333) reads two projections (Byron/Ledger/Config.hs:59-66):
+    ``byronProtocolMagicId`` (``gdProtocolMagicId``) and ``byronEpochSlots =
+    configEpochSlots`` = ``kEpochSlots gdK`` = ``10 * k`` (cardano-ledger
+    Cardano/Chain/Genesis/Config.hs:91-113, Cardano/Chain/ProtocolConstants.hs:44-45);
+    :func:`vibe.cardano.consensus.byron.integrity.byron_block_config` takes
+    exactly those two. Every Shelley-based era's entry holds
+    ``slotsPerKESPeriod``, the Shelley genesis's (``sgSlotsPerKESPeriod``,
+    the same for every era, Node.hs:630, :1014).
+
+    The chunk info is the first era's, ``nodeImmutableDbChunkInfo``
+    (HardFork/Combinator/Node/InitStorage.hs:21-28): Byron's ``simpleChunkInfo
+    . kEpochSlots . gdK`` (Byron/Node.hs:313-319), chunks of the Byron
+    genesis's ``10 * k`` slots with room for an EBB. This is the node's one
+    chunk-info computation.
     """
+    from vibe.cardano.consensus.byron.integrity import byron_block_config
     from vibe.cardano.storage.immutable_db.chunks import simple_chunk_info
 
     byron = params.byron_protocol_params.byron_genesis
     sg = params.cardano_ledger_transition_config.shelley_genesis
     return NodeStorageConfig(
         chunk_info=simple_chunk_info(byron.epoch_slots),
-        integrity=CardanoStorageConfig(slots_per_kes_period=sg.sg_slots_per_kes_period),
+        integrity=CardanoStorageConfig(
+            slots_per_kes_period=sg.sg_slots_per_kes_period,
+            byron=byron_block_config(byron),
+        ),
     )
-
-
-def hard_fork_check_integrity(cfg: CardanoStorageConfig) -> Callable[[Any], bool]:
-    """``nodeCheckIntegrity (configStorage cfg)`` of the hard fork block: dispatch on the era.
-
-    A Shelley-based era's check is ``verifyBlockIntegrity
-    (shelleyStorageConfigSlotsPerKESPeriod cfg)`` (Shelley/Node/Common.hs:113-114,
-    Shelley/Ledger/Integrity.hs:15-22): the header's KES signature, then
-    ``blockMatchesHeader``, on the decoded era block. Both stores are opened
-    with it (``immCheckIntegrity``, ``volCheckIntegrity``, Args.hs:206-217).
-
-    Haskell: ``nodeCheckIntegrity`` of ``NodeInitStorage (HardForkBlock xs)``
-    (HardFork/Combinator/Node/InitStorage.hs:32-41).
-
-    Raises (from the returned check):
-        ByronBlockNotSupported: a Byron block (``verifyBlockIntegrity .
-            getByronBlockConfig``, Byron/Node.hs:333; M7.3.8 / M7.4.27).
-        UnsupportedEra: a Dijkstra block.
-    """
-    from vibe.cardano.consensus.hardfork.cardano.eras import (
-        ByronBlockNotSupported,
-        CardanoEra,
-        era_of_index,
-    )
-    from vibe.cardano.consensus.shelley.integrity import verify_block_integrity
-
-    spkp = cfg.slots_per_kes_period
-
-    def check(blk: Any) -> bool:
-        if era_of_index(blk.era_index) == CardanoEra.BYRON:
-            raise ByronBlockNotSupported(
-                "nodeCheckIntegrity of a Byron block (Byron/Node.hs:333) is not ported"
-            )
-        return verify_block_integrity(spkp, blk.block)
-
-    return check
 
 
 # ---------------------------------------------------------------------------
@@ -207,6 +201,51 @@ def maybe_validate_all(last_shutdown_was_clean: bool) -> Callable[[ChainDbArgs],
     if last_shutdown_was_clean:
         return lambda args: args
     return ensure_validate_all
+
+
+def delay_snapshots_once_caught_up(
+    has_been_caught_up: HasBeenCaughtUp,
+) -> Callable[[ChainDbArgs], ChainDbArgs]:
+    """``delaySnapshotsOnceCaughtUp`` (ND:896-907): ``cdbsDelaySnapshots`` waits for the GSM.
+
+    ``cdbsDelaySnapshots = atomically $ GSM.awaitHasBeenCaughtUp
+    hasBeenCaughtUp`` (Args.hs:96, :137-138): the snapshot runner writes a
+    requested snapshot at once until the node has been caught up, and waits
+    out the randomised delay from then on. Until the boot records the first
+    GSM state the runner blocks in that ``retry`` (``closeDB`` still cancels
+    it). No GSM is ported, so the boot records ``PreSyncing`` once, right
+    after the open, and snapshots are never delayed (gap entry,
+    docs/specs/gaps/consensus.md).
+    """
+    from vibe.core import stm
+
+    def delay() -> bool:
+        return stm.atomically(
+            lambda tx: await_has_been_caught_up(tx, has_been_caught_up),
+            max_retries=stm.BLOCKING,
+        )
+
+    def customise(args: ChainDbArgs) -> ChainDbArgs:
+        return dataclasses.replace(
+            args, specific=dataclasses.replace(args.specific, delay_snapshots=delay)
+        )
+
+    return customise
+
+
+def split_gen(rng: random.Random) -> tuple[random.Random, random.Random]:
+    """``splitGen``: two generators from one, the left reseeded from the parent's next 64 bits.
+
+    Haskell's ``StdGen`` is SplitMix, whose ``splitGen`` (random
+    ``System.Random.Internal``) gives two independent streams. Python's
+    ``random.Random`` has no split, so the left half is ``Random(64 bits
+    drawn from rng)`` and the right half is ``rng`` itself, advanced by that
+    draw. Deterministic for a seeded ``rng``; the streams differ from
+    SplitMix's, which only the jitter timing they drive can show (gap entry,
+    docs/specs/gaps/storage.md, "No splitGen in Python").
+    """
+    left = random.Random(rng.getrandbits(64))
+    return left, rng
 
 
 # ---------------------------------------------------------------------------
@@ -276,7 +315,7 @@ def _complete(
         top_level_config=cardano_chain_sel_config(cfg),
         init_ledger=genesis_ledger(init_ledger),
         chunk_info=storage.chunk_info,
-        check_integrity=hard_fork_check_integrity(storage.integrity),
+        check_integrity=functools.partial(node_check_integrity, storage.integrity),
         mk_imm_fs=mk_imm_fs,
         mk_vol_fs=mk_vol_fs,
         snapshot_delay_rng=snapshot_delay_rng,

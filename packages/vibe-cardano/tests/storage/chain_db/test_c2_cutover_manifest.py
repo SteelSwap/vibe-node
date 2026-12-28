@@ -392,7 +392,7 @@ def test_guard_flags_a_new_user_and_names_the_manifest_line(tmp_path: Path) -> N
     assert "headerStateChainDep" in message
     assert '"vibe.cardano.node.new_consumer" = "<module id that switches it>"' in message
     # A use the manifest already freezes is not new.
-    frozen = Use("vibe.cardano.node.run", "attribute", "praos_nonce_tvar")
+    frozen = Use("vibe.cardano.node.kernel", "attribute", "praos_nonce_tvar")
     assert _new_uses("attribute", {frozen}) == []
 
 

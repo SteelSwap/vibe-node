@@ -18,10 +18,14 @@ what epoch 2's ``nesPd`` is (the epoch 0 to 1 mark snapshot, installed at the
 epoch 1 to 2 boundary). Rewards reached the accounts at that boundary, so account
 balances are compared only through their delegations, not their balances.
 
-M7.3.16b (VNODE-746, interim): ``run.py`` seeds the kernel's legacy stake copy
-from ``pInfoInitLedger`` on an empty database, so the epoch-boundary hook's pool
-distribution of epoch 2 is Haskell's; section (5) compares epochs 2, 3 and 4 of a
-second genesis-started devnet chain with Haskell's states.
+M7.3.16b (VNODE-746, interim): the pre-M7.6.9d ``run.py`` seeded the kernel's
+legacy stake copy from ``pInfoInitLedger`` on an empty database, so the
+epoch-boundary hook's pool distribution of epoch 2 is Haskell's; section (5)
+compares epochs 2, 3 and 4 of a second genesis-started devnet chain with
+Haskell's states. Since M7.6.9d the boot seeds nothing (it opens the ported
+ChainDB); the seed lives on here as a test helper for the kernel's legacy copy
+and its forge gate until step 2 retires them, and the two boot cases went with
+the legacy boot.
 
 The direct oracle check (an ``init_ext_ledger_state`` op that writes
 ``pInfoInitLedger`` as disk CBOR) needs an op the pinned image lacks: it is
@@ -31,8 +35,8 @@ specified in the VNODE-540 oracle-op note and skipped here.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
+from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -49,11 +53,149 @@ from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.node.forge_loop import leader_sigma
 from vibe.cardano.node.kernel import NodeKernel
 from vibe.cardano.node.protocol.cardano import read_genesis_files
-from vibe.cardano.node.run import seed_legacy_stake_copy_from_genesis
 from vibe.cardano.storage.fs.api import MountPoint
 from vibe.cardano.storage.fs.io import io_has_fs
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
+
+
+@dataclass(frozen=True, slots=True)
+class _LegacyPoolParams:
+    """A pool's parameters as the legacy stake copy's reader takes them (interim, M7.3.16b).
+
+    ``consensus/snap.mark_pool_distr`` reads exactly these five fields of a
+    ``DelegationState.pools`` value; the copy's other writers hold pycardano
+    ``PoolParams`` there, which only ``vibe.cardano.core_types`` and the legacy
+    modules may import.
+
+    Haskell: the ``StakePoolParams`` fields ``sppVrf``, ``sppPledge``, ``sppCost``,
+    ``sppMargin`` and ``sppOwners`` (cardano-ledger-core State/StakePool.hs:461-473).
+    """
+
+    vrf_keyhash: bytes
+    pledge: int
+    cost: int
+    margin: Fraction
+    pool_owners: tuple[bytes, ...]
+
+
+def seed_legacy_stake_copy_from_genesis(node_kernel: Any, ext: Any) -> bool:
+    """Seed the kernel's legacy stake copy from the genesis ``ExtLedgerState`` (interim).
+
+    Test-only since M7.6.9d: the pre-cutover boot (``run.py``, M7.3.16b,
+    VNODE-746) ran it on an empty database; the node now boots through
+    ``open_chain_db`` and seeds nothing. Kept here, as it was, so that the
+    kernel's legacy stake copy and its forge gate (M7.3.16c), which stay until
+    the consumers switch to the ported ChainDB (M7.6.9d step 2), keep their
+    tests; deleted with them.
+
+    On an empty database the kernel holds ``pInfoInitLedger`` (M7.3.16), whose
+    ``nesPd`` gives the leader-check stake of epochs 0 and 1. From epoch 2 the
+    kernel's ledger view reads the pool distribution the epoch-boundary hook
+    (``NodeKernel.rotate_snapshots``) builds from the legacy copy
+    (``_cred_stakes``, ``_delegation_state``), which nothing else seeds on an
+    empty-DB start, so every pool's sigma was 0. This writes into the copy what
+    Haskell's SNAP reads at the next boundary (``snapTransition``: the mark is
+    ``snapShotFromInstantStake instantStake dState pState``, and NEWEPOCH installs
+    its ``calculatePoolDistr`` as ``nesPd`` one boundary later):
+
+    * ``_cred_stakes``: per credential, the instant stake (``instantStakeCredentialsL``)
+      plus the account balance of a registered credential, the sum
+      ``resolveActiveInstantStakeCredentials`` makes for a delegating account;
+    * ``_delegation_state.rewards``: every registered account with its balance
+      (the copy's registration index), ``delegations`` the accounts' pool
+      delegations, ``pools`` / ``future_pools`` / ``retiring`` the ``PState``'s,
+      each pool's ``stakePoolStateToStakePoolParams`` fields kept as
+      :class:`_LegacyPoolParams`, the fields the copy's reader
+      (``consensus/snap.mark_pool_distr``) takes.
+
+    The copy keeps only 28-byte credential hashes (``credential_hash``), as its
+    other writers do, and no pointer stake (``instantStakeCredentialsL`` only; the
+    copy's live path counts none either, Conway's rule). The copy has no reward accounting, so from the third
+    epoch after genesis its stake lacks the rewards the ledger credits at each
+    boundary (held off with the copy itself; ``docs/specs/gaps/consensus.md``), and
+    the forge does not lead on it (below).
+
+    A no-op (``False``) when the copy is already seeded (a Mithril bootstrap or a
+    replay wrote it) or the state is in Byron (no Shelley stake).
+
+    M7.3.16c (Elder's decision of 2026-12-26): the forge never leads on the
+    copy's pool distribution (``NodeKernel.leader_stake_unproven`` passes only the
+    held state's two epochs), because the copy is not provably the ledger's even
+    in epoch 2 (no genesis UTxO in the Arrow LedgerDB, the boundary hook after the
+    new epoch's first block, no reward accounting). So this seed no longer feeds
+    any leader decision; it still makes the copy's view of epoch 2 the genesis
+    stake. The gate and this seed are deleted together at C2.
+
+    Haskell: Cardano.Ledger.Shelley.Rules.Snap.snapTransition
+    (vendor/cardano-ledger eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/Snap.hs:77-102);
+    Cardano.Ledger.State.SnapShots.snapShotFromInstantStake (SnapShots.hs:619-631);
+    Cardano.Ledger.State.Stake.resolveActiveInstantStakeCredentials (Stake.hs:220-246);
+    Cardano.Ledger.State.StakePool.stakePoolStateToStakePoolParams (StakePool.hs:310-328);
+    Ouroboros.Consensus.Cardano.Node.protocolInfoCardano's ``pInfoInitLedger``.
+
+    Returns:
+        ``True`` when the copy was seeded.
+    """
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.ledger.core.credential import credential_hash
+
+    hfs = ext.ledger_state
+    if hfs.era == CardanoEra.BYRON:
+        return False
+    ds = node_kernel._delegation_state
+    if node_kernel._cred_stakes or ds.delegations or ds.pools or ds.rewards:
+        return False
+    ls = hfs.current.current_state.shelley_ledger_state.nes_es.es_l_state
+    cert_state = ls.ls_cert_state
+
+    def pool_params(vrf: Any, pledge: Any, cost: Any, margin: Any, owners: Any) -> Any:
+        # stakePoolStateToStakePoolParams's fields, as the copy's reader takes them.
+        return _LegacyPoolParams(
+            vrf_keyhash=bytes(vrf),
+            pledge=pledge.un_coin,
+            cost=cost.un_coin,
+            margin=margin.unbound_rational(),
+            pool_owners=tuple(sorted(bytes(o) for o in owners)),
+        )
+
+    # Built aside and published at the end, so a failure leaves the copy unseeded.
+    cred_stakes: dict[bytes, int] = {}
+    for cred, coin in ls.ls_utxo_state.utxos_instant_stake.instant_stake_credentials.items():
+        h = credential_hash(cred)
+        cred_stakes[h] = cred_stakes.get(h, 0) + coin.un_compact_coin
+    rewards: dict[bytes, int] = {}
+    delegations: dict[bytes, bytes] = {}
+    for cred, acct in cert_state.dstate.ds_accounts.accounts_map.items():
+        h = credential_hash(cred)
+        balance = acct.balance.un_compact_coin
+        rewards[h] = balance
+        if balance:
+            cred_stakes[h] = cred_stakes.get(h, 0) + balance
+        if acct.stake_pool_delegation is not None:
+            delegations[h] = bytes(acct.stake_pool_delegation)
+    pstate = cert_state.pstate
+    pools = {
+        bytes(pool): pool_params(
+            sps.sps_vrf, sps.sps_pledge, sps.sps_cost, sps.sps_margin, sps.sps_owners
+        )
+        for pool, sps in pstate.ps_stake_pools.items()
+    }
+    future_pools = {
+        bytes(pool): pool_params(
+            spp.spp_vrf, spp.spp_pledge, spp.spp_cost, spp.spp_margin, spp.spp_owners
+        )
+        for pool, spp in pstate.ps_future_stake_pool_params.items()
+    }
+    retiring = {bytes(pool): int(epoch) for pool, epoch in pstate.ps_retiring.items()}
+    ds.rewards.update(rewards)
+    ds.delegations.update(delegations)
+    ds.pools.update(pools)
+    ds.future_pools.update(future_pools)
+    ds.retiring.update(retiring)
+    node_kernel._cred_stakes = cred_stakes
+    return True
+
 
 REPO = Path(__file__).resolve().parents[3]
 DEVNET = REPO / "tests/conformance/vectors/ledger/devnet-conway"
@@ -277,8 +419,8 @@ def test_committee_constitution_and_parameters_equal_the_snapshots(
 def test_forge_loop_sigma_is_the_snapshots(pinfo: ProtocolInfo, haskell: Any) -> None:
     """An empty-DB node's leader check reads the genesis stake: each pool 1/3, not 0.
 
-    The kernel is fed ``pInfoInitLedger`` as ``run.py`` does on an empty
-    database; sigma at slots of epochs 0 and 1 is ``individualPoolStake`` of
+    The kernel is fed ``pInfoInitLedger`` as the pre-M7.6.9d ``run.py`` did on
+    an empty database; sigma at slots of epochs 0 and 1 is ``individualPoolStake`` of
     the genesis ``nesPd``, equal to Haskell's at slot 1349. Mutation check:
     before 3.16 the empty-DB kernel held no state (``NoHeldLedgerView``), and
     before 3.11b its sigma was 0.
@@ -296,7 +438,7 @@ def test_forge_loop_sigma_is_the_snapshots(pinfo: ProtocolInfo, haskell: Any) ->
 
 
 def _genesis_started_kernel(pinfo: ProtocolInfo, *, seed: bool = True) -> NodeKernel:
-    """A kernel fed as ``run.py`` feeds it on an empty database (M7.3.16, M7.3.16b)."""
+    """A kernel fed as the pre-M7.6.9d ``run.py`` fed it on an empty database (M7.3.16, M7.3.16b)."""
     kernel = NodeKernel(chain_db=None)
     kernel.set_ext_ledger_state(pinfo.pinfo_config.ledger, pinfo.pinfo_init_ledger)
     if seed:
@@ -362,47 +504,6 @@ def test_the_seed_is_a_no_op_on_a_seeded_copy(pinfo: ProtocolInfo) -> None:
     assert not seed_legacy_stake_copy_from_genesis(kernel, pinfo.pinfo_init_ledger)
     assert kernel._cred_stakes == {b"\x01" * 28: 7}
     assert kernel._delegation_state.pools == {}
-
-
-def _boot(pinfo: ProtocolInfo, db: Path) -> Any:
-    from vibe.cardano.node.config import NodeConfig
-    from vibe.cardano.node.run import _legacy_async_init
-
-    genesis = (DEVNET / "env/shelley-genesis.json").read_bytes()
-    config = NodeConfig(
-        network_magic=42,
-        epoch_length=EPOCH_LENGTH,
-        security_param=10,
-        db_path=db,
-        shelley_genesis_hash=hashlib.blake2b(genesis, digest_size=32).digest(),
-        protocol_info=pinfo,
-    )
-    components = asyncio.run(_legacy_async_init(config))
-    return components["node_kernel"]
-
-
-def test_run_seeds_an_empty_database_only(
-    pinfo: ProtocolInfo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``run.py``'s boot seeds the copy on an empty database and not otherwise.
-
-    With an existing chain (the ChainDB tip is not ``None``: a node restarted on
-    its database, or a Mithril import) the genesis branch is not taken: no
-    genesis state is held and the copy is not seeded from it.
-    """
-    from vibe.cardano.storage.chaindb import ChainDB
-
-    kernel = _boot(pinfo, tmp_path / "empty")
-    assert kernel.ext_ledger_state is pinfo.pinfo_init_ledger
-    assert len(kernel._cred_stakes) == 3 and len(kernel._delegation_state.pools) == 3
-
-    async def a_tip(self: Any) -> tuple[int, bytes]:
-        return (1349, b"\x11" * 32)
-
-    monkeypatch.setattr(ChainDB, "get_tip", a_tip)
-    kernel = _boot(pinfo, tmp_path / "existing")
-    assert kernel.ext_ledger_state is None
-    assert kernel._cred_stakes == {} and kernel._delegation_state.pools == {}
 
 
 # ---------------------------------------------------------------------------
@@ -685,29 +786,6 @@ def test_a_seed_from_a_later_state_leads_in_its_held_epochs_only(eb_pinfo: Proto
     assert kernel.leader_stake_unproven(1348) is None
     assert kernel.leader_stake_unproven(_first_slot(3) + 1) is None
     assert kernel.leader_stake_unproven(_first_slot(4)) is not None
-
-
-def test_run_leads_in_the_genesis_epochs_on_an_empty_database_only(
-    pinfo: ProtocolInfo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``run.py``'s boot: an empty database leads in epochs 0 and 1 and fails closed
-    from epoch 2; a restart on an existing tip holds nothing and fails closed in
-    every slot ("no ledger state is held").
-    """
-    from vibe.cardano.storage.chaindb import ChainDB
-
-    kernel = _boot(pinfo, tmp_path / "empty")
-    assert kernel.leader_stake_unproven(1) is None
-    assert kernel.leader_stake_unproven(_first_slot(2) - 1) is None
-    assert kernel.leader_stake_unproven(_first_slot(2)) is not None
-
-    async def a_tip(self: Any) -> tuple[int, bytes]:
-        return (1349, b"\x11" * 32)
-
-    monkeypatch.setattr(ChainDB, "get_tip", a_tip)
-    kernel = _boot(pinfo, tmp_path / "existing")
-    unproven = kernel.leader_stake_unproven(1350)
-    assert unproven is not None and unproven.reason == "no ledger state is held"
 
 
 # ---------------------------------------------------------------------------

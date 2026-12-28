@@ -19,7 +19,7 @@ from hypothesis import strategies as st
 from vibe.cardano.binary.decoding import DecoderError
 from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.network.block import GENESIS_HASH, ORIGIN, BlockHash, Point
-from vibe.cardano.node.run import ChainDbArgs
+from vibe.cardano.storage.chain_db.args import default_args, ensure_validate_all
 from vibe.cardano.storage.fs.api import AllowExisting, AppendMode, MountPoint
 from vibe.cardano.storage.fs.io import io_has_fs
 from vibe.cardano.storage.immutable_db import primary
@@ -497,18 +497,18 @@ def test_cache_events_are_wrapped(tmp_path: Path) -> None:
 
 
 def test_ensure_validate_all_reaches_the_immutable_db(tmp_path: Path) -> None:
-    """After an unclean shutdown the node opens with
-    ``ChainDbArgs.ensure_validate_all()``: a broken earlier chunk, which
-    ``VALIDATE_MOST_RECENT_CHUNK`` does not read, is then found.
+    """After an unclean shutdown the node opens with ``ensure_validate_all``
+    of the ChainDB arguments (Args.hs:162-175): a broken earlier chunk, which
+    the default ``VALIDATE_MOST_RECENT_CHUNK`` does not read, is then found.
     """
     copy_fixtures(tmp_path, (0, 1))
     fc = fixture_chunk(0)
     (tmp_path / "00000.chunk").write_bytes(fc.files["chunk"][: fc.starts[100]])
-    args = ChainDbArgs()
-    db = open_dir(tmp_path, args.imm_validation_policy)
+    assert "validation_policy" not in default_args().imm_overrides
+    db = open_dir(tmp_path, ImmutableDbArgs.__dataclass_fields__["validation_policy"].default)
     assert db.get_tip() == fixture_chunk(1).tips[-1]
     db.close_db()
-    db = open_dir(tmp_path, args.ensure_validate_all().imm_validation_policy)
+    db = open_dir(tmp_path, ensure_validate_all(default_args()).imm_overrides["validation_policy"])
     assert db.get_tip() == fc.tips[99]
     db.close_db()
     assert not (tmp_path / "00001.chunk").exists()

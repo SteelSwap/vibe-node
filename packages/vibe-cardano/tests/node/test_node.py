@@ -363,7 +363,7 @@ class TestForgeLoop:
 
 
 class TestRunNode:
-    """``run_node`` is the shell around the legacy open (the shell itself runs
+    """``run_node`` is the shell around ``_open_node`` (the shell itself runs
     in a subprocess in ``test_run_shell.py``).
     """
 
@@ -375,9 +375,10 @@ class TestRunNode:
 
         calls: list[tuple] = []
 
-        def fake_shell(db_path, magic, chain_db_args, open_chain_db):
+        def fake_shell(db_path, magic, open_node):
             # run_node sized the thread stacks before the shell starts any thread.
-            calls.append((db_path, magic, chain_db_args, threading.stack_size()))
+            calls.append((db_path, magic, threading.stack_size()))
+            assert callable(open_node)
             raise SystemExit(0)
 
         monkeypatch.setattr(run, "run_shell", fake_shell)
@@ -390,6 +391,4 @@ class TestRunNode:
                 run.run_node(config)
         finally:
             threading.stack_size(previous)
-        assert calls == [
-            (tmp_path / "db", 2, run.ChainDbArgs(), legacy_cbor.NODE_THREAD_STACK_SIZE)
-        ]
+        assert calls == [(tmp_path / "db", 2, legacy_cbor.NODE_THREAD_STACK_SIZE)]

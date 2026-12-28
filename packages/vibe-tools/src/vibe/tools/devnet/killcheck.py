@@ -14,11 +14,11 @@ process kill never loses the page cache, a power loss does.
 What it checks, on a copy (it never writes to its input):
 
 1. The database directory is copied to a temporary directory, and the copy is
-   opened with the node's own storage code: the ImmutableDB, the
-   Haskell-format VolatileDB with the node's arguments
-   (``node/run.py`` ``_open_volatile_db``: Haskell's ``defaultArgs``, a torn
-   last block truncated and traced), the ChainDB, and the node's initial
-   chain selection (``_restore_selected_chain``). Any exception there fails.
+   opened with the pre-M7.6.9d node's storage code: the ImmutableDB, the
+   Haskell-format VolatileDB with Haskell's ``defaultArgs`` (a torn last
+   block truncated and traced), the legacy ChainDB, and its initial chain
+   selection (the ImmutableDB tip when no volatile block extends it). Any
+   exception there fails. (M7.6.9d step 2 moves this to ``open_chain_db``.)
 2. The adoption trace is replayed (``vibe.tools.devnet.killcycle.replay``)
    into every block ever adopted, the selected chain at the kill, and the
    blocks known to have left the selected chain. Where a run's first event
@@ -140,8 +140,9 @@ class StorageParams:
 
 
 def _open_volatile(volatile_dir: Path, slots_per_kes_period: int, events: list) -> Any:
-    """The node's VolatileDB open (``node/run.py`` ``_open_volatile_db``: the
-    same arguments), with a tracer that keeps the trace events.
+    """The pre-cutover node's VolatileDB open (the legacy disk-block codec,
+    ``nodeCheckIntegrity`` as ``volCheckIntegrity``), with a tracer that keeps
+    the trace events. M7.6.9d swaps this check to the ported ChainDB.
     """
     from vibe.cardano.storage.fs.api import MountPoint
     from vibe.cardano.storage.fs.io import io_has_fs
@@ -157,6 +158,33 @@ def _open_volatile(volatile_dir: Path, slots_per_kes_period: int, events: list) 
             codec=CardanoVolatileCodec(),
             has_fs=io_has_fs(MountPoint(str(volatile_dir))),
             tracer=events.append,
+        )
+    )
+
+
+def _open_immutable(
+    immutable_dir: Path,
+    chunk_info: Any,
+    validation_policy: ValidationPolicy,
+    slots_per_kes_period: int,
+) -> Any:
+    """The pre-cutover node's ImmutableDB open, in place: the legacy disk-block
+    codec, ``nodeCheckIntegrity`` as ``immCheckIntegrity`` and
+    ``validation_policy`` (``ImmutableDB.openDB``, ImmutableDB/Impl.hs:239-251).
+    """
+    from vibe.cardano.storage.fs.api import MountPoint
+    from vibe.cardano.storage.fs.io import io_has_fs
+    from vibe.cardano.storage.immutable_db.cardano_codec import CardanoImmutableCodec
+    from vibe.cardano.storage.immutable_db.impl import ImmutableDbArgs, open_db
+    from vibe.cardano.storage.volatile_db.cardano_codec import cardano_check_integrity
+
+    return open_db(
+        ImmutableDbArgs(
+            has_fs=io_has_fs(MountPoint(str(immutable_dir))),
+            chunk_info=chunk_info,
+            check_integrity=cardano_check_integrity(slots_per_kes_period),
+            codec_config=CardanoImmutableCodec(),
+            validation_policy=validation_policy,
         )
     )
 
@@ -191,7 +219,6 @@ async def _check_copy(db: Path, params: StorageParams, events: list) -> tuple[Ad
     """
     from vibe.cardano.consensus.block.real_point import RealPoint
     from vibe.cardano.network.block import Origin
-    from vibe.cardano.node.run import _open_immutable_db, _restore_selected_chain
     from vibe.cardano.storage.chaindb import ChainDB
     from vibe.cardano.storage.immutable_db.api import (
         BlockComponent,
@@ -209,7 +236,7 @@ async def _check_copy(db: Path, params: StorageParams, events: list) -> tuple[Ad
     # otherwise), on the writable copy.
     from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info
 
-    immutable_db = _open_immutable_db(
+    immutable_db = _open_immutable(
         db / "immutable",
         cardano_chunk_info(params.security_param),
         params.imm_validation_policy,
@@ -259,7 +286,11 @@ async def _check_copy(db: Path, params: StorageParams, events: list) -> tuple[Ad
             else:
                 why = "adopted in an earlier run; the trace never shows it leaving the selected chain"
             missing.append({**p.to_json(), "why": why})
-        restored = await _restore_selected_chain(chain_db, immutable_db)
+        # The legacy initial chain selection over the VolatileDB files; with
+        # no candidate the tip is the ImmutableDB's (ChainSel.hs:166-169).
+        restored = await chain_db.initial_chain_selection()
+        if restored == 0 and imm_tip_hash is not None:
+            chain_db.set_immutable_tip(imm_tip_slot, imm_tip_hash, block_number=imm_tip.block_no)
         tip = await chain_db.get_tip()  # (slot, hash, block number)
     finally:
         chain_db.close()  # closes the VolatileDB

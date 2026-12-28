@@ -1195,6 +1195,7 @@ class ChainSelSink:
         import contextlib
 
         from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+        from vibe.cardano.consensus.hardfork.combinator.init_storage import node_check_integrity
         from vibe.cardano.consensus.hardfork.combinator.ledger import with_era_ledgers
         from vibe.cardano.node import chain_db_open as cdo
         from vibe.cardano.storage.chain_db.args import default_args
@@ -1219,7 +1220,7 @@ class ChainSelSink:
                 has_fs=imm_fs,
                 chunk_info=storage.chunk_info,
                 codec_config=codec,
-                check_integrity=cdo.hard_fork_check_integrity(storage.integrity),
+                check_integrity=functools.partial(node_check_integrity, storage.integrity),
                 spawn=None,
             )
         )

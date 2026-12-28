@@ -1104,7 +1104,7 @@ CDB-03 forward in library form. They close live at the 6.9d cutover.
 |---|---|---|
 | `openChainDB`: `completeChainDbArgs` over the node's chunk info and integrity check, `customiseArgs`, `ChainDB.openDB` | `Node.hs:850-883` | `node/chain_db_open.py` `open_chain_db` (and `open_chain_db_internal`, which returns `Internal` and can leave the background threads off) |
 | `stdMkChainDbHasFS`, `updateChainDbDefaults`, `maybeValidateAll` | `Node.hs:1035-1040`, `:1154-1164`, `:516-522` | `std_mk_chain_db_has_fs`, `update_chain_db_defaults`, `maybe_validate_all` |
-| `nodeImmutableDbChunkInfo`, `nodeCheckIntegrity` of the hard fork block, `CardanoStorageConfig` | `HardFork/Combinator/Node/InitStorage.hs:21-41`; `Cardano/Node.hs:866-876` | `cardano_storage_config`, `hard_fork_check_integrity` |
+| `nodeImmutableDbChunkInfo`, `nodeCheckIntegrity` of the hard fork block, `CardanoStorageConfig` | `HardFork/Combinator/Node/InitStorage.hs:21-41`; `Cardano/Node.hs:866-876` | `cardano_storage_config`, ~~`hard_fork_check_integrity`~~ (since M7.6.9d the one `init_storage.node_check_integrity`, Byron included) |
 | `updateTracer`, `updateSnapshotPolicyArgs`, `updateQueryBatchSize`; `ensureValidateAll` over both functors | `ChainDB/Impl/Args.hs:162-175, 249-278` | `chain_db/args.py`; `TraceLedgerDBEvent`, `TraceImmutableDBEvent`, `TraceVolatileDBEvent` (`Impl/Types.hs:810-812`) in `chain_db/types.py` |
 | The ImmutableDB's view of the hard fork block's disk instances, and the followers' `unnest` | `Cardano/Node.hs:159-248`; `ImmutableDB/Impl.hs:196-202`; `Follower.hs:342-348` | `volatile_db/hard_fork_codec.py` `HardForkImmutableCodec`, `unnest_header` |
 | `getHeader` of the hard fork block; `headerIsEBB` of its header | `HardFork/Combinator/Block.hs:58-60, 73-77` | `HardForkBlock.get_header`, `HardForkHeader.header_is_ebb`; `HardForkDbBlock` is gone |
@@ -1178,7 +1178,7 @@ Then the block path swaps over:
 | `node/test_chain_db_open.py::test_open_chain_db_launches_the_background_threads_and_closes` | `open_chain_db` (`openDBInternal args True`) starts `launchBgTasks`' four threads, returns what `customise` returned, and `close_db` stops them. |
 | `node/test_chain_db_open.py::test_maybe_validate_all_after_an_unclean_shutdown_validates_every_chunk` | After an unclean shutdown both stores validate everything and all 109 blocks stay. The only write is Haskell's own: `RewriteSecondaryIndex 0`, with the same bytes (`fixupEBB` reads chunk 0's first entry as `EBB 0`, `Validation.hs:450-455, 547-553`). The files come out byte for byte. |
 | `node/test_chain_db_open.py::test_the_read_only_view_refuses_the_validate_all_rewrite` | Negative control: in place, that rewrite is refused. |
-| `node/test_chain_db_open.py` (others) | The chunk info is 50 slots; `updateChainDbDefaults`, `stdMkChainDbHasFS` and the genesis table split work; `nodeCheckIntegrity` passes every Haskell block, fails a flipped KES byte and raises for Byron. |
+| `node/test_chain_db_open.py` (others) | The chunk info is 50 slots; `updateChainDbDefaults`, `stdMkChainDbHasFS` and the genesis table split work; `nodeCheckIntegrity` passes every Haskell block and fails a flipped KES byte (~~and raises for Byron~~; since M7.6.9d it passes the 46 preprod Byron blocks and fails a bumped signature byte). |
 | `volatile_db/test_hard_fork_codec.py::test_the_immutable_codec_rewrites_haskells_chunks_byte_for_byte` | Appending the 109 decoded blocks writes db-synthesizer's 37 chunk, primary and secondary files byte for byte. A `ValidateAllChunks` reopen (integrity always `False`, so the CRCs alone decide) streams them back with their headers. |
 | `forge/test_forge_shelley_block_golden.py::test_hard_fork_forging_reforges_every_db_synthesizer_block` | Each of the 1,125 Haskell-forged db-synthesizer blocks, reforged through `HardForkBlockForging`, encodes through `HardForkVolatileCodec` to Haskell's disk bytes. `getHfcBinaryBlockInfo` equals the `headerOffset`/`headerSize` in Haskell's secondary index. |
 | `test_block_differential.py::test_chain_sel_sink_followers_serve_haskells_headers` | A follower of the opened ChainDB answers `GetRawHeader`, `GetNestedCtxt` and `GetHeaderSize` with Haskell's header slice and the Conway context. Block 0 comes from the ImmutableDB and blocks 1 to 8 from memory through `unnest_header`. |
@@ -1209,13 +1209,75 @@ Then the block path swaps over:
   `headerIsEBB`, `headerPrevHash`, `unnest`, `decodeDiskDep` and `getHfcBinaryBlockInfo`
   answer as Haskell's (the 46 preprod Byron blocks append to the files cardano-node wrote
   and open under `ValidateAllChunks` to db-analyser's rows,
-  `immutable_db/test_byron_hard_fork_codec.py`). Still refused: `hard_fork_check_integrity`
+  `immutable_db/test_byron_hard_fork_codec.py`). ~~Still refused: `hard_fork_check_integrity`
   of a Byron block (`ByronBlockNotSupported`; the ported check is
   `consensus.byron.integrity`, but `cardano_storage_config` builds no Byron `BlockConfig`
-  yet) and the Byron ledger (M7.4.27). A database with Byron blocks therefore opens only if
-  the integrity check never runs on one (an ImmutableDB block whose CRC does not match its
-  secondary entry or that has no secondary entry, `checkEntries` in
-  `ImmutableDB/Impl/Parser.hs:113-157`, or a VolatileDB opened with `ValidateAll` that holds one) and replay
-  never applies one (a Shelley-era snapshot).
+  yet)~~ Done in M7.6.9d: `cardano_storage_config` builds the Byron `BlockConfig` from the
+  Byron genesis and the one `init_storage.node_check_integrity` checks a Byron
+  `HardForkBlock` with `consensus.byron.integrity` (the 14 cardano-node-written preprod
+  databases of `immutable_db/test_byron_node_integrity.py` open through the HFC codecs to
+  Haskell's files). Still refused: the Byron ledger (M7.4.27), so a database with Byron
+  blocks opens only if replay never applies one (a Shelley-era snapshot).
 * The ledger half of the sink is still the reapply-only placeholder (M7.4.25).
 
+### ChainDB cutover (6.9): the boot through `open_chain_db` (6.9d step 1, VNODE-566)
+
+Step 1 of the cutover moves the node's boot onto the ported ChainDB. `node/run.py` keeps
+the run shell (signal handlers, the shutdown mask, `NodeThreads`) and replaces the legacy
+boot (the nonce cache, the Mithril snapshot choice, the replay checkpoint, the Arrow
+snapshot loop, `_close_chain_db`) with Haskell's `runWith` order (ouroboros-consensus
+`88ae3dbc`, `ouroboros-consensus-diffusion/.../Ouroboros/Consensus/Node.hs`):
+
+```mermaid
+sequenceDiagram
+    participant M as run_shell (main thread)
+    participant C as std_with_checked_db
+    participant R as with_registry
+    participant O as _open_node
+    participant T as node threads
+    M->>C: check marker, lock (Node.hs:822-848)
+    C->>R: registry (Node.hs:483)
+    R->>O: split_gen x4, new_has_been_caught_up (:661-664, :514)
+    O->>O: sanity-check the snapshot policy (:526-529)
+    O->>O: open_chain_db, customise = delay_snapshots . maybe_validate_all (:531-545, :850-883)
+    O-->>C: continue_with_clean_chain_db: remove the marker (:547)
+    O->>T: record PreSyncing, fork receive, serve, forge on the registry
+    Note over M,T: SIGTERM or a linked failure ends the wait
+    M->>T: stop the node threads
+    R->>R: close_registry: closeDB after the threads (LIFO)
+    C->>C: write the clean marker (unless the exception requires recovery)
+```
+
+| Piece | Haskell | Vibe |
+|---|---|---|
+| `runWith`'s storage half | `Node.hs:481-547` | `run.run_with(db_path, magic, open_node)`; `run_shell` installs the handlers first |
+| The ChainDB arguments | `Node.hs:531-545`, `:850-883`, `:1035-1040`, `:1154-1164` | `_open_node`: `update_chain_db_defaults(default_args(), tracer, snapshot_policy_args)`, `std_mk_chain_db_has_fs`, `cardano_storage_config`, the era ledgers registered before the open |
+| The snapshot policy and its sanity check | `Node.hs:526-529` (traces each issue, never fails) | `NodeConfig.snapshot_policy_args` from the configuration file; each issue is logged as a warning |
+| The RNG split | `Node.hs:661-664`, `newStdGen` at `:1101` | `chain_db_open.split_gen` (gap: storage, "No splitGen in Python") |
+| `HasBeenCaughtUp`, `delaySnapshotsOnceCaughtUp` | `Node/GSM.hs:575-605`; `Node.hs:896-907`; `NodeKernel.hs:486-495` | `node/gsm.py`; `chain_db_open.delay_snapshots_once_caught_up`; the boot records `PreSyncing` (gap: consensus, "The ChainDB never delays its snapshots: no GSM records CaughtUp") |
+| `closeDB` on the registry, after the node's threads | `withRegistry` frees LIFO; `openDBInternal` allocates `closeDB` | `open_db_internal`'s `registry.allocate`; `_run_threads_until_exception` stops the threads, then closes the registry |
+| A failure while ending | the first exception wins (`bracket`'s release does not replace it) | a ChainDB linked thread that fails while it is cancelled is logged and the first exception is re-raised |
+| The add-block trace line | `Tracing/ChainDB.hs:699-775` | `node/chain_db_trace.py` (gap: storage, "The add-block trace line is vibe's format") |
+| One `nodeCheckIntegrity` and one chunk info | `HardFork/Combinator/Node/InitStorage.hs:21-41` | `init_storage.node_check_integrity(cfg, HardForkBlock)`; `cardano_storage_config` |
+
+**Verification** (offline, on Haskell-written data):
+
+| Test | What it checks |
+|---|---|
+| `node/test_node_boot.py::test_three_boots_through_open_chain_db` | Three boots of the production `_open_node` over a writable copy of the frozen 11.2.4 devnet database (stub node threads). The first start (no marker) validates every chunk, traces the open in Haskell's order, reaches db-analyser's header state at slot 1812 byte for byte (replayed from 1293), and after `SIGTERM` stops the node thread, then `closeDB`, then writes the marker. The clean start validates only the last chunk; a failing ChainDB linked thread reaches the main thread and leaves no marker (with Haskell's `FsResourceDoesNotExist` from the second marker removal). The next start validates everything again. Planted legacy files (`ledger-snapshots/x.arrow`, an empty and a garbage `praos_state.cache.json`, `replay.checkpoint.json`, a `volatile/<hash>.block`) are never read or rewritten. |
+| `node/test_run_shell.py` | The run shell in a subprocess: `SIGTERM` and `SIGINT` paths, the marker after `closeDB`, `ValidateAll` after an unclean stop, and a ChainDB thread failing while it is stopped leaves the `SIGTERM` exit clean. |
+| `node/test_gsm.py`, `node/test_chain_db_open.py::test_close_db_stops_a_snapshot_runner_waiting_for_the_gsm` | `HasBeenCaughtUp` is sticky; the delay blocks until the first record; `close_db` stops a runner blocked there; `split_gen` is deterministic. |
+| `node/test_chain_db_trace.py` | The trace line of an extension, a genesis extension and a switch, and the environment switch. |
+| `ledger_db_v2/test_initialize.py::test_a_corrupt_newest_snapshot_falls_back_to_the_next_one_whole` | `tryNewestFirst`: the newest snapshot fails to read and is deleted, the next loads and replays to the goal. |
+| `chain_db/test_chain_sel_cardano.py`, the three M7.0.14 tie cases | Same-slot siblings of two issuers on an empty chain: the lower VRF wins in either order. A five-block branch beats a one-block sibling that sorts first. Tips more than five slots apart under `RestrictedVRFTiebreaker 5`: the current chain stays. |
+
+The M7.0.14 regression boot (condition 1) ran `open_chain_db` over a copy of the power-loss
+run's database in scratch. It selected the chain anchored at slot 22821 (block 743)
+through block 748 at slot 22894 and kept the lower-VRF block of the two same-slot blocks of
+block 744 (hashes `ed2cd84a...` over `d302fcec...`, different issuers). A resync to the
+Haskell nodes' tip cannot be checked offline.
+
+**Left for the next steps.** The node kernel, the forge loop and the servers still read the
+legacy attributes, so the node does not run end to end until step 2 moves them onto the
+ChainDB API. All six C2 gates stay strict xfails. The legacy adapter
+`cardano_check_integrity` stays while the legacy-storage tools open the legacy ChainDB.

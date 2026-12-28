@@ -70,6 +70,7 @@ from vibe.cardano.consensus.shelley.select_view_bridge import (
     prefer_block_view,
 )
 from vibe.cardano.network.block import GENESIS_HASH, NO_MAX_SLOT_NO, BlockHash, ChainHash, Origin
+from vibe.cardano.node.chain_db_trace import ADD_BLOCK_TRACE_ENV
 from vibe.cardano.node.exit import is_storage_failure as _is_storage_failure
 from vibe.cardano.serialization.block import decode_block_header_raw
 
@@ -298,9 +299,8 @@ class SwitchedToAFork:
 TraceAddBlockEvent = AddedToCurrentChain | SwitchedToAFork
 """The ``TraceAddBlockEvent`` constructors this ChainDB traces."""
 
-ADD_BLOCK_TRACE_ENV = "VIBE_TRACE_ADD_BLOCK"
-"""``VIBE_TRACE_ADD_BLOCK=1`` makes the node log every :data:`TraceAddBlockEvent`
-(``node/run.py``). Off by default: during a bulk sync it is one line per block."""
+# The switch lives next to the node's formatter (node/chain_db_trace.py); this
+# legacy ChainDB renders the same line for the tests and tools that still use it.
 
 _add_block_logger = logging.getLogger(__name__ + ".trace")
 

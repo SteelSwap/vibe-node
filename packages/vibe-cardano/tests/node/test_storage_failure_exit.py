@@ -17,8 +17,11 @@ The exception is the one the M7.0.14 power-loss run saw on the VolatileDB
 write: ``ENOTCONN`` raised by the file system, wrapped by ``HasFS`` as
 Haskell's ``rethrowFsError`` (fs-api ``System/FS/IO.hs:105-116``) wraps it.
 
-The legacy stand-ins for those runners keep catching other exceptions until
-M7.6.9 deletes them; the tests named ``*_legacy_catch_all_*`` pin that
+The ported runners are tested in ``storage/chain_db`` (``snapshotRunner``:
+test_snapshot_runner.py); the legacy snapshot loop and its fork in the
+receive thread went with the legacy boot in M7.6.9d. The legacy stand-ins
+for the other runners keep catching other exceptions until M7.6.9 deletes
+them; the tests named ``*_legacy_catch_all_*`` pin that
 retained divergence (gap entry "Storage — the legacy block processor catches
 every non-storage exception") and go with it.
 """
@@ -30,12 +33,10 @@ import errno
 import hashlib
 import logging
 import threading
-import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 
@@ -52,7 +53,6 @@ from vibe.cardano.node.exit import ExitReason, is_storage_failure, to_exit_reaso
 from vibe.cardano.node.forge_loop import forge_loop
 from vibe.cardano.node.peer_manager import PeerManager, _FetchedBlock, _PeerConnection
 from vibe.cardano.node.recovery import exception_requires_recovery
-from vibe.cardano.node.run import NodeThreads, _run_receive_thread, _snapshot_loop
 from vibe.cardano.storage.chain_db.api import ChainDbFailure, LgrDbFailure
 from vibe.cardano.storage.chaindb import ChainDB
 from vibe.cardano.storage.fs.api import FsError, FsErrorPath, FsErrorType, MountPoint, mk_fs_path
@@ -67,7 +67,7 @@ from vibe.cardano.testing.chain_blocks import (
     open_volatile_db,
     synth_block,
 )
-from vibe.core.resource_registry import ExceptionInLinkedThread, with_registry
+from vibe.core.resource_registry import ExceptionInLinkedThread
 
 from .test_forge_loop_gates import (
     DEVNET,
@@ -357,57 +357,6 @@ async def test_without_a_registry_the_processor_failure_stays_on_its_task() -> N
 
 
 # ---------------------------------------------------------------------------
-# The snapshot loop (stand-in for snapshotRunner)
-# ---------------------------------------------------------------------------
-
-
-class _Clock:
-    def __init__(self, slot_length: float = 0.001, step: int = 10) -> None:
-        self.slot_config = SimpleNamespace(slot_length=slot_length)
-        self.slot = 0
-        self.step = step
-
-    def current_slot(self) -> int:
-        self.slot += self.step
-        return self.slot
-
-
-class _FailingLedgerDb:
-    def __init__(self, error: BaseException) -> None:
-        self.error = error
-        self.calls = 0
-
-    async def snapshot(self) -> None:
-        self.calls += 1
-        raise self.error
-
-
-async def test_the_snapshot_loop_lets_a_storage_failure_out() -> None:
-    """Today it logged "Snapshot failed" and carried on."""
-    err = _enotconn()
-    with pytest.raises(FsError) as ei:
-        await asyncio.wait_for(
-            _snapshot_loop(_FailingLedgerDb(err), _Clock(), 1, asyncio.Event()), 5
-        )
-    assert ei.value is err
-
-
-async def test_the_snapshot_loop_legacy_catch_all_still_logs_other_errors() -> None:
-    ledger_db = _FailingLedgerDb(ValueError("not a storage failure"))
-    stop = asyncio.Event()
-    real_sleep = asyncio.sleep
-
-    async def sleep(_secs: float) -> None:
-        if ledger_db.calls >= 2:
-            stop.set()
-        await real_sleep(0)
-
-    with patch("asyncio.sleep", side_effect=sleep):
-        await asyncio.wait_for(_snapshot_loop(ledger_db, _Clock(), 1, stop), 5)
-    assert ledger_db.calls >= 2
-
-
-# ---------------------------------------------------------------------------
 # The copy to the ImmutableDB (stand-in for copyToImmutableDB)
 # ---------------------------------------------------------------------------
 
@@ -599,55 +548,3 @@ def test_the_forge_loop_legacy_catch_all_still_logs_other_errors() -> None:
     raised, stores = _run_forge_loop_until_store(ValueError("not a storage failure"))
     assert raised is None
     assert stores >= 2  # it went on to the next elected slot
-
-
-# ---------------------------------------------------------------------------
-# The receive thread forks them on the node's registry
-# ---------------------------------------------------------------------------
-
-
-def test_the_receive_thread_links_the_snapshot_runner_to_the_registry() -> None:
-    """``_run_receive_thread`` as the node starts it: a snapshot ``FsError`` reaches the owner.
-
-    ``snapshotRunner`` is launched with ``forkLinkedThread cdbRegistry``
-    (Background.hs:128-130, 141-143): its failure is re-raised in the
-    registry's owner as ``ExceptionInLinkedThread "ChainDB.snapshotRunner"``.
-    """
-    err = _enotconn()
-    ledger_db = _FailingLedgerDb(err)
-    chain_db = SimpleNamespace(fragment_tvar=SimpleNamespace(value=([], {})))
-    config = NodeConfig(network_magic=MAGIC, pool_keys=None)
-    # The default 2000-slot interval: 0.4 s at 0.2 ms slots, and the clock
-    # moves 5000 slots per read.
-    clock = _Clock(slot_length=0.0002, step=5000)
-    caught: list[BaseException] = []
-    try:
-        with with_registry() as registry:
-            threads = NodeThreads(registry)
-            try:
-                threads.fork_linked_thread(
-                    "vibe-receive",
-                    lambda: _run_receive_thread(
-                        config,
-                        chain_db,
-                        SimpleNamespace(),
-                        threading.Event(),
-                        threads.shutdown,
-                        clock,
-                        ledger_db,
-                        None,
-                        threads.fork_linked_task,
-                    ),
-                )
-                deadline = time.monotonic() + 10
-                while time.monotonic() < deadline:
-                    time.sleep(0.01)
-            except BaseException:
-                threads.stop(5.0)
-                raise
-    except ExceptionInLinkedThread as exc:
-        caught.append(exc)
-    [exc] = caught
-    assert exc.label == "ChainDB.snapshotRunner"
-    assert exc.exception is err
-    assert to_exit_reason(exc) is ExitReason.DATABASE_CORRUPTION

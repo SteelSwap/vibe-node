@@ -18,17 +18,13 @@ the end of the chain, a clean restart must select the chain's last block as
 the tip; the next cycle starts on a fresh directory.
 
 The first fixture block is put in the ImmutableDB first, so the chain hangs
-off the immutable tip as after a Mithril import, with ``praos_state.cache.json``
-holding the nonce state after that block, as the Mithril bootstrap leaves it.
-``k`` is preview's 432, so the last blocks of each run also copy blocks to the
-ImmutableDB.
+off the immutable tip as after a Mithril import. ``k`` is preview's 432, so the
+last blocks of each run also copy blocks to the ImmutableDB.
 
-The nonce state survives the kills too: the ChainDB writes the cache after the
-block (and renames it into place), so a kill leaves it at most a few blocks
-behind the blocks on disk, and the next start applies those blocks to it
-(``node/run.py`` ``_reconcile_praos_cache``). After each complete chain the
-cache must equal the state of a run without kills, and no cache may have been
-set aside as stale.
+The nonce cache (``praos_state.cache.json``) and its boot reconciliation were
+retired in M7.6.9d: the node's nonces are the ``ChainDepState`` of the
+LedgerDB's states, which ``open_chain_db`` replays, so the kills are checked
+for blocks only.
 """
 
 from __future__ import annotations
@@ -44,7 +40,6 @@ import pytest
 from vibe.cardano.consensus.hardfork.cardano.eras import era_of_block_tag
 from vibe.cardano.consensus.praos_state import PraosState, genesis_praos_state
 from vibe.cardano.network.block import BlockHash
-from vibe.cardano.node.run import STALE_PRAOS_CACHE_SUFFIX
 from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.serialization.block import decode_block_header_from_array
 from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
@@ -115,7 +110,6 @@ def _seed_immutable(base: Path, raw: bytes) -> None:
     imm = _open_imm(base)
     imm.append_block(decode_cardano_disk_block(raw))
     imm.close_db()
-    nonce_state([raw]).save(base / PraosState.PERSIST_FILENAME)
 
 
 def _child(base: Path, chain_file: Path, mode: str, stderr) -> subprocess.Popen[bytes]:
@@ -155,7 +149,6 @@ def _assert_durable(base: Path, reported: dict[bytes, bytes]) -> int:
 def test_sigkill_never_loses_an_added_block(tmp_path: Path) -> None:
     chain = fixture_chain()
     assert len(chain) == 460
-    expected_nonce_state = nonce_state(chain)
     by_hash = {_hash(raw): raw for raw in chain}
     chain_file = tmp_path / "chain.bin"
     chain_file.write_bytes(b"".join(len(r).to_bytes(4, "big") + r for r in chain))
@@ -201,16 +194,11 @@ def test_sigkill_never_loses_an_added_block(tmp_path: Path) -> None:
         out, _ = proc.communicate(timeout=60)
         assert proc.returncode == 0
         assert out.decode().strip() == f"tip {_hash(chain[-1]).hex()}"
-        cache = base / PraosState.PERSIST_FILENAME
-        assert not cache.with_name(cache.name + STALE_PRAOS_CACHE_SUFFIX).exists()
-        assert PraosState.load(cache) == expected_nonce_state
         completed_runs += 1
 
     stderr.close()
     assert completed_runs >= 1
-    caught_up = (tmp_path / "child.err").read_text().count("behind the restored tip")
     print(
         f"\n  {kills} SIGKILLs over {cycle} child runs, {completed_runs} complete chains, "
-        f"{blocks_acknowledged} acknowledged adds, none lost; {torn} torn tails truncated; "
-        f"nonce cache caught up after {caught_up} restarts and equal to the kill-free run"
+        f"{blocks_acknowledged} acknowledged adds, none lost; {torn} torn tails truncated"
     )

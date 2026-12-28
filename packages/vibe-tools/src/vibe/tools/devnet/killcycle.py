@@ -82,7 +82,8 @@ INVARIANT = (
     "selection stays in the page cache (this is NOT the power-loss invariant)"
 )
 
-#: ``TraceAddBlockEvent.<kind> <json>`` (chaindb.render_add_block_event).
+#: ``TraceAddBlockEvent.<kind> <json>`` (the node's ChainDB tracer,
+#: ``vibe.cardano.node.chain_db_trace.render_add_block_event``).
 _EVENT_RE = re.compile(r"TraceAddBlockEvent\.(AddedToCurrentChain|SwitchedToAFork) (\{.*\})\s*$")
 
 #: The predecessor the ChainDB records for the first block of a chain.

@@ -77,7 +77,6 @@ from vibe.cardano.network.block import ORIGIN, BlockHash, Point
 from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.node.config import NodeConfig
 from vibe.cardano.node.forge_loop import current_chain, forge_era, forge_loop, get_block_context
-from vibe.cardano.node.run import _restore_selected_chain
 from vibe.cardano.protocol.praos.header import OCert, decode_header
 from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.serialization.block import decode_block_header_from_array
@@ -192,7 +191,11 @@ def test_haskell_chain_replayed_through_the_chaindb(tmp_path: Path, k: int) -> N
     chain_db, imm = _chain_db(tmp_path, k, first_chunk=CHUNKS[0])
     first = decode_cardano_disk_block(raws[0]).get_header()
     imm.append_block(decode_cardano_disk_block(raws[0]))
-    assert asyncio.run(_restore_selected_chain(chain_db, imm)) == 0
+    # The legacy initial chain selection: no volatile candidate, so the tip is
+    # the ImmutableDB's (``curChain = Empty``, ChainSel.hs:166-169).
+    assert asyncio.run(chain_db.initial_chain_selection()) == 0
+    imm_tip = imm.get_tip()
+    chain_db.set_immutable_tip(imm_tip.slot_no, imm_tip.hash, block_number=imm_tip.block_no)
 
     # Only the ImmutableDB tip: the chain is Empty (Anchor tip), and the tip's
     # slot, or any before it, is immutable.
