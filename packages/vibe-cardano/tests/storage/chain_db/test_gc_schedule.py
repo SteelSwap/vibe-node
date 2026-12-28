@@ -35,7 +35,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -230,7 +230,40 @@ def _vector_cases() -> list[dict[str, Any]]:
     return out
 
 
-CASES = _vector_cases()
+class _CaseRef(NamedTuple):
+    """One case of a part file: where its line is, and the fields its test id is built from."""
+
+    path: Path
+    offset: int
+    length: int
+    case: int
+    seed: int
+
+    def load(self) -> dict[str, Any]:
+        """A fresh parse of the case's line, with ``vectors.load``."""
+        with self.path.open("rb") as f:
+            f.seek(self.offset)
+            (case,) = vectors.load(f.read(self.length))
+        return case
+
+
+def _vector_refs() -> list[_CaseRef]:
+    """The cases of every part file as :class:`_CaseRef`: each test parses only its own line.
+
+    The decoded cases are not kept at collection, where every worker would hold
+    all of them for the whole session.
+    """
+    out: list[_CaseRef] = []
+    for f in vectors.files():
+        offset = 0
+        for line in f.read_bytes().splitlines(keepends=True):
+            (c,) = vectors.load(line)
+            out.append(_CaseRef(f, offset, len(line), c["case"], c["seed"]))
+            offset += len(line)
+    return out
+
+
+CASE_REFS = _vector_refs()
 needs_vectors = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 
 
@@ -251,7 +284,7 @@ def test_vectors_are_the_pinned_haskell_sources() -> None:
         vendored = REPO / "vendor/ouroboros-consensus" / path
         assert hashlib.sha256(vendored.read_bytes()).hexdigest() == sha, path
     cov = meta["coverage"]
-    assert cov["cases"] == len(CASES) == vectors.COUNT
+    assert cov["cases"] == len(_vector_cases()) == vectors.COUNT
     # The branches the replay must reach: a zero delay (the GC fires at the
     # arrival time, before the main thread's 1 ps wait), batching, a delay
     # the interval divides and one it does not.
@@ -320,9 +353,10 @@ def _check_properties(case: dict[str, Any], summaries: list[list[int]]) -> dict[
 
 
 @needs_vectors
-@pytest.mark.parametrize("case", CASES, ids=[f"case{c['case']}-seed{c['seed']}" for c in CASES])
-def test_run_gc_schedule_matches_haskell(case: dict[str, Any]) -> None:
+@pytest.mark.parametrize("ref", CASE_REFS, ids=[f"case{r.case}-seed{r.seed}" for r in CASE_REFS])
+def test_run_gc_schedule_matches_haskell(ref: _CaseRef) -> None:
     """Vibe's schedule gives Haskell's queues, GCs, model summaries and property verdicts."""
+    case = ref.load()
     params = _params(case)
     blocks = [(s, a) for s, a in case["blocks"]]
     assert blocks == [(n, n * S) for n in range(1, case["num_blocks"] + 1)]  # genBlocks
