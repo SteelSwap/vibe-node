@@ -716,8 +716,9 @@ class PParamsUpdate:
 def modified_pp_groups(ppu: PParamsUpdate) -> frozenset[PPGroups]:
     """``modifiedPPGroups``: the group of every field ``ppu`` sets.
 
-    The generic ``collectModifiedPPGroups`` over the record (PParams.hs:174-182,
-    1234-1257) applies ``ppGroup`` (PParams.hs:626-633) to each ``THKD`` field:
+    The default ``modifiedPPGroups`` runs the generic ``collectModifiedPPGroups``
+    over the record (PParams.hs:174-182, 1234-1257), which applies ``ppGroup``
+    (PParams.hs:626-633) to each ``THKD`` field:
     ``SNothing`` contributes nothing, ``SJust`` its ``PPGroups``.
     """
     return frozenset(PP_GROUPS[p.attr] for p in _UPDATABLE if getattr(ppu, p.attr) is not None)

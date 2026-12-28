@@ -914,8 +914,8 @@ class NonZero(Generic[T]):
 
     Haskell: Cardano.Ledger.BaseTypes.NonZero, re-exported by
     Cardano.Ledger.BaseTypes (``module NonZero`` in its export list)
-    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes/NonZero.hs:76-78,
-    123-141).
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes/NonZero.hs:76-78);
+    ``nonZero``, ``nonZeroM`` and ``unsafeNonZero`` at NonZero.hs:123-141.
     CBOR: the inner value's encoding (``deriving newtype EncCBOR``,
     NonZero.hs:78); decoding is the inner ``decCBOR >>= nonZeroM``, so a zero
     fails (NonZero.hs:102-103, 126-129). The inner codec is passed in, as
