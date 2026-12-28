@@ -909,6 +909,8 @@ are tested offline on output recorded from the 11.2.4 image
 uv run pytest tests/conformance/toolbox -m oracle
 ```
 
+Both pinned builds pass these with `--require-oracles` (8 passed, no skips): the arm64 one in M7.0.2's PRs (#168, #186), and the amd64 one (`sha256:9ae7695cdc02…`, the classic-store ID) on the devnet host on 2026-12-28, in a short `devnet-run` slot inside the devnet test image with the tree of main at aed12879.
+
 The ledger oracle (below) implements the `LedgerOracle` contract: strict
 decode now, `applyTx`, `applyBlock` and digests in later conformance modules.
 The CDDL validator implements `CddlValidator`. Conformance runs against the
