@@ -113,7 +113,10 @@ def node_check_integrity(cfg: CardanoStorageConfig, blk: CardanoDiskBlock) -> bo
       Without a Byron entry in ``cfg``, :class:`NoByronStorageConfig`;
     * Dijkstra: raises ``UnsupportedEra``, as the decoders do.
 
-    A block that does not decode as its era is ``False``. On the node's path
+    A block whose envelope or era block does not decode (the decoder's
+    :class:`~vibe.cardano.binary.decoding.DecoderError`, Haskell's
+    ``DecoderError`` / ``DeserialiseFailure``) is ``False``; any other
+    exception is not a verdict and propagates. On the node's path
     this is unreachable in Haskell: ``decodeDisk`` already fails inside the
     parser (``withStreamIncrementalOffsets``, Util/CBOR.hs:298-300), which
     truncates at the same offset with ``BlockReadErr`` / ``ChunkErrRead``;
@@ -138,7 +141,7 @@ def node_check_integrity(cfg: CardanoStorageConfig, blk: CardanoDiskBlock) -> bo
         ZeroDivisionError: ``slots_per_kes_period`` is 0 (Haskell's ``div``).
     """
     from vibe.cardano.binary.decoder import decode_full
-    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.decoding import DecoderError, Version
     from vibe.cardano.consensus.hardfork.cardano.eras import (
         DIJKSTRA_ERA_INDEX,
         UnsupportedEra,
@@ -147,7 +150,6 @@ def node_check_integrity(cfg: CardanoStorageConfig, blk: CardanoDiskBlock) -> bo
     from vibe.cardano.consensus.shelley.block import mk_shelley_block
     from vibe.cardano.consensus.shelley.integrity import verify_block_integrity
     from vibe.cardano.ledger.eras import block as lb
-    from vibe.cardano.ledger.eras.alonzo.block_body import AlignedValidFlagsError
     from vibe.cardano.serialization import cardano_block as cb
 
     raw = blk.raw
@@ -157,7 +159,14 @@ def node_check_integrity(cfg: CardanoStorageConfig, blk: CardanoDiskBlock) -> bo
         # a Plutus bignum over a chunked byte string (VNODE-763).
         era_index = era_index_of_block_tag(raw[1])[0]
     else:
-        era_index = decode_full(Version(0), "CardanoBlock", cb.decode_disk_block, raw).era_index
+        try:
+            era_index = decode_full(
+                Version(0), "CardanoBlock", cb.decode_disk_block, raw
+            ).era_index
+        except DecoderError:
+            # An envelope decodeDiskHfcBlock rejects (N:181-207): a decode
+            # failure, so False, as for the era block below.
+            return False
     if era_index == 0:
         return _byron_check_integrity(cfg, blk.raw)
     if era_index == DIJKSTRA_ERA_INDEX:
@@ -168,13 +177,14 @@ def node_check_integrity(cfg: CardanoStorageConfig, blk: CardanoDiskBlock) -> bo
     lb.register_block_decoders()
     try:
         _env, value = decode_full(Version(0), "CardanoBlock", cb.decode_disk_block_strict, raw)
-        shelley_block = mk_shelley_block(value)
-    except AlignedValidFlagsError:
-        # Haskell throws here (see Raises), under either policy.
-        raise
-    except Exception:
-        # Not reachable on the node's path in Haskell (see above).
+    except DecoderError:
+        # The era decoder's failure (Haskell's DecoderError /
+        # DeserialiseFailure). Not reachable on the node's path in Haskell
+        # (see above). Any other exception is not a verdict and propagates;
+        # AlignedValidFlagsError among them, from mk_shelley_block below,
+        # as Haskell throws there under either policy (see Raises).
         return False
+    shelley_block = mk_shelley_block(value)
     return verify_block_integrity(cfg.slots_per_kes_period, shelley_block)
 
 

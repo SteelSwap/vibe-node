@@ -308,6 +308,52 @@ def test_validate_all_over_a_body_haskell_cannot_build_raises(tmp_path: Path) ->
     db.close_db()
 
 
+def test_an_envelope_the_decoder_rejects_is_false() -> None:
+    """A disk block whose envelope is not the ``82 <tag>`` Haskell writes is
+    read with the envelope decoder (``decodeDiskHfcBlock``,
+    Cardano/Node.hs:181-207); one it rejects (here era tag 9, which no era
+    has) is a decode failure, so ``False`` (truncated under ``ValidateAll``),
+    not an exception out of the open (M7.2.7c).
+    """
+    from dataclasses import replace
+
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.binary.decoding import DecoderError, Version
+    from vibe.cardano.serialization import cardano_block as cb
+
+    raw = _raw(0)
+    assert raw[:2] == b"\x82\x07"
+    bad = b"\x98\x02\x09" + raw[2:]
+    with pytest.raises(DecoderError):
+        decode_full(Version(0), "CardanoBlock", cb.decode_disk_block, bad)
+    assert node_check_integrity(CardanoStorageConfig(SPKP), replace(_block(0), raw=bad)) is False
+
+
+def test_only_decoder_errors_are_a_false(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The era decode's ``DecoderError`` (Haskell's ``DecoderError`` /
+    ``DeserialiseFailure``) answers ``False``; any other exception from it is
+    not a verdict and propagates (M7.2.7c; the catch was every exception).
+    """
+    from vibe.cardano.binary.decoding import DecoderErrorCustom
+    from vibe.cardano.serialization import cardano_block as cb
+
+    blk, cfg = _block(0), CardanoStorageConfig(SPKP)
+    assert node_check_integrity(cfg, blk) is True
+
+    def decoder_error(_d: object) -> object:
+        raise DecoderErrorCustom("Block", "planted")
+
+    monkeypatch.setattr(cb, "decode_disk_block_strict", decoder_error)
+    assert node_check_integrity(cfg, blk) is False
+
+    def bug(_d: object) -> object:
+        raise IndexError("planted")
+
+    monkeypatch.setattr(cb, "decode_disk_block_strict", bug)
+    with pytest.raises(IndexError, match="planted"):
+        node_check_integrity(cfg, blk)
+
+
 # ---------------------------------------------------------------------------
 # The era dispatch: goldens of every Shelley-based era, Byron, Dijkstra
 # ---------------------------------------------------------------------------
