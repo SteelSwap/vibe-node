@@ -4692,7 +4692,10 @@ Evidence, all against the Haskell node (cardano-node 11.2.4, cardano-ledger 8af7
   unextended epoch info, and Haskell rejects it with `CollectErrors [BadTranslation
   (TimeTranslationPastHorizon _)]`. vibe gives that failure when it is given the epoch
   info Haskell's ledger has (the devnet HFC `Summary`, horizon slot 2000); its bytes
-  carry Haskell's `show` of the exception and wait on M7.8.10. The gate sink once had a
+  carry Haskell's `show` of the exception and wait on M7.8.10. Since M7.4.21 the byte
+  test runs on all 23, and this case's two (PV 10 and 11) are strict xfails in the
+  ledger-tx divergence registry on M7.8.10 (`encode_conway_context_error`), not an inline
+  exclusion. The gate sink once had a
   fixed epoch info with no horizon and would have accepted this transaction (a harness
   gap, not a rule gap). *Fixed in wave V (M7.4.21):* `txdiff.devnet_globals` now builds
   the HFC summary's epoch info (`devnet_summary`, equal to Haskell's `devnet-1349`
@@ -4953,7 +4956,7 @@ flowchart TB
     A[failed native scripts] --> B["missing / extraneous scripts<br/>(reference scripts count)"] --> C[required datums]
     C --> D[exact set of redeemers] --> E["vkey and bootstrap signatures<br/>(static)"]
     E --> F[needed witnesses] --> G["metadata<br/>(static)"] --> H["well-formed scripts<br/>(static)"]
-    H --> I["script integrity hash<br/>(PV 11 informative)"] --> J["UTXO sub-rule<br/>(m7.4.9a)"]
+    H --> I["script integrity hash<br/>(PV 11 informative)"] --> J["UTXO sub-rule<br/>(Conway UTXO)"]
 ```
 
 Every check runs and its failures accumulate (`validateTrans`); the three marked static
@@ -4961,21 +4964,29 @@ run under `lblStatic`, so a validation policy that skips static checks (the memp
 re-application) skips them. Each failure is lifted with `shelleyTo`/`alonzoTo`/
 `babbageToConwayUtxowPredFailure` (Utxow.hs:289-327); the MIR failure has no Conway
 constructor and raises, as Haskell's `error "Impossible"` does. The UTXO sub-rule is
-found when called: m7.4.9a builds it, so on this branch the rule raises
-`NotImplementedError` unless a test supplies one (`UTXOW.sub_rule`). Nothing on the live
-path calls the rule yet; the live mempool still fails closed until M7.8.9.
+Conway's UTXO (`utxo_rule()`, `trans @(EraRule "UTXO" era)` at Babbage/Rules/Utxow.hs:406),
+found when called. Nothing on the live path calls the rule yet; the live mempool still
+fails closed until M7.8.9.
 
-Evidence (`packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxow.py`): every
-transaction of the frozen apply_tx corpus that the 11.2.4 ledger judged (413 of 500,
-the UTxO threaded from the mempool start through the accepted ones) yields exactly the
-frozen `ConwayUtxowFailure` items, other than the UTXO sub-rule's, in order and byte for
-byte: the 70 rejections of `bad_signature`, `missing_witness` and `wrong_signer`, and
-none for the rest. The frozen mutation corpus agrees the same way for every mutant the
-ledger judged (`InvalidWitnessesUTXOW` of an altered body, `MissingVKeyWitnessesUTXOW`
-of an added pool registration, `MissingTxBodyMetadataHash`, `PPViewHashesDontMatch`,
-`ExtraRedeemers` of an out-of-range redeemer). The other constructors are checked
+Evidence (`packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxow.py`). UTXOW
+runs as LEDGER runs it (Conway/Rules/Ledger.hs:439-451): `UtxoEnv slot pp certState` with
+the certificate state before CERTS, the `UTxOState` (without the proposals GOV puts into
+it, Ledger.hs:433-435, which no UTXOW, UTXO or UTXOS check reads), and the `AlonzoStAnnTx` of
+`mkStAnnTx` (`conway_mk_st_ann_tx`, Alonzo.hs:127-170), with the devnet `Globals`, on the
+library MEMPOOL's state threaded from the mempool start through the accepted
+transactions. Every transaction of the frozen apply_tx corpus that the 11.2.4 ledger
+judged (413 of 500) yields exactly the frozen `ConwayUtxowFailure` items in order and byte
+for byte: the 70 rejections of `bad_signature`, `missing_witness` and `wrong_signer`, the
+`UtxoFailure` items of 125 rows, and none for the rest. The frozen mutation corpus agrees
+the same way for every mutant the ledger judged (`InvalidWitnessesUTXOW` of an altered
+body, `MissingVKeyWitnessesUTXOW` of an added pool registration,
+`MissingTxBodyMetadataHash`, `PPViewHashesDontMatch`, `ExtraRedeemers` of an out-of-range
+redeemer, and the `UtxoFailure` items of 84 mutants). The other constructors are checked
 against hand-built encodings, and the helpers against the cases of the Shelley, Alonzo,
-Babbage and Conway Imp `UtxowSpec`s.
+Babbage and Conway Imp `UtxowSpec`s. Until M7.4.21 these tests ran UTXO through a
+stand-in that returned the state and left the `UtxoFailure` items out; with the real UTXO
+no expectation changed, and a stand-in UTXO, a mainnet `Globals` or a UTXOW that does not
+wrap UTXO's failures each fails them.
 
 Against the card (VNODE-478), each item checked against Haskell:
 

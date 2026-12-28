@@ -378,12 +378,6 @@ ORDER_EXPECTED: dict[str, list[str] | None] = {
     "plutus-upper-bound-past-horizon": [_U + "UtxosFailure.CollectErrors"],
 }
 
-#: Rejected by Haskell with a ``CollectErrors`` whose ``TimeTranslationPastHorizon`` text
-#: is ``show`` of the ``PastHorizonException`` (call stack and summary): vibe gives the
-#: same failure (:func:`test_upper_bound_past_the_horizon_is_a_collect_error`); its
-#: bytes wait on ``encode_conway_context_error`` (M7.8.10, held row "S0/S4").
-ORDER_VERDICT_ONLY = frozenset({"plutus-upper-bound-past-horizon"})
-
 
 @functools.cache
 def _order_rows() -> tuple[dict[str, Any], ...]:
@@ -437,9 +431,16 @@ def test_order_cases_haskell_classes(pv: int) -> None:
 
 
 @pytest.mark.parametrize("pv", PVS)
-@pytest.mark.parametrize("name", [n for n in ORDER_EXPECTED if n not in ORDER_VERDICT_ONLY])
+@pytest.mark.parametrize("name", list(ORDER_EXPECTED))
 def test_order_cases_give_haskells_verdict_and_bytes(name: str, pv: int) -> None:
-    """The vibe ``applyTx`` gives Haskell's stage, TxId and ``ApplyTxError`` bytes."""
+    """The vibe ``applyTx`` gives Haskell's stage, TxId and ``ApplyTxError`` bytes, on every
+    case. ``plutus-upper-bound-past-horizon``'s ``CollectErrors`` holds a
+    ``TimeTranslationPastHorizon`` whose text is ``show`` of the ``PastHorizonException``
+    (call stack and summary): vibe gives the same failure
+    (:func:`test_upper_bound_past_the_horizon_is_a_collect_error`), and its bytes wait on
+    ``encode_conway_context_error`` (M7.8.10, VNODE-531): a strict xfail in the ledger-tx
+    divergence registry.
+    """
     row = {r["name"]: r for r in _order_rows()}[name]
     h = row[f"pv{pv}"]
     got = _order_sink(pv).judge({"cbor": row["cbor"], "base_n": None})
