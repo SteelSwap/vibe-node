@@ -193,9 +193,10 @@ Haskell `TestBlock` ledger (`vibe.cardano.testing.ledger_db_test_block`):
 | `tests/storage/ledger_db_snapshots/test_cardano_codec.py` | the Cardano `SnapshotCodec` (6.4c): db-analyser 11.2.4's ten snapshots load and are rewritten byte for byte; ledger-level damage L1-L10 fails where `loadSnapshot` fails (confirmed by the ledger oracle) |
 | `tests/storage/ledger_db_v2/test_open_in_place.py` | `ChainDB.Impl.openDBInternal`'s `LedgerDB.openDB` call on the db-synthesizer 11.2.4 devnet database (6.4c): the snapshot Haskell would pick, the delete and keep rules on Cardano snapshots, and the replay to the header state Haskell wrote at the tip; the `ConfiguredSnapshotPolicy` traced at the open (6.4d) |
 | `tests/storage/ledger_db_v2/test_snapshot_policy.py` | the snapshot policy (6.4d): `SnapshotPolicySanityCheck`'s eight properties as fixed cases, `defaultSnapshotPolicy`'s selector and rate limit, `snapshotPolicyMismatches`, the `SnapshotRequestQueue`, and `tryTakeSnapshot` driven as the ChainDB's watcher drives it, against the `expectedSnapshots` model of Haskell's `ChainDB.LedgerSnapshots` test |
+| `tests/storage/ledger_db_snapshots/test_sqlite_restore.py` | the sqlite store restore (6.4e): db-analyser 11.2.4's ten snapshots restore into the ledger store with the in-memory restore's table and state and are written back byte for byte; the damage cases (container, L1-L12, `Origin`, a checksum mismatch after the last row) answer as `loadSnapshot` and leave the store unchanged; a 60,000-entry table restores without the UTxO `dict` |
 
 `try_take_snapshot`, the snapshot policy and the request queue are module 6.4d (below), the
-sqlite (store) restore 6.4e;
+sqlite (store) restore 6.4e (below);
 `get_header_state_history` is 6.3b's
 (next section). The sqlite UTxO backend of the single
 ledger store (`v2/sqlite_backend.py`) implements `v2/backend.py`'s seam on PR #200's
@@ -352,6 +353,62 @@ Haskell's own tests: the `SnapshotPolicySanityCheck` properties as fixed cases, 
 `ChainDB.LedgerSnapshots`'s `expectedSnapshots` model, which the snapshots
 `tryTakeSnapshot` requests equal without a rate limit and are a subset of with one, on
 fixed chains and policies.
+
+Module 6.4 part e (m7.6.4e, VNODE-730) restores a Haskell snapshot into the node's
+ledger store, `v2/sqlite_snapshot.py`. `restore_snapshot_into_store` is the in-memory
+`loadSnapshot` (V2/InMemory.hs:227-275) with the store as the target: the same checks in
+the same order (`ReadSnapshotIsLegacy`, the `meta` errors, `MetadataBackendMismatch`, the
+`state` file's `ReadSnapshotFailed`, `InitFailureGenesis`, the `tables` file's
+`ReadSnapshotFailed`, `ReadSnapshotDataCorruption`) inside one `StateStore.loading(body,
+fresh=True)`. The `state` is decoded with the store, so its large `NewEpochState` maps
+stream into the staging file; the `tables` file streams into the `utxo` table entry by
+entry (`stream_tables_with_hint`, the Cardano `decodeTablesWithHint` with its arms,
+version gates and messages), in `_LOAD_BATCH` batches with `toTxInBytes`/`toTxOutBytes`,
+as `yieldInMemoryS` feeds `sinkLsmS` (InMemory.hs:349-413, LSM.hs:831-876); the CRC runs
+as the decoder advances; and the backend's `utxo_schema`, `rows:utxo` and the label
+`GenLabel(slot, hash, gen_no)` are written into the same file. Only if every check passes
+is the staging file renamed over the store, and the `SqliteTableBackend` is opened after
+the swap. `sqlite_take_snapshot` writes a store version back as an in-memory snapshot: the
+`tables` file from the backend's key-ordered batches in pieces
+(`encode_tables_with_hint_chunks`, `implTakeHandleSnapshot`'s bytes, written as
+`sinkInMemoryS` writes them).
+
+```mermaid
+flowchart TD
+    M["meta: legacy, read, backend"] -->|fails| F1["SnapshotFailure (store untouched)"]
+    M --> L["StateStore.loading(fresh=True): staging file"]
+    L --> S["state: decode with the store<br/>(maps stream in)"]
+    S -->|ReadFailed / TrailingBytes| X["discard staging"]
+    S -->|Origin| X
+    S --> T["tables: entry by entry<br/>into utxo, running CRC"]
+    T -->|ReadFailed / TrailingBytes| X
+    T --> C{"crcOfConcat = meta?"}
+    C -->|no| X
+    C -->|yes| W["rows:utxo, utxo_schema, label"] --> R["rename over the store;<br/>open SqliteTableBackend"]
+    X --> F2["the same SnapshotFailure as load_snapshot"]
+```
+
+Checked against Haskell's own files: the ten db-analyser 11.2.4 snapshots restore to the
+in-memory restore's table (every key and value, read back through the backend and
+`fromTxOutBytes`), a state that encodes as the in-memory one, and the label of the
+snapshot's point, and `sqlite_take_snapshot` with suffix `db-analyser` writes the three
+files db-analyser wrote. Every damaged snapshot (L1-L12, a flipped key and an off-by-one
+checksum found after the last row, truncated or trailing `state` and `tables` bytes, an
+empty `tables`, `meta` failures, a legacy file, `Origin`, a missing `tables` file's
+`FsError`) answers exactly what `load_snapshot` answers and leaves the label, the UTxO
+rows and the account rows as they were. The one place the two restores differ is the
+Conway gov state: with a store the `state` decoder checks its record headers and decodes
+its pulser's `psDRepState` into the store, as Haskell decodes the whole `ConwayGovState`,
+while `load_snapshot` keeps it as one undecoded term. So a `drepDelegs` set tagged 259
+(well-formed CBOR) is `ReadSnapshotFailed` from the store restore, as from Haskell's
+`allowTag 258`, and loads in memory: a Haskell disagreement of `load_snapshot`,
+registered as a strict-xfail divergence (`chaindb.toml`, EPOCH-10,
+`test_a_bad_set_tag_in_the_gov_state_fails_the_in_memory_load`, owner M7.4.3, whose typing
+of the gov state at load is held to C2). Damage there that both refuse can carry a
+different offset and text. Not here: the store backend's
+`openStateRefFromSnapshot` and `snapshotManager` need the layered table handle, so
+`initialize` still restores through the in-memory backend until then
+([storage gap](../../specs/gaps/storage.md#storage-ledgerdb-the-sqlite-store-backend-restores-a-snapshot-but-initialize-does-not-use-it-yet)).
 
 Module 6.5 is implemented in three parts. The iterator half is m7.6.5a (VNODE-652): `chain_db/iterator_impl.py` ports all of
 `ChainDB.Impl.Iterator` (`newIterator`, `implIteratorNext`, `implIteratorClose`,
