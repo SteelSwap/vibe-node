@@ -34,7 +34,10 @@ blocking transactions (:data:`vibe.core.stm.BLOCKING`); the brackets are
 :func:`vibe.core.resource_registry.general_bracket` (``generalBracket``,
 ``bracket_``), so register and unregister run masked, their waits are
 interruptible as in GHC, and the ``uninterruptibleMask`` sections of
-``unregister`` hold a throw until their cleanup is done.
+``unregister`` hold a throw until their cleanup is done, then hand it back to
+the release's mask (m7.8.16c): a fetch client that failed with ``e`` and is
+cancelled while it cleans up still ends with ``e``, as network-mux expects of
+``bracketFetchClient`` (``network-mux/src/Network/Mux.hs:1036-1047``).
 
 The two timeouts are parameters with Haskell's values as defaults, so tests
 can scale time: ``deactivateTimeout`` (300 s) after a normal exit, the local
@@ -281,7 +284,7 @@ def bracket_fetch_client[A](
             # keep-alive is dying: no need to let chain-sync exit cleanly.
             tid.throw(AsyncCancelled())
             waits.atomically(wait_done_then_cleanup)
-            waits.reraise()
+            waits.hand_back()
             return
 
         def read_done(tx: Transaction) -> bool:
@@ -296,13 +299,16 @@ def bracket_fetch_client[A](
             # No time to wait, die die die! (uninterruptibleMask_)
             tid.throw(AsyncCancelled())
             waits.atomically(wait_done_then_cleanup)
+            # ``onException`` rethrows what interrupted the wait (CR:186-191);
+            # a throw held meanwhile stays pending under the outer mask.
+            waits.hand_back()
             raise
         if res is None:
             tid.throw(AsyncCancelled())
             waits.atomically(wait_done_then_cleanup)
         else:
             atomically(cleanup, max_retries=BLOCKING)
-        waits.reraise()
+        waits.hand_back()
 
     result, _ = general_bracket(register, unregister, lambda r: action(r[0]))
     return result

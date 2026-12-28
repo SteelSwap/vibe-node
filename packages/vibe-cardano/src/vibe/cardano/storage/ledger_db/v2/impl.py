@@ -16,17 +16,22 @@ Snapshots (m7.6.4b): ``mkInitDb``'s ``initFromSnapshot`` opens a backend
 ``StateRef`` from a snapshot, and the ``TestInternals`` take, wipe and truncate
 snapshots through the ``SnapshotManager``. ``initialize`` and its replay are in
 :mod:`vibe.cardano.storage.ledger_db.api`, the opener in
-:mod:`vibe.cardano.storage.ledger_db.open_db`. Not here yet (m7.6.4c):
-``tryTakeSnapshot``, the snapshot policy and the snapshot request queue.
+:mod:`vibe.cardano.storage.ledger_db.open_db`. Since m7.6.4d ``mkLedgerDb``
+builds the ``SnapshotPolicy`` (``defaultSnapshotPolicy k lgrSnapshotPolicyArgs``),
+traces ``ConfiguredSnapshotPolicy`` and creates the ``SnapshotRequestQueue``,
+and ``tryTakeSnapshot`` selects immutable states and enqueues a request
+(:mod:`vibe.cardano.storage.ledger_db.snapshot_policy`). The thread serving
+the queue is the ChainDB's ``snapshotRunner`` (module 6.7c).
 """
 
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from contextlib import contextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.storage.fs.api import AllowExisting, AppendMode, with_file
@@ -60,6 +65,19 @@ from vibe.cardano.storage.ledger_db.args import (
     default_query_batch_size,
 )
 from vibe.cardano.storage.ledger_db.forker import ApplyBlock, ForkerKey, validate
+from vibe.cardano.storage.ledger_db.snapshot_policy import (
+    ConfiguredSnapshotPolicy,
+    SnapshotPolicy,
+    SnapshotRequest,
+    SnapshotRequestCompleted,
+    SnapshotRequestQueue,
+    SnapshotSelectorContext,
+    default_snapshot_policy,
+    new_snapshot_request_queue,
+    snapshot_policy_info,
+    snapshot_request_in_flight,
+    try_enqueue_snapshot_request,
+)
 from vibe.cardano.storage.ledger_db.v2.backend import Resources
 from vibe.cardano.storage.ledger_db.v2.forker import V2Forker
 from vibe.cardano.storage.ledger_db.v2.ledger_seq import (
@@ -75,6 +93,9 @@ from vibe.cardano.storage.ledger_db.v2.locks import LockLevel, ordered
 from vibe.cardano.storage.ledger_db.v2.publish import CellTxn, PublishCell
 from vibe.core.rwlock import RWLock
 
+if TYPE_CHECKING:
+    from vibe.cardano.consensus.blockchain_time import SlotLength
+
 __all__ = [
     "NO_SNAPSHOTS",
     "LedgerDBEnv",
@@ -83,8 +104,6 @@ __all__ = [
     "V2LedgerDB",
     "V2TestInternals",
 ]
-
-_NOT_YET = "the snapshot policy and request queue: plan module 6.4c (m7.6.4c)"
 
 
 class NoSnapshotManagerError(Exception):
@@ -123,6 +142,9 @@ class LedgerDBEnv[L]:
         get_volatile_suffix: GetVolatileSuffix,
         tracer: Callable[[Any], None],
         has_fs: Any = None,
+        *,
+        snapshot_policy: SnapshotPolicy,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.seq: PublishCell[LedgerSeq[L]] = PublishCell(lseq)
         self.has_fs = has_fs  # ``ldbHasFS``
@@ -137,6 +159,12 @@ class LedgerDBEnv[L]:
         self.open_handles_lock = RWLock()
         self.resources = resources
         self.get_volatile_suffix = get_volatile_suffix
+        self.snapshot_policy = snapshot_policy  # ``ldbSnapshotPolicy``
+        # ``getMonotonicTime`` (IOLike); a test passes a fake clock.
+        self.clock = clock
+        # ``ldbLastSuccessfulSnapshotRequestedAt``: ``Nothing`` until a request completes.
+        self.last_successful_snapshot_requested_at: float | None = None
+        self.last_snapshot_lock = threading.Lock()
 
     @property
     def ops(self) -> ApplyBlock[L, Any]:
@@ -147,12 +175,27 @@ class LedgerDBEnv[L]:
 class V2LedgerDB[L, Blk, Hdr]:
     """The V2 LedgerDB record (``implMkLedgerDb``) over a ``LedgerDBHandle``.
 
+    ``snap_manager`` and ``snapshot_queue`` are ``implMkLedgerDb``'s other two
+    arguments; without a queue, one is made with the delay range of the
+    environment's policy, as ``mkLedgerDb`` does.
+
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.implMkLedgerDb`` (V2.hs:168-196).
     """
 
-    def __init__(self, env: LedgerDBEnv[L]) -> None:
+    def __init__(
+        self,
+        env: LedgerDBEnv[L],
+        snap_manager: sn.SnapshotManager[Any] = NO_SNAPSHOTS,
+        snapshot_queue: SnapshotRequestQueue | None = None,
+    ) -> None:
         self._env: LedgerDBEnv[L] | None = env
         self._state_lock = threading.Lock()
+        self._snap_manager = snap_manager
+        if snapshot_queue is None:
+            snapshot_queue = new_snapshot_request_queue(
+                env.snapshot_policy.on_disk_snapshot_delay_range
+            )
+        self._snapshot_queue = snapshot_queue
 
     # --- handle -------------------------------------------------------------------
 
@@ -383,13 +426,98 @@ class V2LedgerDB[L, Blk, Hdr]:
         env.resources.compact_to(env.seq.value.anchor_handle())
 
     def try_take_snapshot(self) -> None:
-        """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.implTryTakeSnapshot`` (V2.hs:365-441)."""
-        raise NotImplementedError(_NOT_YET)
+        """Select the immutable states the policy wants snapshotted and enqueue a request.
+
+        Nothing happens while a request is queued or being served
+        (``snapshotRequestInFlight``). Otherwise, under the L1 read lock (the
+        sequence cannot be garbage-collected meanwhile), the volatile suffix
+        is dropped, the selector gets the distinct tip slots of the anchor and
+        the remaining states (``Origin`` left out) and the time since the
+        last completed request, and for each chosen slot the anchor of
+        ``prune (LedgerDbPruneBeforeSlot (slot + 1))``, the newest immutable
+        state at or before that slot, is duplicated. The request is enqueued
+        with :func:`try_enqueue_snapshot_request`; if another request got in
+        first, the duplicated handles are closed. Nothing is written here:
+        the queue's server runs ``write_snapshots`` (the ChainDB's
+        ``snapshotRunner``, module 6.7c), which takes the snapshots without a
+        suffix, closes the handles, records the request time as the last
+        successful one, trims to ``onDiskNumSnapshots`` and traces
+        ``SnapshotRequestCompleted``.
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.implTryTakeSnapshot`` (V2.hs:357-441).
+        """
+        env = self._get_env()
+        queue = self._snapshot_queue
+        if snapshot_request_in_flight(queue):
+            return
+        now = env.clock()
+        with ordered(LockLevel.L3_LEAF, env.last_snapshot_lock):
+            last = env.last_successful_snapshot_requested_at
+        time_since_last = None if last is None else now - last
+        handles: list[tuple[int, StateRef[L]]] = []
+        with ordered(LockLevel.L1_OPEN_HANDLES, env.open_handles_lock.read()):
+            states = env.seq.value
+            vol_suffix = env.get_volatile_suffix.get_volatile_suffix()(states)
+            lseq = states.drop_newest(len(vol_suffix))
+            immutable_slots: list[int] = []
+            for st in (lseq.anchor(), *(r.state for r in lseq.refs)):
+                m = tip_slot_measure(lseq.get_tip(st))
+                # ``nubOrd`` (EBBs share a slot with their successor) without ``Origin``.
+                if m >= 0 and m not in immutable_slots[-1:]:
+                    immutable_slots.append(m)
+            snapshot_slots = env.snapshot_policy.on_disk_snapshot_selector(
+                SnapshotSelectorContext(time_since_last, tuple(immutable_slots))
+            )
+            for slot in snapshot_slots:
+                _close, kept = prune(LedgerDbPruneBeforeSlot(slot + 1), lseq)
+                ref = kept.anchor_handle()
+                handles.append((slot, StateRef(ref.state, ref.tables.duplicate())))
+        if not handles:
+            return
+        enqueued = try_enqueue_snapshot_request(
+            queue,
+            SnapshotRequest(
+                requested_at=now,
+                slots=tuple(slot for slot, _ in handles),
+                write_snapshots=lambda: self._write_snapshots(env, now, handles),
+            ),
+        )
+        if not enqueued:
+            # A request got in after the check: nobody will serve ours.
+            for _slot, h in handles:
+                h.tables.close()
+
+    def _write_snapshots(
+        self, env: LedgerDBEnv[L], now: float, handles: Sequence[tuple[int, StateRef[L]]]
+    ) -> None:
+        """Take the snapshots, close their handles, then record, trim and trace.
+
+        Like Haskell's, it does not bracket the handles: an exception before
+        they are closed ends the node anyway.
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.implTryTakeSnapshot``'s ``write`` (V2.hs:422-433).
+        """
+        from vibe.cardano.storage.ledger_db.open_db import LedgerDBSnapshotEvent
+
+        for _slot, h in handles:
+            self._snap_manager.take_snapshot(None, h)
+            h.tables.close()
+        with ordered(LockLevel.L3_LEAF, env.last_snapshot_lock):
+            env.last_successful_snapshot_requested_at = now
+        sn.trim_snapshots(
+            self._snap_manager.list_snapshots,
+            self._snap_manager.delete_snapshot_if_temporary,
+            env.snapshot_policy.on_disk_num_snapshots,
+        )
+        env.tracer(LedgerDBSnapshotEvent(SnapshotRequestCompleted()))
 
     @property
-    def snapshot_request_queue(self) -> Any:
-        """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.snapshotRequestQueue`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:343-346)."""
-        raise NotImplementedError(_NOT_YET)
+    def snapshot_request_queue(self) -> SnapshotRequestQueue:
+        """The queue ``try_take_snapshot`` puts its requests on; usable after ``close_db``.
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.API.snapshotRequestQueue`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/API.hs:343-346), set by ``implMkLedgerDb`` (V2.hs:193).
+        """
+        return self._snapshot_queue
 
     def close_db(self) -> None:
         """Close every handle of the sequence and release the backend; idempotent.
@@ -521,6 +649,13 @@ class V2InitDB[L, Blk]:
     current``); for a ledger type without the projection it is the identity.
     ``snap_manager`` is the ``SnapshotManager`` ``mkInitDb`` receives; the
     default (:data:`NO_SNAPSHOTS`) serves the callers that never snapshot.
+    ``clock`` is the LedgerDB's ``getMonotonicTime`` (a test passes a fake
+    one). ``slot_length_at_tip`` is ``slotLengthAtTip`` (V2.hs:150-161): by
+    default the last era's slot length in the ``hardForkSummary`` of the
+    tip's ledger state, for the ``ExtLedgerState`` dictionary
+    (:class:`~vibe.cardano.storage.ledger_db.ext_ledger.ExtLedgerApplyBlock`);
+    for a test ledger without a hard-fork history it is ``None`` unless one is
+    given.
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.mkInitDb`` (V2.hs:76-166).
     """
@@ -534,6 +669,8 @@ class V2InitDB[L, Blk]:
         project_ledger_state: Callable[[L], Any] = lambda s: s,
         *,
         snap_manager: sn.SnapshotManager[Any] = NO_SNAPSHOTS,
+        clock: Callable[[], float] = time.monotonic,
+        slot_length_at_tip: Callable[[L], SlotLength | None] | None = None,
     ) -> None:
         self._args = args
         self._resolve = resolve_block
@@ -541,6 +678,8 @@ class V2InitDB[L, Blk]:
         self._resources = resources
         self._project = project_ledger_state
         self._snap_manager = snap_manager
+        self._clock = clock
+        self._slot_length_at_tip = slot_length_at_tip
 
     @property
     def _ops(self) -> ApplyBlock[L, Blk]:
@@ -578,11 +717,49 @@ class V2InitDB[L, Blk]:
         """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.currentTip`` (V2.hs:108), in ``mkInitDb``."""
         return self._project(db.current())
 
+    def _slot_length_at(self, state: L) -> SlotLength | None:
+        """``slotLengthAtTip``: the last era's ``eraSlotLength`` in the tip's ``hardForkSummary``.
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.mkInitDb``'s ``slotLengthAtTip`` (V2.hs:150-161).
+        """
+        if self._slot_length_at_tip is not None:
+            return self._slot_length_at_tip(state)
+        from vibe.cardano.storage.ledger_db.ext_ledger import ExtLedgerApplyBlock
+
+        ops = self._ops
+        if not isinstance(ops, ExtLedgerApplyBlock):
+            return None
+        from vibe.cardano.consensus.hardfork.combinator.ledger import hard_fork_summary
+
+        ledger_cfg = ops.ext_ledger_cfg.top_level_config.ledger
+        summary = hard_fork_summary(ledger_cfg, state.ledger_state)  # type: ignore[attr-defined]
+        return summary.eras[-1].era_params.era_slot_length
+
     def mk_ledger_db(
         self, db: LedgerSeq[L]
     ) -> tuple[V2LedgerDB[L, Blk, Any], V2TestInternals[L, Blk]]:
-        """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.mkLedgerDb`` (V2.hs:109-145), in ``mkInitDb``."""
+        """Build the environment, the snapshot policy and queue, and the LedgerDB record.
+
+        ``ConfiguredSnapshotPolicy`` (the policy info with the slot length at
+        the tip) is traced on the LedgerDB tracer before the queue is made.
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.mkLedgerDb`` (V2.hs:109-145), in ``mkInitDb``.
+        """
+        from vibe.cardano.storage.ledger_db.open_db import LedgerDBSnapshotEvent
+
         a = self._args
+        k = a.lgr_config.ledger_db_cfg_sec_param
+        snapshot_policy = default_snapshot_policy(k, a.lgr_snapshot_policy_args)
+        a.lgr_tracer(
+            LedgerDBSnapshotEvent(
+                ConfiguredSnapshotPolicy(
+                    snapshot_policy_info(
+                        k, a.lgr_snapshot_policy_args, self._slot_length_at(db.current())
+                    )
+                )
+            )
+        )
+        snapshot_queue = new_snapshot_request_queue(snapshot_policy.on_disk_snapshot_delay_range)
         env = LedgerDBEnv(
             db,
             a.lgr_config,
@@ -592,7 +769,9 @@ class V2InitDB[L, Blk]:
             self._get_volatile_suffix,
             a.lgr_tracer,
             a.lgr_has_fs,
+            snapshot_policy=snapshot_policy,
+            clock=self._clock,
         )
-        ldb: V2LedgerDB[L, Blk, Any] = V2LedgerDB(env)
-        # ``implMkLedgerDb h snapManager``: the internals reach the manager.
+        ldb: V2LedgerDB[L, Blk, Any] = V2LedgerDB(env, self._snap_manager, snapshot_queue)
+        # ``implMkLedgerDb h snapManager snapshotQueue``: the internals reach the manager.
         return ldb, V2TestInternals(ldb, self._snap_manager)

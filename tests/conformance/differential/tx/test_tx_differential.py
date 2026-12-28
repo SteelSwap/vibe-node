@@ -222,13 +222,36 @@ def test_the_mempool_sink_fails_closed() -> None:
 
 
 def test_the_n2c_sink_reads_the_three_answers() -> None:
-    """``[1]`` accept, ``[2, err]`` reject, a closed connection: the skeleton's transport contract."""
+    """``[1]`` accept, ``[2, err]`` reject, a closed connection: the transport contract, with a fake transport."""
     case = CORPUS.cases[0]
     S = txdiff.Stage
     assert txdiff.N2CSink(lambda f: b"\x81\x01").judge(case).stage is S.ACCEPTED
     assert txdiff.N2CSink(lambda f: None).judge(case).stage is S.UNDECODABLE
     v = txdiff.N2CSink(lambda f: b"\x82\x02\x81\x82\x06\x80").judge(case)
     assert v.stage is S.LEDGER_REJECT and v.err_cbor == b"\x81\x82\x06\x80"
+
+
+def test_the_n2c_sink_runs_the_node_s_server_in_process() -> None:
+    """The default transport is vibe's wired LocalTxSubmission run; ``None`` means ``DecoderFailure`` only.
+
+    ``82 05 ff`` fails the codec's head check in ``StIdle`` (``(2, 5)`` is no
+    message, LocalTxSubmission/Codec.hs:150-169): the connection closes, the
+    sink reads Haskell's undecodable answer. Anything else that ends the run
+    without a reply (the m7.1.13 ``GenTx`` stub, the fail-closed mempool's
+    ``MempoolFailClosedNoReply``) is re-raised, so an ``n2c-*`` case cannot
+    pass because every connection closes.
+    """
+    from vibe.cardano.mempool.node_ledger import MempoolFailClosedNoReply
+
+    sink = txdiff.N2CSink()
+    assert sink.transport is not None
+    assert sink.transport(b"\x82\x05\xff") is None
+    control = next(r for r in N2C_SUBMIT if r["label"] == "control_valid")
+    with pytest.raises((NotImplementedError, MempoolFailClosedNoReply)):
+        sink.transport(bytes.fromhex(control["sent_hex"]))
+    # MsgDone [3] ends the run cleanly with no reply: not an answer to a submission.
+    with pytest.raises(RuntimeError, match="without a reply"):
+        sink.transport(b"\x81\x03")
 
 
 @cache

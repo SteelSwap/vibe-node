@@ -68,7 +68,7 @@ def _dec(version: int, raw: bytes) -> ru.PulsingRewUpdate:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(not DISK.is_dir(), reason="vendor/ouroboros-consensus not checked out")
+@pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 @pytest.mark.parametrize("era", ERAS)
 def test_disk_golden_nes_ru_is_typed_and_round_trips(era: str) -> None:
     data = (DISK / f"LedgerState_{era}").read_bytes()
@@ -112,7 +112,7 @@ def _reward_info_vectors() -> list[dict]:  # type: ignore[type-arg]
 RI = _reward_info_vectors()
 
 
-@pytest.mark.skipif(not RI, reason="reward-info vectors not present")
+@pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 @pytest.mark.parametrize("v", RI, ids=[x["file"] for x in RI])
 def test_oracle_pulsing_state_round_trips(v: dict) -> None:  # type: ignore[type-arg]
     raw = (REWARD_INFO / v["file"]).read_bytes()

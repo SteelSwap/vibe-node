@@ -1,0 +1,16 @@
+{
+ "covers": [
+  "summary.json"
+ ],
+ "generator": "python -m vibe.tools.oracle.preview_history",
+ "haskell": {
+  "image": "vibe-devnet-init:11.2.4",
+  "image_id": "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1",
+  "tool": "db-analyser (cardano-node 11.2.4, ouroboros-consensus 88ae3dbc)"
+ },
+ "oracle_sample": {
+  "image": "vibe-node/ledger-oracle:11.2.4-e4",
+  "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f"
+ },
+ "what": "the provenance record of summary.json: db-analyser's image for the haskell rows and the ledger oracle's for the oracle sample, copied from summary.json"
+}

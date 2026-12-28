@@ -1,0 +1,411 @@
+{"cbor": "bf00ff", "id": "named/bf00ff", "verdict": "DeserialiseFailure 2 \"unexpected break\""}
+{"cbor": "bf000102ff", "id": "named/bf000102ff", "verdict": "DeserialiseFailure 4 \"unexpected break\""}
+{"cbor": "82bf00ff00", "id": "named/82bf00ff00", "verdict": "DeserialiseFailure 3 \"unexpected break\""}
+{"cbor": "9fbf00ffff", "id": "named/9fbf00ffff", "verdict": "DeserialiseFailure 3 \"unexpected break\""}
+{"cbor": "bf00bf00ffff", "id": "named/bf00bf00ffff", "verdict": "DeserialiseFailure 4 \"unexpected break\""}
+{"cbor": "bfbf00ffff", "id": "named/bfbf00ffff", "verdict": "DeserialiseFailure 3 \"unexpected break\""}
+{"cbor": "bf0001ff", "id": "named/bf0001ff", "verdict": "ok"}
+{"cbor": "bfff", "id": "named/bfff", "verdict": "ok"}
+{"cbor": "bf9fff00ff", "id": "named/bf9fff00ff", "verdict": "ok"}
+{"cbor": "bfd81800d81801ff", "id": "named/bfd81800d81801ff", "verdict": "ok"}
+{"cbor": "a1bf0001ff9f00ff", "id": "named/a1bf0001ff9f00ff", "verdict": "ok"}
+{"cbor": "4123", "id": "gen/000", "verdict": "ok"}
+{"cbor": "80", "id": "gen/001", "verdict": "ok"}
+{"cbor": "bf4178bfa0bfc102d901020fff80bfa20741ad1620c1f6bffff6bf0b4187f509ffa0f5bfffffd81820bff5bf41a30ff6413107ff41e2f6a1f620a0ffffa0bfbff59fffd81809419d8241f41541c4d90102f614bf20f50e41a5204175ffff9fbfffffd818d90102f6ffff", "id": "gen/002", "verdict": "DeserialiseFailure 51 \"unexpected break\""}
+{"cbor": "4170", "id": "gen/003", "verdict": "ok"}
+{"cbor": "bf9ff6ffbfa0a09fa241e912414013a0a24100032002ffbf414c16f508ffbfffa0ffff", "id": "gen/004", "verdict": "ok"}
+{"cbor": "bf089f80bf0120bf0df6f50212ffd901024177bf0bf604f6160a204172ffbf04f620ffffff20ff", "id": "gen/005", "verdict": "DeserialiseFailure 13 \"unexpected break\""}
+{"cbor": "a2d901029fbfffbf2007ff05ff9fff00bfbfbf04410f412af54138419f415ff6ff2010a2f541231501ffd818d9010210ff", "id": "gen/006", "verdict": "ok"}
+{"cbor": "06", "id": "gen/007", "verdict": "ok"}
+{"cbor": "bf0ebf41a4ff20bf0220bfbf02f5202008ff410ca2050a2041d6bf004142ffff41300bffbfd90102a2f5f541a0416f4118ff830f419cbf05d81841c8f61520415afff6bfa29fff8115154174179fc1f6bf418441940b08ffffff06ff", "id": "gen/008", "verdict": "DeserialiseFailure 5 \"unexpected break\""}
+{"cbor": "bf83d90102bf20ff019ff5bf204166130120f50b0bffffa020a2830cf5c10e83bfffbf416dff81f6bf83060d03d81807c14101f5c141e51441e1ffc1bf044166070404f612f5ffff", "id": "gen/009", "verdict": "DeserialiseFailure 7 \"unexpected break\""}
+{"cbor": "81bf839fff9f418f0d20ff81149f11c120418cfff54167a1bff6140b02ffbff6412af54167418bf5f64118ff9f411bffff", "id": "gen/010", "verdict": "ok"}
+{"cbor": "81bfff", "id": "gen/011", "verdict": "ok"}
+{"cbor": "16", "id": "gen/012", "verdict": "ok"}
+{"cbor": "a0", "id": "gen/013", "verdict": "ok"}
+{"cbor": "20", "id": "gen/014", "verdict": "ok"}
+{"cbor": "bfa0f5ff", "id": "gen/015", "verdict": "ok"}
+{"cbor": "4197", "id": "gen/016", "verdict": "ok"}
+{"cbor": "83bf9fff209fd90102f6ffbf11bf06f5040d4138f54178412908ff0abfff81159ff607414cffbfffbf41b1415df541a2044123ff20ffffbf416103ff41ba", "id": "gen/017", "verdict": "DeserialiseFailure 26 \"unexpected break\""}
+{"cbor": "419a", "id": "gen/018", "verdict": "ok"}
+{"cbor": "a141ab20", "id": "gen/019", "verdict": "ok"}
+{"cbor": "d818bfbf412cbf10416920ffbf0b413bffbf412203ffbff5ff01bf41ecffd81820ff03a0f6ff", "id": "gen/020", "verdict": "DeserialiseFailure 11 \"unexpected break\""}
+{"cbor": "41b9", "id": "gen/021", "verdict": "ok"}
+{"cbor": "a10abff6d90102c10abf4192d81814f5ff08ff", "id": "gen/022", "verdict": "DeserialiseFailure 16 \"unexpected break\""}
+{"cbor": "a1204160", "id": "gen/023", "verdict": "ok"}
+{"cbor": "f6", "id": "gen/024", "verdict": "ok"}
+{"cbor": "11", "id": "gen/025", "verdict": "ok"}
+{"cbor": "bfa0bfd818f5bfd9010216ffbfd81801ffd901029f1741f3ff20d90102d818f5bf4143bff6ffffffc1bfbf41fd02f620ffa1418f419a418d20ffff", "id": "gen/026", "verdict": "DeserialiseFailure 11 \"unexpected break\""}
+{"cbor": "4150", "id": "gen/027", "verdict": "ok"}
+{"cbor": "d81800", "id": "gen/028", "verdict": "ok"}
+{"cbor": "0f", "id": "gen/029", "verdict": "ok"}
+{"cbor": "bf9fa111a115f5f6ffd90102bfffbf9f41b6413fffa0d9010214f5ffbfbfbf41940f2041b7f604f5ff15d818418780ff204178bff6a106099f417841f1ffbf200a41a8ffff413fd818bf1541ef0af64101f6ff9f05d8184139ff20a2c12020bfffa1411111ffa0f54195a100d818bfffff", "id": "gen/030", "verdict": "DeserialiseFailure 40 \"unexpected break\""}
+{"cbor": "a1bfa09f0dffa2bff511f6415b41e4ff9fffc1f59ff5f6ff049fa08313f54124ffffd818f6", "id": "gen/031", "verdict": "DeserialiseFailure 15 \"unexpected break\""}
+{"cbor": "bfa041faff", "id": "gen/032", "verdict": "ok"}
+{"cbor": "4185", "id": "gen/033", "verdict": "ok"}
+{"cbor": "bfc1a0d8181102bff5ffff", "id": "gen/034", "verdict": "DeserialiseFailure 9 \"unexpected break\""}
+{"cbor": "bf41749fffa0412c00d818d818bff64188112000f61320ffff", "id": "gen/035", "verdict": "ok"}
+{"cbor": "00", "id": "gen/036", "verdict": "ok"}
+{"cbor": "82d90102a0f6", "id": "gen/037", "verdict": "ok"}
+{"cbor": "bfd90102d818a1f641af0dff", "id": "gen/038", "verdict": "ok"}
+{"cbor": "f5", "id": "gen/039", "verdict": "ok"}
+{"cbor": "bf417108d90102f683411bbfbfffbf415e41f90c419441a41141aa20ffffd81841b3ff", "id": "gen/040", "verdict": "ok"}
+{"cbor": "0c", "id": "gen/041", "verdict": "ok"}
+{"cbor": "c1f5", "id": "gen/042", "verdict": "ok"}
+{"cbor": "bfbfbf15bf412e03ffa14122160dbf152041844178413eff08fff69fd818414520ffbfbff60941e4f6410c20ff9f124114414fffffd9010204bfa1415102ff82d8184112bf41e0410e000510ffa1a2101241f302bf41d620417620f641e8ffff209fa2f5f6f5a20c0d41d7f680ffbf83bff5ff05f607c101f603d90102c120fff6ff", "id": "gen/043", "verdict": "DeserialiseFailure 23 \"unexpected break\""}
+{"cbor": "a2410841b4bf20bf4119a2204109411ff6a241d3101441f5bf02f620f614ffff11d90102a24196411641ed150d0ef6fff5", "id": "gen/044", "verdict": "DeserialiseFailure 30 \"unexpected break\""}
+{"cbor": "01", "id": "gen/045", "verdict": "ok"}
+{"cbor": "bf00c1d90102f5bf20bfa1f5f641c2f6bf41191503f54139ff4152bff5074161418011f5ffffa1a10341d3412dbfbf41434156ff4121f5d818413abff5411b0041c841bd4170170805ffffd90102f6c1bf20417b200f41874185f641ffff415a415f417cff9f9f418a416da2414541191603ff0fc1bf4197f50cf5f541b641e307ffff839f9fffff0fbf41e5f5bfffd818f613ffff", "id": "gen/046", "verdict": "DeserialiseFailure 24 \"unexpected break\""}
+{"cbor": "839fff9fd8180dff20", "id": "gen/047", "verdict": "ok"}
+{"cbor": "41a4", "id": "gen/048", "verdict": "ok"}
+{"cbor": "9f41a5414bbf20bf20d90102079f414508ff049ffff69f1741ebff20ff81f6d901029ff64190ffffff", "id": "gen/049", "verdict": "ok"}
+{"cbor": "4175", "id": "gen/050", "verdict": "ok"}
+{"cbor": "bfbf9ff5ff83bf00416e011741a241d21307ff17bff612f641882020f541dbff418e814189415d4134ffbfffff", "id": "gen/051", "verdict": "ok"}
+{"cbor": "c141ec", "id": "gen/052", "verdict": "ok"}
+{"cbor": "d90102f5", "id": "gen/053", "verdict": "ok"}
+{"cbor": "bf9f41e11580ff9f9f9f0ff64118fff6f5ffbf830c114141d9010241209f03ffbfffffffff", "id": "gen/054", "verdict": "ok"}
+{"cbor": "d901029fbfbf06ffd81812144159bf10f6f50a0d0b2011ff4191ffff", "id": "gen/055", "verdict": "DeserialiseFailure 7 \"unexpected break\""}
+{"cbor": "bf818241e8c11041edbf9fbf419002f541990f411141f3ff820b200affff12bf02f6ffff", "id": "gen/056", "verdict": "DeserialiseFailure 23 \"unexpected break\""}
+{"cbor": "9fff", "id": "gen/057", "verdict": "ok"}
+{"cbor": "41c6", "id": "gen/058", "verdict": "ok"}
+{"cbor": "12", "id": "gen/059", "verdict": "ok"}
+{"cbor": "bfa1f69fffff", "id": "gen/060", "verdict": "DeserialiseFailure 5 \"unexpected break\""}
+{"cbor": "bfbfa0f6f6d901029f20411effbf41ca41549f144184ffa0a1154166ff09f620ffbff641f520bf03ffbfa09f4106f64125ffffbfd90102414af6f5bfffff419706ffa2bfff1681a04115c1d818bf2020413e0f2014ffd901029fa2f50917f606ff03f5ff", "id": "gen/061", "verdict": "DeserialiseFailure 28 \"unexpected break\""}
+{"cbor": "9f06bf17830f0c0ca2bf4127f6ff0c4132a0bfa2124146419810a0d901020341d6bf419c41f3200bf60a04f617ff1141e941d8ffbff5d90102200208ff41899fbf082041ea4193413d4127044125ffc1f580ff1041b4ffff", "id": "gen/062", "verdict": "DeserialiseFailure 45 \"unexpected break\""}
+{"cbor": "bfbfd818bf17ff411dff41fa15bfbfbf01f60a41c110f6ffbfff80a2142001413010bf204193201307ffbf415b4144f5f5417120417ff6ff419120ffbf8206f6bf2020ff08a0a1200aff12a120a1f54136a1bf41c412ff80bf9ff50b20ffd901024160f6f5419cffff0dff", "id": "gen/063", "verdict": "DeserialiseFailure 6 \"unexpected break\""}
+{"cbor": "d818bfbfc1f5418c9fff9ff515ff419bc1417fbf130f01ffa1f520bf0b418941b320ffffd8180fd90102bf20f60f202041a0ffbfc1419effff", "id": "gen/064", "verdict": "DeserialiseFailure 23 \"unexpected break\""}
+{"cbor": "bfbfa004f6f59fd81820ffffa0c10841dca10ca113bfff8008f511ff", "id": "gen/065", "verdict": "DeserialiseFailure 11 \"unexpected break\""}
+{"cbor": "bfd90102829f41bdf6ffbf0241b6414401ffbf1620bfa217f5f6f507f615029f2014ffbf415cf6f516f5412516f6fffff5ff839fff41754157109fffff", "id": "gen/066", "verdict": "DeserialiseFailure 47 \"unexpected break\""}
+{"cbor": "413b", "id": "gen/067", "verdict": "ok"}
+{"cbor": "413a", "id": "gen/068", "verdict": "ok"}
+{"cbor": "9f4194a1c1f6d9010241e39f8141d5ffff", "id": "gen/069", "verdict": "ok"}
+{"cbor": "a180c1bf41cbf5d8184133f5bf0220ff41febfffbff62041a8ffff", "id": "gen/070", "verdict": "DeserialiseFailure 25 \"unexpected break\""}
+{"cbor": "41c3", "id": "gen/071", "verdict": "ok"}
+{"cbor": "41a8", "id": "gen/072", "verdict": "ok"}
+{"cbor": "41ac", "id": "gen/073", "verdict": "ok"}
+{"cbor": "bfbfd8184132bfc1f54107a2f616200a8341e4f60abf204115f617ff0affc10141b8d90102d81841cd83a0f5a1f6f6ffff", "id": "gen/074", "verdict": "DeserialiseFailure 48 \"unexpected break\""}
+{"cbor": "02", "id": "gen/075", "verdict": "ok"}
+{"cbor": "bfbf41efbfa0a241aa4177f6f5a0a01741c3ffff04ff", "id": "gen/076", "verdict": "ok"}
+{"cbor": "bff60da020f5ff", "id": "gen/077", "verdict": "DeserialiseFailure 6 \"unexpected break\""}
+{"cbor": "a18004", "id": "gen/078", "verdict": "ok"}
+{"cbor": "41fe", "id": "gen/079", "verdict": "ok"}
+{"cbor": "4138", "id": "gen/080", "verdict": "ok"}
+{"cbor": "bfbfa1a2416741ba024165a220f541b213ff9fff0a9f41074184ffff", "id": "gen/081", "verdict": "DeserialiseFailure 17 \"unexpected break\""}
+{"cbor": "bf4177d8188280bf1109f5418841a520f5fff5ff", "id": "gen/082", "verdict": "DeserialiseFailure 17 \"unexpected break\""}
+{"cbor": "0e", "id": "gen/083", "verdict": "ok"}
+{"cbor": "d90102a0", "id": "gen/084", "verdict": "ok"}
+{"cbor": "41d6", "id": "gen/085", "verdict": "ok"}
+{"cbor": "c1a2bf1380ff819f0fffa29ff50812fff50ff641a1", "id": "gen/086", "verdict": "ok"}
+{"cbor": "a105bff6bfa20cf52006a2130a0ff6bfff07f5ff4175a28341cd415306d81841199f413effbf413841daffa1d901020d07ff", "id": "gen/087", "verdict": "DeserialiseFailure 19 \"unexpected break\""}
+{"cbor": "bf209fbf41e2bf0c0920064172030dffbfffbff541011041881441c64134f509ffbf41fc20200f0ff5f6f517ffbf0af620ff9fffff9fbf41f041b1f515ffbf0441a94148f6ffffffd90102834149a1f5411d1607ff", "id": "gen/088", "verdict": "DeserialiseFailure 15 \"unexpected break\""}
+{"cbor": "41e1", "id": "gen/089", "verdict": "ok"}
+{"cbor": "bfbff5ff0341bd09a182d8180bd9010241514183c115ff", "id": "gen/090", "verdict": "DeserialiseFailure 3 \"unexpected break\""}
+{"cbor": "bf81d9010220ff", "id": "gen/091", "verdict": "DeserialiseFailure 6 \"unexpected break\""}
+{"cbor": "c112", "id": "gen/092", "verdict": "ok"}
+{"cbor": "9fbfbfbfff08d81814bff5f61400f5ffffa0d9010281f6ffd818f5ff", "id": "gen/093", "verdict": "DeserialiseFailure 15 \"unexpected break\""}
+{"cbor": "d818f6", "id": "gen/094", "verdict": "ok"}
+{"cbor": "a2bfd818bf0315ffa141e220ffbf20418841089f16ffbff5bf412df520412941254179ffd81841cf4171ff4195ffbfc1a0a1bfffc10abfffc1a141bef6fff6", "id": "gen/095", "verdict": "ok"}
+{"cbor": "bf41429f412dffff", "id": "gen/096", "verdict": "ok"}
+{"cbor": "d818bfff", "id": "gen/097", "verdict": "ok"}
+{"cbor": "82bff5ffbfbfa141262011ff4163a1bf06f612f5ffbf411841efff14a1bf0441fa41352020f6f5ffd901020fd818f5ff", "id": "gen/098", "verdict": "DeserialiseFailure 3 \"unexpected break\""}
+{"cbor": "4136", "id": "gen/099", "verdict": "ok"}
+{"cbor": "a10ef6", "id": "gen/100", "verdict": "ok"}
+{"cbor": "08", "id": "gen/101", "verdict": "ok"}
+{"cbor": "4179", "id": "gen/102", "verdict": "ok"}
+{"cbor": "bfa1d81820c1bf0516ff129fa04111ffff", "id": "gen/103", "verdict": "DeserialiseFailure 16 \"unexpected break\""}
+{"cbor": "bfbfffbfbf0fa09f41fc4105ff4145bf41e041c2412605f620f6104184ffd81804a2f520204133d81813416fff20ff20ff", "id": "gen/104", "verdict": "DeserialiseFailure 29 \"unexpected break\""}
+{"cbor": "4127", "id": "gen/105", "verdict": "ok"}
+{"cbor": "4144", "id": "gen/106", "verdict": "ok"}
+{"cbor": "bf412cf6bfd8180141dba00d20ffbfa113411cc19ff5f6fff615fff59fffbff580f582bff62000418cffbf06415c413fffbfa0bfffff41949f9f20418317ffff83d818079ffff6ffff", "id": "gen/107", "verdict": "DeserialiseFailure 13 \"unexpected break\""}
+{"cbor": "bfc1bfffd90102f5bfbff5c1410e13bf20418c413f414d0d41f1f5f6415aff9fff415dd9010241b29f418101ffffa220bf41a2200107f5ffa21441e8f507bf41fcf5410717064190413202ffffd818a2d90102f620f5bf060d14ffbfff9fffff", "id": "gen/108", "verdict": "DeserialiseFailure 30 \"unexpected break\""}
+{"cbor": "bfbfc1f5a1bf202041a6001741c90bffa1f605a1f5bf2016f6f6f50c0541b809ffbf05d9010210f60b01c14167ff82f611bf1141b807bf00f541c04176f6f6f6f5ff41eaa11509f5ff839ff6f5ffbf0441971720f6ff16bfff06ffbf12089fffd818d8184166c10b104121ff9fffa001d818834101f6a0bf9f0abfffff06bfbff515ff41c9029f4172f6ff03bf05ffa2f60141381405bf417801ffffbfffff0aff", "id": "gen/109", "verdict": "DeserialiseFailure 15 \"unexpected break\""}
+{"cbor": "9ff5ff", "id": "gen/110", "verdict": "ok"}
+{"cbor": "c10a", "id": "gen/111", "verdict": "ok"}
+{"cbor": "d818a0", "id": "gen/112", "verdict": "ok"}
+{"cbor": "d818bfa10fa141de41c9bfffd90102d818f5bfd9010220bff5ff418e9f20f5fffff6a182419f0805f5ff", "id": "gen/113", "verdict": "DeserialiseFailure 25 \"unexpected break\""}
+{"cbor": "a1f5829fd90102f6ff82412cf5", "id": "gen/114", "verdict": "ok"}
+{"cbor": "bfd90102f541edff", "id": "gen/115", "verdict": "ok"}
+{"cbor": "a24190bf9fa0fffff5f5", "id": "gen/116", "verdict": "DeserialiseFailure 7 \"unexpected break\""}
+{"cbor": "82bfa0f5a1416a9fff4150bfa0bf417bf5ffc1f6bfffa09f20ffff417abf9fff9fffff4127ffbfbf07a1f60da006ff9f4138bf020f20ffbf41120513418041ea4192ffff4152bfc14197bfffffd818f5ff", "id": "gen/117", "verdict": "DeserialiseFailure 54 \"unexpected break\""}
+{"cbor": "09", "id": "gen/118", "verdict": "ok"}
+{"cbor": "411a", "id": "gen/119", "verdict": "ok"}
+{"cbor": "bf9fbff5a09f416b417501ffbff64181000741970eff0c11d9010202ff9f809f1506ff41b0ffd90102bff641e94156f5418241ea2010414dffffbf20bfd90102414ca2417f41700d07a220f5415af59ff50d20ff41508341270c41e620bff6f50cf5419e2005411607ffff41169f06a141cc12ff0abf80bf2041f941c7f60141031717f6ffa0a10f13ffbfffffff", "id": "gen/120", "verdict": "DeserialiseFailure 28 \"unexpected break\""}
+{"cbor": "41a0", "id": "gen/121", "verdict": "ok"}
+{"cbor": "414a", "id": "gen/122", "verdict": "ok"}
+{"cbor": "d818bfd90102a241b72041db20c1bf41f600418120ffa0a0ff", "id": "gen/123", "verdict": "ok"}
+{"cbor": "41b7", "id": "gen/124", "verdict": "ok"}
+{"cbor": "d901020b", "id": "gen/125", "verdict": "ok"}
+{"cbor": "a2bf9fff9fff83d8180ebf415e4121ffa0ff14f54169", "id": "gen/126", "verdict": "DeserialiseFailure 17 \"unexpected break\""}
+{"cbor": "a1413f41d4", "id": "gen/127", "verdict": "ok"}
+{"cbor": "bf10a2bf9ff6ff204170ff15060cbf9fbf41ed20ffc1f6ff4166ff80ff", "id": "gen/128", "verdict": "DeserialiseFailure 10 \"unexpected break\""}
+{"cbor": "bf9fa0ff0041f90aff", "id": "gen/129", "verdict": "ok"}
+{"cbor": "bfd9010220d90102bff6bf164119ff9f0e10fffff6f6ff", "id": "gen/130", "verdict": "DeserialiseFailure 19 \"unexpected break\""}
+{"cbor": "412f", "id": "gen/131", "verdict": "ok"}
+{"cbor": "41c9", "id": "gen/132", "verdict": "ok"}
+{"cbor": "bfa0bfd8189f4141f5ff819f06050aff0bf5ffff", "id": "gen/133", "verdict": "ok"}
+{"cbor": "bf80d8184144414bbfa28320f641b9c1412510bf41cd15ff9fbf17417441020820f5ffbf17082003ffd9010241abff10f59fffbf4128a141fc0bd81841d5ffff4140bf0d17ffff", "id": "gen/134", "verdict": "DeserialiseFailure 62 \"unexpected break\""}
+{"cbor": "9fa19f9f41720afffff5f620ff", "id": "gen/135", "verdict": "ok"}
+{"cbor": "a1d818d90102bff6000917f6ff41ce", "id": "gen/136", "verdict": "DeserialiseFailure 12 \"unexpected break\""}
+{"cbor": "41d4", "id": "gen/137", "verdict": "ok"}
+{"cbor": "d9010241ce", "id": "gen/138", "verdict": "ok"}
+{"cbor": "a24107bff6a09f41acffa1f5d90102f6bf02415fbfffa141424155ffc10dbfa2417d12f502a2f641d30112bfffa241c3416cf541d29f20ff9f4194014160ffffc106bfbf411f1641fa410041ba07ffa241c620200341e441b6ffff41929fff", "id": "gen/139", "verdict": "DeserialiseFailure 90 \"unexpected break\""}
+{"cbor": "d901024164", "id": "gen/140", "verdict": "ok"}
+{"cbor": "410f", "id": "gen/141", "verdict": "ok"}
+{"cbor": "bfbfa281f5bf20414b41b4154136ffc1413d4182bfbff5f5f6f520412a0920ffbf0510102007ffbf200f41020bff4118f6ffbfbf41e541284146ff410abf2020204149ff41f8ffffa0f5f6a0a0bfbf41e5d901024146d818f59fff05f6209f14ffff04ffc1bfd81800ffff", "id": "gen/142", "verdict": "DeserialiseFailure 14 \"unexpected break\""}
+{"cbor": "bfd90102bfd81820c113a0d818f681f641f5ff83a14104bf414541a10c41c8410841a74169411cff81c10020bfa2c10100a10011204154bfbf20fff6f5bff6f5200bffbf1613200801fff6d81841aea0ff20bfd81812d901024197414e414fbf20415b41504125411ff641b205ff8341c8f6412f16bf0809161208200420ffffd818d9010216bf9f07fff6ff41cdff41aeff", "id": "gen/143", "verdict": "DeserialiseFailure 58 \"unexpected break\""}
+{"cbor": "a2a19fa2201620f541f19f4105ffffbfc10af5ffbfa2bff6f641bf200a03ffa2416cf641662041cfbf16ffbf16bfffbf415a08414041db05ffffa2a0bf41b1f5f641adf5f54155413cff41c29f20411effa0ff415da180f5", "id": "gen/144", "verdict": "DeserialiseFailure 42 \"unexpected break\""}
+{"cbor": "bf41f7ff", "id": "gen/145", "verdict": "DeserialiseFailure 3 \"unexpected break\""}
+{"cbor": "a1c10a13", "id": "gen/146", "verdict": "ok"}
+{"cbor": "17", "id": "gen/147", "verdict": "ok"}
+{"cbor": "03", "id": "gen/148", "verdict": "ok"}
+{"cbor": "41d0", "id": "gen/149", "verdict": "ok"}
+{"cbor": "a1bff59f8108bf417f00fffff505bf202013ffbf411320d81816bff5f541d4ffffff0b", "id": "gen/150", "verdict": "DeserialiseFailure 18 \"unexpected break\""}
+{"cbor": "15", "id": "gen/151", "verdict": "ok"}
+{"cbor": "bfbf9f4106ff209fbf074141f6f5ffc1f6ffa1bff5411b20f541a920f610ff13c183f5410414bfbf20f5f6140441bcff20c1f6d8182008ff41d520ff41b2f541fcff", "id": "gen/152", "verdict": "DeserialiseFailure 55 \"unexpected break\""}
+{"cbor": "bfbf4112a1a100414dd901020ebfbf4179410d410dffbf0541a041f04175ffd818f6bf417e20ffd9010214a0a210f6201141879ff5ffffc1bff6f51602ffd90102bff6ffbfffbfbf1141972005418cff03f6bf411a0909fff5bf11417e4181ffffa0ffa182129fff8212139fbfbf0a11ff412aa11620a220418f41f320a2411c412f41d74121ffff20ff", "id": "gen/153", "verdict": "DeserialiseFailure 21 \"unexpected break\""}
+{"cbor": "bfbf41c520ffa2bfd818f580d818415709bff609ffffbf41919fffff82f5412abf414b9f4151ffd90102f6a2f50341e3416ebf1413ffd9010241f70f41294152fff5bf82a2410d41fd41ff13bf102041e54104ffbfa00920bfff4197d90102410affa1d90102f5c14133f608ffd90102bf41b0f5ff9fffbf03f5bff6bf0dff41704126000706d90102f5ff83bf1541a120f60607416bff9fffd8184112bfa0bf0e1241c3f6ffff4145bf0481209f164154ff20bff612f6ff0c9ff5411d20ffbf1241cff5f61417419b417cf6ffc1410bff20f6ffbf4155f5ffff", "id": "gen/154", "verdict": "DeserialiseFailure 21 \"unexpected break\""}
+{"cbor": "4111", "id": "gen/155", "verdict": "ok"}
+{"cbor": "a2a282bf4152f6ffbf0e07ffbf9fffa106138341d1f50b41d4f6bf41c5ffc1418ea1204102fff6d818f5bf204163ff41d3a182bfffbf0b41af414fff80", "id": "gen/156", "verdict": "DeserialiseFailure 29 \"unexpected break\""}
+{"cbor": "bfa29f08ffbfa204011741a7a0bf418641a403f511f6ffa120149fff9f4188f6ffbff641292020ffffbff6bfff0affbfffbffff5ff", "id": "gen/157", "verdict": "DeserialiseFailure 40 \"unexpected break\""}
+{"cbor": "410b", "id": "gen/158", "verdict": "ok"}
+{"cbor": "d90102bff50fff", "id": "gen/159", "verdict": "ok"}
+{"cbor": "a216a104c120a120bf41e5fff6", "id": "gen/160", "verdict": "DeserialiseFailure 11 \"unexpected break\""}
+{"cbor": "c1a141bcf5", "id": "gen/161", "verdict": "ok"}
+{"cbor": "a20ba120a0f5f6", "id": "gen/162", "verdict": "ok"}
+{"cbor": "bf41bfbfbfd8182010ff9f41abff0ed8189ff6ffbfffbf209f030affbff62041e50a4198f54183ffd818f5d81841fcffbfa2410316417212c1f5fff5ff41854133ff", "id": "gen/163", "verdict": "DeserialiseFailure 39 \"unexpected break\""}
+{"cbor": "4182", "id": "gen/164", "verdict": "ok"}
+{"cbor": "d901024143", "id": "gen/165", "verdict": "ok"}
+{"cbor": "bfbfffd90102a1bf00f5f5f541f60d41bdf511ff832020f6ff", "id": "gen/166", "verdict": "DeserialiseFailure 19 \"unexpected break\""}
+{"cbor": "bf9fc1bfffffd818bf41480a1141029ff5ff0aff06bfbf41ee830d415541d3bf074128f5ffff03d901020dff20ff", "id": "gen/167", "verdict": "DeserialiseFailure 36 \"unexpected break\""}
+{"cbor": "829fc19f41f641c6ff0e4130ffa2824155f5419cbfd81841ff4121bff6050003f5412d412cff9f12ffffa141ee10", "id": "gen/168", "verdict": "DeserialiseFailure 37 \"unexpected break\""}
+{"cbor": "bf20ff", "id": "gen/169", "verdict": "DeserialiseFailure 2 \"unexpected break\""}
+{"cbor": "d9010215", "id": "gen/170", "verdict": "ok"}
+{"cbor": "4109", "id": "gen/171", "verdict": "ok"}
+{"cbor": "9ff515416fff", "id": "gen/172", "verdict": "ok"}
+{"cbor": "bfbfd818c116ffbfffc19ff6f5ff204177034198418d4101ff", "id": "gen/173", "verdict": "DeserialiseFailure 6 \"unexpected break\""}
+{"cbor": "d818f5", "id": "gen/174", "verdict": "ok"}
+{"cbor": "bf41e417411f417206bf418ea2f5d9010203a0d818417bc1c1416a11bfbf41d941c5ffa241980d417005814178bf41d041a4f5f5f62012f60bff4177d81812ff20bf4173ffffff", "id": "gen/175", "verdict": "DeserialiseFailure 57 \"unexpected break\""}
+{"cbor": "8101", "id": "gen/176", "verdict": "ok"}
+{"cbor": "a2d9010220a2d818a2f607416a2014d81841860fbfbfff41d41517bf0abf08ffbf41e80bf605ff1220f6d818f64182ff9fbf200d4194f64141f62020ffa0f5ffff41e2", "id": "gen/177", "verdict": "DeserialiseFailure 31 \"unexpected break\""}
+{"cbor": "41dc", "id": "gen/178", "verdict": "ok"}
+{"cbor": "82bfc141aff6bf099f414120ffc141a0bf0aff01bf0f06414d41bdffffbfc108ff10d90102bf41da13f6ffffbff64178ff", "id": "gen/179", "verdict": "DeserialiseFailure 18 \"unexpected break\""}
+{"cbor": "a2bf416e4141f6bfa14180f6a006a0f5030a204192ffbfff4175fff60b4111", "id": "gen/180", "verdict": "DeserialiseFailure 21 \"unexpected break\""}
+{"cbor": "bfbf41fea1bf20f602f610411effc120414f9fa2418b410e160cc141dbbf41d8414b0df6f620ffffff41d6f59fd818bf070ef5f51620f6ff07ffff", "id": "gen/181", "verdict": "DeserialiseFailure 55 \"unexpected break\""}
+{"cbor": "a14178bff5ff", "id": "gen/182", "verdict": "DeserialiseFailure 5 \"unexpected break\""}
+{"cbor": "d818bf829f4118f6ffd901020ea09ff6ff04bf4193a10a08ff9f20fff6ff", "id": "gen/183", "verdict": "DeserialiseFailure 29 \"unexpected break\""}
+{"cbor": "d8189fff", "id": "gen/184", "verdict": "ok"}
+{"cbor": "d81841ae", "id": "gen/185", "verdict": "ok"}
+{"cbor": "bff5f60cbfd81817bfbf4142f50c051241210009ffc1f5bf4138f5f5ff02ff10ffbfff9fa041b1ffff", "id": "gen/186", "verdict": "DeserialiseFailure 28 \"unexpected break\""}
+{"cbor": "d90102a12081f5", "id": "gen/187", "verdict": "ok"}
+{"cbor": "83f5a20ac1a10e4127bf0fa09ff509fff6ffd901029fff415e", "id": "gen/188", "verdict": "ok"}
+{"cbor": "bf0cbfbfc1f5f5a241fe417d415011f620bf0ff50241dbfff5ffffd90102bfffbf4120bfbf41ef0320ffbf12200d41fe410714f5f600fff6f6d9010241e0bff52041f502414ff51520ff9f1541f441b5fff5ff82a0d81801bfa20f41d141164186f5bf20fff6f50ebff5150605141307f5ffffbfbf415841690a200e41fd419bffa241660120f54105d818f5bf200c1120f60241192041bfff04ff41750fbfffffff", "id": "gen/189", "verdict": "DeserialiseFailure 25 \"unexpected break\""}
+{"cbor": "d90102bfbfbf413041152041c81414414fffbf2041c416091641551717ffffbfbff6200707150520418507ff200b9ffffff5f5ff", "id": "gen/190", "verdict": "DeserialiseFailure 17 \"unexpected break\""}
+{"cbor": "bf05ff", "id": "gen/191", "verdict": "DeserialiseFailure 2 \"unexpected break\""}
+{"cbor": "a2c19fc141ec4101ff83a10914f5bfa241df0341c441f4bf4127ffc10515bf20fff5079f41d941f910ffffbf20a28206f6bf413420412f416241bd4186ff4109bf1513f5418e41ccffbf20bf111641fd1641baffffa2d9010241cbbf2041aa08f5ffd90102414dbf41c441980d41b741f70611419320ffd90102bf16ff06f5f5ff20", "id": "gen/192", "verdict": "DeserialiseFailure 26 \"unexpected break\""}
+{"cbor": "bf83bf41f1bf41384173ff2041fda2034160024172c1f5ffa10a0ec14137bf2041e4d818bf07f5ffa0a0411ed81816bf0ea2f60b415e09bff6ffbff52041b1080b0effbf2001f520fff6ffffff", "id": "gen/193", "verdict": "DeserialiseFailure 57 \"unexpected break\""}
+{"cbor": "bfbf411d9fffbfd8180bd901020541d2bf417dffd8180115ffbfbfffbf2041ae0fffffffbf4174bf412ebf4171f5415141d6ffbf20ffffffff", "id": "gen/194", "verdict": "DeserialiseFailure 19 \"unexpected break\""}
+{"cbor": "a14135bf413ea0ff", "id": "gen/195", "verdict": "ok"}
+{"cbor": "bfd818bfff16a2bfbf160641c402ffd901022012a203418d41af209f0dff0cff0e9f06ffbf0fa0bff6f54109201220ff41eabff64165f54171f520415720415dff4133ff20a2bffff59f09bf03413b4196f541b6411e0516ff00ffbff6419d415106c10783411f410b0abf07f61141a8f6f5416dffbf1220ffbf41d94106ffffc1c1f5ff", "id": "gen/196", "verdict": "DeserialiseFailure 64 \"unexpected break\""}
+{"cbor": "a1416cf6", "id": "gen/197", "verdict": "ok"}
+{"cbor": "bfbfd9010214a0a0bfbf10f541e3f5f605f5ffbff516ff139f41dc07414bffffd9010215a19ffff6bff620410707bf0b41c8f60afff6bf4197410541914121418bffff9f4115bf0fffffffa1d8188241860ff5a0a2d90102d8180dbfa24184415b0af6ff9ff6a207200b16c1f5ff416cff", "id": "gen/198", "verdict": "DeserialiseFailure 18 \"unexpected break\""}
+{"cbor": "04", "id": "gen/199", "verdict": "ok"}
+{"cbor": "a1c1c1f6d90102bf416cff", "id": "gen/200", "verdict": "DeserialiseFailure 10 \"unexpected break\""}
+{"cbor": "a120a0", "id": "gen/201", "verdict": "ok"}
+{"cbor": "41d7", "id": "gen/202", "verdict": "ok"}
+{"cbor": "bfbfbfffbfd818f6021005415bbf41c50dffffffff", "id": "gen/203", "verdict": "DeserialiseFailure 20 \"unexpected break\""}
+{"cbor": "a1c14172415d", "id": "gen/204", "verdict": "ok"}
+{"cbor": "a1bfbf8141da01bf414b16412c200d41f8f6ffbf4195f541e0f5ffbf070c4116ffffd818a24125f60001bf16bff520ffbff5417041840300f64103415effd818f6ffc14173bfbfffa220110f0a4157f6bf415a41421541d3f5413fffbf41ec419bf641b5f5417ef520ffff9ff5ffffbf9fff20f610bfa2f6410241c2f5a203112014a106f6bf074165070effbf414cf602f620ff9fffffbff582412af6bff541fc41da0ffff6d9010201a2413b000a139fff8341e04107f5bf41bc0841cd41fff5130b411cffffd90102a1f64162d8181120ff", "id": "gen/205", "verdict": "DeserialiseFailure 18 \"unexpected break\""}
+{"cbor": "c1d90102bfc101411b0c81f6ff", "id": "gen/206", "verdict": "ok"}
+{"cbor": "bf41d9f6bff5ffa0c12020bfffbfd901029f154149ff0ff5d818bff5414141aa4163010341d1f6ffbfbf413c17f6ff02bff620f6050741eb41f1ffd818419dbff5ff41f70cffbfd81841a0a24123f620054191bfffbf0a41991341bbf520ff1100bf06415314f541a4f50a0fff9f05ffff412181c10bf5ffbf41dabff6bf41ca0a204153f6f60d04ff412ca0ffa1bfffbf20f520419b41b80bffffff", "id": "gen/207", "verdict": "DeserialiseFailure 6 \"unexpected break\""}
+{"cbor": "bf4129418dd818bfffbfc1f6bfffbfa141de416f41a9ffd818028310f6d901020c0b4124bfa1413c418c9fff019ffffffff607ff", "id": "gen/208", "verdict": "ok"}
+{"cbor": "bfbf0e9fffd9010281149fbf20f64150419b000541dcf6ff810bffd90102d9010217f641b8a2d90102f5bf200f4171f5ff4170c120ffa0f5ff", "id": "gen/209", "verdict": "DeserialiseFailure 56 \"unexpected break\""}
+{"cbor": "d9010283f6417ba1bf10413bf541dd41e107ffbf160a20ff", "id": "gen/210", "verdict": "DeserialiseFailure 23 \"unexpected break\""}
+{"cbor": "a2a0d9010281f5bfa1bfffbff60effa220bff541750e41131541c90d14ff414ca14115416ba2bf416a1603fff6bf134156ffbf2041ccf5ff11ffbfa0bfbfffbf419012f5416415ffa2f5f60b41e0f515d818f6ff139f4141a0ffa1bfffbf417e20022041ad20ff0b41e2bf0a80d81808d81841389f080ff6ffffff", "id": "gen/211", "verdict": "DeserialiseFailure 43 \"unexpected break\""}
+{"cbor": "10", "id": "gen/212", "verdict": "ok"}
+{"cbor": "bf11bf411df6a020d90102d81820a141e80841dd00a1a017fff54198bfa1d81811bf41c341c941dd4125f62041a005ffa19fff80ffff", "id": "gen/213", "verdict": "DeserialiseFailure 24 \"unexpected break\""}
+{"cbor": "0d", "id": "gen/214", "verdict": "ok"}
+{"cbor": "bfa0a020ff", "id": "gen/215", "verdict": "DeserialiseFailure 4 \"unexpected break\""}
+{"cbor": "c1bf41e5a1a20bf60120a2416b200714ff", "id": "gen/216", "verdict": "ok"}
+{"cbor": "bf0abfbfd901024183a10e1781f5f612bf41e6f620f54168f64136410bff0affbfbf41dc1241dd09ffd81841a3bf419414204109411001f54199ff0cffa09f4132bff54130154138fffffff5c141dba002ff", "id": "gen/217", "verdict": "DeserialiseFailure 31 \"unexpected break\""}
+{"cbor": "9fbf8004ffff", "id": "gen/218", "verdict": "ok"}
+{"cbor": "bf14082001bfbfbf0cf6ff417a419b81f5c1f6bf20f5ffc10aa20f41911112bff502f6ffffbfd8184142bf20f6ffbff60df520f520ff20bf20ff41e7ffbfa107f600d81841040f80ffffd818d81841b981bf169f20ff02a0bf4184ff1541cf04f5ffff", "id": "gen/219", "verdict": "DeserialiseFailure 35 \"unexpected break\""}
+{"cbor": "05", "id": "gen/220", "verdict": "ok"}
+{"cbor": "14", "id": "gen/221", "verdict": "ok"}
+{"cbor": "bfbfbfbf04f51317418d04418a1513ff08ffa20c079fffd818f5d818c108bfa2200c412b41849f41e820ffa0414620a0ffd90102bf0341ebff81f5ffbfff41599fc1416cfff5d81808414520a0ff", "id": "gen/222", "verdict": "DeserialiseFailure 15 \"unexpected break\""}
+{"cbor": "bfc19f9f20204117ffff9fbffff5a0ff415c20ff", "id": "gen/223", "verdict": "ok"}
+{"cbor": "bf41079fffbf01a0ff41c720bf12bfbf419f4182ffa1f5f69ff506f5ff417bffffbf80bfa100f5bf13f5f5412f06f6ff120ea216f50e410ca12041944188a141d2f50ffff6d818a2f5204117f6d818bf413c41f94194417141fb414e1220ff0ebff54197d90102164194ff9f0dffff06ff", "id": "gen/224", "verdict": "DeserialiseFailure 67 \"unexpected break\""}
+{"cbor": "bf0380f5bfffd81881f5ff", "id": "gen/225", "verdict": "DeserialiseFailure 10 \"unexpected break\""}
+{"cbor": "9f9fbf20f6d901024146bf415200412741cbf5fffff6ffff", "id": "gen/226", "verdict": "DeserialiseFailure 19 \"unexpected break\""}
+{"cbor": "bfa2c1a0bfff20c1418abfbf82413017d8180220bf41ac41fb200ef511ffbf110d13f50af610f615ff1120d818024116ff419abfa0a2074186f6f5ffff9fa1c1f5412920ff412dff", "id": "gen/227", "verdict": "DeserialiseFailure 40 \"unexpected break\""}
+{"cbor": "d90102bf0cbfa213032020209f41a041a813ffd81808a0a0ffbfa241e6004171417bf5f69ff50f41e4ff810400ffd81809f5829f4160f6ff10ff", "id": "gen/228", "verdict": "ok"}
+{"cbor": "c1bf209fffff", "id": "gen/229", "verdict": "ok"}
+{"cbor": "41a7", "id": "gen/230", "verdict": "ok"}
+{"cbor": "417c", "id": "gen/231", "verdict": "ok"}
+{"cbor": "d818bf0b0abf15bf0cf6f520f50affffbfbff5f6f5413e4183416420ffbf2020f541780612f5ffa1411a4140bf41ee418d41974143f64173f60affd8184186f5bfffffd901024187f611ff", "id": "gen/232", "verdict": "DeserialiseFailure 28 \"unexpected break\""}
+{"cbor": "bf41be9fd901029f0dffbf209ff6ffc10a9fffa11308ffff9ffff69fd818bf416df5ffffa0ff", "id": "gen/233", "verdict": "DeserialiseFailure 22 \"unexpected break\""}
+{"cbor": "bf9fffbfffff", "id": "gen/234", "verdict": "ok"}
+{"cbor": "9fbf41921283209fffd90102f6bf20bf2020417d20f6ffbff5f5f50b01ff8041af41dbffbfbfff41b01509d818f6416c13d8184179ffa1f5a0ffff", "id": "gen/235", "verdict": "DeserialiseFailure 22 \"unexpected break\""}
+{"cbor": "81d90102d90102d81841db", "id": "gen/236", "verdict": "ok"}
+{"cbor": "bf12411f9f09418cff0cc1bf10a241d21641f7415aa1411a129f4162419dffd81813418af64141ffd901029fd90102412fffff", "id": "gen/237", "verdict": "ok"}
+{"cbor": "0b", "id": "gen/238", "verdict": "ok"}
+{"cbor": "c141cd", "id": "gen/239", "verdict": "ok"}
+{"cbor": "419d", "id": "gen/240", "verdict": "ok"}
+{"cbor": "4128", "id": "gen/241", "verdict": "ok"}
+{"cbor": "bfa2d818f6a29ff5f6ffbffff6bf0c412c41d320ffbf0c41689f000b4158ffbff54162f60dffff9fbf41cb20fffff6ff", "id": "gen/242", "verdict": "ok"}
+{"cbor": "bff682159fbff50715f60e20ffa10a20d90102f6ffbfc1bf02f50807f5f5f6412d20ff415280a0ffbf83d8180af5415cf5c1f50c9fc113f5a0ffd901020cffff", "id": "gen/243", "verdict": "DeserialiseFailure 34 \"unexpected break\""}
+{"cbor": "4191", "id": "gen/244", "verdict": "ok"}
+{"cbor": "bfa1a19f05f6ff41eed818d901024145f501bfa120bf2020120941932041a1414b02ff83bff5f62004416841ef418d10413fffa00d1341f3ffff", "id": "gen/245", "verdict": "DeserialiseFailure 34 \"unexpected break\""}
+{"cbor": "c105", "id": "gen/246", "verdict": "ok"}
+{"cbor": "4139", "id": "gen/247", "verdict": "ok"}
+{"cbor": "419f", "id": "gen/248", "verdict": "ok"}
+{"cbor": "a2d818bfc120bf20412ff64159415f4119ffd8180c411dff82a220bf41eb20ff8241d0f6bf03f52007ffd90102bff5ff9f41b6ff17", "id": "gen/249", "verdict": "DeserialiseFailure 47 \"unexpected break\""}
+{"cbor": "a2104152a2bf9f140fffd9010215bfffbfff0e204190ffbfbffff5f6a005bfff0bd818f6ff41440803", "id": "gen/250", "verdict": "DeserialiseFailure 22 \"unexpected break\""}
+{"cbor": "a2bfff9fffbfc1a09f41e3ff0413bf820441b1d818179f03419101ff9f41ea41cc06ff01d818417bbf1304f6f5f6ff41adffd9010241f7ffbf82bf0e114116f60e41faffc105f54180a1a1f641dfd81820c14100412af6416cff", "id": "gen/251", "verdict": "DeserialiseFailure 46 \"unexpected break\""}
+{"cbor": "4171", "id": "gen/252", "verdict": "ok"}
+{"cbor": "c1819fff", "id": "gen/253", "verdict": "ok"}
+{"cbor": "a282a14104a241944120f613d81807804134bf8200a00fbf9fff20bf0a0420010cf5416841ee41ceff41c7bf202020f5ff82f5f6ffff", "id": "gen/254", "verdict": "DeserialiseFailure 40 \"unexpected break\""}
+{"cbor": "d818bf20ff", "id": "gen/255", "verdict": "DeserialiseFailure 4 \"unexpected break\""}
+{"cbor": "9f0f81d81820ff", "id": "gen/256", "verdict": "ok"}
+{"cbor": "bfc14102bfffa1f6d81881204185d9010205418ed818bfbf0c06fff5ffbfd90102a115f6d90102d9010211a2415cd8180aa0bf4164f641f8f50105417e4154ffa0c1a2024179f6410f4103d818bf13f5f5417320ff9fff41afffff", "id": "gen/257", "verdict": "DeserialiseFailure 84 \"unexpected break\""}
+{"cbor": "9fbff5d90102d9010241c0a141e7c108bf209f1415ffd818044136ff81a004ff13ff", "id": "gen/258", "verdict": "ok"}
+{"cbor": "416e", "id": "gen/259", "verdict": "ok"}
+{"cbor": "41bb", "id": "gen/260", "verdict": "ok"}
+{"cbor": "bf418820ff", "id": "gen/261", "verdict": "ok"}
+{"cbor": "13", "id": "gen/262", "verdict": "ok"}
+{"cbor": "bfd818bfd9010241b1d9010241a2ff9f411dbfffbfd9010220418241ac82417d41e7d8184136c14134a21041d941fc13c141b1ffffbfbfd818102041e99ffff6a12016418a810effd818415af5a0209f4153ffbf05a120f541ec0ea0f6bffff5fff6ffbfbfbfffbfffa0a141c913d9010220bf2000124172414ff620419dffbf41ec41ad417113414f41fc050dffff82f6f5a1d8181512a1d81841bfbf410a0e41c0f60741fbfffff6ff", "id": "gen/263", "verdict": "DeserialiseFailure 142 \"unexpected break\""}
+{"cbor": "a1bf20bfa2f6f6f60a0fffa2d9010208a1f54104bf416e415341f61713f5ffbfffbf4193f5ffbfbf41b1ffbff50b41a70c41fdff415e4183a1418341709fffbf0b413841ab41a5f620fff5d81841fbff20ff08", "id": "gen/264", "verdict": "DeserialiseFailure 42 \"unexpected break\""}
+{"cbor": "d8184130", "id": "gen/265", "verdict": "ok"}
+{"cbor": "9fbfc141afbfa0c102ffc1419fa18010f5bfd818f50bffffa2d90102c10b00f69ff69f16ffff9f81d81809ffff", "id": "gen/266", "verdict": "ok"}
+{"cbor": "a1d81820d9010220", "id": "gen/267", "verdict": "ok"}
+{"cbor": "bfbfa1a00d20bf11bff6f6413241b220120ef6ffff2041d99fd818f5419ffffff5a1bfbfffbfffff0ebfa141648341ad0b204116bfbf41b21741d5f6ffc1f52080a0a113f6c141fcbf418b200ff5f64176ffbf41c1ffff4186bfbf418d0020170741a3ff41a4f520ff83820710bff51120130d41f6417808ffa0bfbf41ad417701130f2020ff411c07bf4183f50c01ffffa29fffa1412ff515bf13f6413bf5f6ffff4137c1bf41f9bf415c20f50120ffbff6f6f5f505ffa0ff8111ff", "id": "gen/268", "verdict": "DeserialiseFailure 85 \"unexpected break\""}
+{"cbor": "bfbfbf9ffff69f20f6ffbf412a10ffffffa2bfbffff5ff0df5d81880419fd81803ff", "id": "gen/269", "verdict": "DeserialiseFailure 16 \"unexpected break\""}
+{"cbor": "bf9f9fc1f512ffbfa041fcbf41acff9f17094172ffffffa214204156bf80bf412c042015f5410dff0941e2bf0841bf0d08f5200341e9ffbf416b202020061041aa0d05ff9f416ff602ffa2f6412c413400ffbf10bfa0f5f6a0a141dff6bff6ffbf419e4165030d0241b1ff8120bf2041fa41a7410106f52013411bffffff80bfbff5bf022041b64175f6201341c5415fffffbfff413f41c8bfd9010220ff17ffd818bf9fffd9010220a0bf41f841880d02ffc120c10083f50313fff541d5ff", "id": "gen/270", "verdict": "DeserialiseFailure 14 \"unexpected break\""}
+{"cbor": "4198", "id": "gen/271", "verdict": "ok"}
+{"cbor": "bfd81841ae001183bfffbfa004ffa220a207f6f505bff6f6f620ff9f20f602ffbf20bf0fbf41d213ff0001c1415dff41b19f06a0ffbf410a20bf41d1f50f41e9f51241f909fff6bff6411606f6413a41f1410704ffbf41be4102f5f5ffc1f6c12000ffa200c1200d41eb0fffbfffff", "id": "gen/272", "verdict": "DeserialiseFailure 46 \"unexpected break\""}
+{"cbor": "81a2bfbf0f1241f7fff5ffbffff5819fff", "id": "gen/273", "verdict": "DeserialiseFailure 8 \"unexpected break\""}
+{"cbor": "c1a2d9010241cf82f6a2412d415841b607bf129fff41cb9f4111ff418cbf41df0b410241a541a2ffffbfff", "id": "gen/274", "verdict": "DeserialiseFailure 39 \"unexpected break\""}
+{"cbor": "d901029fbfa0413d9f4175ffffff", "id": "gen/275", "verdict": "DeserialiseFailure 12 \"unexpected break\""}
+{"cbor": "bf1641cfff", "id": "gen/276", "verdict": "ok"}
+{"cbor": "a1bf417c17f6bf9f14f5ffd81803ff41f4d9010241624161a2209f11084137ffbf0e41afff02ffbf83a2f541150914bf204136f504f6f5ffa1044179a0f6bf0abf02415a17f541a80bff200eff9f41c4a2060b060e01ff81a11541e3f6ff", "id": "gen/277", "verdict": "DeserialiseFailure 93 \"unexpected break\""}
+{"cbor": "bff6c1d901020cff", "id": "gen/278", "verdict": "ok"}
+{"cbor": "416b", "id": "gen/279", "verdict": "ok"}
+{"cbor": "c1a1bfbf0ef62009ffff4187", "id": "gen/280", "verdict": "DeserialiseFailure 9 \"unexpected break\""}
+{"cbor": "bfa20314bf14bf41c0f520f6418700204153ffbf41ce0b2001ff411310bf0841f24175f51320f620ff0fd81806ffa1a1f5f606bfbfff4149f580bfbff5f5410812ff8241494159ffbff5bf20f6414f4157ff9fff80bf0ffff6bf14f641bcf5f620f50fffff411620ffff", "id": "gen/281", "verdict": "DeserialiseFailure 87 \"unexpected break\""}
+{"cbor": "8341aea09f11ff", "id": "gen/282", "verdict": "ok"}
+{"cbor": "4152", "id": "gen/283", "verdict": "ok"}
+{"cbor": "a2f6f620f5", "id": "gen/284", "verdict": "ok"}
+{"cbor": "a2d818a09fbfbf4142f5416fffbf0a0c17150841f34151ffffbfa08312419541700bbf41f00241a841f1f515f601ffbff5200f01f5ff15f6ffa220f541ebbf06f5204192411bffffbf41d1d81816bf413b41b9a0f6d90102f6bff512f541b4ffffffa1bf05d818f6ffbfc1108104ff", "id": "gen/285", "verdict": "DeserialiseFailure 12 \"unexpected break\""}
+{"cbor": "c1f6", "id": "gen/286", "verdict": "ok"}
+{"cbor": "bfd818bfffbfbfa220f50905bf04f6ffffa2d818f5bff5411f413e41a8f6419700ff14a09fbff6414108415cffd9010220bffffff5bfa141e9416ebfff41f4a0a14103120fffd901020bffc1a1d90102411ed81841a8bfa1410abf08ffd818d9010241a1bf20d81800bf1641cd4184f5ffbf05fffff6bfbf41bbffbffff5bf41eaf52041ddffd8180d04bff641bd0b20415541b7fff5bf02ffffd90102bff52020415220f6ffbfbf415511204129f6ff41f6bfffbff510f5ffbf0ff5204189f541b314f605ff41c713a10ff6bf0a4152411141f34187ffffff9f05ff81a0bf4117419dbfffa0a2a0417ba120070141e0ffff", "id": "gen/287", "verdict": "DeserialiseFailure 33 \"unexpected break\""}
+{"cbor": "bfa020bfa20dbf0441c9ff41dc9ff5ffffbfbf81417d821741ead81815f6bf418508f541bf2020f541d9ff415aff9f4135bf0a4122ffffa0a113800af6ffd90102a1bf1141ec41be20124175f507ffd8180dff", "id": "gen/288", "verdict": "DeserialiseFailure 16 \"unexpected break\""}
+{"cbor": "bf07bf419710bfff07411808bfbffff6d901020941be8020ff9f9f090a16fffff5ffbfbfff16bff6bfffbf415e41600608ffa0bfffa2f501413df6f52012fff60f9fbf4113fffff5417b9fbff504f52041fe15f64169ffbff541ab20411641074100ffbf0c04415641d1f5f5410dffffffa0ff", "id": "gen/289", "verdict": "DeserialiseFailure 33 \"unexpected break\""}
+{"cbor": "bff5c115ff", "id": "gen/290", "verdict": "ok"}
+{"cbor": "d81810", "id": "gen/291", "verdict": "ok"}
+{"cbor": "bff611a1bf05a1200f20d81811ffbfbf20f5412afff5bff501f6f641f80b41f202ffc10f080ed901020cbf41e5416141aa41be1504f6ffffff", "id": "gen/292", "verdict": "DeserialiseFailure 20 \"unexpected break\""}
+{"cbor": "412a", "id": "gen/293", "verdict": "ok"}
+{"cbor": "bf20bf050fbfa2411d00094126a02082f50315d90102f6bfff109ff54127ffff109f20ffc19f41280eff9fffffff", "id": "gen/294", "verdict": "DeserialiseFailure 31 \"unexpected break\""}
+{"cbor": "bfbf0e4152204194bf084163d90102413ebf2041b70303f641c6ffffbfff12019fd81803fffff5ff", "id": "gen/295", "verdict": "DeserialiseFailure 37 \"unexpected break\""}
+{"cbor": "07", "id": "gen/296", "verdict": "ok"}
+{"cbor": "41a9", "id": "gen/297", "verdict": "ok"}
+{"cbor": "a2bf41ced90102d818f60141a520ffbf41c9a041fdbf417a41d3d81841d24199c112bfffbf2004002010202020ff16ffbfa20541c61302bf0bf6ff411cbf120802ffbff620f6412ef6f602ffff41dba0f6ffa19f9f20ffbf0a410c41c911002008f5ff9f20f616ffffd8184147a0", "id": "gen/298", "verdict": "DeserialiseFailure 14 \"unexpected break\""}
+{"cbor": "bfbf9fbf200c06f602f52020ffbfffffbf9f41f64183ff06bf052041120f1141361020ffffff411f08bfffff", "id": "gen/299", "verdict": "DeserialiseFailure 36 \"unexpected break\""}
+{"cbor": "bfa182a20d2020416d2020ff", "id": "gen/300", "verdict": "DeserialiseFailure 11 \"unexpected break\""}
+{"cbor": "bf11a2410cbf9f4159010affbf0b0202413ef5ffbf102041670e10f5ffff41649fa0d8184167ffff", "id": "gen/301", "verdict": "DeserialiseFailure 19 \"unexpected break\""}
+{"cbor": "bf41f500d818f6a2bfbff5f50df602f541edf54164ff05ffbfa1412a41c49fffff41829fa206f503f60effc1d8181341dcff", "id": "gen/302", "verdict": "DeserialiseFailure 21 \"unexpected break\""}
+{"cbor": "a2410c829fffbfbfff41859f13ffbf4193417820f5f6ffbf03ffa20c04f5412720ffbfbff5d81820ffd901020bbfffbf41e5ffa2411bbfffbfff12c1bfff14d81841e9ffd818bf416bff", "id": "gen/303", "verdict": "DeserialiseFailure 22 \"unexpected break\""}
+{"cbor": "41c8", "id": "gen/304", "verdict": "ok"}
+{"cbor": "a141a40d", "id": "gen/305", "verdict": "ok"}
+{"cbor": "bfbfa1bfff9f41502011ff1020d90102bf410a0ff6124110f5416820f6ff80a020ffff", "id": "gen/306", "verdict": "DeserialiseFailure 29 \"unexpected break\""}
+{"cbor": "d90102c1c182104166", "id": "gen/307", "verdict": "ok"}
+{"cbor": "bf209ff5ffd818bfa1f5414a9f014114fffff6f6c1bf9fff810220ffbf9ff5bf07f6ffff9fa214f5f541ccf5bff6f6f6418941ff20ffff20bfbf0f13f50af620ffd81810ff83a24193413441aef680a2f5411a20419480f6ffa1a2d9010220d9010211419abff620f5fff5ff", "id": "gen/308", "verdict": "DeserialiseFailure 27 \"unexpected break\""}
+{"cbor": "a241470cf6d90102bf4129bff5f541fb0216ff41eabf0941c5ffbfffff", "id": "gen/309", "verdict": "DeserialiseFailure 18 \"unexpected break\""}
+{"cbor": "a29fbfd90102f6a0ffff0ac1bf41d79f4124fffff6", "id": "gen/310", "verdict": "ok"}
+{"cbor": "d90102bfff", "id": "gen/311", "verdict": "ok"}
+{"cbor": "bf20bfbf413ba0821108d9010241faa041e303a2413a040741429fffffbfd81841e4bff612ff8241bb413409ff41c1f6bf07bfffbfffbf4186ff0eff09d818bf2006200400f5ffa2411c41514158820f05ff9fbf800effff9fbf12f641479f0b2020ffff20fff64153ff", "id": "gen/312", "verdict": "DeserialiseFailure 28 \"unexpected break\""}
+{"cbor": "416a", "id": "gen/313", "verdict": "ok"}
+{"cbor": "82bfd90102bf419a0d0e0a2041600f20f5ff8203d9010241b4d81803bf4114d818f6bf4157fff69f20f5fff5ffff11", "id": "gen/314", "verdict": "DeserialiseFailure 17 \"unexpected break\""}
+{"cbor": "bfa2c1415bbf069ff50e10ffffbfc10941b611a0bf100641bc15ffd8184179ff412da2bfff07d90102d901024134a2f5109f418fffbff54149174126f6ff120a9fff9fff05bfffbf9f07411312ff4189d90102c1415e9fa1060dd901024113d81820ffffff", "id": "gen/315", "verdict": "DeserialiseFailure 61 \"unexpected break\""}
+{"cbor": "4174", "id": "gen/316", "verdict": "ok"}
+{"cbor": "c19f4179c120a1c141ce01ff", "id": "gen/317", "verdict": "ok"}
+{"cbor": "a2bf41b6d90102bff6ffbf9f4147ff4187129ff6414c08ffbf0ff5ffff03bf0abf41d941f041f44167ffa2f5410841f441ba83f541931081089f00ffff9fffc1f6bf20a20bf5f641570241fbffffa19fffbf10c14116416b0affd90102d90102a141b94191bfbfc111f5bf02ffbf413941030f41bf0bf617f6ffffbfc112a2f5161120a1f50fffbf20bf0cffffbfd818415dbff6f6ff02bf10415441ad160afff5f6ffbfbf415141e24120f5418541e60bf505ff4162fff6ff", "id": "gen/318", "verdict": "DeserialiseFailure 9 \"unexpected break\""}
+{"cbor": "83a0bff6f5a2bf41cc20419614ff416a20c1f5c1bf1541f0419df5f6418341c0f5ffbf02bffff6bf417e06f620f6ffbf20410b16413dff200dbfff05ffbf41de415041bbffd818a0a0a2bf06ff9f0cffa0bfffffbfbf00a141632041c641399fffd81807ff418313f609a2416d20bf414d02418e07410d41340141bdf5ffa0bfffff", "id": "gen/319", "verdict": "DeserialiseFailure 46 \"unexpected break\""}
+{"cbor": "bfbff6a2bff641a020f6f5100cffbff641a141f8f64171ffbf14ffa220f541ba204107d81841e3ffbfa1bf20f6ff41f641dabf9f14ffbf417741344127411bff14bff6f6410e419dffd9010220bf41ccf609f6f5ff8320f62012a11104ff4170ff822041b10cf520ff", "id": "gen/320", "verdict": "DeserialiseFailure 13 \"unexpected break\""}
+{"cbor": "4157", "id": "gen/321", "verdict": "ok"}
+{"cbor": "a2d8189fbff64107f605164123ff04ffbf41aa068041ebf6bf9f419bffd8180eff11f5ff1641e7", "id": "gen/322", "verdict": "ok"}
+{"cbor": "d818bfbfd818f64194ffc1bf41c90620ffd90102bf41cb4102f64136ff0bbfa1f6f69f41e6f641fcfff541949ff6ff07ff1341ded818f6f6ff", "id": "gen/323", "verdict": "DeserialiseFailure 16 \"unexpected break\""}
+{"cbor": "83f6a18241ea9ff5ff82414e4183d9010241da", "id": "gen/324", "verdict": "ok"}
+{"cbor": "41cb", "id": "gen/325", "verdict": "ok"}
+{"cbor": "bff5a1bfd81807bf2041d3ffbf414f0141834152080f0bffbff54140ff41fe0ed81820414dffbfbff5f52012414f0d417a417fffa220f50141d6f6d901020f4151830c0e418eff9f0580ffff", "id": "gen/326", "verdict": "DeserialiseFailure 23 \"unexpected break\""}
+{"cbor": "bfbf83bfffbf20071441430920ff4110f641bebfbf414f0a01ffffa20c1520c1f6f6ff9fff412741fcbf20410441debf412bbf419320f5f50c412eff822041e7bfff05a2010bf6415b9f0f1605ff8341a30641aafff6f59ffffff5ff", "id": "gen/327", "verdict": "DeserialiseFailure 25 \"unexpected break\""}
+{"cbor": "a1a00b", "id": "gen/328", "verdict": "ok"}
+{"cbor": "83011004", "id": "gen/329", "verdict": "ok"}
+{"cbor": "83bf12bfc116bf12410af641a8201441ff4191ff019f41c441f74196ffffff0aa241c2839fff41b8bf0b1220f5f6f641d0f5ffbfbf415cf6f505f50a15ff4175413f9f110cf6ffc1417ebf0f0d410d4120030cf520f5ffa241bef520f616ff20", "id": "gen/330", "verdict": "DeserialiseFailure 61 \"unexpected break\""}
+{"cbor": "814137", "id": "gen/331", "verdict": "ok"}
+{"cbor": "d9010280", "id": "gen/332", "verdict": "ok"}
+{"cbor": "83412fbf4124414aff12", "id": "gen/333", "verdict": "ok"}
+{"cbor": "bff69fa1f59f17fffff50f159f4180ffbfa2bff6012041dd00419bffbfffd9010241934126412dbfc141adf5204114820503f5bff5f5f6f6f64155ffff9fa0bff541eff5f620f6200005ff41e7ffffff", "id": "gen/334", "verdict": "DeserialiseFailure 60 \"unexpected break\""}
+{"cbor": "d90102d8184107", "id": "gen/335", "verdict": "ok"}
+{"cbor": "c1d90102d818a0", "id": "gen/336", "verdict": "ok"}
+{"cbor": "bff59f9fffffff", "id": "gen/337", "verdict": "ok"}
+{"cbor": "a1050a", "id": "gen/338", "verdict": "ok"}
+{"cbor": "a2f620c1bfbf41e3f520411c00ff8141a1a1f64164a08120a241ab0541a807ff9f174196bfd90102f6c1f6416aa20820f607f641adffff", "id": "gen/339", "verdict": "DeserialiseFailure 13 \"unexpected break\""}
+{"cbor": "bfa0c180bf20ff9fffbfc1bff60141cff5412a0741c5413effa29f41dcff00f541ef20bf41fe9f41104139ffa2f5f541fef5417abfffc1f5c141d7f6ff80a1f516bf4164bff6164104414ef6f5411d41acff9fff9ff50109ffd8182041acd8180cbfff13ffbf9fffa10520a10b0580bff5201207ffbf17f54149419f0041860313ff9f414fff821607ffff1020a1829f2020ffc141f3f6bf4163a1f60d9fffa2c1f5f6a0bff5f5202007f6ffa1a1070cf6bf0604029fffbfffc120ff9f9f14ffbf20f60941cd20ffa241a80616411bff41c301ffff", "id": "gen/340", "verdict": "DeserialiseFailure 6 \"unexpected break\""}
+{"cbor": "bfbfbff6bf2041d9ffbf0c4110ffffbf20bf419441ce413df5414f204199ffbf4191411c20f620ffc120f641a4ffbfc117ff13fff6c104bfd818a12009bfa0a09f000affbf4173f6ffff9fbf41d84172ffbf41910e1011419b413220417cf5ff0dff20bfc1098141bb416d81049ff5f641aaffd818f616ff20ffd90102bfbf1141e5ff20bfffc14150a241f020110ebf0affffa0030eff", "id": "gen/341", "verdict": "DeserialiseFailure 14 \"unexpected break\""}
+{"cbor": "a1bf0cf5bfc120a2f6f50d03bff520418f20f5ff419aff20a0bf9fffa11508bf104106f5f541dbf52041a9ff4167bff64184416d20414a090e17ffffff04", "id": "gen/342", "verdict": "DeserialiseFailure 19 \"unexpected break\""}
+{"cbor": "d8189f413aff", "id": "gen/343", "verdict": "ok"}
+{"cbor": "9f1241aeff", "id": "gen/344", "verdict": "ok"}
+{"cbor": "bf0eff", "id": "gen/345", "verdict": "DeserialiseFailure 2 \"unexpected break\""}
+{"cbor": "82d818bfbf0115f5f6ffbfff15bf04f520ffd818f6f5d9010213a20941bd10417fffd90102bfa0a2f5f60e417314bfff8141e0a1f6411abf0e41b1ffff", "id": "gen/346", "verdict": "DeserialiseFailure 17 \"unexpected break\""}
+{"cbor": "417a", "id": "gen/347", "verdict": "ok"}
+{"cbor": "9f4137bff6a241459f05ff10c1f6ff4101ff", "id": "gen/348", "verdict": "ok"}
+{"cbor": "bfa0d81882bf415f4187412604ff0016bf41558241639f2003ff41c5d90102418eff20d9010241351713bfbfd81841f5d9010220f641acbfff029f41040fffbf14f5f641460effff09bf9f41760afff5bf41084150f5f520ffbf41a041600c41ef0dff9fff41709fffffbf104102ffa1a0bf0e0a09f60d41ae41ad415cffa102c111a0f6d90102a2200b20417affff", "id": "gen/349", "verdict": "DeserialiseFailure 70 \"unexpected break\""}
+{"cbor": "4118", "id": "gen/350", "verdict": "ok"}
+{"cbor": "9ff59fff8300413816ff", "id": "gen/351", "verdict": "ok"}
+{"cbor": "a1a183a115414ff641bd415d15", "id": "gen/352", "verdict": "ok"}
+{"cbor": "bfbf9fbf2020f6ffff20ff07a2a1f59f13f612ff9fff9f9f06ff41d1ffbfd8184163bf412d417220ff00f6ffbfd901020a20ff110ff5bfffff", "id": "gen/353", "verdict": "DeserialiseFailure 7 \"unexpected break\""}
+{"cbor": "d8189ff6a1a2f5418941671212f5ff", "id": "gen/354", "verdict": "ok"}
+{"cbor": "41ad", "id": "gen/355", "verdict": "ok"}
+{"cbor": "4129", "id": "gen/356", "verdict": "ok"}
+{"cbor": "d9010220", "id": "gen/357", "verdict": "ok"}
+{"cbor": "81c141e8", "id": "gen/358", "verdict": "ok"}
+{"cbor": "a241ccd81841bdf6bfbfffff", "id": "gen/359", "verdict": "DeserialiseFailure 11 \"unexpected break\""}
+{"cbor": "a141eaf5", "id": "gen/360", "verdict": "ok"}
+{"cbor": "bff6d818bfffa2bff54197ffbfd8184186a2411af6f6413cf6bf411741c7ffbff5f50f411dff08f6ffbfa1416ff5f6ff9f41004161bf1241e70041a9ffffbf04ff20d90102bfbfff41794157bf419020144190415ef6ffd90102f6ff4128c19ff5d81802a0ffff", "id": "gen/361", "verdict": "DeserialiseFailure 40 \"unexpected break\""}
+{"cbor": "bff603bfffbf81bffff5a1138341ddf520830505419341348041cc139fffff0dff", "id": "gen/362", "verdict": "DeserialiseFailure 30 \"unexpected break\""}
+{"cbor": "4103", "id": "gen/363", "verdict": "ok"}
+{"cbor": "4196", "id": "gen/364", "verdict": "ok"}
+{"cbor": "c120", "id": "gen/365", "verdict": "ok"}
+{"cbor": "8211bf9f9fffffbfbf02f60d2013140720fff6d901024144d818f5c10a415ff6ff41529f4117a20cf6034173ffff", "id": "gen/366", "verdict": "DeserialiseFailure 32 \"unexpected break\""}
+{"cbor": "41da", "id": "gen/367", "verdict": "ok"}
+{"cbor": "41f1", "id": "gen/368", "verdict": "ok"}
+{"cbor": "d818d818f6", "id": "gen/369", "verdict": "ok"}
+{"cbor": "9fc1a0ff", "id": "gen/370", "verdict": "ok"}
+{"cbor": "bf2041aaf6bfc1c1144134a0a0bfff0d10d901020ba0ffc1d818bf41614196ffbfa1d9010241fda10720c182004160a0c104ffff", "id": "gen/371", "verdict": "DeserialiseFailure 22 \"unexpected break\""}
+{"cbor": "bfa1a0bfbf17201341db1410ff9fff414541c3a2f613124148ff0fbfd90102a10541bebf179f09ff41dd4157bf061710f6ff83f5419709a020f6ffff9fbfbff61141391241404167ff9f20ffd9010220c10bf5d81820d8180920bff6415c0904ffffbfd81841dfbf0ef541852041a84120ff411d9ffff69f0f0c41c7ffffffbf06ffbf08bff5ff9f13ffa11513bf20a08082f520bf10413e414100417a4127ffd81815bf418b41e901fff6ffffff", "id": "gen/372", "verdict": "DeserialiseFailure 25 \"unexpected break\""}
+{"cbor": "bf9fbfffff418fff", "id": "gen/373", "verdict": "ok"}
+{"cbor": "83bf09f6bfd90102412000ffbf0dbf410b411bf50df641e812415dffffff4130bfbf41b1bf41f414f6f5f541b615414541ddffbf2041024123f60a415a0a20ffa2f6f6f605f64148bf416e41e341dbffffc1418aff", "id": "gen/374", "verdict": "DeserialiseFailure 50 \"unexpected break\""}
+{"cbor": "a2418cbfbf411206148205f602ffbfa1134176f6a120f5a0bf41cc050f15ffa241ce20050cffbf10bf12f6ffa00bbf20ffa241400cf603bf0741f4f620ff8216f5f6ff019f4125ffbfa1200ac141e601bf410af5ff02bf124129202041ec0effffd818a141be4155d90102f5ffbf4105ffbf839f41df0f00ffd90102f602a041b980d8184141d90102bfff03a2bf418a20ff9ff64165ffbf411910154130f50af5ffbfffbfa20e040bf6bf413c2020110811ffffff", "id": "gen/375", "verdict": "DeserialiseFailure 13 \"unexpected break\""}
+{"cbor": "bf16a2bf069f0affbf13120f03f50a020fffbf411d052041381010ffffbfbf090820f6f6090df5ffbff6418ff54140f6f5417807ffbfffbf2008ff412dbf410e11f641b6ffffa1bf41fa0907ffd8184128bfbff641574129f641bff6fff5019fffbff6ffa21641bb41eb20418ebf1220f6ffd81816ffbfffbf4142bfa1f6f5f6bf15412312f54103ffffc1c1413b20bfffbfbf416300416b0741c10e41b120f5fff6a0bff5062041a2000bffffa2c120bf010f41f5f50f20ffbf06411820417000410ffff54102ffbf8241a44104bf41239f410dffd9010241ff024171c109ffffbfffff", "id": "gen/376", "verdict": "DeserialiseFailure 76 \"unexpected break\""}
+{"cbor": "c104", "id": "gen/377", "verdict": "ok"}
+{"cbor": "bfd81805069fd818d8184169ff0fc1d90102c1f5417741d5414ff6ff", "id": "gen/378", "verdict": "DeserialiseFailure 27 \"unexpected break\""}
+{"cbor": "41fb", "id": "gen/379", "verdict": "ok"}
+{"cbor": "d90102d818bf82010d41e3bf20ffff", "id": "gen/380", "verdict": "DeserialiseFailure 13 \"unexpected break\""}
+{"cbor": "81d818a19f064157ffd818f6", "id": "gen/381", "verdict": "ok"}
+{"cbor": "a120d818bf41ee9ff5ffbf41f105f5ff20c112d901020807411eff", "id": "gen/382", "verdict": "DeserialiseFailure 15 \"unexpected break\""}
+{"cbor": "a2bf804113a29f41950bff20c10a0c41c120bfbfffbf41bc41fc14f64118202020ffbf03f541141441c541baff4149ffa0a1bf130f0d01014113f60bff9fff4178ffbf416512ff41b79fbff59fff030004ff4152418aff", "id": "gen/383", "verdict": "DeserialiseFailure 65 \"unexpected break\""}
+{"cbor": "bf8315a102bf41bfff41fcbffff6c116ff", "id": "gen/384", "verdict": "DeserialiseFailure 8 \"unexpected break\""}
+{"cbor": "bf110e80bff5d9010215a080820e07bf41309fff03d90102f6d9010241b0a214120a13bf0802f64124415c20f516ffbff50b06f5416a417dffffbfd9010211f6a0415cbff641690c41fdf541aa2009ff20bf0b20414e0c200affffff9f9f9ff502fffffff5f5ff", "id": "gen/385", "verdict": "DeserialiseFailure 90 \"unexpected break\""}
+{"cbor": "9fbf06ffff", "id": "gen/386", "verdict": "DeserialiseFailure 3 \"unexpected break\""}
+{"cbor": "d901029fff", "id": "gen/387", "verdict": "ok"}
+{"cbor": "83a2bf08f5ffbf8109f50741daffc1bf41731113416bf513410c4186f6ff83a0bff5415541b7ffbfffbfbf10bfff20411cffa0bfd901024149d9010241a4f606ffc1f60e829ffff6ff41cb", "id": "gen/388", "verdict": "DeserialiseFailure 29 \"unexpected break\""}
+{"cbor": "bfbf80a2c141ed05bf05418f0241d3f6f6f641effff5bf01bfff416dc1f5ffc1a2f604f641f9f69fd9010200d81806ffff81c1d818f5bf04f5ffbfbf0c41c1ffffbfa2a2413ef6f5209fff41fb8120c1bff5f541370341b5f6fff520f5d90102bfffffa1bf41aaf5c11215ffd818c10e82bfc1f541a29f10ffd818418cc14117d90102f6bf0741b120415541d20a00ff41e2ff412bff", "id": "gen/389", "verdict": "DeserialiseFailure 64 \"unexpected break\""}
+{"cbor": "d818a29f20bf41baf60602ffbf070bffffa2bfffc10fc14113a100f6a0bfa0c10a9f4119ffd818413013f60eff", "id": "gen/390", "verdict": "DeserialiseFailure 44 \"unexpected break\""}
+{"cbor": "bf9ff5bfa0bffff541f3bf0d0241ef4104f54122ffffff10ff", "id": "gen/391", "verdict": "DeserialiseFailure 21 \"unexpected break\""}
+{"cbor": "a21141ff41919f83a10716a20f419df641ddbf0741f9412b14ffa241f1bf41faf6ff41bbd9010241d6ff", "id": "gen/392", "verdict": "ok"}
+{"cbor": "d81820", "id": "gen/393", "verdict": "ok"}
+{"cbor": "a2f5f5d90102bfbff5414641ceffa0ffbf83f5a120200ca0ff", "id": "gen/394", "verdict": "DeserialiseFailure 13 \"unexpected break\""}
+{"cbor": "bfbfd90102d90102414d9fff9fff41be81d901024131838310200d17bf0a0effd901028017ff9fbfd8180ea0bff6202020fff54195bf41f2ffbf0411f5417c05ffffbf9f0effbf4135f541621620ffffff20bfbf9ff6f5ffbf10413711415520110308ff0cbfff0c9f4194ffffa000c1d81841d1bfbf20201041ec011041c3ff8120a041ddbff6419e41b011f5202005ffd81841ecffffbf0cbfff9fc10fffd81808f6413782bf41c5f641f4415cffc1410981a20d2041874102ffbfbfbf1341984153ffd8180bff41f49f200afffff58141894122ff", "id": "gen/395", "verdict": "DeserialiseFailure 56 \"unexpected break\""}
+{"cbor": "9f415dff", "id": "gen/396", "verdict": "ok"}
+{"cbor": "bfa2bfff419582d9010241c841a5bfffbff5a24137f5a0412da28020c120411a0fffff", "id": "gen/397", "verdict": "ok"}
+{"cbor": "bff641fd410fff", "id": "gen/398", "verdict": "DeserialiseFailure 6 \"unexpected break\""}
+{"cbor": "4116", "id": "gen/399", "verdict": "ok"}

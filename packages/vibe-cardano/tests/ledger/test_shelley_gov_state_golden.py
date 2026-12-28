@@ -37,8 +37,6 @@ PPARAMS = {
 
 def _raw_gov_state(era: str) -> bytes:
     path = DISK / f"LedgerState_{era}"
-    if not path.exists():
-        pytest.skip("vendor/ouroboros-consensus not checked out")
     st = sd.decode_disk_ledger_state(path.read_bytes()).current.current_state
     gov = st.shelley_ledger_state.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
     assert isinstance(gov, UndecodedGovState)

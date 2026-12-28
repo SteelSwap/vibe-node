@@ -30,6 +30,7 @@ unchanged, so `oracle_sample.jsonl` stands.
 |---|---|---|
 | `summary.json` | `python -m vibe.tools.oracle.preview_history` | per era and in total: vibe's walk (counters, failures, the check counts, SHA-256 of the block listing, of the per-block rows and of the TxIds) and db-analyser 11.2.4's over the same chunks (image `vibe-devnet-init:11.2.4`, its ID recorded) |
 | `summary.json`, `protocol_versions` | the same | the same rows split by the major of the protocol version each header announces (6 to 12); db-analyser's rows are bucketed with the walk's `blockNo` to major map, and a block the walk did not decode lands in `unknown` |
+| `summary.meta.json` | the same | the provenance record the evidence gate reads (M7.0.15b): the db-analyser and oracle image IDs copied from `summary.json`, covering it |
 | `oracle_sample.jsonl` | the same, with `--oracle-sample` | the pinned e4 ledger oracle's answer (`decode`, kind `tx`) for 10,390 sampled transactions: TxId, verdict, and whether its re-encoding is the transaction's bytes (per header major: 6 of 7, 4,410 of 8, 1,861 of 9, 2,593 of 10, 1,424 of 11, 96 of 12) |
 | `oracle_sample.meta.json` | the same | the oracle image and ID, the sampling policy, the rows per major and the row format |
 | `deep_metadata_txs.oracle.jsonl` | the e4 oracle (`decode`, kind `tx`) over the deep-metadata transaction of each of the two blocks, rebuilt as `[body, wits, flag, aux]` | the transaction's bytes and Haskell's verdict, TxId and re-encoding check (`test_deep_metadata_transaction_decodes_as_haskells`) |

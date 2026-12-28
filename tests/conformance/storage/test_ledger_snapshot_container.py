@@ -87,9 +87,6 @@ CONFIG = ROOT / "env/configuration.yaml"
 CHILD = REPO / "packages/vibe-cardano/tests/storage/ledger_db_snapshots/snapshot_sigkill_child.py"
 CHUNK = sn.DEFAULT_CHUNK_SIZE
 
-if not SRC.is_dir():
-    pytest.skip("m7.0.10 ledger snapshot vectors not present", allow_module_level=True)
-
 _CHAIN = json.loads((ROOT / "chain.json").read_text())
 TIP = RealPoint(_CHAIN["tip_slot"], bytes.fromhex(_CHAIN["tip_hash"]))
 CODECS = {"opaque": sn.opaque_codec(lambda _st: TIP), "cardano": cardano_snapshot_codec()}

@@ -1,0 +1,11 @@
+{
+  "what": "Copies of infra/devnet/lib/host-run.sh and infra/devnet/devnet-run as main had them before the short slot (m7.0.6), which other branches ship for weeks; test_devnet_lock.py runs the new lock against them. vibe-node's own scripts, not Haskell output",
+  "producer": "vibe-node",
+  "commit": "7ed5554bc308f0f12de2d86ac1b06bdae28f51a0",
+  "recorded_by": "M7.0.6b: commit 0cb0d7c3",
+  "git_blobs": {
+    "host-run.m7.0.6.sh": "7891e51252b66534c4e175cd389a8fcdcd267215",
+    "devnet-run.m7.0.6": "fff3a4f42f0d74fec1ae63d760d9a9425eb60106"
+  },
+  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py)"
+}

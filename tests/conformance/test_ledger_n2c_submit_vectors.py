@@ -34,9 +34,11 @@ What Haskell does (paths under vendor/):
   (byte-identical to the oracle's ``err_cbor``).
 
 The first tests check the frozen file is what both Haskell sources said and
-that every frame is the Haskell encoding. The last one runs vibe's N2C
-LocalTxSubmission codec on the same frames; it is a strict-xfail entry in
-``tests/conformance/divergences/n2c.toml`` owned by m7.8.10.
+that every frame is the Haskell encoding. The last one runs the codec the
+node runs on mini-protocol 6 (``node_codec_local_tx_submission``, m7.8.10b) on
+the same frames; its ``GenTx`` decoder is plan module m7.1.13's, a stub until
+then, so the test is a strict-xfail entry in
+``tests/conformance/divergences/n2c.toml`` owned by m7.1.13.
 """
 
 from __future__ import annotations
@@ -298,25 +300,38 @@ def test_every_oracle_meta_records_a_pinned_image(meta: Path) -> None:
 
 
 def test_vibe_n2c_codec_reads_the_frames_like_haskell() -> None:
-    """The vibe LocalTxSubmission codec decodes exactly the frames the node decoded.
+    """The codec the node runs on mini-protocol 6 decodes exactly the frames the node decoded.
 
-    A frame the node accepted or rejected must decode to ``MsgSubmitTx`` with
-    the row's transaction bytes; a frame whose GenTx Haskell cannot decode
-    must be a codec error (which ends the connection), never a message.
+    ``node_ledger.node_codec_local_tx_submission()`` is ``cTxSubmissionCodec``
+    (ouroboros-consensus-diffusion Ouroboros/Consensus/Network/NodeToClient.hs:209-213)
+    with the production ``GenTx`` decoder (``serialization.gentx``, m7.1.13). In
+    ``StIdle``: a frame whose GenTx Haskell could not decode must be a codec
+    error (the connection closes), never a message; every other frame must be
+    ``MsgSubmitTx`` whose GenTx re-encodes to the bytes sent and whose
+    ``GenTxId`` is the row's (``[6, h'txid']``, the shape of the N2C golden
+    ``GenTxId_Conway``).
     """
-    from vibe.cardano.network.local_txsubmission_protocol import (
-        LocalTxSubmissionCodec,
-        LtsMsgSubmitTx,
-    )
+    from vibe.cardano.mempool.node_ledger import node_codec_local_tx_submission
+    from vibe.cardano.network.node_to_client.local_tx_submission import type as lts
+    from vibe.cardano.serialization import gentx
     from vibe.core.protocols.codec import CodecError
 
-    codec = LocalTxSubmissionCodec()
+    golden_id = (
+        REPO / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano"
+        "/QueryVersion3/CardanoNodeToClientVersion19/GenTxId_Conway"
+    )
+    if golden_id.is_file():
+        assert golden_id.read_bytes()[:4] == b"\x82\x06\x58\x20"
+    codec = node_codec_local_tx_submission()
     for r in ROWS:
         frame = bytes.fromhex(r["sent_hex"])
         if r["node"]["outcome"] == "connection_closed":
             with pytest.raises(CodecError):
-                codec.decode(frame)
+                codec.decode(lts.StIdle, frame)
         else:
-            msg = codec.decode(frame)
-            assert isinstance(msg, LtsMsgSubmitTx), r["label"]
-            assert msg.tx_bytes == bytes.fromhex(r["cbor"]), r["label"]
+            msg, rest = codec.decode(lts.StIdle, frame)
+            assert rest == b"", r["label"]
+            assert isinstance(msg, lts.MsgSubmitTx), r["label"]
+            assert gentx.encode_gentx(msg.tx) == frame[2:], r["label"]
+            txid = gentx.encode_gentxid(gentx.gentx_id(msg.tx))
+            assert txid == b"\x82\x06\x58\x20" + bytes.fromhex(r["txid"]), r["label"]

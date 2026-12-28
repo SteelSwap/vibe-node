@@ -62,5 +62,13 @@
   ]
  },
  "traces_sha256": "c232db4b41e78cbf65db262b3fb6c7a443c050af22383b7f395ea894663a6d40",
- "capture": "infra/ledger-oracle/n2n-server-traces/capture.sh capture"
+ "capture": "infra/ledger-oracle/n2n-server-traces/capture.sh capture",
+ "covers": [
+  "immutable/00000.chunk",
+  "immutable/00000.primary",
+  "immutable/00000.secondary",
+  "immutable/00001.chunk",
+  "immutable/00001.primary",
+  "immutable/00001.secondary"
+ ]
 }

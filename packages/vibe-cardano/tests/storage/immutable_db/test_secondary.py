@@ -12,6 +12,8 @@ Verification (module M7.2.1):
 * Haskell's golden disk blocks put the header at offset 3 in every era
   (2-byte ``[tag,`` envelope + the block's list head), and Byron hashes
   ``[tag, header]``.
+* in preprod chunk ``00000`` the genesis EBB's entry decodes as an
+  ``EpochNo`` and maps to relative slot 0 (STOR-IV-16).
 """
 
 from __future__ import annotations
@@ -25,11 +27,13 @@ import pytest
 
 from vibe.cardano.storage.fs.api import FsError, FsErrorType, MountPoint
 from vibe.cardano.storage.fs.io import io_has_fs
-from vibe.cardano.storage.immutable_db import secondary
+from vibe.cardano.storage.immutable_db import primary, secondary
 from vibe.cardano.storage.immutable_db.api import InvalidFileError
 from vibe.cardano.storage.immutable_db.chunks import (
+    cardano_chunk_info,
     chunk_index_of_slot,
     chunk_slot_for_block_or_ebb,
+    chunk_slot_for_boundary_block,
     chunk_slot_for_regular_block,
     relative_slot_is_ebb,
     simple_chunk_info,
@@ -219,7 +223,7 @@ def test_golden_byron_header_hash_covers_the_tag_envelope() -> None:
 
 
 # ---------------------------------------------------------------------------
-# EBB entries (preview has none: synthetic entries over Haskell's geometry)
+# EBB entries (synthetic ones over Haskell's geometry, then preprod's genesis EBB)
 # ---------------------------------------------------------------------------
 
 
@@ -243,6 +247,34 @@ def test_ebb_entry_round_trips_as_epoch_and_maps_to_relative_slot_0() -> None:
     assert reg_slot.chunk_relative.index == 1
     assert ebb_slot < reg_slot
     assert chunk_slot_for_regular_block(ci, 7 * 21600) == reg_slot
+
+
+def test_preprod_chunk_0_ebb_entry_is_an_epoch_at_relative_slot_0() -> None:
+    """Preprod chunk ``00000`` as cardano-node 11.2.4 wrote it starts with the
+    genesis EBB: read as Validation.hs:395 reads it (``readAllEntries ... IsEBB``),
+    its entry's ``blockOrEBB`` is ``EBB (EpochNo 0)`` and every later entry is
+    a slot; ``chunkSlotForBoundaryBlock`` (Layout.hs:206-214) maps it to
+    relative slot 0 of chunk 0, which Haskell's primary index fills with that
+    entry (offsets 0 and 56).
+    """
+    imm = FIXTURE_DIR.parents[1] / "preprod/immutable"
+    raw = (imm / "00000.secondary").read_bytes()
+    size = len((imm / "00000.chunk").read_bytes())
+    got = [
+        w.without_block_size for w in secondary.read_all_entries_in(raw, 0, 0, NEVER, size, True)
+    ]
+    assert got[0].block_or_ebb == EBB(0)
+    assert got[1:] and all(isinstance(e.block_or_ebb, Block) for e in got[1:])
+    assert b"".join(secondary.put_entry(e) for e in got) == raw
+
+    ci = cardano_chunk_info(2160)  # preprod's Byron k
+    cs = chunk_slot_for_boundary_block(ci, 0)
+    assert chunk_slot_for_block_or_ebb(ci, got[0].block_or_ebb) == cs
+    assert cs.chunk_index == 0 and cs.chunk_relative.index == 0
+    assert relative_slot_is_ebb(cs.chunk_relative)
+    index = primary.decode(0, (imm / "00000.primary").read_bytes())
+    assert primary.offset_of_slot(index, cs.chunk_relative) == 0
+    assert primary.size_of_slot(index, cs.chunk_relative) == ENTRY_SIZE
 
 
 # ---------------------------------------------------------------------------

@@ -131,6 +131,8 @@ def main(argv: list[str] | None = None) -> int:
             }
             for c in cases
         ],
+        # The files this record vouches for, by path (the evidence gate, m7.0.15b).
+        "covers": sorted(f"{name}/{f}" for name, files in got.items() for f in files),
     }
     META.write_text(json.dumps(meta, indent=2) + "\n")
     print(f"froze {len(got)} cases into {VECTORS.relative_to(REPO)}")

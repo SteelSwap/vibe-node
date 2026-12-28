@@ -91,6 +91,7 @@ from vibe.cardano.consensus.ledger.extended import (
     read_ext_ledger_state,
 )
 from vibe.cardano.consensus.ledger.tables import InMemoryUTxOTables
+from vibe.cardano.network.block import Origin, Point
 from vibe.cardano.storage.ledger_db.snapshots import (
     SNAPSHOT_ENCODING_VERSION1,
     InvalidSnapshotStart,
@@ -307,7 +308,9 @@ def cardano_snapshot_get_tip(st: CardanoExtLedgerState) -> RealPoint | None:
     """``pointToWithOriginRealPoint . castPoint . getTip``: ``None`` at ``Origin``.
 
     ``getTip`` of an ``ExtLedgerState`` is its ledger state's, the tip era's
-    ``getTip`` with the hash kept as raw bytes (``OneEraHash``).
+    ``getTip`` with the hash kept as raw bytes (``OneEraHash``). ``Origin`` is
+    matched by type, so a tip of any other shape raises instead of reading as
+    ``Origin``.
 
     Haskell: ``implTakeSnapshot``/``loadSnapshot`` (V2/InMemory.hs:195-200,
     :248-252); ``GetTip (ExtLedgerState blk)`` (Ledger/Extended.hs:164-165) over
@@ -316,10 +319,11 @@ def cardano_snapshot_get_tip(st: CardanoExtLedgerState) -> RealPoint | None:
     from vibe.cardano.storage.ledger_db.ext_ledger import ext_get_tip
 
     pt = ext_get_tip(st)
-    slot = getattr(pt, "slot", None)
-    if slot is None:
+    if isinstance(pt, Origin):
         return None
-    return RealPoint(slot, pt.hash)  # type: ignore[union-attr]
+    if not isinstance(pt, Point):
+        raise TypeError(f"getTip returned {pt!r}, neither Origin nor a block point")
+    return RealPoint(pt.slot, pt.hash)
 
 
 def _decode_tables(st: CardanoExtLedgerState, d: Decoder) -> dict[TxIn, CompactTxOut]:
