@@ -48,6 +48,7 @@ import os
 import re
 import sys
 import time
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 
@@ -55,7 +56,6 @@ import cbor2
 import pytest
 
 from vibe.cardano.core_types import TxIn, TxOut
-from vibe.cardano.ledger.core import _aeson
 from vibe.cardano.ledger.core.plutus.cost_models import encode_lang_views, get_language_view
 from vibe.cardano.ledger.core.plutus.evaluate import (
     CollectErrors,
@@ -128,16 +128,28 @@ def _one(records: list[dict], kind: str, **match: object) -> dict:
     return found[0]
 
 
+def _exact(v: object) -> object:
+    """``v`` with every float as the ``Decimal`` of its shortest text (``repr``)."""
+    if isinstance(v, float):
+        return Decimal(repr(v))
+    if isinstance(v, dict):
+        return {k: _exact(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_exact(x) for x in v]
+    return v
+
+
 def _pp(record: dict) -> ConwayPParams:
     """The record's ``query protocol-parameters`` JSON, read as aeson reads it.
 
-    The runner and the freezer hold its numbers as Python floats. ``from_json`` takes
-    a ``Scientific`` (``_aeson.loads``: ``int`` or exact ``Decimal``), so the record
-    is re-read from its JSON text. That is exact here: ``repr`` of a float is the
-    shortest text that reads back to it, and every non-integral parameter
-    ``cardano-cli`` prints has far fewer than 15 significant digits.
+    The runner and the freezer hold its numbers as Python floats; ``from_json`` takes
+    a ``Scientific`` (``int`` or exact ``Decimal``, as ``_aeson.loads`` gives). Each
+    float becomes the ``Decimal`` of its ``repr``. That is exact here: ``repr`` is the
+    shortest text that reads back to the float, and every non-integral parameter
+    ``cardano-cli`` prints has far fewer than 15 significant digits, so the two texts
+    name one number.
     """
-    return ConwayPParams.from_json(_aeson.loads(json.dumps(record["pparams"])))
+    return ConwayPParams.from_json(_exact(record["pparams"]))
 
 
 # --- CBOR spans (the bytes as the node saw them) --------------------------------------
