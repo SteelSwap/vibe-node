@@ -2286,12 +2286,24 @@ class Watcher[A, FP]:
 
 
 def _run_watcher[A, FP](watcher: Watcher[A, FP]) -> NoReturn:
-    """``runWatcher`` (STM.hs:124-151) with ``blockUntilChanged`` (STM.hs:47-56)."""
-    from vibe.core.stm import RetryTransaction, atomically
+    """``runWatcher`` (STM.hs:124-151) with ``blockUntilChanged`` (STM.hs:47-56).
+
+    Both reads wait as GHC's ``atomically`` does, without bound
+    (:data:`vibe.core.stm.BLOCKING`): the first read for ``wInitial = Nothing``
+    (``a <- atomically getA``, STM.hs:132-136) may ``retry`` too, as
+    ``ledgerDbTaskWatcher``'s ``blockUntilJust`` does while the trigger is
+    ``Origin`` (Background.hs:331-335). :func:`atomically`'s default of 1000
+    attempts would end the watcher with ``RuntimeError`` after 1000 commits
+    anywhere, since every commit wakes every retrying transaction. It would
+    also end it after about 1000 s with no commits at all: a blocked
+    ``retry`` re-checks every second (``_retry_cond.wait(timeout=1.0)``) and
+    :func:`atomically` counts each re-check as an attempt.
+    """
+    from vibe.core.stm import BLOCKING, RetryTransaction, atomically
 
     fingerprint = watcher.w_fingerprint
     if watcher.w_initial is None:
-        a = atomically(watcher.w_reader)
+        a = atomically(watcher.w_reader, max_retries=BLOCKING)
         watcher.w_notify(a)
         fp = fingerprint(a)
     else:
@@ -2305,8 +2317,7 @@ def _run_watcher[A, FP](watcher: Watcher[A, FP]) -> NoReturn:
                 raise RetryTransaction
             return a, new_fp
 
-        # STM's retry blocks without bound; atomically's default stops at 1000.
-        a, fp = atomically(block_until_changed, max_retries=sys.maxsize)
+        a, fp = atomically(block_until_changed, max_retries=BLOCKING)
         watcher.w_notify(a)
 
 

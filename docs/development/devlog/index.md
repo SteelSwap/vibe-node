@@ -8,6 +8,9 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-28 — A watcher's first read waits like Haskell's](2026-12-28-m7-8-16e-watcher-first-read.md)** (M7.8.16e, VNODE-660)
+    - `runWatcher`'s first read for `wInitial = Nothing` no longer gives up after 1000 wake-ups; the ChainDB's LedgerDB watcher starts from `Nothing`, as Haskell's
+    - 1,100 wakes of the first read pass, and kill the watcher on the old code
 - **[2026-12-28 — The whole UTxO, a chunk at a time, off the event loop](2026-12-28-m7-8-13c-lsq-traverse-worker.md)** (M7.8.13c, VNODE-556)
     - `GetUTxOWhole`, `GetUTxOByAddress` and `GetCBOR` of either: Haskell's range-read loop through the forker, `anachrony` for an earlier era
     - Answered in a worker thread of the run's registry; the worker ends before the forker closes when the connection drops
