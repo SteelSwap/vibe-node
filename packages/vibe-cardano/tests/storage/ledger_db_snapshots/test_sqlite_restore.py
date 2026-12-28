@@ -370,25 +370,22 @@ inside the Conway gov state's pulser (``psDRepState``; the gov state spans bytes
 """
 
 
-def test_a_bad_set_tag_in_the_gov_state_fails_the_store_restore_only(tmp_path: Path) -> None:
-    """Known in-memory laxity, pinned: the two restores differ inside the Conway gov state.
-
-    Haskell decodes the gov state structurally, and ``drepDelegs`` is a set read with
-    ``allowTag 258`` (cardano-ledger-binary ``Decoding/Decoder.hs:1338-1345``,
-    ``decodeSetLikeEnforceNoDuplicates`` :1057-1074), so tag 259 there is a decoder
-    failure, ``ReadSnapshotFailed``. The store restore decodes ``psDRepState`` into the
-    store (``dec_gov_state_into_store``) and fails the same way. ``load_snapshot`` keeps
-    the whole gov state as one undecoded term (``UndecodedGovState``), so it loads: the
-    held milestones row on typing the Conway gov state at load. When that row lands, the
-    in-memory answer becomes ``ReadSnapshotFailed`` too and this test must change.
-    """
+def _tag_259_state() -> bytes:
+    """``STATE`` with the ``drepDelegs`` set tagged 259 instead of 258: well-formed CBOR."""
     i = DREP_DELEGS_TAG
     # [expiry 1000, SNothing, deposit 1000000, tag 258 [KeyHash credential]]
     assert STATE[i - 10 : i + 8] == bytes.fromhex("841903e8801a000f4240d90102818200581c")
-    state = STATE[: i + 2] + b"\x03" + STATE[i + 3 :]  # tag 259: still well-formed CBOR
-    ledger = _write(tmp_path, state, TABLES)
-    loaded = _in_memory(ledger, _ds(SOURCE))
-    assert isinstance(loaded, sn.LoadedSnapshot), loaded
+    return STATE[: i + 2] + b"\x03" + STATE[i + 3 :]
+
+
+def test_a_bad_set_tag_in_the_gov_state_fails_the_store_restore(tmp_path: Path) -> None:
+    """Haskell decodes the Conway gov state structurally, and ``drepDelegs`` is a set read
+    with ``allowTag 258`` (cardano-ledger-binary ``Decoding/Decoder.hs:1338-1345``,
+    ``decodeSetLikeEnforceNoDuplicates`` :1057-1074), so tag 259 there is a decoder failure,
+    ``ReadSnapshotFailed`` with Haskell's text. The store restore decodes ``psDRepState``
+    into the store (``dec_gov_state_into_store``) and fails the same way, the store untouched.
+    """
+    ledger = _write(tmp_path, _tag_259_state(), TABLES)
     with StateStore.open(ledger) as store:
         held = _restore(ledger, _ds(OTHER), store)
         assert isinstance(held, RestoredSnapshot)
@@ -399,6 +396,20 @@ def test_a_bad_set_tag_in_the_gov_state_fails_the_store_restore_only(tmp_path: P
         assert "Expecteg tag 258 but got tag 259" in got.error.reason
         assert _store_view(store) == before
         assert not Path(f"{store.path}{STAGING_SUFFIX}").exists()
+
+
+def test_a_bad_set_tag_in_the_gov_state_fails_the_in_memory_load(tmp_path: Path) -> None:
+    """Haskell's answer for the in-memory restore too: ``ReadSnapshotFailed`` (see above).
+
+    A registered divergence (``tests/conformance/divergences/chaindb.toml``, EPOCH-10):
+    ``load_snapshot`` keeps the whole Conway gov state as one undecoded term
+    (``UndecodedGovState``), so a malformed set inside it loads. Typing the gov state at
+    load is M7.4.3's held milestones row (gated to C2); it turns this test green.
+    """
+    ledger = _write(tmp_path, _tag_259_state(), TABLES)
+    got = _in_memory(ledger, _ds(SOURCE))
+    assert isinstance(got, InitFailureRead) and isinstance(got.error, ReadSnapshotFailed), got
+    assert "Expecteg tag 258 but got tag 259" in got.error.reason
 
 
 def test_metadata_failures_are_the_in_memory_ones(tmp_path: Path) -> None:

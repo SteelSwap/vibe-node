@@ -401,10 +401,11 @@ Conway gov state: with a store the `state` decoder checks its record headers and
 its pulser's `psDRepState` into the store, as Haskell decodes the whole `ConwayGovState`,
 while `load_snapshot` keeps it as one undecoded term. So a `drepDelegs` set tagged 259
 (well-formed CBOR) is `ReadSnapshotFailed` from the store restore, as from Haskell's
-`allowTag 258`, and loads in memory (pinned by
-`test_a_bad_set_tag_in_the_gov_state_fails_the_store_restore_only`); damage there that
-both refuse can carry a different offset and text. The in-memory laxity waits for the held
-row on typing the Conway gov state at load. Not here: the store backend's
+`allowTag 258`, and loads in memory: a Haskell disagreement of `load_snapshot`,
+registered as a strict-xfail divergence (`chaindb.toml`, EPOCH-10,
+`test_a_bad_set_tag_in_the_gov_state_fails_the_in_memory_load`, owner M7.4.3, whose typing
+of the gov state at load is held to C2). Damage there that both refuse can carry a
+different offset and text. Not here: the store backend's
 `openStateRefFromSnapshot` and `snapshotManager` need the layered table handle, so
 `initialize` still restores through the in-memory backend until then
 ([storage gap](../../specs/gaps/storage.md#storage-ledgerdb-the-sqlite-store-backend-restores-a-snapshot-but-initialize-does-not-use-it-yet)).

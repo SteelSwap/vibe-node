@@ -73,9 +73,10 @@ loads in memory and is ``ReadSnapshotFailed`` here, as in Haskell
 (``allowTag``, cardano-ledger-binary ``Decoding/Decoder.hs:1338-1345``); and
 damage inside the gov state that both paths refuse can be reported at a
 different offset with a different text. Every other damage case tested
-(``test_sqlite_restore.py``) answers exactly as ``load_snapshot``; the
-in-memory laxity waits for the held milestones row on typing the Conway gov
-state at load.
+(``test_sqlite_restore.py``) answers exactly as ``load_snapshot``. The
+in-memory path's acceptance is a Haskell disagreement, registered as a
+strict-xfail divergence (``tests/conformance/divergences/chaindb.toml``,
+EPOCH-10, owner M7.4.3: typing the gov state at load, held to C2).
 
 What is not here: the layered table handle that would put this store under
 the LedgerDB (``Resources.open_state_ref_from_snapshot`` and
