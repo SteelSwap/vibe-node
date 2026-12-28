@@ -699,7 +699,7 @@ def test_a_hung_checkpoint_section_warns_once_per_stall_after_the_ceiling(
 
 
 def test_a_long_but_progressing_checkpoint_section_never_warns(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ram_store_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A section longer than the ceiling whose passes keep progressing: no warning.
 
@@ -731,7 +731,7 @@ def test_a_long_but_progressing_checkpoint_section_never_warns(
 
     monkeypatch.setattr(store_mod, "_wal_checkpoint", slow)
     rng = random.Random(277)
-    store = box["store"] = StateStore.open(tmp_path)
+    store = box["store"] = StateStore.open(ram_store_dir)
     try:
         with with_registry() as rr:
             rr.fork_linked_thread("ledgerdb-maintenance", lambda: store.run_maintenance(poll=0.05))

@@ -304,7 +304,7 @@ def test_a_close_interrupted_while_it_waits_for_a_step_is_finished_by_the_next(
 @pytest.mark.timeout(300)
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_a_linked_failure_at_any_point_of_a_store_lock_never_strands_it(
-    tmp_path: Path, seed: int
+    ram_store_dir: Path, seed: int
 ) -> None:
     """The acceptance of question 39: 150 runs per seed (``_store_lock_stress.py``).
 
@@ -315,7 +315,7 @@ def test_a_linked_failure_at_any_point_of_a_store_lock_never_strands_it(
     """
     try:
         result = subprocess.run(
-            [sys.executable, str(_PROGRAM), str(seed), "150", str(tmp_path)],
+            [sys.executable, str(_PROGRAM), str(seed), "150", str(ram_store_dir)],
             capture_output=True,
             text=True,
             timeout=280,

@@ -31,8 +31,6 @@ reopen), not reads through it.
 from __future__ import annotations
 
 import shutil
-import tempfile
-from pathlib import Path
 
 import pytest
 from hypothesis import settings
@@ -61,6 +59,7 @@ from vibe.cardano.storage.ledger_db.v2.reference_store import ReferenceTableStor
 from vibe.cardano.storage.ledger_db.v2.sqlite_backend import SqliteTableBackend
 from vibe.cardano.testing.ledger_db_test_block import TestBlockLedger, gen_blocks, genesis
 from vibe.cardano.testing.ledger_db_v2 import open_ledger_db
+from vibe.cardano.testing.ram_dir import make_ram_dir
 from vibe.cardano.testing.store_mirror import MirrorArgs, StoreMirror
 
 pytestmark = pytest.mark.property
@@ -265,7 +264,10 @@ class _SqliteStoreMachine(_ReferenceStoreMachine):
 
     def _new_backend(self):
         if not hasattr(self, "_root"):
-            self._root = Path(tempfile.mkdtemp(prefix="vibe-ldb-sm-"))
+            # a RAM filesystem where there is one: the machine tests the LedgerDB's
+            # semantics, not durability, and each store's open pays an fsync per schema
+            # statement (vibe.cardano.testing.ram_dir, M7.8.16d)
+            self._root = make_ram_dir("vibe-ldb-sm-")
             self._stores: list[StateStore] = []
         store = StateStore.open(self._root / f"store-{len(self._stores)}")
         self._stores.append(store)

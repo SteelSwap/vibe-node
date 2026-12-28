@@ -433,7 +433,7 @@ def _injected_run(
 @pytest.mark.timeout(600)
 @pytest.mark.parametrize("pinned", [False, True])
 def test_an_asynchronous_exception_at_every_point_of_the_loop_leaves_the_store_consistent(
-    tmp_path: Path, pinned: bool
+    ram_store_dir: Path, pinned: bool
 ) -> None:
     """``AsyncCancelled`` at each eval-breaker point of ``run_maintenance`` in turn.
 
@@ -445,7 +445,7 @@ def test_an_asynchronous_exception_at_every_point_of_the_loop_leaves_the_store_c
     """
     rng = random.Random(149 + pinned)
     inj = _Injector()
-    store = StateStore.open(tmp_path)
+    store = StateStore.open(ram_store_dir)
     try:
         m = _seed_map(store, rng)
         k, fired_at = 0, 0
@@ -654,7 +654,7 @@ def test_the_s6_recipe_shuts_down_cleanly(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("finaliser_s", [0.3, 1.5], ids=["inside-the-grace", "past-the-grace"])
 def test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, finaliser_s: float
+    ram_store_dir: Path, monkeypatch: pytest.MonkeyPatch, finaliser_s: float
 ) -> None:
     """Question 41, pinned exactly (superseded by m7.8.16b: the cancel is no longer lost).
 
@@ -689,7 +689,9 @@ def test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close(
     leased: list[sqlite3.Connection] = []
     try:
         with with_registry() as rr:
-            _key, store = rr.allocate(lambda _rid: StateStore.open(tmp_path), StateStore.close)
+            _key, store = rr.allocate(
+                lambda _rid: StateStore.open(ram_store_dir), StateStore.close
+            )
             m = _seed_map(store, rng)
             real_runs, real_release = store._maintenance_runs, store._release_nowait
 
@@ -742,7 +744,7 @@ def test_a_cancel_swallowed_by_a_lease_finaliser_ends_the_loop_at_close(
         other = sqlite3.connect(store.path)
         try:
             assert other.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 1
-            with StateStore.open(tmp_path) as reopened:  # the same process: still pinned
+            with StateStore.open(ram_store_dir) as reopened:  # the same process: still pinned
                 assert reopened.maintenance_pending
                 assert dict(reopened.anchor_map(INSTANT_STAKE).items()) == expected
         finally:
