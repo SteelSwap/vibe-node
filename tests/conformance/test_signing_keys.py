@@ -70,22 +70,28 @@ def is_signing_key(path: str, data: bytes) -> bool:
     )
 
 
-def _tracked() -> list[str]:
+#: Index modes of tracked entries that are not file contents: a submodule's
+#: gitlink and a symbolic link.
+_NOT_CONTENT = ("160000", "120000")
+
+
+def _tracked_files() -> list[str]:
+    """Every tracked regular file, from the index (``git ls-files -s``)."""
     out = subprocess.run(
-        ["git", "ls-files", "-z"], cwd=REPO, check=True, capture_output=True
+        ["git", "ls-files", "-s", "-z"], cwd=REPO, check=True, capture_output=True
     ).stdout
-    return [p for p in out.decode().split("\0") if p]
+    files = []
+    for entry in out.decode().split("\0"):
+        if not entry:
+            continue
+        meta, rel = entry.split("\t", 1)
+        if meta.split()[0] not in _NOT_CONTENT:
+            files.append(rel)
+    return files
 
 
 def _signing_keys() -> set[str]:
-    found = set()
-    for rel in _tracked():
-        path = REPO / rel
-        if not path.is_file() or path.is_symlink():
-            continue  # a submodule gitlink, or a file deleted in the working tree
-        if is_signing_key(rel, path.read_bytes()):
-            found.add(rel)
-    return found
+    return {rel for rel in _tracked_files() if is_signing_key(rel, (REPO / rel).read_bytes())}
 
 
 def test_no_signing_key_outside_the_allowlist() -> None:
