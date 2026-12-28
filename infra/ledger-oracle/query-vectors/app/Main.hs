@@ -6,8 +6,8 @@
 -- | query-vectors: see ../../README.md, "State-query vectors".
 --
 -- Runs cardano-ledger-api 1.15.0.0's own Cardano.Ledger.Api.State.Query
--- functions (and cardano-ledger-shelley 1.20.0.1's PoolRank.percentile') on
--- the requests read from stdin, one request per line, and prints one answer
+-- functions (and cardano-ledger-shelley 1.20.0.1's PoolRank.percentile' and
+-- Shelley.API.Wallet.poolsByTotalStakeFraction) on the requests read from stdin, one request per line, and prints one answer
 -- per line. Nothing here re-implements a query: each line decodes its inputs
 -- with the ledger's DecCBOR at Conway's eraProtVerHigh, calls the library
 -- function and prints the hex of its EncCBOR at the same version.
@@ -19,7 +19,8 @@
 --
 -- An argument is the hex CBOR of the query's argument ("N" is Nothing); the
 -- network argument is 0 (Testnet) or 1 (Mainnet); queryNonMyopicMemberRewards
--- takes maxLovelaceSupply (hex) before its set. A pct answer is the hex bits
+-- takes maxLovelaceSupply (hex) before its set, and poolsByTotalStakeFraction
+-- (GetStakeDistribution2's answer) takes maxLovelaceSupply (hex) alone. A pct answer is the hex bits
 -- of the Double. A failing request answers "ERR <the exception's first line>".
 module Main (main) where
 
@@ -29,6 +30,7 @@ import Cardano.Ledger.Binary (DecCBOR, EncCBOR, decodeFull', serialize')
 import Cardano.Ledger.Conway (ConwayEra)
 import Cardano.Ledger.Core (eraProtVerHigh)
 import Cardano.Ledger.Shelley.LedgerState (NewEpochState)
+import qualified Cardano.Ledger.Shelley.API.Wallet as Wallet
 import Cardano.Ledger.Shelley.PoolRank (Likelihood (..), LogWeight (..), PerformanceEstimate (..), percentile')
 import Cardano.Slotting.EpochInfo (fixedEpochInfo)
 import Cardano.Slotting.Slot (EpochSize (..))
@@ -62,8 +64,8 @@ dec s = either (error . show) id (decodeFull' v (hexBytes s))
 enc :: EncCBOR a => a -> String
 enc = BC.unpack . B16.encode . serialize' v
 
--- | Only maxLovelaceSupply is read (getNonMyopicMemberRewards, Wallet.hs:229);
--- the other fields are fixed placeholders.
+-- | Only maxLovelaceSupply is read (getNonMyopicMemberRewards, Wallet.hs:229;
+-- getTotalStake, Wallet.hs:207); the other fields are fixed placeholders.
 globals :: Integer -> Globals
 globals maxSupply =
   Globals
@@ -112,6 +114,8 @@ answer (q : nesHex : args) =
         ("queryStakePoolDefaultVote", [k]) -> enc (queryStakePoolDefaultVote nes (dec k))
         ("queryNonMyopicMemberRewards", [ms, s]) ->
           enc (queryNonMyopicMemberRewards (globals (hex ms)) nes (dec s))
+        ("poolsByTotalStakeFraction", [ms]) ->
+          enc (Wallet.poolsByTotalStakeFraction (globals (hex ms)) nes)
         ("queryFuturePParams", []) -> enc (queryFuturePParams nes)
         ("queryCurrentEpochNo", []) -> enc (queryCurrentEpochNo nes)
         ("queryChainAccountState", []) -> enc (queryChainAccountState nes)
