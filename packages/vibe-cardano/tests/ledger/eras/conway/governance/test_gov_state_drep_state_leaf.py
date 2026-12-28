@@ -118,7 +118,7 @@ def test_the_leaf_is_the_voting_states_port() -> None:
     empty = _leaf_round_trip(DRepState(0, None, CompactCoin(0), frozenset()))
     assert empty == bytes.fromhex("84008000d9010280")
     # more than 23 delegators: from version 9 ``encodeSet`` is tag 258 and an
-    # indefinite-length list (variableListLenEncoding, Encoder.hs:458-491)
+    # indefinite-length list (variableListLenEncoding, Encoder.hs:458-468)
     many = frozenset(key_hash_obj(bytes([n]) * 28) for n in range(30))
     big = _leaf_round_trip(DRepState(1, None, CompactCoin(1), many))
     assert big[:4] == bytes.fromhex("84018001") and big[4:7] == b"\xd9\x01\x02"

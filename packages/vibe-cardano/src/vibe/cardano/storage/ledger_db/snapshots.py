@@ -981,7 +981,7 @@ def _encode_opaque_tables(_st: object, tables: Mapping[bytes, bytes]) -> bytes:
     """``encodeMap encodeMemPack encodeMemPack`` in key order (``BigEndianTxIn`` order is byte order).
 
     Haskell: Cardano/Ledger.hs:191-211; ``variableMapLenEncoding`` (definite up
-    to 23 entries, cardano-ledger-binary Encoder.hs:436-443).
+    to 23 entries, cardano-ledger-binary Encoder.hs:433-443).
     """
     e = Encoder(_PLAIN_CBOR)
     keys = sorted(tables)

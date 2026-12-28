@@ -39,7 +39,7 @@ Encoders return the bytes the serialization layer's ``Encoder``
 the Conway protocol versions 9-11 (from version 9 sets carry tag 258; maps and
 lists of more than 23 entries are indefinite-length,
 ``variableListLenEncoding``/``variableMapLenEncoding``,
-vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding/Encoder.hs:397-491).
+vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding/Encoder.hs:397-508).
 Map and set entries are written in the key's Haskell ``Ord``; the ``*_key``
 functions give that order for keys that have no Python ordering.
 """
@@ -161,7 +161,7 @@ def enc_list(items: Iterable[bytes]) -> bytes:
 
 
 def enc_seq(xs: Sequence[T], enc: Callable[[T], bytes]) -> bytes:
-    """``encodeSeq``/``encodeStrictSeq`` (Encoder.hs:512-520): variable-length list."""
+    """``encodeSeq``/``encodeStrictSeq`` (Encoder.hs:512-518): variable-length list."""
     return enc_list(enc(x) for x in xs)
 
 

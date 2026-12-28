@@ -7,7 +7,7 @@ m7.0.10b) for values it built itself from JSON or CBOR and wrote with
 vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding.hs:56-57).
 They show what no golden file and no memoised-bytes round trip can: where the
 container encoders switch to indefinite length (``encodeMap``/``encodeList``
-above 23 entries from version 2, Encoding/Encoder.hs:390-491).
+above 23 entries from version 2, Encoding/Encoder.hs:397-508).
 Regenerate with ``python -m vibe.tools.oracle.encode_vectors`` (needs the
 pinned oracle image; ``--check`` compares without writing).
 

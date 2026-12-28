@@ -513,7 +513,7 @@ def encode_tables_with_hint(ledger: HardForkLedgerState, tables: UTxOTables) -> 
     Shelley-based era ``toPlainEncoding (eraProtVerLow @era) (encodeMap
     encodeMemPack encodeMemPack tbs)``: ``encodeMap`` is
     ``variableMapLenEncoding`` from version 2 (definite up to 23 entries,
-    Encoder.hs:397-408, :436-443), streamed from ``tables`` in ``Ord TxIn``
+    Encoder.hs:397-408, :433-443), streamed from ``tables`` in ``Ord TxIn``
     order, each key (a ``BigEndianTxIn``) and value ``encodeMemPack`` (a byte
     string of the packed bytes, Encoding.hs:109-110). Dijkstra as in
     :func:`read_tables_with_hint`.
