@@ -141,6 +141,7 @@ flowchart LR
     G --> G3["EVID-11's retired tests<br/>stay deleted"]
     G --> G5["the tcp lane lists every<br/>tcp-marked test file"]
     G --> G6["no existence guard on<br/>committed evidence"]
+    G --> G7["every data file outside the<br/>roots is listed (NOT_EVIDENCE)"]
 ```
 
 | Rule | Where | What fails |
@@ -153,6 +154,7 @@ flowchart LR
 | No hidden evidence | plugin | An oracle-marked test that also carries `tcp` (`addopts` deselects `tcp`) |
 | CI selects everything | `test_evidence_gate.py` | `tests.yml` narrowing its pytest run (`-m`, `-k`, `--deselect`, an `--ignore` other than `tests/benchmark`, disabling the plugin); `testpaths` missing a package suite; `addopts` deselecting more than `tcp`; an oracle marker in `tests/benchmark` |
 | Evidence names a pinned Haskell build | `test_evidence_gate.py`, `vibe.tools.conformance.provenance` | A frozen record (every `*meta.json` and every evidence JSON with its own `meta`/`oracle`) naming an image digest that is not pinned, or naming none and no version field with the pinned cardano-node (version and full rev, exactly); a frozen file no record names (per file, M7.0.15b); a build-recipe README image ID that no client and no `README_PINS` entry pins |
+| No silent data outside the roots | `test_evidence_gate.py`, `provenance.NOT_EVIDENCE` (M7.0.15) | A tracked data file in a test tree outside the evidence roots and the inputs that `NOT_EVIDENCE` does not list; an entry that names no such file |
 | No hidden test lane | `test_evidence_gate.py` (M7.0.15b) | A `tcp`-marked test file missing from `infra/devnet/scripts/run_tcp_tests.sh`, the lane that runs them; a `golden`/`conformance` module that skips at collection |
 | No existence guard on committed evidence | `test_evidence_gate.py`, `vibe.tools.conformance.guards` (M7.0.15b) | Test-tree code that skips, returns nothing, `continue`s, yields an empty value or parameter list, conditions a `skipif`, filters a fixed path list or guards an `assert` on an existence test of a committed file under the evidence roots, or skips on a caught read of one (below, "The guard check"); a guard whose path the check cannot place and `UNPLACED` does not list |
 | EVID-11 stays closed | `test_evidence_gate.py` | A deleted self-referential test or its assertion coming back (stake total, chain order, N2C V16 to V19, the `10.` devnet image) |
@@ -166,6 +168,33 @@ kept beside the tests that parse it: the Plutus oracle answers, the gen-header
 fixtures, the preview PraosState vectors and the cardano-cli fixtures), except
 upstream inputs (`provenance.INPUTS`: the published preprod configuration) and
 `README.md` files.
+
+**Data outside the evidence roots** (M7.0.15; Elder's decision of
+2026-12-28). The gate checks only the roots above; it does not sweep the rest
+of the test trees into the evidence. Every other tracked data file of
+`tests/` or `packages/*/tests/` must be listed, by path or by a prefix ending
+in `/`, in `provenance.NOT_EVIDENCE` with what it is and what reads it, so
+recorded data cannot land outside the roots silently. A data file is any
+tracked file but Python (`.py`, `.pyi`), shell scripts (`.sh`), `README.md` and
+`.gitkeep`: the data there has no single set of suffixes (ImmutableDB
+`.chunk`/`.primary`/`.secondary`, a VolatileDB `.dat`, extensionless VRF
+vectors, `.toml`, a `.hs` excerpt), so a list of data suffixes would miss the
+next one. The 17 entries cover 82 files in four kinds:
+
+| Kind | Entries |
+|---|---|
+| Recorded from Haskell, kept outside the roots | `fixtures/haskell-db/` (preprod and preview ImmutableDB chunks, a preview VolatileDB file, db-analyser and `blockMatchesHeader` answers), `ledger/golden/chunked_bignum/`, `tx_out_mempack_preview.json`, `plutus/ledger/golden/` (script-context verdicts), `preview_headers.json`, M7.4.21's `differential/tx/corpus/` |
+| A library's or a toolchain's answers, not cardano-node's | the two ed25519 fixtures (the pinned libsodium build), `data_oracle_1.71.0.0.json` (the plutus `uplc` sidecar), vibe-core's `fixtures/ghc/` (GHC's RTS) |
+| Upstream copies | `crypto/fixtures/vrf_ver03/` (cardano-base's test vectors), the fs-api 0.4.0.0 source excerpt |
+| vibe-node's own files | `legacy_cbor_main_runtime.jsonl`, the C2 cutover manifest, the divergence registry, `golden/corpus.sha256`, `layout_allowlist.txt` |
+
+A new data file outside the roots fails `test_data_outside_the_evidence_roots_is_listed`,
+which tells the author to put it under an evidence root with a record that
+names it, or to list it with a reason. An entry that names no such file any
+more (moved, deleted, or under an evidence root, where a listing changes
+nothing) fails `test_every_not_evidence_entry_names_data`, so the list cannot
+rot; a mutant repository proves both. A listing never takes a file out of the
+evidence: `evidence_files` does not read `NOT_EVIDENCE`.
 
 **Per file** (M7.0.15b). A file is covered by its own record, by
 `<stem>.meta.json` beside it, or by a `*meta.json` in its directory or a parent

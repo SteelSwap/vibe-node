@@ -64,6 +64,20 @@ Recorded from vibe-node's own tree (m7.0.15b)
     blob check alone is circular (anyone can hash the file beside the
     record), so the record must also be listed in :data:`VIBE_SOURCE_RECORDS`:
     a new one is a reviewed change here, as a README-only pin is.
+
+Data outside the evidence roots (M7.0.15, Elder's decision of 2026-12-28)
+    The gate checks only the evidence above; data elsewhere in a test tree is
+    not swept in. But none may land silently: every tracked data file of
+    ``tests/`` or ``packages/*/tests/`` outside the evidence roots and the
+    :data:`INPUTS` must be listed, by path or directory prefix, in
+    :data:`NOT_EVIDENCE` with what it is and who reads it
+    (:func:`unlisted_data`), and every entry must still match such a file
+    (:func:`stale_not_evidence`). A data file is any tracked file but Python
+    (``.py``, ``.pyi``), shell scripts (``.sh``), ``README.md`` and ``.gitkeep``:
+    the tracked data has no single set of suffixes (``.chunk``, ``.primary``,
+    ``.dat``, extensionless VRF vectors, ``.toml``, ``.hs`` excerpts), so a list
+    of data suffixes would miss the next new one. A listing never removes a
+    file from the evidence: :func:`evidence_files` does not read it.
 """
 
 from __future__ import annotations
@@ -79,6 +93,7 @@ from pathlib import Path, PurePosixPath
 
 __all__ = [
     "INPUTS",
+    "NOT_EVIDENCE",
     "README_PINS",
     "VIBE_SOURCE_RECORDS",
     "RECORDED_ROOTS",
@@ -94,10 +109,13 @@ __all__ = [
     "pinned_node_rev",
     "pinned_node_version",
     "pins",
+    "outside_roots_data",
     "provenance_records",
     "readme_digests",
+    "stale_not_evidence",
     "unclaimed_readme_digests",
     "uncovered",
+    "unlisted_data",
     "version_fields",
 ]
 
@@ -119,6 +137,9 @@ _VERSION_FORMS = (
 _RECORD_KEYS = ("meta", "oracle", "image_id")
 _VIBE = "vibe-node"
 _DOCS = "README.md"
+_TEST_TREE = re.compile(r"^(tests|packages/[^/]+/tests)/")
+_CODE_SUFFIXES = (".py", ".pyi", ".sh")
+_NOT_DATA_NAMES = (_DOCS, ".gitkeep")
 
 INPUTS: Mapping[str, str] = {
     "tests/conformance/vectors/node/configs/": (
@@ -143,6 +164,94 @@ RECORDED_ROOTS: Mapping[str, str] = {
     ),
 }
 """Recorded Haskell output outside ``vectors/``/``recorded/`` (m7.0.15b), with what it is."""
+
+_VC = "packages/vibe-cardano/tests/"
+
+NOT_EVIDENCE: Mapping[str, str] = {
+    # Recorded from Haskell, kept outside the evidence roots (Elder, 2026-12-28)
+    _VC + "fixtures/haskell-db/": (
+        "ImmutableDB chunks and a VolatileDB file Haskell nodes wrote (preprod Byron, "
+        "preview), with Haskell's answers on them (db-analyser, blockMatchesHeader); the "
+        "chunk and VolatileDB directories' READMEs give their origin and SHA-256s, and each "
+        "answer names its image in its own JSON, a meta.json or a README; read by the "
+        "storage, consensus, ledger, protocol, forge, node, network, serialization and "
+        "conformance tests"
+    ),
+    _VC + "ledger/golden/chunked_bignum/": (
+        "the ledger oracle's verdicts on chunked-bignum transactions (meta.json and "
+        "framing.meta.json name the image), with the ledger state (pre.nes.cbor), preview "
+        "block and PlutusV2 cost model they use (m7.1.10, m7.5.9a); read by the "
+        "chunked-bignum tests"
+    ),
+    _VC + "ledger/golden/tx_out_mempack_preview.json": (
+        "MemPack TxIn/TxOut bytes from a preview LedgerDB snapshot a Haskell node wrote "
+        "(its 'source' field); read by test_compact_tx_out_cbor.py, conway/test_tx_out.py, "
+        "test_ledger_state_golden.py and test_mithril_nes.py"
+    ),
+    _VC + "plutus/ledger/golden/": (
+        "the ledger oracle's fromBuiltinData verdicts on script contexts, each file naming "
+        "its image in its own 'oracle' object; read by test_txinfo_v1v2.py and test_txinfo_v3.py"
+    ),
+    _VC + "protocol/fixtures/preview_headers.json": (
+        "Conway headers read out of a Haskell node's preview ImmutableDB (its 'source' "
+        "field); read by the praos header tests"
+    ),
+    "tests/conformance/differential/tx/corpus/": (
+        "M7.4.21's tx corpus: the ledger oracle's applyTx verdicts at PV 10 and PV 11, "
+        "corpus.meta.json naming the image and every file, `tx_corpus --check` recomputing "
+        "them; read by differential/tx/test_tx_corpus.py and test_conway_utxo_matches_haskell.py"
+    ),
+    # Answers of a library or a toolchain, not of cardano-node
+    _VC + "crypto/fixtures/ed25519_differential.json": (
+        "verdicts of the libsodium build cardano-node 11.2.4 pins (vendor/libsodium-iog), "
+        "recorded through ctypes by scripts/ed25519-golden.sh; read by the ed25519 tests"
+    ),
+    _VC + "crypto/fixtures/ed25519_edge_cases.json": (
+        "crafted edge-case signatures with the pinned libsodium 1.0.18 build's verdicts, "
+        "recorded by a C harness; read by test_dsign.py"
+    ),
+    _VC + "plutus/data/golden/data_oracle_1.71.0.0.json": (
+        "answers of the plutus 1.71.0.0 uplc sidecar, not of cardano-node; read by "
+        "test_data_golden.py and ledger/core/plutus/test_data.py"
+    ),
+    "packages/vibe-core/tests/fixtures/ghc/": (
+        "GHC 9.6.7 RTS behaviour recorded by masked_handler_order.hs in a GHC image "
+        "(meta.json), with the program itself; read by test_inflight_exception.py"
+    ),
+    # Upstream copies, inputs to our tests
+    _VC + "crypto/fixtures/vrf_ver03/": (
+        "a verbatim copy of cardano-base's cardano-crypto-praos/test_vectors/vrf_ver03_* "
+        "(upstream test vectors); read by test_vrf_vectors.py and test_text_envelope.py"
+    ),
+    "tests/conformance/storage/golden/fs-api-0.4.0.0-System-FS-API.hs": (
+        "a frozen excerpt of fs-api 0.4.0.0's Haskell source (fs-sim 700fc500), upstream "
+        "source, not node output; read by test_storage_runtime_contracts.py"
+    ),
+    # vibe-node's own files
+    _VC + "serialization/golden/legacy_cbor_main_runtime.jsonl": (
+        "what vibe-node's legacy CBOR layer (cbor2pure 5.8.1 under pycardano 0.19.2) did, "
+        "recorded by record_legacy_cbor_baseline.py: vibe output, not Haskell; read by "
+        "test_legacy_cbor.py"
+    ),
+    _VC + "storage/chain_db/c2_cutover_manifest.toml": (
+        "the C2 cutover list (M7.6.9a), vibe-node's own; read by test_c2_cutover_manifest.py"
+    ),
+    "tests/conformance/divergences/": (
+        "the divergence registry, vibe-node's own list of known divergences; read by the "
+        "divergences plugin"
+    ),
+    "tests/conformance/golden/corpus.sha256": (
+        "the golden corpus manifest: the SHA-256 of each Haskell golden file in the vendor "
+        "submodules, written by `vibe.tools.conformance.golden --write` (the goldens stay "
+        "in the submodules)"
+    ),
+    "tests/conformance/layout_allowlist.txt": (
+        "the layout guard's frozen list of legacy test files (m7.0.3), vibe-node's own"
+    ),
+}
+"""Data in a test tree outside the evidence roots, by path or ``/``-ended prefix, with what
+it is and what reads it (M7.0.15). The gate does not check these files' provenance;
+it requires only that each such file be listed here (Elder's decision of 2026-12-28)."""
 
 README_PINS: Mapping[str, str] = {
     "sha256:5136ef347798bee256e8ceb0bf2893556b02abc9e1f4f9e70045d815523c2fd9": (
@@ -236,6 +345,40 @@ def in_evidence_roots(path: str) -> bool:
 def evidence_files(repo: Path) -> list[str]:
     """Every tracked frozen-evidence file, inputs and READMEs excluded."""
     return [f for f in tracked_files(repo) if _is_evidence(f)]
+
+
+def outside_roots_data(repo: Path) -> list[str]:
+    """Tracked data files of a test tree outside the evidence roots and the :data:`INPUTS`.
+
+    A data file is any file but Python, a shell script, ``README.md`` or ``.gitkeep``.
+    """
+    out = []
+    for f in tracked_files(repo):
+        path = PurePosixPath(f)
+        if not _TEST_TREE.match(f) or path.name in _NOT_DATA_NAMES:
+            continue
+        if path.suffix in _CODE_SUFFIXES or f.startswith(tuple(INPUTS)):
+            continue
+        if not _is_evidence(f):
+            out.append(f)
+    return out
+
+
+def _listed(f: str, entry: str) -> bool:
+    return f.startswith(entry) if entry.endswith("/") else f == entry
+
+
+def unlisted_data(repo: Path, listed: Mapping[str, str] = NOT_EVIDENCE) -> list[str]:
+    """:func:`outside_roots_data` files no ``listed`` path or ``/``-ended prefix names."""
+    return [f for f in outside_roots_data(repo) if not any(_listed(f, e) for e in listed)]
+
+
+def stale_not_evidence(repo: Path, listed: Mapping[str, str] = NOT_EVIDENCE) -> list[str]:
+    """``listed`` entries that name no :func:`outside_roots_data` file (gone, moved, or
+    under an evidence root, where a listing changes nothing).
+    """
+    data = outside_roots_data(repo)
+    return [e for e in listed if not any(_listed(f, e) for f in data)]
 
 
 @cache
