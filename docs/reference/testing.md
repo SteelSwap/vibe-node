@@ -649,10 +649,12 @@ output is `samples.jsonl` (each round's heads and new headers) plus a
 `summary.json` that the m7.0.13 soak report embeds. The design, the Haskell
 citations and the phases of `tipmon-check.sh` (which ends with the m7.0.7b
 acceptance checks, `acceptance.json`) are in `infra/devnet/README.md`, "The
-tip monitor". Nodes read with `cardano-cli` (`cli`, `ping`) are still judged
-by the m7.0.7 sampled rule, which has only the strict judgement (no headers,
-so no common ancestor), and `tipmon replay` judges the stored m7.0.7 runs
-(`infra/devnet/results/m7.0.7/`) with it. In that run's 2 h control the two
+tip monitor". The m7.0.7 `cli` and `ping` modes, which sampled tips with
+`cardano-cli`, were removed after the M7.0.7b acceptance pass
+(`infra/devnet/results/m7.0.7b/`); `n2n` is the only node method. The m7.0.7
+sampled rule stays only so that `tipmon replay` judges the stored m7.0.7 runs
+(`infra/devnet/results/m7.0.7/`); it has only the strict judgement (no
+headers, so no common ancestor). In that run's 2 h control the two
 Haskell nodes agreed in 7,058 of 7,059 rounds; the one exception was a false
 divergence on a burst of four blocks, which the follower removes.
 
@@ -680,7 +682,9 @@ slots of the fork point agree, one beyond fails, start-up rounds are not
 judged, a node never reachable or reachable too late fails, an unknown
 header fails closed, genesis against a head more than 2160 slots up fails),
 the sampled rule, every fail-closed path and the watchdog, under both
-verdict rules.
+verdict rules. `test_tipmon_acceptance.py` replays the frozen M7.0.7b rounds
+to the committed phase summaries and runs `tipmon-check.sh`'s control check
+on mutants of the run-2 control.
 
 The tests in `tests/integration/devnet/` get the node's address and the
 network magic from the `devnet` fixture (`VIBE_DEVNET_N2N`,

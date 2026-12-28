@@ -1036,17 +1036,20 @@ stateDiagram-v2
   tipmon container or running the monitor outside the container; either of
   those would be a swap of that one module, and its tests are written
   against the interface and cross-checked with cbor2.
-- **The sampled rule (m7.0.7).** Nodes given as `cli` (`cardano-cli query
-  tip` on the node's socket) or `ping` (`cardano-cli ping --mode tip`) are
-  sampled and judged as before: per-node tip histories bounded to 2160
-  slots, a 10 s lookahead, fork evidence (two blocks at one height void a
-  match), vibe tips vouched for by a Haskell node. `tipmon replay` judges the
-  stored m7.0.7 samples (`results/m7.0.7/`, `samples.jsonl` lines without
-  `"format"`) with that rule. Sampled rounds carry no headers, so there is no
-  common ancestor to find: a sampled run has only the strict judgement
-  (`verdict_rule: strict`, `window: null`) whatever `--rule` says. The two kinds of node cannot be mixed in one
-  run. The `cli` and `ping` modes are removed once the m7.0.7b acceptance
-  pass below has run on the devnet host (VNODE-643, lane S0b).
+- **The sampled rule (m7.0.7), for replay only.** The m7.0.7 monitor sampled
+  tips with `cli` (`cardano-cli query tip` on the node's socket) and `ping`
+  (`cardano-cli ping --mode tip`) and judged them by per-node tip histories
+  bounded to 2160 slots, a 10 s lookahead, fork evidence (two blocks at one
+  height void a match) and vibe tips vouched for by a Haskell node. Those two
+  modes were removed after the M7.0.7b acceptance pass (VNODE-643,
+  `results/m7.0.7b/`): `n2n` is the only node method, and a `cli` or `ping`
+  node spec is refused. The rule stays so that `tipmon replay` still judges
+  the stored m7.0.7 samples (`results/m7.0.7/` and the fixtures in
+  `tests/conformance/tipmon/recorded/`, `samples.jsonl` lines without
+  `"format"`); a replay names each node as `NAME=KIND:n2n:HOST:PORT`, and only
+  the kind is read. Sampled rounds carry no headers, so there is no common
+  ancestor to find: a sampled replay has only the strict judgement
+  (`verdict_rule: strict`, `window: null`) whatever `--rule` says.
 - **The verdict needs vibe.** A run in which vibe produced nothing is not
   agreement, even though nothing disagreed. The summary's `verdict` has
   `run` (`vibe`, or `haskell-control`), `vibe_observed` (every monitored vibe
@@ -1128,9 +1131,30 @@ ran:
   it no vibe round agreed and its failures are `unreachable` or `timeout`.
 - `freeze`: the watchdog tripped.
 
-Still owed (VNODE-643, lane S0b): the 2.5 h acceptance pass of all these
-phases on the devnet host, with the 30 s proven-fork bar, after a fresh
-short-slot smoke run with a vibe image built from `main`.
+The M7.0.7b acceptance pass ran on 2026-12-28 at `main` 738b5770
+(`results/m7.0.7b/`): a short-slot smoke with the vibe image a long-slot build
+of that commit tagged (control and vibe 360/360 under both judgements,
+stop-vibe ok), then the 2.5 h pass. Its 2 h control had no divergence at all
+(7,199/7,199 rounds for the control and for vibe, under both judgements,
+while each followed head advanced several blocks at once in about 300 rounds),
+so it is inside the 30 s proven-fork bar; the
+partition was proven divergence (322 rounds, 3 of them `same_slot`); stopping
+vibe failed every round as `unreachable`; the freeze tripped the watchdog.
+`short-fork/control` read `NOT ok`: its 24 slot battles each settled within
+one round, so no round saw them, and each is listed in `forks`; whether that
+meets the card's "a short fork ... reported as divergence" is Elder's ruling,
+still open. `tests/conformance/tipmon/test_tipmon_acceptance.py` replays the
+frozen rounds to the committed summaries and runs the control check on
+mutants of them (a seen fork passes under 30 s and fails over it, an unproven
+one fails). The control's `ok` judges the Haskell pair only; vibe's
+criterion-7 score is the `vibe` class beside it. A first
+attempt was stopped after the devnet's chain halted 13 minutes into the
+control (no block for the 300-slot horizon, then `TraceNoLedgerView` in both
+Haskell nodes' logs): with k = 5 a 2 h control can end that way, and the
+summary's watchdog trips show it. With vibe not forging, the two Haskell pools hold two thirds of the stake, which puts the odds of a 300-slot gap at about 8% over a 2 h control (about 3.5e-5 after each block, 0.966^300 at f = 0.05); a halted run is stopped and run again (the abort is held in the milestones table). `tipmon-check.sh` rebuilds `vibe-uv-standin` and
+`devnet-init` at every invocation in the long slot, so a long run uses a
+rebuild of its commit, not the image ID a smoke used (`meta.json` names
+each).
 
 ```bash
 infra/devnet/devnet-run --purpose "tipmon control, stop vibe, freeze" --duration 2h20m \
