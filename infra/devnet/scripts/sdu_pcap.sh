@@ -28,13 +28,26 @@
 # DEVNET_LOG_DIR gets: sdu.pcap (raw, with the containers' addresses: it stays
 # on the devnet host), sdu_hosts.env (the two addresses), sdus.json (the
 # judge's report), summary.json and marks.json (CAPTURE_START, CAPTURE_END).
+#
+# JUDGE=mp4 (M7.7.6, NET-18; the default is JUDGE=sdu, the above) is the same
+# capture beside N1's tx-load step (UNTIL_STEP = the load's name), judged by
+# tests/conformance/network_oracle/pcap_mp4.py instead: the mini-protocol 4
+# (TxSubmission2) messages of every vibe-relay/haskell-node-1 connection, per
+# direction, decoded with vibe's codec; fail on a message that does not decode
+# or a 44- or 84-byte one from haskell-node-1 that is not a MsgReplyTxIds with
+# one or two Conway GenTxIds; void with no such reply or no 44-byte message.
+# The judge runs in TESTS_IMAGE (vibe-devnet-tests:${VIBE_DEVNET_IMAGE_TAG:-local},
+# --network none, as the calling user), so --judge also calls docker in this
+# mode; its report is mp4.json.
 set -euo pipefail
 : "${PROJECT:?run through infra/devnet/devnet-run or scripts/battery.sh}" "${DEVNET_LOG_DIR:?}"
 PROJ="${COMPOSE_PROJECT_NAME:-$PROJECT}"
 CAPTURE_S="${CAPTURE_S:-4800}" UNTIL_STEP="${UNTIL_STEP:-}" PEER_PORT="${PEER_PORT:-3001}"
 VIBE_SERVICE="${VIBE_SERVICE:-vibe-relay}" HS_SERVICE="${HS_SERVICE:-haskell-node-1}"
 SKIP_SERVICE="${SKIP_SERVICE:-haskell-node-2}" REQUIRE_FULL_SDU="${REQUIRE_FULL_SDU:-1}"
-SIDECAR="$PROJ-sdupcap" IMAGE=vibe-devnet-tcpdump:local
+SIDECAR="$PROJ-sdupcap" IMAGE=vibe-devnet-tcpdump:local JUDGE="${JUDGE:-sdu}"
+TESTS_IMAGE="${TESTS_IMAGE:-vibe-devnet-tests:${VIBE_DEVNET_IMAGE_TAG:-local}}"
+case "$JUDGE" in sdu | mp4) ;; *) echo "JUDGE must be sdu or mp4" >&2; exit 2 ;; esac
 case "$PROJ" in vibe-devnet-*) ;; *) echo "PROJECT must start with vibe-devnet-" >&2; exit 2 ;; esac
 mkdir -p "$DEVNET_LOG_DIR"
 LOG="$(cd "$DEVNET_LOG_DIR" && pwd)"
@@ -114,10 +127,25 @@ judge() {
     local vibe hs flag=()
     [ -s "$PCAP" ] && [ -s "$HOSTS" ] || summary void "no capture (sdu.pcap, sdu_hosts.env) in the step folder" 2
     vibe="$(sed -n 's/^VIBE_ADDR=//p' "$HOSTS")" hs="$(sed -n 's/^HS_ADDR=//p' "$HOSTS")"
+    [ "$JUDGE" = sdu ] || judge_mp4 "$vibe" "$hs"
     [ "$REQUIRE_FULL_SDU" = 1 ] || flag=(--no-require-full-sdu)
     exec python3 tests/conformance/network_oracle/pcap_sdus.py "$PCAP" --dst-port "$PEER_PORT" \
         --src-host "$vibe" --dst-host "$hs" ${flag[@]+"${flag[@]}"} --summary "$LOG/summary.json" \
         >"$LOG/sdus.json"
+}
+
+judge_mp4() {  # vibe hs
+    local rc=0
+    docker image inspect "$TESTS_IMAGE" >/dev/null 2>&1 \
+        || summary void "no $TESTS_IMAGE image for the mini-protocol 4 judge" 2
+    : >"$LOG/summary.json"
+    docker run --rm --network none --user "$(id -u):$(id -g)" -v "$LOG:/out" \
+        --entrypoint /app/.venv/bin/python "$TESTS_IMAGE" \
+        tests/conformance/network_oracle/pcap_mp4.py /out/sdu.pcap --port "$PEER_PORT" \
+        --vibe-host "$1" --haskell-host "$2" --summary /out/summary.json \
+        >"$LOG/mp4.json" || rc=$?
+    [ -s "$LOG/summary.json" ] || summary void "the mini-protocol 4 judge wrote no summary (exit $rc)" 2
+    exit "$rc"
 }
 
 case "${1:-}" in

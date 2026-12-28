@@ -225,20 +225,40 @@ def read_connections(
     """Per connection, the segments sent to ``dst_port`` from ``src_host`` to ``dst_host``."""
     want_src = str(ipaddress.ip_address(src_host)) if src_host else None
     want_dst = str(ipaddress.ip_address(dst_host)) if dst_host else None
-    done: list[Connection] = []
-    live: dict[tuple[str, int, str, int], Connection] = {}
+    return [
+        c
+        for _key, c in split_connections(
+            pcap,
+            lambda src, dst, _sport, dport: (
+                dport == dst_port and want_src in (None, src) and want_dst in (None, dst)
+            ),
+        )
+    ]
+
+
+Key = tuple[str, int, str, int]  # (src, sport, dst, dport)
+
+
+def split_connections(pcap: bytes, keep) -> list[tuple[Key, Connection]]:
+    """Per TCP connection direction, the segments ``keep(src, dst, sport, dport)`` accepts.
+
+    A SYN (or SYN-ACK) starts a new connection, so a 4-tuple reused by a
+    redial is two.
+    """
+    done: list[tuple[Key, Connection]] = []
+    live: dict[Key, Connection] = {}
     for ip in _frames(pcap):
         parsed = _tcp_segment(ip)
         if parsed is None:
             continue
         src, dst, sport, dport, seq, flags, payload = parsed
-        if dport != dst_port or want_src not in (None, src) or want_dst not in (None, dst):
+        if not keep(src, dst, sport, dport):
             continue
         key = (src, sport, dst, dport)
         conn = live.get(key)
         if flags & 0x02:  # SYN: the stream starts at seq + 1
             if conn is not None and conn.segments:
-                done.append(conn)
+                done.append((key, conn))
             live[key] = Connection(True, (seq + 1) & 0xFFFFFFFF)
             continue
         if not payload:
@@ -248,7 +268,7 @@ def read_connections(
         rel = (seq - conn.base) & 0xFFFFFFFF
         if len(payload) > len(conn.segments.get(rel, b"")):
             conn.segments[rel] = payload
-    return [*done, *live.values()]
+    return [*done, *live.items()]
 
 
 def judge(conns: list[Connection], *, require_full_sdu: bool = True) -> dict:
