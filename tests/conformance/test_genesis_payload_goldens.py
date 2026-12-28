@@ -64,10 +64,7 @@ VECTORS = Path(__file__).resolve().parent / "vectors/node/genesis"
 
 
 def _golden(name: str) -> dict[str, Any]:
-    path = VECTORS / f"{name}.json"
-    if not path.exists():
-        pytest.skip(f"{path.name} not recorded")
-    return json.loads(path.read_text())
+    return json.loads((VECTORS / f"{name}.json").read_text())
 
 
 # ---------------------------------------------------------------------------
@@ -91,7 +88,7 @@ _DECODERS = {
     "Anchor": L.parse_anchor,
 }
 
-PAYLOADS = _golden("payloads")["cases"] if (VECTORS / "payloads.json").exists() else []
+PAYLOADS = _golden("payloads")["cases"]
 
 
 @pytest.mark.parametrize(
@@ -110,8 +107,6 @@ def test_payload_decodes_like_the_ledger(case: dict[str, Any]) -> None:
 
 
 def test_payload_goldens_cover_every_decoder() -> None:
-    if not PAYLOADS:
-        pytest.skip("payloads.json not recorded")
     assert {c["type"] for c in PAYLOADS} == set(_DECODERS)
     assert sum("error" not in c for c in PAYLOADS if c["type"] in ("IPv4", "IPv6")) >= 40
 
@@ -120,7 +115,7 @@ def test_payload_goldens_cover_every_decoder() -> None:
 # injection.json
 # ---------------------------------------------------------------------------
 
-INJECTION = _golden("injection")["cases"] if (VECTORS / "injection.json").exists() else {}
+INJECTION = _golden("injection")["cases"]
 OK_CASES = sorted(n for n, c in INJECTION.items() if "state" in c)
 ERROR_CASES = sorted(n for n, c in INJECTION.items() if "error" in c)
 HANG_CASES = sorted(n for n, c in INJECTION.items() if "hangs" in c)
@@ -456,8 +451,6 @@ def test_reset_stake_distribution_equals_the_ledger(name: str, tmp_path: Path) -
 
 
 def test_injection_goldens_cover_the_branches() -> None:
-    if not INJECTION:
-        pytest.skip("injection.json not recorded")
     assert {"devnet", "legacy", "deleg_paths", "file_sources"} <= set(OK_CASES)
     assert len(ERROR_CASES) >= 10
     # The value checked against a hand-written expectation, so the projection is not vacuous.

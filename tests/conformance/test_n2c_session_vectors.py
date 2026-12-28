@@ -115,12 +115,6 @@ _LSQ_STATES = {
 
 
 def _rows() -> list[dict]:
-    if not VECTORS.is_file():
-        pytest.skip(
-            "n2c_sessions.jsonl not captured yet: run "
-            "infra/ledger-oracle/scripts/n2c_session_capture_devnet.sh through "
-            "infra/devnet/devnet-run and copy the results to tests/conformance/vectors/network/"
-        )
     return [json.loads(x) for x in VECTORS.read_text().splitlines() if x]
 
 

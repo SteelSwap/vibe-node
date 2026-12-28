@@ -44,7 +44,7 @@ from vibe.tools.oracle.certs_standin import LedgerSignal, apply_ledger, enc_ledg
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 VECTORS = Path(__file__).resolve().parent / "vectors/ledger/govcert"
-META = json.loads((VECTORS / "meta.json").read_text()) if (VECTORS / "meta.json").exists() else {}
+META = json.loads((VECTORS / "meta.json").read_text())
 CONWAY = nes_codec.CONWAY
 
 #: ``ConwayGovCertPredFailure``'s constructors (Conway Rules/GovCert.hs:108-118).
@@ -175,8 +175,6 @@ def test_govcert_on_the_state_store_takes_point_updates(
 
 def test_the_vectors_are_not_vacuous() -> None:
     """All three PVs; every GOVCERT constructor; the withdrawal failures and their gate."""
-    if not CASES:
-        pytest.skip("govcert vectors not recorded")
     assert META["oracle"]["target"] == "cardano-node 11.2.4"
     assert sorted(META["pvs"]) == [9, 10, 11]
     texts = {pv: " ".join(r["era_err_text"] or "" for r in _rows(pv)) for pv in META["pvs"]}

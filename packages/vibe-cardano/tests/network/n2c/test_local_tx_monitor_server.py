@@ -383,20 +383,16 @@ def test_frozen_live_session_through_the_server() -> None:
 
 
 def _measures_cases() -> list[dict[str, Any]]:
-    return json.loads(MEASURES_DEVNET.read_text())["cases"] if MEASURES_DEVNET.is_file() else []
+    return json.loads(MEASURES_DEVNET.read_text())["cases"]
 
 
-@pytest.mark.parametrize(
-    "case", _measures_cases() or [None], ids=lambda c: c["label"] if c else "absent"
-)
-def test_live_sizes_and_measures_with_overrides(case: dict[str, Any] | None) -> None:
+@pytest.mark.parametrize("case", _measures_cases(), ids=lambda c: c["label"])
+def test_live_sizes_and_measures_with_overrides(case: dict[str, Any]) -> None:
     """T3: each m7.8.3b session (Acquire, GetSizes, GetMeasures, Release, Done) through the server.
 
     The case's own ``query protocol-parameters`` and its
     ``MempoolCapacityBytesOverride``; the two ``Word32``-wrap cases included.
     """
-    if case is None:
-        pytest.fail("tests/conformance/vectors/mempool/measures_devnet.json missing (committed)")
     override = (
         NO
         if case["override"] is None

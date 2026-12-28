@@ -105,8 +105,7 @@ def test_disk_golden_nes_ru_is_typed_and_round_trips(era: str) -> None:
 
 
 def _reward_info_vectors() -> list[dict]:  # type: ignore[type-arg]
-    meta = REWARD_INFO / "reward_info.meta.json"
-    return json.loads(meta.read_text())["vectors"] if meta.is_file() else []
+    return json.loads((REWARD_INFO / "reward_info.meta.json").read_text())["vectors"]
 
 
 RI = _reward_info_vectors()

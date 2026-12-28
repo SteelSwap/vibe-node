@@ -199,7 +199,6 @@ DEVNET = REPO / "tests/conformance/vectors/ledger"
 V2_SNAPSHOT = DEVNET / "devnet-conway/snapshot/1349_db-analyser"
 
 
-@pytest.mark.skipif(not V2_SNAPSHOT.is_dir(), reason="m7.0.10 ledger vectors not present")
 def test_haskell_v2_snapshot_keeps_the_utxo_in_its_tables() -> None:
     """A2 against a real 11.2.4 LedgerDB V2 (InMemory) snapshot of the Conway devnet.
 

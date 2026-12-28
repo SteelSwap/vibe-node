@@ -42,7 +42,7 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[7]
 VECTORS = ROOT / "tests/conformance/vectors/ledger/epoch-boundary"
-META = json.loads((VECTORS / "meta.json").read_text()) if (VECTORS / "meta.json").exists() else {}
+META = json.loads((VECTORS / "meta.json").read_text())
 FILES = [
     (c["name"], f, c["sha256"][f])
     for c in META.get("cases", [])
@@ -63,8 +63,6 @@ def _typed_gov(nes: Any) -> Any:
 
 
 def test_the_vectors_are_present() -> None:
-    if not FILES:
-        pytest.skip("epoch-boundary vectors not recorded")
     assert len(FILES) == 18
 
 
@@ -87,8 +85,6 @@ def test_the_gov_state_and_the_whole_state_round_trip(name: str, f: str, sha: st
 
 def test_the_vectors_exercise_the_leaf() -> None:
     """Not vacuous: the pulser snapshots carry DReps, some with delegators."""
-    if not FILES:
-        pytest.skip("epoch-boundary vectors not recorded")
     states = [
         v
         for name, f, sha in FILES
