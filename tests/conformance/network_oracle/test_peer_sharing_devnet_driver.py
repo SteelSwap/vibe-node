@@ -88,6 +88,8 @@ def test_patch_config_sets_peer_sharing_and_absolute_genesis() -> None:
     assert body["Testing"] == original["Testing"]
     flat = ps.patch_config({"PeerSharing": False, "ShelleyGenesisFile": "/abs/s.json"})
     assert flat == {"PeerSharing": True, "ShelleyGenesisFile": "/abs/s.json"}
+    flat = ps.patch_config({"PeerSharing": False, "TraceOptions": {"": {"severity": "Notice"}}})
+    assert flat["TraceOptions"]["Net.PeerSelection.Selection"] == {"severity": "Debug"}
 
 
 def test_topologies() -> None:
@@ -120,6 +122,20 @@ def test_topologies() -> None:
 _KEYLESS = "Node started: receive, serve and chainsel threads\n"
 
 
+def _results(peer: str, either: dict) -> str:
+    """One haskell-psrelay ``PeerShareResults`` line in the node's machine format."""
+    data = {"kind": "PeerShareResults", "result": [[{"address": peer, "port": "3001"}, either]]}
+    ns = "Net.PeerSelection.Selection.PeerShareResults"
+    return json.dumps({"at": "2026-12-28T00:00:00.00Z", "ns": ns, "data": data}) + "\n"
+
+
+def _answer(*ips: str) -> dict:
+    return {"Right": [{"address": ip, "port": "3001"} for ip in ips]}
+
+
+_NEITHER = _results(VIBE, _answer(VIBE))
+
+
 @pytest.mark.parametrize(
     ("share", "vlog", "running", "plog", "verdict", "why"),
     [
@@ -127,8 +143,21 @@ _KEYLESS = "Node started: receive, serve and chainsel threads\n"
         (_share((H2, 3001)), _KEYLESS, "true", "", "pass", "learned 1"),
         (_share(("12.2.0.192", 3001)), _KEYLESS, "true", "", "fail", "byte-reversed"),
         (_share((H1, 3001), ("198.51.100.7", 3001)), _KEYLESS, "true", "", "fail", "not given"),
-        (_share((VIBE, 3001)), _KEYLESS, "true", "", "fail", "only learn"),
-        (_share(), _KEYLESS, "true", "", "fail", "only learn"),
+        # An empty share: vibe is blamed only on the relay's own trace of vibe's answer.
+        (_share((VIBE, 3001)), _KEYLESS, "true", _NEITHER, "fail", "name neither"),
+        (_share(), _KEYLESS, "true", _NEITHER, "fail", "name neither"),
+        (_share(), _KEYLESS, "true", "", "void", "no peer-share answer from vibe"),
+        (_share(), _KEYLESS, "true", _results(H1, _answer(H2)), "void", "no peer-share answer"),
+        (
+            _share(),
+            _KEYLESS,
+            "true",
+            _results(VIBE, {"Right": "PeerSharingNotRegisteredYet"}),
+            "void",
+            "no peer-share answer",
+        ),
+        (_share(), _KEYLESS, "true", _results(VIBE, _answer(H1)), "void", "not connected"),
+        (_share(), _KEYLESS, "true", _results(VIBE, {"Left": "timeout"}), "fail", "timeout"),
         (_share((H1, 3001)), _KEYLESS, "false", "", "fail", "stopped"),
         (
             _share((H1, 3001)),
@@ -322,6 +351,9 @@ def test_driver_pass_in_a_battery(tmp_path) -> None:
     assert relay["localRoots"][0]["accessPoints"][0]["address"] == VIBE
     cfg = json.loads((step / "ps/configuration.yaml").read_text())
     assert cfg["Configuration"]["Network"]["PeerSharing"] is True
+    options = cfg["Configuration"]["HermodTracing"]["TraceOptions"]
+    assert options["Net.PeerSelection.Selection"] == {"severity": "Debug"}
+    assert options["Net.PeerSelection"] == {"severity": "Silence"}  # the rest stays silent
     assert (step / "n2n_peer_sharing.jsonl").read_text() == (
         step / "n2n_peer_sharing.1.jsonl"
     ).read_text()
@@ -329,6 +361,7 @@ def test_driver_pass_in_a_battery(tmp_path) -> None:
 
 def test_driver_retries_then_fails(tmp_path) -> None:
     env = dict(_battery(_fake(tmp_path, _share()), tmp_path), TRIES="2")
+    (tmp_path / "fake/haskell-psrelay.log").write_text(_NEITHER)
     rc, summary, calls = _run(env, tmp_path)
     assert (rc, summary["verdict"], summary["attempt"]) == (1, "fail", 2), summary
     assert len([c for c in calls if "/scripts/n2n_peer_sharing_capture.py" in c["argv"]]) == 2

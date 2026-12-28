@@ -6,7 +6,10 @@ Standard library only: it runs on the devnet host's own python3.
 ``prepare``: from the environment's ``configuration.yaml`` and node3's
 ``topology.json``, write into ``--out`` the configuration both nodes of the
 check run with (``PeerSharing: true``, the genesis files named by absolute
-``/env`` paths, since the file is mounted outside ``/env``) and
+``/env`` paths, since the file is mounted outside ``/env``, and the
+``Net.PeerSelection.Selection`` traces at ``Debug``: the environment silences
+``Net.PeerSelection``, and ``PeerShareResults`` is a ``Debug`` trace,
+ouroboros-network tracing/.../Governor/TracePeerSelection.hs:541) and
 ``vibe-topology.json``: node3's topology with each compose service name
 replaced by that container's IP literal. vibe's peer-sharing server shares
 only IP literals (``network/peersharing.py``; Haskell's server holds
@@ -26,6 +29,12 @@ so a Haskell node with no other source shares haskell-node-1/2 only if vibe
 gave it their right octets. The IPv4 word is read as Haskell writes it on a
 little-endian host (``encodeRemoteAddress``,
 ouroboros-network/api/lib/Ouroboros/Network/PeerSelection/PeerSharing/Codec.hs:29-42).
+An empty share alone does not blame vibe: the relay's ``PeerShareResults``
+traces (``TracePeerShareResults``, Governor/KnownPeers.hs:291, :322) say
+whether it asked vibe and what vibe answered. No answer from vibe (or only
+``PeerSharingNotRegisteredYet``, a Haskell-side state) is void, and so is an
+answer naming haskell-node-1/2 that the relay has not connected to yet; a
+failed request (``Left``) or answers naming neither Haskell node is a fail.
 Writes ``summary.json``; exit 0 pass, 1 fail, 2 void.
 """
 
@@ -47,8 +56,12 @@ def _now() -> str:
     return t.strftime("%Y-%m-%dT%H:%M:%S.") + f"{t.microsecond // 1000:03d}Z"
 
 
+#: The governor's tracer (cardano-node Cardano/Node/Tracing/Tracers.hs:651).
+SELECTION_NS = "Net.PeerSelection.Selection"
+
+
 def patch_config(cfg: dict, env_dir: str = "/env") -> dict:
-    """``PeerSharing: true`` and absolute genesis paths, in either config format."""
+    """``PeerSharing: true``, absolute genesis paths and the governor's Debug traces."""
     body = cfg["Configuration"] if "Configuration" in cfg else cfg
     proto = body.get("Protocol", body)
     for key, value in list(proto.items()):
@@ -58,6 +71,17 @@ def patch_config(cfg: dict, env_dir: str = "/env") -> dict:
         body.setdefault("Network", {})["PeerSharing"] = True
     else:
         body["PeerSharing"] = True
+    # The trace options sit under HermodTracing in the envelope format, at the
+    # top in the flat one; the newer key is Options. Left alone when absent.
+    for holder in (body.get("HermodTracing"), body):
+        if not isinstance(holder, dict):
+            continue
+        key = next(
+            (k for k in ("TraceOptions", "Options") if isinstance(holder.get(k), dict)), None
+        )
+        if key:
+            holder[key][SELECTION_NS] = {"severity": "Debug"}
+            break
     return cfg
 
 
@@ -145,6 +169,59 @@ def _vibe_facts(log: str) -> dict:
     }
 
 
+def vibe_share_results(lines: list[str], vibe_ip: str) -> list:
+    """The relay's ``PeerShareResults`` entries for vibe: ``{"Left": e}`` or ``{"Right": r}``.
+
+    The trace is ``{"kind": "PeerShareResults", "result": [[addr, either]]}``
+    (TracePeerSelection.hs:117-120), the address ``{"address", "port"}``
+    (OrphanInstances.hs:488-499) and ``r`` a list of addresses or
+    ``"PeerSharingNotRegisteredYet"`` (:449-452).
+    """
+    out = []
+    for line in lines:
+        if "PeerShareResults" not in line:
+            continue
+        try:
+            data = json.loads(line[line.index("{") :]).get("data", {})
+        except (ValueError, AttributeError):
+            continue
+        if not isinstance(data, dict) or data.get("kind") != "PeerShareResults":
+            continue
+        for entry in data.get("result") or []:
+            if (
+                isinstance(entry, list)
+                and len(entry) == 2
+                and isinstance(entry[0], dict)
+                and entry[0].get("address") == vibe_ip
+            ):
+                out.append(entry[1])
+    return out
+
+
+def _no_learned_verdict(results: list, expected: set[tuple[str, int]]) -> tuple[str, str]:
+    """Why the relay shares nothing from vibe: Haskell-side timing (void) or vibe (fail)."""
+    answers = [
+        r["Right"] for r in results if isinstance(r, dict) and isinstance(r.get("Right"), list)
+    ]
+    errors = [r["Left"] for r in results if isinstance(r, dict) and "Left" in r]
+    named = {
+        (a.get("address"), int(a.get("port", 0)))
+        for ans in answers
+        for a in ans
+        if isinstance(a, dict) and str(a.get("port", "")).isdigit()
+    }
+    if named & expected:
+        return "void", "vibe shared a Haskell node, haskell-psrelay has not connected to it yet"
+    if answers:
+        return "fail", "vibe's peer-share answers to haskell-psrelay name neither Haskell node"
+    if errors:
+        return (
+            "fail",
+            f"haskell-psrelay's peer-share request to vibe failed: {str(errors[0])[:200]}",
+        )
+    return "void", "haskell-psrelay logged no peer-share answer from vibe yet"
+
+
 def check(args: argparse.Namespace) -> tuple[str, str, dict]:
     expected = {_addr(e) for e in args.expect}
     vibe = _addr(args.vibe)
@@ -156,6 +233,8 @@ def check(args: argparse.Namespace) -> tuple[str, str, dict]:
     share_lines = [x for x in plog.splitlines() if "PeerShar" in x]
     log_ips = {m for x in share_lines for m in re.findall(r"\b\d+\.\d+\.\d+\.\d+\b", x)}
     facts["psrelay_peer_share_trace_lines"] = len(share_lines)
+    results = vibe_share_results(share_lines, vibe[0])
+    facts["psrelay_results_from_vibe"] = results
     facts["psrelay_log_reversed"] = sorted(log_ips & {ip for ip, _ in rev})
     path = Path(args.capture)
     if not path.is_file():
@@ -197,7 +276,7 @@ def check(args: argparse.Namespace) -> tuple[str, str, dict]:
     if unknown:
         return "fail", "haskell-psrelay shares an address vibe was not given", facts
     if not learned:
-        return "fail", "haskell-psrelay shares no address it could only learn from vibe", facts
+        return (*_no_learned_verdict(results, expected), facts)
     return (
         "pass",
         f"haskell-psrelay learned {len(learned)} address(es) from vibe, octets right",

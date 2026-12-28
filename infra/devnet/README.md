@@ -1759,7 +1759,10 @@ sequenceDiagram
 Both nodes run a copy of the environment's configuration with
 `PeerSharing: true` (cardano-testnet writes `false`, and the handshake agrees
 `PeerSharingEnabled` only if both sides offer it) and the genesis files named
-by `/env` paths, mounted with the topologies from `$DEVNET_LOG_DIR/ps` by
+by `/env` paths, and with the governor's traces (`Net.PeerSelection.Selection`)
+at `Debug`: the environment silences `Net.PeerSelection`, and
+`PeerShareResults` is a `Debug` trace. The copies are mounted with the
+topologies from `$DEVNET_LOG_DIR/ps` by
 `peer-sharing/docker-compose.peer-sharing.yml`. That override is appended to
 `COMPOSE_FILE` (the battery's pinned set, or by hand the base file), so
 vibe-relay keeps its image, volume, environment, keyless flags and the
@@ -1780,8 +1783,11 @@ each IPv4 word as Haskell writes it on a little-endian host
 | Verdict | When |
 |---|---|
 | pass | the relay shares at least one of the addresses vibe was given (`learned`), and nothing else is wrong |
-| fail | vibe-relay stopped, logged a traceback or did not start keyless; the relay shares a byte-reversed address, or one of its peer-sharing trace lines names one; it shares an address vibe was not given; or it shares none of vibe's |
-| void | a setup error: the environment unreadable, a node without an address, a recreate or start failing, the relay stopped, the capture refused or closed before `MsgSharePeers` |
+| fail | vibe-relay stopped, logged a traceback or did not start keyless; the relay shares a byte-reversed address, or one of its peer-sharing trace lines names one; it shares an address vibe was not given; or it shares none of vibe's and its log shows why vibe is to blame: a `PeerShareResults` answer from vibe that names neither Haskell node, or a failed request to vibe (`Left`) |
+| void | a setup error: the environment unreadable, a node without an address, a recreate or start failing, the relay stopped, the capture refused or closed before `MsgSharePeers`; or the relay shares none of vibe's addresses without blaming vibe: no `PeerShareResults` answer from vibe in its log (it has not asked yet, or only `PeerSharingNotRegisteredYet`), or vibe's answer names a Haskell node the relay has not connected to yet |
+
+`summary.json` carries the relay's `PeerShareResults` entries for vibe
+(`psrelay_results_from_vibe`) and its count of peer-sharing trace lines.
 
 A failed attempt is retried (`TRIES`, `RETRY_S`). The `--raw-request-hex`
 rows (`81000a`; `8002,82000a`) are recorded for the decoder-framing test and
