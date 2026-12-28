@@ -1,0 +1,29 @@
+{
+  "image": "vibe-node/haskell-oracle:11.2.4",
+  "image_id": "sha256:66690566d32fb64989f0a1747fa7db48222e9764daf6ff72b5bab7bd3a3c5496",
+  "command": "cardano-node run --config <preprod config.json, PraosMode, MachineFormat traces> --topology <empty> --database-path <case>/db --socket-path /tmp/<case>.socket --host-addr 127.0.0.1 --port 3001 (docker run --network none; SIGINT after OpenedDB)",
+  "trace_options": {
+    "": {
+      "backends": [
+        "Stdout MachineFormat"
+      ],
+      "detail": "DNormal",
+      "severity": "Notice"
+    },
+    "ChainDB": {
+      "detail": "DDetailed",
+      "severity": "Info"
+    },
+    "ChainDB.ImmDbEvent": {
+      "detail": "DDetailed",
+      "severity": "Debug"
+    },
+    "ChainDB.ImmDbEvent.CacheEvent": {
+      "severity": "Silence"
+    },
+    "ChainDB.VolatileDbEvent": {
+      "detail": "DDetailed",
+      "severity": "Debug"
+    }
+  }
+}

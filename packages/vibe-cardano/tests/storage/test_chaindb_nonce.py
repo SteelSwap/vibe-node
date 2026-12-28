@@ -25,12 +25,12 @@ from pathlib import Path
 import pytest
 
 from vibe.cardano.storage.chaindb import ChainDB
-from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import LedgerDB
 from vibe.cardano.testing.chain_blocks import (
     ZERO_HASH,
     SynthBlock,
     add,
+    open_immutable_db,
     open_volatile_db,
     synth_block,
 )
@@ -58,7 +58,7 @@ def _vrf_output(n: int) -> bytes:
 
 def _make_chaindb_with_praos(tmp_path: Path, k: int = 100) -> ChainDB:
     """Create a ChainDB with LedgerSeq initialized for praos nonce tracking."""
-    immutable = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=100)
+    immutable = open_immutable_db(tmp_path / "immutable")
     volatile = open_volatile_db()
     ledger = LedgerDB(k=k)
     db = ChainDB(
@@ -196,7 +196,7 @@ class TestAtomicNonceUpdate:
     @pytest.mark.asyncio
     async def test_chaindb_without_praos_state_works(self, tmp_path: Path) -> None:
         """ChainDB without init_praos_state should work normally (no crash)."""
-        immutable = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=100)
+        immutable = open_immutable_db(tmp_path / "immutable")
         volatile = open_volatile_db()
         ledger = LedgerDB(k=100)
         db = ChainDB(

@@ -1,10 +1,11 @@
 """Synthetic Conway-shaped disk blocks for tests that need many blocks.
 
 ``[7, [header, tx_bodies, witnesses, auxiliary_data, invalid_txs]]`` with a
-real ten-field Babbage/Conway header body and a filler byte string in the
-transaction bodies to set the block size. The VolatileDB adapter reads only
-the envelope and the header's first three fields, so these blocks exercise
-it exactly as real ones do; they are not valid blocks for the ledger.
+real ten-field Babbage/Conway header body and a body Haskell's era decoder
+reads, with filler bytes in one transaction's metadata to set the block size
+(:func:`vibe.cardano.testing.chain_blocks.filler_body_items`). The VolatileDB
+codec decodes the whole block, as ``decodeDisk`` does (VNODE-763); these
+blocks are not valid for the ledger.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from vibe.cardano.storage.volatile_db.cardano_codec import (
     CardanoDiskBlock,
     decode_cardano_disk_block,
 )
+from vibe.cardano.testing.chain_blocks import filler_body_items
 
 
 def _h(n: int, size: int, salt: bytes) -> bytes:
@@ -46,7 +48,7 @@ def synthetic_raw(
         [10, 0],
     ]
     header = [body, _h(slot, 448, b"kes" + salt)]
-    return cbor2.dumps([7, [header, [b"\x00" * filler], [], {}, []]])
+    return cbor2.dumps([7, [header, *filler_body_items(filler)]])
 
 
 def synthetic_block(

@@ -16,11 +16,13 @@ the offset to truncate the file to. Only one block's bytes (plus one read
 chunk) are in memory at any time, and none survive the parse.
 
 Decoding is split in two steps where Haskell's ``decodeDisk`` does one: the
-token reader finds the extent of the next CBOR data item (cborg's
-acceptance rules, :meth:`vibe.cardano.binary.reader.CborReader.skip_term`),
-then the codec's ``decode_disk`` decodes exactly those bytes. Both fail at
-the block's offset when Haskell's decoder fails, so the truncation point is
-the same.
+token reader finds the extent of the next well-formed CBOR data item
+(RFC 8949, :meth:`vibe.cardano.binary.reader.CborReader.skip_well_formed`),
+then the codec's ``decode_disk`` decodes exactly those bytes with Haskell's
+decoder. A block Haskell's decoder refuses fails in one of the two steps, at
+the block's offset, so the truncation point is the same. The framing applies
+none of cborg ``decodeTerm``'s rules: ``decodeTerm`` refuses a Plutus bignum
+over a chunked byte string that the era decoder reads (VNODE-763).
 """
 
 from __future__ import annotations
@@ -114,7 +116,7 @@ def _stream_items[H, A](
         while True:
             r = CborReader(buf, pos)
             try:
-                r.skip_term()
+                r.skip_well_formed()
             except DecoderErrorDeserialiseFailure as e:
                 if e.message == _END_OF_INPUT:
                     chunk = has_fs.h_get_some(h, DEFAULT_CHUNK_SIZE)

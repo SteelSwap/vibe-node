@@ -7,14 +7,19 @@ built in chain order and then added in the order a test needs.
 from __future__ import annotations
 
 from vibe.cardano.storage.chaindb import ChainDB
-from vibe.cardano.storage.immutable import ImmutableDB
 from vibe.cardano.storage.ledger import LedgerDB
-from vibe.cardano.testing.chain_blocks import add, open_volatile_db, synth_block, synth_chain
+from vibe.cardano.testing.chain_blocks import (
+    add,
+    open_immutable_db,
+    open_volatile_db,
+    synth_block,
+    synth_chain,
+)
 
 
 def _make_chaindb(tmp_path, k: int = 10) -> ChainDB:
     """Create a ChainDB with disk-backed stores (matches existing test pattern)."""
-    imm = ImmutableDB(base_dir=tmp_path / "immutable", epoch_size=1000)
+    imm = open_immutable_db(tmp_path / "immutable")
     vol = open_volatile_db(tmp_path / "volatile")
     led = LedgerDB(k=k, snapshot_dir=tmp_path / "ledger")
     return ChainDB(immutable_db=imm, volatile_db=vol, ledger_db=led, k=k)

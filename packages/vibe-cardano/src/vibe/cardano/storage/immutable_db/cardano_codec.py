@@ -27,11 +27,18 @@ from vibe.cardano.storage.cardano_disk import (
 )
 from vibe.cardano.storage.immutable_db.api import BinaryBlockInfo
 
+# ``immCheckIntegrity``: the same ``nodeCheckIntegrity`` as the VolatileDB's
+# (Node.hs:869-879). The node passes this one (``run._open_immutable_db``,
+# M7.2.7b); ``ImmutableDbArgs`` keeps its fail-closed default for library tests
+# only, as Haskell has no default (``noDefault``, Impl.hs:172).
+from vibe.cardano.storage.volatile_db.cardano_codec import cardano_check_integrity
+
 __all__ = [
     "CardanoDiskBlock",
     "CardanoDiskHeader",
     "CardanoImmutableCodec",
     "CardanoNestedCtxt",
+    "cardano_check_integrity",
     "cbor_item_end",
     "decode_cardano_disk_block",
     "decode_cardano_disk_header",
