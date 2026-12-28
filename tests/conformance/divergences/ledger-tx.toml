@@ -173,3 +173,26 @@ owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
 match = "EncCBOR of a purpose with tag"
 note = "verdict and NoRedeemer order agree; only the TxCert/Voter purpose item's EncCBOR is held (text only)"
+
+# --- M7.4.6's utxo-order cases (tests/conformance/vectors/ledger/utxo-order), compared byte
+# for byte since M7.4.21 (the inline verdict-only set is gone). plutus-upper-bound-past-horizon:
+# Haskell's CollectErrors [BadTranslation (TimeTranslationPastHorizon _)], which vibe gives
+# (test_upper_bound_past_the_horizon_is_a_collect_error); its bytes need the ConwayContextError
+# EncCBOR (TxInfo.hs:244-268) and Haskell's PastHorizonException show text, whose call stack
+# names GHC unit IDs of one build (M7.8.10's TimeTranslationPastHorizon text row).
+
+[[divergence]]
+test_id = "tests/conformance/test_conway_utxo_matches_haskell.py::test_order_cases_give_haskells_verdict_and_bytes[plutus-upper-bound-past-horizon-10]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "encode_conway_context_error"
+note = "verdict and failure path agree; the BadTranslation payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) and the PastHorizon text are held"
+
+[[divergence]]
+test_id = "tests/conformance/test_conway_utxo_matches_haskell.py::test_order_cases_give_haskells_verdict_and_bytes[plutus-upper-bound-past-horizon-11]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "encode_conway_context_error"
+note = "verdict and failure path agree; the BadTranslation payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) and the PastHorizon text are held"
