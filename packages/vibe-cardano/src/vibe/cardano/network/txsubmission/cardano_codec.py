@@ -25,7 +25,13 @@ signature, a duplicate map key, trailing bytes in the CBOR-in-CBOR, ...) is a
 decode failure of the message: the runner raises ``DecoderFailure`` and the
 connection closes, as ``runPeer`` throws ``DecoderFailure`` and the mux takes
 the connection down in Haskell (``Driver/Limits.hs:139-141``,
-``network-mux Mux.hs:607-621``).
+``network-mux Mux.hs:607-621``). The ledger decoders read plutus ``Data``
+with ``decodeData``'s rules, so a redeemer or datum holding a bignum over an
+indefinite chunked byte string (``decodeBoundedBigInteger``, plutus 261766ad
+``plutus-core/plutus-core/src/PlutusCore/Data.hs:232-245``) decodes, and the
+other parts are framed as well-formed CBOR (``skip_well_formed``), not with
+cborg ``decodeTerm``'s rules (M7.1.12c;
+``tests/network/test_txsubmission_bignum_data.py``).
 
 **Byron ``GenTx``.** Byron's ledger codecs are M7.4.27's (DEFER-LOW), so
 :func:`vibe.cardano.serialization.gentx.decode_gentx` raises
@@ -95,6 +101,9 @@ def _byron_payload_id(tag: int, payload: bytes) -> bytes:
     the bytes as received, the same bytes for a canonical payload: the 11.2.4
     oracle's ``gentx`` id of the ``GenTx_Byron`` golden is this one
     (``tests/mempool/test_mempool_gentx.py``).
+    The fields are skipped with ``decodeTerm``'s rules (``skip_term``): no
+    Byron decoder reads plutus ``Data``, so no Byron item Haskell accepts
+    carries a bignum over indefinite chunks.
     """
     if tag != 0:
         return _blake2b_256(payload)

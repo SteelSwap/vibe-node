@@ -29,6 +29,7 @@ import pytest
 from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
     DiffusionPipeliningSupport,
 )
+from vibe.cardano.network import blockfetch_client_state as bcs
 from vibe.cardano.network import chainsync_client as csc
 from vibe.cardano.network.block import block_point
 from vibe.cardano.network.blockfetch_client_registry import read_fetch_clients_status
@@ -162,7 +163,9 @@ def test_cannot_rollback(registry: Any) -> None:
 # 3. LinkedThreads.hs:61-117
 # ---------------------------------------------------------------------------
 
-#: Test-scale ``shortWait`` for ``StNext StCanAwait`` (Haskell: 10 s, LinkedThreads.hs:101).
+#: Test-scale ``shortWait`` for ``StNext StCanAwait``: the limit that fires is the peer
+#: simulator's ``canAwaitTimeout = shortWait`` (10 s, GenChains.hs:242), after the server's
+#: ``MsgAwaitReply`` (Handlers.hs:134-136).
 _SHORT = 0.5
 
 
@@ -185,6 +188,12 @@ def test_chain_sync_kills_block_fetch(registry: Any, monkeypatch: pytest.MonkeyP
     at the second block, header point at the first), then nothing. The chain-sync client ends
     with ``ExceededTimeLimit``, the fetch client with ``AsyncCancelled``, and the block is never
     served; another peer's apps keep running.
+
+    The fetch client has asked for the first block and waits in ``recv`` for it. The mux's
+    teardown cancels it (``closeJobPool``, network-mux ``Control/Concurrent/JobPool.hs:105-109``)
+    and a network-mux channel never fails because the mux stops (``recv``,
+    ``Network/Mux.hs:902-916``), so its end is the cancel, never the channel's
+    ``MuxClosedError`` (the runner cancels before it closes the mux, m7.7.12d).
     """
     monkeypatch.setattr(csc, "time_limits_chain_sync", _scaled_limits)
     node = H.Node(registry)
@@ -192,7 +201,7 @@ def test_chain_sync_kills_block_fetch(registry: Any, monkeypatch: pytest.MonkeyP
     peer = node.connect(H.Peer(1, H.BlockTree(dull), H.NodeState(tip=dull[1], header=dull[0])))
     other = H.chain(3, fork_no=2)
     honest = node.connect(H.Peer(2, H.BlockTree(other), H.banal(other[-1])))
-    assert peer.ended.wait(10)
+    peer.wait_ended(10)
     node.wait_tip(other[-1])
     cs, bf = peer.outcomes["ChainSyncClient"], peer.outcomes["BlockFetchClient"]
     assert isinstance(cs.error, ExceededTimeLimit), cs
@@ -327,8 +336,16 @@ def test_invalid_block_punishes_the_fetching_thread_only(registry: Any) -> None:
     node, a, b, trunk, bad = _invalid_run(
         registry, DiffusionPipeliningSupport.DIFFUSION_PIPELINING_OFF
     )
-    assert b.ended.wait(10)
-    assert isinstance(b.outcomes["BlockFetchClient"].error, PeerSentAnInvalidBlockException)
+    b.wait_ended(10)
+    # The punishment kills B's fetch-client thread (mkPunishThisThread, the throwTo landing in
+    # its action). Its unregister then stops B's chain-sync client (bracketFetchClient,
+    # CR:75-207), which ends B's connection, so the connection's teardown can reach the fetch
+    # client in that masked release and supersede the punishment (``H.raised``). Haskell's
+    # B would usually end first on chain-sync's InvalidBlock (invalidBlockRejector,
+    # ChainSync/Client.hs:2103-2163), which vibe defers to M7.7.13; here the unregister's
+    # 1 s wait for chain-sync times out and kills it.
+    fetch = b.outcomes["BlockFetchClient"]
+    assert H.raised(fetch, PeerSentAnInvalidBlockException), b.outcomes
     assert a.outcomes == {} and not a.ended.is_set()
     assert node.db.tip() == block_point(trunk[-1])
     assert node.pipelining_stand_in.headers == []
@@ -390,38 +407,106 @@ def test_keep_alive_gates_the_fetch_client(registry: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_terminate_ends_the_apps_and_leaves_nothing_behind(registry: Any) -> None:
-    """``Terminate`` ends the three apps: chain-sync with ``AskedToTerminate`` at its next
-    message (``nextStep``, C:1258-1261), keep-alive with ``MsgDone`` after its pong, block fetch
-    with ``MsgClientDone``; each leaves its registry, and no thread or pending ``LoopChannel``
-    call is left.
+def _no_poll(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the block-fetch waiter's fallback poll far longer than any test wait (m7.7.12d, row 515):
+    an app that still ends promptly was woken by its control-message variable.
     """
-    node = H.Node(registry)
-    trunk = H.chain(4)
-    tree = H.BlockTree(trunk)
-    peer = node.connect(H.Peer(1, tree, H.banal(trunk[-2])))
-    node.wait_tip(trunk[-2])
-    atomically(lambda tx: tx.write(peer.control, ControlMessage.TERMINATE))
-    peer.set_state(
-        H.banal(trunk[-1])
-    )  # the chain-sync client reads the control message on its next message
-    assert peer.ended.wait(10)
-    outs = peer.outcomes
-    assert isinstance(outs["ChainSyncClient"].result, AskedToTerminate), outs
-    assert outs["KeepAliveClient"].error is None, outs
-    # The fetch client returns after MsgClientDone, unless the keep-alive client ended first:
-    # its unregister then throws AsyncCancelled to the peer's fetch client (R:43-96), in
-    # Haskell as here.
-    assert isinstance(outs["BlockFetchClient"].error, type(None) | AsyncCancelled), outs
+    monkeypatch.setattr(bcs, "CONTROL_MESSAGE_POLL", 3600.0)
+
+
+def _assert_left_cleanly(node: Any, peer: Any) -> None:
     fcr, kar = node.kernel.get_fetch_client_registry, node.kernel.get_keep_alive_registry
     assert atomically(lambda tx: read_fetch_clients_status(tx, fcr)) == {}
     assert atomically(lambda tx: read_peer_gsvs(tx, kar)) == {}
+    # read_peer_gsvs is an intersection, and a keep-alive entry left alone would block the
+    # peer's next keep-alive register (check(peer not in dr)): read each map on its own
+    assert not kar.dq_registry.value and not kar.keep_registry.value
+    assert not kar.dying_registry.value
     assert node.handles() == set()
     try:
         H.wait_until(lambda: peer_threads(1) == [], 5, "the peer's threads end")
     except AssertionError:
         raise AssertionError(f"threads left: {peer_threads(1)}") from None
     assert peer.pending_on_mux_loop == 0
+
+
+def test_terminate_ends_the_apps_and_leaves_nothing_behind(
+    registry: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``deactivatePeerConnection`` then ``closePeerConnection`` (PeerStateActions.hs:998-999,
+    1057-1060): ``Terminate`` to the hot variable ends chain-sync with ``AskedToTerminate`` at its
+    next message (``nextStep``, C:1258-1261) and block fetch with ``MsgClientDone``, while
+    keep-alive and the connection run on; ``Terminate`` to every variable then ends keep-alive
+    with ``MsgDone``, and the connection. Each app leaves its registry, and no thread or pending
+    ``LoopChannel`` call is left. Keep-alive's return is recorded before the connection ends:
+    the runner closes it once every app has returned, and the peer does not close first (a
+    Haskell node keeps an idle inbound connection for ``protocolIdleTimeout``, ``H.Peer.peer_side``).
+    """
+    _no_poll(monkeypatch)
+    node = H.Node(registry)
+    trunk = H.chain(4)
+    tree = H.BlockTree(trunk)
+    peer = node.connect(H.Peer(1, tree, H.banal(trunk[-2])))
+    node.wait_tip(trunk[-2])
+    peer.control.hot.write(ControlMessage.TERMINATE)
+    peer.set_state(H.banal(trunk[-1]))  # chain-sync reads the control message on its next message
+    H.wait_until(
+        lambda: {"ChainSyncClient", "BlockFetchClient"} <= set(peer.outcomes),
+        5,
+        "the hot apps end",
+    )
+    outs = peer.outcomes
+    assert isinstance(outs["ChainSyncClient"].result, AskedToTerminate), outs
+    assert outs["BlockFetchClient"].error is None, outs
+    time.sleep(0.2)
+    assert "KeepAliveClient" not in peer.outcomes and not peer.ended.is_set()
+    peer.control.terminate()
+    peer.wait_ended(5)
+    assert peer.outcomes["KeepAliveClient"].error is None, peer.outcomes
+    assert ("KeepAliveDone", None) in peer.served_log
+    _assert_left_cleanly(node, peer)
+
+
+def test_close_at_once_tears_the_connection_down(
+    registry: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``closePeerConnection`` alone (``Terminate`` to every variable in one transaction): the
+    apps end without a poll. Keep-alive sends ``MsgDone`` and returns. If its ``unregister``
+    finds the fetch client still registered it throws ``AsyncCancelled`` to it (R:43-96); an
+    app killed by an asynchronous exception shuts the mux down (``miniProtocolKilled``,
+    network-mux ``Network/Mux.hs:547-575``), which cancels chain-sync, still waiting for the
+    server, and keep-alive too if its return is not recorded yet: its release waits for the
+    fetch client to go (R:67-96), then races the mux's ``cancelGroup``, in Haskell as here.
+    Otherwise the fetch client returns after ``MsgClientDone``, chain-sync ends at its next
+    message, and keep-alive's return is recorded.
+    """
+    _no_poll(monkeypatch)
+    node = H.Node(registry)
+    trunk = H.chain(4)
+    tree = H.BlockTree(trunk)
+    peer = node.connect(H.Peer(1, tree, H.banal(trunk[-2])))
+    node.wait_tip(trunk[-2])
+    peer.control.terminate()
+    H.wait_until(lambda: "KeepAliveClient" in peer.outcomes, 5, "keep-alive ends")
+    peer.set_state(H.banal(trunk[-1]))
+    peer.wait_ended(5)
+    outs = peer.outcomes
+    ended = list(outs)  # in the order the outcomes were recorded
+    ka, bf, cs = outs["KeepAliveClient"], outs["BlockFetchClient"], outs["ChainSyncClient"]
+    assert ("KeepAliveDone", None) in peer.served_log, outs
+    if isinstance(bf.error, AsyncCancelled):
+        assert ka.error is None or (
+            isinstance(ka.error, AsyncCancelled)
+            and ended.index("BlockFetchClient") < ended.index("KeepAliveClient")
+        ), outs
+        assert isinstance(cs.error, AsyncCancelled) or isinstance(cs.result, AskedToTerminate), (
+            outs
+        )
+    else:
+        assert ka.error is None, outs
+        assert bf.error is None, outs
+        assert isinstance(cs.result, AskedToTerminate), outs
+    _assert_left_cleanly(node, peer)
 
 
 # ---------------------------------------------------------------------------

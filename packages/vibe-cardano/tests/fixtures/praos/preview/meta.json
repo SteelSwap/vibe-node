@@ -1,0 +1,22 @@
+{
+  "what": "Haskell-written PraosState values from the preview testnet and the original headers between them (README.md; M7.3.3, commits 58d8277e, e5b74f2f, 9b581d63)",
+  "producers": {
+    "praos_state_89765262.cbor, praos_state_89766608.cbor": "a cardano-node 10.x preview node's own LedgerDB snapshots (7-field PraosState)",
+    "praos_state_17331828.cbor, praos_state_17340524.cbor, praos_state_89735034.cbor, praos_state_89743744.cbor, praos_state_89771093.cbor": "db-analyser --store-ledger of cardano-node 11.2.4 over a preview Haskell node DB",
+    "headers_<lo>_<hi>.cbor": "that node's ImmutableDB, cut by python -m vibe.tools.oracle.praos_preview_fixtures"
+  },
+  "unpinned": "no image ID or --version for db-analyser or the preview node, and two states come from a 10.x node: registered as EVID-4 (packages are owned by m7.3.3); re-cut every state with a pinned 11.2.4 db-analyser",
+  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py)",
+  "covers": [
+    "headers_17331829_17340524.cbor",
+    "headers_89735035_89743744.cbor",
+    "headers_89765263_89771093.cbor",
+    "praos_state_17331828.cbor",
+    "praos_state_17340524.cbor",
+    "praos_state_89735034.cbor",
+    "praos_state_89743744.cbor",
+    "praos_state_89765262.cbor",
+    "praos_state_89766608.cbor",
+    "praos_state_89771093.cbor"
+  ]
+}

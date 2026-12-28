@@ -76,10 +76,7 @@ VECTORS = REPO / "tests/conformance/vectors/network/fetch-decision"
 META = VECTORS / "decisions.meta.json"
 META_GSV = VECTORS / "gsv-order.meta.json"
 
-pytestmark = pytest.mark.skipif(
-    not (META.exists() and META_GSV.exists()),
-    reason="fetch-decision vectors absent (python -m vibe.tools.oracle.fetch_decision_traces)",
-)
+pytestmark = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 
 
 @dataclass(frozen=True, slots=True)

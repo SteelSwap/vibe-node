@@ -5,6 +5,13 @@
   "covers": [
     "summary.json",
     "header_state_<slot>.cbor",
+    "header_state_89510405.cbor",
+    "header_state_89596804.cbor",
+    "header_state_89683249.cbor",
+    "header_state_89735034.cbor",
+    "header_state_89743744.cbor",
+    "header_state_89769610.cbor",
+    "header_state_89771093.cbor",
     "views.oracle.json",
     "README.md"
   ],

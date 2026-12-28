@@ -3810,8 +3810,10 @@ files byte for byte at each end: the whole `NewEpochState` after HARDFORK, the V
 hash counts of `oldPopulateVRFKeyHashes` included (`test_preview_replay.py`, "The PV 10
 to 11 hard fork"). Mutants that skip HARDFORK's PV 11 update, never run HARDFORK, or
 make ENACT ignore the hard fork each fail it. Haskell's state there is after the first
-(empty) block of epoch 4; the oracle's tick-only freeze of the boundaries waits on a
-pinned e7 image where the run is. A Mithril or preview replay across the PV 10 to 11
+(empty) block of epoch 4. The tick alone is frozen too: the pinned amd64 e7 oracle ticked
+each boundary's `before` snapshot to the boundary's first slot (`hardfork_pv11_vectors
+--freeze`), and vibe's `applyTick` gives Haskell's whole post `NewEpochState` and pool
+distribution on both (`test_hardfork_pv11_devnet.py`; the three mutants each fail one). A Mithril or preview replay across the PV 10 to 11
 boundary is M7.4.22's and M7.4.19's (rows in the milestones held-off table).
 
 ### TICK, TICKF and the forecast (m7.4.24)
@@ -4161,7 +4163,7 @@ of exactly 0.5.
 |---|---|
 | `queryGovState`, `queryConstitution(Hash)`, `queryDRepStakeDistr`, `querySPOStakeDistr`, `queryRegisteredDRepStakeDistr`, `queryCommitteeMembersState`, `queryProposals` and `queryRatifyState` need a typed gov state. A state decoded from a snapshot holds it undecoded, or with a store as a `StoredPulserGovState` (gap entry "the Shelley genesis keeps its own parameter record", item 2). *Done in M7.4.3 (wave X):* the queries read the typed view (`typed_conway_gov_state`) and answer on a decoded or store-loaded state as on the typed one (`test_query_vectors.py::test_queries_on_a_decoded_state`, `test_stored_gov_state_view.py::test_the_gov_queries_on_a_store_loaded_state`). | Done (M7.4.3, VNODE-491) |
 | `GetNonMyopicMemberRewards` end to end over LSQ on the devnet. The function itself is checked against Haskell's (vectors above). | S8a (M7.8.12, M7.8.13) |
-| The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe `ToJSON` | S8a (Elder, 2026-12-25); the divergence register names `m7.8.13-lsq-shelley-results` |
+| ~~The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe `ToJSON`~~ Done in m7.8.13b: `ledger.api.query_json` prints all 24 Conway files byte for byte (the Dijkstra ones stay on the upgrade track) | S8a (M7.8.13b) |
 | Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`. | M7.4.20b (VNODE-695; Elder, 2026-12-25) |
 | `queryRatifyState`, and `queryCommitteeMembersState` whenever it needs the next committee, must finish a still-pulsing pulser, which runs RATIFY. *Done in M7.4.16b:* every pulser carries `rules.ratify.ratify_transition`, so both finish it as Haskell does; the stake queries still never force RATIFY. | Done (M7.4.16b, VNODE-662) |
 
@@ -4654,9 +4656,12 @@ the mempool's `txMeasurePhase1` refuses a transaction over `maxTxSize` or
 645-656), and the oracle's `apply_tx` runs it. The block path can: three block-path
 cases (`utxo_order_cases.BLOCK_TAIL_CASES`, block 2 of the 11.2.4 transaction chain with
 its PlutusV3 transaction failing two neighbouring checks; vibe reports both failures of
-each pair, `test_block_tail_cases_fail_both_checks_of_their_pair`) wait to be frozen
-through `bbody_cases` with the pinned e7 image, so m7.4.6 is back to merged (held-off
-row, M7.4.6). `InputSetEmptyUTxO`'s evidence is the Shelley unit-test transcription; a
+each pair, `test_block_tail_cases_fail_both_checks_of_their_pair`) are frozen through
+`bbody_cases` with the pinned amd64 e7 image (2026-12-27). Haskell rejects each with both
+failures of its pair, the later check listed first (on the block path UTXO's failures
+come last check first: `BadInputsUTxO`, its first check, follows both in the
+ex-units/collateral case); vibe gives the same list, text and payloads on all three, and
+each of the three order mutants fails its case, so m7.4.6 is verified. `InputSetEmptyUTxO`'s evidence is the Shelley unit-test transcription; a
 block-level oracle case (an input-less transaction through `applyBlock`) waits on the
 signing path (M7.0.11 part b, VNODE-712). The `OutsideForecast` rows' expected values are
 transcribed from `unsafeLinearExtendEpochInfo`, not oracle answers. Library only: the
@@ -4671,7 +4676,7 @@ UTxO, deposit pot, fee pot and donation are updated by UTXO after it
 
 ```mermaid
 flowchart TB
-    U["UTXO: conwayUtxoTransition<br/>(conway/rules/utxo.py)"] --> V["babbageUtxoValidation<br/>(m7.4.6, held off)"]
+    U["UTXO: conwayUtxoTransition<br/>(conway/rules/utxo.py)"] --> V["babbageUtxoValidation<br/>(m7.4.6)"]
     V --> S["UTXOS: utxosTransition<br/>(conway/rules/utxos.py)"]
     S -->|IsValid True| E["expectScriptsToPass<br/>collect ?!: CollectErrors<br/>when2Phase: scripts must pass"]
     S -->|IsValid False| I["babbageEvalScriptsTxInvalid<br/>collect ?!: CollectErrors<br/>when2Phase: scripts must fail"]
@@ -4872,7 +4877,7 @@ The checks it composes live in the era that defines them, as in Haskell:
 | `eras.shelley.rules.utxow` | Shelley/Rules/Utxow.hs:377-454 | failed native scripts, missing scripts, `validateVerifiedWits` (vkey and bootstrap signatures), `validateNeededWitnesses`, `validateMetadata` |
 | `eras.alonzo.rules.utxow` | Alonzo/Rules/Utxow.hs:222-298 | `missingRequiredDatums`, `hasExactSetOfRedeemers`, `checkScriptIntegrityHash` |
 | `eras.babbage.rules.utxow` | Babbage/Rules/Utxow.hs:208-406 | `babbageMissingScripts`, `validateFailedBabbageScripts`, well-formed scripts, the transition |
-| `eras.alonzo.tx_wits` | WitVKey.hs:71-80, Bootstrap.hs:115-116 | the witness set's fields with Haskell's `Set` order |
+| `eras.alonzo.tx_wits` | WitVKey.hs:71-80, Bootstrap.hs:115-116 | the witness set's fields with Haskell's `Set` order; its records read as `decodeRecordNamed` reads them, definite or indefinite ([gap](../../specs/gaps/serialization.md#serialization-the-witness-records-vibe-re-reads-after-the-decoder-take-an-indefinite-array-as-haskells-record-decoders-do)) |
 | `eras.alonzo.tx_aux_data` | Alonzo/TxAuxData.hs:362-515 | `validateAlonzoTxAuxData` |
 | `eras.babbage.utxo` | Babbage/UTxO.hs:74-166 | scripts provided (reference scripts first), supplemental datums |
 | `eras.conway.utxo` | Conway/UTxO.hs:62-194 | scripts needed, witnesses needed (inputs, collateral, certificates, pool owners, withdrawals, required signers, voters) |

@@ -1,4 +1,4 @@
-"""Intra-block double spends and block ex-units over the limit: vibe against Haskell (m7.4.22).
+"""Intra-block double spends, block ex-units and the UTXO tail: vibe against Haskell (m7.4.22, M7.4.6).
 
 VNODE-522's acceptance: "tampered-body, excess-ExUnits and intra-block double-spend
 blocks are rejected by vibe and by the 11.2.4 oracle" with the same
@@ -6,8 +6,9 @@ blocks are rejected by vibe and by the 11.2.4 oracle" with the same
 ``foreign_body`` cases (test_bbody_differential.py, test_block_differential.py). The
 other two are :mod:`vibe.tools.conformance.bbody_cases`'s: blocks of the frozen 11.2.4
 transaction chain with their transactions twice over, or with redeemer units raised to
-``maxBlockExUnits`` and past it, their headers kept, judged by the pinned e7 image's
-``apply_block`` (tests/conformance/vectors/block/bbody-cases).
+``maxBlockExUnits`` and past it, or (M7.4.6) block 2's PlutusV3 transaction failing two
+neighbouring checks of ``babbageUtxoValidation``'s tail, their headers kept, judged by
+the pinned e7 image's ``apply_block`` (tests/conformance/vectors/block/bbody-cases).
 
 vibe replays the chain from the same db-analyser snapshot through
 :class:`~vibe.tools.conformance.blockdiff.LibraryExtLedgerSink` (the LedgerDB forker's
@@ -55,8 +56,17 @@ META = json.loads(bc.META.read_text())
 CASES = bc.load()
 
 
+#: The e7 image's pins (m7.0.11c; infra/ledger-oracle/README.md, "Pinned image").
+E7 = {
+    "sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c",  # arm64
+    "sha256:13c243d8bf7c334fb74b3a3196ac60eb4b3259dd5f3eb4ba84c41db9aa0964a8",
+    "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",  # amd64
+    "sha256:38c9e803aa90c5fea4cd11e2c82fe64fe43262618dde805b7f447c275f0cbb49",
+}
+
+
 def test_meta_is_the_pinned_image_and_the_case_list() -> None:
-    assert META["oracle"]["image_id"].startswith("sha256:47a3d1a8243b")
+    assert META["oracle"]["image_id"] in E7
     assert META["oracle"]["target"] == "cardano-node 11.2.4"
     assert META["cases"] == len(CASES) == len(bc.case_list())
     assert [(c.kind, c.block) for c in CASES] == bc.case_list()
@@ -130,6 +140,44 @@ def test_haskell_too_many_ex_units_is_strictly_over_the_limit() -> None:
         tops = _tops(by[kind])
         assert tops[0].startswith("TooManyExUnits"), kind
         assert sum(t.startswith("TooManyExUnits") for t in tops) == 1
+
+
+def _utxo_leaf(top: str) -> str | None:
+    """The UTXO failure a LEDGERS failure's ``Show`` text ends in, if it is one."""
+    m = re.search(r"\(UtxoFailure \((\w+)", top)
+    return m.group(1) if m else None
+
+
+def test_the_utxo_tail_cases_are_utxo_order_cases_block_cases() -> None:
+    from vibe.tools.conformance import utxo_order_cases as uoc
+
+    assert list(bc.UTXO_TAIL_KINDS) == list(uoc.BLOCK_TAIL_CASES)
+    blocks = bc.chain()
+    for kind in bc.UTXO_TAIL_KINDS:
+        assert bc.case_bytes(blocks, kind, 2) == uoc.block_tail_case(kind, blocks[2])
+
+
+@pytest.mark.parametrize("kind", bc.UTXO_TAIL_KINDS)
+def test_haskell_orders_the_tail_of_babbage_utxo_validation(kind: str) -> None:
+    """M7.4.6: Babbage Rules/Utxo.hs:416-427 runs ``validateWrongNetworkInTxBody``,
+    ``validateMaxTxSizeUTxO``, ``validateExUnitsTooBigUTxO`` and
+    ``validateTooManyCollateralInputs`` in that order. Each case's transaction fails two
+    neighbouring ones, and Haskell's ``apply_block`` answer holds both, the later check's
+    failure listed first: on the block path Haskell lists UTXO's failures last check
+    first (``BadInputsUTxO``, the rule's first check, comes after both in the
+    ex-units/collateral case; the amd64 e7 build's answer, m7.4.6).
+    :func:`test_vibe_gives_haskells_block_transition_error` then holds vibe to that order,
+    failure by failure, so a reordering of either pair in vibe fails it.
+    """
+    from vibe.tools.conformance import utxo_order_cases as uoc
+
+    (c,) = [c for c in CASES if c.kind == kind]
+    assert not c.haskell.accepted
+    assert c.haskell.err_path[:2] == ("ExtValidationErrorLedger", "HardForkLedgerErrorFromEra")
+    leaves = [_utxo_leaf(t) for t in _tops(c)]
+    first, second = uoc.BLOCK_TAIL_CASES[kind][1]
+    assert leaves.count(first) == leaves.count(second) == 1, leaves
+    assert leaves.index(second) < leaves.index(first), leaves
 
 
 # ---------------------------------------------------------------------------

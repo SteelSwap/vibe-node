@@ -60,5 +60,19 @@
         "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
       }
     }
+  ],
+  "covers": [
+    "chain-e1-hf10-minor/post.nes.cbor",
+    "chain-e1-hf10-minor/post.pd.cbor",
+    "chain-e1-hf10-minor/pre.nes.cbor",
+    "chain-e1-hf10/post.nes.cbor",
+    "chain-e1-hf10/post.pd.cbor",
+    "chain-e1-hf10/pre.nes.cbor",
+    "chain-e1-hf11-minor/post.nes.cbor",
+    "chain-e1-hf11-minor/post.pd.cbor",
+    "chain-e1-hf11-minor/pre.nes.cbor",
+    "chain-e1-hf11/post.nes.cbor",
+    "chain-e1-hf11/post.pd.cbor",
+    "chain-e1-hf11/pre.nes.cbor"
   ]
 }

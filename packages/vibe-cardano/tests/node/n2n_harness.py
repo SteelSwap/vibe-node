@@ -1,13 +1,19 @@
-"""A node under test for the N2N initiator apps (m7.7.12b), after Haskell's peer simulator.
+"""A node under test for the N2N initiator apps (m7.7.12b, m7.7.12d), after Haskell's peer simulator.
 
 The node is the real ChainSel over the storage TestBlock, its add-block
 runner thread, the block-fetch kernel (:mod:`vibe.cardano.node.kernel_fetch`)
-with its ``NodeKernel.blockFetchLogic`` thread, and per peer the three
-initiator apps (:mod:`vibe.cardano.node.n2n_apps`), each on its own thread,
-reaching a real :class:`~vibe.core.multiplexer.mux.Multiplexer` pair over an
-in-memory bearer through a :class:`~vibe.core.multiplexer.thread_channel.LoopChannel`.
-The other end of each connection runs scheduled chain-sync, block-fetch and
-keep-alive servers.
+with its ``NodeKernel.blockFetchLogic`` thread, and per peer one outbound
+connection run by the node's connection layer
+(:class:`~vibe.cardano.node.n2n_connection.InitiatorConnection`, m7.7.12d):
+the initiator :class:`~vibe.core.multiplexer.mux.Multiplexer` on its own
+thread and the three initiator apps (:mod:`vibe.cardano.node.n2n_apps`),
+each on its own thread through a
+:class:`~vibe.core.multiplexer.thread_channel.LoopChannel`. The other end of
+each connection, on a thread and loop of its own over an in-memory bearer
+that crosses the two loops, runs scheduled chain-sync, block-fetch and
+keep-alive servers. Each header's slot time is the library's
+:class:`~vibe.cardano.network.chainsync_slot_time.SlotTimeHeaderChecks`:
+``mkHeaderWithTime`` at the intersection's ledger state (``getPastLedger``).
 
 The structure is the peer simulator's (ouroboros-consensus 88ae3dbc,
 ``ouroboros-consensus-diffusion/test/consensus-test/Test/Consensus/PeerSimulator/``):
@@ -28,11 +34,19 @@ The structure is the peer simulator's (ouroboros-consensus 88ae3dbc,
 Two departures, both to run real threads instead of IOSim:
 
 * A peer's connection ends when one of its apps fails, or when all of them
-  have returned, as network-mux tears a connection down when a mini-protocol
-  thread throws (``Network/Mux.hs``, ``monitor``) and keeps it while the
-  others run. The peer simulator's runners catch every exception, so there
-  any end is ``waitAnyThread``'s (``Run.hs:482``). Each app's outcome is
-  recorded, as the simulator's ``StateViewTracers`` record them.
+  have returned: the node's runner does it, as network-mux tears a
+  connection down when a mini-protocol thread throws (``Network/Mux.hs``,
+  ``monitor``) and keeps it while the others run. The peer simulator's
+  runners catch every exception, so there any end is ``waitAnyThread``'s
+  (``Run.hs:482``). Each app's outcome is recorded, as the simulator's
+  ``StateViewTracers`` record them. The peer's side keeps its end open once
+  its servers have returned, as a Haskell node's inbound governor keeps an
+  idle connection for ``protocolIdleTimeout`` (:meth:`Peer.peer_side`), so
+  the node's runner closes the connection. As in the
+  mux, the runner's teardown can reach an app that is still in a masked
+  bracket release (a sibling's unregister, R:43-96, CR:75-207), so a recorded
+  outcome can be the teardown's ``AsyncCancelled``: tests check what an app
+  raised with :func:`raised`.
 * The test moves a peer's ``NodeState`` and waits on the node's state
   instead of a point schedule on a simulated clock.
 
@@ -45,6 +59,8 @@ does in its own thread (CC ``Storage/ChainDB/Impl/Background.hs:161-230``).
 from __future__ import annotations
 
 import asyncio
+import collections
+import concurrent.futures
 import io
 import itertools
 import os
@@ -98,13 +114,7 @@ from vibe.cardano.network.blockfetch_client_state import (
     RejectedFetchBatch,
     TraceLabelPeer,
 )
-from vibe.cardano.network.chainsync_client import (
-    ControlMessage,
-    KnownIntersectionState,
-    NoLongerIntersects,
-    StillIntersects,
-    UnvalidatedHeaderChecks,
-)
+from vibe.cardano.network.chainsync_slot_time import SlotTimeHeaderChecks
 from vibe.cardano.network.keepalive_protocol import run_keep_alive_server
 from vibe.cardano.network.node_to_node import (
     BLOCK_FETCH_MINI_PROTOCOL_NUM,
@@ -116,11 +126,12 @@ from vibe.cardano.node.kernel_fetch import (
     init_block_fetch_kernel,
     start_block_fetch_logic,
 )
-from vibe.cardano.node.n2n_apps import (
-    ExpandedInitiatorContext,
-    N2NCodecs,
-    N2NInitiatorApps,
-    mk_initiator_apps,
+from vibe.cardano.node.n2n_apps import N2NCodecs, N2NInitiatorApps, mk_initiator_apps
+from vibe.cardano.node.n2n_connection import (
+    ControlMessageBundle,
+    InitiatorConnection,
+    MiniProtocolOutcome,
+    ProtocolTemperature,
 )
 from vibe.cardano.storage.chain_db.chain_sel import (
     add_block_async,
@@ -166,6 +177,7 @@ from vibe.cardano.testing.chain_db_test_block import (
     encode_test_header,
     first_block,
     hash_body,
+    mk_header_with_time,
     mk_next_block,
     select_view,
     test_block_is_valid,
@@ -173,8 +185,7 @@ from vibe.cardano.testing.chain_db_test_block import (
 )
 from vibe.cardano.testing.fakes.fs import SimHasFS
 from vibe.core.multiplexer import Multiplexer
-from vibe.core.multiplexer.thread_channel import LoopChannel
-from vibe.core.resource_registry import asyncio_run, with_registry
+from vibe.core.resource_registry import AsyncCancelled, asyncio_run, with_registry
 from vibe.core.stm import Transaction, TVar, atomically
 
 #: ``k`` of the ChainSel unit tests (Unit.hs:379-380).
@@ -465,17 +476,42 @@ async def block_fetch_server(channel: Any, served: _ServedState, sent: list[Any]
 
 
 class _PipeEnd:
-    """One end of an in-memory bearer pair: writes go to the other end's reads."""
+    """One end of an in-memory bearer pair: writes go to the other end's reads.
+
+    The two ends run on different threads and loops (the node's mux, the
+    peer's), so a write appends under a lock and wakes the reader's loop
+    with ``call_soon_threadsafe``.
+    """
 
     def __init__(self) -> None:
-        self.reads: asyncio.Queue[Any] = asyncio.Queue()
         self.peer: _PipeEnd | None = None
         self.closed = False
+        self._lock = threading.Lock()
+        self._buf: collections.deque[Any] = collections.deque()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._event: asyncio.Event | None = None
+
+    def _deliver(self, seg: Any) -> None:
+        with self._lock:
+            self._buf.append(seg)
+            loop, event = self._loop, self._event
+        if loop is not None and event is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(event.set)
 
     async def read_segment(self) -> Any:
         if self.closed:
             raise ConnectionError("pipe closed")
-        seg = await self.reads.get()
+        with self._lock:
+            if self._loop is None:
+                self._loop, self._event = asyncio.get_running_loop(), asyncio.Event()
+        assert self._event is not None
+        while True:
+            with self._lock:
+                if self._buf:
+                    seg = self._buf.popleft()
+                    break
+                self._event.clear()
+            await self._event.wait()
         if seg is None:
             self.closed = True
             raise ConnectionError("peer closed")
@@ -485,15 +521,15 @@ class _PipeEnd:
         if self.closed:
             raise ConnectionError("pipe closed")
         assert self.peer is not None
-        for s in segments:
-            self.peer.reads.put_nowait(s)
+        for seg in segments:
+            self.peer._deliver(seg)
 
     async def close(self) -> None:
         if not self.closed:
             self.closed = True
-            self.reads.put_nowait(None)
+            self._deliver(None)
             if self.peer is not None:
-                self.peer.reads.put_nowait(None)
+                self.peer._deliver(None)
 
 
 # ---------------------------------------------------------------------------
@@ -522,26 +558,6 @@ def header_state_history(frag: AnchoredFragment[Any]) -> HeaderStateHistory[Any]
     return HeaderStateHistory(
         anchor, tuple(_state_of(h.slot, h.block_no, h.hash) for h in frag.to_oldest_first())
     )
-
-
-class SlotTimeHeaderChecks(UnvalidatedHeaderChecks):
-    """``UnvalidatedHeaderChecks`` with the TestBlock's slot time: slot ``s`` starts at ``20 s``.
-
-    The block-fetch client needs a slot time for every header
-    (``headerForgeUTCTime``); Haskell's ``checkTime`` always gives one.
-    """
-
-    async def check_time(
-        self,
-        kis: KnownIntersectionState,
-        arrival: Any,
-        slot: int,
-        intersects_with_current_chain: Callable[[KnownIntersectionState], Any],
-    ) -> NoLongerIntersects | StillIntersects[Any]:
-        r = intersects_with_current_chain(kis)
-        if isinstance(r, NoLongerIntersects):
-            return r
-        return StillIntersects((None, RelativeTime(Fraction(slot * SLOT_LENGTH_S))), r.kis)
 
 
 class ChainDb:
@@ -584,8 +600,7 @@ class ChainDb:
         #: that read the chain is retried (the ChainDB's state is not in TVars).
         self.version = TVar(0)
         self._per_thread = threading.local()
-        # chain-sync's ChainDbView (``getPastLedger``/``getIsInvalidBlock`` are unused there)
-        self.get_past_ledger = None
+        # chain-sync's ChainDbView (``getIsInvalidBlock`` is unused there)
         self.get_is_invalid_block = None
 
     def _open_ledger_db(self) -> Any:
@@ -670,6 +685,10 @@ class ChainDb:
         return self.cdb.cdb_chain.read().ic_without_time.head_point()
 
     # -- chain-sync's ChainDbView (C:175-185), plain reads ------------------
+
+    def get_past_ledger(self, point: PointOrOrigin) -> Any:
+        """``getPastLedger``: the LedgerDB's state at ``point`` of the last ``k`` (Query.hs)."""
+        return self.ldb.get_past_ledger_state(point)
 
     def get_current_chain(self) -> AnchoredFragment[Any]:
         frag = get_current_chain(self.cdb)
@@ -873,142 +892,205 @@ APPS = ("ChainSyncClient", "BlockFetchClient", "KeepAliveClient")
 #: How long a harness thread blocks at a time, so that a ``throwTo`` reaches it.
 _SLICE = 0.05
 
+#: ``defaultProtocolIdleTimeout = 5`` (ouroboros-network
+#: ``framework/lib/Ouroboros/Network/ConnectionManager/Core.hs:279-280``), the N2N
+#: server's ``IG.idleTimeout`` (``lib/Ouroboros/Network/Diffusion.hs:762``).
+PROTOCOL_IDLE_TIMEOUT = 5.0
 
-@dataclass
-class Outcome:
-    """How an app's thread ended: its result, or the exception that ended it."""
+#: How a thread ended (the runner's record).
+Outcome = MiniProtocolOutcome
 
-    result: Any = None
-    error: BaseException | None = None
+
+def raised(outcome: Outcome, cls: type[BaseException]) -> bool:
+    """Whether the app whose thread ended with ``outcome`` raised ``cls``: as its outcome, or under the teardown's cancel.
+
+    A connection's teardown can reach an app while it is in a masked bracket
+    release (``bracketFetchClient``'s unregister waiting for its chain-sync
+    client, CR:75-207). vibe then raises the teardown's ``AsyncCancelled``
+    in place of the exception the release was cleaning up after, which is
+    left as its ``__context__``, at either of two points: inside the
+    release, where ``_Uninterruptible.reraise`` (``keepalive_registry``)
+    raises the throw its uninterruptible wait held, or when the mask pops
+    (``resource_registry`` ``general_bracket``, ``_pop_mask_raising``). GHC
+    keeps the original: the throw stays pending while the bracket's handler
+    runs masked and rethrows it (network-mux ``Network/Mux.hs:1036-1047``
+    relies on this). So the outcome counts if it is ``cls``, or an
+    ``AsyncCancelled`` raised directly over a ``cls``; nothing deeper.
+    """
+    exc = outcome.error
+    if isinstance(exc, cls):
+        return True
+    return isinstance(exc, AsyncCancelled) and isinstance(exc.__context__, cls)
+
+
+class _CountingMux(Multiplexer):
+    """The node's mux; it counts the ``LoopChannel`` calls still pending on its loop when it closes."""
+
+    pending_on_close: int | None = None
+
+    async def close(self) -> None:
+        if self.pending_on_close is None:
+            self.pending_on_close = _channel_tasks()
+        await super().close()
 
 
 @dataclass
 class Peer:
-    """One connection: the peer's servers on a connection loop, the node's three apps."""
+    """One connection: the peer's servers on a loop of their own, the node's runner and three apps."""
 
     pid: int
     tree: BlockTree
     state: NodeState = field(default_factory=NodeState)
     with_keep_alive: bool = True
-    outcomes: dict[str, Outcome] = field(default_factory=dict)
     served_log: list[Any] = field(default_factory=list)
-    control: TVar = field(default_factory=lambda: TVar(ControlMessage.CONTINUE))
-    pending_on_mux_loop: int | None = None
+    control: ControlMessageBundle = field(default_factory=ControlMessageBundle)
     ended: threading.Event = field(default_factory=threading.Event)
-    _changed: threading.Event = field(default_factory=threading.Event)
+    connection: InitiatorConnection | None = None
     _ready: threading.Event = field(default_factory=threading.Event)
     _loop: asyncio.AbstractEventLoop | None = None
     _served: _ServedState | None = None
-    _channels: dict[int, Any] = field(default_factory=dict)
-    _ka_started: threading.Event = field(default_factory=threading.Event)
+    _mux: _CountingMux | None = None
 
     # -- the test's side ------------------------------------------------------
 
     def set_state(self, state: NodeState) -> None:
         """Move the peer's tip, header and block points (a point-schedule step)."""
         self.state = state
-        if self._loop is not None and self._served is not None:
-            served = self._served
-            asyncio.run_coroutine_threadsafe(_set(served, state), self._loop).result(5)
+        loop, served = self._loop, self._served
+        if loop is None or served is None:
+            return
+        coro = _set(served, state)
+        try:
+            asyncio.run_coroutine_threadsafe(coro, loop).result(5)
+        except RuntimeError:  # the connection has ended: nothing is served any more
+            coro.close()
+            if not loop.is_closed():
+                raise
+        except concurrent.futures.CancelledError:
+            # The connection ended with the step queued: the peer's loop cancels the tasks
+            # still pending as it shuts down (nothing else cancels this one), so nothing is
+            # served any more either.
+            pass
 
     def start_keep_alive(self) -> None:
-        """Start a keep-alive app held back with ``with_keep_alive=False``."""
-        self._ka_started.set()
+        """Start a keep-alive app held back with ``with_keep_alive=False`` (``startProtocols SingEstablished``)."""
+        assert self.connection is not None
+        self.connection.start_protocols(ProtocolTemperature.ESTABLISHED)
 
-    # -- the connection --------------------------------------------------------
+    def wait_ended(self, timeout: float) -> None:
+        """Wait up to ``timeout`` for the connection to end; if it does not, fail with what
+        was running: the runner's outcomes and the stack of every live thread.
 
-    def connection(self) -> None:
-        """The connection's loop: the mux pair, the peer's servers; ends when every server has."""
+        A diagnostic for teardown stalls that only show on loaded CI runners
+        (VNODE-596): which app, mux or registry wait held the connection open.
+        """
+        if self.ended.wait(timeout):
+            return
+        import sys
+        import traceback
+
+        frames = sys._current_frames()
+        stacks = []
+        for t in threading.enumerate():
+            f = frames.get(t.ident) if t.ident is not None else None
+            body = "".join(traceback.format_stack(f)) if f is not None else "  (no frame)\n"
+            stacks.append(f"--- thread {t.name!r}:\n{body}")
+        outs = {} if self.connection is None else self.connection.results()
+        raise AssertionError(
+            f"peer {self.pid}'s connection did not end in {timeout} s\n"
+            f"outcomes: {outs!r}\n" + "".join(stacks)
+        )
+
+    @property
+    def pending_on_mux_loop(self) -> int | None:
+        """``LoopChannel`` calls pending on the node's mux loop when the runner closed the mux."""
+        return None if self._mux is None else self._mux.pending_on_close
+
+    @property
+    def outcomes(self) -> dict[str, Outcome]:
+        """The apps that have ended so far (the runner's record), the mux's excluded."""
+        if self.connection is None:
+            return {}
+        return {k: v for k, v in self.connection.results().items() if k in APPS}
+
+    # -- the peer's side ----------------------------------------------------------
+
+    def peer_side(self, bearer: _PipeEnd) -> None:
+        """The peer's loop: its mux and its servers.
+
+        It ends when the bearer closes or a server fails. A server that
+        returns leaves the connection up; once every server has returned the
+        peer keeps its end open for :data:`PROTOCOL_IDLE_TIMEOUT`, as a
+        Haskell node's inbound governor does with a connection whose
+        responders are all idle (``WaitIdleRemote`` then ``RemoteIdle``,
+        ``CommitRemote`` when ``idleTimeout`` expires: ouroboros-network
+        ``framework/lib/Ouroboros/Network/InboundGovernor.hs:479-498, 545-562,
+        728-731, 977-989``). So the node's runner, not the peer, closes the
+        connection its apps end, as ``closePeerConnection`` does.
+        """
+
+        async def keep_alive_server(channel: Any) -> None:
+            await run_keep_alive_server(channel)
+            self.served_log.append(("KeepAliveDone", None))  # it read MsgDone
 
         async def main() -> None:
-            a, b = _PipeEnd(), _PipeEnd()
-            a.peer, b.peer = b, a
-            init, resp = Multiplexer(a, is_initiator=True), Multiplexer(b, is_initiator=False)
-            for n in (CS, BF, KA):
-                self._channels[n] = init.add_protocol(n)
+            resp = Multiplexer(bearer, is_initiator=False)
             rcs, rbf, rka = (resp.add_protocol(n) for n in (CS, BF, KA))
-            runs = [asyncio.ensure_future(m.run()) for m in (init, resp)]
+            run = asyncio.ensure_future(resp.run())
             self._served = _ServedState(self.tree, self.state)
             servers = [
                 asyncio.ensure_future(chain_sync_server(rcs, self._served, self.served_log)),
                 asyncio.ensure_future(block_fetch_server(rbf, self._served, self.served_log)),
-                asyncio.ensure_future(run_keep_alive_server(rka)),
+                asyncio.ensure_future(keep_alive_server(rka)),
             ]
             self._loop = asyncio.get_running_loop()
             self._ready.set()
             try:
-                await asyncio.gather(*servers)
+                waiting: set[asyncio.Future[None]] = {run, *servers}
+                while run in waiting:
+                    if waiting == {run}:  # every server returned: RemoteIdle
+                        await asyncio.wait(waiting, timeout=PROTOCOL_IDLE_TIMEOUT)
+                        break
+                    done, waiting = await asyncio.wait(waiting, return_when="FIRST_COMPLETED")
+                    if any(t is not run and not t.cancelled() and t.exception() for t in done):
+                        break
             finally:
                 for t in servers:
                     t.cancel()
-                self.pending_on_mux_loop = _channel_tasks()
-                for m in (init, resp):
-                    await m.close()
-                for r in runs:
-                    r.cancel()
-                await asyncio.gather(*servers, *runs, return_exceptions=True)
+                await resp.close()
+                run.cancel()
+                await asyncio.gather(*servers, run, return_exceptions=True)
 
         asyncio_run(main())
 
-    def channel(self, num: int) -> LoopChannel:
-        assert self._ready.wait(5) and self._loop is not None
-        return LoopChannel(self._channels[num], self._loop)
-
-    def _record(self, label: str, body: Callable[[], Any]) -> Callable[[], None]:
-        def run() -> None:
-            try:
-                self.outcomes[label] = Outcome(result=body())
-            except BaseException as exc:
-                self.outcomes[label] = Outcome(error=exc)
-            finally:
-                self._changed.set()
-
-        return run
+    # -- the node's side ------------------------------------------------------------
 
     def overview(self, apps: N2NInitiatorApps) -> None:
-        """``Peer overview``: the peer's threads under a registry of their own (Run.hs:451-482)."""
-        ctx = ExpandedInitiatorContext(self.pid, self.control)
+        """``Peer overview`` (Run.hs:451-482): the peer's side, then the node's connection runner.
+
+        The runner (``InitiatorConnection``) runs the node's mux on its own
+        thread and the three apps on theirs, and returns once the connection
+        has ended.
+        """
+        node_end, peer_end = _PipeEnd(), _PipeEnd()
+        node_end.peer, peer_end.peer = peer_end, node_end
         try:
             with with_registry() as reg:
                 reg.fork_linked_thread(
-                    f"Connection {self.pid}", self._record("Connection", self.connection)
+                    f"PeerSimulator {self.pid}", lambda: self.peer_side(peer_end)
                 )
-                self.channel(CS)
-                reg.fork_linked_thread(
-                    f"ChainSyncClient {self.pid}",
-                    self._record(
-                        "ChainSyncClient",
-                        lambda: apps.a_chain_sync_client(None, ctx, self.channel(CS)),
-                    ),
+                while not self._ready.wait(_SLICE):
+                    pass
+                self._mux = _CountingMux(node_end, is_initiator=True)
+                self.connection = InitiatorConnection(
+                    apps,
+                    None,
+                    self.pid,
+                    self._mux,
+                    control=self.control,
+                    start_established=self.with_keep_alive,
                 )
-
-                def keep_alive() -> None:
-                    while not self._ka_started.wait(_SLICE):
-                        pass
-                    apps.a_keep_alive_client(None, ctx, self.channel(KA))
-
-                if self.with_keep_alive:
-                    self._ka_started.set()
-                reg.fork_linked_thread(
-                    f"KeepAliveClient {self.pid}", self._record("KeepAliveClient", keep_alive)
-                )
-                reg.fork_linked_thread(
-                    f"BlockFetchClient {self.pid}",
-                    self._record(
-                        "BlockFetchClient",
-                        lambda: apps.a_block_fetch_client(None, ctx, self.channel(BF)),
-                    ),
-                )
-                while True:
-                    # In slices: a throwTo (the registry's cancel) lands between bytecodes only.
-                    if not self._changed.wait(_SLICE):
-                        continue
-                    self._changed.clear()
-                    outs = dict(self.outcomes)
-                    if any(o.error is not None for o in outs.values()) or all(
-                        a in outs for a in APPS
-                    ):
-                        break
+                self.connection.run()
         finally:
             self.ended.set()
 
@@ -1064,7 +1146,7 @@ class Node:
             get_current_slot=lambda _tx: None,
             pipelining=pipelining,
             block_fetch_chain_db_view=self.db.block_fetch_view(),
-            header_checks=SlotTimeHeaderChecks(),
+            header_checks=SlotTimeHeaderChecks(self.db.get_past_ledger, mk_header_with_time),
             header_matches_block=lambda h, b: hash_body(b.body) == h.body_hash,
             get_header=lambda b: b.header,
         )

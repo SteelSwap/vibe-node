@@ -80,6 +80,7 @@ build,runtime`) gave the same image ID.
 | arm64 (e5: e4 + `apply_block` (m7.0.11a)) | `sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060` | `sha256:79cf65c86805dacb025671758eaf63b6cdd9d3a86d6fdfe10a66735868b5c60e` |
 | arm64 (e6: e5 + the `chaindb_*` session ops (m7.0.11 part b)) | `sha256:56c884a4f9039bd6bbd31a7f7c1dddc2b70a1bb34a7a079ebf74378bf1d5b900` | `sha256:c0c024df525f2e2b6467d6a7adae794f6d61079f4293f6c37d54af63f64cc7d9` |
 | arm64 (e7: e6 + `block_txids` (VNODE-534), `digests_ext` and `apply_block`'s `ext_digest`, `scripts_needed` (VNODE-713) (m7.0.11c)) | `sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c` | `sha256:13c243d8bf7c334fb74b3a3196ac60eb4b3259dd5f3eb4ba84c41db9aa0964a8` |
+| amd64 (e7: the same source, two builds by a BuildKit builder of its own, OCI and Docker exports loaded (`scripts/build_e7_oci.sh`, m7.0.11c)) | `sha256:38c9e803aa90c5fea4cd11e2c82fe64fe43262618dde805b7f447c275f0cbb49` | `sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173` |
 
 The m7.1.3 build answers every frozen vector of the earlier one identically
 (`primitive_table --check`: 904 rows, `encode_vectors --check`: 86,
@@ -346,24 +347,38 @@ producer's transaction ids in `devnet-conway-tx-chain/chain.json`,
 against vibe's `get_conway_scripts_needed` on a hand-built transaction and
 the tx chain's 16 transactions. All twelve stay pinned.
 
-**No amd64 e7 pin yet (m7.0.11c).** An amd64 build of the e7 source, made
+**The amd64 e7 pin (m7.0.11c).** A first amd64 build of the e7 source, made
 natively on the devnet host with the two commands above
 (`scripts/build_e7_native.sh`, a Docker daemon with the classic image
-store), did not reproduce: `11.2.4-e7` is
-`sha256:66cca6c9…` and `11.2.4-e7-c` is `sha256:07af9711…` (config digests,
+store), did not reproduce: `11.2.4-e7` was
+`sha256:66cca6c9…` and `11.2.4-e7-c` `sha256:07af9711…` (config digests,
 shortened here because every full digest in this README counts as a pin for
-the evidence gate; the classic store has no manifest digest). Every file the
-runtime stage copies is the same in both: `ledger-oracle`
+the evidence gate). Every file the
+runtime stage copies was the same in both: `ledger-oracle`
 `c9fb15a2…`, `gen-header` `cc179674…`, `gen-header-seeded` `8892be54…`,
 `gen-header/versions.json` `be68bfc8…`, `libsodium.so.23.3.0` `3a0c58ff…`,
-`libsecp256k1.so.2.0.2` `e395bbdf…` (SHA-256). What differs is the file
-times: they are the build's own, not `SOURCE_DATE_EPOCH`, so every layer
-after the base differs. The classic store's exporter does not apply
+`libsecp256k1.so.2.0.2` `e395bbdf…` (SHA-256). What differed was the file
+times: they were the build's own, not `SOURCE_DATE_EPOCH`, so every layer
+after the base differed. The classic store's exporter does not apply
 `rewrite-timestamp=true`; the containerd image store (which the arm64 pins
-were built on) does. Neither ID is pinned, so nothing is frozen from them;
-the build is pinned once it is made where `rewrite-timestamp` takes effect
-(the containerd image store, or a BuildKit builder whose OCI output is then
-loaded) and two builds agree.
+were built on) and BuildKit's own exporters do. Neither ID was pinned, and
+both images are gone.
+
+The pinned amd64 build is `scripts/build_e7_oci.sh` (run through the devnet
+lock, long slot). It creates a `docker-container` BuildKit builder of its own
+(`moby/buildkit:v0.23.2`, the BuildKit of the arm64 pins), builds e7 twice
+in it with the README's flags (the plain build, then `--no-cache-filter
+build,gen-header-deps,gen-header-build,runtime`), each build writing two
+archives from the same solve, `--output type=oci,dest=…,rewrite-timestamp=true`
+and `--output type=docker,dest=…,rewrite-timestamp=true` (the classic store's
+`docker load` needs the Docker archive's `manifest.json`; it refuses an OCI
+layout alone), removes the builder, `docker load`s the Docker archives and
+compares. On 2026-12-27 both builds gave OCI manifest `sha256:38c9e803…`,
+config `sha256:b6c7702c…` in the OCI and the Docker archive, and loaded image
+ID `sha256:b6c7702c…` (the full digests are in the table; the Docker
+archive's manifest, the same image in Docker media types, is
+`sha256:54b9d9c6…`). The build ran with buildx 0.23.0 against Docker 28.1.1;
+`--version` answers `ledger-oracle for cardano-node 11.2.4 (ghc-9.6.7)`.
 
 `scripts/oracle_checks_devnet.sh` runs the frozen-vector `--check` modes and
 the oracle-marked conformance tests on the devnet host (`infra/devnet/devnet-run
@@ -381,6 +396,18 @@ oracle tests, `test_e7_ops_oracle_live.py` (`block_txids`, `digests_ext`,
 `apply_block`'s `ext_digest`, `scripts_needed`; 9), the envelope tests and the
 state tests that run unpinned passed. The tests that need a pinned image
 skipped or (the three that check the pin) failed, as they must.
+
+With the pinned amd64 build (`sha256:b6c7702c…`, 2026-12-27; no
+`ALLOW_UNPINNED`), the same checks again give every frozen answer byte for
+byte: `block_vectors --check` (659 and the control; tx chain 379 and the
+control), both `replay_vectors --check`, `scripts_needed_haskell cases
+--check`, `scripts_needed_cases --check` and `chaindb_vectors --check` (380
+scenarios and the controls). The oracle tests all pass (32; the one skip is
+`test_hfc_summary_vectors.py`'s preview-state case, which needs a preview
+snapshot). `utxo_order_cases --check` differs on the one row of the finding
+below, and only there, equal with the unit IDs masked. The same run froze
+M7.4.6's block-tail cases (`BBODY_FREEZE=1`) and M7.4.23's tick-only
+boundaries (`HFPV11_FREEZE=1`) with this image.
 
 **Finding (cross-arch, m7.0.11c; owner M7.8.10's text row):**
 `utxo_order_cases --check` differs on one of its 23 cases, at both PVs:
@@ -1875,6 +1902,71 @@ within 5% of each other, so that the order depends on GHC's `sortBy`),
 each batch with a `.meta.json` (image ID, linked package versions, source
 hashes, the generation rule, file hashes and the coverage of every decline
 and stage).
+
+## Peer-hash traces (m7.7.12d)
+
+The `peer-hash-traces` image writes **Haskell's hash and order of the
+node's N2N peer type**, `ConnectionId SockAddr`: hashable 1.5.1.0's
+`hashWithSalt` through ouroboros-network 2.1.1.0's generic
+`Hashable (ConnectionId a)` instance and its `Hashable SockAddr` instance
+(`framework/lib/Ouroboros/Network/Socket.hs:219-222`), the IPv4
+`HostAddress` that network 3.2.9.0's `tupleToHostAddress` builds, and
+`compare` of two addresses (the derived `Ord SockAddr`) and of two
+connection ids (`Ord (ConnectionId addr)`: the remote address first). The
+block-fetch decision's peer tiebreak hashes this type (`comparePeerGSV`)
+and lists peers in its order. It is the acceptance source for
+`network/connection_id.py`
+(`tests/conformance/network/test_peer_hash_vectors.py`).
+
+Design:
+
+- **Its own image**, built `FROM` the cached
+  `vibe-node/ledger-oracle-deps:11.2.4-m7010` image like the fetch-decision
+  exporter, so no other image changes. `peer-hash-traces.project` imports
+  `cabal.project` and `cabal.project.freeze`.
+- **Haskell's code, unchanged.** `app/Main.hs` only reads JSON and calls
+  `hashWithSalt` and `compare`. The build checks by SHA-256 the CHaP
+  tarball's `ConnectionId.hs` and `Socket.hs` (the same hashes as
+  `vendor/ouroboros-network`, checked again by the replay test) and
+  hashable's `Class.hs` and `Generic/Instances.hs` and network's
+  `Types.hsc`, fetched with `cabal get`
+  (`vibe.tools.oracle.peer_hash_traces.HASKELL_SOURCES`, `HACKAGE_SOURCES`).
+- **The host's byte order shows.** `HostAddress` is `ntohl` of the octets,
+  so on a little-endian host (arm64, as in the image IDs below, and x86-64) the first
+  octet is the low byte, and both the hash and the order of IPv4 peers
+  follow that word. The vectors record it (`host_address`).
+- **The inputs** are 400 seeded cases (`generate_case`): IPv4 addresses in
+  `192.0.2.0/24`, IPv6 in `2001:db8::/32`, Unix socket names, edge ports
+  and salts, and second connection ids that share the remote address, the
+  local one, everything or nothing. Then 20 loopback cases
+  (`loopback_cases`): IPv4 pairs in `127.0.0.0/8` that vary the second,
+  third and fourth octets, chosen so that the `HostAddress` word and the
+  octets order them oppositely. Only these tell Haskell's word order from
+  octet order, since in `192.0.2.0/24` only the last octet varies.
+
+```bash
+# from the repository root; reuses the cached deps image
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  -f infra/ledger-oracle/peer-hash-traces/Dockerfile \
+  --output type=image,name=vibe-node/peer-hash-traces:11.2.4-m77712d,rewrite-timestamp=true \
+  infra/ledger-oracle
+docker image inspect --format '{{.Id}}' vibe-node/peer-hash-traces:11.2.4-m77712d   # compare with the pin below
+python -m vibe.tools.oracle.peer_hash_traces            # write the vectors (pinned image only)
+python -m vibe.tools.oracle.peer_hash_traces --check    # regenerate and compare byte for byte
+```
+
+As above, the `rewrite-timestamp` / `unpack` error ends the build after the
+image is named; compare the image ID. A second build with the exporter's
+stages uncached (`--no-cache-filter ph-deps,ph-build`) gave the same IDs.
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+| --- | --- | --- |
+| arm64 | `sha256:a01172258467912a6d1a6d064498bbded2f3e25595e243b8d5858040ce8d9639` | `sha256:caa0dd7145271975cbb48887017a1d30d42ee92723c55f69067447294f6369ff` |
+
+The same IDs are `vibe.tools.oracle.peer_hash_traces.PINNED_IMAGES`. The
+vectors are `tests/conformance/vectors/network/peer-hash/connection_id.jsonl`
+with its `.meta.json` (image ID, sources, generation rule, file hash and
+coverage).
 
 ## N2N server traces (m7.7.7b, m7.7.7c)
 

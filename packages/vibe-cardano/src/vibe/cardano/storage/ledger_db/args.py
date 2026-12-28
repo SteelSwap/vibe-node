@@ -7,7 +7,10 @@ pin ``release-ouroboros-consensus-5.5.0.0``; line numbers below refer to that fi
 Only the V2 backend exists in this pin (``LedgerDbBackendArgsV2``,
 ``Args.hs:81-82``), so ``lgr_backend_args`` is the V2 backend's argument
 object directly (:class:`vibe.cardano.storage.ledger_db.v2.backend.BackendArgs`).
-The snapshot policy arguments are module 6.4c's.
+``lgr_snapshot_policy_args`` is a
+:class:`~vibe.cardano.storage.ledger_db.snapshot_policy.SnapshotPolicyArgs`
+(module 6.4d), ``defaultSnapshotPolicyArgs`` unless given, as in
+``defaultArgs`` (Args.hs:64-80).
 """
 
 from __future__ import annotations
@@ -17,6 +20,10 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from vibe.cardano.storage.ledger_db.api import LedgerDbCfg
+from vibe.cardano.storage.ledger_db.snapshot_policy import (
+    DEFAULT_SNAPSHOT_POLICY_ARGS,
+    SnapshotPolicyArgs,
+)
 
 __all__ = [
     "DefaultQueryBatchSize",
@@ -116,7 +123,10 @@ class LedgerDbArgs:
     :class:`~vibe.cardano.storage.ledger_db.snapshots.SnapshotCodec` of the
     ledger, the stand-in for ``configCodec . getExtLedgerCfg . ledgerDbCfg .
     lgrConfig`` (Haskell reads it from the config; ``None`` opens no
-    snapshot). ``lgr_snapshot_policy_args`` is a placeholder for module 6.4c.
+    snapshot). ``lgr_snapshot_policy_args`` is the snapshot policy's arguments;
+    ``mkLedgerDb`` turns them into the ``SnapshotPolicy`` with
+    ``defaultSnapshotPolicy k`` (V2.hs:115-116). Its default is
+    ``defaultSnapshotPolicyArgs``, Haskell's ``defaultArgs`` value (Args.hs:68-70).
 
     Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.Args.LedgerDbArgs`` (Args.hs:47-61).
     """
@@ -126,6 +136,6 @@ class LedgerDbArgs:
     lgr_backend_args: Any
     lgr_tracer: Callable[[Any], None] = lambda _ev: None
     lgr_query_batch_size: QueryBatchSize = DefaultQueryBatchSize()
-    lgr_snapshot_policy_args: Any = None
+    lgr_snapshot_policy_args: SnapshotPolicyArgs = DEFAULT_SNAPSHOT_POLICY_ARGS
     lgr_has_fs: Any = None
     lgr_snapshot_codec: Any = None

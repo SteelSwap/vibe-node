@@ -128,6 +128,7 @@
   "foreign_body": {
     "chunk": "30380",
     "entry": 0,
+    "file": "devnet-conway-tx-chain/foreign-body.cbor",
     "sha256": "3de7bae4c148d7920d6fa939a6e7ea551e0af43fea336998bf7288778e02cde1",
     "source": "packages/vibe-cardano/tests/fixtures/haskell-db/preview/immutable"
   },

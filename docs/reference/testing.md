@@ -133,56 +133,184 @@ flowchart LR
     P --> P2["unregistered xfail on an oracle test<br/>→ FAILED"]
     P --> P3["registered divergence passes (XPASS)<br/>→ FAILED (xfail_strict)"]
     P --> P4["oracle test marked tcp<br/>→ FAILED (CI would deselect it)"]
+    P --> P5["golden / conformance module skipped<br/>at collection → FAILED"]
+    P --> P6["require_frozen / pending_evidence<br/>on a committed file → FAILED"]
     G --> G1["CI command and pytest config<br/>select every test tree"]
     G --> G2["every frozen record names a<br/>pinned image or the pinned rev"]
+    G --> G4["every frozen file is named<br/>by a record (per file)"]
     G --> G3["EVID-11's retired tests<br/>stay deleted"]
+    G --> G5["the tcp lane lists every<br/>tcp-marked test file"]
 ```
 
 | Rule | Where | What fails |
 |---|---|---|
-| Frozen evidence never skips | plugin, every run | A `golden` or `conformance` test without `oracle`/`devnet` that is skipped. It reads Haskell output frozen in the repository, so it can always run. The only allowed skips are `no_haskell_check` and evidence not frozen yet (`require_frozen` / `pending_evidence`, which cannot skip once the file exists) |
+| Frozen evidence never skips | plugin, every run | A `golden` or `conformance` test without `oracle`/`devnet` that is skipped. It reads Haskell output frozen in the repository, so it can always run. The only allowed skips are `no_haskell_check` and evidence not frozen yet (`require_frozen` / `pending_evidence`, which fail once the file exists, so the freezing PR replaces them with a direct read: M7.0.15b) |
+| Frozen modules never skip at collection | plugin, every run (M7.0.15b) | A module whose module-level `pytestmark` names `golden` or `conformance` and neither `oracle` nor `devnet` that is skipped at import (`pytest.skip(..., allow_module_level=True)`, a module-level `importorskip`). Such a module yields no items, so the rule above never sees it; the markers are read from its source. `--require-oracles` still fails every module skipped at collection |
 | Live oracles may be absent | plugin | Nothing in CI. A test that needs an image, a sidecar, a devnet, a database outside the repository or a host property its frozen answer depends on (a glibc libm) carries `oracle` or `devnet` and may skip; `--require-oracles` fails it on the devnet host |
 | Only the registry expects failures | plugin | An oracle-marked test that reports XFAIL without a registry entry (an inline `pytest.mark.xfail` or `pytest.xfail()`) |
 | No XPASS | `xfail_strict = true` | Any xfail, registered or not, whose test passes |
 | No hidden evidence | plugin | An oracle-marked test that also carries `tcp` (`addopts` deselects `tcp`) |
 | CI selects everything | `test_evidence_gate.py` | `tests.yml` narrowing its pytest run (`-m`, `-k`, `--deselect`, an `--ignore` other than `tests/benchmark`, disabling the plugin); `testpaths` missing a package suite; `addopts` deselecting more than `tcp`; an oracle marker in `tests/benchmark` |
-| Evidence names a pinned Haskell build | `test_evidence_gate.py`, `vibe.tools.conformance.provenance` | A frozen record (every `*meta.json` and every evidence JSON with its own `meta`/`oracle`) naming an image digest that is not pinned, or naming none and no `cardano-node --version` at the pinned rev (the `vendor/cardano-node` gitlink); a frozen file no record covers |
+| Evidence names a pinned Haskell build | `test_evidence_gate.py`, `vibe.tools.conformance.provenance` | A frozen record (every `*meta.json` and every evidence JSON with its own `meta`/`oracle`) naming an image digest that is not pinned, or naming none and no version field with the pinned cardano-node (version and full rev, exactly); a frozen file no record names (per file, M7.0.15b); a build-recipe README image ID that no client and no `README_PINS` entry pins |
+| No hidden test lane | `test_evidence_gate.py` (M7.0.15b) | A `tcp`-marked test file missing from `infra/devnet/scripts/run_tcp_tests.sh`, the lane that runs them; a `golden`/`conformance` module that skips at collection |
 | EVID-11 stays closed | `test_evidence_gate.py` | A deleted self-referential test or its assertion coming back (stake total, chain order, N2C V16 to V19, the `10.` devnet image) |
 
-**Evidence** is every tracked file under a `vectors/` directory of
-`tests/conformance/` (`vectors/`, `differential/*/vectors/`,
-`network_oracle/vectors/`, ...), and every `*.oracle.*` file in a
-test tree, except upstream inputs (`provenance.INPUTS`: the published preprod
-configuration). **Pins** are every `PINNED_IMAGES` tuple in
-`vibe.tools.oracle` (read from the source, so an import error cannot hide one)
-and the image IDs the build recipes record in `infra/**/README.md`. A run's
-results README (`infra/**/results/`) is not a recipe, and it records
-vibe-node's own images too; a base image row (`| Base ...`) names no Haskell
-build. Neither gives a pin. A record
-is covered by itself, by `<stem>.meta.json` beside the file, or by a record in
-its directory or a parent below the evidence root.
+**Evidence** is every tracked file under a `vectors/` or `recorded/`
+directory of `tests/conformance/` (`vectors/`, `differential/*/vectors/`,
+`network_oracle/vectors/`, and the tip monitor's, memory sampler's, toolbox's,
+scenarios' and devnet lock's `recorded/`), every `*.oracle.*` file in a test
+tree, and every file under `provenance.RECORDED_ROOTS` (recorded Haskell output
+kept beside the tests that parse it: the Plutus oracle answers, the gen-header
+fixtures, the preview PraosState vectors and the cardano-cli fixtures), except
+upstream inputs (`provenance.INPUTS`: the published preprod configuration) and
+`README.md` files.
 
-Frozen evidence whose producer is not pinned is a registered divergence
-(finding EVID-4) owned by the module that froze it, in
+**Per file** (M7.0.15b). A file is covered by its own record, by
+`<stem>.meta.json` beside it, or by a `*meta.json` in its directory or a parent
+that names it: a key or string value of the record equals the file's path
+relative to the record's directory (a `covers` list, a `files` table, a hash
+map keyed by file). A meta no longer covers a whole directory: before M7.0.15b
+about 740 files were covered only by a parent or a differently-named meta, and
+some of those were produced by another build (a devnet-init capture beside an
+oracle's verdicts, `primitive_decoders.oracle.jsonl` beside the coders table's
+meta). The coverage test is parametrized by group
+(`provenance.coverage_groups`): below the nearest directory that holds a meta,
+each file directly in it and each subdirectory is one group.
+
+**Pins** are every `PINNED_IMAGES` tuple in `vibe.tools.oracle` (read from the
+source, so an import error cannot hide one) and the README-only pins in
+`provenance.README_PINS` (images no Python client pins: the two pinned
+`vibe-devnet-init` builds, the N2N server traces image, the deps stage of the
+hotkey and mempool builds), each while its build recipe in `infra/**/README.md`
+still lists it. Every image ID a build recipe lists must be one or the other,
+so a pin dropped from `PINNED_IMAGES` stops being a pin and the gate names its
+README row. A run's results README (`infra/**/results/`) is not a recipe, and
+it records vibe-node's own images too; a base image row (`| Base ...`) names no
+Haskell build. Neither gives a pin.
+
+**The `--version` tie** (M7.0.15b). A record that names no image needs a
+version field (`node_version`, `cardano_node` or `cardano_node_version`) in one
+of two exact forms: `cardano-node --version`'s own two lines
+(`cardano-node 11.2.4 - <os-arch> - <ghc>` and `git rev <40 hex>`) or
+`11.2.4 (git rev <40 hex>)`, with the version and the rev equal to
+`vendor/cardano-node`'s cabal version and gitlink. A `git rev` in a note, a
+command or another field does not count; a longer hex string or another
+version fails. A record that copies the text out of a recorded file (the
+toolbox's `cardano-node--version.txt`, the cardano-cli verdicts' `tool`) is
+checked against that file.
+
+**vibe-node's own files.** The devnet lock's `recorded/` holds copies of
+vibe-node's scripts, not Haskell output. Its record says
+`"producer": "vibe-node"`, names the commit, and lists each file's git blob ID,
+which must equal the committed file's `git hash-object`. Those blobs are the
+files' own hashes, so they prove nothing alone: the record must also be
+listed in `provenance.VIBE_SOURCE_RECORDS`, and adding one is a reviewed
+change there (`test_devnet_lock.py` separately pins the blobs main had at the
+recorded commit).
+
+Frozen evidence whose producer is not pinned, or that no record names, is a
+registered divergence (finding EVID-4) owned by the module that froze it, in
 `tests/conformance/divergences/conformance.toml`: the data is Haskell's, but
 nothing says which build answered. The owner re-freezes with a pinned image
-(or records the pin) and deletes the entry.
+(or records the pin, or adds a record that names the files) and deletes the
+entry. M7.0.15b registered 17 more: six records it wrote for recordings whose
+producer was never recorded (tip monitor, memory sampler, scenarios, preview
+PraosState, gen-header, cardano-cli keys) and eleven groups no record names
+(the devnet-init chain captures beside the oracle metas, the chain-sync client
+pcap, the N2N handshake and ping captures, the n2n-limits probes,
+`primitive_decoders.oracle.jsonl`).
 
-To skip a test because its frozen data is not committed yet (only then: a
-committed file is read directly, so deleting it fails the test instead of
-turning it into a pending skip):
+At its merge of main (df8bcd18) the stricter gate met the evidence frozen
+since its base. Where a record of the run already existed, it now names its
+files: a `covers` list in the tick, hard-fork, PV 11 hard-fork, min-fee,
+UTxO-order and BBODY-case metas, a `file` key in the pre-Conway and Dijkstra
+`apply_tx` parts and the tx chain's `foreign_body` (their generators write the
+same, except `bbody_cases.py` and `utxo_order_cases.py`, whose metas record
+their own source hash: a re-freeze there must add the list again, or the gate
+fails), and each `header_state` file in the three hand-written preview replay
+records. Where the producing image was recorded only inside a data file the
+gate does not read as a record, a record copies it: `chain.meta.json` for the
+Praos header replay's devnet chain and the M7.4.25 tx chain (from their
+`chain.json`), `summary.meta.json` for the preview history and `meta.json` for
+the epoch-1519 script-data-hash sweep. The last two are written by their
+generators from now on; the two `chain.meta.json` are hand-written, and a
+re-adopt, which replaces the directory, must write them again. The arm64
+`vibe-devnet-init:11.2.4` build M7.3.9b pinned in the devnet README is in
+`README_PINS`. Two files with no recorded build are registered (EVID-4): the
+deep-metadata transactions' oracle answers (M7.1.12) and the preview epoch
+1038 likelihoods (M7.4.14). `test_ledger_oracle_decode_vectors.py` skipped at
+collection when the vendored trees were absent; the skip is gone.
+
+To skip a test because its frozen data is not committed yet (only then:
+`require_frozen` and `pending_evidence` fail once the file exists, so the PR
+that freezes it replaces them with a direct read, and a later deletion fails
+the test instead of turning it back into a pending skip):
 
 ```python
 from vibe.tools.conformance.divergences import require_frozen
 
-rows = require_frozen(VECTORS, "VNODE-637: the e4 image's ops are not frozen").read_text()
+require_frozen(VECTORS, "VNODE-637: the e4 image's ops are not frozen")  # skips; never returns
 # or, for a parametrized placeholder:
 pytest.param(None, marks=pytest.mark.pending_evidence(path="<repo-relative path>", reason="..."))
 ```
 
-**Cost.** On the same machine, `test_evidence_gate.py` (163 tests) takes
-about 0.7 s of one worker and the plugin's extra checks add no measurable time;
-the unit job (about 17 minutes today) grows by about a second.
+**The M7.0.15b skip audit.** Tests that read committed evidence through an
+existence guard (`if not path.exists(): pytest.skip(...)`, a
+`skipif(not path.exists())` marker, a `_FILES = ... if dir.exists() else []`
+parametrization) skip silently once the file goes, and an unmarked test is not
+covered by the never-skip rule. The audit removed the six module-level skips of
+committed data (`test_ledger_state_golden.py`, `test_mithril_nes.py`,
+`test_state_query.py`, `test_snapshots.py`, `test_snapshot_sigkill.py`,
+`test_ledger_snapshot_container.py`) and `test_topology.py`'s module-level
+`importorskip` of an in-repository module; deleted the existence guards of
+committed or vendored files in 14 unmarked modules (consensus, mempool, node
+and ledger-DB tests, the era-translation and probe vectors); turned the
+`skipif` markers on committed data in 14 modules into `conformance`, so the
+never-skip rule applies (the four ChainDB trace modules, the fetch-decision,
+tx-submission outbound and n2n-limits vectors, `test_hfc_forging.py`, the
+reward-info vectors, `test_state_store.py`, `test_n2c_codec_prefix.py`,
+`test_node_configuration.py`, `test_gc_schedule.py`); and replaced the one
+dormant `require_frozen` (`test_local_tx_monitor_server.py`) with a direct
+read. Its review removed the guards it had missed in unmarked tests:
+`test_blockfetch_client_vectors.py`'s `... if META.exists() else []`
+parameter lists (an empty list is a silent skip), the vendored-golden and
+committed-config skips of `test_shelley_hfc.py`, `test_hfc_telescope.py`,
+`test_shelley_gov_state_golden.py`, `test_envelope_checks.py` and
+`test_legacy_cbor.py`, and `test_cbor_framing.py`'s `skipif` (its goldens are
+now listed with `iterdir`, so a missing directory fails the collection). What
+remains is a live-oracle or platform skip (an image, a preview snapshot
+outside the repository, docker, Linux `/proc`), a placeholder for evidence
+not captured yet (`test_blockfetch_client_vectors.py`'s devnet captures), and
+`oracle`-marked tests that replay committed data behind an existence
+`skipif` (`test_ledger_db_v2_haskell_traces.py`: the oracle marker exempts
+them from the never-skip rule; held off, milestones S0/S4). The gate keeps
+the module-level part (no `golden`/`conformance` module skips at collection);
+the per-test guards have no automatic check.
+
+**Cost.** On the same machine, `test_evidence_gate.py` (1,071 tests, most of
+them one per evidence group) takes about 2 s of one worker, collection
+included, and the plugin's extra checks add no measurable time; the unit job
+(about 17 minutes today) grows by about a second at `-n auto`.
+
+### The tcp lane (M7.0.15b)
+
+`addopts` deselects `tcp` (real localhost sockets, timing-sensitive in a
+loaded full suite), so no other run selects those tests. Their lane is
+`infra/devnet/scripts/run_tcp_tests.sh`, run on the devnet host in the short
+slot with the devnet-tests image a long run of the same commit built:
+
+```bash
+infra/devnet/devnet-run --slot short --require-image-commit \
+    --purpose "tcp tests" --duration 10m -- infra/devnet/scripts/run_tcp_tests.sh
+```
+
+It lists the files (the image holds no `vendor/` tree, so it cannot collect
+every test path), and `test_evidence_gate.py` fails when a `tcp`-marked file is
+missing from the list. Today that is `test_mux_transport.py` (the multiplexer
+over real sockets; Haskell runs its mux properties over sockets too,
+vendor/ouroboros-network/network-mux/test/Test/Mux.hs:109-110). The lane has not run
+yet: the first run waits for a devnet-host slot (held off, M7.0.15b's row in
+the [milestones](../development/milestones.md)).
 
 The job builds the mandatory `_sodium` extension (the Praos VRF from the
 libsodium cardano-node pins) through `scripts/build-vrf.sh`, a shim for

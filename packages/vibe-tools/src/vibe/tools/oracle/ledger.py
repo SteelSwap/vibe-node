@@ -167,6 +167,11 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c",
         config_digest="sha256:13c243d8bf7c334fb74b3a3196ac60eb4b3259dd5f3eb4ba84c41db9aa0964a8",
     ),
+    ImagePin(
+        arch="amd64",
+        manifest_digest="sha256:38c9e803aa90c5fea4cd11e2c82fe64fe43262618dde805b7f447c275f0cbb49",
+        config_digest="sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",
+    ),
 )
 """Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
 m7.1.3 (adds ``encode_primitive`` and the Coders decoders), then m7.3.6 (m7.1.3
@@ -193,7 +198,9 @@ then e6 (e5 plus m7.0.11 part b's ChainDB session ops ``chaindb_open``,
 ``chaindb_add_block``, ``chaindb_tip``, ``chaindb_reopen``, ``chaindb_blocks`` and
 ``chaindb_close``; ``11.2.4-e6`` and, uncached, ``11.2.4-e6-c``), then e7 (e6 plus
 m7.0.11c's ``block_txids``, ``digests_ext``, ``apply_block``'s ``ext_digest`` option and
-``scripts_needed``; ``11.2.4-e7`` and, uncached, ``11.2.4-e7-c``).
+``scripts_needed``; ``11.2.4-e7`` and, uncached, ``11.2.4-e7-c``), and e7's amd64 build
+(m7.0.11c: built twice by a BuildKit builder of its own, its OCI and Docker exports
+loaded, ``infra/ledger-oracle/scripts/build_e7_oci.sh``).
 Each later build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,

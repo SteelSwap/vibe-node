@@ -58,7 +58,7 @@ from storage.chaindb_sm_replay import cases as load_cases
 from vibe.tools.oracle import chaindb_sm_traces as sm
 
 _FILES = sorted(sm.OUT_DIR.glob("*.jsonl")) if sm.OUT_DIR.exists() else []
-pytestmark = pytest.mark.skipif(not _FILES, reason="pass-3 traces not generated")
+pytestmark = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 _CASES = load_cases(_FILES)
 
 #: Responses per command and tag over every case (``all``, ``followers`` and

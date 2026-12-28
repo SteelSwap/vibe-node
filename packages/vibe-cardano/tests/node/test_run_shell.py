@@ -244,6 +244,24 @@ def test_linked_task_disk_full_exits_non_zero_and_is_clean(tmp_path: Path) -> No
     assert node.signal(signal.SIGTERM) == 0, node.stderr
 
 
+def test_sigterm_taken_by_another_thread_still_stops_the_node(tmp_path: Path) -> None:
+    """The kernel may hand ``SIGTERM`` to any thread; the main thread still runs its handler.
+
+    CPython runs the Python handler in the main thread at its next bytecode, and a main
+    thread parked in an ``Event.wait()`` without a timeout never got there: this hung every
+    time (wave 8.16c; once in 150 loaded runs of the ``task-fserror-on-stop`` stub, when the
+    kernel picked another thread). The main thread's wait is bounded
+    (``run._MAIN_WAIT_SLICE_S``), as GHC's RTS throws to the main thread whichever thread
+    received the signal (TopLevel.hs:101-105).
+    """
+    db = tmp_path / "db"
+    node = Node(tmp_path, db, mode="idle-sigterm-elsewhere")
+    node.wait_ready()
+    assert node.signal(signal.SIGTERM) == 0, node.stderr
+    assert node.read("idle-stopped") == "1"
+    assert (db / "clean").exists()
+
+
 def test_linked_task_failing_while_stopping_keeps_sigterm_clean(tmp_path: Path) -> None:
     """As for a thread: once the node is ending, the first exception decides."""
     db = tmp_path / "db"

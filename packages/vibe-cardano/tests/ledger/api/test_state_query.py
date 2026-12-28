@@ -128,9 +128,6 @@ from .haskell_examples import (
 
 pytestmark = pytest.mark.golden
 
-if not QUERIES.is_dir():
-    pytest.skip("vendor/cardano-ledger not checked out", allow_module_level=True)
-
 W64 = 1 << 64
 NONE: frozenset[Any] = frozenset()
 

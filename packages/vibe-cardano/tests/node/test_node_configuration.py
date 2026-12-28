@@ -43,17 +43,12 @@ ROOT = Path(__file__).resolve().parents[4]
 COMPARE = ROOT / "vendor/cardano-node/cardano-node/test/cardano-config-compare/config"
 DEVNET_ENV = ROOT / "tests/conformance/vectors/ledger/devnet-conway/env"
 
-needs_vendor = pytest.mark.skipif(
-    not (COMPARE / "config.json").exists(),
-    reason="vendor/cardano-node submodule not checked out",
-)
+needs_vendor = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 
 
 @pytest.fixture
 def legacy_dir(tmp_path: Path) -> Path:
     """A copy of the Haskell compare fixture, to edit."""
-    if not (COMPARE / "config.json").exists():
-        pytest.skip("vendor/cardano-node submodule not checked out")
     for f in COMPARE.iterdir():
         shutil.copy(f, tmp_path / f.name)
     return tmp_path
@@ -449,8 +444,6 @@ def test_envelope_accepted_connections_check(legacy_dir: Path) -> None:
 def test_devnet_envelope_configuration() -> None:
     """The cardano-testnet devnet configuration (envelope, RequiresMagic, Test*AtEpoch 0)."""
     cfg = DEVNET_ENV / "configuration.yaml"
-    if not cfg.exists():
-        pytest.skip("devnet vectors not present")
     nc = make_node_configuration(["run", "--config", str(cfg)])
     assert nc.consensus_mode is ConsensusMode.PRAOS_MODE
     assert nc.protocol_config.byron.req_network_magic is RequiresNetworkMagic.REQUIRES_MAGIC

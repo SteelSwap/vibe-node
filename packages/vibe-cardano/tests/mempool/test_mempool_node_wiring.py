@@ -83,8 +83,6 @@ SHELLEY_BASED = ERAS[1:]
 
 def _golden(name: str) -> bytes:
     path = _GOLDEN / name
-    if not path.exists():  # pragma: no cover - the submodule is always checked out in CI
-        pytest.skip(f"golden {name} absent (vendor/ouroboros-consensus not checked out)")
     return path.read_bytes()
 
 
@@ -95,8 +93,6 @@ def _gentx(era: str) -> GenTx:
 
 
 def _n2c_rows() -> list[dict[str, Any]]:
-    if not _N2C_SUBMIT.exists():  # pragma: no cover - committed with m7.0.10b
-        pytest.skip("n2c_submit.jsonl absent")
     return [json.loads(line) for line in _N2C_SUBMIT.read_text().splitlines() if line.strip()]
 
 

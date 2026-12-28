@@ -1,0 +1,25 @@
+{
+  "what": "Recorded output of Haskell's gen-header (ouroboros-consensus 5.5.0.0) for the Docker-free parser tests in test_genheader_client.py (README.md; M7.0.10c, commit 9bc4d11b)",
+  "builds": {
+    "m7.0.10c dev build": {
+      "image_id": "sha256:59d9f3e58ef8d1f96caeeede332b91ef8be042ece4642764f1f981ed361ee037",
+      "files": "every file but generate-seeded.json"
+    },
+    "11.2.4-m7010c-dev2": {
+      "image_id": "sha256:6dace1ff9ed67b2d28eefcd0e0eddc47233fcdf0a0cca4f6ed01e2d3d3e0d77d",
+      "files": "generate-seeded.json"
+    }
+  },
+  "unpinned": "both are dev builds no client or README pins (README.md says so): registered as EVID-4; re-record with the pinned m7.0.10c image or later",
+  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py)",
+  "covers": [
+    "active-slot-coeff.txt",
+    "generate-seeded.json",
+    "generate-small-coeff.json",
+    "generate.json",
+    "tampered-validate.txt",
+    "tampered.json",
+    "validate.txt",
+    "versions.json"
+  ]
+}

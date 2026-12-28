@@ -1,0 +1,13 @@
+[
+{"id": "s1_throw_during_release_after_e", "caught": "E", "events": ["release_start", "release_end", "handler_saw:E", "handler_end"], "outcome": "T", "delivered": "after_handler", "throw_returned": true},
+{"id": "s2_thread_ends_masked", "caught": null, "events": ["release_start", "release_end"], "outcome": "E", "delivered": "never", "throw_returned": true},
+{"id": "s3_release_raises_r", "caught": "R", "events": ["release_start", "handler_saw:R", "handler_end"], "outcome": "T", "delivered": "after_handler", "throw_returned": true},
+{"id": "s4_release_after_success", "caught": "T", "events": ["use_returned", "release_start", "release_end", "handler_saw:T", "handler_end", "after_handler"], "outcome": "returned", "delivered": "at_bracket_exit", "throw_returned": true},
+{"id": "s5_uninterruptible_wait_in_release", "caught": "E", "events": ["release_start", "uninterruptible_wait_end", "release_end", "handler_saw:E", "handler_end"], "outcome": "T", "delivered": "after_handler", "throw_returned": true},
+{"id": "s6_interruptible_wait_in_release", "caught": "T", "events": ["release_start", "handler_saw:T", "handler_end", "after_handler"], "outcome": "returned", "delivered": "in_release", "throw_returned": true},
+{"id": "s7_nested_brackets", "caught": "E", "events": ["inner_release_start", "inner_release_end", "outer_release_start", "outer_release_end", "handler_saw:E", "handler_end"], "outcome": "T", "delivered": "after_handler", "throw_returned": true},
+{"id": "s8_handler_raises_f", "caught": "E", "events": ["release_start", "release_end", "handler_saw:E", "handler2_saw:F", "handler2_end"], "outcome": "T", "delivered": "after_handler", "throw_returned": true},
+{"id": "s9_handler_masks_inside", "caught": "E", "events": ["release_start", "release_end", "handler_saw:E", "handler_body_done", "handler_end"], "outcome": "T", "delivered": "after_handler", "throw_returned": true},
+{"id": "s10_handler_takes_a_free_lock", "caught": "E", "events": ["release_start", "release_end", "handler_saw:E", "handler_body_done", "handler_end"], "outcome": "T", "delivered": "after_handler", "throw_returned": true},
+{"id": "s11_handler_runs_long", "caught": "E", "events": ["release_start", "release_end", "handler_saw:E", "handler_body_done", "handler_end"], "outcome": "T", "delivered": "after_handler", "throw_returned": true}
+]

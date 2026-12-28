@@ -1,4 +1,4 @@
-"""Intra-block double spends and block ex-units over the limit, judged by Haskell (M7.4.22).
+"""Block-body cases judged by Haskell: double spends, ex-units, the UTXO tail (M7.4.22, M7.4.6).
 
 Module M7.4.22 (VNODE-522), acceptance: "intra-block double-spend and excess-ExUnits
 blocks are rejected by vibe and by the 11.2.4 oracle" with the same
@@ -24,6 +24,14 @@ case's parent block.
   ppMaxBlockExUnits``, Alonzo/Imp/BbodySpec.hs:94-122, builds it with many transactions).
   The edited redeemers also change the script-integrity hash and the fee each
   transaction needs, so Haskell reports those LEDGERS failures too.
+* ``utxo_tail_*/2`` (M7.4.6, VNODE-463): block 2 with its PlutusV3 transaction failing two
+  neighbouring checks of the tail of ``babbageUtxoValidation`` (eras/babbage/impl/src/
+  Cardano/Ledger/Babbage/Rules/Utxo.hs:416-427): a wrong body network and over
+  ``maxTxSize``; over ``maxTxSize`` and over ``maxTxExUnits``; over ``maxTxExUnits`` and
+  over ``maxCollateralInputs``. The edits are
+  :func:`vibe.tools.conformance.utxo_order_cases.block_tail_case`'s. Only the block path
+  reaches those checks with such a transaction: in the mempool ``txMeasurePhase1``
+  refuses it before ``applyTx``'s rules run (Shelley/Ledger/Mempool.hs:426-439, 645-656).
 
 The oracle answers with ``Show`` text; vibe's answer is compared constructor by
 constructor and in order (:func:`vibe.tools.conformance.blockdiff.compare_verdicts`), and
@@ -168,12 +176,32 @@ def _steps_over(b: ChainBlock) -> bytes:
     )
 
 
+#: The block-path cases for the order of ``babbageUtxoValidation``'s last four checks
+#: (M7.4.6): :data:`vibe.tools.conformance.utxo_order_cases.BLOCK_TAIL_CASES`, in its order.
+UTXO_TAIL_KINDS = (
+    "utxo_tail_network_then_size",
+    "utxo_tail_size_then_ex_units",
+    "utxo_tail_ex_units_then_collateral",
+)
+
+
+def _utxo_tail(name: str) -> Callable[[ChainBlock], bytes]:
+    def build(b: ChainBlock) -> bytes:
+        # imported here: utxo_order_cases imports this module
+        from vibe.tools.conformance import utxo_order_cases as uoc
+
+        return uoc.block_tail_case(name, b)
+
+    return build
+
+
 #: The cases by kind: ``(block index, builder)``.
 KINDS: dict[str, tuple[Sequence[int], Callable[[ChainBlock], bytes]]] = {
     "double_spend": (TX_BLOCKS, double_spend),
     "ex_units_mem_at_limit": ((EX_UNITS_BLOCK,), lambda b: _mem_to(b, MAX_BLOCK_EX_UNITS[0])),
     "ex_units_mem_over": ((EX_UNITS_BLOCK,), lambda b: _mem_to(b, MAX_BLOCK_EX_UNITS[0] + 1)),
     "ex_units_steps_over": ((EX_UNITS_BLOCK,), _steps_over),
+    **{name: ((EX_UNITS_BLOCK,), _utxo_tail(name)) for name in UTXO_TAIL_KINDS},
 }
 
 
