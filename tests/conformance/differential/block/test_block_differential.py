@@ -36,7 +36,11 @@ The frozen-side checks and the ledger sink run over both frozen chains: the
 m7.0.11a chain above and m7.4.25's ``devnet-conway-tx-chain`` (a live producer
 node's chain whose blocks carry transactions, Plutus and ``IsValid = False``
 ones among them; infra/devnet/scripts/tx_block_chain.py), 379 cases, all of
-which agree. The chain sinks and the harness tests use the m7.0.11a chain.
+which agree; and M7.0.11c's ``devnet-live-chain`` (node 1's ImmutableDB from
+two live 11.2.4 nodes forging under a transaction load and partitions,
+infra/devnet/scripts/chaindb_capture.sh), whose cases add ``body_swap``: a
+block with the body of another block of the same chain, both with
+transactions. The chain sinks and the harness tests use the m7.0.11a chain.
 BBODY on its own (m7.4.22) is compared in test_bbody_differential.py, the
 states along the chain and at the db-analyser snapshots in
 test_era_ledger_matches_haskell.py.
@@ -114,6 +118,8 @@ FROZEN = {
                (671, 1293, 1812)),
         Frozen("devnet-conway-tx-chain", "tx-chain-verdicts.jsonl", "tx-chain-verdicts.meta.json",
                64, 379, (171, 746, 1214, 1462)),
+        Frozen("devnet-live-chain", "live-chain-verdicts.jsonl", "live-chain-verdicts.meta.json",
+               45, 267, (839, 1564)),
     )
 }  # fmt: skip
 
@@ -141,6 +147,13 @@ KINDS = (
     "foreign_body",
     "duplicate",
     "orphan",
+)
+BODY_SWAP_CHAINS = ("devnet-live-chain",)
+"""The chains whose cases include ``body_swap`` (M7.0.11c: non-empty bodies swapped within one chain)."""
+CHAIN_KINDS = tuple(
+    (name, kind)
+    for name in FROZEN
+    for kind in KINDS + (("body_swap",) if name in BODY_SWAP_CHAINS else ())
 )
 
 
@@ -276,11 +289,27 @@ EXPECTED_PATHS = {
         "BlockTransitionErrorInternal",
         "LedgersFailure",
     ),
+    # The donor's transactions spend outputs b's parent state does not hold (or
+    # holds spent), so LEDGERS fails before BBODY's body-hash check is listed.
+    "body_swap": (
+        "ExtValidationErrorLedger",
+        "HardForkLedgerErrorFromEra",
+        "conway",
+        "BlockTransitionErrorInternal",
+        "LedgersFailure",
+    ),
 }
 
 
-@pytest.mark.parametrize("name", FROZEN)
-@pytest.mark.parametrize("kind", sorted(EXPECTED_PATHS))
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        (n, k)
+        for n in FROZEN
+        for k in sorted(EXPECTED_PATHS)
+        if k != "body_swap" or n in BODY_SWAP_CHAINS
+    ],
+)
 def test_haskell_rejection_classes(name: str, kind: str) -> None:
     """The constructor paths Haskell gives each mutation (what vibe must reproduce)."""
     _f, _d, chain, cases, _meta, _foreign = _frozen(name)
@@ -306,13 +335,24 @@ def test_haskell_rejection_classes(name: str, kind: str) -> None:
             )
         if kind == "foreign_body":
             assert "InvalidBodyHashBBODY" in h.err_text and "WrongBlockBodySizeBBODY" in h.err_text
+        if kind == "body_swap":
+            # Two bodies of one chain, both non-empty: the hash differs, and the
+            # size check fails exactly when the sizes do.
+            assert c.donor is not None and c.donor != c.block, c.case_id
+            assert "InvalidBodyHashBBODY" in h.err_text, c.case_id
+            sizes_differ = len(chain[c.donor].body) != len(chain[c.block].body)
+            assert ("WrongBlockBodySizeBBODY" in h.err_text) == sizes_differ, c.case_id
     # Only the transaction chain has them: the duplicates of blocks 1 to 5 (their
     # inputs are spent) and the orphans 2, 4 and 5 (block 2's script outputs and
     # block 4's delegation do not exist yet; orphan 3's transactions spend block 1's
     # outputs, so it reaches the envelope).
-    expected_ledger_first = (
-        {"duplicate": 5, "orphan": 3} if name == "devnet-conway-tx-chain" else {}
-    )
+    # The live two-node chain (M7.0.11c): one payment per block, each spending the
+    # previous one's change, so a duplicate (inputs spent) or an orphan (inputs
+    # not yet created) of a block with a transaction fails LEDGERS.
+    expected_ledger_first = {
+        "devnet-conway-tx-chain": {"duplicate": 5, "orphan": 3},
+        "devnet-live-chain": {"duplicate": 20, "orphan": 14},
+    }.get(name, {})
     assert ledger_first == expected_ledger_first.get(kind, 0)
 
 
@@ -597,8 +637,7 @@ def _header_hash(raw: bytes, b: ChainBlock) -> bytes:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", FROZEN)
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize(("name", "kind"), CHAIN_KINDS)
 def test_ledger_sink_verdicts(name: str, kind: str) -> None:
     """The ledger sink gives Haskell's answer for every case of ``kind``.
 

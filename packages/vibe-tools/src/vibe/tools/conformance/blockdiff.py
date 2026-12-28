@@ -18,7 +18,8 @@ Haskell verdicts offline.
   ledger state after a named parent block: the chain's own blocks (validate
   and reapply), and blocks made from them by the byte-level mutations in
   :data:`MUTATIONS` (a flipped KES signature, an indefinite-length body, a
-  foreign body), a block applied on top of itself (a duplicate) and a block
+  foreign body, and M7.0.11c's body swap: another block's non-empty body
+  from the same chain), a block applied on top of itself (a duplicate) and a block
   whose parent is missing (an orphan). The Haskell verdict of each is the
   ledger oracle's ``apply_block`` (``tickThenApply``/``tickThenReapply`` of
   the LedgerDB forker, ``Storage/LedgerDB/Forker.hs:424-457``).
@@ -86,6 +87,7 @@ __all__ = [
     "VibeLedgerSink",
     "VibeVerdict",
     "body_indefinite",
+    "body_swap",
     "UtxoDigest",
     "chain_scenario",
     "chunks_between",
@@ -254,17 +256,55 @@ def kes_flip(b: ChainBlock, byte: int = 0) -> bytes:
 
 
 def body_indefinite(b: ChainBlock) -> bytes:
-    """``b`` with its empty transaction-body list written indefinite-length (``9f ff``).
+    """``b`` with its transaction-body list written indefinite-length (``9f ... ff``).
 
     The same value in one more byte: the body's size and hash no longer match
     the header (BBODY's ``WrongBlockBodySizeBBODY`` and ``InvalidBodyHashBBODY``,
     cardano-ledger Shelley/Rules/Bbody.hs:251-294), while the header and its
-    signature are untouched. Only for a block whose transaction list is empty.
+    signature are untouched. An empty list becomes ``9f ff``; a non-empty
+    definite list of fewer than 24 transactions (one head byte, M7.0.11c's
+    chains with transactions) becomes ``9f``, its items, ``ff``.
     """
     body = b.body
-    if not body.startswith(b"\x80"):
-        raise ValueError(f"block {b.index}: transaction bodies are not an empty definite list")
-    return b.raw[: b.header_offset + b.header_size] + b"\x9f\xff" + body[1:]
+    head = b"" if not body else body[:1]
+    if head == b"\x80":
+        return b.raw[: b.header_offset + b.header_size] + b"\x9f\xff" + body[1:]
+    if not head or not 0x81 <= head[0] <= 0x97:
+        raise ValueError(f"block {b.index}: transaction bodies are not a short definite list")
+    end = 1
+    for _ in range(head[0] & 0x1F):
+        end = _cbor_end(body, end)
+    return b.raw[: b.header_offset + b.header_size] + b"\x9f" + body[1:end] + b"\xff" + body[end:]
+
+
+def _cbor_end(buf: bytes, off: int) -> int:
+    """The offset just past the CBOR item at ``off`` (structure only, RFC 8949 §3)."""
+    ib = buf[off]
+    major, info = ib >> 5, ib & 0x1F
+    off += 1
+    if info < 24:
+        arg = info
+    elif info in (24, 25, 26, 27):
+        n = 1 << (info - 24)
+        arg = int.from_bytes(buf[off : off + n], "big")
+        off += n
+    elif info == 31 and major in (2, 3, 4, 5):
+        while buf[off] != 0xFF:
+            off = _cbor_end(buf, off)
+            if major == 5:
+                off = _cbor_end(buf, off)
+        return off + 1
+    else:
+        raise ValueError(f"unsupported CBOR initial byte {ib:#04x}")
+    if major in (0, 1, 7):
+        return off
+    if major in (2, 3):
+        return off + arg
+    if major in (4, 5):
+        for _ in range(arg * (2 if major == 5 else 1)):
+            off = _cbor_end(buf, off)
+        return off
+    return _cbor_end(buf, off)  # a tag and its content
 
 
 def foreign_body(b: ChainBlock, body: bytes) -> bytes:
@@ -275,10 +315,28 @@ def foreign_body(b: ChainBlock, body: bytes) -> bytes:
     return b.raw[: b.header_offset + b.header_size] + body
 
 
+def body_swap(b: ChainBlock, donor: ChainBlock) -> bytes:
+    """``b``'s header with the body fields of ``donor``, another block of the same chain (M7.0.11c).
+
+    Both bodies carry transactions, so the swapped body is well-formed and its
+    transactions are the chain's own, but the header names another body hash
+    and size: BBODY's ``InvalidBodyHashBBODY`` (and ``WrongBlockBodySizeBBODY``
+    when the sizes differ), Babbage Rules/Bbody.hs via the Shelley
+    ``bbodyTransition``, with whatever LEDGERS says of the donor's
+    transactions on ``b``'s parent state.
+    """
+    if b.body == donor.body:
+        raise ValueError(f"blocks {b.index} and {donor.index} have the same body")
+    if b.body.startswith(b"\x80") or donor.body.startswith(b"\x80"):
+        raise ValueError(f"blocks {b.index} and {donor.index} must both carry transactions")
+    return foreign_body(b, donor.body)
+
+
 MUTATIONS: Mapping[str, Callable[..., bytes]] = {
     "kes_flip": kes_flip,
     "body_indefinite": body_indefinite,
     "foreign_body": foreign_body,
+    "body_swap": body_swap,
 }
 """The byte-level mutations, by case kind."""
 
@@ -314,6 +372,7 @@ class BlockCase:
     ``kind`` is ``valid``, ``duplicate`` (the parent block itself), ``orphan``
     (the block after ``block``, so its parent is missing) or a key of
     :data:`MUTATIONS`. ``block_sha256`` pins the bytes the case is made of.
+    ``donor`` is the chain index whose body a ``body_swap`` case carries.
     """
 
     case_id: str
@@ -323,6 +382,7 @@ class BlockCase:
     mode: Mode
     block_sha256: str
     haskell: HaskellVerdict
+    donor: int | None = None
 
     def block_bytes(self, chain: Sequence[ChainBlock], foreign: bytes | None = None) -> bytes:
         """Rebuild the case's block from the chain (and the foreign body)."""
@@ -333,6 +393,10 @@ class BlockCase:
             if foreign is None:
                 raise ValueError("foreign_body needs the foreign body bytes")
             raw = foreign_body(b, foreign)
+        elif self.kind == "body_swap":
+            if self.donor is None:
+                raise ValueError(f"{self.case_id}: a body_swap case names its donor")
+            raw = body_swap(b, chain[self.donor])
         else:
             raw = MUTATIONS[self.kind](b)
         if hashlib.sha256(raw).hexdigest() != self.block_sha256:
@@ -342,7 +406,9 @@ class BlockCase:
     def to_json(self) -> dict[str, Any]:
         """The frozen line (``verdicts.jsonl``)."""
         h = self.haskell
+        donor = {} if self.donor is None else {"donor": self.donor}
         return {
+            **donor,
             "case": self.case_id,
             "kind": self.kind,
             "block": self.block,
@@ -379,6 +445,7 @@ class BlockCase:
                 block_no=d.get("block_no"),
                 digests=d.get("digests") or {},
             ),
+            donor=d.get("donor"),
         )
 
 

@@ -59,7 +59,7 @@ from itertools import combinations, permutations
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from vibe.tools.conformance.blockdiff import ChainBlock, body_indefinite, kes_flip
+from vibe.tools.conformance.blockdiff import ChainBlock, body_indefinite, body_swap, kes_flip
 
 __all__ = [
     "MUTATIONS",
@@ -88,7 +88,13 @@ Tip = tuple[int | None, str | None, int | None]
 """``(slot, hash hex, block number)``; all ``None`` at genesis."""
 
 MUTATIONS = {"body_indefinite": body_indefinite, "kes_flip": kes_flip}
-"""The byte-level mutations a scenario step may carry (:mod:`~vibe.tools.conformance.blockdiff`)."""
+"""The byte-level mutations a scenario step may carry (:mod:`~vibe.tools.conformance.blockdiff`).
+
+A step may also carry ``body_from:<hash>``: the block with the body of the
+frozen block ``<hash>`` (:func:`~vibe.tools.conformance.blockdiff.body_swap`,
+M7.0.11c); the header, and so the hash, stay the step block's."""
+
+BODY_FROM = "body_from:"
 
 
 # ---------------------------------------------------------------------------
@@ -201,11 +207,16 @@ class Step:
     def raw(self, blocks: Mapping[str, ForkBlock]) -> bytes:
         """The bytes of the step's block."""
         b = blocks[self.block]
-        return b.raw if self.mutation is None else MUTATIONS[self.mutation](b.chain_block())
+        if self.mutation is None:
+            return b.raw
+        if self.mutation.startswith(BODY_FROM):
+            donor = blocks[self.mutation[len(BODY_FROM) :]].chain_block()
+            return body_swap(b.chain_block(), donor)
+        return MUTATIONS[self.mutation](b.chain_block())
 
     def hash(self, blocks: Mapping[str, ForkBlock]) -> str:
         """The header hash of the step's block (a flipped KES signature changes it)."""
-        if self.mutation is None:
+        if self.mutation is None or self.mutation.startswith(BODY_FROM):
             return self.block
         b = blocks[self.block]
         return fork_block(self.raw(blocks), b.slot, b.block_no).hash.hex()
@@ -236,8 +247,17 @@ def _common(a: Sequence[str], b: Sequence[str]) -> int:
     return n
 
 
+def _has_txs(b: ForkBlock) -> bool:
+    """Whether the block's transaction-body list is non-empty."""
+    body = b.raw[b.header_offset + b.header_size :]
+    return not (body.startswith(b"\x80") or body.startswith(b"\x9f\xff"))
+
+
 def build_scenarios(
-    chains: Mapping[str, Sequence[str]], blocks: Mapping[str, ForkBlock]
+    chains: Mapping[str, Sequence[str]],
+    blocks: Mapping[str, ForkBlock],
+    *,
+    body_swaps: bool = False,
 ) -> list[Scenario]:
     """Every scenario over the forks (deterministic: sorted names, fixed cut points).
 
@@ -257,7 +277,12 @@ def build_scenarios(
       same hash; or a flipped KES signature, a new hash), the rest of Y, then
       the genuine ``j``-th block;
     * ``invalid_first``: one fork with block ``i`` body-mutated just before
-      the genuine block ``i``.
+      the genuine block ``i``;
+    * ``body_swap`` (only with ``body_swaps``, M7.0.11c): as
+      ``invalid_first``, but block ``i`` carries the body of another block of
+      the same fork, both with transactions (``body_from:<hash>``): for the
+      first, middle and last block with transactions, the next such block
+      with another body (or the nearest earlier one).
     """
     names = sorted(chains)
     out: list[Scenario] = []
@@ -277,6 +302,26 @@ def build_scenarios(
             if 0 < i < len(c):
                 steps = (Step(c[i], "body_indefinite"), *plain(c[i:]))
                 add(f"invalid_first/{x}/{i}", "invalid_first", plain(c[:i]), steps)
+        if body_swaps:
+            with_txs = [i for i in range(1, len(c)) if _has_txs(blocks[c[i]])]
+            picks = (
+                sorted({with_txs[0], with_txs[len(with_txs) // 2], with_txs[-1]})
+                if with_txs
+                else []
+            )
+            for i in picks:
+                body = blocks[c[i]].raw[blocks[c[i]].header_offset + blocks[c[i]].header_size :]
+
+                def other(j: int, body: bytes = body) -> bool:
+                    d = blocks[c[j]]
+                    return _has_txs(d) and d.raw[d.header_offset + d.header_size :] != body
+
+                donors = [j for j in range(i + 1, len(c)) if other(j)] or [
+                    j for j in range(i - 1, 0, -1) if other(j)
+                ]
+                if donors:
+                    steps = (Step(c[i], BODY_FROM + c[donors[0]]), *plain(c[i:]))
+                    add(f"body_swap/{x}/{i}", "body_swap", plain(c[:i]), steps)
     for x, y in permutations(names, 2):
         cx, cy = chains[x], chains[y]
         fp = _common(cx, cy)
