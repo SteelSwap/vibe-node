@@ -35,7 +35,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 
 import pytest
 
@@ -58,6 +58,8 @@ from vibe.cardano.storage.chain_db.types import ScheduledGC
 from vibe.core import stm
 from vibe.core.resource_registry import with_registry
 from vibe.tools.oracle import gc_schedule_vectors as vectors
+from vibe.tools.testing import lazy_jsonl
+from vibe.tools.testing.lazy_jsonl import RowRef
 
 REPO = Path(__file__).resolve().parents[5]
 S = PICOSECONDS_PER_SECOND
@@ -230,37 +232,13 @@ def _vector_cases() -> list[dict[str, Any]]:
     return out
 
 
-class _CaseRef(NamedTuple):
-    """One case of a part file: where its line is, and the fields its test id is built from."""
-
-    path: Path
-    offset: int
-    length: int
-    case: int
-    seed: int
-
-    def load(self) -> dict[str, Any]:
-        """A fresh parse of the case's line, with ``vectors.load``."""
-        with self.path.open("rb") as f:
-            f.seek(self.offset)
-            (case,) = vectors.load(f.read(self.length))
-        return case
-
-
-def _vector_refs() -> list[_CaseRef]:
-    """The cases of every part file as :class:`_CaseRef`: each test parses only its own line.
+def _vector_refs() -> list[RowRef]:
+    """The cases of every part file as :class:`RowRef`: each test parses only its own line.
 
     The decoded cases are not kept at collection, where every worker would hold
     all of them for the whole session.
     """
-    out: list[_CaseRef] = []
-    for f in vectors.files():
-        offset = 0
-        for line in f.read_bytes().splitlines(keepends=True):
-            (c,) = vectors.load(line)
-            out.append(_CaseRef(f, offset, len(line), c["case"], c["seed"]))
-            offset += len(line)
-    return out
+    return [ref for f in vectors.files() for ref in lazy_jsonl.index(f, ("case", "seed"))]
 
 
 CASE_REFS = _vector_refs()
@@ -353,8 +331,10 @@ def _check_properties(case: dict[str, Any], summaries: list[list[int]]) -> dict[
 
 
 @needs_vectors
-@pytest.mark.parametrize("ref", CASE_REFS, ids=[f"case{r.case}-seed{r.seed}" for r in CASE_REFS])
-def test_run_gc_schedule_matches_haskell(ref: _CaseRef) -> None:
+@pytest.mark.parametrize(
+    "ref", CASE_REFS, ids=[f"case{r['case']}-seed{r['seed']}" for r in CASE_REFS]
+)
+def test_run_gc_schedule_matches_haskell(ref: RowRef) -> None:
     """Vibe's schedule gives Haskell's queues, GCs, model summaries and property verdicts."""
     case = ref.load()
     params = _params(case)
