@@ -11,7 +11,9 @@ only the registry may expect a failure, ``xfail_strict``). Three checks:
    Every frozen record names a pinned image, or the release binary's
    ``--version`` at the pinned rev; every frozen file is named by a record
    (m7.0.15b: per file, recorded data outside ``vectors/`` included); every
-   README pin is claimed.
+   README pin is claimed. Data elsewhere in a test tree is not evidence, but
+   each file is listed in ``provenance.NOT_EVIDENCE`` with what it is, and no
+   entry goes stale (M7.0.15, Elder's decision of 2026-12-28).
 3. **The self-referential tests EVID-11 named stay gone** (review §3.14), each
    replaced by a check against Haskell's own output.
 4. **Nothing hides frozen data or a test lane** (m7.0.15b): no frozen-evidence
@@ -251,6 +253,80 @@ def test_recorded_data_outside_vectors_is_evidence() -> None:
     ):
         assert f in evidence, f
     assert "packages/vibe-cardano/tests/fixtures/praos/preview/README.md" not in evidence
+
+
+def test_data_outside_the_evidence_roots_is_listed() -> None:
+    """No data lands in a test tree outside the roots silently (M7.0.15, Elder 2026-12-28)."""
+    unlisted = prov.unlisted_data(ROOT)
+    assert not unlisted, (
+        f"data files in a test tree outside the evidence roots: {unlisted}. Either put each "
+        "under an evidence root (a vectors/ or recorded/ directory of tests/conformance/, an "
+        "*.oracle.* name, or a provenance.RECORDED_ROOTS prefix) with a provenance record "
+        "naming it, or list it (or its directory, ending in /) in provenance.NOT_EVIDENCE "
+        "with what it is and what reads it"
+    )
+
+
+def test_every_not_evidence_entry_names_data() -> None:
+    """Every ``NOT_EVIDENCE`` entry still names a data file outside the roots, with a reason."""
+    stale = prov.stale_not_evidence(ROOT)
+    assert not stale, f"NOT_EVIDENCE entries that name no data file outside the roots: {stale}"
+    assert all(reason.strip() for reason in prov.NOT_EVIDENCE.values())
+
+
+def _data_repo(tmp_path: Path) -> Path:
+    """A repository with evidence, an input, listed and unlisted data, code and docs."""
+    import subprocess
+
+    root = tmp_path / "repo"
+    for rel in (
+        "tests/conformance/vectors/x/meta.json",  # evidence
+        "tests/conformance/vectors/node/configs/preprod/config.json",  # an INPUTS prefix
+        "tests/conformance/golden/x.oracle.jsonl",  # evidence
+        "packages/p/tests/fixtures/listed/a.cbor",  # listed by prefix
+        "packages/p/tests/fixtures/one.json",  # listed by path
+        "tests/stray.bin",  # unlisted
+        "packages/p/tests/fixtures/00000.chunk",  # unlisted, no data suffix to match on
+        "packages/p/src/p/table.json",  # not a test tree
+        "tests/README.md",
+        "tests/integration/.gitkeep",
+        "tests/test_x.py",
+        "tests/capture.sh",
+    ):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("{}\n")
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    return root
+
+
+def test_unlisted_and_stale_entries_are_reported(tmp_path: Path) -> None:
+    """The mutant: unlisted data is reported, listed data is not, a stale entry is reported."""
+    root = _data_repo(tmp_path)
+    listed = {
+        "packages/p/tests/fixtures/listed/": "a prefix that names a file",
+        "packages/p/tests/fixtures/one.json": "a path that names a file",
+        "tests/stray": "an exact path names only itself, not tests/stray.bin",
+        "tests/gone.json": "names no file",
+        "tests/conformance/vectors/x/": "under an evidence root: listing it changes nothing",
+    }
+    assert prov.unlisted_data(root, listed) == [
+        "packages/p/tests/fixtures/00000.chunk",
+        "tests/stray.bin",
+    ]
+    assert prov.stale_not_evidence(root, listed) == [
+        "tests/stray",
+        "tests/gone.json",
+        "tests/conformance/vectors/x/",
+    ]
+    listed["tests/stray.bin"] = "now listed"
+    listed["packages/p/tests/fixtures/00000.chunk"] = "now listed"
+    assert prov.unlisted_data(root, listed) == []
+    # A listing never takes a file out of the evidence.
+    assert set(prov.evidence_files(root)) == {
+        "tests/conformance/vectors/x/meta.json",
+        "tests/conformance/golden/x.oracle.jsonl",
+    }
 
 
 def test_a_record_covers_only_the_files_it_names() -> None:
