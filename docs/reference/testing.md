@@ -762,8 +762,8 @@ capitalised name never matches a lower-case one (`Inject` is not the method
 `inject`). A class context, a `via` type, a use in a body, a comment or a
 pragma declares nothing. Before this the check was name occurrence, and a
 range that drifted onto lines merely using the name passed: shifted 30 lines,
-286 of the 578 ranged citations of the verified ledger and Plutus contract
-modules still passed; now 110 do (by 200 lines: 121 of 314, now 16). The
+300 of the 584 ranged citations of the verified ledger and Plutus contract
+modules still passed; now 119 of 582 do (by 200 lines: 122 of 311, now 17). The
 test file's mutants (a range one line off the head, a name found only as a
 substring, an instance head outside the range, a function citation of a name
 the module only uses) passed the old audit and fail this one.

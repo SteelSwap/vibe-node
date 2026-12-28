@@ -276,7 +276,7 @@ def test_declaration_heads_pass(tmp_path: Path, index: VendorIndex, doc: str) ->
 HASKELL = """\
 {-# LANGUAGE GADTs #-}
 module Example.Decls (
-  Rec (..),
+  module Other,
 ) where
 
 -- | ``fake`` is only mentioned in a comment: fake :: Int
@@ -286,7 +286,7 @@ data Rec = Rec
   }
   | Other !Int
   deriving (Eq, Show)
-  deriving newtype (ToCBOR)
+  deriving newtype (Plain.ToCBOR)
 
 data Msg a where
   MsgPing
@@ -304,7 +304,7 @@ class
 
 instance
   Ord k =>
-  Thing (Map k v)
+  Thing (Map.Map k v)
   where
   thingName _ = "map"
 

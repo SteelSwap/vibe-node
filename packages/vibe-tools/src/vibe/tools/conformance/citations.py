@@ -73,8 +73,8 @@ Limits
     another instance's ``decCBOR``) still passes. Before the tightening the
     check was name occurrence (an equal token, or a containing one of six or
     more characters): shifting every ranged citation of the verified ledger
-    and Plutus contract modules by 30 lines left 286 of 578 passing, now 110;
-    by 200 lines 121 of 314, now 16.
+    and Plutus contract modules by 30 lines left 300 of 584 passing, now 119
+    of 582; by 200 lines 122 of 311, now 17.
 
 Usage::
 
@@ -407,6 +407,8 @@ _KEYWORDS = frozenset(
 )
 _VAR = r"[a-z_][\w']*"
 _CON = r"[A-Z][\w']*"
+#: A possibly qualified constructor or class (``Plain.ToCBOR``); group ``n`` is its last part.
+_QCON = rf"(?:[A-Z][\w']*\.)*(?P<n>{_CON})"
 #: An operator character: ASCII symbols and any Unicode symbol (``⭒``).
 _OPCH = r"[^\w\s()\[\]{},;`'\"]"
 _OP = rf"\({_OPCH}+\)"
@@ -591,9 +593,10 @@ def _head(out: Declarations, text: str, starts: list[int], ln: int, at: int, eve
     head = rest[: cut.start()] if cut else rest
     ctx = head.rfind("=>")
     hstart = ctx + 2 if ctx >= 0 else 0
-    names = re.finditer(rf"(?<![\w'.]){_CON}|{_OP}", head[hstart:])
+    names = re.finditer(rf"(?<![\w'.]){_QCON}|(?P<o>{_OP})", head[hstart:])
     for m in names:
-        out.add(m.group(0), _line_at(starts, ln, at + hstart + m.start()))
+        g = "n" if m.group("n") else "o"
+        out.add(m.group(g), _line_at(starts, ln, at + hstart + m.start(g)))
         if not every:
             break
 
@@ -631,8 +634,9 @@ def declarations(source: str) -> Declarations:
             continue
         elif word == "module":
             # The module header declares the module (its last component is what a
-            # citation of ``A.B.C`` names): ``module A.B.C (exports) where``.
-            if m := re.match(r"module\s+(?P<name>[A-Z][\w'.]*)", t):
+            # citation of ``A.B.C`` names): ``module A.B.C (exports) where``. An
+            # indented ``module X`` is a re-export in the export list: nothing.
+            if _indent(raw) == 0 and (m := re.match(r"module\s+(?P<name>[A-Z][\w'.]*)", t)):
                 out.add(m.group("name").rsplit(".", 1)[-1], ln)
         elif word == "pattern":
             m = re.match(rf"pattern\s+(?P<names>(?:{_CON}|{_OP})(?:\s*,\s*(?:{_CON}|{_OP}))*)", t)
@@ -751,12 +755,12 @@ def _deriving(out: Declarations, lines: list[str], i: int, col: int) -> None:
         # Each comma-separated item names its class first (``Generic``, ``ToCBOR``).
         k = pos + 1
         for item in clause.split(","):
-            c = re.search(_CON, item)
+            c = re.search(_QCON, item)
             if c:
-                out.add(c.group(0), _line_at(starts, i + 1, k + c.start()))
+                out.add(c.group("n"), _line_at(starts, i + 1, k + c.start("n")))
             k += len(item) + 1
-    elif c := re.compile(_CON).match(text, pos):
-        out.add(c.group(0), _line_at(starts, i + 1, c.start()))
+    elif c := re.compile(_QCON).match(text, pos):
+        out.add(c.group("n"), _line_at(starts, i + 1, c.start("n")))
 
 
 # --- docstring and doc-comment extraction ------------------------------------
