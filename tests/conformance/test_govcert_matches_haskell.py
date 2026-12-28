@@ -29,7 +29,7 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder
-from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.ledger.core.state.state_map import StateMap, StateSet
 from vibe.cardano.ledger.eras.conway.governance.proposals import encode_proposals
 from vibe.cardano.ledger.eras.conway.state.cert_state import enc_conway_cert_state
@@ -88,7 +88,7 @@ def haskell_failures(err_cbor: bytes) -> list[bytes]:
 
 
 def _bytes(fn: Any, v: Any) -> bytes:
-    e = Enc(CONWAY.version)
+    e = Encoder(CONWAY.version)
     fn(e, v)
     return e.result()
 

@@ -22,6 +22,8 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder, enforce_size
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.consensus import forecast as fc
 from vibe.cardano.consensus.hardfork.cardano.node import cardano_ledger_config
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
@@ -34,7 +36,6 @@ from vibe.cardano.consensus.shelley.ledger import (
     ShelleyLedgerState,
     TickedShelleyLedgerState,
 )
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.state_codec import enc_pool_distr
 from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.node.cardano_config import build_node_configuration
@@ -90,7 +91,7 @@ def _config(row: dict[str, Any]) -> ShelleyLedgerConfig:
 
 
 def _view_json(view: PraosLedgerView) -> dict[str, Any]:
-    e = Enc(9)
+    e = Encoder(Version(9))
     enc_pool_distr(e, view.plv_pool_distr)
     pv = view.plv_protocol_version
     return {

@@ -35,7 +35,7 @@ from typing import Any
 
 import pytest
 
-from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 from vibe.cardano.ledger.eras.shelley.api.validation import apply_tick_no_events
@@ -73,7 +73,7 @@ def _nes(name: str) -> Any:
 def _ru_bytes(ru: Any) -> bytes | None:
     if ru is None:
         return None
-    e = Enc(CONWAY.version)
+    e = Encoder(CONWAY.version)
     enc_pulsing_rew_update(e, ru)
     return e.result()
 

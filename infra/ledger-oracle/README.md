@@ -585,7 +585,7 @@ of what it encoded. It shows what the goldens and the memoised-bytes oracle
 cannot: the bytes Haskell writes for a value it constructed, including the
 switch to indefinite length above 23 entries (`encodeMap`, `encodeSet`,
 `encodeList`; `variableMapLenEncoding`/`variableListLenEncoding`,
-`Encoding/Encoder.hs:390-491`). Types (`LedgerOracle.Encode.codecs`, era types
+`Encoding/Encoder.hs:397-508`). Types (`LedgerOracle.Encode.codecs`, era types
 at Conway):
 
 | `type` | Haskell value | Encoder |

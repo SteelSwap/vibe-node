@@ -22,8 +22,8 @@ from vibe.cardano.binary.decoder import (
     decode_null_strict_maybe,
     decode_record_named,
 )
+from vibe.cardano.binary.encoder import Encoder, encode_map, encode_null_maybe
 from vibe.cardano.core_types import Credential, KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import Ptr, cred_ord
@@ -226,12 +226,12 @@ def _dec_account_state(d: VersionedDecoder, ix: Interns) -> ShelleyAccountState:
     return decode_record_named(d, "ShelleyAccountState", lambda _s: 4, body)
 
 
-def _enc_account_state(e: Enc, s: ShelleyAccountState) -> None:
-    e.list_len(4)
+def _enc_account_state(e: Encoder, s: ShelleyAccountState) -> None:
+    e.encode_list_len(4)
     enc_ptr(e, s.ptr)
     enc_compact_coin(e, s.balance)
     enc_compact_coin(e, s.deposit)
-    e.null_maybe(s.stake_pool_delegation, lambda e, k: e.bytes_(k))
+    encode_null_maybe(e, lambda e, k: e.encode_bytes(k), s.stake_pool_delegation)
 
 
 def dec_shelley_accounts(d: VersionedDecoder, ix: Interns) -> ShelleyAccounts:
@@ -267,10 +267,10 @@ def dec_shelley_accounts(d: VersionedDecoder, ix: Interns) -> ShelleyAccounts:
     return decode_record_named(d, "ShelleyAccounts", lambda _a: 2, body)
 
 
-def enc_shelley_accounts(e: Enc, a: ShelleyAccounts) -> None:
-    e.list_len(2)
-    e.map_(a.sa_states, enc_credential, _enc_account_state, key=cred_ord)
-    e.map_(a.sa_ptrs, enc_ptr, enc_credential, key=ptr_ord)
+def enc_shelley_accounts(e: Encoder, a: ShelleyAccounts) -> None:
+    e.encode_list_len(2)
+    encode_map(e, enc_credential, _enc_account_state, a.sa_states, key=cred_ord)
+    encode_map(e, enc_ptr, enc_credential, a.sa_ptrs, key=ptr_ord)
 
 
 def dec_shelley_instant_stake(d: VersionedDecoder, ix: Interns) -> ShelleyInstantStake:
@@ -306,10 +306,10 @@ def dec_shelley_instant_stake(d: VersionedDecoder, ix: Interns) -> ShelleyInstan
     return decode_record_named(d, "ShelleyInstantStake", lambda _s: 2, body)
 
 
-def enc_shelley_instant_stake(e: Enc, s: ShelleyInstantStake) -> None:
-    e.list_len(2)
-    e.map_(s.sis_credential_stake, enc_credential, enc_compact_coin, key=cred_ord)
-    e.map_(s.sis_ptr_stake, enc_ptr, enc_compact_coin, key=ptr_ord)
+def enc_shelley_instant_stake(e: Encoder, s: ShelleyInstantStake) -> None:
+    e.encode_list_len(2)
+    encode_map(e, enc_credential, enc_compact_coin, s.sis_credential_stake, key=cred_ord)
+    encode_map(e, enc_ptr, enc_compact_coin, s.sis_ptr_stake, key=ptr_ord)
 
 
 def dec_shelley_cert_state(d: VersionedDecoder, ix: Interns) -> ShelleyCertState:
@@ -322,7 +322,7 @@ def dec_shelley_cert_state(d: VersionedDecoder, ix: Interns) -> ShelleyCertState
     return decode_record_named(d, "ShelleyCertState", lambda _s: 2, body)
 
 
-def enc_shelley_cert_state(e: Enc, c: ShelleyCertState) -> None:
-    e.list_len(2)
+def enc_shelley_cert_state(e: Encoder, c: ShelleyCertState) -> None:
+    e.encode_list_len(2)
     enc_pstate(e, c.shelley_cert_p_state)
     enc_dstate(e, c.shelley_cert_d_state, enc_shelley_accounts)

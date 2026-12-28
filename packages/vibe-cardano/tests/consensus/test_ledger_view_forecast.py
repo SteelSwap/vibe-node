@@ -39,6 +39,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from vibe.cardano.binary.decoder import VersionedDecoder, enforce_size
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.consensus import forecast as fc
 from vibe.cardano.consensus.hardfork.cardano.node import cardano_ledger_config
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
@@ -56,7 +57,6 @@ from vibe.cardano.consensus.shelley.ledger import (
     ShelleyLedgerState,
     TickedShelleyLedgerState,
 )
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import NEUTRAL_NONCE, UnitInterval
 from vibe.cardano.ledger.core.keys import GenDelegs
 from vibe.cardano.ledger.core.state_codec import enc_pool_distr
@@ -125,7 +125,7 @@ def _within_epoch_tick(st: ShelleyLedgerState) -> TickedShelleyLedgerState:
 
 
 def _pool_distr_bytes(view: PraosLedgerView) -> bytes:
-    e = Enc(CONWAY_VERSION)
+    e = Encoder(CONWAY_VERSION)
     enc_pool_distr(e, view.plv_pool_distr)
     return e.result()
 

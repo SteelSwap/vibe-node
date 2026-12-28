@@ -35,11 +35,11 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder, enforce_size
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.consensus import forecast as fc
 from vibe.cardano.consensus.hardfork.combinator import serialise_disk as sd
 from vibe.cardano.consensus.hardfork.history.qry import PastHorizonException
 from vibe.cardano.consensus.shelley.ledger import ShelleyLedgerConfig
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.state_codec import enc_pool_distr
 from vibe.cardano.ledger.eras.conway.state.cert_state import enc_conway_cert_state
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
@@ -76,7 +76,7 @@ def _files(vset: str, case: dict[str, Any]) -> dict[str, bytes]:
 
 
 def _bytes(fn: Any, v: Any) -> bytes:
-    e = Enc(CONWAY.version)
+    e = Encoder(CONWAY.version)
     fn(e, v)
     return e.result()
 

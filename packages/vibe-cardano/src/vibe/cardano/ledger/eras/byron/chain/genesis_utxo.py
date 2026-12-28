@@ -45,8 +45,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from vibe.cardano.binary.decoder import decode_full
-from vibe.cardano.binary.decoding import DecoderErrorCustom
-from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.binary.decoding import DecoderErrorCustom, Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.ledger.eras.byron.binary import BYRON_PROT_VER
 from vibe.cardano.ledger.eras.byron.chain import common as byron_common
 from vibe.cardano.ledger.eras.byron.chain import utxo as byron_utxo
@@ -156,22 +156,22 @@ def decode_address_base58(text: str) -> ByronAddress:
     return decode_full(BYRON_PROT_VER, "Address", decode_address, raw)
 
 
-def _encode_attributes(e: Enc, addr: ByronAddress) -> None:
+def _encode_attributes(e: Encoder, addr: ByronAddress) -> None:
     """``encCBORAttributes``: the known fields over ``attrRemain``, as a ``Map Word8 LByteString``."""
     fields = dict(addr.attributes.remain)
     data = addr.attributes.data
     if data.derivation_path is not None:
-        sub = Enc(1)
-        sub.bytes_(data.derivation_path)  # serialize byronProtVer HDAddressPayload
+        sub = Encoder(Version(1))
+        sub.encode_bytes(data.derivation_path)  # serialize byronProtVer HDAddressPayload
         fields[1] = sub.result()
     if data.network_magic is not None:
-        sub = Enc(1)
-        sub.word(data.network_magic)  # serialize byronProtVer Word32
+        sub = Encoder(Version(1))
+        sub.encode_word(data.network_magic)  # serialize byronProtVer Word32
         fields[2] = sub.result()
-    e.map_len(len(fields))
+    e.encode_map_len(len(fields))
     for k in sorted(fields):
-        e.word(k)
-        e.bytes_(fields[k])
+        e.encode_word(k)
+        e.encode_bytes(fields[k])
 
 
 def encode_address(addr: ByronAddress) -> bytes:
@@ -179,17 +179,17 @@ def encode_address(addr: ByronAddress) -> bytes:
 
     ``body`` is ``[root, attributes, addrType]``.
     """
-    body = Enc(1)
-    body.list_len(3)
-    body.bytes_(addr.root)
+    body = Encoder(Version(1))
+    body.encode_list_len(3)
+    body.encode_bytes(addr.root)
     _encode_attributes(body, addr)
-    body.word(addr.addr_type)
+    body.encode_word(addr.addr_type)
     raw = body.result()
-    e = Enc(1)
-    e.list_len(2)
-    e.tag(24)
-    e.bytes_(raw)
-    e.word(zlib.crc32(raw))
+    e = Encoder(Version(1))
+    e.encode_list_len(2)
+    e.encode_tag(24)
+    e.encode_bytes(raw)
+    e.encode_word(zlib.crc32(raw))
     return e.result()
 
 

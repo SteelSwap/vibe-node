@@ -435,14 +435,15 @@ def _eb_nes(slot: int) -> Any:
 
 def _eb_haskell_pool_distrs() -> dict[int, Any]:
     """Haskell's ``nesPd`` of epochs 2, 3 and 4 of the chain."""
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
     from vibe.cardano.ledger.core.state_codec import enc_pool_distr
     from vibe.cardano.ledger.eras.conway.rules.new_epoch import new_epoch_pool_distr
 
     e2, e3 = _eb_nes(1348), _eb_nes(1898)
     assert (e2.nes_el, e3.nes_el) == (2, 3)
     e4 = new_epoch_pool_distr(e3.nes_es)  # ssStakeMarkPoolDistr, NEWEPOCH's next nesPd
-    enc = Enc(10)
+    enc = Encoder(Version(10))
     enc_pool_distr(enc, e4)
     assert enc.result() == (EB / "chain-e3/post.pd.cbor").read_bytes()  # the oracle's
     return {2: e2.nes_pd, 3: e3.nes_pd, 4: e4}

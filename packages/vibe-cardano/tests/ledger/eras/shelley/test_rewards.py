@@ -23,8 +23,9 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_full
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import KeyHash, VRFVerKeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import AccountId
 from vibe.cardano.ledger.core.base_types import (
     BlocksMade,
@@ -457,7 +458,7 @@ def test_filter_rewards_before_allegra_keeps_the_minimum() -> None:
 
 
 def _enc(f, x) -> bytes:  # type: ignore[no-untyped-def]
-    e = Enc(9)
+    e = Encoder(Version(9))
     f(e, x)
     return e.result()
 

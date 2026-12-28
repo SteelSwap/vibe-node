@@ -22,8 +22,8 @@ from vibe.cardano.binary.decoder import (
     decode_set,
     decode_strict_maybe,
 )
+from vibe.cardano.binary.encoder import Encoder, encode_map, encode_set, encode_strict_maybe
 from vibe.cardano.core_types import Credential
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import CompactCoin
 from vibe.cardano.ledger.core.credential import cred_ord
 from vibe.cardano.ledger.core.state.cert_state import CommitteeState
@@ -106,13 +106,13 @@ def dec_drep_state(
     return decode_rec_d(d, 4, body)
 
 
-def enc_drep_state(e: Enc, s: DRepState) -> None:
+def enc_drep_state(e: Encoder, s: DRepState) -> None:
     """``EncCBOR DRepState`` (DRep.hs:192-199)."""
-    e.list_len(4)
-    e.word(s.drep_expiry)
-    e.strict_maybe(s.drep_anchor, enc_anchor)
+    e.encode_list_len(4)
+    e.encode_word(s.drep_expiry)
+    encode_strict_maybe(e, enc_anchor, s.drep_anchor)
     enc_compact_coin(e, s.drep_deposit)
-    e.set_(s.drep_delegs, enc_credential, key=cred_ord)
+    encode_set(e, enc_credential, s.drep_delegs, key=cred_ord)
 
 
 def dec_vstate(d: VersionedDecoder, ix: Interns) -> VState:
@@ -137,9 +137,9 @@ def dec_vstate(d: VersionedDecoder, ix: Interns) -> VState:
     return decode_record_named(d, "VState", lambda _s: 3, body)
 
 
-def enc_vstate(e: Enc, v: VState) -> None:
+def enc_vstate(e: Encoder, v: VState) -> None:
     """``EncCBOR VState`` (VState.hs:101-107)."""
-    e.list_len(3)
-    e.map_(v.vs_dreps, enc_credential, enc_drep_state, key=cred_ord)
+    e.encode_list_len(3)
+    encode_map(e, enc_credential, enc_drep_state, v.vs_dreps, key=cred_ord)
     enc_committee_state(e, v.vs_committee_state)
-    e.word(v.vs_num_dormant_epochs)
+    e.encode_word(v.vs_num_dormant_epochs)

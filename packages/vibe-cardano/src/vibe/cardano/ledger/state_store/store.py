@@ -44,7 +44,7 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   dropped. That is not exempt from #209's rule that no read transaction outlives one
   call: every full iteration of a map or set view goes through it (``views``:
   ``ordered_items``, ``ordered`` and the iterators built on them), and so does the
-  ledger CBOR encoder (``Enc.map_`` and the set encoder, ``core/_encoder.py``, stream a
+  ledger CBOR encoder (``encode_map`` and ``encode_set`` in ``binary/encoder.py`` stream a
   ``StateMap``/``StateSet`` in ``Ord`` through those methods). VNODE-597 (pinned, paged
   reads: one short read transaction per batch, with pre-images) converts them. The
   frozen groups' streams (``snapshots._scan``) also hold one transaction per stream;
@@ -976,7 +976,7 @@ class StateStore:
         transaction outlives one call: every full iteration of a ``SqliteStateMap`` or
         ``SqliteStateSet`` comes here (``views``: ``ordered_items``, ``ordered``, and
         ``__iter__``/``keys``/``items``/``values`` on top of them), including the ledger
-        CBOR encoder's (``Enc.map_`` and the set encoder in ``core/_encoder.py`` stream a
+        CBOR encoder's (``encode_map`` and ``encode_set`` in ``binary/encoder.py`` stream a
         store view through ``ordered_items``/``ordered``). VNODE-597 (pinned, paged reads:
         one short read transaction per batch, with pre-images) converts this method.
         Only the epoch-boundary active-stake pass (``ledger._active_stake``, which has its
