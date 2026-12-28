@@ -1766,7 +1766,12 @@ whose SYN is in the capture, each up to its first missing segment, with
   transaction load, so its blocks may all be smaller;
 - **pass**: otherwise.
 
-Exit codes: 0 pass, 1 fail, 2 void.
+Exit codes: 0 pass, 1 fail, 2 void. A run that ends before a verdict (a
+failed image build or `docker run`, a judge crash, a signal) stops the sidecar
+and writes a void summary, `setup error: exit N before a verdict`, with exit 2,
+so the runner never sees a missing summary. Each run first removes the
+folder's old `summary.json`, so a `--judge` re-run never leaves an earlier
+verdict standing.
 
 The step folder gets these files:
 

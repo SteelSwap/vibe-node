@@ -201,13 +201,16 @@ DRIVER = Path(__file__).resolve().parents[3] / "infra/devnet/scripts/sdu_pcap.sh
 # Answers the calls sdu_pcap.sh makes: the compose containers by label, their
 # names and default-network addresses, the sidecar's state. "docker run" stands
 # in for tcpdump by writing FAKE_PCAP into the mounted folder. Every call is
-# logged; anything else (compose, restart, kill, rm) fails.
+# logged; anything else (compose, restart, kill, rm) fails, and so does any
+# subcommand named in FAKE_FAIL ("run" with docker's 125).
 _FAKE_DOCKER = r"""
 import json, os, shutil, sys
 a = sys.argv[1:]
 with open(os.environ["FAKE_LOG"], "a") as f:
     f.write(json.dumps(a) + "\n")
 up = set(os.environ["FAKE_UP"].split(","))
+if a[0] in os.environ.get("FAKE_FAIL", "").split(","):
+    sys.exit(125 if a[0] == "run" else 1)
 cids = {"haskell-node-1": "c1", "haskell-node-2": "c2", "vibe-relay": "c3"}
 addrs = {"c1": "192.0.2.1", "c2": "192.0.2.2", "c3": "192.0.2.3"}
 if a[0] == "ps":
@@ -299,3 +302,40 @@ def test_the_judge_reruns_on_the_step_folder(tmp_path: Path) -> None:
     assert run.returncode == 0, run.stdout + run.stderr
     assert json.loads((step / "summary.json").read_text())["verdict"] == "pass"
     assert after == before  # the judge calls no docker
+
+
+def test_a_failed_sidecar_start_is_a_void_setup_error(tmp_path: Path) -> None:
+    run, step, calls = _run_driver(
+        tmp_path, "haskell-node-1,haskell-node-2,vibe-relay", FAKE_FAIL="run"
+    )
+    assert run.returncode == 2, run.stdout + run.stderr
+    summary = json.loads((step / "summary.json").read_text())
+    assert summary == {"verdict": "void", "reason": "setup error: exit 125 before a verdict"}
+    assert [c for c in calls if c[0] == "stop"]  # the EXIT trap still stops the sidecar
+
+
+def test_a_sidecar_already_gone_at_the_end_is_still_judged(tmp_path: Path) -> None:
+    run, step, _ = _run_driver(
+        tmp_path, "haskell-node-1,haskell-node-2,vibe-relay", FAKE_FAIL="stop"
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert json.loads((step / "summary.json").read_text())["verdict"] == "pass"
+
+
+def test_a_judge_crash_replaces_the_old_summary_with_a_void(tmp_path: Path) -> None:
+    run, step, _ = _run_driver(
+        tmp_path, "haskell-node-1,haskell-node-2,vibe-relay", "--capture-only"
+    )
+    assert json.loads((step / "summary.json").read_text())["verdict"] == "pass"
+    shim = tmp_path / "bin" / "python3"
+    shim.unlink()
+    shim.write_text(
+        "#!/bin/sh\n"
+        'case "$1" in *pcap_sdus.py) echo Traceback >&2; exit 1 ;; esac\n'
+        f'exec {sys.executable} "$@"\n'
+    )
+    shim.chmod(0o755)
+    run, step, _ = _run_driver(tmp_path, "", "--judge")
+    assert run.returncode == 2, run.stdout + run.stderr
+    summary = json.loads((step / "summary.json").read_text())
+    assert summary == {"verdict": "void", "reason": "setup error: exit 1 before a verdict"}
