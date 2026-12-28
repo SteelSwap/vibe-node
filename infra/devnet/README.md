@@ -1722,6 +1722,70 @@ printed as a base64 tar between `=== CAPTURE-TAR-BEGIN` and
 are a prefix of its own; `facts.json` itself is not frozen: the adopt copies
 these into `capture.meta.json` and `chain.meta.json`. No key leaves the run.
 
+## The N2C bad-prefix differential (M7.8.2b, M7.8.10 protocol 6)
+
+`scripts/n2c_bad_prefix.sh` checks that a malformed N2C message head closes
+the connection at once, as Haskell's incremental `cborg` decoder does, and
+that a lone `[]` leaves it open (the decoder waits for the key; N2C has no
+time limit). `infra/ledger-oracle/scripts/n2c_bad_prefix.py` sends each of
+16 cases on a fresh V23 connection (the `n2c_submit.py` framing) and waits
+`WAIT_S` seconds for a reply, the close or nothing: the protocol-6 heads
+`82 05`, `83 00`, `81 00`, `82 03` and the pre-M7 flat frame, then a wrong
+key (`82 05`), a byte-string head (`58 20`) and `80` in LocalTxSubmission,
+LocalTxMonitor and LocalStateQuery `StIdle` and LocalTxMonitor `StAcquired`
+(after `MsgAcquire`). After each case a fresh handshake checks that the node
+still serves. LocalStateQuery `StAcquired` waits for the M7.6.9 cutover.
+
+Two halves:
+
+```bash
+# The Haskell half, the freeze (short slot; network-less: a forged chain and
+# a peerless 11.2.4 node in one devnet-init container):
+infra/devnet/devnet-run --purpose 'M7.8.2b bad-prefix, Haskell half' --duration 20m \
+    -- env HALF=haskell infra/devnet/scripts/n2c_bad_prefix.sh
+# The same against a running Haskell node's socket (a 2-node network):
+#   HALF=haskell SERVICE=haskell-node-1 infra/devnet/scripts/n2c_bad_prefix.sh
+# The vibe half (N1 step 6, or by hand with vibe-relay up):
+#   infra/devnet/scripts/n2c_bad_prefix.sh            # HALF=vibe SERVICE=vibe-relay
+```
+
+In service mode a helper container of the devnet-init image, with no
+network, takes the service's volumes read-only (`--volumes-from`: its
+`/data/node.socket` and `/env/devnet.json` for the magic). Nothing is built
+and nothing is started: `IMAGE` (default `vibe-devnet-init:11.2.4`) must be
+on the host, and plain `docker compose` reads `COMPOSE_FILE` as a battery
+exports it.
+
+| Switch | Default | Meaning |
+|---|---|---|
+| `HALF` | `vibe` | `haskell` (freeze) or `vibe` (compare) |
+| `SERVICE` | `vibe-relay` for `vibe`; empty (network-less observer) for `haskell` | the running service whose socket is driven |
+| `FROZEN` | `tests/conformance/vectors/network/n2c_bad_prefix.jsonl` | the Haskell half's rows the vibe half is compared with |
+| `WAIT_S` | `3` | seconds to wait for a close before a case is `open` |
+| `SOCKET` | `/data/node.socket` | the socket inside the service's data volume |
+| `IMAGE`, `PYTHON` | `vibe-devnet-init:11.2.4`, `python3` | the helper image; the host's python3 (3.11 or later) for the summary |
+
+Outputs in `$DEVNET_LOG_DIR`: `n2c_bad_prefix.jsonl` (per case: bytes sent,
+the documented outcome, `outcome` = `closed`, `open`, `reply`,
+`connect_failed` or `setup_failed`, the time to it, `alive_after`),
+`summary.json`, and in service mode `<service>.log` (from `STEP_START`) and
+`<service>.state-before`/`.state-after` (running, start time, exit code).
+To freeze the Haskell half, copy its `n2c_bad_prefix.jsonl` to
+`tests/conformance/vectors/network/`.
+
+Verdicts (exit 0 pass, 1 fail, 2 void):
+
+- Haskell half: *pass* when every case ended `closed`, `open` or `reply` and
+  the node served after each; the summary lists any case that differs from
+  the Codec.hs outcome (`differs_from_documented`). Otherwise *void*.
+- Vibe half: *pass* when every case's outcome (and any reply's bytes) equals
+  the frozen Haskell row; *fail* on any difference, naming the cases, or when
+  vibe stops serving a fresh handshake after a case (`crashed_after`), or when
+  the container exits or restarts during the step (`crashed`). A vibe crash is
+  this module's finding, never a driver error. *Void* when the image or the
+  frozen half is missing, the frozen half has another case list, the service
+  is not running, or it gives no handshake before the first case.
+
 ## Files
 
 | Path | What it is |
@@ -1734,6 +1798,7 @@ these into `capture.meta.json` and `chain.meta.json`. No key leaves the run.
 | `scripts/init_env.py` | `create-env` plus the profile patches and topology rewrite |
 | `scripts/smoke.sh` | the acceptance smoke check |
 | `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
+| `scripts/n2c_bad_prefix.sh` | the M7.8.2b / M7.8.10 protocol-6 N2C bad-prefix differential, both halves (`infra/ledger-oracle/scripts/n2c_bad_prefix.py`; see "The N2C bad-prefix differential") |
 | `scripts/hardfork_pv11.sh`, `scripts/hardfork_pv11_store.py` | the M7.0.12 PV 10 to 11 `HardForkInitiation` scenario and its ledger store step |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
 | `scripts/probe_tip.py` | a stdlib N2N client that prints each node's tip (chain-sync `FindIntersect`) |
