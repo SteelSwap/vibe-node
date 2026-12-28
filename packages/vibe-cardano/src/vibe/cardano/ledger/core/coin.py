@@ -17,7 +17,7 @@ CBOR goes through the serialization layer (``vibe.cardano.binary``): ``enc_cbor`
 writes to its ``Encoder``, ``decode`` reads from its ``Decoder``, and ``from_cbor``
 is ``decodeFullDecoder`` at the given protocol version. JSON
 (``to_json``/``from_json``) is the newtype-derived aeson instance of the
-wrapped number (Coin.hs:100-101, 119, 150, 222).
+wrapped number (the derived ``ToJSON`` and ``FromJSON``, Coin.hs:100-101, 119, 150, 222).
 """
 
 from __future__ import annotations
@@ -147,7 +147,10 @@ class DeltaCoin:
 
     @classmethod
     def decode(cls, d: Decoder) -> Self:
-        """``decodeInteger`` (DecCBOR.hs:154-156): ints and tag 2/3 bignums."""
+        """``decodeInteger`` (``instance DecCBOR Integer``, DecCBOR.hs:154-156).
+
+        Ints and tag 2/3 bignums.
+        """
         return cls(d.decode_integer())
 
 

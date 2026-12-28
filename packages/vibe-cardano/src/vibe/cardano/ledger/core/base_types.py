@@ -10,10 +10,11 @@ nobody keeps a copy.
 
 Haskell: ``Cardano.Ledger.BaseTypes``
 (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes.hs),
-plus ``mkShelleyGlobals`` and the stability-window helpers from
-``Cardano.Ledger.Shelley.{Genesis,StabilityWindow}``
-(vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Genesis.hs:768-791,
-StabilityWindow.hs:14-34).
+plus ``mkShelleyGlobals`` from ``Cardano.Ledger.Shelley.Genesis``
+(vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Genesis.hs:768-791)
+and the stability-window helpers ``computeStabilityWindow`` and
+``computeRandomnessStabilisationWindow`` from ``Cardano.Ledger.Shelley.StabilityWindow``
+(StabilityWindow.hs:14-34).
 
 Representation choices (Haskell → Python):
 
@@ -334,7 +335,7 @@ class BoundedRatio:
     def bound_rational(cls, r: Fraction | int) -> Self | None:
         """``boundRational``: ``Nothing`` (``None``) when out of bounds or too precise.
 
-        Haskell: fromRationalBoundedRatio / fromRatioBoundedRatio
+        Haskell: ``fromRationalBoundedRatio`` / ``fromRatioBoundedRatio``
         (BaseTypes.hs:349-381): first both numerator and denominator of the
         normalised rational must be within ``Word64``, then the value within
         ``[minBound, maxBound]``.
@@ -428,7 +429,7 @@ class BoundedRatio:
         array (definite or indefinite) of ``decodeInteger``s that must hold
         exactly two values, a non-zero denominator, ``n % d`` (normalised,
         so ``[2, 4]`` is accepted as 1/2), then ``boundRational``
-        (Plain.hs:159-168, 180-188). From v12: ``decodeIntegralRational
+        (``decodeRationalWithTag`` and ``assertTag``, Plain.hs:159-168, 180-188). From v12: ``decodeIntegralRational
         @Word64`` (DecCBOR.hs:271-280), whose elements are ``Word64``s.
         """
         if d.decode_tag() != 30:
@@ -591,8 +592,9 @@ class Nonce:
 
         Both version branches are ``decodeRecordSum``: list (definite or
         indefinite), ``decodeWord`` constructor tag, fields, then the size
-        check. The hash is ``decodeBytes`` checked to 32 bytes
-        (``packByteString``, DecCBOR.hs:555-561).
+        check. The hash is ``decodeBytes`` checked to 32 bytes (``packByteString``
+        in ``instance DecCBOR (PackedBytes n)``, then ``DecCBOR (Hash h a)``,
+        DecCBOR.hs:555-561).
         """
         from vibe.cardano.binary.decoder import decode_record_sum
 
@@ -678,7 +680,10 @@ class Url:
 
     @classmethod
     def decode(cls, d: Decoder) -> Self:
-        """``textDecCBOR 128`` from v9, else ``textDecCBOR 64`` (BaseTypes.hs:679-686)."""
+        """``textDecCBOR 128`` from v9, else ``textDecCBOR 64``.
+
+        ``instance DecCBOR Url`` (BaseTypes.hs:679-686).
+        """
         return _decode_text_bounded(d, cls)
 
 
@@ -709,7 +714,7 @@ class DnsName:
 
     @classmethod
     def decode(cls, d: Decoder) -> Self:
-        """Same bounds as :meth:`Url.decode` (BaseTypes.hs:692-698)."""
+        """Same bounds as :meth:`Url.decode` (``instance DecCBOR DnsName``, BaseTypes.hs:692-698)."""
         return _decode_text_bounded(d, cls)
 
 
@@ -760,8 +765,9 @@ class EpochInterval:
     """``newtype EpochInterval = EpochInterval {unEpochInterval :: Word32}``.
 
     A number of epochs (a positive change to an ``EpochNo``). Defined in
-    cardano-slotting and re-exported by ``Cardano.Ledger.BaseTypes``
-    (BaseTypes.hs:147, 152); rework plan §11.1 places it here.
+    cardano-slotting and re-exported by ``Cardano.Ledger.BaseTypes`` (its
+    ``import Cardano.Slotting.Slot as Slotting`` and ``module Slotting``
+    export); rework plan §11.1 places it here.
 
     Haskell: Cardano.Slotting.Slot.EpochInterval
     (vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Slot.hs:128-133).
@@ -884,7 +890,8 @@ def _is_zero(x: object) -> bool:
     with 0 (NonZero.hs:80-100); ``Coin`` is ``(== Coin 0)``
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Coin.hs:245-246).
     Any other type has no instance, so only :func:`unsafe_non_zero` wraps it
-    (as ``NonZero (CompactForm Coin)`` is built in Haskell, Coin.hs:248-249).
+    (as ``NonZero (CompactForm Coin)`` is built in Haskell by
+    ``toCompactCoinNonZero``, Coin.hs:248-249).
     """
     from vibe.cardano.ledger.core.coin import Coin
 
@@ -906,7 +913,7 @@ class NonZero(Generic[T]):
     are the inner type's (newtype-derived).
 
     Haskell: Cardano.Ledger.BaseTypes.NonZero, re-exported by
-    Cardano.Ledger.BaseTypes (BaseTypes.hs:28, 106)
+    Cardano.Ledger.BaseTypes (``module NonZero`` in its export list)
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes/NonZero.hs:76-78,
     123-141).
     CBOR: the inner value's encoding (``deriving newtype EncCBOR``,
@@ -937,7 +944,8 @@ class NonZero(Generic[T]):
         ``parse`` is the inner type's ``parseJSON``. A zero fails with Haskell's
         ``"Encountered zero while trying to construct a NonZero value"``. This is
         the path ``sgSecurityParam`` (``NonZero Word64``) takes when a Shelley
-        genesis is read (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Genesis.hs:312, 502).
+        genesis is read (the field and ``instance FromJSON ShelleyGenesis``:
+        vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Genesis.hs:312, 494-502).
         """
         x = parse(v)
         if _is_zero(x):
@@ -984,9 +992,10 @@ class BlocksMade:
 
     Blocks made per stake pool in an epoch (``nesBprev``/``nesBcur``). Keys
     are 28-byte pool key hashes (``KeyHash``); their Haskell ``Ord`` compares
-    big-endian packed words, which is byte order
-    (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/PackedBytes/Internal.hs:91-94,
-    323-330). Values are ``Natural`` counts. ``Eq`` only, like Haskell; the
+    big-endian packed words, which is byte order (``instance Ord (PackedBytes n)``
+    and ``packBytes28``,
+    vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/PackedBytes/Internal.hs:91-94,
+    322-330). Values are ``Natural`` counts. ``Eq`` only, like Haskell; the
     default is the empty map (``Default`` via ``Map``). The map is copied into
     a read-only view, so the invariants checked here cannot be broken later,
     as a Haskell ``Map`` is immutable.
@@ -1035,7 +1044,8 @@ class BlocksMade:
         """``decodeMap decCBOR decCBOR`` = ``decodeMapByKey`` (Decoder.hs:791-820).
 
         * v ≥ 9: definite or indefinite; a duplicate key fails
-          (``decodeMapLikeEnforceNoDuplicates``, Decoder.hs:824-845, 1033-1053).
+          (``decodeMapLikeEnforceNoDuplicates`` and
+          ``decodeListLikeEnforceNoDuplicates``, Decoder.hs:824-845, 1033-1053).
         * v 2-8: definite or indefinite; ``Map.fromList``, so a later
           duplicate replaces an earlier one.
         * v < 2: definite only, keys strictly increasing (``decodeMapSkel``,

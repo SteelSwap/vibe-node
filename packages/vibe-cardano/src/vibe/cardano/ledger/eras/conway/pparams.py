@@ -350,10 +350,12 @@ def _pp(attr: str, name: str, tag: int, d: DRepGroup, s: StakePoolGroup, codec: 
     return PParam(attr, name, tag, PPGroups(d, s), codec)
 
 
-#: ``eraPParams @ConwayEra`` (PParams.hs:863-895), with the names and tags of
-#: Shelley/PParams.hs:371-523, Alonzo/PParams.hs:654-707,
-#: Babbage/PParams.hs:406-411 and PParams.hs:1267-1345, and the groups of the
-#: ``ConwayPParams`` record (PParams.hs:644-711).
+#: ``eraPParams @ConwayEra`` (PParams.hs:863-895), with the names and tags of its
+#: ``PParam`` values: ``ppTxFeePerByte`` and the rest of Shelley/PParams.hs:371-523,
+#: ``ppCostModels`` and the rest of Alonzo/PParams.hs:654-707, ``ppCoinsPerUTxOByte``
+#: (Babbage/PParams.hs:406-411) and ``ppPoolVotingThresholds`` and the rest of
+#: PParams.hs:1267-1345; and the groups of the ``ConwayPParams`` record
+#: (PParams.hs:644-711).
 ERA_PPARAMS: tuple[PParam, ...] = (
     _pp("cpp_tx_fee_per_byte", "txFeePerByte", 0, _E, _SEC, _typed(CoinPerByte)),
     _pp("cpp_tx_fee_fixed", "txFeeFixed", 1, _E, _SEC, _typed(CompactCoin)),
@@ -416,7 +418,8 @@ ERA_PPARAMS: tuple[PParam, ...] = (
     ),
 )
 
-#: The ``THKD ('PPGroups d s)`` group of every updatable field (PParams.hs:644-711).
+#: The ``THKD ('PPGroups d s)`` group of every updatable field of the
+#: ``ConwayPParams`` record (PParams.hs:644-711).
 PP_GROUPS: Mapping[str, PPGroups] = {p.attr: p.group for p in ERA_PPARAMS if p.group is not None}
 
 _UPDATABLE = tuple(p for p in ERA_PPARAMS if p.tag is not None)
@@ -537,7 +540,8 @@ class ConwayPParams:
     def to_json(self) -> dict[str, object]:
         """``toJSON`` via ``KeyValuePairs``: every parameter by ``ppName``, in ``eraPParams`` order.
 
-        Core/PParams.hs:191-195, 763-767; ``toEncoding = pairs`` keeps that
+        The derived ``ToJSON (PParams era)`` and ``instance ToKeyValuePairs (PParams era)``
+        (Core/PParams.hs:191-195, 763-767); ``toEncoding = pairs`` keeps that
         order (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes.hs:1051-1055).
         """
         return {p.name: p.codec.to_json(getattr(self, p.attr)) for p in ERA_PPARAMS}
@@ -674,7 +678,10 @@ class PParamsUpdate:
         return cls(**vals)
 
     def to_json(self) -> dict[str, object]:
-        """``toJSON`` via ``KeyValuePairs``: set fields only, in ``eraPParams`` order (Core/PParams.hs:769-773)."""
+        """``toJSON`` via ``KeyValuePairs``: set fields only, in ``eraPParams`` order.
+
+        ``instance ToKeyValuePairs (PParamsUpdate era)`` (Core/PParams.hs:769-773).
+        """
         return {
             p.name: p.codec.to_json(getattr(self, p.attr))
             for p in _UPDATABLE
@@ -720,9 +727,9 @@ def pp_u_well_formed(pv: ProtVer, ppu: PParamsUpdate) -> bool:
     """``ppuWellFormed``: the GOV-rule well-formedness check of a parameter update.
 
     Haskell: Cardano.Ledger.Conway.PParams.ppuWellFormed (``ConwayEraPParams
-    ConwayEra`` instance, PParams.hs:935-963), called by the GOV rule for a
-    ``ParameterChange``
-    (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Gov.hs:398).
+    ConwayEra`` instance, PParams.hs:935-963), called by the GOV rule's
+    ``actionWellFormed`` for a ``ParameterChange``
+    (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Gov.hs:393-398).
     Each listed field, when set, must be non-zero; ``coinsPerUTxOByte`` only
     outside the bootstrap phase (PV 9); the update must not be empty; and from
     PV 11 ``nOpt`` must not be zero.
