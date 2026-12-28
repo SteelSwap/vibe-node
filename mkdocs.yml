@@ -127,6 +127,7 @@ nav:
       - "2026-12-28 — M7.7.4d: the mux owns its runs, with push-back": development/devlog/2026-12-28-m7-7-4d-mux-job-pool-pushback.md
       - "2026-12-28 — M7.7.8b: the chain-sync client takes its time limits": development/devlog/2026-12-28-m7-7-8b-chainsync-time-limits.md
       - "2026-12-28 — M7.8.12d: three review nits on the LSQ listener": development/devlog/2026-12-28-m7-8-12d-review-nits.md
+      - "2026-12-28 — M7.8.15b: a held view, waited for": development/devlog/2026-12-28-m7-8-15b-forge-loop-deflake.md
       - "2026-12-27 — M7.7.2b: the mux tests wait in turns": development/devlog/2026-12-27-m7-7-2b-mux-test-turns.md
       - "2026-12-25 — M7.8.15a: the forge's leadership step": development/devlog/2026-12-25-m7-8-15a-forge-leadership.md
       - "2026-12-22 — M7 Rework, Day Two": development/devlog/2026-12-22-m7-rework-day-two.md
