@@ -35,11 +35,11 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder, enforce_size
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.consensus import forecast as fc
 from vibe.cardano.consensus.hardfork.combinator import serialise_disk as sd
 from vibe.cardano.consensus.hardfork.history.qry import PastHorizonException
 from vibe.cardano.consensus.shelley.ledger import ShelleyLedgerConfig
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.state_codec import enc_pool_distr
 from vibe.cardano.ledger.eras.conway.state.cert_state import enc_conway_cert_state
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
@@ -60,7 +60,7 @@ FORECAST = ROOT / "tests/conformance/vectors/consensus/ledger-view-forecast"
 
 
 def _meta(d: Path) -> dict[str, Any]:
-    return json.loads((d / "meta.json").read_text()) if (d / "meta.json").exists() else {}
+    return json.loads((d / "meta.json").read_text())
 
 
 SETS = {s: _meta(LEDGER / s) for s in ("tick", "epoch-boundary", "epoch-boundary-hardfork")}
@@ -76,7 +76,7 @@ def _files(vset: str, case: dict[str, Any]) -> dict[str, bytes]:
 
 
 def _bytes(fn: Any, v: Any) -> bytes:
-    e = Enc(CONWAY.version)
+    e = Encoder(CONWAY.version)
     fn(e, v)
     return e.result()
 
@@ -114,13 +114,11 @@ def _ids(c: tuple[str, dict[str, Any]]) -> str:
     return f"{c[0]}/{c[1]['name']}"
 
 
-@pytest.mark.parametrize("case", CASES or [pytest.param(None)], ids=_ids if CASES else None)
-def test_tick_matches_haskell(case: tuple[str, dict[str, Any]] | None) -> None:
+@pytest.mark.parametrize("case", CASES, ids=_ids)
+def test_tick_matches_haskell(case: tuple[str, dict[str, Any]]) -> None:
     """``applyTick`` (TICK under ``ValidateNone``) of the pre-state to the case's slot
     gives Haskell's post-state.
     """
-    if case is None:
-        pytest.skip("tick vectors not recorded")
     vset, c = case
     files = _files(vset, c)
     pre = nes_codec.decode_new_epoch_state(files["pre.nes.cbor"], CONWAY)
@@ -146,8 +144,6 @@ def test_the_tick_vectors_are_not_vacuous() -> None:
     """What Haskell did, read from its own post-states: solidified updates, adopted
     genesis delegations, a boundary at 1900 and none at 1350/1400.
     """
-    if not SETS["tick"]:
-        pytest.skip("tick vectors not recorded")
     assert SETS["tick"]["oracle"]["target"] == "cardano-node 11.2.4"
     gov = lambda n: _pparams(n.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw)  # noqa: E731
     pre, post = _tick_case("chain-e1-potential-t874")
@@ -249,11 +245,9 @@ def test_a_tick_past_the_horizon_fails_as_in_haskell() -> None:
 # The ledger-view forecast vectors: TICKF (futureForecast) and TICK (applyChainTick)
 # ---------------------------------------------------------------------------
 
-ROWS: list[dict[str, Any]] = (
-    [json.loads(x) for x in (FORECAST / "forecast.oracle.jsonl").read_text().splitlines()]
-    if (FORECAST / "forecast.oracle.jsonl").exists()
-    else []
-)
+ROWS: list[dict[str, Any]] = [
+    json.loads(x) for x in (FORECAST / "forecast.oracle.jsonl").read_text().splitlines()
+]
 
 
 def _snapshot(row: dict[str, Any]) -> Any:
@@ -277,11 +271,7 @@ def _view(f: Any) -> dict[str, Any]:
     }
 
 
-def _rows() -> list[Any]:
-    return ROWS or [pytest.param(None, marks=pytest.mark.skip(reason="forecast vectors absent"))]
-
-
-@pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")
+@pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
 def test_the_future_forecast_matches_haskell(row: dict[str, Any]) -> None:
     """Every future slot inside the range: ``futureForecast`` (TICKF), directly and
     through consensus's ``ledgerViewForecastAt``, gives Haskell's view, and the view
@@ -304,7 +294,7 @@ def test_the_future_forecast_matches_haskell(row: dict[str, Any]) -> None:
             assert ours != tip_view
 
 
-@pytest.mark.parametrize("row", _rows(), ids=lambda r: r["name"] if r else "pending")
+@pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
 def test_the_ticked_ledger_view_matches_haskell(row: dict[str, Any]) -> None:
     """``protocolLedgerView`` of ``applyChainTick`` at each recorded slot: TICK, then the
     view of the ticked state. 1499 is inside the reward-update window (after 1400), where

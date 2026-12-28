@@ -87,7 +87,8 @@ def phase_gen(work: Path, rows: int) -> dict[str, Any]:
     import commit_gate as cg
 
     from vibe.cardano.binary.decoder import VersionedDecoder
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
     from vibe.cardano.ledger.core.state_codec import Interns, dec_pstate, enc_pstate
 
     row = cg.phase_gen(work, rows)
@@ -100,7 +101,7 @@ def phase_gen(work: Path, rows: int) -> dict[str, Any]:
     pools = {
         k: dataclasses.replace(v, sps_delegators=frozenset()) for k, v in ps.ps_stake_pools.items()
     }
-    e = Enc(9)
+    e = Encoder(Version(9))
     enc_pstate(e, dataclasses.replace(ps, ps_stake_pools=pools))
     del raw, d, ps
     (work / "master" / "pstate.cbor").write_bytes(e.result())

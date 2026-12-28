@@ -31,8 +31,8 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder
-from vibe.cardano.binary.decoding import DecoderError
-from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.binary.decoding import DecoderError, Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.ledger.core.coin import CompactCoin
 from vibe.cardano.ledger.core.credential import (
     Ptr,
@@ -180,8 +180,8 @@ def _accounts_cbor(version: int, entries: list[tuple[Any, ConwayAccountState]]) 
     from vibe.cardano.ledger.core.state_codec import enc_credential
     from vibe.cardano.ledger.eras.conway.state.account import _enc_account_state
 
-    e = Enc(version)
-    e.map_len(len(entries))
+    e = Encoder(version)
+    e.encode_map_len(len(entries))
     for c, s in entries:
         enc_credential(e, c)
         _enc_account_state(e, s)
@@ -218,7 +218,7 @@ def test_streamed_map_decode_matches_in_memory(tmp_path: Path, version: int) -> 
                 assert store.count_rows(ACCOUNTS, b"") in (0, len(entries))  # rolled back
             else:
                 assert dict(got.ca_states.items()) == dict(ref.ca_states.items())
-                e1, e2 = Enc(version), Enc(version)
+                e1, e2 = Encoder(version), Encoder(version)
                 enc_conway_accounts(e1, got)
                 enc_conway_accounts(e2, ref)
                 assert e1.result() == e2.result()
@@ -495,7 +495,8 @@ def _reattach(store: StateStore, ref: Any) -> Any:
 _CRASH_CHILD = textwrap.dedent(
     """
     import hashlib, os, random, signal, sys
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.encoder import Encoder
+    from vibe.cardano.binary.decoding import Version
     from vibe.cardano.ledger.core.coin import CompactCoin
     from vibe.cardano.ledger.core.credential import key_hash_obj
     from vibe.cardano.core_types import KeyHash
@@ -510,7 +511,7 @@ _CRASH_CHILD = textwrap.dedent(
     accounts = ConwayAccounts(store.empty_map(ACCOUNTS))
 
     def digest(a):
-        e = Enc(9)
+        e = Encoder(Version(9))
         enc_conway_accounts(e, a)
         return hashlib.sha256(e.result()).hexdigest()
 
@@ -560,7 +561,7 @@ def _crash_and_reopen(tmp_path: Path, mode: str) -> None:
         assert store._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         label = store.label
         assert label is not None
-        e = Enc(9)
+        e = Encoder(Version(9))
         enc_conway_accounts(e, ConwayAccounts(store.anchor_map(ACCOUNTS)))
         assert hashlib.sha256(e.result()).hexdigest() == digests[label.decode()]
         if mode == "inject":
@@ -583,7 +584,8 @@ def test_kill_during_flushes_leaves_a_flushed_version(tmp_path: Path) -> None:
 _POINT_CHILD = textwrap.dedent(
     """
     import hashlib, os, random, signal, sys
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.encoder import Encoder
+    from vibe.cardano.binary.decoding import Version
     from vibe.cardano.ledger.core.coin import CompactCoin
     from vibe.cardano.ledger.core.credential import key_hash_obj
     from vibe.cardano.core_types import KeyHash
@@ -640,7 +642,7 @@ _POINT_CHILD = textwrap.dedent(
     store._db = Db(store._db)
 
     def digest(a):
-        e = Enc(9)
+        e = Encoder(Version(9))
         enc_conway_accounts(e, a)
         return hashlib.sha256(e.result()).hexdigest()
 
@@ -704,7 +706,7 @@ def test_sigkill_at_each_point_leaves_one_flushed_version(
     with StateStore(db) as store:
         assert store._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert store.label == survivor.encode()
-        e = Enc(9)
+        e = Encoder(Version(9))
         enc_conway_accounts(e, ConwayAccounts(store.anchor_map(ACCOUNTS)))
         assert hashlib.sha256(e.result()).hexdigest() == digests[survivor]
 
@@ -720,7 +722,8 @@ def test_sigkill_at_each_point_leaves_one_flushed_version(
 _LOAD_CHILD = textwrap.dedent(
     """
     import hashlib, os, random, signal, sys
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.encoder import Encoder
+    from vibe.cardano.binary.decoding import Version
     from vibe.cardano.ledger.core.coin import CompactCoin
     from vibe.cardano.ledger.core.credential import key_hash_obj
     from vibe.cardano.core_types import KeyHash
@@ -739,7 +742,7 @@ _LOAD_CHILD = textwrap.dedent(
         os.kill(os.getpid(), signal.SIGKILL)
 
     def digest(a):
-        e = Enc(9)
+        e = Encoder(Version(9))
         enc_conway_accounts(e, a)
         return hashlib.sha256(e.result()).hexdigest()
 
@@ -860,7 +863,7 @@ def test_sigkill_during_a_chunked_fresh_load_leaves_the_old_or_the_new_store(
         assert store._db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert store._db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         assert store.label == survivor.encode()
-        e = Enc(9)
+        e = Encoder(Version(9))
         enc_conway_accounts(e, ConwayAccounts(store.anchor_map(ACCOUNTS)))
         assert hashlib.sha256(e.result()).hexdigest() == digests[survivor]
     assert sorted(p.name for p in tmp_path.iterdir() if STAGING_SUFFIX in p.name) == []
@@ -1147,7 +1150,7 @@ def test_streamed_fresh_load_verdicts_match_in_memory(
                 assert (store.label, store.count_rows(ACCOUNTS, b"")) == before
             else:
                 assert dict(got.ca_states.items()) == dict(ref.ca_states.items())
-                e1, e2 = Enc(version), Enc(version)
+                e1, e2 = Encoder(version), Encoder(version)
                 enc_conway_accounts(e1, got)
                 enc_conway_accounts(e2, ref)
                 assert e1.result() == e2.result()
@@ -1577,13 +1580,13 @@ def test_coins_above_int64_round_trip(tmp_path: Path) -> None:
 def test_instant_stake_decode_into_store(tmp_path: Path) -> None:
     rng = random.Random(8)
     plain = {_cred(rng): CompactCoin(rng.randrange(1, 2**64)) for _ in range(30)}
-    e = Enc(9)
+    e = Encoder(Version(9))
     enc_conway_instant_stake(e, ConwayInstantStake(plain))
     raw = e.result()
     with StateStore.open(tmp_path) as store:
         got = dec_conway_instant_stake(VersionedDecoder(raw, 9), Interns(store))
         assert dict(got.cis_credential_stake.items()) == plain
-        e2 = Enc(9)
+        e2 = Encoder(Version(9))
         enc_conway_instant_stake(e2, got)
         assert e2.result() == raw
 

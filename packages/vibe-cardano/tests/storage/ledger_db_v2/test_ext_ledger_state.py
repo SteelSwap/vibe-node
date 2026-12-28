@@ -168,7 +168,7 @@ def _top_level_config() -> TopLevelConfig:
 
 
 def _preview_past() -> tuple[tuple[Any, ...], Any]:
-    vec = json.loads(_read(PREVIEW_BOUNDS))
+    vec = json.loads(PREVIEW_BOUNDS.read_bytes())
     raw = bytes.fromhex("87" + "".join(vec["past"]) + "82" + vec["current_start"] + "00")
     st = decode_telescope_from(VersionedDecoder(raw, 2), lambda d, _era: d.decode_word8())
     return st.past, st.current.current_start
@@ -179,7 +179,7 @@ def _praos_bytes(name: str) -> bytes:
     nonce (ouroboros-consensus 5598d9fbbb added the field; the first epoch
     boundary overwrites it), as the m7.3.13b test reads it.
     """
-    data = _read(PREVIEW / name)
+    data = (PREVIEW / name).read_bytes()
     if data[2] == 0x87:
         r = CborReader(data)
         r.decode_list_len(), r.decode_word(), r.decode_list_len()
@@ -212,7 +212,7 @@ class _Block:
 
 
 def _blocks(name: str) -> list[_Block]:
-    data = _read(PREVIEW / name)
+    data = (PREVIEW / name).read_bytes()
     r = VersionedDecoder(data, 9)
     out = []
     while not r.at_end():
@@ -330,7 +330,7 @@ def test_volatile_tip_is_the_haskell_state_of_slot_89771093(epoch_boundary: Any)
     """
     db, blocks = epoch_boundary["db"], epoch_boundary["blocks"]
     tip = db.ldb.get_volatile_tip()
-    assert _praos_of(tip) == _read(PREVIEW / "praos_state_89771093.cbor")
+    assert _praos_of(tip) == (PREVIEW / "praos_state_89771093.cbor").read_bytes()
     last = blocks[-1].get_header_fields()
     assert tip.header_state.header_state_tip == AnnTip(
         last.slot, last.block_no, OneEraTipInfo(int(CONWAY), last.hash)
@@ -348,12 +348,15 @@ def test_epoch_1038_replay_through_validate_fork_at_preview_k() -> None:
     blocks = [
         b for b in _blocks("headers_89735035_89743744.cbor") if 89735034 < _slot(b) <= 89743744
     ]
-    genesis = _ext_state(_read(PREVIEW / "praos_state_89735034.cbor"), blocks[0], 89735034)
+    genesis = _ext_state((PREVIEW / "praos_state_89735034.cbor").read_bytes(), blocks[0], 89735034)
     with hfl.with_era_ledgers({CONWAY: EnvelopeOnlyEraLedger("Conway")}):
         db = _open(PREVIEW_K, genesis, [])
         _seed_prev_applied(db, blocks)
         _validate(db, 0, blocks, chunk=100)
-    assert _praos_of(db.ldb.get_volatile_tip()) == _read(PREVIEW / "praos_state_89743744.cbor")
+    assert (
+        _praos_of(db.ldb.get_volatile_tip())
+        == (PREVIEW / "praos_state_89743744.cbor").read_bytes()
+    )
     assert db.ldb.get_immutable_tip() == genesis  # fewer than k blocks: nothing is immutable
     assert db.internals.get_num_ledger_tables_handles() == 1 + len(blocks)
 
@@ -454,7 +457,10 @@ def test_a_rollback_of_k_reapplies_to_the_same_state() -> None:
         assert db.validate(k + 1, blocks[-k:]) == ValidateExceededRollBack(
             ExceededRollback(rollback_maximum=k, rollback_requested=k + 1)
         )
-    assert _praos_of(db.ldb.get_volatile_tip()) == _read(PREVIEW / "praos_state_89771093.cbor")
+    assert (
+        _praos_of(db.ldb.get_volatile_tip())
+        == (PREVIEW / "praos_state_89771093.cbor").read_bytes()
+    )
 
 
 def test_a_block_applied_for_the_first_time_is_fully_validated() -> None:

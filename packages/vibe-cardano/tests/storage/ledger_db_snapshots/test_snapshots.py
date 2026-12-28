@@ -467,7 +467,7 @@ def test_tables_refuse_a_duplicate_key() -> None:
 
 
 def test_tables_indefinite_map_beyond_23_entries() -> None:
-    """``variableMapLenEncoding``: indefinite above 23 entries (Encoder.hs:436-443)."""
+    """``variableMapLenEncoding``: indefinite above 23 entries (Encoder.hs:433-443)."""
     values = {bytes([i]) * 34: b"\x00" for i in range(24)}
     enc = sn.values_mk_encoder(_codec(None), None, values)
     assert enc[:2] == b"\x81\xbf" and enc[-1:] == b"\xff"

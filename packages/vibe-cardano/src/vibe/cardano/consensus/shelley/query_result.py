@@ -95,7 +95,7 @@ from vibe.cardano.binary.decoding import (
     Decoder,
     DecoderErrorCanonicityViolation,
 )
-from vibe.cardano.binary.encoder import Encoder, encode_maybe
+from vibe.cardano.binary.encoder import Encoder, encode_map, encode_maybe
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, era_name
 from vibe.cardano.consensus.protocol.praos import (
     PraosState,
@@ -206,7 +206,6 @@ from vibe.cardano.ledger.api.state_query import (
     QueryResultPoolDistr,
     StakeSnapshots,
 )
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.state.chain_account import ChainAccountState
 from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
@@ -414,7 +413,7 @@ def _encode_pool_distr(e: Encoder, era: CardanoEra, p: PoolDistr) -> None:
     The pool's relative stake is a ``Rational``: untagged below version 9,
     tag 30 from 9 (``encodeRational``).
     """
-    out = Enc(_era_prot_ver_low(era))
+    out = Encoder(_era_prot_ver_low(era))
     enc_pool_distr(out, p)
     e.encode_pre_encoded(out.result())
 
@@ -430,7 +429,9 @@ def _version_15(version: ShelleyNodeToClientVersion) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _era_enc(e: Encoder, era: CardanoEra, leaf: Callable[[Enc, Any], None], value: object) -> None:
+def _era_enc(
+    e: Encoder, era: CardanoEra, leaf: Callable[[Encoder, Any], None], value: object
+) -> None:
     """``LC.toEraCBOR @era``: the ledger ``encCBOR`` of ``value`` at ``eraProtVerLow``.
 
     ``toEraCBOR = toPlainEncoding (eraProtVerLow @era) . encCBOR``
@@ -438,7 +439,7 @@ def _era_enc(e: Encoder, era: CardanoEra, leaf: Callable[[Enc, Any], None], valu
     ``ToCBOR`` that is ``toEraCBOR @era`` (``UTxO``, ``EpochState``,
     ``NewEpochState``, ``Constitution``, the gov states) is the same bytes.
     """
-    out = Enc(_era_prot_ver_low(era))
+    out = Encoder(_era_prot_ver_low(era))
     leaf(out, value)
     e.encode_pre_encoded(out.result())
 
@@ -488,13 +489,13 @@ def _decode_serialised(d: Decoder) -> bytes:
 
 
 def _enc_reward_info_pools(
-    e: Enc, r: tuple[RewardParams, Mapping[PoolKeyHash, RewardInfoPool]]
+    e: Encoder, r: tuple[RewardParams, Mapping[PoolKeyHash, RewardInfoPool]]
 ) -> None:
     """``encCBOR (RewardParams, Map (KeyHash StakePool) RewardInfoPool)``: ``[params, map]``."""
     params, pools = r
-    e.list_len(2)
+    e.encode_list_len(2)
     enc_reward_params(e, params)
-    e.map_(pools, enc_bytes, enc_reward_info_pool)
+    encode_map(e, enc_bytes, enc_reward_info_pool, pools)
 
 
 def _decode_tuple(d: Decoder, n: int, body: Callable[[Decoder], A]) -> A:
@@ -520,14 +521,14 @@ def _dec_reward_info_pools(d: Decoder) -> tuple[RewardParams, dict[PoolKeyHash, 
     return _decode_tuple(d, 2, body)
 
 
-def _enc_gov_state(era: CardanoEra) -> Callable[[Enc, Any], None]:
+def _enc_gov_state(era: CardanoEra) -> Callable[[Encoder, Any], None]:
     """``toCBOR (GovState era)``: ``ConwayGovState`` from Conway, ``ShelleyGovState`` before.
 
     Both are ``toEraCBOR @era`` (Conway/Governance.hs:375-376, Shelley/Governance.hs:167-169).
     """
     if era >= CardanoEra.CONWAY:
         return enc_gov_state
-    return lambda e, g: e.raw(g.to_cbor(e.version))
+    return lambda e, g: e.encode_pre_encoded(g.to_cbor(e.version))
 
 
 def _gov_state_type(era: CardanoEra) -> type:
@@ -563,7 +564,7 @@ def encode_shelley_result_into(
     def plain(f: Callable[[Encoder], None]) -> None:
         e.enforce_encoding_version(MIN_VERSION, f)
 
-    def era_cbor(leaf: Callable[[Enc, Any], None]) -> None:
+    def era_cbor(leaf: Callable[[Encoder, Any], None]) -> None:
         _era_enc(e, era, leaf, result)
 
     match query:

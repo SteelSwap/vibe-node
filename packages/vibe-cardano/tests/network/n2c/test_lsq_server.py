@@ -642,8 +642,6 @@ class _FixtureLedger:
 
 
 def _session_rows() -> list[dict]:
-    if not SESSIONS.is_file():
-        pytest.skip(f"{SESSIONS.relative_to(ROOT)} not captured (module m7.8.2a)")
     rows = [json.loads(x) for x in SESSIONS.read_text().splitlines() if x]
     return [r for r in rows if r["session"] == "local-state-query"]
 

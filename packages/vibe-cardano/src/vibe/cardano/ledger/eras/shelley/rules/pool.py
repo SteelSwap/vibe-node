@@ -28,8 +28,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import KeyHash, VRFVerKeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import Mismatch, Network, unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.state.cert_state import PState
@@ -154,7 +154,7 @@ PoolEvent = RegisterPool | ReregisterPool
 """``data PoolEvent era`` (Pool.hs:146-149)."""
 
 
-def enc_shelley_pool_pred_failure(e: Enc, f: ShelleyPoolPredFailure) -> None:
+def enc_shelley_pool_pred_failure(e: Encoder, f: ShelleyPoolPredFailure) -> None:
     """``EncCBOR (ShelleyPoolPredFailure era)`` (Pool.hs:153-170).
 
     Hand-written, not ``Sum``: the wrong-epoch failure writes the current epoch, the
@@ -163,36 +163,36 @@ def enc_shelley_pool_pred_failure(e: Enc, f: ShelleyPoolPredFailure) -> None:
     """
     match f:
         case StakePoolNotRegisteredOnKeyPOOL(pool):
-            e.list_len(2)
-            e.word(0)
-            e.bytes_(pool)
+            e.encode_list_len(2)
+            e.encode_word(0)
+            e.encode_bytes(pool)
         case StakePoolRetirementWrongEpochPOOL(gt, lteq):
-            e.list_len(4)
-            e.word(1)
-            e.word(gt.expected)
-            e.word(lteq.supplied)
-            e.word(lteq.expected)
+            e.encode_list_len(4)
+            e.encode_word(1)
+            e.encode_word(gt.expected)
+            e.encode_word(lteq.supplied)
+            e.encode_word(lteq.expected)
         case StakePoolCostTooLowPOOL(mm):
-            e.list_len(3)
-            e.word(3)
+            e.encode_list_len(3)
+            e.encode_word(3)
             enc_coin(e, mm.supplied)
             enc_coin(e, mm.expected)
         case WrongNetworkPOOL(mm, pool):
-            e.list_len(4)
-            e.word(4)
-            e.word(int(mm.expected))  # networkToWord8
-            e.word(int(mm.supplied))
-            e.bytes_(pool)
+            e.encode_list_len(4)
+            e.encode_word(4)
+            e.encode_word(int(mm.expected))  # networkToWord8
+            e.encode_word(int(mm.supplied))
+            e.encode_bytes(pool)
         case PoolMedataHashTooBig(pool, size):
-            e.list_len(3)
-            e.word(5)
-            e.bytes_(pool)
-            e.integer(size)
+            e.encode_list_len(3)
+            e.encode_word(5)
+            e.encode_bytes(pool)
+            e.encode_integer(size)
         case VRFKeyHashAlreadyRegistered(pool, vrf):
-            e.list_len(3)
-            e.word(6)
-            e.bytes_(pool)
-            e.bytes_(vrf)
+            e.encode_list_len(3)
+            e.encode_word(6)
+            e.encode_bytes(pool)
+            e.encode_bytes(vrf)
         case _:
             raise TypeError(f"not a ShelleyPoolPredFailure: {f!r}")
 

@@ -140,6 +140,8 @@ flowchart LR
     G --> G4["every frozen file is named<br/>by a record (per file)"]
     G --> G3["EVID-11's retired tests<br/>stay deleted"]
     G --> G5["the tcp lane lists every<br/>tcp-marked test file"]
+    G --> G6["no existence guard on<br/>committed evidence"]
+    G --> G7["every data file outside the<br/>roots is listed (NOT_EVIDENCE)"]
 ```
 
 | Rule | Where | What fails |
@@ -152,7 +154,9 @@ flowchart LR
 | No hidden evidence | plugin | An oracle-marked test that also carries `tcp` (`addopts` deselects `tcp`) |
 | CI selects everything | `test_evidence_gate.py` | `tests.yml` narrowing its pytest run (`-m`, `-k`, `--deselect`, an `--ignore` other than `tests/benchmark`, disabling the plugin); `testpaths` missing a package suite; `addopts` deselecting more than `tcp`; an oracle marker in `tests/benchmark` |
 | Evidence names a pinned Haskell build | `test_evidence_gate.py`, `vibe.tools.conformance.provenance` | A frozen record (every `*meta.json` and every evidence JSON with its own `meta`/`oracle`) naming an image digest that is not pinned, or naming none and no version field with the pinned cardano-node (version and full rev, exactly); a frozen file no record names (per file, M7.0.15b); a build-recipe README image ID that no client and no `README_PINS` entry pins |
+| No silent data outside the roots | `test_evidence_gate.py`, `provenance.NOT_EVIDENCE` (M7.0.15) | A tracked data file in a test tree outside the evidence roots and the inputs that `NOT_EVIDENCE` does not list; an entry that names no such file |
 | No hidden test lane | `test_evidence_gate.py` (M7.0.15b) | A `tcp`-marked test file missing from `infra/devnet/scripts/run_tcp_tests.sh`, the lane that runs them; a `golden`/`conformance` module that skips at collection |
+| No existence guard on committed evidence | `test_evidence_gate.py`, `vibe.tools.conformance.guards` (M7.0.15b) | Test-tree code that skips, returns nothing, `continue`s, yields an empty value or parameter list, conditions a `skipif`, filters a fixed path list or guards an `assert` on an existence test of a committed file under the evidence roots, or skips on a caught read of one (below, "The guard check"); a guard whose path the check cannot place and `UNPLACED` does not list |
 | EVID-11 stays closed | `test_evidence_gate.py` | A deleted self-referential test or its assertion coming back (stake total, chain order, N2C V16 to V19, the `10.` devnet image) |
 
 **Evidence** is every tracked file under a `vectors/` or `recorded/`
@@ -164,6 +168,33 @@ kept beside the tests that parse it: the Plutus oracle answers, the gen-header
 fixtures, the preview PraosState vectors and the cardano-cli fixtures), except
 upstream inputs (`provenance.INPUTS`: the published preprod configuration) and
 `README.md` files.
+
+**Data outside the evidence roots** (M7.0.15; Elder's decision of
+2026-12-28). The gate checks only the roots above; it does not sweep the rest
+of the test trees into the evidence. Every other tracked data file of
+`tests/` or `packages/*/tests/` must be listed, by path or by a prefix ending
+in `/`, in `provenance.NOT_EVIDENCE` with what it is and what reads it, so
+recorded data cannot land outside the roots silently. A data file is any
+tracked file but Python (`.py`, `.pyi`), shell scripts (`.sh`), `README.md` and
+`.gitkeep`: the data there has no single set of suffixes (ImmutableDB
+`.chunk`/`.primary`/`.secondary`, a VolatileDB `.dat`, extensionless VRF
+vectors, `.toml`, a `.hs` excerpt), so a list of data suffixes would miss the
+next one. The 16 entries cover 83 files in four kinds:
+
+| Kind | Entries |
+|---|---|
+| Recorded from Haskell, kept outside the roots | `fixtures/haskell-db/` (preprod and preview ImmutableDB chunks, a preview VolatileDB file, db-analyser and `blockMatchesHeader` answers), `ledger/golden/chunked_bignum/`, `tx_out_mempack_preview.json`, `plutus/ledger/golden/` (script-context verdicts), `preview_headers.json` |
+| A library's or a toolchain's answers, not cardano-node's | the two ed25519 fixtures (the pinned libsodium build), `data_oracle_1.71.0.0.json` (the plutus `uplc` sidecar), vibe-core's `fixtures/ghc/` (GHC's RTS) |
+| Upstream copies | `crypto/fixtures/vrf_ver03/` (cardano-base's test vectors), the fs-api 0.4.0.0 source excerpt |
+| vibe-node's own files | `legacy_cbor_main_runtime.jsonl`, the C2 cutover manifest, the divergence registry, `golden/corpus.sha256`, `layout_allowlist.txt` |
+
+A new data file outside the roots fails `test_data_outside_the_evidence_roots_is_listed`,
+which tells the author to put it under an evidence root with a record that
+names it, or to list it with a reason. An entry that names no such file any
+more (moved, deleted, or under an evidence root, where a listing changes
+nothing) fails `test_every_not_evidence_entry_names_data`, so the list cannot
+rot; a mutant repository proves both. A listing never takes a file out of the
+evidence: `evidence_files` does not read `NOT_EVIDENCE`.
 
 **Per file** (M7.0.15b). A file is covered by its own record, by
 `<stem>.meta.json` beside it, or by a `*meta.json` in its directory or a parent
@@ -283,14 +314,76 @@ outside the repository, docker, Linux `/proc`), a placeholder for evidence
 not captured yet (`test_blockfetch_client_vectors.py`'s devnet captures), and
 `oracle`-marked tests that replay committed data behind an existence
 `skipif` (`test_ledger_db_v2_haskell_traces.py`: the oracle marker exempts
-them from the never-skip rule; held off, milestones S0/S4). The gate keeps
-the module-level part (no `golden`/`conformance` module skips at collection);
-the per-test guards have no automatic check.
+them from the never-skip rule). The gate keeps the module-level part (no
+`golden`/`conformance` module skips at collection); the per-test guards are
+the guard check's (next).
 
-**Cost.** On the same machine, `test_evidence_gate.py` (1,071 tests, most of
-them one per evidence group) takes about 2 s of one worker, collection
-included, and the plugin's extra checks add no measurable time; the unit job
-(about 17 minutes today) grows by about a second at `-n auto`.
+**The guard check (M7.0.15b).** `vibe.tools.conformance.guards` reads every
+Python file of `tests/` and `packages/*/tests` (helpers and conftests too)
+and finds the existence guards: an existence test (`p.exists()`,
+`p.is_file()`, `p.is_dir()`, `os.path.exists/isfile/isdir`; a name bound to
+one, such as `_CAPTURED = p.is_file()`; a function that returns one; either
+imported from another module of the repository) that is the test of an `if`
+whose branch skips (`pytest.skip`/`xfail`/`importorskip`/`skipTest`),
+`continue`s or returns nothing or an empty value (in a `test*` function, any
+`return`); the test of an `if p.exists():` that guards an `assert`; the test
+of a conditional expression with an empty branch (`... if p.exists() else
+[]`) or of an `if` statement with a branch that only binds empty values
+(`else: META = {}`); the condition of a `skipif`; or the filter of a
+comprehension over a fixed list of paths (a type filter of a directory
+listing is not a guard). With no existence test, a read whose missing file
+is caught (`try: p.read_text()` with an `except FileNotFoundError`,
+`OSError`, `Exception` or bare `except` that skips or returns nothing) is a
+guard too. It constant-folds the guarded path from the module's `pathlib`
+expressions (`Path(__file__)`, `parents`, `/` and `joinpath`, text paths
+relative to the repository root, module and imported constants, a helper's
+parameter through its callers, `parametrize` values and loop items), and
+`test_evidence_gate.py` fails on a guard whose path is under the evidence
+roots and committed (a tracked file, or a directory with tracked files).
+Evidence not committed yet stays with `require_frozen` and
+`pending_evidence`; vendored goldens (a submodule may be absent, as in the
+devnet-tests image), temporary files and live inputs are out of its scope.
+`GUARD_EXCEPTIONS` (empty) would list an accepted guard with its reason;
+`UNPLACED` lists, with what each tests, the guards whose path the fold cannot
+place, or can place only as "something under" a directory that holds
+evidence (the repository root, a test tree): 31 today (stub-docker state,
+devnet mounts, vendored corpora, source-tree scans, temporary files). A new
+one fails the gate until it is listed or reads its file. A mutant repository
+proves it: each guard form (19, from an `if ... skip` to an imported
+predicate and an `except FileNotFoundError` skip) must be caught, a guard
+placed only under the test tree must be reported unplaced, and a direct
+read, a pending file, a vendored file, a `tmp_path` file and a listing
+filter must not be caught.
+
+Haskell has the same failure mode and closes it in CI, not in the tests:
+tasty-golden writes a missing golden and passes unless `--no-create` is
+given, and ouroboros-consensus's CI passes it to each golden suite
+(vendor/ouroboros-consensus/nix/haskell.nix:69-83); the cardano-ledger
+goldens are written on a first run (`failFirstTime = False`,
+`Test/Cardano/Ledger/Binary/Golden.hs:135`). The guard check is the gate's
+counterpart of `--no-create`.
+
+Its first run over the tree found the guards the audit had missed or that
+derived from a guarded read: 97 sites in 55 modules (`META = ... if
+exists() else {}` and the "not recorded" skips that followed from it,
+`needs_capture` markers, `or ["not-captured"]` placeholders, helpers that
+returned `[]`, the four ChainDB trace modules' `... if exists() else []`).
+Each is now a direct read. The LedgerDB V2 trace replays
+(`test_ledger_db_v2_haskell_traces.py`) read their committed traces directly
+and are marked `conformance` instead of `oracle`, and the praos header
+replay names its frozen runs instead of testing for a summary. Its review
+added the `if`/`else`, predicate-function, imported-flag, `except`, walrus
+and text-path forms; on main 738b5770 they find 8 more sites, all in
+modules the first run had already fixed, and none on the tree after it.
+
+**Cost.** On the same machine, `test_evidence_gate.py` (1,109 tests, most of
+them one per evidence group) takes about 5 s of one worker, collection
+included; the guard check is about 2.2 s of that (it parses the files that
+test a path's existence, read a file under an `except`, or name a flag or
+predicate another module binds to an existence test), its 25 mutant
+repositories about 0.6 s. The plugin's extra checks add no measurable time;
+the unit job (about 17 minutes today) grows by about two seconds at
+`-n auto`.
 
 ### The tcp lane (M7.0.15b)
 
@@ -308,9 +401,18 @@ It lists the files (the image holds no `vendor/` tree, so it cannot collect
 every test path), and `test_evidence_gate.py` fails when a `tcp`-marked file is
 missing from the list. Today that is `test_mux_transport.py` (the multiplexer
 over real sockets; Haskell runs its mux properties over sockets too,
-vendor/ouroboros-network/network-mux/test/Test/Mux.hs:109-110). The lane has not run
-yet: the first run waits for a devnet-host slot (held off, M7.0.15b's row in
-the [milestones](../development/milestones.md)).
+vendor/ouroboros-network/network-mux/test/Test/Mux.hs:109-110).
+
+**First run (2026-12-28, commit `b2e2fc50`).** The short slot refuses image
+builds, so a long-slot run of the same commit built the two images first
+(`--profile tests build devnet-tests`, `--profile vibe build vibe-node`;
+`--require-image-commit` checks both) and its teardown tagged them
+`<repo>:b2e2fc5021af`. The short-slot run then used those tags: all 8
+`tcp`-marked tests of `test_mux_transport.py` passed (single, two-protocol,
+close, bidirectional, trailing-bytes, timeout, large-payload and starvation
+muxes over real sockets), in 0.89 s of pytest, inside the slot's 900 s
+limit. A later commit needs its own long-slot build before the lane runs
+on it.
 
 The job builds the mandatory `_sodium` extension (the Praos VRF from the
 libsodium cardano-node pins) through `scripts/build-vrf.sh`, a shim for
@@ -576,10 +678,12 @@ output is `samples.jsonl` (each round's heads and new headers) plus a
 `summary.json` that the m7.0.13 soak report embeds. The design, the Haskell
 citations and the phases of `tipmon-check.sh` (which ends with the m7.0.7b
 acceptance checks, `acceptance.json`) are in `infra/devnet/README.md`, "The
-tip monitor". Nodes read with `cardano-cli` (`cli`, `ping`) are still judged
-by the m7.0.7 sampled rule, which has only the strict judgement (no headers,
-so no common ancestor), and `tipmon replay` judges the stored m7.0.7 runs
-(`infra/devnet/results/m7.0.7/`) with it. In that run's 2 h control the two
+tip monitor". The m7.0.7 `cli` and `ping` modes, which sampled tips with
+`cardano-cli`, were removed after the M7.0.7b acceptance pass
+(`infra/devnet/results/m7.0.7b/`); `n2n` is the only node method. The m7.0.7
+sampled rule stays only so that `tipmon replay` judges the stored m7.0.7 runs
+(`infra/devnet/results/m7.0.7/`); it has only the strict judgement (no
+headers, so no common ancestor). In that run's 2 h control the two
 Haskell nodes agreed in 7,058 of 7,059 rounds; the one exception was a false
 divergence on a burst of four blocks, which the follower removes.
 
@@ -607,7 +711,9 @@ slots of the fork point agree, one beyond fails, start-up rounds are not
 judged, a node never reachable or reachable too late fails, an unknown
 header fails closed, genesis against a head more than 2160 slots up fails),
 the sampled rule, every fail-closed path and the watchdog, under both
-verdict rules.
+verdict rules. `test_tipmon_acceptance.py` replays the frozen M7.0.7b rounds
+to the committed phase summaries and runs `tipmon-check.sh`'s control check
+on mutants of the run-2 control.
 
 The tests in `tests/integration/devnet/` get the node's address and the
 network magic from the `devnet` fixture (`VIBE_DEVNET_N2N`,
@@ -1411,9 +1517,12 @@ flowchart LR
   cutover switches the node onto: the ported ChainSel (`addBlockAsync`, one
   `chainSelSync` round per block) over the V2 LedgerDB on `ExtLedgerState`
   and a VolatileDB with the `HardForkBlock` codec
-  (`storage/volatile_db/hard_fork_codec.py`). It starts from db-analyser's
-  slot-0 snapshot (`snapshot/0_db-analyser`, the state after block 0, which is
-  the ImmutableDB tip). It agrees on the tip after every block of the valid
+  (`storage/volatile_db/hard_fork_codec.py`). Since m7.6.9c the ChainDB is
+  opened by `node/chain_db_open.py` (`openChainDB`) over
+  `protocol_info_cardano` of the chain's `env/`: an ImmutableDB holding
+  block 0 and the LedgerDB on the chain's `snapshot/` directory, read-only,
+  with only db-analyser's slot-0 snapshot visible (`snapshot/0_db-analyser`,
+  the state after block 0, which is the ImmutableDB tip). It agrees on the tip after every block of the valid
   chain, the chain with duplicates and the chain with flipped-KES headers, and
   rejects each flip with Haskell's full constructor path and the `BlockItself`
   punishment. Its LedgerDB's `HeaderState` (tip and `PraosState`) equals
@@ -1548,6 +1657,80 @@ flowchart LR
 
 `test_chainsel_oracle_live.py` (marker `oracle`) replays every scenario on
 the local image and skips without one that has the ChainDB session ops.
+
+### Forks two live nodes made (M7.0.11c)
+
+The forks above come from `db-synthesizer`, offline. M7.0.11c adds forks two
+live 11.2.4 nodes made on the devnet, so the control runs on a real devnet
+chain and the forks are ones Haskell's own nodes resolved.
+
+```mermaid
+sequenceDiagram
+    participant L as tx load (cardano-cli)
+    participant N1 as haskell-node-1 (pool 1)
+    participant N2 as haskell-node-2 (pool 2)
+    participant C as chain-sync reader
+    L->>N1: payments (utxo1)
+    L->>N2: payments (utxo2)
+    Note over N1,N2: 3 rounds
+    N2--xN1: partition, 15 s: each forges its own fork
+    C->>N1: chain from Origin (rN-n1)
+    C->>N2: chain from Origin (rN-n2)
+    N2->>N1: reconnect: both select one tip (healed)
+    Note over N1,N2: stop both; copy both ChainDBs; db-analyser on node 1's ImmutableDB
+```
+
+* **The capture.** `infra/devnet/scripts/chaindb_capture.sh`, through
+  `devnet-run`'s long slot, on the `conway` profile (k 5): both Haskell nodes
+  under a transaction load, three 15 s partitions, each node's selected chain
+  read over node-to-client chain-sync at each split and until both select one
+  tip, then both nodes stop and their ChainDBs are copied out.
+  `python -m vibe.tools.oracle.chaindb_vectors --capture DIR` adopts it into
+  `tests/conformance/vectors/chaindb/devnet-live-forks/` (chains `r1-n1` to
+  `r3-n2` as the nodes served them, and `final`, the chain Haskell's
+  `chaindb_open` selects over node 1's stopped ChainDB) and node 1's
+  ImmutableDB with three db-analyser snapshots into
+  `tests/conformance/vectors/block/devnet-live-chain/`.
+* **The run of 2026-12-28.** All three rounds forked: node 1 forged 1, 1
+  and 3 blocks of its own, node 2 5, 3 and 2; each round healed to the
+  longer fork (`forks.json`: split tips, heal tips). The final chain has 50
+  blocks, 20 of them with a transaction. (The heal times and the count of
+  payments the mempools accepted are in the run's console log only, not in
+  a frozen record.)
+* **The scenarios** are `build_scenarios` over the seven chains with
+  `body_swaps`: 252 of them (3,931 steps), the kinds above (the
+  indefinite-length body now also re-encodes a non-empty transaction list)
+  plus `body_swap`: a block carrying the body of another block of its fork,
+  both with transactions, then the genuine block. Frozen with the pinned e6
+  image in `live-scenarios.jsonl` and `live-scenarios.meta.json`.
+* **The controls** (Haskell against Haskell), all of which hold: each chain
+  given block by block ends at the tip and fragment the live node selected;
+  node 2's stopped ChainDB selects node 1's chain; all 50 blocks chain-sync
+  served have the bytes the ChainDB exports; and in each round, where the two
+  forks differ in length (all three), the oracle's ChainDB given both, in
+  either order, selects the longer one, and both live nodes healed to it.
+  The test recomputes the live controls offline from the frozen files (not
+  only the meta's booleans), and checks that they fail on mutants: a heal to
+  the shorter fork, swapped split lengths, node 2's ChainDB on another tip,
+  and a served block with other bytes.
+* **Today.** The legacy ChainDB agrees on every linear, duplicate, pair, tie
+  and interleaved scenario; it fails the same kinds as above, and
+  `body_swap` (CDB-01). `ChainSelLibrarySink` cannot run these chains yet:
+  its era ledger is the envelope-only stand-in, which refuses a block with
+  transactions (`NotImplementedError`, registered until the library sink
+  installs the real Conway era ledger). Both are in
+  `tests/conformance/divergences/conformance.toml`.
+* **The block differential** gets the same run's ImmutableDB as a third
+  chain, `devnet-live-chain` (45 blocks, 267 cases with `body_swap`: each of
+  the 20 transaction-bearing blocks with the next such block's body, the
+  last one with the previous one's).
+  Haskell rejects every body swap with `LedgersFailure` (the donor's
+  payment spends outputs the parent state does not hold) and then
+  `InvalidBodyHashBBODY` (the bodies have the same size, so no
+  `WrongBlockBodySizeBBODY`); vibe's ledger sink gives the same failures in
+  the same order on all 20, and agrees on all 267 cases. The control:
+  `apply_block` from the first snapshot reaches db-analyser's tip and digests
+  at slots 839 and 1564.
 
 ## Running Subsets
 

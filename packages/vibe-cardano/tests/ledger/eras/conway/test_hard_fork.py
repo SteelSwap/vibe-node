@@ -20,9 +20,9 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_full
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.binary.reader import CborReader
 from vibe.cardano.core_types import ScriptHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import ProtVer, unsafe_non_zero
 from vibe.cardano.ledger.core.coin import CompactCoin
 from vibe.cardano.ledger.core.credential import credential_hash, script_hash_obj
@@ -261,13 +261,11 @@ def test_hardfork_selects_the_update_by_major_version(
 # ---------------------------------------------------------------------------
 
 VECTORS = ROOT / "tests/conformance/vectors/ledger/epoch-boundary"
-META = json.loads((VECTORS / "meta.json").read_text()) if (VECTORS / "meta.json").exists() else {}
+META = json.loads((VECTORS / "meta.json").read_text())
 CASES = {c["name"]: c for c in META.get("cases", [])}
 
 
 def _pre(store: StateStore | None = None) -> Any:
-    if "chain-e1" not in CASES:
-        pytest.skip("epoch-boundary vectors not recorded")
     data = (VECTORS / "chain-e1" / "pre.nes.cbor").read_bytes()
     assert hashlib.sha256(data).hexdigest() == CASES["chain-e1"]["sha256"]["pre.nes.cbor"]
     return nes_codec.decode_new_epoch_state(data, nes_codec.CONWAY, store)
@@ -449,11 +447,7 @@ def test_the_hard_fork_event_is_wrapped_by_epoch() -> None:
 # ---------------------------------------------------------------------------
 
 HF_VECTORS = ROOT / "tests/conformance/vectors/ledger/epoch-boundary-hardfork"
-HF_META = (
-    json.loads((HF_VECTORS / "meta.json").read_text())
-    if (HF_VECTORS / "meta.json").exists()
-    else {}
-)
+HF_META = json.loads((HF_VECTORS / "meta.json").read_text())
 HF_CASES = {c["name"]: c for c in HF_META.get("cases", [])}
 CONWAY = nes_codec.CONWAY
 
@@ -505,7 +499,7 @@ def _typed_with_versions(nes: Any, raw_gov: bytes | None = None) -> Any:
 
 
 def _enc(fn: Any, v: Any) -> bytes:
-    e = Enc(CONWAY.version)
+    e = Encoder(CONWAY.version)
     fn(e, v)
     return e.result()
 
@@ -536,8 +530,6 @@ def test_hard_fork_boundaries_match_haskell(name: str) -> None:
     equals Haskell's byte for byte, and so do the pots, the snapshots and the rotated
     protocol versions. Each case is named in vibe.tools.oracle.epoch_boundary_mutations.
     """
-    if name not in HF_CASES:
-        pytest.skip("hard-fork vectors not recorded")
     files = _hf_files(name)
     pre = nes_codec.decode_new_epoch_state(files["pre.nes.cbor"], CONWAY)
     post = nes_codec.decode_new_epoch_state(files["post.nes.cbor"], CONWAY)
@@ -558,8 +550,6 @@ def test_hard_fork_boundaries_give_haskells_whole_state(name: str) -> None:
     the definite version change, ``nesRu`` is ``SNothing`` and the tick is the epoch's
     first slot, so TICK's other steps change nothing (Tick.hs:175-181).
     """
-    if name not in HF_CASES:
-        pytest.skip("hard-fork vectors not recorded")
     files = _hf_files(name)
     pre = _typed_with_versions(nes_codec.decode_new_epoch_state(files["pre.nes.cbor"], CONWAY))
     gov = pre.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
@@ -574,8 +564,6 @@ def test_hard_fork_boundaries_on_the_store_match_haskell(name: str, tmp_path: Pa
     """The same boundaries with the accounts and DReps in a ``StateStore``; the store
     keeps the gov state as a ``StoredPulserGovState``, run through its typed view.
     """
-    if name not in HF_CASES:
-        pytest.skip("hard-fork vectors not recorded")
     files = _hf_files(name)
     post = nes_codec.decode_new_epoch_state(files["post.nes.cbor"], CONWAY)
     with StateStore.open(tmp_path) as store:
@@ -589,8 +577,6 @@ def test_the_hard_fork_vectors_are_not_vacuous() -> None:
     """Each case changes what HARDFORK changes: the pre-state differs from Haskell's
     post-state in the DRep delegations (major 10) or the VRF key hash counts (major 11).
     """
-    if not HF_CASES:
-        pytest.skip("hard-fork vectors not recorded")
     assert HF_META["oracle"]["target"] == "cardano-node 11.2.4"
     for name in HF_CASES:
         files = _hf_files(name)

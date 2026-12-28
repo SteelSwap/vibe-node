@@ -137,11 +137,7 @@ def ask(oracle, row_id: str, data: bytes) -> dict:  # type: ignore[no-untyped-de
     return {"cbor": data.hex(), "id": row_id, "verdict": verdict}
 
 
-ROWS = (
-    [json.loads(line) for line in GOLDEN.read_text().splitlines() if line]
-    if GOLDEN.exists()
-    else []
-)
+ROWS = [json.loads(line) for line in GOLDEN.read_text().splitlines() if line]
 
 
 def test_rows_cover_the_cases() -> None:

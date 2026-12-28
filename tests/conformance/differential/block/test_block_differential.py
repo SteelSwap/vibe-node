@@ -36,7 +36,11 @@ The frozen-side checks and the ledger sink run over both frozen chains: the
 m7.0.11a chain above and m7.4.25's ``devnet-conway-tx-chain`` (a live producer
 node's chain whose blocks carry transactions, Plutus and ``IsValid = False``
 ones among them; infra/devnet/scripts/tx_block_chain.py), 379 cases, all of
-which agree. The chain sinks and the harness tests use the m7.0.11a chain.
+which agree; and M7.0.11c's ``devnet-live-chain`` (node 1's ImmutableDB from
+two live 11.2.4 nodes forging under a transaction load and partitions,
+infra/devnet/scripts/chaindb_capture.sh), whose cases add ``body_swap``: a
+block with the body of another block of the same chain, both with
+transactions. The chain sinks and the harness tests use the m7.0.11a chain.
 BBODY on its own (m7.4.22) is compared in test_bbody_differential.py, the
 states along the chain and at the db-analyser snapshots in
 test_era_ledger_matches_haskell.py.
@@ -73,10 +77,10 @@ from vibe.tools.conformance.blockdiff import (
     LegacyChainDBSink,
     LibraryExtLedgerSink,
     VibeVerdict,
-    _devnet_top_level_config,
     chain_scenario,
     compare_digests,
     compare_verdicts,
+    devnet_protocol_info,
     haskell_failure_spines,
     haskell_spine,
     ledger_digests,
@@ -114,6 +118,8 @@ FROZEN = {
                (671, 1293, 1812)),
         Frozen("devnet-conway-tx-chain", "tx-chain-verdicts.jsonl", "tx-chain-verdicts.meta.json",
                64, 379, (171, 746, 1214, 1462)),
+        Frozen("devnet-live-chain", "live-chain-verdicts.jsonl", "live-chain-verdicts.meta.json",
+               45, 267, (839, 1564)),
     )
 }  # fmt: skip
 
@@ -141,6 +147,13 @@ KINDS = (
     "foreign_body",
     "duplicate",
     "orphan",
+)
+BODY_SWAP_CHAINS = ("devnet-live-chain",)
+"""The chains whose cases include ``body_swap`` (M7.0.11c: non-empty bodies swapped within one chain)."""
+CHAIN_KINDS = tuple(
+    (name, kind)
+    for name in FROZEN
+    for kind in KINDS + (("body_swap",) if name in BODY_SWAP_CHAINS else ())
 )
 
 
@@ -276,11 +289,27 @@ EXPECTED_PATHS = {
         "BlockTransitionErrorInternal",
         "LedgersFailure",
     ),
+    # The donor's transactions spend outputs b's parent state does not hold (or
+    # holds spent), so LEDGERS fails before BBODY's body-hash check is listed.
+    "body_swap": (
+        "ExtValidationErrorLedger",
+        "HardForkLedgerErrorFromEra",
+        "conway",
+        "BlockTransitionErrorInternal",
+        "LedgersFailure",
+    ),
 }
 
 
-@pytest.mark.parametrize("name", FROZEN)
-@pytest.mark.parametrize("kind", sorted(EXPECTED_PATHS))
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        (n, k)
+        for n in FROZEN
+        for k in sorted(EXPECTED_PATHS)
+        if k != "body_swap" or n in BODY_SWAP_CHAINS
+    ],
+)
 def test_haskell_rejection_classes(name: str, kind: str) -> None:
     """The constructor paths Haskell gives each mutation (what vibe must reproduce)."""
     _f, _d, chain, cases, _meta, _foreign = _frozen(name)
@@ -306,13 +335,24 @@ def test_haskell_rejection_classes(name: str, kind: str) -> None:
             )
         if kind == "foreign_body":
             assert "InvalidBodyHashBBODY" in h.err_text and "WrongBlockBodySizeBBODY" in h.err_text
+        if kind == "body_swap":
+            # Two bodies of one chain, both non-empty: the hash differs, and the
+            # size check fails exactly when the sizes do.
+            assert c.donor is not None and c.donor != c.block, c.case_id
+            assert "InvalidBodyHashBBODY" in h.err_text, c.case_id
+            sizes_differ = len(chain[c.donor].body) != len(chain[c.block].body)
+            assert ("WrongBlockBodySizeBBODY" in h.err_text) == sizes_differ, c.case_id
     # Only the transaction chain has them: the duplicates of blocks 1 to 5 (their
     # inputs are spent) and the orphans 2, 4 and 5 (block 2's script outputs and
     # block 4's delegation do not exist yet; orphan 3's transactions spend block 1's
     # outputs, so it reaches the envelope).
-    expected_ledger_first = (
-        {"duplicate": 5, "orphan": 3} if name == "devnet-conway-tx-chain" else {}
-    )
+    # The live two-node chain (M7.0.11c): one payment per block, each spending the
+    # previous one's change, so a duplicate (inputs spent) or an orphan (inputs
+    # not yet created) of a block with a transaction fails LEDGERS.
+    expected_ledger_first = {
+        "devnet-conway-tx-chain": {"duplicate": 5, "orphan": 3},
+        "devnet-live-chain": {"duplicate": 20, "orphan": 14},
+    }.get(name, {})
     assert ledger_first == expected_ledger_first.get(kind, 0)
 
 
@@ -429,8 +469,8 @@ def test_ledger_placeholder_premise_holds(chain: list[ChainBlock], meta: dict) -
     codec = HardForkVolatileCodec()
     genesis_file = json.loads((CHAIN / "env/shelley-genesis.json").read_text())
     epoch_length = genesis_file["epochLength"]
-    f = _devnet_top_level_config(CHAIN / "env/configuration.yaml").protocol.per_era[6]
-    f = f.praos_leader_f
+    pinfo, _storage = devnet_protocol_info(CHAIN / "env/configuration.yaml")
+    f = pinfo.pinfo_config.protocol.per_era[6].praos_leader_f
     epoch3_blocks = [b for b in chain if b.slot // epoch_length == 3]
     assert epoch3_blocks and epoch3_blocks[-1].index == 108
     for b in chain:
@@ -439,6 +479,40 @@ def test_ledger_placeholder_premise_holds(chain: list[ChainBlock], meta: dict) -
         view = validate_view(get_header(codec.decode_disk(b.raw).block))
         for pd in (pd0, pd3):
             P.do_validate_vrf_signature(nonce3.praos_state_epoch_nonce, pd.un_pool_distr, f, view)
+
+
+def test_chain_sel_sink_opens_through_open_chain_db(
+    chain_sel_sink: ChainSelSink, chain: list[ChainBlock]
+) -> None:
+    """The sink's ChainDB is ``openChainDB``'s (m7.6.9c): ``openDBInternal``'s open traces in
+    Haskell's order (Storage/ChainDB/Impl.hs:165-231), the ImmutableDB tip block 0, an empty
+    ``cdbChain`` anchored there, and the LedgerDB's state the slot-0 snapshot's.
+    """
+    from vibe.cardano.network.block import Point
+    from vibe.cardano.storage.chain_db.impl import ChainDbRecord
+    from vibe.cardano.storage.chain_db.types import OpenedDB, OpenedImmutableDB, TraceOpenEvent
+
+    assert isinstance(chain_sel_sink.chain_db, ChainDbRecord)
+    opens = [e.event for e in chain_sel_sink.trace if isinstance(e, TraceOpenEvent)]
+    assert [type(e).__name__ for e in opens] == [
+        "StartedOpeningDB",
+        "StartedOpeningImmutableDB",
+        "OpenedImmutableDB",
+        "StartedOpeningVolatileDB",
+        "OpenedVolatileDB",
+        "StartedOpeningLgrDB",
+        "OpenedLgrDB",
+        "OpenedDB",
+    ]
+    block0 = Point(chain[0].slot, chain[0].hash)
+    assert next(e for e in opens if isinstance(e, OpenedImmutableDB)).immutable_tip == block0
+    opened = next(e for e in opens if isinstance(e, OpenedDB))
+    assert (opened.immutable_tip, opened.tip) == (block0, block0)
+    assert chain_sel_sink.top_level_config.protocol.k == 5
+    want = decode_ext_ledger_state((CHAIN / "snapshot/0_db-analyser/state").read_bytes())
+    assert encode_header_state(chain_sel_sink.current_ledger().header_state) == (
+        encode_header_state(want.header_state)
+    )
 
 
 def test_chain_sel_sink_valid_chain(
@@ -497,6 +571,59 @@ def test_chain_sel_sink_duplicates(
     assert chain_sel_sink.tip().point.hash == chain[-1].hash
     assert not _invalid_blocks(chain_sel_sink)
     assert not chain_sel_sink.punishments
+
+
+def test_chain_sel_sink_followers_serve_haskells_headers(
+    chain_sel_sink: ChainSelSink, chain: list[ChainBlock]
+) -> None:
+    """A follower of the opened ChainDB serves Haskell's header bytes and nested context.
+
+    ``getBlockComponentFromHeader`` (Follower.hs:313-348) answers ``GetRawHeader``,
+    ``GetNestedCtxt`` and ``GetHeaderSize`` of an in-memory header with the
+    ChainDB's ``unnest`` (``encodeDiskDep``), which ``chain_db_open`` sets to
+    ``unnest_header``. Block 0 comes from the ImmutableDB, the others from
+    ``cdbChain`` in memory (no copy runs here). Each must equal the header
+    slice of Haskell's secondary index and the Conway context, which chain-sync
+    serves to peers after the 6.9d cutover.
+    """
+    import asyncio
+
+    from vibe.cardano.network.block import AddBlock, RollBack
+    from vibe.cardano.serialization.cardano_block import NestedCtxt
+    from vibe.cardano.storage.chain_db.follower import ChainType
+    from vibe.cardano.storage.immutable_db.api import BlockComponent, GetApply, GetPure
+    from vibe.core.resource_registry import with_registry
+
+    n = 9
+    for b in chain[1:n]:
+        chain_sel_sink.add_block(b.raw)
+    assert chain_sel_sink.tip().point.hash == chain[n - 1].hash
+    in_memory = chain_sel_sink.cdb.cdb_chain.read().ic_without_time
+    assert in_memory.length() == n - 1
+    spec: object = GetPure(())
+    for c in (
+        BlockComponent.GET_HASH,
+        BlockComponent.GET_RAW_HEADER,
+        BlockComponent.GET_NESTED_CTXT,
+        BlockComponent.GET_HEADER_SIZE,
+    ):
+        spec = GetApply(GetApply(GetPure(lambda acc: lambda x: (*acc, x)), spec), c)
+
+    async def follow() -> list[object]:
+        with with_registry() as reg:
+            f = await chain_sel_sink.chain_db.new_follower(reg, ChainType.SelectedChain, spec)
+            got: list[object] = []
+            while (u := await f.follower_instruction()) is not None:
+                got.append(u)
+            await f.follower_close()
+            return got
+
+    got = asyncio.run(follow())
+    assert isinstance(got[0], RollBack)
+    assert all(isinstance(u, AddBlock) for u in got[1:])
+    assert [u.block for u in got[1:]] == [
+        (b.hash, b.header, NestedCtxt(6), b.header_size) for b in chain[:n]
+    ]
 
 
 def test_chain_sel_sink_rejects_kes_flips(
@@ -597,8 +724,7 @@ def _header_hash(raw: bytes, b: ChainBlock) -> bytes:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", FROZEN)
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize(("name", "kind"), CHAIN_KINDS)
 def test_ledger_sink_verdicts(name: str, kind: str) -> None:
     """The ledger sink gives Haskell's answer for every case of ``kind``.
 

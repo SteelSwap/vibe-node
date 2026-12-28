@@ -55,8 +55,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
+from vibe.cardano.binary.encoder import Encoder, encode_map
 from vibe.cardano.core_types import Credential, TxIn, TxOut
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.credential import (
     key_hash_obj,
     script_hash_obj,
@@ -681,38 +681,41 @@ def from_compact_multi_asset(n: int, rep: bytes) -> dict[bytes, dict[bytes, int]
     return out
 
 
-def _enc_value(e: Enc, coin: int, multi_asset: Mapping[bytes, Mapping[bytes, int]]) -> None:
+def _enc_value(e: Encoder, coin: int, multi_asset: Mapping[bytes, Mapping[bytes, int]]) -> None:
     """``EncCBOR MaryValue`` (Mary/Value.hs:354-362): the coin alone, else ``[coin, multiAsset]``.
 
     ``MultiAsset`` is the ``Map PolicyID (Map AssetName Integer)`` codec
     (``encodeMap``, keys ascending; ``AssetName`` orders as its bytes).
     """
     if not multi_asset:
-        e.integer(coin)
+        e.encode_integer(coin)
         return
-    e.list_len(2)
-    e.integer(coin)
-    e.map_(
+    e.encode_list_len(2)
+    e.encode_integer(coin)
+    encode_map(
+        e,
+        lambda e, pid: e.encode_bytes(pid),
+        lambda e, assets: encode_map(
+            e, lambda e, n: e.encode_bytes(n), lambda e, q: e.encode_integer(q), assets
+        ),
         multi_asset,
-        lambda e, pid: e.bytes_(pid),
-        lambda e, assets: e.map_(assets, lambda e, n: e.bytes_(n), lambda e, q: e.integer(q)),
     )
 
 
-def _enc_datum(e: Enc, datum: object) -> None:
+def _enc_datum(e: Encoder, datum: object) -> None:
     """``EncCBOR (Datum era)`` (Plutus/Data.hs:297-301): ``[0, hash]`` or ``[1, #6.24(bytes)]``.
 
     ``Datum d`` is ``EncCBOR BinaryData``: ``encodeTag 24 <> encCBOR sbs`` (Data.hs:217-218).
     """
-    e.list_len(2)
+    e.encode_list_len(2)
     if isinstance(datum, DatumHash):
-        e.word(0)
-        e.bytes_(datum.data_hash)
+        e.encode_word(0)
+        e.encode_bytes(datum.data_hash)
     else:
         assert isinstance(datum, InlineDatum)
-        e.word(1)
-        e.tag(24)
-        e.bytes_(datum.binary_data)
+        e.encode_word(1)
+        e.encode_tag(24)
+        e.encode_bytes(datum.binary_data)
 
 
 def _script_bytes(script: NativeScript | PlutusScript) -> bytes:
@@ -721,18 +724,20 @@ def _script_bytes(script: NativeScript | PlutusScript) -> bytes:
     ``Timelock`` is ``MemoBytes``, written as its original bytes; a Plutus
     script's tag is its language plus one (V1 1, V2 2, V3 3).
     """
-    e = Enc(0)
-    e.list_len(2)
+    from vibe.cardano.binary.decoding import Version
+
+    e = Encoder(Version(0))
+    e.encode_list_len(2)
     if isinstance(script, NativeScript):
-        e.word(0)
-        e.raw(script.script_bytes)
+        e.encode_word(0)
+        e.encode_pre_encoded(script.script_bytes)
     else:
-        e.word(script.language + 1)
-        e.bytes_(script.script_bytes)
+        e.encode_word(script.language + 1)
+        e.encode_bytes(script.script_bytes)
     return e.result()
 
 
-def enc_tx_out_cbor(e: Enc, out: CompactTxOut, era: TxOutEra) -> None:
+def enc_tx_out_cbor(e: Encoder, out: CompactTxOut, era: TxOutEra) -> None:
     """``EncCBOR`` of the era's ``TxOut`` from its compact form (the UTxO query results).
 
     * ``ShelleyTxOut`` (Shelley/TxOut.hs:153-157) and ``AlonzoTxOut``
@@ -751,39 +756,39 @@ def enc_tx_out_cbor(e: Enc, out: CompactTxOut, era: TxOutEra) -> None:
     addr = out.compact_addr()
     coin, multi_asset = out.value(era)
 
-    def value(e: Enc) -> None:
+    def value(e: Encoder) -> None:
         if era < TxOutEra.MARY:
-            e.word(coin)
+            e.encode_word(coin)
         else:
             _enc_value(e, coin, multi_asset)
 
     if tag in (0, 2):
-        e.list_len(2)
-        e.bytes_(addr)
+        e.encode_list_len(2)
+        e.encode_bytes(addr)
         value(e)
         return
     if tag in (1, 3):
         datum = out.datum()
         assert isinstance(datum, DatumHash)
-        e.list_len(3)
-        e.bytes_(addr)
+        e.encode_list_len(3)
+        e.encode_bytes(addr)
         value(e)
-        e.bytes_(datum.data_hash)
+        e.encode_bytes(datum.data_hash)
         return
     datum = out.datum()
     script = out.reference_script()
-    e.map_len(2 + (datum is not NO_DATUM) + (script is not None))
-    e.word(0)
-    e.bytes_(addr)
-    e.word(1)
+    e.encode_map_len(2 + (datum is not NO_DATUM) + (script is not None))
+    e.encode_word(0)
+    e.encode_bytes(addr)
+    e.encode_word(1)
     value(e)
     if datum is not NO_DATUM:
-        e.word(2)
+        e.encode_word(2)
         _enc_datum(e, datum)
     if script is not None:
-        e.word(3)
-        e.tag(24)
-        e.bytes_(_script_bytes(script))
+        e.encode_word(3)
+        e.encode_tag(24)
+        e.encode_bytes(_script_bytes(script))
 
 
 # ---------------------------------------------------------------------------

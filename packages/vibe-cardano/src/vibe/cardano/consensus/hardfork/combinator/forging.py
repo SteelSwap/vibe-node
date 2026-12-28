@@ -71,6 +71,7 @@ from vibe.cardano.forge.api import (
     MkBlockForging,
 )
 from vibe.cardano.forge.block import (
+    era_block_envelope,
     praos_shared_block_forging,
     shelley_shared_block_forging,
     slot_to_kes_period,
@@ -357,8 +358,14 @@ class HardForkBlockForging:
         Returns:
             ``HardForkBlock (OneEraBlock ...)`` (F.hs:314): a
             :class:`~vibe.cardano.consensus.miniprotocol.blockfetch.client_interface.HardForkBlock`
-            (no envelope: :func:`vibe.cardano.forge.block.disk_block_bytes`
-            writes a Shelley-based block's ``encodeDiskHfcBlock``).
+            whose envelope is the era block's bytes
+            (:func:`vibe.cardano.forge.block.era_block_envelope`: ``encCBOR`` of the
+            ``ShelleyBlock`` over its memoised header and body, at the era's
+            ``eraProtVerLow``), so the ChainDB's codec writes it
+            (``encodeDiskHfcBlock``, Cardano/Node.hs:159-180) and finds its header
+            (``getHfcBinaryBlockInfo``, Cardano/Node.hs:224-248) as for a block
+            decoded from bytes (m7.6.9c). Haskell's ``ShelleyBlock`` carries those
+            bytes through its memoised parts; here the envelope holds them.
 
         Raises:
             RuntimeError: a transaction of another era (untranslatable or
@@ -388,7 +395,7 @@ class HardForkBlockForging:
                 fb_is_leader=args.fb_is_leader.is_leader,
             )
         )
-        return HardForkBlock(era, blk)
+        return HardForkBlock(era, blk, era_block_envelope(CardanoEra(era), blk))
 
     def finalize(self) -> None:
         """``hardForkFinalize``: every era's ``finalize``, in era order (F.hs:106-110)."""

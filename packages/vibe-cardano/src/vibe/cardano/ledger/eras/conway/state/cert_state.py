@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_record_named
-from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.state.cert_state import DState, Obligations, PState
 from vibe.cardano.ledger.core.state_codec import (
@@ -86,9 +86,9 @@ def dec_conway_cert_state(d: VersionedDecoder, ix: Interns) -> ConwayCertState:
     return decode_record_named(d, "ConwayCertState", lambda _s: 3, body)
 
 
-def enc_conway_cert_state(e: Enc, c: ConwayCertState) -> None:
+def enc_conway_cert_state(e: Encoder, c: ConwayCertState) -> None:
     """``EncCBOR ConwayCertState`` (CertState.hs:142-147): vstate, pstate, dstate."""
-    e.list_len(3)
+    e.encode_list_len(3)
     enc_vstate(e, c.conway_cert_v_state)
     enc_pstate(e, c.conway_cert_p_state)
     enc_dstate(e, c.conway_cert_d_state, enc_conway_accounts)

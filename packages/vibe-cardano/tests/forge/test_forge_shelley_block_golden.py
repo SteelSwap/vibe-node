@@ -89,6 +89,7 @@ from vibe.cardano.node.configuration import ProtocolFilepaths
 from vibe.cardano.node.protocol.shelley import read_leader_credentials
 from vibe.cardano.protocol.praos.header import header_hash
 from vibe.cardano.serialization import cardano_block as cb
+from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec
 
 pytestmark = pytest.mark.golden
 
@@ -127,6 +128,22 @@ def _chunk_blocks(directory: Path, chunks: list[str]) -> list[bytes]:
         sec = (directory / f"{stem}.secondary").read_bytes()
         offs = [int.from_bytes(sec[i : i + 8]) for i in range(0, len(sec), 56)] + [len(data)]
         out.extend(data[a:b] for a, b in zip(offs, offs[1:], strict=False))
+    return out
+
+
+def _chunk_header_info(directory: Path, chunks: list[str]) -> list[tuple[int, int]]:
+    """Each block's ``(headerOffset, headerSize)`` from the secondary index Haskell wrote
+    (``Secondary.Entry``: ``blockOffset`` Word64, then ``headerOffset`` and
+    ``headerSize`` Word16 big-endian, Secondary.hs:65-104): what
+    ``getHfcBinaryBlockInfo`` gave when the block was appended.
+    """
+    out = []
+    for stem in chunks:
+        sec = (directory / f"{stem}.secondary").read_bytes()
+        out.extend(
+            (int.from_bytes(sec[i + 8 : i + 10]), int.from_bytes(sec[i + 10 : i + 12]))
+            for i in range(0, len(sec), 56)
+        )
     return out
 
 
@@ -273,6 +290,8 @@ def test_hard_fork_forging_reforges_every_db_synthesizer_block(synth_blocks: lis
 
     tip: ShelleyTip | None = None
     issuers: set[bytes] = set()
+    codec = HardForkVolatileCodec()
+    header_info = iter(_chunk_header_info(SYNTH, ["00000", "00001"]))
     for disk in synth_blocks:
         era_index, blk = _ledger_block(disk)
         assert era_index == CardanoEra.CONWAY
@@ -301,6 +320,11 @@ def test_hard_fork_forging_reforges_every_db_synthesizer_block(synth_blocks: lis
         forged = forging.forge_block(args)
         assert forged.era_index == CardanoEra.CONWAY
         assert disk_block_bytes(CardanoEra.CONWAY, forged.block) == disk
+        # The forged HardForkBlock carries its envelope (m7.6.9c): the ChainDB's codec
+        # writes Haskell's disk bytes (encodeDiskHfcBlock) and gives the header extent
+        # Haskell's secondary index holds (getHfcBinaryBlockInfo, Cardano/Node.hs:159-248).
+        assert codec.encode_disk(forged) == disk
+        assert codec.get_binary_block_info(forged) == next(header_info)
         tip = ShelleyTip(hb.slot_no, hb.block_no, forged.block.shelley_block_header_hash)
     assert len(issuers) == 2
     for f in forgings:

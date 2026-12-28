@@ -348,7 +348,7 @@ class TableBase(Protocol):
     across its generator, and every full iteration of a #200 map or set view
     goes through it (``ordered_items``, ``ordered``, ``__iter__``, ``keys``,
     ``values``: ``views.py:27-35``, ``:97-112``, ``:215-221``), including
-    the ledger CBOR encoder's ``StateMap`` path (``ledger/core/_encoder.py:147-160``),
+    the ledger CBOR encoder's ``StateMap`` path (``binary/encoder.py``, ``encode_map``),
     so a snapshot's state encoding (minutes) and a whole-state LSQ answer
     each hold one read transaction for their whole pass today. VNODE-597
     (the owner of VNODE-597, who owns ``scan``, the views and the encoder) therefore pages

@@ -15,7 +15,7 @@ the binary ``Encoder``:
 * ``pparams_update``: ``encodeMapLen`` of the set fields, definite at any size
   (Core/PParams.hs:250-262);
 * ``committee_votes`` / ``drep_votes``: ``Map (Credential _) Vote`` with
-  ``encodeMap`` (Encoding/Encoder.hs:444-456): keys in the derived ``Ord
+  ``encodeMap`` (Encoding/Encoder.hs:397-408): keys in the derived ``Ord
   Credential``, definite up to 23 entries and indefinite above.
 
 The PParams rows are checked both ways: vibe's encoder of the value equals

@@ -29,7 +29,8 @@ from typing import Any
 
 import pytest
 
-from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.ledger.core.credential import credential_hash
 from vibe.cardano.ledger.core.state_codec import enc_snap_shot
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
@@ -52,7 +53,7 @@ CONWAY = nes_codec.CONWAY
 
 
 def _enc(snap: Any) -> bytes:
-    e = Enc(9)
+    e = Encoder(Version(9))
     enc_snap_shot(e, snap)
     return e.result()
 
@@ -187,7 +188,8 @@ _CHILD = textwrap.dedent(
     import dataclasses as dc, gc, hashlib, os, signal, sys
     sys.path.insert(0, sys.argv[3])
     from ledger.test_state_store import _devnet_state
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.encoder import Encoder
+    from vibe.cardano.binary.decoding import Version
     from vibe.cardano.ledger.core.state_codec import enc_snap_shot
     from vibe.cardano.ledger.eras.shelley import ledger_state_codec as c
     from vibe.cardano.ledger.state_store import StateStore
@@ -219,7 +221,7 @@ _CHILD = textwrap.dedent(
         ss = n.nes_es.es_snapshots
         for snap in (ss.ss_stake_mark.ms_snap_shot, ss.ss_stake_set.ss_snap_shot,
                      ss.ss_stake_go.gs_snap_shot):
-            e = Enc(9)
+            e = Encoder(Version(9))
             enc_snap_shot(e, snap)
             out.append(hashlib.sha256(e.result()).hexdigest()[:16])
         return ",".join(out)

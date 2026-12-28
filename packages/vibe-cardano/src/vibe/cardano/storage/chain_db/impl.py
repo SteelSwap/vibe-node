@@ -36,7 +36,8 @@ no LoE or Peras fields"):
 * Peras (``PerasCertDB``, ``PerasVoteDB`` and every ``*Peras*`` field of
   the record) and the LoE are absent (plan §7.2); ``chain_sel_async``
   (``ChainSelReprocessLoEBlocks``) exists only for the LoE and raises.
-* ``intTryTakeSnapshot`` and the snapshot runner are plan module 6.7c.
+* ``intTryTakeSnapshot`` (m7.6.7c) is the LedgerDB's ``tryTakeSnapshot``
+  then ``tryServeSnapshotRequestNow`` (Impl.hs:354-359).
 """
 
 # Haskell counterpart: Ouroboros.Consensus.Storage.ChainDB.Impl. An
@@ -72,6 +73,7 @@ from vibe.cardano.storage.chain_db.types import (
     ChainDbEnv,
     ChainDbHandle,
     ChainDbOpen,
+    ChainDbState,
     ClosedDB,
     Internal,
     OpenedDB,
@@ -86,6 +88,7 @@ from vibe.cardano.storage.chain_db.types import (
     TraceIteratorEvent,
     TraceOpenEvent,
     get_env,
+    get_env_stm,
 )
 from vibe.cardano.storage.immutable_db.api import tip_to_point
 from vibe.cardano.storage.immutable_db.chunks import FIRST_CHUNK_NO, chunk_index_of_slot
@@ -94,6 +97,7 @@ from vibe.cardano.storage.immutable_db.stream import stream_api
 from vibe.cardano.storage.ledger_db.args import GetVolatileSuffix
 from vibe.cardano.storage.ledger_db.open_db import open_db as open_ledger_db
 from vibe.cardano.storage.volatile_db.impl import open_db as open_volatile_db
+from vibe.core import stm
 
 __all__ = [
     "ChainDbRecord",
@@ -160,6 +164,12 @@ def open_db_internal(
     registry = specific.registry
     if registry is None:
         raise ValueError("openDBInternal needs cdbsRegistry")
+    if launch_bg_tasks and specific.snapshot_delay_rng is None:
+        # ``cdbsSnapshotDelayRNG = noDefault`` (Args.hs:137): Haskell cannot
+        # build the complete arguments without one. Refused before anything
+        # is opened; the snapshot runner would otherwise fail at its first
+        # delayed request, long after boot.
+        raise ValueError("openDBInternal needs cdbsSnapshotDelayRNG (a random.Random)")
     cfg = specific.top_level_config
 
     def trace_open(ev: Any) -> None:
@@ -235,7 +245,7 @@ def open_db_internal(
 
         set_get_current_chain_for_ledger_db(lambda: Query.get_current_chain(env))
 
-        h = ChainDbHandle(Var(ChainDbOpen(env)))
+        h = ChainDbHandle(stm.TVar(ChainDbOpen(env)))
         chain_db = ChainDbRecord(h)
         add_block_test_fuse = new_fuse("test chain selection")
 
@@ -248,10 +258,13 @@ def open_db_internal(
             get_env(h, gc)
 
         def int_try_take_snapshot() -> None:
-            def take(_e: ChainDbEnv[Any, Any]) -> None:
-                raise NotImplementedError(
-                    "intTryTakeSnapshot: plan module 6.7c (needs LedgerDB.tryTakeSnapshot, 6.4c)"
-                )
+            # ``tryTakeSnapshot`` only enqueues a request; the background
+            # thread that would serve it usually does not run in the tests
+            # that use this, so serve it here, without a copy or a delay
+            # (Impl.hs:354-359).
+            def take(e: ChainDbEnv[Any, Any]) -> None:
+                e.cdb_ledger_db.try_take_snapshot()
+                Background.try_serve_snapshot_request_now(e)
 
             get_env(h, take)
 
@@ -308,7 +321,7 @@ def mk_ledger_db_get_volatile_suffix() -> tuple[
 
 def is_open(h: ChainDbHandle) -> bool:
     """Haskell: ``isOpen`` (Impl.hs:424-428)."""
-    return isinstance(h.var_state.read(), ChainDbOpen)
+    return isinstance(h.var_state.value, ChainDbOpen)
 
 
 def close_db(h: ChainDbHandle) -> None:
@@ -321,7 +334,17 @@ def close_db(h: ChainDbHandle) -> None:
 
     Haskell: ``closeDB`` (Impl.hs:430-466).
     """
-    st = h.var_state.swap(CHAIN_DB_CLOSED)
+
+    def mark_closed(tx: stm.Transaction) -> ChainDbState:
+        # ``atomically $ do st <- readTVar varState; writeTVar varState ChainDbClosed``:
+        # one commit, so a transaction that read the state (``getEnvSTM``) is
+        # invalidated and one blocked in ``retry`` wakes and raises ``ClosedDBError``.
+        st = tx.read(h.var_state)
+        if isinstance(st, ChainDbOpen):
+            tx.write(h.var_state, CHAIN_DB_CLOSED)
+        return st  # type: ignore[no-any-return]
+
+    st = stm.atomically(mark_closed)
     if not isinstance(st, ChainDbOpen):
         return  # Idempotent
     cdb = st.env
@@ -356,7 +379,12 @@ class ChainDbRecord:
     Satisfies :class:`~vibe.cardano.storage.chain_db.api.ChainDB`; each
     method is the Haskell field's ``getEnv h Query.f`` (or ``ChainSel``,
     ``Iterator``, ``Follower``), so a closed ChainDB raises ``ClosedDBError``
-    from every one but :meth:`close_db` and :meth:`is_open`.
+    from every one but :meth:`close_db` and :meth:`is_open`. The ``STM``
+    fields over ``cdbChain`` (``getCurrentChain``, ``getCurrentChainWithTime``,
+    ``getTipPoint``, and ``getMaxSlotNo``'s chain part) take an optional
+    ``vibe.core.stm`` transaction, so a block-fetch ``ChainDbView`` reads them
+    inside its own transaction (``defaultChainDbView``,
+    MiniProtocol/BlockFetch/ClientInterface.hs:74-84).
 
     Haskell: ``chainDB = API.ChainDB {..}`` in ``openDBInternal`` (Impl.hs:290-345).
     """
@@ -380,13 +408,15 @@ class ChainDbRecord:
             "chainSelAsync: the Limit on Eagerness is not ported (plan §7.2)"
         )
 
-    def get_current_chain(self) -> AnchoredFragment[Any]:
-        """``getCurrentChain = getEnvSTM h Query.getCurrentChain``."""
-        return get_env(self.handle, Query.get_current_chain)
+    def get_current_chain(self, tx: stm.Transaction | None = None) -> AnchoredFragment[Any]:
+        """``getCurrentChain = getEnvSTM h Query.getCurrentChain``; inside ``tx`` when given (m7.6.9c)."""
+        return get_env_stm(self.handle, Query.get_current_chain, tx)
 
-    def get_current_chain_with_time(self) -> AnchoredFragment[Any]:
-        """``getCurrentChainWithTime = getEnvSTM h Query.getCurrentChainWithTime``."""
-        return get_env(self.handle, Query.get_current_chain_with_time)
+    def get_current_chain_with_time(
+        self, tx: stm.Transaction | None = None
+    ) -> AnchoredFragment[Any]:
+        """``getCurrentChainWithTime = getEnvSTM h Query.getCurrentChainWithTime``; inside ``tx`` when given (m7.6.9c)."""
+        return get_env_stm(self.handle, Query.get_current_chain_with_time, tx)
 
     def get_current_ledger(self) -> Any:
         """``getCurrentLedger = getEnvSTM h Query.getCurrentLedger``."""
@@ -426,9 +456,9 @@ class ChainDbRecord:
         """``getTipHeader = getEnv h Query.getTipHeader``."""
         return get_env(self.handle, Query.get_tip_header)
 
-    def get_tip_point(self) -> PointOrOrigin:
-        """``getTipPoint = getEnvSTM h Query.getTipPoint``."""
-        return get_env(self.handle, Query.get_tip_point)
+    def get_tip_point(self, tx: stm.Transaction | None = None) -> PointOrOrigin:
+        """``getTipPoint = getEnvSTM h Query.getTipPoint``; inside ``tx`` when given (m7.6.9c)."""
+        return get_env_stm(self.handle, Query.get_tip_point, tx)
 
     async def get_block_component(self, component: Any, point: RealPoint) -> Any:
         """``getBlockComponent = getEnv2 h Query.getBlockComponent``."""
@@ -442,9 +472,9 @@ class ChainDbRecord:
         """``getIsValid = getEnvSTM h Query.getIsValid``."""
         return get_env(self.handle, Query.get_is_valid)
 
-    def get_max_slot_no(self) -> Any:
-        """``getMaxSlotNo = getEnvSTM h Query.getMaxSlotNo``."""
-        return get_env(self.handle, Query.get_max_slot_no)
+    def get_max_slot_no(self, tx: stm.Transaction | None = None) -> Any:
+        """``getMaxSlotNo = getEnvSTM h Query.getMaxSlotNo``; ``cdbChain`` inside ``tx`` when given."""
+        return get_env_stm(self.handle, Query.get_max_slot_no, tx)
 
     async def stream(self, registry: Any, component: Any, stream_from: Any, stream_to: Any) -> Any:
         """``stream = Iterator.stream h``: ``getEnv h`` then ``newIterator`` over ``fromChainDbEnv``.

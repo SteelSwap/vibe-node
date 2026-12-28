@@ -41,3 +41,23 @@ def test_frozen_outcomes_match_the_oracle() -> None:
     assert text == chaindb_vectors.SCENARIOS.read_text()
     meta = json.loads(chaindb_vectors.META.read_text())
     assert extra["control"] == meta["control"]
+
+
+def test_frozen_live_capture_outcomes_match_the_oracle() -> None:
+    """The same for M7.0.11c's forks of two live nodes, with their live controls."""
+    if not ledger.image_available(ledger.DEFAULT_IMAGE):
+        pytest.skip(f"{ledger.DEFAULT_IMAGE} is not built (infra/ledger-oracle/README.md)")
+    try:
+        with ledger.SubprocessLedgerOracle() as o:
+            ops = o.version().get("ops", [])
+    except ledger.LedgerOracleError as e:
+        pytest.skip(str(e))
+    if not all(op in ops for op in OPS):  # type: ignore[operator]
+        pytest.skip(f"{ledger.DEFAULT_IMAGE} has no ChainDB session ops (needs e6 or later)")
+    fx = chaindb_vectors.FIXTURES["devnet-live-forks"]
+    outcomes, extra, iid = chaindb_vectors.compute(fx.dir, fx.body_swaps)
+    extra["control"]["live"] = chaindb_vectors.live_control(outcomes, fx.dir)
+    assert ledger.is_pinned(iid)
+    blocks, _ = load_fixture(fx.dir)
+    assert render_outcomes(outcomes, Codec(list(blocks), blocks)) == fx.scenarios.read_text()
+    assert extra["control"] == json.loads(fx.meta.read_text())["control"]

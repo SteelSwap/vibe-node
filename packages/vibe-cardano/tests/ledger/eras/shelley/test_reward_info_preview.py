@@ -54,8 +54,9 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import Credential, KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import (
     NonNegativeInterval,
     PositiveUnitInterval,
@@ -130,7 +131,7 @@ def _pool_infos(nes: Any, pp: rewards.RewardPParams) -> dict[KeyHash, Any]:
 
 
 def _enc(info: PoolRewardInfo) -> bytes:
-    e = Enc(9)
+    e = Encoder(Version(9))
     rewards.enc_pool_reward_info(e, info)
     return e.result()
 
