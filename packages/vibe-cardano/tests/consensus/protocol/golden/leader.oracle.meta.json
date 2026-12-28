@@ -1,4 +1,8 @@
 {
+  "covers": [
+    "check_is_leader.oracle.jsonl",
+    "leader_value.oracle.jsonl.gz"
+  ],
   "oracle": {
     "image_id": "sha256:23fb2c03665be3b5b091ff3b1d3343137e6d4f3d23dbafeac342c037aae90dd8",
     "target": "cardano-node 11.2.4"

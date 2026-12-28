@@ -131,11 +131,15 @@ def ledger_db_parts(
     backend_args: Any = None,
     has_fs: Any = None,
     codec: Any = None,
+    snapshot_policy_args: Any = None,
+    clock: Callable[[], float] | None = None,
 ) -> LedgerDbParts:
     """The arguments, resources, snapshot manager and ``mkInitDb`` (StateMachine.hs:540-575).
 
     Without ``has_fs`` and ``codec`` there is no snapshot manager (``None``)
     and ``mkInitDb`` gets :data:`~vibe.cardano.storage.ledger_db.v2.impl.NO_SNAPSHOTS`.
+    ``snapshot_policy_args`` defaults to ``defaultSnapshotPolicyArgs``
+    (``lgrSnapshotPolicyArgs``); ``clock`` is the LedgerDB's monotonic clock.
     """
     ops = ops if ops is not None else TestBlockLedger()
     events: list[Any] = []
@@ -152,18 +156,29 @@ def ledger_db_parts(
         lgr_has_fs=has_fs,
         lgr_snapshot_codec=codec,
         **({"lgr_query_batch_size": qbs} if qbs else {}),
+        **(
+            {"lgr_snapshot_policy_args": snapshot_policy_args}
+            if snapshot_policy_args is not None
+            else {}
+        ),
     )
+    clock_kw: dict[str, Any] = {} if clock is None else {"clock": clock}
     res = args.lgr_backend_args.mk_resources(events.append, None)
     if has_fs is not None and codec is not None:
         snap_manager = res.snapshot_manager(
             codec, lambda ev: events.append(LedgerDBSnapshotEvent(ev)), has_fs
         )
         init = V2InitDB(
-            args, store.__getitem__, praos_get_volatile_suffix(k), res, snap_manager=snap_manager
+            args,
+            store.__getitem__,
+            praos_get_volatile_suffix(k),
+            res,
+            snap_manager=snap_manager,
+            **clock_kw,
         )
     else:
         snap_manager = None
-        init = V2InitDB(args, store.__getitem__, praos_get_volatile_suffix(k), res)
+        init = V2InitDB(args, store.__getitem__, praos_get_volatile_suffix(k), res, **clock_kw)
     return LedgerDbParts(args, init, snap_manager, res, events, store)
 
 
@@ -179,6 +194,8 @@ def open_ledger_db(
     has_fs: Any = None,
     codec: Any = None,
     replay_goal: Any = None,
+    snapshot_policy_args: Any = None,
+    clock: Callable[[], float] | None = None,
 ) -> OpenedLedgerDB:
     """Open a LedgerDB with security parameter ``k`` whose immutable chain is ``immutable``.
 
@@ -198,6 +215,8 @@ def open_ledger_db(
         backend_args=backend_args,
         has_fs=has_fs,
         codec=codec,
+        snapshot_policy_args=snapshot_policy_args,
+        clock=clock,
     )
     store, init, cfg = parts.store, parts.init_db, parts.args.lgr_config
     for b in immutable:

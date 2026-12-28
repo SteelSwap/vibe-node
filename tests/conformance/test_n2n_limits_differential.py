@@ -50,10 +50,7 @@ TIME_TOLERANCE_S = 2.0
 PROTOCOL_IDLE_TIMEOUT = 5.0
 TX_SUBMISSION_INIT_DELAY = 60.0
 
-pytestmark = pytest.mark.skipif(
-    not (HASKELL.exists() and VIBE.exists()),
-    reason="n2n_limits captures absent: run infra/ledger-oracle/scripts/n2n_limits_devnet.sh",
-)
+pytestmark = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 
 AT_LIMIT = [
     "chainsync-idle-oversize-at-limit",

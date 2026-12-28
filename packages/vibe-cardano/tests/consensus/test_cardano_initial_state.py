@@ -58,8 +58,6 @@ MAINNET = REPO / "vendor/cardano-node/configuration/cardano/mainnet-config.json"
 
 
 def _params(config: Path) -> Any:
-    if not config.exists():
-        pytest.skip(f"{config.name} not checked out")
     nc = build_node_configuration(["run", "--config", str(config)])
     files = read_genesis_files(nc.protocol_config, nc.protocol_files)
     return nc, protocol_params_from_files(nc.protocol_config, files)

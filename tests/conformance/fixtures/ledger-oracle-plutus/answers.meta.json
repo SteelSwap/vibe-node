@@ -1,0 +1,10 @@
+{
+  "what": "Requests to the ledger oracle's plutus.* endpoints and the answers the m7.5.7r image gave, replayed by test_ledger_oracle_plutus_client.py",
+  "oracle": {
+    "image_id": "sha256:60b91defdec2f1d17af63328d6a69f54485777afbd4a42d362223fcfc862510e",
+    "target": "cardano-node 11.2.4"
+  },
+  "image": "vibe-node/ledger-oracle m7.5.7r (infra/ledger-oracle/README.md, pinned images table and 'Plutus ledger-API endpoints (m7.5.7)')",
+  "recorded_by": "M7.5.7 review (VNODE-489): commit 6bfe530a, which pinned m7.5.7r and recorded answers.jsonl",
+  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py)"
+}

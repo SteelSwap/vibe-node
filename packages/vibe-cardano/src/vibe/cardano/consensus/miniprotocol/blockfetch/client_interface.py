@@ -15,8 +15,13 @@ Haskell: ``Ouroboros.Consensus.MiniProtocol.BlockFetch.ClientInterface``
   fork block value :class:`HardForkBlock` the client decodes, and the type
   of ``mkAddFetchedBlock`` (:data:`AddFetchedBlock`, CI:178-222).
 
-The rest of the record, and ``mkAddFetchedBlock`` itself (``addBlockAsync``
-with the pipelining punishment), is wired in by m7.7.12 (VNODE-567).
+The rest of the record is m7.7.12b's (VNODE-567): the block-fetch
+:class:`BlockFetchChainDbView` and :func:`default_chain_db_view` (CI:63-84),
+and :func:`mk_block_fetch_consensus_interface` (CI:131-303), whose
+``mkAddFetchedBlock`` hands each fetched block to ``addBlockAsync`` with a
+punishment that kills the fetching thread (``mkPunishThisThread``). The node
+kernel builds it in :mod:`vibe.cardano.node.kernel_fetch`; the node runs it
+from the m7.7.12c cutover.
 
 This is an implementation module: it builds values of the contract types in
 :mod:`vibe.cardano.network.blockfetch.consensus_interface` and may import
@@ -26,7 +31,10 @@ implementation modules (:mod:`vibe.cardano.consensus.util.anchored_fragment`).
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Awaitable, Callable
+import enum
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import datetime
+from types import MappingProxyType
 from typing import Any, Generic, TypeVar
 
 from vibe.cardano.consensus.protocol.abstract import (
@@ -40,24 +48,47 @@ from vibe.cardano.consensus.util.anchored_fragment import (
     prefer_anchored_candidate,
 )
 from vibe.cardano.network.anchored_fragment import AnchoredFragment
-from vibe.cardano.network.block import HeaderFields, Origin, Point
+from vibe.cardano.network.block import HeaderFields, MaxSlotNo, Origin, Point, PointOrOrigin
 from vibe.cardano.network.blockfetch.consensus_interface import (
+    ChainComparison,
+    ChainSelStarvation,
     FetchMode,
     LedgerStateJudgement,
     PraosFetchMode,
+    WithFingerprint,
+    initial_with_fingerprint,
     mk_read_fetch_mode,
     requires_bootstrap_peers,
 )
+from vibe.cardano.network.chainsync_client_state import (
+    ChainSyncClientHandleCollection,
+    Disengaged,
+    view_chain_sync_state,
+)
+from vibe.cardano.storage.chain_db.api import (
+    InvalidBlockPunishment,
+    Invalidity,
+    branch,
+    mk_punish_this_thread,
+)
+from vibe.core.stm import Transaction, atomically
 
 __all__ = [
+    "EMPTY_PERAS_WEIGHT_SNAPSHOT",
     "MAX_SLOTS_BEHIND",
     "AddFetchedBlock",
+    "BlockFetchChainDbView",
+    "BlockFetchConsensusInterfaceImpl",
+    "DiffusionPipeliningSupport",
     "HardForkBlock",
+    "PipeliningPunishment",
     "PraosChainComparison",
     "block_fetch_size",
     "block_matches_header",
+    "default_chain_db_view",
     "estimate_block_size",
     "hard_fork_block",
+    "mk_block_fetch_consensus_interface",
     "praos_fetch_mode",
     "read_fetch_mode_default",
 ]
@@ -325,3 +356,330 @@ def block_fetch_size(hwt: Any) -> int:
 #: ``ChainDB.addBlockAsync`` with the diffusion-pipelining punishment and does
 #: not wait for chain selection. Bound by m7.7.12.
 type AddFetchedBlock = Callable[[Point, Any], Awaitable[None]]
+
+
+# ---------------------------------------------------------------------------
+# The block-fetch ChainDbView (CI:63-84)
+# ---------------------------------------------------------------------------
+
+#: The empty ``PerasWeightSnapshot`` with its initial fingerprint: what
+#: ``getPerasWeightSnapshot`` always returns at 11.2.4, where no Peras
+#: certificate is ever added (``isEmptyPerasWeightSnapshot`` holds; see
+#: :mod:`vibe.cardano.consensus.util.anchored_fragment`). The ChainDB
+#: contract has no Peras fields (they are NEW, plan §7.2).
+EMPTY_PERAS_WEIGHT_SNAPSHOT: WithFingerprint[Mapping[Any, int]] = initial_with_fingerprint(
+    MappingProxyType({})
+)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class BlockFetchChainDbView:
+    """What block fetch reads from, and hands to, the ChainDB.
+
+    Each ``STM m`` field takes the running :class:`~vibe.core.stm.Transaction`
+    (the interface's readers run inside the decision loop's transaction);
+    ``add_block_async`` is a coroutine function (``m``). Named apart from
+    the chain-sync client's own ``ChainDbView``
+    (:class:`vibe.cardano.network.chainsync_client.ChainDbView`, C:175-185).
+
+    Haskell: ``data ChainDbView m blk`` (CI:63-72).
+
+    Attributes:
+        get_current_chain: ``getCurrentChain``.
+        get_current_chain_with_time: ``getCurrentChainWithTime``.
+        get_is_fetched: ``getIsFetched``.
+        get_max_slot_no: ``getMaxSlotNo``.
+        add_block_async: ``addBlockAsync``: ``(punishment, blk)`` to an ``AddBlockPromise``.
+        get_chain_sel_starvation: ``getChainSelStarvation``.
+        get_peras_weight_snapshot: ``getPerasWeightSnapshot``.
+    """
+
+    get_current_chain: Callable[[Transaction], AnchoredFragment[Any]]
+    get_current_chain_with_time: Callable[[Transaction], AnchoredFragment[Any]]
+    get_is_fetched: Callable[[Transaction], Callable[[PointOrOrigin], bool]]
+    get_max_slot_no: Callable[[Transaction], MaxSlotNo]
+    add_block_async: Callable[[InvalidBlockPunishment, Any], Awaitable[Any]]
+    get_chain_sel_starvation: Callable[[Transaction], ChainSelStarvation]
+    get_peras_weight_snapshot: Callable[[Transaction], WithFingerprint[Any]] = lambda _tx: (
+        EMPTY_PERAS_WEIGHT_SNAPSHOT
+    )
+
+
+def default_chain_db_view(chain_db: Any) -> BlockFetchChainDbView:
+    """The view of a :class:`vibe.cardano.storage.chain_db.api.ChainDB`.
+
+    The contract's readers are plain methods that return one consistent
+    snapshot (lock-guarded, not ``vibe.core.stm``), so they are called inside
+    the transaction as they are: a change they report wakes the decision
+    loop only at the next ``vibe.core.stm`` commit or its one-second
+    re-check (``docs/specs/gaps/networking.md``, "the decision loop wakes
+    only on a ``TVar`` commit"). The contract has no
+    ``getPerasWeightSnapshot``: it is the empty snapshot.
+
+    Haskell: ``defaultChainDbView`` (CI:74-84).
+    """
+    return BlockFetchChainDbView(
+        get_current_chain=lambda _tx: chain_db.get_current_chain(),
+        get_current_chain_with_time=lambda _tx: chain_db.get_current_chain_with_time(),
+        get_is_fetched=lambda _tx: chain_db.get_is_fetched(),
+        get_max_slot_no=lambda _tx: chain_db.get_max_slot_no(),
+        add_block_async=chain_db.add_block_async,
+        get_chain_sel_starvation=lambda _tx: chain_db.get_chain_sel_starvation(),
+    )
+
+
+# ---------------------------------------------------------------------------
+# mkBlockFetchConsensusInterface (CI:131-303)
+# ---------------------------------------------------------------------------
+
+
+class DiffusionPipeliningSupport(enum.Enum):
+    """Whether the node pipelines block diffusion (the 11.2.4 node does: ``On``).
+
+    Haskell: ``data DiffusionPipeliningSupport = DiffusionPipeliningOff |
+    DiffusionPipeliningOn`` (ouroboros-consensus
+    ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Block/SupportsDiffusionPipelining.hs``).
+    It lives here, next to its first consumer, until that module's port takes it.
+    """
+
+    DIFFUSION_PIPELINING_OFF = "DiffusionPipeliningOff"
+    DIFFUSION_PIPELINING_ON = "DiffusionPipeliningOn"
+
+
+#: The allocated ``mkForDiffusionPipelining`` punishment:
+#: ``BlockConfig blk -> Header blk -> InvalidBlockPunishment m ->
+#: InvalidBlockPunishment m``.
+type PipeliningPunishment = Callable[[Any, Any, InvalidBlockPunishment], InvalidBlockPunishment]
+
+
+def _no_csj_trace(_event: object) -> None:
+    pass
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class BlockFetchConsensusInterfaceImpl:
+    """The ``BlockFetchConsensusInterface`` record that :func:`mk_block_fetch_consensus_interface` builds.
+
+    Satisfies :class:`vibe.cardano.network.blockfetch.consensus_interface.BlockFetchConsensusInterface`
+    over ``HeaderWithTime`` headers. The fields are the ``where`` bindings
+    of ``mkBlockFetchConsensusInterface``; construct it through that function.
+
+    Haskell: ``BlockFetchConsensusInterface{blockFetchSize = blockFetchSize .
+    hwtHeader, ..}`` (CI:156).
+    """
+
+    bcfg: Any
+    chain_db: BlockFetchChainDbView
+    cs_handles_col: ChainSyncClientHandleCollection[Any]
+    header_block_fetch_size: Callable[[Any], int]
+    read_fetch_mode_stm: Callable[[Transaction], FetchMode]
+    pipelining: DiffusionPipeliningSupport
+    mk_pipelining_punishment: Callable[[Transaction], PipeliningPunishment]
+    chain_comparison: ChainComparison[Any]
+    header_matches_block: Callable[[Any, Any], bool]
+    get_header: Callable[[Any], Any]
+    system_start: Any
+    csj_tracer: Callable[[object], None]
+
+    def read_candidate_chains(self, tx: Transaction) -> dict[Any, AnchoredFragment[Any]]:
+        """``readCandidateChains = getCandidates``: every peer's ``csCandidate`` (CI:158-167)."""
+        return view_chain_sync_state(tx, self.cs_handles_col.cschc_map, lambda s: s.cs_candidate)
+
+    def read_current_chain(self, tx: Transaction) -> AnchoredFragment[Any]:
+        """``readCurrentChain = getCurrentChainWithTime chainDB`` (CI:169-170)."""
+        return self.chain_db.get_current_chain_with_time(tx)
+
+    def read_fetch_mode(self, tx: Transaction) -> FetchMode:
+        """``readFetchMode``, the argument (CI:144-145)."""
+        return self.read_fetch_mode_stm(tx)
+
+    def read_fetched_blocks(self, tx: Transaction) -> Callable[[PointOrOrigin], bool]:
+        """``readFetchedBlocks = getIsFetched chainDB`` (CI:172-173)."""
+        return self.chain_db.get_is_fetched(tx)
+
+    def mk_add_fetched_block(self, tx: Transaction) -> AddFetchedBlock:
+        """Allocate the pipelining punishment, then return ``mkAddFetchedBlock_`` (CI:176-180)."""
+        pipelining_punishment = self.mk_pipelining_punishment(tx)
+
+        async def add_fetched_block(pt: PointOrOrigin, blk: Any) -> None:
+            await self._mk_add_fetched_block_(pipelining_punishment, pt, blk)
+
+        return add_fetched_block
+
+    async def _mk_add_fetched_block_(
+        self, pipelining_punishment: PipeliningPunishment, _pt: PointOrOrigin, blk: Any
+    ) -> None:
+        """Hand the block to the ChainDB with its punishment; wait for neither promise.
+
+        ``disconnect`` is ``mkPunishThisThread``, taken here, in the fetch
+        client's own thread. An invalid prefix always disconnects
+        (``BlockPrefix``); an invalid block itself (``BlockItself``)
+        disconnects with pipelining off, and with it on is left to
+        ``pipelining_punishment bcfg (getHeader blk) disconnect``, which
+        forgives it if it is better than the last invalid block the peer
+        sent. ``add_block_async`` returns once the block is queued.
+
+        Haskell: ``mkAddFetchedBlock_`` (CI:184-230).
+        """
+        disconnect = mk_punish_this_thread()
+
+        def by_invalidity(invalidity: Invalidity) -> InvalidBlockPunishment:
+            # invalid parents always cause a disconnect
+            if invalidity is Invalidity.BlockPrefix:
+                return disconnect
+            # when pipelining, we forgive an invalid block itself if it's
+            # better than the previous invalid block this peer delivered
+            if self.pipelining is DiffusionPipeliningSupport.DIFFUSION_PIPELINING_OFF:
+                return disconnect
+            return pipelining_punishment(self.bcfg, self.get_header(blk), disconnect)
+
+        await self.chain_db.add_block_async(branch(by_invalidity), blk)
+
+    def read_fetched_max_slot_no(self, tx: Transaction) -> MaxSlotNo:
+        """``readFetchedMaxSlotNo = getMaxSlotNo chainDB`` (CI:232-233)."""
+        return self.chain_db.get_max_slot_no(tx)
+
+    def read_chain_comparison(self, tx: Transaction) -> WithFingerprint[ChainComparison[Any]]:
+        """``fmap mkChainComparison <$> getPerasWeightSnapshot chainDB`` (CI:235-243).
+
+        The comparison takes the snapshot's weights; at 11.2.4 the snapshot
+        is always empty, so it is the one weight-free comparison, under the
+        snapshot's fingerprint.
+        """
+        weights = self.chain_db.get_peras_weight_snapshot(tx)
+        return WithFingerprint(self.chain_comparison, weights.get_fingerprint)
+
+    def block_fetch_size(self, hwt: Any) -> int:
+        """``blockFetchSize . hwtHeader`` (CI:156)."""
+        return self.header_block_fetch_size(hwt.hwt_header)
+
+    def block_matches_header(self, hwt: Any, blk: Any) -> Any | None:
+        """``Just b`` when ``Block.blockMatchesHeader (hwtHeader hwt) b``, else ``Nothing`` (CI:161-164)."""
+        return blk if self.header_matches_block(hwt.hwt_header, blk) else None
+
+    def header_forge_utc_time(self, hwt: Any) -> datetime:
+        """``fromRelativeTime (getSystemStart bcfg) . hwtSlotRelativeTime`` (CI:295-298).
+
+        Raises:
+            ValueError: the header has no slot time. Until m7.7.13 the
+                stand-in header checks (``UnvalidatedHeaderChecks``) give
+                none, where Haskell always has one.
+        """
+        from vibe.cardano.consensus.blockchain_time import from_relative_time
+
+        t = hwt.hwt_slot_relative_time
+        if t is None:
+            raise ValueError(
+                "headerForgeUTCTime: the header has no slot time (unvalidated chain-sync "
+                "header checks give none until m7.7.13)"
+            )
+        return from_relative_time(self.system_start, t)
+
+    def read_chain_sel_starvation(self, tx: Transaction) -> ChainSelStarvation:
+        """``readChainSelStarvation = getChainSelStarvation chainDB`` (CI:300)."""
+        return self.chain_db.get_chain_sel_starvation(tx)
+
+    async def demote_chain_sync_jumping_dynamo(self, peer: Any) -> None:
+        """``rotateDynamo csjTracer csHandlesCol`` (CI:302-303).
+
+        Ported for the CSJ-disabled node only: a peer with no handle (it has
+        disconnected) and a peer that is not the dynamo are no-ops; nothing
+        is traced. A CSJ-disabled node has only ``Disengaged`` peers, so the
+        ``Dynamo`` branch (rotate, elect a new dynamo) is unreachable and
+        raises.
+
+        Haskell: ``rotateDynamo`` (ouroboros-consensus
+        ``.../MiniProtocol/ChainSync/Client/Jumping.hs:908-947``).
+
+        Raises:
+            NotImplementedError: the peer's jumping state is not ``Disengaged``.
+        """
+
+        def stm(tx: Transaction) -> object:
+            handle = self.cs_handles_col.cschc_map(tx).get(peer)
+            if handle is None:
+                # Do not re-elect a dynamo if the peer has been disconnected.
+                return None
+            return tx.read(handle.csch_jumping)
+
+        jumping = atomically(stm)
+        if jumping is None or isinstance(jumping, Disengaged):
+            # Do not re-elect a dynamo if the peer is not the dynamo.
+            return
+        raise NotImplementedError(
+            f"rotateDynamo: ChainSync jumping state {jumping!r} (CSJ is not ported)"
+        )
+
+
+def mk_block_fetch_consensus_interface(
+    bcfg: Any,
+    chain_db: BlockFetchChainDbView,
+    cs_handles_col: ChainSyncClientHandleCollection[Any],
+    block_fetch_size: Callable[[Any], int],
+    read_fetch_mode: Callable[[Transaction], FetchMode],
+    pipelining: DiffusionPipeliningSupport,
+    *,
+    mk_pipelining_punishment: Callable[[Transaction], PipeliningPunishment],
+    chain_comparison: ChainComparison[Any],
+    system_start: Any,
+    header_matches_block: Callable[[Any, Any], bool] | None = None,
+    get_header: Callable[[Any], Any] | None = None,
+    csj_tracer: Callable[[object], None] = _no_csj_trace,
+) -> BlockFetchConsensusInterfaceImpl:
+    """Build the block-fetch consensus interface over a ChainDB view and the chain-sync handles.
+
+    The arguments are Haskell's, in order. The class dictionaries and
+    configuration projections Haskell takes from ``blk``'s instances are
+    keyword arguments:
+
+    * ``mk_pipelining_punishment``: ``InvalidBlockPunishment.mkForDiffusionPipelining``
+      (CC ``Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:66-88``), an
+      ``STM`` allocation; the Cardano instance is M7.4.25/M7.6.9's.
+    * ``chain_comparison``: ``mkChainComparison`` of the empty weight
+      snapshot (``plausibleCandidateChain`` and ``compareCandidateChains``,
+      CI:245-293), for Cardano a :class:`PraosChainComparison` over
+      ``HeaderWithTime``.
+    * ``system_start``: ``SupportsNode.getSystemStart bcfg`` (a
+      :class:`~vibe.cardano.consensus.blockchain_time.SystemStart`).
+    * ``header_matches_block``: ``Block.blockMatchesHeader`` on the bare
+      header; by default the hard fork combinator's body-hash check.
+    * ``get_header``: ``getHeader``; by default the block's ``get_header``,
+      or for a :class:`HardForkBlock` its era block's.
+    * ``csj_tracer``: ``dbfTracer``; unused while CSJ is disabled.
+
+    Haskell: ``mkBlockFetchConsensusInterface`` (CI:131-303).
+    """
+    if header_matches_block is None:
+        from vibe.cardano.consensus.hardfork.combinator.block import (
+            block_matches_header as hfc_block_matches_header,
+        )
+
+        header_matches_block = hfc_block_matches_header
+    return BlockFetchConsensusInterfaceImpl(
+        bcfg=bcfg,
+        chain_db=chain_db,
+        cs_handles_col=cs_handles_col,
+        header_block_fetch_size=block_fetch_size,
+        read_fetch_mode_stm=read_fetch_mode,
+        pipelining=pipelining,
+        mk_pipelining_punishment=mk_pipelining_punishment,
+        chain_comparison=chain_comparison,
+        header_matches_block=header_matches_block,
+        get_header=get_header if get_header is not None else _get_header,
+        system_start=system_start,
+        csj_tracer=csj_tracer,
+    )
+
+
+def _get_header(blk: Any) -> Any:
+    """``getHeader``: the block's own; for a :class:`HardForkBlock` the ``HardForkHeader`` of its era's.
+
+    Haskell: ``getHeader`` of ``GetHeader (HardForkBlock xs)``
+    (``HardFork/Combinator/Block.hs:62-71``): the era's header in the same ``NS`` position.
+    """
+    if isinstance(blk, HardForkBlock):
+        from vibe.cardano.consensus.hardfork.combinator.block import HardForkHeader
+        from vibe.cardano.consensus.shelley.block import get_header
+
+        return HardForkHeader(blk.era_index, get_header(blk.block))
+    return blk.get_header()

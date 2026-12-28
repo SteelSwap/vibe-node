@@ -1,0 +1,16 @@
+{
+  "covers": [
+    "pparams.cbor",
+    "summary.json",
+    "utxo.jsonl"
+  ],
+  "generator": "python -m vibe.tools.oracle.script_data_hash_sweep",
+  "oracle": {
+    "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+    "ops": [
+      "load_snapshot",
+      "digests"
+    ]
+  },
+  "what": "the provenance record of this directory: the ledger oracle that answered load_snapshot and digests for both snapshots, copied from summary.json"
+}

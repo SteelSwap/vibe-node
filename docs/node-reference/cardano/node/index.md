@@ -52,7 +52,7 @@ The node ends only by an exception. `SIGTERM` exits with status 0, `SIGINT` with
 
 The first exception decides both, as in Haskell, where the exit path runs in `catch` handlers with asynchronous exceptions masked. Once the main thread leaves its wait, a `SIGTERM` or `SIGINT` is logged and dropped (a second one kills the process), a thread that fails while it stops is logged instead of linked, and an error from closing the ChainDB is logged. So a corruption still ends with status 1 and no `clean` when `SIGTERM` arrives during the close, and `SIGTERM` still ends with status 0 and `clean` when a peer connection fails while it is torn down ([gap entry](../../../specs/gaps/block_production.md#kernel-node-threads-get-1-s-to-stop-on-the-shutdown-event-before-the-registry-cancels-them)).
 
-`_legacy_open_chain_db_and_ledger` holds the pre-rework start-up (storage construction, Mithril import, nonce bootstrap and oracle, ledger snapshot restore, stake seeding, mempool and kernel construction) unchanged in one function. Its docstring lists which module replaces each part. The legacy stores do not yet honour the validation policies; see the [gap entry](../../../specs/gaps/storage.md#storage-the-legacy-stores-ignore-the-validation-policies-after-an-unclean-shutdown).
+`_legacy_open_chain_db_and_ledger` holds the pre-rework start-up (storage construction, opening the ImmutableDB in place, nonce bootstrap and oracle, ledger snapshot restore, stake seeding, mempool and kernel construction) in one function. Its docstring lists which module replaces each part. There is no Mithril import step: `--database-path` is a Haskell-layout database and `<db>/immutable` is opened where it is (M7.2.7). Both stores honour their validation policies: the ImmutableDB `ValidateAllChunks` and the VolatileDB `ValidateAll` after an unclean stop (M7.2.7b, m7.2.6b), each with the Cardano `nodeCheckIntegrity`; see the [gap entry](../../../specs/gaps/storage.md#storage-the-volatiledb-ignores-its-validation-policy-after-an-unclean-shutdown).
 
 ### Database root files
 
@@ -72,7 +72,7 @@ The checks against cardano-node 11.2.4 itself (the marker bytes it writes, lock 
 
 The main thread owns the registry and only waits. Its linked threads:
 
-- **`vibe-receive`:** peer connections, chain-sync and block-fetch clients (one asyncio loop);
+- **`vibe-receive`:** outbound peer connections and their muxes (one asyncio loop). Today it also runs the legacy chain-sync and block-fetch clients; from the m7.7.12c cutover each upstream peer's chain-sync, block-fetch and keep-alive clients each get an OS thread and event loop of their own and reach the mux through `LoopChannel` (`node/n2n_apps.py`, decided by Elder 2026-12-26; 3 threads and about 290 KiB peak RSS per peer, measured locally);
 - **`vibe-serve`:** inbound N2N and N2C servers (one asyncio loop);
 - **`vibe-forge`** (block producers): slot-by-slot leadership check and block production;
 - **`vibe-chainsel`:** started by the legacy ChainDB itself, not yet on the registry (the ChainDB cutover moves it);

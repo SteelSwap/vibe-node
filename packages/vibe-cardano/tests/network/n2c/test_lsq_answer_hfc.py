@@ -76,6 +76,7 @@ from vibe.cardano.consensus.ledger.extended import (
     TopLevelConfig,
 )
 from vibe.cardano.consensus.shelley import query as sq
+from vibe.cardano.ledger.core.state.utxo import UTxO
 from vibe.cardano.network.block import ORIGIN, Point
 from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.tools.oracle.hfc_summary_vectors import OUT, VECTORS, case_config
@@ -218,13 +219,33 @@ def test_query_if_current_of_the_ledgers_era_fails_closed() -> None:
         q.answer_query(cfg, forker, q.BlockQuery(q.QueryIfCurrent(6, sq.GetEpochNo())))
 
 
+class _EmptyTables(_Forker):
+    """The forker over an empty UTxO table: every range read is the final, empty one."""
+
+    def roforker_range_read_tables(self, prev: Any) -> tuple[dict, None]:
+        return {}, None
+
+
 def test_table_queries_answer_at_or_before_the_ledgers_era() -> None:
-    """Lookup/traverse: the era hook for any era up to the ledger's, ``Left`` after it (HFQ:407-456)."""
-    cfg, forker = _devnet(DEVNET_ROWS[0])
+    """Lookup/traverse: the era hook for any era up to the ledger's, ``Left`` after it (HFQ:407-456).
+
+    The lookup hook is still m7.8.13's ``UnsupportedQuery``; the traverse hook
+    answers since m7.8.13c (an empty table keeps nothing, so no era's
+    ``ejectHardForkTxOut`` runs). The answers themselves are
+    ``test_lsq_traversing_queries.py``'s.
+    """
+    cfg, devnet = _devnet(DEVNET_ROWS[0])
+    forker = _EmptyTables(devnet.ext)
+    for era in (1, 3, 6):
+        with pytest.raises(q.UnsupportedQuery, match="answerBlockQueryHFLookup"):
+            q.answer_query(
+                cfg, forker, q.BlockQuery(q.QueryIfCurrent(era, sq.GetUTxOByTxIn(frozenset())))
+            )
+        result = q.answer_query(
+            cfg, forker, q.BlockQuery(q.QueryIfCurrent(era, sq.GetUTxOWhole()))
+        )
+        assert result == UTxO({})
     for inner in (sq.GetUTxOByTxIn(frozenset()), sq.GetUTxOWhole()):
-        for era in (1, 3, 6):
-            with pytest.raises(q.UnsupportedQuery, match="answerBlockQueryHF"):
-                q.answer_query(cfg, forker, q.BlockQuery(q.QueryIfCurrent(era, inner)))
         query = q.BlockQuery(q.QueryIfCurrent(7, inner))
         result, data = _answer(cfg, forker, query)
         assert result == q.MismatchEraInfo(
@@ -311,7 +332,7 @@ def test_table_query_of_the_first_era_does_not_force_the_header_state() -> None:
         qa.interpret_query_if_current_lookup(lambda: (), q.QueryIfCurrent(0, lookup), broken)
     with pytest.raises(qa.MustMatchNSError):
         qa.interpret_query_if_current_lookup(lambda: (), q.QueryIfCurrent(1, lookup), broken)
-    with pytest.raises(q.UnsupportedQuery, match="answerBlockQueryHFTraverse of the Byron era"):
+    with pytest.raises(TypeError, match="ByronBlock has no QFTraverseTables query"):
         qa.interpret_query_if_current_traverse(
             lambda: (), q.QueryIfCurrent(0, sq.GetUTxOWhole()), broken
         )

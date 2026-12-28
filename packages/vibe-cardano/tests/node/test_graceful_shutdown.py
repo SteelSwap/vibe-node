@@ -137,16 +137,18 @@ async def test_chaindb_not_corrupted_after_shutdown(tmp_path: Path) -> None:
     Haskell reference:
         Ouroboros.Consensus.Storage.ChainDB.API.closeDB
     """
+    from vibe.cardano.network.block import ORIGIN
     from vibe.cardano.storage.chaindb import ChainDB
-    from vibe.cardano.storage.immutable import ImmutableDB
     from vibe.cardano.storage.ledger import LedgerDB
-    from vibe.cardano.testing.chain_blocks import add, open_volatile_db, synth_chain
+    from vibe.cardano.testing.chain_blocks import (
+        add,
+        open_immutable_db,
+        open_volatile_db,
+        synth_chain,
+    )
 
     # Create real storage instances in tmp_path
-    immutable_db = ImmutableDB(
-        base_dir=tmp_path / "immutable",
-        epoch_size=432_000,
-    )
+    immutable_db = open_immutable_db(tmp_path / "immutable")
     volatile_db = open_volatile_db(tmp_path / "volatile")
     ledger_db = LedgerDB(k=2160, snapshot_dir=tmp_path / "ledger-snapshots")
 
@@ -176,10 +178,7 @@ async def test_chaindb_not_corrupted_after_shutdown(tmp_path: Path) -> None:
     assert chain_db.is_closed, "ChainDB should report as closed"
 
     # Reopen with fresh instances pointing to the same directories
-    immutable_db_2 = ImmutableDB(
-        base_dir=tmp_path / "immutable",
-        epoch_size=432_000,
-    )
+    immutable_db_2 = open_immutable_db(tmp_path / "immutable")
     volatile_db_2 = open_volatile_db(tmp_path / "volatile")
     ledger_db_2 = LedgerDB(k=2160, snapshot_dir=tmp_path / "ledger-snapshots")
 
@@ -199,8 +198,8 @@ async def test_chaindb_not_corrupted_after_shutdown(tmp_path: Path) -> None:
     # Verify the immutable DB is still functional (not corrupted)
     # Even if there are no immutable blocks yet (k=2160 >> 5 blocks added),
     # the DB should open without errors.
-    immutable_tip = await immutable_db_2.get_tip()
-    # With only 5 blocks and k=2160, nothing should be immutable yet
-    # The key assertion: no exception was raised opening the DB after shutdown.
+    # With only 5 blocks and k=2160, nothing is immutable yet. The key
+    # assertion: no exception was raised opening the DB after shutdown.
+    assert immutable_db_2.get_tip() is ORIGIN
 
     chain_db_2.close()

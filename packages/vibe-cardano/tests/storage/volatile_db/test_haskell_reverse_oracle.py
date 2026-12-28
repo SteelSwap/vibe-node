@@ -28,9 +28,12 @@ ouroboros-consensus-diffusion ``Ouroboros/Consensus/Node/DbMarker.hs:73-92``).
 
 A new database has no ``clean`` marker, so the node opens the VolatileDB
 with ``ValidateAll`` (``maybeValidateAll``, ouroboros-consensus-diffusion
-``Ouroboros/Consensus/Node.hs:516-522``). The damage used here makes a block
-undecodable, which both policies truncate the same way, so ours opens with
-``NoValidation``.
+``Ouroboros/Consensus/Node.hs:516-522``), and so does ours: ``VALIDATE_ALL``
+with the Cardano ``nodeCheckIntegrity``
+(:func:`~vibe.cardano.storage.volatile_db.cardano_codec.cardano_check_integrity`,
+m7.2.6b). Besides blocks made undecodable, two cases only that check
+catches: a flipped KES-signature byte in block 386 and block 502's header
+over block 503's body (the bodies of blocks 500 and 501 have the same hash).
 
 They need a Linux host with the oracle image and are skipped elsewhere. They
 have not been run yet; until they are, the byte-golden and crash-cut tests
@@ -45,7 +48,11 @@ from pathlib import Path
 
 import pytest
 
-from vibe.cardano.storage.volatile_db.cardano_codec import decode_cardano_disk_block
+from vibe.cardano.storage.volatile_db.cardano_codec import (
+    cardano_check_integrity,
+    decode_cardano_disk_block,
+)
+from vibe.cardano.storage.volatile_db.types import BlockValidationPolicy
 from vibe.tools.oracle.haskell_node import HaskellNodeOnDb, haskell_node_skip_reason
 from vibe.tools.oracle.types import QueryTipOutput
 
@@ -147,6 +154,27 @@ def test_haskell_node_tip_includes_our_blocks(tmp_path: Path) -> None:
     assert tip.hash in {b.hash for b in EXPECTED if b.block_no == top}, logs
 
 
+PREVIEW_SLOTS_PER_KES_PERIOD = 129600
+"""Preview's ``slotsPerKESPeriod`` (shelley-genesis.json)."""
+
+
+def _flip_sig(i: int) -> bytes:
+    """The last byte of block ``i``'s header (inside its KES signature) flipped."""
+    b = EXPECTED[i]
+    pos = b.offset + b.header_offset + b.header_size - 1
+    return DATA[:pos] + bytes([DATA[pos] ^ 0x01]) + DATA[pos + 1 :]
+
+
+def _swapped_body(i: int) -> bytes:
+    """Block ``i``'s header with block ``i + 1``'s body segments, in place of block ``i``."""
+    a, b = EXPECTED[i], EXPECTED[i + 1]
+    head = DATA[a.offset + 2 : a.offset + 3]  # the era block's list head
+    header = DATA[a.offset + a.header_offset : a.offset + a.header_offset + a.header_size]
+    body = DATA[b.offset + b.header_offset + b.header_size : b.offset + b.size]
+    block = DATA[a.offset : a.offset + 2] + head + header + body
+    return DATA[: a.offset] + block + DATA[a.offset + a.size :]
+
+
 def _damage_cases() -> dict[str, bytes]:
     last = EXPECTED[-1]
     mid = EXPECTED[500]
@@ -155,6 +183,8 @@ def _damage_cases() -> dict[str, bytes]:
         "drop-last-bytes-half-block": DATA[: last.offset + last.size // 2],
         "corrupt-block-500-head": DATA[: mid.offset] + b"\xff" + DATA[mid.offset + 1 :],
         "trailing-zero-byte": DATA + b"\x00",
+        "flip-sig-block-386": _flip_sig(386),
+        "swapped-body-502": _swapped_body(502),
     }
 
 
@@ -169,6 +199,10 @@ def test_corruption_differential(tmp_path: Path, case: str) -> None:
     shutil.copytree(haskell_db / "volatile", ours)
 
     run_haskell_node_on(haskell_db)
-    open_dir(ours).close_db()
+    open_dir(
+        ours,
+        check_integrity=cardano_check_integrity(PREVIEW_SLOTS_PER_KES_PERIOD),
+        policy=BlockValidationPolicy.VALIDATE_ALL,
+    ).close_db()
 
     assert volatile_files(haskell_db) == {p.name: p.read_bytes() for p in sorted(ours.iterdir())}

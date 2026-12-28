@@ -516,13 +516,10 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     "benchmarks/value_types/hot_types.py": frozenset({"legacy_cbor"}),
     "benchmarks/value_types/small_maps.py": frozenset({"legacy_cbor"}),
     "benchmarks/value_types/value_types.py": frozenset({"legacy_cbor"}),
-    "infra/preview-sync/diagnostics/diagnose_praos_divergence.py": frozenset({"block"}),
-    "infra/preview-sync/diagnostics/simulate_praos.py": frozenset({"block"}),
     "packages/vibe-cardano/src/vibe/cardano/consensus/shelley/select_view_bridge.py": frozenset(
         {"block", "legacy_cbor"}
     ),
     "packages/vibe-cardano/src/vibe/cardano/ledger/byron.py": frozenset({"legacy_cbor"}),
-    "packages/vibe-cardano/src/vibe/cardano/mempool/node_ledger.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/network/blockfetch/codec.py": frozenset(
         {"legacy_cbor"}
     ),
@@ -539,14 +536,7 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     "packages/vibe-cardano/src/vibe/cardano/network/local_chainsync.py": frozenset(
         {"legacy_cbor"}
     ),
-    "packages/vibe-cardano/src/vibe/cardano/network/local_statequery.py": frozenset(
-        {"legacy_cbor"}
-    ),
-    "packages/vibe-cardano/src/vibe/cardano/network/local_txsubmission.py": frozenset(
-        {"legacy_cbor"}
-    ),
     "packages/vibe-cardano/src/vibe/cardano/node/forge_loop.py": frozenset({"legacy_cbor"}),
-    "packages/vibe-cardano/src/vibe/cardano/node/inbound_server.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/node/peer_manager.py": frozenset(
         {"block", "legacy_cbor", "transaction"}
     ),
@@ -560,7 +550,7 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     "packages/vibe-cardano/src/vibe/cardano/storage/chaindb.py": frozenset(
         {"block", "legacy_cbor"}
     ),
-    "packages/vibe-cardano/src/vibe/cardano/sync/mithril.py": frozenset({"block", "legacy_cbor"}),
+    "packages/vibe-cardano/src/vibe/cardano/sync/mithril.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/sync/replay.py": frozenset(
         {"legacy_cbor", "transaction"}
     ),
@@ -570,7 +560,6 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
         {"legacy_cbor"}
     ),
     "packages/vibe-cardano/tests/consensus/test_select_view_bridge.py": frozenset({"legacy_cbor"}),
-    "packages/vibe-cardano/tests/mempool/test_mempool_node_wiring.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/network/test_network_parity.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/node/test_chain_follower_net_m1.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/node/test_forge_loop_block_context.py": frozenset(
@@ -595,7 +584,6 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     "packages/vibe-cardano/tests/storage/test_chaindb_volatile_cutover.py": frozenset(
         {"block", "legacy_cbor"}
     ),
-    "packages/vibe-cardano/tests/sync/test_bootstrap_era_handling.py": frozenset({"block"}),
     "packages/vibe-cardano/tests/unit/test_serialization_parity.py": frozenset(
         {"block", "legacy_cbor", "transaction"}
     ),

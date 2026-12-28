@@ -14,7 +14,9 @@ as the oracle's ``show`` text, ``DeserialiseFailure 10 "end of input"``).
 Comparing the offset is what catches a reader that fails at the right token
 but at the wrong byte, such as a definite string cut short in its payload
 (cborg fails after the head, cbor2 at the head's start); the structured
-generator makes such strings on purpose.
+generator makes such strings on purpose. ``skip_term`` (``decode_term`` with
+``build=False``) must give the same verdict, ``ok`` where the oracle returns a
+term (M7.1.1: it once accepted an indefinite map with a dangling key).
 
 Needs the oracle image (infra/ledger-oracle), so ``oracle``: skipped without
 it. Deterministic for a given seed (Antithesis-friendly). The batch size and
@@ -93,16 +95,18 @@ def _same(a: object, b: object) -> bool:
     return a == b
 
 
-def _vibe(data: bytes, version: int) -> object:
+def _vibe(data: bytes, version: int, skip: bool = False) -> object:
+    """The verdict vibe gives; with ``skip``, ``skip_term``'s (``"ok"`` where it accepts)."""
+    run = (lambda d: d.skip_term()) if skip else (lambda d: d.decode_term())
     try:
-        t = decode_full_decoder(Version(version), "fuzz", lambda d: d.decode_term(), data)
+        t = decode_full_decoder(Version(version), "fuzz", run, data)
     except DecoderErrorDeserialiseFailure as e:
         # Haskell's ``show`` of the failure; the messages are ASCII, so JSON
         # string quoting is the same as ``show``'s.
         return f"{FAIL} {e.offset} {json.dumps(e.message)}"
     except DecoderErrorLeftover:
         return LEFTOVER
-    return json.loads(json.dumps(_json(t)))
+    return "ok" if skip else json.loads(json.dumps(_json(t)))
 
 
 # ---------------------------------------------------------------------------
@@ -319,4 +323,8 @@ def test_decode_term_agrees_with_the_oracle() -> None:
         got = _vibe(data, version)
         if not _same(got, want):
             disagreements.append((i, version, data.hex(), got, want))
+        # skip_term must give the same verdict without building the term.
+        skipped = _vibe(data, version, skip=True)
+        if skipped != (want if isinstance(want, str) else "ok"):
+            disagreements.append((i, version, data.hex(), f"skip_term: {skipped}", want))
     assert disagreements == [], f"{len(disagreements)} of {N} (seed {SEED}): {disagreements[:5]}"

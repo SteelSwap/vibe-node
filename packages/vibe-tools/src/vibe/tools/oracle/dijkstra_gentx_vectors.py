@@ -711,7 +711,8 @@ def main(argv: list[str] | None = None) -> int:
             "regenerate": "python -m vibe.tools.oracle.dijkstra_gentx_vectors",
         }
     apply_rows, apply_meta = run_apply(args.image)
-    meta["apply_tx"] = {**apply_meta, "rows": len(apply_rows)}
+    # file: what this part of the record vouches for (the evidence gate, m7.0.15b)
+    meta["apply_tx"] = {**apply_meta, "rows": len(apply_rows), "file": APPLY_OUT.name}
     text = "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows)
     apply_text = "".join(json.dumps(r, sort_keys=True) + "\n" for r in apply_rows)
     if args.check:

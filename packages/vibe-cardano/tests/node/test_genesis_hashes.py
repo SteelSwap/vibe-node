@@ -62,18 +62,12 @@ EXPECTED = {
 }
 
 
-def _skip_missing(path: Path) -> None:
-    if not path.exists():
-        pytest.skip(f"{path.relative_to(ROOT)} not present (submodule not checked out?)")
-
-
 @pytest.mark.parametrize("name", sorted(CONFIGS))
 def test_every_official_hash_verifies(name: str) -> None:
     """Resolve the configuration and read every genesis and checkpoints file it
     names: each must hash to the value the configuration states.
     """
     path = CONFIGS[name]
-    _skip_missing(path)
     nc = make_node_configuration(["run", "--config", str(path)])
     files = read_genesis_files(nc.protocol_config, None)
     npc = nc.protocol_config
@@ -94,7 +88,6 @@ def test_every_official_hash_verifies(name: str) -> None:
 
 
 def test_mainnet_checkpoints() -> None:
-    _skip_missing(MAINNET)
     nc = make_node_configuration(["run", "--config", str(MAINNET)])
     cp = nc.protocol_config.checkpoints
     assert cp.checkpoints_file_hash is not None
@@ -105,7 +98,6 @@ def test_mainnet_checkpoints() -> None:
 
 
 def test_preview_checkpoints() -> None:
-    _skip_missing(PREVIEW)
     nc = make_node_configuration(["run", "--config", str(PREVIEW)])
     cp = nc.protocol_config.checkpoints
     assert cp.checkpoints_file_hash is not None
@@ -115,7 +107,6 @@ def test_preview_checkpoints() -> None:
 
 def test_byron_hash_is_canonical_json_not_file_bytes() -> None:
     """The Byron hash ignores whitespace and key order; the file-byte hash does not."""
-    _skip_missing(MAINNET)
     path = MAINNET.parent / "mainnet-byron-genesis.json"
     raw = path.read_bytes()
     _, h = byron.byron_genesis_hash(raw)
@@ -179,7 +170,6 @@ def test_canonical_json_rejects_non_integers() -> None:
 
 @pytest.fixture
 def preview_copy(tmp_path: Path) -> Path:
-    _skip_missing(PREVIEW)
     for f in PREVIEW.parent.iterdir():
         if f.is_file():
             shutil.copy(f, tmp_path / f.name)

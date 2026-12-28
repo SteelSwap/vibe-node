@@ -205,6 +205,24 @@ def _shelley_tx_id(era_index: int, tx_bytes: bytes) -> bytes:
     Shelley-based era. The transaction must be one well-formed CBOR array
     with at least one field and nothing after it; the ledger's own decoder
     (m7.1.11/m7.1.15) asks more of it.
+
+    The fields are skipped as well-formed CBOR (RFC 8949 section 3,
+    ``skip_well_formed``), not with cborg ``decodeTerm``'s rules
+    (``skip_term``). Haskell decodes them with the era's typed decoder
+    (``unwrapCBORinCBOR (eraDecoder (runAnnotator <$> decCBOR))``,
+    ``Shelley/Ledger/Mempool.hs:285-290``; from Alonzo the ``AlonzoTx``
+    decoder, cardano-ledger ``eras/alonzo/impl/src/Cardano/Ledger/Alonzo/
+    Tx.hs:587``), which reads redeemers and datums (in the witnesses and in
+    a Babbage/Conway body's inline datums) with plutus-core ``decodeData``.
+    That takes a bignum over an indefinite chunked byte string
+    (``decodeBoundedBigInteger``, plutus 261766ad ``plutus-core/plutus-core/
+    src/PlutusCore/Data.hs:232-245``), which is how plutus-core writes an
+    integer above 64 bytes and which ``decodeTerm`` refuses ("expected
+    integer"). The one form ``skip_well_formed`` refuses and ``decodeTerm``
+    takes, ``0xf8 nn`` below 32, no ledger transaction decoder accepts
+    (``decodeBool``, ``decodeNull``, ``decodeData`` and the metadata decoder
+    read no other simple value), so everything refused here Haskell refuses
+    too. For every input both accept the body slice is the same bytes.
     """
     from vibe.cardano.binary.decoder import decode_full
 
@@ -212,13 +230,13 @@ def _shelley_tx_id(era_index: int, tx_bytes: bytes) -> bytes:
         n = d.decode_list_len_or_indef()
         if n == 0:
             d.fail("a transaction has a body")
-        raw = d.with_slice(lambda x: x.skip_term())[1]  # type: ignore[attr-defined]
+        raw = d.with_slice(lambda x: x.skip_well_formed())[1]  # type: ignore[attr-defined]
         if n is None:
             while not d.decode_break_or():
-                d.skip_term()  # type: ignore[attr-defined]
+                d.skip_well_formed()  # type: ignore[attr-defined]
         else:
             for _ in range(n - 1):
-                d.skip_term()  # type: ignore[attr-defined]
+                d.skip_well_formed()  # type: ignore[attr-defined]
         return raw
 
     version = ERA_PROT_VER_LOW[era_name(era_index)]
@@ -233,6 +251,9 @@ def _byron_payload_id(tag: int, payload: bytes) -> bytes:
     ``recoverVoteId`` hash the whole payload (``Byron/Ledger/Mempool.hs:272-282``).
     Haskell hashes the canonical re-encoding (``decodeByronGenTx``'s
     ``canonicalise``, Mempool.hs:346-363); this hashes the bytes as received.
+    The fields are skipped with ``decodeTerm``'s rules (``skip_term``): no
+    Byron decoder reads plutus ``Data``, so no Byron item Haskell accepts
+    carries a bignum over indefinite chunks.
     """
     if tag != 0:
         return _blake2b_256(payload)

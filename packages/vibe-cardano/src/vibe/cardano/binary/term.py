@@ -287,7 +287,10 @@ def decode_term(r: CborReader, build: bool = True) -> Term | None:
     (vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Decoder.hs:1708-1709),
     i.e. cborg ``Codec.CBOR.Term.decodeTerm``.
     """
-    # Each frame: [kind, remaining (None = indefinite), items, tag]
+    # Each frame: [kind, remaining (None = indefinite), items, tag]. An
+    # indefinite list or map keeps the parity of its item count in the tag
+    # slot (``_reduce`` flips it), so a map's dangling key is refused at the
+    # break in both modes, without a list in skip mode.
     stack: list[list] = []
     T = TokenType
     types = TOKEN_TYPES
@@ -332,11 +335,11 @@ def decode_term(r: CborReader, build: bool = True) -> Term | None:
             continue
         elif tt is T.LIST_LEN_INDEF:
             read()
-            stack.append([TermKind.LIST_I, None, [], None])
+            stack.append([TermKind.LIST_I, None, [], 0])
             continue
         elif tt is T.MAP_LEN_INDEF:
             read()
-            stack.append([TermKind.MAP_I, None, [], None])
+            stack.append([TermKind.MAP_I, None, [], 0])
             continue
         elif tt is T.INTEGER:
             v = r.decode_integer()
@@ -382,11 +385,14 @@ def decode_term(r: CborReader, build: bool = True) -> Term | None:
             dv = read().value
             term = Term(TermKind.DOUBLE, dv) if build else None
         elif tt is T.BREAK:
-            # A break is only legal where an indefinite container may end.
+            # A break is only legal where an indefinite container may end, and
+            # in a map only between entries: after a key, cborg's
+            # ``decodeMapIndefLen`` reads the value with ``decodeTerm``, which
+            # peeks the break and fails at it (Term.hs:197, 244-250).
             top = stack[-1] if stack else None
             if top is None or top[1] is not None:
                 r.fail("unexpected break")
-            if top[0] is TermKind.MAP_I and len(top[2]) % 2:
+            if top[3] and top[0] is TermKind.MAP_I:
                 r.fail("unexpected break")
             read()
             stack.pop()
@@ -419,6 +425,7 @@ def _reduce(stack: list[list], term: Term | None, build: bool) -> Term | None:
         if build:
             top[2].append(term)
         if top[1] is None:
+            top[3] ^= 1  # item-count parity of an indefinite list or map
             return None
         top[1] -= 1
         if top[1]:

@@ -526,8 +526,10 @@ class TFetchRequestVar:
     must not. :func:`acknowledge_fetch_request` therefore runs the take as a
     non-blocking transaction and, when it would ``retry``, awaits a wake-up:
     :meth:`write` (called by :func:`add_new_fetch_request` after its commit)
-    wakes the waiters, from any thread, and a short poll re-reads the control
-    message, which is not a variable we can watch. This changes when the
+    wakes the waiters, from any thread; a
+    :class:`~vibe.cardano.network.control_message.ControlMessageVar` wakes
+    them too when it is written (a plain control-message callable, which
+    cannot be watched, is re-read by a short poll). This changes when the
     client wakes, never what it reads.
 
     Haskell: ``type TFetchRequestVar m header`` and
@@ -574,27 +576,37 @@ class TFetchRequestVar:
             loop.call_soon_threadsafe(event.set)
 
     @contextlib.contextmanager
-    def waiter(self) -> Iterator[Callable[[float], Awaitable[None]]]:
+    def waiter(
+        self, control_message: object = None
+    ) -> Iterator[Callable[[float], Awaitable[None]]]:
         """Register for :meth:`notify` for the duration of the block.
 
         Registering *before* the transaction that finds the var empty means a
         write that commits in between still wakes the waiter. The yielded
         coroutine function waits for a wake-up or ``timeout`` seconds.
+
+        A ``control_message`` that can be watched (a
+        :class:`~vibe.cardano.network.control_message.ControlMessageVar`) wakes
+        the same waiter when it is written, and the wait then has no
+        timeout: the transaction reads both variables, as Haskell's
+        ``timeoutWithControlMessage`` does, and either change wakes it (m7.7.12d).
         """
         loop = asyncio.get_running_loop()
         event = asyncio.Event()
         entry = (loop, event)
+        watch = getattr(control_message, "watch", None)
         with self._lock:
             self._waiters.append(entry)
 
         async def wait(timeout: float) -> None:
             try:
-                await asyncio.wait_for(event.wait(), timeout)
+                await asyncio.wait_for(event.wait(), None if watch is not None else timeout)
             except TimeoutError:
                 pass
 
         try:
-            yield wait
+            with watch(loop, event) if watch is not None else contextlib.nullcontext():
+                yield wait
         finally:
             with self._lock:
                 self._waiters.remove(entry)
@@ -850,7 +862,8 @@ def add_new_fetch_request(
     return status
 
 
-#: How often a waiting client re-reads the control message (seconds).
+#: How often a waiting client re-reads a control message it cannot watch
+#: (seconds): a plain callable. A ``ControlMessageVar`` wakes it instead.
 CONTROL_MESSAGE_POLL: float = 0.05
 
 
@@ -864,7 +877,10 @@ async def acknowledge_fetch_request(
     ``timeoutWithControlMessage``: in one transaction, ``Terminate`` gives
     ``None`` (checked first, so it wins over a waiting request); ``Continue``
     and ``Quiesce`` fall through to taking the request; with no request the
-    transaction waits. A taken request is traced ``AcknowledgedFetchRequest``.
+    transaction waits, woken by a new request or, for a
+    :class:`~vibe.cardano.network.control_message.ControlMessageVar`, by a
+    new control message (another callable is re-read every
+    :data:`CONTROL_MESSAGE_POLL`). A taken request is traced ``AcknowledgedFetchRequest``.
     From here the request is the client's: the decision can no longer change
     it, and the in-flight state already counts it.
 
@@ -873,8 +889,11 @@ async def acknowledge_fetch_request(
     """
     from vibe.cardano.network.chainsync_client import ControlMessage
 
+    read_in_tx = getattr(control_message, "read", None)
+
     def stm(tx: Transaction) -> object:
-        if control_message() is ControlMessage.TERMINATE:
+        msg = read_in_tx(tx) if read_in_tx is not None else control_message()
+        if msg is ControlMessage.TERMINATE:
             return None
         try:
             return state_vars.request_var.take(tx)
@@ -882,7 +901,7 @@ async def acknowledge_fetch_request(
             return _EMPTY
 
     while True:
-        with state_vars.request_var.waiter() as wait:
+        with state_vars.request_var.waiter(control_message) as wait:
             result = atomically(stm)
             if result is not _EMPTY:
                 break

@@ -56,6 +56,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from vibe.cardano.core_types import Credential, TxIn, TxOut
+from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.credential import (
     key_hash_obj,
     script_hash_obj,
@@ -71,6 +72,7 @@ __all__ = [
     "compact_value_fields",
     "enc_babbage_tx_out",
     "enc_compact_tx_out",
+    "enc_tx_out_cbor",
     "from_compact_multi_asset",
     "mk_tx_out",
     "pack_tx_in",
@@ -360,6 +362,25 @@ class CompactTxOut:
         u.tag()
         return u.var_len(_WORD64_BITS, "Word64")
 
+    def value(self, era: TxOutEra = TxOutEra.CONWAY) -> tuple[int, dict[bytes, dict[bytes, int]]]:
+        """``fromCompact`` of the output's value: the lovelace and the multi-asset map.
+
+        Before Mary the value is a ``CompactForm Coin`` (no assets). The
+        ``AddrHash28`` forms (tags 2, 3) are ada-only. A multi-asset
+        ``CompactValue`` is read back by :func:`from_compact_multi_asset`
+        (Haskell's ``from``, Mary/Value.hs:763-830).
+        """
+        if self.tag in (2, 3) or era < TxOutEra.MARY:
+            return self.coin(), {}
+        u = Unpacker(self.packed)
+        u.tag()
+        u.short_bytes()
+        if u.tag() == 0:
+            return u.var_len(_WORD64_BITS, "Word64"), {}
+        c = u.var_len(_WORD64_BITS, "Word64")
+        n = u.var_len(_WORD32_BITS, "Word32")
+        return c, from_compact_multi_asset(n, u.short_bytes())
+
     def staking_credential(self) -> Credential | None:
         """The staking credential if the address is a base address (``StakeRefBase``).
 
@@ -416,24 +437,6 @@ class CompactTxOut:
         if d == 1:
             return DatumHash(u.raw(_HASH32))
         return InlineDatum(u.short_bytes())
-
-    def value(self) -> tuple[int, dict[bytes, dict[bytes, int]]]:
-        """``fromCompact`` of the output's ``CompactForm Value``: the coin and the multi-asset.
-
-        Tags 2 and 3 are ada only (``TxOut_AddrHash28_AdaOnly``); the others hold a
-        ``CompactValue`` (:func:`from_compact_value`, ``from``, Mary/Value.hs:763-830).
-        """
-        u = Unpacker(self.packed)
-        tag = u.tag()
-        if tag in (2, 3):
-            return self.coin(), {}
-        u.short_bytes()
-        vtag = u.tag()
-        coin = u.var_len(_WORD64_BITS, "Word64")
-        if vtag == 0:
-            return coin, {}
-        n = u.var_len(_WORD32_BITS, "Word32")
-        return coin, from_compact_multi_asset(n, u.short_bytes())
 
     def data_hash(self) -> bytes | None:
         """``dataHashTxOutL``: the datum hash, ``None`` for no datum or an inline one."""
@@ -642,14 +645,18 @@ def compact_multi_asset_rep(multi_asset: Mapping[bytes, Mapping[bytes, int]]) ->
 def from_compact_multi_asset(n: int, rep: bytes) -> dict[bytes, dict[bytes, int]]:
     """``from (CompactValueMultiAsset c numAssets rep)``'s multi-asset (Mary/Value.hs:763-830).
 
-    The inverse of :func:`compact_multi_asset_rep`: triple ``i`` is the quantity at byte
-    ``8i`` (``Word64``), the policy-id offset at ``8n + 2i`` and the asset-name offset at
-    ``10n + 2i`` (``Word16``), native byte order. A policy id is the 28 bytes at its
-    offset; an asset name runs from its offset to the next distinct one in triple order,
-    the last to the end of ``rep`` (``assetLens``). ``valueFromList`` adds the triples
-    up; a well-formed rep (the only kind ``to`` writes) names each asset once.
+    The inverse of :func:`compact_multi_asset_rep`. For each index ``i < n``: the
+    quantity (``Word64`` at ``8i``), the policy-id offset (``Word16`` at ``8n + 2i``)
+    and the asset-name offset (``Word16`` at ``10n + 2i``), native (little-endian)
+    order. A policy id is the 28 bytes at its offset; an asset name runs from its
+    offset to the next distinct offset in first-occurrence order (``nubOrd``), the
+    last one to the end of the rep, as ``Word16`` differences (``assetLens``, so a
+    length wraps as Haskell's does). ``valueFromList`` then sums repeated assets and
+    drops zero quantities and empty policies (``insertMultiAsset (+)``, :855-892,
+    934-938). A well-formed rep (the only kind ``to`` writes) names each asset once.
     """
-    triples = [
+    end = len(rep) & 0xFFFF  # fromIntegral (SBS.length rep) :: Word16
+    raw = [
         (
             int.from_bytes(rep[8 * n + 2 * i : 8 * n + 2 * i + 2], "little"),
             int.from_bytes(rep[10 * n + 2 * i : 10 * n + 2 * i + 2], "little"),
@@ -657,18 +664,126 @@ def from_compact_multi_asset(n: int, rep: bytes) -> dict[bytes, dict[bytes, int]
         )
         for i in range(n)
     ]
-    ixs: list[int] = []
-    for _, a, _ in triples:  # nubOrd: first occurrences, in order
-        if a not in ixs:
-            ixs.append(a)
-    lens = {a: b - a for a, b in zip(ixs, [*ixs[1:], len(rep)], strict=True)}
+    ixs = list(dict.fromkeys(a for _, a, _ in raw))
+    lens = {a: (b - a) & 0xFFFF for a, b in zip(ixs, [*ixs[1:], end], strict=True)}
     out: dict[bytes, dict[bytes, int]] = {}
-    for p, a, q in triples:
+    for p, a, q in raw:
         pid = rep[p : p + _HASH28]
         name = rep[a : a + lens[a]]
         assets = out.setdefault(pid, {})
-        assets[name] = assets.get(name, 0) + q
+        total = assets.get(name, 0) + q
+        if total:
+            assets[name] = total
+        else:
+            assets.pop(name, None)
+        if not assets:
+            del out[pid]
     return out
+
+
+def _enc_value(e: Enc, coin: int, multi_asset: Mapping[bytes, Mapping[bytes, int]]) -> None:
+    """``EncCBOR MaryValue`` (Mary/Value.hs:354-362): the coin alone, else ``[coin, multiAsset]``.
+
+    ``MultiAsset`` is the ``Map PolicyID (Map AssetName Integer)`` codec
+    (``encodeMap``, keys ascending; ``AssetName`` orders as its bytes).
+    """
+    if not multi_asset:
+        e.integer(coin)
+        return
+    e.list_len(2)
+    e.integer(coin)
+    e.map_(
+        multi_asset,
+        lambda e, pid: e.bytes_(pid),
+        lambda e, assets: e.map_(assets, lambda e, n: e.bytes_(n), lambda e, q: e.integer(q)),
+    )
+
+
+def _enc_datum(e: Enc, datum: object) -> None:
+    """``EncCBOR (Datum era)`` (Plutus/Data.hs:297-301): ``[0, hash]`` or ``[1, #6.24(bytes)]``.
+
+    ``Datum d`` is ``EncCBOR BinaryData``: ``encodeTag 24 <> encCBOR sbs`` (Data.hs:217-218).
+    """
+    e.list_len(2)
+    if isinstance(datum, DatumHash):
+        e.word(0)
+        e.bytes_(datum.data_hash)
+    else:
+        assert isinstance(datum, InlineDatum)
+        e.word(1)
+        e.tag(24)
+        e.bytes_(datum.binary_data)
+
+
+def _script_bytes(script: NativeScript | PlutusScript) -> bytes:
+    """``toCBOR (AlonzoScript era)`` (Alonzo/Scripts.hs:709-726): ``[0, timelock]`` or ``[lang, bytes]``.
+
+    ``Timelock`` is ``MemoBytes``, written as its original bytes; a Plutus
+    script's tag is its language plus one (V1 1, V2 2, V3 3).
+    """
+    e = Enc(0)
+    e.list_len(2)
+    if isinstance(script, NativeScript):
+        e.word(0)
+        e.raw(script.script_bytes)
+    else:
+        e.word(script.language + 1)
+        e.bytes_(script.script_bytes)
+    return e.result()
+
+
+def enc_tx_out_cbor(e: Enc, out: CompactTxOut, era: TxOutEra) -> None:
+    """``EncCBOR`` of the era's ``TxOut`` from its compact form (the UTxO query results).
+
+    * ``ShelleyTxOut`` (Shelley/TxOut.hs:153-157) and ``AlonzoTxOut``
+      (Alonzo/TxOut.hs:378-388): ``[addr, value]``, or ``[addr, value, dataHash]``
+      for the ``TxOutCompactDH`` forms (tags 1 and 3);
+    * ``BabbageTxOut`` (Babbage/TxOut.hs:514-519): tags 0-3 as Alonzo, tags 4 and 5
+      ``encodeTxOut`` (:594-608): a map ``{0: addr, 1: value, 2: datum, 3:
+      #6.24(script)}`` without the datum when it is ``NoDatum`` and without the
+      script when there is none (``Keyed``, a definite map of the present keys).
+
+    The address is ``encCBOR CompactAddr`` (its bytes), the value
+    ``encCBOR (CompactForm Coin)`` (a ``Word64``) before Mary and ``EncCBOR
+    MaryValue`` of ``fromCompact`` from Mary on (:func:`_enc_value`).
+    """
+    tag = out.tag
+    addr = out.compact_addr()
+    coin, multi_asset = out.value(era)
+
+    def value(e: Enc) -> None:
+        if era < TxOutEra.MARY:
+            e.word(coin)
+        else:
+            _enc_value(e, coin, multi_asset)
+
+    if tag in (0, 2):
+        e.list_len(2)
+        e.bytes_(addr)
+        value(e)
+        return
+    if tag in (1, 3):
+        datum = out.datum()
+        assert isinstance(datum, DatumHash)
+        e.list_len(3)
+        e.bytes_(addr)
+        value(e)
+        e.bytes_(datum.data_hash)
+        return
+    datum = out.datum()
+    script = out.reference_script()
+    e.map_len(2 + (datum is not NO_DATUM) + (script is not None))
+    e.word(0)
+    e.bytes_(addr)
+    e.word(1)
+    value(e)
+    if datum is not NO_DATUM:
+        e.word(2)
+        _enc_datum(e, datum)
+    if script is not None:
+        e.word(3)
+        e.tag(24)
+        e.bytes_(_script_bytes(script))
 
 
 # ---------------------------------------------------------------------------

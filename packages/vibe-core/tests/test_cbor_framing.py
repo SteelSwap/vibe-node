@@ -32,11 +32,9 @@ GOLDEN_N2N = (
     / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano"
     / "CardanoNodeToNodeVersion2"
 )
-GOLDENS = sorted(p for p in GOLDEN_N2N.glob("*") if p.is_file()) if GOLDEN_N2N.is_dir() else []
-
-needs_goldens = pytest.mark.skipif(
-    not GOLDENS, reason="vendor/ouroboros-consensus not checked out"
-)
+# iterdir, not glob: a missing directory fails the collection instead of
+# giving an empty, silently skipped parameter list (the m7.0.15b skip audit).
+GOLDENS = sorted(p for p in GOLDEN_N2N.iterdir() if p.is_file())
 
 
 def _scan_once(data: bytes) -> int | None:
@@ -130,7 +128,6 @@ def test_rfc8949_appendix_f_not_well_formed_raises(name: str, hexs: str) -> None
         _scan_once(bytes.fromhex(hexs))
 
 
-@needs_goldens
 @pytest.mark.parametrize("path", GOLDENS, ids=lambda p: p.name)
 def test_haskell_n2n_golden_is_one_item(path: Path) -> None:
     """A Haskell-encoded block, header, tx or tx id frames as exactly one item."""
@@ -141,7 +138,6 @@ def test_haskell_n2n_golden_is_one_item(path: Path) -> None:
     assert _scan_once(data + other) == len(data)
 
 
-@needs_goldens
 @pytest.mark.parametrize("chunk", [1, 7, 12288])
 def test_haskell_goldens_scanned_incrementally(chunk: int) -> None:
     """Fed in SDU-sized pieces, the scanner finds the same boundary, resuming each time."""

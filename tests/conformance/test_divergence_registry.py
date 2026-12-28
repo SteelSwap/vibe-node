@@ -243,13 +243,18 @@ def test_pending_evidence_fails_under_require_oracles(pytester, registry) -> Non
     result.assert_outcomes(failed=1)
 
 
-def test_pending_evidence_runs_once_frozen(pytester, registry) -> None:
-    """The helper returns the path; the marker fails, so the stale mark is deleted."""
+def test_pending_evidence_fails_once_frozen(pytester, registry) -> None:
+    """Both the helper and the marker fail once the file exists (m7.0.15b).
+
+    A dormant ``require_frozen`` would turn a later deletion of the file back
+    into a pending skip, so the freezing PR must replace it with a direct read.
+    """
     pytester.makepyfile(test_pending=PENDING)
     pytester.path.joinpath("vectors.jsonl").write_text("{}\n")
     result = _run(pytester, "test_pending.py::test_helper", "test_pending.py::test_marked")
-    result.assert_outcomes(passed=1, errors=1)
+    result.assert_outcomes(failed=1, errors=1)
     result.stdout.fnmatch_lines(["*vectors.jsonl is committed, so this test must run*"])
+    result.stdout.fnmatch_lines(["*require_frozen: vectors.jsonl is committed, so read it*"])
 
 
 def test_pending_evidence_marker_needs_a_reason(pytester, registry) -> None:
@@ -310,6 +315,54 @@ def test_require_oracles_fails_module_level_skip(pytester, registry) -> None:
     result.assert_outcomes(errors=1)
     result.stdout.fnmatch_lines(["*module skipped at collection time*no_such_oracle_mod*"])
     _run(pytester, "test_mod.py").assert_outcomes(skipped=1)
+
+
+MODULE_SKIP = """
+import pytest
+
+pytestmark = {mark}
+
+pytest.skip("vectors not present", allow_module_level=True)
+
+def test_never_collected():
+    pass
+"""
+
+
+@pytest.mark.parametrize(
+    "mark",
+    ["pytest.mark.golden", "[pytest.mark.conformance, pytest.mark.slow]", "pytest.mark.golden()"],
+)
+def test_frozen_module_skipped_at_collection_fails_without_any_flag(
+    pytester, registry, mark
+) -> None:
+    """A frozen-evidence module that skips at import fails in every run (m7.0.15b)."""
+    pytester.makepyfile(test_mod=MODULE_SKIP.format(mark=mark))
+    result = _run(pytester, "test_mod.py")
+    result.assert_outcomes(errors=1)
+    result.stdout.fnmatch_lines(["*module was skipped at collection time*vectors not present*"])
+
+
+@pytest.mark.parametrize(
+    "mark", ["pytest.mark.unit", "[pytest.mark.golden, pytest.mark.oracle]", "pytest.mark.devnet"]
+)
+def test_other_module_skips_at_collection_stay_skips(pytester, registry, mark) -> None:
+    """Unmarked and live-oracle modules may still skip at import (``--require-oracles`` aside)."""
+    pytester.makepyfile(test_mod=MODULE_SKIP.format(mark=mark))
+    _run(pytester, "test_mod.py").assert_outcomes(skipped=1)
+
+
+def test_module_markers_reads_pytestmark_from_the_source(tmp_path) -> None:
+    from vibe.tools.conformance.divergences import module_markers
+
+    f = tmp_path / "test_x.py"
+    f.write_text(
+        "import pytest\nX = pytest.mark.golden\n"
+        "pytestmark: list = [pytest.mark.conformance, pytest.mark.skipif(True, reason='r')]\n"
+    )
+    assert module_markers(f) == {"conformance", "skipif"}
+    f.write_text("this is not python (")
+    assert module_markers(f) == frozenset()
 
 
 @pytest.mark.parametrize(

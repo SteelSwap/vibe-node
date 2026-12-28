@@ -95,6 +95,11 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "Tx",
     ): _LEDGER_DB_TEST_TX,
     (
+        "packages/vibe-cardano/tests/storage/ledger_db_v2/test_snapshot_policy.py",
+        "vibe.cardano.testing.ledger_db_test_block",
+        "Tx",
+    ): _LEDGER_DB_TEST_TX,
+    (
         "packages/vibe-cardano/src/vibe/cardano/storage/ledger_db/v2/forker.py",
         "vibe.cardano.storage.ledger_db.api",
         "TxOut",

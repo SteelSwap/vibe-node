@@ -3601,6 +3601,28 @@ the number of delegators.
   test uses Haskell's elsewhere). Mutants (pulse size + 1, `eta = 1`, owners not
   excluded, the circulation + 1) each fail a test. The test is gated on
   `VIBE_PREVIEW_SNAPSHOT_A`, and checks its SHA-256 against the preview-replay meta.
+* Previous against current parameters (M7.4.15b, the milestones S0/S4 held row):
+  `startStep` reads `pr = es ^. prevPParamsEpochStateL` (`PulsingReward.hs:120`): `rho`
+  (`:121-124`), `tau` (`:140`), `a0` and `nOpt` through `mkPoolRewardInfo pr`
+  (`:144-151`, `Rewards.hs:382-384`) and the protocol version (`:180`, `:189`, `:203`). Until
+  now every frozen Haskell state had equal `prevPParams` and `curPParams`, so reading the
+  current ones passed every Haskell vector. Two tick mutations
+  (`epoch_boundary_mutations`, `prev-pparams` and `cur-pparams`) put rho 1/5, tau 1/4,
+  a0 3/10, nOpt 2 and protocol version 9.0 (the devnet has 1/10, 1/10, 0, 100, 10.0)
+  into one of the two fields of `devnet-conway`'s state at 1349 (26 blocks made the
+  epoch before). The e7 ledger oracle
+  (`sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c`) ticks
+  them to 1401, where RUPD starts the pulser, and `prev-pparams` also to 1900, across the
+  boundary, where EPOCH sets `prevPParams` to `curPParams` (Conway `Epoch.hs:328`).
+  Haskell's own answers tell the readings apart: with the edit in `prevPParams`
+  `deltaR1` doubles (1,976,883,598,132 against 988,441,799,066) and `deltaT1`, the
+  pool reward info and `rewProtocolVersion` change; with it in `curPParams` the
+  `Pulsing` update is the unedited state's, byte for byte. vibe's TICK gives Haskell's
+  whole `NewEpochState` byte for byte on all three (`conway/test_tick_vectors.py`), and
+  the mutants reading the current parameters, the whole record and `rho`, `tau`, `a0`,
+  `nOpt` and the protocol version one at a time, each fail both 1401 cases (the whole
+  one is pinned in the suite: `test_reading_the_current_parameters_misses_haskells_pulser`).
+  Completing the update reads no parameters (`completeRupd`, `:242-280`).
 
 **Not wired.** Nothing on the live path calls RUPD, NEWEPOCH or the pulser (the C2
 cutover). **Cleanup.** `apply_pending_rewards` (`ledger/shelley_delegation.py`) had no
@@ -3810,8 +3832,10 @@ files byte for byte at each end: the whole `NewEpochState` after HARDFORK, the V
 hash counts of `oldPopulateVRFKeyHashes` included (`test_preview_replay.py`, "The PV 10
 to 11 hard fork"). Mutants that skip HARDFORK's PV 11 update, never run HARDFORK, or
 make ENACT ignore the hard fork each fail it. Haskell's state there is after the first
-(empty) block of epoch 4; the oracle's tick-only freeze of the boundaries waits on a
-pinned e7 image where the run is. A Mithril or preview replay across the PV 10 to 11
+(empty) block of epoch 4. The tick alone is frozen too: the pinned amd64 e7 oracle ticked
+each boundary's `before` snapshot to the boundary's first slot (`hardfork_pv11_vectors
+--freeze`), and vibe's `applyTick` gives Haskell's whole post `NewEpochState` and pool
+distribution on both (`test_hardfork_pv11_devnet.py`; the three mutants each fail one). A Mithril or preview replay across the PV 10 to 11
 boundary is M7.4.22's and M7.4.19's (rows in the milestones held-off table).
 
 ### TICK, TICKF and the forecast (m7.4.24)
@@ -3854,7 +3878,8 @@ and `conway/test_tick_vectors.py` (29):
   key, union); solidify before and at the point; `determineRewardTiming` and every RUPD
   branch; TICK's order, environment and event wrapping with stand-in sub-rules; TICKF
   inside the epoch, at the boundary, two epochs ahead, and with an unsolidified update.
-* The 11.2.4 ledger oracle (pinned image `sha256:04ad95cf...`), with the devnet's HFC
+* The 11.2.4 ledger oracle (pinned image `sha256:04ad95cf...`; the tick record
+  re-frozen with `sha256:47a3d1a8...` in M7.4.15b, below), with the devnet's HFC
   `EpochInfo` built from the genesis files (`summarize` at the state's tip, as the
   oracle's is): nine ticks at chosen slots (`vibe.tools.oracle.tick_vectors`, frozen in
   `tests/conformance/vectors/ledger/tick/`: inside the epoch, the last slot before the
@@ -3876,6 +3901,11 @@ and `conway/test_tick_vectors.py` (29):
 
 Since M7.4.15b the pulsing RUPD is `TICK.rupd`, and six reward-window ticks (devnet to
 1401, 1450 and 1499; `chain-e1` to 901, 950 and 999) compare `nesRu` byte for byte.
+Three more (M7.4.15b) tick `devnet-conway` with previous and current parameters that
+differ (`prev-pparams` to 1401 and 1900, `cur-pparams` to 1401; section "The reward
+pulser"). With them the tick record was re-frozen with the e7 image
+(`sha256:47a3d1a8...`); its `--check` first reproduced the 15 earlier cases of the e3
+image byte for byte, so none of their files changed.
 
 **Preview `EpochInfo` (wave V verification).** `test_epoch_info_preview.py` builds the
 `EpochInfo` from `infra/preview-deploy/haskell-preview/config` with the era transitions of
@@ -3932,6 +3962,9 @@ cardano-ledger-api `State/Query.hs:830-838`). The card's wording names
 distribution, so Haskell's own `futureForecast` does not equal it either (the forecast's
 sigmas sum to 1, and on these devnets the active stake is about half the circulation).
 The item is read as the post-boundary pool distribution and checked as that.
+`GetStakeDistribution2` itself is now checked against Haskell's `poolsByTotalStakeFraction`
+by M7.4.20b (VNODE-695): see "GetStakeDistribution2 (M7.4.20b)" under
+[Ledger state queries](#ledger-state-queries-m7420).
 
 `test_kernel_ledger_view_vectors.py::test_future_forecast_in_the_next_epoch_is_haskells_post_boundary_pool_distr`
 runs consensus's `ledgerViewForecastAt` under the HFC-completed Conway config
@@ -4073,6 +4106,8 @@ flowchart LR
     LSQ["LocalStateQuery<br/>(answerPureBlockQuery)"] --> Q["ledger.api.state_query<br/>query_*"]
     Q --> NES["NewEpochState"]
     Q --> W["eras.shelley.api.wallet<br/>get_non_myopic_member_rewards"]
+    LSQ --> W2["eras.shelley.api.wallet<br/>pools_by_total_stake_fraction<br/>(GetStakeDistribution2, M7.4.20b)"]
+    W2 --> NES
     W --> PR["eras.shelley.pool_rank<br/>percentile', getTopRankedPools,<br/>calcNonMyopicMemberReward"]
     Q --> C["ledger.api.query_codec<br/>QUERY_RESULT_CODECS"]
 ```
@@ -4094,6 +4129,7 @@ flowchart LR
 | `querySetSnapshotStakePoolDistr` :830-838 | `set_snapshot_stake_pool_distr` | `nesPd`, no BLS key before Dijkstra |
 | `queryNonMyopicMemberRewards` :854-861; `Wallet.hs:217-267` | `non_myopic_member_rewards` | the current snapshot from the instant stake, `NonMyopic`, `circulation` |
 | `Query/Account.hs:20-51` | `accounts_deposits`, `drep_delegatees` | accounts |
+| `Wallet.hs:185-202` (`poolsByTotalStakeFraction`), `:205-209` (`getTotalStake`); M7.4.20b | `wallet.pools_by_total_stake_fraction`, `wallet.get_total_stake` (not `query_*`: consensus calls the Wallet function directly, `Shelley/Ledger/Query.hs:448-449`) | the current snapshot from the instant stake, `circulation` at `maxLovelaceSupply` |
 
 **Floating point.** The ranking keeps PoolRank's types: `LogWeight` is `Float`, rounded
 after every operation (`_f32`), and the rest is `Double`. `sum` is a left fold from 0.
@@ -4155,14 +4191,45 @@ rounding `x - m` to `Float` in `normalize` (no vector moves the chosen sample
 position). `percentile`'s `fx > p` against `>=` is untested: it needs a CDF partial sum
 of exactly 0.5.
 
+**GetStakeDistribution2 (M7.4.20b).** Consensus answers it with
+`poolsByTotalStakeFraction globals st` (`Shelley/Ledger/Query.hs:448-449`), not a
+`Query.hs` function. It is `calculatePoolDistr` of the current snapshot (the instant
+stake resolved against the accounts and the registered pools), with each pool's
+`individualPoolStake` multiplied by `stakeRatio = unCoin (unNonZero totalActiveStake) %?
+totalStake`. `totalStake` is `getTotalStake`, the `circulation` at `maxLovelaceSupply`,
+and `%?` is 0 when the denominator is 0 (`BaseTypes/NonZero.hs:150-153`).
+`individualTotalPoolStake`, the VRF and BLS keys and `pdTotalActiveStake` keep their
+active-stake values. `eras/shelley/api/wallet.py` ports both functions with exact
+`Fraction` arithmetic. The query-vectors exporter calls
+`Cardano.Ledger.Shelley.API.Wallet.poolsByTotalStakeFraction` (cardano-ledger-shelley
+1.20.0.1) with `maxLovelaceSupply` as an argument. 201 more requests run on 70 states:
+every state at the default supply, and the 30 non-myopic states plus three aimed ones at
+supplies that put the total stake at 0, 1, the active stake and -1. The aimed states
+are: no instant stake at all (the `nonZeroOr` 1 total); pools whose delegators have no
+stake; stake delegated to an unregistered pool; and instant stake of an unregistered
+credential. A negative total needs reserves above the supply, so no chain can reach it,
+but Haskell answers it and vibe agrees. All 201 answers equal vibe's byte for byte.
+`test_query_vectors.py` also compares them by value. Five answers carry a total active
+stake above `2^64`, which `EncCBOR Coin` writes as a bignum and `DecCBOR Coin`
+(`decodeWord64`, `Coin.hs:108-112`) refuses, in Haskell as in vibe; those are compared
+by their bytes only. Four mutants fail: no rescaling, rescaling `individualTotalPoolStake`
+too, the inverted ratio, and a zero total read as 1. The re-freeze ran in the same
+`deps` image (the ID `query.meta.json` already recorded), and all 1,392 earlier
+answers, the 67 earlier states and the 163 `percentile'` answers came back byte for
+byte. The N2C side, the `GetStakeDistribution2` result codec at the era's
+`eraProtVerLow`, is already in `consensus/shelley/query_result.py`. For Conway that
+version is 9, where rationals are tag 30 as at 11, so the bytes are the same. Routing
+the query to this function is the LSQ dispatch, M7.8.13: every Shelley-era block query
+fails closed there until 8.13.
+
 **Open.**
 
 | Item | Owner |
 |---|---|
 | `queryGovState`, `queryConstitution(Hash)`, `queryDRepStakeDistr`, `querySPOStakeDistr`, `queryRegisteredDRepStakeDistr`, `queryCommitteeMembersState`, `queryProposals` and `queryRatifyState` need a typed gov state. A state decoded from a snapshot holds it undecoded, or with a store as a `StoredPulserGovState` (gap entry "the Shelley genesis keeps its own parameter record", item 2). *Done in M7.4.3 (wave X):* the queries read the typed view (`typed_conway_gov_state`) and answer on a decoded or store-loaded state as on the typed one (`test_query_vectors.py::test_queries_on_a_decoded_state`, `test_stored_gov_state_view.py::test_the_gov_queries_on_a_store_loaded_state`). | Done (M7.4.3, VNODE-491) |
 | `GetNonMyopicMemberRewards` end to end over LSQ on the devnet. The function itself is checked against Haskell's (vectors above). | S8a (M7.8.12, M7.8.13) |
-| The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe `ToJSON` | S8a (Elder, 2026-12-25); the divergence register names `m7.8.13-lsq-shelley-results` |
-| Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`. | M7.4.20b (VNODE-695; Elder, 2026-12-25) |
+| ~~The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe `ToJSON`~~ Done in m7.8.13b: `ledger.api.query_json` prints all 24 Conway files byte for byte (the Dijkstra ones stay on the upgrade track) | S8a (M7.8.13b) |
+| Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`. *`GetStakeDistribution2` done in M7.4.20b* (above): `poolsByTotalStakeFraction` against Haskell's, byte for byte. `GetStakePools`, `GetRewardInfoPools` and `GetRewardProvenance` stay held. | M7.4.20b (VNODE-695; Elder, 2026-12-25) |
 | `queryRatifyState`, and `queryCommitteeMembersState` whenever it needs the next committee, must finish a still-pulsing pulser, which runs RATIFY. *Done in M7.4.16b:* every pulser carries `rules.ratify.ratify_transition`, so both finish it as Haskell does; the stake queries still never force RATIFY. | Done (M7.4.16b, VNODE-662) |
 
 ### Genesis initial state (m7.4.18)
@@ -4625,7 +4692,10 @@ Evidence, all against the Haskell node (cardano-node 11.2.4, cardano-ledger 8af7
   unextended epoch info, and Haskell rejects it with `CollectErrors [BadTranslation
   (TimeTranslationPastHorizon _)]`. vibe gives that failure when it is given the epoch
   info Haskell's ledger has (the devnet HFC `Summary`, horizon slot 2000); its bytes
-  carry Haskell's `show` of the exception and wait on M7.8.10. The gate sink once had a
+  carry Haskell's `show` of the exception and wait on M7.8.10. Since M7.4.21 the byte
+  test runs on all 23, and this case's two (PV 10 and 11) are strict xfails in the
+  ledger-tx divergence registry on M7.8.10 (`encode_conway_context_error`), not an inline
+  exclusion. The gate sink once had a
   fixed epoch info with no horizon and would have accepted this transaction (a harness
   gap, not a rule gap). *Fixed in wave V (M7.4.21):* `txdiff.devnet_globals` now builds
   the HFC summary's epoch info (`devnet_summary`, equal to Haskell's `devnet-1349`
@@ -4654,9 +4724,12 @@ the mempool's `txMeasurePhase1` refuses a transaction over `maxTxSize` or
 645-656), and the oracle's `apply_tx` runs it. The block path can: three block-path
 cases (`utxo_order_cases.BLOCK_TAIL_CASES`, block 2 of the 11.2.4 transaction chain with
 its PlutusV3 transaction failing two neighbouring checks; vibe reports both failures of
-each pair, `test_block_tail_cases_fail_both_checks_of_their_pair`) wait to be frozen
-through `bbody_cases` with the pinned e7 image, so m7.4.6 is back to merged (held-off
-row, M7.4.6). `InputSetEmptyUTxO`'s evidence is the Shelley unit-test transcription; a
+each pair, `test_block_tail_cases_fail_both_checks_of_their_pair`) are frozen through
+`bbody_cases` with the pinned amd64 e7 image (2026-12-27). Haskell rejects each with both
+failures of its pair, the later check listed first (on the block path UTXO's failures
+come last check first: `BadInputsUTxO`, its first check, follows both in the
+ex-units/collateral case); vibe gives the same list, text and payloads on all three, and
+each of the three order mutants fails its case, so m7.4.6 is verified. `InputSetEmptyUTxO`'s evidence is the Shelley unit-test transcription; a
 block-level oracle case (an input-less transaction through `applyBlock`) waits on the
 signing path (M7.0.11 part b, VNODE-712). The `OutsideForecast` rows' expected values are
 transcribed from `unsafeLinearExtendEpochInfo`, not oracle answers. Library only: the
@@ -4671,7 +4744,7 @@ UTxO, deposit pot, fee pot and donation are updated by UTXO after it
 
 ```mermaid
 flowchart TB
-    U["UTXO: conwayUtxoTransition<br/>(conway/rules/utxo.py)"] --> V["babbageUtxoValidation<br/>(m7.4.6, held off)"]
+    U["UTXO: conwayUtxoTransition<br/>(conway/rules/utxo.py)"] --> V["babbageUtxoValidation<br/>(m7.4.6)"]
     V --> S["UTXOS: utxosTransition<br/>(conway/rules/utxos.py)"]
     S -->|IsValid True| E["expectScriptsToPass<br/>collect ?!: CollectErrors<br/>when2Phase: scripts must pass"]
     S -->|IsValid False| I["babbageEvalScriptsTxInvalid<br/>collect ?!: CollectErrors<br/>when2Phase: scripts must fail"]
@@ -4872,7 +4945,7 @@ The checks it composes live in the era that defines them, as in Haskell:
 | `eras.shelley.rules.utxow` | Shelley/Rules/Utxow.hs:377-454 | failed native scripts, missing scripts, `validateVerifiedWits` (vkey and bootstrap signatures), `validateNeededWitnesses`, `validateMetadata` |
 | `eras.alonzo.rules.utxow` | Alonzo/Rules/Utxow.hs:222-298 | `missingRequiredDatums`, `hasExactSetOfRedeemers`, `checkScriptIntegrityHash` |
 | `eras.babbage.rules.utxow` | Babbage/Rules/Utxow.hs:208-406 | `babbageMissingScripts`, `validateFailedBabbageScripts`, well-formed scripts, the transition |
-| `eras.alonzo.tx_wits` | WitVKey.hs:71-80, Bootstrap.hs:115-116 | the witness set's fields with Haskell's `Set` order |
+| `eras.alonzo.tx_wits` | WitVKey.hs:71-80, Bootstrap.hs:115-116 | the witness set's fields with Haskell's `Set` order; its records read as `decodeRecordNamed` reads them, definite or indefinite ([gap](../../specs/gaps/serialization.md#serialization-the-witness-records-vibe-re-reads-after-the-decoder-take-an-indefinite-array-as-haskells-record-decoders-do)) |
 | `eras.alonzo.tx_aux_data` | Alonzo/TxAuxData.hs:362-515 | `validateAlonzoTxAuxData` |
 | `eras.babbage.utxo` | Babbage/UTxO.hs:74-166 | scripts provided (reference scripts first), supplemental datums |
 | `eras.conway.utxo` | Conway/UTxO.hs:62-194 | scripts needed, witnesses needed (inputs, collateral, certificates, pool owners, withdrawals, required signers, voters) |
@@ -4883,7 +4956,7 @@ flowchart TB
     A[failed native scripts] --> B["missing / extraneous scripts<br/>(reference scripts count)"] --> C[required datums]
     C --> D[exact set of redeemers] --> E["vkey and bootstrap signatures<br/>(static)"]
     E --> F[needed witnesses] --> G["metadata<br/>(static)"] --> H["well-formed scripts<br/>(static)"]
-    H --> I["script integrity hash<br/>(PV 11 informative)"] --> J["UTXO sub-rule<br/>(m7.4.9a)"]
+    H --> I["script integrity hash<br/>(PV 11 informative)"] --> J["UTXO sub-rule<br/>(Conway UTXO)"]
 ```
 
 Every check runs and its failures accumulate (`validateTrans`); the three marked static
@@ -4891,21 +4964,29 @@ run under `lblStatic`, so a validation policy that skips static checks (the memp
 re-application) skips them. Each failure is lifted with `shelleyTo`/`alonzoTo`/
 `babbageToConwayUtxowPredFailure` (Utxow.hs:289-327); the MIR failure has no Conway
 constructor and raises, as Haskell's `error "Impossible"` does. The UTXO sub-rule is
-found when called: m7.4.9a builds it, so on this branch the rule raises
-`NotImplementedError` unless a test supplies one (`UTXOW.sub_rule`). Nothing on the live
-path calls the rule yet; the live mempool still fails closed until M7.8.9.
+Conway's UTXO (`utxo_rule()`, `trans @(EraRule "UTXO" era)` at Babbage/Rules/Utxow.hs:406),
+found when called. Nothing on the live path calls the rule yet; the live mempool still
+fails closed until M7.8.9.
 
-Evidence (`packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxow.py`): every
-transaction of the frozen apply_tx corpus that the 11.2.4 ledger judged (413 of 500,
-the UTxO threaded from the mempool start through the accepted ones) yields exactly the
-frozen `ConwayUtxowFailure` items, other than the UTXO sub-rule's, in order and byte for
-byte: the 70 rejections of `bad_signature`, `missing_witness` and `wrong_signer`, and
-none for the rest. The frozen mutation corpus agrees the same way for every mutant the
-ledger judged (`InvalidWitnessesUTXOW` of an altered body, `MissingVKeyWitnessesUTXOW`
-of an added pool registration, `MissingTxBodyMetadataHash`, `PPViewHashesDontMatch`,
-`ExtraRedeemers` of an out-of-range redeemer). The other constructors are checked
+Evidence (`packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxow.py`). UTXOW
+runs as LEDGER runs it (Conway/Rules/Ledger.hs:439-451): `UtxoEnv slot pp certState` with
+the certificate state before CERTS, the `UTxOState` (without the proposals GOV puts into
+it, Ledger.hs:433-435, which no UTXOW, UTXO or UTXOS check reads), and the `AlonzoStAnnTx` of
+`mkStAnnTx` (`conway_mk_st_ann_tx`, Alonzo.hs:127-170), with the devnet `Globals`, on the
+library MEMPOOL's state threaded from the mempool start through the accepted
+transactions. Every transaction of the frozen apply_tx corpus that the 11.2.4 ledger
+judged (413 of 500) yields exactly the frozen `ConwayUtxowFailure` items in order and byte
+for byte: the 70 rejections of `bad_signature`, `missing_witness` and `wrong_signer`, the
+`UtxoFailure` items of 125 rows, and none for the rest. The frozen mutation corpus agrees
+the same way for every mutant the ledger judged (`InvalidWitnessesUTXOW` of an altered
+body, `MissingVKeyWitnessesUTXOW` of an added pool registration,
+`MissingTxBodyMetadataHash`, `PPViewHashesDontMatch`, `ExtraRedeemers` of an out-of-range
+redeemer, and the `UtxoFailure` items of 84 mutants). The other constructors are checked
 against hand-built encodings, and the helpers against the cases of the Shelley, Alonzo,
-Babbage and Conway Imp `UtxowSpec`s.
+Babbage and Conway Imp `UtxowSpec`s. Until M7.4.21 these tests ran UTXO through a
+stand-in that returned the state and left the `UtxoFailure` items out; with the real UTXO
+no expectation changed, and a stand-in UTXO, a mainnet `Globals` or a UTXOW that does not
+wrap UTXO's failures each fails them.
 
 Against the card (VNODE-478), each item checked against Haskell:
 

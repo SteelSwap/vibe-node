@@ -4,14 +4,37 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
+
+from vibe.cardano.testing.ram_dir import make_ram_dir, ram_root
 
 # The child run of a ``fresh_heap`` test (``pytest_pyfunc_call`` below) has this set.
 FRESH_HEAP_CHILD = "VIBE_FRESH_HEAP_CHILD"
 _XDIST_ENV = ("PYTEST_XDIST_WORKER", "PYTEST_XDIST_WORKER_COUNT", "PYTEST_XDIST_TESTRUNUID")
+
+
+@pytest.fixture
+def ram_store_dir(tmp_path: Path) -> Iterator[Path]:
+    """An empty directory on ``/dev/shm`` for a store liveness test, else ``tmp_path``.
+
+    Only for tests of liveness, cancellation and lock ordering; durability, sync-ordering
+    and power-loss tests keep ``tmp_path``. The split and the disk figures behind it are in
+    ``vibe.cardano.testing.ram_dir`` (M7.8.16d, VNODE-761).
+    """
+    if ram_root() is None:
+        yield tmp_path
+        return
+    path = make_ram_dir("vibe-store-test-")
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def pytest_configure(config):

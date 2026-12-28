@@ -67,15 +67,11 @@ ORIGIN_LABEL = GenLabel(-1, b"", 0)
 
 
 def _rows() -> list[dict[str, Any]]:
-    if not VECTORS.exists():
-        pytest.skip("translate_era oracle vectors not frozen")
     return [r for r in json.loads(VECTORS.read_text())["rows"] if r["op"] == "translate_era"]
 
 
 def _golden(name: str) -> bytes:
     path = DISK / name
-    if not path.is_file():
-        pytest.skip(f"{name} not checked out (git submodule update)")
     return path.read_bytes()
 
 
@@ -115,10 +111,7 @@ def _ids(row: dict[str, Any]) -> str:
 
 
 def _params() -> list[Any]:
-    try:
-        return [pytest.param(r, id=_ids(r)) for r in _rows()]
-    except pytest.skip.Exception:
-        return []
+    return [pytest.param(r, id=_ids(r)) for r in _rows()]
 
 
 @pytest.mark.parametrize("row", _params())
@@ -187,8 +180,6 @@ def test_in_memory_duplicate_with_diffs_across_the_era_is_haskells(row: dict[str
 
 def _snapshot_values() -> tuple[Any, dict[Any, Any]]:
     state, tables = SNAPSHOT / "state", SNAPSHOT / "tables"
-    if not (state.is_file() and tables.is_file()):
-        pytest.skip("the devnet snapshot vectors are missing")
     ext = sc.decode_snapshot_state(state.read_bytes())
     utxo = sc.decode_snapshot_tables(ext.ledger_state, tables.read_bytes())
     return ext.ledger_state, dict(iter_tables(utxo))

@@ -231,16 +231,14 @@ def spawn_daemon_thread(fn: Callable[[], None]) -> threading.Thread:
 def integrity_unavailable(_blk: object) -> bool:
     """The fail-closed integrity check: every block is reported corrupt.
 
-    The default of :attr:`ImmutableDbArgs.check_integrity` until the
-    consensus module M7.3.8 implements ``verify_block_integrity``
-    (:mod:`vibe.cardano.consensus.shelley.integrity`, Haskell
-    ``verifyBlockIntegrity``, Shelley/Ledger/Integrity.hs:15-22), which the
-    node will then pass. With it, validation keeps only the blocks whose
-    CRC-32 matches their secondary index entry and truncates the chunk at
-    the first other one (Haskell would keep a block it can verify, such as
-    a block written just before a crash cut the index writes), and
-    ``GET_VERIFIED_BLOCK`` raises :class:`~.api.CorruptBlockError`.
-    Recorded in ``docs/specs/gaps/storage.md``.
+    The library default of :attr:`ImmutableDbArgs.check_integrity`, for
+    library tests only: the node passes ``nodeCheckIntegrity``,
+    :func:`vibe.cardano.storage.volatile_db.cardano_codec.cardano_check_integrity`
+    (``node/run.py`` ``_open_immutable_db``, since M7.2.7b), which calls
+    ``verifyBlockIntegrity`` (Shelley/Ledger/Integrity.hs:15-22). With this
+    default, validation keeps only the blocks whose CRC-32 matches their
+    secondary index entry and truncates the chunk at the first other one,
+    and ``GET_VERIFIED_BLOCK`` raises :class:`~.api.CorruptBlockError`.
 
     Haskell has no default: ``immCheckIntegrity = noDefault`` (Impl.hs:172).
     """

@@ -37,7 +37,8 @@ Byron pairs: ``blockMatchesHeader`` and the block's point answer as Haskell
 does (Byron's ``abobMatchesBody``, m7.3.8d); the receive path still refuses a
 Byron block (``read_cardano_block``) and ``estimateBlockSize`` of a Byron
 header raises ``ByronBlockNotSupported`` (M7.7.9; gaps/networking.md, "Byron
-and Dijkstra pairs fail closed"). It skips when the vectors are absent.
+and Dijkstra pairs fail closed"). The vectors are committed, so a missing file
+fails (the m7.0.15b audit removed the skip).
 """
 
 from __future__ import annotations
@@ -100,11 +101,6 @@ from vibe.tools.oracle import blockfetch_client_traces as bct
 REPO = Path(__file__).resolve().parents[3]
 VECTORS = REPO / "tests/conformance/vectors/network/blockfetch-client"
 META = VECTORS / "blockfetch-client.meta.json"
-
-pytestmark = pytest.mark.skipif(
-    not META.exists(),
-    reason="blockfetch-client vectors absent (python -m vibe.tools.oracle.blockfetch_client_traces)",
-)
 
 
 def _load(name: str) -> list[dict[str, Any]]:
@@ -389,8 +385,8 @@ async def _run_vibe(case: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-CLIENT = _load("client.jsonl") if META.exists() else []
-CLIENT_CASES = bct.client_cases() if META.exists() else []
+CLIENT = _load("client.jsonl")
+CLIENT_CASES = bct.client_cases()
 
 
 @pytest.mark.parametrize(
@@ -496,8 +492,8 @@ def _pt(p: Point | Origin) -> Any:
     return None if isinstance(p, Origin) else [p.slot, p.hash.hex()]
 
 
-GOLDEN = _load("golden.jsonl") if META.exists() else []
-GOLDEN_CASES = bct.golden_cases() if META.exists() else []
+GOLDEN = _load("golden.jsonl")
+GOLDEN_CASES = bct.golden_cases()
 
 
 @pytest.mark.parametrize("v", GOLDEN, ids=[v["case"]["name"] for v in GOLDEN])

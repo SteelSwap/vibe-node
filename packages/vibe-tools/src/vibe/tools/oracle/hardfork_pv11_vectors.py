@@ -211,6 +211,11 @@ def adopt(src: Path, toolbox_image_id: str) -> None:
         "toolbox_image_id": toolbox_image_id,
         "chain_sha256": _tree_sha256(CHAIN),
         "run_sha256": _tree_sha256(RUN),
+        # The files this record vouches for, by path from it (the evidence gate, m7.0.15b).
+        "covers": sorted(
+            [f"{CHAIN.name}/{f}" for f in _tree_sha256(CHAIN)]
+            + [f"{RUN.name}/{f}" for f in _tree_sha256(RUN)]
+        ),
     }
     META.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
 
@@ -261,7 +266,9 @@ def main(argv: list[str] | None = None) -> int:
         for f, data in files.items():
             (d / f).write_bytes(data)
     meta = json.loads(META.read_text())
-    meta["oracle"] = {"image_id": iid, "target": target}
+    # The record names each frozen file (the evidence gate covers only named files, m7.0.15b).
+    covers = sorted(f"{name}/{f}" for name, files in got.items() for f in files)
+    meta["oracle"] = {"covers": covers, "image_id": iid, "target": target}
     meta["check"] = "python -m vibe.tools.oracle.hardfork_pv11_vectors --check"
     meta["replay"] = "python -m vibe.tools.oracle.hardfork_pv11_vectors --replay --check"
     meta["cases"] = [

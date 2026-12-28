@@ -30,8 +30,7 @@ The era results inside a ``[result]``: Byron's ``encodeByronResult``
 ``decodeShelleyResult`` (Shelley/Ledger/Query.hs:891-981, through
 ``SerialiseBlockQueryResult (ShelleyBlock proto era)``,
 Shelley/Node/Serialisation.hs), :mod:`vibe.cardano.consensus.shelley.query_result`
-(m7.8.13a; the constructors a later m7.8.13 part ports raise
-``NotImplementedError`` there); Dijkstra raises ``UnsupportedEra``.
+(m7.8.13a and b: every constructor); Dijkstra raises ``UnsupportedEra``.
 """
 
 from __future__ import annotations

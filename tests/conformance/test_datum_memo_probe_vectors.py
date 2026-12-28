@@ -40,8 +40,6 @@ def _file() -> dict:  # type: ignore[type-arg]
             "(python -m vibe.tools.oracle.datum_memo_probe_vectors)"
         )
     body = json.loads(VECTORS.read_text())
-    if not (ROOT / body["golden_dir"]).is_dir():
-        pytest.skip("vendor/ouroboros-consensus not checked out")
     return body
 
 
