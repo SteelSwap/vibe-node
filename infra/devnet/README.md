@@ -146,11 +146,30 @@ infra/devnet/devnet-run --exclusive --purpose "memory soak" --duration 1h \
 infra/devnet/devnet-run --purpose "m7.2.6 kill cycles" --duration 4h \
     -- infra/devnet/scripts/killcycle.sh
 
-# The M7.7.4b N2N handshake both ways (a keyless vibe-node relay that dials and
-# is dialled by both Haskell nodes for an hour, after the raw handshake and
-# mux-teardown captures against haskell-node-1):
-infra/devnet/devnet-run --purpose "m7.7.4b N2N both ways" --duration 80m \
+# The M7.7.4b N2N handshake both ways, and the M7.7.4c / M7.7.5 keep-alive /
+# M7.7.7d soak (a keyless vibe-node relay, aliased vibe-node by
+# docker-compose.relay-alias.yml, that dials and is dialled by both Haskell
+# nodes for DURATION=4500 s, after the raw handshake and mux-teardown captures
+# against haskell-node-1). Both logs are judged over [SOAK_START, SOAK_END]:
+# one dial per Haskell node (no redial), no StIdle time-out in vibe's log, no
+# keep-alive StClient time-out or DecoderFailure on either side, the follower
+# checks (a ChainSync.Server.RollBack per inbound connection, no
+# FollowerNoLongerInMem, ImmutableTipNotOnMemChain or MsgNoBlocks), and no
+# RolledBackPastIntersection, InvalidRollForward or StMustReply time-out in the
+# Haskell logs. Output in $DEVNET_LOG_DIR/<project>.n2n/: the captures,
+# vibe-relay.log and haskell-nodes.log (windowed), summary.txt, marks.json
+# (SOAK_START, SOAK_END) and summary.json (verdict, reason, counts); exit 0
+# pass, 1 fail, 2 void or setup error.
+infra/devnet/devnet-run --purpose "m7.7.4b N2N both ways" --duration 95m \
     -- infra/devnet/scripts/n2n_both_ways.sh
+# As battery steps (BATTERY_DIR set: plain `docker compose` over the runner's
+# COMPOSE_FILE, which must hold docker-compose.relay-alias.yml; output straight
+# into the step's DEVNET_LOG_DIR). SKIP_SETUP=1 skips the builds, devnet-init
+# and the Haskell start; SKIP_PRECAPTURE=1 skips the captures; PRECAPTURE_ONLY=1
+# runs only the captures. The soak always starts vibe-relay itself (up
+# --no-deps) after marking SOAK_START, and is void if vibe-relay is already up:
+#   PRECAPTURE_ONLY=1 SKIP_SETUP=1 infra/devnet/scripts/n2n_both_ways.sh   # N1 step 1
+#   SKIP_SETUP=1 SKIP_PRECAPTURE=1 infra/devnet/scripts/n2n_both_ways.sh   # N1 step 2
 
 # The m7.7.8 chain-sync client pcap (Haskell as the client; a tcpdump sidecar,
 # vibe-devnet-tcpdump:local, in haskell-node-1's namespace; the raw pcap is
