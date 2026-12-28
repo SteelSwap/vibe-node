@@ -1135,15 +1135,22 @@ The M7.0.7b acceptance pass ran on 2026-12-28 at `main` 738b5770
 of that commit tagged (control and vibe 360/360 under both judgements,
 stop-vibe ok), then the 2.5 h pass. Its 2 h control had no divergence at all
 (7,199/7,199 rounds for the control and for vibe, under both judgements,
-through 900 multi-block rounds), so it is inside the 30 s proven-fork bar; the
+while each followed head advanced several blocks at once in about 300 rounds),
+so it is inside the 30 s proven-fork bar; the
 partition was proven divergence (322 rounds, 3 of them `same_slot`); stopping
 vibe failed every round as `unreachable`; the freeze tripped the watchdog.
 `short-fork/control` read `NOT ok`: its 24 slot battles each settled within
-one round, so no round saw them, and each is listed in `forks`. A first
+one round, so no round saw them, and each is listed in `forks`; whether that
+meets the card's "a short fork ... reported as divergence" is Elder's ruling,
+still open. `tests/conformance/tipmon/test_tipmon_acceptance.py` replays the
+frozen rounds to the committed summaries and runs the control check on
+mutants of them (a seen fork passes under 30 s and fails over it, an unproven
+one fails). The control's `ok` judges the Haskell pair only; vibe's
+criterion-7 score is the `vibe` class beside it. A first
 attempt was stopped after the devnet's chain halted 13 minutes into the
-control (no block for the 300-slot horizon, then `TraceNoLedgerView` on both
-Haskell nodes): with k = 5 a 2 h control can end that way, and the summary's
-watchdog trips show it. `tipmon-check.sh` rebuilds `vibe-uv-standin` and
+control (no block for the 300-slot horizon, then `TraceNoLedgerView` in both
+Haskell nodes' logs): with k = 5 a 2 h control can end that way, and the
+summary's watchdog trips show it. `tipmon-check.sh` rebuilds `vibe-uv-standin` and
 `devnet-init` at every invocation in the long slot, so a long run uses a
 rebuild of its commit, not the image ID a smoke used (`meta.json` names
 each).

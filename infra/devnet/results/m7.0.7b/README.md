@@ -57,8 +57,10 @@ same block, so no round saw it (`short-fork/control: NOT ok`, see below).
 
 The partition phase passed (237 diverged control rounds, every one proven).
 Thirteen minutes into the 2 h control the fresh devnet's chain halted: the
-last block was 262 at slot 8745, and from slot 9046 both Haskell nodes logged
-`TraceNoLedgerView` at every leadership check (no block for the 300-slot
+last block was 262 at slot 8745 (`run1-halted.summary.json`: every node's
+`last_tip`, and the watchdog trips), and from slot 9046 both Haskell nodes
+logged `TraceNoLedgerView` at every leadership check (seen in the nodes' logs
+on the devnet host; the logs are not frozen here) (no block for the 300-slot
 forecast horizon, so no node could forge again; `infra/devnet/README.md`,
 "What the horizon means here"). Both Haskell pools had been forging (263
 blocks over 8,633 slots, 0.030 a slot, as expected for two thirds of the
@@ -82,13 +84,18 @@ infra/devnet/devnet-run --duration 2h40m -- sh -c \
 | stop-vibe (300 s) | 301/301 | 7,309/7,310 agreed before the stop; 0/290 from 10 s after it, every round `unreachable` | ok |
 | freeze (181 s) | 5/181 (176 `timeout`) | `timeout`/`unreachable` | ok: haskell-node-1 and haskell-node-2 tripped at 60.005 s |
 
-In the control phase the followed heads moved in 900 multi-block rounds (a
-burst of up to 4 blocks between two rounds) and never switched forks; no
+In the control phase each followed head advanced by several blocks at once
+in about 300 rounds (301, 300 and 299: the `bursts` of 900 in
+`run2.acceptance.json` is their sum over the three nodes), up to 4 blocks
+between two rounds, and never switched forks; no
 burst was a divergence. The summary lists 24 forks (21 inside the 2 h): two
 headers at one block number, each a slot battle that settled before the next
 round, so no round saw one and `short-fork/control` is `NOT ok`
 (`proven_diverged_rounds: 0`). The fork reporting is shown by the partition
-phase instead: 60 forks received and 322 diverged rounds, every one proven,
+phase instead: 60 forks received (55 of them from the cut on; a phase
+summary's `forks` also counts the context rounds before and after its
+window, which is why the control phase lists 24 where 21 fell inside it) and
+322 diverged rounds, every one proven,
 3 of them `same_slot` (two blocks in one slot).
 
 The partition did not heal within the 300 s recovery: haskell-node-2 stayed
@@ -106,7 +113,14 @@ the partition was reported as proven divergence, including same-slot forks;
 stopping vibe was a failure in every round; the freeze tripped the watchdog.
 The one `NOT ok` line, `short-fork/control`, is the round-visibility of
 slot battles that settle within a second, which a 1 s round cannot catch by
-design ("Rounds see heads"); each one is listed in `forks`. The `cli` and
+design ("Rounds see heads"); each one is listed in `forks` (all 24 are two
+headers in one slot). The VNODE-643 card's acceptance says "a short fork (two
+blocks at one height) ... reported as divergence": whether a slot battle
+listed in `forks` but seen by no round meets it is Elder's ruling, still
+open. The mutant test (Files, below) shows that one a round does see is reported as
+`same_slot` divergence and passes the control. Note too that the control's
+`ok` judges only the Haskell pair: vibe's criterion-7 score is its own class
+(`vibe` in acceptance.json), 7,199/7,199 here. The `cli` and
 `ping` modes were removed after this pass.
 
 ## Images
@@ -126,5 +140,15 @@ samples, from `<phase>.start` to `<phase>.end` in the run's `events.json`
 is `tipmon-check.sh`'s check. `run2-partition-heal.summary.json` is the second
 half of the recovery. `run1-halted.summary.json` is run 1's last summary
 before it was stopped. The `*.samples.jsonl.gz` files are the followed rounds
-(format 2, with headers); `gunzip -k` them and `tipmon replay` recomputes
-every summary here, under either `--rule`.
+(format 2, with headers) of the smoke and of run 2; run 1's were not kept.
+`tipmon replay` recomputes every smoke and run-2 phase summary from them,
+under either `--rule`: name the nodes as
+`--node haskell-node-1=haskell:n2n:tipmon-haskell-node-1:3001`, the same for
+`haskell-node-2`, and `--node vibe-uv-standin=vibe:n2n:tipmon-vibe-uv-standin:3001`
+(the target only labels the summary), and for the watchdog give a
+`--genesis` with the numbers in the summary's `watchdog.horizon` (the devnet
+genesis is not frozen). `tests/conformance/tipmon/test_tipmon_acceptance.py`
+does that for every phase above and checks the result equals the committed
+summary, then runs `tipmon-check.sh`'s control check on mutated run-2 rounds:
+a fork that rounds see passes under 30 s and fails over it, and a head whose
+header the monitor never received fails at once.
