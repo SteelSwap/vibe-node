@@ -8,6 +8,10 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-28 — Three review nits on the LocalStateQuery listener](2026-12-28-m7-8-12d-review-nits.md)** (M7.8.12d, VNODE-546)
+    - The N2C page no longer lists the deleted `test_running_listener_query_tip` as failing
+    - The LocalStateQuery server tests use the node's codec, `default_codec_local_state_query(V19)`
+    - The fail-closed warning is logged once when the listener starts, not once per connection
 - **[2026-12-28 — A version query ends the connection](2026-12-28-m7-8-1d-version-query-close.md)** (M7.8.1d, VNODE-486)
     - After `MsgQueryReply` the N2C listener closes the socket at once, as 11.2.4's server does on the connection manager's `Disconnected`
     - The 20 s `handshake_QUERY_SHUTDOWN_DELAY` only keeps Haskell's handler thread alive; one strict xfail deleted, two wait on the vibe-half re-capture

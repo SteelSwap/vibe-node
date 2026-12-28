@@ -987,7 +987,9 @@ client's first LocalStateQuery bytes arrive, then raises `LocalStateQueryUnavail
 connection with no reply. Haskell always answers. The shim is a `[[symbol]]` of the C2 cutover manifest, so the
 cutover must delete it. A responder is always registered: the old code registered none without a LedgerDB, and a
 client then waited forever. The behaviour cardano-cli observes does not change: the pre-M7 body also closed the
-connection, on `MsgAcquire VolatileTip`. See the [gap entry](../../specs/gaps/miniprotocols_n2c.md).
+connection, on `MsgAcquire VolatileTip`. The listener logs the fail-closed warning once, when it starts listening
+without them, not once per connection (m7.8.12d; `test_fail_closed_warning_is_logged_once_per_listener`). See the
+[gap entry](../../specs/gaps/miniprotocols_n2c.md).
 
 Two things are left to other modules. A client that pipelines a new `MsgAcquire` in the same SDU as `MsgDone`
 loses it: Haskell's mux pushes a finished run's trailing bytes back into the ingress queue (`Mux.hs:390-393`), and
