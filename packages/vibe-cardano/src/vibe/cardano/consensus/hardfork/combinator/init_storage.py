@@ -114,16 +114,14 @@ def node_check_integrity(cfg: CardanoStorageConfig, blk: CardanoDiskBlock) -> bo
     * Dijkstra: raises ``UnsupportedEra``, as the decoders do.
 
     A block that does not decode as its era is ``False``. On the node's path
-    this is unreachable in Haskell: ``decodeDisk`` already fails inside the
-    parser (``withStreamIncrementalOffsets``, Util/CBOR.hs:298-300), which
-    truncates at the same offset with ``BlockReadErr`` / ``ChunkErrRead``;
-    here the lenient disk adapter (M7.1.7) can pass a block the strict era
-    decoder refuses, and the open then truncates at that block with
-    ``BlockCorruptedErr`` / ``ChunkErrCorrupt``. The file and index come out
-    the same; only the trace constructor differs (gap entry,
-    docs/specs/gaps/storage.md). The transactions are decoded as raw slices
-    (``RAW_TX_PARTS``) until their strict decoders are registered (m7.1.12b,
-    m7.1.15).
+    this is unreachable, in Haskell and here: ``decodeDisk`` already fails
+    inside the parser (``withStreamIncrementalOffsets``, Util/CBOR.hs:298-300),
+    which truncates at the same offset with ``BlockReadErr`` /
+    ``ChunkErrRead``, and the stores' disk codec
+    (:func:`~vibe.cardano.storage.cardano_disk.decode_cardano_disk_block`)
+    runs the same strict decode first (VNODE-763). The transactions are
+    decoded by every era's registered strict part decoders (m7.1.12b,
+    m7.1.15a), not as raw slices.
 
     Raises:
         AlignedValidFlagsError: an Alonzo-family body whose IsValid indices
