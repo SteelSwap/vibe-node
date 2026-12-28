@@ -647,14 +647,17 @@ class PParamsUpdate:
 
         A definite or indefinite map (``decodeSparse``,
         vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Decoding/Coders.hs:545-597):
-        each key is a ``Word``; a key seen twice fails ("Duplicate key"), a
-        key that is not a Conway update tag fails (``invalidField``), each
+        each key is a ``Word``; a key seen twice fails (``duplicateKey``'s
+        ``DecoderErrorCustom "Duplicate key:"``), a key that is not a Conway
+        update tag fails (``invalidField``: ``invalidKey`` at ``(Int,Void)``), each
         value is that parameter's ``decCBOR``. No key is required, so ``{}``
         decodes to the empty update (which ``ppuWellFormed`` then rejects).
         From version 12 Haskell switches to ``decodeSparseKeyed``
         (Decoding/Decoder.hs:1219-1278), which accepts and rejects the same
         inputs; Conway decodes at 9-11 only (``ProtVerHigh ConwayEra = 11``).
         """
+        from vibe.cardano.binary.coders import duplicate_key, invalid_key
+
         n = d.decode_map_len_or_indef()
         seen: set[int] = set()
         vals: dict[str, Any] = {}
@@ -662,10 +665,14 @@ class PParamsUpdate:
         def field() -> None:
             tag = d.decode_word()
             if tag in seen:
-                d.fail(f"Duplicate key: {tag} while decoding type PParamsUpdate ConwayEra")
+                # duplicateKey name tag, name = show (typeRep @(PParamsUpdate era))
+                # (Coders.hs:634-640, Core/PParams.hs:271).
+                duplicate_key("PParamsUpdate ConwayEra", tag)
             p = _BY_TAG.get(tag)
             if p is None:
-                d.fail(f"Invalid field: {tag}")
+                # invalidField k = field ... (Invalid k) at type Void: invalidKey's
+                # "(Int,Void) not a valid key:" (Coders.hs:159-160, 486; Plain.hs:95-98; the oracle names it so).
+                invalid_key(tag, "(Int,Void)")
             seen.add(tag)
             vals[p.attr] = p.codec.dec(d)
 
