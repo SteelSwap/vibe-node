@@ -27,8 +27,9 @@ none). The checks are Haskell's:
 * the per-database events reach the ChainDB tracer wrapped in their
   ``TraceEvent`` constructors (``updateTracer``, Args.hs:249-264).
 
-The era ledger is the test-only reapply-only placeholder (M7.4.25 replaces
-it), installed in the test only: the replay moves the ledger tip and the
+The era ledger is the test fake ``EnvelopeOnlyEraLedger`` (M7.4.25's rename
+of the reapply-only placeholder, which its real Conway ledger replaced on the
+live path), installed in the test only: the replay moves the ledger tip and the
 header state but does not run the ledger rules, which this chain (empty
 bodies) does not need.
 
@@ -54,7 +55,6 @@ from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.consensus.hardfork.cardano.node import ProtocolInfo, protocol_info_cardano
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import protocol_params_from_files
 from vibe.cardano.consensus.hardfork.combinator import ledger as hfl
-from vibe.cardano.consensus.hardfork.combinator.reapply_only import ReapplyOnlyEraLedger
 from vibe.cardano.consensus.ledger.extended import ComputeLedgerEvents
 from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state, encode_header_state
 from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import HardForkBlock
@@ -98,6 +98,7 @@ from vibe.cardano.storage.ledger_db.api import (
 )
 from vibe.cardano.storage.ledger_db.open_db import LedgerReplayEvent
 from vibe.cardano.storage.volatile_db.types import BlockValidationPolicy
+from vibe.cardano.testing.fakes.era_ledger import EnvelopeOnlyEraLedger
 from vibe.cardano.testing.fakes.fs import SimHasFS
 from vibe.cardano.testing.fakes.read_only_fs import ReadOnlyHasFS
 from vibe.cardano.testing.sim_time import SimTime
@@ -172,7 +173,7 @@ def _open(
 
     monkeypatch.setattr(open_db_module, "initialize", spy)
     defaults = cdo.update_chain_db_defaults(default_args(), tracer=trace.append)
-    with hfl.with_era_ledgers({CardanoEra.CONWAY: ReapplyOnlyEraLedger("Conway")}):
+    with hfl.with_era_ledgers({CardanoEra.CONWAY: EnvelopeOnlyEraLedger("Conway")}):
         db, args, internal = cdo.open_chain_db_internal(
             reg,
             pinfo.pinfo_config,
@@ -330,7 +331,7 @@ def test_open_chain_db_launches_the_background_threads_and_closes(
 
     assert _bg_threads() == []
     with with_registry() as reg:
-        with hfl.with_era_ledgers({CardanoEra.CONWAY: ReapplyOnlyEraLedger("Conway")}):
+        with hfl.with_era_ledgers({CardanoEra.CONWAY: EnvelopeOnlyEraLedger("Conway")}):
             db, args = cdo.open_chain_db(
                 reg,
                 pinfo.pinfo_config,
@@ -573,7 +574,7 @@ def _expected_snapshots(imm_slots: list[int], interval: int, offset: int) -> lis
 class _ContextRegistry:
     """The registry, forking each thread in a copy of the forking thread's context.
 
-    The test's reapply-only era ledger is a ``ContextVar`` override
+    The test's envelope-only era ledger is a ``ContextVar`` override
     (``with_era_ledgers``); the background threads need it too.
     """
 
@@ -671,7 +672,7 @@ class _Grow:
             self.trace.append((self.sim.now, ev))
 
         creg = _ContextRegistry(reg)
-        with hfl.with_era_ledgers({CardanoEra.CONWAY: ReapplyOnlyEraLedger("Conway")}):
+        with hfl.with_era_ledgers({CardanoEra.CONWAY: EnvelopeOnlyEraLedger("Conway")}):
             self.db, _args, self.internal = cdo.open_chain_db_internal(
                 creg,
                 pinfo.pinfo_config,
