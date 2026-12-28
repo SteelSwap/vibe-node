@@ -4942,7 +4942,8 @@ fails closed until M7.8.9.
 
 Evidence (`packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxow.py`). UTXOW
 runs as LEDGER runs it (Conway/Rules/Ledger.hs:439-451): `UtxoEnv slot pp certState` with
-the certificate state before CERTS, the `UTxOState`, and the `AlonzoStAnnTx` of
+the certificate state before CERTS, the `UTxOState` (without the proposals GOV puts into
+it, Ledger.hs:433-435, which no UTXOW, UTXO or UTXOS check reads), and the `AlonzoStAnnTx` of
 `mkStAnnTx` (`conway_mk_st_ann_tx`, Alonzo.hs:127-170), with the devnet `Globals`, on the
 library MEMPOOL's state threaded from the mempool start through the accepted
 transactions. Every transaction of the frozen apply_tx corpus that the 11.2.4 ledger

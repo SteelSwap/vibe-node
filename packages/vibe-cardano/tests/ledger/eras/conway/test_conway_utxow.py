@@ -21,8 +21,9 @@ Evidence:
   testlibs.
 
 UTXOW runs as LEDGER runs it (Conway/Rules/Ledger.hs:439-451): ``Shelley.UtxoEnv slot pp
-certState`` with the certificate state before CERTS, the ``UTxOState``, and the
-``AlonzoStAnnTx`` of ``mkStAnnTx`` (``mkAlonzoStAnnTx ei sysStart pp utxo mempty tx``,
+certState`` with the certificate state before CERTS, the ``UTxOState`` (without the
+proposals GOV puts into it, Ledger.hs:433-435: no UTXOW, UTXO or UTXOS check reads them,
+and only the failures are compared), and the ``AlonzoStAnnTx`` of ``mkStAnnTx`` (``mkAlonzoStAnnTx ei sysStart pp utxo mempty tx``,
 Alonzo.hs:127-170; Shelley/API/Mempool.hs ``defaultApplyTxWithValidation``), with the
 devnet ``Globals`` the node's ledger has (``txdiff.devnet_globals``). Its sub-rule is the
 real ``EraRule "UTXO"`` (``trans @(EraRule "UTXO" era)``, Babbage/Rules/Utxow.hs:406), so
