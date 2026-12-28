@@ -173,7 +173,11 @@ class SUM(STS):
     [(0, [], 0), (0, [1, -3, 3], 1), (7, [-3, -3, -3], -2), (-5, [3] * 100, 295)],
 )
 def test_sum_rule(state, signal, expected):
-    """``SUM``'s transition on fixed signals in ``sigGen``'s range (Sum.hs:39-43)."""
+    """``SUM``'s transition ``st + sum xs`` on fixed signals (Sum.hs:33-37).
+
+    The elements are in ``sigGen``'s ``-3 .. 3`` (Sum.hs:39-43); the empty signal is
+    outside its ``1 .. 100`` lengths and checks only the rule's arithmetic.
+    """
     assert apply_sts(SUM, TRC((), state, signal)) == expected
 
 
