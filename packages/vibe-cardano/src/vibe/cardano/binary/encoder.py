@@ -648,13 +648,13 @@ def encode_map(
     ``m`` is a mapping or ``(key, value)`` pairs with distinct keys; ``key`` is
     the Haskell ``Ord`` of the keys when Python's own order differs.
 
-    Haskell: ``encodeMap`` (Encoder.hs:444-456).
+    Haskell: ``encodeMap`` (Encoder.hs:397-408).
 
     A map that already scans in ``key`` order (an ``OrderedMap`` whose
     ``key_order`` is ``key``, such as a ledger ``StateMap`` a store holds) is
     streamed with ``encode_map_ascending`` instead of being collected and
     sorted: ``Map.foldMapWithKey`` walks the map in ascending order without
-    copying it (Encoder.hs:397-408).
+    copying it.
     """
     if key is not None and getattr(m, "key_order", None) is key:
         om: OrderedMap[K, V] = m  # type: ignore[assignment]
@@ -722,12 +722,12 @@ def encode_set(
     Below version 2: tag 258 and a definite array. Versions 2 to 8: the
     variable rule, no tag. From 9: tag 258 and the variable rule.
 
-    Haskell: ``encodeSet`` (Encoder.hs:503-514).
+    Haskell: ``encodeSet`` (Encoder.hs:479-491).
 
     A set that already scans in ``key`` order (an ``OrderedSet`` whose
     ``key_order`` is ``key``, such as a ledger ``StateSet`` a store holds) is
     streamed instead of being sorted, as ``foldMap'`` walks a ``Set`` in
-    ascending order (Encoder.hs:479-491); it fails if the scan yields a
+    ascending order; it fails if the scan yields a
     different number of elements than the set's size.
     """
     if key is not None and getattr(xs, "key_order", None) is key:

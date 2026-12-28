@@ -223,9 +223,9 @@ def test_installed_cbor2_is_the_fork() -> None:
 # Retired vibe modules: the interim duplicates of ``vibe.cardano.binary`` that a
 # later module deleted. No vibe-node file may import them again, by any spelling
 # (``import m``, ``from m import x``, ``from parent import leaf``, relative), and
-# the files themselves must stay gone. ``ledger/core/_cbor.py`` was S4a's interim
+# the files themselves must stay gone. ``ledger/core/_cbor.py`` was the interim
 # cborg reader and byte encoders (m7.4.1); its codecs now read and write through
-# ``vibe.cardano.binary`` (VNODE-625). ``ledger/core/_encoder.py`` was S4a's interim
+# ``vibe.cardano.binary`` (VNODE-625). ``ledger/core/_encoder.py`` was the interim
 # versioned encoder ``Enc``; every ledger-state, query and rule-failure encoder now
 # writes through ``binary/encoder.py`` (m7.4.1b, VNODE-625). No file is allowed to
 # keep it: the mempool and tx-differential paths held for #287 never used it.
