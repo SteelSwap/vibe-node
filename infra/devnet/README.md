@@ -177,6 +177,12 @@ infra/devnet/devnet-run --purpose "m7.0.14 power loss" --duration 4h \
 infra/devnet/devnet-run --slot long --profile conway \
     --purpose 'M7.0.12 PV10-11 HardForkInitiation' --duration 2h \
     -- infra/devnet/scripts/hardfork_pv11.sh
+
+# The M7.4.21 applyTx timing: Haskell (the pinned ledger oracle) and vibe's
+# library MEMPOOL on the gate corpus, alone on the host (both slots); results in
+# infra/devnet/results/m7.4.21/:
+infra/devnet/devnet-run --exclusive --purpose 'M7.4.21 applyTx timing' --duration 45m \
+    -- infra/devnet/scripts/applytx_timing.sh
 ```
 
 ```mermaid
