@@ -22,6 +22,9 @@ Each entry is organized by phase, with specific module and work item details.
     - All 37 Shelley `BlockQuery` result constructors; the Conway-only ones refuse earlier eras
     - Checked against the ledger-api and consensus goldens, the ledger tx outputs and 22 frozen cardano-cli replies, `GetCBOR` payloads opened
     - The 24 `itGoldenToJSON` ledger-api goldens print byte for byte
+- **[2026-12-28 — The store's lock tests stop timing the disk](2026-12-28-m7-8-16d-store-tests-on-ram.md)** (M7.8.16d, VNODE-761)
+    - Every stuck frame was a sqlite sync (13 per open, 0.44 s each on a loaded disk), none a held lock
+    - Lock-liveness tests run on `/dev/shm`; durability tests stay on disk; a stranded-lock mutant still hangs
 - **[2026-12-26 — A failure survives the cancel that arrives while it is cleaned up](2026-12-26-m7-8-16c-in-flight-exception.md)** (M7.8.16c, VNODE-660)
     - A throw that reaches a bracket's release during `e`'s cleanup waits for `e`'s handler, as GHC's masked `catch` makes it; a linked thread ends with `e`
     - Both sites fixed: `general_bracket`'s unmask and the registries' `uninterruptibleMask` wait (`hand_back`)
