@@ -150,6 +150,14 @@ README_PINS: Mapping[str, str] = {
     "sha256:413cd90ec9a4846e0b331f2950fc1b2e017066522b5ef5f9d34b5a312f8b8f1a": (
         "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit fbb0f581)"
     ),
+    "sha256:f699a2c105b8de77eb0788446536c65252250e1c5037773466cacab6254b265b": (
+        "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit da1ba95a; "
+        "M7.5.10's live Plutus battery)"
+    ),
+    "sha256:b43e91389f5cf0395b17bdb5bf95e4f0ae416eb8f48f6f5eebde830a51dd655a": (
+        "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit ee1eab9f; "
+        "M7.5.8's cost-model governance run)"
+    ),
     "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1": (
         "infra/devnet/README.md, pinned vibe-devnet-init builds (arm64, tree of commit "
         "c49011c6; pinned by M7.3.9b, VNODE-683)"

@@ -246,11 +246,21 @@ def test_frozen_provenance() -> None:
 
 
 def test_preflight_is_the_genesis_model(run: list[dict]) -> None:
+    """PV 10 and the genesis cost models: V1 and V3 in full, and V2 at 175 parameters.
+
+    The devnet's Alonzo genesis has ``PlutusV1`` in ``costModels`` and ``PlutusV2`` (175
+    values) in ``extraConfig.costModels`` (``AlonzoExtraConfig``, which the genesis applies
+    on top); measured on the first frozen run, where ``query protocol-parameters`` at PV 10
+    shows all three languages.
+    """
     pp = _pp(_one(run, "p0"))
     assert int(pp.cpp_protocol_version.major) == 10
     valid = pp.cpp_cost_models.valid
-    assert Language.PlutusV2 not in valid
-    assert len(valid[Language.PlutusV3].params) == 251
+    assert {lang: len(cm.params) for lang, cm in valid.items()} == {
+        Language.PlutusV1: 166,
+        Language.PlutusV2: 175,
+        Language.PlutusV3: 251,
+    }
 
 
 def test_hard_fork_enacted_pv11(run: list[dict]) -> None:
@@ -388,8 +398,9 @@ def _synthetic_run() -> list[dict]:
     proposal (its ``PParamsUpdate`` written here from the CDDL, ``protocol_param_update``
     key 18, not by vibe's encoder), then the same mints under the genesis model and the
     new one at PV 11. The "before" parameters are the committed devnet snapshot's at PV
-    11 without PlutusV2, the live devnet's shape (its Alonzo genesis has PlutusV1 only);
-    the "after" ones are written here as the change should leave them, independently of
+    11 without PlutusV2, so the change adds it (the live devnet has PlutusV2 at 175
+    values from its Alonzo genesis's ``extraConfig``, which the change replaces; the
+    frozen run checks that shape); the "after" ones are written here as the change should leave them, independently of
     ``apply_pp_update``. Pins vibe's side and exercises the helpers above.
     """
     from vibe.cardano.ledger.core.base_types import ProtVer

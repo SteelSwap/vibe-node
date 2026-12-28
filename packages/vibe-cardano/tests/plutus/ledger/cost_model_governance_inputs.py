@@ -12,8 +12,9 @@ written by :func:`inputs` from the same definitions the 5.10 tests use
   (:func:`.phase2_cases.v3_params`, the ``pv11`` variant of 5.10) with
   ``addInteger-cpu-arguments-intercept`` lowered to 1000 (:data:`CHEAPER_ADD`, 5.10's
   ``cheaper_add`` change), and ``PlutusV2`` to the 351-parameter list for variant D (V2
-  at PV 11, plutus-ledger-api ``PlutusLedgerApi/V2/EvaluationContext.hs:58-63``), since
-  the devnet's Alonzo genesis carries ``PlutusV1`` only. The first 251 V3 values of
+  at PV 11, plutus-ledger-api ``PlutusLedgerApi/V2/EvaluationContext.hs:58-63``),
+  replacing the 175 values the devnet's Alonzo genesis sets in ``extraConfig`` (its
+  ``costModels`` has ``PlutusV1`` only; measured on the frozen run). The first 251 V3 values of
   plutus 1.71 equal the devnet genesis model, so the lowered intercept is the change
   that re-prices an existing on-chain value (``WORK`` is over budget before the change
   and exact after it); the 118 appended values price batch 6, which the genesis model

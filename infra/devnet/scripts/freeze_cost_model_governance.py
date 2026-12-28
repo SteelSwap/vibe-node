@@ -40,7 +40,7 @@ REGEN = (
     "python infra/devnet/scripts/freeze_cost_model_governance.py --log <log>"
 )
 INIT_IMAGE = "vibe-devnet-init:11.2.4"
-_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")  # CSI, private modes too (\x1b[?25h)
 _HEX = r"[0-9A-Fa-f]{1,4}"
 _PRIVATE = re.compile(
     r"/(Users|home|private|root|tmp|var/folders)/|~/"
