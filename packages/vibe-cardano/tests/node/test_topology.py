@@ -39,11 +39,11 @@ from vibe.cardano.node.configuration import (
     NodeConfiguration,
     ProtocolFilepaths,
 )
+from vibe.tools.oracle import topology_oracle as oracle
 
 ROOT = Path(__file__).resolve().parents[4]
 GOLDEN = ROOT / "tests/conformance/vectors/node/topology/network_config.json"
 
-oracle = pytest.importorskip("vibe.tools.oracle.topology_oracle")
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 

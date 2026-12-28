@@ -249,6 +249,9 @@ def main(argv: list[str] | None = None) -> int:
         "counts": counts(outcomes),
         "scenarios_sha256": hashlib.sha256(text.encode()).hexdigest(),
         "control": extra["control"],
+        # The files this record vouches for, by path (the evidence gate, m7.0.15b);
+        # env/ is fork_chains.py's devnet-init output, not the oracle's.
+        "covers": sorted(f"{FORKS.name}/{n}" for n in fixture_hashes()),
     }
     META.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
     print(f"froze {len(outcomes)} scenarios into {VECTORS.relative_to(REPO)}")

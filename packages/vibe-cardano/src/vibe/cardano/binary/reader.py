@@ -598,13 +598,35 @@ class CborReader:
         point, ``0xf8 nn`` below 32, is refused by every ledger decoder that reads a
         simple value (``decodeBool``, ``decodeNull``).
 
+        Input that ends inside the item fails where cborg does, at the token the
+        input ends in (``end of input`` at that token's start, or after the head
+        of a definite string whose payload is cut short), not at the item's
+        start: a typed cborg decoder reads the item token by token and stops at
+        the first token it cannot complete (cborg ``Codec.CBOR.Read``, e.g.
+        ``tryConsumeBytes``, Read.hs:1853-1885). The tokens are
+        walked again with :meth:`read_token`, which maps each failure to cborg's
+        offset and message; no ``decodeTerm`` rule is applied on the way.
+
         Raises:
             DecoderErrorDeserialiseFailure: the item is not well-formed (at the
                 offending head) or the input ends inside it (``end of input``).
         """
+        start = self._tr.position
         try:
             self._tr.skip_item()
         except CBORDecodeEOF:
-            self._eof()
+            self._fail_at_cut(start)
         except CBORDecodeError as e:
             self._fail_at(getattr(e, "offset", self._tr.position), str(e))
+
+    def _fail_at_cut(self, start: int) -> NoReturn:
+        """The cborg failure of an item at ``start`` that the input ends inside.
+
+        ``skip_item`` met no malformed head before the input ran out, so every
+        token from ``start`` to the end of the input belongs to the item: reading
+        them in turn ends in the failure of the token the input is cut in (at the
+        end itself, ``end of input`` at the input's length).
+        """
+        self._tr.position = start
+        while True:
+            self.read_token()

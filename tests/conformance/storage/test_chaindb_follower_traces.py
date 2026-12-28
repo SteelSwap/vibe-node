@@ -33,7 +33,7 @@ REPO = Path(__file__).resolve().parents[3]
 VENDOR = REPO / "vendor/ouroboros-consensus"
 
 _FILES = sorted(sm.OUT_DIR.glob("*.jsonl")) if sm.OUT_DIR.exists() else []
-pytestmark = pytest.mark.skipif(not _FILES, reason="pass-3 traces not generated")
+pytestmark = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 
 _CASES = load_cases(_FILES)
 

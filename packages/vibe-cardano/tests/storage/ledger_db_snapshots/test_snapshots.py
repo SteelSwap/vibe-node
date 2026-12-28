@@ -67,9 +67,6 @@ CHAINS = {
 ORACLE_META = LEDGER_VECTORS / "apply_tx.meta.json"
 DISK_GOLDEN = REPO / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano/disk"
 
-if not all(p.is_dir() for p in SNAPSHOTS.values()):
-    pytest.skip("m7.0.10 ledger snapshot vectors not present", allow_module_level=True)
-
 NAMES = sorted(SNAPSHOTS)
 
 

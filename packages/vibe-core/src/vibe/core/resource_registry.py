@@ -117,6 +117,24 @@ closing it: they are recorded, and :func:`with_registry` raises the first one
 after closing. Releasing goes on past an exception raised during a release,
 as ``releaseResources`` does (RR:703-731).
 
+**An exception being handled keeps a throw waiting (m7.8.16c, VNODE-660).**
+GHC runs every ``catch`` handler masked: ``generalBracket``'s handler runs the
+release and then ``throwIO e``, and the next handler up is masked too, so a
+``throwTo`` that arrives while a release cleans up after ``e`` waits until the
+handler that catches ``e`` returns, and never arrives if the thread finishes
+masked. network-mux relies on it to keep a mini-protocol's own failure
+(``network-mux/src/Network/Mux.hs:1036-1047``). When an exception leaves a
+:func:`general_bracket` with a throw deferred, the throw is *held* for that
+exception (:func:`_pop_mask_holding`) and taken at the first unmasked point
+after the thread stops handling it, or by the held-throw watcher; an
+exception the release raises still replaces ``e``. :func:`general_bracket`'s
+handler and :class:`_OSThread`'s outcome recording mask themselves before any
+eval-breaker point, and the runner ends masked, so a linked thread's outcome
+is ``e``. :func:`masked` and :meth:`MaskedLock.masked` keep raising a throw
+deferred inside them in place of a propagating exception (``asyncio_run`` and
+the ledger store's redo pattern depend on it). The remaining windows are in
+``docs/specs/gaps/block_production.md`` (the kernel's masking entry).
+
 **A throw that lands in a callback is delivered again (vibe-only).** GHC
 never loses a ``throwTo``. CPython does not propagate an exception raised in
 a weakref callback (``threading`` runs them as its Thread objects are
@@ -392,6 +410,18 @@ _throwing: dict[int, set[int]] = {}
 # Per-thread wake-up for a deferred throw, set while the thread runs an event
 # loop under :func:`asyncio_run`: the loop is its interruptible wait.
 _interrupters: dict[int, Callable[[], None]] = {}
+# m7.8.16c (VNODE-660): a thread whose deferred throw is held by the handler
+# of an exception that left a bracket while the throw was pending (GHC base:
+# ``catch`` runs its handler masked, so the throw waits for the handler to
+# end). Maps the thread to ``(that exception, its threading.Thread)``; written
+# by the thread itself, deleted by it or by the held-throw watcher. A throw
+# to a thread with an entry is deferred, as to a masked thread. See
+# :func:`_pop_mask_holding`.
+_held: dict[int, tuple[BaseException, threading.Thread]] = {}
+# Threads of this module (``_OSThread``) whose outcome is recorded and that
+# end masked: a throw to them is dropped, as GHC's ``throwTo`` to a thread
+# that finishes masked returns without delivering.
+_ending: set[int] = set()
 
 _ACQUIRE_POLL_S = 0.05
 """How often a masked :class:`MaskedLock` acquire that has to wait checks for a deferred exception.
@@ -464,14 +494,74 @@ def _arrived(me: int, exc: BaseException) -> None:
 
 def _take_late_throw(me: int) -> BaseException | None:
     """After a thread lowered its mask depth to 0: take a throw it deferred meanwhile."""
-    _await_throwers(me)
-    late = _deferred.pop(me, None)
+    late = _take_unmasked(me)
     if late is not None:
         _arrived(me, late)
     return late
 
 
 _set_async_exc = ctypes.pythonapi.PyThreadState_SetAsyncExc
+_CARRIER = ctypes.py_object(_AsyncExceptionCarrier)
+
+_CHAIN_LIMIT = 64
+"""How far :func:`_chain_holds` follows ``__context__`` (a guard against a cycle)."""
+
+
+def _chain_holds(exc: BaseException | None, holder: BaseException) -> bool:
+    """Whether ``holder`` is ``exc`` or in its ``__context__`` chain.
+
+    Python sets ``__context__`` to the exception being handled when another is
+    raised, so an exception raised by a handler of ``holder`` (or by a handler
+    of that one) leads back to it. GHC: a handler that throws propagates its
+    exception still masked, so the throw a handler holds stays held until the
+    last handler of the chain returns.
+    """
+    for _ in range(_CHAIN_LIMIT):
+        if exc is None:
+            return False
+        if exc is holder:
+            return True
+        exc = exc.__context__
+    return False
+
+
+def _take_unmasked(me: int) -> BaseException | None:
+    """At an unmasked point of this thread: take its deferred throw, unless a handler holds it.
+
+    GHC base: a ``throwTo`` pending while a ``catch`` handler runs is delivered
+    when the handler returns (the handler is masked). Here the handler is
+    plain Python code, so the throw stays held while this thread is still
+    handling the exception that left the bracket (``sys.exception()`` leads
+    back to it), and is taken at the first unmasked point after that.
+
+    A hold left by an ended thread whose ident this thread reuses holds
+    nothing here: the hold is dropped and whatever is deferred is taken, so
+    that a throw meant for this thread is not lost. This is a defence only:
+    :class:`_HoldEnds` drops a hold as its thread ends, before the ident can
+    be reused. GHC never reuses a ``ThreadId``.
+    """
+    _await_throwers(me)
+    entry = _held.get(me)
+    if entry is not None:
+        if entry[1] is threading.current_thread() and _chain_holds(sys.exception(), entry[0]):
+            return None
+        _held.pop(me, None)
+    return _deferred.pop(me, None)
+
+
+def _take_back_in_flight(me: int) -> None:
+    """Masked now: take back an exception thrown to this thread before the mask, not yet arrived.
+
+    Throws under way finish first; one in flight is cleared from CPython and
+    deferred, so that it cannot land inside the mask.
+    """
+    _await_throwers(me)
+    if me in _in_flight:
+        _set_async_exc(ctypes.c_ulong(me), None)
+        # Nothing can land from here on.
+        exc = _in_flight.pop(me, None)
+        if exc is not None:
+            _deferred[me] = exc
 
 
 def _await_throwers(me: int) -> None:
@@ -522,14 +612,18 @@ def _mask_pop() -> BaseException | None:
     depth reaches 0 finishes first, so its exception is either returned
     (it saw the thread masked) or in flight. From the moment the depth is 0
     an exception may land in the caller.
+
+    A throw held by a handler (:func:`_pop_mask_holding`) is not returned
+    while the thread still handles the exception that holds it
+    (:func:`_take_unmasked`): the handler is masked in GHC, and a ``mask``
+    nested in it ends still masked.
     """
     me = threading.get_ident()
     depth = _mask_depth[me] - 1
     _set_depth(me, depth)
     if depth:
         return None
-    _await_throwers(me)
-    return _deferred.pop(me, None)
+    return _take_unmasked(me)
 
 
 def _take_deferred() -> BaseException | None:
@@ -554,10 +648,16 @@ def _take_deferred() -> BaseException | None:
     unmasks, or when it blocks in an interruptible operation. Clearing the
     local changes neither the raise site in the traceback nor the chaining:
     ``__context__`` is set by the ``raise`` itself, before the ``finally``.
+
+    A throw held by a handler is taken too: under GHC's masked handler a
+    blocking operation is interruptible all the same.
     """
     me = threading.get_ident()
     _await_throwers(me)
-    return _deferred.pop(me, None)
+    exc = _deferred.pop(me, None)
+    if exc is not None:
+        _held.pop(me, None)
+    return exc
 
 
 class _Mask:
@@ -682,6 +782,19 @@ def _throw_to(ident: int, exc: BaseException, *, again: bool = False) -> None:
     ``again`` is :func:`_redelivering_hook`'s helper throwing a swallowed
     exception once more: it throws only if that exception is still pending
     for the target (nothing cleared it meanwhile).
+
+    A target whose handler holds a throw (:func:`_pop_mask_holding`) is
+    masked as far as this is concerned, as GHC's handler is; a target that
+    is ending masked (``_OSThread``, its outcome recorded) drops the throw,
+    as GHC's ``throwTo`` returns once a masked target has finished.
+
+    The target's state is read in one step right before
+    ``PyThreadState_SetAsyncExc``: membership tests and a dict store, no
+    eval-breaker point (a call, a backward jump, a function entry) between
+    them and the call, so no other thread runs in between under the GIL. A
+    thread that masks itself with a plain store of its depth
+    (:func:`general_bracket`'s handler, ``_OSThread._run``'s outcome) is
+    therefore never reached by a carrier set after that store (m7.8.16c).
     """
     # Marked first, so that a callback that swallows it gives it back to the
     # target (see "A throw that lands in a callback is delivered again"). The
@@ -705,15 +818,16 @@ def _throw_to(ident: int, exc: BaseException, *, again: bool = False) -> None:
                 if _rethrow_pending.get(ident) is not exc:
                     return  # the target cleared its throws meanwhile
                 del _rethrow_pending[ident]
-            if _mask_depth.get(ident):
+            target = ctypes.c_ulong(ident)
+            # From here to the call: no eval-breaker point (see above).
+            if ident in _ending:
+                return  # recorded and ending masked: dropped
+            if ident in _mask_depth or ident in _held:
                 _deferred[ident] = exc  # the target raises it itself
                 deferred = True
             else:
                 _in_flight[ident] = exc
-                if (
-                    _set_async_exc(ctypes.c_ulong(ident), ctypes.py_object(_AsyncExceptionCarrier))
-                    == 0
-                ):
+                if _set_async_exc(target, _CARRIER) == 0:
                     _in_flight.pop(ident, None)  # the thread has ended
                     return
         finally:
@@ -753,6 +867,7 @@ def _clear_async_exc(ident: int) -> None:
     finally:
         _set_depth(ident, depth)
         _await_throwers(ident)
+        _held.pop(ident, None)  # first: a throw after it is in flight, after the clear
         _deferred.pop(ident, None)
 
 
@@ -1013,6 +1128,59 @@ def _pop_mask_raising() -> None:
             deferred = None  # no frame cycle: see _take_deferred
 
 
+def _pop_mask_holding(exc: BaseException) -> None:
+    """Leave one level of mask while ``exc`` propagates out of it; keep a deferred throw pending.
+
+    GHC base ``Control.Exception``: an exception that leaves a ``mask``
+    (``generalBracket``'s ``throwIO e`` after the release, an exception the
+    release or the acquire raises) unwinds to the next ``catch``, and every
+    ``catch`` runs its handler masked. A ``throwTo`` that arrived meanwhile
+    is therefore not delivered in place of ``exc``: it waits until the
+    handler that catches ``exc`` returns (or, if that handler throws, until
+    the last handler of the chain does), and it is never delivered if the
+    thread finishes masked. ``network-mux`` relies on it: a mini-protocol
+    that kills a sibling while it cleans up after its own failure must
+    rethrow its own exception, which the mux keeps for the layer above
+    (vendor/ouroboros-network/network-mux/src/Network/Mux.hs:1036-1047 and
+    536-546).
+
+    So when this unmasks the thread with a throw deferred, the throw is held
+    for ``exc`` (``_held``) instead of being raised: it is taken at the
+    thread's first unmasked point after the thread has stopped handling
+    ``exc`` (:func:`_take_unmasked`), at an interruptible wait before that,
+    or by the held-throw watcher (:func:`_watch_held`) once the handler is
+    over; a thread that ends meanwhile drops it. Throws that arrive while
+    the hold lasts are deferred too. If the caller is itself masked, the
+    throw stays deferred for the caller's mask, as in GHC. A hold the
+    thread already has for an exception it still handles is kept: ``exc``
+    was raised while handling it.
+
+    The hold is recorded before the depth drops, and dropped again (when no
+    throw turned out to be deferred) with a membership test and a dict
+    delete, no eval-breaker point between: a throw that saw the hold is
+    always held.
+    """
+    me = threading.get_ident()
+    depth = _mask_depth[me] - 1
+    if depth:
+        _mask_depth[me] = depth
+        return
+    current = threading.current_thread()
+    prior = _held.get(me)
+    if prior is not None and prior[1] is not current:
+        prior = None  # left by an ended thread with this ident (see _take_unmasked)
+    mine = prior is None or not _chain_holds(sys.exception(), prior[0])
+    if mine:
+        _held[me] = (exc, current)
+    del _mask_depth[me]
+    _await_throwers(me)
+    if mine and me not in _deferred:
+        _held.pop(me, None)  # nothing to hold; no eval-breaker point since the test
+    elif mine:
+        _drop_hold_at_end(me)
+        _ensure_held_watcher()
+
+
 def _run_unmasked[R, B](use: Callable[[R], B], resource: R, box: list[B]) -> None:
     """``unmasked (use resource)``: ``use`` in the caller's masking state, then masked again.
 
@@ -1037,9 +1205,20 @@ def general_bracket[R, B, C](
     caller's masking state restored; a throw that was deferred during the
     acquire is delivered as it starts. ``release`` runs masked with
     :class:`ExitCaseSuccess` of the result, or :class:`ExitCaseException` of
-    the exception ``use`` raised, which is then re-raised. A throw that
-    arrives during the release is raised once it is done. Returns ``(use's
+    the exception ``use`` raised, which is then re-raised. Returns ``(use's
     result, release's result)``.
+
+    A throw that arrives during the release (or is handed back to the mask
+    by an uninterruptible wait in it) is raised once the release is done if
+    ``use`` returned. If ``use`` raised ``e``, ``e`` is re-raised and the
+    throw stays pending until the handler that catches ``e`` is done
+    (:func:`_pop_mask_holding`, m7.8.16c): the catcher sees ``e``, as in
+    GHC. An exception the release itself raises (for example the throw,
+    raised by an interruptible wait in the release) replaces ``e``, as
+    ``bracketFetchClient``'s ``onException`` rethrows the exception that
+    interrupted its wait (ClientRegistry.hs:186-191); a throw still deferred
+    then is held for it in the same way. The same holds for an exception
+    from ``acquire``.
 
     Haskell: ``generalBracket`` (io-classes ``Control.Monad.Class.MonadThrow``):
     ``mask $ \\unmasked -> do { resource <- acquire; b <- unmasked (use
@@ -1052,38 +1231,228 @@ def general_bracket[R, B, C](
     entered again a throw can still land. ``use``'s result is then already
     recorded, and the release sees :class:`ExitCaseSuccess` of it before the
     exception is re-raised: the state is the one Haskell would leave. The
-    handler masks again as its first step; only a *second* throw arriving in
-    that step could skip the release
-    (``docs/specs/gaps/mempool.md``, "the state and FIFO locks are masked
-    brackets that survive one throw, not two").
+    handler masks again with a plain store of the depth as its first
+    statement (m7.8.16c): no eval-breaker point lies between the handler's
+    first bytecode and that store, so CPython cannot deliver another throw
+    there, and one whose carrier was already pending (set while a C call in
+    ``use`` that then raised was running) is cleared by a C call before the
+    next such point. So no throw can skip the release. Python ``finally``
+    blocks and ``with`` exits inside ``use`` still run unmasked, and a throw
+    landing in one replaces the exception it is cleaning up after
+    (``docs/specs/gaps/block_production.md``, "cancellation exceptions
+    derive from ``SystemExit``").
     """
+    me = threading.get_ident()
+    c_me = ctypes.c_ulong(me)
+    base = _mask_depth.get(me, 0)
     _mask_push()
     try:
         resource = acquire()
-    except BaseException:
-        _pop_mask_raising()
+    except BaseException as failed:
+        _pop_mask_holding(failed)
         raise
     box: list[B] = []
     try:
         _run_unmasked(use, resource, box)
     except BaseException as exc:
-        # In the caller's masking state here (``_run_unmasked`` lowers the
-        # depth before ``use`` and raises it again only after).
-        _mask_push()
+        # GHC's ``catch`` runs this handler masked. Here the depth is back at
+        # ``base`` (``_run_unmasked`` lowers it before ``use`` and raises it
+        # again only after); the plain store below masks the thread with no
+        # eval-breaker point before it, and a carrier already pending is
+        # cleared by the C call before the next one.
+        _mask_depth[me] = base + 1
+        if me in _in_flight:
+            _set_async_exc(c_me, None)
+            _take_back_in_flight(me)
         try:
             release(resource, ExitCaseSuccess(box[0]) if box else ExitCaseException(exc))
-        except BaseException:
-            _pop_mask_raising()
+        except BaseException as raised:
+            _pop_mask_holding(raised)
             raise
-        _pop_mask_raising()
+        _pop_mask_holding(exc)
         raise
     try:
         c = release(resource, ExitCaseSuccess(box[0]))
-    except BaseException:
-        _pop_mask_raising()
+    except BaseException as raised:
+        _pop_mask_holding(raised)
         raise
     _pop_mask_raising()
     return box[0], c
+
+
+def _hand_back_to_mask(exc: BaseException) -> None:
+    """End an ``uninterruptibleMask`` section: give the throw it held back to the enclosing mask.
+
+    GHC base: a ``throwTo`` that arrives under ``uninterruptibleMask`` stays
+    pending when the section ends inside a ``mask`` (a bracket's release):
+    it is delivered at the next unmasked point or interruptible wait, not
+    where the section ends. So in a masked thread (or one whose handler
+    holds a throw) ``exc`` is deferred again, and the enclosing
+    :func:`general_bracket` raises it after a successful release or holds it
+    for the exception it re-raises. A throw deferred since is newer and
+    replaces it, as a second throw replaces a first that has not arrived. In
+    an unmasked thread the section ends at an unmasked point: ``exc`` is
+    raised now.
+
+    Used by ``vibe.cardano.network.keepalive_registry._Uninterruptible``
+    (``unregister`` of ``bracketKeepAliveClient``, KeepAlive/Registry.hs:67,
+    and of ``bracketFetchClient``, BlockFetch/ClientRegistry.hs:161).
+    """
+    me = threading.get_ident()
+    if me in _mask_depth or me in _held:
+        _await_throwers(me)
+        if me not in _deferred:
+            _deferred[me] = exc
+        return
+    try:
+        raise exc
+    finally:
+        exc = None  # type: ignore[assignment]  # no frame cycle: see _take_deferred
+
+
+class _HoldEnds:
+    """Drops the calling thread's held throw when the thread ends (m7.8.16c).
+
+    GHC base: a ``throwTo`` to a thread that has finished returns without
+    delivering, and a ``ThreadId`` is never reused. CPython reuses a thread
+    ident as soon as the OS thread is gone, and a plain ``threading.Thread``
+    can end while it still handles the exception that holds a throw. A hold
+    left behind would make :func:`_throw_to` defer a throw meant for a new
+    thread with that ident, and the watcher would then drop it (wave 8.16c
+    review F2). So :func:`_pop_mask_holding` puts one of these in the
+    thread's :data:`_hold_end` slot: CPython clears a thread's
+    ``threading.local`` data as the thread state is cleared, in the ending
+    thread itself and before its ``join`` returns, so before the ident can be
+    reused. ``_OSThread`` threads drop their holds in ``_run`` already.
+    """
+
+    __slots__ = ("ident",)
+
+    def __init__(self, ident: int) -> None:
+        self.ident = ident
+
+    def __del__(self) -> None:
+        ident = self.ident
+        held = _held
+        if held is None or ident not in held:  # None: module globals cleared at shutdown
+            return
+        # Ending: a throw from here on is dropped, as to a finished thread.
+        _ending.add(ident)
+        try:
+            _await_throwers(ident)
+            _held.pop(ident, None)
+            _deferred.pop(ident, None)
+        finally:
+            _ending.discard(ident)
+
+
+_hold_end = threading.local()
+"""Per thread: the :class:`_HoldEnds` that drops its hold as it ends (set on its first hold)."""
+
+
+def _drop_hold_at_end(me: int) -> None:
+    """Make sure this thread's hold is dropped when the thread ends (see :class:`_HoldEnds`)."""
+    if getattr(_hold_end, "sentinel", None) is None:
+        _hold_end.sentinel = _HoldEnds(me)
+
+
+# The held-throw watcher (m7.8.16c): one daemon thread, started on demand.
+_held_wake = threading.Event()
+_held_watcher_lock = threading.Lock()
+_held_watcher: threading.Thread | None = None
+
+_HELD_POLL_MIN_S = 0.0005
+_HELD_POLL_MAX_S = 0.02
+"""How often the held-throw watcher looks at a held throw: from 0.5 ms, doubling to 20 ms.
+
+vibe-only. GHC delivers a held throw the moment the handler returns; a
+Python handler gives no such signal, so a thread that leaves the handler and
+then reaches none of this module's unmasked points (a mask's end, an
+interruptible wait) gets the throw from the watcher, this much later.
+"""
+
+_HELD_IDLE_S = 1.0
+"""How long the watcher waits for a new hold before it ends (it is started again on demand)."""
+
+
+def _ensure_held_watcher() -> None:
+    """Wake the held-throw watcher, starting it if it is not running."""
+    global _held_watcher
+    _held_wake.set()
+    with _held_watcher_lock:
+        if _held_watcher is not None and _held_watcher.is_alive():
+            return
+        watcher = threading.Thread(target=_watch_held, name="vibe-held-throws", daemon=True)
+        try:
+            watcher.start()
+        except RuntimeError:  # no new threads at interpreter shutdown
+            return
+        _held_watcher = watcher
+
+
+def _watch_held() -> None:
+    """Deliver held throws whose handler is over, to threads that reach no unmasked point.
+
+    Looks at each held thread's handled exception (``sys._current_exceptions``):
+    once it no longer leads back to the exception that holds the throw, and
+    the thread is not masked, the throw is thrown to it again, through
+    :func:`_throw_to`. It lands at the thread's next eval-breaker point, as
+    any throw to an unmasked thread. A held thread that has ended drops its
+    throw (GHC: a ``throwTo`` to a finished thread returns). Ends after
+    :data:`_HELD_IDLE_S` with nothing held.
+    """
+    global _held_watcher
+    delay = _HELD_POLL_MIN_S
+    while True:
+        _held_wake.clear()
+        if not _held:
+            if not _held_wake.wait(_HELD_IDLE_S):
+                with _held_watcher_lock:
+                    if not _held and not _held_wake.is_set():
+                        _held_watcher = None
+                        return
+            delay = _HELD_POLL_MIN_S
+            continue
+        time.sleep(delay)
+        delay = min(delay * 2, _HELD_POLL_MAX_S)
+        # The holds first, then the snapshot: a hold made between the two
+        # would be judged against a snapshot from before its thread raised
+        # the exception that holds it, and thrown into that thread's handler
+        # (wave 8.16c review F1). A hold listed here was made before the
+        # snapshot, while its thread handled the holding exception.
+        entries = list(_held.items())
+        handled = sys._current_exceptions()
+        for ident, entry in entries:
+            _settle_held(ident, entry, handled.get(ident))
+        entries = []
+        handled = {}
+
+
+def _settle_held(
+    ident: int, entry: tuple[BaseException, threading.Thread], handled: BaseException | None
+) -> None:
+    """One look of the watcher at one held throw (see :func:`_watch_held`)."""
+    holder, thread = entry
+    if not thread.is_alive():
+        # A fallback: :class:`_HoldEnds` drops a hold as its thread ends,
+        # before the ident can be reused. Should a hold outlive its thread
+        # anyway, a throw deferred under this ident may be meant for a new
+        # thread that reuses it (wave 8.16c review F2): it is thrown again,
+        # which delivers it to a live owner of the ident and drops it if none.
+        if _held.get(ident) is entry:
+            _held.pop(ident, None)
+            exc = _deferred.pop(ident, None)
+            if exc is not None:
+                _throw_to(ident, exc)
+        return
+    if ident in _mask_depth or _chain_holds(handled, holder):
+        return
+    if _held.get(ident) is not entry:
+        return
+    exc = _deferred.pop(ident, None)
+    _held.pop(ident, None)
+    if exc is not None:
+        _throw_to(ident, exc)
 
 
 def _masked_interrupt_pending() -> bool:
@@ -1092,9 +1461,12 @@ def _masked_interrupt_pending() -> bool:
     Read under ``vibe.core.stm``'s retry lock, before the thread waits:
     :func:`_throw_to` stores the exception and then wakes the retrying
     transactions under the same lock, so no wake-up is lost.
+
+    A thread whose handler holds a throw counts as masked (GHC runs the
+    handler masked, and a blocking ``retry`` there is interruptible).
     """
     me = threading.get_ident()
-    return bool(_mask_depth.get(me)) and me in _deferred
+    return (me in _mask_depth or me in _held) and me in _deferred
 
 
 def _raise_masked_interrupt() -> None:
@@ -1183,7 +1555,9 @@ class _OSThread[A]:
 
     A cancel is thrown only while the body runs, under ``_lock``; a cancel
     requested before that stops the body from running at all. Every step of
-    ``_run`` that a thrown cancel can reach is inside its ``try``.
+    ``_run`` that a thrown cancel can reach is inside its ``try``. The outcome
+    is recorded masked and the thread ends masked, as an ``Async``'s does
+    (``_run``).
     """
 
     def __init__(
@@ -1200,7 +1574,6 @@ class _OSThread[A]:
         self._lock = MaskedLock()
         self._state = _NEW
         self._cancel_requested = False
-        self._cancel_thrown = False
         self._done = threading.Event()
         self._result: A | None = None
         self._exception: BaseException | None = None
@@ -1215,6 +1588,29 @@ class _OSThread[A]:
         return self._label
 
     def _run(self) -> None:
+        """Run the body, record its outcome masked, then end masked (m7.8.16c).
+
+        Haskell: ``async`` (io-classes ``MonadAsync``) forks with ``mask $
+        \\restore -> fork $ try (restore action) >>= putTMVar var``, and
+        resource-registry's ``forkThread`` wraps the body the same way
+        (RR:1312-1359). The ``try`` handler runs masked, so the outcome is
+        the exception the body raised, and a ``throwTo`` that arrives once
+        the body is over (a teardown's cancel, a sibling's kill) is never
+        delivered: the thread finishes masked and ``throwTo`` returns.
+
+        Here the outcome is recorded first and the thread masked next, with
+        two plain stores and no eval-breaker point before them; a carrier
+        already pending then is cleared by a C call. From the ``_DONE``
+        transition on the thread is ``_ending``: :func:`_throw_to` drops a
+        throw to it, and what is pending is cleared. A throw that lands in
+        the body's own last bytecodes, before the body's frame is left,
+        still ends the thread with that throw, as one that lands just before
+        ``restore`` returns does in Haskell. The body runs at depth 0: a new
+        thread starts unmasked and every masked section of this module ends
+        where it began.
+        """
+        me = threading.get_ident()
+        c_me = ctypes.c_ulong(me)
         result: A | None = None
         exception: BaseException | None = None
         entered = False
@@ -1235,19 +1631,27 @@ class _OSThread[A]:
                             result = self._body()
                         except BaseException as exc:  # recorded and linked, as an Async does
                             exception = exc
+                            _mask_depth[me] = 1  # masked from here: no eval-breaker point before
+                if me not in _mask_depth:
+                    _mask_depth[me] = 1
+                if me in _in_flight:  # thrown before the mask, not arrived: taken back
+                    _set_async_exc(c_me, None)
+                    _take_back_in_flight(me)
                 with self._lock.masked():
                     self._state = _DONE
-                    thrown = self._cancel_thrown
                 # A throw that arrived and that a callback swallowed is the
                 # thread's outcome even if the body ended before it landed again.
-                swallowed = _swallowed.pop(threading.get_ident(), None)
-                if thrown or swallowed is not None:  # it may not have arrived yet
-                    _clear_async_exc(threading.get_ident())
+                swallowed = _swallowed.pop(me, None)
+                # Ending masked: throws from here on are dropped, pending ones cleared.
+                _ending.add(me)
+                _clear_async_exc(me)
                 if swallowed is not None and exception is None:
                     exception = swallowed
                 break
-            except AsyncCancelled as arrived:  # a cancel thrown as the body ended
+            except BaseException as arrived:  # a throw as the body ended, before the mask
                 entered = True
+                if me not in _mask_depth:
+                    _mask_depth[me] = 1
                 if exception is None:
                     exception = arrived
         self._result, self._exception = result, exception
@@ -1270,6 +1674,9 @@ class _OSThread[A]:
                 # landed outlive it (see _take_deferred).
                 exception = swallowed = deliver = links = None  # type: ignore[assignment]
                 del self
+                _clear_async_exc(me)
+                _mask_depth.pop(me, None)
+                _ending.discard(me)
 
     def add_link(self, deliver: Callable[[BaseException], None]) -> None:
         """Call ``deliver(exc)`` when the thread ends with an exception other than a cancel.
@@ -1298,9 +1705,8 @@ class _OSThread[A]:
                 self._cancel_requested = True
                 ident = self._thread.ident
                 if self._state == _IN_BODY and ident is not None:
-                    # Under the lock, so that _run sees _cancel_thrown only
-                    # once the exception is pending and can clear it.
-                    self._cancel_thrown = True
+                    # Under the lock: once _run has set _DONE it ends masked
+                    # and drops a throw (m7.8.16c), so none is left behind.
                     _throw_to(ident, AsyncCancelled())
         self._done.wait(max(0.0, deadline - time.monotonic()))
 

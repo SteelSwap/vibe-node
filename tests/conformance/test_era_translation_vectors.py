@@ -43,11 +43,6 @@ CONFIG = ROOT / "tests/conformance/vectors/ledger/devnet-conway/env/configuratio
 
 
 def _rows() -> list[dict]:
-    if not VECTORS.exists():
-        pytest.skip(
-            "translate_era oracle vectors not frozen "
-            "(python -m vibe.tools.oracle.era_translation_vectors)"
-        )
     return json.loads(VECTORS.read_text())["rows"]
 
 

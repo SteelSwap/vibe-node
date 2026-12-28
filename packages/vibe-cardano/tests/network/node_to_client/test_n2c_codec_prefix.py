@@ -82,10 +82,8 @@ GOLDEN_N2C = (
 SESSIONS = ROOT / "tests/conformance/vectors/network/n2c_sessions.jsonl"
 SUBMITS = ROOT / "tests/conformance/vectors/ledger/n2c_submit.jsonl"
 
-needs_vendor = pytest.mark.skipif(not LTS_CODEC.exists(), reason="vendor not checked out")
-needs_goldens = pytest.mark.skipif(
-    not GOLDEN_N2C.is_dir(), reason="vendor/ouroboros-consensus not checked out"
-)
+needs_vendor = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
+needs_goldens = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 
 LTS_CHECK = lts_codec.local_tx_submission_prefix_check
 LTM_CHECK = ltm_codec.local_tx_monitor_prefix_check

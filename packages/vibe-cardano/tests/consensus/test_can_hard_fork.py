@@ -53,14 +53,10 @@ ERAS = ["Shelley", "Allegra", "Mary", "Alonzo", "Babbage"]
 
 def _golden(name: str) -> bytes:
     path = DISK / name
-    if not path.exists():
-        pytest.skip("vendor/ouroboros-consensus not checked out")
     return path.read_bytes()
 
 
 def _cfg():  # noqa: ANN202
-    if not CONFIG.exists():
-        pytest.skip(f"not checked out: {CONFIG.relative_to(ROOT)}")
     npc = build_node_configuration(["run", "--config", str(CONFIG)]).protocol_config
     return cardano_ledger_config(read_cardano_protocol_params(npc))
 

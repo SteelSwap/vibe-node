@@ -20,7 +20,9 @@ the thread bodies are stubs. Files written to ``<out>``:
 ``corrupt-slow-close`` (``corrupt``, and ``close()`` takes 1.5 s),
 ``corrupt-close-raises`` (``corrupt``, and ``close()`` raises ``RuntimeError``),
 ``fail-on-stop`` (the idle thread raises ``ConnectionResetError`` once it sees
-the shutdown event). The ``task-*`` modes run an event loop in a linked thread
+the shutdown event), ``idle-sigterm-elsewhere`` (``idle``, with ``SIGTERM``
+blocked in the main thread once the threads run, so the kernel hands it to
+another thread, as it may for any process-directed signal). The ``task-*`` modes run an event loop in a linked thread
 and fork a task on it with ``NodeThreads.fork_linked_task``, as the receive
 thread forks the block processors: ``task-fserror`` (the task raises the
 ``FsError`` of an ``ENOTCONN`` write, the M7.0.14 failure), ``task-enospc``
@@ -36,6 +38,7 @@ import contextlib
 import errno
 import json
 import logging
+import signal
 import sys
 import threading
 import time
@@ -129,6 +132,9 @@ def main() -> None:
                 threads.fork_linked_thread("stub-crash", crash)
             if mode.startswith("task-"):
                 threads.fork_linked_thread("stub-loop", lambda: loop_thread(threads))
+            if mode == "idle-sigterm-elsewhere":
+                # after the fork: the threads keep SIGTERM unblocked, the main thread not
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
             (out / "ready").write_text(threading.current_thread().name)
 
         return StubChainDB(), start

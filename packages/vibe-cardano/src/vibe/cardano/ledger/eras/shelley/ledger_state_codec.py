@@ -104,10 +104,14 @@ __all__ = [
     "SHELLEY",
     "EraCodec",
     "UndecodedGovState",
+    "ERA_CODECS",
+    "dec_epoch_state",
     "dec_share_tx_out",
     "decode_new_epoch_state",
     "encode_new_epoch_state",
     "dec_utxo_mempack",
+    "enc_epoch_state",
+    "enc_utxo_cbor",
     "enc_utxo_mempack",
     "enc_utxo_tables_mempack",
 ]
@@ -199,6 +203,16 @@ ALLEGRA = _shelley_based("Allegra", 3, TxOutEra.ALLEGRA, "null")
 MARY = _shelley_based("Mary", 4, TxOutEra.MARY, "null")
 ALONZO = _shelley_based("Alonzo", 5, TxOutEra.ALONZO, "null")
 BABBAGE = _shelley_based("Babbage", 7, TxOutEra.BABBAGE, "null")
+
+#: The codecs by ``CardanoEras`` position (Shelley 1 ... Conway 6).
+ERA_CODECS: dict[int, EraCodec] = {
+    1: SHELLEY,
+    2: ALLEGRA,
+    3: MARY,
+    4: ALONZO,
+    5: BABBAGE,
+    6: CONWAY,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -516,24 +530,42 @@ def enc_new_epoch_state(
 
 
 def _enc_stashed_avvm(e: Enc, utxo: UTxO) -> None:
-    """``encCBOR (UTxO ShelleyEra)``: the derived ``Map TxIn (ShelleyTxOut ShelleyEra)`` codec.
+    """``encCBOR (UTxO ShelleyEra)``: :func:`enc_utxo_cbor` of Shelley's ``TxOut``.
 
     Unlike ``utxosUtxo`` (``encodeMemPack``, Types.hs:256-259) it is plain CBOR: each
-    key ``[txId, txIx]`` (TxIn.hs:124-128), each value ``[compactAddr, coin]``
-    (``EncCBOR ShelleyTxOut``, Shelley/TxOut.hs:153-157), keys in ``Ord TxIn`` order.
+    value ``[compactAddr, coin]`` (``EncCBOR ShelleyTxOut``, Shelley/TxOut.hs:153-157).
     """
+    enc_utxo_cbor(e, utxo, TxOutEra.SHELLEY)
 
-    def enc_tx_in(e: Enc, t: TxIn) -> None:
-        e.list_len(2)
-        e.bytes_(tx_in_id_bytes(t))
-        e.word(t.index)
 
-    def enc_tx_out(e: Enc, out: CompactTxOut) -> None:
-        e.list_len(2)
-        e.bytes_(out.compact_addr())
-        e.word(out.coin())
+def _enc_tx_in(e: Enc, t: TxIn) -> None:
+    """``EncCBOR TxIn``: ``[txId, txIx]`` (TxIn.hs:124-128)."""
+    e.list_len(2)
+    e.bytes_(tx_in_id_bytes(t))
+    e.word(t.index)
 
-    e.map_(utxo.un_utxo, enc_tx_in, enc_tx_out, key=_tx_in_ord)
+
+def enc_utxo_cbor(e: Enc, utxo: UTxO, era: TxOutEra) -> None:
+    """``EncCBOR (UTxO era)``: the newtype-derived ``Map TxIn (TxOut era)`` codec.
+
+    ``encodeMap`` in ``Ord TxIn`` order, each value the era's CBOR ``TxOut``
+    (``enc_tx_out_cbor``), not MemPack. ``ToCBOR (UTxO era) = toEraCBOR @era``
+    (libs/cardano-ledger-core/src/Cardano/Ledger/State/UTxO.hs:95-96, 112): the
+    ``GetUTxO*`` query results (``encodeShelleyResult``, m7.8.13b).
+    """
+    from vibe.cardano.ledger.core.tx_out import enc_tx_out_cbor
+
+    e.map_(utxo.un_utxo, _enc_tx_in, lambda e, out: enc_tx_out_cbor(e, out, era), key=_tx_in_ord)
+
+
+def dec_epoch_state(d: D, era: EraCodec) -> EpochState:
+    """``DecCBOR EpochState`` without a store (Types.hs:145-161); ``FromCBOR = fromEraCBOR``."""
+    return _dec_epoch_state(d, Interns(None), era)
+
+
+def enc_epoch_state(e: Enc, s: EpochState, era: EraCodec) -> None:
+    """``EncCBOR EpochState`` of the state's own UTxO (Types.hs:128-143, 163-164)."""
+    _enc_epoch_state(e, s, era, None)
 
 
 def decode_new_epoch_state(

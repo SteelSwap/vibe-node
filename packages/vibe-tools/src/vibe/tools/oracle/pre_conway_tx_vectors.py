@@ -1216,6 +1216,8 @@ def main(argv: list[str] | None = None) -> int:
             },
             "mutation_bases": base_digests(),
             "apply_tx": {
+                # the file this part of the record vouches for (the evidence gate, m7.0.15b)
+                "file": APPLY_OUT.name,
                 "rows": len(apply_rows),
                 "accepted": sum(r["haskell"]["accepted"] for r in apply_rows),
                 "wrong_era": sum(r["haskell"]["wrong_era"] for r in apply_rows),

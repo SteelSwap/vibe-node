@@ -16,11 +16,17 @@ Haskell counterparts (ouroboros-network at the pin, ``vendor/ouroboros-network``
   (ouroboros-consensus ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/
   Ouroboros/Consensus/Network/NodeToNode.hs:1107).
 * ``keepAliveServer`` (KeepAlive.hs:106-116): echo every ping until ``MsgDone``.
-* the driver runs both under ``timeLimitsKeepAlive``: a peer silent past the
-  state's limit is ``ExceededTimeLimit``
-  (ouroboros-network/framework/lib/Ouroboros/Network/Driver/Limits.hs). Until
-  the shared driver takes limits (m7.7.3) the runners here apply the receive
-  time limit themselves; the byte limit waits for the driver.
+* ``aKeepAliveClient``/``aKeepAliveServer`` run them with ``runPeerWithLimits
+  codecKeepAlive_v2 byteLimitsKeepAlive timeLimitsKeepAlive`` (ouroboros-consensus
+  88ae3dbc, ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/
+  Ouroboros/Consensus/Network/NodeToNode.hs:1086-1127, ``blKeepAlive`` at :749).
+  Both runners here receive through the shared driver,
+  :class:`~vibe.core.protocols.runner.ProtocolRunner`, with
+  ``KEEP_ALIVE_BYTE_LIMITS`` and the time limits: a peer silent past the
+  state's limit is ``ExceededTimeLimit``, a message past 65535 bytes
+  ``ExceededSizeLimit``, and a wrong token a ``DecoderFailure`` as soon as it
+  arrives (the codec's ``prefix_check``;
+  ouroboros-network/framework/lib/Ouroboros/Network/Driver/Limits.hs:120-141, 281-331).
 """
 
 from __future__ import annotations
@@ -33,6 +39,7 @@ from collections.abc import Hashable
 from vibe.cardano.network.keepalive import (
     COOKIE_MAX,
     COOKIE_MIN,
+    KEEP_ALIVE_BYTE_LIMITS,
     KEEP_ALIVE_TIME_LIMITS,
     KaMsgDone,
     KaMsgKeepAlive,
@@ -43,9 +50,9 @@ from vibe.cardano.network.keepalive import (
     KeepAliveState,
 )
 from vibe.cardano.network.keepalive_registry import add_sample
-from vibe.cardano.network.mux.api import ExceededTimeLimit, ProtocolTimeLimits
+from vibe.cardano.network.mux.api import ProtocolTimeLimits
 from vibe.cardano.network.peer_gsv import monotonic_time
-from vibe.core.protocols.agency import Message, PeerRole, ProtocolError
+from vibe.core.protocols.agency import PeerRole, ProtocolError
 from vibe.core.protocols.runner import ProtocolRunner
 from vibe.core.stm import TVar, atomically
 
@@ -67,35 +74,34 @@ logger = logging.getLogger(__name__)
 KEEP_ALIVE_INTERVAL: float = 10.0
 
 
-async def _recv_within(
-    runner: ProtocolRunner[KeepAliveState], limit: float | None
-) -> Message[KeepAliveState]:
-    """Receive one message, failing with ``ExceededTimeLimit`` past ``limit`` seconds."""
-    state = runner.state
-    if limit is None:
-        return await runner.recv_message()
-    try:
-        async with asyncio.timeout(limit):
-            return await runner.recv_message()
-    except TimeoutError:
-        raise ExceededTimeLimit(state) from None
+class _ClientTimeLimits:
+    """``timeLimitsKeepAlive`` with the ``StServer`` (pong) wait set by the caller.
+
+    ``None`` waits forever. ``StClient`` stays Haskell's 97 s; the client never
+    receives in it.
+    """
+
+    __slots__ = ("_server",)
+
+    def __init__(self, server: float | None) -> None:
+        self._server = server
+
+    def time_limit_for_state(self, state: KeepAliveState) -> float | None:
+        if state is KeepAliveState.StServer:
+            return self._server
+        return KEEP_ALIVE_TIME_LIMITS.time_limit_for_state(state)
 
 
 class KeepAliveClient:
     """A keep-alive client over a :class:`ProtocolRunner` (``keepAliveClientPeer``).
 
-    ``response_timeout`` is the ``StServer`` time limit, ``None`` for none.
+    The ``StServer`` time limit is the runner's (``time_limits``).
     """
 
-    __slots__ = ("_response_timeout", "_runner")
+    __slots__ = ("_runner",)
 
-    def __init__(
-        self,
-        runner: ProtocolRunner[KeepAliveState],
-        response_timeout: float | None = None,
-    ) -> None:
+    def __init__(self, runner: ProtocolRunner[KeepAliveState]) -> None:
         self._runner = runner
-        self._response_timeout = response_timeout
 
     @property
     def state(self) -> KeepAliveState:
@@ -118,7 +124,7 @@ class KeepAliveClient:
         if cookie is None:
             cookie = random.randint(COOKIE_MIN, COOKIE_MAX)
         await self._runner.send_message(KaMsgKeepAlive(cookie))
-        response = await _recv_within(self._runner, self._response_timeout)
+        response = await self._runner.recv_message()
         if not isinstance(response, KaMsgKeepAliveResponse):
             raise ProtocolError(f"Expected MsgKeepAliveResponse, got: {type(response).__name__}")
         if response.cookie != cookie:
@@ -163,16 +169,25 @@ async def run_keep_alive_client(
     ------
     ExceededTimeLimit
         No echo within ``timeout`` (state ``StServer``).
+    DecoderFailure
+        The reply is not ``MsgKeepAliveResponse``, failed at its first wrong token.
     KeepAliveCookieMismatch
         The echoed cookie differs.
     """
+    time_limits = (
+        KEEP_ALIVE_TIME_LIMITS
+        if timeout == KEEP_ALIVE_TIME_LIMITS.SERVER
+        else _ClientTimeLimits(timeout)
+    )
     runner = ProtocolRunner(
         role=PeerRole.Initiator,
         protocol=KeepAliveProtocol(),
         codec=KeepAliveCodec(),
         channel=channel,
+        size_limits=KEEP_ALIVE_BYTE_LIMITS,
+        time_limits=time_limits,
     )
-    client = KeepAliveClient(runner, response_timeout=timeout)
+    client = KeepAliveClient(runner)
 
     # The first ping goes out unconditionally (KeepAlive.hs:55-59);
     # ``Terminate`` is only consulted after each pong (:94-103).
@@ -232,11 +247,13 @@ async def run_keep_alive_server(
         protocol=KeepAliveProtocol(),
         codec=KeepAliveCodec(),
         channel=channel,
+        size_limits=KEEP_ALIVE_BYTE_LIMITS,
+        time_limits=time_limits,
     )
     while True:
         if stop_event is not None and stop_event.is_set():
             return
-        msg = await _recv_within(runner, time_limits.time_limit_for_state(runner.state))
+        msg = await runner.recv_message()
         if isinstance(msg, KaMsgKeepAlive):
             await runner.send_message(KaMsgKeepAliveResponse(msg.cookie))
         elif isinstance(msg, KaMsgDone):

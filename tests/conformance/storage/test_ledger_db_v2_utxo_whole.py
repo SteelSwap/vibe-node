@@ -56,8 +56,6 @@ CONWAY_PROT_VER_LOW = 9
 
 def _files() -> tuple[bytes, bytes]:
     state, tables = SNAPSHOT / "state", SNAPSHOT / "tables"
-    if not (state.is_file() and tables.is_file()):
-        pytest.skip("the devnet snapshot vectors are missing")
     return state.read_bytes(), tables.read_bytes()
 
 
@@ -118,8 +116,6 @@ def _whole_utxo(tmp_path: Path) -> tuple[Any, list[tuple[TxIn, CompactTxOut]], A
 
 
 def test_get_utxo_whole_content_is_the_haskell_utxo(tmp_path: Path) -> None:
-    if not ORACLE_META.is_file():
-        pytest.skip("the ledger oracle answers are missing")
     meta = json.loads(ORACLE_META.read_text())
     assert meta["chain"]["snapshot"] == SNAPSHOT.name
     want = meta["snapshot_digests"]

@@ -1,0 +1,40 @@
+{
+  "what": "the multi-epoch devnet chain the Praos header replay reads (m7.3.9b, VNODE-683): the genesis and configuration files, the ImmutableDB chunks concatenated into blocks.chunk, and each db-analyser snapshot chain.json lists",
+  "written_by": "hand (m7.0.15b, VNODE-750): transcribes chain.json's chain_image and generator, which praos_header_replay_vectors.adopt records; adopt replaces the directory, so a re-adopt writes this record again",
+  "chain_image": {
+    "image": "vibe-devnet-init:11.2.4",
+    "image_id": "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1"
+  },
+  "generator": "infra/devnet/scripts/praos_header_chain.py",
+  "pin": "infra/devnet/README.md, pinned vibe-devnet-init builds",
+  "provenance": "m7.0.15b: the evidence gate covers each file by a record that names it (tests/conformance/test_evidence_gate.py); views.oracle.json has its own record",
+  "covers": [
+    "blocks.chunk",
+    "env/alonzo-genesis.json",
+    "env/byron-genesis.json",
+    "env/configuration.yaml",
+    "env/conway-genesis.json",
+    "env/shelley-genesis.json",
+    "snapshot/1064_db-analyser/meta",
+    "snapshot/1064_db-analyser/state",
+    "snapshot/1064_db-analyser/tables",
+    "snapshot/1549_db-analyser/meta",
+    "snapshot/1549_db-analyser/state",
+    "snapshot/1549_db-analyser/tables",
+    "snapshot/2022_db-analyser/meta",
+    "snapshot/2022_db-analyser/state",
+    "snapshot/2022_db-analyser/tables",
+    "snapshot/2504_db-analyser/meta",
+    "snapshot/2504_db-analyser/state",
+    "snapshot/2504_db-analyser/tables",
+    "snapshot/2773_db-analyser/meta",
+    "snapshot/2773_db-analyser/state",
+    "snapshot/2773_db-analyser/tables",
+    "snapshot/2_db-analyser/meta",
+    "snapshot/2_db-analyser/state",
+    "snapshot/2_db-analyser/tables",
+    "snapshot/508_db-analyser/meta",
+    "snapshot/508_db-analyser/state",
+    "snapshot/508_db-analyser/tables"
+  ]
+}

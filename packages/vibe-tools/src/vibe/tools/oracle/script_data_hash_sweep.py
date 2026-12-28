@@ -483,7 +483,26 @@ def freeze(
         "frozen_tx_outs": len(rows),
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
+    (out_dir / "meta.json").write_text(
+        json.dumps(record(summary), indent=2, sort_keys=True) + "\n"
+    )
     return summary
+
+
+def record(summary: Mapping[str, Any]) -> dict[str, Any]:
+    """``meta.json``: the oracle image ``summary.json`` names, and the files (m7.0.15b).
+
+    The evidence gate reads image IDs from records. The pparams are the oracle's answer;
+    the UTxO rows are vibe's read of a db-analyser snapshot, frozen only when its digest
+    is the oracle's.
+    """
+    return {
+        "what": "the provenance record of this directory: the ledger oracle that answered "
+        "load_snapshot and digests for both snapshots, copied from summary.json",
+        "oracle": {"image_id": summary["oracle_image_id"], "ops": ["load_snapshot", "digests"]},
+        "generator": "python -m vibe.tools.oracle.script_data_hash_sweep",
+        "covers": ["pparams.cbor", "summary.json", "utxo.jsonl"],
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

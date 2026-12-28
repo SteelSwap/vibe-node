@@ -110,7 +110,7 @@ import re
 import sys
 import time
 import zlib
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -121,6 +121,7 @@ OUT_DIR = REPO / "tests/conformance/vectors/serialization/preview-history"
 SUMMARY = OUT_DIR / "summary.json"
 SAMPLE = OUT_DIR / "oracle_sample.jsonl"
 SAMPLE_META = OUT_DIR / "oracle_sample.meta.json"
+SUMMARY_META = OUT_DIR / "summary.meta.json"
 GENESIS = REPO / "infra/preview-deploy/haskell-preview/config/shelley-genesis.json"
 
 PROVENANCE = (
@@ -1344,6 +1345,24 @@ def _dumps(obj: Any) -> str:
     return json.dumps(obj, indent=1, sort_keys=True) + "\n"
 
 
+def summary_record(summary: Mapping[str, Any]) -> dict[str, Any]:
+    """``summary.meta.json``: the images ``summary.json`` names (the evidence gate, m7.0.15b).
+
+    The gate reads image IDs from records, and ``summary.json`` keeps them under
+    ``haskell`` and ``oracle_sample``; the record copies them and names the file.
+    """
+    record: dict[str, Any] = {
+        "what": "the provenance record of summary.json: db-analyser's image for the haskell "
+        "rows and the ledger oracle's for the oracle sample, copied from summary.json",
+        "haskell": {k: summary["haskell"][k] for k in ("image", "image_id", "tool")},
+        "generator": summary["generator"],
+        "covers": ["summary.json"],
+    }
+    if "oracle_sample" in summary:
+        record["oracle_sample"] = {k: summary["oracle_sample"][k] for k in ("image", "image_id")}
+    return record
+
+
 def _sample_lines(answers: list[dict[str, Any]]) -> str:
     return "".join(json.dumps(a, sort_keys=True, separators=(",", ":")) + "\n" for a in answers)
 
@@ -1415,6 +1434,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if bad else 0
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     SUMMARY.write_text(_dumps(summary))
+    SUMMARY_META.write_text(_dumps(summary_record(summary)))
     if args.oracle_sample:
         from vibe.tools.oracle.ledger import DEFAULT_IMAGE, image_id, require_freezable
 

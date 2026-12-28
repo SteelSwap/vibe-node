@@ -1,5 +1,8 @@
 {
   "cases_sha256": "1b60fdb29739cfbdd44a458eadd929c46b0869c1fed1d27c432cdea99c431ac4",
+  "covers": [
+    "cases.jsonl"
+  ],
   "end_slot": 89771093,
   "fee": 65536,
   "fixture": "tests/conformance/vectors/ledger/devnet-conway",

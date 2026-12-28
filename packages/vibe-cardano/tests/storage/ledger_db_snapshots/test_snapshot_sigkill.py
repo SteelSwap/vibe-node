@@ -41,9 +41,6 @@ SRC = REPO / "tests/conformance/vectors/ledger/devnet-conway/snapshot/1349_db-an
 CHAIN = REPO / "tests/conformance/vectors/ledger/devnet-conway/chain.json"
 CHILD = Path(__file__).with_name("snapshot_sigkill_child.py")
 
-if not SRC.is_dir():
-    pytest.skip("m7.0.10 ledger snapshot vectors not present", allow_module_level=True)
-
 
 def test_a_killed_snapshot_write_never_loads_wrong(tmp_path: Path) -> None:
     chain = json.loads(CHAIN.read_text())

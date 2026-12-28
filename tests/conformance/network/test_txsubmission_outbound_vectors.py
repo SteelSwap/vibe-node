@@ -43,12 +43,7 @@ VECTORS = REPO / "tests/conformance/vectors/network/txsubmission-outbound"
 CASES = VECTORS / "cases.jsonl"
 META = VECTORS / "meta.json"
 
-pytestmark = pytest.mark.skipif(
-    not (CASES.exists() and META.exists()),
-    reason=(
-        "txsubmission-outbound vectors absent (python -m vibe.tools.oracle.txsubmission_outbound_traces)"
-    ),
-)
+pytestmark = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 
 
 def _load() -> list[dict[str, Any]]:

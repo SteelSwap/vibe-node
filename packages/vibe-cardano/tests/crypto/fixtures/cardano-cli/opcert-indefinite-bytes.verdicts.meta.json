@@ -1,0 +1,7 @@
+{
+  "what": "cardano-cli's verdicts on chunked byte strings in an opcert (M7.1.2, commit 0e796336)",
+  "cardano_node": "11.2.4 (git rev 206291115de9cc2c6661827e60748468062f421b)",
+  "source": "the verdict file's own tool field (test_evidence_gate.py checks it names this version and rev)",
+  "tool": "cardano-cli 11.7.0.0 (cardano-node 11.2.4, git rev 206291115de9cc2c6661827e60748468062f421b), pinned infra/haskell-oracle image",
+  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py)"
+}

@@ -149,9 +149,7 @@ def _devnet_state() -> bytes:
     return state[s + d.offset() : e + d.offset()]
 
 
-_needs_devnet = pytest.mark.skipif(
-    not V2_SNAPSHOT.is_dir(), reason="m7.0.10 ledger vectors not present"
-)
+_needs_devnet = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 
 
 @_needs_devnet

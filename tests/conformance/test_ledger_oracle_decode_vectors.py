@@ -42,12 +42,6 @@ ERA_INDEX = {name: index for index, name in enumerate(ERA_NAMES)} | {
     "Byron_regular": 0,
 }
 
-if not dv.DISK.is_dir() or not dv.LEDGER_ERAS.is_dir():
-    pytest.skip(
-        "vendor/ouroboros-consensus or vendor/cardano-ledger is not checked out",
-        allow_module_level=True,
-    )
-
 
 def _jsonl(data: bytes) -> list[dict]:
     return [json.loads(line) for line in data.decode().splitlines()]

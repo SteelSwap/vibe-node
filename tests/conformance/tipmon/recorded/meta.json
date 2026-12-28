@@ -1,0 +1,16 @@
+{
+  "what": "Tip-monitor recordings from the devnet: query-tip rounds (samples.jsonl, burst-samples.jsonl, partition-samples.jsonl, shelley-genesis.json; M7.0.7, commits f09a0a02 and f5ac487e) and the raw handshake and chain-sync SDUs `tipmon follow --record` exchanged with two Haskell block producers and vibe-node (transcripts/, M7.0.7b, commit 46318d04)",
+  "producer": "cardano-node 11.2.4 in the vibe-devnet-init:11.2.4 image (transcripts/manifest.json); vibe-uv-standin.jsonl is vibe-node's side",
+  "unpinned": "no image ID and no cardano-node --version were recorded: registered as EVID-4 (tests/conformance/divergences/conformance.toml); re-capture names the devnet-init image ID or the node's --version",
+  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py)",
+  "covers": [
+    "burst-samples.jsonl",
+    "partition-samples.jsonl",
+    "samples.jsonl",
+    "shelley-genesis.json",
+    "transcripts/haskell-node-1.jsonl",
+    "transcripts/haskell-node-2.jsonl",
+    "transcripts/manifest.json",
+    "transcripts/vibe-uv-standin.jsonl"
+  ]
+}

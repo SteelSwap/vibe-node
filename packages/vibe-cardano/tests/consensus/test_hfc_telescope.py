@@ -79,8 +79,6 @@ ERAS = ("Byron", "Shelley", "Allegra", "Mary", "Alonzo", "Babbage", "Conway")
 
 
 def _read(path: Path) -> bytes:
-    if not path.exists():
-        pytest.skip(f"not checked out: {path.relative_to(ROOT)}")
     return path.read_bytes()
 
 

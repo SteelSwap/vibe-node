@@ -962,7 +962,8 @@ def _write(out: Path, rows: list[dict[str, Any]], meta: dict[str, Any]) -> None:
     out.mkdir(parents=True, exist_ok=True)
     data = _rows_bytes(rows)
     (out / "cases.jsonl").write_bytes(data)
-    meta = {**meta, "cases_sha256": hashlib.sha256(data).hexdigest()}
+    # covers: the files this record vouches for, by path (the evidence gate, m7.0.15b).
+    meta = {**meta, "cases_sha256": hashlib.sha256(data).hexdigest(), "covers": ["cases.jsonl"]}
     (out / "meta.json").write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
 
 
