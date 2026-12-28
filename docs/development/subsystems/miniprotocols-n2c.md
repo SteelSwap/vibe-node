@@ -1070,10 +1070,13 @@ sequenceDiagram
 ```
 
 The worker's exception is re-raised in the server coroutine that awaits it. That ends this run and closes this
-connection, as an exception in Haskell's mini-protocol thread does. The worker is not linked to the registry with
+connection, as an exception in Haskell's mini-protocol thread does (`handleQuery` runs `answerQuery` in the
+connection's thread, `LocalStateQuery/Server.hs:74-80`; the connection's mux monitor ends that connection on it,
+`Network/Mux.hs:614-621`). The worker is not linked to the registry with
 `fork_linked_thread`: that would throw the exception into the event loop's thread and end every connection on the
-loop. When the connection goes down mid-query, the cancelled server cancels the worker and waits for it to end.
-Only then does the registry close the forker, so the forker is never closed under a running read. A connection
+loop. When the connection goes down mid-query, the cancelled server cancels the worker and waits for it, up to
+the registry's cancel grace (`THREAD_CANCEL_GRACE_S`), before the registry closes the forker; a read still running
+past the grace is the case the gap entry records. A connection
 that goes down mid-encode cancels the encoding thread the same way. The deviation
 is recorded in the [N2C gap file](../../specs/gaps/miniprotocols_n2c.md), "LocalStateQuery answers the traversing
 queries on a worker thread".

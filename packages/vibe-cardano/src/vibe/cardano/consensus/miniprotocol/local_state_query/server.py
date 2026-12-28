@@ -37,14 +37,19 @@ every connection shares, and a ``QFTraverseTables`` query (``GetUTxOWhole``,
 is answered in a thread of ``registry``, the run's own registry, labelled
 :data:`QUERY_THREAD_LABEL`, through
 :func:`vibe.cardano.mempool.tx_submission.call_in_registry_thread`; the
-coroutine awaits it without stopping the loop. The thread's exception is
-re-raised in the awaiting server, so it ends this run and its connection, as
-an exception in Haskell's mini-protocol thread does; a registry link would
-throw it into the loop's thread and end every connection on it. When the
-connection goes down while the thread runs, the server's cancellation
-cancels the thread and waits for it to end before it propagates, and the
-registry then closes the forker, so the forker is never closed under a
-running read. The ``MsgResult`` of such a query, the whole UTxO or a
+coroutine awaits it without stopping the loop. The thread is not linked to
+the registry: its exception is re-raised in the awaiting server, so it ends
+this run and its connection only. That is Haskell's scope: ``answerQuery``
+runs in the connection's local-state-query thread (``handleQuery``,
+ouroboros-consensus ``MiniProtocol/LocalStateQuery/Server.hs:74-80``), and
+the connection's mux monitor turns a mini-protocol thread's exception into
+that one connection's end (``EventJobResult (MiniProtocolException ..)``,
+network-mux ``Network/Mux.hs:614-621``); a registry link would throw it into
+the loop's thread and end every connection on it. When the connection goes
+down while the thread runs, the server's cancellation cancels the thread and
+waits for it, up to the registry's cancel grace (``THREAD_CANCEL_GRACE_S``),
+before it propagates, and the registry then closes the forker; a read still
+running past that grace is the case the N2C gap entry records. The ``MsgResult`` of such a query, the whole UTxO or a
 traversal's share of it, is O(UTxO) to encode too, so the server's ``SendMsgResult`` carries
 ``encode_in``: the peer runs its codec's ``encode f (MsgResult result)`` in
 another thread of the registry, labelled :data:`ENCODE_THREAD_LABEL`, and
