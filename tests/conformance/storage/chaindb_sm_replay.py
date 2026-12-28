@@ -702,15 +702,15 @@ def cases(files: list[Any]) -> list[tuple[str, sm.Case]]:
 #   for the GC and a tip after genesis, ``intGarbageCollect`` (the
 #   VolatileDB, ``cdbInvalid`` and the LedgerDB); vibe's ImmutableDB must then
 #   hold the model's;
-# * ``UpdateLedgerSnapshots`` is ``intTryTakeSnapshot`` (StateMachine.hs:
-#   500-511): checked on a closed ChainDB (``ClosedDBError``), skipped and
-#   counted on an open one (plan module 6.7c; the LedgerDB's
-#   ``tryTakeSnapshot`` is 6.4c).
+# * ``UpdateLedgerSnapshots`` is ``ignore <$> intTryTakeSnapshot internal``
+#   (StateMachine.hs:500-511): ``Unit`` on an open ChainDB (the LedgerDB's
+#   ``tryTakeSnapshot``, then the request served at once, m7.6.7c),
+#   ``ClosedDBError`` on a closed one.
 #
 # Its ``step`` returns ``(kind, vibe's answer, Haskell's)`` for every
-# response it checks; ``kind`` is the command name, ``"chain"`` for the
+# response it checks; ``kind`` is the command name, or ``"chain"`` for the
 # model's selected chain (``currentChain``), which vibe's ImmutableDB plus
-# ``cdbChain`` must equal after every step, or :data:`SKIPPED_SNAPSHOT`.
+# ``cdbChain`` must equal after every step.
 
 CHAIN_SEL_COMMANDS = (
     "AddBlock",
@@ -726,10 +726,8 @@ CHAIN_SEL_COMMANDS = (
     "Close",
     "Reopen",
     "WipeVolatileDB",
+    "UpdateLedgerSnapshots",
 )
-
-#: The ``kind`` of an ``UpdateLedgerSnapshots`` on an open ChainDB, not checked (6.7c).
-SKIPPED_SNAPSHOT = "UpdateLedgerSnapshots skipped"
 
 
 def is_valid_result_eq(got: dict[str, Any], want: dict[str, Any]) -> bool:
@@ -835,7 +833,6 @@ class ChainDbReplay(Replay):
             lgr_has_fs=self.lgr_fs,
         )
         self.trace: list[Any] = []
-        self.snapshots_skipped = 0
         self.chain_db: Any = None
         self.internal: Any = None
         self.runner: Any = None
@@ -1014,10 +1011,8 @@ class ChainDbReplay(Replay):
                 self.internal.int_try_take_snapshot()
             except ClosedDBError:
                 out.append((name, {"error": "ClosedDBError"}, resp))
-            except NotImplementedError:
-                # ``intTryTakeSnapshot`` (StateMachine.hs:500-511): plan module 6.7c.
-                self.snapshots_skipped += 1
-                out.append((SKIPPED_SNAPSHOT, None, None))
+            else:
+                out.append((name, {"tag": "Unit"}, resp))
         elif name == "Close":
             self._close_chain_db()
             out.append((name, {"tag": "Unit"}, resp))
@@ -1045,8 +1040,8 @@ class ChainDbReplay(Replay):
         return out
 
 
-async def replay_chain_sel(case: sm.Case) -> tuple[list[tuple[int, str, Any, Any]], int]:
-    """Every checked ``(step, kind, vibe's answer, Haskell's)`` of a case under :class:`ChainDbReplay`, and the snapshot skips."""
+async def replay_chain_sel(case: sm.Case) -> list[tuple[int, str, Any, Any]]:
+    """Every checked ``(step, kind, vibe's answer, Haskell's)`` of a case under :class:`ChainDbReplay`."""
     from vibe.core.resource_registry import with_registry
 
     out: list[tuple[int, str, Any, Any]] = []
@@ -1058,4 +1053,4 @@ async def replay_chain_sel(case: sm.Case) -> tuple[list[tuple[int, str, Any, Any
                     out.append((s["step"], kind, got, want))
         finally:
             r.close()
-    return out, r.snapshots_skipped
+    return out

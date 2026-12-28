@@ -17,6 +17,8 @@ Findings: STOR-IV-1, CDB-04, RUN-8, STOR-IV-M4, CDB-18.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import random
 import threading
 import time
 from collections.abc import Callable
@@ -188,6 +190,9 @@ def mk_args(
             registry=registry,
             tracer=trace.append,
             top_level_config=chain_sel_config(tb_cfg),
+            # ``cdbsSnapshotDelayRNG = mkStdGen 0`` of the q-s-m's
+            # ``fromMinimalChainDbArgs`` (Test/Util/ChainDB.hs:153).
+            snapshot_delay_rng=random.Random(0),
         ),
     )
 
@@ -548,7 +553,8 @@ def test_wait_for_immutable_block() -> None:
     """``waitForImmutableBlock`` (Query.hs:502-534): retry while the tip is ``Origin`` or older, then seek.
 
     It returns the block at the target's slot, or the next occupied one
-    (``getBlockAtOrAfterPoint``); the target's hash is not checked.
+    (``getBlockAtOrAfterPoint``); the target's hash is not checked. A target
+    at the ImmutableDB tip's slot is served (the ``>=`` of Query.hs:517-519).
     """
     fs = Fs()
     blocks = chain(K + 3, step=2)  # slots 0, 2, 4, 6, 8
@@ -562,13 +568,18 @@ def test_wait_for_immutable_block() -> None:
                 db.wait_for_immutable_block(RealPoint(slot=3, hash=b"\x00" * 32))
             )
             late = asyncio.ensure_future(db.wait_for_immutable_block(rp(blocks[3])))
+            # ``tipSlotNo tip >= realPointSlot target`` (Query.hs:517-519): a
+            # target at the tip's own slot is served; with ``>`` it would wait.
+            at_tip = asyncio.ensure_future(db.wait_for_immutable_block(rp(blocks[2])))
             for b in blocks:
                 await add_block(db, no_punishment(), b)
             await asyncio.sleep(0.05)
             assert not early.done()  # the ImmutableDB tip is Origin
+            assert not at_tip.done()
             await asyncio.to_thread(internal.int_copy_to_immutable_db)  # tip: slot 4
             assert await asyncio.wait_for(early, 5) == rp(blocks[0])
             assert await asyncio.wait_for(gap, 5) == rp(blocks[2])  # slot 3 empty: slot 4
+            assert await asyncio.wait_for(at_tip, 5) == rp(blocks[2])  # the tip's slot: 4
             await asyncio.sleep(0.05)
             assert not late.done()  # slot 6 is newer than the tip
             late.cancel()
@@ -751,7 +762,7 @@ class _SpyRegistry:
 
 
 class _RecordingLedgerDb:
-    """The LedgerDB calls of the background threads, in order (``tryTakeSnapshot`` is 6.4c)."""
+    """The LedgerDB calls of the watcher, in order (``tryTakeSnapshot`` is recorded, not run)."""
 
     def __init__(self, ldb: Any) -> None:
         self._ldb = ldb
@@ -773,11 +784,12 @@ LABELS = [
     "ChainDB.ledgerDbTaskWatcher",
     "ChainDB.gcBlocksAndPerasScheduleRunner",
     "ChainDB.copyToImmutableDBRunner",
+    "ChainDB.snapshotRunner",
 ]
 
 
 def test_launch_bg_tasks_forks_in_haskell_order_copies_collects_and_kills() -> None:
-    """``launchBgTasks``: four linked threads in Haskell order, the watcher's calls, the kill (Background.hs:96-143).
+    """``launchBgTasks``: five linked threads in Haskell order, the watcher's calls, the kill (Background.hs:96-143).
 
     With ``gcDelay = 0``: ``k + 3`` blocks added through the runner are copied
     down to ``k``; the watcher then calls ``tryTakeSnapshot`` and
@@ -827,6 +839,34 @@ def test_launch_needs_a_registry() -> None:
             bg.launch_bg_tasks(env)
 
 
+def test_launch_needs_a_snapshot_delay_rng() -> None:
+    """``cdbsSnapshotDelayRNG = noDefault`` (Args.hs:137): refused before any thread is forked.
+
+    Haskell cannot build the complete arguments without the RNG; vibe's
+    record defaults it to ``None``, so ``openDBInternal args True`` refuses
+    it before opening anything and ``launch_bg_tasks`` before forking. With
+    the background threads off (the q-s-m's ``openDBInternal args False``)
+    no RNG is drawn from, and the ChainDB opens.
+    """
+    fs = Fs()
+    trace: list[Any] = []
+    with with_registry() as reg:
+        args = mk_args(reg, fs, trace)
+        no_rng = dataclasses.replace(
+            args, specific=dataclasses.replace(args.specific, snapshot_delay_rng=None)
+        )
+        with pytest.raises(ValueError, match="cdbsSnapshotDelayRNG"):
+            open_internal(no_rng, launch=True)
+        assert trace == []  # not even ``StartedOpeningDB``
+        db, _ = open_internal(no_rng)
+        env = env_of(db)
+        spy = _SpyRegistry(reg)
+        env.cdb_registry = spy
+        with pytest.raises(ValueError, match="cdbsSnapshotDelayRNG"):
+            bg.launch_bg_tasks(env)
+        assert spy.forked == []
+
+
 def test_a_failing_background_thread_reaches_the_registry_owner() -> None:
     """``forkLinkedThread``: the copy runner's exception is re-raised in the owner (Background.hs:112-143).
 
@@ -863,8 +903,8 @@ def test_bg_tasks_over_the_real_ledger_db_survive_the_watcher() -> None:
     """The watcher's first notification over the real V2 LedgerDB (Background.hs:321-341).
 
     ``tryTakeSnapshot`` (V2.hs:357-441, m7.6.4d) only enqueues a request, so
-    the watcher goes on to garbage-collect; serving the queue is 6.7c's
-    ``snapshotRunner``.
+    the watcher goes on to garbage-collect; the ``snapshotRunner`` serves the
+    queue (m7.6.7c, ``test_snapshot_runner.py``).
     """
     fs = Fs()
     blocks = chain(K + 3)
@@ -885,6 +925,35 @@ def test_bg_tasks_over_the_real_ledger_db_survive_the_watcher() -> None:
 # ---------------------------------------------------------------------------
 
 
+class _ContendedLock:
+    """``FollowerEnv.lock`` (the ``cdbChain`` lock), telling when one thread finds it taken.
+
+    The copier's first acquire is tried without blocking; if another thread
+    holds the lock (``switchTo``'s section), ``contended`` is set before the
+    copier blocks. Every other use is the real ``RLock``'s.
+    """
+
+    def __init__(self, real: Any, copier: list[int], contended: threading.Event) -> None:
+        self._real = real
+        self._copier = copier
+        self._contended = contended
+
+    def __enter__(self) -> Any:
+        if self._copier and threading.get_ident() == self._copier[0]:
+            if not self._real.acquire(blocking=False):
+                self._contended.set()
+                self._real.acquire()
+            return self
+        self._real.acquire()
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        self._real.release()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._real, name)
+
+
 def test_a_copy_cannot_land_between_switch_to_read_and_publish(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -897,6 +966,10 @@ def test_a_copy_cannot_land_between_switch_to_read_and_publish(
     both, ``cdbChain`` is anchored at the ImmutableDB tip and holds no copied
     header, and a second copy does not throw. A switch that read the chain
     outside the copy's exclusion would write the copied headers back.
+
+    The commit waits until the copy has either finished (a switch that does
+    not exclude it) or found the ``cdbChain`` lock taken (one that does), so
+    the outcome does not depend on a time window.
     """
     fs = Fs()
     blocks = chain(K + 3)
@@ -907,20 +980,30 @@ def test_a_copy_cannot_land_between_switch_to_read_and_publish(
         add_all(db, blocks[:-1])  # k + 2 selected: a copy would copy 2
         real_commit = v2_forker.V2Forker.forker_commit
         copier: list[threading.Thread] = []
+        copier_ident: list[int] = []
+        settled = threading.Event()
         errors: list[BaseException] = []
+        monkeypatch.setattr(
+            env.follower_env,
+            "lock",
+            _ContendedLock(env.follower_env.lock, copier_ident, settled),
+        )
 
         def copy() -> None:
+            copier_ident.append(threading.get_ident())
             try:
                 bg.copy_to_immutable_db(env)
             except BaseException as exc:
                 errors.append(exc)
+            finally:
+                settled.set()
 
         def racing_commit(self: Any, txn: Any) -> Any:
             if not copier:
                 t = threading.Thread(target=copy)
                 copier.append(t)
                 t.start()
-                t.join(0.3)  # a copy free to run completes in this time
+                assert settled.wait(10), "the copy neither finished nor met the lock"
             return real_commit(self, txn)
 
         monkeypatch.setattr(v2_forker.V2Forker, "forker_commit", racing_commit)

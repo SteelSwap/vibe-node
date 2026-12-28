@@ -595,8 +595,8 @@ warnings) is trace-only and keeps ChainSel's default of no events.
 Module 6.7 is split in three. M7.6.7a is the half of the ChainDB that needs no chain
 selection; 6.7b (`openDBInternal`, the `ChainDB` and `Internal` records, `addBlockRunner` and
 the rest of `launchBgTasks`, below) followed ChainSel (6.6); 6.7c (the snapshot runner and
-`intTryTakeSnapshot`) serves the LedgerDB's snapshot queue that `tryTakeSnapshot` fills (6.4d;
-`initialize` and `openDBInternal` are 6.4b's, the Cardano snapshot codec 6.4c's).
+`intTryTakeSnapshot`, below) serves the LedgerDB's snapshot queue that `tryTakeSnapshot` fills
+(6.4d; `initialize` and `openDBInternal` are 6.4b's, the Cardano snapshot codec 6.4c's).
 
 * `chain_db/types.py`: `ChainDbEnv` (`Impl.Types.ChainDbEnv`) and the
   `TraceCopyToImmutableDBEvent` and `TraceGCEvent` constructors. The followers'
@@ -689,7 +689,7 @@ sequenceDiagram
     Open->>Env: cdbChain (with slot times), cdbInvalid, queue, fuse
     Open->>Ldb: setGetCurrentChain: suffix = anchorNewest (length getCurrentChain)
     Open->>Env: handle, ChainDB record, Internal; trace OpenedDB anchor, head
-    Open->>Bg: addBlockRunner, ledgerDbTaskWatcher, GC schedule, copy runner
+    Open->>Bg: addBlockRunner, ledgerDbTaskWatcher, GC schedule, copy runner, snapshot runner (6.7c)
     Open->>Env: allocate in cdbsRegistry (closing it runs closeDB)
 ```
 
@@ -699,15 +699,96 @@ one transaction (`ChainSel.hs:907-958`); before, the copied headers could be wri
 LedgerDB's volatile suffix keeps every state while the ChainDB opens and the length of
 `getCurrentChain` after, so a restart with more than `k` volatile blocks keeps their states and
 the copy runner then moves the surplus to the ImmutableDB (STOR-IV-M4, CDB-18). The snapshot
-runner and `intTryTakeSnapshot` are 6.7c; the node calls `open_db` only from 6.9.
+runner and `intTryTakeSnapshot` are 6.7c's (next section); the node calls `open_db` only from 6.9.
 
 Verification:
 
 | Test | What it checks |
 |---|---|
-| `tests/conformance/storage/test_chaindb_chainsel_traces.py` | the 882 pass-3 q-s-m cases replayed as Haskell's q-s-m runs them (`StateMachine.hs:446-559`): `open_db_internal(args, False)` with `intAddBlockRunner` in a linked thread, every command through the record or `Internal` (`ChainDbReplay`). All answers equal Haskell's: 14,159 `AddBlock`, 1,290 `GetCurrentChain`, 1,246 `GetTipBlock`, 1,237 `GetTipPoint`, 1,243 `GetIsValid`, 1,240 `GetMaxSlotNo`, 1,011 `GetBlockComponent`, 349 `GetGCedBlockComponent`, 1,248 `PersistBlks` and 1,350 `PersistBlksThenGC` (vibe's ImmutableDB equals the model's after each), 770 `Close`, 725 `WipeVolatileDB`, 365 `UpdateLedgerSnapshots` on a closed ChainDB, all follower and iterator answers, and 4,220 selected-chain comparisons with `cdbChain` anchored at the ImmutableDB tip after every step; the 886 `UpdateLedgerSnapshots` on an open ChainDB are skipped and counted (6.7c). With `getIsValid` answering `True` for an invalid block 130 cases fail; with `getMaxSlotNo` ignoring the VolatileDB 345 fail |
-| `packages/vibe-cardano/tests/storage/chain_db/test_impl.py` | the open trace order (`Impl.hs:165-231, 364-368`) and `ClosedDB`; `closeDB` idempotent, `ClosedDBError` from every record and `Internal` field, the registry closing the ChainDB, the LedgerDB closed when opening fails after it; `mkLedgerDbGetVolatileSuffix` (`id`, then `anchorNewest (length getCurrentChain)`) and a reopen over `k + 3` volatile blocks whose one copy moves 3; `getIsValid`'s three answers; `waitForImmutableBlock` (waits on `Origin` and an older tip, returns the next occupied slot, the `Impossible` error); `withFuse`, two runners on one fuse, a failing `chainSelSync` (the block's promises, `"Queue flushed"`, the blown fuse), a cancel while waiting; `launch_bg_tasks`' labels and kill order, the watcher's `tryTakeSnapshot` then `garbageCollect`, a runner's exception in the registry owner; the `switchTo` race, which fails without the fix; and a strict xfail gate for 6.7c over the real LedgerDB's `tryTakeSnapshot` |
+| `tests/conformance/storage/test_chaindb_chainsel_traces.py` | the 882 pass-3 q-s-m cases replayed as Haskell's q-s-m runs them (`StateMachine.hs:446-559`): `open_db_internal(args, False)` with `intAddBlockRunner` in a linked thread, every command through the record or `Internal` (`ChainDbReplay`). All answers equal Haskell's: 14,159 `AddBlock`, 1,290 `GetCurrentChain`, 1,246 `GetTipBlock`, 1,237 `GetTipPoint`, 1,243 `GetIsValid`, 1,240 `GetMaxSlotNo`, 1,011 `GetBlockComponent`, 349 `GetGCedBlockComponent`, 1,248 `PersistBlks` and 1,350 `PersistBlksThenGC` (vibe's ImmutableDB equals the model's after each), 770 `Close`, 725 `WipeVolatileDB`, 365 `UpdateLedgerSnapshots` on a closed ChainDB, all follower and iterator answers, and 4,220 selected-chain comparisons with `cdbChain` anchored at the ImmutableDB tip after every step; since 6.7c the 886 `UpdateLedgerSnapshots` on an open ChainDB are `intTryTakeSnapshot` and answer Haskell's `Unit` (none selects a snapshot: the default 80-slot interval is past every case's immutable tip, slot 47 at most). With `getIsValid` answering `True` for an invalid block 130 cases fail; with `getMaxSlotNo` ignoring the VolatileDB 345 fail |
+| `packages/vibe-cardano/tests/storage/chain_db/test_impl.py` | the open trace order (`Impl.hs:165-231, 364-368`) and `ClosedDB`; `closeDB` idempotent, `ClosedDBError` from every record and `Internal` field, the registry closing the ChainDB, the LedgerDB closed when opening fails after it; `mkLedgerDbGetVolatileSuffix` (`id`, then `anchorNewest (length getCurrentChain)`) and a reopen over `k + 3` volatile blocks whose one copy moves 3; `getIsValid`'s three answers; `waitForImmutableBlock` (waits on `Origin` and an older tip, returns the next occupied slot, the `Impossible` error); `withFuse`, two runners on one fuse, a failing `chainSelSync` (the block's promises, `"Queue flushed"`, the blown fuse), a cancel while waiting; `launch_bg_tasks`' labels and kill order, the watcher's `tryTakeSnapshot` then `garbageCollect`, a runner's exception in the registry owner; the `switchTo` race, which fails without the fix (since 6.7c it waits until the copy has finished or met the `cdbChain` lock, not a 0.3 s window); `waitForImmutableBlock`'s `>=` at the tip's own slot (6.7c); the watcher over the real LedgerDB's `tryTakeSnapshot` |
 | `packages/vibe-cardano/tests/storage/chain_db/test_chain_sel.py`, `test_chain_sel_cardano.py`, `test_query.py`, `tests/conformance/storage/test_chaindb_background_traces.py` | the 6.6 and 6.7a tests over the one `ChainDbEnv` (the 148-block preview run among them) |
+
+### ChainDB snapshot runner and `intTryTakeSnapshot` (6.7c, VNODE-558)
+
+`chain_db/background.py` adds `snapshotRunner` (Background.hs:347-400),
+`mkRandomSnapshotDelay` (:422-435) and `tryServeSnapshotRequestNow` (:402-420), and
+`launch_bg_tasks` forks `ChainDB.snapshotRunner` as the fifth linked thread of `cdbRegistry`
+and cancels it last in `cdbKillBgThreads`, as `launchBgTasks` does (:96-143).
+`Internal.int_try_take_snapshot` is `intTryTakeSnapshot` (Impl.hs:354-359): the LedgerDB's
+`tryTakeSnapshot`, then the request served at once, without a copy or a delay.
+
+The runner parks on the LedgerDB's `SnapshotRequestQueue` (`withSnapshotRequest`, M7.6.4d's
+API, unchanged) and serves one request at a time: `copyToImmutableDB` first (the LedgerDB
+assumes every snapshot is of an immutable block), then `cdbDelaySnapshots` (asked per
+request), a whole-second delay drawn from `cdbSnapshotDelayRNG` in the queue's delay range,
+`SnapshotRequestDelayed (requested at, delay, slots)` on the ChainDB tracer, `threadDelay`
+through the ChainDB's `IOLike` (the one the GC schedule already takes), and the request's
+`writeSnapshots`. The delay draw uses Python's `random.Random`
+([gap entry](../../specs/gaps/storage.md#storage-chaindb-the-snapshot-delay-is-drawn-with-pythons-randomrandom-not-stdgen)).
+
+```mermaid
+sequenceDiagram
+    participant Copy as copyToImmutableDBRunner
+    participant W as ledgerDbTaskWatcher
+    participant L as LedgerDB
+    participant Q as SnapshotRequestQueue
+    participant R as snapshotRunner (6.7c)
+    Copy->>W: trigger: the new ImmutableDB tip slot
+    W->>L: tryTakeSnapshot (select, duplicate, enqueue)
+    W->>L: garbageCollect slot
+    R->>Q: withSnapshotRequest (waits, then busy)
+    R->>Copy: copyToImmutableDB (nothing left, usually)
+    R->>R: cdbDelaySnapshots? draw a delay in the range
+    R->>R: trace SnapshotRequestDelayed, threadDelay
+    R->>L: writeSnapshots: take, close, record, trim, SnapshotRequestCompleted
+    R->>Q: release (finally)
+```
+
+**`closeDB` with a request in flight.** `closeDB` runs `cdbKillBgThreads` before it closes
+the three databases (Impl.hs:430-466). The kill ends with the snapshot thread's
+`cancelThread`, which throws `AsyncCancelled` and waits (Background.hs:132-141); vibe's waits
+at most 1 s, so a write stuck in a long C call past that can still be running while `closeDB`
+closes the databases ([kernel gap](../../specs/gaps/block_production.md#kernel-cancelling-a-thread-waits-at-most-1-s)). A runner
+waiting on the empty queue takes nothing. A runner inside the copy, the delay or the write
+abandons its request: `writeSnapshots` does not run (or stops where the cancel lands, its
+duplicated handles not closed, as in Haskell's `write`), and `withSnapshotRequest`'s
+`finally` frees the queue (Snapshots.hs:1034-1042). Nothing drains the queue: a request
+still pending stays pending, unserved.
+
+**What the model test showed.** A slot can be requested twice. After the watcher's
+`garbageCollect slot`, the newest state before `slot` stays as the anchor (`prune`'s
+`splitAtMeasure`, V2/LedgerSeq.hs:285-290), so the next `tryTakeSnapshot` selects it again;
+`takeSnapshot` then skips the snapshot already on disk (V2/InMemory.hs:203-210) and the
+request completes without a `TookSnapshot`. Haskell does the same, and its test counts
+`TookSnapshot`s, as ours does.
+
+Verification:
+
+| Test | What it checks against Haskell |
+|---|---|
+| `packages/vibe-cardano/tests/node/test_chain_db_open.py::test_the_watcher_queue_and_runner_take_haskells_model_snapshots` | `prop_ledgerSnapshots` (LedgerSnapshots.hs) on four fixed policies over the frozen 11.2.4 devnet chain: block 0 in the ImmutableDB, the LedgerDB from `0_db-analyser`, blocks 1 to 108 through chain selection, the five threads on a simulated clock. `checkTestOutcome`: the immutable tip, strictly increasing snapshots, `min (length actual) num` on disk, the rate limit, `actual == expectedSnapshots` without a rate limit (16 snapshots for interval 100) and a subset with one, and each request written exactly its delay after it was traced, the delay in the range. The snapshots at 671 and 1293 carry db-analyser's header state, byte for byte |
+| `test_chain_db_open.py::test_open_chain_db_serves_the_snapshot_requests_on_the_real_clock` | `open_chain_db` itself (`openDBInternal args True`, the real clock): with `cdbsDelaySnapshots = False` or a 0-0 range the snapshots follow the model and `closeDB` stops all five threads |
+| `test_chain_db_open.py::test_open_chain_db_without_a_snapshot_delay_rng_is_refused_before_opening` and `test_impl.py::test_launch_needs_a_snapshot_delay_rng` | `cdbsSnapshotDelayRNG = noDefault` (Args.hs:137): `open_chain_db`, `openDBInternal args True` and `launch_bg_tasks` refuse a missing RNG before anything is traced, opened or forked; with the background threads off the ChainDB opens |
+| `test_chain_db_open.py::test_int_try_take_snapshot_writes_what_the_ledger_dbs_own_try_take_snapshot_writes` | two ChainDBs over the chain: `intTryTakeSnapshot` and the LedgerDB's own `try_take_snapshot` plus `tryWithSnapshotRequest` leave identical `ledger/` directories, byte for byte, with the model's snapshots, nothing in flight after each call; `intTryTakeSnapshot` never copies and never traces a delay |
+| `packages/vibe-cardano/tests/storage/chain_db/test_snapshot_runner.py` | on the TestBlock ChainDB and a simulated clock: delays drawn per request in four ranges, traced with the request's time and slots and waited exactly; `cdbDelaySnapshots = False` gives 0 and draws nothing; floored bounds, an inverted range, no RNG; copy, trace, delay, write, one request at a time, a second refused while busy; `closeDB` inside a delay (the runner killed last, nothing written, the queue freed, no request put back) and while waiting (a later request stays pending); a failing `writeSnapshots` reaching the registry owner as `ExceptionInLinkedThread` with the queue freed; the trace carrying the request's own time, not the serving time; `floor`, not truncation, of a negative minimum; `intTryTakeSnapshot` takes then serves the request that call queued (nothing left in flight), without copy or delay, and raises `ClosedDBError` when closed |
+| `tests/conformance/storage/test_chaindb_chainsel_traces.py` | the 886 open `UpdateLedgerSnapshots` steps answer Haskell's `Unit` |
+
+Planted mutants, each caught: no `threadDelay`; a delay of 0 always; the write before the
+delay; the copy after the write; the trace after the delay; the runner not cancelled at
+close; the runner not launched; `intTryTakeSnapshot` without the serve, without
+`tryTakeSnapshot`, with a copy first, or doing nothing. After the review, also: `intTryTakeSnapshot`
+serving before it takes; a swallowed `writeSnapshots` failure; the trace reading the clock
+instead of `snapshotRequestedAt`; `int` instead of `floor`; and either missing
+`cdbsSnapshotDelayRNG` check (`open_db_internal` and `launch_bg_tasks` refuse a ChainDB
+without the RNG before opening or forking, the run-time stand-in for `noDefault`,
+Args.hs:137). The two test nits of the 6.7b review
+are fixed (milestones table): `waitForImmutableBlock`'s `>=` (a `>` mutant is caught) and the
+`switchTo` race without a time window (a `switchTo` that reads `cdbChain` outside its lock is
+caught).
+
+Not yet measured: the cadence and trim against a running 11.2.4 node's `ledger/`, which
+needs the 6.9d boot.
 
 ### ChainDB cutover (6.9): plan, manifest and gates (6.9a, VNODE-566, VNODE-710)
 
@@ -1054,12 +1135,12 @@ Then the block path swaps over:
 
 * `protocol_info_cardano` leaves `configStorage` unset, so the storage config is an explicit
   argument.
-* The background threads' snapshot path still raises in V2 (6.7c): the LedgerDB task
-  watcher calls `try_take_snapshot` after the first copy to the ImmutableDB. So the sink
-  and the replay tests open without background threads. `open_chain_db` itself, with
-  them, is tested only on a database whose `cdbChain` stays empty
-  (`test_open_chain_db_launches_the_background_threads_and_closes`). 6.9d's boot needs
-  6.7c before the node copies its first block past `k`.
+* ~~The background threads' snapshot path still raises in V2 (6.7c).~~ Done in 6.7c:
+  `open_chain_db` with its five background threads grows the devnet chain from block 0
+  and writes the snapshots Haskell's `LedgerSnapshots` model predicts (next section).
+  The sink and the replay tests still open without background threads, as Haskell's
+  q-s-m does. 6.9d's boot must pass `snapshot_delay_rng` (a `random.Random`):
+  `open_chain_db` refuses to open without one.
 * `default_chain_db_view` lives on the unmerged wave N-a branch (M7.7.12c). Whichever of
   the two merges second makes it read `chain_db.get_current_chain(tx)`,
   `get_current_chain_with_time(tx)` and `get_max_slot_no(tx)` in the transaction. It also

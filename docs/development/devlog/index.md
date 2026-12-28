@@ -18,6 +18,10 @@ Each entry is organized by phase, with specific module and work item details.
 - **[2026-12-27 — The forge-loop tests tick their own slots](2026-12-27-m7-8-5c-forge-loop-slot-ticks.md)** (M7.8.5c, VNODE-658/659)
     - A loaded-suite flake of the forecast-edge sibling test, traced to its 0.6 s wall-clock window and a wall-clock tip, not to the loop
     - The running-loop tests now drive the loop through explicit slot ticks; 0 failures in 1,200 loaded executions; an injected stall fails the old helper 120 of 120
+- **[2026-12-27 — The snapshot runner serves the LedgerDB's queue](2026-12-27-m7-6-7c-snapshot-runner.md)** (M7.6.7c, VNODE-558)
+    - `snapshotRunner` is the ChainDB's fifth background thread: copy, a random delay, `SnapshotRequestDelayed`, write
+    - `intTryTakeSnapshot` is the LedgerDB's `tryTakeSnapshot`, then the request served at once
+    - Checked against Haskell's `LedgerSnapshots` model through a ChainDB over the frozen devnet chain
 - **[2026-12-26 — When the LedgerDB asks for a snapshot](2026-12-26-m7-6-4d-snapshot-policy.md)** (M7.6.4d, VNODE-730)
     - `SnapshotPolicy`, `defaultSnapshotPolicy` (Mithril's default), `sanityCheckSnapshotPolicyArgs` and the one-request `SnapshotRequestQueue`
     - `tryTakeSnapshot` selects immutable states and enqueues; the 6.7c runner will serve it
