@@ -150,6 +150,10 @@ INPUTS: Mapping[str, str] = {
 """Path prefixes under the evidence roots that hold inputs, with the reason."""
 
 RECORDED_ROOTS: Mapping[str, str] = {
+    "tests/conformance/differential/tx/corpus/": (
+        "M7.4.21's tx corpus: the ledger oracle's applyTx verdicts at PV 10 and PV 11 "
+        "(corpus.meta.json names the image and every file; test_tx_corpus.py)"
+    ),
     "tests/conformance/fixtures/ledger-oracle-plutus/": (
         "the m7.5.7r ledger oracle's plutus.* answers (test_ledger_oracle_plutus_client.py)"
     ),
@@ -195,11 +199,6 @@ NOT_EVIDENCE: Mapping[str, str] = {
     _VC + "protocol/fixtures/preview_headers.json": (
         "Conway headers read out of a Haskell node's preview ImmutableDB (its 'source' "
         "field); read by the praos header tests"
-    ),
-    "tests/conformance/differential/tx/corpus/": (
-        "M7.4.21's tx corpus: the ledger oracle's applyTx verdicts at PV 10 and PV 11, "
-        "corpus.meta.json naming the image and every file, `tx_corpus --check` recomputing "
-        "them; read by differential/tx/test_tx_corpus.py and test_conway_utxo_matches_haskell.py"
     ),
     # Answers of a library or a toolchain, not of cardano-node
     _VC + "crypto/fixtures/ed25519_differential.json": (
