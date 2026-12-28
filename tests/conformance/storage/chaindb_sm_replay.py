@@ -57,7 +57,9 @@ from __future__ import annotations
 import asyncio
 import functools
 import io
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import cbor2
@@ -663,22 +665,79 @@ class Replay:
         return out
 
 
-def cases(files: list[Any]) -> list[tuple[str, sm.Case]]:
-    """Every case of the part files, with a test id ``<file stem>:<case>``.
+@dataclass(frozen=True, slots=True)
+class CaseRef:
+    """Where one case of the part files is: its test id ``<file stem>:<case>``,
+    its part file and its position there, and the names of its commands.
 
-    The four trace modules parse the same files, so one parse is shared
-    (test memory: each parse holds about 80 MB of decoded steps for the
-    whole session). No replay mutates a ``Case``: ``Case`` is frozen and
-    every replay only reads ``header`` and ``steps``.
+    The trace modules parametrize over these, not over the decoded cases, so
+    collection keeps no steps alive (test memory: each module used to hold
+    about 80 MB of decoded steps for the whole session); the ``case``
+    fixture loads one through :func:`case_at`.
     """
-    return list(_cases(tuple(files)))
+
+    id: str
+    file: Path
+    ordinal: int
+    commands: frozenset[str]
+
+
+def stream_part(f: Path) -> Iterator[sm.Case]:
+    """The cases of one part file, read a line at a time."""
+    with f.open("rb") as fh:
+        yield from sm.iter_cases(fh)
+
+
+def stream_cases(files: Iterable[Path]) -> Iterator[sm.Case]:
+    """Every case of the part files, in order, one at a time."""
+    for f in files:
+        yield from stream_part(f)
+
+
+def case_refs(files: Iterable[Path], commands: Iterable[str] | None = None) -> list[CaseRef]:
+    """The cases of the part files in order, as :class:`CaseRef` s: every
+    case, or only those with one of ``commands``.
+
+    The four trace modules build the same file list, so the files are read
+    once (streamed) and the references shared; they hold only names.
+    """
+    refs = _case_refs(tuple(files))
+    if commands is None:
+        return list(refs)
+    want = frozenset(commands)
+    return [r for r in refs if r.commands & want]
 
 
 @functools.cache
-def _cases(files: tuple[Any, ...]) -> tuple[tuple[str, sm.Case], ...]:
+def _case_refs(files: tuple[Path, ...]) -> tuple[CaseRef, ...]:
     return tuple(
-        (f"{f.stem}:{c.header['case']}", c) for f in files for c in sm.load(f.read_bytes())
+        CaseRef(
+            f"{f.stem}:{c.header['case']}",
+            f,
+            n,
+            frozenset(s["cmd"]["cmd"] for s in c.steps),
+        )
+        for f in files
+        for n, c in enumerate(stream_part(f))
     )
+
+
+@functools.lru_cache(maxsize=1)
+def load_part(f: Path) -> tuple[sm.Case, ...]:
+    """The cases of one part file.
+
+    Only the last file read stays loaded: the ids run file by file, so a
+    worker reads each file about once; each trace module clears it at its
+    teardown.
+    """
+    return tuple(sm.load(f.read_bytes()))
+
+
+def case_at(ref: CaseRef) -> sm.Case:
+    """The case ``ref`` names, decoded from its part file."""
+    c = load_part(ref.file)[ref.ordinal]
+    assert f"{ref.file.stem}:{c.header['case']}" == ref.id, (ref, c.header)
+    return c
 
 
 # ---------------------------------------------------------------------------
