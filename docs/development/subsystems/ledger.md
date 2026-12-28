@@ -3932,6 +3932,9 @@ cardano-ledger-api `State/Query.hs:830-838`). The card's wording names
 distribution, so Haskell's own `futureForecast` does not equal it either (the forecast's
 sigmas sum to 1, and on these devnets the active stake is about half the circulation).
 The item is read as the post-boundary pool distribution and checked as that.
+`GetStakeDistribution2` itself is now checked against Haskell's `poolsByTotalStakeFraction`
+by M7.4.20b (VNODE-695): see "GetStakeDistribution2 (M7.4.20b)" under
+[Ledger state queries](#ledger-state-queries-m7420).
 
 `test_kernel_ledger_view_vectors.py::test_future_forecast_in_the_next_epoch_is_haskells_post_boundary_pool_distr`
 runs consensus's `ledgerViewForecastAt` under the HFC-completed Conway config
@@ -4073,6 +4076,8 @@ flowchart LR
     LSQ["LocalStateQuery<br/>(answerPureBlockQuery)"] --> Q["ledger.api.state_query<br/>query_*"]
     Q --> NES["NewEpochState"]
     Q --> W["eras.shelley.api.wallet<br/>get_non_myopic_member_rewards"]
+    LSQ --> W2["eras.shelley.api.wallet<br/>pools_by_total_stake_fraction<br/>(GetStakeDistribution2, M7.4.20b)"]
+    W2 --> NES
     W --> PR["eras.shelley.pool_rank<br/>percentile', getTopRankedPools,<br/>calcNonMyopicMemberReward"]
     Q --> C["ledger.api.query_codec<br/>QUERY_RESULT_CODECS"]
 ```
@@ -4094,6 +4099,7 @@ flowchart LR
 | `querySetSnapshotStakePoolDistr` :830-838 | `set_snapshot_stake_pool_distr` | `nesPd`, no BLS key before Dijkstra |
 | `queryNonMyopicMemberRewards` :854-861; `Wallet.hs:217-267` | `non_myopic_member_rewards` | the current snapshot from the instant stake, `NonMyopic`, `circulation` |
 | `Query/Account.hs:20-51` | `accounts_deposits`, `drep_delegatees` | accounts |
+| `Wallet.hs:185-202` (`poolsByTotalStakeFraction`), `:205-209` (`getTotalStake`); M7.4.20b | `wallet.pools_by_total_stake_fraction`, `wallet.get_total_stake` (not `query_*`: consensus calls the Wallet function directly, `Shelley/Ledger/Query.hs:448-449`) | the current snapshot from the instant stake, `circulation` at `maxLovelaceSupply` |
 
 **Floating point.** The ranking keeps PoolRank's types: `LogWeight` is `Float`, rounded
 after every operation (`_f32`), and the rest is `Double`. `sum` is a left fold from 0.
@@ -4155,6 +4161,37 @@ rounding `x - m` to `Float` in `normalize` (no vector moves the chosen sample
 position). `percentile`'s `fx > p` against `>=` is untested: it needs a CDF partial sum
 of exactly 0.5.
 
+**GetStakeDistribution2 (M7.4.20b).** Consensus answers it with
+`poolsByTotalStakeFraction globals st` (`Shelley/Ledger/Query.hs:448-449`), not a
+`Query.hs` function. It is `calculatePoolDistr` of the current snapshot (the instant
+stake resolved against the accounts and the registered pools), with each pool's
+`individualPoolStake` multiplied by `stakeRatio = unCoin (unNonZero totalActiveStake) %?
+totalStake`. `totalStake` is `getTotalStake`, the `circulation` at `maxLovelaceSupply`,
+and `%?` is 0 when the denominator is 0 (`BaseTypes/NonZero.hs:150-153`).
+`individualTotalPoolStake`, the VRF and BLS keys and `pdTotalActiveStake` keep their
+active-stake values. `eras/shelley/api/wallet.py` ports both functions with exact
+`Fraction` arithmetic. The query-vectors exporter calls
+`Cardano.Ledger.Shelley.API.Wallet.poolsByTotalStakeFraction` (cardano-ledger-shelley
+1.20.0.1) with `maxLovelaceSupply` as an argument. 201 more requests run on 70 states:
+every state at the default supply, and the 30 non-myopic states plus three aimed ones at
+supplies that put the total stake at 0, 1, the active stake and -1. The aimed states
+are: no instant stake at all (the `nonZeroOr` 1 total); pools whose delegators have no
+stake; stake delegated to an unregistered pool; and instant stake of an unregistered
+credential. A negative total needs reserves above the supply, so no chain can reach it,
+but Haskell answers it and vibe agrees. All 201 answers equal vibe's byte for byte.
+`test_query_vectors.py` also compares them by value. Five answers carry a total active
+stake above `2^64`, which `EncCBOR Coin` writes as a bignum and `DecCBOR Coin`
+(`decodeWord64`, `Coin.hs:108-112`) refuses, in Haskell as in vibe; those are compared
+by their bytes only. Four mutants fail: no rescaling, rescaling `individualTotalPoolStake`
+too, the inverted ratio, and a zero total read as 1. The re-freeze ran in the same
+`deps` image (the ID `query.meta.json` already recorded), and all 1,392 earlier
+answers, the 67 earlier states and the 163 `percentile'` answers came back byte for
+byte. The N2C side, the `GetStakeDistribution2` result codec at the era's
+`eraProtVerLow`, is already in `consensus/shelley/query_result.py`. For Conway that
+version is 9, where rationals are tag 30 as at 11, so the bytes are the same. Routing
+the query to this function is the LSQ dispatch, M7.8.13: every Shelley-era block query
+fails closed there until 8.13.
+
 **Open.**
 
 | Item | Owner |
@@ -4162,7 +4199,7 @@ of exactly 0.5.
 | `queryGovState`, `queryConstitution(Hash)`, `queryDRepStakeDistr`, `querySPOStakeDistr`, `queryRegisteredDRepStakeDistr`, `queryCommitteeMembersState`, `queryProposals` and `queryRatifyState` need a typed gov state. A state decoded from a snapshot holds it undecoded, or with a store as a `StoredPulserGovState` (gap entry "the Shelley genesis keeps its own parameter record", item 2). *Done in M7.4.3 (wave X):* the queries read the typed view (`typed_conway_gov_state`) and answer on a decoded or store-loaded state as on the typed one (`test_query_vectors.py::test_queries_on_a_decoded_state`, `test_stored_gov_state_view.py::test_the_gov_queries_on_a_store_loaded_state`). | Done (M7.4.3, VNODE-491) |
 | `GetNonMyopicMemberRewards` end to end over LSQ on the devnet. The function itself is checked against Haskell's (vectors above). | S8a (M7.8.12, M7.8.13) |
 | The 24 `itGoldenToJSON` query goldens (`ledger-api/conway/json`) have no vibe `ToJSON` | S8a (Elder, 2026-12-25); the divergence register names `m7.8.13-lsq-shelley-results` |
-| Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`. | M7.4.20b (VNODE-695; Elder, 2026-12-25) |
+| Consensus also answers `GetStakePools`, `GetStakeDistribution2`, `GetRewardInfoPools` and `GetRewardProvenance` with `Wallet.hs` functions (`getPools`, `poolsByTotalStakeFraction`, `getRewardInfoPools`, `getRewardProvenance`; `Shelley/Ledger/Query.hs:388-397, 446`). These are outside `Query.hs`. *`GetStakeDistribution2` done in M7.4.20b* (above): `poolsByTotalStakeFraction` against Haskell's, byte for byte. `GetStakePools`, `GetRewardInfoPools` and `GetRewardProvenance` stay held. | M7.4.20b (VNODE-695; Elder, 2026-12-25) |
 | `queryRatifyState`, and `queryCommitteeMembersState` whenever it needs the next committee, must finish a still-pulsing pulser, which runs RATIFY. *Done in M7.4.16b:* every pulser carries `rules.ratify.ratify_transition`, so both finish it as Haskell does; the stake queries still never force RATIFY. | Done (M7.4.16b, VNODE-662) |
 
 ### Genesis initial state (m7.4.18)

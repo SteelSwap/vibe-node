@@ -18,16 +18,10 @@
 #   docker buildx build --target deps -t vibe-node/ledger-oracle-deps:11.2.4 infra/ledger-oracle
 #   infra/ledger-oracle/scripts/gen-query-vectors.sh            # write the vectors
 #   infra/ledger-oracle/scripts/gen-query-vectors.sh --check    # regenerate, compare byte for byte
-#
-# REQUESTS_DIR=DIR skips step 1: DIR already holds the requests.txt and
-# layout.json the cases module wrote (on the devnet host it runs in the shipped
-# commit's devnet-tests image: scripts/query_vectors_devnet.sh). Step 3 needs
-# only the Python standard library, so PYTHON=python3 does there.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
-# Two levels up, not git rev-parse: a tree devnet-run ships has no .git.
-repo="$(cd "$here/../.." && pwd)"
+repo="$(git -C "$here" rev-parse --show-toplevel)"
 out="$repo/tests/conformance/vectors/ledger/state_query"
 image="${DEPS_IMAGE:-vibe-node/ledger-oracle-deps:11.2.4}"
 python="${PYTHON:-$repo/.venv/bin/python}"
@@ -37,11 +31,7 @@ image_id="$(docker image inspect --format '{{.Id}}' "$image")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-if [ -n "${REQUESTS_DIR:-}" ]; then
-  cp "$REQUESTS_DIR/requests.txt" "$REQUESTS_DIR/layout.json" "$work/"
-else
-  (cd "$repo/packages/vibe-cardano" && "$python" -m tests.ledger.api.query_vector_cases "$work")
-fi
+(cd "$repo/packages/vibe-cardano" && "$python" -m tests.ledger.api.query_vector_cases "$work")
 
 docker run --rm -i --network none \
   -v "$here/cabal.project:/oracle/cabal.project:ro" \
