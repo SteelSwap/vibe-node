@@ -1173,6 +1173,14 @@
     "toolbox_image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
   },
   "oracle": {
+    "covers": [
+      "enact-before/post.nes.cbor",
+      "enact-before/post.pd.cbor",
+      "enact-before/pre.nes.cbor",
+      "ratify-before/post.nes.cbor",
+      "ratify-before/post.pd.cbor",
+      "ratify-before/pre.nes.cbor"
+    ],
     "image_id": "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",
     "target": "cardano-node 11.2.4"
   },

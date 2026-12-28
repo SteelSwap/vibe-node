@@ -266,7 +266,9 @@ def main(argv: list[str] | None = None) -> int:
         for f, data in files.items():
             (d / f).write_bytes(data)
     meta = json.loads(META.read_text())
-    meta["oracle"] = {"image_id": iid, "target": target}
+    # The record names each frozen file (the evidence gate covers only named files, m7.0.15b).
+    covers = sorted(f"{name}/{f}" for name, files in got.items() for f in files)
+    meta["oracle"] = {"covers": covers, "image_id": iid, "target": target}
     meta["check"] = "python -m vibe.tools.oracle.hardfork_pv11_vectors --check"
     meta["replay"] = "python -m vibe.tools.oracle.hardfork_pv11_vectors --replay --check"
     meta["cases"] = [
