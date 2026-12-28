@@ -294,7 +294,7 @@ class HardForkBlock:
         """``getHeader``: the ``HardForkHeader`` of the era block's header, in the same era.
 
         The extended ledger (``applyHelper``'s ``validateHeader``), the
-        reapply-only era ledger, the LedgerDB forker's tick, the ImmutableDB's
+        era ledgers, the LedgerDB forker's tick, the ImmutableDB's
         chunk parser (``blockToTip``) and ChainSel read it. The header keeps
         the block's cached hash; a Byron block's header is Byron's
         ``getHeader`` (its size hint is the block's length plus 9).
