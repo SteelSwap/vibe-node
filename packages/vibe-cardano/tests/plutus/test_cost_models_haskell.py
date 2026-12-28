@@ -313,23 +313,21 @@ def test_language_not_available_before_its_protocol_version() -> None:
 # --- devnet -------------------------------------------------------------------------
 
 
-@pytest.mark.devnet
+@pytest.mark.unit
 def test_devnet_script_data_hash_agrees_with_haskell() -> None:
     """A Plutus tx accepted by the devnet's Haskell nodes has the integrity hash vibe computes.
 
-    On a ``plutus_battery.sh`` console (``VIBE_DEVNET_PLUTUS_CONSOLE``, M7.5.10's live
-    battery): ``cardano-cli`` wrote body key 11 of every transaction and
-    ``haskell-node-1`` accepted some of them. Through the 11.2.4 oracle,
-    ``tests/plutus/ledger/test_phase2_haskell.py`` already shows the same hash.
+    On M7.5.10's live battery (the frozen run, or a new ``plutus_battery.sh``
+    console named by ``VIBE_DEVNET_PLUTUS_CONSOLE``): ``cardano-cli`` wrote body
+    key 11 of every transaction and ``haskell-node-1`` accepted some of them.
+    Through the 11.2.4 oracle, ``tests/plutus/ledger/test_phase2_haskell.py``
+    already shows the same hash.
     """
-    import os
-
     from .ledger import plutus_devnet as P
 
-    path = os.environ.get("VIBE_DEVNET_PLUTUS_CONSOLE")
-    if not path:
-        pytest.skip("VIBE_DEVNET_PLUTUS_CONSOLE is not set (held: the live battery, VNODE-571)")
-    run = P.Run(P.parse_console(Path(path).read_text()))
+    run = P.live_run()
+    if run is None:
+        pytest.skip("no frozen battery run and VIBE_DEVNET_PLUTUS_CONSOLE is not set")
     assert P.run_problems(run) == []
     pparams = run.pparams()
     accepted = [r for r in run.cases if r.get("outcome") == "MsgAcceptTx"]

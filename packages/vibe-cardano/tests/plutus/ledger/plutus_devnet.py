@@ -33,6 +33,7 @@ from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 
@@ -339,6 +340,27 @@ _REVISION = re.compile(r"[0-9a-f]{40}")
 ANSWERED = ("MsgAcceptTx", "MsgRejectTx")
 
 
+def _loads(text: str) -> dict:
+    """One record, its non-integral numbers as exact ``Decimal``.
+
+    The preflight's ``pparams`` are ``cardano-cli query protocol-parameters``
+    JSON, which :meth:`ConwayPParams.from_json` reads as aeson does: a number is
+    a ``Scientific`` (``_aeson.loads``), never a binary float.
+    """
+    return json.loads(text, parse_float=Decimal)
+
+
+def _dumps(v: object) -> str:
+    """Compact JSON text of a record with sorted keys, its ``Decimal``s written exactly."""
+    if isinstance(v, Decimal):
+        return str(v)
+    if isinstance(v, Mapping):
+        return "{" + ",".join(f"{json.dumps(k)}:{_dumps(v[k])}" for k in sorted(v)) + "}"
+    if isinstance(v, (list, tuple)):
+        return "[" + ",".join(_dumps(x) for x in v) + "]"
+    return json.dumps(v)
+
+
 def parse_console(text: str) -> list[dict]:
     """The ``BATTERY <json>`` records of a run's console, in order (other lines ignored)."""
     out = []
@@ -346,7 +368,7 @@ def parse_console(text: str) -> list[dict]:
         line = line.rstrip("\r")
         at = line.find("BATTERY {")
         if at >= 0:
-            out.append(json.loads(line[at + len("BATTERY ") :]))
+            out.append(_loads(line[at + len("BATTERY ") :]))
     return out
 
 
@@ -665,7 +687,7 @@ def _privacy_problems(records: list[dict]) -> list[str]:
         {k: v for k, v in r.items() if k != "cli_version"} if r.get("kind") == "preflight" else r
         for r in records
     ]
-    blob = json.dumps(scanned)
+    blob = _dumps(scanned)
     bad = [f"a record holds {w!r}" for w in _FORBIDDEN if w in blob]
     if m := _IPV4.search(blob):
         bad.append(f"a record holds an IPv4 address ({m.group(0)})")
@@ -689,7 +711,7 @@ def freeze(console: Path, out: Path = VECTORS) -> None:
     images = run.one("images")
     out.mkdir(parents=True, exist_ok=True)
     keep = [r for r in run.records if r.get("kind") != "images"]
-    (out / "battery.jsonl").write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in keep))
+    (out / "battery.jsonl").write_text("".join(_dumps(r) + "\n" for r in keep))
     meta = {
         "what": "the 5.10 live Plutus battery (VNODE-571): haskell-node-1's answers, raw N2C",
         "devnet": {
@@ -714,6 +736,40 @@ def freeze(console: Path, out: Path = VECTORS) -> None:
         },
     }
     (out / "battery.meta.json").write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
+
+
+def load_frozen(out: Path = VECTORS) -> Run | None:
+    """The frozen run of :func:`freeze` (``None`` before one is frozen).
+
+    The ``images`` record, which :func:`freeze` moves into ``battery.meta.json``,
+    is rebuilt from the meta, so :func:`run_problems` checks the frozen run as it
+    checked the console.
+    """
+    if not (out / "battery.meta.json").is_file():
+        return None
+    devnet = json.loads((out / "battery.meta.json").read_text())["devnet"]
+    images = {
+        "kind": "images",
+        "devnet_init_image_id": devnet["devnet_init_image_id"],
+        "haskell_oracle_image_id": devnet["haskell_oracle_image_id"],
+        "profile": devnet["profile"],
+        "revision": devnet["commit"],
+    }
+    lines = (out / "battery.jsonl").read_text().splitlines()
+    return Run([images, *(_loads(x) for x in lines if x)])
+
+
+def live_run() -> Run | None:
+    """The run the live tests compare.
+
+    A console named by ``VIBE_DEVNET_PLUTUS_CONSOLE`` (a new run, before it is
+    frozen), else the frozen run, else ``None``.
+    """
+    import os
+
+    if path := os.environ.get("VIBE_DEVNET_PLUTUS_CONSOLE"):
+        return Run(parse_console(Path(path).read_text()))
+    return load_frozen()
 
 
 def main(argv: list[str] | None = None) -> int:

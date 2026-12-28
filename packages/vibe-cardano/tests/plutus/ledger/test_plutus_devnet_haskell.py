@@ -19,8 +19,9 @@
 * the comparison and the run checks are exercised on synthetic node answers built
   with the pinned ledger's tags, and the reject envelope on a real frozen N2C
   answer (``n2c_submit.jsonl``);
-* ``test_live_console_agrees_with_haskell`` compares vibe with the node on a run's
-  console (``VIBE_DEVNET_PLUTUS_CONSOLE``): the run must be complete and pinned
+* ``test_live_run_agrees_with_haskell`` compares vibe with the node on the frozen
+  run (``tests/conformance/vectors/ledger/plutus-devnet``, or a new run's console
+  named by ``VIBE_DEVNET_PLUTUS_CONSOLE``): the run must be complete and pinned
   (:func:`.plutus_devnet.run_problems`), then verdicts, ``MalformedScriptWitnesses``
   hashes, ``CollectErrors``, ``PlutusWithContext`` bytes, the ``PlutusFailure``
   header text and, for every accepted transaction, the script integrity hash.
@@ -32,7 +33,6 @@ import base64
 import copy
 import importlib.util
 import json
-import os
 from pathlib import Path
 
 import cbor2
@@ -484,13 +484,16 @@ def test_freeze_writes_the_pinned_provenance(tmp_path: Path) -> None:
     assert len(lines) == len(recs) - 1  # the images record goes to the meta
 
 
-@pytest.mark.devnet
-def test_live_console_agrees_with_haskell() -> None:
-    """Vibe agrees with haskell-node-1 on every case of a complete, pinned run's console."""
-    path = os.environ.get("VIBE_DEVNET_PLUTUS_CONSOLE")
-    if not path:
-        pytest.skip("VIBE_DEVNET_PLUTUS_CONSOLE is not set (a plutus_battery.sh console)")
-    run = P.Run(P.parse_console(Path(path).read_text()))
+@pytest.mark.unit
+def test_live_run_agrees_with_haskell() -> None:
+    """Vibe agrees with haskell-node-1 on every case of a complete, pinned run.
+
+    The frozen run (``tests/conformance/vectors/ledger/plutus-devnet``), or a new
+    run's console named by ``VIBE_DEVNET_PLUTUS_CONSOLE`` before it is frozen.
+    """
+    run = P.live_run()
+    if run is None:
+        pytest.skip("no frozen run and VIBE_DEVNET_PLUTUS_CONSOLE is not set")
     assert P.run_problems(run) == []
     # The one-short cases sit on the boundary of the run's own cost model.
     battery = json.loads(P.INPUT.read_text())
