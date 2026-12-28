@@ -8,6 +8,10 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-28 — The kill checker opens the copy as the node does](2026-12-28-m7-2-6c-killcheck-parent-of.md)** (M7.2.6c, VNODE-698)
+    - The copy's VolatileDB opens with `ValidateAll`, the ImmutableDB with the node's chunk size, both with the Byron genesis's codec and `BlockConfig`
+    - `parent_of` reads the ImmutableDB copy when a block's VolatileDB file is gone, so #218's unlinked restarts can join
+    - Checked on Haskell-written preview and preprod fixtures; seven planted mutants each fail a test
 - **[2026-12-28 — A watcher's first read waits like Haskell's](2026-12-28-m7-8-16e-watcher-first-read.md)** (M7.8.16e, VNODE-660)
     - `runWatcher`'s first read for `wInitial = Nothing` no longer gives up after 1000 wake-ups; the ChainDB's LedgerDB watcher starts from `Nothing`, as Haskell's
     - 1,100 wakes of the first read pass, and kill the watcher on the old code
