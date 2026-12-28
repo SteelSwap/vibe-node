@@ -218,6 +218,23 @@ _HOLD_LOCK = textwrap.dedent(
 )
 
 
+_TRY_LOCK = textwrap.dedent(
+    """
+    import sys, time
+    from vibe.cardano.node import db_lock
+    from vibe.cardano.storage.fs.api import MountPoint
+    started = time.monotonic()
+    try:
+        with db_lock.with_lock_db(MountPoint(sys.argv[1])):
+            print("taken", flush=True)
+            sys.exit(0)
+    except db_lock.DbLocked:
+        print("DbLocked", time.monotonic() - started, flush=True)
+        sys.exit(3)
+    """
+)
+
+
 def _hold_lock_elsewhere(path: Path, seconds: float) -> subprocess.Popen[str]:
     proc = subprocess.Popen(
         [sys.executable, "-c", _HOLD_LOCK, str(path), str(seconds)],
@@ -316,13 +333,21 @@ def test_lock_excludes_a_haskell_node_both_ways(tmp_path: Path) -> None:
         assert 'The db is used by another process. File "/db/lock" is locked' in node.logs()
         node.remove()
 
-        # The Haskell node holds the lock: vibe gets DbLocked after 2 s.
+        # The Haskell node holds the lock: vibe gets DbLocked after 2 s. The
+        # refused attempt runs in its own process, which exits on DbLocked as
+        # the node does (withLockDB_ leaves its lock thread blocked on the
+        # flock, DbLock.hs:51-91; in this test process that orphaned thread
+        # would take the lock when cardano-node exits and hold it).
         node.start()
         node.wait_ready()
-        started = time.monotonic()
-        with pytest.raises(db_lock.DbLocked), db_lock.with_lock_db(mp):
-            pytest.fail("lock taken while cardano-node holds it")
-        assert 2.0 <= time.monotonic() - started < 3.0
+        refused = subprocess.run(
+            [sys.executable, "-c", _TRY_LOCK, str(db)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert refused.returncode == 3, refused.stdout + refused.stderr
+        assert 2.0 <= float(refused.stdout.split()[-1]) < 3.0, refused.stdout
         assert node.stop() == 0, node.logs()
         with db_lock.with_lock_db(mp):  # released by the node's exit
             pass
