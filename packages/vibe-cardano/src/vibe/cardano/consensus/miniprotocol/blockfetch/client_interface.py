@@ -426,21 +426,22 @@ class BlockFetchChainDbView:
 def default_chain_db_view(chain_db: Any) -> BlockFetchChainDbView:
     """The view of a :class:`vibe.cardano.storage.chain_db.api.ChainDB`.
 
-    The contract's readers are plain methods that return one consistent
-    snapshot (lock-guarded, not ``vibe.core.stm``), so they are called inside
-    the transaction as they are: a change they report wakes the decision
-    loop only at the next ``vibe.core.stm`` commit or its one-second
-    re-check (``docs/specs/gaps/networking.md``, "the decision loop wakes
-    only on a ``TVar`` commit"). The contract has no
+    The three ``cdbChain`` readers (``getCurrentChain``,
+    ``getCurrentChainWithTime``, ``getMaxSlotNo``) take the decision loop's
+    transaction: since m7.6.9c ``cdbChain`` is a ``vibe.core.stm`` ``TVar``,
+    so a new selection on the ported ChainDB wakes the loop at its commit, as
+    Haskell's ``STM`` readers do. ``getIsFetched`` and
+    ``getChainSelStarvation`` take none (lock-guarded snapshots) and are
+    called inside the transaction as they are. The contract has no
     ``getPerasWeightSnapshot``: it is the empty snapshot.
 
     Haskell: ``defaultChainDbView`` (CI:74-84).
     """
     return BlockFetchChainDbView(
-        get_current_chain=lambda _tx: chain_db.get_current_chain(),
-        get_current_chain_with_time=lambda _tx: chain_db.get_current_chain_with_time(),
+        get_current_chain=lambda tx: chain_db.get_current_chain(tx),
+        get_current_chain_with_time=lambda tx: chain_db.get_current_chain_with_time(tx),
         get_is_fetched=lambda _tx: chain_db.get_is_fetched(),
-        get_max_slot_no=lambda _tx: chain_db.get_max_slot_no(),
+        get_max_slot_no=lambda tx: chain_db.get_max_slot_no(tx),
         add_block_async=chain_db.add_block_async,
         get_chain_sel_starvation=lambda _tx: chain_db.get_chain_sel_starvation(),
     )
@@ -466,7 +467,8 @@ class DiffusionPipeliningSupport(enum.Enum):
 
 #: The allocated ``mkForDiffusionPipelining`` punishment:
 #: ``BlockConfig blk -> Header blk -> InvalidBlockPunishment m ->
-#: InvalidBlockPunishment m``.
+#: InvalidBlockPunishment m``; the same type as m7.6.9c's
+#: :data:`vibe.cardano.storage.chain_db.invalid_block_punishment.ForDiffusionPipelining`.
 type PipeliningPunishment = Callable[[Any, Any, InvalidBlockPunishment], InvalidBlockPunishment]
 
 
@@ -651,8 +653,12 @@ def mk_block_fetch_consensus_interface(
     keyword arguments:
 
     * ``mk_pipelining_punishment``: ``InvalidBlockPunishment.mkForDiffusionPipelining``
-      (CC ``Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:66-88``), an
-      ``STM`` allocation; the Cardano instance is M7.4.25/M7.6.9's.
+      (CC ``Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:64-87``), an
+      ``STM`` allocation. For the Cardano block it binds as
+      ``lambda _tx: mk_for_diffusion_pipelining(CARDANO_DIFFUSION_PIPELINING)``
+      (``storage/chain_db/invalid_block_punishment.py``, m7.6.9c): a
+      ``vibe.core.stm`` ``TVar`` needs no transaction to allocate. The live
+      binding is the M7.6.9 cutover's.
     * ``chain_comparison``: ``mkChainComparison`` of the empty weight
       snapshot (``plausibleCandidateChain`` and ``compareCandidateChains``,
       CI:245-293), for Cardano a :class:`PraosChainComparison` over
