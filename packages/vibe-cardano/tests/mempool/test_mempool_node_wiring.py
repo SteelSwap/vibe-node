@@ -185,13 +185,6 @@ def _all_txs() -> list[WireGenTx]:
     return txs
 
 
-def _submitted_bytes(tx: WireGenTx) -> bytes:
-    """What the pre-M7 LocalTxSubmission codec hands over: the tx, or Byron's ``[tag, payload]``."""
-    if tx.era_index == 0:
-        return bytes([0x82, tx.byron_tag or 0]) + tx.tx_bytes
-    return tx.tx_bytes
-
-
 def _snapshot(mp: MempoolImpl) -> Any:
     return atomically(mp.get_snapshot)
 
@@ -287,24 +280,60 @@ def test_fail_closed_n2n_writer_rejects_and_the_inbound_keeps_going() -> None:
         assert _snapshot(mp).snapshot_txs == []
 
 
-def test_fail_closed_local_submission_rejects_with_a_reason() -> None:
-    """N2C: ``addLocalTxs`` answers ``SubmitFail`` (LocalTxSubmission/Server.hs:33-36); nothing is admitted."""
-    from vibe.cardano.serialization import legacy_cbor
+def test_fail_closed_local_submission_sends_no_reply() -> None:
+    """N2C: the fail-closed refusal is never put on the wire; each run ends with no reply, nothing is admitted.
 
-    async def main(reg: ResourceRegistry, mp: MempoolImpl) -> list[bytes | None]:
-        out = []
-        for tx in _all_txs():
-            out.append(await nl.submit_local_tx(mp, reg, tx.era_index, _submitted_bytes(tx)))
-        out.append(await nl.submit_local_tx(mp, reg, 6, b"\xff"))  # does not decode
-        return out
+    ``addLocalTxs`` answers ``MempoolTxRejected`` (LocalTxSubmission/Server.hs:30-36),
+    but the node cannot state Haskell's ``ApplyTxErr`` for it, so
+    ``run_local_tx_submission_server`` (``aTxSubmissionServer``,
+    NodeToClient.hs:455-465) raises ``MempoolFailClosedNoReply`` and the mux
+    closes the connection (m7.8.10b; docs/specs/gaps/mempool.md). The
+    ``GenTx`` decoder of m7.1.13 is a stub, so the envelope decoder is injected.
+    """
+    from vibe.cardano.consensus.hardfork.cardano.node_to_client_versions import (
+        CARDANO_NODE_TO_CLIENT_VERSION_19 as V19,
+    )
+    from vibe.cardano.consensus.miniprotocol.local_tx_submission.codec import (
+        default_codec_local_tx_submission,
+    )
+    from vibe.cardano.network.txsubmission.cardano_codec import encode_wire_gentx
+    from vibe.cardano.node.inbound_server import run_local_tx_submission_server
+
+    codec = default_codec_local_tx_submission(
+        V19,
+        decode_gentx=decode_wire_gentx,
+        encode_gentx=encode_wire_gentx,
+        encode_apply_tx_err=nl.encode_node_apply_tx_err(V19),
+    )
+
+    async def one(mp: MempoolImpl, tx: WireGenTx) -> tuple[BaseException | None, list[bytes]]:
+        c2s: asyncio.Queue[bytes | None] = asyncio.Queue()
+        s2c: asyncio.Queue[bytes | None] = asyncio.Queue()
+        await c2s.put(b"\x82\x00" + encode_wire_gentx(tx))
+        try:
+            await asyncio.wait_for(
+                run_local_tx_submission_server(_End(s2c, c2s), mp, codec=codec), 10
+            )
+        except Exception as e:  # noqa: BLE001 - the run's exit is what is checked
+            err: BaseException | None = e
+        else:
+            err = None
+        sent = []
+        while not s2c.empty():
+            sent.append(s2c.get_nowait())
+        return err, sent
+
+    async def main(mp: MempoolImpl) -> list[tuple[BaseException | None, list[bytes]]]:
+        return [await one(mp, tx) for tx in _all_txs()]
 
     with with_registry() as reg:
         mp, _ = nl.open_node_mempool(reg)
-        answers = asyncio.run(main(reg, mp))
+        results = asyncio.run(main(mp))
         assert _snapshot(mp).snapshot_txs == []
-    assert all(a is not None for a in answers)
-    assert {legacy_cbor.loads(a) for a in answers[:-1]} == {nl.FAIL_CLOSED.reason}  # type: ignore[arg-type]
-    assert legacy_cbor.loads(answers[-1]).startswith("the transaction does not decode")  # type: ignore[arg-type]
+    assert len(results) == len(_all_txs())
+    for err, sent in results:
+        assert isinstance(err, nl.MempoolFailClosedNoReply)
+        assert sent == []
 
 
 # --------------------------------------------------------------------------

@@ -32,8 +32,12 @@ is delayed by a blocking C call in the target thread").
 ``unregister`` runs under ``uninterruptibleMask_`` in Haskell: its wait for
 the fetch client to finish cannot be interrupted. vibe's ``mask`` makes an
 STM ``retry`` interruptible (GHC's ``mask``), so the wait is
-:func:`_Uninterruptible.atomically`, which holds a throw that arrives and
-raises it once the cleanup is done, as GHC delivers it on unmasking.
+:func:`_Uninterruptible.atomically`, which holds a throw that arrives. Once
+the cleanup is done, :meth:`_Uninterruptible.hand_back` gives it back to the
+enclosing mask (the bracket's release), as GHC keeps it pending when
+``uninterruptibleMask`` ends inside ``mask`` (m7.8.16c): the bracket raises
+it after a successful release, and holds it while the exception that ended
+the client propagates (``vibe.core.resource_registry.general_bracket``).
 
 The ``assert`` calls of R are compiled out of the node's build
 (``ouroboros-network -asserts``); they are checked here only when
@@ -52,7 +56,7 @@ from typing import Any
 
 from vibe.cardano.network import blockfetch_client_state as _client_state
 from vibe.cardano.network.peer_gsv import DEFAULT_GSV, PeerGSV, from_sample
-from vibe.core.resource_registry import AsyncCancelled, general_bracket
+from vibe.core.resource_registry import AsyncCancelled, _hand_back_to_mask, general_bracket
 from vibe.core.stm import BLOCKING, TMVar, Transaction, TVar, atomically, check, read_tmvar
 
 __all__ = [
@@ -108,11 +112,18 @@ class _Uninterruptible:
     Used only inside a masked section (a :func:`general_bracket` release).
     There a throw is deferred and raised by the next STM ``retry``, as GHC's
     ``mask`` allows; :meth:`atomically` catches it, keeps the first one and
-    waits again. :meth:`reraise` raises it when the section's work is done,
-    as GHC delivers a throw once ``uninterruptibleMask`` ends. vibe's
-    asynchronous exceptions are ``SystemExit`` subclasses
-    (``vibe.core.resource_registry``), so that is what is held; the
-    transactions passed in raise nothing else.
+    waits again. :meth:`hand_back` ends the section when its work is done:
+    it gives the throw back to the enclosing mask, which delivers it at the
+    mask's end or holds it while an exception propagates out of the release
+    (``vibe.core.resource_registry._hand_back_to_mask``). GHC base: a throw
+    held by ``uninterruptibleMask`` stays pending when the section ends inside
+    ``mask``; it is not raised inside the release (m7.8.16c: raising it there
+    replaced the exception that ended the client, so the mux saw a cancel
+    instead of the client's failure, network-mux ``Network/Mux.hs:1036-1047``).
+    Outside any mask, ``hand_back`` raises it, the section's end being an
+    unmasked point. vibe's asynchronous exceptions are ``SystemExit``
+    subclasses (``vibe.core.resource_registry``), so that is what is held;
+    the transactions passed in raise nothing else.
     """
 
     __slots__ = ("held",)
@@ -128,12 +139,13 @@ class _Uninterruptible:
                 if self.held is None:
                     self.held = exc
 
-    def reraise(self) -> None:
+    def hand_back(self) -> None:
+        """End the section: the held throw goes back to the enclosing mask (or is raised unmasked)."""
         exc = self.held
         if exc is not None:
             self.held = None
             try:
-                raise exc
+                _hand_back_to_mask(exc)
             finally:
                 exc = None  # no frame cycle (see vibe.core.resource_registry._take_deferred)
 
@@ -238,7 +250,7 @@ def bracket_keep_alive_client[A](
 
         waits = _Uninterruptible()
         waits.atomically(finish)
-        waits.reraise()
+        waits.hand_back()
 
     result, _ = general_bracket(register, unregister, lambda _r: action(dq_registry))
     return result

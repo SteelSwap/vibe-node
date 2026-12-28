@@ -23,7 +23,9 @@ block) where m7.8.7c can give them, and fail closed where it cannot:
   every transaction (there are none). Nothing enters the mempool, so the
   node never relays or forges a transaction it has not validated: Elder's
   decision on VNODE-551, recorded in ``docs/specs/gaps/mempool.md`` ("the
-  node's mempool rejects every transaction until M7.8.9").
+  node's mempool rejects every transaction until M7.8.9"). Over N2C that
+  refusal is never put on the wire: the LocalTxSubmission run ends with no
+  reply (:class:`MempoolFailClosedNoReply`, :func:`node_codec_local_tx_submission`).
 * **The ledger interface is interim.** Haskell's ``getCurrentLedgerState``
   reads the LedgerDB tip (``chainDBLedgerInterface``, Mempool/Impl/Common.hs:248-263,
   passed by ``initNodeKernel``, NodeKernel.hs:499-506) and the sync watcher follows its tip point
@@ -89,10 +91,11 @@ __all__ = [
     "NodeMempoolConfig",
     "NodeMempoolLedgerState",
     "TickedNodeMempoolLedgerState",
-    "LOCAL_SUBMIT_THREAD_LABEL",
+    "MempoolFailClosedNoReply",
+    "encode_node_apply_tx_err",
     "interim_capacity_unit",
+    "node_codec_local_tx_submission",
     "open_node_mempool",
-    "submit_local_tx",
     "tx_wire_size",
     "wire_gentx",
 ]
@@ -164,10 +167,10 @@ def wire_gentx(era_index: int, tx_bytes: bytes) -> WireGenTx:
     transaction, Byron's ``MempoolPayload`` (``[tag, payload]``).
 
     LocalTxSubmission carries the hard-fork ``GenTx`` (era index, then the
-    tx as CBOR-in-CBOR); the legacy N2C server hands over the two parts, and
-    this builds the ``WireGenTx`` with its id exactly as the node-to-node
-    decoder does (``decode_wire_gentx`` of the re-wrapped bytes). Raises the
-    decoder's error for bytes it cannot read as a transaction.
+    tx as CBOR-in-CBOR); this builds the ``WireGenTx`` of the two parts with
+    its id exactly as the node-to-node decoder does (``decode_wire_gentx`` of
+    the re-wrapped bytes), for tests. Raises the decoder's error for bytes it
+    cannot read as a transaction.
     """
     from vibe.cardano.network.node_to_client._cbor_codec import new_encoder, run_decoder
     from vibe.cardano.serialization.ns import encode_ns
@@ -453,51 +456,63 @@ def open_node_mempool(
 
 
 # ---------------------------------------------------------------------------
-# The node-to-client servers' view of the mempool
+# LocalTxSubmission: the fail-closed refusal never goes on the wire
 # ---------------------------------------------------------------------------
 
-#: The label of the thread a local submission runs its ``addTx`` in.
-LOCAL_SUBMIT_THREAD_LABEL = "LocalTxSubmission.addLocalTxs"
 
+class MempoolFailClosedNoReply(Exception):
+    """The LocalTxSubmission run ends with no reply: the mempool refused a tx with :class:`MempoolFailClosed` (vibe-only).
 
-def _reject_reason(text: str) -> bytes:
-    """The ``MsgRejectTx`` reason the pre-M7 LocalTxSubmission server sends: a CBOR text.
+    Haskell answers a submitted ``GenTx`` with ``MsgAcceptTx`` or with
+    ``MsgRejectTx`` of the era's ``ApplyTxError``
+    (``MiniProtocol/LocalTxSubmission/Server.hs:30-36``). The node cannot state
+    either for a tx its fail-closed mempool refused: it has not run the ledger
+    rules. So the reject encoder of :func:`node_codec_local_tx_submission`
+    raises this instead of encoding, the run ends with nothing written, and the
+    mux closes the connection (``network-mux Mux.hs:614-621``), as it does on a
+    ``GenTx`` that does not decode. No vibe-only reject bytes ever reach a
+    client. Recorded in ``docs/specs/gaps/mempool.md`` ("the node's mempool
+    rejects every transaction until M7.8.9"; VNODE-551, VNODE-573).
 
-    Not Haskell's: ``MsgRejectTx`` carries ``encodeNodeToClient`` of the
-    ``ApplyTxErr`` (ouroboros-consensus ``MiniProtocol/LocalTxSubmission/
-    Server.hs:33-36`` and the N2C codec), which is the LocalTxSubmission
-    port's (m7.8.10) once the ledger errors exist (M7.8.9).
+    M7.8.9 deletes this class together with :class:`FailClosedCardanoMempool`.
     """
-    from vibe.cardano.serialization import legacy_cbor
-
-    return legacy_cbor.dumps(text)
 
 
-async def submit_local_tx(
-    mempool: Any, registry: ResourceRegistry, era_index: int, tx_bytes: bytes
-) -> bytes | None:
-    """``localTxSubmissionServer``'s ``recvMsgSubmitTx``: add on behalf of a local client.
+def encode_node_apply_tx_err(version: Any) -> Callable[[Any], bytes]:
+    """The node's ``MsgRejectTx`` payload encoder at the block's node-to-client ``version``.
 
-    Haskell (``MiniProtocol/LocalTxSubmission/Server.hs:30-36``): ``addLocalTxs
-    mempool [tx]``; ``MempoolTxAdded`` is ``SubmitSuccess``,
-    ``MempoolTxRejected _ err`` is ``SubmitFail err``. Returns ``None`` to
-    accept, the reason bytes to reject. The add blocks (the FIFO, a full
-    mempool), so it runs in a thread of ``registry``
-    (``vibe.cardano.mempool.tx_submission.call_in_registry_thread``). A tx
-    that does not decode is rejected here; in Haskell the codec fails and the
-    connection ends (the LocalTxSubmission codec is m7.8.10's).
+    ``encodeNodeToClient`` of the ``HardForkApplyTxErr`` (``dispatchEncoderErr``,
+    SerialiseNodeToClient.hs:380-388) for every error but the vibe-only
+    :class:`MempoolFailClosed`, which raises :class:`MempoolFailClosedNoReply`.
     """
-    from vibe.cardano.mempool.api import MempoolTxAdded, add_local_txs
-    from vibe.cardano.mempool.tx_submission import call_in_registry_thread
-
-    try:
-        gtx = wire_gentx(era_index, tx_bytes)
-    except Exception as exc:  # noqa: BLE001 - any decoder failure rejects
-        return _reject_reason(f"the transaction does not decode: {exc}")
-    (result,) = await call_in_registry_thread(
-        registry, LOCAL_SUBMIT_THREAD_LABEL, lambda: add_local_txs(mempool, [gtx])
+    from vibe.cardano.consensus.hardfork.combinator.serialise_node_to_client import (
+        encode_hard_fork_apply_tx_err,
     )
-    if isinstance(result, MempoolTxAdded):
-        return None
-    err = result.err
-    return _reject_reason(err.reason if isinstance(err, MempoolFailClosed) else repr(err))
+
+    def encode(err: Any) -> bytes:
+        if isinstance(err, MempoolFailClosed):
+            raise MempoolFailClosedNoReply(err.reason)
+        return encode_hard_fork_apply_tx_err(err, version)
+
+    return encode
+
+
+def node_codec_local_tx_submission(version: Any = None) -> Any:
+    """The codec the node runs LocalTxSubmission with: ``cTxSubmissionCodec`` (NodeToClient.hs:209-213).
+
+    ``default_codec_local_tx_submission`` at ``version`` (default
+    ``CardanoNodeToClientVersion19``, the version of ``NodeToClientV_23``)
+    with the production ``GenTx`` codec (:mod:`vibe.cardano.serialization.gentx`,
+    plan module m7.1.13) and :func:`encode_node_apply_tx_err`. Never the
+    envelope decoder ``decode_wire_gentx``: it reads only the envelope and the
+    body hash, so it would let a 63-byte signature reach the mempool.
+    """
+    from vibe.cardano.consensus.hardfork.cardano.node_to_client_versions import (
+        CARDANO_NODE_TO_CLIENT_VERSION_19,
+    )
+    from vibe.cardano.consensus.miniprotocol.local_tx_submission.codec import (
+        default_codec_local_tx_submission,
+    )
+
+    v = CARDANO_NODE_TO_CLIENT_VERSION_19 if version is None else version
+    return default_codec_local_tx_submission(v, encode_apply_tx_err=encode_node_apply_tx_err(v))

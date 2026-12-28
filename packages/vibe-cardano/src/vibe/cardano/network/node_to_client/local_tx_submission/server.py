@@ -32,11 +32,12 @@ codec failure, including a payload (``GenTx``) decoder's, is a
 :class:`~vibe.core.protocols.limits.DecoderFailure`: it leaves the run, the
 mux ends the connection, and no ``MsgRejectTx`` is sent. An exception that is
 not a codec failure (a contract stub's ``NotImplementedError``) propagates as
-itself. ``runPeer``'s ``TraceSendRecv`` tracer is not ported; the N2C wiring
-(m7.8.10b) decides it with the other N2C servers.
+itself. ``runPeer``'s ``TraceSendRecv`` tracer is not ported, as for
+LocalTxMonitor (``docs/specs/gaps/miniprotocols_n2c.md``).
 
-Library only (m7.8.10a): the running N2C responder still uses the pre-M7
-``network/local_txsubmission*.py`` until m7.8.10b wires this server in.
+The running node serves N2C mini-protocol 6 with this peer (m7.8.10b):
+:func:`vibe.cardano.node.inbound_server.run_local_tx_submission_server` is
+``aTxSubmissionServer`` (NodeToClient.hs:455-465).
 """
 
 from __future__ import annotations
@@ -64,7 +65,16 @@ from vibe.core.protocols.runner import ChannelReader
 
 # Haskell: Ouroboros.Network.Protocol.LocalTxSubmission.Server
 
-__all__ = ["Channel", "LocalTxSubmissionServer", "local_tx_submission_server_peer"]
+__all__ = [
+    "LOCAL_TX_SUBMISSION_ID",
+    "Channel",
+    "LocalTxSubmissionServer",
+    "local_tx_submission_server_peer",
+]
+
+#: ``localTxSubmissionMiniProtocolNum = MiniProtocolNum 6``
+#: (cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:127).
+LOCAL_TX_SUBMISSION_ID = 6
 
 
 class Channel(Protocol):

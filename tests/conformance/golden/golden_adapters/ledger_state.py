@@ -12,15 +12,28 @@ results of the query named by the file stem, through
 ``ledger.api.query_codec.QUERY_RESULT_CODECS``. Only the Conway ones: the
 Dijkstra results (``eraProtVerHigh`` 12, with BLS keys and Dijkstra parameters)
 are the upgrade track's (VNODE-598), so they stay "no vibe codec".
+
+The ``ledger-api/json`` goldens (m7.8.13b) are ``itGoldenToJSON`` of the *same*
+example list (QuerySpec.hs:95-101; ``encodePretty value <> "\\n"``,
+cardano-ledger-core testlib Test/Cardano/Ledger/Common.hs:172-221). Haskell
+has no ``FromJSON`` for most results, so the JSON file is not parsed: the
+adapter decodes the sibling ``cbor/<name>.cbor`` golden (the Haskell values)
+and prints each value's ``ToJSON``
+(``ledger.api.query_json.QUERY_RESULT_JSON``) as aeson-pretty's ``defConfig``
+does (:func:`golden_adapters.ledger_tx.pretty`, keys sorted as ``KeyMap``
+prints them).
 """
 
 from __future__ import annotations
 
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from golden_adapters._base import Adapter
+from golden_adapters.ledger_tx import _sorted, pretty
 from vibe.cardano.binary.decoder import decode_full, decode_list
 from vibe.cardano.ledger.api.query_codec import QUERY_RESULT_CODECS
+from vibe.cardano.ledger.api.query_json import QUERY_RESULT_JSON
+from vibe.cardano.ledger.core import _aeson
 from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.state_codec import dec_leios_committee, enc_leios_committee
 from vibe.tools.conformance.golden import MissingCodecError
@@ -81,4 +94,30 @@ def _enc_query_results(value: object, case: GoldenCase) -> bytes:
 
 register_codec(
     Adapter(kinds=frozenset({"ledger-api/cbor"}), dec=_dec_query_results, enc=_enc_query_results)
+)
+
+
+_REPO = Path(__file__).resolve().parents[4]
+
+
+def _dec_query_json(case: GoldenCase) -> object:
+    """The values ``itGoldenToJSON`` printed: the sibling CBOR golden's list."""
+    if case.era != "conway":
+        raise MissingCodecError(f"{case.path}: vibe has the Conway query result codecs only")
+    path = PurePosixPath(case.path)
+    sibling = path.parent.parent / "cbor" / f"{path.stem}.cbor"
+    data = (_REPO / sibling).read_bytes()
+    version = 11  # ERA_PROT_VER_HIGH["conway"], the CBOR golden's version
+    dec, _ = QUERY_RESULT_CODECS[path.stem]
+    return decode_full(version, path.stem, lambda d: decode_list(d, dec), data)  # type: ignore[arg-type]
+
+
+def _enc_query_json(value: object, case: GoldenCase) -> bytes:
+    to_json = QUERY_RESULT_JSON[PurePosixPath(case.path).stem]
+    values = [to_json(x) for x in value]  # type: ignore[attr-defined]
+    return (pretty(_aeson.dumps(_sorted(values))) + "\n").encode()
+
+
+register_codec(
+    Adapter(kinds=frozenset({"ledger-api/json"}), dec=_dec_query_json, enc=_enc_query_json)
 )
