@@ -90,6 +90,7 @@ __all__ = [
     "hard_fork_block",
     "mk_block_fetch_consensus_interface",
     "praos_fetch_mode",
+    "punish_this_thread",
     "read_fetch_mode_default",
 ]
 
@@ -514,6 +515,11 @@ def _no_csj_trace(_event: object) -> None:
     pass
 
 
+def punish_this_thread(_blk: Any) -> InvalidBlockPunishment:
+    """``mkPunishThisThread``, taken for each fetched block (CI:207): the default ``disconnect``."""
+    return mk_punish_this_thread()
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class BlockFetchConsensusInterfaceImpl:
     """The ``BlockFetchConsensusInterface`` record that :func:`mk_block_fetch_consensus_interface` builds.
@@ -538,6 +544,7 @@ class BlockFetchConsensusInterfaceImpl:
     get_header: Callable[[Any], Any]
     system_start: Any
     csj_tracer: Callable[[object], None]
+    mk_disconnect: Callable[[Any], InvalidBlockPunishment] = punish_this_thread
 
     def read_candidate_chains(self, tx: Transaction) -> dict[Any, AnchoredFragment[Any]]:
         """``readCandidateChains = getCandidates``: every peer's ``csCandidate`` (CI:158-167)."""
@@ -570,7 +577,8 @@ class BlockFetchConsensusInterfaceImpl:
         """Hand the block to the ChainDB with its punishment; wait for neither promise.
 
         ``disconnect`` is ``mkPunishThisThread``, taken here, in the fetch
-        client's own thread. An invalid prefix always disconnects
+        client's own thread (``mk_disconnect`` of the block; vibe-only, see
+        :func:`mk_block_fetch_consensus_interface`). An invalid prefix always disconnects
         (``BlockPrefix``); an invalid block itself (``BlockItself``)
         disconnects with pipelining off, and with it on is left to
         ``pipelining_punishment bcfg (getHeader blk) disconnect``, which
@@ -579,7 +587,7 @@ class BlockFetchConsensusInterfaceImpl:
 
         Haskell: ``mkAddFetchedBlock_`` (CI:184-230).
         """
-        disconnect = mk_punish_this_thread()
+        disconnect = self.mk_disconnect(blk)
 
         def by_invalidity(invalidity: Invalidity) -> InvalidBlockPunishment:
             # invalid parents always cause a disconnect
@@ -683,6 +691,7 @@ def mk_block_fetch_consensus_interface(
     header_matches_block: Callable[[Any, Any], bool] | None = None,
     get_header: Callable[[Any], Any] | None = None,
     csj_tracer: Callable[[object], None] = _no_csj_trace,
+    mk_disconnect: Callable[[Any], InvalidBlockPunishment] = punish_this_thread,
 ) -> BlockFetchConsensusInterfaceImpl:
     """Build the block-fetch consensus interface over a ChainDB view and the chain-sync handles.
 
@@ -708,6 +717,12 @@ def mk_block_fetch_consensus_interface(
     * ``get_header``: ``getHeader``; by default the block's ``get_header``,
       or for a :class:`HardForkBlock` its era block's.
     * ``csj_tracer``: ``dbfTracer``; unused while CSJ is disabled.
+    * ``mk_disconnect``: vibe-only. The ``disconnect`` punishment of one
+      fetched block, by default ``mkPunishThisThread`` (CI:207). The legacy
+      ``PeerManager``, whose block-fetch clients share one event loop, passes
+      one that closes only the sending peer's connection until M7.7.12c puts
+      each client on a thread of its own (storage gap entry
+      "``mkPunishThisThread`` targets the whole calling thread").
 
     Haskell: ``mkBlockFetchConsensusInterface`` (CI:131-303).
     """
@@ -730,6 +745,7 @@ def mk_block_fetch_consensus_interface(
         get_header=get_header if get_header is not None else _get_header,
         system_start=system_start,
         csj_tracer=csj_tracer,
+        mk_disconnect=mk_disconnect,
     )
 
 

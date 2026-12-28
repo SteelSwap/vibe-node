@@ -66,8 +66,6 @@ haskell = "none: ChainSel validates the candidate through LedgerDB.validateFork 
 replacement = "vibe.cardano.storage.chain_db.chain_sel (6.6a/b) with ledger_db.v2.forker; consumers read ChainDB.get_current_ledger"
 findings = ["CDB-03", "EPOCH-08", "EPOCH-09", "LIVE-2"]
 [module.users]
-"vibe.cardano.node.forge_loop" = "m7.6.9"
-"vibe.cardano.node.peer_manager" = "m7.6.9"
 
 [[module]]
 name = "vibe.cardano.sync.replay"
@@ -110,8 +108,6 @@ haskell = "headerStateChainDep . headerState of ChainDB.getCurrentLedger (Storag
 replacement = "ChainDB.get_current_ledger().header_state.chain_dep (vibe.cardano.storage.chain_db.api)"
 findings = ["RUN-M1", "VNODE-710"]
 [attribute.users]
-"vibe.cardano.node.forge_loop" = "m7.6.9"
-"vibe.cardano.node.kernel" = "m7.6.9"
 
 [[attribute]]
 name = "praos_state_tvar"
@@ -119,8 +115,6 @@ haskell = "headerStateChainDep of the ExtLedgerState (HeaderValidation.hs:185-18
 replacement = "ChainDB.get_current_ledger / get_header_state_history (vibe.cardano.storage.chain_db.api)"
 findings = ["RUN-M1", "VNODE-710"]
 [attribute.users]
-"vibe.cardano.node.forge_loop" = "m7.6.9"
-"vibe.cardano.node.kernel" = "m7.6.9"
 
 [[attribute]]
 name = "fragment_tvar"
@@ -128,8 +122,6 @@ haskell = "cdbChain (Storage/ChainDB/Impl/Types.hs:300), read with getCurrentCha
 replacement = "ChainDB.get_current_chain (vibe.cardano.storage.chain_db.query)"
 findings = ["CDB-03"]
 [attribute.users]
-"vibe.cardano.node.forge_loop" = "m7.6.9"
-"vibe.cardano.node.run" = "m7.6.9"
 
 [[attribute]]
 name = "tip_tvar"
@@ -137,7 +129,6 @@ haskell = "getTipPoint (Storage/ChainDB/API.hs:299), derived from cdbChain"
 replacement = "ChainDB.get_tip_point (vibe.cardano.storage.chain_db.query)"
 findings = ["CDB-03"]
 [attribute.users]
-"vibe.cardano.node.forge_loop" = "m7.6.9"
 
 [[attribute]]
 name = "add_block_inline"
@@ -145,7 +136,6 @@ haskell = "none: every block goes through addBlockAsync (Storage/ChainDB/Impl/Ch
 replacement = "ChainDB.add_block_async (vibe.cardano.storage.chain_db.api)"
 findings = ["EVID-MISS-1", "CDB-03"]
 [attribute.users]
-"vibe.cardano.node.forge_loop" = "m7.6.9"
 "vibe.cardano.testing.chain_blocks" = "m7.6.9"
 
 [[attribute]]
@@ -193,8 +183,6 @@ haskell = "none: a block's ledger effects are applied once, in LedgerDB.validate
 replacement = "vibe.cardano.storage.chain_db.chain_sel (6.6a/b)"
 findings = ["CDB-03", "EPOCH-08", "EPOCH-09", "LIVE-2"]
 [attribute.users]
-"vibe.cardano.node.forge_loop" = "m7.6.9"
-"vibe.cardano.node.peer_manager" = "m7.6.9"
 
 [[attribute]]
 name = "replay_cred_stakes"

@@ -19,11 +19,9 @@ Haskell's ``rethrowFsError`` (fs-api ``System/FS/IO.hs:105-116``) wraps it.
 
 The ported runners are tested in ``storage/chain_db`` (``snapshotRunner``:
 test_snapshot_runner.py); the legacy snapshot loop and its fork in the
-receive thread went with the legacy boot in M7.6.9d. The legacy stand-ins
-for the other runners keep catching other exceptions until M7.6.9 deletes
-them; the tests named ``*_legacy_catch_all_*`` pin that
-retained divergence (gap entry "Storage — the legacy block processor catches
-every non-storage exception") and go with it.
+receive thread went with the legacy boot in M7.6.9d. The legacy block
+processors, which now only hand fetched blocks to the ported ChainDB, lost
+their catch-all in M7.6.9d step 2: any exception ends them, and so the node.
 """
 
 from __future__ import annotations
@@ -31,9 +29,6 @@ from __future__ import annotations
 import asyncio
 import errno
 import hashlib
-import logging
-import threading
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -42,15 +37,11 @@ import pytest
 
 from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
-from vibe.cardano.consensus.hardfork.cardano.protocol_params import read_cardano_protocol_params
-from vibe.cardano.consensus.slot_arithmetic import SlotConfig
 from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.node import exit as node_exit
-from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.node.config import NodeConfig, PeerAddress
 from vibe.cardano.node.db_marker import NoDbMarkerAndNotEmpty
 from vibe.cardano.node.exit import ExitReason, is_storage_failure, to_exit_reason
-from vibe.cardano.node.forge_loop import forge_loop
 from vibe.cardano.node.peer_manager import PeerManager, _FetchedBlock, _PeerConnection
 from vibe.cardano.node.recovery import exception_requires_recovery
 from vibe.cardano.storage.chain_db.api import ChainDbFailure, LgrDbFailure
@@ -69,14 +60,6 @@ from vibe.cardano.testing.chain_blocks import (
 )
 from vibe.core.resource_registry import ExceptionInLinkedThread
 
-from .test_forge_loop_gates import (
-    DEVNET,
-    SLOT,
-    _Lock,
-    _sole_pool_view,
-    _TrailingFragment,
-    _TrailingTip,
-)
 from .test_node import _make_pool_keys
 
 MAGIC = 42
@@ -184,49 +167,55 @@ def test_is_storage_failure_is_exported() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _fetched(slot: int = 10) -> _FetchedBlock:
-    hdr = SimpleNamespace(
-        slot=slot,
-        block_number=slot,
-        prev_hash=b"\x01" * 32,
-        hash=hashlib.blake2b(slot.to_bytes(8, "big"), digest_size=32).digest(),
-        header_cbor=b"\x80",
-        vrf_output=None,
-    )
-    return _FetchedBlock(raw_block=b"\x80", era=CardanoEra.CONWAY, block_body=[[], []], hdr=hdr)
+class _Blk:
+    """A fetched block: only its header fields are read on the way to the ChainDB."""
+
+    def __init__(self, slot: int) -> None:
+        self.slot = slot
+        self.era_index = CardanoEra.CONWAY
+
+    def get_header_fields(self) -> Any:
+        h = hashlib.blake2b(self.slot.to_bytes(8, "big"), digest_size=32).digest()
+        return SimpleNamespace(slot=self.slot, block_no=self.slot, hash=h)
 
 
 class _ChainDb:
-    """``add_block_async`` raises the queued exceptions in turn, then adopts."""
+    """The connection's ``addFetchedBlock``: raises the queued exceptions in turn, then queues."""
 
     def __init__(self, *errors: BaseException, on_call: Any = None) -> None:
         self.errors = list(errors)
         self.calls = 0
         self.on_call = on_call
 
-    async def add_block_async(self, **_kw: Any) -> Any:
+    async def add(self, _point: Any, _blk: Any) -> None:
         self.calls += 1
         if self.on_call is not None:
             self.on_call(self.calls)
         if self.errors:
             raise self.errors.pop(0)
-        return SimpleNamespace(adopted=True, rollback_depth=0)
 
 
-def _pm(chain_db: Any, *, producer: bool = False, fork_linked_task: Any = None) -> PeerManager:
+_DB = _ChainDb()
+
+
+def _fetched(slot: int = 10, chain_db: _ChainDb = _DB) -> _FetchedBlock:
+    return _FetchedBlock(_Blk(slot), chain_db.add)
+
+
+def _pm(*, producer: bool = False, fork_linked_task: Any = None) -> PeerManager:
     keys = _make_pool_keys() if producer else None
     cfg = NodeConfig(network_magic=MAGIC, pool_keys=keys)
     if fork_linked_task is None:
-        return PeerManager(cfg, chain_db=chain_db)
-    return PeerManager(cfg, chain_db=chain_db, fork_linked_task=fork_linked_task)
+        return PeerManager(cfg)
+    return PeerManager(cfg, fork_linked_task=fork_linked_task)
 
 
 async def test_the_shared_processor_lets_a_storage_failure_out() -> None:
     """Today it logged "Block process error" and kept reading the queue."""
     err = _enotconn()
-    pm = _pm(_ChainDb(err))
+    pm = _pm()
     _, blocks = pm._ensure_shared_queues()
-    await blocks.put(_fetched())
+    await blocks.put(_fetched(chain_db=_ChainDb(err)))
     with pytest.raises(FsError) as ei:
         await asyncio.wait_for(pm._shared_block_processor(asyncio.Event()), 5)
     assert ei.value is err
@@ -234,70 +223,62 @@ async def test_the_shared_processor_lets_a_storage_failure_out() -> None:
 
 async def test_the_shared_processor_lets_a_raw_os_error_out() -> None:
     err = OSError(errno.EIO, "Input/output error")
-    pm = _pm(_ChainDb(err))
+    pm = _pm()
     _, blocks = pm._ensure_shared_queues()
-    await blocks.put(_fetched())
+    await blocks.put(_fetched(chain_db=_ChainDb(err)))
     with pytest.raises(OSError) as ei:
         await asyncio.wait_for(pm._shared_block_processor(asyncio.Event()), 5)
     assert ei.value is err
 
 
-async def test_the_shared_processor_legacy_catch_all_still_logs_other_errors(
-    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Retained divergence (M7.6.9): a non-storage error drops the block, as before."""
-    monkeypatch.delenv("VIBE_STRICT_SYNC", raising=False)
-    stop = asyncio.Event()
-    chain_db = _ChainDb(
-        ValueError("not a storage failure"), on_call=lambda n: n == 2 and stop.set()
-    )
-    pm = _pm(chain_db)
+async def test_the_shared_processor_catches_nothing_else_either() -> None:
+    """M7.6.9d deleted the legacy catch-all: a non-storage error is not logged and
+    dropped any more, it ends the processor (a linked task: the node).
+    """
+    chain_db = _ChainDb(ValueError("not a storage failure"))
+    pm = _pm()
     _, blocks = pm._ensure_shared_queues()
-    await blocks.put(_fetched(10))
-    await blocks.put(_fetched(11))
-    with caplog.at_level(logging.ERROR, logger="vibe.cardano.node.peer_manager"):
-        await asyncio.wait_for(pm._shared_block_processor(stop), 5)
-    assert chain_db.calls == 2
-    assert "Block process error: not a storage failure" in caplog.text
+    await blocks.put(_fetched(10, chain_db))
+    await blocks.put(_fetched(11, chain_db))
+    with pytest.raises(ValueError, match="not a storage failure"):
+        await asyncio.wait_for(pm._shared_block_processor(asyncio.Event()), 5)
+    assert chain_db.calls == 1
 
 
 async def test_the_inline_processor_lets_a_storage_failure_out() -> None:
     err = _enotconn()
-    pm = _pm(_ChainDb(err), producer=True)
+    pm = _pm(producer=True)
     queue: asyncio.Queue = asyncio.Queue()
-    await queue.put(_fetched())
+    await queue.put(_fetched(chain_db=_ChainDb(err)))
     with pytest.raises(FsError) as ei:
-        await asyncio.wait_for(pm._inline_block_processor(queue, asyncio.Event(), pm._chain_db), 5)
+        await asyncio.wait_for(pm._inline_block_processor(queue, asyncio.Event()), 5)
     assert ei.value is err
 
 
 async def test_process_block_inline_lets_a_storage_failure_out() -> None:
-    err = _enotconn()
-    pm = _pm(_ChainDb(err), producer=True)
+    pm = _pm(producer=True)
     with pytest.raises(FsError):
-        await pm._process_block_inline(_fetched(), pm._chain_db, [0])
+        await pm._process_block_inline(_fetched(chain_db=_ChainDb(_enotconn())), [0])
 
 
 async def test_the_inline_processor_drain_lets_a_storage_failure_out() -> None:
     """A failure while storing the blocks left on cancel replaces the cancellation."""
-    err = _enotconn()
-    pm = _pm(_ChainDb(err), producer=True)
+    pm = _pm(producer=True)
     queue: asyncio.Queue = asyncio.Queue()
-    task = asyncio.create_task(pm._inline_block_processor(queue, asyncio.Event(), pm._chain_db))
+    task = asyncio.create_task(pm._inline_block_processor(queue, asyncio.Event()))
     await asyncio.sleep(0.05)
-    await queue.put(_fetched())
+    await queue.put(_fetched(chain_db=_ChainDb(_enotconn())))
     task.cancel()
     with pytest.raises(FsError):
         await task
 
 
-async def test_the_inline_legacy_catch_all_still_logs_other_errors(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    pm = _pm(_ChainDb(ValueError("not a storage failure")), producer=True)
-    with caplog.at_level(logging.ERROR, logger="vibe.cardano.node.peer_manager"):
-        await pm._process_block_inline(_fetched(), pm._chain_db, [0])
-    assert "Block process error: not a storage failure" in caplog.text
+async def test_process_block_inline_catches_nothing_else_either() -> None:
+    pm = _pm(producer=True)
+    with pytest.raises(ValueError, match="not a storage failure"):
+        await pm._process_block_inline(
+            _fetched(chain_db=_ChainDb(ValueError("not a storage failure"))), [0]
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -316,7 +297,7 @@ class _RecordingFork:
 
 async def test_the_shared_processor_is_forked_as_the_linked_add_block_runner() -> None:
     fork = _RecordingFork()
-    pm = _pm(_ChainDb(), fork_linked_task=fork)
+    pm = _pm(fork_linked_task=fork)
     pm._ensure_shared_queues()
     stop = asyncio.Event()
     task = pm._start_shared_block_processor(stop)
@@ -332,10 +313,10 @@ async def test_the_shared_processor_is_forked_as_the_linked_add_block_runner() -
 
 async def test_the_inline_processor_is_forked_linked_and_kept_on_the_peer() -> None:
     fork = _RecordingFork()
-    pm = _pm(_ChainDb(), producer=True, fork_linked_task=fork)
+    pm = _pm(producer=True, fork_linked_task=fork)
     peer = _PeerConnection(address=PeerAddress(host="127.0.0.1", port=3001))
     stop = asyncio.Event()
-    task = pm._start_inline_block_processor(peer, asyncio.Queue(), stop, pm._chain_db)
+    task = pm._start_inline_block_processor(peer, asyncio.Queue(), stop)
     [(label, coro)] = fork.forked
     assert label == "ChainDB.addBlockRunner.inline-127.0.0.1:3001"
     assert coro.__qualname__ == "PeerManager._inline_block_processor"
@@ -348,9 +329,9 @@ async def test_the_inline_processor_is_forked_linked_and_kept_on_the_peer() -> N
 async def test_without_a_registry_the_processor_failure_stays_on_its_task() -> None:
     """Tools and unit tests build a bare PeerManager: a plain task, no logging wrapper."""
     err = _enotconn()
-    pm = _pm(_ChainDb(err))
+    pm = _pm()
     _, blocks = pm._ensure_shared_queues()
-    await blocks.put(_fetched())
+    await blocks.put(_fetched(chain_db=_ChainDb(err)))
     task = pm._start_shared_block_processor(asyncio.Event())
     with pytest.raises(FsError):
         await asyncio.wait_for(task, 5)
@@ -476,64 +457,18 @@ def test_the_copy_legacy_catch_all_still_skips_a_not_newer_append(tmp_path: Path
 
 
 def _run_forge_loop_until_store(error: BaseException) -> tuple[BaseException | None, int]:
-    keys = _make_pool_keys()
-    start = datetime.now(UTC) - timedelta(seconds=100 * SLOT)
-    config = NodeConfig(
-        network_magic=MAGIC,
-        pool_keys=keys,
-        slot_length=SLOT,
-        epoch_length=10_000,
-        security_param=1,
-        active_slot_coeff=0.999,
-        system_start=start,
-        # forgeShelleyBlock reads its block config from the node's protocol
-        # parameters (M7.8.8a), as the gates test does.
-        cardano_protocol_params=read_cardano_protocol_params(
-            build_node_configuration(["run", "--config", str(DEVNET)]).protocol_config
-        ),
-    )
-    sc = SlotConfig(system_start=start, slot_length=SLOT, epoch_length=10_000)
-    pool_id = hashlib.blake2b(keys.cold_vk, digest_size=28).digest()
-    view = _sole_pool_view(pool_id)
-    kernel = SimpleNamespace(
-        epoch_nonce=SimpleNamespace(value=b"\x00" * 32),
-        ledger_view=lambda _slot: view,
-        leader_stake_unproven=lambda _slot: None,
-    )
+    """The real loop over a fake ChainDB whose ``addBlockAsync`` raises ``error``."""
+    from .forge_harness import FakeChainDb, run_loop
+
     stores = [0]
 
-    def _add_block_inline(**_kw: object) -> SimpleNamespace:
-        stores[0] += 1
-        raise error
+    class _Failing(FakeChainDb):
+        async def add_block_async(self, punish: Any, blk: Any) -> Any:
+            stores[0] += 1
+            raise error
 
-    chain_db = SimpleNamespace(
-        tip_tvar=_TrailingTip(sc, 3),
-        fragment_tvar=_TrailingFragment(sc, 3),
-        immutable_db=SimpleNamespace(get_tip=lambda: ORIGIN),
-        praos_nonce_tvar=SimpleNamespace(value=b"\x00" * 32),
-        praos_state_tvar=None,
-        _lock=_Lock(),
-        _tip=None,
-        add_block_inline=_add_block_inline,
-    )
-    shutdown = threading.Event()
-    raised: list[BaseException] = []
-
-    def body() -> None:
-        try:
-            forge_loop(
-                config, sc, shutdown, threading.Event(), chain_db=chain_db, node_kernel=kernel
-            )
-        except BaseException as exc:  # noqa: BLE001 -- the test inspects it
-            raised.append(exc)
-
-    t = threading.Thread(target=body, daemon=True)
-    t.start()
-    t.join(1.0)
-    shutdown.set()
-    t.join(5)
-    assert not t.is_alive()
-    return (raised[0] if raised else None), stores[0]
+    run = run_loop(_make_pool_keys(), chain_db=lambda clock: _Failing(clock), slots=4)
+    return run.raised, stores[0]
 
 
 def test_the_forge_loop_lets_a_storage_failure_out() -> None:

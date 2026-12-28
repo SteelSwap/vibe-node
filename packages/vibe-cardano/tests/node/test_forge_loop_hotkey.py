@@ -1,4 +1,4 @@
-"""The running forge loop's leadership step is Haskell's (M7.8.15a).
+"""The running forge loop's leadership step is Haskell's (M7.8.15a, M7.6.9d).
 
 Haskell's ``forge`` (vendor/ouroboros-consensus/ouroboros-consensus-diffusion/
 src/ouroboros-consensus-diffusion/Ouroboros/Consensus/NodeKernel/Forge.hs:72-149
@@ -14,50 +14,52 @@ runs ``checkShouldForge`` (Block/Forging.hs:163-209) on the Praos
 * ``checkCanForge = praosCheckCanForge``: before the opcert's start period the
   slot traces ``TraceNodeCannotForge`` (``PraosCannotForgeKeyNotUsableYet``,
   Praos.hs:697-717) and forges nothing;
-* ``checkIsLeader`` reads sigma from the slot's ledger view in every slot
-  (``NodeKernel.ledger_view``, M7.3.11b), ``0`` for an absent pool
+* ``checkIsLeader`` (the hard fork ``check``, Protocol.hs:258-306) reads sigma
+  from the slot's ledger view in every slot, ``0`` for an absent pool
   (``meetsLeaderThreshold``, Praos.hs:541-561), so a pool that leaves the
   distribution stops forging at once (EPOCH-M4), except with ``f = 1``, where
   ``checkLeaderNatValue`` leads without reading sigma.
 
-The loop runs for real on short slots against a fake ChainDB whose tip trails
-the wall clock, as in ``test_forge_loop_gates.py``.
+The loop runs for real over :class:`.forge_harness.FakeChainDb`, its clock
+ticked one slot at a time, the tip a slot behind.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import functools
-import hashlib
 import logging
-import threading
-import time
-from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import read_cardano_protocol_params
 from vibe.cardano.consensus.protocol import hotkey as hotkey_mod
-from vibe.cardano.consensus.slot_arithmetic import SlotConfig, wall_clock_to_slot
 from vibe.cardano.crypto.dsign import SignKeyDSIGN, ed25519_derive_vk, ed25519_sign, gen_key_dsign
 from vibe.cardano.crypto.kes import CARDANO_KES_DEPTH, kes_derive_vk, kes_keygen, kes_verify
-from vibe.cardano.forge import block as block_mod
-from vibe.cardano.network.block import ORIGIN
+from vibe.cardano.forge.trace import (
+    TraceAdoptedBlock,
+    TraceBlockContext,
+    TraceDidntAdoptBlock,
+    TraceForgedBlock,
+    TraceForgeStateUpdateError,
+    TraceLedgerState,
+    TraceLedgerView,
+    TraceNodeCannotForge,
+    TraceNodeIsLeader,
+    TraceNodeNotLeader,
+    TraceStartLeadershipCheck,
+)
+from vibe.cardano.network.block import Point
 from vibe.cardano.node.cardano_config import build_node_configuration
-from vibe.cardano.node.config import NodeConfig, PoolKeys
-from vibe.cardano.node.forge_loop import forge_loop
+from vibe.cardano.node.config import PoolKeys
 from vibe.cardano.protocol.praos.header import OCert, ocert_signable
 from vibe.cardano.serialization import legacy_cbor
-from vibe.cardano.storage.chaindb import FragmentEntry
+from vibe.cardano.storage.chain_db.api import SuccesfullyAddedBlock
 
-from .test_forge_loop_gates import _sole_pool_view
+from .forge_harness import TIP, LoopRun, run_loop, sole_pool_view
 
-SLOT = 0.05
-K = 1
 DEVNET = (
     Path(__file__).resolve().parents[4]
     / "tests/conformance/vectors/ledger/devnet-conway/env/configuration.yaml"
@@ -112,166 +114,55 @@ def _devnet_params(slots_per_kes_period: int, max_kes_evolutions: int) -> Any:
     )
 
 
-class _Trailing:
-    """A tip one slot behind the wall clock, its parent a slot before; re-read each time."""
-
-    def __init__(self, sc: SlotConfig) -> None:
-        self._sc = sc
-
-    def _slot(self) -> int:
-        return wall_clock_to_slot(datetime.now(UTC), self._sc) - 1
-
-    @property
-    def tip(self) -> SimpleNamespace:
-        return SimpleNamespace(
-            value=SimpleNamespace(slot=self._slot(), block_hash=b"\x11" * 32, block_number=7)
-        )
-
-    @property
-    def fragment(self) -> SimpleNamespace:
-        s = self._slot()
-        entries = [
-            FragmentEntry(s - 1, b"\x10" * 32, 6, b"\x0f" * 32, None),
-            FragmentEntry(s, b"\x11" * 32, 7, b"\x10" * 32, None),
-        ]
-        return SimpleNamespace(value=(entries, {}))
-
-
-class _Records(logging.Handler):
-    def __init__(self) -> None:
-        super().__init__(logging.DEBUG)
-        self.records: list[logging.LogRecord] = []
-        self._lock_ = threading.Lock()
-
-    def emit(self, record: logging.LogRecord) -> None:
-        with self._lock_:
-            self.records.append(record)
-
-    def events(self) -> list[logging.LogRecord]:
-        """The ``TraceLabelCreds (TraceForgeEvent blk)`` records, in order."""
-        with self._lock_:
-            # The forge-state-info tracer is a separate tracer (Forge.hs:391-394).
-            return [r for r in self.records if hasattr(r, "creds") and r.event != "ForgeStateInfo"]
-
-
-class _Run:
-    def __init__(self) -> None:
-        self.added: list[dict[str, Any]] = []
-        self.forge_calls: list[int] = []
-        self.alive_at_end = False
-        self.log = _Records()
-        self.keys: PoolKeys | None = None
-        self.spkp = 0
+@functools.cache
+def _devnet_params(slots_per_kes_period: int, max_kes_evolutions: int) -> Any:
+    """The devnet ``CardanoProtocolParams`` whose Shelley genesis has this run's
+    ``slotsPerKESPeriod`` and ``maxKESEvolutions``: the node reads both the
+    ``NodeConfig`` values and the forge's block config from the one genesis
+    (``node/__main__.py``; Cardano/Node.hs:627-641), and ``forgeShelleyBlock``'s
+    ``verifyBlockIntegrity`` assert reads the genesis value (m7.8.8a).
+    """
+    params = read_cardano_protocol_params(
+        build_node_configuration(["run", "--config", str(DEVNET)]).protocol_config
+    )
+    tc = params.cardano_ledger_transition_config
+    genesis = dataclasses.replace(
+        tc.shelley_genesis,
+        sg_slots_per_kes_period=slots_per_kes_period,
+        sg_max_kes_evolutions=max_kes_evolutions,
+    )
+    return dataclasses.replace(
+        params, cardano_ledger_transition_config=_with_shelley_genesis(tc, genesis)
+    )
 
 
 def _run(
-    monkeypatch: pytest.MonkeyPatch,
     *,
     ocert_period: int = 0,
     slots_per_kes_period: int = 10**6,
     max_kes_evolutions: int = 62,
-    f: float = 0.999,
     start_slot: int = 100,
-    seconds: float = 0.6,
-    stake: Callable[[bytes], Any] | None = None,
-    during: Callable[[_Run, Any, bytes, SlotConfig], None] | None = None,
-    adopted: bool = False,
-    praos_state: Any = None,
-) -> _Run:
-    """The real forge loop with a tip trailing the clock by a slot.
-
-    ``praos_state`` is the ChainDB's published ``PraosState``
-    (``praos_state_tvar``, which production wires: chaindb.py, run.py); ``None``
-    leaves the TVar unwired, so the nonce is ``praos_nonce_tvar``'s.
-    """
-    run = _Run()
+    slots: int = 12,
+    **kw: Any,
+) -> tuple[LoopRun, PoolKeys]:
+    """The real forge loop with keys whose opcert starts at ``ocert_period``."""
     keys = _pool_keys(ocert_period)
-    run.keys, run.spkp = keys, slots_per_kes_period
-    start = datetime.now(UTC) - timedelta(seconds=start_slot * SLOT)
-    config = NodeConfig(
-        network_magic=42,
-        pool_keys=keys,
-        slot_length=SLOT,
-        epoch_length=10_000,
-        security_param=K,
-        active_slot_coeff=f,
-        system_start=start,
-        slots_per_kes_period=slots_per_kes_period,
-        max_kes_evolutions=max_kes_evolutions,
-        cardano_protocol_params=_devnet_params(slots_per_kes_period, max_kes_evolutions),
+    run = run_loop(
+        keys,
+        start_slot=start_slot,
+        slots=slots,
+        config_changes={
+            "slots_per_kes_period": slots_per_kes_period,
+            "max_kes_evolutions": max_kes_evolutions,
+            "cardano_protocol_params": _devnet_params(slots_per_kes_period, max_kes_evolutions),
+        },
+        **kw,
     )
-    sc = SlotConfig(system_start=start, slot_length=SLOT, epoch_length=10_000)
-    pool_id = hashlib.blake2b(keys.cold_vk, digest_size=28).digest()
-    # The slot's ledger view (NodeKernel.ledger_view, M7.3.11b): our pool alone
-    # at sigma 1 unless the case gives another; ``during`` may swap it.
-    kernel = SimpleNamespace(
-        epoch_nonce=SimpleNamespace(value=b"\x00" * 32),
-        view=stake(pool_id) if stake is not None else _sole_pool_view(pool_id),
-    )
-    kernel.ledger_view = lambda _slot: kernel.view
-    kernel.leader_stake_unproven = lambda _slot: None
-
-    def _add_block_inline(**kw: Any) -> SimpleNamespace:
-        run.added.append(kw)
-        return SimpleNamespace(adopted=adopted, rollback_depth=0)
-
-    real_forge = block_mod.forge_block
-
-    def _forge_block(**kw: Any) -> Any:
-        run.forge_calls.append(kw["slot"])
-        return real_forge(**kw)
-
-    monkeypatch.setattr(block_mod, "forge_block", _forge_block)
-    trailing = _Trailing(sc)
-
-    class _ChainDB:
-        praos_nonce_tvar = SimpleNamespace(value=b"\x00" * 32)
-        praos_state_tvar = None if praos_state is None else SimpleNamespace(value=praos_state)
-        immutable_db = SimpleNamespace(get_tip=lambda: ORIGIN)
-        ledger_db = None
-        add_block_inline = staticmethod(_add_block_inline)
-
-        @property
-        def tip_tvar(self) -> SimpleNamespace:
-            return trailing.tip
-
-        @property
-        def fragment_tvar(self) -> SimpleNamespace:
-            return trailing.fragment
-
-    logger = logging.getLogger("vibe.cardano.node.forge_loop")
-    old_level = logger.level
-    logger.setLevel(logging.DEBUG)
-    logger.addHandler(run.log)
-    shutdown = threading.Event()
-    t = threading.Thread(
-        target=forge_loop,
-        args=(config, sc, shutdown, threading.Event()),
-        kwargs={"chain_db": _ChainDB(), "node_kernel": kernel},
-        daemon=True,
-    )
-    try:
-        t.start()
-        if during is not None:
-            during(run, kernel, pool_id, sc)
-        else:
-            time.sleep(seconds)
-        run.alive_at_end = t.is_alive()
-        shutdown.set()
-        t.join(5)
-        assert not t.is_alive()
-    finally:
-        logger.removeHandler(run.log)
-        logger.setLevel(old_level)
-    return run
+    return run, keys
 
 
-def _slots(run: _Run, event: str) -> list[int]:
-    return [r.slot for r in run.log.events() if r.event == event]  # type: ignore[attr-defined]
-
-
-def _messages(run: _Run, event: str) -> list[str]:
-    return [r.getMessage() for r in run.log.events() if r.event == event]  # type: ignore[attr-defined]
+def _forged_slots(run: LoopRun) -> list[int]:
+    return [b.block.slot for b in run.forged]
 
 
 # ---------------------------------------------------------------------------
@@ -279,22 +170,22 @@ def _messages(run: _Run, event: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def test_kes_key_not_yet_valid_forges_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Wall-clock KES period 0, opcert start 2: every elected slot traces
+def test_kes_key_not_yet_valid_forges_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    """KES period 0, opcert start 2: every elected slot traces
     ``TraceNodeCannotForge (PraosCannotForgeKeyNotUsableYet 0 2)`` at Error and
-    nothing is forged. Before M7.8.15a the loop clamped the period to 0 and forged.
+    nothing is forged.
     """
-    run = _run(monkeypatch, ocert_period=2)
-    assert run.added == []
-    assert run.forge_calls == []
-    msgs = _messages(run, "NodeCannotForge")
-    assert msgs
-    for m in msgs:
-        assert ", but we cannot forge because: " in m
-        assert "PraosCannotForgeKeyNotUsableYet (KESPeriod 0) (KESPeriod 2)" in m
-    levels = {r.levelname for r in run.log.events() if r.event == "NodeCannotForge"}  # type: ignore[attr-defined]
-    assert levels == {"ERROR"}
-    assert run.alive_at_end
+    with caplog.at_level(logging.DEBUG, logger="vibe.cardano.node.forge_loop"):
+        run, _keys = _run(ocert_period=2)
+    assert run.blocks == []
+    assert run.forged == []
+    cannot = [r for r in caplog.records if getattr(r, "event", None) == "NodeCannotForge"]
+    assert len(cannot) == 12
+    for r in cannot:
+        assert r.levelname == "ERROR"
+        assert ", but we cannot forge because: " in r.getMessage()
+        assert "PraosCannotForgeKeyNotUsableYet (KESPeriod 0) (KESPeriod 2)" in r.getMessage()
+    assert len(run.slots_of(TraceNodeCannotForge)) == 12
 
 
 # ---------------------------------------------------------------------------
@@ -303,60 +194,46 @@ def test_kes_key_not_yet_valid_forges_nothing(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_past_max_kes_evolutions_traces_and_keeps_running(
-    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """``maxKESEvolutions`` 2, 6 slots per KES period, opcert at period 0: the key
-    is valid in periods 0 and 1 (``kesEndPeriod`` 2). From period 2 on, the first
-    checked slot traces ``KESCouldNotEvolve`` and every later one
-    ``KESKeyAlreadyPoisoned``, at Critical; nothing more is forged and the thread
-    is still alive. Before M7.8.15a the loop forged up to relative period 63 and
-    then returned.
+    is valid in periods 0 and 1 (``kesEndPeriod`` 2). From period 2 (slot 12) on,
+    the first checked slot traces ``KESCouldNotEvolve`` and every later one
+    ``KESKeyAlreadyPoisoned``, at Critical; nothing more is forged and the
+    loop goes on deciding slots.
     """
-    run = _run(
-        monkeypatch,
-        slots_per_kes_period=6,
-        max_kes_evolutions=2,
-        start_slot=2,
-        seconds=1.0,
-    )
-    assert run.alive_at_end, "the forge thread must not end because of the KES key"
-    assert run.added, "the key is valid in periods 0 and 1"
-    assert {s // 6 for s in run.forge_calls} <= {0, 1}
-    assert {kw["slot"] // 6 for kw in run.added} <= {0, 1}
-
-    errors = [r for r in run.log.events() if r.event == "ForgeStateUpdateError"]  # type: ignore[attr-defined]
-    assert errors, "the run reaches period 2"
+    with caplog.at_level(logging.DEBUG, logger="vibe.cardano.node.forge_loop"):
+        run, _keys = _run(slots_per_kes_period=6, max_kes_evolutions=2, start_slot=2, slots=16)
+    forged = _forged_slots(run)
+    assert forged, "the key is valid in periods 0 and 1"
+    assert {s // 6 for s in forged} <= {0, 1}
+    assert run.slots_of(TraceForgeStateUpdateError) == list(range(12, 19))
+    errors = [r for r in caplog.records if getattr(r, "event", None) == "ForgeStateUpdateError"]
     assert {r.levelname for r in errors} == {"CRITICAL"}
     first, *rest = (r.getMessage() for r in errors)
-    assert "Updating the forge state in slot " in first
+    assert "Updating the forge state in slot 12" in first
     assert (
         "KESCouldNotEvolve (KESInfo {kesStartPeriod = KESPeriod 0, kesEndPeriod = KESPeriod 2"
         in first
     )
-    assert rest, "slots after the first poisoned one"
+    assert rest
     assert all("KESKeyAlreadyPoisoned" in m for m in rest)
-    assert all(r.slot // 6 >= 2 for r in errors)  # type: ignore[attr-defined]
-    # After the key is poisoned, the loop never reaches forgeBlock, and the
-    # key cannot sign (HotKey.hs:336-343; vector lifecycle_max62).
-    poisoned_from = min(r.slot for r in errors)  # type: ignore[attr-defined]
-    assert all(s < poisoned_from for s in run.forge_calls)
 
 
-def test_forged_headers_are_signed_by_the_hot_key(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_forged_headers_are_signed_by_the_hot_key() -> None:
     """Each forged header carries the opcert and a KES signature that verifies at
     ``slot div slotsPerKESPeriod - ocertKESPeriod`` (``forgePraosFields``,
     Praos.hs:172-205), and at no other evolution.
     """
-    run = _run(monkeypatch, slots_per_kes_period=4, start_slot=2, seconds=0.7)
-    assert run.added
-    assert run.keys is not None
-    ocert = run.keys.ocert
+    run, keys = _run(slots_per_kes_period=4, start_slot=2, slots=10)
+    assert run.forged
+    ocert = keys.ocert
     evolutions = set()
-    for kw in run.added:
-        header_body, sig = legacy_cbor.loads(kw["header_cbor"][1].value)
+    for fb in run.forged:
+        header_body, sig = legacy_cbor.loads(fb.block.header_cbor)
         assert header_body[8] == [ocert.vk_hot, ocert.n, ocert.kes_period, ocert.sigma]
         msg = legacy_cbor.dumps(header_body)
-        evo = kw["slot"] // run.spkp - ocert.kes_period
+        evo = fb.block.slot // 4 - ocert.kes_period
         evolutions.add(evo)
         assert kes_verify(ocert.vk_hot, CARDANO_KES_DEPTH, evo, sig, msg)
         assert not kes_verify(ocert.vk_hot, CARDANO_KES_DEPTH, evo + 1, sig, msg)
@@ -369,7 +246,7 @@ def test_the_hot_key_is_finalized_once_when_the_thread_ends(
     """``forkLinkedWatcherAllocate ... finalize`` (NodeKernel.hs:539-570)."""
     calls: list[int] = []
     monkeypatch.setattr(hotkey_mod._HotKey, "finalize", lambda self: calls.append(1))
-    _run(monkeypatch, seconds=0.2)
+    _run(slots=2)
     assert calls == [1]
 
 
@@ -378,41 +255,28 @@ def test_the_hot_key_is_finalized_once_when_the_thread_ends(
 # ---------------------------------------------------------------------------
 
 
-def _drop_pool_after_first_block(run: _Run, kernel: Any, pool_id: bytes, sc: SlotConfig) -> None:
-    deadline = time.monotonic() + 3
-    while not run.added and time.monotonic() < deadline:
-        time.sleep(0.005)
-    assert run.added, "never elected with all the stake"
-    kernel.view = _sole_pool_view(b"\xee" * 28)
-    run.switch_slot = wall_clock_to_slot(datetime.now(UTC), sc)  # type: ignore[attr-defined]
-    time.sleep(0.6)
-
-
-def test_a_pool_that_leaves_the_distribution_stops_forging(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """F = 1/2 with all the stake, then a ledger view without our pool: from the
-    next slot on every check is ``TraceNodeNotLeader``. Before M7.8.15a the loop
-    kept its last sigma (``stake_tvar``) or read ``stake_distribution`` only at
-    start, and kept forging; since M7.3.11b the view is the only source.
+def test_a_pool_that_leaves_the_distribution_stops_forging() -> None:
+    """F = 0.999 with all the stake until slot 106, then a ledger view without our
+    pool: from that slot on every check is ``TraceNodeNotLeader``.
     """
-    run = _run(monkeypatch, f=0.5, during=_drop_pool_after_first_block)
-    switch = run.switch_slot  # type: ignore[attr-defined]
-    assert all(kw["slot"] <= switch for kw in run.added)
-    checked = [s for s in _slots(run, "StartLeadershipCheck") if s > switch]
-    assert checked, "the loop kept checking after the switch"
-    assert set(checked) <= set(_slots(run, "NodeNotLeader"))
-    assert run.alive_at_end
+    switch = 106
+    run, _keys = _run(
+        view=lambda pool, slot: sole_pool_view(pool if slot < switch else b"\xee" * 28)
+    )
+    forged = _forged_slots(run)
+    assert forged
+    assert all(s < switch for s in forged)
+    assert run.slots_of(TraceNodeNotLeader) == list(range(switch, 113))
 
 
-def test_f_one_leads_with_our_pool_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_f_one_leads_with_our_pool_absent() -> None:
     """``checkLeaderNatValue`` with ``activeSlotVal f == maxBound`` leads without
     reading sigma (cardano-protocol BlockHeader.hs:377-406), so Haskell forges
     with sigma 0 at f = 1, and so does vibe.
     """
-    run = _run(monkeypatch, f=1.0, stake=lambda _pool_id: _sole_pool_view(b"\xee" * 28))
-    assert run.added
-    assert _slots(run, "NodeNotLeader") == []
+    run, _keys = _run(f=1.0, view=lambda _pool, _slot: sole_pool_view(b"\xee" * 28))
+    assert len(run.forged) == 12
+    assert run.slots_of(TraceNodeNotLeader) == []
 
 
 # ---------------------------------------------------------------------------
@@ -420,38 +284,51 @@ def test_f_one_leads_with_our_pool_absent(monkeypatch: pytest.MonkeyPatch) -> No
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("adopted", "last"), [(False, "DidntAdoptBlock"), (True, "AdoptedBlock")])
+@pytest.mark.parametrize(
+    ("adopted", "last"), [(False, TraceDidntAdoptBlock), (True, TraceAdoptedBlock)]
+)
 def test_trace_order_of_a_forged_slot(
-    monkeypatch: pytest.MonkeyPatch, adopted: bool, last: str
+    caplog: pytest.LogCaptureFixture, adopted: bool, last: type
 ) -> None:
-    """``forge`` (Forge.hs:79-149) and ``addBlockToChainDB`` (Forge.hs:288-323),
-    with the forker's ``TraceLedgerState`` not emitted (FORGE-1).
-    """
-    run = _run(monkeypatch, adopted=adopted)
-    assert run.added
-    slot = run.added[0]["slot"]
-    seq = [r.event for r in run.log.events() if r.slot == slot]  # type: ignore[attr-defined]
+    """``forge`` (Forge.hs:79-149) and ``addBlockToChainDB`` (Forge.hs:288-323)."""
+
+    def result(blk: Any) -> Any:
+        if adopted:
+            f = blk.get_header_fields()
+            return SuccesfullyAddedBlock(Point(slot=f.slot, hash=f.hash))
+        return SuccesfullyAddedBlock(Point(slot=0, hash=TIP))
+
+    with caplog.at_level(logging.DEBUG, logger="vibe.cardano.node.forge_loop"):
+        run, _keys = _run(result=result, slots=3)
+    slot = run.forged[0].block.slot
+    seq = [type(ev) for ev in run.traces if ev.slot == slot]
     assert seq == [
-        "StartLeadershipCheck",
-        "BlockContext",
-        "LedgerView",
-        "NodeIsLeader",
-        "ForgedBlock",
+        TraceStartLeadershipCheck,
+        TraceBlockContext,
+        TraceLedgerState,
+        TraceLedgerView,
+        TraceNodeIsLeader,
+        TraceForgedBlock,
         last,
     ]
-    by_event = {r.event: r for r in run.log.events() if r.slot == slot}  # type: ignore[attr-defined]
+    by_event = {
+        r.event: r  # type: ignore[attr-defined]
+        for r in caplog.records
+        if getattr(r, "slot", None) == slot and hasattr(r, "creds")
+    }
     assert by_event["StartLeadershipCheck"].getMessage() == (
         f'With label "Cardano", Checking for leadership in slot {slot}'
     )
     assert by_event["NodeIsLeader"].getMessage() == f'With label "Cardano", Leading slot {slot}'
     assert by_event["BlockContext"].levelname == "DEBUG"
+    assert by_event["LedgerState"].levelname == "DEBUG"
     assert by_event["ForgedBlock"].levelname == "INFO"
     if adopted:
-        block_hash = run.added[0]["block_hash"].hex()
+        block_hash = run.forged[0].block.block_hash.hex()
         assert (
-            by_event[last]
+            by_event["AdoptedBlock"]
             .getMessage()
             .endswith(f"Adopted block forged in slot {slot}: {block_hash}")
         )
     else:
-        assert by_event[last].levelname == "ERROR"
+        assert by_event["DidntAdoptBlock"].levelname == "ERROR"

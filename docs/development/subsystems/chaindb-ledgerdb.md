@@ -1277,7 +1277,69 @@ through block 748 at slot 22894 and kept the lower-VRF block of the two same-slo
 block 744 (hashes `ed2cd84a...` over `d302fcec...`, different issuers). A resync to the
 Haskell nodes' tip cannot be checked offline.
 
-**Left for the next steps.** The node kernel, the forge loop and the servers still read the
+**Left for the next steps.** ~~The node kernel, the forge loop and the servers still read the
 legacy attributes, so the node does not run end to end until step 2 moves them onto the
-ChainDB API. All six C2 gates stay strict xfails. The legacy adapter
+ChainDB API. All six C2 gates stay strict xfails.~~ Step 2 (next section) moves the block
+path, the kernel and the forge onto the ChainDB API; the servers follow. The legacy adapter
 `cardano_check_integrity` stays while the legacy-storage tools open the legacy ChainDB.
+
+### ChainDB cutover (6.9): the block path and the forge (6.9d step 2, VNODE-566)
+
+Step 2 puts every block the node receives or forges through the ported `addBlockAsync`
+and gives the forge its block context, ledger view and chain-dependent state from the
+ported ChainDB, as Haskell's `forge` does (ouroboros-consensus `88ae3dbc`,
+`ouroboros-consensus-diffusion/.../NodeKernel/Forge.hs:72-375`). The kernel's ledger
+globals (the held `ExtLedgerState`, its ledger view, the pool distributions, the
+nonces, the protocol-parameter queue and the fail-closed gate) are deleted.
+
+```mermaid
+flowchart LR
+    subgraph receive["receive thread (legacy PeerManager)"]
+        W["MsgBlock bytes"] --> D["decode_fetched_block<br/>(decodeNodeToNode)"]
+        D --> A["addFetchedBlock<br/>(per connection)"]
+    end
+    subgraph forge["forge thread"]
+        BC["getBlockContext"] --> FK["forker at bcPrevPoint"]
+        FK --> LV["ledgerViewForecastAt"]
+        LV --> TC["tickChainDepState"]
+        TC --> CL["checkShouldForge<br/>(HFC checkIsLeader)"]
+        CL --> FB["forgeBlock"]
+        FB --> AB["addBlockToChainDB<br/>(noPunishment, wait)"]
+    end
+    A --> Q["addBlockAsync"]
+    AB --> Q
+    Q --> CS["ChainSel (addBlockRunner)"]
+    CS -. "invalid: punish" .-> P["close that peer's connection<br/>(interim, call_soon_threadsafe)"]
+```
+
+| Piece | Haskell | Vibe |
+|---|---|---|
+| Fetched-block decode | `decodeNodeToNode` = `unwrapCBORinCBOR (decodeDiskHfcBlock ccfg)` (`HardFork/Combinator/Serialisation/SerialiseNodeToNode.hs:118-123`) | `peer_manager.decode_fetched_block`: the strict disk envelope over the whole tag-24 payload, a `HardForkBlock` |
+| Adding a fetched block | `mkAddFetchedBlock` / `mkAddFetchedBlock_` (`MiniProtocol/BlockFetch/ClientInterface.hs:176-230`), allocated per peer (`BlockFetch/ClientRegistry.hs:116-117`) | `PeerManager._mk_add_fetched_block` over `mk_block_fetch_consensus_interface` with `DiffusionPipeliningOn` and `mkForDiffusionPipelining` of the Cardano block |
+| `disconnect` | `mkPunishThisThread` (`InvalidBlockPunishment.hs:48-53`) | interim `_CloseConnectionPunishment` through the interface's vibe-only `mk_disconnect` (gap: storage, "the legacy `PeerManager` punishes an invalid block by closing the peer's connection") |
+| Known points | `findIntersectionTop` (`MiniProtocol/ChainSync/Client.hs:1000-1064`), `mkOffsets` (:2045-2049) | `run.known_points`, read at each connect |
+| Block context | `getBlockContext`, `mkCurrentBlockContext` (`Forge.hs:162-261`) | `forge_loop.get_block_context` over `get_current_chain` |
+| Ledger state at the predecessor | `withReadOnlyForkerAtPoint (SpecificPoint bcPrevPoint)` (`Forge.hs:91-98`) | `chain_db.with_read_only_forker_at_point`; `TraceNoLedgerState` / `TraceLedgerState` |
+| Ledger view | `getLedgerView` (`Forge.hs:327-356`), HFC `ledgerViewForecastAt` (`HardFork/Combinator/Ledger.hs:475-620`) | `forge_loop.get_ledger_view`, `hardfork.combinator.ledger.ledger_view_forecast_at` (the current era only, gap: consensus, "the forge loop's ledger view is the forecast from the ledger state at bcPrevPoint") |
+| Chain-dependent state | `getTickedChainDepState` (`Forge.hs:358-375`), HFC `tickChainDepState` (`HardFork/Combinator/Protocol.hs:198-240`) | `forge_loop.get_ticked_chain_dep_state` |
+| Leader check | HFC `checkIsLeader` (`Protocol.hs:258-306`) | `node/forge.HardForkLeaderCheck` over `hardfork.combinator.protocol.check` |
+| Adding the forged block | `addBlockToChainDB` (`Forge.hs:274-323`): `noPunishment`, wait for `blockProcessed`, `getIsInvalidBlock` | `forge_loop.add_block_to_chain_db` on the forge thread's own event loop; `TraceAdoptedBlock`, `TraceDidntAdoptBlock`, `TraceForgedInvalidBlock` |
+
+**Verification** (offline; the real ChainDB is the node's own `_open_node` over the frozen
+11.2.4 devnet database):
+
+| Test | What it checks |
+|---|---|
+| `node/test_kernel_ledger_view.py` | The forecast over the node's ChainDB, its LedgerDB replayed by vibe from db-analyser's state at slot 0, equals Haskell's `nesPd` at the tip and Haskell's mark distribution past the boundary; `OutsideForecastRange (1812, 2113, slot)`; `PointNotOnChain`; the real loop's trace order. |
+| `node/test_self_forge_apply.py` | A block no ledger elects, added from the forge thread's loop: ChainSel marks it invalid, the forge traces `TraceForgedInvalidBlock` with that reason, the tip stays at 1812; the adopted and not-adopted outcomes. |
+| `node/test_forge_loop_block_context.py`, `node/test_forge_loop_nonce.py`, `node/test_forge_loop_gates.py`, `node/test_forge_loop_hotkey.py`, `node/test_forge_leader_oracle.py` | The block context on the devnet ChainDB and on a fresh one (genesis); the nonce of the ticked chain-dependent state; the interim gates; the HotKey; the 600 `checkIsLeader` oracle answers through `HardForkLeaderCheck`. |
+| `node/test_peer_manager_add_fetched.py` | A fetched block reaches the ported ChainSel (marked invalid; its first invalid tip header is forgiven under pipelining, so the connection stays); an invalid prefix enacted on another thread closes only the sender's connection and the shared processor keeps running; the pipelining punishment forgives one invalid tip header and punishes a repeat, per connection; the known points include the anchor, are read at each connect, and over the devnet ChainDB are the ImmutableDB tip. |
+| `node/test_storage_failure_exit.py` | Any exception out of `addFetchedBlock` ends both block processors (the catch-all is deleted). |
+| `conformance/consensus/test_cardano_initial_state_vectors.py` (4), (5) | The forecast from `pInfoInitLedger` (1/3 per pool below 300, `OutsideForecastRange` from 300) and, on a second genesis-started devnet chain, Haskell's whole `nesPd` of epochs 2, 3 and 4 (the strict xfail of epochs 3 and 4 passes). |
+| `storage/chain_db/test_c2_cutover_manifest.py` | `test_gate_forge_leads_from_the_ledger_db` passes (its strict xfail removed); the manifest drops the forge loop's, the kernel's, the peer manager's and `run.py`'s legacy uses. |
+
+**Left.** The servers and the tools still read the legacy ChainDB (the later steps of
+6.9d); the five other C2 gates stay strict xfails. The fetch decision and the per-peer
+threads are M7.7.12c's. The forge loop keeps FORGE-6 gates 3 and 4 and its interim
+ticked state for the merge with M7.8.15. The forecast is the current era's only
+(M7.3.18).

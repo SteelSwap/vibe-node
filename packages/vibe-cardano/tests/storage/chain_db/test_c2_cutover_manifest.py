@@ -392,7 +392,7 @@ def test_guard_flags_a_new_user_and_names_the_manifest_line(tmp_path: Path) -> N
     assert "headerStateChainDep" in message
     assert '"vibe.cardano.node.new_consumer" = "<module id that switches it>"' in message
     # A use the manifest already freezes is not new.
-    frozen = Use("vibe.cardano.node.kernel", "attribute", "praos_nonce_tvar")
+    frozen = Use("vibe.cardano.node.miniprotocol_bundle", "attribute", "close_follower")
     assert _new_uses("attribute", {frozen}) == []
 
 
@@ -697,11 +697,11 @@ def test_forge_scan_sees_attribute_and_getattr_reads(tmp_path: Path) -> None:
     ]
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="m7.6.9 cutover (C2): EPOCH-08, EPOCH-09"
-)
 def test_gate_forge_leads_from_the_ledger_db() -> None:
     """The forge takes its ledger view and ``ChainDepState`` from the LedgerDB.
+
+    Passes since M7.6.9d step 2 (EPOCH-08, EPOCH-09): the forge loop reads the
+    forker's ``ExtLedgerState`` at ``bcPrevPoint`` and the kernel's globals are gone.
 
     Haskell's ``forge`` reads the ``ExtLedgerState`` at the block's predecessor from a
     LedgerDB forker (``roforkerGetLedgerState``, ``NodeKernel/Forge.hs:96``), forecasts

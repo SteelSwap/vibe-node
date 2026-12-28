@@ -32,6 +32,8 @@ from pathlib import Path
 import cbor2
 import pytest
 
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import HardForkBlock
 from vibe.cardano.network import node_to_node as n2n
 from vibe.cardano.network.blockfetch.codec import (
     encode_batch_done,
@@ -47,7 +49,9 @@ from vibe.cardano.node.peer_manager import (
     _DecodingBlockSink,
     _FetchedBlock,
     _PeerConnection,
+    decode_fetched_block,
 )
+from vibe.cardano.serialization.cardano_block import encode_disk_block
 from vibe.core.multiplexer import Bearer, MiniProtocolChannel, Multiplexer
 from vibe.core.protocols.limits import DecoderFailure
 
@@ -239,75 +243,83 @@ async def test_an_undecodable_block_fails_the_connection_and_requeues(connect) -
     assert pm._shared_block_queue.empty()
 
 
+def _sink(target: asyncio.Queue) -> _DecodingBlockSink:
+    return _DecodingBlockSink(lambda b: _FetchedBlock(decode_fetched_block(b)), target)
+
+
+def _inner(wire: bytes) -> bytes:
+    """What the block-fetch codec leaves of a ``MsgBlock``: the bytes inside tag 24."""
+    return cbor2.loads(wire).value
+
+
 async def test_a_haskell_block_passes_the_sink() -> None:
-    """The vendored N2N Conway block decodes on the connection and is queued."""
+    """The vendored N2N Conway block decodes on the connection into a HardForkBlock."""
     _goldens()
-    pm = PeerManager(NodeConfig(network_magic=MAGIC, pool_keys=None))
+    PeerManager(NodeConfig(network_magic=MAGIC, pool_keys=None))  # registers the decoders
     target: asyncio.Queue = asyncio.Queue()
-    sink = _DecodingBlockSink(lambda b: pm._decode_fetched_block(b, decode_body=True), target)
-    wire = N2N_BLOCK_CONWAY.read_bytes()
-    await sink.put(wire)
+    inner = _inner(N2N_BLOCK_CONWAY.read_bytes())
+    await _sink(target).put(inner)
     fetched = target.get_nowait()
     assert isinstance(fetched, _FetchedBlock)
-    assert fetched.era.name == "CONWAY"
-    assert fetched.raw_block == cbor2.loads(wire).value  # the bytes inside tag 24
+    assert isinstance(fetched.block, HardForkBlock)
+    assert fetched.block.era_index == CardanoEra.CONWAY
+    assert encode_disk_block(fetched.block.envelope) == inner  # the bytes inside tag 24
 
 
 @pytest.mark.parametrize(
-    "wire",
+    "inner",
     [
-        b"\xd8\x18\x41\xff",  # tag 24 of one byte that is not CBOR
-        cbor2.dumps(cbor2.CBORTag(24, cbor2.dumps([7, [1, 2]]))),  # a Conway "block" [1, 2]
-        cbor2.dumps(cbor2.CBORTag(24, cbor2.dumps([9, []]))),  # unknown block tag 9
+        b"\xff",  # not CBOR
+        cbor2.dumps([7, [1, 2]]),  # a Conway "block" [1, 2]
+        cbor2.dumps([9, []]),  # unknown block tag 9
+        cbor2.dumps([7, [1, 2]]) + b"\x00",  # trailing bytes
     ],
-    ids=["not-cbor", "not-a-block", "unknown-tag"],
+    ids=["not-cbor", "not-a-block", "unknown-tag", "trailing"],
 )
-async def test_the_sink_raises_decoder_failure(wire: bytes) -> None:
-    pm = PeerManager(NodeConfig(network_magic=MAGIC, pool_keys=None))
+async def test_the_sink_raises_decoder_failure(inner: bytes) -> None:
+    PeerManager(NodeConfig(network_magic=MAGIC, pool_keys=None))
     target: asyncio.Queue = asyncio.Queue()
-    sink = _DecodingBlockSink(lambda b: pm._decode_fetched_block(b, decode_body=False), target)
     with pytest.raises(DecoderFailure):
-        await sink.put(wire)
+        await _sink(target).put(inner)
     assert target.empty()
 
 
-async def test_a_byron_block_is_not_a_peer_error() -> None:
-    """Vibe has no Byron decoder yet; Haskell decodes it, so it is no fault of
-    the peer: logged and dropped, as before.
+async def test_a_byron_block_reaches_the_chain_db_path() -> None:
+    """With the Byron codecs registered (the node registers them at start), a
+    Byron block decodes as Haskell's does: a Byron HardForkBlock, queued.
     """
     _goldens()
-    pm = PeerManager(NodeConfig(network_magic=MAGIC, pool_keys=None))
+    from vibe.cardano.consensus.byron import serialisation as bs
+
+    bs.register_byron_codecs(bs.ByronCodecConfig(100))  # the goldens' kEpochSlots
     target: asyncio.Queue = asyncio.Queue()
-    sink = _DecodingBlockSink(lambda b: pm._decode_fetched_block(b, decode_body=False), target)
-    await sink.put((_GOLDEN / "CardanoNodeToNodeVersion2" / "Block_Byron_regular").read_bytes())
-    assert target.empty()
+    wire = (_GOLDEN / "CardanoNodeToNodeVersion2" / "Block_Byron_regular").read_bytes()
+    await _sink(target).put(_inner(wire))
+    assert target.get_nowait().block.era_index == CardanoEra.BYRON
 
 
 async def test_the_producer_inline_processor_stores_what_was_fetched_even_when_cancelled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A producer connection's fetched blocks are stored in order, including
+    """A producer connection's fetched blocks are handed on in order, including
     those still queued when the connection's tasks are cancelled.
     """
     _goldens()
     pm = PeerManager(NodeConfig(network_magic=MAGIC, pool_keys=None))
     stored: list[_FetchedBlock] = []
 
-    async def _record(
-        _self: PeerManager, fetched: _FetchedBlock, _chain_db: object, _n: list[int]
-    ) -> None:
+    async def _record(_self: PeerManager, fetched: _FetchedBlock, _n: list[int]) -> None:
         stored.append(fetched)
 
     monkeypatch.setattr(PeerManager, "_process_block_inline", _record)
     queue: asyncio.Queue = asyncio.Queue()
-    sink = _DecodingBlockSink(lambda b: pm._decode_fetched_block(b, decode_body=False), queue)
-    wire = N2N_BLOCK_CONWAY.read_bytes()
-    task = asyncio.create_task(pm._inline_block_processor(queue, asyncio.Event(), None))
-    await sink.put(wire)
+    sink = _sink(queue)
+    inner = _inner(N2N_BLOCK_CONWAY.read_bytes())
+    task = asyncio.create_task(pm._inline_block_processor(queue, asyncio.Event()))
+    await sink.put(inner)
     await asyncio.sleep(0.05)
-    await sink.put(wire)
-    await sink.put(wire)
+    await sink.put(inner)
+    await sink.put(inner)
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     assert len(stored) == 3
-    assert all(f.body is None for f in stored)  # the producer path decodes no transactions

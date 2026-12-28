@@ -62,8 +62,10 @@ Threads in play:
    ``_diffs`` via chain-selection ``_process_block``. Does NOT call
    this helper and does NOT touch ``_cred_stakes`` /
    ``_delegation_state``.
-3. **vibe-forge** (forge loop). Reads ``node_kernel.ledger_view(slot)``
-   (M7.3.11b) and forges. **MUST NOT call this helper directly.** Self-forged
+3. **vibe-forge** (forge loop). Since M7.6.9d it reads its ledger view
+   from the ported ChainDB, not the kernel, and neither the forge loop nor
+   the peer manager calls this helper any more (``sync.replay`` is its last
+   caller). **MUST NOT call this helper directly.** Self-forged
    blocks are intentionally OUT of scope for Phase 2A; the
    forge_loop currently bypasses all post-adoption bookkeeping for
    its own blocks. Phase 2B will marshal the helper call onto the

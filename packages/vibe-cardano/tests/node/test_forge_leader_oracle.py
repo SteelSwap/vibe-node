@@ -1,4 +1,4 @@
-"""The forge's interim leader check against 600 Haskell ``checkIsLeader`` answers.
+"""The forge's leader check against 600 Haskell ``checkIsLeader`` answers.
 
 ``packages/vibe-cardano/tests/consensus/protocol/golden/check_is_leader.oracle.jsonl``
 holds what ``checkIsLeader`` of ``instance ConsensusProtocol (Praos c)``
@@ -7,14 +7,15 @@ ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:408-430 at
 88ae3dbc) answered in the pinned 11.2.4 ledger oracle, for a pool distribution,
 an epoch nonce, a slot, a VRF signing key and ``f`` per case.
 
-The forge loop reaches that decision through the interim protocol's
-``check_is_leader`` on an ``InterimTickedLeaderView`` (:mod:`vibe.cardano.node.forge`,
-until M7.8.15): the epoch nonce is given, and the ledger view is the slot's
-``PraosLedgerView`` (``NodeKernel.ledger_view``, M7.3.11b), whose ``plvPoolDistr``
-gives our pool's sigma, ``0`` when the pool is absent (``r = maybe 0
-individualPoolStake (Map.lookup keyHash poolDistr)``, ``meetsLeaderThreshold``,
-Praos.hs:541-561). Fed each case's distribution as that view, it must give
-Haskell's answer and certified VRF in every case.
+The forge loop reaches that decision through :class:`vibe.cardano.node.forge.HardForkLeaderCheck`,
+the hard fork ``check`` (HardFork/Combinator/Protocol.hs:258-306) on the hard
+fork ticked chain-dependent state (M7.6.9d): the current era's Praos
+``checkIsLeader`` with its config completed by the ticked state's ``EpochInfo``.
+The epoch nonce is the ticked Praos state's, and the ledger view's
+``plvPoolDistr`` gives our pool's sigma, ``0`` when the pool is absent (``r =
+maybe 0 individualPoolStake (Map.lookup keyHash poolDistr)``,
+``meetsLeaderThreshold``, Praos.hs:541-561). Fed each case as a Conway-era
+ticked state, it must give Haskell's answer and certified VRF in every case.
 """
 
 from __future__ import annotations
@@ -24,11 +25,18 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+from vibe.cardano.consensus.hardfork.combinator.protocol import (
+    HardForkConsensusConfig,
+    TickedHardForkChainDepState,
+)
+from vibe.cardano.consensus.hardfork.combinator.state import Current, HardForkState
 from vibe.cardano.consensus.protocol.praos import (
-    PraosConfig,
     PraosIsLeader,
     PraosLedgerView,
     PraosParams,
+    PraosState,
+    TickedPraosState,
 )
 from vibe.cardano.consensus.protocol.praos_common import PraosCanBeLeader
 from vibe.cardano.crypto.vrf import CertifiedVRF
@@ -40,10 +48,7 @@ from vibe.cardano.ledger.core.base_types import (
 )
 from vibe.cardano.ledger.core.keys import VKey
 from vibe.cardano.ledger.core.state.pool_distr import IndividualPoolStake, PoolDistr
-from vibe.cardano.node.forge import (
-    INTERIM_PRAOS_LEADER_PROTOCOL,
-    InterimTickedLeaderView,
-)
+from vibe.cardano.node.forge import HardForkLeaderCheck
 from vibe.cardano.node.forge_loop import leader_sigma
 
 GOLDEN = Path(__file__).resolve().parents[1] / "consensus/protocol/golden"
@@ -54,7 +59,8 @@ ROWS = [
 ]
 
 
-def _cfg(n: int, d: int) -> PraosConfig:
+def _cfg(n: int, d: int) -> HardForkConsensusConfig:
+    """A hard fork consensus config whose Conway partial config has the case's ``f``."""
     f = PositiveUnitInterval.bound_rational(Fraction(n, d))
     assert f is not None
     params = PraosParams(
@@ -65,7 +71,31 @@ def _cfg(n: int, d: int) -> PraosConfig:
         praos_max_major_pv=None,  # type: ignore[arg-type]
         praos_randomness_stabilisation_window=0,
     )
-    return PraosConfig(praos_params=params, praos_epoch_info=None)  # type: ignore[arg-type]
+    per_era = [None] * (int(CardanoEra.CONWAY) + 1)
+    per_era[CardanoEra.CONWAY] = params
+    return HardForkConsensusConfig(k=2160, shape=None, per_era=tuple(per_era))  # type: ignore[arg-type]
+
+
+def _ticked(nonce: Nonce, view: PraosLedgerView) -> TickedHardForkChainDepState:
+    """A Conway-era ticked telescope: ``check`` reads the epoch nonce and the view."""
+    st = PraosState(
+        praos_state_last_slot=None,  # type: ignore[arg-type]
+        praos_state_ocert_counters={},
+        praos_state_evolving_nonce=NEUTRAL_NONCE,
+        praos_state_candidate_nonce=NEUTRAL_NONCE,
+        praos_state_epoch_nonce=nonce,
+        praos_state_previous_epoch_nonce=NEUTRAL_NONCE,
+        praos_state_lab_nonce=NEUTRAL_NONCE,
+        praos_state_last_epoch_block_nonce=NEUTRAL_NONCE,
+    )
+    ticked = TickedPraosState(
+        ticked_praos_state_chain_dep_state=st, ticked_praos_state_ledger_view=view
+    )
+    past = (None,) * int(CardanoEra.CONWAY)
+    return TickedHardForkChainDepState(
+        per_era=HardForkState(past, Current(None, ticked)),  # type: ignore[arg-type]
+        epoch_info=None,  # type: ignore[arg-type]
+    )
 
 
 def _view(row: dict[str, Any]) -> PraosLedgerView:
@@ -99,8 +129,9 @@ def _decide(row: dict[str, Any]) -> PraosIsLeader | None:
         praos_can_be_leader_sign_key_vrf=bytes.fromhex(row["vrf_sign_key"]),
         praos_can_be_leader_credentials_source=None,  # type: ignore[arg-type]
     )
-    ticked = InterimTickedLeaderView(epoch_nonce=nonce, ledger_view=_view(row))
-    return INTERIM_PRAOS_LEADER_PROTOCOL.check_is_leader(_cfg(*row["f"]), cbl, row["slot"], ticked)
+    check = HardForkLeaderCheck(_cfg(*row["f"]))
+    # The era record's own cfg is ignored: the hard fork config is the check's.
+    return check.check_is_leader(None, cbl, row["slot"], _ticked(nonce, _view(row)))
 
 
 def _expected(row: dict[str, Any]) -> PraosIsLeader | None:
@@ -110,7 +141,7 @@ def _expected(row: dict[str, Any]) -> PraosIsLeader | None:
     return PraosIsLeader(CertifiedVRF(bytes.fromhex(out), bytes.fromhex(proof)))
 
 
-def test_interim_leader_check_agrees_with_haskell_on_every_case() -> None:
+def test_hard_fork_leader_check_agrees_with_haskell_on_every_case() -> None:
     assert len(ROWS) == 600
     for row in ROWS:
         assert _decide(row) == _expected(row), row["case"]

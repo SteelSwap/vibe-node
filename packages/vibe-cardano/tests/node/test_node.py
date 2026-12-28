@@ -307,7 +307,7 @@ class TestForgeLoop:
         block_received = threading.Event()
 
         # Should return immediately (no pool keys).
-        forge_loop(config, slot_config, shutdown, block_received)
+        forge_loop(config, slot_config, shutdown, block_received, chain_db=None)
 
     def test_forge_loop_respects_shutdown(self) -> None:
         """Forge loop exits when shutdown_event is set."""
@@ -315,36 +315,24 @@ class TestForgeLoop:
 
         from vibe.cardano.node.forge_loop import forge_loop
 
-        keys = _make_pool_keys()
-        config = NodeConfig(
-            network_magic=2,
-            pool_keys=keys,
-            slot_length=0.01,
-            epoch_length=100,
-            system_start=datetime.now(UTC),
-        )
+        from .forge_harness import FakeChainDb, loop_config
+
+        config = loop_config(_make_pool_keys())
         slot_config = SlotConfig(
             system_start=config.system_start,
             slot_length=config.slot_length,
             epoch_length=config.epoch_length,
         )
         shutdown = threading.Event()
-        block_received = threading.Event()
-        from types import SimpleNamespace
-
-        kernel = SimpleNamespace(
-            epoch_nonce=SimpleNamespace(value=b"\x00" * 32),
-            ledger_view=lambda _slot: None,
-            leader_stake_unproven=lambda _slot: None,
-        )
-
         # Set shutdown immediately — forge loop should exit promptly.
         shutdown.set()
-        forge_loop(config, slot_config, shutdown, block_received, node_kernel=kernel)
+        forge_loop(
+            config, slot_config, shutdown, threading.Event(), chain_db=FakeChainDb(lambda: 100)
+        )
         # If we get here, the forge loop exited cleanly.
 
-    def test_forge_loop_refuses_without_kernel(self) -> None:
-        """No kernel, no epoch nonce: the loop refuses instead of inventing one."""
+    def test_forge_loop_refuses_without_protocol_info(self) -> None:
+        """No ``pInfoConfig``: no ledger view, no nonce; the loop refuses to start."""
         import threading
 
         from vibe.cardano.node.forge_loop import forge_loop
@@ -353,8 +341,8 @@ class TestForgeLoop:
         slot_config = SlotConfig(
             system_start=datetime.now(UTC), slot_length=0.01, epoch_length=100
         )
-        with pytest.raises(ValueError, match="node kernel"):
-            forge_loop(config, slot_config, threading.Event(), threading.Event())
+        with pytest.raises(ValueError, match="protocol_info"):
+            forge_loop(config, slot_config, threading.Event(), threading.Event(), chain_db=None)
 
 
 # ---------------------------------------------------------------------------

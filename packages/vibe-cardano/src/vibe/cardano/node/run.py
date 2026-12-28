@@ -152,10 +152,30 @@ def _cancel_remaining_tasks(loop: asyncio.AbstractEventLoop) -> None:
     loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
 
 
+def known_points(chain_db: Any, k: int) -> list[Any]:
+    """The points chain-sync offers in ``MsgFindIntersect``: ``mkOffsets`` of our current chain.
+
+    Read at each connect, as ``findIntersectionTop`` reads ``getCurrentChain``
+    each time a chain-sync client starts. The last offset is ``min k (length
+    frag)``, so a fragment of at most ``k`` blocks (the current chain, anchored
+    at the ImmutableDB tip, has no more) offers its anchor: the ImmutableDB
+    tip, or ``Origin``. The legacy Fibonacci points over the pre-port fragment
+    never offered the anchor (M7.0.14).
+
+    Haskell: ``findIntersectionTop`` (ouroboros-consensus
+    ``.../MiniProtocol/ChainSync/Client.hs:1000-1064``: ``offsets = mkOffsets
+    k maxOffset``, ``AF.selectPoints (map fromIntegral offsets) ourFrag``),
+    ``mkOffsets`` (:2045-2049).
+    """
+    from vibe.cardano.network.chainsync_client import mk_offsets
+
+    frag = chain_db.get_current_chain()
+    return frag.select_points(mk_offsets(k, frag.length()))
+
+
 def _run_receive_thread(
     config: NodeConfig,
     chain_db: Any,
-    node_kernel: Any,
     block_received_event: threading.Event,
     shutdown_event: threading.Event,
     slot_clock: Any,
@@ -169,8 +189,10 @@ def _run_receive_thread(
 
     Creates its own asyncio event loop. Runs peer_manager which
     connects to Haskell peers, runs chain-sync clients, and
-    block-fetch clients. Sets block_received_event when a new
-    block is adopted.
+    block-fetch clients, and hands the fetched blocks to the ported
+    ChainDB. Sets block_received_event when a block is handed on (a
+    wake-up for the forge loop). Chain-sync offers :func:`known_points`,
+    read at each connect.
 
     ``fork_linked_task`` (``NodeThreads.fork_linked_task``) forks the
     peer manager's tasks (the block processors) as linked tasks of the node's
@@ -187,13 +209,6 @@ def _run_receive_thread(
             return loop.create_task(coro, name=label)
         return fork_linked_task(loop, label, coro)
 
-    # Phase 2B: expose this loop on node_kernel so the forge thread
-    # can ``loop.call_soon_threadsafe`` post-adoption apply onto the
-    # same asyncio loop where peer-block apply already runs. This
-    # preserves the single-writer invariant and chain-order journal
-    # appends.
-    node_kernel._receive_loop = loop
-
     async def _main() -> None:
         # Asyncio shutdown event for this thread's tasks
         async_shutdown = asyncio.Event()
@@ -209,51 +224,12 @@ def _run_receive_thread(
         peer_manager = PeerManager(
             config,
             chain_db=chain_db,
-            node_kernel=node_kernel,
             block_received_event=block_received_event,
             fork_linked_task=fork,
+            known_points=lambda: known_points(chain_db, config.security_param),
         )
         if peer_tip_tvar is not None:
             peer_manager.peer_tip_block_no_tvar = peer_tip_tvar
-
-        # Build intersection points from loaded chain fragment.
-        # Haskell ref: chainSyncClient → findIntersection → mkOffsets → AF.selectPoints
-        # Uses Fibonacci-spaced offsets: [0, 1, 2, 3, 5, 8, 13, 21, ... min(k, len)]
-        from vibe.cardano.network.chainsync import Point
-
-        fragment, _frag_idx = chain_db.fragment_tvar.value
-        if fragment:
-            k = config.security_param
-            max_offset = len(fragment)
-
-            # Fibonacci-spaced offsets from tip (offset 0 = tip)
-            def _fib_offsets(k_val: int, max_off: int) -> list[int]:
-                limit = min(k_val, max_off)
-                offsets = [0]
-                a, b = 1, 2
-                while a < limit:
-                    offsets.append(a)
-                    a, b = b, a + b
-                if limit not in offsets:
-                    offsets.append(limit)
-                return offsets
-
-            offsets = _fib_offsets(k, max_offset)
-            points = []
-            for off in offsets:
-                idx = max_offset - 1 - off
-                if 0 <= idx < len(fragment):
-                    entry = fragment[idx]
-                    points.append(Point(slot=entry.slot, hash=entry.block_hash))
-
-            if points:
-                peer_manager.set_known_points(points)
-                logger.info(
-                    "Resuming chain-sync from %d known points (tip: slot %d, block #%d)",
-                    len(points),
-                    fragment[-1].slot,
-                    fragment[-1].block_number,
-                )
 
         for peer_addr in config.peers:
             peer_manager.add_peer(peer_addr)
@@ -857,9 +833,10 @@ def _start_node_threads(config: NodeConfig, chain_db: Any, threads: NodeThreads)
     copy, GC, the LedgerDB task watcher and the snapshot runner) are already
     running: ``open_chain_db`` forked them on the same registry.
 
-    The kernel, the forge and the servers still read the legacy ChainDB's
-    attributes; they are switched to the ported ChainDB in the next steps of
-    M7.6.9d, and until then the node does not run end to end.
+    Since M7.6.9d step 2 the receive thread hands fetched blocks to the
+    ported ChainDB (``addBlockAsync`` through the block-fetch interface) and
+    the forge loop reads its block context, ledger view and chain-dependent
+    state from it; the servers are switched in the next steps of M7.6.9d.
     """
     from .kernel import NodeKernel
 
@@ -894,7 +871,6 @@ def _start_node_threads(config: NodeConfig, chain_db: Any, threads: NodeThreads)
         lambda: _run_receive_thread(
             config,
             chain_db,
-            node_kernel,
             block_received,
             shutdown,
             slot_clock,
@@ -915,7 +891,6 @@ def _start_node_threads(config: NodeConfig, chain_db: Any, threads: NodeThreads)
                 shutdown_event=shutdown,
                 block_received_event=block_received,
                 chain_db=chain_db,
-                node_kernel=node_kernel,
                 mempool=mempool,
                 peer_tip_tvar=peer_tip_tvar,
             ),

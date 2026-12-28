@@ -71,6 +71,7 @@ __all__ = [
     "HardForkValidationErrWrongEra",
     "TickedHardForkChainDepState",
     "align",
+    "check",
     "consensus_translations",
     "reupdate",
     "tick",
@@ -293,6 +294,34 @@ def _complete_consensus_config(era: CardanoEra, partial_cfg: Any, ei: EpochInfo)
     raise NotImplementedError(
         f"TPraos {era.name} updateChainDepState lands in m7.3.18-tpraos-validation"
     )
+
+
+def check(
+    cfg: HardForkConsensusConfig,
+    can_be_leader: Any,
+    slot: int,
+    st: TickedHardForkChainDepState,
+) -> Any | None:
+    """``checkIsLeader`` of the hard fork protocol: the current era's, in that era.
+
+    The era's ``checkIsLeader`` runs with ``completeConsensusConfig'`` of its
+    partial config and the ticked state's ``EpochInfo``, on the current era's
+    ticked state. ``can_be_leader`` is the node's credential for every era
+    that has one: Cardano gives one ``PraosCanBeLeader`` to all the Praos eras
+    (``blockForgingShelleyBased``, ouroboros-consensus-cardano
+    Cardano/Node.hs:1009-1040), so Haskell's per-era ``OptNP`` of credentials
+    is that one value here. The result is the era's ``IsLeader``
+    (``PraosIsLeader``), without the ``OneEraIsLeader`` injection: the era is
+    the ticked state's (the postcondition of ``check``). A TPraos or Byron era
+    raises (plan module 3.18; DEFER-LOW).
+
+    Haskell: ``check`` (Protocol.hs:258-306).
+    """
+    era = era_of_index(len(st.per_era.past))
+    era_cfg = _complete_consensus_config(era, cfg.per_era[era], st.epoch_info)
+    from vibe.cardano.consensus.protocol.leader import check_is_leader
+
+    return check_is_leader(era_cfg, can_be_leader, slot, st.per_era.current.current_state)
 
 
 def _wrong_era(view_era: CardanoEra, st: TickedHardForkChainDepState) -> MismatchEraInfo | None:
