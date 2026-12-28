@@ -151,6 +151,10 @@ README_PINS: Mapping[str, str] = {
     "sha256:413cd90ec9a4846e0b331f2950fc1b2e017066522b5ef5f9d34b5a312f8b8f1a": (
         "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit fbb0f581)"
     ),
+    "sha256:74ecd8ebfc01544ac7e072d98f2a12b3ae51c33c0abffb15ba3a0c3b9546e22b": (
+        "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit a5ebddd9; "
+        "M7.0.11c's two-node capture)"
+    ),
     "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1": (
         "infra/devnet/README.md, pinned vibe-devnet-init builds (arm64, tree of commit "
         "c49011c6; pinned by M7.3.9b, VNODE-683)"
