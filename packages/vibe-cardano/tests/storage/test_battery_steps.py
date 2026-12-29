@@ -893,6 +893,26 @@ def test_vibe_follows_fails_when_vibe_is_not_at_a_haskell_tip_in_time(
     assert not (bench.state / "up-vibe-relay").exists()
 
 
+def test_vibe_follows_keep_leaves_the_relay_running_after_a_pass(bench: Bench) -> None:
+    tip = {"hash": HASH, "block_no": 25}
+    r = _follows(
+        bench, {"haskell-node-1": tip, "vibe-relay": tip}, "", "20", "5", VIBE_FOLLOWS_KEEP="1"
+    )
+    assert r.returncode == 0, r.stderr
+    assert bench.summary()["reason"].endswith("left running")
+    assert (bench.state / "up-vibe-relay").exists()
+    assert (bench.log / "vibe-relay.log").exists()
+    assert not any(" rm -sf " in f" {a} " for _, a in _compose_files(bench))
+
+
+def test_vibe_follows_keep_still_removes_the_relay_on_a_fail(bench: Bench) -> None:
+    tip = {"hash": HASH, "block_no": 25}
+    line = 'DeserialiseFailure 0 "expected list len"\n'
+    r = _follows(bench, {"haskell-node-1": tip, "vibe-relay": tip}, line, VIBE_FOLLOWS_KEEP="1")
+    assert r.returncode == 1
+    assert not (bench.state / "up-vibe-relay").exists()
+
+
 def test_vibe_follows_is_void_when_the_relay_already_runs_or_in_the_short_slot(
     bench: Bench,
 ) -> None:
