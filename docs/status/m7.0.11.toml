@@ -56,3 +56,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vector
 [[evidence]]
 label = "M7.0.11c: the capture script (infra/devnet/scripts/chaindb_capture.sh)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/scripts/chaindb_capture.sh"
+
+[[evidence]]
+label = "M7.0.11e (EVID-4): capture records naming the pinned devnet-init build for the db-synthesizer chain and the forks' environment (devnet-conway-chain/chain.meta.json, devnet-conway-forks/capture.meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/block/devnet-conway-chain/chain.meta.json"

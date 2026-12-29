@@ -248,20 +248,6 @@ raises = ["AssertionError"]
 note = "primitive_table.py writes no meta; coders.oracle.meta.json beside it records the coders table's run, not this one. Re-freeze with a meta naming the image (VNODE-465)"
 
 [[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/block/devnet-conway-chain]"
-finding = "EVID-4"
-owner_branch = "m7.0.11a-apply-block"
-raises = ["AssertionError"]
-note = "block_chain.py's ImmutableDB, env and db-analyser snapshots (devnet-init image) are named by no record: verdicts.meta.json records the oracle's verdicts, not the capture. Add a capture meta naming a pinned devnet-init ID (VNODE-560)"
-
-[[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/chaindb/devnet-conway-forks]"
-finding = "EVID-4"
-owner_branch = "m7.0.11b-chaindb-session"
-raises = ["AssertionError"]
-note = "fork_chains.py's env/ genesis and configuration files (devnet-init image) are named by no record; scenarios.meta.json covers only the four oracle-exported files (VNODE-560)"
-
-[[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/ledger/devnet-conway]"
 finding = "EVID-4"
 owner_branch = "m7.0.10-ledger-oracle-apply-tx"
