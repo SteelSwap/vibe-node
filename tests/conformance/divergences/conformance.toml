@@ -248,13 +248,6 @@ raises = ["AssertionError"]
 note = "the N2C submit chain's chain.json, env and 1358 snapshot (devnet-init image) are named by no record: n2c_submit.meta.json records the submissions (VNODE-499)"
 
 [[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/ledger/epoch-boundary/chain]"
-finding = "EVID-4"
-owner_branch = "m7.4.13-snap-poolreap"
-raises = ["AssertionError"]
-note = "epoch_boundary_chain.py's chain.json, env and snapshots (devnet-init image) are named by no record; meta.json covers the oracle's case files only"
-
-[[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/network/chainsync_client_haskell.jsonl]"
 finding = "EVID-4"
 owner_branch = "m7.7.8-chainsync-client"
