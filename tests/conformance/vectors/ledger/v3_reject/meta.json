@@ -4,12 +4,17 @@
     "cardano-cli 11.7.0.0 - linux-x86_64 - ghc-9.6"
   ],
   "commit": "49703f07f5810d60a1a83e929e5ac61206002624",
+  "covers": [
+    "cases.jsonl",
+    "run.json"
+  ],
   "elapsed_s": 168.4,
   "images": {
     "vibe-devnet-init:11.2.4": "sha256:50c86098cc34622586669d7e8f3f7151f6e22b4105b6fd944250051038111143",
     "vibe-node/haskell-oracle:11.2.4": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
   },
   "init_image_built_from": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "init_image_id": "sha256:50c86098cc34622586669d7e8f3f7151f6e22b4105b6fd944250051038111143",
   "module": "m7.5.9b",
   "outcomes": {
     "v1_mint_with_inline_datum_reference_input": "MsgRejectTx",
@@ -24,5 +29,6 @@
     "infra/devnet/devnet-run --purpose 'm7.5.9b live V3 reject battery' --duration 40m -- infra/devnet/scripts/v3_reject_battery.sh  # save the console (the V3REJ lines)",
     "python -m vibe.tools.oracle.v3_reject_vectors --console <saved console> --commit <the shipped commit>"
   ],
-  "target": "cardano-node 11.2.4"
+  "target": "cardano-node 11.2.4",
+  "toolbox_image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
 }

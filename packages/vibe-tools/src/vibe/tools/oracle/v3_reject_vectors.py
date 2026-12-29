@@ -119,6 +119,9 @@ def freeze(console: str, commit: str | None, out: Path = OUT) -> dict:
     haskell = [i for n, i in images.items() if "haskell-oracle" in n]
     if len(haskell) != 1 or haskell[0] not in pinned:
         raise SystemExit(f"the Haskell image is not a pinned one: {images}")
+    init = [i for n, i in images.items() if n.startswith("vibe-devnet-init:")]
+    if len(init) != 1:
+        raise SystemExit(f"expected one vibe-devnet-init image record: {images}")
     cases = by.get("case", [])
     names = [c["case"] for c in cases]
     if sorted(names) != sorted(CASES):
@@ -178,9 +181,14 @@ def freeze(console: str, commit: str | None, out: Path = OUT) -> dict:
         "target": "cardano-node 11.2.4",
         "commit": revision,
         "images": images,
-        # Not pinned: built on the devnet host (Dockerfile.init) FROM the pinned Haskell
-        # image above, adding Debian's python3; its ID is not reproducible.
+        # The evidence gate's keys (tests/conformance/test_evidence_gate.py): both IDs
+        # must be pinned. The init image is built on the devnet host (Dockerfile.init)
+        # FROM the pinned Haskell image, adding Debian's python3; its ID is not
+        # reproducible, so each frozen run's build is pinned in infra/devnet/README.md.
+        "toolbox_image_id": haskell[0],
+        "init_image_id": init[0],
         "init_image_built_from": haskell[0],
+        "covers": ["cases.jsonl", "run.json"],
         "profile": pre["environment"].get("profile"),
         "regenerate": [
             COMMAND + "  # save the console (the V3REJ lines)",
