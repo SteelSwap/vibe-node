@@ -10,7 +10,8 @@ This module provides:
    ``vrf_proof_to_hash`` and the key generators call the mandatory ``_sodium``
    extension, built from vendor/libsodium-iog at the commit cardano-node
    11.2.4 pins (input-output-hk/libsodium @ dbb48cce), through the same
-   ``crypto_vrf_ietfdraft03_*`` symbols Haskell imports (Praos.hs:172-199).
+   ``crypto_vrf_ietfdraft03_*`` symbols Haskell imports as ``crypto_vrf_prove``,
+   ``crypto_vrf_verify`` and ``crypto_vrf_proof_to_hash`` (Praos.hs:172-199).
    There is no fallback: a missing extension is an ``ImportError``.
 
 2. **Praos range extension** — ``vrf_leader_value`` and ``vrf_nonce_value``

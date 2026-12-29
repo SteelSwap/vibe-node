@@ -77,10 +77,11 @@ def _state(module: str) -> str | None:
 FILES = contract_files()
 VERIFIED = sorted(m for m in FILES if _state(m) == "verified" and FILES[m])
 
-#: Modules whose card makes per-symbol citations an acceptance item: M7.4.0b
-#: (VNODE-481, "Every symbol's docstring cites its Haskell module, function and
-#: 11.2.4 line range"). For the others the audit checks the citations they make.
-EVERY_SYMBOL_CITED = {"m7.4.0b"}
+#: Modules whose card makes per-symbol citations an acceptance item ("Every
+#: symbol's docstring cites its Haskell module, function and 11.2.4 line range"):
+#: M7.4.0b (VNODE-481), M7.1.0 (VNODE-458), M7.3.0a (VNODE-525) and M7.3.0b
+#: (VNODE-502). For the others the audit checks the citations they make.
+EVERY_SYMBOL_CITED = {"m7.4.0b", "m7.1.0", "m7.3.0a", "m7.3.0b"}
 
 #: Public symbols with no Haskell function to cite, and why.
 NO_HASKELL_SYMBOL: dict[str, str] = dict.fromkeys(
@@ -93,7 +94,34 @@ NO_HASKELL_SYMBOL: dict[str, str] = dict.fromkeys(
     ),
     "the Python storage interface under Haskell's Data.Map.Strict / Data.Set "
     "(containers, not vendored); the module docstring cites each ledger field it stores",
-)
+) | {
+    "ledger/core/tx_in.py:tx_in_id_bytes": (
+        "a Python accessor (the id's bytes without building a TxId); Haskell reads the field"
+    ),
+    "serialization/cardano_block.py:register_header_decoder": (
+        "the Python registry that installs an era's header decoder; Haskell's per-era "
+        "decoders are type-class instances resolved at compile time"
+    ),
+    "consensus/hardfork/cardano/eras.py:UnsupportedEra": (
+        "vibe stops at Dijkstra, which 11.2.4 knows (rework plan §2.4, D1); not a Haskell error"
+    ),
+    "consensus/hardfork/history/era_params.py:deserialise_or_fail": (
+        "codec-serialise's deserialiseOrFail, outside vendor/; its trailing-bytes behaviour "
+        "is pinned by the hfc-history exporter's whole_ok verdicts"
+    ),
+    "consensus/hardfork/combinator/ledger.py:with_era_ledgers": (
+        "test-only injection of fake era ledgers (rework plan §2.4); no live path"
+    ),
+    "consensus/hardfork/combinator/ledger.py:era_ledger": (
+        "the per-era ledger lookup that Haskell's type-class instances resolve at compile time"
+    ),
+    "consensus/hardfork/combinator/mempool.py:with_era_ledger_supports_mempool": (
+        "test-only injection of fake era mempool instances; no live path"
+    ),
+    "consensus/hardfork/combinator/mempool.py:era_ledger_supports_mempool": (
+        "the per-era LedgerSupportsMempool lookup that Haskell's instances resolve at compile time"
+    ),
+}
 VC = ROOT / "packages/vibe-cardano/src/vibe/cardano"
 
 #: Held citations: module id -> {"<file>: <citation>": finding} (``citation_holds.py``).

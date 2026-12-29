@@ -85,13 +85,16 @@ DIJKSTRA_ERA_INDEX = 7
 """``CardanoEras`` position of Dijkstra (protocol version 12; upgrade track)."""
 
 BLOCK_TAG_BYRON_EBB = 0
-"""Disk/wire tag of a Byron epoch boundary block (``Node.hs:194``)."""
+"""Disk/wire tag of a Byron epoch boundary block (``decodeDiskHfcBlock``, Node.hs:181-194)."""
 
 BLOCK_TAG_BYRON_MAIN = 1
-"""Disk/wire tag of a Byron main ("regular") block (``Node.hs:195``)."""
+"""Disk/wire tag of a Byron main ("regular") block (``decodeDiskHfcBlock``, Node.hs:181-195)."""
 
 DIJKSTRA_BLOCK_TAG = 8
-"""Disk/wire tag of a Dijkstra block (``Node.hs:180,204``)."""
+"""Disk/wire tag of a Dijkstra block.
+
+Haskell: ``encodeDiskHfcBlock`` and ``decodeDiskHfcBlock`` (Node.hs:159-180, 181-204).
+"""
 
 ERA_NAMES: tuple[str, ...] = (
     "Byron",
@@ -152,8 +155,8 @@ class ByronBlockNotSupported(NotImplementedError):
 class UnknownBlockTag(ValueError):
     """A block tag outside ``0..8``.
 
-    Haskell: ``cborError $ DecoderErrorUnknownTag "CardanoBlock" t``
-    (.../Ouroboros/Consensus/Cardano/Node.hs:205). The decoder raises it as a
+    Haskell: ``cborError $ DecoderErrorUnknownTag "CardanoBlock" t``, the last case of
+    ``decodeDiskHfcBlock`` (.../Ouroboros/Consensus/Cardano/Node.hs:181-205). The decoder raises it as a
     decode error, exactly where Haskell's decoder fails.
     """
 
@@ -168,7 +171,7 @@ def era_of_index(index: int) -> CardanoEra:
     Index 7 raises :class:`UnsupportedEra` ("Dijkstra"); anything else outside
     ``0..6`` raises ``ValueError`` (Haskell: ``decodeAnnNS: invalid index``,
     vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/
-    Ouroboros/Consensus/HardFork/Combinator/Serialisation/Common.hs:426).
+    Ouroboros/Consensus/HardFork/Combinator/Serialisation/Common.hs:416-426).
     """
     if index == DIJKSTRA_ERA_INDEX:
         raise UnsupportedEra("Dijkstra")
@@ -180,6 +183,9 @@ def era_of_index(index: int) -> CardanoEra:
 
 def era_name(index: int) -> str:
     """Haskell's ``singleEraName`` of the era at ``CardanoEras`` position ``index``.
+
+    Haskell: the ``singleEraName`` field of ``data SingleEraInfo``
+    (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Info.hs:22-24).
 
     Total over ``0..7`` (Dijkstra included: a name is not support);
     anything else raises ``ValueError``. See :data:`ERA_NAMES`.
