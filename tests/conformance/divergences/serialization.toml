@@ -163,3 +163,13 @@ note = "Byron's GenTx codec (decodeByronGenTx, Byron/Ledger/Mempool.hs) is DEFER
 # decodeMetadatum has no depth bound. Fork PR #24 made it iterative; at the repin onto
 # fork main 4781d47a (#24 and #25) the C2 gate and the two transactions XPASSed, the
 # summary was frozen again with 0 refusals, and the three entries were deleted.
+
+# --- m7.0.11c validate-all-blocks cross-check (VNODE-748): db-analyser 11.2.4
+# --db-validation validate-all-blocks on 2,106 damaged copies of the live devnet chain.
+# vibe agrees on 2,061; the 45 below are the era-tag bumps 7 -> 8, one per block.
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/storage/immutable_db/test_conway_live_chunks.py::test_era_tag_bumps_to_dijkstra_as_db_analyser"
+finding = "VNODE-748"
+owner_branch = "m7.1.7-cardano-envelope-codecs"
+raises = ["AssertionError"]
+note = "45 cases, one per stored block, whose bumped byte turns the era tag 7 (Conway) into 8 (Dijkstra). Haskell's decodeDisk runs the Dijkstra block decoder, which fails at the end of the header, so ValidateAllChunks truncates the chunk there (InvalidChunkFile .. ChunkErrRead); vibe's storage/cardano_disk adapter reads a tag-8 block by its envelope and header only and keeps it (RewriteSecondaryIndex). M7.1.7's removal of the adapter must turn all 45 into agreements: this test then passes (strict XPASS) and the entry is deleted. Only disk corruption reaches this case; no chain we run has a Dijkstra block. The other 2,061 cases agree (test_validate_all_repairs_as_db_analyser)"

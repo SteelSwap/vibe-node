@@ -16,11 +16,10 @@ The oracle is the Haskell node itself:
 Opening each copy here, with the same accept-all integrity check db-analyser
 uses (``const True``, Cardano/Tools/DBAnalyser/Run.hs:195-201), must leave the
 same tip and the same files byte for byte, and trace the same validation
-events. That per-case replay is held (see the note before
-``test_untouched_open_changes_nothing``): vibe agrees on 2,061 cases and
-differs on the 45 Dijkstra-tag ones, reported verdict-level. Committed here:
-the frozen answers with their record, the untouched chain's rows, tip and
-files, and the corpus checks.
+events. vibe agrees on 2,061 of the 2,106 cases. It differs on the 45 whose
+bumped byte turns a block's era tag 7 into 8 (Dijkstra): a registered
+divergence (M7.0.11c, VNODE-748, owned by M7.1.7), replayed apart by
+``test_era_tag_bumps_to_dijkstra_as_db_analyser``.
 
 Haskell: ``parseChunkFile`` (ImmutableDB/Impl/Parser.hs:95-175) over
 ``decodeDisk ccfg`` (``decodeDiskHfcBlock``, Cardano/Node.hs:181-207: each
@@ -39,8 +38,10 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.storage.fs.api import MountPoint
 from vibe.cardano.storage.fs.io import io_has_fs
+from vibe.cardano.storage.immutable_db import chunks
 from vibe.cardano.storage.immutable_db.cardano_codec import CardanoImmutableCodec
 from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info
 from vibe.cardano.storage.immutable_db.impl import ImmutableDbArgs, ImmutableDBImpl, open_db
@@ -56,10 +57,15 @@ from .conway_live_corpus import (
     VECTORS,
     Mutation,
     block_of,
+    digests,
+    file_changes,
     fixture_files,
     mutations,
+    name,
+    spans,
 )
 from .db_analyser import our_rows, parse_show_slot_block_no
+from .validation_trace import haskell_validation_events, show_event
 
 pytestmark = pytest.mark.conformance
 
@@ -192,15 +198,117 @@ def test_every_vector_is_a_corpus_case() -> None:
     assert len(ids) == meta()["cases"] == 2106
 
 
-# The per-case replay (each copy opened with ``ValidateAllChunks`` must leave
-# db-analyser's trace, tip and files) is held: vibe agrees on 2,061 of the 2,106
-# cases and differs on the 45 whose bumped byte turns the era tag 7 into 8
-# (Dijkstra). Haskell's ``decodeDisk`` runs the Dijkstra block decoder, which
-# fails at the end of the header ("expected list len or indef"), so the chunk is
-# truncated before that block; vibe's storage adapter reads a tag-8 block by its
-# envelope and header only (gap "ImmutableDB block codec is a temporary adapter",
-# docs/specs/gaps/storage.md) and keeps it. Reported verdict-level (M7.0.11c,
-# VNODE-748); the replay lands with that divergence's registry entry.
+def is_era_tag_bump_to_dijkstra(m: Mutation) -> bool:
+    """A bump of a block's era tag from 7 (Conway) to 8 (Dijkstra): the byte
+    after the stored block's two-element CBOR array header, ``[era, block]``.
+    """
+    if m.kind != "bump" or m.ext != "chunk":
+        return False
+    starts = {s for s, _ in spans(m.chunk)}
+    return m.offset - 1 in starts and fixture_files()[name(m.chunk, "chunk")][m.offset] == 7
+
+
+ERA_TAG_BUMPS = sorted(m.id for m in mutations() if is_era_tag_bump_to_dijkstra(m))
+
+
+def test_era_tag_bumps_are_one_per_block() -> None:
+    """The Dijkstra-tag cases are exactly one per stored block: 45."""
+    assert len(ERA_TAG_BUMPS) == 45
+
+
+def _no_chunk_assertions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the chunk layer as db-analyser's release build does.
+
+    Haskell compiles ``assertSameChunk`` (Chunks/Internal.hs:254-265) to ``id``
+    unless ``ENABLE_ASSERTIONS`` is defined, and only ouroboros-consensus's
+    ``asserts`` flag defines it (``flag asserts``, default False,
+    ouroboros-consensus.cabal:34-37; ``cpp-options: -DENABLE_ASSERTIONS``,
+    line 67). The 11.2.4 db-analyser that answered is a release build, so its
+    ``NotSameChunk`` never fires: with vibe's chunk assertions on (the package
+    conftest's default), 39 bumps that move a block's slot out of its chunk
+    would raise ``NotSameChunk`` in ``reconstruct_primary_index`` where Haskell's
+    open completes. ``test_byron_chunks.py`` does the same.
+    """
+    monkeypatch.setattr(chunks, "ENABLE_ASSERTIONS", False)
+
+
+def _replay(
+    tmp_path: Path, base: dict[str, bytes], case_id: str, mutation: Mutation | None
+) -> None:
+    """One copy, opened with ``ValidateAllChunks``, against db-analyser's answer."""
+    want = vectors()[case_id]
+    base_digests = digests(base)
+    d = tmp_path / case_id
+    _write(d, base if mutation is None else mutation.apply(base))
+    events: list[object] = []
+    if _open_failed(want):
+        # Haskell's open stopped with an ``error`` (four slot bumps:
+        # ``reconstructPrimaryIndex``'s "blocks have non-increasing slot
+        # numbers", Validation.hs:555-572) after rewriting the secondary index.
+        with pytest.raises(RuntimeError) as exc:
+            _open(d, events.append)
+        assert str(exc.value) == want["failure"], case_id
+        tip = None
+    else:
+        db = _open(d, events.append)
+        tip = db.get_tip()
+        db.close_db()
+    shown = [s for s in map(show_event, events) if s is not None]
+    assert shown == haskell_validation_events(want["events"]), case_id
+    left = file_changes(base_digests, {p.name: p.read_bytes() for p in d.iterdir()})
+    assert left == {"changed": want["changed"], "removed": want["removed"]}, case_id
+    if want["tip"] is not None:
+        assert tip is not None, case_id
+        # ``Show (Point blk)`` of ``tipToPoint`` (Run.hs:263-264). Without the
+        # line, db-analyser failed after the open, in ``--show-slot-block-no``'s
+        # stream (a bumped slot names a chunk file that does not exist, or the
+        # slots stop increasing): the open, its trace and its files are complete.
+        assert want["tip"] == (
+            "Point Origin"
+            if tip is ORIGIN
+            else f"Point (At (Block {{blockPointSlot = SlotNo {tip.slot_no}, "
+            f"blockPointHash = {tip.hash.hex()}}}))"
+        ), case_id
+
+
+@pytest.mark.parametrize("group", CASE_GROUPS, ids=[g for g, _ in CASE_GROUPS])
+def test_validate_all_repairs_as_db_analyser(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    group: tuple[str, list[tuple[str, Mutation | None]]],
+) -> None:
+    """Each damaged copy but the 45 Dijkstra-tag ones, opened with
+    ``ValidateAllChunks``, leaves db-analyser's tip and files and traces its
+    validation events: 2,061 cases.
+    """
+    _no_chunk_assertions(monkeypatch)
+    _, cases = group
+    base = fixture_files()
+    tags = set(ERA_TAG_BUMPS)
+    for case_id, mutation in cases:
+        if case_id not in tags:
+            _replay(tmp_path, base, case_id, mutation)
+
+
+def test_era_tag_bumps_to_dijkstra_as_db_analyser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The 45 copies whose bumped byte turns a block's era tag 7 into 8.
+
+    Haskell's ``decodeDisk`` runs the Dijkstra block decoder, which fails at the
+    end of the header ("expected list len or indef"), so ``InvalidChunkFile ..
+    ChunkErrRead`` truncates the chunk before that block. vibe's
+    ``storage/cardano_disk`` adapter reads a tag-8 block by its envelope and
+    header only and keeps it (gap "ImmutableDB block codec is a temporary
+    adapter", docs/specs/gaps/storage.md). A registered divergence
+    (``divergences/serialization.toml``): M7.1.7's removal of the adapter must
+    turn all 45 into agreements, and this test then passes.
+    """
+    _no_chunk_assertions(monkeypatch)
+    base = fixture_files()
+    by_id = {m.id: m for m in mutations()}
+    for case_id in ERA_TAG_BUMPS:
+        _replay(tmp_path, base, case_id, by_id[case_id])
 
 
 def test_untouched_open_changes_nothing() -> None:
