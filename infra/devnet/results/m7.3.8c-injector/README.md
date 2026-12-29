@@ -98,6 +98,36 @@ stage or the wording (`compare()` in `injector.py`).
   `BlockSizeTooLarge` in Haskell's envelope and `WrongBlockBodySizeBBODY` in
   vibe's ledger.
 
+## Review after the run: one case void under the corrected judge
+
+The run loop of `4cf36c7d` and `1181a449` started its 3 s settle window as
+soon as the victim was on the expected tip, whatever the phase. Where the
+expected tip is an earlier phase's tip, the run could stop before the
+victim had weighed the later phases:
+
+* `dup_rollback_reserve` (three phases: blocks 0-5, a rollback to block 3,
+  blocks 4-5 again). Haskell's run ended in phase 1 of 0-2, so it never saw
+  blocks 4 and 5 served again; vibe's reached phase 2. Both kept block 5,
+  but Haskell's answer does not cover the case. Under the corrected judge
+  (`reach()` in `compare()`) the case is **void**.
+* The four keep cases (`tie_vrf_keep_lower`,
+  `tie_outside_window_keep_first`, `_rev`, `tie_same_slot_lower_issue_no`)
+  and `fork_shorter_depth3` reached their last phase on both victims, and
+  the fork's headers went out (`headers_sent`), but each run stopped about
+  1 s after the fork was revealed (the keep runs are about 2 s shorter
+  than the switch runs, on both victims). In the switch cases both victims
+  switched within about 0.2 s of the reveal, so the keep verdicts stand,
+  with that margin.
+
+The run loop now settles only on the last phase with nothing held back
+(`finished()`), and the judge voids a run that missed the last phase, or a
+vibe run that agrees with Haskell without having been served the crafted
+header Haskell was served. `summary.json` stays as the judge wrote it on
+the day; re-judged with the current judge the same results give **33 pass,
+2 expected-before-C2, 1 void, 0 fail**
+(`packages/vibe-tools/tests/devnet/test_injector.py::test_the_frozen_smoke_rejudged`).
+The judged N5 run uses the corrected loop.
+
 ## Files
 
 * `summary.json`, `marks.json`: the merged judge.

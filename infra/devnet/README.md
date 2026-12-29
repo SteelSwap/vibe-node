@@ -2482,13 +2482,22 @@ Per victim and case `result.json` holds two things:
   case's constructor). For the Haskell victim this is the oracle's own
   check, and a `fail` there means the case or the tool is wrong.
 
+A run settles (`settle_s`, 3 s, then stops) only once the victim is on the
+expected tip, with the case's constructor logged for a reject case, the last
+phase is being served and nothing is held back; otherwise it stops when the
+last phase is served and nothing has moved for `quiet_s` (8 s), or at the
+timeout. (Until the 2026-12-29 smoke the run settled on the expected tip
+whatever the phase, so a case whose expected tip is an earlier phase's could
+stop before the victim weighed the later phase: see
+`results/m7.3.8c-injector/README.md`.)
+
 The judge then compares, per case:
 
 | Status | When |
 |---|---|
 | `pass` | the Haskell check passed, and vibe's outcome is Haskell's: the same adopted or rejected, on the same tip |
 | `expected-before-C2` | in a case of the `header` stage, vibe adopted what Haskell rejected. vibe's live path validates headers only after the C2 train (PC-C), so this is recorded, not failed; `--after-c2` (`INJECTOR_AFTER_C2=1`) makes it a `fail` |
-| `void` | a victim did not run, did not connect, or has no result |
+| `void` | a victim did not run, did not connect, or has no result; Haskell's run ended before the case's last phase was served; or vibe agreed with Haskell but its run ended before the last phase, or before the injector served it the crafted header Haskell was served (it kept the parent without being asked) |
 | `fail` | anything else: vibe rejected what Haskell adopted, adopted what Haskell rejected at the fetch, decode or ledger stage, took another fork than Haskell in an accept case, kept a different tip, stalled or exited, or the Haskell check failed |
 
 The reason text is informational: the comparison is the verdict and the
@@ -2544,7 +2553,9 @@ when none failed but one is void.
 Runs: `results/m7.3.8-injector/` (the first 21 cases against Haskell, all
 pass) and `results/m7.3.8c-injector/` (the 36 cases, both victims, on the
 second devnet host: 34 pass, 2 expected-before-C2, `fork_beyond_k`'s
-expectation corrected to Haskell's measured `NoMoreIntersection`).
+expectation corrected to Haskell's measured `NoMoreIntersection`; the
+corrected judge makes `dup_rollback_reserve` void, because its Haskell run
+ended before the last phase: 33 pass, 2 expected-before-C2, 1 void).
 `tests/integration/devnet/test_chain_order_devnet.py` (M7.3.5) reads that
 summary for the tie and fork cases.
 

@@ -83,7 +83,9 @@ A case passes when Haskell's check passes and vibe's outcome (verdict and tip)
 is Haskell's; a vibe ``adopted`` where Haskell ``rejected`` in a case of the
 ``header`` stage is ``expected-before-C2`` (vibe validates headers on its
 live path only after the C2 train), not a failure of the step. Any other
-disagreement fails, before C2 too.
+disagreement fails, before C2 too. An agreement is void, not a pass, when
+the run did not cover the case: it ended before the last phase, or vibe was
+never served the crafted header Haskell was (:func:`reach`, :func:`compare`).
 
 Standard library only (Python 3.10 or later): it runs in the toolbox image
 (``vibe-devnet-init``: the pinned Haskell image plus python3), in the
@@ -1101,6 +1103,35 @@ def outcome(
     }
 
 
+def finished(case: Case, inj: Injector, tip_hash: str | None, seen: dict[str, int]) -> bool:
+    """Whether a run may start its settle window: the victim is on the expected
+    tip (with one of the case's constructors logged, for a reject case), the
+    last phase is being served and nothing is held back.
+
+    The last-phase rule matters when the expected tip is an earlier phase's
+    tip (a fork the victim must keep, a re-served chain): without it a run
+    settled on phase 0's tip and stopped before the victim had weighed the
+    fork, so "kept the first chain" could mean "never saw the second".
+    """
+    want = case.expect_tip.hash.hex() if case.expect_tip is not None else None
+    if want is None or tip_hash != want or not inj.last_phase or inj.pending():
+        return False
+    return case.verdict == "accept" or any(seen.get(n) for n in case.needles)
+
+
+def reach(r: dict[str, Any]) -> str | None:
+    """Why a victim's result does not cover its whole case, or ``None``.
+
+    A run that ended before the last phase was served did not test what the
+    case tests: its outcome is void, whatever tip it kept (:func:`compare`).
+    """
+    obs = r.get("observed") or {}
+    phases = (r.get("expect") or {}).get("phases")
+    if isinstance(phases, int) and isinstance(obs.get("phase"), int) and obs["phase"] < phases - 1:
+        return f"ended in phase {obs['phase']} of 0-{phases - 1}: the last phase was never served"
+    return None
+
+
 async def _tip(cli: str, socket: Path, magic: int) -> dict[str, Any] | None:
     if not socket.exists():
         return None
@@ -1215,8 +1246,7 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
             h = tip.get("hash") if tip else None
             if h != last_tip[0]:
                 last_tip = (h, now)
-            at_tip = want is not None and h == want
-            done = at_tip and (case.verdict == "accept" or any(seen.get(n) for n in case.needles))
+            done = finished(case, inj, h, seen)
             if done and settled_at is None:
                 settled_at = now
             if settled_at is not None and now - settled_at >= rc.settle_s:
@@ -1317,6 +1347,9 @@ def compare(
         return "void", "haskell: no result (the case did not run)"
     if h.get("verdict") != "pass":
         return h.get("verdict", "void"), f"haskell: {h.get('reason')}"
+    short = reach(h)
+    if short:
+        return "void", f"haskell: {short}"
     ho = h.get("outcome") or {}
     if not vibe_ran:
         return "pass", f"haskell: {h.get('reason')}"
@@ -1331,6 +1364,16 @@ def compare(
         f"vibe {vo.get('verdict')} at {vo.get('tip_name')}"
     )
     if same:
+        # Haskell's tip is only vibe's answer if vibe met the whole case: a
+        # run that stopped before the last phase, or before the crafted
+        # header went out, kept the parent without being asked (void, not
+        # pass). A disagreement is judged below whatever vibe was served.
+        short = reach(v)
+        if short:
+            return "void", f"vibe: {short} ({says})"
+        hob, vob = h.get("observed") or {}, v.get("observed") or {}
+        if hob.get("invalid_header_sent") and vob.get("invalid_header_sent") is False:
+            return "void", f"vibe: never served the case's invalid header ({says})"
         return "pass", says
     # Only a header-stage case is excused: C2 brings chain-sync header validation
     # to vibe's live path (milestones.md, the M7.7.13 row). An adoption at the

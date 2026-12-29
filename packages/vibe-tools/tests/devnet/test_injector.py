@@ -1082,6 +1082,90 @@ def test_judge_voids_a_missing_vibe_run(tmp_path: Path) -> None:
     assert code == 0
 
 
+def _reached(r: dict[str, Any], phase: int, phases: int, sent: bool | None = None) -> dict:
+    r = dict(r, expect={**r["expect"], "phases": phases}, observed={"phase": phase})
+    if sent is not None:
+        r["observed"]["invalid_header_sent"] = sent
+    return r
+
+
+@pytest.mark.parametrize(
+    ("h", "v", "status"),
+    [
+        # Both met the whole two-phase case and agree: pass.
+        (
+            _reached(_res("pass", "rejected"), 1, 2),
+            _reached(_res("fail", "rejected"), 1, 2),
+            "pass",
+        ),
+        # vibe stopped in phase 0 on Haskell's tip: it never weighed the fork.
+        (
+            _reached(_res("pass", "rejected"), 1, 2),
+            _reached(_res("fail", "rejected"), 0, 2),
+            "void",
+        ),
+        # Haskell stopped before the last phase: the oracle's answer is incomplete.
+        (_reached(_res("pass", "adopted"), 1, 3), _reached(_res("pass", "adopted"), 2, 3), "void"),
+        # Haskell met the crafted header, vibe was never served it.
+        (
+            _reached(_res("pass", "rejected"), 0, 1, True),
+            _reached(_res("fail", "rejected"), 0, 1, False),
+            "void",
+        ),
+        # A disagreement stays a disagreement however far vibe got.
+        (
+            _reached(_res("pass", "rejected", stage="ledger"), 1, 2),
+            _reached(_res("fail", "adopted", "u", "ledger"), 0, 2),
+            "fail",
+        ),
+    ],
+)
+def test_a_run_that_missed_part_of_its_case_is_void_not_pass(h: Any, v: Any, status: str) -> None:
+    assert I.compare(h, v, True, True)[0] == status
+
+
+def test_the_settle_window_waits_for_the_last_phase() -> None:
+    """A keep case's expected tip is phase 0's: the run must not settle there
+    before the fork (phase 1) has been served.
+    """
+    cf = _cf()
+    case = cf.cases["tie_outside_window_keep_first"]
+    inj = I.Injector(case, cf.network_magic, I.Events(None))
+    tip = case.expect_tip.hash.hex()
+    assert case.phases[0][-1] == case.tip_index  # the expected tip is phase 0's tip
+    assert not I.finished(case, inj, tip, {})
+    inj.phase = len(case.phases) - 1
+    assert I.finished(case, inj, tip, {})
+    assert not I.finished(case, inj, case.served_tip.hash.hex(), {})
+    rej = cf.cases["fork_beyond_k"]
+    inj = I.Injector(rej, cf.network_magic, I.Events(None))
+    inj.phase = len(rej.phases) - 1
+    tip = rej.expect_tip.hash.hex()
+    assert not I.finished(rej, inj, tip, {})  # no constructor logged yet
+    assert I.finished(rej, inj, tip, {"NoMoreIntersection": 1})
+
+
+FROZEN = ROOT / "infra/devnet/results/m7.3.8c-injector"
+
+
+def test_the_frozen_smoke_rejudged(tmp_path: Path) -> None:
+    """The 2026-12-29 smoke under the current judge: ``dup_rollback_reserve``
+    is void, because its Haskell run settled in phase 1 of 0-2 (the run loop
+    then settled on an earlier phase's tip); the rest is the frozen summary.
+    """
+    for p in sorted((FROZEN / "cases").glob("*/*.json")):
+        d = tmp_path / p.parent.name / "cases" / p.stem
+        d.mkdir(parents=True)
+        (d / "result.json").write_bytes(p.read_bytes())
+    frozen = json.loads((FROZEN / "summary.json").read_text())
+    code, doc = I.judge(tmp_path, list(frozen["detail"]), ["haskell", "vibe"])
+    assert code == 2
+    assert doc["counts"] == {"pass": 33, "expected-before-C2": 2, "void": 1, "fail": 0}
+    changed = {n for n, c in doc["detail"].items() if c["status"] != frozen["detail"][n]["status"]}
+    assert changed == {"dup_rollback_reserve"}
+    assert doc["detail"]["dup_rollback_reserve"]["status"] == "void"
+
+
 # ---------------------------------------------------------------------------
 # vibe's log
 # ---------------------------------------------------------------------------

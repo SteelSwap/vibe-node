@@ -22,7 +22,7 @@ label = "3.8d: the 46 Byron blocks cardano-node 11.2.4 wrote for preprod and the
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/consensus/test_byron_integrity.py"
 
 [[evidence]]
-label = "M7.3.8c (VNODE-645): the prepared-chain injector's two-victim smoke on the second devnet host, 36 cases each to a fresh Haskell 11.2.4 node and a fresh vibe-node: Haskell's check passed on all 36 (fork_beyond_k corrected to the measured NoMoreIntersection), vibe got Haskell's verdict and tip on 34, and the two header-stage cases dup_header_repeat and wrong_era_header are expected-before-C2"
+label = "M7.3.8c (VNODE-645): the prepared-chain injector's two-victim smoke on the second devnet host, 36 cases each to a fresh Haskell 11.2.4 node and a fresh vibe-node: Haskell's check passed on all 36 (fork_beyond_k corrected to the measured NoMoreIntersection), vibe got Haskell's verdict and tip on 34, and the two header-stage cases dup_header_repeat and wrong_era_header are expected-before-C2; re-judged after review, dup_rollback_reserve is void (its Haskell run ended before the last phase), so 33 pass, 2 expected-before-C2, 1 void"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/results/m7.3.8c-injector/README.md"
 
 [[evidence]]
