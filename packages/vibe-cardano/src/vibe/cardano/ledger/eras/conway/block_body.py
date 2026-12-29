@@ -24,9 +24,9 @@ accepts, are the fork's strict xfails).
 The part decoders are the same as the whole transaction's (m7.1.11,
 :mod:`vibe.cardano.ledger.eras.conway.tx`): :func:`~vibe.cardano.ledger.eras.conway.tx_body.decode_conway_tx_body`,
 :func:`~vibe.cardano.ledger.eras.conway.tx.decode_conway_tx_wits` and
-:func:`~vibe.cardano.ledger.eras.conway.tx.decode_conway_tx_aux_data`. Nothing on a
-live path runs the strict block codec yet (M7.1.14 and the storage and network
-modules switch to it).
+:func:`~vibe.cardano.ledger.eras.conway.tx.decode_conway_tx_aux_data`. The block
+stores run the strict block codec (``storage/cardano_disk.py``, VNODE-763); the
+network's live path does not yet (M7.1.14 and the network modules switch to it).
 """
 
 from __future__ import annotations
