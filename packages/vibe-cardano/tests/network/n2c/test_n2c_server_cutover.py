@@ -615,6 +615,47 @@ async def test_local_tx_submission_is_skipped_without_a_mempool(n2c_socket: str)
         conn.close()
 
 
+def test_local_tx_submission_codec_is_at_the_agreed_block_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The responder runs ``cTxSubmissionCodec`` at the agreed ``BlockNodeToClientVersion``.
+
+    ``mkCodecs ... version`` takes ``encodeNodeToClient ccfg version`` for the tx and
+    its ``ApplyTxErr`` (ouroboros-consensus-diffusion Network/NodeToClient.hs:209-213,
+    238-242). Every socket test negotiates V23, whose block version is the default, so
+    this checks the plumbing with a block version no default can stand in for: the
+    responder's codec is ``node_codec_local_tx_submission(block_version)``.
+    """
+    from collections import defaultdict
+
+    from vibe.cardano.mempool import node_ledger
+    from vibe.cardano.node import inbound_server
+
+    agreed = object()
+    codec = object()
+    built: list[object] = []
+    ran: list[tuple[object, object]] = []
+
+    def node_codec(version: object = None) -> object:
+        built.append(version)
+        return codec
+
+    def server(_channel: object, mempool: object, *, codec: object = None) -> object:
+        ran.append((mempool, codec))
+        return None
+
+    monkeypatch.setattr(node_ledger, "node_codec_local_tx_submission", node_codec)
+    monkeypatch.setattr(inbound_server, "run_local_tx_submission_server", server)
+    mempool = object()
+    responders = inbound_server._n2c_responders(
+        defaultdict(object), None, mempool, version=None, block_version=agreed
+    )
+    (run_once,) = [r for name, _ch, r in responders if name == "n2c-local-txsubmission"]
+    run_once()
+    assert built == [agreed]
+    assert ran == [(mempool, codec)]
+
+
 # ---------------------------------------------------------------------------
 # Local state-query (mini-protocol 7, m7.8.12c; over the ported ChainDB since M7.6.9d)
 # ---------------------------------------------------------------------------

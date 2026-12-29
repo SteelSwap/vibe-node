@@ -28,9 +28,9 @@ mempool's sync watcher (Mempool/Init.hs:54-82).
   mempool opens and syncs in every era. vibe's Byron and Shelley-to-Babbage ticks
   are not ported (DEFER-LOW), so at such a tip (a fresh database's genesis state on
   preview, preprod or mainnet) :meth:`CardanoMempoolInstances.apply_chain_tick`
-  returns :class:`UnjudgedEraTickedState` instead of raising, and the linked sync
-  watcher does not take the node down (``docs/specs/gaps/mempool.md``, "a tip in an
-  era vibe cannot tick").
+  returns :class:`UnjudgedEraTickedState` instead of raising (a tick that lands in
+  Conway still raises), and the linked sync watcher does not take the node down
+  (``docs/specs/gaps/mempool.md``, "a tip in an era vibe cannot tick").
 
 Haskell: ``Ouroboros.Consensus.HardFork.Combinator.Mempool`` (the
 ``CardanoBlock`` instances), ouroboros-consensus 88ae3dbc (5.5.0.0,
@@ -43,7 +43,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from vibe.cardano.consensus.hardfork.cardano.eras import UnsupportedEra
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, UnsupportedEra
 from vibe.cardano.consensus.ledger.supports_mempool import (
     ApplyTxErrException,
     ByteSize32,
@@ -171,9 +171,9 @@ class UnjudgedEraTickedState:
     Haskell ticks every era (``applyChainTick``, HardFork/Combinator/Ledger.hs:165-209).
     vibe's Byron and Shelley-to-Babbage era ledgers are not ported (DEFER-LOW), so
     :meth:`CardanoMempoolInstances.apply_chain_tick` returns this for an unticked
-    ``state`` outside Conway whose tick raises. Every transaction is then refused with
-    ``reason``, every mempool transaction is invalidated on a sync, and the capacity is
-    the smallest one ``computeMempoolCapacity`` takes. ``get_tip`` is the unticked
+    ``state`` whose tick lands in an era before Conway and raises. Every transaction is
+    then refused with ``reason``, every mempool transaction is invalidated on a sync,
+    and the capacity is the smallest one ``computeMempoolCapacity`` takes. ``get_tip`` is the unticked
     state's tip, so the sync watcher still sees the tip move.
     """
 
@@ -415,20 +415,36 @@ class CardanoMempoolInstances(CardanoTxSubmissionInstances):
     def apply_chain_tick(self, cfg: Any, slot: int, st: Any) -> Any:
         """``applyChainTick OmitLedgerEvents cfg slot st`` (HFC Ledger.hs:165-209).
 
-        A state outside Conway whose tick raises (a Byron or Shelley-to-Babbage
-        ledger, DEFER-LOW; Dijkstra) gives an :class:`UnjudgedEraTickedState`
-        instead (vibe-only, module docstring); a Conway tick that raises still
-        raises, as Haskell's would fail the sync watcher.
+        A tick that lands in an era before Conway and raises (a Byron or
+        Shelley-to-Babbage ledger, DEFER-LOW) gives an :class:`UnjudgedEraTickedState`
+        instead (vibe-only, module docstring). The guard is decided by the era the tick
+        lands in, not the tip's: a tick into Conway (a Conway tip, or a Babbage tip
+        whose next slot is past the Babbage/Conway boundary) that raises still raises,
+        the Babbage-to-Conway translation included, as Haskell's would fail the sync
+        watcher. Only a pre-Conway era's own transition, translation or tick is
+        covered.
         """
-        from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
-        from vibe.cardano.consensus.hardfork.combinator.ledger import apply_chain_tick
+        from vibe.cardano.consensus.hardfork.combinator import ledger as hfl
         from vibe.cardano.consensus.ledger.extended import ComputeLedgerEvents
 
+        def tick() -> Any:
+            return hfl.apply_chain_tick(
+                ComputeLedgerEvents.OmitLedgerEvents, cfg, slot, st
+            ).lr_result
+
+        if len(_per_era(st).past) >= CardanoEra.CONWAY:
+            return tick()
         try:
-            return apply_chain_tick(ComputeLedgerEvents.OmitLedgerEvents, cfg, slot, st).lr_result
+            into = _ticked_era_index(cfg, slot, st)
+        except _IntoConwayFailed as e:
+            raise e.cause from None
         except (NotImplementedError, UnsupportedEra) as e:
-            if len(_per_era(st).past) == CardanoEra.CONWAY:
-                raise
+            return UnjudgedEraTickedState(st, slot, _fail_closed_era(e))
+        if into >= CardanoEra.CONWAY:
+            return tick()
+        try:
+            return tick()
+        except (NotImplementedError, UnsupportedEra) as e:
             return UnjudgedEraTickedState(st, slot, _fail_closed_era(e))
 
     def minimum_possible_slot_no(self) -> int:
@@ -483,6 +499,43 @@ class CardanoMempoolInstances(CardanoTxSubmissionInstances):
         from vibe.cardano.storage.ledger_db.diff import diff_append
 
         return diff_append(d1, d2)
+
+
+class _IntoConwayFailed(Exception):
+    """The Babbage-to-Conway translation raised while the tick crossed into Conway."""
+
+    def __init__(self, cause: BaseException) -> None:
+        super().__init__(str(cause))
+        self.cause = cause
+
+
+def _ticked_era_index(cfg: Any, slot: int, st: Any) -> int:
+    """The era index ``applyChainTick cfg slot st`` ticks in: that of ``extendToSlot cfg slot st``
+    (State.hs:187-337), the first step of the HFC tick (HFC Ledger.hs:168-209).
+
+    Used by :meth:`CardanoMempoolInstances.apply_chain_tick` for a pre-Conway tip only.
+    The Babbage-to-Conway translation is wrapped so that its failure is told apart
+    (:class:`_IntoConwayFailed`) from a pre-Conway era's own transition or translation.
+    """
+    from vibe.cardano.consensus.hardfork.combinator.state import (
+        Translate,
+        extend_to_slot,
+        ledger_translations,
+    )
+
+    table = list(ledger_translations(cfg))
+    babbage = CardanoEra.BABBAGE
+    if len(table) > babbage:
+        into_conway = table[babbage].translate_with
+
+        def translate(epoch: int, state: Any) -> Any:
+            try:
+                return into_conway(epoch, state)
+            except (NotImplementedError, UnsupportedEra) as e:
+                raise _IntoConwayFailed(e) from e
+
+        table[babbage] = Translate(translate)
+    return len(extend_to_slot(cfg, slot, st, table).past)
 
 
 def _fail_closed_era(e: Exception) -> MempoolFailClosed:
