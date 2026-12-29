@@ -24,8 +24,9 @@
 # $DEVNET_LOG_DIR/<victim>/cases/<case>/ holds result.json, events.jsonl
 # (what the injector saw and sent) and victim.log; images.json names the
 # images by ID. The judge (the host's python3) then sets vibe's outcome
-# against Haskell's, the oracle; a vibe adoption of what Haskell rejects is
-# expected-before-C2 (INJECTOR_AFTER_C2=1 makes it a fail).
+# against Haskell's, the oracle; a vibe adoption of what Haskell rejects in a
+# header-stage case is expected-before-C2 (INJECTOR_AFTER_C2=1 makes it a
+# fail); every other disagreement fails.
 # INJECTOR_TIMEOUT (default 150) bounds each case in seconds.
 set -euo pipefail
 : "${DEVNET_LOG_DIR:?run as a battery step (DEVNET_LOG_DIR)}" "${COMPOSE_FILE:?run as a battery step (COMPOSE_FILE)}"

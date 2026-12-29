@@ -1965,9 +1965,9 @@ The judge then compares, per case:
 | Status | When |
 |---|---|
 | `pass` | the Haskell check passed, and vibe's outcome is Haskell's: the same adopted or rejected, on the same tip |
-| `expected-before-C2` | vibe adopted what Haskell rejected. vibe's live path validates headers and bodies fully only after the C2 train (PC-C), so this is recorded, not failed; `--after-c2` (`INJECTOR_AFTER_C2=1`) makes it a `fail` |
+| `expected-before-C2` | in a case of the `header` stage, vibe adopted what Haskell rejected. vibe's live path validates headers only after the C2 train (PC-C), so this is recorded, not failed; `--after-c2` (`INJECTOR_AFTER_C2=1`) makes it a `fail` |
 | `void` | a victim did not run, did not connect, or has no result |
-| `fail` | anything else: vibe rejected what Haskell adopted, kept a different tip, stalled or exited, or the Haskell check failed |
+| `fail` | anything else: vibe rejected what Haskell adopted, adopted what Haskell rejected at the fetch, decode or ledger stage, took another fork than Haskell in an accept case, kept a different tip, stalled or exited, or the Haskell check failed |
 
 The reason text is informational: the comparison is the verdict and the
 tip, not the wording of the error, because the two nodes log differently.

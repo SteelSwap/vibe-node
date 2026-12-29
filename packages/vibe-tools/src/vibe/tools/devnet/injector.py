@@ -80,9 +80,10 @@ infra/devnet/README.md "Prepared-chain injector"): every case in one one-off
 container per victim, then :func:`judge` writes ``summary.json`` and
 ``marks.json`` into ``$DEVNET_LOG_DIR`` and exits 0 pass, 1 fail, 2 void.
 A case passes when Haskell's check passes and vibe's outcome (verdict and tip)
-is Haskell's; a vibe ``adopted`` where Haskell ``rejected`` is
-``expected-before-C2`` (vibe validates headers on its live path only after
-the C2 train), not a failure of the step.
+is Haskell's; a vibe ``adopted`` where Haskell ``rejected`` in a case of the
+``header`` stage is ``expected-before-C2`` (vibe validates headers on its
+live path only after the C2 train), not a failure of the step. Any other
+disagreement fails, before C2 too.
 
 Standard library only (Python 3.10 or later): it runs in the toolbox image
 (``vibe-devnet-init``: the pinned Haskell image plus python3), in the
@@ -1331,7 +1332,17 @@ def compare(
     )
     if same:
         return "pass", says
-    if before_c2 and vo.get("verdict") == "adopted" and ho.get("verdict") == "rejected":
+    # Only a header-stage case is excused: C2 brings chain-sync header validation
+    # to vibe's live path (milestones.md, the M7.7.13 row). An adoption at the
+    # fetch, decode or ledger stage, or a chain-selection difference on an
+    # accept case, is a real disagreement before C2 too.
+    stage = (h.get("expect") or {}).get("stage")
+    if (
+        before_c2
+        and stage == "header"
+        and vo.get("verdict") == "adopted"
+        and ho.get("verdict") == "rejected"
+    ):
         return "expected-before-C2", says + " (vibe validates headers live only after C2)"
     return "fail", says + (f" (vibe: {vo.get('reason')})" if vo.get("reason") else "")
 

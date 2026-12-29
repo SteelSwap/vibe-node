@@ -999,8 +999,15 @@ def test_the_outcome_rule() -> None:
     assert ex["verdict"] == "exited" and "boom" in ex["reason"]
 
 
-def _res(verdict: str, outcome: str, tip: str | None = "t") -> dict[str, Any]:
-    return {"verdict": verdict, "reason": "r", "outcome": {"verdict": outcome, "tip": tip}}
+def _res(
+    verdict: str, outcome: str, tip: str | None = "t", stage: str | None = "header"
+) -> dict[str, Any]:
+    return {
+        "verdict": verdict,
+        "reason": "r",
+        "expect": {"stage": stage},
+        "outcome": {"verdict": outcome, "tip": tip},
+    }
 
 
 @pytest.mark.parametrize(
@@ -1014,6 +1021,12 @@ def _res(verdict: str, outcome: str, tip: str | None = "t") -> dict[str, Any]:
         (_res("fail", "adopted"), _res("pass", "adopted"), "fail"),
         (_res("pass", "adopted"), _res("void", "void", None), "void"),
         (_res("pass", "adopted"), None, "void"),
+        # Only the header stage is excused before C2: vibe already checks
+        # bodies, decodes and the ledger, and chain selection is not C2's.
+        (_res("pass", "rejected", stage="ledger"), _res("fail", "adopted", "u"), "fail"),
+        (_res("pass", "rejected", stage="fetch"), _res("fail", "adopted", "u"), "fail"),
+        (_res("pass", "rejected", stage="decode"), _res("fail", "adopted", "u"), "fail"),
+        (_res("pass", "rejected", stage=None), _res("fail", "adopted", "u", None), "fail"),
     ],
 )
 def test_vibe_is_judged_against_haskell(h: Any, v: Any, status: str) -> None:
@@ -1046,6 +1059,19 @@ def test_judge_sets_vibe_against_haskell(tmp_path: Path) -> None:
     assert saved["detail"]["a"]["vibe"]["outcome"]["verdict"] == "adopted"
     marks = json.loads((tmp_path / "marks.json").read_text())
     assert marks["b"]["verdict"] == "expected-before-C2"
+
+
+def test_a_deliberate_mismatch_fails_the_step(tmp_path: Path) -> None:
+    """A vibe rejection on another tip than Haskell's: the judge exits 1."""
+    _write(tmp_path, "haskell", "x", _res("pass", "rejected", "aa"))
+    _write(tmp_path, "vibe", "x", _res("fail", "rejected", "bb"))
+    _write(tmp_path, "haskell", "y", _res("pass", "rejected", "aa", "ledger"))
+    _write(tmp_path, "vibe", "y", _res("fail", "adopted", "bb", "ledger"))
+    argv = ["judge", "--out", str(tmp_path), "--victims", "haskell", "vibe", "--expect", "x"]
+    assert I.main(argv) == 1
+    doc = json.loads((tmp_path / "summary.json").read_text())
+    assert doc["verdict"] == "fail" and doc["detail"]["x"]["status"] == "fail"
+    assert I.main([*argv[:-1], "y"]) == 1
 
 
 def test_judge_voids_a_missing_vibe_run(tmp_path: Path) -> None:
