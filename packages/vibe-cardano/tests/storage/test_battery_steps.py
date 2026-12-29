@@ -92,6 +92,9 @@ class Bench:
         self.log = tmp / "step"
         self.log.mkdir()
         _exe(self.bin / "docker", FAKE_DOCKER)
+        # The fakes append to these; created here, so a step that calls nothing reads empty.
+        (self.state / "calls.log").touch()
+        (self.state / "compose_files.log").touch()
         # python3 for the drivers' helpers: the interpreter running the tests.
         (self.bin / "python3").symlink_to(sys.executable)
         self.compose_file = f"{REPO}/infra/devnet/docker-compose.yml:{REPO}/infra/devnet/chaos/docker-compose.chaos.yml"
@@ -122,10 +125,8 @@ class Bench:
         return json.loads((self.log / "summary.json").read_text())
 
     def calls(self) -> list[list[str]]:
-        f = self.state / "calls.log"
-        if not f.exists():
-            return []
-        return [line.rstrip("\t").split("\t") for line in f.read_text().splitlines() if line]
+        text = (self.state / "calls.log").read_text()
+        return [line.rstrip("\t").split("\t") for line in text.splitlines() if line]
 
 
 def _exe(path: Path, text: str) -> Path:
@@ -901,8 +902,4 @@ def test_vibe_follows_is_void_when_the_relay_already_runs_or_in_the_short_slot(
     (bench.state / "up-vibe-relay").unlink()
     r = _follows(bench, {}, "", "20", "5", VIBE_DEVNET_SLOT="short")
     assert r.returncode == 2 and "long slot" in bench.summary()["reason"]
-    assert not any(
-        "up -d" in a
-        for _, a in _compose_files(bench)
-        if (bench.state / "compose_files.log").exists()
-    )
+    assert not any("up -d" in a for _, a in _compose_files(bench))
