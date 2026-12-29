@@ -332,8 +332,19 @@ def _cases_by_block() -> Iterator[tuple[str, list[tuple[str, Mutation | None]]]]
         )
         by_block.setdefault((m.chunk, i), []).append((m.id, m))
     for (chunk, i), cases in sorted(by_block.items()):
-        yield f"chunk{chunk}-block{i}", cases
+        parts = [cases[j : j + MAX_GROUP] for j in range(0, len(cases), MAX_GROUP)]
+        if len(parts) == 1:
+            yield f"chunk{chunk}-block{i}", cases
+        else:
+            for k, part in enumerate(parts):
+                yield f"chunk{chunk}-block{i}-part{k}", part
 
+
+#: The most cases one parametrized test runs. Each case opens a copy of the chunks with
+#: ``ValidateAllChunks`` (27 to 70 ms on the local machine); chunk 0's block 2 alone has
+#: 2114 mutations, which as one test took 58 s against the suite's 60 s timeout. Every
+#: case still runs, in parts of at most this many.
+MAX_GROUP = 100
 
 CASE_GROUPS = list(_cases_by_block())
 
