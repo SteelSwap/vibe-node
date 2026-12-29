@@ -8,9 +8,9 @@ an implementation (contract layering rule,
 ``packages/vibe-cardano/CONVENTIONS.md``).
 
 - ``chain_db``, ``ledger_db``, ``immutable_db``, ``volatile_db``, ``fs``: the
-  M7 contracts and, as they land, their implementations.
-- ``chaindb``, ``ledger``, ``chain_follower``, ``ledger_seq``: the pre-M7
-  implementations, replaced module by module. The live node's VolatileDB is
-  already ``volatile_db`` (M7.2.6) and its ImmutableDB ``immutable_db``
-  (M7.2.7, opened in place on a Haskell or Mithril ``db/``).
+  contracts and their implementations. The node opens them all through
+  ``openChainDB`` (:mod:`vibe.cardano.node.chain_db_open`); the pre-M7
+  ChainDB, LedgerDB and chain follower were deleted at the M7.6.9d cutover.
+- ``cardano_disk``: the Cardano disk-block codec the ImmutableDB and
+  VolatileDB codecs decode with.
 """

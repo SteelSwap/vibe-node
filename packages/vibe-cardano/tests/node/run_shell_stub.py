@@ -2,13 +2,16 @@
 
 Run as ``python run_shell_stub.py <db> <out> <magic> <mode>``. Everything from
 ``run_shell`` down (marker, lock, clean marker, SIGTERM handler, registry,
-linked threads, ChainDB close) is the production code; only the ChainDB and
-the thread bodies are stubs. Files written to ``<out>``:
+linked threads, ``maybe_validate_all``, the registry's ``closeDB``) is the
+production code; only the ChainDB and the thread bodies are stubs. The stub
+``open_node`` allocates its ``closeDB`` in the registry, as ``openDBInternal``
+does. Files written to ``<out>``:
 
-* ``args.json``: the validation policies the ChainDB was opened with;
+* ``args.json``: the validation policies ``maybe_validate_all`` of the last
+  shutdown's marker gives (``ChainDbArgs`` overrides over the stores' defaults);
 * ``ready``: the threads are running (the ChainDB is "initialised");
-* ``closing``: ``close()`` started;
-* ``closed``: written when ``close()`` ends, saying whether ``clean`` existed then;
+* ``closing``: ``closeDB`` started;
+* ``closed``: written when ``closeDB`` ends, saying whether ``clean`` existed then;
 * ``idle-stopped``: the idle thread saw the shutdown event;
 * ``crash-at``: wall-clock time just before a crashing thread raises;
 * ``lock-refused-after``: seconds from this process's lock attempt
@@ -28,7 +31,10 @@ thread forks the block processors: ``task-fserror`` (the task raises the
 ``FsError`` of an ``ENOTCONN`` write, the M7.0.14 failure), ``task-enospc``
 (the ``FsError`` of a full disk) and ``task-fserror-on-stop`` (the task raises
 the ``ENOTCONN`` ``FsError`` once it sees the shutdown event; ``task-stopping``
-is written just before).
+is written just before). ``chaindb-fail-on-stop`` forks a thread on the
+registry itself, as ``launchBgTasks`` forks the ChainDB's, that raises
+``RuntimeError`` when the registry cancels it (``chaindb-stopping`` is written
+just before).
 """
 
 from __future__ import annotations
@@ -46,11 +52,16 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from vibe.cardano.node import run as node_run
+from vibe.cardano.node.chain_db_open import maybe_validate_all
 from vibe.cardano.node.db_lock import DbLocked
-from vibe.cardano.node.run import ChainDbArgs, NodeThreads, run_shell
+from vibe.cardano.node.run import NodeThreads, run_shell
 from vibe.cardano.storage.chain_db.api import ChainDbFailure
+from vibe.cardano.storage.chain_db.args import default_args
 from vibe.cardano.storage.fs.api import FsError, MountPoint, mk_fs_path
 from vibe.cardano.storage.fs.io import IoHasFS
+from vibe.cardano.storage.immutable_db.impl import ImmutableDbArgs
+from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs
+from vibe.core.resource_registry import ResourceRegistry
 
 
 def fs_error(db: Path, code: int, text: str) -> FsError:
@@ -69,9 +80,6 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
 
     class StubChainDB:
-        def stop_chain_sel_runner(self) -> None:
-            pass
-
         def close(self) -> None:
             (out / "closing").write_text("1")
             if mode == "corrupt-slow-close":
@@ -107,10 +115,28 @@ def main() -> None:
         finally:
             loop.close()
 
-    def open_chain_db(args: ChainDbArgs) -> tuple[StubChainDB, object]:
-        (out / "args.json").write_text(
-            json.dumps([args.imm_validation_policy.value, args.vol_validation_policy.value])
+    def open_node(registry: ResourceRegistry, clean: bool) -> tuple[StubChainDB, object]:
+        args = maybe_validate_all(clean)(default_args())
+        imm = args.imm_overrides.get(
+            "validation_policy", ImmutableDbArgs.__dataclass_fields__["validation_policy"].default
         )
+        vol = args.vol_overrides.get(
+            "validation_policy", VolatileDbArgs.__dataclass_fields__["validation_policy"].default
+        )
+        (out / "args.json").write_text(json.dumps([imm.value, vol.value]))
+        chain_db = StubChainDB()
+        registry.allocate(lambda _rid: chain_db, lambda db: db.close())
+        if mode == "chaindb-fail-on-stop":
+
+            def copy_to_immutable() -> None:
+                try:
+                    while True:
+                        time.sleep(0.01)
+                except BaseException:
+                    (out / "chaindb-stopping").write_text("1")
+                    raise RuntimeError("stub copy failure while stopping") from None
+
+            registry.fork_linked_thread("ChainDB.copyToImmutableDB", copy_to_immutable)
 
         def start(threads: NodeThreads) -> None:
             def idle() -> None:
@@ -137,7 +163,7 @@ def main() -> None:
                 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
             (out / "ready").write_text(threading.current_thread().name)
 
-        return StubChainDB(), start
+        return chain_db, start
 
     production_lock = node_run.with_lock_db
 
@@ -153,7 +179,7 @@ def main() -> None:
             yield
 
     node_run.with_lock_db = timed_lock
-    run_shell(db, magic, ChainDbArgs(), open_chain_db)
+    run_shell(db, magic, open_node)
 
 
 if __name__ == "__main__":

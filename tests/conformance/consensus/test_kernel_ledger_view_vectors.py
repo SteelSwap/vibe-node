@@ -1,9 +1,12 @@
-"""The node kernel's ledger view equals Haskell's ``ledgerViewForecastAt`` pool by pool.
+"""The forge's ledger view equals Haskell's ``ledgerViewForecastAt`` pool by pool.
 
-Plan module 3.11b (M7.3.11, VNODE-583): the forge loop's leader check reads
-``NodeKernel.ledger_view(slot)``, the port of ``getLedgerView``
-(ouroboros-consensus-diffusion Ouroboros/Consensus/NodeKernel/Forge.hs:325-352),
-answered from one held ``ExtLedgerState``. Here the held state is vibe's own decode
+Plan module 3.11b (M7.3.11, VNODE-583), and since M7.6.9d the forge itself: the
+forge loop's leader check reads the view ``getLedgerView``
+(ouroboros-consensus-diffusion Ouroboros/Consensus/NodeKernel/Forge.hs:327-356)
+forecasts with the hard fork ``ledgerViewForecastAt``
+(:func:`vibe.cardano.consensus.hardfork.combinator.ledger.ledger_view_forecast_at`,
+HardFork/Combinator/Ledger.hs:475-620) from the ledger state the ChainDB's
+forker gives at ``bcPrevPoint``. Here that state is vibe's own decode
 (``decode_ext_ledger_state``, plan module 3.14a) of the db-analyser 11.2.4 V2
 snapshots of the Conway devnet, and the expected answers are the pinned ledger
 oracle's ``ledger_view_forecast`` and ``protocol_ledger_view`` for the same
@@ -27,10 +30,9 @@ Rows:
   library's ``futureForecast`` (TICKF), on the snapshot-loaded and on a
   ``StateStore``-loaded state, gives the ``nesPd`` Haskell's ledger holds after the
   boundary (the ``epoch-boundary`` vectors' ``post.pd.cbor``), with two TICKF mutants;
-* past ``maxFor``: the library forecast raises ``OutsideForecastRange`` with
-  Haskell's ``outsideForecastMaxFor``; the kernel's interim (decision D-I2) has no
-  range exit and answers from the epoch's held pool distribution, or raises
-  ``NoHeldLedgerView`` for an epoch it has none for.
+* past ``maxFor``: the forge's forecast raises Haskell's ``OutsideForecastRange``
+  (``outsideForecastAt``, ``outsideForecastMaxFor``, ``outsideForecastFor``) for
+  every such row, so the forge traces ``TraceNoLedgerView`` there.
 """
 
 from __future__ import annotations
@@ -54,7 +56,10 @@ from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
     read_cardano_protocol_params,
 )
 from vibe.cardano.consensus.hardfork.combinator.basics import complete_ledger_config
-from vibe.cardano.consensus.hardfork.combinator.ledger import hard_fork_summary
+from vibe.cardano.consensus.hardfork.combinator.ledger import (
+    hard_fork_summary,
+    ledger_view_forecast_at,
+)
 from vibe.cardano.consensus.hardfork.history.epoch_info import summary_to_epoch_info
 from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
 from vibe.cardano.consensus.protocol.praos import PraosLedgerView
@@ -66,8 +71,6 @@ from vibe.cardano.ledger.state_store import StateStore
 from vibe.cardano.ledger.state_store.snapshots import StoredPulserGovState
 from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.node.forge_loop import leader_sigma
-from vibe.cardano.node.kernel import NodeKernel, NoHeldLedgerView
-from vibe.cardano.storage.immutable_db.api import Tip
 from vibe.tools.oracle.ledger_view_forecast_vectors import OUT, VECTORS
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
@@ -87,11 +90,24 @@ def _ledger_cfg_and_state(row: dict[str, Any]) -> tuple[Any, Any]:
     return cardano_ledger_config(read_cardano_protocol_params(npc)), ext
 
 
-def _kernel(row: dict[str, Any]) -> NodeKernel:
-    ledger_cfg, ext = _ledger_cfg_and_state(row)
-    kernel = NodeKernel(chain_db=None)
-    kernel.set_ext_ledger_state(ledger_cfg, ext)
-    return kernel
+class _ForgeView:
+    """The forge's view of a slot: the hard fork forecast from the snapshot's state.
+
+    ``forecastFor (ledgerViewForecastAt (configLedger cfg) (ledgerState st))``
+    (``getLedgerView``, Forge.hs:327-356), the current era's Praos view of it.
+    """
+
+    def __init__(self, ledger_cfg: Any, ext: Any) -> None:
+        self.ext = ext
+        self.forecast = ledger_view_forecast_at(ledger_cfg, ext.ledger_state)
+        self.state = ext.ledger_state.current.current_state
+
+    def ledger_view(self, slot: int) -> PraosLedgerView:
+        return self.forecast.forecast_for(slot).per_era.current.current_state  # type: ignore[no-any-return]
+
+
+def _kernel(row: dict[str, Any]) -> _ForgeView:
+    return _ForgeView(*_ledger_cfg_and_state(row))
 
 
 def _haskell_pools(pool_distr_cbor: str) -> tuple[dict[bytes, tuple[Fraction, int, bytes]], int]:
@@ -130,7 +146,7 @@ def _same_view(view: PraosLedgerView, expected: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
-def test_kernel_view_in_the_tips_epoch_equals_haskell(row: dict[str, Any]) -> None:
+def test_forge_view_in_the_tips_epoch_equals_haskell(row: dict[str, Any]) -> None:
     """The tip slot and the later in-range slots of its epoch: the whole view."""
     kernel = _kernel(row)
     tip_epoch = row["tip"] // EPOCH_LENGTH
@@ -142,16 +158,21 @@ def test_kernel_view_in_the_tips_epoch_equals_haskell(row: dict[str, Any]) -> No
 
 
 @pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
-def test_kernel_view_of_the_next_epoch_has_haskells_pool_distr(row: dict[str, Any]) -> None:
+def test_forge_view_of_the_next_epoch_has_haskells_pool_distr(row: dict[str, Any]) -> None:
     """A slot of the next epoch: the pool distribution TICKF and NEWEPOCH install.
 
-    Mutation check: the held ``nesPd`` (the tip epoch's) differs from it here, so
+    Mutation check: the tip's ``nesPd`` (the tip epoch's) differs from it here, so
     a view that kept ``nesPd`` across the boundary fails.
     """
     kernel = _kernel(row)
     next_epoch = row["tip"] // EPOCH_LENGTH + 1
+    max_for = next(v for v in row["views"] if not v["ok"])["outside"]["max_for"]
     rows = [v for v in row["views"] if v["ok"] and v["slot"] // EPOCH_LENGTH == next_epoch]
-    rows += [p for p in row["protocol_ledger_views"] if p["slot"] // EPOCH_LENGTH == next_epoch]
+    rows += [
+        p
+        for p in row["protocol_ledger_views"]
+        if p["slot"] // EPOCH_LENGTH == next_epoch and p["slot"] < max_for
+    ]
     assert rows, "no next-epoch row"
     tip_pools = _ours(kernel.ledger_view(row["forecast_at"]))
     for v in rows:
@@ -184,32 +205,27 @@ def test_forge_sigma_of_each_devnet_pool_is_haskells(row: dict[str, Any]) -> Non
 
 @pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
 def test_one_slot_past_max_for_is_outside_the_forecast_range(row: dict[str, Any]) -> None:
-    """The library forecast at ``maxFor`` raises Haskell's ``OutsideForecastRange``."""
+    """The forge's forecast at ``maxFor`` raises Haskell's ``OutsideForecastRange``.
+
+    Mutation check: the era's partial config alone (``dummyEpochInfo``) cannot
+    forecast into the future; the hard fork forecast completes it with the
+    summary's ``EpochInfo`` first (``completeLedgerConfig'``, Basics.hs:217-225)
+    and so equals Haskell's frozen view at ``maxFor - 1``.
+    """
     kernel = _kernel(row)
-    held = kernel._held
-    assert held is not None
-    f = fc.ledger_view_forecast_at(held.cfg, held.state)
     outside = [v for v in row["views"] if not v["ok"]]
     max_for = outside[0]["outside"]["max_for"]
     with pytest.raises(fc.OutsideForecastRange) as e:
-        f.forecast_for(max_for)
+        kernel.forecast.forecast_for(max_for)
     assert e.value == fc.OutsideForecastRange(row["forecast_at"], max_for, max_for)
-    # Mutation check: the bound is exclusive, so maxFor - 1 is still in range and takes
-    # the future branch (TICKF, M7.4.24). The kernel holds the era's partial config,
-    # whose EpochInfo is ``dummyEpochInfo``; the HFC forecast completes it with the
-    # summary's EpochInfo first (``completeLedgerConfig'``, Basics.hs:217-225). The
-    # completed forecast then runs TICKF on the typed view of the held snapshot's
-    # undecoded gov state (M7.4.3, ``typed_conway_gov_state``) and equals Haskell's
-    # frozen view at that slot.
+    ledger_cfg, _ext = _ledger_cfg_and_state(row)
+    partial = fc.ledger_view_forecast_at(
+        ledger_cfg.per_era[CONWAY].shelley_ledger_config, kernel.state
+    )
     with pytest.raises(RuntimeError, match="dummyEpochInfo used"):
-        f.forecast_for(max_for - 1)
-    ledger_cfg, ext = _ledger_cfg_and_state(row)
-    era = held.era
-    ei = summary_to_epoch_info(hard_fork_summary(ledger_cfg, ext.ledger_state))
-    completed = complete_ledger_config(ledger_cfg.per_era[era], ei)
+        partial.forecast_for(max_for - 1)
     (haskell,) = [v for v in row["views"] if v["ok"] and v["slot"] == max_for - 1]
-    view = fc.ledger_view_forecast_at(completed, held.state).forecast_for(max_for - 1)
-    _same_view(view, haskell)
+    _same_view(kernel.ledger_view(max_for - 1), haskell)
 
 
 def _boundary_file(row: dict[str, Any], name: str) -> bytes:
@@ -306,16 +322,15 @@ def test_future_forecast_in_the_next_epoch_is_haskells_post_boundary_pool_distr(
     (plv,) = [p for p in row["protocol_ledger_views"] if p["slot"] == first]
     assert plv["pool_distr_cbor"] == want.hex()
     kernel = _kernel(row)
-    held = kernel._held
-    assert held is not None and held.era == CONWAY
-    nes = held.state.shelley_ledger_state
+    assert kernel.ext.ledger_state.era == CONWAY
+    nes = kernel.state.shelley_ledger_state
     assert isinstance(nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state, UndecodedGovState)
     e = Encoder(CONWAY_VERSION)
     enc_pool_distr(e, nes.nes_pd)
     assert e.result() != want  # the pre-boundary nesPd is not the answer
-    assert _next_epoch_forecasts_are(row, held.state, want) >= 100
+    assert _next_epoch_forecasts_are(row, kernel.state, want) >= 100
     with StateStore.open(tmp_path / "store") as store:
-        assert _next_epoch_forecasts_are(row, _store_loaded(row, held.state, store), want) >= 100
+        assert _next_epoch_forecasts_are(row, _store_loaded(row, kernel.state, store), want) >= 100
 
 
 def _keeps_pre_boundary_pool_distr(real: Callable[..., Any]) -> Callable[..., Any]:
@@ -347,50 +362,25 @@ def test_post_boundary_forecast_mutants_are_killed(
     """Each wrong TICKF fails the post-boundary comparison above."""
     want = _post_boundary_pool_distr(row)
     kernel = _kernel(row)
-    assert kernel._held is not None
     monkeypatch.setattr(tickf_mod, "tickf_transition", mutant(tickf_mod.tickf_transition))
     with pytest.raises(AssertionError):
-        _next_epoch_forecasts_are(row, kernel._held.state, want)
+        _next_epoch_forecasts_are(row, kernel.state, want)
 
 
 @pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
-def test_kernel_interim_past_max_for(row: dict[str, Any]) -> None:
-    """Decision D-I2: the kernel has no range exit of its own.
-
-    A slot past ``maxFor`` in an epoch with a held pool distribution gets it (the
-    forge loop applies the range bound of the chain's tip instead); a slot of an
-    epoch with none raises ``NoHeldLedgerView``.
+def test_forge_view_past_max_for_is_haskells_outside_forecast_range(row: dict[str, Any]) -> None:
+    """Every row Haskell answered with ``OutsideForecastRange`` gets the same error from
+    the forge's forecast, bounds included (the forge then traces ``TraceNoLedgerView``).
+    The interim of decision D-I2, which answered past ``maxFor``, is gone (M7.6.9d).
     """
     kernel = _kernel(row)
-    held_epochs = {row["tip"] // EPOCH_LENGTH, row["tip"] // EPOCH_LENGTH + 1}
-    for v in row["views"]:
-        if v["ok"]:
-            continue
-        slot = v["slot"]
-        if slot // EPOCH_LENGTH in held_epochs:
-            nxt = [
-                w
-                for w in row["views"]
-                if w["ok"] and w["slot"] // EPOCH_LENGTH == slot // EPOCH_LENGTH
-            ]
-            assert _ours(kernel.ledger_view(slot)) == _haskell_pools(nxt[0]["pool_distr_cbor"])
-        else:
-            with pytest.raises(NoHeldLedgerView):
-                kernel.ledger_view(slot)
-
-
-class _TipOnlyImmutableDB:
-    """An ImmutableDB whose tip is ``tip`` and that holds nothing after it.
-
-    ``stream_after_point`` from the tip itself is an exhausted iterator
-    (ImmutableDB/API.hs:538-576), so the boot's replay re-applies no header.
-    """
-
-    def __init__(self, tip: Tip) -> None:
-        self._tip = tip
-
-    def get_tip(self) -> Tip:
-        return self._tip
+    outside = [v for v in row["views"] if not v["ok"]]
+    assert len(outside) >= 3
+    for v in outside:
+        o = v["outside"]
+        with pytest.raises(fc.OutsideForecastRange) as e:
+            kernel.ledger_view(v["slot"])
+        assert e.value == fc.OutsideForecastRange(o["at"], o["max_for"], o["for"])
 
 
 @pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
@@ -398,32 +388,24 @@ def test_mithril_boot_reads_the_highest_numbered_ledger_snapshot(
     row: dict[str, Any], tmp_path: Path
 ) -> None:
     """The Mithril boot path (``bootstrap_ext_ledger_state``) picks the snapshot
-    ``defaultListSnapshots`` lists first, by number, and the kernel it feeds answers
-    Haskell's view at the tip.
+    ``defaultListSnapshots`` lists first, by number, and the forge's forecast from it
+    answers Haskell's view at the tip.
 
     Mutation check: ``999_decoy`` sorts after ``1349_db-analyser`` as a string, and
-    its ``state`` does not decode, so a lexicographic choice fails. Since M7.3.14b
-    the boot is ``tryNewestFirst`` (it skips an unusable snapshot and tries the
-    next), so the decoy also gets a ``meta`` and the test checks that the
-    numerically newest snapshot loaded with nothing skipped before it.
+    its ``state`` does not decode, so a lexicographic choice fails.
     """
     from vibe.cardano.sync.mithril import bootstrap_ext_ledger_state
 
     src = VECTORS / row["snapshot"]
     ledger = tmp_path / "ledger"
-    shutil.copytree(src, ledger / src.name)
+    (ledger / src.name).mkdir(parents=True)
+    shutil.copy(src / "state", ledger / src.name / "state")
     (ledger / "999_decoy").mkdir()
     (ledger / "999_decoy" / "state").write_bytes(b"\x00")
-    shutil.copy(src / "meta", ledger / "999_decoy" / "meta")
+    ext = bootstrap_ext_ledger_state(tmp_path)
+    assert ext is not None
     path = VECTORS / row["env"] / "env/configuration.yaml"
     npc = build_node_configuration(["run", "--config", str(path)]).protocol_config
-    params = read_cardano_protocol_params(npc)
-    ann = decode_ext_ledger_state((src / "state").read_bytes()).header_state.header_state_tip
-    tip = Tip(ann.ann_tip_slot_no, False, ann.ann_tip_block_no, ann.ann_tip_info.tip_info)
-    boot = bootstrap_ext_ledger_state(tmp_path, _TipOnlyImmutableDB(tip), params)
-    assert boot.snapshot.ds_number == int(src.name.split("_")[0])
-    assert boot.skipped == () and boot.replayed == 0
-    kernel = NodeKernel(chain_db=None)
-    kernel.set_ext_ledger_state(cardano_ledger_config(params), boot.ext_ledger_state)
-    tip_view = next(v for v in row["views"] if v["slot"] == row["forecast_at"])
-    _same_view(kernel.ledger_view(tip_view["slot"]), tip_view)
+    kernel = _ForgeView(cardano_ledger_config(read_cardano_protocol_params(npc)), ext)
+    tip = next(v for v in row["views"] if v["slot"] == row["forecast_at"])
+    _same_view(kernel.ledger_view(tip["slot"]), tip)

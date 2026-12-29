@@ -17,9 +17,11 @@ bytes each). The answers are the committed capture,
 What happens after the reply is read off the Haskell connection handler
 (vendor/ouroboros-network/ouroboros-network/framework/lib/Ouroboros/Network/
 ConnectionHandler.hs:443-479): a refusal (``Left err``) ends the handler, so
-the socket closes; an agreed version starts the mux on the socket; a version
-query waits ``handshake_QUERY_SHUTDOWN_DELAY`` (20 s, Protocol/Handshake.hs:279-283)
-and then closes.
+the socket closes; an agreed version starts the mux on the socket; after a
+version query the handler sleeps ``handshake_QUERY_SHUTDOWN_DELAY`` (20 s,
+Protocol/Handshake.hs:279-283), but the connection manager ends the connection
+first (ConnectionManager/Core.hs:903-905) and the server closes the socket
+(Server.hs:241-248), so the socket closes right after the reply.
 
 After the handshake the mux runs the four node-to-client mini-protocols
 (5, 6, 7 and 9, ``nodeToClientProtocols``,
@@ -34,10 +36,10 @@ closes the connection at once, the pre-M7 flat frame is a codec failure, and
 none of the 12 frames a live 11.2.4 node received
 (``tests/conformance/vectors/ledger/n2c_submit.jsonl``) gets a reply.
 
-Local state-query (mini-protocol 7) is the M7 port (m7.8.12c): without the
-node's ``TopLevelConfig`` and ChainDB (the running node until M7.6.9) the
-listener fails it closed on the first state-query message and leaves the other
-mini-protocols alone; the served path is tested in test_lsq_server.py.
+Local state-query (mini-protocol 7) is the M7 port (m7.8.12c): with the node's
+``TopLevelConfig`` and the ported ChainDB (passed since M7.6.9d) the listener
+runs ``aStateQueryServer`` over them; the served path is tested in
+test_lsq_server.py.
 
 Local tx-monitor (mini-protocol 9) is the M7 port (m7.8.11a): with the node's
 mempool the listener answers the frozen live 11.2.4 LocalTxMonitor session
@@ -275,25 +277,23 @@ async def test_agreed_version_keeps_the_connection(n2c_socket: str, label: str) 
         conn.close()
 
 
-async def test_query_holds_the_connection_then_closes(
-    n2c_socket: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """After ``MsgQueryReply`` the node waits ``handshake_QUERY_SHUTDOWN_DELAY``, then closes.
+async def test_query_reply_closes_the_connection(n2c_socket: str) -> None:
+    """After ``MsgQueryReply`` the socket closes at once, as the 11.2.4 node's does.
 
-    ConnectionHandler.hs:475-479 and Protocol/Handshake.hs:279-283 (20 s). The
-    delay is shortened here; :func:`test_query_shutdown_delay_is_haskells`
-    checks its value.
+    The handler writes ``HandshakeConnectionQuery`` and then sleeps
+    ``handshake_QUERY_SHUTDOWN_DELAY`` (ConnectionHandler.hs:475-479), but the
+    connection manager returns ``Disconnected`` for it
+    (ConnectionManager/Core.hs:903-905) and the server closes the socket
+    (Server.hs:241-248). The capture of the same proposal (row ``query``)
+    traced the connection gone 37 µs after ``Send.QueryReply``. The bound is
+    far below the 20 s delay, so a listener that held the connection fails.
     """
-    from vibe.cardano.network.handshake import server as srv
-
-    monkeypatch.setattr(srv, "HANDSHAKE_QUERY_SHUTDOWN_DELAY_S", 0.6)
     row = _BY_LABEL["query"]
     conn = await _connect(n2c_socket)
     try:
         await conn.send(0, bytes.fromhex(row["proposal_hex"]))
         assert (await conn.read_handshake(len(row["reply_hex"]) // 2)).hex() == row["reply_hex"]
-        assert not await conn.closes_within(0.2)
-        assert await conn.closes_within(2.0)
+        assert await conn.closes_within(2.0), "the listener held the version-query connection"
     finally:
         conn.close()
 
@@ -357,7 +357,12 @@ async def test_decoder_failure_in_one_protocol_closes_the_connection(
 async def test_exception_in_one_protocol_closes_the_connection(
     n2c_socket_mempool: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Any exception of one mini-protocol tears the connection down (Mux.hs:614-621)."""
+    """Any exception of one mini-protocol tears the connection down (Mux.hs:614-621).
+
+    The responders start on demand (``StartOnDemand``,
+    cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:147-189): the run
+    begins when the client's first local tx-monitor bytes arrive.
+    """
     from vibe.cardano.network.node_to_client.local_tx_monitor import server as ltm_server
 
     started = asyncio.Event()
@@ -371,6 +376,9 @@ async def test_exception_in_one_protocol_closes_the_connection(
     monkeypatch.setattr(ltm_server, "local_tx_monitor_server_peer", failing_monitor)
     conn = await _handshake_v23(n2c_socket_mempool)
     try:
+        assert not await conn.closes_within(0.2)
+        assert not started.is_set()
+        await conn.send(LOCAL_TX_MONITOR, b"\x81\x01")  # MsgAcquire starts the run
         await asyncio.wait_for(started.wait(), 1.0)
         assert await conn.closes_within(1.0)
     finally:
@@ -405,6 +413,45 @@ async def test_responder_that_returns_is_restarted(n2c_socket_mempool: str) -> N
         assert not await conn.closes_within(0.3)
         await conn.send(6, b"\xff\xff")
         assert await conn.closes_within(1.0)
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(
+    ("protocol", "data"),
+    [(6, b"\x81\x03\xff\xff"), (LOCAL_TX_MONITOR, b"\x81\x00\xff")],
+    ids=["local-tx-submission", "local-tx-monitor"],
+)
+async def test_bytes_after_msg_done_are_pushed_back_to_the_next_run(
+    n2c_socket_mempool: str, protocol: int, data: bytes
+) -> None:
+    """Bytes in the ``MsgDone`` SDU start the restarted run, which fails on them (M7.8.1, N2C mux push-back).
+
+    The run returns ``runPeer``'s trailing bytes and its mux job pushes them
+    back to the ingress queue (``pushBackIngressQueue``, network-mux
+    Mux.hs:390-393); the inbound governor restarts the responder, the new run
+    reads ``ff`` first, and its ``DecoderFailure`` fails the mux (Mux.hs:614-621).
+    A Haskell node closes such a connection; before the push-back vibe dropped
+    the bytes and kept it open.
+    """
+    conn = await _handshake_v23(n2c_socket_mempool)
+    try:
+        await conn.send(protocol, data)
+        assert await conn.closes_within(5.0)
+    finally:
+        conn.close()
+
+
+async def test_message_after_msg_done_is_answered_by_the_next_run(n2c_socket_mempool: str) -> None:
+    """``MsgDone`` and ``MsgAcquire`` in one SDU: the restarted tx-monitor run answers ``MsgAcquired``."""
+    conn = await _handshake_v23(n2c_socket_mempool)
+    try:
+        await conn.send(LOCAL_TX_MONITOR, b"\x81\x00\x81\x01")
+        sdu = await conn.read_sdu(5.0)
+        assert sdu is not None
+        mode_proto, payload = sdu
+        assert mode_proto == _RESPONDER | LOCAL_TX_MONITOR
+        assert payload[:2] == b"\x82\x02"  # MsgAcquired slot (Codec.hs:87-88)
     finally:
         conn.close()
 
@@ -508,44 +555,107 @@ async def test_local_tx_submission_is_skipped_without_a_mempool(n2c_socket: str)
 
 
 # ---------------------------------------------------------------------------
-# Local state-query (mini-protocol 7, m7.8.12c): fail closed without a ChainDB
+# Local state-query (mini-protocol 7, m7.8.12c; over the ported ChainDB since M7.6.9d)
 # ---------------------------------------------------------------------------
 
 LOCAL_STATE_QUERY = 7
 
 
-async def test_local_state_query_without_chain_db_fails_closed(n2c_socket: str) -> None:
-    """With no ``TopLevelConfig`` and ChainDB, the first state-query message closes the connection.
+async def test_local_state_query_runs_over_the_chain_db_and_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the node's ChainDB and ``TopLevelConfig``, protocol 7 is ``aStateQueryServer``.
 
-    Haskell always runs ``aStateQueryServer`` over ``getChainDB``
-    (NodeToClient.hs:467-479); the running node has neither until the ChainDB
-    cutover (M7.6.9) and ``protocol_info_cardano`` (m7.3.16), so protocol 7
-    fails closed (gap entry "LocalStateQuery fails closed"): nothing changes
-    while the client sends nothing on 7, and then the responder throws, which
-    fails the mux (Mux.hs:614-621). The client gets no state-query bytes, only EOF.
+    ``withRegistry $ \\rr -> Stateful.runPeer cStateQueryCodec channel StateIdle
+    (localStateQueryServerPeer (hStateQueryServer rr))``, with ``hStateQueryServer
+    rr = localStateQueryServer (ExtLedgerCfg cfg) $ \\target ->
+    ChainDB.allocInRegistryReadOnlyForkerAtPoint getChainDB target rr``
+    (``aStateQueryServer``, ouroboros-consensus-diffusion
+    Ouroboros/Consensus/Network/NodeToClient.hs:467-479; the fields at :142-144 and
+    :215-223). The node passes ``pInfoConfig`` and the ChainDB
+    (``mkNodeToClientApps nodeKernelArgs nodeKernel``, Consensus/Node.hs:712-717).
+    The served answers are test_lsq_server.py's; here the listener's wiring: the
+    first state-query message starts the server over this ChainDB's view and
+    this config, in a registry of the run's own.
     """
-    conn = await _handshake_v23(n2c_socket)
+    from vibe.cardano.consensus.miniprotocol.local_state_query import server as lsq
+    from vibe.cardano.network.node_to_client.local_state_query import server as lsq_peer
+
+    class Follower:
+        async def follower_close(self) -> None:
+            return None
+
+    class ChainDb:
+        """Only what local chain-sync's idle run touches: its follower."""
+
+        async def new_follower(self, *_args: object) -> Follower:
+            return Follower()
+
+    chain_db, config = ChainDb(), object()
+    seen: dict[str, object] = {}
+    started = asyncio.Event()
+
+    def get_view(db: object, rr: object) -> str:
+        seen["view_db"], seen["view_rr"] = db, rr
+        return "view"
+
+    def server(ext_cfg: object, view: object, rr: object) -> str:
+        seen["cfg"], seen["view"], seen["rr"] = ext_cfg.top_level_config, view, rr  # type: ignore[attr-defined]
+        return "server"
+
+    async def run_peer(srv: object, _codec: object, channel: object) -> None:
+        seen["server"] = srv
+        seen["first"] = await channel.recv()  # type: ignore[attr-defined]
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(lsq, "chain_db_get_view", get_view)
+    monkeypatch.setattr(lsq, "local_state_query_server", server)
+    monkeypatch.setattr(lsq_peer, "run_local_state_query_server_peer", run_peer)
+    tmp = tempfile.mkdtemp(prefix="vn-n2c-")
+    path = os.path.join(tmp, "node.socket")
+    shutdown = asyncio.Event()
+    task = asyncio.create_task(
+        run_n2c_server(path, MAGIC, chain_db, None, shutdown, top_level_config=config)
+    )
     try:
-        assert not await conn.closes_within(0.3)
-        await conn.send(LOCAL_STATE_QUERY, b"\x81\x08")  # MsgAcquire VolatileTip
-        assert await conn.closes_within(1.0), "a state-query message got no close"
+        for _ in range(500):
+            if os.path.exists(path):
+                break
+            await asyncio.sleep(0.01)
+        conn = await _handshake_v23(path)
+        try:
+            await conn.send(LOCAL_STATE_QUERY, b"\x81\x08")  # MsgAcquire VolatileTip
+            await asyncio.wait_for(started.wait(), 2)
+        finally:
+            conn.close()
     finally:
-        conn.close()
+        shutdown.set()
+        await asyncio.wait_for(task, 10)
+        shutil.rmtree(tmp, ignore_errors=True)
+    assert seen["view_db"] is chain_db and seen["cfg"] is config
+    assert seen["view"] == "view" and seen["server"] == "server"
+    assert seen["view_rr"] is seen["rr"] is not None
+    assert seen["first"] == b"\x81\x08"
 
 
-async def test_local_state_query_shim_leaves_other_protocols_alone(
+async def test_local_state_query_without_chain_db_has_no_responder(
     n2c_socket_mempool: str,
 ) -> None:
-    """Until protocol 7 is used, the other responders run as before (local tx-submission and tx-monitor here)."""
+    """A listener test without a ChainDB and config runs no protocol-7 responder.
+
+    The node always passes both (``run._run_serve_thread``); a listener started
+    without them leaves a state-query message unread, as one without a mempool
+    leaves protocol 6, and the other responders run as before. The fail-closed
+    shim of m7.8.12c is gone (M7.6.9d).
+    """
     conn = await _handshake_v23(n2c_socket_mempool)
     try:
-        await conn.send(LOCAL_TX_SUBMISSION, b"\x81\x03")  # MsgDone: a clean run, restarted
+        await conn.send(LOCAL_STATE_QUERY, b"\x81\x08")
         assert not await conn.closes_within(0.3)
         await conn.send(LOCAL_TX_MONITOR, b"\x81\x01")  # MsgAcquire
         assert (await _ltm_reply(conn)).hex() == "820219052f"
         assert not await conn.closes_within(0.3)
-        await conn.send(LOCAL_STATE_QUERY, b"\x81\x08")
-        assert await conn.closes_within(1.0)
     finally:
         conn.close()
 

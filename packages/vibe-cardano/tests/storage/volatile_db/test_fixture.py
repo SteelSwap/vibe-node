@@ -282,25 +282,38 @@ NODE_PATH_CORRUPT = 386
 
 
 @pytest.mark.parametrize("unclean", [False, True], ids=["clean-stop", "unclean-stop"])
-async def test_boot_applies_the_volatile_validation_policy(tmp_path: Path, unclean: bool) -> None:
-    """The policy the run shell picks reaches the VolatileDB the boot opens
-    (``run._legacy_async_init`` → ``_open_volatile_db``).
+def test_maybe_validate_all_picks_the_volatile_validation_policy(
+    tmp_path: Path, unclean: bool
+) -> None:
+    """The policy ``maybe_validate_all`` of the last shutdown gives (Node.hs:516-522)
+    reaches the VolatileDB, opened with the arguments ``open_chain_db`` gives it
+    (``completeChainDbArgs``: the HFC codec and ``node_check_integrity``).
 
     ``<db>/volatile/blocks-6.dat`` is the Haskell-written file with one
     KES-signature byte of block 386 flipped, so ``verifyBlockIntegrity`` is
     ``False`` for it (the ledger oracle's ``fixture/k/bad_sig`` cases).
 
-    * After a clean stop (``ChainDbArgs()``, ``volValidationPolicy =
-      NoValidation``, VolatileDB/Impl.hs:188) ``parseBlockFile`` does not
+    * After a clean stop (the default ``volValidationPolicy =
+      NoValidation``, VolatileDB/Impl.hs:171, :188) ``parseBlockFile`` does not
       call the check (Parser.hs:96-107): the file and all 774 blocks are kept.
     * After an unclean stop (``ensureValidateAll``, ChainDB/Impl/Args.hs:
       162-175, ``ValidateAll``) the parse stops at block 386 with
       ``BlockCorruptedErr`` and the file is truncated at its offset
       (State.hs:440-450 ``Truncate``), keeping blocks 0-385.
     """
-    from vibe.cardano.node.config import NodeConfig
-    from vibe.cardano.node.run import ChainDbArgs, _legacy_async_init
+    import functools
+
+    from vibe.cardano.consensus.hardfork.combinator.init_storage import (
+        CardanoStorageConfig,
+        node_check_integrity,
+    )
+    from vibe.cardano.node.chain_db_open import maybe_validate_all
     from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
+    from vibe.cardano.storage.chain_db.args import default_args
+    from vibe.cardano.storage.fs.api import MountPoint
+    from vibe.cardano.storage.fs.io import io_has_fs
+    from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec
+    from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs, open_db
 
     db_dir = tmp_path / "db"
     path = copy_fixture(db_dir / "volatile")
@@ -312,22 +325,23 @@ async def test_boot_applies_the_volatile_validation_policy(tmp_path: Path, uncle
     # The header hash covers the signature, so the flipped block has a new one.
     bad_hash = decode_cardano_disk_block(bytes(data[b.offset : b.offset + b.size])).header.hash
 
-    config = NodeConfig(
-        network_magic=2,
-        security_param=432,
-        db_path=db_dir,
-        # preview's Shelley genesis hash (the network the file is from).
-        shelley_genesis_hash=bytes.fromhex(
-            "363498d1024f84bb39d3fa9593ce391483cb40d479b87233f868d6e57c3a400d"
-        ),
+    args = maybe_validate_all(not unclean)(default_args())
+    vol = open_db(
+        VolatileDbArgs(
+            **{
+                **args.vol_overrides,
+                "has_fs": io_has_fs(MountPoint(str(db_dir / "volatile"))),
+                "codec": HardForkVolatileCodec(),
+                "check_integrity": functools.partial(
+                    node_check_integrity, CardanoStorageConfig(PREVIEW_SLOTS_PER_KES_PERIOD)
+                ),
+            }
+        )
     )
-    assert config.slots_per_kes_period == PREVIEW_SLOTS_PER_KES_PERIOD
-    args = ChainDbArgs().ensure_validate_all() if unclean else ChainDbArgs()
-    comps = await _legacy_async_init(config, args)
     try:
-        kept = sorted(comps["chain_db"].volatile_db._env.state.rev_map)
+        kept = sorted(vol._env.state.rev_map)
     finally:
-        comps["chain_db"].close()
+        vol.close_db()
 
     if not unclean:
         assert path.read_bytes() == bytes(data)

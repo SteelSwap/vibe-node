@@ -1,0 +1,257 @@
+{
+  "devnet": {
+    "alonzo_genesis_sha256": "4291b3e5fbcdd1f1daed9ab8f78e4d0181eb7eac4506e34c8aa0fecab6051f3b",
+    "maxTxExUnits": {
+      "memory": 140000000,
+      "steps": 10000000000
+    }
+  },
+  "oracle_image": "sha256:9e54dc2fc5f7dfa30b9e04078d4088c106a70cbddb9d531e379d671fb4ccb739",
+  "tx_budget": [
+    10000000000,
+    140000000
+  ],
+  "uplc": "plutus 1.71.0.0 uplc evaluate (variant G, cost model E)",
+  "workloads": {
+    "add-integer": {
+      "fit": {
+        "counting": {
+          "cpu": 9999583548,
+          "kind": "ok",
+          "mem": 40141388,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "edd1389267f45450ef06abcca3e26c2353f5d2295a21d104cff8a2599f5d3829",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "kind": "ok",
+          "mem_limit": 140000000,
+          "remaining": [
+            416452,
+            99858612
+          ]
+        }
+      },
+      "n": 11131,
+      "over": {
+        "counting": {
+          "cpu": 10000481850,
+          "kind": "ok",
+          "mem": 40144994,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "66adf4efbdd4f3558f9638e1e34d0bec3122c3d578a9f0d005aaaf27da1c4a57",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "error": "CekOutOfExError",
+          "kind": "fail",
+          "mem_limit": 140000000,
+          "remaining": [
+            -1850,
+            99858006
+          ]
+        }
+      }
+    },
+    "bls-miller-loop": {
+      "fit": {
+        "counting": {
+          "cpu": 9945946972,
+          "kind": "ok",
+          "mem": 110382,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "029c300489e736d820cdae58689fe18a693e32b4efea7cee0ccf8d88dacf0513",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "kind": "ok",
+          "mem_limit": 140000000,
+          "remaining": [
+            54053028,
+            139889618
+          ]
+        }
+      },
+      "n": 26,
+      "over": {
+        "counting": {
+          "cpu": 10328460933,
+          "kind": "ok",
+          "mem": 114512,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "4084f995fb8a04a70c121ac96af00de28a9691388cd9cd0d2ccfba53836f67f0",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "error": "CekOutOfExError",
+          "kind": "fail",
+          "mem_limit": 140000000,
+          "remaining": [
+            -72489566,
+            139896464
+          ]
+        }
+      }
+    },
+    "ed25519": {
+      "fit": {
+        "counting": {
+          "cpu": 9986362794,
+          "kind": "ok",
+          "mem": 704778,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "9a3a7fba9bf7ac2ba0465a692732bd27146c78de606920bc58b2a15418b8e58b",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "kind": "ok",
+          "mem_limit": 140000000,
+          "remaining": [
+            13637206,
+            139295222
+          ]
+        }
+      },
+      "n": 184,
+      "over": {
+        "counting": {
+          "cpu": 10040633331,
+          "kind": "ok",
+          "mem": 708592,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "359acc668f8ba18fd42a96ecbf4d800bb17e5ead3903e143215a2d4885d49e7d",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "error": "CekOutOfExError",
+          "kind": "fail",
+          "mem_limit": 140000000,
+          "remaining": [
+            -39468237,
+            139297312
+          ]
+        }
+      }
+    },
+    "loop": {
+      "fit": {
+        "counting": {
+          "cpu": 9999530916,
+          "kind": "ok",
+          "mem": 42386882,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "71d6bb63f14f71d2c0627b2bd303fe0a9d9c8c3e250d3e1b9c00a9435d7b2e9d",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "kind": "ok",
+          "mem_limit": 140000000,
+          "remaining": [
+            469084,
+            97613118
+          ]
+        }
+      },
+      "n": 14595,
+      "over": {
+        "counting": {
+          "cpu": 10000216010,
+          "kind": "ok",
+          "mem": 42389786,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "329be0531be4de5c04ef3a1f8fc802bab3df2d22ffee87020eb70549f51d6a0c",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "error": "CekOutOfExError",
+          "kind": "fail",
+          "mem_limit": 140000000,
+          "remaining": [
+            -24010,
+            97611414
+          ]
+        }
+      }
+    },
+    "sha2-10KiB": {
+      "fit": {
+        "counting": {
+          "cpu": 9973396524,
+          "kind": "ok",
+          "mem": 1137866,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "c9860b45a26f9a87ef87c00c35661257263959dbb94029eddb2bdee61d7df40b",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "kind": "ok",
+          "mem_limit": 140000000,
+          "remaining": [
+            26603476,
+            138862134
+          ]
+        }
+      },
+      "n": 333,
+      "over": {
+        "counting": {
+          "cpu": 10003344910,
+          "kind": "ok",
+          "mem": 1141274,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "233d7932275975215fd2c82c9c862822a257720a84613b01cd0cf08cb0e0c1cb",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "error": "CekOutOfExError",
+          "kind": "fail",
+          "mem_limit": 140000000,
+          "remaining": [
+            -163816,
+            138877230
+          ]
+        }
+      }
+    },
+    "unconstr-data": {
+      "fit": {
+        "counting": {
+          "cpu": 9999537470,
+          "kind": "ok",
+          "mem": 43509634,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "39e2386e1011e870106ddcd21f8e572f5e386aadd6903af9d3457a342c45fd1b",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "kind": "ok",
+          "mem_limit": 140000000,
+          "remaining": [
+            462530,
+            96490366
+          ]
+        }
+      },
+      "n": 12662,
+      "over": {
+        "counting": {
+          "cpu": 10000327152,
+          "kind": "ok",
+          "mem": 43513070,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "f58b4f7863f78dbfed71736114e2caa8507ff9b114901e24b92bcb2d1a8ae4bc",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "error": "CekOutOfExError",
+          "kind": "fail",
+          "mem_limit": 140000000,
+          "remaining": [
+            -7152,
+            96488930
+          ]
+        }
+      }
+    }
+  }
+}

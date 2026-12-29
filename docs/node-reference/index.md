@@ -20,7 +20,7 @@ The Cardano protocol implementation. Contains all domain-specific logic: consens
 | [plutus](cardano/plutus/index.md) | Plutus script evaluation — cost models, data types |
 | [serialization](cardano/serialization/index.md) | CBOR encoding/decoding — blocks, headers, transactions (all eras) |
 | [storage](cardano/storage/index.md) | Chain storage — ChainDB, VolatileDB, ImmutableDB, chain follower |
-| [sync](cardano/sync/index.md) | Chain synchronization — legacy Mithril ledger-snapshot, stake and delegation bootstraps, chain replay |
+| [sync](cardano/sync/index.md) | Chain synchronization — legacy Mithril ledger-snapshot readers (stake, delegation, protocol parameters) |
 
 ### [vibe-core](core/index.md)
 
@@ -30,6 +30,5 @@ Shared infrastructure used by all packages. Protocol-agnostic networking, storag
 |--------|-------------|
 | [multiplexer](core/multiplexer.md) | Ouroboros multiplexer — bearer, segment framing, channel management |
 | [protocols](core/protocols.md) | Protocol framework — agency, codec, runner, pipelining |
-| [storage](core/storage.md) | Storage interfaces — abstract base classes for DB backends |
 | [stm](core/stm.md) | Software Transactional Memory — TVar, atomically, RetryTransaction |
 | [rwlock](core/rwlock.md) | Read-write lock — write-preferring RWLock with context managers |

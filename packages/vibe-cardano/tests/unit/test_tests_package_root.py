@@ -35,8 +35,9 @@ def test_relative_import_through_the_package_root() -> None:
 @pytest.mark.parametrize(
     "first",
     [
-        # a root file directly in tests/ (rootdir name tests.test_praos_state_migration)
-        "tests/test_praos_state_migration.py",
+        # (a root file directly in tests/ was the third case; none is left since
+        # M7.3.14b deleted tests/test_mithril_nonce.py and M7.6.9d
+        # tests/test_praos_state_migration.py)
         # a root directory without __init__.py, and its conftest
         "tests/conformance/golden/test_corpus_accounting.py",
         # another package also named tests

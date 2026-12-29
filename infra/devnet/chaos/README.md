@@ -59,7 +59,7 @@ cycles") draws one file class per cycle from the seeded schedule
 |---|---|---|---|
 | `immutable-chunk` | `/db/immutable/([0-9]+[.]chunk\|chunks/)` | `immutable/NNNNN.chunk` (`appendBlock`) | `immutable/chunks/` (the legacy layout until m7.2.7) |
 | `volatile-block` | `/db/volatile/blocks-[0-9]+[.]dat` | `volatile/blocks-N.dat` (`putBlock`) | the same (the Haskell-format VolatileDB) |
-| `ledger-snapshot` | `/db/ledger` | `ledger/<slot>/` | `ledger-snapshots/*.arrow` (legacy until M7.6.x) |
+| `ledger-snapshot` | `/db/ledger` | `ledger/<slot>/` | `ledger/<slot>/` (the same LedgerDB snapshots since the M7.6.9d cutover) |
 | `timed` | none: cut at the scheduled time | | |
 
 On an armed fault, LazyFS logs its un-fsynced data report and kills itself

@@ -460,6 +460,11 @@ chunk files and copied index files, so the source database is untouched); it kee
 current chunk's and a bounded cache of past chunks' indexes in RAM rather than one entry
 per block. Its row on the preview database is to be rerun (M7.2.7 PR, pending).
 
+The script measures the pre-rework node: the legacy LedgerDB (`storage.ledger`) and
+the run shell's `_open_immutable_db` were deleted at the M7.6.9d ChainDB cutover, so it
+runs only at a commit before that cutover, and `run_all.py` no longer runs it. The
+ported LedgerDB's memory is measured on the soak, not here.
+
 **Accuracy.** The owner attribution agrees with tracemalloc's live-heap growth during
 each step to within 5 % for the ImmutableDB index (910 MB against 950 MB), the
 LedgerDB (415 MB against 426 MB) and the VolatileDB; on the small ledger-state step

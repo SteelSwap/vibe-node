@@ -42,6 +42,7 @@ from vibe.core.resource_registry import (
     RegistryClosedException,
     ResourceRegistryClosedFromWrongThread,
     ResourceRegistryUsedFromUntrackedThread,
+    Thread,
     Watcher,
     _deferred,
     fork_linked_watcher,
@@ -50,7 +51,7 @@ from vibe.core.resource_registry import (
     with_registry,
     with_watcher,
 )
-from vibe.core.stm import TVar, atomically
+from vibe.core.stm import RetryTransaction, TVar, atomically
 
 pytestmark = pytest.mark.conformance
 
@@ -257,6 +258,54 @@ def test_closing_cancels_threads_before_freeing_resources() -> None:
     assert log == ["thread ended", "resource freed"]
 
 
+def test_a_waiter_sees_the_thread_unregistered() -> None:
+    """RR:1077-1084, 1289, 1333-1337: a thread counts as a resource until its ``finally unregisterThread``.
+
+    ``countResources`` counts it while it runs; ``cancelThread``,
+    ``waitThread`` and the vibe-only ``add_done_callback`` (``waitThread``
+    for a waiter that must not block) all see it gone, as Haskell's
+    ``waitThread`` returns only once ``body'`` has unregistered it.
+    """
+    seen: list[tuple[str, int, str]] = []
+    with with_registry() as registry:
+        base = registry.count_resources()
+        key, _ = registry.allocate(lambda _rid: None, lambda _r: None)
+        assert registry.count_resources() == base + 1
+        registry.release(key)
+        assert registry.count_resources() == base
+        started = threading.Event()
+
+        def worker() -> str:
+            started.set()
+            _sleep_forever()
+            return "unreachable"
+
+        def on_done(name: str, thread: Thread[object]) -> Callable[[], None]:
+            def callback() -> None:
+                try:
+                    outcome = repr(thread.wait_thread())  # does not block: it has ended
+                except BaseException as exc:
+                    outcome = type(exc).__name__
+                seen.append((name, registry.count_resources(), outcome))
+
+            return callback
+
+        thread = registry.fork_thread("worker", worker)
+        thread.add_done_callback(on_done("in the thread", thread))
+        started.wait(10)
+        assert registry.count_resources() == base + 1
+        thread.cancel_thread()
+        assert registry.count_resources() == base
+        # The callback runs in the thread just after the end cancel_thread waits for.
+        _wait_for(lambda: len(seen) == 1)
+        assert seen == [("in the thread", base, "AsyncCancelled")]
+        thread.add_done_callback(on_done("at once", thread))
+        assert seen[1:] == [("at once", base, "AsyncCancelled")]
+        done = registry.fork_thread("returns", lambda: 7)
+        assert done.wait_thread() == 7
+        assert registry.count_resources() == base
+
+
 def test_registry_refuses_untracked_threads() -> None:
     """RR:1451-1472 and RR:657-671: only the owner and its forked threads may use it."""
     errors: list[BaseException] = []
@@ -342,6 +391,44 @@ def test_watcher_notifies_on_fingerprint_changes(initial, expected_first) -> Non
         _wait_for(lambda: seen == [*expected_first, 12])
         atomically(lambda tx: tx.write(var, 25))
         _wait_for(lambda: seen == [*expected_first, 12, 25])
+
+
+def test_a_watcher_with_no_initial_fingerprint_waits_without_bound_for_its_first_value() -> None:
+    """STM.hs:132-136: with ``wInitial = Nothing`` the first read is ``atomically getA``.
+
+    GHC's ``atomically`` has no retry limit, so a reader that ``retry``-s (as
+    ``ledgerDbTaskWatcher``'s ``blockUntilJust`` does while its trigger is
+    ``Origin``, Background.hs:331-335) waits however many commits wake it.
+    Here 1,100 commits wake the first read, past ``atomically``'s default of
+    1000 attempts (KERN-1, the watcher's first read); then the value arrives
+    and is notified.
+    """
+    noise = TVar(0)
+    ready = TVar(None)
+    attempts = [0]
+    woke = threading.Event()
+    seen: list[int] = []
+
+    def reader(tx) -> int:
+        attempts[0] += 1
+        woke.set()
+        tx.read(noise)  # read, so a commit to it can never be a lost wake-up
+        value = tx.read(ready)
+        if value is None:
+            raise RetryTransaction
+        return value
+
+    watcher = Watcher(lambda a: a, None, seen.append, reader)
+    with with_registry() as registry:
+        fork_linked_watcher(registry, "watcher", watcher)
+        assert woke.wait(3.0)
+        for i in range(1, 1101):
+            woke.clear()
+            atomically(lambda tx, i=i: tx.write(noise, i))
+            assert woke.wait(3.0), f"no new attempt after commit {i} ({attempts[0]} attempts)"
+        assert attempts[0] > 1000 and seen == []
+        atomically(lambda tx: tx.write(ready, 5))
+        _wait_for(lambda: seen == [5])
 
 
 def test_watcher_allocate_finalizes_its_resource() -> None:

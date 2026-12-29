@@ -938,7 +938,7 @@ async def run_block_fetch_server(
     block_provider: BlockProvider,
     *,
     stop_event: asyncio.Event | None = None,
-) -> None:
+) -> bytes | None:
     """Run the server side of the block-fetch miniprotocol.
 
     Receives MsgRequestRange from the client, fetches blocks from the
@@ -956,6 +956,10 @@ async def run_block_fetch_server(
         Source of block data.
     stop_event : asyncio.Event | None
         If provided, the server exits when this event is set.
+
+    Returns the driver's trailing bytes (``runPeerWithLimits``'s ``Maybe bytes``,
+    :attr:`~vibe.core.protocols.runner.ProtocolRunner.trailing`), which the
+    mux pushes back to the channel's ingress queue when the run ends.
     """
     protocol = BlockFetchProtocol()
     codec = BlockFetchCodec()
@@ -972,7 +976,7 @@ async def run_block_fetch_server(
 
     while True:
         if stop_event is not None and stop_event.is_set():
-            return
+            return runner.trailing
 
         # In BFIdle, client has agency — wait for their message.
         msg = await runner.recv_message()
@@ -1053,11 +1057,11 @@ async def run_block_fetch_server(
 
         elif isinstance(msg, BfMsgClientDone):
             logger.debug("Block-fetch server: client sent Done")
-            return
+            return runner.trailing
 
         else:
             logger.warning(
                 "Block-fetch server: unexpected message %s",
                 type(msg).__name__,
             )
-            return
+            return runner.trailing

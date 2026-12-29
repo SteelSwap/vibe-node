@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from fractions import Fraction
 
-import pytest
-
 from vibe.cardano.consensus.epoch_boundary import StakeSnapshot
 from vibe.cardano.consensus.snap import (
     SnapShots,
@@ -197,47 +195,3 @@ def test_mark_pool_distr_skips_unregistered_creds_and_pools() -> None:
     assert set(pd.un_pool_distr) == {pid}
     assert pd.un_pool_distr[pid].individual_pool_stake == 1
     assert pd.pd_total_active_stake.un_non_zero.un_coin == 10
-
-
-@pytest.mark.asyncio
-async def test_rotation_records_the_next_epochs_exact_pool_distr() -> None:
-    """The mark taken at the boundary into epoch E is the nesPd of E + 1.
-
-    ``ssStakeMarkPoolDistr``, Conway NewEpoch.hs:178; no float is published.
-    """
-    from vibe.cardano.node.kernel import NodeKernel
-
-    kernel = NodeKernel(chain_db=None)
-    pid = b"\x01" * 28
-    cred = b"\xaa" * 28
-    kernel._delegation_state.pools[pid] = _FakePoolParams(pid, b"\x99" * 32)  # type: ignore[assignment]
-    kernel._delegation_state.delegations[cred] = pid
-    kernel._delegation_state.rewards[cred] = 0
-    kernel._cred_stakes[cred] = 1_000_000
-
-    await kernel.rotate_snapshots(1)
-    assert set(kernel._pool_distrs) == {2}
-    assert kernel._pool_distrs[2].un_pool_distr[pid].individual_pool_stake == 1
-    kernel._cred_stakes[b"\xbb" * 28] = 3_000_000
-    kernel._delegation_state.delegations[b"\xbb" * 28] = pid
-    kernel._delegation_state.rewards[b"\xbb" * 28] = 0
-    await kernel.rotate_snapshots(2)
-    # Epoch 1's entry is dropped, epoch 2's kept, epoch 3's added.
-    assert set(kernel._pool_distrs) == {2, 3}
-    assert kernel._pool_distrs[3].pd_total_active_stake.un_non_zero.un_coin == 4_000_000
-    assert kernel._snapshots_rotated_since_bootstrap == 2
-
-
-@pytest.mark.asyncio
-async def test_rotation_keeps_an_epoch_already_held() -> None:
-    """The epoch after the held NewEpochState is exact from it; the hook does not replace it."""
-    from vibe.cardano.ledger.core.base_types import unsafe_non_zero
-    from vibe.cardano.ledger.core.coin import Coin
-    from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
-    from vibe.cardano.node.kernel import NodeKernel
-
-    kernel = NodeKernel(chain_db=None)
-    held = PoolDistr({}, unsafe_non_zero(Coin(7)))
-    kernel._pool_distrs = {2: held}
-    await kernel.rotate_snapshots(1)
-    assert kernel._pool_distrs[2] is held

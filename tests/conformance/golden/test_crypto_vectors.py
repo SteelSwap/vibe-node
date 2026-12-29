@@ -26,10 +26,12 @@ each test ports the Haskell check that reads the same file.
   ``finalVerify``. ``blsGenerator`` (G2) is Plutus' ``compressed_generator``
   (plutus-core ``PlutusCore/Crypto/BLS12_381/G2.hs:203-205``). When m7.5.2b's
   core-types facade lands, these imports move to it.
-  ``blsDeserialize`` (uncompressed points, BLS12_381/Internal.hs:965-979) has
-  no pyblst binding and no 11.2.4 builtin uses it: the four uncompressed serde
-  cases raise ``NotImplementedError`` (registered in
-  ``tests/conformance/divergences/crypto.toml``; docs/specs/gap-analysis.md).
+  ``blsDeserialize`` (uncompressed points, BLS12_381/Internal.hs:965-979) is
+  no 11.2.4 builtin, so the four uncompressed serde cases call the fork's
+  pyblst directly: ``BlstP1Element.deserialize`` (96 bytes) and
+  ``BlstP2Element.deserialize`` (192 bytes), bound in the pyblst fork's PR #1
+  with blsDeserialize's semantics and built against blst v0.3.15 (6d960cd0),
+  the blst cardano-node 11.2.4 links (M7.5.5b).
 
 Every vector that vibe cannot pass is a strict xfail in
 ``tests/conformance/divergences/crypto.toml``.
@@ -45,6 +47,7 @@ from collections.abc import Callable
 import pytest
 from golden_support import BLS_CASES, VRF_CASES, require_file
 from uplc.ast import BuiltinByteString, BuiltInFun, BuiltInFunEvalMap, BuiltinInteger
+from uplc.crypto_libs import pyblst
 
 from vibe.cardano.crypto.vrf import (
     vrf_keypair_from_seed,
@@ -164,28 +167,40 @@ def _operations(raw: list[bytes]) -> None:
         assert _equal(group, neg_f(p), neg), f"{group} neg"
 
 
+def _blst_code(err: ValueError) -> str:
+    """The ``BLSTError`` in pyblst's ``ValueError("blst error Blst(<code>)")``."""
+    m = re.search(r"BLST_[A-Z_]+", str(err))
+    assert m, f"no blst error code in {err!r}"
+    return m[0]
+
+
 def _blst_error(group: str, raw: bytes) -> str:
     """The ``BLSTError`` ``blsUncompress`` returns, from pyblst's ``ValueError``."""
     with pytest.raises(ValueError) as err:
         _uncompress(group, raw)
-    m = re.search(r"BLST_[A-Z_]+", str(err.value))
-    assert m, f"no blst error code in {err.value!r}"
-    return m[0]
+    return _blst_code(err.value)
+
+
+_POINT_TYPES = {"G1": pyblst.BlstP1Element, "G2": pyblst.BlstP2Element}
 
 
 def _deserialize(group: str, raw: bytes) -> str:
-    """``blsDeserialize`` (Internal.hs:965-979): pyblst does not bind it."""
-    raise NotImplementedError(
-        f"pyblst has no uncompressed {group} decode (blsDeserialize, "
-        f"BLS12_381/Internal.hs:965-979) for a {len(raw)}-byte point"
-    )
+    """The ``BLSTError`` ``blsDeserialize`` returns (Internal.hs:965-979).
+
+    No 11.2.4 Plutus builtin decodes an uncompressed point, so this calls the
+    pyblst fork's ``deserialize`` (theeldermillenial/pyblst#1): a wrong length is
+    ``BLST_BAD_ENCODING``, a ``blst_p{1,2}_deserialize`` error comes back as is,
+    and a point outside the subgroup is ``BLST_POINT_NOT_IN_GROUP``.
+    """
+    with pytest.raises(ValueError) as err:
+        _POINT_TYPES[group].deserialize(raw)
+    return _blst_code(err.value)
 
 
 def _serde(raw: list[bytes]) -> None:
+    """``testVectorSerDe`` (cardano-crypto-class testlib/Test/Crypto/EllipticCurve.hs:312-364)."""
     g1_uncomp_off, g1_comp_off, g1_comp_out, g1_uncomp_out = raw[:4]
     g2_uncomp_off, g2_comp_off, g2_comp_out, g2_uncomp_out = raw[4:]
-    # Compressed cases first, so a regression there is an AssertionError (a
-    # real failure under the entry's raises = ["NotImplementedError"]).
     for group, data, code in (
         ("G1", g1_comp_out, "BLST_POINT_NOT_IN_GROUP"),
         ("G1", g1_comp_off, "BLST_POINT_NOT_ON_CURVE"),

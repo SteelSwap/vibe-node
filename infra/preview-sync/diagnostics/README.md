@@ -7,19 +7,22 @@ the epoch 1255→1256 boundary). They are committed for transparency: they
 show how the divergence was hunted, including dead ends. **They are not part
 of the node and are not maintained.**
 
-All scripts assume they run **inside the preview-sync vibe-node container**
-(paths such as `/data/praos_state.cache.json`, `/data/immutable`,
-`/mithril/db`). The image does not copy `infra/`, so pipe the script in on
-stdin, for example:
+All scripts assume they run **inside the preview-sync vibe-node container**.
+The image does not copy `infra/`, so pipe the script in on stdin. Both read a
+nonce cache file the pre-M7.6.9d node wrote (`praos_state.cache.json`), given
+as the first argument; the node writes no such file since the M7.6.9d ChainDB
+cutover (the nonces are the `ChainDepState` of the LedgerDB's ledger state), so
+they only read a cache left in an old database. For example:
 
 ```bash
 docker compose -f infra/preview-sync/docker-compose.preview-sync.yml \
-  exec -T vibe-node /app/.venv/bin/python - < infra/preview-sync/diagnostics/diagnose_live.py
+  exec -T vibe-node /app/.venv/bin/python - /data/praos_state.cache.json \
+  < infra/preview-sync/diagnostics/diagnose_live.py
 ```
 
 | Script | What it checks |
 |---|---|
-| `diagnose_live.py` | Dumps the persisted praos cache and its freeze-boundary slot, to see whether `candidate_nonce` stopped tracking `evolving_nonce`. |
+| `diagnose_live.py` | Dumps a persisted praos cache and its freeze-boundary slot, to see whether `candidate_nonce` stopped tracking `evolving_nonce`. |
 
 `diagnose_inspect_tvar.py`, `diagnose_praos_divergence.py` and
 `simulate_praos.py` were deleted at M7.2.7b: they could only read the

@@ -7,6 +7,10 @@
   python3 (3.10 or later), outside the containers.
 * :mod:`vibe.tools.devnet.killcheck`: the checker the harness runs inside the
   vibe-node image over the stopped node's volume, mounted read-only.
+* :mod:`vibe.tools.devnet.battery`: the runner of
+  ``infra/devnet/scripts/battery.sh`` (a TOML manifest of ordered steps on one
+  devnet: the env guard, voiding, the records). Standard library only, on the
+  devnet host's own python3 (3.11 or later, for tomllib).
 
 This ``__init__`` imports nothing.
 """

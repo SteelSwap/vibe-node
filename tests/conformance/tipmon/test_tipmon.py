@@ -632,7 +632,7 @@ def test_recorded_devnet_control_rounds():
     The Haskell tips come from ``cardano-cli query tip``. vibe-node's come from
     ``cardano-cli ping --mode tip``, which printed no tip in every round. vibe's
     chain-sync server answers ``MsgFindIntersect []`` with ``MsgIntersectFound``
-    at Origin (vibe/cardano/storage/chain_follower.py:101-103), where Haskell
+    at Origin (the pre-M7.6.9d chain follower, deleted since), where Haskell
     answers ``MsgIntersectNotFound``, and ping then ends without printing
     (Ping.hs:803-808). The monitor must report those rounds as failures.
     """

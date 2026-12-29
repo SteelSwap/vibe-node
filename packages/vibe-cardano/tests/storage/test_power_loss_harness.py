@@ -116,8 +116,8 @@ VIBE_WRITES = {
     "/data/db/immutable/chunks/chunk-000003.dat": "immutable-chunk",
     "/data/db/immutable/primary/chunk-000003.idx": None,
     "/data/db/volatile/blocks-0.dat": "volatile-block",
-    "/data/db/ledger-snapshots/ledgerdb-snapshot-9.arrow": "ledger-snapshot",
-    "/data/db/praos_state.cache.json.tmp": None,
+    "/data/db/ledger/1200/state": "ledger-snapshot",
+    "/data/db/ledger/1200/tables": "ledger-snapshot",
 }
 
 
@@ -180,8 +180,7 @@ def test_census_of_both_layouts(tmp_path: Path) -> None:
             {
                 "immutable/chunks/chunk-000000.dat": b"c",
                 "immutable/secondary/chunk-000000.idx": b"i",
-                "ledger-snapshots/ledgerdb-snapshot-1.arrow": b"a",
-                "praos_state.cache.json": b"{}",
+                "ledger/1200/state": b"a",
                 "something-else": b"",
             },
         )
@@ -190,7 +189,6 @@ def test_census_of_both_layouts(tmp_path: Path) -> None:
         "immutable-chunk",
         "immutable-secondary",
         "ledger-snapshot",
-        "praos-cache",
         "other",
     }
     assert classify("clean") == "clean-marker"

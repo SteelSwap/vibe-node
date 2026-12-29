@@ -1,0 +1,18 @@
+module = "m7.7.11"
+vnode = "VNODE-557"
+pr = [277]
+state = "merged"
+closes = ["NET-11"]
+summary = "The N2N tx-submission outbound, as a library. M7.7.11a (PR #277) ports txSubmissionOutbound (ouroboros-network f4bf3dd0 = 2.1.1.0, the version 11.2.4 links; TxSubmission/Outbound.hs:85-255) and its driver txSubmissionClientPeer (Protocol/TxSubmission2/Client.hs:85-109) in network/txsubmission/outbound.py, with Mempool.Simple in simple_mempool.py and the vibe-only TxSubmissionMempoolReaderSTM (mempoolGetSnapshot as an STM action) in mempool.py. It keeps the unacknowledged window and checks every request in Haskell's order (ProtocolErrorAckedTooManyTxids, RequestedTooManyTxids, RequestedNothing, RequestBlocking, RequestNonBlocking), applies 2.1.1.0's requested-index rule (DuplicateTxIds, RequestedUnavailableTx), looks txids up right to left as Haskell's foldr does, leaves removed transactions out of MsgReplyTxs, and waits on a blocking request in one STM transaction as timeoutWithControlMessage does, with Terminate answering MsgDone. Checked against Haskell: the six properties of Test.Ouroboros.Network.TxSubmission.Outbound transcribed with fixed seeds, and 643 cases that Haskell's own txSubmissionOutbound answered over Mempool.Simple in io-sim (a new pinned exporter image, vibe-node/txsubmission-outbound-traces:11.2.4-m7711a), where every answer, error, show argument, displayException text and wait agrees; a left-to-right lookup fails the replay. The M7.7.6 inbound's tests run against this port. NET-11 is closed in library form only: the node still relays no transactions, because the initiator bundle and the peer manager still run the stub loop of network/txsubmission_protocol.py, which announces nothing. Not verified. Pending: M7.7.11b (VNODE-722), the C2-train swap after M7.8.9 and M7.7.12c, which runs tx_submission_outbound over map_tx_submission_mempool_reader(txForgetValidated, get_mempool_reader(...)) with maxUnacknowledgedTxIds = 10 (consensus Network/NodeToNode.hs:336-347), gives the connection a TVar control message and deletes txsubmission_protocol.py; then the devnet checks: a transaction submitted to vibe in both Haskell mempools and in a block a Haskell node forged, 6 hours of load with no TxSubmissionProtocolError, and scenario s6 of the M7.0.12b battery (tx-submission both ways, with M7.7.6)."
+
+[[evidence]]
+label = "643 cases answered by Haskell's own txSubmissionOutbound (pinned txsubmission-outbound-traces image)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/network/txsubmission-outbound"
+
+[[evidence]]
+label = "replay of the 643 cases against network/txsubmission/outbound.py: every answer, error and wait"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/network/test_txsubmission_outbound_vectors.py"
+
+[[evidence]]
+label = "Haskell's six outbound properties, transcribed, and unit cases for every error, the check order and the wait"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/test_txsubmission_outbound.py"

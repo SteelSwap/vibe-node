@@ -73,7 +73,6 @@ The hard fork combinator (HFC), the era index, the extended ledger state and the
 | `consensus/hardfork/combinator/mempool.py` | `HardFork.Combinator.Mempool` | `HardForkApplyTxErr` (`FromEra` / `WrongEra`); the hard fork `LedgerSupportsMempool`, `TxLimits` and `HasTxId` (`HardForkLedgerSupportsMempool`, `HardForkValidatedGenTx`) over a per-era instance table (`era_ledger_supports_mempool`) | 3.13; 8.9a measures; 8.9c the rest |
 | `consensus/hardfork/combinator/inject_txs.py` | `HardFork.Combinator.InjectTxs` | `matchTx` (`match_tx`) and `rematchValidatedTxs` (`rematch_validated_txs`, `ReapplyTxs`/`ApplyTxs`), both decoding through the real `GenTx` codecs (`serialization.gentx.rematch_gentx`; an implementation module, not a contract) | 8.9a; codecs and `rematchValidatedTxs` 8.9c |
 | `consensus/ledger/extended.py` | `Ouroboros.Consensus.Ledger.Extended` | `ExtLedgerState` (ledger, header and Peras state), the four `ExtValidationError` constructors, `PerasState` placeholder, `TopLevelConfig`; codec encodes a list of 3 and decodes 2 or 3 | 3.13, 3.14 |
-| `consensus/ledger/header_replay.py` | `Storage.LedgerDB.API` (`initialize`, `replayStartingWith`), header half of `reapplyBlockLedgerResult` | the Mithril boot's `HeaderState`: newest usable ledger snapshot, ImmutableDB headers after it re-applied, legacy `PraosState` conversion; `NoUsableLedgerSnapshot`, `NonConwayHeaderInReplay` (interim, deleted by M7.6.9) | 3.14b |
 | `consensus/hardfork/cardano/protocol_params.py` | `Cardano.Node` (`CardanoProtocolParams`), cardano-node `Protocol/Cardano.hs` | hard fork triggers, `cardanoProtocolVersion` 11.6 (12.0 with experimental hard forks) | 3.7 |
 | `consensus/hardfork/cardano/node.py` | `Node.ProtocolInfo`, `protocolInfoCardano` | `ProtocolInfo` (config + genesis `ExtLedgerState`) | 3.16; `cardano_ledger_config` 3.12 |
 | `consensus/blockchain_time.py` | `Ouroboros.Consensus.BlockchainTime` | `SystemStart`, `RelativeTime`, `SlotLength`, `SystemTime`, `BlockchainTime`, `CurrentSlot` | 3.17a (implemented, see below); node wiring 3.17b |
@@ -106,7 +105,7 @@ Every era number in the node goes through `vibe.cardano.consensus.hardfork.carda
 |---|---|---|
 | `era_of_block_tag(tag)` → `(CardanoEra, is_ebb)` | `decodeDiskHfcBlock` (`Cardano/Node.hs:186-207`) | the legacy header and body decoders, block-fetch, nonce replay, Mithril import, ledger replay |
 | `era_index_of_block_tag(tag)` → `(index, is_ebb)` | the same, total over Dijkstra | the ChainDB chain-sync header wrapper, the ImmutableDB / VolatileDB disk adapter |
-| `block_tag_of_era(era, is_ebb=False)` | `encodeDiskHfcBlock` (`Cardano/Node.hs:159-184`) | the forge's block envelope, the Mithril boot's Conway header check (`consensus.ledger.header_replay`) |
+| `block_tag_of_era(era, is_ebb=False)` | `encodeDiskHfcBlock` (`Cardano/Node.hs:159-184`) | the forge's block envelope |
 | `era_of_index(index)` | `eraIndexToInt` over `CardanoEras` | chain-sync headers (`[index, tag24 header]`) |
 | `era_name(index)` / `ERA_NAMES` | `singleEraName` (`ByronHFC.hs:254-257`, `ShelleyHFC.hs:252-255`) | era-mismatch errors (`encodeEitherMismatch`, `Serialisation/Common.hs:534-563`) |
 
@@ -178,7 +177,7 @@ library: `hard_fork_blockchain_time` in `consensus/blockchain_time.py`,
 `real_header_in_future_check` in `consensus/in_future_check.py`, and
 `RunWithCachedSummary` in `consensus/hardfork/history/caching.py`. Part 3.17b
 wires the clock into the node (replacing `SlotClock` in `node/run.py`, the
-epoch arithmetic in `node/run.py`, `node/kernel.py` and `node/forge_loop.py`,
+epoch arithmetic in `node/run.py` and `node/forge_loop.py` (`node/kernel.py` was deleted at the M7.6.9d cutover),
 and `fixed_epoch_info` callers), deletes `consensus/slot_arithmetic.py`, and
 runs the devnet and preprod checks. Until 3.17b lands, nothing on the node's
 path calls this code.

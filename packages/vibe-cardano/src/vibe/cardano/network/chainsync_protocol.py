@@ -1055,7 +1055,7 @@ async def run_chain_sync_server(
     stop_event: asyncio.Event | None = None,
     idle_timeout: float | None = DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT,
     rnd: random.Random | None = None,
-) -> None:
+) -> bytes | None:
     """Run the server side of the N2N chain-sync protocol.
 
     Responds to client MsgFindIntersect and MsgRequestNext messages by
@@ -1097,6 +1097,10 @@ async def run_chain_sync_server(
     ``timeLimitsChainSync idleTimeout IsNotTrustable``, as consensus runs the
     server with ``runPeerWithLimitsRnd`` (ouroboros-consensus
     ``Network/NodeToNode.hs:875-880``).
+
+    Returns the driver's trailing bytes (``runPeerWithLimits``'s ``Maybe bytes``,
+    :attr:`~vibe.core.protocols.runner.ProtocolRunner.trailing`), which the
+    mux pushes back to the channel's ingress queue when the run ends.
     """
     protocol = ChainSyncProtocol()
     codec = ChainSyncCodec()
@@ -1116,7 +1120,7 @@ async def run_chain_sync_server(
 
     while True:
         if stop_event is not None and stop_event.is_set():
-            return
+            return runner.trailing
 
         # In StIdle, the client has agency — wait for their message.
         msg = await runner.recv_message()
@@ -1159,7 +1163,7 @@ async def run_chain_sync_server(
                     # Legacy path: poll chain_provider
                     while True:
                         if stop_event is not None and stop_event.is_set():
-                            return
+                            return runner.trailing
                         action, header, point, tip = await chain_provider.next_block(client_point)
                         if action != "await":
                             break
@@ -1171,7 +1175,7 @@ async def run_chain_sync_server(
 
         elif isinstance(msg, CsMsgDone):
             logger.debug("Chain-sync server: client sent Done")
-            return
+            return runner.trailing
 
         else:
             logger.warning(

@@ -74,8 +74,8 @@ flowchart LR
 | `consensus/byron/serialisation.py` (`block_matches_header`), `ledger/eras/byron/chain/block/validation.py`, `ledger/eras/byron/chain/merkle.py`, `ledger/eras/byron/signing.py` | `Byron.Ledger.Block` (`blockMatchesHeader`); cardano-ledger `Cardano.Chain.Block.Validation` (`validateHeaderMatchesBody`), `.Block.Proof`, `.UTxO.TxProof`, `.Common.Merkle`, `Cardano.Crypto.Signing.Tag`/`.Signature` (`verifySignatureRaw`) | m7.3.8d (`abobMatchesBody`, `recoverTxProof`, `recoverHashedBytes`, the Merkle root, sign tags, the measured `CC.verify` rules) |
 | `consensus/hardfork/combinator/basics.py` | `Ouroboros.Consensus.HardFork.Combinator.Basics` (`completeConsensusConfig'`, `completeLedgerConfig'`, `distribTopLevelConfig`) | m7.3.8b |
 | `consensus/forecast.py` | `Ouroboros.Consensus.Forecast`, `LedgerSupportsProtocol` (Praos instance) | m7.3.11a (`Forecast` and its bounds, `crossEraForecastBound`, `protocolLedgerView`, the view at the tip) |
-| `node/kernel.py` (`NodeKernel.ledger_view`, `set_ext_ledger_state`) | `Ouroboros.Consensus.NodeKernel.Forge.getLedgerView` | m7.3.11b (the live ledger view of the forge loop, on one held `ExtLedgerState`; interim D-I2 for later slots) |
-| `node/kernel.py` (`NodeKernel.leader_stake_unproven`), its call in `node/forge_loop.py` | none: a deliberate divergence from `getLedgerView` / `checkIsLeader` (the forge fails closed when its stake is not provably `nesPd`; [gap](../../specs/gaps/consensus.md#consensus-the-forge-fails-closed-when-its-leader-check-stake-is-not-the-ledgers)) | m7.3.16c (interim until C2, deleted with the genesis seed) |
+| ~~`node/kernel.py` (`NodeKernel.ledger_view`, `set_ext_ledger_state`)~~ `node/forge_loop.py` (`get_ledger_view`, `get_ticked_chain_dep_state`), `consensus/hardfork/combinator/ledger.py` (`ledger_view_forecast_at`) | `Ouroboros.Consensus.NodeKernel.Forge.getLedgerView`, `getTickedChainDepState`; the hard fork `ledgerViewForecastAt` | m7.3.11b (the live ledger view, on one held `ExtLedgerState`); since M7.6.9d the forecast of the forker's ledger state at `bcPrevPoint` ([gap](../../specs/gaps/consensus.md#consensus-the-forge-loops-ledger-view-is-the-forecast-from-the-ledger-state-at-bcprevpoint)) |
+| ~~`node/kernel.py` (`NodeKernel.leader_stake_unproven`), its call in `node/forge_loop.py`~~ | ~~none: a deliberate divergence from `getLedgerView` / `checkIsLeader`~~ | m7.3.16c; deleted in M7.6.9d with the genesis seed ([gap](../../specs/gaps/consensus.md#consensus-the-forge-fails-closed-when-its-leader-check-stake-is-not-the-ledgers), closed) |
 | `protocol/tpraos/api.py` | `Cardano.Protocol.TPraos.API` (`TPraosLedgerView`) | m7.3.11a |
 | `consensus/hardfork/cardano/node.py` (`protocol_info_cardano`, `mk_init_ext_ledger_state_cardano`, `seed_initial_stake_snapshots`) | `Ouroboros.Consensus.Cardano.Node` (`protocolInfoCardano`, `mkInitExtLedgerStateCardano`, `seedInitialStakeSnapshots`), `HardFork.Combinator.Embed.Nary.injectInitialExtLedgerState` | m7.3.16 (the genesis `ExtLedgerState` of an empty-DB start) |
 
@@ -405,58 +405,52 @@ as merged (wave X) until M7.3.13c runs.
 ## The Mithril boot from the snapshot's header state (m7.3.14b)
 
 A Mithril-restored database starts from the ledger snapshot's own
-`HeaderState`, not from a fold over every ImmutableDB header (CPH-10; the fold,
-`bootstrap_praos_nonce`, is deleted with its tests and the `diagnose_freeze.py`
-script). `consensus/ledger/header_replay.py` is the legacy boot's interim until
-the ChainDB cutover (M7.6.9) opens the LedgerDB:
+`HeaderState`, not from a fold over every ImmutableDB header (CPH-10). The
+fold, `bootstrap_praos_nonce`, is deleted with its tests
+(`tests/test_mithril_nonce.py`, `test_bootstrap_era_handling.py`) and the
+`diagnose_freeze.py` script.
 
-- **Which snapshot.** 6.4b's `initialize` runs `tryNewestFirst` over
-  `ledger/`: highest number first; a snapshot past the ImmutableDB tip
-  (`InitFailureTooRecent`), with no or a foreign `meta`, whose `state` does
-  not decode (a v2 snapshot of 11.3: `UnknownSnapshotEncodingVersion`), whose
-  `tables` CRC is wrong, or at `Origin` is skipped with a structured
-  `mithril.snapshot.invalid` warning, and the next is tried. A missing or
-  unreadable `state` or `tables` file stops the boot instead, as Haskell's
-  `withFile` throws `FsError` out of `initialize`. The start point is the
-  ledger state's tip (`getTip extLedgerSt`), the snapshot's `AnnTip` on any
-  snapshot Haskell wrote.
-- **No usable snapshot.** The node exits with `NoUsableLedgerSnapshot`, naming
-  each snapshot tried, newest first, and why. Haskell would replay from
-  genesis; vibe-node cannot replay Byron or TPraos, so this is a recorded gap.
-  Elder decided on 2026-12-26 that the node stops here; there is no switch to
-  start without a ledger view (Haskell 11.2.4 has none either).
-- **The replay.** The ImmutableDB headers after the snapshot's `AnnTip` are
-  re-applied with the ported hard fork `tick`/`reupdate`, so Praos's
-  `tickChainDepState` rotates once per `isNewEpoch`. The `EpochInfo` comes
-  from the snapshot's HFC telescope and transition, with the ledger tip moved
-  to each replayed block, never `slot // epoch_length` (BHFC-3). A snapshot
-  point the ImmutableDB lacks is Haskell's critical invariant violation, and a
-  non-Conway header fails closed (TPraos is M7.3.18).
-- **The legacy state.** The result is converted to the legacy `PraosState` the
-  live ChainDB runs (nonces only; `current_epoch` by `slot // epoch_length`,
-  wrong on preprod until M7.3.17b / M7.6.9). `PERSIST_VERSION` is 5, so a
-  Mithril database's v4 cache, which descends from the deleted fold, is
-  discarded. A database with no ledger snapshot (synced from genesis) never
-  ran the fold and has no other nonce source, so its v4 cache is kept.
-- **LIVE-8.** The reported `protocolVersion` is the snapshot ledger's
-  `cppProtocolVersion`.
+M7.3.14b was first built as an interim header-only replay for the legacy boot
+(`consensus/ledger/header_replay.py`, converted to the legacy `PraosState`).
+The ChainDB cutover (M7.6.9d) reached main first: the node now boots through
+`open_chain_db`, whose LedgerDB `initialize` loads the newest usable snapshot's
+`ExtLedgerState`, `HeaderState` included, and replays the ImmutableDB blocks
+after it, as Haskell's `openDB` does (Storage/LedgerDB/API.hs:532-707). So the
+interim module was deleted when M7.3.14b merged main, and its checks moved onto
+the node's ChainDB path:
 
-Evidence (`tests/node/test_boot_snapshot_header_state.py`, all offline Haskell
-data): booting `_legacy_async_init` from the devnet chain's db-analyser
-snapshots 0, 671, 1293 and 1812 re-applies 108, 57, 24 and 0 headers and
-reaches the `PraosState` db-analyser wrote at slot 1812, byte for byte, and
-its `AnnTip`. Three mutants miss those bytes: a tick that skips the rotation,
-a 400-slot `EpochInfo`, and a start one block before or after the `AnnTip`.
-Two synthetic checks cover what no Haskell vector here exercises: with a
-Byron-offset telescope (preprod's shape) the nonces rotate at the HFC's
-epoch boundaries (slots 1105 and 1604), where a 500-slot arithmetic
-`EpochInfo` rotates at 1023 and 1519; and a header two epochs after the last
-one rotates the nonces once, not once per epoch crossed (CPH-10).
-The failure cases are tested too: a v2 envelope, a missing `meta`, a bad CRC,
-a too-recent snapshot, a point the ImmutableDB lacks, and a Babbage header.
-On preview, the replay from a Haskell 11.2.4 snapshot at slot 89735034 over
-the ImmutableDB reaches the header state of a second Haskell snapshot at slot
-89771093 (an env-gated test, `VIBE_PREVIEW_AB_DIR`).
+- **Which snapshot.** `tryNewestFirst` (API.hs:586-639): highest number first;
+  a snapshot past the ImmutableDB tip (`InitFailureTooRecent`), with no or a
+  foreign `meta`, whose `state` does not decode (a v2 snapshot of 11.3:
+  `UnknownVersion 2`) or whose checksum is wrong is traced as
+  `InvalidSnapshot` and the next is tried. A missing `state` or `tables` file
+  stops the boot (`FsError`, as Haskell's `withFile` throws).
+- **No usable snapshot.** As in Haskell, `initFromGenesis` and a replay from
+  `Origin`. On a chain with Byron or TPraos-era blocks that replay stops at the
+  first one (no ported era ledger), so the node does not start; on the devnet
+  chain it reaches Haskell's tip. M7.3.14b's legacy `NoUsableLedgerSnapshot`
+  (Elder's decision of 2026-12-26) went with the legacy boot; see the gap entry
+  "with no usable ledger snapshot" in `docs/specs/gaps/consensus.md`.
+- **LIVE-8.** The protocol version is the loaded ledger's
+  `cppProtocolVersion`; there is no positional parse.
+
+Evidence (`packages/vibe-cardano/tests/node/test_boot_snapshot_header_state.py`,
+all offline Haskell data, through the node's `open_chain_db_internal`
+arguments): booting from the devnet chain's db-analyser snapshots 0, 671, 1293
+and 1812 replays 108, 57, 24 and 0 blocks and reaches the `PraosState`
+db-analyser wrote at slot 1812, byte for byte, and its `AnnTip`. Three mutants
+miss those bytes: a tick that skips the rotation, a 400-slot `EpochInfo`, and
+a start one block before or after the snapshot's tip. Two synthetic checks
+cover what no Haskell vector here exercises: with a Byron-offset telescope
+(preprod's shape) the nonces rotate at the HFC's epoch boundaries (slots 1105
+and 1604), where a 500-slot arithmetic `EpochInfo` rotates at 1023 and 1519;
+and a header two epochs after the last one rotates the nonces once, not once
+per epoch crossed (CPH-10). The failure cases are tested too: a v2 envelope, a
+missing `meta`, a bad checksum, a too-recent snapshot, only unusable snapshots
+(a replay from genesis), a point the ImmutableDB lacks, and a missing `state`
+or `tables` file. On preview, an env-gated test (`VIBE_PREVIEW_AB_DIR`) boots
+from a Haskell 11.2.4 snapshot and checks the header state of a second Haskell
+snapshot at the ImmutableDB tip.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
@@ -478,7 +472,7 @@ Work in the two consensus lanes that is known but held, as of 2026-12-24. Every 
 | 3.8b: the devnet check (crafted headers against a live 11.2.4 node: `UnexpectedBlockNo`, `UnexpectedSlotNo`, `UnexpectedPrevHash`, `HeaderSizeTooLarge`, `BlockSizeTooLarge`, the swapped body). Haskell's verdicts for crafted envelopes (`envelope_checks`, `verify_header_integrity`) agree on the e3 image pinned by PR #263. There is no crafted-header injector yet that serves such headers to a live node | no devnet, no injector | VNODE-645 (M7.3.8b), In Progress | a devnet run with the injector |
 | ~~3.8c: `block_matches_header` and `verify_block_integrity`~~ Done: merged in wave H (PR #266) | | VNODE-646 (M7.3.8c) | done |
 | 3.9b, the live-chain half: (a) every header of the last 3 or more preview and preprod epochs against `db-analyser --store-ledger` at the final slot (**preview done in wave R and the PV 11 preview tail in wave R2**, see below; preprod held); (b) the crafted mutations (truncated KES signature, foreign VRF output, OCert counter +2 and −1, KES period past `maxKESEvo`, unregistered VRF key) against a live 11.2.4 node, with the same `PraosValidationErr` constructor; (c) `docs/status/m7.3.9.toml`. Built on branch `m7.3.9b-praos-header-evidence` with Haskell-forged data that needs no ops: the replay harness (`vibe.tools.oracle.praos_header_replay`), run on a six-epoch Conway chain `db-synthesizer` forged from the pinned 11.2.4 binaries (`infra/devnet/scripts/praos_header_chain.py`). All 161 headers validate from `Origin` through the hard fork `tick`/`update`, every one of the seven db-analyser `HeaderState`s (one per epoch plus the final slot) is equal byte for byte, every ledger view equals the e4 oracle's `protocolLedgerView`, and ten mutation checks get their own constructor (`tests/conformance/consensus/test_praos_header_replay.py`). The 3.9 cleanup is done (`validate_ocert`, `OCertFailure`, `OCertError` deleted and retired; `test_praos_prtcl_forecast.py` deleted, its cases covered by `test_nonce.py` and the 3.3 preview replay; `slot_to_kes_period` and `test_header_mutation.py` were already gone) | (a) preview and its post-May-2026 (PV 11 / van Rossem) tail are done; preprod needs an ImmutableDB Elder provides; the harness takes it unchanged (`test_live_chain_last_epochs_replay_equals_db_analyser[preprod]` skips naming VNODE-683 until `VIBE_PREPROD_HEADER_REPLAY` names one). (b) needs a live node under the devnet lock. (c) waits for (a) and (b) | VNODE-683 (M7.3.9b), Backlog; (b) with the devnet lane M7.0.6 | (a) Elder provides the ImmutableDBs and runs db-analyser on the devnet host; (b) a devnet run; (c) after both |
-| 3.11b's held remainder. Built (branch `m7.3.11b-ledger-view-live`, VNODE-709): the kernel's `ledger_view` on one held `ExtLedgerState`, the Mithril boot feeding it, the exact `PoolDistr` of epoch e+1 (compared with Haskell's `ledgerViewForecastAt` and `protocolLedgerView` on the devnet snapshots) and the float-sigma cleanup. Held: (1) the future-branch slots of `test_ledger_view_forecast_vectors.py` (TICKF); (2) exactness from the second epoch after the held state (the boundary hook's input is the legacy stake copy); (3) the range exit of a ledger state that block application advances (decision D-I2, [gap](../../specs/gaps/consensus.md#consensus-the-forge-loops-ledger-view-comes-from-one-held-ledger-state)); (4) the chain-sync client's ledger view; (5) cross-era forecasts (the empty-DB feed is built by 3.16) | (1) M7.4.24; (2) M7.4.23a, M7.4.15b, per-block application; (3) M7.4.25 / M7.6.9; (4) M7.7.13; (5) M7.3.18 | (1) M7.4.24 (VNODE-581); (2) M7.4.23a, M7.4.15b, M7.4.25, M7.6.9 (VNODE-566); (3) M7.4.25, M7.6.9 (VNODE-566); (4) M7.7.13; (5) VNODE-585 | each owner lands |
+| 3.11b's held remainder. Built (branch `m7.3.11b-ledger-view-live`, VNODE-709): the kernel's `ledger_view` on one held `ExtLedgerState`, the Mithril boot feeding it, the exact `PoolDistr` of epoch e+1 (compared with Haskell's `ledgerViewForecastAt` and `protocolLedgerView` on the devnet snapshots) and the float-sigma cleanup. Held: (1) the future-branch slots of `test_ledger_view_forecast_vectors.py` (TICKF); (2) exactness from the second epoch after the held state (the boundary hook's input is the legacy stake copy); (3) the range exit of a ledger state that block application advances (decision D-I2, [gap](../../specs/gaps/consensus.md#consensus-the-forge-loops-ledger-view-is-the-forecast-from-the-ledger-state-at-bcprevpoint)); (4) the chain-sync client's ledger view; (5) cross-era forecasts (the empty-DB feed is built by 3.16) | (1) M7.4.24; (2) M7.4.23a, M7.4.15b, per-block application; (3) M7.4.25 / M7.6.9; (4) M7.7.13; (5) M7.3.18 | (1) M7.4.24 (VNODE-581); (2) M7.4.23a, M7.4.15b, M7.4.25, M7.6.9 (VNODE-566); (3) M7.4.25, M7.6.9 (VNODE-566); (4) M7.7.13; (5) VNODE-585 | each owner lands |
 | The KES agent client (`PraosCredentialsAgent`, `mkDynamicHotKey`), mlocked and explicitly erased KES key memory, and the erased key Haskell keeps when `updateKES` fails | NEW items, not part of the M7 repair; kept as gaps | VNODE-639, Backlog (low) | the planning pass for NEW items, or earlier if the Haskell node at claim time needs the agent |
 | CPH-14 and FORGE-5: the forge loop's KES-expiry exit and early forging | the hot key (3.10) is a library until the forge port calls it | VNODE-580 (M7.3.10) with M7.8.15 (VNODE-579) | 8.15 calls the hot key, and a devnet KES-period run |
 | The live node's switch to the new `PraosState`, and deleting the legacy nonce code (with `test_preview_epoch_1318_nonce_matches_haskell`, skipped) | after checkpoint C2 | VNODE-638, Backlog | C2 |
@@ -555,7 +549,7 @@ PV sub-totals of the 3.9b preview evidence: PV 10, wave R's 8,814 headers of epo
 |---|---|---|---|
 | ~~3.13b: `ExtLedgerState` tick-then-apply and its codec, as a library~~ Done: merged in wave H (PR #266) | | VNODE-680 (M7.3.13b) | done |
 | 3.13c: the devnet wrong-era block check | no devnet | no card yet (on VNODE-516) | the `m7.int.c2` rehearsal |
-| 3.14b's held remainder: the live comparison of a Mithril start with a Haskell 11.2.4 node's `query protocol-state` and `protocolVersion` on a fresh preview (and preprod) Mithril copy with no `volatile/` blocks. Built (branch `m7.3.14b-snapshot-header-state`): the boot from the snapshot `HeaderState`, its ImmutableDB header replay, the fold's deletion, LIVE-8, all checked against Haskell snapshots offline and on preview. The two EPOCH-10 xfails in `test_mithril_nes.py` are not 3.14's: they are to be re-owned to M7.4.19 with the `snapshot_codec` switch (milestones.md held row; `divergences/ledger-state.toml` still names the m7.3.14 branch until the ledger lane moves them). A preprod Haskell A/B snapshot pair for the env-gated replay test belongs to the same check (the Byron offset on real data) | needs the preview host's sync to finish, a fresh Mithril copy and a preprod download | VNODE-523 (M7.3.14) | the preview host's sync finishes |
+| 3.14b's held remainder: the live comparison of a Mithril start with a Haskell 11.2.4 node's `query protocol-state` and `protocolVersion` on a fresh preview (and preprod) Mithril copy with no `volatile/` blocks. Built (branch `m7.3.14b-snapshot-header-state`): the fold's deletion; since the M7.6.9d cutover the boot from the snapshot `HeaderState` is the LedgerDB's `initialize`, and 3.14b's checks (LIVE-8 included) run on it against Haskell snapshots offline and on preview. The two EPOCH-10 xfails in `test_mithril_nes.py` are not 3.14's: they are to be re-owned to M7.4.19 with the `snapshot_codec` switch (milestones.md held row; `divergences/ledger-state.toml` still names the m7.3.14 branch until the ledger lane moves them). A preprod Haskell A/B snapshot pair for the env-gated replay test belongs to the same check (the Byron offset on real data) | needs the preview host's sync to finish, a fresh Mithril copy and a preprod download | VNODE-523 (M7.3.14) | the preview host's sync finishes |
 | 3.15: the devnet checks (the `PraosState` at slot 0 against `cardano-cli query protocol-state`, the Babbage-to-Conway `NewEpochState` against the oracle dump after the devnet fork epoch), the golden `LedgerState_Byron` row, and the module's status file. Done offline: all 11 `translate_era` / `translate_chain_dep_state` rows agree byte for byte (frozen since M7.4.15a), the 5 `translate_era` diff counts agree, no translated state keeps an `UndecodedTerm`, and the 18 datum and script probes (`datum_memo_probes.json`) give Haskell's bytes or refusal offset | no devnet; the Byron row needs the Byron ledger codec (M7.4.27, DEFER-LOW) | VNODE-530 (M7.3.15), In Progress; devnet lane M7.0.6 with 3.16's capture | a devnet run with 3.16's capture; M7.4.27 for the Byron row |
 | 3.16's held remainder. Built (branch `m7.3.16-cardano-initial-state`, VNODE-540, closes BHFC-7): `protocol_info_cardano` and the genesis `ExtLedgerState` (Byron `genesisUtxo` for `nonAvvmBalances`, `injectInitialExtLedgerState`, the current era's `injectIntoTestState` including the pre-Conway ones, `seedInitialStakeSnapshots`), fed to the kernel on an empty database; the two `shelley_initialfunds_neg_coin` start-up xfails pass; equal to the Haskell devnet snapshot at slot 1349. 3.16b (VNODE-746, interim, Elder-approved): `run.py` seeds the legacy stake copy from `pInfoInitLedger` on an empty database, so epoch 2's sigma is Haskell's (rewards from epoch 3 held off with M7.4.23a / M7.4.15b / M7.4.25 / M7.6.9). 3.16c (VNODE-746, Elder's decision of 2026-12-26, deliberate divergence): the forge fails closed where its stake is not provably Haskell's (`NodeKernel.leader_stake_unproven`): it leads only in the held state's epoch and the next one (epochs 0 and 1 of a genesis start, the snapshot's two after a Mithril start), never on the legacy copy, and treats every other slot as not its own (one `forge.FailClosed` warning per epoch); the gate and the seed go together at C2. Held: (1) the 48 h devnet sync from slot 0 next to both Haskell nodes; (2) the `init_ext_ledger_state` oracle op (direct `pInfoInitLedger` check, skipped test); (3) AVVM balances (`makeRedeemAddress`); (4) Byron-from-genesis replay; (5) the `run.py` file order with 3.14b and 3.17b | (1) the devnet lane; (2) Elder's image order; (3) M7.4.27; (4) DEFER-LOW; (5) 3.14b and 3.17b merge main after 3.16 | (1) VNODE-540; (2) VNODE-540; (3) VNODE-584; (4) VNODE-584; (5) VNODE-523, VNODE-684 | each owner lands |
 | 3.17b: `SlotClock` and `SlotConfig` replaced by the HFC `BlockchainTime`, the epoch call sites swapped, `slot_arithmetic.py` deleted; moving `byronEraParams`/`shelleyEraParams` out of the live HFC test (VNODE-550 follow-up) | file order on `run.py`, `kernel.py` and `forge_loop.py` | VNODE-684 (M7.3.17b), Backlog | M7.3.14 and M7.3.16 merge |

@@ -30,6 +30,8 @@ from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from enum import IntEnum
 
+from vibe.core.resource_registry import masked
+
 __all__ = ["LockLevel", "LockOrderViolation", "held_levels", "ordered"]
 
 
@@ -56,7 +58,38 @@ def held_levels() -> tuple[LockLevel, ...]:
 
 @contextmanager
 def ordered(level: LockLevel, cm: AbstractContextManager[object]) -> Iterator[None]:
-    """Enter ``cm`` (a lock or lock context) at ``level``, checking the order first."""
+    """Enter ``cm`` (a lock or lock context) at ``level``, checking the order first.
+
+    L1 to L3 sections run masked (``mask_``, :func:`vibe.core.resource_registry.masked`):
+    the order check, the acquire, the bookkeeping, the body and the release.
+    A ``throwTo`` from the resource registry (a linked thread's failure, a
+    cancel) that arrives meanwhile is raised once the lock is released and
+    the level popped, so it can never leave the lock held or the level
+    recorded as held. Their bodies are short and never wait on I/O, and what
+    they guard cannot be cut in half in Haskell: ``StrictTVar``\\s updated
+    with ``atomically`` (``ldbPrevApplied``, ``ldbNextForkerKey``, the
+    ``LedgerDBEnv`` record, V2.hs:466-511), immutable tables the in-memory
+    handle closes over (``newInMemoryLedgerTablesHandle``,
+    V2/InMemory.hs:75-103), or the ``RAWLock`` ``ldbOpenHandlesLock``, whose
+    ``withReadAccess`` and ``withWriteAccess`` acquire and release masked
+    (``generalBracket``; the ``RAWLock`` package is not vendored). A wait
+    for a contended lock is not interruptible here; it lasts at most the
+    holder's section, which is masked too and so finishes
+    (``docs/specs/gaps/storage.md``, "LedgerDB lock sections run masked").
+
+    L0 is not masked: ChainSel's body awaits, and a mask held across an
+    ``await`` would mask every task of the event loop thread.
+    """
+    if level is LockLevel.L0_CHAIN_SEL:
+        with _held_at(level, cm):
+            yield
+        return
+    with masked(), _held_at(level, cm):
+        yield
+
+
+@contextmanager
+def _held_at(level: LockLevel, cm: AbstractContextManager[object]) -> Iterator[None]:
     stack: list[LockLevel] = getattr(_held, "stack", None) or []
     if stack and stack[-1] >= level:
         raise LockOrderViolation(f"taking {level.name} while holding {[s.name for s in stack]}")

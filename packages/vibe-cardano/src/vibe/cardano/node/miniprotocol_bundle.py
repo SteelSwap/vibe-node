@@ -114,8 +114,11 @@ async def launch_responder_bundle(
     chain-sync, block-fetch, tx-submission and peer sharing
     ``StartOnDemand``, keep-alive ``StartOnDemandAny`` (cardano-diffusion
     ``Cardano/Network/NodeToNode.hs:262-330``). Here every responder task
-    loops over :meth:`~vibe.core.multiplexer.MiniProtocolChannel.start`, the
-    run, and ``mark_idle`` after a clean return:
+    loops over
+    :meth:`~vibe.core.multiplexer.MiniProtocolChannel.run_mini_protocol`,
+    each run a job of the connection's mux (``miniProtocolJob`` in the mux's
+    ``withJobPool``, network-mux ``Network/Mux.hs:280-290, 321-396``), so
+    the mux owns the runs and cancels them when it stops or fails:
 
     * the run, and so its ``runPeerWithLimits`` time limits, begins only
       once the peer's first SDU for that protocol is queued (the mux
@@ -128,21 +131,26 @@ async def launch_responder_bundle(
       does inside the responder thread (ouroboros-consensus 88ae3dbc,
       ``Ouroboros/Consensus/Network/NodeToNode.hs:858-880``,
       ``bracketWithPrivateRegistry``), so an idle connection holds none;
-    * a run that returns cleanly (the peer sent ``MsgDone``) is started on
+    * a run that returns cleanly (the peer sent ``MsgDone``) has the bytes
+      its driver read past ``MsgDone`` pushed back to the channel's ingress
+      queue (``pushBackIngressQueue``, Mux.hs:390-393) and is started on
       demand again on the same channel (``Right ()``,
-      ``TrResponderRestarted``). An exception, a closed channel included,
-      propagates to :func:`run_miniprotocol`, which sets ``failed`` so the
-      connection is torn down, as Haskell's mux does on ``Left e``.
+      ``TrResponderRestarted``), so those bytes start the next run at once.
+      An exception fails the mux, which ends the connection, and reaches
+      :func:`run_miniprotocol` through the run's completion, which sets
+      ``failed`` too, as Haskell's mux does on ``Left e``.
 
     The channels must come from the connection's
     :class:`~vibe.core.multiplexer.Multiplexer`
     (:func:`~vibe.cardano.network.node_to_node.register_node_to_node_protocols`),
-    which gives them its shared on-demand state; a channel built on its own
-    starts only on its own data.
+    which gives them its shared on-demand state and job pool; a channel
+    built on its own starts only on its own data, and its runs fail only
+    their own completion.
 
     Args:
         channels: ``dict[int, MiniProtocolChannel]`` mapping protocol_id to channel.
-        chain_db: ChainDB instance (or None to skip chain-sync / block-fetch).
+        chain_db: The node's ported ChainDB (``vibe.cardano.storage.chain_db``),
+            or None to skip chain-sync and block-fetch.
         mempool: The node's mempool (``vibe.cardano.mempool.init.MempoolImpl``),
             or None to skip tx-submission. Building the server's reader and
             writer does not touch it.
@@ -166,14 +174,17 @@ async def launch_responder_bundle(
             ``timeLimitsKeepAlive`` (StClient 97 s).
 
     Returns:
-        List of created ``asyncio.Task`` objects.
+        The connection's responder tasks. The owner of the connection cancels
+        and awaits them when it tears the connection down
+        (``inbound_server.run_n2n_server``, ``PeerManager._disconnect_peer``),
+        as Haskell's mux waits for its mini-protocol threads.
     """
     # Lazy imports to avoid circular dependencies.
     from vibe.cardano.mempool.node_ledger import CardanoTxSubmissionInstances
     from vibe.cardano.network.blockfetch.codec import BLOCK_FETCH_N2N_ID
-    from vibe.cardano.network.blockfetch_protocol import run_block_fetch_server
+    from vibe.cardano.network.blockfetch_server import run_block_fetch_server
     from vibe.cardano.network.chainsync import CHAIN_SYNC_N2N_ID
-    from vibe.cardano.network.chainsync_protocol import run_chain_sync_server
+    from vibe.cardano.network.chainsync_server import run_chain_sync_headers_server
     from vibe.cardano.network.keepalive import KEEP_ALIVE_PROTOCOL_ID
     from vibe.cardano.network.keepalive_protocol import run_keep_alive_server
     from vibe.cardano.network.txsubmission.cardano_codec import cardano_codec_tx_submission2
@@ -190,20 +201,27 @@ async def launch_responder_bundle(
     async def _restarting(run_once: Any, name: str, num: int) -> None:
         """``runResponder`` and the restart loop of the inbound governor.
 
-        Each iteration waits for the mux's on-demand start of the channel of
-        mini-protocol ``num``
-        (``runMiniProtocolSTM``, Mux.hs:930-990), runs ``run_once()``, and
-        on a clean return marks the channel idle (Mux.hs:387) and starts it
-        again on demand (InboundGovernor.hs:466-470). An exception (a closed
-        channel, a protocol error) propagates to ``_safe``: Haskell's
-        ``Left e`` case, where the mux stops, so ``_safe`` fails the
-        connection.
+        Each iteration is one ``runResponder`` (InboundGovernor.hs:793-827):
+        ``runMiniProtocol`` on the responder direction of mini-protocol
+        ``num`` (:meth:`~vibe.core.multiplexer.MiniProtocolChannel.run_mini_protocol`),
+        whose job, in the mux's job pool, waits for the on-demand start,
+        runs ``run_once()`` and, on a clean return, marks the channel idle
+        and pushes the run's trailing bytes back to its ingress queue
+        (network-mux Mux.hs:366-393). ``run_once()`` returns those bytes,
+        ``runPeerWithLimits``'s ``Maybe bytes``. On ``Right ()`` the
+        responder is run again (InboundGovernor.hs:466-470), so bytes the
+        peer sent after ``MsgDone`` start the next run at once. An
+        exception (a closed channel, a protocol error) fails the mux and
+        reaches ``_safe`` through the completion: Haskell's ``Left e`` case,
+        so ``_safe`` fails the connection too.
         """
         channel = channels[num]
+
+        async def action(_channel: Any) -> tuple[None, bytes | None]:
+            return None, await run_once()
+
         while not stop_event.is_set():
-            await channel.start()
-            await run_once()
-            channel.mark_idle()
+            await channel.run_mini_protocol(action).wait()
             if stop_event.is_set():
                 return
             logger.debug("Responder %s: %s terminated cleanly, restarting", peer_info, name)
@@ -232,47 +250,38 @@ async def launch_responder_bundle(
         )
     )
 
-    # Chain-sync server (serve our headers to the peer).
-    # Each run gets its own follower, opened once the run has started on
-    # demand (aChainSyncServer's bracketWithPrivateRegistry, inside the
-    # responder thread) and closed when the run ends, so followers don't
-    # accumulate: each fork switch notifies ALL followers.
+    # Chain-sync server (serve our headers to the peer): ``aChainSyncServer``
+    # (ouroboros-consensus 88ae3dbc, Ouroboros/Consensus/Network/NodeToNode.hs:858-883)
+    # over the ported ChainDB. Each run opens its own header follower inside
+    # the run (bracketWithPrivateRegistry, inside the responder thread) and
+    # closes it however the run ends, so an idle connection holds none.
     if chain_db is not None:
-
-        async def _chain_sync_with_cleanup() -> None:
-            follower = chain_db.new_follower()
-            try:
-                await run_chain_sync_server(
-                    channels[CHAIN_SYNC_N2N_ID],
-                    follower=follower,
-                    stop_event=stop_event,
-                    idle_timeout=chain_sync_idle_timeout,
-                )
-            finally:
-                chain_db.close_follower(follower.id)
-                logger.debug("Closed follower %d for %s", follower.id, peer_info)
-
         tasks.append(
             asyncio.create_task(
                 _safe(
-                    _restarting(_chain_sync_with_cleanup, "chain-sync", CHAIN_SYNC_N2N_ID),
+                    _restarting(
+                        lambda: run_chain_sync_headers_server(
+                            chain_db,
+                            channels[CHAIN_SYNC_N2N_ID],
+                            idle_timeout=chain_sync_idle_timeout,
+                        ),
+                        "chain-sync",
+                        CHAIN_SYNC_N2N_ID,
+                    ),
                     "chain-sync",
                 ),
                 name=f"cs-server-{peer_info}",
             )
         )
 
-    # Block-fetch server (serve full blocks to the peer).
+    # Block-fetch server (serve full blocks to the peer): ``aBlockFetchServer``
+    # (NodeToNode.hs:918-933), ``blockFetchServer`` over ``ChainDB.stream``.
     if chain_db is not None:
         tasks.append(
             asyncio.create_task(
                 _safe(
                     _restarting(
-                        lambda: run_block_fetch_server(
-                            channels[BLOCK_FETCH_N2N_ID],
-                            block_provider=chain_db,
-                            stop_event=stop_event,
-                        ),
+                        lambda: run_block_fetch_server(chain_db, channels[BLOCK_FETCH_N2N_ID]),
                         "block-fetch",
                         BLOCK_FETCH_N2N_ID,
                     ),

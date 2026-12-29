@@ -23,9 +23,11 @@ part by part:
 
 The protocol version and the cost models are the snapshot's ``PParams``: a cost-model
 change is two snapshots, the protocol parameters before and after the change is
-enacted. Enacting it through governance (proposal, votes, ratification at the epoch
-boundary) needs keys the devnet snapshot was made without, so that path is held
-(``VNODE-571`` oracle-op spec).
+enacted (``cost_model_change_before``/``_after``). The same change enacted through
+governance on the live devnet (proposal, DRep votes, ratification and enactment at the
+epoch boundary, after a DRep- and SPO-voted hard fork to PV 11), with the scripts sent before and after, is
+:mod:`.test_cost_model_governance_live` (m7.5.8 PLU-9; the devnet run replaces the
+snapshot keys this module lacks).
 """
 
 from __future__ import annotations
@@ -383,13 +385,3 @@ def test_every_failure_kind_is_covered() -> None:
         "v2_spent_input_also_referenced_pv11",
     ):
         assert needed in names
-
-
-@pytest.mark.skip(
-    reason="VNODE-571: a cost-model ParameterChange enacted through governance needs the "
-    "devnet's DRep and committee keys and an op that crosses the epoch boundary after "
-    "applying transactions (oracle-op spec governance.enact); cost_model_change_before and "
-    "cost_model_change_after check both ends with two derived snapshots"
-)
-def test_cost_model_change_through_governance() -> None:
-    """Proposal, votes, enactment, then a script affordable only under the new cost model."""

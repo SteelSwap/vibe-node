@@ -61,8 +61,8 @@ other query (``QFNoTables``, ``QFLookupTables`` and the four top-level ones) is 
 Implementation module (plan module 8.12, parts b and c). The N2C listener
 runs it as the responder of mini-protocol 7 (``aStateQueryServer``, in
 :func:`vibe.cardano.node.inbound_server._n2c_responders`) when it has the
-node's ``TopLevelConfig`` and an M7 ChainDB; the node passes both at the
-ChainDB cutover (M7.6.9), and until then protocol 7 fails closed.
+node's ``TopLevelConfig`` and an M7 ChainDB; the node passes both since the
+ChainDB cutover (M7.6.9d, ``node/run.py`` ``_run_serve_thread``).
 """
 
 from __future__ import annotations

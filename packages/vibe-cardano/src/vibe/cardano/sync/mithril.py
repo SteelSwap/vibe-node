@@ -7,21 +7,27 @@ Haskell node's database (``immutable/``, ``volatile/``, ``ledger/``,
 ImmutableDB port (:mod:`vibe.cardano.storage.immutable_db`) reads its chunk,
 primary and secondary files as they are. Nothing is copied or re-encoded.
 
-What remains here is the state the legacy node derives from such a database
-at boot, each part owned by the system that deletes it:
+What remains here is the state the legacy node derived from such a database
+at boot. Since the M7.6.9d ChainDB cutover the node's boot reads none of it:
+``open_chain_db``'s LedgerDB ``initialize`` loads the newest usable ``ledger/``
+snapshot and replays the ImmutableDB from it, so the header state (the Praos
+nonces), stake and delegation all come from that one ``ExtLedgerState``. The
+readers stay for the legacy tools, each owned by the system that deletes it:
 
-* :func:`bootstrap_ext_ledger_state`: the newest usable ledger snapshot's
-  typed ``ExtLedgerState`` (``readExtLedgerState``, 3.14a's decoder), the
-  source of the ledger view (M7.3.11b), and its ``HeaderState`` replayed over
-  the ImmutableDB headers after it
-  (:mod:`vibe.cardano.consensus.ledger.header_replay`, M7.3.14b). Deleted by
-  M7.6.9 (Haskell's ``LedgerDB.openDB``).
 * :func:`bootstrap_protocol_params`, :func:`bootstrap_delegation_state`:
   positional reads of the Haskell ledger snapshot in ``ledger/<slot>/state``.
   Deleted by M7.4.26 / M7.6.4.
+* :func:`bootstrap_ext_ledger_state`: the snapshot's typed ``ExtLedgerState``
+  (``readExtLedgerState``, 3.14a's decoder), the source of the ledger view
+  (M7.3.11b) until the LedgerDB restores it (M7.6.4).
 * :func:`ensure_mithril_anchor` and the ``mithril_anchor.json`` marker: the
   slot ``sync/replay.py`` starts its ``cred_stakes`` replay after.
   TODO(chaindb-ledgerdb: delete with replay.py).
+
+The full-chain nonce fold (``bootstrap_praos_nonce``) that recomputed the
+Praos nonces over every ImmutableDB header is deleted (M7.3.14b): Haskell
+restores them with the ledger state (``LedgerDB.initialize``, ouroboros-consensus
+Storage/LedgerDB/API.hs:532-662).
 """
 
 from __future__ import annotations
@@ -51,15 +57,12 @@ logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Mithril anchor marker (VNODE-416 Step 0)
-# TODO(chaindb-ledgerdb: delete with replay.py)
 # ---------------------------------------------------------------------------
 #
 # Records (anchor_slot, anchor_hash, mithril_epoch): the ImmutableDB tip the
-# first boot on a Mithril-restored database found. ``run.py`` starts
-# ``replay_cred_stakes`` after it and replays to the current ImmutableDB tip,
-# applying cred_stake mutations on top of the Mithril-seeded ledger state.
-# Without the marker, run.py takes anchor_slot = tip_slot and replay is a
-# no-op. Haskell has no such file: LedgerDB.openDB replays from the ledger
+# first boot on a Mithril-restored database found. Its only reader, the
+# ``cred_stakes`` replay from the anchor, was deleted at the M7.6.9d ChainDB
+# cutover. Haskell has no such file: LedgerDB.openDB replays from the ledger
 # snapshot's point to the ImmutableDB tip (LedgerDB/API.hs, initialize).
 
 MITHRIL_ANCHOR_FILENAME = "mithril_anchor.json"
@@ -419,51 +422,53 @@ def bootstrap_delegation_state(
         return empty
 
 
-def bootstrap_ext_ledger_state(
-    snapshot_dir: Path, immutable_db: ImmutableDB[Any], params: Any
-) -> Any:
-    """The Mithril snapshot's ledger state and the ``HeaderState`` at the ImmutableDB tip.
+def bootstrap_ext_ledger_state(snapshot_dir: Path) -> Any:
+    """Read the ``ExtLedgerState`` of the Mithril snapshot's ledger snapshot.
 
-    ``LedgerDB.initialize``'s ``tryNewestFirst`` over ``<snapshot_dir>/ledger``:
-    the snapshots are tried highest number first (``defaultListSnapshots``, a
-    numeric order, not the names' lexicographic one); one past the ImmutableDB
-    tip (``InitFailureTooRecent``), with no or a foreign ``meta``, or whose
-    ``state`` does not decode (``decode_ext_ledger_state``, 3.14a; a v2
-    snapshot raises ``UnknownSnapshotEncodingVersion``) is skipped with a
-    structured warning, and the next is tried. The first that loads gives its
-    ``ExtLedgerState`` (the ledger view's source, M7.3.11b) and its
-    ``HeaderState`` with the ImmutableDB headers after its tip re-applied
-    (:func:`vibe.cardano.consensus.ledger.header_replay.boot_header_state`).
-    ``params`` is the node's ``CardanoProtocolParams``.
+    The snapshot to read is the one ``defaultListSnapshots`` lists first: the
+    highest ``<slot>[_<suffix>]`` number among the names that parse (a numeric
+    order, not the directory names' lexicographic one). Its ``state`` file is
+    decoded by ``decode_ext_ledger_state`` (``readExtLedgerState``, plan module
+    3.14a), so the node holds the snapshot's own ``NewEpochState``: ``nesPd``,
+    the stake snapshots and the protocol parameters the ledger view reads
+    (M7.3.11b). The ``tables`` file (the UTxO) is not read here. A snapshot
+    that does not decode ends the search (``None``): Haskell's ``initialize``
+    goes on to the next one (``tryNewestFirst``, LedgerDB/API.hs:559-637), which
+    vibe-node cannot follow while the legacy stake copy is read from its own
+    snapshot (held off in ``docs/development/milestones.md``, S1/S3/S5).
 
-    Haskell: ``initialize`` (ouroboros-consensus Storage/LedgerDB/API.hs:532-658:
-    ``tryNewestFirst`` :586-639, ``replayStartingWith`` :664-700);
-    ``defaultListSnapshots`` (Storage/LedgerDB/Snapshots.hs:318-323),
-    ``readExtLedgerState`` (Snapshots.hs:383-399).
+    Haskell: ``defaultListSnapshots`` (ouroboros-consensus
+    Storage/LedgerDB/Snapshots.hs:317-323) and ``readExtLedgerState``
+    (Snapshots.hs:400-414).
+
+    Args:
+        snapshot_dir: Root of the Mithril snapshot (contains ``ledger/``).
 
     Returns:
-        A :class:`~vibe.cardano.consensus.ledger.header_replay.SnapshotBoot`.
-
-    Raises:
-        NoUsableLedgerSnapshot: no snapshot is usable (Haskell replays from
-            genesis, which vibe-node cannot), or ``params`` is ``None``.
-        StreamCorruptedError: the snapshot's point is not in the ImmutableDB.
-        NonConwayHeaderInReplay: a header after the snapshot is not Conway's.
+        The ``CardanoExtLedgerState``, or ``None`` when there is no ledger
+        snapshot or it does not decode (logged): the node then holds no
+        ledger view and forges nothing.
     """
-    from vibe.cardano.consensus.hardfork.cardano.node import (
-        cardano_consensus_config,
-        cardano_ledger_config,
-    )
-    from vibe.cardano.consensus.ledger.header_replay import (
-        NoUsableLedgerSnapshot,
-        boot_header_state,
-    )
+    from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
+    from vibe.cardano.storage.ledger_db.snapshots import snapshot_from_path
 
-    if params is None:
-        raise NoUsableLedgerSnapshot((), why="the node has no Cardano protocol parameters")
-    return boot_header_state(
-        snapshot_dir / "ledger",
-        immutable_db,
-        cardano_consensus_config(params),
-        cardano_ledger_config(params),
-    )
+    ledger_dir = snapshot_dir / "ledger"
+    if not ledger_dir.is_dir():
+        logger.warning("No ledger directory in the Mithril snapshot: no ledger view")
+        return None
+    names = sorted(p.name for p in ledger_dir.iterdir())
+    parsed = [(ds, name) for name in names if (ds := snapshot_from_path(name)) is not None]
+    parsed.sort(key=lambda pair: -pair[0].ds_number)
+    for _ds, name in parsed:
+        state_file = ledger_dir / name / "state"
+        if not state_file.is_file():
+            continue
+        try:
+            ext = decode_ext_ledger_state(state_file.read_bytes())
+        except Exception as exc:
+            logger.warning("Could not decode the ledger snapshot %s: %s", name, exc)
+            return None
+        logger.info("Ledger state read from the Mithril ledger snapshot %s", name)
+        return ext
+    logger.warning("No ledger snapshot with a state file in the Mithril snapshot")
+    return None

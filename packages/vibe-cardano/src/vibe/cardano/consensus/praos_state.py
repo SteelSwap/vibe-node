@@ -28,12 +28,8 @@ from __future__ import annotations
 import hashlib
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 from vibe.cardano.crypto.vrf import vrf_nonce_value
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 __all__ = [
     "PraosState",
@@ -132,116 +128,6 @@ class PraosState:
 
     Haskell ref: ``Ouroboros.Consensus.Protocol.Praos.praosRandomnessStabilisationWindow``
     """
-
-    # Serialization version for praos_state.cache.json.
-    # Bump this whenever the algorithm changes in a way that invalidates
-    # previously persisted state (e.g. era-aware stability window).
-    #
-    # Version history:
-    #   1 — retired oracle format (an externally anchored nonce snapshot)
-    #   2 — retired pre-B-2 era-aware format, also oracle-derived
-    #   3 — B-2 Step 4: deterministic bootstrap-derived format, persisted as
-    #       praos_state.cache.json with ``source: 'computed'`` stamp. No
-    #       nonce oracle file is read at boot (RUN-14, M7.8.18a).
-    #   4 — Invalidates every v3 cache. v3 caches were produced by the
-    #       2026-06-02 bootstrap, whose nonce history diverged from Haskell
-    #       (VNODE-420: VRFKeyBadProof on 2026-06-03). The bootstrap is now
-    #       ERA-AWARE, see ``sync/mithril.py`` bootstrap_praos_nonce*
-    #       (deleted at M7.3.14b):
-    #       TPraos eras (era_tag <= 5) feed raw blake2b(vrf_output) into
-    #       ``_combine``; Praos eras (Babbage/Conway) feed
-    #       ``vrf_nonce_value``. (A short-lived uniform-hash variant gave the
-    #       wrong epoch-1254 nonce 2f59829e…; the era-aware path reproduces
-    #       Koios' 25f66abf….) Any v3 cache must be discarded on first boot.
-    #   5 — Invalidates the v4 caches of Mithril-restored databases
-    #       (M7.3.14b). Those descend from the full-chain nonce fold (deleted),
-    #       which ticked once per intermediate epoch where Haskell rotates once
-    #       per ``isNewEpoch`` (CPH-10); a Mithril boot now starts from the
-    #       ledger snapshot's HeaderState replayed over the ImmutableDB headers
-    #       after it. The fold never ran on any other database (one synced
-    #       from genesis), whose v4 cache came from ``LedgerSeq.extend`` alone
-    #       and has no other source: ``load(..., accept_v4=True)`` keeps it.
-    PERSIST_VERSION = 5
-
-    # B-2 Step 4: persisted cache filename. vibe computes this file itself;
-    # Haskell keeps the PraosState inside the LedgerDB's ExtLedgerState
-    # snapshots instead (M7.6.9 moves it there and deletes this file).
-    PERSIST_FILENAME = "praos_state.cache.json"
-
-    def save(self, path: Path) -> None:
-        """Persist praos state to a JSON cache file for restart recovery.
-
-        Writes the v3 format with a ``source: 'computed'`` metadata stamp
-        so future migrations can distinguish bootstrap-derived state from
-        the retired oracle-derived formats.
-        """
-        import json
-        from pathlib import Path as _Path
-
-        data = {
-            "version": PraosState.PERSIST_VERSION,
-            "source": "computed",
-            "epoch_nonce": self.epoch_nonce.hex(),
-            "evolving_nonce": self.evolving_nonce.hex(),
-            "candidate_nonce": self.candidate_nonce.hex(),
-            "lab_nonce": self.lab_nonce.hex(),
-            "last_epoch_block_nonce": self.last_epoch_block_nonce.hex(),
-            "current_epoch": self.current_epoch,
-            "epoch_length": self.epoch_length,
-            "security_param": self.security_param,
-            "active_slot_coeff": self.active_slot_coeff,
-            "randomness_stabilisation_window": self.randomness_stabilisation_window,
-        }
-        _Path(path).write_text(json.dumps(data))
-
-    @classmethod
-    def load(cls, path: Path, *, accept_v4: bool = False) -> PraosState | None:
-        """Restore praos state from a JSON cache file.
-
-        Returns ``None`` if the persisted version is older than the current
-        ``PERSIST_VERSION`` — callers should fall through to the deterministic
-        bootstrap path. ``accept_v4`` also loads a v4 file: the caller passes
-        it for a database that is not Mithril-restored, whose v4 cache never
-        came from the deleted nonce fold (see the version history). Raises ``ValueError`` only for structural corruption
-        (missing fields, wrong byte lengths) so that obviously-broken state
-        files surface a clear error instead of being silently ignored.
-
-        Blake2b is one-way, so a stale nonce cannot be patched forward; the
-        deterministic ImmutableDB bootstrap is now the single source of truth.
-        """
-        import json
-        from pathlib import Path as _Path
-
-        data = json.loads(_Path(path).read_text())
-        version = data.get("version")
-        if version != cls.PERSIST_VERSION and not (accept_v4 and version == 4):
-            # Older version — caller should discard and re-bootstrap.
-            return None
-        # Length invariants — protect against silently corrupt persisted bytes.
-        for field_name in (
-            "epoch_nonce",
-            "evolving_nonce",
-            "candidate_nonce",
-            "lab_nonce",
-            "last_epoch_block_nonce",
-        ):
-            v = bytes.fromhex(data[field_name])
-            if len(v) != 32:
-                raise ValueError(
-                    f"{cls.PERSIST_FILENAME}: {field_name} must be 32 bytes, got {len(v)}"
-                )
-        return cls(
-            epoch_nonce=bytes.fromhex(data["epoch_nonce"]),
-            evolving_nonce=bytes.fromhex(data["evolving_nonce"]),
-            candidate_nonce=bytes.fromhex(data["candidate_nonce"]),
-            lab_nonce=bytes.fromhex(data["lab_nonce"]),
-            last_epoch_block_nonce=bytes.fromhex(data["last_epoch_block_nonce"]),
-            current_epoch=data["current_epoch"],
-            epoch_length=data["epoch_length"],
-            security_param=data["security_param"],
-            active_slot_coeff=data["active_slot_coeff"],
-            randomness_stabilisation_window=data.get("randomness_stabilisation_window"),
-        )
 
 
 def _stability_window(
