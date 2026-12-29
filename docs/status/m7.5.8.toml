@@ -14,6 +14,10 @@ label = "ledger oracle (11.2.4): pparams.json cost models, 34 CBOR inputs at ver
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/golden/cost_models.oracle.jsonl"
 
 [[evidence]]
+label = "cardano-ledger-api golden queryCurrentPParams.cbor (the GetCurrentPParams result, cost models included) decodes and re-encodes byte for byte at versions 9-11"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/test_conway_pparams.py"
+
+[[evidence]]
 label = "m7.0.10b encode rows: cost_models re-encoding and updateCostModels precedence"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/golden/encode.oracle.jsonl"
 
