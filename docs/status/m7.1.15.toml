@@ -1,0 +1,26 @@
+module = "m7.1.15"
+vnode = "VNODE-561"
+state = "merged"
+pr = [280, 288, 308]
+closes = []
+summary = "Shelley to Babbage transactions decode as the 11.2.4 node decodes them, at each era's eraProtVerLow (Shelley 2, Allegra 3, Mary 4, Alonzo 5, Babbage 7), with MemoBytes parts and TxIds of the original bytes. 1.15a (wave K, #280, VNODE-721) built the era decoders (ledger/eras/{shelley,allegra,mary,alonzo,babbage}/tx.py: the pycardano fork's part decoders under each era's EraTxRules) and registered them as the GenTx registry's indices 1-5 and the eras' block TxPartDecoders. Against the pinned 11.2.4 oracle: pre_conway_tx.oracle.jsonl (per era about 160 probes, 1000 seeded mutations and the preview chunks' 2 Alonzo transactions, each asked as tx and as gentx), the fork's 1207 frozen pre-Conway verdicts (536 accepted with Haskell's TxId, 671 refused), 2398 matchTx rows (Babbage GenTxs applied to the Conway devnet ledger: 654 decode refusals, 1526 WrongEra, 218 matched to Conway) and the preview fixture's 432 Alonzo blocks. The full-history gate (wave R, #288) walked every Alonzo and Babbage block of a preview ImmutableDB (13,012 and 2,330,997 blocks, 4 and 4,820,144 transactions, 19,664,815 output checks) with 0 failures; every per-era counter and digest equals db-analyser 11.2.4's, and the e4 oracle gives the walk's TxId, era index and re-encoding for the 5,836 pre-Conway transactions of the sample. On the PV 11 tail DB (wave R2, #308; chunks 00000-30474) the pre-Conway rows are unchanged: the tail holds no pre-Conway block. Branch m7.1.12-m7.1.15-txid-freeze adds three parts. A CBOR TxOut in an Allegra, Mary or Alonzo ledger state now decodes (ledger_state_codec._dec_cbor_tx_out, the era's decCBOR as decShareCBOR falls back to it: ShelleyTxOut with a Mary value, AlonzoTxOut of 2 or 3 items), checked on the three LedgerState goldens and over the frozen corpus, where every output of an accepted transaction gives the transaction decoder's output and every output inside which Haskell failed is refused. The pre-Conway certificate field-level walk: eras/shelley/tx_cert.py ports DecCBOR (ShelleyTxCert era); over the fork's verdicts at versions 2 to 8 the 326 certificates of the 536 accepted transactions equal the fork's, and the 195 rows Haskell refuses inside key 4 fail at Haskell's offset, 186 with Haskell's text and 9 with the known credential invalidKey text-only gap. The mutation corpus is drawn by random.Random from each era's seed over the whole era tx.cbor goldens (the Hypothesis draw mixed in constants from the loaded modules), so a fresh process draws the frozen corpus, and pre_conway_tx.oracle.jsonl is re-frozen from it. Still owed (milestones, S1): Haskell's TxId for every one of the 4,820,148 pre-Conway preview transactions (the e7 block_txids freeze, with M7.1.12's, blocked on the preview ImmutableDB copy reaching a Linux runner); the preprod history, which adds Shelley, Allegra and Mary (Elder's preprod ImmutableDB); matchTx end to end for Shelley, Allegra, Mary and Alonzo GenTxs (an oracle apply_tx that takes those eras, VNODE-721)."
+
+[[evidence]]
+label = "the era decoders against the frozen oracle corpus, the fork's 1207 pre-Conway verdicts, the matchTx rows and the preview Alonzo blocks (1.15a); the reproducible mutation draw and the state TxOut walk over the corpus"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.1.12-m7.1.15-txid-freeze/packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py"
+
+[[evidence]]
+label = "the frozen corpus and its provenance record, written by python -m vibe.tools.oracle.pre_conway_tx_vectors"
+url = "https://github.com/SteelSwap/vibe-node/tree/m7.1.12-m7.1.15-txid-freeze/packages/vibe-cardano/tests/ledger/eras/golden"
+
+[[evidence]]
+label = "the preview full-history gate's pre-Conway rows against db-analyser 11.2.4 and the e4 sample (waves R and R2)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/serialization/preview-history"
+
+[[evidence]]
+label = "a CBOR TxOut in Allegra, Mary and Alonzo ledger states (the LedgerState goldens and the refusals)"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.1.12-m7.1.15-txid-freeze/packages/vibe-cardano/tests/ledger/test_ledger_state_golden.py"
+
+[[evidence]]
+label = "the pre-Conway certificate field-level walk over the fork's verdicts at versions 2 to 8"
+url = "https://github.com/SteelSwap/vibe-node/blob/m7.1.12-m7.1.15-txid-freeze/packages/vibe-cardano/tests/ledger/eras/test_pre_conway_certs.py"

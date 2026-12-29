@@ -75,7 +75,10 @@ APPLY_FILE = GOLDEN / "pre_conway_apply_tx.oracle.jsonl"
 #: line (the ``row`` fixture), so no xdist worker keeps the decoded files for the session.
 ROW_REFS = lazy_jsonl.index(ROWS_FILE, ("era", "group", "name", "case"))
 APPLY_REFS = lazy_jsonl.index(APPLY_FILE, ("n", "name"))
-PINNED_IMAGE = "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f"
+#: The amd64 e7 build (its decode op is e4's), which wrote the M7.1.15 re-freeze.
+PINNED_IMAGE = "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173"
+#: The arm64 e4 build, which wrote the preview history's pre-Conway sample (wave R).
+HISTORY_PINNED_IMAGE = "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f"
 ERAS = ("shelley", "allegra", "mary", "alonzo", "babbage")
 RULES: dict[str, EraTxRules] = {
     "shelley": shelley_tx.SHELLEY,
@@ -339,6 +342,82 @@ def test_the_mutation_corpus_has_both_verdicts() -> None:
         accepted = sum(r["haskell"]["tx"]["ok"] for r in mine)
         assert 50 < accepted < 900, (era, accepted)
         assert {r["base"] for r in mine} == set(range(len(_bases()[era])))
+
+
+#: The state codecs whose CBOR ``TxOut`` is the era's transaction-body output (M7.1.15).
+_STATE_TX_OUT_ERAS = ("shelley", "allegra", "mary", "alonzo")
+#: What the corpus walk below reached at the freeze: outputs of accepted rows, and refused
+#: rows whose Haskell failure lies inside one output of body key 1.
+STATE_TX_OUT_COUNTS = {"accepted_outputs": 2909, "refused_inside_an_output": 58}
+
+
+def _key1_outputs(raw: bytes) -> list[tuple[int, int]]:
+    """``(start, end)`` of each well-formed output of body key 1, or ``[]``."""
+    from vibe.cardano.testing.tx_walk import _items, _pairs, _skip, _uint
+
+    try:
+        parts, _ = _items(raw, 0)
+        for k, v in _pairs(raw, parts[0]):
+            if raw[k] >> 5 == 0 and _uint(raw, k) == 1:
+                outs, _ = _items(raw, v)
+                return [(o, _skip(raw, o)) for o in outs]
+    except AssertionError, IndexError, ValueError:
+        pass
+    return []
+
+
+def _state_tx_out(era: str, item: bytes) -> Any:
+    """``item`` as a UTxO value of the era's ledger state (``decShareCBOR``)."""
+    from vibe.cardano.ledger.core.tx_out import TxOutEra
+    from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
+
+    tx_out_era = TxOutEra(int(RULES[era].version))
+    return decode_full(
+        RULES[era].version, "TxOut", lambda d: nes_codec.dec_share_tx_out(d, tx_out_era), item
+    )
+
+
+def test_the_state_tx_out_decoder_is_the_body_outputs() -> None:
+    """A CBOR ``TxOut`` in a pre-Babbage ledger state is the era's body output (M7.1.15).
+
+    ``decShareCBOR`` of ``ShelleyTxOut`` (Shelley/TxOut.hs:165-177) and of ``AlonzoTxOut``
+    (Alonzo/TxOut.hs:415-424) fall back to ``decCBOR``, the decoder the era's body runs on
+    key 1 (Shelley/TxBody.hs:196, Allegra/TxBody.hs:200, Alonzo/TxBody.hs:474) at the
+    same version. Over the frozen Shelley to Alonzo rows: every output of a transaction
+    Haskell accepts decodes in ``ledger_state_codec.dec_share_tx_out`` to the output the
+    transaction decoder gives (``tx_out_from_wire``), and an output inside which
+    Haskell's decoder failed is refused there too.
+    """
+    from vibe.cardano.ledger.core.tx_out import TxOutEra, tx_out_from_wire
+
+    counts = dict.fromkeys(STATE_TX_OUT_COUNTS, 0)
+    bases = _bases()
+    for r in _rows():
+        if r["era"] not in _STATE_TX_OUT_ERAS:
+            continue
+        raw = vectors.row_bytes(r, bases if r["group"] == "mutation" else {})
+        spans = _key1_outputs(raw)
+        want = r["haskell"]["tx"]
+        tx_out_era = TxOutEra(int(RULES[r["era"]].version))
+        if want["ok"]:
+            tx = _decode(r["era"], raw)
+            wire = list(tx.body.tx_body.outputs)
+            assert len(wire) == len(spans), r["case"]
+            for (a, b), out in zip(spans, wire, strict=True):
+                assert _state_tx_out(r["era"], raw[a:b]) == tx_out_from_wire(out, tx_out_era)
+                counts["accepted_outputs"] += 1
+            continue
+        offset = want.get("offset")
+        if offset is None:
+            continue
+        inside = [(a, b) for a, b in spans if a < offset < b]
+        if not inside:
+            continue
+        ((a, b),) = inside
+        with pytest.raises(DecoderError):
+            _state_tx_out(r["era"], raw[a:b])
+        counts["refused_inside_an_output"] += 1
+    assert counts == STATE_TX_OUT_COUNTS, counts
 
 
 def test_the_fork_verdicts_agree() -> None:
@@ -840,7 +919,8 @@ def test_preview_pre_conway_oracle_rows_are_vibes() -> None:
 
     history_rows = _history_rows()
     history_meta = json.loads(vectors.HISTORY_META.read_text())
-    assert history_meta["oracle"]["image_id"] == PINNED_IMAGE and is_pinned(PINNED_IMAGE)
+    assert history_meta["oracle"]["image_id"] == HISTORY_PINNED_IMAGE
+    assert is_pinned(HISTORY_PINNED_IMAGE)
     assert history_meta["oracle"]["image"].endswith(":11.2.4-e4")
     assert history_meta["oracle"]["target"] == "cardano-node 11.2.4"
     sample = [json.loads(x) for x in SAMPLE.read_text().splitlines() if x]
