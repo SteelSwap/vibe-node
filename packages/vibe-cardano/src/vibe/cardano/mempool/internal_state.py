@@ -305,7 +305,7 @@ def chain_db_ledger_interface(
     sees a new tip at its next re-run (any ``TVar`` commit, or
     ``atomically``'s 1 s re-check), unless the switch calls
     ``vibe.core.stm.wake_retrying`` (``docs/specs/gaps/mempool.md``, "the
-    node's mempool does not follow the LedgerDB tip yet").
+    node's mempool sees a new LedgerDB tip at the watcher's next re-run").
     """
 
     def get_current_ledger_state(_tx: Transaction) -> MempoolLedgerDBView:

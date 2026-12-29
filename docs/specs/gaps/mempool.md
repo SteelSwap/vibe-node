@@ -304,7 +304,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Delta:** the mempool runs on plain threads (N2N, N2C and forge threads call it), and types its forker as `vibe.cardano.mempool.internal_state.MempoolForker`, a synchronous protocol with the two fields it uses (`roforker_close`, `roforker_read_tables`); `LedgerInterface.get_current_ledger_state` is an STM read like Haskell's. When M7.8.7a was written the LedgerDB contract was going to be `async`; since decision C2 (2026-12-22) vibe's LedgerDB (`vibe.cardano.storage.ledger_db.api.ReadOnlyForker`) is synchronous and thread-safe, so a LedgerDB read-only forker is a `MempoolForker` as it is.
 
-**Implications:** no bridge is needed. `chain_db_ledger_interface` (M7.8.7e, `chainDBLedgerInterface`, `Mempool/Impl/Common.hs:247-263`) hands the mempool the ChainDB's read-only forker at the exact tip read, seen through `ledger_state_read_only_forker`, or the `GetForkerError`. M7.8.7c opens the mempool in the node over an interim interface whose state has no tables and whose forker reads nothing (`vibe.cardano.mempool.node_ledger.InterimNodeLedger`; see "the node's mempool does not follow the LedgerDB tip yet") until the C2 cutover (M7.6.9). M7.8.7b and M7.8.7c bridge the other direction (TxSubmission's and the N2C servers' coroutines onto the mempool's threads).
+**Implications:** no bridge is needed. `chain_db_ledger_interface` (M7.8.7e, `chainDBLedgerInterface`, `Mempool/Impl/Common.hs:247-263`) hands the mempool the ChainDB's read-only forker at the exact tip read, seen through `ledger_state_read_only_forker`, or the `GetForkerError`. M7.8.7c opens the mempool in the node over an interim interface whose state has no tables and whose forker reads nothing (`vibe.cardano.mempool.node_ledger.InterimNodeLedger`; see "the node's mempool sees a new LedgerDB tip at the watcher's next re-run") until the C2 cutover (M7.6.9). M7.8.7b and M7.8.7c bridge the other direction (TxSubmission's and the N2C servers' coroutines onto the mempool's threads).
 
 **Status:** kept, documented here: the mempool is synchronous like the LedgerDB; the forker bridge it once needed went away with decision C2 (checked in M7.8.7e over a real V2 LedgerDB).
 
@@ -374,7 +374,7 @@ In the node (M7.8.7c) the registry is the connection's own: the responder bundle
 
 ---
 
-## Mempool — the M7 mempool fails closed in the node until the C2 swap, and per tx for unported rules
+## Mempool — the node's mempool refuses per tx where the ledger cannot judge
 
 **Spec reference:** none. Haskell: `Ouroboros/Consensus/Mempool/Update.hs:322-454` (`pureTryAddTx` validates every tx with the block's `applyTx`); `NodeKernel.hs:499-506` (`initNodeKernel` opens the mempool over `chainDBLedgerInterface` and `configLedger`).
 
@@ -384,26 +384,15 @@ In the node (M7.8.7c) the registry is the connection's own: the responder bundle
 
 **Haskell does:** every tx is validated by the Cardano `LedgerSupportsMempool` instance: the HFC over the Shelley-based eras.
 
-**Delta:** there are two parts.
+**Delta:** since M7.8.9 (the mempool cutover) the node opens its mempool as `initNodeKernel` does: `open_node_mempool(registry, chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES, <ChainDB>), <HFC LedgerConfig>)` in `vibe.cardano.node.run`. `CardanoMempoolInstances` (M7.8.9d) runs the HFC instance (8.9c) and the Conway era entry (8.9b) with the HFC tick and the UTxO tables, so a Conway transaction gets Haskell's verdict.
 
-*In the node, until the C2 swap.* Elder Millenial decided (2026-12-25) that when the node wiring (M7.8.7c) opens the M7 mempool in the node, it **fails closed**. This replaces the rework plan's rule that the node rejects nothing before the validation cutover (rework plan, "Until the validation cutover, `main` keeps today's behaviour").
+A transaction is still refused with the vibe-only `MempoolFailClosed` when the ledger cannot judge it:
 
-- M7.8.7c built it as `vibe.cardano.mempool.node_ledger.FailClosedCardanoMempool`. Its `txMeasurePhase1`, the first step of `addTx` (`Update.hs:209-217`), rejects every tx with the vibe-only `MempoolFailClosed`.
-- So N2N (`mempoolAddTxs`) and N2C (`addLocalTxs`) both get `MempoolTxRejected`, and the mempool state is never touched.
-- The node's run still opens this mempool: `open_node_mempool(registry, protocol_params)`, the interim arm.
-
-*In the library, Haskell's verdicts.* Since M7.8.9b, 8.9c and 8.9d the library gives Haskell's verdicts:
-
-- M7.8.9d (VNODE-755) built `CardanoMempoolInstances` over the HFC instance (8.9c) and the Conway era entry (8.9b), with the HFC tick and the UTxO tables.
-- `open_node_mempool(registry, <LedgerInterface>, <HFC LedgerConfig>)` opens the mempool over them. Its capacity is `blockCapacityTxMeasure` of the ticked ledger (MEMP-6).
-- The C2 cutover (M7.6.9) swaps the node's run to that arm, with `chain_db_ledger_interface`, and deletes the fail-closed symbols listed in `c2_cutover_manifest.toml`.
-
-*Per tx, for rules that are not ported.* After the swap, a transaction is still refused with `MempoolFailClosed` when the ledger cannot judge it:
-
-- a Plutus script, before phase-2 evaluation (M7.4.9b);
+- a rule that is not ported (the arm stays for any; Plutus scripts were one until M7.4.9b);
 - a pre-Conway Shelley-based era (DEFER-LOW);
 - Byron (`ByronBlockNotSupported`);
-- Dijkstra (`UnsupportedEra`, the upgrade track).
+- Dijkstra (`UnsupportedEra`, the upgrade track);
+- any transaction while the LedgerDB tip is in an era vibe cannot tick (the next entry).
 
 How the refusal stays a refusal:
 
@@ -411,34 +400,54 @@ How the refusal stays a refusal:
 - An era dispatch that raises `NotImplementedError` becomes a `MempoolFailClosed` naming the owner.
 - None of these is accepted, and none gets a made-up ledger error.
 
+*History.* From M7.8.7c (VNODE-551, Elder's decision of 2026-12-25) to M7.8.9 the node opened the M7 mempool over an interim ledger with `FailClosedCardanoMempool`, which refused every tx in `txMeasurePhase1`: the node accepted no transaction over N2N or N2C, where Haskell accepts the valid ones. M7.8.9 deleted that arm (`NodeMempoolLedgerState`, `InterimNodeLedger`, `FailClosedCardanoMempool`, `interim_capacity_unit`) and the pre-M7 `mempool/validator.py`. Tests that need a mempool at a fixed tip with no ledger state use the stand-in in `vibe.cardano.testing.fakes.mempool_ledger`, never the node.
+
 **Implications:**
 
-*Until C2.* The node accepts no transaction over N2N or N2C, where Haskell accepts the valid ones (the m7.0.10b `control_valid` submission, which 11.2.4 accepted, is rejected). This is a known, temporary tx-validity disagreement, chosen over accepting txs that Haskell rejects.
+- N2N peers are not disconnected for a refusal: the V1 inbound only traces rejections (`Inbound/V1.hs:314-329`).
+- Over N2C the refusal is never put on the wire (m7.8.10b). The node cannot state Haskell's answer for a tx it has not validated. So the LocalTxSubmission reject encoder raises `MempoolFailClosedNoReply` for `MempoolFailClosed`, wrapped or not. The run ends with no reply, and the mux closes the connection, as for a `GenTx` that does not decode. Elder decided this (2026-12-26), per transaction, over a vibe-only `MsgRejectTx` reason.
+- Every other transaction gets `MsgAcceptTx`, or `MsgRejectTx` with Haskell's bytes, encoded at the agreed block version (`NodeToClient.hs:209-213, 242`).
 
-- N2N peers are not disconnected for it: the V1 inbound only traces rejections (`Inbound/V1.hs:314-329`).
-- Over N2C the refusal is never put on the wire (m7.8.10b). The node cannot state Haskell's answer for a tx it has not validated. So the LocalTxSubmission reject encoder raises `MempoolFailClosedNoReply` for `MempoolFailClosed`, wrapped or not. The run ends with no reply, and the mux closes the connection, as for a `GenTx` that does not decode.
-- No vibe-only reject bytes reach a client: no text, and no `MempoolFailClosed` encoding. Elder decided this (2026-12-26), as built, over a vibe-only `MsgRejectTx` reason.
+*Evidence:*
 
-*After C2.*
-
-- For Conway transactions without Plutus scripts, the node's mempool gives Haskell's verdicts: `MsgAcceptTx`, or `MsgRejectTx` with Haskell's bytes.
-- `MempoolFailClosedNoReply` remains only for the per-tx cases above.
-
-*Evidence* (`tests/conformance/differential/tx/test_cardano_mempool.py` and `test_tx_differential.py`):
-
-- The gate corpus through `MempoolImpl` at PV 10 and PV 11: all 7916 decodable non-Plutus cases per PV give Haskell's stage, TxId and bytes. The 430 Plutus cases per PV fail closed.
-- The tx differential's mempool and N2C sinks agree on all 39 kinds: 278 accepted and 491 rejected byte for byte, plus 175 connection closes.
-- Revalidation after a tip change keeps and drops the same transactions as Haskell (203 and 15), with the same bytes.
+- `packages/vibe-cardano/tests/network/n2c/test_local_tx_submission_live.py`: the node's ChainDB, with its LedgerDB at the state a live 11.2.4 node held (slot 1358), and the node's `open_node_mempool` call. All 12 frames that node received (`n2c_submit.jsonl`) get its answers byte for byte, in its order: `MsgAcceptTx` for `control_valid`, its two `MsgRejectTx` and its nine closes; the mempool after each is the node's (1 tx, 204 bytes, slot 1359 at the end). The same over the N2C socket on V23 connections (`test_n2c_server_cutover.py`).
+- The gate corpus through `MempoolImpl` at PV 10 and PV 11: every decodable case gives Haskell's stage, TxId and bytes (`tests/conformance/differential/tx/test_cardano_mempool.py`); the tx differential's mempool and N2C sinks agree on all kinds (`test_tx_differential.py`).
+- Revalidation through the node's wiring keeps and drops the same transactions as Haskell (203 and 15), with the same bytes (`test_node_wiring_revalidates_on_a_new_tip`).
 
 No block or tip behaviour changes.
 
-**Status:** fail-closed node wiring implemented in M7.8.7c (VNODE-551, decided by Elder 2026-12-25). The library instance is done in M7.8.9d (VNODE-755). The node's run swaps at C2 (M7.6.9, VNODE-566). The per-tx refusal ends per owner: M7.4.9b for Plutus; DEFER-LOW for pre-Conway; the upgrade track for Dijkstra.
+**Status:** the node's run is swapped in M7.8.9 (VNODE-573, branch `m7.8.9-mempool-cutover`, C2 train). The per-tx refusal ends per owner: DEFER-LOW for pre-Conway; the upgrade track for Dijkstra; any newly found unported rule names its own owner.
 
 **Discovered during:** M7.8.7b (TxSubmission reader and writer)
 
 ---
 
-## Mempool — the node's mempool does not follow the LedgerDB tip yet
+## Mempool — a tip in an era vibe cannot tick
+
+**Spec reference:** none. Haskell: `Ouroboros/Consensus/Mempool/Impl/Common.hs:338-357` (`tickLedgerState`: the HFC `applyChainTick` of the LedgerDB tip to the next slot); `Mempool/Capacity.hs:64-90` (`computeMempoolCapacity` from `blockCapacityTxMeasure` of the ticked state); `Mempool/Init.hs:54-82` (`forkSyncStateOnTipPointChange`, a linked thread that syncs on every tip change); `Mempool/Update.hs:530-692` (`implSyncWithLedger`).
+
+**Era:** Byron, Shelley to Babbage
+
+**Spec says:** nothing.
+
+**Haskell does:** the mempool opens, ticks and syncs at a tip in any era, and validates each transaction with that era's rules (or `matchTx` rejects it with the era mismatch).
+
+**Delta:** vibe's Byron and Shelley-to-Babbage era ledgers are DEFER-LOW: their tick raises (`NotImplementedError`, Byron `ByronBlockNotSupported`), and so does their `blockCapacityTxMeasure`. Without a guard, opening the node's mempool at a fresh database's genesis on preview, preprod or mainnet (an Alonzo, Shelley or Byron tip) would raise, and so would the linked sync watcher at every tip until Conway, taking the node down. Since M7.8.9 `CardanoMempoolInstances.apply_chain_tick` catches a tick that raises `NotImplementedError` or `UnsupportedEra` when the tip's era is before Conway, and returns the vibe-only `UnjudgedEraTickedState` instead:
+
+- its tip is the unticked state's, its slot the next one, so the mempool's `snapshotSlotNo` is Haskell's;
+- every transaction is refused per tx with `MempoolFailClosed` (so no N2C reply, above); `reapplyTxs` drops every held tx with the same refusal;
+- its capacity is one byte in the first dimension (two with `NoMempoolCapacityBytesOverride`), so `computeMempoolCapacity` with an override does not divide by zero, and nothing in vibe's protocol parameters is read where the era is not ported;
+- a Conway tick that raises still raises, as Haskell's would fail its watcher.
+
+**Implications:** while the node's LedgerDB tip is before Conway, it accepts no transaction where Haskell judges every one. The mempool is empty then, so no block vibe forges, and no tip choice, depends on it. `MsgReplyGetSizes` reports a capacity of 2 bytes where Haskell reports twice the era's block size. A known, temporary tx-validity disagreement, chosen over a crash or a wrong verdict; Elder's ruling on the guard is pending (milestones, M7.8.9 cutover table). Evidence: `packages/vibe-cardano/tests/mempool/test_mempool_unjudged_era.py` (the official preview configuration's genesis tip through the node's `openChainDB`).
+
+**Status:** guard implemented in M7.8.9 (VNODE-573). Ends when the pre-Conway ticks and capacities are ported (DEFER-LOW, S4).
+
+**Discovered during:** M7.8.9 (mempool cutover; the M7.8.9d wave Q review named the risk)
+
+---
+
+## Mempool — the node's mempool sees a new LedgerDB tip at the watcher's next re-run
 
 **Spec reference:** none. Haskell: `Ouroboros/Consensus/Mempool/Init.hs:52-82` (`forkSyncStateOnTipPointChange` watches `ledgerTipPoint . mldViewState` of `getCurrentLedgerState`); `Mempool/Impl/Common.hs:247-263` (`chainDBLedgerInterface`: `ChainDB.getCurrentLedger`, the LedgerDB tip, and a forker at `SpecificPoint` of its tip); `Common.hs:338-357` (the slot is `succ` of the tip slot); `NodeKernel.hs:499-506` (`initNodeKernel` opens the mempool with it).
 
@@ -448,27 +457,13 @@ No block or tip behaviour changes.
 
 **Haskell does:** the mempool syncs on every LedgerDB tip change; its slot, the one LocalTxMonitor's `MsgAcquired` reports, is the tip's slot plus one (1359 for a tip at 1358 in the m7.0.10b run).
 
-**Delta:** M7.8.7c opens the mempool in the node with the sync watcher forked as a linked watcher of the node's registry, as `openMempool` does, but over an interim ledger interface (`vibe.cardano.mempool.node_ledger.InterimNodeLedger`): a `TVar` that nothing in the node writes, so the watcher syncs once, at `Origin`, and the slot stays `minimumPossibleSlotNo` (0). The legacy ChainDB's tip is not followed on purpose: it is not the Haskell LedgerDB tip. The watcher itself is checked over a test-driven `TVar` (`test_watcher_follows_the_ledger_tip`: slot = tip slot + 1, `TraceMempoolSynced`, `TraceMempoolSyncNotNeeded`).
+**Delta:** since M7.8.9 the node's mempool runs over `chain_db_ledger_interface` (M7.8.7e, `chainDBLedgerInterface`) on the M7 ChainDB: it ticks to the tip's slot plus one, takes its capacity from the ticked tip, and its linked sync watcher revalidates on a tip change (`test_node_wiring_revalidates_on_a_new_tip`; over a real M7 ChainDB, `packages/vibe-cardano/tests/mempool/test_mempool_chain_db_ledger.py`). From M7.8.7c to M7.8.9 the node ran it over an interim `TVar` that nothing wrote, so its slot stayed 0 and its capacity came from the configured protocol parameters.
 
-M7.8.7e ports `chainDBLedgerInterface` as a library, `vibe.cardano.mempool.internal_state.chain_db_ledger_interface`, over the M7 ChainDB record (`get_current_ledger`, `open_read_only_forker_at_point`). Over a real M7 ChainDB it gives the slot after the tip, the tip's hash, a forker at the tip's point swapped in by each sync, the removal of the txs a block invalidates and the retry when the tip moves before the forker opens (`packages/vibe-cardano/tests/mempool/test_mempool_chain_db_ledger.py`). The node does not run it yet: it goes live at the C2 cutover, M7.6.9, which opens the node's mempool with `open_node_mempool(chain_db_ledger_interface(<M7 ChainDB>), <the Cardano instances of 8.9d>)` and deletes the interim symbols listed in the `[[symbol]]` entry for `vibe.cardano.mempool.node_ledger` of `packages/vibe-cardano/tests/storage/chain_db/c2_cutover_manifest.toml`.
+One difference remains: Haskell's `getCurrentLedger` is a `TVar` read, so the watcher's `retry` wakes when chain selection switches the tip. vibe's LedgerDB publishes its tip in a lock-guarded cell outside `vibe.core.stm`, so the read is not in the watcher transaction's read set and a waiting watcher sees the new tip at its next re-run: any `TVar` commit, or `atomically`'s 1 s re-check.
 
-One residual difference in the library: Haskell's `getCurrentLedger` is a `TVar` read, so the watcher's `retry` wakes when chain selection switches the tip. vibe's LedgerDB publishes its tip in a lock-guarded cell outside `vibe.core.stm`, so the read is not in the watcher transaction's read set and a waiting watcher sees the new tip at its next re-run: any `TVar` commit, or `atomically`'s 1 s re-check. No block, tx or tip verdict depends on it: Haskell's watcher runs asynchronously too, so a mempool lags the tip by one sync there as well, and an add is validated against the mempool's own state either way. A `vibe.core.stm.wake_retrying` call after ChainSel's switch would close the gap; it is held off in the milestones (owner M7.6.9).
+**Implications:** no block, tx or tip verdict depends on it: Haskell's watcher runs asynchronously too, so a mempool lags the tip by one sync there as well, and an add is validated against the mempool's own state either way. For up to a second after a block, `MsgAcquired` may report the previous tip's slot plus one, and a tx the block spent can still be listed. A `vibe.core.stm.wake_retrying` call after ChainSel's switch would close the gap; it is held off in the milestones (owner M7.6.9).
 
-**Implications:** until the cutover, these hold in the node:
-
-- LocalTxMonitor's `MsgAcquired` slot is 0, not the tip slot plus one. The M7.8.11a server reports `snapshotSlotNo` faithfully; it is the snapshot's slot that is wrong.
-- Nothing else is observable while the mempool fails closed: there are no transactions to revalidate or prune.
-- The capacity unit comes from the configured protocol parameters (or is zero), not from the ledger state at the tip (MEMP-6). So the capacity in `MsgReplyGetSizes` differs from Haskell's.
-
-The library mempool of M7.8.9d (`open_node_mempool` over a `LedgerInterface`) does not have these differences:
-
-- It takes its capacity from `blockCapacityTxMeasure` of the ticked tip.
-- It ticks to the tip's slot plus one through the HFC tick.
-- Its `GetSizes`/`GetMeasures` after the corpus's 218 accepted transactions are the sums that Haskell's measure implies (`test_cardano_mempool.py`).
-
-The live Conway tick is the era ledger's. Plan module 4.25 registers it (`ShelleyBlock`'s `IsLedger`); until then the differentials use the frozen tick of the oracle.
-
-**Status:** library done in M7.8.7e (VNODE-752): MEMP-3, RUN-M2, LTX-14 and the sync part of MEMP-2 are closed in library form. M7.8.9d (VNODE-755) adds the Cardano instances it opens with. Live at C2: M7.6.9 (VNODE-566, VNODE-734) switches the node to it.
+**Status:** live since M7.8.9 (VNODE-573); the wake-up is open.
 
 **Discovered during:** M7.8.7c (node wiring)
 

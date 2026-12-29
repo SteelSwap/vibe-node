@@ -178,19 +178,32 @@ sequenceDiagram
 
 **Not verified here:** the Cardano instance (M7.8.9). Deviations: [adds in a registry thread](../../specs/gaps/mempool.md#mempool-txsubmission-adds-run-in-a-registry-thread-not-in-the-inbounds-own-thread), and [a read that must wait runs in a registry thread](../../specs/gaps/mempool.md#mempool-a-mempool-read-that-must-wait-runs-in-a-registry-thread-off-the-event-loop).
 
-**Decisions (Elder, 2026-12-25).** When M7.8.7c opens the M7 mempool in the node, it **fails closed**: it rejects every transaction until the Cardano instance, M7.8.9 (VNODE-573), lands. This replaces the rework plan's rule that the node rejects nothing before the validation cutover. The TxSubmission reader becomes awaitable, and the registry gains a public masked-section API for the mempool's locks. See the [gap entry](../../specs/gaps/mempool.md#mempool-the-m7-mempool-fails-closed-in-the-node-until-the-c2-swap-and-per-tx-for-unported-rules).
+**Decisions (Elder, 2026-12-25).** When M7.8.7c opens the M7 mempool in the node, it **fails closed**: it rejects every transaction until the Cardano instance, M7.8.9 (VNODE-573), lands (it did: see the next section). This replaces the rework plan's rule that the node rejects nothing before the validation cutover. The TxSubmission reader becomes awaitable, and the registry gains a public masked-section API for the mempool's locks. See the [gap entry](../../specs/gaps/mempool.md#mempool-the-nodes-mempool-refuses-per-tx-where-the-ledger-cannot-judge).
 
-## The mempool in the node (M7.8.7c)
-`run.py` opens the M7 mempool in `_start_node_threads` with `vibe.cardano.mempool.node_ledger.open_node_mempool(threads.registry, ...)`: `openMempool` with the node's registry, so the sync watcher (`Mempool.syncStateOnTipPointChange`) is a linked watcher whose failure takes the node down, as `initNodeKernel` does (NodeKernel.hs:499-506, Init.hs:54-82). The N2N responder bundle and the N2C servers then use it:
+## The mempool in the node (M7.8.7c; over the ChainDB's ledger since M7.8.9)
+`run.py` opens the M7 mempool in `_start_node_threads` as `initNodeKernel` does (NodeKernel.hs:499-506):
+
+```python
+open_node_mempool(
+    threads.registry,
+    chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES, chain_db),
+    config.protocol_info.pinfo_config.ledger,      # configLedger
+    capacity_override=config.mempool_capacity_override,  # Run.hs:525
+    timeout_config=config.mempool_timeout_config,        # Run.hs:411-414
+    tracer=_trace_mempool,
+)
+```
+
+`openMempool` with the node's registry, so the sync watcher (`Mempool.syncStateOnTipPointChange`) is a linked watcher whose failure takes the node down (Init.hs:54-82). The capacity override and the three timeouts come from the configuration file (`MempoolCapacityBytesOverride`, `MempoolTimeoutSoft`/`Hard`/`Capacity`) through `NodeConfig`. The N2N responder bundle and the N2C servers then use it:
 
 | Haskell | vibe | Notes |
 |---|---|---|
 | the Cardano `HasTxId` | `node_ledger.CardanoTxSubmissionInstances.tx_id` = `gentx.gentx_id` (since 8.7d; the interim wire `GenTxId` before) | `HardForkGenTxId` of the era's `ShelleyTxId` (HardFork/Combinator/Mempool.hs:567-573, Shelley/Ledger/Mempool.hs:255-256): the body hash; `Eq`/`Ord` on the hash only (AcrossEras.hs:449-463) |
 | the Cardano `txWireSize`, `txForgetValidated` | `node_ledger.tx_wire_size`, `CardanoTxSubmissionInstances` | HFC 2 bytes (Mempool.hs:314-326) + `wrapCBORinCBOROverhead (tx ^. wireSizeTxF)`, the length of Haskell's re-encoding since 8.7d (Shelley/Ledger/Mempool.hs:531-549; ledger Core.hs:677-690); Byron: payload + 2 (Byron/Ledger/Mempool.hs:150-157) |
-| the Cardano `LedgerSupportsMempool`, `TxLimits` | `node_ledger.FailClosedCardanoMempool` | `txMeasurePhase1` rejects every tx (`MempoolFailClosed`); no ledger tables |
-| `chainDBLedgerInterface` | `node_ledger.InterimNodeLedger` | a `TVar` at `Origin` that nothing writes: the slot stays 0. The port, `internal_state.chain_db_ledger_interface`, is a library since 8.7e; the node switches to it at the C2 cutover (M7.6.9) |
-| `NodeToNode.hs:364-374`: the V1 inbound's reader and writer | `node.miniprotocol_bundle` | `map_tx_submission_mempool_reader(txForgetValidated, get_mempool_reader(...))`, `get_mempool_writer(...)`, over a registry of the connection's own |
-| `localTxSubmissionServer`: `addLocalTxs` | `consensus/miniprotocol/local_tx_submission/server.py` (M7.8.10, was `node_ledger.submit_local_tx`) | the add runs in a registry thread; the reject is `encodeNodeToClient` of the `ApplyTxErr`, and a fail-closed refusal gets no reply (`node_ledger.MempoolFailClosedNoReply`); see [N2C](miniprotocols-n2c.md#wired-into-the-node-m7810b) |
+| the Cardano `LedgerSupportsMempool`, `TxLimits` | `node_ledger.CARDANO_MEMPOOL_INSTANCES` (`CardanoMempoolInstances`, M7.8.9d) | the HFC instance over Conway's; a tx the ledger cannot judge is refused per tx (`MempoolFailClosed`); a tip vibe cannot tick (before Conway) gives `UnjudgedEraTickedState`, which refuses every tx ([gap](../../specs/gaps/mempool.md#mempool-a-tip-in-an-era-vibe-cannot-tick)). Until M7.8.9: `FailClosedCardanoMempool`, every tx refused |
+| `chainDBLedgerInterface` | `internal_state.chain_db_ledger_interface` over the M7 ChainDB (M7.8.7e) | the LedgerDB tip; slot = tip slot + 1. Until M7.8.9: `InterimNodeLedger`, a `TVar` at `Origin`, slot 0 |
+| `NodeToNode.hs:345, 373-374`: the V1 inbound's reader and writer | `node.miniprotocol_bundle` | `map_tx_submission_mempool_reader(txForgetValidated, get_mempool_reader(...))`, `get_mempool_writer(...)` with `CARDANO_MEMPOOL_INSTANCES`, over a registry of the connection's own |
+| `localTxSubmissionServer`: `addLocalTxs` | `consensus/miniprotocol/local_tx_submission/server.py` (M7.8.10, was `node_ledger.submit_local_tx`) | the add runs in a registry thread; the reject is `encodeNodeToClient` of the `ApplyTxErr` at the agreed block version (`node_codec_local_tx_submission`, NodeToClient.hs:209-213, 242), and a per-tx refusal gets no reply (`node_ledger.MempoolFailClosedNoReply`); see [N2C](miniprotocols-n2c.md#wired-into-the-node-m7810b) |
 | `localTxMonitorServer` | `consensus/miniprotocol/local_tx_monitor/server.py` (M7.8.11a, was `node_ledger.TxMonitorSession`) | acquire = capacity and snapshot in one read, slot = `snapshotSlotNo`; `NextTx`, `HasTx`, `GetSizes` on the acquired snapshot, `GetMeasures` on the remaining cursor, `AwaitAcquire` until `not isSameSnapshot`; see [N2C](miniprotocols-n2c.md#localtxmonitor-server-m7811a) |
 
 ```mermaid
@@ -198,8 +211,8 @@ flowchart LR
   subgraph node registry
     W["sync watcher<br/>(linked)"]
   end
-  IL["InterimNodeLedger<br/>(TVar at Origin)"] -- "tip point" --> W
-  W -- "implSyncWithLedger" --> MP["MempoolImpl<br/>(FailClosedCardanoMempool)"]
+  IL["chain_db_ledger_interface<br/>(LedgerDB tip of the M7 ChainDB)"] -- "tip point" --> W
+  W -- "implSyncWithLedger" --> MP["MempoolImpl<br/>(CARDANO_MEMPOOL_INSTANCES)"]
   subgraph per N2N connection
     IN["V1 inbound"] -- "await mempool_get_snapshot" --> RD["reader"]
     IN -- "mempool_add_txs" --> WR["writer"]
@@ -210,20 +223,27 @@ flowchart LR
     LTS["LocalTxSubmission"] -- "add_tx local (thread)" --> MP
     LTM["LocalTxMonitor"] -- "acquire" --> MP
   end
-  MP -- "MempoolTxRejected (every tx)" --> WR
+  MP -- "MempoolTxAdded / MempoolTxRejected" --> WR
 ```
 
-**Verified against Haskell.** `packages/vibe-cardano/tests/mempool/test_mempool_node_wiring.py`:
+**Verified against Haskell (since M7.8.9).**
+
+* `packages/vibe-cardano/tests/network/n2c/test_local_tx_submission_live.py`: the node's ChainDB, its LedgerDB at the state a live 11.2.4 node held (the `1358_db-analyser` snapshot), and `open_node_mempool` as `run.py` calls it. The 12 frames that node received get its answers byte for byte, in its order (`MsgAcceptTx`, two `MsgRejectTx` with its `ApplyTxErr`, nine closes), and the mempool after each is the node's (1 tx, 204 bytes, slot 1359). The N2N writer adds into the same mempool and the reader serves the validated tx with its `txWireSize`. Over the N2C socket: `test_n2c_server_cutover.py`;
+* `tests/conformance/differential/tx/test_cardano_mempool.py::test_node_wiring_revalidates_on_a_new_tip`: the linked watcher, over `chain_db_ledger_interface`, revalidates when the ChainDB's tip moves to Haskell's new-tip state: 203 kept and 15 dropped, with Haskell's `ApplyTxErr` bytes;
+* `packages/vibe-cardano/tests/mempool/test_mempool_unjudged_era.py`: at the official preview genesis tip (Alonzo) the mempool opens, syncs and refuses per tx, and an override capacity does not divide by zero;
+* `packages/vibe-cardano/tests/node/test_entry_point.py`: the configured capacity override and timeouts reach `open_node_mempool`, with the ChainDB's ledger interface and `configLedger`.
+
+**Consumer tests (`packages/vibe-cardano/tests/mempool/test_mempool_node_wiring.py`).** These run over the stand-in ledger and instances of `vibe.cardano.testing.fakes.mempool_ledger` (a fixed tip with no ledger state; the stand-in refuses every tx, or with `accept=True` accepts every tx), never in the node:
 
 * `txId` and `txWireSize` against the goldens and the devnet run: `test_mempool_gentx.py` (M7.8.7d, below);
-* failing closed: every golden and every devnet submission 11.2.4 decoded is rejected, remote and local, over N2N (a full V1 inbound session over the Cardano codec that ends at `MsgDone` with no error; the Byron golden too) and N2C (the Shelley-based ones), and the snapshot stays empty;
-* with a test-only instance that accepts every tx, `snapshotHasTx`, the reader's `mempoolHasTx` and LocalTxMonitor's `HasTx` (through the M7.8.11a server and codec) find the Conway golden by its golden id, `NextTx` and `GetSizes` report it, and the monitor answers from the acquired snapshot;
+* refusing: every golden and every devnet submission 11.2.4 decoded is refused, remote and local, over N2N (a full V1 inbound session over the Cardano codec that ends at `MsgDone` with no error; the Byron golden too) and N2C (the Shelley-based ones), and the snapshot stays empty;
+* with the stand-in that accepts every tx, `snapshotHasTx`, the reader's `mempoolHasTx` and LocalTxMonitor's `HasTx` (through the M7.8.11a server and codec) find the Conway golden by its golden id, `NextTx` and `GetSizes` report it, and the monitor answers from the acquired snapshot;
 * the watcher, over a test-driven ledger `TVar`: slot 0 at `Origin`, tip slot + 1 after a tip change, `TraceMempoolSynced` per sync and `TraceMempoolSyncNotNeeded` when nothing changed; its failure reaches the registry's owner;
 * the bundle hands the inbound the node's reader and writer over its own registry, closed when the server ends.
 
-The masked locks: `packages/vibe-core/tests/test_masked_sections.py` (`mask_`, interruptible masked `retry`, `generalBracket`'s exit cases and masking states) and `packages/vibe-cardano/tests/mempool/test_mempool_masked_locks.py` throw `AsyncCancelled` at every bytecode of `with_tmvar_and`, `with_mvar` and a whole remote and local `addTx`, and require the state `TMVar` full and both FIFOs free after every run. Deviations: [fails closed](../../specs/gaps/mempool.md#mempool-the-m7-mempool-fails-closed-in-the-node-until-the-c2-swap-and-per-tx-for-unported-rules), [does not follow the LedgerDB tip yet](../../specs/gaps/mempool.md#mempool-the-nodes-mempool-does-not-follow-the-ledgerdb-tip-yet), [masked brackets survive one throw](../../specs/gaps/mempool.md#mempool-the-state-and-fifo-locks-are-masked-brackets-that-survive-one-throw-not-two).
+The masked locks: `packages/vibe-core/tests/test_masked_sections.py` (`mask_`, interruptible masked `retry`, `generalBracket`'s exit cases and masking states) and `packages/vibe-cardano/tests/mempool/test_mempool_masked_locks.py` throw `AsyncCancelled` at every bytecode of `with_tmvar_and`, `with_mvar` and a whole remote and local `addTx`, and require the state `TMVar` full and both FIFOs free after every run. Deviations: [fails closed](../../specs/gaps/mempool.md#mempool-the-nodes-mempool-refuses-per-tx-where-the-ledger-cannot-judge), [sees a new LedgerDB tip at the watcher's next re-run](../../specs/gaps/mempool.md#mempool-the-nodes-mempool-sees-a-new-ledgerdb-tip-at-the-watchers-next-re-run), [masked brackets survive one throw](../../specs/gaps/mempool.md#mempool-the-state-and-fifo-locks-are-masked-brackets-that-survive-one-throw-not-two).
 
-**Pending (devnet):** with two Haskell 11.2.4 nodes on the `conway` profile, vibe pulls their transactions over N2N and rejects them with no disconnect and no mux error; `cardano-cli conway transaction submit` to vibe is rejected; keep-alive and chain-sync of the other peers do not stall. `MsgAcquired`'s slot will be 0, not the tip slot + 1, until the C2 cutover (M7.6.9) opens the node's mempool over `chain_db_ledger_interface` (8.7e).
+**Pending (devnet):** with two Haskell 11.2.4 nodes on the `conway` profile, vibe pulls their transactions over N2N and gives each the ledger's verdict with no disconnect and no mux error; the `cardano-cli conway transaction submit` differential against a running vibe node; keep-alive and chain-sync of the other peers do not stall; the `applyTx` timing gate through `MempoolImpl` (milestones). vibe still relays no transaction: outbound tx-submission is M7.7.11b. A first `applyTx` imports the Conway rule modules, so `run.py` pre-imports them at start; with no bytecode cache the first one took 1.27 s, past the 1 s soft timeout.
 
 ## The mempool over the M7 ChainDB (M7.8.7e)
 `vibe.cardano.mempool.internal_state.chain_db_ledger_interface(inst, chain_db)` is `chainDBLedgerInterface` (`Mempool/Impl/Common.hs:247-263`), the ledger interface `initNodeKernel` opens the mempool with (`NodeKernel.hs:499-506`). Its STM read is `getCurrentLedger` (`Query.hs:312-314`): the `ExtLedgerState` at the LedgerDB tip, of which the view keeps `ledgerState`. Its forker action is `openReadOnlyForkerAtPoint (SpecificPoint (getTip st))` (`Query.hs:347-352`) at the point of exactly that state, seen through `ledgerStateReadOnlyForker` (`Forker.hs:204-221`), or the `GetForkerError` unchanged when the state has left the LedgerDB meanwhile. The LedgerDB's `ReadOnlyForker` is synchronous (decision C2), so the mempool takes it as it is: no bridge.
@@ -250,9 +270,9 @@ sequenceDiagram
   end
 ```
 
-It is a library until the C2 cutover: the node's ChainDB is still the legacy one, so the node keeps `InterimNodeLedger` and the fail-closed instances (M7.8.7c), and M7.6.9 swaps in `open_node_mempool(chain_db_ledger_interface(<M7 ChainDB>), <the Cardano instances of 8.9d>)`. The C2 cutover manifest (`packages/vibe-cardano/tests/storage/chain_db/c2_cutover_manifest.toml`) lists the interim symbols of `node_ledger` that the cutover deletes, with `vibe.cardano.node.run` as their user, switched by m7.6.9.
+It was a library until the mempool cutover: since M7.8.9 the node opens its mempool with `open_node_mempool(registry, chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES, <M7 ChainDB>), <HFC LedgerConfig>)`, and `InterimNodeLedger` and the fail-closed instances are deleted. The C2 cutover gate (`packages/vibe-cardano/tests/storage/chain_db/test_c2_cutover_manifest.py::test_gate_node_mempool_over_the_chain_db`) checks the call and that no interim name comes back.
 
-One difference in the STM read: Haskell's `getCurrentLedger` reads a `TVar`, so the watcher's `retry` wakes the moment the tip changes. vibe's LedgerDB publishes its tip in a lock-guarded cell outside `vibe.core.stm`, so the watcher notices a new tip at its next re-run: any `TVar` commit, or `atomically`'s 1 s re-check ([gap entry](../../specs/gaps/mempool.md#mempool-the-nodes-mempool-does-not-follow-the-ledgerdb-tip-yet)).
+One difference in the STM read: Haskell's `getCurrentLedger` reads a `TVar`, so the watcher's `retry` wakes the moment the tip changes. vibe's LedgerDB publishes its tip in a lock-guarded cell outside `vibe.core.stm`, so the watcher notices a new tip at its next re-run: any `TVar` commit, or `atomically`'s 1 s re-check ([gap entry](../../specs/gaps/mempool.md#mempool-the-nodes-mempool-sees-a-new-ledgerdb-tip-at-the-watchers-next-re-run)).
 
 **Checked against the Haskell code.** `packages/vibe-cardano/tests/mempool/test_mempool_chain_db_ledger.py` opens a real M7 ChainDB (ImmutableDB and VolatileDB over an in-memory file system, a V2 LedgerDB, ChainSel, `k = 2`) over the storage `TestBlock` carrying mock UTxO transactions, with the mock ledger's `ApplyBlock` (`Mock/Ledger/Block.hs:422-443`), so the mempool runs with `SimpleBlockMempool`, the instance the 60 Haskell mempool traces replay against. Each test cites its Haskell lines:
 
@@ -261,7 +281,7 @@ One difference in the STM read: Haskell's `getCurrentLedger` reads a `TVar`, so 
 * a fork switch between the STM read and the forker open: the sync traces `TraceMempoolTipMovedBetweenSTMBlocks` and starts again at the new tip (`Update.hs:563-579`); `initMempoolEnv` retries without a trace (`Common.hs:304-312`). Checked against the Haskell code only, as 8.7a's sync tests;
 * five planted faults (the forker at `VolatileTip`, the point read when the forker opens, the error wrapped as a forker, the `ExtLedgerState` not projected, the forker not projected) each fail one of those checks.
 
-The 60 m7.8.7a traces (`vibe-node/mempool-traces:11.2.4-m787a`) still replay byte for byte. **Not here:** the Cardano end-to-end check (oracle `apply_block`, then `apply_tx`) is 8.9d's; the capacity from the ticked ledger (MEMP-6) is 8.9b/8.9d's; the live swap is M7.6.9's.
+The 60 m7.8.7a traces (`vibe-node/mempool-traces:11.2.4-m787a`) still replay byte for byte. **Not here:** the Cardano end-to-end check (oracle `apply_block`, then `apply_tx`) is 8.9d's; the capacity from the ticked ledger (MEMP-6) is 8.9b/8.9d's; the live swap is M7.8.9's (above).
 
 ## The hard-fork GenTx in the mempool and N2N TxSubmission (M7.8.7d)
 Since 8.7d the node's mempool, N2N TxSubmission2 and LocalTxMonitor carry the production hard-fork `GenTx`/`GenTxId` of `vibe.cardano.serialization.gentx` (M7.1.13, M7.1.15a, M7.1.13b): the era's ledger transaction decoded in full, its id from the body's original bytes. The interim `WireGenTx`/`WireGenTxId` envelope codec, which read only the envelope and the body hash, is deleted; N2C LocalTxSubmission already decoded with `gentx` (8.10b), so one transaction type now reaches the mempool. Closes SER-13, MEMP-4, CRYPTO-M2 and LTX-MISS-3 (the mempool's `TxId` is the body hash of the production `GenTx`, as `ShelleyTxId` is) and LTX-MISS-2 (the N2N inbound hands the mempool decoded `GenTx`s of the mempool's own type, through 8.7b's reader and writer).
@@ -283,7 +303,7 @@ flowchart LR
   D -- "Shelley-based GenTx" --> W["writer: add_tx remote"]
   D -- "Byron MempoolPayload<br/>(envelope only, M7.4.27)" --> W
   W --> MP["MempoolImpl<br/>txId = gentx_id<br/>txWireSize = HFC + wireSizeTxF"]
-  MP -- "MempoolTxRejected<br/>(fail closed until 8.9)" --> T["traced; the session goes on"]
+  MP -- "MempoolTxRejected<br/>(every tx until 8.9)" --> T["traced; the session goes on"]
 ```
 
 **Interface kept stable.** `vibe.cardano.mempool.tx_submission.MempoolReader` (`mempool_zero_idx`, `async mempool_get_snapshot`, `mempool_get_snapshot_stm`) and `MempoolReaderSnapshot` (`mempool_tx_ids_after(idx) -> [(txid, ticket, wire_size)]`, `mempool_lookup_tx`, `mempool_has_tx`), reached through `vibe.cardano.node.kernel_api.get_mempool_reader`/`get_mempool_writer` and `map_tx_submission_mempool_reader`, keep their method names and shapes. Only the element types change, from `WireGenTx`/`WireGenTxId` to `gentx.GenTx`/`GenTxId`, and `cardano_codec_tx_submission2` keeps its name and signature, so the outbound swap (7.7.11b) plugs in unchanged.
@@ -404,15 +424,13 @@ flowchart TD
 
 `open_node_mempool(registry, ledger, cfg, ...)` is `openMempool` for the node (`NodeKernel.hs:499-506`; `Init.hs:31-50`):
 
-- Given a `LedgerInterface` and the HFC `LedgerConfig`, it opens `MempoolImpl` over `CARDANO_MEMPOOL_INSTANCES`, with the sync watcher linked to the registry.
-- Given protocol parameters, it opens the interim fail-closed mempool. That is the call the node's run still makes. The C2 cutover (M7.6.9) swaps the run to the first form with `chain_db_ledger_interface(<M7 ChainDB>)` and deletes the interim arm (`c2_cutover_manifest.toml`).
-
-The node's run is not changed here.
+- Given a `LedgerInterface` and the HFC `LedgerConfig`, it opens `MempoolImpl` over `CARDANO_MEMPOOL_INSTANCES`, with the sync watcher linked to the registry. Anything else is a `TypeError`.
+- Until M7.8.9 it also had an interim arm, given protocol parameters, that opened the fail-closed mempool the node ran. M7.8.9 deleted that arm, and the node's run now makes the first call with `chain_db_ledger_interface(<M7 ChainDB>)`.
 
 ```mermaid
 flowchart LR
-  subgraph node ["node run (until C2)"]
-    RUN["open_node_mempool(reg, protocol_params)"] --> FC["FailClosedCardanoMempool<br/>(rejects every tx)"]
+  subgraph node ["node run (since M7.8.9)"]
+    RUN["chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES, chain_db)"]
   end
   subgraph lib ["library (8.9d)"]
     OPEN["open_node_mempool(reg, LedgerInterface, HFC LedgerConfig)"] --> MI["MempoolImpl"]
@@ -421,9 +439,10 @@ flowchart LR
     CMI --> TICK["HFC applyChainTick (era tick: M7.4.25)"]
     HFC --> CONWAY["ConwayLedgerSupportsMempool (8.9b)"]
     HFC --> PRE["Shelley..Babbage: MempoolFailClosed (DEFER-LOW)"]
+    TICK -. "pre-Conway tip: tick raises" .-> UNJ["UnjudgedEraTickedState<br/>(every tx MempoolFailClosed)"]
     CONWAY -- "Plutus (m7.4.9b)" --> CLOSED["MempoolFailClosed: no verdict<br/>N2C: no reply"]
   end
-  RUN -. "C2 cutover (M7.6.9)" .-> OPEN
+  RUN --> OPEN
 ```
 
 **Verified against Haskell.** The evidence is in `tests/conformance/differential/tx/test_cardano_mempool.py`, `test_tx_differential.py` and `vibe.tools.conformance.cardano_mempool`.

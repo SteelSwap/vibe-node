@@ -178,15 +178,15 @@ The entry below comes from the kept-divergence review of 2026-12-21. The status 
 
 ---
 
-## Miniprotocols (N2N) — transactions pulled over tx-submission reach a mempool that rejects them all
+## Miniprotocols (N2N) — transactions pulled over tx-submission reached a mempool that rejected them all (until M7.8.9)
 
 **Spec reference:** none (mempool integration is not in the network spec). Haskell: `getMempoolReader`/`getMempoolWriter` (ouroboros-consensus `Ouroboros/Consensus/NodeKernel.hs:576-640`), wired into the V1 inbound by `Ouroboros/Consensus/Network/NodeToNode.hs:364-374`
 **Era:** all
 **Spec says:** nothing.
 **Haskell does:** The inbound adds each acknowledged transaction to the validating mempool through `mempoolAddTxs`. It skips txids whose transactions are already there (`mempoolHasTx`).
-**Delta:** Since M7.8.7c the responder bundle runs the inbound with `mapTxSubmissionMempoolReader txForgetValidated (getMempoolReader mempool)` and `getMempoolWriter mempool` over the node's mempool, each connection with a registry of its own for the threads the reads and adds run in. The old path, `mempool.add_tx` of raw message bytes, is gone (LTX-MISS-2). The mempool fails closed in the node until the C2 swap (M7.6.9) and per transaction for unported rules after it ([mempool gap](mempool.md#mempool-the-m7-mempool-fails-closed-in-the-node-until-the-c2-swap-and-per-tx-for-unported-rules)): every pulled transaction is rejected, which the inbound only traces, so the connection carries on. As before, the peer manager's duplex responder passes `mempool=None`, so on outbound connections the tx-submission responder does not run at all. Haskell runs it on every duplex connection.
-**Implications:** A transaction submitted to a Haskell peer is pulled by vibe and rejected, where Haskell's mempool would take a valid one. The `applyTx` mempool (M7.8.9) ends this. The duplex gating belongs to the peer manager.
-**Our status:** the writer is wired (M7.8.7c, VNODE-551); kept until the `applyTx` mempool, M7.8.9 (VNODE-573). The responder on duplex outbound connections is M7.7.12 (VNODE-567).
+**Delta:** Since M7.8.7c the responder bundle runs the inbound with `mapTxSubmissionMempoolReader txForgetValidated (getMempoolReader mempool)` and `getMempoolWriter mempool` over the node's mempool, each connection with a registry of its own for the threads the reads and adds run in. The old path, `mempool.add_tx` of raw message bytes, is gone (LTX-MISS-2). Until M7.8.9 the node's mempool refused every transaction, which the inbound only traces, so the connection carried on. Since M7.8.9 it runs over the ChainDB's ledger with the block's instances (`NodeToNode.hs:345, 373-374`), and refuses per transaction only what the ledger cannot judge ([mempool gap](mempool.md#mempool-the-nodes-mempool-refuses-per-tx-where-the-ledger-cannot-judge)). As before, the peer manager's duplex responder passes `mempool=None`, so on outbound connections the tx-submission responder does not run at all. Haskell runs it on every duplex connection.
+**Implications:** Until M7.8.9 a transaction submitted to a Haskell peer was pulled by vibe and rejected, where Haskell's mempool would take a valid one; now a Conway transaction gets the ledger's verdict (`test_n2n_inbound_reader_and_writer_reach_the_live_mempool`). vibe still relays nothing (outbound tx-submission is M7.7.11b). The duplex gating belongs to the peer manager.
+**Our status:** the writer is wired (M7.8.7c, VNODE-551); the `applyTx` mempool is live since M7.8.9 (VNODE-573). The responder on duplex outbound connections is M7.7.12 (VNODE-567).
 **Discovered during:** m7.7.6a (VNODE-672)
 
 ---

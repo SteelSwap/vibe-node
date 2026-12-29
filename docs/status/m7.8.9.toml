@@ -1,0 +1,29 @@
+module = "m7.8.9"
+vnode = "VNODE-573"
+state = "merged"
+closes = ["LTX-2", "SER-4", "MEMP-1", "RUN-1", "BHFC-M2", "EVID-3"]
+summary = "The mempool cutover (C2 train). The node opens its mempool as initNodeKernel does (ouroboros-consensus-diffusion NodeKernel.hs:499-506): open_node_mempool(registry, chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES, <M7 ChainDB>), configLedger) in run.py, with the configuration's MempoolCapacityBytesOverride and MempoolTimeoutSoft/Hard/Capacity (cardano-node Run.hs:411-414, 525). Every tx is judged by the ported Conway rules (8.9b) through the HFC instance (8.9c) and CardanoMempoolInstances (8.9d) on the LedgerDB tip, and the linked sync watcher revalidates on every tip change. N2C LocalTxSubmission encodes its rejects with the node codec at the agreed block version (NodeToClient.hs:209-213, 242), and the N2N inbound adds with the block's instances (NodeToNode.hs:345, 373-374); outbound relay stays off until M7.7.11b, so vibe relays no tx. The fail-closed interim arm (NodeMempoolLedgerState, InterimNodeLedger, FailClosedCardanoMempool, interim_capacity_unit) and the pre-M7 mempool/validator.py are deleted; consumer tests use the stand-in in testing/fakes/mempool_ledger.py. Verified against Haskell: over the node's ChainDB with its LedgerDB at the state a live 11.2.4 node held (1358_db-analyser), all 12 MsgSubmitTx frames that node received get its answers byte for byte in its order (MsgAcceptTx, two MsgRejectTx with its ApplyTxErr, nine closes) and the mempool after each is the node's (1 tx, 204 bytes, slot 1359), in process and over the N2C socket; revalidation through the node's wiring keeps 203 and drops 15 with Haskell's bytes. Vibe-only, for Elder's ruling: at a LedgerDB tip in an era vibe cannot tick (Byron, Shelley to Babbage: a genesis sync on preview, preprod or mainnet) the tick gives UnjudgedEraTickedState, so the mempool opens and syncs and refuses every tx per tx (MempoolFailClosed, no N2C reply) instead of taking the node down through its linked watcher; a Conway tick that raises still raises. The Conway rule modules are pre-imported at start (a cold first applyTx took 1.27 s, past the 1 s soft timeout). Still open: the timing gate through MempoolImpl and the cardano-cli submit differential on the devnet (VNODE-753, VNODE-552), revalidation after a real block (VNODE-755), the watcher's wake-up on a tip switch (the LedgerDB tip is not an STM TVar; seen at the 1 s re-check), forging from the mempool (MEMP-5) and the m7.int.c2 rehearsal."
+
+[[evidence]]
+label = "the 12 frames a live 11.2.4 node received, through the node's ChainDB and mempool: its answers byte for byte, its mempool after each; the N2N reader and writer"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/n2c/test_local_tx_submission_live.py"
+
+[[evidence]]
+label = "the same frames over the running N2C listener's socket, one V23 connection each"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/n2c/test_n2c_server_cutover.py"
+
+[[evidence]]
+label = "revalidation on a new tip through chain_db_ledger_interface and the linked sync watcher: Haskell's 203 kept, 15 dropped with its bytes"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_cardano_mempool.py"
+
+[[evidence]]
+label = "the pre-Conway tip guard at the official preview genesis (vibe-only)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/mempool/test_mempool_unjudged_era.py"
+
+[[evidence]]
+label = "the cutover gate: run.py opens the mempool over the ChainDB, no interim name returns"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/chain_db/test_c2_cutover_manifest.py"
+
+[[evidence]]
+label = "the configured capacity override and timeouts reach open_node_mempool"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/node/test_entry_point.py"
