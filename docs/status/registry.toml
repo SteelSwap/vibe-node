@@ -1254,6 +1254,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.8.11c"
+slug = "ltm-prefix-check"
+session = "S8a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.8.12"
 slug = "lsq-server-forker"
 session = "S8a"
