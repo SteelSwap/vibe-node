@@ -274,3 +274,57 @@ the ChainDB cutover (M7.6.9). Neither is fixed here.
   repository, for M7.6.9d's regression gate: the ported initial chain
   selection must select the Haskell chain from it. Haskell's own selection
   over the same database can be run on it there.
+
+## Run C (2026-12-29): the re-run after the ChainDB cutover
+
+**Verdict: vibe passes 50 of 50, and so does the Haskell control.** After
+every power cut vibe reopened its database, resynced, and ended on both
+Haskell nodes' tip (slot 29173, block 963, `b6e24bfe…`). Run B's failure
+(the cycle-43 dead end) did not recur.
+
+The run used run B's command, seed and killcycle defaults, at commit
+`59c18a2b`. That commit is main `2ad6ef36` (the M7.6.9d cutover: the ported
+`initialChainSelection` and the ChainDB on the Haskell-format stores) plus
+the M7.6.9f fetched-block fix, so it has the node code of main `6dea3bd5`.
+M7.7.12c (the N2N diffusion cutover) was not merged yet. The control's lane
+started at 19:03 UTC, vibe's at 19:47 UTC, and the run ended at 20:38 UTC.
+`run-c.meta.json` names every file and every image by ID:
+
+| Image | ID |
+|---|---|
+| `vibe-node/haskell-oracle:11.2.4` (pinned; the producers, and the chaos Haskell relay's base) | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` |
+| `vibe-devnet-chaos-haskell:11.2.4` (built at `59c18a2b`) | `sha256:b28ab873aded7c7558516242974bb1f3818af9b9bdfac90976537598cf958308` |
+| `vibe-devnet-chaos-vibe:local` (built at `59c18a2b`) | `sha256:cf5565cba66d6add7287f5a34021ffe0f4ea9be348ffeaf91f31fff2e8c95669` |
+| `vibe-devnet-vibe-node:local` (built at `59c18a2b`) | `sha256:361371ad4c796c9c970223d724c23c98c1073514e12f4244e3e0d2dcdc9489ce` |
+| `vibe-devnet-init:11.2.4` (built at `59c18a2b`) | `sha256:29ee613cb2a02ea8a059163af248ad89fb185161f62273459eecfbe1a7827b98` |
+
+| Run | Service | Cycles run | ok | Cuts (fault / timed / timed-fallback / died) | Cuts that dropped data | Un-fsynced bytes dropped (p50, max) | Lost adopted blocks | Restart to resync (p50, max, n) | Resync timeouts | Exit at the cut |
+|---|---|---|---|---|---|---|---|---|---|---|
+| run C | `haskell-relay` (control) | 50 of 50 | **yes** | 36 / 5 / 9 / 0 | 44 | 16,921, 52,871 | n/a | 3.5 s, 3.8 s, 50 | 0 | 1 in 30, 137 in 20 |
+| run C | `vibe-relay` | 50 of 50 | **yes** | 36 / 5 / 9 / 0 | 46 | 11,905, 46,029 | 261 (up to 24 a cut) | 3.4 s, 6.4 s, 50 | 0 | 137 in 50 |
+
+In all 100 cycles the census passed with the clean-shutdown marker gone, the
+restart traced `LastShutdownUnclean`, and the node was running at its cut.
+vibe's copy of what the volume held opened with the node's own storage code
+every time (the killcheck verdict `pass` in 50 of 50). Every targeted
+`immutable-chunk` and `volatile-block` cut fired as a LazyFS fault (36 in
+each lane).
+
+- **Lost adopted blocks are allowed.** The invariant is that the node
+  reopens and re-converges with no intervention, not that it keeps blocks it
+  never fsynced; each resync brought vibe back to the Haskell nodes' chain.
+  The control's figure is n/a, as in runs A and B.
+- **vibe resyncs a little slower.** Its p95 was 6.3 s against the control's
+  3.7 s, and its mean 4.63 s against 3.5 s. The resync bar is 600 s.
+- **H3 still holds in part (VNODE-711).** A storage fault now ends vibe's
+  threads through the linked-thread registry: the tail of vibe's log shows
+  `ExceptionInLinkedThread` from `ChainDB.copyToImmutableDBRunner` and
+  `ChainDB.addBlockRunner` on a LazyFS `FsError`. But every vibe cut still
+  exited 137 (killed), where cardano-node exited 1 by itself in 30 of 50.
+- **`ledger-snapshot` still never fired.** Its 9 cycles were cut by the
+  clock (`timed-fallback`), because the devnet's default snapshot policy
+  writes no snapshot within a cycle. The C2 battery runs this lane on a
+  devnet made with `init_env.py --ledgerdb-snapshots 100,0` (M7.0.6c) so
+  those cuts can land.
+- **What is left.** The same run on the C2 train, after M7.7.12c, as the C2
+  battery's `power-loss-control` and `power-loss-vibe` steps.
