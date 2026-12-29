@@ -394,9 +394,9 @@ def test_vibe_chainsel_library_sink(
     Haskell's invalid set (hashes and the error's first three constructors).
 
     The validation behind the forker is the real HFC ``ExtLedgerState`` tick and
-    ``applyHelper`` (Praos header checks included) with the Conway era ledger
-    stood in for (``ChainSelLibrarySink``'s docstring). Stops at the first
-    scenario that differs.
+    ``applyHelper`` (Praos header checks included) over the real Conway era
+    ledger (TICK, BBODY, LEDGERS; M7.0.11d, ``ChainSelLibrarySink``'s
+    docstring). Stops at the first scenario that differs.
     """
     blocks, _ = fixture
     kind, _, first = group.partition("/")

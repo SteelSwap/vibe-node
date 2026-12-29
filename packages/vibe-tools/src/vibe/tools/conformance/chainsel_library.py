@@ -26,19 +26,17 @@ What is real and what stands in:
   ``ExtLedgerState`` of the frozen genesis files: the HFC ledger view
   (``protocolLedgerView``), ``validateHeader`` with the envelope checks and
   Praos ``updateChainDepState`` (``validateKESSignature`` then
-  ``validateVRFSignature``, the nonces ticked at the epoch boundary).
-  The Conway era ledger (``IsLedger``/``ApplyBlock`` of ``ShelleyBlock``,
-  m7.4.25, with BBODY m7.4.22 and LEDGERS behind it) was not on this
-  module's base; it still installs the test fake ``EnvelopeOnlyEraLedger``
-  (m7.4.25's rename of the old placeholder; switching to the real era ledger
-  is held off, owner m7.0.11 part b, milestones S0/S4; no TICK,
-  no BBODY), with ``blockMatchesHeader`` (m7.3.8c, the body hash against the
-  header's) in front of it under ``validate=True``: the one BBODY check a
-  same-hash body mutation trips that exists here (BBODY's
-  ``InvalidBodyHashBBODY``; its ``WrongBlockBodySizeBBODY`` is not modelled).
-  ``validate=False`` instead accepts every block (``tick_then_reapply``, no
-  check at all), to tell a chain-selection disagreement from a missing
-  validator.
+  ``validateVRFSignature``, the nonces ticked at the epoch boundary), and
+  the real Conway era ledger the node applies (M7.0.11d, CDB-01): the HFC's
+  registered ``CONWAY_LEDGER`` (``IsLedger``/``ApplyBlock`` of
+  ``ShelleyBlock``, M7.4.25: TICK, then BBODY with its body-size and
+  body-hash checks, M7.4.22, and LEDGERS over each transaction), with the
+  block's ``getBlockKeySets`` (``neededTxInsForBlock``) read from the UTxO
+  table and the block's diff written back, as the forker does. No era ledger
+  is installed over it (no ``with_era_ledgers``): the sink runs the same
+  dispatch as ``main``. ``validate=False`` instead runs
+  ``tick_then_reapply`` for every block (``ReapplyVal``: no ledger rule
+  rejects), to tell a chain-selection disagreement from a missing validator.
 * **Adapter simplifications that cannot move the tip**: diffusion
   pipelining is ``DisableDiffusionPipelining`` (the tentative header only
   feeds tentative followers, and there are none; ``getTipPoint`` reads
@@ -48,8 +46,17 @@ What is real and what stands in:
 
 Haskell: ``Ouroboros.Consensus.Storage.ChainDB.Impl.ChainSel``
 (``chainSelSync`` ChainSel.hs:419-485, ``chainSelectionForBlock`` :618-705,
-``validateCandidate`` :1292-1370), ``addBlockAsync`` and ``getTipPoint``
-(ChainDB/API.hs).
+``validateCandidate`` :1292-1370, which calls ``LedgerDB.validateFork``),
+``addBlockAsync`` and ``getTipPoint`` (ChainDB/API.hs). The ledger behind
+``validateFork``: the forker's ``applyBlock``
+(``Ouroboros.Consensus.Storage.LedgerDB.Forker``, ``applyBlock``
+Forker.hs:424-457: ``forkerReadTables`` of ``getBlockKeySets``, then
+``tickThenApply`` or ``tickThenReapply``), over ``ApplyBlock
+(ExtLedgerState (CardanoBlock c))`` (Ledger/Extended.hs:371-405), the HFC's
+``ApplyBlock (HardForkBlock xs)`` (HardFork/Combinator/Ledger.hs) and the
+Conway ``ShelleyBlock`` instance (ouroboros-consensus-cardano
+Shelley/Ledger/Ledger.hs:600-611, ``applyBlockLedgerResultWithValidation``
+via ``SL.applyBlockEither``).
 """
 
 from __future__ import annotations
@@ -68,98 +75,38 @@ __all__ = ["ChainSelLibrarySink", "cardano_chain_sel_config"]
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
-class _HardForkBlock:
-    """``HardForkBlock (OneEraBlock xs)`` of a stored block: its era, the era's
-    ``ShelleyBlock`` and ``getHeader``, as ``tick_then_*`` and the HFC read it.
+def _hard_fork_block(disk: Any) -> Any:
+    """The consensus block of a stored ``CardanoDiskBlock``: ``decodeDisk`` of the HFC block.
+
+    :func:`vibe.tools.conformance.blockdiff.decode_hard_fork_block`, the block
+    the block differential's ledger sink applies (transactions included):
+    ``HardForkBlock`` of the era's ``ShelleyBlock``, with ``getHeader``.
     """
+    from vibe.tools.conformance.blockdiff import decode_hard_fork_block
 
-    era_index: int
-    block: Any
-
-    def get_header(self) -> Any:
-        from vibe.cardano.consensus.hardfork.combinator.block import HardForkHeader
-        from vibe.cardano.consensus.shelley.block import get_header
-
-        return HardForkHeader(self.era_index, get_header(self.block))
-
-    def get_header_fields(self) -> Any:
-        return self.get_header().get_header_fields()
-
-    def needed_tx_ins_for_block(self) -> frozenset[Any]:
-        """``neededTxInsForBlock``: the frozen blocks carry no transaction (asserted on decode)."""
-        return frozenset()
-
-
-def _hard_fork_block(disk: Any) -> _HardForkBlock:
-    """The consensus block of a stored ``CardanoDiskBlock`` (``decodeDisk`` of the HFC block)."""
-    from vibe.cardano.binary.decoder import decode_full
-    from vibe.cardano.consensus.hardfork.cardano.eras import ERA_NAMES
-    from vibe.cardano.consensus.shelley.block import mk_shelley_block
-    from vibe.cardano.ledger.eras import block as lb
-    from vibe.cardano.serialization.cardano_block import decode_disk_block_bytes
-
-    cb = decode_disk_block_bytes(disk.raw)
-    era = ERA_NAMES[cb.era_index]
-    raw = decode_full(lb.era_version(era), "Block", lambda d: lb.decode_block(d, era), cb.raw)
-    body = raw.block_body
-    n = len(getattr(body, "abb_tx_bodies", getattr(body, "tx_bodies", ())))
-    if n:
-        raise NotImplementedError("a block with transactions needs neededTxInsForBlock (m7.4.25)")
-    return _HardForkBlock(cb.era_index, mk_shelley_block(raw))
-
-
-@dataclass(frozen=True, slots=True)
-class _BodyHashLedger:
-    """The Conway era ledger stand-in: ``EnvelopeOnlyEraLedger`` with ``blockMatchesHeader`` in front.
-
-    Under a validating policy a block whose body hash is not its header's is
-    the era's ``LedgerErr`` (BBODY's ``InvalidBodyHashBBODY``, cardano-ledger
-    Shelley/Rules/Bbody.hs); otherwise the placeholder applies the block
-    without the ledger rules. Test adapter only.
-    """
-
-    inner: Any
-
-    def apply_chain_tick_ledger_result(self, evs: Any, cfg: Any, slot: int, st: Any) -> Any:
-        return self.inner.apply_chain_tick_ledger_result(evs, cfg, slot, st)
-
-    def apply_block_ledger_result_with_validation(
-        self, policy: Any, evs: Any, cfg: Any, blk: Any, st: Any
-    ) -> Any:
-        from vibe.cardano.consensus.shelley.block import block_matches_header, get_header
-        from vibe.cardano.ledger.small_steps import ValidateNone
-
-        if not isinstance(policy, ValidateNone) and not block_matches_header(
-            get_header(blk.block), blk.block
-        ):
-            return ("InvalidBodyHashBBODY", bytes(blk.get_header_fields().hash).hex())
-        return self.inner.apply_block_ledger_result_with_validation(policy, evs, cfg, blk, st)
+    return decode_hard_fork_block(disk.raw)
 
 
 class _CardanoApplyBlock:
     """The LedgerDB's ``ApplyBlock`` over stored blocks: decode, then the real
-    ``ExtLedgerApplyBlock`` with the era-ledger stand-in installed.
+    ``ExtLedgerApplyBlock`` with the HFC's registered era ledgers (Conway's real one).
 
     ``validate=False`` runs ``tick_then_reapply`` for ``tick_then_apply`` too:
-    every block is accepted, nothing is checked.
+    no ledger rule rejects a block.
     """
 
     def __init__(self, ext_cfg: Any, *, validate: bool) -> None:
-        from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
         from vibe.cardano.storage.ledger_db.ext_ledger import ExtLedgerApplyBlock
-        from vibe.cardano.testing.fakes.era_ledger import EnvelopeOnlyEraLedger
 
         self._inner = ExtLedgerApplyBlock(ext_cfg)
         self._validate = validate
-        self._ledgers = {CardanoEra.CONWAY: _BodyHashLedger(EnvelopeOnlyEraLedger("Conway"))}
-        self._cache: dict[bytes, _HardForkBlock] = {}
+        self._cache: dict[bytes, Any] = {}
 
     @property
     def ledger_error(self) -> type[Exception]:
         return self._inner.ledger_error
 
-    def _blk(self, disk: Any) -> _HardForkBlock:
+    def _blk(self, disk: Any) -> Any:
         key = bytes(disk.raw)
         b = self._cache.get(key)
         if b is None:
@@ -173,18 +120,12 @@ class _CardanoApplyBlock:
         return self._inner.get_block_key_sets(self._blk(blk))
 
     def tick_then_apply(self, evs: Any, blk: Any, state: Any, values: Any) -> Any:
-        from vibe.cardano.consensus.hardfork.combinator.ledger import with_era_ledgers
-
-        with with_era_ledgers(self._ledgers):
-            if self._validate:
-                return self._inner.tick_then_apply(evs, self._blk(blk), state, values)
-            return self._inner.tick_then_reapply(evs, self._blk(blk), state, values)
+        if self._validate:
+            return self._inner.tick_then_apply(evs, self._blk(blk), state, values)
+        return self._inner.tick_then_reapply(evs, self._blk(blk), state, values)
 
     def tick_then_reapply(self, evs: Any, blk: Any, state: Any, values: Any) -> Any:
-        from vibe.cardano.consensus.hardfork.combinator.ledger import with_era_ledgers
-
-        with with_era_ledgers(self._ledgers):
-            return self._inner.tick_then_reapply(evs, self._blk(blk), state, values)
+        return self._inner.tick_then_reapply(evs, self._blk(blk), state, values)
 
 
 # ---------------------------------------------------------------------------
@@ -476,6 +417,25 @@ class ChainSelLibrarySink:
         ``HardForkLedgerErrorFromEra``.
         """
         return {h: _err_path(e) for h, e in self.invalid().items()}
+
+    def ledger_state(self) -> Any:
+        """The LedgerDB's volatile tip and its whole UTxO table, as a
+        :class:`~vibe.tools.conformance.blockdiff.LedgerSinkState` (what
+        :func:`~vibe.tools.conformance.blockdiff.ledger_digests` hashes).
+
+        A forker at ``VolatileTip``: ``forkerGetLedgerState`` and ``readAll`` of its
+        tables handle, then ``forkerClose``. Haskell: ``openNewForkerAtTarget``
+        (LedgerDB/V2.hs:667-679), ``readAll`` (LedgerDB/V2/LedgerSeq.hs:126-129).
+        """
+        from vibe.cardano.storage.ledger_db.api import VolatileTip
+        from vibe.tools.conformance.blockdiff import LedgerSinkState
+
+        forker = self._ldb.open_forker_at_target(VolatileTip())
+        try:
+            ref = forker.ledger_seq.current_handle()
+            return LedgerSinkState(ref.state, dict(ref.tables.read_all(ref.state)))
+        finally:
+            forker.forker_close()
 
     def close(self) -> None:
         """Close the DBs and remove the temporary directory."""

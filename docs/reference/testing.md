@@ -1686,17 +1686,19 @@ flowchart LR
   `ExtLedgerState` from `protocolInfoCardano`'s genesis, and the Cardano
   Praos chain order (`selectView` of the Conway header, `RestrictedVRFTiebreaker 5`).
   Behind the forker run the real HFC tick and `applyHelper`, so headers get
-  the envelope and Praos KES, opcert and VRF checks; the Conway era ledger
-  (m7.4.25, with BBODY from m7.4.22) is not on this base, so the era ledger
-  is the test placeholder `ReapplyOnlyEraLedger` with `blockMatchesHeader`
-  (m7.3.8c, BBODY's body-hash check) in front of it.
+  the envelope and Praos KES, opcert and VRF checks, and the era ledger is
+  the real Conway one the node applies (since M7.0.11d: the HFC's registered
+  `CONWAY_LEDGER` of M7.4.25, TICK, then BBODY of M7.4.22 with its body-size
+  and body-hash checks, then LEDGERS over each transaction, the block's
+  `neededTxInsForBlock` read from the UTxO table as the forker does). Before
+  M7.0.11d it was an envelope-only placeholder with `blockMatchesHeader` in
+  front, which could not apply a block with transactions.
   `test_vibe_chainsel_library_sink[kind]` passes for every kind and scenario:
   the same tip as Haskell after every block and the same invalid set (hashes
   and error constructors). The control `..._needs_its_validators` shows the
-  invalid kinds differ once every block is accepted, so the cutover closes
-  CDB-08 by itself, and CDB-01 once the real Conway ledger replaces the
-  placeholder. Restarts are not compared: nothing copies blocks to the
-  ImmutableDB without the 6.7 background thread.
+  invalid kinds differ once every block is accepted (`tick_then_reapply`), so
+  the agreement there is the validators'. Restarts are not compared: nothing
+  copies blocks to the ImmutableDB without the 6.7 background thread.
 
 `test_chainsel_oracle_live.py` (marker `oracle`) replays every scenario on
 the local image and skips without one that has the ChainDB session ops.
@@ -1758,11 +1760,17 @@ sequenceDiagram
   and a served block with other bytes.
 * **Today.** The legacy ChainDB agrees on every linear, duplicate, pair, tie
   and interleaved scenario; it fails the same kinds as above, and
-  `body_swap` (CDB-01). `ChainSelLibrarySink` cannot run these chains yet:
-  its era ledger is the envelope-only stand-in, which refuses a block with
-  transactions (`NotImplementedError`, registered until the library sink
-  installs the real Conway era ledger). Both are in
-  `tests/conformance/divergences/conformance.toml`.
+  `body_swap` (CDB-01), registered in
+  `tests/conformance/divergences/conformance.toml`. `ChainSelLibrarySink`,
+  over the real Conway era ledger since M7.0.11d, agrees on every kind: tip
+  after every block and invalid set, `body_swap` included (the swapped block
+  is a Conway ledger error, the genuine block of its hash then ignored). Its
+  ledger half is checked too
+  (`test_vibe_chainsel_library_ledger_is_haskells`): node 1's final chain
+  given block by block from genesis, the LedgerDB tip after each of the 44
+  blocks node 1's ImmutableDB holds (20 with a transaction) has the
+  `ExtLedgerState` and UTxO digests the e5 oracle froze for that block
+  (`live-chain-verdicts.jsonl`, `valid/N`).
 * **The block differential** gets the same run's ImmutableDB as a third
   chain, `devnet-live-chain` (45 blocks, 267 cases with `body_swap`: each of
   the 20 transaction-bearing blocks with the next such block's body, the
@@ -1835,7 +1843,8 @@ flowchart LR
   counter), and a slot or another pool when that pool leads it; a pool with
   no counter fails with `NoCounterForKeyHashOCERT` before any VRF check.
 * **Chain selection.** For the 13 header-level mutations (the two BBODY ones
-  are left out: the vibe ChainSel sinks run a stand-in era ledger) of block 1
+  were left out when the vibe ChainSel library sink ran a stand-in era
+  ledger; it runs the real Conway one since M7.0.11d) of block 1
   and every 20th block, a fresh ChainDB holds the blocks before it and is
   given the mutant and the genuine block in both orders, then the next block:
   156 scenarios. An accepted mutant ties with the genuine block; the incumbent
