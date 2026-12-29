@@ -397,6 +397,26 @@ def _point(p: dict[str, Any]) -> RealPoint:
 
 @pytest.mark.conformance
 @pytest.mark.golden
+def test_the_frozen_rows_are_the_pinned_oracles_answers_to_the_generator():
+    """Provenance: the table asks what ``real_point_vectors.cases()`` asks, from a pinned image.
+
+    Each frozen row is a generator case plus Haskell's ``answer``, in the generator's
+    order, and the meta file names a pinned ledger-oracle build (the amd64 e7 one) and
+    the row count; so a hand-edited request, a dropped row or an unpinned freeze fails.
+    """
+    from vibe.tools.oracle.ledger import is_pinned
+    from vibe.tools.oracle.real_point_vectors import META, OPS, cases
+
+    meta = json.loads(META.read_text())
+    assert is_pinned(meta["image_id"]), meta["image_id"]
+    assert meta["ops"] == list(OPS)
+    assert meta["rows"] == len(ORACLE_ROWS)
+    assert [{k: v for k, v in r.items() if k != "answer"} for r in ORACLE_ROWS] == cases()
+    assert all("answer" in r for r in ORACLE_ROWS)
+
+
+@pytest.mark.conformance
+@pytest.mark.golden
 @pytest.mark.parametrize("row", _oracle_rows("encode_real_point"))
 def test_encode_matches_haskell(row):
     """``encodeRealPoint encode``, or ``encodeWithOrigin`` of it, writes Haskell's bytes.

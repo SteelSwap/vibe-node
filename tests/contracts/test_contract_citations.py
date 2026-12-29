@@ -105,10 +105,6 @@ NO_HASKELL_SYMBOL: dict[str, str] = dict.fromkeys(
     "consensus/hardfork/cardano/eras.py:UnsupportedEra": (
         "vibe stops at Dijkstra, which 11.2.4 knows (rework plan §2.4, D1); not a Haskell error"
     ),
-    "consensus/hardfork/history/era_params.py:deserialise_or_fail": (
-        "codec-serialise's deserialiseOrFail, outside vendor/; its trailing-bytes behaviour "
-        "is pinned by the hfc-history exporter's whole_ok verdicts"
-    ),
     "consensus/hardfork/combinator/ledger.py:with_era_ledgers": (
         "test-only injection of fake era ledgers (rework plan §2.4); no live path"
     ),

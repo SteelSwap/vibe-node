@@ -264,9 +264,11 @@ def decode_era_params(data: bytes) -> EraParams:
 def deserialise_or_fail[A](data: bytes, decoder: Callable[[Decoder], A]) -> A:
     """Run ``decoder`` over the start of ``data``; bytes after the value are ignored.
 
-    Haskell: ``Codec.Serialise.deserialiseOrFail``, which is how ``Serialise``
-    values are read back from a whole bytestring. It does not reject trailing
-    bytes: the hfc-history exporter's ``whole_ok`` verdicts
+    Haskell: ``Codec.Serialise.deserialiseOrFail``
+    (vendor/serialise/serialise/src/Codec/Serialise.hs:134-143), which is how
+    ``Serialise`` values are read back from a whole bytestring. Its ``supplyAllInput``
+    returns ``Right x`` on ``Done`` whatever input is left, so it does not reject
+    trailing bytes: the hfc-history exporter's ``whole_ok`` verdicts
     (tests/conformance/vectors/consensus/hfc-history/codec.jsonl) accept
     ``Bound`` and ``Summary`` inputs with a trailing ``00``. Malformed or
     truncated values still fail with the decoder's error.
