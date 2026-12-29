@@ -96,8 +96,8 @@ async def launch_responder_bundle(
     mempool: Any,
     stop_event: asyncio.Event,
     peer_info: str = "",
-    peer_registry: Any = None,
     *,
+    peer_sharing_api: Any = None,
     peer_sharing: bool = False,
     failed: asyncio.Event | None = None,
     tx_submission_init_delay: float | None = DEFAULT_TX_SUBMISSION_INIT_DELAY,
@@ -158,8 +158,14 @@ async def launch_responder_bundle(
             writer does not touch it.
         stop_event: Signalled on connection teardown.
         peer_info: Human-readable peer identifier for log messages.
-        peer_registry: Source of the peers the server shares; ``None``
-            shares none.
+        peer_sharing_api: The node's
+            :class:`~vibe.cardano.network.peersharing_protocol.PeerSharingAPI`,
+            one for every connection, inbound and outbound (``mkHandlers``
+            sets ``hPeerSharingServer`` to ``peerSharingServer
+            getPeerSharingAPI`` for every version and peer,
+            ouroboros-consensus Network/NodeToNode.hs:272-411). ``None`` answers
+            from an empty public state, as a node whose governor has not
+            published yet does.
         peer_sharing: Whether the handshake agreed ``PeerSharingEnabled``
             (:func:`vibe.cardano.network.handshake_protocol.peer_sharing_enabled`).
             Haskell runs the PeerSharing responder only then (``mkApps``).
@@ -171,7 +177,8 @@ async def launch_responder_bundle(
             (``defaultTxSubmissionInitDelay``, 60 s).
         chain_sync_idle_timeout: ``ChainSyncIdleTimeout`` in seconds for the
             chain-sync server's ``StIdle`` limit; ``None`` is none. The
-            default is the node's, 3373 s (``Diffusion/Configuration.hs:80-81``).
+            default is the node's, 3373 s (``defaultChainSyncIdleTimeout``,
+            cardano-diffusion Cardano/Network/Diffusion/Configuration.hs:80-81).
         keep_alive_time_limits: the keep-alive server's
             ``timeLimitsKeepAlive`` (StClient 97 s).
 
@@ -330,25 +337,32 @@ async def launch_responder_bundle(
             )
         )
 
-    # Peer-sharing server (share our known peers when asked), only when the
-    # handshake agreed PeerSharingEnabled.
+    # Peer-sharing server, only when the handshake agreed PeerSharingEnabled:
+    # it shares the node-wide known peers the governor may share
+    # (computePeerSharingPeers over the public peer-selection state).
     from vibe.cardano.network.peersharing import PEER_SHARING_PROTOCOL_ID
 
     if peer_sharing and PEER_SHARING_PROTOCOL_ID in channels:
-        from vibe.cardano.network.peersharing_protocol import run_peer_sharing_server
+        from vibe.cardano.network.peer_selection.governor.types import (
+            make_public_peer_selection_state_var,
+        )
+        from vibe.cardano.network.peersharing_protocol import (
+            new_peer_sharing_api,
+            run_peer_sharing_server,
+        )
 
-        async def _peer_provider(amount: int) -> list:
-            if peer_registry is None:
-                return []
-            return peer_registry.get_peers(amount)
-
+        api = (
+            peer_sharing_api
+            if peer_sharing_api is not None
+            else new_peer_sharing_api(make_public_peer_selection_state_var())
+        )
         tasks.append(
             asyncio.create_task(
                 _safe(
                     _restarting(
                         lambda: run_peer_sharing_server(
                             channels[PEER_SHARING_PROTOCOL_ID],
-                            peer_provider=_peer_provider,
+                            api,
                             stop_event=stop_event,
                         ),
                         "peer-sharing",

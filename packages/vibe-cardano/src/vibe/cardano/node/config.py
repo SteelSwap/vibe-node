@@ -160,6 +160,13 @@ class NodeConfig:
             :class:`vibe.cardano.storage.ledger_db.v2.sqlite_handle.SqliteArgs`,
             vibe's stand-in for ``V2LSM``). No configuration file key sets it
             yet (``Backend: V2LSM`` is refused at start-up).
+        target_number_of_known_peers: the peer-selection governor's
+            ``targetNumberOfKnownPeers``: the configuration's
+            ``DeadlineTargetNumberOfKnownPeers`` (150 for a relay, 100 for a
+            block producer by default), the target Praos mode uses
+            (``getPeerSelectionTargets``, cardano-diffusion
+            Cardano/Network/PeerSelection/Churn.hs:104-107). The governor
+            inserts inbound peers into its known peers only below it.
     """
 
     network_magic: int
@@ -186,6 +193,7 @@ class NodeConfig:
     snapshot_policy_args: Any = None
     query_batch_size: Any = None
     ledger_db_backend: str = "in-memory"
+    target_number_of_known_peers: int = 150
 
     @property
     def is_block_producer(self) -> bool:

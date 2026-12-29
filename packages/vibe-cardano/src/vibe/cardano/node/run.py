@@ -151,6 +151,49 @@ def _cancel_remaining_tasks(loop: asyncio.AbstractEventLoop) -> None:
     loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
 
 
+@dataclass(frozen=True)
+class NodePeerSelection:
+    """The node-wide peer-selection state every peer-sharing server reads (M7.7.5f).
+
+    ``governor`` keeps the known peers and publishes the share set
+    (:class:`~vibe.cardano.network.peer_selection.governor.governor.PeerSelectionGovernor`);
+    ``peer_sharing_api`` is the one ``PeerSharingAPI`` of the node, over the
+    governor's public state, which every N2N connection's server answers with,
+    inbound and outbound; ``inbound_peers`` is where the inbound server
+    registers its duplex connections for the governor.
+
+    Haskell: cardano-node's ``handleSimpleNode`` creates the public state
+    variable (``makePublicPeerSelectionStateVar``,
+    vendor/cardano-node/cardano-node/src/Cardano/Node/Run.hs:322-596), the
+    node kernel builds the ``PeerSharingAPI`` over it (``newPeerSharingAPI``
+    in ``initNodeKernel``, ouroboros-consensus NodeKernel.hs:229-570) and
+    diffusion runs the governor that writes it.
+    """
+
+    governor: Any
+    peer_sharing_api: Any
+    inbound_peers: Any
+
+
+def new_node_peer_selection(config: NodeConfig) -> NodePeerSelection:
+    """The node's :class:`NodePeerSelection`: an empty known-peer set and public state."""
+    from vibe.cardano.network.inbound_governor_state import InboundDuplexPeersVar
+    from vibe.cardano.network.peer_selection.governor.governor import PeerSelectionGovernor
+    from vibe.cardano.network.peersharing_protocol import new_peer_sharing_api
+
+    inbound_peers = InboundDuplexPeersVar()
+    governor = PeerSelectionGovernor(
+        peer_sharing=config.peer_sharing,
+        target_number_of_known_peers=config.target_number_of_known_peers,
+        inbound_peers=inbound_peers,
+    )
+    return NodePeerSelection(
+        governor=governor,
+        peer_sharing_api=new_peer_sharing_api(governor.public_state_var),
+        inbound_peers=inbound_peers,
+    )
+
+
 def _run_receive_thread(
     config: NodeConfig,
     chain_db: Any,
@@ -159,6 +202,7 @@ def _run_receive_thread(
     shutdown_event: threading.Event,
     threads: NodeThreads,
     peer_selection_rng: random.Random | None = None,
+    peer_selection: NodePeerSelection | None = None,
 ) -> None:
     """Thread 2: the outbound connections to the static peers.
 
@@ -180,6 +224,11 @@ def _run_receive_thread(
     stand-in for the governor and connection manager over static peers
     (gap entry "no peer-selection governor, connection manager or inbound
     governor: static peers only", ``docs/specs/gaps/networking.md``).
+
+    ``peer_selection`` is the node's :class:`NodePeerSelection`: the
+    connector reports the static roots and each connection's promotions and
+    failures to its governor, and the duplex connections' peer-sharing
+    servers answer with its ``PeerSharingAPI``.
     """
     from .static_peers import StaticPeerConnector, static_peers
 
@@ -196,6 +245,9 @@ def _run_receive_thread(
             apps=apps,
             registry=threads.registry,
             rng=peer_selection_rng,
+            governor=None if peer_selection is None else peer_selection.governor,
+            peer_sharing_api=None if peer_selection is None else peer_selection.peer_sharing_api,
+            topology=config.topology,
         )
         await connector.start()
         try:
@@ -232,6 +284,7 @@ def _run_serve_thread(
         [asyncio.AbstractEventLoop, str, Coroutine[Any, Any, None]], asyncio.Task[None]
     ]
     | None = None,
+    peer_selection: NodePeerSelection | None = None,
 ) -> None:
     """Thread 3: block serving (inbound N2N + N2C servers).
 
@@ -247,6 +300,9 @@ def _run_serve_thread(
 
     Local state-query gets the node's ``TopLevelConfig`` and the ChainDB
     (``mkNodeToClientApps nodeKernelArgs nodeKernel``, Node.hs:712-717).
+    The N2N listener's connections answer peer sharing with the node's
+    ``PeerSharingAPI`` and register their duplex peers for its governor
+    (``peer_selection``, :class:`NodePeerSelection`).
 
     On shutdown the servers are cancelled and awaited, each awaiting its
     connection handlers and their mini-protocol tasks; anything still
@@ -278,6 +334,10 @@ def _run_serve_thread(
                     async_shutdown,
                     chain_db=chain_db,
                     peer_sharing=config.peer_sharing,
+                    peer_sharing_api=(
+                        None if peer_selection is None else peer_selection.peer_sharing_api
+                    ),
+                    inbound_peers=None if peer_selection is None else peer_selection.inbound_peers,
                 ),
             )
         ]
@@ -936,15 +996,32 @@ def _start_node_threads(
         chain_sync_tracer=n2n_trace.chain_sync_tracer,
         fetch_metrics_tracer=n2n_trace.fetch_metrics_tracer,
     )
+    # The node-wide known peers and the one PeerSharingAPI over them, given
+    # to the receive thread's outbound connections and the serve thread's
+    # inbound ones alike; the governor publishes the share set on its own
+    # thread (Haskell's "Peer selection governor").
+    peer_selection = new_node_peer_selection(config)
+    threads.fork_linked_thread(
+        "Peer selection governor", lambda: peer_selection.governor.run(shutdown)
+    )
     threads.fork_linked_thread(
         "vibe-receive",
         lambda: _run_receive_thread(
-            config, chain_db, mempool, apps, shutdown, threads, peer_selection_rng
+            config,
+            chain_db,
+            mempool,
+            apps,
+            shutdown,
+            threads,
+            peer_selection_rng,
+            peer_selection,
         ),
     )
     threads.fork_linked_thread(
         "vibe-serve",
-        lambda: _run_serve_thread(config, chain_db, mempool, shutdown, threads.fork_linked_task),
+        lambda: _run_serve_thread(
+            config, chain_db, mempool, shutdown, threads.fork_linked_task, peer_selection
+        ),
     )
     if config.is_block_producer:
         threads.fork_linked_thread(

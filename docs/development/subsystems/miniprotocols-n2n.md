@@ -502,6 +502,116 @@ The gap entries "peer-sharing IPv4 addresses were byte-reversed" and
 [the networking gaps](../../specs/gaps/networking.md) record what is fixed and
 what is still open.
 
+## The peer-sharing server: what is shared (M7.7.5f)
+
+A Haskell node answers a peer-sharing request from one node-wide set, and only
+with peers it is sure of. Before M7.7.5f vibe got both halves wrong: a
+connection the remote opened (inbound) had no peer source at all and answered
+`[]`, and a connection vibe opened (outbound) shared every peer it was
+connected to, including local roots configured `advertise: false` and
+bootstrap peers. Both differences can be seen on the wire.
+
+### What Haskell shares
+
+`peerSharingServer` answers each `MsgShareRequest amount` with
+`computePeerSharingPeers` (`Ouroboros.Network.PeerSharing`, ouroboros-network
+f4bf3dd0 `lib/Ouroboros/Network/PeerSharing.hs:135-237`). That reads the
+governor's public state, `availableToShare`, which is
+`getPeerSharingResponsePeers` of the governor's `KnownPeers`
+(`PeerSelection/State/KnownPeers.hs:580-592`). An address is in the set only
+when all three hold:
+
+- it is known with advertise `DoAdvertisePeer`;
+- the node connected to it successfully at least once;
+- its fail count is 0.
+
+The reply is the first `min 10 amount` of that set, ordered by a salted hash.
+The salt changes lazily: the first request at or after the re-salt time draws
+a new one and sets the next re-salt 823 s later
+(`ps_POLICY_PEER_SHARE_STICKY_TIME`). There is one `PeerSharingAPI` per node
+kernel, so every connection, inbound or outbound, gets the same answer.
+
+Where the three fields come from:
+
+| Haskell event | effect on the share set | vibe's stand-in |
+|---|---|---|
+| local roots (`localRoots` monitor) | the groups as `LocalRootPeers.fromGroups` keeps them (a peer in two groups belongs to the first; a group whose valency comes out 0 is dropped), inserted with their `advertise` flag, which overrides; they leave the public roots and bootstrap peers | `StaticPeerConnector._report_roots` at start, and at a domain root's first connect (`PeerManager` until M7.7.12c) |
+| public roots, bootstrap peers (`jobReqPublicRootPeers`) | the local roots left out, so a local root keeps its own flag; public roots with their flag; bootstrap peers `DoNotAdvertisePeer`, also when they are listed as public roots | the same |
+| cold to warm success (`jobPromoteColdPeer`) | successful connection; the fail count is **not** reset | `_report_connection_success` after the handshake |
+| cold to warm failure | fail count +1 | `_report_connection_failure`, before the handshake completed |
+| asynchronous demotion to cold (`Monitor.connections`) | fail count +1 | `_report_connection_failure`, after it completed (any drop vibe did not ask for), with the connection's re-promote delay |
+| warm to hot success (`jobPromoteWarmPeer`) | the fail count clears 120 s later | at connect: vibe starts the hot protocols at once |
+| `setCurrentTime` at each governor iteration | applies due clears | the governor loop |
+| mature inbound duplex peers (`KnownPeers.belowTarget`) | inserted shareable at once: `DoAdvertisePeer`, successful | the inbound server registers duplex connections; the loop inserts them after 15 min |
+
+So a peer that fails once is not shared again until it has stayed connected
+for 120 s, and a known peer that has never been connected to, such as a ledger
+peer or a peer learned by peer sharing, is never shared.
+
+### The node-wide state in vibe
+
+```mermaid
+flowchart LR
+    subgraph receive["receive thread"]
+        PM[StaticPeerConnector<br/>outbound connections]
+        OB[outbound peer-sharing servers]
+    end
+    subgraph serve["serve thread"]
+        IS[run_n2n_server<br/>inbound connections]
+        IB[inbound peer-sharing servers]
+    end
+    subgraph gov["Peer selection governor thread"]
+        G[PeerSelectionGovernor<br/>KnownPeers]
+    end
+    IDP[(InboundDuplexPeersVar)]
+    PUB[(public state TVar<br/>availableToShare)]
+    API[PeerSharingAPI<br/>salt, re-salt time]
+    PM -- "roots, connect, failure" --> G
+    IS -- "register / unregister duplex" --> IDP
+    IDP -- "read each iteration" --> G
+    G -- "toPublicState, each iteration" --> PUB
+    PUB --> API
+    API --> OB
+    API --> IB
+```
+
+- `network/peer_selection/state/known_peers.py` ports `KnownPeers`:
+  `KnownPeerInfo`, the two priority queues (`next_connect_times`,
+  `clear_fail_count_times`), `insert` with `alterKnownPeerInfo`'s "pick first
+  known value" rule, `alter`, `delete`, `set_current_time`,
+  `report_failures` (which reads the count *before* the failure, so a
+  forgettable peer is forgotten on its sixth failure), the flags and the two
+  peer-sharing filters. Every function is pure, as in Haskell.
+- `network/peer_selection/governor/governor.py` is the loop, reduced to the
+  known peers: each iteration publishes `toPublicState`, applies
+  `setCurrentTime`, then takes one decision (a completion queued by the peer
+  manager, the inbound-peer branch, or a wakeup). It runs on its own thread,
+  "Peer selection governor", as Haskell's does.
+- `network/inbound_governor_state.py` holds the inbound governor's fresh and
+  mature duplex peers, written by the inbound server's connections.
+- `network/peersharing_protocol.py` has `PeerSharingAPI`,
+  `new_peer_sharing_api` and `compute_peer_sharing_peers`, and the server now
+  takes the API, as `peerSharingServer` does.
+- `node/run.py` creates all of it once (`new_node_peer_selection`) and gives the
+  same objects to the receive thread's `StaticPeerConnector` and the serve thread's
+  `run_n2n_server`. `node/peer_registry.py`, the per-connection stand-in, is
+  deleted.
+
+The tests are `tests/network/peer_selection/test_known_peers.py` (every
+transition and the invariant), `test_governor_share_set.py` (when a peer
+enters and leaves the share set, the one-iteration publication lag, inbound
+peers) and `test_peer_sharing_api.py` (the cap, the empty case, the sticky
+salt and the first-request quirk), plus
+`tests/node/test_peer_sharing_node_wide.py`, where an inbound and an outbound
+connection ask the node and get the same answer.
+
+Where vibe's interim peer manager has no Haskell event, the gap entries in
+[the networking gaps](../../specs/gaps/networking.md) say what it does instead:
+"the known peers are fed by the interim peer manager's connection events",
+"the peer-selection governor stand-in wakes for the share set", "the inbound
+duplex peers mature when read" and "vibe's outbound connections are not bound
+to its listening address".
+
 ## Tx-submission inbound and codec (M7.7.6a, VNODE-672)
 
 Tx-submission is pull-based: the side with transactions (the outbound,

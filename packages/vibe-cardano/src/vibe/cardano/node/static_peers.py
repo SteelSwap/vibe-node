@@ -17,7 +17,16 @@ connection to a fixed peer goes through, each ported from Haskell
   ``Ouroboros/Consensus/Node/RethrowPolicy.hs:50-144``,
   :func:`shuts_down_node`), and ``ShutdownNode`` ends the node;
 * the inbound governor's responders on the duplex connection
-  (:func:`~vibe.cardano.node.miniprotocol_bundle.launch_responder_bundle`);
+  (:func:`~vibe.cardano.node.miniprotocol_bundle.launch_responder_bundle`),
+  whose peer-sharing server answers with the node's one ``PeerSharingAPI``;
+* the governor's known-peer events for a static peer (M7.7.5f): the roots
+  given to the node's
+  :class:`~vibe.cardano.network.peer_selection.governor.governor.PeerSelectionGovernor`
+  with their advertise flags (:func:`_topology_root_flags`), a handshake that
+  succeeds as its cold-to-warm and warm-to-hot completions, a failed connect
+  as the cold-to-warm failure and an established connection that ends as the
+  asynchronous demotion to cold (:meth:`StaticPeerConnector._report_roots`
+  and the methods after it);
 * the peer state actions' initiator side (``PeerStateActions``):
   :class:`~vibe.cardano.node.n2n_connection.InitiatorConnection`, run on a
   linked thread ``Connection <ConnectionId>`` of the node's registry, which
@@ -55,6 +64,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import enum
 import functools
 import logging
@@ -72,6 +82,7 @@ from vibe.cardano.network.node_to_node import (
     node_to_node_protocols,
     register_node_to_node_protocols,
 )
+from vibe.cardano.network.peersharing import PeerAddress as SockAddr
 from vibe.cardano.node.config import NodeConfig, PeerAddress
 from vibe.cardano.node.db_lock import DbLocked
 from vibe.cardano.node.db_marker import DbMarkerError
@@ -82,8 +93,6 @@ from vibe.cardano.node.n2n_connection import (
     ReturnPolicy,
     node_to_node_return_policy,
 )
-from vibe.cardano.node.peer_registry import PeerAddress as SharingAddress
-from vibe.cardano.node.peer_registry import PeerRegistry
 from vibe.cardano.storage.chain_db.api import ChainDbFailure
 from vibe.cardano.storage.chain_db.api import ClosedDBError as ChainDbClosedDBError
 from vibe.cardano.storage.fs.api import FsError
@@ -192,6 +201,66 @@ def static_peers(config: NodeConfig) -> list[StaticPeer]:
     return list(out.values())
 
 
+@dataclass(frozen=True)
+class _RootFlags:
+    """A configured peer's root kinds, as the governor's root sets hold them."""
+
+    local: Any = None  # the local root's PeerAdvertise, or None
+    public: Any = None  # the public root's PeerAdvertise, or None
+    bootstrap: bool = False
+
+
+def _topology_root_flags(topology: Any) -> dict[str, _RootFlags]:
+    """Each dialled peer (``host:port``, as :func:`_dial_address` spells it) with its root kinds.
+
+    The local roots carry their group's ``advertise`` (``LocalRootConfig``'s
+    ``peerAdvertise``), the public roots theirs, and bootstrap peers none
+    (``toAdvertisePeersMap`` gives them ``DoNotAdvertisePeer``). Haskell
+    inserts these into the known peers from the governor's local-roots
+    monitor and public-roots job; ``producer_addresses`` is
+    ``producerAddresses`` (cardano-node Topology.hs:94-125).
+
+    The local roots are the groups as ``LocalRootPeers.fromGroups`` keeps
+    them (ouroboros-network
+    ``Ouroboros/Network/PeerSelection/State/LocalRootPeers.hs:159-180``):
+    walking the groups in order, a peer an earlier group lists is dropped
+    from a later one (the first group's flag wins), and a group whose warm
+    valency ``min w (size g')`` or hot valency ``min h w'`` comes out 0 is
+    dropped whole, its peers still counting as seen. A dropped peer is no
+    local root. Haskell runs this on the resolved addresses; this runs it on
+    the configured ``host:port`` spellings, so two spellings that resolve to
+    one address are not merged.
+    """
+    if topology is None:
+        return {}
+    from vibe.cardano.node.topology import UseBootstrapPeers, producer_addresses
+
+    def key(ap: Any) -> str | None:
+        addr = _dial_address(ap)
+        return None if addr is None else str(addr)  # an SRV domain is not dialled
+
+    out: dict[str, _RootFlags] = {}
+    local, public = producer_addresses(topology)
+    seen: set[str] = set()
+    for hot, warm, group in local:
+        keyed = [(k, cfg) for ap, cfg in group.items() if (k := key(ap)) is not None]
+        kept = {k: cfg for k, cfg in keyed if k not in seen}
+        seen.update(k for k, _cfg in keyed)
+        warm_valency = min(warm, len(kept))
+        if warm_valency <= 0 or min(hot, warm_valency) <= 0:
+            continue
+        for k, cfg in kept.items():
+            out[k] = dataclasses.replace(out.get(k, _RootFlags()), local=cfg.peer_advertise)
+    for ap, adv in public.items():
+        if (k := key(ap)) is not None:
+            out[k] = dataclasses.replace(out.get(k, _RootFlags()), public=adv)
+    if isinstance(topology.extra_config, UseBootstrapPeers):
+        for ap in topology.extra_config.peers:
+            if (k := key(ap)) is not None:
+                out[k] = dataclasses.replace(out.get(k, _RootFlags()), bootstrap=True)
+    return out
+
+
 def cold_peer_retry_delay(fail_count: int, fuzz: float) -> float:
     """The wait after a failed connect: ``fuzz + 5 * 2^min(n-1, 5)`` seconds.
 
@@ -249,6 +318,10 @@ class _Connection:
     resp_channels: dict[int, MiniProtocolChannel]
     duplex: bool
     peer_sharing: bool
+    #: the agreed ``PeerSharing`` (the governor's cold-to-warm completion reads it)
+    agreed_peer_sharing: Any = None
+    #: the socket's remote address (a peer configured by domain is known by it)
+    peername: Any = None
 
 
 class _ConnectionEnd(enum.Enum):
@@ -320,6 +393,10 @@ class _PeerState:
     runner_done: asyncio.Event | None = None
     #: ``knownPeerFailCount`` (KnownPeers.hs:104-107).
     fail_count: int = 0
+    #: the address the node's known peers know this peer by (``SockAddr``):
+    #: the configured IP, or the address a domain resolved to at the last
+    #: connect; ``None`` until known.
+    share_addr: SockAddr | None = None
 
 
 class StaticPeerConnector:
@@ -337,9 +414,17 @@ class StaticPeerConnector:
         chain_db: the ChainDB the duplex connection's responders serve.
         mempool: the mempool the duplex connection's tx-submission responder
             feeds (``None``: no tx-submission responder).
-        peer_registry: the peer-sharing registry the connected peers are
-            added to and the peer-sharing responder answers from (a new one
-            by default).
+        governor: the node's peer-selection governor
+            (:class:`~vibe.cardano.network.peer_selection.governor.governor.PeerSelectionGovernor`,
+            :func:`vibe.cardano.node.run.new_node_peer_selection`): the
+            connector reports the roots and each peer's promotions and
+            failures to it. ``None`` (tools, tests): no known-peer events.
+        peer_sharing_api: the node's ``PeerSharingAPI``, which the duplex
+            connections' peer-sharing servers answer with (the same one the
+            inbound server's connections use). ``None`` answers from an
+            empty public state.
+        topology: the node's topology, for the roots' kinds and advertise
+            flags (:func:`_topology_root_flags`); ``None`` reports no roots.
         apps: the initiator apps (:func:`~vibe.cardano.node.n2n_apps.mk_initiator_apps`).
         registry: the registry the connection threads are forked on.
         rng: the generator of the retry fuzz (the node's peer-selection
@@ -360,7 +445,9 @@ class StaticPeerConnector:
         peer_sharing: bool,
         chain_db: Any = None,
         mempool: Any = None,
-        peer_registry: PeerRegistry | None = None,
+        governor: Any = None,
+        peer_sharing_api: Any = None,
+        topology: Any = None,
         apps: Any = None,
         registry: Any = None,
         rng: random.Random | None = None,
@@ -371,7 +458,11 @@ class StaticPeerConnector:
         self._peer_sharing = peer_sharing
         self._chain_db = chain_db
         self._mempool = mempool
-        self.peer_registry = peer_registry if peer_registry is not None else PeerRegistry()
+        self._governor = governor
+        self._peer_sharing_api = peer_sharing_api
+        self._root_flags = _topology_root_flags(topology)
+        # Each configured peer (host:port) and the address it is known by.
+        self._resolved: dict[str, SockAddr] = {}
         self._apps = apps
         self._registry = registry
         self._rng = rng if rng is not None else random.Random()
@@ -403,7 +494,8 @@ class StaticPeerConnector:
     # -- start and stop ---------------------------------------------------------
 
     async def start(self) -> None:
-        """Start one dial loop per peer on the running loop."""
+        """Report the roots to the governor, then start one dial loop per peer on the running loop."""
+        self._report_initial_roots()
         for key, state in self._peers.items():
             if state.task is None:
                 state.task = asyncio.create_task(self._peer_loop(state), name=f"peer-{key}")
@@ -439,6 +531,98 @@ class StaticPeerConnector:
                 t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
+    # -- the governor's known peers (M7.7.5f) -----------------------------------
+
+    def _report_initial_roots(self) -> None:
+        """Give the governor the roots configured by IP address.
+
+        A peer configured by IP address is known from the start; one
+        configured by domain becomes known at its first connect, keyed by the
+        address it resolved to (gap entry "local roots given by domain are
+        known peers only after their first connect").
+        """
+        for key, state in self._peers.items():
+            address = state.peer.address
+            try:
+                state.share_addr = SockAddr.from_socket(address.host, address.port)
+            except ValueError:
+                continue  # a domain: resolved at connect
+            self._resolved[key] = state.share_addr
+        self._report_roots()
+
+    def _report_roots(self) -> None:
+        """Give the governor the roots whose addresses are known.
+
+        The public config roots and bootstrap peers first
+        (``jobReqPublicRootPeers``), then the local roots (Cardano's
+        ``localRoots`` monitor). An address that is both is given to both;
+        the governor keeps the local and public sets apart as Haskell does,
+        so a local root keeps its advertise flag on every later report too.
+        """
+        if self._governor is None:
+            return
+        local: dict[SockAddr, Any] = {}
+        public: dict[SockAddr, Any] = {}
+        bootstrap: set[SockAddr] = set()
+        for host_port, addr in self._resolved.items():
+            flags = self._root_flags.get(host_port)
+            if flags is None:
+                continue
+            if flags.local is not None:
+                local[addr] = flags.local
+            if flags.public is not None:
+                public[addr] = flags.public
+            if flags.bootstrap:
+                bootstrap.add(addr)
+        self._governor.public_roots(public, bootstrap)
+        self._governor.local_roots(local)
+
+    def _report_connection_success(self, state: _PeerState, conn: _Connection) -> None:
+        """An outbound handshake succeeded: the governor's promotions of the peer.
+
+        Its cold-to-warm completion (``jobPromoteColdPeer``, with the agreed
+        ``PeerSharing``) and, because the connection's hot apps start at
+        once, its warm-to-hot one (``jobPromoteWarmPeer``: the fail count
+        clears after 120 s of this connection). A peer configured by domain
+        is keyed by the address it resolved to (the socket's remote address).
+        """
+        if self._governor is None:
+            return
+        address = state.peer.address
+        try:
+            addr = SockAddr.from_socket(address.host, address.port)
+        except ValueError:
+            try:
+                addr = SockAddr.from_socket(conn.peername[0], address.port)
+            except TypeError, IndexError, ValueError:
+                return
+        key = str(address)
+        if self._resolved.get(key) != addr:
+            self._resolved[key] = addr
+            self._report_roots()
+        state.share_addr = addr
+        self._governor.promote_cold_done(addr, conn.agreed_peer_sharing)
+        self._governor.promote_warm_done(addr)
+
+    def _report_connection_failure(
+        self, state: _PeerState, *, was_connected: bool, repromote_delay: float | None = None
+    ) -> None:
+        """A connection ended, or a dial failed, without the node asking.
+
+        Before the handshake completed it is the cold-to-warm failure
+        (``jobPromoteColdPeer``'s handler); after, the asynchronous demotion
+        to cold (``Monitor.connections``) with the exit's re-promote delay
+        (the governor adds the fuzz). Either way the peer's fail count goes
+        up, so it is not shared until it has been connected for 120 s again.
+        A stop of the node is no failure (the callers skip it).
+        """
+        if self._governor is None or state.share_addr is None:
+            return
+        if was_connected:
+            self._governor.demoted_to_cold(state.share_addr, repromote_delay)
+        else:
+            self._governor.promote_cold_failed(state.share_addr)
+
     # -- one peer ---------------------------------------------------------------
 
     async def _peer_loop(self, state: _PeerState) -> None:
@@ -455,6 +639,8 @@ class StaticPeerConnector:
                 state.fail_count += 1
                 delay = cold_peer_retry_delay(state.fail_count, self._rng.uniform(-2.0, 2.0))
                 logger.warning("Peer %s: connection failed: %s", address, exc)
+                if not self._stopped:
+                    self._report_connection_failure(state, was_connected=False)
             else:
                 try:
                     delay = await self._run_connection(state, conn)
@@ -466,6 +652,10 @@ class StaticPeerConnector:
                     logger.error("Peer %s: connection error: %s", address, exc, exc_info=True)
                     state.fail_count += 1
                     delay = REPROMOTE_ERROR_DELAY + self._rng.uniform(0.1, 4.0)
+                    if not self._stopped:
+                        self._report_connection_failure(
+                            state, was_connected=True, repromote_delay=REPROMOTE_ERROR_DELAY
+                        )
                 if delay is None:
                     return  # ShutdownNode: the connection's thread has ended the node
             if self._stopped:
@@ -572,6 +762,8 @@ class StaticPeerConnector:
             resp_channels=resp_channels,
             duplex=duplex,
             peer_sharing=ps_enabled,
+            agreed_peer_sharing=agreed.peer_sharing,
+            peername=writer.get_extra_info("peername"),
         )
 
     async def _close_connection(self, conn: _Connection) -> None:
@@ -659,8 +851,9 @@ class StaticPeerConnector:
         first of: the runner's end (an app failed, the connection was closed,
         a deactivation timed out); the mux's end (the peer closed the bearer:
         the apps then fail and the runner ends); a responder's failure (the
-        mux is closed, then the runner ends). The teardown closes everything
-        and removes the peer from the peer-sharing registry.
+        mux is closed, then the runner ends). The teardown closes everything.
+        The governor hears of the promotions when the connection starts and
+        of the demotion to cold when it ends, unless the node is stopping.
 
         Returns:
             the wait before the redial, or ``None`` when the rethrow policy
@@ -689,9 +882,8 @@ class StaticPeerConnector:
             peer_trustable=state.peer.trustable,
             return_policy=return_policy,
         )
-        sharing_addr = SharingAddress(ip=address.host, port=address.port)
         state.connection, state.runner, state.runner_done = conn, runner, done
-        self.peer_registry.add_peer(sharing_addr)
+        self._report_connection_success(state, conn)
         forked = False
         hot_since = time.monotonic()
         try:
@@ -702,7 +894,7 @@ class StaticPeerConnector:
                     self._mempool,
                     stop_event,
                     peer_info=str(address),
-                    peer_registry=self.peer_registry,
+                    peer_sharing_api=self._peer_sharing_api,
                     peer_sharing=conn.peer_sharing,
                     failed=failed,
                 )
@@ -727,8 +919,6 @@ class StaticPeerConnector:
                 # the closed mux ends a runner still running; it closes the
                 # mux on this loop, so wait here without blocking it
                 await _wait_bounded(done, STOP_GRACE)
-            with contextlib.suppress(Exception):
-                self.peer_registry.remove_peer(sharing_addr)
             state.connection, state.runner, state.runner_done = None, None, None
             logger.info(
                 "Peer %s disconnected",
@@ -761,6 +951,11 @@ class StaticPeerConnector:
         if time.monotonic() - hot_since >= CLEAR_FAIL_COUNT_DELAY:
             state.fail_count = 0
         state.fail_count += 1  # reportFailures of the asynchronous demotion to cold
+        if not self._stopped:
+            policy = self._return_policy or node_to_node_return_policy
+            self._report_connection_failure(
+                state, was_connected=True, repromote_delay=policy(results)
+            )
         return self._cold_delay(results)
 
 
