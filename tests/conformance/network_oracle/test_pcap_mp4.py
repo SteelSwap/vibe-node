@@ -11,6 +11,7 @@ vibe-relay. The messages below are written out from ``encodeTxSubmission2``
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -220,6 +221,9 @@ def _run_driver(tmp_path: Path, *args: str, pcap: bytes | None = None, **env: st
         "FAKE_PCAP": str(tmp_path / "fake.pcap"),
         "FAKE_PY": sys.executable,
         "FAKE_IMAGES": "vibe-devnet-tcpdump:local,vibe-devnet-tests:local",
+        # The fake judge imports the node's codecs, which load libsecp256k1:
+        # keep the runner's library path when it sets one.
+        **{k: os.environ[k] for k in ("PYSECP_SO",) if k in os.environ},
         **env,
     }
     run = subprocess.run(
