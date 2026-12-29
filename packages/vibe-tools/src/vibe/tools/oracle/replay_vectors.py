@@ -36,7 +36,9 @@ blocks, the chunks or the snapshots):
   whole ``NewEpochState`` with its UTxO. Off by default: ``ext_ledger_state``
   and ``utxo`` already cover the whole state, and a preview-sized ``nes_cbor``
   is a line of over a gigabyte of hex on the oracle's pipe (read buffered since
-  m7.0.11c; no preview freeze has used it yet).
+  m7.0.11c). The preview freeze uses ``--nes-every 25`` (M7.0.11c: 49 NES
+  digests and the control's two, about 110 minutes in all with the pinned
+  amd64 e7 image and ``--rts "-c -M5g"``).
 
 and ``OUT/replay.meta.json``: the oracle image ID, the start and end slots,
 SHA-256 of the start snapshot's files, of every chunk and secondary index file

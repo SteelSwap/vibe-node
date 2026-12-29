@@ -2477,7 +2477,9 @@ Both pipes are buffered (`bufsize=-1`, m7.0.11c): an answer is read in
 pipe-sized chunks. The client used `bufsize=0` before, whose `readline()`
 makes one system call per byte (measured: a 4 MB answer line took 1.47 s that
 way and 0.017 s buffered), so a preview `nes_cbor` of over a gigabyte of hex
-was out of reach. The change touches no request or answer: the frozen devnet
+was out of reach (M7.0.11c's preview re-freeze then read 51 preview
+`nes_cbor` answers through it on the devnet host, `preview_replay_devnet.sh`).
+The change touches no request or answer: the frozen devnet
 replays (`replay_vectors --check` of `devnet-replay` and `tx-chain-replay`
 with e5), `block_vectors --check` (both chains, e5) and `chaindb_vectors
 --check` (e6) agree through it.
