@@ -3703,22 +3703,41 @@ path calls this code before checkpoint C2.
 
 **Still pending.**
 
-* The NEWEPOCH oracle vectors beyond the nine devnet boundaries (donations, dormant
-  epochs, withdrawals, committee changes, a single reaped pool, a `Complete` reward
-  update, definite updates, non-boundary and skipped epochs, three chained
-  boundaries). The whole-`NewEpochState` comparison itself is done: with each
-  pre-state's gov state decoded typed (the credential leaf of #265 and the `DRepState`
-  leaf this module took), NEWEPOCH gives Haskell's post-state byte for byte on the
-  nine frozen boundaries (`test_new_epoch_gives_haskells_whole_state`).
+* *Done 2026-12-29:* the NEWEPOCH oracle vectors beyond the nine devnet boundaries
+  (`python -m vibe.tools.oracle.newepoch_vectors`, frozen by the pinned arm64 e7 oracle
+  `sha256:47a3d1a8...` in `tests/conformance/vectors/ledger/newepoch/`, 36 cases). A
+  donation and one reaped pool (`epoch_boundary_mutations.NEWEPOCH_MUTATIONS`); a
+  `Complete` reward update (the oracle cannot tick a ticked state, so each ticked state
+  is written back as a snapshot and re-loaded: RUPD starts at 901, pulses at 902 to 905
+  until Haskell's `nesRu` is `Complete`, then the boundary takes NewEpoch.hs:174); the
+  13 RATIFY states across their boundary into epoch 3 (the working proposals stay, so
+  the dormant counter is not counted; the committee comes from the enact state) and,
+  re-loaded from Haskell's own answer with the ledger tip moved to slot 1999 so the
+  horizon covers epoch 4, across the next boundary (chained boundaries: the enacted
+  withdrawals, the removed actions' deposits, a no-confidence motion wiping the hot
+  keys, a new committee and constitution, parameter changes adopted as the definite
+  update TICK solidified, the hard fork to 11.0). The withdrawal and return accounts of
+  `ratify_vectors`' world are unregistered, so four cases are run again with them
+  registered in Haskell's state first, and the payouts land (3,000,010 ada on `mixed`).
+  Two genesis edits (`securityParam` in the copied `shelley-genesis.json`, its hash in
+  `configuration.yaml`): with k = 1 the point of no return of epoch 1 is slot 880, so
+  a tick to 874 runs the non-boundary branch on an unsolidified prediction and
+  `predictFuturePParams` replaces it (the identity branch is all the devnet genesis
+  shows), and with k = 20 a tick from epoch 1 to slot 1500 skips epoch 2 and stays in
+  epoch 1. vibe's TICK gives Haskell's whole `NewEpochState` and pool distribution byte
+  for byte on all 36 (`conway/test_newepoch_vectors.py`); a NEWEPOCH crossing on a
+  skipped epoch and an identity prediction each fail. The whole-`NewEpochState`
+  comparison on the nine frozen boundaries stays
+  (`test_new_epoch_gives_haskells_whole_state`).
 * The store-loaded gov state: done in M7.4.3 (VNODE-491, wave X). NEWEPOCH and TICK
   run on a state loaded into the store through the `StoredPulserGovState`'s typed view
   (`test_stored_gov_state_view.py`); the EPOCH store tests run on the view too.
 * The reward-balance memory on the store (item 38 above): `apply_r_upd_filtered` adds
   every reward in one `with_delta`, faithful to Haskell, but at mainnet size that diff is
   large. A chunked or streamed apply is VNODE-699 (memory, not a verdict).
-* The non-identity branch of `predictFuturePParams` is covered by unit tests only: on
-  the devnet genesis, TICK solidifies the prediction before NEWEPOCH runs
-  (Tick.hs:149-156), so the oracle shows only the identity branch.
+* *Done 2026-12-29:* the non-identity branch of `predictFuturePParams` against the
+  oracle. On the devnet genesis TICK solidifies the prediction before NEWEPOCH runs
+  (Tick.hs:149-156); the `newepoch` vectors' k = 1 genesis reaches it (above).
 * A `Pulsing` `nesRu` at the boundary is completed first (`completeRupd`, M7.4.15b,
   NewEpoch.hs:170-173), then paid out by `updateRewards`. RATIFY and ENACT with proposals are M7.4.17's (ported;
   EPOCH runs them through `setFreshDRepPulsingState`), HARDFORK M7.4.23b's and TICK
