@@ -22,7 +22,7 @@
     },
     "praos_state_17331828.cbor, praos_state_17340524.cbor": {
       "written_by": "db-analyser --in-mem replays of the preview ImmutableDB from genesis (--store-ledger 17331828, then --analyse-from 17331828 --store-ledger 17340524), 2026-12-22 21:54Z to 22:17Z, the first two runs of the queue that also stored 89735034, 89743744 and 89771093",
-      "image_id_source": "the session transcript of that run: every db-analyser run of the queue used the tag vibe-node/haskell-oracle:11.2.4 on one Docker daemon, and docker images listings on that daemon showed the tag at 66690566d32f at 20:16Z, 20:18Z and 21:52Z that day (before the queue) and from 2026-12-23 00:09Z on (after it), as today; two clean builds of the recipe give this same ID. A re-run would replay about 765,800 blocks from genesis, so these two were tied, not re-cut"
+      "image_id_source": "the session transcript of that run: every db-analyser run of the queue used the tag vibe-node/haskell-oracle:11.2.4 on one Docker daemon, and docker images listings on that daemon showed the tag at 66690566d32f at 20:16Z, 20:18Z and 21:52Z that day (before the queue) and from 2026-12-23 00:09Z on (after it), as today; no session transcript shows a build, load or re-tag of that tag between 21:30Z and 2026-12-23 00:10Z; two clean builds of the recipe give this same ID; and the same queue's later outputs (89735034, 89743744, 89771093) were given back byte for byte by this image in 2026-12-26 and 2026-12-29 runs (above). A re-run would replay about 765,800 blocks from genesis, so these two were tied, not re-cut"
     }
   },
   "headers": {
