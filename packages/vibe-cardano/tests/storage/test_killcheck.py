@@ -551,7 +551,8 @@ READY_S = 30.0
 #: ``MAX_DELAY`` of it.
 TOTAL_TIMEOUT_S = 3600
 #: Consecutive void cycles (a kill before the chain's first adoption) after which the
-#: host is too loaded for the test to check anything: it skips, never passes or fails.
+#: test fails: a child that never adopts a block in that many tries is a node fault (a
+#: regression that stops adoption), not a loaded host, and must not pass quietly.
 MAX_VOID_RUN = 50
 
 
@@ -643,8 +644,9 @@ def test_sigkill_never_loses_an_added_block(killed_db: dict, tmp_path: Path) -> 
                 assert not done, (cycle, "a finished child adopted nothing")
                 kills -= rc == -9
                 void_run += 1
-                if void_run >= MAX_VOID_RUN:
-                    pytest.skip(f"{void_run} kills in a row landed before any adoption")
+                assert void_run < MAX_VOID_RUN, (
+                    f"no block adopted before the kill in {MAX_VOID_RUN} consecutive cycles"
+                )
                 continue
             void_run = 0
             assert result["verdict"] == "pass", (cycle, result["problems"])
