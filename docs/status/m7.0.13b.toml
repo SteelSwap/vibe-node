@@ -1,0 +1,9 @@
+module = "m7.0.13b"
+vnode = "VNODE-473"
+state = "merged"
+closes = []
+summary = "EVID-4 for the recorded memory-sampler run (tests/conformance/memsampler/recorded/): its record named the Haskell nodes by kind only. The run was in fact made with a pinned image, so the record only lacked the tie: it is the devnet-run vibe-devnet-m7-0-13-20261222t002030-0368 of commit 1fcd6f9d, whose host-run.sh exits before any container starts unless vibe-node/haskell-oracle:11.2.4 is a toolbox pin. On that devnet host the tag's last tag time (2026-12-21T21:08:19Z) predates the run and it still names sha256:9ae7695c..., so it named that ID during the run; the devnet-run there 25 s earlier printed the same ID as pinned. The record now names it as haskell_image_id. No data changed; the conformance.toml entry is gone and the gate passes."
+
+[[evidence]]
+label = "The recorded memory-sampler run's record, naming the pinned Haskell image (tests/conformance/memsampler/recorded/meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/memsampler/recorded/meta.json"

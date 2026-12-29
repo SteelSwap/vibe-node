@@ -1,0 +1,9 @@
+module = "m7.4.14c"
+vnode = "VNODE-533"
+state = "merged"
+closes = []
+summary = "EVID-4 for the committed preview likelihoods (vectors/ledger/reward_info/preview-1038-likelihoods.json): its source block named 'db-analyser 11.2.4 (--store-ledger)' and A's state SHA-256 but no build. The data was in fact written by a pinned image, so the record only lacked the tie: preview-1038-likelihoods.meta.json now names it. Snapshot A was stored by db-analyser as the entrypoint of vibe-node/haskell-oracle:11.2.4, whose ID the run's own log printed before both db-analyser runs (sha256:66690566..., the toolbox pin); that tag's last tag time predates the run and it still names the same ID. A's meta, state and tables files still hash to the values preview-replay/replay.meta.json records, and the gated test_the_likelihood_vector_is_as_in_a passed against A on 2026-12-29 (the committed pools, blocks, sigma and weights are A's). No data changed; the conformance.toml entry is gone and the gate passes."
+
+[[evidence]]
+label = "The provenance record naming the build that wrote preview snapshot A (preview-1038-likelihoods.meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/ledger/reward_info/preview-1038-likelihoods.meta.json"
