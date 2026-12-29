@@ -59,7 +59,10 @@ import shutil
 import subprocess
 from pathlib import Path
 
-CHAIN_SLOTS = 120
+CHAIN_SLOTS = 450
+"""Slots forged, within epoch 0 (500 slots). db-analyser reads only the ImmutableDB,
+which holds the blocks more than k = 5 behind the tip: at f = 0.05 a 120-slot run
+(about six blocks) can leave it empty, as the first devnet run did."""
 POOL_FUNDS = 2_000_000_000_000
 
 
