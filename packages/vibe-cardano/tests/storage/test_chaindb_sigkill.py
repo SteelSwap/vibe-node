@@ -71,6 +71,17 @@ ACTIVE_SLOT_COEFF = 0.05
 GENESIS_SEED = bytes(range(32))
 #: The kill delay after the child is ready, uniform in [0, MAX_DELAY) seconds.
 MAX_DELAY = 0.25
+#: The bound on one child's start, from the spawn to its ``ready`` line.
+#: A start is mostly the interpreter and its imports: measured at about
+#: 1.2 s on the local machine and 3.4 s (at most 3.7 s) on a devnet host
+#: sharing its CPUs with a full suite. A child that is not ready by then hangs.
+READY_S = 30.0
+#: The test's own pytest-timeout, a backstop only. The test runs about 150
+#: children (``KILLS`` kills plus the runs that reach the chain's end), so a
+#: total bound would measure the host's load, not the node: under two suites
+#: the 150 starts went past the 600 s total it had. Each start has its own
+#: bound (``READY_S``) and each run is killed within ``MAX_DELAY`` of it.
+TOTAL_TIMEOUT_S = 3600
 
 
 def fixture_chain() -> list[bytes]:
@@ -151,7 +162,7 @@ def _assert_durable(base: Path, reported: dict[bytes, bytes]) -> int:
 
 
 @pytest.mark.slow
-@pytest.mark.timeout(600)
+@pytest.mark.timeout(TOTAL_TIMEOUT_S)
 def test_sigkill_never_loses_an_added_block(tmp_path: Path) -> None:
     chain = fixture_chain()
     assert len(chain) == 460
@@ -173,8 +184,14 @@ def test_sigkill_never_loses_an_added_block(tmp_path: Path) -> None:
             cycle += 1
             proc = _child(base, chain_file, "run", stderr)
             assert proc.stdout is not None
+            watchdog = threading.Timer(READY_S, proc.kill)
+            watchdog.start()
             ready = proc.stdout.readline().decode()
-            assert ready.startswith("ready "), (ready, (tmp_path / "child.err").read_text())
+            watchdog.cancel()
+            assert ready.startswith("ready "), (
+                f"child {cycle} not ready within {READY_S} s" if not ready else ready,
+                (tmp_path / "child.err").read_text(),
+            )
             timer = threading.Timer(delay, proc.kill)
             timer.start()
             lines = proc.stdout.read().decode().splitlines()
