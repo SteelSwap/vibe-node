@@ -14,7 +14,12 @@
 # own sub-project devnets, and the destructive kill and power-loss steps run
 # LAST (killcycle.sh rebuilds images, removes the service it drove and leaves
 # its volume to the next wipe). Reading the results:
-#   tx-load              every payment accepted by both Haskell nodes
+#   tx-load              each Haskell node takes every payment of its own
+#                        chain into its mempool (MsgAcceptTx over
+#                        node-to-client): no rejects, no errors. Rejects a
+#                        fork causes are "orphaned", shown, not held against
+#                        it. Block inclusion is not checked: "confirmed" in
+#                        the summary is information
 #   scenarios-seed-7     all six m7.0.12 scenarios, control then vibe (rows
 #                        665 and 681); relay-bridge needs M7.7.12c in the build
 #   kill-218-rerun       #218's seed again with the M7.2.6c parent_of checker:
@@ -38,7 +43,9 @@
 # init_args: a ledger snapshot every 100 slots (10 s), written at once, no rate
 # limit, so the power-loss lane's ledger-snapshot cuts can fire (row 500;
 # init_env.py --ledger-snapshots). The default policy writes one at the
-# earliest 5 minutes after it is due, which a 10-60 s cycle never sees.
+# earliest 5 minutes after it is due, which a 10-60 s cycle never sees. The
+# battery's env only: script_step.sh does not pass it to the seed-7 scenarios'
+# own devnets, which keep the default policy the m7.0.12 runs had.
 #
 # Halt risk: with vibe not forging, two thirds of the stake forges, and at
 # f = 0.05, k = 5 a 300-slot gap halts the chain for good: about 4% an hour,
@@ -64,7 +71,8 @@ needles = ["Exception"]
 needle_services = ["haskell-node-1", "haskell-node-2"]
 
 # Two payment chains (node 1 from utxo1, node 2 from utxo2), 2 a second in all,
-# for 10 minutes; every one must be accepted.
+# for 10 minutes; every one must be accepted into the node's mempool (orphaned
+# rejects aside).
 [[step]]
 name = "tx-load"
 run = "infra/devnet/scripts/battery_steps/tx_load.sh"
@@ -99,6 +107,8 @@ needle_services = ["haskell-node-1", "haskell-node-2"]
 
 # The six m7.0.12 scenarios, seed 7, each on its own fresh sub-project devnet
 # (control first, then vibe); the battery's own nodes only share the host.
+# Their devnets get scenario.sh's own create-env parameters, not init_args
+# (script_step.sh drops DEVNET_INIT_ARGS unless SCRIPT_INIT_ARGS is set).
 [[step]]
 name = "scenarios-seed-7"
 run = "infra/devnet/scripts/battery_steps/script_step.sh"

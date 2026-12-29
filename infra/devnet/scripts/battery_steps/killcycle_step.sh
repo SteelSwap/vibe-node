@@ -13,7 +13,10 @@
 #     (docker rm -f). When the service ran before the step (RESTORE=auto, the
 #     default), it is brought up again afterwards (docker compose up -d
 #     --no-deps, the battery's files) so a later step still finds it.
-#     RESTORE=1 always brings it up, RESTORE=0 never;
+#     RESTORE=1 always brings it up, RESTORE=0 never. Not after a TERM or INT:
+#     the runner KILLs the step 10 s after its TERM, too soon for killcycle's
+#     exit trap and an `up` both, so a stopped step leaves the service down
+#     (the summary says so: restore_skipped);
 #   * $DEVNET_LOG_DIR/summary.json from killcycle's report.json:
 #     pass when killcycle exits 0 and report.json says ok, and, with
 #     MAX_UNLINKED set (the M7.2.6c parent_of re-check: MAX_UNLINKED=0), when
@@ -66,7 +69,8 @@ echo "killcycle_step: $MODE of $SERVICE (running before: $before), report $repor
 # step's timeout, the battery stopped) reaches it too, its exit trap writes the
 # partial report, and this script, which only notes the signal (a trapped
 # signal is reset in the child, so killcycle's own TERM trap still works), goes
-# on to the restore and the summary.
+# straight on to the summary: no restore, which the runner's 10 s grace before
+# its KILL has no room for.
 stopped=""
 trap 'stopped=TERM' TERM
 trap 'stopped=INT' INT
@@ -75,7 +79,13 @@ KILLCYCLE_COMPOSE_FILE="$COMPOSE_FILE" bash "$KILLCYCLE" || rc=$?
 echo "killcycle_step: killcycle.sh exit $rc"
 
 restored=null
+skipped=0
 if [ "$RESTORE" = 1 ] || { [ "$RESTORE" = auto ] && [ "$before" = 1 ]; }; then
+    [ -z "$stopped" ] || skipped=1
+fi
+if [ "$skipped" = 1 ]; then
+    echo "killcycle_step: stopped by SIG$stopped: no restore of $SERVICE"
+elif [ "$RESTORE" = 1 ] || { [ "$RESTORE" = auto ] && [ "$before" = 1 ]; }; then
     restored=false
     if docker compose "${PROF[@]}" up -d --no-deps "$SERVICE" && up_now; then
         restored=true
@@ -83,15 +93,15 @@ if [ "$RESTORE" = 1 ] || { [ "$RESTORE" = auto ] && [ "$before" = 1 ]; }; then
     echo "killcycle_step: restore of $SERVICE: $restored"
 fi
 
-python3 - "$report" "$rc" "$restored" "${MAX_UNLINKED:-}" "$MODE" "$SERVICE" "$stopped" \
+python3 - "$report" "$rc" "$restored" "${MAX_UNLINKED:-}" "$MODE" "$SERVICE" "$stopped" "$skipped" \
     >"$DEVNET_LOG_DIR/killcycle-step.json" <<'PY'
 import json, sys
 from pathlib import Path
 
-report_path, rc, restored, max_unlinked, mode, service, stopped = sys.argv[1:8]
+report_path, rc, restored, max_unlinked, mode, service, stopped, skipped = sys.argv[1:9]
 rc = int(rc)
 doc = {"report": report_path, "killcycle_exit": rc, "mode": mode, "service": service,
-       "restored": json.loads(restored)}
+       "restored": json.loads(restored), "restore_skipped": skipped == "1"}
 problems = []
 try:
     rep = json.loads(Path(report_path).read_text())

@@ -13,6 +13,13 @@
 # <PROJECT>-<suffix>, torn down by the script and swept by devnet-run), not for
 # scripts that `up` the battery's running services. killcycle.sh has its own
 # adapter, killcycle_step.sh.
+#
+# The battery's create-env parameters (its init_args, which the runner puts in
+# DEVNET_INIT_ARGS for every step) are not passed on: the script's own devnets
+# get the compose default, as when the script runs on its own, so its results
+# compare with earlier runs of it. SCRIPT_INIT_ARGS in the step's env sets
+# DEVNET_INIT_ARGS for the script instead (SCRIPT_INIT_ARGS= sets it empty).
+# script-step.json records what the script got.
 . "$(dirname "$0")/lib.sh"
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 script="${1:?usage: script_step.sh SCRIPT [ARGS...]}"
@@ -22,6 +29,11 @@ case "$script" in
 esac
 path="$ROOT/infra/devnet/scripts/$script"
 [ -x "$path" ] || finish fail "infra/devnet/scripts/$script is not an executable script"
+if [ -n "${SCRIPT_INIT_ARGS+set}" ]; then
+    export DEVNET_INIT_ARGS="$SCRIPT_INIT_ARGS"
+else
+    unset DEVNET_INIT_ARGS
+fi
 
 stopped=""
 trap 'stopped=TERM' TERM
@@ -32,11 +44,12 @@ echo "script_step: $script exit $rc${stopped:+ (SIG$stopped)}"
 
 python3 - "$DEVNET_LOG_DIR" "$script" "$rc" "${REPORT_PREFIX:-}" "$*" \
     >"$DEVNET_LOG_DIR/script-step.json" <<'PY'
-import json, sys
+import json, os, sys
 from pathlib import Path
 
 d, script, rc, prefix, args = sys.argv[1:6]
-doc = {"script": script, "args": args, "exit": int(rc), "reports": {}, "report_lines": []}
+doc = {"script": script, "args": args, "exit": int(rc), "reports": {}, "report_lines": [],
+       "devnet_init_args": os.environ.get("DEVNET_INIT_ARGS")}
 for p in sorted(Path(d).glob("*/report.json")):
     try:
         rep = json.loads(p.read_text())
