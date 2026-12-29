@@ -99,6 +99,59 @@ The header protocol version comes from the node, not the genesis.
 Every profile rewrites the topologies so that each node's local roots are the
 other two compose services on port 3001.
 
+### Era triggers (`--era-trigger ERA=EPOCH`)
+
+`cardano-testnet` forks every era at epoch 0. `init_env.py --era-trigger
+ERA=EPOCH` (repeatable, `conway` and `conway-experimental` profiles only)
+rewrites the `TestXHardForkAtEpoch` keys of the configuration's `Testing`
+section for Shelley through Conway, so the devnet starts in an earlier era and
+forks into each later one at the given epoch. Pass it through
+`DEVNET_INIT_ARGS`:
+
+```bash
+# Babbage from slot 0, Conway from epoch 2 (slot 1000 at the default 500-slot epochs):
+DEVNET_INIT_ARGS='--era-trigger conway=2'
+# Allegra from slot 0, then Mary, Alonzo, Babbage and Conway at epochs 1-4:
+DEVNET_INIT_ARGS='--era-trigger mary=1 --era-trigger alonzo=2 --era-trigger babbage=3 --era-trigger conway=4'
+```
+
+The rules (`scripts/init_env.py`, module docstring, with the Haskell
+citations):
+
+- Shelley stays at epoch 0; there is no Byron start. Eras not named fork at
+  epoch 0 and must come before every named era with a non-zero epoch, so
+  every era after the first staged one is named. Epochs never decrease, and
+  two eras share an epoch only at 0, because the second would leave an empty
+  era (the HFC's `invariantSummary` refuses one).
+- **Protocol version.** The Shelley genesis keeps 10.0, cardano-testnet's
+  Conway value, in every staging. An epoch trigger leaves the protocol
+  version alone: Babbage to Conway copies it (`upgradeConwayPParams`), so the
+  genesis value is the one the Conway ledger has after the fork. A
+  starting-era value such as Babbage's 8.0 would put Conway below its lowest
+  version, 9. Conway's `HeaderProtVerTooHigh` check (header major above the
+  ledger major + 1, `bbodyTransition`) runs only when the network is Mainnet.
+  The devnet's Shelley genesis says `Testnet`, so a lower PV would not halt
+  the chain, but it would still be wrong. The rework plan's N4 note said
+  otherwise; this rule corrects it. With 10.0 the earlier eras run above their own
+  `eraProtVerHigh`, which the Cardano node never checks: only the single-era
+  `createInitialState` calls `validateProtVerBounds`.
+- The header protocol version does not change at a fork: every Shelley-based
+  era's block config takes the node's `cardanoProtocolVersion` (11.6 on
+  `conway`).
+- Only the starting era gets the genesis injection (initial funds, staking)
+  and the seeded stake snapshots. A Conway reached by a trigger gets the
+  Conway genesis committee and constitution from the translation, but not
+  the genesis DReps or their delegations. Those exist only when Conway starts
+  at epoch 0.
+
+`devnet.json` records `start_era`, `era_triggers` (every era's epoch) and
+`era_fork_slots` (the first slot of each era entered after slot 0).
+`scripts/era_trigger_smoke.sh` brings up the two Haskell nodes on a staged
+environment (default `--era-trigger conway=2`). It checks that they start in
+the staged era, cross into Conway, agree on a growing tip, keep the genesis
+protocol version in the Conway ledger, put 11.6 in every header of both eras,
+and log no invalid block.
+
 ## Project runs: `devnet-run` and the devnet lock
 
 Inside the project, every devnet runs on one shared devnet host through
@@ -1728,6 +1781,7 @@ these into `capture.meta.json` and `chain.meta.json`. No key leaves the run.
 | `devnet.local.env.example` | template for the gitignored host settings |
 | `scripts/init_env.py` | `create-env` plus the profile patches and topology rewrite |
 | `scripts/smoke.sh` | the acceptance smoke check |
+| `scripts/era_trigger_smoke.sh` | the era-trigger smoke: the two Haskell nodes start in Babbage and cross a `TestConwayHardForkAtEpoch` trigger (see "Era triggers") |
 | `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
 | `scripts/hardfork_pv11.sh`, `scripts/hardfork_pv11_store.py` | the M7.0.12 PV 10 to 11 `HardForkInitiation` scenario and its ledger store step |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |

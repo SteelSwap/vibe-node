@@ -5,9 +5,10 @@ generated fresh at bring-up and never committed: genesis files, the node
 configuration, every key and operational certificate, and the topologies.
 
 Haskell counterpart: ``cardano-testnet create-env`` of cardano-node 11.2.4
-(vendor/cardano-node/cardano-testnet/src/Parsers/Run.hs:72-97 and
-Testnet/Start/Cardano.hs). Its output is a Dijkstra chain from epoch 0
-(Testnet/Defaults.hs:222-226, Parsers/Cardano.hs:71): the ``Testing`` section
+(``commands``, vendor/cardano-node/cardano-testnet/src/Parsers/Run.hs:72-97,
+and Testnet/Start/Cardano.hs). Its output is a Dijkstra chain from epoch 0
+(``defaultEra``, Testnet/Defaults.hs:222-226, which ``pCreationOptions``
+sets, Parsers/Cardano.hs:68-71): the ``Testing`` section
 of the v2 configuration sets ``ExperimentalHardForksEnabled: true`` and
 ``TestDijkstraHardForkAtEpoch: 0``, and the Shelley genesis carries protocol
 version 12.0. Dijkstra is outside the repair target, so the two Conway profiles
@@ -16,21 +17,65 @@ patch that output (rework plan §2.4, decision D1):
 * ``conway``: drop ``TestDijkstraHardForkAtEpoch`` and the Dijkstra genesis,
   set ``ExperimentalHardForksEnabled: false`` and the Shelley genesis
   ``protocolVersion`` to 10.0 (cardano-testnet's Conway mapping). Headers then
-  carry ProtVer 11.6, like preview and mainnet nodes
-  (cardano-node/src/Cardano/Node/Protocol/Cardano.hs:192-194).
+  carry ProtVer 11.6, like preview and mainnet nodes (the
+  ``cardanoProtocolVersion`` that ``mkSomeConsensusProtocolCardano`` sets,
+  cardano-node/src/Cardano/Node/Protocol/Cardano.hs:63-194).
 * ``conway-experimental``: drop ``TestDijkstraHardForkAtEpoch`` only, keep
   ``ExperimentalHardForksEnabled: true`` and set the Shelley genesis
   ``protocolVersion`` to 10.0 (header ProtVer 12.0, Conway ledger). The
   Dijkstra genesis stays: 11.2.4 refuses a configuration with experimental
   hard forks enabled and no ``DijkstraGenesisFile``/``DijkstraGenesisHash``
   ("The configuration is inconsistent"; the node's v2 configuration is
-  resolved by cardano-config, CardanoConfigResolve.hs:189-203). Without the
+  resolved by cardano-config in ``buildFromCardanoConfigWith``,
+  CardanoConfigResolve.hs:195-203). Without the
   test hard-fork epoch, Dijkstra starts only on a protocol-version-12 update.
 * ``testnet-default``: cardano-testnet's output unpatched (informational only;
   expected to fail until the upgrade track).
 
 All three profiles rewrite the topologies from cardano-testnet's 127.0.0.1
 ports to the compose service names, and restrict key file permissions.
+
+Era triggers (``--era-trigger ERA=EPOCH``, repeatable; M7.3.12, M7.3.15,
+M7.8.13). cardano-testnet forks every era at epoch 0
+(``defaultYamlHardforkViaConfig``, Testnet/Defaults.hs:246-325). The knob
+rewrites the ``TestXHardForkAtEpoch`` keys of the ``Testing`` section for
+Shelley through Conway, so a devnet starts in an earlier era and forks into
+each later one at a given epoch. The node reads each key into
+``npcTestXHardForkAtEpoch`` (``hardforkConfig``,
+Configuration/CardanoConfigAdapter.hs:421-438) and
+``mkSomeConsensusProtocolCardano`` (Protocol/Cardano.hs:63-73) turns it into
+``CardanoTriggerHardForkAtEpoch``, which ``toTriggerHardFork``
+(Consensus/Cardano/Node.hs:366-376) makes ``TriggerHardForkAtEpoch``. The rules:
+
+* Shelley stays at epoch 0 (no Byron start). Eras not named fork at epoch 0
+  and must come before every named era with a non-zero epoch; each era after
+  the first staged one is named. Epochs never decrease, and two eras share an
+  epoch only at 0: a later era at the same non-zero epoch would leave an
+  empty era, which the HFC's ``invariantSummary`` rejects
+  (History/Summary.hs:487-488, the "Empty era" check).
+* Protocol version: the Shelley genesis keeps 10.0, cardano-testnet's Conway
+  value (``eraToProtocolVersion``, Testnet/Defaults.hs:444-456), in every
+  staging. An epoch trigger does not touch the protocol version: Babbage to
+  Conway copies it (``upgradeConwayPParams``, Conway/PParams.hs:1098-1104),
+  so the genesis value is the Conway ledger's. A start-era value (Babbage
+  8.0, Allegra 3.0) would leave Conway below its ``eraProtVerLow`` of 9.
+  Conway's header check (``bbodyTransition``, Conway/Rules/Bbody.hs:288-303)
+  rejects a header major above the ledger major + 1, but only when the
+  network is Mainnet; the devnet is Testnet, so that check is off here
+  either way. The earlier eras then run at 10.0, above their own
+  ``eraProtVerHigh``; the Cardano injection never calls
+  ``validateProtVerBounds`` (Shelley/Transition.hs:474-479), only the
+  single-era ``createInitialState`` does (Shelley/Transition.hs:412-417).
+* Header protocol version: unchanged in every era. Each Shelley-based era's
+  block config takes ``cardanoProtocolVersion`` (``blockConfigShelley``,
+  Consensus/Cardano/Node.hs:645 to ``blockConfigConway`` at 753).
+* Initial state: the starting era gets the genesis injection and the seeded
+  stake snapshots (``seedInitialStakeSnapshots``,
+  Consensus/Cardano/Node.hs:398-403, applied to the epoch-0 era only). A
+  Conway reached by a trigger gets the Conway genesis committee and
+  constitution from the translation (``translateGovState``,
+  Conway/Translation.hs:166-170) but not its initial DReps or delegations,
+  which only the epoch-0 injection registers.
 """
 
 from __future__ import annotations
@@ -54,6 +99,83 @@ EXPECTED_HEADER_PV = {
     "conway-experimental": [12, 0],
     "testnet-default": [12, 0],
 }
+
+
+#: The Shelley-based eras the knob stages, in fork order, with their
+#: ``TestXHardForkAtEpoch`` keys. Dijkstra is outside the repair target.
+ERAS = ("shelley", "allegra", "mary", "alonzo", "babbage", "conway")
+#: Genesis protocol version for every staging that ends in Conway
+#: (``eraToProtocolVersion``, Testnet/Defaults.hs:444-456).
+GENESIS_PROTOCOL_VERSION = {"major": 10, "minor": 0}
+
+
+def trigger_key(era: str) -> str:
+    """The configuration key of ``era``'s epoch trigger."""
+    return f"Test{era.capitalize()}HardForkAtEpoch"
+
+
+def parse_era_trigger(text: str) -> tuple[str, int]:
+    """``ERA=EPOCH`` (``conway=2``) as an argparse type."""
+    era, sep, epoch = text.partition("=")
+    era = era.strip().lower()
+    if not sep or era not in ERAS:
+        raise argparse.ArgumentTypeError(
+            f"expected ERA=EPOCH with ERA one of {', '.join(ERAS)}: {text!r}"
+        )
+    try:
+        value = int(epoch)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"epoch is not an integer: {text!r}") from None
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"epoch is negative: {text!r}")
+    return era, value
+
+
+def era_schedule(triggers: list[tuple[str, int]]) -> dict[str, int]:
+    """Each staged era's fork epoch, from the ``--era-trigger`` pairs.
+
+    Raises ``ValueError`` on a schedule the module docstring's rules refuse.
+    """
+    given: dict[str, int] = {}
+    for era, epoch in triggers:
+        if era in given and given[era] != epoch:
+            raise ValueError(f"{era} is given twice ({given[era]} and {epoch})")
+        given[era] = epoch
+    if given.get("shelley", 0) != 0:
+        raise ValueError("shelley must fork at epoch 0: a Byron start is not supported")
+    staged = [ERAS.index(e) for e, n in given.items() if n > 0]
+    first_staged = min(staged, default=len(ERAS))
+    missing = [e for e in ERAS[first_staged:] if e not in given]
+    if missing:
+        raise ValueError(
+            f"every era after {ERAS[first_staged]} needs its own epoch; missing: {', '.join(missing)}"
+        )
+    schedule = {e: given.get(e, 0) for e in ERAS}
+    for prev, era in zip(ERAS, ERAS[1:]):
+        if schedule[era] < schedule[prev]:
+            raise ValueError(
+                f"{era} (epoch {schedule[era]}) forks before {prev} (epoch {schedule[prev]})"
+            )
+        if schedule[era] == schedule[prev] > 0:
+            raise ValueError(
+                f"{prev} and {era} share epoch {schedule[era]}: {prev} would be an empty era"
+            )
+    return schedule
+
+
+def start_era(schedule: dict[str, int]) -> str:
+    """The era of slot 0: the last era that forks at epoch 0."""
+    return [e for e in ERAS if schedule[e] == 0][-1]
+
+
+def apply_era_triggers(out: Path, schedule: dict[str, int]) -> None:
+    """Write ``schedule`` into the ``Testing`` section's epoch triggers."""
+    cfg_path = out / "configuration.yaml"
+    cfg = json.loads(cfg_path.read_text())
+    testing = cfg["Configuration"]["Testing"]
+    for era in ERAS:
+        testing[trigger_key(era)] = schedule[era]
+    cfg_path.write_text(json.dumps(cfg, indent=4) + "\n")
 
 
 def blake2b_256(path: Path) -> str:
@@ -104,7 +226,7 @@ def apply_profile(out: Path, profile: str) -> None:
 
         sg_path = out / "shelley-genesis.json"
         sg = json.loads(sg_path.read_text())
-        sg["protocolParams"]["protocolVersion"] = {"major": 10, "minor": 0}
+        sg["protocolParams"]["protocolVersion"] = dict(GENESIS_PROTOCOL_VERSION)
         sg_path.write_text(json.dumps(sg, indent=4) + "\n")
         cfg["Configuration"]["Protocol"]["ShelleyGenesisHash"] = blake2b_256(sg_path)
     cfg_path.write_text(json.dumps(cfg, indent=4) + "\n")
@@ -141,7 +263,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--slot-length", type=float)
     p.add_argument("--active-slots-coeff", type=float)
     p.add_argument("--num-dreps", type=int)
+    p.add_argument(
+        "--era-trigger",
+        type=parse_era_trigger,
+        action="append",
+        default=[],
+        metavar="ERA=EPOCH",
+        help="fork into ERA at EPOCH (repeatable; eras not named fork at epoch 0)",
+    )
     args = p.parse_args(argv)
+    if args.era_trigger and args.profile == "testnet-default":
+        p.error("--era-trigger needs the conway or conway-experimental profile")
+    try:
+        schedule = era_schedule(args.era_trigger)
+    except ValueError as exc:
+        p.error(str(exc))
 
     out: Path = args.out
     meta_path = out / "devnet.json"
@@ -152,6 +288,8 @@ def main(argv: list[str] | None = None) -> int:
     shutil.rmtree(staging, ignore_errors=True)
     create_env(staging, args)
     apply_profile(staging, args.profile)
+    if args.profile != "testnet-default":
+        apply_era_triggers(staging, schedule)
     rewrite_topologies(staging)
     restrict_keys(staging)
     for item in staging.iterdir():
@@ -170,6 +308,11 @@ def main(argv: list[str] | None = None) -> int:
         "genesis_protocol_version": sg["protocolParams"]["protocolVersion"],
         "expected_header_protocol_version": EXPECTED_HEADER_PV[args.profile],
     }
+    if args.profile != "testnet-default":
+        meta["start_era"] = start_era(schedule)
+        meta["era_triggers"] = schedule
+        # First slot of each era that a trigger enters after slot 0.
+        meta["era_fork_slots"] = {e: n * sg["epochLength"] for e, n in schedule.items() if n > 0}
     meta_path.write_text(json.dumps(meta) + "\n")
     print(json.dumps(meta))
     return 0
