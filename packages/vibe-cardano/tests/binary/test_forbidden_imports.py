@@ -571,7 +571,6 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     "packages/vibe-cardano/src/vibe/cardano/serialization/transaction.py": frozenset(
         {"legacy_cbor"}
     ),
-    "packages/vibe-cardano/src/vibe/cardano/sync/mithril.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/testing/chain_blocks.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/consensus/test_cardano_era_index.py": frozenset({"block"}),
     "packages/vibe-cardano/tests/consensus/test_praos_block_forging.py": frozenset(

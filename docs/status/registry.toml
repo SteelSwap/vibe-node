@@ -167,6 +167,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.6c"
+slug = "c2-battery-tooling"
+session = "S0b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.7"
 slug = "tip-monitor"
 session = "S0b"
@@ -790,6 +798,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.4.3b"
+slug = "gov-state-typed-at-load"
+session = "S4b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.4.4"
 slug = "ledger-state"
 session = "S4b"
@@ -1190,6 +1206,14 @@ findings = ["NET-16", "LIVE-5"]
 labels = []
 
 [[module]]
+id = "m7.7.5f"
+slug = "known-peers"
+session = "S7"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.7.6"
 slug = "txsubmission-inbound"
 session = "S7"
@@ -1238,11 +1262,27 @@ findings = ["NET-11"]
 labels = ["cutover"]
 
 [[module]]
+id = "m7.7.11b"
+slug = "txsubmission-outbound-live"
+session = "S7"
+kind = "repair"
+findings = []
+labels = ["cutover"]
+
+[[module]]
 id = "m7.7.12"
 slug = "n2n-diffusion-wiring"
 session = "S7"
 kind = "repair"
 findings = ["CDB-12", "NET-7", "NET-M3"]
+labels = ["cutover"]
+
+[[module]]
+id = "m7.7.12c"
+slug = "n2n-diffusion-cutover"
+session = "S7"
+kind = "repair"
+findings = []
 labels = ["cutover"]
 
 [[module]]

@@ -396,16 +396,16 @@ files db-analyser wrote. Every damaged snapshot (L1-L12, a flipped key and an of
 checksum found after the last row, truncated or trailing `state` and `tables` bytes, an
 empty `tables`, `meta` failures, a legacy file, `Origin`, a missing `tables` file's
 `FsError`) answers exactly what `load_snapshot` answers and leaves the label, the UTxO
-rows and the account rows as they were. The one place the two restores differ is the
-Conway gov state: with a store the `state` decoder checks its record headers and decodes
-its pulser's `psDRepState` into the store, as Haskell decodes the whole `ConwayGovState`,
-while `load_snapshot` keeps it as one undecoded term. So a `drepDelegs` set tagged 259
-(well-formed CBOR) is `ReadSnapshotFailed` from the store restore, as from Haskell's
-`allowTag 258`, and loads in memory: a Haskell disagreement of `load_snapshot`,
-registered as a strict-xfail divergence (`chaindb.toml`, EPOCH-10,
-`test_a_bad_set_tag_in_the_gov_state_fails_the_in_memory_load`, owner M7.4.3, whose typing
-of the gov state at load is held to C2). Damage there that both refuse can carry a
-different offset and text. The store backend's `openStateRefFromSnapshot` and
+rows and the account rows as they were. Damage inside the Conway gov state answers the
+same from both restores too since M7.4.3b: `load_snapshot` decodes the gov state in place
+into a typed `ConwayGovState`, and with a store the `state` decoder decodes every field
+with the same typed decoders and streams the pulser's `psDRepState` into the store, as
+Haskell's `decShareCBOR` decodes the whole `ConwayGovState`. So each of the four set tags
+there (three `drepDelegs`, the `RatifyState`'s `rsExpired`) tagged 259 (well-formed
+CBOR) is `ReadSnapshotFailed` from both, with Haskell's `allowTag 258` text and file
+offset (`test_a_bad_set_tag_in_the_gov_state_fails_both_restores`); the EPOCH-10
+strict-xfail divergence of the in-memory load is deleted. A seeded 1500-flip fuzz of the
+gov state gives both restores the same answer, text and offset in every case. The store backend's `openStateRefFromSnapshot` and
 `snapshotManager` came with the layered table handle in M7.6.9d step 3 (the section
 "the servers, the serve thread and the sqlite store backend" below), so `initialize`
 restores into the store when the sqlite backend is selected
@@ -1526,4 +1526,5 @@ M7.0.14 rerun's. The devnet checks of M7.6.4c and M7.6.7b (an 11.2.4 node's `db/
 place, the snapshot cadence against a running node, the kill-cycle restart with more than k
 volatile blocks) and the M7.0.14 50-cycle rerun at seed 1414 need the devnet and are rows
 of the milestones table. `sync/mithril.py`'s readers are no longer called by the node;
-their owners (M7.3.14, M7.4.26, M7.6.4) delete them.
+M7.4.26 deleted the positional stake, delegation and protocol-parameter reads and the
+anchor marker, and the nonce bootstrap and `bootstrap_ext_ledger_state` go with M7.3.14.
