@@ -416,10 +416,10 @@ On the wire:
   `GenTx` decoder is still a stub, whose `NotImplementedError` also closes the connection with no reply; the
   production decoder takes over with no change here;
 * the only `MsgRejectTx` payload the node can send is `encodeNodeToClient` of a `HardForkApplyTxErr`;
-* **the fail-closed rule.** The node's mempool fails closed until the C2 swap (M7.6.9): it refuses every
-  transaction with the vibe-only `MempoolFailClosed`. Since m7.8.9d the library mempool over
-  `CardanoMempoolInstances` refuses that way only per tx: a Plutus script before m7.4.9b, or a pre-Conway, Byron
-  or Dijkstra ledger. The node cannot state Haskell's answer for such a tx, so the node's reject encoder
+* **the per-tx refusal.** Until M7.8.9 the node's mempool refused every transaction with the vibe-only
+  `MempoolFailClosed`. Since M7.8.9 the node's mempool runs over `CardanoMempoolInstances` and the ChainDB's
+  ledger, and refuses that way only per tx: an unported rule, a pre-Conway, Byron or Dijkstra ledger, or any tx
+  while the LedgerDB tip is before Conway (`UnjudgedEraTickedState`). The node cannot state Haskell's answer for such a tx, so the node's reject encoder
   (`node_ledger.encode_node_apply_tx_err`) raises `MempoolFailClosedNoReply` instead, whether or not the refusal is
   wrapped in `HardForkApplyTxErrFromEra`. The run ends with nothing written, and the mux closes the connection.
   No non-Haskell reject bytes exist anywhere. Elder decided on no reply (2026-12-26), as built. The alternative,
@@ -427,7 +427,10 @@ On the wire:
   Haskell never sends;
 * `MsgAcceptTx [1]` as soon as the mempool admits a tx. Over `CardanoMempoolInstances` the tx differential's N2C
   sink (m7.8.9d) gets Haskell's `MsgAcceptTx` and Haskell's `MsgRejectTx` bytes on every corpus and mutation kind.
-  The node's run gets the same at the C2 swap.
+  The node's run gets the same since M7.8.9: `_n2c_responders` passes `node_codec_local_tx_submission` at the agreed
+  block version (`cTxSubmissionCodec`, NodeToClient.hs:209-213, 242), and over the node's ChainDB at the state a
+  live 11.2.4 node held, all 12 frames that node received get its answers byte for byte
+  (`test_local_tx_submission_live.py`).
 
 **The short-signature guard.** The node's codec is the production `GenTx` codec (`serialization.gentx`).
 `test_no_n2c_path_accepts_a_short_signature` runs the nine frames a live 11.2.4 node closed on through the node's
@@ -437,16 +440,17 @@ since M7.8.7d (the mempool and N2N TxSubmission use `serialization.gentx` too).
 
 **Evidence (b).** `packages/vibe-cardano/tests/network/n2c/test_local_tx_submission_wiring.py` (the live node's
 `8101` for `control_valid` through an accepting test mempool; `82 02 ‖ ApplyTxErr_WrongEraShelley` for a golden
-rejection; no reply from the fail-closed mempool; a full mempool holding the reply while the loop runs until a removal
+rejection; no reply from a refusing mempool (the stand-in of `testing.fakes.mempool_ledger`); a full mempool holding the reply while the loop runs until a removal
 frees room; indefinite arrays; the short-signature guard) and
 `packages/vibe-cardano/tests/network/n2c/test_n2c_server_cutover.py` over the running listener's socket (wrong heads
-`82 05`, `83 00`, `81 00`, `82 03` close at once; the pre-M7 flat frame is a codec failure, not a text reject; all 12
-frozen frames get no reply and EOF, and the listener serves the next connection; `MsgDone` restarts the responder). The
+`82 05`, `83 00`, `81 00`, `82 03` close at once; the pre-M7 flat frame is a codec failure, not a text reject; since
+M7.8.9 all 12 frozen frames, over the node's ChainDB and mempool, get the live node's answers on a V23 connection
+each (`MsgAcceptTx`, its two `MsgRejectTx`, nine EOFs), and the listener serves the next connection; `MsgDone`
+restarts the responder). The
 tx differential's `n2c` sink now runs this function in process (`txdiff.in_process_n2c_transport`).
 
 Still open, in other modules: the `GenTx` payload (m7.1.13; its merge flips the `n2c_submit` codec xfail and the
-undecodable `n2c-*` differential kinds), the era `ApplyTxError` payloads (m7.4.21), the Cardano
-`LedgerSupportsMempool` that ends the fail-closed rule (m7.8.9), and the devnet runs: the `cardano-cli transaction
+undecodable `n2c-*` differential kinds), the era `ApplyTxError` payloads (m7.4.21), and the devnet runs: the `cardano-cli transaction
 submit` differential (M7.8.17), the short-signature probe `infra/ledger-oracle/scripts/n2c_submit.py` pointed at
 the vibe socket, full-mempool blocking and the `MempoolTxTooSlow` soft timeout against a live node, and the live
 protocol-6 bad-prefix differential (VNODE-729).
@@ -535,8 +539,8 @@ or `AwaitAcquire`'s `check` retries). Cancelling the connection ends that thread
     `n2c_session_capture.py --ltm-mempool` from the pinned devnet-init build) replays through the server byte for
     byte in `test_ltm_mempool_live_session_replays`.
 
-**Not verified here (devnet).** The `cardano-cli query tx-mempool` differential against an 11.2.4 node. Until m7.8.9 gives the mempool
-the real ledger tip, `MsgAcquired` carries the interim ledger's slot. See the
+**Not verified here (devnet).** The `cardano-cli query tx-mempool` differential against an 11.2.4 node. Since M7.8.9 the node's mempool
+follows the LedgerDB tip, so `MsgAcquired` carries the tip's slot plus one. See the
 [gap entries](../../specs/gaps/miniprotocols_n2c.md).
 
 ## LocalStateQuery `Query` codec (m7.8.6a, m7.8.6b, m7.8.6c)

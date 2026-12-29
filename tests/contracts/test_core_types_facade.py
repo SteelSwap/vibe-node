@@ -241,8 +241,6 @@ PYCARDANO_LEGACY: dict[str, str] = {
     f"{_VC}/consensus/epoch_boundary.py": "m7.4.26",
     # The positional ledger decoders of the Mithril bootstrap (PoolParams).
     f"{_VC}/sync/mithril.py": "m7.4.26",
-    # The pycardano mempool decode; ledger-supports-mempool deletes it.
-    f"{_VC}/mempool/validator.py": "m7.8.9",
     # The legacy block/transaction decode path.
     f"{_VC}/serialization/transaction.py": "m7.1.14",
     # Tests of the legacy files above, deleted with them. (The flat tx validators,
@@ -252,7 +250,6 @@ PYCARDANO_LEGACY: dict[str, str] = {
     f"{_VT}/ledger/test_delegation_state.py": "m7.4.26",
     f"{_VT}/ledger/test_stake_credential.py": "m7.4.26",
     f"{_VT}/sync/test_mithril_pool_params.py": "m7.4.26",
-    f"{_VT}/mempool/test_mempool_validation.py": "m7.8.9",
     "tests/unit/test_byron_rules.py": "m7.4.27",
     "tests/unit/test_byron_types.py": "m7.4.27",
     "tests/unit/test_block_body.py": "m7.1.14",
@@ -263,7 +260,7 @@ PYCARDANO_LEGACY: dict[str, str] = {
     # txout candidate still builds pycardano's TransactionOutput and Value until
     # value-txout puts them behind the facade.
 }
-PYCARDANO_LEGACY_CEILING = 18
+PYCARDANO_LEGACY_CEILING = 16
 
 
 def _facade_sources() -> dict[str, tuple[str, str]]:

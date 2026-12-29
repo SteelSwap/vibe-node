@@ -675,10 +675,11 @@ What the build changed:
   there, and otherwise requests more.
 - **No more `mempool.add_tx` of raw bytes.** The responder bundle runs the
   inbound with consensus's reader and writer over the node's mempool
-  (`getMempoolReader`/`getMempoolWriter`, M7.8.7c; LTX-MISS-2). The mempool
-  rejects every transaction until the Cardano ledger instance lands
-  (M7.8.9), so transactions received over N2N are pulled, acknowledged and
-  rejected; the inbound only traces rejections, so the connection carries on.
+  (`getMempoolReader`/`getMempoolWriter`, M7.8.7c; LTX-MISS-2). Until M7.8.9
+  the mempool rejected every transaction; since M7.8.9 it runs over the
+  ChainDB's ledger with the block's instances (`NodeToNode.hs:345, 373-374`),
+  so a pulled transaction gets the ledger's verdict. The inbound only traces
+  rejections, so the connection carries on.
 
 ```mermaid
 sequenceDiagram
@@ -1849,7 +1850,8 @@ What changes on the running node:
 Recorded in the gap documents: no governor and no outbound bind (the
 [static-peers entry](../../specs/gaps/networking.md#networking-no-peer-selection-governor-connection-manager-or-inbound-governor-static-peers-only)),
 the runner's re-promotion, the rethrow policy on the initiator apps only, the
-wall-clock slot for the fetch mode, and vibe's log lines for the client
+wall-clock slot for the fetch mode (fixed once M7.3.17b merged: the kernel
+reads the hard-fork `BlockchainTime`), and vibe's log lines for the client
 traces (the networking gaps' deliberate deviations), gate 1's feed
 (FORGE-6), and Byron candidates now ending the node where the legacy path
 dropped their blocks (the Byron entry).

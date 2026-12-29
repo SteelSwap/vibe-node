@@ -1744,11 +1744,11 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** the Praos fetch mode is `FetchModeDeadline` when the selected chain's head is fewer than 1000 slots behind the current slot, and `FetchModeBulkSync` otherwise, or when the current slot is unknown (`CurrentSlotUnknown`, past the hard-fork horizon) or bootstrap peers are required. The current slot comes from the hard-fork `BlockchainTime`, which converts the wall clock through the era history, so a change of slot length at an era boundary is respected.
 
-**Delta:** the kernel's `get_current_slot` is the node's `SlotClock.current_slot` (one slot length for the whole chain). It is never unknown.
+**Delta:** ~~the kernel's `get_current_slot` is the node's `SlotClock.current_slot` (one slot length for the whole chain). It is never unknown.~~ None since M7.7.12c merged M7.3.17b, which deleted `SlotClock`: `_start_node_threads` (`node/run.py`) gives the kernel `getCurrentSlot btime` of the node's `hardForkBlockchainTime` (`_current_slot_or_none`: `CurrentSlotUnknown` is `None`) and the system start the node's `BlockchainTime` reads (`_system_start`), as `initNodeKernel` does.
 
 **Implications:** on the devnet and preview, where every era since genesis has the same slot length, the current slot and so the fetch mode agree with Haskell's. Across Byron's 20-second slots they would not, but Byron is unsupported node-wide (DEFER-LOW). The mode changes only how eagerly blocks are fetched, never a verdict.
 
-**Status:** kept, documented here (the M7.7.12c build, VNODE-567); the hard-fork blockchain time (`consensus/blockchain_time.py`) moves into the kernel with M7.8.18.
+**Status:** fixed in M7.7.12c once merged with M7.3.17b (VNODE-684), first in the C2 rehearsal (2026-12-29): the kernel's clock is the node's hard-fork `BlockchainTime`, so this part of M7.8.18 is done. Found as a deviation in the M7.7.12c build (VNODE-567).
 
 **Discovered during:** M7.7.12c
 

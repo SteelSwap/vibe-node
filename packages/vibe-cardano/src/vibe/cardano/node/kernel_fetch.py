@@ -302,9 +302,8 @@ def init_cardano_block_fetch_kernel(
 
     ``system_start`` is ``getSystemStart (configBlock cfg)``; ``get_current_slot``
     is ``getCurrentSlot btime`` (``None`` is ``CurrentSlotUnknown``), which
-    decides between bulk sync and deadline mode. The node passes its wall
-    clock's slot (vibe-only, gap entry "the fetch mode reads the wall-clock
-    slot, not the hard fork blockchain time", ``docs/specs/gaps/networking.md``).
+    decides between bulk sync and deadline mode. The node passes the slot of
+    its hard-fork ``BlockchainTime`` (``_start_node_threads``, since M7.3.17b).
 
     Haskell: ``mkNodeKernelArgs`` (ouroboros-consensus
     ``ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node.hs:910-977``)

@@ -237,8 +237,8 @@ def test_the_n2c_sink_runs_the_node_s_server_in_process() -> None:
     ``82 05 ff`` fails the codec's head check in ``StIdle`` (``(2, 5)`` is no
     message, LocalTxSubmission/Codec.hs:150-169): the connection closes, the
     sink reads Haskell's undecodable answer. Anything else that ends the run
-    without a reply (the m7.1.13 ``GenTx`` stub, the fail-closed mempool's
-    ``MempoolFailClosedNoReply``) is re-raised, so an ``n2c-*`` case cannot
+    without a reply (a per-transaction refusal's ``MempoolFailClosedNoReply``,
+    or any other error) is re-raised, so an ``n2c-*`` case cannot
     pass because every connection closes.
     """
     sink = txdiff.N2CSink()

@@ -22,8 +22,8 @@ UTXOW with it, on the real ``UtxoEnv`` and ``AlonzoStAnnTx`` (M7.4.21).
 
 Not here yet (docs/development/subsystems/ledger.md, "Conway UTXOW"): the CBOR of
 ``MissingRedeemers`` for a certifying purpose, which needs the ``ConwayTxCert`` encoder
-(m7.1.9). Nothing on the live path calls this module before checkpoint C2; the live
-mempool fails closed until M7.8.9.
+(m7.1.9). Since the mempool cutover (M7.8.9) the node's mempool runs it
+on every transaction it is given.
 """
 
 from __future__ import annotations

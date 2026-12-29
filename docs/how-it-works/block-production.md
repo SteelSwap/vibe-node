@@ -8,6 +8,24 @@ Block production starts with the VRF lottery (see [Consensus](consensus.md)). At
 
 The probability of winning depends on your pool's active stake relative to the total staked ADA. A pool with 1% of total stake will produce roughly 1% of all blocks over an epoch. The randomness ensures that no one can predict which pools will produce which blocks, preventing targeted attacks.
 
+### When the forger wakes
+
+The forger does not watch the wall clock itself. It waits on the node's **blockchain time** (see [the node's clock](consensus.md#the-nodes-clock)), which publishes the current slot from the era history of the node's ledger, and it runs the leadership check once each time that slot changes: exactly the Haskell node's `knownSlotWatcher`. Three things follow, all as in the Haskell node:
+
+- While the current slot is **unknown** (the node's tip is so far behind that the clock is past its era history's horizon, as during a long sync), the forger does nothing at all, not even the "start leadership check" trace. It starts again on its own once the tip catches up.
+- If the forger falls behind (a loaded machine), it checks the latest slot and never the ones it missed.
+- A block arriving in the middle of a slot does not make it check that slot again.
+
+```mermaid
+flowchart LR
+    T[blockchain time<br/>current slot] -->|unknown| W[wait]
+    T -->|slot changed| C[leadership check<br/>for that slot]
+    C --> W
+    W -->|slot changed| T
+```
+
+vibe-node runs this since module 3.17b (December 2026). Before, the forger read the wall clock with a single-era formula and woke on every block arrival; on networks that started in Byron (preprod, mainnet) its epoch numbers were wrong. Two interim skips of its own remain until the forge port (module 8.15): it waits for its first sync with a peer, and it skips slots in a later epoch than its tip. Those epochs now come from the era history too.
+
 ### The lottery, exactly
 
 Every node must agree on who won each slot, to the last bit. Your node computes a VRF output from the slot number and the epoch nonce, hashes it into a number `p` between 0 and 1, and you win when
@@ -148,6 +166,12 @@ header with the node's protocol version (11.6 for cardano-node 11.2.4) and
 writes the block with the era tag of the era it was forged in. Re-forged from
 their own transactions, 1,125 blocks Haskell's `db-synthesizer` made and 434
 preview blocks come out byte for byte.
+Since M7.8.8b the earlier Shelley-based eras forge too: Shelley, Allegra and
+Mary with the three-segment Shelley body, Alonzo with the Alonzo body, all
+under a TPraos header, which carries two VRF certificates (one for the nonce,
+one for the leader value) where a Praos header has one. Signed with keys
+derived from the ledger's fixed test seeds, vibe-node writes Haskell's golden
+TPraos headers byte for byte, and 432 preview Alonzo blocks re-forge exactly.
 
 ## The Operational Certificate
 

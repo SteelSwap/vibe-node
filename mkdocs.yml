@@ -140,6 +140,7 @@ nav:
       - "2026-12-27 — M7.6.7c: the snapshot runner serves the queue": development/devlog/2026-12-27-m7-6-7c-snapshot-runner.md
       - "2026-12-28 — M7.6.4e: a Haskell snapshot restores into the ledger store": development/devlog/2026-12-28-m7-6-4e-sqlite-store-restore.md
       - "2026-12-28 — M7.7.5d: peer sharing refuses a 2^63 list length": development/devlog/2026-12-28-m7-7-5d-peer-sharing-list-len-bound.md
+      - "2026-12-28 — M7.8.8b: TPraos-era forging": development/devlog/2026-12-28-m7-8-8b-tpraos-forging.md
       - "2026-12-25 — M7.8.15a: the forge's leadership step": development/devlog/2026-12-25-m7-8-15a-forge-leadership.md
       - "2026-12-22 — M7 Rework, Day Two": development/devlog/2026-12-22-m7-rework-day-two.md
       - "2026-12-20 — State of the Node": development/devlog/2026-12-20-state-of-the-node.md
