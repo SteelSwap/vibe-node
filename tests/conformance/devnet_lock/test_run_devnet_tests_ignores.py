@@ -25,7 +25,8 @@ def _ignored() -> set[str]:
 def test_every_ignored_file_exists() -> None:
     ignored = _ignored()
     assert ignored, "the runner leaves nothing out"
-    assert sorted(p for p in ignored if not (REPO / p).is_file()) == []
+    for p in sorted(ignored):
+        assert (REPO / p).is_file(), f"the runner leaves out {p}, which is not a file"
 
 
 def test_tests_that_can_only_skip_here_are_left_out() -> None:
