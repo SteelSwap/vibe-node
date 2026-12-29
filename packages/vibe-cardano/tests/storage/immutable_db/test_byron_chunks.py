@@ -332,12 +332,19 @@ def _cases_by_block() -> Iterator[tuple[str, list[tuple[str, Mutation | None]]]]
         )
         by_block.setdefault((m.chunk, i), []).append((m.id, m))
     for (chunk, i), cases in sorted(by_block.items()):
-        parts = [cases[j : j + MAX_GROUP] for j in range(0, len(cases), MAX_GROUP)]
-        if len(parts) == 1:
-            yield f"chunk{chunk}-block{i}", cases
+        yield f"chunk{chunk}-block{i}", cases
+
+
+def _parts(
+    groups: list[tuple[str, list[tuple[str, Mutation | None]]]],
+) -> Iterator[tuple[str, list[tuple[str, Mutation | None]]]]:
+    """Each block's cases in parts of at most :data:`MAX_GROUP` (ids ``...-partK``)."""
+    for group, cases in groups:
+        if len(cases) <= MAX_GROUP:
+            yield group, cases
         else:
-            for k, part in enumerate(parts):
-                yield f"chunk{chunk}-block{i}-part{k}", part
+            for k, j in enumerate(range(0, len(cases), MAX_GROUP)):
+                yield f"{group}-part{k}", cases[j : j + MAX_GROUP]
 
 
 #: The most cases one parametrized test runs. Each case opens a copy of the chunks with
@@ -346,7 +353,10 @@ def _cases_by_block() -> Iterator[tuple[str, list[tuple[str, Mutation | None]]]]
 #: case still runs, in parts of at most this many.
 MAX_GROUP = 100
 
-CASE_GROUPS = list(_cases_by_block())
+#: The corpus by block, whole (``test_byron_hard_fork_codec.py`` samples it by name).
+BLOCK_GROUPS = list(_cases_by_block())
+#: The parametrized groups: every case of :data:`BLOCK_GROUPS`, in parts.
+CASE_GROUPS = list(_parts(BLOCK_GROUPS))
 
 
 def test_every_vector_is_a_corpus_case() -> None:
