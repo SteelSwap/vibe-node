@@ -527,6 +527,12 @@ tests of the lock are in `tests/conformance/devnet_lock/`.
 # Acceptance smoke check: both Haskell nodes forge and agree, header PV per profile
 infra/devnet/devnet-run --purpose "smoke" --duration 25m --profile conway
 
+# The M7.0.6 smoke: the smoke battery, led by vibe-follows (vibe-relay must sync to
+# a Haskell tip and log no undecodable block); it exits 1 by design (deliberate-fail),
+# so read each step's verdict against the header of batteries/smoke.toml
+infra/devnet/devnet-run --purpose "M7.0.6 smoke" --duration 1h \
+    -- infra/devnet/scripts/battery.sh infra/devnet/batteries/smoke.toml
+
 # The same in the short slot, next to a long run
 infra/devnet/devnet-run --slot short --purpose "quick smoke" --duration 10m \
     -- env TIMEOUT=420 infra/devnet/scripts/smoke.sh
