@@ -131,13 +131,14 @@ Python names differ from Haskell in two places. `HeaderError`'s constructor
 `ShouldSwitchOutcome`, and `ShouldSwitch` the constructor keeps its name. The
 KES agent (`PraosCredentialsAgent`, `mkDynamicHotKey`) is NEW and not mirrored.
 
-The leader check reads the ledger's `PoolDistr` through
-`NodeKernel.ledger_view(slot)` (`node/kernel.py`, `getLedgerView` of
-`Ouroboros.Consensus.NodeKernel.Forge`, m7.3.11b). The float `PoolInfo` map,
-`stake_tvar`, `NodeKernel.stake_distribution` and the `stake_oracle.json` read
-are deleted. The epoch-boundary hook (`NodeKernel.rotate_snapshots`) turns the
-legacy stake copy into an exact `PoolDistr` with `calculatePoolDistr`
-(`consensus/snap.mark_pool_distr`) for the epochs after the held state.
+The leader check reads the ledger's `PoolDistr` through the ledger view
+(`getLedgerView` of `Ouroboros.Consensus.NodeKernel.Forge`, m7.3.11b). The float
+`PoolInfo` map, `stake_tvar`, `NodeKernel.stake_distribution` and the
+`stake_oracle.json` read are deleted. Since the M7.6.9d ChainDB cutover the stake is
+the forecast's `plvPoolDistr` of the ledger state ChainSel built, so the legacy
+epoch-boundary hook (`NodeKernel.rotate_snapshots` over the legacy stake copy) went
+with `node/kernel.py`; its snapshot ring (`consensus/snap.py`, `mark_pool_distr`) and
+`consensus/epoch_boundary.py` (`StakeSnapshot`) were deleted by M7.4.26.
 
 ## PraosState (m7.3.3)
 
