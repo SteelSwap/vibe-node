@@ -2,6 +2,7 @@
   "module": "m7.4.3b",
   "finding": "EPOCH-10",
   "what": "Haskell's answer to every committed devnet snapshot with one tag-258 set head (d9 01 02) retagged 259, and to each snapshot unchanged",
+  "rows": "haskell.jsonl",
   "oracle": {
     "image_id": "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",
     "target": "cardano-node 11.2.4",
