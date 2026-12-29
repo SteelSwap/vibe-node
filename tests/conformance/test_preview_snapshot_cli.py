@@ -48,8 +48,19 @@ from vibe.tools.oracle import preview_snapshot_queries as P
 ROOT = Path(__file__).resolve().parents[2]
 VECTORS = ROOT / "tests/conformance/vectors/ledger/preview-snapshot-cli"
 META_PATH = VECTORS / "preview_cli.meta.json"
-META: dict[str, Any] = json.loads(META_PATH.read_text()) if META_PATH.is_file() else {}
-ROWS = list(P.iter_rows(VECTORS)) if (VECTORS / "preview_cli.jsonl").is_file() else []
+META: dict[str, Any] = json.loads(META_PATH.read_text())
+ROWS = list(P.iter_rows(VECTORS))
+
+
+def _frozen(row: dict[str, Any]) -> bool:
+    """Whether the record froze this command's server streams (``files_sha256``).
+
+    The record, not the disk, decides: a stream it lists is read and must be there.
+    Some are left out by design (the whole UTxO's server stream is 664,822,482 bytes).
+    """
+    return all(f"streams/{s}.s2c.bin" in META["files_sha256"] for s in row["streams"])
+
+
 PREVIEW_CONFIG = ROOT / "infra/preview-deploy/haskell-preview/config/config.json"
 DEVNET_COMMANDS = (
     "query-tip",
@@ -113,7 +124,7 @@ def test_the_frozen_streams_split_into_whole_messages(row: dict[str, Any]) -> No
     """Every frozen stream is whole SDUs of whole messages, and matches the record's answers."""
     want = META["haskell_answers"][row["id"]]
     streams = VECTORS / "streams"
-    if not all((streams / f"{s}.s2c.bin").is_file() for s in row["streams"]):
+    if not _frozen(row):
         # Only the client side is frozen: its queries are the record's, in order.
         queries = [
             P.query_label(q)
@@ -177,8 +188,7 @@ def test_vibe_answers_the_preview_snapshot_like_haskell(
     preview_snapshot: P.PreviewSnapshot, row: dict[str, Any]
 ) -> None:
     want = META["haskell_answers"][row["id"]]
-    frozen = all((VECTORS / "streams" / f"{s}.s2c.bin").is_file() for s in row["streams"])
-    if frozen:
+    if _frozen(row):
         outcomes = P.compare_command(preview_snapshot, P.command_streams(VECTORS / "streams", row))
         assert [(o.query, o.error) for o in outcomes if not o.equal] == []
         got = [{"query": o.query, "haskell_len": o.haskell_len, "haskell_sha256": o.haskell_sha256}
