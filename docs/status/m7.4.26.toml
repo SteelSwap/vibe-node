@@ -1,0 +1,17 @@
+module = "m7.4.26"
+vnode = "VNODE-538"
+state = "merged"
+closes = ["EPOCH-21"]
+summary = "Ledger legacy removal: the pre-rework ledger code that nothing on the node's path imported after the M7.6.9d ChainDB cutover is deleted with its tests, so one module per Haskell rule is left (EPOCH-21). Deleted: ledger/delegation.py (the lenient certificate path, diff_states, compute_pool_stake_distribution), ledger/shelley_delegation.py (DelegationState, promote_future_pools), ledger/stake_credential.py (the cred_stakes upkeep), consensus/snap.py (the legacy SnapShots ring, mark_pool_distr), consensus/epoch_boundary.py (StakeSnapshot), and in sync/mithril.py the positional ledger-snapshot decoders (bootstrap_protocol_params, bootstrap_delegation_state, with the pycardano PoolParams import) and the replay anchor marker (write/read/ensure_mithril_anchor). Blocks go through the ported CERTS, CERT, DELEG, POOL and GOVCERT and the SNAP and POOLREAP boundary rules via ChainSel's validateFork; the LedgerDB initialize restores the state from the snapshot. A static import walk from vibe.cardano.node.run and a grep found no src importer. Kept: sync/mithril.py's nonce bootstrap and bootstrap_ext_ledger_state (M7.3.14b), the pycardano dependency, and the vendor/pycardano submodule as the frozen Haskell-oracle vector source, now checked to sit at pyproject's pycardano rev (Elder, 2026-12-29). Guards: the pycardano allowlist lost its nine m7.4.26 entries (ceiling 18 to 9); EVID-11's stake-total strict xfail is gone with test_snap_rotation.py (credited from M7.8.18). EPOCH-M1's live verdict, Elder's ruling (a): the block half is closed by Haskell 11.2.4's frozen DelegFailure verdict (tx-chain-verdicts.jsonl line 13, case orphan/4), reproduced through ExtLedgerApplyBlock with both DELEG failures in order; the transaction half is held for M7.8.9. Left in ledger/ on pycardano: only byron.py (M7.4.27, DEFER-LOW). No behaviour change of the live node."
+
+[[evidence]]
+label = "Haskell's DelegFailure block verdict reproduced (test_block_differential.py::test_ledger_sink_verdicts[devnet-conway-tx-chain-orphan])"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/block/test_block_differential.py"
+
+[[evidence]]
+label = "The frozen Haskell 11.2.4 verdicts (tests/conformance/vectors/block/tx-chain-verdicts.jsonl, case orphan/4)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/block/tx-chain-verdicts.jsonl"
+
+[[evidence]]
+label = "vendor/pycardano at pyproject's pycardano rev, with its frozen vectors (tests/conformance/test_vendor_pins.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_vendor_pins.py"
