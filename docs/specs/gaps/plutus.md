@@ -1097,7 +1097,7 @@ ledger oracle, plus the V3-must-return-unit pair (PLU-8).
 
 **Implications:** a layout case outside the goldens could make our reject text differ from Haskell's for the same transaction (text only, M7.8.10). The 5.10 live battery extends the coverage.
 
-**Status:** open (verification coverage). Module 5.10's `applyTx` battery (`tests/plutus/ledger/test_phase2_haskell.py`) compares the header of 13 real `PlutusFailure` texts with Haskell's, `show` of the `EvaluationError` included: explicit `error`, budget exhaustion in steps and in memory, `InvalidReturnValue`, the V3 `consByteString` range failure, the ECDSA and Ed25519 key-length failures. Their causes are shallow, so deep `NamedDeBruijn` layouts still rest on the `Name` goldens; the live devnet battery (M7.0.6 with M7.5.10, milestones.md wave K) is where deeper ones are added.
+**Status:** open (verification coverage). Module 5.10's `applyTx` battery (`tests/plutus/ledger/test_phase2_haskell.py`) compares the header of 13 real `PlutusFailure` texts with Haskell's, `show` of the `EvaluationError` included: explicit `error`, budget exhaustion in steps and in memory, `InvalidReturnValue`, the V3 `consByteString` range failure, the ECDSA and Ed25519 key-length failures. Their causes are shallow, so deep `NamedDeBruijn` layouts still rest on the `Name` goldens; the live devnet battery (M7.0.6 with M7.5.10, milestones.md wave K) is where deeper ones are added. Wave W built it (`infra/devnet/scripts/plutus_battery.{sh,py}`): six failing V3 scripts whose causes are deep `NamedDeBruijn` terms (12 nested binders, a cause past 80 columns, constants of five types substituted by discharge, `constr`/`case`, a builtin applied to a lambda, 16 nested applications), compared by their header lines only. It ran in devnet window 1 (2026-12-28, frozen in `tests/conformance/vectors/ledger/plutus-devnet/`): haskell-node-1's `PlutusFailure` header lines equal vibe's on all six, so these deep layouts are now Haskell's answers too. The entry stays open because the set of layouts is still finite.
 
 **Discovered during:** M7.5.7 (uplc#18)
 
@@ -1145,7 +1145,10 @@ instances the facade decodes give a `TxInfo` whose `toData` bytes are Haskell's
 (`plutus.tx_info_to_data` on the pinned oracle, frozen in the fork's
 `ledger_api_v1v2_1.71.0.0.golden.json` and re-asked live); 665 V1-restriction,
 missing-input, Byron and Conway-field cases give the `ContextError` the Haskell
-source gives, in its order; 924 vibe-built and mutated `ScriptContext`/`TxInfo`
+source gives, in its order, and four Conway V1 reference-input and inline-datum
+transactions get Haskell's own answer through the pinned e4 oracle's `applyTx`
+(`test_context_error_live`, frozen in `tests/conformance/vectors/ledger/context_error/`;
+the route the coordinator chose on 2026-12-27); 924 vibe-built and mutated `ScriptContext`/`TxInfo`
 values get plutus-ledger-api's `fromBuiltinData` verdict
 (`script_context_from_data.golden.json`, `python -m vibe.tools.oracle.script_context_vectors`).
 Mutating the implementation (Alonzo's closed `to` in Conway, no zero-ADA mint
@@ -1337,7 +1340,7 @@ Evidence (`packages/vibe-cardano/tests/plutus/ledger/test_txinfo_v3.py`):
 
 **Node-path reachability:** phase 1 of every Plutus V3 transaction once M7.5.10 wires the translation in (a `CollectErrors` `BadTranslation`, so the transaction is rejected, not run).
 
-**Implications:** without the rule vibe would accept, from version 11, a transaction Haskell rejects. The verdict is checked live through the 11.2.4 node's `applyTx` (M7.5.10's `test_phase2_haskell.py`): a PlutusV3 spend whose spent input is also a reference input is rejected at version 11 with `CollectErrors [BadTranslation (ReferenceInputsNotDisjointFromInputs ...)]` by both, and its PlutusV2 twin is accepted by both. The payload bytes (the `ContextError` encoder) and the per-case order checks of `test_context_error_live` (VNODE-564) stay held; the cardano-cli reject battery is M7.5.10's.
+**Implications:** without the rule vibe would accept, from version 11, a transaction Haskell rejects. The verdict is checked live through the 11.2.4 node's `applyTx` (M7.5.10's `test_phase2_haskell.py`): a PlutusV3 spend whose spent input is also a reference input is rejected at version 11 with `CollectErrors [BadTranslation (ReferenceInputsNotDisjointFromInputs ...)]` by both, and its PlutusV2 twin is accepted by both. Haskell's own `ContextError` is checked too (decided by the coordinator on 2026-12-27: the derived-snapshot route, no `plutus.tx_info` oracle op): `test_context_error_live` of `test_txinfo_v3.py` compares vibe's error with the payload decoded from the pinned e4 ledger oracle's `applyTx` answer, frozen in `tests/conformance/vectors/ledger/context_error/` (`ReferenceInputsNotDisjointFromInputs` with the shared input, and the V2 twin accepted); dropping the version-11 check in vibe fails it. Only the payload bytes stay held (vibe's `ContextError` encoder, M7.8.10); the cardano-cli reject battery (M7.5.9b's `test_v3_reject_battery.py`) ran on the live devnet in devnet window 1 (2026-12-28, frozen in `tests/conformance/vectors/ledger/v3_reject/`): haskell-node-1 rejects the V3 overlap with `ReferenceInputsNotDisjointFromInputs` and accepts the V2 twin, as vibe does.
 
 **Status:** fixed (m7.5.9b); verdict checked live (m7.5.10); payload bytes held (milestones.md, wave K, M7.5.9b).
 

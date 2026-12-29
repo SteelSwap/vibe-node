@@ -233,8 +233,8 @@ def integrity_unavailable(_blk: object) -> bool:
 
     The library default of :attr:`ImmutableDbArgs.check_integrity`, for
     library tests only: the node passes ``nodeCheckIntegrity``,
-    :func:`vibe.cardano.storage.volatile_db.cardano_codec.cardano_check_integrity`
-    (``node/run.py`` ``_open_immutable_db``, since M7.2.7b), which calls
+    :func:`vibe.cardano.consensus.hardfork.combinator.init_storage.node_check_integrity`
+    (``node/chain_db_open.py``, since M7.6.9d), which calls
     ``verifyBlockIntegrity`` (Shelley/Ledger/Integrity.hs:15-22). With this
     default, validation keeps only the blocks whose CRC-32 matches their
     secondary index entry and truncates the chunk at the first other one,

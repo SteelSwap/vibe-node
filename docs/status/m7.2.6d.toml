@@ -1,0 +1,9 @@
+module = "m7.2.6d"
+vnode = "VNODE-698"
+state = "merged"
+closes = []
+summary = "The SIGKILL power-loss test bounds each child's start instead of the whole run. The first form of the test (test_chaindb_sigkill.py) timed out at its 600 s total on a devnet host shared with a second full suite, waiting for a child's ready line; main's own suite there failed it the same way. Timing every cycle of its loop showed load, not a hang. On the local machine a child's spawn to ready took 1.22 s (imports about 1.04 s, the storage open about 0.2 s) and a cycle 1.44 s. On the devnet host beside one suite the start took 3.40 s (at most 3.72 s, imports 2.83 s) and a cycle 3.77 s, with all 40 children ready. The test runs about 150 children, so a total bound measured the host's load. Each start now has READY_S = 30 s, enforced by a watchdog that kills the child, and the failure names the child; the pytest-timeout is a 3600 s backstop; all 100 kills stay. A mutant with READY_S = 0.01 fails at once with the named child; the test passes in 3 min 30 s. The M7.6.9d cutover deletes that test with the legacy storage, and its successor, test_killcheck.py::test_sigkill_never_loses_an_added_block (20 kills, each checked by the kill checker over openChainDB), had the same 600 s total and unbounded ready wait: the integration merge gives it the same bound and backstop."
+
+[[evidence]]
+label = "the SIGKILL test with the per-child ready bound (the cutover's successor)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/test_killcheck.py"

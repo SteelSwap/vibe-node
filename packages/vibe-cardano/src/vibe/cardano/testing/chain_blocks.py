@@ -1,18 +1,19 @@
 """Synthetic Cardano disk blocks and the ImmutableDB and VolatileDB to put
-them in, for the tests of the pre-M7 ChainDB (``vibe.cardano.storage.chaindb``).
+them in, for the storage tests.
 
-The ChainDB stores what it is given in the Haskell-format VolatileDB
-(:mod:`vibe.cardano.storage.volatile_db`), which decodes every block and
-indexes it by the hash of its header bytes. A test block must therefore be a
-real disk encoding: :func:`synth_block` builds
+The Haskell-format VolatileDB (:mod:`vibe.cardano.storage.volatile_db`)
+decodes every block and indexes it by the hash of its header bytes. A test
+block must therefore be a real disk encoding: :func:`synth_block` builds
 ``[7, [header, tx_bodies, witnesses, auxiliary_data, invalid_txs]]`` with a
 ten-field Babbage/Conway header body whose ``vrf_result`` carries the VRF
-output the test chooses, so the ChainDB's tiebreak and nonce read it back
-from the stored header exactly as they do for a block from the network.
-These blocks are not valid for the ledger or for header validation.
+output the test chooses, so a reader gets it back from the stored header
+exactly as for a block from the network. These blocks are not valid for the
+ledger or for header validation: the ChainDB's ``addBlockAsync`` path runs
+both, so its tests use real chains (M7.6.9d deleted the pre-port ChainDB and
+its inline add).
 
 Chains are built by passing the previous block's :attr:`SynthBlock.hash` as
-``prev_hash``; ``None`` (or 32 zero bytes, the ChainDB's convention) makes
+``prev_hash``; ``None`` (or 32 zero bytes, :data:`ZERO_HASH`) makes
 the first block of the chain, whose predecessor is genesis.
 """
 
@@ -52,8 +53,6 @@ from vibe.cardano.testing.fakes.fs import SimHasFS
 __all__ = [
     "ZERO_HASH",
     "SynthBlock",
-    "add",
-    "add_inline",
     "immutable_raw_block",
     "open_immutable_db",
     "open_volatile_db",
@@ -63,7 +62,7 @@ __all__ = [
 ]
 
 ZERO_HASH = b"\x00" * 32
-"""The predecessor the ChainDB uses for the first block of a chain."""
+"""The predecessor hash that stands for genesis (the first block of a chain)."""
 
 
 def _bytes(n: int, *parts: object) -> bytes:
@@ -99,7 +98,7 @@ def filler_body_items(filler: int) -> list[Any]:
 
 @dataclass(frozen=True, slots=True)
 class SynthBlock:
-    """One synthetic block and what ``ChainDB.add_block`` takes for it.
+    """One synthetic block.
 
     Attributes:
         hash: Blake2b-256 of the header bytes (the block's hash).
@@ -123,18 +122,6 @@ class SynthBlock:
     def header_cbor(self) -> list[Any]:
         """The wrapped header the block-fetch path passes: ``[6, #6.24(header)]``."""
         return [6, legacy_cbor.CBORTag(24, self.raw_header)]
-
-    def add_kwargs(self) -> dict[str, Any]:
-        """The keyword arguments of ``ChainDB.add_block`` for this block."""
-        return {
-            "slot": self.slot,
-            "block_hash": self.hash,
-            "predecessor_hash": self.prev_hash,
-            "block_number": self.block_no,
-            "cbor_bytes": self.raw,
-            "header_cbor": self.header_cbor,
-            "vrf_output": self.vrf_output,
-        }
 
 
 def synth_block(
@@ -204,16 +191,6 @@ def synth_chain(
         out.append(b)
         prev = b.hash
     return out
-
-
-def add(chain_db: Any, blk: SynthBlock) -> Any:
-    """``chain_db.add_block`` for ``blk`` (through the chain selection queue)."""
-    return chain_db.add_block(**blk.add_kwargs())
-
-
-def add_inline(chain_db: Any, blk: SynthBlock) -> Any:
-    """``chain_db.add_block_inline`` for ``blk`` (on the caller's thread)."""
-    return chain_db.add_block_inline(**blk.add_kwargs())
 
 
 def open_volatile_db(

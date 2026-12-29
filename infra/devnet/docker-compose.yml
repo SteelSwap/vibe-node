@@ -283,6 +283,28 @@ services:
       - --port
       - "3001"
 
+  # The m7.5.8 cost-model governance runner (scripts/cost_model_governance.sh): python3
+  # and cardano-cli 11.2.4 against both Haskell nodes' sockets (read-only mounts; a Unix
+  # socket connects on a read-only mount). It reads the devnet's throwaway keys in place
+  # from the env volume and prints only GOVREC lines, never a key.
+  gov-runner:
+    profiles: [governance]
+    image: vibe-devnet-init:11.2.4
+    restart: "no"
+    depends_on:
+      devnet-init:
+        condition: service_completed_successfully
+    volumes:
+      - env:/env:ro
+      - node1:/sockets/haskell-node-1:ro
+      - node2:/sockets/haskell-node-2:ro
+      - ./scripts:/opt/gov:ro
+      - ../ledger-oracle/scripts:/opt/ledger-oracle:ro
+      - ./scripts/cost_model_governance_inputs.json:/in/inputs.json:ro
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    entrypoint: ["python3", "/opt/gov/cost_model_governance.py"]
+
   # One-shot helpers (python3 + the toolbox binaries) on the devnet network.
   probe:
     profiles: [probe]

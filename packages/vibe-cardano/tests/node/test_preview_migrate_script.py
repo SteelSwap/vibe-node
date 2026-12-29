@@ -58,7 +58,6 @@ def dirs(tmp_path: Path):
     old.mkdir()
     (old / "praos_state.json").write_text("{}")
     (old / "stake_oracle.json").write_text("[]")
-    (old / "praos_state.cache.json").write_text("{}")
     (old / "immutable").mkdir()
     (old / "immutable" / "legacy.dat").write_bytes(b"legacy")
     dst = tmp_path / "data"
@@ -94,7 +93,6 @@ def test_copies_the_mithril_db_and_carries_nothing_by_default(dirs) -> None:
     # or stake oracle file (RUN-14, M7.8.18a).
     assert "stake_oracle.json" not in got
     assert "praos_state.json" not in got
-    assert "praos_state.cache.json" not in got
     assert "immutable/legacy.dat" not in got
     assert not (dst / ".migrating").exists()
     # Sources untouched.

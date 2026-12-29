@@ -30,6 +30,5 @@ Shared infrastructure used by all packages. Protocol-agnostic networking, storag
 |--------|-------------|
 | [multiplexer](core/multiplexer.md) | Ouroboros multiplexer — bearer, segment framing, channel management |
 | [protocols](core/protocols.md) | Protocol framework — agency, codec, runner, pipelining |
-| [storage](core/storage.md) | Storage interfaces — abstract base classes for DB backends |
 | [stm](core/stm.md) | Software Transactional Memory — TVar, atomically, RetryTransaction |
 | [rwlock](core/rwlock.md) | Read-write lock — write-preferring RWLock with context managers |

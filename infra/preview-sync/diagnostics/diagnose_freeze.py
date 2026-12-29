@@ -1,6 +1,11 @@
-"""Directly test reupdate_praos_state freeze logic with cached state."""
+"""Directly test reupdate_praos_state freeze logic with a pre-M7.6.9d nonce cache.
+
+Usage: python - <cache file> < diagnose_freeze.py (the node writes no such
+file since M7.6.9d; the nonces live in the LedgerDB's ledger state).
+"""
 from __future__ import annotations
 import json
+import sys
 from pathlib import Path
 
 from vibe.cardano.consensus.praos_state import (
@@ -10,7 +15,7 @@ from vibe.cardano.consensus.praos_state import (
     _stability_window,
 )
 
-cache = json.loads(Path("/data/praos_state.cache.json").read_text())
+cache = json.loads(Path(sys.argv[1]).read_text())
 state = PraosState(
     epoch_nonce=bytes.fromhex(cache["epoch_nonce"]),
     evolving_nonce=bytes.fromhex(cache["evolving_nonce"]),
