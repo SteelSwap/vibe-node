@@ -365,7 +365,8 @@ def _tpraos_mk_header(
     ``TPraosFields{tpraosSignature, tpraosToSign} <- forgeTPraosFields hotKey
     canBeLeader isLeader mkBhBody``, then ``SL.BHeader tpraosToSign
     tpraosSignature``: the ``BHeader`` pattern memoizes the header at
-    ``pvMajor (bprotver body)`` (cardano-protocol-tpraos BlockHeader.hs:269-278).
+    ``pvMajor (bprotver body)`` (cardano-protocol
+    ``Cardano/Protocol/TPraos/BlockHeader.hs:269-278``).
     """
 
     def mk_bh_body(to_sign: TPraosToSign) -> BHBody:
@@ -659,8 +660,13 @@ def forge_block(
 
     Raises:
         TypeError: a TPraos era with a leader proof that is not a
-            ``TPraosIsLeader`` (the forge loop's Praos leader check; the TPraos
-            one is M7.3.18's).
+            ``TPraosIsLeader``. A caller-contract guard only: the forge loop
+            never gets here in a TPraos era, since its ledger view and tick
+            raise ``NotImplementedError`` for a pre-Babbage state first
+            (``hardfork/combinator/protocol.py`` ``_complete_consensus_config``
+            and ``ledger.py``; ``node/forge_loop.py`` logs "No leadership check
+            at slot N (not ported)" and skips the slot) until M7.3.18 wires the
+            TPraos tick, ledger view and leader check.
         RuntimeError: ``HotKey.getOCert`` / ``HotKey.sign`` on a poisoned key
             (``"trying to read OpCert for poisoned key"``); the forge loop never
             gets here then, since ``updateForgeState`` failed first.
@@ -668,9 +674,10 @@ def forge_block(
     """
     era = _shelley_based(era)
     if era in TPRAOS_ERAS and not isinstance(is_leader, TPraosIsLeader):
-        # Unreachable in Haskell (IsLeader (TPraos c) is a type). The forge
-        # loop's leadership step is Praos's checkIsLeader only: the TPraos one
-        # (with the overlay schedule) is TPraos validation, M7.3.18.
+        # Unreachable in Haskell (IsLeader (TPraos c) is a type), and from the
+        # forge loop too: in a TPraos era its hard fork ledger view and tick
+        # raise NotImplementedError before any leader check (M7.3.18 wires
+        # them). A guard for direct callers only.
         raise TypeError(
             f"forge_block: a {era_name(int(era))} block needs a TPraosIsLeader proof, got "
             f"{type(is_leader).__name__} (the TPraos leader check is m7.3.18's)"

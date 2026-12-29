@@ -153,7 +153,8 @@ def _signable_representation(to_sign: object) -> bytes:
     """``getSignableRepresentation`` of what ``forgeTPraosFields`` signs (``KES.Signable``).
 
     Bytes are their own representation; a TPraos ``BHBody`` is ``serialize'
-    (pvMajor (bprotver bh)) bh`` (cardano-protocol-tpraos BlockHeader.hs:174-175).
+    (pvMajor (bprotver bh)) bh`` (cardano-protocol
+    ``Cardano/Protocol/TPraos/BlockHeader.hs:174-175``).
     """
     if isinstance(to_sign, bytes | bytearray | memoryview):
         return bytes(to_sign)
@@ -407,7 +408,7 @@ def meets_leader_threshold(
     ``certNatMax = 2^512``), not its ``"L"``-prefixed hash.
 
     Haskell: ``meetsLeaderThreshold`` (T:432-453); ``checkLeaderValue`` is
-    cardano-protocol-tpraos BlockHeader.hs:341-352
+    cardano-protocol ``Cardano/Protocol/TPraos/BlockHeader.hs:341-352``
     (:func:`vibe.cardano.consensus.protocol.leader.check_leader_value`).
     """
     from vibe.cardano.consensus.protocol.leader import check_leader_value
@@ -448,9 +449,12 @@ def tpraos_check_is_leader(
       checked); another delegate: ``Nothing``; ``gk`` missing from the map:
       Haskell's ``error``.
 
-    Both VRF proofs are evaluated before the case, as Haskell's lazy ``rho``
-    and ``y`` are only forced by a ``Just`` result; evaluating them eagerly
-    changes no answer (``evalCertified`` is pure).
+    The VRF proofs are evaluated only where Haskell's lazy ``rho`` and ``y``
+    (``where`` bindings, T:362-366) are forced: a Praos slot evaluates ``y``
+    for the threshold and ``rho`` only if it leads; a ``NonActiveSlot`` or
+    another delegate's slot evaluates neither. ``firstSlot`` is always forced
+    (``isOverlaySlot`` reads it for every ``d``), so a ``PastHorizonException``
+    surfaces as in Haskell.
 
     Haskell: ``checkIsLeader`` of ``instance ConsensusProtocol (TPraos c)`` (T:318-370).
 
@@ -470,17 +474,22 @@ def tpraos_check_is_leader(
     eta0 = chain_state.cs_tickn.tickn_state_epoch_nonce
     vkh_cold = bytes(hash_key(can_be_leader.praos_can_be_leader_cold_ver_key))
     sk_vrf = can_be_leader.praos_can_be_leader_sign_key_vrf
-    rho = _eval_certified(mk_seed(SEED_ETA, slot, eta0), sk_vrf)
-    y = _eval_certified(mk_seed(SEED_L, slot, eta0), sk_vrf)
+
+    def rho() -> CertifiedVRF:
+        return _eval_certified(mk_seed(SEED_ETA, slot, eta0), sk_vrf)
+
+    def y() -> CertifiedVRF:
+        return _eval_certified(mk_seed(SEED_L, slot, eta0), sk_vrf)
 
     overlay = lookup_in_overlay_schedule(
         first_slot, dlg_map.keys(), lv.tplv_d, cfg.tpraos_params.tpraos_leader_f, slot
     )
     if overlay is None:
-        if meets_leader_threshold(cfg, lv, vkh_cold, y):
+        y_cert = y()
+        if meets_leader_threshold(cfg, lv, vkh_cold, y_cert):
             return TPraosIsLeader(
-                tpraos_is_leader_eta=rho,
-                tpraos_is_leader_proof=y,
+                tpraos_is_leader_eta=rho(),
+                tpraos_is_leader_proof=y_cert,
                 tpraos_is_leader_gen_vrf_hash=None,
             )
         return None
@@ -491,8 +500,8 @@ def tpraos_check_is_leader(
         raise UnknownGenesisKeyInOverlaySchedule("unknown genesis key in overlay schedule")
     if bytes(pair.key_hash) == vkh_cold:
         return TPraosIsLeader(
-            tpraos_is_leader_eta=rho,
-            tpraos_is_leader_proof=y,
+            tpraos_is_leader_eta=rho(),
+            tpraos_is_leader_proof=y(),
             tpraos_is_leader_gen_vrf_hash=bytes(pair.vrf_hash),
         )
     return None

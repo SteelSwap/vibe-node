@@ -291,11 +291,19 @@ def _overlay_ticked(our_vrf_hash: bytes) -> TickedTPraosState:
     return _ticked(Nonce(b"\x5a" * 32), _distr([]), Fraction(1), delegs)
 
 
-def test_overlay_slot_of_our_genesis_key_leads_without_a_leader_value_check() -> None:
+#: Epoch 3's first slot (300) is a multiple of ``ascInv * |gkeys| = 60``, so
+#: absolute and epoch-relative offsets pick the same genesis key there; epoch
+#: 1's (100) is not: offset 0 is G0's (``firstSlotOfEpochOfSlot``, T:353-356),
+#: but absolute position 100 would be G2's (100 / 20 mod 3 = 2).
+_OVERLAY_EPOCHS = [1, 3]
+
+
+@pytest.mark.parametrize("epoch", _OVERLAY_EPOCHS)
+def test_overlay_slot_of_our_genesis_key_leads_without_a_leader_value_check(epoch: int) -> None:
     ours = forging_vrf_hash(_CBL)
     ticked = _overlay_ticked(ours)
     cfg = _cfg(_asc(1, 20))
-    slot = 3 * EPOCH_SIZE  # the epoch's first slot: offset 0, G0's
+    slot = epoch * EPOCH_SIZE  # the epoch's first slot: offset 0, G0's
     got = tpraos_check_is_leader(cfg, _CBL, slot, ticked)
     assert isinstance(got, TPraosIsLeader)
     assert got.tpraos_is_leader_gen_vrf_hash == ours
@@ -315,9 +323,11 @@ def test_overlay_slot_of_our_genesis_key_leads_without_a_leader_value_check() ->
         40,  # G2's slot: another delegate
     ],
 )
-def test_overlay_slots_we_do_not_own_do_not_lead(offset: int) -> None:
+@pytest.mark.parametrize("epoch", _OVERLAY_EPOCHS)
+def test_overlay_slots_we_do_not_own_do_not_lead(epoch: int, offset: int) -> None:
     ticked = _overlay_ticked(forging_vrf_hash(_CBL))
-    assert tpraos_check_is_leader(_cfg(_asc(1, 20)), _CBL, 3 * EPOCH_SIZE + offset, ticked) is None
+    slot = epoch * EPOCH_SIZE + offset
+    assert tpraos_check_is_leader(_cfg(_asc(1, 20)), _CBL, slot, ticked) is None
 
 
 def test_overlay_leader_with_another_registered_vrf_key_cannot_forge() -> None:
