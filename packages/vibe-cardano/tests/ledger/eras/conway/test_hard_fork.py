@@ -19,9 +19,7 @@ from typing import Any
 
 import pytest
 
-from vibe.cardano.binary.decoder import VersionedDecoder, decode_full
 from vibe.cardano.binary.encoder import Encoder
-from vibe.cardano.binary.reader import CborReader
 from vibe.cardano.core_types import ScriptHash
 from vibe.cardano.ledger.core.base_types import ProtVer, unsafe_non_zero
 from vibe.cardano.ledger.core.coin import CompactCoin
@@ -29,15 +27,13 @@ from vibe.cardano.ledger.core.credential import credential_hash, script_hash_obj
 from vibe.cardano.ledger.core.state.cert_state import add_vrf_key_hash_occurrence
 from vibe.cardano.ledger.core.state.governance import (
     DefinitePParamsUpdate,
-    decode_future_pparams,
 )
 from vibe.cardano.ledger.core.state.state_map import StateSet, set_with_delta
 from vibe.cardano.ledger.core.state_codec import cred_ord
 from vibe.cardano.ledger.eras.conway.governance.state import (
-    decode_conway_gov_state,
+    ConwayGovState,
     encode_conway_gov_state,
 )
-from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
 from vibe.cardano.ledger.eras.conway.rules.epoch import EPOCH, HardForkEvent, epoch_transition
 from vibe.cardano.ledger.eras.conway.rules.hard_fork import (
     HARDFORK,
@@ -460,41 +456,26 @@ def _hf_files(name: str) -> dict[str, bytes]:
     return out
 
 
-def _gov_fields(raw: bytes) -> list[bytes]:
-    """The seven fields of an encoded ``ConwayGovState`` (Governance.hs:363-373), as terms."""
-    r = CborReader(raw)
-    assert r.decode_list_len() == 7
-    out = []
-    for _ in range(7):
-        start = r.offset()
-        r.skip_term()
-        out.append(raw[start : r.offset()])
-    assert r.at_end()
-    return out
+def _pparams(gov: Any) -> tuple[Any, Any, Any]:
+    """``cgsCurPParams``, ``cgsPrevPParams`` and ``cgsFuturePParams`` of a decoded state's
+    gov state (a ``ConwayGovState``: the codec types it at load, M7.4.3b).
+    """
+    return gov.cgs_cur_pparams, gov.cgs_prev_pparams, gov.cgs_future_pparams
 
 
-def _pparams(raw_gov: bytes) -> tuple[Any, Any, Any]:
-    """``cgsCurPParams``, ``cgsPrevPParams`` and ``cgsFuturePParams`` of an encoded gov state."""
-    f = _gov_fields(raw_gov)
-    v = CONWAY.version
-    future = decode_future_pparams(VersionedDecoder(f[5], v), ConwayPParams.decode)
-    return ConwayPParams.from_cbor(f[3], v), ConwayPParams.from_cbor(f[4], v), future
-
-
-def _typed_with_versions(nes: Any, raw_gov: bytes | None = None) -> Any:
-    """``nes`` with the vector's own gov state decoded typed (``DecCBOR (ConwayGovState
-    era)``, Governance.hs:341-356): its ``cur``, ``prev`` and ``future`` parameters carry
-    the hard fork. ``raw_gov`` gives the bytes to decode in memory; without it, a
-    store's ``StoredPulserGovState`` gives its typed view (M7.4.3).
+def _typed_with_versions(nes: Any) -> Any:
+    """``nes`` with the vector's own gov state typed (``DecCBOR (ConwayGovState era)``,
+    Governance.hs:341-356): its ``cur``, ``prev`` and ``future`` parameters carry the hard
+    fork. The plain decode holds it typed (decoded in place at load, M7.4.3b); a store's
+    ``StoredPulserGovState`` gives its typed view (M7.4.3).
     """
     held = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
-    if raw_gov is None and isinstance(held, StoredPulserGovState):
-        raw_gov, gov = held.encoded(), held.typed()
+    if isinstance(held, StoredPulserGovState):
+        gov = held.typed()
+        assert encode_conway_gov_state(gov) == held.encoded()
     else:
-        if raw_gov is None:
-            raw_gov = held.raw
-        gov = decode_full(CONWAY.version, "ConwayGovState", decode_conway_gov_state, raw_gov)
-    assert encode_conway_gov_state(gov) == raw_gov
+        assert isinstance(held, ConwayGovState)
+        gov = held
     return with_ledger(nes, gov=gov)
 
 
@@ -513,10 +494,12 @@ def _compare_hard_fork(es: Any, post: Any) -> None:
     us, want_us = es.es_l_state.ls_utxo_state, want.es_l_state.ls_utxo_state
     assert us.utxos_deposited == want_us.utxos_deposited
     gov = us.utxos_gov_state
-    want_cur, want_prev, _ = _pparams(want_us.utxos_gov_state.raw)
+    want_gov = want_us.utxos_gov_state
+    want_cur, want_prev = want_gov.cgs_cur_pparams, want_gov.cgs_prev_pparams
     assert (gov.cgs_cur_pparams, gov.cgs_prev_pparams) == (want_cur, want_prev)
-    # the whole gov state's bytes (the fresh pulser forced as EncCBOR forces it)
-    assert encode_conway_gov_state(gov) == want_us.utxos_gov_state.raw
+    # the whole gov state's bytes (the fresh pulser forced as EncCBOR forces it); the
+    # post-state's typed record writes Haskell's bytes back (the whole-state test)
+    assert encode_conway_gov_state(gov) == encode_conway_gov_state(want_gov)
 
 
 def _hf_names() -> list[str]:
@@ -582,7 +565,8 @@ def test_the_hard_fork_vectors_are_not_vacuous() -> None:
         files = _hf_files(name)
         pre = nes_codec.decode_new_epoch_state(files["pre.nes.cbor"], CONWAY)
         post = nes_codec.decode_new_epoch_state(files["post.nes.cbor"], CONWAY)
-        cur, _prev, future = _pparams(pre.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw)
+        pre_gov = pre.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+        cur, future = pre_gov.cgs_cur_pparams, pre_gov.cgs_future_pparams
         new = future.pparams.cpp_protocol_version
         assert new != cur.cpp_protocol_version
         p, q = _cs(pre), _cs(post)

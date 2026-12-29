@@ -38,7 +38,6 @@ from typing import Any
 
 import pytest
 
-from vibe.cardano.binary.decoder import Version, decode_full
 from vibe.cardano.ledger.core.state.governance import PotentialPParamsUpdate
 from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
     DRComplete,
@@ -50,7 +49,6 @@ from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
 from vibe.cardano.ledger.eras.conway.governance.enact import encode_ratify_state
 from vibe.cardano.ledger.eras.conway.governance.state import (
     ConwayGovState,
-    decode_conway_gov_state,
     encode_conway_gov_state,
     predict_future_pparams,
 )
@@ -75,10 +73,12 @@ IDS = [f"{s}-{r['case']}" for s, r in ROWS]
 
 def _gov(raw: bytes) -> ConwayGovState:
     """The ``NewEpochState``'s ``ConwayGovState``, typed; it encodes back to its own bytes."""
+    from vibe.tools.oracle.gov_vectors import gov_state_slice
+
     nes = nes_codec.decode_new_epoch_state(raw, nes_codec.CONWAY)
-    g = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw
-    gov = decode_full(Version(9), "ConwayGovState", decode_conway_gov_state, g)
-    assert encode_conway_gov_state(gov) == g
+    gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state  # typed at load (M7.4.3b)
+    assert isinstance(gov, ConwayGovState)
+    assert encode_conway_gov_state(gov) == gov_state_slice(raw)
     assert isinstance(gov.cgs_drep_pulsing_state, DRComplete)
     assert isinstance(gov.cgs_future_pparams, PotentialPParamsUpdate)
     return gov

@@ -14,8 +14,9 @@ test fails on the obvious mutation, named in its docstring.
 
 The last tests run EPOCH and NEWEPOCH on the frozen 11.2.4 epoch-boundary pre-states
 (tests/conformance/vectors/ledger/epoch-boundary/), in memory and on the state store.
-Each pre-state's own gov state is decoded typed (``decode_conway_gov_state``: the
-credential leaf of m7.1.4 and the ``DRepState`` leaf, DRep.hs:178-199), so the vector's
+Each pre-state's own gov state is decoded typed by the ``NewEpochState`` codec at load
+(``decode_conway_gov_state`` in place, M7.4.3b: the credential leaf of m7.1.4 and the
+``DRepState`` leaf, DRep.hs:178-199), so the vector's
 own committee, pulser and parameters drive EPOCH; NEWEPOCH's result is compared with
 Haskell's post-state byte for byte, the whole ``NewEpochState``. On the store the gov
 state loads as a ``StoredPulserGovState``; the store tests run on its typed view
@@ -35,8 +36,6 @@ from typing import Any
 
 import pytest
 
-from vibe.cardano.binary.decoder import decode_full
-from vibe.cardano.binary.decoding import Version
 from vibe.cardano.core_types import TxId
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.base_types import ProtVer, UnitInterval
@@ -72,7 +71,7 @@ from vibe.cardano.ledger.eras.conway.governance.proposals import (
 )
 from vibe.cardano.ledger.eras.conway.governance.state import (
     Committee,
-    decode_conway_gov_state,
+    ConwayGovState,
     encode_conway_gov_state,
 )
 from vibe.cardano.ledger.eras.conway.rules import epoch as epoch_mod
@@ -850,20 +849,19 @@ def _files(name: str) -> dict[str, bytes]:
 
 
 def _typed(nes: Any) -> Any:
-    """``nes`` with its own gov state decoded typed, from the bytes it holds.
+    """``nes`` with its own gov state typed.
 
-    ``UndecodedGovState`` (the plain decode) holds them as ``raw``, decoded with
-    ``with_typed_gov_state``'s decode (``DecCBOR (ConwayGovState era)``,
-    Governance.hs:341-356, at Conway's version); the store's ``StoredPulserGovState``
-    gives its typed view (M7.4.3), whose bytes are the ones ``encoded()`` writes.
+    The plain decode already holds a ``ConwayGovState`` (decoded in place, M7.4.3b); the
+    store's ``StoredPulserGovState`` gives its typed view (M7.4.3), whose bytes are the
+    ones ``encoded()`` writes.
     """
     gov = _gov(nes)
     if isinstance(gov, StoredPulserGovState):
-        raw, typed = gov.encoded(), gov.typed()
+        typed = gov.typed()
+        assert encode_conway_gov_state(typed) == gov.encoded()
     else:
-        raw = gov.raw
-        typed = decode_full(Version(9), "ConwayGovState", decode_conway_gov_state, raw)
-    assert encode_conway_gov_state(typed) == raw
+        assert isinstance(gov, ConwayGovState)
+        typed = gov
     return with_ledger(nes, gov=typed)
 
 

@@ -39,7 +39,6 @@ from typing import Any
 import cbor2
 import pytest
 
-from vibe.cardano.binary.decoder import VersionedDecoder
 from vibe.cardano.consensus.hardfork.cardano.node import ProtocolInfo, protocol_info_cardano
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import protocol_params_from_files
 from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
@@ -247,24 +246,18 @@ def test_committee_constitution_and_parameters_equal_the_snapshots(
 ) -> None:
     """The gov state's committee, constitution and current parameters.
 
-    The snapshot's gov state is read field by field (its DRep pulser holds
-    ``DRepState`` values whose decoder is m7.1.0b's).
+    The snapshot's gov state is the typed record the codec decodes at load (M7.4.3b).
     """
-    from vibe.cardano.ledger.eras.conway.governance import state as gs
+    from vibe.cardano.ledger.eras.conway.governance.state import ConwayGovState
 
     ours = _current(pinfo.pinfo_init_ledger).shelley_ledger_state
     ours_gov = ours.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
-    raw = _current(haskell).shelley_ledger_state.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
-    d = VersionedDecoder(bytes(raw.raw), 10)
-    w, bd = gs._w(), gs._bd()
-    assert d.decode_list_len() == 7
-    gs.decode_proposals_share(d)
-    committee = bd.decode_strict_maybe(d, gs.decode_committee)
-    constitution = w.dec_constitution(d)
-    cur = w.dec_pparams(d)
-    assert ours_gov.cgs_committee == committee
-    assert ours_gov.cgs_constitution == constitution
-    assert ours_gov.cgs_cur_pparams == cur
+    theirs = _current(haskell).shelley_ledger_state.nes_es.es_l_state.ls_utxo_state
+    gov = theirs.utxos_gov_state
+    assert isinstance(gov, ConwayGovState)
+    assert ours_gov.cgs_committee == gov.cgs_committee
+    assert ours_gov.cgs_constitution == gov.cgs_constitution
+    assert ours_gov.cgs_cur_pparams == gov.cgs_cur_pparams
 
 
 # ---------------------------------------------------------------------------
@@ -416,9 +409,9 @@ def test_sigma_at_epochs_3_and_4_of_a_genesis_start_is_haskells(eb_pinfo: Protoc
 @pytest.mark.oracle  # the direct check runs the oracle image (m7.0.15)
 @pytest.mark.skip(
     reason=(
-        "VNODE-540: the pinned ledger-oracle image has no init_ext_ledger_state op "
-        "(pInfoInitLedger as disk CBOR and digests); the op is specified for Elder's "
-        "image order and this check runs once it is in the image"
+        "VNODE-540: pInfoInitLedger is checked offline by M7.4.18's byte-equal block-0 "
+        "state and tables (test_genesis_block0_state.py); no pinned ledger-oracle image "
+        "has the init_ext_ledger_state op, this runs if one ever does, nothing waits on it"
     )
 )
 def test_init_ext_ledger_state_equals_the_oracles() -> None:

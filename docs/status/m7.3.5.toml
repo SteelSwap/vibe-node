@@ -23,4 +23,4 @@ url = "https://github.com/SteelSwap/vibe-node/blob/m7.3.5-praos-chain-order/infr
 
 [[evidence]]
 label = "devnet acceptance through the M7.3.8c prepared-chain injector: six equal-length fork cases (4 slots apart, 22 slots apart, same slot with opcert issue number + 1; each in both orders) to a fresh Haskell 11.2.4 node and a fresh vibe-node; Haskell ended on the expected tip in all six and vibe on Haskell's tip in all six; test_chain_order_devnet.py reads the frozen summary"
-url = "https://github.com/SteelSwap/vibe-node/blob/m7.3.8c-prepared-chain-injector/infra/devnet/results/m7.3.8c-injector/README.md"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/results/m7.3.8c-injector/README.md"

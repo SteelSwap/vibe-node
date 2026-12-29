@@ -119,8 +119,17 @@ expanded lock directory.
 cp infra/devnet/devnet.local.env.example infra/devnet/devnet.local.env   # gitignored
 $EDITOR infra/devnet/devnet.local.env        # VIBE_DEVNET_HOST, VIBE_DEVNET_SESSION
 
-# The acceptance smoke check (the default command), on one profile:
+# The acceptance smoke check (the default command), on one profile: both Haskell
+# nodes forge and agree, header PV per profile. It starts no vibe-node.
 infra/devnet/devnet-run --purpose "smoke after #NNN" --duration 25m --profile conway
+
+# The M7.0.6 smoke of a commit: the smoke battery, whose first step (vibe-follows)
+# builds and starts vibe-relay and needs it to sync to a Haskell tip, failing at
+# once on a block it cannot decode. The battery exits 1 by design (its
+# deliberate-fail step); the smoke passes when every step's verdict is the one
+# the header of batteries/smoke.toml lists, vibe-follows "pass" first of all.
+infra/devnet/devnet-run --purpose "M7.0.6 smoke after #NNN" --duration 1h \
+    -- infra/devnet/scripts/battery.sh infra/devnet/batteries/smoke.toml
 
 # The same check in the short slot, next to a long run (images already on the host):
 infra/devnet/devnet-run --slot short --purpose "quick smoke" --duration 10m \
@@ -2313,6 +2322,17 @@ the step instead of wiping nothing. `killcycle.sh`'s exit removes only the
 container, so the relay's named volume survives and the next `create_vibe`
 reuses it; a kill battery that needs a fresh relay lists `wipe_volumes =
 ["relay"]`.
+
+**`scripts/battery_steps/vibe_follows.sh MIN [T]`** (destructive, `wipe_volumes = ["relay"]`)
+is the step that checks a running vibe-node, and the first step of
+`batteries/smoke.toml`. It builds and starts vibe-relay from the base compose
+file only, asks haskell-node-1, haskell-node-2 and vibe-relay the same N2N tip
+question every 2 s, and passes once vibe-relay reports a Haskell node's tip
+at block >= MIN. It fails on the timeout, at once if vibe-relay stops, and at
+once on `DeserialiseFailure` or `expected list len` in its log (it reads the
+log itself: the runner's needle counts cannot see a removed container). It
+always removes vibe-relay at the end and keeps its log as `vibe-relay.log`,
+and is void in the short slot, where it cannot build.
 
 **Records**, under `$DEVNET_LOG_DIR/$PROJECT.battery-<name>/`: `setup.log` and
 `env.json` (the env the steps ran against), `images.json` (image IDs and

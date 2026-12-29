@@ -32,7 +32,6 @@ from typing import Any
 
 import pytest
 
-from vibe.cardano.binary.decoder import Version, decode_full
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
     DRComplete,
@@ -48,7 +47,6 @@ from vibe.cardano.ledger.eras.conway.governance.proposals import (
 )
 from vibe.cardano.ledger.eras.conway.governance.state import (
     ConwayGovState,
-    decode_conway_gov_state,
     encode_conway_gov_state,
 )
 from vibe.cardano.ledger.eras.conway.rules.ratify import ratify_transition
@@ -65,11 +63,20 @@ ROWS = [json.loads(line) for line in VECTORS.read_text().splitlines()]
 PULSER_ROWS = [json.loads(line) for line in PULSER_VECTORS.read_text().splitlines()]
 
 
+def _decode(row: dict[str, Any]) -> Any:
+    """The row's ``NewEpochState``; its gov state encodes back to Haskell's bytes."""
+    from vibe.tools.oracle.gov_vectors import gov_state_slice
+
+    raw = bytes.fromhex(row["nes_cbor"])
+    nes = nes_codec.decode_new_epoch_state(raw, nes_codec.CONWAY)
+    assert encode_conway_gov_state(_gov(nes)) == gov_state_slice(raw)
+    return nes
+
+
 def _gov(nes: Any) -> ConwayGovState:
-    """The state's ``ConwayGovState``, decoded typed; it encodes back to Haskell's bytes."""
-    raw = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw
-    gov = decode_full(Version(9), "ConwayGovState", decode_conway_gov_state, raw)
-    assert encode_conway_gov_state(gov) == raw
+    """The state's ``ConwayGovState`` (the codec decodes it in place at load, M7.4.3b)."""
+    gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+    assert isinstance(gov, ConwayGovState)
     return gov
 
 
@@ -110,7 +117,7 @@ def _names(case: str, nes: Any) -> dict[GovActionId, str]:
 @pytest.mark.parametrize("row", ROWS, ids=[r["case"] for r in ROWS])
 def test_ratify_matches_haskell(row: dict[str, Any]) -> None:
     case = row["case"]
-    nes = nes_codec.decode_new_epoch_state(bytes.fromhex(row["nes_cbor"]), nes_codec.CONWAY)
+    nes = _decode(row)
     assert nes.nes_el == rv.EPOCH
     gov = _gov(nes)
     spec = rv.CASES[case]
@@ -134,7 +141,7 @@ def test_ratify_matches_haskell(row: dict[str, Any]) -> None:
 def test_mixed_enact_effects() -> None:
     """ENACT's effects in the ``mixed`` case, spelled out (the bytes already agree)."""
     row = next(r for r in ROWS if r["case"] == "mixed")
-    nes = nes_codec.decode_new_epoch_state(bytes.fromhex(row["nes_cbor"]), nes_codec.CONWAY)
+    nes = _decode(row)
     rs = _ratify(nes, _gov(nes))
     ens = rs.rs_enact_state
     ada = rv.ADA
@@ -162,7 +169,7 @@ def test_mixed_enact_effects() -> None:
 
 def test_drep_pulser_synthetic_ratify_state_matches_haskell() -> None:
     row = next(r for r in PULSER_ROWS if r["case"] == "synthetic")
-    nes = nes_codec.decode_new_epoch_state(bytes.fromhex(row["nes_cbor"]), nes_codec.CONWAY)
+    nes = _decode(row)
     gov = _gov(nes)
     # the devnet genesis committee: no members, threshold 0 (conway-genesis.json)
     assert gov.cgs_committee is not None and dict(gov.cgs_committee.committee_members) == {}

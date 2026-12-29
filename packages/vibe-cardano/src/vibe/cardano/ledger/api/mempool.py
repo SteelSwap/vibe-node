@@ -167,9 +167,10 @@ class Validated:
 
 def typed_gov_state(gov: Any) -> Any:
     """The gov state as a ``ConwayGovState``: LEDGER reads its proposals, committee and
-    constitution, so a state decoded from bytes, which holds it undecoded
-    (``UndecodedGovState``) or with its pulser in the state store
-    (``StoredPulserGovState``), gives its typed view (``typed_conway_gov_state``,
+    constitution. A state decoded from bytes holds it typed (the codec decodes it in
+    place, M7.4.3b) or with its pulser in the state store (``StoredPulserGovState``),
+    and an explicitly built ``UndecodedGovState`` is possible too; the last two give
+    their typed view (``typed_conway_gov_state``,
     M7.4.3; ``DecCBOR (ConwayGovState era)``,
     vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:341-356,
     at Conway's ``eraProtVerLow``).
