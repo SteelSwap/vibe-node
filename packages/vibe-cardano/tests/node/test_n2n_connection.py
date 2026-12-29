@@ -890,11 +890,11 @@ class _Hdr:
         return SimpleNamespace(slot=self._f.slot, hash=self._f.hash)
 
 
-def _handle(frag: AnchoredFragment[Any]) -> ChainSyncClientHandle:
+def _handle(frag: AnchoredFragment[Any], *, idling: bool = False) -> ChainSyncClientHandle:
     return ChainSyncClientHandle(
         csch_gdd_kill=lambda: None,
         csch_on_gsm_state_changed=lambda *_a: None,
-        csch_state=TVar(ChainSyncState(cs_candidate=frag, cs_idling=False, cs_latest_slot=None)),
+        csch_state=TVar(ChainSyncState(cs_candidate=frag, cs_idling=idling, cs_latest_slot=None)),
         csch_jumping=TVar(None),
         csch_jump_info=TVar(None),
     )
@@ -902,7 +902,8 @@ def _handle(frag: AnchoredFragment[Any]) -> ChainSyncClientHandle:
 
 def test_max_candidate_head_block_no() -> None:
     """``headBlockNo`` of each ``csCandidate``, the largest; ``Origin`` with no candidate past
-    genesis; not monotonic: a peer's handle leaving lowers it.
+    genesis; not monotonic: a peer's handle leaving lowers it. ``CandidatePeerTip`` reads it
+    once a peer idles (M7.7.12c, D6; here peer "g" has sent all it has).
     """
     handles = new_chain_sync_client_handle_collection()
     read = lambda: atomically(lambda tx: max_candidate_head_block_no(handles, tx))  # noqa: E731
@@ -910,7 +911,7 @@ def test_max_candidate_head_block_no() -> None:
     assert read() is ORIGIN and tip.value == 0
     atomically(
         lambda tx: handles.cschc_add_handle(
-            tx, "g", _handle(AnchoredFragment.empty(ANCHOR_GENESIS))
+            tx, "g", _handle(AnchoredFragment.empty(ANCHOR_GENESIS), idling=True)
         )
     )
     assert read() is ORIGIN and tip.value == 0
