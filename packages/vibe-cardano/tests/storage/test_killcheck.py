@@ -71,7 +71,15 @@ CONFIG = CHAIN / "env/configuration.yaml"
 #: The first child is killed after it reported this many blocks: near the end of
 #: the 109-block chain, so the block in flight at the kill is still in the
 #: VolatileDB (not yet copied and collected) when the resumed child is done.
-KILL_AFTER = 100
+#: Not a multiple of ``BLOCKS_PER_FILE``: the killed run's last traced block
+#: (block 100, or 101 when the child got ahead of the kill) is then in
+#: ``blocks-10.dat``, which the resumed run keeps appending to (the last file,
+#: not full: ``mkOpenStateHelper``, VolatileDB/Impl/State.hs:355) up to block 108,
+#: so its highest slot is above the resumed ImmutableDB tip (block 103 at most,
+#: k = 5) and the garbage collection keeps it. At 100 the last traced block
+#: was usually block 99, the end of ``blocks-9.dat``, which the resumed run
+#: collects, and ``test_untraced_block_joins_the_runs`` could not join the runs.
+KILL_AFTER = 101
 #: ``volMaxBlocksPerFile`` of the child, which also sets ``gcDelay`` 0: with
 #: k = 5 the garbage collection removes the files whose blocks were all
 #: copied, so most adopted blocks are found in ``immutable/`` only.
@@ -420,7 +428,14 @@ def test_untraced_block_joins_the_runs(killed_db: dict, tmp_path: Path) -> None:
     follows a block the trace does not carry. The checker reads that block's
     parent from the copy's VolatileDB and joins the runs.
     """
-    n1 = len(read_events(killed_db["killed_events"]))
+    killed_events = read_events(killed_db["killed_events"])
+    n1 = len(killed_events)
+    # The premise: the untraced block is still in the VolatileDB of the
+    # database checked (see KILL_AFTER), or no parent link can join the runs.
+    untraced = killed_events[-1].headers[-1].hash
+    raw = next(r for r in killed_db["chain"] if _hash(r) == untraced)
+    volatile = b"".join(p.read_bytes() for p in (killed_db["done"] / "volatile").glob("*.dat"))
+    assert raw in volatile, "the untraced block was garbage-collected: KILL_AFTER"
     lines = killed_db["done_events"].read_text().splitlines(keepends=True)
     trace = [i for i, ln in enumerate(lines) if "TraceAddBlockEvent." in ln]
     del lines[trace[n1 - 1]]
