@@ -40,8 +40,8 @@ pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 CONWAY = nes_codec.CONWAY
 VECTORS = ROOT / "tests/conformance/vectors/ledger/newepoch"
-META = json.loads((VECTORS / "meta.json").read_text()) if (VECTORS / "meta.json").exists() else {}
-CASES = {c["name"]: c for c in META.get("cases", [])}
+META = json.loads((VECTORS / "meta.json").read_text())
+CASES = {c["name"]: c for c in META["cases"]}
 
 
 def _files(c: dict[str, Any]) -> dict[str, bytes]:
@@ -84,11 +84,9 @@ def _tick(name: str, tmp: Path) -> tuple[Any, Any, dict[str, bytes]]:
     return got, post, files
 
 
-@pytest.mark.parametrize("name", list(CASES) or [pytest.param(None)])
-def test_newepoch_matches_haskell(name: str | None, tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", list(CASES))
+def test_newepoch_matches_haskell(name: str, tmp_path: Path) -> None:
     """TICK (vibe's) of Haskell's pre-state gives Haskell's whole post-state."""
-    if name is None:
-        pytest.skip("newepoch vectors not recorded")
     got, post, files = _tick(name, tmp_path)
     _compare(got, post, files["post.pd.cbor"], files["post.nes.cbor"])
 
@@ -114,8 +112,6 @@ def _paid(pre: Any, post: Any) -> list[int]:
 
 def test_the_newepoch_vectors_are_not_vacuous() -> None:
     """What Haskell did, read from its own states."""
-    if not CASES:
-        pytest.skip("newepoch vectors not recorded")
     assert META["oracle"]["target"] == "cardano-node 11.2.4"
     assert len(CASES) == 6 + 2 * len(nv.RATIFY_CASES) + len(nv.PAYING_CASES)
     _c, pre, post, _f = _case("donation")
@@ -173,8 +169,6 @@ def test_skipping_an_epoch_as_a_boundary_is_not_haskell(
     """A NEWEPOCH that crosses the boundary whenever the epoch grows (``eNo > eL``,
     not ``eNo == succ eL``, NewEpoch.hs:161) misses Haskell's skipped-epoch state.
     """
-    if not CASES:
-        pytest.skip("newepoch vectors not recorded")
     from vibe.cardano.ledger.eras.conway.rules import new_epoch
 
     real = new_epoch.new_epoch_transition
@@ -195,8 +189,6 @@ def test_an_identity_prediction_is_not_haskell(
     """``predictFuturePParams`` as the identity (the devnet genesis's only observable
     branch) misses Haskell's state before the point of no return (Governance.hs:300-327).
     """
-    if not CASES:
-        pytest.skip("newepoch vectors not recorded")
     from vibe.cardano.ledger.eras.conway.governance import state
 
     monkeypatch.setattr(state, "predict_future_pparams", lambda gov: gov)
