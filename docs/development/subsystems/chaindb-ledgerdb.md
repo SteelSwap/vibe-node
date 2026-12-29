@@ -1526,4 +1526,5 @@ M7.0.14 rerun's. The devnet checks of M7.6.4c and M7.6.7b (an 11.2.4 node's `db/
 place, the snapshot cadence against a running node, the kill-cycle restart with more than k
 volatile blocks) and the M7.0.14 50-cycle rerun at seed 1414 need the devnet and are rows
 of the milestones table. `sync/mithril.py`'s readers are no longer called by the node;
-their owners (M7.3.14, M7.4.26, M7.6.4) delete them.
+M7.4.26 deleted the positional stake, delegation and protocol-parameter reads and the
+anchor marker, and the nonce bootstrap and `bootstrap_ext_ledger_state` go with M7.3.14.

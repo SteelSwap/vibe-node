@@ -3392,14 +3392,15 @@ taken at a boundary still holds a pool that retires there, with its old paramete
 re-registered, and without the deposit refund. A reaped pool stays in `nesPd` for one
 more epoch, and in the go snapshot for two more. The Imp `SnapSpec` checks the same.
 
-**Not wired.** The live path calls only `calculatePoolDistr` and `mkStakePoolSnapShot`
-yet. The kernel's snapshot ring (`node/kernel.py`, `consensus/snap.py`) still runs until
-M7.8.18; since M7.3.11b its boundary hook turns the ring's mark into an exact `PoolDistr`
-with them (`snap.mark_pool_distr`), and the forge loop's leader check reads `nesPd` of the
-held `ExtLedgerState` through `NodeKernel.ledger_view`. NEWEPOCH (M7.4.23a), TICK and the
-forecast (M7.4.24) are libraries; they join the live path through the Shelley ledger glue
-(M7.4.25) and the HFC ledger (M7.3.13). The legacy `consensus/epoch_boundary.py` keeps only `StakeSnapshot` for that
-ring. Its own boundary processing is deleted, along with its tests.
+**Wiring.** When this module merged, the live path called only `calculatePoolDistr` and
+`mkStakePoolSnapShot`, from the kernel's snapshot ring (`node/kernel.py`,
+`consensus/snap.py`, `snap.mark_pool_distr`). Since the M7.6.9d ChainDB cutover SNAP and
+POOLREAP run live inside TICK, NEWEPOCH and EPOCH on every block ChainSel applies (the
+Shelley ledger glue, M7.4.25, and the HFC ledger, M7.3.13), and the leader check reads the
+forecast's `plvPoolDistr`; `node/kernel.py` went with the cutover. The legacy
+`consensus/epoch_boundary.py` kept only `StakeSnapshot` for that ring after this module
+deleted its boundary processing and tests; M7.4.26 deleted it with `consensus/snap.py` and
+the ring's test (`test_snap_rotation.py`).
 
 **Verification.**
 
@@ -3437,8 +3438,8 @@ ring. Its own boundary processing is deleted, along with its tests.
 | Question | Decision |
 |---|---|
 | Is M7.4.13's evidence (11.2.4 ledger-oracle ticks of `db-synthesizer` chains and edited states, not `GetStakeDistribution2` on a live devnet) enough? | Yes, for the module. The live LSQ comparison belongs with the LSQ codec modules. |
-| EPOCH-12 | Split. The ledger half (`calculatePoolDistr`, `nesPd`) closes here. The live sigma half, while consensus still reads `consensus/snap.py`, closes with M7.3.11b. |
-| EPOCH-21 | Credited in part: this module deletes the dead boundary code in `consensus/epoch_boundary.py`. It closes when M7.4.26 deletes `StakeSnapshot`. |
+| EPOCH-12 | Split. The ledger half (`calculatePoolDistr`, `nesPd`) closes here. The live sigma half, while consensus still reads `consensus/snap.py`, closes with M7.3.11b. (`consensus/snap.py` itself was deleted by M7.4.26.) |
+| EPOCH-21 | Credited in part: this module deletes the dead boundary code in `consensus/epoch_boundary.py`. It closes when M7.4.26 deletes `StakeSnapshot`. *Closed in M7.4.26:* `consensus/epoch_boundary.py` (`StakeSnapshot`), `consensus/snap.py`, `ledger/shelley_delegation.py`, `ledger/delegation.py` and `ledger/stake_credential.py` are deleted, so one module per Haskell rule is left (SNAP, POOLREAP, DELEG, POOL). |
 | Leios committee selection with a non-zero size (Dijkstra only, BLS proof-of-possession) | Rolled into the 11.3 watch-list card (VNODE-598), for the Dijkstra planning pass. |
 | M7.4.14's pledge-influence term (a0 > 0), which has no Haskell-computed check yet | M7.4.15b's end-to-end balances have `a0 = 0` (the devnet's); waits for a reward update with `a0 > 0` and a pledge through the oracle (an edited pre-state or a preview epoch); no new oracle op. *Done for M7.4.14 in its verification (wave V):* preview epoch 1037, read from the `Pulsing` `nesRu` that Haskell 11.2.4 wrote into preview snapshot A (`a0 = 0.3`, 517 pools, most with pledges): every block producer's `PoolRewardInfo` equals Haskell's byte for byte (120 pools), the other 397 are `Left sigma`, the leader rewards equal `rewLeaders`, and both the pledge and `a0` move Haskell's pots (`test_reward_info_preview.py`, gated on `VIBE_PREVIEW_SNAPSHOT_A`); the 51,700 likelihood weights equal Haskell's bit for bit where the C library is glibc (`vectors/ledger/reward_info/preview-1038-likelihoods.json`, committed; ledger gaps, the pool-ranking likelihoods entry). `startStep` on the same state is M7.4.15's row. |
 | PoolRank query-side ranking for `GetNonMyopicMemberRewards` | Rolled into M7.4.20 (VNODE-572). |
@@ -3448,7 +3449,7 @@ ring. Its own boundary processing is deleted, along with its tests.
 | M7.4.16's split | M7.4.16a here; M7.4.16b (RATIFY inside `finishDRepPulser`, the `RatifyState` half of `DRComplete`, needs M7.4.17) is its own part card, VNODE-662. |
 | Haskell's #5014 Imp specs (SPO voting stake lags DRep voting stake) | Added to M7.4.23's acceptance. *In part in M7.4.23a:* the reaped-pool case (`SnapSpec.hs:200-204`) is transcribed and passes; the cases built on an active, expired or enacted proposal (`:168-181`, `:188-198`, `:206-211`, `:213-220`) need RATIFY over proposals and wait on M7.4.17. |
 | A deposit pot above 2^64 | A one-line note in gap entry 106. |
-| Stale references to the deleted ppm-tolerance NES test in 4 legacy files | Cleaned in the S4 wave with M7.4.20 and M7.4.10: `stake_credential.py` now cites Conway's `StakeRefBase`-only instant stake for pointer addresses, the replay test and benchmark no longer name the deleted test, and `vnode-416-phase-2b.md` already recorded the deletion. `ledger_state.py`'s docstring no longer calls its annotation-only names "not on main yet": they are on main, and stay unimported because they are not contract modules (`Coin` and `BlocksMade`, which are, are imported for type checking). |
+| Stale references to the deleted ppm-tolerance NES test in 4 legacy files | Cleaned in the S4 wave with M7.4.20 and M7.4.10: `stake_credential.py` now cites Conway's `StakeRefBase`-only instant stake for pointer addresses (the file itself was deleted by M7.4.26), the replay test and benchmark no longer name the deleted test, and `vnode-416-phase-2b.md` already recorded the deletion. `ledger_state.py`'s docstring no longer calls its annotation-only names "not on main yet": they are on main, and stay unimported because they are not contract modules (`Coin` and `BlocksMade`, which are, are imported for type checking). |
 | A store-loaded `StoredPulserGovState` cannot feed `fresh_drep_pulser` | Done in M7.4.3 (wave X): the store-held form's typed view feeds EPOCH and its fresh pulser; TICK across every frozen tick, epoch-boundary and hard-fork case gives Haskell's post-state byte for byte on a store-loaded state (`test_stored_gov_state_view.py`). |
 
 ### The reward update in the state: `nesRu` codecs (m7.4.15a)
@@ -3626,8 +3627,8 @@ the number of delegators.
 
 **Not wired.** Nothing on the live path calls RUPD, NEWEPOCH or the pulser (the C2
 cutover). **Cleanup.** `apply_pending_rewards` (`ledger/shelley_delegation.py`) had no
-caller and is deleted; `DelegationState.pending_rewards` is still written by the legacy
-certificate path and goes with M7.4.26.
+caller and is deleted; `DelegationState.pending_rewards` was still written by the legacy
+certificate path. M7.4.26 deleted both (`ledger/shelley_delegation.py`, `ledger/delegation.py`).
 
 ### Conway NEWEPOCH and EPOCH as a library (m7.4.23a)
 
@@ -4274,12 +4275,14 @@ The tests run the certificates through vibe's CERTS and CERT (M7.4.11, below) in
 test-only MEMPOOL > LEDGER stand-ins (`vibe.tools.oracle.certs_standin`; the real rules are
 M7.4.21's). The `ApplyTxError` lists one certificate's failures newest first.
 
-**Not wired.** Nothing on the live path calls DELEG or POOL. The live certificate path
-(`ledger/delegation.py`, lenient) stays until M7.4.26, which also deletes what is left of
-`ledger/shelley_delegation.py` (`DelegationState` with its write-only `pending_rewards`,
-`promote_future_pools`, the hash helpers, still imported by `consensus/snap.py`,
-`node/kernel.py` and `ledger/delegation.py`). M7.4.15b deleted `apply_pending_rewards`,
-which had no caller.
+**Wiring.** When this module merged nothing on the live path called DELEG or POOL. Since
+the M7.6.9d ChainDB cutover every block goes through them (ChainSel's `validateFork`,
+BBODY > LEDGERS > LEDGER > CERTS > CERT). M7.4.26 deleted the lenient live certificate
+path (`ledger/delegation.py`) and what was left of `ledger/shelley_delegation.py`
+(`DelegationState` with its write-only `pending_rewards`, `promote_future_pools`, the hash
+helpers), whose importers `consensus/snap.py` and `ledger/delegation.py` went with them
+(`node/kernel.py` went at the cutover). M7.4.15b deleted `apply_pending_rewards`, which had
+no caller.
 
 **Cleanup.** Nothing on the live path (node/, consensus/, network/, mempool, forge)
 imported any of these, which grep confirmed before each deletion. Deleted:
@@ -4323,7 +4326,7 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 | CERTS/CERT dispatch, GOVCERT (DRep and committee certificates) | done in M7.4.11 |
 | LEDGER/MEMPOOL failure nesting (the stand-in's other half) | M7.4.21 |
 | The certificate decoder (the hand encoder in the test tooling) | M7.1.9 |
-| The live certificate path and the rest of `shelley_delegation.py` | M7.4.26 |
+| ~~The live certificate path and the rest of `shelley_delegation.py`~~ | done in M7.4.26 (deleted; blocks go through the ported rules since M7.6.9d) |
 | `ShelleyProtocolParams` and the legacy validators | M7.4.21 |
 | Conway `DelegSpec` "Twice the same certificate" (`OSet` in the body). Through the oracle's `applyTx`, a body whose certificate set holds two byte-identical certificates fails at the decode stage at PV 9, 10 and 11; two different certificates with the same effect reach DELEG/POOL and agree with vibe. | M7.1.9 |
 | *Done in wave V:* Conway `DelegSpec` "unregistered and reregistered DRep" (DelegSpec.hs:230-252, through GOV, GOVCERT and EPOCH at PV 10 and 11, `test_deleg_spec_imp.py`; a GOVCERT mutant that keeps the delegations fails it) | done |
@@ -4333,7 +4336,7 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 | Shelley `PoolSpec` "Two Pools", Babbage `PoolSpec` "Pool to pool member rewards" (reward events) | M7.4.15 |
 | Pre-Conway DELEGS/DELPL/Shelley DELEG | DEFER-LOW |
 | EPOCH-M1's other half, split (Elder, 2026-12-25): its CERTS half (`Certs.hs:219-225`) | done in M7.4.11 |
-| EPOCH-M1's live verdict | M7.4.26 |
+| EPOCH-M1's live verdict | Split (Elder, 2026-12-29, ruling (a)). *Blocks: done in M7.4.26.* The node validates blocks only through ChainSel's `validateFork` over these rules (M7.6.9d), and Haskell 11.2.4's frozen verdict for a block with a `DelegFailure` (`tests/conformance/vectors/block/tx-chain-verdicts.jsonl` line 13, case `orphan/4`: `ConwayCertsFailure (CertFailure (DelegFailure (DelegateeDRepNotRegisteredDELEG ...)))`, then `StakeKeyNotRegisteredDELEG`) is reproduced, the error path and both DELEG failures in Haskell's order, through `ExtLedgerApplyBlock`, the entry point `validateFork` calls (`tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[devnet-conway-tx-chain-orphan]`). Transactions: M7.8.9 (an invalid-certificate transaction through LocalTxSubmission against Haskell's `ApplyTxErr` bytes) |
 
 ### Certificates: Conway CERTS, CERT and GOVCERT (m7.4.11)
 
@@ -4437,9 +4440,10 @@ certificate lists, with and without failures before CERTS, and runs 600 certific
   the fold, the expiry updates, and the withdrawal functions
   (`tests/ledger/eras/conway/test_govcert_rules.py`).
 
-**Not wired.** Nothing on the live path calls CERTS, CERT or GOVCERT. The live certificate
-path (`ledger/delegation.py`, which drops some tags and has no phase-2 filter) stays until
-M7.4.26.
+**Wiring.** When this module merged nothing on the live path called CERTS, CERT or GOVCERT.
+Since the M7.6.9d ChainDB cutover every block goes through them (ChainSel's
+`validateFork`). M7.4.26 deleted the old lenient certificate path (`ledger/delegation.py`,
+which dropped some tags and had no phase-2 filter).
 
 **Cleanup.** Deleted `TestCommitteeMemberResignation` from
 `tests/unit/test_conway_enact_drep.py`. It deleted a member from a dict, while Haskell
@@ -4452,7 +4456,7 @@ records a resignation in the committee state and keeps the committee.
 | LEDGER itself: the withdrawal checks, the expiry updates, the drain, the `isValid` gate, the treasury and reference-script checks, CERTS then GOV then UTXOW (`Ledger.hs:365-451`; the stand-in has this composition) | M7.4.21 |
 | *Done in wave V:* `GovCertSpec` "the vote is counted / discarded" at PV 10 and the vote half of "cannot vote until elected" (`test_govcert_spec_votes_imp.py`) | done |
 | *Done in M7.4.6:* `CertsSpec` "wrong network" (`WrongNetworkWithdrawal` is UTXO's) | done |
-| The live certificate path | M7.4.26 |
+| ~~The live certificate path~~ | done in M7.4.26 (deleted; blocks go through CERTS since M7.6.9d) |
 
 ### Fees and minimum UTxO (m7.4.5)
 
@@ -5559,6 +5563,82 @@ hand-built block; the rule itself is checked against Haskell's bytes by the M7.4
 vectors, `test_utxos_phase2_matches_haskell.py`'s `pass-invalid` cases);
 ledger events. Nothing on the live path calls the glue before checkpoint C2: wiring it
 into ChainSel and the LedgerDB is M7.6.9d / M7.7.12c.
+
+### Legacy ledger removal (m7.4.26)
+
+The ledger's pre-rework code, deleted once nothing on the node's path imported it
+(VNODE-538, finding EPOCH-21). Since the M7.6.9d ChainDB cutover the node validates blocks
+only through ChainSel's `validateFork`, which runs the ported rules (BBODY > LEDGERS >
+LEDGER > CERTS > CERT > DELEG, POOL and GOVCERT; TICK, NEWEPOCH, EPOCH, SNAP and POOLREAP at
+the boundaries), and the LedgerDB `initialize` restores the ledger and header state from
+the newest snapshot that loads. A walk of the static import graph from
+`vibe.cardano.node.run`, function-local imports included, reached none of the files below,
+and a grep found no importer in any `src` package.
+
+```mermaid
+flowchart LR
+    subgraph deleted["Deleted by M7.4.26"]
+        D1["ledger/delegation.py<br/>lenient certificate path"]
+        D2["ledger/shelley_delegation.py<br/>DelegationState"]
+        D3["ledger/stake_credential.py<br/>cred_stakes upkeep"]
+        D4["consensus/snap.py<br/>legacy SnapShots ring"]
+        D5["consensus/epoch_boundary.py<br/>StakeSnapshot"]
+        D6["sync/mithril.py<br/>positional decoders, anchor marker"]
+    end
+    subgraph live["The live path since M7.6.9d"]
+        L1["eras/conway/rules/certs, cert, deleg, govcert<br/>eras/shelley/rules/pool"]
+        L2["eras/shelley/rules/snap, pool_reap<br/>core/state/snapshots, stake"]
+        L3["LedgerDB initialize<br/>consensus/ledger/snapshot.py"]
+    end
+    D1 -.replaced by.-> L1
+    D2 -.replaced by.-> L1
+    D3 -.replaced by.-> L2
+    D4 -.replaced by.-> L2
+    D5 -.replaced by.-> L2
+    D6 -.replaced by.-> L3
+```
+
+| Deleted | Haskell counterpart, as ported |
+|---|---|
+| `ledger/delegation.py` (`apply_block_certs`, `apply_certs_from_block_body`, `diff_states`, `compute_pool_stake_distribution`) | `conwayCertsTransition` (Conway/Rules/Certs.hs:200), `conwayDelegTransition` (Conway/Rules/Deleg.hs:182), `poolTransition` (Shelley/Rules/Pool.hs:209): `eras/conway/rules/{certs,cert,deleg,govcert}.py`, `eras/shelley/rules/pool.py` |
+| `ledger/shelley_delegation.py` (`DelegationState`, `promote_future_pools`) | `DState`, `PState` (State/CertState.hs:163, :238) and the future-parameter promotion in `poolReapTransition` (Shelley/Rules/PoolReap.hs:131-166): `core/state/cert_state.py`, `eras/shelley/rules/pool_reap.py` |
+| `ledger/stake_credential.py` (`extract_stake_credential`, `apply_utxo_deltas`) | `addInstantStake` (State/Stake.hs:195): `core/state/stake.py` |
+| `consensus/snap.py` (`take_mark_snapshot`, `rotate_snapshots`, `mark_pool_distr`) | `snapTransition` (Shelley/Rules/Snap.hs:75-104), `calculatePoolDistr` (State/SnapShots.hs:647): `eras/shelley/rules/snap.py`, `core/state/snapshots.py` |
+| `consensus/epoch_boundary.py` (`StakeSnapshot`) | `SnapShot` (State/SnapShots.hs:316): `core/state/snapshots.py` |
+| `sync/mithril.py` `bootstrap_protocol_params`, `bootstrap_delegation_state` (positional `legacy_cbor` reads, pycardano `PoolParams`) and `write/read/ensure_mithril_anchor` | `readExtLedgerState` (Storage/LedgerDB/Snapshots.hs:383-414) and `initialize` (Storage/LedgerDB/API.hs:532-637): `consensus/ledger/snapshot.py`, `storage/ledger_db/api.py`; the anchor marker has no counterpart |
+
+Their tests went with them: `tests/ledger/{test_conway_certs,test_delegation_state,
+test_stake_credential}.py`, `tests/consensus/test_snap_rotation.py` and
+`tests/sync/{test_mithril_pool_params,test_mithril_snapshot_marker}.py`.
+`consensus/journal.py` and `consensus/rewards.py`, also named in the plan, were already
+gone (M7.6.9d and M7.4.14).
+
+**Kept.** `sync/mithril.py`'s nonce bootstrap (`bootstrap_praos_nonce`,
+`_extract_nonce_fields`, its last `legacy_cbor` use) and `bootstrap_ext_ledger_state`:
+M7.3.14b owns them. The pycardano dependency (Elder's fork) and the `vendor/pycardano`
+submodule, which is the source of the frozen Haskell-oracle vectors
+(`test/resources/haskell/ledger_oracle/`) and sits at the same commit as the dependency's
+git rev (`tests/conformance/test_vendor_pins.py`, Elder's ruling of 2026-12-29).
+
+**Guards.** The pycardano allowlist (`tests/contracts/test_core_types_facade.py`) lost its
+nine m7.4.26 entries (ceiling 18 to 9). EVID-11's stake-total retirement now lists
+`test_snap_rotation.py` and `consensus/snap.py` as deleted, and its strict xfail is gone.
+
+**What is left in `ledger/` on pycardano or `cbor2`.** Only `ledger/byron.py` imports
+pycardano (`pycardano.address.Address`; M7.4.27, DEFER-LOW). No file under `ledger/`
+names `cbor2`. Twenty other files name pycardano only in docstrings and comments: they
+describe the fork's wire types (`Tx`, `TxBody`, `TxOut`, `TxIn`, `Credential`, the
+witness set), which they reach through the facade `vibe.cardano.core_types`.
+
+**EPOCH-M1's live verdict.** Split by Elder's ruling (a) of 2026-12-29. Blocks: closed
+here. A block with a certificate that DELEG refuses gets Haskell's answer: case `orphan/4`
+of `tests/conformance/vectors/block/tx-chain-verdicts.jsonl` (line 13), which Haskell 11.2.4
+rejects with `DelegateeDRepNotRegisteredDELEG` then `StakeKeyNotRegisteredDELEG` under
+`ConwayCertsFailure (CertFailure (DelegFailure ...))`, gets the same error path and both
+failures in order through `ExtLedgerApplyBlock`, the entry point ChainSel's `validateFork`
+calls (`test_block_differential.py::test_ledger_sink_verdicts[devnet-conway-tx-chain-orphan]`).
+Transactions: M7.8.9, where an invalid-certificate transaction through LocalTxSubmission is
+compared with Haskell's `ApplyTxErr` bytes.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
