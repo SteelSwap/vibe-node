@@ -2401,3 +2401,16 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 **Implications:** nothing in vibe reads ledger events yet. When a consumer does (an events tracer, `db-analyser`-style tooling), the glue switches to `apply_tick(EVENT_POLICY_RETURN, …)` and `apply_block_either(EVENT_POLICY_RETURN, …)`, which already return the events, and wraps them as `ShelleyLedgerEvent`s.
 **Status:** open, held off: the M7.4.25 card excludes ledger events (VNODE-529).
 **Discovered during:** M7.4.25 Shelley ledger glue (VNODE-529, LTX-1)
+
+---
+
+## Ledger — the mempool reads a stored pulser gov state once per ticked state
+
+**Spec reference:** none. Haskell: cardano-ledger `Cardano/Ledger/Shelley/API/Mempool.hs:363-385` (`mkMempoolState` reads `utxosGovState` of the `NewEpochState`); ouroboros-consensus `Ouroboros/Consensus/Shelley/Ledger/Mempool.hs:305-341` (`applyShelleyTx` runs it on each ticked state).
+**Era:** Conway
+**Spec says:** nothing.
+**Haskell does:** the gov state is a lazy value in the ledger state's heap. Each mempool transaction reads the same `ConwayGovState`.
+**Delta:** a ticked state loaded through the `StateStore` holds its gov state as `StoredPulserGovState`, the pulser moved to store rows. A state read from a snapshot holds it as `UndecodedGovState`. M7.4.21's `mk_mempool_state` refused both. `vibe.cardano.ledger.api.mempool.typed_gov_state` (M7.8.9b) now reads either one through M7.4.3's `typed_conway_gov_state`: it decodes the raw bytes of an `UndecodedGovState` with `decode_conway_gov_state`, and views a `StoredPulserGovState` with `decode_conway_gov_state_around` (`stored.typed()`, its `psDRepState` stays the store's map). The Conway mempool instance keeps a one-entry identity cache, so one ticked state is decoded once, not once per transaction, and the states it returns hold the typed `ConwayGovState`.
+**Implications:** the verdicts are the same: through the instance, a `StateStore`-backed corpus state gives the same stage, TxId and bytes as the in-memory one. The cost is one decode or view per ticked state.
+**Status:** implemented in M7.8.9b (VNODE-753), over M7.4.3's typed view since the merge of the M7.4 stack.
+**Discovered during:** M7.4.21 (the `mk_mempool_state` refusal), folded into M7.8.9b
