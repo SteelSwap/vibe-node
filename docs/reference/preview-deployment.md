@@ -107,12 +107,11 @@ vibe-node checks its database directory as the Haskell node does: a directory wi
 
 Judge progress by the **ChainDB** tip, not the block-fetch counter:
 
-- `chaindb … Syncing, block_no=… slot=…` and `Chain extended, new tip: …` show adopted blocks, but ChainDB logs an adoption at INFO at most once every 10 s (the rest go to DEBUG). The last such line can be hundreds of blocks behind the real tip, and a stall can look as if it started earlier than it did.
-- The exact tip: `/data/praos_state.cache.json` is rewritten on every adoption, and its `lab_nonce` is the tip block's `prev_hash`. Its modification time is the last adoption.
-- `Block-fetch: N blocks stored` counts every block received, adopted or not, so it keeps climbing even when the tip is stuck.
-- `Ledger snapshot at slot … (N UTxOs)` lines are stamped with the wall-clock slot, not the tip, so they are not progress either.
+- The exact tip: ask the node over N2C (`cardano-cli query tip` against the node's `--socket-path`), or set `VIBE_TRACE_ADD_BLOCK=1` on the service and read the `newtip` of the last `TraceAddBlockEvent.AddedToCurrentChain` or `TraceAddBlockEvent.SwitchedToAFork` log line (one line per change of the selected chain, `node/chain_db_trace.py`).
+- `Block-fetch: N blocks handed to the ChainDB` (every 1000th block) counts every block received, adopted or not, so it keeps climbing even when the tip is stuck.
+- Ledger snapshots are `ledger/<slot>/` directories, as the Haskell node writes them (`TookSnapshot`); they are of the ledger state at the ImmutableDB tip, `k` blocks behind the selected tip, so they lag it.
 
-A boot takes about 8–9 minutes: the ledger snapshot restore, then a full replay of the ImmutableDB (421k blocks, about 6 minutes, on 2026-12-21).
+Before the M7.6.9d ChainDB cutover a boot took about 8–9 minutes: the ledger snapshot restore, then a full replay of the ImmutableDB (421k blocks, about 6 minutes, on 2026-12-21). Since the cutover the LedgerDB replays only the blocks after its newest usable snapshot, as the Haskell node does.
 
 ## Known issues
 

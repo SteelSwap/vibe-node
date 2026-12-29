@@ -5,7 +5,10 @@ place (:mod:`vibe.cardano.storage.immutable_db`). What is left:
 
 - :mod:`.mithril` — the Praos nonce bootstrap over the ImmutableDB stream and
   the ledger-snapshot reads (stake, delegation, protocol parameters).
-- :mod:`.replay` — the ``cred_stakes`` replay from the Mithril anchor.
+
+The ``cred_stakes`` replay from the Mithril anchor (``replay``) was deleted at
+the M7.6.9d ChainDB cutover: the LedgerDB replays from its snapshot to the
+ImmutableDB tip, as Haskell's ``initialize`` does.
 """
 
 from .mithril import bootstrap_praos_nonce, ensure_mithril_anchor

@@ -152,6 +152,18 @@ infra/devnet/devnet-run --purpose "m7.2.6 kill cycles" --duration 4h \
 infra/devnet/devnet-run --purpose "m7.7.4b N2N both ways" --duration 80m \
     -- infra/devnet/scripts/n2n_both_ways.sh
 
+# The 5.10 live Plutus battery (VNODE-571): 37 phase-2 transactions to
+# haskell-node-1 as raw N2C MsgSubmitTx, one BATTERY <json> console line per
+# answer (no vibe-node). The raw console names the host: write it to a scratch
+# directory outside the repository, never into the tree. Freeze it with
+# `python -m tests.plutus.ledger.plutus_devnet freeze <scratch>/run.console` from
+# packages/vibe-cardano, which refuses a console inside the repository, an
+# incomplete or unpinned run and host-side text; run the privacy check on the
+# two frozen files before committing them:
+infra/devnet/devnet-run --purpose "5.10 Plutus devnet battery" --duration 30m \
+    --profile conway --ref <commit> -- infra/devnet/scripts/plutus_battery.sh \
+    2>&1 | tee <scratch>/run.console
+
 # The m7.7.8 chain-sync client pcap (Haskell as the client; a tcpdump sidecar,
 # vibe-devnet-tcpdump:local, in haskell-node-1's namespace; the raw pcap is
 # deleted on the host and only the extracted payload hex is kept):
@@ -163,6 +175,13 @@ infra/devnet/devnet-run --purpose "m7.7.8 chain-sync client pcap" --duration 20m
 # for haskell-node-1 and vibe-node):
 infra/devnet/devnet-run --purpose "M7.2.11b metrics scrape" --duration 20m \
     -- infra/devnet/scripts/metrics_scrape.sh
+
+# The m7.5.8 cost-model governance run (PV 11 hard fork, then a costModels
+# ParameterChange, with minting scripts before and after; vibe-node takes no part).
+# Every result is a GOVREC line on the console: tee it, then freeze it with
+# infra/devnet/scripts/freeze_cost_model_governance.py --log <console>:
+infra/devnet/devnet-run --purpose "m7.5.8 cost-model governance" --duration 40m \
+    -- infra/devnet/scripts/cost_model_governance.sh
 
 # The m7.0.12 devnet scenarios: each one's Haskell control, then vibe, on fresh devnets:
 infra/devnet/devnet-run --purpose "m7.0.12 scenarios" --duration 2h30m \
@@ -577,6 +596,9 @@ check that the base's layers are a prefix of the build's (`images.json`).
 |---|---|---|---|---|
 | amd64 | `sha256:5136ef347798bee256e8ceb0bf2893556b02abc9e1f4f9e70045d815523c2fd9` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit 645cd23c | `tests/conformance/vectors/network/n2c_cli.jsonl`, `n2c_cli.meta.json`, `n2c_cli_haskell.json`, `n2c-cli/` (m7.8.1c, m7.8.17a) |
 | amd64 | `sha256:413cd90ec9a4846e0b331f2950fc1b2e017066522b5ef5f9d34b5a312f8b8f1a` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit fbb0f581 | `tests/conformance/vectors/network/n2c_ltm_mempool.jsonl`, `n2c_ltm_mempool.meta.json` (m7.8.11a) |
+| amd64 | `sha256:f699a2c105b8de77eb0788446536c65252250e1c5037773466cacab6254b265b` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit da1ba95a (its five layers start with the base's three) | `tests/conformance/vectors/ledger/plutus-devnet/battery.jsonl`, `battery.meta.json` (M7.5.10, VNODE-571) |
+| amd64 | `sha256:b43e91389f5cf0395b17bdb5bf95e4f0ae416eb8f48f6f5eebde830a51dd655a` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit ee1eab9f (the same five layers as da1ba95a's build; only the revision label differs) | `tests/conformance/vectors/plutus/cost-model-governance/records.jsonl`, `cost_model_governance.meta.json` (M7.5.8 PLU-9, VNODE-498) |
+| amd64 | `sha256:50c86098cc34622586669d7e8f3f7151f6e22b4105b6fd944250051038111143` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit 49703f07 (the same five layers as da1ba95a's build; only the revision label differs) | `tests/conformance/vectors/ledger/v3_reject/cases.jsonl`, `run.json`, `meta.json` (M7.5.9b, VNODE-564) |
 | amd64 | `sha256:74ecd8ebfc01544ac7e072d98f2a12b3ae51c33c0abffb15ba3a0c3b9546e22b` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit a5ebddd9 (`scripts/chaindb_capture.sh`, 2026-12-28; `chain.meta.json`'s `devnet_init_built_from_node_image`, from the run's `facts.json`, records that the base's layers are a prefix of its own) | `tests/conformance/vectors/chaindb/devnet-live-forks/` (`capture.meta.json`), `tests/conformance/vectors/block/devnet-live-chain/` (`chain.meta.json`; its db-analyser snapshots and `env/`) (M7.0.11c) |
 | arm64 | `sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1` | `sha256:66690566d32fb64989f0a1747fa7db48222e9764daf6ff72b5bab7bd3a3c5496` (containerd store) | a local build outside the slots from the tree of commit c49011c6 (M7.0.6: its `/opt/devnet` scripts are that commit's, without the later `probe_tip.py`; containerd image store, created 2026-12-22T00:27Z); its five layers start with the base's three. It holds the release's `cardano-node` 11.2.4, `cardano-cli` 11.7.0.0 and `db-analyser` (git rev `206291115de9cc2c6661827e60748468062f421b`) | `tests/conformance/vectors/consensus/praos-header-replay-preview/` (`replay.meta.json`; m7.3.9b, VNODE-683), `praos-header-replay-preview-pv11-cut/`, `praos-header-replay-preview-pv11-tip/`, `praos-header-replay/chain.json` (m7.3.9b); `tests/conformance/vectors/network/n2c_cli_vibe.json` (m7.8.1c); `tests/conformance/vectors/node/genesis/errors.json` (m7.3.7); `tests/conformance/vectors/serialization/preview-history/summary.json`; the two db-analyser snapshots of `tests/conformance/vectors/ledger/preview-epoch-1519-script-data-hash/` (its README; m7.1.10b); `tests/conformance/vectors/block/devnet-resign-chain/` (`chain.meta.json`; M7.0.11c, `scripts/block_chain.py --keep-keys`: the chain, its snapshots and its three pools' throwaway keys); `tests/conformance/vectors/block/devnet-conway-chain/` (`chain.meta.json`) and `tests/conformance/vectors/chaindb/devnet-conway-forks/` (`capture.meta.json`; M7.0.11e); `tests/conformance/vectors/ledger/epoch-boundary/chain/` (`chain.meta.json`; M7.4.13c) |
 
@@ -1432,11 +1454,16 @@ How it works:
   that block's predecessor hash in the copy's VolatileDB, or in its
   ImmutableDB when the restart already copied the block there and collected
   its VolatileDB file (`parent_links` in the output counts both); if it
-  cannot join them, the earlier run's blocks stay required. The copy must
-  also open without error, and
-  `praos_state.cache.json` must load. vibe's ImmutableDB is in Haskell's
-  layout, so `db-analyser` could read the same copy, but the checker runs in
-  the vibe image, which has no Haskell binaries. `CHECK` replaces the checker (see the script
+  cannot join them, the earlier run's blocks stay required. The copy must also open
+  without error through `open_chain_db_internal` (`openChainDB` with no
+  background threads), and the report gives how its LedgerDB initialised
+  (`ledger_init`: the snapshot it replayed from or genesis, the snapshots it
+  skipped as invalid, the blocks it replayed). There is no nonce cache to
+  load since the M7.6.9d cutover: the nonces are in the LedgerDB's ledger
+  states. vibe's ImmutableDB is in Haskell's layout, so `db-analyser` could
+  read the same copy, but the checker runs in the vibe image, which has no
+  Haskell binaries.
+  `CHECK` replaces the checker (see the script
   header). It is trusted operator code: it runs after the forge guard with
   full docker access, no guard covers it, and it must touch no container but
   its own.
@@ -1725,17 +1752,171 @@ printed as a base64 tar between `=== CAPTURE-TAR-BEGIN` and
 are a prefix of its own; `facts.json` itself is not frozen: the adopt copies
 these into `capture.meta.json` and `chain.meta.json`. No key leaves the run.
 
+## Battery runner (`battery.sh`)
+
+A battery is one TOML manifest of ordered steps that `scripts/battery.sh` runs
+on ONE devnet inside one `devnet-run` slot (long, if anything must be built).
+Batteries live in `batteries/`; their step drivers in `scripts/battery_steps/`.
+The runner is `vibe.tools.devnet.battery` on the host's own python3.
+
+```bash
+infra/devnet/devnet-run --purpose "battery smoke" --duration 1h \
+    -- infra/devnet/scripts/battery.sh infra/devnet/batteries/smoke.toml
+# Check a manifest and print its plan, without docker:
+CHECK_ONLY=1 infra/devnet/scripts/battery.sh infra/devnet/batteries/smoke.toml
+```
+
+**The manifest.** `[battery]` has `name`, `compose_files` (the one pinned
+compose file set, exported to every step as `COMPOSE_FILE`; their sha256 go
+into `battery.json`) and `requires` (network-wide). Four optional keys set up
+the network: `build` (services built next to `devnet-init`, long slot only),
+`up` (started with `up -d --no-deps`; default both Haskell nodes),
+`init_args` (`DEVNET_INIT_ARGS` for `init_env.py`), `stall_s` (default 120)
+and `stop_on_stall` (default true).
+Each `[[step]]` has `name` (`[a-z0-9-]+`, unique; its directory is
+`NN-<name>`), `run` (an executable under `infra/devnet/`, or an argv list),
+`args`, `kind` (`passive`, `read-only`, `state-changing`, `destructive`),
+`group`, `timeout_s` (default 600), `needs_services`, `requires`, `needles`
+with `needle_services`, `wipe_volumes`, `env` and `starts` (interface v1.1).
+Any other key, a bad name, a duplicate step, a group with a state-changing or
+destructive step, a group whose steps are not consecutive, `wipe_volumes` on a
+non-destructive step or naming `env` (the genesis env the guard reads once), an
+`env` that sets a variable the runner sets (`COMPOSE_FILE`, `PROJECT`,
+`DEVNET_LOG_DIR`, ...), a step that needs a service it `starts`, a step that
+needs a service another step of its group `starts`, and an unknown `requires`
+key are manifest errors: the battery stops with exit 2 before any docker call.
+
+**Order and groups.** Steps run in order. Consecutive steps with the same
+non-empty `group` run concurrently, and only passive and read-only steps may
+be grouped, so a group is a barrier: no state-changing or destructive step runs
+while one is running.
+
+**The step interface.** A step runs from the tree's root with `COMPOSE_FILE`,
+`COMPOSE_PROJECT_NAME`/`PROJECT`, `DEVNET_LOG_DIR` (its own directory),
+`BATTERY_DIR`, `STEP_NAME`, `STEP_INDEX`, `STEP_START` and `BATTERY_START`
+(RFC3339 UTC with milliseconds). It calls plain `docker compose`, never `up` on
+a running service, writes `summary.json` (`{"verdict": "pass" | "fail" |
+"void", "reason": ...}`) and optional `marks.json`, and exits 0 pass, 1 fail,
+2 void. Any other exit, a timeout or a missing summary is an error (a fail).
+When the exit code and the summary disagree, the worse wins (pass, void, fail,
+error, in that order). Each step runs in its own process group: at its
+`timeout_s` the group gets TERM, then KILL 10 s later, and when the step ends
+whatever it left running in the group is killed. When the runner itself gets
+TERM, INT or HUP (devnet-run's teardown, the short slot's limit), it kills
+every running step's group, records the unfinished steps void ("battery
+stopped: signal SIGTERM") and still writes `battery.json`.
+
+**The env guard.** After `devnet-init`, the runner reads `/env/devnet.json` and
+the KES knobs of `/env/shelley-genesis.json` and compares each step's
+`requires` (merged over `[battery].requires`) with them: `profile`, `f`,
+`slot_length`, `epoch_length`, `security_param`, `testnet_magic`,
+`slots_per_kes_period`, `max_kes_evolutions`, `genesis_protocol_version`
+(`"10.0"`). A mismatched step, or one whose knob is missing, is recorded void
+("env mismatch: f wants 1, /env has 0.05") without running; the other steps
+still run. `init_env.py` keeps an existing env without a word, which is why
+the check exists.
+
+**Voiding.** A step is void without running when a service it needs is not
+running, or when an earlier step broke that service: then it is recorded
+"voided by <step>". A service breaks when it was running before a step and is
+not after it, or (haskell-node-1) when its tip stalls; a later step that starts
+it again mends it. A passive or read-only step is void afterwards if a
+container (re)started during it (a new container, or a new start time, even if
+it stopped again) or a service it needs stopped. Any step is void if
+haskell-node-1 ran but its tip did not advance for `stall_s` seconds (the
+runner polls `cardano-cli query tip` every 10 s, each query bounded to 20 s;
+one watch for the whole battery, so a stall across several short steps
+counts). One-off containers (`docker compose run --rm`) are not counted.
+A stall also ends the battery when `stop_on_stall` is true, which is the default: a devnet that halts never comes back.
+With k = 5 and f = 0.05, a run of 300 slots with no block halts the
+chain for good. The runner then stops every running step at once, with TERM and
+then KILL after 10 s, the same path as a timeout, and records those steps void
+"network stalled". Every later step is recorded void "battery stopped:
+network stalled in <step>" (`voided_by` that step) without running, and the
+battery exits 2, or 1 if an earlier step failed. A halt is seen within
+`stall_s` plus one 10 s poll. A normal gap at f = 0.05 that long (1,200 slots
+at 0.1 s with no block) has a probability of about e^-60.
+
+**`starts`** (v1.1). A step may bring up the services it lists in `starts`,
+on their first start only: if one runs when the step begins it is void
+("would restart a running service"), and if one ran earlier in the battery it
+is void ("starts is for a first start only"). The restart check ignores the
+`starts` services of every step in the window (a group's steps share one
+window), and checks every other service as usual. Once started, the service
+is a normal running service for every later step.
+
+**The volume wipe.** Before a destructive step, every volume in its
+`wipe_volumes` (compose names, e.g. `relay`) is removed: the containers using
+it are stopped and removed first. Only the run's own project volumes are
+touched, and a name the pinned compose files do not declare (`docker compose
+--profile '*' config --volumes`: `relay` belongs to a profiled service) voids
+the step instead of wiping nothing. `killcycle.sh`'s exit removes only the
+container, so the relay's named volume survives and the next `create_vibe`
+reuses it; a kill battery that needs a fresh relay lists `wipe_volumes =
+["relay"]`.
+
+**Records**, under `$DEVNET_LOG_DIR/$PROJECT.battery-<name>/`: `setup.log` and
+`env.json` (the env the steps ran against), `images.json` (image IDs and
+RepoDigests of the network's containers and the commit, at the start, and at
+the end if they changed), `steps.json` (per step: name, kind, group,
+start/end, exit, verdict, reason, needle counts per service, marks,
+voided_by; rewritten after every step), `NN-<name>/record.json` (the summary
+plus commit, image IDs, env, window and needles; its `output.log` and the
+driver's files beside it) and `battery.json` (the table and the exit code: 0
+every step pass, 1 any fail or error, 2 no fail but some void). The smoke
+battery's records are in `results/battery-smoke/`.
+
+**Image rebuild time.** A battery's first run at a new commit builds the
+vibe-node image. `Dockerfile.vibe-node` installs the dependencies (from
+`pyproject.toml`, `uv.lock`, the members' `pyproject.toml` files and
+`vendor/uplc`, `uv sync --no-install-workspace`) before it copies `packages/`
+and `src/`, so a commit that changes only Python sources reuses that layer.
+Measured on the second devnet host, 2026-12-29, each build a long-slot
+`devnet-run` of `docker compose build vibe-node`, first at a commit, then at
+that commit plus one changed line in `packages/vibe-core/src/vibe/core/__init__.py` (a probe commit on no branch)
+(BuildKit's plain progress, seconds):
+
+| Step | Before (main `8d07d4ca`) | After (`3da2db14`) |
+|---|---|---|
+| first build (warms the cache) | 381 (cold host: apt 138, rustup 140, `uv sync` 63) | 239 (apt and rustup cached; dependency `uv sync` 183, workspace `uv sync` 28) |
+| rebuild after a `.py` change | **80** | **58** |
+| of which `uv sync` | 47 (every dependency) | 25 (the workspace only; the dependency layer is cached) |
+| of which `COPY --from=builder /app` into the runtime stage | 13 | 14 |
+| of which export | 6 | 5 |
+
+The dependency install's time varies with the downloads (47 to 183 s in
+these runs); after the reorder only a change to the lock, a member's
+`pyproject.toml` or `vendor/uplc` pays it. The two images are the same to their users: entrypoint, command,
+environment, working directory, exposed port, every installed distribution
+and version, the `/app` listing and the node's `--help` were byte-identical
+between `vibe-devnet-vibe-node:8d07d4ca36d8` and `:3da2db147fc6`.
+
+What is left of the 58 s is mostly two steps, recorded as follow-ups in
+VNODE-774 and not built (each saves at most about 20 s a build):
+
+- 22.9 s of the workspace `uv sync` builds the vibe-cardano wheel, because
+  scikit-build-core and CMake compile `_sodium` from `vendor/libsodium-iog`
+  on every source change. The fix: build it in a layer keyed only on its
+  inputs, or keep scikit-build-core's build directory in a BuildKit cache mount.
+- The runtime stage copies all of `/app` (14 s); copying only the `.venv` would
+  save part of that.
+
+The preprod sync shared the host during these builds, so the absolute
+times are that host's.
+
 ## Files
 
 | Path | What it is |
 |---|---|
-| `docker-compose.yml` | `devnet-init`, `haskell-node-1`, `haskell-node-2`, `vibe-node` (profile `vibe`), `devnet-tests` (profile `tests`), `vibe-uv-standin` (profile `standin`, the `uv run` wrapper shape for the memory sampler's proof; a keyless relay on port 3001), `tipmon` (profile `monitor`, the tip monitor), `vibe-relay` (profile `vibe-relay`, the keyless vibe-node for the kill cycles), `probe` (profile `probe`) |
+| `docker-compose.yml` | `devnet-init`, `haskell-node-1`, `haskell-node-2`, `vibe-node` (profile `vibe`), `devnet-tests` (profile `tests`), `vibe-uv-standin` (profile `standin`, the `uv run` wrapper shape for the memory sampler's proof; a keyless relay on port 3001), `tipmon` (profile `monitor`, the tip monitor), `vibe-relay` (profile `vibe-relay`, the keyless vibe-node for the kill cycles), `gov-runner` (profile `governance`, the m7.5.8 governance runner), `probe` (profile `probe`) |
 | `Dockerfile.init` | the toolbox image plus `python3`, for `init_env.py` and the probe |
 | `Dockerfile.vibe-node` | the vibe-node image (pinned base images; the entrypoint runs the venv's python directly) and the `devnet-tests` stage |
 | `devnet-run`, `lib/host-run.sh` | the lock wrapper (local half and host half) |
 | `devnet.local.env.example` | template for the gitignored host settings |
 | `scripts/init_env.py` | `create-env` plus the profile patches and topology rewrite |
 | `scripts/smoke.sh` | the acceptance smoke check |
+| `scripts/battery.sh`, `batteries/`, `scripts/battery_steps/` | the battery runner (`vibe.tools.devnet.battery` on the host), the battery manifests and the step drivers (see "Battery runner") |
+| `results/battery-smoke/` | the smoke battery's records (no host details) |
 | `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
 | `scripts/hardfork_pv11.sh`, `scripts/hardfork_pv11_store.py` | the M7.0.12 PV 10 to 11 `HardForkInitiation` scenario and its ledger store step |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
@@ -1753,6 +1934,7 @@ these into `capture.meta.json` and `chain.meta.json`. No key leaves the run.
 | `results/m7.0.12/` | recorded scenario reports (no host details) |
 | `scripts/tipmon-capture.sh` | records the chain-sync follower's transcripts from the devnet's nodes and smokes the monitor (m7.0.7b) |
 | `results/m7.0.7/` | recorded tip-monitor summaries from the devnet (no host details) |
+| `scripts/cost_model_governance.{sh,py}`, `scripts/freeze_cost_model_governance.py` | the m7.5.8 (PLU-9) run: a PV 11 hard fork and a `costModels` `ParameterChange` through Conway governance, with minting scripts before and after, printed as `GOVREC` lines; the freezer writes them to `tests/conformance/vectors/plutus/cost-model-governance/` |
 
 ## Troubleshooting
 

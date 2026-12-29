@@ -32,7 +32,7 @@ These are the capabilities the code has today. The [Haskell-fidelity review](doc
 - **Sync** from genesis or from a Mithril snapshot opened in place (`--database-path` is the Mithril download), following the chain tip via pipelined chain-sync + block-fetch
 - **Forge blocks** via VRF leader election with KES-signed headers and operational certificates
 - **Validate** all-era blocks (Byron through Conway) with full ledger rules, Plutus evaluation, and UTxO tracking
-- **Store** blocks in the Haskell node's on-disk format: the ImmutableDB (chunk, primary and secondary files) and VolatileDB (`blocks-N.dat`) are ports of Haskell's, so a Haskell or Mithril database opens in place, with Haskell's crash recovery (`clean` marker; after an unclean stop `ValidateAllChunks` and `ValidateAll`, checking each block without a matching checksum with its KES signature and body hash; Byron blocks still lack that check). The LedgerDB is still the legacy Arrow+Dict store and the ChainDB the legacy coordinator.
+- **Store** blocks in the Haskell node's on-disk format: the ImmutableDB (chunk, primary and secondary files) and VolatileDB (`blocks-N.dat`) are ports of Haskell's, so a Haskell or Mithril database opens in place, with Haskell's crash recovery (`clean` marker; after an unclean stop `ValidateAllChunks` and `ValidateAll`, checking each block without a matching checksum with its KES signature and body hash; Byron blocks still lack that check). Since the M7.6.9d cutover the ChainDB (chain selection, the background copy and garbage collection, followers and iterators) and the LedgerDB V2 (ledger-state snapshots in `ledger/`, the rollback window, `initialize` on start) are ports of Haskell's too.
 - **Communicate** via all N2N miniprotocols (handshake, chain-sync, block-fetch, tx-submission, keep-alive) — both client and server
 - **Serve** local clients via all N2C miniprotocols (local chain-sync, local tx-submission, local state-query, local tx-monitor)
 - **Manage** a mempool with transaction validation, capacity enforcement, and block selection
@@ -41,7 +41,7 @@ These are the capabilities the code has today. The [Haskell-fidelity review](doc
 
 ### Known gaps (honest list)
 
-- **Stake and nonce are not yet self-derived.** The node no longer reads any stake or nonce oracle file, but the LedgerDB does not own that state yet. Replaying from a Mithril anchor over-counts per-credential stake (~470×).
+- **Live checks of the ChainDB cutover are pending.** Stake and nonces are now the LedgerDB's ledger states, as in Haskell (the `cred_stakes` replay and the nonce cache are deleted), but the devnet re-runs (the 50 power-loss cycles, a fork switch after a restart) have not run on the new storage yet.
 - **Behind upstream.** Mainnet is on PV11 and PV12 (Dijkstra) is coming. cardano-node 11.2.4 speaks only N2C V23, and we offer V16–V20.
 - **Structural fidelity.** The Haskell-fidelity review (2026-12-20) found 289 divergences from cardano-node 11.2.4 across all 14 subsystems; the M7 rework repairs them.
 - **Not yet done:** 10-day soak, memory comparison over 10 days, PV12 support.
@@ -144,7 +144,7 @@ docker compose -f infra/devnet/docker-compose.yml -p vibe-devnet up -d
 | pycardano | [Elder's fork](https://github.com/theeldermillenial/pycardano), pinned commit | legacy transaction and address types (being replaced by the M7 rework) |
 | uplc | [Elder's fork](https://github.com/theeldermillenial/uplc), `vendor/uplc` submodule | Plutus 1.71 evaluation |
 | PyNaCl, libsodium-iog | PyPI; `vendor/libsodium-iog` submodule | Ed25519; Praos VRF (`_sodium` extension) |
-| PyArrow | PyPI | the legacy LedgerDB's UTxO table (being replaced by the M7 rework) |
+| PyArrow | PyPI | none since the M7.6.9d cutover deleted the legacy LedgerDB; the pin goes with the next lock update |
 
 `cbor2pure` and the PyPI `cbor2` are forbidden; [dependency audit](docs/reference/dependency-audit.md) has the details and the pins.
 
@@ -174,7 +174,7 @@ vibe-node monorepo (uv workspace)
 | **Pipelining** | PipelinedRunner with backpressure (chain-sync: 300, block-fetch: 100) |
 | **Ledger** | Byron through Conway validation, Plutus V1/V2/V3 via uplc |
 | **Consensus** | Ouroboros Praos: VRF leader election, KES signing, chain selection |
-| **Storage** | ChainDB (ImmutableDB + VolatileDB + LedgerDB), Arrow IPC snapshots |
+| **Storage** | ChainDB (ImmutableDB + VolatileDB + LedgerDB V2), Haskell-format ledger snapshots |
 | **Mempool** | Transaction validation, capacity management, block selection |
 | **Block Forge** | VRF proof, KES-signed header, operational certificate |
 | **Node Main** | `run` with the `cardano-node run` flags and `config.json` (both 11.2.4 dialects), typed, hash-checked genesis files refused with cardano-node 11.2.4's own errors (160 of 166 recorded cases identical), leader credentials from `--shelley-*`, graceful shutdown |

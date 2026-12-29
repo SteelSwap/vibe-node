@@ -12,13 +12,16 @@ and VolatileDB trace events of the open, the tips the open reported and the
 SHA-256 of every file left (``tests/fixtures/haskell-db/preprod/node-integrity.json``,
 image and command in ``node-integrity.meta.json``).
 
-Here each database is opened as the node opens it: ``node/run.py``'s
-``_open_immutable_db`` and ``_open_volatile_db`` with the Byron
-``BlockConfig`` ``node_byron_block_config`` builds from the preprod
-configuration, the Byron codec registered as ``run_node`` registers it. Each
-must leave Haskell's files byte for byte, reach Haskell's ImmutableDB tip,
-keep the VolatileDB blocks up to Haskell's selected tip, and trace the same
-validation events.
+Here each database is opened as the node's ``open_chain_db`` opens its stores
+since M7.6.9d (``completeChainDbArgs``, storage/chain_db/args.py): the HFC
+codecs (``HardForkImmutableCodec``, ``HardForkVolatileCodec``), the chunk info
+and the one ``node_check_integrity`` over ``HardForkBlock`` with the
+``CardanoStorageConfig`` that ``cardano_storage_config`` builds from the
+preprod configuration (its Byron ``BlockConfig`` included), the Byron codecs
+registered as ``run_node`` registers them, and ``ensureValidateAll``'s
+policies. Each must leave Haskell's files byte for byte, reach Haskell's
+ImmutableDB tip, keep the VolatileDB blocks up to Haskell's selected tip, and
+trace the same validation events.
 
 What the cases show (Haskell's verdicts):
 
@@ -55,20 +58,23 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.consensus.hardfork.combinator.init_storage import node_check_integrity
 from vibe.cardano.network.block import ORIGIN, BlockHash, ChainHash
-from vibe.cardano.node.config import NodeConfig
-from vibe.cardano.node.run import (
-    _open_immutable_db,
-    _open_volatile_db,
-    node_byron_block_config,
-)
+from vibe.cardano.node.chain_db_open import NodeStorageConfig, cardano_storage_config
+from vibe.cardano.serialization import cardano_block as cb
 from vibe.cardano.storage import cardano_disk
+from vibe.cardano.storage.fs.api import MountPoint
+from vibe.cardano.storage.fs.io import io_has_fs
 from vibe.cardano.storage.immutable_db import impl as imm_impl
 from vibe.cardano.storage.immutable_db import types as t
 from vibe.cardano.storage.immutable_db.chunks import simple_chunk_info
 from vibe.cardano.storage.immutable_db.types import ValidationPolicy
 from vibe.cardano.storage.volatile_db import impl as vol_impl
 from vibe.cardano.storage.volatile_db import types as vt
+from vibe.cardano.storage.volatile_db.hard_fork_codec import (
+    HardForkImmutableCodec,
+    HardForkVolatileCodec,
+)
 
 from .byron_corpus import EPOCH_SLOTS, PREPROD_CONFIG, PREPROD_DIR, entries
 from .byron_integrity_cases import VOLATILE_FILE, Case, cases
@@ -76,9 +82,6 @@ from .byron_integrity_cases import VOLATILE_FILE, Case, cases
 pytestmark = pytest.mark.conformance
 
 VECTORS = PREPROD_DIR / "node-integrity.json"
-
-#: preprod's ``slotsPerKESPeriod`` (shelley-genesis.json); no Shelley block here.
-PREPROD_SPKP = 129_600
 
 
 @functools.cache
@@ -110,31 +113,62 @@ def test_every_case_has_a_vector() -> None:
 
 
 @pytest.fixture
-def node_byron(monkeypatch: pytest.MonkeyPatch) -> Any:
-    """The node's Byron set-up: the codec config registered as ``run_node``
-    registers it, and the storage config's Byron entry from the preprod
-    configuration (``node_byron_block_config``). The NodeConfig's own
-    ``network_magic`` and ``security_param`` differ from preprod's (42, 7):
-    both values must come from the Byron genesis (Byron/Node.hs:255-257,
-    Byron/Ledger/Config.hs:59-66).
+def node_storage(monkeypatch: pytest.MonkeyPatch) -> NodeStorageConfig:
+    """The node's storage set-up from the preprod configuration
+    (``cardano_storage_config``: the chunk info and the ``CardanoStorageConfig``
+    with its Byron ``BlockConfig``), and the Byron codecs registered as
+    ``run_node`` registers them. The protocol magic and the chunk size must
+    come from the Byron genesis (``protocolInfoByron``'s ``compactedGenesisConfig``
+    and ``blockConfig``, Byron/Node.hs:255-257; ``byronProtocolMagicId``,
+    ``byronProtocolMagic`` and ``byronEpochSlots``, Byron/Ledger/Config.hs:59-66).
     """
-    from vibe.cardano.consensus.byron.serialisation import ByronCodecConfig
+    from vibe.cardano.consensus.byron.serialisation import (
+        ByronCodecConfig,
+        register_byron_codecs,
+    )
     from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
         read_cardano_protocol_params,
     )
     from vibe.cardano.node.cardano_config import build_node_configuration
 
     npc = build_node_configuration(["run", "--config", str(PREPROD_CONFIG)]).protocol_config
-    cfg = NodeConfig(
-        network_magic=42,
-        security_param=7,
-        cardano_protocol_params=read_cardano_protocol_params(npc),
-    )
-    byron = node_byron_block_config(cfg)
+    storage = cardano_storage_config(read_cardano_protocol_params(npc))
+    byron = storage.integrity.byron
+    assert byron is not None
     assert (byron.protocol_magic_id, byron.epoch_slots) == (1, EPOCH_SLOTS)
+    assert storage.chunk_info == simple_chunk_info(EPOCH_SLOTS)
     monkeypatch.setattr(cardano_disk, "_byron_epoch_slots", None)
+    # Fresh HFC registries, so each test registers Byron's as the boot does once.
+    monkeypatch.setattr(cb, "_BLOCK_DECODERS", dict(cb._DEFAULT_BLOCK_DECODERS))
+    monkeypatch.setattr(cb, "_HEADER_DECODERS", dict(cb._DEFAULT_HEADER_DECODERS))
+    register_byron_codecs(ByronCodecConfig(byron.epoch_slots))
     cardano_disk.register_byron_codec_config(ByronCodecConfig(byron.epoch_slots))
-    return byron
+    return storage
+
+
+def _open_imm(d: Path, storage: NodeStorageConfig) -> Any:
+    """The ImmutableDB as ``completeChainDbArgs`` builds it, under ``ValidateAllChunks``."""
+    return imm_impl.open_db(
+        imm_impl.ImmutableDbArgs(
+            has_fs=io_has_fs(MountPoint(str(d))),
+            chunk_info=storage.chunk_info,
+            codec_config=HardForkImmutableCodec(),
+            check_integrity=functools.partial(node_check_integrity, storage.integrity),
+            validation_policy=ValidationPolicy.VALIDATE_ALL_CHUNKS,
+        )
+    )
+
+
+def _open_vol(d: Path, storage: NodeStorageConfig) -> Any:
+    """The VolatileDB as ``completeChainDbArgs`` builds it, under ``ValidateAll``."""
+    return vol_impl.open_db(
+        vol_impl.VolatileDbArgs(
+            has_fs=io_has_fs(MountPoint(str(d))),
+            codec=HardForkVolatileCodec(),
+            check_integrity=functools.partial(node_check_integrity, storage.integrity),
+            validation_policy=vt.BlockValidationPolicy.VALIDATE_ALL,
+        )
+    )
 
 
 def _traced(monkeypatch: pytest.MonkeyPatch, module: Any, events: list[object]) -> None:
@@ -272,7 +306,7 @@ def our_event(ev: object) -> tuple | None:
 
 
 def _open_case(
-    tmp_path: Path, case: Case, byron: Any, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, case: Case, storage: NodeStorageConfig, monkeypatch: pytest.MonkeyPatch
 ) -> dict[str, Any]:
     db = tmp_path / case.id
     _write(db / "immutable", case.immutable)
@@ -280,17 +314,9 @@ def _open_case(
     events: list[object] = []
     _traced(monkeypatch, imm_impl, events)
     _traced(monkeypatch, vol_impl, events)
-    imm = _open_immutable_db(
-        db / "immutable",
-        simple_chunk_info(byron.epoch_slots),
-        ValidationPolicy.VALIDATE_ALL_CHUNKS,
-        PREPROD_SPKP,
-        byron,
-    )
+    imm = _open_imm(db / "immutable", storage)
     try:
-        vol = _open_volatile_db(
-            db / "volatile", PREPROD_SPKP, vt.BlockValidationPolicy.VALIDATE_ALL, byron
-        )
+        vol = _open_vol(db / "volatile", storage)
         try:
             info_of = vol.get_block_info()
             tip = imm.get_tip()
@@ -313,13 +339,13 @@ def _haskell_point(p: dict[str, Any]) -> tuple[int, str] | None:
 
 @pytest.mark.parametrize("case_id", list(CASES))
 def test_node_open_is_cardano_nodes(
-    tmp_path: Path, case_id: str, node_byron: Any, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, case_id: str, node_storage: NodeStorageConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The node's ImmutableDB and VolatileDB opens of each case leave
     cardano-node 11.2.4's files and tips and trace its validation events.
     """
     want = vectors()[case_id]
-    got = _open_case(tmp_path, CASES[case_id], node_byron, monkeypatch)
+    got = _open_case(tmp_path, CASES[case_id], node_storage, monkeypatch)
 
     assert got["events"] == [haskell_event(e) for e in want["events"]], case_id
     assert got["immutable"] == want["immutable"], case_id
@@ -334,7 +360,7 @@ VOLATILE_CASES = {cid: c for cid, c in CASES.items() if c.volatile}
 
 @pytest.mark.parametrize("case_id", list(VOLATILE_CASES))
 def test_volatile_blocks_kept_are_cardano_nodes(
-    tmp_path: Path, case_id: str, node_byron: Any, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, case_id: str, node_storage: NodeStorageConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The VolatileDB keeps exactly the file's blocks up to the tip Haskell's
     initial chain selection reached over them (``OpenedDB``): every block is
@@ -343,7 +369,7 @@ def test_volatile_blocks_kept_are_cardano_nodes(
     """
     case = VOLATILE_CASES[case_id]
     want = vectors()[case_id]
-    got = _open_case(tmp_path, case, node_byron, monkeypatch)
+    got = _open_case(tmp_path, case, node_storage, monkeypatch)
     chunk = 0 if case_id == "vol-chunk0" else 3
     hashes = [e.header_hash for e in entries(chunk)]
     _slot, tip_hex = _haskell_point(want["opened_tip"])  # type: ignore[misc]
@@ -354,7 +380,7 @@ def test_volatile_blocks_kept_are_cardano_nodes(
 
 
 def test_a_byron_block_without_the_byron_config_is_refused(
-    tmp_path: Path, node_byron: Any
+    tmp_path: Path, node_storage: NodeStorageConfig
 ) -> None:
     """A storage config built without a Byron genesis cannot answer for a
     Byron block (Haskell's ``CardanoStorageConfig`` always has the entry,
@@ -365,11 +391,9 @@ def test_a_byron_block_without_the_byron_config_is_refused(
     case = CASES["imm-no-secondary"]
     _write(tmp_path / "immutable", case.immutable)
     before = _left(tmp_path / "immutable")
+    no_byron = dataclasses.replace(
+        node_storage, integrity=dataclasses.replace(node_storage.integrity, byron=None)
+    )
     with pytest.raises(NoByronStorageConfig):
-        _open_immutable_db(
-            tmp_path / "immutable",
-            simple_chunk_info(node_byron.epoch_slots),
-            ValidationPolicy.VALIDATE_ALL_CHUNKS,
-            PREPROD_SPKP,
-        )
+        _open_imm(tmp_path / "immutable", no_byron)
     assert _left(tmp_path / "immutable") == before

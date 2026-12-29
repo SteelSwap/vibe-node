@@ -36,10 +36,10 @@ Haskell verdicts offline.
 * **vibe sinks.** :class:`vibe.tools.oracle.types.VibeChainSink` is vibe's
   block entry point (``ChainDB.addBlockAsync`` plus tip and digests);
   :class:`VibeLedgerSink` is the ledger-level one (``tickThenApply`` on an
-  ``ExtLedgerState``). :class:`LegacyChainDBSink` adapts today's ChainDB
-  (``vibe.cardano.storage.chaindb``), :class:`ChainSelSink` the ported
-  ChainSel over the V2 LedgerDB and the VolatileDB (the C2 cutover's chain
-  sink, plan module 6.9), :class:`LibraryExtLedgerSink` the LedgerDB's
+  ``ExtLedgerState``). :class:`ChainSelSink` adapts the node's ChainDB
+  (``openChainDB``: ChainSel over the V2 LedgerDB, the ImmutableDB and the
+  VolatileDB, with the real era ledgers; since the M7.6.9d cutover the
+  node's only ChainDB), :class:`LibraryExtLedgerSink` the LedgerDB's
   ``ApplyBlock ExtLedgerState`` dictionary
   (``vibe.cardano.storage.ledger_db.ext_ledger``) with the forker's
   restricted-table contract. None may be called from the live path; they
@@ -64,7 +64,6 @@ import functools
 import hashlib
 import json
 import struct
-import tempfile
 import zlib
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -82,7 +81,6 @@ __all__ = [
     "ChainStep",
     "HaskellVerdict",
     "LedgerSinkState",
-    "LegacyChainDBSink",
     "LibraryExtLedgerSink",
     "VibeLedgerSink",
     "VibeVerdict",
@@ -534,6 +532,14 @@ def _block_transition_error(exc: BaseException) -> Any:
     return None
 
 
+_FROM_ERA = frozenset(
+    {"HardForkLedgerErrorFromEra", "HardForkValidationErrFromEra", "HardForkEnvelopeErrFromEra"}
+)
+"""The HFC constructors the oracle's ``extErrPath`` follows with the era's name
+(``eraPath``: infra/ledger-oracle ``LedgerOracle/Ledger.hs:676-690``, the arms at
+:679, :682 and :686). Only after these does :func:`vibe_err_path` insert the era."""
+
+
 def vibe_err_path(exc: BaseException) -> tuple[str, ...]:
     """The constructor path of a vibe ``ExtValidationError`` in Haskell's names.
 
@@ -541,7 +547,7 @@ def vibe_err_path(exc: BaseException) -> tuple[str, ...]:
     (``ExtValidationErrorLedger``, ``ExtValidationErrorHeader``, ...) and hold
     the wrapped error in ``error`` (or ``args[0]``). An HFC ``...FromEra``
     error is followed by its era's name in lower case (the oracle writes the
-    ``NS`` index as the era's name), a ``BlockTransitionError`` by
+    ``NS`` index as the era's name; :data:`_FROM_ERA`), a ``BlockTransitionError`` by
     ``BlockTransitionErrorInternal`` and the spine of its first failure
     (:func:`_failure_spine`). :func:`compare_verdicts` compares it with the
     oracle's path (infra/ledger-oracle ``showSpine``).
@@ -552,7 +558,7 @@ def vibe_err_path(exc: BaseException) -> tuple[str, ...]:
         name = type(cur).__name__
         path.append(_VIBE_NAMES.get(name, name))
         era = getattr(cur, "era", None)
-        if era is not None and hasattr(era, "name"):
+        if name in _FROM_ERA and era is not None and hasattr(era, "name"):
             path.append(era.name.lower())
         inner = getattr(cur, "error", None)
         if inner is None and cur.args:
@@ -790,7 +796,7 @@ def chain_scenario(
 
 
 # ---------------------------------------------------------------------------
-# vibe sinks over today's code (test adapters; never on the live path)
+# vibe sinks (test adapters; never on the live path)
 # ---------------------------------------------------------------------------
 
 
@@ -805,75 +811,6 @@ class VibeLedgerSink(Protocol):
     def apply(self, state: Any, block: bytes, mode: Mode) -> VibeVerdict:
         """Apply a disk-encoded block to ``state``; the verdict and, if accepted, the new state."""
         ...
-
-
-class LegacyChainDBSink:
-    """:class:`~vibe.tools.oracle.types.VibeChainSink` over the pre-cutover ChainDB.
-
-    Today's ``vibe.cardano.storage.chaindb.ChainDB`` with a disk ImmutableDB,
-    a VolatileDB and a LedgerDB in a temporary directory, its chain-selection
-    runner started, and ``add_block`` given what a fetched block carries
-    (decoded with vibe's ``decode_cardano_disk_block``). It validates no
-    header and no body (EVID-MISS-1, owned by m7.6.9), so it agrees with
-    Haskell on valid chains and duplicates and adopts every invalid
-    extension. ``digests`` is not available: the legacy path holds no
-    ``ExtLedgerState`` (m7.6.3b, m7.6.8).
-
-    Haskell: ``addBlockAsync`` then ``blockProcessed`` (ChainDB/API.hs:180-204,
-    590-591), ``getTipPoint``.
-    """
-
-    def __init__(self, k: int = 5) -> None:
-        from vibe.cardano.storage.chaindb import ChainDB
-        from vibe.cardano.storage.ledger import LedgerDB
-        from vibe.cardano.testing.chain_blocks import open_immutable_db, open_volatile_db
-
-        self._tmp = tempfile.TemporaryDirectory(prefix="vibe-blockdiff-")
-        root = Path(self._tmp.name)
-        self._db = ChainDB(
-            immutable_db=open_immutable_db(root / "immutable", chunk_size=1000),
-            volatile_db=open_volatile_db(),
-            ledger_db=LedgerDB(k=k),
-            k=k,
-        )
-        self._db.start_chain_sel_runner()
-
-    def add_block(self, block_cbor: bytes) -> None:
-        """Give one disk-encoded block to chain selection and wait for it."""
-        from vibe.cardano.serialization import legacy_cbor
-        from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
-
-        hdr = decode_cardano_disk_block(block_cbor).header
-        prev = getattr(hdr.prev_hash, "hash", None)  # BlockHash h, or GenesisHash
-        self._db.add_block(
-            slot=hdr.slot,
-            block_hash=hdr.hash,
-            predecessor_hash=prev if prev is not None else b"\x00" * 32,
-            block_number=hdr.block_no,
-            cbor_bytes=block_cbor,
-            # The wrapped header the block-fetch path passes: ``[era - 1, #6.24(header)]``.
-            header_cbor=[hdr.disk_tag - 1, legacy_cbor.CBORTag(24, hdr.raw)],
-            vrf_output=None,
-        )
-
-    def tip(self) -> Any:
-        """The selected chain's tip as ``vibe.cardano.network.block.Tip``."""
-        from vibe.cardano.network.block import TIP_GENESIS, Point, Tip
-
-        t = self._db._tip
-        if t is None:
-            return TIP_GENESIS
-        return Tip(Point(t.slot, t.block_hash), t.block_number)
-
-    def digests(self) -> Any:
-        """Not available on the legacy path (no ``ExtLedgerState``)."""
-        raise NotImplementedError("the legacy ChainDB holds no ExtLedgerState (m7.6.3b/m7.6.8)")
-
-    def close(self) -> None:
-        """Stop the chain-selection runner and remove the temporary directory."""
-        self._db.stop_chain_sel_runner()
-        self._db.close()
-        self._tmp.cleanup()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1154,36 +1091,35 @@ def devnet_protocol_info(config: Path) -> tuple[Any, Any]:
 
 
 class ChainSelSink:
-    """:class:`~vibe.tools.oracle.types.VibeChainSink` over the ported ChainDB (the cutover's chain sink).
+    """:class:`~vibe.tools.oracle.types.VibeChainSink` over the node's ChainDB (the cutover's chain sink).
 
-    A test adapter, never on the live path. ``chain_dir`` is a frozen block
-    differential chain (``devnet-conway-chain``): its ``env/`` node
-    configuration, its ImmutableDB and its db-analyser snapshots. The ChainDB
-    is opened by :func:`vibe.cardano.node.chain_db_open.open_chain_db_internal`
-    (m7.6.9c), the ``openChainDB`` the node uses from 6.9d:
+    A test adapter, never on the live path. The ChainDB is opened by
+    :func:`vibe.cardano.node.chain_db_open.open_chain_db_internal` (m7.6.9c),
+    the ``openChainDB`` the node runs since M7.6.9d, with the real era
+    ledgers (Conway's ``ShelleyBlock`` instance, m7.4.25: TICK, BBODY and
+    LEDGERS), as the node registers them:
 
     * ``pInfoConfig`` and ``pInfoInitLedger`` of ``protocol_info_cardano`` of
-      ``env/`` (:func:`devnet_protocol_info`), and the storage config of its
-      genesis files;
-    * an ImmutableDB in memory holding block 0 only (appended through the
-      ChainDB's own codec), so every later block of the chain goes through
-      chain selection;
-    * the LedgerDB on the chain's ``snapshot/`` directory, read-only and
-      showing only ``0_db-analyser`` (the state after block 0, at the
-      ImmutableDB tip, so ``initialize`` loads it and replays nothing);
+      the node configuration (:func:`devnet_protocol_info`), and the storage
+      config of its genesis files;
+    * ``ChainSelSink(chain_dir)``, a frozen block differential chain
+      (``devnet-conway-chain``): an ImmutableDB in memory holding the chain's
+      block 0 only (appended through the ChainDB's own codec), so every later
+      block goes through chain selection, and the LedgerDB on the chain's
+      ``snapshot/`` directory, read-only and showing only ``0_db-analyser``
+      (the state after block 0, at the ImmutableDB tip, so ``initialize``
+      loads it and replays nothing);
+    * ``ChainSelSink(config=...)``, a node configuration alone (the
+      chain-selection differential's forks): an empty ImmutableDB and an
+      empty ``ledger/`` mount, so ``initialize`` starts from genesis
+      (``InitFromGenesis``, the ``pInfoInitLedger`` with its UTxO tables);
     * an empty VolatileDB in memory, and no background threads
       (``openDBInternal args False``): each :meth:`add_block` runs one
       chain-selection round itself.
 
     :meth:`add_block` is ``addBlockAsync`` and one ``addBlockRunner`` round
     (``getChainSelMessage``, ``chainSelSync``, ``processedChainSelMessage``),
-    waiting for ``blockProcessed``. Every block runs with the Conway era ledger
-    set to the test fake ``EnvelopeOnlyEraLedger`` (M7.4.25's rename of the
-    reapply-only placeholder; ``with_era_ledgers``, per call): it never
-    rejects and never changes the ``NewEpochState``, which is the right ledger
-    for this chain only because its blocks are empty (the body mutations stay
-    out of chain scenarios). ``digests`` raises: the ledger half is that fake
-    until the sink runs M7.4.25's Conway ledger.
+    waiting for ``blockProcessed``.
 
     Haskell: ``openChainDB`` (ouroboros-consensus-diffusion
     ``Ouroboros/Consensus/Node.hs:850-883``), ``addBlockAsync``
@@ -1191,11 +1127,10 @@ class ChainSelSink:
     ``getTipPoint`` (Storage/ChainDB/Impl/Query.hs:230-235).
     """
 
-    def __init__(self, chain_dir: Path) -> None:
+    def __init__(self, chain_dir: Path | None = None, *, config: Path | None = None) -> None:
         import contextlib
 
-        from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
-        from vibe.cardano.consensus.hardfork.combinator.ledger import with_era_ledgers
+        from vibe.cardano.consensus.hardfork.combinator.init_storage import node_check_integrity
         from vibe.cardano.node import chain_db_open as cdo
         from vibe.cardano.storage.chain_db.args import default_args
         from vibe.cardano.storage.fs.api import MountPoint
@@ -1203,52 +1138,55 @@ class ChainSelSink:
         from vibe.cardano.storage.immutable_db.impl import ImmutableDbArgs
         from vibe.cardano.storage.immutable_db.impl import open_db as open_immutable_db
         from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkImmutableCodec
-        from vibe.cardano.testing.fakes.era_ledger import EnvelopeOnlyEraLedger
         from vibe.cardano.testing.fakes.fs import SimHasFS
         from vibe.cardano.testing.fakes.read_only_fs import ReadOnlyHasFS
         from vibe.core.resource_registry import with_registry
 
-        pinfo, storage = devnet_protocol_info(chain_dir / "env/configuration.yaml")
+        if (chain_dir is None) == (config is None):
+            raise TypeError("give a chain directory or a node configuration, not both")
+        if chain_dir is not None:
+            config = chain_dir / "env/configuration.yaml"
+        assert config is not None
+        pinfo, storage = devnet_protocol_info(config)
         self.top_level_config = pinfo.pinfo_config
         self.trace: list[Any] = []
         self.punishments: list[tuple[bytes, Any]] = []
-        codec = HardForkImmutableCodec()
         imm_fs = SimHasFS()
-        imm = open_immutable_db(
-            ImmutableDbArgs(
-                has_fs=imm_fs,
-                chunk_info=storage.chunk_info,
-                codec_config=codec,
-                check_integrity=cdo.hard_fork_check_integrity(storage.integrity),
-                spawn=None,
+        ledger_fs: Any = SimHasFS()
+        if chain_dir is not None:
+            codec = HardForkImmutableCodec()
+            imm = open_immutable_db(
+                ImmutableDbArgs(
+                    has_fs=imm_fs,
+                    chunk_info=storage.chunk_info,
+                    codec_config=codec,
+                    check_integrity=functools.partial(node_check_integrity, storage.integrity),
+                    spawn=None,
+                )
             )
-        )
-        try:
-            imm.append_block(codec.decode_disk(read_immutable(chain_dir / "immutable")[0].raw))
-        finally:
-            imm.close_db()
-        snapshots = chain_dir / "snapshot"
-        ledger_fs = ReadOnlyHasFS(
-            io_has_fs(MountPoint(str(snapshots))),
-            hidden=[p.name for p in snapshots.iterdir() if p.name != "0_db-analyser"],
-        )
+            try:
+                imm.append_block(codec.decode_disk(read_immutable(chain_dir / "immutable")[0].raw))
+            finally:
+                imm.close_db()
+            snapshots = chain_dir / "snapshot"
+            ledger_fs = ReadOnlyHasFS(
+                io_has_fs(MountPoint(str(snapshots))),
+                hidden=[p.name for p in snapshots.iterdir() if p.name != "0_db-analyser"],
+            )
         mounts = {"volatile": SimHasFS(), "ledger": ledger_fs, "gsm": SimHasFS()}
         self._stack = contextlib.ExitStack()
         try:
             reg = self._stack.enter_context(with_registry())
-            with with_era_ledgers({CardanoEra.CONWAY: EnvelopeOnlyEraLedger("Conway")}):
-                self.chain_db, _args, _internal = cdo.open_chain_db_internal(
-                    reg,
-                    pinfo.pinfo_config,
-                    pinfo.pinfo_init_ledger,
-                    lambda _rel: imm_fs,
-                    lambda rel: mounts[rel.path],
-                    storage,
-                    def_args=cdo.update_chain_db_defaults(
-                        default_args(), tracer=self.trace.append
-                    ),
-                    launch_bg_tasks=False,
-                )
+            self.chain_db, _args, _internal = cdo.open_chain_db_internal(
+                reg,
+                pinfo.pinfo_config,
+                pinfo.pinfo_init_ledger,
+                lambda _rel: imm_fs,
+                lambda rel: mounts[rel.path],
+                storage,
+                def_args=cdo.update_chain_db_defaults(default_args(), tracer=self.trace.append),
+                launch_bg_tasks=False,
+            )
         except BaseException:
             self._stack.close()
             raise
@@ -1258,15 +1196,12 @@ class ChainSelSink:
         """Decode a disk block with the codec and give it to ChainSel; wait until processed."""
         import asyncio
 
-        from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
-        from vibe.cardano.consensus.hardfork.combinator.ledger import with_era_ledgers
         from vibe.cardano.storage.chain_db.chain_sel import add_block_async, chain_sel_sync
         from vibe.cardano.storage.chain_db.chain_sel_types import (
             get_chain_sel_message,
             processed_chain_sel_message,
         )
         from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec
-        from vibe.cardano.testing.fakes.era_ledger import EnvelopeOnlyEraLedger
 
         blk = HardForkVolatileCodec().decode_disk(block_cbor)
         cdb = self.cdb
@@ -1281,21 +1216,30 @@ class ChainSelSink:
             processed_chain_sel_message(cdb.cdb_chain_sel_queue, msg)
             await promise.block_processed()
 
-        with with_era_ledgers({CardanoEra.CONWAY: EnvelopeOnlyEraLedger("Conway")}):
-            asyncio.run(one_round())
+        asyncio.run(one_round())
 
     def tip(self) -> Any:
         """``getTipPoint`` and the head's block number, as ``vibe.cardano.network.block.Tip``."""
-        from vibe.cardano.network.block import Point, Tip
+        from vibe.cardano.network.block import TIP_GENESIS, Point, Tip
         from vibe.cardano.storage.chain_db.query import get_tip_point
 
         pt = get_tip_point(self.cdb)
+        if getattr(pt, "slot", None) is None:
+            return TIP_GENESIS
         block_no = self.cdb.cdb_chain.read().ic_without_time.head_block_no()
         return Tip(Point(pt.slot, pt.hash), block_no)
 
     def current_ledger(self) -> Any:
         """The ChainDB's current ``ExtLedgerState`` (``getCurrentLedger``, the LedgerDB's volatile tip)."""
         return self.chain_db.get_current_ledger()
+
+    def invalid_paths(self) -> dict[str, tuple[str, ...]]:
+        """``cdbInvalid`` as the frozen chain-selection outcomes name it: hash hex to the
+        error's first three constructors (``HaskellFinal.invalid``), the era in lower case
+        after a ``FromEra`` constructor (:func:`vibe_err_path`).
+        """
+        inv = self.cdb.cdb_invalid.read().forget_fingerprint
+        return {bytes(h).hex(): vibe_err_path(i.invalid_block_reason)[:3] for h, i in inv.items()}
 
     def events(self) -> list[Any]:
         """The ``TraceAddBlockEvent`` payloads, in order."""
@@ -1304,10 +1248,10 @@ class ChainSelSink:
         return [e.event for e in self.trace if isinstance(e, AddBlockTraceEvent)]
 
     def digests(self) -> Any:
-        """Not available: the ledger half is the envelope-only test fake, not M7.4.25's ledger."""
+        """Not available: the sink reads no UTxO table; :class:`LibraryExtLedgerSink` compares digests."""
         raise NotImplementedError(
-            "the ported chain sink's era ledger is the EnvelopeOnlyEraLedger test fake; ledger "
-            "digests need the sink to run the Conway ledger of M7.4.25 (m7.4.25-shelley-ledger-glue)"
+            "the chain sink compares tips, the invalid set and the ExtLedgerState; the ledger "
+            "digests are compared by LibraryExtLedgerSink (test_ledger_sink_verdicts)"
         )
 
     def close(self) -> None:

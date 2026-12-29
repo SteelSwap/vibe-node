@@ -22,10 +22,10 @@ block's non-empty body). These tests run offline:
 * Haskell's behaviour per kind, as in test_chainsel_differential.py, and for
   ``body_swap``: the swapped block is invalid (a ledger error, BBODY) and the
   chain stops before it, since the genuine block of that hash is then ignored;
-* vibe's chain sink (today's ChainDB) and module 6.6a's ChainSel library are
-  compared tip by tip after every block, the library also on the invalid set;
-  where the legacy ChainDB disagrees the divergence is registered
-  (tests/conformance/divergences/conformance.toml);
+* vibe's chain sink (the node's ChainDB since the M7.6.9d cutover:
+  ``openChainDB`` with the real Conway era ledger) and module 6.6a's ChainSel
+  library (with the same era ledger) are compared tip by tip after every
+  block and on the final invalid set.
 * the library's ledger half (M7.0.11d, the real Conway era ledger): along
   node 1's final chain from genesis, its LedgerDB tip has the ledger digests
   Haskell froze for every block node 1's ImmutableDB holds.
@@ -41,7 +41,7 @@ from pathlib import Path
 import pytest
 
 from vibe.tools.conformance.blockdiff import (
-    LegacyChainDBSink,
+    ChainSelSink,
     compare_digests,
     ledger_digests,
     load_cases,
@@ -455,15 +455,20 @@ def test_haskell_invalid_kes_then_genuine(
 def test_vibe_chain_sink(
     outcomes: list[ScenarioOutcome], fixture: tuple[dict[str, ForkBlock], dict], kind: str
 ) -> None:
-    """The vibe ChainDB selects Haskell's tip after every block (stops at the first difference)."""
+    """The node's ChainDB (``openChainDB``, the real Conway era ledger) selects Haskell's tip
+    after every block and ends with Haskell's invalid set (stops at the first difference).
+    """
     blocks, _ = fixture
     for o in _kind(outcomes, kind):
-        sink = LegacyChainDBSink()
+        sink = ChainSelSink(config=LIVE / "env/configuration.yaml")
         try:
             diff = run_vibe(sink, o, blocks)
+            invalid = sink.invalid_paths()
         finally:
             sink.close()
         assert diff is None, diff
+        want = dict(o.final.invalid)
+        assert invalid == want, f"{o.scenario.sid}: vibe invalid {invalid}, Haskell {want}"
 
 
 @pytest.mark.parametrize("kind", KINDS)

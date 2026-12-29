@@ -1,6 +1,11 @@
 """M7.2.7b: the node's ImmutableDB open with ``nodeCheckIntegrity`` and
 Haskell's chunk geometry, against Haskell-written chunks.
 
+Since M7.6.9d the node opens its stores through ``open_chain_db``; the
+ImmutableDB here is opened with the arguments ``completeChainDbArgs`` gives it
+(the HFC codec, the chunk info and the one ``node_check_integrity`` over
+``HardForkBlock``, from ``cardano_storage_config``).
+
 ``openChainDB`` gives the ImmutableDB ``nodeImmutableDbChunkInfo`` and
 ``nodeCheckIntegrity`` (ouroboros-consensus-diffusion
 Ouroboros/Consensus/Node.hs:869-879; ``immCheckIntegrity = checkIntegrity``,
@@ -22,8 +27,10 @@ on genuine blocks, so the rebuilt index must equal Haskell's.
 
 from __future__ import annotations
 
+import functools
 import shutil
 from pathlib import Path
+from typing import Any
 
 import cbor2
 import pytest
@@ -31,17 +38,21 @@ import pytest
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
     read_cardano_protocol_params,
 )
-from vibe.cardano.network.block import Origin
-from vibe.cardano.node.cardano_config import build_node_configuration
-from vibe.cardano.node.config import NodeConfig
-from vibe.cardano.node.run import (
-    _open_immutable_db,
-    node_byron_block_config,
-    node_immutable_db_chunk_info,
+from vibe.cardano.consensus.hardfork.combinator.init_storage import (
+    CardanoStorageConfig,
+    node_check_integrity,
 )
+from vibe.cardano.network.block import Origin
+from vibe.cardano.node import chain_db_open as cdo
+from vibe.cardano.node.cardano_config import build_node_configuration
+from vibe.cardano.serialization import cardano_block as cb
 from vibe.cardano.storage import cardano_disk
-from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info, simple_chunk_info
+from vibe.cardano.storage.fs.api import MountPoint
+from vibe.cardano.storage.fs.io import io_has_fs
+from vibe.cardano.storage.immutable_db import impl as imm_impl
+from vibe.cardano.storage.immutable_db.chunks import simple_chunk_info
 from vibe.cardano.storage.immutable_db.types import ValidationPolicy
+from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkImmutableCodec
 
 from .byron_corpus import FIXTURE_DIR as PREPROD_IMMUTABLE
 from .byron_corpus import PREPROD_CONFIG, ROWS
@@ -56,8 +67,10 @@ DEVNET_CONFIG = REPO / "tests/conformance/vectors/block/devnet-conway-chain/env/
 
 #: preview's ``slotsPerKESPeriod`` (shelley-genesis.json).
 PREVIEW_SPKP = 129_600
-#: preprod's ``slotsPerKESPeriod`` (shelley-genesis.json).
-PREPROD_SPKP = 129_600
+#: The preview storage config: the fixture chunks hold no Byron block.
+PREVIEW_STORAGE = cdo.NodeStorageConfig(
+    chunk_info=PREVIEW_CHUNK_INFO, integrity=CardanoStorageConfig(PREVIEW_SPKP)
+)
 
 POLICIES = {
     "validate-all": ValidationPolicy.VALIDATE_ALL_CHUNKS,
@@ -86,8 +99,21 @@ def kes_signature_offset(chunk_bytes: bytes, block_offset: int, header_offset: i
     return start + size - len(sig) // 2
 
 
-def open_node(imm_dir: Path, policy: ValidationPolicy, chunk_info=PREVIEW_CHUNK_INFO):
-    return _open_immutable_db(imm_dir, chunk_info, policy, PREVIEW_SPKP)
+def open_imm(imm_dir: Path, policy: ValidationPolicy, storage: cdo.NodeStorageConfig) -> Any:
+    """The ImmutableDB as ``completeChainDbArgs`` builds it (Args.hs:177-247)."""
+    return imm_impl.open_db(
+        imm_impl.ImmutableDbArgs(
+            has_fs=io_has_fs(MountPoint(str(imm_dir))),
+            chunk_info=storage.chunk_info,
+            codec_config=HardForkImmutableCodec(),
+            check_integrity=functools.partial(node_check_integrity, storage.integrity),
+            validation_policy=policy,
+        )
+    )
+
+
+def open_node(imm_dir: Path, policy: ValidationPolicy) -> Any:
+    return open_imm(imm_dir, policy, PREVIEW_STORAGE)
 
 
 # ---------------------------------------------------------------------------
@@ -197,31 +223,39 @@ def test_corrupt_block_without_crc_is_truncated(tmp_path: Path, i: int) -> None:
 
 
 @pytest.fixture
-def byron_registered(monkeypatch: pytest.MonkeyPatch) -> int:
-    """The Byron codec config registered as ``run_node`` registers it: the
-    preprod Byron genesis's ``kEpochSlots`` (``mkByronCodecConfig``,
-    Byron/Ledger/Config.hs:72-81), restored afterwards.
+def preprod_storage(monkeypatch: pytest.MonkeyPatch) -> cdo.NodeStorageConfig:
+    """The preprod storage config (``cardano_storage_config``) and the Byron
+    codecs registered as ``run_node`` registers them: the Byron genesis's
+    ``kEpochSlots`` (``mkByronCodecConfig``, Byron/Ledger/Config.hs:72-81), in
+    fresh registries.
     """
-    from vibe.cardano.consensus.byron.serialisation import ByronCodecConfig
-    from vibe.cardano.node.protocol.byron import read_genesis
+    from vibe.cardano.consensus.byron.serialisation import (
+        ByronCodecConfig,
+        register_byron_codecs,
+    )
 
-    genesis, _hash = read_genesis(str(PREPROD_CONFIG.parent / "byron-genesis.json"), None)
+    storage = cdo.cardano_storage_config(_protocol_params(PREPROD_CONFIG))
+    assert storage.integrity.byron is not None
+    epoch_slots = storage.integrity.byron.epoch_slots
     monkeypatch.setattr(cardano_disk, "_byron_epoch_slots", None)
-    cardano_disk.register_byron_codec_config(ByronCodecConfig(genesis.epoch_slots))
-    return genesis.epoch_slots
+    monkeypatch.setattr(cb, "_BLOCK_DECODERS", dict(cb._DEFAULT_BLOCK_DECODERS))
+    monkeypatch.setattr(cb, "_HEADER_DECODERS", dict(cb._DEFAULT_HEADER_DECODERS))
+    register_byron_codecs(ByronCodecConfig(epoch_slots))
+    cardano_disk.register_byron_codec_config(ByronCodecConfig(epoch_slots))
+    return storage
 
 
 @pytest.mark.parametrize("policy", POLICIES.values(), ids=list(POLICIES))
 def test_node_path_streams_preprod_byron_chunks(
-    tmp_path: Path, byron_registered: int, policy: ValidationPolicy
+    tmp_path: Path, preprod_storage: cdo.NodeStorageConfig, policy: ValidationPolicy
 ) -> None:
     """The preprod chunks 00000-00003 (every Byron block, the genesis EBB
-    first) opened through the node's ``_open_immutable_db`` under both
+    first) opened as ``open_chain_db`` opens the ImmutableDB under both
     policies: streaming ``GET_HEADER`` gives db-analyser 11.2.4's 46 rows.
     Every block has its CRC, so the integrity check is never called.
     """
     imm = copy_chunks(PREPROD_IMMUTABLE, tmp_path / "immutable", (0, 1, 2, 3))
-    db = _open_immutable_db(imm, simple_chunk_info(byron_registered), policy, PREPROD_SPKP)
+    db = open_imm(imm, policy, preprod_storage)
     try:
         expected = parse_show_slot_block_no(ROWS.read_text())
         assert len(expected) == 46
@@ -236,65 +270,52 @@ def test_node_byron_block_config_is_the_genesis() -> None:
     ``protocolInfoByron`` builds ``ByronStorageConfig (mkByronConfig
     compactedGenesisConfig ...)`` (Byron/Node.hs:236, 255-257): preprod's
     ``gdProtocolMagicId`` 1 and ``kEpochSlots`` 21600 (Byron/Ledger/Config.hs:
-    59-66). Both come from the Byron genesis, not the NodeConfig's own
-    ``network_magic`` and ``security_param`` (set apart here, 42 and 7, so a
-    build from those fails). A config without the genesis files has none.
+    59-66), both from the Byron genesis.
     """
     from vibe.cardano.consensus.byron.integrity import ByronBlockConfig
 
-    cfg = NodeConfig(
-        network_magic=42,
-        security_param=7,
-        cardano_protocol_params=_protocol_params(PREPROD_CONFIG),
-    )
-    assert node_byron_block_config(cfg) == ByronBlockConfig(1, 21_600)
-    assert node_byron_block_config(NodeConfig(network_magic=2, security_param=432)) is None
+    storage = cdo.cardano_storage_config(_protocol_params(PREPROD_CONFIG))
+    assert storage.integrity.byron == ByronBlockConfig(1, 21_600)
+    assert storage.integrity.slots_per_kes_period == 129_600
 
 
-class _Stop(Exception):
-    """Ends the legacy open once both stores' openers have been called."""
-
-
-def test_the_node_passes_one_byron_config_to_both_stores(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The node's own call site: ``_legacy_open_chain_db_and_ledger`` (via
-    ``_legacy_async_init``) builds the Byron entry from the config's Byron
-    genesis and gives the same object to the ImmutableDB and the VolatileDB
-    opener, as ``openChainDB`` passes one ``nodeCheckIntegrity (configStorage
-    cfg)`` as ``immCheckIntegrity`` and ``volCheckIntegrity``
+def test_the_node_passes_one_integrity_check_to_both_stores() -> None:
+    """``openChainDB`` passes one ``nodeCheckIntegrity (configStorage cfg)``
+    as ``immCheckIntegrity`` and ``volCheckIntegrity``
     (ouroboros-consensus-diffusion Ouroboros/Consensus/Node.hs:869-879;
-    ``CardanoStorageConfig``'s Byron entry, Cardano/Node.hs:866-867). Without
-    it a restart after an unclean stop with Byron blocks in either store
-    would raise ``NoByronStorageConfig`` where Haskell keeps or truncates.
-    The NodeConfig's own magic and ``k`` differ from preprod's (42, 7).
+    ``completeChainDbArgs``, Args.hs:196-219; ``CardanoStorageConfig``'s Byron entry,
+    Cardano/Node.hs:866-867). Without the Byron entry a restart after an
+    unclean stop with Byron blocks in either store would raise
+    ``NoByronStorageConfig`` where Haskell keeps or truncates.
     """
     from vibe.cardano.consensus.byron.integrity import ByronBlockConfig
-    from vibe.cardano.node import run
-    from vibe.cardano.node.run import ChainDbArgs
+    from vibe.cardano.storage.chain_db.args import complete_chain_db_args, default_args
 
-    seen: dict[str, object] = {}
+    storage = cdo.cardano_storage_config(_protocol_params(PREPROD_CONFIG))
+    check = functools.partial(node_check_integrity, storage.integrity)
+    seen: dict[str, Any] = {}
 
-    def fake_immutable(*args: object) -> object:
-        seen["immutable"] = args[4]
-        return object()
+    def mk(rel: Any) -> Any:
+        return seen.setdefault(rel.path, object())
 
-    def fake_volatile(*args: object) -> None:
-        seen["volatile"] = args[3]
-        raise _Stop
-
-    monkeypatch.setattr(run, "_open_immutable_db", fake_immutable)
-    monkeypatch.setattr(run, "_open_volatile_db", fake_volatile)
-    cfg = NodeConfig(
-        network_magic=42,
-        security_param=7,
-        db_path=tmp_path / "db",
-        cardano_protocol_params=_protocol_params(PREPROD_CONFIG),
+    args = complete_chain_db_args(
+        registry=None,
+        top_level_config=None,
+        init_ledger=lambda: (None, {}),
+        chunk_info=storage.chunk_info,
+        check_integrity=check,
+        mk_imm_fs=mk,
+        mk_vol_fs=mk,
+        snapshot_delay_rng=None,
+        flavor_args=None,
+        def_args=default_args(),
+        imm_codec=None,
+        vol_codec=None,
+        lgr_config=None,  # type: ignore[arg-type]
     )
-    with pytest.raises(_Stop):
-        run._legacy_open_chain_db_and_ledger(cfg, ChainDbArgs().ensure_validate_all())
-    assert seen["immutable"] == ByronBlockConfig(1, 21_600)
-    assert seen["volatile"] is seen["immutable"]
+    assert args.imm_db_args.check_integrity is args.vol_db_args.check_integrity is check
+    assert check.args[0].byron == ByronBlockConfig(1, 21_600)
+    assert args.imm_db_args.chunk_info == simple_chunk_info(21_600)
 
 
 # The Byron integrity check's verdicts on the node path (a block without its
@@ -313,37 +334,17 @@ def _protocol_params(config: Path):
 
 
 @pytest.mark.parametrize(
-    ("config", "security_param", "chunk_size"),
-    [
-        (PREPROD_CONFIG, 2160, 21_600),
-        (DEVNET_CONFIG, 5, 50),
-        # The Byron genesis wins over the Shelley k: the HFC takes the first
-        # era's chunk info.
-        (PREPROD_CONFIG, 999, 21_600),
-    ],
-    ids=["preprod", "devnet", "byron-k-wins"],
+    ("config", "chunk_size"),
+    [(PREPROD_CONFIG, 21_600), (DEVNET_CONFIG, 50)],
+    ids=["preprod", "devnet"],
 )
-def test_chunk_info_is_the_byron_genesis_epoch_slots(
-    config: Path, security_param: int, chunk_size: int
-) -> None:
+def test_chunk_info_is_the_byron_genesis_epoch_slots(config: Path, chunk_size: int) -> None:
     """``nodeImmutableDbChunkInfo`` of the HFC block is the first era's
     (HardFork/Combinator/Node/InitStorage.hs:21-28): for Cardano, Byron's
     ``simpleChunkInfo . kEpochSlots . gdK`` (Byron/Node.hs:313-319), 21600
     for preprod's ``protocolConsts.k = 2160`` and 50 for the devnet's k = 5.
+    ``cardano_storage_config`` is the one computation since M7.6.9d.
     """
-    cfg = NodeConfig(
-        network_magic=1,
-        security_param=security_param,
-        cardano_protocol_params=_protocol_params(config),
+    assert cdo.cardano_storage_config(_protocol_params(config)).chunk_info == simple_chunk_info(
+        chunk_size
     )
-    assert node_immutable_db_chunk_info(cfg) == simple_chunk_info(chunk_size)
-
-
-def test_chunk_info_without_genesis_is_ten_k() -> None:
-    """A config built without the genesis files (tests): Shelley's
-    ``simpleChunkInfo . EpochSize . (* 10) . maxRollbacks``
-    (Shelley/Node/Common.hs:101-111), the same number on every Cardano net.
-    """
-    assert node_immutable_db_chunk_info(
-        NodeConfig(network_magic=2, security_param=432)
-    ) == cardano_chunk_info(432)

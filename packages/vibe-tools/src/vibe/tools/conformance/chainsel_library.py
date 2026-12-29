@@ -5,8 +5,9 @@ satisfies :class:`~vibe.tools.conformance.chainsel_diff.VibeChainSelSink` with
 vibe's ChainSel port (``vibe.cardano.storage.chain_db.chain_sel``) over vibe's
 real ImmutableDB and VolatileDB (on disk, in a temporary directory), a V2
 LedgerDB on the Cardano ``ExtLedgerState`` and the Cardano Praos chain order.
-It answers one question before the C2 cutover (m7.6.9): does the library that
-replaces the legacy ChainDB select Haskell's tip on Cardano blocks?
+It answers one question: does the ChainSel library the node's ChainDB runs
+(since the M7.6.9d cutover) select Haskell's tip on Cardano blocks, with the
+chain order and the stores wired by hand rather than by ``openChainDB``?
 
 What is real and what stands in:
 
@@ -27,16 +28,12 @@ What is real and what stands in:
   (``protocolLedgerView``), ``validateHeader`` with the envelope checks and
   Praos ``updateChainDepState`` (``validateKESSignature`` then
   ``validateVRFSignature``, the nonces ticked at the epoch boundary), and
-  the real Conway era ledger the node applies (M7.0.11d, CDB-01): the HFC's
-  registered ``CONWAY_LEDGER`` (``IsLedger``/``ApplyBlock`` of
-  ``ShelleyBlock``, M7.4.25: TICK, then BBODY with its body-size and
-  body-hash checks, M7.4.22, and LEDGERS over each transaction), with the
-  block's ``getBlockKeySets`` (``neededTxInsForBlock``) read from the UTxO
-  table and the block's diff written back, as the forker does. No era ledger
-  is installed over it (no ``with_era_ledgers``): the sink runs the same
-  dispatch as ``main``. ``validate=False`` instead runs
-  ``tick_then_reapply`` for every block (``ReapplyVal``: no ledger rule
-  rejects), to tell a chain-selection disagreement from a missing validator.
+  the real Conway era ledger (``IsLedger``/``ApplyBlock`` of
+  ``ShelleyBlock``, m7.4.25: TICK, BBODY m7.4.22 and LEDGERS), the one the
+  node runs since the M7.6.9d cutover (milestones row 557). Stored blocks
+  are decoded with the node's HFC disk codec. ``validate=False`` instead
+  accepts every block (``tick_then_reapply``, no check at all), to tell a
+  chain-selection disagreement from a missing validator.
 * **Adapter simplifications that cannot move the tip**: diffusion
   pipelining is ``DisableDiffusionPipelining`` (the tentative header only
   feeds tentative followers, and there are none; ``getTipPoint`` reads
@@ -46,17 +43,8 @@ What is real and what stands in:
 
 Haskell: ``Ouroboros.Consensus.Storage.ChainDB.Impl.ChainSel``
 (``chainSelSync`` ChainSel.hs:419-485, ``chainSelectionForBlock`` :618-705,
-``validateCandidate`` :1292-1370, which calls ``LedgerDB.validateFork``),
-``addBlockAsync`` and ``getTipPoint`` (ChainDB/API.hs). The ledger behind
-``validateFork``: the forker's ``applyBlock``
-(``Ouroboros.Consensus.Storage.LedgerDB.Forker``, ``applyBlock``
-Forker.hs:424-457: ``forkerReadTables`` of ``getBlockKeySets``, then
-``tickThenApply`` or ``tickThenReapply``), over ``ApplyBlock
-(ExtLedgerState (CardanoBlock c))`` (Ledger/Extended.hs:371-405), the HFC's
-``ApplyBlock (HardForkBlock xs)`` (HardFork/Combinator/Ledger.hs) and the
-Conway ``ShelleyBlock`` instance (ouroboros-consensus-cardano
-Shelley/Ledger/Ledger.hs:600-611, ``applyBlockLedgerResultWithValidation``
-via ``SL.applyBlockEither``).
+``validateCandidate`` :1292-1370), ``addBlockAsync`` and ``getTipPoint``
+(ChainDB/API.hs).
 """
 
 from __future__ import annotations
@@ -71,35 +59,28 @@ __all__ = ["ChainSelLibrarySink", "cardano_chain_sel_config"]
 
 
 # ---------------------------------------------------------------------------
-# The Cardano block as the LedgerDB's ``ApplyBlock`` reads it
+# The LedgerDB's ``ApplyBlock`` over stored blocks
 # ---------------------------------------------------------------------------
-
-
-def _hard_fork_block(disk: Any) -> Any:
-    """The consensus block of a stored ``CardanoDiskBlock``: ``decodeDisk`` of the HFC block.
-
-    :func:`vibe.tools.conformance.blockdiff.decode_hard_fork_block`, the block
-    the block differential's ledger sink applies (transactions included):
-    ``HardForkBlock`` of the era's ``ShelleyBlock``, with ``getHeader``.
-    """
-    from vibe.tools.conformance.blockdiff import decode_hard_fork_block
-
-    return decode_hard_fork_block(disk.raw)
 
 
 class _CardanoApplyBlock:
     """The LedgerDB's ``ApplyBlock`` over stored blocks: decode, then the real
-    ``ExtLedgerApplyBlock`` with the HFC's registered era ledgers (Conway's real one).
+    ``ExtLedgerApplyBlock`` over the real era ledgers.
 
+    A stored block is decoded once with the node's HFC disk codec
+    (``HardForkVolatileCodec.decode_disk``, ``decodeDisk`` of the
+    ``HardForkBlock``, HardFork/Combinator/Serialisation/SerialiseDisk.hs).
     ``validate=False`` runs ``tick_then_reapply`` for ``tick_then_apply`` too:
-    no ledger rule rejects a block.
+    every block is accepted, nothing is checked.
     """
 
     def __init__(self, ext_cfg: Any, *, validate: bool) -> None:
         from vibe.cardano.storage.ledger_db.ext_ledger import ExtLedgerApplyBlock
+        from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec
 
         self._inner = ExtLedgerApplyBlock(ext_cfg)
         self._validate = validate
+        self._codec = HardForkVolatileCodec()
         self._cache: dict[bytes, Any] = {}
 
     @property
@@ -110,7 +91,7 @@ class _CardanoApplyBlock:
         key = bytes(disk.raw)
         b = self._cache.get(key)
         if b is None:
-            b = self._cache[key] = _hard_fork_block(disk)
+            b = self._cache[key] = self._codec.decode_disk(key)
         return b
 
     def get_tip(self, state: Any) -> Any:

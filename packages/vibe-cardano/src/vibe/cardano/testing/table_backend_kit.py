@@ -87,6 +87,19 @@ with no arguments):
   The other checks model values as ``bytes``, as the UTxO and the set
   tables store them.
 
+**Handle checks** (M7.6.9d), run against any LedgerDB backend's
+``Resources`` with the in-memory backend
+(:mod:`~vibe.cardano.storage.ledger_db.v2.in_memory`, Haskell's V2InMemory)
+as the reference: :func:`check_handles_against_reference` drives both with
+one random script of genesis, ``duplicate``, ``duplicate_with_diffs``,
+``compact_to`` (some while the store is held busy), ``close`` and handles
+dropped without a close, and after every step every open handle of the
+subject answers ``read``, ``read_range`` (from every start, several counts),
+``read_all`` and ``tables_size`` exactly as its reference twin, and the open
+handle counts agree. :func:`check_held_handle_survives_folds`: a handle held
+while the anchor moves past it through many folds keeps its answers.
+:func:`run_handle_kit` runs them over several seeds.
+
 The harness for the in-memory reference store is :class:`ReferenceHarness`.
 The sqlite UTxO backend's is
 :class:`~vibe.cardano.testing.sqlite_backend_harness.SqliteHarness`: crash
@@ -115,8 +128,9 @@ objects:
 Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.Backend``
 (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/Backend.hs:36-86)
 has no store layer and no such kit; the pinned-read checks are the property
-Haskell's InMemory handle has by construction (a held handle's ``Data.Map``
-never changes, ``InMemory.hs:90-103``).
+Haskell's InMemory handle has by construction
+(``newInMemoryLedgerTablesHandle`` closes over the tables: a held handle's
+``Data.Map`` never changes, ``InMemory.hs:75-103``).
 """
 
 from __future__ import annotations
@@ -175,9 +189,12 @@ __all__ = [
     "check_registry_typed_values",
     "check_skipped_folds_then_crash",
     "check_skipped_folds_change_no_answer",
+    "check_handles_against_reference",
+    "check_held_handle_survives_folds",
     "fixed_owner",
     "kit_state_parts",
     "length_prefixed_owner",
+    "run_handle_kit",
     "run_kit",
     "run_registry_kit",
 ]
@@ -1216,6 +1233,229 @@ def run_kit(h: TableBackendHarness, group: TableGroup = LEDGER_TABLES) -> None:
     check_no_read_txn_outlives_call(h, group)
     check_skipped_folds_then_crash(h, group)
     check_skipped_folds_change_no_answer(h, group)
+
+
+# --- the handle checks (LedgerDB backend resources against the in-memory reference) -----
+
+
+type ResourcesFactory = Callable[[Callable[[Any], None]], Any]
+"""Builds a fresh LedgerDB backend ``Resources`` given its tracer (``BackendArgs.mk_resources``)."""
+
+KIT_KEYS = range(41)
+"""The handle checks' keys: small non-negative ints (8-byte big-endian on a byte store)."""
+
+
+def kit_key_bytes(k: int) -> bytes:
+    """The kit's key encoding for a byte store: 8-byte big-endian, so byte order is int order."""
+    return k.to_bytes(8, "big")
+
+
+def kit_key_from_bytes(b: bytes) -> int:
+    """The inverse of :func:`kit_key_bytes`."""
+    return int.from_bytes(b, "big")
+
+
+def kit_value_bytes(_state: Any, v: int) -> bytes:
+    """The kit's value encoding for a byte store (the state is the hint, unused)."""
+    return v.to_bytes(4, "big")
+
+
+def kit_value_from_bytes(_state: Any, b: bytes) -> int:
+    """The inverse of :func:`kit_value_bytes`."""
+    return int.from_bytes(b, "big")
+
+
+def _hold_busy(res: Any) -> AbstractContextManager[None]:
+    """Hold the subject's store busy on another thread (4.4c's SNAP), if it has a store."""
+    be = getattr(res, "backend", None)
+    busy = getattr(be, "busy", None)
+    if busy is None:
+        return nullcontext()
+
+    @contextmanager
+    def held() -> Iterator[None]:
+        entered, leave = threading.Event(), threading.Event()
+
+        def hold() -> None:
+            with busy():
+                entered.set()
+                leave.wait()
+
+        t = threading.Thread(target=hold, name="kit-busy", daemon=True)
+        t.start()
+        entered.wait()
+        try:
+            yield
+        finally:
+            leave.set()
+            t.join()
+
+    return held()
+
+
+def _same_answers(subject: Any, ref: Any, state: Any, rng: random.Random) -> None:
+    probe = list(KIT_KEYS)
+    rng.shuffle(probe)
+    got, want = subject.read(state, probe), ref.read(state, probe)
+    assert got == want, f"read: {got} != {want}"
+    assert subject.tables_size == ref.tables_size, "tables_size"
+    for start in (None, *rng.sample(list(KIT_KEYS), 4)):
+        for n in (1, 3, 7, 100):
+            assert subject.read_range(state, start, n) == ref.read_range(state, start, n), (
+                f"read_range({start}, {n})"
+            )
+    assert list(subject.read_all(state)) == list(ref.read_all(state)), "read_all"
+
+
+def check_handles_against_reference(
+    make_subject: ResourcesFactory,
+    *,
+    seed: int,
+    steps: int = 120,
+    busy_every: int = 5,
+) -> None:
+    """One random script over the subject and the in-memory reference; every open handle answers alike.
+
+    The script is the in-memory handle test's (push, duplicate, compact,
+    close, drop), with the subject's folds held busy every ``busy_every``-th
+    compaction (``try_commit`` skips, the next fold catches up) and handles
+    dropped without a close (their finalizer releases what they hold). The
+    compactions follow the LedgerSeq's discipline: each anchor is the
+    previous anchor or one of its descendants (``LedgerSeq.prune`` keeps the
+    newest *k* states, LedgerSeq.hs:275-299, and a fork switch rolls back at
+    most to the anchor), while any handle, a descendant or not, may be held.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory.newInMemoryLedgerTablesHandle`` (V2/InMemory.hs:75-103), the reference semantics; ``V2.LSM.newLSMLedgerTablesHandle`` (LSM.hs:214-238), the on-disk handle checked against it.
+    """
+    import gc
+
+    from vibe.cardano.storage.ledger_db.api import Insert
+    from vibe.cardano.storage.ledger_db.diff import DELETE
+    from vibe.cardano.storage.ledger_db.v2.in_memory import InMemoryArgs
+
+    rng = random.Random(seed)
+    subject = make_subject(lambda _e: None)
+    ref = InMemoryArgs().mk_resources(lambda _e: None, None)
+    try:
+        genesis = {k: rng.randrange(1000) for k in rng.sample(list(KIT_KEYS), 15)}
+        # each entry: [subject handle, reference handle, parent entry index or -1]
+        pairs: list[list[Any]] = [
+            [
+                subject.create_and_populate_state_ref_from_genesis("st", genesis).tables,
+                ref.create_and_populate_state_ref_from_genesis("st", genesis).tables,
+                -1,
+            ]
+        ]
+        anchor = 0
+
+        def descends(i: int) -> bool:
+            while i != -1:
+                if i == anchor:
+                    return True
+                i = pairs[i][2]
+            return False
+
+        compactions = 0
+        for _ in range(steps):
+            live = [i for i, p in enumerate(pairs) if p[0] is not None and not p[0].closed]
+            i = live[rng.randrange(len(live))]
+            a, b = pairs[i][0], pairs[i][1]
+            op = rng.choice(["push", "push", "push", "dup", "compact", "compact", "close", "drop"])
+            if op == "push":
+                d = {
+                    k: (DELETE if rng.random() < 0.3 else Insert(rng.randrange(1000)))
+                    for k in rng.sample(list(KIT_KEYS), rng.randrange(0, 6))
+                }
+                pairs.append(
+                    [
+                        a.duplicate_with_diffs("st", "st", d),
+                        b.duplicate_with_diffs("st", "st", d),
+                        i,
+                    ]
+                )
+            elif op == "dup":
+                pairs.append([a.duplicate(), b.duplicate(), i])
+            elif op == "compact":
+                cands = [j for j in live if descends(j)]
+                if cands:
+                    anchor = cands[rng.randrange(len(cands))]
+                    compactions += 1
+                    busy = bool(busy_every) and compactions % busy_every == 0
+                    with _hold_busy(subject) if busy else nullcontext():
+                        subject.compact_to(StateRef("st", pairs[anchor][0]))
+                    ref.compact_to(StateRef("st", pairs[anchor][1]))
+            elif op in ("close", "drop") and len(live) > 1:
+                if op == "close":
+                    a.close()
+                    b.close()
+                else:
+                    pairs[i][0] = pairs[i][1] = None  # dropped: collected unclosed
+                    del a, b
+                    gc.collect()
+            for p in pairs:
+                if p[0] is not None and not p[0].closed:
+                    _same_answers(p[0], p[1], "st", rng)
+            want = sum(p[0] is not None and not p[0].closed for p in pairs)
+            assert subject.open_handles == ref.open_handles == want
+        for p in pairs:
+            if p[0] is not None and not p[0].closed:
+                p[0].close()
+                p[1].close()
+        assert subject.open_handles == 0
+    finally:
+        subject.release_resources()
+
+
+def check_held_handle_survives_folds(make_subject: ResourcesFactory, *, folds: int = 12) -> None:
+    """A handle held while the anchor is folded past it, fold after fold, keeps its answers.
+
+    The LedgerSeq's anchor moves forward one push at a time and each
+    anchor is folded; a handle taken at the start (a forker on a state the
+    LedgerSeq has since pruned) is read after every fold, against its twin
+    in the reference, as an LSM table duplicate stays readable.
+
+    Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq.duplicate`` (LedgerSeq.hs:103-106), the guarantee.
+    """
+    from vibe.cardano.storage.ledger_db.api import Insert
+    from vibe.cardano.storage.ledger_db.diff import DELETE
+    from vibe.cardano.storage.ledger_db.v2.in_memory import InMemoryArgs
+
+    rng = random.Random(folds)
+    subject = make_subject(lambda _e: None)
+    ref = InMemoryArgs().mk_resources(lambda _e: None, None)
+    try:
+        genesis = {k: k for k in range(0, 41, 2)}
+        a = subject.create_and_populate_state_ref_from_genesis("st", genesis).tables
+        b = ref.create_and_populate_state_ref_from_genesis("st", genesis).tables
+        held = [(a.duplicate(), b.duplicate())]
+        for i in range(folds):
+            d = {
+                k: (DELETE if (k + i) % 3 == 0 else Insert(i * 100 + k))
+                for k in rng.sample(list(KIT_KEYS), 5)
+            }
+            a2, b2 = a.duplicate_with_diffs("st", "st", d), b.duplicate_with_diffs("st", "st", d)
+            a.close()
+            b.close()
+            a, b = a2, b2
+            if i % 4 == 0:
+                held.append((a.duplicate(), b.duplicate()))
+            subject.compact_to(StateRef("st", a))
+            ref.compact_to(StateRef("st", b))
+            for x, y in [*held, (a, b)]:
+                _same_answers(x, y, "st", rng)
+        for x, y in [*held, (a, b)]:
+            x.close()
+            y.close()
+        assert subject.open_handles == 0
+    finally:
+        subject.release_resources()
+
+
+def run_handle_kit(make_subject: ResourcesFactory, *, seeds: Sequence[int] = range(8)) -> None:
+    """Every handle check of the kit."""
+    for seed in seeds:
+        check_handles_against_reference(make_subject, seed=seed)
+    check_held_handle_survives_folds(make_subject)
 
 
 # --- the registry checks --------------------------------------------------------------

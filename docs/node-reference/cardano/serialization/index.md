@@ -200,7 +200,7 @@ flowchart LR
 
 ### Block (legacy)
 
-The legacy header decoders (`decode_block_header`, `decode_block_header_from_array`, `decode_block_header_raw`) and `block_hash`, Shelley through Conway; Byron raises `ByronBlockNotSupported`. Every function is still reached from a src path (`select_view_bridge.py`, `storage/chaindb.py`, `node/peer_manager.py`, `node/run.py`, `sync/mithril.py`); the strict decoders are `vibe.cardano.ledger.eras.block` and `serialization/cardano_block.py`. Deleted with the module by M7.1.14.
+The legacy header decoders (`decode_block_header`, `decode_block_header_from_array`, `decode_block_header_raw`) and `block_hash`, Shelley through Conway; Byron raises `ByronBlockNotSupported`. Every function is still reached from a src path (`node/peer_manager.py`, `node/run.py`, `serialization/cardano_block.py`; `select_view_bridge.py` and `storage/chaindb.py` were deleted at the M7.6.9d ChainDB cutover); the strict decoders are `vibe.cardano.ledger.eras.block` and `serialization/cardano_block.py`. Deleted with the module by M7.1.14.
 
 ::: vibe.cardano.serialization.block
     options:

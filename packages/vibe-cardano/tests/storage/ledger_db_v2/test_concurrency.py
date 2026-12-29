@@ -14,8 +14,11 @@ from one version and tables from another would see a different token.
 
 from __future__ import annotations
 
+import random
 import threading
 import time
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -34,6 +37,7 @@ from vibe.cardano.storage.ledger_db.v2.locks import (
 )
 from vibe.cardano.testing.ledger_db_test_block import TestBlockLedger, Token, gen_blocks
 from vibe.cardano.testing.ledger_db_v2 import open_ledger_db
+from vibe.core.resource_registry import AsyncCancelled, with_registry
 from vibe.core.rwlock import RWLock
 
 OPS = TestBlockLedger()
@@ -210,3 +214,58 @@ def test_validate_under_chain_sel_lock():
     with ordered(LockLevel.L0_CHAIN_SEL, threading.Lock()):
         assert isinstance(db.validate(0, gen_blocks(3, ORIGIN)), ValidateSuccessful)
         _gc(db)
+
+
+def _plain_lock() -> tuple[Callable[[], Any], Callable[[], bool]]:
+    lk = threading.Lock()
+    return (lambda: lk), lk.locked
+
+
+def _rw_write() -> tuple[Callable[[], Any], Callable[[], bool]]:
+    rw = RWLock()
+    return rw.write, lambda: rw._writer_active or rw._writers_waiting > 0
+
+
+@pytest.mark.parametrize(
+    ("level", "make"),
+    [
+        (LockLevel.L3_LEAF, _plain_lock),
+        (LockLevel.L2_PUBLISH, _plain_lock),
+        (LockLevel.L1_OPEN_HANDLES, _rw_write),
+    ],
+    ids=["L3", "L2", "L1"],
+)
+def test_a_cancel_never_leaves_a_lock_or_its_level_held(level, make):
+    """A registry cancel landing anywhere in a section leaves nothing held.
+
+    Haskell takes and releases these under ``mask`` (``atomically``, or the
+    ``RAWLock``'s ``generalBracket``), so ``uninterruptibleCancel`` cannot
+    leave a lock held. Before the sections were masked, about one cancel in
+    six left the level recorded as held and one in thirty the lock itself
+    (3,000 trials through the registry's ``throwTo``).
+    """
+    rng = random.Random(7)
+    leaked = []
+    with with_registry() as reg:
+        for trial in range(200):
+            cm, is_held = make()
+            started = threading.Event()
+            after: list[tuple[LockLevel, ...]] = []
+
+            def body(cm=cm, started=started, after=after) -> None:
+                try:
+                    started.set()
+                    while True:
+                        with ordered(level, cm()):
+                            pass
+                except AsyncCancelled:
+                    after.append(held_levels())
+                    raise
+
+            t = reg.fork_thread(f"locker-{trial}", body)
+            started.wait()
+            time.sleep(rng.random() * 0.002)
+            t.cancel_thread()
+            if after != [()] or is_held():
+                leaked.append((trial, after, is_held()))
+    assert leaked == []

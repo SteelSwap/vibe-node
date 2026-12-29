@@ -16,10 +16,9 @@ Haskell modules (ouroboros-consensus 5.5.0.0 at 88ae3dbc):
 * ``Ouroboros.Consensus.Tracing.Render`` (``R`` = .../Tracing/Render.hs):
   ``renderPointAsPhrase`` (R:119-126), ``renderHeaderHash`` (R:137-139).
 
-Only the constructors the forge loop can emit before the forker and the
-mempool are wired are here; ``TraceNoLedgerState``, ``TraceLedgerState``,
-``TraceForgeTickedLedgerState``, ``TraceForgingMempoolSnapshot``,
-``TraceForgedInvalidBlock`` and ``TraceAdoptionThreadDied`` are not (gap entry
+Only the constructors the forge loop can emit before the mempool is wired are
+here; ``TraceForgeTickedLedgerState``, ``TraceForgingMempoolSnapshot`` and
+``TraceAdoptionThreadDied`` are not (gap entry
 "Forging — TraceForgeEvent is logged through stdlib logging" in
 docs/specs/gaps/block_production.md). ``TraceSlotIsImmutable`` and
 ``TraceBlockFromFuture`` stay in the contract :mod:`vibe.cardano.forge.api`
@@ -51,7 +50,10 @@ __all__ = [
     "TraceDidntAdoptBlock",
     "TraceForgeStateUpdateError",
     "TraceForgedBlock",
+    "TraceForgedInvalidBlock",
+    "TraceLedgerState",
     "TraceLedgerView",
+    "TraceNoLedgerState",
     "TraceNoLedgerView",
     "TraceNodeCannotForge",
     "TraceNodeIsLeader",
@@ -89,6 +91,26 @@ class TraceBlockContext:
 
     slot: int
     block_no: int
+    point: Any
+
+
+@dataclass(frozen=True, slots=True)
+class TraceNoLedgerState:
+    """``TraceNoLedgerState SlotNo (Point blk)`` (Tracers.hs:333-344).
+
+    No ledger state at ``point`` (``bcPrevPoint``): the chain switched away from
+    it between ``getBlockContext`` and the forker (``forge``, NodeKernel/Forge.hs:72-93).
+    """
+
+    slot: int
+    point: Any
+
+
+@dataclass(frozen=True, slots=True)
+class TraceLedgerState:
+    """``TraceLedgerState SlotNo (Point blk)`` (Tracers.hs:345-351)."""
+
+    slot: int
     point: Any
 
 
@@ -168,6 +190,19 @@ class TraceDidntAdoptBlock:
 
     slot: int
     block: Any
+
+
+@dataclass(frozen=True, slots=True)
+class TraceForgedInvalidBlock:
+    """``TraceForgedInvalidBlock SlotNo blk (ExtValidationError blk)`` (Tracers.hs:413-420).
+
+    ``reason`` is the ``ExtValidationError`` ``getIsInvalidBlock`` gives for the
+    block's hash (``addBlockToChainDB``, NodeKernel/Forge.hs:274-299).
+    """
+
+    slot: int
+    block: Any
+    reason: Any
 
 
 @dataclass(frozen=True, slots=True)
@@ -285,6 +320,8 @@ _META: dict[type, tuple[str, str]] = {
     TraceSlotIsImmutable: ("SlotIsImmutable", "Error"),
     TraceBlockFromFuture: ("BlockFromFuture", "Error"),
     TraceBlockContext: ("BlockContext", "Debug"),
+    TraceNoLedgerState: ("NoLedgerState", "Error"),
+    TraceLedgerState: ("LedgerState", "Debug"),
     TraceNoLedgerView: ("NoLedgerView", "Error"),
     TraceLedgerView: ("LedgerView", "Debug"),
     TraceForgeStateUpdateError: ("ForgeStateUpdateError", "Critical"),
@@ -293,6 +330,7 @@ _META: dict[type, tuple[str, str]] = {
     TraceNodeIsLeader: ("NodeIsLeader", "Info"),
     TraceForgedBlock: ("ForgedBlock", "Info"),
     TraceDidntAdoptBlock: ("DidntAdoptBlock", "Error"),
+    TraceForgedInvalidBlock: ("ForgedInvalidBlock", "Error"),
     TraceAdoptedBlock: ("AdoptedBlock", "Info"),
 }
 
@@ -340,6 +378,16 @@ def for_human(ev: Any) -> str:
                 f"New block will fit onto: tip: {render_point_as_phrase(point)}, "
                 f"tip block no: {block_no}, current slot: {slot}"
             )
+        case TraceNoLedgerState(slot, point):
+            return (
+                f"Could not obtain ledger state for point {render_point_as_phrase(point)}, "
+                f"current slot: {slot}"
+            )
+        case TraceLedgerState(slot, point):
+            return (
+                f"Obtained a ledger state for point {render_point_as_phrase(point)}, "
+                f"current slot: {slot}"
+            )
         case TraceNoLedgerView(slot, _err):
             return f"Could not obtain ledger view for slot {slot}"
         case TraceLedgerView(slot):
@@ -362,6 +410,8 @@ def for_human(ev: Any) -> str:
             return f"Forged block in slot {slot}"
         case TraceDidntAdoptBlock(slot, _block):
             return f"Didn't adopt forged block in slot {slot}"
+        case TraceForgedInvalidBlock(slot, _block, reason):
+            return f"Forged invalid block in slot {slot}, reason: {reason!r}"
         case TraceAdoptedBlock(slot, block, _txs):
             return f"Adopted block forged in slot {slot}: {render_header_hash(_block_hash(block))}"
     raise TypeError(f"not a TraceForgeEvent: {ev!r}")
@@ -397,7 +447,7 @@ def trace_forge_event(logger: logging.Logger, label: str, ev: Any) -> None:
     extra: dict[str, Any] = {"event": namespace_for(ev)[0], "slot": _slot_of(ev), "creds": label}
     if isinstance(ev, TraceNoLedgerView):
         # Haskell's forMachine and forHuman both drop the reason (C:1454-1458,
-        # C:1594-1595); vibe keeps it in ``err`` because its interim
-        # NoHeldLedgerView reasons (decision D-I2) say why no view is held.
+        # C:1594-1595); vibe keeps the OutsideForecastRange in ``err`` for the
+        # log readers (vibe-only, an extra field).
         extra["err"] = ev.err
     logger.log(level, "%s", for_human_label_creds(label, ev), extra=extra)

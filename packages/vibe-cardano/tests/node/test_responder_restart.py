@@ -19,7 +19,8 @@ from typing import Any, NamedTuple
 
 import cbor2
 
-from vibe.cardano.network.block import ORIGIN, Tip
+from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, AnchoredFragment
+from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.network.blockfetch.codec import BLOCK_FETCH_N2N_ID
 from vibe.cardano.network.chainsync import (
     CHAIN_SYNC_N2N_ID,
@@ -32,30 +33,37 @@ from vibe.cardano.network.keepalive import KEEP_ALIVE_PROTOCOL_ID
 from vibe.cardano.node.miniprotocol_bundle import launch_responder_bundle
 from vibe.core.multiplexer import MiniProtocolChannel, Multiplexer
 
-_TIP = Tip(point=ORIGIN, block_number=0)
-
 
 class _Follower:
-    def __init__(self, fid: int) -> None:
-        self.id = fid
+    """A header follower that finds no intersection (``followerForward`` gives ``Nothing``)."""
 
-    async def find_intersect(self, points: list[Any]) -> tuple[None, Tip]:
-        return None, _TIP
+    def __init__(self, db: _ChainDB, fid: int) -> None:
+        self.db, self.id = db, fid
+
+    async def follower_forward(self, points: list[Any]) -> None:
+        return None
+
+    async def follower_close(self) -> None:
+        self.db.closed.append(self.id)
 
 
 class _ChainDB:
-    """Only what the chain-sync responder uses: one follower per run."""
+    """Only what the chain-sync responder uses: the current chain and one follower per run.
+
+    The ported ChainDB API: ``aChainSyncServer`` opens the follower inside
+    the run and closes it however the run ends (NodeToNode.hs:858-883).
+    """
 
     def __init__(self) -> None:
         self.opened: list[int] = []
         self.closed: list[int] = []
 
-    def new_follower(self) -> _Follower:
-        self.opened.append(len(self.opened))
-        return _Follower(self.opened[-1])
+    def get_current_chain(self) -> AnchoredFragment[Any]:
+        return AnchoredFragment.empty(ANCHOR_GENESIS)
 
-    def close_follower(self, fid: int) -> None:
-        self.closed.append(fid)
+    async def new_follower(self, _registry: Any, _chain_type: Any, _component: Any) -> _Follower:
+        self.opened.append(len(self.opened))
+        return _Follower(self, self.opened[-1])
 
 
 class _Bearer:

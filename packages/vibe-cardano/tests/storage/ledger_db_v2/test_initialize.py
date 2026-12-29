@@ -269,6 +269,36 @@ def test_a_truncated_state_is_deleted_if_temporary(tmp_path: Path, suffix: str |
     assert t.listed() == (["5"] if suffix is None else ["5", "9_keep"])
 
 
+def test_a_corrupt_newest_snapshot_falls_back_to_the_next_one_whole(tmp_path: Path) -> None:
+    """API:559-637 (``tryNewestFirst``): the newest snapshot's state does not decode,
+    so ``initialize`` deletes it and loads the next newest, state and tables from
+    that one snapshot, then replays to the goal.
+
+    The case the legacy Mithril boot got wrong (milestones row "The Mithril
+    boot's snapshot choice beyond the ledger view"): it gave up on the ledger
+    state when the newest snapshot did not decode, and read its other pieces
+    from whichever snapshot directory sorted last. M7.6.9d boots through
+    ``open_chain_db``, whose LedgerDB opens the snapshot itself.
+    """
+    t = _Init(tmp_path)
+    for s in (3, 5, 9):
+        _write(t.fs, s)
+    state = t.root / "9" / "state"
+    state.write_bytes(b"\xff" * len(state.read_bytes()))
+    log, db = t.run(_pt(9))
+    assert isinstance(log, InitFailure) and log.snapshot == _ds(9)
+    assert isinstance(log.failure, InitFailureRead)
+    assert isinstance(log.failure.error, ReadSnapshotFailed)
+    assert log.log == InitFromSnapshot(_ds(5), _rp(5))
+    assert t.listed() == ["3", "5"]
+    assert t.replay[0] == TraceReplayStartEvent(
+        ReplayFromSnapshot(_ds(5), ReplayStart(real_point_to_point(_rp(5))))
+    )
+    assert [e.point for e in t.replayed()] == [_rp(s) for s in (6, 7, 8, 9)]
+    assert {e.start for e in t.replayed()} == {ReplayStart(_pt(5))}
+    assert _tip(db) == _pt(9)
+
+
 def test_a_checksum_mismatch_is_data_corruption_and_deleted(tmp_path: Path) -> None:
     """API:628-633 with ``ReadSnapshotDataCorruption`` (InMemory:266-270)."""
     t = _Init(tmp_path)

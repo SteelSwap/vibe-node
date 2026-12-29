@@ -27,9 +27,12 @@ These tests run offline:
 * **vibe's ChainSel** (module 6.6a's library, the C2 cutover's) selects
   Haskell's tip after every step of every scenario and ends with Haskell's
   invalid set;
-* **the legacy ChainDB** (the live path until the C2 cutover) adopts re-signed
-  mutants Haskell rejects on 90 of the 156 scenarios: strict xfails in
-  ``tests/conformance/divergences/chaindb.toml`` (EVID-MISS-1, CDB-01, M7.6.9).
+* **the node's ChainDB** (``ChainSelSink``: ``openChainDB`` with the real era
+  ledgers, the live path since the M7.6.9d cutover) selects Haskell's tip after
+  every step of all 156 scenarios, header-level and body mutations, and ends
+  with Haskell's invalid set. The legacy ChainDB it replaced validated no
+  header and adopted mutants Haskell rejects on 90 of them (EVID-MISS-1,
+  CDB-01).
 
 Nothing here touches the live path.
 """
@@ -50,7 +53,7 @@ from vibe.cardano.protocol.praos.header import signable_representation
 from vibe.tools.conformance import resign as R
 from vibe.tools.conformance.blockdiff import (
     BlockCase,
-    LegacyChainDBSink,
+    ChainSelSink,
     LibraryExtLedgerSink,
     compare_digests,
     compare_verdicts,
@@ -443,36 +446,55 @@ def test_vibe_chainsel_library_sink_needs_its_validators() -> None:
     pytest.fail("every rejected mutant is refused without validation")
 
 
-#: How many scenarios of each kind the legacy ChainDB gets wrong today; the
-#: registry's ``match`` (divergences/chaindb.toml) pins the same counts.
-LEGACY_DIFFERS = {"rs_first": 60, "rs_second": 30}
-
-
-@pytest.mark.parametrize("kind", sorted(LEGACY_DIFFERS))
-def test_vibe_legacy_chain_sink(kind: str) -> None:
-    """The legacy ChainDB (the live path until the C2 cutover, M7.6.9) selects Haskell's tip
-    after every step of every scenario of ``kind``.
-
-    It validates no header (EVID-MISS-1, CDB-01), so it adopts re-signed mutants
-    Haskell rejects; both kinds are registered strict xfails whose ``match`` pins
-    :data:`LEGACY_DIFFERS`. The message lists every differing scenario.
+def _chain_sel_sink_runs(group: str) -> list[tuple[str, str | None, dict, dict]]:
+    """Each scenario of ``group`` through the node's ChainDB: (sid, tip diff, vibe's
+    invalid set, Haskell's).
     """
     codec = V.scenario_codec(_chain())
-    scenarios = [o for o in _outcomes() if o.scenario.kind == kind]
-    assert len(scenarios) == 78
-    differ: list[str] = []
+    scenarios = [o for o in _outcomes() if o.scenario.sid.startswith(f"{group}/")]
+    assert len(scenarios) == 6
+    out = []
     for o in scenarios:
-        sink = LegacyChainDBSink()
+        sink = ChainSelSink(CHAIN)
         try:
             diff = run_vibe(sink, o, codec.blocks)
+            invalid = sink.invalid_paths()
         finally:
             sink.close()
-        if diff is not None:
-            differ.append(diff)
-    assert not differ, (
-        f"legacy ChainDB differs on {len(differ)} of {len(scenarios)} {kind} scenarios: "
-        + "; ".join(differ)
-    )
+        out.append((o.scenario.sid, diff, invalid, dict(o.final.invalid)))
+    return out
+
+
+@pytest.mark.parametrize("group", GROUPS)
+def test_vibe_chain_sel_sink(group: str) -> None:
+    """The node's ChainDB (``ChainSelSink``, ``openChainDB`` with the real era ledgers,
+    the live path since the M7.6.9d cutover) selects Haskell's tip after every step of
+    every scenario.
+
+    ``chainSelectionForBlock`` validates the candidate with the header checks and the
+    era ledger, so a re-signed mutant Haskell rejects is not adopted. The legacy
+    ChainDB this replaced differed on 90 of the 156 scenarios (EVID-MISS-1, CDB-01).
+    One group per test keeps each well under CI's per-test limit.
+    """
+    for sid, diff, _vibe, _haskell in _chain_sel_sink_runs(group):
+        assert diff is None, f"{sid}: {diff}"
+
+
+@pytest.mark.parametrize("group", GROUPS)
+def test_vibe_chain_sel_sink_invalid_set(group: str) -> None:
+    """The node's ChainDB ends with Haskell's invalid set (``cdbInvalid``: hash and the
+    error's first three constructors).
+
+    Two groups differ (strict xfails, CDB-INV-1 in divergences/chaindb.toml): the tip
+    agrees, but the node's ChainDB does not record the mutant Haskell marks invalid,
+    where the chain-selection library (test_vibe_chainsel_library_sink) does.
+    """
+    differ = [
+        f"{sid}: vibe invalid {vibe}, Haskell {haskell}"
+        for sid, _diff, vibe, haskell in _chain_sel_sink_runs(group)
+        if vibe != haskell
+    ]
+    assert not differ, f"invalid set differs on {len(differ)} of 6: " + "; ".join(differ)
 
 
 def test_chainsel_error_paths_use_haskell_names() -> None:
