@@ -20,15 +20,32 @@ spends one output twice:
 transaction, and ``n2c_submit.submit_one`` (infra/ledger-oracle/scripts, the
 node-to-client LocalTxSubmission client the tx differential uses) submits it
 and returns the node's answer: ``MsgAcceptTx`` or ``MsgRejectTx`` (with its
-reason bytes), or a transport outcome. After anything but an accept the chain
-is re-read from the node's ledger (``query utxo``): the largest UTxO of the key
-not spent by a transaction this run submitted.
+reason bytes), or a transport outcome.
+
+After anything but an accept the chain is picked up again where the node has
+it (``Chain.resync``). No payment's #1 is ever spent (it is below what a
+payment needs), so ``txid#1`` in ``query utxo`` means the payment is in a
+block. Of the payments not in a block, ``query tx-mempool tx-exists``
+(LocalTxMonitor) says which are still in the mempool: the chain goes on from
+the newest of them; with none left, from the largest UTxO of the key, which
+nothing of ours in the mempool spends any more.
+
+A reject is ``rejected`` unless its input was the change of a payment that has
+since left the mempool without reaching the ledger: then it is ``orphaned``.
+That is a fork, not a verdict on the payment: when the node switches to a fork
+without the block that held tx_n, the mempool revalidates only the
+transactions it still holds (ouroboros-consensus Mempool/Update.hs,
+``implSyncWithLedger`` -> ``revalidateTxsFor`` on ``isTxs``), so tx_n is gone
+and the chained payments after it are dropped as their input is missing.
 
 The rate is the total over all chains (round robin), for ``--duration``
-seconds. Every submission prints one ``TXLOAD {...}`` line and the run ends
-with one ``TXLOAD-SUMMARY {...}`` line: submitted, accepted, rejected, errors
-(a build, sign or transport failure), starved ticks (no spendable UTxO) and
-the counts per node. No key or key path is printed.
+seconds (the run stops then even when the payments fall behind the rate). Every
+submission prints one ``TXLOAD {...}`` line and the run ends with one
+``TXLOAD-SUMMARY {...}`` line: submitted, accepted, rejected, orphaned, errors
+(a build, sign or transport failure), starved ticks (no spendable UTxO),
+confirmed (accepted payments in a block when the run ends, from one last
+``query utxo``: information, not a pass rule) and the counts per node. No key
+or key path is printed.
 """
 
 from __future__ import annotations
@@ -101,6 +118,13 @@ class Cli:
         f.unlink(missing_ok=True)
         return {k: int(v["value"]["lovelace"]) for k, v in doc.items()}
 
+    def in_mempool(self, txid: str) -> bool:
+        """``query tx-mempool tx-exists``: is ``txid`` in the node's mempool now."""
+        out = self.run(
+            "query", "tx-mempool", "--testnet-magic", str(self.magic), "tx-exists", txid
+        )
+        return json.loads(out)["exists"] is True
+
     def payment(
         self, txin: str, address: str, change: int, amount: int, fee: int, skey: Path
     ) -> bytes:
@@ -126,18 +150,83 @@ class Chain:
     def __init__(self, node: str, cli: Any, address: str, skey: Path) -> None:
         self.node, self.cli, self.address, self.skey = node, cli, address, skey
         self.head: tuple[str, int] | None = None
-        self.spent: set[str] = set()
-        self.counts = {"submitted": 0, "accepted": 0, "rejected": 0, "errors": 0, "starved": 0}
+        #: The payment whose change ``head`` is, while it may be in the mempool
+        #: (None: ``head`` is a UTxO read from the ledger).
+        self.parent: str | None = None
+        #: Payments that may be in the node's mempool, oldest first:
+        #: (txid, its input, its change). Pruned by ``resync``.
+        self.pending: list[tuple[str, str, int]] = []
+        #: Every accepted payment, for the confirmed count at the end.
+        self.accepted: list[str] = []
+        self.counts = {
+            "submitted": 0,
+            "accepted": 0,
+            "rejected": 0,
+            "orphaned": 0,
+            "errors": 0,
+            "starved": 0,
+        }
         self.resyncs = 0
 
-    def resync(self) -> None:
-        """The largest UTxO of the key that no submitted payment spends."""
-        self.resyncs += 1
+    def ledger(self) -> dict[str, int] | None:
         try:
-            free = {k: v for k, v in self.cli.utxo(self.address).items() if k not in self.spent}
+            return self.cli.utxo(self.address)
         except CliError:
-            free = {}
-        self.head = max(free.items(), key=lambda kv: kv[1]) if free else None
+            return None
+
+    def in_mempool(self, txid: str) -> bool | None:
+        try:
+            return self.cli.in_mempool(txid)
+        except (CliError, ValueError, KeyError):
+            return None
+
+    def resync(self) -> None:
+        """Pick the chain up where the node has it (module docstring)."""
+        self.resyncs += 1
+        self.head = self.parent = None
+        ledger = self.ledger()
+        if ledger is None:
+            return
+        # In a block: its #1, which no payment spends, is a UTxO.
+        self.pending = [p for p in self.pending if f"{p[0]}#1" not in ledger]
+        live = [self.in_mempool(txid) for txid, _, _ in self.pending]
+        if None in live:
+            return  # the mempool did not answer: starve this tick, ask again next
+        # The rest left the mempool (into a block since the read above, or
+        # dropped): none of them can come back, so none holds its input.
+        self.pending = [p for p, here in zip(self.pending, live, strict=True) if here]
+        if self.pending:
+            txid, _, change = self.pending[-1]
+            self.head, self.parent = (f"{txid}#0", change), txid
+            return
+        # Nothing of ours in the mempool: every UTxO of the key is free. Read
+        # after the mempool answered, so a payment that went into a block
+        # meanwhile is in this read.
+        ledger = self.ledger()
+        if ledger:
+            self.head = max(ledger.items(), key=lambda kv: kv[1])
+
+    def classify_reject(self, parent: str | None) -> str:
+        """``orphaned`` or ``rejected``, for a reject of a payment spending ``parent``'s change.
+
+        ``orphaned`` when the parent left the mempool without reaching the
+        ledger (a fork), else ``rejected``.
+        """
+        if parent is None:
+            return "rejected"  # a ledger UTxO nothing of ours in the mempool spent
+        if self.in_mempool(parent) is not False:
+            return "rejected"  # the parent is still there (or no answer)
+        ledger = self.ledger()
+        if ledger is None or f"{parent}#0" in ledger:
+            return "rejected"  # the parent is in a block, its change unspent
+        return "orphaned"
+
+    def confirmed(self) -> int | None:
+        """How many accepted payments are in a block now (their #1 is a UTxO)."""
+        ledger = self.ledger()
+        if ledger is None:
+            return None
+        return sum(f"{txid}#1" in ledger for txid in self.accepted)
 
 
 def step(
@@ -152,19 +241,19 @@ def step(
         chain.resync()
     if chain.head is None or chain.head[1] < amount + fee + ADA:
         chain.counts["starved"] += 1
+        chain.head = chain.parent = None  # read the node again next tick
         return {"node": chain.node, "outcome": "starved"}
-    txin, value = chain.head
+    (txin, value), parent = chain.head, chain.parent
     change = value - amount - fee
     row: dict = {"node": chain.node, "spends": txin}
     try:
         tx = chain.cli.payment(txin, chain.address, change, amount, fee, chain.skey)
     except CliError as exc:
         chain.counts["errors"] += 1
-        chain.head = None
+        chain.head = chain.parent = None
         error = str(exc).replace(str(chain.skey), "<skey>")
         return {**row, "outcome": "build_failed", "error": error}
     txid = txid_of(tx)
-    chain.spent.add(txin)
     chain.counts["submitted"] += 1
     try:
         res = submit(tx)
@@ -174,20 +263,35 @@ def step(
     row.update(txid=txid, outcome=outcome, elapsed_ms=res.get("elapsed_ms"))
     if outcome == "MsgAcceptTx":
         chain.counts["accepted"] += 1
-        chain.head = (f"{txid}#0", change)
+        chain.accepted.append(txid)
+        chain.pending.append((txid, txin, change))
+        chain.head, chain.parent = (f"{txid}#0", change), txid
+        return row
+    if outcome == "MsgRejectTx":
+        # Not in the mempool: its input is not held by it.
+        row["counted_as"] = chain.classify_reject(parent)
+        chain.counts[row["counted_as"]] += 1
     else:
-        chain.counts["rejected" if outcome == "MsgRejectTx" else "errors"] += 1
-        row["reason_hex"] = (res.get("reason_hex") or "")[:400] or None
-        row["closed_by"] = res.get("closed_by")
-        chain.head = None  # re-read from the ledger before the next payment
+        # It may have reached the mempool all the same: resync asks.
+        chain.counts["errors"] += 1
+        chain.pending.append((txid, txin, change))
+    row["reason_hex"] = (res.get("reason_hex") or "")[:400] or None
+    row["closed_by"] = res.get("closed_by")
+    chain.head = chain.parent = None  # pick the chain up from the node before the next payment
     return row
 
 
-def summarize(chains: list[Chain], args: argparse.Namespace, elapsed: float) -> dict:
+def summarize(
+    chains: list[Chain], args: argparse.Namespace, elapsed: float, confirmed: list[int | None]
+) -> dict:
     total = {k: sum(c.counts[k] for c in chains) for k in chains[0].counts}
     return {
         **total,
-        "per_node": {c.node: {**c.counts, "resyncs": c.resyncs} for c in chains},
+        "confirmed": None if None in confirmed else sum(confirmed),  # type: ignore[arg-type]
+        "per_node": {
+            c.node: {**c.counts, "resyncs": c.resyncs, "confirmed": n}
+            for c, n in zip(chains, confirmed, strict=True)
+        },
         "rate": args.rate,
         "duration_s": args.duration,
         "elapsed_s": round(elapsed, 1),
@@ -204,12 +308,18 @@ def run(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
-    """``rate`` payments a second, round robin over ``chains``, for ``duration`` seconds."""
+    """``rate`` payments a second, round robin over ``chains``, for ``duration`` seconds.
+
+    It stops at ``duration`` even when the payments fall behind the rate (each
+    is two cardano-cli runs and a handshake), so the step's timeout is never
+    the end of it.
+    """
     t0 = clock()
+    end = t0 + args.duration
     k = 0
     while True:
         due = t0 + k / args.rate
-        if due >= t0 + args.duration:
+        if due >= end or clock() >= end:
             break
         wait = due - clock()
         if wait > 0:
@@ -219,7 +329,8 @@ def run(
         row["n"] = k
         emit("TXLOAD", row)
         k += 1
-    summary = summarize(chains, args, clock() - t0)
+    elapsed = clock() - t0
+    summary = summarize(chains, args, elapsed, [c.confirmed() for c in chains])
     emit("TXLOAD-SUMMARY", summary)
     return summary
 

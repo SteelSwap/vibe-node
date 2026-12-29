@@ -15,12 +15,18 @@
 #   TX_LOAD_AMOUNT, TX_LOAD_FEE    lovelace (default 2 ada and 0.5 ada)
 #   TX_LOAD_MIN_ACCEPTED=1         pass needs at least this many accepted ...
 #   TX_LOAD_MAX_REJECTED=0         ... and at most this many rejected plus
-#                                  errors (build, sign or transport failures)
+#                                  errors (build, sign or transport failures).
+#                                  An orphaned reject (its input was the change
+#                                  of a payment a fork dropped from the mempool:
+#                                  tx_load.py's docstring) is counted and shown,
+#                                  not held against the step
 #   TX_LOAD_DRY_RUN=1              print the command and settings, run nothing
 #                                  (no docker; works outside a battery)
 #
 # Output: tx_load.log (one TXLOAD line per payment, then TXLOAD-SUMMARY) and
-# summary.json with submitted, accepted, rejected, errors and starved counts.
+# summary.json with submitted, accepted, rejected, orphaned, errors, starved
+# and confirmed counts. "Accepted" is MsgAcceptTx: into the node's mempool;
+# confirmed (accepted payments in a block when the run ends) is information.
 set -euo pipefail
 NODES="${TX_LOAD_NODES:-haskell-node-1}"
 RATE="${TX_LOAD_RATE:-1}"
@@ -72,7 +78,7 @@ PY
 why="$(python3 -c 'import json, sys; print("; ".join(json.load(open(sys.argv[1]))["problems"]))' \
     "$DEVNET_LOG_DIR/tx-load.json")"
 counts="$(python3 -c 'import json, sys; s = json.load(open(sys.argv[1]))["summary"] or {}
-print(", ".join(f"{k} {s.get(k)}" for k in ("submitted", "accepted", "rejected", "errors", "starved")))' \
+print(", ".join(f"{k} {s.get(k)}" for k in ("submitted", "accepted", "rejected", "orphaned", "errors", "starved", "confirmed")))' \
     "$DEVNET_LOG_DIR/tx-load.json")"
 [ -n "$why" ] || finish pass "tx load to $NODES: $counts" "$DEVNET_LOG_DIR/tx-load.json"
 finish fail "tx load to $NODES: $why ($counts)" "$DEVNET_LOG_DIR/tx-load.json"

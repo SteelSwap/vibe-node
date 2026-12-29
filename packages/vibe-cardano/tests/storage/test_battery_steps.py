@@ -10,12 +10,17 @@ a small state directory, as ``test_killcycle_harness.py`` does:
   M7.2.6c re-check, the driven service brought back when it ran before, and
   the battery's compose files passed to killcycle.sh, which takes them
   (``KILLCYCLE_COMPOSE_FILE``) in its dry run, the chaos override in
-  power-loss mode only;
-* ``tx_load.py``: payments chained on change outputs (no input spent twice,
-  a resync after a reject skips what the run already spent), failures
-  counted, the rate paced round robin over the targets, its summary line;
+  power-loss mode only, and no restore after a TERM;
+* ``tx_load.py``, against a fake node with one genesis UTxO, a mempool and
+  forks: payments chained on change outputs (no input spent twice), the chain
+  picked up from the node after a reject, a transport error or starvation,
+  a reject after a fork counted as orphaned, the rate paced round robin over
+  the targets and stopped at the duration, its summary line;
 * ``tx_load.sh``: the gov-runner command, summary.json from that line
-  (pass, the fail rules, void on a target that is down), and its dry run.
+  (pass, the fail rules, orphaned rejects not held against it, void on a
+  target that is down), and its dry run;
+* ``script_step.sh``: pass on exit 0 with the reports, the script kept to
+  infra/devnet/scripts, and the battery's DEVNET_INIT_ARGS not passed on.
 """
 
 from __future__ import annotations
@@ -56,10 +61,12 @@ exit 0
 
 #: A stand-in for killcycle.sh: records the env it got, removes the service
 #: (as its exit trap's docker rm -f does), writes report.json and cycles.jsonl
-#: from STUB_OK / STUB_UNLINKED, exits STUB_RC. STUB_NO_REPORT=1 writes none.
+#: from STUB_OK / STUB_UNLINKED, exits STUB_RC. STUB_NO_REPORT=1 writes none;
+#: STUB_TERM=1 sends the step a TERM first (the runner's timeout).
 STUB_KILLCYCLE = r"""#!/usr/bin/env bash
 env | grep -E '^(KILLCYCLE_COMPOSE_FILE|SERVICE|MODE|SEED|CYCLES)=' | sort >"$STATE/killcycle.env"
 rm -f "$STATE/up-$SERVICE"
+[ "${STUB_TERM:-0}" != 1 ] || kill -TERM "$PPID"
 if [ "$MODE" = power-loss ]; then out="$DEVNET_LOG_DIR/$PROJECT.powerloss-$SERVICE"; else out="$DEVNET_LOG_DIR/$PROJECT.killcycle"; fi
 mkdir -p "$out"
 if [ "${STUB_NO_REPORT:-0}" != 1 ]; then
@@ -191,6 +198,18 @@ def test_killcycle_step_fails_when_the_restore_does_not_bring_it_back(bench: Ben
     r = _killcycle_step(bench, SERVICE="vibe-relay", STUB_OK="true")
     assert r.returncode == 1
     assert "was not running again after the restore" in bench.summary()["reason"]
+
+
+def test_killcycle_step_does_not_restore_after_a_term(bench: Bench) -> None:
+    # The runner KILLs a step 10 s after its TERM: no time for an `up`.
+    (bench.state / "up-vibe-relay").touch()
+    r = _killcycle_step(bench, SERVICE="vibe-relay", STUB_OK="true", STUB_TERM="1")
+    assert r.returncode == 1, r.stdout + r.stderr
+    s = bench.summary()
+    assert s["verdict"] == "fail" and "stopped by SIGTERM" in s["reason"]
+    assert s["detail"]["restored"] is None and s["detail"]["restore_skipped"] is True
+    assert not any("up" in c for c in bench.calls())
+    assert not (bench.state / "up-vibe-relay").exists()
 
 
 @pytest.mark.parametrize(
@@ -337,99 +356,234 @@ _spec.loader.exec_module(tx_load)
 ADA = tx_load.ADA
 
 
-class FakeCli:
-    """The ledger as ``query utxo`` shows it, and payments as tagged bytes."""
+class FakeNode:
+    """One node's ledger and mempool, through the calls tx_load.py makes.
+
+    ``query utxo`` shows the ledger, ``tx-exists`` the mempool. A payment is
+    tagged bytes (``txid|txin|change|amount``); ``submit`` applies it on top of
+    the mempool as the Haskell mempool does (its input must be a ledger or
+    mempool output that no mempool transaction spends), else ``MsgRejectTx``.
+    ``forge`` moves mempool transactions into a block, ``rollback`` takes a
+    block back out: its transactions are not re-added, and the mempool keeps
+    only what still applies (``implSyncWithLedger`` revalidates ``isTxs``).
+    A real devnet key has one genesis UTxO, so the tests start from one.
+    """
 
     def __init__(self, utxo: dict[str, int], fail_build: bool = False) -> None:
         self.ledger = dict(utxo)
+        #: (txid, its input, the input's value, its outputs)
+        self.mempool: list[tuple[str, str, int, dict[str, int]]] = []
         self.fail_build = fail_build
+        self.mempool_down = False
         self.built: list[tuple[str, int]] = []
 
+    # cardano-cli
     def utxo(self, _address: str) -> dict[str, int]:
         return dict(self.ledger)
+
+    def in_mempool(self, txid: str) -> bool:
+        if self.mempool_down:
+            raise tx_load.CliError("query tx-mempool (1): no socket")
+        return any(t == txid for t, _, _, _ in self.mempool)
 
     def payment(self, txin, _addr, change, amount, fee, skey) -> bytes:
         if self.fail_build:
             raise tx_load.CliError(f"transaction build-raw (1): cannot read {skey}")
         self.built.append((txin, change))
-        return f"tx{len(self.built)}:{txin}".encode()
+        return f"tx{len(self.built)}|{txin}|{change}|{amount}".encode()
+
+    # LocalTxSubmission
+    def available(self) -> dict[str, int]:
+        avail = dict(self.ledger)
+        for _, txin, _, outs in self.mempool:
+            avail.pop(txin, None)
+            avail.update(outs)
+        return avail
+
+    def submit(self, tx: bytes) -> dict:
+        txid, txin, change, amount = tx.decode().split("|")
+        avail = self.available()
+        if txin not in avail:
+            return {"outcome": "MsgRejectTx", "reason_hex": "8201"}
+        outs = {f"{txid}#0": int(change), f"{txid}#1": int(amount)}
+        self.mempool.append((txid, txin, avail[txin], outs))
+        return {"outcome": "MsgAcceptTx", "elapsed_ms": 3}
+
+    # the chain
+    def forge(self, n: int | None = None) -> list:
+        block, self.mempool = self.mempool[:n], self.mempool[len(self.mempool[:n]) :]
+        for _, txin, _, outs in block:
+            del self.ledger[txin]
+            self.ledger.update(outs)
+        return block
+
+    def rollback(self, block: list) -> None:
+        for _, txin, value, outs in reversed(block):
+            for out in outs:
+                del self.ledger[out]
+            self.ledger[txin] = value
+        kept, self.mempool = self.mempool, []
+        for entry in kept:
+            if entry[1] in self.available():
+                self.mempool.append(entry)
 
 
 def _txid(tx: bytes) -> str:
-    return tx.decode().split(":")[0]
+    return tx.decode().split("|")[0]
 
 
-def _chain(cli: FakeCli, node: str = "haskell-node-1") -> object:
-    return tx_load.Chain(node, cli, "addr_test1", Path("/env/utxo-keys/utxo1/utxo.skey"))
+def _chain(node: FakeNode, name: str = "haskell-node-1") -> object:
+    return tx_load.Chain(name, node, "addr_test1", Path("/env/utxo-keys/utxo1/utxo.skey"))
+
+
+def _pay(chain, node: FakeNode, submit=None) -> dict:
+    return tx_load.step(chain, 2 * ADA, ADA // 2, submit or node.submit, _txid)
 
 
 def test_tx_load_chains_change_outputs_and_never_spends_twice() -> None:
-    cli = FakeCli({"genesis#0": 1000 * ADA})
-    chain = _chain(cli)
-    rows = [tx_load.step(chain, 2 * ADA, ADA // 2, lambda _tx: {"outcome": "MsgAcceptTx"}, _txid)
-            for _ in range(3)]  # fmt: skip
-    assert [r["spends"] for r in rows] == ["genesis#0", "tx1#0", "tx2#0"]
-    assert [c for _, c in cli.built] == [1000 * ADA - 5 * ADA // 2 * k for k in (1, 2, 3)]
+    node = FakeNode({"genesis#0": 1000 * ADA})
+    chain = _chain(node)
+    rows = [_pay(chain, node) for _ in range(3)]
+    node.forge()  # the three go into a block; the chain goes on without a look
+    rows += [_pay(chain, node) for _ in range(2)]
+    assert [r["spends"] for r in rows] == ["genesis#0", "tx1#0", "tx2#0", "tx3#0", "tx4#0"]
+    assert [c for _, c in node.built] == [1000 * ADA - 5 * ADA // 2 * k for k in range(1, 6)]
     assert chain.counts == {
-        "submitted": 3,
-        "accepted": 3,
+        "submitted": 5,
+        "accepted": 5,
         "rejected": 0,
+        "orphaned": 0,
         "errors": 0,
         "starved": 0,
     }
     assert chain.resyncs == 1  # the first payment only reads the ledger
+    assert chain.confirmed() == 3
 
 
-def test_tx_load_resyncs_after_a_reject_without_reusing_a_spent_input() -> None:
-    cli = FakeCli({"genesis#0": 1000 * ADA, "small#1": 10 * ADA})
-    chain = _chain(cli)
-    answers = iter([{"outcome": "MsgAcceptTx"}, {"outcome": "MsgRejectTx", "reason_hex": "8201"},
-                    {"outcome": "MsgAcceptTx"}])  # fmt: skip
-    rows = [tx_load.step(chain, 2 * ADA, ADA // 2, lambda _tx: next(answers), _txid)
-            for _ in range(3)]  # fmt: skip
-    assert rows[1]["outcome"] == "MsgRejectTx" and rows[1]["reason_hex"] == "8201"
-    # After the reject the ledger still shows genesis#0 (tx1 is in the
-    # mempool, spending it) and small#1: only small#1 is free.
-    assert rows[2]["spends"] == "small#1"
-    assert chain.counts["rejected"] == 1 and chain.counts["accepted"] == 2
-    spent = [r["spends"] for r in rows]
-    assert len(spent) == len(set(spent))
+@pytest.mark.parametrize("confirmed", [False, True], ids=["in-mempool", "in-a-block"])
+def test_tx_load_goes_on_after_a_reject_on_one_utxo(confirmed: bool) -> None:
+    # One genesis UTxO, as a real devnet key has: after a reject the chain is
+    # picked up from the node, never starved by outputs it spent itself.
+    node = FakeNode({"genesis#0": 1000 * ADA})
+    chain = _chain(node)
+    answers = iter([None, {"outcome": "MsgRejectTx", "reason_hex": "8201"}, None, None])
+
+    def submit(tx: bytes) -> dict:
+        return next(answers) or node.submit(tx)
+
+    rows = [_pay(chain, node, submit)]
+    if confirmed:
+        node.forge()  # tx1 is in a block: its change is a ledger UTxO
+    rows += [_pay(chain, node, submit) for _ in range(3)]
+    assert rows[1]["outcome"] == "MsgRejectTx" and rows[1]["counted_as"] == "rejected"
+    assert rows[1]["reason_hex"] == "8201"
+    # The reject held nothing: the next payment spends tx1's change again.
+    assert [r["spends"] for r in rows] == ["genesis#0", "tx1#0", "tx1#0", "tx3#0"]
+    assert chain.counts["accepted"] == 3 and chain.counts["rejected"] == 1
+    assert chain.counts["starved"] == 0 and chain.resyncs == 2
+
+
+def test_tx_load_counts_a_reject_after_a_fork_as_orphaned_and_starts_again() -> None:
+    node = FakeNode({"genesis#0": 1000 * ADA})
+    chain = _chain(node)
+    rows = [_pay(chain, node) for _ in range(3)]
+    block = node.forge(2)  # tx1 and tx2 in a block, tx3 on top in the mempool
+    node.rollback(block)  # a fork without that block: tx1..tx3 are gone
+    assert node.mempool == [] and node.ledger == {"genesis#0": 1000 * ADA}
+    rows += [_pay(chain, node) for _ in range(2)]
+    assert rows[3]["spends"] == "tx3#0" and rows[3]["outcome"] == "MsgRejectTx"
+    assert rows[3]["counted_as"] == "orphaned"
+    # Nothing of ours is left in the mempool: genesis#0 is free again.
+    assert rows[4]["spends"] == "genesis#0" and rows[4]["outcome"] == "MsgAcceptTx"
+    assert chain.counts["orphaned"] == 1 and chain.counts["rejected"] == 0
+    assert chain.counts["starved"] == 0
+
+
+def test_tx_load_counts_real_rejects_as_rejected() -> None:
+    # A fresh ledger input rejected, and a payment rejected while its parent
+    # is still in the mempool: rejects that say something about the payment.
+    node = FakeNode({"genesis#0": 1000 * ADA})
+    chain = _chain(node)
+
+    def refuse(_tx: bytes) -> dict:
+        return {"outcome": "MsgRejectTx", "reason_hex": "82"}
+
+    assert _pay(chain, node, refuse)["counted_as"] == "rejected"
+    assert _pay(chain, node)["outcome"] == "MsgAcceptTx"  # genesis#0, from the ledger
+    # tx3 spends tx2's change while tx2 is still in the mempool.
+    assert _pay(chain, node, refuse)["counted_as"] == "rejected"
+    assert chain.counts["rejected"] == 2 and chain.counts["orphaned"] == 0
 
 
 def test_tx_load_counts_transport_and_build_failures_and_starvation() -> None:
-    chain = _chain(FakeCli({"genesis#0": 1000 * ADA}))
+    node = FakeNode({"genesis#0": 1000 * ADA})
+    chain = _chain(node)
 
     def boom(_tx: bytes) -> dict:
         raise ConnectionRefusedError("no socket")
 
-    row = tx_load.step(chain, 2 * ADA, ADA // 2, boom, _txid)
+    row = _pay(chain, node, boom)
     assert row["outcome"] == "transport_error" and "ConnectionRefusedError" in row["closed_by"]
-    # Its input stays spent: the only UTxO is gone, so the chain starves.
-    row = tx_load.step(chain, 2 * ADA, ADA // 2, boom, _txid)
-    assert row["outcome"] == "starved"
+    # It never reached the mempool, so its input is free again.
+    assert _pay(chain, node)["spends"] == "genesis#0"
+
+    def lost_answer(tx: bytes) -> dict:
+        node.submit(tx)
+        raise TimeoutError("no answer")
+
+    # This one reached the mempool though the answer was lost: the chain goes on from it.
+    assert _pay(chain, node, lost_answer)["outcome"] == "transport_error"
+    assert _pay(chain, node)["spends"] == "tx3#0"
     assert chain.counts == {
-        "submitted": 1,
-        "accepted": 0,
+        "submitted": 4,
+        "accepted": 2,
         "rejected": 0,
-        "errors": 1,
-        "starved": 1,
+        "orphaned": 0,
+        "errors": 2,
+        "starved": 0,
     }
-    broken = _chain(FakeCli({"genesis#0": 1000 * ADA}, fail_build=True))
+
+    broken = _chain(FakeNode({"genesis#0": 1000 * ADA}, fail_build=True))
     row = tx_load.step(broken, 2 * ADA, ADA // 2, boom, _txid)
     assert row["outcome"] == "build_failed" and broken.counts["errors"] == 1
     assert "utxo.skey" not in row["error"] and "<skey>" in row["error"]
 
 
+def test_tx_load_starved_reads_the_node_again_next_tick() -> None:
+    node = FakeNode({"dust#0": 2 * ADA})
+    chain = _chain(node)
+    assert _pay(chain, node)["outcome"] == "starved"
+    node.ledger["funds#0"] = 100 * ADA  # the key is funded
+    assert _pay(chain, node)["spends"] == "funds#0"
+    assert chain.counts["starved"] == 1 and chain.resyncs == 2
+
+
+def test_tx_load_starves_a_tick_when_the_mempool_does_not_answer() -> None:
+    node = FakeNode({"genesis#0": 1000 * ADA})
+    chain = _chain(node)
+
+    def refuse(_tx: bytes) -> dict:
+        return {"outcome": "MsgRejectTx"}
+
+    _pay(chain, node)
+    node.mempool_down = True
+    assert _pay(chain, node, refuse)["counted_as"] == "rejected"  # no answer: not orphaned
+    assert _pay(chain, node)["outcome"] == "starved"
+    node.mempool_down = False
+    assert _pay(chain, node)["spends"] == "tx1#0"
+
+
 def test_tx_load_paces_round_robin_and_prints_its_summary(capsys: pytest.CaptureFixture) -> None:
     now = [100.0]
-    chains = [_chain(FakeCli({"g1#0": 1000 * ADA}), "haskell-node-1"),
-              _chain(FakeCli({"g2#0": 1000 * ADA}), "haskell-node-2")]  # fmt: skip
+    nodes = {"haskell-node-1": FakeNode({"g1#0": 1000 * ADA}),
+             "haskell-node-2": FakeNode({"g2#0": 1000 * ADA})}  # fmt: skip
+    chains = [_chain(n, name) for name, n in nodes.items()]
     args = argparse.Namespace(rate=2.0, duration=3.0, amount=2 * ADA, fee=ADA // 2)
     seen: list[str] = []
 
-    def submit(chain: object, _tx: bytes) -> dict:
+    def submit(chain: object, tx: bytes) -> dict:
         seen.append(chain.node)
-        return {"outcome": "MsgAcceptTx", "elapsed_ms": 3}
+        return nodes[chain.node].submit(tx)
 
     def sleep(s: float) -> None:
         now[0] += s
@@ -439,14 +593,32 @@ def test_tx_load_paces_round_robin_and_prints_its_summary(capsys: pytest.Capture
     assert now[0] == pytest.approx(102.5)  # the last one is due at t0 + 5/2
     assert summary["submitted"] == summary["accepted"] == 6
     assert summary["per_node"]["haskell-node-2"]["accepted"] == 3
+    assert summary["confirmed"] == 0  # accepted into the mempools, no block yet
     out = capsys.readouterr().out.splitlines()
     assert sum(line.startswith("TXLOAD {") for line in out) == 6
     assert json.loads(out[-1].removeprefix("TXLOAD-SUMMARY "))["accepted"] == 6
 
 
-def _tx_load_output(accepted: int, rejected: int = 0, errors: int = 0) -> str:
-    total = {"submitted": accepted + rejected, "accepted": accepted, "rejected": rejected,
-             "errors": errors, "starved": 0}  # fmt: skip
+def test_tx_load_stops_at_the_duration_when_payments_fall_behind() -> None:
+    now = [0.0]
+    node = FakeNode({"g#0": 1000 * ADA})
+    args = argparse.Namespace(rate=2.0, duration=3.0, amount=2 * ADA, fee=ADA // 2)
+
+    def slow(_chain: object, tx: bytes) -> dict:
+        now[0] += 1.0  # a payment takes 1 s, twice the 0.5 s the rate allows
+        return node.submit(tx)
+
+    def sleep(s: float) -> None:
+        now[0] += s
+
+    summary = tx_load.run([_chain(node)], args, slow, _txid, clock=lambda: now[0], sleep=sleep)
+    assert summary["submitted"] == 3 and summary["elapsed_s"] == 3.0
+
+
+def _tx_load_output(accepted: int, rejected: int = 0, errors: int = 0, orphaned: int = 0) -> str:
+    total = {"submitted": accepted + rejected + orphaned, "accepted": accepted,
+             "rejected": rejected, "orphaned": orphaned, "errors": errors, "starved": 0,
+             "confirmed": accepted}  # fmt: skip
     return 'TXLOAD {"n":0}\nTXLOAD-SUMMARY ' + json.dumps({**total, "per_node": {}}) + "\n"
 
 
@@ -464,6 +636,15 @@ def test_tx_load_step_passes_when_every_payment_is_accepted(bench: Bench) -> Non
                    "--entrypoint", "python3", "gov-runner", "/opt/gov/tx_load.py", "--nodes",
                    "haskell-node-1,haskell-node-2", "--rate", "2", "--duration", "10"]  # fmt: skip
     assert (bench.log / "tx_load.log").read_text().startswith("TXLOAD ")
+
+
+def test_tx_load_step_does_not_hold_orphaned_rejects_against_it(bench: Bench) -> None:
+    (bench.state / "up-haskell-node-1").touch()
+    (bench.state / "run.out").write_text(_tx_load_output(18, orphaned=2))
+    r = bench.run(STEPS / "tx_load.sh")
+    assert r.returncode == 0, r.stdout + r.stderr
+    reason = bench.summary()["reason"]
+    assert "orphaned 2" in reason and "rejected 0" in reason and "confirmed 18" in reason
 
 
 @pytest.mark.parametrize(
@@ -517,6 +698,7 @@ def _script_tree(bench: Bench, body: str) -> Path:
 
 SCENARIO_LIKE = r"""#!/usr/bin/env bash
 echo "args: $*"
+echo "init args: ${DEVNET_INIT_ARGS-unset}"
 mkdir -p "$DEVNET_LOG_DIR/$PROJECT.scenario-a-7"
 echo '{"ok": true}' >"$DEVNET_LOG_DIR/$PROJECT.scenario-a-7/report.json"
 echo 'SCENARIO-REPORT {"scenario": "a", "ok": true}'
@@ -537,6 +719,27 @@ def test_script_step_passes_on_exit_0_with_the_reports(bench: Bench) -> None:
         {"unparsed": "not json"},
     ]
     assert "args: --all --seed 7" in (bench.log / "script.log").read_text()
+
+
+@pytest.mark.parametrize(
+    ("env", "got"),
+    [
+        ({}, None),
+        ({"SCRIPT_INIT_ARGS": "--epoch-length 2000"}, "--epoch-length 2000"),
+        ({"SCRIPT_INIT_ARGS": ""}, ""),
+    ],
+)
+def test_script_step_does_not_pass_the_battery_init_args_on(
+    bench: Bench, env: dict, got: str | None
+) -> None:
+    # The runner puts the battery's init_args in every step's env; a script's
+    # own devnets (scenario.sh's) do not get them unless the step says so.
+    step = _script_tree(bench, SCENARIO_LIKE)
+    r = bench.run(step, "fake.sh", DEVNET_INIT_ARGS="--ledger-snapshots 100,0", **env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    log = (bench.log / "script.log").read_text()
+    assert f"init args: {'unset' if got is None else got}\n" in log
+    assert bench.summary()["detail"]["devnet_init_args"] == got
 
 
 def test_script_step_fails_on_any_other_exit(bench: Bench) -> None:
