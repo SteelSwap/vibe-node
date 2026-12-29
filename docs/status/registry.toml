@@ -95,6 +95,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.11e"
+slug = "evid4-refreeze"
+session = "S0a"
+kind = "repair"
+findings = ["EVID-4"]
+labels = []
+
+[[module]]
 id = "m7.0.0"
 slug = "rework-kickoff"
 session = "S0b"
