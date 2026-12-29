@@ -3,8 +3,8 @@
     "infra/devnet/scripts/battery_steps/tip.sh",
     "haskell-node-1"
   ],
-  "commit": "8880b571ac09782e73112d6c07e285f180171331",
-  "ended_utc": "2026-12-28T23:25:29.309Z",
+  "commit": "ebc9879fb9d77492bbaa15a854439e988fef1d5f",
+  "ended_utc": "2026-12-29T02:12:25.986Z",
   "env": {
     "active_slots_coeff": 0.05,
     "epoch_length": 500,
@@ -19,7 +19,7 @@
     "profile": "conway",
     "security_param": 5,
     "slot_length": 0.1,
-    "system_start": "2026-12-28T23:23:20Z",
+    "system_start": "2026-12-29T02:10:09Z",
     "testnet_magic": 42
   },
   "exit": 0,
@@ -28,22 +28,22 @@
     "haskell-node-1": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
     "haskell-node-2": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
   },
-  "index": 10,
+  "index": 13,
   "kind": "read-only",
   "marks": {},
   "name": "tip-node-1-after",
   "needles": {},
   "reason": "haskell-node-1 answered query tip (Conway, past block 0)",
-  "started_utc": "2026-12-28T23:25:28.191Z",
+  "started_utc": "2026-12-29T02:12:24.984Z",
   "summary": {
     "detail": {
       "block": 30,
       "epoch": 2,
       "era": "Conway",
-      "hash": "b675d776cd725ef71ac5c1a7b7100267faf596e6a523f8bdd59676f1f951d29f",
-      "slot": 1258,
-      "slotInEpoch": 258,
-      "slotsToEpochEnd": 242,
+      "hash": "348204f9d7dbe0d0f0711179079aac1e7ad86cb85afc4c86a68f1599fd1af422",
+      "slot": 1322,
+      "slotInEpoch": 322,
+      "slotsToEpochEnd": 178,
       "syncProgress": "100.00"
     },
     "reason": "haskell-node-1 answered query tip (Conway, past block 0)",

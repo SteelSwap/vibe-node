@@ -1,10 +1,10 @@
 {
   "argv": [
-    "infra/devnet/scripts/battery_steps/stop_service.sh",
+    "infra/devnet/scripts/battery_steps/start_service.sh",
     "haskell-node-2"
   ],
-  "commit": "8880b571ac09782e73112d6c07e285f180171331",
-  "ended_utc": "2026-12-28T23:25:28.064Z",
+  "commit": "ebc9879fb9d77492bbaa15a854439e988fef1d5f",
+  "ended_utc": "2026-12-29T02:11:17.108Z",
   "env": {
     "active_slots_coeff": 0.05,
     "epoch_length": 500,
@@ -19,7 +19,7 @@
     "profile": "conway",
     "security_param": 5,
     "slot_length": 0.1,
-    "system_start": "2026-12-28T23:23:20Z",
+    "system_start": "2026-12-29T02:10:09Z",
     "testnet_magic": 42
   },
   "exit": 0,
@@ -28,15 +28,15 @@
     "haskell-node-1": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
     "haskell-node-2": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
   },
-  "index": 8,
+  "index": 9,
   "kind": "destructive",
   "marks": {},
-  "name": "stop-node-2",
+  "name": "fresh-node-2",
   "needles": {},
-  "reason": "haskell-node-2 stopped",
-  "started_utc": "2026-12-28T23:25:26.937Z",
+  "reason": "haskell-node-2 started",
+  "started_utc": "2026-12-29T02:11:16.106Z",
   "summary": {
-    "reason": "haskell-node-2 stopped",
+    "reason": "haskell-node-2 started",
     "verdict": "pass"
   },
   "verdict": "pass",

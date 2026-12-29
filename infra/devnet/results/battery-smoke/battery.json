@@ -1,16 +1,16 @@
 {
-  "commit": "8880b571ac09782e73112d6c07e285f180171331",
+  "commit": "ebc9879fb9d77492bbaa15a854439e988fef1d5f",
   "compose_files": [
     {
       "path": "infra/devnet/docker-compose.yml",
       "sha256": "f899dfd1e65cf73a31c73d1cf1a7e1eb10a5141b2095552a396857cc91a5dbaa"
     }
   ],
-  "ended_utc": "2026-12-28T23:25:29.435Z",
+  "ended_utc": "2026-12-29T02:12:26.127Z",
   "exit": 1,
   "name": "smoke",
   "setup_error": null,
-  "started_utc": "2026-12-28T23:22:28.393Z",
+  "started_utc": "2026-12-29T02:09:52.670Z",
   "steps": [
     {
       "kind": "passive",
@@ -31,6 +31,27 @@
       "name": "tip-node-2",
       "reason": "haskell-node-2 answered query tip (Conway, past block 0)",
       "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "passive",
+      "name": "start-tipmon",
+      "reason": "tipmon started",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "read-only",
+      "name": "tip-beside-start",
+      "reason": "haskell-node-1 answered query tip (Conway, past block 0)",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "state-changing",
+      "name": "restart-tipmon",
+      "reason": "would restart a running service: tipmon",
+      "verdict": "void",
       "voided_by": null
     },
     {
