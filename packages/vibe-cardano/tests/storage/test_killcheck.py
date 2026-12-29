@@ -482,7 +482,17 @@ def test_parent_of_reads_the_immutable_db(killed_db: dict, tmp_path: Path) -> No
     result = check_process_kill(killed_db["done"], events, CONFIG)
     assert result["verdict"] == "pass", result["problems"]
     assert result["trace"]["unlinked"] == 0 and result["trace"]["dropped"] == 0
-    assert result["parent_links"] == {"volatile": 0, "immutable": len(gone)}
+    # Each dropped block's link is read from the ImmutableDB. The whole trace
+    # may need one link of its own: the killed run's block whose put_block
+    # landed before the kill but whose trace line did not (resets == 1 in
+    # test_resumed_database_passes_over_both_runs), read from the VolatileDB.
+    # Whether the kill landed there depends on the machine, so compare with
+    # the undropped trace's links instead of a fixed count.
+    base = check_process_kill(killed_db["done"], killed_db["done_events"], CONFIG)
+    assert result["parent_links"] == {
+        "volatile": base["parent_links"]["volatile"],
+        "immutable": base["parent_links"]["immutable"] + len(gone),
+    }
 
 
 def test_volatile_db_opens_with_validate_all(killed_db: dict, tmp_path: Path) -> None:
