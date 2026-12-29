@@ -30,17 +30,16 @@ from __future__ import annotations
 
 import json
 import pathlib
-from fractions import Fraction
 from pathlib import Path
-from types import SimpleNamespace
 
+import pytest
 import yaml
 
-from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
-from vibe.cardano.node.forge_loop import leader_sigma
-from vibe.cardano.node.kernel import NodeKernel
+from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
+from vibe.cardano.node.forge_loop import get_ledger_view, leader_sigma
+from vibe.cardano.storage.ledger_db.api import SpecificPoint
 
-from .test_kernel_ledger_view import _fake_ext
+from .forge_harness import DEVNET_CHAIN, with_devnet_chain_db
 
 # Repo root: tests/node -> tests -> vibe-cardano -> packages -> root.
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -56,64 +55,55 @@ _NEEDLES = (
     "LEGACY_" + "FILENAME",
 )
 
-_POOL = bytes.fromhex("aa" * 28)
 
-
-def test_ledger_view_ignores_stake_oracle_file(monkeypatch) -> None:
+def test_ledger_view_ignores_stake_oracle_file(monkeypatch, tmp_path) -> None:
     """A stake file at the old oracle path does not change the leader-check stake.
 
     Haskell basis: ``meetsLeaderThreshold`` reads ``sigma`` from
     ``plvPoolDistr`` (Praos.hs:541-560), which is ``nesPd`` of the ledger
-    state (Ledger.hs:879); no file can supply it. So the sigma of the
-    kernel's ledger view must be the held ``ExtLedgerState``'s (M7.3.11b: the
-    Mithril snapshot's or the genesis state today, the LedgerDB after M7.6.9).
+    state (Ledger.hs:879); no file can supply it. So the sigma of the forge's
+    ledger view, forecast from the ledger state the ChainDB's forker gives at
+    the tip (M7.6.9d), must be ``nesPd`` of Haskell's ledger state there.
     """
     oracle_path = "/data/" + _STAKE_FILE
-    body = json.dumps({"pool_stakes": {_POOL.hex(): 999}})
     read_calls: list[str] = []
 
     orig_exists = pathlib.Path.exists
     orig_read_text = pathlib.Path.read_text
 
-    def fake_exists(self: pathlib.Path, *args, **kwargs) -> bool:
-        if str(self) == oracle_path:
-            return True
-        return orig_exists(self, *args, **kwargs)
+    def body(config, chain_db):
+        body_text = json.dumps({"pool_stakes": {"0a" * 28: 999}})
 
-    def fake_read_text(self: pathlib.Path, *args, **kwargs) -> str:
-        if str(self) == oracle_path:
-            read_calls.append(str(self))
-            return body
-        return orig_read_text(self, *args, **kwargs)
+        def fake_exists(self: pathlib.Path, *args, **kwargs) -> bool:
+            if str(self) == oracle_path:
+                return True
+            return orig_exists(self, *args, **kwargs)
 
-    monkeypatch.setattr(pathlib.Path, "exists", fake_exists)
-    monkeypatch.setattr(pathlib.Path, "read_text", fake_read_text)
+        def fake_read_text(self: pathlib.Path, *args, **kwargs) -> str:
+            if str(self) == oracle_path:
+                read_calls.append(str(self))
+                return body_text
+            return orig_read_text(self, *args, **kwargs)
 
-    import vibe.cardano.node.kernel as k
-    from vibe.cardano.consensus.protocol.praos import PraosLedgerView
-    from vibe.cardano.ledger.core.base_types import ProtVer
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(pathlib.Path, "exists", fake_exists)
+            mp.setattr(pathlib.Path, "read_text", fake_read_text)
+            tip = chain_db.get_tip_point()
+            with chain_db.with_read_only_forker_at_point(SpecificPoint(tip)) as forker:
+                unticked = forker.roforker_get_ledger_state()
+            view = get_ledger_view(
+                lambda _ev: None, config.protocol_info.pinfo_config, tip.slot + 1, unticked
+            )
+        return view.per_era.current.current_state
 
-    # Only the library forecast and protocolLedgerView are stubbed: the held
-    # state is test_kernel_ledger_view's minimal Conway ExtLedgerState.
-    monkeypatch.setattr(
-        k,
-        "ledger_view_forecast_at",
-        lambda _cfg, st: SimpleNamespace(forecast_at=st.ledger_tip_slot(), forecast_for=None),
-    )
-    monkeypatch.setattr(
-        k,
-        "protocol_ledger_view",
-        lambda _cfg, ticked: PraosLedgerView(
-            ticked.ticked_shelley_ledger_state.nes_pd, 1100, 65536, ProtVer(10, 0)
-        ),
-    )
-    kernel = NodeKernel()
-    kernel.set_ext_ledger_state(*_fake_ext(CardanoEra.CONWAY, 150, 1))
-    view = kernel.ledger_view(199)
-
-    assert leader_sigma(view, b"\x0a" * 28) == Fraction(1, 2)
-    assert leader_sigma(view, _POOL) == 0
-    assert read_calls == [], f"kernel read the stake oracle file: {read_calls}"
+    view = with_devnet_chain_db(tmp_path, body, monkeypatch)
+    nes_pd = decode_ext_ledger_state(
+        (DEVNET_CHAIN / "snapshot/1812_db-analyser/state").read_bytes()
+    ).ledger_state.current.current_state.shelley_ledger_state.nes_pd
+    for pool, ips in nes_pd.un_pool_distr.items():
+        assert leader_sigma(view, pool) == ips.individual_pool_stake
+    assert leader_sigma(view, b"\x0a" * 28) == 0
+    assert read_calls == [], f"the forge read the stake oracle file: {read_calls}"
 
 
 def test_node_source_reads_no_oracle_file() -> None:

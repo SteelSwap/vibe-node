@@ -1,0 +1,16 @@
+{"case": "lts-idle-key-5", "protocol": 6, "state": "StIdle", "sent_hex": "8205", "expected": "closed", "outcome": "closed", "closed_by": "EOF", "elapsed_ms": 1, "alive_after": true}
+{"case": "lts-idle-submit-len-3", "protocol": 6, "state": "StIdle", "sent_hex": "8300", "expected": "closed", "outcome": "closed", "closed_by": "EOF", "elapsed_ms": 0, "alive_after": true}
+{"case": "lts-idle-submit-len-1", "protocol": 6, "state": "StIdle", "sent_hex": "8100", "expected": "closed", "outcome": "closed", "closed_by": "EOF", "elapsed_ms": 0, "alive_after": true}
+{"case": "lts-idle-done-len-2", "protocol": 6, "state": "StIdle", "sent_hex": "8203", "expected": "closed", "outcome": "closed", "closed_by": "EOF", "elapsed_ms": 0, "alive_after": true}
+{"case": "lts-idle-flat-frame", "protocol": 6, "state": "StIdle", "sent_hex": "83000659000584a0a0f5f6", "expected": "closed", "outcome": "closed", "closed_by": "EOF", "elapsed_ms": 0, "alive_after": true}
+{"case": "lts-idle-bytes-head", "protocol": 6, "state": "StIdle", "sent_hex": "5820", "expected": "closed", "outcome": "closed", "closed_by": "EOF", "elapsed_ms": 0, "alive_after": true}
+{"case": "lts-idle-empty-list", "protocol": 6, "state": "StIdle", "sent_hex": "80", "expected": "open", "outcome": "open", "elapsed_ms": 3015, "alive_after": true}
+{"case": "ltm-idle-key-5", "protocol": 9, "state": "StIdle", "sent_hex": "8205", "expected": "closed", "outcome": "closed", "closed_by": "EOF", "elapsed_ms": 1, "alive_after": true}
+{"case": "ltm-idle-bytes-head", "protocol": 9, "state": "StIdle", "sent_hex": "5820", "expected": "closed", "outcome": "closed", "closed_by": "EOF", "elapsed_ms": 0, "alive_after": true}
+{"case": "ltm-idle-empty-list", "protocol": 9, "state": "StIdle", "sent_hex": "80", "expected": "open", "outcome": "open", "elapsed_ms": 3015, "alive_after": true}
+{"case": "ltm-acquired-key-5", "protocol": 9, "state": "StAcquired", "sent_hex": "8205", "expected": "closed", "setup_hex": "820219034c", "outcome": "closed", "closed_by": "EOF", "elapsed_ms": 0, "alive_after": true}
+{"case": "ltm-acquired-bytes-head", "protocol": 9, "state": "StAcquired", "sent_hex": "5820", "expected": "closed", "setup_hex": "820219034c", "outcome": "closed", "closed_by": "EOF", "elapsed_ms": 0, "alive_after": true}
+{"case": "ltm-acquired-empty-list", "protocol": 9, "state": "StAcquired", "sent_hex": "80", "expected": "open", "setup_hex": "820219034c", "outcome": "open", "elapsed_ms": 3015, "alive_after": true}
+{"case": "lsq-idle-key-5", "protocol": 7, "state": "StIdle", "sent_hex": "8205", "expected": "closed", "outcome": "closed", "closed_by": "EOF", "elapsed_ms": 1, "alive_after": true}
+{"case": "lsq-idle-bytes-head", "protocol": 7, "state": "StIdle", "sent_hex": "5820", "expected": "closed", "outcome": "closed", "closed_by": "EOF", "elapsed_ms": 1, "alive_after": true}
+{"case": "lsq-idle-empty-list", "protocol": 7, "state": "StIdle", "sent_hex": "80", "expected": "open", "outcome": "open", "elapsed_ms": 3012, "alive_after": true}

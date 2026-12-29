@@ -76,15 +76,12 @@ _TAG_CONWAY = block_tag_of_era(CardanoEra.CONWAY)
 
 # ---------------------------------------------------------------------------
 # Mithril anchor marker (VNODE-416 Step 0)
-# TODO(chaindb-ledgerdb: delete with replay.py)
 # ---------------------------------------------------------------------------
 #
 # Records (anchor_slot, anchor_hash, mithril_epoch): the ImmutableDB tip the
-# first boot on a Mithril-restored database found. ``run.py`` starts
-# ``replay_cred_stakes`` after it and replays to the current ImmutableDB tip,
-# applying cred_stake mutations on top of the Mithril-seeded ledger state.
-# Without the marker, run.py takes anchor_slot = tip_slot and replay is a
-# no-op. Haskell has no such file: LedgerDB.openDB replays from the ledger
+# first boot on a Mithril-restored database found. Its only reader, the
+# ``cred_stakes`` replay from the anchor, was deleted at the M7.6.9d ChainDB
+# cutover. Haskell has no such file: LedgerDB.openDB replays from the ledger
 # snapshot's point to the ImmutableDB tip (LedgerDB/API.hs, initialize).
 
 MITHRIL_ANCHOR_FILENAME = "mithril_anchor.json"

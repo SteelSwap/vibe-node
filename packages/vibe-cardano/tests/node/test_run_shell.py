@@ -367,6 +367,20 @@ def test_thread_failing_while_stopping_keeps_sigterm_clean(tmp_path: Path) -> No
     assert (db / "clean").exists()
 
 
+def test_chain_db_thread_failing_while_stopping_keeps_sigterm_clean(tmp_path: Path) -> None:
+    """A ChainDB thread (forked on the registry itself) that fails when the
+    registry cancels it does not replace the ``SIGTERM``: status 0, clean marker.
+    """
+    db = tmp_path / "db"
+    node = Node(tmp_path, db, mode="chaindb-fail-on-stop")
+    node.wait_ready()
+    assert node.signal(signal.SIGTERM) == 0, node.stderr
+    assert node.read("chaindb-stopping") == "1"
+    assert "stub copy failure while stopping" in node.stderr
+    assert node.read("closed") == "clean-absent"
+    assert (db / "clean").exists()
+
+
 _HASKELL_NODE_SKIP = haskell_node_skip_reason()
 _PREVIEW_CONFIG = (
     Path(__file__).resolve().parents[4] / "infra/preview-deploy/haskell-preview/config"

@@ -16,10 +16,12 @@ Requests, each a disk-encoded Cardano block:
   KES-signature byte flipped.
 
 vibe must give each Haskell's ``matches_header`` and ``integrity``. The
-storage check the VolatileDB and ImmutableDB open with,
-``cardano_check_integrity(spkp)`` over the disk block (``nodeCheckIntegrity``
-with its era dispatch, InitStorage.hs:32-41; m7.2.6b), must give the same
-``integrity`` on the same request bytes.
+storage check the VolatileDB and ImmutableDB open with since M7.6.9d,
+``node_check_integrity`` over the ``HardForkBlock`` the HFC codec decodes
+from the request bytes (``nodeCheckIntegrity`` with its era dispatch,
+InitStorage.hs:32-41), must give the same ``integrity``, and so must the
+legacy adapter ``cardano_check_integrity(spkp)`` (m7.2.6b), which decodes
+into the same block.
 """
 
 from __future__ import annotations
@@ -34,6 +36,10 @@ from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.binary.decoding import Version
 from vibe.cardano.binary.encoder import serialize_encoding
 from vibe.cardano.consensus.hardfork.cardano.eras import ERA_NAMES
+from vibe.cardano.consensus.hardfork.combinator.init_storage import (
+    CardanoStorageConfig,
+    node_check_integrity,
+)
 from vibe.cardano.consensus.shelley.block import block_matches_header, get_header, mk_shelley_block
 from vibe.cardano.consensus.shelley.integrity import verify_block_integrity
 from vibe.cardano.ledger.eras import block as lb
@@ -44,6 +50,7 @@ from vibe.cardano.storage.volatile_db.cardano_codec import (
     cardano_check_integrity,
     decode_cardano_disk_block,
 )
+from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec
 from vibe.tools.oracle import ledger
 
 pytestmark = pytest.mark.oracle
@@ -146,9 +153,12 @@ def test_block_integrity_agrees_with_haskell(oracle: ledger.SubprocessLedgerOrac
         theirs = {"matches_header": ans["matches_header"], "integrity": ans["integrity"]}
         if ours != theirs:
             wrong.append((name, ours, theirs))
-        storage = cardano_check_integrity(spkp)(decode_cardano_disk_block(request))
-        if storage is not ans["integrity"]:
-            storage_wrong.append((name, storage, ans["integrity"]))
+        storage = node_check_integrity(
+            CardanoStorageConfig(spkp), HardForkVolatileCodec().decode_disk(request)
+        )
+        adapter = cardano_check_integrity(spkp)(decode_cardano_disk_block(request))
+        if not (storage is adapter is ans["integrity"]):
+            storage_wrong.append((name, storage, adapter, ans["integrity"]))
         swapped_false += name.endswith("/swapped") and not theirs["matches_header"]
     assert not wrong, wrong[:5]
     assert not storage_wrong, storage_wrong[:5]

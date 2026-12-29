@@ -1,0 +1,14 @@
+{
+  "target": "cardano-node 11.2.4",
+  "image": "vibe-node/haskell-oracle:11.2.4",
+  "image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "handshake": "NodeToClientV_23",
+  "network_magic": 42,
+  "socket": "haskell-node-1 of a two-node devnet (devnet-run)",
+  "driver": "infra/ledger-oracle/scripts/n2c_bad_prefix.py HALF=haskell SERVICE=haskell-node-1",
+  "battery": "infra/devnet/batteries/n1.toml step 03 bad-prefix-haskell",
+  "driver_commit": "a242c5e2677677b5ece33931c177598dbd035c23",
+  "captured_utc": "2026-12-29T02:37:23.677Z",
+  "cases": 16,
+  "differs_from_documented": []
+}

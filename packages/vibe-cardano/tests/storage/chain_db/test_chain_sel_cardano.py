@@ -118,7 +118,7 @@ from vibe.cardano.ledger.core.base_types import (
     PositiveUnitInterval,
     mk_active_slot_coeff,
 )
-from vibe.cardano.ledger.core.keys import hash_key
+from vibe.cardano.ledger.core.keys import VKey, hash_key
 from vibe.cardano.network.anchored_fragment import AnchoredFragment, anchor_from_block
 from vibe.cardano.network.block import ChainHash
 from vibe.cardano.network.blockfetch.consensus_interface import (
@@ -742,6 +742,110 @@ def test_six_slots_apart_with_a_higher_vrf_the_tip_stays_before_and_after_a_rest
     assert db.tip_hash() == a.get_header_fields().hash
     chain = db.restart()
     assert chain[-1] == a.get_header_fields().hash
+
+
+# ---------------------------------------------------------------------------
+# M7.0.14 condition 1: the tie cases of the power-loss run's regression boot
+# ---------------------------------------------------------------------------
+#
+# The regression boot (``open_chain_db`` over the M7.0.14 evidence database, in
+# scratch) selected the lower-VRF block of two same-slot blocks of different
+# issuers at block 744 and kept the longer branch. These are the committed
+# cases of that tie logic: ``comparePraos`` (Praos/Common.hs:125-166: the VRF
+# compares under ``Down``, so the lower output wins; ``issueNo`` only for one
+# issuer in one slot) as ``initialChainSelection`` (CS:115-180, ``curChain =
+# Empty`` at the ImmutableDB tip) and ``chainSelectionForBlock`` use it.
+
+
+def _issuer(b: _Block, byte: int) -> _Block:
+    return _with_body(b, issuer_vk=VKey(bytes([byte]) * 32))
+
+
+def _vrf(b: _Block, output: bytes) -> _Block:
+    return _with_body(b, vrf_res=replace(b.raw.body.vrf_res, output=output))
+
+
+def _hash(b: _Block) -> bytes:
+    return b.get_header_fields().hash  # type: ignore[no-any-return]
+
+
+def _restart_over(db: CardanoChainDb, blocks: list[_Block]) -> list[bytes]:
+    """``blocks`` in the VolatileDB as a crash left them (never selected), then a restart."""
+    db.seed_prev_applied(blocks)
+    for b in blocks:
+        db.vol.put_block(b)
+    return db.restart()
+
+
+@pytest.mark.parametrize("order", ["low-first", "high-first"])
+def test_same_slot_siblings_of_two_issuers_on_an_empty_chain_the_lower_vrf_wins(
+    order: str,
+) -> None:
+    """Two blocks in one slot after the ImmutableDB tip, of different issuers: the
+    selection was empty, the candidates are one block each; equal length, no
+    ``issueNo`` (two issuers), so the lower VRF output is selected, in either order.
+    """
+    db, volatile = _open(n_volatile=5)
+    first = volatile[0]
+    low = _vrf(_issuer(first, 0x11), bytes(64))
+    high = _vrf(_issuer(first, 0x22), b"\xff" * 64)
+    assert low.get_header_fields().slot == high.get_header_fields().slot
+    assert low.raw.body.issuer_vk != high.raw.body.issuer_vk
+    sv_low, sv_high = (
+        cs.select_view(None, low.get_header()),
+        cs.select_view(None, high.get_header()),
+    )
+    assert cs.compare_select_views(sv_low, sv_high) == 1
+    pair = [low, high] if order == "low-first" else [high, low]
+    assert _restart_over(db, pair) == [_hash(low)]
+
+
+def test_a_five_block_branch_beats_a_single_sibling_that_sorts_first() -> None:
+    """The longer chain wins whatever the tiebreak: a one-block sibling of the
+    branch's first block, with the lowest VRF and a hash below the branch's,
+    loses to the five-block branch (``compareChainDiffs``: length first).
+    """
+    db, volatile = _open(n_volatile=5)
+    first = volatile[0]
+    sibling = next(
+        b
+        for b in (_vrf(_issuer(first, i), bytes(64)) for i in range(1, 256))
+        if _hash(b) < _hash(first)
+    )
+    chain = _restart_over(db, [sibling, *volatile])
+    assert chain == [_hash(b) for b in volatile]
+    assert _hash(sibling) not in chain
+
+
+def test_tips_more_than_five_slots_apart_the_current_chain_stays_on_a_switch() -> None:
+    """A two-block fork off the selected chain whose tip is 7 slots after the
+    selected tip, with the lowest VRF: Conway's ``RestrictedVRFTiebreaker 5``
+    does not compare the VRFs (``vrfArmed`` is false, so ``comparePraos`` answers
+    ``ShouldNotSwitch EQ``, Praos/Common.hs:125-150, 159-162), so
+    ``chainSelectionForBlock`` keeps the current chain (no switch, no
+    extension traced).
+    """
+    db, volatile = _open(n_volatile=5)
+    base, a1, a2 = volatile[-3], volatile[-2], volatile[-1]
+    b1 = _issuer(a1, 0x33)
+    b2 = _with_body(
+        a2,
+        prev_hash=_hash(b1),
+        slot_no=a2.raw.body.slot_no + 7,
+        issuer_vk=VKey(b"\x44" * 32),
+        vrf_res=replace(a2.raw.body.vrf_res, output=bytes(64)),
+    )
+    assert b1.get_header_fields().block_no == a1.get_header_fields().block_no
+    assert b2.get_header_fields().block_no == a2.get_header_fields().block_no
+    assert _hash(base) == a1.raw.body.prev_hash
+    db.seed_prev_applied([b1, b2])
+    _run(db, volatile)
+    n0 = len(db.trace)
+    _run(db, [b1, b2])
+    events = db.events(n0)
+    assert not [e for e in events if isinstance(e, (SwitchedToAFork, AddedToCurrentChain))]
+    assert db.tip_hash() == _hash(a2)
+    assert db.chain_hashes() == [_hash(b) for b in volatile]
 
 
 def test_the_select_view_is_the_headers() -> None:

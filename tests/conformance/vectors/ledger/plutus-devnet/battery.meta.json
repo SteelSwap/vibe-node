@@ -1,0 +1,19 @@
+{
+  "devnet": {
+    "commit": "da1ba95a42a01d15f406a61dc0c932786e36877d",
+    "devnet_init_image_id": "sha256:f699a2c105b8de77eb0788446536c65252250e1c5037773466cacab6254b265b",
+    "haskell_oracle_image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+    "profile": "conway",
+    "script": "infra/devnet/scripts/plutus_battery.sh"
+  },
+  "outcomes": {
+    "MsgAcceptTx": 11,
+    "MsgRejectTx": 26
+  },
+  "regenerate": [
+    "infra/devnet/devnet-run --purpose '5.10 Plutus devnet battery' --duration 30m --profile conway --ref da1ba95a42a01d15f406a61dc0c932786e36877d -- infra/devnet/scripts/plutus_battery.sh 2>&1 | tee <scratch>/run.console (a scratch directory outside the repository: the raw console names the host)",
+    "cd packages/vibe-cardano && uv run python -m tests.plutus.ledger.plutus_devnet freeze <scratch>/run.console",
+    "run the privacy check on battery.jsonl and battery.meta.json before committing"
+  ],
+  "what": "the 5.10 live Plutus battery (VNODE-571): haskell-node-1's answers, raw N2C"
+}

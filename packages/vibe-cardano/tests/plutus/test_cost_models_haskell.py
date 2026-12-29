@@ -313,7 +313,22 @@ def test_language_not_available_before_its_protocol_version() -> None:
 # --- devnet -------------------------------------------------------------------------
 
 
-@pytest.mark.devnet
+@pytest.mark.unit
 def test_devnet_script_data_hash_agrees_with_haskell() -> None:
-    """A Plutus tx accepted by the devnet's Haskell nodes has the integrity hash vibe computes."""
-    raise NotImplementedError("held: the live devnet battery (M7.0.6 with M7.5.10)")
+    """A Plutus tx accepted by the devnet's Haskell nodes has the integrity hash vibe computes.
+
+    On M7.5.10's live battery (the frozen run, or a new ``plutus_battery.sh``
+    console named by ``VIBE_DEVNET_PLUTUS_CONSOLE``): ``cardano-cli`` wrote body
+    key 11 of every transaction and ``haskell-node-1`` accepted some of them.
+    Through the 11.2.4 oracle, ``tests/plutus/ledger/test_phase2_haskell.py``
+    already shows the same hash.
+    """
+    from .ledger import plutus_devnet as P
+
+    run = P.live_run()
+    assert P.run_problems(run) == []
+    pparams = run.pparams()
+    accepted = [r for r in run.cases if r.get("outcome") == "MsgAcceptTx"]
+    assert accepted
+    for r in accepted:
+        assert P.script_data_hash_agrees(bytes.fromhex(r["cbor"]), pparams), r["label"]

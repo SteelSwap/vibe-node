@@ -139,7 +139,7 @@ FILE_CLASSES: dict = {
             "write",
             "/db/ledger",
             "LedgerDB snapshot: ledger/<slot>/ (LedgerDB/Snapshots.hs, V2 writeSnapshot)",
-            "ledger-snapshots/*.arrow (the legacy snapshot until M7.6.x)",
+            "ledger/<slot>/ (the same LedgerDB snapshots since the M7.6.9d cutover)",
         ),
         FileClass("timed", "", "", "no target: cut at the scheduled time", "the same"),
     )
@@ -221,8 +221,7 @@ _CENSUS = [
     ("immutable-primary", re.compile(r"^immutable/(\d+\.primary|primary/.*)$")),
     ("immutable-secondary", re.compile(r"^immutable/(\d+\.secondary|secondary/.*)$")),
     ("volatile-block", re.compile(r"^volatile/blocks-\d+\.dat$")),
-    ("ledger-snapshot", re.compile(r"^(ledger|ledger-snapshots)/")),
-    ("praos-cache", re.compile(r"^praos_state\.cache\.json")),
+    ("ledger-snapshot", re.compile(r"^ledger/")),
 ]
 
 

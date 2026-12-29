@@ -1,6 +1,6 @@
 # VNODE-416 Phase 2B — SNAP rotation + cred_stakes replay
 
-**Status:** in-progress
+**Status:** ~~in-progress~~ superseded. The M7.6.9d ChainDB cutover deleted what this page describes: the `cred_stakes` replay (`sync/replay.py`), the node kernel's stake journal (`node/kernel.py`, `consensus/journal.py`) and their tests (`tests/integration/test_replay_synthetic.py`, `tests/perf/bench_replay.py`). Stake, delegation and the snapshot ring are now the LedgerDB's `ExtLedgerState`, rolled back with the ledger states and rebuilt on start by `initialize`. The page is kept as the record of the design.
 **Branch:** `m6.10-stake-recompute`
 **Sibling docs:** [`docs/specs/gap-analysis.md`](../gap-analysis.md),
 [`docs/specs/gaps/block_production.md`](block_production.md)

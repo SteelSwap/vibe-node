@@ -18,7 +18,9 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ORDER = ("hot_types", "value_types", "small_maps", "disk_maps", "component_baseline")
+#: ``component_baseline`` measures the pre-rework node and runs only at a commit
+#: before the M7.6.9d ChainDB cutover (it imports the deleted legacy LedgerDB).
+ORDER = ("hot_types", "value_types", "small_maps", "disk_maps")
 
 
 def main() -> int:

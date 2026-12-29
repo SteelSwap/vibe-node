@@ -30,7 +30,8 @@ from typing import Any
 
 import pytest
 
-from vibe.cardano.network.block import ORIGIN, Tip
+from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, AnchoredFragment
+from vibe.cardano.network.block import ORIGIN
 from vibe.cardano.network.chainsync import (
     MsgIntersectNotFound,
     decode_server_message,
@@ -54,8 +55,6 @@ BF = BLOCK_FETCH_MINI_PROTOCOL_NUM
 TS = TX_SUBMISSION_MINI_PROTOCOL_NUM
 KA = KEEP_ALIVE_MINI_PROTOCOL_NUM
 
-_TIP = Tip(point=ORIGIN, block_number=0)
-
 #: Test-scale ``ChainSyncIdleTimeout`` (Haskell's is 3373 s,
 #: Diffusion/Configuration.hs:80-81).
 _IDLE = 0.05
@@ -75,26 +74,36 @@ class _Bearer:
 
 
 class _Follower:
-    def __init__(self, fid: int) -> None:
-        self.id = fid
+    """A header follower that finds no intersection (``followerForward`` gives ``Nothing``)."""
 
-    async def find_intersect(self, points: list[Any]) -> tuple[None, Tip]:
-        return None, _TIP
+    def __init__(self, db: _ChainDB, fid: int) -> None:
+        self.db, self.id = db, fid
+
+    async def follower_forward(self, points: list[Any]) -> None:
+        return None
+
+    async def follower_close(self) -> None:
+        self.db.closed.append(self.id)
 
 
 class _ChainDB:
-    """Only what the chain-sync responder uses: one follower per run."""
+    """Only what the chain-sync responder uses: the current chain and one follower per run.
+
+    The ported ChainDB API (``newFollower``, ``getCurrentChain``):
+    ``aChainSyncServer`` opens the follower inside the run
+    (NodeToNode.hs:858-883) and closes it however the run ends.
+    """
 
     def __init__(self) -> None:
         self.opened: list[int] = []
         self.closed: list[int] = []
 
-    def new_follower(self) -> _Follower:
-        self.opened.append(len(self.opened))
-        return _Follower(self.opened[-1])
+    def get_current_chain(self) -> AnchoredFragment[Any]:
+        return AnchoredFragment.empty(ANCHOR_GENESIS)
 
-    def close_follower(self, fid: int) -> None:
-        self.closed.append(fid)
+    async def new_follower(self, _registry: Any, _chain_type: Any, _component: Any) -> _Follower:
+        self.opened.append(len(self.opened))
+        return _Follower(self, self.opened[-1])
 
 
 class _KaLimits:

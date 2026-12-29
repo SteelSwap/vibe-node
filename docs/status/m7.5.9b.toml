@@ -1,0 +1,18 @@
+module = "m7.5.9b"
+vnode = "VNODE-564"
+pr = [280, 301]
+state = "verified"
+closes = ["PLU-11", "PLU-12"]
+summary = "Conway's Plutus translation, ported from cardano-ledger 8af7a3a9 (Cardano.Ledger.Conway.TxInfo) over the uplc fork's PlutusLedgerApi.V3 types: the V3 TxInfo, ScriptInfo and the single-argument ScriptContext, the V1/V2 translation under Conway with its ConwayContextError rejections, the PV 11 reference-input disjointness rule and the governance translation (ledger/eras/conway/tx_info.py, tx_info_v3.py). Checked against Haskell: all 100 Conway translations.cbor instances (26 V3 here, 74 V1/V2 with 5.9a) give tiResult's toData bytes from the pinned 11.2.4 oracle; the ContextErrors through applyTx on derived snapshots (tests/conformance/vectors/ledger/context_error/); and, in devnet window 1 (2026-12-28), the live V3 reject battery (v3_reject_battery.sh at 49703f07, cardano-cli transactions to haskell-node-1 as raw N2C, frozen in tests/conformance/vectors/ledger/v3_reject/): a V2 mint with a DRep vote is VotingProceduresFieldNotSupported, a PV 11 V3 spend whose input is also a reference input is ReferenceInputsNotDisjointFromInputs while its V2 twin is accepted, a V1 mint with an inline-datum reference input is InlineDatumsNotSupported, a V1 mint with a plain reference input is accepted, and an always-failing V3 script with is_valid true is a PlutusFailure whose base64 PlutusWithContext is vibe's byte for byte, its ScriptContext Data included; vibe gives the same verdict and constructor on all six. The V2 vote case runs at PV 10: guardConwayFeaturesForPlutusV1V2 (Conway/TxInfo.hs:383-405) does not depend on the protocol version. Verified: the card's V1 case expects ReferenceInputsNotSupported, which is Babbage's rule only (Babbage/TxInfo.hs:369); Conway's V1 toPlutusTxInfo runs transTxInInfoV1 on the reference inputs and leaves them out of the TxInfo (Conway/TxInfo.hs:420-454), so the battery splits the case in two (plain: accepted; inline datum: InlineDatumsNotSupported), as the coordinator decided on 2026-12-27 (milestones.md held-off row), and both halves are now live Haskell answers."
+
+[[evidence]]
+label = "all 26 Conway PlutusV3 translations.cbor instances equal tiResult (pinned 11.2.4 oracle)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/ledger/test_txinfo_v3.py"
+
+[[evidence]]
+label = "live devnet V3 reject battery: six cardano-cli transactions to haskell-node-1, frozen; same verdict and ConwayContextError constructor, and the PlutusWithContext debug blob byte for byte"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/ledger/test_v3_reject_battery.py"
+
+[[evidence]]
+label = "the frozen V3 reject run: commit 49703f07, pinned oracle and devnet-init images"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/ledger/v3_reject/meta.json"
