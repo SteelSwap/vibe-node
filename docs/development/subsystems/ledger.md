@@ -2326,10 +2326,14 @@ Ours runs inside each flush's transaction: `StateStore.flush` calls
 harnesses do. So whether this commit would sit on block adoption is for the store's
 wiring to decide.
 
-**Follow-up, for the owner of M7.4.4:** move the reap out of the flush into a
+**The follow-up (VNODE-780, ruled 2026-12-29):** move the reap out of the flush into a
 background linked thread, as Haskell's `ledgerDbTaskWatcher` does, so that a tip
 commit pays only its map writes and `fdatasync`. Keep the fold off any thread that
-must commit a tip. The gate figures above say the reap is three quarters of a tip
+must commit a tip. It lands before any node code commits through the SQLite backend.
+Its acceptance measures the commit p99 with a fold running at the same time, and re-runs
+the no-reap and reap-pending gates at host load at most 1 with the code as wired.
+**The gate depends on host load:** every failure came at host load 1.3-4.0. The memory
+and timing soaks run beside a Haskell node, so they must take this into account. The gate figures above say the reap is three quarters of a tip
 flush, and the fold figures say a commit that shares the device with a fold can wait
 20 s.
 
