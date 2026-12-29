@@ -123,6 +123,11 @@ raises = ["AssertionError"]
 match = "^body_swap/"
 note = "a block carrying another block's non-empty body (same header, same hash) extending the tip: vibe's legacy ChainDB adopts it; Haskell rejects it (LEDGERS, then InvalidBodyHashBBODY) and then ignores the genuine block of that hash. The same class as invalid_first (validateCandidate and the invalid set, m7.6.6); the block differential's ledger sink gives Haskell's verdict on every body swap (test_block_differential.py::test_ledger_sink_verdicts[devnet-live-chain-body_swap]) (M7.0.11c)"
 
+# --- m7.0.15 conformance CI gate (tests/conformance/test_evidence_gate.py): frozen
+# evidence that names no pinned Haskell build, and the one EVID-11 check still present.
+# Not verdict-changing: the data is Haskell's, its producer is not pinned. The owner
+# re-freezes or records the pin and deletes the entry.
+
 [[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/ledger/state_query/query.meta.json]"
 finding = "EVID-4"
