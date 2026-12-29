@@ -1,4 +1,10 @@
-"""Byron spec-gap tests — Lovelace arithmetic, delegation, slotting, update proposals.
+"""Byron spec-gap tests — Lovelace arithmetic, delegation, update proposals.
+
+The Byron slotting round trips moved with the deleted ``slot_arithmetic``
+module (M7.3.17b): slot, epoch and wall-clock conversions are the hard fork
+``Summary``'s, checked against Haskell's ``History.Qry`` answers in
+tests/conformance/consensus/test_hfc_history_replay.py and
+test_hard_fork_time_vectors.py.
 
 These tests cover spec-defined behaviors not yet exercised by the existing
 Byron type and rule tests. Each test maps to a specific gap identified in
@@ -10,7 +16,6 @@ Spec references:
     - Byron ledger formal spec, Section 12 (Update proposals)
     - ``cardano-ledger/byron/ledger/impl/src/Cardano/Chain/Common/Lovelace.hs``
     - ``cardano-ledger/byron/ledger/impl/src/Cardano/Chain/Delegation/Certificate.hs``
-    - ``cardano-ledger/byron/ledger/impl/src/Cardano/Chain/Slotting/SlotNumber.hs``
     - ``cardano-ledger/byron/ledger/impl/src/Cardano/Chain/Update/ApplicationName.hs``
     - ``cardano-ledger/byron/ledger/impl/src/Cardano/Chain/Update/SoftwareVersion.hs``
 """
@@ -20,15 +25,6 @@ from __future__ import annotations
 import hashlib
 
 import pytest
-
-from vibe.cardano.consensus.slot_arithmetic import (
-    BYRON_CONFIG,
-    BYRON_EPOCH_LENGTH,
-    epoch_to_first_slot,
-    slot_to_epoch,
-    slot_to_wall_clock,
-    wall_clock_to_slot,
-)
 
 # ---------------------------------------------------------------------------
 # Constants from the Byron spec / Haskell implementation
@@ -250,57 +246,6 @@ class TestByronDelegationCertificate:
 
         with pytest.raises(BadSignatureError):
             wrong_vk.verify(signed.message, signed.signature)
-
-
-# ---------------------------------------------------------------------------
-# Byron slotting roundtrip
-# ---------------------------------------------------------------------------
-
-
-class TestByronSlottingRoundtrip:
-    """Byron slotting roundtrip — fromSlotNumber(toSlotNumber(x)) == x.
-
-    Haskell ref: ``Cardano.Chain.Slotting.SlotNumber``
-        - toSlotNumber: (epoch, local_slot) -> absolute_slot
-        - fromSlotNumber: absolute_slot -> (epoch, local_slot)
-
-    Uses our slot_arithmetic module which provides the same operations.
-    """
-
-    def test_roundtrip_slot_zero(self) -> None:
-        """Slot 0 is in epoch 0, local slot 0."""
-        epoch = slot_to_epoch(0, BYRON_CONFIG)
-        first_slot = epoch_to_first_slot(epoch, BYRON_CONFIG)
-        assert first_slot == 0
-        assert epoch == 0
-
-    def test_roundtrip_first_slot_of_epoch_1(self) -> None:
-        """First slot of epoch 1 roundtrips correctly."""
-        slot = BYRON_EPOCH_LENGTH  # First slot of epoch 1
-        epoch = slot_to_epoch(slot, BYRON_CONFIG)
-        assert epoch == 1
-        first = epoch_to_first_slot(epoch, BYRON_CONFIG)
-        assert first == slot
-
-    def test_roundtrip_arbitrary_slots(self) -> None:
-        """Arbitrary slots roundtrip through epoch/local-slot decomposition."""
-        for slot in [0, 1, 100, 21599, 21600, 21601, 43200, 100_000]:
-            epoch = slot_to_epoch(slot, BYRON_CONFIG)
-            first = epoch_to_first_slot(epoch, BYRON_CONFIG)
-            local = slot - first
-            reconstructed = first + local
-            assert reconstructed == slot, (
-                f"Roundtrip failed for slot {slot}: epoch={epoch}, first={first}, local={local}"
-            )
-
-    def test_wall_clock_roundtrip(self) -> None:
-        """Slot -> wall_clock -> slot roundtrips for Byron slots."""
-        for slot in [0, 1, 100, 21599, 21600]:
-            wall = slot_to_wall_clock(slot, BYRON_CONFIG)
-            recovered = wall_clock_to_slot(wall, BYRON_CONFIG)
-            assert recovered == slot, (
-                f"Wall-clock roundtrip failed: slot={slot}, recovered={recovered}"
-            )
 
 
 # ---------------------------------------------------------------------------
