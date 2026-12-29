@@ -11,6 +11,10 @@ Each entry is organized by phase, with specific module and work item details.
 - **[2026-12-29 — A waited-for thread is gone from the registry](2026-12-29-m7-8-11b-ltm-acquire-cancel.md)** (M7.8.11b)
     - `count_resources()` ports `countResources`; the CI-flaky LocalTxMonitor acquire test counts resources instead of OS threads
     - The thread bridge hands over the outcome only after the thread has unregistered, as `waitThread` sees it
+- **[2026-12-29 — Haskell's open and Haskell's stream, judged apart](2026-12-29-m7-2-2b-db-analyser-older-chunk-cases.md)** (M7.2.2b)
+    - Haskell's tip comes from a db-analyser run with no analysis (`OnlyValidation`), which opens and repairs but streams nothing
+    - Under `minimum-block-validation` a damaged chunk 0 fails Haskell's stream, not its open; vibe opens and fails its stream the same way
+    - Every case runs and is judged; 116 of 116 case-policy pairs agree with db-analyser 11.2.4
 - **[2026-12-28 — The refused lock attempt exits, as the node does](2026-12-28-m7-2-8b-lock-test-child-process.md)** (M7.2.8b)
 - **[2026-12-28 — The integrity check answers only for decoder errors](2026-12-28-m7-2-7c-review-nits.md)** (M7.2.7c, VNODE-480)
     - `node_check_integrity` answers `False` only for a `DecoderError`; other exceptions propagate; the envelope decode is guarded too

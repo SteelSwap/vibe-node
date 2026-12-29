@@ -39,16 +39,18 @@ available.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from vibe.cardano.storage.immutable_db.api import (
     BlockComponent,
+    IteratorExhausted,
     iterator_to_list,
     stream_all,
-    tuple_component,
 )
 from vibe.cardano.storage.immutable_db.chunks import ChunkInfo
 from vibe.cardano.storage.immutable_db.impl import ImmutableDBImpl
@@ -84,20 +86,113 @@ def render(row: Row) -> str:
     return f"BlockNo {block_no}\tSlotNo {slot}\t{h}"
 
 
-_HEADER_AND_HASH = tuple_component(BlockComponent.GET_HEADER, BlockComponent.GET_HASH)
+def _row(header: Any) -> Row:
+    """``BlockSlotEvent (blockNo hdr) (blockSlot hdr) (headerHash hdr)``
+    (Analysis.hs:326-329): all three from the decoded header, so the hash is
+    the header's own (Blake2b-256 of its bytes), not its secondary entry's.
+    The two differ only on a header whose bytes were changed in a chunk the
+    open did not validate.
+    """
+    fields = header.get_header_fields()
+    return (fields.block_no, fields.slot, fields.hash.hex())
 
 
 def our_rows(db: Any) -> list[Row]:
-    """Our rows: ``stream_all`` over the DB with ``GET_HEADER`` and
-    ``GET_HASH``, as ``showSlotBlockNo`` does with ``processAll_ db registry
-    GetHeader``; block number and slot come from the decoded header's
-    ``get_header_fields()`` (``blockNo``/``blockSlot`` of ``HasHeader``).
+    """Our rows: ``stream_all`` over the DB with ``GET_HEADER``, as
+    ``showSlotBlockNo`` does with ``processAll_ db registry GetHeader``
+    (Analysis.hs:321-329); block number, slot and hash come from the decoded
+    header's ``get_header_fields()`` (``HasHeader``). Raises what the stream
+    raises; :func:`our_stream` records it instead.
+    """
+    return [_row(h) for h in iterator_to_list(stream_all(db, BlockComponent.GET_HEADER))]
+
+
+@dataclass(frozen=True)
+class StreamError:
+    """How a stream from genesis failed, in the terms both sides can show:
+    the ``UnexpectedFailure`` constructor (``kind``, e.g. ``FileSystemError``,
+    ``ChecksumMismatchError``; API.hs:394-424), the file it names, and for a
+    ``FileSystemError`` the ``fsErrorType`` and ``fsErrorString``
+    (fs-api ``FsError``). Any other exception keeps its constructor or type
+    name as ``kind``, so it never compares equal to a known failure.
+    """
+
+    kind: str
+    file: str | None = None
+    fs_error_type: str | None = None
+    fs_error_string: str | None = None
+
+    def __str__(self) -> str:
+        parts = [self.kind]
+        if self.fs_error_type is not None:
+            parts.append(self.fs_error_type)
+        if self.file is not None:
+            parts.append(self.file)
+        if self.fs_error_string is not None:
+            parts.append(repr(self.fs_error_string))
+        return " ".join(parts)
+
+
+@dataclass(frozen=True)
+class StreamOutcome:
+    """What ``--show-slot-block-no`` streams from genesis: the rows before
+    the failure, and the failure (``None`` when it reached the tip).
+    """
+
+    rows: tuple[Row, ...]
+    error: StreamError | None
+
+    def __str__(self) -> str:
+        end = "reached the tip" if self.error is None else f"failed: {self.error}"
+        return f"{len(self.rows)} rows, {end}"
+
+
+_DB_FILE = re.compile(r"\d{5}\.(?:chunk|primary|secondary)")
+
+
+def _file_name(path: object) -> str | None:
+    """The DB file a path names: an ``FsPath``/``FsErrorPath`` or a string."""
+    inner = getattr(path, "fs_path", path)
+    parts = getattr(inner, "fs_path_to_list", None)
+    if parts:
+        return str(parts[-1])
+    m = _DB_FILE.search(str(path))
+    return m.group(0) if m else None
+
+
+def stream_error_of(e: BaseException) -> StreamError:
+    """Our exception as a :class:`StreamError`."""
+    from vibe.cardano.storage.fs.api import FsError
+    from vibe.cardano.storage.immutable_db.api import FileSystemError
+
+    if isinstance(e, FileSystemError) and isinstance(e.fs_error, FsError):
+        fe = e.fs_error
+        return StreamError(
+            "FileSystemError",
+            _file_name(fe.fs_error_path),
+            fe.fs_error_type.value,
+            fe.fs_error_string,
+        )
+    return StreamError(type(e).__name__, _file_name(getattr(e, "path", None)))
+
+
+def our_stream(db: Any) -> StreamOutcome:
+    """:func:`our_rows`, stopping at the first exception the stream raises
+    (opening it or stepping it) and recording it, as db-analyser's
+    ``processAllUntil`` dies on it (Analysis.hs:1048-1068).
     """
     rows: list[Row] = []
-    for header, h in iterator_to_list(stream_all(db, _HEADER_AND_HASH)):
-        fields = header.get_header_fields()
-        rows.append((fields.block_no, fields.slot, h.hex()))
-    return rows
+    try:
+        it = stream_all(db, BlockComponent.GET_HEADER)
+        try:
+            while not isinstance(step := it.next(), IteratorExhausted):
+                rows.append(_row(step.value))
+        finally:
+            with contextlib.suppress(Exception):
+                it.close()
+    except Exception as e:  # noqa: BLE001 - every failure is recorded and compared
+        return StreamOutcome(tuple(rows), stream_error_of(e))
+    return StreamOutcome(tuple(rows), None)
 
 
 def compare(expected: list[Row], ours: list[Row]) -> list[str]:
@@ -177,6 +272,89 @@ def db_analyser_open(
         str(db_root), str(config), "--show-slot-block-no", "--db-validation", validation
     )
     return parse_immutable_tip(out.stdout), parse_show_slot_block_no(out.stdout + out.trace)
+
+
+def _validation(validate_all: bool) -> str:
+    return "validate-all-blocks" if validate_all else "minimum-block-validation"
+
+
+def db_analyser_tip(
+    toolbox: Any, db_root: Path, config: Path, validate_all: bool
+) -> tuple[int, str] | None:
+    """The tip ``validateAndReopen`` leaves, without streaming a block.
+
+    With no analysis flag the analysis is ``OnlyValidation``
+    (``pure OnlyValidation``, Parsers.hs:180), which starts from
+    ``GenesisPoint`` and does nothing (Analysis.hs:121; Run.hs:236-240), so
+    db-analyser only opens the ImmutableDB, repairing it in place, and prints
+    ``ImmutableDB tip:`` (Run.hs:263-264). ``--db-validation`` must be given:
+    without it ``OnlyValidation`` forces ``ensureValidateAll``
+    (``maybeValidateAll``, Run.hs:295-299). Confirmed on the 11.2.4 image: the
+    trace is ``Started OnlyValidation``, ``Done``, and the open of a DB whose
+    chunk 0 is emptied succeeds under ``minimum-block-validation``.
+    """
+    out = toolbox.db_analyser(
+        str(db_root), str(config), "--db-validation", _validation(validate_all)
+    )
+    return parse_immutable_tip(out.stdout)
+
+
+_UNCAUGHT = re.compile(r"^db-analyser: (.*)", re.MULTILINE | re.DOTALL)
+_CONSTRUCTOR = re.compile(r"^(?:UnexpectedFailure|ApiMisuse) \((\w+)")
+_FS_TYPE = re.compile(r"fsErrorType = (\w+)")
+_FS_PATH = re.compile(r"fsErrorPath = ([^,}]+)")
+_FS_STRING = re.compile(r'fsErrorString = "((?:[^"\\]|\\.)*)"')
+
+
+def parse_stream_failure(stderr: str) -> StreamError | None:
+    """The exception db-analyser died with, from GHC's ``db-analyser: <show
+    exception>`` on stderr, or ``None`` without one. ``kind`` is the
+    ``UnexpectedFailure``/``ApiMisuse`` constructor (API.hs:370-424), else
+    the first word shown; the file is the DB file the text names.
+    """
+    m = _UNCAUGHT.search(stderr)
+    if m is None:
+        return None
+    text = m.group(1)
+    c = _CONSTRUCTOR.match(text)
+    kind = c.group(1) if c else text.split(maxsplit=1)[0] if text.strip() else "?"
+    if kind == "FileSystemError":
+        fs_type, fs_path, fs_string = (
+            _FS_TYPE.search(text),
+            _FS_PATH.search(text),
+            _FS_STRING.search(text),
+        )
+        return StreamError(
+            kind,
+            _file_name(fs_path.group(1)) if fs_path else None,
+            fs_type.group(1) if fs_type else None,
+            fs_string.group(1) if fs_string else None,
+        )
+    return StreamError(kind, _file_name(text))
+
+
+def db_analyser_stream(
+    toolbox: Any, db_root: Path, config: Path, validate_all: bool
+) -> StreamOutcome:
+    """Run ``db-analyser --show-slot-block-no``: it opens (and repairs) the
+    ImmutableDB as :func:`db_analyser_tip` does, then streams every header
+    from genesis (Analysis.hs:321-329). Under ``minimum-block-validation``
+    the chunks before the most recent valid one are not read on open, so a
+    damaged older chunk fails the stream, not the open: e.g. an emptied
+    chunk 0 dies on the first header with ``UnexpectedFailure
+    (FileSystemError (FsError {fsErrorType = FsReachedEOF, ...}))`` from
+    ``hGetExactlyAt`` in ``readHeader`` (Iterator.hs:692-704, the call at
+    :698). Returns the rows before the failure and the failure.
+    """
+    from vibe.tools.oracle.toolbox import ToolboxError
+
+    argv = ("--show-slot-block-no", "--db-validation", _validation(validate_all))
+    try:
+        out = toolbox.db_analyser(str(db_root), str(config), *argv)
+    except ToolboxError as e:
+        error = parse_stream_failure(e.stderr) or StreamError(f"exit {e.returncode}")
+        return StreamOutcome(tuple(parse_show_slot_block_no(e.stdout + e.stderr)), error)
+    return StreamOutcome(tuple(parse_show_slot_block_no(out.stdout + out.trace)), None)
 
 
 def main(argv: list[str] | None = None) -> int:
