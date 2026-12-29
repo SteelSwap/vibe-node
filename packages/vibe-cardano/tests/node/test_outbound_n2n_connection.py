@@ -1,332 +1,305 @@
-"""An outbound N2N connection: its negotiated protocol set, and two live stalls.
+"""An outbound N2N connection of the static-peer connector, over real sockets.
 
 Haskell (ouroboros-network f4bf3dd0 unless noted):
 
 * the connection handler builds the mux after the handshake from the
-  negotiated bundle (``framework/lib/Ouroboros/Network/ConnectionHandler.hs:
+  negotiated bundle (``ouroboros-network/framework/lib/Ouroboros/Network/ConnectionHandler.hs:
   380-385``): ``nodeToNodeProtocols`` with peer sharing only when it was agreed
   (``cardano-diffusion/lib/Cardano/Network/NodeToNode.hs:325-333``), each
-  direction with its budget (``framework/lib/Ouroboros/Network/Mux.hs:304-327``);
-* LIVE-1: ``MsgNoBlocks`` runs ``rejectedFetchBatch``, which takes the range out
-  of the peer's in-flight set so the decision asks for it again
-  (``lib/Ouroboros/Network/BlockFetch/Client.hs:210-215``,
-  ``BlockFetch/ClientState.hs:658-694``);
-* LIVE-10: ``MsgBlock`` is decoded with the block decoder in ``BFStreaming``
-  (``protocols/lib/Ouroboros/Network/Protocol/BlockFetch/Codec.hs:122-123``);
-  a failure is the driver's ``DecoderFailure`` (``framework/lib/Ouroboros/
-  Network/Driver/Limits.hs:139``), which ends the client and the connection
-  (network-mux ``Mux.hs:607-621``), and the dead client's in-flight state is
-  dropped (``BlockFetch/ClientRegistry.hs:155-201``).
+  direction with its budget (``blockFetchProtocolLimits`` and the others,
+  ``Cardano/Network/NodeToNode.hs:357-539``; the block-fetch initiator's
+  23,083,962 bytes);
+* the ``ConnectionId`` is the socket's local and remote address
+  (``ouroboros-network/framework/lib/Ouroboros/Network/ConnectionId.hs:22-46``);
+* a mini-protocol that throws fails the mux and so the whole connection
+  (the mux's ``monitor``, ``network-mux/src/Network/Mux.hs:490-621``), a
+  responder's exception included;
+* ``mkPunishThisThread`` throws ``PeerSentAnInvalidBlockException`` to the
+  fetch client's thread (ouroboros-consensus
+  ``Ouroboros/Consensus/Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:49-53``):
+  that ends the client's connection only, a ``ShutdownPeer`` of the rethrow
+  policy, and the governor connects again later.
 
-The remote here is a vibe responder speaking the wire protocol. The block
-vectors are the vendored ouroboros-consensus goldens.
+The remote is a responder speaking the wire protocol: the handshake on the
+bearer, then a duplex mux with the node-to-node bundle.
 """
 
 from __future__ import annotations
 
 import asyncio
-import io
-from collections.abc import AsyncIterator, Awaitable, Callable
-from pathlib import Path
+import logging
+import random
+import time
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any
 
-import cbor2
 import pytest
 
-from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
-from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import HardForkBlock
 from vibe.cardano.network import node_to_node as n2n
-from vibe.cardano.network.blockfetch.codec import (
-    encode_batch_done,
-    encode_no_blocks,
-    encode_start_batch,
-)
-from vibe.cardano.network.chainsync import Point
-from vibe.cardano.network.handshake.codec import PeerSharing
-from vibe.cardano.network.handshake_protocol import run_handshake_server
-from vibe.cardano.node.config import NodeConfig, PeerAddress
-from vibe.cardano.node.peer_manager import (
-    PeerManager,
-    _DecodingBlockSink,
-    _FetchedBlock,
-    _PeerConnection,
-    decode_fetched_block,
-)
-from vibe.cardano.serialization.cardano_block import encode_disk_block
+from vibe.cardano.network.connection_id import ConnectionId, connection_id_from_sockets
+from vibe.cardano.network.handshake import api as hs_api
+from vibe.cardano.network.handshake import server as hs_server
+from vibe.cardano.network.handshake.node_to_node_version import PeerSharing
+from vibe.cardano.network.handshake.node_to_node_versions import node_to_node_versions
+from vibe.cardano.node.config import PeerAddress
+from vibe.cardano.node.static_peers import StaticPeer, StaticPeerConnector
+from vibe.cardano.storage.chain_db.api import mk_punish_this_thread
 from vibe.core.multiplexer import Bearer, MiniProtocolChannel, Multiplexer
-from vibe.core.protocols.limits import DecoderFailure
+from vibe.core.resource_registry import with_registry
+
+from .static_peer_harness import ConnectorApps, LoopThread, Sleeps, serve, wait_until
 
 pytestmark = pytest.mark.unit
 
 MAGIC = 42
-_GOLDEN = (
-    Path(__file__).resolve().parents[4]
-    / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano"
-)
-#: A Conway block as MsgBlock carries it: tag 24 of ``[7, block]``
-#: (``CardanoNodeToNodeVersion2/Block_Conway``).
-N2N_BLOCK_CONWAY = _GOLDEN / "CardanoNodeToNodeVersion2" / "Block_Conway"
-#: Tag 24 of the bytes ``<CARDANO_BLOCK>``, which no block decoder reads
-#: (``CardanoNodeToNodeVersion2/SerialisedBlock_Conway``).
-N2N_SERIALISED_PLACEHOLDER = _GOLDEN / "CardanoNodeToNodeVersion2" / "SerialisedBlock_Conway"
-
-RANGE = (Point(slot=10, hash=b"\x01" * 32), Point(slot=20, hash=b"\x02" * 32))
+SEED = 11
 
 
-def _goldens() -> None:
-    if not N2N_BLOCK_CONWAY.exists():
-        pytest.skip("vendored ouroboros-consensus goldens are not checked out")
+@dataclass
+class _RemoteConnection:
+    """The remote's side of one accepted connection."""
 
-
-def _messages(payload: bytes) -> list[object]:
-    """The CBOR messages of one SDU payload."""
-    out, buf = [], io.BytesIO(payload)
-    while buf.tell() < len(payload):
-        out.append(cbor2.load(buf))
-    return out
-
-
-Reply = Callable[[MiniProtocolChannel], Awaitable[None]]
+    sockname: Any
+    peername: Any
+    mux: Multiplexer
+    init: dict[int, MiniProtocolChannel]
+    resp: dict[int, MiniProtocolChannel]
+    closed: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 class _Remote:
-    """A responder that handshakes, then answers each MsgRequestRange with ``reply``."""
+    """A node-to-node responder: the handshake on the bearer, then a duplex mux that idles."""
 
-    def __init__(self, reply: Reply) -> None:
-        self.reply = reply
-        self.requests: list[list] = []
-        self.request_seen = asyncio.Event()
-        self.closed = asyncio.Event()
+    def __init__(self) -> None:
+        self.connections: list[_RemoteConnection] = []
+        self.server: asyncio.Server | None = None
+        versions = node_to_node_versions(
+            MAGIC, lambda _v, agreed: agreed, peer_sharing=PeerSharing.DISABLED
+        )
+        self._answer = lambda data: hs_server.run_n2n_handshake_server(data, versions)
 
-    async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        mux = Multiplexer(Bearer(reader, writer), is_initiator=False)
-        hs = mux.add_protocol(0)
-        task = asyncio.create_task(mux.run())
+    async def start(self) -> PeerAddress:
+        self.server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
+        return PeerAddress(host="127.0.0.1", port=self.server.sockets[0].getsockname()[1])
+
+    async def stop(self) -> None:
+        for c in self.connections:
+            await c.mux.close()
+        if self.server is not None:
+            self.server.close()
+            await self.server.wait_closed()
+
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        bearer = Bearer(reader, writer)
         try:
-            await run_handshake_server(hs, MAGIC, peer_sharing=PeerSharing.DISABLED)
-            _, resp = n2n.register_node_to_node_protocols(
+            run = await hs_server.run_handshake_server_on_bearer(bearer, self._answer)
+            if not isinstance(run.outcome, hs_api.HandshakeNegotiationResult):
+                return
+            mux = Multiplexer(bearer, is_initiator=False)
+            init, resp = n2n.register_node_to_node_protocols(
                 mux, n2n.node_to_node_protocols(peer_sharing=False), outbound=False, duplex=True
             )
-            bf = resp[n2n.BLOCK_FETCH_MINI_PROTOCOL_NUM]
-            while True:
-                for msg in _messages(await bf.recv()):
-                    if isinstance(msg, list) and msg and msg[0] == 0:
-                        self.requests.append(msg)
-                        self.request_seen.set()
-                        await self.reply(bf)
-        except Exception:
-            pass
+            conn = _RemoteConnection(
+                writer.get_extra_info("sockname"),
+                writer.get_extra_info("peername"),
+                mux,
+                init,
+                resp,
+            )
+            self.connections.append(conn)
+            try:
+                await mux.run()
+            except Exception:
+                pass
+            finally:
+                conn.closed.set()
+                await mux.close()
         finally:
-            self.closed.set()
-            await mux.close()
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            await bearer.close()
+
+    def open_connections(self) -> int:
+        return sum(1 for c in self.connections if not c.closed.is_set())
+
+
+# ---------------------------------------------------------------------------
+# The connection after the handshake
+# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
-async def connect() -> AsyncIterator[Callable[[Reply], Awaitable[tuple]]]:
-    """Connect a PeerManager to a :class:`_Remote`; tear both down after."""
-    made: list[tuple] = []
-
-    async def _connect(reply: Reply) -> tuple[PeerManager, _PeerConnection, _Remote]:
-        remote = _Remote(reply)
-        server = await asyncio.start_server(remote.handle, "127.0.0.1", 0)
-        port = server.sockets[0].getsockname()[1]
-        cfg = NodeConfig(network_magic=MAGIC, peer_sharing=False, pool_keys=None)
-        pm = PeerManager(cfg)
-        peer = _PeerConnection(address=PeerAddress(host="127.0.0.1", port=port))
-        await pm._connect_peer(peer)
-        made.append((pm, peer, server))
-        return pm, peer, remote
-
-    yield _connect
-    for pm, peer, server in made:
-        await pm._disconnect_peer(peer)
-        if pm._processor_task is not None:
-            pm._processor_task.cancel()
-            await asyncio.gather(pm._processor_task, return_exceptions=True)
-        server.close()
-        await server.wait_closed()
+async def remote() -> AsyncIterator[_Remote]:
+    r = _Remote()
+    yield r
+    await r.stop()
 
 
-# ---------------------------------------------------------------------------
-# The negotiated protocol set of an outbound connection
-# ---------------------------------------------------------------------------
+def _connector(**kw: Any) -> StaticPeerConnector:
+    return StaticPeerConnector([], network_magic=MAGIC, peer_sharing=False, **kw)
 
 
-async def test_outbound_registers_the_negotiated_set_with_haskell_budgets(connect) -> None:
-    async def _silent(_bf: MiniProtocolChannel) -> None:
-        return None
-
-    _pm, peer, _remote = await connect(_silent)
-    channels = peer.mux._channels
-    # PeerSharingDisabled agreed: no protocol 10 (NodeToNode.hs:332-333);
-    # Duplex: both directions of the rest (Mux.hs:323-327). The handshake ran
-    # on the bearer before the mux existed, so 0 is not in it
-    # (ConnectionHandler.hs:380-385).
-    assert set(channels) == {(n, d) for n in (2, 3, 4, 8) for d in (True, False)}
-    defaults = n2n.DEFAULT_MINI_PROTOCOL_PARAMETERS
-    for num, fn in (
-        (2, n2n.chain_sync_protocol_limits),
-        (3, n2n.block_fetch_protocol_limits),
-        (4, n2n.tx_submission_protocol_limits),
-        (8, n2n.keep_alive_protocol_limits),
-    ):
-        limits = fn(defaults)
-        assert channels[(num, False)].max_ingress_size == limits.responder
-        if num != 3:
+async def test_outbound_registers_the_negotiated_set_with_haskell_budgets(remote: _Remote) -> None:
+    """PeerSharingDisabled agreed: no protocol 10 in ``nodeToNodeProtocols``
+    (NodeToNode.hs:259-334); duplex: both directions of the rest, each with Haskell's
+    budget. ``outboundConnectionHandler`` ran the handshake on the bearer before the mux
+    existed (ConnectionHandler.hs:316-394), so 0 is not in it. The block-fetch initiator
+    has its 23,083,962 bytes: no override.
+    """
+    address = await remote.start()
+    connector = _connector()
+    conn = await connector._connect(address)
+    try:
+        channels = conn.mux._channels
+        assert conn.duplex and not conn.peer_sharing
+        assert set(channels) == {(n, d) for n in (2, 3, 4, 8) for d in (True, False)}
+        defaults = n2n.DEFAULT_MINI_PROTOCOL_PARAMETERS
+        for num, fn in (
+            (2, n2n.chain_sync_protocol_limits),
+            (3, n2n.block_fetch_protocol_limits),
+            (4, n2n.tx_submission_protocol_limits),
+            (8, n2n.keep_alive_protocol_limits),
+        ):
+            limits = fn(defaults)
             assert channels[(num, True)].max_ingress_size == limits.initiator
-    # The documented deviation: vibe's fetch client has no in-flight byte
-    # watermark yet, so its own block-fetch queue stays unlimited.
-    assert channels[(3, True)].max_ingress_size == 0
+            assert channels[(num, False)].max_ingress_size == limits.responder
+            assert conn.channels[num] is channels[(num, True)]
+            assert conn.resp_channels[num] is channels[(num, False)]
+        assert channels[(3, True)].max_ingress_size == 23_083_962
+    finally:
+        await connector._close_connection(conn)
 
 
-# ---------------------------------------------------------------------------
-# LIVE-1: MsgNoBlocks releases the range
-# ---------------------------------------------------------------------------
-
-
-async def test_no_blocks_releases_the_range_and_it_is_fetched_again(connect) -> None:
-    async def _no_blocks(bf: MiniProtocolChannel) -> None:
-        await bf.send(encode_no_blocks())
-
-    pm, peer, remote = await connect(_no_blocks)
-    await pm._shared_range_queue.put(RANGE)
-    # The released range goes back on the shared queue and the client asks
-    # for it again: a second MsgRequestRange for the same points.
-    async with asyncio.timeout(5):
-        while len(remote.requests) < 2:
+async def test_the_connection_id_is_the_sockets(remote: _Remote) -> None:
+    """``ConnectionId { localAddress, remoteAddress }`` from ``getsockname`` and
+    ``getpeername``: the remote sees the same pair the other way round.
+    """
+    address = await remote.start()
+    connector = _connector()
+    conn = await connector._connect(address)
+    try:
+        wait = time.monotonic() + 5
+        while not remote.connections and time.monotonic() < wait:
             await asyncio.sleep(0.01)
-    assert remote.requests[0] == remote.requests[1]
-    assert not peer.failed.is_set()
-    # Never more than the one outstanding request in flight for the peer.
-    assert len(pm._range_tracker._in_flight.get(str(peer.address), [])) <= 1
-
-
-def test_range_tracker_no_blocks_leaves_in_flight_and_requeues() -> None:
-    from vibe.cardano.node.peer_manager import _RangeTracker
-
-    q: asyncio.Queue = asyncio.Queue()
-    tracker = _RangeTracker(q)
-    tracker.on_range_sent("p", RANGE)
-    tracker.on_no_blocks("p", RANGE)
-    assert tracker._in_flight["p"] == []
-    assert q.get_nowait() == RANGE
-    # A later disconnect does not queue it a second time.
-    tracker.on_peer_disconnect("p")
-    assert q.empty()
+        theirs = remote.connections[0]
+        assert conn.connection_id == connection_id_from_sockets(theirs.peername, theirs.sockname)
+        assert isinstance(conn.connection_id, ConnectionId)
+        assert conn.connection_id.remote_address.port == address.port
+        assert str(conn.connection_id).endswith(f"-127.0.0.1:{address.port}")
+    finally:
+        await connector._close_connection(conn)
 
 
 # ---------------------------------------------------------------------------
-# LIVE-10: an undecodable block fails the peer and releases its range
+# The connection under the connector
 # ---------------------------------------------------------------------------
 
 
-async def test_an_undecodable_block_fails_the_connection_and_requeues(connect) -> None:
-    _goldens()
-    bad = N2N_SERIALISED_PLACEHOLDER.read_bytes()
-    assert cbor2.loads(bad).tag == 24  # the wire shape is right; the block is not
+class _Run:
+    """A connector on a loop thread of the test's registry, dialling ``n`` remotes."""
 
-    async def _bad_block(bf: MiniProtocolChannel) -> None:
-        await bf.send(encode_start_batch())
-        # MsgBlock carries the tag-24 item as is: [4, tag24(bytes)].
-        await bf.send(b"\x82\x04" + bad)
-        await bf.send(encode_batch_done())
+    def __init__(self, reg: Any, n: int, apps: ConnectorApps, waits: int) -> None:
+        self.lt = LoopThread(reg)
+        self.remotes = [_Remote() for _ in range(n)]
+        self.addresses = [self.lt.call(r.start()) for r in self.remotes]
+        self.sleeps = Sleeps(waits)
+        self.connector = StaticPeerConnector(
+            [StaticPeer(a) for a in self.addresses],
+            network_magic=MAGIC,
+            peer_sharing=False,
+            apps=apps,
+            registry=reg,
+            rng=random.Random(SEED),
+            sleep=self.sleeps,
+        )
 
-    pm, peer, remote = await connect(_bad_block)
-    await pm._shared_range_queue.put(RANGE)
-    async with asyncio.timeout(5):
-        await peer.failed.wait()
-    # The block-fetch client has ended; its range is back for another peer.
-    await asyncio.sleep(0.05)
-    assert pm._range_tracker._in_flight.get(str(peer.address), []) == []
-    assert pm._shared_range_queue.get_nowait() == RANGE
-    assert pm._shared_block_queue.empty()
+    def start(self) -> _Run:
+        self.lt.call(self.connector.start())
+        return self
 
-
-def _sink(target: asyncio.Queue) -> _DecodingBlockSink:
-    return _DecodingBlockSink(lambda b: _FetchedBlock(decode_fetched_block(b)), target)
-
-
-def _inner(wire: bytes) -> bytes:
-    """What the block-fetch codec leaves of a ``MsgBlock``: the bytes inside tag 24."""
-    return cbor2.loads(wire).value
+    def close(self) -> None:
+        self.lt.call(self.connector.stop())
+        for r in self.remotes:
+            self.lt.call(r.stop())
+        self.lt.close()
 
 
-async def test_a_haskell_block_passes_the_sink() -> None:
-    """The vendored N2N Conway block decodes on the connection into a HardForkBlock."""
-    _goldens()
-    PeerManager(NodeConfig(network_magic=MAGIC, pool_keys=None))  # registers the decoders
-    target: asyncio.Queue = asyncio.Queue()
-    inner = _inner(N2N_BLOCK_CONWAY.read_bytes())
-    await _sink(target).put(inner)
-    fetched = target.get_nowait()
-    assert isinstance(fetched, _FetchedBlock)
-    assert isinstance(fetched.block, HardForkBlock)
-    assert fetched.block.era_index == CardanoEra.CONWAY
-    assert encode_disk_block(fetched.block.envelope) == inner  # the bytes inside tag 24
-
-
-@pytest.mark.parametrize(
-    "inner",
-    [
-        b"\xff",  # not CBOR
-        cbor2.dumps([7, [1, 2]]),  # a Conway "block" [1, 2]
-        cbor2.dumps([9, []]),  # unknown block tag 9
-        cbor2.dumps([7, [1, 2]]) + b"\x00",  # trailing bytes
-    ],
-    ids=["not-cbor", "not-a-block", "unknown-tag", "trailing"],
-)
-async def test_the_sink_raises_decoder_failure(inner: bytes) -> None:
-    PeerManager(NodeConfig(network_magic=MAGIC, pool_keys=None))
-    target: asyncio.Queue = asyncio.Queue()
-    with pytest.raises(DecoderFailure):
-        await _sink(target).put(inner)
-    assert target.empty()
-
-
-async def test_a_byron_block_reaches_the_chain_db_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With the Byron codecs registered (the node registers them at start), a
-    Byron block decodes as Haskell's does: a Byron HardForkBlock, queued.
-
-    The registries are the process's (one registration per tag), so the test
-    registers into fresh copies, as the other Byron codec tests do.
+def test_a_connection_runs_the_apps_with_its_connection_id_and_trust() -> None:
+    """Each app gets the negotiated version and the context of the socket's ``ConnectionId``;
+    the connected log line is the one the devnet scripts parse.
     """
-    _goldens()
-    from vibe.cardano.consensus.byron import serialisation as bs
-    from vibe.cardano.serialization import cardano_block as cb
+    apps = ConnectorApps()
+    with with_registry() as reg:
+        run = _Run(reg, 1, apps, waits=1).start()
+        try:
+            wait_until(lambda: apps.count("ka") == 1 and apps.count("bf") == 1, 5, "the apps")
+            assert run.connector.connected_count == 1
+            assert run.connector.peer_ids == [str(run.addresses[0])]
+            conn = run.connector._peers[str(run.addresses[0])].connection
+            assert conn is not None
+            for _name, version, ctx in apps.calls:
+                assert ctx.eic_connection_id == conn.connection_id
+                assert ctx.eic_extra_flags is False
+                assert version == conn.version
+            assert run.sleeps.delays == []
+        finally:
+            run.close()
+        assert run.connector.connected_count == 0
 
-    monkeypatch.setattr(cb, "_BLOCK_DECODERS", dict(cb._DEFAULT_BLOCK_DECODERS))
-    monkeypatch.setattr(cb, "_HEADER_DECODERS", dict(cb._DEFAULT_HEADER_DECODERS))
 
-    bs.register_byron_codecs(bs.ByronCodecConfig(100))  # the goldens' kEpochSlots
-    target: asyncio.Queue = asyncio.Queue()
-    wire = (_GOLDEN / "CardanoNodeToNodeVersion2" / "Block_Byron_regular").read_bytes()
-    await _sink(target).put(_inner(wire))
-    assert target.get_nowait().block.era_index == CardanoEra.BYRON
-
-
-async def test_the_producer_inline_processor_stores_what_was_fetched_even_when_cancelled(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A producer connection's fetched blocks are handed on in order, including
-    those still queued when the connection's tasks are cancelled.
+def test_a_responder_failure_closes_the_connection(caplog: pytest.LogCaptureFixture) -> None:
+    """The remote's keep-alive client sends a message with a wrong key: our keep-alive
+    responder fails, which fails the mux and so the connection (the mux's ``monitor``,
+    ``network-mux/src/Network/Mux.hs:490-621``); the
+    initiator apps end with it and the peer is dialled again after the error delay.
     """
-    _goldens()
-    pm = PeerManager(NodeConfig(network_magic=MAGIC, pool_keys=None))
-    stored: list[_FetchedBlock] = []
+    apps = ConnectorApps()
+    with caplog.at_level(logging.INFO, logger="vibe.cardano.node.static_peers"):
+        with with_registry() as reg:
+            run = _Run(reg, 1, apps, waits=1).start()
+            try:
+                remote = run.remotes[0]
+                wait_until(lambda: apps.count("ka") == 1, 5, "the first connection")
+                first = remote.connections[0]
+                run.lt.call(first.init[n2n.KEEP_ALIVE_MINI_PROTOCOL_NUM].send(b"\x82\x05\x07"))
+                wait_until(lambda: len(remote.connections) == 2, 10, "the redial")
+                assert first.closed.is_set()
+                rng = random.Random(SEED)
+                assert run.sleeps.delays == [10.0 + rng.uniform(0.1, 4.0)]
+                wait_until(lambda: apps.count("ka") == 2, 5, "the second connection's apps")
+            finally:
+                run.close()
+    assert "a responder failed, closing the connection" in caplog.text
 
-    async def _record(_self: PeerManager, fetched: _FetchedBlock, _n: list[int]) -> None:
-        stored.append(fetched)
 
-    monkeypatch.setattr(PeerManager, "_process_block_inline", _record)
-    queue: asyncio.Queue = asyncio.Queue()
-    sink = _sink(queue)
-    inner = _inner(N2N_BLOCK_CONWAY.read_bytes())
-    task = asyncio.create_task(pm._inline_block_processor(queue, asyncio.Event()))
-    await sink.put(inner)
-    await asyncio.sleep(0.05)
-    await sink.put(inner)
-    await sink.put(inner)
-    task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
-    assert len(stored) == 3
+def test_a_punished_fetch_client_ends_only_its_connection() -> None:
+    """``mkPunishThisThread`` throws ``PeerSentAnInvalidBlockException`` to the fetch
+    client's thread of the connection to remote 0: that connection ends and is dialled
+    again; the connection to remote 1 is not touched.
+    """
+    punishments: list[Any] = []
+    ports: list[int] = []
+
+    def bf(ctx: Any, channel: Any) -> None:
+        if not punishments and ctx.eic_connection_id.remote_address.port == ports[0]:
+            punishments.append(mk_punish_this_thread())  # this thread is the one punished
+        serve(ctx, channel)
+
+    apps = ConnectorApps(bf=bf)
+    with with_registry() as reg:
+        run = _Run(reg, 2, apps, waits=1)
+        ports.extend(a.port for a in run.addresses)
+        run.start()
+        try:
+            wait_until(lambda: apps.count("bf") == 2 and punishments, 5, "both fetch clients")
+            other = run.remotes[1].connections[0]
+            # chain selection enacts the punishment from its own thread
+            asyncio.run(punishments[0].enact(None))
+            wait_until(lambda: len(run.remotes[0].connections) == 2, 10, "remote 0 redialled")
+            assert run.remotes[0].connections[0].closed.is_set()
+            wait_until(lambda: apps.count("bf") == 3, 5, "the new fetch client")
+            assert len(run.remotes[1].connections) == 1 and not other.closed.is_set()
+            rng = random.Random(SEED)
+            assert run.sleeps.delays == [10.0 + rng.uniform(0.1, 4.0)]
+            wait_until(lambda: run.connector.connected_count == 2, 5, "both connected")
+        finally:
+            run.close()
