@@ -36,9 +36,10 @@ ops (``infra/ledger-oracle/src/LedgerOracle/RealPoint.hs``): Haskell's bytes
 for ``encodeRealPoint`` and ``encodeWithOrigin`` of it, its verdict and the
 bytes it read for ``decodeRealPoint``, and for the LedgerDB snapshot envelope
 (``decodeLBackwardsCompatible``, whose old format reads the tip with
-``decodeWithOrigin (decodeRealPoint decodeHash)``). The ops are in the pinned
-e4 image; the table is not recorded yet (held off until the next S3a PR), so
-those tests skip.
+``decodeWithOrigin (decodeRealPoint decodeHash)``). The ops are first in the
+e4 image; the table was frozen on 2026-12-28 on the devnet host from the pinned
+amd64 e7 build (``sha256:b6c7702c…``, which carries e4's ops; 198 rows, its
+``--check`` agreeing), see ``golden/real_point.oracle.meta.json``.
 """
 
 from __future__ import annotations
@@ -379,29 +380,15 @@ def test_cbor_round_trip(slot, h):
 # ---------------------------------------------------------------------------
 
 ORACLE_VECTORS = Path(__file__).parent / "golden/real_point.oracle.jsonl"
-_ORACLE_VECTORS_REL = "packages/vibe-cardano/tests/consensus/golden/real_point.oracle.jsonl"
-ORACLE_PENDING = (
-    "VNODE-637: RealPoint oracle vectors not frozen: the ledger oracle's encode_real_point, "
-    "decode_real_point and decode_snapshot_envelope ops (LedgerOracle.RealPoint) are in the "
-    "pinned e4 image; python -m vibe.tools.oracle.real_point_vectors is held off until the "
-    "next S3a PR"
-)
-ORACLE_ROWS: list[dict[str, Any]] = (
-    [json.loads(line) for line in ORACLE_VECTORS.read_text().splitlines()]
-    if ORACLE_VECTORS.exists()
-    else []
-)
+ORACLE_ROWS: list[dict[str, Any]] = [
+    json.loads(line) for line in ORACLE_VECTORS.read_text().splitlines()
+]
 
 
 def _oracle_rows(op: str) -> list[Any]:
     rows = [pytest.param(r, id=r["id"]) for r in ORACLE_ROWS if r["op"] == op]
-    return rows or [
-        pytest.param(
-            None,
-            id="pending",
-            marks=pytest.mark.pending_evidence(path=_ORACLE_VECTORS_REL, reason=ORACLE_PENDING),
-        )
-    ]
+    assert rows, f"{ORACLE_VECTORS.name} has no {op} rows"
+    return rows
 
 
 def _point(p: dict[str, Any]) -> RealPoint:

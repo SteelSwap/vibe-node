@@ -93,9 +93,9 @@ Haskell artifact is VNODE-637's oracle table: the `encode_real_point`,
 (`infra/ledger-oracle/src/LedgerOracle/RealPoint.hs`) answer `encodeRealPoint`,
 `decodeRealPoint`, `encodeWithOrigin` of it, and the LedgerDB snapshot
 envelope whose old format reads the tip with `decodeWithOrigin
-(decodeRealPoint decodeHash)`. The ops are in the pinned e4 image; the table
-is not recorded yet (held off until the next S3a PR, milestones "Held off"
-S0/S4), so the tests that read it skip.
+(decodeRealPoint decodeHash)`. The ops are first in the pinned e4 image. The
+table was frozen on 2026-12-28 from the pinned amd64 e7 build on the devnet
+host (198 rows, `golden/real_point.oracle.jsonl`), and vibe agrees on every row.
 
 `block_matches_header`, `verify_block_integrity` and `verify_header_integrity`
 belong to plan module 3.8 (rework plan §2.3 #9), because the storage modules
@@ -428,7 +428,7 @@ Work in the two consensus lanes that is known but held, as of 2026-12-24. Every 
 | The KES agent client (`PraosCredentialsAgent`, `mkDynamicHotKey`), mlocked and explicitly erased KES key memory, and the erased key Haskell keeps when `updateKES` fails | NEW items, not part of the M7 repair; kept as gaps | VNODE-639, Backlog (low) | the planning pass for NEW items, or earlier if the Haskell node at claim time needs the agent |
 | CPH-14 and FORGE-5: the forge loop's KES-expiry exit and early forging | the hot key (3.10) is a library until the forge port calls it | VNODE-580 (M7.3.10) with M7.8.15 (VNODE-579) | 8.15 calls the hot key, and a devnet KES-period run |
 | The live node's switch to the new `PraosState`, and deleting the legacy nonce code (with `test_preview_epoch_1318_nonce_matches_haskell`, skipped) | after checkpoint C2 | VNODE-638, Backlog | C2 |
-| Haskell-produced `RealPoint` vectors (`test_real_point.py` skips) | the oracle ops are written but not in a pinned image | VNODE-637, In Progress | a rebuilt, pinned ledger-oracle image |
+| ~~Haskell-produced `RealPoint` vectors~~ Done: frozen 2026-12-28 (198 rows from the pinned amd64 e7 build) | | VNODE-637 | done |
 | TPraos header validation (Shelley to Alonzo) | DEFER-LOW: Mithril start, no genesis sync | VNODE-585 (M7.3.18), Backlog | Elder's go-ahead, after all of 3.9 and 3.15 |
 | Byron `TipInfoIsEBB` header rules and PBFT | DEFER-LOW | VNODE-584 (M7.4.27), Backlog | Elder's go-ahead |
 

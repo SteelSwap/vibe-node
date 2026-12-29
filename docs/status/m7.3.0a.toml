@@ -1,6 +1,18 @@
 module = "m7.3.0a"
 vnode = "VNODE-525"
 pr = [175, 184]
-state = "merged"
+state = "verified"
 closes = []
-summary = "Praos, chain-order, leader, HotKey, header-validation, Shelley block/integrity and forecast contracts at their final paths (consensus/protocol/, consensus/header_validation.py, consensus/shelley/, consensus/forecast.py) and RealPoint (consensus/block/real_point.py, a point that is never genesis, its CBOR codec on the shared binary decoder), checked field by field against the vendored 11.2.4 Haskell sources; FakeHeaderValidator for consumers; the dead old header validator removed and PoolInfo moved to consensus/snap.py."
+summary = "Praos, chain-order, leader, HotKey, header-validation, Shelley block/integrity and forecast contracts at their final paths (consensus/protocol/, consensus/header_validation.py, consensus/shelley/, consensus/forecast.py) and RealPoint (consensus/block/real_point.py, a point that is never genesis, its CBOR codec on the shared binary decoder), checked field by field against the vendored 11.2.4 Haskell sources; FakeHeaderValidator for consumers; the dead old header validator removed and PoolInfo moved to consensus/snap.py. Verified 2026-12-28: the tightened citation audit (M7.0.0) passes on every contract file (28 citations fixed against the Haskell heads), every public class and function cites its Haskell source, and the layering test passes. VNODE-637's Haskell-produced RealPoint vectors are frozen: 198 rows of encode_real_point, decode_real_point and decode_snapshot_envelope, written on the devnet host by the pinned amd64 e7 oracle build (sha256:b6c7702c..., which carries e4's ops), and vibe's codec and LedgerDB snapshot envelope agree on every row."
+
+[[evidence]]
+label = "Haskell-produced RealPoint vectors, 198 rows (packages/vibe-cardano/tests/consensus/golden/real_point.oracle.jsonl), read by test_real_point.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/consensus/test_real_point.py"
+
+[[evidence]]
+label = "Contract citation audit at the 11.2.4 pins, every public symbol cited (tests/contracts/test_contract_citations.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/contracts/test_contract_citations.py"
+
+[[evidence]]
+label = "Layering test (tests/contracts/test_api_layering.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/contracts/test_api_layering.py"
