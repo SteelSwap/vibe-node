@@ -482,7 +482,17 @@ def test_parent_of_reads_the_immutable_db(killed_db: dict, tmp_path: Path) -> No
     result = check_process_kill(killed_db["done"], events, CONFIG)
     assert result["verdict"] == "pass", result["problems"]
     assert result["trace"]["unlinked"] == 0 and result["trace"]["dropped"] == 0
-    assert result["parent_links"] == {"volatile": 0, "immutable": len(gone)}
+    # Each dropped block's link is read from the ImmutableDB. The whole trace
+    # may need one link of its own: the killed run's block whose put_block
+    # landed before the kill but whose trace line did not (resets == 1 in
+    # test_resumed_database_passes_over_both_runs), read from the VolatileDB.
+    # Whether the kill landed there depends on the machine, so compare with
+    # the undropped trace's links instead of a fixed count.
+    base = check_process_kill(killed_db["done"], killed_db["done_events"], CONFIG)
+    assert result["parent_links"] == {
+        "volatile": base["parent_links"]["volatile"],
+        "immutable": base["parent_links"]["immutable"] + len(gone),
+    }
 
 
 def test_volatile_db_opens_with_validate_all(killed_db: dict, tmp_path: Path) -> None:
@@ -542,6 +552,24 @@ READY_S = 30.0
 TOTAL_TIMEOUT_S = 3600
 
 
+def _closed_during_a_write(err: Path, start: int) -> bool:
+    """The child's run ended in ``ClosedDBError`` from the close, poisoned by ``AsyncCancelled``.
+
+    ChainDB's ``closeDB`` kills the background threads before it closes the
+    VolatileDB (ChainDB/Impl.hs:437-457). A thread killed inside a VolatileDB
+    write, which the child's ``gcDelay`` of 0 makes frequent (a garbage
+    collection after every copy), closes the VolatileDB with that exception
+    (``modifyOpenState``'s ``putSt``, VolatileDB/Impl/State.hs:126-196), and
+    ``closeDBImpl`` (VolatileDB/Impl.hs:248-257) then takes the poisoned lock and
+    throws ``ClosedDBError``. The child then exits with status 1, as cardano-node
+    would: an unclean stop, not a lost block.
+    """
+    with err.open("rb") as fh:
+        fh.seek(start)
+        tail = fh.read().decode(errors="replace")
+    return "in close_db" in tail and tail.rstrip().endswith("ClosedDBError: AsyncCancelled")
+
+
 @pytest.mark.slow
 @pytest.mark.timeout(TOTAL_TIMEOUT_S)
 def test_sigkill_never_loses_an_added_block(killed_db: dict, tmp_path: Path) -> None:
@@ -565,6 +593,7 @@ def test_sigkill_never_loses_an_added_block(killed_db: dict, tmp_path: Path) -> 
         while not done:
             delay = random.Random(cycle).uniform(0, MAX_DELAY)
             cycle += 1
+            err_start = err.stat().st_size if err.exists() else 0
             with err.open("ab") as fh:
                 proc = _child(base, chain_file, "run", fh)
                 assert proc.stdout is not None
@@ -585,6 +614,10 @@ def test_sigkill_never_loses_an_added_block(killed_db: dict, tmp_path: Path) -> 
             done = any(ln.startswith("done ") for ln in lines)
             if rc == -9:
                 kills += 1
+            elif rc != 0 and _closed_during_a_write(err, err_start):
+                # The close cancelled a background thread mid-write: an unclean stop,
+                # checked like a kill below, and the next child resumes.
+                pass
             else:
                 assert rc == 0 and done, (rc, err.read_text()[-2000:])
             result = check_process_kill(base, err, CONFIG)

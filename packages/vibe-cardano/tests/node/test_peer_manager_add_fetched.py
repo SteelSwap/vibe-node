@@ -69,7 +69,7 @@ def _conway_block() -> HardForkBlock:
     if not N2N_BLOCK_CONWAY.exists():
         pytest.skip("vendored ouroboros-consensus goldens are not checked out")
     PeerManager(NodeConfig(network_magic=42, pool_keys=None))  # registers the decoders
-    return decode_fetched_block(cbor2.loads(N2N_BLOCK_CONWAY.read_bytes()).value)
+    return decode_fetched_block(N2N_BLOCK_CONWAY.read_bytes())  # the wire item, tag24(bytes)
 
 
 class _CapturingChainDb:
@@ -118,7 +118,9 @@ def test_a_fetched_block_reaches_the_ported_chain_sel(tmp_path: Path) -> None:
         async def run() -> Any:
             failed = asyncio.Event()
             add = pm._mk_add_fetched_block("peer-a", failed)
-            fetched = _FetchedBlock(decode_fetched_block(wire), add)
+            fetched = _FetchedBlock(
+                decode_fetched_block(cbor2.dumps(cbor2.CBORTag(24, wire))), add
+            )
             assert isinstance(fetched.block, HardForkBlock)
             await pm._process_block_inline(fetched, [0])
             async with asyncio.timeout(10):
