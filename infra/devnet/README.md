@@ -841,6 +841,27 @@ default suite) run `host-run.sh` against a temporary lock directory with a
 stub `docker` (and `flock` and `timeout` where the machine has none). The
 live check on the devnet host is in `results/m7.0.6b/`.
 
+## The N1 tx-load battery step (M7.8.7c)
+
+`scripts/load_step.sh` is a battery step (the battery runner's step
+interface: `COMPOSE_FILE`, a per-step `DEVNET_LOG_DIR` with `summary.json` and
+`marks.json`, exit 0 pass, 1 fail, 2 void). It is passive in the runner's sense,
+because it starts, stops and restarts no compose service, so the
+mini-protocol 4 capture step can run beside it. From a helper container of the
+devnet-init image (no network, haskell-node-1's socket read-only), it runs
+`chaindb_capture.py load` with genesis keys `utxo2` and `utxo3` (`LOAD_PAYERS`;
+`utxo1` stays free for the s2 cases), all against haskell-node-1. Haskell then
+offers the transactions to vibe on the link the capture records. After
+`LOAD_SECONDS` (3600) the load stops, and haskell-node-1's mempool drains for
+up to `DRAIN_SECONDS` (300). `load_step_judge.py` reads both logs over
+[`LOAD_START`, `DRAIN_END`]:
+
+- **void:** no transaction was accepted.
+- **fail:** vibe-relay stopped, a vibe-to-Haskell connection was set up again, or the log has a vibe
+  Traceback or DecoderFailure, or a Haskell `MuxError`, `ExceededTimeLimit`,
+  `ProtocolLimitFailure`, `DecoderFailure` or `TxSubmissionProtocolError`.
+- `MempoolFailClosedNoReply` lines are counted and reported, never failed: vibe fails closed there before C2.
+
 ## The live tests and the dump volume
 
 `scripts/run_devnet_tests.sh` generates the environment, starts the two
