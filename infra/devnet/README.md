@@ -1901,11 +1901,75 @@ VNODE-774 and not built (each saves at most about 20 s a build):
 The preprod sync shared the host during these builds, so the absolute
 times are that host's.
 
+## Node-to-client differential and sync measurement (M7.8.9)
+
+Two battery steps of the M7.8.9 live check (Plane VNODE-573), both in the
+`tx-submit` service (profile `submit`: the devnet-init image's python3 and
+cardano-cli 11.2.4, every node's socket read-only at
+`/sockets/<service>/node.socket`), driven by `scripts/submit_to_vibe.py`.
+
+```bash
+# The differential on a fresh devnet (builds this commit's vibe image: long slot):
+infra/devnet/devnet-run --purpose "M7.8.9 submit to vibe" --duration 1h --exclusive \
+    -- infra/devnet/scripts/battery.sh infra/devnet/batteries/m789-submit.toml
+# The step's command and settings, without docker:
+SUBMIT_DRY_RUN=1 infra/devnet/scripts/battery_steps/submit_to_vibe.sh
+```
+
+**`battery_steps/submit_to_vibe.sh`** (state-changing; a stable interface
+other batteries call). It waits until the vibe service's tip is the Haskell
+node's, builds the cases from one funded genesis key, and sends each
+transaction as raw `MsgSubmitTx` bytes (`NodeToClientV_23`, one connection a
+transaction, as `ledger-oracle/scripts/n2c_submit.py`) to the Haskell node and
+then to vibe. Per transaction it records both verdicts (`MsgAcceptTx`,
+`MsgRejectTx` with the `ApplyTxErr` hex, the connection closed, no answer),
+and both mempools over LocalTxMonitor before and after (`MsgAcquired` slot,
+`MsgReplyGetSizes`, `MsgReplyHasTx`). It passes only if every verdict and
+every reject's bytes are the Haskell node's; the mempool answers are listed
+(`mempool_mismatches`) but not judged, since a block between the two
+submissions moves one mempool first. A pair of rejects that differ while a
+mempool changed slot is sent again (`SUBMIT_RETRIES`): a reject changes no
+mempool, and `expired-ttl`'s error names the slot.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `SUBMIT_VIBE` | `vibe-relay` | the vibe service (`vibe-relay`, `vibe-node`, `vibe-uv-standin`); an earlier step starts it |
+| `SUBMIT_HASKELL` | `haskell-node-1` | the Haskell node compared with |
+| `SUBMIT_KEY` | `3` | pay from `utxo-keys/utxo<N>` (`tx_load.sh` pays from 1 and 2) |
+| `SUBMIT_CASES` | `all` | or a comma-separated subset |
+| `SUBMIT_RETRIES` | `5` | sends of a reject pair that raced a tip change |
+| `SUBMIT_SYNC_TIMEOUT_S` | `600` | the wait for vibe to reach the Haskell tip |
+
+The cases: `fanout`, `valid`, `valid-chained` (spends a mempool output),
+`sig-63`, `sig-65`, `sig-flip`, `vkey-31`, `dup-witness`, `trailing-bytes`
+(one byte after the transaction inside tag 24), `expired-ttl`,
+`wrong-network`, `double-spend` (an input a mempool transaction spends),
+`resubmit`, `unregistered-drep` (a stake registration and a vote delegation
+to a DRep nobody registered: `DelegateeDRepNotRegisteredDELEG`,
+cardano-ledger Conway/Rules/Deleg.hs:223-229) and `valid-after`. Output:
+`submit.log` (`SUBMIT` lines), `submit.json` (the verdict table) and
+`summary.json`. Exit 0 pass, 1 a verdict or a reject's bytes differ, 2 void (a
+service not running, vibe never at the tip).
+
+**`battery_steps/sync_measure.sh`** (state-changing, `starts` the vibe
+service; `vibe.tools.devnet.sync_measure` on the host). After a step that grew
+the chain (`tx_load.sh`), it starts the vibe service on its empty volume,
+polls both nodes' tips over N2N every second and vibe's mempool sizes every
+fifth, runs the m7.0.13 sampler on both nodes (cgroup `memory.current`,
+`VmRSS`), and sends a payment chain to the Haskell node with each payment's
+bytes mirrored to vibe, so vibe's mempool holds what the next block takes.
+Catch-up is the first poll with vibe at the Haskell tip; `MEASURE_STEADY_S`
+more seconds follow. `measure.json` has blocks a second over the catch-up
+(from the container start and from vibe's first block), the epochs crossed,
+the steady window's lag, memory per window and vibe's largest mempool.
+`batteries/m789-sync.toml` (on a tree with M7.0.6c's `tx_load.sh`) runs it
+after 30 minutes of `tx_load.sh`. Results: `results/m7.8.9/`.
+
 ## Files
 
 | Path | What it is |
 |---|---|
-| `docker-compose.yml` | `devnet-init`, `haskell-node-1`, `haskell-node-2`, `vibe-node` (profile `vibe`), `devnet-tests` (profile `tests`), `vibe-uv-standin` (profile `standin`, the `uv run` wrapper shape for the memory sampler's proof; a keyless relay on port 3001), `tipmon` (profile `monitor`, the tip monitor), `vibe-relay` (profile `vibe-relay`, the keyless vibe-node for the kill cycles), `gov-runner` (profile `governance`, the m7.5.8 governance runner), `probe` (profile `probe`) |
+| `docker-compose.yml` | `devnet-init`, `haskell-node-1`, `haskell-node-2`, `vibe-node` (profile `vibe`), `devnet-tests` (profile `tests`), `vibe-uv-standin` (profile `standin`, the `uv run` wrapper shape for the memory sampler's proof; a keyless relay on port 3001), `tipmon` (profile `monitor`, the tip monitor), `vibe-relay` (profile `vibe-relay`, the keyless vibe-node for the kill cycles), `gov-runner` (profile `governance`, the m7.5.8 governance runner), `tx-submit` (profile `submit`, the M7.8.9 node-to-client runner), `probe` (profile `probe`) |
 | `Dockerfile.init` | the toolbox image plus `python3`, for `init_env.py` and the probe |
 | `Dockerfile.vibe-node` | the vibe-node image (pinned base images; the entrypoint runs the venv's python directly) and the `devnet-tests` stage |
 | `devnet-run`, `lib/host-run.sh` | the lock wrapper (local half and host half) |
@@ -1914,6 +1978,7 @@ times are that host's.
 | `scripts/smoke.sh` | the acceptance smoke check |
 | `scripts/battery.sh`, `batteries/`, `scripts/battery_steps/` | the battery runner (`vibe.tools.devnet.battery` on the host), the battery manifests and the step drivers (see "Battery runner") |
 | `results/battery-smoke/` | the smoke battery's records (no host details) |
+| `scripts/submit_to_vibe.py`, `battery_steps/submit_to_vibe.sh`, `battery_steps/sync_measure.sh`, `batteries/m789-submit.toml` | the M7.8.9 node-to-client differential and sync measurement (see "Node-to-client differential and sync measurement") |
 | `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
 | `scripts/hardfork_pv11.sh`, `scripts/hardfork_pv11_store.py` | the M7.0.12 PV 10 to 11 `HardForkInitiation` scenario and its ledger store step |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
