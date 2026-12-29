@@ -8,8 +8,8 @@ Standard library only: it runs on the devnet host's own python3.
 check run with (``PeerSharing: true``, the genesis files named by absolute
 ``/env`` paths, since the file is mounted outside ``/env``, and the
 ``Net.PeerSelection.Selection`` traces at ``Debug``: the environment silences
-``Net.PeerSelection``, and ``PeerShareResults`` is a ``Debug`` trace,
-ouroboros-network tracing/.../Governor/TracePeerSelection.hs:541) and
+``Net.PeerSelection``, and ``severityFor`` makes ``PeerShareResults`` a
+``Debug`` trace, ouroboros-network tracing/.../Governor/TracePeerSelection.hs:541) and
 ``vibe-topology.json``: node3's topology with each compose service name
 replaced by that container's IP literal. vibe's peer-sharing server shares
 only IP literals (``network/peersharing.py``; Haskell's server holds
@@ -30,7 +30,9 @@ gave it their right octets. The IPv4 word is read as Haskell writes it on a
 little-endian host (``encodeRemoteAddress``,
 ouroboros-network/api/lib/Ouroboros/Network/PeerSelection/PeerSharing/Codec.hs:29-42).
 An empty share alone does not blame vibe: the relay's ``PeerShareResults``
-traces (``TracePeerShareResults``, Governor/KnownPeers.hs:291, :322) say
+traces (``TracePeerShareResults``, Governor/Types.hs:1752, traced by
+``jobPeerShare``'s ``handler`` and ``jobPhase1``, Governor/KnownPeers.hs:288-292,
+:299-324) say
 whether it asked vibe and what vibe answered. No answer from vibe (or only
 ``PeerSharingNotRegisteredYet``, a Haskell-side state) is void, and so is an
 answer naming haskell-node-1/2 that the relay has not connected to yet; a
@@ -56,7 +58,8 @@ def _now() -> str:
     return t.strftime("%Y-%m-%dT%H:%M:%S.") + f"{t.microsecond // 1000:03d}Z"
 
 
-#: The governor's tracer (cardano-node Cardano/Node/Tracing/Tracers.hs:651).
+#: The governor's tracer (``mkDiffusionTracers``, cardano-node
+#: Cardano/Node/Tracing/Tracers.hs:573-651).
 SELECTION_NS = "Net.PeerSelection.Selection"
 
 
@@ -202,9 +205,11 @@ def vibe_share_results(lines: list[str], vibe_ip: str) -> list:
     """The relay's ``PeerShareResults`` entries for vibe: ``{"Left": e}`` or ``{"Right": r}``.
 
     The trace is ``{"kind": "PeerShareResults", "result": [[addr, either]]}``
-    (TracePeerSelection.hs:117-120), the address ``{"address", "port"}``
-    (OrphanInstances.hs:488-499) and ``r`` a list of addresses or
-    ``"PeerSharingNotRegisteredYet"`` (:449-452).
+    (``forMachine``, TracePeerSelection.hs:117-120), the address
+    ``{"address", "port"}`` (``instance ToJSON RemoteAddress``,
+    ouroboros-network/orphan-instances/Ouroboros/Network/OrphanInstances.hs:488-499)
+    and ``r`` a list of addresses or ``"PeerSharingNotRegisteredYet"``
+    (``instance ToJSON (PeerSharingResult addr)``, :449-452).
     """
     out = []
     for line in lines:

@@ -4,9 +4,10 @@
 Haskell's driver feeds each chunk to the codec's incremental ``cborg``
 decoder (``runDecoderWithChannel``, ouroboros-network
 framework/lib/Ouroboros/Network/Driver/Simple.hs:322-336, Stateful.hs:166-180),
-and each N2C codec reads ``decodeListLen`` then ``decodeWord`` and matches
-``(state, len, key)`` (LocalTxSubmission/Codec.hs:150-169,
-LocalTxMonitor/Codec.hs:120-172, LocalStateQuery/Codec.hs:148-206, all under
+and each N2C codec's decoder reads ``decodeListLen`` then ``decodeWord`` and
+matches ``(state, len, key)`` (``decodeLocalTxSubmission``,
+LocalTxSubmission/Codec.hs:148-169; ``decode`` in LocalTxMonitor/Codec.hs:120-172
+and LocalStateQuery/Codec.hs:148-206; all under
 ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/). So a wrong key,
 or a token that is not a list head, fails at once with the rest of the item
 never sent, and the mux closes the connection with no reply; a lone ``[]``

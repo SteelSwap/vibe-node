@@ -12,8 +12,9 @@ SDU with the rules of ``decodeSDUHeader`` (ouroboros-network f4bf3dd0,
 network-mux/src/Network/Mux/Codec.hs:70-99): an 8-byte header, a non-zero
 length, the payload. It reports every SDU's protocol and length, any
 malformed SDU (a zero length, or a stream that ends mid-SDU), and the SDUs
-over the socket bearer's 12,288-byte SDU size (Bearer.hs:86), which
-vibe-node's egress must never write (Egress.hs:299-304). The Haskell
+over the socket bearer's 12,288-byte SDU size
+(``makeSocketBearer'``, network-mux/src/Network/Mux/Bearer.hs:83-86), which vibe-node's egress must never write
+(``processSingleWanton``, network-mux/src/Network/Mux/Egress.hs:292-304). The Haskell
 project's own dissector, network-mux/wireshark-plugin/mux.lua, reads the
 same stream for a visual check in Wireshark or tshark.
 
@@ -50,7 +51,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SDU_SIZE = 12_288
-#: The N2N mini-protocol numbers (handshake, Handshake.hs:59; NodeToNode.hs:542-560).
+#: The N2N mini-protocol numbers (``handshakeProtocolNum``, ouroboros-network
+#: framework/lib/Ouroboros/Network/Protocol/Handshake.hs:57-58, and
+#: ``chainSyncMiniProtocolNum`` to ``perasVoteDiffusionMiniProtocolNum``,
+#: cardano-diffusion/lib/Cardano/Network/NodeToNode.hs:541-560).
 N2N_NUMS = frozenset({0, 2, 3, 4, 8, 10, 16, 17})
 #: How many whole SDUs in a row must have N2N headers where a stream joined
 #: mid-stream is taken to start.
@@ -79,7 +83,7 @@ class Report:
 
 
 def walk_sdus(stream: bytes) -> Report:
-    """Split a mux byte stream into SDUs (decodeSDUHeader, Codec.hs:70-99)."""
+    """Split a mux byte stream into SDUs (``decodeSDUHeader``, Mux/Codec.hs:70-99)."""
     rep = Report()
     off = 0
     while off < len(stream):

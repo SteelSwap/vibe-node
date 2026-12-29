@@ -3,7 +3,8 @@
 ``infra/ledger-oracle/scripts/n2c_bad_prefix.py`` runs against a fake N2C
 responder on a Unix socket in this process: one that decodes head by head as
 the 11.2.4 codecs do (``decodeListLen``, ``decodeWord``, then the
-``(state, len, key)`` case of LocalTxSubmission/Codec.hs:150-169,
+``(state, len, key)`` case of ``decodeLocalTxSubmission``,
+LocalTxSubmission/Codec.hs:148-169, and of ``decode`` in
 LocalTxMonitor/Codec.hs:120-172 and LocalStateQuery/Codec.hs:148-206), one
 whose LocalTxMonitor frames a whole item first (the gap entry's vibe
 behaviour), and one that dies mid-run. ``infra/devnet/scripts/n2c_bad_prefix.sh``

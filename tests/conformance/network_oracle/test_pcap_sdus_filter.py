@@ -7,7 +7,7 @@ haskell-node-1 (``--src-host``/``--dst-host``), splits it per TCP connection
 (redials included) and walks only connections whose SYN it saw. The SDU rules
 are ``decodeSDUHeader``'s (ouroboros-network f4bf3dd0,
 network-mux/src/Network/Mux/Codec.hs:70-99); 12,288 is the socket bearer's SDU
-size (Bearer.hs:86).
+size (``makeSocketBearer'``, network-mux/src/Network/Mux/Bearer.hs:83-86).
 """
 
 from __future__ import annotations

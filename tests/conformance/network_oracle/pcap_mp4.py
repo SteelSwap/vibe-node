@@ -24,8 +24,8 @@ each item is decoded with vibe's port of consensus's ``cTxSubmission2Codec``
 
 The connections are up since the soak, so the capture joins them mid-stream.
 Such a stream starts at the first offset, within one SDU's length, from which
-every SDU header to the end is an N2N one: a mini-protocol number of NodeToNode.hs:542-560
-and 1..12,288 bytes (Bearer.hs:86). Its channels start at their first SDU from
+every SDU header to the end is an N2N one: a mini-protocol number in
+``N2N_NUMS`` and 1..12,288 bytes (``makeSocketBearer'``, network-mux/src/Network/Mux/Bearer.hs:83-86). Its channels start at their first SDU from
 which a whole message decodes. Each stream is walked up to its first missing
 segment.
 
@@ -62,7 +62,10 @@ from vibe.cardano.network.txsubmission.codec import MsgReplyTxIds
 from vibe.cardano.serialization.cardano_block import cbor_item_end
 from vibe.core.protocols.codec import CodecError
 
-#: The N2N mini-protocol numbers (handshake, Handshake.hs:59; NodeToNode.hs:542-560).
+#: The N2N mini-protocol numbers (``handshakeProtocolNum``, ouroboros-network
+#: framework/lib/Ouroboros/Network/Protocol/Handshake.hs:57-58, and
+#: ``chainSyncMiniProtocolNum`` to ``perasVoteDiffusionMiniProtocolNum``,
+#: cardano-diffusion/lib/Cardano/Network/NodeToNode.hs:541-560).
 N2N_NUMS = frozenset({0, 2, 3, 4, 8, 10, 16, 17})
 TX_SUBMISSION = 4
 CONWAY = 6
