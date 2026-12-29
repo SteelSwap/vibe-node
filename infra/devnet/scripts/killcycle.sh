@@ -95,6 +95,15 @@
 #   POLL_S=2                  tip poll interval
 #   DRY_RUN=1                 print the parameters, the schedule and the
 #                             commands, run nothing (no docker)
+#   KILLCYCLE_COMPOSE_FILE    the compose files, ':'-separated as in
+#                             COMPOSE_FILE (unset: infra/devnet/docker-compose.yml
+#                             alone). The battery step battery_steps/killcycle_step.sh
+#                             sets it to the battery's pinned set, so the
+#                             service is created with the battery's overrides.
+#                             The chaos override is taken out of the list and,
+#                             in power-loss mode only, added back last, so a
+#                             process-kill run never gets the LazyFS vibe-relay
+#                             and the base image build (C0) never sees it.
 #
 # Output, under $DEVNET_LOG_DIR/$PROJECT.killcycle/:
 #   cycles.jsonl   one line per cycle: cycle, sleep_s, kill_at (UTC), the vibe
@@ -195,12 +204,24 @@ fi
 # The profile is named, not left to compose enabling it for a service named on
 # the command line; profiles only add services, so "up --no-deps" of the
 # Haskell nodes still starts only them.
-C=(docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT" --profile vibe-relay)
-# C0: the base file alone, which builds the vibe-node image the chaos vibe
+F=(-f infra/devnet/docker-compose.yml)
+if [ -n "${KILLCYCLE_COMPOSE_FILE:-}" ]; then
+    F=()
+    IFS=: read -r -a kc_files <<<"$KILLCYCLE_COMPOSE_FILE"
+    for f in "${kc_files[@]}"; do
+        case "$f" in
+            "" | */chaos/docker-compose.chaos.yml | chaos/docker-compose.chaos.yml) ;;
+            *) F+=(-f "$f") ;;
+        esac
+    done
+    [ "${#F[@]}" -gt 0 ] || { echo "killcycle: KILLCYCLE_COMPOSE_FILE names no base compose file" >&2; exit 2; }
+fi
+C=(docker compose "${F[@]}" -p "$PROJECT" --profile vibe-relay)
+# C0: the base files alone, which build the vibe-node image the chaos vibe
 # image is built FROM (power-loss).
 C0=("${C[@]}")
 if [ "$MODE" = power-loss ]; then
-    C=(docker compose -f infra/devnet/docker-compose.yml -f infra/devnet/chaos/docker-compose.chaos.yml
+    C=(docker compose "${F[@]}" -f infra/devnet/chaos/docker-compose.chaos.yml
         -p "$PROJECT" --profile vibe-relay --profile chaos)
     OUT="$DEVNET_LOG_DIR/$PROJECT.powerloss-$SERVICE"
 else

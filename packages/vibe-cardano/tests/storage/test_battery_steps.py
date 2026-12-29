@@ -1,0 +1,319 @@
+"""The battery step drivers of M7.0.6c, checked without Docker.
+
+``infra/devnet/scripts/battery_steps/`` holds the drivers a battery manifest
+runs (infra/devnet/README.md, "Battery runner"). Here every driver runs under
+bash with a fake ``docker`` first on PATH that logs its argv and answers from
+a small state directory, as ``test_killcycle_harness.py`` does:
+
+* ``killcycle_step.sh``: summary.json from killcycle's report.json on success
+  and on failure (and a missing report), the ``unlinked`` limit of the
+  M7.2.6c re-check, the driven service brought back when it ran before, and
+  the battery's compose files passed to killcycle.sh, which takes them
+  (``KILLCYCLE_COMPOSE_FILE``) in its dry run, the chaos override in
+  power-loss mode only.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.unit
+
+REPO = Path(__file__).resolve().parents[4]
+STEPS = REPO / "infra/devnet/scripts/battery_steps"
+KILLCYCLE = REPO / "infra/devnet/scripts/killcycle.sh"
+PROJECT = "vibe-devnet-test"
+
+#: The fake docker: every argv to calls.log (one line, words joined by a tab);
+#: ``compose ... ps -q --status running SVC`` prints an id when $STATE/up-SVC
+#: exists, ``compose ... up -d --no-deps SVC`` creates it, ``compose ... run``
+#: prints $STATE/run.out when there is one. Anything else succeeds silently.
+FAKE_DOCKER = r"""#!/usr/bin/env bash
+printf '%s\t' "$@" >>"$STATE/calls.log"; echo >>"$STATE/calls.log"
+[ "$1" = compose ] || exit 0
+last="${!#}"
+case " $* " in
+    *" ps -q --status running "*) [ -e "$STATE/up-$last" ] && echo "cid-$last"; exit 0 ;;
+    *" up -d --no-deps "*) touch "$STATE/up-$last"; exit 0 ;;
+    *" run "*) [ -e "$STATE/run.out" ] && cat "$STATE/run.out"; exit "$(cat "$STATE/run.rc" 2>/dev/null || echo 0)" ;;
+esac
+exit 0
+"""
+
+#: A stand-in for killcycle.sh: records the env it got, removes the service
+#: (as its exit trap's docker rm -f does), writes report.json and cycles.jsonl
+#: from STUB_OK / STUB_UNLINKED, exits STUB_RC. STUB_NO_REPORT=1 writes none.
+STUB_KILLCYCLE = r"""#!/usr/bin/env bash
+env | grep -E '^(KILLCYCLE_COMPOSE_FILE|SERVICE|MODE|SEED|CYCLES)=' | sort >"$STATE/killcycle.env"
+rm -f "$STATE/up-$SERVICE"
+if [ "$MODE" = power-loss ]; then out="$DEVNET_LOG_DIR/$PROJECT.powerloss-$SERVICE"; else out="$DEVNET_LOG_DIR/$PROJECT.killcycle"; fi
+mkdir -p "$out"
+if [ "${STUB_NO_REPORT:-0}" != 1 ]; then
+    printf '{"ok": %s, "seed": 7, "counts": {"cycles_run": 2}, "failures": []}\n' "$STUB_OK" >"$out/report.json"
+    : >"$out/cycles.jsonl"
+    for n in ${STUB_UNLINKED:-}; do
+        printf '{"cycle": 1, "check": {"verdict": "pass", "details": {"trace": {"unlinked": %s}}}}\n' "$n" >>"$out/cycles.jsonl"
+    done
+fi
+exit "${STUB_RC:-0}"
+"""
+
+
+class Bench:
+    """A step's world: fake docker on PATH, a state dir, the step's log dir."""
+
+    def __init__(self, tmp: Path) -> None:
+        self.tmp = tmp
+        self.bin = tmp / "bin"
+        self.bin.mkdir()
+        self.state = tmp / "state"
+        self.state.mkdir()
+        self.log = tmp / "step"
+        self.log.mkdir()
+        _exe(self.bin / "docker", FAKE_DOCKER)
+        # python3 for the drivers' helpers: the interpreter running the tests.
+        (self.bin / "python3").symlink_to(sys.executable)
+        self.compose_file = f"{REPO}/infra/devnet/docker-compose.yml:{REPO}/infra/devnet/chaos/docker-compose.chaos.yml"
+
+    def env(self, **extra: str) -> dict[str, str]:
+        return {
+            "PATH": f"{self.bin}:/usr/bin:/bin",
+            "STATE": str(self.state),
+            "DEVNET_LOG_DIR": str(self.log),
+            "COMPOSE_FILE": self.compose_file,
+            "COMPOSE_PROJECT_NAME": PROJECT,
+            "PROJECT": PROJECT,
+            "PROFILE": "conway",
+            **extra,
+        }
+
+    def run(self, script: Path, *args: str, **extra: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(script), *args],
+            env=self.env(**extra),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            cwd=REPO,
+        )
+
+    def summary(self) -> dict:
+        return json.loads((self.log / "summary.json").read_text())
+
+    def calls(self) -> list[list[str]]:
+        f = self.state / "calls.log"
+        if not f.exists():
+            return []
+        return [line.rstrip("\t").split("\t") for line in f.read_text().splitlines() if line]
+
+
+def _exe(path: Path, text: str) -> Path:
+    path.write_text(text)
+    path.chmod(0o755)
+    return path
+
+
+@pytest.fixture
+def bench(tmp_path: Path) -> Bench:
+    return Bench(tmp_path)
+
+
+# ---- killcycle_step.sh ------------------------------------------------------
+
+
+def _killcycle_step(bench: Bench, **env: str) -> subprocess.CompletedProcess[str]:
+    stub = _exe(bench.tmp / "killcycle-stub.sh", STUB_KILLCYCLE)
+    return bench.run(STEPS / "killcycle_step.sh", KILLCYCLE=str(stub), **env)
+
+
+def test_killcycle_step_passes_on_an_ok_report_and_restores_the_service(bench: Bench) -> None:
+    (bench.state / "up-vibe-relay").touch()  # vibe-relay ran before the step
+    r = _killcycle_step(bench, SERVICE="vibe-relay", SEED="26", CYCLES="2", STUB_OK="true")
+    assert r.returncode == 0, r.stdout + r.stderr
+    s = bench.summary()
+    assert s["verdict"] == "pass", s
+    assert s["detail"]["report"] == f"{bench.log}/{PROJECT}.killcycle/report.json"
+    assert s["detail"]["restored"] is True and s["detail"]["killcycle_exit"] == 0
+    # killcycle removed it; the step brought it back with the battery's files.
+    assert (bench.state / "up-vibe-relay").exists()
+    ups = [c for c in bench.calls() if "up" in c]
+    assert ups == [["compose", "--profile", "vibe-relay", "up", "-d", "--no-deps", "vibe-relay"]]
+
+
+def test_killcycle_step_fails_on_a_failed_report_and_still_restores(bench: Bench) -> None:
+    (bench.state / "up-vibe-relay").touch()
+    r = _killcycle_step(bench, SERVICE="vibe-relay", STUB_OK="false", STUB_RC="1")
+    assert r.returncode == 1
+    s = bench.summary()
+    assert s["verdict"] == "fail"
+    assert "report.json is not ok" in s["reason"] and "killcycle.sh exit 1" in s["reason"]
+    assert s["detail"]["ok"] is False and s["detail"]["restored"] is True
+    assert (bench.state / "up-vibe-relay").exists()
+
+
+def test_killcycle_step_fails_without_a_report(bench: Bench) -> None:
+    r = _killcycle_step(bench, SERVICE="vibe-relay", STUB_NO_REPORT="1", STUB_RC="1")
+    assert r.returncode == 1
+    assert "no readable report.json" in bench.summary()["reason"]
+
+
+def test_killcycle_step_does_not_start_a_service_that_was_not_running(bench: Bench) -> None:
+    r = _killcycle_step(bench, SERVICE="vibe-relay", STUB_OK="true")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert bench.summary()["detail"]["restored"] is None
+    assert not any("up" in c for c in bench.calls())
+    # RESTORE=1 brings it up even so.
+    r = _killcycle_step(bench, SERVICE="vibe-relay", STUB_OK="true", RESTORE="1")
+    assert r.returncode == 0 and bench.summary()["detail"]["restored"] is True
+
+
+def test_killcycle_step_fails_when_the_restore_does_not_bring_it_back(bench: Bench) -> None:
+    (bench.state / "up-vibe-relay").touch()
+    # A docker whose `up` does nothing: the service stays down.
+    _exe(
+        bench.bin / "docker",
+        FAKE_DOCKER.replace('touch "$STATE/up-$last"; exit 0', "exit 0"),
+    )
+    r = _killcycle_step(bench, SERVICE="vibe-relay", STUB_OK="true")
+    assert r.returncode == 1
+    assert "was not running again after the restore" in bench.summary()["reason"]
+
+
+@pytest.mark.parametrize(
+    ("unlinked", "verdict", "why"),
+    [
+        ("0 0 0", "pass", None),
+        ("0 3 0", "fail", "unlinked reached 3 (limit 0)"),
+        ("", "fail", "no cycle recorded an unlinked count"),
+    ],
+)
+def test_killcycle_step_unlinked_limit(
+    bench: Bench, unlinked: str, verdict: str, why: str | None
+) -> None:
+    r = _killcycle_step(
+        bench, SERVICE="vibe-relay", STUB_OK="true", STUB_UNLINKED=unlinked, MAX_UNLINKED="0"
+    )
+    s = bench.summary()
+    assert s["verdict"] == verdict and r.returncode == (0 if verdict == "pass" else 1)
+    if why:
+        assert why in s["reason"]
+    else:
+        assert s["detail"]["unlinked"] == {"limit": 0, "cycles_counted": 3, "max": 0, "last": 0}
+
+
+def test_killcycle_step_passes_the_battery_compose_files_and_settings(bench: Bench) -> None:
+    r = _killcycle_step(
+        bench, MODE="power-loss", SERVICE="haskell-relay", SEED="1414", CYCLES="50", STUB_OK="true"
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    got = dict(
+        line.split("=", 1) for line in (bench.state / "killcycle.env").read_text().splitlines()
+    )
+    assert got == {
+        "KILLCYCLE_COMPOSE_FILE": bench.compose_file,
+        "MODE": "power-loss",
+        "SERVICE": "haskell-relay",
+        "SEED": "1414",
+        "CYCLES": "50",
+    }
+    assert bench.summary()["detail"]["report"].endswith(
+        f"{PROJECT}.powerloss-haskell-relay/report.json"
+    )
+    # The before-check names the chaos profile, which haskell-relay belongs to.
+    assert ["compose", "--profile", "vibe-relay", "--profile", "chaos", "ps", "-q", "--status",
+            "running", "haskell-relay"] in bench.calls()  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("env", "why"),
+    [
+        ({"SERVICE": "vibe-node"}, "SERVICE=vibe-node is not one killcycle.sh may drive"),
+        (
+            {"MODE": "power-loss", "SERVICE": "vibe-uv-standin"},
+            "is not one killcycle.sh may drive",
+        ),
+        ({"RESTORE": "yes"}, "RESTORE must be auto, 0 or 1"),
+        ({"MAX_UNLINKED": "none"}, "MAX_UNLINKED must be a count"),
+        ({"COMPOSE_PROJECT_NAME": "other"}, "killcycle drives project"),
+    ],
+)
+def test_killcycle_step_refuses_bad_settings_before_killcycle(
+    bench: Bench, env: dict[str, str], why: str
+) -> None:
+    r = _killcycle_step(bench, **env)
+    assert r.returncode == 1 and why in bench.summary()["reason"]
+    assert not (bench.state / "killcycle.env").exists()
+
+
+def _killcycle_dry_run(tmp: Path, **env: str) -> str:
+    fake = tmp / "dry-bin"
+    fake.mkdir(exist_ok=True)
+    _exe(fake / "docker", "#!/bin/sh\nexit 1\n")
+    full = {"PATH": f"{fake}:/usr/bin:/bin", "DRY_RUN": "1", "PYTHON": sys.executable, **env}
+    r = subprocess.run(
+        ["bash", str(KILLCYCLE)], env=full, capture_output=True, text=True, timeout=60, cwd="/"
+    )
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+def test_killcycle_takes_the_compose_files_from_killcycle_compose_file(tmp_path: Path) -> None:
+    files = "/x/docker-compose.yml:/x/chaos/docker-compose.chaos.yml:/x/battery.override.yml"
+    kill = _killcycle_dry_run(tmp_path, SEED="1", CYCLES="1", KILLCYCLE_COMPOSE_FILE=files)
+    base = (
+        "docker compose -f /x/docker-compose.yml -f /x/battery.override.yml -p vibe-devnet-dryrun"
+    )
+    # process-kill: the battery's files, the chaos override dropped.
+    assert f"+ {base} --profile vibe-relay up --no-start --no-deps vibe-relay" in kill
+    assert "chaos" not in kill
+    power = _killcycle_dry_run(
+        tmp_path, SEED="1", CYCLES="1", MODE="power-loss", SERVICE="vibe-relay",
+        KILLCYCLE_COMPOSE_FILE=files,
+    )  # fmt: skip
+    chaos = (
+        "docker compose -f /x/docker-compose.yml -f /x/battery.override.yml"
+        " -f infra/devnet/chaos/docker-compose.chaos.yml -p vibe-devnet-dryrun"
+        " --profile vibe-relay --profile chaos"
+    )
+    # power-loss: the base image from the base files first, then the chaos set.
+    assert f"+ {base} --profile vibe-relay build devnet-init vibe-relay" in power
+    assert f"+ {chaos} build devnet-init vibe-relay" in power
+    assert f"+ {chaos} up --no-start --no-deps vibe-relay" in power
+
+
+def test_killcycle_without_the_variable_is_unchanged(tmp_path: Path) -> None:
+    out = _killcycle_dry_run(tmp_path, SEED="1", CYCLES="1")
+    assert (
+        "+ docker compose -f infra/devnet/docker-compose.yml -p vibe-devnet-dryrun"
+        " --profile vibe-relay up --no-start --no-deps vibe-relay"
+    ) in out
+    r = subprocess.run(
+        ["bash", str(KILLCYCLE)],
+        env={"PATH": "/usr/bin:/bin", "DRY_RUN": "1", "PYTHON": sys.executable,
+             "SEED": "1", "CYCLES": "1",
+             "KILLCYCLE_COMPOSE_FILE": "/x/chaos/docker-compose.chaos.yml"},
+        capture_output=True, text=True, timeout=60, cwd="/",
+    )  # fmt: skip
+    assert r.returncode == 2 and "names no base compose file" in r.stderr
+
+
+def test_drivers_pass_shellcheck() -> None:
+    if shutil.which("shellcheck") is None:
+        pytest.skip("shellcheck not installed (CI installs it)")
+    scripts = sorted(str(p) for p in STEPS.glob("*.sh")) + [str(KILLCYCLE)]
+    r = subprocess.run(
+        ["shellcheck", "-S", "warning", "-x", *scripts], capture_output=True, text=True, cwd=STEPS
+    )
+    assert r.returncode == 0, r.stdout
+
+
+def test_drivers_are_executable() -> None:
+    for p in STEPS.glob("*.sh"):
+        assert os.access(p, os.X_OK) == (p.name != "lib.sh"), p
