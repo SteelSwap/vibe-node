@@ -32,8 +32,8 @@ Haskell-only control. Their `control` class is the Haskell pair, and the
 
 The monitor's verdict is now decided by `--rule window` (criterion 7's own
 wording: both heads within 2160 slots of their common ancestor, each node
-judged from its first reachable round; the default, pending Elder's
-confirmation) or `--rule strict` (every judged round on one chain, start-up
+judged from its first reachable round; the default, confirmed by Elder
+2026-12-29) or `--rule strict` (every judged round on one chain, start-up
 included; a diagnostic). Both are reported in `verdicts`
 (`infra/devnet/README.md`, "The tip monitor").
 

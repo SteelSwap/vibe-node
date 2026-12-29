@@ -655,8 +655,8 @@ follower keeps its node's chain as headers, hashed by the monitor
 every header extends it and every rollback lands on it. Every second the
 monitor judges each pair twice:
 
-- **The window judgement** (`--rule window`, the default, pending Elder's
-  confirmation) is criterion 7's own wording. The monitor walks both heads'
+- **The window judgement** (`--rule window`, the default, confirmed by Elder
+  2026-12-29) is criterion 7's own wording. The monitor walks both heads'
   parents down to the followed chains' common ancestor; the pair agrees when
   both heads are at most 2160 slots above it. A node behind, a slot battle
   and a partition whose sides stay within 2160 slots of the fork point all
