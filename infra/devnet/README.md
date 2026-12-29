@@ -2277,6 +2277,19 @@ environment, working directory, exposed port, every installed distribution
 and version, the `/app` listing and the node's `--help` were byte-identical
 between `vibe-devnet-vibe-node:8d07d4ca36d8` and `:3da2db147fc6`.
 
+What is left of the 58 s is mostly two steps, recorded as follow-ups in
+VNODE-774 and not built (each saves at most about 20 s a build):
+
+- 22.9 s of the workspace `uv sync` builds the vibe-cardano wheel, because
+  scikit-build-core and CMake compile `_sodium` from `vendor/libsodium-iog`
+  on every source change. The fix: build it in a layer keyed only on its
+  inputs, or keep scikit-build-core's build directory in a BuildKit cache mount.
+- The runtime stage copies all of `/app` (14 s); copying only the `.venv` would
+  save part of that.
+
+The preprod sync shared the host during these builds, so the absolute
+times are that host's.
+
 ### The N1 battery (`batteries/n1.toml`)
 
 The N1 network checks on one conway devnet, in one long slot (about 3 h when
