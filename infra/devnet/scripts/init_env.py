@@ -31,6 +31,12 @@ patch that output (rework plan §2.4, decision D1):
 
 All three profiles rewrite the topologies from cardano-testnet's 127.0.0.1
 ports to the compose service names, and restrict key file permissions.
+
+``--ledger-snapshots INTERVAL[,RATE_LIMIT]`` (default: the configuration as
+generated) writes a LedgerDB snapshot policy into ``configuration.yaml``, so
+that ledger snapshots are written often enough on a 0.1 s-slot devnet for the
+power-loss lane's ``ledger-snapshot`` cuts to fire (VNODE-482): see
+:func:`apply_ledger_snapshots`.
 """
 
 from __future__ import annotations
@@ -110,6 +116,68 @@ def apply_profile(out: Path, profile: str) -> None:
     cfg_path.write_text(json.dumps(cfg, indent=4) + "\n")
 
 
+#: The snapshot policy's keys, as the 11.2.4 release's own v2 configuration
+#: spells them (vendor/cardano-node/configuration/cardano/mainnet-config.json:113,
+#: ``Configuration.Storage.LedgerDB.Snapshots``) and as vibe reads them
+#: (vibe.cardano.node.cardano_config._snapshot_policy).
+SNAPSHOT_KEYS = ("Interval", "RateLimit", "MinDelay", "MaxDelay")
+
+
+def parse_ledger_snapshots(text: str) -> tuple[int, int]:
+    """``INTERVAL[,RATE_LIMIT]`` -> (interval in slots, rate limit in seconds, default 0)."""
+    parts = text.split(",")
+    if len(parts) > 2 or not all(p.strip().isdigit() for p in parts):
+        raise argparse.ArgumentTypeError(
+            f"--ledger-snapshots wants INTERVAL[,RATE_LIMIT] (whole numbers), not {text!r}"
+        )
+    interval, rate = int(parts[0]), int(parts[1]) if len(parts) == 2 else 0
+    if interval <= 0:
+        # cardano-node: "Non-positive SnapshotInterval" (POM.hs:494); the
+        # envelope's Interval is a NonZero too (CardanoConfigAdapter.hs:250).
+        raise argparse.ArgumentTypeError("--ledger-snapshots: INTERVAL must be positive")
+    return interval, rate
+
+
+def apply_ledger_snapshots(out: Path, interval: int, rate_limit: int) -> dict:
+    """Set ``Configuration.Storage.LedgerDB.Snapshots`` in ``configuration.yaml``.
+
+    cardano-node 11.2.4 maps the envelope's policy onto ``SnapshotPolicyArgs``
+    in ``fromCfgSnapshotPolicy``
+    (vendor/cardano-node/cardano-node/src/Cardano/Node/Configuration/CardanoConfigAdapter.hs:244-267):
+    ``Interval`` is in slots, ``RateLimit``, ``MinDelay`` and ``MaxDelay`` in
+    seconds, and a key left out keeps the default, which is
+    ``mithrilSnapshotPolicyArgs`` (ouroboros-consensus
+    Ouroboros/Consensus/Storage/LedgerDB/Snapshots.hs:672-686): 40k slots, a
+    600 s rate limit and a 300 s to 6 h write delay. On the devnet (k = 5,
+    0.1 s slots) that is a snapshot due every 20 s whose write waits at least
+    5 minutes, so a power-loss cycle never sees one; both Haskell nodes trace
+    ``ImplausibleSnapshotPolicy`` for it (``snapshotPolicyMismatches``,
+    Snapshots.hs:776-790: the longest delay, and the rate limit, are at least
+    the interval's wall-clock time).
+
+    Here the delay range is 0 to 0 (write at once) and the rate limit is
+    ``rate_limit`` (0, the default, disables it: Snapshots.hs:620-623). A rate
+    limit at least the interval's wall-clock time is refused, since Haskell
+    would trace it as implausible (RateLimitExceedsInterval). ``Offset`` and
+    ``NumOfDiskSnapshots`` keep their defaults (0 and 2).
+    """
+    sg = json.loads((out / "shelley-genesis.json").read_text())
+    interval_s = interval * float(sg["slotLength"])
+    if rate_limit >= interval_s:
+        raise SystemExit(
+            f"init_env: --ledger-snapshots rate limit {rate_limit}s is not below the interval "
+            f"({interval} slots = {interval_s:g}s): Haskell traces ImplausibleSnapshotPolicy "
+            "(RateLimitExceedsInterval)"
+        )
+    policy = dict(zip(SNAPSHOT_KEYS, (interval, rate_limit, 0, 0), strict=True))
+    cfg_path = out / "configuration.yaml"  # JSON content, v2 schema
+    cfg = json.loads(cfg_path.read_text())
+    storage = cfg["Configuration"].setdefault("Storage", {})
+    storage.setdefault("LedgerDB", {})["Snapshots"] = policy
+    cfg_path.write_text(json.dumps(cfg, indent=4) + "\n")
+    return policy
+
+
 def rewrite_topologies(out: Path) -> None:
     """Point each node's local roots at the other pools' compose services."""
     for i, _service in SERVICES.items():
@@ -141,6 +209,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--slot-length", type=float)
     p.add_argument("--active-slots-coeff", type=float)
     p.add_argument("--num-dreps", type=int)
+    p.add_argument(
+        "--ledger-snapshots",
+        type=parse_ledger_snapshots,
+        metavar="INTERVAL[,RATE_LIMIT]",
+        help="write a LedgerDB snapshot policy: every INTERVAL slots, written at once, "
+        "rate limit RATE_LIMIT seconds (default 0: none)",
+    )
     args = p.parse_args(argv)
 
     out: Path = args.out
@@ -152,6 +227,9 @@ def main(argv: list[str] | None = None) -> int:
     shutil.rmtree(staging, ignore_errors=True)
     create_env(staging, args)
     apply_profile(staging, args.profile)
+    snapshots = None
+    if args.ledger_snapshots is not None:
+        snapshots = apply_ledger_snapshots(staging, *args.ledger_snapshots)
     rewrite_topologies(staging)
     restrict_keys(staging)
     for item in staging.iterdir():
@@ -170,6 +248,8 @@ def main(argv: list[str] | None = None) -> int:
         "genesis_protocol_version": sg["protocolParams"]["protocolVersion"],
         "expected_header_protocol_version": EXPECTED_HEADER_PV[args.profile],
     }
+    if snapshots is not None:
+        meta["ledger_snapshots"] = snapshots
     meta_path.write_text(json.dumps(meta) + "\n")
     print(json.dumps(meta))
     return 0
