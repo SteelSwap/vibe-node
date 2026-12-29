@@ -32,6 +32,7 @@ import dataclasses
 import shutil
 import signal
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -348,7 +349,17 @@ def _local_chain_sync_client(path: str, out: dict[str, Any]) -> None:
 
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(10)
-        s.connect(path)
+        # The socket file appears at bind(), before the listener's listen(): a
+        # connect in between is refused, so retry until the server listens.
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                s.connect(path)
+                break
+            except FileNotFoundError, ConnectionRefusedError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.02)
         s.sendall(_sdu(0, cbor2.dumps([0, {_N2C_V23: [MAGIC, False]}])))
         out["handshake"] = _read_message(s, 0)
         s.sendall(_sdu(_LOCAL_CHAIN_SYNC, encode_find_intersect([ORIGIN])))
@@ -407,10 +418,6 @@ def test_the_whole_node_serves_a_local_client_and_stops_cleanly_on_sigterm(
 
             def client() -> None:
                 try:
-                    for _ in range(500):
-                        if (short / "node.socket").exists():
-                            break
-                        threading.Event().wait(0.02)
                     _local_chain_sync_client(str(short / "node.socket"), seen)
                 except BaseException as e:  # noqa: BLE001 - reported by the test below
                     failures.append(e)

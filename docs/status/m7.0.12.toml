@@ -16,3 +16,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/scenar
 [[evidence]]
 label = "The PV 10 to 11 hard-fork scenario script (infra/devnet/scripts/hardfork_pv11.sh) and its run (vectors/ledger/hardfork-pv11/run)"
 url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/ledger/hardfork-pv11/run"
+
+[[evidence]]
+label = "M7.0.12c (EVID-4): the recorded relay-isolate run's record names the pinned Haskell image its devnet-run reported (tests/conformance/scenarios/recorded/meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/scenarios/recorded/meta.json"

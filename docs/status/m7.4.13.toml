@@ -16,3 +16,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/m7.4.13-snap-poolreap/tests/c
 [[evidence]]
 label = "PoolLifetime and Imp SnapSpec transcriptions, SNAP and POOLREAP unit tests (packages/vibe-cardano/tests/ledger/eras/)"
 url = "https://github.com/SteelSwap/vibe-node/tree/m7.4.13-snap-poolreap/packages/vibe-cardano/tests/ledger/eras"
+
+[[evidence]]
+label = "M7.4.13c (EVID-4): the epoch-boundary chain's capture record names the pinned devnet-init build and every file (epoch-boundary/chain/chain.meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/ledger/epoch-boundary/chain/chain.meta.json"

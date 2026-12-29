@@ -667,8 +667,8 @@ follower keeps its node's chain as headers, hashed by the monitor
 every header extends it and every rollback lands on it. Every second the
 monitor judges each pair twice:
 
-- **The window judgement** (`--rule window`, the default, pending Elder's
-  confirmation) is criterion 7's own wording. The monitor walks both heads'
+- **The window judgement** (`--rule window`, the default, confirmed by Elder
+  2026-12-29) is criterion 7's own wording. The monitor walks both heads'
   parents down to the followed chains' common ancestor; the pair agrees when
   both heads are at most 2160 slots above it. A node behind, a slot battle
   and a partition whose sides stay within 2160 slots of the fork point all
@@ -1711,18 +1711,21 @@ flowchart LR
   `ExtLedgerState` from `protocolInfoCardano`'s genesis, and the Cardano
   Praos chain order (`selectView` of the Conway header, `RestrictedVRFTiebreaker 5`).
   Behind the forker run the real HFC tick and `applyHelper`, so headers get
-  the envelope and Praos KES, opcert and VRF checks; ~~the Conway era ledger
-  (m7.4.25, with BBODY from m7.4.22) is not on this base, so the era ledger
-  is the test placeholder `ReapplyOnlyEraLedger` with `blockMatchesHeader`
-  (m7.3.8c, BBODY's body-hash check) in front of it~~ since M7.6.9d the era
-  ledger is the real one (`ExtLedgerApplyBlock` over the `HardForkBlock`
-  disk decode).
+  the envelope and Praos KES, opcert and VRF checks, and the era ledger is
+  the real Conway one the node applies: the HFC's registered `CONWAY_LEDGER`
+  of M7.4.25, TICK, then BBODY of M7.4.22 with its body-size and body-hash
+  checks, then LEDGERS over each transaction, the block's
+  `neededTxInsForBlock` read from the UTxO table as the forker does
+  (M7.0.11d installed it in the library sink; since M7.6.9d the node's
+  ChainDB runs it too, over the `HardForkBlock` disk decode). Before that it
+  was an envelope-only placeholder with `blockMatchesHeader` in front, which
+  could not apply a block with transactions.
   `test_vibe_chainsel_library_sink[kind]` passes for every kind and scenario:
   the same tip as Haskell after every block and the same invalid set (hashes
   and error constructors). The control `..._needs_its_validators` shows the
-  invalid kinds differ once every block is accepted, so the cutover closes
-  CDB-08 by itself, and CDB-01 once the real Conway ledger replaces the
-  placeholder (both closed in M7.6.9d). Restarts are not compared: nothing copies blocks to the
+  invalid kinds differ once every block is accepted (`tick_then_reapply`), so
+  the agreement there is the validators' (CDB-08 and CDB-01 closed in
+  M7.6.9d). Restarts are not compared: nothing copies blocks to the
   ImmutableDB without the 6.7 background thread.
 
 `test_chainsel_oracle_live.py` (marker `oracle`) replays every scenario on
@@ -1788,6 +1791,12 @@ sequenceDiagram
   agree with Haskell on every kind, `body_swap` included; the legacy
   ChainDB's failures and the library sink's envelope-only stand-in are gone,
   and so are their entries in `tests/conformance/divergences/conformance.toml`.
+  The library's ledger half is checked too
+  (`test_vibe_chainsel_library_ledger_is_haskells`, M7.0.11d): node 1's final
+  chain given block by block from genesis, the LedgerDB tip after each of the
+  44 blocks node 1's ImmutableDB holds (20 with a transaction) has the
+  `ExtLedgerState` and UTxO digests the e5 oracle froze for that block
+  (`live-chain-verdicts.jsonl`, `valid/N`).
 * **The block differential** gets the same run's ImmutableDB as a third
   chain, `devnet-live-chain` (45 blocks, 267 cases with `body_swap`: each of
   the 20 transaction-bearing blocks with the next such block's body, the
@@ -1860,7 +1869,8 @@ flowchart LR
   counter), and a slot or another pool when that pool leads it; a pool with
   no counter fails with `NoCounterForKeyHashOCERT` before any VRF check.
 * **Chain selection.** For the 13 header-level mutations (the two BBODY ones
-  are left out: the vibe ChainSel sinks run a stand-in era ledger) of block 1
+  were left out when the vibe ChainSel library sink ran a stand-in era
+  ledger; it runs the real Conway one since M7.0.11d) of block 1
   and every 20th block, a fresh ChainDB holds the blocks before it and is
   given the mutant and the genuine block in both orders, then the next block:
   156 scenarios. An accepted mutant ties with the genuine block; the incumbent
