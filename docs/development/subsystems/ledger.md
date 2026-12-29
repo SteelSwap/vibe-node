@@ -3625,8 +3625,9 @@ the number of delegators.
   one is pinned in the suite: `test_reading_the_current_parameters_misses_haskells_pulser`).
   Completing the update reads no parameters (`completeRupd`, `:242-280`).
 
-**Not wired.** Nothing on the live path calls RUPD, NEWEPOCH or the pulser (the C2
-cutover). **Cleanup.** `apply_pending_rewards` (`ledger/shelley_delegation.py`) had no
+**Wiring.** When this module merged nothing on the live path called RUPD, NEWEPOCH or
+the pulser. Since the M7.6.9d ChainDB cutover they run live inside TICK and NEWEPOCH on
+every block ChainSel applies. **Cleanup.** `apply_pending_rewards` (`ledger/shelley_delegation.py`) had no
 caller and is deleted; `DelegationState.pending_rewards` was still written by the legacy
 certificate path. M7.4.26 deleted both (`ledger/shelley_delegation.py`, `ledger/delegation.py`).
 

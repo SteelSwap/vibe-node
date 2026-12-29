@@ -328,7 +328,7 @@ through `binary/encoder.py`, so `binary/` also holds the one encoder (gap entry
 - **Removable:** Yes — if pycardano fork adds full Conway/Babbage support.
 
 ### 2.5-2.8 Dual-interface `getattr` defensive access
-- **Files:** `ledger/delegation.py:80-88`, `ledger/shelley.py:502-503, 535-538`, `node/run.py:614-644`
+- **Files:** ~~`ledger/delegation.py:80-88`~~ (file deleted by m7.4.26), `ledger/shelley.py:502-503, 535-538`, `node/run.py:614-644`
 - **Issue:** Code must handle both pycardano `TransactionBody`/`Address` objects and raw dicts/bytes.
 - **Workaround:** Pervasive `getattr(obj, "field", None)`, `hasattr()` checks.
 - **Removable:** Partially — could define a unified transaction interface Protocol type.
