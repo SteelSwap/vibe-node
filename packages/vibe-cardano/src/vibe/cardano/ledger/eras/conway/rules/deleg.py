@@ -25,8 +25,9 @@ update: one ``with_delta`` / ``apply_delta`` entry per Haskell ``Map.insert`` /
 through ``unDelegReDelegStakePool`` / ``unDelegReDelegDRep`` at Deleg.hs:280-281, 347,
 373). A store-backed state therefore writes one row per change, never a rewritten set.
 
-Nothing on the live path calls this rule yet: CERTS dispatch is M7.4.11, the live
-certificate path (``ledger/delegation.py``) is replaced by M7.4.26.
+The live path reaches this rule since the M7.6.9d ChainDB cutover: ChainSel's
+``validateFork`` applies blocks through BBODY, LEDGERS, LEDGER and CERTS. The
+legacy lenient certificate path (``ledger/delegation.py``) was deleted by M7.4.26.
 """
 
 from __future__ import annotations

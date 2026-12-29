@@ -25,6 +25,8 @@ from vibe.cardano.network.node_to_node import (
     node_to_node_protocols,
     register_node_to_node_protocols,
 )
+from vibe.cardano.network.peer_selection.governor.types import REPROMOTE_ERROR_DELAY
+from vibe.cardano.network.peersharing import PeerAddress as SockAddr
 from vibe.cardano.network.txsubmission.codec import TX_SUBMISSION_N2N_ID
 from vibe.core.multiplexer import (
     Bearer,
@@ -64,6 +66,10 @@ class _PeerConnection:
     reconnect_delay: float = 1.0
     reconnect_attempt: int = 0
     connected: bool = False
+    # The address the node's known peers know this peer by (``SockAddr``):
+    # the configured IP, or the address a domain resolved to at the last
+    # connect. None until known.
+    share_addr: SockAddr | None = None
     protocol_tasks: list = None  # type: ignore[assignment]  # asyncio.Task refs
 
     def __post_init__(self) -> None:
@@ -112,6 +118,75 @@ def _fetch_ranges(items: list[Any]) -> list[tuple[Any, Any]]:
     if batch:
         ranges.append((batch[0], batch[-1]))
     return ranges
+
+
+@dataclass(frozen=True)
+class _RootFlags:
+    """A configured peer's root kinds, as the governor's root sets hold them."""
+
+    local: Any = None  # the local root's PeerAdvertise, or None
+    public: Any = None  # the public root's PeerAdvertise, or None
+    bootstrap: bool = False
+
+
+def _topology_root_flags(topology: Any) -> dict[str, _RootFlags]:
+    """Each dialled peer (``host:port`` as :func:`vibe.cardano.node.__main__.topology_peers`
+    spells it) with its root kinds and advertise flags.
+
+    The local roots carry their group's ``advertise`` (``LocalRootConfig``'s
+    ``peerAdvertise``), the public roots theirs, and bootstrap peers none
+    (``toAdvertisePeersMap`` gives them ``DoNotAdvertisePeer``). Haskell
+    inserts these into the known peers from the governor's local-roots
+    monitor and public-roots job; ``producer_addresses`` is
+    ``producerAddresses`` (cardano-node Topology.hs:94-125).
+
+    The local roots are the groups as ``LocalRootPeers.fromGroups`` keeps
+    them (vendor/ouroboros-network/ouroboros-network/lib/Ouroboros/Network/PeerSelection/State/LocalRootPeers.hs:159-180):
+    walking the groups in order, a peer an earlier group lists is dropped
+    from a later one (the first group's flag wins), and a group whose warm
+    valency ``min w (size g')`` or hot valency ``min h w'`` comes out 0 is
+    dropped whole, its peers still counting as seen. A dropped peer is no
+    local root. Haskell runs this on the resolved addresses; this runs it on
+    the configured ``host:port`` spellings, so two spellings that resolve to
+    one address are not merged.
+    """
+    if topology is None:
+        return {}
+    from vibe.cardano.node.topology import (
+        RelayAccessAddress,
+        RelayAccessDomain,
+        UseBootstrapPeers,
+        producer_addresses,
+        show_ip,
+    )
+
+    def key(ap: Any) -> str | None:
+        if isinstance(ap, RelayAccessDomain):
+            return f"{ap.domain.removesuffix('.')}:{ap.port}"
+        if isinstance(ap, RelayAccessAddress):
+            return f"{show_ip(ap.ip)}:{ap.port}"
+        return None  # an SRV domain is not dialled
+
+    out: dict[str, _RootFlags] = {}
+    local, public = producer_addresses(topology)
+    seen: set[str] = set()
+    for hot, warm, group in local:
+        keyed = [(k, cfg) for ap, cfg in group.items() if (k := key(ap)) is not None]
+        kept = {k: cfg for k, cfg in keyed if k not in seen}
+        seen.update(k for k, _cfg in keyed)
+        warm_valency = min(warm, len(kept))
+        if warm_valency <= 0 or min(hot, warm_valency) <= 0:
+            continue
+        for k, cfg in kept.items():
+            out[k] = dataclasses.replace(out.get(k, _RootFlags()), local=cfg.peer_advertise)
+    for ap, adv in public.items():
+        if (k := key(ap)) is not None:
+            out[k] = dataclasses.replace(out.get(k, _RootFlags()), public=adv)
+    if isinstance(topology.extra_config, UseBootstrapPeers):
+        for ap in topology.extra_config.peers:
+            if (k := key(ap)) is not None:
+                out[k] = dataclasses.replace(out.get(k, _RootFlags()), bootstrap=True)
+    return out
 
 
 async def _run_range_builder(
@@ -221,15 +296,21 @@ class _RangeTracker:
 def decode_fetched_block(block_cbor: bytes) -> Any:
     """Decode one fetched block into the :class:`HardForkBlock` ChainSel takes.
 
-    ``block_cbor`` is what the block-fetch codec leaves of a ``MsgBlock``: the
-    bytes inside its tag-24 wrapper. The whole of them is the disk envelope
-    with the era block's own decoder (``decode_disk_block_strict``); leftover
-    bytes fail, as ``fromSerialised`` fails them.
+    ``block_cbor`` is the ``MsgBlock``'s block item as it came off the wire,
+    ``tag24(bytes)``, which is what ``run_block_fetch_pipelined`` hands its
+    block queue. The tag-24 wrapper is read, and the whole of its bytes is the
+    disk envelope with the era block's own decoder
+    (``decode_n2n_block_strict``); leftover bytes inside fail with ``trailing
+    bytes in CBOR-in-CBOR``, as ``fromSerialised`` fails them, and anything
+    after the item fails ``decode_full``.
 
     Haskell: ``decodeNodeToNode ccfg _ = unwrapCBORinCBOR (decodeDiskHfcBlock ccfg)``
     (ouroboros-consensus ``.../HardFork/Combinator/Serialisation/SerialiseNodeToNode.hs:118-123``),
     as :func:`vibe.cardano.network.blockfetch_client.read_cardano_block` decodes
-    it for the ported block-fetch client.
+    it for the ported block-fetch client. (M7.8.9's live check found that the
+    previous version read the queue's bytes as the bytes *inside* tag 24, so
+    every block from a Haskell peer failed with ``expected list len`` at
+    offset 0 and vibe never synced on the devnet.)
 
     Raises:
         ByronBlockNotSupported: a Byron block before ``register_byron_codecs``
@@ -239,11 +320,9 @@ def decode_fetched_block(block_cbor: bytes) -> Any:
     """
     from vibe.cardano.binary.decoder import decode_full
     from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import hard_fork_block
-    from vibe.cardano.serialization.cardano_block import MIN_VERSION, decode_disk_block_strict
+    from vibe.cardano.serialization.cardano_block import MIN_VERSION, decode_n2n_block_strict
 
-    envelope, value = decode_full(
-        MIN_VERSION, "CardanoBlock", decode_disk_block_strict, block_cbor
-    )
+    envelope, value = decode_full(MIN_VERSION, "CardanoBlock", decode_n2n_block_strict, block_cbor)
     return hard_fork_block(envelope.era_index, value, envelope)
 
 
@@ -535,7 +614,10 @@ class PeerManager:
         "_chain_sync_peer",
         "_block_notify",
         "peer_tip_block_no_tvar",
-        "_peer_registry",
+        "_governor",
+        "_peer_sharing_api",
+        "_root_flags",
+        "_resolved",
         "_fork_linked_task",
     )
 
@@ -546,8 +628,21 @@ class PeerManager:
         block_received_event: Any = None,
         fork_linked_task: ForkLinkedTask | None = None,
         known_points: Callable[[], list[Any]] | None = None,
+        governor: Any = None,
+        peer_sharing_api: Any = None,
     ) -> None:
         self._config = config
+        # The node-wide peer-selection governor (its known peers decide what
+        # every peer-sharing server shares) and the PeerSharingAPI the
+        # outbound connections' servers answer with. The node owns both and
+        # gives the same ones to the inbound server. None (tools, unit
+        # tests): no known-peer events, and the servers share nothing.
+        self._governor = governor
+        self._peer_sharing_api = peer_sharing_api
+        # Each configured peer's root kinds and advertise flags, from the
+        # topology; and the address each configured peer resolved to.
+        self._root_flags = _topology_root_flags(config.topology)
+        self._resolved: dict[str, SockAddr] = {}
         # The node passes NodeThreads.fork_linked_task (bound to the receive
         # loop), so a block processor that dies ends the node; without it
         # (tools, unit tests) a processor is a plain task whose exception
@@ -571,10 +666,6 @@ class PeerManager:
         # threading.Event — set when a new block is processed,
         # wakes the forge thread to check leadership immediately.
         self._block_received_event = block_received_event
-        # Peer registry for peer sharing protocol
-        from vibe.cardano.node.peer_registry import PeerRegistry
-
-        self._peer_registry = PeerRegistry()
         # Multi-peer shared state
         self._shared_range_queue: asyncio.Queue | None = None
         self._shared_block_queue: asyncio.Queue | None = None
@@ -635,7 +726,8 @@ class PeerManager:
             self._peers[peer_id] = _PeerConnection(address=address)
 
     async def start(self) -> None:
-        """Start connection tasks for all registered peers."""
+        """Report the roots to the governor, then start connection tasks for all registered peers."""
+        self._report_initial_roots()
         for peer_id, peer in self._peers.items():
             task = asyncio.create_task(self._peer_loop(peer), name=f"peer-{peer_id}")
             self._tasks.append(task)
@@ -666,6 +758,97 @@ class PeerManager:
             await asyncio.gather(*processors, return_exceptions=True)
         self._processor_task = None
 
+    # -- the governor's known peers (M7.7.5f) --------------------------------
+
+    def _report_initial_roots(self) -> None:
+        """Give the governor the roots configured by IP address.
+
+        A peer configured by IP address is known from the start; one
+        configured by domain becomes known at its first connect, keyed by the
+        address it resolved to (gap entry "local roots given by domain are
+        known peers only after their first connect").
+        """
+        for peer in self._peers.values():
+            try:
+                peer.share_addr = SockAddr.from_socket(peer.address.host, peer.address.port)
+            except ValueError:
+                continue  # a domain: resolved at connect
+            self._resolved[str(peer.address)] = peer.share_addr
+        self._report_roots()
+
+    def _report_roots(self) -> None:
+        """Give the governor the roots whose addresses are known.
+
+        The public config roots and bootstrap peers first (``jobReqPublicRootPeers``),
+        then the local roots (Cardano's ``localRoots`` monitor). An address
+        that is both is given to both; the governor keeps the local and
+        public sets apart as Haskell does (each completion drops the local
+        roots from the extra peers), so it keeps its local root's advertise
+        flag on every later report too.
+        """
+        if self._governor is None:
+            return
+        local: dict[SockAddr, Any] = {}
+        public: dict[SockAddr, Any] = {}
+        bootstrap: set[SockAddr] = set()
+        for host_port, addr in self._resolved.items():
+            flags = self._root_flags.get(host_port)
+            if flags is None:
+                continue
+            if flags.local is not None:
+                local[addr] = flags.local
+            if flags.public is not None:
+                public[addr] = flags.public
+            if flags.bootstrap:
+                bootstrap.add(addr)
+        self._governor.public_roots(public, bootstrap)
+        self._governor.local_roots(local)
+
+    def _report_connection_success(
+        self, peer: _PeerConnection, writer: Any, peer_sharing: Any
+    ) -> None:
+        """The handshake of an outbound connection succeeded.
+
+        The governor's cold-to-warm completion (``jobPromoteColdPeer``) and,
+        because vibe starts the hot protocols at once, its warm-to-hot one
+        (``jobPromoteWarmPeer``: the fail count clears after 120 s of this
+        connection). A peer configured by domain is keyed by the address it
+        resolved to (the socket's peer name).
+        """
+        if self._governor is None:
+            return
+        try:
+            addr = SockAddr.from_socket(peer.address.host, peer.address.port)
+        except ValueError:
+            # A domain: key it by this connection's peer address.
+            peername = writer.get_extra_info("peername")
+            try:
+                addr = SockAddr.from_socket(peername[0], peer.address.port)
+            except TypeError, IndexError, ValueError:
+                return
+        if self._resolved.get(str(peer.address)) != addr:
+            self._resolved[str(peer.address)] = addr
+            self._report_roots()
+        peer.share_addr = addr
+        self._governor.promote_cold_done(peer.share_addr, peer_sharing)
+        self._governor.promote_warm_done(peer.share_addr)
+
+    def _report_connection_failure(self, peer: _PeerConnection, was_connected: bool) -> None:
+        """A connection ended that the node did not end.
+
+        Before the handshake completed it is the cold-to-warm failure
+        (``jobPromoteColdPeer``'s handler); after, the asynchronous demotion to
+        cold (``Monitor.connections``), with the error re-promote delay.
+        Either way the peer's fail count goes up, so it is not shared until
+        it has been connected for 120 s again.
+        """
+        if self._governor is None or peer.share_addr is None:
+            return
+        if was_connected:
+            self._governor.demoted_to_cold(peer.share_addr, REPROMOTE_ERROR_DELAY)
+        else:
+            self._governor.promote_cold_failed(peer.share_addr)
+
     async def _peer_loop(self, peer: _PeerConnection) -> None:
         """Connection loop for a single peer -- connect, run, reconnect.
 
@@ -682,6 +865,7 @@ class PeerManager:
             reconnection delays after connection failures.
         """
         while not self._stopped:
+            cancelled = False
             try:
                 logger.info("DEBUG Peer %s: _peer_loop entering _connect_peer", peer.address)
                 await self._connect_peer(peer)
@@ -722,6 +906,7 @@ class PeerManager:
                 )
             except asyncio.CancelledError:
                 logger.info("DEBUG Peer %s: _peer_loop cancelled", peer.address)
+                cancelled = True
                 return
             except Exception as exc:
                 logger.error(
@@ -736,8 +921,13 @@ class PeerManager:
                     peer.address,
                     self._stopped,
                 )
+                was_connected = peer.connected
                 peer.connected = False
                 await self._disconnect_peer(peer)
+                # Every end of a connection the node did not ask for is a
+                # failure to the governor; shutdown is not.
+                if not cancelled and not self._stopped:
+                    self._report_connection_failure(peer, was_connected)
 
             if self._stopped:
                 return
@@ -844,13 +1034,7 @@ class PeerManager:
                 int(result.version_number),
             )
             peer.connected = True
-            # Register peer for peer sharing
-            from vibe.cardano.node.peer_registry import PeerAddress as _PSAddr
-
-            self._peer_registry.add_peer(_PSAddr(ip=peer.address.host, port=peer.address.port))
-            logger.info(
-                "DEBUG Peer %s: registered in peer_registry, about to log connected", peer.address
-            )
+            self._report_connection_success(peer, writer, agreed.peer_sharing)
             logger.info(
                 "Peer %s connected (v%d, magic %d)",
                 peer.address,
@@ -1151,7 +1335,7 @@ class PeerManager:
                     None,
                     stop_event,
                     peer_info=peer_addr,
-                    peer_registry=self._peer_registry,
+                    peer_sharing_api=self._peer_sharing_api,
                     peer_sharing=ps_enabled,
                     failed=failed,
                 )
@@ -1259,7 +1443,7 @@ class PeerManager:
                 None,
                 stop_event,
                 peer_info=peer_addr,
-                peer_registry=self._peer_registry,
+                peer_sharing_api=self._peer_sharing_api,
                 peer_sharing=ps_enabled,
                 failed=failed,
             )
@@ -1422,13 +1606,6 @@ class PeerManager:
             peer.address,
             extra={"event": "peer.disconnect", "peer": str(peer.address)},
         )
-        # Unregister peer from peer sharing registry
-        from vibe.cardano.node.peer_registry import PeerAddress as _PSAddr
-
-        try:
-            self._peer_registry.remove_peer(_PSAddr(ip=peer.address.host, port=peer.address.port))
-        except Exception:
-            pass  # best-effort cleanup
         # If this was the chain-sync peer, clear so next connecting peer takes over
         if self._chain_sync_peer == str(peer.address):
             logger.info(

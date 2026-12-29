@@ -274,7 +274,7 @@ and its encoders in its own module:
 | `ledger/byron.py` | m7.4.27 byron-ledger-pbft |
 | ~~`plutus/cost_model.py`, `plutus/evaluate.py`~~ | deleted by m7.5.8 ledger-language-costmodels (nothing in production imported them) |
 | `storage/chaindb.py` | m7.6.9 chaindb-cutover |
-| `sync/mithril.py` | m7.2.7 imm-cutover-mithril-inplace |
+| `sync/mithril.py` | m7.2.7 imm-cutover-mithril-inplace; m7.4.26 ledger-legacy-removal deleted its two positional ledger-snapshot decoders (`bootstrap_protocol_params`, `bootstrap_delegation_state`); the last `legacy_cbor` use, the nonce bootstrap's `_extract_nonce_fields`, goes with m7.3.14b |
 | `sync/replay.py` | m7.6.4 ledgerdb-snapshots-replay |
 
 Several of them re-encode decoded values instead of keeping the original
@@ -328,7 +328,7 @@ through `binary/encoder.py`, so `binary/` also holds the one encoder (gap entry
 - **Removable:** Yes — if pycardano fork adds full Conway/Babbage support.
 
 ### 2.5-2.8 Dual-interface `getattr` defensive access
-- **Files:** `ledger/delegation.py:80-88`, `ledger/shelley.py:502-503, 535-538`, `node/run.py:614-644`
+- **Files:** ~~`ledger/delegation.py:80-88`~~ (file deleted by m7.4.26), `ledger/shelley.py:502-503, 535-538`, `node/run.py:614-644`
 - **Issue:** Code must handle both pycardano `TransactionBody`/`Address` objects and raw dicts/bytes.
 - **Workaround:** Pervasive `getattr(obj, "field", None)`, `hasattr()` checks.
 - **Removable:** Partially — could define a unified transaction interface Protocol type.

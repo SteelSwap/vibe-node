@@ -67,9 +67,9 @@ from vibe.cardano.consensus.hardfork.history.epoch_info import summary_to_epoch_
 from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
 from vibe.cardano.consensus.protocol.praos import PraosLedgerView
 from vibe.cardano.ledger.core.state_codec import enc_pool_distr
+from vibe.cardano.ledger.eras.conway.governance.state import ConwayGovState
 from vibe.cardano.ledger.eras.conway.rules import tickf as tickf_mod
 from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
-from vibe.cardano.ledger.eras.shelley.ledger_state_codec import UndecodedGovState
 from vibe.cardano.ledger.state_store import StateStore
 from vibe.cardano.ledger.state_store.snapshots import StoredPulserGovState
 from vibe.cardano.node.cardano_config import build_node_configuration
@@ -317,8 +317,9 @@ def test_future_forecast_in_the_next_epoch_is_haskells_post_boundary_pool_distr(
 
     Two forms of the held state, each through consensus's ``ledgerViewForecastAt``
     under the HFC-completed config: the snapshot decode the kernel holds (gov state
-    undecoded) and the ``StateStore`` decode (``StoredPulserGovState``); both reach
-    TICKF's boundary branch through M7.4.3's ``typed_conway_gov_state``.
+    typed at load, ``ConwayGovState``, M7.4.3b) and the ``StateStore`` decode
+    (``StoredPulserGovState``); both reach TICKF's boundary branch through M7.4.3's
+    ``typed_conway_gov_state``.
     """
     want = _post_boundary_pool_distr(row)
     first = (row["tip"] // EPOCH_LENGTH + 1) * EPOCH_LENGTH
@@ -327,7 +328,7 @@ def test_future_forecast_in_the_next_epoch_is_haskells_post_boundary_pool_distr(
     kernel = _kernel(row)
     assert kernel.ext.ledger_state.era == CONWAY
     nes = kernel.state.shelley_ledger_state
-    assert isinstance(nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state, UndecodedGovState)
+    assert isinstance(nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state, ConwayGovState)
     e = Encoder(CONWAY_VERSION)
     enc_pool_distr(e, nes.nes_pd)
     assert e.result() != want  # the pre-boundary nesPd is not the answer

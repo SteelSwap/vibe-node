@@ -473,7 +473,7 @@ def setup_nes(nes: Any, pv: int) -> Any:
     from vibe.cardano.ledger.eras.conway.state.account import ConwayAccountState
     from vibe.cardano.ledger.eras.conway.state.vstate import DRepState
     from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
-    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import UndecodedGovState
+    from vibe.tools.oracle.gov_state_edit import gov_state_bytes, gov_state_from_bytes
 
     es = nes.nes_es
     ls = es.es_l_state
@@ -488,14 +488,11 @@ def setup_nes(nes: Any, pv: int) -> Any:
     pp_bytes = pp.to_cbor()
     if ConwayPParams.from_cbor(pp_bytes, 11) != pp:
         raise ValueError("ConwayPParams does not round-trip")
-    gov = us.utxos_gov_state
-    if not isinstance(gov, UndecodedGovState):
-        raise TypeError(type(gov).__name__)
-    fields = split_gov_state(gov.raw)
+    fields = split_gov_state(gov_state_bytes(us.utxos_gov_state))
     for i, b in gov_fields(pv).items():
         fields[i] = b
     fields[3] = pp_bytes
-    gov2 = dc.replace(gov, raw=b"\x87" + b"".join(fields))
+    gov2 = gov_state_from_bytes(b"\x87" + b"".join(fields))
 
     cs = ls.ls_cert_state
     accounts = cs.dstate.ds_accounts.with_delta(

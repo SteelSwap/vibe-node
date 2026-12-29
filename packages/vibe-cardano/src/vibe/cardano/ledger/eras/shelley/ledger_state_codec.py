@@ -128,10 +128,13 @@ _GOV_OWNER = "m7.4.3-conway-gov-types"
 
 @dataclass(frozen=True, slots=True)
 class UndecodedGovState(UndecodedTerm):
-    """The era's ``GovState`` as one undecoded term: the codec's default.
+    """The era's ``GovState`` as one undecoded term.
 
-    The typed form is the caller's (``typed_conway_gov_state`` for Conway, M7.4.3);
-    typing it here at load is held until C2 (milestones, held row, owner M7.4.3).
+    The codec decodes a Conway ``GovState`` into ``ConwayGovState`` at load (M7.4.3b,
+    ``decShareCBOR`` in place, Types.hs:268-284); this form is what it keeps for a
+    pre-Conway era's ``ShelleyGovState`` (held until the pre-Conway hook, milestones
+    held row) and what a caller builds explicitly (``typed_conway_gov_state`` decodes a
+    Conway one).
     """
 
     def obligation_gov_state(self) -> Any:
@@ -399,12 +402,25 @@ def _dec_utxo_state(d: D, ix: Interns, era: EraCodec) -> UTxOState:
         deposited = dec_coin(d)
         fees = dec_coin(d)
         gov: Any
-        if ix.store is not None and era.name == "Conway":
-            # decision 1 (M7.4.4c): the completed DRep pulser's psDRepState goes to the store
-            from vibe.cardano.ledger.state_store.snapshots import dec_gov_state_into_store
+        if era.name == "Conway":
+            # ``utxosGovState <- decShareCBOR is`` (Types.hs:281): the era's GovState is
+            # decoded in place, on the file's decoder (already at Conway's version), so a
+            # failure inside it carries the file offset as Haskell's does (M7.4.3b).
+            if ix.store is not None:
+                # decision 1 (M7.4.4c): the completed DRep pulser's psDRepState goes to
+                # the store; the other fields are decoded with the typed decoders too.
+                from vibe.cardano.ledger.state_store.snapshots import dec_gov_state_into_store
 
-            gov = dec_gov_state_into_store(d, ix.store)
+                gov = dec_gov_state_into_store(d, ix.store)
+            else:
+                from vibe.cardano.ledger.eras.conway.governance.state import (
+                    decode_conway_gov_state,
+                )
+
+                gov = decode_conway_gov_state(d)
         else:
+            # Pre-Conway (Shelley..Babbage): held undecoded until the pre-Conway
+            # ShelleyGovState hook (milestones, held row; docs/specs/gaps/consensus.md).
             _, raw = d.with_slice(lambda d: d.decode_term())
             gov = UndecodedGovState(_GOV_OWNER, raw)
         stake = era.dec_instant_stake(d, ix)
