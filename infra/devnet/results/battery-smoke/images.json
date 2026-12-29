@@ -1,0 +1,18 @@
+{
+  "commit": "8880b571ac09782e73112d6c07e285f180171331",
+  "start": {
+    "images": {
+      "haskell-node-1": {
+        "id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+        "image": "vibe-node/haskell-oracle:11.2.4",
+        "repo_digests": []
+      },
+      "haskell-node-2": {
+        "id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+        "image": "vibe-node/haskell-oracle:11.2.4",
+        "repo_digests": []
+      }
+    },
+    "utc": "2026-12-28T23:23:07.354Z"
+  }
+}

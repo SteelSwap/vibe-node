@@ -1,0 +1,151 @@
+[
+  {
+    "ended_utc": "2026-12-28T23:24:13.415Z",
+    "exit": 0,
+    "group": "",
+    "index": 1,
+    "kind": "passive",
+    "marks": {},
+    "name": "chain-at-20",
+    "needles": {
+      "haskell-node-1": {
+        "AddedToCurrentChain": 21,
+        "Exception": 0
+      },
+      "haskell-node-2": {
+        "AddedToCurrentChain": 21,
+        "Exception": 0
+      }
+    },
+    "reason": "both Haskell nodes at one tip, block >= 20",
+    "started_utc": "2026-12-28T23:23:07.393Z",
+    "verdict": "pass",
+    "voided_by": null
+  },
+  {
+    "ended_utc": "2026-12-28T23:24:14.742Z",
+    "exit": 0,
+    "group": "tips",
+    "index": 2,
+    "kind": "read-only",
+    "marks": {},
+    "name": "tip-node-1",
+    "needles": {},
+    "reason": "haskell-node-1 answered query tip (Conway, past block 0)",
+    "started_utc": "2026-12-28T23:24:13.615Z",
+    "verdict": "pass",
+    "voided_by": null
+  },
+  {
+    "ended_utc": "2026-12-28T23:24:14.742Z",
+    "exit": 0,
+    "group": "tips",
+    "index": 3,
+    "kind": "read-only",
+    "marks": {},
+    "name": "tip-node-2",
+    "needles": {},
+    "reason": "haskell-node-2 answered query tip (Conway, past block 0)",
+    "started_utc": "2026-12-28T23:24:13.615Z",
+    "verdict": "pass",
+    "voided_by": null
+  },
+  {
+    "ended_utc": "2026-12-28T23:24:14.858Z",
+    "exit": null,
+    "group": "",
+    "index": 4,
+    "kind": "passive",
+    "marks": {},
+    "name": "wants-f-one",
+    "needles": {},
+    "reason": "env mismatch: f wants 1, /env has 0.05",
+    "started_utc": "2026-12-28T23:24:14.858Z",
+    "verdict": "void",
+    "voided_by": null
+  },
+  {
+    "ended_utc": "2026-12-28T23:24:16.008Z",
+    "exit": 1,
+    "group": "",
+    "index": 5,
+    "kind": "read-only",
+    "marks": {},
+    "name": "deliberate-fail",
+    "needles": {},
+    "reason": "deliberate failure: this step always fails",
+    "started_utc": "2026-12-28T23:24:14.895Z",
+    "verdict": "fail",
+    "voided_by": null
+  },
+  {
+    "ended_utc": "2026-12-28T23:24:17.572Z",
+    "exit": 0,
+    "group": "",
+    "index": 6,
+    "kind": "destructive",
+    "marks": {},
+    "name": "fresh-node-2",
+    "needles": {},
+    "reason": "haskell-node-2 started",
+    "started_utc": "2026-12-28T23:24:16.437Z",
+    "verdict": "pass",
+    "voided_by": null
+  },
+  {
+    "ended_utc": "2026-12-28T23:25:26.821Z",
+    "exit": 0,
+    "group": "",
+    "index": 7,
+    "kind": "passive",
+    "marks": {},
+    "name": "agree-after-wipe",
+    "needles": {},
+    "reason": "both Haskell nodes at one tip, block >= 30",
+    "started_utc": "2026-12-28T23:24:17.660Z",
+    "verdict": "pass",
+    "voided_by": null
+  },
+  {
+    "ended_utc": "2026-12-28T23:25:28.064Z",
+    "exit": 0,
+    "group": "",
+    "index": 8,
+    "kind": "destructive",
+    "marks": {},
+    "name": "stop-node-2",
+    "needles": {},
+    "reason": "haskell-node-2 stopped",
+    "started_utc": "2026-12-28T23:25:26.937Z",
+    "verdict": "pass",
+    "voided_by": null
+  },
+  {
+    "ended_utc": "2026-12-28T23:25:28.157Z",
+    "exit": null,
+    "group": "",
+    "index": 9,
+    "kind": "read-only",
+    "marks": {},
+    "name": "tip-node-2-after",
+    "needles": {},
+    "reason": "voided by stop-node-2: haskell-node-2 broke there",
+    "started_utc": "2026-12-28T23:25:28.157Z",
+    "verdict": "void",
+    "voided_by": "stop-node-2"
+  },
+  {
+    "ended_utc": "2026-12-28T23:25:29.309Z",
+    "exit": 0,
+    "group": "",
+    "index": 10,
+    "kind": "read-only",
+    "marks": {},
+    "name": "tip-node-1-after",
+    "needles": {},
+    "reason": "haskell-node-1 answered query tip (Conway, past block 0)",
+    "started_utc": "2026-12-28T23:25:28.191Z",
+    "verdict": "pass",
+    "voided_by": null
+  }
+]

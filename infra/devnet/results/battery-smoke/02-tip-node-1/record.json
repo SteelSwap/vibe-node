@@ -1,0 +1,54 @@
+{
+  "argv": [
+    "infra/devnet/scripts/battery_steps/tip.sh",
+    "haskell-node-1"
+  ],
+  "commit": "8880b571ac09782e73112d6c07e285f180171331",
+  "ended_utc": "2026-12-28T23:24:14.742Z",
+  "env": {
+    "active_slots_coeff": 0.05,
+    "epoch_length": 500,
+    "expected_header_protocol_version": [
+      11,
+      6
+    ],
+    "genesis_protocol_version": {
+      "major": 10,
+      "minor": 0
+    },
+    "profile": "conway",
+    "security_param": 5,
+    "slot_length": 0.1,
+    "system_start": "2026-12-28T23:23:20Z",
+    "testnet_magic": 42
+  },
+  "exit": 0,
+  "group": "tips",
+  "images": {
+    "haskell-node-1": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+    "haskell-node-2": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
+  },
+  "index": 2,
+  "kind": "read-only",
+  "marks": {},
+  "name": "tip-node-1",
+  "needles": {},
+  "reason": "haskell-node-1 answered query tip (Conway, past block 0)",
+  "started_utc": "2026-12-28T23:24:13.615Z",
+  "summary": {
+    "detail": {
+      "block": 20,
+      "epoch": 1,
+      "era": "Conway",
+      "hash": "54a6ce33dc6c44fb24e2dff5a513d0c415c3e1694bdbcc5830db32494dee4881",
+      "slot": 522,
+      "slotInEpoch": 22,
+      "slotsToEpochEnd": 478,
+      "syncProgress": "100.00"
+    },
+    "reason": "haskell-node-1 answered query tip (Conway, past block 0)",
+    "verdict": "pass"
+  },
+  "verdict": "pass",
+  "voided_by": null
+}
