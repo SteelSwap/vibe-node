@@ -42,7 +42,13 @@ def _hs(ns: str, data: dict[str, Any], peer: str = OTHER) -> str:
     )
 
 
-QUIET = _hs("ChainDB.AddBlockEvent.AddedToCurrentChain", {"kind": "AddedToCurrentChain"})
+QUIET = "\n".join(
+    [
+        _hs("ChainDB.AddBlockEvent.AddedToCurrentChain", {"kind": "AddedToCurrentChain"}),
+        _hs("Net.Mux.Remote.StartEagerly", {"kind": "Mux.TraceStartEagerly"}, VIBE),
+    ]
+)
+OTHER_ONLY = _hs("Net.Mux.Remote.StartEagerly", {"kind": "Mux.TraceStartEagerly"})
 TIME_LIMIT = _hs(
     "Net.Mux.Remote.ExceptionExit",
     {
@@ -97,6 +103,20 @@ def test_needles_void_without_a_log_or_a_vibe_address() -> None:
     assert hn.judge({"haskell-node-1": QUIET, "haskell-node-2": QUIET}, [])["verdict"] == "void"
 
 
+def test_needles_void_when_no_line_names_vibe() -> None:
+    """Neither node logged a connection with vibe in the window: nothing about vibe was seen."""
+    r = hn.judge({"haskell-node-1": OTHER_ONLY, "haskell-node-2": OTHER_ONLY}, [VIBE])
+    assert r["verdict"] == "void"
+    assert "names vibe-relay's address" in r["reason"]
+
+
+def test_the_pass_reason_says_whether_the_chain_sync_check_could_fire() -> None:
+    logs = {"haskell-node-1": QUIET, "haskell-node-2": QUIET}
+    assert "vacuous" in hn.judge(logs, [VIBE], False)["reason"]
+    assert "runs a chain-sync client against vibe" in hn.judge(logs, [VIBE], True)["reason"]
+    assert "not stated" in hn.judge(logs, [VIBE])["reason"]
+
+
 def test_an_address_matches_whole() -> None:
     assert hn.names_addr(f'"{VIBE}:3001"', [VIBE])
     assert not hn.names_addr('"192.0.2.70:3001"', [VIBE])
@@ -127,7 +147,7 @@ case "$*" in
     *" logs "*haskell-node-1*) cat "$FAKE/haskell-node-1.log" ;;
     *" logs "*haskell-node-2*) cat "$FAKE/haskell-node-2.log" ;;
     *" run "*devnet.json*) cat "$FAKE/devnet.json" ;;
-    *" ps "*vibe-relay*) echo cid-vibe-relay ;;
+    *" ps "*vibe-relay*) [ -n "${VIBE_DOWN:-}" ] || echo cid-vibe-relay ;;
     "inspect "*cid-vibe-relay*) echo "$VIBE_ADDR " ;;
     *) echo "fake docker: unexpected $*" >&2; exit 9 ;;
 esac
@@ -148,7 +168,9 @@ def fake(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _run(fake: Path, step: str, *args: str) -> tuple[int, dict[str, Any]]:
+def _run(
+    fake: Path, step: str, *args: str, env_extra: dict[str, str] | None = None
+) -> tuple[int, dict[str, Any]]:
     out = fake / "out"
     out.mkdir(exist_ok=True)
     env = {
@@ -159,8 +181,14 @@ def _run(fake: Path, step: str, *args: str) -> tuple[int, dict[str, Any]]:
         "DEVNET_LOG_DIR": str(out),
         "COMPOSE_FILE": "infra/devnet/docker-compose.yml",
         "BATTERY_START": "2026-01-01T00:00:00.000Z",
+        "STEP_START": "2026-01-01T01:00:00.000Z",
+        "HASKELL_NEEDLES_SOAK_S": "0",
+        **(env_extra or {}),
     }
     env.pop("PYTHONPATH", None)
+    env.pop("LOG_SINCE", None)
+    if env_extra and "LOG_SINCE" in env_extra:
+        env["LOG_SINCE"] = env_extra["LOG_SINCE"]
     p = subprocess.run(
         ["bash", str(STEPS / step), *args],
         cwd=ROOT,
@@ -182,23 +210,25 @@ def _vibe_line(ts: str, name: str, body: dict[str, Any]) -> str:
     )
 
 
-def _vibe_log(*, dup: bool = False, rejects: bool = True) -> str:
+def _vibe_log(
+    *, dup: bool = False, rejects: bool = True, peers: tuple[str, ...] = (P1, P2)
+) -> str:
+    """Slots 10 to 20 at 00:50 (slot 30000): bulk sync; lines 10 s apart."""
     rng = [[10, "aa"], [20, "bb"], 2]
-    ts = "2026-01-01T00:50:00.000000000Z"  # slot 30000: slots 10 to 20 are bulk sync
-    lines = [_vibe_line(ts, "BlockFetch.Client.AddedFetchRequest", {"peer": P1, "ranges": [rng]})]
+    events: list[tuple[str, dict[str, Any]]] = [
+        ("ChainSync.Client.FoundIntersection", {"peer": p, "intersection": None}) for p in peers
+    ]
+    events.append(("BlockFetch.Client.AddedFetchRequest", {"peer": P1, "ranges": [rng]}))
     if dup:
-        lines.append(
-            _vibe_line(ts, "BlockFetch.Client.AddedFetchRequest", {"peer": P2, "ranges": [rng]})
-        )
+        events.append(("BlockFetch.Client.AddedFetchRequest", {"peer": P2, "ranges": [rng]}))
     batch = "Rejected" if rejects else "Completed"
-    lines.append(
-        _vibe_line(ts, f"BlockFetch.Client.{batch}FetchBatch", {"peer": P1, "range": rng[:2]})
-    )
+    events.append((f"BlockFetch.Client.{batch}FetchBatch", {"peer": P1, "range": rng[:2]}))
     if rejects:
-        lines.append(
-            _vibe_line(ts, "BlockFetch.Client.AddedFetchRequest", {"peer": P2, "ranges": [rng]})
-        )
-    return "\n".join(lines) + "\n"
+        events.append(("BlockFetch.Client.AddedFetchRequest", {"peer": P2, "ranges": [rng]}))
+    return "".join(
+        _vibe_line(f"2026-01-01T00:50:{10 * i:02d}.000000000Z", name, body) + "\n"
+        for i, (name, body) in enumerate(events)
+    )
 
 
 @pytest.mark.parametrize(
@@ -208,10 +238,11 @@ def _vibe_log(*, dup: bool = False, rejects: bool = True) -> str:
         ({"dup": True}, (), 1, "fail"),
         ({"rejects": False}, (), 2, "void"),
         ({"rejects": False}, ("live1",), 0, "pass"),
+        ({"rejects": False, "peers": (P1,)}, ("live1",), 2, "void"),
     ],
 )
 def test_live_fetch_step(
-    fake: Path, log: dict[str, bool], args: tuple[str, ...], code: int, verdict: str
+    fake: Path, log: dict[str, Any], args: tuple[str, ...], code: int, verdict: str
 ) -> None:
     (fake / "vibe-relay.log").write_text(_vibe_log(**log))
     rc, summary = _run(fake, "live_fetch.sh", *args)
@@ -242,3 +273,50 @@ def test_haskell_needles_step(fake: Path, h2: str, code: int, verdict: str) -> N
     rc, summary = _run(fake, "haskell_needles.sh")
     assert (rc, summary["verdict"]) == (code, verdict), summary
     assert summary["detail"]["vibe_addrs"] == [VIBE]
+
+
+def test_haskell_needles_step_reads_its_own_window(fake: Path) -> None:
+    """Never from BATTERY_START: its own soak from STEP_START, or LOG_SINCE when set.
+
+    An earlier step's disconnects (BearerClosed, a mux exit) are outside it.
+    """
+    (fake / "haskell-node-1.log").write_text(QUIET + "\n")
+    (fake / "haskell-node-2.log").write_text(QUIET + "\n")
+    rc, summary = _run(fake, "haskell_needles.sh")
+    assert rc == 0, summary
+    argv = (fake / "argv").read_text()
+    assert "ps -q --status running vibe-relay" in argv
+    assert "--since 2026-01-01T01:00:00.000Z haskell-node-1" in argv
+    assert "2026-01-01T00:00:00.000Z" not in argv
+    (fake / "argv").unlink()
+    rc, summary = _run(
+        fake, "haskell_needles.sh", env_extra={"LOG_SINCE": "2026-01-01T02:00:00.000Z"}
+    )
+    assert rc == 0, summary
+    argv = (fake / "argv").read_text()
+    assert "--since 2026-01-01T02:00:00.000Z haskell-node-2" in argv
+    assert "--status running" not in argv
+
+
+def test_haskell_needles_step_void_without_vibe_relay_for_the_soak(fake: Path) -> None:
+    rc, summary = _run(fake, "haskell_needles.sh", env_extra={"VIBE_DOWN": "1"})
+    assert (rc, summary["verdict"]) == (2, "void")
+    assert "vibe-relay is not running" in summary["reason"]
+
+
+@pytest.mark.parametrize(
+    ("compose_file", "dials"),
+    [
+        ("infra/devnet/docker-compose.yml", False),
+        ("infra/devnet/docker-compose.yml:infra/devnet/docker-compose.relay-alias.yml", True),
+    ],
+)
+def test_haskell_needles_step_states_the_relay_alias(
+    fake: Path, compose_file: str, dials: bool
+) -> None:
+    (fake / "haskell-node-1.log").write_text(QUIET + "\n")
+    (fake / "haskell-node-2.log").write_text(QUIET + "\n")
+    rc, summary = _run(fake, "haskell_needles.sh", env_extra={"COMPOSE_FILE": compose_file})
+    assert rc == 0, summary
+    assert summary["detail"]["haskell_dials_vibe"] is dials
+    assert ("vacuous" in summary["reason"]) is not dials

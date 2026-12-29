@@ -319,9 +319,12 @@ def test_two_upstream_peers_are_never_asked_for_the_same_block(work: Path) -> No
     assert not live_fetch.in_flight_violations(fetch)
     # The checker's report over the same log, as the battery step reads it: the
     # decision rule, every range judged (the chain's slots are long past), and
-    # LIVE-10 void, since neither server answers MsgNoBlocks.
+    # LIVE-10 void, since neither server answers MsgNoBlocks. Both servers took
+    # part (each in the decisions), and every trace line parsed.
     report = live_fetch.check(log)
     assert report["live1"]["rule"] == "decisions"
     assert report["live1"]["judged"] == len(fetch.requests)
+    assert report["live1"]["peers_max"] == 2, report["live1"]
+    assert report["counts"]["unparsed_event_lines"] == 0
     assert report["live1"]["verdict"] == "pass", report["live1"]
     assert report["live10"]["verdict"] == "void", report["live10"]

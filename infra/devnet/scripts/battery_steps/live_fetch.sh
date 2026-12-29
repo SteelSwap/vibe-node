@@ -9,11 +9,23 @@
 #           1000) slots behind the wall-clock slot are judged (the devnet's
 #           systemStart and slotLength, from /env/devnet.json), since deadline
 #           mode may ask two peers for one block. Void if none is.
-#   LIVE-10 every RejectedFetchBatch (MsgNoBlocks) range is asked of another
-#           peer later. Void if no peer answered MsgNoBlocks in the window.
+#   LIVE-10 every RejectedFetchBatch (MsgNoBlocks) range made in bulk sync is
+#           asked of another peer, matched by hash; fail only when the log
+#           shows another peer with the blocks (DownloadedHeader, DEBUG) that
+#           is never asked. Void if no peer answered MsgNoBlocks in bulk sync,
+#           or a refused range has no refetch and no other peer shown to have it.
+# Both are void when a fetch or chain-sync trace line does not parse.
 # CHECKS is live1, live10 or live1,live10 (the default); the verdict is the
 # worst of them (fail over void over pass). Output: vibe-relay.log (docker
 # --timestamps), devnet.json, live_fetch.json (the report).
+#
+# The window. `docker compose logs` returns the current container's log only:
+# a vibe-relay recreate (rss_per_peer.sh, n2n_both_ways.sh, a restart) drops
+# the bulk-sync evidence before it, and a relay restarted with its DB starts
+# near the tip, so LIVE-1 is void. LIVE-1 is void as well when fewer than two
+# peers took part (chain-sync FoundIntersection lines in the window). So the
+# step must run before any state-changing step of the battery, or with
+# LOG_SINCE set after the last one.
 . "$(dirname "$0")/lib.sh"
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 export PYTHONPATH="$ROOT/packages/vibe-tools/src${PYTHONPATH:+:$PYTHONPATH}"
