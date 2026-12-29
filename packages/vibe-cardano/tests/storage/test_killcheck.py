@@ -179,8 +179,15 @@ def test_killed_database_passes(killed_db: dict) -> None:
     assert set(killed_db["first"]) <= set(trace.adopted)
     assert result["counts"]["missing"] == 0
     assert result["counts"]["volatile"] + result["counts"]["immutable"] == len(trace.adopted)
-    # k = 5: all but the newest few blocks were copied to the ImmutableDB.
-    assert result["counts"]["immutable"] > result["counts"]["volatile"] > 0
+    # The copy to the ImmutableDB is a background thread, here as in Haskell, so
+    # how far it got when the kill landed depends on the machine (on a loaded CI
+    # runner: 20 immutable, 81 volatile; locally 90 and 11, and 100 and 9 when
+    # the kill waits 5 s). What it guarantees: it copies only the blocks of
+    # cdbChain older than getCurrentChain, the newest k (copyToImmutableDB,
+    # Storage/ChainDB/Impl/Background.hs:161-230; getCurrentChainLike,
+    # Storage/ChainDB/Impl/Query.hs:170-185), so at least k = 5 adopted blocks
+    # are still in the VolatileDB only.
+    assert result["counts"]["volatile"] >= 5
     assert result["trace"]["adopted"] >= KILL_AFTER
     # The kill can land after the in-flight block's put_block and before its
     # trace line: then the restored tip is that block, one past the trace.
@@ -482,8 +489,9 @@ def test_volatile_db_opens_with_validate_all(killed_db: dict, tmp_path: Path) ->
     """The copy's VolatileDB opens with ``ValidateAll``, as the node's restart
     after a kill (``ensureValidateAll``, ChainDB/Impl/Args.hs:162-175): a
     block whose KES signature no longer verifies truncates its file at the
-    block (``BlockCorruptedErr``, VolatileDB/Impl/Parser.hs:96-107), so it
-    and the blocks after it in that file are reported missing.
+    block (``parseBlockFile``, VolatileDB/Impl/Parser.hs:52-108, returns
+    ``BlockCorruptedErr``, VolatileDB/Impl/Types.hs:77-90), so it and the
+    blocks after it in that file are reported missing.
     """
     from .volatile_db.test_fixture import kes_signature_span
 
