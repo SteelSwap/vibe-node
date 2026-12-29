@@ -351,7 +351,7 @@ def test_plutus_extra_redeemer_is_haskells_but_the_payload(
     monkeypatch.setattr(tx_info, "encode_conway_context_error", held)
     sink = _prepared(pv)
     judged = 0
-    for r, v in zip(ROWS, tx_corpus.load_verdicts(pv), strict=True):
+    for r, v in tx_corpus.iter_rows(pv):
         if r["kind"] != "plutus_extra_redeemer":
             continue
         h = tx_corpus.frozen_verdict(v)
