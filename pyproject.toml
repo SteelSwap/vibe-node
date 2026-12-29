@@ -53,7 +53,8 @@ cbor2 = { index = "cbor2-fork" }
 # lists the legacy importers.
 pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "4781d47a6c958c57aef0f6f2d0580bbd9a5e40bc" }
 # uplc fork: the vendor/uplc submodule, pinned at the fork's master at the
-# theeldermillenial/uplc#24 merge (pyblst pinned to the theeldermillenial/pyblst
+# theeldermillenial/uplc#25 merge (builtin names print as plutus 1.71.0.0's
+# lowerInitialChar (show fun), module 5.1), after the #24 merge (pyblst pinned to the theeldermillenial/pyblst
 # fork, built from source with Rust against blst 0.3.15, the blst cardano-node
 # 11.2.4 links), after the #23 merge (the cbor2 6.3.0.post1 index bump), the #22
 # merge (the PlutusLedgerApi.V3 types, module 5.9b), the #20 merge (the CEK
