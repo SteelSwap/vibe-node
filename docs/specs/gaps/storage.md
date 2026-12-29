@@ -1245,3 +1245,19 @@ The two restores decode the `state` differently in one place: with a store the C
 **Implications:** a different random sequence than Haskell's for the same seed, which no other node can observe: the delay only spreads the snapshot writes over time (Haskell's own `LedgerSnapshots` test checks that each delay is in the range and is waited exactly, which `test_snapshot_runner.py` and `test_chain_db_open.py` check here). The 6.9d boot must pass a `random.Random` (the node's split of its generator).
 **Status:** permanent (the generator); the boot's RNG is 6.9d's.
 **Discovered during:** M7.6.7c (VNODE-558), the snapshot runner
+
+## Storage — LedgerDB lock sections run masked
+
+**Spec reference:** none. Haskell: the `LedgerDBEnv` record (`vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2.hs:466-511`): `ldbSeq`, `ldbPrevApplied` and `ldbNextForkerKey` are `StrictTVar`s, updated with `atomically`; `ldbOpenHandlesLock` is a `RAWLock`, whose `withReadAccess` and `withWriteAccess` take and release it under `mask` (`generalBracket`; the `RAWLock` package is not vendored). The in-memory tables are immutable values the handle closes over (`newInMemoryLedgerTablesHandle`, `.../LedgerDB/V2/InMemory.hs:75-103`), at 88ae3dbc.
+**Era:** all
+**Spec says:** nothing.
+**Haskell does:** no asynchronous exception can land inside an STM transaction, or between a `RAWLock`'s acquire and the start of its body, or between the end of its body and its release. So `uninterruptibleCancel` of a thread never leaves the lock held, and leaves no state half updated. An acquire that has to wait under `mask` stays interruptible, because GHC's blocking operations are.
+**Delta:** Python has no STM, so the LedgerDB guards the same state with four lock levels (L0 to L3, `ledger_db/v2/locks.py`). `ordered` now runs each L1, L2 and L3 section masked (the resource registry's `masked`, `mask_`): the order check, the acquire, the bookkeeping of held levels, the body and the release. A throw from the registry that arrives meanwhile is raised once the lock is released. Before this, about one cancel in six landed in a window that left the thread's level recorded as held, and one in thirty left the lock itself held (3,000 trials through the registry's `throwTo`). The test `test_a_cancel_never_leaves_a_lock_or_its_level_held` now passes on all three levels. What still differs from Haskell:
+- A wait for a contended L1 to L3 lock is not interruptible: a cancel waits until the lock is free. The holder's section is masked too, short and free of I/O, so the wait is bounded by it.
+- L0 (`cdb_chain_sel_lock`) is not masked. ChainSel's body awaits, and a mask held across an `await` would mask every task on the event loop's thread. A cancel can still leave L0 recorded as held on the cancelled thread, or the lock held. Only a later ChainSel on that thread would see it, and after a cancel the ChainDB is closing.
+- Each masked section costs about 0.8 µs more (1.4 µs instead of 0.6 µs, measured on the local machine).
+
+pytest-timeout raises from a signal handler, which no mask defers. The storage tests' conftest therefore clears the held levels after each test, and reports any it found as an error of that test.
+**Implications:** none observable on the wire. A cancelled or failed linked thread can no longer wedge the LedgerDB for the threads that close it.
+**Status:** permanent (no STM, and L0 across awaits).
+**Discovered during:** M7.6.9d, CI run of PR #332 (a timed-out kit test left `L3_LEAF` held for the next tests on its worker)
