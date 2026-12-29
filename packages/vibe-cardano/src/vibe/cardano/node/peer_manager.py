@@ -221,15 +221,21 @@ class _RangeTracker:
 def decode_fetched_block(block_cbor: bytes) -> Any:
     """Decode one fetched block into the :class:`HardForkBlock` ChainSel takes.
 
-    ``block_cbor`` is what the block-fetch codec leaves of a ``MsgBlock``: the
-    bytes inside its tag-24 wrapper. The whole of them is the disk envelope
-    with the era block's own decoder (``decode_disk_block_strict``); leftover
-    bytes fail, as ``fromSerialised`` fails them.
+    ``block_cbor`` is the ``MsgBlock``'s block item as it came off the wire,
+    ``tag24(bytes)``, which is what ``run_block_fetch_pipelined`` hands its
+    block queue. The tag-24 wrapper is read, and the whole of its bytes is the
+    disk envelope with the era block's own decoder
+    (``decode_n2n_block_strict``); leftover bytes inside fail with ``trailing
+    bytes in CBOR-in-CBOR``, as ``fromSerialised`` fails them, and anything
+    after the item fails ``decode_full``.
 
     Haskell: ``decodeNodeToNode ccfg _ = unwrapCBORinCBOR (decodeDiskHfcBlock ccfg)``
     (ouroboros-consensus ``.../HardFork/Combinator/Serialisation/SerialiseNodeToNode.hs:118-123``),
     as :func:`vibe.cardano.network.blockfetch_client.read_cardano_block` decodes
-    it for the ported block-fetch client.
+    it for the ported block-fetch client. (M7.8.9's live check found that the
+    previous version read the queue's bytes as the bytes *inside* tag 24, so
+    every block from a Haskell peer failed with ``expected list len`` at
+    offset 0 and vibe never synced on the devnet.)
 
     Raises:
         ByronBlockNotSupported: a Byron block before ``register_byron_codecs``
@@ -239,11 +245,9 @@ def decode_fetched_block(block_cbor: bytes) -> Any:
     """
     from vibe.cardano.binary.decoder import decode_full
     from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import hard_fork_block
-    from vibe.cardano.serialization.cardano_block import MIN_VERSION, decode_disk_block_strict
+    from vibe.cardano.serialization.cardano_block import MIN_VERSION, decode_n2n_block_strict
 
-    envelope, value = decode_full(
-        MIN_VERSION, "CardanoBlock", decode_disk_block_strict, block_cbor
-    )
+    envelope, value = decode_full(MIN_VERSION, "CardanoBlock", decode_n2n_block_strict, block_cbor)
     return hard_fork_block(envelope.era_index, value, envelope)
 
 
