@@ -107,6 +107,13 @@ def node_check_integrity(cfg: CardanoStorageConfig, blk: HardForkBlock) -> bool:
     Both stores are opened with it (``immCheckIntegrity``,
     ``volCheckIntegrity``, set by ``completeChainDbArgs``,
     ChainDB/Impl/Args.hs:196-219; ``openChainDB``, Consensus/Node.hs:869-879).
+    It takes a decoded block (``nodeCheckIntegrity :: StorageConfig blk ->
+    blk -> Bool``, Node/InitStorage.hs:25), so a block that does not decode
+    never reaches it: the parsers truncate there with ``ChunkErrRead`` /
+    ``BlockReadErr`` (ImmutableDB/Impl/Parser.hs:51-52, 103;
+    VolatileDB/Impl/Parser.hs:89), as the stores' disk codec
+    (:func:`~vibe.cardano.storage.cardano_disk.decode_cardano_disk_block`)
+    does with the strict era decoders (VNODE-763).
 
     Raises:
         AlignedValidFlagsError: an Alonzo-family body whose IsValid indices
