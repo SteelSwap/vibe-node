@@ -15,12 +15,15 @@ from pathlib import Path
 import pytest
 
 from .db_analyser import (
+    StreamError,
     compare,
     main,
     open_validated,
     our_rows,
+    our_stream,
     parse_immutable_tip,
     parse_show_slot_block_no,
+    parse_stream_failure,
     render,
 )
 from .haskell_db import (
@@ -86,6 +89,36 @@ def test_parse_immutable_tip() -> None:
     assert parse_immutable_tip("ImmutableDB tip: Origin\n") is None
     with pytest.raises(ValueError):
         parse_immutable_tip("Done\n")
+
+
+EOF_STDERR = (
+    "[0.103980s] Started ShowSlotBlockNo\n"
+    "db-analyser: UnexpectedFailure (FileSystemError (FsError {fsErrorType = FsReachedEOF, "
+    "fsErrorPath = /mnt/m0/immutable/00000.chunk, fsErrorString = "
+    '"hGetExactlyAt found eof before reading 961 bytes", fsErrorNo = Nothing, '
+    "fsErrorStack = CallStack (from HasCallStack):\n"
+    "  prettyCallStack, called at src/System/FS/API/Lazy.hs:75:31 in fs-api-0.4.0.0:System.FS.API.Lazy\n"
+    "  hGetExactlyAt, called at ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/"
+    "Storage/ImmutableDB/Impl/Iterator.hs:698:7 in ouroboros-consensus-5.5.0.0, "
+    "fsLimitation = False}))\n"
+)
+"""db-analyser 11.2.4's stderr for ``--show-slot-block-no --db-validation
+minimum-block-validation`` on the corpus case ``cut-at-boundary-0-0`` (chunk
+0 emptied, chunk 1 intact), recorded on the oracle image (unit ids trimmed)."""
+
+
+def test_parse_stream_failure() -> None:
+    assert parse_stream_failure(EOF_STDERR) == StreamError(
+        "FileSystemError",
+        "00000.chunk",
+        "FsReachedEOF",
+        "hGetExactlyAt found eof before reading 961 bytes",
+    )
+    assert parse_stream_failure(
+        "db-analyser: UnexpectedFailure (InvalidFileError /mnt/m0/immutable/00000.primary"
+        ' "primary index file too short" ...)'
+    ) == StreamError("InvalidFileError", "00000.primary")
+    assert parse_stream_failure("[0.1s] Started ShowSlotBlockNo\n[0.2s] Done\n") is None
 
 
 def test_parser_reads_a_recorded_11_2_4_trace() -> None:
@@ -168,3 +201,68 @@ def test_db_analyser_agrees(tmp_path: Path) -> None:
         assert compare(expected, our_rows(sdb)) == []
     finally:
         sdb.close_db()
+
+
+def test_our_stream_fails_in_an_older_chunk_as_haskell_does(tmp_path: Path) -> None:
+    """Under ``VALIDATE_MOST_RECENT_CHUNK`` an emptied chunk 0 before an intact
+    chunk 1 is not read on open (Validation.hs:271-306): the tip is chunk 1's,
+    chunk 0's files are left as they are, and the stream from genesis fails
+    on the first header with db-analyser's ``FsReachedEOF`` from
+    ``hGetExactlyAt`` (Iterator.hs:698; :data:`EOF_STDERR`).
+    """
+    from vibe.cardano.storage.immutable_db.types import ValidationPolicy
+
+    from .test_validation_corpus import open_case, read_dir, write_dir
+    from .validation_corpus import block_cases, fixture_chunk
+
+    run = CONSECUTIVE_RUNS[0]
+    case = next(iter(block_cases(run, 0, "cut-at-boundary")))
+    d = tmp_path / "immutable"
+    write_dir(d, case.files)
+    db = open_case(
+        d, ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK, False, check_integrity=lambda _b: True
+    )
+    try:
+        assert db.get_tip() == fixture_chunk(1).tips[-1]
+        out = our_stream(db)
+    finally:
+        db.close_db()
+    assert out.rows == ()
+    assert out.error == parse_stream_failure(EOF_STDERR)
+    after = read_dir(d)
+    assert {n: after.get(n) for n in case.files if n.startswith("00000.")} == {
+        n: data for n, data in case.files.items() if n.startswith("00000.")
+    }
+
+
+def test_rows_show_the_header_hash(tmp_path: Path) -> None:
+    """``BlockSlotEvent`` shows ``headerHash hdr`` (Analysis.hs:326-329): on a
+    chunk the open did not validate, a block with a changed KES-signature byte
+    shows the hash of its changed header, not its secondary entry's.
+    """
+    import hashlib
+
+    from vibe.cardano.storage.immutable_db.types import ValidationPolicy
+
+    from .test_validation_corpus import open_case, write_dir
+    from .validation_corpus import block_cases
+
+    run = CONSECUTIVE_RUNS[0]
+    case = list(block_cases(run, 0, "corrupt-byte"))[108]
+    d = tmp_path / "immutable"
+    write_dir(d, case.files)
+    db = open_case(
+        d, ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK, False, check_integrity=lambda _b: True
+    )
+    try:
+        out = our_stream(db)
+    finally:
+        db.close_db()
+    assert out.error is None and len(out.rows) == 432
+    clean = fixture_rows(run)
+    assert [i for i, (a, b) in enumerate(zip(clean, out.rows, strict=True)) if a != b] == [108]
+    e = entries_of(0)[108]
+    data = case.files["00000.chunk"]
+    start = e.block_offset + e.header_offset
+    header = data[start : start + e.header_size]
+    assert out.rows[108][2] == hashlib.blake2b(header, digest_size=32).hexdigest()
