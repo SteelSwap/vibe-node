@@ -327,9 +327,8 @@ def run(args: argparse.Namespace) -> int:
                       "--monitor-every", str(args.monitor_every), "--duration", str(total))  # fmt: skip
     t_start = t_end = time.time()
     result: dict[str, Any] = {
-        "settings": {
-            k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items() if k != "fn"
-        }
+        # Not --out: it is a path on the host, and the record is published.
+        "settings": {k: v for k, v in vars(args).items() if k not in ("fn", "out", "cmd")}
     }
     try:
         bg(tip_cmd, "tips")

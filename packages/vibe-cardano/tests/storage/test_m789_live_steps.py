@@ -338,3 +338,8 @@ def test_mempool_agreement_and_load_counts() -> None:
     assert c["haskell"] == {"MsgAcceptTx": 2}
     assert c["vibe_after_catchup"] == {"MsgAcceptTx": 1}
     assert list(c["vibe_before_catchup"]) == ["MsgRejectTx:All inputs are spent."]
+
+
+def test_measure_settings_leave_out_the_host_path() -> None:
+    src = (REPO / "packages/vibe-tools/src/vibe/tools/devnet/sync_measure.py").read_text()
+    assert 'k not in ("fn", "out", "cmd")' in src
