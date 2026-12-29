@@ -1,10 +1,18 @@
 module = "m7.0.7"
 vnode = "VNODE-462"
 pr = 228
-state = "merged"
+state = "verified"
 closes = ["EVID-8"]
-summary = "The devnet tip monitor (vibe.tools.oracle.tipmon) replaces monitor-tips.py, which reported AGREED by construction. Every second it reads each Haskell node with cardano-cli query tip and vibe with cardano-cli ping --mode tip, keeps a per-node tip history bounded to the 2160-slot window, scores criterion 7 fail-closed (an unreachable, timed-out, unparsable or missing sample is a failure), uses Haskell vs Haskell as the control, voids a match on fork evidence (two blocks at one height), counts a vibe tip only when a Haskell node reported it or vibe is catching up (adversarial review), and runs a port of cardano-testnet's chainStallWatchdog per node."
+summary = "The devnet tip monitor (vibe.tools.oracle.tipmon) replaces monitor-tips.py, which reported AGREED by construction. Every second it reads each Haskell node with cardano-cli query tip and vibe with cardano-cli ping --mode tip, keeps a per-node tip history bounded to the 2160-slot window, scores criterion 7 fail-closed (an unreachable, timed-out, unparsable or missing sample is a failure), uses Haskell vs Haskell as the control, voids a match on fork evidence (two blocks at one height), counts a vibe tip only when a Haskell node reported it or vibe is catching up (adversarial review), and runs a port of cardano-testnet's chainStallWatchdog per node. Verified in the M7.0.7 close-out (2026-12-28) against the card's acceptance, on the M7.0.7b acceptance pass (two cardano-node 11.2.4 producers in the pinned haskell-oracle image, vibe as a keyless relay, main 738b5770; infra/devnet/results/m7.0.7b, meta.json names the image IDs), where the sampling this module built was replaced by M7.0.7b's chain-sync follower and EVID-8's fix (a follower per node, hash agreement) is complete: (1) control: the two Haskell nodes agreed over the 2 h control in 7,199/7,199 rounds under the window and the strict judgements, no false divergence (run B's one sampled false divergence is gone); (2) partition: haskell-node-2 cut off the devnet network for 25 s was reported as proven divergence (strict: 322 diverged rounds, 3 same_slot; window: 119 outside_window rounds once the unhealed sides grew past 2160 slots), with docker network disconnect standing in for the netem partition, which M7.0.12 keeps held; (3) stopping vibe failed every round as unreachable; (4) freezing both Haskell nodes tripped the watchdog on both at 60.005 s against the 60 s ChainWatchdog stall timeout (horizon 300 slots); (5) PR #228 merged by Elder. A short fork is reported as divergence: Elder ruled on 2026-12-28 that the control's 24 one-round slot battles (all listed in forks) meet it; the gap, no deeper-fork scenario run, is in docs/specs/gap-analysis.md. Held (milestones table): Elder's confirmation of the window judgement as the criterion-7 default (it is the default, docs say pending; no verdict above depends on it), and the EVID-4 re-capture of tests/conformance/tipmon/recorded (owner M7.0.7b; sampled-rule fixtures, not this verification's evidence)."
 
 [[evidence]]
 label = "Devnet run B: 2 h control 7,058/7,059 (one false divergence on a block burst), partition reported diverged, stopped vibe reported unreachable, freeze tripped the watchdog at 60.25 s against 60 s (infra/devnet/results/m7.0.7, PR #228)"
 url = "https://github.com/SteelSwap/vibe-node/pull/228"
+
+[[evidence]]
+label = "M7.0.7b acceptance pass on the devnet (2026-12-28, main 738b5770, pinned haskell-oracle 11.2.4): control 7,199/7,199 under both judgements, partition proven divergence, stop-vibe unreachable, freeze tripped the watchdog (infra/devnet/results/m7.0.7b, replayed by tests/conformance/tipmon/test_tipmon_acceptance.py)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/infra/devnet/results/m7.0.7b"
+
+[[evidence]]
+label = "Gap note: the short-fork item rests on one-round slot battles; no deeper-fork scenario was run (Elder's ruling of 2026-12-28)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/docs/specs/gap-analysis.md"
