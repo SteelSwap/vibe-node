@@ -33,6 +33,7 @@ __all__ = [
     "RequestedQueryBatchSize",
     "default_query_batch_size",
     "praos_get_volatile_suffix",
+    "query_batch_size_from_config",
 ]
 
 
@@ -67,6 +68,24 @@ class RequestedQueryBatchSize:
 
 type QueryBatchSize = DefaultQueryBatchSize | RequestedQueryBatchSize
 """The maximum number of entries per forker range read. Haskell: ``QueryBatchSize`` (Args.hs:100-107)."""
+
+
+def query_batch_size_from_config(raw: Any) -> QueryBatchSize:
+    """The ``QueryBatchSize`` of the node configuration's ``LedgerDB`` section.
+
+    The configuration parsers (:mod:`vibe.cardano.node.pom`,
+    :mod:`vibe.cardano.node.cardano_config`) give ``"DefaultQueryBatchSize"``
+    when the key is absent and the key's integer otherwise. Anything else raises.
+
+    Haskell: ``parseLedgerDbConfig``,
+    ``(fmap RequestedQueryBatchSize <$> o .:? "QueryBatchSize") .!= DefaultQueryBatchSize``
+    (vendor/cardano-node/cardano-node/src/Cardano/Node/Configuration/POM.hs:542).
+    """
+    if raw == "DefaultQueryBatchSize":
+        return DefaultQueryBatchSize()
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return RequestedQueryBatchSize(raw)
+    raise ValueError(f"query batch size {raw!r}")
 
 
 def default_query_batch_size(qbs: QueryBatchSize) -> int:

@@ -728,8 +728,8 @@ def _open_node(
       Haskell's does;
     * ``openChainDB registry cfg initLedger`` (Node.hs:531-545) with
       ``stdMkChainDbHasFS`` of the database path for both file systems
-      (Node.hs:1035-1040), ``updateChainDbDefaults`` of the node's tracer and
-      snapshot policy (Node.hs:1111, :1154-1164), ``CardanoStorageConfig`` of
+      (Node.hs:1035-1040), ``updateChainDbDefaults`` of the node's tracer,
+      query batch size and snapshot policy (Node.hs:1111, :1154-1164), ``CardanoStorageConfig`` of
       the protocol parameters and ``customiseArgs =
       delaySnapshotsOnceCaughtUp hasBeenCaughtUp . maybeValidateAll``
       (Node.hs:516-522, :896-907; no LoE, no ``llrnCustomiseChainDbArgs``).
@@ -799,7 +799,10 @@ def _open_node(
     for issue in sanity_check_snapshot_policy_args(k, policy):
         logger.warning("Sanity check: %s", display_sanity_check_issue(issue))
     defaults = update_chain_db_defaults(
-        default_args(), tracer=node_chain_db_tracer(), snapshot_policy_args=policy
+        default_args(),
+        tracer=node_chain_db_tracer(),
+        snapshot_policy_args=policy,
+        query_batch_size=config.query_batch_size,
     )
     mk_has_fs = std_mk_chain_db_has_fs(config.db_path)
     era_ledger(CardanoEra.CONWAY)  # registers the real era ledgers on this thread

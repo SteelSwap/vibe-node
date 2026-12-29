@@ -429,6 +429,7 @@ def runtime_config(
     # initTraceDispatcher reads the tracing settings after the protocol is
     # instantiated (Run.hs:234-257); a refusal there ends start-up.
     from vibe.cardano.node.trace_config import read_trace_config
+    from vibe.cardano.storage.ledger_db.args import query_batch_size_from_config
     from vibe.cardano.storage.ledger_db.snapshot_policy import snapshot_policy_args_from_config
 
     trace_config = read_trace_config(nc.config_file)
@@ -457,6 +458,7 @@ def runtime_config(
         snapshot_policy_args=snapshot_policy_args_from_config(
             nc.ledger_db_config.snapshot_policy_args
         ),
+        query_batch_size=query_batch_size_from_config(nc.ledger_db_config.query_batch_size),
     )
 
 

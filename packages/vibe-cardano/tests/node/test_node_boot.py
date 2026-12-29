@@ -28,6 +28,7 @@ and left as they are; the boot's state is the same as without them.
 from __future__ import annotations
 
 import _thread
+import dataclasses
 import shutil
 import signal
 import threading
@@ -198,6 +199,35 @@ def _failing_gc_runner(started: threading.Event) -> Any:
         raise ChainDbFailure("stub: the GC runner's store failed")
 
     return run
+
+
+def test_the_boot_passes_the_query_batch_size_to_the_chain_db_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``updateChainDbDefaults`` applies ``updateQueryBatchSize srnQueryBatchSize``
+    (Node.hs:1154-1164): the configured size reaches the LedgerDB arguments, and
+    none keeps the default. The open itself is stopped before it touches the disk.
+    """
+    from vibe.cardano.node import chain_db_open
+    from vibe.cardano.storage.ledger_db.args import RequestedQueryBatchSize
+
+    class _Stop(Exception):  # noqa: N818 -- a control-flow signal, not an error
+        pass
+
+    seen: list[Any] = []
+
+    def fake_open(*_args: Any, def_args: Any, **_kw: Any) -> Any:
+        seen.append(def_args)
+        raise _Stop
+
+    monkeypatch.setattr(chain_db_open, "open_chain_db", fake_open)
+    base = _config(tmp_path / "db")
+    for qbs in (None, RequestedQueryBatchSize(7)):
+        config = dataclasses.replace(base, query_batch_size=qbs)
+        with pytest.raises(_Stop):
+            node_run._open_node(config, None, True)  # type: ignore[arg-type]
+    assert "lgr_query_batch_size" not in seen[0].lgr_overrides
+    assert seen[1].lgr_overrides["lgr_query_batch_size"] == RequestedQueryBatchSize(7)
 
 
 def test_three_boots_through_open_chain_db(

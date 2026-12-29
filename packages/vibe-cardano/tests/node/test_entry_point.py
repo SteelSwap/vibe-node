@@ -10,6 +10,7 @@ import pytest
 
 from vibe.cardano.node import __main__ as entry
 from vibe.cardano.node.config import NodeConfig
+from vibe.cardano.storage.ledger_db.args import RequestedQueryBatchSize
 
 ROOT = Path(__file__).resolve().parents[4]
 DEVNET_ENV = ROOT / "tests/conformance/vectors/ledger/devnet-conway/env"
@@ -92,6 +93,10 @@ def test_devnet_relay_starts(
     assert config.socket_path == str(tmp_path / "node.socket")
     assert config.db_path == tmp_path / "db"
     assert config.pool_keys is None
+    # The envelope's role defaults set ``QueryBatchSize: 100000``, which the
+    # adapter makes a ``RequestedQueryBatchSize`` (CardanoConfigAdapter.hs:215):
+    # the same size as ``DefaultQueryBatchSize``.
+    assert config.query_batch_size == RequestedQueryBatchSize(100_000)
     import hashlib
 
     assert (
@@ -100,6 +105,33 @@ def test_devnet_relay_starts(
             (DEVNET_ENV / "shelley-genesis.json").read_bytes(), digest_size=32
         ).digest()
     )
+
+
+def test_the_configured_query_batch_size_reaches_the_node_config(
+    started: list[NodeConfig], tmp_path: Path, topology: str
+) -> None:
+    """``srnQueryBatchSize`` is the configuration's ``LedgerDB.QueryBatchSize``
+    (cardano-node Run.hs:528, :592-596; POM.hs:542).
+    """
+    env = tmp_path / "env"
+    shutil.copytree(DEVNET_ENV, env)
+    cfg = json.loads((env / "configuration.yaml").read_text())
+    cfg["Configuration"].setdefault("Storage", {})["LedgerDB"] = {"QueryBatchSize": 7}
+    (env / "configuration.yaml").write_text(json.dumps(cfg))
+    status = entry.main(
+        [
+            "run",
+            "--config",
+            str(env / "configuration.yaml"),
+            "--topology",
+            topology,
+            "--database-path",
+            str(tmp_path / "db"),
+        ]
+    )
+    assert status == 0
+    (config,) = started
+    assert config.query_batch_size == RequestedQueryBatchSize(7)
 
 
 def test_genesis_mode_exits_1(started: list[NodeConfig], capsys: pytest.CaptureFixture) -> None:

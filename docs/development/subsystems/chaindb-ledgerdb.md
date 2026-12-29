@@ -1260,7 +1260,7 @@ sequenceDiagram
 | Piece | Haskell | Vibe |
 |---|---|---|
 | `runWith`'s storage half | `Node.hs:481-547` | `run.run_with(db_path, magic, open_node)`; `run_shell` installs the handlers first |
-| The ChainDB arguments | `Node.hs:531-545`, `:850-883`, `:1035-1040`, `:1154-1164` | `_open_node`: `update_chain_db_defaults(default_args(), tracer, snapshot_policy_args)`, `std_mk_chain_db_has_fs`, `cardano_storage_config`, the era ledgers registered before the open |
+| The ChainDB arguments | `Node.hs:531-545`, `:850-883`, `:1035-1040`, `:1154-1164` | `_open_node`: `update_chain_db_defaults(default_args(), tracer, snapshot_policy_args, query_batch_size)` (the configuration's `LedgerDB.QueryBatchSize`, `srnQueryBatchSize`, since the M7.6.9d review), `std_mk_chain_db_has_fs`, `cardano_storage_config`, the era ledgers registered before the open |
 | The snapshot policy and its sanity check | `Node.hs:526-529` (traces each issue, never fails) | `NodeConfig.snapshot_policy_args` from the configuration file; each issue is logged as a warning |
 | The RNG split | `Node.hs:661-664`, `newStdGen` at `:1101` | `chain_db_open.split_gen` (gap: storage, "No splitGen in Python") |
 | `HasBeenCaughtUp`, `delaySnapshotsOnceCaughtUp` | `Node/GSM.hs:575-605`; `Node.hs:896-907`; `NodeKernel.hs:486-495` | `node/gsm.py`; `chain_db_open.delay_snapshots_once_caught_up`; the boot records `PreSyncing` (gap: consensus, "The ChainDB never delays its snapshots: no GSM records CaughtUp") |
