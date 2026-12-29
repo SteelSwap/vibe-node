@@ -96,6 +96,26 @@ def _fake_ext(era: CardanoEra, tip_slot: int, epoch: int) -> tuple[Any, Any]:
     return cfg, ext
 
 
+#: The interim ``Globals`` the fake config completion hands the kernel.
+_INTERIM = SimpleNamespace(name="interim globals")
+
+
+def fake_held_configs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub the config completion: ``_fake_ext``'s config has no HFC shape or summary.
+
+    The completed config is the fake era config itself and the interim ``Globals``
+    :data:`_INTERIM`; the real completion is checked on the devnet snapshots
+    (``tests/conformance/consensus/test_kernel_ledger_view_vectors.py``).
+    """
+    import vibe.cardano.node.kernel as k
+
+    monkeypatch.setattr(
+        k,
+        "_held_configs",
+        lambda cfg, _hfs, era: (cfg.per_era[era].shelley_ledger_config, _INTERIM),
+    )
+
+
 def test_a_tpraos_era_state_has_no_view() -> None:
     """Shelley to Alonzo ledger views are TPraos's (M7.3.18)."""
     kernel = NodeKernel(chain_db=None)
@@ -106,34 +126,65 @@ def test_a_tpraos_era_state_has_no_view() -> None:
 
 
 def test_held_state_epochs_and_their_exits(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Held epoch: the held view; next epoch: ssStakeMarkPoolDistr; later: no view;
-    before the tip: no view.
+    """The tip and the forecast range: the library forecast; past it (D-I2) the held
+    and the next epoch: TICKF under the interim ``Globals``; a later epoch: the hook's
+    pool distribution with the held pparams, or no view; before the tip: no view.
+
+    Mutation checks: the next epoch's protocol version is TICKF's (11.0), not the held
+    state's (10.0), so a view that kept the held pparams there fails; the interim
+    ``Globals`` reach TICKF, so one run with the completed config's fails.
     """
     import vibe.cardano.node.kernel as k
+    from vibe.cardano.consensus.forecast import OutsideForecastRange
+    from vibe.cardano.consensus.protocol.praos import PraosLedgerView
+
+    max_for = 171  # the fake stability window: 20 slots after the tip at 150
 
     def fake_forecast_at(_cfg: Any, st: Any) -> Any:
-        return SimpleNamespace(
-            forecast_at=st.ledger_tip_slot(),
-            forecast_for=lambda _s: ("current", st.shelley_ledger_state.nes_pd),
-        )
+        at = st.ledger_tip_slot()
+
+        def forecast_for(s: int) -> Any:
+            if s == at:
+                return ("current", st.shelley_ledger_state.nes_pd)
+            if s < max_for:
+                return ("future", s)
+            raise OutsideForecastRange(at, max_for, s)
+
+        return SimpleNamespace(forecast_at=at, forecast_for=forecast_for)
+
+    def fake_tickf_view(globals_: Any, slot: int, nes: Any) -> Any:
+        assert globals_ is _INTERIM
+        if slot // 100 == nes.nes_el + 1:  # TICKF's boundary branch
+            pd = nes.nes_es.es_snapshots.ss_stake_mark_pool_distr
+            return PraosLedgerView(pd, 1100, 65536, ProtVer(11, 0))
+        return PraosLedgerView(nes.nes_pd, 1100, 65536, ProtVer(10, 0))
 
     def fake_protocol_view(_cfg: Any, ticked: Any) -> Any:
-        from vibe.cardano.consensus.protocol.praos import PraosLedgerView
-
         return PraosLedgerView(
             ticked.ticked_shelley_ledger_state.nes_pd, 1100, 65536, ProtVer(10, 0)
         )
 
+    fake_held_configs(monkeypatch)
     monkeypatch.setattr(k, "ledger_view_forecast_at", fake_forecast_at)
+    monkeypatch.setattr(k, "_tickf_view", fake_tickf_view)
     monkeypatch.setattr(k, "protocol_ledger_view", fake_protocol_view)
     kernel = NodeKernel(chain_db=None)
     kernel.set_ext_ledger_state(*_fake_ext(CardanoEra.CONWAY, 150, 1))
     pool = b"\x0a" * 28
     assert kernel.ledger_view(150)[0] == "current"  # the tip: forecastFor at
-    assert leader_sigma(kernel.ledger_view(199), pool) == Fraction(1, 2)  # held epoch 1
-    assert leader_sigma(kernel.ledger_view(200), pool) == Fraction(3, 4)  # epoch 2: the mark
+    assert kernel.ledger_view(170) == ("future", 170)  # in range: the library forecast
+    view = kernel.ledger_view(199)  # held epoch 1, past maxFor
+    assert leader_sigma(view, pool) == Fraction(1, 2)
+    assert view.plv_protocol_version == ProtVer(10, 0)
+    view = kernel.ledger_view(200)  # epoch 2: TICKF installs the mark and its pparams
+    assert leader_sigma(view, pool) == Fraction(3, 4)
+    assert view.plv_protocol_version == ProtVer(11, 0)
     with pytest.raises(NoHeldLedgerView, match="epoch 3"):
         kernel.ledger_view(300)
+    kernel._pool_distrs[3] = _pd({pool: Fraction(1)})  # what the boundary hook writes
+    view = kernel.ledger_view(300)
+    assert leader_sigma(view, pool) == Fraction(1)
+    assert view.plv_protocol_version == ProtVer(10, 0)  # the held state's
     with pytest.raises(NoHeldLedgerView, match="before the held ledger tip"):
         kernel.ledger_view(149)
 
@@ -429,7 +480,7 @@ def test_the_kernels_gate_never_raises() -> None:
     assert unproven is not None and "boom" in unproven.reason
 
 
-def test_the_kernels_gate_on_a_held_state() -> None:
+def test_the_kernels_gate_on_a_held_state(monkeypatch: pytest.MonkeyPatch) -> None:
     """Held epoch 1: epochs 1 and 2 come from the held state and lead; epoch 3 would
     come from the legacy copy and never leads, whatever the copy holds (the copy is
     never provably ``nesPd``, M7.3.16c review). A non-Praos held state leads nowhere.
@@ -437,6 +488,7 @@ def test_the_kernels_gate_on_a_held_state() -> None:
     Mutation checks: ``epoch <= held.epoch + 1`` loosened to ``+ 2`` leads in epoch 3;
     tightened to ``held.epoch`` refuses epoch 2; the era check dropped leads on Alonzo.
     """
+    fake_held_configs(monkeypatch)
     kernel = NodeKernel(chain_db=None)
     kernel.set_ext_ledger_state(*_fake_ext(CardanoEra.CONWAY, 150, 1))
     for slot in (150, 199, 200, 299):

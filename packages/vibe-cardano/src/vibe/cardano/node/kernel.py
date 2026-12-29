@@ -33,7 +33,7 @@ from vibe.cardano.consensus.forecast import (
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.consensus.journal import StakeJournalEntry
 from vibe.cardano.consensus.nonce import EpochNonce
-from vibe.cardano.consensus.protocol.praos import PraosLedgerView
+from vibe.cardano.consensus.protocol.praos import PraosLedgerView, forecast_to_praos_ledger_view
 from vibe.cardano.consensus.snap import (
     SnapShots,
     mark_pool_distr,
@@ -47,6 +47,7 @@ from vibe.cardano.ledger.delegation import (
     DelegationState,
     apply_block_certs,
 )
+from vibe.cardano.ledger.eras.shelley.api.forecast import future_forecast
 from vibe.cardano.ledger.shelley_delegation import promote_future_pools
 from vibe.cardano.network.block import Origin
 
@@ -115,10 +116,14 @@ class UnprovenLeaderStake:
 class _HeldLedgerState:
     """The ledger state the kernel answers :meth:`NodeKernel.ledger_view` from.
 
-    ``cfg`` is the era's ``ShelleyLedgerConfig``; ``state`` the current era's
-    ``ShelleyLedgerState`` of the held ``ExtLedgerState``; ``era_start`` and
-    ``epoch_size`` the current era's start ``Bound`` and ``EraParams`` epoch size,
-    which give the epoch of a slot while no era transition is known.
+    ``cfg`` is the era's ``ShelleyLedgerConfig``, completed with the HFC summary's
+    ``EpochInfo`` for a Praos era (``completeLedgerConfig'``, as the HFC's forecast
+    does); ``state`` the current era's ``ShelleyLedgerState`` of the held
+    ``ExtLedgerState``; ``era_start`` and ``epoch_size`` the current era's start
+    ``Bound`` and ``EraParams`` epoch size, which give the epoch of a slot while no
+    era transition is known. ``interim_globals`` are ``cfg``'s ``Globals`` with an
+    ``EpochInfo`` whose current era never ends, for the interim views past the
+    forecast range (decision D-I2); ``None`` outside the Praos eras.
     """
 
     cfg: Any
@@ -127,6 +132,7 @@ class _HeldLedgerState:
     era_start_slot: int
     era_start_epoch: int
     epoch_size: int
+    interim_globals: Any = None
 
     @property
     def epoch(self) -> int:
@@ -140,6 +146,49 @@ class _HeldLedgerState:
         (HardFork/History/Qry.hs, ``slotToEpoch``), with no later era.
         """
         return self.era_start_epoch + (slot - self.era_start_slot) // self.epoch_size
+
+
+def _held_configs(ledger_cfg: Any, hfs: Any, era: CardanoEra) -> tuple[Any, Any]:
+    """The completed config of a Praos era's held state, and the interim ``Globals``.
+
+    The config is the era's partial config with ``SL.epochInfo`` replaced by the
+    ``EpochInfo`` of the held state's summary (``completeLedgerConfig'
+    (epochInfoLedger cfg st)``), the config the HFC's ``ledgerViewForecastAt``
+    forecasts each era with, so ``futureForecast`` (TICKF) runs where the partial config's ``dummyEpochInfo``
+    cannot. The interim ``Globals`` replace that ``EpochInfo`` with one whose current
+    era is unbounded (the summary's past eras, then the current era with no end):
+    the assumption :meth:`_HeldLedgerState.epoch_of` already makes, used only past
+    the forecast range, where Haskell has no view (decision D-I2).
+
+    Haskell: ``completeLedgerConfig'`` (ouroboros-consensus
+    Ouroboros/Consensus/HardFork/Combinator/Basics.hs:217-225); the hard-fork
+    ``ledgerViewForecastAt`` (HardFork/Combinator/Ledger.hs:475-520, ``cfg'`` at
+    :519-520); ``epochInfoLedger`` (HardFork/Combinator/State.hs:161-168).
+    """
+    from vibe.cardano.consensus.hardfork.combinator.basics import complete_ledger_config
+    from vibe.cardano.consensus.hardfork.combinator.ledger import hard_fork_summary
+    from vibe.cardano.consensus.hardfork.history.epoch_info import summary_to_epoch_info
+    from vibe.cardano.consensus.hardfork.history.summary import Summary
+
+    summary = hard_fork_summary(ledger_cfg, hfs)
+    cfg = complete_ledger_config(ledger_cfg.per_era[era], summary_to_epoch_info(summary))
+    i = int(era)
+    unbounded = Summary((*summary.eras[:i], dataclasses.replace(summary.eras[i], era_end=None)))
+    interim = dataclasses.replace(
+        cfg.shelley_ledger_globals, epoch_info=summary_to_epoch_info(unbounded)
+    )
+    return cfg, interim
+
+
+def _tickf_view(globals_: Any, slot: int, nes: Any) -> PraosLedgerView:
+    """``forecastToPraosLedgerView (SL.futureForecast globals slot nes)``: the ledger's
+    TICKF to ``slot``, then the view, with no forecast-range check.
+
+    Haskell: ``futureLedgerView`` of the Praos ``ledgerViewForecastAt``
+    (ouroboros-consensus-cardano Shelley/Ledger/SupportsProtocol.hs:120-123), here
+    called past ``maxFor`` by the interim of decision D-I2.
+    """
+    return forecast_to_praos_ledger_view(future_forecast(globals_, slot, nes))
 
 
 class NodeKernel:
@@ -322,6 +371,9 @@ class NodeKernel:
         (Conway Rules/NewEpoch.hs:178, Rules/Tickf.hs:47). It replaces any earlier
         per-epoch pool distributions.
 
+        A Praos era's config is completed with the summary's ``EpochInfo``
+        (:func:`_held_configs`), so the forecast's future branch (TICKF) runs.
+
         Haskell: the state ``getLedgerView`` reads is the forker's at ``bcPrevPoint``
         (NodeKernel/Forge.hs:91-100); vibe-node holds one state until per-block
         application lands (M7.4.25, M7.6.9).
@@ -331,13 +383,19 @@ class NodeKernel:
         hfs = ext.ledger_state
         era = hfs.era
         current = hfs.current
+        cfg = interim = None
+        if era in _PRAOS_ERAS:
+            cfg, interim = _held_configs(ledger_cfg, hfs, era)
+        elif era != CardanoEra.BYRON:
+            cfg = ledger_cfg.per_era[era].shelley_ledger_config
         held = _HeldLedgerState(
-            cfg=ledger_cfg.per_era[era].shelley_ledger_config if era != CardanoEra.BYRON else None,
+            cfg=cfg,
             state=current.current_state,
             era=era,
             era_start_slot=current.current_start.bound_slot,
             era_start_epoch=current.current_start.bound_epoch,
             epoch_size=ledger_cfg.shape.eras[era].era_epoch_size,
+            interim_globals=interim,
         )
         pool_distrs: dict[int, PoolDistr] = {}
         if era in _PRAOS_ERAS:
@@ -358,31 +416,34 @@ class NodeKernel:
     def ledger_view(self, slot: int) -> PraosLedgerView:
         """The Praos ledger view for ``slot``: ``getLedgerView``'s ``forecastFor``.
 
-        At the held state's tip slot this is exactly ``forecastFor
-        (ledgerViewForecastAt cfg (ledgerState unticked)) slot``: the view of the
-        ``currentForecast`` (``plvPoolDistr = nesPd``, the ledger's size limits and
-        protocol version). Elsewhere it follows the interim of decision D-I2,
-        because the held state is not advanced by block application (M7.4.25,
-        M7.6.9) and a forecast from it would leave the range ``3k/f`` slots after
-        its tip:
+        From the held state's tip slot up to (excluding) ``maxFor``, the stability
+        window after it, this is exactly ``forecastFor (ledgerViewForecastAt cfg
+        (ledgerState unticked)) slot`` under the HFC-completed config: the
+        ``currentForecast`` at the tip, and ``futureForecast`` (the ledger's TICKF)
+        after it, which in the next epoch installs the mark's pool distribution and
+        the next epoch's protocol parameters.
 
-        * a later slot of the held epoch: ``protocolLedgerView`` of the held state
-          ticked within its epoch. Within the forecast range this is what Haskell's
-          ``futureForecast`` gives (TICKF changes nothing inside an epoch); past it
-          Haskell exits with ``OutsideForecastRange`` and this does not (the
-          caller still applies the range bound of the chain's tip, as the forge
-          loop does with ``bcPrevPoint``);
-        * a slot of a later epoch: the same view with the exact pool distribution
-          held for that epoch (:meth:`set_ext_ledger_state` for the next epoch, the
-          epoch-boundary hook :meth:`rotate_snapshots` after that). The size limits
-          and protocol version stay the held state's (the TICKF pparams half is
-          M7.4.24's); the leader check reads only the pool distribution.
+        TICKF: ``transitionRules`` of ``STS (TICKF era)`` (cardano-ledger Conway
+        Rules/Tickf.hs:22-66).
+
+        Past ``maxFor`` Haskell exits with ``OutsideForecastRange``; vibe-node follows
+        the interim of decision D-I2 instead, because the held state is not advanced
+        by block application (M7.4.25, M7.6.9) and the caller still applies the
+        range bound of the chain's tip, as the forge loop does with ``bcPrevPoint``:
+
+        * a slot of the held epoch or the next one: the same TICKF view, run with
+          the interim ``Globals`` (the current era unbounded), so the pool
+          distribution and the TICKF parameters of that epoch;
+        * a slot of a later epoch: the held state's view with the exact pool
+          distribution recorded for that epoch by the epoch-boundary hook
+          (:meth:`rotate_snapshots`); the size limits and protocol version stay the
+          held state's (no ledger rule forecasts them that far).
 
         Raises:
-            OutsideForecastRange: from the library forecast (not raised by the
-                interim branches).
+            OutsideForecastRange: never (the interim answers past ``maxFor``); kept
+                in the module's API for callers of the library forecast.
             NoHeldLedgerView: no held state, a non-Praos era, a slot before the
-                held tip, or no pool distribution for the slot's epoch.
+                held tip, or no pool distribution for a later epoch.
 
         Haskell: ``getLedgerView`` (ouroboros-consensus-diffusion
         Ouroboros/Consensus/NodeKernel/Forge.hs:325-352); ``ledgerViewForecastAt``
@@ -403,21 +464,22 @@ class NodeKernel:
         st = held.state
         forecast = ledger_view_forecast_at(held.cfg, st)
         at = forecast.forecast_at
-        if not isinstance(at, Origin):
-            if slot == at:
-                return forecast.forecast_for(slot)
-            if slot < at:
-                raise NoHeldLedgerView(slot, f"before the held ledger tip at slot {at}")
+        if not isinstance(at, Origin) and slot < at:
+            raise NoHeldLedgerView(slot, f"before the held ledger tip at slot {at}")
+        try:
+            return forecast.forecast_for(slot)
+        except OutsideForecastRange:
+            pass  # the interim of decision D-I2
+        epoch = held.epoch_of(slot)
+        if epoch <= held.epoch + 1:
+            return _tickf_view(held.interim_globals, slot, st.shelley_ledger_state)
+        pool_distr = pool_distrs.get(epoch)
+        if pool_distr is None:
+            raise NoHeldLedgerView(slot, f"no pool distribution is known for epoch {epoch}")
         ticked = TickedShelleyLedgerState(
             st.shelley_ledger_tip, st.shelley_ledger_transition, st.shelley_ledger_state
         )
         view = protocol_ledger_view(held.cfg, ticked)
-        epoch = held.epoch_of(slot)
-        if epoch == held.epoch:
-            return view
-        pool_distr = pool_distrs.get(epoch)
-        if pool_distr is None:
-            raise NoHeldLedgerView(slot, f"no pool distribution is known for epoch {epoch}")
         return dataclasses.replace(view, plv_pool_distr=pool_distr)
 
     def leader_stake_unproven(self, slot: int) -> UnprovenLeaderStake | None:

@@ -33,6 +33,7 @@ import pathlib
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import yaml
 
@@ -40,7 +41,7 @@ from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.node.forge_loop import leader_sigma
 from vibe.cardano.node.kernel import NodeKernel
 
-from .test_kernel_ledger_view import _fake_ext
+from .test_kernel_ledger_view import _fake_ext, fake_held_configs
 
 # Repo root: tests/node -> tests -> vibe-cardano -> packages -> root.
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -90,22 +91,30 @@ def test_ledger_view_ignores_stake_oracle_file(monkeypatch) -> None:
     monkeypatch.setattr(pathlib.Path, "read_text", fake_read_text)
 
     import vibe.cardano.node.kernel as k
+    from vibe.cardano.consensus.forecast import OutsideForecastRange
     from vibe.cardano.consensus.protocol.praos import PraosLedgerView
     from vibe.cardano.ledger.core.base_types import ProtVer
 
-    # Only the library forecast and protocolLedgerView are stubbed: the held
-    # state is test_kernel_ledger_view's minimal Conway ExtLedgerState.
+    # Only the config completion, the library forecast and TICKF are stubbed: the
+    # held state is test_kernel_ledger_view's minimal Conway ExtLedgerState.
+    def outside(at: int) -> Any:
+        def forecast_for(s: int) -> Any:
+            raise OutsideForecastRange(at, at + 1, s)
+
+        return forecast_for
+
+    fake_held_configs(monkeypatch)
     monkeypatch.setattr(
         k,
         "ledger_view_forecast_at",
-        lambda _cfg, st: SimpleNamespace(forecast_at=st.ledger_tip_slot(), forecast_for=None),
+        lambda _cfg, st: SimpleNamespace(
+            forecast_at=st.ledger_tip_slot(), forecast_for=outside(st.ledger_tip_slot())
+        ),
     )
     monkeypatch.setattr(
         k,
-        "protocol_ledger_view",
-        lambda _cfg, ticked: PraosLedgerView(
-            ticked.ticked_shelley_ledger_state.nes_pd, 1100, 65536, ProtVer(10, 0)
-        ),
+        "_tickf_view",
+        lambda _g, _slot, nes: PraosLedgerView(nes.nes_pd, 1100, 65536, ProtVer(10, 0)),
     )
     kernel = NodeKernel()
     kernel.set_ext_ledger_state(*_fake_ext(CardanoEra.CONWAY, 150, 1))
