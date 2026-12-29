@@ -557,6 +557,14 @@ Empty: every guard the check found was replaced by a direct read. A new entry is
 reviewed change here, as a README-only pin is."""
 
 UNPLACED: dict[str, str] = {
+    "packages/vibe-cardano/tests/network/test_n2n_cutover_manifest.py::path": (
+        "a source or infra file the cutover manifest scans for a deleted name: a binary or "
+        "unreadable file cannot hold the name, so it is skipped; not evidence"
+    ),
+    "packages/vibe-cardano/tests/node/test_two_node_loopback.py::self.log_path": (
+        "a test node's own log in the test's temporary directory: before the node writes its "
+        "first line the file does not exist, which reads as an empty log"
+    ),
     "packages/vibe-cardano/tests/storage/immutable_db/capture_byron_node_integrity.py::d": (
         "a capture script's scratch copy of a Byron database: it hashes the immutable/ and "
         "volatile/ files cardano-node left behind (an absent directory means the node removed "
