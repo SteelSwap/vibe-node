@@ -7,11 +7,11 @@ summary = "Shelley to Babbage transactions decode as the 11.2.4 node decodes the
 
 [[evidence]]
 label = "the era decoders against the frozen oracle corpus, the fork's 1207 pre-Conway verdicts, the matchTx rows and the preview Alonzo blocks (1.15a); the reproducible mutation draw and the state TxOut walk over the corpus"
-url = "https://github.com/SteelSwap/vibe-node/blob/m7.1.12-m7.1.15-txid-freeze/packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py"
 
 [[evidence]]
 label = "the frozen corpus and its provenance record, written by python -m vibe.tools.oracle.pre_conway_tx_vectors"
-url = "https://github.com/SteelSwap/vibe-node/tree/m7.1.12-m7.1.15-txid-freeze/packages/vibe-cardano/tests/ledger/eras/golden"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/packages/vibe-cardano/tests/ledger/eras/golden"
 
 [[evidence]]
 label = "the preview full-history gate's pre-Conway rows against db-analyser 11.2.4 and the e4 sample (waves R and R2)"
@@ -19,8 +19,8 @@ url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vector
 
 [[evidence]]
 label = "a CBOR TxOut in Allegra, Mary and Alonzo ledger states (the LedgerState goldens and the refusals)"
-url = "https://github.com/SteelSwap/vibe-node/blob/m7.1.12-m7.1.15-txid-freeze/packages/vibe-cardano/tests/ledger/test_ledger_state_golden.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_ledger_state_golden.py"
 
 [[evidence]]
 label = "the pre-Conway certificate field-level walk over the fork's verdicts at versions 2 to 8"
-url = "https://github.com/SteelSwap/vibe-node/blob/m7.1.12-m7.1.15-txid-freeze/packages/vibe-cardano/tests/ledger/eras/test_pre_conway_certs.py"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/test_pre_conway_certs.py"

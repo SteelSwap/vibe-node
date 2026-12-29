@@ -271,7 +271,7 @@ def _dec_cbor_tx_out(d: D, era: TxOutEra) -> CompactTxOut:
       Allegra/TxBody.hs:197-225 and Alonzo/TxBody.hs:472-480), at the same version (the state's is
       the era's ``eraProtVerLow``), so the output is the fork's at that version, as in
       ``decode_<era>_era_tx``, with Shelley's and Allegra's coin-only check.
-    * Babbage and Conway (``BabbageTxOut``, Babbage/TxOut.hs:534-541):
+    * Babbage and Conway (``BabbageTxOut``, Babbage/TxOut.hs:524-541):
       ``decodeBabbageTxOut fromCborBackwardsBothAddr`` at the state's version: the map
       or array form with the fork's decoder, except that the address is read leniently
       at every version (a pointer out of range is normalised, bytes after the address

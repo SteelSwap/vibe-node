@@ -14,7 +14,7 @@ module):
 * every row Haskell refuses inside key 4 fails there in vibe, at Haskell's offset and
   with Haskell's text (``invalidKey`` names the era: ``(Int,(ShelleyTxCert BabbageEra))``).
 
-Mutation checks: a decoder that drops the MIR record check, or names the wrong era,
+Mutation checks: a decoder that drops the certificate record-length check, or names the wrong era,
 breaks one of them.
 """
 
