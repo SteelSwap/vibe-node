@@ -453,6 +453,7 @@ def runtime_config(
         protocol_info=pinfo,
         cardano_protocol_params=params,
         peer_sharing=nc.peer_sharing,
+        target_number_of_known_peers=nc.deadline_target_of_known_peers,
         topology=topology,
         trace_config=trace_config,
         snapshot_policy_args=snapshot_policy_args_from_config(
