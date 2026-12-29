@@ -164,6 +164,56 @@ def test_kernel_adds_a_fetched_block_that_chain_sel_adopts(tmp_path: Path) -> No
     assert tip == point
 
 
+_N2N_GOLDEN = (
+    REPO
+    / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano/CardanoNodeToNodeVersion2"
+)
+
+
+@pytest.mark.golden
+def test_haskells_msg_block_is_what_the_client_reads_and_the_server_sends() -> None:
+    """A ``MsgBlock`` as Haskell sends it, ``[4, tag24(Block_Conway)]``, is a Conway
+    block to the client codec, and vibe's server sends those same bytes.
+
+    ``codecBlockFetch`` reads the block with ``decodeNodeToNode``, which is
+    ``unwrapCBORinCBOR (decodeDiskHfcBlock ccfg)``
+    (``HardFork/Combinator/Serialisation/SerialiseNodeToNode.hs:118-123``). The
+    golden ``Block_Conway`` is that item, the tag-24 wrapping of the disk block.
+
+    Main's legacy fetch path (M7.8.9's live check, fixed on main by fc9def37)
+    read the queued tag-24 item as the bytes inside it, so no Haskell block
+    decoded. 12c's codec reads the item itself, so it cannot make that
+    mistake.
+
+    The server half ties the two-node loopback to Haskell's wire format. That
+    loopback is the real-connection check: it syncs Haskell-written devnet
+    blocks through vibe's server, a TCP connection and the kernel's client
+    into a fresh ChainDB. Its server's ``MsgBlock`` bytes are the same bytes
+    as this golden's.
+    """
+    import cbor2
+
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.network.blockfetch.codec import encode_block
+    from vibe.cardano.network.blockfetch_client import BlockFetchClientCodec
+    from vibe.cardano.network.blockfetch_protocol import BfMsgBlock
+    from vibe.cardano.serialization.cardano_block import encode_disk_block
+    from vibe.core.protocols.codec import CodecError
+
+    n2n_apps._cardano_codecs(None)
+    wire = (_N2N_GOLDEN / "Block_Conway").read_bytes()
+    inner = cbor2.loads(wire).value
+    msg = BlockFetchClientCodec().decode(b"\x82\x04" + wire)
+    assert isinstance(msg, BfMsgBlock)
+    blk = msg.block_cbor
+    assert isinstance(blk, HardForkBlock)
+    assert blk.era_index == CardanoEra.CONWAY
+    assert encode_disk_block(blk.envelope) == inner
+    assert encode_block(inner) == b"\x82\x04" + wire
+    with pytest.raises(CodecError):  # the bytes inside tag 24, unwrapped: not a block item
+        BlockFetchClientCodec().decode(b"\x82\x04" + inner)
+
+
 # ---------------------------------------------------------------------------
 # 2. An invalid block punishes the fetching thread only
 # ---------------------------------------------------------------------------
