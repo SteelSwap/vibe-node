@@ -316,8 +316,14 @@ async def call_in_registry_thread[A](
     """Run blocking ``action`` in a thread of ``registry`` and await its result (vibe-only; module docstring).
 
     The thread is forked with ``fork_thread`` (not linked), so its exception
-    is re-raised here only. If the awaiting coroutine is cancelled, the
-    thread is cancelled (``cancel_thread``, at most
+    is re-raised here only. The outcome reaches this coroutine as a
+    ``waitThread`` would see it (``waitThread = wait . threadAsync``,
+    RR:1289): only once the thread has ended in the registry's sense, its
+    resource removed by ``body'``'s ``finally unregisterThread``
+    (RR:1333-1337), so a coroutine that has the result sees
+    ``count_resources()`` without the thread (``Thread.add_done_callback``,
+    m7.8.11b). If the awaiting coroutine is cancelled, the thread is
+    cancelled (``cancel_thread``, at most
     ``vibe.core.resource_registry.THREAD_CANCEL_GRACE_S``) before the
     ``CancelledError`` propagates; a further cancel during that wait does not
     cut it short.
@@ -328,11 +334,13 @@ async def call_in_registry_thread[A](
     re-raise out of the event loop and so end every coroutine on it; in
     Haskell ``closeRegistry`` ends only the threads the registry owns
     (RR:1312-1359), here the one inbound that runs ``addTxs``
-    (NodeKernel.hs:622-623). A resource allocated before the thread, whose
-    release cancels the wait, covers a thread cancelled before its body runs:
+    (NodeKernel.hs:622-623). A thread cancelled before its body runs ends
+    with ``AsyncCancelled`` as its outcome, which cancels the wait the same
+    way. A resource allocated before the thread, whose release cancels the
+    wait, still ends it if the thread outlives the cancel's grace:
     ``releaseAllBy`` cancels the threads first, then frees the other
-    resources newest first, so the wait is cancelled only once the thread
-    has ended.
+    resources newest first, so that release comes only once the thread has
+    ended or its grace has run out.
     """
     loop = asyncio.get_running_loop()
     done: asyncio.Future[A] = loop.create_future()
@@ -353,18 +361,19 @@ async def call_in_registry_thread[A](
         except RuntimeError:  # the loop is closed: nobody is waiting any more
             pass
 
-    def body() -> A:
-        try:
-            result = action()
-        except BaseException as exc:  # handed to the awaiting coroutine, then recorded
-            post(False, exc)
-            raise
-        post(True, result)
-        return result
-
     key, _ = registry.allocate(lambda _rid: None, lambda _r: post(False, None))
     try:
-        thread = registry.fork_thread(label, body)
+        thread = registry.fork_thread(label, action)
+
+        def ended() -> None:  # in the ending thread, after unregisterThread
+            try:
+                value = thread.wait_thread()  # does not block: the thread has ended
+            except BaseException as exc:  # the thread's outcome, handed to the coroutine
+                post(False, exc)
+            else:
+                post(True, value)
+
+        thread.add_done_callback(ended)
         try:
             return await done
         except asyncio.CancelledError:

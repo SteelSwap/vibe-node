@@ -252,7 +252,8 @@ set_check_argv() {
         --mount "type=bind,src=$OUT/adoptions.log,dst=/in/adoptions.log,readonly"
         --entrypoint /app/.venv/bin/python "$IMAGE" -m vibe.tools.devnet.killcheck
         --mode "$MODE" --db /vol/db --events /in/adoptions.log
-        --shelley-genesis /env/shelley-genesis.json)
+        --shelley-genesis /env/shelley-genesis.json
+        --byron-genesis /env/byron-genesis.json)
 }
 
 if [ "$DRY_RUN" = 1 ]; then

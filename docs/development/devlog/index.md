@@ -8,6 +8,46 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-29 — Keep-alive's `MsgDone` was sent; the test's peer was cancelled before it read it](2026-12-29-m7-7-12e-close-at-once-keepalive-done.md)** (M7.7.12e)
+    - A once-a-day CI flake of `test_close_at_once_tears_the_connection_down`: all three apps `AsyncCancelled`, no `KeepAliveDone` at the peer
+    - Haskell queues `MsgDone` before keep-alive's `unregister` can kill the mux, and the mux drains its egress up to 2 s; vibe's muxer writes it before the runner's close, as the event trace shows
+    - The harness cancelled the peer's thread as the node's connection ended; it now lets the peer read the close and end by itself (forced interleaving: 5 of 5 failures before, 10 of 10 passes after)
+- **[2026-12-29 — A waited-for thread is gone from the registry](2026-12-29-m7-8-11b-ltm-acquire-cancel.md)** (M7.8.11b)
+    - `count_resources()` ports `countResources`; the CI-flaky LocalTxMonitor acquire test counts resources instead of OS threads
+    - The thread bridge hands over the outcome only after the thread has unregistered, as `waitThread` sees it
+- **[2026-12-29 — Haskell's open and Haskell's stream, judged apart](2026-12-29-m7-2-2b-db-analyser-older-chunk-cases.md)** (M7.2.2b)
+    - Haskell's tip comes from a db-analyser run with no analysis (`OnlyValidation`), which opens and repairs but streams nothing
+    - Under `minimum-block-validation` a damaged chunk 0 fails Haskell's stream, not its open; vibe opens and fails its stream the same way
+    - Every case runs and is judged; 116 of 116 case-policy pairs agree with db-analyser 11.2.4
+- **[2026-12-28 — The refused lock attempt exits, as the node does](2026-12-28-m7-2-8b-lock-test-child-process.md)** (M7.2.8b)
+- **[2026-12-28 — The integrity check answers only for decoder errors](2026-12-28-m7-2-7c-review-nits.md)** (M7.2.7c, VNODE-480)
+    - `node_check_integrity` answers `False` only for a `DecoderError`; other exceptions propagate; the envelope decode is guarded too
+    - Stale docstrings in `immutable_db/impl.py` and `node/exit.py` and a dead test `delenv` cleaned up
+- **[2026-12-28 — The kill checker opens the copy as the node does](2026-12-28-m7-2-6c-killcheck-parent-of.md)** (M7.2.6c, VNODE-698)
+    - The copy's VolatileDB opens with `ValidateAll`, the ImmutableDB with the node's chunk size, both with the Byron genesis's codec and `BlockConfig`
+    - `parent_of` reads the ImmutableDB copy when a block's VolatileDB file is gone, so #218's unlinked restarts can join
+    - Checked on Haskell-written preview and preprod fixtures; seven planted mutants each fail a test
+- **[2026-12-28 — A watcher's first read waits like Haskell's](2026-12-28-m7-8-16e-watcher-first-read.md)** (M7.8.16e, VNODE-660)
+    - `runWatcher`'s first read for `wInitial = Nothing` no longer gives up after 1000 wake-ups; the ChainDB's LedgerDB watcher starts from `Nothing`, as Haskell's
+    - 1,100 wakes of the first read pass, and kill the watcher on the old code
+- **[2026-12-28 — A held view, waited for, not slept for](2026-12-28-m7-8-15b-forge-loop-deflake.md)** (M7.8.15b, VNODE-579)
+    - The load flake of `test_forge_loop_forges_again_once_a_view_is_held` was its start race: the loop forged on the held view before the test removed it
+    - The kernel holds no view from the first slot; the test waits on the loop's `TraceNoLedgerView` and then its forged block's trace
+    - Old test: 3 of 30 runs fail under 16 busy loops; new test: 0 of 60 under 6 and 16; a mutant that ends the thread on a missing view fails
+- **[2026-12-28 — Three review nits on the LocalStateQuery listener](2026-12-28-m7-8-12d-review-nits.md)** (M7.8.12d, VNODE-546)
+    - The N2C page no longer lists the deleted `test_running_listener_query_tip` as failing
+    - The LocalStateQuery server tests use the node's codec, `default_codec_local_state_query(V19)`
+    - The fail-closed warning is logged once when the listener starts, not once per connection
+- **[2026-12-28 — A version query ends the connection](2026-12-28-m7-8-1d-version-query-close.md)** (M7.8.1d, VNODE-486)
+    - After `MsgQueryReply` the N2C listener closes the socket at once, as 11.2.4's server does on the connection manager's `Disconnected`
+    - The 20 s `handshake_QUERY_SHUTDOWN_DELAY` only keeps Haskell's handler thread alive; one strict xfail deleted, two wait on the vibe-half re-capture
+- **[2026-12-28 — The chain-sync client takes its time limits](2026-12-28-m7-7-8b-chainsync-time-limits.md)** (M7.7.8b, VNODE-496)
+    - `chain_sync_client` takes `time_limits`; `mk_initiator_apps` takes `chain_sync_timeouts`, Haskell's `chainSyncTimeouts` of `mkApps`, applied to the peer's `PeerTrustable`
+    - The `ChainSync kills BlockFetch` test passes its scaled limits instead of monkeypatching
+- **[2026-12-28 — The mux owns its runs, and hands back what they did not read](2026-12-28-m7-7-4d-mux-job-pool-pushback.md)** (M7.7.4d, M7.8.1, VNODE-460)
+    - Each mini-protocol run is a job of the mux's pool (`runMiniProtocol`, `withJobPool`): a throw fails the mux, the mux's end cancels the rest
+    - At a clean end the run's trailing bytes go back to the front of the ingress queue (`pushBackIngressQueue`), so `82 02 00` and `81 03 ff ff` close the connection as on a Haskell node
+    - The end-of-run `UnexpectedIngress` check for `StartEagerly` directions, ready for the initiators
 - **[2026-12-28 — The whole UTxO, a chunk at a time, off the event loop](2026-12-28-m7-8-13c-lsq-traverse-worker.md)** (M7.8.13c, VNODE-556)
     - `GetUTxOWhole`, `GetUTxOByAddress` and `GetCBOR` of either: Haskell's range-read loop through the forker, `anachrony` for an earlier era
     - Answered in a worker thread of the run's registry; the worker ends before the forker closes when the connection drops

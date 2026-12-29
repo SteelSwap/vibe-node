@@ -276,7 +276,7 @@ async def test_msg_done_ends_the_run_with_haskell_s_result() -> None:
             inbound_server.run_local_tx_submission_server(server, mp, codec=_injected_codec())
         )
         await client.send(b"\x81\x03")
-        assert await asyncio.wait_for(task, 5) is None
+        assert await asyncio.wait_for(task, 5) == (None, None)
         assert s2c.sent == []
 
 
@@ -393,7 +393,7 @@ async def test_a_full_mempool_holds_the_reply_and_the_loop_runs() -> None:
         assert (await asyncio.wait_for(pending, 10)).hex() == "8101"
         assert [encode_gentx(v) for v in _txs(mp)] == [b[2:]]
         await client.send(b"\x81\x03")
-        assert await asyncio.wait_for(task, 5) is None
+        assert await asyncio.wait_for(task, 5) == (None, None)
 
 
 # ---------------------------------------------------------------------------

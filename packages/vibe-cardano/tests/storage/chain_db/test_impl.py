@@ -741,6 +741,9 @@ class _SpyThread:
     def wait_thread(self) -> Any:
         return self._t.wait_thread()
 
+    def add_done_callback(self, callback: Callable[[], None]) -> None:
+        self._t.add_done_callback(callback)
+
 
 class _SpyRegistry:
     """The registry, recording the labels it forks and the order they are cancelled in."""
@@ -918,6 +921,48 @@ def test_bg_tasks_over_the_real_ledger_db_survive_the_watcher() -> None:
     except ExceptionInLinkedThread as e:
         assert e.label == "ChainDB.ledgerDbTaskWatcher"
         raise e.exception from None
+
+
+def test_the_ledger_db_watcher_waits_at_origin_however_many_commits_wake_it() -> None:
+    """``ledgerDbTaskWatcher``: ``wInitial = Nothing`` and a reader that blocks at ``Origin`` (Background.hs:331-335).
+
+    ``runWatcher`` first reads with ``atomically getA`` (STM.hs:132-136), which
+    blocks until the trigger leaves ``Origin`` however long that takes. Here
+    1,100 writes of ``Origin`` wake the first read, past ``atomically``'s
+    default of 1000 attempts; then the first slot is notified: ``tryTakeSnapshot``
+    and ``garbageCollect`` of that slot (:336-340).
+    """
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from vibe.core.resource_registry import fork_linked_watcher
+
+    calls: list[tuple[str, Any]] = []
+    ldb = SimpleNamespace(
+        try_take_snapshot=lambda: calls.append(("try_take_snapshot", None)),
+        garbage_collect=lambda slot: calls.append(("garbage_collect", slot)),
+    )
+    trigger = bg.new_ledger_db_tasks_trigger()
+    watcher = bg.ledger_db_task_watcher(SimpleNamespace(cdb_ledger_db=ldb), trigger)  # type: ignore[arg-type]
+    assert watcher.w_initial is None  # ``wInitial = Nothing``
+    attempts = [0]
+    woke = threading.Event()
+
+    def counted(tx: Any) -> int:
+        attempts[0] += 1
+        woke.set()
+        return watcher.w_reader(tx)
+
+    with with_registry() as reg:
+        fork_linked_watcher(reg, "ChainDB.ledgerDbTaskWatcher", replace(watcher, w_reader=counted))
+        assert woke.wait(3.0)
+        for i in range(1100):
+            woke.clear()
+            bg.trigger_ledger_db_tasks(trigger, ORIGIN)
+            assert woke.wait(3.0), f"no new attempt after write {i} ({attempts[0]} attempts)"
+        assert attempts[0] > 1000 and calls == []
+        bg.trigger_ledger_db_tasks(trigger, 7)
+        wait_until(lambda: calls == [("try_take_snapshot", None), ("garbage_collect", 7)])
 
 
 # ---------------------------------------------------------------------------

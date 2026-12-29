@@ -528,12 +528,13 @@ async def test_version_query_connection_closes_like_haskell() -> None:
 
     ``ConnectionHandler`` writes ``HandshakeConnectionQuery`` to its promise
     and then ``threadDelay handshake_QUERY_SHUTDOWN_DELAY`` (20 s,
-    ConnectionHandler.hs:474-479); the connection manager reads the promise and
+    ConnectionHandler.hs:475-479); the connection manager reads the promise and
     ``terminateInboundWithErrorOrQuery`` removes the connection
-    (ConnectionManager/Core.hs:903-905, 997-1075), so the socket closes before
-    the delay is over. The capture measured it: the node's end of the
-    ``ping-query`` connection closed within a few milliseconds of the reply,
-    before cardano-cli closed its own. vibe's listener must close it too.
+    (ConnectionManager/Core.hs:903-905, 997-1075) and returns ``Disconnected``,
+    on which the server closes the socket (Server.hs:241-248), so the socket
+    closes before the delay is over. The capture measured it: the node's end of
+    the ``ping-query`` connection closed within a few milliseconds of the reply,
+    before cardano-cli closed its own. vibe's listener closes it too (M7.8.1d).
     """
     proposal, reply = _first_handshake("ping-query")
     assert reply.startswith(b"\x82\x03")  # MsgQueryReply

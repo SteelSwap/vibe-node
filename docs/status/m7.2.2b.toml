@@ -1,0 +1,13 @@
+module = "m7.2.2b"
+vnode = "VNODE-449"
+state = "merged"
+closes = []
+summary = "The db-analyser corpus check judges Haskell's open and its stream apart. Under minimum-block-validation (ValidateMostRecentChunk) Haskell validates only the most recent chunk, so a copy whose chunk 0 is damaged opens with the chunk-1 tip and chunk 0 untouched (Validation.hs:271-306), and only db-analyser's stream from genesis fails on it (FsReachedEOF in hGetExactlyAt, Iterator.hs:698; FsResourceDoesNotExist on a deleted file; InvalidFileError on a short index). The old check read Haskell's tip from the line printed after --show-slot-block-no streamed everything, so it stopped at its first such case. Haskell's tip now comes from db-analyser's OnlyValidation run (no analysis flag, --db-validation always given: Parsers.hs:180, Analysis.hs:121, Run.hs:236-240, 263-264, 295-299), which opens and repairs without streaming; the stream is run separately, and its rows and its failure (constructor, file, fsErrorType, fsErrorString) are parsed. Every case runs and every mismatch is reported at once: open tip, files after repair, older chunks byte-identical under most-recent, stream rows and failure, and Haskell's reopen of our copy. Result on the 11.2.4 oracle: 58 cases under both policies, 116 of 116 agree; no node change was needed (our open leaves older chunks alone and our stream fails at the same row with the same FsError). One helper fix: our rows carry the decoded header's hash, as db-analyser prints headerHash (Analysis.hs:326-329), not the secondary entry's. A planted short-read mutant in readHeader gives 6 mismatches, all in the cut cases of chunk 0."
+
+[[evidence]]
+label = "every corpus case under both validation policies against db-analyser 11.2.4: open tip, files, stream rows and stream failure"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/immutable_db/test_validation_corpus.py"
+
+[[evidence]]
+label = "the stream-failure parser on recorded 11.2.4 stderr; our most-recent stream on an emptied chunk 0; the corrupt-byte header hash"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/immutable_db/test_db_analyser.py"

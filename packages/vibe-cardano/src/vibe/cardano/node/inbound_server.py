@@ -317,6 +317,14 @@ async def run_n2n_server(
                     await mux_task
                 except asyncio.CancelledError, Exception:
                     pass
+            elif mux_task is not None and not mux_task.cancelled():
+                # The mux failed (a mux error, or a responder run that threw:
+                # MiniProtocolException, network-mux Mux.hs:614-621).
+                exc = mux_task.exception()
+                if exc is not None:
+                    logger.info(
+                        "N2N inbound %s: mux failed: %s (%s)", peer_info, exc, type(exc).__name__
+                    )
             await bearer.close()
 
     try:
@@ -340,33 +348,44 @@ async def run_n2n_server(
                 task.cancel()
 
 
-async def _n2c_responder(run_once: Any, name: str) -> None:
+async def _n2c_responder(channel: MiniProtocolChannel, run_once: Any, name: str) -> None:
     """Run one N2C responder, again each time it returns; a throw fails the connection.
 
-    Haskell: the mux monitor (network-mux/src/Network/Mux.hs:607-621) and the
-    local inbound governor (ouroboros-network lib/Ouroboros/Network/Diffusion.hs:403-420).
-    A mini-protocol that returns is a clean exit (``TraceCleanExit``): the
-    connection carries on and the inbound governor restarts the responder
-    (``MiniProtocolTerminated`` with ``Right ()``,
-    framework/lib/Ouroboros/Network/InboundGovernor.hs:458-470), so a client
-    may run the protocol again after its ``MsgDone``. One that throws
-    (``MiniProtocolException``) sets the mux ``Failed`` and rethrows, so the
-    mux, the socket and every other mini-protocol of the connection end. Here
-    the exception leaves the connection's :class:`asyncio.TaskGroup`, which
-    cancels the rest; the handler then closes the bearer.
+    Haskell: the local inbound governor (ouroboros-network
+    lib/Ouroboros/Network/Diffusion.hs:403-420) runs each responder with
+    ``runResponder`` (framework/lib/Ouroboros/Network/InboundGovernor.hs:793-827),
+    ``runMiniProtocol`` on the mux, whose job runs in the mux's job pool
+    (network-mux/src/Network/Mux.hs:280-290, 321-396):
+    :meth:`~vibe.core.multiplexer.MiniProtocolChannel.run_mini_protocol`.
+    ``run_once()`` returns the run's result and the bytes its driver read
+    past ``MsgDone`` (``runPeer``'s ``Maybe bytes``). A run that returns is a
+    clean exit (``TraceCleanExit``): its job pushes those bytes back to the
+    channel's ingress queue (``pushBackIngressQueue``, Mux.hs:390-393), the
+    connection carries on, and the inbound governor restarts the responder
+    (``MiniProtocolTerminated`` with ``Right ()``, InboundGovernor.hs:458-470),
+    so the next run starts on the pushed-back bytes at once: ``81 03 ff ff``
+    on local tx-submission is ``MsgDone`` and then a run that fails on
+    ``ff``. A run that throws (``MiniProtocolException``) fails the mux, so
+    the mux, the socket and every other mini-protocol of the connection end;
+    the exception also comes back through the completion and leaves the
+    connection's :class:`asyncio.TaskGroup`.
 
-    A closed channel or bearer means the mux has already ended (the client
-    closed, or the mux failed and is reported by its own task), so it is not
-    a second failure.
+    A closed channel or bearer, or a run the mux shut down, means the mux has
+    already ended (the client closed, or the mux failed and is reported by
+    its own task), so it is not a second failure.
     """
+
+    async def action(_channel: MiniProtocolChannel) -> tuple[Any, bytes | None]:
+        return await run_once()
+
     while True:
         try:
-            await run_once()
+            await channel.run_mini_protocol(action).wait()
         except MuxClosedError, BearerClosedError:
             return
         logger.debug("N2C %s terminated cleanly, restarting", name)
-        # Every run first waits on its channel; yield anyway so a run that
-        # returns at once cannot starve the event loop.
+        # A restart on pushed-back bytes starts at once; yield anyway so a run
+        # that returns at once cannot starve the event loop.
         await asyncio.sleep(0)
 
 
@@ -379,7 +398,7 @@ class LocalStateQueryUnavailable(RuntimeError):
     """
 
 
-async def _local_state_query_unavailable(channel: MiniProtocolChannel) -> None:
+async def _local_state_query_unavailable(channel: MiniProtocolChannel) -> tuple[None, None]:
     """Protocol 7 when the listener has no ``TopLevelConfig`` or ChainDB: fail closed.
 
     Waits for the client's first LocalStateQuery bytes and then raises
@@ -395,7 +414,7 @@ async def _local_state_query_unavailable(channel: MiniProtocolChannel) -> None:
     """
     data = await channel.recv()
     if data is None:
-        return
+        return None, None
     raise LocalStateQueryUnavailable(
         "LocalStateQuery needs the node's TopLevelConfig and ChainDB: the ChainDB "
         "cutover (M7.6.9) and protocol_info_cardano (m7.3.16)"
@@ -419,7 +438,7 @@ async def run_local_tx_submission_server(
     *,
     codec: Any = None,
     tracer: Any = _trace_local_tx_submission,
-) -> None:
+) -> tuple[Any, bytes | None]:
     """``aTxSubmissionServer`` over the node's mempool: one run of N2C mini-protocol 6.
 
     Haskell (ouroboros-consensus 88ae3dbc,
@@ -438,6 +457,11 @@ async def run_local_tx_submission_server(
     miniprotocol.local_tx_submission.server``); it closes when the run ends.
     ``runPeer``'s ``TraceSendRecv`` is not ported, as for local tx-monitor.
 
+    Returns:
+        ``runPeer``'s result: the server's ``MsgDone`` result and the bytes
+        received after ``MsgDone`` (``Maybe bytes``), which the mux pushes
+        back for the next run (:func:`_n2c_responder`).
+
     Raises:
         DecoderFailure: the client's bytes are not a message of ``StIdle``
             (a wrong head at once; a ``GenTx`` that does not decode).
@@ -453,7 +477,7 @@ async def run_local_tx_submission_server(
     if codec is None:
         codec = node_codec_local_tx_submission()
     with with_registry() as registry:
-        await lts_server.local_tx_submission_server_peer(
+        return await lts_server.local_tx_submission_server_peer(
             codec,
             channel,
             _ready(local_tx_submission_server(tracer, mempool, registry)),
@@ -467,11 +491,13 @@ def _n2c_responders(
     top_level_config: Any = None,
     version: Any = None,
     block_version: Any = None,
-) -> list[tuple[str, Any]]:
-    """The N2C responders of one connection, as ``(name, run_once)``.
+) -> list[tuple[str, MiniProtocolChannel, Any]]:
+    """The N2C responders of one connection, as ``(name, channel, run_once)``.
 
-    ``run_once()`` makes a fresh run of the responder (a coroutine); it is
-    called again each time a run returns (:func:`_n2c_responder`).
+    ``run_once()`` makes a fresh run of the responder (a coroutine) that
+    returns the run's result and its trailing bytes; it is called again each
+    time a run returns (:func:`_n2c_responder`). Local chain-sync's pre-M7
+    body returns none (``None``): its port, wired by M7.8.14c, returns them.
 
     The four node-to-client mini-protocols (``nodeToClientProtocols``,
     cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:147-189), as
@@ -487,16 +513,16 @@ def _n2c_responders(
     from vibe.cardano.network.node_to_client.local_tx_monitor import server as ltm_server
     from vibe.core.resource_registry import with_registry
 
-    responders: list[tuple[str, Any]] = []
+    responders: list[tuple[str, MiniProtocolChannel, Any]] = []
 
     # Local chain-sync server (protocol 5).
     if chain_db is not None:
-        responders.append(
-            (
-                "n2c-local-chainsync",
-                lambda: create_local_chainsync_server(channels[CHAIN_SYNC_N2C_ID], chain_db).run(),
-            )
-        )
+
+        async def _local_chain_sync() -> tuple[None, None]:
+            await create_local_chainsync_server(channels[CHAIN_SYNC_N2C_ID], chain_db).run()
+            return None, None
+
+        responders.append(("n2c-local-chainsync", channels[CHAIN_SYNC_N2C_ID], _local_chain_sync))
     else:
         logger.warning("N2C local chain-sync: skipped (no ChainDB available)")
 
@@ -508,6 +534,7 @@ def _n2c_responders(
         responders.append(
             (
                 "n2c-local-txsubmission",
+                channels[LOCAL_TX_SUBMISSION_ID],
                 lambda: run_local_tx_submission_server(channels[LOCAL_TX_SUBMISSION_ID], mempool),
             )
         )
@@ -522,7 +549,8 @@ def _n2c_responders(
     # (NodeToClient.hs:142-144, 215-223, 467-479). Each run (the responder is
     # restarted after MsgDone) has its own registry, which closes a forker still
     # acquired when the run ends. Without the node's TopLevelConfig and ChainDB
-    # (the running node until M7.6.9 and m7.3.16) protocol 7 fails closed.
+    # (the running node until M7.6.9 and m7.3.16) protocol 7 fails closed;
+    # run_n2c_server says so once, when it starts listening.
     lsq_channel = channels[LOCAL_STATE_QUERY_ID]
     if top_level_config is not None and chain_db is not None:
         from vibe.cardano.consensus.ledger.extended import ExtLedgerCfg
@@ -540,18 +568,19 @@ def _n2c_responders(
         lsq_codec = default_codec_local_state_query(block_version, version)
         ext_cfg = ExtLedgerCfg(top_level_config)
 
-        async def _local_state_query() -> None:
+        async def _local_state_query() -> tuple[Any, bytes | None]:
             with with_registry() as rr:
                 server = local_state_query_server(ext_cfg, chain_db_get_view(chain_db, rr), rr)
-                await run_local_state_query_server_peer(server, lsq_codec, lsq_channel)
+                return await run_local_state_query_server_peer(server, lsq_codec, lsq_channel)
 
-        responders.append(("n2c-local-statequery", _local_state_query))
+        responders.append(("n2c-local-statequery", lsq_channel, _local_state_query))
     else:
-        logger.warning(
-            "N2C local state-query: fails closed (no TopLevelConfig and ChainDB until M7.6.9)"
-        )
         responders.append(
-            ("n2c-local-statequery", lambda: _local_state_query_unavailable(lsq_channel))
+            (
+                "n2c-local-statequery",
+                lsq_channel,
+                lambda: _local_state_query_unavailable(lsq_channel),
+            )
         )
 
     # Local tx-monitor server (protocol 9): aTxMonitorServer, ``runPeer
@@ -574,9 +603,9 @@ def _n2c_responders(
             local_tx_monitor_server,
         )
 
-        async def _local_tx_monitor() -> None:
+        async def _local_tx_monitor() -> tuple[Any, bytes | None]:
             with with_registry() as registry:
-                await ltm_server.local_tx_monitor_server_peer(
+                return await ltm_server.local_tx_monitor_server_peer(
                     default_codec_local_tx_monitor(CARDANO_NODE_TO_CLIENT_VERSION_19),
                     channels[LOCAL_TX_MONITOR_ID],
                     # The dictionary the mempool was opened with: txForgetValidated
@@ -584,7 +613,9 @@ def _n2c_responders(
                     local_tx_monitor_server(mempool, registry, mempool.mp_env.mp_env_instances),
                 )
 
-        responders.append(("n2c-local-txmonitor", _local_tx_monitor))
+        responders.append(
+            ("n2c-local-txmonitor", channels[LOCAL_TX_MONITOR_ID], _local_tx_monitor)
+        )
     else:
         logger.warning("N2C local tx-monitor: skipped (no mempool available)")
     return responders
@@ -602,19 +633,20 @@ async def _run_n2c_mux(
 
     Haskell: ``Mx.run mux bearer`` (ConnectionHandler.hs:470-474) with the
     mini-protocol jobs under the mux monitor (network-mux/src/Network/Mux.hs:607-660).
-    The mux and the responders run in one :class:`asyncio.TaskGroup`: the
-    client closing ends the mux, and the responders are then stopped; a mux
-    error or a responder that throws fails the group, which cancels the
-    rest. Either way the mux is closed here and the bearer with it.
-    A responder that returns is run again (:func:`_n2c_responder`).
+    Each responder run is a job of the mux's pool (``withJobPool``,
+    Mux.hs:280-290); the restart loops (:func:`_n2c_responder`) and the mux
+    run in one :class:`asyncio.TaskGroup`. The client closing ends the mux,
+    which cancels the runs, and the loops are then stopped; a mux error or a
+    run that throws fails the mux, so the group, which cancels the rest.
+    Either way the mux is closed here and the bearer with it.
     """
     mux, channels = setup_n2c_mux(bearer)
     try:
         async with asyncio.TaskGroup() as tg:
             mux_task = tg.create_task(mux.run(), name="n2c-mux")
             protocols = [
-                tg.create_task(_n2c_responder(run_once, name), name=name)
-                for name, run_once in _n2c_responders(
+                tg.create_task(_n2c_responder(channel, run_once, name), name=name)
+                for name, channel, run_once in _n2c_responders(
                     channels, chain_db, mempool, top_level_config, version, block_version
                 )
             ]
@@ -653,8 +685,12 @@ async def run_n2c_server(
        * a refusal, a proposal that does not decode, or one past the byte
          limit: the handler returns and the socket closes (with the
          ``MsgRefuse`` written first, for a refusal);
-       * a version query: ``MsgQueryReply`` is written, the handler waits
-         ``handshake_QUERY_SHUTDOWN_DELAY`` (20 s) and the socket closes;
+       * a version query: ``MsgQueryReply`` is written and the socket closes
+         at once: the connection manager ends a query connection
+         (``HandshakeConnectionQuery``, ConnectionManager/Core.hs:903-905) and
+         the server closes the socket of a ``Disconnected`` one
+         (``Server.hs:241-248``) while the handler thread still sleeps
+         ``handshake_QUERY_SHUTDOWN_DELAY`` (ConnectionHandler.hs:475-479);
        * an agreed version: the mux runs the four N2C mini-protocols until
          the client closes or the mux fails; a mini-protocol that throws
          fails the mux and closes the socket (network-mux Mux.hs:614-621),
@@ -747,8 +783,15 @@ async def run_n2c_server(
                     "N2C handshake version query answered",
                     extra={"event": "n2c.handshake.query"},
                 )
-                # Wait for the client to read the reply and close (ConnectionHandler.hs:478-479).
-                await asyncio.sleep(hs_server.HANDSHAKE_QUERY_SHUTDOWN_DELAY_S)
+                # The socket closes now, right after MsgQueryReply (the
+                # ``finally`` below). Haskell's handler writes
+                # HandshakeConnectionQuery to its promise and then sleeps
+                # handshake_QUERY_SHUTDOWN_DELAY (ConnectionHandler.hs:475-479),
+                # but the connection manager reads the promise first and
+                # returns Disconnected (terminateInboundWithErrorOrQuery,
+                # ConnectionManager/Core.hs:903-905), and the server closes the
+                # socket on Disconnected (Server.hs:241-248). Only the sleeping
+                # thread outlives the reply, and nothing observes it.
             elif isinstance(outcome, HandshakeError):
                 logger.info("N2C handshake refused: %s", outcome.reason)
             else:
@@ -773,6 +816,14 @@ async def run_n2c_server(
             socket_path,
             extra={"event": "server.n2c.listening", "socket": socket_path},
         )
+        if top_level_config is None or chain_db is None:
+            # Once per listener, not per connection: every connection's
+            # protocol 7 fails closed the same way (_n2c_responders). No
+            # Haskell counterpart (gap entry "LocalStateQuery fails closed");
+            # it goes with the shim at the ChainDB cutover (M7.6.9).
+            logger.warning(
+                "N2C local state-query: fails closed (no TopLevelConfig and ChainDB until M7.6.9)"
+            )
 
         await shutdown_event.wait()
     except asyncio.CancelledError:

@@ -337,3 +337,35 @@ async def test_boot_applies_the_volatile_validation_policy(tmp_path: Path, uncle
         return
     assert path.read_bytes() == fixture_bytes()[: b.offset]
     assert kept == sorted(x.hash for x in EXPECTED[:NODE_PATH_CORRUPT])
+
+
+def test_run_shell_logs_a_corrupted_block_hash_in_hex(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The run shell's ``Truncate`` log line names a ``BlockCorruptedErr``
+    block by its hash in hex, as Haskell's trace shows a ``HeaderHash``
+    (VolatileDB/Impl/Types.hs:80-82), not as a Python bytes repr.
+    """
+    import logging
+
+    from vibe.cardano.node.run import _open_volatile_db
+    from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
+
+    path = copy_fixture(tmp_path)
+    data = bytearray(fixture_bytes())
+    b = EXPECTED[386]
+    start, end = kes_signature_span(bytes(data[b.offset : b.offset + b.size]))
+    data[b.offset + (start + end) // 2] ^= 0x01
+    path.write_bytes(bytes(data))
+    bad_hash = decode_cardano_disk_block(bytes(data[b.offset : b.offset + b.size])).header.hash
+    with caplog.at_level(logging.WARNING, logger="vibe.cardano.node.run"):
+        db = _open_volatile_db(
+            tmp_path, PREVIEW_SLOTS_PER_KES_PERIOD, BlockValidationPolicy.VALIDATE_ALL
+        )
+    try:
+        (line,) = [r.getMessage() for r in caplog.records if "truncated" in r.getMessage()]
+        assert f"(BlockCorruptedErr {bad_hash.hex()})" in line
+        assert f"offset {b.offset} " in line
+        assert "b'" not in line
+    finally:
+        db.close_db()

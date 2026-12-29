@@ -49,9 +49,11 @@ from vibe.cardano.consensus.hardfork.cardano.node_to_client_versions import (
 )
 from vibe.cardano.consensus.header_validation import AnnTip, HeaderState
 from vibe.cardano.consensus.ledger import query as q
-from vibe.cardano.consensus.ledger import query_result as qr
 from vibe.cardano.consensus.ledger.extended import ExtLedgerCfg, ExtLedgerState, TopLevelConfig
 from vibe.cardano.consensus.miniprotocol.local_state_query import server as cs
+from vibe.cardano.consensus.miniprotocol.local_state_query.codec import (
+    default_codec_local_state_query,
+)
 from vibe.cardano.network.block import (
     ORIGIN,
     HeaderFields,
@@ -63,7 +65,6 @@ from vibe.cardano.network.block import (
 from vibe.cardano.network.node_to_client.local_state_query import codec as lsq_codec
 from vibe.cardano.network.node_to_client.local_state_query import server as ns
 from vibe.cardano.network.node_to_client.local_state_query import type as lsq
-from vibe.cardano.network.node_to_client.version import NodeToClientVersion
 from vibe.cardano.storage.ledger_db.api import ValidateSuccessful
 from vibe.cardano.testing.fakes.chain_db import FakeChainDB
 from vibe.cardano.testing.ledger_db_test_block import (
@@ -83,7 +84,6 @@ SESSIONS = ROOT / "tests/conformance/vectors/network/n2c_sessions.jsonl"
 SESSIONS_META = ROOT / "tests/conformance/vectors/network/n2c_sessions.meta.json"
 
 V19 = CARDANO_NODE_TO_CLIENT_VERSION_19
-QV3 = q.QueryVersion.QueryVersion3
 
 
 # ---------------------------------------------------------------------------
@@ -446,16 +446,8 @@ def _ext_genesis() -> tuple[ExtLedgerState, dict]:
 
 
 def _top_level_codec() -> lsq_codec.LocalStateQueryCodec[Any, Any, Any]:
-    """Vibe's node codec: ``encodePoint``, ``queryEncodeNodeToClient``, ``encodeResult`` (NodeToClient.hs:215-223)."""
-    return lsq_codec.cardano_codec_local_state_query(
-        NodeToClientVersion.NodeToClientV_23,
-        encode_point,
-        lambda d: read_point(d, hash_size=None),
-        lambda query: q.query_encode_node_to_client(query, QV3, V19),
-        lambda d: q.query_decode_node_to_client(d, QV3, V19),
-        lambda query, result: qr.encode_result(query, result, V19),
-        lambda query, d: qr.decode_result(d, query, V19),
-    )
+    """The node's codec, the listener's: ``cStateQueryCodec`` (NodeToClient.hs:215-223) at V19 and ``NodeToClientV_23``."""
+    return default_codec_local_state_query(V19)
 
 
 def _check_outcome(k: int, chain: list[TestBlock], outcome: list[tuple[lsq.Target, Any]]) -> None:
@@ -727,10 +719,6 @@ def test_default_codec_round_trips_the_live_session() -> None:
     re-encodes to the bytes the client sent, and each of the 11.2.4 node's
     replies decodes in the state the query left and re-encodes to the node's bytes.
     """
-    from vibe.cardano.consensus.miniprotocol.local_state_query.codec import (
-        default_codec_local_state_query,
-    )
-
     codec = default_codec_local_state_query(V19)
     state: tuple[Any, Any] = (lsq.StIdle, lsq.STATE_IDLE)
     checked = 0

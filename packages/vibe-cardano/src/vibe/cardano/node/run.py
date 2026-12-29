@@ -200,7 +200,11 @@ def _open_volatile_db(
         cardano_check_integrity,
     )
     from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs, open_db
-    from vibe.cardano.storage.volatile_db.types import InvalidFileNames, Truncate
+    from vibe.cardano.storage.volatile_db.types import (
+        BlockCorruptedErr,
+        InvalidFileNames,
+        Truncate,
+    )
 
     def trace(ev: object) -> None:
         if isinstance(ev, InvalidFileNames):
@@ -214,9 +218,14 @@ def _open_volatile_db(
                 ", ".join(names[:3]),
             )
         elif isinstance(ev, Truncate):
-            logger.warning(
-                "VolatileDB: truncated %s at offset %d (%s)", ev.path, ev.offset, ev.error
+            # A corrupted block's hash in hex, as Haskell's trace shows a
+            # HeaderHash (VolatileDB/Impl/Types.hs:80-82 BlockCorruptedErr).
+            err = (
+                f"BlockCorruptedErr {ev.error.hash.hex()}"
+                if isinstance(ev.error, BlockCorruptedErr)
+                else ev.error
             )
+            logger.warning("VolatileDB: truncated %s at offset %d (%s)", ev.path, ev.offset, err)
 
     integrity = cardano_check_integrity(slots_per_kes_period, byron_block_config)
     checked = 0
@@ -291,12 +300,24 @@ def node_immutable_db_chunk_info(config: NodeConfig) -> Any:
     (* 10) . maxRollbacks`` (Shelley/Node/Common.hs:101-111), the same number
     on every Cardano network.
     """
-    from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info, simple_chunk_info
-
+    genesis = None
     if config.cardano_protocol_params is not None:
         genesis = config.cardano_protocol_params.byron_protocol_params.byron_genesis
-        return simple_chunk_info(genesis.epoch_slots)
-    return cardano_chunk_info(config.security_param)
+    return immutable_db_chunk_info(genesis, config.security_param)
+
+
+def immutable_db_chunk_info(byron_genesis: Any, security_param: int) -> Any:
+    """:func:`node_immutable_db_chunk_info` from its two inputs: the parsed
+    Byron genesis (:class:`vibe.cardano.node.protocol.byron.ByronGenesisData`,
+    or ``None``) and the Shelley ``securityParam``. The kill checker
+    (``vibe.tools.devnet.killcheck``) opens a stopped node's ImmutableDB with
+    it, from the genesis files alone.
+    """
+    from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info, simple_chunk_info
+
+    if byron_genesis is not None:
+        return simple_chunk_info(byron_genesis.epoch_slots)
+    return cardano_chunk_info(security_param)
 
 
 def _open_immutable_db(
@@ -305,6 +326,7 @@ def _open_immutable_db(
     validation_policy: ValidationPolicy,
     slots_per_kes_period: int,
     byron_block_config: Any = None,
+    byron_epoch_slots: int | None = None,
 ) -> Any:
     """Open the ImmutableDB **in place** in ``immutable_dir``, the
     ``immutable/`` directory of the database (for a Mithril-restored
@@ -313,7 +335,9 @@ def _open_immutable_db(
 
     The arguments are Haskell's for a Cardano node: ``chunk_info`` from
     :func:`node_immutable_db_chunk_info`, the Cardano disk codec (Byron
-    blocks decode with the codec config ``run_node`` registers),
+    blocks decode with the codec config ``run_node`` registers, or with
+    ``byron_epoch_slots`` when given: the kill checker, which registers
+    nothing),
     ``nodeCheckIntegrity`` as ``immCheckIntegrity``
     (:func:`~vibe.cardano.storage.volatile_db.cardano_codec.cardano_check_integrity`,
     the same predicate the VolatileDB gets, its Byron entry
@@ -392,7 +416,7 @@ def _open_immutable_db(
             has_fs=io_has_fs(MountPoint(str(immutable_dir))),
             chunk_info=chunk_info,
             check_integrity=cardano_check_integrity(slots_per_kes_period, byron_block_config),
-            codec_config=CardanoImmutableCodec(),
+            codec_config=CardanoImmutableCodec(byron_epoch_slots),
             tracer=trace,
             validation_policy=validation_policy,
         )
