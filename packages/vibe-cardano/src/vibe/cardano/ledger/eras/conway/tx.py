@@ -18,9 +18,10 @@ over the fork's value, with the functions the fork lacks: ``tx_id``, ``size``
 (``sizeAlonzoTxF``), ``aux_data_hash`` (``hashTxAuxData``) and the encoder
 (``toCBORForMempoolSubmission``), all over the original bytes.
 
-Not yet called by the live paths: N2C local tx-submission (M7.6), the mempool
-(M7.8.7), forging (M7.8.9) and N2N tx-submission (M7.8.10) still use the legacy
-decode and ``tx_id``; each switches when its module lands. A fork refusal is reported
+The live paths reach it through the hard-fork ``GenTx``
+(:mod:`vibe.cardano.serialization.gentx`, M7.8.7d): N2C local tx-submission, N2N
+tx-submission and, since the C2 cutover (M7.8.9), the node's mempool, which judges
+it by the ported Conway rules. Forging from the mempool is MEMP-5. A fork refusal is reported
 at the transaction's start with the fork's text (the fork tracks no offsets; held off,
 text only). The native scripts inside are decoded twice: by the fork's ``NativeScript``
 and, over their original bytes, by vibe's ``dec_timelock`` (M7.1.6), which refuses the

@@ -272,7 +272,7 @@ sequenceDiagram
 
 It was a library until the mempool cutover: since M7.8.9 the node opens its mempool with `open_node_mempool(registry, chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES, <M7 ChainDB>), <HFC LedgerConfig>)`, and `InterimNodeLedger` and the fail-closed instances are deleted. The C2 cutover gate (`packages/vibe-cardano/tests/storage/chain_db/test_c2_cutover_manifest.py::test_gate_node_mempool_over_the_chain_db`) checks the call and that no interim name comes back.
 
-One difference in the STM read: Haskell's `getCurrentLedger` reads a `TVar`, so the watcher's `retry` wakes the moment the tip changes. vibe's LedgerDB publishes its tip in a lock-guarded cell outside `vibe.core.stm`, so the watcher notices a new tip at its next re-run: any `TVar` commit, or `atomically`'s 1 s re-check ([gap entry](../../specs/gaps/mempool.md#mempool-the-nodes-mempool-sees-a-new-ledgerdb-tip-at-the-watchers-next-re-run)).
+One difference in the STM read: Haskell's `getCurrentLedger` reads a `TVar`, so the watcher's `retry` wakes the moment the tip changes. vibe's LedgerDB publishes its tip in a lock-guarded cell outside `vibe.core.stm`, so that read is not in the watcher's read set. The watcher still wakes at once on a switch: ChainSel sets the cell and, in the same publish, commits `cdbChain`, a `vibe.core.stm` `TVar` whose commit wakes every waiter (measured: an adoption and its sync in under 0.1 s over a real M7 ChainDB). Only a lost-wakeup race is left, in which the watcher reads the old tip and the commit lands before it starts waiting; it then waits for `atomically`'s 1 s re-check ([gap entry](../../specs/gaps/mempool.md#mempool-the-nodes-mempool-sees-a-new-ledgerdb-tip-at-the-watchers-next-re-run)).
 
 **Checked against the Haskell code.** `packages/vibe-cardano/tests/mempool/test_mempool_chain_db_ledger.py` opens a real M7 ChainDB (ImmutableDB and VolatileDB over an in-memory file system, a V2 LedgerDB, ChainSel, `k = 2`) over the storage `TestBlock` carrying mock UTxO transactions, with the mock ledger's `ApplyBlock` (`Mock/Ledger/Block.hs:422-443`), so the mempool runs with `SimpleBlockMempool`, the instance the 60 Haskell mempool traces replay against. Each test cites its Haskell lines:
 
@@ -374,7 +374,7 @@ Deviations: [Plutus and pre-Conway fail closed](../../specs/gaps/mempool.md#memp
 
 ## The hard fork instance (M7.8.9a, M7.8.9c)
 
-`vibe.cardano.consensus.hardfork.combinator.mempool` is the `LedgerSupportsMempool`, `TxLimits` and `HasTxId` instance of the hard fork block (`HardFork/Combinator/Mempool.hs:120-575` at ouroboros-consensus 88ae3dbc), as module functions and as one object, `HardForkLedgerSupportsMempool`. It is a library. 8.9d builds the node's Cardano instances on it ([section below](#the-cardano-mempool-instance-m789d)). The node's run still opens `node_ledger.FailClosedCardanoMempool` until the C2 cutover (M7.6.9).
+`vibe.cardano.consensus.hardfork.combinator.mempool` is the `LedgerSupportsMempool`, `TxLimits` and `HasTxId` instance of the hard fork block (`HardFork/Combinator/Mempool.hs:120-575` at ouroboros-consensus 88ae3dbc), as module functions and as one object, `HardForkLedgerSupportsMempool`. It is a library. 8.9d builds the node's Cardano instances on it ([section below](#the-cardano-mempool-instance-m789d)). Since the C2 cutover (M7.8.9) the node's run opens its mempool over these instances on the M7 ChainDB; the interim `FailClosedCardanoMempool` is deleted.
 
 | Haskell (`Mempool.hs`) | vibe | Notes |
 |---|---|---|

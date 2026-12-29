@@ -300,12 +300,15 @@ def chain_db_ledger_interface(
     **The STM read.** Haskell's ``getCurrentLedger`` reads the LedgerDB's
     ``TVar``, so the sync watcher's ``retry`` (Init.hs:64-82) wakes the moment
     chain selection switches the tip. vibe's LedgerDB publishes its tip in a
-    lock-guarded cell, not a ``vibe.core.stm`` ``TVar``: the read here is
-    consistent but is not in the transaction's read set, so a waiting watcher
-    sees a new tip at its next re-run (any ``TVar`` commit, or
-    ``atomically``'s 1 s re-check), unless the switch calls
-    ``vibe.core.stm.wake_retrying`` (``docs/specs/gaps/mempool.md``, "the
-    node's mempool sees a new LedgerDB tip at the watcher's next re-run").
+    lock-guarded cell, not a ``vibe.core.stm`` ``TVar``, so the read here is
+    consistent but is not in the transaction's read set. The watcher still
+    wakes at once on a switch: ChainSel's ``switchTo`` sets the cell and, in the
+    same publish, commits ``cdbChain`` (a ``vibe.core.stm`` ``TVar``,
+    ``storage/chain_db/chain_sel.py``), and every commit wakes the waiters. One
+    lost-wakeup race is left: if the watcher reads the old tip and that commit
+    lands before it starts waiting, its read set does not show the change and
+    it waits for ``atomically``'s 1 s re-check (``docs/specs/gaps/mempool.md``,
+    "the node's mempool sees a new LedgerDB tip at the watcher's next re-run").
     """
 
     def get_current_ledger_state(_tx: Transaction) -> MempoolLedgerDBView:
