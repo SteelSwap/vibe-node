@@ -85,8 +85,21 @@ def patch_config(cfg: dict, env_dir: str = "/env") -> dict:
     return cfg
 
 
-def ip_topology(topo: dict, ips: dict[str, str]) -> dict:
-    """``topo`` with every access point's service name replaced by its IP literal."""
+def ip_topology(
+    topo: dict,
+    ips: dict[str, str],
+    advertise: bool | None = None,
+    never: tuple[tuple[str, int], ...] = (),
+) -> dict:
+    """``topo`` with every access point's service name replaced by its IP literal.
+
+    ``advertise`` sets every local root group's ``advertise``; ``never`` adds
+    one more group, advertised, of addresses that refuse connections: Haskell
+    shares a known peer only once it has connected to it
+    (``knownSuccessfulConnection``, ``getPeerSharingResponsePeers``,
+    ouroboros-network/lib/Ouroboros/Network/PeerSelection/State/KnownPeers.hs:580-592),
+    so these must never be shared.
+    """
     for group in topo["localRoots"]:
         for ap in group["accessPoints"]:
             name = ap["address"]
@@ -94,6 +107,22 @@ def ip_topology(topo: dict, ips: dict[str, str]) -> dict:
                 ap["address"] = ips[name]
             else:
                 ipaddress.ip_address(name)  # neither mapped nor a literal: refuse
+        if advertise is not None:
+            group["advertise"] = advertise
+    if never:
+        topo["localRoots"].append(
+            {
+                "accessPoints": [
+                    {"address": str(ipaddress.ip_address(ip)), "port": port} for ip, port in never
+                ],
+                "advertise": True,
+                "behindFirewall": False,
+                "diffusionMode": "InitiatorAndResponder",
+                "hotValency": len(never),
+                "trustable": False,
+                "warmValency": len(never),
+            }
+        )
     return topo
 
 
@@ -222,8 +251,55 @@ def _no_learned_verdict(results: list, expected: set[tuple[str, int]]) -> tuple[
     return "void", "haskell-psrelay logged no peer-share answer from vibe yet"
 
 
+def check_control(args: argparse.Namespace) -> tuple[str, str, dict]:
+    """The advertise-false control: vibe's own answers to the relay name no Haskell node.
+
+    Read from the relay's ``PeerShareResults`` traces (what vibe answered), not
+    from what the relay shares: with nothing learned it shares no one either way.
+    """
+    named_ok = {_addr(e) for e in args.expect} | {_addr(e) for e in args.never}
+    vibe = _addr(args.vibe)
+    vlog = Path(args.vibe_log).read_text(errors="replace") if args.vibe_log else ""
+    plog = Path(args.psrelay_log).read_text(errors="replace") if args.psrelay_log else ""
+    facts: dict = {
+        "phase": "control",
+        "vibe": dict(_vibe_facts(vlog), running=args.vibe_running == "true"),
+    }
+    results = vibe_share_results([x for x in plog.splitlines() if "PeerShar" in x], vibe[0])
+    facts["psrelay_results_from_vibe"] = results
+    answers = [
+        r["Right"] for r in results if isinstance(r, dict) and isinstance(r.get("Right"), list)
+    ]
+    errors = [r["Left"] for r in results if isinstance(r, dict) and "Left" in r]
+    named = {
+        (a.get("address"), int(a.get("port", 0)))
+        for ans in answers
+        for a in ans
+        if isinstance(a, dict) and str(a.get("port", "")).isdigit()
+    }
+    facts["named"] = sorted(f"{i}:{p}" for i, p in named)
+    v = facts["vibe"]
+    if not v["running"]:
+        return "fail", "control: vibe-relay stopped", facts
+    if v["tracebacks"] or v["forge_start"] or not v["keyless_start"]:
+        return "fail", "control: vibe-relay: traceback, or not the keyless start", facts
+    if named & named_ok:
+        shared = ", ".join(sorted(f"{i}:{p}" for i, p in named & named_ok))
+        return "fail", f"control: with advertise false vibe shared {shared}", facts
+    if errors:
+        return (
+            "fail",
+            f"control: the relay's request to vibe failed: {str(errors[0])[:200]}",
+            facts,
+        )
+    if answers:
+        return "pass", f"control: vibe answered {len(answers)} request(s), no peer shared", facts
+    return "void", "control: haskell-psrelay logged no peer-share answer from vibe yet", facts
+
+
 def check(args: argparse.Namespace) -> tuple[str, str, dict]:
     expected = {_addr(e) for e in args.expect}
+    never = {_addr(e) for e in args.never}
     vibe = _addr(args.vibe)
     rev = {(reversed_ip(ip), p) for ip, p in expected if reversed_ip(ip) != ip}
     facts: dict = {"attempt": args.attempt, "expected": sorted(f"{i}:{p}" for i, p in expected)}
@@ -259,7 +335,17 @@ def check(args: argparse.Namespace) -> tuple[str, str, dict]:
     except (ValueError, IndexError, TypeError) as exc:
         return "void", f"undecodable MsgSharePeers: {exc}", facts
     learned, reversed_hits = shared & expected, shared & rev
-    unknown = shared - expected - {vibe}
+    unknown = shared - expected - never - {vibe}
+    never_named = (
+        shared
+        | {
+            (a.get("address"), int(a.get("port", 0)))
+            for r in results
+            if isinstance(r, dict) and isinstance(r.get("Right"), list)
+            for a in r["Right"]
+            if isinstance(a, dict) and str(a.get("port", "")).isdigit()
+        }
+    ) & never
     facts.update(
         shared=sorted(f"{i}:{p}" for i, p in shared),
         learned=sorted(f"{i}:{p}" for i, p in learned),
@@ -273,6 +359,8 @@ def check(args: argparse.Namespace) -> tuple[str, str, dict]:
         return "fail", "vibe-relay: traceback, or not the keyless start", facts
     if reversed_hits or facts["psrelay_log_reversed"]:
         return "fail", "a byte-reversed address reached haskell-psrelay", facts
+    if never_named:
+        return "fail", "a peer vibe never connected to was shared", facts
     if unknown:
         return "fail", "haskell-psrelay shares an address vibe was not given", facts
     if not learned:
@@ -299,19 +387,24 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--config", required=True)
     p.add_argument("--topology", required=True)
     p.add_argument("--ip", action="append", default=[], help="service=IP")
+    p.add_argument("--advertise", choices=("true", "false"), default=None)
+    p.add_argument("--never", action="append", default=[], help="ip:port that refuses")
     p.add_argument("--out", required=True)
     p = sub.add_parser("psrelay")
     p.add_argument("--vibe", required=True, help="vibe-relay's IP literal")
     p.add_argument("--out", required=True)
-    p = sub.add_parser("check")
-    p.add_argument("--capture", required=True)
-    p.add_argument("--expect", action="append", default=[], help="ip:port vibe was given")
-    p.add_argument("--vibe", required=True, help="vibe-relay's ip:port")
-    p.add_argument("--vibe-log", default="")
-    p.add_argument("--vibe-running", default="false")
-    p.add_argument("--psrelay-log", default="")
-    p.add_argument("--attempt", type=int, default=1)
-    p.add_argument("--out", required=True)
+    for name in ("check", "check-control"):
+        p = sub.add_parser(name)
+        p.add_argument("--expect", action="append", default=[], help="ip:port vibe was given")
+        p.add_argument("--never", action="append", default=[], help="ip:port never connected")
+        p.add_argument("--vibe", required=True, help="vibe-relay's ip:port")
+        p.add_argument("--vibe-log", default="")
+        p.add_argument("--vibe-running", default="false")
+        p.add_argument("--psrelay-log", default="")
+        p.add_argument("--out", required=True)
+        if name == "check":
+            p.add_argument("--capture", required=True)
+            p.add_argument("--attempt", type=int, default=1)
     p = sub.add_parser("void")
     p.add_argument("--reason", required=True)
     p.add_argument("--out", required=True)
@@ -323,7 +416,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "prepare":
         cfg = patch_config(json.loads(Path(args.config).read_text()))
         ips = dict(x.split("=", 1) for x in args.ip)
-        topo = ip_topology(json.loads(Path(args.topology).read_text()), ips)
+        adv = None if args.advertise is None else args.advertise == "true"
+        never = tuple(_addr(e) for e in args.never)
+        topo = ip_topology(json.loads(Path(args.topology).read_text()), ips, adv, never)
         (out / "configuration.yaml").write_text(json.dumps(cfg, indent=4) + "\n")
         (out / "vibe-topology.json").write_text(json.dumps(topo, indent=4) + "\n")
         return 0
@@ -339,6 +434,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "void":
         return write_summary(args.out, "void", args.reason)
+    if args.cmd == "check-control":
+        return write_summary(args.out, *check_control(args))
     return write_summary(args.out, *check(args))
 
 

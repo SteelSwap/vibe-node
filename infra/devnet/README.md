@@ -2078,6 +2078,27 @@ the addresses vibe shares, with the right octets. It is the last step of the N1
 battery (state-changing: it recreates vibe-relay) and also runs on its own in
 the long slot (the command above).
 
+It runs in two phases (M7.7.5f, after N1's first run, 2026-12-29, where vibe
+had been given its roots with `"advertise": false` and rightly shared nothing):
+
+- **Control** (`CONTROL=1`, the default; files in `control/`): vibe's local
+  roots with `"advertise": false`. Haskell shares only `DoAdvertisePeer` peers,
+  so vibe's own answers, read from the relay's `PeerShareResults` traces
+  (`peer_sharing_devnet.py check-control`), must name neither Haskell node. An
+  answer is a pass, no answer yet is void (retried as below), a Haskell node or
+  the never-connected root in an answer is a fail. A control that does not pass
+  is the step's verdict.
+- **Main** (files in `ps/`, the marks keep their names): the same with
+  `"advertise": true`, and the relay must learn both Haskell nodes from vibe, as
+  in the diagram.
+
+Both phases add one more local root, advertised, that vibe never connects to:
+haskell-node-1's address at `NEVER_PORT` (default 3999, which refuses). Haskell
+shares a peer only after a successful connection, so that root must never be in
+vibe's answers or in what the relay shares (a fail in either phase). Each phase
+recreates vibe-relay and haskell-psrelay and warms `WARM_S`, so the step takes
+about twice as long.
+
 ```mermaid
 sequenceDiagram
     participant D as peer_sharing_capture.sh

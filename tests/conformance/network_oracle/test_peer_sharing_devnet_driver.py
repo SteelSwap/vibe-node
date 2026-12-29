@@ -134,6 +134,8 @@ def _answer(*ips: str) -> dict:
 
 
 _NEITHER = _results(VIBE, _answer(VIBE))
+_EMPTY = _results(VIBE, _answer())
+NEVER = f"{H1}:3999"
 
 
 @pytest.mark.parametrize(
@@ -281,6 +283,7 @@ def _fake(tmp_path: Path, share: str, ips: dict[str, str] | None = None) -> dict
     (fake / "topology.json").write_text(json.dumps(topo))
     (fake / "devnet.json").write_text(json.dumps({"testnet_magic": 42}))
     (fake / "vibe-relay.log").write_text(_KEYLESS)
+    (fake / "haskell-psrelay.log").write_text(_EMPTY)  # the control: vibe answers []
     _capture(fake / "capture.jsonl", share)
     step = tmp_path / "step"
     step.mkdir()
@@ -325,8 +328,8 @@ def test_driver_pass_in_a_battery(tmp_path) -> None:
     assert (rc, summary["verdict"]) == (0, "pass"), summary
     assert summary["learned"] == [f"{H1}:3001"]
     ups = _compose(calls, "up")
-    assert [c["argv"][-1] for c in ups] == ["vibe-relay", "haskell-psrelay"]
-    assert "--force-recreate" in ups[0]["argv"] and all("--no-deps" in c["argv"] for c in ups)
+    assert [c["argv"][-1] for c in ups] == ["vibe-relay", "haskell-psrelay"] * 2  # control, main
+    assert all("--force-recreate" in c["argv"] and "--no-deps" in c["argv"] for c in ups)
     assert not _compose(calls, "build"), "a battery step builds nothing"
     for c in _compose(calls, "compose"):
         assert c["COMPOSE_FILE"] == (
@@ -341,12 +344,20 @@ def test_driver_pass_in_a_battery(tmp_path) -> None:
     assert [a[i + 1] for i, x in enumerate(a) if x == "--expect"] == [f"{H1}:3001", f"{H2}:3001"]
     step = tmp_path / "step"
     assert set(json.loads((step / "marks.json").read_text())) == {
+        "VIBE_RECREATE_control",
+        "PSRELAY_START_control",
         "VIBE_RECREATE",
         "PSRELAY_START",
         "CAPTURE_START",
     }
-    topo = json.loads((step / "ps/vibe-topology.json").read_text())
-    assert [p["address"] for p in topo["localRoots"][0]["accessPoints"]] == [H1, H2]
+    assert json.loads((step / "control/summary.json").read_text())["verdict"] == "pass"
+    for phase, advertise in (("control", False), ("ps", True)):
+        topo = json.loads((step / f"{phase}/vibe-topology.json").read_text())
+        roots, never = topo["localRoots"]
+        assert [p["address"] for p in roots["accessPoints"]] == [H1, H2]
+        assert roots["advertise"] is advertise
+        assert never["accessPoints"] == [{"address": H1, "port": 3999}]
+        assert never["advertise"] is True
     relay = json.loads((step / "ps/psrelay-topology.json").read_text())
     assert relay["localRoots"][0]["accessPoints"][0]["address"] == VIBE
     cfg = json.loads((step / "ps/configuration.yaml").read_text())
@@ -385,3 +396,85 @@ def test_driver_by_hand_sets_up_the_network(tmp_path) -> None:
     ]
     assert all(c["COMPOSE_PROJECT_NAME"] == "p1" for c in _compose(calls, "compose"))
     assert calls[0]["COMPOSE_FILE"].startswith("infra/devnet/docker-compose.yml:")
+
+
+def test_driver_control_fail_stops_before_the_main_phase(tmp_path) -> None:
+    env = _battery(_fake(tmp_path, _share((H1, 3001))), tmp_path)
+    (tmp_path / "fake/haskell-psrelay.log").write_text(_results(VIBE, _answer(H1)))
+    rc, summary, calls = _run(env, tmp_path)
+    assert (rc, summary["verdict"], summary["phase"]) == (1, "fail", "control"), summary
+    assert "with advertise false vibe shared" in summary["reason"]
+    assert [c["argv"][-1] for c in _compose(calls, "up")] == ["vibe-relay", "haskell-psrelay"]
+    assert not [c for c in calls if "/scripts/n2n_peer_sharing_capture.py" in c["argv"]]
+
+
+def test_driver_without_the_control(tmp_path) -> None:
+    env = dict(_battery(_fake(tmp_path, _share((H1, 3001))), tmp_path), CONTROL="0")
+    rc, summary, calls = _run(env, tmp_path)
+    assert (rc, summary["verdict"]) == (0, "pass"), summary
+    assert [c["argv"][-1] for c in _compose(calls, "up")] == ["vibe-relay", "haskell-psrelay"]
+    assert not (tmp_path / "step/control").exists()
+
+
+@pytest.mark.parametrize(
+    ("plog", "vlog", "verdict", "why"),
+    [
+        (_EMPTY, _KEYLESS, "pass", "no peer shared"),
+        (_results(VIBE, _answer(VIBE)), _KEYLESS, "pass", "no peer shared"),
+        (_results(VIBE, _answer(H2)), _KEYLESS, "fail", f"shared {H2}:3001"),
+        (_results(VIBE, _answer(H1)), _KEYLESS, "fail", "advertise false"),
+        (_results(VIBE, {"Right": [{"address": H1, "port": "3999"}]}), _KEYLESS, "fail", NEVER),
+        (_results(VIBE, {"Left": "timeout"}), _KEYLESS, "fail", "timeout"),
+        ("", _KEYLESS, "void", "no peer-share answer"),
+        (_results(H1, _answer()), _KEYLESS, "void", "no peer-share answer"),
+        (_EMPTY, "", "fail", "keyless"),
+    ],
+)
+def test_control_verdicts(tmp_path, plog, vlog, verdict, why) -> None:
+    (tmp_path / "v.log").write_text(vlog)
+    (tmp_path / "p.log").write_text(plog)
+    out = tmp_path / "summary.json"
+    rc = ps.main(
+        ["check-control", "--expect", f"{H1}:3001", "--expect", f"{H2}:3001", "--never", NEVER]
+        + ["--vibe", f"{VIBE}:3001", "--vibe-log", str(tmp_path / "v.log")]
+        + ["--vibe-running", "true", "--psrelay-log", str(tmp_path / "p.log"), "--out", str(out)]
+    )
+    summary = json.loads(out.read_text())
+    assert summary["verdict"] == verdict and why in summary["reason"], summary
+    assert rc == {"pass": 0, "fail": 1, "void": 2}[verdict]
+
+
+@pytest.mark.parametrize(
+    ("share", "plog"),
+    [
+        (_share((H1, 3001), (H1, 3999)), ""),
+        (_share((H1, 3001)), _results(VIBE, {"Right": [{"address": H1, "port": "3999"}]})),
+    ],
+)
+def test_a_never_connected_peer_shared_fails(tmp_path, share, plog) -> None:
+    cap = _capture(tmp_path / "c.jsonl", share)
+    (tmp_path / "v.log").write_text(_KEYLESS)
+    (tmp_path / "p.log").write_text(plog)
+    out = tmp_path / "summary.json"
+    rc = ps.main(
+        ["check", "--capture", str(cap), "--expect", f"{H1}:3001", "--expect", f"{H2}:3001"]
+        + ["--never", NEVER, "--vibe", f"{VIBE}:3001", "--vibe-log", str(tmp_path / "v.log")]
+        + ["--vibe-running", "true", "--psrelay-log", str(tmp_path / "p.log"), "--out", str(out)]
+    )
+    summary = json.loads(out.read_text())
+    assert (rc, summary["verdict"]) == (1, "fail") and "never connected" in summary["reason"]
+
+
+def test_topology_advertise_and_never() -> None:
+    topo = {
+        "localRoots": [
+            {"accessPoints": [{"address": "haskell-node-1", "port": 3001}], "advertise": False}
+        ],
+        "publicRoots": [],
+    }
+    out = ps.ip_topology(topo, {"haskell-node-1": H1}, True, ((H1, 3999),))
+    assert out["localRoots"][0]["advertise"] is True
+    assert out["localRoots"][1]["accessPoints"] == [{"address": H1, "port": 3999}]
+    assert out["localRoots"][1]["advertise"] is True
+    with pytest.raises(ValueError):
+        ps.ip_topology({"localRoots": []}, {}, None, (("not-an-ip", 1),))
