@@ -119,8 +119,17 @@ expanded lock directory.
 cp infra/devnet/devnet.local.env.example infra/devnet/devnet.local.env   # gitignored
 $EDITOR infra/devnet/devnet.local.env        # VIBE_DEVNET_HOST, VIBE_DEVNET_SESSION
 
-# The acceptance smoke check (the default command), on one profile:
+# The acceptance smoke check (the default command), on one profile: both Haskell
+# nodes forge and agree, header PV per profile. It starts no vibe-node.
 infra/devnet/devnet-run --purpose "smoke after #NNN" --duration 25m --profile conway
+
+# The M7.0.6 smoke of a commit: the smoke battery, whose first step (vibe-follows)
+# builds and starts vibe-relay and needs it to sync to a Haskell tip, failing at
+# once on a block it cannot decode. The battery exits 1 by design (its
+# deliberate-fail step); the smoke passes when every step's verdict is the one
+# the header of batteries/smoke.toml lists, vibe-follows "pass" first of all.
+infra/devnet/devnet-run --purpose "M7.0.6 smoke after #NNN" --duration 1h \
+    -- infra/devnet/scripts/battery.sh infra/devnet/batteries/smoke.toml
 
 # The same check in the short slot, next to a long run (images already on the host):
 infra/devnet/devnet-run --slot short --purpose "quick smoke" --duration 10m \
@@ -1871,6 +1880,7 @@ override in `compose_files`).
 | Driver | Kind | What it does |
 |---|---|---|
 | `chain_agree.sh MIN [T]` | passive | both Haskell nodes at one tip, block >= MIN |
+| `vibe_follows.sh MIN [T]` | destructive (`wipe_volumes = ["relay"]`) | builds and starts vibe-relay from the base compose file, passes once it reports a Haskell node's tip at block >= MIN, fails at once on `DeserialiseFailure` or `expected list len` in its log, and removes it at the end |
 | `tip.sh SERVICE` | read-only | `cardano-cli query tip` on a Haskell node's socket |
 | `start_service.sh`, `stop_service.sh` | state-changing, destructive | start a service that is not running; stop one |
 | `deliberate_fail.sh` | any | always fails (the smoke battery) |

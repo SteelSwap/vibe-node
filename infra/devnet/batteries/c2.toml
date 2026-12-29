@@ -9,8 +9,9 @@
 #   # check the manifest and print the plan, without docker:
 #   CHECK_ONLY=1 infra/devnet/scripts/battery.sh infra/devnet/batteries/c2.toml
 #
-# Order: the network warms up, the transaction load runs before the
-# node-to-client steps other lanes supply, the seed-7 scenarios run on their
+# Order: vibe-relay must first sync from the Haskell nodes (vibe-follows), the
+# network warms up, the transaction load runs before the node-to-client steps
+# other lanes supply, the seed-7 scenarios run on their
 # own sub-project devnets, and the destructive kill and power-loss steps run
 # LAST (killcycle.sh rebuilds images, removes the service it drove and leaves
 # its volume to the next wipe). Reading the results:
@@ -34,8 +35,9 @@
 #
 # The power-loss steps need the chaos override's services and volumes
 # (haskell-relay, its volume), so the pinned compose files include it. No step
-# brings vibe-relay up from these files: killcycle_step.sh drops the override
-# in process-kill mode and adds it back only in power-loss mode, and
+# brings vibe-relay up from these files: vibe_follows.sh builds and starts it
+# from the base file alone and removes it at its end, killcycle_step.sh drops
+# the override in process-kill mode and adds it back only in power-loss mode, and
 # [battery].up and build stay at their defaults (both Haskell nodes; building
 # vibe-relay from the chaos file needs the base vibe image first, which
 # killcycle builds itself).
@@ -59,6 +61,19 @@ name = "c2"
 compose_files = ["infra/devnet/docker-compose.yml", "infra/devnet/chaos/docker-compose.chaos.yml"]
 requires = { profile = "conway", f = 0.05, slot_length = 0.1, epoch_length = 500, genesis_protocol_version = "10.0" }
 init_args = ["--ledger-snapshots", "100,0"]
+
+[[step]]
+# vibe-node syncs from the Haskell nodes: vibe-relay (the base file's, built and
+# started by the step, removed at its end) must reach a Haskell node's tip at
+# block >= 20 within 900 s, and fails at once on a block it cannot decode. The
+# first step, so no later result is read without it.
+name = "vibe-follows"
+run = "infra/devnet/scripts/battery_steps/vibe_follows.sh"
+args = ["20", "900"]
+kind = "destructive"
+timeout_s = 2400
+needs_services = ["haskell-node-1", "haskell-node-2"]
+wipe_volumes = ["relay"]
 
 [[step]]
 name = "chain-at-20"

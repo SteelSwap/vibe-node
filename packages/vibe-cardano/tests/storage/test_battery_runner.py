@@ -73,12 +73,13 @@ def errors(text: str) -> str:
 
 def test_smoke_manifest_plans_one_concurrent_group() -> None:
     plan = load_manifest(SMOKE.read_text(), REPO)
-    assert [[s["dir"] for s in b] for b in plan["batches"]][:5] == [
-        ["01-chain-at-20"],
-        ["02-tip-node-1", "03-tip-node-2"],
-        ["04-start-tipmon", "05-tip-beside-start"],
-        ["06-restart-tipmon"],
-        ["07-wants-f-one"],
+    assert [[s["dir"] for s in b] for b in plan["batches"]][:6] == [
+        ["01-vibe-follows"],
+        ["02-chain-at-20"],
+        ["03-tip-node-1", "04-tip-node-2"],
+        ["05-start-tipmon", "06-tip-beside-start"],
+        ["07-restart-tipmon"],
+        ["08-wants-f-one"],
     ]
     starts = {s["name"]: s["starts"] for s in plan["steps"]}
     assert starts["start-tipmon"] == starts["restart-tipmon"] == ["tipmon"]
