@@ -151,6 +151,13 @@ environment (default `--era-trigger conway=2`). It checks that they start in
 the staged era, cross into Conway, agree on a growing tip, keep the genesis
 protocol version in the Conway ledger, put 11.6 in every header of both eras,
 and log no invalid block.
+First run, 2026-12-29 at `56ce3a80`, on a Linux runner (a Haskell-only
+control): all seven checks passed. The last Babbage tip seen was block 27 at
+slot 878 (epoch 1). Both nodes reported Conway from slot 1013 (epoch 2) and
+agreed at block 38, slot 1194. The Conway ledger's protocol version was 10.0,
+and the 38 headers from Origin were 28 Babbage (era index 5) and 10 Conway
+(era index 6), all with protocol version 11.6. Neither node logged an invalid
+block. This smoke shows the knob works. It is not a judged run.
 
 ## Project runs: `devnet-run` and the devnet lock
 
