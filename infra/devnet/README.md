@@ -2342,7 +2342,7 @@ override in `compose_files`).
 | Driver | Kind | What it does |
 |---|---|---|
 | `chain_agree.sh MIN [T]` | passive | both Haskell nodes at one tip, block >= MIN |
-| `vibe_follows.sh MIN [T]` | destructive (`wipe_volumes = ["relay"]`) | builds and starts vibe-relay from the base compose file, passes once it reports a Haskell node's tip at block >= MIN, fails at once on `DeserialiseFailure` or `expected list len` in its log, and removes it at the end; with `VIBE_FOLLOWS_KEEP=1` it leaves the relay running after a pass, for later steps that need it (list it in `starts`) |
+| `vibe_follows.sh MIN [T]` | destructive (`wipe_volumes = ["relay"]`) | builds and starts vibe-relay from the base compose file, passes once it reports a Haskell node's tip at block >= MIN, fails at once on `DeserialiseFailure` or `expected list len` in its log, and removes it at the end; with `VIBE_FOLLOWS_KEEP=1` it leaves the relay running after a pass, for later steps that need it (list it in `starts`). `RELAY_COMPOSE_FILE` (the M7.7.12c steps' variable) sets the relay's compose files instead of the base file; a chaos file there fails the step |
 | `tip.sh SERVICE` | read-only | `cardano-cli query tip` on a Haskell node's socket |
 | `start_service.sh`, `stop_service.sh` | state-changing, destructive | start a service that is not running; stop one |
 | `deliberate_fail.sh` | any | always fails (the smoke battery) |

@@ -27,8 +27,8 @@
 # running through the battery (the C2 battery's M7.7.12c checks): list it in the
 # step's starts. On a fail or void the relay is removed as without it.
 #
-# NEEDLES (a |-separated list) and VIBE_FOLLOWS_SERVICE (vibe-relay) can be set in
-# the step's env.
+# NEEDLES (a |-separated list), VIBE_FOLLOWS_SERVICE (vibe-relay) and
+# RELAY_COMPOSE_FILE (above) can be set in the step's env.
 . "$(dirname "$0")/lib.sh"
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 min="${1:?usage: vibe_follows.sh MIN_BLOCK [TIMEOUT_S]}" limit="${2:-600}"
@@ -36,8 +36,14 @@ case "$min$limit" in *[!0-9]*) finish fail "MIN_BLOCK and TIMEOUT_S must be coun
 svc="${VIBE_FOLLOWS_SERVICE:-vibe-relay}"
 NEEDLES="${NEEDLES:-DeserialiseFailure|expected list len}"
 BASE="$ROOT/infra/devnet/docker-compose.yml"
-# The relay's compose: the base file only, the battery's project.
-vc() { COMPOSE_FILE="$BASE" docker compose --profile vibe-relay "$@"; }
+# The relay's compose files: RELAY_COMPOSE_FILE (the M7.7.12c steps' variable, the
+# base file plus docker-compose.relay-alias.yml in the C2 battery) or the base file
+# alone, in the battery's project. Never the chaos override's LazyFS relay.
+relay_files="${RELAY_COMPOSE_FILE:-$BASE}"
+case ":$relay_files:" in
+    *chaos*) finish fail "RELAY_COMPOSE_FILE names a chaos file; $svc runs from the base image only" ;;
+esac
+vc() { COMPOSE_FILE="$relay_files" docker compose --profile vibe-relay "$@"; }
 vrunning() { [ -n "$(vc ps -q --status running "$svc" 2>/dev/null)" ]; }
 
 [ "${VIBE_DEVNET_SLOT:-long}" = short ] && finish void "building $svc needs the long slot"

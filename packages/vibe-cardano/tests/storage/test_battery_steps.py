@@ -913,6 +913,26 @@ def test_vibe_follows_keep_still_removes_the_relay_on_a_fail(bench: Bench) -> No
     assert not (bench.state / "up-vibe-relay").exists()
 
 
+def test_vibe_follows_starts_the_relay_from_relay_compose_file(bench: Bench) -> None:
+    files = "infra/devnet/docker-compose.yml:infra/devnet/docker-compose.relay-alias.yml"
+    tip = {"hash": HASH, "block_no": 25}
+    r = _follows(bench, {"haskell-node-1": tip, "vibe-relay": tip}, "", RELAY_COMPOSE_FILE=files)
+    assert r.returncode == 0, r.stderr
+    relay = {
+        f
+        for f, a in _compose_files(bench)
+        if "vibe-relay" in a.split() and " run " not in f" {a} "
+    }
+    assert relay == {files}
+
+
+def test_vibe_follows_refuses_a_chaos_relay(bench: Bench) -> None:
+    files = f"{BASE}:{REPO}/infra/devnet/chaos/docker-compose.chaos.yml"
+    r = _follows(bench, {}, "", RELAY_COMPOSE_FILE=files)
+    assert r.returncode == 1 and "chaos" in bench.summary()["reason"]
+    assert not any(" up -d " in f" {a} " for _, a in _compose_files(bench))
+
+
 def test_vibe_follows_is_void_when_the_relay_already_runs_or_in_the_short_slot(
     bench: Bench,
 ) -> None:
