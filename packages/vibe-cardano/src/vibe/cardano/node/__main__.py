@@ -433,6 +433,23 @@ def runtime_config(
     from vibe.cardano.storage.ledger_db.snapshot_policy import snapshot_policy_args_from_config
 
     trace_config = read_trace_config(nc.config_file)
+    # The mempool's settings, as handleSimpleNode passes them on: the capacity
+    # override (srnMaybeMempoolCapacityOverride = ncMaybeMempoolCapacityOverride,
+    # Run.hs:525) and the timeouts (rnMempoolTimeoutConfig = Just
+    # MempoolTimeoutConfig{..}, Run.hs:411-414).
+    from vibe.cardano.consensus.ledger.supports_mempool import ByteSize32
+    from vibe.cardano.mempool.api import MempoolCapacityBytesOverride, MempoolTimeoutConfig
+
+    mempool_capacity_override = (
+        None
+        if nc.maybe_mempool_capacity_override is None
+        else MempoolCapacityBytesOverride(ByteSize32(nc.maybe_mempool_capacity_override))
+    )
+    mempool_timeout_config = MempoolTimeoutConfig(
+        mempool_timeout_soft=nc.mempool_timeout_soft,
+        mempool_timeout_hard=nc.mempool_timeout_hard,
+        mempool_timeout_capacity=nc.mempool_timeout_capacity,
+    )
     return NodeConfig(
         network_magic=network_magic,
         slot_length=slot_length,
@@ -459,6 +476,8 @@ def runtime_config(
             nc.ledger_db_config.snapshot_policy_args
         ),
         query_batch_size=query_batch_size_from_config(nc.ledger_db_config.query_batch_size),
+        mempool_capacity_override=mempool_capacity_override,
+        mempool_timeout_config=mempool_timeout_config,
     )
 
 

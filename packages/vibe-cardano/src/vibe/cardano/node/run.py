@@ -369,6 +369,15 @@ def _preimport_modules() -> None:
         pass
     import vibe.cardano.serialization.legacy_cbor  # noqa: F401
     import vibe.core.stm  # noqa: F401
+    # The mempool's applyTx path (M7.8.9): its first transaction imports the
+    # Conway rules lazily, in a registry thread (addLocalTxs, the N2N writer or
+    # the sync watcher), and the imports count against the 1 s soft timeout.
+    import vibe.cardano.consensus.hardfork.combinator.inject_txs  # noqa: F401
+    import vibe.cardano.ledger.api.mempool  # noqa: F401
+    import vibe.cardano.ledger.eras.conway.rules.ledger  # noqa: F401
+    import vibe.cardano.ledger.eras.conway.rules.mempool  # noqa: F401
+    import vibe.cardano.ledger.eras.conway.rules.utxow  # noqa: F401
+    import vibe.cardano.mempool.node_ledger  # noqa: F401
 
 
 # ---------------------------------------------------------------------------
@@ -850,6 +859,11 @@ def _ledger_db_backend_args(name: str) -> Any:
     raise ValueError(f"unknown LedgerDB backend {name!r}: 'in-memory' or 'sqlite'")
 
 
+def _trace_mempool(ev: object) -> None:
+    """``TraceMempool``'s tracer: the mempool's events at debug level (``TraceEventMempool``)."""
+    logger.debug("TraceMempool %r", ev)
+
+
 def _start_node_threads(config: NodeConfig, chain_db: Any, threads: NodeThreads) -> None:
     """Fork the node's threads as linked threads of the registry.
 
@@ -864,7 +878,11 @@ def _start_node_threads(config: NodeConfig, chain_db: Any, threads: NodeThreads)
     ChainDB (``addBlockAsync`` through the block-fetch interface), the forge
     loop reads its block context, ledger view and chain-dependent state from
     it, and the N2N and N2C servers serve it (``aChainSyncServer``,
-    ``aBlockFetchServer``, local chain-sync and local state-query).
+    ``aBlockFetchServer``, local chain-sync and local state-query). Since
+    M7.8.9 the mempool reads its ledger from it too (``chainDBLedgerInterface``)
+    with the HFC ``LedgerConfig`` of ``config.protocol_info``, so
+    LocalTxSubmission and the N2N tx-submission inbound reach a mempool that
+    judges every tx by the Conway rules.
     """
     slot_config = SlotConfig(
         system_start=config.system_start,
@@ -883,13 +901,33 @@ def _start_node_threads(config: NodeConfig, chain_db: Any, threads: NodeThreads)
 
     peer_tip_tvar = TVar(0)
 
-    # Mempool: openMempool in initNodeKernel (NodeKernel.hs:499-506), which
-    # forks forkSyncStateOnTipPointChange as a linked watcher of the node's
-    # registry (Ouroboros/Consensus/Mempool/Init.hs:54-86). It fails closed
-    # until M7.8.9 (vibe.cardano.mempool.node_ledger).
-    from vibe.cardano.mempool.node_ledger import open_node_mempool
+    # Mempool: initNodeKernel's ``openMempool registry (chainDBLedgerInterface
+    # chainDB) (configLedger cfg) mempoolCapacityOverride mempoolTimeoutConfig
+    # (TraceMempool tracer)`` (ouroboros-consensus-diffusion
+    # Ouroboros/Consensus/NodeKernel.hs:499-506), which forks
+    # forkSyncStateOnTipPointChange as a linked watcher of the node's registry
+    # (Ouroboros/Consensus/Mempool/Init.hs:54-82): every tx is judged on the
+    # LedgerDB tip and revalidated on every tip change (M7.8.9).
+    from vibe.cardano.mempool.api import MEMPOOL_TIMEOUT_DEFAULTS, NoMempoolCapacityBytesOverride
+    from vibe.cardano.mempool.internal_state import chain_db_ledger_interface
+    from vibe.cardano.mempool.node_ledger import CARDANO_MEMPOOL_INSTANCES, open_node_mempool
 
-    mempool, _mempool_ledger = open_node_mempool(threads.registry, config.protocol_params)
+    mempool = open_node_mempool(
+        threads.registry,
+        chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES, chain_db),
+        config.protocol_info.pinfo_config.ledger,
+        capacity_override=(
+            NoMempoolCapacityBytesOverride()
+            if config.mempool_capacity_override is None
+            else config.mempool_capacity_override
+        ),
+        timeout_config=(
+            MEMPOOL_TIMEOUT_DEFAULTS
+            if config.mempool_timeout_config is None
+            else config.mempool_timeout_config
+        ),
+        tracer=_trace_mempool,
+    )
 
     threads.fork_linked_thread(
         "vibe-receive",
