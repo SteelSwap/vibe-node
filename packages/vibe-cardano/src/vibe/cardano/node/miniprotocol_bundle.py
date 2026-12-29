@@ -1,8 +1,10 @@
 """Shared miniprotocol bundle launchers for N2N connections.
 
 Extracts the common pattern of launching responder-side and initiator-side
-miniprotocol tasks into reusable functions.  Both inbound_server.py (Task 3)
-and peer_manager.py (Task 4) call these instead of duplicating the setup.
+miniprotocol tasks into reusable functions. ``inbound_server.py`` runs both
+on an inbound connection; ``static_peers.py`` runs the responder bundle on an
+outbound duplex connection (its initiator apps are
+``n2n_connection.InitiatorConnection``'s).
 
 Haskell reference (ouroboros-network f4bf3dd0):
     Ouroboros.Network.InboundGovernor -- the start and restart of a
@@ -53,10 +55,10 @@ async def run_miniprotocol(
     reconnects or not, as for any closed connection.
 
     Here a failure sets ``failed``, the connection's failure event. The
-    owner of the connection (``inbound_server``, ``peer_manager``) waits on
+    owner of the connection (``inbound_server``, ``static_peers``) waits on
     it together with the mux and tears the whole connection down when it is
-    set, as for a closed bearer; the peer manager then reconnects with its
-    backoff. A closed channel or bearer means the connection is already
+    set, as for a closed bearer; the static-peer connector then redials
+    after its delay. A closed channel or bearer means the connection is already
     ending, and cancellation means its owner is tearing it down; neither
     sets ``failed``.
 
@@ -176,7 +178,8 @@ async def launch_responder_bundle(
     Returns:
         The connection's responder tasks. The owner of the connection cancels
         and awaits them when it tears the connection down
-        (``inbound_server.run_n2n_server``, ``PeerManager._disconnect_peer``),
+        (``inbound_server.run_n2n_server``,
+        ``StaticPeerConnector._run_connection``),
         as Haskell's mux waits for its mini-protocol threads.
     """
     # Lazy imports to avoid circular dependencies.
@@ -369,10 +372,11 @@ async def launch_initiator_bundle(
 ) -> list[asyncio.Task[None]]:
     """Start initiator-side miniprotocol tasks for an N2N connection.
 
-    Launches keep-alive client and tx-submission client.  Chain-sync client
-    and block-fetch client are NOT started here -- those are managed by
-    ``peer_manager`` with specific fetch queues.  No peer-sharing client is
-    started (see the note at the end).
+    Launches keep-alive client and tx-submission client, on an inbound
+    duplex connection only. Chain-sync and block-fetch clients are NOT
+    started here: an outbound connection's initiator apps run on
+    ``n2n_connection.InitiatorConnection``'s threads. No peer-sharing client
+    is started (see the note at the end).
 
     Args:
         channels: ``dict[int, MiniProtocolChannel]`` mapping protocol_id to channel.

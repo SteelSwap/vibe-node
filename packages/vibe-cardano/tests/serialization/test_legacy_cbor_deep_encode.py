@@ -17,8 +17,8 @@ the C stack. Plutus Data is such a chain: ``PlutusCore.Data.encodeData``
 
 Why the node still needs that (m7.1.14a): the live paths that re-encode decoded
 peer and disk data, chiefly ``serialization/transaction.py``'s ``_tx_hash`` over
-every tx body ``decode_block_body_from_array`` decodes (``node/peer_manager.py``,
-``sync/replay.py``) and the header re-encodes (``serialization/block.py``,
+every tx body ``decode_block_body_from_array`` decodes (no src caller since
+M7.7.12c deleted ``node/peer_manager.py``) and the header re-encodes (``serialization/block.py``,
 ``sync/replay.py``, ``sync/mithril.py``, ``storage/chaindb.py``), decode whatever
 arrived with no schema check first. A body that chains indefinite containers is
 bounded only by its size, and reaches ``dumps`` before anything could refuse it.

@@ -520,7 +520,7 @@ def test_the_legacy_serialization_guard_sees_a_transitive_import() -> None:
 # hash them, where Haskell hashes the original bytes (``MemoBytes`` ``originalBytes``
 # and ``getMemoSafeHash``, MemoBytes/Internal.hs:200, 308-309; ``decodeDiskHfcBlock``,
 # ouroboros-consensus-cardano Cardano/Node.hs:181). Each owner's cutover moves its
-# file off them (M7.7.12 and M7.7.8 peer_manager.py, M7.6.9 mithril.py, M7.3.14b
+# file off them (M7.7.12c deleted peer_manager.py, M7.6.9 mithril.py, M7.3.14b
 # run.py, M7.4.27 ledger/byron.py, M7.4.26 the codec users), and
 # M7.1.14 then deletes the modules. Until then the set of files that reach them, by
 # import in any spelling or by a dotted-path string (``monkeypatch.setattr``), and
@@ -560,9 +560,6 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     ),
     "packages/vibe-cardano/src/vibe/cardano/network/local_chainsync.py": frozenset(
         {"legacy_cbor"}
-    ),
-    "packages/vibe-cardano/src/vibe/cardano/node/peer_manager.py": frozenset(
-        {"block", "legacy_cbor"}
     ),
     "packages/vibe-cardano/src/vibe/cardano/node/run.py": frozenset({"block", "legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/serialization/block.py": frozenset(
