@@ -129,7 +129,8 @@ class PeerAddress:
     ``ip`` is an IP literal. ``is_ipv6`` mirrors the constructor; the encoder
     takes the family from the literal itself, as a ``SockAddr`` carries it.
     The IPv6 flow info and scope id are not on the wire (the decoder sets them
-    to 0, Codec.hs:64), so they are not kept.
+    to 0, ``decodeRemoteAddress``, ouroboros-network/api/lib/Ouroboros/Network/
+    PeerSelection/PeerSharing/Codec.hs:49-62), so they are not kept.
 
     It is also the address the node's known-peer set is keyed by (``ntnAddr``
     is ``SockAddr``), so it is hashable and ordered; build one from a socket

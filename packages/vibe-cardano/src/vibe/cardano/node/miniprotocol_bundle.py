@@ -175,7 +175,8 @@ async def launch_responder_bundle(
             (``defaultTxSubmissionInitDelay``, 60 s).
         chain_sync_idle_timeout: ``ChainSyncIdleTimeout`` in seconds for the
             chain-sync server's ``StIdle`` limit; ``None`` is none. The
-            default is the node's, 3373 s (``Diffusion/Configuration.hs:80-81``).
+            default is the node's, 3373 s (``defaultChainSyncIdleTimeout``,
+            cardano-diffusion Cardano/Network/Diffusion/Configuration.hs:80-81).
         keep_alive_time_limits: the keep-alive server's
             ``timeLimitsKeepAlive`` (StClient 97 s).
 
