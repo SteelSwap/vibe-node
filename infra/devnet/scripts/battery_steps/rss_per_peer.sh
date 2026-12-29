@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # rss_per_peer.sh: state-changing (it recreates vibe-relay five times). The
-# M7.7.12c check "RSS per upstream peer with the 3 app threads each"
+# M7.7.12c check "RSS per upstream peer with the app threads each"
 # (docs/development/milestones.md). It measures vibe-relay's node process with
 # its two upstream Haskell peers and with one, each twice, alternating, and
 # judges the per-peer VmRSS and thread deltas against the harness's numbers
-# (test_n2n_apps.py::test_measure_threads_and_rss_per_peer: 3 app threads and
-# about 290 KiB per peer). The RSS limit is 1698 KiB per peer: those 290 KiB,
+# (test_n2n_apps.py::test_measure_threads_and_rss_per_peer: 4 app threads since
+# M7.7.11b and about 544 KiB per peer). The RSS limit is 1952 KiB per peer: those 544 KiB,
 # plus the minimum in-flight high watermark 384 KiB, plus one 1 MiB pymalloc
 # arena. This is not the memory gate (average RSS at or under the Haskell
 # node's): that is memsoak.sh's separate check. The reading, the settle rule,

@@ -1112,7 +1112,9 @@ def _start_node_threads(
     The mempool reads its ledger from the ChainDB (``chainDBLedgerInterface``,
     M7.8.9) with the HFC ``LedgerConfig`` of ``config.protocol_info``, so
     LocalTxSubmission and the N2N tx-submission inbound reach a mempool that
-    judges every tx by the Conway rules.
+    judges every tx by the Conway rules. Each outbound connection's
+    tx-submission client (``hTxSubmissionClient``, NodeToNode.hs:336-347;
+    M7.7.11b) announces and sends the transactions of that mempool.
 
     Since M7.3.17b the node's time is the hard fork ``BlockchainTime``
     (:func:`_start_blockchain_time`), created first, as ``runWith`` creates
@@ -1132,7 +1134,7 @@ def _start_node_threads(
         init_cardano_block_fetch_kernel,
         start_block_fetch_logic,
     )
-    from .n2n_apps import mk_initiator_apps
+    from .n2n_apps import mk_initiator_apps, node_tx_submission_reader
 
     btime = _start_blockchain_time(config, chain_db, threads)
     current = btime.get_current_slot()
@@ -1189,11 +1191,16 @@ def _start_node_threads(
         decision_tracer=n2n_trace.decision_tracer,
         client_state_tracer=n2n_trace.client_state_tracer,
     )
+    # hTxSubmissionClient's reader: mapTxSubmissionMempoolReader
+    # txForgetValidated $ getMempoolReader getMempool (NodeToNode.hs:336-347),
+    # over the mempool opened above with the block's instances (M7.7.11b).
     apps = mk_initiator_apps(
         kernel,
         ntn_apps_rng,
         chain_sync_tracer=n2n_trace.chain_sync_tracer,
         fetch_metrics_tracer=n2n_trace.fetch_metrics_tracer,
+        tx_submission_reader=node_tx_submission_reader(mempool, CARDANO_MEMPOOL_INSTANCES),
+        tx_outbound_tracer=n2n_trace.tx_outbound_tracer,
     )
     # The node-wide known peers and the one PeerSharingAPI over them, given
     # to the receive thread's outbound connections and the serve thread's

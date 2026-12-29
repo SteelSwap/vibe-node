@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""RSS and threads per upstream peer of vibe-relay (M7.7.12c, VNODE-567).
+"""RSS and threads per upstream peer of vibe-relay (M7.7.12c, VNODE-567; M7.7.11b).
 
 The helper of ``battery_steps/rss_per_peer.sh``. Since the M7.7.12c cutover
 each upstream peer costs vibe-relay a ``Connection <id>`` thread plus one OS
-thread and event loop per initiator app (chain-sync, block-fetch and
-keep-alive, ``node/n2n_connection.py`` ``INITIATOR_PROTOCOLS``). The end-to-end
-harness measured that model at 3 app threads and about 290 KiB of RSS per
-added peer (``packages/vibe-cardano/tests/node/test_n2n_apps.py``,
-``test_measure_threads_and_rss_per_peer``); this measures the live node on the
-devnet against those numbers.
+thread and event loop per initiator app (chain-sync, block-fetch, keep-alive
+and, since M7.7.11b, tx-submission: ``node/n2n_connection.py``
+``INITIATOR_PROTOCOLS``). The end-to-end harness measured that model at 4 app
+threads and about 544 KiB of RSS per added peer
+(``packages/vibe-cardano/tests/node/test_n2n_apps.py``,
+``test_measure_threads_and_rss_per_peer``, the local machine, 2026-12-29, the
+median of 7 runs; 450 KiB with M7.7.12c's 3 app threads the same day); this
+measures the live node on the devnet against those numbers.
 
 Like ``memsoak.sh`` it runs on the devnet host with the host's ``python3``
 (3.10 or later) and ``PYTHONPATH=packages/vibe-tools/src``, outside the
@@ -19,8 +21,8 @@ its descendants (``find_node_pid``, never a wrapper), and ``VmRSS`` from
 averages). It adds the thread count, the entries of ``/proc/<pid>/task``, and
 the thread names from ``/proc/<pid>/task/<tid>/comm``: CPython 3.14 gives each
 ``threading.Thread`` its name as the OS thread name, cut to 15 bytes, so the
-app threads read ``ChainSyncClient``, ``BlockFetchClien`` and
-``KeepAliveClient``, the connection threads ``Connection ...`` and the
+app threads read ``ChainSyncClient``, ``BlockFetchClien``,
+``KeepAliveClient`` and ``TxSubmissionCli``, the connection threads ``Connection ...`` and the
 outbound connector ``vibe-receive``. It also counts the established TCP
 connections of the process's network namespace by remote address, from
 ``/proc/<pid>/net/tcp`` and ``/proc/<pid>/net/tcp6`` (state ``01``,
@@ -63,20 +65,21 @@ The verdict (:func:`judge`):
   (one peer costs more than two beyond the noise: the measurement is not
   consistent); or the RSS delta and its noise straddle the limit
   (inconclusive).
-* fail: a phase with readable names runs other than 3 app threads and one
+* fail: a phase with readable names runs other than 4 app threads and one
   ``Connection`` thread per upstream peer; the per-peer thread delta is
-  outside 4 +- 1; or the per-peer RSS delta minus its noise is above the
+  outside 5 +- 1; or the per-peer RSS delta minus its noise is above the
   limit.
 * pass: the threads agree and the RSS delta plus its noise is at most the
   limit.
 
-The per-peer thread delta is 4, not the harness's 5: the harness's two extra
-threads per peer (its connection thread and per-peer supervisor) are, in the
-node, the one ``Connection`` thread; the mux runs on the receive loop. The
+The per-peer thread delta is 5, not the harness's 7: the harness's three extra
+threads per peer (its mux thread, its peer's thread and its per-peer
+supervisor) are, in the node, the one ``Connection`` thread; the mux runs on
+the receive loop and the peer is another node. The
 tolerance of one is for a lazily started worker thread (the default
 executor's).
 
-The RSS limit is :data:`RSS_LIMIT_KIB`, 1698 KiB: the harness's 290 KiB, plus
+The RSS limit is :data:`RSS_LIMIT_KIB`, 1952 KiB: the harness's 544 KiB, plus
 the bytes a live peer may hold in flight that the harness's three-block
 chains never do, at most the minimum high watermark 2 * 3 * 64 KiB = 384 KiB
 (``calculatePeerFetchInFlightLimits``, ``BlockFetch/DeltaQ.hs:82-138``;
@@ -113,14 +116,16 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-#: 3 app threads per upstream peer (test_measure_threads_and_rss_per_peer).
-EXPECTED_APP_THREADS_PER_PEER = 3
+#: 4 app threads per upstream peer (test_measure_threads_and_rss_per_peer; the
+#: fourth, tx-submission, since M7.7.11b, Elder 2026-12-29).
+EXPECTED_APP_THREADS_PER_PEER = 4
 #: The app threads plus the ``Connection <id>`` thread (static_peers.py).
-EXPECTED_THREADS_PER_PEER = 4
+EXPECTED_THREADS_PER_PEER = 5
 #: A lazily started worker thread (the default executor's) may differ.
 THREAD_TOLERANCE = 1
-#: The end-to-end harness's RSS per added peer (KiB), 1 to 10 peers.
-HARNESS_RSS_KIB_PER_PEER = 290
+#: The end-to-end harness's RSS per added peer (KiB), 1 to 10 peers, with the
+#: four app threads (the median of 7 runs on the local machine, 2026-12-29).
+HARNESS_RSS_KIB_PER_PEER = 544
 #: The minimum in-flight high watermark, 2 * 3 * 64 KiB, of
 #: ``calculatePeerFetchInFlightLimits`` (``DeltaQ.hs:82-138``).
 MIN_HIGH_WATERMARK_KIB = 2 * 3 * 64
@@ -134,10 +139,11 @@ THREAD_KINDS: tuple[tuple[str, str], ...] = (
     ("chain_sync", "ChainSyncClient"),
     ("block_fetch", "BlockFetchClien"),
     ("keep_alive", "KeepAliveClient"),
+    ("tx_submission", "TxSubmissionCli"),
     ("connection", "Connection "),
     ("receive", "vibe-receive"),
 )
-APP_KINDS = ("chain_sync", "block_fetch", "keep_alive")
+APP_KINDS = ("chain_sync", "block_fetch", "keep_alive", "tx_submission")
 
 #: ``st`` of an established socket in ``/proc/<pid>/net/tcp`` (TCP_ESTABLISHED).
 TCP_ESTABLISHED = "01"

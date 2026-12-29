@@ -130,9 +130,14 @@ async def test_responder_size_limit_fails_the_connection() -> None:
 
 
 async def test_initiator_decoder_failure_fails_the_connection() -> None:
-    """A wrong key in tx-submission StIdle (waitForever) fails at once."""
+    """A wrong key in keep-alive's ``StServer`` fails at once.
+
+    The inbound duplex connection's initiator bundle runs the keep-alive client
+    only (its tx-submission client runs on the connections vibe dials since
+    M7.7.11b); the client pings at once, then reads the bad reply.
+    """
     channels = _channels(is_initiator=True)
-    _feed(channels[TX_SUBMISSION_N2N_ID], b"\x82\x05")
+    _feed(channels[KEEP_ALIVE_PROTOCOL_ID], b"\x82\x05")
     failed = asyncio.Event()
     tasks = await launch_initiator_bundle(channels, asyncio.Event(), peer_info="t", failed=failed)
     try:
