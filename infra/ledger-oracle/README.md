@@ -1774,6 +1774,13 @@ any request. `packages/vibe-cardano/tests/ledger/api/test_query_vectors.py`
 stored bytes. It then requires every vibe answer to equal Haskell's byte for
 byte, and every `percentile'` to match bit for bit.
 
+The frozen vectors name a pinned `deps` stage (M7.4.20c, EVID-4). They were
+first written with a local `vibe-node/ledger-oracle-deps:11.2.4` build that
+nothing pins. On 2026-12-29 `--check` with
+`DEPS_IMAGE=vibe-node/ledger-oracle-deps:11.2.4-m7010`, the stage the Mempool
+traces pin below, gave `query.json` byte for byte (the raw output's SHA-256 is
+unchanged), and the write run recorded that image's ID in `query.meta.json`.
+
 ## Consensus traces: Praos chain order (m7.3.5)
 
 vibe's Praos chain order (`comparePraos`, `preferCandidate` on `SelectView`,

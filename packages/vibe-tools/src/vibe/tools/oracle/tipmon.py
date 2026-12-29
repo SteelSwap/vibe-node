@@ -239,8 +239,8 @@ Verdict
 
 ``summary.json``'s ``verdict`` judges the run under ``verdict_rule``, and it
 needs vibe to have produced something. A run with nothing to disagree with
-is not agreement. ``--rule window`` (the default, pending Elder's
-confirmation) lets the window judgement decide: it is criterion 7's own
+is not agreement. ``--rule window`` (the default, confirmed by Elder
+2026-12-29) lets the window judgement decide: it is criterion 7's own
 wording ("to within a generous 2160 slots"). ``--rule strict`` lets the
 strict judgement decide; no honest devnet passes it (a 15-minute Haskell-only
 soak failed it on start-up rounds and slot battles), so it is a diagnostic.
@@ -435,7 +435,7 @@ RULE_ANCESTRY = "ancestry"
 RULE_SAMPLED = "sampled"
 #: The verdict rules (``--rule``; module docstring, "Verdict"): ``window`` is
 #: criterion 7's own wording, ``strict`` (every judged round on one chain) is a
-#: diagnostic. The default is ``window``, pending Elder's confirmation.
+#: diagnostic. The default is ``window``, confirmed by Elder 2026-12-29.
 RULE_WINDOW = "window"
 RULE_STRICT = "strict"
 VERDICT_RULES = (RULE_WINDOW, RULE_STRICT)
@@ -2472,8 +2472,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "--rule",
             choices=VERDICT_RULES,
             default=RULE_WINDOW,
-            help="the judgement that decides the verdict: window (criterion 7, the default"
-            " pending Elder's confirmation) or strict (every round on one chain); both are"
+            help="the judgement that decides the verdict: window (criterion 7, the default,"
+            " confirmed by Elder 2026-12-29) or strict (every round on one chain); both are"
             " reported. Replayed m7.0.7 samples (format 1) have only the strict judgement",
         )
         p.add_argument(

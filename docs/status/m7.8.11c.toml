@@ -1,0 +1,17 @@
+module = "m7.8.11c"
+vnode = "VNODE-537"
+state = "merged"
+closes = []
+summary = "The LocalTxMonitor peer decodes head by head, as cardano-node 11.2.4 does (N2C-11, which closes through m7.8.11's status). The N1 devnet battery's step 10 found the running node answering six of the sixteen N2C bad-prefix cases the other way round from 11.2.4: in StIdle and StAcquired a wrong key (82 05) or a byte-string head (58 20) left the connection open where Haskell closes it at once, and a lone [] (80) closed it where Haskell waits. local_tx_monitor_server_peer built its ChannelReader without the codec's prefix_check, so it framed a whole CBOR item before decoding; Haskell's runDecoderWithLimit (Limits.hs:281-331) feeds the incremental decoder until it is done or fails, and after 80 decodeWord reads past the list (cborg decodeListLen, Decoding.hs:701). The peer now passes prefix_check=codec.prefix_check. The sixteen frozen 11.2.4 rows (n2c_bad_prefix.jsonl, frozen by M7.8.2b from N1 step 03) replay against the node's LocalTxSubmission, LocalTxMonitor and LocalStateQuery peers with the codecs the node builds: before the fix the six LocalTxMonitor rows fail, after it all sixteen match. LocalStateQuery's 80, which also differed in N1, matches on the ChainDB cutover, which deleted the fail-closed shim the N1 image served on protocol 7. A guard holds every ChannelReader in the sources to a prefix_check and every network message codec to having one; the sweep found only this peer missing, and the pre-M7 LocalChainSyncCodec, with no user since M7.6.9d, is the one recorded exception (m7.8.14c deletes it). The driver needed no change: it already reads past an item for a check that has not ended. Pending: N1's step 10 re-run on the devnet over vibe's socket."
+
+[[evidence]]
+label = "The 16 frozen cardano-node 11.2.4 bad-prefix answers replayed against vibe's N2C peers"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/node_to_client/test_n2c_bad_prefix_replay.py"
+
+[[evidence]]
+label = "Every ChannelReader and every network message codec has a prefix check"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/test_prefix_check_guard.py"
+
+[[evidence]]
+label = "The frozen Haskell half (N1 step 03)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/network/n2c_bad_prefix.jsonl"

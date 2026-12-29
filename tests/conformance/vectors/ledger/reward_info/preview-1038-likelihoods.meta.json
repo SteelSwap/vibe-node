@@ -1,0 +1,18 @@
+{
+  "what": "the provenance of preview-1038-likelihoods.json: rewLikelihoods of the Pulsing nesRu that Haskell wrote into preview snapshot A (slot 89735034), with the inputs startStep gave likelihood, read out of A's state file",
+  "covers": [
+    "preview-1038-likelihoods.json"
+  ],
+  "snapshot": {
+    "name": "89735034_db-analyser",
+    "written_by": "db-analyser --db <preview ImmutableDB> --config <the preview config.json> --in-mem --store-ledger 89735034, run as the entrypoint of vibe-node/haskell-oracle:11.2.4 (2026-12-26, 09:23:42Z to 09:38:30Z)",
+    "image_id": "sha256:66690566d32fb64989f0a1747fa7db48222e9764daf6ff72b5bab7bd3a3c5496",
+    "image_id_source": "the run's own log: its script printed `docker image inspect --format '{{.Id}}' vibe-node/haskell-oracle:11.2.4` before the two db-analyser runs that used that tag; the tag's last tag time on that Docker daemon is 2026-12-14T22:55:11Z, before the run, and it still names this ID",
+    "state_file_sha256": "bda1338487a7aeca99b6e1e7c1c6112ad6c3924095fe27548b9a7c38a944e796",
+    "meta_file_sha256": "cc9d04471329f078b8a7893b0e0fd51f132dc5a54a318a8f31120b46fb0fbbc2",
+    "tables_file_sha256": "b718136a1a6ddc89669fe8a9cd63e9008d3ea77698f495da1b421f33cf42a56e",
+    "same_as": "tests/conformance/vectors/block/preview-replay/replay.meta.json files.start_snapshot (the same three SHA-256s)"
+  },
+  "read_by": "packages/vibe-cardano/tests/ledger/eras/shelley/test_reward_info_preview.py: test_the_likelihood_vector_is_as_in_a re-reads A (VIBE_PREVIEW_SNAPSHOT_A, its state SHA-256 checked first) and requires the committed pools, blocks, sigma and weights to be A's; it passed against this snapshot on 2026-12-29 (M7.4.14c)",
+  "provenance": "M7.4.14c (EVID-4): the record the evidence gate asked for, naming the build that wrote snapshot A"
+}
