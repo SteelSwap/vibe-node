@@ -28,3 +28,16 @@ battery's exit is 1 because one step fails on purpose.
 No container restarted during a passive step and haskell-node-1's tip never
 stalled for the 120 s limit. The images did not change during the run, so
 `images.json` has only its start entry.
+
+## Re-runs after the review fixes (commit `732a886a`, 2026-12-29)
+
+- Long slot, 01:52Z: the same ten outcomes and exit 1. The `node2` wipe now
+  checks the name against every profile's volumes first; `node2` is declared,
+  so step 06 wiped and passed as before.
+- Short slot with a 60 s limit, 01:58Z: the slot's TERM reached the runner
+  before the first step finished. Every step was recorded void "battery
+  stopped: signal SIGTERM", `battery.json` was written with exit 2, and after
+  the teardown no step process, container or volume of the run was left.
+
+These two runs are summarised from the runner's printed table; their record
+files stayed on the host and are not copied here.
