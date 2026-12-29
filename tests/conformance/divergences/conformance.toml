@@ -18,7 +18,8 @@
 # A test_id may appear in only one file. See docs/reference/testing.md.
 
 # --- m7.0.15 conformance CI gate (tests/conformance/test_evidence_gate.py): frozen
-# evidence that names no pinned Haskell build, and the one EVID-11 check still present.
+# evidence that names no pinned Haskell build. (The last EVID-11 check, stake-total in
+# test_snap_rotation.py, was deleted with the legacy ring by m7.4.26.)
 # Not verdict-changing: the data is Haskell's, its producer is not pinned. The owner
 # re-freezes or records the pin and deletes the entry.
 
@@ -49,13 +50,6 @@ finding = "EVID-4"
 owner_branch = "m7.7.4-handshake-n2n-bundle"
 raises = ["AssertionError"]
 note = "mux_teardown.json (M7.7.4b devnet capture) records only node_version 'cardano-node 11.2.4 - linux-x86_64 - ghc-9.6', no image ID and no 'git rev'; re-capture with the node's full --version or the image ID, or add a meta naming them"
-
-[[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_retired_assertion_is_gone[stake-total]"
-finding = "EVID-11"
-owner_branch = "m7.8.18-node-kernel-record"
-raises = ["AssertionError"]
-note = "test_snap_rotation.py asserts the legacy ring's total_stake (every registered credential, not Haskell's active stake); it is diagnostic only since M7.3.11b, and M7.8.18 deletes the legacy copy with it"
 
 # --- m7.0.15b: provenance per file and for recorded data outside vectors/. Each
 # record below names its producer but no pinned image or --version, or each file

@@ -1100,9 +1100,10 @@ and index parsers, and `VIBE_MITHRIL_SNAPSHOT_PATH`) is deleted.
 
 A Mithril download carries the Haskell node's `ledger/` snapshots, which the LedgerDB
 `initialize` restores from (since M7.6.9d; before, the node ran legacy nonce, stake,
-delegation and protocol-parameter bootstraps from it). `sync/mithril.py` keeps the
-`mithril_anchor.json` marker (`ensure_mithril_anchor`); its reader, the `cred_stakes`
-replay, was deleted at the cutover.
+delegation and protocol-parameter bootstraps from it). The `mithril_anchor.json` marker
+(`ensure_mithril_anchor`), whose only reader was the `cred_stakes` replay deleted at the
+cutover, was deleted by M7.4.26 with the positional stake, delegation and
+protocol-parameter reads.
 
 Byron chunks are parsed under both policies since M7.2.13b (the M7.2.7 fallback to
 `VALIDATE_MOST_RECENT_CHUNK` is deleted at M7.2.7b), and a Byron block without a matching CRC
