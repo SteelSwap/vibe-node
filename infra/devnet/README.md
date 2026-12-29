@@ -1876,7 +1876,7 @@ override in `compose_files`).
 | `deliberate_fail.sh` | any | always fails (the smoke battery) |
 | `killcycle_step.sh` | destructive | `killcycle.sh` (kill or power-loss cycles) as a step, below |
 | `tx_load.sh` | state-changing | a payment load on the running devnet, below |
-| `script_step.sh SCRIPT [ARGS]` | the script's | a stand-alone script that brings up its own devnets (`scenario.sh`): pass on exit 0; with `REPORT_PREFIX` its report lines go into the summary |
+| `script_step.sh SCRIPT [ARGS]` | the script's | a stand-alone script that brings up its own devnets (`scenario.sh`): pass on exit 0; with `REPORT_PREFIX` its report lines go into the summary. The battery's `init_args` (`DEVNET_INIT_ARGS`, in every step's env) are not passed on, so the script's devnets have its usual parameters; `SCRIPT_INIT_ARGS` sets them instead |
 
 `killcycle_step.sh` runs `killcycle.sh` with the step's env (`SERVICE`,
 `MODE`, `SEED`, `CYCLES`, ...: "Kill cycles") and the battery's compose files
@@ -1884,7 +1884,9 @@ override in `compose_files`).
 in process-kill mode and adds it back in power-loss mode). killcycle's exit
 removes the container it drove, so the step brings the service up again
 (`up -d --no-deps`, the battery's files) when it ran before the step
-(`RESTORE=auto`, or `1`/`0`). The summary is pass only when killcycle exits
+(`RESTORE=auto`, or `1`/`0`), but not after a TERM or INT: the runner KILLs a
+step 10 s after its TERM, too soon for killcycle's exit trap and an `up`, so
+a stopped step leaves the service down and says so (`restore_skipped`). The summary is pass only when killcycle exits
 0 and `report.json` says ok, and with `MAX_UNLINKED=N` when every cycle's
 checker counted at most N unlinked adoptions (the M7.2.6c `parent_of`
 re-check: `MAX_UNLINKED=0`); its detail holds the report's counts, first
@@ -1901,19 +1903,32 @@ one's change, which the node's mempool already holds, so no output is spent
 twice and no confirmation is awaited. Payments are built with `build-raw`
 and a fixed fee above the minimum, signed, and submitted over node-to-client
 LocalTxSubmission (`n2c_submit.submit_one`), at `TX_LOAD_RATE` a second over
-all targets for `TX_LOAD_DURATION` seconds. After a reject or a transport
-error the chain re-reads the ledger and skips every input the run submitted.
+all targets for `TX_LOAD_DURATION` seconds (it stops then even when the
+payments fall behind the rate). After anything but an accept the chain is
+picked up where the node has it: a payment whose `#1` (never spent) is in
+`query utxo` is in a block, `query tx-mempool tx-exists` says which of the
+others are still in the mempool, and the chain goes on from the newest of
+those, or, with none left, from the key's largest UTxO. A reject whose input
+was the change of a payment that left the mempool without reaching the ledger
+counts as `orphaned`, not `rejected`: a fork took the block that held it, and
+the Haskell mempool does not re-add a rolled-back transaction (it revalidates
+only what it holds: `implSyncWithLedger`), so its chained successors go too.
 `tx_load.log` has a `TXLOAD` line per payment and a `TXLOAD-SUMMARY`; the
 step passes with at least `TX_LOAD_MIN_ACCEPTED` (1) accepted and at most
-`TX_LOAD_MAX_REJECTED` (0) rejected plus errors. `TX_LOAD_DRY_RUN=1` prints
+`TX_LOAD_MAX_REJECTED` (0) rejected plus errors; orphaned rejects are shown,
+not held against it. "Accepted" is `MsgAcceptTx`, into the node's mempool;
+`confirmed` (accepted payments in a block when the run ends, from one last
+`query utxo`) is information, not a pass rule. `TX_LOAD_DRY_RUN=1` prints
 the command without docker. A step cannot run beside it (a group holds
 passive and read-only steps only), so a node-to-client step that needs a
 non-empty mempool follows it or drives its own load.
 
 **The C2 rehearsal battery** (`batteries/c2.toml`, M7.0.6c) holds the C2
 devnet checks whose drivers exist: `chain-at-20`, `tx-load` (both Haskell
-nodes, 2 a second for 10 minutes), the seed-7 scenarios (`script_step.sh
-scenario.sh --all --seed 7`), then the destructive steps last: the M7.2.6
+nodes, 2 a second for 10 minutes; every payment into the node's mempool,
+orphaned rejects aside), the seed-7 scenarios (`script_step.sh
+scenario.sh --all --seed 7`, on scenario.sh's own devnets with its usual
+parameters, not the battery's `init_args`), then the destructive steps last: the M7.2.6
 kill re-run on #218's seed `2117046936` with `MAX_UNLINKED=0` (#218's
 `MIN_S`/`MAX_S` were not recorded, so its kill points do not replay; the pass
 is unlinked = 0, not its exact counts), and the M7.0.14 run A again
