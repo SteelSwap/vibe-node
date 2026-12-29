@@ -1,16 +1,11 @@
 {
-  "what": "Throwaway credentials cardano-cli wrote (README.md; M7.1.2, commits 4741c32f and 95091b4a)",
-  "producer": "cardano-cli 11.7.0.0 of the cardano-node 11.2.4 release; throwaway.kes.{skey,vkey} by an earlier cardano-cli node key-gen-KES",
-  "unpinned": "no image ID or git rev was recorded, and the KES pair predates 11.2.4: registered as EVID-4; regenerating means new keys, opcerts and expected values",
+  "what": "The throwaway Sum6KES key pair (README.md; first committed 2026-06-02 as tests/fixtures/kes/, moved here by M7.1.2 in commit 4741c32f); credentials.meta.json records the files the pinned 11.2.4 toolbox wrote",
+  "producer": "an earlier cardano-cli node key-gen-KES (its version was not recorded), not the 11.2.4 release",
+  "unpinned": "no pinned build wrote these two files, so this record names none and stays registered as EVID-4 (M7.1.2b); regenerating them in the pinned toolbox means new keys, opcerts and expected values",
+  "pinned_checks": "M7.1.2b, 2026-12-29: in the pinned toolbox (amd64 sha256:9ae7695c... on the second devnet host's short slot, and arm64 sha256:66690566... on an arm64 Docker daemon outside the devnet hosts, the same output on both) cardano-cli key verification-key --signing-key-file throwaway.kes.skey derives a key whose cborHex is throwaway.kes.vkey's; the file differs only in its description text, which key verification-key writes as \"\" and key-gen-KES as \"KES Verification Key\". Both opcerts the 11.2.4 cardano-cli issued carry this key, and tests/conformance/vectors/consensus/hotkey/hotkey.meta.json records the pinned deps image's HotKey run over throwaway.kes.skey (the same SHA-256)",
   "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py)",
   "covers": [
-    "cold.vkey",
-    "other.kes.vkey",
     "throwaway.kes.skey",
-    "throwaway.kes.vkey",
-    "throwaway.opcert",
-    "throwaway.vrf.hash",
-    "throwaway.vrf.vkey",
-    "throwaway2.opcert"
+    "throwaway.kes.vkey"
   ]
 }
