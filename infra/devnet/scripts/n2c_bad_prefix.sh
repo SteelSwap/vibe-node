@@ -45,7 +45,10 @@ IMAGE=${IMAGE:-vibe-devnet-init:11.2.4}
 PYTHON=${PYTHON:-python3}
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
 : "${COMPOSE_FILE:=$repo/infra/devnet/docker-compose.yml}" "${COMPOSE_PROJECT_NAME:=$PROJECT}"
-export COMPOSE_FILE COMPOSE_PROJECT_NAME
+# vibe-relay is in the compose profile vibe-relay, which the battery runner
+# does not export: enable it for the ps and logs calls below.
+: "${COMPOSE_PROFILES:=vibe-relay}"
+export COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES
 FROZEN=${FROZEN:-$repo/tests/conformance/vectors/network/n2c_bad_prefix.jsonl}
 scripts="$repo/infra/ledger-oracle/scripts"
 out=$DEVNET_LOG_DIR
