@@ -279,10 +279,16 @@ def monitor(sock: str, magic: int, txids: list[str] = ()) -> dict:  # type: igno
 
 
 def submit(sock: str, magic: int, tx: bytes) -> dict:
-    """``n2c_submit.submit_one``, with a connect or transport failure as an outcome."""
+    """``n2c_submit.submit_one``, with a connect or transport failure as an outcome.
+
+    ``n2c.Closed`` is caught too: ``submit_one`` turns a close after
+    ``MsgSubmitTx`` into ``connection_closed`` itself, so one that escapes is
+    a close during the handshake, a transport failure (no answer), not a crash
+    of the whole step.
+    """
     try:
         res = n2c.submit_one(sock, magic, tx)
-    except (OSError, RuntimeError, ValueError, IndexError) as exc:
+    except (n2c.Closed, OSError, RuntimeError, ValueError, IndexError) as exc:
         return {"outcome": "error", "error": f"{type(exc).__name__}: {exc}"[:300]}
     res.pop("sent_hex", None)
     res.pop("handshake_hex", None)
