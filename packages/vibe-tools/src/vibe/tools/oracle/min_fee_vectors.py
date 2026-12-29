@@ -988,14 +988,21 @@ TIERS_SAMPLE = 10
 
 
 def tiers_paths() -> tuple[Path, Path] | None:
-    """``(immutable, start snapshot)`` of the tier set, or ``None`` without ``VIBE_PREVIEW_DB``."""
+    """``(immutable, start snapshot)`` of the tier set.
+
+    ``None`` without ``VIBE_PREVIEW_DB``, or when the start snapshot it names has no
+    ``tables`` file: the preview database is external data, never committed evidence.
+    """
     db = os.environ.get("VIBE_PREVIEW_DB")
     if not db:
         return None
     root = Path(db)
     immutable = root / "immutable" if (root / "immutable").is_dir() else root
-    snap = os.environ.get("VIBE_PREVIEW_TIERS_SNAPSHOT")
-    return immutable, Path(snap) if snap else root / "ledger" / TIERS_SNAPSHOT
+    env_snap = os.environ.get("VIBE_PREVIEW_TIERS_SNAPSHOT")
+    snap = Path(env_snap) if env_snap else root / "ledger" / TIERS_SNAPSHOT
+    if not (snap / "tables").is_file():
+        return None
+    return immutable, snap
 
 
 def table_ref_script_sizes(path: Path) -> dict[Any, int]:
