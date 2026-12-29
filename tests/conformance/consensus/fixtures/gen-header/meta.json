@@ -1,7 +1,7 @@
 {
   "what": "Recorded output of Haskell's gen-header (ouroboros-consensus 5.5.0.0) and of our gen-header-seeded for the Docker-free parser tests in test_genheader_client.py (README.md; M7.0.10c, commit 9bc4d11b)",
   "image_id": "sha256:df7a7c36640bea8bfbce62bd99dfcbe5a438bc6d17900999382a878e7672db20",
-  "image": "vibe-node/ledger-oracle:11.2.4 m7.0.10c, the pinned arm64 build (infra/ledger-oracle/README.md, Pinned image; vibe.tools.oracle.ledger.PINNED_IMAGES)",
+  "image": "vibe-node/ledger-oracle:11.2.4-m7010c, the pinned arm64 m7.0.10c build (infra/ledger-oracle/README.md, Pinned image; vibe.tools.oracle.ledger.PINNED_IMAGES)",
   "recorded_with": {
     "every file but generate-seeded.json": "the m7.0.10c dev build sha256:59d9f3e58ef8d1f96caeeede332b91ef8be042ece4642764f1f981ed361ee037 (not pinned)",
     "generate-seeded.json": "the 11.2.4-m7010c-dev2 build sha256:6dace1ff9ed67b2d28eefcd0e0eddc47233fcdf0a0cca4f6ed01e2d3d3e0d77d (not pinned)"
