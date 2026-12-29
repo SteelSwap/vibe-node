@@ -1,0 +1,37 @@
+{
+ "commit": "807aeeda566f00d1dba8e37275c48558d2fc3dec",
+ "compose_files": [
+  {
+   "path": "infra/devnet/docker-compose.yml",
+   "sha256": "30da8fbefcd899cca7ee380c71a4501711bd7e6a6b48a8778378a41f6d410225"
+  }
+ ],
+ "ended_utc": "2026-12-29T17:44:40.006Z",
+ "exit": 0,
+ "name": "m789-submit",
+ "setup_error": null,
+ "started_utc": "2026-12-29T17:42:05.212Z",
+ "steps": [
+  {
+   "kind": "passive",
+   "name": "chain-at-20",
+   "reason": "both Haskell nodes at one tip, block >= 20",
+   "verdict": "pass",
+   "voided_by": null
+  },
+  {
+   "kind": "state-changing",
+   "name": "start-vibe-relay",
+   "reason": "vibe-relay started",
+   "verdict": "pass",
+   "voided_by": null
+  },
+  {
+   "kind": "state-changing",
+   "name": "submit-to-vibe",
+   "reason": "15 transactions: every verdict and every rejection's bytes are haskell-node-1's",
+   "verdict": "pass",
+   "voided_by": null
+  }
+ ]
+}

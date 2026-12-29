@@ -1,0 +1,38 @@
+{
+ "commit": "f0c64c3ea3afa2ca77842d66a53694b7d223cafa",
+ "end": {
+  "images": {
+   "haskell-node-1": {
+    "id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+    "image": "vibe-node/haskell-oracle:11.2.4",
+    "repo_digests": []
+   },
+   "haskell-node-2": {
+    "id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+    "image": "vibe-node/haskell-oracle:11.2.4",
+    "repo_digests": []
+   },
+   "vibe-relay": {
+    "id": "sha256:c5703175ed11846467235c17d2147a5a970fda3427f7356975989db41c92adc3",
+    "image": "vibe-devnet-vibe-node:local",
+    "repo_digests": []
+   }
+  },
+  "utc": "2026-12-29T18:31:27.109Z"
+ },
+ "start": {
+  "images": {
+   "haskell-node-1": {
+    "id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+    "image": "vibe-node/haskell-oracle:11.2.4",
+    "repo_digests": []
+   },
+   "haskell-node-2": {
+    "id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+    "image": "vibe-node/haskell-oracle:11.2.4",
+    "repo_digests": []
+   }
+  },
+  "utc": "2026-12-29T17:49:11.503Z"
+ }
+}
