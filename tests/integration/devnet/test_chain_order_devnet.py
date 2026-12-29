@@ -10,8 +10,9 @@ to a fresh Haskell 11.2.4 node and to a fresh vibe-node, each on its own, and
 records the tip each one ends on. The cases are frozen in
 ``tests/conformance/vectors/injector/cases.json``; the two-victim run is
 frozen in ``infra/devnet/results/m7.3.8c-injector/summary.json``, which these
-tests read, so they run anywhere (``run_devnet_tests.sh`` leaves the file out,
-because inside the compose network there is nothing to drive).
+tests read, so they run with the default test paths (``run_devnet_tests.sh``
+leaves the file out: inside the compose network there is nothing to drive, and
+the devnet-tests image holds no ``infra/``).
 
 Haskell's rule for two chains of equal length (Conway, so
 ``RestrictedVRFTiebreaker 5``, ouroboros-consensus-cardano
@@ -110,3 +111,9 @@ def test_longer_fork_wins_and_a_fork_past_k_is_refused() -> None:
     _agree("fork_shorter_depth3", adopted=False)
     detail = _summary()["detail"]["fork_beyond_k"]
     assert detail["status"] == "pass", detail["reason"]
+
+
+def test_run_devnet_tests_leaves_this_file_out() -> None:
+    """The devnet-tests image copies ``tests/`` but not ``infra/``: in it, the frozen run is absent."""
+    text = (REPO / "infra/devnet/scripts/run_devnet_tests.sh").read_text()
+    assert "--ignore=tests/integration/devnet/test_chain_order_devnet.py" in text
