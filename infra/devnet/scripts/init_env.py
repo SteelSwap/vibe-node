@@ -36,7 +36,7 @@ Two KES knobs (M7.3.10, for the CPH-14/FORGE-5 devnet run) set the Shelley
 genesis ``slotsPerKESPeriod`` and ``maxKESEvolutions`` on any profile.
 cardano-testnet 11.2.4 has no create-env flag for either (its genesis options
 are the network magic, epoch length, slot length and active slot coefficient,
-Parsers/Cardano.hs:319-350; ``defaultShelleyGenesis`` keeps
+``pGenesisOptions``, Parsers/Cardano.hs:319-350; ``defaultShelleyGenesis`` keeps
 ``shelleyGenesisDefaults`` for the rest, Testnet/Defaults.hs:410-441: 129600 and 60
 in the 11.2.4 output of tests/conformance/vectors/ledger/devnet-conway/env), so they are patched into the generated genesis
 like the profiles' ``protocolVersion``, and the configuration's
@@ -147,7 +147,7 @@ def apply_profile(out: Path, profile: str) -> None:
 
 
 def slots_per_kes_period(text: str) -> int:
-    """``--slots-per-kes-period``: a Word64 above 0 (doValidateKESSignature, Praos.hs:626-662)."""
+    """``--slots-per-kes-period``: a Word64 above 0 (``doValidateKESSignature``, Praos.hs:626-662)."""
     value = int(text)
     if value > WORD64_MAX:
         raise argparse.ArgumentTypeError(f"{value}: slotsPerKESPeriod is a Word64")
