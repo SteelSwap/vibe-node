@@ -367,13 +367,29 @@ class FollowerEnv[Blk, Hdr]:
     def _wake(self) -> None:
         waiters, self._waiters = self._waiters, []
         for loop, ev in waiters:
-            loop.call_soon_threadsafe(ev.set)
+            try:
+                loop.call_soon_threadsafe(ev.set)
+            except RuntimeError:  # that loop has closed: nobody is waiting there any more
+                pass
 
     def _register_waiter(self) -> asyncio.Event:
         """Called under ``lock`` by a transaction about to ``retry``."""
         ev = asyncio.Event()
         self._waiters.append((asyncio.get_running_loop(), ev))
         return ev
+
+    def _unregister_waiter(self, ev: asyncio.Event) -> None:
+        """Drop ``ev``'s registration, if a write has not already taken it.
+
+        A ``retry`` that ends without a wake-up (the re-check period ran out,
+        or the waiting coroutine was cancelled) leaves no registration behind,
+        as a GHC transaction blocked in ``retry`` leaves its ``TVar`` watch
+        queues when it is woken or interrupted: an abandoned waiter would
+        otherwise stay until the next write, which would then wake a loop that
+        may have closed.
+        """
+        with self.lock:
+            self._waiters = [w for w in self._waiters if w[1] is not ev]
 
 
 # ---------------------------------------------------------------------------
@@ -691,7 +707,10 @@ async def _in_mem_transaction(
             if res is not None or not blocking:
                 return res
             ev = env._register_waiter()
-        await ev.wait()
+        try:
+            await ev.wait()
+        finally:
+            env._unregister_waiter(ev)
 
 
 @dataclass(frozen=True, slots=True)

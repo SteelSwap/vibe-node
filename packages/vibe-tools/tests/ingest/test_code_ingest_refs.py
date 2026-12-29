@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from vibe.tools.ingest.code import _get_release_tags, pinned_refs
 from vibe.tools.ingest.config import CODE_REPOS
+from vibe.tools.ingest.refs import _get_release_tags, pinned_refs
 
 ROOT = Path(__file__).resolve().parents[4]
 

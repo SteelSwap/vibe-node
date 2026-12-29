@@ -32,7 +32,7 @@ preview ledger's real distribution, quantile-mapped to 3,000 pools and 1,000 DRe
 * one pool's and one DRep's set read (all of them, the largest, the count);
 * the full ordered read the ``NewEpochState`` encoder needs: every pool's and DRep's
   set in Haskell ``Ord``, encoded with the node's credential encoder; the bytes are
-  compared with ``Enc.set_`` over the same sets held in memory (for the indexes the
+  compared with ``encode_set`` over the same sets held in memory (for the indexes the
   DRep sets three ways: one query per DRep, one index scan, which is not in ``Ord``, and
   two range scans, script DReps then key-hash DReps, which are);
 * the epoch stake-distribution query of ``state_store/ledger.py`` with
@@ -471,11 +471,11 @@ def _encode_sets(
     owners: list[bytes], groups: Iterator[tuple[bytes, list[bytes]]], to_owner
 ) -> tuple[bytes, int]:
     """Every owner's set, in ``owners`` order, as ``encodeSet`` of credentials."""
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder, variable_list_len_encoding
     from vibe.cardano.ledger.core.state_codec import enc_credential
     from vibe.cardano.ledger.state_store.rows import key_cred
 
-    e = Enc(9)
     h = hashlib.sha256()
     nxt = next(groups, None)
     n = 0
@@ -484,34 +484,33 @@ def _encode_sets(
         if nxt is not None and nxt[0] == to_owner(o):
             members = nxt[1]
             nxt = next(groups, None)
-        e.tag(258)
+        e = Encoder(Version(9))
+        e.encode_tag(258)
 
-        def body(ms: list[bytes] = members) -> None:
+        def body(e: Encoder, ms: list[bytes] = members) -> None:
             for m in ms:  # streamed in the order the rows came
                 enc_credential(e, key_cred(m))
 
-        e._var_len(4, len(members), body)
+        variable_list_len_encoding(e, len(members), body)
         n += len(members)
-        if len(e.buf) > 1 << 20:
-            h.update(e.result())
-            e = Enc(9)
-    h.update(e.result())
+        h.update(e.result())  # one owner's set at a time: the digest of the concatenation
     if nxt is not None:
         raise AssertionError("rows of an owner not in the owner list")
     return h.digest(), n
 
 
 def reference_encoding(owners: list[bytes], sets: dict[bytes, list[bytes]]) -> bytes:
-    """The node's own ``Enc.set_`` over in-memory sets (sorted by ``cred_ord`` there)."""
-    from vibe.cardano.ledger.core._encoder import Enc
+    """The node's own ``encode_set`` over in-memory sets (sorted by ``cred_ord`` there)."""
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder, encode_set
     from vibe.cardano.ledger.core.credential import cred_ord
     from vibe.cardano.ledger.core.state_codec import enc_credential
     from vibe.cardano.ledger.state_store.rows import key_cred
 
     h = hashlib.sha256()
     for o in owners:
-        e = Enc(9)
-        e.set_(frozenset(key_cred(m) for m in sets[o]), enc_credential, key=cred_ord)
+        e = Encoder(Version(9))
+        encode_set(e, enc_credential, frozenset(key_cred(m) for m in sets[o]), key=cred_ord)
         h.update(e.result())
     return h.digest()
 

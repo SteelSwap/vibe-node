@@ -145,8 +145,8 @@ def test_typed_ann_tip_and_peras_state_are_checked() -> None:
 
 
 def test_devnet_state_file_decodes_to_the_snapshot_tip_and_round_trips() -> None:
-    data = _read(DEVNET_STATE)
-    chain = json.loads(_read(DEVNET / "chain.json"))
+    data = DEVNET_STATE.read_bytes()
+    chain = json.loads((DEVNET / "chain.json").read_bytes())
     st = S.decode_ext_ledger_state(data)
     slot, tip_hash = chain["tip_slot"], bytes.fromhex(chain["tip_hash"])
     assert st.ledger_state.era == CardanoEra.CONWAY
@@ -177,7 +177,7 @@ def test_devnet_state_file_agrees_with_the_ledger_lane_reader() -> None:
     """
     from vibe.cardano.consensus.shelley import snapshot_codec as sc
 
-    data = _read(DEVNET_STATE)
+    data = DEVNET_STATE.read_bytes()
     ours, theirs = S.decode_ext_ledger_state(data), sc.decode_snapshot_state(data)
     assert ours.ledger_state == theirs.ledger_state
     assert ours.header_state.header_state_chain_dep == theirs.header_state.header_state_chain_dep
@@ -190,7 +190,7 @@ def test_unknown_snapshot_encoding_version_is_an_explicit_error() -> None:
     """A versioned file of version 2 (a later snapshot encoding) is
     ``UnknownVersion 2`` (Versioned.hs:156-162), read before the ledger state.
     """
-    data = _read(DEVNET_STATE)
+    data = DEVNET_STATE.read_bytes()
     assert data[:2] == b"\x82\x01"
     for version in (0, 2, 3):
         with pytest.raises(S.UnknownSnapshotEncodingVersion) as ei:
@@ -203,7 +203,7 @@ def test_pre_versioned_state_file_reads() -> None:
     """``decodeOldFormat (Just 3)``: ``[WithOrigin tip, chainLength, ext]``, tip and length
     dropped (Snapshots.hs:497-507).
     """
-    data = _read(DEVNET_STATE)
+    data = DEVNET_STATE.read_bytes()
     ext = data[2:]
     tip = b"\x81\x82" + b"\x19\x05\x45" + b"\x58\x20" + bytes(32)  # [[1349, hash]]
     old = b"\x83" + tip + b"\x18\x42" + ext
@@ -213,7 +213,7 @@ def test_pre_versioned_state_file_reads() -> None:
 
 
 def test_state_file_failures() -> None:
-    data = _read(DEVNET_STATE)
+    data = DEVNET_STATE.read_bytes()
     with pytest.raises(S.InvalidSnapshotStart):
         S.decode_ext_ledger_state(b"\x84" + data[1:])
     with pytest.raises(DecoderErrorLeftover):
@@ -231,10 +231,10 @@ def test_state_file_into_a_state_store(tmp_path: Path) -> None:
     from vibe.cardano.ledger.state_store.rows import ACCOUNTS
     from vibe.cardano.ledger.state_store.store import StateStore
 
-    data = _read(DEVNET_STATE)
-    other = _read(
+    data = DEVNET_STATE.read_bytes()
+    other = (
         ROOT / "tests/conformance/vectors/ledger/devnet-conway-n2c/snapshot/1358_db-analyser/state"
-    )
+    ).read_bytes()
     with StateStore.open(tmp_path / "store") as store:
         st = S.decode_ext_ledger_state(data, store=store)
         assert store.count_rows(ACCOUNTS, b"") > 0

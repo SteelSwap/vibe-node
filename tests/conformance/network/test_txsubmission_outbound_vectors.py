@@ -47,8 +47,6 @@ pytestmark = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7
 
 
 def _load() -> list[dict[str, Any]]:
-    if not CASES.exists():
-        return []
     return [json.loads(x) for x in CASES.read_text().splitlines() if x.strip()]
 
 

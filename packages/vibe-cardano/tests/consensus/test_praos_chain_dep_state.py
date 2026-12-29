@@ -188,10 +188,7 @@ def _preview_cfg(era: CardanoEra) -> P.PraosConfig:
 
 
 def _fixture(name: str) -> bytes:
-    path = PREVIEW / name
-    if not path.is_file():
-        pytest.skip(f"fixture {name} not present")
-    return path.read_bytes()
+    return (PREVIEW / name).read_bytes()
 
 
 def _headers(name: str) -> list[tuple[int, P.HeaderView]]:

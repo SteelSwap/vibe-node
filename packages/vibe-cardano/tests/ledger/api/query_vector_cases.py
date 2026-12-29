@@ -43,10 +43,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from vibe.cardano.binary.encoder import Encoder, encode_set
 from vibe.cardano.core_types import Credential
 from vibe.cardano.ledger.api import query_codec as q
 from vibe.cardano.ledger.api import state_query as sq
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import AccountId
 from vibe.cardano.ledger.core.base_types import (
     DnsName,
@@ -148,26 +148,26 @@ def _uniq(s: Sequence[Any]) -> list[Any]:
     return list(dict.fromkeys(s))
 
 
-def _hex(f: Callable[[Enc], None]) -> str:
-    e = Enc(VERSION)
+def _hex(f: Callable[[Encoder], None]) -> str:
+    e = Encoder(VERSION)
     f(e)
     return e.result().hex()
 
 
 def _creds(s: Sequence[Credential]) -> str:
-    return _hex(lambda e: e.set_(_uniq(s), enc_credential, key=cred_ord))
+    return _hex(lambda e: encode_set(e, enc_credential, _uniq(s), key=cred_ord))
 
 
 def _dreps(s: Sequence[Any]) -> str:
-    return _hex(lambda e: e.set_(_uniq(s), enc_drep, key=drep_key))
+    return _hex(lambda e: encode_set(e, enc_drep, _uniq(s), key=drep_key))
 
 
 def _key_hashes(s: Sequence[bytes]) -> str:
-    return _hex(lambda e: e.set_(_uniq(s), lambda e, x: e.bytes_(x)))
+    return _hex(lambda e: encode_set(e, lambda e, x: e.encode_bytes(x), _uniq(s)))
 
 
 def _statuses(s: Sequence[sq.MemberStatus]) -> str:
-    return _hex(lambda e: e.set_(_uniq(s), lambda e, x: e.word(int(x)), key=int))
+    return _hex(lambda e: encode_set(e, lambda e, x: e.encode_word(int(x)), _uniq(s), key=int))
 
 
 def _either_key(k: Coin | Credential) -> tuple[int, Any]:
@@ -175,16 +175,16 @@ def _either_key(k: Coin | Credential) -> tuple[int, Any]:
 
 
 def _either_set(s: Sequence[Coin | Credential]) -> str:
-    def one(e: Enc, k: Coin | Credential) -> None:
-        e.list_len(2)
+    def one(e: Encoder, k: Coin | Credential) -> None:
+        e.encode_list_len(2)
         if isinstance(k, Coin):
-            e.word(0)
-            e.word(k.un_coin)
+            e.encode_word(0)
+            e.encode_word(k.un_coin)
         else:
-            e.word(1)
+            e.encode_word(1)
             enc_credential(e, k)
 
-    return _hex(lambda e: e.set_(_uniq(s), one, key=_either_key))
+    return _hex(lambda e: encode_set(e, one, _uniq(s), key=_either_key))
 
 
 def f32_bits(x: float) -> str:
@@ -714,7 +714,7 @@ def build() -> Built:
             add(
                 i,
                 "queryStakePoolDefaultVote",
-                [_hex(lambda e, kp=kp: e.bytes_(kp))],
+                [_hex(lambda e, kp=kp: e.encode_bytes(kp))],
                 q.enc_default_vote,
                 lambda n, kp=kp: sq.query_stake_pool_default_vote(n, kp),
             )

@@ -3,4 +3,16 @@ vnode = "VNODE-445"
 pr = 172
 state = "merged"
 closes = []
-summary = "STS interpreter, base-type and Coin CBOR codecs (byte-exact against vendored Haskell goldens), NonZero and BlocksMade, ln'/mkActiveSlotCoeff, Conway PV gates; deleted the never-rejecting hfc.validate_block hook and the permissive-validation flag."
+summary = "STS interpreter, base-type and Coin CBOR codecs (byte-exact against vendored Haskell goldens), NonZero and BlocksMade, ln'/mkActiveSlotCoeff, Conway PV gates; deleted the never-rejecting hfc.validate_block hook and the permissive-validation flag. Close-out (M7.4.1 texts, Globals, small-steps Examples): the Url/DnsName textSizeN text, the BoundedRatio show text, the ProtVer Version text and assertTag's offset and text in BoundedRatio.decode are Haskell's, checked against the 11.2.4 oracle rows of test_certs_governance.py (seven TEXT_ONLY rows and the OFFSET_ONLY row retired); vibe's Globals of the devnet genesis equal mkShelleyGlobals of a live 11.2.4 node's GetGenesisConfig answer, its GetSystemStart answer and the stability window it computed (GetInterpreter safe zones), frozen in n2c_cli.jsonl; the small-steps GlobalSum spec (failure accumulation, ValidateSuchThat, ValidateNone, lazy events) and the Sum rule are ported. Not verified: Globals for preview, preprod and mainnet against a node of each network, the BlocksMade decode pins against the oracle, and the preview sync smoke remain (held row \"M7.4.1's open acceptance items\", docs/development/milestones.md)."
+
+[[evidence]]
+label = "Globals against a live 11.2.4 devnet node's GetGenesisConfig, GetSystemStart and GetInterpreter answers (packages/vibe-cardano/tests/ledger/core/test_globals.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/core/test_globals.py"
+
+[[evidence]]
+label = "small-steps Examples (GlobalSum spec, Sum rule) ported (packages/vibe-cardano/tests/ledger/test_small_steps_examples.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/test_small_steps_examples.py"
+
+[[evidence]]
+label = "Url, BoundedRatio and ProtVer failure texts against the 11.2.4 oracle rows (packages/vibe-cardano/tests/ledger/eras/conway/test_certs_governance.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/conway/test_certs_governance.py"

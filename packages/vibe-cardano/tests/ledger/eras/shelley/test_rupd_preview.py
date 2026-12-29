@@ -40,8 +40,9 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.ledger.core import _aeson as a
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import mk_shelley_globals
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.eras.shelley.genesis import shelley_genesis_from_json
@@ -97,7 +98,7 @@ def _start() -> Pulsing:
 
 
 def _bytes(f: Any, x: Any) -> bytes:
-    e = Enc(9)
+    e = Encoder(Version(9))
     f(e, x)
     return e.result()
 

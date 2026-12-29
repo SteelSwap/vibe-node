@@ -55,8 +55,11 @@ a file.
 from __future__ import annotations
 
 import asyncio
+import functools
 import io
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import cbor2
@@ -662,13 +665,79 @@ class Replay:
         return out
 
 
-def cases(files: list[Any]) -> list[tuple[str, sm.Case]]:
-    """Every case of the part files, with a test id ``<file stem>:<case>``."""
-    out: list[tuple[str, sm.Case]] = []
+@dataclass(frozen=True, slots=True)
+class CaseRef:
+    """Where one case of the part files is: its test id ``<file stem>:<case>``,
+    its part file and its position there, and the names of its commands.
+
+    The trace modules parametrize over these, not over the decoded cases, so
+    collection keeps no steps alive (test memory: each module used to hold
+    about 80 MB of decoded steps for the whole session); the ``case``
+    fixture loads one through :func:`case_at`.
+    """
+
+    id: str
+    file: Path
+    ordinal: int
+    commands: frozenset[str]
+
+
+def stream_part(f: Path) -> Iterator[sm.Case]:
+    """The cases of one part file, read a line at a time."""
+    with f.open("rb") as fh:
+        yield from sm.iter_cases(fh)
+
+
+def stream_cases(files: Iterable[Path]) -> Iterator[sm.Case]:
+    """Every case of the part files, in order, one at a time."""
     for f in files:
-        for c in sm.load(f.read_bytes()):
-            out.append((f"{f.stem}:{c.header['case']}", c))
-    return out
+        yield from stream_part(f)
+
+
+def case_refs(files: Iterable[Path], commands: Iterable[str] | None = None) -> list[CaseRef]:
+    """The cases of the part files in order, as :class:`CaseRef` s: every
+    case, or only those with one of ``commands``.
+
+    The four trace modules build the same file list, so the files are read
+    once (streamed) and the references shared; they hold only names.
+    """
+    refs = _case_refs(tuple(files))
+    if commands is None:
+        return list(refs)
+    want = frozenset(commands)
+    return [r for r in refs if r.commands & want]
+
+
+@functools.cache
+def _case_refs(files: tuple[Path, ...]) -> tuple[CaseRef, ...]:
+    return tuple(
+        CaseRef(
+            f"{f.stem}:{c.header['case']}",
+            f,
+            n,
+            frozenset(s["cmd"]["cmd"] for s in c.steps),
+        )
+        for f in files
+        for n, c in enumerate(stream_part(f))
+    )
+
+
+@functools.lru_cache(maxsize=1)
+def load_part(f: Path) -> tuple[sm.Case, ...]:
+    """The cases of one part file.
+
+    Only the last file read stays loaded: the ids run file by file, so a
+    worker reads each file about once; each trace module clears it at its
+    teardown.
+    """
+    return tuple(sm.load(f.read_bytes()))
+
+
+def case_at(ref: CaseRef) -> sm.Case:
+    """The case ``ref`` names, decoded from its part file."""
+    c = load_part(ref.file)[ref.ordinal]
+    assert f"{ref.file.stem}:{c.header['case']}" == ref.id, (ref, c.header)
+    return c
 
 
 # ---------------------------------------------------------------------------
@@ -702,15 +771,15 @@ def cases(files: list[Any]) -> list[tuple[str, sm.Case]]:
 #   for the GC and a tip after genesis, ``intGarbageCollect`` (the
 #   VolatileDB, ``cdbInvalid`` and the LedgerDB); vibe's ImmutableDB must then
 #   hold the model's;
-# * ``UpdateLedgerSnapshots`` is ``intTryTakeSnapshot`` (StateMachine.hs:
-#   500-511): checked on a closed ChainDB (``ClosedDBError``), skipped and
-#   counted on an open one (plan module 6.7c; the LedgerDB's
-#   ``tryTakeSnapshot`` is 6.4c).
+# * ``UpdateLedgerSnapshots`` is ``ignore <$> intTryTakeSnapshot internal``
+#   (StateMachine.hs:500-511): ``Unit`` on an open ChainDB (the LedgerDB's
+#   ``tryTakeSnapshot``, then the request served at once, m7.6.7c),
+#   ``ClosedDBError`` on a closed one.
 #
 # Its ``step`` returns ``(kind, vibe's answer, Haskell's)`` for every
-# response it checks; ``kind`` is the command name, ``"chain"`` for the
+# response it checks; ``kind`` is the command name, or ``"chain"`` for the
 # model's selected chain (``currentChain``), which vibe's ImmutableDB plus
-# ``cdbChain`` must equal after every step, or :data:`SKIPPED_SNAPSHOT`.
+# ``cdbChain`` must equal after every step.
 
 CHAIN_SEL_COMMANDS = (
     "AddBlock",
@@ -726,10 +795,8 @@ CHAIN_SEL_COMMANDS = (
     "Close",
     "Reopen",
     "WipeVolatileDB",
+    "UpdateLedgerSnapshots",
 )
-
-#: The ``kind`` of an ``UpdateLedgerSnapshots`` on an open ChainDB, not checked (6.7c).
-SKIPPED_SNAPSHOT = "UpdateLedgerSnapshots skipped"
 
 
 def is_valid_result_eq(got: dict[str, Any], want: dict[str, Any]) -> bool:
@@ -835,7 +902,6 @@ class ChainDbReplay(Replay):
             lgr_has_fs=self.lgr_fs,
         )
         self.trace: list[Any] = []
-        self.snapshots_skipped = 0
         self.chain_db: Any = None
         self.internal: Any = None
         self.runner: Any = None
@@ -1014,10 +1080,8 @@ class ChainDbReplay(Replay):
                 self.internal.int_try_take_snapshot()
             except ClosedDBError:
                 out.append((name, {"error": "ClosedDBError"}, resp))
-            except NotImplementedError:
-                # ``intTryTakeSnapshot`` (StateMachine.hs:500-511): plan module 6.7c.
-                self.snapshots_skipped += 1
-                out.append((SKIPPED_SNAPSHOT, None, None))
+            else:
+                out.append((name, {"tag": "Unit"}, resp))
         elif name == "Close":
             self._close_chain_db()
             out.append((name, {"tag": "Unit"}, resp))
@@ -1045,8 +1109,8 @@ class ChainDbReplay(Replay):
         return out
 
 
-async def replay_chain_sel(case: sm.Case) -> tuple[list[tuple[int, str, Any, Any]], int]:
-    """Every checked ``(step, kind, vibe's answer, Haskell's)`` of a case under :class:`ChainDbReplay`, and the snapshot skips."""
+async def replay_chain_sel(case: sm.Case) -> list[tuple[int, str, Any, Any]]:
+    """Every checked ``(step, kind, vibe's answer, Haskell's)`` of a case under :class:`ChainDbReplay`."""
     from vibe.core.resource_registry import with_registry
 
     out: list[tuple[int, str, Any, Any]] = []
@@ -1058,4 +1122,4 @@ async def replay_chain_sel(case: sm.Case) -> tuple[list[tuple[int, str, Any, Any
                     out.append((s["step"], kind, got, want))
         finally:
             r.close()
-    return out, r.snapshots_skipped
+    return out

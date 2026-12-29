@@ -223,14 +223,22 @@ def test_installed_cbor2_is_the_fork() -> None:
 # Retired vibe modules: the interim duplicates of ``vibe.cardano.binary`` that a
 # later module deleted. No vibe-node file may import them again, by any spelling
 # (``import m``, ``from m import x``, ``from parent import leaf``, relative), and
-# the files themselves must stay gone. ``ledger/core/_cbor.py`` was S4a's interim
+# the files themselves must stay gone. ``ledger/core/_cbor.py`` was the interim
 # cborg reader and byte encoders (m7.4.1); its codecs now read and write through
-# ``vibe.cardano.binary`` (VNODE-625). ``ledger/alonzo_types.py`` held
+# ``vibe.cardano.binary`` (VNODE-625). ``ledger/core/_encoder.py`` was the interim
+# versioned encoder ``Enc``; every ledger-state, query and rule-failure encoder now
+# writes through ``binary/encoder.py`` (m7.4.1b, VNODE-625). No file is allowed to
+# keep it: the mempool and tx-differential paths held for #287 never used it.
+# ``ledger/alonzo_types.py`` held
 # ``compute_script_integrity_hash``, which re-encoded the redeemers and datums; the
 # script integrity hash is taken over their original bytes by
 # ``ledger/eras/alonzo/script_integrity.py`` (m7.1.10a, SER-11), and the module went
 # with the flat legacy validators (m7.4.21).
-RETIRED_MODULES = ("vibe.cardano.ledger.core._cbor", "vibe.cardano.ledger.alonzo_types")
+RETIRED_MODULES = (
+    "vibe.cardano.ledger.core._cbor",
+    "vibe.cardano.ledger.core._encoder",
+    "vibe.cardano.ledger.alonzo_types",
+)
 
 
 def _package_of(path: Path) -> str | None:
@@ -436,6 +444,24 @@ def test_retired_module_guard_resolves_every_spelling() -> None:
         assert RETIRED_MODULES[0] in names, src
     names = {n for _, n in _imported_modules(ast.parse("from . import _cbor\n"), plutus)}
     assert RETIRED_MODULES[0] not in names
+
+
+def test_retired_encoder_guard_resolves_every_spelling() -> None:
+    """``ledger/core/_encoder.py`` (``Enc``) is refused in every spelling, lazy or not (m7.4.1b)."""
+    enc = "vibe.cardano.ledger.core._encoder"
+    assert enc in RETIRED_MODULES
+    core, state = "vibe.cardano.ledger.core", "vibe.cardano.ledger.core.state"
+    for package, src in (
+        (core, "import vibe.cardano.ledger.core._encoder\n"),
+        (core, "from vibe.cardano.ledger.core._encoder import Enc\n"),
+        (core, "from vibe.cardano.ledger.core import _encoder\n"),
+        (core, "from . import _encoder\n"),
+        (core, "from ._encoder import LENGTH_THRESHOLD\n"),
+        (state, "def f():\n    from .._encoder import Enc\n"),
+        (None, "def f():\n    from vibe.cardano.ledger.core._encoder import Enc\n"),
+    ):
+        names = {n for _, n in _imported_modules(ast.parse(src), package)}
+        assert enc in names, src
 
 
 def test_guard_detects_lazy_imports() -> None:

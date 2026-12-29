@@ -585,7 +585,7 @@ of what it encoded. It shows what the goldens and the memoised-bytes oracle
 cannot: the bytes Haskell writes for a value it constructed, including the
 switch to indefinite length above 23 entries (`encodeMap`, `encodeSet`,
 `encodeList`; `variableMapLenEncoding`/`variableListLenEncoding`,
-`Encoding/Encoder.hs:390-491`). Types (`LedgerOracle.Encode.codecs`, era types
+`Encoding/Encoder.hs:397-508`). Types (`LedgerOracle.Encode.codecs`, era types
 at Conway):
 
 | `type` | Haskell value | Encoder |
@@ -821,9 +821,12 @@ the ledger error. The source is `applyBlockOp` in
 db-synthesizer chain and its mutations into `tests/conformance/vectors/block/`
 (`--check` compares and writes nothing; `--chain devnet-conway-tx-chain` does
 the same for m7.4.25's chain with transactions, from
-`infra/devnet/scripts/tx_block_chain.py`); `tests/conformance/differential/block/`
-compares vibe with them offline ("Block differential" in
-`docs/reference/testing.md`).
+`infra/devnet/scripts/tx_block_chain.py`, and `--chain devnet-live-chain` for
+M7.0.11c's ImmutableDB of two live nodes, `chaindb_capture.sh`, whose cases
+add `body_swap`: a block with the body of another block of the same chain,
+both with transactions; frozen with e5, `sha256:f7550510…`);
+`tests/conformance/differential/block/` compares vibe with them offline
+("Block differential" in `docs/reference/testing.md`).
 
 ## ChainDB session endpoints (m7.0.11 part b)
 
@@ -871,6 +874,96 @@ DIR` first adopts the forks `infra/devnet/scripts/fork_chains.py` forged;
 `--check` compares and writes nothing); `tests/conformance/differential/chainsel/`
 compares vibe with them offline ("Chain-selection differential" in
 `docs/reference/testing.md`).
+
+**Live forks (M7.0.11c).** `--capture DIR` adopts the output of
+`infra/devnet/scripts/chaindb_capture.sh` (two live 11.2.4 devnet nodes under
+a transaction load, partitioned three times): `chaindb_open` with `from` over
+each node's stopped ChainDB and `chaindb_blocks` of node 1's give the `final`
+chain and its recorded tip, and each node's chain at each split, as it served
+it over chain-sync, is a fork with the node's own tip as its recorded tip.
+`--fixture devnet-live-forks` freezes (and `--check`s) its scenarios, with
+`body_swap` (a block carrying another block's non-empty body), into
+`live-scenarios.jsonl`; its meta's `control.live` adds node 2's ChainDB
+against node 1's, the served bytes against the ChainDB's, and each round's
+live heal against the oracle's `pair` outcomes. Frozen with e6
+(`sha256:56c884a4…`); every control holds.
+
+## Re-signed header mutations (M7.0.11c)
+
+A byte-level mutation of a Praos header breaks its KES signature, so
+`apply_block` and the ChainDB session answer `InvalidKesSignatureOCERT` and
+never reach the field that changed. `vibe.tools.conformance.resign` re-signs
+a mutated header with the pool's own keys, so Haskell's verdict is on the
+mutation itself. It needs no new op: the mutant is an ordinary disk block for
+`apply_block` and `chaindb_add_block`.
+
+The signing is vibe's port of the forge (no new crypto): `forge_praos_fields`
+(`forgePraosFields`, `Ouroboros/Consensus/Protocol/Praos.hs:172-205`) over a
+KES `HotKey` (`instantiatePraosCredentials`, `mkHotKey`, `evolveKey`) evolved
+to the period of the header's slot, the VRF output `evalCertified () (mkInputVRF
+slot eta0) skVRF` (`Praos/VRF.hs:64-78`), an opcert re-issued with the cold
+key when its counter or start period changes (`OCertSignable`), and the
+`Header` pattern's memoization at `pvMajor`. Ed25519, Sum6KES and the
+ietfdraft03 VRF proof are deterministic, so the strict control is byte
+equality: every block of the chain, re-signed with no mutation, is its own
+bytes, and so are 5,000 of M7.0.10c's frozen `gen-header` headers (all but
+`MutateKESKey`, signed by another key, and `MutateKESPeriodBefore`, past the
+key's last period).
+
+The keys come with the chain: `infra/devnet/scripts/block_chain.py
+--keep-keys` keeps each pool's `cold.skey`, `vrf.skey`, `kes.skey`,
+`opcert.cert` (and the verification keys and counter) in `keys/pool<i>/`, as
+cardano-cli wrote them for `cardano-testnet create-env`. They are throwaway
+test keys of a chain no network runs. The epoch nonce of each epoch is read
+from the chain's db-analyser snapshot in that epoch (`praosStateEpochNonce`).
+
+The API, for other harnesses (the crafted-header injector, M7.4.6, the block
+corpus):
+
+| Name | What it is |
+|---|---|
+| `ResignChain(dir)` | a frozen chain with `keys/`: `.blocks`, `.signer`, `.nonces`, `.nonce_at(slot)`, `.check()` (the strict control), `.context(i)`, `.mutant(i, kind)` |
+| `PoolKeys.load(dir)`, `seeded_pool(seed)` | one pool's cold, VRF and KES keys and opcert (cardano-cli's files, checked: the opcert is the cold key's and certifies the KES key), or keys derived from a seed (an unregistered pool) |
+| `Signer(pools, slots_per_kes_period, max_kes_evolutions, epoch_length)` | the pools by cold key and the genesis KES parameters |
+| `Forge` and `forge_header(f, signer)` | the inputs of `forgePraosFields` for one header (fields, pool, opcert, VRF result, an optional `override` of the signed body) and the signed `Header` |
+| `forge_of(header, signer, eta0)` | the honest inputs that reproduce a header |
+| `certified_vrf(sk, slot, eta0)`, `issue_ocert(pool, ocert, n=, kes_period=)` | the VRF result for a slot, an opcert signed again |
+| `MUTATIONS`, `mutant_block(...)`, `replace_header(...)` | the catalogue (below) and the disk block around a new header |
+
+| Mutation | What changes | Haskell's verdict (frozen, 103 blocks each) |
+|---|---|---|
+| `rs_block_no` | block number + 1000 | `HeaderEnvelopeError UnexpectedBlockNo` |
+| `rs_slot` | slot + 1 (− 1 at an epoch's last slot), VRF evaluated again | `VRFLeaderValueTooBig` 99, accepted 4 |
+| `rs_slot_stale_vrf` | slot moved as above, the old VRF proof kept | `VRFKeyBadProof` |
+| `rs_prev_hash` | the grandparent's hash (genesis for block 1) | `HeaderEnvelopeError UnexpectedPrevHash` |
+| `rs_body_hash` | body hash, last bit flipped | `InvalidBodyHashBBODY` |
+| `rs_body_size` | body size + 1 | `WrongBlockBodySizeBBODY` |
+| `rs_pv_major` | protocol version 11.6 to 12.6 | accepted |
+| `rs_pv_minor` | protocol version 11.6 to 11.7 | accepted |
+| `rs_ocert_n1` | opcert counter + 1, issued again | accepted (the counter is updated) |
+| `rs_ocert_n2` | opcert counter + 2, issued again | `CounterOverIncrementedOCERT` |
+| `rs_ocert_period` | opcert start period + 1, issued again | `KESBeforeStartOCERT` |
+| `rs_ocert_unsigned` | opcert counter + 1, the old cold signature | `InvalidSignatureOCERT` |
+| `rs_issuer_other` | another kept pool's cold key, VRF, opcert and KES key | `VRFLeaderValueTooBig` 102, accepted 1 |
+| `rs_issuer_unregistered` | a seeded pool no genesis registers | `NoCounterForKeyHashOCERT` |
+| `rs_vrf_vk_other` | another pool's VRF key, the issuer's proof | `VRFKeyWrongVRFKey` |
+
+No case is `InvalidKesSignatureOCERT`: every mutant's KES signature verifies
+at its period, but `rs_ocert_period`'s, whose opcert starts after the slot
+(`KESBeforeStartOCERT` comes first).
+
+`python -m vibe.tools.oracle.resign_vectors --run DIR` adopts `block_chain.py
+--keep-keys`'s output into `tests/conformance/vectors/block/devnet-resign-chain/`
+(with `chain.meta.json`, naming every file and the devnet-init image) and
+freezes `resign-verdicts.jsonl` (`apply_block`, 1,648 cases: every mutation of
+blocks 1 to 103 and the chain's own blocks, with state digests for every
+accepted one) and `../chaindb/resign-scenarios.jsonl` (156 ChainDB sessions:
+the 13 header-level mutations of block 1 and every 20th block, before and
+after the genuine block, then the next block). `--check` recomputes both and
+writes nothing. They were frozen with the pinned e7 image; `--check` with
+the pinned e5 (blocks) and e6 (scenarios) images gives the same bytes.
+`tests/conformance/differential/block/test_resigned_headers.py` compares vibe
+with them offline ("Re-signed header mutations" in `docs/reference/testing.md`).
 
 ## Era translation (`translate_era`, `translate_chain_dep_state`; m7.3.15)
 

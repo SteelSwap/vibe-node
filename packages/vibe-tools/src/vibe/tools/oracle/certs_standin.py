@@ -35,7 +35,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.binary.encoder import Encoder, encode_map
 from vibe.cardano.ledger.core.base_types import Network
 from vibe.cardano.ledger.eras.conway.rules.cert import DelegFailure, GovCertFailure, PoolFailure
 from vibe.cardano.ledger.eras.conway.rules.certs import CertEvent, CertFailure
@@ -336,7 +336,7 @@ def _unwrap(e: CertEvent) -> Any:
     return inner.event if isinstance(inner, PoolEvent) else inner
 
 
-def enc_ledger_failure(e: Enc, f: Any) -> None:
+def enc_ledger_failure(e: Encoder, f: Any) -> None:
     """One ``ConwayLedgerPredFailure`` (Ledger.hs:236-255) of those above: ``[2, certs
     failure]``, ``[3, gov failure]`` or ``[7, text]``, ``[4, [key hash, ...]]``,
     ``[8, {account: coin}]``, ``[9, {account: [supplied, expected]}]``.
@@ -349,27 +349,31 @@ def enc_ledger_failure(e: Enc, f: Any) -> None:
 
     match f:
         case ConwayCertsFailure(x):
-            e.list_len(2), e.word(2)
+            e.encode_list_len(2), e.encode_word(2)
             enc_conway_certs_pred_failure(e, x)
         case ConwayGovFailure() | ConwayMempoolFailure():
             enc_ledger_gov_failure(e, f)
         case ConwayWdrlNotDelegatedToDRep(khs):
-            e.list_len(2), e.word(4), e.list_len(len(khs))
+            e.encode_list_len(2), e.encode_word(4), e.encode_list_len(len(khs))
             for k in khs:
-                e.bytes_(k)
+                e.encode_bytes(k)
         case ConwayWithdrawalsMissingAccounts(w):
-            e.list_len(2), e.word(8)
-            e.map_(
-                w, enc_account_address, lambda e, c: enc_coin(e, Coin(c)), key=account_address_key
+            e.encode_list_len(2), e.encode_word(8)
+            encode_map(
+                e,
+                enc_account_address,
+                lambda e, c: enc_coin(e, Coin(c)),
+                w,
+                key=account_address_key,
             )
         case ConwayIncompleteWithdrawals(w):
 
-            def mismatch(e: Enc, m: Any) -> None:  # ``Rec Mismatch``: [supplied, expected]
-                e.list_len(2)
+            def mismatch(e: Encoder, m: Any) -> None:  # ``Rec Mismatch``: [supplied, expected]
+                e.encode_list_len(2)
                 enc_coin(e, m.supplied)
                 enc_coin(e, m.expected)
 
-            e.list_len(2), e.word(9)
-            e.map_(w, enc_account_address, mismatch, key=account_address_key)
+            e.encode_list_len(2), e.encode_word(9)
+            encode_map(e, enc_account_address, mismatch, w, key=account_address_key)
         case _:
             raise TypeError(f"not a stand-in LEDGER failure: {f!r}")

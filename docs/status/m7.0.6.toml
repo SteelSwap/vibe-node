@@ -2,8 +2,8 @@ module = "m7.0.6"
 vnode = "VNODE-456"
 pr = 180
 state = "verified"
-closes = ["EVID-7"]
-summary = "Devnet of two Haskell cardano-node 11.2.4 block producers generated at bring-up by cardano-testnet create-env, with conway, conway-experimental and testnet-default profiles, the devnet lock (infra/devnet/devnet-run), a Haskell-answered smoke check, and the live N2N tests moved onto a Devnet fixture."
+closes = ["EVID-7", "RUN-18"]
+summary = "Devnet of two Haskell cardano-node 11.2.4 block producers generated at bring-up by cardano-testnet create-env, with conway, conway-experimental and testnet-default profiles, the devnet lock (infra/devnet/devnet-run), a Haskell-answered smoke check, and the live N2N tests moved onto a Devnet fixture. Closes RUN-18 (the devnet pinned cardano-node 10.4.1 and vibe ignored config and topology): the hand-written 10.4.1 devnet and its config/ are gone, both Haskell nodes run 11.2.4 from the pinned toolbox image, and vibe-node joins from the same generated configuration.yaml and per-node topology.json (--config, --topology in infra/devnet/docker-compose.yml), read by M7.2.9 and M7.2.10's loader (RUN-12)."
 
 [[evidence]]
 label = "Devnet smoke on conway, conway-experimental and testnet-default; lock tests; 11 devnet N2N tests (PR #180)"

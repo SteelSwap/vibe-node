@@ -186,6 +186,7 @@ def enc_cert(e: Any, c: Any) -> None:
     the DELEG tags 7, 8, 9 and the GOVCERT tags 14-18 (cddl ``certificate``,
     eras/conway/impl/cddl-files/conway.cddl).
     """
+    from vibe.cardano.binary.encoder import encode_null_maybe
     from vibe.cardano.ledger.core.coin import Coin
     from vibe.cardano.ledger.core.state_codec import (
         enc_anchor,
@@ -206,22 +207,37 @@ def enc_cert(e: Any, c: Any) -> None:
 
     match c:
         case ConwayRegCert(cr, dep) if dep is not None:
-            e.list_len(3), e.word(7), enc_credential(e, cr), enc_coin(e, Coin(dep))
+            e.encode_list_len(3), e.encode_word(7), enc_credential(e, cr), enc_coin(e, Coin(dep))
         case ConwayUnRegCert(cr, dep) if dep is not None:
-            e.list_len(3), e.word(8), enc_credential(e, cr), enc_coin(e, Coin(dep))
+            e.encode_list_len(3), e.encode_word(8), enc_credential(e, cr), enc_coin(e, Coin(dep))
         case ConwayDelegCert(cr, d):
-            e.list_len(3), e.word(9), enc_credential(e, cr), enc_drep(e, d.drep)
+            e.encode_list_len(3), e.encode_word(9), enc_credential(e, cr), enc_drep(e, d.drep)
         case ConwayAuthCommitteeHotKey(cold, hot):
-            e.list_len(3), e.word(14), enc_credential(e, cold), enc_credential(e, hot)
+            (
+                e.encode_list_len(3),
+                e.encode_word(14),
+                enc_credential(e, cold),
+                enc_credential(e, hot),
+            )
         case ConwayResignCommitteeColdKey(cold, a):
-            e.list_len(3), e.word(15), enc_credential(e, cold), e.null_maybe(a, enc_anchor)
+            (
+                e.encode_list_len(3),
+                e.encode_word(15),
+                enc_credential(e, cold),
+                encode_null_maybe(e, enc_anchor, a),
+            )
         case ConwayRegDRep(cr, dep, a):
-            e.list_len(4), e.word(16), enc_credential(e, cr), enc_coin(e, Coin(dep))
-            e.null_maybe(a, enc_anchor)
+            e.encode_list_len(4), e.encode_word(16), enc_credential(e, cr), enc_coin(e, Coin(dep))
+            encode_null_maybe(e, enc_anchor, a)
         case ConwayUnRegDRep(cr, dep):
-            e.list_len(3), e.word(17), enc_credential(e, cr), enc_coin(e, Coin(dep))
+            e.encode_list_len(3), e.encode_word(17), enc_credential(e, cr), enc_coin(e, Coin(dep))
         case ConwayUpdateDRep(cr, a):
-            e.list_len(3), e.word(18), enc_credential(e, cr), e.null_maybe(a, enc_anchor)
+            (
+                e.encode_list_len(3),
+                e.encode_word(18),
+                enc_credential(e, cr),
+                encode_null_maybe(e, enc_anchor, a),
+            )
         case _:
             raise TypeError(c)
 
@@ -273,7 +289,8 @@ def tx_body(case: dict[str, Any], pv: int) -> bytes:
     spending the funding output (Conway TxBody.hs:600-616; the certificates and the
     proposals are ``OSet``: tag 258 then the list; the withdrawals a map in ``Map`` order).
     """
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
     from vibe.cardano.ledger.core.address import serialise_account_address
     from vibe.cardano.ledger.eras.conway.governance import _wire
     from vibe.cardano.ledger.eras.conway.governance._wire import account_address_key
@@ -284,42 +301,56 @@ def tx_body(case: dict[str, Any], pv: int) -> bytes:
     deposits, refunds = balance(case)
     change = FUNDS - FEE - deposits + refunds + sum(wd.values())
     n = 3 + sum(map(bool, (certs, wd, vps.procedures, props)))
-    b = Enc(11)
-    b.map_len(n)
-    b.word(0), b.tag(258), b.list_len(1), b.list_len(2), b.bytes_(FUND_TXID), b.word(0)
-    b.word(1), b.list_len(1), b.list_len(2), b.bytes_(pay_address()), b.word(change)
-    b.word(2), b.word(FEE)
+    b = Encoder(Version(11))
+    b.encode_map_len(n)
+    (
+        b.encode_word(0),
+        b.encode_tag(258),
+        b.encode_list_len(1),
+        b.encode_list_len(2),
+        b.encode_bytes(FUND_TXID),
+        b.encode_word(0),
+    )
+    (
+        b.encode_word(1),
+        b.encode_list_len(1),
+        b.encode_list_len(2),
+        b.encode_bytes(pay_address()),
+        b.encode_word(change),
+    )
+    b.encode_word(2), b.encode_word(FEE)
     if certs:
-        b.word(4), b.tag(258), b.list_len(len(certs))
+        b.encode_word(4), b.encode_tag(258), b.encode_list_len(len(certs))
         for c in certs:
             enc_cert(b, c)
     if wd:
-        b.word(5), b.map_len(len(wd))
+        b.encode_word(5), b.encode_map_len(len(wd))
         for a in sorted(wd, key=account_address_key):
-            b.bytes_(serialise_account_address(a)), b.word(wd[a])
+            b.encode_bytes(serialise_account_address(a)), b.encode_word(wd[a])
     if vps.procedures:
-        b.word(19), b.raw(_wire.enc_voting_procedures(vps))
+        b.encode_word(19), b.encode_pre_encoded(_wire.enc_voting_procedures(vps))
     if props:
-        b.word(20), b.tag(258), b.list_len(len(props))
+        b.encode_word(20), b.encode_tag(258), b.encode_list_len(len(props))
         for p in props:
-            b.raw(_wire.enc_proposal_procedure(p))
+            b.encode_pre_encoded(_wire.enc_proposal_procedure(p))
     return b.result()
 
 
 def build_tx(case: dict[str, Any], pv: int) -> bytes:
     """``[body, {0: vkey witnesses}, true, null]``."""
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
 
     body = tx_body(case, pv)
     txid = hashlib.blake2b(body, digest_size=32).digest()
     names = signers(case)
-    t = Enc(11)
-    t.list_len(4)
-    t.raw(body)
-    t.map_len(1), t.word(0), t.tag(258), t.list_len(len(names))
+    t = Encoder(Version(11))
+    t.encode_list_len(4)
+    t.encode_pre_encoded(body)
+    t.encode_map_len(1), t.encode_word(0), t.encode_tag(258), t.encode_list_len(len(names))
     for n in names:
-        t.list_len(2), t.bytes_(vkey(n)), t.bytes_(sign(n, txid))
-    t.bool_(True), t.null()
+        t.encode_list_len(2), t.encode_bytes(vkey(n)), t.encode_bytes(sign(n, txid))
+    t.encode_bool(True), t.encode_null()
     return t.result()
 
 

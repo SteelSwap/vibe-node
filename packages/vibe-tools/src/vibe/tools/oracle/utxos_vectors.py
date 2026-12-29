@@ -101,17 +101,30 @@ def _drep_certs(specs: Sequence[Sequence[Any]], drep_deposit: int) -> list[bytes
     """``RegDRepTxCert`` ``[16, cred, deposit, null]`` (the parameter's deposit) and
     ``UnRegDRepTxCert`` ``[17, cred, refund]`` (Conway ``EncCBOR ConwayTxCert``).
     """
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
 
     out = []
     for s in specs:
-        e = Enc(11)
+        e = Encoder(Version(11))
         if s[0] == "regdrep":
-            e.list_len(4), e.word(16), e.list_len(2), e.word(0), e.bytes_(bytes(dp.kh(s[1])))
-            e.word(drep_deposit), e.null()
+            (
+                e.encode_list_len(4),
+                e.encode_word(16),
+                e.encode_list_len(2),
+                e.encode_word(0),
+                e.encode_bytes(bytes(dp.kh(s[1]))),
+            )
+            e.encode_word(drep_deposit), e.encode_null()
         elif s[0] == "unregdrep":
-            e.list_len(3), e.word(17), e.list_len(2), e.word(0), e.bytes_(bytes(dp.kh(s[1])))
-            e.word(s[2])
+            (
+                e.encode_list_len(3),
+                e.encode_word(17),
+                e.encode_list_len(2),
+                e.encode_word(0),
+                e.encode_bytes(bytes(dp.kh(s[1]))),
+            )
+            e.encode_word(s[2])
         else:
             raise ValueError(s)
         out.append(e.result())
@@ -120,22 +133,30 @@ def _drep_certs(specs: Sequence[Sequence[Any]], drep_deposit: int) -> list[bytes
 
 def _proposal(deposit: int) -> bytes:
     """An ``InfoAction`` proposal returning to ``s1``'s account (``[dep, acct, [6], anchor]``)."""
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
 
-    e = Enc(11)
-    e.list_len(4), e.word(deposit), e.bytes_(reward_account("s1"))
-    e.list_len(1), e.word(6)
-    e.list_len(2), e.text(ANCHOR_URL), e.bytes_(b"\x00" * 32)
+    e = Encoder(Version(11))
+    e.encode_list_len(4), e.encode_word(deposit), e.encode_bytes(reward_account("s1"))
+    e.encode_list_len(1), e.encode_word(6)
+    e.encode_list_len(2), e.encode_string(ANCHOR_URL), e.encode_bytes(b"\x00" * 32)
     return e.result()
 
 
 def _redeemers() -> bytes:
     """``{[1, 0]: [0, [mem, steps]]}``: the mint redeemer of policy index 0 (map format)."""
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
 
-    e = Enc(11)
-    e.map_len(1), e.list_len(2), e.word(1), e.word(0)
-    e.list_len(2), e.word(0), e.list_len(2), e.word(SCRIPT_EX_UNITS[0]), e.word(SCRIPT_EX_UNITS[1])
+    e = Encoder(Version(11))
+    e.encode_map_len(1), e.encode_list_len(2), e.encode_word(1), e.encode_word(0)
+    (
+        e.encode_list_len(2),
+        e.encode_word(0),
+        e.encode_list_len(2),
+        e.encode_word(SCRIPT_EX_UNITS[0]),
+        e.encode_word(SCRIPT_EX_UNITS[1]),
+    )
     return e.result()
 
 
@@ -160,7 +181,8 @@ def build_tx(case: dict[str, Any], cs: Any, pp: Any) -> bytes:
     ``collateral`` (indices of ``FUND_TXID`` outputs), ``collateral_return`` and
     ``total_collateral`` (coins or ``None``), ``is_valid``.
     """
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
 
     specs = case.get("certs", [])
     drep_specs = case.get("drep_certs", [])
@@ -192,52 +214,74 @@ def build_tx(case: dict[str, Any], cs: Any, pp: Any) -> bytes:
     redeemers = _redeemers() if script else None
 
     fields: list[tuple[int, Any]] = []
-    b = Enc(11)
+    b = Encoder(Version(11))
 
     def put(key: int, enc: Any) -> None:
         fields.append((key, enc))
 
-    def out(e: Enc, coin: int, token: bool, stake: str | None = None) -> None:
-        e.list_len(2), e.bytes_(dp.pay_address() if stake is None else base_address(stake))
+    def out(e: Encoder, coin: int, token: bool, stake: str | None = None) -> None:
+        (
+            e.encode_list_len(2),
+            e.encode_bytes(dp.pay_address() if stake is None else base_address(stake)),
+        )
         if token:
-            e.list_len(2), e.word(coin), e.map_len(1), e.bytes_(policy)
-            e.map_len(1), e.bytes_(ASSET), e.word(1)
+            e.encode_list_len(2), e.encode_word(coin), e.encode_map_len(1), e.encode_bytes(policy)
+            e.encode_map_len(1), e.encode_bytes(ASSET), e.encode_word(1)
         else:
-            e.word(coin)
+            e.encode_word(coin)
 
     ins = [0, *extra_inputs]
     put(
         0,
         lambda e: (
-            e.tag(258),
-            e.list_len(len(ins)),
-            *[(e.list_len(2), e.bytes_(dp.FUND_TXID), e.word(ix)) for ix in ins],
+            e.encode_tag(258),
+            e.encode_list_len(len(ins)),
+            *[
+                (e.encode_list_len(2), e.encode_bytes(dp.FUND_TXID), e.encode_word(ix))
+                for ix in ins
+            ],
         ),
     )
     put(
         1,
         lambda e: (
-            e.list_len(2),
+            e.encode_list_len(2),
             out(e, change, False),
             out(e, OUT_COIN, script, case.get("out_stake")),
         ),
     )
-    put(2, lambda e: e.word(fee))
+    put(2, lambda e: e.encode_word(fee))
     if certs:
-        put(4, lambda e: (e.tag(258), e.list_len(len(certs)), *[e.raw(c) for c in certs]))
+        put(
+            4,
+            lambda e: (
+                e.encode_tag(258),
+                e.encode_list_len(len(certs)),
+                *[e.encode_pre_encoded(c) for c in certs],
+            ),
+        )
     if script:
         put(
             9,
-            lambda e: (e.map_len(1), e.bytes_(policy), e.map_len(1), e.bytes_(ASSET), e.word(1)),
+            lambda e: (
+                e.encode_map_len(1),
+                e.encode_bytes(policy),
+                e.encode_map_len(1),
+                e.encode_bytes(ASSET),
+                e.encode_word(1),
+            ),
         )
-        put(11, lambda e: e.bytes_(_script_data_hash(pp, redeemers)))
+        put(11, lambda e: e.encode_bytes(_script_data_hash(pp, redeemers)))
         coll = case["collateral"]
         put(
             13,
             lambda e: (
-                e.tag(258),
-                e.list_len(len(coll)),
-                *[(e.list_len(2), e.bytes_(dp.FUND_TXID), e.word(ix)) for ix in coll],
+                e.encode_tag(258),
+                e.encode_list_len(len(coll)),
+                *[
+                    (e.encode_list_len(2), e.encode_bytes(dp.FUND_TXID), e.encode_word(ix))
+                    for ix in coll
+                ],
             ),
         )
         if case.get("collateral_return") is not None:
@@ -246,15 +290,22 @@ def build_tx(case: dict[str, Any], cs: Any, pp: Any) -> bytes:
                 lambda e: out(e, case["collateral_return"], False, case.get("coll_return_stake")),
             )
         if case.get("total_collateral") is not None:
-            put(17, lambda e: e.word(case["total_collateral"]))
+            put(17, lambda e: e.encode_word(case["total_collateral"]))
     if n_props:
         prop = _proposal(gov_dep)
-        put(20, lambda e: (e.tag(258), e.list_len(n_props), *[e.raw(prop)] * n_props))
+        put(
+            20,
+            lambda e: (
+                e.encode_tag(258),
+                e.encode_list_len(n_props),
+                *[e.encode_pre_encoded(prop)] * n_props,
+            ),
+        )
     if donation:
-        put(22, lambda e: e.word(donation))
-    b.map_len(len(fields))
+        put(22, lambda e: e.encode_word(donation))
+    b.encode_map_len(len(fields))
     for k, enc in fields:
-        b.word(k)
+        b.encode_word(k)
         enc(b)
     body = b.result()
     txid = hashlib.blake2b(body, digest_size=32).digest()
@@ -262,18 +313,18 @@ def build_tx(case: dict[str, Any], cs: Any, pp: Any) -> bytes:
         {"pay", *dp.signers(specs), *(s[1] for s in drep_specs)},
         key=lambda n: bytes(dp.kh(n)),
     )
-    t = Enc(11)
-    t.list_len(4)
-    t.raw(body)
-    t.map_len(3 if script else 1)
-    t.word(0), t.tag(258), t.list_len(len(names))
+    t = Encoder(Version(11))
+    t.encode_list_len(4)
+    t.encode_pre_encoded(body)
+    t.encode_map_len(3 if script else 1)
+    t.encode_word(0), t.encode_tag(258), t.encode_list_len(len(names))
     for n in names:
-        t.list_len(2), t.bytes_(dp.vkey(n)), t.bytes_(dsign_sign(n, txid))
+        t.encode_list_len(2), t.encode_bytes(dp.vkey(n)), t.encode_bytes(dsign_sign(n, txid))
     if script:
         assert redeemers is not None
-        t.word(5), t.raw(redeemers)
-        t.word(7), t.tag(258), t.list_len(1), t.bytes_(FAILING_V3)
-    t.bool_(case.get("is_valid", True)), t.null()
+        t.encode_word(5), t.encode_pre_encoded(redeemers)
+        t.encode_word(7), t.encode_tag(258), t.encode_list_len(1), t.encode_bytes(FAILING_V3)
+    t.encode_bool(case.get("is_valid", True)), t.encode_null()
     return t.result()
 
 

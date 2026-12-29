@@ -22,8 +22,9 @@ vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway.hs:59-62:
 ``Block`` of a Conway block (``vibe.cardano.ledger.eras.block``, a Praos header and
 an ``AlonzoBlockBody``). BBODY is m7.4.22's
 (``vibe.cardano.ledger.eras.conway.rules.bbody``) over M7.4.21's Conway LEDGERS
-(``conway_ledgers()``, its default since m7.4.25). TICK is m7.4.24's (``apply_tick``, ``apply_tick_no_events``:
-TICK under the caller's event policy, Validation.hs:55-86 and :186-193).
+(``conway_ledgers()``, its default since m7.4.25). TICK is m7.4.24's (``apply_tick``, ``apply_tick_no_events``;
+Haskell's ``applyTick`` and ``applyTickNoEvents`` run TICK under the caller's
+event policy, Validation.hs:55-86 and :186-193).
 
 ``BlockTransitionError`` has no CBOR codec in 11.2.4 (``ShelleyLedgerError`` is
 not serialised; ``ExtValidationError`` has ``Show`` only), so none is offered here.

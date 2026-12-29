@@ -311,7 +311,8 @@ class Rule(Protocol):
         """``cond ?!: onFail`` where ``cond`` is the ``Left`` value or ``None`` for ``Right ()``.
 
         ``cond`` may be a thunk: like Haskell's lazy ``Either``, it is forced only when the
-        predicate runs (never under ``ValidateNone``, Extended.hs:715-717).
+        predicate runs (never under ``ValidateNone``: the ``Predicate`` equation of
+        ``runClause``, Extended.hs:715-717).
         """
         ...
 

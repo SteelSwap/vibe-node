@@ -18,10 +18,13 @@ them).
 library ``MEMPOOL`` (:class:`~vibe.tools.conformance.tx_corpus.CorpusLibrarySink`,
 ``applyTxWithFullValidation``, Shelley/API/Mempool.hs:406-413) over one shard of
 250 cases must give Haskell's stage, TxId and error bytes. The cases of
-:data:`~vibe.tools.conformance.tx_corpus.PHASE2_KINDS` provide a Plutus script;
-collecting and evaluating it is m7.4.9b's (LTX-12), so they are judged apart in
-``test_phase2_kinds_wait_on_m7_4_9b[pv<N>-<kind>]``, strict xfails in
-tests/conformance/divergences/ledger-tx.toml. ``test_vibe_reapply_matches_haskell``
+:data:`~vibe.tools.conformance.tx_corpus.PHASE2_KINDS` provide a Plutus script,
+collected and evaluated by m7.4.9b's UTXOS phase 2 (LTX-12); they are judged apart,
+one kind at a time, in ``test_phase2_kinds_wait_on_m7_4_9b[pv<N>-<kind>]``. All 15
+kinds agree on Haskell's verdict; 14 agree byte for byte and ``plutus_extra_redeemer``
+is a strict xfail in tests/conformance/divergences/ledger-tx.toml until M7.8.10 ports
+its context-error encoder; ``test_plutus_extra_redeemer_is_haskells_but_the_payload``
+checks its verdict, TxId and every other byte meanwhile. ``test_vibe_reapply_matches_haskell``
 checks ``reapplyValidatedTx`` and ``reapplyTx`` (Mempool.hs:420-474) against the
 same frozen verdicts.
 """
@@ -32,6 +35,7 @@ import gzip
 import hashlib
 import json
 from collections import Counter
+from collections.abc import Iterator
 
 import pytest
 
@@ -41,12 +45,24 @@ from vibe.tools.oracle.ledger import is_pinned
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 META = json.loads(tx_corpus.META.read_text())
-ROWS = tx_corpus.load_cases()
-SHARDS = tx_corpus.shards(len(ROWS))
+# The cases are read inside the tests (``tx_corpus.load_cases``, cached for the
+# module and released at its end), not at collection, so a worker that never
+# runs this module never holds them. The shard ids come from the meta's count,
+# which test_the_corpus_is_large_enough checks equals the number of cases.
+SHARDS = tx_corpus.shards(META["counts"]["cases"])
 PVS = tx_corpus.PVS
 SHORT = "short_signature"
 
 PHASE2 = tx_corpus.PHASE2_KINDS
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _release_the_frozen_corpus() -> Iterator[None]:
+    """Drop the src loaders' cached cases, verdicts and pre-states when the module ends."""
+    yield
+    tx_corpus.load_cases.cache_clear()
+    tx_corpus.load_verdicts.cache_clear()
+    tx_corpus.load_pre.cache_clear()
 
 
 def test_files_are_what_the_meta_says() -> None:
@@ -75,13 +91,14 @@ def test_files_are_what_the_meta_says() -> None:
 
 def test_the_corpus_is_large_enough() -> None:
     """At least 10,000 transactions, each with a verdict at both protocol versions."""
-    assert len(ROWS) >= 10_000
-    assert [r["n"] for r in ROWS] == list(range(len(ROWS)))
-    assert META["counts"]["cases"] == len(ROWS)
+    rows = tx_corpus.load_cases()
+    assert len(rows) >= 10_000
+    assert [r["n"] for r in rows] == list(range(len(rows)))
+    assert META["counts"]["cases"] == len(rows)
     for pv in PVS:
         vs = tx_corpus.load_verdicts(pv)
-        assert [v["n"] for v in vs] == list(range(len(ROWS))), pv
-    classes = {r["cls"] for r in ROWS if r["family"] == "generated"}
+        assert [v["n"] for v in vs] == list(range(len(rows))), pv
+    classes = {r["cls"] for r in rows if r["family"] == "generated"}
     assert classes >= {
         "inputs",
         "outputs",
@@ -164,6 +181,7 @@ def test_pv10_and_pv11_differ_where_the_rules_say() -> None:
       reads the state before the transaction (Rules/Mempool.hs:126-140), GOV's from it
       the certificate state after CERTS (Rules/Ledger.hs:406-433).
     """
+    rows = tx_corpus.load_cases()
     v10, v11 = tx_corpus.load_verdicts(10), tx_corpus.load_verdicts(11)
 
     def classes(v: dict) -> set[str]:
@@ -196,7 +214,7 @@ def test_pv10_and_pv11_differ_where_the_rules_say() -> None:
         ),
     }
     for kind, (at10, at11) in expect.items():
-        idx = [r["n"] for r in ROWS if r["kind"] == kind]
+        idx = [r["n"] for r in rows if r["kind"] == kind]
         assert idx, kind
         assert all(at10(v10[n]) for n in idx), kind
         assert all(at11(v11[n]) for n in idx), kind
@@ -205,19 +223,21 @@ def test_pv10_and_pv11_differ_where_the_rules_say() -> None:
 @pytest.mark.parametrize("shard", SHARDS[::8])
 def test_generated_cases_regenerate_from_the_seed(shard: int) -> None:
     """Same seed, same bytes (Antithesis determinism): every eighth shard is rebuilt here."""
+    rows = tx_corpus.load_cases()
     ctx = tx_corpus.context()
     lo, hi = shard * tx_corpus.SHARD, (shard + 1) * tx_corpus.SHARD
-    for r in ROWS[lo:hi]:
+    for r in rows[lo:hi]:
         if r["family"] == "generated":
             assert tx_corpus_gen.build_case(r["kind"], r["index"], ctx).hex() == r["cbor"], r["n"]
 
 
 def test_mutation_cases_regenerate_from_the_seed() -> None:
     """The m7.0.9 mutations of the devnet corpus, at this corpus's seed and size."""
+    rows = tx_corpus.load_cases()
     fresh = txdiff.build_cases(
         txdiff.corpus_rows(), seed=tx_corpus_gen.SEED, per_kind=tx_corpus.MUTATION_PER_KIND
     )
-    frozen = [r for r in ROWS if r["family"] == "corpus_mutation"]
+    frozen = [r for r in rows if r["family"] == "corpus_mutation"]
     assert [(f"mut_{c.kind}", c.base_n, c.cbor.hex()) for c in fresh] == [
         (r["kind"], r["base_n"], r["cbor"]) for r in frozen
     ]
@@ -252,13 +272,14 @@ def test_vibe_matches_haskell(pv: int, shard: int) -> None:
     same era-local ``ApplyTxError`` bytes. A case outside :data:`PHASE2` that stops at
     the phase-2 seam raises here and fails the test, so the partition cannot hide one.
     """
+    rows = tx_corpus.load_cases()
     sink = _prepared(pv)
     report = tx_corpus.run_shard(sink, pv, shard, exclude=PHASE2)
     lo, hi = shard * tx_corpus.SHARD, (shard + 1) * tx_corpus.SHARD
     vs = tx_corpus.load_verdicts(pv)[lo:hi]
     want = [
         r["n"]
-        for r, v in zip(ROWS[lo:hi], vs, strict=True)
+        for r, v in zip(rows[lo:hi], vs, strict=True)
         if r["kind"] not in PHASE2 and sink.applies(tx_corpus.frozen_verdict(v))
     ]
     assert [c.n for c, _, _ in report.rows] == want  # some shards hold only PHASE2 kinds
@@ -271,12 +292,13 @@ def test_vibe_matches_haskell(pv: int, shard: int) -> None:
     ids=[f"pv{pv}-{k}" for pv in PVS for k in sorted(PHASE2)],
 )
 def test_phase2_kinds_wait_on_m7_4_9b(pv: int, kind: str) -> None:
-    """The Plutus kinds: Haskell's verdicts once m7.4.9b collects and evaluates scripts.
+    """The Plutus kinds: Haskell's verdicts and bytes with m7.4.9b's collect and evaluate.
 
-    Every case of the kind is judged. A disagreement on a case that does not stop at the
-    seam is a plain failure; a case that stops there (``NotImplementedError("m7.4.9b")``)
-    makes the whole kind the registered strict xfail, and when none stops and all agree
-    the XPASS tells m7.4.9b to delete the entry.
+    Every case of the kind is judged. A disagreement is a plain failure. A case that
+    still stops at the old phase-2 seam (``NotImplementedError("m7.4.9b")``) fails the
+    kind too; a held encoder's ``NotImplementedError`` (another message) is re-raised,
+    which makes the kind its registered strict xfail, and the XPASS tells the encoder's
+    owner to delete the entry.
     """
     sink = _prepared(pv)
     stopped = 0
@@ -294,6 +316,66 @@ def test_phase2_kinds_wait_on_m7_4_9b(pv: int, kind: str) -> None:
     if stopped:
         raise NotImplementedError(f"m7.4.9b: {kind} stops at the phase-2 seam in {stopped} shards")
     assert report is not None
+
+
+@pytest.mark.parametrize("pv", PVS, ids=[f"pv{pv}" for pv in PVS])
+def test_plutus_extra_redeemer_is_haskells_but_the_payload(
+    pv: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``plutus_extra_redeemer`` while its strict xfail waits: Haskell's stage, TxId and
+    every ``ApplyTxError`` byte but the held ``BadTranslation`` payload.
+
+    The held encoder (``encode_conway_context_error``, M7.8.10) is replaced by a sentinel
+    that records each context error vibe builds. Then every byte of vibe's error around
+    the sentinels must be Haskell's, each gap in Haskell's bytes must be one CBOR item,
+    and that item must be the ``EncCBOR`` of the error vibe built:
+    ``BabbageContextError`` is ``[8, e]`` (Conway/TxInfo.hs:252-253), its
+    ``RedeemerPointerPointsToNothing ptr`` is ``[2, ptr]`` (Babbage/TxInfo.hs:304-305) and
+    the ``ConwaySpending (AsIx i)`` pointer is ``[0, i]``. When M7.8.10 ports the
+    encoder, the strict xfail's XPASS takes over and this test goes with the entry.
+    """
+    import io
+
+    import cbor2
+
+    from vibe.cardano.ledger.eras.babbage.tx_info import RedeemerPointerPointsToNothing
+    from vibe.cardano.ledger.eras.conway import tx_info
+
+    sentinel = cbor2.dumps("m7.8.10: held ConwayContextError payload")
+    seen: list[object] = []
+
+    def held(err: object) -> bytes:
+        seen.append(err)
+        return sentinel
+
+    monkeypatch.setattr(tx_info, "encode_conway_context_error", held)
+    sink = _prepared(pv)
+    judged = 0
+    for r, v in tx_corpus.iter_rows(pv):
+        if r["kind"] != "plutus_extra_redeemer":
+            continue
+        h = tx_corpus.frozen_verdict(v)
+        seen.clear()
+        got = sink.judge(r)
+        assert (got.stage, got.txid) == (h.stage, h.txid), r["n"]
+        assert got.err_cbor is not None and h.err_cbor is not None, r["n"]
+        pieces = got.err_cbor.split(sentinel)
+        assert len(pieces) == len(seen) + 1 and seen, r["n"]
+        at = 0
+        for i, err in enumerate(seen):
+            assert h.err_cbor.startswith(pieces[i], at), r["n"]
+            at += len(pieces[i])
+            stream = io.BytesIO(h.err_cbor[at:])
+            payload = cbor2.CBORDecoder(stream).decode()
+            at += stream.tell()
+            assert isinstance(err, tx_info.BabbageContextError), r["n"]
+            assert isinstance(err.error, RedeemerPointerPointsToNothing), r["n"]
+            ptr = err.error.ptr
+            assert ptr.item is None and ptr.index is not None, r["n"]
+            assert payload == [8, [2, [int(ptr.tag), ptr.index]]], r["n"]
+        assert h.err_cbor[at:] == pieces[-1], r["n"]
+        judged += 1
+    assert judged == 20, judged
 
 
 @pytest.mark.parametrize(
@@ -316,12 +398,13 @@ def test_vibe_reapply_matches_haskell(pv: int, shard: int) -> None:
       verdict must be Haskell's frozen ``applyTx`` verdict at that version, error bytes
       included.
     """
+    rows = tx_corpus.load_cases()
     from vibe.cardano.ledger.api import mempool
 
     here, there = _prepared(pv), _prepared(next(p for p in PVS if p != pv))
     v_here, v_there = tx_corpus.load_verdicts(pv), tx_corpus.load_verdicts(there.pv)
     lo, hi = shard * tx_corpus.SHARD, (shard + 1) * tx_corpus.SHARD
-    for r in ROWS[lo:hi]:
+    for r in rows[lo:hi]:
         if r["family"] != "generated" or r["kind"] in PHASE2:
             continue
         if v_here[r["n"]]["stage"] != "accepted":
@@ -350,8 +433,9 @@ def test_the_post_states_are_the_rule_s(pv: int) -> None:
     Per kind the first three cases Haskell accepts, and the end of the threaded devnet
     corpus: none is silently missing, and the state checks below cannot shrink.
     """
+    rows = tx_corpus.load_cases()
     vs = tx_corpus.load_verdicts(pv)
-    want = tx_corpus.post_state_rows(ROWS, lambda n: vs[n]["stage"] == "accepted")
+    want = tx_corpus.post_state_rows(rows, lambda n: vs[n]["stage"] == "accepted")
     assert [v["n"] for v in vs if v.get("post_nes_sha256")] == sorted(want)
     assert len(want) >= 200, len(want)
 
@@ -370,11 +454,12 @@ def test_vibe_post_state_matches_haskell(pv: int, shard: int) -> None:
     (accounts drained, DRep expiries updated, CERTS's changes) and the proposals GOV
     added (Conway Rules/Ledger.hs:376-451).
     """
+    rows = tx_corpus.load_cases()
     sink = _prepared(pv)
     vs = tx_corpus.load_verdicts(pv)
     lo, hi = shard * tx_corpus.SHARD, (shard + 1) * tx_corpus.SHARD
     bad = []
-    for r in ROWS[lo:hi]:
+    for r in rows[lo:hi]:
         want = vs[r["n"]].get("post_nes_sha256")
         if want is None or r["kind"] in PHASE2:
             continue
@@ -391,6 +476,7 @@ def test_vibe_reapply_rethreads_the_devnet_corpus() -> None:
     state. Over the same start state, every transaction Haskell accepts reapplies and the
     two threads end in the same state, at both versions.
     """
+    rows = tx_corpus.load_cases()
     from vibe.cardano.ledger.api import mempool
 
     for pv in PVS:
@@ -399,7 +485,7 @@ def test_vibe_reapply_rethreads_the_devnet_corpus() -> None:
         g, env = sink.globals, sink.env
         applied = reapplied = sink.start
         n = 0
-        for r in ROWS:
+        for r in rows:
             if r["family"] != "corpus" or vs[r["n"]]["stage"] != "accepted":
                 continue
             tx = txdiff._decode_conway_tx(bytes.fromhex(r["cbor"]))
@@ -423,7 +509,7 @@ _SINKS: dict[int, tx_corpus.CorpusLibrarySink] = {}
 def _prepared(pv: int) -> tx_corpus.CorpusLibrarySink:
     if pv not in _SINKS:
         s = tx_corpus.CorpusLibrarySink(pv)
-        s.prepare(ROWS, tx_corpus.load_verdicts(pv))
+        s.prepare(tx_corpus.load_cases(), tx_corpus.load_verdicts(pv))
         _SINKS[pv] = s
     return _SINKS[pv]
 

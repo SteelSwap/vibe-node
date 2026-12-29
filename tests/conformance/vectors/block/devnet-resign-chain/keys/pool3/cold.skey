@@ -1,0 +1,5 @@
+{
+    "type": "StakePoolSigningKey_ed25519",
+    "description": "Stake Pool Operator Signing Key",
+    "cborHex": "58203d13b63b2dffeb4b024049e908275db3e73b457e3f24ff00a83c9c6ff609bb2b"
+}
