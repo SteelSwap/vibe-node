@@ -122,7 +122,7 @@ _PLAIN = Version(0)
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, order=True)
 class PeerAddress:
     """A peer's socket address: Haskell's ``SockAddrInet``/``SockAddrInet6``.
 
@@ -130,11 +130,24 @@ class PeerAddress:
     takes the family from the literal itself, as a ``SockAddr`` carries it.
     The IPv6 flow info and scope id are not on the wire (the decoder sets them
     to 0, Codec.hs:64), so they are not kept.
+
+    It is also the address the node's known-peer set is keyed by (``ntnAddr``
+    is ``SockAddr``), so it is hashable and ordered; build one from a socket
+    address with :meth:`from_socket`, which spells the IP one way.
     """
 
     ip: str
     port: int
     is_ipv6: bool = False
+
+    @classmethod
+    def from_socket(cls, ip: str, port: int) -> PeerAddress:
+        """The address of ``(ip, port)``, the IP in its canonical spelling.
+
+        Raises ``ValueError`` when ``ip`` is not an IP literal.
+        """
+        addr = ipaddress.ip_address(ip.split("%", 1)[0])
+        return cls(str(addr), int(port), addr.version == 6)
 
 
 class _Addressable(TypingProtocol):

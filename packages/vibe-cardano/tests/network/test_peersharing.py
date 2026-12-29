@@ -40,6 +40,10 @@ from vibe.cardano.binary.decoding import DecoderError
 from vibe.cardano.binary.reader import CborReader
 from vibe.cardano.network import peersharing_protocol
 from vibe.cardano.network.mux.api import ExceededTimeLimit
+from vibe.cardano.network.peer_selection.governor.types import (
+    PublicPeerSelectionState,
+    make_public_peer_selection_state_var,
+)
 from vibe.cardano.network.peersharing import (
     PEER_SHARING_BYTE_LIMITS,
     PEER_SHARING_PROTOCOL_ID,
@@ -62,7 +66,9 @@ from vibe.cardano.network.peersharing import (
     peer_sharing_prefix_check,
 )
 from vibe.cardano.network.peersharing_protocol import (
+    PeerSharingAPI,
     PeerSharingProtocolViolation,
+    new_peer_sharing_api,
     run_peer_sharing_client,
     run_peer_sharing_server,
 )
@@ -70,6 +76,7 @@ from vibe.core.protocols import Agency, ProtocolError
 from vibe.core.protocols.cbor_prefix import PrefixDecodeFailure
 from vibe.core.protocols.limits import DecoderFailure, ExceededSizeLimit
 from vibe.core.protocols.runner import ChannelReader
+from vibe.core.stm import atomically
 
 V4 = PeerAddress
 V6 = lambda ip, port: PeerAddress(ip, port, is_ipv6=True)  # noqa: E731
@@ -92,6 +99,14 @@ HASKELL_VECTORS = {
 
 def _norm(peers) -> list:
     return [(ipaddress.ip_address(p.ip), p.port, p.is_ipv6) for p in peers]
+
+
+def _api(peers: list[PeerAddress]) -> PeerSharingAPI:
+    """A ``PeerSharingAPI`` whose public state shares ``peers``."""
+    var = make_public_peer_selection_state_var()
+    public = PublicPeerSelectionState(frozenset(peers))
+    atomically(lambda tx: tx.write(var, public))
+    return new_peer_sharing_api(var, 1)
 
 
 @pytest.mark.parametrize("name", HASKELL_VECTORS)
@@ -370,34 +385,38 @@ async def test_client_server_exchange_and_done() -> None:
         got.append(peers)
         stop.set()
 
-    async def provider(amount: int) -> list[PeerAddress]:
-        return [V4("192.0.2.1", 3001), V6("2001:db8::1", 3002)][:amount]
-
+    peers = [V4("192.0.2.1", 3001), V6("2001:db8::1", 3002)]
     await asyncio.wait_for(
         asyncio.gather(
             run_peer_sharing_client(
                 client_end, on_peers_received=on_peers, request_interval=0, stop_event=stop
             ),
-            run_peer_sharing_server(server_end, peer_provider=provider),
+            run_peer_sharing_server(server_end, _api(peers)),
         ),
         2,
     )
-    assert _norm(got[0]) == _norm([V4("192.0.2.1", 3001), V6("2001:db8::1", 3002)])
-    assert server_end.sent[0].hex() == ("82019f83001a010200c0190bb986011a20010db8000001190bbaff")
+    assert sorted(map(str, _norm(got[0]))) == sorted(map(str, _norm(peers)))
+    # Either order, the Haskell bytes of each address (the "mixed" vectors).
+    assert server_end.sent[0] == encode_share_peers(got[0])
+    assert server_end.sent[0].hex() in (
+        "82019f83001a010200c0190bb986011a20010db8000001190bbaff",
+        "82019f86011a20010db8000001190bba83001a010200c0190bb9ff",
+    )
     assert client_end.sent[-1] == bytes.fromhex("8102")
 
 
-async def test_server_truncates_and_skips_hostnames() -> None:
-    """The server shares SockAddrs only: a hostname entry is skipped, not a crash (NET-16)."""
+async def test_server_answers_at_most_the_requested_amount() -> None:
+    """``computePeerSharingPeers`` caps the reply at ``min 10 amount``, so the
+    client never sees a ``PeerSharingProtocolViolation`` from vibe.
+    """
     client_end, server_end = _pair()
-
-    async def provider(amount: int) -> list[PeerAddress]:
-        return [V4("relay.example", 3001), V4("192.0.2.1", 3001), V4("192.0.2.2", 3001)]
-
-    server = asyncio.create_task(run_peer_sharing_server(server_end, peer_provider=provider))
+    server = asyncio.create_task(
+        run_peer_sharing_server(server_end, _api([V4("192.0.2.1", 3001), V4("192.0.2.2", 3001)]))
+    )
     await client_end.send(encode_share_request(1))
     reply = decode_message(await client_end.recv())
-    assert _norm(reply.peers) == _norm([V4("192.0.2.1", 3001)])
+    assert len(reply.peers) == 1
+    assert _norm(reply.peers)[0] in _norm([V4("192.0.2.1", 3001), V4("192.0.2.2", 3001)])
     await client_end.send(encode_done())
     await asyncio.wait_for(server, 1)
 
@@ -433,24 +452,21 @@ def test_protocol_module_reexports_the_type_names() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _server(server_end: _End, asked: list[int] | None = None) -> asyncio.Task:
-    async def provider(amount: int) -> list[PeerAddress]:
-        if asked is not None:
-            asked.append(amount)
-        return [V4("192.0.2.1", 3001)]
+#: Ten shareable peers: a reply of ``n`` of them shows the request asked for ``n``.
+_TEN = [V4(f"192.0.2.{i}", 3001) for i in range(1, 11)]
 
-    return asyncio.create_task(run_peer_sharing_server(server_end, peer_provider=provider))
+
+def _server(server_end: _End) -> asyncio.Task:
+    return asyncio.create_task(run_peer_sharing_server(server_end, _api(_TEN)))
 
 
 async def test_server_reads_a_request_of_declared_length_one() -> None:
     """``81 00 05`` is MsgShareRequest 5 (FAILS on item framing: ``81 00`` alone)."""
     client_end, server_end = _pair()
-    asked: list[int] = []
-    server = _server(server_end, asked)
+    server = _server(server_end)
     await client_end.send(bytes.fromhex("810005"))
     reply = decode_message(await asyncio.wait_for(client_end.recv(), 1))
-    assert asked == [5]
-    assert _norm(reply.peers) == _norm([V4("192.0.2.1", 3001)])
+    assert len(reply.peers) == 5 and set(reply.peers) <= set(_TEN)
     await client_end.send(encode_done())
     await asyncio.wait_for(server, 1)
 
@@ -467,13 +483,12 @@ async def test_server_reads_done_of_declared_length_zero() -> None:
 async def test_server_reads_request_then_done_from_one_chunk() -> None:
     """``83 00 05 81 02`` in one chunk: reply to MsgShareRequest 5, then MsgDone."""
     client_end, server_end = _pair()
-    asked: list[int] = []
-    server = _server(server_end, asked)
+    server = _server(server_end)
     await client_end.send(bytes.fromhex("8300058102"))
     await asyncio.wait_for(server, 1)
-    assert asked == [5]
     assert len(server_end.sent) == 1
-    assert isinstance(decode_message(server_end.sent[0]), MsgSharePeers)
+    reply = decode_message(server_end.sent[0])
+    assert isinstance(reply, MsgSharePeers) and len(reply.peers) == 5
 
 
 async def _client_receives(reply: bytes, amount: int = 10) -> list[PeerAddress]:
