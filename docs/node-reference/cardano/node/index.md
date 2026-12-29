@@ -18,10 +18,10 @@ sequenceDiagram
     alt no clean: last shutdown unclean
         Main->>Main: TraceLastShutdownUnclean, ChainDbArgs.ensure_validate_all()
     end
-    Main->>Main: open ChainDB and ledger (legacy seam)
+    Main->>Main: open ChainDB (openChainDB: ImmutableDB, VolatileDB, LedgerDB)
     Main->>DB: remove clean (only if it was there)
-    Main->>Reg: with_registry: fork receive, serve, forge as linked threads
-    Note over Reg: the receive thread forks the block processors (ChainDB.addBlockRunner) and the snapshot loop (ChainDB.snapshotRunner) as linked tasks
+    Main->>Reg: with_registry: fork NodeKernel.blockFetchLogic, receive, serve, forge as linked threads
+    Note over Reg: the ChainDB's background threads (addBlockRunner, the copy, snapshotRunner) are linked threads since openChainDB; the receive thread's StaticPeerConnector forks one linked Connection thread per outbound connection, whose runner starts the peer's chain-sync, block-fetch and keep-alive app threads
     Note over Main: blocks until an exception
     Note over Main: from here on signals are dropped (GHC masks this path)
     alt SIGTERM / SIGINT / ordinary thread crash
@@ -46,7 +46,9 @@ sequenceDiagram
 | Full validation after an unclean stop | `ChainDbArgs.ensure_validate_all` | `maybeValidateAll` (Node.hs:516-522), `ensureValidateAll` (ChainDB/Impl/Args.hs:162-175) |
 | Which exceptions are corruption | `exit.to_exit_reason` | `toExitReason` (Node/Exit.hs:96-144) |
 | Threads | `NodeThreads.fork_linked_thread` on a `vibe.core.resource_registry` registry | `forkLinkedThread` in `initNodeKernel` and the diffusion layer |
-| ChainDB runner stand-ins | the block processors and the snapshot loop, forked by the receive thread with `NodeThreads.fork_linked_task`; their catch-alls let a storage failure out (`exit.is_storage_failure`) | `launchBgTasks`: `addBlockRunner`, `snapshotRunner` and the copy runner as `forkLinkedThread`s that catch nothing (ChainDB/Impl/Background.hs:107-143) |
+| ChainDB background threads | `open_chain_db` forks `addBlockRunner`, the copy, GC and `snapshotRunner` as linked threads that catch nothing; blocks reach `addBlockAsync` from each peer's block-fetch client (since M7.7.12c) and from the forge loop | `launchBgTasks`: `addBlockRunner`, `snapshotRunner` and the copy runner as `forkLinkedThread`s that catch nothing (ChainDB/Impl/Background.hs:107-143) |
+| Block-fetch decision | `kernel_fetch.start_block_fetch_logic` over `init_cardano_block_fetch_kernel`: the linked `NodeKernel.blockFetchLogic` thread | `initNodeKernel` forks `blockFetchLogic` (NodeKernel.hs:229-240, 375) |
+| Outbound peers | `static_peers.StaticPeerConnector` on the receive thread: connect, handshake, mux, the duplex responder bundle, then a linked `Connection <id>` thread running `n2n_connection.InitiatorConnection` with `n2n_apps.mk_initiator_apps` | the governor's peer state actions (`withPeerStateActions`, PeerStateActions.hs:592-620) running `mkApps` (Network/NodeToNode.hs:759-793); vibe has no governor ([gap entry](../../../specs/gaps/networking.md#networking-no-peer-selection-governor-connection-manager-or-inbound-governor-static-peers-only)) |
 
 The node ends only by an exception. `SIGTERM` exits with status 0, `SIGINT` with the default `SIGINT` action, and a crashed thread or linked task with status 1 (`ExceptionInLinkedThread`), as a Haskell node does. A storage failure while storing a block, copying blocks to the ImmutableDB, writing a ledger snapshot or storing a forged block is such a crash (VNODE-711): it is no longer logged and skipped ([gap entry](../../../specs/gaps/storage.md#storage-the-legacy-block-processor-catches-every-non-storage-exception)). Whether the `clean` marker is written depends only on whether the exception means database corruption: a `SIGTERM`, a `SIGINT` and an ordinary bug in a thread leave it; a `ChainDbFailure`, an ImmutableDB or VolatileDB `UnexpectedFailure` or a file-system error (other than a full disk or missing permissions) do not. After `kill -9` or a power loss there is no marker either, so the next start validates every ImmutableDB chunk and VolatileDB block.
 
@@ -72,10 +74,11 @@ The checks against cardano-node 11.2.4 itself (the marker bytes it writes, lock 
 
 The main thread owns the registry and only waits. Its linked threads:
 
-- **`vibe-receive`:** outbound peer connections and their muxes (one asyncio loop). Today it also runs the legacy chain-sync and block-fetch clients; from the m7.7.12c cutover each upstream peer's chain-sync, block-fetch and keep-alive clients each get an OS thread and event loop of their own and reach the mux through `LoopChannel` (`node/n2n_apps.py`, decided by Elder 2026-12-26; 3 threads and about 290 KiB peak RSS per peer, measured locally);
+- **`vibe-receive`:** the outbound connector (`node/static_peers.py`) with every outbound connection's TCP connect, handshake and mux (one asyncio loop). Since the M7.7.12c cutover each connection gets a linked `Connection <id>` thread running its `InitiatorConnection`, and each upstream peer's chain-sync, block-fetch and keep-alive clients each get an OS thread and event loop of their own and reach the mux through `LoopChannel` (`node/n2n_apps.py`, decided by Elder 2026-12-26; 3 app threads and about 290 KiB peak RSS per peer, measured locally; M7.7.11b adds tx-submission as a fourth);
+- **`NodeKernel.blockFetchLogic`:** the fetch decision loop over every peer's candidate (`node/kernel_fetch.py`, since M7.7.12c);
 - **`vibe-serve`:** inbound N2N and N2C servers (one asyncio loop);
 - **`vibe-forge`** (block producers): slot-by-slot leadership check and block production;
-- **`vibe-chainsel`:** started by the legacy ChainDB itself, not yet on the registry (the ChainDB cutover moves it);
+- **ChainDB background threads** (`ChainDB.addBlockRunner` and the rest): forked on the registry by `open_chain_db` since the M7.6.9d ChainDB cutover;
 - mempool sync: none yet; the mempool port forks it as a linked watcher.
 
 Shared state (tip, nonce, stake distribution, chain fragment) is accessed via STM TVars. The forge loop uses `atomically()` to read consistent snapshots and detect conflicts.
@@ -164,18 +167,18 @@ The `NodeKernel` and `NodeKernelArgs` records copied field by field from `Ourobo
 
 ### Forge Loop
 
-Slot-by-slot leader check and block forging. Runs as the `vibe-forge` linked thread and wakes on slot boundaries or block arrival.
+Slot-by-slot leader check and block forging. Runs as the `vibe-forge` linked thread and wakes on slot boundaries. Its first gate reads `kernel_fetch.CandidatePeerTip` since M7.7.12c ([FORGE-6](../../../specs/gaps/block_production.md#forging-the-forge-loop-skips-slots-that-haskells-forge-loop-checks)).
 
 ::: vibe.cardano.node.forge_loop
     options:
       show_source: false
       members_order: source
 
-### Peer Manager
+### Static Peers
 
-Outbound N2N peer connections with automatic reconnect and exponential backoff.
+The outbound N2N connector (M7.7.12c; it replaced the legacy `PeerManager`): one connection per configured peer, Haskell's cold-peer retry delays, and each connection's initiator apps run by `InitiatorConnection`.
 
-::: vibe.cardano.node.peer_manager
+::: vibe.cardano.node.static_peers
     options:
       show_source: false
       members_order: source
