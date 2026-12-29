@@ -335,6 +335,20 @@ def _threads(label: str) -> list[threading.Thread]:
     return [t for t in threading.enumerate() if t.name == label]
 
 
+def _ended(threads: list[threading.Thread]) -> list[threading.Thread]:
+    """Those of ``threads`` still alive once each is joined (at most 10 s) (m7.8.11b).
+
+    Cancelling the session returns once the thread has ended in the
+    registry's sense, its resource removed (resource-registry 0.4.0.0
+    ``Control/ResourceRegistry.hs``:1278-1279, 1333-1337); the OS
+    thread runs its last statements just after that, which Haskell cannot
+    observe. So a check that no OS thread is left joins them first.
+    """
+    for t in threads:
+        t.join(10)
+    return [t for t in threads if t.is_alive()]
+
+
 # ===========================================================================
 # T1, T3: the live 11.2.4 sessions, offline
 # ===========================================================================
@@ -789,7 +803,7 @@ def test_closing_while_await_acquire_waits_leaves_no_thread() -> None:
             _wait_for, lambda: len(_threads(consensus_server.AWAIT_ACQUIRE_THREAD_LABEL)) == 1
         )
         await sess.cancel()
-        assert _threads(consensus_server.AWAIT_ACQUIRE_THREAD_LABEL) == []
+        assert _ended(_threads(consensus_server.AWAIT_ACQUIRE_THREAD_LABEL)) == []
 
     with with_registry() as reg:
         asyncio.run(main(reg))

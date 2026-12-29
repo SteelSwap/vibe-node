@@ -42,6 +42,7 @@ from vibe.core.resource_registry import (
     RegistryClosedException,
     ResourceRegistryClosedFromWrongThread,
     ResourceRegistryUsedFromUntrackedThread,
+    Thread,
     Watcher,
     _deferred,
     fork_linked_watcher,
@@ -255,6 +256,54 @@ def test_closing_cancels_threads_before_freeing_resources() -> None:
         registry.fork_thread("worker", worker)
         time.sleep(0.05)
     assert log == ["thread ended", "resource freed"]
+
+
+def test_a_waiter_sees_the_thread_unregistered() -> None:
+    """RR:1077-1084, 1289, 1333-1337: a thread counts as a resource until its ``finally unregisterThread``.
+
+    ``countResources`` counts it while it runs; ``cancelThread``,
+    ``waitThread`` and the vibe-only ``add_done_callback`` (``waitThread``
+    for a waiter that must not block) all see it gone, as Haskell's
+    ``waitThread`` returns only once ``body'`` has unregistered it.
+    """
+    seen: list[tuple[str, int, str]] = []
+    with with_registry() as registry:
+        base = registry.count_resources()
+        key, _ = registry.allocate(lambda _rid: None, lambda _r: None)
+        assert registry.count_resources() == base + 1
+        registry.release(key)
+        assert registry.count_resources() == base
+        started = threading.Event()
+
+        def worker() -> str:
+            started.set()
+            _sleep_forever()
+            return "unreachable"
+
+        def on_done(name: str, thread: Thread[object]) -> Callable[[], None]:
+            def callback() -> None:
+                try:
+                    outcome = repr(thread.wait_thread())  # does not block: it has ended
+                except BaseException as exc:
+                    outcome = type(exc).__name__
+                seen.append((name, registry.count_resources(), outcome))
+
+            return callback
+
+        thread = registry.fork_thread("worker", worker)
+        thread.add_done_callback(on_done("in the thread", thread))
+        started.wait(10)
+        assert registry.count_resources() == base + 1
+        thread.cancel_thread()
+        assert registry.count_resources() == base
+        # The callback runs in the thread just after the end cancel_thread waits for.
+        _wait_for(lambda: len(seen) == 1)
+        assert seen == [("in the thread", base, "AsyncCancelled")]
+        thread.add_done_callback(on_done("at once", thread))
+        assert seen[1:] == [("at once", base, "AsyncCancelled")]
+        done = registry.fork_thread("returns", lambda: 7)
+        assert done.wait_thread() == 7
+        assert registry.count_resources() == base
 
 
 def test_registry_refuses_untracked_threads() -> None:

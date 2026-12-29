@@ -113,6 +113,19 @@ def _bridge_threads() -> list[threading.Thread]:
     return [t for t in threading.enumerate() if t.name == BRIDGE_THREAD_LABEL]
 
 
+def _ended(threads: list[threading.Thread]) -> list[threading.Thread]:
+    """Those of ``threads`` still alive once each is joined (at most 10 s) (m7.8.11b).
+
+    A cancel or a registry close returns once the thread has ended in the
+    registry's sense, its resource removed (RR:1278-1279, 1333-1337); the OS
+    thread runs its last statements just after that, which Haskell cannot
+    observe. So a check that no OS thread is left joins them first.
+    """
+    for t in threads:
+        t.join(10)
+    return [t for t in threads if t.is_alive()]
+
+
 def _fifos_free(mp: MempoolImpl) -> bool:
     env = mp.mp_env
     return (
@@ -297,7 +310,7 @@ class _Replay:
         with pytest.raises(asyncio.CancelledError):
             await task
         # The worker thread was cancelled through the registry and both FIFOs are free.
-        assert _bridge_threads() == []
+        assert _ended(_bridge_threads()) == []
         assert _fifos_free(self.mempool)
         self.blocked_cancelled += 1
 
@@ -469,7 +482,7 @@ def test_reader_waits_for_a_writer_holding_the_state() -> None:
     assert waiting == 1  # the wait ran in a registry thread
     tx = _spend(0)
     assert snap.mempool_tx_ids_after(0) == [(tx.simple_gen_tx_id, 1, m.gen_tx_size(tx))]
-    assert _reader_threads() == []
+    assert _ended(_reader_threads()) == []
 
 
 def test_reader_reads_on_the_loop_when_nothing_holds_the_state(
@@ -504,7 +517,7 @@ def test_cancelling_a_waiting_read_ends_its_thread() -> None:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert _reader_threads() == []
+        assert _ended(_reader_threads()) == []
         atomically(lambda t: put_tmvar(t, var, held))
 
     with with_registry() as reg:
@@ -566,7 +579,7 @@ def test_writer_raises_exn_mempool_timeout_and_stops_the_batch() -> None:
     assert attempts == [_spend(0)]
     assert _ids(mp) == []
     assert _fifos_free(mp)
-    assert _bridge_threads() == []
+    assert _ended(_bridge_threads()) == []
 
 
 def test_cancelled_blocked_add_leaves_both_fifos() -> None:
@@ -595,7 +608,7 @@ def test_cancelled_blocked_add_leaves_both_fifos() -> None:
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
-        assert _bridge_threads() == []
+        assert _ended(_bridge_threads()) == []
         assert _fifos_free(mp)
         assert len(_ids(mp)) == 10
         mp.remove_txs_even_if_valid([_spend(0).simple_gen_tx_id])
@@ -626,7 +639,7 @@ def test_closing_the_registry_cancels_a_blocked_add() -> None:
 
             loop.run_until_complete(blocked())
             assert len(_bridge_threads()) == 1
-        assert _bridge_threads() == []
+        assert _ended(_bridge_threads()) == []
         assert _fifos_free(mp)
         assert len(_ids(mp)) == 10
         with pytest.raises(asyncio.CancelledError):
@@ -663,7 +676,7 @@ def test_closing_the_registry_while_the_loop_runs_ends_only_that_add() -> None:
             await _await(lambda: mp.mp_env.mp_env_add_txs_all_fifo._state.value[0])  # noqa: SLF001
             assert len(_bridge_threads()) == 1
             assert not other.done()
-        assert _bridge_threads() == []
+        assert _ended(_bridge_threads()) == []
         assert _fifos_free(mp)
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, 10)
@@ -677,7 +690,7 @@ def test_closing_the_registry_while_the_loop_runs_ends_only_that_add() -> None:
 class _GatedRegistry:
     """A registry whose forked threads wait at a gate before running the given body.
 
-    A cancel that lands at the gate ends the thread before the bridge's body
+    A cancel that lands at the gate ends the thread before the bridge's action
     runs (the case where ``forkThread``'s thread is cancelled before its
     action starts, RR:1312-1359).
     """
@@ -708,7 +721,7 @@ def test_closing_the_registry_before_the_add_starts_ends_the_coroutine() -> None
             w = get_mempool_writer(mp, INST, gated)  # type: ignore[arg-type]
             task = asyncio.ensure_future(w.mempool_add_txs([_spend(0)]))
             await _await(lambda: len(_bridge_threads()) == 1)
-        assert _bridge_threads() == []
+        assert _ended(_bridge_threads()) == []
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, 10)
         assert task.cancelled()
@@ -749,6 +762,9 @@ def test_a_second_cancel_still_waits_for_the_thread() -> None:
                 def wait_thread(self) -> Any:
                     return inner.wait_thread()
 
+                def add_done_callback(self, callback: Callable[[], None]) -> None:
+                    inner.add_done_callback(callback)
+
             return _T()
 
         def __getattr__(self, name: str) -> Any:
@@ -766,11 +782,55 @@ def test_a_second_cancel_still_waits_for_the_thread() -> None:
         release.set()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert _bridge_threads() == []
+        assert _ended(_bridge_threads()) == []
         assert _fifos_free(mp)
 
     with with_registry() as reg:
         asyncio.run(main(reg))
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_coroutine_gets_the_outcome_only_once_the_thread_is_unregistered(
+    monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """The bridge hands over the outcome as ``waitThread`` would: after ``unregisterThread`` (m7.8.11b).
+
+    ``waitThread = wait . threadAsync`` (RR:1289) returns once the Async's
+    action is over, and the action is ``body'``, whose ``finally
+    unregisterThread`` removes the thread's resource (RR:1333-1337). So a
+    coroutine that has the result counts no resource for the thread
+    (``countResources``, RR:1077-1084). The thread's unregistering is slowed
+    here, so a bridge that handed the outcome over from inside the body
+    would be seen with the thread still counted.
+    """
+    from vibe.core import resource_registry as rr
+
+    label = "test.bridge.ordering"
+    remove = rr._Registry._remove  # noqa: SLF001
+
+    def slow_remove(self: Any, rid: int) -> Any:
+        if threading.current_thread().name == label:  # the thread's own unregisterThread
+            time.sleep(0.2)
+        return remove(self, rid)
+
+    monkeypatch.setattr(rr._Registry, "_remove", slow_remove)  # noqa: SLF001
+
+    def action() -> int:
+        if fails:
+            raise ValueError("the action's own failure")
+        return 42
+
+    async def main(reg: ResourceRegistry) -> int:
+        base = reg.count_resources()
+        try:
+            got = await tx_submission.call_in_registry_thread(reg, label, action)
+        except ValueError:
+            got = -1
+        assert reg.count_resources() == base
+        return got
+
+    with with_registry() as reg:
+        assert asyncio.run(main(reg)) == (-1 if fails else 42)
 
 
 def test_empty_batch_adds_nothing() -> None:
