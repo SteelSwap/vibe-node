@@ -606,6 +606,14 @@ findings = ["BHFC-6", "BHFC-15"]
 labels = []
 
 [[module]]
+id = "m7.3.7c"
+slug = "evid4-refreeze"
+session = "S3b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.3.12"
 slug = "hfc-telescope"
 session = "S3b"
