@@ -147,6 +147,13 @@ class NodeConfig:
             configuration file's ``LedgerDB`` section (``srnSnapshotPolicyArgs``
             of ``ncLedgerDbConfig``, Node.hs:1154-1164); ``None`` keeps the
             LedgerDB's default (``defaultSnapshotPolicyArgs``).
+        ledger_db_backend: vibe-only, the LedgerDB V2 table backend:
+            ``"in-memory"`` (the default; Haskell's ``V2InMemory``,
+            ``selectorToArgs``, cardano-node Configuration/LedgerDB.hs:80-81)
+            or ``"sqlite"`` (the sqlite ledger store under ``<db>/ledger/``,
+            :class:`vibe.cardano.storage.ledger_db.v2.sqlite_handle.SqliteArgs`,
+            vibe's stand-in for ``V2LSM``). No configuration file key sets it
+            yet (``Backend: V2LSM`` is refused at start-up).
     """
 
     network_magic: int
@@ -171,6 +178,7 @@ class NodeConfig:
     topology: NetworkTopology | None = None
     trace_config: Any = None
     snapshot_policy_args: Any = None
+    ledger_db_backend: str = "in-memory"
 
     @property
     def is_block_producer(self) -> bool:

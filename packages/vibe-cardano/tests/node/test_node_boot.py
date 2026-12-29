@@ -263,3 +263,158 @@ def test_three_boots_through_open_chain_db(
     # The legacy boot's files were never read or rewritten.
     for rel, data in planted.items():
         assert (db / rel).read_bytes() == data, rel
+
+
+# ---------------------------------------------------------------------------
+# The whole node: the real threads, a local client, SIGTERM (M7.6.9d step 3)
+# ---------------------------------------------------------------------------
+
+_RESP = 0x8000
+_N2C_V23 = 0x8000 | 23  # NodeToClientV_23 on the wire (Version.hs, nodeToClientVersionCodec)
+_LOCAL_CHAIN_SYNC = 5
+
+
+def _sdu(num: int, payload: bytes) -> bytes:
+    import struct
+
+    return struct.pack(">IHH", 0, num, len(payload)) + payload
+
+
+def _read_message(sock: Any, num: int) -> Any:
+    """One whole CBOR message on mini-protocol ``num`` (its SDUs concatenated until it decodes)."""
+    import struct
+
+    import cbor2
+
+    buf = b""
+    while True:
+        head = b""
+        while len(head) < 8:
+            chunk = sock.recv(8 - len(head))
+            assert chunk, "the node closed the connection"
+            head += chunk
+        _ts, word, n = struct.unpack(">IHH", head)
+        body = b""
+        while len(body) < n:
+            chunk = sock.recv(n - len(body))
+            assert chunk, "the node closed the connection"
+            body += chunk
+        assert word == _RESP | num, f"SDU {word:#06x}"
+        buf += body
+        try:
+            return cbor2.loads(buf)
+        except Exception:  # noqa: BLE001 - a message split across SDUs: read on
+            continue
+
+
+def _local_chain_sync_client(path: str, out: dict[str, Any]) -> None:
+    """``N2C V23``, then local chain-sync from Origin: the initial rollback, then the first block."""
+    import socket
+
+    import cbor2
+
+    from vibe.cardano.network.block import ORIGIN
+    from vibe.cardano.network.chainsync import encode_find_intersect, encode_request_next
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(10)
+        s.connect(path)
+        s.sendall(_sdu(0, cbor2.dumps([0, {_N2C_V23: [MAGIC, False]}])))
+        out["handshake"] = _read_message(s, 0)
+        s.sendall(_sdu(_LOCAL_CHAIN_SYNC, encode_find_intersect([ORIGIN])))
+        out["intersect"] = _read_message(s, _LOCAL_CHAIN_SYNC)
+        s.sendall(_sdu(_LOCAL_CHAIN_SYNC, encode_request_next()))
+        out["first"] = _read_message(s, _LOCAL_CHAIN_SYNC)
+        s.sendall(_sdu(_LOCAL_CHAIN_SYNC, encode_request_next()))
+        out["second"] = _read_message(s, _LOCAL_CHAIN_SYNC)
+
+
+@pytest.mark.parametrize("backend", ["in-memory", "sqlite"])
+def test_the_whole_node_serves_a_local_client_and_stops_cleanly_on_sigterm(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    backend: str,
+) -> None:
+    """The real ``start_threads`` (receive, serve; no peers, no forging), a client, then ``SIGTERM``.
+
+    The serve thread's N2C listener answers a local chain-sync client over
+    the ported ChainDB (``aChainSyncServer``, NodeToClient.hs:438-453): the
+    intersection at Origin, the follower's initial ``MsgRollBackward``, then
+    the first block under ``tag 24``. ``SIGTERM`` then ends the node with
+    status 0, the ``clean`` marker written, and no task left pending in any
+    thread's loop (no ``Task was destroyed but it is pending!``). Run with
+    each LedgerDB backend ``NodeConfig.ledger_db_backend`` selects; the sqlite
+    one leaves its store under ``<db>/ledger/``.
+    """
+    import dataclasses
+    import gc
+    import logging
+    import socket
+    import tempfile
+
+    import cbor2
+
+    caplog.set_level(logging.ERROR, logger="asyncio")
+    db, _planted = _database(tmp_path)
+    short = Path(tempfile.mkdtemp(prefix="vn-boot-"))
+    try:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        cfg = dataclasses.replace(
+            _config(db),
+            host="127.0.0.1",
+            port=port,
+            socket_path=str(short / "node.socket"),
+            ledger_db_backend=backend,
+        )
+        seen: dict[str, Any] = {}
+        failures: list[BaseException] = []
+
+        def start_threads(config: NodeConfig, chain_db: Any, threads: Any) -> None:
+            node_run._start_node_threads(config, chain_db, threads)
+
+            def client() -> None:
+                try:
+                    for _ in range(500):
+                        if (short / "node.socket").exists():
+                            break
+                        threading.Event().wait(0.02)
+                    _local_chain_sync_client(str(short / "node.socket"), seen)
+                except BaseException as e:  # noqa: BLE001 - reported by the test below
+                    failures.append(e)
+                finally:
+                    _thread.interrupt_main(signal.SIGTERM)
+
+            threading.Thread(target=client, name="test-n2c-client", daemon=True).start()
+
+        previous = signal.getsignal(signal.SIGTERM)
+        node_run.install_sig_term_handler()
+        monkeypatch.setattr(node_run._SHUTDOWN_MASK, "masked", False)
+        try:
+            with pytest.raises(SystemExit) as info:
+                node_run.run_with(
+                    db,
+                    MAGIC,
+                    lambda reg, clean: node_run._open_node(
+                        cfg, reg, clean, start_threads=start_threads
+                    ),
+                )
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+        assert not failures, failures
+        assert info.value.code == 0
+        assert (db / "clean").exists()
+        assert (db / "ledger" / "ledger-state-maps.sqlite").exists() == (backend == "sqlite")
+        assert seen["handshake"][:2] == [1, _N2C_V23]
+        msg_intersect_found, point, tip = seen["intersect"]
+        assert msg_intersect_found == 5 and point == []
+        assert tip[0][0] == 1812  # the ImmutableDB tip of the frozen chain
+        assert seen["first"][0] == 3 and seen["first"][1] == []  # MsgRollBackward Origin
+        assert seen["second"][0] == 2  # MsgRollForward of the first block
+        assert isinstance(seen["second"][1], cbor2.CBORTag) and seen["second"][1].tag == 24
+        gc.collect()
+        assert not [r for r in caplog.records if "Task was destroyed" in r.getMessage()]
+    finally:
+        shutil.rmtree(short, ignore_errors=True)

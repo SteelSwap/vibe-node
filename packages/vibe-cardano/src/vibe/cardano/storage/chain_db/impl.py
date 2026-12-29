@@ -47,6 +47,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 from vibe.cardano.consensus.block.real_point import RealPoint
@@ -90,6 +91,7 @@ from vibe.cardano.storage.chain_db.types import (
     get_env,
     get_env_stm,
 )
+from vibe.cardano.storage.fs.api import FsError, mk_fs_path
 from vibe.cardano.storage.immutable_db.api import tip_to_point
 from vibe.cardano.storage.immutable_db.chunks import FIRST_CHUNK_NO, chunk_index_of_slot
 from vibe.cardano.storage.immutable_db.impl import open_db as open_immutable_db
@@ -142,6 +144,23 @@ def _run_to_completion[R](coro: Coroutine[Any, Any, R]) -> R:
         return stop.value  # type: ignore[no-any-return]
     coro.close()
     raise AssertionError("initialChainSelection suspended; it enacts no punishment")
+
+
+def _ledger_dir(has_fs: Any) -> Path | None:
+    """The LedgerDB's directory on disk, for a backend that keeps a store there; ``None`` off disk.
+
+    Haskell's ``mkResources`` gets the LedgerDB's ``SomeHasFS`` (``lgrHasFS args``,
+    ``Ouroboros/Consensus/Storage/LedgerDB.hs:90-95``); vibe's backends take a directory
+    (:meth:`~vibe.cardano.storage.ledger_db.v2.backend.BackendArgs.mk_resources`),
+    so the ChainDB passes the file path the LedgerDB's file system is
+    mounted at, and ``None`` for a simulated file system, where only the
+    in-memory backend runs (gap entry, storage: "a backend gets the
+    LedgerDB's directory, not its file system").
+    """
+    try:
+        return Path(has_fs.unsafe_to_file_path(mk_fs_path([])))
+    except FsError, AttributeError:
+        return None
 
 
 def open_db_internal(
@@ -200,6 +219,7 @@ def open_db_internal(
         False if isinstance(immutable_db_tip, Origin) else immutable_db_tip.is_ebb,
         lambda rp: Query.get_any_known_block(immutable_db, volatile_db, rp),
         ledger_db_get_volatile_suffix,
+        ledger_dir=_ledger_dir(args.lgr_db_args.lgr_has_fs),
     )
     try:
         trace_open(OpenedLgrDB())

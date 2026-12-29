@@ -811,6 +811,7 @@ def _open_node(
         mk_has_fs,
         cardano_storage_config(params),
         snapshot_delay_rng=snapshot_delay_rng,
+        flavor_args=_ledger_db_backend_args(config.ledger_db_backend),
         def_args=defaults,
         customise=lambda args: delay_snapshots(maybe_validate(args)),
     )
@@ -821,6 +822,25 @@ def _open_node(
         start(config, chain_db, threads)
 
     return chain_db, start_node
+
+
+def _ledger_db_backend_args(name: str) -> Any:
+    """The LedgerDB backend arguments ``NodeConfig.ledger_db_backend`` names.
+
+    ``"in-memory"`` gives ``None``, so ``open_chain_db`` uses its default,
+    V2 in memory with the Cardano table upgrade (``selectorToArgs
+    V2InMemory = InMemory.mkInMemoryArgs``, cardano-node
+    Configuration/LedgerDB.hs:80-81); ``"sqlite"`` the sqlite ledger store
+    backend under ``<db>/ledger/`` (vibe's on-disk backend in ``V2LSM``'s
+    place, :class:`~vibe.cardano.storage.ledger_db.v2.sqlite_handle.SqliteArgs`).
+    """
+    if name == "in-memory":
+        return None
+    if name == "sqlite":
+        from vibe.cardano.storage.ledger_db.v2.sqlite_handle import SqliteArgs
+
+        return SqliteArgs()
+    raise ValueError(f"unknown LedgerDB backend {name!r}: 'in-memory' or 'sqlite'")
 
 
 def _start_node_threads(config: NodeConfig, chain_db: Any, threads: NodeThreads) -> None:

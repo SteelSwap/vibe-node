@@ -405,10 +405,11 @@ while `load_snapshot` keeps it as one undecoded term. So a `drepDelegs` set tagg
 registered as a strict-xfail divergence (`chaindb.toml`, EPOCH-10,
 `test_a_bad_set_tag_in_the_gov_state_fails_the_in_memory_load`, owner M7.4.3, whose typing
 of the gov state at load is held to C2). Damage there that both refuse can carry a
-different offset and text. Not here: the store backend's
-`openStateRefFromSnapshot` and `snapshotManager` need the layered table handle, so
-`initialize` still restores through the in-memory backend until then
-([storage gap](../../specs/gaps/storage.md#storage-ledgerdb-the-sqlite-store-backend-restores-a-snapshot-but-initialize-does-not-use-it-yet)).
+different offset and text. The store backend's `openStateRefFromSnapshot` and
+`snapshotManager` came with the layered table handle in M7.6.9d step 3 (the section
+"the servers, the serve thread and the sqlite store backend" below), so `initialize`
+restores into the store when the sqlite backend is selected
+([storage gap](../../specs/gaps/storage.md#storage-ledgerdb-the-sqlite-store-backend-restores-a-snapshot-into-the-store-on-every-open)).
 
 Module 6.5 is implemented in three parts. The iterator half is m7.6.5a (VNODE-652): `chain_db/iterator_impl.py` ports all of
 `ChainDB.Impl.Iterator` (`newIterator`, `implIteratorNext`, `implIteratorClose`,
@@ -1344,7 +1345,7 @@ threads are M7.7.12c's. The forge loop keeps FORGE-6 gates 3 and 4 and its inter
 ticked state for the merge with M7.8.15. The forecast is the current era's only
 (M7.3.18).
 
-### ChainDB cutover (6.9): the servers and the serve thread (6.9d step 3, VNODE-566)
+### ChainDB cutover (6.9): the servers, the serve thread and the sqlite store backend (6.9d step 3, VNODE-566)
 
 Step 3 serves the ported ChainDB on every responder and links the servers to the
 node's registry, as Haskell's diffusion does (ouroboros-consensus `88ae3dbc`,
@@ -1388,3 +1389,49 @@ checks protocol 7's wiring to the ChainDB's view and the config.
 `network/test_chainsync_client.py`: a one-block chain over the ImmutableDB tip offers
 the tip and the anchor (`[744, 743]` at `k = 5`, `selectPoints`,
 `AnchoredFragment.hs:392-398`).
+
+**The sqlite store backend under the LedgerDB.** `v2/sqlite_handle.py` is the layered
+table handle of handle-style note §3.3, in the shape of Haskell's on-disk V2 backend
+(ouroboros-consensus `ouroboros-consensus-lsm/.../V2/LSM.hs:214-742`):
+
+```mermaid
+flowchart LR
+    subgraph handles["LedgerSeq states (k)"]
+        A["anchor<br/>layers: ()"] --> B["state +1<br/>layers: (d1)"] --> C["state +2<br/>layers: (d1, d2)"]
+    end
+    F["forker on a pruned state<br/>layers: (d0)"] -. "pin on version g" .-> G["store version g<br/>(pre-images in RAM)"]
+    A -- "pin on version g+1" --> H["store version g+1<br/>utxo table, label = anchor tip"]
+    B --> H
+    C --> H
+```
+
+| Piece | Haskell | Vibe |
+|---|---|---|
+| Handle | `newLSMLedgerTablesHandle` (LSM.hs:214-238) | `SqliteHandle`: a shared pin on a store version plus a tuple of diff layers (34-byte keys, MemPack values, `None` deleted) |
+| `duplicate` | `implDuplicate` (:246-260) | shares the pin and the layers, O(1) |
+| `duplicateWithDiffs` | `implDuplicateWithDiffs` (:262-302), values `toTxOutBytes st1` | one more layer, values written with the state after the block; no `upgradeTables` (the read-era decode is the upgrade) |
+| `read`, `readRange`, `readAll` | `implRead`, `implReadRange`, `implReadAll` (:304-379) | layers newest first, then one `get_many` on the pinned version; ranges merge the folded layers with the version's `range_after` pages; decoded with `fromTxOutBytes` in the reading state's era |
+| `takeHandleSnapshot` | LSM saves into its session (:381-392) | the in-memory `tables` file from the merged layers and version (`sqlite_take_handle_snapshot`), so either node restores it |
+| `openStateRefFromSnapshot` | LSM `loadSnapshot` (:542-591); in-memory `loadSnapshot` (V2/InMemory.hs:227-275) | `restore_snapshot_into_store` (M7.6.4e), failures returned unchanged, then a handle on the restored version |
+| `createAndPopulateStateRefFromGenesis` | `tableFromValuesMK` (:593-614) | an emptied store (fresh load) holding the genesis UTxO at the genesis label |
+| `mkResources` | LSM's (:701-720) | `SqliteArgs.mk_resources(tracer, ledger_dir)`: `StateStore.open(<db>/ledger)`; the ChainDB passes the directory (gap entry "a backend gets the LedgerDB's directory") |
+| `compact_to` (vibe-only) | none | the anchor's layers folded and `try_commit`-ed at the anchor's tip and the next generation; the anchor's descendants move onto the new version; a busy store skips the fold |
+
+`NodeConfig.ledger_db_backend` selects it (`"sqlite"`; `"in-memory"` stays the default
+until m7.int.c2 makes the sqlite one the preview boot's).
+
+**Verification.** `storage/ledger_db_v2/test_sqlite_handle.py`: the kit's new handle checks
+(`run_handle_kit`, eight random scripts plus a held handle across twelve folds) against
+the in-memory backend; through `SqliteArgs`, `initialize` over the devnet chain loads the
+same snapshot as the in-memory backend, reaches db-analyser's 1812 header state (from 1812,
+and replaying from 1293 with folds) and gives the same `GetUTxOWhole` digest; a damaged
+temporary snapshot is skipped and deleted alike; an exception inside a restore leaves the
+store's version; a snapshot of a restored handle is db-analyser's files byte for byte.
+`node/test_node_boot.py`: the whole node (the real threads, no peers, no forging) on each
+backend serves a local chain-sync client (the intersection at Origin, the initial
+rollback, the first block under `tag 24`), stops on `SIGTERM` with status 0, writes the
+`clean` marker and leaves no task pending.
+
+**Left.** The sqlite backend as the preview default (m7.int.c2); the account maps in the
+fold's commit and the shared pin registry (VNODE-597); the legacy ChainDB and its tools
+(the later steps of 6.9d).
