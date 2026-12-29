@@ -48,3 +48,14 @@ owner_branch = "m7.6.9-chaindb-cutover"
 raises = ["AssertionError"]
 match = "^legacy ChainDB differs on 30 of 78 rs_second scenarios: "
 note = "a validly re-signed mutant given after the genuine block: the legacy ChainDB, with no header validation (EVID-MISS-1), leaves the genuine block for a mutant Haskell rejects (rs_block_no, rs_ocert_n2, rs_ocert_unsigned and rs_issuer_other on all 6; rs_issuer_unregistered and rs_slot on 3 of 6): 30 of 78. Module 6.6a's library agrees on all 78 (test_vibe_chainsel_library_sink[rs_second/...]); validateCandidate arrives with the cutover"
+
+# --- m7.0.14 power-loss run B (VNODE-482, 2026-12-28, seed 1414, at aed12879): the
+# Haskell control passed 50/50; vibe failed from cycle 43 (infra/devnet/results/m7.0.14,
+# "Run B"). Registered so the failure is tracked until C2.
+[[divergence]]
+test_id = "tests/integration/devnet/test_power_loss.py::test_power_loss_recovers_like_the_haskell_control"
+finding = "VNODE-482"
+owner_branch = "m7.6.9d-m7.2.6d-chaindb-cutover"
+raises = ["AssertionError"]
+match = "^vibe-relay: [^;]*$"
+note = "After cycle 43's volatile-block cut vibe restarted on d302fcec (block 744), a one-block dead end on neither Haskell node's chain, and never resynced (cycles 43-46 timed out). Two legacy live-path differences: initial_chain_selection's greedy walk (storage/chaindb.py) against Haskell's initialChainSelection (ChainSel.hs, maximalCandidates and preferAnchoredCandidate), and chain-sync resume points without the ImmutableDB anchor (node/run.py) against mkOffsets and AF.selectPoints. M7.6.9d's ported initial selection (with M7.7.12's chain-sync client) must make the seed-1414 re-run pass 50/50 after C2. match requires vibe-relay to be the only failing service, so a Haskell-control failure stays a plain FAILED. The test runs only with VIBE_POWER_LOSS=1 on the devnet host"
