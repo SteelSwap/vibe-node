@@ -106,6 +106,16 @@ PREPARED = {
     "wrong_era_block",
 }
 
+#: The M7.3.5 equal-length forks (the Praos tiebreaker, VNODE-554).
+TIES = {
+    "tie_vrf_switch_lower",
+    "tie_vrf_keep_lower",
+    "tie_outside_window_keep_first",
+    "tie_outside_window_keep_first_rev",
+    "tie_same_slot_higher_issue_no",
+    "tie_same_slot_lower_issue_no",
+}
+
 
 def test_frozen_cases_are_a_rebuild() -> None:
     assert C.render(C.build()) == C.OUT.read_text()
@@ -116,7 +126,7 @@ def test_prefix_is_the_chains_and_every_case_is_listed() -> None:
     for i, b in enumerate(_genuine()):
         assert b.raw == chain.blocks[i].raw and b.hash == chain.blocks[i].hash
     assert len(_genuine()) == C.CHAIN_LEN
-    assert set(_cf().cases) == set(CHANGED) | PREPARED | {"control", "body_swap",
+    assert set(_cf().cases) == set(CHANGED) | PREPARED | TIES | {"control", "body_swap",
                                                           "kes_sig_truncated",
                                                           "ocert_counter_minus1"}  # fmt: skip
     assert [n["aims_at"] for n in _doc()["not_constructible"]] == ["KESAfterEndOCERT"]
@@ -143,10 +153,11 @@ def test_every_crafted_header_is_validly_signed() -> None:
     # No new header: control, the duplicates, the wrong-era cases (body_swap's header is the
     # genuine one). Signed: each CHANGED mutant but rs_ocert_period (KESBeforeStartOCERT comes
     # before the signature), ocert_counter_minus1's two, the forks' branches (4, 2 and 8)
-    # and the two body cases; the truncated signature is skipped.
+    # the two body cases and the six ties' one fork block each; the truncated signature
+    # is skipped.
     assert none == {"control", "dup_header_repeat", "dup_rollback_reserve", "wrong_era_header",
                     "wrong_era_block", "body_swap"}  # fmt: skip
-    assert checked == (len(CHANGED) - 1) + 2 + (4 + 2 + 8) + 2
+    assert checked == (len(CHANGED) - 1) + 2 + (4 + 2 + 8) + 2 + len(TIES)
 
 
 @pytest.mark.parametrize("name", sorted(CHANGED))
@@ -270,6 +281,50 @@ def test_each_fork_is_a_chain_of_resigned_blocks(name: str, fork_after: int, len
     assert longer == (name != "fork_shorter_depth3")
     want = case.served_tip if name == "fork_switch_depth3" else case.blocks[first[-1]]
     assert case.expect_tip == want
+
+
+@pytest.mark.parametrize("name", sorted(TIES))
+def test_each_tie_is_two_equal_length_forks_whose_order_vibe_agrees_on(name: str) -> None:
+    """Two one-block forks of the same length after a common parent; the expected tip is
+    the one Haskell's ``comparePraos`` under ``RestrictedVRFTiebreaker 5`` keeps (vibe's
+    port, replayed on Haskell-computed vectors in test_chain_order_vectors.py, agrees)."""
+    from vibe.cardano.consensus.protocol.praos_common import (
+        PraosTiebreakerView,
+        RestrictedVRFTiebreaker,
+        compare_praos,
+    )
+
+    case = _cf().cases[name]
+    first, second = case.phases
+    genuine = _genuine()
+    assert len(first) == len(second) and first[:-1] == second[:-1]
+    ours, cand = case.blocks[first[-1]], case.blocks[second[-1]]
+    assert ours.block_no == cand.block_no == len(first) - 1
+    parent = genuine[len(first) - 2].hash
+    for b in (ours, cand):
+        h = _hdr(b.header).body
+        assert h.prev_hash == parent and h.block_no == b.block_no
+
+    def view(b) -> PraosTiebreakerView:
+        h = _hdr(b.header).body
+        return PraosTiebreakerView(
+            ptv_slot_no=h.slot_no,
+            ptv_issuer=h.issuer_vk,
+            ptv_issue_no=h.ocert.n,
+            ptv_tie_break_vrf=h.vrf_res.output,
+        )
+
+    switch = compare_praos(RestrictedVRFTiebreaker(C.VRF_TIEBREAK_MAX_DIST), view(ours), view(cand))
+    kept = cand if type(switch).__name__ == "ShouldSwitch" else ours
+    assert case.expect_tip == kept
+    assert (kept is cand) == name.endswith(("switch_lower", "higher_issue_no"))
+    dist = abs(ours.slot - cand.slot)
+    if "_vrf_" in name:
+        assert 0 < dist <= C.VRF_TIEBREAK_MAX_DIST
+    elif "outside_window" in name:
+        assert dist > C.VRF_TIEBREAK_MAX_DIST
+    else:
+        assert dist == 0 and view(ours).ptv_issuer == view(cand).ptv_issuer
 
 
 def test_the_duplicates_repeat_genuine_blocks() -> None:

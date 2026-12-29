@@ -944,7 +944,7 @@ async def test_every_case_speaks_the_cddl(name: Any) -> None:
 
 def test_every_case_loads_with_its_phases_holds_and_tip() -> None:
     cf = _cf()
-    assert len(cf.cases) == 30
+    assert len(cf.cases) == 36
     for c in cf.cases.values():
         assert c.phases and all(c.phases)
         if c.verdict == "observe":

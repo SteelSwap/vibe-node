@@ -980,6 +980,274 @@
   {
    "blocks": [
     {
+     "block_no": 6,
+     "hash": "abffa4805d61a24f021259a239e7783ef6a197b0484ba8e98a0d41e175f14341",
+     "header_offset": 3,
+     "header_size": 848,
+     "raw": "820785828a06186358203a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f45820448ab9031a32af6edd87d69e8424b57ac1e80ea89f78016fe9753c85e8b3927a5820910b7eaa1cfd308dc7fb52bab0a5e0a55ea841ee643dbb68f3757425aa09b82e8258408381e050b4fcaa3a12d8eeb4e3b87dda57842179099fe29f72cac53051c08a7ac67242832dacdf7005b04cb8da0de3fe5b55359da5451f525abbb2001b150204585024fc55bbd59161c5b8d0fcf8925b947c31e418b4730c1224c4c5a89f758f87772b2223b4eda30d656b8dea80fc1a91317aab935411ebc99e9444f4fb309870c782b9d5f743f8355e232e30e5ba7a0b0604582029571d16f081709b3c48651860077bebf9340abb3fc7133443c54f1f5a5edcf18458203771783850f53b85e51e461dba524fd0a5d67ef04821535ebea02162d8a4b4310000584078b1d2156d80b9b1a0c6c2150db1de6072535144d0dd98ba8cec1006c113df4dc2d25fefc15c3cd53e41c31c3e064fa3acd184365ea168bff269413c2470400e820b005901c08de322245d97aa39bd103845d48c2844c9a1e1820c8814abf595b6343f6f81b7e5eda641aa7004e69e2aaab81f468201d18d141ee5675a4f2a02e8658d347402b1aeeb71e76892d97f66e52b7ccb61e36a77dfadc0e6c3a91bcea2c7a3f41d9193190a2cba0e2d5e7848df2207a8557c03ad713af8455bdf3384b2207bfba59f3a033bd59c6607725e965ea15b30dc99996ff3b77f62e4d9ab1bd64ca0ab4b0505ddfc5e6ad266da0bb4db6ab72a2d5fa013b99715c44b7a328e5cf6ec170ab458079561befd9d00a32cbe3913484a3223f29faaf43f49f1706533d682094b0ee69d5ccff223315ff4ad3ea9187a0d1a2fcb4bc753d646673f0f26550126c904cb8b416e7fa9b2e17ec7ee11a24af5eb0094c46d2e28a081cac9fc7d0ff509632250294e52a6e5bf061aa113fb545e9b92edbed7abbc2646ec2cb46c268937f9ad8ca9c10d82e60bbae3a5e37649d4c637f411857b9b185f17fa3c8a809ca2cec5d59c24718357d4a435e905cc27bc48ec0068138527b3e6f2494b79d469de26c3d7fb9229f30dd5a96354c41fd007a28b32dc2e6d4c716a10e138e44243e09610f07604906673665283f7841170f55b9ca307b3d1b8fcbb40e7f1059539433d8080a080",
+     "slot": 99,
+     "valid": true
+    }
+   ],
+   "expect": {
+    "tip": 6,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-3",
+    "VNODE-554"
+   ],
+   "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Protocol/Abstract.hs:376-385 preferCandidate (SelectView); ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:125-168 comparePraos; ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Config.hs:87-93 RestrictedVRFTiebreaker 5; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/AnchoredFragment.hs:186-203 preferAnchoredCandidate; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs:780-781 ((False, _, True, LT): VRFTiebreak)",
+   "module": "M7.3.5",
+   "name": "tie_vrf_switch_lower",
+   "phases": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     7
+    ],
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6
+    ]
+   ],
+   "prefix": 7,
+   "what": "blocks 0-5 and block 7 as block 6 (slot 99), then blocks 0-6 (block 6 at slot 95): equal length, 4 slots apart, block 6's VRF is lower: the victim switches"
+  },
+  {
+   "blocks": [
+    {
+     "block_no": 6,
+     "hash": "abffa4805d61a24f021259a239e7783ef6a197b0484ba8e98a0d41e175f14341",
+     "header_offset": 3,
+     "header_size": 848,
+     "raw": "820785828a06186358203a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f45820448ab9031a32af6edd87d69e8424b57ac1e80ea89f78016fe9753c85e8b3927a5820910b7eaa1cfd308dc7fb52bab0a5e0a55ea841ee643dbb68f3757425aa09b82e8258408381e050b4fcaa3a12d8eeb4e3b87dda57842179099fe29f72cac53051c08a7ac67242832dacdf7005b04cb8da0de3fe5b55359da5451f525abbb2001b150204585024fc55bbd59161c5b8d0fcf8925b947c31e418b4730c1224c4c5a89f758f87772b2223b4eda30d656b8dea80fc1a91317aab935411ebc99e9444f4fb309870c782b9d5f743f8355e232e30e5ba7a0b0604582029571d16f081709b3c48651860077bebf9340abb3fc7133443c54f1f5a5edcf18458203771783850f53b85e51e461dba524fd0a5d67ef04821535ebea02162d8a4b4310000584078b1d2156d80b9b1a0c6c2150db1de6072535144d0dd98ba8cec1006c113df4dc2d25fefc15c3cd53e41c31c3e064fa3acd184365ea168bff269413c2470400e820b005901c08de322245d97aa39bd103845d48c2844c9a1e1820c8814abf595b6343f6f81b7e5eda641aa7004e69e2aaab81f468201d18d141ee5675a4f2a02e8658d347402b1aeeb71e76892d97f66e52b7ccb61e36a77dfadc0e6c3a91bcea2c7a3f41d9193190a2cba0e2d5e7848df2207a8557c03ad713af8455bdf3384b2207bfba59f3a033bd59c6607725e965ea15b30dc99996ff3b77f62e4d9ab1bd64ca0ab4b0505ddfc5e6ad266da0bb4db6ab72a2d5fa013b99715c44b7a328e5cf6ec170ab458079561befd9d00a32cbe3913484a3223f29faaf43f49f1706533d682094b0ee69d5ccff223315ff4ad3ea9187a0d1a2fcb4bc753d646673f0f26550126c904cb8b416e7fa9b2e17ec7ee11a24af5eb0094c46d2e28a081cac9fc7d0ff509632250294e52a6e5bf061aa113fb545e9b92edbed7abbc2646ec2cb46c268937f9ad8ca9c10d82e60bbae3a5e37649d4c637f411857b9b185f17fa3c8a809ca2cec5d59c24718357d4a435e905cc27bc48ec0068138527b3e6f2494b79d469de26c3d7fb9229f30dd5a96354c41fd007a28b32dc2e6d4c716a10e138e44243e09610f07604906673665283f7841170f55b9ca307b3d1b8fcbb40e7f1059539433d8080a080",
+     "slot": 99,
+     "valid": true
+    }
+   ],
+   "expect": {
+    "tip": 6,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-3",
+    "VNODE-554"
+   ],
+   "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Protocol/Abstract.hs:376-385 preferCandidate (SelectView); ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:125-168 comparePraos; ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Config.hs:87-93 RestrictedVRFTiebreaker 5; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/AnchoredFragment.hs:186-203 preferAnchoredCandidate; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs:780-781 ((False, _, True, GT): ShouldNotSwitch)",
+   "module": "M7.3.5",
+   "name": "tie_vrf_keep_lower",
+   "phases": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6
+    ],
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     7
+    ]
+   ],
+   "prefix": 7,
+   "what": "blocks 0-6, then blocks 0-5 and block 7 as block 6: block 6's VRF is lower, the victim keeps it"
+  },
+  {
+   "blocks": [
+    {
+     "block_no": 5,
+     "hash": "e990feb9870fceefe8c7d1fb1f24b0f2289b30bcc58e6fc227673fa7f17c27bb",
+     "header_offset": 3,
+     "header_size": 848,
+     "raw": "820785828a05185f5820ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b25820845f46a0b1b74437f60b5d7d1c11d0a2da63e688d473373d1f704dd920360bd65820a087b4dbf39b91b97be389b7abd139da1d533ca1fbaa45d93b0e5a1b8255b909825840038fb24c25b16db107872bd89e4413c1d487fe1d8cf0013312abedb7e0d8535a08a18d0506aa3d21fa851906a3d827bd81e3e0603188d7d9f657122d9f4421ff585050f55321b75575e4367556952ffd601775aa3d831702cc41fde406124a6150549319c932347ba022193a451b4d79bc78dff00eabd98d73f565169e5c4cf46bd98210479ad17354e2bbbb85dca4a5a20304582029571d16f081709b3c48651860077bebf9340abb3fc7133443c54f1f5a5edcf1845820195d31f9fe67b14786390de408776793b0d62b71fd796e6eec36f89dbbf13dc4000058401438faac99c7a414d6a96e2c8e640291cfa656f7f1c57aa9d5976e16f6557dbead90d54f1439c41d7ee1718785096d3bd843d9e30ce2cbcdfd5845ddfdebd407820b005901c01374b74ddbc569455526d0014f5a6e48ef5bf5f7e8cbbbdde705ce8d97a63e36d5f21b6ce323411cd1879fee4776a348a3127dd2ef56663ff89ab90be108c203f5104c202f0fea24f98e028288f10492ff2b7a6d5f9017af6fae610004e4602713e7a7edb3371fc688f04f1565bc80e570b13a2149ee8a77f1103b340282515fbd119292b4fb8184b272131fb10c5f16212798e7189b949a0edd779c260d5a5e0787db3a192a1e60e685241b298afdc842a9a186c89084b2adee3bbae5a5b96728ea2eb172fb4f497f54caabc4bc6f0152552becebaaf8162ee8d6c542f9484ce60f294dbe16fbe4034bec829fde1aa5de33c2073e7cc3d265fe56c7501d758233eedc6e7ea3803c5ec9f4c197a0c45e33aec0d3c2a3965392a2e6a3e46fb27c1433f8a68ad8a967e53859f89b0732707376ce9202423c1ce89ed11d64659c5e0a3d67092cf0b84362cb36cea8b2819a4608698c679693255e9d5e8e22763ebfbc8baf55b74d021824f02fa266da124f82999b01d78e5fddab801e23077db59dec1319b1d706ad81aa89182bff506469bf6cb54619da4e6fad6031c509b7b121696b68e4f4ef54cb476129ca318fdce2c6d5a6d15ebdbec49bb6e92261a9f2688080a080",
+     "slot": 95,
+     "valid": true
+    }
+   ],
+   "expect": {
+    "tip": 5,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-3",
+    "VNODE-554"
+   ],
+   "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Protocol/Abstract.hs:376-385 preferCandidate (SelectView); ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:125-168 comparePraos; ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Config.hs:87-93 RestrictedVRFTiebreaker 5; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/AnchoredFragment.hs:186-203 preferAnchoredCandidate; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs:780-781 ((False, _, False, _): ShouldNotSwitch EQ)",
+   "module": "M7.3.5",
+   "name": "tie_outside_window_keep_first",
+   "phases": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     6
+    ]
+   ],
+   "prefix": 6,
+   "what": "blocks 0-5 (block 5 at slot 73), then blocks 0-4 and block 6 as block 5 (slot 95): 22 slots apart, no VRF comparison, the victim keeps block 5 (an unrestricted tiebreaker would take the other, whose VRF is lower)"
+  },
+  {
+   "blocks": [
+    {
+     "block_no": 5,
+     "hash": "e990feb9870fceefe8c7d1fb1f24b0f2289b30bcc58e6fc227673fa7f17c27bb",
+     "header_offset": 3,
+     "header_size": 848,
+     "raw": "820785828a05185f5820ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b25820845f46a0b1b74437f60b5d7d1c11d0a2da63e688d473373d1f704dd920360bd65820a087b4dbf39b91b97be389b7abd139da1d533ca1fbaa45d93b0e5a1b8255b909825840038fb24c25b16db107872bd89e4413c1d487fe1d8cf0013312abedb7e0d8535a08a18d0506aa3d21fa851906a3d827bd81e3e0603188d7d9f657122d9f4421ff585050f55321b75575e4367556952ffd601775aa3d831702cc41fde406124a6150549319c932347ba022193a451b4d79bc78dff00eabd98d73f565169e5c4cf46bd98210479ad17354e2bbbb85dca4a5a20304582029571d16f081709b3c48651860077bebf9340abb3fc7133443c54f1f5a5edcf1845820195d31f9fe67b14786390de408776793b0d62b71fd796e6eec36f89dbbf13dc4000058401438faac99c7a414d6a96e2c8e640291cfa656f7f1c57aa9d5976e16f6557dbead90d54f1439c41d7ee1718785096d3bd843d9e30ce2cbcdfd5845ddfdebd407820b005901c01374b74ddbc569455526d0014f5a6e48ef5bf5f7e8cbbbdde705ce8d97a63e36d5f21b6ce323411cd1879fee4776a348a3127dd2ef56663ff89ab90be108c203f5104c202f0fea24f98e028288f10492ff2b7a6d5f9017af6fae610004e4602713e7a7edb3371fc688f04f1565bc80e570b13a2149ee8a77f1103b340282515fbd119292b4fb8184b272131fb10c5f16212798e7189b949a0edd779c260d5a5e0787db3a192a1e60e685241b298afdc842a9a186c89084b2adee3bbae5a5b96728ea2eb172fb4f497f54caabc4bc6f0152552becebaaf8162ee8d6c542f9484ce60f294dbe16fbe4034bec829fde1aa5de33c2073e7cc3d265fe56c7501d758233eedc6e7ea3803c5ec9f4c197a0c45e33aec0d3c2a3965392a2e6a3e46fb27c1433f8a68ad8a967e53859f89b0732707376ce9202423c1ce89ed11d64659c5e0a3d67092cf0b84362cb36cea8b2819a4608698c679693255e9d5e8e22763ebfbc8baf55b74d021824f02fa266da124f82999b01d78e5fddab801e23077db59dec1319b1d706ad81aa89182bff506469bf6cb54619da4e6fad6031c509b7b121696b68e4f4ef54cb476129ca318fdce2c6d5a6d15ebdbec49bb6e92261a9f2688080a080",
+     "slot": 95,
+     "valid": true
+    }
+   ],
+   "expect": {
+    "tip": 6,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-3",
+    "VNODE-554"
+   ],
+   "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Protocol/Abstract.hs:376-385 preferCandidate (SelectView); ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:125-168 comparePraos; ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Config.hs:87-93 RestrictedVRFTiebreaker 5; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/AnchoredFragment.hs:186-203 preferAnchoredCandidate; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs:780-781 ((False, _, False, _): ShouldNotSwitch EQ)",
+   "module": "M7.3.5",
+   "name": "tie_outside_window_keep_first_rev",
+   "phases": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     6
+    ],
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ]
+   ],
+   "prefix": 6,
+   "what": "blocks 0-4 and block 6 as block 5, then blocks 0-5: 22 slots apart, the victim keeps the fork it saw first"
+  },
+  {
+   "blocks": [
+    {
+     "block_no": 5,
+     "hash": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+     "header_offset": 3,
+     "header_size": 848,
+     "raw": "820785828a0518495820ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b25820448ab9031a32af6edd87d69e8424b57ac1e80ea89f78016fe9753c85e8b3927a5820910b7eaa1cfd308dc7fb52bab0a5e0a55ea841ee643dbb68f3757425aa09b82e8258403503f7399cb452614d56482e287db45cf76ac512616527f63748632e5029ecf797d26ebd6fffae62484e8dcb8d7bc776005c38a2b77f4883b9797611c53b1e175850dd8b9d3e3f587bd86bf7fb6a2e677f968d0e559f84d48eb28a6470d49b46c9ee77e5438273d28418b9037726d2b01b3114d89ce7604477306ac2ebfdaefba64f57f2eae77313fedd3ddc961ed2024a0f04582029571d16f081709b3c48651860077bebf9340abb3fc7133443c54f1f5a5edcf18458203771783850f53b85e51e461dba524fd0a5d67ef04821535ebea02162d8a4b431010058407accd3fa6cccb5345beb2f30ac19cdeff747b11f08107cb3b7c70ed852b68060bf9e2478ab12173574662e1f610de8a4de02f483031e46c1e0e5691d13cf4c0e820b005901c08b869075303031de287761ac32e2c994e18bc35c37adfca960a05c28ce2cc2480ad65f51d9ab1cea4cffe835fd36c4097f13e17974542c0c6697f9a1f7311a08b1aeeb71e76892d97f66e52b7ccb61e36a77dfadc0e6c3a91bcea2c7a3f41d9193190a2cba0e2d5e7848df2207a8557c03ad713af8455bdf3384b2207bfba59f3a033bd59c6607725e965ea15b30dc99996ff3b77f62e4d9ab1bd64ca0ab4b0505ddfc5e6ad266da0bb4db6ab72a2d5fa013b99715c44b7a328e5cf6ec170ab458079561befd9d00a32cbe3913484a3223f29faaf43f49f1706533d682094b0ee69d5ccff223315ff4ad3ea9187a0d1a2fcb4bc753d646673f0f26550126c904cb8b416e7fa9b2e17ec7ee11a24af5eb0094c46d2e28a081cac9fc7d0ff509632250294e52a6e5bf061aa113fb545e9b92edbed7abbc2646ec2cb46c268937f9ad8ca9c10d82e60bbae3a5e37649d4c637f411857b9b185f17fa3c8a809ca2cec5d59c24718357d4a435e905cc27bc48ec0068138527b3e6f2494b79d469de26c3d7fb9229f30dd5a96354c41fd007a28b32dc2e6d4c716a10e138e44243e09610f07604906673665283f7841170f55b9ca307b3d1b8fcbb40e7f1059539433d8080a080",
+     "slot": 73,
+     "valid": true
+    }
+   ],
+   "expect": {
+    "tip": 6,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-3",
+    "VNODE-554"
+   ],
+   "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Protocol/Abstract.hs:376-385 preferCandidate (SelectView); ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:125-168 comparePraos; ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Config.hs:87-93 RestrictedVRFTiebreaker 5; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/AnchoredFragment.hs:186-203 preferAnchoredCandidate; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs:780-781 ((True, LT, _, _): HigherOCert)",
+   "module": "M7.3.5",
+   "name": "tie_same_slot_higher_issue_no",
+   "phases": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     6
+    ]
+   ],
+   "prefix": 6,
+   "what": "blocks 0-5, then blocks 0-4 and block 5 with its opcert issue number + 1: the same issuer and slot, the higher issue number wins; the victim switches"
+  },
+  {
+   "blocks": [
+    {
+     "block_no": 5,
+     "hash": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+     "header_offset": 3,
+     "header_size": 848,
+     "raw": "820785828a0518495820ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b25820448ab9031a32af6edd87d69e8424b57ac1e80ea89f78016fe9753c85e8b3927a5820910b7eaa1cfd308dc7fb52bab0a5e0a55ea841ee643dbb68f3757425aa09b82e8258403503f7399cb452614d56482e287db45cf76ac512616527f63748632e5029ecf797d26ebd6fffae62484e8dcb8d7bc776005c38a2b77f4883b9797611c53b1e175850dd8b9d3e3f587bd86bf7fb6a2e677f968d0e559f84d48eb28a6470d49b46c9ee77e5438273d28418b9037726d2b01b3114d89ce7604477306ac2ebfdaefba64f57f2eae77313fedd3ddc961ed2024a0f04582029571d16f081709b3c48651860077bebf9340abb3fc7133443c54f1f5a5edcf18458203771783850f53b85e51e461dba524fd0a5d67ef04821535ebea02162d8a4b431010058407accd3fa6cccb5345beb2f30ac19cdeff747b11f08107cb3b7c70ed852b68060bf9e2478ab12173574662e1f610de8a4de02f483031e46c1e0e5691d13cf4c0e820b005901c08b869075303031de287761ac32e2c994e18bc35c37adfca960a05c28ce2cc2480ad65f51d9ab1cea4cffe835fd36c4097f13e17974542c0c6697f9a1f7311a08b1aeeb71e76892d97f66e52b7ccb61e36a77dfadc0e6c3a91bcea2c7a3f41d9193190a2cba0e2d5e7848df2207a8557c03ad713af8455bdf3384b2207bfba59f3a033bd59c6607725e965ea15b30dc99996ff3b77f62e4d9ab1bd64ca0ab4b0505ddfc5e6ad266da0bb4db6ab72a2d5fa013b99715c44b7a328e5cf6ec170ab458079561befd9d00a32cbe3913484a3223f29faaf43f49f1706533d682094b0ee69d5ccff223315ff4ad3ea9187a0d1a2fcb4bc753d646673f0f26550126c904cb8b416e7fa9b2e17ec7ee11a24af5eb0094c46d2e28a081cac9fc7d0ff509632250294e52a6e5bf061aa113fb545e9b92edbed7abbc2646ec2cb46c268937f9ad8ca9c10d82e60bbae3a5e37649d4c637f411857b9b185f17fa3c8a809ca2cec5d59c24718357d4a435e905cc27bc48ec0068138527b3e6f2494b79d469de26c3d7fb9229f30dd5a96354c41fd007a28b32dc2e6d4c716a10e138e44243e09610f07604906673665283f7841170f55b9ca307b3d1b8fcbb40e7f1059539433d8080a080",
+     "slot": 73,
+     "valid": true
+    }
+   ],
+   "expect": {
+    "tip": 6,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-3",
+    "VNODE-554"
+   ],
+   "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Protocol/Abstract.hs:376-385 preferCandidate (SelectView); ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:125-168 comparePraos; ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Config.hs:87-93 RestrictedVRFTiebreaker 5; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/AnchoredFragment.hs:186-203 preferAnchoredCandidate; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs:780-781 ((True, GT, _, _): ShouldNotSwitch GT)",
+   "module": "M7.3.5",
+   "name": "tie_same_slot_lower_issue_no",
+   "phases": [
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     6
+    ],
+    [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ]
+   ],
+   "prefix": 6,
+   "what": "blocks 0-4 and block 5 with its opcert issue number + 1, then blocks 0-5: the lower issue number loses; the victim keeps the first"
+  },
+  {
+   "blocks": [
+    {
      "block_no": 5,
      "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
      "header_era": 5,

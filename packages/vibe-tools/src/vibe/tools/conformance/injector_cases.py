@@ -89,6 +89,36 @@ victim back to the last shared block between them, see its docstring):
 * ``dup_rollback_reserve``: blocks 0-5, a rollback to block 3, then blocks 4
   and 5 again: legal, the tip stays at block 5.
 
+M7.3.5 (CPH-3; VNODE-554), the Praos chain order between forks of equal
+length (``preferCandidate`` of ``SelectView``, ouroboros-consensus
+Protocol/Abstract.hs:376-385: equal block numbers go to the tiebreaker,
+``comparePraos``, ouroboros-consensus-protocol Praos/Common.hs:125-168;
+Conway's flavour is ``RestrictedVRFTiebreaker 5``, ouroboros-consensus-cardano
+Shelley/Ledger/Config.hs:87-93; the VRF compared is the header's certified
+output, ``pTieBreakVRFValue``, Shelley/Protocol/Praos.hs:142). ChainSel keeps
+only candidates ``preferAnchoredCandidate`` prefers (Util/AnchoredFragment.hs:186-203,
+ChainSel.hs:780-781), so a tie the order does not break keeps the chain the
+victim already has. Each fork is one block, a genuine block forged again at
+the other's block number after their common parent:
+
+* ``tie_vrf_switch_lower``: blocks 0-5 and 7' (block 7, slot 99, as block 6
+  after block 5), then blocks 0-6 (block 6, slot 95): 4 slots apart, so the
+  VRF compares, and block 6's is lower; the victim switches to block 6.
+* ``tie_vrf_keep_lower``: the same two forks the other way round: the
+  victim keeps block 6.
+* ``tie_outside_window_keep_first``: blocks 0-5 (block 5, slot 73), then
+  blocks 0-4 and 6' (block 6, slot 95, as block 5): 22 slots apart, outside
+  the window, so there is no VRF comparison and the victim keeps block 5,
+  although block 6's VRF is the lower one (an unrestricted tiebreaker would
+  switch).
+* ``tie_outside_window_keep_first_rev``: the other way round: the victim
+  keeps 6'.
+* ``tie_same_slot_higher_issue_no``: blocks 0-5, then blocks 0-4 and 5^
+  (block 5 with its opcert issue number + 1, ``rs_ocert_n1``): the same
+  issuer and slot, so the higher issue number wins; the victim switches.
+* ``tie_same_slot_lower_issue_no``: 5^ first, then block 5: the victim
+  keeps 5^.
+
 Invalid blocks:
 
 * ``foreign_tx_ledger``: block 5 re-signed over the foreign body (its hash,
@@ -158,6 +188,7 @@ _MODULE_3_8 = ("M7.3.8", ["CPH-2", "CPH-15", "BHFC-M3", "VNODE-645"])
 _MODULE_3_8_BODY = ("M7.3.8", ["CPH-2", "CPH-15", "BHFC-M3", "VNODE-646"])
 _MODULE_3_9 = ("M7.3.9", ["VNODE-683"])
 _MODULE_3_8C = ("M7.3.8c", ["VNODE-645"])
+_MODULE_3_5 = ("M7.3.5", ["CPH-3", "VNODE-554"])
 _MODULE_3_13C = ("M7.3.13c", ["VNODE-516"])
 _MODULE_7_7_9 = ("M7.7.9", ["VNODE-679"])
 
@@ -175,6 +206,17 @@ CHAINSEL = "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Stor
 HFC_LEDGER = (
     "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Ledger.hs"
 )
+ABSTRACT = "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Protocol/Abstract.hs"
+PCOMMON = (
+    "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/"
+    "Ouroboros/Consensus/Protocol/Praos/Common.hs"
+)
+AFRAG = "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/AnchoredFragment.hs"
+SHELLEY_CONFIG = (
+    "ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Config.hs"
+)
+#: The slot window of Conway's ``RestrictedVRFTiebreaker`` (Shelley/Ledger/Config.hs:87-93).
+VRF_TIEBREAK_MAX_DIST = 5
 HFC_BLOCK = (
     "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Block.hs"
 )
@@ -347,6 +389,18 @@ def branch(chain: R.ResignChain, start: int, stop: int, prev_hash: bytes) -> lis
         out.append(c)
         prev = c.hash
     return out
+
+
+def moved(chain: R.ResignChain, index: int, block_no: int, prev_hash: bytes) -> Crafted:
+    """Block ``index`` forged again as block ``block_no`` after ``prev_hash``: a one-block fork.
+
+    Its slot, issuer, opcert, VRF and body stay the block's own, so its leader
+    check and counter hold wherever its slot is after the parent's.
+    """
+    return resigned(
+        chain, index, lambda f, _c: dataclasses.replace(f, block_no=block_no),
+        valid=True, prev_hash=prev_hash,
+    )  # fmt: skip
 
 
 def body_segments(body: bytes) -> list[bytes]:
@@ -588,6 +642,66 @@ def build(chain_dir: Path = CHAIN, foreign: Path = FOREIGN_BODY) -> dict[str, An
         "serialization.md, IsValid); a measurement", t,
         [with_body(chain, t, dup_flags, valid=False)], "observe", f"cardano-ledger {AVF}",
         "decode", ("AlignedValidFlagsError", "replicate takes a nonnegative integer argument"))  # fmt: skip
+
+    # -- M7.3.5: equal-length forks, the Praos tiebreaker ----------------------
+    # Each pool: the genuine prefix, then the one crafted block.
+    tie = (
+        f"{ABSTRACT}:376-385 preferCandidate (SelectView); {PCOMMON}:125-168 comparePraos; "
+        f"{SHELLEY_CONFIG}:87-93 RestrictedVRFTiebreaker {VRF_TIEBREAK_MAX_DIST}; "
+        f"{AFRAG}:186-203 preferAnchoredCandidate; {CHAINSEL}:780-781"
+    )
+    near_a, near_b = 6, 7  # slots 95 and 99, one block each after block 5
+    far_a, far_b = t, 6  # slots 73 and 95, one block each after block 4
+    hb = {i: R.decode_praos_header(blocks[i].header).body for i in (far_a, near_a, near_b)}
+    out = {i: h.vrf_res.output for i, h in hb.items()}
+    if not (0 < hb[near_b].slot_no - hb[near_a].slot_no <= VRF_TIEBREAK_MAX_DIST):
+        raise ValueError("the near pair must be inside the VRF window")
+    if not hb[far_b].slot_no - hb[far_a].slot_no > VRF_TIEBREAK_MAX_DIST:
+        raise ValueError("the far pair must be outside the VRF window")
+    if not (out[near_a] < out[near_b] and out[far_b] < out[far_a]):
+        raise ValueError("the forks' VRF order is not the one the cases assume")
+    b7 = moved(chain, near_b, near_a, blocks[near_a - 1].hash)  # pool 7
+    gen6 = list(range(near_a + 1))  # genuine 0..6
+    alt7 = [*range(near_a), near_a + 1]  # 0..5, then 7'
+    add("tie_vrf_switch_lower", _MODULE_3_5,
+        f"blocks 0-{near_a - 1} and block {near_b} as block {near_a} (slot {hb[near_b].slot_no}), "
+        f"then blocks 0-{near_a} (block {near_a} at slot {hb[near_a].slot_no}): equal length, "
+        f"{hb[near_b].slot_no - hb[near_a].slot_no} slots apart, block {near_a}'s VRF is lower: "
+        "the victim switches", near_a + 1, [b7], "accept",
+        tie + " ((False, _, True, LT): VRFTiebreak)",
+        phases=[alt7, gen6], tip=near_a)  # fmt: skip
+    add("tie_vrf_keep_lower", _MODULE_3_5,
+        f"blocks 0-{near_a}, then blocks 0-{near_a - 1} and block {near_b} as block {near_a}: "
+        f"block {near_a}'s VRF is lower, the victim keeps it", near_a + 1, [b7], "accept",
+        tie + " ((False, _, True, GT): ShouldNotSwitch)",
+        phases=[gen6, alt7], tip=near_a)  # fmt: skip
+    b6 = moved(chain, far_b, far_a, blocks[far_a - 1].hash)  # pool 6
+    gen5 = list(range(far_a + 1))  # genuine 0..5
+    alt6 = [*range(far_a), far_a + 1]  # 0..4, then 6'
+    gap = hb[far_b].slot_no - hb[far_a].slot_no
+    add("tie_outside_window_keep_first", _MODULE_3_5,
+        f"blocks 0-{far_a} (block {far_a} at slot {hb[far_a].slot_no}), then blocks 0-{far_a - 1} "
+        f"and block {far_b} as block {far_a} (slot {hb[far_b].slot_no}): {gap} slots apart, no VRF "
+        f"comparison, the victim keeps block {far_a} (an unrestricted tiebreaker would take "
+        "the other, whose VRF is lower)", far_a + 1, [b6], "accept",
+        tie + " ((False, _, False, _): ShouldNotSwitch EQ)",
+        phases=[gen5, alt6], tip=far_a)  # fmt: skip
+    add("tie_outside_window_keep_first_rev", _MODULE_3_5,
+        f"blocks 0-{far_a - 1} and block {far_b} as block {far_a}, then blocks 0-{far_a}: "
+        f"{gap} slots apart, the victim keeps the fork it saw first", far_a + 1, [b6], "accept",
+        tie + " ((False, _, False, _): ShouldNotSwitch EQ)",
+        phases=[alt6, gen5], tip=far_a + 1)  # fmt: skip
+    hi = resigned(chain, t, mut("rs_ocert_n1"), valid=True)  # pool 6
+    add("tie_same_slot_higher_issue_no", _MODULE_3_5,
+        f"blocks 0-{t}, then blocks 0-{t - 1} and block {t} with its opcert issue number + 1: "
+        "the same issuer and slot, the higher issue number wins; the victim switches",
+        t + 1, [hi], "accept", tie + " ((True, LT, _, _): HigherOCert)",
+        phases=[gen5, [*range(t), t + 1]], tip=t + 1)  # fmt: skip
+    add("tie_same_slot_lower_issue_no", _MODULE_3_5,
+        f"blocks 0-{t - 1} and block {t} with its opcert issue number + 1, then blocks 0-{t}: "
+        "the lower issue number loses; the victim keeps the first", t + 1, [hi], "accept",
+        tie + " ((True, GT, _, _): ShouldNotSwitch GT)",
+        phases=[[*range(t), t + 1], gen5], tip=t + 1)  # fmt: skip
 
     # -- M7.3.13c: wrong-era blocks ------------------------------------------
     genuine_t = _genuine(blocks[t])

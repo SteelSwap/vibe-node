@@ -2417,7 +2417,7 @@ compares). Their blocks are the first ten of the M7.0.11c re-signing chain
 pools' throwaway keys), plus blocks forged again by
 `vibe.tools.conformance.resign`, so their KES and VRF signatures hold and
 only what is under test is wrong. The module docstring lists every case and
-the Haskell check it is aimed at. There are 30:
+the Haskell check it is aimed at. There are 36:
 
 | Kind | Cases | Haskell's answer |
 |---|---|---|
@@ -2426,6 +2426,7 @@ the Haskell check it is aimed at. There are 30:
 | Invalid blocks | `foreign_tx_ledger`: a body from another chain, with its hash and size in a re-signed header; `aligned_valid_flags_dup`: IsValid indices `[0, 0]` | `LedgersFailure`; the second is *observe*: Haskell's answer is recorded, not expected (VNODE-679) |
 | Forks deeper than 1 | `fork_switch_depth3` (a longer fork from block 2), `fork_shorter_depth3` (a shorter one), `fork_beyond_k` (a longer fork from block 0, deeper than k = 5) | switch; keep; `RolledBackPastIntersection` (ChainSync client, Client.hs:1555-1590) |
 | Duplicates | `dup_header_repeat` (block 5's header twice); `dup_rollback_reserve` (the chain, a rollback to block 3, then blocks 4 and 5 again) | `UnexpectedBlockNo` from the ChainSync client; keep the tip |
+| Forks of equal length (M7.3.5) | `tie_vrf_switch_lower` and `tie_vrf_keep_lower` (one-block forks 4 slots apart, both orders); `tie_outside_window_keep_first` and `_rev` (22 slots apart, both orders); `tie_same_slot_higher_issue_no` and `tie_same_slot_lower_issue_no` (block 5 and block 5 with opcert issue number + 1, both orders) | the lower VRF wins inside the 5-slot window; outside it, the tip seen first stays; on the same slot and issuer, the higher issue number wins (`comparePraos`, Praos/Common.hs:125-168; `RestrictedVRFTiebreaker 5`, Shelley/Ledger/Config.hs:87-93) |
 
 ### Phases, holds and the gate
 
