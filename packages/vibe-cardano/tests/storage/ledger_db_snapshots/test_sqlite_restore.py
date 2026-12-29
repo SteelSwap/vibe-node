@@ -21,6 +21,8 @@ of the in-memory restore's Python memory.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import json
 import shutil
 import tracemalloc
 import zlib
@@ -394,7 +396,8 @@ def test_a_bad_set_tag_in_the_gov_state_fails_both_restores(offset: int, tmp_pat
     (cardano-ledger-binary ``Decoding/Decoder.hs:1338-1345``,
     ``decodeSetLikeEnforceNoDuplicates`` :1057-1074). So tag 259 on any of them is a
     decoder failure at the file offset just past the tag: ``ReadSnapshotFailed`` with
-    Haskell's text (both read from that source; no oracle run on these mutants). The
+    Haskell's text (read from that source, and observed from 11.2.4 on every set tag
+    of two snapshots: :func:`test_every_set_tag_mutant_gets_haskells_answer`). The
     in-memory ``load_snapshot`` (the gov state typed at load, M7.4.3b) and the store
     restore (``dec_gov_state_into_store``, its fields decoded with the typed decoders)
     both answer it, the store untouched.
@@ -407,6 +410,81 @@ def test_a_bad_set_tag_in_the_gov_state_fails_both_restores(offset: int, tmp_pat
         assert isinstance(answer, InitFailureRead), answer
         assert isinstance(answer.error, ReadSnapshotFailed), answer
         assert text in answer.error.reason, answer.error.reason
+
+
+SET_TAG = VECTORS / "ledger/set-tag-mutants"
+SET_TAG_META = json.loads((SET_TAG / "meta.json").read_text())
+SET_TAG_ROWS = [json.loads(ln) for ln in (SET_TAG / "haskell.jsonl").read_text().splitlines()]
+SET_TAG_SOURCES = {
+    "devnet-conway-1349": SOURCE,
+    "devnet-conway-tx-chain-1462": VECTORS
+    / "block/devnet-conway-tx-chain/snapshot/1462_db-analyser",
+}
+E7_AMD64 = "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173"
+
+
+def test_set_tag_vectors_are_what_the_meta_says() -> None:
+    """The frozen Haskell answers (M7.4.3b): the pinned e7 ledger oracle's ``load_snapshot``
+    (the LedgerDB V2 in-memory loader, ``openStateRefFromSnapshot``) on both committed
+    snapshots unchanged and with every tag-258 head retagged 259, the sources' bytes and
+    the counts.
+    """
+    body = (SET_TAG / "haskell.jsonl").read_bytes()
+    assert hashlib.sha256(body).hexdigest() == SET_TAG_META["rows_sha256"]
+    assert SET_TAG_META["oracle"]["image_id"] == E7_AMD64
+    for name, src in SET_TAG_META["sources"].items():
+        state = (SET_TAG_SOURCES[name] / "state").read_bytes()
+        assert hashlib.sha256(state).hexdigest() == src["state_sha256"], name
+        tags = [i for i in range(len(state)) if state[i : i + 3] == bytes.fromhex("d90102")]
+        assert (
+            sorted(
+                r["offset"]
+                for r in SET_TAG_ROWS
+                if r["source"] == name and r["offset"] is not None
+            )
+            == tags
+        )
+    assert len(SET_TAG_ROWS) == SET_TAG_META["cases"] == 54
+    assert SET_TAG_META["refused"] == 52 and SET_TAG_META["loaded"] == 2
+
+
+@pytest.mark.parametrize(
+    "row", SET_TAG_ROWS, ids=[f"{r['source']}-{r['offset'] or 'control'}" for r in SET_TAG_ROWS]
+)
+def test_every_set_tag_mutant_gets_haskells_answer(row: dict, tmp_path: Path) -> None:
+    """Every committed snapshot with one set tag retagged 259 gets the answer Haskell 11.2.4
+    gave (``haskell.jsonl``): refused with ``ReadSnapshotFailed`` and the same
+    ``DeserialiseFailure`` offset and text, or loaded. The 1349 cases go through both
+    restores (the in-memory load and the store restore, the store untouched on a
+    failure); the 1462 ones through the in-memory load. The ``meta`` is the source's, so
+    the checksum is Haskell's input too (the decoder fails before the CRC is compared).
+
+    Haskell renders the error as ``ReadFailed (DecoderErrorDeserialiseFailure ""
+    (DeserialiseFailure N "..."))``; the ``DeserialiseFailure`` is compared.
+    """
+    src = SET_TAG_SOURCES[row["source"]]
+    state = (src / "state").read_bytes()
+    if (i := row["offset"]) is not None:
+        state = state[: i + 2] + b"\x03" + state[i + 3 :]
+    checksum = json.loads((src / "meta").read_text())["checksum"]
+    tables = (src / "tables").read_bytes()
+    if src == SOURCE:
+        answer = _check_same_answer_and_store_unchanged(
+            _write(tmp_path, state, tables, checksum=checksum)
+        )
+    else:
+        ledger = tmp_path / "ledger"
+        write_case(ledger / src.name, state, tables, checksum=checksum)
+        answer = _in_memory(ledger, _ds(src))
+    if row["loads"]:
+        assert isinstance(answer, (sn.LoadedSnapshot, RestoredSnapshot)), answer
+        if isinstance(answer, RestoredSnapshot):
+            answer.backend.close()
+        return
+    n, text = row["deserialise_failure"]
+    assert isinstance(answer, InitFailureRead), answer
+    assert isinstance(answer.error, ReadSnapshotFailed), answer
+    assert f'DeserialiseFailure {n} "{text}"' in answer.error.reason, answer.error.reason
 
 
 def test_metadata_failures_are_the_in_memory_ones(tmp_path: Path) -> None:
