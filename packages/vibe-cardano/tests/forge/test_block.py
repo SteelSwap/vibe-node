@@ -243,6 +243,28 @@ def test_forge_takes_typed_shelley_validated_txs(genesis: Any, kes: Any) -> None
     assert _ledger_block(forged.cbor)[1].block_body == body
 
 
+@pytest.mark.parametrize("era", [CardanoEra.SHELLEY, CardanoEra.ALLEGRA, CardanoEra.MARY])
+def test_a_shelley_family_era_takes_no_alonzo_family_transaction(era: CardanoEra) -> None:
+    """``extractTx`` gives the era's own ``Tx`` (Forge.hs:78-79); the mempool's typed
+    ``ShelleyValidatedTx`` holds a ``ConwayTx`` (the mempool instance is Conway's
+    only), and an ``AlonzoSegWitTx`` is the other body family's parts: for Shelley,
+    Allegra and Mary both are a ``TypeError`` naming the era, never an Alonzo body.
+    """
+    from vibe.cardano.consensus.hardfork.cardano.eras import era_name
+    from vibe.cardano.consensus.shelley.mempool import ShelleyValidatedTx
+    from vibe.cardano.core_types import TxId
+    from vibe.cardano.forge.block import _extract_tx
+    from vibe.cardano.ledger.api.mempool import ValidatedTx
+    from vibe.cardano.ledger.eras.alonzo.block_body import AlonzoSegWitTx
+
+    vtx = ShelleyValidatedTx(TxId(b"\x00" * 32), ValidatedTx(object(), None, 1))  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match=era_name(int(era))):
+        _extract_tx(vtx, era)
+    parts = AlonzoSegWitTx(body=b"\xa0", wits=b"\xa0")
+    with pytest.raises(TypeError, match=era_name(int(era))):
+        _extract_tx(parts, era)
+
+
 def test_forge_with_no_transactions(genesis: Any, kes: Any) -> None:
     """An empty body: four empty segments, ``tx_bodies``, ``tx_witness_sets``,
     ``auxiliary_data`` (a map) and ``invalid_transactions`` (``80 80 a0 80``), size 4.
