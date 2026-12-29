@@ -1772,6 +1772,8 @@ intersection, header sent, range fetched, the reveal) and `victim.log` (the
 victim's JSON trace). Exit 0 every case passed, 1 any failed, 2 none failed
 but some are void.
 
+The first run (all 21 cases pass) is recorded in `results/m7.3.8-injector/`.
+
 Not here yet: a vibe-node victim (the step's victim is Haskell; vibe's live
 path validates headers only after C2, PC-C), and `KESAfterEndOCERT`, which
 the re-signing chain cannot carry (every slot is in KES period 0).
@@ -1789,6 +1791,7 @@ the re-signing chain cannot carry (every slot is in KES period 0).
 | `scripts/smoke.sh` | the acceptance smoke check |
 | `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
 | `injector/docker-compose.injector.yml`, `scripts/battery_steps/injector.sh` | the crafted-header injector (M7.3.8, M7.3.9b(b); `vibe.tools.devnet.injector`): its one-off toolbox container and its battery step (see "Crafted-header injector") |
+| `results/m7.3.8-injector/` | the injector's first run: summary, marks and per-case results (no host details) |
 | `scripts/hardfork_pv11.sh`, `scripts/hardfork_pv11_store.py` | the M7.0.12 PV 10 to 11 `HardForkInitiation` scenario and its ledger store step |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
 | `scripts/probe_tip.py` | a stdlib N2N client that prints each node's tip (chain-sync `FindIntersect`) |

@@ -16,7 +16,8 @@
 # injector serves the case and a fresh Haskell victim on the re-signing
 # chain's genesis meets it. Per case, $DEVNET_LOG_DIR/cases/<case>/ holds
 # result.json, events.jsonl (what the injector saw and sent) and victim.log
-# (the victim's JSON trace). The judge (the host's python3) then reads them.
+# (the victim's JSON trace); images.json names the toolbox image by ID.
+# The judge (the host's python3) then reads them.
 # INJECTOR_TIMEOUT (default 150) bounds each case in seconds.
 set -euo pipefail
 : "${DEVNET_LOG_DIR:?run as a battery step (DEVNET_LOG_DIR)}" "${COMPOSE_FILE:?run as a battery step (COMPOSE_FILE)}"
@@ -31,6 +32,10 @@ cases=("$@")
 [ ${#cases[@]} -gt 0 ] || read -r -a cases <<<"${INJECTOR_CASES:-}"
 [ ${#cases[@]} -gt 0 ] || mapfile -t cases < <(python3 -m vibe.tools.devnet.injector list \
     --cases tests/conformance/vectors/injector/cases.json)
+
+# The toolbox image the cases ran in, by ID (its tag moves with every long-run build).
+docker image inspect --format '{"image": "vibe-devnet-init:11.2.4", "id": "{{.Id}}", "revision": "{{index .Config.Labels "org.opencontainers.image.revision"}}"}' \
+    vibe-devnet-init:11.2.4 >"$DEVNET_LOG_DIR/images.json" || true
 
 rc=0
 docker compose --profile injector run --rm --no-deps -T \

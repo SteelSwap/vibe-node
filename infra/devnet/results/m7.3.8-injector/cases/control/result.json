@@ -1,0 +1,41 @@
+{
+ "case": "control",
+ "end": "2026-12-29T06:15:18.474Z",
+ "expect": {
+  "needles": [],
+  "stage": "",
+  "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "tip_block_no": 5,
+  "verdict": "accept"
+ },
+ "findings": [
+  "CPH-2",
+  "CPH-15",
+  "BHFC-M3",
+  "VNODE-645"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderValidation.hs:513-534 validateHeader",
+ "module": "M7.3.8",
+ "observed": {
+  "connections": 1,
+  "headers_sent": 6,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "needles": {},
+  "tip": {
+   "block": 5,
+   "epoch": 0,
+   "era": "Conway",
+   "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+   "slot": 73,
+   "slotInEpoch": 73,
+   "slotsToEpochEnd": 427,
+   "syncProgress": "1.42"
+  },
+  "victim_exit": null
+ },
+ "reason": "adopted the served tip 3a6dc33394385a97 with no rejection logged",
+ "start": "2026-12-29T06:15:14.223Z",
+ "verdict": "pass",
+ "what": "blocks 0-5 unchanged"
+}

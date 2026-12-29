@@ -1,0 +1,804 @@
+{
+ "detail": {
+  "body_swap": {
+   "expect": {
+    "needles": [
+     "BlockFetchProtocolFailureInvalidBody"
+    ],
+    "stage": "fetch",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-646"
+   ],
+   "module": "M7.3.8",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": true,
+    "invalid_header_sent": true,
+    "needles": {
+     "BlockFetchProtocolFailureInvalidBody": 2
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with BlockFetchProtocolFailureInvalidBody; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  },
+  "control": {
+   "expect": {
+    "needles": [],
+    "stage": "",
+    "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+    "tip_block_no": 5,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-645"
+   ],
+   "module": "M7.3.8",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": false,
+    "needles": {},
+    "tip": {
+     "block": 5,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+     "slot": 73,
+     "slotInEpoch": 73,
+     "slotsToEpochEnd": 427,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "adopted the served tip 3a6dc33394385a97 with no rejection logged",
+   "verdict": "pass"
+  },
+  "kes_sig_truncated": {
+   "expect": {
+    "needles": [
+     "DeserialiseFailure"
+    ],
+    "stage": "decode",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "module": "M7.3.9",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": true,
+    "needles": {
+     "DeserialiseFailure": 2
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with DeserialiseFailure; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  },
+  "ocert_counter_minus1": {
+   "expect": {
+    "needles": [
+     "CounterTooSmallOCERT"
+    ],
+    "stage": "header",
+    "tip": "4fc02e2acca9f7fbeb124de64dfb6c0b1a463528c8e5a5824262218e77dd246d",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "module": "M7.3.9",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": true,
+    "needles": {
+     "CounterTooSmallOCERT": 3
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "4fc02e2acca9f7fbeb124de64dfb6c0b1a463528c8e5a5824262218e77dd246d",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with CounterTooSmallOCERT; tip stays at 4fc02e2acca9f7fb",
+   "verdict": "pass"
+  },
+  "rs_block_no": {
+   "expect": {
+    "needles": [
+     "UnexpectedBlockNo"
+    ],
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-645"
+   ],
+   "module": "M7.3.8",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": true,
+    "needles": {
+     "UnexpectedBlockNo": 3
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with UnexpectedBlockNo; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  },
+  "rs_block_size": {
+   "expect": {
+    "needles": [
+     "BlockSizeTooLarge"
+    ],
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-645"
+   ],
+   "module": "M7.3.8",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": true,
+    "needles": {
+     "BlockSizeTooLarge": 3
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with BlockSizeTooLarge; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  },
+  "rs_body_hash": {
+   "expect": {
+    "needles": [
+     "BlockFetchProtocolFailureInvalidBody"
+    ],
+    "stage": "fetch",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-646"
+   ],
+   "module": "M7.3.8",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": true,
+    "invalid_header_sent": true,
+    "needles": {
+     "BlockFetchProtocolFailureInvalidBody": 2
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with BlockFetchProtocolFailureInvalidBody; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  },
+  "rs_body_size": {
+   "expect": {
+    "needles": [
+     "WrongBlockBodySizeBBODY"
+    ],
+    "stage": "ledger",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-646"
+   ],
+   "module": "M7.3.8",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": true,
+    "invalid_header_sent": true,
+    "needles": {
+     "WrongBlockBodySizeBBODY": 1
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with WrongBlockBodySizeBBODY; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  },
+  "rs_header_size": {
+   "expect": {
+    "needles": [
+     "HeaderSizeTooLarge"
+    ],
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-645"
+   ],
+   "module": "M7.3.8",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": true,
+    "needles": {
+     "HeaderSizeTooLarge": 3
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with HeaderSizeTooLarge; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  },
+  "rs_issuer_unregistered": {
+   "expect": {
+    "needles": [
+     "NoCounterForKeyHashOCERT"
+    ],
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "module": "M7.3.9",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": true,
+    "needles": {
+     "NoCounterForKeyHashOCERT": 3
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with NoCounterForKeyHashOCERT; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  },
+  "rs_ocert_n1": {
+   "expect": {
+    "needles": [],
+    "stage": "",
+    "tip": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+    "tip_block_no": 5,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-645"
+   ],
+   "module": "M7.3.8",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": false,
+    "needles": {},
+    "tip": {
+     "block": 5,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+     "slot": 73,
+     "slotInEpoch": 73,
+     "slotsToEpochEnd": 427,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "adopted the served tip 9315fcf0e7bb8a0f with no rejection logged",
+   "verdict": "pass"
+  },
+  "rs_ocert_n2": {
+   "expect": {
+    "needles": [
+     "CounterOverIncrementedOCERT"
+    ],
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "module": "M7.3.9",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": true,
+    "needles": {
+     "CounterOverIncrementedOCERT": 3
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with CounterOverIncrementedOCERT; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  },
+  "rs_ocert_period": {
+   "expect": {
+    "needles": [
+     "KESBeforeStartOCERT"
+    ],
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "module": "M7.3.9",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": true,
+    "needles": {
+     "KESBeforeStartOCERT": 3
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with KESBeforeStartOCERT; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  },
+  "rs_ocert_unsigned": {
+   "expect": {
+    "needles": [
+     "InvalidSignatureOCERT"
+    ],
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "module": "M7.3.9",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": true,
+    "needles": {
+     "InvalidSignatureOCERT": 3
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with InvalidSignatureOCERT; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  },
+  "rs_prev_hash": {
+   "expect": {
+    "needles": [
+     "UnexpectedPrevHash"
+    ],
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-645"
+   ],
+   "module": "M7.3.8",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": true,
+    "needles": {
+     "UnexpectedPrevHash": 3
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with UnexpectedPrevHash; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  },
+  "rs_pv_minor": {
+   "expect": {
+    "needles": [],
+    "stage": "",
+    "tip": "ae862f9aa1d2df231430b9fc5639ddd393a5010a961a6e903564443d36b3ac1a",
+    "tip_block_no": 5,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-645"
+   ],
+   "module": "M7.3.8",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": false,
+    "needles": {},
+    "tip": {
+     "block": 5,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ae862f9aa1d2df231430b9fc5639ddd393a5010a961a6e903564443d36b3ac1a",
+     "slot": 73,
+     "slotInEpoch": 73,
+     "slotsToEpochEnd": 427,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "adopted the served tip ae862f9aa1d2df23 with no rejection logged",
+   "verdict": "pass"
+  },
+  "rs_slot_parent": {
+   "expect": {
+    "needles": [
+     "UnexpectedSlotNo"
+    ],
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-645"
+   ],
+   "module": "M7.3.8",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": true,
+    "needles": {
+     "UnexpectedSlotNo": 3
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with UnexpectedSlotNo; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  },
+  "rs_slot_stale_vrf": {
+   "expect": {
+    "needles": [
+     "VRFKeyBadProof"
+    ],
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "module": "M7.3.9",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": true,
+    "needles": {
+     "VRFKeyBadProof": 3
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with VRFKeyBadProof; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  },
+  "rs_vrf_key_unregistered": {
+   "expect": {
+    "needles": [
+     "VRFKeyWrongVRFKey"
+    ],
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "module": "M7.3.9",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": true,
+    "needles": {
+     "VRFKeyWrongVRFKey": 3
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with VRFKeyWrongVRFKey; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  },
+  "rs_vrf_output_foreign": {
+   "expect": {
+    "needles": [
+     "VRFKeyBadProof"
+    ],
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "module": "M7.3.9",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": true,
+    "needles": {
+     "VRFKeyBadProof": 3
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with VRFKeyBadProof; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  },
+  "rs_vrf_vk_other": {
+   "expect": {
+    "needles": [
+     "VRFKeyWrongVRFKey"
+    ],
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "module": "M7.3.9",
+   "observed": {
+    "connections": 1,
+    "headers_sent": 6,
+    "invalid_block_fetched": false,
+    "invalid_header_sent": true,
+    "needles": {
+     "VRFKeyWrongVRFKey": 3
+    },
+    "tip": {
+     "block": 4,
+     "epoch": 0,
+     "era": "Conway",
+     "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "slot": 65,
+     "slotInEpoch": 65,
+     "slotsToEpochEnd": 435,
+     "syncProgress": "1.42"
+    },
+    "victim_exit": null
+   },
+   "reason": "rejected with VRFKeyWrongVRFKey; tip stays at ee58a05c2e77dab8",
+   "verdict": "pass"
+  }
+ },
+ "reason": "21 pass, 0 fail, 0 void",
+ "verdict": "pass"
+}
