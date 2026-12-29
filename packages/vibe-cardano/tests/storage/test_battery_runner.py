@@ -89,6 +89,20 @@ def test_smoke_manifest_plans_one_concurrent_group() -> None:
 
 
 @pytest.mark.parametrize(
+    "manifest",
+    sorted((REPO / "infra/devnet/batteries").glob("*.toml")),
+    ids=lambda p: p.name,
+)
+def test_every_shipped_manifest_loads(manifest: Path) -> None:
+    """Every manifest in infra/devnet/batteries/ passes the runner's own check
+    (the drivers it names exist and are executable), as `battery.sh` with
+    CHECK_ONLY=1 would.
+    """
+    plan = load_manifest(manifest.read_text(), REPO)
+    assert plan["name"] == manifest.stem and plan["steps"]
+
+
+@pytest.mark.parametrize(
     ("body", "expected"),
     [
         (step("Bad_Name"), "name must match [a-z0-9-]+"),

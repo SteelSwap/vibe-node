@@ -499,3 +499,101 @@ def test_tx_load_dry_run_needs_no_docker_and_no_battery(tmp_path: Path) -> None:
     assert r.returncode == 0, r.stderr
     assert "+ docker compose --profile governance run" in r.stdout
     assert "--fee 400000" in r.stdout
+
+
+# ---- script_step.sh ---------------------------------------------------------
+
+
+def _script_tree(bench: Bench, body: str) -> Path:
+    """A tree with the step drivers and one stand-alone script, fake.sh."""
+    steps = bench.tmp / "root/infra/devnet/scripts/battery_steps"
+    steps.mkdir(parents=True)
+    for name in ("lib.sh", "script_step.sh"):
+        shutil.copy2(STEPS / name, steps / name)
+    _exe(steps.parent / "fake.sh", body)
+    _exe(steps.parent / "not-exec.sh", "#!/bin/sh\n").chmod(0o644)
+    return steps / "script_step.sh"
+
+
+SCENARIO_LIKE = r"""#!/usr/bin/env bash
+echo "args: $*"
+mkdir -p "$DEVNET_LOG_DIR/$PROJECT.scenario-a-7"
+echo '{"ok": true}' >"$DEVNET_LOG_DIR/$PROJECT.scenario-a-7/report.json"
+echo 'SCENARIO-REPORT {"scenario": "a", "ok": true}'
+echo 'SCENARIO-REPORT not json'
+exit "${FAKE_RC:-0}"
+"""
+
+
+def test_script_step_passes_on_exit_0_with_the_reports(bench: Bench) -> None:
+    step = _script_tree(bench, SCENARIO_LIKE)
+    r = bench.run(step, "fake.sh", "--all", "--seed", "7", REPORT_PREFIX="SCENARIO-REPORT ")
+    assert r.returncode == 0, r.stdout + r.stderr
+    s = bench.summary()
+    assert s["verdict"] == "pass" and s["reason"] == "fake.sh --all --seed 7 exited 0"
+    assert s["detail"]["reports"] == {f"{PROJECT}.scenario-a-7/report.json": True}
+    assert s["detail"]["report_lines"] == [
+        {"scenario": "a", "ok": True},
+        {"unparsed": "not json"},
+    ]
+    assert "args: --all --seed 7" in (bench.log / "script.log").read_text()
+
+
+def test_script_step_fails_on_any_other_exit(bench: Bench) -> None:
+    step = _script_tree(bench, SCENARIO_LIKE)
+    r = bench.run(step, "fake.sh", FAKE_RC="3")
+    assert r.returncode == 1 and bench.summary()["reason"] == "fake.sh  exited 3"
+
+
+@pytest.mark.parametrize(
+    ("script", "why"),
+    [
+        ("../fake.sh", "must be a file name"),
+        (".hidden", "must be a file name"),
+        ("missing.sh", "is not an executable script"),
+        ("not-exec.sh", "is not an executable script"),
+    ],
+)
+def test_script_step_refuses_a_script_outside_scripts(bench: Bench, script: str, why: str) -> None:
+    step = _script_tree(bench, SCENARIO_LIKE)
+    r = bench.run(step, script)
+    assert r.returncode == 1 and why in bench.summary()["reason"]
+
+
+# ---- the C2 rehearsal manifest ----------------------------------------------
+
+
+def test_c2_manifest_plan() -> None:
+    from vibe.tools.devnet.battery import load_manifest
+
+    plan = load_manifest((REPO / "infra/devnet/batteries/c2.toml").read_text(), REPO)
+    steps = {s["name"]: s for s in plan["steps"]}
+    order = [s["name"] for s in plan["steps"]]
+    destructive = [s["name"] for s in plan["steps"] if s["kind"] == "destructive"]
+    # The kill and power-loss steps run last, the control before vibe.
+    assert destructive == order[-3:] == ["kill-218-rerun", "power-loss-control", "power-loss-vibe"]
+    assert order.index("tx-load") < order.index("scenarios-seed-7")
+    assert all(s["argv"][0].endswith("battery_steps/killcycle_step.sh") for s in
+               (steps[n] for n in destructive))  # fmt: skip
+    kill = steps["kill-218-rerun"]
+    assert kill["env"] == {"SERVICE": "vibe-relay", "SEED": "2117046936", "CYCLES": "100",
+                           "MAX_UNLINKED": "0"}  # fmt: skip
+    assert kill["wipe_volumes"] == ["relay"]
+    for name, service, wipe in (("power-loss-control", "haskell-relay", "haskell-relay"),
+                                ("power-loss-vibe", "vibe-relay", "relay")):  # fmt: skip
+        env = steps[name]["env"]
+        assert (env["MODE"], env["SERVICE"], env["SEED"], env["CYCLES"]) == (
+            "power-loss", service, "1414", "50",
+        )  # fmt: skip
+        assert steps[name]["wipe_volumes"] == [wipe]
+    # The power-loss services and volumes come from the chaos override.
+    assert "infra/devnet/chaos/docker-compose.chaos.yml" in plan["compose_files"]
+    assert plan["init_args"] == ["--ledger-snapshots", "100,0"]
+    assert plan["up"] == ["haskell-node-1", "haskell-node-2"] and plan["build"] == []
+    assert steps["scenarios-seed-7"]["argv"][1:] == ["scenario.sh", "--all", "--seed", "7"]
+    # The placeholders other lanes fill are comments, not steps.
+    text = (REPO / "infra/devnet/batteries/c2.toml").read_text()
+    for owner in ("the coordinator, M7.8.9", "Owner: the coordinator. The crafted header",
+                  "Owner: S6"):  # fmt: skip
+        assert owner in text
+    assert not {"submit-to-vibe", "inject-blocks", "fork-switch-after-restart"} & set(steps)
