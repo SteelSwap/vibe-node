@@ -178,13 +178,6 @@ raises = ["AssertionError"]
 note = "the tip-monitor rounds and the follow --record transcripts name the vibe-devnet-init:11.2.4 image but not its ID or the nodes' --version; VNODE-643's re-capture records either"
 
 [[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[packages/vibe-cardano/tests/fixtures/praos/preview/meta.json]"
-finding = "EVID-4"
-owner_branch = "m7.3.3-praos-state"
-raises = ["AssertionError"]
-note = "the preview PraosState vectors name no db-analyser image or --version, and two states come from a 10.x node's own snapshots; re-cut them with a pinned 11.2.4 db-analyser (VNODE-541)"
-
-[[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[packages/vibe-cardano/tests/crypto/fixtures/cardano-cli/meta.json]"
 finding = "EVID-4"
 owner_branch = "m7.1.2-dsign-libsodium"
