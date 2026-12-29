@@ -447,13 +447,22 @@ def test_vibe_chainsel_library_sink_needs_its_validators() -> None:
 def _chain_sel_sink_runs(group: str) -> list[tuple[str, str | None, dict, dict]]:
     """Each scenario of ``group`` through the node's ChainDB: (sid, tip diff, vibe's
     invalid set, Haskell's).
+
+    Each scenario gets a fresh ChainDB opened from the node configuration alone (an
+    empty ImmutableDB, from genesis), as the Haskell half's ``chaindb_open`` opened
+    each session (``resign_vectors``), so the setup's block 0 is volatile in both.
+    Opened on the chain directory instead, with block 0 already immutable, the
+    ``/1`` mutants that fork from genesis are behind the immutable tip, and
+    ``constructPreferableCandidates`` gives no candidate (``StoreButDontChange``, as
+    Haskell's would there): the invalid set differed on rs_first/rs_prev_hash/1
+    (CDB-INV-1).
     """
     codec = V.scenario_codec(_chain())
     scenarios = [o for o in _outcomes() if o.scenario.sid.startswith(f"{group}/")]
     assert len(scenarios) == 6
     out = []
     for o in scenarios:
-        sink = ChainSelSink(CHAIN)
+        sink = ChainSelSink(config=CHAIN / "env/configuration.yaml")
         try:
             diff = run_vibe(sink, o, codec.blocks)
             invalid = sink.invalid_paths()
@@ -481,11 +490,7 @@ def test_vibe_chain_sel_sink(group: str) -> None:
 @pytest.mark.parametrize("group", GROUPS)
 def test_vibe_chain_sel_sink_invalid_set(group: str) -> None:
     """The node's ChainDB ends with Haskell's invalid set (``cdbInvalid``: hash and the
-    error's first three constructors).
-
-    Two groups differ (strict xfails, CDB-INV-1 in divergences/chaindb.toml): the tip
-    agrees, but the node's ChainDB does not record the mutant Haskell marks invalid,
-    where the chain-selection library (test_vibe_chainsel_library_sink) does.
+    error's first three constructors), in every scenario.
     """
     differ = [
         f"{sid}: vibe invalid {vibe}, Haskell {haskell}"
