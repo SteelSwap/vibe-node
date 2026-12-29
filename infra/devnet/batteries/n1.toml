@@ -1,0 +1,185 @@
+# The N1 battery: the network checks of the M7 rework on ONE conway devnet
+# (two Haskell 11.2.4 block producers plus a keyless vibe-relay), inside one
+# long devnet-run slot (infra/devnet/README.md, "Battery runner" and "The N1
+# battery"). What each step proves:
+#
+#  pre-captures (vibe-relay is not started here: the soak must be its first start)
+#   01 sdu-image           setup: builds the tcpdump sidecar image, so the soak's capture
+#                          is up before vibe-relay dials (M7.7.2c)
+#   02 n2n-precapture      M7.7.4e: Haskell's N2N handshake replies and mux teardown,
+#                          captured against haskell-node-1 (PRECAPTURE_ONLY)
+#   03 bad-prefix-haskell  M7.8.2b: the Haskell half of the N2C bad-prefix differential,
+#                          frozen from haskell-node-1's socket for step 10
+#  group "soak" (one window; vibe-relay is its `starts` service)
+#   04 n2n-soak            M7.7.4e: vibe-relay started by the soak, dialling and dialled by
+#                          both Haskell nodes for 4500 s: one dial each, no handshake
+#                          failure, no StIdle time-out (M7.7.4c), no keep-alive time-out
+#                          (M7.7.5), the follower checks and no RolledBackPastIntersection
+#                          (M7.7.7d)
+#   05 sdu-soak            M7.7.2c: vibe's egress SDU framing on every connection opened
+#                          in the soak (no empty SDU, none over 12,288 bytes);
+#                          REQUIRE_FULL_SDU=0, the soak has no message over the SDU size
+#   06 c1-cases            M7.8.1e: the C1 N2C handshake cases on vibe-relay's socket,
+#                          from SOAK_START + 600 s, against the frozen Haskell half
+#  group "load" (M7.7.2 part 1 and NET-18 are judged on this capture)
+#   07 tx-load             M7.8.7c: 3600 s of transactions (utxo2, utxo3) to haskell-node-1
+#                          only, offered on to vibe; the drain stays inside the capture
+#   08 mp4-capture         M7.7.6b: the capture over the load (UNTIL_STEP=tx-load), judged
+#                          JUDGE=mp4: every mini-protocol 4 message decodes, and the 44-
+#                          and 84-byte replies are Conway MsgReplyTxIds (NET-18)
+#  after the groups
+#   09 sdu-judge-load      M7.7.2c: M7.7.2 part 1 (NET-2) on step 08's capture, the
+#                          connections joined mid-stream (JOIN_MID_STREAM=1); a 12,288-byte
+#                          SDU is required
+#   10 bad-prefix-vibe     M7.8.2b: vibe's half against step 03's frozen rows;
+#                          state-changing, so a vibe crash is a fail
+#   11 peer-sharing        M7.7.5e: vibe-relay recreated, a PeerSharing Haskell relay learns
+#                          the Haskell nodes' right octets from vibe; last, and it needs only
+#                          the Haskell nodes (it brings vibe-relay back itself)
+#
+# Left out: the M7.0.12b s2 cases. They have no driver yet and stay a
+# scenario hold (utxo1 is kept free for them: the load pays from utxo2 and
+# utxo3 only).
+#
+# Order rules (battery.py): vibe-relay runs first in the soak, as its
+# `starts` service ("first start only"); no sibling of the soak lists it in
+# needs_services (c1-cases and sdu-soak wait for it themselves); a group runs
+# passive and read-only steps only, and shares one before/after window.
+#
+# Compose files: the base file and the relay alias (vibe-relay answers as
+# vibe-node; the vibe-cli service). The peer-sharing override
+# (peer-sharing/docker-compose.peer-sharing.yml) is not pinned here: it
+# interpolates ${PS_DIR:?}, which only peer_sharing_capture.sh sets, so every
+# other compose call of the battery (the runner's build, devnet-init and
+# `config --volumes` included) would fail, and it would swap vibe-relay's
+# --config and --topology for the soak. peer_sharing_capture.sh appends it to
+# this set for its own calls; the file is fixed by the commit.
+#
+# Duration: about 3 h 05 when every step ends on time; at most about 4 h 15
+# with every step at its timeout (14,400 s) plus the setup builds. Run:
+#   infra/devnet/devnet-run --purpose "N1 battery" --duration 4h30m \
+#       -- infra/devnet/scripts/battery.sh infra/devnet/batteries/n1.toml
+
+[battery]
+name = "n1"
+compose_files = [
+    "infra/devnet/docker-compose.yml",
+    "infra/devnet/docker-compose.relay-alias.yml",
+]
+requires = { profile = "conway", f = 0.05, slot_length = 0.1, epoch_length = 500, genesis_protocol_version = "10.0" }
+# vibe-relay's image (vibe-devnet-vibe-node) and the tests image (the
+# pre-captures and the mini-protocol 4 judge), built next to devnet-init.
+build = ["vibe-relay", "devnet-tests"]
+up = ["haskell-node-1", "haskell-node-2"]
+
+# ---- pre-captures ------------------------------------------------------------
+
+[[step]]
+name = "sdu-image"
+run = "infra/devnet/scripts/sdu_pcap.sh"
+args = ["--build-image"]
+kind = "state-changing"  # builds an image on the host; touches no container
+timeout_s = 600
+
+[[step]]
+name = "n2n-precapture"
+run = "infra/devnet/scripts/n2n_both_ways.sh"
+kind = "read-only"
+timeout_s = 900
+needs_services = ["haskell-node-1", "haskell-node-2"]
+env = { PRECAPTURE_ONLY = "1" }
+
+[[step]]
+name = "bad-prefix-haskell"
+run = "infra/devnet/scripts/n2c_bad_prefix.sh"
+kind = "read-only"
+timeout_s = 300
+needs_services = ["haskell-node-1"]
+env = { HALF = "haskell", SERVICE = "haskell-node-1" }
+
+# ---- the soak group ----------------------------------------------------------
+
+[[step]]
+name = "n2n-soak"
+run = "infra/devnet/scripts/n2n_both_ways.sh"
+kind = "passive"
+group = "soak"
+timeout_s = 4800  # DURATION 4500 plus the setup, the query tip and the judge
+needs_services = ["haskell-node-1", "haskell-node-2"]
+starts = ["vibe-relay"]
+needles = ["Traceback", "ExceededTimeLimit", "ProtocolLimitFailure", "DecoderFailure", "handshake failed"]
+needle_services = ["vibe-relay", "haskell-node-1", "haskell-node-2"]
+env = { SKIP_PRECAPTURE = "1", DURATION = "4500" }
+
+[[step]]
+name = "sdu-soak"
+run = "infra/devnet/scripts/sdu_pcap.sh"
+kind = "passive"
+group = "soak"
+timeout_s = 5100  # CAPTURE_S plus the judge
+needs_services = ["haskell-node-1"]
+# JOIN_MID_STREAM: the soak starts vibe-relay at the same instant, so vibe may
+# dial before tcpdump is up; such a connection is judged from its first whole SDU.
+env = { UNTIL_STEP = "n2n-soak", CAPTURE_S = "4800", REQUIRE_FULL_SDU = "0", JOIN_MID_STREAM = "1" }
+
+[[step]]
+name = "c1-cases"
+run = "infra/devnet/scripts/n2c_c1_cases.py"
+kind = "read-only"
+group = "soak"
+timeout_s = 2100  # 600 s delay, up to 900 s ready wait, 7 cases of 61 s
+needs_services = ["haskell-node-1"]
+requires = { testnet_magic = 42 }  # the frozen Haskell half's magic
+env = { START_ANCHOR = "n2n-soak:SOAK_START", START_AFTER_S = "600" }
+
+# ---- the tx-load group -------------------------------------------------------
+
+[[step]]
+name = "tx-load"
+run = "infra/devnet/scripts/load_step.sh"
+kind = "passive"
+group = "load"
+timeout_s = 4200  # LOAD_SECONDS + DRAIN_SECONDS + 300
+needs_services = ["haskell-node-1", "vibe-relay"]
+needles = ["Traceback", "DecoderFailure", "MuxError", "ExceededTimeLimit", "TxSubmissionProtocolError", "MempoolFailClosedNoReply"]
+needle_services = ["vibe-relay", "haskell-node-1"]
+env = { LOAD_SECONDS = "3600", DRAIN_SECONDS = "300", LOAD_PAYERS = "2 3" }
+
+[[step]]
+name = "mp4-capture"
+run = "infra/devnet/scripts/sdu_pcap.sh"
+kind = "passive"
+group = "load"
+timeout_s = 5100  # CAPTURE_S plus the mini-protocol 4 judge
+needs_services = ["haskell-node-1", "vibe-relay"]
+env = { JUDGE = "mp4", UNTIL_STEP = "tx-load", CAPTURE_S = "4500" }
+
+# ---- after the groups ----------------------------------------------------------
+
+[[step]]
+name = "sdu-judge-load"
+run = "infra/devnet/scripts/sdu_pcap.sh"
+args = ["--judge"]
+kind = "read-only"
+timeout_s = 900
+env = { FROM_STEP = "mp4-capture", JOIN_MID_STREAM = "1" }
+
+[[step]]
+name = "bad-prefix-vibe"
+run = "infra/devnet/scripts/n2c_bad_prefix.sh"
+kind = "state-changing"
+timeout_s = 300
+needs_services = ["vibe-relay"]
+needles = ["Traceback"]
+needle_services = ["vibe-relay"]
+env = { HALF = "vibe", SERVICE = "vibe-relay", FROZEN_STEP = "bad-prefix-haskell", COMPOSE_PROFILES = "vibe-relay" }
+
+[[step]]
+name = "peer-sharing"
+run = "infra/devnet/scripts/peer_sharing_capture.sh"
+kind = "state-changing"
+timeout_s = 1200  # WARM_S 420, three captures and two 60 s pauses
+needs_services = ["haskell-node-1", "haskell-node-2"]
+starts = ["haskell-psrelay"]
+needles = ["Traceback", "PeerShareResults"]
+needle_services = ["vibe-relay", "haskell-psrelay"]

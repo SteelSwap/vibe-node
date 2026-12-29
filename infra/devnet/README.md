@@ -146,11 +146,44 @@ infra/devnet/devnet-run --exclusive --purpose "memory soak" --duration 1h \
 infra/devnet/devnet-run --purpose "m7.2.6 kill cycles" --duration 4h \
     -- infra/devnet/scripts/killcycle.sh
 
-# The M7.7.4b N2N handshake both ways (a keyless vibe-node relay that dials and
-# is dialled by both Haskell nodes for an hour, after the raw handshake and
-# mux-teardown captures against haskell-node-1):
-infra/devnet/devnet-run --purpose "m7.7.4b N2N both ways" --duration 80m \
+# The M7.7.4b N2N handshake both ways, and the M7.7.4c / M7.7.5 keep-alive /
+# M7.7.7d soak (a keyless vibe-node relay, aliased vibe-node by
+# docker-compose.relay-alias.yml, that dials and is dialled by both Haskell
+# nodes for DURATION=4500 s, after the raw handshake and mux-teardown captures
+# against haskell-node-1). Both logs are judged over [SOAK_START, SOAK_END]:
+# one dial per Haskell node (no redial), no handshake failure on either side
+# (vibe outbound: "handshake outcome"; vibe inbound: "N2N inbound <peer>:
+# handshake failed"; Haskell: a Handshake error or refusal trace), no StIdle
+# time-out in vibe's log, no
+# keep-alive StClient time-out or DecoderFailure on either side, the follower
+# checks (a ChainSync.Server.RollBack per inbound connection, no
+# FollowerNoLongerInMem, ImmutableTipNotOnMemChain or MsgNoBlocks), and no
+# RolledBackPastIntersection, InvalidRollForward or StMustReply time-out in the
+# Haskell logs. Output in $DEVNET_LOG_DIR/<project>.n2n/: the captures,
+# vibe-relay.log and haskell-nodes.log (windowed), summary.txt, marks.json
+# (SOAK_START, SOAK_END) and summary.json (verdict, reason, counts); exit 0
+# pass, 1 fail, 2 void or setup error.
+infra/devnet/devnet-run --purpose "m7.7.4b N2N both ways" --duration 95m \
     -- infra/devnet/scripts/n2n_both_ways.sh
+# As battery steps (BATTERY_DIR set: plain `docker compose` over the runner's
+# COMPOSE_FILE, which must hold docker-compose.relay-alias.yml; output straight
+# into the step's DEVNET_LOG_DIR). SKIP_SETUP=1 skips the builds, devnet-init
+# and the Haskell start; a battery implies it, and SKIP_SETUP=0 there is void
+# (setup would run `up` on the running Haskell nodes); by hand it stays 0.
+# SKIP_PRECAPTURE=1 skips the captures; PRECAPTURE_ONLY=1 runs only the
+# captures. The soak always starts vibe-relay itself (up --no-deps) after
+# marking SOAK_START, and is void if vibe-relay is already up. So the runner
+# cannot group it with passive steps (a state-changing step runs alone, and a
+# passive one that starts vibe-relay is voided by the runner's start-time
+# check): until the runner or the N1 plan changes, the soak runs alone:
+#   PRECAPTURE_ONLY=1 infra/devnet/scripts/n2n_both_ways.sh   # N1 step 1
+#   SKIP_PRECAPTURE=1 infra/devnet/scripts/n2n_both_ways.sh   # N1 step 2
+
+# The M7.8.1e C1 N2C cases (cardano-cli handshake, ping and query tip against a
+# running vibe-relay's N2C socket, judged against the frozen Haskell half; a
+# read-only battery step, or by hand next to a running relay; see "The C1 N2C
+# cases" below):
+COMPOSE_PROJECT_NAME=<project> DEVNET_LOG_DIR=<dir> infra/devnet/scripts/n2c_c1_cases.py
 
 # The 5.10 live Plutus battery (VNODE-571): 37 phase-2 transactions to
 # haskell-node-1 as raw N2C MsgSubmitTx, one BATTERY <json> console line per
@@ -169,6 +202,15 @@ infra/devnet/devnet-run --purpose "5.10 Plutus devnet battery" --duration 30m \
 # deleted on the host and only the extracted payload hex is kept):
 infra/devnet/devnet-run --purpose "m7.7.8 chain-sync client pcap" --duration 20m \
     -- infra/devnet/scripts/chainsync_pcap.sh
+
+# The M7.7.2 part 1 (NET-2) SDU pcap: a passive battery step beside the N2N
+# soak (see "SDU pcap"); it starts, stops or recreates no service.
+# Re-judge a step folder's capture by hand (no docker):
+DEVNET_LOG_DIR=<step folder> PROJECT=vibe-devnet-x infra/devnet/scripts/sdu_pcap.sh --judge
+# The same capture beside N1's tx load, judged for M7.7.6 (NET-18): the
+# mini-protocol 4 messages both ways (see "Mini-protocol 4 pcap"). Its
+# re-judge runs the judge in the devnet-tests image (docker run, no network):
+DEVNET_LOG_DIR=<step folder> PROJECT=vibe-devnet-x JUDGE=mp4 infra/devnet/scripts/sdu_pcap.sh --judge
 
 # The M7.2.11b metrics scrape (PrometheusSimple on 127.0.0.1:12798 in every
 # node's container; Mem.resident against the process's RSS around each scrape,
@@ -196,6 +238,12 @@ infra/devnet/devnet-run --purpose "m7.0.14 power loss" --duration 4h \
 infra/devnet/devnet-run --slot long --profile conway \
     --purpose 'M7.0.12 PV10-11 HardForkInitiation' --duration 2h \
     -- infra/devnet/scripts/hardfork_pv11.sh
+
+# The M7.7.5 peer-sharing check (NET-16, LIVE-5): vibe-relay recreated with an
+# IP-literal topology and a keyless PeerSharing: true Haskell relay warm to it
+# (see "Peer sharing"):
+infra/devnet/devnet-run --purpose "M7.7.5 peer sharing" --duration 30m \
+    -- infra/devnet/scripts/peer_sharing_capture.sh
 
 # The M7.4.21 applyTx timing: Haskell (the pinned ledger oracle) and vibe's
 # library MEMPOOL on the gate corpus, alone on the host (both slots); results in
@@ -814,6 +862,27 @@ The Docker-free tests of both slots (`tests/conformance/devnet_lock/`, in the
 default suite) run `host-run.sh` against a temporary lock directory with a
 stub `docker` (and `flock` and `timeout` where the machine has none). The
 live check on the devnet host is in `results/m7.0.6b/`.
+
+## The N1 tx-load battery step (M7.8.7c)
+
+`scripts/load_step.sh` is a battery step (the battery runner's step
+interface: `COMPOSE_FILE`, a per-step `DEVNET_LOG_DIR` with `summary.json` and
+`marks.json`, exit 0 pass, 1 fail, 2 void). It is passive in the runner's sense,
+because it starts, stops and restarts no compose service, so the
+mini-protocol 4 capture step can run beside it. From a helper container of the
+devnet-init image (no network, haskell-node-1's socket read-only), it runs
+`chaindb_capture.py load` with genesis keys `utxo2` and `utxo3` (`LOAD_PAYERS`;
+`utxo1` stays free for the s2 cases), all against haskell-node-1. Haskell then
+offers the transactions to vibe on the link the capture records. After
+`LOAD_SECONDS` (3600) the load stops, and haskell-node-1's mempool drains for
+up to `DRAIN_SECONDS` (300). `load_step_judge.py` reads both logs over
+[`LOAD_START`, `DRAIN_END`]:
+
+- **void:** no transaction was accepted.
+- **fail:** vibe-relay stopped, a vibe-to-Haskell connection was set up again, or the log has a vibe
+  Traceback or DecoderFailure, or a Haskell `MuxError`, `ExceededTimeLimit`,
+  `ProtocolLimitFailure`, `DecoderFailure` or `TxSubmissionProtocolError`.
+- `MempoolFailClosedNoReply` lines are counted and reported, never failed: vibe fails closed there before C2.
 
 ## The live tests and the dump volume
 
@@ -1752,6 +1821,396 @@ printed as a base64 tar between `=== CAPTURE-TAR-BEGIN` and
 are a prefix of its own; `facts.json` itself is not frozen: the adopt copies
 these into `capture.meta.json` and `chain.meta.json`. No key leaves the run.
 
+## SDU pcap (`sdu_pcap.sh`, M7.7.2 part 1)
+
+`scripts/sdu_pcap.sh` checks vibe-node's egress SDU framing to a Haskell
+11.2.4 node (NET-2, part 1; the message over 65,535 bytes is part 2). It is a
+passive battery step that runs in the same group as the N2N soak
+(`n2n_both_ways.sh`). Its tcpdump sidecar is the one in `chainsync_pcap.sh`
+(`vibe-devnet-tcpdump:local`, `--rm`, `NET_RAW` and `NET_ADMIN` only, in
+`haskell-node-1`'s network namespace), but this step does not stop
+`haskell-node-2`. It calls only `docker ps`, `inspect`, `image inspect`, a
+`build` of the sidecar image if it is missing, and `run`/`stop` of its own
+sidecar `<project>-sdupcap`.
+
+| Switch | Default | What it does |
+|---|---|---|
+| (none) | | capture, then judge |
+| `--capture-only` | | capture only; `pass` once `sdu.pcap` is written |
+| `--judge` | | judge the `sdu.pcap` already in `DEVNET_LOG_DIR` again (no docker) |
+| `--build-image` | | build the sidecar image if it is missing. Run this in a setup step, so the capture starts before `vibe-relay` dials |
+| `CAPTURE_S` | 4800 | the longest capture: the soak's `DURATION` of 4500 plus its setup |
+| `UNTIL_STEP` | | stop as soon as the battery step with this name has written its `summary.json` (`$BATTERY_DIR/NN-<name>/`) |
+| `VIBE_SERVICE`, `HS_SERVICE`, `SKIP_SERVICE` | `vibe-relay`, `haskell-node-1`, `haskell-node-2` | the checked sender, the receiver whose namespace is captured, and the peer whose traffic is left out |
+| `PEER_PORT` | 3001 | the receiver's N2N port |
+| `REQUIRE_FULL_SDU` | 1 | with 0, a capture with no 12,288-byte SDU passes, and the count is still reported |
+| `FROM_STEP` | | with `--judge`: judge the `sdu.pcap` of that earlier battery step's folder (`$BATTERY_DIR/NN-<name>/`) and write only this step's verdict; void if there is none |
+| `JOIN_MID_STREAM` | 0 | with 1, also judge connections that were open before the capture started, each from the first offset at which 8 SDUs in a row have N2N headers. A connection longer than one SDU with no such start makes the step void |
+
+In N1, M7.7.2 part 1 is judged on the tx-load capture, which has real
+transaction traffic: the `JUDGE=mp4` step beside the load takes the capture,
+and a later step runs `sdu_pcap.sh --judge` with `FROM_STEP=<that step>` and
+`JOIN_MID_STREAM=1`, because vibe's connections have been up since the soak.
+The judge is still void, not pass, when no SDU of 12,288 bytes appears.
+
+The capture keeps `tcp port 3001 and not host <haskell-node-2>`. The judge is
+`tests/conformance/network_oracle/pcap_sdus.py --src-host <vibe-relay>
+--dst-host <haskell-node-1> --dst-port 3001 --summary`. It splits the
+segments per TCP connection, and a SYN starts a new connection, so redials and
+both dial directions are counted separately. It walks only the connections
+whose SYN is in the capture, each up to its first missing segment, with
+`decodeSDUHeader`'s rules (network-mux `Codec.hs`:70-99). The verdict:
+
+- **fail**: any zero-length SDU, or any SDU over 12,288 bytes (`Bearer.hs`:86);
+- **void**: no connection opened inside the capture, no SDU, the capture
+  could not be read, or, with `REQUIRE_FULL_SDU=1`, no SDU of exactly 12,288
+  bytes. Only a message over the SDU size produces one; the soak carries no
+  transaction load, so its blocks may all be smaller;
+- **pass**: otherwise.
+
+Exit codes: 0 pass, 1 fail, 2 void. A run that ends before a verdict (a
+failed image build or `docker run`, a judge crash, a signal) stops the sidecar
+and writes a void summary, `setup error: exit N before a verdict`, with exit 2,
+so the runner never sees a missing summary. Each run first removes the
+folder's old `summary.json`, so a `--judge` re-run never leaves an earlier
+verdict standing.
+
+The step folder gets these files:
+
+- `sdu.pcap`: the raw capture. It holds container addresses, so it never leaves the devnet host. tcpdump writes it as root.
+- `sdu_hosts.env`: the two addresses.
+- `sdus.json`: the per-connection report.
+- `summary.json`: carries no addresses.
+- `marks.json`: `CAPTURE_START` and `CAPTURE_END`.
+
+`tests/conformance/network_oracle/test_pcap_sdus_filter.py` tests the
+filter on synthetic pcaps, and tests the step against a fake `docker`.
+
+### Mini-protocol 4 pcap (`JUDGE=mp4`, M7.7.6, NET-18)
+
+NET-18: the preview host logged tx-submission decode failures on 44- and
+84-byte messages from Haskell peers. Those are the sizes of a `MsgReplyTxIds`
+with one or two Conway `GenTxId`s and a transaction size of 256 to 65,535
+bytes. `sdu_pcap.sh` with `JUDGE=mp4` checks that on the wire. It runs as a
+passive step beside N1's tx-load step, with `UNTIL_STEP` set to the load
+step's name. The load submits to `haskell-node-1`, and its tx-submission
+outbound offers the transactions to `vibe-relay`'s inbound. The capture is
+the one above. The judge is
+`tests/conformance/network_oracle/pcap_mp4.py --vibe-host <vibe-relay>
+--haskell-host <haskell-node-1> --port 3001 --summary`, and it differs from
+the SDU judge in four ways:
+
+- It reads both directions of every connection between the two hosts that
+  has one end on port 3001.
+- It also reads the connections that were already open when the capture
+  started, since they have been up since the soak. Such a stream starts at
+  the first offset, within one SDU's length, from which every SDU header to
+  the end has an N2N mini-protocol number (`NodeToNode.hs`:542-560) and a
+  length of 1 to 12,288 bytes. A channel joined mid-stream starts at its first
+  SDU from which a whole message decodes.
+- It joins the mini-protocol 4 payloads per sender and mux direction (the
+  header's mode bit) and splits them into CBOR items.
+- It decodes each item with vibe's port of consensus's `cTxSubmission2Codec`
+  (`cardano_codec_tx_submission2`).
+
+The verdict:
+
+- **fail**: a mini-protocol 4 item is not well-formed CBOR or does not
+  decode, or a 44- or 84-byte message from `haskell-node-1` is not a
+  `MsgReplyTxIds` with one or two Conway `GenTxId`s (NET-18's hypothesis
+  is refuted);
+- **void**: no mini-protocol 4 message between the two hosts, no
+  `MsgReplyTxIds` with a txid from `haskell-node-1` (the load never reached
+  vibe), no 44-byte message from `haskell-node-1`, an unreadable capture,
+  or no `TESTS_IMAGE`;
+- **pass**: otherwise. The reason counts each NET-18 shape seen.
+
+| Switch | Default | What it does |
+|---|---|---|
+| `JUDGE` | `sdu` | `mp4` selects this judge |
+| `TESTS_IMAGE` | `vibe-devnet-tests:${VIBE_DEVNET_IMAGE_TAG:-local}` | the image the judge runs in (`--network none`, as the calling user), because it needs vibe's codec. In this mode `--judge` also calls docker |
+
+The step folder gets `sdu.pcap`, `sdu_hosts.env`, `summary.json` and
+`marks.json` as above, and `mp4.json` in place of `sdus.json`. `mp4.json`
+holds the per-channel message kinds, the NET-18 shapes, and the first 20
+failures with their hex (no addresses). The judge walks each stream only up to
+its first missing segment. `tests/conformance/network_oracle/test_pcap_mp4.py`
+tests the judge on synthetic pcaps and the mode against a fake `docker`.
+
+## The C1 N2C cases (`n2c_c1_cases.py`, M7.8.1e)
+
+The C1 handshake gate of M7.8.1 (N2C-15) inside a running devnet. cardano-cli
+11.7.0.0 runs seven of the eight M7.8.1c handshake cases (`CASES` in
+`infra/ledger-oracle/scripts/n2c_cli_capture.py`: ping in query and handshake
+mode, text and JSON, the wrong magics, `query tip`) against vibe-relay's N2C
+socket. `submit-wrong-magic` is left out: it needs a transaction file in the cli
+container, and `query-tip-wrong-magic` checks the same refusal. The expected
+outcome is the frozen Haskell half, `tests/conformance/vectors/network/n2c_cli_haskell.json`,
+not a live node: the wrong-magic cases against `haskell-node-1` would put
+handshake refusals in the Haskell log that a concurrent soak counts. On vibe
+they log `N2C handshake refused` (`inbound_server.py`), which no soak needle
+matches. In N1 it runs beside the soak as a read-only step with
+`START_ANCHOR=<soak step>:SOAK_START START_AFTER_S=600`, so the cases start at
+SOAK_START + 10 min. It must not list `vibe-relay` in `needs_services`: the soak
+starts vibe-relay after the group starts, and the driver waits for it itself.
+(While the runner cannot group the soak with passive steps, see
+`n2n_both_ways.sh`, the step runs after the soak has started vibe-relay, and
+the delay switches can be left out.)
+
+- **Delayed start:** `START_ANCHOR=<step>:<MARK>` reads the anchor from
+  `$BATTERY_DIR/NN-<step>/marks.json`, polling until the mark appears; without it
+  the anchor is the driver's own start. `START_AFTER_S` waits that many seconds
+  past the anchor. With either switch set, the driver then polls every
+  `READY_POLL_S` (10 s) until `haskell-node-1` and `vibe-relay` run and a
+  right-magic `cardano-cli ping --mode query` on the relay's socket exits 0. It is
+  void if that has not happened `READY_TIMEOUT_S` (900 s) after the start time, or
+  if the mark is still missing `READY_TIMEOUT_S` after the driver started. With
+  neither switch set (a hand run), a service not running is void at once, as
+  before.
+
+- **Pass, per case:** vibe's exit code, stdout and stderr equal the Haskell
+  half's after scrubbing only round-trip times, GHC unit ids and the socket path
+  (the scrub of `test_n2c_cli_handshake_vectors.py`), and vibe-relay's log over the
+  case has the matching line (`N2C handshake refused`, `N2C handshake version query
+  answered` or `N2C handshake accepted`). `query-tip` is handshake-only: on the legacy
+  path LocalStateQuery fails closed (M7.6.9), so only a `HandshakeError` or a missing
+  accept line fails it. If vibe does answer, the tip must match `haskell-node-1`'s
+  live `query tip` (right magic, so an accepted handshake) in keys and era, within
+  `TIP_SLACK_SLOTS` (2160) slots.
+- **Void (exit 2):** `haskell-node-1` or `vibe-relay` not running, the devnet's magic
+  not 42 (the frozen half's), a docker error, or `haskell-node-1`'s `query tip`
+  failing. Any failed case is a fail (exit 1).
+- **Read-only:** `docker compose ps`, `exec`, `logs` and `config`, and the cli in
+  one throwaway container started detached (`sleep infinity`) and removed when the
+  driver ends, a void included: `run -d --rm --no-deps` of the `vibe-cli` service when
+  the compose set has it (the one `n2n_both_ways.sh`'s override defines, the relay
+  volume at `/vibe`), else `docker run -d --rm --network none` of
+  `vibe-devnet-init:11.2.4` with the relay volume (its name from `docker compose
+  config`) mounted read-only. Every case runs in it by `docker exec`. It never runs
+  `up` and never starts, stops or restarts a service.
+- **Why `exec`, not a one-shot `compose run`:** `docker compose run` writes a newline
+  of its own to stderr when the command exits non-zero, so through it every refused
+  handshake's stderr had one more trailing newline than the frozen half (N1 step 06,
+  2026-12-29: the three wrong-magic cases failed on that newline alone). Measured on
+  the devnet host with a stub N2C server that answers 11.2.4's frozen `MsgRefuse`
+  bytes and then closes, at once or after 1 s: the same cli image gives the frozen
+  half's stderr byte for byte through `docker run -i` and `docker exec`, and the extra
+  newline through `docker compose run --rm -T`. vibe's refusal bytes for these cases
+  equal the frozen ones (`run_n2c_handshake_server` on the same proposals), and the
+  stub's close timing made no difference.
+- **Inputs:** `DEVNET_LOG_DIR` (required), `COMPOSE_FILE` (default
+  `infra/devnet/docker-compose.yml`), `COMPOSE_PROJECT_NAME` (default `PROJECT`), and
+  the switches `HASKELL_SERVICE` (`haskell-node-1`), `VIBE_SERVICE` (`vibe-relay`),
+  `VIBE_PROFILE` (`vibe-relay`), `CLI_SERVICE` (`vibe-cli`), `CLI_IMAGE`,
+  `CLI_SOCKET` (`/vibe/node.socket`), `CASE_TIMEOUT` (60 s, coreutils `timeout`
+  around each cli), `TIP_SLACK_SLOTS` (2160), `LOG_SETTLE_S` (1 s before reading
+  the relay's log), and the delayed-start switches `START_ANCHOR`, `START_AFTER_S`,
+  `READY_POLL_S` and `READY_TIMEOUT_S` (with `BATTERY_DIR` for the anchor).
+- **Outputs, in `DEVNET_LOG_DIR`:** `cases.json` (per case: argv, vibe's exit code,
+  stdout and stderr, the expected log line, the relay's N2C log lines, the Haskell
+  tip for `query-tip`, the verdict and why) and `summary.json` (`verdict`, `reason`,
+  `magic`, and `cases`, label to verdict).
+
+Checked without a devnet by `tests/conformance/network_oracle/test_n2c_c1_cases.py`
+(a fake `docker` on `PATH`).
+
+## The N2C bad-prefix differential (M7.8.2b, M7.8.10 protocol 6)
+
+`scripts/n2c_bad_prefix.sh` checks that a malformed N2C message head closes
+the connection at once, as Haskell's incremental `cborg` decoder does, and
+that a lone `[]` leaves it open (the decoder waits for the key; N2C has no
+time limit). `infra/ledger-oracle/scripts/n2c_bad_prefix.py` sends each of
+16 cases on a fresh V23 connection (the `n2c_submit.py` framing) and waits
+`WAIT_S` seconds for a reply, the close or nothing: the protocol-6 heads
+`82 05`, `83 00`, `81 00`, `82 03` and the pre-M7 flat frame, then a wrong
+key (`82 05`), a byte-string head (`58 20`) and `80` in LocalTxSubmission,
+LocalTxMonitor and LocalStateQuery `StIdle` and LocalTxMonitor `StAcquired`
+(after `MsgAcquire`). After each case a fresh handshake checks that the node
+still serves. LocalStateQuery `StAcquired` waits for the M7.6.9 cutover.
+
+Two halves:
+
+```bash
+# The Haskell half, the freeze (short slot; network-less: a forged chain and
+# a peerless 11.2.4 node in one devnet-init container):
+infra/devnet/devnet-run --purpose 'M7.8.2b bad-prefix, Haskell half' --duration 20m \
+    -- env HALF=haskell infra/devnet/scripts/n2c_bad_prefix.sh
+# The same against a running Haskell node's socket (a 2-node network):
+#   HALF=haskell SERVICE=haskell-node-1 infra/devnet/scripts/n2c_bad_prefix.sh
+# The vibe half (N1 step 6, or by hand with vibe-relay up):
+#   infra/devnet/scripts/n2c_bad_prefix.sh            # HALF=vibe SERVICE=vibe-relay
+```
+
+In service mode a helper container of the devnet-init image, with no
+network, takes the service's volumes read-only (`--volumes-from`: its
+`/data/node.socket` and `/env/devnet.json` for the magic). Nothing is built
+and nothing is started: `IMAGE` (default `vibe-devnet-init:11.2.4`) must be
+on the host, and plain `docker compose` reads `COMPOSE_FILE` and
+`COMPOSE_PROJECT_NAME` as a battery exports them. By hand they default to
+`infra/devnet/docker-compose.yml` and `PROJECT`: devnet-run exports neither
+file nor directory, and the repository root's `docker-compose.yml` has no
+`vibe-relay`.
+
+N1 step 6 (the vibe half in a battery) has three preconditions:
+
+- **The frozen Haskell half.** `tests/conformance/vectors/network/n2c_bad_prefix.jsonl`
+  is not committed yet, and without it the vibe half is void ("no frozen
+  Haskell half"). Either freeze it into the shipped ref first (the Haskell
+  half above, then copy its `n2c_bad_prefix.jsonl`), or run a
+  `HALF=haskell SERVICE=haskell-node-1` step earlier in the battery and give
+  this step `FROZEN_STEP=<that step's name>`. A manifest cannot name a path
+  inside the battery's folder, so `FROZEN` itself cannot point there.
+- **Kind `state-changing`.** A vibe crash is this module's finding, a fail.
+  Declared `passive` or `read-only`, the runner's start-time check turns that
+  fail into a void ("container restarted during a passive step").
+- **Step 7 (peer sharing) must not list `vibe-relay` in `needs_services`.**
+  A vibe-relay that is down after this step is recorded as broken by it, and
+  a later step that needs vibe-relay is then voided without running. Step 7
+  recreates vibe-relay itself.
+
+| Switch | Default | Meaning |
+|---|---|---|
+| `HALF` | `vibe` | `haskell` (freeze) or `vibe` (compare) |
+| `SERVICE` | `vibe-relay` for `vibe`; empty (network-less observer) for `haskell` | the running service whose socket is driven |
+| `FROZEN` | `tests/conformance/vectors/network/n2c_bad_prefix.jsonl` | the Haskell half's rows the vibe half is compared with |
+| `FROZEN_STEP` | empty | an earlier battery step's name: `FROZEN` becomes `$BATTERY_DIR/NN-<step>/n2c_bad_prefix.jsonl` (vibe half only) |
+| `COMPOSE_FILE`, `COMPOSE_PROJECT_NAME` | `infra/devnet/docker-compose.yml`, `PROJECT` | when not exported (a battery exports both) |
+| `WAIT_S` | `3` | seconds to wait for a close before a case is `open` |
+| `SOCKET` | `/data/node.socket` | the socket inside the service's data volume |
+| `IMAGE`, `PYTHON` | `vibe-devnet-init:11.2.4`, `python3` | the helper image; the host's python3 (3.11 or later) for the summary |
+
+Outputs in `$DEVNET_LOG_DIR`: `n2c_bad_prefix.jsonl` (per case: bytes sent,
+the documented outcome, `outcome` = `closed`, `open`, `reply`,
+`connect_failed` or `setup_failed`, the time to it, `alive_after`),
+`summary.json`, and in service mode `<service>.log` (from `STEP_START`) and
+`<service>.state-before`/`.state-after` (running, start time, exit code).
+To freeze the Haskell half, copy its `n2c_bad_prefix.jsonl` to
+`tests/conformance/vectors/network/`.
+
+Verdicts (exit 0 pass, 1 fail, 2 void):
+
+- Haskell half: *pass* when every case ended `closed`, `open` or `reply` and
+  the node served after each; the summary lists any case that differs from
+  the Codec.hs outcome (`differs_from_documented`). Otherwise *void*.
+- Vibe half: *pass* when every case's outcome (and any reply's bytes) equals
+  the frozen Haskell row; *fail* on any difference, naming the cases, or when
+  vibe stops serving a fresh handshake after a case (`crashed_after`), or when
+  the container exits or restarts during the step (`crashed`). A vibe crash is
+  this module's finding, never a driver error. *Void* when the image or the
+  frozen half is missing, the frozen half has another case list, the service
+  is not running, or it gives no handshake before the first case.
+
+## Peer sharing (`peer_sharing_capture.sh`, M7.7.5)
+
+The devnet check of NET-16 and LIVE-5: a Haskell 11.2.4 node with
+`PeerSharing: true`, warm to vibe-node for more than 300 s, learns from vibe
+the addresses vibe shares, with the right octets. It is the last step of the N1
+battery (state-changing: it recreates vibe-relay) and also runs on its own in
+the long slot (the command above).
+
+It runs in two phases (M7.7.5f, after N1's first run, 2026-12-29, where vibe
+had been given its roots with `"advertise": false` and rightly shared nothing):
+
+- **Control** (`CONTROL=1`, the default; files in `control/`): vibe's local
+  roots with `"advertise": false`. Haskell shares only `DoAdvertisePeer` peers,
+  so vibe's own answers, read from the relay's `PeerShareResults` traces
+  (`peer_sharing_devnet.py check-control`), must name neither Haskell node. An
+  answer is a pass, no answer yet is void (retried as below), a Haskell node or
+  the never-connected root in an answer is a fail. A control that does not pass
+  is the step's verdict.
+- **Main** (files in `ps/`, the marks keep their names): the same with
+  `"advertise": true`, and the relay must learn both Haskell nodes from vibe, as
+  in the diagram.
+
+Both phases add one more local root, advertised, that vibe never connects to:
+haskell-node-1's address at `NEVER_PORT` (default 3999, which refuses). Haskell
+shares a peer only after a successful connection, so that root must never be in
+vibe's answers or in what the relay shares (a fail in either phase). Each phase
+recreates vibe-relay and haskell-psrelay and warms `WARM_S`, so the step takes
+about twice as long.
+
+```mermaid
+sequenceDiagram
+    participant D as peer_sharing_capture.sh
+    participant V as vibe-relay
+    participant R as haskell-psrelay
+    participant H as haskell-node-1/2
+    D->>D: docker inspect: H's addresses on <project>_default
+    D->>D: peer_sharing_devnet.py prepare: PeerSharing true, node3's roots as IP literals
+    D->>V: up -d --force-recreate --no-deps (override; alias vibe-node kept)
+    V->>H: dial the IP-literal roots
+    D->>R: up -d --no-deps (one local root: vibe-relay's IP, no ledger peers)
+    R->>V: connect; warm for WARM_S (> 300 s activation delay)
+    R->>V: MsgShareRequest
+    V-->>R: MsgSharePeers [H1, H2] (little-endian IPv4 words)
+    R->>H: connect to the learned peers
+    D->>R: n2n_peer_sharing_capture.py (keep-alive, MsgShareRequest 10, raw rows)
+    R-->>D: MsgSharePeers: the peers it connected to
+    D->>D: peer_sharing_devnet.py check: the octet check, summary.json
+```
+
+Both nodes run a copy of the environment's configuration with
+`PeerSharing: true` (cardano-testnet writes `false`, and the handshake agrees
+`PeerSharingEnabled` only if both sides offer it) and the genesis files named
+by `/env` paths, and with the governor's traces (`Net.PeerSelection.Selection`)
+at `Debug`: the environment silences `Net.PeerSelection`, and
+`PeerShareResults` is a `Debug` trace. The copies are mounted with the
+topologies from `$DEVNET_LOG_DIR/ps` by
+`peer-sharing/docker-compose.peer-sharing.yml`. That override is appended to
+`COMPOSE_FILE` (the battery's pinned set, or by hand the base file), so
+vibe-relay keeps its image, volume, environment, keyless flags and the
+`vibe-node` alias. `haskell-psrelay` is keyless (no flag names a key), uses no
+ledger peers and no bootstrap peers, and its one local root is vibe-relay,
+not advertised. The Haskell nodes run with `PeerSharing: false` and do not
+dial it, so vibe is its only source of new peers.
+
+A Haskell node shares a peer only after connecting to it with no failure
+(`getPeerSharingResponsePeers`, ouroboros-network
+`PeerSelection/State/KnownPeers.hs:580-592`). So when the relay shares
+haskell-node-1 or haskell-node-2, it got their right octets from vibe; a
+byte-reversed address (`5.113.0.203` for `203.0.113.5`) cannot be dialled and is
+never shared. The check decodes the relay's `MsgSharePeers` itself, reading
+each IPv4 word as Haskell writes it on a little-endian host
+(`encodeRemoteAddress`, `PeerSharing/Codec.hs:29-42`), and the verdict is:
+
+| Verdict | When |
+|---|---|
+| pass | the relay shares at least one of the addresses vibe was given (`learned`), and nothing else is wrong |
+| fail | vibe-relay stopped, logged a traceback or did not start keyless; the relay shares a byte-reversed address, or one of its peer-sharing trace lines names one; it shares an address vibe was not given; or it shares none of vibe's and its log shows why vibe is to blame: a `PeerShareResults` answer from vibe that names neither Haskell node, or a failed request to vibe (`Left`) |
+| void | a setup error: the environment unreadable, a node without an address, a recreate or start failing, the relay stopped, the capture refused or closed before `MsgSharePeers`; or the relay shares none of vibe's addresses without blaming vibe: no `PeerShareResults` answer from vibe in its log (it has not asked yet, or only `PeerSharingNotRegisteredYet`), or vibe's answer names a Haskell node the relay has not connected to yet |
+
+`summary.json` carries the relay's `PeerShareResults` entries for vibe
+(`psrelay_results_from_vibe`) and its count of peer-sharing trace lines.
+
+A failed attempt is retried (`TRIES`, `RETRY_S`). The `--raw-request-hex`
+rows (`81000a`; `8002,82000a`) are recorded for the decoder-framing test and
+reported in `summary.json` (`raw_requests`), not judged here. vibe has no
+peer-sharing client (no governor), so only the direction vibe to Haskell is
+checked.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WARM_S` | 420 | seconds between the relay's start and the first capture (`policyPeerShareActivationDelay` is 300 s, `Diffusion/Policies.hs:169`) |
+| `TRIES`, `RETRY_S` | 3, 60 | capture attempts and the pause between them |
+| `SKIP_SETUP` | unset | `1`: by hand, skip the build, `devnet-init` and the Haskell nodes' start (already up). Under the battery (`BATTERY_DIR` set) the setup is always skipped |
+
+Outputs in `$DEVNET_LOG_DIR`:
+
+| File | What it is |
+|---|---|
+| `summary.json` | `verdict`, `reason`, `shared`, `learned`, `reversed`, `unknown`, `expected`, `raw_requests`, `vibe` (running, keyless, tracebacks), `attempt` |
+| `marks.json` | `VIBE_RECREATE`, `PSRELAY_START`, `CAPTURE_START` |
+| `n2n_peer_sharing.jsonl` | the last attempt's capture: frozen into `tests/conformance/vectors/network/n2n_peer_sharing.jsonl`, it un-skips `tests/conformance/test_n2n_peer_sharing_devnet_vectors.py` |
+| `n2n_peer_sharing.<k>.jsonl` | each attempt's capture |
+| `vibe-relay.log`, `haskell-psrelay.log` | the two nodes' logs since the recreate |
+| `ps/`, `env-configuration.yaml`, `env-node3-topology.json` | the generated configuration and topologies, and the environment's originals (no keys) |
+
+Exit 0 pass, 1 fail, 2 void. The services stay up; the devnet-run teardown
+(`down -v --remove-orphans` and the name sweep) removes them. As a battery step
+it is `kind = "state-changing"` with `needs_services` haskell-node-1,
+haskell-node-2 and vibe-relay, a `timeout_s` of at least 900 (`WARM_S` plus
+up to three captures and two pauses), and runs last.
+
 ## Battery runner (`battery.sh`)
 
 A battery is one TOML manifest of ordered steps that `scripts/battery.sh` runs
@@ -1904,6 +2363,45 @@ VNODE-774 and not built (each saves at most about 20 s a build):
 The preprod sync shared the host during these builds, so the absolute
 times are that host's.
 
+### The N1 battery (`batteries/n1.toml`)
+
+The N1 network checks on one conway devnet, in one long slot (about 3 h when
+every step ends on time, at most about 4 h 15 with every step at its timeout):
+
+```bash
+infra/devnet/devnet-run --purpose "N1 battery" --duration 4h30m \
+    -- infra/devnet/scripts/battery.sh infra/devnet/batteries/n1.toml
+```
+
+| # | Step | Group | Kind | What it judges |
+|---|---|---|---|---|
+| 01 | `sdu-image` | | state-changing | builds the tcpdump sidecar image (`sdu_pcap.sh --build-image`), so the soak's capture is up before vibe-relay dials |
+| 02 | `n2n-precapture` | | read-only | M7.7.4e: the handshake and mux-teardown captures against haskell-node-1 (`PRECAPTURE_ONLY=1`) |
+| 03 | `bad-prefix-haskell` | | read-only | M7.8.2b: the Haskell half, frozen from haskell-node-1's socket (`HALF=haskell SERVICE=haskell-node-1`) |
+| 04 | `n2n-soak` | soak | passive, `starts` vibe-relay | M7.7.4e (with M7.7.4c, M7.7.5 keep-alive, M7.7.7d): the 4500 s both-ways soak |
+| 05 | `sdu-soak` | soak | passive | M7.7.2c: SDU framing on every connection of the soak, from its first whole SDU (`REQUIRE_FULL_SDU=0 JOIN_MID_STREAM=1`: vibe may dial before tcpdump is up) |
+| 06 | `c1-cases` | soak | read-only | M7.8.1e: the C1 N2C cases from SOAK_START + 600 s (`START_ANCHOR=n2n-soak:SOAK_START`) |
+| 07 | `tx-load` | load | passive | M7.8.7c: 3600 s of load on haskell-node-1 (utxo2, utxo3), then the drain |
+| 08 | `mp4-capture` | load | passive | M7.7.6b: the capture over the load (`UNTIL_STEP=tx-load`), judged `JUDGE=mp4` (NET-18) |
+| 09 | `sdu-judge-load` | | read-only | M7.7.2c: M7.7.2 part 1 (NET-2) on step 08's capture (`--judge FROM_STEP=mp4-capture JOIN_MID_STREAM=1`) |
+| 10 | `bad-prefix-vibe` | | state-changing | M7.8.2b: vibe's half against step 03's rows (`FROZEN_STEP=bad-prefix-haskell`) |
+| 11 | `peer-sharing` | | state-changing | M7.7.5e: vibe-relay recreated; a PeerSharing Haskell relay learns the Haskell nodes from vibe |
+
+The order rules follow from the runner. vibe-relay's first start is the
+soak's (`starts` is for a first start only), so no step before it starts
+vibe-relay. No other step of the soak group lists vibe-relay in
+`needs_services`: `sdu-soak` and `c1-cases` wait for it themselves. Only
+passive and read-only steps are grouped. The bad-prefix vibe half is
+state-changing, so a vibe crash there is a fail, not a void. `peer-sharing`
+runs last and needs only the Haskell nodes, because a crash in step 10 marks
+vibe-relay broken and `peer-sharing` brings it back itself. The pinned
+compose set is `docker-compose.yml` plus `docker-compose.relay-alias.yml`.
+`peer-sharing/docker-compose.peer-sharing.yml` is not pinned, because it
+requires `PS_DIR`, which only `peer_sharing_capture.sh` sets, and it would
+replace vibe-relay's `--config` and `--topology` for the soak. That driver
+adds it to `COMPOSE_FILE` for its own calls. The M7.0.12b s2 cases are not
+in the battery: they have no driver yet and stay a scenario hold.
+
 ## Files
 
 | Path | What it is |
@@ -1918,8 +2416,12 @@ times are that host's.
 | `scripts/battery.sh`, `batteries/`, `scripts/battery_steps/` | the battery runner (`vibe.tools.devnet.battery` on the host), the battery manifests and the step drivers (see "Battery runner") |
 | `results/battery-smoke/` | the smoke battery's records (no host details) |
 | `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
+| `scripts/sdu_pcap.sh` | the M7.7.2 part 1 SDU pcap: a passive tcpdump sidecar beside the N2N soak and its `pcap_sdus.py` judge (see "SDU pcap"); with `JUDGE=mp4`, the M7.7.6 NET-18 capture beside the tx load and its `pcap_mp4.py` judge |
+| `scripts/n2c_bad_prefix.sh` | the M7.8.2b / M7.8.10 protocol-6 N2C bad-prefix differential, both halves (`infra/ledger-oracle/scripts/n2c_bad_prefix.py`; see "The N2C bad-prefix differential") |
+| `scripts/peer_sharing_capture.sh`, `scripts/peer_sharing_devnet.py`, `peer-sharing/docker-compose.peer-sharing.yml` | the M7.7.5 peer-sharing check: vibe-relay recreated with IP-literal roots, the keyless `PeerSharing: true` relay `haskell-psrelay`, the capture and the octet check (see "Peer sharing") |
 | `scripts/hardfork_pv11.sh`, `scripts/hardfork_pv11_store.py` | the M7.0.12 PV 10 to 11 `HardForkInitiation` scenario and its ledger store step |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
+| `scripts/n2c_c1_cases.py` | the M7.8.1e C1 N2C cases against a running vibe-relay (see "The C1 N2C cases") |
 | `scripts/probe_tip.py` | a stdlib N2N client that prints each node's tip (chain-sync `FindIntersect`) |
 | `scripts/killcycle.sh` | the M7.2.6 kill cycles (`vibe.tools.devnet.killcycle` on the host, `vibe.tools.devnet.killcheck` in the vibe image) and, with `MODE=power-loss`, the m7.0.14 power-loss cycles (`vibe.tools.oracle.chaos`) |
 | `chaos/` | the power-loss lane: the LazyFS image (two targets), `lazyfs-run`, `lazyfs-ctl`, the compose override with `haskell-relay` (see `chaos/README.md`) |
