@@ -60,7 +60,7 @@ from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.binary.decoding import Version
 from vibe.cardano.consensus.blockchain_time import SlotLength
 from vibe.cardano.consensus.hardfork.history.epoch_info import FixedEpochInfo
-from vibe.cardano.core_types import TxId, TxIn
+from vibe.cardano.core_types import TxId, TxIn, TxOut
 from vibe.cardano.ledger.core.base_types import Mismatch, Network, ProtVer
 from vibe.cardano.ledger.core.plutus.ex_units import ExUnits, OrdExUnits
 from vibe.cardano.ledger.core.slot import is_overlay_slot, slot_to_epoch_boundary
@@ -313,8 +313,37 @@ def _txin(n: int, ix: int) -> TxIn:
     return TxIn(TxId(bytes([n]) * 32), ix)
 
 
-def _out(size: int | None) -> SimpleNamespace:
-    return SimpleNamespace(ref=size)
+def _head(major: int, n: int) -> bytes:
+    """A CBOR item head: major type ``major`` with argument ``n``."""
+    if n < 24:
+        return bytes([major << 5 | n])
+    for ai, width in ((24, 1), (25, 2), (26, 4), (27, 8)):
+        if n < 1 << (8 * width):
+            return bytes([major << 5 | ai]) + n.to_bytes(width, "big")
+    raise ValueError(n)
+
+
+def _bstr(b: bytes) -> bytes:
+    return _head(2, len(b)) + b
+
+
+#: An enterprise testnet address (header 0x61) of the all-zero key hash.
+_ADDR = _bstr(b"\x61" + bytes(28))
+
+
+def _out(size: int | None) -> TxOut:
+    """A wire output whose PlutusV3 reference script is ``size`` bytes (none for ``None``).
+
+    Decoded from its Babbage map form (``{0: address, 1: coin, 3: #6.24(script)}``,
+    the script ``[3, bytes]``), so the fork keeps its original bytes. The block's own
+    outputs reach the fold through ``txouts``/``collOuts`` as in-state compact outputs;
+    :func:`_size` reads either form.
+    """
+    fields = [(0, _ADDR), (1, _head(0, 2_000_000))]
+    if size is not None:
+        script = _head(4, 2) + _head(0, 3) + _bstr(bytes(size))
+        fields.append((3, _head(6, 24) + _bstr(script)))
+    return TxOut.from_cbor(_head(5, len(fields)) + b"".join(_head(0, k) + v for k, v in fields))
 
 
 def _tx(
@@ -337,7 +366,7 @@ def _tx(
 
 
 def _size(out: Any) -> int | None:
-    return out.ref
+    return conway.ref_script_original_size(out)
 
 
 PV10, PV11 = ProtVer(10, 0), ProtVer(11, 0)

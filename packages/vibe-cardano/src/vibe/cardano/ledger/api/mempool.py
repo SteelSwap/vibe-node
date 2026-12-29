@@ -152,7 +152,7 @@ class ValidatedTx:
 
 def extract_validated_tx(vtx: ValidatedTx) -> Any:
     """``extractValidatedTx validatedTx = getValidatedTxStAnnTx validatedTx ^. txStAnnTxG``
-    (Mempool.hs:106-107): the transaction inside the ``StAnnTx`` (for Conway the
+    (Mempool.hs:108-109): the transaction inside the ``StAnnTx`` (for Conway the
     ``ConwayTx`` as validated, its is-valid flag as the mempool set it).
     """
     return vtx.st_ann_tx.tx

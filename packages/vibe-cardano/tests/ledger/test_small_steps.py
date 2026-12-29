@@ -2,10 +2,11 @@
 
 Each test pins one clause of ``applyRuleInternal``/``applySTSInternal``
 (vendor/cardano-ledger/libs/small-steps/src/Control/State/Transition/Extended.hs,
-lines cited per test). small-steps ships no fixed vectors (its tests are
-QuickCheck properties), so these are regression pins of our port; the
-end-to-end Haskell evidence for failure order is the ApplyTxErr golden and
-oracle comparison in m7.4.21.
+lines cited per test). These are regression pins of our port: small-steps'
+own fixed cases (the ``GlobalSum`` spec: failure accumulation and the
+validation policies) are ported in ``test_small_steps_examples.py`` (M7.4.1),
+and the end-to-end Haskell evidence for failure order is the ApplyTxErr golden
+and oracle comparison in m7.4.21.
 """
 
 from __future__ import annotations

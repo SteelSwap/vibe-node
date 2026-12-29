@@ -1,0 +1,5 @@
+{
+    "type": "VrfSigningKey_PraosVRF",
+    "description": "VRF Signing Key",
+    "cborHex": "5840e63d491a7e4d980bf093b4ea23beba9f39e189ef3697cdd012fcc7696855ad21a087b4dbf39b91b97be389b7abd139da1d533ca1fbaa45d93b0e5a1b8255b909"
+}
