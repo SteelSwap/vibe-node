@@ -183,10 +183,13 @@ At slot 22833 the two Haskell producers forged sibling blocks on block 743
 (`f2f1b47c`): haskell-node-2 forged `d302fcec`, haskell-node-1 forged
 `ed2cd84a`. Haskell-node-2 adopted its own block, then switched to
 `ed2cd84a` by the Praos VRF tiebreak (`SwitchedToAFork`: equal block
-numbers, a lower `tieBreakVRF`). Both Haskell nodes then built blocks 745 to
-749 on `ed2cd84a` (`run-b-fork-744.haskell.jsonl`, the producers' own
-traces). vibe did the same at run time: it added `d302fcec`, switched to
-`ed2cd84a`, and followed the Haskell chain to block 749.
+numbers, a lower `tieBreakVRF`). haskell-node-2 then forged block 745 on
+`ed2cd84a` (`run-b-fork-744.haskell.jsonl`, the producers' own traces; the
+frozen traces stop at that successor). vibe followed the Haskell chain: its
+tip before the cut was block 748 (`89549502`), and the cut lost block 749
+(`e904c698`), both recorded on vibe's selected chain in cycle 43's line of
+`run-b-vibe-relay.cycles.jsonl`. That blocks 745 to 749 descend from
+`ed2cd84a` comes from the host logs at run time, which are not frozen here.
 
 The cycle-43 cut was a `volatile-block` fault. It dropped 6,167
 un-fsynced bytes, and with them block 749, the only adopted block lost. The
@@ -211,8 +214,11 @@ blocks 745 to 748 on `ed2cd84a` (752 blocks in all). After the restart
 2. **Chain-sync then never finds an intersection.** vibe resumed chain-sync
    from one known point, its tip `d302fcec` ("Resuming chain-sync from 1
    known points"). haskell-node-1 answered that there was no intersection,
-   about once a second for the next 45 minutes (173 times in the last 3,000
-   lines of the log alone). Haskell's `findIntersection` offers
+   about once a second (19:51:45.227 and 19:51:46.236 in the frozen 10 s of
+   log). The cycle 44, 45 and 46 lines of `run-b-vibe-relay.cycles.jsonl`
+   record the node still at `d302fcec` before each of their cuts, the last
+   at 20:26 UTC, so it stayed there until the harness stopped (the full host
+   log, which repeats the answer throughout, is not frozen). Haskell's `findIntersection` offers
    `AF.selectPoints (mkOffsets k (AF.length ourFrag))` (ChainSync/Client.hs:1050-1061,
    2039-2043). The last offset is the fragment's length, which is the
    anchor point (AnchoredFragment.hs:389-391), so a Haskell node always
