@@ -143,27 +143,6 @@ raises = ["AssertionError"]
 note = "the live N2C sessions record only 'target: cardano-node 11.2.4', not the devnet-init image ID or the node's --version; re-capture with either"
 
 [[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/node/genesis/injection.json]"
-finding = "EVID-4"
-owner_branch = "m7.3.7-protocol-config-genesis"
-raises = ["AssertionError"]
-note = "frozen by the local ledger-oracle-deps:11.2.4 build (sha256:82d04f69...), which is not pinned"
-
-[[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/node/genesis/payloads.json]"
-finding = "EVID-4"
-owner_branch = "m7.3.7-protocol-config-genesis"
-raises = ["AssertionError"]
-note = "frozen by the local ledger-oracle-deps:11.2.4 build (sha256:82d04f69...), which is not pinned"
-
-[[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/node/genesis/read_natural.json]"
-finding = "EVID-4"
-owner_branch = "m7.3.7-protocol-config-genesis"
-raises = ["AssertionError"]
-note = "frozen by the ledger-oracle-toolchain:11.2.4 image (sha256:e9fb4d2f...), which is not pinned"
-
-[[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/consensus/hfc-telescope]"
 finding = "EVID-4"
 owner_branch = "m7.3.12-hfc-telescope"

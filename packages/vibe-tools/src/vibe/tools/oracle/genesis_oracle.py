@@ -31,6 +31,12 @@ Usage (needs docker and the 11.2.4 image; nothing here runs in CI)::
 
     uv run python -m vibe.tools.oracle.genesis_oracle errors|startup|queries|read-natural|all
 
+The default ``--ghc-image`` of ``read-natural`` is a local build that nothing pins;
+``read_natural.json`` was re-frozen with the pinned deps stage (M7.3.7c, README_PINS),
+which is built on the toolchain stage, so pass it::
+
+    uv run python -m vibe.tools.oracle.genesis_oracle read-natural --ghc-image vibe-node/ledger-oracle-deps:11.2.4-m7010
+
 The goldens go to ``tests/conformance/vectors/node/genesis/`` and are read by
 ``tests/conformance/test_genesis_oracle_goldens.py``, which rebuilds every case
 directory with :func:`build_case` and runs vibe's side on it.
