@@ -80,6 +80,22 @@ uv run python -m vibe.tools.conformance.layout_guard --prune
 `--prune` only drops lines for files that no longer exist. It never adds lines.
 Do not edit the allowlist by hand to add a file.
 
+### Large vector files: parametrize over row references
+
+Every pytest-xdist worker collects the whole suite and keeps every parametrize
+value until the session ends. A module that parses a JSONL vector file at import
+and parametrizes over the row dicts therefore keeps the whole decoded file on every
+worker. `vibe.tools.testing.lazy_jsonl.index(path, keys)` reads the file once and
+returns one `RowRef` per row. A `RowRef` keeps only the line's byte offset and the
+fields named in `keys`, which are the fields the test ids read, so an `ids=`
+function gives the same nodeids from `ref["era"]` that it gave from `row["era"]`.
+Each test gets a fresh `json.loads` of its own line, through an indirect fixture
+that calls `ref.load()`. Tests that read the whole file get it from a cached
+loader, and an autouse module-scoped fixture clears that cache when the module
+ends. When you convert a module, the sorted output of
+`pytest --collect-only -q <module>` must not change: the divergence registry matches
+nodeids.
+
 ## Markers
 
 | Marker | Meaning | Oracle? |

@@ -98,7 +98,8 @@ def _golden_files() -> list[tuple[str, bytes]]:
     return found
 
 
-GOLDENS = _golden_files()
+# The golden bytes are read inside the tests that use them (``_golden_files()``),
+# not at collection, where every worker would hold them for the whole session.
 
 
 def _term(data: bytes) -> Term:
@@ -106,14 +107,15 @@ def _term(data: bytes) -> Term:
 
 
 def test_golden_corpus_is_not_empty() -> None:
-    assert len(GOLDENS) >= 450
-    assert any(name.endswith("Block_Conway") for name, _ in GOLDENS)
-    assert any("byron/ledger" in name for name, _ in GOLDENS)
+    goldens = _golden_files()
+    assert len(goldens) >= 450
+    assert any(name.endswith("Block_Conway") for name, _ in goldens)
+    assert any("byron/ledger" in name for name, _ in goldens)
 
 
 def test_haskell_goldens_decode_and_reencode() -> None:
     problems = []
-    for name, data in GOLDENS:
+    for name, data in _golden_files():
         try:
             term = _term(data)
         except DecoderError as e:
@@ -128,7 +130,7 @@ def test_haskell_goldens_decode_and_reencode() -> None:
 
 def test_mainnet_block_with_noncanonical_bignum_decodes() -> None:
     (name,) = NOT_CBORG_ENCODED
-    data = dict(GOLDENS)[name]
+    data = dict(_golden_files())[name]
     _term(data)
     assert bytes.fromhex("c24100") in data
 
