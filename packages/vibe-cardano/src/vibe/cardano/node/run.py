@@ -367,17 +367,18 @@ def _preimport_modules() -> None:
         import vibe.core.protocols.runner  # noqa: F401
     except ImportError:
         pass
-    import vibe.cardano.serialization.legacy_cbor  # noqa: F401
-    import vibe.core.stm  # noqa: F401
-    # The mempool's applyTx path (M7.8.9): its first transaction imports the
-    # Conway rules lazily, in a registry thread (addLocalTxs, the N2N writer or
-    # the sync watcher), and the imports count against the 1 s soft timeout.
+    # With the mempool's applyTx path (M7.8.9: inject_txs, ledger.api.mempool,
+    # the Conway rules, node_ledger): its first transaction would import them
+    # lazily, in a registry thread (addLocalTxs, the N2N writer or the sync
+    # watcher), and the imports count against the 1 s soft timeout.
     import vibe.cardano.consensus.hardfork.combinator.inject_txs  # noqa: F401
     import vibe.cardano.ledger.api.mempool  # noqa: F401
     import vibe.cardano.ledger.eras.conway.rules.ledger  # noqa: F401
     import vibe.cardano.ledger.eras.conway.rules.mempool  # noqa: F401
     import vibe.cardano.ledger.eras.conway.rules.utxow  # noqa: F401
     import vibe.cardano.mempool.node_ledger  # noqa: F401
+    import vibe.cardano.serialization.legacy_cbor  # noqa: F401
+    import vibe.core.stm  # noqa: F401
 
 
 # ---------------------------------------------------------------------------
