@@ -1,0 +1,563 @@
+"""The crafted-header injector's responder and judge (``vibe.tools.devnet.injector``), Docker-free.
+
+The injector is the N2N responder the M7.3.8 / M7.3.9b(b) devnet battery step
+runs in the toolbox image. These tests drive one connection over in-memory
+streams (no socket) with the frozen cases (``tests/conformance/vectors/injector/cases.json``):
+
+* the mux framing: every SDU the injector sends has the responder bit and a
+  payload of at most 12,288 bytes, and a client message split across two
+  SDUs is read whole;
+* the handshake: the highest common N2N version, the victim's magic echoed,
+  initiator-only, no peer sharing (V_16 adds ``perasSupport``), and a refusal
+  that lists the versions when none is common;
+* chain-sync: ``MsgIntersectFound`` then ``MsgRollBackward`` to the
+  intersection, the served headers as ``[6, tag24(header)]``, and
+  ``MsgAwaitReply`` at the end of the chain;
+* the reveal gate: the invalid header is held back (``MsgAwaitReply``) until
+  the block before it has been fetched, then sent;
+* block-fetch: a batch of the served blocks as ``tag24(disk block)``,
+  ``MsgNoBlocks`` for a range the case does not hold; keep-alive echoes;
+* the case file, the victim's configuration and topology, the log scan and
+  the verdict rule, and the judge's ``summary.json``/``marks.json`` and exit.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import struct
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vibe.tools.devnet import injector as I
+
+pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[4]
+CASES = ROOT / "tests/conformance/vectors/injector/cases.json"
+ENV = ROOT / "tests/conformance/vectors/block/devnet-resign-chain/env"
+
+
+def _cf() -> I.CaseFile:
+    return I.CaseFile.load(CASES)
+
+
+class _Writer:
+    """An asyncio ``StreamWriter`` stand-in that parses what the injector sends."""
+
+    def __init__(self) -> None:
+        self.sdus: list[tuple[int, bytes]] = []
+        self.bufs: dict[int, bytearray] = {}
+        self.msgs: dict[int, list[Any]] = {}
+        self.closed = False
+
+    def write(self, data: bytes) -> None:
+        off = 0
+        while off < len(data):
+            _ts, num, n = struct.unpack(">IHH", data[off : off + 8])
+            payload = data[off + 8 : off + 8 + n]
+            self.sdus.append((num, payload))
+            proto = num & 0x7FFF
+            buf = self.bufs.setdefault(proto, bytearray())
+            buf += payload
+            while buf:
+                try:
+                    msg, end = I.cbor_decode(bytes(buf))
+                except I.Incomplete:
+                    break
+                del buf[:end]
+                self.msgs.setdefault(proto, []).append(msg)
+            off += 8 + n
+
+    async def drain(self) -> None:
+        return None
+
+    def close(self) -> None:
+        self.closed = True
+
+    def get_extra_info(self, _name: str) -> Any:
+        return ("victim", 0)
+
+
+class _Peer:
+    """A victim's side of one connection: initiator SDUs in, the injector's messages out."""
+
+    def __init__(self, case: str, reveal_delay: float = 0.05) -> None:
+        cf = _cf()
+        self.case = cf.cases[case]
+        self.events = I.Events(None)
+        self.inj = I.Injector(self.case, cf.network_magic, self.events, reveal_delay)
+        self.reader = asyncio.StreamReader()
+        self.writer = _Writer()
+        self.task = asyncio.get_running_loop().create_task(
+            self.inj.handle(self.reader, self.writer)
+        )
+
+    def send(self, proto: int, msg: Any, split: bool = False) -> None:
+        payload = I.cbor_encode(msg)
+        parts = [payload[:3], payload[3:]] if split else [payload]
+        for p in parts:
+            self.reader.feed_data(struct.pack(">IHH", 0, proto, len(p)) + p)
+
+    async def recv(self, proto: int, n: int = 1, timeout: float = 2.0) -> list[Any]:
+        """The next ``n`` messages on ``proto`` (waits for them)."""
+        got = self.writer.msgs.setdefault(proto, [])
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        while len(got) < n:
+            if loop.time() > end:
+                raise AssertionError(f"timed out waiting for {n} messages on {proto}: {got}")
+            await asyncio.sleep(0.005)
+        out, got[:] = got[:n], got[n:]
+        return out
+
+    async def quiet(self, proto: int, wait: float = 0.15) -> None:
+        await asyncio.sleep(wait)
+        assert not self.writer.msgs.get(proto), self.writer.msgs.get(proto)
+
+    async def handshake(self, versions: dict[int, list[Any]] | None = None) -> Any:
+        self.send(I.HANDSHAKE, [0, versions or {14: [42, False, 1, False]}])
+        return (await self.recv(I.HANDSHAKE))[0]
+
+    async def close(self) -> None:
+        self.reader.feed_eof()
+        await asyncio.wait_for(self.task, 2)
+
+
+# ---------------------------------------------------------------------------
+# CBOR and framing
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "value",
+    [0, 23, 24, 255, 65536, 2**40, -1, -500, b"", b"\x00" * 300, "x", [], [1, [2, b"a"]],
+     {14: [42, True, 0, False]}, True, False, None, I.Tag(24, b"\x82\x01\x02")],
+)  # fmt: skip
+def test_cbor_roundtrip(value: Any) -> None:
+    raw = I.cbor_encode(value)
+    assert I.cbor_decode(raw) == (value, len(raw))
+    if len(raw) > 1:
+        with pytest.raises(I.Incomplete):
+            I.cbor_decode(raw[:-1])
+
+
+def test_cbor_decodes_indefinite_items() -> None:
+    assert I.cbor_decode(b"\x9f\x01\x02\xff") == ([1, 2], 4)
+    assert I.cbor_decode(b"\xbf\x01\x02\xff") == ({1: 2}, 4)
+    assert I.cbor_decode(b"\x5f\x41\x61\x41\x62\xff") == (b"ab", 6)
+
+
+async def test_sdus_carry_the_responder_bit_and_split_at_the_limit() -> None:
+    p = _Peer("control")
+    await p.handshake()
+    big = I.Tag(24, b"\x00" * (I.SDU_MAX * 2 + 5))
+    conn = I._Conn(p.inj, 99, asyncio.StreamReader(), p.writer)
+    await conn.send(I.BLOCK_FETCH, [4, big])
+    assert all(num & 0x8000 for num, _ in p.writer.sdus)
+    assert all(len(payload) <= I.SDU_MAX for _, payload in p.writer.sdus)
+    assert (await p.recv(I.BLOCK_FETCH))[0] == [4, big]
+    await p.close()
+
+
+# ---------------------------------------------------------------------------
+# Handshake
+# ---------------------------------------------------------------------------
+
+
+async def test_handshake_accepts_the_highest_common_version_initiator_only() -> None:
+    p = _Peer("control")
+    reply = await p.handshake({13: [42, False, 1, False], 14: [42, False, 1, False],
+                               15: [42, False, 1, False]})  # fmt: skip
+    assert reply == [1, 15, [42, True, 0, False]]
+    await p.close()
+
+
+async def test_handshake_v16_carries_peras_support() -> None:
+    p = _Peer("control")
+    reply = await p.handshake({16: [42, False, 0, False, False]})
+    assert reply == [1, 16, [42, True, 0, False, False]]
+    await p.close()
+
+
+async def test_handshake_refuses_with_its_versions_when_none_is_common() -> None:
+    p = _Peer("control")
+    reply = await p.handshake({11: [42, False], 13: [42, False, 0, False]})
+    assert reply == [2, [0, list(I.N2N_VERSIONS)]]
+    await p.close()
+
+
+async def test_a_message_split_across_sdus_is_read_whole() -> None:
+    p = _Peer("control")
+    p.send(I.HANDSHAKE, [0, {14: [42, False, 0, False]}], split=True)
+    assert (await p.recv(I.HANDSHAKE))[0][:2] == [1, 14]
+    await p.close()
+
+
+# ---------------------------------------------------------------------------
+# Chain-sync and block-fetch
+# ---------------------------------------------------------------------------
+
+
+async def test_control_serves_every_header_from_origin() -> None:
+    p = _Peer("control")
+    await p.handshake()
+    blocks = p.case.blocks
+    tip = [blocks[-1].point, blocks[-1].block_no]
+    p.send(I.CHAIN_SYNC, [4, [[]]])
+    assert await p.recv(I.CHAIN_SYNC) == [[5, [], tip]]
+    p.send(I.CHAIN_SYNC, [0])
+    assert await p.recv(I.CHAIN_SYNC) == [[3, [], tip]]
+    for b in blocks:
+        p.send(I.CHAIN_SYNC, [0])
+        assert await p.recv(I.CHAIN_SYNC) == [[2, [6, I.Tag(24, b.header)], tip]]
+    p.send(I.CHAIN_SYNC, [0])
+    assert await p.recv(I.CHAIN_SYNC) == [[1]]
+    await p.quiet(I.CHAIN_SYNC)
+    await p.close()
+
+
+async def test_intersection_at_a_served_point_rolls_back_to_it() -> None:
+    p = _Peer("control")
+    await p.handshake()
+    b = p.case.blocks
+    unknown = [b[3].slot, b"\x11" * 32]
+    p.send(I.CHAIN_SYNC, [4, [unknown, b[3].point, []]])
+    (found,) = await p.recv(I.CHAIN_SYNC)
+    assert found[:2] == [5, b[3].point]
+    p.send(I.CHAIN_SYNC, [0])
+    p.send(I.CHAIN_SYNC, [0])
+    rb, rf = await p.recv(I.CHAIN_SYNC, 2)
+    assert rb[:2] == [3, b[3].point]
+    assert rf[1] == [6, I.Tag(24, b[4].header)]
+    p.send(I.CHAIN_SYNC, [4, [[b[3].slot + 1, b[3].hash]]])  # right hash, wrong slot
+    assert (await p.recv(I.CHAIN_SYNC))[0][0] == 6
+    await p.close()
+
+
+async def test_the_invalid_header_waits_for_the_fetch_of_its_parent() -> None:
+    p = _Peer("rs_block_no")
+    await p.handshake()
+    b = p.case.blocks
+    r = p.case.first_invalid
+    assert r == len(b) - 1
+    p.send(I.CHAIN_SYNC, [4, [[]]])
+    p.send(I.CHAIN_SYNC, [0])
+    await p.recv(I.CHAIN_SYNC, 2)
+    for i in range(r):
+        p.send(I.CHAIN_SYNC, [0])
+        assert (await p.recv(I.CHAIN_SYNC))[0][1][1].value == b[i].header
+    p.send(I.CHAIN_SYNC, [0])
+    assert await p.recv(I.CHAIN_SYNC) == [[1]]  # held: the parent is not fetched yet
+    await p.quiet(I.CHAIN_SYNC, 0.2)
+    assert b[r].hash not in p.inj.sent_headers
+    p.send(I.BLOCK_FETCH, [0, b[0].point, b[r - 1].point])
+    got = await p.recv(I.BLOCK_FETCH, r + 2)
+    assert got[0] == [2] and got[-1] == [5]
+    assert [m[1].value for m in got[1:-1]] == [x.raw for x in b[:r]]
+    (rf,) = await p.recv(I.CHAIN_SYNC)
+    assert rf[0] == 2 and rf[1][1].value == b[r].header
+    assert [e["kind"] for e in p.events.items].count("reveal") == 1
+    await p.close()
+
+
+async def test_block_fetch_refuses_a_range_it_does_not_hold() -> None:
+    p = _Peer("control")
+    await p.handshake()
+    b = p.case.blocks
+    for rng in ([b[3].point, b[1].point], [[], b[1].point], [b[0].point, [9, b"\x00" * 32]]):
+        p.send(I.BLOCK_FETCH, [0, *rng])
+        assert await p.recv(I.BLOCK_FETCH) == [[3]]
+    p.send(I.BLOCK_FETCH, [0, b[2].point, b[2].point])
+    assert await p.recv(I.BLOCK_FETCH, 3) == [[2], [4, I.Tag(24, b[2].raw)], [5]]
+    await p.close()
+
+
+async def test_keep_alive_echoes_and_tx_submission_init_is_read() -> None:
+    p = _Peer("control")
+    await p.handshake()
+    p.send(I.KEEP_ALIVE, [0, 4242])
+    assert await p.recv(I.KEEP_ALIVE) == [[1, 4242]]
+    p.send(I.TX_SUBMISSION, [6])
+    await p.quiet(I.TX_SUBMISSION)
+    assert any(e["kind"] == "tx_init" for e in p.events.items)
+    await p.close()
+
+
+async def test_a_malformed_message_drops_the_connection_and_is_recorded() -> None:
+    p = _Peer("control")
+    await p.handshake()
+    p.send(I.CHAIN_SYNC, [9, 9])
+    await asyncio.wait_for(p.task, 2)
+    assert p.writer.closed
+    assert any(e["kind"] == "error" for e in p.events.items)
+
+
+# ---------------------------------------------------------------------------
+# The case file, the victim and the verdict
+# ---------------------------------------------------------------------------
+
+
+def test_case_file_shape() -> None:
+    cf = _cf()
+    assert cf.network_magic == 42
+    assert cf.cases["control"].first_invalid is None
+    for c in cf.cases.values():
+        if c.verdict == "reject":
+            assert c.needles and c.stage in ("header", "fetch", "ledger", "decode"), c.name
+            assert c.expect_tip.valid and not c.blocks[c.first_invalid].valid
+        for x, y in zip(c.blocks, c.blocks[1:], strict=False):
+            assert x.block_no + 1 == y.block_no or not y.valid, c.name
+
+
+def test_case_file_refuses_a_reject_case_without_an_invalid_block(tmp_path: Path) -> None:
+    doc = json.loads(CASES.read_text())
+    doc["cases"] = [dict(doc["cases"][0], expect={"verdict": "reject", "needles": ["X"]})]
+    bad = tmp_path / "cases.json"
+    bad.write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match="invalid block"):
+        I.CaseFile.load(bad)
+    doc["chain"][1]["hash"] = "00" * 32
+    bad.write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match="Blake2b"):
+        I.CaseFile.load(bad)
+
+
+def test_victim_config_keeps_the_network_and_raises_the_traces() -> None:
+    cfg = I.victim_config(ENV)
+    orig = json.loads((ENV / "configuration.yaml").read_text())
+    proto, oproto = cfg["Configuration"]["Protocol"], orig["Configuration"]["Protocol"]
+    for k in I._GENESIS_KEYS:
+        assert proto[k] == str(ENV / oproto[k])
+        assert Path(proto[k]).is_file()
+        hk = k.replace("File", "Hash")
+        assert proto[hk] == oproto[hk]
+    opts = cfg["Configuration"]["HermodTracing"]["TraceOptions"]
+    assert opts["ChainSync.Client"]["severity"] == "Info"
+    assert opts["ChainDB.AddBlockEvent.AddBlockValidation"]["severity"] == "Info"
+    topo = I.victim_topology(3005)
+    assert topo["localRoots"][0]["accessPoints"] == [{"address": "127.0.0.1", "port": 3005}]
+    assert topo["publicRoots"] == [] and topo["useLedgerAfterSlot"] == -1
+
+
+def test_scan_log_matches_whole_constructor_names() -> None:
+    log = (
+        '{"exception":"... (VRFKeyBadProof (SlotNo 73) ...)"}\n'
+        '{"x":"VRFKeyBadProofs"}\n'
+        '{"y":"UnexpectedBlockNo (BlockNo 5) (BlockNo 1005)"}\n'
+    )
+    assert I.scan_log(log, ("VRFKeyBadProof", "UnexpectedBlockNo", "BlockSizeTooLarge")) == {
+        "VRFKeyBadProof": 1,
+        "UnexpectedBlockNo": 1,
+        "BlockSizeTooLarge": 0,
+    }
+
+
+def test_the_verdict_rule() -> None:
+    cf = _cf()
+    acc, rej = cf.cases["control"], cf.cases["rs_block_no"]
+    a_tip, r_tip = acc.expect_tip.hash.hex(), rej.expect_tip.hash.hex()
+    mutant = rej.blocks[-1].hash.hex()
+    d = I.decide
+    assert d(acc, a_tip, {}, True, True)[0] == "pass"
+    assert d(acc, a_tip, {}, False, True)[0] == "void"
+    assert d(acc, r_tip, {}, True, True)[0] == "fail"
+    assert d(acc, a_tip, {"UnexpectedBlockNo": 1}, True, True)[0] == "fail"
+    assert d(rej, r_tip, {"UnexpectedBlockNo": 2}, True, True)[0] == "pass"
+    assert d(rej, r_tip, {}, True, True)[0] == "fail"
+    assert d(rej, mutant, {"UnexpectedBlockNo": 1}, True, True)[0] == "fail"
+    assert (
+        d(rej, r_tip, {"UnexpectedBlockNo": 1, "InvalidKesSignatureOCERT": 0}, True, True)[0]
+        == "pass"
+    )
+    assert d(rej, r_tip, {"UnexpectedBlockNo": 1, "VRFKeyBadProof": 1}, True, True)[0] == "fail"
+
+
+def _result(d: Path, name: str, verdict: str) -> None:
+    (d / "cases" / name).mkdir(parents=True)
+    (d / "cases" / name / "result.json").write_text(
+        json.dumps({"case": name, "verdict": verdict, "reason": "r", "start": "s", "end": "e"})
+    )
+
+
+@pytest.mark.parametrize(
+    ("verdicts", "code"),
+    [(["pass", "pass"], 0), (["pass", "void"], 2), (["void", "fail"], 1), ([], 2)],
+)
+def test_judge_writes_the_step_summary(tmp_path: Path, verdicts: list[str], code: int) -> None:
+    for i, v in enumerate(verdicts):
+        _result(tmp_path, f"c{i}", v)
+    got, doc = I.judge(tmp_path)
+    assert got == code
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert summary["verdict"] == {0: "pass", 1: "fail", 2: "void"}[code]
+    marks = json.loads((tmp_path / "marks.json").read_text())
+    assert set(marks) == {f"c{i}" for i in range(len(verdicts))}
+
+
+def test_judge_voids_an_expected_case_with_no_result(tmp_path: Path) -> None:
+    _result(tmp_path, "control", "pass")
+    code, doc = I.judge(tmp_path, ["control", "rs_block_no"])
+    assert code == 2
+    assert doc["detail"]["rs_block_no"]["verdict"] == "void"
+
+
+# ---------------------------------------------------------------------------
+# The battery step's compose guard (infra/devnet/scripts/battery_steps/injector.sh)
+# ---------------------------------------------------------------------------
+
+STEP = ROOT / "infra/devnet/scripts/battery_steps/injector.sh"
+
+
+def _run_step(tmp_path: Path, compose_file: str) -> tuple[int, list[str]]:
+    """Run the step with stub ``docker`` and ``python3``; return its exit and the stubs' calls."""
+    import os
+    import shutil
+    import subprocess
+
+    bin_dir, out = tmp_path / "bin", tmp_path / "out"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls"
+    for tool in ("docker", "python3"):
+        stub = bin_dir / tool
+        stub.write_text(f'#!/bin/sh\necho "{tool} $*" >>"{calls}"\nexit 0\n')
+        stub.chmod(0o755)
+    bash = shutil.which("bash")
+    assert bash
+    env = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "DEVNET_LOG_DIR": str(out),
+        "COMPOSE_FILE": compose_file,
+    }
+    p = subprocess.run([bash, str(STEP), "control"], cwd=ROOT, env=env, capture_output=True)
+    return p.returncode, calls.read_text().splitlines() if calls.exists() else []
+
+
+@pytest.mark.parametrize(
+    "compose_file",
+    [
+        "infra/devnet/docker-compose.yml:infra/devnet/injector/docker-compose.injector.yml",
+        # The battery runner's form: battery.py compose-file joins absolute paths.
+        f"{ROOT}/infra/devnet/docker-compose.yml:{ROOT}/infra/devnet/injector/docker-compose.injector.yml",
+    ],
+    ids=["relative", "absolute"],
+)
+def test_the_step_takes_the_pinned_set_relative_or_absolute(
+    tmp_path: Path, compose_file: str
+) -> None:
+    code, calls = _run_step(tmp_path, compose_file)
+    assert code == 0, calls
+    assert any(c.startswith("docker compose --profile injector run") for c in calls), calls
+    assert calls[-1].startswith("python3 -m vibe.tools.devnet.injector judge"), calls
+
+
+def test_the_step_is_void_without_the_injector_override(tmp_path: Path) -> None:
+    code, calls = _run_step(tmp_path, f"{ROOT}/infra/devnet/docker-compose.yml")
+    assert code == 2
+    assert not calls
+
+
+# ---------------------------------------------------------------------------
+# A whole case run against a stand-in victim (localhost TCP)
+# ---------------------------------------------------------------------------
+
+#: A stand-in for ``cardano-node run``: it dials the topology's one local root,
+#: syncs, fetches each header's block, keeps its tip in the "socket" file, and
+#: refuses a header whose block number is not its tip's + 1 the way the
+#: Haskell node logs it (an ``UnexpectedBlockNo`` trace line), dropping the link.
+STAND_IN_NODE = r"""
+import asyncio, json, struct, sys
+sys.path.insert(0, {src!r})
+from vibe.tools.devnet import injector as I
+a = sys.argv[1:]
+arg = lambda k: a[a.index(k) + 1]
+port = json.load(open(arg("--topology")))["localRoots"][0]["accessPoints"][0]["port"]
+sock = arg("--socket-path")
+
+async def main():
+    r, w = await asyncio.open_connection("127.0.0.1", port)
+    bufs = {{}}
+    def send(p, m):
+        b = I.cbor_encode(m)
+        w.write(struct.pack(">IHH", 0, p, len(b)) + b)
+    async def recv(p):
+        while True:
+            buf = bufs.setdefault(p, b"")
+            try:
+                m, end = I.cbor_decode(buf)
+                bufs[p] = buf[end:]
+                return m
+            except I.Incomplete:
+                pass
+            _t, num, n = struct.unpack(">IHH", await r.readexactly(8))
+            q = num & 0x7FFF
+            bufs[q] = bufs.get(q, b"") + await r.readexactly(n)
+    send(0, [0, {{14: [42, False, 0, False]}}]); await recv(0)
+    send(2, [4, [[]]]); await recv(2)
+    tip_no = -1
+    while True:
+        send(2, [0])
+        m = await recv(2)
+        if m[0] != 2:
+            continue
+        hdr = m[1][1].value
+        body = I.cbor_decode(hdr)[0][0]
+        if body[0] != tip_no + 1:
+            print(json.dumps({{"exception": f"UnexpectedBlockNo (BlockNo {{tip_no + 1}}) (BlockNo {{body[0]}})"}}), flush=True)
+            w.close()
+            await asyncio.sleep(3600)
+        import hashlib
+        h = hashlib.blake2b(hdr, digest_size=32).digest()
+        send(3, [0, [body[1], h], [body[1], h]])
+        while (await recv(3))[0] != 5:
+            pass
+        tip_no = body[0]
+        open(sock, "w").write(json.dumps({{"hash": h.hex(), "block": tip_no, "slot": body[1]}}))
+
+asyncio.run(main())
+"""
+STAND_IN_CLI = r"""
+import sys
+a = sys.argv[1:]
+print(open(a[a.index("--socket-path") + 1]).read())
+"""
+
+
+def _script(path: Path, text: str) -> str:
+    import sys
+
+    path.write_text(f"#!{sys.executable}\n{text}")
+    path.chmod(0o755)
+    return str(path)
+
+
+@pytest.mark.tcp
+@pytest.mark.parametrize("name", ["control", "rs_block_no"])
+async def test_run_case_against_a_stand_in_victim(tmp_path: Path, name: str) -> None:
+    src = str(ROOT / "packages/vibe-tools/src")
+    rc = I.RunConfig(
+        env_dir=ENV,
+        node=_script(tmp_path / "node", STAND_IN_NODE.format(src=src)),
+        cli=_script(tmp_path / "cli", STAND_IN_CLI),
+        port=0,
+        timeout_s=30,
+        settle_s=0.5,
+        reveal_delay=0.1,
+        poll_s=0.2,
+    )
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        rc.port = s.getsockname()[1]
+    res = await I.run_case(_cf(), name, tmp_path / "out", rc)
+    assert res["verdict"] == "pass", res
+    case = _cf().cases[name]
+    assert res["observed"]["tip"]["hash"] == case.expect_tip.hash.hex()
+    assert res["observed"]["invalid_block_fetched"] is False
+    assert res["observed"]["invalid_header_sent"] is (name == "rs_block_no")
+    saved = json.loads((tmp_path / "out" / name / "result.json").read_text())
+    assert saved["verdict"] == "pass"
+    assert (tmp_path / "out" / name / "events.jsonl").is_file()
