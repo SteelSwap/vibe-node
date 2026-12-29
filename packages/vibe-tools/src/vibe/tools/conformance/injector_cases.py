@@ -80,9 +80,16 @@ victim back to the last shared block between them, see its docstring):
 * ``fork_shorter_depth3``: the same fork, two blocks long (3', 4'): shorter,
   Haskell keeps block 5.
 * ``fork_beyond_k``: blocks 0-7, then an eight-block fork from block 0, a
-  rollback of 7 > k: the ChainSync client throws
-  ``RolledBackPastIntersection`` (ouroboros-consensus
-  MiniProtocol/ChainSync/Client.hs:1555-1590) and the tip stays at block 7.
+  rollback of 7 > k. Measured on 11.2.4 (M7.3.8c smoke): the rollback itself
+  is accepted, because the candidate fragment of a victim that synced from
+  genesis still holds block 0 (so ``RolledBackPastIntersection``,
+  ouroboros-consensus MiniProtocol/ChainSync/Client.hs:1555-1590, does not
+  fire); the next header, 1', fails ``checkTime``'s intersection check
+  (``NoLongerIntersects``, the fork point is older than the immutable tip),
+  ``findIntersectionTop`` finds no intersection, and the client terminates
+  with ``NoMoreIntersection`` (Client.hs:1476-1515; ``findIntersectionTop``,
+  Client.hs:1000-1081, terminates on ``MsgIntersectNotFound``; the
+  constructor, Client.hs:2213-2218). The tip stays at block 7.
 * ``dup_header_repeat``: block 5's header sent twice (the second held until
   the first is fetched): the ChainSync client's envelope check on the
   repeated header, ``UnexpectedBlockNo``; the tip stays at block 5.
@@ -601,6 +608,10 @@ def build(chain_dir: Path = CHAIN, foreign: Path = FOREIGN_BODY) -> dict[str, An
     # case's own blocks in order. k (securityParam) is 5.
     k = int(json.loads((chain_dir / "env/shelley-genesis.json").read_text())["securityParam"])
     cs = f"{CSC}:1495-1590 rollForward / rollBackward"
+    nmi = (
+        f"{CSC}:1476-1515 rollForward (checkTime: NoLongerIntersects), 1000-1081 "
+        "findIntersectionTop (MsgIntersectNotFound), 2213-2218 NoMoreIntersection"
+    )
     a5 = list(range(t + 1))  # the genuine chain 0..5
     b3 = branch(chain, 3, 7, blocks[2].hash)  # 3'..6' after block 2: pool 6..9
     add("fork_switch_depth3", _MODULE_3_8C,
@@ -619,7 +630,7 @@ def build(chain_dir: Path = CHAIN, foreign: Path = FOREIGN_BODY) -> dict[str, An
     add("fork_beyond_k", _MODULE_3_8C,
         f"blocks 0-{deep} adopted, then a longer fork after block 0 (1'-{deep + 1}'): "
         f"a rollback of {deep} blocks, past k = {k}; the victim keeps block {deep}",
-        deep + 1, b1, "reject", cs, "header", ("RolledBackPastIntersection",),
+        deep + 1, b1, "reject", nmi, "header", ("NoMoreIntersection",),
         phases=[a7, [0, *range(deep + 1, deep + 1 + len(b1))]], tip=deep)  # fmt: skip
     add("dup_header_repeat", _MODULE_3_8C,
         f"blocks 0-{t}, then block {t}'s header again", t + 1, [], "reject", env, "header",

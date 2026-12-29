@@ -807,7 +807,7 @@
    ],
    "expect": {
     "needles": [
-     "RolledBackPastIntersection"
+     "NoMoreIntersection"
     ],
     "stage": "header",
     "tip": 7,
@@ -816,7 +816,7 @@
    "findings": [
     "VNODE-645"
    ],
-   "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1495-1590 rollForward / rollBackward",
+   "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1476-1515 rollForward (checkTime: NoLongerIntersects), 1000-1081 findIntersectionTop (MsgIntersectNotFound), 2213-2218 NoMoreIntersection",
    "module": "M7.3.8c",
    "name": "fork_beyond_k",
    "phases": [
