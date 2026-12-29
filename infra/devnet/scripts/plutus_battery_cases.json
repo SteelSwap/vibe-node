@@ -1,0 +1,658 @@
+{
+ "cases": [
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "accept",
+   "is_valid": true,
+   "label": "v1_spend_passes",
+   "note": "",
+   "phase": "P1",
+   "script": "v1_always",
+   "spend": true
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "accept",
+   "is_valid": true,
+   "label": "v2_spend_passes",
+   "note": "",
+   "phase": "P1",
+   "script": "v2_always",
+   "spend": true
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "accept",
+   "is_valid": true,
+   "label": "v3_spend_passes",
+   "note": "",
+   "phase": "P1",
+   "script": "v3_always",
+   "spend": true
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "v3_spend_fails_is_valid_true",
+   "note": "",
+   "phase": "P1",
+   "script": "v3_fail",
+   "spend": true
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "accept",
+   "is_valid": true,
+   "label": "v1_mint_passes",
+   "note": "",
+   "phase": "P1",
+   "script": "v1_mint",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "accept",
+   "is_valid": true,
+   "label": "v2_mint_returns_integer_passes",
+   "note": "",
+   "phase": "P1",
+   "script": "v2_mint_integer",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "accept",
+   "is_valid": true,
+   "label": "v3_mint_passes",
+   "note": "",
+   "phase": "P1",
+   "script": "v3_always",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "v3_fails_is_valid_true",
+   "note": "",
+   "phase": "P1",
+   "script": "v3_fail",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "accept",
+   "is_valid": false,
+   "label": "v3_fails_is_valid_false",
+   "note": "accepted with is_valid false: the collateral is taken, the inputs stay",
+   "phase": "P1",
+   "script": "v3_fail",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    1202,
+    277308
+   ],
+   "expect": "accept",
+   "is_valid": true,
+   "label": "budget_exact_passes",
+   "note": "",
+   "phase": "P1",
+   "script": "work",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    1202,
+    277307
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "budget_one_step_short",
+   "note": "",
+   "phase": "P1",
+   "script": "work",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    1201,
+    277308
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "budget_one_memory_unit_short",
+   "note": "",
+   "phase": "P1",
+   "script": "work",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "v3_non_unit_return",
+   "note": "",
+   "phase": "P1",
+   "script": "v3_integer",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "accept",
+   "is_valid": true,
+   "label": "serialise_data_64_bytes",
+   "note": "",
+   "phase": "P1",
+   "script": "serialise_64",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "accept",
+   "is_valid": true,
+   "label": "serialise_data_65_bytes",
+   "note": "",
+   "phase": "P1",
+   "script": "serialise_65",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "ecdsa_65_byte_key",
+   "note": "",
+   "phase": "P1",
+   "script": "ecdsa_65",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "accept",
+   "is_valid": true,
+   "label": "v2_cons_bytestring_256_pv10",
+   "note": "",
+   "phase": "P1",
+   "script": "v2_cons_256",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "batch6_expModInteger_pv10",
+   "note": "UTXOW MalformedScriptWitnesses: batch 6 is not available before PV 11",
+   "phase": "P1",
+   "script": "batch6_expModInteger",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "batch6_dropList_pv10",
+   "note": "UTXOW MalformedScriptWitnesses: batch 6 is not available before PV 11",
+   "phase": "P1",
+   "script": "batch6_dropList",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "batch6_lengthOfArray_pv10",
+   "note": "UTXOW MalformedScriptWitnesses: batch 6 is not available before PV 11",
+   "phase": "P1",
+   "script": "batch6_lengthOfArray",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "batch6_listToArray_pv10",
+   "note": "UTXOW MalformedScriptWitnesses: batch 6 is not available before PV 11",
+   "phase": "P1",
+   "script": "batch6_listToArray",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "batch6_indexArray_pv10",
+   "note": "UTXOW MalformedScriptWitnesses: batch 6 is not available before PV 11",
+   "phase": "P1",
+   "script": "batch6_indexArray",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "batch6_bls12_381_G1_multiScalarMul_pv10",
+   "note": "UTXOW MalformedScriptWitnesses: batch 6 is not available before PV 11",
+   "phase": "P1",
+   "script": "batch6_bls12_381_G1_multiScalarMul",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "batch6_bls12_381_G2_multiScalarMul_pv10",
+   "note": "UTXOW MalformedScriptWitnesses: batch 6 is not available before PV 11",
+   "phase": "P1",
+   "script": "batch6_bls12_381_G2_multiScalarMul",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "batch6_insertCoin_pv10",
+   "note": "UTXOW MalformedScriptWitnesses: batch 6 is not available before PV 11",
+   "phase": "P1",
+   "script": "batch6_insertCoin",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "batch6_lookupCoin_pv10",
+   "note": "UTXOW MalformedScriptWitnesses: batch 6 is not available before PV 11",
+   "phase": "P1",
+   "script": "batch6_lookupCoin",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "batch6_unionValue_pv10",
+   "note": "UTXOW MalformedScriptWitnesses: batch 6 is not available before PV 11",
+   "phase": "P1",
+   "script": "batch6_unionValue",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "batch6_valueContains_pv10",
+   "note": "UTXOW MalformedScriptWitnesses: batch 6 is not available before PV 11",
+   "phase": "P1",
+   "script": "batch6_valueContains",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "batch6_valueData_pv10",
+   "note": "UTXOW MalformedScriptWitnesses: batch 6 is not available before PV 11",
+   "phase": "P1",
+   "script": "batch6_valueData",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "batch6_unValueData_pv10",
+   "note": "UTXOW MalformedScriptWitnesses: batch 6 is not available before PV 11",
+   "phase": "P1",
+   "script": "batch6_unValueData",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "batch6_scaleValue_pv10",
+   "note": "UTXOW MalformedScriptWitnesses: batch 6 is not available before PV 11",
+   "phase": "P1",
+   "script": "batch6_scaleValue",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "ndb_force_nested_lambdas",
+   "note": "",
+   "phase": "P1",
+   "script": "ndb_force_nested_lambdas",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "ndb_force_wide_body",
+   "note": "",
+   "phase": "P1",
+   "script": "ndb_force_wide_body",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "ndb_force_closure_env",
+   "note": "",
+   "phase": "P1",
+   "script": "ndb_force_closure_env",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "ndb_force_constr_case",
+   "note": "",
+   "phase": "P1",
+   "script": "ndb_force_constr_case",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "ndb_builtin_term_argument",
+   "note": "",
+   "phase": "P1",
+   "script": "ndb_builtin_term_argument",
+   "spend": false
+  },
+  {
+   "ex_units": [
+    2000000,
+    1000000000
+   ],
+   "expect": "reject",
+   "is_valid": true,
+   "label": "ndb_force_deep_application",
+   "note": "",
+   "phase": "P1",
+   "script": "ndb_force_deep_application",
+   "spend": false
+  }
+ ],
+ "collateral_coin": 10000000,
+ "datum_cbor": "182a",
+ "exact_budget_work": [
+  1202,
+  277308
+ ],
+ "fee": 2000000,
+ "generated_by": "cd packages/vibe-cardano && uv run python -m tests.plutus.ledger.plutus_devnet",
+ "key_coin": 100000000,
+ "redeemer_cbor": "00",
+ "script_coin": 5000000,
+ "scripts": {
+  "batch6_bls12_381_G1_multiScalarMul": {
+   "flat": "5847010100232498cdee25eb041066ae80ddda453097f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb004bd721",
+   "hash": "e7004d7e9ead9318790293db330a28a537bc3e2ddb354104d7a05fe9",
+   "language": "PlutusV3"
+  },
+  "batch6_bls12_381_G2_multiScalarMul": {
+   "flat": "5877010100232498cdeea5eb041066ae80de12456093e02b6052719f607dacd3a088274f65596bd0d09920b61ab5da61bbdc7f5049334cf11213945d57e5ac7d055d042b7e024aa2b2f08f0a91260805272dc51051c6e47ad4fa403b02b4510b647ae3d1770bac0326a805bbefd48056c8c121bdb8004bd741",
+   "hash": "ba1625c7e2b40699a04703f69f87b7cb0d488787c80353b1961e45dd",
+   "language": "PlutusV3"
+  },
+  "batch6_dropList": {
+   "flat": "50010100232498cd5ec2400497ac102821",
+   "hash": "43b71c29cfb3b8a6732bcd52ddba5aa6e546cd9f0e6536fcfb89be24",
+   "language": "PlutusV3"
+  },
+  "batch6_expModInteger": {
+   "flat": "50010100232498ccdeba4008900a2401c1",
+   "hash": "8919b7db0fb22870c37110a4974d51902e3da155b2264f0b661d33d5",
+   "language": "PlutusV3"
+  },
+  "batch6_indexArray": {
+   "flat": "50010100232498cd5eda5f9040a0848001",
+   "hash": "9ff15ea3140961a8c1883a85ce446e1e517e47ad51cfc4473cdf9d00",
+   "language": "PlutusV3"
+  },
+  "batch6_insertCoin": {
+   "flat": "57010100232498cccdef244101aa004881010100480093a1",
+   "hash": "d4ee66c7f51ba59c2fdd54f19b7001803c832908e6ee656e606b4a0e",
+   "language": "PlutusV3"
+  },
+  "batch6_lengthOfArray": {
+   "flat": "4e010100232498d5eca5f9040a0801",
+   "hash": "f184f6af9ca0afb1d7d987b0dd3c4a3a23bd8fee13548014d59c9283",
+   "language": "PlutusV3"
+  },
+  "batch6_listToArray": {
+   "flat": "4c010100232498d5ed25eb0409",
+   "hash": "e72257e999cdd78b560c56a00b1e423e5bac0ddb7418147ba013ed2d",
+   "language": "PlutusV3"
+  },
+  "batch6_lookupCoin": {
+   "flat": "581d010100232498ccdefa4501aa0048810101004ea101aa00810101000a01",
+   "hash": "11a65c08b5c45f8e0cfbbd0b2fecb260c493dac4e06bb981e4d9f594",
+   "language": "PlutusV3"
+  },
+  "batch6_scaleValue": {
+   "flat": "55010100232498cdf2240089d501aa00810101000a01",
+   "hash": "4e987fce3c82d318bd92116646a884ac1985d0ecca4cdd9f86cfe0c4",
+   "language": "PlutusV3"
+  },
+  "batch6_unValueData": {
+   "flat": "53010100232498df1a6107a141aaa14101050001",
+   "hash": "2ae2d20a24728b41fd30bd5d23a2c3f3ab74e3cb918268f6ae59df17",
+   "language": "PlutusV3"
+  },
+  "batch6_unionValue": {
+   "flat": "581d010100232498cdf0275101aa00810101000a13a901aa00810101000a01",
+   "hash": "94ad977046675f2ce6f90e7a6ac4e5ed067db65ff14b645d923cc47a",
+   "language": "PlutusV3"
+  },
+  "batch6_valueContains": {
+   "flat": "54010100232498cdf0a75101aa00810101000a13a1",
+   "hash": "c7ab87805e1c42412416be2da56cac9fe385d1e86224298901cf51fd",
+   "language": "PlutusV3"
+  },
+  "batch6_valueData": {
+   "flat": "53010100232498df12750101aa00810101000a01",
+   "hash": "dbec5de0be2740b029c1112008d1f30ce64f405debcd0ed4f4ec292c",
+   "language": "PlutusV3"
+  },
+  "ecdsa_65": {
+   "flat": "58b6010100232498ccdda24541041111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111100488120000000000000000000000000000000000000000000000000000000000000000000488140222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222220001",
+   "hash": "cbb2c00a83e7f39d9fe05a63f8aa22a2ca73a281bf3575668f92e00a",
+   "language": "PlutusV3"
+  },
+  "ndb_builtin_term_argument": {
+   "flat": "5855010100233700446600400297ac511401010101010101010101010101010101010101010081140202020202020202020202020202020202020202008114030303030303030303030303030303030303030300240041",
+   "hash": "a8a4c2d05bbbcd6c80354366a1bff28a4d792923dfd337ec7e6f55d2",
+   "language": "PlutusV3"
+  },
+  "ndb_force_closure_env": {
+   "flat": "586c01010023232523300300230014bd60814120d08854321d10894522d188d4723d20914924d282610ed8799f014200ff9f02a10340ffff00488130eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee0001",
+   "hash": "db3685f3bb6262350e5bf5d03def4014894fedc92312b71b856180d0",
+   "language": "PlutusV3"
+  },
+  "ndb_force_constr_case": {
+   "flat": "58190101002529801800e002900152648005222003911180080101",
+   "hash": "265fc10468ad0c2ef2c1d0a7ca67b827dffe8d289a7e11c21a9d79fc",
+   "language": "PlutusV3"
+  },
+  "ndb_force_deep_application": {
+   "flat": "5827010100252230023002300230023002300230023002300230023002300230023002300230020011",
+   "hash": "f59cf35460cebc0fc57f41231609cb5351a91212ab26caddf519371d",
+   "language": "PlutusV3"
+  },
+  "ndb_force_nested_lambdas": {
+   "flat": "5822010100252222222222223333333333300c00b00a0090080070060050040030020011",
+   "hash": "eb93806333083f12299b127688c2751baf21fb314068c7adf50cc14a",
+   "language": "PlutusV3"
+  },
+  "ndb_force_wide_body": {
+   "flat": "58650101002523371466e2922128abababababababababababababababababababababababababababababababababababababababab00488128cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd0037240021",
+   "hash": "ad4bd5c56c19b3bf1363901f35f1fb33721f9ba93306fdbe77c49c8f",
+   "language": "PlutusV3"
+  },
+  "serialise_64": {
+   "flat": "589a01010025333573466e3cdd9a61425840abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab004881425840abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab00149859",
+   "hash": "e002c71a692dbbe733e46546503afd6e314b65ce031c89668ebd05ee",
+   "language": "PlutusV3"
+  },
+  "serialise_65": {
+   "flat": "58a201010025333573466e3cdd9a61465f5840abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab41abff004881465f5840abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab41abff00149859",
+   "hash": "81fc61f4b19392d5d556e72393406147a9c82eb1ccb0c38d76fbc7c7",
+   "language": "PlutusV3"
+  },
+  "v1_always": {
+   "flat": "46010000222499",
+   "hash": "fc61e623d413aa67dc9367e8e48f5ab7f38093e871af6d9dd27b717e",
+   "language": "PlutusV1"
+  },
+  "v1_mint": {
+   "flat": "46010000224981",
+   "hash": "789824bb4bcdc53d96c9114a9aec50149eb0ec7198d292c172556ec1",
+   "language": "PlutusV1"
+  },
+  "v2_always": {
+   "flat": "46010000222499",
+   "hash": "52c6af0c9b744b4eecce838538a52ceb155038b3de68e2bb2fa8fc37",
+   "language": "PlutusV2"
+  },
+  "v2_cons_256": {
+   "flat": "4d01000022337169040022450001",
+   "hash": "a00e505587f8a86d3415d9aaca1c1590e60ccee7412b25c4bc9ba145",
+   "language": "PlutusV2"
+  },
+  "v2_mint_integer": {
+   "flat": "4701000022480381",
+   "hash": "6bd9e3fdc600e6c67bc8d4d3e13557d907e53f391fc5e996bc938b72",
+   "language": "PlutusV2"
+  },
+  "v3_always": {
+   "flat": "450101002499",
+   "hash": "186e32faa80a26810392fda6d559c7ed4721a65ce1c9d4ef3e1c87b4",
+   "language": "PlutusV3"
+  },
+  "v3_fail": {
+   "flat": "450101002601",
+   "hash": "ebb18a12777410738fdeaa77ec0fd582685d677b6b34de9a6e3b6d7e",
+   "language": "PlutusV3"
+  },
+  "v3_integer": {
+   "flat": "46010100248009",
+   "hash": "981e1353baec3e5e05fe51753539fa05357f2eb3449ba3219e4e44ff",
+   "language": "PlutusV3"
+  },
+  "work": {
+   "flat": "4d010100232498cdc02400490021",
+   "hash": "c30a6eb56c2c0e10ea27f608a2d318d7e0ff2120458cfc4a55141de5",
+   "language": "PlutusV3"
+  }
+ }
+}

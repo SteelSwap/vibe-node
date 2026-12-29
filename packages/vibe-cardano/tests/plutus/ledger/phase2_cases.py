@@ -23,6 +23,7 @@ from vibe.cardano.core_types import (
     Budget,
     PlutusInteger,
     PlutusLedgerLanguage,
+    TxIn,
     VerboseMode,
     evaluate_script_counting,
     param_names,
@@ -242,6 +243,7 @@ def tx(
     is_valid: bool = True,
     extra_outputs: Sequence[tuple[bytes, int]] = (),
     extra_body: dict[int, object] | None = None,
+    extra_reference_inputs: Sequence[TxIn] = (),
 ) -> bytes:
     spends = [u for u in uses if u.spend is not None]
     mints = [u for u in uses if u.spend is None and not u.certify]
@@ -277,6 +279,7 @@ def tx(
         REF_IN[u.script.hash] for u in uses if u.via_reference and not u.holder_spent
     ]
     reference_inputs += [SPEND_IN[u.spend] for u in spends if u.also_referenced]
+    reference_inputs += list(extra_reference_inputs)
     spec = F.TxSpec(
         inputs=inputs,
         outputs=outs,

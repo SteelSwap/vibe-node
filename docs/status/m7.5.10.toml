@@ -1,0 +1,18 @@
+module = "m7.5.10"
+vnode = "VNODE-571"
+pr = [280, 301]
+state = "merged"
+closes = ["CRYPTO-17", "PLU-15"]
+summary = "The ledger's phase 2 for Conway: collectPlutusScriptsWithContext with its merge order, evalPlutusScripts, ConwayPlutusEvaluator, the PlutusWithContext CBOR of the PlutusFailure debug blob, the lazy failure text (header lines; the pretty pwcArgs tail is M7.8.10's) and the CollectError encoder (ledger/core/plutus/evaluate.py, ledger/eras/alonzo/plutus/collect.py). M7.4.9b wires it into UTXOS. Checked on 52 transactions sent to the 11.2.4 node's applyTx through the ledger oracle on a snapshot derived from the devnet's, and, in devnet window 1 (2026-12-28), on the live devnet: the 37-case battery (plutus_battery.sh at da1ba95a, raw N2C MsgSubmitTx to haskell-node-1, frozen in tests/conformance/vectors/ledger/plutus-devnet/: 11 accepted, 26 rejected) agrees with vibe on every case, verdict, MalformedScriptWitnesses hashes, CollectErrors, PlutusWithContext bytes, PlutusFailure header text (six deep NamedDeBruijn causes included) and script integrity hash; the cost-model governance run (m7.5.8, frozen) covers the batch-6 builtins accepted at PV 11 and a script affordable only under the new model. Stays merged, not verified: V2 consByteString 256 at PV 11 has not been sent to a node (only at PV 10), and the frozen battery is compared with 5.10's collect and evaluate, not through vibe's UTXOS rule (M7.4.9b row). The card's vendor/uplc removal is dropped: under decision B5 the uplc fork stays as Elder Millenial's MIT fork, and PLU-15 closes that way (subsystems/plutus.md, PLU-15)."
+
+[[evidence]]
+label = "52 phase-2 transactions through the 11.2.4 ledger oracle's applyTx on a derived devnet snapshot"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/ledger/test_phase2_haskell.py"
+
+[[evidence]]
+label = "the live devnet battery: 37 cases to haskell-node-1 over raw N2C, frozen; vibe agrees on every case"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/ledger/test_plutus_devnet_haskell.py"
+
+[[evidence]]
+label = "the frozen live battery: commit da1ba95a, pinned oracle and devnet-init images, 11 MsgAcceptTx and 26 MsgRejectTx"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/ledger/plutus-devnet/battery.meta.json"

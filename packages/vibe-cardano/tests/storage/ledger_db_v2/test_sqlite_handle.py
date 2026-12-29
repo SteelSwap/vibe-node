@@ -117,17 +117,21 @@ def _kit_factory(tmp_path: Path) -> tuple[list[SqliteResources], Any]:
     return made, make
 
 
-@pytest.mark.parametrize("seed", range(8))
+_KIT_STEPS = 40
+
+
+@pytest.mark.parametrize("seed", range(24))
 def test_handle_kit_against_the_in_memory_reference(tmp_path: Path, seed: int) -> None:
     """Every open sqlite handle answers as its in-memory twin, through folds, skipped folds and leaks.
 
-    One seed of :func:`~vibe.cardano.testing.table_backend_kit.run_handle_kit`
-    per test (about 2 s each), so that no one test nears CI's per-test limit
-    on a loaded runner. Every seed folds; seed 0 also skips a fold on a busy
-    store.
+    One short seed of :func:`~vibe.cardano.testing.table_backend_kit.run_handle_kit`
+    per test: 24 seeds of 40 steps, the 960 steps that 8 seeds of 120 ran,
+    at under 0.5 s each here. A loaded CI runner ran the 120-step seeds about
+    20 times slower than that, and one passed the 60 s per-test limit. Every
+    seed folds; seed 0 also skips a fold on a busy store.
     """
     made, make = _kit_factory(tmp_path)
-    kit.check_handles_against_reference(make, seed=seed)
+    kit.check_handles_against_reference(make, seed=seed, steps=_KIT_STEPS)
     assert sum(r.folds for r in made) > 0
     if seed == 0:
         assert sum(r.skipped_folds for r in made) > 0

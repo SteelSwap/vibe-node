@@ -79,6 +79,7 @@ from vibe.cardano.storage.ledger_db.api import LedgerDbCfg, VolatileTip
 from vibe.cardano.storage.ledger_db.args import LedgerDbArgs
 from vibe.cardano.storage.ledger_db.v2 import forker as v2_forker
 from vibe.cardano.storage.ledger_db.v2.in_memory import InMemoryArgs
+from vibe.cardano.storage.ledger_db.v2.locks import LockLevel, held_levels, ordered
 from vibe.cardano.storage.volatile_db.api import get_is_member
 from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs
 from vibe.cardano.storage.volatile_db.types import mk_blocks_per_file
@@ -99,6 +100,7 @@ from vibe.cardano.testing.chain_db_test_block import (
 )
 from vibe.cardano.testing.fakes.fs import SimHasFS
 from vibe.core.resource_registry import (
+    AsyncCancelled,
     ExceptionInLinkedThread,
     ResourceRegistry,
     with_registry,
@@ -648,6 +650,66 @@ def test_two_runners_on_one_fuse_blow_it() -> None:
         time.sleep(0.05)  # the first runner waits for a message, holding the fuse
         with pytest.raises(FuseBlownException, match="chain selection"):
             bg.add_block_runner(env.cdb_chain_sel_fuse, env)
+
+
+def test_a_cancelled_runner_leaves_no_chain_sel_lock_held(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cancel of ``addBlockRunner`` mid chain selection leaves L0 neither held nor recorded.
+
+    L0 (``cdb_chain_sel_lock``) is not masked: ChainSel awaits inside it. A
+    cancel can land in the event loop's own code and leave the ChainSel task
+    suspended inside L0; the runner's masked ``runner.close()`` cancels that
+    task, and its ``with`` then releases L0 (``docs/specs/gaps/storage.md``,
+    "LedgerDB lock sections run masked"). Without the close about half of
+    such cancels leave L0 held. The runner, its ``general_bracket`` and its
+    close are the node's; only ``chain_sel_sync`` is replaced, by a
+    selection that holds L0 across awaits, with an L3 section inside, and
+    never ends. Haskell: ``uninterruptibleCancel`` of ``addBlockRunner``
+    (``cancelThread``, launched by ``launchBgTasks``, Background.hs:96-143).
+    """
+    rng = random.Random(11)
+    leaf = threading.Lock()
+    leaks = []
+    for trial in range(40):
+        fs = Fs()
+        with with_registry() as reg:
+            db, _ = open_internal(mk_args(reg, fs, []))
+            env = env_of(db)
+            (b0,) = chain(1)
+
+            async def queue_one() -> Any:
+                q = env.cdb_chain_sel_queue
+                return await add_block_to_add(lambda _e: None, q, no_punishment(), b0)
+
+            asyncio.run(queue_one())
+            selecting = threading.Event()
+
+            async def select_forever(cdb: Any, _msg: Any, selecting=selecting) -> None:
+                selecting.set()
+                while True:
+                    with ordered(LockLevel.L0_CHAIN_SEL, cdb.cdb_chain_sel_lock):
+                        await asyncio.sleep(0)
+                        with ordered(LockLevel.L3_LEAF, leaf):
+                            pass
+                        await asyncio.sleep(0)
+
+            monkeypatch.setattr(bg, "chain_sel_sync", select_forever)
+            after_close: list[tuple[LockLevel, ...]] = []
+
+            def body(env=env, after_close=after_close) -> None:
+                try:
+                    bg.add_block_runner(new_fuse(f"cancel {trial}"), env)
+                finally:
+                    after_close.append(held_levels())
+
+            t = reg.fork_thread("addBlockRunner", body)
+            assert selecting.wait(10)
+            time.sleep(rng.random() * 0.002)
+            t.cancel_thread()
+            with pytest.raises(AsyncCancelled):
+                t.wait_thread()
+            if after_close != [()] or env.cdb_chain_sel_lock.locked() or leaf.locked():
+                leaks.append((trial, after_close, env.cdb_chain_sel_lock.locked()))
+    assert leaks == []
 
 
 def test_runner_failure_fails_the_block_closes_the_queue_and_blows_the_fuse(
