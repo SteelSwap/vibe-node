@@ -217,13 +217,6 @@ note = "a test-adapter limit, not a verdict: ChainSelLibrarySink's Conway era le
 # re-freezes or records the pin and deletes the entry.
 
 [[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/ledger/state_query/query.meta.json]"
-finding = "EVID-4"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["AssertionError"]
-note = "frozen by the local ledger-oracle-deps:11.2.4 build (sha256:82d04f69...), which no client or README pins; re-freeze with a pinned image or record its pin"
-
-[[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/mempool/capacity_devnet.json]"
 finding = "EVID-4"
 owner_branch = "m7.8.3-mempool-txseq-capacity"

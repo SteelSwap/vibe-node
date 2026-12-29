@@ -838,6 +838,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.4.20c"
+slug = "evid4-refreeze"
+session = "S4b"
+kind = "repair"
+findings = ["EVID-4"]
+labels = []
+
+[[module]]
 id = "m7.4.23"
 slug = "epoch-newepoch-hardfork"
 session = "S4b"

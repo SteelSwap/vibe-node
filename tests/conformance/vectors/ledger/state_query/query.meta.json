@@ -1,9 +1,9 @@
 {
   "cases": 1593,
   "cases_module": "packages/vibe-cardano/tests/ledger/api/query_vector_cases.py",
-  "cases_module_sha256": "523219b0912dd799035b5f2df5bd8e3d06ebf7529b3233f1c191d30872141d50",
-  "deps_image": "vibe-node/ledger-oracle-deps:11.2.4",
-  "deps_image_id": "sha256:82d04f69d5ac28452942870adf07b453efdd060011256f398859a7d5301d826c",
+  "cases_module_sha256": "ce6619bacbf5b1daa0001b17eca51cfd7191afe05fa3af91a42f6a54f97fb071",
+  "deps_image": "vibe-node/ledger-oracle-deps:11.2.4-m7010",
+  "deps_image_id": "sha256:3989755b0321da8c9115f2f9ec4d9fa3be1d61b1fe63786b504c568bf392a15a",
   "exporter": "infra/ledger-oracle/query-vectors/app/Main.hs",
   "exporter_sha256": "16d2f222d5b3d5cba8ecb37b38c55da298f96395a22484ac98bae9ccee8ae5dc",
   "file_sha256": "8230cb3bb1e10018e67aa4670e0836fdf566624067a8f521fdede44daecca6cf",
