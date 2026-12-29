@@ -1,0 +1,21 @@
+module = "m7.7.5f"
+vnode = "VNODE-466"
+state = "merged"
+closes = []
+summary = "The peer-sharing server shares what cardano-node 11.2.4 shares, from one node-wide known-peer set (NET-16 and LIVE-5, which close through m7.7.5's status). N1's devnet step 11 found two differences behind an empty answer that was right for its topology: a connection the remote opened got no share list at all (vibe answered [] there whatever it knew; Haskell's PeerSharingAPI is node-wide), and outbound vibe shared every connected peer, with no advertise flag and no failure count. Ported from ouroboros-network: KnownPeers (allPeers with KnownPeerInfo, nextConnectTimes, clearFailCountTimes, insert's first-known-value rule, reportFailures, setCurrentTime, setSuccessfulConnectionFlag, getPeerSharingResponsePeers: DoAdvertisePeer, a successful connection and no failures), PublicPeerSelectionState's availableToShare, and PeerSharingAPI with computePeerSharingPeers (the cap min(10, amount), the 823 s sticky salt). A governor stand-in thread, reduced to the known peers, publishes the share set and applies the events Haskell's governor applies, fed by the interim peer manager: local roots with their advertise flags as LocalRootPeers.fromGroups builds them, public and bootstrap roots kept apart from them, the cold-to-warm promotion's success flag and failure count, the warm-to-hot promotion's 120 s fail-count clear, an asynchronous demotion's failure, and the inbound governor's mature duplex peers. One instance per node serves the inbound and outbound responders. Unit tests cover every transition, among them advertise false never shared, advertise true shared only after a connection, and a dropped peer shared again 120 s after it reconnects; the node-wide test serves both directions from one state. The interim peer manager's gaps from the governor are recorded in docs/specs/gaps/networking.md. Pending: N1's step 11 re-run on the devnet with the advertise-false control and the never-connected root (M7.7.5e driver)."
+
+[[evidence]]
+label = "KnownPeers' transitions, against ouroboros-network's"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/peer_selection/test_known_peers.py"
+
+[[evidence]]
+label = "The share set the governor stand-in publishes: advertise, a successful connection, fail and clear"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/peer_selection/test_governor_share_set.py"
+
+[[evidence]]
+label = "computePeerSharingPeers: the cap and the sticky salt"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/peer_selection/test_peer_sharing_api.py"
+
+[[evidence]]
+label = "One node-wide share set for inbound and outbound connections"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/node/test_peer_sharing_node_wide.py"

@@ -128,3 +128,44 @@ def test_cabal_version_at_pinned_commit(pin: dict, cabal: str, version: str):
     m = re.search(r"^version:\s*(\S+)", text, re.M)
     assert m, f"{cabal} has no version field"
     assert m.group(1) == version, f"{cabal} at {pin['commit'][:12]} is {m.group(1)}"
+
+
+# --- vendor/pycardano: the frozen-vector source, pinned to the dependency's rev ------
+#
+# The pycardano dependency installs from its git rev in pyproject.toml (and uv.lock),
+# not from the submodule. The submodule stays as the source of the frozen
+# Haskell-oracle vectors under test/resources/haskell/ledger_oracle, which the oracle
+# tool vibe.tools.oracle.conway_tx_vectors and the ledger tests read (Elder Millenial's
+# ruling, 2026-12-29, M7.4.26). Both must name one commit, so the vectors the tests
+# read are the ones the installed fork was recorded with.
+
+PYCARDANO = "vendor/pycardano"
+PYCARDANO_FROZEN_VECTORS = "test/resources/haskell/ledger_oracle/conway_tx_decode.json"
+
+
+def _pycardano_rev() -> str:
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    return pyproject["tool"]["uv"]["sources"]["pycardano"]["rev"]
+
+
+def test_pycardano_gitlink_is_the_pyproject_rev():
+    out = _git("ls-files", "-s", "--", PYCARDANO).split()
+    assert out, f"{PYCARDANO} is not a submodule in the index"
+    assert out[0] == "160000", f"{PYCARDANO} is not a gitlink (mode {out[0]})"
+    rev = _pycardano_rev()
+    assert out[1] == rev, f"{PYCARDANO} is at {out[1]}, pyproject's pycardano rev is {rev}"
+    lock = (ROOT / "uv.lock").read_text()
+    assert f"pycardano?rev={rev}#{rev}" in lock, f"uv.lock does not lock pycardano at {rev}"
+
+
+def test_pycardano_supplies_the_frozen_vectors():
+    sub = ROOT / PYCARDANO
+    if not (sub / ".git").exists():
+        pytest.fail(
+            f"{PYCARDANO} is not checked out (missing oracle data is an error); run "
+            f"`{_checkout_command(PYCARDANO)}`"
+        )
+    _git("cat-file", "-e", f"{_pycardano_rev()}:{PYCARDANO_FROZEN_VECTORS}", cwd=sub)
+    assert (sub / PYCARDANO_FROZEN_VECTORS).is_file(), (
+        f"{PYCARDANO}/{PYCARDANO_FROZEN_VECTORS} is missing from the checkout"
+    )

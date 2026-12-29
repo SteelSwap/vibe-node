@@ -103,7 +103,7 @@ def _compare(got: Any, post: Any, pd_cbor: bytes, post_cbor: bytes) -> None:
     us, want_us = es.es_l_state.ls_utxo_state, want.es_l_state.ls_utxo_state
     assert (us.utxos_deposited, us.utxos_fees) == (want_us.utxos_deposited, want_us.utxos_fees)
     gov = us.utxos_gov_state
-    want_cur, want_prev, want_future = _pparams(want_us.utxos_gov_state.raw)
+    want_cur, want_prev, want_future = _pparams(want_us.utxos_gov_state)
     assert (gov.cgs_cur_pparams, gov.cgs_prev_pparams) == (want_cur, want_prev)
     assert gov.cgs_future_pparams == want_future
     # and the whole state, the gov state (pulser, proposals, prediction) included
@@ -145,7 +145,7 @@ def test_the_tick_vectors_are_not_vacuous() -> None:
     genesis delegations, a boundary at 1900 and none at 1350/1400.
     """
     assert SETS["tick"]["oracle"]["target"] == "cardano-node 11.2.4"
-    gov = lambda n: _pparams(n.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw)  # noqa: E731
+    gov = lambda n: _pparams(n.nes_es.es_l_state.ls_utxo_state.utxos_gov_state)  # noqa: E731
     pre, post = _tick_case("chain-e1-potential-t874")
     assert type(gov(pre)[2]).__name__ == "PotentialPParamsUpdate"
     assert type(gov(post)[2]).__name__ == "DefinitePParamsUpdate"
@@ -186,7 +186,7 @@ def test_the_prev_pparams_vectors_tell_prev_from_cur() -> None:
     byte. Across the boundary (1900) EPOCH sets ``prevPParams`` to ``curPParams`` (Conway
     Rules/Epoch.hs:328).
     """
-    gov = lambda n: _pparams(n.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw)  # noqa: E731
+    gov = lambda n: _pparams(n.nes_es.es_l_state.ls_utxo_state.utxos_gov_state)  # noqa: E731
     ru = lambda n: _bytes(enc_pulsing_rew_update, n.nes_ru)  # noqa: E731
     _pre, unedited = _tick_case("devnet-conway-t1401")
     pre, prev_post = _tick_case("devnet-conway-prev-pparams-t1401")
