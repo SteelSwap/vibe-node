@@ -1204,7 +1204,10 @@ def main(argv: list[str] | None = None) -> int:
     else:
         tpaths = tiers_paths()
         if tpaths is None:
-            print("VIBE_PREVIEW_DB is not set", file=sys.stderr)
+            print(
+                "VIBE_PREVIEW_DB is not set, or its start snapshot has no tables file",
+                file=sys.stderr,
+            )
             return 2
         immutable, snap = tpaths
         rows, meta = compute_preview_tiers(immutable, snap, TIERS_END_SLOT, args.image)
