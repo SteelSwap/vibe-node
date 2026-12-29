@@ -151,6 +151,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.6c"
+slug = "c2-battery-tooling"
+session = "S0b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.7"
 slug = "tip-monitor"
 session = "S0b"
