@@ -1,0 +1,13 @@
+module = "m7.7.12e"
+vnode = "VNODE-567"
+state = "merged"
+closes = []
+summary = "The close-at-once teardown test (test_close_at_once_tears_the_connection_down), flaky on loaded CI runners, is fixed in the harness; the node was already in Haskell's order. Haskell: keepAliveClient answers Terminate with SendMsgDone after a pong (ouroboros-network KeepAlive.hs:42-103); the mux channel's send puts the bytes in the protocol's Wanton and queues the demand in one STM transaction (network-mux Network/Mux.hs:850-900); only then does the client return and its bracket_ unregister throw to the fetch client (KeepAlive/Registry.hs:43-96); and miniProtocolKilled cancels the mini-protocol jobs only, waiting up to 2 s for the egress queue to empty (Mux.hs:547-579). Our node writes MsgDone to the bearer before the runner closes the mux, every time in an instrumented trace. The test's fake peer ran as a linked thread of the connection's registry and was cancelled about a millisecond after MsgDone was written, so on a loaded runner its keep-alive server could be cut off before it handled the MsgDone already in its pipe. The harness now lets the peer read the close and end by itself (up to 5 s) before its registry closes, as a remote node reads every SDU ahead of the FIN (Ingress.hs:104-160). KeepAliveDone stays required in every branch; a mutant that never sends MsgDone fails both teardown tests. A forced interleaving reproduced the CI failure 5 of 5 before the fix and passes 10 of 10 after; 300 runs with and 300 without CPU and GIL load pass. One residual mux difference is recorded in docs/specs/gaps/networking.md, not fixed here: Multiplexer.close cancels the muxer without Haskell's 2 s egress drain."
+
+[[evidence]]
+label = "the close-at-once and terminate teardown tests, with KeepAliveDone required in every branch"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/node/test_n2n_apps.py"
+
+[[evidence]]
+label = "the harness peer ends by itself before its registry closes"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/node/n2n_harness.py"

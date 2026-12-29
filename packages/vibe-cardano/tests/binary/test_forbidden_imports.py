@@ -520,8 +520,8 @@ def test_the_legacy_serialization_guard_sees_a_transitive_import() -> None:
 # hash them, where Haskell hashes the original bytes (``MemoBytes`` ``originalBytes``
 # and ``getMemoSafeHash``, MemoBytes/Internal.hs:200, 308-309; ``decodeDiskHfcBlock``,
 # ouroboros-consensus-cardano Cardano/Node.hs:181). Each owner's cutover moves its
-# file off them (M7.7.12 and M7.7.8 peer_manager.py, M7.6.9 chaindb.py, replay.py and
-# mithril.py, M7.3.14b run.py, M7.4.27 ledger/byron.py, M7.4.26 the codec users), and
+# file off them (M7.7.12 and M7.7.8 peer_manager.py, M7.6.9 mithril.py, M7.3.14b
+# run.py, M7.4.27 ledger/byron.py, M7.4.26 the codec users), and
 # M7.1.14 then deletes the modules. Until then the set of files that reach them, by
 # import in any spelling or by a dotted-path string (``monkeypatch.setattr``), and
 # the modules each file reaches, may only shrink: a new importer fails
@@ -531,7 +531,9 @@ def test_the_legacy_serialization_guard_sees_a_transitive_import() -> None:
 # pairs, this guard excluded), plus the files merges of origin/main brought in: one
 # in wave K, and three tests in wave O's catch-up (main's #277: M7.8.15a's
 # test_praos_block_forging.py and test_forge_loop_hotkey.py, M7.7.7d's
-# test_chain_follower_net_m1.py), less forge/block.py, which M7.8.8a moved off.
+# test_chain_follower_net_m1.py), less forge/block.py, which M7.8.8a moved off, and
+# less the files M7.6.9d deleted at the ChainDB cutover (chaindb.py, replay.py,
+# select_view_bridge.py and their tests; blockdiff.py's legacy-ChainDB adapter).
 LEGACY_SERIALIZATION = ("block", "transaction", "legacy_cbor")
 _LEGACY_PREFIX = "vibe.cardano.serialization."
 LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
@@ -542,9 +544,6 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     "benchmarks/value_types/hot_types.py": frozenset({"legacy_cbor"}),
     "benchmarks/value_types/small_maps.py": frozenset({"legacy_cbor"}),
     "benchmarks/value_types/value_types.py": frozenset({"legacy_cbor"}),
-    "packages/vibe-cardano/src/vibe/cardano/consensus/shelley/select_view_bridge.py": frozenset(
-        {"block", "legacy_cbor"}
-    ),
     "packages/vibe-cardano/src/vibe/cardano/ledger/byron.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/network/blockfetch/codec.py": frozenset(
         {"legacy_cbor"}
@@ -562,9 +561,8 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     "packages/vibe-cardano/src/vibe/cardano/network/local_chainsync.py": frozenset(
         {"legacy_cbor"}
     ),
-    "packages/vibe-cardano/src/vibe/cardano/node/forge_loop.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/node/peer_manager.py": frozenset(
-        {"block", "legacy_cbor", "transaction"}
+        {"block", "legacy_cbor"}
     ),
     "packages/vibe-cardano/src/vibe/cardano/node/run.py": frozenset({"block", "legacy_cbor"}),
     "packages/vibe-cardano/src/vibe/cardano/serialization/block.py": frozenset(
@@ -573,23 +571,15 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     "packages/vibe-cardano/src/vibe/cardano/serialization/transaction.py": frozenset(
         {"legacy_cbor"}
     ),
-    "packages/vibe-cardano/src/vibe/cardano/storage/chaindb.py": frozenset(
-        {"block", "legacy_cbor"}
-    ),
     "packages/vibe-cardano/src/vibe/cardano/sync/mithril.py": frozenset({"legacy_cbor"}),
-    "packages/vibe-cardano/src/vibe/cardano/sync/replay.py": frozenset(
-        {"legacy_cbor", "transaction"}
-    ),
     "packages/vibe-cardano/src/vibe/cardano/testing/chain_blocks.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/consensus/test_cardano_era_index.py": frozenset({"block"}),
     "packages/vibe-cardano/tests/consensus/test_praos_block_forging.py": frozenset(
         {"legacy_cbor"}
     ),
-    "packages/vibe-cardano/tests/consensus/test_select_view_bridge.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/network/test_network_parity.py": frozenset({"legacy_cbor"}),
-    "packages/vibe-cardano/tests/node/test_chain_follower_net_m1.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/node/test_forge_loop_block_context.py": frozenset(
-        {"block", "legacy_cbor"}
+        {"legacy_cbor"}
     ),
     "packages/vibe-cardano/tests/node/test_forge_loop_hotkey.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/node/test_node.py": frozenset({"legacy_cbor"}),
@@ -601,22 +591,9 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     "packages/vibe-cardano/tests/serialization/test_legacy_cbor_set_tag.py": frozenset(
         {"legacy_cbor"}
     ),
-    "packages/vibe-cardano/tests/storage/chaindb_sigkill_child.py": frozenset(
-        {"block", "legacy_cbor"}
-    ),
-    "packages/vibe-cardano/tests/storage/test_chaindb_sigkill.py": frozenset(
-        {"block", "legacy_cbor"}
-    ),
-    "packages/vibe-cardano/tests/storage/test_chaindb_volatile_cutover.py": frozenset(
-        {"block", "legacy_cbor"}
-    ),
     "packages/vibe-cardano/tests/unit/test_serialization_parity.py": frozenset(
         {"block", "legacy_cbor", "transaction"}
     ),
-    # Entered with the wave K merge of origin/main (wave J's M7.0.11a block
-    # differential, built in parallel with the ratchet): its legacy-ChainDB adapter
-    # hands the header as ``legacy_cbor.CBORTag(24, ...)``. Leaves with M7.6.9.
-    "packages/vibe-tools/src/vibe/tools/conformance/blockdiff.py": frozenset({"legacy_cbor"}),
     "tests/benchmark/conftest.py": frozenset({"legacy_cbor"}),
     "tests/benchmark/test_bench_cbor.py": frozenset({"block", "legacy_cbor"}),
     "tests/benchmark/test_bench_forge.py": frozenset({"legacy_cbor"}),

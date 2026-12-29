@@ -331,7 +331,7 @@ async def run_chain_sync_headers_server(
     idle_timeout: float | None = DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT,
     rnd: random.Random | None = None,
     tracer: Callable[[TraceChainSyncServerUpdate], None] = _no_trace,
-) -> None:
+) -> bytes | None:
     """The node-to-node chain-sync responder on ``channel``.
 
     Opens a header follower of ``chain_type``, serves it under
@@ -348,6 +348,10 @@ async def run_chain_sync_headers_server(
     resource, follower_impl.py), so ``None`` is the private registry here.
 
     Haskell: ``aChainSyncServer`` (NodeToNode.hs:858-883), ``runPeerWithLimitsRnd``.
+
+    Returns the driver's trailing bytes (``runPeerWithLimits``'s ``Maybe bytes``,
+    :attr:`~vibe.core.protocols.runner.ProtocolRunner.trailing`), which the
+    mux pushes back to the channel's ingress queue when the run ends.
     """
     flr = await chain_sync_header_server_follower(chain_db, chain_type, registry)
     try:
@@ -361,5 +365,6 @@ async def run_chain_sync_headers_server(
             rnd=rnd,
         )
         await chain_sync_headers_server(runner, chain_db, flr, tracer)
+        return runner.trailing
     finally:
         await flr.follower_close()

@@ -45,8 +45,12 @@ flowchart LR
 
 The pieces not ported yet are listed in the
 [gap entry](../../specs/gaps/networking.md#networking-m772-mux-pieces-not-yet-ported):
-the per-protocol job and monitor, the push-back of trailing bytes, the SDU
-timeouts and the ingress budgets.
+the parts of the job and monitor M7.7.4d left out (the wait for the egress
+to drain at the end of a run, the mux ending on a run killed from outside),
+the SDU timeouts and the counters. Since M7.7.4d each mini-protocol run is a
+job of the mux (`MiniProtocolChannel.run_mini_protocol`, the `JobPool` of
+`vibe.core.multiplexer.job_pool`) with the end-of-run `UnexpectedIngress`
+check and the push-back of the run's trailing bytes.
 
 ::: vibe.core.multiplexer
     options:

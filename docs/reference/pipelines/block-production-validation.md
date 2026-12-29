@@ -374,9 +374,9 @@ consensus fields of the header in this order, stopping at the first failure
    (`blockMatchesHeader`, `Shelley/Ledger/Block.hs:218-223`). The same KES
    check of a TPraos header (Shelley to Alonzo,
    `Shelley/Protocol/TPraos.hs:79-98`) signs the TPraos body. The node's
-   stores call it when they validate on open (`node/run.py`, through
-   `storage/volatile_db/cardano_codec.cardano_check_integrity`, M7.2.7b and
-   m7.2.6b). The block-fetch client calls `blockMatchesHeader` on every
+   stores call it when they validate on open (`node/chain_db_open.py`,
+   through `consensus/hardfork/combinator/init_storage.node_check_integrity`
+   since M7.6.9d; M7.2.7b and m7.2.6b before it). The block-fetch client calls `blockMatchesHeader` on every
    received block (m7.7.9b, CPH-M1), but only as a library until the C2
    cutover.
 4. **Opcert counter** — the last counter seen for the issuer, or 0 for a pool

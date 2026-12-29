@@ -21,6 +21,7 @@ __all__ = [
     "InitiatorOnly",
     "MuxClosedError",
     "MuxError",
+    "MuxShutdown",
     "ProtocolAlreadyRunning",
     "SDUDecodeError",
     "UnexpectedIngress",
@@ -42,6 +43,24 @@ class MuxClosedError(MuxError):
     Haskell: the closest constructor is ``Shutdown`` (Trace.hs:84-86), which
     ``runMiniProtocol`` returns once the mux is stopping, stopped or failed.
     """
+
+
+class MuxShutdown(MuxClosedError):
+    """A mini-protocol run the mux ended before it completed.
+
+    Haskell: ``Shutdown (Maybe SomeException) Status`` (Trace.hs:84), the
+    ``Left`` that ``runMiniProtocol``'s completion action returns when the
+    mux is stopping, stopped or failed and the run's completion variable is
+    empty (``completionAction``, Mux.hs:992-1003). ``cause`` is the mux's
+    failure, or ``None`` when it stopped.
+    """
+
+    def __init__(self, cause: BaseException | None = None) -> None:
+        self.cause = cause
+        if cause is None:
+            super().__init__("mux shutdown error")
+        else:
+            super().__init__(f"mux shutdown error ({cause!r})")
 
 
 class UnknownMiniProtocol(MuxError):

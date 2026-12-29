@@ -233,8 +233,8 @@ def integrity_unavailable(_blk: object) -> bool:
 
     The library default of :attr:`ImmutableDbArgs.check_integrity`, for
     library tests only: the node passes ``nodeCheckIntegrity``,
-    :func:`vibe.cardano.storage.volatile_db.cardano_codec.cardano_check_integrity`
-    (``node/run.py`` ``_open_immutable_db``, since M7.2.7b), which calls
+    :func:`vibe.cardano.consensus.hardfork.combinator.init_storage.node_check_integrity`
+    (``node/chain_db_open.py``, since M7.6.9d), which calls
     ``verifyBlockIntegrity`` (Shelley/Ledger/Integrity.hs:15-22). With this
     default, validation keeps only the blocks whose CRC-32 matches their
     secondary index entry and truncates the chunk at the first other one,
@@ -251,7 +251,8 @@ class ImmutableDbArgs[H, Blk]:
 
     The fields Haskell's ``defaultArgs`` leaves as ``noDefault`` come first and
     are required, except ``check_integrity``, which defaults to the
-    fail-closed :func:`integrity_unavailable` until M7.3.8; the rest carry
+    fail-closed :func:`integrity_unavailable` for library tests (the node
+    passes ``nodeCheckIntegrity`` since M7.2.7b); the rest carry
     Haskell's defaults, except the cache size (:data:`DEFAULT_CACHE_CONFIG`).
     ``immRegistry`` is ``spawn``: the DB's only use of its registry is to fork
     the index cache's expiry thread (iterators are closed by their caller).

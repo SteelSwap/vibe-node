@@ -30,12 +30,22 @@ ENV PATH="/root/.cargo/bin:${PATH}"
 COPY --from=uv /uv /usr/local/bin/uv
 
 WORKDIR /app
-COPY pyproject.toml uv.lock README.md ./
+# Dependencies first, in their own layer, so a commit that changes only the
+# workspace's sources reuses it: the lock file, the workspace members'
+# pyproject files (uv reads the workspace from them) and vendor/uplc (a path
+# dependency, not a workspace member, so it installs here).
+# --no-install-workspace leaves the root project and packages/* out.
+COPY pyproject.toml uv.lock ./
+COPY packages/vibe-cardano/pyproject.toml packages/vibe-cardano/
+COPY packages/vibe-core/pyproject.toml packages/vibe-core/
+COPY packages/vibe-tools/pyproject.toml packages/vibe-tools/
+COPY vendor/uplc/ vendor/uplc/
+RUN uv sync --frozen --no-dev --no-editable --no-install-workspace
+
+COPY README.md conftest.py ./
 COPY packages/ packages/
 COPY src/ src/
 COPY vendor/libsodium-iog/ vendor/libsodium-iog/
-COPY vendor/uplc/ vendor/uplc/
-COPY conftest.py ./
 
 # Install the workspace NON-editable (no dev group). vibe-cardano's build
 # backend is scikit-build-core, which compiles vendor/libsodium-iog and the

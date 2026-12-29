@@ -11,6 +11,7 @@ from vibe.cardano.storage.ledger_db.args import (
     RequestedQueryBatchSize,
     default_query_batch_size,
     praos_get_volatile_suffix,
+    query_batch_size_from_config,
 )
 from vibe.cardano.storage.ledger_db.v2.in_memory import InMemoryArgs
 from vibe.cardano.storage.ledger_db.v2.ledger_seq import empty, prune, prune_to_imm_tip_only
@@ -113,6 +114,18 @@ def test_query_batch_size():
         RequestedQueryBatchSize(-1)
     with pytest.raises(ValueError):
         RequestedQueryBatchSize(2**64)
+
+
+def test_query_batch_size_from_config():
+    """``parseLedgerDbConfig`` (POM.hs:491-542, at line 542): an absent ``QueryBatchSize``
+    is ``DefaultQueryBatchSize``, a set one ``RequestedQueryBatchSize``; nothing else is a
+    batch size.
+    """
+    assert query_batch_size_from_config("DefaultQueryBatchSize") == DefaultQueryBatchSize()
+    assert query_batch_size_from_config(7) == RequestedQueryBatchSize(7)
+    for bad in (True, "7", None, 7.0):
+        with pytest.raises(ValueError):
+            query_batch_size_from_config(bad)
 
 
 class _St:

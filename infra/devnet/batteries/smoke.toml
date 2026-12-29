@@ -1,0 +1,137 @@
+# The smoke battery: the battery runner's own acceptance (infra/devnet/README.md,
+# "Battery runner"). Two Haskell nodes only; every outcome is deliberate:
+#   chain-at-20       pass   both Haskell nodes agree on a tip at block >= 20
+#   tip-node-1/2      pass   one concurrent group of two read-only tip queries
+#   start-tipmon      pass   a passive step that brings up tipmon (starts = ["tipmon"]) ...
+#   tip-beside-start  pass   ... beside a read-only tip query in the same group
+#   restart-tipmon    void   starts tipmon again while it runs: refused, not run
+#   wants-f-one       void   requires f = 1 on an f = 0.05 network: refused, not run
+#   deliberate-fail   fail   recorded, and the battery goes on
+#   fresh-node-2      pass   wipes node2 (haskell-node-2 removed first), starts it empty
+#   agree-after-wipe  pass   the fresh haskell-node-2 resyncs and agrees again
+#   stop-node-2       pass   stops haskell-node-2
+#   tip-node-2-after  void   "voided by stop-node-2", not run
+#   tip-node-1-after  pass   a step that needs only haskell-node-1 still runs
+# The battery exits 1 (one fail). Run:
+#   infra/devnet/devnet-run --purpose "battery smoke" --duration 1h \
+#       -- infra/devnet/scripts/battery.sh infra/devnet/batteries/smoke.toml
+
+[battery]
+name = "smoke"
+compose_files = ["infra/devnet/docker-compose.yml"]
+requires = { profile = "conway", f = 0.05, slot_length = 0.1, epoch_length = 500, genesis_protocol_version = "10.0" }
+
+[[step]]
+name = "chain-at-20"
+run = "infra/devnet/scripts/battery_steps/chain_agree.sh"
+args = ["20"]
+kind = "passive"
+timeout_s = 900
+needs_services = ["haskell-node-1", "haskell-node-2"]
+needles = ["AddedToCurrentChain", "Exception"]
+needle_services = ["haskell-node-1", "haskell-node-2"]
+
+[[step]]
+name = "tip-node-1"
+run = "infra/devnet/scripts/battery_steps/tip.sh"
+args = ["haskell-node-1"]
+kind = "read-only"
+group = "tips"
+timeout_s = 120
+needs_services = ["haskell-node-1"]
+
+[[step]]
+name = "tip-node-2"
+run = "infra/devnet/scripts/battery_steps/tip.sh"
+args = ["haskell-node-2"]
+kind = "read-only"
+group = "tips"
+timeout_s = 120
+needs_services = ["haskell-node-2"]
+
+# Interface v1.1 `starts`: a passive step may bring up a service on its first
+# start, beside the other steps of its group; the restart check ignores that
+# service for the group's window. tipmon (the monitor profile, the devnet-init
+# image: nothing to build) follows both Haskell nodes until stopped.
+[[step]]
+name = "start-tipmon"
+run = "infra/devnet/scripts/battery_steps/start_service.sh"
+args = ["tipmon"]
+kind = "passive"
+group = "starts"
+timeout_s = 120
+starts = ["tipmon"]
+env = { COMPOSE_PROFILES = "monitor", TIPMON_NODES = "haskell-node-1=haskell:n2n:tipmon-haskell-node-1:3001,haskell-node-2=haskell:n2n:tipmon-haskell-node-2:3001" }
+
+[[step]]
+name = "tip-beside-start"
+run = "infra/devnet/scripts/battery_steps/tip.sh"
+args = ["haskell-node-1"]
+kind = "read-only"
+group = "starts"
+timeout_s = 120
+needs_services = ["haskell-node-1"]
+
+[[step]]
+name = "restart-tipmon"
+run = "infra/devnet/scripts/battery_steps/start_service.sh"
+args = ["tipmon"]
+kind = "state-changing"
+timeout_s = 120
+starts = ["tipmon"]
+env = { COMPOSE_PROFILES = "monitor" }
+
+[[step]]
+name = "wants-f-one"
+run = "infra/devnet/scripts/battery_steps/tip.sh"
+args = ["haskell-node-1"]
+kind = "passive"
+timeout_s = 120
+needs_services = ["haskell-node-1"]
+requires = { f = 1 }
+
+[[step]]
+name = "deliberate-fail"
+run = "infra/devnet/scripts/battery_steps/deliberate_fail.sh"
+kind = "read-only"
+timeout_s = 60
+
+[[step]]
+name = "fresh-node-2"
+run = "infra/devnet/scripts/battery_steps/start_service.sh"
+args = ["haskell-node-2"]
+kind = "destructive"
+timeout_s = 300
+wipe_volumes = ["node2"]
+
+[[step]]
+name = "agree-after-wipe"
+run = "infra/devnet/scripts/battery_steps/chain_agree.sh"
+args = ["30"]
+kind = "passive"
+timeout_s = 900
+needs_services = ["haskell-node-1", "haskell-node-2"]
+
+[[step]]
+name = "stop-node-2"
+run = "infra/devnet/scripts/battery_steps/stop_service.sh"
+args = ["haskell-node-2"]
+kind = "destructive"
+timeout_s = 120
+needs_services = ["haskell-node-2"]
+
+[[step]]
+name = "tip-node-2-after"
+run = "infra/devnet/scripts/battery_steps/tip.sh"
+args = ["haskell-node-2"]
+kind = "read-only"
+timeout_s = 120
+needs_services = ["haskell-node-2"]
+
+[[step]]
+name = "tip-node-1-after"
+run = "infra/devnet/scripts/battery_steps/tip.sh"
+args = ["haskell-node-1"]
+kind = "read-only"
+timeout_s = 120
+needs_services = ["haskell-node-1"]

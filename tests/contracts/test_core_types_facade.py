@@ -241,8 +241,6 @@ PYCARDANO_LEGACY: dict[str, str] = {
     f"{_VC}/consensus/epoch_boundary.py": "m7.4.26",
     # The positional ledger decoders of the Mithril bootstrap (PoolParams).
     f"{_VC}/sync/mithril.py": "m7.4.26",
-    # The replay crutch; chaindb-cutover deletes it.
-    f"{_VC}/sync/replay.py": "m7.6.9",
     # The pycardano mempool decode; ledger-supports-mempool deletes it.
     f"{_VC}/mempool/validator.py": "m7.8.9",
     # The legacy block/transaction decode path.
@@ -265,7 +263,7 @@ PYCARDANO_LEGACY: dict[str, str] = {
     # txout candidate still builds pycardano's TransactionOutput and Value until
     # value-txout puts them behind the facade.
 }
-PYCARDANO_LEGACY_CEILING = 19
+PYCARDANO_LEGACY_CEILING = 18
 
 
 def _facade_sources() -> dict[str, tuple[str, str]]:

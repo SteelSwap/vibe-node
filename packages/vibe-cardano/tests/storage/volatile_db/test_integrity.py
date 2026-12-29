@@ -1,6 +1,12 @@
 """The Cardano ``volCheckIntegrity`` (``nodeCheckIntegrity``) and the VolatileDB's
 ``ValidateAll`` open over it (m7.2.6b).
 
+Since M7.6.9d the check is the one ``node_check_integrity`` over the
+``HardForkBlock`` that the HFC codec decodes (``HardForkVolatileCodec``, the
+codec ``open_chain_db`` gives the VolatileDB); the legacy disk-block adapter
+``cardano_check_integrity`` decodes into the same block and calls it, so it
+gives the same verdicts (checked over the relay's file).
+
 Haskell (ouroboros-consensus 88ae3dbc): ``nodeCheckIntegrity`` of the hard
 fork block (HardFork/Combinator/Node/InitStorage.hs:32-41), Shelley's
 ``verifyBlockIntegrity spkp`` (Shelley/Node/Common.hs:113-114,
@@ -30,10 +36,12 @@ Evidence:
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -43,21 +51,24 @@ from vibe.cardano.consensus.hardfork.combinator.init_storage import (
     node_check_integrity,
 )
 from vibe.cardano.ledger.eras.alonzo.block_body import AlignedValidFlagsError
-from vibe.cardano.storage.fs.api import mk_fs_path
+from vibe.cardano.serialization import cardano_block as cb
+from vibe.cardano.storage.fs.api import MountPoint, mk_fs_path
+from vibe.cardano.storage.fs.io import io_has_fs
 from vibe.cardano.storage.immutable_db.api import BlockComponent
 from vibe.cardano.storage.volatile_db.api import CorruptBlockError
 from vibe.cardano.storage.volatile_db.cardano_codec import (
-    CardanoVolatileCodec,
     cardano_check_integrity,
     decode_cardano_disk_block,
 )
+from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec
+from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs, open_db
 from vibe.cardano.storage.volatile_db.types import (
     BlockCorruptedErr,
     BlockValidationPolicy,
     Truncate,
 )
 
-from .fixture import EXPECTED_NAME, copy_fixture, fixture_bytes, independent_blocks, open_dir
+from .fixture import EXPECTED_NAME, copy_fixture, fixture_bytes, independent_blocks
 
 pytestmark = pytest.mark.golden
 
@@ -69,7 +80,15 @@ TEST_SPKP = 20
 DATA = fixture_bytes()
 EXPECTED, _ = independent_blocks(DATA)
 PATH = mk_fs_path([EXPECTED_NAME])
-CHECK = cardano_check_integrity(SPKP)
+CODEC = HardForkVolatileCodec()
+
+
+def check_of(spkp: int, byron: Any = None) -> Any:
+    """``nodeCheckIntegrity (configStorage cfg)``, as ``open_chain_db`` passes it."""
+    return functools.partial(node_check_integrity, CardanoStorageConfig(spkp, byron))
+
+
+CHECK = check_of(SPKP)
 
 REPO = Path(__file__).resolve().parents[5]
 DISK = REPO / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano/disk"
@@ -86,7 +105,26 @@ def _raw(i: int) -> bytes:
 
 
 def _block(i: int):
-    return decode_cardano_disk_block(_raw(i))
+    return CODEC.decode_disk(_raw(i))
+
+
+def open_dir(
+    directory: Path,
+    *,
+    check_integrity: Any = CHECK,
+    policy: BlockValidationPolicy = BlockValidationPolicy.NO_VALIDATION,
+    tracer: Any = None,
+) -> Any:
+    """The VolatileDB with ``open_chain_db``'s codec and check (``completeChainDbArgs``)."""
+    return open_db(
+        VolatileDbArgs(
+            check_integrity=check_integrity,
+            codec=CODEC,
+            has_fs=io_has_fs(MountPoint(str(directory))),
+            tracer=tracer,
+            validation_policy=policy,
+        )
+    )
 
 
 def _open(tmp: Path, data: bytes, policy: BlockValidationPolicy):
@@ -121,9 +159,13 @@ def _split(raw: bytes) -> tuple[int, bytes, list[bytes]]:
 
 
 def test_every_haskell_adopted_block_passes() -> None:
-    """``verifyBlockIntegrity`` is true on every block the 11.2.4 relay stored."""
+    """``verifyBlockIntegrity`` is true on every block the 11.2.4 relay stored,
+    through the HFC block and through the legacy adapter.
+    """
     assert len(EXPECTED) == 774
     assert all(CHECK(_block(i)) for i in range(len(EXPECTED)))
+    adapter = cardano_check_integrity(SPKP)
+    assert all(adapter(decode_cardano_disk_block(_raw(i))) for i in range(len(EXPECTED)))
 
 
 def test_validate_all_keeps_the_haskell_file(tmp_path: Path) -> None:
@@ -160,7 +202,10 @@ def _flip_signature(i: int) -> tuple[bytes, bytes]:
 def test_a_flipped_signature_fails_the_check(i: int) -> None:
     data, _ = _flip_signature(i)
     b = EXPECTED[i]
-    assert not CHECK(decode_cardano_disk_block(data[b.offset : b.offset + b.size]))
+    assert not CHECK(CODEC.decode_disk(data[b.offset : b.offset + b.size]))
+    assert not cardano_check_integrity(SPKP)(
+        decode_cardano_disk_block(data[b.offset : b.offset + b.size])
+    )
 
 
 def _swapped_pair() -> tuple[int, bytes]:
@@ -181,8 +226,8 @@ def test_a_swapped_body_fails_the_check_and_validate_all_truncates(tmp_path: Pat
     file there (``BlockCorruptedErr``), ``NoValidation`` keeps it.
     """
     i, swapped = _swapped_pair()
-    blk = decode_cardano_disk_block(swapped)
-    assert blk.header.hash == EXPECTED[i].hash
+    blk = CODEC.decode_disk(swapped)
+    assert blk.get_header_fields().hash == EXPECTED[i].hash
     assert not CHECK(blk)
     # Without block i itself, so the swapped block is not a duplicate.
     data = b"".join(_raw(j) for j in range(len(EXPECTED)) if j != i)
@@ -214,7 +259,7 @@ def test_get_verified_block(tmp_path: Path) -> None:
     assert events == []
     good = EXPECTED[0].hash
     blk = db.get_block_component(BlockComponent.GET_VERIFIED_BLOCK, good)
-    assert blk.raw == _raw(0)
+    assert blk.get_header_fields().hash == good
     with pytest.raises(CorruptBlockError):
         db.get_block_component(BlockComponent.GET_VERIFIED_BLOCK, new_hash)
 
@@ -258,10 +303,10 @@ def test_the_codec_gives_haskells_decode_verdict() -> None:
     assert {"is_valid_index_at_count", "wits_one_fewer", "aux_index_at_count"} <= ids
     for rid, tag, disk in failed:
         with pytest.raises(DecoderError):
-            decode_cardano_disk_block(disk)
+            CODEC.decode_disk(disk)
         assert rid and tag
     for _rid, _tag, disk in decoded:
-        decode_cardano_disk_block(disk)
+        CODEC.decode_disk(disk)
 
 
 @needs_goldens
@@ -293,7 +338,7 @@ def test_a_body_haskell_cannot_build_raises() -> None:
     assert len(thrown) >= 6
     for _rid, _tag, disk in thrown:
         with pytest.raises(AlignedValidFlagsError):
-            node_check_integrity(CardanoStorageConfig(TEST_SPKP), decode_cardano_disk_block(disk))
+            node_check_integrity(CardanoStorageConfig(TEST_SPKP), CODEC.decode_disk(disk))
 
 
 @needs_goldens
@@ -302,9 +347,40 @@ def test_validate_all_over_a_body_haskell_cannot_build_raises(tmp_path: Path) ->
     _rid, _tag, disk = thrown[0]
     with pytest.raises(AlignedValidFlagsError):
         _open(tmp_path / "va", DATA + disk, BlockValidationPolicy.VALIDATE_ALL)
-    # NoValidation never runs the check (the adapter's leniency, M7.1.7).
-    db, events, _after = _open(tmp_path / "nv", DATA + disk, BlockValidationPolicy.NO_VALIDATION)
-    assert events == []
+    # The HFC codec builds the block as the file is parsed, so the open throws
+    # under NoValidation too, as Haskell's ``decodeDisk`` does (the legacy
+    # adapter's leniency, M7.1.7, is not on the node's path any more).
+    with pytest.raises(AlignedValidFlagsError):
+        _open(tmp_path / "nv", DATA + disk, BlockValidationPolicy.NO_VALIDATION)
+
+
+def test_an_envelope_the_decoder_rejects_is_truncated_at_its_offset(tmp_path: Path) -> None:
+    """A disk block whose envelope is not the ``82 <tag>`` Haskell writes is read
+    with the envelope decoder (``decodeDiskHfcBlock``, Cardano/Node.hs:181-207);
+    one it rejects (here era tag 9, which no era has) is a decode failure: the
+    codec raises ``DecoderError``, and under ``ValidateAll`` the file is cut at
+    the block's start with ``ReadFailed``, not an exception out of the open.
+
+    M7.2.7c checked this at ``node_check_integrity``, which decoded the bytes and
+    answered ``False`` only for a ``DecoderError``. Since M7.6.9d the codec
+    decodes the block as the file is parsed and the check takes the decoded
+    ``HardForkBlock``, as Haskell's ``nodeCheckIntegrity`` does; that a non-decoder
+    exception propagates instead of answering is
+    :func:`test_validate_all_over_a_body_haskell_cannot_build_raises`.
+    """
+    from vibe.cardano.binary.decoding import DecoderError
+    from vibe.cardano.storage.volatile_db.types import BlockReadErr, ReadFailed
+
+    raw = _raw(0)
+    assert raw[:2] == b"\x82\x07"
+    bad = b"\x98\x02\x09" + raw[2:]
+    with pytest.raises(DecoderError):
+        CODEC.decode_disk(bad)
+    db, events, after = _open(tmp_path, DATA + bad, BlockValidationPolicy.VALIDATE_ALL)
+    (ev,) = events
+    assert isinstance(ev, Truncate) and (ev.path, ev.offset) == (PATH, len(DATA)), ev
+    assert isinstance(ev.error, BlockReadErr) and isinstance(ev.error.error, ReadFailed), ev
+    assert after == DATA
     db.close_db()
 
 
@@ -322,14 +398,15 @@ def test_dispatch_over_the_consensus_disk_goldens(era: str) -> None:
     unstable-shelley-testlib/Test/Consensus/Shelley/Examples.hs:258-276;
     an 11.2.4 oracle answered false for both, m7.3.8c).
     """
-    blk = decode_cardano_disk_block((DISK / f"Block_{era}").read_bytes())
-    assert blk.header.disk_tag == ERA_NAMES.index(era) + 1
+    raw = (DISK / f"Block_{era}").read_bytes()
+    blk = CODEC.decode_disk(raw)
+    assert blk.era_index == ERA_NAMES.index(era)
     want = era not in ("Babbage", "Conway")
     assert node_check_integrity(CardanoStorageConfig(TEST_SPKP), blk) is want
-    assert cardano_check_integrity(TEST_SPKP)(blk) is want
+    assert cardano_check_integrity(TEST_SPKP)(decode_cardano_disk_block(raw)) is want
 
 
-def test_byron_blocks_are_checked(tmp_path: Path) -> None:
+def test_byron_blocks_are_checked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """All 46 Haskell-written preprod Byron blocks (the genesis EBB first) in
     one file pass Byron's check under ``ValidateAll`` with the preprod
     ``ByronBlockConfig`` (protocol magic 1, ``10 k`` = 21600), as
@@ -339,13 +416,16 @@ def test_byron_blocks_are_checked(tmp_path: Path) -> None:
     check refuses a Byron block (``NoByronStorageConfig``); ``NoValidation``
     never calls it.
     """
+    from vibe.cardano.consensus.byron import serialisation as bs
     from vibe.cardano.consensus.byron.integrity import ByronBlockConfig
     from vibe.cardano.consensus.hardfork.combinator.init_storage import NoByronStorageConfig
-    from vibe.cardano.storage.fs.api import MountPoint
-    from vibe.cardano.storage.fs.io import io_has_fs
-    from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs, open_db
 
     from ..immutable_db.byron_corpus import CHUNKS, EPOCH_SLOTS, fixture_files, name
+
+    # Byron's codecs in fresh HFC registries, as run_node registers them once.
+    monkeypatch.setattr(cb, "_BLOCK_DECODERS", dict(cb._DEFAULT_BLOCK_DECODERS))
+    monkeypatch.setattr(cb, "_HEADER_DECODERS", dict(cb._DEFAULT_HEADER_DECODERS))
+    bs.register_byron_codecs(bs.ByronCodecConfig(EPOCH_SLOTS))
 
     data = b"".join(fixture_files()[name(c, "chunk")] for c in CHUNKS)
     (tmp_path / "blocks-0.dat").write_bytes(data)
@@ -353,12 +433,12 @@ def test_byron_blocks_are_checked(tmp_path: Path) -> None:
     def args(policy: BlockValidationPolicy, check: object) -> VolatileDbArgs:
         return VolatileDbArgs(
             check_integrity=check,  # type: ignore[arg-type]
-            codec=CardanoVolatileCodec(EPOCH_SLOTS),
+            codec=CODEC,
             has_fs=io_has_fs(MountPoint(str(tmp_path))),
             validation_policy=policy,
         )
 
-    preprod = cardano_check_integrity(SPKP, ByronBlockConfig(1, EPOCH_SLOTS))
+    preprod = check_of(SPKP, ByronBlockConfig(1, EPOCH_SLOTS))
     db = open_db(args(BlockValidationPolicy.VALIDATE_ALL, preprod))
     assert len(db._env.state.rev_map) == 46
     db.close_db()
@@ -372,24 +452,26 @@ def test_byron_blocks_are_checked(tmp_path: Path) -> None:
 
 
 def test_dijkstra_fails_closed(tmp_path: Path) -> None:
-    """A Dijkstra tag (8) on a Conway era block: the adapter decodes it (as
-    Haskell's ``decodeDiskHfcBlock`` would), the check raises ``UnsupportedEra``.
+    """A Dijkstra tag (8) on a Conway era block: the check raises
+    ``UnsupportedEra`` (the legacy adapter decodes it, as Haskell's
+    ``decodeDiskHfcBlock`` would; the HFC codec refuses it as it decodes).
     """
     raw = _raw(0)
     dijkstra = raw[:1] + b"\x08" + raw[2:]
-    blk = decode_cardano_disk_block(dijkstra)
     with pytest.raises(UnsupportedEra):
-        CHECK(blk)
+        CHECK(CODEC.decode_disk(dijkstra))
+    with pytest.raises(UnsupportedEra):
+        cardano_check_integrity(SPKP)(decode_cardano_disk_block(dijkstra))
+    # The HFC codec decodes as the file is parsed: refused under either policy.
     with pytest.raises(UnsupportedEra):
         _open(tmp_path / "va", dijkstra, BlockValidationPolicy.VALIDATE_ALL)
-    db, events, _after = _open(tmp_path / "nv", dijkstra, BlockValidationPolicy.NO_VALIDATION)
-    assert events == []
-    db.close_db()
+    with pytest.raises(UnsupportedEra):
+        _open(tmp_path / "nv", dijkstra, BlockValidationPolicy.NO_VALIDATION)
 
 
 def test_slots_per_kes_period_zero_raises() -> None:
     with pytest.raises(ZeroDivisionError):
-        cardano_check_integrity(0)(_block(0))
+        check_of(0)(_block(0))
 
 
 # ---------------------------------------------------------------------------

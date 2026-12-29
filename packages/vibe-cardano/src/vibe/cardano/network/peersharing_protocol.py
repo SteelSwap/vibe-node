@@ -139,13 +139,17 @@ async def run_peer_sharing_server(
     peer_provider: Callable[[int], Awaitable[list[PeerAddress]]],
     stop_event: asyncio.Event | None = None,
     time_limits: ProtocolTimeLimits[PeerSharingState] = PEER_SHARING_TIME_LIMITS,
-) -> None:
+) -> bytes | None:
     """``peerSharingServer`` (PeerSharing.hs:135-145): answer each request until ``MsgDone``.
 
     ``peer_provider`` stands in for ``computePeerSharingPeers``. Haskell's
     server can only hold ``SockAddr``s, so an entry that is not an IP literal
     (a topology hostname) is left out instead of failing the encoder, and the
     reply is cut to the requested amount. ``StIdle`` waits forever.
+
+    Returns the driver's trailing bytes (``runPeerWithLimits``'s ``Maybe bytes``,
+    :attr:`~vibe.core.protocols.runner.ProtocolRunner.trailing`), which the
+    mux pushes back to the channel's ingress queue when the run ends.
     """
     runner = ProtocolRunner(
         role=PeerRole.Responder,
@@ -157,12 +161,12 @@ async def run_peer_sharing_server(
     )
     while True:
         if stop_event is not None and stop_event.is_set():
-            return
+            return runner.trailing
         msg = await runner.recv_message()
         if isinstance(msg, PsMsgShareRequest):
             peers = [p for p in await peer_provider(msg.amount) if is_ip_literal(p.ip)]
             await runner.send_message(PsMsgSharePeers(peers[: msg.amount]))
         elif isinstance(msg, PsMsgDone):
-            return
+            return runner.trailing
         else:  # unreachable: the runner admits only StIdle's messages
             raise ProtocolError(f"Peer-sharing server: unexpected {type(msg).__name__}")

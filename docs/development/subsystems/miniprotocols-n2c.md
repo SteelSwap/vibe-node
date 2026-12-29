@@ -105,7 +105,7 @@ sequenceDiagram
   else refused
     H->>C: MsgRefuse, then socket closed
   else version query
-    H->>C: MsgQueryReply, socket held 20 s, then closed
+    H->>C: MsgQueryReply, then socket closed
   else agreed (NodeToClientV_23)
     H->>C: MsgAcceptVersion
     H->>M: mux + local chain-sync, tx-submission, state-query, tx-monitor (5, 6, 7, 9)
@@ -136,10 +136,11 @@ Three behaviours no spec states, all followed from Haskell and recorded in the
 numbers the codec cannot decode are dropped from a proposal, while a repeated one ends the connection; and the
 refusal texts are GHC `show` output. The local server runs with `noTimeLimitsHandshake`
 (`cardano-diffusion/lib/Cardano/Network/Diffusion.hs:92-100`): a proposal cut short is never answered. After
-`MsgQueryReply` the connection handler waits `handshake_QUERY_SHUTDOWN_DELAY` (20 s), and the listener holds the
-socket that long; the m7.8.17a capture shows the node closing it at once instead (the connection manager removes a
-query connection, `ConnectionManager/Core.hs:903-905`), a held-off divergence owned by m7.8.1 (see the
-[gap analysis](../../specs/gaps/miniprotocols_n2c.md)).
+`MsgQueryReply` the connection handler sleeps `handshake_QUERY_SHUTDOWN_DELAY` (20 s), but the socket does not wait
+for it: the connection manager removes a query connection (`ConnectionManager/Core.hs:903-905`) and the server closes
+the socket of a `Disconnected` one (`Server.hs:241-248`), which the m7.8.17a capture measured. Since M7.8.1d the
+listener closes the socket right after the reply too (see the [gap analysis](../../specs/gaps/miniprotocols_n2c.md));
+until then it held it 20 s.
 
 Verification:
 
@@ -155,7 +156,7 @@ Verification:
   `tests/conformance/vectors/network/n2c_handshake.jsonl`;
 - `packages/vibe-cardano/tests/network/n2c/test_n2c_server_cutover.py` (part b): the same 38 proposals sent to the
   running listener over its Unix socket give the same bytes, the same closes and the same silence; then what
-  follows each outcome (refusal closes, agreement keeps, query holds then closes), a proposal split over two SDUs,
+  follows each outcome (refusal closes, agreement keeps, query closes right after the reply), a proposal split over two SDUs,
   an SDU on mini-protocol 0 after the handshake, and a decoder failure and an injected exception in one
   mini-protocol, each of which must close the socket within a second, and a responder restarted after `MsgDone`;
 - `tests/conformance/cddl/test_n2c_handshake.py::test_running_listener_replies_validate` (part b, CDDL sidecar):
@@ -165,8 +166,8 @@ Verification:
 - `tests/conformance/test_n2c_cli_vectors.py` (m7.8.17a, tests 5-6) replaces the earlier check by hand: both
   proposals cardano-cli 11.7.0.0 sends (`8200a119801782182af4` for queries, `8200a119801782182af5` for
   `ping --mode query`), as recorded from the 11.2.4 node, get the node's reply bytes from the pure server and
-  from the running listener. The same capture shows the node closing a version-query connection at once; the
-  listener's 20 s hold is a held-off divergence (see
+  from the running listener. The same capture shows the node closing a version-query connection at once, and
+  so does the listener since M7.8.1d (`test_version_query_connection_closes_like_haskell`; see
   [cardano-cli conformance](#cardano-cli-conformance-m7817a)).
 - `tests/conformance/test_n2c_cli_handshake_vectors.py` (part c): cardano-cli 11.2.4 itself against the running
   listener, below.
@@ -228,10 +229,11 @@ With the Haskell half (`n2c_cli_haskell.json`, from `infra/ledger-oracle/scripts
 `infra/devnet/devnet-run`) the tests also compare, case by case, exit code, stdout and stderr (scrubbing only RTT
 values and GHC unit-id hashes, on both halves), the proposal and reply SDUs, and who closed first where Haskell fixes
 the order. An accepted ping leaves the server's mux running, so the client ends first. After `MsgQueryReply` the
-node ends the connection at once (measured in m7.8.17a's capture), while vibe's listener holds it 20 s: the two
-version-query cases are strict xfails in `tests/conformance/divergences/n2c.toml` with the
-[gap entry](../../specs/gaps/miniprotocols_n2c.md)'s owner (m7.8.1). Until the Haskell half is captured those tests
-skip.
+node ends the connection at once (measured in m7.8.17a's capture). The Haskell half was frozen from the pinned
+devnet-init build (commit 1f36cd35), so these comparisons run. vibe's listener has closed a version-query connection
+right after the reply since M7.8.1d, but the frozen vibe half was captured while it still held the connection 20 s:
+the two version-query cases stay strict xfails in `tests/conformance/divergences/n2c.toml` (see the
+[gap entry](../../specs/gaps/miniprotocols_n2c.md)) until the vibe half is re-captured, a devnet-window job (window 3).
 
 ## Protocol types and codecs (m7.8.2a, b)
 
@@ -529,9 +531,11 @@ or `AwaitAcquire`'s `check` retries). Cancelling the connection ends that thread
 10. `tests/conformance/cddl/test_n2c_local_tx_monitor.py` (CDDL sidecar): every frame the server writes in the frozen
     session, the six measure sessions and a session over every era's golden is a `localTxMonitorMessage`.
 
-**Not verified here (devnet).** A live session with transactions in the mempool
-(`n2c_session_capture.py --ltm-mempool`, replayed by `test_ltm_mempool_live_session_replays`, which skips until it is
-captured), and the `cardano-cli query tx-mempool` differential against an 11.2.4 node. Until m7.8.9 gives the mempool
+11. A live 11.2.4 session with transactions in the mempool (`n2c_ltm_mempool.jsonl`, captured by
+    `n2c_session_capture.py --ltm-mempool` from the pinned devnet-init build) replays through the server byte for
+    byte in `test_ltm_mempool_live_session_replays`.
+
+**Not verified here (devnet).** The `cardano-cli query tx-mempool` differential against an 11.2.4 node. Until m7.8.9 gives the mempool
 the real ledger tip, `MsgAcquired` carries the interim ledger's slot. See the
 [gap entries](../../specs/gaps/miniprotocols_n2c.md).
 
@@ -759,8 +763,9 @@ arguments and the per-connection bracket. Part a ports that N2C side as a librar
 Part b (m7.8.14b) composes them into the whole responder, `run_local_chain_sync_server`, which is Haskell's
 `aChainSyncServer`: `chainSyncBlocksServer` over the follower, run by `runPeer` with `cChainSyncCodec`. `runPeer`
 has **no byte limit and no time limit**, unlike the node-to-node `runPeerWithLimits` (`NodeToNode.hs:858-883`). It
-is not wired into the N2C mux yet. Part c (m7.8.14c, at the ChainDB cutover) registers it as mini-protocol 5 in
-place of the pre-M7 `network/local_chainsync.py` and `local_chainsync_protocol.py`, and deletes those.
+is mini-protocol 5 of the running node's N2C listener since the ChainDB cutover (M7.6.9d,
+`inbound_server._n2c_responders` over the ported ChainDB), in place of the pre-M7 `network/local_chainsync.py` and
+`local_chainsync_protocol.py`. Part c (m7.8.14c) deletes those and re-runs the differential over the socket.
 
 ```mermaid
 sequenceDiagram
@@ -796,7 +801,7 @@ sequenceDiagram
 | `chain_sync_blocks_server(runner, chain_db, flr, tracer)` (m7.8.14b) | `chainSyncBlocksServer` (`MiniProtocol/ChainSync/Server.hs:77-89`): `chainSyncServerForFollower tracer (getCurrentTip chainDB) flr` |
 | `local_chain_sync_runner(channel)` (m7.8.14b) | `runPeer tracer cChainSyncCodec channel` (`Network/NodeToClient.hs:448-453`; `Driver/Simple.hs:209-228`): a responder `ProtocolRunner` with `size_limits=None`, `time_limits=None` |
 | `run_local_chain_sync_server(chain_db, channel, tracer=...)` (m7.8.14b) | all of `aChainSyncServer them channel` (`Network/NodeToClient.hs:442-453`): `labelThisThread "LocalChainSyncServer"`, the bracket, `runPeer ... chainSyncServerPeer (hChainSyncServer flr)` |
-| `LOCAL_CHAIN_SYNC_ID = 5` (m7.8.14b) | `localChainSyncMiniProtocolNum` (`cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:123-124`); registered by m7.8.14c |
+| `LOCAL_CHAIN_SYNC_ID = 5` (m7.8.14b) | `localChainSyncMiniProtocolNum` (`cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:123-124`); registered since M7.6.9d |
 | `storage/chain_db/api.py` `get_serialised_block_with_point` (stub filled here) | `getSerialisedBlockWithPoint = WithPoint <$> (Serialised <$> GetRawBlock) <*> getPoint` (`ChainDB/API.hs:765-771`) |
 
 The block is never decoded: the payload is `tag 24` of the bytes the ChainDB holds, Byron blocks included (the note at
@@ -855,8 +860,9 @@ ImmutableDB, so its follower answered the deep points from `FollowerInImmutableD
 the whole chain in the in-memory fragment. `Follower.hs` answers both the same, and the follower-level preview tests
 cover the ImmutableDB path, but this differential does not. A re-capture that records every block's bytes lets
 m7.8.14c split the chain at the devnet's `k` and run the same session over both paths, and then over the running
-node's socket. Until m7.8.14c the live node still serves the pre-M7 module, whose `MsgRollForward` has no `tag 24`
-(N2C-13); a strict xfail in `tests/conformance/divergences/n2c.toml` records it. See the
+node's socket. Until M7.6.9d the live node served the pre-M7 module, whose `MsgRollForward` has no `tag 24` (N2C-13); since then
+it serves this one. N2C-13's strict xfail in `tests/conformance/divergences/n2c.toml` calls the pre-M7 encoder
+directly and goes with it at m7.8.14c. See the
 [gap entry](../../specs/gaps/miniprotocols_n2c.md).
 
 ## LocalStateQuery server (m7.8.12b)
@@ -983,14 +989,13 @@ sequenceDiagram
 `run_n2c_server` lost its `ledger_db` argument, which had no Haskell counterpart, and gained the keyword
 `top_level_config` (`pInfoConfig`).
 
-**The interim: fail closed.** The running node cannot give the listener a `TopLevelConfig` or an M7 ChainDB
-yet. Its legacy ChainDB has no read-only forker, and `protocol_info_cardano` is m7.3.16. Until the ChainDB cutover
-(M7.6.9) passes both from `run.py`, protocol 7 runs `_local_state_query_unavailable`. It does nothing until the
-client's first LocalStateQuery bytes arrive, then raises `LocalStateQueryUnavailable`, so the mux closes the
-connection with no reply. Haskell always answers. The shim is a `[[symbol]]` of the C2 cutover manifest, so the
-cutover must delete it. A responder is always registered: the old code registered none without a LedgerDB, and a
-client then waited forever. The behaviour cardano-cli observes does not change: the pre-M7 body also closed the
-connection, on `MsgAcquire VolatileTip`. See the [gap entry](../../specs/gaps/miniprotocols_n2c.md).
+**Fail closed until M7.6.9d.** Until the ChainDB cutover the running node could not give the listener a
+`TopLevelConfig` or an M7 ChainDB, so m7.8.12c ran a shim on protocol 7 that closed the connection on the
+client's first LocalStateQuery bytes with no reply. Since M7.6.9d the serve thread (`node/run.py`
+`_run_serve_thread`) passes `pInfoConfig` of `protocol_info_cardano` and the ported ChainDB, as
+`mkNodeToClientApps nodeKernelArgs nodeKernel` does (`Node.hs:713-717`), and the shim is deleted (the C2
+manifest's boot gate keeps it out). A listener started without them (listener tests only) runs no protocol-7
+responder. See the [gap entry](../../specs/gaps/miniprotocols_n2c.md).
 
 Two things are left to other modules. A client that pipelines a new `MsgAcquire` in the same SDU as `MsgDone`
 loses it: Haskell's mux pushes a finished run's trailing bytes back into the ingress queue (`Mux.hs:390-393`), and
@@ -1235,12 +1240,10 @@ probe's `GetGenesisConfig` answer is m7.8.13's, so the probe's server session (`
 it; `query tip`'s own connection (`GetChainPoint`, `GetChainBlockNo`, the HFC queries) already gets Haskell's
 bytes from the server.
 
-Two more checks fail today on the running listener and are held off:
-
-- `test_running_listener_query_tip` sends `query tip`'s connections to `run_n2c_server`; its pre-M7 LSQ body
-  fails on `MsgAcquire VolatileTip` `[8]` and closes the connection (m7.8.12, the server wiring);
-- `test_version_query_connection_closes_like_haskell`: the listener holds a version-query connection 20 s
-  (m7.8.1).
+Two checks that failed on the running listener have since passed: `query tip`'s connections through
+`run_n2c_server` (m7.8.12c, test 9 above), and `test_version_query_connection_closes_like_haskell`, the
+listener closing a version-query connection right after `MsgQueryReply` as the node does (M7.8.1d; it held the
+connection 20 s before).
 
 ### The differential (deferred to C3)
 

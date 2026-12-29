@@ -2422,13 +2422,8 @@ wheels = [
 
 [[package]]
 name = "pyblst"
-version = "0.3.15"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/58/ec/c5aa7ee876a5cbed66438d590fa4eb1eb84d6527f632cd74511096f255ab/pyblst-0.3.15.tar.gz", hash = "sha256:258831210c069ece6d9894bffbe8013834f094d874f30070a4ad8d5a0e317c08", size = 12187, upload-time = "2025-10-14T20:51:17.372Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/49/ca/26977441e9b82ce974231c72de8d75029fb56999a57dff028ebb4c633c4f/pyblst-0.3.15-cp314-cp314-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:5862365f3d699760342359d682902709659002046b6ece65c61975def6d999db", size = 339990, upload-time = "2025-10-14T20:51:07.073Z" },
-    { url = "https://files.pythonhosted.org/packages/75/8f/cf4e992039f1516fb8d099969625a3b63cdedb2e600ca26c62ff2fa2065d/pyblst-0.3.15-cp314-cp314-manylinux_2_5_i686.manylinux1_i686.whl", hash = "sha256:25aef3945ba479dd5d6436ec9054ef5f0ef9e6bd53ed8a0a49af3fb2d389797b", size = 348582, upload-time = "2025-10-14T20:51:07.969Z" },
-]
+version = "0.3.15+blst.0.3.15"
+source = { git = "https://github.com/theeldermillenial/pyblst?rev=517c595c2bae6826184f4e04205f5ea903333e06#517c595c2bae6826184f4e04205f5ea903333e06" }
 
 [[package]]
 name = "pycardano"
@@ -3626,7 +3621,7 @@ requires-dist = [
     { name = "cbor2", specifier = "==6.3.0.post1", index = "https://github.com/theeldermillenial/cbor2/releases/expanded_assets/6.3.0.post1" },
     { name = "frozendict", specifier = ">=2.3.8" },
     { name = "frozenlist2", specifier = ">=1.0.0" },
-    { name = "pyblst", specifier = ">=0.3.14" },
+    { name = "pyblst", git = "https://github.com/theeldermillenial/pyblst?rev=517c595c2bae6826184f4e04205f5ea903333e06" },
     { name = "pycryptodome", specifier = ">=3.21.0" },
     { name = "pynacl", specifier = ">=1.6.0" },
     { name = "python-secp256k1-cardano", specifier = ">=0.2.4" },

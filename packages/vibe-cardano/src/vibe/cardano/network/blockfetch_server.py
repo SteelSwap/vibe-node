@@ -271,7 +271,7 @@ async def run_block_fetch_server(
     *,
     registry: Any = None,
     tracer: Callable[[TraceBlockFetchServerSendBlock], None] = _no_trace,
-) -> None:
+) -> bytes | None:
     """The node-to-node block-fetch responder on ``channel``.
 
     ``cBlockFetchCodecSerialised`` under ``byteLimitsBlockFetch`` and
@@ -281,6 +281,10 @@ async def run_block_fetch_server(
     by the server's error path.
 
     Haskell: ``aBlockFetchServer`` (NodeToNode.hs:918-933), ``runPeerWithLimits``.
+
+    Returns the driver's trailing bytes (``runPeerWithLimits``'s ``Maybe bytes``,
+    :attr:`~vibe.core.protocols.runner.ProtocolRunner.trailing`), which the
+    mux pushes back to the channel's ingress queue when the run ends.
     """
     runner: ProtocolRunner[BlockFetchState] = ProtocolRunner(
         role=PeerRole.Responder,
@@ -291,3 +295,4 @@ async def run_block_fetch_server(
         time_limits=time_limits_block_fetch(),
     )
     await block_fetch_server_for_chain_db(runner, chain_db, registry, tracer)
+    return runner.trailing

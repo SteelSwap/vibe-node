@@ -1542,6 +1542,20 @@ class Thread[A](Protocol):
         """``waitThread``: wait for the result; re-raises the thread's exception."""
         ...
 
+    def add_done_callback(self, callback: Callable[[], None]) -> None:
+        """Call ``callback()`` once :meth:`wait_thread` would return (vibe-only).
+
+        ``waitThread`` for a waiter that must not block, such as a coroutine
+        on the event loop: ``callback`` runs in the ending thread when the
+        thread has ended in the registry's sense, i.e. after ``body'``'s
+        ``finally unregisterThread`` removed its resource (RR:1333-1337) and
+        its outcome is recorded (``async``'s ``try action >>= putTMVar``), or
+        at once in the caller if that has already happened. ``callback``
+        reads the outcome with :meth:`wait_thread`, which then does not
+        block; it must not raise.
+        """
+        ...
+
 
 _NEW, _IN_BODY, _DONE = 0, 1, 2
 
@@ -1551,7 +1565,14 @@ class _OSThread[A]:
 
     The body's outcome is recorded and never reaches ``threading.excepthook``.
     ``on_start`` and ``on_exit`` run in the thread around the body (the
-    registry uses them to track the thread, RR:1330-1359).
+    registry uses them to track the thread, RR:1330-1359). ``_done`` is set,
+    and :meth:`add_done_callback`'s callbacks run, only after ``on_exit``: a
+    waiter sees the thread's resource gone, as a ``waitThread`` in Haskell
+    returns only once ``body'``'s ``finally unregisterThread`` ran
+    (RR:1289, 1333-1337). The OS thread itself leaves
+    ``threading.enumerate()`` a moment later, which nothing in Haskell can
+    observe: count the registry's resources (:meth:`ResourceRegistry.count_resources`)
+    instead.
 
     A cancel is thrown only while the body runs, under ``_lock``; a cancel
     requested before that stops the body from running at all. Every step of
@@ -1578,6 +1599,7 @@ class _OSThread[A]:
         self._result: A | None = None
         self._exception: BaseException | None = None
         self._links: list[Callable[[BaseException], None]] = []
+        self._ended: list[Callable[[], None]] = []  # add_done_callback's
         self._thread = threading.Thread(target=self._run, name=label, daemon=True)
 
     def start(self) -> None:
@@ -1663,9 +1685,16 @@ class _OSThread[A]:
                 with self._lock.masked():
                     self._done.set()
                     links, self._links = self._links, []
-                if exception is not None and not isinstance(exception, AsyncCancelled):
-                    for deliver in links:
-                        deliver(exception)
+                    ended, self._ended = self._ended, []
+                try:
+                    # After on_exit (unregisterThread) and the outcome: what a
+                    # waitThread sees (add_done_callback, RR:1289, 1333-1337).
+                    for callback in ended:
+                        callback()
+                finally:
+                    if exception is not None and not isinstance(exception, AsyncCancelled):
+                        for deliver in links:
+                            deliver(exception)
             finally:
                 # The recorded exception's traceback holds this frame: its
                 # locals must not reach the exception again (the thread, the
@@ -1673,6 +1702,7 @@ class _OSThread[A]:
                 # ``_first_failure``), or the owner's frames where the failure
                 # landed outlive it (see _take_deferred).
                 exception = swallowed = deliver = links = None  # type: ignore[assignment]
+                ended = callback = None  # type: ignore[assignment]
                 del self
                 _clear_async_exc(me)
                 _mask_depth.pop(me, None)
@@ -1691,6 +1721,18 @@ class _OSThread[A]:
         exc = self._exception
         if exc is not None and not isinstance(exc, AsyncCancelled):
             deliver(exc)
+
+    def add_done_callback(self, callback: Callable[[], None]) -> None:
+        """See :meth:`Thread.add_done_callback`: run in ``_run`` after ``_done`` is set.
+
+        Under ``_lock``, as ``_run`` sets ``_done`` and takes the list, so a
+        callback is either taken by ``_run`` or called here, never lost.
+        """
+        with self._lock.masked():
+            if not self._done.is_set():
+                self._ended.append(callback)
+                return
+        callback()
 
     def cancel_thread(self, deadline: float | None = None) -> None:
         """``uninterruptibleCancel``: raise :class:`AsyncCancelled` in the thread and wait.
@@ -1769,6 +1811,12 @@ class ResourceRegistry(Protocol):
 
     def unsafe_release(self, key: ResourceKey) -> None:
         """``unsafeRelease``: ``release`` without checking the caller's thread (RR:1202-1216)."""
+        ...
+
+    def count_resources(self) -> int:
+        """``countResources``: how many resources are allocated now, a forked thread
+        until it has ended included (RR:1077-1084; for tests, as there).
+        """
         ...
 
     def release_all(self) -> None:
@@ -1996,6 +2044,18 @@ class _Registry:
                 finally:
                     # No frame cycle (see _take_deferred): the lists hold the exception.
                     failures = asynchronous = []
+
+    def count_resources(self) -> int:
+        """``countResources`` (RR:1077-1084).
+
+        A thread's resource is removed by the thread itself as it ends
+        (``body' rid``'s ``finally unregisterThread``, RR:1333-1337; here
+        ``_fork``'s ``on_exit``), before :meth:`Thread.cancel_thread` and
+        :meth:`Thread.wait_thread` return and before
+        :meth:`Thread.add_done_callback`'s callbacks run.
+        """
+        with self._lock.masked():
+            return len(self._resources)
 
     def release_all(self) -> None:
         self._release_all_by(close=False)
@@ -2286,12 +2346,24 @@ class Watcher[A, FP]:
 
 
 def _run_watcher[A, FP](watcher: Watcher[A, FP]) -> NoReturn:
-    """``runWatcher`` (STM.hs:124-151) with ``blockUntilChanged`` (STM.hs:47-56)."""
-    from vibe.core.stm import RetryTransaction, atomically
+    """``runWatcher`` (STM.hs:124-151) with ``blockUntilChanged`` (STM.hs:47-56).
+
+    Both reads wait as GHC's ``atomically`` does, without bound
+    (:data:`vibe.core.stm.BLOCKING`): the first read for ``wInitial = Nothing``
+    (``a <- atomically getA``, STM.hs:132-136) may ``retry`` too, as
+    ``ledgerDbTaskWatcher``'s ``blockUntilJust`` does while the trigger is
+    ``Origin`` (Background.hs:331-335). :func:`atomically`'s default of 1000
+    attempts would end the watcher with ``RuntimeError`` after 1000 commits
+    anywhere, since every commit wakes every retrying transaction. It would
+    also end it after about 1000 s with no commits at all: a blocked
+    ``retry`` re-checks every second (``_retry_cond.wait(timeout=1.0)``) and
+    :func:`atomically` counts each re-check as an attempt.
+    """
+    from vibe.core.stm import BLOCKING, RetryTransaction, atomically
 
     fingerprint = watcher.w_fingerprint
     if watcher.w_initial is None:
-        a = atomically(watcher.w_reader)
+        a = atomically(watcher.w_reader, max_retries=BLOCKING)
         watcher.w_notify(a)
         fp = fingerprint(a)
     else:
@@ -2305,8 +2377,7 @@ def _run_watcher[A, FP](watcher: Watcher[A, FP]) -> NoReturn:
                 raise RetryTransaction
             return a, new_fp
 
-        # STM's retry blocks without bound; atomically's default stops at 1000.
-        a, fp = atomically(block_until_changed, max_retries=sys.maxsize)
+        a, fp = atomically(block_until_changed, max_retries=BLOCKING)
         watcher.w_notify(a)
 
 
