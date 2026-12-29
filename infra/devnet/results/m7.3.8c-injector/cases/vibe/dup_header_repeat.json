@@ -1,0 +1,46 @@
+{
+ "case": "dup_header_repeat",
+ "end": "2026-12-29T20:07:22.086Z",
+ "expect": {
+  "needles": [
+   "UnexpectedBlockNo"
+  ],
+  "phases": 1,
+  "served_tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "stage": "header",
+  "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "tip_block_no": 5,
+  "verdict": "reject"
+ },
+ "findings": [
+  "VNODE-645"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderValidation.hs:368-387 validateEnvelope",
+ "module": "M7.3.8c",
+ "observed": {
+  "connections": 1,
+  "headers_sent": 6,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "needles": {},
+  "phase": 0,
+  "tip": {
+   "block": 5,
+   "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+   "slot": 73
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "exited": false,
+  "reason": "the served chain's tip, no rejection logged",
+  "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "tip_name": "pool[5] #5",
+  "verdict": "adopted"
+ },
+ "reason": "no UnexpectedBlockNo in the victim's log",
+ "start": "2026-12-29T20:07:05.876Z",
+ "verdict": "fail",
+ "victim": "vibe",
+ "what": "blocks 0-5, then block 5's header again"
+}

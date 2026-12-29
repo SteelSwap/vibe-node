@@ -1,0 +1,51 @@
+{
+ "case": "rs_body_size",
+ "end": "2026-12-29T20:04:10.542Z",
+ "expect": {
+  "needles": [
+   "WrongBlockBodySizeBBODY"
+  ],
+  "phases": 1,
+  "served_tip": "32bc9e7a8cf5669fba48b6a9faa68322d297a950be9a2229b3850ddd7defbc48",
+  "stage": "ledger",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_block_no": 4,
+  "verdict": "reject"
+ },
+ "findings": [
+  "CPH-2",
+  "CPH-15",
+  "BHFC-M3",
+  "VNODE-646"
+ ],
+ "haskell": "cardano-ledger eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/Bbody.hs bbodyTransition",
+ "module": "M7.3.8",
+ "observed": {
+  "connections": 1,
+  "headers_sent": 6,
+  "invalid_block_fetched": true,
+  "invalid_header_sent": true,
+  "needles": {
+   "WrongBlockBodySizeBBODY": 1
+  },
+  "phase": 0,
+  "tip": {
+   "block": 4,
+   "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+   "slot": 65
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "exited": false,
+  "reason": "InvalidBlock: ExtValidationErrorLedger(\"ExtValidationErrorLedger HardForkLedgerErrorFromEra('HardForkLedgerErrorFromEra CONWAY: BlockTransitionError(failures=(WrongBlockBodySizeBBODY(mismatch=Mismatch(supplied=4, expected=5)),))')\")",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_name": "pool[4] #4",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with WrongBlockBodySizeBBODY; tip stays at ee58a05c2e77dab8",
+ "start": "2026-12-29T20:03:57.362Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "body size + 1"
+}

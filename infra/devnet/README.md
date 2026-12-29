@@ -2522,7 +2522,11 @@ intersection, header sent, rollback, range fetched, gate and phase) and
 when none failed but one is void.
 
 Runs: `results/m7.3.8-injector/` (the first 21 cases against Haskell, all
-pass). The two-victim smoke of the 30 cases is still to run.
+pass) and `results/m7.3.8c-injector/` (the 36 cases, both victims, on the
+second devnet host: 34 pass, 2 expected-before-C2, `fork_beyond_k`'s
+expectation corrected to Haskell's measured `NoMoreIntersection`).
+`tests/integration/devnet/test_chain_order_devnet.py` (M7.3.5) reads that
+summary for the tie and fork cases.
 
 Not here yet: `KESAfterEndOCERT`, which the re-signing chain cannot carry
 (every slot is in KES period 0).
@@ -2543,6 +2547,7 @@ Not here yet: `KESAfterEndOCERT`, which the re-signing chain cannot carry
 | `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
 | `injector/docker-compose.injector.yml`, `scripts/battery_steps/injector.sh` | the prepared-chain injector (M7.3.8, M7.3.8c, M7.3.9b(b), M7.3.13c; `vibe.tools.devnet.injector`): its one-off containers (Haskell and vibe victims) and its battery step (see "Prepared-chain injector"); `batteries/injector.toml` |
 | `results/m7.3.8-injector/` | the injector's first run: summary, marks and per-case results (no host details) |
+| `results/m7.3.8c-injector/` | the injector's two-victim smoke (36 cases): merged summary, marks, per-run record, image IDs and per-case results of both victims (no host details) |
 | `scripts/sdu_pcap.sh` | the M7.7.2 part 1 SDU pcap: a passive tcpdump sidecar beside the N2N soak and its `pcap_sdus.py` judge (see "SDU pcap"); with `JUDGE=mp4`, the M7.7.6 NET-18 capture beside the tx load and its `pcap_mp4.py` judge |
 | `scripts/n2c_bad_prefix.sh` | the M7.8.2b / M7.8.10 protocol-6 N2C bad-prefix differential, both halves (`infra/ledger-oracle/scripts/n2c_bad_prefix.py`; see "The N2C bad-prefix differential") |
 | `scripts/peer_sharing_capture.sh`, `scripts/peer_sharing_devnet.py`, `peer-sharing/docker-compose.peer-sharing.yml` | the M7.7.5 peer-sharing check: vibe-relay recreated with IP-literal roots, the keyless `PeerSharing: true` relay `haskell-psrelay`, the capture and the octet check (see "Peer sharing") |
