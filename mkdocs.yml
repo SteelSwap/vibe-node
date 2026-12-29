@@ -132,6 +132,7 @@ nav:
       - "2026-12-28 — M7.2.6c: the kill checker opens the copy as the node does": development/devlog/2026-12-28-m7-2-6c-killcheck-parent-of.md
       - "2026-12-28 — M7.2.7c: the integrity check answers only for decoder errors": development/devlog/2026-12-28-m7-2-7c-review-nits.md
       - "2026-12-28 — M7.2.8b: the refused lock attempt exits": development/devlog/2026-12-28-m7-2-8b-lock-test-child-process.md
+      - "2026-12-29 — M7.8.11b: a waited-for thread is gone from the registry": development/devlog/2026-12-29-m7-8-11b-ltm-acquire-cancel.md
       - "2026-12-27 — M7.7.2b: the mux tests wait in turns": development/devlog/2026-12-27-m7-7-2b-mux-test-turns.md
       - "2026-12-27 — M7.6.7c: the snapshot runner serves the queue": development/devlog/2026-12-27-m7-6-7c-snapshot-runner.md
       - "2026-12-28 — M7.6.4e: a Haskell snapshot restores into the ledger store": development/devlog/2026-12-28-m7-6-4e-sqlite-store-restore.md

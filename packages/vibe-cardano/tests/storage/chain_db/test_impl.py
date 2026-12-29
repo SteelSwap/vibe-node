@@ -741,6 +741,9 @@ class _SpyThread:
     def wait_thread(self) -> Any:
         return self._t.wait_thread()
 
+    def add_done_callback(self, callback: Callable[[], None]) -> None:
+        self._t.add_done_callback(callback)
+
 
 class _SpyRegistry:
     """The registry, recording the labels it forks and the order they are cancelled in."""
