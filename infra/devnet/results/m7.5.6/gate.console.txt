@@ -1,0 +1,30 @@
+cek_timing_gate: image vibe-devnet-vibe-node:local id sha256:46bf6856842a77ab6ca112de8e773fdb7a98b808a9567c746e1bc873d1f6a963
+cek_timing_gate: revision df2c8ec10326f793876291a7aeb4e539b985b461
+cek_timing_gate: oracle image id sha256:9e54dc2fc5f7dfa30b9e04078d4088c106a70cbddb9d531e379d671fb4ccb739 (base python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534)
+cek_timing_gate: oracle checksum=sha256:4321c934c8bd7e89899c39a1b3f57e6fcbad34232308aecb55d6fcdb57ceb4e8 uplc-x86_64-linux-ghc96 1.71.0.0
+cek_timing_gate: sha256 1febaa82b9de5d05eac4b266c7604e55fb0c76f7eaac7e1d00c257f9c7e66c3c uplc/machine.py (pin copy same)
+cek_timing_gate: sha256 523222cba77009028baef60cb2f4441654bc9530d6c5ad1ef3a9d3f517bd0d17 uplc/builtin_semantics.py (pin copy same)
+cek_timing_gate: sha256 0dd86c5cf4d258000524147bc6fea1b2cc016334d04f4faf184bfdf47071e021 uplc/ledger_api/eval.py (pin copy same)
+cek_timing_gate: sha256 289af343f4dc4e935af91404686c6a234a693aaa25100905149a1b1e2d4d1a0a golden.json
+cek_timing_gate: sha256 924cf9e5ee4a781d32f8f00e90e5fd1afc36ce4fe87a35ea39ddc0305863d0be max_budget_cases.py
+cek_timing_gate: sha256 62fd94d01ab37ccd9fc472772816b28e0b4e0bbef4dba6482f4ab94f418567fd cek_timing_gate.py
+cek_timing_gate: sha256 4291b3e5fbcdd1f1daed9ab8f78e4d0181eb7eac4506e34c8aa0fecab6051f3b alonzo-genesis.json
+cek_timing_gate: sha256 91e56da9285af20e150a8f3a11d8a3b3b6244cd44fbdc598ef6a44b4d94fef76 conway-genesis.json
+cek_timing_gate: sha256 5b25505c7e6d97c7df4852484a00beec71f1409c2ace0ba27000f2065d39bf07 shelley-genesis.json
+cek_timing_gate: python 3.14.11 (CPython); 100 reps after 1 warm-up; budget cpu=10,000,000,000 mem=140,000,000 (devnet maxTxExUnits); PV [10, 11]
+| workload | PV | iterations (Haskell) | cpu spent | mem spent | budget matches Haskell | n + 1 runs out | median ms | p99 ms | max ms | CEK share p99 ≤ 250 ms |
+|---|---|---|---|---|---|---|---|---|---|---|
+| loop | 10 | 14,595 | 9,999,530,916 | 42,386,882 | yes | yes | 449 | 465 | 467 | FAIL |
+| loop | 11 | 14,595 | 9,999,530,916 | 42,386,882 | yes | yes | 464 | 478 | 482 | FAIL |
+| sha2-10KiB | 10 | 333 | 9,973,396,524 | 1,137,866 | yes | yes | 14 | 24 | 24 | pass |
+| sha2-10KiB | 11 | 333 | 9,973,396,524 | 1,137,866 | yes | yes | 15 | 25 | 26 | pass |
+| ed25519 | 10 | 184 | 9,986,362,794 | 704,778 | yes | yes | 8 | 8 | 8 | pass |
+| ed25519 | 11 | 184 | 9,986,362,794 | 704,778 | yes | yes | 8 | 17 | 21 | pass |
+| bls-miller-loop | 10 | 26 | 9,945,946,972 | 110,382 | yes | yes | 9 | 11 | 17 | pass |
+| bls-miller-loop | 11 | 26 | 9,945,946,972 | 110,382 | yes | yes | 10 | 10 | 12 | pass |
+| add-integer | 10 | 11,131 | 9,999,583,548 | 40,141,388 | yes | yes | 453 | 471 | 472 | FAIL |
+| add-integer | 11 | 11,131 | 9,999,583,548 | 40,141,388 | yes | yes | 473 | 493 | 493 | FAIL |
+| unconstr-data | 10 | 12,662 | 9,999,537,470 | 43,509,634 | yes | yes | 480 | 490 | 493 | FAIL |
+| unconstr-data | 11 | 12,662 | 9,999,537,470 | 43,509,634 | yes | yes | 499 | 515 | 527 | FAIL |
+cek_timing_gate: verdict FAIL (a p99 over 250 ms)
+cek_timing_gate: exit 1

@@ -1,553 +1,304 @@
-"""M7.3.11b: the kernel's ledger view and the forge loop's leader check on it.
+"""M7.6.9d: the forge's ledger state, ledger view and stake come from the ChainDB.
 
-``NodeKernel.ledger_view(slot)`` is ``getLedgerView``
-(ouroboros-consensus-diffusion NodeKernel/Forge.hs:325-352) on the one
-``ExtLedgerState`` the kernel holds, with the interim exits of decision D-I2
-(``NoHeldLedgerView``). The forge loop's sigma is ``individualPoolStake`` of that
-view (``meetsLeaderThreshold``, Praos.hs:541-561), an exact ``Fraction``.
+Haskell's ``forge`` (ouroboros-consensus-diffusion NodeKernel/Forge.hs:72-149
+at 88ae3dbc) takes the ledger state at ``bcPrevPoint`` from
+``withReadOnlyForkerAtPoint chainDB (SpecificPoint bcPrevPoint)``: a ``Left``
+(``PointNotOnChain`` / ``PointTooOld``, the chain switched since
+``getBlockContext``) traces ``TraceNoLedgerState`` and exits; a ``Right``
+traces ``TraceLedgerState`` (``forge``, Forge.hs:72-102). ``getLedgerView``
+(Forge.hs:327-356) forecasts the view for the slot from that state's ledger
+(``ledgerViewForecastAt``): ``OutsideForecastRange`` traces
+``TraceNoLedgerView`` and exits, otherwise ``TraceLedgerView``. The stake the
+leader check reads is that view's ``plvPoolDistr``: ``nesPd`` of the ledger
+state (``protocolLedgerView``, Shelley/Ledger/SupportsProtocol.hs:86-98), so it is exact,
+with no copy of it anywhere else (rows 836 and 837).
 
-The Haskell-oracle comparison on the devnet snapshots is
-``tests/conformance/consensus/test_kernel_ledger_view_vectors.py``; these are the
-branch and mutation checks that need no vectors.
+Evidence:
+
+* the node's own ported ChainDB over the frozen 11.2.4 devnet database
+  (ImmutableDB to slot 1812, the LedgerDB replayed by vibe from db-analyser's
+  state at slot 0, so across the boundaries into epochs 1, 2 and 3):
+  the forker at the tip gives a state whose forecast view's ``plvPoolDistr`` is
+  ``nesPd`` of db-analyser's own ledger state at 1812, and past the epoch
+  boundary at 2000 that state's ``ssStakeMarkPoolDistr`` (what NEWEPOCH
+  installs); past ``1812 + 3k/f``
+  the forecast is ``OutsideForecastRange`` with Haskell's bounds; a point off
+  the chain is ``PointNotOnChain``; and the running forge loop on that ChainDB
+  traces Haskell's events in Haskell's order;
+* the running loop over a fake ChainDB for the exits and the sigma.
 """
 
 from __future__ import annotations
 
-import hashlib
-import logging
 import threading
-import time
-from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from fractions import Fraction
-from types import SimpleNamespace
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+from vibe.cardano.consensus import slot_arithmetic
+from vibe.cardano.consensus.forecast import OutsideForecastRange
+from vibe.cardano.consensus.hardfork.cardano.eras import ByronBlockNotSupported, CardanoEra
+from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
 from vibe.cardano.consensus.slot_arithmetic import SlotConfig
-from vibe.cardano.ledger.core.base_types import ProtVer, unsafe_non_zero
-from vibe.cardano.ledger.core.coin import Coin, CompactCoin
-from vibe.cardano.ledger.core.state.pool_distr import IndividualPoolStake, PoolDistr
-from vibe.cardano.network.block import ORIGIN
-from vibe.cardano.node.config import NodeConfig
-from vibe.cardano.node.forge_loop import forge_loop, leader_sigma
-from vibe.cardano.node.kernel import NodeKernel, NoHeldLedgerView, UnprovenLeaderStake
-
-from .test_forge_loop_gates import (
-    SLOT,
-    _Lock,
-    _sole_pool_view,
-    _TrailingFragment,
-    _TrailingTip,
+from vibe.cardano.forge import trace as trace_mod
+from vibe.cardano.forge.api import BlockContext
+from vibe.cardano.forge.trace import (
+    TraceBlockContext,
+    TraceForgedBlock,
+    TraceLedgerState,
+    TraceLedgerView,
+    TraceNodeNotLeader,
+    TraceNoLedgerState,
+    TraceNoLedgerView,
+    TraceStartLeadershipCheck,
 )
-from .test_forge_loop_hotkey import _devnet_params, _Records
+from vibe.cardano.network.block import Point
+from vibe.cardano.node import forge_loop as forge_loop_mod
+from vibe.cardano.node.forge_loop import get_block_context, get_ledger_view, leader_sigma
+from vibe.cardano.storage.ledger_db.api import PointNotOnChain, SpecificPoint
+
+from .forge_harness import (
+    DEVNET_CHAIN,
+    DEVNET_TIP_SLOT,
+    FakeChainDb,
+    SlotTicks,
+    run_loop,
+    sole_pool_view,
+    with_devnet_chain_db,
+)
 from .test_node import _make_pool_keys
 
-#: A devnet pool's relative stake in Haskell's nesPd (epoch 2 of the Conway
-#: devnet snapshot at slot 1349, ledger-view-forecast vectors).
-DEVNET_SIGMA = Fraction(208423294018, 625314841563)
+#: Haskell's ``nesPd`` at the devnet tip: db-analyser's ledger state at slot 1812.
+HASKELL_1812 = DEVNET_CHAIN / "snapshot/1812_db-analyser/state"
+#: The devnet's stability window ``3k/f`` (k = 5, f = 0.05): the forecast's horizon.
+STABILITY_WINDOW = 300
 
 
-def _pd(entries: dict[bytes, Fraction]) -> PoolDistr:
-    return PoolDistr(
-        {
-            p: IndividualPoolStake(r, CompactCoin(1), b"\x01" * 32, None)
-            for p, r in entries.items()
-        },
-        unsafe_non_zero(Coin(1)),
-    )
+def _haskell_pool_distrs() -> tuple[Any, Any]:
+    """Haskell's ``nesPd`` at 1812 and the one NEWEPOCH installs at 2000.
 
-
-def test_no_held_state_has_no_view() -> None:
-    """An empty DB before M7.3.16 feeds the genesis state: TraceNoLedgerView."""
-    with pytest.raises(NoHeldLedgerView, match="no ledger state"):
-        NodeKernel(chain_db=None).ledger_view(10)
-
-
-def _fake_ext(era: CardanoEra, tip_slot: int, epoch: int) -> tuple[Any, Any]:
-    """A ledger config and ``ExtLedgerState`` with only what ``set_ext_ledger_state`` reads."""
-    from vibe.cardano.consensus.shelley.ledger import ShelleyLedgerState, ShelleyTip
-
-    nes = SimpleNamespace(
-        nes_el=epoch,
-        nes_pd=_pd({b"\x0a" * 28: Fraction(1, 2)}),
-        nes_es=SimpleNamespace(
-            es_snapshots=SimpleNamespace(
-                ss_stake_mark_pool_distr=_pd({b"\x0a" * 28: Fraction(3, 4)})
-            )
-        ),
-    )
-    state = ShelleyLedgerState(ShelleyTip(tip_slot, 1, b"\x00" * 32), nes, None)  # type: ignore[arg-type]
-    ext = SimpleNamespace(
-        ledger_state=SimpleNamespace(
-            era=era,
-            current=SimpleNamespace(
-                current_state=state,
-                current_start=SimpleNamespace(bound_slot=0, bound_epoch=0),
-            ),
-        )
-    )
-    cfg = SimpleNamespace(
-        per_era={era: SimpleNamespace(shelley_ledger_config=SimpleNamespace())},
-        shape=SimpleNamespace(eras={era: SimpleNamespace(era_epoch_size=100)}),
-    )
-    return cfg, ext
-
-
-#: The interim ``Globals`` the fake config completion hands the kernel.
-_INTERIM = SimpleNamespace(name="interim globals")
-
-
-def fake_held_configs(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Stub the config completion: ``_fake_ext``'s config has no HFC shape or summary.
-
-    The completed config is the fake era config itself and the interim ``Globals``
-    :data:`_INTERIM`; the real completion is checked on the devnet snapshots
-    (``tests/conformance/consensus/test_kernel_ledger_view_vectors.py``).
+    At the boundary ``nesPd' = ssStakeMarkPoolDistr`` of the state's snapshots
+    (``newEpochTransition``, Conway/Rules/NewEpoch.hs:154-188, at line 178), which the
+    forecast's tick reaches (TICKF).
     """
-    import vibe.cardano.node.kernel as k
-
-    monkeypatch.setattr(
-        k,
-        "_held_configs",
-        lambda cfg, _hfs, era: (cfg.per_era[era].shelley_ledger_config, _INTERIM),
-    )
+    st = decode_ext_ledger_state(HASKELL_1812.read_bytes())
+    nes = st.ledger_state.current.current_state.shelley_ledger_state
+    return nes.nes_pd, nes.nes_es.es_snapshots.ss_stake_mark_pool_distr
 
 
-def test_a_tpraos_era_state_has_no_view() -> None:
-    """Shelley to Alonzo ledger views are TPraos's (M7.3.18)."""
-    kernel = NodeKernel(chain_db=None)
-    kernel.set_ext_ledger_state(*_fake_ext(CardanoEra.ALONZO, 150, 1))
-    assert kernel._pool_distrs == {}
-    with pytest.raises(NoHeldLedgerView, match="not a Praos era"):
-        kernel.ledger_view(160)
+def _forker_state(chain_db: Any, point: Point) -> Any:
+    with chain_db.with_read_only_forker_at_point(SpecificPoint(point)) as forker:
+        assert not isinstance(forker, PointNotOnChain), forker
+        return forker.roforker_get_ledger_state()
 
 
-def test_held_state_epochs_and_their_exits(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The tip and the forecast range: the library forecast; past it (D-I2) the held
-    and the next epoch: TICKF under the interim ``Globals``; a later epoch: the hook's
-    pool distribution with the held pparams, or no view; before the tip: no view.
-
-    Mutation checks: the next epoch's protocol version is TICKF's (11.0), not the held
-    state's (10.0), so a view that kept the held pparams there fails; the interim
-    ``Globals`` reach TICKF, so one run with the completed config's fails.
+@pytest.mark.golden
+def test_the_view_is_the_forecast_from_the_forker_at_bc_prev_point(tmp_path: Path) -> None:
+    """The block context's predecessor is the ImmutableDB tip; the forker there gives
+    the Conway state at 1812, and slots across the forecast range get a view whose
+    pool distribution is Haskell's, exactly (``Fraction`` sigmas): ``nesPd`` at
+    1812 in epoch 3, the mark snapshot's distribution from epoch 4 (slot 2000) on.
     """
-    import vibe.cardano.node.kernel as k
-    from vibe.cardano.consensus.forecast import OutsideForecastRange
-    from vibe.cardano.consensus.protocol.praos import PraosLedgerView
+    epoch3, epoch4 = _haskell_pool_distrs()
+    assert len(epoch3.un_pool_distr) == 3
+    assert epoch4 != epoch3
 
-    max_for = 171  # the fake stability window: 20 slots after the tip at 150
+    def body(config: Any, chain_db: Any) -> None:
+        cfg = config.protocol_info.pinfo_config
+        tip = chain_db.get_tip_point()
+        assert tip.slot == DEVNET_TIP_SLOT
+        ctx = get_block_context(chain_db, DEVNET_TIP_SLOT + 1)
+        assert isinstance(ctx, BlockContext)
+        assert ctx.bc_prev_point == tip
+        unticked = _forker_state(chain_db, ctx.bc_prev_point)
+        assert unticked.ledger_state.era == CardanoEra.CONWAY
+        for slot in (DEVNET_TIP_SLOT + 1, 1999, 2000, DEVNET_TIP_SLOT + STABILITY_WINDOW):
+            traces: list[Any] = []
+            view = get_ledger_view(traces.append, cfg, slot, unticked)
+            assert traces == [TraceLedgerView(slot)]
+            praos_view = view.per_era.current.current_state
+            want = epoch3 if slot < 2000 else epoch4
+            assert praos_view.plv_pool_distr == want, slot
+            for pool, ips in want.un_pool_distr.items():
+                sigma = leader_sigma(praos_view, pool)
+                assert isinstance(sigma, Fraction)
+                assert sigma == ips.individual_pool_stake
 
-    def fake_forecast_at(_cfg: Any, st: Any) -> Any:
-        at = st.ledger_tip_slot()
+    # From db-analyser's state at slot 0: vibe's LedgerDB replays the whole chain,
+    # three epoch boundaries (rewards credited, snapshots rotated) included.
+    with_devnet_chain_db(tmp_path, body, snapshot="0_db-analyser")
 
-        def forecast_for(s: int) -> Any:
-            if s == at:
-                return ("current", st.shelley_ledger_state.nes_pd)
-            if s < max_for:
-                return ("future", s)
-            raise OutsideForecastRange(at, max_for, s)
 
-        return SimpleNamespace(forecast_at=at, forecast_for=forecast_for)
+@pytest.mark.golden
+def test_past_the_forecast_range_there_is_no_view(tmp_path: Path) -> None:
+    """``OutsideForecastRange``: forecast at 1812, max ``1812 + 3k/f + 1``, for the slot."""
 
-    def fake_tickf_view(globals_: Any, slot: int, nes: Any) -> Any:
-        assert globals_ is _INTERIM
-        if slot // 100 == nes.nes_el + 1:  # TICKF's boundary branch
-            pd = nes.nes_es.es_snapshots.ss_stake_mark_pool_distr
-            return PraosLedgerView(pd, 1100, 65536, ProtVer(11, 0))
-        return PraosLedgerView(nes.nes_pd, 1100, 65536, ProtVer(10, 0))
+    def body(config: Any, chain_db: Any) -> None:
+        cfg = config.protocol_info.pinfo_config
+        unticked = _forker_state(chain_db, chain_db.get_tip_point())
+        for slot in (DEVNET_TIP_SLOT + STABILITY_WINDOW + 1, 10**6):
+            traces: list[Any] = []
+            assert get_ledger_view(traces.append, cfg, slot, unticked) is None
+            assert traces == [
+                TraceNoLedgerView(
+                    slot,
+                    OutsideForecastRange(
+                        DEVNET_TIP_SLOT, DEVNET_TIP_SLOT + STABILITY_WINDOW + 1, slot
+                    ),
+                )
+            ]
 
-    def fake_protocol_view(_cfg: Any, ticked: Any) -> Any:
-        return PraosLedgerView(
-            ticked.ticked_shelley_ledger_state.nes_pd, 1100, 65536, ProtVer(10, 0)
+    with_devnet_chain_db(tmp_path, body)
+
+
+@pytest.mark.golden
+def test_a_point_off_the_chain_has_no_ledger_state(tmp_path: Path) -> None:
+    """``withReadOnlyForkerAtPoint`` of a point the chain does not hold is a ``Left``."""
+    off = Point(slot=DEVNET_TIP_SLOT, hash=b"\x00" * 32)
+
+    def body(_config: Any, chain_db: Any) -> Any:
+        with chain_db.with_read_only_forker_at_point(SpecificPoint(off)) as forker:
+            return forker
+
+    assert with_devnet_chain_db(tmp_path, body) == PointNotOnChain()
+
+
+@pytest.mark.golden
+def test_the_loop_on_the_nodes_chain_db_traces_haskells_events(tmp_path: Path) -> None:
+    """The real loop on the ported ChainDB, from the tip's slot: each later slot runs
+    the block context, the forker at 1812, the forecast and the tick, and a pool
+    that is not in ``nesPd`` never leads (``TraceNodeNotLeader``), in
+    Haskell's trace order (``forge``, Forge.hs:72-113).
+    """
+    keys = _make_pool_keys()
+
+    def body(config: Any, chain_db: Any) -> tuple[list[Any], Point]:
+        traces: list[Any] = []
+        ticks = SlotTicks(DEVNET_TIP_SLOT)
+        sc = SlotConfig(system_start=datetime.now(UTC), slot_length=0.1, epoch_length=500)
+        shutdown = threading.Event()
+
+        def forge_thread() -> None:
+            try:
+                forge_loop_mod.forge_loop(config, sc, shutdown, ticks, chain_db=chain_db)
+            finally:
+                ticks.exited()
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(slot_arithmetic, "wall_clock_to_slot", lambda _t, _sc: ticks.slot)
+            mp.setattr(trace_mod, "trace_forge_event", lambda _l, _c, ev: traces.append(ev))
+            t = threading.Thread(target=forge_thread, daemon=True)
+            t.start()
+            try:
+                for _ in range(3):
+                    ticks.tick()
+                ticks.await_decided()
+            finally:
+                shutdown.set()
+                ticks.release()
+                t.join(30)
+        assert not t.is_alive()
+        return traces, chain_db.get_tip_point()
+
+    traces, tip = with_devnet_chain_db(tmp_path, body, pool_keys=keys)
+    slots = range(DEVNET_TIP_SLOT + 1, DEVNET_TIP_SLOT + 4)
+    assert [ev for ev in traces if ev.slot in slots] == [
+        ev
+        for s in slots
+        for ev in (
+            TraceStartLeadershipCheck(s),
+            TraceBlockContext(s, 109, tip),
+            TraceLedgerState(s, tip),
+            TraceLedgerView(s),
+            TraceNodeNotLeader(s),
         )
+    ]
 
-    fake_held_configs(monkeypatch)
-    monkeypatch.setattr(k, "ledger_view_forecast_at", fake_forecast_at)
-    monkeypatch.setattr(k, "_tickf_view", fake_tickf_view)
-    monkeypatch.setattr(k, "protocol_ledger_view", fake_protocol_view)
-    kernel = NodeKernel(chain_db=None)
-    kernel.set_ext_ledger_state(*_fake_ext(CardanoEra.CONWAY, 150, 1))
-    pool = b"\x0a" * 28
-    assert kernel.ledger_view(150)[0] == "current"  # the tip: forecastFor at
-    assert kernel.ledger_view(170) == ("future", 170)  # in range: the library forecast
-    view = kernel.ledger_view(199)  # held epoch 1, past maxFor
-    assert leader_sigma(view, pool) == Fraction(1, 2)
-    assert view.plv_protocol_version == ProtVer(10, 0)
-    view = kernel.ledger_view(200)  # epoch 2: TICKF installs the mark and its pparams
-    assert leader_sigma(view, pool) == Fraction(3, 4)
-    assert view.plv_protocol_version == ProtVer(11, 0)
-    with pytest.raises(NoHeldLedgerView, match="epoch 3"):
-        kernel.ledger_view(300)
-    kernel._pool_distrs[3] = _pd({pool: Fraction(1)})  # what the boundary hook writes
-    view = kernel.ledger_view(300)
+
+# ---------------------------------------------------------------------------
+# The running loop's exits, over a fake ChainDB
+# ---------------------------------------------------------------------------
+
+
+def test_a_lost_bc_prev_point_traces_no_ledger_state_and_forges_nothing() -> None:
+    """The chain switched away from ``bcPrevPoint``: ``TraceNoLedgerState`` with the
+    point, then the next slot; nothing is forged.
+    """
+
+    class _Everything(set[Point]):
+        def __contains__(self, _p: object) -> bool:
+            return True
+
+    def lose_every_point(clock: Any) -> FakeChainDb:
+        cdb = FakeChainDb(clock, lag=1)
+        cdb.lost = _Everything()
+        return cdb
+
+    run = run_loop(_make_pool_keys(), chain_db=lose_every_point, slots=4)
+    assert run.blocks == []
+    lost = [ev for ev in run.traces if isinstance(ev, TraceNoLedgerState)]
+    assert len(lost) == 4
+    assert [ev.point for ev in lost] == run.chain_db.forker_points
+    assert not any(isinstance(ev, (TraceLedgerState, TraceLedgerView)) for ev in run.traces)
+
+
+def test_outside_the_forecast_range_the_loop_forges_nothing() -> None:
+    run = run_loop(_make_pool_keys(), view=lambda _pool, _slot: None, slots=4)
+    assert run.blocks == []
+    assert sum(isinstance(ev, TraceNoLedgerView) for ev in run.traces) == 4
+    assert not any(isinstance(ev, TraceForgedBlock) for ev in run.traces)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        NotImplementedError("the cross-era forecast (M7.3.18)"),
+        ByronBlockNotSupported("Byron ledger view"),
+    ],
+)
+def test_a_forecast_not_ported_logs_and_skips_the_slot(error: Exception) -> None:
+    """The consensus gap entry's residuals (1) and (2): a forecast this port does not
+    have yet raises ``NotImplementedError`` (``ByronBlockNotSupported`` is one). The
+    loop logs it and forges nothing in the slot; the linked forge thread does not end.
+    """
+
+    def not_ported(_pool: bytes, _slot: int) -> Any:
+        raise error
+
+    run = run_loop(_make_pool_keys(), view=not_ported, slots=4)
+    assert run.raised is None
+    assert run.blocks == []
+    assert not any(isinstance(ev, (TraceLedgerView, TraceForgedBlock)) for ev in run.traces)
+    assert sum(isinstance(ev, TraceLedgerState) for ev in run.traces) == 4
+
+
+def test_the_loop_forges_again_once_the_forecast_reaches_the_slot() -> None:
+    first = 106
+    run = run_loop(
+        _make_pool_keys(),
+        view=lambda pool, slot: sole_pool_view(pool) if slot >= first else None,
+        slots=10,
+    )
+    forged = [b.get_header_fields().slot for b in run.blocks]
+    assert forged
+    assert min(forged) >= first
+
+
+def test_a_pool_absent_from_the_view_never_leads() -> None:
+    """``maybe 0 individualPoolStake``: sigma 0, never elected (f < 1)."""
+    run = run_loop(
+        _make_pool_keys(), view=lambda _pool, _slot: sole_pool_view(b"\x0a" * 28), slots=6
+    )
+    assert run.blocks == []
+    assert sum(isinstance(ev, TraceNodeNotLeader) for ev in run.traces) == 6
+
+
+def test_sigma_is_the_views_exact_individual_pool_stake() -> None:
+    """``leader_sigma`` reads the view's ``individualPoolStake`` (a ``Fraction``)."""
+    pool = b"\x01" * 28
+    view = sole_pool_view(pool)
     assert leader_sigma(view, pool) == Fraction(1)
-    assert view.plv_protocol_version == ProtVer(10, 0)  # the held state's
-    with pytest.raises(NoHeldLedgerView, match="before the held ledger tip"):
-        kernel.ledger_view(149)
-
-
-#: How long a test waits for a forge trace: 300 slots of ``SLOT``. A passing run
-#: needs a few slots; the bound only stops a broken loop from hanging the test,
-#: and two waits stay well under CI's 60 s per-test timeout.
-TRACE_WAIT = 300 * SLOT
-
-
-class _TraceLog(_Records):
-    """The forge loop's records, with a wait on them.
-
-    A test that must see the loop reach some slot waits for that slot's trace
-    here instead of sleeping for a wall-clock window, so a loaded machine slows
-    it down but cannot make it fail.
-    """
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._arrived = threading.Condition(self._lock_)
-
-    def emit(self, record: logging.LogRecord) -> None:
-        with self._arrived:
-            self.records.append(record)
-            self._arrived.notify_all()
-
-    def wait_for_trace(
-        self, event: str, where: Callable[[logging.LogRecord], bool] = lambda _r: True
-    ) -> logging.LogRecord:
-        """The first ``event`` trace for which ``where`` holds, once the loop emits it."""
-
-        def first() -> logging.LogRecord | None:
-            return next(
-                (r for r in self.records if getattr(r, "event", None) == event and where(r)),
-                None,
-            )
-
-        with self._arrived:
-            found = self._arrived.wait_for(first, timeout=TRACE_WAIT)
-        assert found is not None, f"no {event} trace within {TRACE_WAIT} s"
-        return found
-
-
-class _ForgeRun(SimpleNamespace):
-    forged: list[int]
-    records: list[logging.LogRecord]
-    all_records: list[logging.LogRecord]
-    alive_at_end: bool
-
-    def slots(self, event: str) -> list[int]:
-        """The slots of the forge's ``event`` traces (``TraceLabelCreds`` records)."""
-        return [r.slot for r in self.records if getattr(r, "event", None) == event]  # type: ignore[attr-defined]
-
-
-def _run_forge_loop(
-    kernel: Any,
-    keys: Any = None,
-    seconds: float = 0.6,
-    during: Callable[[_TraceLog], None] | None = None,
-) -> _ForgeRun:
-    """The real forge loop on short slots, a tip trailing the clock by a slot.
-
-    The config carries the devnet ``CardanoProtocolParams``, so an elected slot
-    forges (as in test_forge_loop_hotkey) and reaches ``add_block_inline``:
-    a slot that forges nothing does so because of the view, not because the
-    block config is missing. ``during`` replaces the sleep; it gets the loop's
-    trace log to wait on. The loop is stopped and joined even if ``during`` fails.
-    """
-    keys = keys if keys is not None else _make_pool_keys()
-    start = datetime.now(UTC) - timedelta(seconds=100 * SLOT)
-    config = NodeConfig(
-        network_magic=42,
-        pool_keys=keys,
-        slot_length=SLOT,
-        epoch_length=10_000,
-        security_param=1,
-        active_slot_coeff=0.999,
-        system_start=start,
-        cardano_protocol_params=_devnet_params(129600, 62),
-    )
-    sc = SlotConfig(system_start=start, slot_length=SLOT, epoch_length=10_000)
-    forged: list[int] = []
-
-    def _add_block_inline(**kw: object) -> SimpleNamespace:
-        forged.append(int(kw["slot"]))  # type: ignore[call-overload]
-        return SimpleNamespace(adopted=False, rollback_depth=0)
-
-    chain_db = SimpleNamespace(
-        tip_tvar=_TrailingTip(sc, 1),
-        fragment_tvar=_TrailingFragment(sc, 1),
-        immutable_db=SimpleNamespace(get_tip=lambda: ORIGIN),
-        praos_nonce_tvar=SimpleNamespace(value=b"\x00" * 32),
-        praos_state_tvar=None,
-        ledger_db=None,
-        _lock=_Lock(),
-        _tip=None,
-        add_block_inline=_add_block_inline,
-    )
-    log = _TraceLog()
-    logger = logging.getLogger("vibe.cardano.node.forge_loop")
-    old_level = logger.level
-    logger.setLevel(logging.DEBUG)
-    logger.addHandler(log)
-    shutdown = threading.Event()
-    t = threading.Thread(
-        target=forge_loop,
-        args=(config, sc, shutdown, threading.Event()),
-        kwargs={"chain_db": chain_db, "node_kernel": kernel},
-        daemon=True,
-    )
-    try:
-        t.start()
-        if during is None:
-            time.sleep(seconds)
-        else:
-            during(log)
-        alive = t.is_alive()
-    finally:
-        shutdown.set()
-        t.join(5)
-        logger.removeHandler(log)
-        logger.setLevel(old_level)
-    assert not t.is_alive()
-    return _ForgeRun(
-        forged=forged, records=log.events(), all_records=list(log.records), alive_at_end=alive
-    )
-
-
-def test_forge_loop_sigma_is_the_views_exact_individual_pool_stake(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The sigma handed to checkLeaderNatValue is the view's Fraction, unchanged."""
-    import vibe.cardano.consensus.protocol.leader as leader
-
-    keys = _make_pool_keys()
-    pool_id = hashlib.blake2b(keys.cold_vk, digest_size=28).digest()
-    from vibe.cardano.consensus.protocol.praos import PraosLedgerView
-
-    view = PraosLedgerView(_pd({pool_id: DEVNET_SIGMA}), 1100, 65536, ProtVer(10, 0))
-    seen: list[Fraction] = []
-
-    def capture(_bn: Any, sigma: Fraction, _f: Any) -> bool:
-        seen.append(sigma)
-        return False
-
-    monkeypatch.setattr(leader, "check_leader_nat_value", capture)
-    run = _run_forge_loop(
-        SimpleNamespace(
-            epoch_nonce=SimpleNamespace(value=b""),
-            ledger_view=lambda _s: view,
-            leader_stake_unproven=lambda _s: None,
-        ),
-        keys,
-    )
-    assert run.forged == []
-    assert seen
-    assert all(type(s) is Fraction and s == DEVNET_SIGMA for s in seen)
-
-
-def _sole_pool_kernel(keys: Any) -> SimpleNamespace:
-    """A kernel whose view holds only ``keys``' pool, at sigma 1: elected nearly every slot."""
-    pool_id = hashlib.blake2b(keys.cold_vk, digest_size=28).digest()
-    view = _sole_pool_view(pool_id)
-    kernel = SimpleNamespace(epoch_nonce=SimpleNamespace(value=b""), view=view)
-    kernel.ledger_view = lambda _slot: kernel.view
-    kernel.leader_stake_unproven = lambda _slot: None
-    return kernel
-
-
-def test_the_harness_forges_with_a_sole_pool_view() -> None:
-    """Control: the same harness with a sigma-1 view forges, so the cases below that
-    forge nothing do so because of their view.
-    """
-    keys = _make_pool_keys()
-    run = _run_forge_loop(_sole_pool_kernel(keys), keys)
-    assert run.forged
-    assert set(run.forged) <= set(run.slots("NodeIsLeader"))
-
-
-def test_forge_loop_forges_nothing_without_a_view() -> None:
-    """NoHeldLedgerView is TraceNoLedgerView, then exitEarly (Forge.hs:343-351):
-    no leadership check and nothing forged, with a sigma-1 pool's keys. The trace
-    keeps the reason in ``err``.
-    """
-    keys = _make_pool_keys()
-
-    def no_view(slot: int) -> Any:
-        raise NoHeldLedgerView(slot, "test")
-
-    kernel = SimpleNamespace(
-        epoch_nonce=SimpleNamespace(value=b""),
-        ledger_view=no_view,
-        leader_stake_unproven=lambda _s: None,
-    )
-    run = _run_forge_loop(kernel, keys)
-    assert run.forged == []
-    assert run.slots("NodeIsLeader") == []
-    assert run.slots("NodeNotLeader") == []
-    no_view_records = [r for r in run.records if getattr(r, "event", None) == "NoLedgerView"]
-    assert no_view_records
-    for r in no_view_records:
-        assert isinstance(r.err, NoHeldLedgerView)  # type: ignore[attr-defined]
-        assert r.err.slot == r.slot  # type: ignore[attr-defined]
-    assert run.slots("LedgerView") == []
-    assert run.alive_at_end
-
-
-def test_forge_loop_forges_again_once_a_view_is_held() -> None:
-    """``exitEarly`` ends only the slot (Forge.hs:343-351): after slots with no view,
-    the next slot with one is checked and forged, on the same thread.
-
-    The kernel holds no view from the loop's first slot. The test waits for the
-    loop's ``TraceNoLedgerView`` of a ``NoHeldLedgerView`` slot, then holds the
-    view and waits for the forged block's ``TraceDidntAdoptBlock`` (the harness's
-    ``add_block_inline`` adopts nothing): slot traces, not wall-clock windows, so
-    a loaded run is slower but not red (M7.8.15b). Mutation check: the loop's
-    ``continue`` after ``TraceNoLedgerView`` made a ``return`` (``exitEarly``
-    ending the thread) times out on the second wait.
-    """
-    keys = _make_pool_keys()
-    kernel = _sole_pool_kernel(keys)
-    held = kernel.ledger_view
-    missing: list[int] = []
-
-    def no_view(slot: int) -> Any:
-        missing.append(slot)
-        raise NoHeldLedgerView(slot, "test")
-
-    kernel.ledger_view = no_view
-
-    def during(log: _TraceLog) -> None:
-        log.wait_for_trace("NoLedgerView", lambda r: isinstance(r.err, NoHeldLedgerView))  # type: ignore[attr-defined]
-        kernel.ledger_view = held
-        log.wait_for_trace("DidntAdoptBlock")
-
-    run = _run_forge_loop(kernel, keys, during=during)
-    assert missing
-    assert run.alive_at_end
-    assert run.forged
-    assert min(run.forged) > max(missing)
-    assert not set(run.forged) & set(missing)
-
-
-def test_forge_loop_never_leads_when_the_pool_is_absent() -> None:
-    """A pool absent from plvPoolDistr has sigma 0 (``maybe 0``) and never leads."""
-    from vibe.cardano.consensus.protocol.praos import PraosLedgerView
-
-    view = PraosLedgerView(_pd({b"\xee" * 28: Fraction(1)}), 1100, 65536, ProtVer(10, 0))
-    kernel = SimpleNamespace(
-        epoch_nonce=SimpleNamespace(value=b""),
-        ledger_view=lambda _s: view,
-        leader_stake_unproven=lambda _s: None,
-    )
-    run = _run_forge_loop(kernel)
-    assert run.forged == []
-    assert run.slots("NodeIsLeader") == []
-    assert run.slots("NodeNotLeader")
-    assert run.slots("NodeNotLeader") == run.slots("LedgerView")
-
-
-# ---------------------------------------------------------------------------
-# M7.3.16c: the forge fails closed (a deliberate, liveness-only divergence)
-# ---------------------------------------------------------------------------
-
-
-def _fail_closed_records(run: _ForgeRun) -> list[logging.LogRecord]:
-    return [r for r in run.all_records if getattr(r, "event", None) == "forge.FailClosed"]
-
-
-def test_an_unproven_slot_is_not_ours() -> None:
-    """With a sigma-1 view (elected nearly every slot, see the control above) and the
-    gate refusing every slot, nothing is forged: each checked slot traces
-    ``TraceLedgerView`` then ``TraceNodeNotLeader``, never ``TraceNodeIsLeader``, and
-    the thread keeps running. One ``forge.FailClosed`` warning names the reason for
-    the epoch, however many slots it refuses. The forge state is still updated.
-    Mutation check: the gate call removed from the loop forges (the control).
-    """
-    keys = _make_pool_keys()
-    kernel = _sole_pool_kernel(keys)
-    kernel.leader_stake_unproven = lambda slot: UnprovenLeaderStake(slot, 7, "test reason")
-    run = _run_forge_loop(kernel, keys)
-    assert run.forged == []
-    assert run.slots("NodeIsLeader") == []
-    assert run.slots("LedgerView")
-    assert run.slots("NodeNotLeader") == run.slots("LedgerView")
-    assert run.alive_at_end
-    # updateForgeState still runs in every refused slot (the KES key evolves and its
-    # errors are traced as Haskell's are): one ForgeStateInfo per checked slot.
-    infos = [r for r in run.all_records if getattr(r, "event", None) == "ForgeStateInfo"]
-    assert len(infos) >= len(run.slots("LedgerView"))
-    warnings = _fail_closed_records(run)
-    assert len(warnings) == 1
-    w = warnings[0]
-    assert w.levelno == logging.WARNING
-    assert (w.epoch, w.reason) == (7, "test reason")  # type: ignore[attr-defined]
-    assert w.slot == min(run.slots("LedgerView"))  # type: ignore[attr-defined]
-
-
-def test_the_fail_closed_warning_is_once_per_epoch() -> None:
-    """A new epoch gets one new warning, not one per slot."""
-    keys = _make_pool_keys()
-    kernel = _sole_pool_kernel(keys)
-    kernel.leader_stake_unproven = lambda slot: UnprovenLeaderStake(slot, slot // 4, "r")
-    run = _run_forge_loop(kernel, keys, seconds=0.8)
-    checked = run.slots("LedgerView")
-    epochs = sorted({s // 4 for s in checked})
-    assert len(epochs) >= 2
-    assert [r.epoch for r in _fail_closed_records(run)] == epochs  # type: ignore[attr-defined]
-    assert run.forged == []
-
-
-def test_the_gate_lets_proven_slots_lead() -> None:
-    """Slots the gate proves are checked as before: the sigma-1 pool leads and forges
-    in them and only in them.
-    """
-    keys = _make_pool_keys()
-    kernel = _sole_pool_kernel(keys)
-    kernel.leader_stake_unproven = lambda slot: (
-        UnprovenLeaderStake(slot, slot, "odd") if slot % 2 else None
-    )
-    run = _run_forge_loop(kernel, keys)
-    assert run.forged
-    assert all(s % 2 == 0 for s in run.forged)
-    assert all(s % 2 == 0 for s in run.slots("NodeIsLeader"))
-    assert all(s % 2 for s in run.slots("NodeNotLeader"))
-
-
-def test_the_kernels_gate_never_raises() -> None:
-    """No held state, or an error while deciding, is unproven, never an exception."""
-    kernel = NodeKernel(chain_db=None)
-    unproven = kernel.leader_stake_unproven(10)
-    assert unproven is not None and unproven.reason == "no ledger state is held"
-
-    class _Broken:
-        era = CardanoEra.CONWAY
-
-        def epoch_of(self, _slot: int) -> int:
-            raise RuntimeError("boom")
-
-    kernel._held = _Broken()  # type: ignore[assignment]
-    unproven = kernel.leader_stake_unproven(10)
-    assert unproven is not None and "boom" in unproven.reason
-
-
-def test_the_kernels_gate_on_a_held_state(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Held epoch 1: epochs 1 and 2 come from the held state and lead; epoch 3 would
-    come from the legacy copy and never leads, whatever the copy holds (the copy is
-    never provably ``nesPd``, M7.3.16c review). A non-Praos held state leads nowhere.
-
-    Mutation checks: ``epoch <= held.epoch + 1`` loosened to ``+ 2`` leads in epoch 3;
-    tightened to ``held.epoch`` refuses epoch 2; the era check dropped leads on Alonzo.
-    """
-    fake_held_configs(monkeypatch)
-    kernel = NodeKernel(chain_db=None)
-    kernel.set_ext_ledger_state(*_fake_ext(CardanoEra.CONWAY, 150, 1))
-    for slot in (150, 199, 200, 299):
-        assert kernel.leader_stake_unproven(slot) is None
-    kernel._pool_distrs[3] = _pd({b"\x0a" * 28: Fraction(1)})  # what the boundary hook writes
-    for slot in (300, 399, 400, 10_000):
-        unproven = kernel.leader_stake_unproven(slot)
-        assert unproven is not None and unproven.epoch == slot // 100
-        assert "legacy stake copy" in unproven.reason
-    kernel.set_ext_ledger_state(*_fake_ext(CardanoEra.ALONZO, 150, 1))
-    unproven = kernel.leader_stake_unproven(150)
-    assert unproven is not None and "ALONZO" in unproven.reason
+    assert leader_sigma(view, b"\x02" * 28) == 0

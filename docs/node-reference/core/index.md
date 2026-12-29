@@ -1,6 +1,6 @@
 # vibe-core
 
-Shared infrastructure used by all packages. Protocol-agnostic networking, storage interfaces, and concurrency primitives.
+Shared infrastructure used by all packages. Protocol-agnostic networking and concurrency primitives.
 
 ## Architecture
 
@@ -8,7 +8,6 @@ Shared infrastructure used by all packages. Protocol-agnostic networking, storag
 vibe.core
 ├── multiplexer/  # Ouroboros mux — bearer, segments, channels
 ├── protocols/    # Protocol framework — agency, codec, runner
-├── storage/      # Abstract storage interfaces
 ├── stm.py        # Software Transactional Memory
 └── rwlock.py     # Read-write lock
 ```

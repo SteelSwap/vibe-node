@@ -57,7 +57,9 @@ the loaded table; :func:`in_memory_snapshot_manager` is the backend's
 :meth:`InMemoryResources.open_state_ref_from_snapshot`, so ``mk_resources``
 keeps its signature.
 
-This backend is the model and test backend, not the node's: ``read_range``
+This backend is the model backend and the node's default (Haskell's default,
+``V2InMemory``); the node's on-disk one is
+:mod:`~vibe.cardano.storage.ledger_db.v2.sqlite_handle`. ``read_range``
 merges a sorted overlay with a cached sorted key list of the base under the
 table's leaf lock (a whole-table sort on the first range read and after
 more than 4096 base changes), and that cache is outside what the memory

@@ -1,0 +1,34 @@
+{
+  "builder": "packages/vibe-cardano/tests/plutus/ledger/context_error_cases.py",
+  "fixture": "tests/conformance/vectors/ledger/devnet-conway",
+  "oracle": {
+    "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+    "op": "apply_tx",
+    "target": "cardano-node 11.2.4"
+  },
+  "outcomes": {
+    "v1_mint_with_inline_datum_output": false,
+    "v1_mint_with_inline_datum_reference_input": false,
+    "v1_mint_with_plain_reference_input": true,
+    "v1_mint_with_reference_script_reference_input": true,
+    "v2_spend_input_also_referenced_pv11": true,
+    "v3_spend_input_also_referenced_pv11": false
+  },
+  "regenerate": "cd packages/vibe-cardano && uv run python -m tests.plutus.ledger.context_error_cases freeze",
+  "sha256": {
+    "cases.jsonl": "f98d931af83cf64ee8e06de7c44facdd68785702726008a18bed7c037f950192"
+  },
+  "snapshots": {
+    "pv10": {
+      "meta": "aa4bc9fcdcf4b7bcf0ebd02273f7a973bdea26d2326fe9794a12d9bea39fa79e",
+      "state": "813d5474b40ecaa6e15268c967730948c104c5cbfb018ec339b6ac929ab0e2cb",
+      "tables": "b15620eb98c5a6cd79164c064e75d0f652b4277c142ebb94a540ac4d0674bcbf"
+    },
+    "pv11": {
+      "meta": "362a75a40639ac691c07e203d7177958dd5eb3a750d73536ebe1d0e6d07a4725",
+      "state": "37d60ccf1636460b63449d0d51d478b7506c7623e44edca2ea70766a90b9b383",
+      "tables": "b15620eb98c5a6cd79164c064e75d0f652b4277c142ebb94a540ac4d0674bcbf"
+    }
+  },
+  "what": "Haskell's ConwayContextError for 5.9a/5.9b's cases, through applyTx on a snapshot derived from the committed devnet one (VNODE-555, VNODE-564)"
+}

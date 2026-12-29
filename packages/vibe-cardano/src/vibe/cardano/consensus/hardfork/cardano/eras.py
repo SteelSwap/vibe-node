@@ -141,8 +141,9 @@ class ByronBlockNotSupported(NotImplementedError):
     not a validity verdict: the decode boundary stops here instead of reading Byron
     fields with a Shelley layout (the old fallback took the protocol magic for the
     block number). It subclasses ``NotImplementedError`` so every existing
-    ``except NotImplementedError`` path (ChainDB's inline Byron header fallback,
-    the Mithril and replay readers) behaves exactly as before (plan §4.4).
+    ``except NotImplementedError`` path (the Mithril readers; the legacy
+    ChainDB's Byron header fallback and the replay went at M7.6.9d) behaves
+    exactly as before (plan §4.4).
     """
 
     def __init__(self, what: str = "block", *, is_ebb: bool | None = None) -> None:

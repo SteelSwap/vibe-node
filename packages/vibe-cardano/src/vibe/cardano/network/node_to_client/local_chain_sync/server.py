@@ -312,7 +312,7 @@ async def run_local_chain_sync_server(
     channel: object,
     *,
     tracer: Callable[[TraceChainSyncServerUpdate], None] = _no_trace,
-) -> None:
+) -> bytes | None:
     """One local chain-sync connection on ``channel``: the N2C mini-protocol 5 responder.
 
     Names the task ``LocalChainSyncServer``, opens a ``SelectedChain``
@@ -328,9 +328,15 @@ async def run_local_chain_sync_server(
     cChainSyncCodec channel $ chainSyncServerPeer $ hChainSyncServer flr``
     (NodeToClient.hs:438-453). The ``tChainSyncTracer`` of message events is
     not ported (vibe's runner logs at debug level).
+
+    Returns the driver's trailing bytes (``runPeer``'s ``Maybe bytes``,
+    :attr:`~vibe.core.protocols.runner.ProtocolRunner.trailing`), which the
+    mux pushes back to the channel's ingress queue when the run ends.
     """
 
-    async def run_peer(flr: Follower[WithPoint[bytes]]) -> None:
-        await chain_sync_blocks_server(local_chain_sync_runner(channel), chain_db, flr, tracer)
+    async def run_peer(flr: Follower[WithPoint[bytes]]) -> bytes | None:
+        runner = local_chain_sync_runner(channel)
+        await chain_sync_blocks_server(runner, chain_db, flr, tracer)
+        return runner.trailing
 
-    await a_chain_sync_server(chain_db, run_peer)
+    return await a_chain_sync_server(chain_db, run_peer)

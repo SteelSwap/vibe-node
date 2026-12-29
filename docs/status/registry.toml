@@ -406,6 +406,14 @@ findings = ["CDB-13", "RUN-9"]
 labels = []
 
 [[module]]
+id = "m7.2.6d"
+slug = "sigkill-ready-bound"
+session = "S2"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.2.7"
 slug = "imm-cutover-mithril-inplace"
 session = "S2"

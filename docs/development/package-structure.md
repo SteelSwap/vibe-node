@@ -16,7 +16,6 @@ vibe-node/                              # Monorepo root
 │   │       ├── __init__.py
 │   │       ├── multiplexer/            # Multiplexing framework
 │   │       ├── protocols/              # Typed state machine framework
-│   │       ├── storage/                # Storage abstractions
 │   │       └── consensus/              # Abstract consensus interface
 │   ├── vibe-cardano/                   # Cardano-specific implementations
 │   │   ├── pyproject.toml
@@ -108,7 +107,7 @@ vibe-core = { workspace = true }
 | ouroboros-network-framework | vibe-core | `vibe.core.multiplexer` + `vibe.cardano.network` |
 | ouroboros-network-protocols | vibe-cardano | `vibe.cardano.network` |
 | ouroboros-network | vibe-cardano | `vibe.cardano.network` |
-| ouroboros-consensus | vibe-cardano | `vibe.cardano.consensus` + `vibe.core.storage` |
+| ouroboros-consensus | vibe-cardano | `vibe.cardano.consensus` + `vibe.cardano.storage` |
 | ouroboros-consensus-protocol | vibe-cardano | `vibe.cardano.consensus` |
 | cardano-ledger (libs/small-steps) | vibe-core | `vibe.core.sts` (STS framework is protocol-agnostic) |
 | cardano-ledger (eras/*) | vibe-cardano | `vibe.cardano.ledger` |
