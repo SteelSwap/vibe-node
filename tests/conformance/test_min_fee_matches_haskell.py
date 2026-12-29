@@ -294,11 +294,7 @@ def test_preview_min_fee_equals_haskell() -> None:
 # preview, reference-script tiers 2 and up (M7.4.5)
 # ---------------------------------------------------------------------------
 
-TIERS_ROWS, TIERS_META = (
-    _load(m.PREVIEW_TIERS_VECTORS)
-    if (m.PREVIEW_TIERS_VECTORS / "meta.json").exists()
-    else ([], {})
-)
+TIERS_ROWS, TIERS_META = _load(m.PREVIEW_TIERS_VECTORS)
 
 
 def test_the_preview_tier_freeze_reaches_the_higher_tiers() -> None:
@@ -331,10 +327,10 @@ def _tiers() -> tuple[list[m.PreviewTx], dict[Any, Any], Any]:
 
 def _tiers_inputs_match() -> bool:
     paths = m.tiers_paths()
-    if paths is None or not TIERS_META:
+    if paths is None:
         return False
     immutable, snap = paths
-    if not (snap / "tables").exists() or m.snapshot_slot(snap) != TIERS_META["start_slot"]:
+    if m.snapshot_slot(snap) != TIERS_META["start_slot"]:
         return False
     return m.tiers_inputs_digest(immutable, snap, TIERS_META["end_slot"]) == TIERS_META["inputs"]
 
