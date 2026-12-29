@@ -199,8 +199,8 @@ def predict_future_pparams(gov_state: ConwayGovState) -> ConwayGovState:
     end) or the encoder reads it, so a pulser that is still running (``DRPulsing``) is
     not finished, and RATIFY not run, on every tick.
 
-    Called by NEWEPOCH outside the boundary (NewEpoch.hs:166) and by
-    ``setFreshDRepPulsingState`` (Governance.hs:496-497).
+    Called by NEWEPOCH's ``newEpochTransition`` outside the boundary (NewEpoch.hs:154-166)
+    and by ``setFreshDRepPulsingState`` (Governance.hs:462-497).
 
     Haskell: Cardano.Ledger.Conway.Governance.predictFuturePParams
     (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:300-327).
@@ -356,7 +356,7 @@ def decode_conway_gov_state(d: Decoder) -> ConwayGovState:
 
 def _decode_fields_before_pulser(d: Decoder) -> tuple[Any, ...]:
     """The six fields of ``decSharePlusCBOR (ConwayGovState era)`` before
-    ``cgsDRepPulsingState`` (Governance.hs:351-356): the proposals with their share
+    ``cgsDRepPulsingState`` (Governance.hs:349-356): the proposals with their share
     decoder, then ``lift decCBOR`` of the committee, constitution, the current and
     previous parameters and ``FuturePParams``.
     """
@@ -383,8 +383,9 @@ def decode_conway_gov_state_around(
     (``psPoolDistr``, the ``RatifyState`` and the record's end), and ``ps_drep_state``
     the map the store holds in its place. Each field is read with the decoder
     :func:`decode_conway_gov_state` uses, in Haskell's order
-    (``decodeRecordNamedT "ConwayGovState" (const 7)``, Governance.hs:350-358; ``RecD
-    DRComplete`` and ``RecD PulsingSnapshot``, DRepPulser.hs:482-486 and 164-170), so
+    (``decSharePlusCBOR`` = ``decodeRecordNamedT "ConwayGovState" (const 7)``,
+    Governance.hs:349-358; ``RecD DRComplete`` and ``RecD PulsingSnapshot`` in the two
+    ``decShareCBOR`` equations, DRepPulser.hs:482-486 and 164-170), so
     the result is the record :func:`decode_conway_gov_state` gives on the whole bytes,
     with ``psDRepState`` the store's map (nothing is copied out of the store).
     ``encode_conway_gov_state`` of it writes the same bytes back.

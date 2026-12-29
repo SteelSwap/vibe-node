@@ -1,10 +1,14 @@
 module = "m7.0.5"
 vnode = "VNODE-451"
 pr = 215
-state = "merged"
+state = "verified"
 closes = ["EVID-12"]
-summary = "CDDL sidecar (infra/cddl): Ruby cddl 0.12.9, cbor-diag 0.10.2, cddlc 0.4.2 and cuddle 1.8.0.0, the tools and versions the Haskell network and consensus suites pin, behind validate/generate; client vibe.tools.oracle.cddl. The CDDL lane (tests/conformance/cddl) validates vibe's N2N/N2C messages, block/header/tx codecs, ImmutableDB chunks and ledger snapshots, decodes seeded generated instances, checks Haskell goldens valid and their mutants invalid, and checks LIVE-5 against Haskell-encoded peer-sharing bytes. Gaps registered as strict xfails with owners (EVID-12)."
+summary = "CDDL sidecar (infra/cddl): Ruby cddl 0.12.9, cbor-diag 0.10.2, cddlc 0.4.2 and cuddle 1.8.0.0, the tools and versions the Haskell network and consensus suites pin, behind validate/generate; client vibe.tools.oracle.cddl. The CDDL lane (tests/conformance/cddl) validates vibe's N2N/N2C messages, block/header/tx codecs, ImmutableDB chunks and ledger snapshots, decodes seeded generated instances, checks Haskell goldens valid and their mutants invalid, and checks LIVE-5 against Haskell-encoded peer-sharing bytes. Gaps registered as strict xfails with owners (EVID-12). Verified 2026-12-28: the whole lane against the sidecar (image sha256:b17631c2ea52, tools checked by /health: cddl 0.12.9, cbor-diag 0.10.2, cddlc 0.4.2, cuddle 1.8.0.0) with --require-oracles at main aed12879: 385 passed, no skips, 4 strict xfails, each owned outside this card (Byron GenTx, GenTxId and ExtLedgerState: DEFER-LOW m7.4.27; ExtLedgerState Dijkstra: upgrade track). Every card item is met: control 1 (every Haskell golden, Haskell-written chunk, snapshot state file and Haskell-encoded peer-sharing vector validates), control 2 (a mutant of each fails with the schema verdict invalid), and LIVE-5 (vibe's MsgSharePeers byte-identical to the Haskell encoder's). The 92 strict xfails of PR #215 are down to these 4 as owners landed their codecs."
 
 [[evidence]]
 label = "CDDL lane against the sidecar: 252 passed, 92 strict xfails; controls (Haskell goldens valid, mutants rejected as schema failures) all pass (PR #215)"
 url = "https://github.com/SteelSwap/vibe-node/pull/215"
+
+[[evidence]]
+label = "Verification run, 2026-12-28: tests/conformance/cddl with --require-oracles, 385 passed, 4 strict xfails (Byron, DEFER-LOW; Dijkstra, upgrade track), no skips; controls 1 and 2 and LIVE-5 pass (test_controls.py, test_peer_sharing.py)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/cddl"

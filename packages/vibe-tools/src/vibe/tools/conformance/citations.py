@@ -17,11 +17,16 @@ File citation, with or without lines
     A partial path is resolved against the full paths and Haskell module names
     the same Python file mentions, earliest first (the convention "``API.hs``
     below"), then against the whole vendored tree, where it must be unique.
-    Every range must lie inside the file, and the cited lines must name the
-    symbol the citation is about: an identifier written in double backticks
-    (or the last part of a dotted Haskell name) in the same sentence before the
-    citation, else the one the previous citation in the same docstring used,
-    else the documented Python object's own name in Haskell spelling.
+    Every range must lie inside the file, and every range of the citation
+    must hold the head of a declaration of a symbol the citation is about: an
+    identifier written in double backticks (or the last part of a dotted
+    Haskell name) in the same sentence before the citation, else the one the
+    previous citation in the same docstring used. When one of those names is
+    declared in the cited file (other than as its module name), it is the
+    cited definition and nothing else counts. Only when none is (the sentence
+    names nothing, or only names used there or defined elsewhere) may a range
+    hold any name the docstring writes in double backticks, or the documented
+    Python object's own name.
 
 Module citation
     A dotted name under a vendored root (``Cardano.``, ``Ouroboros.``,
@@ -31,8 +36,25 @@ Module citation
 
 Function citation
     A dotted name whose last part is not a module (``Cardano.Ledger.Shelley.LedgerState.Types.UTxOState``)
-    must name a symbol of that module: the identifier occurs in the module's
-    file, or in a vendored module it imports (a re-export).
+    must name a symbol of that module: the module's file declares it, or a
+    vendored module it imports does (a re-export).
+
+Declarations (M7.0.0 tightening; :func:`declarations`)
+    A name is declared on the line of its type signature, of an equation of it
+    (top-level, method or local; an equation whose arguments run over several
+    lines counts on its first line), of its ``data``/``newtype``/``type``/
+    ``class``/``pattern`` head, of a data constructor or record field, of the
+    ``module`` header (its last component), or of an instance head that names
+    it: ``instance``, ``deriving instance``, ``type``/``data instance``, an
+    associated type in an instance body, and each class of a ``deriving``
+    clause (the derived instance's head). A class context (before ``=>``),
+    a ``via`` type, a use in a body, a comment or a pragma declares nothing.
+    Names match whole, never as a substring: underscores and primes are
+    ignored and case after the first letter (``to_compact`` is ``toCompact``),
+    but a capitalised name (type, constructor, class) never matches a
+    lower-case one (value, method), so ``Inject`` is not ``inject``. The
+    documented Python object's own name matches without regard to case
+    (``TIP`` is ``tip``).
 
 A dotted name whose two top components exist nowhere in the vendored tree
 (``System.FS.API`` from fs-api, ``Control.ResourceRegistry``) is reported as
@@ -47,14 +69,17 @@ module name resolves to those packages there and to every other package in
 the primary checkout.
 
 Limits
-    "Names the symbol" means the symbol's identifier occurs in the cited lines
-    (an equal token, or a token containing it when it has six or more
-    characters). A range that drifted onto other lines that use the same name
-    (an instance, a call, ``encodeListLen`` for ``encodeList``) still passes;
-    the audit does not check that the range holds the symbol's definition.
-    Until it does (``docs/development/milestones.md``, S0/S4 held-off rows),
-    a module's flip also lists by hand the citations whose symbol is defined
-    outside the range, or whose range starts on a blank line.
+    The declaration scan is line-based (comments and pragmas removed), not a
+    Haskell parser: Template Haskell, CPP branches and declarations a
+    quasi-quote generates are not seen, and a case alternative ``x | guard``
+    reads as an equation of ``x``. A range that holds another genuine
+    declaration of the same name (the ``EncCBOR`` instance of another type,
+    another instance's ``decCBOR``) still passes, and so does a range holding
+    another docstring name when the sentence names nothing the file declares. Before the tightening the
+    check was name occurrence (an equal token, or a containing one of six or
+    more characters): shifting every ranged citation of the verified ledger
+    and Plutus contract modules by 30 lines left 301 of 585 passing, now 94
+    of 583; by 200 lines 122 of 311, now 5.
 
 Usage::
 
@@ -83,12 +108,15 @@ from pathlib import Path
 __all__ = [
     "Audit",
     "Citation",
+    "Declarations",
     "PinError",
     "VendorIndex",
     "audit_files",
+    "declarations",
     "doc_blocks",
     "haskell_spellings",
     "main",
+    "strip_comments",
 ]
 
 #: Second checkouts, read for one package directory only (``vendor/pins.toml`` notes).
@@ -258,6 +286,7 @@ class VendorIndex:
         self.files = sorted(files)
         self._lines: dict[str, list[str]] = {}
         self._pkg: dict[str, bool] = {}
+        self._decls: dict[str, Declarations] = {}
 
     def _check_heads(self, commits: dict[str, str]) -> None:
         for co, commit in commits.items():
@@ -363,6 +392,387 @@ class VendorIndex:
         else:
             text = "\n".join("\n".join(lines[a - 1 : b]) for a, b in ranges)
         return {_norm(t) for t in re.findall(_ID, text)}
+
+    def declarations(self, rel: str) -> Declarations:
+        """The names the file declares, with the lines of their heads (:func:`declarations`)."""
+        if rel not in self._decls:
+            self._decls[rel] = declarations("\n".join(self.lines(rel)))
+        return self._decls[rel]
+
+
+# --- Haskell declarations ------------------------------------------------------------
+
+#: Characters of a Haskell operator symbol.
+_SYMBOL_CHARS = frozenset("!#$%&*+./<=>?@\\^|-~:")
+_KEYWORDS = frozenset(
+    """
+    case class data default deriving do else foreign if import in infix infixl infixr
+    instance let mdo module newtype of pattern proc rec then type where forall
+    """.split()
+)
+_VAR = r"[a-z_][\w']*"
+_CON = r"[A-Z][\w']*"
+#: A possibly qualified constructor or class (``Plain.ToCBOR``); group ``n`` is its last part.
+_QCON = rf"(?:[A-Z][\w']*\.)*(?P<n>{_CON})"
+#: An operator character: ASCII symbols and any Unicode symbol (``⭒``).
+_OPCH = r"[^\w\s()\[\]{},;`'\"]"
+_OP = rf"\({_OPCH}+\)"
+#: ``name ::``, ``a, b ::``, ``(op) ::``: a type signature (value, method, GADT constructor).
+_SIG_RE = re.compile(
+    rf"^(?P<names>(?:{_VAR}|{_CON}|{_OP})(?:\s*,\s*(?:{_VAR}|{_CON}|{_OP}))*)\s*::"
+)
+#: ``name pat pat = ...`` or ``name pat | guard``: an equation (a definition at any depth).
+_EQN_RE = re.compile(
+    rf"^(?P<name>{_VAR}|{_OP})(?P<args>[\w'\s()\[\],@~!:{{}}.\"#-]*?)\s*(?:=(?![=>])|\|(?![|]))"
+)
+#: ``x <op> y = ...`` and ``x `op` y = ...``: an infix equation.
+_INFIX_EQN_RE = re.compile(
+    rf"^[\w'(\[]\S*\s+(?:(?P<op>{_OPCH}+)|`(?P<name>{_VAR})`)\s+[\w'(\[_~!][^=]*?=(?![=>])"
+)
+#: Reserved symbols, never a user-defined operator.
+_RESERVED_OPS = frozenset(("=", "<-", "->", "::", "|", "\\", "@", "~", "=>", ".."))
+_FIELD_RE = re.compile(rf"[{{,]\s*(?P<names>{_VAR}(?:\s*,\s*{_VAR})*)\s*::")
+_CONSTR_RE = re.compile(
+    rf"(?<![!#$%&*+./<=>?@\\^|~:-])(?:=|\|)(?![!#$%&*+./<=>?@\\^|~:-])\s*"
+    rf"(?:forall\b[^.]*\.\s*)?(?:(?:\([^()]*\)|{_CON}(?:\s+{_VAR})*)\s*=>\s*)?"
+    rf"(?P<con>{_CON}|\(:[!#$%&*+./<=>?@\\^|~:-]*\))"
+)
+
+
+@dataclass
+class Declarations:
+    """Where a Haskell file declares each name (1-based lines of the heads).
+
+    ``by_name`` maps the name as written. A name is declared on a line holding
+    its type signature, an equation of it (top-level or local), its
+    ``data``/``newtype``/``type``/``class``/``pattern`` head, a data
+    constructor or record field of a data declaration, or an instance head
+    that names it (``instance``, ``deriving instance``, a class in a
+    ``deriving`` clause, ``type``/``data instance``).
+    """
+
+    by_name: dict[str, list[int]] = field(default_factory=lambda: defaultdict(list))
+    #: The line of the ``module`` header (it declares the module's last component).
+    module_lines: set[int] = field(default_factory=set)
+
+    def add(self, name: str, line: int) -> None:
+        if name in _KEYWORDS:
+            return
+        lines = self.by_name[name]
+        if not lines or lines[-1] != line:
+            lines.append(line)
+
+    @cached_property
+    def _loose(self) -> dict[tuple[bool, str], list[int]]:
+        out: dict[tuple[bool, str], list[int]] = defaultdict(list)
+        for name, lines in self.by_name.items():
+            out[(_upper(name), _norm(name))].extend(lines)
+        return out
+
+    @cached_property
+    def _loosest(self) -> dict[str, list[int]]:
+        out: dict[str, list[int]] = defaultdict(list)
+        for name, lines in self.by_name.items():
+            out[_norm(name)].extend(lines)
+        return out
+
+    def lines_of(self, symbol: str, *, python_name: bool = False) -> list[int]:
+        """The lines that declare ``symbol``: the whole name, never a part of it.
+
+        Underscores and primes are ignored and case is ignored after the
+        first letter (``to_compact`` is ``toCompact``), but a capitalised name
+        is a type, constructor or class and a lower-case one a value, so
+        ``Inject`` is not the method ``inject``. A Python object's own name
+        (``python_name``) is matched without regard to case (``TIP``, ``tip``).
+        """
+        if symbol.startswith("("):
+            return sorted(self.by_name.get(symbol, ()))
+        if python_name:
+            return sorted(self._loosest.get(_norm(symbol), ()))
+        return sorted(self._loose.get((_upper(symbol), _norm(symbol)), ()))
+
+    def declares_any(self, symbols: Iterable[str]) -> bool:
+        """Whether the file declares one of ``symbols`` other than as its module name."""
+        return any(set(self.lines_of(s)) - self.module_lines for s in symbols)
+
+
+def _upper(name: str) -> bool:
+    return name.lstrip("_")[:1].isupper()
+
+
+def strip_comments(text: str) -> str:
+    """``text`` with Haskell comments (``--``, nested ``{- -}``, pragmas) blanked, lines kept."""
+    out = list(text)
+    n = len(text)
+    i = 0
+    depth = 0
+    while i < n:
+        c = text[i]
+        if depth:
+            if text.startswith("{-", i):
+                depth += 1
+                out[i] = out[i + 1] = " "
+                i += 2
+            elif text.startswith("-}", i):
+                depth -= 1
+                out[i] = out[i + 1] = " "
+                i += 2
+            else:
+                if c != "\n":
+                    out[i] = " "
+                i += 1
+            continue
+        if text.startswith("{-", i):
+            depth = 1
+            out[i] = out[i + 1] = " "
+            i += 2
+            continue
+        if c == '"' and not (i and text[i - 1] == "'" and text[i + 1 : i + 2] == "'"):
+            j = i + 1
+            while j < n and text[j] not in '"\n':
+                j += 2 if text[j] == "\\" else 1
+            i = j + 1
+            continue
+        if text.startswith("--", i) and (i == 0 or text[i - 1] not in _SYMBOL_CHARS):
+            j = i
+            while j < n and text[j] == "-":
+                j += 1
+            if j >= n or text[j] not in _SYMBOL_CHARS:
+                k = text.find("\n", i)
+                k = n if k < 0 else k
+                out[i:k] = " " * (k - i)
+                i = k
+                continue
+        i += 1
+    return "".join(out)
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _block_end(lines: list[str], i: int) -> int:
+    """One past the last line of the declaration starting at line index ``i``.
+
+    The declaration goes on while lines are indented deeper than its first
+    line; blank lines inside it are kept when a deeper line follows them.
+    """
+    ind = _indent(lines[i])
+    j = i + 1
+    end = j
+    while j < len(lines):
+        if lines[j].strip():
+            if _indent(lines[j]) <= ind:
+                break
+            end = j + 1
+        j += 1
+    return end
+
+
+def _span(lines: list[str], i: int, end: int) -> tuple[str, list[int]]:
+    """Lines ``i..end-1`` joined, with the offset where each starts."""
+    starts = []
+    pos = 0
+    for k in range(i, end):
+        starts.append(pos)
+        pos += len(lines[k]) + 1
+    return "\n".join(lines[i:end]), starts
+
+
+def _line_at(starts: list[int], first: int, offset: int) -> int:
+    """The 1-based line of ``offset`` in a span whose first line is ``first``."""
+    return first + bisect.bisect_right(starts, offset) - 1
+
+
+_DECL_KW_RE = re.compile(
+    r"\s*(?P<kw>data|newtype|type|class|instance)\b(?:\s+(?P<sub>family|instance|role|data)\b)?"
+)
+_STANDALONE_DERIVING_RE = re.compile(
+    r"\s*deriving\b(?:\s+(?:stock|newtype|anyclass)\b|\s+via\b.*?)?\s+instance\b", re.S
+)
+_HEAD_END_RE = re.compile(r"\bwhere\b|::|(?<![!#$%&*+./<=>?@\\^|~:-])=(?![!#$%&*+./<=>?@\\^|~:-])")
+
+
+def _head(out: Declarations, text: str, starts: list[int], ln: int, at: int, every: bool) -> None:
+    """Declare the name(s) of the head ``text[at:]`` (up to ``where`` or ``=``).
+
+    The context ends at the last ``=>``. ``every``: an instance head, which
+    declares every type and class it names; else the first name is declared.
+    """
+    rest = text[at:]
+    cut = _HEAD_END_RE.search(rest)
+    head = rest[: cut.start()] if cut else rest
+    ctx = head.rfind("=>")
+    hstart = ctx + 2 if ctx >= 0 else 0
+    names = re.finditer(rf"(?<![\w'.]){_QCON}|(?P<o>{_OP})", head[hstart:])
+    for m in names:
+        g = "n" if m.group("n") else "o"
+        out.add(m.group(g), _line_at(starts, ln, at + hstart + m.start(g)))
+        if not every:
+            break
+
+
+def declarations(source: str) -> Declarations:
+    """Every name a Haskell source declares, and the lines of the declaring heads."""
+    lines = strip_comments(source).splitlines()
+    out = Declarations()
+    for i, raw in enumerate(lines):
+        t = raw.strip()
+        if not t:
+            continue
+        ln = i + 1
+        word = t.split(None, 1)[0]
+        if word in ("data", "newtype", "type", "class", "instance"):
+            m = _DECL_KW_RE.match(raw)
+            if m is None or (m.group("kw") == "type" and m.group("sub") == "role"):
+                continue
+            end = _block_end(lines, i)
+            text, starts = _span(lines, i, end)
+            kw = m.group("kw")
+            # An indented ``data``/``type`` is an associated one; in an instance
+            # body it is a data/type instance, so every type it names counts.
+            is_instance = (
+                kw == "instance"
+                or m.group("sub") == "instance"
+                or (kw != "class" and m.group("sub") != "family" and _indent(raw) > 0)
+            )
+            _head(out, text, starts, ln, m.end(), every=is_instance)
+            if kw in ("data", "newtype"):
+                _constructors(out, text, starts, ln)
+        elif word == "deriving" and (m := _STANDALONE_DERIVING_RE.match(raw)):
+            text, starts = _span(lines, i, _block_end(lines, i))
+            _head(out, text, starts, ln, m.end(), every=True)
+            continue
+        elif word == "module":
+            # The module header declares the module (its last component is what a
+            # citation of ``A.B.C`` names): ``module A.B.C (exports) where``. An
+            # indented ``module X`` is a re-export in the export list: nothing.
+            if _indent(raw) == 0 and (m := re.match(r"module\s+(?P<name>[A-Z][\w'.]*)", t)):
+                out.add(m.group("name").rsplit(".", 1)[-1], ln)
+                out.module_lines.add(ln)
+        elif word == "pattern":
+            m = re.match(rf"pattern\s+(?P<names>(?:{_CON}|{_OP})(?:\s*,\s*(?:{_CON}|{_OP}))*)", t)
+            if m:
+                for name in re.split(r"\s*,\s*", m.group("names")):
+                    out.add(name, ln)
+                # A record pattern synonym declares its fields: ``pattern P {a, b} <- ...``.
+                if f := re.match(r"\s*\{(?P<fields>[^}]*)\}", t[m.end() :]):
+                    for name in re.findall(_VAR, f.group("fields")):
+                        out.add(name, ln)
+        elif word == "foreign":
+            m = re.search(rf"\s(?P<name>{_VAR})\s*::", t)
+            if m:
+                out.add(m.group("name"), ln)
+        else:
+            _value(out, lines, i, re.sub(r"^(?:where|let|default)\s+", "", t))
+        # ``deriving`` clauses: each class they name gets an instance on its line.
+        for d in re.finditer(r"\bderiving\b", raw):
+            if not _STANDALONE_DERIVING_RE.match(raw[d.start() :]):
+                _deriving(out, lines, i, d.end())
+    return out
+
+
+def _value(out: Declarations, lines: list[str], i: int, body: str) -> None:
+    """A signature or equation at the start of ``body`` (line index ``i``)."""
+    ln = i + 1
+    if m := _SIG_RE.match(body):
+        for name in re.split(r"\s*,\s*", m.group("names")):
+            out.add(name, ln)
+    elif m := _EQN_RE.match(body):
+        args = re.sub(r'"[^"]*"', "", m.group("args"))
+        # Not an expression: no operators among the arguments, no record update.
+        if not re.search(r"[!$%&*+/<>?\\^|]", args) and not re.match(r"\s*\{", args):
+            out.add(m.group("name"), ln)
+    elif (m := _INFIX_EQN_RE.match(body)) and m.group("op") not in _RESERVED_OPS:
+        out.add(f"({m.group('op')})" if m.group("op") else m.group("name"), ln)
+    elif m := re.match(
+        rf"(?P<name>{_VAR}|{_CON}|{_OP})(?P<args>[\w'\s()\[\],@~!:{{}}.-]*)$", body
+    ):
+        # ``name`` then ``:: T`` on the next line, or ``name args`` then ``| guard = ...``.
+        nxt = next((x for x in lines[i + 1 :] if x.strip()), "")
+        if nxt.strip().startswith("::") and not m.group("args").strip():
+            out.add(m.group("name"), ln)
+        elif (
+            not _upper(m.group("name"))
+            and m.group("name") not in _KEYWORDS
+            and _equation_follows(lines, i, m.group("args"))
+        ):
+            out.add(m.group("name"), ln)
+
+
+def _equation_follows(lines: list[str], i: int, args: str) -> bool:
+    """Whether ``name args`` on line ``i`` is the head of an equation laid out over lines.
+
+    The deeper-indented lines after it hold more patterns and then the
+    equation's ``=`` (or a guard ``|``), with nothing but patterns before it.
+    """
+    ind = _indent(lines[i])
+    text = args
+    for nxt in lines[i + 1 : i + 30]:
+        if not nxt.strip():
+            continue
+        if _indent(nxt) <= ind:
+            return False
+        stripped = nxt.strip()
+        if stripped.startswith("|") and not stripped.startswith("||"):
+            return not re.search(r"[!$%&*+/<>?\\^|=]", text)
+        m = re.match(
+            r"(?P<pats>[^=|]*?)(?<![!#$%&*+./<=>?@\\^|~:-])(?:=(?![=>])|\|(?![|]))", stripped
+        )
+        if m:
+            pats = text + " " + m.group("pats")
+            return not re.search(r"[!$%&*+/<>?\\^|]", re.sub(r'"[^"]*"', "", pats))
+        if not re.fullmatch(r"[\w'\s()\[\],@~!:{}.\"#-]*", stripped):
+            return False
+        text += " " + stripped
+    return False
+
+
+def _constructors(out: Declarations, text: str, starts: list[int], ln: int) -> None:
+    """Data constructors and record fields of a ``data``/``newtype`` block.
+
+    The ``deriving`` clauses come after the constructors, so the scan stops at
+    the first one. GADT constructors (``C :: ...``) are signatures (:func:`_value`).
+    """
+    d = re.search(r"\bderiving\b", text)
+    body = text[: d.start()] if d else text
+    for m in _CONSTR_RE.finditer(body):
+        out.add(m.group("con"), _line_at(starts, ln, m.start("con")))
+    for m in _FIELD_RE.finditer(body):
+        for f in re.finditer(_VAR, m.group("names")):
+            out.add(f.group(0), _line_at(starts, ln, m.start("names") + f.start()))
+
+
+def _deriving(out: Declarations, lines: list[str], i: int, col: int) -> None:
+    """The classes of a ``deriving`` clause at line index ``i``, after column ``col``.
+
+    ``deriving (Eq, Show)``, ``deriving newtype EncCBOR``, ``deriving (Show) via Quiet T``:
+    the classes before ``via``; the ``via`` type declares nothing.
+    """
+    text, starts = _span(lines, i, min(len(lines), i + 40))
+    m = re.compile(r"\s*(?:(?:stock|newtype|anyclass)\b\s*)?").match(text, col)
+    pos = m.end() if m else col
+    if text[pos : pos + 1] == "(":
+        depth = 0
+        j = pos
+        while j < len(text):
+            if text[j] == "(":
+                depth += 1
+            elif text[j] == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        clause = text[pos + 1 : j]
+        # Each comma-separated item names its class first (``Generic``, ``ToCBOR``).
+        k = pos + 1
+        for item in clause.split(","):
+            c = re.search(_QCON, item)
+            if c:
+                out.add(c.group("n"), _line_at(starts, i + 1, k + c.start("n")))
+            k += len(item) + 1
+    elif c := re.compile(_QCON).match(text, pos):
+        out.add(c.group("n"), _line_at(starts, i + 1, c.start("n")))
 
 
 # --- docstring and doc-comment extraction ------------------------------------
@@ -494,7 +904,19 @@ def _join_wrapped(text: str) -> tuple[str, list[int]]:
 
 
 def _sentence_before(text: str, start: int, floor: int) -> str:
-    """Text from the last sentence boundary (or ``floor``) up to ``start``."""
+    """Text from the last sentence boundary (or ``floor``) up to ``start``.
+
+    Code spans are found in the whole text, not in the window: a ``floor``
+    inside a span (the previous citation was a file name written as code,
+    "``X.hs`` below") would otherwise pair the span's closing backticks with
+    the next opening ones and hide every boundary after it.
+    """
+    for m in _BACKTICK_RE.finditer(text, 0, start):
+        if m.start() < floor < m.end():
+            floor = m.end()
+            break
+        if m.start() >= floor:
+            break
     window = text[floor:start]
     # Ignore boundaries inside double-backtick code spans.
     masked = _BACKTICK_RE.sub(lambda m: "x" * len(m.group(0)), window)
@@ -548,26 +970,24 @@ def _prefer(
     return hits, False
 
 
-def _matches(found: set[str], raw: str, syms: Iterable[str]) -> str | None:
-    """A symbol is named by a token equal to it, or containing it (6+ characters).
-
-    An operator (``(⭒)``) is named when the cited text contains it.
-    """
+def _declared_in(
+    decls: Declarations, a: int, b: int, syms: Iterable[str], *, python_name: bool = False
+) -> str | None:
+    """The first of ``syms`` whose declaration (:class:`Declarations`) is on lines ``a..b``."""
     for s in syms:
-        if s.startswith("("):
-            if s[1:-1] in raw:
-                return s
-            continue
-        if s.startswith("="):  # the documented string constant, as written
-            if s[1:] in raw:
-                return s
-            continue
-        n = _norm(s)
-        if n in found:
-            return s
-        if len(n) >= 6 and any(n in t for t in found):
+        if any(a <= x <= b for x in decls.lines_of(s, python_name=python_name)):
             return s
     return None
+
+
+def _where_declared(decls: Declarations, syms: Iterable[str], *, python_name: bool = False) -> str:
+    """``X at 12, 40; Y nowhere in the file``: a hint for a failing citation."""
+    parts = []
+    for s in syms:
+        lines = decls.lines_of(s, python_name=python_name)
+        shown = ", ".join(map(str, lines[:4])) + (", ..." if len(lines) > 4 else "")
+        parts.append(f"{s} at {shown}" if lines else f"{s} nowhere in the file")
+    return "; ".join(parts)
 
 
 class _Auditor:
@@ -714,15 +1134,15 @@ class _Auditor:
         return False
 
     def _defines(self, files: list[str], sym: str) -> bool:
-        want = _norm(sym)
+        """``sym`` is declared in one of ``files`` or a vendored module they import."""
         for f in files:
-            if want in self.index.tokens(f):
+            if self.index.declarations(f).lines_of(sym):
                 return True
         # One level of re-export: the modules the file imports.
         for f in files:
             for imp in _HS_IMPORT_RE.findall("\n".join(self.index.lines(f))):
                 for g in self.index.module_files(imp):
-                    if want in self.index.tokens(g):
+                    if self.index.declarations(g).lines_of(sym):
                         return True
         return False
 
@@ -730,10 +1150,6 @@ class _Auditor:
         text, joins = _join_wrapped(b.text)
         mentions = self._mentions(text)
         block_syms = tuple(dict.fromkeys(_candidates(text)))
-        if b.owner:
-            block_syms += (b.owner,)
-        if b.literal and len(b.literal) >= 4:
-            block_syms += ("=" + b.literal,)
         outside = [  # definitions of names for sources outside vendor/
             m.span()
             for m in _ALIAS_DEF_RE.finditer(text)
@@ -799,7 +1215,9 @@ class _Auditor:
             sentence = _sentence_before(text, start, prev_end)
             syms = tuple(dict.fromkeys(_candidates(sentence))) or prev_syms
             prev_end, prev_syms = end, syms
-            yield self._file(path, line, shown, f, hits, m.group("lines"), syms, block_syms)
+            yield self._file(
+                path, line, shown, f, hits, m.group("lines"), syms, block_syms, b.owner
+            )
 
     def _file(
         self,
@@ -811,6 +1229,7 @@ class _Auditor:
         spec: str | None,
         syms: tuple[str, ...],
         block_syms: tuple[str, ...],
+        owner: str | None = None,
     ) -> Citation:
         if not hits:
             return Citation(path, line, "file", shown, problem=f"no file {f} at the pins")
@@ -825,6 +1244,12 @@ class _Auditor:
                 )
             return Citation(path, line, "file", shown, target=hits[0])
         ranges = _parse_ranges(spec)
+        levels: list[tuple[str, tuple[str, ...], bool]] = [
+            ("sentence", syms, False),
+            ("docstring", block_syms, False),
+        ]
+        if owner:
+            levels.append(("docstring", (owner,), True))
         problems: list[str] = []
         for target in hits:
             n = len(self.index.lines(target))
@@ -832,16 +1257,43 @@ class _Auditor:
             if bad:
                 problems.append(f"range {bad[0][0]}-{bad[0][1]} outside {target} ({n} lines)")
                 continue
-            found = self.index.tokens(target, ranges)
-            raw = self.index.text(target, ranges)
-            for level, cands in (("sentence", syms), ("docstring", block_syms)):
-                hit = _matches(found, raw, cands) if cands else None
-                if hit:
-                    return Citation(
-                        path, line, "file", shown, target=target, symbols=(hit,), level=level
-                    )
-            named = ", ".join((syms or block_syms)[:6]) or "no symbol"
-            problems.append(f"lines {spec} of {target} name none of {named}")
+            decls = self.index.declarations(target)
+            # Every range must hold the head of a symbol the text names. When
+            # the sentence (or the previous citation) names a symbol this file
+            # declares, that is the cited definition: only its head counts, so
+            # a range off it cannot pass on another name of the docstring.
+            tiers = levels[:1] if decls.declares_any(syms) else levels
+            found: list[tuple[str, str]] = []
+            for a, c in ranges:
+                hit = next(
+                    (
+                        (level, h)
+                        for level, cands, py in tiers
+                        if cands and (h := _declared_in(decls, a, c, cands, python_name=py))
+                    ),
+                    None,
+                )
+                if hit is None:
+                    break
+                found.append(hit)
+            else:
+                level = "docstring" if any(lv == "docstring" for lv, _ in found) else "sentence"
+                return Citation(
+                    path, line, "file", shown, target=target, symbols=(found[0][1],), level=level
+                )
+            a, c = ranges[len(found)]
+            named = (syms or block_syms)[:6]
+            where = _where_declared(decls, named)
+            if owner and not syms and owner not in named:
+                where = "; ".join(
+                    x for x in (where, _where_declared(decls, (owner,), python_name=True)) if x
+                )
+            span = f"{a}-{c}" if a != c else f"{a}"
+            problems.append(
+                f"lines {span} of {target} declare none of "
+                f"{', '.join(named) or owner or 'no symbol'}"
+                + (f" (declared: {where})" if where else "")
+            )
         if len(hits) > 3:
             return Citation(
                 path,
@@ -849,8 +1301,8 @@ class _Auditor:
                 "file",
                 shown,
                 symbols=syms,
-                problem=f"ambiguous: {len(hits)} files match {f} and none names "
-                + (", ".join((syms or block_syms)[:6]) or "a symbol"),
+                problem=f"ambiguous: {len(hits)} files match {f} and none declares "
+                + (", ".join((syms or block_syms)[:6]) or owner or "a symbol"),
             )
         return Citation(
             path, line, "file", shown, target=hits[0], symbols=syms, problem="; ".join(problems)

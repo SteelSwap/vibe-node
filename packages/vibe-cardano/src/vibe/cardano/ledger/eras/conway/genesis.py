@@ -23,7 +23,8 @@ it is not a contract module), so the injection
 (``ledger.eras.conway.transition``) uses them as they are. The typed values
 equal Haskell's ``expectedConwayGenesis`` for
 vendor/cardano-ledger/eras/conway/impl/test/data/conway-genesis.json
-(Test/Cardano/Ledger/Conway/Genesis.hs:53-139; GenesisSpec.hs:33-41).
+(Test/Cardano/Ledger/Conway/Genesis.hs:53-139; the golden test
+``goldenConwayGenesisJSON``, GenesisSpec.hs:33-41).
 
 Created by plan module m7.3.7 (rework plan §2.3 #10); m7.4.18 owns it
 afterwards.

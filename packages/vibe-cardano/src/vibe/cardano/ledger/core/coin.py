@@ -17,7 +17,7 @@ CBOR goes through the serialization layer (``vibe.cardano.binary``): ``enc_cbor`
 writes to its ``Encoder``, ``decode`` reads from its ``Decoder``, and ``from_cbor``
 is ``decodeFullDecoder`` at the given protocol version. JSON
 (``to_json``/``from_json``) is the newtype-derived aeson instance of the
-wrapped number (Coin.hs:100-101, 119, 150, 222).
+wrapped number (the derived ``ToJSON`` and ``FromJSON``, Coin.hs:100-101, 119, 150, 222).
 """
 
 from __future__ import annotations
@@ -93,7 +93,7 @@ class Coin:
         return None if w is None else CompactCoin(w)
 
     def enc_cbor(self, e: _Encoder) -> None:
-        """``encCBOR``: the ``Integer`` (``encodeInteger``, newtype-derived, Coin.hs:106)."""
+        """``encCBOR``: the ``Integer`` (``encodeInteger``, newtype-derived ``EncCBOR``, Coin.hs:106)."""
         e.encode_integer(self.un_coin)
 
     def to_cbor(self) -> bytes:
@@ -147,7 +147,10 @@ class DeltaCoin:
 
     @classmethod
     def decode(cls, d: Decoder) -> Self:
-        """``decodeInteger`` (DecCBOR.hs:154-156): ints and tag 2/3 bignums."""
+        """``decodeInteger`` (``instance DecCBOR Integer``, DecCBOR.hs:154-156).
+
+        Ints and tag 2/3 bignums.
+        """
         return cls(d.decode_integer())
 
 
@@ -216,7 +219,7 @@ class CoinPerByte:
     un_coin_per_byte: CompactCoin
 
     def enc_cbor(self, e: _Encoder) -> None:
-        """Newtype-derived: the inner ``CompactForm Coin`` (Coin.hs:220-222)."""
+        """Newtype-derived ``EncCBOR``: the inner ``CompactForm Coin`` (Coin.hs:220-222)."""
         self.un_coin_per_byte.enc_cbor(e)
 
     def to_cbor(self) -> bytes:
@@ -236,7 +239,7 @@ class CoinPerByte:
 
     @classmethod
     def from_json(cls, v: object) -> Self:
-        """The inner ``CompactForm Coin`` (newtype-derived, Coin.hs:222)."""
+        """The inner ``CompactForm Coin`` (newtype-derived ``FromJSON``, Coin.hs:222)."""
         return cls(CompactCoin.from_json(v))
 
 

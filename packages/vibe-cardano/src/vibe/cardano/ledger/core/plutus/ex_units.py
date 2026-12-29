@@ -102,9 +102,9 @@ def _decode_record(d: Decoder, name: str, arity: int, body: Callable[[Decoder], 
 class ExUnits:
     """Execution units: memory and CPU steps (``pattern ExUnits``, ExUnits.hs:104-144).
 
-    Both are ``Natural``. Haskell deliberately has no ``Ord`` instance
-    (ExUnits.hs:86): compare with :func:`point_wise_ex_units`, or wrap in
-    :class:`OrdExUnits`.
+    Both are ``Natural``. Haskell deliberately has no ``Ord`` instance (the comment
+    among the deriving clauses of ``data ExUnits' a``, ExUnits.hs:81-86): compare with
+    :func:`point_wise_ex_units`, or wrap in :class:`OrdExUnits`.
     """
 
     mem: int

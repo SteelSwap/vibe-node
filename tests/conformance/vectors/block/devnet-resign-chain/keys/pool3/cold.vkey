@@ -1,0 +1,5 @@
+{
+    "type": "StakePoolVerificationKey_ed25519",
+    "description": "Stake Pool Operator Verification Key",
+    "cborHex": "5820845f46a0b1b74437f60b5d7d1c11d0a2da63e688d473373d1f704dd920360bd6"
+}
