@@ -61,7 +61,8 @@ class StandardSafeZone:
 
     Haskell: ``StandardSafeZone !Word64`` (EraParams.hs:180-194). On the wire it
     is ``[0, safe_from_tip, [0]]``; the trailing ``[0]`` is the obsolete
-    ``safeBeforeEpoch`` kept for backward compatibility (EraParams.hs:216-251).
+    ``safeBeforeEpoch`` kept for backward compatibility (``Serialise SafeZone`` and
+    ``encodeSafeBeforeEpoch``, EraParams.hs:216-251).
     """
 
     safe_from_tip: int
@@ -71,7 +72,7 @@ class StandardSafeZone:
 class UnsafeIndefiniteSafeZone:
     """Pretend the transition to the next era never happens (wire ``[1]``).
 
-    Haskell: ``UnsafeIndefiniteSafeZone`` (EraParams.hs:180-194).
+    Haskell: ``UnsafeIndefiniteSafeZone`` (EraParams.hs:180-208).
     """
 
 
@@ -139,7 +140,7 @@ def _serialise(write: Callable[[Any], None]) -> bytes:
 
 
 def encode_safe_zone_into(buf: bytearray, zone: SafeZone) -> None:
-    """``Serialise SafeZone`` encode (EraParams.hs:217-229).
+    """``Serialise SafeZone`` encode (EraParams.hs:216-230).
 
     ``StandardSafeZone n`` is ``[0, n, [0]]``: the trailing ``[0]`` is
     ``encodeSafeBeforeEpoch`` (EraParams.hs:240-242), kept for backward
@@ -161,7 +162,9 @@ def encode_safe_zone_into(buf: bytearray, zone: SafeZone) -> None:
 
 
 def decode_safe_zone_from(r: Decoder) -> SafeZone:
-    """``Serialise SafeZone`` decode (EraParams.hs:230-237, ``decodeSafeBeforeEpoch`` :244-251).
+    """``Serialise SafeZone`` decode (EraParams.hs:216-237).
+
+    The obsolete field is read by ``decodeSafeBeforeEpoch`` (EraParams.hs:244-251).
 
     ``(3, 0)`` is a standard zone followed by the obsolete ``safeBeforeEpoch``,
     which is ``[0]`` (``NoLowerBound``) or ``[1, epoch]`` (the epoch is
@@ -189,7 +192,7 @@ def encode_slot_length_into(buf: bytearray, slot_length: SlotLength) -> None:
     """``Serialise SlotLength``: the length in whole milliseconds, truncated.
 
     Haskell: ``toCBOR = toCBOR . slotLengthToMillisec`` (an ``Integer``;
-    cardano-slotting ``Cardano/Slotting/Time.hs:126-127,156-166``).
+    cardano-slotting Cardano/Slotting/Time.hs:125-126, 156-165).
     """
     ms = slot_length_to_millisec(slot_length)
     buf += _serialise(lambda e: e.encode_integer(ms))
@@ -220,7 +223,7 @@ def encode_era_params_into(buf: bytearray, params: EraParams) -> None:
 
 
 def decode_era_params_from(r: Decoder) -> EraParams:
-    """``Serialise EraParams`` decode (EraParams.hs:269-279).
+    """``Serialise EraParams`` decode (EraParams.hs:253-279).
 
     As in Haskell, the four common fields are decoded before the list length
     is checked: 4 means ``NoPerasEnabled``, 5 reads the round length, any other
@@ -248,7 +251,7 @@ def encode_era_params(params: EraParams) -> bytes:
 
 
 def decode_era_params(data: bytes) -> EraParams:
-    """``Serialise EraParams`` decode: a list of 4 or 5 fields (EraParams.hs:269-279).
+    """``Serialise EraParams`` decode: a list of 4 or 5 fields (EraParams.hs:253-279).
 
     A ``SafeZone`` whose obsolete ``safeBeforeEpoch`` is ``[1, epoch]`` is
     accepted and the epoch dropped, as Haskell's ``decodeSafeBeforeEpoch``
@@ -261,9 +264,11 @@ def decode_era_params(data: bytes) -> EraParams:
 def deserialise_or_fail[A](data: bytes, decoder: Callable[[Decoder], A]) -> A:
     """Run ``decoder`` over the start of ``data``; bytes after the value are ignored.
 
-    Haskell: ``Codec.Serialise.deserialiseOrFail``, which is how ``Serialise``
-    values are read back from a whole bytestring. It does not reject trailing
-    bytes: the hfc-history exporter's ``whole_ok`` verdicts
+    Haskell: ``Codec.Serialise.deserialiseOrFail``
+    (vendor/serialise/serialise/src/Codec/Serialise.hs:134-143), which is how
+    ``Serialise`` values are read back from a whole bytestring. Its ``supplyAllInput``
+    returns ``Right x`` on ``Done`` whatever input is left, so it does not reject
+    trailing bytes: the hfc-history exporter's ``whole_ok`` verdicts
     (tests/conformance/vectors/consensus/hfc-history/codec.jsonl) accept
     ``Bound`` and ``Summary`` inputs with a trailing ``00``. Malformed or
     truncated values still fail with the decoder's error.

@@ -164,8 +164,9 @@ def consensus_translations(cfg: HardForkConsensusConfig) -> tuple[Translate[Any,
     boundary up to Conway needs no config; into Dijkstra raises
     ``UnsupportedEra`` (D1).
 
-    Haskell: ``translateConsensus`` (Protocol.hs:425-436); the Cardano table
-    (ouroboros-consensus-cardano Cardano/CanHardFork.hs:157-165).
+    Haskell: ``translateConsensus`` (Protocol.hs:425-436); the Cardano table,
+    ``hardForkEraTranslation``'s ``translateChainDepState`` (ouroboros-consensus-cardano
+    Cardano/CanHardFork.hs:139-167).
     """
     from vibe.cardano.consensus.hardfork.cardano.can_hard_fork import (
         cardano_chain_dep_state_translations,

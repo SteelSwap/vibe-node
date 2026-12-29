@@ -2765,9 +2765,12 @@ without the op.
 ## RealPoint endpoints (VNODE-637)
 
 The ops are in `src/LedgerOracle/RealPoint.hs`, dispatched from `Rpc.hs`,
-and first built in the e4 image ("Pinned image"). Their vectors are not
-recorded yet: they are held off (`docs/development/milestones.md`, "Held off,
-with owner and tracking", S0/S4) until the next S3a PR.
+and first built in the e4 image ("Pinned image"). Their vectors were frozen on
+2026-12-28 (M7.3.0a): `packages/vibe-cardano/tests/consensus/golden/real_point.oracle.jsonl`,
+198 rows, written on the devnet host by the pinned amd64 e7 build
+(`sha256:b6c7702c…`, which carries e4's ops) through
+`RP_FREEZE=1 scripts/oracle_checks_devnet.sh`, whose `--check` step then agreed.
+`test_real_point.py` reads them directly; vibe agrees on every row.
 
 `LedgerOracle.RealPoint` answers the Cardano block's `RealPoint` codec with the
 11.2.4 libraries (ouroboros-consensus 88ae3dbc). The block is `CardanoBlock

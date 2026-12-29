@@ -134,7 +134,7 @@ __all__ = [
 PREPEND_UNALIGNED = (
     "When prepending mempool diffs we used to un-aligned states, this should be impossible!"
 )
-"""``prependMempoolDiffs``'s ``error`` for two states of different eras (Mempool.hs:256-259)."""
+"""``prependMempoolDiffs``'s ``error`` for two states of different eras (Combinator/Mempool.hs:249-259)."""
 
 
 class HardForkApplyTxErr(Exception):
@@ -224,13 +224,15 @@ class EraLedgerSupportsMempool(Protocol):
     """One era's ``LedgerSupportsMempool`` and ``TxLimits`` instance, as the HFC dispatch uses it.
 
     ``cfg`` is the era's *complete* ledger config (``completeLedgerConfig''
-    ei`` of its partial one, Mempool.hs:163, 371, 530). ``st`` is the era's
+    ei`` of its partial one: the local ``cfgs`` of ``reapplyTxs``, ``txMeasurePhase1`` and
+    ``applyHelper``, Combinator/Mempool.hs:163, 371, 530). ``st`` is the era's
     ticked ledger state. Errors are raised as
     :class:`~vibe.cardano.consensus.ledger.supports_mempool.ApplyTxErrException`
     carrying the era's ``ApplyTxErr``. ``apply_diffs`` and
     ``forget_ledger_tables`` are the era's ``Ledger.Tables.Utils``
     ``applyDiffs`` and ``forgetLedgerTables``, which the HFC ``reapplyTxs``
-    uses on an upgraded batch (Mempool.hs:207, 220).
+    uses on an upgraded batch (``modeApplyCurrent`` on ``ApplyTxs`` and its ``foldApplyTxs``,
+    Combinator/Mempool.hs:198-208, 216-222).
 
     Haskell: ``class LedgerSupportsMempool blk`` and ``class TxLimits blk``
     (Ledger/SupportsMempool.hs:110-253, 371-495); the Shelley-based instances
@@ -384,7 +386,7 @@ def apply_tx(
     :class:`HardForkApplyTxErrFromEra` (``injectApplyTxErr``) and its
     validated tx a :class:`HardForkValidatedGenTx` (``injectValidatedGenTx``).
     The bundled ``TransitionInfo`` is kept unchanged, as Haskell's comment
-    justifies (Mempool.hs:497-513).
+    justifies (the comment in ``applyHelper``, Combinator/Mempool.hs:490-513).
 
     Haskell: ``applyTx = applyHelper`` (Mempool.hs:127, 477-557).
     """
@@ -410,7 +412,7 @@ def tx_forget_validated(vtx: HardForkValidatedGenTx) -> GenTx:
     ShelleyTx txid (SL.extractValidatedTx vtx)`` (Shelley/Ledger/Mempool.hs:217).
     A result of another era than ``vtx``'s is an instance bug (``RuntimeError``).
 
-    Haskell: Mempool.hs:224-229.
+    Haskell: the HFC ``txForgetValidated``, Combinator/Mempool.hs:224-229.
     """
     tx = era_ledger_supports_mempool(vtx.era_index).tx_forget_validated(vtx.validated)
     if tx.era_index != vtx.era_index:
@@ -432,7 +434,8 @@ def reapply_txs(
     ``vtxs`` are ``(validated tx, InputTxDiffs, extra)`` (``(tx, tk, df)`` in
     Haskell's names). ``rematchValidatedTxs`` (:func:`rematch_validated_txs`)
     splits them; each untranslatable one is ``Invalidated (txForgetValidated
-    x) (HardForkApplyTxErrWrongEra y)``, put first (Mempool.hs:151). Then, in
+    x) (HardForkApplyTxErrWrongEra y)``, put first (``reapplyTxs``,
+    Combinator/Mempool.hs:144-154). Then, in
     the ledger's era (``modeApplyCurrent``):
 
     * ``ReapplyTxs`` (all already in the era, Mempool.hs:182-197): the era's
@@ -498,7 +501,9 @@ def reapply_txs(
 
 
 def get_transaction_key_sets(tx: GenTx) -> Any:
-    """``getTransactionKeySets``: the keys of ``tx``'s own era, injected (Mempool.hs:231-240).
+    """``getTransactionKeySets``: the keys of ``tx``'s own era, injected.
+
+    Haskell: Combinator/Mempool.hs:231-240.
 
     ``injectLedgerTables idx`` is the identity on vibe's tables (module
     docstring). Shelley-based: ``allInputsTxBodyF`` of the body
@@ -514,11 +519,11 @@ def prepend_mempool_diffs(
 
     ``Tele.alignExtend`` of ``st1`` with ``st2``: the two must be in the same
     era. ``st1`` behind ``st2`` would be extended with ``error
-    PREPEND_UNALIGNED`` (Mempool.hs:256-259); ``st1`` ahead of ``st2``
+    PREPEND_UNALIGNED`` (``prependMempoolDiffs``, Combinator/Mempool.hs:249-259); ``st1`` ahead of ``st2``
     violates ``alignExtend``'s precondition (sop-extras ``Data.SOP.Telescope``,
     also an ``error``). Both are ``RuntimeError`` here. The result keeps
-    ``st2``'s ``TransitionInfo``, past eras and ``currentStart``
-    (Mempool.hs:250-266).
+    ``st2``'s ``TransitionInfo``, past eras and ``currentStart`` (``prependMempoolDiffs``,
+    Combinator/Mempool.hs:249-266).
 
     Haskell: Mempool.hs:249-269.
     """
@@ -654,7 +659,7 @@ def tx_measure_phase1(
     ``matchTx`` first: a tx that does not match the ticked ledger's era (and
     does not decode again as one of it) is :class:`HardForkApplyTxErrWrongEra`,
     raised before any era code ("safe b/c the tx will be found invalid",
-    Mempool.hs:361-362). Otherwise the matched era's ``txMeasurePhase1`` runs
+    ``txMeasurePhase1``, Combinator/Mempool.hs:357-362). Otherwise the matched era's ``txMeasurePhase1`` runs
     with its config completed by ``epochInfoPrecomputedTransitionInfo``; its
     ``ApplyTxErr`` becomes :class:`HardForkApplyTxErrFromEra`, its measure is
     ``hardForkInjTxMeasurePhase1 . injectNS idx`` (an ``AlonzoMeasure``).
@@ -676,7 +681,7 @@ def tx_measure_phase2(
     """``txMeasurePhase2`` of the hard fork block (``st`` has ``ValuesMK``).
 
     The same shape as :func:`tx_measure_phase1`: ``matchTx``, ``WrongEra``
-    before any era code (Mempool.hs:401-402), the matched era's
+    before any era code (``txMeasurePhase2``, Combinator/Mempool.hs:397-402), the matched era's
     ``txMeasurePhase2``, ``HardForkApplyTxErrFromEra`` for its error, and
     ``hardForkInjTxMeasurePhase2 . injectNS idx`` (a ``RefScriptSize``).
 
@@ -695,11 +700,11 @@ def tx_id(tx: GenTx) -> GenTxId:
     """``txId`` of the hard fork ``GenTx``: the era's ``txId``, injected.
 
     ``HardForkGenTxId . OneEraGenTxId . hcmap (WrapGenTxId . txId)``
-    (Mempool.hs:567-573) over the Shelley-based ``txId (ShelleyTx i _) =
+    (Combinator/Mempool.hs:567-573) over the Shelley-based ``txId (ShelleyTx i _) =
     ShelleyTxId i`` (Shelley/Ledger/Mempool.hs:256), which is
     :func:`~vibe.cardano.serialization.gentx.gentx_id`, which also gives
-    Byron's (the payload's constructor kept, Byron/Ledger/Mempool.hs:222-232;
-    m7.8.7d). The node's ``HasTxId`` and ``txWireSize`` are these two
+    Byron's (the payload's constructor kept by Byron's ``txId``,
+    Byron/Ledger/Mempool.hs:212-216; m7.8.7d). The node's ``HasTxId`` and ``txWireSize`` are these two
     (:mod:`vibe.cardano.mempool.node_ledger`, m7.8.9d).
     """
     return gentx_id(tx)
@@ -712,6 +717,10 @@ def tx_id(tx: GenTx) -> GenTxId:
 
 class HardForkLedgerSupportsMempool:
     """``LedgerSupportsMempool``, ``TxLimits`` and ``HasTxId`` of the hard fork block, as one object.
+
+    Haskell: the ``LedgerSupportsMempool (HardForkBlock xs)``, ``TxLimits (HardForkBlock xs)``
+    and ``HasTxId (GenTx (HardForkBlock xs))`` instances (Combinator/Mempool.hs:120-127, 307,
+    567-573).
 
     The methods of the contract Protocols
     (:class:`~vibe.cardano.consensus.ledger.supports_mempool.LedgerSupportsMempool`,

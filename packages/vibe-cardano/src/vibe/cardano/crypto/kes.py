@@ -104,7 +104,7 @@ def kes_vk_hash(left_vk: bytes, right_vk: bytes) -> bytes:
     is ``Blake2b-256(vk_left || vk_right)``.
 
     Haskell ref: ``Cardano.Crypto.KES.Class.hashPairOfVKeys``
-        (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Class.hs:655-661), used by ``SumKES`` (Sum.hs:190-196, 210-211).
+        (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Class.hs:655-661), used by ``SumKES``'s ``verifyKES`` and ``deriveVerKeyKES`` (Sum.hs:190-196, 210-211).
 
     Args:
         left_vk: 32-byte verification key of the left child.
@@ -148,7 +148,7 @@ def kes_keygen_from_seed(seed: bytes, depth: int) -> KesSecretKey:
     """Generate the KES sign key of a 32-byte seed.
 
     Haskell ref: ``genKeyKESWith`` — ``SingleKES`` is ``genKeyDSIGN`` of the seed
-    (Single.hs:134-135); ``SumKES`` (Sum.hs:247-256) expands the seed into ``(r_0, r_1)``,
+    (Single.hs:134-135); ``SumKES``'s ``genKeyKESWith`` (Sum.hs:247-258) expands the seed into ``(r_0, r_1)``,
     generates both halves to get ``vk_0``/``vk_1``, then keeps only ``sk_0`` and ``r_1``.
 
     Raises:
@@ -168,7 +168,7 @@ def kes_keygen_from_seed(seed: bytes, depth: int) -> KesSecretKey:
 def kes_keygen(depth: int) -> KesSecretKey:
     """Generate a fresh KES sign key from a random 32-byte seed.
 
-    Haskell ref: ``Cardano.Crypto.KES.Class.genKeyKES`` (Class.hs:242-250) takes the seed
+    Haskell ref: ``Cardano.Crypto.KES.Class.genKeyKES`` (Class.hs:307-312) takes the seed
     from the caller; cardano-cli draws it from the system CSPRNG, as ``os.urandom`` does.
     """
     return kes_keygen_from_seed(os.urandom(SEED_SIZE), depth)
@@ -178,8 +178,8 @@ def kes_derive_vk(sk: KesSecretKey) -> bytes:
     """Derive the 32-byte verification key from a KES sign key.
 
     Haskell ref: ``Cardano.Crypto.KES.Class.deriveVerKeyKES`` (Class.hs:217);
-        ``SingleKES``: ``deriveVerKeyDSIGN`` (Single.hs:117-118);
-        ``SumKES``: ``hashPairOfVKeys (vk_0, vk_1)`` (Sum.hs:210-211).
+        ``SingleKES``: ``deriveVerKeyKES`` via ``deriveVerKeyDSIGNM`` (Single.hs:117-118);
+        ``SumKES``: ``deriveVerKeyKES`` is ``hashPairOfVKeys (vk_0, vk_1)`` (Sum.hs:210-211).
     """
     if sk.depth == 0:
         if sk.seed is None:
@@ -207,8 +207,9 @@ def kes_sig_size(depth: int) -> int:
     sig_size(0) = 64 (Ed25519 signature)
     sig_size(d) = sig_size(d-1) + 2 * 32 = 64 * (d + 1)
 
-    Haskell ref: ``SizeSigKES (SumKES h d)`` = ``SizeSigKES d + 2 * SizeVerKeyKES d``
-        in ``Cardano.Crypto.KES.Sum`` (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/KES/Sum.hs).
+    Haskell ref: ``type FixedSize (SigKES (SumKES h d)) = SigSizeKES d + VerKeySizeKES d * 2``
+        in the ``FixedSizeCodec (SigKES (SumKES h d))`` instance of ``Cardano.Crypto.KES.Sum``
+        (Sum.hs:323-330).
 
     Args:
         depth: KES tree depth.
@@ -231,7 +232,8 @@ def kes_sign(sk: KesSecretKey, period: int, msg: bytes) -> bytes:
     Sum.hs:163-170), with the Ed25519 leaf signature innermost.
 
     Haskell ref: ``Cardano.Crypto.KES.Class.signKES`` (Class.hs:223-231);
-        ``SumKES`` (Sum.hs:213-221), ``SingleKES`` (Single.hs:124-126).
+        ``signKES`` of ``SumKES`` (Sum.hs:213-221) and ``signKES`` of ``SingleKES``
+        (Single.hs:124-126).
         Haskell signs with a key already evolved to ``period`` (``updateKES``,
         Sum.hs:223-241). A key that is still behind ``period`` is evolved forward
         here on the fly: where the period lies in a right half whose key is not
@@ -282,8 +284,8 @@ def kes_verify(vk: bytes, depth: int, period: int, sig: bytes, msg: bytes) -> bo
     """Verify a KES signature, exactly as ``verifyKES`` does.
 
     Haskell ref: ``Cardano.Crypto.KES.Class.verifyKES`` (Class.hs:181-189) and
-        ``verifySignedKES`` (Class.hs:576-584); ``SumKES`` (Sum.hs:190-196),
-        ``SingleKES`` (Single.hs:104-106).
+        ``verifySignedKES`` (Class.hs:576-584); ``verifyKES`` of ``SumKES`` (Sum.hs:190-196)
+        and ``verifyKES`` of ``SingleKES`` (Single.hs:104-106).
 
     At each level the embedded ``(vk_0, vk_1)`` must hash to the expected key; the
     walk goes left for ``t < T`` and right with ``t - T`` otherwise, and the leaf
@@ -320,8 +322,8 @@ def verify_kes(vk: bytes, depth: int, period: int, msg: bytes, sig: bytes) -> st
     ``2^depth`` walks the right spine, as in Haskell (``SingleKES`` only
     asserts ``t == 0``).
 
-    Haskell: ``verifyKES`` of ``SumKES`` (Sum.hs:190-196) and ``SingleKES``
-    (Single.hs:104-106); ``verifySignedKES`` (Class.hs:576-584) is the same
+    Haskell: ``verifyKES`` of ``SumKES`` (Sum.hs:190-196) and ``verifyKES`` of
+    ``SingleKES`` (Single.hs:104-106); ``verifySignedKES`` (Class.hs:576-584) is the same
     call on the ``SignedKES`` wrapper.
 
     Raises:
@@ -366,8 +368,9 @@ def kes_update(sk: KesSecretKey, current_period: int) -> KesSecretKey | None:
 
     Returns ``None`` once the key is exhausted.
 
-    Haskell ref: ``Cardano.Crypto.KES.Class.updateKES`` (Class.hs:233-241);
-        ``SumKES`` ``updateKESWith`` (Sum.hs:223-241), ``SingleKES`` (Single.hs:128):
+    Haskell ref: ``Cardano.Crypto.KES.Class.updateKES`` (Class.hs:329-337);
+        ``SumKES`` ``updateKESWith`` (Sum.hs:223-241), ``SingleKES`` ``updateKESWith``
+        (Single.hs:128):
         inside a half the active key evolves; at the boundary the right half is
         generated from ``r_1`` and ``r_1`` is zeroed.
     """
@@ -413,6 +416,9 @@ def kes_verify_block_signature(
     This is the top-level function used during block validation to check
     the KES signature ``sigma`` in the OCERT rule:
         V^KES_{vk_hot}(serialised(bhb))_sigma^t
+
+    Haskell: ``verifySignedKES`` (Class.hs:576-584), as Praos's ``validateKESSignature``
+    calls it on the header body (vendor/ouroboros-consensus/ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:608-645).
 
     Args:
         kes_vk: 32-byte KES verification key (the hot key from the OCert).

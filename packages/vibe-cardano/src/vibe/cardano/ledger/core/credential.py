@@ -55,12 +55,12 @@ def script_hash_obj(h: bytes) -> Credential:
 
 
 def is_key_hash_obj(c: Credential) -> bool:
-    """Whether ``c`` is a ``KeyHashObj`` (a ``case`` on the constructor)."""
+    """Whether ``c`` is a ``KeyHashObj`` (a ``case`` on the constructor, Credential.hs:98-100)."""
     return c._CODE == KEY_HASH_TAG
 
 
 def is_script_hash_obj(c: Credential) -> bool:
-    """Whether ``c`` is a ``ScriptHashObj`` (a ``case`` on the constructor)."""
+    """Whether ``c`` is a ``ScriptHashObj`` (a ``case`` on the constructor, Credential.hs:98-99)."""
     return c._CODE == SCRIPT_HASH_TAG
 
 
@@ -91,7 +91,7 @@ def cred_ord(c: Credential) -> tuple[int, bytes]:
     """Haskell's derived ``Ord (Credential kr)`` as a sort key.
 
     Every ``ScriptHashObj`` before every ``KeyHashObj``, then the hash bytes
-    (Credential.hs:98-101). The ``MemPack`` tag (Credential.hs:107-116) is the same
+    (Credential.hs:98-101). The ``MemPack`` tag (Credential.hs:105-117) is the same
     rank. ``Credential``'s own ``<`` gives the same order.
     """
     return (1 - c._CODE, c._raw)

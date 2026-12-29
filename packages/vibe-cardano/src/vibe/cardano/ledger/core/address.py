@@ -142,9 +142,10 @@ def bootstrap_address_attrs_size(addr: BootstrapAddress) -> int:
     """The derivation path's payload length plus the unknown attributes' lengths.
 
     ``maybe 0 payloadLen derivationPath + Byron.unknownAttributesLength attrs`` (A:334-340):
-    attribute 1's value is the CBOR of the ``HDAddressPayload`` bytes (``decodeFull``,
-    Byron AddrAttributes.hs:135-138), attribute 2 the network magic, and every other
-    key is an unparsed field counted by its value's byte length (Byron Attributes.hs:140-142).
+    attribute 1's value is the CBOR of the ``HDAddressPayload`` bytes (``decodeFull`` in the
+    decoder's local ``go``, Byron AddrAttributes.hs:135-138), attribute 2 the network
+    magic, and every other key is an unparsed field counted by its value's byte length
+    (``unknownAttributesLength``, Byron Attributes.hs:140-142).
     """
     from vibe.cardano.binary.decoder import VersionedDecoder
     from vibe.cardano.binary.decoding import Version
@@ -193,7 +194,13 @@ def bootstrap_address_ord(addr: BootstrapAddress) -> tuple[Any, ...]:
 
 
 def is_bootstrap_addr_bytes(raw: bytes) -> bool:
-    """Whether address bytes are a Byron address (header nibble 8, ``AddrBootstrap``, A:589-594)."""
+    """Whether address bytes are a Byron address (``AddrBootstrap``).
+
+    Haskell: ``isBootstrapCompactAddr`` tests the header's bit 7 (A:972-973). The bytes are
+    an accepted address's, and every accepted header with bit 7 set has nibble 8
+    (``decodeAddrStateLenientT`` rejects the others, A:655-665), so the nibble test here
+    is the same predicate.
+    """
     return raw[0] >> 4 == 8
 
 

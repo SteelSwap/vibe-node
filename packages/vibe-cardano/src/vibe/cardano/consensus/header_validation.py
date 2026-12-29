@@ -505,12 +505,19 @@ class BlockSupportsProtocol[ValidateView](Protocol):
 
     @classmethod
     def block_protocol(cls) -> ConsensusProtocol[Any, Any, Any, Any, Any, Any, Any]:
-        """The ``ConsensusProtocol (BlockProtocol blk)`` instance (SP:25-30)."""
+        """The ``ConsensusProtocol (BlockProtocol blk)`` instance.
+
+        Haskell: a superclass constraint of ``class BlockSupportsProtocol`` (SP:16-25).
+        """
         ...
 
     @classmethod
     def protocol_validation_err(cls) -> type[Exception]:
-        """The exception class of ``ValidationErr (BlockProtocol blk)`` (SP:25-30)."""
+        """The exception class of ``ValidationErr (BlockProtocol blk)``.
+
+        Haskell: ``BlockSupportsProtocol`` requires ``ConsensusProtocol (BlockProtocol blk)``
+        (SP:16-25), whose ``ValidationErr`` this is.
+        """
         ...
 
     def validate_view(self, block_cfg: object) -> ValidateView:

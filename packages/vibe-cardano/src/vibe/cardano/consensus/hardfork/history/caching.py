@@ -50,7 +50,7 @@ class RunWithCachedSummary:
 
         Raises :class:`PastHorizonException` if the fresh summary cannot answer
         either. The fresh summary is kept even then, as Haskell writes the
-        ``TVar`` before rerunning (Caching.hs:49-58).
+        ``TVar`` before rerunning (``runWithCachedSummary``'s ``go``, Caching.hs:47-58).
         """
         try:
             return run_query(qry, self._summary)
