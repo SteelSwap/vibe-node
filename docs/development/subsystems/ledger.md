@@ -2282,6 +2282,57 @@ the quiet re-run's I/O figures (the gate passes with a reap; items 34 and 35) do
 hold on this disk.** This is a verdict-level finding for the owner of M7.4.4: it is
 recorded here and not fixed.
 
+*The parts re-run* (M7.4.4, VNODE-602, 2026-12-29;
+`benchmarks/state_store/linux/parts_remeasure.sh` and `parts.py`,
+`linux_quiet_rerun_parts_{gate_reap_sync,gate_reap_nosync,maint_sync,maint_nosync}.json`).
+The two failing series, the gate with a reap pending and maint, ran again on the same
+disk, probes, code and stores, with timers on the store's own functions. This time the
+host had to be quiet before each run: a 1-minute host load of 1.0 or less (2,747 s of
+waits in all; each run started at host load 0.81-1.05). Each case ran after `sync(2)`,
+and the 5.2 M cases also ran without it.
+
+* *The gate with a reap pending passed in all six run-cases.* N = 1 gave p50 0.50-0.52 s,
+  p99 0.99-1.11 s and max 1.53-1.79 s. N = 10 gave p99 and max 1.01-1.59 s. The gate
+  allows 2 s at p99 and 20 s at max. With or without the `sync` the result was the same.
+  The earlier failures (p99 2.0-24.1 s) ran at host load 1.3-4.0. So on this disk the
+  gate tracks the host's other load, not the reap alone.
+* *The reap is most of a tip flush.* Over the gate's 1,053 timed flushes, `_reap`
+  took 75-77 % of flush time. Each reap deleted 250,000 rows in 0.37-0.40 s on average and at most 1.6 s. Collecting
+  the groups took nothing measurable. The rest (map writes and the commit's
+  `fdatasync`) took about 0.12 s a flush.
+* *Around a WAL fold, the tip flush's commit stalls, not its reap.*
+  * `maintain()` took 1.3-9.8 s, almost all of it in its first `PASSIVE` checkpoint
+    (1.0-9.5 s).
+  * In the concurrent step, one `maintain()` call's checkpoint took up to 14.4 s,
+    and the tip flushes during the fold took up to 4.8, 7.7, 9.1 and 20.05 s. Their reap took 0.07 s; the rest is the commit waiting for the device
+    the checkpoint is writing to.
+  * The first drain flushes after a fold took 14-33 s, nearly all in `_reap` (13.9-32.8 s
+    for 250,000 rows): the reap reads pages the fold has just dropped.
+  * No run gave an error. Every fold completed.
+
+*Where Haskell does this work.* Haskell's LedgerDB V2 keeps the equivalent work off the
+path that adds blocks:
+* `launchBgTasks` forks `ledgerDbTaskWatcher` as its own linked thread
+  (`ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Background.hs:107-115`).
+* That thread runs `tryTakeSnapshot` and `garbageCollect` when the immutable tip moves
+  (`Background.hs:321-342`).
+* Its `implGarbageCollect` drops old states from the in-memory `LedgerSeq` and closes
+  their handles (`Storage/LedgerDB/V2.hs:348-355`).
+* The snapshot itself is written by `snapshotRunner` (`Background.hs:128-130`).
+
+Ours runs inside each flush's transaction: `StateStore.flush` calls
+`self._reap(REAP_ROWS)` before the commit (`ledger/state_store/store.py:1607`,
+`_reap` at 1841). Today no node code calls the SQLite backend's commit; only the test
+harnesses do. So whether this commit would sit on block adoption is for the store's
+wiring to decide.
+
+**Follow-up, for the owner of M7.4.4:** move the reap out of the flush into a
+background linked thread, as Haskell's `ledgerDbTaskWatcher` does, so that a tip
+commit pays only its map writes and `fdatasync`. Keep the fold off any thread that
+must commit a tip. The gate figures above say the reap is three quarters of a tip
+flush, and the fold figures say a commit that shares the device with a fold can wait
+20 s.
+
 *1. The commit gate* (`commit_gate_review.py ... driver`, `linux_quiet_rerun_gate.json` and
 `_gate_reap.json`). The `run_maintenance` loop ran in a `ResourceRegistry` linked thread
 (`fork_linked_thread`), as S6 will wire it. Mainnet-like blocks, every flush
