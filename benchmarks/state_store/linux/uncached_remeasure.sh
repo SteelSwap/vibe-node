@@ -46,13 +46,23 @@ work="$out/work"
 mkdir -p "$work"
 harness_rev=082dd7497dc44c114408d9fabd6c322ec68ef38f
 code_rev=952571da5e2726a8e14cce7c51af5b0848c46f4c
-fetch() {  # $1: commit, $2: directory
-    rm -rf "$2"
-    mkdir -p "$2"
-    curl -sfL "https://codeload.github.com/SteelSwap/vibe-node/tar.gz/$1" | tar -xz -C "$2" --strip-components=1
+fetch() {  # $1: owner/repo, $2: commit, $3: directory
+    rm -rf "$3"
+    mkdir -p "$3"
+    curl -sfL "https://codeload.github.com/$1/tar.gz/$2" | tar -xz -C "$3" --strip-components=1
 }
-fetch "$harness_rev" "$work/harness"
-fetch "$code_rev" "$work/code"
+fetch SteelSwap/vibe-node "$harness_rev" "$work/harness"
+fetch SteelSwap/vibe-node "$code_rev" "$work/code"
+# The store generator imports a helper of test_ledger_state_golden.py, whose module
+# refuses to load without these two submodules (their goldens): both trees, at the
+# commits 082dd749 records (952571da records the same).
+fetch IntersectMBO/cardano-ledger 8af7a3a915a28ddfb091948dadc90b5609376a07 "$work/harness/vendor/cardano-ledger"
+fetch IntersectMBO/ouroboros-consensus 88ae3dbc203891130b77247d9efd0f5606da1533 \
+    "$work/harness/vendor/ouroboros-consensus"
+for sub in cardano-ledger ouroboros-consensus; do
+    rm -rf "$work/code/vendor/$sub"
+    cp -a "$work/harness/vendor/$sub" "$work/code/vendor/$sub"
+done
 h="$work/harness"
 q="$h/benchmarks/state_store/linux/quiet_rerun.py"
 code="${code_rev:0:8} (head of #208), probes of ${harness_rev:0:8}; shipped by ${VIBE_DEVNET_REVISION:-unknown}"
