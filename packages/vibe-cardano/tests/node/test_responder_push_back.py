@@ -3,15 +3,16 @@
 Haskell (ouroboros-network f4bf3dd0): the inbound governor runs each
 responder with ``runResponder`` (framework
 ``Ouroboros/Network/InboundGovernor.hs:793-827``), ``runMiniProtocol`` on the
-connection's mux, whose ``miniProtocolJob`` runs in the mux's job pool
-(network-mux ``Network/Mux.hs:280-290, 321-396``). The responder returns
+connection's mux (``network-mux/src/Network/Mux.hs:1048-1060``), whose
+``miniProtocolJob`` (Mux.hs:321-396) runs in the job pool that ``run`` closes
+when the mux ends (Mux.hs:244-290). The responder returns
 ``runPeerWithLimits``'s ``(a, Maybe trailing)``
 (``Ouroboros/Network/Driver/Limits.hs:400-425``); at a clean end the job
 pushes ``trailing`` back to the front of the ingress queue
-(``pushBackIngressQueue``, Mux.hs:390-393) and the governor restarts the
-responder on ``Right ()`` (InboundGovernor.hs:466-470), so the restarted run
-reads those bytes first. A run that throws fails the mux
-(``MiniProtocolException``, Mux.hs:614-621).
+(``pushBackIngressQueue``, ``Network/Mux/Types.hs:400-405``). On ``Right ()``
+the governor starts the responder again with ``runResponder``
+(InboundGovernor.hs:793-827), so the restarted run reads those bytes first. A run that throws fails the mux
+(``JobResult``'s ``MiniProtocolException``, Mux.hs:830-838).
 
 Peer sharing's ``82 02 00``: ``codecPeerSharing.decodeMsg`` reads
 ``MsgDone`` from ``82 02`` whatever list length was declared
@@ -174,7 +175,7 @@ async def test_keep_alive_ping_after_done_in_one_sdu_is_answered() -> None:
 
 
 async def test_closing_the_mux_cancels_the_responder_runs() -> None:
-    """The mux owns the runs: ``closeJobPool`` cancels a run mid-protocol (Mux.hs:280-290)."""
+    """The mux owns the runs: ``closeJobPool`` cancels a run mid-protocol (``Control/Concurrent/JobPool.hs:105-115``)."""
     bearer, mux, resp, failed, tasks, extra = await _connection()
     try:
         bearer.inject(KA, cbor2.dumps([0, 1]))

@@ -130,7 +130,7 @@ async def test_clean_end_pushes_the_remainder_back_and_the_next_run_starts_on_it
 
 
 async def test_eager_direction_ending_with_a_remainder_is_unexpected_ingress() -> None:
-    """``StartEagerly``: unread bytes at the end are ``UnexpectedIngress`` (Mux.hs:374-380)."""
+    """``miniProtocolJob`` (Mux.hs:321-396): an eager direction's unread bytes at the end are ``UnexpectedIngress``."""
     bearer = RecordingBearer()
     mux = Multiplexer(bearer, is_initiator=True)
     ch = mux.add_protocol(2, start_mode=StartMode.EAGERLY)
