@@ -105,17 +105,13 @@ async def _connection() -> tuple[_Bearer, Multiplexer, dict[int, Any], asyncio.E
     stop = asyncio.Event()
     failed = asyncio.Event()
 
-    class _Peers:
-        def get_peers(self, amount: int) -> list:
-            return []
-
+    # No peer_sharing_api: the server answers from an empty public state.
     tasks = await launch_responder_bundle(
         resp,
         None,
         None,
         stop,
         peer_info="t",
-        peer_registry=_Peers(),
         peer_sharing=True,
         failed=failed,
     )

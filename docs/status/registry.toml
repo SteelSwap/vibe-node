@@ -1190,6 +1190,14 @@ findings = ["NET-16", "LIVE-5"]
 labels = []
 
 [[module]]
+id = "m7.7.5f"
+slug = "known-peers"
+session = "S7"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.7.6"
 slug = "txsubmission-inbound"
 session = "S7"
