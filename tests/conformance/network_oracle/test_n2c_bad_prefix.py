@@ -196,7 +196,7 @@ def test_run_preflight_exits_3_without_a_node(tmp_path: Path) -> None:
 _FAKE_DOCKER = r"""#!/bin/sh
 case "$1 $2" in
   "image inspect") [ -n "$FAKE_NO_IMAGE" ] && exit 1; exit 0 ;;
-  "compose ps") echo "$COMPOSE_FILE|$COMPOSE_PROJECT_NAME" >"$FAKE_DIR/compose_env"
+  "compose ps") echo "$COMPOSE_FILE|$COMPOSE_PROJECT_NAME|$COMPOSE_PROFILES" >"$FAKE_DIR/compose_env"
                 [ -n "$FAKE_NOT_RUNNING" ] || echo c0ffee; exit 0 ;;
   "compose logs") echo "fake log"; exit 0 ;;
 esac
@@ -277,12 +277,13 @@ def test_driver_defaults_the_devnet_compose_file(driver, tmp_path: Path) -> None
     rc, _s = driver()
     assert rc == 0
     [seen] = [p.read_text().strip() for p in tmp_path.glob("log*/compose_env")]
-    assert seen == f"{_ROOT}/infra/devnet/docker-compose.yml|p"
+    # vibe-relay's compose profile is on, since the runner exports no profiles.
+    assert seen == f"{_ROOT}/infra/devnet/docker-compose.yml|p|vibe-relay"
     rc, _s = driver(COMPOSE_FILE="a.yml:b.yml", COMPOSE_PROJECT_NAME="vibe-devnet-x")
     assert rc == 0
     assert {p.read_text().strip() for p in tmp_path.glob("log*/compose_env")} == {
         seen,
-        "a.yml:b.yml|vibe-devnet-x",
+        "a.yml:b.yml|vibe-devnet-x|vibe-relay",
     }
 
 
