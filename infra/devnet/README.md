@@ -1147,9 +1147,12 @@ so it is inside the 30 s proven-fork bar; the
 partition was proven divergence (322 rounds, 3 of them `same_slot`); stopping
 vibe failed every round as `unreachable`; the freeze tripped the watchdog.
 `short-fork/control` read `NOT ok`: its 24 slot battles each settled within
-one round, so no round saw them, and each is listed in `forks`; whether that
-meets the card's "a short fork ... reported as divergence" is Elder's ruling,
-still open. `tests/conformance/tipmon/test_tipmon_acceptance.py` replays the
+one round, so no round saw them, and each is listed in `forks`. Elder ruled
+on 2026-12-28 that this meets the card's "a short fork ... reported as
+divergence" (the gap, that no deeper-fork scenario was run, is in
+`docs/specs/gap-analysis.md`, "the tip monitor's short fork"), so
+`short-fork/control: NOT ok` in a control run is expected.
+`tests/conformance/tipmon/test_tipmon_acceptance.py` replays the
 frozen rounds to the committed summaries and runs the control check on
 mutants of them (a seen fork passes under 30 s and fails over it, an unproven
 one fails). The control's `ok` judges the Haskell pair only; vibe's
