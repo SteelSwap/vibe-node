@@ -130,9 +130,12 @@ RICH = [
 
 
 def _haskell_gov_bytes(raw: bytes) -> bytes:
-    """The gov state's bytes in Haskell's ``NewEpochState`` (the plain decode keeps them)."""
-    nes = nes_codec.decode_new_epoch_state(raw, CONWAY)
-    return _gov(nes).raw
+    """The gov state's bytes in Haskell's ``NewEpochState``, sliced from the file (no
+    decoder of ours involved: the plain decode types the gov state at load, M7.4.3b).
+    """
+    from vibe.tools.oracle.gov_vectors import gov_state_slice
+
+    return gov_state_slice(raw)
 
 
 def _gov(nes: Any) -> Any:

@@ -248,7 +248,7 @@ def _sink(target: asyncio.Queue) -> _DecodingBlockSink:
 
 
 def _inner(wire: bytes) -> bytes:
-    """What the block-fetch codec leaves of a ``MsgBlock``: the bytes inside tag 24."""
+    """The bytes inside a ``MsgBlock``'s tag-24 item (the disk envelope)."""
     return cbor2.loads(wire).value
 
 
@@ -257,8 +257,9 @@ async def test_a_haskell_block_passes_the_sink() -> None:
     _goldens()
     PeerManager(NodeConfig(network_magic=MAGIC, pool_keys=None))  # registers the decoders
     target: asyncio.Queue = asyncio.Queue()
-    inner = _inner(N2N_BLOCK_CONWAY.read_bytes())
-    await _sink(target).put(inner)
+    wire = N2N_BLOCK_CONWAY.read_bytes()
+    inner = _inner(wire)
+    await _sink(target).put(wire)  # the MsgBlock's item, tag24(bytes), as the receiver queues it
     fetched = target.get_nowait()
     assert isinstance(fetched, _FetchedBlock)
     assert isinstance(fetched.block, HardForkBlock)
@@ -266,22 +267,51 @@ async def test_a_haskell_block_passes_the_sink() -> None:
     assert encode_disk_block(fetched.block.envelope) == inner  # the bytes inside tag 24
 
 
+def _tag24(inner: bytes) -> bytes:
+    return cbor2.dumps(cbor2.CBORTag(24, inner))
+
+
 @pytest.mark.parametrize(
-    "inner",
+    "wire",
     [
-        b"\xff",  # not CBOR
-        cbor2.dumps([7, [1, 2]]),  # a Conway "block" [1, 2]
-        cbor2.dumps([9, []]),  # unknown block tag 9
-        cbor2.dumps([7, [1, 2]]) + b"\x00",  # trailing bytes
+        _tag24(b"\xff"),  # not CBOR inside
+        _tag24(cbor2.dumps([7, [1, 2]])),  # a Conway "block" [1, 2]
+        _tag24(cbor2.dumps([9, []])),  # unknown block tag 9
+        _tag24(cbor2.dumps([7, [1, 2]]) + b"\x00"),  # trailing bytes inside tag 24
+        cbor2.dumps([7, [1, 2]]),  # no tag 24: unwrapCBORinCBOR wants one
     ],
-    ids=["not-cbor", "not-a-block", "unknown-tag", "trailing"],
+    ids=["not-cbor", "not-a-block", "unknown-tag", "trailing", "no-tag-24"],
 )
-async def test_the_sink_raises_decoder_failure(inner: bytes) -> None:
+async def test_the_sink_raises_decoder_failure(wire: bytes) -> None:
     PeerManager(NodeConfig(network_magic=MAGIC, pool_keys=None))
     target: asyncio.Queue = asyncio.Queue()
     with pytest.raises(DecoderFailure):
-        await _sink(target).put(inner)
+        await _sink(target).put(wire)
     assert target.empty()
+
+
+async def test_a_haskell_block_off_the_wire_reaches_the_block_queue(connect) -> None:
+    """The receiver and the sink together: ``[4, tag24(block)]`` as a Haskell
+    server sends it decodes on the connection and is queued, and the
+    connection stays up. (M7.8.9's live check: the receiver queued the tag-24
+    item while the sink read it as the bytes inside, so no block decoded.)
+    """
+    _goldens()
+    wire = N2N_BLOCK_CONWAY.read_bytes()
+
+    async def _good_block(bf: MiniProtocolChannel) -> None:
+        await bf.send(encode_start_batch())
+        await bf.send(b"\x82\x04" + wire)
+        await bf.send(encode_batch_done())
+
+    pm, peer, remote = await connect(_good_block)
+    await pm._shared_range_queue.put(RANGE)
+    async with asyncio.timeout(5):
+        fetched = await pm._shared_block_queue.get()
+    assert isinstance(fetched.block, HardForkBlock)
+    assert fetched.block.era_index == CardanoEra.CONWAY
+    assert encode_disk_block(fetched.block.envelope) == _inner(wire)
+    assert not peer.failed.is_set()
 
 
 async def test_a_byron_block_reaches_the_chain_db_path(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -301,7 +331,7 @@ async def test_a_byron_block_reaches_the_chain_db_path(monkeypatch: pytest.Monke
     bs.register_byron_codecs(bs.ByronCodecConfig(100))  # the goldens' kEpochSlots
     target: asyncio.Queue = asyncio.Queue()
     wire = (_GOLDEN / "CardanoNodeToNodeVersion2" / "Block_Byron_regular").read_bytes()
-    await _sink(target).put(_inner(wire))
+    await _sink(target).put(wire)
     assert target.get_nowait().block.era_index == CardanoEra.BYRON
 
 
@@ -321,12 +351,12 @@ async def test_the_producer_inline_processor_stores_what_was_fetched_even_when_c
     monkeypatch.setattr(PeerManager, "_process_block_inline", _record)
     queue: asyncio.Queue = asyncio.Queue()
     sink = _sink(queue)
-    inner = _inner(N2N_BLOCK_CONWAY.read_bytes())
+    wire = N2N_BLOCK_CONWAY.read_bytes()
     task = asyncio.create_task(pm._inline_block_processor(queue, asyncio.Event()))
-    await sink.put(inner)
+    await sink.put(wire)
     await asyncio.sleep(0.05)
-    await sink.put(inner)
-    await sink.put(inner)
+    await sink.put(wire)
+    await sink.put(wire)
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     assert len(stored) == 3
