@@ -2276,9 +2276,53 @@ The setup:
 * *The storage* (`linux_quiet_rerun_io.json`). After the container's page drop, a random
   4 KiB read of the store took 18 µs at p50 and 147-172 µs at p99. A 4 KiB `fdatasync`
   took 0.1 ms at p50. The cold-read figures (18 µs p50) were served from a cache below
-  the container, not from the device, so they hold for this storage only; re-measure on
-  an uncached disk (VNODE-602). The CPU-bound boundary does not depend on this. The
-  I/O-bound paths do: the commit gate and the WAL folds.
+  the container, not from the device, so they hold for this storage only. The
+  CPU-bound boundary does not depend on this. The I/O-bound paths do: the commit gate
+  and the WAL folds. They were re-measured on an uncached disk (VNODE-602, below), and
+  there they are several to tens of times slower, and the gate fails with a reap pending.
+
+*The uncached-disk re-measure* (M7.4.4, VNODE-602, 2026-12-29;
+`benchmarks/state_store/linux/uncached_remeasure.sh`,
+`linux_quiet_rerun_uncached_*.json`). The same two trees (the probes of 082dd749, the
+node's packages of 952571da) and the same `quiet_rerun.py` series ran again on the
+devnet host, whose containers use the host's own kernel and disk, so a dropped page is
+read from the device. The stores were regenerated the same way (8,720 and 9,354 MiB).
+The quiet rule held (no `pytest -n`, host load at most 4; 345 s of waits in all).
+Host load was 1.3-4.0 and container load 1.3-4.9.
+
+* *The storage* (`linux_quiet_rerun_uncached_io.json`, 20,000 reads × 3 per store,
+  before and after the series). A random 4 KiB read of a dropped store took 96-99 µs at
+  p50 (it was 18 µs), 108-176 µs at p99, and up to 3.2 ms at most. A 4 KiB `fdatasync`
+  took 2.4-3.3 ms at p50 (it was 0.1 ms), 5.7-20 ms at p99, and up to 91 ms at most.
+* *The commit gate, no reap* (`_uncached_gate.json`, 900 / 90 flushes per case): it
+  passed in 20 of the 24 run-cases, with p99 0.09-0.83 s. It failed in four.
+  Three were cold N = 1 runs, with p99 5.82, 4.75 and 3.35 s and max 8.05, 6.67 and
+  4.18 s. The fourth was a warm N = 10 run at 5.2 M, where 2 of the 30 flushes took
+  19.9 s (p99 19.87 s, just under the 20 s max). The p50 rose from 0.005-0.017 s to
+  0.028-0.042 s at N = 1, and from 0.10-0.20 s to 0.26-0.42 s at N = 10. Anon stayed at
+  109-117 MiB.
+* *The commit gate with a reap pending* (`_uncached_gate_reap.json`): it **failed in
+  every run**. The p50 was 0.65-0.78 s at N = 1 (it was 0.15 s) and 0.75-1.12 s at
+  N = 10 (it was 0.29-0.33 s). The p99 was 2.5-24.1 s at N = 1 and 2.0-21.2 s at
+  N = 10. The max was 8.6-38.7 s at N = 1 and 2.0-21.2 s at N = 10. The gate allows
+  2 s at p99 and 20 s at max.
+* *The WAL folds* (`_uncached_maint.json`, one sequential and one concurrent repetition
+  per run; the quiet re-run had two sequential, so the first is compared):
+  * The boundary's build and flush took 7.1-36.2 s; it was 1.6-3.6 s.
+  * `maintain()` took 2.4-48.5 s; it was 0.31-0.66 s.
+  * The tip flushes around it took 0.22-2.38 s; they were 0.08-0.36 s.
+  * In the concurrent step, the fold took 6.1-20.9 s, with 11 tip flushes during it
+    at p50 0.28-1.60 s and max 0.89-6.02 s (no errors). WAL growth was 260-262 MiB;
+    it was 22-69 MiB.
+
+Every run of every series exited 0, and the reaps and folds were complete. Only the
+time changed. The run did not show why the slow outliers happen. They come in a
+minority of runs (in the gate without a reap, mostly cold runs that started at a host
+load of 2.8-4.0), and a 4 KiB `fdatasync` here costs 24 to 33 times what it did, which
+alone moves every synchronous flush. **The recommendations below that rest on
+the quiet re-run's I/O figures (the gate passes with a reap; items 34 and 35) do not
+hold on this disk.** This is a verdict-level finding for the owner of M7.4.4: it is
+recorded here and not fixed.
 
 *1. The commit gate* (`commit_gate_review.py ... driver`, `linux_quiet_rerun_gate.json` and
 `_gate_reap.json`). The `run_maintenance` loop ran in a `ResourceRegistry` linked thread
@@ -2410,8 +2454,9 @@ What the numbers imply. These are recommendations for Elder Millenial, not decis
   2.6 M and 0.95-1.24 s at 5.2 M, once per boundary that a scan pinned. With a driver it
   is 0.07-0.10 s. Both pass the gate, and the no-driver path releases the backlog's page
   cache sooner. Recommendation: the tip-path fold is acceptable until S6 wires the
-  loop, so the wiring is not a precondition for merging. Re-measure on an uncached disk
-  before the claim. *Follow-up 5* makes the API S6 wires stable and safe under the
+  loop, so the wiring is not a precondition for merging. On an uncached disk
+  (VNODE-602, above) the gate fails with a reap pending, and the folds take 2.4-48.5 s,
+  so this recommendation holds for cached storage only. *Follow-up 5* makes the API S6 wires stable and safe under the
   registry's cancellation (below).
 * **35.** A tip flush appends 22.3-24.2 MiB of WAL on the 44 M store, the same as on the
   1 M store, and a working step grows the WAL 22-69 MiB (at most 27% of the bound).
