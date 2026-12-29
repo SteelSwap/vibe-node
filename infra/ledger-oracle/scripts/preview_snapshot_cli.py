@@ -230,9 +230,13 @@ def main() -> int:
     cfg = out / "cfg"
     shutil.rmtree(cfg, ignore_errors=True)
     shutil.copytree(a.config, cfg)
+    # No peers at all: "bootstrapPeers": null is DontUseBootstrapPeers, which needs
+    # no trustable local root (isValidTrustedPeerConfiguration, cardano-diffusion
+    # Cardano/Network/Diffusion/Topology.hs:19-43; an empty list is UseBootstrapPeers []
+    # and is refused at start), and a negative useLedgerAfterSlot is DontUseLedgerPeers.
     (cfg / "topology.json").write_text(
         json.dumps(
-            {"bootstrapPeers": [], "localRoots": [], "publicRoots": [], "useLedgerAfterSlot": -1}
+            {"bootstrapPeers": None, "localRoots": [], "publicRoots": [], "useLedgerAfterSlot": -1}
         )
     )
     log = (out / "node.log").open("wb")
