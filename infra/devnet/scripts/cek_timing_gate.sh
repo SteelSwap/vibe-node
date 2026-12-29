@@ -58,7 +58,7 @@ trap cleanup EXIT
 
 "${C[@]}" build devnet-init
 "${C[@]}" --profile vibe build vibe-node
-"${C[@]}" run --rm devnet-init
+"${C[@]}" run --rm -T devnet-init  # -T as hardfork_pv11.sh: without it the first run stopped, "the input device is not a TTY"
 # Run the images by ID, so the results belong to the images named here.
 image_id="$(docker image inspect --format '{{.Id}}' "$IMAGE")"
 echo "cek_timing_gate: image $IMAGE id $image_id"
