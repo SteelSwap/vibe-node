@@ -322,7 +322,7 @@ def forge_loop(
         storage=None,
         checkpoints=None,
     )
-    leader_check = HardForkLeaderCheck(cfg.protocol)
+    hard_fork_leader_check = HardForkLeaderCheck(cfg.protocol)
 
     # mkPraosLeaderCredentials (cardano-node Protocol/Shelley.hs:271-288), read
     # and checked at start-up by read_leader_credentials; nothing is generated
@@ -521,7 +521,7 @@ def forge_loop(
                 top_level_config,
                 slot,
                 ticked,
-                protocol=leader_check,
+                protocol=hard_fork_leader_check,
             )
             if is_leader is None:
                 continue

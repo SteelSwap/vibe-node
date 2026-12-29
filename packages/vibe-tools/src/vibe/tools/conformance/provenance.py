@@ -232,9 +232,6 @@ NOT_EVIDENCE: Mapping[str, str] = {
         "recorded by record_legacy_cbor_baseline.py: vibe output, not Haskell; read by "
         "test_legacy_cbor.py"
     ),
-    _VC + "storage/chain_db/c2_cutover_manifest.toml": (
-        "the C2 cutover list (M7.6.9a), vibe-node's own; read by test_c2_cutover_manifest.py"
-    ),
     "tests/conformance/divergences/": (
         "the divergence registry, vibe-node's own list of known divergences; read by the "
         "divergences plugin"

@@ -291,12 +291,13 @@ reached, with the tests that only exercised them:
 `serialization/transaction.py`'s bytes-level `decode_block_body` and
 `decode_block_transactions` (the live body decode is
 `decode_block_body_from_array`, called by `node/peer_manager.py` and
-`sync/replay.py`), and in `legacy_cbor` the `canonical` argument of `dumps`
+`sync/replay.py`, the latter deleted at M7.6.9d), and in `legacy_cbor` the `canonical` argument of `dumps`
 (with its canonical map ordering) and the unused re-exports `CBORDecodeError`,
 `CBOREncodeError`, `CBORPreEncoded`, `CBORSimpleValue` and `undefined`.
 `serialization/block.py` lost nothing: every function in it is reached from
 `select_view_bridge.py`, `storage/chaindb.py`, `node/peer_manager.py`,
-`node/run.py` or `sync/mithril.py`. `test_forbidden_imports.py` keeps the
+`node/run.py` or `sync/mithril.py` (the first two deleted at the M7.6.9d
+ChainDB cutover). `test_forbidden_imports.py` keeps the
 deleted names out (`LEGACY_SERIALIZATION_DELETED`, also in `RETIRED_NAMES`,
 checked for imports and attribute use), and freezes the files that reach the
 three modules, by import in any spelling or a dotted-path string

@@ -25,14 +25,14 @@ the era-aware behaviour proven against the Koios oracle:
 2. **Stability window stays era-aware.** Conway (era_tag >= 7) uses
    ceil(4k/f); every earlier era uses ceil(3k/f).
 
-3. **Cache freshness guard (PERSIST_VERSION bump).** ``PraosState.load``
-   must auto-discard v3 caches.
+(The nonce cache file and its version guard were deleted at the M7.6.9d
+ChainDB cutover: the nonces are the ``ChainDepState`` of the LedgerDB's
+ledger state.)
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import math
 
@@ -40,7 +40,6 @@ import cbor2
 import pytest
 
 from vibe.cardano.consensus.praos_state import (
-    PraosState,
     _combine,
     genesis_praos_state,
 )
@@ -253,54 +252,6 @@ def test_header_without_vrf_output_aborts() -> None:
     with pytest.raises(RuntimeError, match="header decode failed at slot=2"):
         bootstrap(db)
     db.close_db()
-
-
-# ---------------------------------------------------------------------------
-# Test 4 — PERSIST_VERSION bump auto-discards stale v3 caches
-# ---------------------------------------------------------------------------
-
-
-def test_v3_cache_is_auto_discarded_after_version_bump(tmp_path) -> None:
-    """``PraosState.load`` returns ``None`` for any v3 cache so the boot
-    path falls through to the ImmutableDB bootstrap.
-    """
-    assert PraosState.PERSIST_VERSION >= 4, (
-        "PERSIST_VERSION must be >= 4 to invalidate pre-fix v3 caches"
-    )
-
-    cache_path = tmp_path / PraosState.PERSIST_FILENAME
-    cache_path.write_text(
-        json.dumps(
-            {
-                "version": 3,
-                "source": "computed",
-                "epoch_nonce": "11" * 32,
-                "evolving_nonce": "22" * 32,
-                "candidate_nonce": "33" * 32,
-                "lab_nonce": "44" * 32,
-                "last_epoch_block_nonce": "55" * 32,
-                "current_epoch": 100,
-                "epoch_length": EPOCH_LENGTH,
-                "security_param": SECURITY_PARAM,
-                "active_slot_coeff": ACTIVE_SLOT_COEFF,
-                "randomness_stabilisation_window": 129_600,
-            }
-        )
-    )
-    assert PraosState.load(cache_path) is None
-
-
-def test_current_version_cache_round_trips(tmp_path) -> None:
-    """A cache written by the current ``save()`` round-trips."""
-    state = genesis_praos_state(GENESIS_HASH, EPOCH_LENGTH, SECURITY_PARAM, ACTIVE_SLOT_COEFF)
-    cache_path = tmp_path / PraosState.PERSIST_FILENAME
-    state.save(cache_path)
-
-    loaded = PraosState.load(cache_path)
-    assert loaded is not None, "save() must produce a cache file that load() accepts"
-    assert loaded.epoch_nonce == state.epoch_nonce
-    assert loaded.evolving_nonce == state.evolving_nonce
-    assert loaded.candidate_nonce == state.candidate_nonce
 
 
 # ---------------------------------------------------------------------------

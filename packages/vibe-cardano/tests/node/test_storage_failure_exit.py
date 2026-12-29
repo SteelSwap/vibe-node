@@ -18,7 +18,9 @@ write: ``ENOTCONN`` raised by the file system, wrapped by ``HasFS`` as
 Haskell's ``rethrowFsError`` (fs-api ``System/FS/IO.hs:105-116``) wraps it.
 
 The ported runners are tested in ``storage/chain_db`` (``snapshotRunner``:
-test_snapshot_runner.py); the legacy snapshot loop and its fork in the
+test_snapshot_runner.py; the ``copyToImmutableDB`` failure reaching the registry
+owner: test_impl.py ``test_a_failing_background_thread_reaches_the_registry_owner``);
+the legacy ChainDB's copy, the legacy snapshot loop and its fork in the
 receive thread went with the legacy boot in M7.6.9d. The legacy block
 processors, which now only hand fetched blocks to the ported ChainDB, lost
 their catch-all in M7.6.9d step 2: any exception ends them, and so the node.
@@ -29,7 +31,6 @@ from __future__ import annotations
 import asyncio
 import errno
 import hashlib
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -45,19 +46,10 @@ from vibe.cardano.node.exit import ExitReason, is_storage_failure, to_exit_reaso
 from vibe.cardano.node.peer_manager import PeerManager, _FetchedBlock, _PeerConnection
 from vibe.cardano.node.recovery import exception_requires_recovery
 from vibe.cardano.storage.chain_db.api import ChainDbFailure, LgrDbFailure
-from vibe.cardano.storage.chaindb import ChainDB
 from vibe.cardano.storage.fs.api import FsError, FsErrorPath, FsErrorType, MountPoint, mk_fs_path
 from vibe.cardano.storage.fs.io import IoHasFS
 from vibe.cardano.storage.immutable_db import api as imm
-from vibe.cardano.storage.ledger import LedgerDB
 from vibe.cardano.storage.volatile_db import api as vol
-from vibe.cardano.testing.chain_blocks import (
-    add,
-    add_inline,
-    open_immutable_db,
-    open_volatile_db,
-    synth_block,
-)
 from vibe.core.resource_registry import ExceptionInLinkedThread
 
 from .test_node import _make_pool_keys
@@ -137,8 +129,8 @@ def _fs_kind(kind: FsErrorType) -> FsError:
         (vol.FileSystemError(_enotconn()), True),
         (imm.FileSystemError(_enotconn()), True),
         (imm.InvalidFileError("00001.chunk", "crc"), True),
-        # The legacy ChainDB's and LedgerDB's raw I/O: in Haskell every
-        # IOException is an FsError by the time it gets here (ioHasFS), and fatal.
+        # Raw I/O outside HasFS: in Haskell every IOException is an FsError by
+        # the time it gets here (ioHasFS), and fatal.
         (OSError(errno.EIO, "Input/output error"), True),
         (OSError(errno.ENOTCONN, "Transport endpoint is not connected"), True),
         (ValueError("bug"), False),
@@ -335,120 +327,6 @@ async def test_without_a_registry_the_processor_failure_stays_on_its_task() -> N
     task = pm._start_shared_block_processor(asyncio.Event())
     with pytest.raises(FsError):
         await asyncio.wait_for(task, 5)
-
-
-# ---------------------------------------------------------------------------
-# The copy to the ImmutableDB (stand-in for copyToImmutableDB)
-# ---------------------------------------------------------------------------
-
-K = 2
-
-
-def _chain_db(tmp_path: Path) -> tuple[ChainDB, Any]:
-    # The Haskell-format ImmutableDB the node runs (M7.2.7).
-    imm_db = open_immutable_db(tmp_path / "immutable", chunk_size=432_000)
-    vol_db = open_volatile_db(tmp_path / "volatile")
-    return ChainDB(imm_db, vol_db, LedgerDB(k=K), k=K), imm_db
-
-
-def _failing_append(error: BaseException) -> Any:
-    # The ported appendBlock is synchronous (ImmutableDB/Impl.hs:498-623).
-    def append_block(_blk: Any) -> None:
-        raise error
-
-    return append_block
-
-
-def _blocks(n: int) -> list[Any]:
-    blocks, prev = [], None
-    for i in range(n):
-        blk = synth_block(i + 1, i, prev, salt="fserror")
-        blocks.append(blk)
-        prev = blk.hash
-    return blocks
-
-
-@pytest.mark.parametrize(
-    ("error", "reason"),
-    [
-        # ENOTCONN is FsInvalidArgument, DatabaseCorruption (Exit.hs:140-144).
-        (imm.FileSystemError(fs_error=_enotconn()), ExitReason.DATABASE_CORRUPTION),
-        (
-            imm.FileSystemError(fs_error=_fs_error_from_os(errno.ENOSPC, "No space left")),
-            ExitReason.DISK_FULL,
-        ),
-    ],
-    ids=["fs-error", "fs-error-disk-full"],
-)
-def test_a_failed_chunk_append_fails_add_block_inline(
-    tmp_path: Path, error: BaseException, reason: ExitReason
-) -> None:
-    """Background.hs:196-202: the ``appendBlock`` failure is not caught. The
-    ported ImmutableDB wraps its I/O errors in ``FileSystemError`` (API.hs:396),
-    a storage failure whose exit reason is the ``FsError``'s (``toExitReason``,
-    cardano-node Exit.hs:96-139): not ``Other``, so the node writes no
-    ``clean`` marker and validates everything at the next start.
-
-    A raw ``OSError`` can no longer reach this path: the port wraps every
-    file-system call (the old ``raw-os-error`` case, which the legacy store
-    could raise, is dropped).
-    """
-    chain_db, imm_db = _chain_db(tmp_path)
-    imm_db.append_block = _failing_append(error)  # type: ignore[method-assign]
-    blocks = _blocks(K + 1)
-    for blk in blocks[:K]:
-        assert add_inline(chain_db, blk).adopted
-    # Block number K puts the tip k+1 past Origin: the first copy runs, and fails.
-    with pytest.raises(type(error)) as ei:
-        add_inline(chain_db, blocks[K])
-    assert ei.value is error
-    assert is_storage_failure(error)
-    assert to_exit_reason(error) is reason
-    assert to_exit_reason(error) is not ExitReason.OTHER
-    chain_db.close()
-
-
-def test_a_failed_chunk_append_reaches_the_add_block_caller(tmp_path: Path) -> None:
-    """Through the ChainSel runner the class survives: add_block re-raises ``entry.error``."""
-    err = _enotconn()
-    chain_db, imm_db = _chain_db(tmp_path)
-    imm_db.append_block = _failing_append(err)  # type: ignore[method-assign]
-    chain_db.start_chain_sel_runner()
-    try:
-        blocks = _blocks(K + 1)
-        for blk in blocks[:K]:
-            assert add(chain_db, blk).adopted
-        with pytest.raises(FsError) as ei:
-            add(chain_db, blocks[K])
-        assert ei.value is err
-    finally:
-        chain_db.stop_chain_sel_runner()
-        chain_db.close()
-
-
-def test_advance_immutable_lets_a_storage_failure_out(tmp_path: Path) -> None:
-    err = _enotconn()
-    chain_db, imm_db = _chain_db(tmp_path)
-    blocks = _blocks(K)
-    for blk in blocks:
-        assert add_inline(chain_db, blk).adopted
-    imm_db.append_block = _failing_append(err)  # type: ignore[method-assign]
-    with pytest.raises(FsError) as ei:
-        asyncio.run(chain_db.advance_immutable(blocks[-1].slot))
-    assert ei.value is err
-    chain_db.close()
-
-
-def test_the_copy_legacy_catch_all_still_skips_a_not_newer_append(tmp_path: Path) -> None:
-    """``AppendBlockNotNewerThanTipError`` keeps the debug skip (STOR-IV-1, M7.6.7)."""
-    chain_db, imm_db = _chain_db(tmp_path)
-    imm_db.append_block = _failing_append(  # type: ignore[method-assign]
-        imm.AppendBlockNotNewerThanTipError(new_block=RealPoint(1, b"\x01" * 32), tip=ORIGIN)
-    )
-    for blk in _blocks(K + 3):
-        assert add_inline(chain_db, blk).adopted
-    assert asyncio.run(chain_db.advance_immutable(1)) == 0
-    chain_db.close()
 
 
 # ---------------------------------------------------------------------------

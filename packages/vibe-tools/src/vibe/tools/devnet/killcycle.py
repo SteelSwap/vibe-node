@@ -16,7 +16,7 @@ sampler). It provides:
   same sleeps;
 * the parser of vibe-node's adoption trace (:func:`parse_event`), the lines
   the ChainDB logs with ``VIBE_TRACE_ADD_BLOCK=1``
-  (``vibe.cardano.storage.chaindb.render_add_block_event``, Haskell's
+  (``vibe.cardano.node.chain_db_trace.render_add_block_event``, Haskell's
   ``TraceAddBlockEvent`` ``AddedToCurrentChain`` / ``SwitchedToAFork``), and
   the replay of those events into the adopted blocks, the selected chain and
   the blocks known to have left it (:func:`replay`), which the checker

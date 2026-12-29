@@ -45,7 +45,6 @@ from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.network.block import Origin
 from vibe.cardano.node.chain_db_open import NodeStorageConfig, maybe_validate_all
 from vibe.cardano.storage.chain_db.args import default_args
-from vibe.cardano.storage.chaindb import ChainDB
 from vibe.cardano.storage.immutable_db.api import (
     BlockComponent,
     StreamFromExclusive,
@@ -56,9 +55,8 @@ from vibe.cardano.storage.immutable_db.api import (
 )
 from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info
 from vibe.cardano.storage.immutable_db.types import ValidationPolicy
-from vibe.cardano.storage.ledger import LedgerDB
 from vibe.cardano.sync.mithril import bootstrap_praos_nonce
-from vibe.cardano.testing.chain_blocks import add, open_volatile_db, synth_block
+from vibe.cardano.testing.chain_blocks import synth_block
 
 from .db_analyser import (
     compare,
@@ -314,9 +312,8 @@ PREVIEW_CONFIG = (
 
 
 def open_legacy_imm(imm_dir: Path, policy: ValidationPolicy) -> Any:
-    """The ImmutableDB with the legacy disk-block codec, which the legacy
-    ChainDB (and ``bootstrap_praos_nonce``) read; ``nodeCheckIntegrity`` through
-    the adapter.
+    """The ImmutableDB with the legacy disk-block codec ``bootstrap_praos_nonce``
+    reads; ``nodeCheckIntegrity`` through the adapter.
     """
     from vibe.cardano.storage.fs.api import MountPoint
     from vibe.cardano.storage.fs.io import io_has_fs
@@ -335,29 +332,40 @@ def open_legacy_imm(imm_dir: Path, policy: ValidationPolicy) -> Any:
     )
 
 
+#: The blocks ``node_appends`` adds on the fixture tip, and how many of them it
+#: copies: the ChainDB keeps the last k = 3 in the VolatileDB.
+APPENDED, COPIED = 10, 7
+
+
 async def node_appends(base: Path) -> Path:
-    """Chunks 00000-00001 opened in place; the legacy ChainDB (k = 3) adds 10
-    synthetic Conway blocks on the tip and copies 7 to the ImmutableDB
-    (``copyToImmutableDB`` → ``appendBlock``), starting chunk 00002. Returns
-    the database directory.
+    """Chunks 00000-00001 opened in place with the node's ImmutableDB
+    arguments; 10 synthetic Conway blocks after the tip, of which the first 7
+    (k = 3) are appended the way the ChainDB's ``copyToImmutableDB`` appends
+    them (``appendBlock`` of the block the VolatileDB holds, Background.hs:
+    184-224, ImmutableDB/Impl.hs:498-623), starting chunk 00002. Returns the
+    database directory.
+
+    The synthetic blocks are not ledger-valid, so they are appended directly
+    instead of through ``addBlockAsync`` (M7.6.9d: the pre-port ChainDB that
+    added them without validation is deleted); the files are what the
+    ImmutableDB writes either way.
     """
+    from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec
+
     db_dir = mithril_like_db(base, (0, 1))
-    imm = open_legacy_imm(db_dir / "immutable", ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK)
-    chain_db = ChainDB(imm, open_volatile_db(db_dir / "volatile"), LedgerDB(k=3), k=3)
-    assert await chain_db.initial_chain_selection() == 0
-    tip = imm.get_tip()
-    assert not isinstance(tip, Origin)
-    chain_db.set_immutable_tip(tip.slot_no, tip.hash, block_number=tip.block_no)
-    chain_db.start_chain_sel_runner()
+    imm = open_node_imm(db_dir / "immutable", ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK)
+    codec = HardForkVolatileCodec()
     try:
+        tip = imm.get_tip()
+        assert not isinstance(tip, Origin)
         prev, block_no = tip.hash, tip.block_no
-        for i in range(10):
+        for i in range(APPENDED):
             blk = synth_block(8641 + 20 * i, block_no + 1, prev, salt=i)
-            add(chain_db, blk)
+            if i < COPIED:
+                imm.append_block(codec.decode_disk(blk.raw))
             prev, block_no = blk.hash, block_no + 1
     finally:
-        chain_db.stop_chain_sel_runner()
-        chain_db.close()
+        imm.close_db()
     return db_dir
 
 

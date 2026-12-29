@@ -123,7 +123,7 @@ range.
 | 6.5 follower and iterator | `ChainDB.Impl.{Follower,Iterator}` | `chain_db/follower.py`, `chain_db/follower_impl.py`, `chain_db/iterator.py`, `chain_db/iterator_impl.py` |
 | 6.6 ChainSel | `ChainDB.Impl.ChainSel`, its parts of `.Types`, `.BlockCache`, `Block.SupportsDiffusionPipelining` | `chain_db/chain_sel.py`, `chain_db/chain_sel_types.py`, `chain_db/block_cache.py`, `consensus/block/supports_diffusion_pipelining.py` (6.6a, generic; not wired into the node) |
 | 6.7 open, background, query | `ChainDB.Impl`, `.Impl.Types`, `.Background`, `.Query`, `.Args` | `chain_db/types.py`, `args.py`, `background.py`, `query.py` (6.7a); `chain_db/impl.py` (6.7b) |
-| 6.9 cutover | `Node.openChainDB`, `ChainDB.Impl.openDB`; the disk codec of `HardForkBlock` (`Cardano/Node.hs:159-248`, `HardFork/Combinator/Serialisation/SerialiseDisk.hs:33-91`); `mkForDiffusionPipelining` | manifest and gates landed (6.9a, `chain_db/c2_cutover_manifest.toml`); the VolatileDB codec of the ported ChainDB's block, `volatile_db/hard_fork_codec.py`, and the acceptance sink over the ported ChainSel, `vibe.tools.conformance.blockdiff.ChainSelSink` (6.9b, neither wired into the node); the open path `node/chain_db_open.py`, the ImmutableDB codec `HardForkImmutableCodec`, `cdbChain` as a `vibe.core.stm` TVar and `chain_db/invalid_block_punishment.py` (6.9c, library; the sink runs on it); cutover pending: the running node uses the new ChainDB and the legacy `storage/{chaindb,ledger,ledger_seq,chain_follower}.py` are deleted |
+| 6.9 cutover | `Node.openChainDB`, `ChainDB.Impl.openDB`; the disk codec of `HardForkBlock` (`Cardano/Node.hs:159-248`, `HardFork/Combinator/Serialisation/SerialiseDisk.hs:33-91`); `mkForDiffusionPipelining` | manifest and gates landed (6.9a; the manifest's lists are inline in `chain_db/test_c2_cutover_manifest.py` since 6.9d); the VolatileDB codec of the ported ChainDB's block, `volatile_db/hard_fork_codec.py`, and the acceptance sink over the ported ChainSel, `vibe.tools.conformance.blockdiff.ChainSelSink` (6.9b, neither wired into the node); the open path `node/chain_db_open.py`, the ImmutableDB codec `HardForkImmutableCodec`, `cdbChain` as a `vibe.core.stm` TVar and `chain_db/invalid_block_punishment.py` (6.9c, library; the sink runs on it); ~~cutover pending~~ cutover done (6.9d): the running node uses the new ChainDB and the legacy `storage/{chaindb,ledger,ledger_seq,chain_follower}.py` are deleted |
 
 Until 6.9 the running node still uses the legacy `vibe.cardano.storage.chaindb`
 and `vibe.cardano.storage.ledger`; the contracts and the V2 core change no
@@ -880,8 +880,8 @@ flowchart TD
     class D,E,J built
 ```
 
-**The manifest.** `packages/vibe-cardano/tests/storage/chain_db/c2_cutover_manifest.toml`
-lists every legacy module, attribute, on-disk file name and boot symbol the cutover deletes.
+**The manifest.** (Deleted in M7.6.9d step 4 with its growth guard; the gates keep the
+names inline, see below.) `c2_cutover_manifest.toml`, next to the gate test, listed every legacy module, attribute, on-disk file name and boot symbol the cutover deletes.
 For each one it names the Haskell structure that replaces it, the vibe replacement, and,
 for each product user, the module that switches that user. The manifest is the source of
 the table below; if they disagree, the manifest wins. Every user is switched in the cutover
@@ -923,7 +923,9 @@ minimal swap there. 8.15 and 8.18 later delete what is left of `forge_loop.py` a
 | `.arrow` | file name | snapshots are ledger/<slot>[_suffix] directories named by the state's tip slot (implTakeSnapshot, Storage/LedgerDB/V2/InMemory.hs:190-227) | vibe.cardano.storage.ledger_db.snapshots.take_snapshot (6.4a) | `node.run` (m7.6.9); `oracle.chaos` (m7.6.9) |
 | `run.py` boot symbols: `_legacy_open_chain_db_and_ledger`, `_legacy_async_init`, `_legacy_replay_cred_stakes`, `_reconcile_praos_cache`, `_restore_selected_chain`, `_snapshot_loop`, `STALE_PRAOS_CACHE_SUFFIX` | definition | Node.runWith (ouroboros-consensus-diffusion Ouroboros/Consensus/Node.hs:467-540) -> openChainDB (Node.hs:850-883) -> ChainDB.openDB (Storage/ChainDB/Impl.hs:125-139); snapshots by ledgerDbTaskWatcher (Storage/ChainDB/Impl/Background.hs:325-341) and LedgerDB.tryTakeSnapshot (Storage/LedgerDB/API.hs:334) | vibe.cardano.storage.chain_db.impl.open_db (6.7b) called from the node's openChainDB | defined in `node.run` (m7.6.9) |
 
-**The growth guard and the gates.**
+**The growth guard and the gates.** (Done in M7.6.9d step 4: the manifest and the
+growth guard are deleted, the gates carry the legacy names as constants and all six
+pass with no xfail marker.)
 `packages/vibe-cardano/tests/storage/chain_db/test_c2_cutover_manifest.py` scans every
 `*.py` under `packages/{vibe-cardano,vibe-core,vibe-tools}/src` and `infra/` by AST. It walks
 every node, so the legacy boot's function-level imports count; it resolves relative imports;
@@ -964,26 +966,31 @@ remain the acceptance.
 devnet), and 3.17 (HFC time, `HeaderWithTime`). In the C2 train it goes first, followed by
 8.9, 7.12 and 7.11, merged back to back.
 
-**Runbook for the cutover PR.**
+**Runbook for the cutover PR.** Steps 1-5 are done in M7.6.9d (steps 1-4 of its
+sections below); step 6 is deferred to the `m7.int.c2` rehearsal.
 
-1. Merge origin/main and run `test_c2_cutover_manifest.py -rxX`: the scan must still be a
-   subset of the manifest, and the manifest is the full list of callers to switch.
-2. Swap the boot seam: `node/run.py` opens the ChainDB through `openChainDB` ->
+1. ~~Merge origin/main and run `test_c2_cutover_manifest.py -rxX`: the scan must still be a
+   subset of the manifest, and the manifest is the full list of callers to switch.~~
+   Done in M7.6.9d.
+2. ~~Swap the boot seam: `node/run.py` opens the ChainDB through `openChainDB` ->
    `chain_db.impl.open_db` inside `std_with_checked_db`, and the LedgerDB through
-   `initialize`. Delete every `[[symbol]]` name.
-3. Swap each consumer listed under `users`, the minimal swap only: `peer_manager.py`
+   `initialize`. Delete every `[[symbol]]` name.~~ Done in M7.6.9d step 1.
+3. ~~Swap each consumer listed under `users`, the minimal swap only: `peer_manager.py`
    (rework plan: 6.9 owns the minimal swap so main stays importable after 6.9 alone),
    `forge_loop.py`, `kernel.py`, `miniprotocol_bundle.py`, `testing/chain_blocks.py`,
    `vibe.core.storage`, `vibe.tools.devnet.killcheck`, the cache constants in
-   `consensus/praos_state.py`, and the two diagnostics scripts that name the cache.
-4. Delete the legacy modules, then the legacy tests that import them. On the 6.9a base,
+   `consensus/praos_state.py`, and the two diagnostics scripts that name the cache.~~
+   Done in M7.6.9d steps 2-4.
+4. ~~Delete the legacy modules, then the legacy tests that import them. On the 6.9a base,
    `rg -l -t py 'storage\.(chaindb|ledger_seq|chain_follower|ledger)\b|ledger_updater|sync\.replay|vibe\.core\.storage\.(interfaces|memory)' tests packages/*/tests`
    lists 37 files. `tests/contracts/test_api_layering.py` only names `storage.chaindb` in a
    fixture string and stays. `serialization/test_legacy_cbor_set_tag.py` imports a
-   `sync.replay` helper and goes with it.
-5. Delete the xfail markers of the six gates, the manifest, and the growth-guard and
-   manifest tests. Keep the gates and the scanner self-tests.
-6. Run the deferred devnet checks (below) on `m7.int.c2`.
+   `sync.replay` helper and goes with it.~~ Done in M7.6.9d step 4 (the set-tag test
+   keeps its tx-hash half).
+5. ~~Delete the xfail markers of the six gates, the manifest, and the growth-guard and
+   manifest tests. Keep the gates and the scanner self-tests.~~ Done in M7.6.9d step 4.
+6. Run the deferred devnet checks (below) on `m7.int.c2`. Deferred: the M7.0.14 rerun and
+   the `m7.int.c2` rehearsal.
 
 **Deferred to the cutover and the `m7.int.c2` rehearsal (devnet):** 20 kill -9 and LazyFS
 power-loss runs with the nonce coming from the LedgerDB and no cache file, each followed by a
@@ -1062,16 +1069,16 @@ sequenceDiagram
 | `test_hard_fork_codec.py::test_volatile_db_round_trips_the_chain_across_files` | 14 files of 8 blocks, closed and reopened: every block parses back with the same block info, successors, raw block and raw header |
 | `test_hard_fork_codec.py::test_a_byron_block_*` | the vendored `Block_Byron_regular` golden raises `ByronBlockNotSupported` while no Byron decoder is registered, and a file holding one stops the open with the file left whole (since M7.7.9c the Byron goldens also round-trip once registered: `test_byron_golden_blocks_round_trip`) |
 | `test_block_key_sets.py` | every devnet block reads no keys; the grafted `foreign-body.cbor` block (with transactions) and the raw `CardanoBlock` still raise naming M7.4.25 |
-| `test_block_differential.py::test_ledger_placeholder_premise_holds` | from Haskell's data: every block is empty, UTxO and protocol-parameter digests are constant, and each epoch-3 block passes `doValidateVRFSignature` on both the slot-0 and Haskell's epoch-3 pool distribution |
+| ~~`test_block_differential.py::test_ledger_placeholder_premise_holds`~~ | ~~from Haskell's data: every block is empty, UTxO and protocol-parameter digests are constant, and each epoch-3 block passes `doValidateVRFSignature` on both the slot-0 and Haskell's epoch-3 pool distribution~~ Deleted in M7.6.9d: the sink runs the real Conway ledger, so the placeholder has no premise to check |
 | `test_block_differential.py::test_chain_sel_sink_valid_chain` | block 0 is `IgnoreBlockOlderThanImmTip` (CS:433-434); each of the other 108 blocks becomes the tip, as Haskell's 108 `valid` verdicts imply |
 | `test_block_differential.py::test_chain_sel_sink_duplicates` | the exact ignore sequence: `IgnoreBlockOlderThanImmTip` for block 0, `IgnoreBlockAlreadyInVolatileDB` for the others; past `k` the immutable block number is the anchor of the newest `k` (CS:428), not the ImmutableDB tip |
 | `test_block_differential.py::test_chain_sel_sink_rejects_kes_flips` | all 108 flips rejected: `InvalidBlock e pt` at the flipped point with `e`'s constructor path equal to the frozen Haskell `err_path` in full (`ExtValidationErrorHeader`/`HeaderProtocolError`/`HardForkValidationErrFromEra`/`conway`/`InvalidKesSignatureOCERT`), punishment `BlockItself` (CS:1331-1340) |
 | `test_block_differential.py::test_chain_sel_sink_readd_of_an_invalid_block` | a rejected block given again is `IgnoreBlockAlreadyInVolatileDB` (CS:435-447), with no second punishment |
-| `test_block_differential.py::test_chain_sel_sink_header_state_matches_db_analyser` | `encodeHeaderState` of the LedgerDB's current state equals db-analyser's at slots 671, 1293 and 1812 (blocks 51, 84, 108), across the epoch 0/1, 1/2 and 2/3 boundaries; no nonce cache is involved |
+| `test_block_differential.py::test_chain_sel_sink_ledger_state_matches_db_analyser` (renamed in M7.6.9d from `..._header_state_...`) | `encodeHeaderState` of the LedgerDB's current state equals db-analyser's at slots 671, 1293 and 1812 (blocks 51, 84, 108), across the epoch 0/1, 1/2 and 2/3 boundaries; since M7.6.9d also the whole `ExtLedgerState` file, byte for byte; no nonce cache is involved |
 
-The legacy sink's `test_chain_sink_rejects_kes_flips` stays the registered EVID-MISS-1 strict
-xfail. `test_legacy_sink_holds_no_ext_ledger_state` is the negative control for the
-header-state test. Mutation checks, each run once: ChainSel adopting without
+The legacy sink's `test_chain_sink_rejects_kes_flips` was the registered EVID-MISS-1 strict
+xfail and `test_legacy_sink_holds_no_ext_ledger_state` the negative control for the
+header-state test; M7.6.9d deleted both with the legacy sink. Mutation checks, each run once: ChainSel adopting without
 `validateCandidate` fails the KES-flip and header-state tests; a forker that reapplies new
 blocks (`revalidateHeader`) fails the KES-flip test; `olderThanImmTip` on the ImmutableDB tip
 instead of the fragment anchor fails the duplicates test. A codec that re-encodes the decoded
@@ -1087,8 +1094,9 @@ waits for M7.4.22 and M7.4.25. It also shows the target structure of RUN-M1 and 
 `ChainDepState` is read from the LedgerDB's single `ExtLedgerState`, and it equals Haskell's
 at three snapshots.
 
-**Limits.** The ledger half is the reapply-only placeholder, so `digests` raises until
-M7.4.25. The sink starts from db-analyser's slot-0 snapshot, not from genesis through
+**Limits.** ~~The ledger half is the reapply-only placeholder, so `digests` raises until
+M7.4.25.~~ Since M7.6.9d the sink applies the real Conway ledger; `digests` still raises,
+because the ledger digests are compared by `LibraryExtLedgerSink`. The sink starts from db-analyser's slot-0 snapshot, not from genesis through
 `protocol_info_cardano`. The body mutations and forks deeper than 1 are not in its scenarios.
 
 ### ChainDB cutover (6.9): the open path and the block-path prerequisites (6.9c, VNODE-757)
@@ -1433,5 +1441,89 @@ rollback, the first block under `tag 24`), stops on `SIGTERM` with status 0, wri
 `clean` marker and leaves no task pending.
 
 **Left.** The sqlite backend as the preview default (m7.int.c2); the account maps in the
-fold's commit and the shared pin registry (VNODE-597); the legacy ChainDB and its tools
-(the later steps of 6.9d).
+fold's commit and the shared pin registry (VNODE-597); ~~the legacy ChainDB and its tools
+(the later steps of 6.9d)~~ (deleted in step 4, next section).
+
+### ChainDB cutover (6.9): the legacy storage deleted and the gates closed (6.9d step 4, VNODE-566)
+
+Step 4 ends the cutover. The node has run on the ported ChainDB since step 3; step 4 moves
+the last non-node users onto it, deletes the legacy storage with the tests that only it
+had, and turns the six C2 gates into plain passing tests. What the node does now, end to
+end:
+
+```mermaid
+flowchart LR
+    subgraph boot["boot (node/run.py _open_node)"]
+        O["open_chain_db<br/>openChainDB, Node.hs:850-883"] --> I["openDBInternal<br/>ImmutableDB, VolatileDB,<br/>LedgerDB initialize"]
+        I --> S["initialChainSelection<br/>ChainSel.hs:115-180"]
+        S --> BG["launchBgTasks<br/>addBlockRunner, copy, GC,<br/>snapshotRunner, watcher"]
+    end
+    P["block-fetch client<br/>and forge"] -- "addBlockAsync" --> BG
+    BG --> SRV["servers: chain-sync,<br/>block-fetch, N2C"]
+```
+
+| Piece | Haskell | Vibe since step 4 |
+|---|---|---|
+| Boot | `openChainDB` (Node.hs:850-883) over `openDBInternal` (ChainDB/Impl.hs) | `node/chain_db_open.open_chain_db`; no legacy start-up path is left |
+| Ledger state on start | LedgerDB `initialize`, `tryNewestFirst` (LedgerDB/API.hs:532-658) | `ledger_db/api.py` `initialize`; the nonces are the `ChainDepState` of its states (no nonce cache, no `cred_stakes` replay) |
+| Initial chain | `initialChainSelection` (ChainSel.hs:115-180) | `chain_db/chain_sel.py` (the greedy legacy walk is deleted) |
+| Block path | `addBlockAsync`, `chainSelSync` (ChainSel.hs:433-457) | the block processors and the forge (step 2) |
+| Copy and GC | `copyToImmutableDB` (Background.hs:184-224), `garbageCollectBlocks` with `gcDelay` 60 s (Args.hs:105-139) | `chain_db/background.py`, linked threads |
+| Servers | `aChainSyncServer`, `aBlockFetchServer`, the N2C apps | the ported follower and iterators (step 3) |
+| Kill-cycle checker | none (a devnet harness) | `vibe.tools.devnet.killcheck` over `open_chain_db_internal` (no background threads, `ValidateAll`), reporting the `ledger/` snapshots and the `InitLog` of the reopen |
+| Block differential sink | db-analyser, e5's `apply_block` | `blockdiff.ChainSelSink`, the node's ChainDB over the real ledgers |
+
+**Deleted.** The legacy storage: `storage/chaindb.py`, `storage/ledger.py`,
+`storage/ledger_seq.py`, `storage/chain_follower.py`, `node/ledger_updater.py`,
+`node/kernel.py`, `sync/replay.py`, the whole `vibe.core.storage` package, and the dead
+`consensus/shelley/select_view_bridge.py` and `consensus/journal.py`. The nonce cache's
+`PraosState.save`/`load` and `PERSIST_FILENAME`; `chain_blocks`' legacy `add` helpers;
+`blockdiff.LegacyChainDBSink`; the library sink's envelope-only ledger stand-in;
+`c2_cutover_manifest.toml` with its growth guard (the gates keep the lists inline); the 23
+`m7.6.9` strict xfails of `tests/conformance/divergences/conformance.toml`; the stale
+entries of the serialization ratchet, the layout allowlist and the evidence gate.
+
+**Deleted tests and their ported equivalents.** Every Haskell-observable check of a
+deleted test has a ported equivalent that runs the node's code against Haskell:
+
+| Deleted | Ported equivalent |
+|---|---|
+| the legacy ChainDB tests (`storage/test_chaindb*`, `tests/unit/test_chaindb*`) | `storage/chain_db/` (`test_chain_sel`, `test_chain_sel_cardano`, `test_impl`, `test_follower`, `test_query`), `tests/conformance/storage/test_chaindb_*_traces`, the chain-selection differential (forks and live captures against Haskell) |
+| `storage/test_chaindb_sigkill.py` | `storage/test_killcheck.py::test_sigkill_never_loses_an_added_block` (the child, `chain_db_sigkill_child.py`, adds through `open_chain_db`) |
+| the nonce tests (`test_chaindb_nonce`, `test_praos_state*`, `test_praos_long_walk`) | `test_praos_chain_dep_state.py`, `test_ext_ledger_tick_apply.py`, `test_chain_sel_cardano.py` (ends in Haskell's `PraosState`), and the block differential's `ExtLedgerState` byte match |
+| the LedgerDB, `LedgerSeq` and replay tests, `test_cred_stakes_rollback` | `storage/ledger_db_v2/` (`test_initialize`, `test_v2_ledger_seq`, `test_v2_forker`) and `storage/ledger_db_snapshots/` |
+| the chain follower tests | `storage/chain_db/test_follower.py` |
+| `test_select_view_bridge.py` | `test_chain_sel_cardano.py`, `tests/conformance/consensus/test_hfc_chain_order_vectors.py`, `test_chain_order_vectors.py` |
+| the legacy chain-sync header wrapper case | the golden adapters `cardano/n2n/Header` and `SerialisedHeader` |
+| the legacy copy-failure cases | `chain_db/test_impl.py::test_a_failing_background_thread_reaches_the_registry_owner`, `node/test_storage_failure_exit.py::test_a_linked_runner_fs_error_is_classified_as_haskell_does` |
+| the graceful-shutdown reopen | the `test_impl.py` reopen tests and `test_killcheck.py`'s restart tests |
+| the kernel delegation cases | `tests/conformance/test_deleg_pool_matches_haskell.py` |
+| `test_storage_interfaces.py` | none needed: it checked the deleted `vibe.core.storage` abstraction, which has no Haskell counterpart |
+
+**Verification.**
+
+| Test | What it checks |
+|---|---|
+| `storage/chain_db/test_c2_cutover_manifest.py` | All six gates pass with no xfail marker: no product file imports a legacy module, uses a legacy attribute or names a legacy file; the boot goes through `open_chain_db`; the forge leads from the LedgerDB; no nonce cache. The scanners' self-tests check that each gate fails on a planted use. |
+| `storage/test_killcheck.py` | Over a database the child process writes through `open_chain_db` (a small `volMaxBlocksPerFile` and no `gcDelay`, so blocks reach the ImmutableDB): the process-kill invariant, the power-loss cut and bad-block cases, the lost-block report, and the `InitLog` (`replay_from`, the replayed blocks, the invalid snapshots). The slow case SIGKILLs the child 20 times. |
+| `tests/conformance/differential/block/test_block_differential.py::test_chain_sel_sink_ledger_state_matches_db_analyser` | The node's ChainDB, after the devnet chain, holds db-analyser's `ExtLedgerState` byte for byte at slots 671, 1293 and 1812. |
+| `tests/conformance/differential/chainsel/test_chainsel_differential.py`, `test_chainsel_live_capture.py` | `ChainSelSink` gives Haskell's tip and invalid set on every kind, `body_swap` included (CDB-01, CDB-08 closed). |
+| `node/test_node_boot.py` | The whole node boots through `open_chain_db`, ignores planted legacy files, serves a local chain-sync client and stops cleanly. |
+
+**The M7.0.14 regression (condition 3).** The power-loss run at seed 1414 wedged the legacy
+relay at block 744. Over a copy of that run's database, the step-4 killcheck
+(`--mode power-loss`, `open_chain_db_internal`) reopens the ImmutableDB at slot 22821
+(block 743), replays the ledger from genesis over the 744 stored blocks, and restores the
+chain through block 748 (slot 22894, hash `89549502...`) with block 744 `ed2cd84a...` over
+its same-slot sibling `d302fcec...`, as Haskell's `initialChainSelection` would. The verdict
+is a pass: only block 749 (slot 22918) is lost, which was never fsynced. The two legacy
+defects are rows of the milestones table: the greedy initial selection (closed by
+deletion) and the FindIntersect anchor (fixed for the PeerManager, owned by M7.7.12c).
+
+**Limits.** RUN-M1 (a fork switch after a restart computes Haskell's nonce) stays open:
+there is no offline post-restart fork-switch nonce test, and the live check is the
+M7.0.14 rerun's. The devnet checks of M7.6.4c and M7.6.7b (an 11.2.4 node's `db/` opened in
+place, the snapshot cadence against a running node, the kill-cycle restart with more than k
+volatile blocks) and the M7.0.14 50-cycle rerun at seed 1414 need the devnet and are rows
+of the milestones table. `sync/mithril.py`'s readers are no longer called by the node;
+their owners (M7.3.14, M7.4.26, M7.6.4) delete them.

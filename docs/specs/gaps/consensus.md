@@ -1573,7 +1573,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** selection only, so no new rejection before checkpoint C2. The bridge goes when ChainSel moves to typed headers (decision of 2026-12-23: its deletion folds into modules 3.14 and 6.9), which should also take the initial selection through `prefer_candidate_select_view` and add an HFC cross-era vector.
 
-**Status:** interim, until part 3.14b (no card yet; the work stays on VNODE-523) and module 6.9 (VNODE-566).
+**Status:** ~~interim, until part 3.14b (no card yet; the work stays on VNODE-523) and module 6.9 (VNODE-566).~~ The ChainDB half is closed in M7.6.9d (step 4): the legacy ChainDB and `select_view_bridge.py` are deleted, and the node's ChainSel reads the select view from the typed `HardForkHeader` (6.6b's hard fork chain order, `packages/vibe-cardano/tests/storage/chain_db/test_chain_sel_cardano.py`, `tests/conformance/consensus/test_hfc_chain_order_vectors.py`). The initial selection runs the ported `initialChainSelection`.
 
 **Discovered during:** M7.3.5 (VNODE-554)
 

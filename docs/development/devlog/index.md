@@ -8,6 +8,10 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-28 — The node runs on the ported ChainDB, and the legacy storage is gone](2026-12-28-m7-6-9d-chaindb-cutover.md)** (M7.6.9d, VNODE-566)
+    - The boot goes through `openChainDB`, the block path and the forge through `addBlockAsync`, and the servers read the ported follower and iterators
+    - The legacy ChainDB, LedgerDB, follower, kernel, replay and nonce cache are deleted; the six C2 gates pass with no xfail
+    - Over a copy of the seed-1414 power-loss database the node restores Haskell's chain through block 748
 - **[2026-12-28 — The whole UTxO, a chunk at a time, off the event loop](2026-12-28-m7-8-13c-lsq-traverse-worker.md)** (M7.8.13c, VNODE-556)
     - `GetUTxOWhole`, `GetUTxOByAddress` and `GetCBOR` of either: Haskell's range-read loop through the forker, `anachrony` for an earlier era
     - Answered in a worker thread of the run's registry; the worker ends before the forker closes when the connection drops

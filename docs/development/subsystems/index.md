@@ -58,7 +58,6 @@ vibe-node/                          # Monorepo (uv workspaces)
 │   ├── vibe-core/                  # Protocol-agnostic abstractions
 │   │   ├── multiplexer/            # Multiplexing framework
 │   │   ├── protocols/              # State machine framework for miniprotocols
-│   │   ├── storage/                # Storage abstractions (append-only, volatile, snapshots)
 │   │   └── consensus/              # Abstract consensus interface
 │   ├── vibe-cardano/               # Cardano-specific implementations
 │   │   ├── ledger/                 # Per-era ledger rules (Byron→Conway)

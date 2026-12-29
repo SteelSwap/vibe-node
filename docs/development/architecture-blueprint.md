@@ -286,7 +286,7 @@ Each of the 9 acceptance criteria from the challenge maps to specific phase deli
 
 **Approach:** USE PyArrow for Arrow tables + Python dict for O(1) lookups. ImmutableDB as chunked flat files (CBOR, append-only). VolatileDB and LedgerDB as Arrow tables with dict indexes. Crash recovery via periodic Arrow IPC snapshots + diff replay log. DuckDB for zero-copy analytics. SQLite for chain metadata.
 
-**Key modules:** `vibe.core.storage` — storage abstractions; `vibe.cardano.storage` — ChainDB coordinator, ImmutableDB, VolatileDB, LedgerDB
+**Key modules:** `vibe.cardano.storage` — ChainDB, ImmutableDB, VolatileDB, LedgerDB (the `vibe.core.storage` abstractions were deleted at the M7.6.9d ChainDB cutover; the ChainDB record is `vibe.cardano.storage.chain_db.api`)
 
 **Haskell reference:** `ouroboros-consensus` (Storage)
 

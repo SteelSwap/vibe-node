@@ -89,7 +89,7 @@ gaps = [(a, b) for a, b in zip(elected, elected[1:]) if b != a + 1]
 counts = {
     # TraceForgedBlock (the old "Forged block #n at slot s").
     "forged": len(re.findall(L + r"Forged block in slot \d+", log)),
-    # TraceDidntAdoptBlock: add_block_inline did not adopt the forged block, where
+    # TraceDidntAdoptBlock: the ChainDB did not adopt the forged block, where
     # the loop used to log "Forged block #n at slot s orphaned (tip changed)".
     "orphaned": len(re.findall(L + r"Didn't adopt forged block in slot \d+", log)),
     "cannot_forge": len(cannot_forge),

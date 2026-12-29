@@ -1454,8 +1454,7 @@ flowchart LR
     S --> H["apply_block (e5)<br/>tickThenApply / tickThenReapply"]
     M --> H
     H --> V["verdicts.jsonl<br/>+ control"]
-    V --> T1["vibe chain sink<br/>(legacy ChainDB tip)"]
-    V --> T3["vibe chain sink<br/>(ported ChainSel, m7.6.9b)"]
+    V --> T3["vibe chain sink<br/>(the node's ChainDB, ChainSelSink)"]
     V --> T2["vibe ledger sink<br/>(tick_then_apply)"]
 ```
 
@@ -1507,8 +1506,11 @@ flowchart LR
   block of a known hash is part b's question (ChainDB session ops on the
   oracle). Verdicts agree when both accept, or both reject with the same
   first two constructors of the error path (`compare_verdicts`).
-* **Today.** The legacy ChainDB agrees on the valid chain and on duplicates
-  and adopts every flipped-KES block (EVID-MISS-1, owned by m7.6.9). The
+* **Today.** ~~The legacy ChainDB agrees on the valid chain and on duplicates
+  and adopts every flipped-KES block (EVID-MISS-1, owned by m7.6.9).~~ The
+  legacy ChainDB is deleted (M7.6.9d); `ChainSelSink`, the node's own
+  ChainDB, rejects every flipped-KES block as Haskell does (EVID-MISS-1
+  closed). The
   ledger sink (`ExtLedgerApplyBlock` through the Shelley ledger glue, m7.4.25)
   agrees on every case of both chains, 659 and 379, down to the era error and
   each failure in Haskell's order, and on every accepted block's digests.
@@ -1525,14 +1527,13 @@ flowchart LR
   chain, the chain with duplicates and the chain with flipped-KES headers, and
   rejects each flip with Haskell's full constructor path and the `BlockItself`
   punishment. Its LedgerDB's `HeaderState` (tip and `PraosState`) equals
-  db-analyser's byte for byte at slots 671, 1293 and 1812. Its ledger half is
-  a placeholder: the Conway era ledger is the test fake `EnvelopeOnlyEraLedger`
-  (M7.4.25's rename of the reapply-only one), so `digests` raises until the
-  sink runs M7.4.25's Conway ledger, and the body mutations stay out of its
-  scenarios. That is sound only because every block of this chain is empty and
-  the header checks give the same verdicts on the slot-0 pool distribution
-  (`test_ledger_placeholder_premise_holds` asserts both from Haskell's data).
-  6.7b's `open_db` replaces its hand-built assembly.
+  db-analyser's byte for byte at slots 671, 1293 and 1812, and since M7.6.9d
+  so does its whole `ExtLedgerState`: the sink applies the real Conway
+  ledger (the placeholder `EnvelopeOnlyEraLedger` and its premise test are
+  gone; `test_chain_sel_sink_ledger_state_matches_db_analyser`). `digests`
+  still raises (the ledger digests are `LibraryExtLedgerSink`'s), and the body
+  mutations stay out of its scenarios. Since M7.6.9d it is the only chain
+  sink: the legacy ChainDB's sink was deleted with the legacy ChainDB.
 
 `test_block_oracle_live.py` (marker `oracle`) recomputes every verdict and
 the control with the local image and skips without one that has
@@ -1626,15 +1627,14 @@ flowchart LR
   and `Shelley/Ledger/Block.hs:218`; the scenario is what the ChainDB itself
   does.) A flipped KES signature
   (`ExtValidationErrorHeader`) has a new hash, so the genuine block wins.
-* **Today.** The legacy ChainDB (`LegacyChainDBSink`) agrees on every
-  linear, duplicate, pair, tie and interleaved scenario. It selects a
-  disconnected block (`reverse`, `interleaved_reverse`: CDB-08) and adopts
-  invalid blocks (`invalid_body`, `invalid_kes`, `invalid_first`: CDB-01).
-  Each kind is one test (the ties one per first fork), stopping at its first
-  differing scenario; the five
-  that differ are strict xfails in
-  `tests/conformance/divergences/conformance.toml`, owned by the m7.6.9
-  cutover.
+* **Today.** Since M7.6.9d the chain sink is `ChainSelSink`, the ChainDB the
+  node opens (`node/chain_db_open.open_chain_db` over the real ledgers). It
+  agrees with Haskell's tip and invalid set on every kind, one test per kind
+  (the ties one per first fork), with no xfail: the legacy ChainDB's
+  disconnected selections (`reverse`, `interleaved_reverse`: CDB-08) and
+  invalid adoptions (`invalid_body`, `invalid_kes`, `invalid_first`: CDB-01)
+  went with it, and their strict xfails left
+  `tests/conformance/divergences/conformance.toml`.
 * **After the cutover.** A second sink, `ChainSelLibrarySink`
   (`vibe.tools.conformance.chainsel_library`, a test adapter), drives module
   6.6a's ChainSel port (`chain_sel.py`, what m7.6.9 wires in) over vibe's
@@ -1642,16 +1642,18 @@ flowchart LR
   `ExtLedgerState` from `protocolInfoCardano`'s genesis, and the Cardano
   Praos chain order (`selectView` of the Conway header, `RestrictedVRFTiebreaker 5`).
   Behind the forker run the real HFC tick and `applyHelper`, so headers get
-  the envelope and Praos KES, opcert and VRF checks; the Conway era ledger
+  the envelope and Praos KES, opcert and VRF checks; ~~the Conway era ledger
   (m7.4.25, with BBODY from m7.4.22) is not on this base, so the era ledger
   is the test placeholder `ReapplyOnlyEraLedger` with `blockMatchesHeader`
-  (m7.3.8c, BBODY's body-hash check) in front of it.
+  (m7.3.8c, BBODY's body-hash check) in front of it~~ since M7.6.9d the era
+  ledger is the real one (`ExtLedgerApplyBlock` over the `HardForkBlock`
+  disk decode).
   `test_vibe_chainsel_library_sink[kind]` passes for every kind and scenario:
   the same tip as Haskell after every block and the same invalid set (hashes
   and error constructors). The control `..._needs_its_validators` shows the
   invalid kinds differ once every block is accepted, so the cutover closes
   CDB-08 by itself, and CDB-01 once the real Conway ledger replaces the
-  placeholder. Restarts are not compared: nothing copies blocks to the
+  placeholder (both closed in M7.6.9d). Restarts are not compared: nothing copies blocks to the
   ImmutableDB without the 6.7 background thread.
 
 `test_chainsel_oracle_live.py` (marker `oracle`) replays every scenario on
@@ -1712,13 +1714,11 @@ sequenceDiagram
   only the meta's booleans), and checks that they fail on mutants: a heal to
   the shorter fork, swapped split lengths, node 2's ChainDB on another tip,
   and a served block with other bytes.
-* **Today.** The legacy ChainDB agrees on every linear, duplicate, pair, tie
-  and interleaved scenario; it fails the same kinds as above, and
-  `body_swap` (CDB-01). `ChainSelLibrarySink` cannot run these chains yet:
-  its era ledger is the envelope-only stand-in, which refuses a block with
-  transactions (`NotImplementedError`, registered until the library sink
-  installs the real Conway era ledger). Both are in
-  `tests/conformance/divergences/conformance.toml`.
+* **Today.** Since M7.6.9d `ChainSelSink` (the node's ChainDB) and
+  `ChainSelLibrarySink` both run these chains over the real Conway ledger and
+  agree with Haskell on every kind, `body_swap` included; the legacy
+  ChainDB's failures and the library sink's envelope-only stand-in are gone,
+  and so are their entries in `tests/conformance/divergences/conformance.toml`.
 * **The block differential** gets the same run's ImmutableDB as a third
   chain, `devnet-live-chain` (45 blocks, 267 cases with `body_swap`: each of
   the 20 transaction-bearing blocks with the next such block's body, the

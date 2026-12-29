@@ -117,9 +117,7 @@ def test_the_tracer_logs_only_when_switched_on(caplog: pytest.LogCaptureFixture)
 
 
 def test_the_switch_is_the_environment_variable(monkeypatch: pytest.MonkeyPatch) -> None:
-    from vibe.cardano.storage import chaindb
-
-    assert cdt.ADD_BLOCK_TRACE_ENV == chaindb.ADD_BLOCK_TRACE_ENV == "VIBE_TRACE_ADD_BLOCK"
+    assert cdt.ADD_BLOCK_TRACE_ENV == "VIBE_TRACE_ADD_BLOCK"
     monkeypatch.delenv(cdt.ADD_BLOCK_TRACE_ENV, raising=False)
     assert not cdt.add_block_trace_enabled()
     monkeypatch.setenv(cdt.ADD_BLOCK_TRACE_ENV, "1")

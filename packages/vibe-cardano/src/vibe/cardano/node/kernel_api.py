@@ -2,8 +2,9 @@
 
 Contract module (M7 rework plan §2.2, S8b row). :class:`NodeKernel` copies
 the Haskell ``NodeKernel`` record field by field and :class:`NodeKernelArgs`
-copies ``NodeKernelArgs``. m7.8.18 rewrites ``vibe.cardano.node.kernel`` as
-this record (built by :func:`init_node_kernel`); m7.8.7b implements
+copies ``NodeKernelArgs``. m7.8.18 builds this record with
+:func:`init_node_kernel` (the legacy ``vibe.cardano.node.kernel``, its stake
+copy and journal, was deleted at the M7.6.9d ChainDB cutover); m7.8.7b implements
 :func:`get_mempool_reader`/:func:`get_mempool_writer` (in
 ``vibe.cardano.mempool.tx_submission``, imported lazily: a contract imports
 no implementation at import time), which N2N TxSubmission (m7.7.6, m7.7.11)
