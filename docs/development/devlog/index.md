@@ -8,6 +8,21 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-28 — The node runs on the ported ChainDB, and the legacy storage is gone](2026-12-28-m7-6-9d-chaindb-cutover.md)** (M7.6.9d, VNODE-566)
+    - The boot goes through `openChainDB`, the block path and the forge through `addBlockAsync`, and the servers read the ported follower and iterators
+    - The legacy ChainDB, LedgerDB, follower, kernel, replay and nonce cache are deleted; the six C2 gates pass with no xfail
+    - Over a copy of the seed-1414 power-loss database the node restores Haskell's chain through block 748
+- **[2026-12-29 — Keep-alive's `MsgDone` was sent; the test's peer was cancelled before it read it](2026-12-29-m7-7-12e-close-at-once-keepalive-done.md)** (M7.7.12e)
+    - A once-a-day CI flake of `test_close_at_once_tears_the_connection_down`: all three apps `AsyncCancelled`, no `KeepAliveDone` at the peer
+    - Haskell queues `MsgDone` before keep-alive's `unregister` can kill the mux, and the mux drains its egress up to 2 s; vibe's muxer writes it before the runner's close, as the event trace shows
+    - The harness cancelled the peer's thread as the node's connection ended; it now lets the peer read the close and end by itself (forced interleaving: 5 of 5 failures before, 10 of 10 passes after)
+- **[2026-12-29 — A waited-for thread is gone from the registry](2026-12-29-m7-8-11b-ltm-acquire-cancel.md)** (M7.8.11b)
+    - `count_resources()` ports `countResources`; the CI-flaky LocalTxMonitor acquire test counts resources instead of OS threads
+    - The thread bridge hands over the outcome only after the thread has unregistered, as `waitThread` sees it
+- **[2026-12-29 — Haskell's open and Haskell's stream, judged apart](2026-12-29-m7-2-2b-db-analyser-older-chunk-cases.md)** (M7.2.2b)
+    - Haskell's tip comes from a db-analyser run with no analysis (`OnlyValidation`), which opens and repairs but streams nothing
+    - Under `minimum-block-validation` a damaged chunk 0 fails Haskell's stream, not its open; vibe opens and fails its stream the same way
+    - Every case runs and is judged; 116 of 116 case-policy pairs agree with db-analyser 11.2.4
 - **[2026-12-28 — The refused lock attempt exits, as the node does](2026-12-28-m7-2-8b-lock-test-child-process.md)** (M7.2.8b)
 - **[2026-12-28 — The integrity check answers only for decoder errors](2026-12-28-m7-2-7c-review-nits.md)** (M7.2.7c, VNODE-480)
     - `node_check_integrity` answers `False` only for a `DecoderError`; other exceptions propagate; the envelope decode is guarded too

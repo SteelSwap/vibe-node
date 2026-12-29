@@ -9,8 +9,13 @@ Evidence, in order of strength:
   byte, alone and inside the messages that carry them.
 * The Shelley-based examples define ``exampleGenTxId = txId tx`` for the
   example transaction (``unstable-shelley-testlib/Test/Consensus/Shelley/
-  Examples.hs:105, :241``), so the id decoded with each ``GenTx`` golden is
-  the ``GenTxId`` golden of the same era.
+  Examples.hs:105, :241``), so the ``txId`` of each decoded ``GenTx`` golden
+  is the ``GenTxId`` golden of the same era. Byron's does not:
+  ``exampleGenTx = ByronTx CC.exampleTxId ...`` pairs the transaction with an
+  arbitrary example hash (``unstable-byron-testlib/Test/Consensus/Byron/
+  Examples.hs:262-266``), and the 11.2.4 oracle's ``gentx`` id of
+  ``GenTx_Byron`` is the hash of the transaction (checked in
+  ``tests/mempool/test_mempool_gentx.py``).
 * Messages are compared with encodings written out from
   ``encodeTxSubmission2`` (ouroboros-network f4bf3dd0,
   ``ouroboros-network/protocols/lib/Ouroboros/Network/Protocol/TxSubmission2/
@@ -29,13 +34,16 @@ import pytest
 from vibe.cardano.network.node_to_client._cbor_codec import run_decoder
 from vibe.cardano.network.txsubmission import codec as ts
 from vibe.cardano.network.txsubmission.cardano_codec import (
-    WireGenTx,
-    WireGenTxId,
     cardano_codec_tx_submission2,
-    decode_wire_gentx,
-    decode_wire_gentxid,
-    encode_wire_gentx,
-    encode_wire_gentxid,
+    decode_node_to_node_gentx,
+)
+from vibe.cardano.serialization.gentx import (
+    GenTx,
+    GenTxId,
+    decode_gentxid,
+    encode_gentx,
+    encode_gentxid,
+    gentx_id,
 )
 from vibe.core.protocols.agency import Agency, ProtocolError
 from vibe.core.protocols.codec import CodecError
@@ -56,14 +64,14 @@ def golden(name: str) -> bytes:
     return (GOLDEN / name).read_bytes()
 
 
-def gentxid(era: str) -> WireGenTxId:
-    value, rest = run_decoder(decode_wire_gentxid, golden(f"GenTxId_{era}"))
+def gentxid(era: str) -> GenTxId:
+    value, rest = run_decoder(decode_gentxid, golden(f"GenTxId_{era}"))
     assert rest == b""
     return value
 
 
-def gentx(era: str) -> WireGenTx:
-    value, rest = run_decoder(decode_wire_gentx, golden(f"GenTx_{era}"))
+def gentx(era: str) -> GenTx:
+    value, rest = run_decoder(decode_node_to_node_gentx, golden(f"GenTx_{era}"))
     assert rest == b""
     return value
 
@@ -78,8 +86,8 @@ def test_gentxid_golden_decodes_and_reencodes(era: str) -> None:
     """``[era, txid]`` through the hard-fork NS (SerialiseNodeToNode.hs:154-166)."""
     value = gentxid(era)
     assert value.era_index == ERAS.index(era)
-    assert len(value.raw_hash) == 32
-    assert encode_wire_gentxid(value) == golden(f"GenTxId_{era}")
+    assert len(bytes(value.tx_id)) == 32
+    assert encode_gentxid(value) == golden(f"GenTxId_{era}")
 
 
 @pytest.mark.parametrize("era", ERAS)
@@ -87,7 +95,7 @@ def test_gentx_golden_decodes_and_reencodes(era: str) -> None:
     """``[era, #6.24(tx)]`` (Shelley-based) and ``[0, MempoolPayload]`` (Byron)."""
     value = gentx(era)
     assert value.era_index == ERAS.index(era)
-    assert encode_wire_gentx(value) == golden(f"GenTx_{era}")
+    assert encode_gentx(value) == golden(f"GenTx_{era}")
 
 
 @pytest.mark.parametrize("era", SHELLEY_BASED)
@@ -95,8 +103,8 @@ def test_gentx_id_is_the_golden_gentxid(era: str) -> None:
     """``exampleGenTxId = txId tx`` (Shelley/Examples.hs:105, :241): the id the
     writer's ``txId`` gives a decoded ``GenTx`` is the era's ``GenTxId`` golden.
     """
-    assert gentx(era).tx_id.raw_hash == gentxid(era).raw_hash
-    assert encode_wire_gentxid(gentx(era).tx_id) == golden(f"GenTxId_{era}")
+    assert gentx_id(gentx(era)) == gentxid(era)
+    assert encode_gentxid(gentx_id(gentx(era))) == golden(f"GenTxId_{era}")
 
 
 def test_byron_gentxid_golden_carries_its_constructor_tag() -> None:
@@ -120,21 +128,25 @@ def test_gentxid_equality_and_order_ignore_the_era() -> None:
     assert conway == dijkstra
     assert {allegra, mary, conway, dijkstra} == {allegra, conway}
     ordered = sorted([gentxid(e) for e in ERAS])
-    assert [t.raw_hash for t in ordered] == sorted(t.raw_hash for t in ordered)
+    assert [bytes(t.tx_id) for t in ordered] == sorted(bytes(t.tx_id) for t in ordered)
 
 
 def test_unknown_era_index_is_rejected() -> None:
     """``decodeNS``: an index past the last era fails (AcrossEras.hs:140-158)."""
     bad = bytes([0x82, 0x08]) + golden("GenTxId_Conway")[2:]
     with pytest.raises(CodecError):
-        run_decoder(decode_wire_gentxid, bad)
+        run_decoder(decode_gentxid, bad)
 
 
 def test_shelley_txid_of_the_wrong_size_fails_the_packed_bytes_guard() -> None:
-    """``packedBytesSizeGuard`` (cardano-base PackedBytes/Internal.hs:391-399)."""
+    """``packedBytesSizeGuard`` (cardano-base PackedBytes/Internal.hs:391-399): a decode
+    failure. The text is ``decode_gentxid``'s, not Haskell's "Number of bytes
+    mismatch. Expected 32 number of bytes, but got 31" (error text only: a held-off
+    row of m7.8.7d, owner M7.1.13).
+    """
     bad = bytes([0x82, 0x06, 0x58, 0x1F]) + bytes(31)
-    with pytest.raises(CodecError, match="Expected 32 number of bytes, but got 31"):
-        run_decoder(decode_wire_gentxid, bad)
+    with pytest.raises(CodecError):
+        run_decoder(decode_gentxid, bad)
 
 
 def test_shelley_txid_indefinite_bytes_only_from_dijkstra() -> None:
@@ -143,9 +155,9 @@ def test_shelley_txid_indefinite_bytes_only_from_dijkstra() -> None:
     """
     chunks = bytes([0x5F, 0x50]) + bytes(16) + bytes([0x50]) + bytes(16) + bytes([0xFF])
     with pytest.raises(CodecError):
-        run_decoder(decode_wire_gentxid, bytes([0x82, 0x06]) + chunks)
-    value, rest = run_decoder(decode_wire_gentxid, bytes([0x82, 0x07]) + chunks)
-    assert rest == b"" and value.raw_hash == bytes(32)
+        run_decoder(decode_gentxid, bytes([0x82, 0x06]) + chunks)
+    value, rest = run_decoder(decode_gentxid, bytes([0x82, 0x07]) + chunks)
+    assert rest == b"" and bytes(value.tx_id) == bytes(32)
 
 
 def test_byron_txid_tag_and_hash_size_are_checked() -> None:
@@ -154,14 +166,14 @@ def test_byron_txid_tag_and_hash_size_are_checked() -> None:
     """
     hash32 = bytes([0x58, 0x20]) + bytes(32)
     for tag in range(4):
-        value, _ = run_decoder(decode_wire_gentxid, bytes([0x82, 0x00, 0x82, tag]) + hash32)
+        value, _ = run_decoder(decode_gentxid, bytes([0x82, 0x00, 0x82, tag]) + hash32)
         assert value.byron_tag == tag
     with pytest.raises(CodecError):
-        run_decoder(decode_wire_gentxid, bytes([0x82, 0x00, 0x82, 0x04]) + hash32)
+        run_decoder(decode_gentxid, bytes([0x82, 0x00, 0x82, 0x04]) + hash32)
     with pytest.raises(CodecError, match="AbstractHash"):
-        run_decoder(decode_wire_gentxid, bytes([0x82, 0x00, 0x82, 0x00, 0x58, 0x1F]) + bytes(31))
+        run_decoder(decode_gentxid, bytes([0x82, 0x00, 0x82, 0x00, 0x58, 0x1F]) + bytes(31))
     with pytest.raises(CodecError):
-        run_decoder(decode_wire_gentxid, bytes([0x82, 0x00, 0x83, 0x00]) + hash32 + b"\x00")
+        run_decoder(decode_gentxid, bytes([0x82, 0x00, 0x83, 0x00]) + hash32 + b"\x00")
 
 
 def test_shelley_gentx_must_be_cbor_in_cbor() -> None:
@@ -170,7 +182,7 @@ def test_shelley_gentx_must_be_cbor_in_cbor() -> None:
     assert inner[:2] == bytes([0xD8, 0x18])
     untagged = bytes([0x82, 0x06]) + inner[2:]
     with pytest.raises(CodecError):
-        run_decoder(decode_wire_gentx, untagged)
+        run_decoder(decode_node_to_node_gentx, untagged)
 
 
 # ---------------------------------------------------------------------------
@@ -219,7 +231,7 @@ def test_reply_txs_with_golden_txs_is_byte_identical(era: str) -> None:
     assert CODEC.encode(msg) == expected
     decoded = CODEC.decode(expected)
     assert decoded == msg
-    assert decoded.txs[0].tx_id == gentx(era).tx_id
+    assert gentx_id(decoded.txs[0]) == gentx_id(gentx(era))
 
 
 @pytest.mark.parametrize(

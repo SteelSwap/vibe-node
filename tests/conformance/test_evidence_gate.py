@@ -79,6 +79,24 @@ def test_ci_pytest_command_selects_everything() -> None:
     assert not any("divergences" in p or "conformance" in p for p in plugins_off)
 
 
+def test_ci_skips_the_full_run_only_for_docs_only_pull_requests() -> None:
+    """The full run is skipped only on the docs scope, which a pull request alone can get.
+
+    A docs-only pull request runs the test files that read the docs instead; every push
+    to main still runs the whole suite.
+    """
+    text = (ROOT / ".github/workflows/tests.yml").read_text()
+    lines = text.splitlines()
+    full = next(
+        i for i, line in enumerate(lines) if line.strip().startswith("run:") and "pytest" in line
+    )
+    assert lines[full - 1].strip() == "if: steps.scope.outputs.scope != 'docs'"
+    scope = text[text.index("- name: Choose the test scope") : text.index("- name: Run tests")]
+    assert "scope=all" in scope
+    assert scope.count("scope=docs") == 1
+    assert scope.index('if [ "$EVENT" = pull_request ]') < scope.index("scope=docs")
+
+
 def test_pytest_configuration_collects_every_test_tree() -> None:
     """The ``testpaths`` cover ``tests/`` and every package suite; ``addopts`` drops only tcp."""
     ini = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["pytest"]["ini_options"]
@@ -395,17 +413,22 @@ RETIRED = (
         part="chain-order",
         # 20f9a80's chain_selection.py and its tests (deleted by M7.3.1), and the
         # chaindb.py:744-760 inline "lower VRF wins" (comparePraos with the
-        # unrestricted flavor always, Praos/Common.hs:125-165); ChainDB asks the
-        # SelectView bridge since M7.3.5.
+        # unrestricted flavor always, Praos/Common.hs:125-165); ChainDB asked the
+        # SelectView bridge from M7.3.5, and M7.6.9d deleted the legacy ChainDB and
+        # the bridge: the node's ChainSel orders chains by the hard fork chain order
+        # (consensus/hardfork/cardano/chain_sel.py).
         deleted=(
             "packages/vibe-cardano/src/vibe/cardano/consensus/chain_selection.py",
             "packages/vibe-cardano/tests/consensus/test_chain_selection.py",
+            "packages/vibe-cardano/src/vibe/cardano/storage/chaindb.py",
+            "packages/vibe-cardano/src/vibe/cardano/consensus/shelley/select_view_bridge.py",
         ),
         pattern=r"vrf\w*\s*[<>]=?\s*[\w.]*vrf",
-        scope="packages/vibe-cardano/src/vibe/cardano/storage/chaindb.py",
+        scope="packages/vibe-cardano/src/vibe/cardano/consensus/hardfork/cardano/chain_sel.py",
         replacement=(
             "tests/conformance/consensus/test_chain_order_vectors.py",
-            "packages/vibe-cardano/tests/consensus/test_select_view_bridge.py",
+            "tests/conformance/consensus/test_hfc_chain_order_vectors.py",
+            "packages/vibe-cardano/tests/storage/chain_db/test_chain_sel_cardano.py",
         ),
     ),
     Retired(
@@ -599,9 +622,6 @@ UNPLACED: dict[str, str] = {
     "tests/integration/devnet/test_power_loss.py::config": (
         "the power-loss lane's devnet configuration (live devnet)"
     ),
-    "tests/unit/test_ledgerdb_snapshot_policy.py::snapshot_dir": (
-        "a LedgerDB snapshot directory the test writes in a temporary directory"
-    ),
     "packages/vibe-cardano/tests/consensus/test_cardano_era_index.py::path": (
         "vendored ouroboros-consensus goldens (vendor/ submodules; out of scope)"
     ),
@@ -619,9 +639,6 @@ UNPLACED: dict[str, str] = {
     ),
     "packages/vibe-cardano/tests/plutus/test_oracle_sidecar.py::case / f'{case.name}.{fmt}'": (
         "the vendored Plutus conformance corpus (vendor/ submodules; out of scope)"
-    ),
-    "packages/vibe-cardano/tests/storage/chaindb_sigkill_child.py::cache": (
-        "the SIGKILL child's cache file in the parent test's temporary directory"
     ),
 }
 """Guards whose path the fold cannot place (a parameter passed from another module,

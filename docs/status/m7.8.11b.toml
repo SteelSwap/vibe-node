@@ -1,0 +1,17 @@
+module = "m7.8.11b"
+vnode = "VNODE-537"
+state = "merged"
+closes = []
+summary = "LocalTxMonitor acquire cancel (CI flake in test_tx_monitor_acquire_waits_off_the_loop_while_the_state_is_held). call_in_registry_thread, the bridge that runs a waiting mempool read in a registry thread, now hands the thread's outcome to the awaiting coroutine only once the thread has ended in the registry's sense: after body''s finally unregisterThread removed its resource (RR:1333-1337), as waitThread returns (RR:1289). Before, the body posted its result from inside itself, while the thread was still registered. The resource registry gains countResources (count_resources, RR:1077-1084, for tests as there) and a vibe-only Thread.add_done_callback, run after on_exit and the recorded outcome. The flaky test and the bridge and LocalTxMonitor tests now check the registry's resource count, back to its baseline after a close, instead of whether an OS thread is still listed in threading.enumerate(), which nothing in Haskell can observe (cancelThread = uninterruptibleCancel, RR:1278-1279, waits for the outcome, not for the runtime thread to vanish). Two new tests show a coroutine with the outcome never sees the thread counted; one fails on the old ordering. The flaky test passed 200 of 200 runs, and 1,200 of 1,200 across six concurrent loops."
+
+[[evidence]]
+label = "the outcome reaches the coroutine only once the thread is unregistered (result and exception)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/mempool/test_mempool_reader_writer.py"
+
+[[evidence]]
+label = "a waiter sees the thread unregistered; countResources"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/node/test_resource_registry.py"
+
+[[evidence]]
+label = "LocalTxMonitor's acquire waits off the loop and a close leaves the registry's count at its baseline"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/mempool/test_mempool_node_wiring.py"

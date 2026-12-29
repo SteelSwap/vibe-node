@@ -269,6 +269,16 @@ OUTSIDE_CORPUS: tuple[Outside, ...] = (
         by="vendor/cardano-base",
     ),
     Outside(
+        "vendor/serialise/cborg/*",
+        "no-counterpart",
+        "M7.0.1, S0a",
+        "the cborg library's own test vectors (RFC 7049 appendix A, its generic-deriving "
+        "outputs) in the well-typed/cborg checkout, which is vendored read only for "
+        "serialise/ (vendor/pins.toml): this checkout's cborg is 0.2.9.0, not the "
+        "0.2.10.0 the 11.2.4 freeze builds, so they are not the node's library; the "
+        "node's wire formats are the ledger, consensus and network corpora",
+    ),
+    Outside(
         "vendor/cardano-ledger/libs/non-integral/reference/golden_tests*.txt",
         "run",
         "m7.4 ledger, S4",

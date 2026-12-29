@@ -70,8 +70,8 @@ The hard fork combinator (HFC), the era index, the extended ledger state and the
 | `consensus/hardfork/combinator/state.py` | `HardFork.Combinator.State(.Types)` | `HardForkState` telescope (`Past` bounds + `Current` state; era = number of past eras), `TransitionInfo`, `HardForkLedgerConfig` | 3.12 (implemented, see below); era translations 3.15 |
 | `consensus/hardfork/combinator/ledger.py` | `HardFork.Combinator.Ledger` | `HardForkLedgerError` (`FromEra` / `WrongEra`), `HardForkEnvelopeErr`, `TickedHardForkLedgerState` | 3.13; `hard_fork_summary` 3.12 |
 | `consensus/hardfork/combinator/protocol.py` | `HardFork.Combinator.Protocol` | `HardForkValidationErr`, `HardForkLedgerView`, `HardForkConsensusConfig`, tick / update / reupdate | 3.13 |
-| `consensus/hardfork/combinator/mempool.py` | `HardFork.Combinator.Mempool` | `HardForkApplyTxErr` (`FromEra` / `WrongEra`) | 3.13 |
-| `consensus/hardfork/combinator/inject_txs.py` | `HardFork.Combinator.InjectTxs` | `matchTx` (`match_tx`) and the per-era `GenTxEraCodec` registry it decodes through (an implementation module, not a contract; empty until 1.13 registers the codecs) | 8.9a; `rematchValidatedTxs` 8.9b |
+| `consensus/hardfork/combinator/mempool.py` | `HardFork.Combinator.Mempool` | `HardForkApplyTxErr` (`FromEra` / `WrongEra`); the hard fork `LedgerSupportsMempool`, `TxLimits` and `HasTxId` (`HardForkLedgerSupportsMempool`, `HardForkValidatedGenTx`) over a per-era instance table (`era_ledger_supports_mempool`) | 3.13; 8.9a measures; 8.9c the rest |
+| `consensus/hardfork/combinator/inject_txs.py` | `HardFork.Combinator.InjectTxs` | `matchTx` (`match_tx`) and `rematchValidatedTxs` (`rematch_validated_txs`, `ReapplyTxs`/`ApplyTxs`), both decoding through the real `GenTx` codecs (`serialization.gentx.rematch_gentx`; an implementation module, not a contract) | 8.9a; codecs and `rematchValidatedTxs` 8.9c |
 | `consensus/ledger/extended.py` | `Ouroboros.Consensus.Ledger.Extended` | `ExtLedgerState` (ledger, header and Peras state), the four `ExtValidationError` constructors, `PerasState` placeholder, `TopLevelConfig`; codec encodes a list of 3 and decodes 2 or 3 | 3.13, 3.14 |
 | `consensus/hardfork/cardano/protocol_params.py` | `Cardano.Node` (`CardanoProtocolParams`), cardano-node `Protocol/Cardano.hs` | hard fork triggers, `cardanoProtocolVersion` 11.6 (12.0 with experimental hard forks) | 3.7 |
 | `consensus/hardfork/cardano/node.py` | `Node.ProtocolInfo`, `protocolInfoCardano` | `ProtocolInfo` (config + genesis `ExtLedgerState`) | 3.16; `cardano_ledger_config` 3.12 |
@@ -87,7 +87,7 @@ flowchart LR
     S --> P[combinator.protocol<br/>tick / update ChainDepState]
     L --> X[ledger.extended<br/>ExtLedgerState]
     P --> X
-    S --> I[combinator.inject_txs<br/>matchTx, GenTx codec registry]
+    S --> I[combinator.inject_txs<br/>matchTx, rematchValidatedTxs]
     I --> M[combinator.mempool<br/>applyTx, txMeasurePhase1/2, WrongEra]
     L --> M
     PP[cardano.protocol_params] --> N[cardano.node<br/>ProtocolInfo]
@@ -177,7 +177,7 @@ library: `hard_fork_blockchain_time` in `consensus/blockchain_time.py`,
 `real_header_in_future_check` in `consensus/in_future_check.py`, and
 `RunWithCachedSummary` in `consensus/hardfork/history/caching.py`. Part 3.17b
 wires the clock into the node (replacing `SlotClock` in `node/run.py`, the
-epoch arithmetic in `node/run.py`, `node/kernel.py` and `node/forge_loop.py`,
+epoch arithmetic in `node/run.py` and `node/forge_loop.py` (`node/kernel.py` was deleted at the M7.6.9d cutover),
 and `fixed_epoch_info` callers), deletes `consensus/slot_arithmetic.py`, and
 runs the devnet and preprod checks. Until 3.17b lands, nothing on the node's
 path calls this code.

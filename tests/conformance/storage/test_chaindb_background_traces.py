@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -36,20 +37,31 @@ from storage.chaindb_sm_background import QUERIES, BackgroundReplay, Stats
 from storage.chaindb_sm_replay import (
     FOLLOWER_COMMANDS,
     ITERATOR_COMMANDS,
+    case_at,
+    case_refs,
     iterator_result_gced_eq,
+    load_part,
 )
-from storage.chaindb_sm_replay import cases as load_cases
 
 from vibe.tools.oracle import chaindb_sm_traces as sm
 
 _FILES = sorted(p for p in sm.OUT_DIR.iterdir() if p.suffix == ".jsonl")
 pytestmark = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 
-_CASES = [
-    (i, c)
-    for i, c in load_cases(_FILES)
-    if any(s["cmd"]["cmd"] in ("PersistBlks", "PersistBlksThenGC", *QUERIES) for s in c.steps)
-]
+_CASES = case_refs(_FILES, ("PersistBlks", "PersistBlksThenGC", *QUERIES))
+
+
+@pytest.fixture
+def case(request: pytest.FixtureRequest) -> sm.Case:
+    """The case a parametrized id names, loaded from its part file."""
+    return case_at(request.param)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _drop_loaded_part() -> Iterator[None]:
+    """Free the last part file loaded once the module is done."""
+    yield
+    load_part.cache_clear()
 
 
 def replay(case: sm.Case) -> tuple[Stats, Counter[str]]:
@@ -85,7 +97,7 @@ def replay(case: sm.Case) -> tuple[Stats, Counter[str]]:
     return asyncio.run(run())
 
 
-@pytest.mark.parametrize("case", [c for _, c in _CASES], ids=[i for i, _ in _CASES])
+@pytest.mark.parametrize("case", _CASES, ids=[r.id for r in _CASES], indirect=True)
 def test_background_and_queries_equal_haskell(case: sm.Case) -> None:
     """The case's ImmutableDB, queries, anchors and follower/iterator answers equal Haskell's."""
     replay(case)
@@ -101,8 +113,8 @@ def test_background_branches_reached() -> None:
     """
     total = Stats()
     kinds: Counter[str] = Counter()
-    for _, c in _CASES:
-        st, k = replay(c)
+    for ref in _CASES:
+        st, k = replay(case_at(ref))
         total.copies += st.copies
         total.copied_blocks += st.copied_blocks
         total.gcs += st.gcs

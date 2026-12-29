@@ -23,8 +23,10 @@ Two backends sit behind this seam:
   the UTxO overlay written inside the same transaction. It implements
   :class:`TableBase` and :class:`TableBackend`; no code in this module
   depends on sqlite. The layered table handle that reads through it
-  (handle-style note §3.3) is not built yet, so the LedgerDB still runs on
-  the in-memory backend.
+  (handle-style note §3.3) and the backend's ``Resources`` are
+  :mod:`~vibe.cardano.storage.ledger_db.v2.sqlite_handle` (M7.6.9d),
+  selected by ``NodeConfig.ledger_db_backend``; the node's default is the
+  in-memory backend.
 
 One method, :meth:`Resources.compact_to`, has no Haskell counterpart: a
 backend that keeps changes as overlays above a base must fold them into the

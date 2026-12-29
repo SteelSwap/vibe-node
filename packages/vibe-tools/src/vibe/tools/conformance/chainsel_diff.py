@@ -37,10 +37,11 @@ pinned oracle image, and
   after a ``closeDB``/``openDB`` restart (``initialChainSelection``).
 * **vibe sinks.** Anything with ``add_block(bytes)`` and ``tip()`` (a
   ``vibe.cardano.network.block.Tip``):
-  :class:`vibe.tools.conformance.blockdiff.LegacyChainDBSink` over today's
-  ChainDB, and
+  :class:`vibe.tools.conformance.blockdiff.ChainSelSink` over the node's
+  ChainDB (``openChainDB``), and
   :class:`vibe.tools.conformance.chainsel_library.ChainSelLibrarySink` over
-  module 6.6a's ChainSel library, which also gives its invalid set. Test
+  module 6.6a's ChainSel library wired by hand; both also give their
+  invalid set. Test
   adapters only, never on the live path.
 
 Haskell: ``Ouroboros.Consensus.Storage.ChainDB.Impl.ChainSel`` of

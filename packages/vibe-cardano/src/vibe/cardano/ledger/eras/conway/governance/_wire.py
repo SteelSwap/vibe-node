@@ -65,6 +65,7 @@ from vibe.cardano.binary.encoder import (
     variable_map_len_encoding,
 )
 from vibe.cardano.core_types import Credential, KeyHash, ScriptHash
+from vibe.cardano.ledger.core.base_types import decode_text_size_n
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import (
     KEY_HASH_TAG,
@@ -515,9 +516,7 @@ def dec_anchor(d: Decoder) -> Anchor:
     """
 
     def body(d: Decoder) -> Anchor:
-        url = d.decode_string()
-        if len(url.encode("utf-8")) > _URL_LIMIT:
-            d.fail(f"Text exceeds {_URL_LIMIT} bytes")
+        url = decode_text_size_n(d, _URL_LIMIT)
         return Anchor(url, dec_safe_hash(d))  # type: ignore[arg-type]
 
     return rec_d_below_12(d, "Anchor", 2, body)

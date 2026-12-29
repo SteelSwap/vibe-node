@@ -1,0 +1,33 @@
+module = "m7.6.9"
+vnode = "VNODE-566"
+state = "merged"
+closes = ["CDB-03", "EPOCH-06", "EPOCH-08", "EPOCH-09", "EPOCH-17", "RUN-2", "LIVE-2", "LIVE-3", "LIVE-4", "EVID-MISS-1"]
+summary = "ChainDB cutover (6.9a to 6.9d): the node boots through openChainDB over openDBInternal (ImmutableDB, VolatileDB, LedgerDB initialize, initialChainSelection), every block goes through addBlockAsync and the ported ChainSel, the copy, GC and snapshot runners are linked threads, and the servers read the ported follower and iterators; the legacy ChainDB, LedgerDB, follower, kernel, replay and nonce cache are deleted and the six C2 gates pass with no xfail. The ChainDB matches Haskell's tip, invalid set and ExtLedgerState on the block and chain-selection differentials, and over a copy of the M7.0.14 seed-1414 power-loss database it restores Haskell's chain through block 748. RUN-M1 (a post-restart fork switch's nonce, live) stays open for the M7.0.14 rerun."
+
+[[evidence]]
+label = "The six C2 gates (packages/vibe-cardano/tests/storage/chain_db/test_c2_cutover_manifest.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/chain_db/test_c2_cutover_manifest.py"
+
+[[evidence]]
+label = "The node's ChainDB against db-analyser's ExtLedgerState and Haskell's block verdicts (tests/conformance/differential/block/test_block_differential.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/block/test_block_differential.py"
+
+[[evidence]]
+label = "Chain selection against Haskell's tip and invalid set (tests/conformance/differential/chainsel/test_chainsel_differential.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/chainsel/test_chainsel_differential.py"
+
+[[evidence]]
+label = "Chain selection on forks two live Haskell nodes made (tests/conformance/differential/chainsel/test_chainsel_live_capture.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/chainsel/test_chainsel_live_capture.py"
+
+[[evidence]]
+label = "Kill-cycle checker over the node's ChainDB, SIGKILL invariant (packages/vibe-cardano/tests/storage/test_killcheck.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/test_killcheck.py"
+
+[[evidence]]
+label = "The whole node boots through open_chain_db and serves (packages/vibe-cardano/tests/node/test_node_boot.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/node/test_node_boot.py"
+
+[[evidence]]
+label = "Cardano chain order and the M7.0.14 tie cases (packages/vibe-cardano/tests/storage/chain_db/test_chain_sel_cardano.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/chain_db/test_chain_sel_cardano.py"

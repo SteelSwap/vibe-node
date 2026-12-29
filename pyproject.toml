@@ -32,7 +32,7 @@ vibe-tools = { workspace = true }
 # theeldermillenial/cbor2#1 (token reader, strict decoding options, pre-encoded
 # data), #2 (wheel builds), #3 (iterative encoder) and #4/#7 (tag 30 read as
 # Haskell's decodeRationalWithoutTag). Installed from the release's prebuilt wheels through the
-# explicit flat index below, so no Rust toolchain is needed. The pycardano and uplc
+# explicit flat index below, so cbor2 needs no Rust toolchain (pyblst does, through uplc). The pycardano and uplc
 # forks name the same index URL; uv refuses two different cbor2 sources in one
 # resolution, so a new fork release bumps all three together.
 cbor2 = { index = "cbor2-fork" }
@@ -53,7 +53,9 @@ cbor2 = { index = "cbor2-fork" }
 # lists the legacy importers.
 pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "4781d47a6c958c57aef0f6f2d0580bbd9a5e40bc" }
 # uplc fork: the vendor/uplc submodule, pinned at the fork's master at the
-# theeldermillenial/uplc#23 merge (the cbor2 6.3.0.post1 index bump), after the #22
+# theeldermillenial/uplc#24 merge (pyblst pinned to the theeldermillenial/pyblst
+# fork, built from source with Rust against blst 0.3.15, the blst cardano-node
+# 11.2.4 links), after the #23 merge (the cbor2 6.3.0.post1 index bump), the #22
 # merge (the PlutusLedgerApi.V3 types, module 5.9b), the #20 merge (the CEK
 # random-term differential and max-budget goldens, module 5.6) and the #19 merge (on
 # top of #18 and #21: plutus 1.71 core, PlutusCore.Data codec, costing, CEK machine,

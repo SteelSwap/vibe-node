@@ -149,7 +149,8 @@ async def launch_responder_bundle(
 
     Args:
         channels: ``dict[int, MiniProtocolChannel]`` mapping protocol_id to channel.
-        chain_db: ChainDB instance (or None to skip chain-sync / block-fetch).
+        chain_db: The node's ported ChainDB (``vibe.cardano.storage.chain_db``),
+            or None to skip chain-sync and block-fetch.
         mempool: The node's mempool (``vibe.cardano.mempool.init.MempoolImpl``),
             or None to skip tx-submission. Building the server's reader and
             writer does not touch it.
@@ -173,14 +174,17 @@ async def launch_responder_bundle(
             ``timeLimitsKeepAlive`` (StClient 97 s).
 
     Returns:
-        List of created ``asyncio.Task`` objects.
+        The connection's responder tasks. The owner of the connection cancels
+        and awaits them when it tears the connection down
+        (``inbound_server.run_n2n_server``, ``PeerManager._disconnect_peer``),
+        as Haskell's mux waits for its mini-protocol threads.
     """
     # Lazy imports to avoid circular dependencies.
     from vibe.cardano.mempool.node_ledger import CardanoTxSubmissionInstances
     from vibe.cardano.network.blockfetch.codec import BLOCK_FETCH_N2N_ID
-    from vibe.cardano.network.blockfetch_protocol import run_block_fetch_server
+    from vibe.cardano.network.blockfetch_server import run_block_fetch_server
     from vibe.cardano.network.chainsync import CHAIN_SYNC_N2N_ID
-    from vibe.cardano.network.chainsync_protocol import run_chain_sync_server
+    from vibe.cardano.network.chainsync_server import run_chain_sync_headers_server
     from vibe.cardano.network.keepalive import KEEP_ALIVE_PROTOCOL_ID
     from vibe.cardano.network.keepalive_protocol import run_keep_alive_server
     from vibe.cardano.network.txsubmission.cardano_codec import cardano_codec_tx_submission2
@@ -246,47 +250,38 @@ async def launch_responder_bundle(
         )
     )
 
-    # Chain-sync server (serve our headers to the peer).
-    # Each run gets its own follower, opened once the run has started on
-    # demand (aChainSyncServer's bracketWithPrivateRegistry, inside the
-    # responder thread) and closed when the run ends, so followers don't
-    # accumulate: each fork switch notifies ALL followers.
+    # Chain-sync server (serve our headers to the peer): ``aChainSyncServer``
+    # (ouroboros-consensus 88ae3dbc, Ouroboros/Consensus/Network/NodeToNode.hs:858-883)
+    # over the ported ChainDB. Each run opens its own header follower inside
+    # the run (bracketWithPrivateRegistry, inside the responder thread) and
+    # closes it however the run ends, so an idle connection holds none.
     if chain_db is not None:
-
-        async def _chain_sync_with_cleanup() -> bytes | None:
-            follower = chain_db.new_follower()
-            try:
-                return await run_chain_sync_server(
-                    channels[CHAIN_SYNC_N2N_ID],
-                    follower=follower,
-                    stop_event=stop_event,
-                    idle_timeout=chain_sync_idle_timeout,
-                )
-            finally:
-                chain_db.close_follower(follower.id)
-                logger.debug("Closed follower %d for %s", follower.id, peer_info)
-
         tasks.append(
             asyncio.create_task(
                 _safe(
-                    _restarting(_chain_sync_with_cleanup, "chain-sync", CHAIN_SYNC_N2N_ID),
+                    _restarting(
+                        lambda: run_chain_sync_headers_server(
+                            chain_db,
+                            channels[CHAIN_SYNC_N2N_ID],
+                            idle_timeout=chain_sync_idle_timeout,
+                        ),
+                        "chain-sync",
+                        CHAIN_SYNC_N2N_ID,
+                    ),
                     "chain-sync",
                 ),
                 name=f"cs-server-{peer_info}",
             )
         )
 
-    # Block-fetch server (serve full blocks to the peer).
+    # Block-fetch server (serve full blocks to the peer): ``aBlockFetchServer``
+    # (NodeToNode.hs:918-933), ``blockFetchServer`` over ``ChainDB.stream``.
     if chain_db is not None:
         tasks.append(
             asyncio.create_task(
                 _safe(
                     _restarting(
-                        lambda: run_block_fetch_server(
-                            channels[BLOCK_FETCH_N2N_ID],
-                            block_provider=chain_db,
-                            stop_event=stop_event,
-                        ),
+                        lambda: run_block_fetch_server(chain_db, channels[BLOCK_FETCH_N2N_ID]),
                         "block-fetch",
                         BLOCK_FETCH_N2N_ID,
                     ),

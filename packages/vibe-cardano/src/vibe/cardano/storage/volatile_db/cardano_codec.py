@@ -14,7 +14,7 @@ vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-c
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.network.block import ChainHash
 from vibe.cardano.storage.cardano_disk import (
@@ -42,34 +42,47 @@ __all__ = [
 def cardano_check_integrity(
     slots_per_kes_period: int, byron: ByronBlockConfig | None = None
 ) -> Callable[[CardanoDiskBlock], bool]:
-    """The Cardano ``nodeCheckIntegrity``: the ``checkIntegrity`` predicate
-    both stores get, ``immCheckIntegrity`` and ``volCheckIntegrity``
-    (``completeChainDbArgs``,
-    vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Args.hs:201,211,219;
-    ``openChainDB`` passes ``nodeCheckIntegrity (configStorage cfg)``,
-    vendor/ouroboros-consensus/ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node.hs:869-879).
+    """The legacy adapter's ``checkIntegrity``: the disk block decoded to a
+    ``HardForkBlock``, then the one ``nodeCheckIntegrity`` port.
 
-    A thin wrapper over
-    :func:`vibe.cardano.consensus.hardfork.combinator.init_storage.node_check_integrity`,
-    the HFC instance that dispatches on the block's era
-    (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Node/InitStorage.hs:31-41);
-    for a Shelley-based era it is ``verifyBlockIntegrity
-    (shelleyStorageConfigSlotsPerKESPeriod cfg)``
-    (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Node/Common.hs:113-114,
-    .../Shelley/Ledger/Integrity.hs:15-22), the header's KES signature and
-    the body hash; for Byron ``verifyBlockIntegrity . getByronBlockConfig``
-    (.../byron/Ouroboros/Consensus/Byron/Node.hs:333) with ``byron``, the
-    Byron ``BlockConfig`` the node builds from its Byron genesis
-    (``node/run.py`` ``node_byron_block_config``): the block signature, the
-    protocol magic and the body proof, ``True`` for an EBB. That function
-    says where it raises (a Byron block without ``byron``, a Dijkstra block,
-    a body Haskell cannot build) and why a block the era decoder rejects
-    answers ``False``. ``parseBlockFile`` runs it on every
-    block under ``ValidateAll`` (Parser.hs:98-107), ``GET_VERIFIED_BLOCK`` on
-    the block it reads (Impl.hs:308-314), and the ImmutableDB's
-    ``checkEntries`` on a block without a matching CRC (Parser.hs:145-157).
+    Haskell has one predicate, ``nodeCheckIntegrity (configStorage cfg)``,
+    which ``openChainDB`` passes as both ``immCheckIntegrity`` and
+    ``volCheckIntegrity`` (Consensus/Node.hs:869-879; ``completeChainDbArgs``,
+    ChainDB/Impl/Args.hs:196-219),
+    on the store's own decoded block. The stores this adapter serves
+    (:class:`CardanoVolatileCodec`, the ImmutableDB's ``CardanoImmutableCodec``)
+    decode only the envelope and the header (:class:`CardanoDiskBlock`), so
+    the check decodes the era block from ``blk.raw`` as ``decodeDiskHfcBlock``
+    would (Cardano/Node.hs:181-207) and hands it to
+    :func:`vibe.cardano.consensus.hardfork.combinator.init_storage.node_check_integrity`:
+
+    * Byron (disk tags 0 and 1, era index 0): ``[0|1, block]`` decoded with
+      ``decodeByronBoundaryBlock``/``decodeByronRegularBlock epochSlots`` at
+      the epoch size of ``byron`` (``mkByronCodecConfig`` and
+      ``byronEpochSlots`` are both ``configEpochSlots`` of the one genesis,
+      Byron/Ledger/Config.hs:65-66, 77-81). The adapter decoded the same bytes
+      with the same decoders before the store called the check, so a decoder
+      failure here propagates. Without ``byron``, ``NoByronStorageConfig``;
+    * the Shelley-based eras: the era's registered strict block decoder
+      (``decodeShelleyBlock``, Shelley/Ledger/Block.hs:320-327) and
+      ``mkShelleyBlock``. A block the strict decoder refuses answers
+      ``False``: Haskell's ``decodeDisk`` would already have failed inside the
+      parser (``withStreamIncrementalOffsets``'s ``go``, Util/CBOR.hs:277-300), which
+      truncates at the same offset with ``BlockReadErr`` / ``ChunkErrRead``;
+      the lenient adapter passes the block and the open truncates there with
+      ``BlockCorruptedErr`` / ``ChunkErrCorrupt`` (gap entry,
+      docs/specs/gaps/storage.md). ``AlignedValidFlagsError`` is raised, as
+      Haskell's value is bottom there under either policy;
+    * Dijkstra: ``UnsupportedEra``.
+
+    Deleted with the adapter (M7.1.7 / M7.1.14); the ported ChainDB opens its
+    stores with ``HardForkBlock`` codecs and calls ``node_check_integrity``
+    directly (``node/chain_db_open.py``).
 
     Raises:
+        AlignedValidFlagsError: see above.
+        NoByronStorageConfig: a Byron block and ``byron`` is ``None``.
+        UnsupportedEra: a Dijkstra block.
         ZeroDivisionError: ``slots_per_kes_period`` is 0 (Haskell's ``div``).
     """
     from vibe.cardano.consensus.hardfork.combinator.init_storage import (
@@ -80,9 +93,63 @@ def cardano_check_integrity(
     cfg = CardanoStorageConfig(slots_per_kes_period, byron)
 
     def check(blk: CardanoDiskBlock) -> bool:
-        return node_check_integrity(cfg, blk)
+        hfb = _hard_fork_block_of_disk(cfg, blk)
+        return False if hfb is None else node_check_integrity(cfg, hfb)
 
     return check
+
+
+def _hard_fork_block_of_disk(cfg: Any, blk: CardanoDiskBlock) -> Any:
+    """``decodeDiskHfcBlock`` of the adapter block's bytes, or ``None`` when the
+    Shelley-based era's strict decoder refuses them (see :func:`cardano_check_integrity`).
+    """
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.consensus.hardfork.cardano.eras import (
+        DIJKSTRA_ERA_INDEX,
+        UnsupportedEra,
+        era_index_of_block_tag,
+    )
+    from vibe.cardano.consensus.hardfork.combinator.init_storage import NoByronStorageConfig
+    from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import hard_fork_block
+    from vibe.cardano.ledger.eras import block as lb
+    from vibe.cardano.ledger.eras.alonzo.block_body import AlignedValidFlagsError
+    from vibe.cardano.serialization import cardano_block as cb
+
+    raw = blk.raw
+    if len(raw) > 1 and raw[0] == 0x82 and raw[1] <= 8:
+        # The envelope Haskell writes (encodeDiskHfcBlock, N:159-180). Not
+        # cardano_block.decode_disk_block, whose decodeTerm-rules skip refuses
+        # a Plutus bignum over a chunked byte string (VNODE-763).
+        era_index = era_index_of_block_tag(raw[1])[0]
+    else:
+        era_index = decode_full(Version(0), "CardanoBlock", cb.decode_disk_block, raw).era_index
+    if era_index == 0:
+        from vibe.cardano.consensus.byron import serialisation as byron
+
+        if cfg.byron is None:
+            raise NoByronStorageConfig(
+                "nodeCheckIntegrity of a Byron block needs the Byron BlockConfig "
+                "(CardanoStorageConfig has no Byron genesis entry)"
+            )
+        codec = byron.ByronCodecConfig(cfg.byron.epoch_slots)
+        value = decode_full(
+            Version(0), "ByronBlock", lambda d: byron.decode_byron_block(codec, d), raw
+        )
+        return hard_fork_block(0, value)
+    if era_index == DIJKSTRA_ERA_INDEX:
+        raise UnsupportedEra(f"nodeCheckIntegrity of a Dijkstra block {blk.header.hash.hex()}")
+    # ``decodeDisk``: the era's registered block decoder, with its landed
+    # transaction decoders (not lb.decode_block's raw transaction slices, which
+    # cut with decodeTerm's rules; VNODE-763).
+    lb.register_block_decoders()
+    try:
+        envelope, value = decode_full(Version(0), "CardanoBlock", cb.decode_disk_block_strict, raw)
+        return hard_fork_block(envelope.era_index, value, envelope)
+    except AlignedValidFlagsError:
+        raise
+    except Exception:
+        return None
 
 
 class CardanoVolatileCodec:

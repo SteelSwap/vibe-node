@@ -416,19 +416,24 @@ On the wire:
   `GenTx` decoder is still a stub, whose `NotImplementedError` also closes the connection with no reply; the
   production decoder takes over with no change here;
 * the only `MsgRejectTx` payload the node can send is `encodeNodeToClient` of a `HardForkApplyTxErr`;
-* **the fail-closed rule.** While the mempool fails closed (until M7.8.9), it refuses every transaction with the
-  vibe-only `MempoolFailClosed`. The node cannot state Haskell's answer for such a tx, so the node's reject encoder
-  (`node_ledger.encode_node_apply_tx_err`) raises `MempoolFailClosedNoReply` instead: the run ends with nothing
-  written and the mux closes the connection. No non-Haskell reject bytes exist anywhere. No reply was decided by
-  Elder (2026-12-26), as built, over a vibe-only `MsgRejectTx` reason, which would give cardano-cli an error message
-  but put bytes on the wire that Haskell never sends; it lasts until M7.8.9;
-* `MsgAcceptTx [1]` as soon as the mempool admits a tx (none does until M7.8.9; a test instance proves the path).
+* **the fail-closed rule.** The node's mempool fails closed until the C2 swap (M7.6.9): it refuses every
+  transaction with the vibe-only `MempoolFailClosed`. Since m7.8.9d the library mempool over
+  `CardanoMempoolInstances` refuses that way only per tx: a Plutus script before m7.4.9b, or a pre-Conway, Byron
+  or Dijkstra ledger. The node cannot state Haskell's answer for such a tx, so the node's reject encoder
+  (`node_ledger.encode_node_apply_tx_err`) raises `MempoolFailClosedNoReply` instead, whether or not the refusal is
+  wrapped in `HardForkApplyTxErrFromEra`. The run ends with nothing written, and the mux closes the connection.
+  No non-Haskell reject bytes exist anywhere. Elder decided on no reply (2026-12-26), as built. The alternative,
+  a vibe-only `MsgRejectTx` reason, would give cardano-cli an error message but would put bytes on the wire that
+  Haskell never sends;
+* `MsgAcceptTx [1]` as soon as the mempool admits a tx. Over `CardanoMempoolInstances` the tx differential's N2C
+  sink (m7.8.9d) gets Haskell's `MsgAcceptTx` and Haskell's `MsgRejectTx` bytes on every corpus and mutation kind.
+  The node's run gets the same at the C2 swap.
 
-**The short-signature guard.** The node's codec is the production `GenTx` codec (`serialization.gentx`), never the
-envelope decoder `decode_wire_gentx`, which reads only the envelope and the body hash and so would let a 63-byte
-signature through. `test_no_n2c_path_accepts_a_short_signature` runs the nine frames a live 11.2.4 node closed on
-through the node's codec over a mempool that admits everything: none gets a reply. The same frames under the envelope
-decoder get `8101`, which the test asserts as the documented hazard.
+**The short-signature guard.** The node's codec is the production `GenTx` codec (`serialization.gentx`).
+`test_no_n2c_path_accepts_a_short_signature` runs the nine frames a live 11.2.4 node closed on through the node's
+codec over a mempool that admits everything: none decodes, so none gets a reply. The interim envelope decoder
+`decode_wire_gentx`, which read only the envelope and the body hash and so let a 63-byte signature through, is deleted
+since M7.8.7d (the mempool and N2N TxSubmission use `serialization.gentx` too).
 
 **Evidence (b).** `packages/vibe-cardano/tests/network/n2c/test_local_tx_submission_wiring.py` (the live node's
 `8101` for `control_valid` through an accepting test mempool; `82 02 ‖ ApplyTxErr_WrongEraShelley` for a golden
@@ -485,12 +490,12 @@ Payloads at `CardanoNodeToClientVersion19`:
 | Payload | Wire | Codec today |
 |---|---|---|
 | `SlotNo` | a `Word64` (golden `SlotNo` = `182a`) | `encode_slot_no`/`decode_slot_no` |
-| `GenTxId` | `[era, bytes .size 32]` (Byron `[0, [tag, h32]]`) | the interim `WireGenTxId` codec (`network/txsubmission/cardano_codec.py`) |
-| `GenTx` | `[era, #6.24(tx)]` | the interim `WireGenTx` codec, until m7.1.13's `serialization/gentx.py` lands |
+| `GenTxId` | `[era, bytes .size 32]` (Byron `[0, [tag, h32]]`) | `serialization.gentx.encode_gentxid`/`decode_gentxid` (since M7.8.7d; Byron's `decodeByronGenTxId` ported) |
+| `GenTx` | `[era, #6.24(tx)]` | `serialization.gentx.encode_gentx`/`decode_gentx` (since M7.8.7d; Byron's is M7.4.27) |
 | sizes | `[capacity, bytes, count]`, each a `Word32` | `MempoolSizeAndCapacity` |
 | measures | `[count, {name: [used, capacity]}]` | `mk_measures_map` |
 
-The N2C and N2N `GenTx`/`GenTxId` goldens are byte-identical, so the interim codecs read and write the N2C forms.
+The N2C and N2N `GenTx`/`GenTxId` goldens are byte-identical, so the same codecs read and write both forms.
 `HasTx` compares the hash only, as `OneEraGenTxId`'s `Eq` ignores the era (`AcrossEras.hs:449-463`).
 
 **What the server reads.** `MsgAcquire` is one STM read of `(getCapacity, getSnapshot)`; `MsgAcquired` carries
@@ -758,8 +763,9 @@ arguments and the per-connection bracket. Part a ports that N2C side as a librar
 Part b (m7.8.14b) composes them into the whole responder, `run_local_chain_sync_server`, which is Haskell's
 `aChainSyncServer`: `chainSyncBlocksServer` over the follower, run by `runPeer` with `cChainSyncCodec`. `runPeer`
 has **no byte limit and no time limit**, unlike the node-to-node `runPeerWithLimits` (`NodeToNode.hs:858-883`). It
-is not wired into the N2C mux yet. Part c (m7.8.14c, at the ChainDB cutover) registers it as mini-protocol 5 in
-place of the pre-M7 `network/local_chainsync.py` and `local_chainsync_protocol.py`, and deletes those.
+is mini-protocol 5 of the running node's N2C listener since the ChainDB cutover (M7.6.9d,
+`inbound_server._n2c_responders` over the ported ChainDB), in place of the pre-M7 `network/local_chainsync.py` and
+`local_chainsync_protocol.py`. Part c (m7.8.14c) deletes those and re-runs the differential over the socket.
 
 ```mermaid
 sequenceDiagram
@@ -795,7 +801,7 @@ sequenceDiagram
 | `chain_sync_blocks_server(runner, chain_db, flr, tracer)` (m7.8.14b) | `chainSyncBlocksServer` (`MiniProtocol/ChainSync/Server.hs:77-89`): `chainSyncServerForFollower tracer (getCurrentTip chainDB) flr` |
 | `local_chain_sync_runner(channel)` (m7.8.14b) | `runPeer tracer cChainSyncCodec channel` (`Network/NodeToClient.hs:448-453`; `Driver/Simple.hs:209-228`): a responder `ProtocolRunner` with `size_limits=None`, `time_limits=None` |
 | `run_local_chain_sync_server(chain_db, channel, tracer=...)` (m7.8.14b) | all of `aChainSyncServer them channel` (`Network/NodeToClient.hs:442-453`): `labelThisThread "LocalChainSyncServer"`, the bracket, `runPeer ... chainSyncServerPeer (hChainSyncServer flr)` |
-| `LOCAL_CHAIN_SYNC_ID = 5` (m7.8.14b) | `localChainSyncMiniProtocolNum` (`cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:123-124`); registered by m7.8.14c |
+| `LOCAL_CHAIN_SYNC_ID = 5` (m7.8.14b) | `localChainSyncMiniProtocolNum` (`cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:123-124`); registered since M7.6.9d |
 | `storage/chain_db/api.py` `get_serialised_block_with_point` (stub filled here) | `getSerialisedBlockWithPoint = WithPoint <$> (Serialised <$> GetRawBlock) <*> getPoint` (`ChainDB/API.hs:765-771`) |
 
 The block is never decoded: the payload is `tag 24` of the bytes the ChainDB holds, Byron blocks included (the note at
@@ -854,8 +860,9 @@ ImmutableDB, so its follower answered the deep points from `FollowerInImmutableD
 the whole chain in the in-memory fragment. `Follower.hs` answers both the same, and the follower-level preview tests
 cover the ImmutableDB path, but this differential does not. A re-capture that records every block's bytes lets
 m7.8.14c split the chain at the devnet's `k` and run the same session over both paths, and then over the running
-node's socket. Until m7.8.14c the live node still serves the pre-M7 module, whose `MsgRollForward` has no `tag 24`
-(N2C-13); a strict xfail in `tests/conformance/divergences/n2c.toml` records it. See the
+node's socket. Until M7.6.9d the live node served the pre-M7 module, whose `MsgRollForward` has no `tag 24` (N2C-13); since then
+it serves this one. N2C-13's strict xfail in `tests/conformance/divergences/n2c.toml` calls the pre-M7 encoder
+directly and goes with it at m7.8.14c. See the
 [gap entry](../../specs/gaps/miniprotocols_n2c.md).
 
 ## LocalStateQuery server (m7.8.12b)
@@ -982,16 +989,13 @@ sequenceDiagram
 `run_n2c_server` lost its `ledger_db` argument, which had no Haskell counterpart, and gained the keyword
 `top_level_config` (`pInfoConfig`).
 
-**The interim: fail closed.** The running node cannot give the listener a `TopLevelConfig` or an M7 ChainDB
-yet. Its legacy ChainDB has no read-only forker, and `protocol_info_cardano` is m7.3.16. Until the ChainDB cutover
-(M7.6.9) passes both from `run.py`, protocol 7 runs `_local_state_query_unavailable`. It does nothing until the
-client's first LocalStateQuery bytes arrive, then raises `LocalStateQueryUnavailable`, so the mux closes the
-connection with no reply. Haskell always answers. The shim is a `[[symbol]]` of the C2 cutover manifest, so the
-cutover must delete it. A responder is always registered: the old code registered none without a LedgerDB, and a
-client then waited forever. The behaviour cardano-cli observes does not change: the pre-M7 body also closed the
-connection, on `MsgAcquire VolatileTip`. The listener logs the fail-closed warning once, when it starts listening
-without them, not once per connection (m7.8.12d; `test_fail_closed_warning_is_logged_once_per_listener`). See the
-[gap entry](../../specs/gaps/miniprotocols_n2c.md).
+**Fail closed until M7.6.9d.** Until the ChainDB cutover the running node could not give the listener a
+`TopLevelConfig` or an M7 ChainDB, so m7.8.12c ran a shim on protocol 7 that closed the connection on the
+client's first LocalStateQuery bytes with no reply. Since M7.6.9d the serve thread (`node/run.py`
+`_run_serve_thread`) passes `pInfoConfig` of `protocol_info_cardano` and the ported ChainDB, as
+`mkNodeToClientApps nodeKernelArgs nodeKernel` does (`Node.hs:713-717`), and the shim is deleted (the C2
+manifest's boot gate keeps it out). A listener started without them (listener tests only) runs no protocol-7
+responder. See the [gap entry](../../specs/gaps/miniprotocols_n2c.md).
 
 Two things are left to other modules. A client that pipelines a new `MsgAcquire` in the same SDU as `MsgDone`
 loses it: Haskell's mux pushes a finished run's trailing bytes back into the ingress queue (`Mux.hs:390-393`), and

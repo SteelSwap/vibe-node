@@ -1,10 +1,10 @@
 """A LedgerDB backend for tests that folds every anchor into a ``TableBackend`` and checks it.
 
-The V2 LedgerDB of this branch runs on the in-memory backend
-(:mod:`vibe.cardano.storage.ledger_db.v2.in_memory`, Haskell's V2InMemory);
-the layered handle that reads through the store seam (handle-style note
-§3.3) is not built yet. So the LedgerDB tests run a store *under* the
-in-memory backend: :class:`MirrorResources` is the in-memory backend whose
+The LedgerDB tests run on the in-memory backend
+(:mod:`vibe.cardano.storage.ledger_db.v2.in_memory`, Haskell's V2InMemory),
+and check the store seam by running a store *under* it (the layered handle
+that reads through the seam, :mod:`vibe.cardano.storage.ledger_db.v2.sqlite_handle`,
+has its own checks against the in-memory backend in the conformance kit): :class:`MirrorResources` is the in-memory backend whose
 ``compact_to`` also folds the anchor's version into a
 :class:`~vibe.cardano.storage.ledger_db.v2.backend.TableBackend` (the
 sqlite UTxO backend or the reference store), the compactor's way (§3.5):

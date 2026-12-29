@@ -23,6 +23,10 @@ then not inflated by tracemalloc) and once traced (allocation sites). The compar
 with the Haskell node's RSS on the same sync run is for the preview soak, not this
 local run.
 
+It imports the legacy LedgerDB (``storage.ledger``) and the run shell's
+``_open_immutable_db``, both deleted at the M7.6.9d ChainDB cutover: run it at a
+commit before that cutover (the git history keeps it); ``run_all.py`` skips it.
+
 Run::
 
     uv run --group benchmark python benchmarks/value_types/component_baseline.py --db <haskell db dir>

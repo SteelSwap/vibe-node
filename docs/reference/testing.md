@@ -80,6 +80,22 @@ uv run python -m vibe.tools.conformance.layout_guard --prune
 `--prune` only drops lines for files that no longer exist. It never adds lines.
 Do not edit the allowlist by hand to add a file.
 
+### Large vector files: parametrize over row references
+
+Every pytest-xdist worker collects the whole suite and keeps every parametrize
+value until the session ends. A module that parses a JSONL vector file at import
+and parametrizes over the row dicts therefore keeps the whole decoded file on every
+worker. `vibe.tools.testing.lazy_jsonl.index(path, keys)` reads the file once and
+returns one `RowRef` per row. A `RowRef` keeps only the line's byte offset and the
+fields named in `keys`, which are the fields the test ids read, so an `ids=`
+function gives the same nodeids from `ref["era"]` that it gave from `row["era"]`.
+Each test gets a fresh `json.loads` of its own line, through an indirect fixture
+that calls `ref.load()`. Tests that read the whole file get it from a cached
+loader, and an autouse module-scoped fixture clears that cache when the module
+ends. When you convert a module, the sorted output of
+`pytest --collect-only -q <module>` must not change: the divergence registry matches
+nodeids.
+
 ## Markers
 
 | Marker | Meaning | Oracle? |
@@ -424,8 +440,21 @@ nothing if a working build is present and fails unless
 
 The Plutus crypto builtins live in the uplc fork (`vendor/uplc`), which brings
 its own bindings: python-secp256k1-cardano over a system libsecp256k1, pyblst
-(blst compiled into the wheel) and PyNaCl (libsodium bundled). Only
+(blst compiled into the extension) and PyNaCl (libsodium bundled). Only
 libsecp256k1 has to be installed separately.
+
+- **pyblst builds from source.** cardano-node 11.2.4 links blst **0.3.15**
+  (tag `v0.3.15`, commit `6d960cd0`, portable build, iohk-nix
+  `overlays/crypto/libblst.nix`); PyPI's pyblst 0.3.15 compiles in blst
+  0.3.16. The uplc fork therefore pins the theeldermillenial/pyblst fork
+  (`pyblst==0.3.15+blst.0.3.15`, a git source in `vendor/uplc/pyproject.toml`,
+  theeldermillenial/uplc#24), which compiles that commit in. The fork has no
+  wheels, so `uv sync` builds it with maturin and needs a Rust toolchain
+  (`cargo`) and git; the GitHub runners and the node images
+  (`infra/devnet/Dockerfile.vibe-node`, `infra/preview-sync/Dockerfile.preview-sync`)
+  have both. `uplc.crypto_libs.BLST_VERSION` reports the blst it was built
+  with (`"0.3.15"`); the local version label makes an install that cannot use
+  the fork fail rather than fall back to PyPI's pyblst.
 
 - **Version.** cardano-node 11.2.4 links libsecp256k1 **0.3.2** (tag `v0.3.2`,
   commit `acf5c55a`, built by its iohk-nix pin). The fork's
@@ -808,7 +837,7 @@ the entry must be updated with the new reason. The vocabulary is closed
 | `CodecError` | A vibe protocol codec rejected Haskell's bytes (`vibe.core.protocols.codec`) |
 | `NameError` | A bug in vibe code, named by the note |
 | `UnsupportedEra` | A strict vibe codec met the Dijkstra era (index 7), which the 11.2.4 repair target stops on (`vibe.cardano.consensus.hardfork.cardano.eras`; upgrade track) |
-| `MempoolFailClosedNoReply` | The node's LocalTxSubmission run ended with no reply because the fail-closed mempool refused the tx (`vibe.cardano.mempool.node_ledger`; until M7.8.9) |
+| `MempoolFailClosedNoReply` | The node's LocalTxSubmission run ended with no reply because the mempool refused the tx per transaction (`MempoolFailClosed`: a Plutus script before m7.4.9b, a pre-Conway, Byron or Dijkstra ledger; and every tx in the node until the C2 swap) (`vibe.cardano.mempool.node_ledger`) |
 | `Failed` | `pytest.fail(...)`; needs `match` because the class alone says nothing |
 
 To find what a registered test raises, run it with `--runxfail`, which ignores
@@ -858,9 +887,9 @@ if one is not):
 
 | Citation | Checked |
 |---|---|
-| `Coin.hs:93-112`, `Core/PParams.hs:204-219`, a full `vendor/` path, a `P:256` alias | the file exists (a short name resolves through the paths the docstring names, else must be unique), every range is inside it, and the cited lines name the symbol written in double backticks before it |
+| `Coin.hs:93-112`, `Core/PParams.hs:204-219`, a full `vendor/` path, a `P:256` alias | the file exists (a short name resolves through the paths the docstring names, else must be unique), every range is inside it, and every range holds the declaration or instance head of a symbol the text names (written in double backticks in the sentence before it, else at the previous citation; when the file declares none of those, any name the docstring writes in double backticks, or the documented object's own name) |
 | `Cardano.Ledger.Coin`, `O.C.Storage.ChainDB.API` | the module is a `.hs` file at the pins |
-| `Cardano.Ledger.Coin.unCoin` | the module defines (or re-exports) the symbol |
+| `Cardano.Ledger.Coin.unCoin` | the module declares (or re-exports) the symbol |
 | "there is no `Cardano.Ledger.Api.Mempool`" | the module really is absent |
 
 A source outside `vendor/` (fs-api, resource-registry, io-classes, base) is
@@ -869,12 +898,35 @@ audit over every contract module whose status file says `verified`, so a
 contract module flips to `verified` only with a clean audit; M7.4.0b's card
 also requires every public symbol to cite a line range.
 
-"Names the symbol" is checked as name occurrence: the identifier appears in
-the cited lines. A range that drifted onto other lines using the same name
-still passes, so until the audit checks for the definition (held-off row in
-the milestones page, S0/S4), each flip also reviews by hand the citations
-whose symbol is defined outside the range or whose range starts on a blank
-line.
+**Declarations, not occurrences** (M7.0.0, 2026-12-28). A cited range passes
+only when it holds the head of a declaration of the named symbol: its type
+signature, an equation (top-level, method or local), its `data`, `newtype`,
+`type`, `class` or `pattern` head, a data constructor or record field, the
+`module` header, or an instance head naming it (`instance`, `deriving
+instance`, a class in a `deriving` clause, a `type`/`data instance`). Names
+match whole: `rationalToCoin` is not found in `rationalToCoinViaFloor`, and a
+capitalised name never matches a lower-case one (`Inject` is not the method
+`inject`). A class context, a `via` type, a use in a body, a comment or a
+pragma declares nothing. When the sentence before a citation names a symbol
+the cited file declares, that symbol is the cited definition: a range off its
+head fails even if it holds another name the docstring mentions (the first
+cut of the tightening let any docstring name rescue the range; the M7.0.0
+review closed that, which cost M7.4.0a six rewordings and M7.5.0 one more
+hold). Before this the check was name occurrence, and a
+range that drifted onto lines merely using the name passed: shifted 30 lines,
+300 of the 584 ranged citations of the verified ledger and Plutus contract
+modules still passed; now 94 of 583 do (by 200 lines: 122 of 311, now 5). The
+test file's mutants (a range one line off the head, a name found only as a
+substring, an instance head outside the range, a function citation of a name
+the module only uses) passed the old audit and fail this one.
+
+Verified modules that carry citations the tightened audit fails list each one,
+with the finding, under their module ID in `tests/contracts/citation_holds.py`.
+The test fails on any other failing citation of a verified module and on a
+held citation that now passes: the module's owner fixes the citation and
+deletes its entry in the same change. Unverified contract modules have no
+holds; each fixes its citations before it flips (the held-off row in the
+milestones page lists the counts per module).
 
 ```bash
 # Audit some files by hand (-v lists every citation and the symbol it matched)
@@ -1027,6 +1079,8 @@ are tested offline on output recorded from the 11.2.4 image
 uv run pytest tests/conformance/toolbox -m oracle
 ```
 
+Both pinned builds pass these with `--require-oracles` (8 passed, no skips): the arm64 one in M7.0.2's PRs (#168, #186), and the amd64 one (`sha256:9ae7695cdc02…`, the classic-store ID) on the devnet host on 2026-12-28, in a short `devnet-run` slot inside the devnet test image with the tree of main at aed12879.
+
 The ledger oracle (below) implements the `LedgerOracle` contract: strict
 decode now, `applyTx`, `applyBlock` and digests in later conformance modules.
 The CDDL validator implements `CddlValidator`. Conformance runs against the
@@ -1067,6 +1121,8 @@ export VIBE_CDDL_ORACLE_URL=http://127.0.0.1:8091
 uv run pytest tests/conformance/cddl -q -n 8 --require-oracles
 docker compose -f infra/cddl/compose.yml down
 ```
+
+The M7.0.5 verification run (2026-12-28, main at aed12879, sidecar image `sha256:b17631c2ea52`): 385 passed, no skips, 4 strict xfails (Byron `GenTx`, `GenTxId` and `ExtLedgerState`, DEFER-LOW; `ExtLedgerState` Dijkstra, upgrade track).
 
 Where vibe has no codec yet, or its bytes fail, the case is a strict xfail in
 `tests/conformance/divergences/{network,n2c,serialization,consensus,storage}.toml`
@@ -1228,11 +1284,12 @@ redeemer index). Haskell's answers, frozen from the pinned image:
 
 **Sinks.** `decode` (the Conway `Tx` decoder; decodability and TxId),
 `library` (the ledger's `MEMPOOL` entry point; only cases that reach
-Haskell's `applyTx`), `mempool` (`MempoolImpl` over the fail-closed ledger,
-which rejects every transaction until M7.8.9) and `n2c` (the node's wired
-LocalTxSubmission run, in process, one fresh mempool and channel per case:
-`txdiff.in_process_n2c_transport`, m7.8.10b; a closed connection counts only
-when the run ended with `DecoderFailure`, every other exception is re-raised). Each `(sink, kind)` pair is one
+Haskell's `applyTx`), `mempool` and `n2c`.
+
+- `mempool` is `MempoolImpl` over `CardanoMempoolInstances` (m7.8.9d) on the corpus's frozen ticked `NewEpochState`, with in-memory tables (`vibe.tools.conformance.cardano_mempool`). Each case is judged against the mempool state before its base.
+- `n2c` is the node's wired LocalTxSubmission run, in process (`txdiff.in_process_n2c_transport`, m7.8.10b), over the same mempool: one channel per case, and the mempool state restored to before the case's base. A closed connection counts only when the run ended with `DecoderFailure`; every other exception is re-raised.
+
+Since m7.8.9d every pair of both sinks passes. A transaction the ledger cannot judge yet (a Plutus script, m7.4.9b) would fail its pair with `NotImplementedError` naming `MempoolFailClosed`. Each `(sink, kind)` pair is one
 test, `test_vibe_matches_haskell[<sink>-<kind>]`, registered as a strict xfail
 in the owning system's file (serialization, ledger-tx, mempool-forge, n2c).
 A decoder or rule module plugs in by deleting the entries its PR flips.
@@ -1466,8 +1523,7 @@ flowchart LR
     S --> H["apply_block (e5)<br/>tickThenApply / tickThenReapply"]
     M --> H
     H --> V["verdicts.jsonl<br/>+ control"]
-    V --> T1["vibe chain sink<br/>(legacy ChainDB tip)"]
-    V --> T3["vibe chain sink<br/>(ported ChainSel, m7.6.9b)"]
+    V --> T3["vibe chain sink<br/>(the node's ChainDB, ChainSelSink)"]
     V --> T2["vibe ledger sink<br/>(tick_then_apply)"]
 ```
 
@@ -1519,8 +1575,11 @@ flowchart LR
   block of a known hash is part b's question (ChainDB session ops on the
   oracle). Verdicts agree when both accept, or both reject with the same
   first two constructors of the error path (`compare_verdicts`).
-* **Today.** The legacy ChainDB agrees on the valid chain and on duplicates
-  and adopts every flipped-KES block (EVID-MISS-1, owned by m7.6.9). The
+* **Today.** ~~The legacy ChainDB agrees on the valid chain and on duplicates
+  and adopts every flipped-KES block (EVID-MISS-1, owned by m7.6.9).~~ The
+  legacy ChainDB is deleted (M7.6.9d); `ChainSelSink`, the node's own
+  ChainDB, rejects every flipped-KES block as Haskell does (EVID-MISS-1
+  closed). The
   ledger sink (`ExtLedgerApplyBlock` through the Shelley ledger glue, m7.4.25)
   agrees on every case of both chains, 659 and 379, down to the era error and
   each failure in Haskell's order, and on every accepted block's digests.
@@ -1537,14 +1596,13 @@ flowchart LR
   chain, the chain with duplicates and the chain with flipped-KES headers, and
   rejects each flip with Haskell's full constructor path and the `BlockItself`
   punishment. Its LedgerDB's `HeaderState` (tip and `PraosState`) equals
-  db-analyser's byte for byte at slots 671, 1293 and 1812. Its ledger half is
-  a placeholder: the Conway era ledger is the test fake `EnvelopeOnlyEraLedger`
-  (M7.4.25's rename of the reapply-only one), so `digests` raises until the
-  sink runs M7.4.25's Conway ledger, and the body mutations stay out of its
-  scenarios. That is sound only because every block of this chain is empty and
-  the header checks give the same verdicts on the slot-0 pool distribution
-  (`test_ledger_placeholder_premise_holds` asserts both from Haskell's data).
-  6.7b's `open_db` replaces its hand-built assembly.
+  db-analyser's byte for byte at slots 671, 1293 and 1812, and since M7.6.9d
+  so does its whole `ExtLedgerState`: the sink applies the real Conway
+  ledger (the placeholder `EnvelopeOnlyEraLedger` and its premise test are
+  gone; `test_chain_sel_sink_ledger_state_matches_db_analyser`). `digests`
+  still raises (the ledger digests are `LibraryExtLedgerSink`'s), and the body
+  mutations stay out of its scenarios. Since M7.6.9d it is the only chain
+  sink: the legacy ChainDB's sink was deleted with the legacy ChainDB.
 
 `test_block_oracle_live.py` (marker `oracle`) recomputes every verdict and
 the control with the local image and skips without one that has
@@ -1638,15 +1696,14 @@ flowchart LR
   and `Shelley/Ledger/Block.hs:218`; the scenario is what the ChainDB itself
   does.) A flipped KES signature
   (`ExtValidationErrorHeader`) has a new hash, so the genuine block wins.
-* **Today.** The legacy ChainDB (`LegacyChainDBSink`) agrees on every
-  linear, duplicate, pair, tie and interleaved scenario. It selects a
-  disconnected block (`reverse`, `interleaved_reverse`: CDB-08) and adopts
-  invalid blocks (`invalid_body`, `invalid_kes`, `invalid_first`: CDB-01).
-  Each kind is one test (the ties one per first fork), stopping at its first
-  differing scenario; the five
-  that differ are strict xfails in
-  `tests/conformance/divergences/conformance.toml`, owned by the m7.6.9
-  cutover.
+* **Today.** Since M7.6.9d the chain sink is `ChainSelSink`, the ChainDB the
+  node opens (`node/chain_db_open.open_chain_db` over the real ledgers). It
+  agrees with Haskell's tip and invalid set on every kind, one test per kind
+  (the ties one per first fork), with no xfail: the legacy ChainDB's
+  disconnected selections (`reverse`, `interleaved_reverse`: CDB-08) and
+  invalid adoptions (`invalid_body`, `invalid_kes`, `invalid_first`: CDB-01)
+  went with it, and their strict xfails left
+  `tests/conformance/divergences/conformance.toml`.
 * **After the cutover.** A second sink, `ChainSelLibrarySink`
   (`vibe.tools.conformance.chainsel_library`, a test adapter), drives module
   6.6a's ChainSel port (`chain_sel.py`, what m7.6.9 wires in) over vibe's
@@ -1654,16 +1711,18 @@ flowchart LR
   `ExtLedgerState` from `protocolInfoCardano`'s genesis, and the Cardano
   Praos chain order (`selectView` of the Conway header, `RestrictedVRFTiebreaker 5`).
   Behind the forker run the real HFC tick and `applyHelper`, so headers get
-  the envelope and Praos KES, opcert and VRF checks; the Conway era ledger
+  the envelope and Praos KES, opcert and VRF checks; ~~the Conway era ledger
   (m7.4.25, with BBODY from m7.4.22) is not on this base, so the era ledger
   is the test placeholder `ReapplyOnlyEraLedger` with `blockMatchesHeader`
-  (m7.3.8c, BBODY's body-hash check) in front of it.
+  (m7.3.8c, BBODY's body-hash check) in front of it~~ since M7.6.9d the era
+  ledger is the real one (`ExtLedgerApplyBlock` over the `HardForkBlock`
+  disk decode).
   `test_vibe_chainsel_library_sink[kind]` passes for every kind and scenario:
   the same tip as Haskell after every block and the same invalid set (hashes
   and error constructors). The control `..._needs_its_validators` shows the
   invalid kinds differ once every block is accepted, so the cutover closes
   CDB-08 by itself, and CDB-01 once the real Conway ledger replaces the
-  placeholder. Restarts are not compared: nothing copies blocks to the
+  placeholder (both closed in M7.6.9d). Restarts are not compared: nothing copies blocks to the
   ImmutableDB without the 6.7 background thread.
 
 `test_chainsel_oracle_live.py` (marker `oracle`) replays every scenario on
@@ -1724,13 +1783,11 @@ sequenceDiagram
   only the meta's booleans), and checks that they fail on mutants: a heal to
   the shorter fork, swapped split lengths, node 2's ChainDB on another tip,
   and a served block with other bytes.
-* **Today.** The legacy ChainDB agrees on every linear, duplicate, pair, tie
-  and interleaved scenario; it fails the same kinds as above, and
-  `body_swap` (CDB-01). `ChainSelLibrarySink` cannot run these chains yet:
-  its era ledger is the envelope-only stand-in, which refuses a block with
-  transactions (`NotImplementedError`, registered until the library sink
-  installs the real Conway era ledger). Both are in
-  `tests/conformance/divergences/conformance.toml`.
+* **Today.** Since M7.6.9d `ChainSelSink` (the node's ChainDB) and
+  `ChainSelLibrarySink` both run these chains over the real Conway ledger and
+  agree with Haskell on every kind, `body_swap` included; the legacy
+  ChainDB's failures and the library sink's envelope-only stand-in are gone,
+  and so are their entries in `tests/conformance/divergences/conformance.toml`.
 * **The block differential** gets the same run's ImmutableDB as a third
   chain, `devnet-live-chain` (45 blocks, 267 cases with `body_swap`: each of
   the 20 transaction-bearing blocks with the next such block's body, the
@@ -1742,6 +1799,89 @@ sequenceDiagram
   the same order on all 20, and agrees on all 267 cases. The control:
   `apply_block` from the first snapshot reaches db-analyser's tip and digests
   at slots 839 and 1564.
+
+## Re-signed header mutations (M7.0.11c)
+
+The block and chain-selection differentials above mutate headers byte by
+byte, and a changed byte breaks the KES signature: Haskell then says
+`InvalidKesSignatureOCERT` whatever the field (EVID-MISS-1).
+`tests/conformance/differential/block/test_resigned_headers.py` asks the
+question about the field itself. `vibe.tools.conformance.resign` re-signs a
+mutated header with the pool's own keys, through vibe's port of the forge
+(`forgePraosFields`, the KES `HotKey`, `evalCertified` of `mkInputVRF`, an
+opcert re-issued by the cold key), so the mutant carries a valid signature
+and only the mutated field is wrong (or not). The API and the mutation table
+are in `infra/ledger-oracle/README.md`, "Re-signed header mutations".
+
+```mermaid
+flowchart LR
+    C["block_chain.py --keep-keys<br/>db-synthesizer chain + pool keys"] --> R["resign: forge_header<br/>(HotKey, VRF, opcert)"]
+    R --> K{"re-signed unchanged<br/>= original bytes?"}
+    K -->|"every block (strict control)"| M["15 mutations x 103 blocks"]
+    M --> A["apply_block (e7)<br/>resign-verdicts.jsonl"]
+    M --> S["ChainDB sessions (e7)<br/>resign-scenarios.jsonl"]
+    A --> L["vibe ledger sink"]
+    S --> CS["vibe ChainSel library sink"]
+```
+
+* **The chain and its keys.** `infra/devnet/scripts/block_chain.py
+  --keep-keys`, run in the pinned arm64 devnet-init image, forged a
+  104-block Conway chain over 2,000 slots (four epochs) and kept the three
+  pools' keys and opcerts as cardano-cli wrote them: throwaway test keys,
+  `tests/conformance/vectors/block/devnet-resign-chain/keys/`. Each epoch's
+  nonce is the `praosStateEpochNonce` of db-analyser's snapshot in it.
+* **Why signing keys are committed (Elder's ruling, 2026-12-28).** The
+  repository commits no keys, credentials or node signing keys. These nine
+  `.skey` files are the one exception besides the crypto tests' throwaway KES
+  fixture: they belong to a private test chain no network runs and control
+  nothing (the folder's `README.md` says so), and the re-signing path needs
+  them as inputs. `create-env` makes random keys, so without them the strict
+  control and the mutants Haskell's verdicts are recorded against could not be
+  rebuilt from a clone. `tests/conformance/test_signing_keys.py` scans every
+  tracked file (by name, `*.skey`, and by content, a cardano-cli text envelope
+  whose `type` names a signing key) and fails on any signing key outside its
+  allowlist of those ten files, so a real key committed anywhere else fails
+  the suite.
+* **The strict control.** Every block, re-signed with no mutation, is its
+  own bytes (104 of 104), and so are the 5,000 frozen `gen-header` samples
+  whose header the context's key signed in its period (M7.0.10c's
+  `samples.jsonl.gz`: other keys, KES parameters, nonces and protocol version
+  0). Every mutant's KES signature verifies at its period, but
+  `rs_ocert_period`'s, whose opcert starts after the slot (Haskell refuses it
+  with `KESBeforeStartOCERT` before the signature).
+* **Block verdicts.** Fifteen mutations (slot, block number, previous hash,
+  body hash and size, protocol version, opcert counter and period, the
+  opcert's cold signature, the issuing pool, the VRF key) of each of blocks 1
+  to 103, plus the chain's own blocks: 1,648 `apply_block` verdicts with
+  state digests for the accepted ones, and the Haskell-vs-Haskell control at
+  the snapshots. Haskell's classes are pinned in the test; none is a KES
+  failure. What they show: Haskell 11.2.4 accepts a Conway header with
+  protocol version 12.6 or 11.7, an opcert counter one higher (and updates the
+  counter), and a slot or another pool when that pool leads it; a pool with
+  no counter fails with `NoCounterForKeyHashOCERT` before any VRF check.
+* **Chain selection.** For the 13 header-level mutations (the two BBODY ones
+  are left out: the vibe ChainSel sinks run a stand-in era ledger) of block 1
+  and every 20th block, a fresh ChainDB holds the blocks before it and is
+  given the mutant and the genuine block in both orders, then the next block:
+  156 scenarios. An accepted mutant ties with the genuine block; the incumbent
+  stays unless the mutant has the same issuer and a higher opcert counter
+  (Praos's tiebreak). A rejected mutant is never selected, and the next block
+  always wins.
+* **Today.** vibe's ledger sink (`ExtLedgerApplyBlock` through the Shelley
+  ledger glue) agrees on all 1,648 verdicts, error paths and digests. Module
+  6.6a's ChainSel library (the C2 cutover's) agrees on every tip and invalid
+  set of the 156 scenarios. Its error-path helper now names vibe's
+  `HeaderEnvelopeFailure` class by Haskell's constructor, `HeaderEnvelopeError`,
+  as the block harness does: these are the first scenarios whose invalid
+  block fails the envelope. The legacy ChainDB (the live path until the
+  cutover) adopts blocks Haskell rejects: it differs on 90 of the 156
+  scenarios (60 `rs_first`, 30 `rs_second`), registered as strict xfails in
+  `tests/conformance/divergences/chaindb.toml` whose `match` pins those counts
+  (`test_vibe_legacy_chain_sink`; EVID-MISS-1, CDB-01, owned by the M7.6.9
+  cutover).
+
+`python -m vibe.tools.oracle.resign_vectors --check` re-asks the oracle
+(Docker; the pinned e5, e6 and e7 images all give the frozen bytes).
 
 ## Running Subsets
 

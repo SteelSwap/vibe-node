@@ -8,10 +8,11 @@ starts each mini-protocol thread in it, and ``closeJobPool`` (:105-109)
 cancels whatever is still running when the mux stops or fails, one job at
 a time, each waited for (``uninterruptibleCancel``).
 
-Haskell's pool reports each job's result to the mux monitor, which leaves a
-mini-protocol that returned alone (``MiniProtocolShutdown``) and fails the
-mux with the exception of one that threw (``MiniProtocolException``,
-Mux.hs:609-621). Here the job itself reports a failure with :meth:`fail`;
+Haskell's pool reports each job's result to the mux monitor (``monitor``,
+Mux.hs:490-621), which leaves a mini-protocol that returned alone and fails
+the mux with the exception of one that threw. The two results are
+``JobResult``'s ``MiniProtocolShutdown`` and ``MiniProtocolException``
+(Mux.hs:830-838). Here the job itself reports a failure with :meth:`fail`;
 :meth:`vibe.core.multiplexer.mux.Multiplexer.run` waits on :meth:`failed`
 alongside the muxer and the demuxer and ends with the first one.
 
@@ -79,7 +80,7 @@ class JobPool:
         self._jobs.pop(task, None)
 
     def fail(self, exc: BaseException) -> None:
-        """A job threw: the monitor's ``MiniProtocolException`` (Mux.hs:614-621).
+        """A job threw: ``JobResult``'s ``MiniProtocolException`` (Mux.hs:830-838), a failure of the mux.
 
         The first failure is kept; the mux waiting in :meth:`failed` ends
         with it.

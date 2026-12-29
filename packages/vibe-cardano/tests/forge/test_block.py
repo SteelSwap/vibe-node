@@ -199,6 +199,42 @@ def test_forged_body_has_the_size_and_hash_haskell_wrote(genesis: Any, kes: Any)
     assert era_blk.block_body == body
 
 
+def test_forge_takes_typed_shelley_validated_txs(genesis: Any, kes: Any) -> None:
+    """``extractTx (ShelleyValidatedTx _ vtx) = SL.extractValidatedTx vtx`` (Forge.hs:78-79):
+    the mempool's typed ``Validated (GenTx ...)`` (m7.8.9b) gives the same body, size and
+    hash as the transactions' bytes, through ``ConwayTx.seg_wit_tx`` (the parts' original
+    bytes, the flag as the ledger saw it).
+    """
+    from vibe.cardano.consensus.shelley.mempool import ShelleyValidatedTx
+    from vibe.cardano.ledger.api.mempool import ValidatedTx
+    from vibe.cardano.ledger.eras.conway.tx import decode_conway_tx
+
+    for disk in _chunk_blocks(PREVIEW, ["30380", "30381", "30382"]):
+        era_index, blk = _ledger_block(disk)
+        body = blk.block_body
+        if (
+            era_index == CardanoEra.CONWAY
+            and isinstance(body, AlonzoBlockBody)
+            and len(body.txs()) >= 3
+            and mk_alonzo_block_body(body.txs(), ERA_PROT_VER_LOW["Conway"]) == body
+        ):
+            break
+    else:
+        pytest.fail("no Conway block with three transactions in the fixture")
+    hb = blk.block_header.body
+    vtxs = []
+    for t in body.txs():
+        tx = decode_full(ERA_PROT_VER_LOW["Conway"], "Tx", decode_conway_tx, _tx_bytes(t))
+        st_ann = type("StAnnTx", (), {"tx": tx})()
+        vtxs.append(ShelleyValidatedTx(tx.tx_id(), ValidatedTx(st_ann, PV, hb.slot_no)))
+    sk, ocert = kes
+    at_slot = OCert(ocert.vk_hot, 0, hb.slot_no // genesis.sg_slots_per_kes_period, ocert.sigma)
+    forged = _forge(genesis, (sk, at_slot), hb.slot_no, _ctx(hb.block_no, b"\xaa" * 32), txs=vtxs)
+    got = _header_body(forged)
+    assert (got.body_size, got.body_hash) == (hb.body_size, hb.body_hash)
+    assert _ledger_block(forged.cbor)[1].block_body == body
+
+
 def test_forge_with_no_transactions(genesis: Any, kes: Any) -> None:
     """An empty body: four empty segments, ``tx_bodies``, ``tx_witness_sets``,
     ``auxiliary_data`` (a map) and ``invalid_transactions`` (``80 80 a0 80``), size 4.
