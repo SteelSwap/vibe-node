@@ -475,11 +475,17 @@ def test_a_group_is_a_barrier(harness: Harness) -> None:
 
 
 def test_a_timeout_kills_the_step_s_whole_process_tree(harness: Harness) -> None:
-    # The child ignores TERM: only the runner's KILL of the group ends it.
-    do = f'sh -c \'trap "" TERM; echo $$ > "{harness.pids}"; sleep 300\' & sleep 300'
+    # The child ignores TERM: only the runner's KILL of the group ends it. The
+    # step waits until the child has written its pid, and the timeout is long
+    # enough for that under a loaded parallel suite (with 1 s the timeout once
+    # fired before the child had started).
+    do = (
+        f'sh -c \'trap "" TERM; echo $$ > "{harness.pids}"; sleep 300\' & '
+        f'while [ ! -s "{harness.pids}" ]; do sleep 0.05; done; sleep 300'
+    )
     t0 = time.monotonic()
-    rows, code = harness.run(estep("slow", do, timeout_s="1"))
-    assert rows["slow"]["verdict"] == "error" and "timeout after 1s" in rows["slow"]["reason"]
+    rows, code = harness.run(estep("slow", do, timeout_s="5"))
+    assert rows["slow"]["verdict"] == "error" and "timeout after 5s" in rows["slow"]["reason"]
     assert code == 1 and time.monotonic() - t0 < 30
     assert not _alive(int(harness.pids.read_text()))
 
@@ -692,8 +698,9 @@ def test_a_stall_ends_the_battery_by_default(harness: Harness) -> None:
     # A halted devnet does not come back: the running steps are killed at once
     # (not left to their timeouts) and recorded void, every later step is void
     # without running, and the battery exits 2.
-    harness.frozen.touch()
-    do = f'echo $$ > "{harness.pids}"; sleep 300'
+    # The step freezes the tip only after it has written its pid, so the stall
+    # cannot end the battery before the pid file exists.
+    do = f'echo $$ > "{harness.pids}"; touch "{harness.frozen}"; sleep 300'
     t0 = time.monotonic()
     rows, code = harness.run(
         estep("soak", do, group='"g"', timeout_s="600")
