@@ -32,6 +32,7 @@ import dataclasses
 import shutil
 import signal
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -347,7 +348,6 @@ def _connect_local(path: str, timeout: float = 30.0) -> Any:
     a 10 s timeout on each read.
     """
     import socket
-    import time
 
     end = time.monotonic() + timeout
     while True:

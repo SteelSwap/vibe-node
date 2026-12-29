@@ -1110,9 +1110,12 @@ class ChainSelSink:
       (the state after block 0, at the ImmutableDB tip, so ``initialize``
       loads it and replays nothing);
     * ``ChainSelSink(config=...)``, a node configuration alone (the
-      chain-selection differential's forks): an empty ImmutableDB and an
-      empty ``ledger/`` mount, so ``initialize`` starts from genesis
-      (``InitFromGenesis``, the ``pInfoInitLedger`` with its UTxO tables);
+      chain-selection differential's forks, and the re-signed scenarios): an
+      empty ImmutableDB and an empty ``ledger/`` mount, so ``initialize``
+      starts from genesis (``InitFromGenesis``, the ``pInfoInitLedger`` with
+      its UTxO tables). The frozen ChainDB scenarios need this one: the
+      oracle's ``chaindb_open`` opens every session from the configuration
+      alone, so a scenario's setup blocks are volatile there too;
     * an empty VolatileDB in memory, and no background threads
       (``openDBInternal args False``): each :meth:`add_block` runs one
       chain-selection round itself.

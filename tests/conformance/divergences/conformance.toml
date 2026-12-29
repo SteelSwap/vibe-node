@@ -23,13 +23,6 @@
 # re-freezes or records the pin and deletes the entry.
 
 [[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/ledger/state_query/query.meta.json]"
-finding = "EVID-4"
-owner_branch = "m7.4.20-api-state-query"
-raises = ["AssertionError"]
-note = "frozen by the local ledger-oracle-deps:11.2.4 build (sha256:82d04f69...), which no client or README pins; re-freeze with a pinned image or record its pin"
-
-[[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/mempool/capacity_devnet.json]"
 finding = "EVID-4"
 owner_branch = "m7.8.3-mempool-txseq-capacity"
@@ -100,20 +93,6 @@ raises = ["AssertionError"]
 note = "the tip-monitor rounds and the follow --record transcripts name the vibe-devnet-init:11.2.4 image but not its ID or the nodes' --version; VNODE-643's re-capture records either"
 
 [[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/memsampler/recorded/meta.json]"
-finding = "EVID-4"
-owner_branch = "m7.0.13-soak-memory"
-raises = ["AssertionError"]
-note = "the memsoak.sh run's Haskell nodes are recorded by kind only (no image ID, no --version); a memsoak.sh re-run records them (VNODE-473)"
-
-[[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/scenarios/recorded/meta.json]"
-finding = "EVID-4"
-owner_branch = "m7.0.12-devnet-scenarios"
-raises = ["AssertionError"]
-note = "the recorded relay-isolate run's report names no image ID and no --version for its Haskell nodes; a re-run records them (VNODE-468)"
-
-[[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[packages/vibe-cardano/tests/fixtures/praos/preview/meta.json]"
 finding = "EVID-4"
 owner_branch = "m7.3.3-praos-state"
@@ -142,20 +121,6 @@ raises = ["AssertionError"]
 note = "primitive_table.py writes no meta; coders.oracle.meta.json beside it records the coders table's run, not this one. Re-freeze with a meta naming the image (VNODE-465)"
 
 [[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/block/devnet-conway-chain]"
-finding = "EVID-4"
-owner_branch = "m7.0.11a-apply-block"
-raises = ["AssertionError"]
-note = "block_chain.py's ImmutableDB, env and db-analyser snapshots (devnet-init image) are named by no record: verdicts.meta.json records the oracle's verdicts, not the capture. Add a capture meta naming a pinned devnet-init ID (VNODE-560)"
-
-[[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/chaindb/devnet-conway-forks]"
-finding = "EVID-4"
-owner_branch = "m7.0.11b-chaindb-session"
-raises = ["AssertionError"]
-note = "fork_chains.py's env/ genesis and configuration files (devnet-init image) are named by no record; scenarios.meta.json covers only the four oracle-exported files (VNODE-560)"
-
-[[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/ledger/devnet-conway]"
 finding = "EVID-4"
 owner_branch = "m7.0.10-ledger-oracle-apply-tx"
@@ -168,13 +133,6 @@ finding = "EVID-4"
 owner_branch = "m7.0.10b-oracle-extras"
 raises = ["AssertionError"]
 note = "the N2C submit chain's chain.json, env and 1358 snapshot (devnet-init image) are named by no record: n2c_submit.meta.json records the submissions (VNODE-499)"
-
-[[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/ledger/epoch-boundary/chain]"
-finding = "EVID-4"
-owner_branch = "m7.4.13-snap-poolreap"
-raises = ["AssertionError"]
-note = "epoch_boundary_chain.py's chain.json, env and snapshots (devnet-init image) are named by no record; meta.json covers the oracle's case files only"
 
 [[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/network/chainsync_client_haskell.jsonl]"
@@ -221,9 +179,3 @@ owner_branch = "m7.1.12-pv11-preview-tail"
 raises = ["AssertionError"]
 note = "the two deep-metadata transactions' e4 oracle answers were frozen by hand with no record: the README names the e4 tag, not an image ID (VNODE-534); re-ask the pinned e4 image and write a record naming its ID"
 
-[[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/ledger/reward_info/preview-1038-likelihoods.json]"
-finding = "EVID-4"
-owner_branch = "m7.4.14-verify"
-raises = ["AssertionError"]
-note = "rewLikelihoods read from preview snapshot A record 'db-analyser 11.2.4 (--store-ledger)' and the state file's SHA-256, no image ID and no --version, and reward_info.meta.json records the devnet vectors only (VNODE-533); a record naming the db-analyser build that wrote snapshot A closes it"
