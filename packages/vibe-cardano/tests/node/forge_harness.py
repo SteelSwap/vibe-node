@@ -438,6 +438,7 @@ def run_loop(
     chain_db: Callable[[Callable[[], int]], FakeChainDb] | None = None,
     peer_tip_block_no: int | None = None,
     epoch_length: int = 10_000,
+    epochs: Callable[[int, int], tuple[int, int] | None] | None = None,
     drive: Callable[[SlotTicks, LoopRun], bool] | None = None,
     start_known: bool = False,
 ) -> LoopRun:
@@ -446,7 +447,9 @@ def run_loop(
     ``view(pool_id, slot)`` is the slot's ledger view (``None``: no ledger view,
     ``TraceNoLedgerView``); default our pool alone at sigma 1. The FORGE-6
     gates 3 and 4 see single-era epochs of ``epoch_length`` slots (the
-    fake has no ledger state for ``tip_and_slot_epochs``). ``drive(ticks,
+    fake has no ledger state for ``tip_and_slot_epochs``); ``epochs(tip_slot,
+    slot)`` replaces them (``test_forge_loop_epochs.py`` runs the real
+    ``tip_and_slot_epochs`` over the preprod genesis ledger). ``drive(ticks,
     run)`` replaces the default ``slots`` ticks (it returns ``False`` when the
     loop ended). ``start_known``: the clock already knows ``start_slot``
     when the loop starts (otherwise it starts ``CurrentSlotUnknown``). An
@@ -511,7 +514,11 @@ def run_loop(
         mp.setattr(
             forge_loop_mod,
             "tip_and_slot_epochs",
-            lambda _cfg, _cdb, tip, slot: (tip // epoch_length, slot // epoch_length),
+            (
+                (lambda _cfg, _cdb, tip, slot: (tip // epoch_length, slot // epoch_length))
+                if epochs is None
+                else (lambda _cfg, _cdb, tip, slot: epochs(tip, slot))
+            ),
         )
         mp.setattr(forge_loop_mod, "get_ledger_view", _view)
         mp.setattr(forge_loop_mod, "get_ticked_chain_dep_state", _tick)

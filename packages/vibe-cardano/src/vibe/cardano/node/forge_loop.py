@@ -245,40 +245,45 @@ def tip_and_slot_epochs(
         return None
 
 
-_NO_FINGERPRINT = object()
+_STOPPED = object()
+
+
+class _WatcherStopped(Exception):
+    """The forge thread's watcher saw the node's shutdown event (vibe-only)."""
 
 
 def _run_watcher_until(watcher: Any, shutdown_event: threading.Event) -> None:
     """``runWatcher`` of ``watcher`` in this thread, until ``shutdown_event`` is set.
 
-    ``runWatcher`` (Util/STM.hs:124-151, ``vibe.core.resource_registry``)
-    with its ``blockUntilChanged`` (STM.hs:47-56): with ``wInitial =
+    The one port of ``runWatcher`` (Util/STM.hs:124-151) with its
+    ``blockUntilChanged`` (STM.hs:47-56), ``vibe.core.resource_registry``'s,
+    run on ``watcher`` wrapped so that it can stop: with ``wInitial =
     Nothing`` the first value the reader gives is notified at once, then each
-    value whose fingerprint differs from the last one notified. Every read
-    waits as GHC's ``atomically`` does (``BLOCKING``). The vibe-only
-    ``shutdown_event`` check in the reader makes the thread return when the
-    node stops its threads (:meth:`vibe.cardano.node.run.NodeThreads.stop`
+    value whose fingerprint differs from the last one notified, every read
+    waiting as GHC's ``atomically`` does. The vibe-only ``shutdown_event``
+    check in the wrapped reader gives a value whose fingerprint differs from
+    every other, and its notification ends the thread, so the thread returns
+    when the node stops its threads (:meth:`vibe.cardano.node.run.NodeThreads.stop`
     wakes blocked transactions); Haskell's thread is only cancelled.
     """
-    from vibe.core.stm import BLOCKING, RetryTransaction, atomically
+    from vibe.core.resource_registry import Watcher
+    from vibe.core.resource_registry import _run_watcher as run_watcher
 
-    fp: Any = _NO_FINGERPRINT if watcher.w_initial is None else watcher.w_initial
-    while True:
+    def reader(tx: Any) -> Any:
+        return _STOPPED if shutdown_event.is_set() else watcher.w_reader(tx)
 
-        def block_until_changed(tx: Any, fp: Any = fp) -> Any:
-            if shutdown_event.is_set():
-                return None
-            a = watcher.w_reader(tx)
-            new_fp = watcher.w_fingerprint(a)
-            if new_fp == fp:
-                raise RetryTransaction
-            return a, new_fp
+    def fingerprint(a: Any) -> Any:
+        return _STOPPED if a is _STOPPED else watcher.w_fingerprint(a)
 
-        changed = atomically(block_until_changed, max_retries=BLOCKING)
-        if changed is None:
-            return
-        a, fp = changed
+    def notify(a: Any) -> None:
+        if a is _STOPPED:
+            raise _WatcherStopped
         watcher.w_notify(a)
+
+    try:
+        run_watcher(Watcher(fingerprint, watcher.w_initial, notify, reader))
+    except _WatcherStopped:
+        return
 
 
 def forge_loop(

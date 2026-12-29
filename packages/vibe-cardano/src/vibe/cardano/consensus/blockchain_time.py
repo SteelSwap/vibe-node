@@ -84,6 +84,7 @@ __all__ = [
     "get_current_slot_",
     "hard_fork_blockchain_time",
     "known_slot_watcher",
+    "map_trace_blockchain_time_event",
     "slot_length_from_millisec",
     "slot_length_from_sec",
     "slot_length_to_millisec",
@@ -356,35 +357,55 @@ class TraceStartTimeInTheFuture:
 
 
 @dataclass(frozen=True, slots=True)
-class TraceCurrentSlotUnknown:
+class TraceCurrentSlotUnknown[T]:
     """The wall clock is past the horizon of the tip's ``Summary`` (normal while syncing).
 
     Haskell: ``TraceCurrentSlotUnknown t PastHorizonException``
     (.../BlockchainTime/WallClock/Util.hs:35-48), traced by ``getCurrentSlot'``
-    (HardFork.hs:170-172). ``past_horizon`` is the
+    (HardFork.hs:170-172) with ``t = RelativeTime``. ``past_horizon`` is the
     ``hardfork.history.PastHorizonException``.
     """
 
-    time: RelativeTime
+    time: T
     past_horizon: Exception
 
 
 @dataclass(frozen=True, slots=True)
-class TraceSystemClockMovedBack:
+class TraceSystemClockMovedBack[T]:
     """The clock moved back within ``max_clock_rewind``; the slot is kept, not decreased.
 
     Haskell: ``TraceSystemClockMovedBack t t`` (.../BlockchainTime/WallClock/Util.hs:49-60),
-    traced by ``checkValidClockChange`` (HardFork.hs:143-148).
+    traced by ``checkValidClockChange`` (HardFork.hs:143-148) with ``t = RelativeTime``.
     """
 
-    previous_time: RelativeTime
-    new_time: RelativeTime
+    previous_time: T
+    new_time: T
 
 
-type TraceBlockchainTimeEvent = (
-    TraceStartTimeInTheFuture | TraceCurrentSlotUnknown | TraceSystemClockMovedBack
+type TraceBlockchainTimeEvent[T] = (
+    TraceStartTimeInTheFuture | TraceCurrentSlotUnknown[T] | TraceSystemClockMovedBack[T]
 )
-"""Haskell ``TraceBlockchainTimeEvent RelativeTime`` (.../BlockchainTime/WallClock/Util.hs:25-61)."""
+"""Haskell ``TraceBlockchainTimeEvent t`` (.../BlockchainTime/WallClock/Util.hs:25-61):
+``hardForkBlockchainTime`` traces it at ``t = RelativeTime``."""
+
+
+def map_trace_blockchain_time_event[T, U](
+    f: Callable[[T], U], ev: TraceBlockchainTimeEvent[T]
+) -> TraceBlockchainTimeEvent[U]:
+    """``fmap f`` of a :data:`TraceBlockchainTimeEvent`: ``f`` applied to each of its times.
+
+    Haskell: the derived ``Functor (TraceBlockchainTimeEvent)``
+    (.../BlockchainTime/WallClock/Util.hs:59); the node maps
+    ``fromRelativeTime systemStart`` over the events of its
+    ``hardForkBlockchainTime`` so that its tracer logs UTC times
+    (ouroboros-consensus-diffusion Ouroboros/Consensus/Node.hs:558-560).
+    ``TraceStartTimeInTheFuture`` holds no ``t`` and is returned as it is.
+    """
+    if isinstance(ev, TraceCurrentSlotUnknown):
+        return TraceCurrentSlotUnknown(f(ev.time), ev.past_horizon)
+    if isinstance(ev, TraceSystemClockMovedBack):
+        return TraceSystemClockMovedBack(f(ev.previous_time), f(ev.new_time))
+    return ev
 
 
 # ---------------------------------------------------------------------------

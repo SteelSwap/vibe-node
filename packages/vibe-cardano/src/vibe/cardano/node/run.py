@@ -49,6 +49,8 @@ import threading
 import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -820,15 +822,88 @@ _BTIME_BACKOFF_DELAY_S = 60
 _BTIME_MAX_CLOCK_REWIND_S = 20
 
 
+def _show_utc_time(t: datetime) -> str:
+    """Haskell's ``show :: UTCTime -> String``: ``2026-12-29 01:02:03.5 UTC``.
+
+    ``time``'s ``Show UTCTime`` prints the date, the time of day with the
+    picoseconds' trailing zeros dropped (``showFixed True``), and ``UTC``;
+    ``datetime`` holds microseconds.
+    """
+    t = t.astimezone(UTC)
+    frac = f"{t.microsecond:06d}".rstrip("0")
+    return t.strftime("%Y-%m-%d %H:%M:%S") + (f".{frac}" if frac else "") + " UTC"
+
+
+def _show_nominal_diff_time(seconds: Fraction) -> str:
+    """Haskell's ``show :: NominalDiffTime -> String``: ``1.5s`` (``Pico``, ``showFixed True``)."""
+    pico = (abs(seconds) * 10**12).__floor__()
+    whole, frac = divmod(pico, 10**12)
+    digits = f"{frac:012d}".rstrip("0")
+    sign = "-" if seconds < 0 else ""
+    return f"{sign}{whole}" + (f".{digits}" if digits else "") + "s"
+
+
+def _blockchain_time_for_human(ev: Any) -> str:
+    """``forHuman`` of a ``TraceBlockchainTimeEvent UTCTime`` (Tracing/Consensus.hs:2020-2034)."""
+    from vibe.cardano.consensus.blockchain_time import (
+        TraceCurrentSlotUnknown,
+        TraceStartTimeInTheFuture,
+        TraceSystemClockMovedBack,
+    )
+
+    if isinstance(ev, TraceStartTimeInTheFuture):
+        return (
+            f"Waiting {_show_nominal_diff_time(ev.delay)} until genesis start time at "
+            f"{_show_utc_time(ev.system_start.utc)}"
+        )
+    if isinstance(ev, TraceCurrentSlotUnknown):
+        return (
+            "Too far from the chain tip to determine the current slot number for the time "
+            f"{_show_utc_time(ev.time)}"
+        )
+    if isinstance(ev, TraceSystemClockMovedBack):
+        return (
+            "The system wall clock time moved backwards, but within our tolerance "
+            f"threshold. Previous 'current' time: {_show_utc_time(ev.previous_time)}. "
+            f"New 'current' time: {_show_utc_time(ev.new_time)}"
+        )
+    return str(ev)
+
+
 def _blockchain_time_tracer(ev: Any) -> None:
-    """``blockchainTimeTracer``: each ``TraceBlockchainTimeEvent``, logged as a warning.
+    """``blockchainTimeTracer``: each ``TraceBlockchainTimeEvent UTCTime``, logged as a warning.
 
     Namespaces ``StartTimeInTheFuture``, ``CurrentSlotUnknown`` and
     ``SystemClockMovedBack``, all of severity ``Warning`` (``MetaTrace
     (TraceBlockchainTimeEvent t)``, vendor/ouroboros-consensus/tracing/
-    Ouroboros/Consensus/Tracing/Consensus.hs:2036-2044).
+    Ouroboros/Consensus/Tracing/Consensus.hs:2036-2044), with the
+    ``forHuman`` text (:2020-2034). The times are UTC: the hard fork clock's
+    events are mapped by :func:`_hard_fork_blockchain_time_tracer` first.
     """
-    logger.warning("BlockchainTime.%s: %s", type(ev).__name__.removeprefix("Trace"), ev)
+    logger.warning(
+        "BlockchainTime.%s: %s",
+        type(ev).__name__.removeprefix("Trace"),
+        _blockchain_time_for_human(ev),
+    )
+
+
+def _hard_fork_blockchain_time_tracer(system_start: Any) -> Callable[[Any], None]:
+    """``hfbtTracer``: the ``RelativeTime`` events mapped to UTC, then ``blockchainTimeTracer``.
+
+    Haskell: ``contramap (fmap (fromRelativeTime systemStart))
+    (blockchainTimeTracer rnTraceConsensus)`` (Node.hs:558-561).
+    """
+    from vibe.cardano.consensus.blockchain_time import (
+        from_relative_time,
+        map_trace_blockchain_time_event,
+    )
+
+    def tracer(ev: Any) -> None:
+        _blockchain_time_tracer(
+            map_trace_blockchain_time_event(lambda t: from_relative_time(system_start, t), ev)
+        )
+
+    return tracer
 
 
 def _system_start(config: NodeConfig, cfg: Any) -> Any:
@@ -862,7 +937,8 @@ def _start_blockchain_time(config: NodeConfig, chain_db: Any, threads: NodeThrea
     systemStart``, then, once the ChainDB is open, ``hardForkBlockchainTime``
     with ``hfbtBackoffDelay = BackoffDelay 60``, ``hfbtGetLedgerState =
     ledgerState <$> ChainDB.getCurrentLedger chainDB``, ``hfbtLedgerConfig =
-    configLedger cfg``, the node's registry and ``hfbtMaxClockRewind = 20``.
+    configLedger cfg``, the node's registry, ``hfbtTracer`` the UTC-mapped
+    ``blockchainTimeTracer`` and ``hfbtMaxClockRewind = 20``.
 
     :func:`~vibe.cardano.consensus.blockchain_time.hard_fork_blockchain_time`
     is asynchronous and forks its slot loop as a linked task of the registry
@@ -877,7 +953,6 @@ def _start_blockchain_time(config: NodeConfig, chain_db: Any, threads: NodeThrea
     ``SystemClockMovedBack``) is linked and ends the node.
     """
     import concurrent.futures
-    from fractions import Fraction
 
     from vibe.cardano.consensus.blockchain_time import (
         BackoffDelay,
@@ -907,7 +982,7 @@ def _start_blockchain_time(config: NodeConfig, chain_db: Any, threads: NodeThrea
                     ledger_config=cfg.ledger,
                     registry=threads.registry,
                     system_time=system_time,
-                    tracer=_blockchain_time_tracer,
+                    tracer=_hard_fork_blockchain_time_tracer(system_start),
                     max_clock_rewind=Fraction(_BTIME_MAX_CLOCK_REWIND_S),
                 )
             )
