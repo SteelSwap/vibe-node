@@ -146,6 +146,11 @@ INPUTS: Mapping[str, str] = {
         "the published preprod configuration and genesis files: input the node reads, "
         "not Haskell output"
     ),
+    "packages/vibe-cardano/tests/crypto/fixtures/cardano-cli/throwaway.kes.skey": (
+        "the throwaway Sum6KES sign key: random key material the KES tests and the "
+        "pinned cardano-cli read, which no build can re-derive (M7.1.2b; its "
+        "verification key is tied by meta.json beside it)"
+    ),
 }
 """Path prefixes under the evidence roots that hold inputs, with the reason."""
 

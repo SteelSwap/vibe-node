@@ -1,11 +1,14 @@
 {
-  "what": "The throwaway Sum6KES key pair (README.md; first committed 2026-06-02 as tests/fixtures/kes/, moved here by M7.1.2 in commit 4741c32f); credentials.meta.json records the files the pinned 11.2.4 toolbox wrote",
-  "producer": "an earlier cardano-cli node key-gen-KES (its version was not recorded), not the 11.2.4 release",
-  "unpinned": "no pinned build wrote these two files, so this record names none and stays registered as EVID-4 (M7.1.2b); regenerating them in the pinned toolbox means new keys, opcerts and expected values",
-  "pinned_checks": "M7.1.2b, 2026-12-29: in the pinned toolbox (amd64 sha256:9ae7695c... on the second devnet host's short slot, and arm64 sha256:66690566... on an arm64 Docker daemon outside the devnet hosts, the same output on both) cardano-cli key verification-key --signing-key-file throwaway.kes.skey derives a key whose cborHex is throwaway.kes.vkey's; the file differs only in its description text, which key verification-key writes as \"\" and key-gen-KES as \"KES Verification Key\". Both opcerts the 11.2.4 cardano-cli issued carry this key, and tests/conformance/vectors/consensus/hotkey/hotkey.meta.json records the pinned deps image's HotKey run over throwaway.kes.skey (the same SHA-256)",
-  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py)",
+  "what": "The throwaway Sum6KES verification key (README.md; first committed 2026-06-02 as tests/fixtures/kes/, moved here by M7.1.2 in commit 4741c32f). credentials.meta.json records the six files the pinned 11.2.4 toolbox wrote. The sign key throwaway.kes.skey beside it is a declared input (vibe.tools.conformance.provenance.INPUTS): random key material that no build can re-derive",
+  "producer": "an earlier cardano-cli node key-gen-KES wrote the file (its version was not recorded), not the 11.2.4 release; the pinned 11.2.4 cardano-cli re-derives its key (refreeze)",
+  "image": "vibe-node/haskell-oracle:11.2.4, the pinned amd64 toolbox (infra/haskell-oracle/README.md; vibe.tools.oracle.toolbox.PINNED_IMAGES)",
+  "image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "refreeze": "M7.1.2b, 2026-12-29: cardano-cli key verification-key --signing-key-file throwaway.kes.skey, in the pinned toolbox above (cardano-cli 11.7.0.0 - linux-x86_64 - ghc-9.6, git rev 206291115de9cc2c6661827e60748468062f421b) in the second devnet host's short slot, and in the pinned arm64 toolbox sha256:66690566d32fb64989f0a1747fa7db48222e9764daf6ff72b5bab7bd3a3c5496 on an arm64 Docker daemon outside the devnet hosts. Both gave the same output",
+  "tie": "on the envelope's type and cborHex, the two fields Haskell reads: cardano-api's deserialiseFromTextEnvelope checks the type (expectTextEnvelopeOfType) and decodes the cborHex (deserialiseFromCBOR of teRawCBOR) and never reads the description (Cardano/Api/SerialiseTextEnvelope.hs; its copy in ouroboros-consensus-cardano's unstable-cardano-tools). The re-derived envelope's type (KesVerificationKey_ed25519_kes_2^6) and cborHex (5820d8ac609d...f0aab5) equal the committed file's",
+  "description_difference": "the committed file's description is \"KES Verification Key\" (key-gen-KES writes it); key verification-key writes \"\". The committed file is kept as written",
+  "pinned_checks": "both opcerts the 11.2.4 cardano-cli issued carry this key (credentials.meta.json), and tests/conformance/vectors/consensus/hotkey/hotkey.meta.json records the pinned deps image's HotKey run over throwaway.kes.skey (the same SHA-256)",
+  "provenance": "M7.1.2b (EVID-4): option (ii), the vkey re-derived in a pinned build (VNODE-472)",
   "covers": [
-    "throwaway.kes.skey",
     "throwaway.kes.vkey"
   ]
 }
