@@ -8,3 +8,7 @@ summary = "Devnet of two Haskell cardano-node 11.2.4 block producers generated a
 [[evidence]]
 label = "Devnet smoke on conway, conway-experimental and testnet-default; lock tests; 11 devnet N2N tests (PR #180)"
 url = "https://github.com/SteelSwap/vibe-node/pull/180"
+
+[[evidence]]
+label = "The M7.0.6 smoke now runs the smoke battery, led by vibe_follows.sh: vibe-relay must sync to a Haskell node's tip and log no undecodable block. Proven on the devnet (2026-12-29) in the long slot. At main 2ad6ef36 plus the step (44a824d0), vibe-follows failed at once: vibe-relay logged CBOR failed with error: DeserialiseFailure 0 \"expected list len\", the block-fetch regression of #332 that the earlier smoke passed. With the M7.6.9f fix merged (59c18a2b, run at 67dbbb24), it passed: vibe-relay at a Haskell node's tip, block >= 20. In both runs every other smoke step gave the verdict the header of batteries/smoke.toml lists"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/scripts/battery_steps/vibe_follows.sh"
