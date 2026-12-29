@@ -20,11 +20,12 @@ the kernel's decision loop, keep-alive), ``addFetchedBlock`` into ChainSel.
   for blocks and no block is asked of two live connections: two
   ``AddedFetchRequest`` traces (``blockFetchClientTracer``, ``TraceLabelPeer
   peer (AddedFetchRequest ...)``) of different connections overlap only when
-  the first connection was already gone (its chain-sync client had ended, so
-  the decision no longer counted its blocks in flight). That is the fetch
-  decision's "not already in flight with another peer" in bulk sync
-  (ouroboros-network ``BlockFetch/Decision.hs``, ``fetchDecisions``), the
-  LIVE-1 check of ``docs/development/milestones.md`` over sockets.
+  the decision that made the later one no longer saw the first connection
+  (its chain-sync client had ended, so its blocks in flight no longer
+  counted), read from that decision's ``PeersFetch`` trace (B runs with the
+  decision logger at ``DEBUG``). That is the fetch decision's "not already
+  in flight with another peer" in bulk sync (``fetchDecisions``), the LIVE-1
+  check of ``docs/development/milestones.md`` over sockets.
 
 Until M7.7.13 the chain-sync client does not wait when a header's slot is past
 the intersection ledger's horizon: it raises ``PastHorizonException``, the
@@ -55,6 +56,8 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.node.n2n_trace import BLOCK_FETCH_DECISION_LOGGER
+
 from .test_node_boot import _LOCAL_CHAIN_SYNC, _N2C_V23, _connect_local, _read_message, _sdu
 
 pytestmark = pytest.mark.timeout(300)
@@ -71,6 +74,15 @@ STARTED = "Node started: receive, serve and chainsel threads"
 #: protocol time limit, an ingress budget overrun.
 FORBIDDEN = ("PeerSentAnInvalidBlockException", "ExceededTimeLimit", "IngressQueueOverRun")
 ADDED_FETCH_REQUEST = "BlockFetch.Client.AddedFetchRequest "
+REJECTED_FETCH_BATCH = "BlockFetch.Client.RejectedFetchBatch "
+PEERS_FETCH = "BlockFetch.Decision.PeersFetch "
+#: ``python -m vibe.cardano.node`` with the decision logger at ``DEBUG`` first:
+#: the node's own ``configure_logging`` sets only the root logger's level.
+_DECISIONS_AT_DEBUG = (
+    "import logging, runpy; "
+    f"logging.getLogger({BLOCK_FETCH_DECISION_LOGGER!r}).setLevel(logging.DEBUG); "
+    "runpy.run_module('vibe.cardano.node', run_name='__main__', alter_sys=True)"
+)
 SYNC_TIMEOUT = 180.0
 
 
@@ -125,6 +137,8 @@ class _Node:
     db: Path
     port: int
     roots: list[int] = field(default_factory=list)
+    #: Log the fetch decision's ``PeersFetch`` (``DEBUG``) too.
+    decisions: bool = False
     proc: subprocess.Popen[bytes] | None = None
 
     @property
@@ -140,10 +154,10 @@ class _Node:
 
     def start(self) -> None:
         topology = _topology(self.work / f"{self.name}-topology.json", self.roots)
+        entry = ["-c", _DECISIONS_AT_DEBUG] if self.decisions else ["-m", "vibe.cardano.node"]
         argv = [
             sys.executable,
-            "-m",
-            "vibe.cardano.node",
+            *entry,
             "run",
             "--config",
             str(CONFIG),
@@ -222,7 +236,14 @@ def _sync(work: Path, upstreams: int) -> tuple[_Node, list[_Node]]:
         _Node(f"a{i}", work, _serving_db(work / f"a{i}-db"), _free_port())
         for i in range(upstreams)
     ]
-    fresh = _Node("b", work, work / "b-db", _free_port(), roots=[a.port for a in servers])
+    fresh = _Node(
+        "b",
+        work,
+        work / "b-db",
+        _free_port(),
+        roots=[a.port for a in servers],
+        decisions=upstreams > 1,
+    )
     nodes = [*servers, fresh]
     try:
         for a in servers:
@@ -262,33 +283,68 @@ def _assert_clean_connects(fresh: _Node, servers: list[_Node]) -> None:
 
 @dataclass(frozen=True)
 class _Request:
-    """One fragment of an ``AddedFetchRequest``: the log line, the connection, its slot interval."""
+    """One fragment of an ``AddedFetchRequest`` or a ``RejectedFetchBatch``: the log line, the
+    connection, its slot interval.
+    """
 
     line: int
     peer: str
     lo: int
     hi: int
 
+    def overlaps(self, other: _Request) -> bool:
+        return self.lo <= other.hi and other.lo <= self.hi
 
-def _requests(log: str) -> tuple[list[_Request], dict[str, int]]:
-    """B's fetch requests in log order, and the last log line of each connection's N2N traces."""
-    requests: list[_Request] = []
-    last: dict[str, int] = {}
+
+@dataclass
+class _FetchLog:
+    """B's fetch traces in log order.
+
+    ``requests``: every fragment of every ``AddedFetchRequest``. ``rejected``:
+    the ranges a peer answered with ``MsgNoBlocks``. ``decisions``: each
+    ``PeersFetch`` (logged only when the node runs with
+    ``_DECISIONS_AT_DEBUG``) as its line and each peer the decision saw, with
+    its decision (the points requested, or the decline).
+    """
+
+    requests: list[_Request] = field(default_factory=list)
+    rejected: list[_Request] = field(default_factory=list)
+    decisions: list[tuple[int, dict[str, Any]]] = field(default_factory=list)
+
+    def peers_deciding(self, line: int) -> dict[str, Any]:
+        """The peers of the decision whose ``AddedFetchRequest`` is at ``line``.
+
+        ``fetchLogicIteration`` traces ``PeersFetch``, then posts the requests,
+        each traced ``AddedFetchRequest`` (ouroboros-network
+        ``ouroboros-network/lib/Ouroboros/Network/BlockFetch/State.hs:122-199``),
+        all on the decision thread: the request's decision is the last
+        ``PeersFetch`` before it.
+        """
+        before = [peers for n, peers in self.decisions if n < line]
+        assert before, f"no PeersFetch before line {line}"
+        return before[-1]
+
+
+def _slots(lo: Any, hi: Any) -> tuple[int, int]:
+    slots = [p[0] for p in (lo, hi) if p is not None]
+    return min(slots), max(slots)
+
+
+def _fetch_log(log: str) -> _FetchLog:
+    out = _FetchLog()
     for n, line in enumerate(log.splitlines()):
         i = line.find(" {")
         if "n2n_trace" not in line or i < 0:
             continue
         body = json.loads(line[i + 1 :])
-        peer = body.get("peer")
-        if peer is None:
-            continue
-        last[peer] = n
-        if ADDED_FETCH_REQUEST not in line:
-            continue
-        for lo, hi, _n in body["ranges"]:
-            slots = [p[0] for p in (lo, hi) if p is not None]
-            requests.append(_Request(n, peer, min(slots), max(slots)))
-    return requests, last
+        if PEERS_FETCH in line:
+            out.decisions.append((n, {d["peer"]: d["decision"] for d in body["decisions"]}))
+        elif ADDED_FETCH_REQUEST in line:
+            for lo, hi, _n in body["ranges"]:
+                out.requests.append(_Request(n, body["peer"], *_slots(lo, hi)))
+        elif REJECTED_FETCH_BATCH in line:
+            out.rejected.append(_Request(n, body["peer"], *_slots(*body["range"])))
+    return out
 
 
 def _remote_port(peer: str) -> int:
@@ -299,26 +355,116 @@ def _remote_port(peer: str) -> int:
 def test_a_fresh_node_syncs_the_devnet_chain_from_a_serving_node(work: Path) -> None:
     fresh, servers = _sync(work, 1)
     _assert_clean_connects(fresh, servers)
-    requests, _ = _requests(fresh.log())
+    requests = _fetch_log(fresh.log()).requests
     assert requests, "no AddedFetchRequest trace"
     assert {_remote_port(r.peer) for r in requests} == {servers[0].port}
 
 
-def test_two_upstream_peers_are_never_asked_for_the_same_block(work: Path) -> None:
-    """No block is asked of a second peer while the first connection is still alive.
+def _live1_violations(fetch: _FetchLog) -> list[tuple[_Request, _Request]]:
+    """The overlapping requests of two connections that break LIVE-1, as ``(first, later)``.
 
-    A connection whose chain-sync client ended has no candidate, so the
-    decision drops it and the blocks it had in flight may go to another peer
-    (``fetchDecisions`` reads only peers with a candidate); such a connection
-    writes no N2N trace after the second request. Every other overlap of two
-    peers' requests is a block asked of both (LIVE-1).
+    In bulk sync the decision drops the blocks already in flight with other
+    peers (``filterNotAlreadyInFlightWithOtherPeers``, ouroboros-network
+    ``ouroboros-network/lib/Ouroboros/Network/BlockFetch/Decision.hs:651-692``),
+    over the peers that have both a candidate and a fetch client
+    (``fetchDecisionsForStateSnapshot``, ``Map.intersectionWith``,
+    ``ouroboros-network/lib/Ouroboros/Network/BlockFetch/State.hs:204-281``).
+    Its blocks leave a peer's in-flight set when the batch completes (they
+    are then fetched, and never asked again) or is refused
+    (``rejectedFetchBatch``, LIVE-10,
+    ``ouroboros-network/lib/Ouroboros/Network/BlockFetch/ClientState.hs:658-694``).
+    When the peer's chain-sync client ends, the peer leaves the decision
+    with its blocks; a peer whose fetch client is ending
+    (``PeerFetchStatusShutdown``) stays in it, but its blocks no longer count.
+
+    So when two connections' requests overlap, the decision that made the
+    later one must not have seen the first connection, unless that
+    connection had refused the range or was shutting down
+    (``FetchDeclinePeerShutdown``). The check reads the decision's peers
+    from its ``PeersFetch`` trace, logged on the decision thread just before
+    the request: an idle connection that already fetched the blocks is still
+    in it, a connection whose chain-sync client ended is not. A shutting-down
+    peer whose decision was declined for another reason first is not told
+    apart; here the connections end from the chain-sync side
+    (``PastHorizonException``) or after the sync (``SIGTERM``), so none is
+    asked for blocks in that state.
+    """
+    out = []
+    for i, first in enumerate(fetch.requests):
+        for later in fetch.requests[i + 1 :]:
+            if later.peer == first.peer or not later.overlaps(first):
+                continue
+            if any(
+                r.peer == first.peer and r.line < later.line and r.overlaps(later)
+                for r in fetch.rejected
+            ):
+                continue
+            deciding = fetch.peers_deciding(later.line)
+            assert later.peer in deciding, (later, deciding)
+            if "FetchDeclinePeerShutdown" in str(deciding.get(first.peer)):
+                continue
+            if first.peer in deciding:
+                out.append((first, later))
+    return out
+
+
+def _trace(name: str, body: dict[str, Any]) -> str:
+    """A node log line of an N2N trace, as ``n2n_trace._emit`` writes it."""
+    logger = (
+        "block_fetch_decision" if name.startswith("BlockFetch.Decision.") else "block_fetch_client"
+    )
+    return f"2026-01-01 00:00:00,000 vibe.cardano.node.n2n_trace.{logger} INFO {name} {json.dumps(body)}"
+
+
+def test_the_live1_check_flags_only_a_block_asked_of_a_second_live_peer() -> None:
+    """The check over synthetic traces: P1 fetched slots 10 to 20, then P2 is asked for them.
+
+    P1 still in P2's decision (idle after its batch, or with it in flight) is
+    a violation, whatever P1 logs afterwards. P1 gone from the decision (its
+    chain-sync client ended), shutting down, or having refused the range is not.
+    """
+    p1, p2 = "127.0.0.1:1-127.0.0.1:3001", "127.0.0.1:2-127.0.0.1:3002"
+    rng = [[10, "aa"], [20, "bb"], 2]
+
+    def log(*, p1_decision: object, p1_rejects: bool = False) -> _FetchLog:
+        lines = [
+            _trace(
+                "BlockFetch.Decision.PeersFetch", {"decisions": [{"peer": p1, "decision": []}]}
+            ),
+            _trace("BlockFetch.Client.AddedFetchRequest", {"peer": p1, "ranges": [rng]}),
+            _trace(
+                "BlockFetch.Client.RejectedFetchBatch"
+                if p1_rejects
+                else "BlockFetch.Client.CompletedFetchBatch",
+                {"peer": p1, "range": rng[:2]},
+            ),
+        ]
+        decisions = [{"peer": p2, "decision": [rng[0], rng[1]]}]
+        if p1_decision is not None:
+            decisions.append({"peer": p1, "decision": p1_decision})
+        lines += [
+            _trace("BlockFetch.Decision.PeersFetch", {"decisions": decisions}),
+            _trace("BlockFetch.Client.AddedFetchRequest", {"peer": p2, "ranges": [rng]}),
+        ]
+        return _fetch_log("\n".join(lines))
+
+    idle = log(p1_decision="FetchDeclineAlreadyFetched")
+    assert [(a.peer, b.peer) for a, b in _live1_violations(idle)] == [(p1, p2)]
+    assert _live1_violations(log(p1_decision="FetchDeclineInFlightThisPeer"))
+    assert not _live1_violations(log(p1_decision=None))
+    assert not _live1_violations(log(p1_decision="FetchDeclinePeerShutdown"))
+    assert not _live1_violations(log(p1_decision="FetchDeclineAlreadyFetched", p1_rejects=True))
+
+
+def test_two_upstream_peers_are_never_asked_for_the_same_block(work: Path) -> None:
+    """No block in flight with a peer the decision still sees is asked of another peer (LIVE-1).
+
+    The rule is :func:`_live1_violations`'s; B runs with the decision logger
+    at ``DEBUG`` for the ``PeersFetch`` traces it reads.
     """
     fresh, servers = _sync(work, 2)
     _assert_clean_connects(fresh, servers)
-    requests, last = _requests(fresh.log())
-    assert {_remote_port(r.peer) for r in requests} == {a.port for a in servers}
-    for i, first in enumerate(requests):
-        for later in requests[i + 1 :]:
-            if later.peer == first.peer or later.hi < first.lo or first.hi < later.lo:
-                continue
-            assert last[first.peer] < later.line, (first, later)
+    fetch = _fetch_log(fresh.log())
+    assert {_remote_port(r.peer) for r in fetch.requests} == {a.port for a in servers}
+    assert fetch.decisions, "no PeersFetch trace"
+    assert not _live1_violations(fetch)
