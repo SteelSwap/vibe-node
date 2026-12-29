@@ -93,7 +93,6 @@ services:
       # /data/ledger/* for cold-start ledger state. The node reads no nonce or
       # stake oracle file (RUN-14, M7.8.18a).
       VIBE_ERROR_LOG: "/results/errors.log"
-      VIBE_STRICT_SYNC: "true"
     volumes:
       - vibe-preview-db:/data
       - preview-genesis:/genesis:ro
