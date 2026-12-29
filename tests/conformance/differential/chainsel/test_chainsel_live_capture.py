@@ -26,6 +26,9 @@ block's non-empty body). These tests run offline:
   ``openChainDB`` with the real Conway era ledger) and module 6.6a's ChainSel
   library (with the same era ledger) are compared tip by tip after every
   block and on the final invalid set.
+* the library's ledger half (M7.0.11d, the real Conway era ledger): along
+  node 1's final chain from genesis, its LedgerDB tip has the ledger digests
+  Haskell froze for every block node 1's ImmutableDB holds.
 """
 
 from __future__ import annotations
@@ -37,7 +40,12 @@ from pathlib import Path
 
 import pytest
 
-from vibe.tools.conformance.blockdiff import ChainSelSink
+from vibe.tools.conformance.blockdiff import (
+    ChainSelSink,
+    compare_digests,
+    ledger_digests,
+    load_cases,
+)
 from vibe.tools.conformance.chainsel_diff import (
     BODY_FROM,
     Codec,
@@ -59,6 +67,7 @@ pytestmark = pytest.mark.conformance
 ROOT = Path(__file__).resolve().parents[4]
 VECTORS = ROOT / "tests/conformance/vectors/chaindb"
 LIVE = VECTORS / "devnet-live-forks"
+BLOCK_VECTORS = ROOT / "tests/conformance/vectors/block"
 KINDS = (
     "linear",
     "reverse",
@@ -478,3 +487,42 @@ def test_vibe_chainsel_library_sink(
         assert diff is None, diff
         want = dict(o.final.invalid)
         assert invalid == want, f"{o.scenario.sid}: vibe invalid {invalid}, Haskell {want}"
+
+
+def test_vibe_chainsel_library_ledger_is_haskells(
+    fixture: tuple[dict[str, ForkBlock], dict],
+) -> None:
+    """The library's ledger half is the real Conway ledger, from genesis (M7.0.11d, CDB-01).
+
+    Node 1's final chain given block by block: after every block that node 1's
+    ImmutableDB also holds (``block/devnet-live-chain``, 44 blocks, 20 with a
+    transaction), the LedgerDB tip's ``ExtLedgerState`` and whole UTxO table
+    have the digests the e5 ledger oracle froze for that block (Haskell's
+    ``apply_block`` from db-analyser's snapshot, ``valid/N`` of
+    ``live-chain-verdicts.jsonl``): the transactions the chain carries were
+    applied by the same rules, and the selected chain's ledger is Haskell's.
+    """
+    blocks, chains = fixture
+    want = {
+        c.haskell.tip_hash: c.haskell
+        for c in load_cases(BLOCK_VECTORS / "live-chain-verdicts.jsonl")
+        if c.kind == "valid"
+    }
+    final = chains["final"]["hashes"]
+    assert len(set(final) & set(want)) == 44
+    sink = ChainSelLibrarySink(LIVE / "env/configuration.yaml")
+    compared = with_txs = 0
+    try:
+        for h in final:
+            b = blocks[h]
+            sink.add_block(b.raw)
+            assert sink.tip().point.hash == b.hash, h
+            if h in want:
+                st = sink.ledger_state()
+                diff = compare_digests(want[h], ledger_digests(st))
+                assert diff is None, f"block {b.block_no} ({h[:16]}): {diff}"
+                compared += 1
+                with_txs += b.raw[b.header_offset + b.header_size] != 0x80
+    finally:
+        sink.close()
+    assert (compared, with_txs) == (44, 20)
