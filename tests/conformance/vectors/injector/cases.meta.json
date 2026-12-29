@@ -1,0 +1,11 @@
+{
+  "what": "the prepared-chain injector's cases (M7.3.8, M7.3.8c, M7.3.9b(b), M7.3.13c, M7.3.5): the blocks are the devnet-resign-chain's (../block/devnet-resign-chain/chain.meta.json) and blocks forged again from them by vibe.tools.conformance.resign; each case's expect (verdict, stage, needles, tip) is Haskell's answer, cited from the vendored 11.2.4 sources in its haskell field and checked against a live cardano-node 11.2.4 victim",
+  "generator": "python -m vibe.tools.conformance.injector_cases (its --check rebuilds the file byte for byte; test_injector_cases.py::test_frozen_cases_are_a_rebuild)",
+  "image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "image": "vibe-node/haskell-oracle:11.2.4, the pinned oracle whose cardano-node 11.2.4 was each Haskell victim (inside the vibe-devnet-init toolbox image built from the run's commit; both runs' IDs in the results' images.json)",
+  "haskell_check": "the M7.3.8c two-victim smoke on the second devnet host, 2026-12-29 (infra/devnet/results/m7.3.8c-injector/): every case of this file against a fresh Haskell victim; Haskell's check passed on all 36, fork_beyond_k after its expectation was corrected to the measured NoMoreIntersection and re-run (commits 4cf36c7d and 1181a449; this file is 1181a449's)",
+  "provenance": "M7.3.8c (VNODE-645): the record the evidence gate asks for",
+  "covers": [
+    "cases.json"
+  ]
+}
