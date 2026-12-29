@@ -10,11 +10,18 @@ a small state directory, as ``test_killcycle_harness.py`` does:
   M7.2.6c re-check, the driven service brought back when it ran before, and
   the battery's compose files passed to killcycle.sh, which takes them
   (``KILLCYCLE_COMPOSE_FILE``) in its dry run, the chaos override in
-  power-loss mode only.
+  power-loss mode only;
+* ``tx_load.py``: payments chained on change outputs (no input spent twice,
+  a resync after a reject skips what the run already spent), failures
+  counted, the rate paced round robin over the targets, its summary line;
+* ``tx_load.sh``: the gov-runner command, summary.json from that line
+  (pass, the fail rules, void on a target that is down), and its dry run.
 """
 
 from __future__ import annotations
 
+import argparse
+import importlib.util
 import json
 import os
 import shutil
@@ -317,3 +324,178 @@ def test_drivers_pass_shellcheck() -> None:
 def test_drivers_are_executable() -> None:
     for p in STEPS.glob("*.sh"):
         assert os.access(p, os.X_OK) == (p.name != "lib.sh"), p
+
+
+# ---- tx_load.py and tx_load.sh ----------------------------------------------
+
+_spec = importlib.util.spec_from_file_location(
+    "devnet_tx_load", REPO / "infra/devnet/scripts/tx_load.py"
+)
+assert _spec is not None and _spec.loader is not None
+tx_load = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(tx_load)
+ADA = tx_load.ADA
+
+
+class FakeCli:
+    """The ledger as ``query utxo`` shows it, and payments as tagged bytes."""
+
+    def __init__(self, utxo: dict[str, int], fail_build: bool = False) -> None:
+        self.ledger = dict(utxo)
+        self.fail_build = fail_build
+        self.built: list[tuple[str, int]] = []
+
+    def utxo(self, _address: str) -> dict[str, int]:
+        return dict(self.ledger)
+
+    def payment(self, txin, _addr, change, amount, fee, skey) -> bytes:
+        if self.fail_build:
+            raise tx_load.CliError(f"transaction build-raw (1): cannot read {skey}")
+        self.built.append((txin, change))
+        return f"tx{len(self.built)}:{txin}".encode()
+
+
+def _txid(tx: bytes) -> str:
+    return tx.decode().split(":")[0]
+
+
+def _chain(cli: FakeCli, node: str = "haskell-node-1") -> object:
+    return tx_load.Chain(node, cli, "addr_test1", Path("/env/utxo-keys/utxo1/utxo.skey"))
+
+
+def test_tx_load_chains_change_outputs_and_never_spends_twice() -> None:
+    cli = FakeCli({"genesis#0": 1000 * ADA})
+    chain = _chain(cli)
+    rows = [tx_load.step(chain, 2 * ADA, ADA // 2, lambda _tx: {"outcome": "MsgAcceptTx"}, _txid)
+            for _ in range(3)]  # fmt: skip
+    assert [r["spends"] for r in rows] == ["genesis#0", "tx1#0", "tx2#0"]
+    assert [c for _, c in cli.built] == [1000 * ADA - 5 * ADA // 2 * k for k in (1, 2, 3)]
+    assert chain.counts == {
+        "submitted": 3,
+        "accepted": 3,
+        "rejected": 0,
+        "errors": 0,
+        "starved": 0,
+    }
+    assert chain.resyncs == 1  # the first payment only reads the ledger
+
+
+def test_tx_load_resyncs_after_a_reject_without_reusing_a_spent_input() -> None:
+    cli = FakeCli({"genesis#0": 1000 * ADA, "small#1": 10 * ADA})
+    chain = _chain(cli)
+    answers = iter([{"outcome": "MsgAcceptTx"}, {"outcome": "MsgRejectTx", "reason_hex": "8201"},
+                    {"outcome": "MsgAcceptTx"}])  # fmt: skip
+    rows = [tx_load.step(chain, 2 * ADA, ADA // 2, lambda _tx: next(answers), _txid)
+            for _ in range(3)]  # fmt: skip
+    assert rows[1]["outcome"] == "MsgRejectTx" and rows[1]["reason_hex"] == "8201"
+    # After the reject the ledger still shows genesis#0 (tx1 is in the
+    # mempool, spending it) and small#1: only small#1 is free.
+    assert rows[2]["spends"] == "small#1"
+    assert chain.counts["rejected"] == 1 and chain.counts["accepted"] == 2
+    spent = [r["spends"] for r in rows]
+    assert len(spent) == len(set(spent))
+
+
+def test_tx_load_counts_transport_and_build_failures_and_starvation() -> None:
+    chain = _chain(FakeCli({"genesis#0": 1000 * ADA}))
+
+    def boom(_tx: bytes) -> dict:
+        raise ConnectionRefusedError("no socket")
+
+    row = tx_load.step(chain, 2 * ADA, ADA // 2, boom, _txid)
+    assert row["outcome"] == "transport_error" and "ConnectionRefusedError" in row["closed_by"]
+    # Its input stays spent: the only UTxO is gone, so the chain starves.
+    row = tx_load.step(chain, 2 * ADA, ADA // 2, boom, _txid)
+    assert row["outcome"] == "starved"
+    assert chain.counts == {
+        "submitted": 1,
+        "accepted": 0,
+        "rejected": 0,
+        "errors": 1,
+        "starved": 1,
+    }
+    broken = _chain(FakeCli({"genesis#0": 1000 * ADA}, fail_build=True))
+    row = tx_load.step(broken, 2 * ADA, ADA // 2, boom, _txid)
+    assert row["outcome"] == "build_failed" and broken.counts["errors"] == 1
+    assert "utxo.skey" not in row["error"] and "<skey>" in row["error"]
+
+
+def test_tx_load_paces_round_robin_and_prints_its_summary(capsys: pytest.CaptureFixture) -> None:
+    now = [100.0]
+    chains = [_chain(FakeCli({"g1#0": 1000 * ADA}), "haskell-node-1"),
+              _chain(FakeCli({"g2#0": 1000 * ADA}), "haskell-node-2")]  # fmt: skip
+    args = argparse.Namespace(rate=2.0, duration=3.0, amount=2 * ADA, fee=ADA // 2)
+    seen: list[str] = []
+
+    def submit(chain: object, _tx: bytes) -> dict:
+        seen.append(chain.node)
+        return {"outcome": "MsgAcceptTx", "elapsed_ms": 3}
+
+    def sleep(s: float) -> None:
+        now[0] += s
+
+    summary = tx_load.run(chains, args, submit, _txid, clock=lambda: now[0], sleep=sleep)
+    assert seen == ["haskell-node-1", "haskell-node-2"] * 3  # 2/s for 3 s
+    assert now[0] == pytest.approx(102.5)  # the last one is due at t0 + 5/2
+    assert summary["submitted"] == summary["accepted"] == 6
+    assert summary["per_node"]["haskell-node-2"]["accepted"] == 3
+    out = capsys.readouterr().out.splitlines()
+    assert sum(line.startswith("TXLOAD {") for line in out) == 6
+    assert json.loads(out[-1].removeprefix("TXLOAD-SUMMARY "))["accepted"] == 6
+
+
+def _tx_load_output(accepted: int, rejected: int = 0, errors: int = 0) -> str:
+    total = {"submitted": accepted + rejected, "accepted": accepted, "rejected": rejected,
+             "errors": errors, "starved": 0}  # fmt: skip
+    return 'TXLOAD {"n":0}\nTXLOAD-SUMMARY ' + json.dumps({**total, "per_node": {}}) + "\n"
+
+
+def test_tx_load_step_passes_when_every_payment_is_accepted(bench: Bench) -> None:
+    for svc in ("haskell-node-1", "haskell-node-2"):
+        (bench.state / f"up-{svc}").touch()
+    (bench.state / "run.out").write_text(_tx_load_output(20))
+    r = bench.run(STEPS / "tx_load.sh", TX_LOAD_NODES="haskell-node-1,haskell-node-2",
+                  TX_LOAD_RATE="2", TX_LOAD_DURATION="10")  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr
+    s = bench.summary()
+    assert s["verdict"] == "pass" and "accepted 20" in s["reason"]
+    (run,) = [c for c in bench.calls() if "run" in c]
+    assert run == ["compose", "--profile", "governance", "run", "--rm", "-T", "--no-deps",
+                   "--entrypoint", "python3", "gov-runner", "/opt/gov/tx_load.py", "--nodes",
+                   "haskell-node-1,haskell-node-2", "--rate", "2", "--duration", "10"]  # fmt: skip
+    assert (bench.log / "tx_load.log").read_text().startswith("TXLOAD ")
+
+
+@pytest.mark.parametrize(
+    ("output", "rc", "env", "why"),
+    [
+        (_tx_load_output(19, rejected=1), "0", {}, "1 rejected and 0 errors, more than 0"),
+        (_tx_load_output(0, errors=3), "0", {"TX_LOAD_MAX_REJECTED": "5"}, "0 accepted"),
+        ("TXLOAD {}\n", "1", {}, "no TXLOAD-SUMMARY line"),
+        (_tx_load_output(5), "1", {}, "tx_load.py exit 1"),
+    ],
+)
+def test_tx_load_step_fails(bench: Bench, output: str, rc: str, env: dict, why: str) -> None:
+    (bench.state / "up-haskell-node-1").touch()
+    (bench.state / "run.out").write_text(output)
+    (bench.state / "run.rc").write_text(rc)
+    r = bench.run(STEPS / "tx_load.sh", **env)
+    assert r.returncode == 1
+    assert bench.summary()["verdict"] == "fail" and why in bench.summary()["reason"]
+
+
+def test_tx_load_step_is_void_when_a_target_is_down(bench: Bench) -> None:
+    r = bench.run(STEPS / "tx_load.sh")
+    assert r.returncode == 2 and "haskell-node-1 is not running" in bench.summary()["reason"]
+    assert not any("run" in c for c in bench.calls())
+
+
+def test_tx_load_dry_run_needs_no_docker_and_no_battery(tmp_path: Path) -> None:
+    r = subprocess.run(
+        ["bash", str(STEPS / "tx_load.sh")],
+        env={"PATH": "/usr/bin:/bin", "TX_LOAD_DRY_RUN": "1", "TX_LOAD_FEE": "400000"},
+        capture_output=True, text=True, timeout=30,
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr
+    assert "+ docker compose --profile governance run" in r.stdout
+    assert "--fee 400000" in r.stdout
