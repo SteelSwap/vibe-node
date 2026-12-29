@@ -490,6 +490,16 @@ def iter_rows(out: Path) -> Iterator[dict[str, Any]]:
 #: A command whose streams are larger than this is not frozen; its Haskell answers
 #: are kept as SHA-256 and length (the whole UTxO).
 FREEZE_LIMIT = 8 << 20
+#: Commands whose answers are kept as SHA-256 and length whatever their size, with
+#: the reason. Their answers carry what other preview operators registered on chain
+#: (pool relays, many of them private-network addresses, and pool and DRep
+#: metadata URLs); the repository does not republish those, so the server streams
+#: and cardano-cli's stdout of these commands are not frozen. The client streams
+#: are, and the comparison with vibe still covers them through the record's hashes.
+WITHHELD = {
+    "query-gov-state": "DRep and proposal anchors registered by preview operators",
+    "query-pool-state-all": "pool relays and metadata URLs registered by preview operators",
+}
 VECTORS = (
     Path(__file__).resolve().parents[6] / "tests/conformance/vectors/ledger/preview-snapshot-cli"
 )
@@ -534,10 +544,14 @@ def freeze(run: Path, snapshot: Path, config: Path, out: Path) -> list[dict[str,
     """Copy a run's Haskell answers into ``out`` with their record, after comparing them with vibe.
 
     Every client stream is copied, and every server stream of a command whose
-    server streams total at most :data:`FREEZE_LIMIT`; a larger command's answers
-    (the whole UTxO) are kept as SHA-256 and length only, in
-    ``preview_cli.meta.json``'s ``haskell_answers``, which lists every answer. Raises ``SystemExit`` if vibe disagrees anywhere: a disagreement is a
-    verdict-level finding, never frozen as agreement.
+    server streams total at most :data:`FREEZE_LIMIT` and which is not in
+    :data:`WITHHELD`; the other commands' answers (the whole UTxO, and the
+    withheld ones) are kept as SHA-256 and length only, in
+    ``preview_cli.meta.json``'s ``haskell_answers``, which lists every answer. A
+    withheld command's cardano-cli stdout is replaced in ``preview_cli.jsonl`` by
+    its length and SHA-256 (of its UTF-8 bytes). Raises ``SystemExit`` if vibe
+    disagrees anywhere: a disagreement is a verdict-level finding, never frozen as
+    agreement.
     """
     import shutil
 
@@ -556,6 +570,7 @@ def freeze(run: Path, snapshot: Path, config: Path, out: Path) -> list[dict[str,
         s2c = [f"{st}.s2c.bin" for st in row["streams"]]
         c2s = [f"{st}.c2s.bin" for st in row["streams"]]
         small = sum((run / "streams" / f).stat().st_size for f in s2c) <= FREEZE_LIMIT
+        small = small and row["id"] not in WITHHELD
         for f in c2s + (s2c if small else []):
             shutil.copyfile(run / "streams" / f, out / "streams" / f)
             kept.append(f"streams/{f}")
@@ -564,7 +579,17 @@ def freeze(run: Path, snapshot: Path, config: Path, out: Path) -> list[dict[str,
             versions.add(negotiated_version(c.read_bytes(), sc.read_bytes()))
     (version,) = versions
     meta["n2c_version"] = version & ~N2C_VERSION_BIT
-    shutil.copyfile(run / "preview_cli.jsonl", out / "preview_cli.jsonl")
+    with (out / "preview_cli.jsonl").open("w") as f:
+        for row in rows:
+            if row["id"] in WITHHELD and "stdout" in row:
+                text = row.pop("stdout").encode()
+                row["stdout_len"] = len(text)
+                row["stdout_sha256"] = hashlib.sha256(text).hexdigest()
+                row["withheld"] = WITHHELD[row["id"]]
+            f.write(json.dumps(row) + "\n")
+    for stale in (out / "streams").iterdir():
+        if f"streams/{stale.name}" not in kept:
+            stale.unlink()
     meta["haskell_answers"] = {
         r["id"]: [
             {k: o[k] for k in ("query", "haskell_len", "haskell_sha256")} for o in r["outcomes"]
