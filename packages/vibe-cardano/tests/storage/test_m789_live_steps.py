@@ -315,3 +315,26 @@ def test_analyse_never_caught_up() -> None:
 def test_sync_measure_step_is_executable() -> None:
     assert os.access(SCRIPTS / "battery_steps/sync_measure.sh", os.X_OK)
     assert sys.executable
+
+
+def test_mempool_agreement_and_load_counts() -> None:
+    from vibe.tools.devnet.sync_measure import load_counts, mempool_agreement
+
+    pool = {"capacity": 129024, "size": 237, "count": 1, "slot": 40}
+    tips = [_tip(10.0, 5, 5, dict(pool)), _tip(11.0, 5, 5, dict(pool, count=2))]
+    tips[0]["haskell-node-1"]["mempool"] = dict(pool)
+    tips[1]["haskell-node-1"]["mempool"] = dict(pool)
+    out = mempool_agreement(tips, "haskell-node-1", "vibe-relay", 0.0, 20.0)
+    assert out["polls"] == 2 and out["same"] == 1 and len(out["differ"]) == 1
+
+    spent = "8182068182077844" + b"All inputs are spent.".hex()
+    lines = [
+        'LOAD {"haskell":"MsgAcceptTx","n":1,"t":5.0,"txid":"aa"}',
+        'LOAD-VIBE {"outcome":"MsgRejectTx","reason_hex":"' + spent + '","txid":"aa"}',
+        'LOAD {"haskell":"MsgAcceptTx","n":2,"t":15.0,"txid":"bb"}',
+        'LOAD-VIBE {"outcome":"MsgAcceptTx","reason_hex":"","txid":"bb"}',
+    ]
+    c = load_counts(lines, 10.0)
+    assert c["haskell"] == {"MsgAcceptTx": 2}
+    assert c["vibe_after_catchup"] == {"MsgAcceptTx": 1}
+    assert list(c["vibe_before_catchup"]) == ["MsgRejectTx:All inputs are spent."]
