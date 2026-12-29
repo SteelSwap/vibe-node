@@ -11,6 +11,7 @@
   "generator": "infra/ledger-oracle/scripts/gen-query-vectors.sh",
   "ghc": "9.6.7",
   "haskell": "cardano-ledger-api 1.15.0.0, cardano-ledger-shelley 1.20.0.1 (cardano-node 11.2.4): Cardano.Ledger.Api.State.Query, Cardano.Ledger.Shelley.PoolRank.percentile', Cardano.Ledger.Shelley.API.Wallet.poolsByTotalStakeFraction",
+  "note": "re-frozen 2026-12-29 (M7.4.20c): gen-query-vectors.sh --check, then the write, gave query.json back byte for byte; both ran on an arm64 Docker daemon outside the devnet hosts, because the pinned deps image above is an arm64 build (README_PINS); an amd64 build of the deps stage would let the next re-freeze run on a devnet host",
   "percentile_cases": 163,
   "raw_output_sha256": "7fa582037561a57dffb9a5dd989dafdaaf74ddae9408a217c9d9bb2be13a1a2b",
   "states": 70
