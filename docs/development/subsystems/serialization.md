@@ -417,6 +417,33 @@ the pinned 11.2.4 ledger oracle wrote (`python -m vibe.tools.oracle.certs_govern
   `DRep` tag 4, the voter tag 5 refusal, the empty inner vote map, the hard-fork
   version bound) each fail the rows they must fail.
 
+The encoder is `governance/_wire.py`'s `encode_conway_tx_cert`, a writer on the
+caller's `Encoder` (`enc_tx_cert` gives the bytes at version 9). It is ported from
+`EncCBOR (ConwayTxCert era)` (`Conway/TxCert.hs:783-787`), `EncCBOR ConwayDelegCert`
+(`Conway/TxCert.hs:491-537`), `encodeShelleyDelegCert` and `encodePoolCert`
+(`Shelley/TxCert.hs:477-497`) and `EncCBOR ConwayGovCert` (`Conway/TxCert.hs:647-673`).
+A registration or unregistration without a deposit, and a stake-only delegation, take
+their Shelley tags 0, 1 and 2. The pool registration writes the flat pool parameters
+from `state_codec.stake_pool_params_flat_encoding` (`withStakePoolParamsFlatEncoding`,
+`State/StakePool.hs:701-725`): 9 fields, or 10 from version 12 when the pool has a
+BLS key. Checked by `packages/vibe-cardano/tests/ledger/eras/conway/test_tx_cert_encoder.py`
+against bytes Haskell's encoder wrote:
+
+- **Goldens:** each of the 19 certificates of the Conway golden `tx.cbor` (written at
+  version 9) and the 1644 of `translations.cbor` (100 generated transactions written at
+  version 11) is decoded and written again, byte for byte. Between them they hold every
+  constructor (tags 0 to 4 and 7 to 18), both anchor forms, and pools with more than 23
+  owners and relays (the indefinite-length forms).
+- **Round trip:** the 111 certificates of the fork's accepted Conway vectors decode back
+  to the same value. 65 come back byte for byte; the other 46 are hand-made forms the
+  decoder accepts and the encoder does not write (indefinite arrays, a margin not in
+  lowest terms, an owner set without tag 258).
+- **UTXOW:** a `MissingRedeemers` of a certifying purpose is one of the items of
+  Haskell's frozen `ApplyTxError` bytes on all 48 scripts-needed cases that report one
+  (`tests/conformance/differential/tx/test_scripts_needed_oracle.py`).
+- **Mutations:** six mutants (the tag 12 and 13 lengths, the null anchor, the pool
+  array length, the retirement epoch, the Shelley-form match) each fail these tests.
+
 ### Conway transactions (m7.1.11)
 
 A Conway transaction is decoded by the pycardano fork's `Tx.from_cbor` at the decoder's

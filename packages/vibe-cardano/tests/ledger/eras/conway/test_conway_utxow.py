@@ -419,9 +419,24 @@ def test_constructor_tags_are_in_haskell_order() -> None:
     assert [c.TAG for c in W._CONWAY_FAILURES] == list(range(19))
 
 
-def test_missing_redeemers_of_a_certificate_is_held_off() -> None:
-    with pytest.raises(NotImplementedError, match=r"m7\.1\.9"):
-        serialize(CONWAY, W.MissingRedeemers((((2, object()), H28),)))
+def test_missing_redeemers_of_a_certificate_writes_the_certificate() -> None:
+    """``[2, cert]``: the certificate through ``EncCBOR (ConwayTxCert era)`` (m7.1.9). Its
+    bytes against Haskell's ``ApplyTxError``: test_scripts_needed_oracle.py.
+    """
+    from vibe.cardano.ledger.eras.conway.tx_cert import ConwayRegDRep
+
+    cert = ConwayRegDRep(script_hash_obj(H28), 1_000_000, None)
+    assert serialize(CONWAY, W.MissingRedeemers((((2, cert), H28),))).hex() == (
+        "820a81"
+        + "82"
+        + "8202"
+        + "8410"
+        + "8201581c"
+        + H28.hex()
+        + "1a000f4240f6"
+        + "581c"
+        + H28.hex()
+    )
 
 
 def test_injections() -> None:

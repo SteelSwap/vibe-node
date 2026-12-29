@@ -28,6 +28,10 @@ memoised body's key-4 slice and get Haskell's failure offsets. Its leaf decoders
 imported when it runs (contracts import only contracts at import time):
 ``decode_credential`` (m7.1.4), the governance ``_wire`` leaves (``dec_drep``,
 ``dec_anchor``, ``dec_key_hash``) and ``state_codec.dec_stake_pool_params_flat``.
+
+The encoder, ``EncCBOR (ConwayTxCert era)`` (T:783-787), is m7.1.9's
+``encode_conway_tx_cert`` in ``governance/_wire.py`` with the other wire-type encoders
+(no contract declares it, and the writer's ``Encoder`` is not a contract type).
 """
 
 from __future__ import annotations
