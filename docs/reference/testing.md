@@ -561,6 +561,18 @@ infra/devnet/devnet-run --purpose "power loss vibe" --duration 6h \
     -- env MODE=power-loss SERVICE=vibe-relay SEED=1414 CYCLES=50 infra/devnet/scripts/killcycle.sh
 ```
 
+### Battery runner
+
+`infra/devnet/scripts/battery.sh MANIFEST` runs a battery, a TOML manifest of ordered steps, on one devnet inside one
+`devnet-run` slot. The runner checks each step's `requires` against the running env (`/env/devnet.json` and the Shelley
+genesis KES knobs), runs passive and read-only steps of one group concurrently, voids steps whose network broke
+("voided by <step>"), wipes the volumes a destructive step lists, and writes `steps.json`, `battery.json`,
+`images.json` and a `record.json` per step. Exit 0: every step passed; 1: a fail or error; 2: no fail, some void. The
+manifest, the step interface and the records are in
+[the devnet README](https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/README.md), "Battery runner"; the
+smoke battery's records are in `infra/devnet/results/battery-smoke/`. The Docker-free tests are
+`packages/vibe-cardano/tests/storage/test_battery_runner.py`.
+
 ### Power-loss chaos (criterion 8)
 
 A process kill keeps the page cache. A power cut does not. The power-loss
