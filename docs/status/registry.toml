@@ -790,6 +790,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.4.14c"
+slug = "evid4-refreeze"
+session = "S4b"
+kind = "repair"
+findings = ["EVID-4"]
+labels = []
+
+[[module]]
 id = "m7.4.15"
 slug = "rupd-pulser"
 session = "S4b"

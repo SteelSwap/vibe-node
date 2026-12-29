@@ -415,9 +415,3 @@ owner_branch = "m7.1.12-pv11-preview-tail"
 raises = ["AssertionError"]
 note = "the two deep-metadata transactions' e4 oracle answers were frozen by hand with no record: the README names the e4 tag, not an image ID (VNODE-534); re-ask the pinned e4 image and write a record naming its ID"
 
-[[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/ledger/reward_info/preview-1038-likelihoods.json]"
-finding = "EVID-4"
-owner_branch = "m7.4.14-verify"
-raises = ["AssertionError"]
-note = "rewLikelihoods read from preview snapshot A record 'db-analyser 11.2.4 (--store-ledger)' and the state file's SHA-256, no image ID and no --version, and reward_info.meta.json records the devnet vectors only (VNODE-533); a record naming the db-analyser build that wrote snapshot A closes it"
