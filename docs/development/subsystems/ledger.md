@@ -4538,6 +4538,16 @@ its minimum coin):
   vibe's minimum fee equals Haskell's for every one. The freeze holds Haskell's answers
   and the inputs' SHA-256 only; the comparison runs where `VIBE_PREVIEW_DB` points at
   the same files.
+* the same test over `tests/conformance/vectors/ledger/min-fee-preview-tiers/`
+  (2026-12-29): the A to B window stops at tier 1, so this set reads the 1,103,746
+  preview transactions from B to slot 124,917,052 of a later preview ChainDB written by
+  an 11.2.4 node. By vibe's reading 11,971 reach tier 2, 10 tier 3, 3 tier 5 and one
+  each tiers 6 and 7 (179,414 bytes); none reach 4 or 8, which stay on the devnet set.
+  Every one of tier 3 and up and every tenth of tier 2 is frozen (912, with B's
+  parameters; the 3,004 over B's `maxTxExUnits`, which preview raised later in the
+  window, are left out, since Haskell's mempool refuses them in `txMeasure` before the
+  fee) by the pinned arm64 e7 oracle (`sha256:47a3d1a8...`). vibe's minimum fee equals
+  Haskell's on all 912 (1,074,824 to 5,166,630 lovelace).
 * the Haskell test suites: `tierRefScriptFee`'s table and linearity property (Conway
   impl/test/Main.hs:57-63), the Conway Imp `Reference scripts` cases (Imp/UtxoSpec.hs:
   143-185), and the Alonzo `goldenMinFee` block of node issue 4228 (Alonzo/Golden.hs:

@@ -39,12 +39,19 @@ Two sets:
   current protocol parameters and the transaction's own inputs (spending, reference and
   collateral) as vibe decodes them from A's table and the earlier blocks. Only
   Haskell's answers and the inputs' SHA-256 are frozen.
+* **preview-tiers** (gated, frozen under tests/conformance/vectors/ledger/min-fee-preview-tiers/):
+  A to B reaches reference-script tiers 0 and 1 only, so this set runs from B to slot
+  124,917,052 of a later preview ChainDB written by an 11.2.4 node (the same chain), and
+  keeps the transactions whose reference scripts reach tier 2 or more by vibe's reading
+  (all of tier 3 and up, every tenth of tier 2; :func:`select_tier_txs`), applied the
+  same way with B's current protocol parameters.
 
 Usage (needs the pinned oracle image, see infra/ledger-oracle/README.md)::
 
     python -m vibe.tools.oracle.min_fee_vectors --run            # devnet: compute and freeze
     python -m vibe.tools.oracle.min_fee_vectors --check          # devnet: recompute, compare
     VIBE_PREVIEW_DB=... python -m vibe.tools.oracle.min_fee_vectors --run --set preview
+    VIBE_PREVIEW_DB=... python -m vibe.tools.oracle.min_fee_vectors --run --set preview-tiers
 """
 
 from __future__ import annotations
@@ -899,13 +906,28 @@ def compute_preview(
     immutable: Path, snapshot_a: Path, end_slot: int, image: str | None = None
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Every preview transaction, fee rewritten, through ``applyTx``; ``(rows, meta)``."""
+    txs, utxo = preview_utxo(immutable, snapshot_a, end_slot)
+    rows, meta = _apply_preview(txs, utxo, preview_pparams(snapshot_a), image)
+    meta = {
+        **meta,
+        "start_slot": snapshot_slot(snapshot_a),
+        "end_slot": end_slot,
+        "inputs": preview_inputs_digest(immutable, snapshot_a, end_slot),
+    }
+    return rows, meta
+
+
+def _apply_preview(
+    txs: Sequence[PreviewTx], utxo: dict[Any, Any], pp: Any, image: str | None
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """``txs``, fee rewritten, through ``applyTx`` on the devnet state with ``utxo`` added
+    and ``pp`` as the current parameters; ``(rows, meta)`` without the inputs.
+    """
     from vibe.cardano.ledger.core.state.utxo import UTxO
     from vibe.cardano.ledger.eras.conway.rules.bbody import ref_script_original_size
     from vibe.cardano.ledger.eras.conway.utxo import tx_non_distinct_ref_scripts_size
     from vibe.tools.oracle.ledger import require_freezable
 
-    txs, utxo = preview_utxo(immutable, snapshot_a, end_slot)
-    pp = preview_pparams(snapshot_a)
     u = UTxO(utxo)
     snap, cfg = devnet_snapshot()
     work = Path(tempfile.mkdtemp(prefix="vibe-min-fee-preview-"))
@@ -954,12 +976,198 @@ def compute_preview(
     meta = {
         "oracle": {"image_id": require_freezable(iid), "target": target},
         "fixture": dp.FIXTURE.relative_to(REPO).as_posix(),
-        "start_slot": snapshot_slot(snapshot_a),
-        "end_slot": end_slot,
         "fee": PREVIEW_FEE,
         "txs": len(rows),
         "pparams_sha256": hashlib.sha256(bytes.fromhex(pparams_cbor)).hexdigest(),
-        "inputs": preview_inputs_digest(immutable, snapshot_a, end_slot),
+    }
+    return rows, meta
+
+
+# -- the preview tier set (M7.4.5: reference-script tiers 2 and up) -------------------------
+
+#: Frozen under tests/conformance/vectors/ledger/min-fee-preview-tiers/. The window is
+#: from db-analyser 11.2.4 snapshot B of the preview set (the end of A to B) to the
+#: slot of a later 11.2.4 node snapshot of the same chain, in a later preview ChainDB
+#: (``VIBE_PREVIEW_DB``; ``VIBE_PREVIEW_TIERS_SNAPSHOT`` names the start snapshot when it
+#: is not at ``ledger/89771093_db-analyser``).
+PREVIEW_TIERS_VECTORS = dp.LEDGER / "min-fee-preview-tiers"
+TIERS_SNAPSHOT = "89771093_db-analyser"
+TIERS_END_SLOT = 124_917_052
+#: The transactions frozen: reference scripts of at least two tiers (``tierRefScriptFee``
+#: charges the 25,600-byte tiers at growing prices, Conway/Tx.hs:105-145); every one of
+#: tier 3 and up and every :data:`TIERS_SAMPLE`-th of tier 2, in chain order.
+TIERS_MIN = 2 * STRIDE
+TIERS_SAMPLE = 10
+
+
+def tiers_paths() -> tuple[Path, Path] | None:
+    """``(immutable, start snapshot)`` of the tier set, or ``None`` without ``VIBE_PREVIEW_DB``."""
+    db = os.environ.get("VIBE_PREVIEW_DB")
+    if not db:
+        return None
+    root = Path(db)
+    immutable = root / "immutable" if (root / "immutable").is_dir() else root
+    snap = os.environ.get("VIBE_PREVIEW_TIERS_SNAPSHOT")
+    return immutable, Path(snap) if snap else root / "ledger" / TIERS_SNAPSHOT
+
+
+def table_ref_script_sizes(path: Path) -> dict[Any, int]:
+    """``originalBytesSize`` of the reference script of every table entry holding one.
+
+    Only a ``TxOutCompactRefScript`` carries a script (MemPack tag 5, the first byte of
+    the value; ``referenceScriptBabbageTxOutL``, Babbage/TxOut.hs:274-286), so only those
+    entries are decoded.
+    """
+    from vibe.cardano.core_types import TxId, TxIn
+    from vibe.cardano.ledger.eras.conway.rules.bbody import ref_script_original_size
+
+    out: dict[Any, int] = {}
+    with path.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as buf:
+        if buf[0] != 0x81:
+            raise ValueError(f"{path}: not [map]")
+        pos = 1
+        indef = buf[pos] == 0xBF
+        if indef:
+            pos += 1
+            count = None
+        else:
+            _major, count, pos = _head(buf, pos)
+        i = 0
+        while (buf[pos] != 0xFF) if indef else (i < count):  # type: ignore[operator]
+            _major, n, p = _head(buf, pos)
+            key = bytes(buf[p : p + n])
+            pos = p + n
+            vstart = pos
+            _major, n, p = _head(buf, pos)
+            pos = p + n
+            if n and buf[p] == 5:
+                size = ref_script_original_size(decode_table_value(bytes(buf[vstart:pos])))
+                if size is not None:
+                    out[TxIn(TxId(key[:32]), int.from_bytes(key[32:], "big"))] = size
+            i += 1
+    return out
+
+
+def _fee_rewritable(tx: Any) -> bool:
+    """Whether :func:`with_fee` can rewrite the fee in place (a unique 4-byte field)."""
+    fee = int(tx.body.raw.fee)
+    needle = b"\x02\x1a" + fee.to_bytes(4, "big") if fee < 1 << 32 else b""
+    return bool(needle) and fee >= PREVIEW_FEE and tx.body.original_bytes().count(needle) == 1
+
+
+def select_tier_txs(
+    immutable: Path, snapshot: Path, end_slot: int
+) -> tuple[list[tuple[int, int]], dict[str, Any]]:
+    """The ``(slot, index)`` of the tier set's transactions, in chain order, and counts.
+
+    Each transaction's ``txNonDistinctRefScriptsSize`` (UTxO.hs:160-170) is vibe's, over
+    the start snapshot's table and the outputs of the earlier blocks of the window;
+    only the reference scripts are kept, not the outputs. The set is applied with the
+    start snapshot's parameters, and preview raised ``maxTxExUnits`` later in the window,
+    so a transaction whose redeemers' total (``totExUnits``, Alonzo/Tx.hs:330-331) exceeds
+    the start's limit is left out: Haskell's mempool refuses it in ``txMeasure``
+    (``ExUnitsTooBigUTxO``) before the fee is looked at.
+    """
+    from vibe.cardano.ledger.eras.alonzo.tx import get_total_ex_units
+    from vibe.cardano.ledger.eras.conway.rules.bbody import ref_script_original_size
+
+    limit = preview_pparams(snapshot).cpp_max_tx_ex_units.un_ord_ex_units
+    refs = table_ref_script_sizes(snapshot / "tables")
+    tiers: dict[int, int] = {}
+    keys: list[tuple[int, int]] = []
+    seen2 = skipped = over = txs = 0
+    for p in preview_txs(immutable, snapshot_slot(snapshot), end_slot):
+        txs += 1
+        raw = p.tx.body.raw
+        size = sum(refs.get(i, 0) for i in set(raw.reference_inputs).union(raw.spend_inputs))
+        for i, o in produced(p.tx).items():
+            z = ref_script_original_size(o)
+            if z is not None:
+                refs[i] = z
+        if size < TIERS_MIN:
+            continue
+        tier = size // STRIDE
+        tiers[tier] = tiers.get(tier, 0) + 1
+        if not _fee_rewritable(p.tx):
+            skipped += 1
+            continue
+        ex = get_total_ex_units(p.tx.wits)
+        if ex.mem > limit.mem or ex.steps > limit.steps:
+            over += 1
+            continue
+        if tier == 2:
+            seen2 += 1
+            if (seen2 - 1) % TIERS_SAMPLE:
+                continue
+        keys.append((p.slot, p.ix))
+    stats = {"window_txs": txs, "tiers": {str(k): v for k, v in sorted(tiers.items())}}
+    return keys, {**stats, "fee_not_rewritable": skipped, "over_max_tx_ex_units": over}
+
+
+def tier_txs_and_utxo(
+    immutable: Path, snapshot: Path, end_slot: int, keys: Sequence[tuple[int, int]]
+) -> tuple[list[PreviewTx], dict[Any, Any]]:
+    """The transactions at ``keys`` and the restricted UTxO they read (spending, reference
+    and collateral inputs), from vibe's decoding of the start snapshot's table and of the
+    earlier blocks' outputs.
+    """
+    from vibe.cardano.core_types import TxId, TxIn
+
+    want = set(keys)
+    last = max(s for s, _ in keys)
+    start = snapshot_slot(snapshot)
+    txs = [p for p in preview_txs(immutable, start, last) if (p.slot, p.ix) in want]
+    if [(p.slot, p.ix) for p in txs] != list(keys):
+        raise ValueError("the selected transactions are not in the ChainDB")
+    wanted = set().union(*(needed_inputs(p.tx) for p in txs))
+    utxo: dict[Any, Any] = {}
+    for p in preview_txs(immutable, start, last):
+        for i, o in produced(p.tx).items():
+            if i in wanted:
+                utxo[i] = o
+    found = scan_tables(snapshot / "tables", {packed_key(i) for i in wanted - set(utxo)})
+    for k, v in found.items():
+        utxo[TxIn(TxId(k[:32]), int.from_bytes(k[32:], "big"))] = decode_table_value(v)
+    return txs, utxo
+
+
+def tiers_inputs_digest(immutable: Path, snapshot: Path, end_slot: int) -> dict[str, Any]:
+    """SHA-256 of every input file (no paths): the start snapshot's files and, for the
+    chunks of the window, one SHA-256 over their ``<name> <sha256>`` lines (thousands of
+    chunks), with the first and last chunk and the count.
+    """
+    from vibe.tools.conformance.blockdiff import chunks_between
+
+    chunks = chunks_between(immutable, snapshot_slot(snapshot), end_slot)
+    lines = "".join(
+        f"{c}.{ext} {sha256_file(immutable / f'{c}.{ext}')}\n"
+        for c in chunks
+        for ext in ("chunk", "secondary")
+    )
+    return {
+        "snapshot": {n: sha256_file(snapshot / n) for n in ("state", "tables", "meta")},
+        "chunks": {
+            "first": chunks[0],
+            "last": chunks[-1],
+            "count": len(chunks),
+            "sha256": hashlib.sha256(lines.encode()).hexdigest(),
+        },
+    }
+
+
+def compute_preview_tiers(
+    immutable: Path, snapshot: Path, end_slot: int, image: str | None = None
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The tier set through ``applyTx``; ``(rows, meta)``."""
+    keys, stats = select_tier_txs(immutable, snapshot, end_slot)
+    txs, utxo = tier_txs_and_utxo(immutable, snapshot, end_slot, keys)
+    rows, meta = _apply_preview(txs, utxo, preview_pparams(snapshot), image)
+    meta = {
+        **meta,
+        "start_slot": snapshot_slot(snapshot),
+        "end_slot": end_slot,
+        "selection": {"min_ref_scripts_size": TIERS_MIN, "tier2_every": TIERS_SAMPLE, **stats},
+        "inputs": tiers_inputs_digest(immutable, snapshot, end_slot),
     }
     return rows, meta
 
@@ -985,13 +1193,13 @@ def main(argv: list[str] | None = None) -> int:
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--run", action="store_true")
     mode.add_argument("--check", action="store_true")
-    ap.add_argument("--set", choices=("devnet", "preview"), default="devnet")
+    ap.add_argument("--set", choices=("devnet", "preview", "preview-tiers"), default="devnet")
     ap.add_argument("--image", default=None)
     args = ap.parse_args(argv)
     if args.set == "devnet":
         rows, meta = compute_devnet(args.image)
         out = VECTORS
-    else:
+    elif args.set == "preview":
         paths = preview_paths()
         if paths is None:
             print("VIBE_PREVIEW_DB is not set", file=sys.stderr)
@@ -999,6 +1207,14 @@ def main(argv: list[str] | None = None) -> int:
         immutable, snap_a, snap_b = paths
         rows, meta = compute_preview(immutable, snap_a, snapshot_slot(snap_b), args.image)
         out = PREVIEW_VECTORS
+    else:
+        tpaths = tiers_paths()
+        if tpaths is None:
+            print("VIBE_PREVIEW_DB is not set", file=sys.stderr)
+            return 2
+        immutable, snap = tpaths
+        rows, meta = compute_preview_tiers(immutable, snap, TIERS_END_SLOT, args.image)
+        out = PREVIEW_TIERS_VECTORS
     if args.run:
         _write(out, rows, meta)
         print(f"wrote {len(rows)} rows to {out.relative_to(REPO)}")
