@@ -233,8 +233,15 @@ def preflight(r: Run) -> dict:
         time.sleep(2)
     else:
         raise Fail(f"no Conway tip with 10 blocks: {tip}")
-    pp = r.pparams("P0")
+    # The DRep stake distribution is the pulser's result, complete only from the first
+    # epoch boundary on (psDRepDistr, Conway Governance/DRepPulser.hs:100; empty in epoch 0,
+    # measured on the first devnet run). Wait for it, on the same deadline.
     drep = r.q("drep-stake-distribution", "--all-dreps")
+    while _drep_total(drep) <= 0 and time.monotonic() < deadline:
+        time.sleep(2)
+        drep = r.q("drep-stake-distribution", "--all-dreps")
+        tip = r.tip()
+    pp = r.pparams("P0")
     emit("preflight", environment=r.meta, tip=tip, drep_stake=drep)
     pv = pp["protocolVersion"]
     langs = sorted(pp.get("costModels", {}))
