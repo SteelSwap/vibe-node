@@ -175,6 +175,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.12c"
+slug = "evid4-refreeze"
+session = "S0b"
+kind = "repair"
+findings = ["EVID-4"]
+labels = []
+
+[[module]]
 id = "m7.0.13"
 slug = "soak-memory"
 session = "S0b"
