@@ -202,12 +202,16 @@ def legacy_definitions(root: Path) -> list[str]:
 
 
 def _is_unlimited(value: ast.expr) -> bool:
-    return (
-        isinstance(value, ast.Constant)
-        and isinstance(value.value, int)
-        and not isinstance(value.value, bool)
-        and value.value <= 0
-    )
+    """Whether ``value`` is an int literal the mux reads as unlimited (``limit <= 0``).
+
+    A signed literal (``-1``, ``+0``) parses as a ``UnaryOp``, not a
+    ``Constant``, so the literal is evaluated rather than matched.
+    """
+    try:
+        literal = ast.literal_eval(value)
+    except ValueError, TypeError, SyntaxError, MemoryError, RecursionError:
+        return False
+    return isinstance(literal, int) and not isinstance(literal, bool) and literal <= 0
 
 
 def ingress_overrides(root: Path) -> list[str]:
@@ -237,7 +241,8 @@ def ingress_overrides(root: Path) -> list[str]:
                 and _is_unlimited(node.value)
             ):
                 found.append(f"{rel}:{node.value.lineno}")
-    return found
+    # ast.walk is breadth-first: put the sites back in file and line order
+    return sorted(found, key=lambda s: (s.rpartition(":")[0], int(s.rpartition(":")[2])))
 
 
 def env_mentions(root: Path, needle: str = LEGACY_ENV) -> list[str]:
@@ -347,10 +352,20 @@ def test_ingress_scan_sees_assignments_and_keywords_not_defaults(tmp_path: Path)
         "def f(ch, mux):\n"
         "    ch.max_ingress_size = 0\n"
         "    mux.add_protocol(2, max_ingress_size=0)\n"
-        "    ch.max_ingress_size = 23_083_962\n",
+        "    ch.max_ingress_size = 23_083_962\n"
+        "    ch.max_ingress_size = -1\n"
+        "    mux.add_protocol(3, max_ingress_size=-1)\n"
+        "    ch.max_ingress_size = +0\n"
+        "    ch.max_ingress_size = -(-5)\n",
     )
     rel = f"{VC}/node/x.py"
-    assert ingress_overrides(tmp_path) == [f"{rel}:3", f"{rel}:4"]
+    assert ingress_overrides(tmp_path) == [
+        f"{rel}:3",
+        f"{rel}:4",
+        f"{rel}:6",
+        f"{rel}:7",
+        f"{rel}:8",
+    ]
 
 
 def test_env_scan_reads_infra_text_files(tmp_path: Path) -> None:
