@@ -28,3 +28,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "OCert cold signature, KES signature and VRF output of 100 preview headers a Haskell node adopted"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/protocol/praos/test_header_preview.py"
+
+[[evidence]]
+label = "M7.1.2b (EVID-4): the record of the six cardano-cli fixtures the pinned 11.2.4 toolbox wrote (crypto/fixtures/cardano-cli/credentials.meta.json); the KES pair stays registered"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/crypto/fixtures/cardano-cli/credentials.meta.json"

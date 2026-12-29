@@ -210,7 +210,7 @@ test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pin
 finding = "EVID-4"
 owner_branch = "m7.1.2-dsign-libsodium"
 raises = ["AssertionError"]
-note = "the cardano-cli key and opcert fixtures record only 'cardano-cli 11.7.0.0' (no image ID, no git rev), and the KES pair predates 11.2.4; regenerating them in the pinned toolbox means new keys and expected values (VNODE-472)"
+note = "meta.json now records only the throwaway KES pair, which an earlier cardano-cli wrote (no pinned build); the other six files are tied by credentials.meta.json (M7.1.2b). The pinned 11.2.4 cardano-cli derives the same key from the skey, but regenerating the pair in the pinned toolbox means new keys, opcerts and expected values (VNODE-472)"
 
 [[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl]"
