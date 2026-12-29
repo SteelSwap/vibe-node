@@ -550,6 +550,24 @@ READY_S = 30.0
 #: full suites. Each start has its own bound (``READY_S``) and each run is killed within
 #: ``MAX_DELAY`` of it.
 TOTAL_TIMEOUT_S = 3600
+#: Consecutive void cycles (a kill before the chain's first adoption) after which the
+#: host is too loaded for the test to check anything: it skips, never passes or fails.
+MAX_VOID_RUN = 50
+
+
+def _cycle_result(base: Path, events: Path, reported: list[str]) -> dict | None:
+    """The cycle's :func:`check_process_kill` verdict, or ``None`` when the cycle is void.
+
+    A kill that lands before the chain's first adoption leaves a trace with no adopted
+    block, so the check has nothing to compare (it fails such a trace, as it must for a
+    real run whose trace is unreadable). Here that only says the kill came early, so the
+    cycle is void: neither a pass nor a fail, and another delay is drawn. A child that
+    reported an added block while the trace holds none is not void: the check runs, and
+    fails.
+    """
+    if not reported and not replay(read_events(events)).adopted:
+        return None
+    return check_process_kill(base, events, CONFIG)
 
 
 def _closed_during_a_write(err: Path, start: int) -> bool:
@@ -585,7 +603,7 @@ def test_sigkill_never_loses_an_added_block(killed_db: dict, tmp_path: Path) -> 
     chain = killed_db["chain"]
     chain_file = killed_db["chain_file"]
     err = tmp_path / "child.err"
-    kills = cycle = completed = 0
+    kills = cycle = completed = void_run = 0
     while kills < KILLS:
         base = tmp_path / f"db{completed}"
         reported: list[str] = []
@@ -620,7 +638,15 @@ def test_sigkill_never_loses_an_added_block(killed_db: dict, tmp_path: Path) -> 
                 pass
             else:
                 assert rc == 0 and done, (rc, err.read_text()[-2000:])
-            result = check_process_kill(base, err, CONFIG)
+            result = _cycle_result(base, err, reported)
+            if result is None:  # killed before the chain's first adoption
+                assert not done, (cycle, "a finished child adopted nothing")
+                kills -= rc == -9
+                void_run += 1
+                if void_run >= MAX_VOID_RUN:
+                    pytest.skip(f"{void_run} kills in a row landed before any adoption")
+                continue
+            void_run = 0
             assert result["verdict"] == "pass", (cycle, result["problems"])
             assert set(reported) <= set(replay(read_events(err)).adopted)
         with err.open("ab") as fh:
@@ -631,3 +657,31 @@ def test_sigkill_never_loses_an_added_block(killed_db: dict, tmp_path: Path) -> 
         err.write_text("")  # the next chain starts a new trace
         completed += 1
     assert completed >= 1
+
+
+def test_a_kill_before_the_first_adoption_is_void(killed_db: dict, tmp_path: Path) -> None:
+    """A SIGKILL that lands before the chain's first adoption voids the cycle (VNODE-698).
+
+    The child is killed as soon as it is spawned, so nothing can have been adopted: the
+    trace holds no adopted block. :func:`check_process_kill` fails such a trace (it cannot
+    tell it from an unreadable log), so the SIGKILL test treats the cycle as void and
+    draws another. A child that reported a block with no trace is still checked and fails.
+    """
+    base = tmp_path / "db"
+    err = tmp_path / "child.err"
+    with err.open("ab") as fh:
+        proc = _child(base, killed_db["chain_file"], "run", fh)
+        proc.kill()
+        assert proc.stdout is not None
+        lines = proc.stdout.read().decode().splitlines()
+        assert proc.wait(timeout=120) == -9
+    reported = [ln for ln in lines if len(ln) == 64]
+    assert reported == []
+    assert not replay(read_events(err)).adopted
+    assert _cycle_result(base, err, reported) is None
+    assert check_process_kill(base, err, CONFIG)["verdict"] == "fail"
+    # Not void: blocks were reported but the trace holds none.
+    empty = tmp_path / "empty.log"
+    empty.write_text("t vibe INFO something else\n")
+    result = _cycle_result(killed_db["killed"], empty, killed_db["first"])
+    assert result is not None and result["verdict"] == "fail"
