@@ -67,11 +67,10 @@ def _files(name: str) -> dict[str, bytes]:
 
 
 def _version(nes: Any) -> tuple[int, int]:
-    """The current protocol version of a decoded state (its gov state's bytes) or of
-    vibe's ticked one (a typed ``ConwayGovState``).
+    """The current protocol version of a decoded state or of vibe's ticked one (both a
+    typed ``ConwayGovState``: the codec types it at load, M7.4.3b).
     """
-    gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
-    cur = gov.cgs_cur_pparams if hasattr(gov, "cgs_cur_pparams") else _pparams(gov.raw)[0]
+    cur = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.cgs_cur_pparams
     pv = cur.cpp_protocol_version
     return int(pv.major), int(pv.minor)
 
@@ -96,7 +95,7 @@ def test_the_vectors_are_the_scenarios() -> None:
     files = _files("enact-before")
     pre, post = _decode(files["pre.nes.cbor"]), _decode(files["post.nes.cbor"])
     assert (_version(pre), _version(post)) == ((10, 0), (11, 0))
-    _cur, prev, _future = _pparams(post.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw)
+    _cur, prev, _future = _pparams(post.nes_es.es_l_state.ls_utxo_state.utxos_gov_state)
     assert int(prev.cpp_protocol_version.major) == 10
     assert post.nes_el == pre.nes_el + 1
 

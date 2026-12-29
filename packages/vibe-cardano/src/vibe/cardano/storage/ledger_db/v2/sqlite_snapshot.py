@@ -62,21 +62,18 @@ the same arms, version gates and messages as ``read_tables_with_hint``), and
 ``readIncremental``'s chunk rule (``TrailingBytes`` only inside the chunk the
 decoder ended in) is :func:`~vibe.cardano.storage.ledger_db.snapshots._read_incremental_over`'s.
 The ``state`` decoder is the Cardano codec's *with a store*
-(``read_disk_ext_ledger_state(d, store)``), and that is not the in-memory
-restore's decode: with a store the Conway gov state's record headers are
-checked and its pulser's ``psDRepState`` is decoded into the store
-(``dec_gov_state_into_store``), as Haskell decodes the whole gov state, while
-``load_snapshot`` keeps the gov state as one undecoded term
-(``UndecodedGovState``). So a snapshot whose gov state is well-formed CBOR but
-not a valid ``ConwayGovState`` there (a ``drepDelegs`` set tagged 259, say)
-loads in memory and is ``ReadSnapshotFailed`` here, as in Haskell
-(``allowTag``, cardano-ledger-binary ``Decoding/Decoder.hs:1338-1345``); and
-damage inside the gov state that both paths refuse can be reported at a
-different offset with a different text. Every other damage case tested
-(``test_sqlite_restore.py``) answers exactly as ``load_snapshot``. The
-in-memory path's acceptance is a Haskell disagreement, registered as a
-strict-xfail divergence (``tests/conformance/divergences/chaindb.toml``,
-EPOCH-10, owner M7.4.3: typing the gov state at load, held to C2).
+(``read_disk_ext_ledger_state(d, store)``). It differs from the in-memory
+restore's decode only in where the Conway gov state goes: ``load_snapshot``
+decodes it in place into a typed ``ConwayGovState`` (M7.4.3b), and with a store
+every field is decoded with the same typed decoders, the pulser's
+``psDRepState`` streamed into the store and the other fields kept as their bytes
+(``dec_gov_state_into_store``), as Haskell's ``decShareCBOR`` decodes the whole
+gov state (Shelley ``LedgerState/Types.hs:268-284``). So a gov state that is
+well-formed CBOR but not a valid ``ConwayGovState`` (a ``drepDelegs`` or
+``rsExpired`` set tagged 259, say) is ``ReadSnapshotFailed`` from both, with
+Haskell's text at the file offset (``allowTag``, cardano-ledger-binary
+``Decoding/Decoder.hs:1338-1345``). Every damage case tested
+(``test_sqlite_restore.py``) answers exactly as ``load_snapshot``.
 
 The LedgerDB uses it through the sqlite store backend's ``Resources``
 (:mod:`~vibe.cardano.storage.ledger_db.v2.sqlite_handle`, M7.6.9d):

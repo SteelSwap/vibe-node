@@ -250,25 +250,33 @@ def test_non_myopic_cases_pay_rewards() -> None:
 
 
 def test_queries_on_a_decoded_state() -> None:
-    """A state decoded from bytes keeps its gov state undecoded (``UndecodedGovState``):
-    the ``NewEpochState`` codec's default.
+    """A state decoded from bytes holds its gov state typed (``ConwayGovState``, decoded
+    in place by the ``NewEpochState`` codec, M7.4.3b), equal to the built state's.
 
     The queries that read only the protocol parameters go through
     ``curPParamsEpochStateL``/``futurePParamsEpochStateL`` as Haskell does
-    (``cur_pparams_epoch_state``, which projects them out of the undecoded term); the
-    other gov-state queries read its typed view (``typed_conway_gov_state``, M7.4.3). Both
-    answer on such a state exactly as on the typed one.
+    (``cur_pparams_epoch_state``); the other gov-state queries read the record
+    (``typed_conway_gov_state``, M7.4.3). Both answer on the decoded state exactly as on
+    the built one.
     """
     from types import SimpleNamespace
 
     from vibe.cardano.ledger.api import state_query as sq
+    from vibe.cardano.ledger.eras.conway.governance.state import (
+        ConwayGovState,
+        encode_conway_gov_state,
+        typed_conway_gov_state,
+    )
     from vibe.cardano.ledger.eras.shelley.ledger_state import decode_new_epoch_state
 
     typed = [BUILT.states[i] for i in (0, 2, 40, 45)]  # PV 9 and 11 snapshots, two pool states
     for nes in typed:
         loaded = decode_new_epoch_state(encode_new_epoch_state(nes))
-        owner = loaded.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.owner
-        assert owner == "m7.4.3-conway-gov-types"
+        gov = loaded.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+        assert isinstance(gov, ConwayGovState)
+        assert encode_conway_gov_state(gov) == encode_conway_gov_state(
+            typed_conway_gov_state(nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state)
+        )
         assert sq.query_current_pparams(loaded) == sq.query_current_pparams(nes)
         assert sq.query_future_pparams(loaded) == sq.query_future_pparams(nes)
         assert sq.query_stake_snapshots(loaded, None) == sq.query_stake_snapshots(nes, None)

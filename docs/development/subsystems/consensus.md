@@ -131,13 +131,14 @@ Python names differ from Haskell in two places. `HeaderError`'s constructor
 `ShouldSwitchOutcome`, and `ShouldSwitch` the constructor keeps its name. The
 KES agent (`PraosCredentialsAgent`, `mkDynamicHotKey`) is NEW and not mirrored.
 
-The leader check reads the ledger's `PoolDistr` through
-`NodeKernel.ledger_view(slot)` (`node/kernel.py`, `getLedgerView` of
-`Ouroboros.Consensus.NodeKernel.Forge`, m7.3.11b). The float `PoolInfo` map,
-`stake_tvar`, `NodeKernel.stake_distribution` and the `stake_oracle.json` read
-are deleted. The epoch-boundary hook (`NodeKernel.rotate_snapshots`) turns the
-legacy stake copy into an exact `PoolDistr` with `calculatePoolDistr`
-(`consensus/snap.mark_pool_distr`) for the epochs after the held state.
+The leader check reads the ledger's `PoolDistr` through the ledger view
+(`getLedgerView` of `Ouroboros.Consensus.NodeKernel.Forge`, m7.3.11b). The float
+`PoolInfo` map, `stake_tvar`, `NodeKernel.stake_distribution` and the
+`stake_oracle.json` read are deleted. Since the M7.6.9d ChainDB cutover the stake is
+the forecast's `plvPoolDistr` of the ledger state ChainSel built, so the legacy
+epoch-boundary hook (`NodeKernel.rotate_snapshots` over the legacy stake copy) went
+with `node/kernel.py`; its snapshot ring (`consensus/snap.py`, `mark_pool_distr`) and
+`consensus/epoch_boundary.py` (`StakeSnapshot`) were deleted by M7.4.26.
 
 ## PraosState (m7.3.3)
 
@@ -508,7 +509,7 @@ PV sub-totals of the 3.9b preview evidence: PV 10, wave R's 8,814 headers of epo
 | 3.17b: `SlotClock` and `SlotConfig` replaced by the HFC `BlockchainTime`, the epoch call sites swapped, `slot_arithmetic.py` deleted; moving `byronEraParams`/`shelleyEraParams` out of the live HFC test (VNODE-550 follow-up) | file order on `run.py`, `kernel.py` and `forge_loop.py` | VNODE-684 (M7.3.17b), Backlog | M7.3.14 and M7.3.16 merge |
 | M7.3.12's devnet era-transition check (R3) | no devnet; 3.12 stays *merged* | VNODE-512 (M7.3.12) | a devnet run |
 | The chain-order view read through the legacy header decoder | interim | 3.14b (on VNODE-523) and M7.6.9 (VNODE-566) | the ChainDB cutover |
-| Conway's next-epoch parameters read by projection from the undecoded gov state | the gov state is not typed in the `NewEpochState` codec | M7.4.3 (VNODE-491) | 4.3 types it |
+| ~~Conway's next-epoch parameters read by projection from the undecoded gov state~~ Done in M7.4.3b: the codec types a Conway gov state at load, so the accessors read the typed record; the projection is left only for a store-held `StoredPulserGovState` (every field decoded at load) and an explicitly built `UndecodedGovState`. The pre-Conway `ShelleyGovState` read stays held (milestones, S0/S4) | ~~the gov state is not typed in the `NewEpochState` codec~~ | M7.4.3b (VNODE-777) | done |
 | The cross-era forecasts | need the TPraos forecast, 3.11b and TICKF | VNODE-585, VNODE-583, M7.4.24 (VNODE-581) | those land |
 | Genesis start-up error texts (JSON syntax errors, the hash/decode order, the Dijkstra section) | needs an Elder decision: port them or approve the gap | VNODE-632, Backlog; aeson texts VNODE-677 (M7.2.10c) | Elder's call |
 | Dijkstra, Peras round queries, Genesis mode | not in the 11.2.4 target (NEW items) | upgrade track, VNODE-598 | an 11.3.x becomes the stable release |

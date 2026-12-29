@@ -86,12 +86,13 @@ services:
       - --shelley-operational-certificate
       - /keys/opcert.cert
     environment:
-      # The database has a ledger/ directory (Mithril-restored), so the node
-      # runs the nonce bootstrap over its ImmutableDB (deterministic, Step 3
-      # cbor2pure race fix; era-aware, VNODE-420), and
-      # bootstrap_ext_ledger_state + bootstrap_delegation_state read
-      # /data/ledger/* for cold-start ledger state. The node reads no nonce or
-      # stake oracle file (RUN-14, M7.8.18a).
+      # The database has a ledger/ directory (Mithril-restored). Since the
+      # M7.6.9d ChainDB cutover the node opens it through the LedgerDB
+      # initialize, which restores the ledger and header state (nonces
+      # included) from the newest /data/ledger/* snapshot that loads and
+      # replays the ImmutableDB from there; the legacy nonce, stake and
+      # delegation bootstraps no longer run (M7.4.26 deleted the positional
+      # ones). The node reads no nonce or stake oracle file (RUN-14, M7.8.18a).
       VIBE_ERROR_LOG: "/results/errors.log"
       VIBE_STRICT_SYNC: "true"
     volumes:
