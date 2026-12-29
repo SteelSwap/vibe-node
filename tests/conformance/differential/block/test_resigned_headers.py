@@ -405,8 +405,10 @@ def test_vibe_chainsel_library_sink(group: str) -> None:
     Haskell's invalid set (hash and the error's first three constructors).
 
     The forker validates with the real HFC tick and header checks (Praos and the
-    envelope); the Conway era ledger is stood in for (``ChainSelLibrarySink``), which
-    is why only the header-level mutations are here.
+    envelope) and the real Conway era ledger (M7.0.11d, ``ChainSelLibrarySink``).
+    Only the header-level mutations are here: they are the ones whose
+    chain-selection scenarios Haskell froze (e7), from before the library ran
+    the real era ledger.
     """
     codec = V.scenario_codec(_chain())
     scenarios = [o for o in _outcomes() if o.scenario.sid.startswith(f"{group}/")]

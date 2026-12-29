@@ -71,9 +71,9 @@ note = "a same-hash body-mutated block extending the tip: vibe adopts it, Haskel
 
 # M7.0.11c chain-selection differential on forks two live 11.2.4 nodes made
 # (tests/conformance/differential/chainsel/test_chainsel_live_capture.py): the legacy
-# ChainDB fails the same kinds as on the db-synthesizer forks, plus body_swap (CDB-01);
-# module 6.6a's library sink cannot apply a block with transactions yet: its Conway era
-# ledger is the envelope-only stand-in (milestones held row, chainsel_library's era ledger).
+# ChainDB fails the same kinds as on the db-synthesizer forks, plus body_swap (CDB-01).
+# Module 6.6a's library sink agrees on every kind since M7.0.11d installed the real
+# Conway era ledger in it (its entries are gone).
 
 [[divergence]]
 test_id = "tests/conformance/differential/chainsel/test_chainsel_live_capture.py::test_vibe_chain_sink[reverse]"
@@ -122,99 +122,6 @@ owner_branch = "m7.6.9-chaindb-cutover"
 raises = ["AssertionError"]
 match = "^body_swap/"
 note = "a block carrying another block's non-empty body (same header, same hash) extending the tip: vibe's legacy ChainDB adopts it; Haskell rejects it (LEDGERS, then InvalidBodyHashBBODY) and then ignores the genuine block of that hash. The same class as invalid_first (validateCandidate and the invalid set, m7.6.6); the block differential's ledger sink gives Haskell's verdict on every body swap (test_block_differential.py::test_ledger_sink_verdicts[devnet-live-chain-body_swap]) (M7.0.11c)"
-
-[[divergence]]
-test_id = "tests/conformance/differential/chainsel/test_chainsel_live_capture.py::test_vibe_chainsel_library_sink[linear]"
-finding = "CDB-01"
-owner_branch = "m7.6.9-chaindb-cutover"
-raises = ["NotImplementedError"]
-match = "neededTxInsForBlock"
-note = "a test-adapter limit, not a verdict: ChainSelLibrarySink's Conway era ledger is the envelope-only stand-in (EnvelopeOnlyEraLedger), which refuses a block with transactions (no neededTxInsForBlock), and every live fork holds such blocks. Its passing on the db-synthesizer forks covers empty blocks only; the library sink installs M7.4.25's real Conway era ledger at the latest with the cutover (milestones held row on chainsel_library)"
-
-[[divergence]]
-test_id = "tests/conformance/differential/chainsel/test_chainsel_live_capture.py::test_vibe_chainsel_library_sink[reverse]"
-finding = "CDB-01"
-owner_branch = "m7.6.9-chaindb-cutover"
-raises = ["NotImplementedError"]
-match = "neededTxInsForBlock"
-note = "a test-adapter limit, not a verdict: ChainSelLibrarySink's Conway era ledger is the envelope-only stand-in (EnvelopeOnlyEraLedger), which refuses a block with transactions (no neededTxInsForBlock), and every live fork holds such blocks. Its passing on the db-synthesizer forks covers empty blocks only; the library sink installs M7.4.25's real Conway era ledger at the latest with the cutover (milestones held row on chainsel_library)"
-
-[[divergence]]
-test_id = "tests/conformance/differential/chainsel/test_chainsel_live_capture.py::test_vibe_chainsel_library_sink[duplicate]"
-finding = "CDB-01"
-owner_branch = "m7.6.9-chaindb-cutover"
-raises = ["NotImplementedError"]
-match = "neededTxInsForBlock"
-note = "a test-adapter limit, not a verdict: ChainSelLibrarySink's Conway era ledger is the envelope-only stand-in (EnvelopeOnlyEraLedger), which refuses a block with transactions (no neededTxInsForBlock), and every live fork holds such blocks. Its passing on the db-synthesizer forks covers empty blocks only; the library sink installs M7.4.25's real Conway era ledger at the latest with the cutover (milestones held row on chainsel_library)"
-
-[[divergence]]
-test_id = "tests/conformance/differential/chainsel/test_chainsel_live_capture.py::test_vibe_chainsel_library_sink[pair]"
-finding = "CDB-01"
-owner_branch = "m7.6.9-chaindb-cutover"
-raises = ["NotImplementedError"]
-match = "neededTxInsForBlock"
-note = "a test-adapter limit, not a verdict: ChainSelLibrarySink's Conway era ledger is the envelope-only stand-in (EnvelopeOnlyEraLedger), which refuses a block with transactions (no neededTxInsForBlock), and every live fork holds such blocks. Its passing on the db-synthesizer forks covers empty blocks only; the library sink installs M7.4.25's real Conway era ledger at the latest with the cutover (milestones held row on chainsel_library)"
-
-[[divergence]]
-test_id = "tests/conformance/differential/chainsel/test_chainsel_live_capture.py::test_vibe_chainsel_library_sink[tie]"
-finding = "CDB-01"
-owner_branch = "m7.6.9-chaindb-cutover"
-raises = ["NotImplementedError"]
-match = "neededTxInsForBlock"
-note = "a test-adapter limit, not a verdict: ChainSelLibrarySink's Conway era ledger is the envelope-only stand-in (EnvelopeOnlyEraLedger), which refuses a block with transactions (no neededTxInsForBlock), and every live fork holds such blocks. Its passing on the db-synthesizer forks covers empty blocks only; the library sink installs M7.4.25's real Conway era ledger at the latest with the cutover (milestones held row on chainsel_library)"
-
-[[divergence]]
-test_id = "tests/conformance/differential/chainsel/test_chainsel_live_capture.py::test_vibe_chainsel_library_sink[interleaved]"
-finding = "CDB-01"
-owner_branch = "m7.6.9-chaindb-cutover"
-raises = ["NotImplementedError"]
-match = "neededTxInsForBlock"
-note = "a test-adapter limit, not a verdict: ChainSelLibrarySink's Conway era ledger is the envelope-only stand-in (EnvelopeOnlyEraLedger), which refuses a block with transactions (no neededTxInsForBlock), and every live fork holds such blocks. Its passing on the db-synthesizer forks covers empty blocks only; the library sink installs M7.4.25's real Conway era ledger at the latest with the cutover (milestones held row on chainsel_library)"
-
-[[divergence]]
-test_id = "tests/conformance/differential/chainsel/test_chainsel_live_capture.py::test_vibe_chainsel_library_sink[interleaved_reverse]"
-finding = "CDB-01"
-owner_branch = "m7.6.9-chaindb-cutover"
-raises = ["NotImplementedError"]
-match = "neededTxInsForBlock"
-note = "a test-adapter limit, not a verdict: ChainSelLibrarySink's Conway era ledger is the envelope-only stand-in (EnvelopeOnlyEraLedger), which refuses a block with transactions (no neededTxInsForBlock), and every live fork holds such blocks. Its passing on the db-synthesizer forks covers empty blocks only; the library sink installs M7.4.25's real Conway era ledger at the latest with the cutover (milestones held row on chainsel_library)"
-
-[[divergence]]
-test_id = "tests/conformance/differential/chainsel/test_chainsel_live_capture.py::test_vibe_chainsel_library_sink[invalid_body]"
-finding = "CDB-01"
-owner_branch = "m7.6.9-chaindb-cutover"
-raises = ["NotImplementedError"]
-match = "neededTxInsForBlock"
-note = "a test-adapter limit, not a verdict: ChainSelLibrarySink's Conway era ledger is the envelope-only stand-in (EnvelopeOnlyEraLedger), which refuses a block with transactions (no neededTxInsForBlock), and every live fork holds such blocks. Its passing on the db-synthesizer forks covers empty blocks only; the library sink installs M7.4.25's real Conway era ledger at the latest with the cutover (milestones held row on chainsel_library)"
-
-[[divergence]]
-test_id = "tests/conformance/differential/chainsel/test_chainsel_live_capture.py::test_vibe_chainsel_library_sink[invalid_kes]"
-finding = "CDB-01"
-owner_branch = "m7.6.9-chaindb-cutover"
-raises = ["NotImplementedError"]
-match = "neededTxInsForBlock"
-note = "a test-adapter limit, not a verdict: ChainSelLibrarySink's Conway era ledger is the envelope-only stand-in (EnvelopeOnlyEraLedger), which refuses a block with transactions (no neededTxInsForBlock), and every live fork holds such blocks. Its passing on the db-synthesizer forks covers empty blocks only; the library sink installs M7.4.25's real Conway era ledger at the latest with the cutover (milestones held row on chainsel_library)"
-
-[[divergence]]
-test_id = "tests/conformance/differential/chainsel/test_chainsel_live_capture.py::test_vibe_chainsel_library_sink[invalid_first]"
-finding = "CDB-01"
-owner_branch = "m7.6.9-chaindb-cutover"
-raises = ["NotImplementedError"]
-match = "neededTxInsForBlock"
-note = "a test-adapter limit, not a verdict: ChainSelLibrarySink's Conway era ledger is the envelope-only stand-in (EnvelopeOnlyEraLedger), which refuses a block with transactions (no neededTxInsForBlock), and every live fork holds such blocks. Its passing on the db-synthesizer forks covers empty blocks only; the library sink installs M7.4.25's real Conway era ledger at the latest with the cutover (milestones held row on chainsel_library)"
-
-[[divergence]]
-test_id = "tests/conformance/differential/chainsel/test_chainsel_live_capture.py::test_vibe_chainsel_library_sink[body_swap]"
-finding = "CDB-01"
-owner_branch = "m7.6.9-chaindb-cutover"
-raises = ["NotImplementedError"]
-match = "neededTxInsForBlock"
-note = "a test-adapter limit, not a verdict: ChainSelLibrarySink's Conway era ledger is the envelope-only stand-in (EnvelopeOnlyEraLedger), which refuses a block with transactions (no neededTxInsForBlock), and every live fork holds such blocks. Its passing on the db-synthesizer forks covers empty blocks only; the library sink installs M7.4.25's real Conway era ledger at the latest with the cutover (milestones held row on chainsel_library)"
-
-# --- m7.0.15 conformance CI gate (tests/conformance/test_evidence_gate.py): frozen
-# evidence that names no pinned Haskell build, and the one EVID-11 check still present.
-# Not verdict-changing: the data is Haskell's, its producer is not pinned. The owner
-# re-freezes or records the pin and deletes the entry.
 
 [[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/vectors/ledger/state_query/query.meta.json]"

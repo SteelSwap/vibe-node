@@ -95,6 +95,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.11d"
+slug = "chainsel-era-ledger"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.0"
 slug = "rework-kickoff"
 session = "S0b"
