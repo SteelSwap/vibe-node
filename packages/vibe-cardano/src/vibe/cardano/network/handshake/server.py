@@ -77,10 +77,15 @@ __all__ = [
 
 
 HANDSHAKE_QUERY_SHUTDOWN_DELAY_S: float = 20.0
-"""How long the server keeps a connection after answering a version query.
+"""How long the connection handler sleeps after answering a version query.
 
-The connection handler waits this long after ``HandshakeQueryResult`` and
-then returns, which closes the socket; the client is expected to close first.
+The connection handler sleeps this long after ``HandshakeQueryResult``; the
+client is expected to close first. The socket does not wait for it: the
+connection manager ends a query connection as soon as the handler reports it
+(``HandshakeConnectionQuery``, .../ConnectionManager/Core.hs:903-905) and the
+server closes the socket (.../Ouroboros/Network/Server.hs:241-248). The N2C
+listener therefore closes right after ``MsgQueryReply`` (M7.8.1d); the N2N
+listener still holds the connection this long.
 
 Haskell: ``handshake_QUERY_SHUTDOWN_DELAY = 20``
 (vendor/ouroboros-network/ouroboros-network/framework/lib/Ouroboros/Network/

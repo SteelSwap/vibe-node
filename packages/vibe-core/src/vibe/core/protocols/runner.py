@@ -208,6 +208,19 @@ class ProtocolRunner(Generic[St]):
         return self._protocol.agency(self._state) is Agency.Nobody
 
     @property
+    def trailing(self) -> bytes | None:
+        """The bytes received after the last message: the driver's final state.
+
+        Haskell: the ``Maybe bytes`` that ``runPeerWithLimits`` returns with
+        the peer's result (Limits.hs:400-425; ``runPeerWithDriver``), which
+        the mux pushes back to the ingress queue when the run ends
+        (``pushBackIngressQueue``, network-mux Mux.hs:390-393; see
+        :meth:`vibe.core.multiplexer.mux.MiniProtocolChannel.run_mini_protocol`).
+        ``None`` when nothing is left.
+        """
+        return self._reader.trailing or None
+
+    @property
     def outstanding(self) -> int:
         """Number of pipelined sends whose replies are not yet all collected."""
         return self._outstanding

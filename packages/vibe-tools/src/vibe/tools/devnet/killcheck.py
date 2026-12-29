@@ -14,19 +14,36 @@ process kill never loses the page cache, a power loss does.
 What it checks, on a copy (it never writes to its input):
 
 1. The database directory is copied to a temporary directory, and the copy is
-   opened with the node's own storage code: the ImmutableDB, the
-   Haskell-format VolatileDB with the node's arguments
+   opened with the node's own storage code, as the node's restart after a
+   kill opens it (the last shutdown was not clean, so ``ensureValidateAll``,
+   ChainDB/Impl/Args.hs:162-175): the ImmutableDB with
+   ``ValidateAllChunks`` and the node's chunk size
+   (``run.immutable_db_chunk_info``, the function behind
+   ``node_immutable_db_chunk_info``: the Byron genesis's ``10 * k`` slots,
+   HardFork/Combinator/Node/InitStorage.hs:21-28), the Haskell-format
+   VolatileDB with ``ValidateAll`` and the node's other arguments
    (``node/run.py`` ``_open_volatile_db``: Haskell's ``defaultArgs``, a torn
-   last block truncated and traced), the ChainDB, and the node's initial
-   chain selection (``_restore_selected_chain``). Any exception there fails.
+   last block truncated and traced), both with ``nodeCheckIntegrity`` and
+   its Byron ``BlockConfig`` from the Byron genesis (as
+   ``node_byron_block_config``), the ChainDB, and the node's initial chain
+   selection (``_restore_selected_chain``). Any exception there fails.
+   Without ``--byron-genesis`` the chunk size is Shelley's ``10 * k`` (the
+   same number on every Cardano network and the devnet) and a Byron block
+   raises ``NoByronStorageConfig``.
 2. The adoption trace is replayed (``vibe.tools.devnet.killcycle.replay``)
    into every block ever adopted, the selected chain at the kill, and the
    blocks known to have left the selected chain. Where a run's first event
    follows a block the trace never carried (a kill after that block's
    ``put_block`` and before its trace line), the block's parent is read from
-   the copy's VolatileDB (``BlockInfo.biPrevHash``: the header's own
-   predecessor hash, bound to the block's hash), so the replay can join the
-   runs. An empty trace fails: nothing would have been checked.
+   the copy, so the replay can join the runs: from the VolatileDB
+   (``BlockInfo.biPrevHash``: the header's own predecessor hash, bound to
+   the block's hash), else from the ImmutableDB, where the restart may have
+   copied the block and garbage-collected its VolatileDB file (its header's
+   predecessor hash, read at the block's point; the ImmutableDB is looked up
+   by point, so its index is streamed once, on the first such block, from
+   the oldest traced block it holds to its tip, into a map from hash to
+   slot: see :func:`_parent_of`). ``parent_links`` counts the links read
+   from each. An empty trace fails: nothing would have been checked.
 3. Every adopted block must be in the VolatileDB (``get_block_info`` and the
    raw block) or the ImmutableDB (``get_block``). The one allowed absence is a
    block the replay saw *leave* the selected chain (cut off by a later event
@@ -58,16 +75,18 @@ open fails; adopted blocks the copy no longer holds are counted as
 count). The restart that follows judges the rest: it must trace
 ``LastShutdownUnclean`` and re-converge on the Haskell tip.
 
-The Haskell ``db-analyser`` cannot validate this database yet: the node's
-ImmutableDB is the legacy ``immutable/chunks``, ``primary``, ``secondary``
-layout, not Haskell's ``NNNNN.chunk`` files (docs/specs/gaps/storage.md), so
-the optional Haskell cross-check waits for the ImmutableDB cutover.
+The node's ImmutableDB is Haskell's own layout (``NNNNN.chunk``,
+``.primary``, ``.secondary``, opened in place since the M7.2.7 cutover), so
+the Haskell ``db-analyser`` reads the same directory
+(``tests/fixtures/haskell-db/preview/db-analyser``). This checker does not
+run it: the vibe-node image it runs in has no Haskell binaries.
 
 Usage (inside the vibe-node image, the stopped node's volume mounted
 read-only; ``infra/devnet/scripts/killcycle.sh`` does this)::
 
     python -m vibe.tools.devnet.killcheck --mode process-kill --db /vol/db \\
-        --events /in/adoptions.log --shelley-genesis /env/shelley-genesis.json
+        --events /in/adoptions.log --shelley-genesis /env/shelley-genesis.json \\
+        --byron-genesis /env/byron-genesis.json
 
 It prints one JSON object (``verdict`` ``pass`` or ``fail``, and the details)
 and exits 0 on pass, 1 on fail, 2 on a usage error.
@@ -88,6 +107,7 @@ from pathlib import Path
 from typing import Any
 
 from vibe.cardano.storage.immutable_db.types import ValidationPolicy
+from vibe.cardano.storage.volatile_db.types import BlockValidationPolicy
 from vibe.tools.devnet.killcycle import (
     GENESIS_PREV,
     INVARIANT,
@@ -115,8 +135,14 @@ MAX_LISTED = 20
 @dataclass(frozen=True)
 class StorageParams:
     """The genesis values the node opens its storage with (``node/__main__.py``):
-    ``epochLength``, ``slotsPerKESPeriod`` (the VolatileDB integrity check)
-    and ``securityParam`` (``k``; the ImmutableDB chunks are 10·k slots).
+    ``epochLength``, ``slotsPerKESPeriod`` (the integrity check) and
+    ``securityParam`` (``k``) from the Shelley genesis, and ``byron_genesis``,
+    the parsed Byron genesis
+    (:class:`vibe.cardano.node.protocol.byron.ByronGenesisData`), from which
+    the node takes the ImmutableDB's chunk size (``10 * k`` of the Byron
+    genesis), the Byron codec's epoch size and the integrity check's Byron
+    ``BlockConfig``. ``None`` (no ``--byron-genesis``): Shelley's ``10 * k``
+    chunks and no Byron config, as the node's own test configs.
 
     ``imm_validation_policy``: the ImmutableDB's ``ValidationPolicy``
     (ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ImmutableDB/Impl/Types.hs:65-85
@@ -126,22 +152,63 @@ class StorageParams:
     ``ChainDB.ensureValidateAll`` (Node.hs:516-522). Only tests whose fixture
     database starts at a high chunk without the chunks before it pass
     ``ValidateMostRecentChunk``; a node's database always starts at chunk 0.
+
+    ``vol_validation_policy``: the VolatileDB's ``BlockValidationPolicy``,
+    ``ValidateAll`` by the same ``ensureValidateAll``: every block is checked
+    with ``nodeCheckIntegrity`` and a file is truncated at the first block
+    that fails it (VolatileDB/Impl/Parser.hs:96-107). Only tests of
+    synthetic blocks (no valid KES signature) pass ``NoValidation``.
     """
 
     epoch_length: int
     slots_per_kes_period: int
     security_param: int
     imm_validation_policy: ValidationPolicy = ValidationPolicy.VALIDATE_ALL_CHUNKS
+    vol_validation_policy: BlockValidationPolicy = BlockValidationPolicy.VALIDATE_ALL
+    byron_genesis: Any = None
 
     @classmethod
-    def from_shelley_genesis(cls, path: Path) -> StorageParams:
+    def from_shelley_genesis(cls, path: Path, byron_genesis: Path | None = None) -> StorageParams:
         sg = json.loads(path.read_text())
-        return cls(int(sg["epochLength"]), int(sg["slotsPerKESPeriod"]), int(sg["securityParam"]))
+        return cls(
+            int(sg["epochLength"]),
+            int(sg["slotsPerKESPeriod"]),
+            int(sg["securityParam"]),
+            byron_genesis=read_byron_genesis(byron_genesis) if byron_genesis else None,
+        )
+
+    @property
+    def byron_block_config(self) -> Any:
+        """The integrity check's Byron entry, as ``run.node_byron_block_config``
+        builds it from the same genesis (Byron/Node.hs:236, 255-257).
+        """
+        from vibe.cardano.consensus.byron.integrity import byron_block_config
+
+        return None if self.byron_genesis is None else byron_block_config(self.byron_genesis)
+
+    @property
+    def byron_epoch_slots(self) -> int | None:
+        """The Byron codec's epoch size (``mkByronCodecConfig``,
+        Byron/Ledger/Config.hs:72-81), the value ``run_node`` registers.
+        """
+        return None if self.byron_genesis is None else self.byron_genesis.epoch_slots
 
 
-def _open_volatile(volatile_dir: Path, slots_per_kes_period: int, events: list) -> Any:
+def read_byron_genesis(path: Path) -> Any:
+    """The node's Byron genesis reader (``node.protocol.byron.read_genesis``),
+    without the configuration's hash check (the checker gets no
+    configuration file).
+    """
+    from vibe.cardano.node.protocol.byron import read_genesis
+
+    return read_genesis(str(path), None)[0]
+
+
+def _open_volatile(volatile_dir: Path, params: StorageParams, events: list) -> Any:
     """The node's VolatileDB open (``node/run.py`` ``_open_volatile_db``: the
-    same arguments), with a tracer that keeps the trace events.
+    same arguments, ``params.vol_validation_policy`` as the policy), with a
+    tracer that keeps the trace events and the Byron codec's epoch size passed
+    explicitly (the node registers it once per process instead).
     """
     from vibe.cardano.storage.fs.api import MountPoint
     from vibe.cardano.storage.fs.io import io_has_fs
@@ -153,10 +220,13 @@ def _open_volatile(volatile_dir: Path, slots_per_kes_period: int, events: list) 
 
     return open_db(
         VolatileDbArgs(
-            check_integrity=cardano_check_integrity(slots_per_kes_period),
-            codec=CardanoVolatileCodec(),
+            check_integrity=cardano_check_integrity(
+                params.slots_per_kes_period, params.byron_block_config
+            ),
+            codec=CardanoVolatileCodec(params.byron_epoch_slots),
             has_fs=io_has_fs(MountPoint(str(volatile_dir))),
             tracer=events.append,
+            validation_policy=params.vol_validation_policy,
         )
     )
 
@@ -165,22 +235,81 @@ def _point(slot: int, block_hash: bytes, block_no: int) -> dict:
     return Point(slot, block_hash.hex(), block_no).to_json()
 
 
-def _parent_of(info_of: Any) -> Any:
-    """``replay``'s ``parent_of`` over the VolatileDB's ``get_block_info``:
-    (predecessor hex, point) of a stored block the trace does not carry.
+def _parent_of(info_of: Any, immutable_db: Any, events: list, sources: dict) -> Any:
+    """``replay``'s ``parent_of`` over the copy: (predecessor hex, point) of a
+    stored block the trace does not carry, from the VolatileDB's
+    ``get_block_info``, else from the ImmutableDB. ``sources`` counts the
+    links read from each.
+
+    The ImmutableDB has no index by hash (``getBlockComponent`` takes a
+    point, ImmutableDB/Impl.hs:447-496), so on the first block the VolatileDB
+    does not hold, the ImmutableDB is streamed once (``stream``,
+    ImmutableDB/Impl/Iterator.hs:119-267, reading ``GetHash`` and ``GetSlot``
+    only: the secondary index, no block) into a map from hash to slot, and the
+    block's header is then read at its point. The stream starts at the oldest
+    block of the trace (``events``) that the ImmutableDB holds and ends at its
+    tip: a walk stops at the first block of the rebuilt chain, which is a
+    traced block or one an earlier walk found, and the ImmutableDB holds one
+    chain, so every block of it a walk needs lies after that traced block. A
+    walk that would go back past every traced block (to genesis) stops
+    unlinked instead, which keeps the earlier run's blocks required: the
+    bound never excuses a block. When the ImmutableDB holds no traced block,
+    no link is read from it.
     """
-    from vibe.cardano.network.block import BlockHash
+    from vibe.cardano.consensus.block.real_point import RealPoint
+    from vibe.cardano.network.block import BlockHash, Origin
+    from vibe.cardano.storage.immutable_db.api import (
+        BlockComponent,
+        StreamFromInclusive,
+        StreamToInclusive,
+        has_block,
+        iterator_to_list,
+        tuple_component,
+    )
+
+    imm_slots: dict | None = None
+
+    def imm_index() -> dict:
+        tip = immutable_db.get_tip()
+        if isinstance(tip, Origin):
+            return {}
+        traced = sorted(
+            (p.slot, p.hash) for ev in events for p in ev.headers if p.slot <= tip.slot_no
+        )
+        for slot, h_hex in traced:
+            try:
+                start = RealPoint(slot, bytes.fromhex(h_hex))
+            except ValueError:
+                continue
+            if has_block(immutable_db, start):
+                spec = tuple_component(BlockComponent.GET_HASH, BlockComponent.GET_SLOT)
+                end = StreamToInclusive(RealPoint(tip.slot_no, tip.hash))
+                it = immutable_db.stream(spec, StreamFromInclusive(start), end)
+                return dict(iterator_to_list(it))
+        return {}
+
+    def link(prev: Any, slot: int, h_hex: str, block_no: int) -> tuple:
+        prev_hex = prev.hash.hex() if isinstance(prev, BlockHash) else GENESIS_PREV
+        return prev_hex, Point(slot, h_hex, block_no)
 
     def parent_of(h_hex: str) -> tuple | None:
+        nonlocal imm_slots
         try:
-            info = info_of(bytes.fromhex(h_hex))
+            h = bytes.fromhex(h_hex)
         except ValueError:
             return None
-        if info is None:
+        info = info_of(h)
+        if info is not None:
+            sources["volatile"] += 1
+            return link(info.prev_hash, info.slot_no, h_hex, info.block_no)
+        if imm_slots is None:
+            imm_slots = imm_index()
+        slot = imm_slots.get(h)
+        if slot is None:
             return None
-        prev = info.prev_hash
-        prev_hex = prev.hash.hex() if isinstance(prev, BlockHash) else GENESIS_PREV
-        return prev_hex, Point(info.slot_no, h_hex, info.block_no)
+        hdr = immutable_db.get_block_component(BlockComponent.GET_HEADER, RealPoint(slot, h))
+        sources["immutable"] += 1
+        return link(hdr.prev_hash, slot, h_hex, hdr.block_no)
 
     return parent_of
 
@@ -191,7 +320,11 @@ async def _check_copy(db: Path, params: StorageParams, events: list) -> tuple[Ad
     """
     from vibe.cardano.consensus.block.real_point import RealPoint
     from vibe.cardano.network.block import Origin
-    from vibe.cardano.node.run import _open_immutable_db, _restore_selected_chain
+    from vibe.cardano.node.run import (
+        _open_immutable_db,
+        _restore_selected_chain,
+        immutable_db_chunk_info,
+    )
     from vibe.cardano.storage.chaindb import ChainDB
     from vibe.cardano.storage.immutable_db.api import (
         BlockComponent,
@@ -203,19 +336,20 @@ async def _check_copy(db: Path, params: StorageParams, events: list) -> tuple[Ad
     from vibe.cardano.storage.volatile_db.types import InvalidFileNames, Truncate
 
     vol_events: list = []
-    # Opened in place as the node's restart after a kill opens it: chunks of
-    # 10·k slots, the Cardano codec, nodeCheckIntegrity and
-    # params.imm_validation_policy (ValidateAllChunks unless a test says
-    # otherwise), on the writable copy.
-    from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info
-
+    # Opened in place as the node's restart after a kill opens it (run.py
+    # run_node, _legacy_async_init): the node's chunk size
+    # (nodeImmutableDbChunkInfo), the Cardano codec, nodeCheckIntegrity with
+    # the Byron BlockConfig, and params.imm_validation_policy
+    # (ValidateAllChunks unless a test says otherwise), on the writable copy.
     immutable_db = _open_immutable_db(
         db / "immutable",
-        cardano_chunk_info(params.security_param),
+        immutable_db_chunk_info(params.byron_genesis, params.security_param),
         params.imm_validation_policy,
         params.slots_per_kes_period,
+        params.byron_block_config,
+        params.byron_epoch_slots,
     )
-    volatile_db = _open_volatile(db / "volatile", params.slots_per_kes_period, vol_events)
+    volatile_db = _open_volatile(db / "volatile", params, vol_events)
     chain_db = ChainDB(
         immutable_db, volatile_db, LedgerDB(k=params.security_param), k=params.security_param
     )
@@ -224,7 +358,10 @@ async def _check_copy(db: Path, params: StorageParams, events: list) -> tuple[Ad
         imm_tip_slot = None if isinstance(imm_tip, Origin) else imm_tip.slot_no
         imm_tip_hash = None if isinstance(imm_tip, Origin) else imm_tip.hash
         info_of = volatile_db.get_block_info()
-        adoptions = replay(events, parent_of=_parent_of(info_of))
+        parent_links = {"volatile": 0, "immutable": 0}
+        adoptions = replay(
+            events, parent_of=_parent_of(info_of, immutable_db, events, parent_links)
+        )
         selected = adoptions.selected_hashes()
         counts = {"volatile": 0, "immutable": 0, "collected_fork_blocks": 0, "missing": 0}
         missing: list = []
@@ -273,6 +410,7 @@ async def _check_copy(db: Path, params: StorageParams, events: list) -> tuple[Ad
         "immutable_tip": {"slot": imm_tip_slot, "hash": imm_tip_hash.hex()}
         if imm_tip_hash is not None
         else None,
+        "parent_links": parent_links,
         "restored_blocks": restored,
         "restored_tip": restored_tip,
         "restored_behind_trace_tip_by": (
@@ -414,15 +552,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--db", required=True, type=Path, help="the node's database directory")
     ap.add_argument("--events", required=True, type=Path, help="the adoption trace (log lines)")
     ap.add_argument("--shelley-genesis", type=Path, help="epochLength, slotsPerKESPeriod, k")
+    ap.add_argument(
+        "--byron-genesis",
+        type=Path,
+        help="the chunk size, the Byron codec and the Byron integrity check, as the node",
+    )
     ap.add_argument("--epoch-length", type=int)
     ap.add_argument("--slots-per-kes-period", type=int)
     ap.add_argument("--security-param", type=int)
     a = ap.parse_args(argv)
 
     if a.shelley_genesis is not None:
-        params = StorageParams.from_shelley_genesis(a.shelley_genesis)
+        params = StorageParams.from_shelley_genesis(a.shelley_genesis, a.byron_genesis)
     elif None not in (a.epoch_length, a.slots_per_kes_period, a.security_param):
-        params = StorageParams(a.epoch_length, a.slots_per_kes_period, a.security_param)
+        params = StorageParams(
+            a.epoch_length,
+            a.slots_per_kes_period,
+            a.security_param,
+            byron_genesis=read_byron_genesis(a.byron_genesis) if a.byron_genesis else None,
+        )
     else:
         ap.error(
             "give --shelley-genesis, or all of --epoch-length, --slots-per-kes-period, --security-param"

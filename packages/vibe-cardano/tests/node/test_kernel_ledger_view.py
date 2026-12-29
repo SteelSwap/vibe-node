@@ -138,6 +138,46 @@ def test_held_state_epochs_and_their_exits(monkeypatch: pytest.MonkeyPatch) -> N
         kernel.ledger_view(149)
 
 
+#: How long a test waits for a forge trace: 300 slots of ``SLOT``. A passing run
+#: needs a few slots; the bound only stops a broken loop from hanging the test,
+#: and two waits stay well under CI's 60 s per-test timeout.
+TRACE_WAIT = 300 * SLOT
+
+
+class _TraceLog(_Records):
+    """The forge loop's records, with a wait on them.
+
+    A test that must see the loop reach some slot waits for that slot's trace
+    here instead of sleeping for a wall-clock window, so a loaded machine slows
+    it down but cannot make it fail.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._arrived = threading.Condition(self._lock_)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        with self._arrived:
+            self.records.append(record)
+            self._arrived.notify_all()
+
+    def wait_for_trace(
+        self, event: str, where: Callable[[logging.LogRecord], bool] = lambda _r: True
+    ) -> logging.LogRecord:
+        """The first ``event`` trace for which ``where`` holds, once the loop emits it."""
+
+        def first() -> logging.LogRecord | None:
+            return next(
+                (r for r in self.records if getattr(r, "event", None) == event and where(r)),
+                None,
+            )
+
+        with self._arrived:
+            found = self._arrived.wait_for(first, timeout=TRACE_WAIT)
+        assert found is not None, f"no {event} trace within {TRACE_WAIT} s"
+        return found
+
+
 class _ForgeRun(SimpleNamespace):
     forged: list[int]
     records: list[logging.LogRecord]
@@ -153,14 +193,15 @@ def _run_forge_loop(
     kernel: Any,
     keys: Any = None,
     seconds: float = 0.6,
-    during: Callable[[], None] | None = None,
+    during: Callable[[_TraceLog], None] | None = None,
 ) -> _ForgeRun:
     """The real forge loop on short slots, a tip trailing the clock by a slot.
 
     The config carries the devnet ``CardanoProtocolParams``, so an elected slot
     forges (as in test_forge_loop_hotkey) and reaches ``add_block_inline``:
     a slot that forges nothing does so because of the view, not because the
-    block config is missing. ``during`` replaces the sleep.
+    block config is missing. ``during`` replaces the sleep; it gets the loop's
+    trace log to wait on. The loop is stopped and joined even if ``during`` fails.
     """
     keys = keys if keys is not None else _make_pool_keys()
     start = datetime.now(UTC) - timedelta(seconds=100 * SLOT)
@@ -192,7 +233,7 @@ def _run_forge_loop(
         _tip=None,
         add_block_inline=_add_block_inline,
     )
-    log = _Records()
+    log = _TraceLog()
     logger = logging.getLogger("vibe.cardano.node.forge_loop")
     old_level = logger.level
     logger.setLevel(logging.DEBUG)
@@ -209,14 +250,14 @@ def _run_forge_loop(
         if during is None:
             time.sleep(seconds)
         else:
-            during()
+            during(log)
         alive = t.is_alive()
+    finally:
         shutdown.set()
         t.join(5)
-        assert not t.is_alive()
-    finally:
         logger.removeHandler(log)
         logger.setLevel(old_level)
+    assert not t.is_alive()
     return _ForgeRun(
         forged=forged, records=log.events(), all_records=list(log.records), alive_at_end=alive
     )
@@ -304,6 +345,14 @@ def test_forge_loop_forges_nothing_without_a_view() -> None:
 def test_forge_loop_forges_again_once_a_view_is_held() -> None:
     """``exitEarly`` ends only the slot (Forge.hs:343-351): after slots with no view,
     the next slot with one is checked and forged, on the same thread.
+
+    The kernel holds no view from the loop's first slot. The test waits for the
+    loop's ``TraceNoLedgerView`` of a ``NoHeldLedgerView`` slot, then holds the
+    view and waits for the forged block's ``TraceDidntAdoptBlock`` (the harness's
+    ``add_block_inline`` adopts nothing): slot traces, not wall-clock windows, so
+    a loaded run is slower but not red (M7.8.15b). Mutation check: the loop's
+    ``continue`` after ``TraceNoLedgerView`` made a ``return`` (``exitEarly``
+    ending the thread) times out on the second wait.
     """
     keys = _make_pool_keys()
     kernel = _sole_pool_kernel(keys)
@@ -314,11 +363,12 @@ def test_forge_loop_forges_again_once_a_view_is_held() -> None:
         missing.append(slot)
         raise NoHeldLedgerView(slot, "test")
 
-    def during() -> None:
-        kernel.ledger_view = no_view
-        time.sleep(0.3)
+    kernel.ledger_view = no_view
+
+    def during(log: _TraceLog) -> None:
+        log.wait_for_trace("NoLedgerView", lambda r: isinstance(r.err, NoHeldLedgerView))  # type: ignore[attr-defined]
         kernel.ledger_view = held
-        time.sleep(0.5)
+        log.wait_for_trace("DidntAdoptBlock")
 
     run = _run_forge_loop(kernel, keys, during=during)
     assert missing

@@ -21,6 +21,12 @@ node logs; the checker reads that trace as the harness does. Then:
   the line) is joined to the next run through the copy's VolatileDB parent
   links, and passes;
 * an empty trace fails: nothing would have been checked;
+* (m7.2.6c) the copy opens as the node's restart after a kill: the
+  VolatileDB with ``ValidateAll`` (a flipped KES-signature byte truncates
+  the file at its block), the ImmutableDB with the Byron genesis's chunk
+  size, and both with its Byron codec and ``BlockConfig`` (Haskell's preprod
+  Byron chunks); a run joined through untraced blocks that are in the
+  ImmutableDB only (Haskell's preview chunks) is not left unlinked;
 * the checker never writes to its input: a read-only tree, unchanged (names,
   sizes, modes, mtimes and SHA-256) after the check.
 
@@ -45,6 +51,7 @@ from pathlib import Path
 import pytest
 
 from vibe.cardano.storage.immutable_db.types import ValidationPolicy
+from vibe.cardano.storage.volatile_db.types import BlockValidationPolicy
 from vibe.tools.devnet import killcheck
 from vibe.tools.devnet.killcheck import StorageParams, check_power_loss, check_process_kill
 from vibe.tools.devnet.killcycle import GENESIS_PREV, read_events, replay
@@ -439,7 +446,15 @@ def test_validate_all_chunks_on_a_database_from_chunk_0(tmp_path: Path) -> None:
     log = tmp_path / "adoptions.log"
     log.write_text("".join(f"x INFO {render_add_block_event(ev)}\n" for ev in events))
 
-    params = StorageParams(EPOCH_LENGTH, SLOTS_PER_KES_PERIOD, k)
+    # Synthetic blocks carry no valid KES signature, so the VolatileDB opens
+    # with NoValidation here (ValidateAll, the default, would truncate them);
+    # the ImmutableDB keeps its default: its blocks match their CRCs.
+    params = StorageParams(
+        EPOCH_LENGTH,
+        SLOTS_PER_KES_PERIOD,
+        k,
+        vol_validation_policy=BlockValidationPolicy.NO_VALIDATION,
+    )
     assert params.imm_validation_policy is ValidationPolicy.VALIDATE_ALL_CHUNKS
     result = check_process_kill(db, log, params)
     assert result["verdict"] == "pass", result["problems"]
@@ -447,3 +462,157 @@ def test_validate_all_chunks_on_a_database_from_chunk_0(tmp_path: Path) -> None:
     assert counts["missing"] == 0
     assert counts["immutable"] >= 2 * 10 * k and counts["volatile"] > 0
     assert result["immutable_tip"]["slot"] >= 2 * 10 * k
+
+
+# ---- m7.2.6c: the node's VolatileDB policy, chunk size, Byron config and
+# ---- parent links from the ImmutableDB -------------------------------------
+
+
+def test_volatile_db_opens_with_validate_all(killed_db: dict, tmp_path: Path) -> None:
+    """The copy's VolatileDB opens with ``ValidateAll``, as the node's restart
+    after a kill (``ensureValidateAll``, ChainDB/Impl/Args.hs:162-175): a
+    block whose KES signature no longer verifies truncates its file at the
+    block (``BlockCorruptedErr``, VolatileDB/Impl/Parser.hs:96-107), so the
+    blocks from it on are reported missing. Control: with ``NoValidation``
+    the same file is kept whole.
+    """
+    from .volatile_db.test_fixture import kes_signature_span
+
+    bad = tmp_path / "bad"
+    shutil.copytree(killed_db["done"], bad)
+    blocks = max((bad / "volatile").glob("blocks-*.dat"), key=lambda p: p.stat().st_size)
+    data = bytearray(blocks.read_bytes())
+    raw = killed_db["chain"][-50]
+    offset = bytes(data).find(raw)
+    assert offset > 0
+    start, end = kes_signature_span(raw)
+    data[offset + (start + end) // 2] ^= 0x01
+    blocks.write_bytes(bytes(data))
+
+    result = check_process_kill(bad, killed_db["done_events"], PARAMS)
+    assert result["verdict"] == "fail"
+    (cut,) = result["volatile_truncations"]
+    assert cut["offset"] == offset and "BlockCorruptedErr" in cut["error"]
+    assert result["counts"]["missing"] >= 50
+
+    lenient = StorageParams(
+        EPOCH_LENGTH,
+        SLOTS_PER_KES_PERIOD,
+        K,
+        imm_validation_policy=ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK,
+        vol_validation_policy=BlockValidationPolicy.NO_VALIDATION,
+    )
+    kept = check_process_kill(bad, killed_db["done_events"], lenient)
+    assert kept["volatile_truncations"] == []
+    # Only the flipped block (a new hash) is missing.
+    assert kept["counts"]["missing"] == 1
+
+
+#: The db-analyser 11.2.4 rows of the Haskell-written preview chunks 00000
+#: and 00001 (``BlockNo <n> TAB SlotNo <s> TAB <hash>``, see the README there).
+PREVIEW_ROWS = (
+    Path(__file__).resolve().parents[1]
+    / "fixtures/haskell-db/preview/db-analyser/show-slot-block-no.txt"
+)
+#: The same for the preprod Byron chunks 00000-00003 (the EBB and 45 blocks).
+PREPROD_ROWS = (
+    Path(__file__).resolve().parents[1]
+    / "fixtures/haskell-db/preprod/db-analyser-show-slot-block-no.txt"
+)
+
+
+def _rows(path: Path) -> list:
+    """``[slot, hash hex, block number]`` per db-analyser row."""
+    out = []
+    for line in path.read_text().splitlines():
+        if "BlockNo " not in line:
+            continue
+        block_no, slot, block_hash = line[line.index("BlockNo ") :].split("\t")
+        out.append([int(slot.split()[1]), block_hash.strip(), int(block_no.split()[1])])
+    return out
+
+
+def test_parent_of_reads_the_immutable_db(tmp_path: Path) -> None:
+    """A run's first event follows a block the trace never carried, and that
+    block (and the four before it) is in the ImmutableDB only, as after a
+    restart that copied it there and garbage-collected its VolatileDB file
+    (#218's 35 unlinked restarts). The checker reads the parent links from
+    the ImmutableDB copy (the Haskell-written preview chunks 00000-00001) and
+    joins the runs; reading the VolatileDB alone leaves them unlinked.
+    """
+    from .immutable_db.haskell_db import copy_fixtures
+
+    rows = _rows(PREVIEW_ROWS)
+    assert len(rows) == 432
+    db = tmp_path / "db"
+    copy_fixtures(db / "immutable", chunks=(0, 1))
+    (db / "volatile").mkdir()
+    events = tmp_path / "events.log"
+    events.write_text(_line(rows[:200], GENESIS_PREV) + _line(rows[205:], rows[204][1]))
+
+    params = StorageParams(EPOCH_LENGTH, SLOTS_PER_KES_PERIOD, K)
+    result = check_process_kill(db, events, params)
+    assert result["verdict"] == "pass", result["problems"]
+    trace = result["trace"]
+    assert (trace["resets"], trace["unlinked"], trace["dropped"]) == (1, 0, 0)
+    assert result["parent_links"] == {"volatile": 0, "immutable": 5}
+    assert trace["selected"] == 432 and trace["tip"]["hash"] == rows[-1][1]
+    assert result["counts"]["immutable"] == 427 == trace["adopted"]
+
+
+def test_byron_genesis_gives_the_node_chunk_size_and_byron_config(tmp_path: Path) -> None:
+    """With the Byron genesis the copy opens as the node opens it: chunks of
+    the Byron genesis's ``10 * k`` slots (``nodeImmutableDbChunkInfo``,
+    HardFork/Combinator/Node/InitStorage.hs:21-28), Byron blocks decoded with
+    its epoch size and checked with its ``BlockConfig``. The database is
+    Haskell's preprod Byron chunks 00000-00002 without their secondary
+    indexes, so ``ValidateAllChunks`` checks every block (Parser.hs:118-150,
+    as cardano-node 11.2.4 does on the ``imm-no-secondary`` case), and chunk
+    00003's 11 blocks as a VolatileDB file, each checked by ``ValidateAll``
+    (the capture's ``vol-chunk3``, all kept by 11.2.4). The Shelley
+    ``k`` here (7) is not the Byron genesis's 2160: the chunk size must come
+    from the Byron genesis. Without it the copy does not open.
+    """
+    from vibe.tools.devnet.killcheck import read_byron_genesis
+
+    from .immutable_db.byron_corpus import CHUNKS, FIXTURE_DIR, PREPROD_CONFIG, name
+
+    rows = _rows(PREPROD_ROWS)
+    assert len(rows) == 46
+    db = tmp_path / "db"
+    (db / "immutable").mkdir(parents=True)
+    (db / "volatile").mkdir()
+    for chunk in CHUNKS[:-1]:
+        for ext in ("chunk", "primary"):
+            shutil.copyfile(FIXTURE_DIR / name(chunk, ext), db / "immutable" / name(chunk, ext))
+    # The last chunk's 11 blocks in the VolatileDB (the capture's vol-chunk3).
+    shutil.copyfile(FIXTURE_DIR / name(CHUNKS[-1], "chunk"), db / "volatile" / "blocks-0.dat")
+    events = tmp_path / "events.log"
+    events.write_text(_line(rows, GENESIS_PREV))
+    byron_genesis = PREPROD_CONFIG.with_name("byron-genesis.json")
+    preprod_epoch_length = 432_000
+
+    params = StorageParams(
+        preprod_epoch_length,
+        SLOTS_PER_KES_PERIOD,
+        7,
+        byron_genesis=read_byron_genesis(byron_genesis),
+    )
+    result = check_process_kill(db, events, params)
+    assert result["verdict"] == "pass", result["problems"]
+    counts = result["counts"]
+    assert (counts["immutable"], counts["volatile"], counts["missing"]) == (35, 11, 0)
+    assert result["immutable_tip"] == {"slot": rows[34][0], "hash": rows[34][1]}
+    assert result["volatile_truncations"] == []
+
+    no_byron = check_process_kill(
+        db, events, StorageParams(preprod_epoch_length, SLOTS_PER_KES_PERIOD, 7)
+    )
+    assert no_byron["verdict"] == "fail"
+    assert any("the copy does not open" in p for p in no_byron["problems"]), no_byron["problems"]
+
+    # The CLI: the preprod Shelley genesis, with and without --byron-genesis.
+    args = ["--db", str(db), "--events", str(events)]
+    shelley = ["--shelley-genesis", str(PREPROD_CONFIG.with_name("shelley-genesis.json"))]
+    assert killcheck.main([*args, *shelley, "--byron-genesis", str(byron_genesis)]) == 0
+    assert killcheck.main([*args, *shelley]) == 1

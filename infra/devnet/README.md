@@ -1418,20 +1418,25 @@ How it works:
 - **The check.** `vibe.tools.devnet.killcheck --mode process-kill` runs in the
   stopped container's image with no network and the `/data` volume mounted
   read-only. It copies the database to a temporary directory and opens the
-  copy with the node's own code (ImmutableDB, the VolatileDB with the node's
-  arguments, the ChainDB and its initial chain selection). Every adopted block
+  copy with the node's own code as the node's restart after a kill does
+  (the ImmutableDB with `ValidateAllChunks` and the node's chunk size, the
+  VolatileDB with `ValidateAll` and the node's arguments, both with the
+  integrity check and the Byron settings of `/env/byron-genesis.json`, the
+  ChainDB and its initial chain selection). Every adopted block
   must be in the VolatileDB or the ImmutableDB. The only absence allowed is a
   block the trace shows *leaving* the selected chain (a later event follows an
   older block, so it was cut off) whose slot is below the ImmutableDB tip,
   because those VolatileDB files are garbage-collected, as in Haskell. When a
   run's first event follows a block the trace never carried (a kill after that
   block was stored and before its line), the checker joins the runs through
-  that block's predecessor hash in the copy's VolatileDB; if it cannot join
-  them, the earlier run's blocks stay required. The copy must also open
-  without error, and
-  `praos_state.cache.json` must load. Haskell's `db-analyser` cannot check
-  this database yet, because vibe's ImmutableDB is not in the Haskell layout
-  until the ImmutableDB cutover. `CHECK` replaces the checker (see the script
+  that block's predecessor hash in the copy's VolatileDB, or in its
+  ImmutableDB when the restart already copied the block there and collected
+  its VolatileDB file (`parent_links` in the output counts both); if it
+  cannot join them, the earlier run's blocks stay required. The copy must
+  also open without error, and
+  `praos_state.cache.json` must load. vibe's ImmutableDB is in Haskell's
+  layout, so `db-analyser` could read the same copy, but the checker runs in
+  the vibe image, which has no Haskell binaries. `CHECK` replaces the checker (see the script
   header). It is trusted operator code: it runs after the forge guard with
   full docker access, no guard covers it, and it must touch no container but
   its own.

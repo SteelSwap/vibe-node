@@ -118,7 +118,7 @@ def test_validate_all_truncates_at_a_corrupt_block(
         db.close_db()
     text = caplog.text
     assert f"truncated FsPath(fs_path_to_list=('{EXPECTED_NAME}',))" in text
-    assert f"at offset {EXPECTED[i].offset} (BlockCorruptedErr(hash={new_hash!r}))" in text
+    assert f"at offset {EXPECTED[i].offset} (BlockCorruptedErr {new_hash.hex()})" in text
     # The blocks before the corrupt one, and the corrupt one itself.
     assert f"ValidateAll checked {i + 1} blocks" in text
 

@@ -8,11 +8,12 @@ ingress paths of :mod:`vibe.core.multiplexer.egress` and
 * :class:`MiniProtocolChannel` is ``muxChannel`` (Mux.hs:847-916): ``send``
   appends to the channel's Wanton on the shared egress queue, ``recv`` reads
   the channel's byte-counted ingress queue.
-* :meth:`Multiplexer.run` is ``run`` (Mux.hs:207-330) without the
-  mini-protocol job pool: it runs the muxer and the demuxer, and a mux error
-  from either fails the whole mux (``MuxerException`` / ``DemuxerException``,
-  Mux.hs:631-660): ``run`` raises it after closing every channel and the
-  bearer. The peer closing the connection ends ``run`` normally.
+* :meth:`Multiplexer.run` is ``run`` (Mux.hs:207-330): it runs the muxer
+  and the demuxer, and a mux error from either fails the whole mux
+  (``MuxerException`` / ``DemuxerException``, Mux.hs:631-660), as does a
+  mini-protocol run of its job pool that throws: ``run`` cancels the runs
+  still going, closes every channel and the bearer, and raises it. The peer
+  closing the connection ends ``run`` normally.
 
 Mini-protocols are keyed by ``(MiniProtocolNum, MiniProtocolDir)``, here
 ``(protocol_id, is_initiator)`` in the local direction; the demuxer flips the
@@ -27,11 +28,23 @@ wire direction (Ingress.hs:127-129).
   Any directions are :class:`OnDemandStart`, the monitor's
   ``mcOnDemandAnyProtocols`` (``MonitorCtx``, Mux.hs:472-482).
 
+* :meth:`MiniProtocolChannel.run_mini_protocol` is ``runMiniProtocol``
+  (Mux.hs:1048-1060; ``runMiniProtocolSTM``, :930-1003) with the job it
+  starts, ``miniProtocolJob`` (Mux.hs:321-396), in the mux's job pool (``withJobPool``, Mux.hs:280-290;
+  :class:`~vibe.core.multiplexer.job_pool.JobPool`): the run waits for its
+  start, runs the action, and at a clean end makes the end-of-run checks
+  (``UnexpectedIngress`` for a ``StartEagerly`` direction with bytes left),
+  marks the direction idle and pushes the action's unread bytes back to the
+  ingress queue (``pushBackIngressQueue``, Mux.hs:366-393). A run that
+  throws fails the mux (``MiniProtocolException``, Mux.hs:614-621); when the
+  mux stops or fails, the runs still going are cancelled
+  (``closeJobPool``) and their completions answer ``Shutdown``.
+
 Not ported here (see docs/specs/gaps/networking.md, the M7.7.2 entry): the
-mini-protocol job pool (``withJobPool``, Mux.hs:280-290; the callers still
-run their mini-protocol coroutines as tasks of their own, after awaiting
-:meth:`MiniProtocolChannel.start`), the end-of-run ``UnexpectedIngress``
-check and push-back of trailing bytes (Mux.hs:360-400), and the mux
+wait for the run's egress to drain before it is marked idle
+(``readTVar w >>= check . BL.null``, Mux.hs:386), the monitor ending the mux
+when a run is cancelled from outside it (``CmdMiniProtocolKilled``,
+Mux.hs:397-436; the direction is killed, but the mux runs on), and the mux
 counters.
 """
 
@@ -39,7 +52,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Protocol
+from collections.abc import Awaitable, Callable
+from typing import Any, Protocol
 
 from vibe.core.multiplexer.bearer import BearerClosedError
 from vibe.core.multiplexer.egress import (
@@ -54,7 +68,9 @@ from vibe.core.multiplexer.errors import (
     IngressQueueOverRun,
     MuxClosedError,
     MuxError,
+    MuxShutdown,
     ProtocolAlreadyRunning,
+    UnexpectedIngress,
 )
 from vibe.core.multiplexer.ingress import (
     IngressQueue,
@@ -62,6 +78,7 @@ from vibe.core.multiplexer.ingress import (
     StartMode,
     demuxer,
 )
+from vibe.core.multiplexer.job_pool import JobPool
 from vibe.core.multiplexer.segment import MuxSegment
 
 logger = logging.getLogger(__name__)
@@ -132,6 +149,10 @@ class MiniProtocolChannel:
             private one, which nothing serves.
         on_demand: the mux's :class:`OnDemandStart`. A channel made on its
             own gets a private one, so only its own data starts it.
+        jobs: the mux's :class:`~vibe.core.multiplexer.job_pool.JobPool`,
+            which :meth:`run_mini_protocol` runs in. A channel made on its own
+            gets a private one, which no mux closes and whose failures fail
+            nothing but the run's completion.
     """
 
     __slots__ = (
@@ -145,6 +166,8 @@ class MiniProtocolChannel:
         "_wanton",
         "_closed",
         "_on_demand",
+        "_jobs",
+        "_run_pending",
     )
 
     def __init__(
@@ -156,6 +179,7 @@ class MiniProtocolChannel:
         start_mode: StartMode = StartMode.ON_DEMAND,
         egress_queue: EgressQueue | None = None,
         on_demand: OnDemandStart | None = None,
+        jobs: JobPool | None = None,
     ) -> None:
         self.protocol_id = protocol_id
         self.is_initiator = is_initiator
@@ -168,6 +192,9 @@ class MiniProtocolChannel:
         self._wanton = Wanton()
         self._closed = False
         self._on_demand = on_demand if on_demand is not None else OnDemandStart()
+        self._jobs = jobs if jobs is not None else JobPool()
+        #: A run was asked for and has not ended (its job sets the status).
+        self._run_pending = False
 
     def __repr__(self) -> str:
         d = "initiator" if self.is_initiator else "responder"
@@ -316,6 +343,122 @@ class MiniProtocolChannel:
         """Set ``StatusIdle``, as a mini-protocol's clean exit does (Mux.hs:387)."""
         self.status = MiniProtocolStatus.IDLE
 
+    def run_mini_protocol[A](
+        self, action: Callable[[MiniProtocolChannel], Awaitable[tuple[A, bytes | None]]]
+    ) -> MiniProtocolCompletion[A]:
+        """``runMiniProtocol``: run ``action`` once on this direction, as a job of the mux.
+
+        Haskell: ``runMiniProtocol`` / ``runMiniProtocolSTM`` (Mux.hs:930-1060)
+        and the job the monitor forks for it, ``miniProtocolJob``
+        (Mux.hs:321-396). ``action`` is the mini-protocol: it gets this
+        channel and returns its result and the bytes it read and did not use
+        (the driver's ``Maybe bytes``, as ``runPeerWithLimits`` returns it),
+        or ``None``. The job:
+
+        1. waits for the start by the start mode (:meth:`start`);
+        2. runs ``action``;
+        3. on a clean end, in the order of the job's last transaction
+           (Mux.hs:366-393): a ``StartEagerly`` direction with bytes still
+           in its ingress queue or in the remainder is
+           :class:`~vibe.core.multiplexer.errors.UnexpectedIngress`; the
+           direction goes ``StatusIdle``; the remainder is pushed back to the
+           front of the ingress queue (``pushBackIngressQueue``), so the next
+           run starts on it at once;
+        4. if anything throws, the run's completion holds the exception and
+           the mux fails with it (``MiniProtocolException``, Mux.hs:614-621);
+           a closed channel or bearer is the mux already ending and fails
+           nothing more.
+
+        When the mux stops or fails, the job is cancelled with the rest of
+        the pool (``closeJobPool``) and the completion answers
+        :class:`~vibe.core.multiplexer.errors.MuxShutdown`, also for a job
+        cancelled before it first ran (:meth:`_job_ended`).
+
+        Raises:
+            MuxShutdown: The channel is closed: the mux has stopped or
+                failed (Mux.hs:954-959).
+            ProtocolAlreadyRunning: A run of this direction has not ended,
+                or the direction was killed (Mux.hs:962-965).
+        """
+        if self._closed:
+            raise MuxShutdown(self._jobs.failure)
+        if self._run_pending or self.status is not MiniProtocolStatus.IDLE:
+            raise ProtocolAlreadyRunning(self.protocol_id, self.is_initiator, self.status)
+        completion: MiniProtocolCompletion[A] = MiniProtocolCompletion()
+        d = "initiator" if self.is_initiator else "responder"
+        self._run_pending = True
+        try:
+            job = self._jobs.fork_job(
+                self._mini_protocol_job(action, completion),
+                name=f"prtcl-{self.protocol_id}.{d}",
+            )
+        except BaseException:
+            self._run_pending = False
+            raise
+        job.add_done_callback(lambda _job: self._job_ended(completion))
+        return completion
+
+    def _job_ended(self, completion: MiniProtocolCompletion[Any]) -> None:
+        """The job's task is done: answer ``Shutdown`` if the job never did.
+
+        A task cancelled before its first step never runs the coroutine
+        body, so the job's own handlers in :meth:`_mini_protocol_job` never
+        run either: ``closeJobPool`` cancels a run forked in the same turn
+        the mux stops in this way. Haskell answers the completion from the
+        mux status, not from the job (``completionAction``, Mux.hs:992-1003:
+        ``Shutdown`` once the status is ``Stopping``, ``Stopped`` or
+        ``Failed`` and the completion is empty), and a job cancelled from
+        outside the mux kills its direction first (``handleAsyncException``,
+        Mux.hs:428-436). This callback does both for a job that ended without
+        setting its completion, and frees the direction for the next run.
+        """
+        if not completion.done():
+            if not self._jobs.closing:
+                self.kill()
+            completion.set_exception(MuxShutdown(self._jobs.failure))
+        self._run_pending = False
+
+    async def _mini_protocol_job[A](
+        self,
+        action: Callable[[MiniProtocolChannel], Awaitable[tuple[A, bytes | None]]],
+        completion: MiniProtocolCompletion[A],
+    ) -> None:
+        """``miniProtocolJob``'s ``jobAction`` and its handlers (Mux.hs:358-436)."""
+        try:
+            await self.start()
+            result, remainder = await action(self)
+            self._end_run(remainder)
+        except asyncio.CancelledError:
+            # closeJobPool (the mux stopping or failing), or a cancel from
+            # outside the mux. Haskell's handleAsyncException kills the
+            # direction (StatusKilled, dropIngressQueue, Mux.hs:428-436).
+            if not self._jobs.closing:
+                self.kill()
+            completion.set_exception(MuxShutdown(self._jobs.failure))
+            raise
+        except (MuxClosedError, BearerClosedError) as exc:
+            completion.set_exception(exc)
+        except Exception as exc:
+            completion.set_exception(exc)
+            self._jobs.fail(exc)
+        else:
+            completion.set_result(result)
+        finally:
+            self._run_pending = False
+
+    def _end_run(self, remainder: bytes | None) -> None:
+        """The clean end of a run: the job's last transaction (Mux.hs:366-393).
+
+        Raises:
+            UnexpectedIngress: A ``StartEagerly`` direction ends with bytes in
+                its ingress queue or in ``remainder`` (Mux.hs:374-380).
+        """
+        if self.start_mode is StartMode.EAGERLY and (self.ingress or remainder):
+            raise UnexpectedIngress(self.protocol_id, self.is_initiator)
+        if not self._closed:
+            self.status = MiniProtocolStatus.IDLE
+        self.ingress.push_back(remainder)
+
     def kill(self) -> None:
         """``StatusKilled`` and ``dropIngressQueue`` (Mux.hs:430-433).
 
@@ -340,6 +483,46 @@ class MiniProtocolChannel:
         self.status = MiniProtocolStatus.KILLED
         self.ingress.wake()
         self._wanton.close()
+
+
+class MiniProtocolCompletion[A]:
+    """The completion of one mini-protocol run: ``runMiniProtocol``'s STM action.
+
+    Haskell: the ``STM m (Either SomeException a)`` that ``runMiniProtocol``
+    returns (``completionAction``, Mux.hs:992-1003): the run's result, its
+    exception, or ``Shutdown`` when the mux ended first. :meth:`wait` returns
+    the result or raises the exception; it can be awaited any number of
+    times, and cancelling a waiter does not touch the run.
+    """
+
+    __slots__ = ("_outcome", "_done")
+
+    def __init__(self) -> None:
+        self._outcome: tuple[bool, Any] | None = None
+        self._done = asyncio.Event()
+
+    def done(self) -> bool:
+        """``True`` once the run has completed, failed or been shut down."""
+        return self._outcome is not None
+
+    def set_result(self, result: A) -> None:
+        if self._outcome is None:
+            self._outcome = (True, result)
+            self._done.set()
+
+    def set_exception(self, exc: BaseException) -> None:
+        if self._outcome is None:
+            self._outcome = (False, exc)
+            self._done.set()
+
+    async def wait(self) -> A:
+        """Wait for the run; return its result or raise what ended it."""
+        await self._done.wait()
+        assert self._outcome is not None
+        ok, value = self._outcome
+        if ok:
+            return value  # type: ignore[no-any-return]
+        raise value
 
 
 class Multiplexer:
@@ -374,6 +557,7 @@ class Multiplexer:
         "_closed",
         "_failure",
         "_on_demand",
+        "_jobs",
     )
 
     def __init__(
@@ -401,6 +585,8 @@ class Multiplexer:
         self._failure: BaseException | None = None
         #: The monitor's pending ``StartOnDemandAny`` directions (MonitorCtx).
         self._on_demand = OnDemandStart()
+        #: The mini-protocol runs (``withJobPool``, Mux.hs:280-290).
+        self._jobs = JobPool()
 
     @property
     def is_initiator(self) -> bool:
@@ -429,6 +615,7 @@ class Multiplexer:
             start_mode=start_mode,
             egress_queue=self._egress,
             on_demand=self._on_demand,
+            jobs=self._jobs,
         )
         self._channels[(protocol_id, is_initiator)] = channel
         return channel
@@ -501,12 +688,17 @@ class Multiplexer:
         connection, or a write to a closed bearer, ends ``run`` normally. A
         mux error (``UnknownMiniProtocol``, ``InitiatorOnly``,
         ``UnexpectedIngress``, ``IngressQueueOverRun``, ``SDUDecodeError``)
-        fails the whole mux: every channel and the bearer are closed and the
-        error is raised.
+        fails the whole mux, and so does the exception of a mini-protocol run
+        of the job pool (:meth:`MiniProtocolChannel.run_mini_protocol`;
+        ``MiniProtocolException``, Mux.hs:614-621). Either way the runs still
+        going are cancelled (``closeJobPool`` on leaving ``withJobPool``,
+        Mux.hs:280-290), every channel is closed, and on a failure the bearer
+        is closed and the error raised.
 
         Raises:
             MuxClosedError: If the multiplexer has already been closed.
-            MuxError: The error that failed the mux.
+            Exception: The mux error or mini-protocol exception that failed
+                the mux.
         """
         if self._closed:
             raise MuxClosedError("multiplexer is closed")
@@ -516,10 +708,11 @@ class Multiplexer:
         self._running = True
         self._sender_task = asyncio.create_task(self._sender_loop(), name="mux-sender")
         self._receiver_task = asyncio.create_task(self._receiver_loop(), name="mux-receiver")
+        job_failed = asyncio.create_task(self._jobs.failed(), name="mux-job-failed")
         failure: BaseException | None = None
         try:
             done, pending = await asyncio.wait(
-                [self._sender_task, self._receiver_task],
+                [self._sender_task, self._receiver_task, job_failed],
                 return_when=asyncio.FIRST_COMPLETED,
             )
             for task in pending:
@@ -531,24 +724,38 @@ class Multiplexer:
             for task in done:
                 if task.cancelled():
                     continue
+                if task is job_failed:
+                    failure = task.result()
+                    break
                 exc = task.exception()
                 if exc is not None and not isinstance(exc, MuxClosedError):
                     failure = exc
                     break
         finally:
             self._running = False
-            self._shutdown_channels()
+            if not job_failed.done():
+                job_failed.cancel()
             if failure is not None:
                 self._failure = failure
-                logger.info("mux failed: %s (%s)", failure, type(failure).__name__)
-                await self._bearer.close()
+                # The shutdown cause the cancelled runs' completions carry.
+                self._jobs.fail(failure)
+            try:
+                await self._jobs.close()
+            finally:
+                self._shutdown_channels()
+                if failure is not None:
+                    logger.info("mux failed: %s (%s)", failure, type(failure).__name__)
+                    await self._bearer.close()
         if failure is not None:
             raise failure
 
     async def close(self) -> None:
-        """Shut down the multiplexer: cancel tasks, close channels, close bearer.
+        """Shut down the multiplexer: cancel tasks and runs, close channels, close bearer.
 
-        Haskell: ``Network.Mux.stop`` (Mux.hs:191-197). Safe to call more than once.
+        Haskell: ``Network.Mux.stop`` (Mux.hs:191-197), after which ``run``
+        leaves ``withJobPool`` and the mini-protocol runs still going are
+        cancelled (``closeJobPool``, Mux.hs:280-290), before any channel is
+        closed. Safe to call more than once.
         """
         if self._closed:
             return
@@ -560,8 +767,11 @@ class Multiplexer:
                     await task
                 except asyncio.CancelledError, Exception:
                     pass
-        self._shutdown_channels()
-        await self._bearer.close()
+        try:
+            await self._jobs.close()
+        finally:
+            self._shutdown_channels()
+            await self._bearer.close()
 
     def _shutdown_channels(self) -> None:
         """Close all registered channels."""

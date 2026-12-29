@@ -398,6 +398,14 @@ findings = ["STOR-IV-2", "RUN-4"]
 labels = []
 
 [[module]]
+id = "m7.2.2b"
+slug = "db-analyser-older-chunk-cases"
+session = "S2"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.2.3"
 slug = "imm-append-cache"
 session = "S2"
@@ -1222,6 +1230,14 @@ findings = ["CDB-12", "NET-7", "NET-M3"]
 labels = ["cutover"]
 
 [[module]]
+id = "m7.7.12e"
+slug = "close-at-once-keepalive-done"
+session = "S7"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.7.13"
 slug = "chainsync-client-validation"
 session = "S7"
@@ -1275,6 +1291,14 @@ slug = "local-txmonitor"
 session = "S8a"
 kind = "repair"
 findings = ["N2C-11"]
+labels = []
+
+[[module]]
+id = "m7.8.11b"
+slug = "ltm-acquire-cancel"
+session = "S8a"
+kind = "repair"
+findings = []
 labels = []
 
 [[module]]

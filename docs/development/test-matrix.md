@@ -54,7 +54,9 @@ tested from the bytes alone (`tests/conformance/golden/test_hash_pairs.py`). `pp
 cardano-base VRF and BLS12-381 vectors run the checks of `Test.Crypto.VRF`
 and `Test.Crypto.EllipticCurve`: VRF against `vibe.cardano.crypto`,
 BLS12-381 through the uplc fork's Plutus BLS builtins (pyblst), its one owner
-in 11.2.4.
+in 11.2.4. No 11.2.4 builtin decodes an uncompressed point, so the four
+uncompressed serde cases call the pyblst fork's `BlstP{1,2}Element.deserialize`
+(`blsDeserialize`, BLS12_381/Internal.hs:965-979) directly (M7.5.5b).
 
 <!-- m7:golden-status -->
 

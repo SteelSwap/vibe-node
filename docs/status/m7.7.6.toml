@@ -1,0 +1,26 @@
+module = "m7.7.6"
+vnode = "VNODE-474"
+pr = [259, 272, 309]
+state = "merged"
+closes = ["NET-3", "TXSUB-ACK", "NET-19"]
+summary = "The N2N tx-submission inbound and its codec, in three PRs. M7.7.6a (VNODE-672, PR #259) makes network/txsubmission/codec.py the one port of Protocol.TxSubmission2.Type and .Codec (states, state tokens, byteLimitsTxSubmission2, timeLimitsTxSubmission2, encodeTxSubmission2 with indefinite lists, decodeTxSubmission2 by state token, the prefix check), with the hard-fork GenTxId [era, hash] and GenTx [era, #6.24(tx)] through the NS envelope in cardano_codec.py (interim until M7.1.13): every CardanoNodeToNodeVersion2 GenTxId and GenTx golden decodes and re-encodes byte for byte. network/txsubmission/inbound_v1.py ports txSubmissionInbound V1 (ouroboros-network f4bf3dd0, TxSubmission/Inbound/V1.hs, the 11.2.4 default TxSubmissionLogicV1): the unacknowledged window with maxUnacknowledgedTxIds = 10 (consensus Network/NodeToNode.hs:362-375), at most 3 txids and 2 transactions per request (V1.hs:149-150), acknowledgements carried on every request, blocking only when nothing is outstanding. The old server always sent ack = 0 and asked for 10, so its second request broke Haskell's outbound window and any tx load tore down the connection to a Haskell peer; the inbound now runs against vibe's port of txSubmissionOutbound (M7.7.11a, itself replayed against 643 Haskell-answered cases) and Haskell's prop_txSubmission (AppV1.hs:146-205) in test_txsubmission_inbound.py, which closes NET-3 and TXSUB-ACK. It is live: the responder bundle runs it on every inbound N2N connection (node/miniprotocol_bundle.py), over consensus's mempool reader and writer since M7.8.7c. NET-19: the inbound waits TxSubmissionInitDelay (60 s) after MsgInit (V1.hs:139-143); the n2n-limits recapture on the devnet against 11.2.4 (2026-12-25, PR #272) measured vibe's first MsgRequestTxIds 60.04 s after MsgInit, with its tx-submission messages byte-identical to Haskell's in all three tx-submission cases, and the three NET-19 strict xfails were deleted. PR #309 (M7.1.12c sweep) makes cardano_codec.py's _shelley_tx_id skip the transaction fields as well-formed CBOR, not with decodeTerm's rules, so a transaction whose plutus Data holds a bignum over indefinite byte chunks (preview tx 2977beac..., Babbage slot 7995211) decodes with Haskell's TxId instead of closing the connection (Shelley/Ledger/Mempool.hs:285-290; the 11.2.4 ledger oracle's verdicts and TxIds in test_txsubmission_bignum_data.py). LTX-MISS-2 moved to M7.8.7, whose M7.8.7c wired the mempool writer. NET-18 stays open: the 44- and 84-byte decode failures have the size of a MsgReplyTxIds with one or two Conway GenTxIds, and both shapes now decode (test_net18_44_and_84_byte_reply_tx_ids_decode), but the devnet packet capture that would confirm the cause has not run. Not verified. Pending: the NET-18 capture; scenario s6 of the M7.0.12b battery (tx-submission both ways, with M7.7.11) once M7.8.9 lets the mempool admit transactions; the responder on duplex outbound connections and the configured TxSubmissionInitDelay threaded through (M7.7.12c); and the full GenTx decode at the codec, so a transaction Haskell's ledger decoder refuses closes the connection as in Haskell (M7.1.13)."
+
+[[evidence]]
+label = "n2n-limits devnet recapture against 11.2.4 (2026-12-25): vibe's first MsgRequestTxIds 60.04 s after MsgInit, tx-submission messages byte-identical to Haskell's (NET-19)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/network/n2n_limits"
+
+[[evidence]]
+label = "replay of the recapture: Haskell's and vibe's TxSubmissionInitDelay and close behaviour per case"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_n2n_limits_differential.py"
+
+[[evidence]]
+label = "Inbound V1 against the port of Haskell's txSubmissionOutbound, prop_txSubmission and the V1 scenarios (NET-3, TXSUB-ACK)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/test_txsubmission_inbound.py"
+
+[[evidence]]
+label = "TxSubmission2 codec: consensus GenTxId/GenTx goldens, the decode table, encodeTxSubmission2 bytes, the 44- and 84-byte NET-18 shapes"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/test_txsubmission.py"
+
+[[evidence]]
+label = "chunked-bignum transactions through the codec, with the 11.2.4 ledger oracle's verdicts and TxIds (PR #309)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/test_txsubmission_bignum_data.py"

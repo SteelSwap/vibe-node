@@ -114,7 +114,7 @@ COMMAND_TIMEOUT = 180.0
 #: cardano-cli has exited. The 11.2.4 node closes a version-query connection at
 #: once (measured in ``n2c_cli.jsonl``, ``ping-query``; the gap entry in
 #: docs/specs/gaps/miniprotocols_n2c.md); the bound is for a server that holds
-#: it, as vibe's listener does for ``handshake_QUERY_SHUTDOWN_DELAY`` (20 s,
+#: it, as vibe's listener did before M7.8.1d (``handshake_QUERY_SHUTDOWN_DELAY``, 20 s,
 #: ouroboros-network framework/lib/Ouroboros/Network/Protocol/Handshake.hs:279-283).
 DRAIN_TIMEOUT = 30.0
 

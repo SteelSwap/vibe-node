@@ -124,6 +124,30 @@ class IngressQueue:
             self._ready.clear()
         return payload
 
+    def push_back(self, trailing: bytes | None) -> None:
+        """``pushBackIngressQueue`` (Types.hs:400-405): unread bytes go back to the front.
+
+        Haskell's ``recv`` takes the whole queue, so everything a finished run
+        took and did not use is in its remainder, which the mini-protocol job
+        pushes back (Mux.hs:390-393): ``iqLength`` grows by the bytes, with no
+        SDU header, and they come out before anything queued since. Here a
+        run's unused bytes are the driver's ``trailing`` and the staged
+        payloads it did not read, so both go back, in that order, in front of
+        the queue and into ``length``. The next :meth:`take` takes them out of
+        the count with the rest of the queue, as ``takeIngressQueue`` does.
+        ``received`` is unchanged: these bytes were counted when they arrived.
+        """
+        back: list[bytes] = []
+        if trailing:
+            back.append(bytes(trailing))
+        back.extend(self._staged)
+        self._staged.clear()
+        if not back:
+            return
+        self.length += sum(len(b) for b in back)
+        self._queued.extendleft(reversed(back))
+        self._ready.set()
+
     def drop(self) -> None:
         """``dropIngressQueue`` (Types.hs:390-396): empty it, keep ``received``."""
         self._queued.clear()
