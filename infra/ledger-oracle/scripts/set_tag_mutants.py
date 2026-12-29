@@ -86,7 +86,7 @@ def collect(out: Path, image_id: str) -> None:
         "chain": str(CHAIN.relative_to(REPO)),
         "snapshot": SNAPSHOT.name,
         "command": "db-analyser --db CASE --config env/configuration.yaml --in-mem "
-        f"--verbose --analyse-from {SLOT} --count-blocks",
+        f"--verbose --analyse-from {SLOT} --trace-ledger --num-blocks-to-process 1",
         "cases": rows,
     }
     (out / "results.json").write_text(json.dumps(meta, indent=1) + "\n")

@@ -13,10 +13,12 @@
 # each offset where it occurs retagged 259. Each case then runs
 #
 #   db-analyser --db CASE --config configuration.yaml --in-mem --verbose \
-#       --analyse-from 1462 --count-blocks
+#       --analyse-from 1462 --trace-ledger --num-blocks-to-process 1
 #
-# in the pinned haskell-oracle image (no network). --verbose traces the
-# LedgerDB's snapshot read, so a refused snapshot shows Haskell's reason. Each
+# in the pinned haskell-oracle image (no network). --trace-ledger starts from a
+# ledger state, so the LedgerDB is opened from the snapshot (a --count-blocks run
+# never reads it), and --verbose traces that read: a refused snapshot shows
+# Haskell's InvalidSnapshot reason. Each
 # case's output and exit code go to $DEVNET_LOG_DIR/$PROJECT-set-tag-mutants/,
 # with results.json (every case's offset, exit code and output lines, and the
 # image ID), which tests/conformance/vectors/ledger/set-tag-mutants freezes.
@@ -43,7 +45,7 @@ for case_dir in "$WORK"/cases/*/; do
     docker run --rm --network none --user "$(id -u):$(id -g)" \
         -v "$WORK:/work" --entrypoint db-analyser "$IMAGE" \
         --db "/work/cases/$name" --config /work/env/configuration.yaml \
-        --in-mem --verbose --analyse-from 1462 --count-blocks \
+        --in-mem --verbose --analyse-from 1462 --trace-ledger --num-blocks-to-process 1 \
         > "$OUT/$name.txt" 2>&1
     echo "$?" > "$OUT/$name.rc"
     set -e
