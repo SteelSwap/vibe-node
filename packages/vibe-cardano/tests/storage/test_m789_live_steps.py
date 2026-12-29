@@ -383,6 +383,34 @@ def test_monitor_speaks_local_tx_monitor() -> None:
     assert got[-2:] == [(9, b"\x81\x03"), (9, b"\x81\x00")]
 
 
+def test_submit_reports_a_close_during_the_handshake() -> None:
+    """A node that closes before answering the handshake is a transport failure
+    (``error``, no answer), not a ``Closed`` escaping ``submit`` and ending the
+    step with no ``SUBMIT-SUMMARY``: on the Haskell side that case is void.
+    """
+    short = tempfile.mkdtemp(prefix="m789", dir="/tmp")  # AF_UNIX paths are short
+    path = os.path.join(short, "s")
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(path)
+    srv.listen(1)
+
+    def serve() -> None:
+        conn, _ = srv.accept()
+        with conn:
+            conn.recv(65536)  # MsgProposeVersions, then close with no reply
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    try:
+        out = stv.submit(path, 42, b"\x84\x80\x80\xf5\xf6")
+    finally:
+        t.join(timeout=5)
+        srv.close()
+        shutil.rmtree(short, ignore_errors=True)
+    assert out["outcome"] == "error" and out["error"].startswith("Closed")
+    assert not stv.answered(out)
+
+
 def test_monitor_reports_a_missing_socket(tmp_path) -> None:
     assert "error" in stv.monitor(str(tmp_path / "none.socket"), 42)
 
