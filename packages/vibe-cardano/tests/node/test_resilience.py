@@ -34,8 +34,6 @@ def _make_config() -> NodeConfig:
     """Minimal NodeConfig for PeerManager tests."""
     return NodeConfig(
         network_magic=2,  # preview
-        slot_length=1.0,
-        epoch_length=432000,
         security_param=2160,
         active_slot_coeff=0.05,
         system_start=datetime(2022, 11, 1, tzinfo=UTC),

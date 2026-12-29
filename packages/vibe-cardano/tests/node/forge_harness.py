@@ -38,7 +38,7 @@ from typing import Any
 
 import pytest
 
-from vibe.cardano.consensus import slot_arithmetic
+from vibe.cardano.consensus.blockchain_time import CURRENT_SLOT_UNKNOWN, CurrentSlot
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.consensus.hardfork.cardano.node import protocol_info_cardano
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
@@ -56,7 +56,6 @@ from vibe.cardano.consensus.protocol.praos import (
     PraosState,
     TickedPraosState,
 )
-from vibe.cardano.consensus.slot_arithmetic import SlotConfig
 from vibe.cardano.forge.trace import TraceLedgerView
 from vibe.cardano.ledger.core.base_types import (
     NEUTRAL_NONCE,
@@ -162,36 +161,68 @@ def ticked_conway(view: PraosLedgerView, epoch_nonce: Nonce) -> TickedHardForkCh
 
 
 class SlotTicks:
-    """The forge loop's clock, which the test moves on one slot at a time.
+    """The forge loop's ``BlockchainTime``, which the test moves on one slot at a time.
 
-    The loop reads the current slot with ``wall_clock_to_slot`` (:func:`run_loop`
-    makes that read ``slot``) and waits for the next slot on its
-    ``block_received_event``, which is this object: ``wait`` returns only when
-    the test ticks. So the loop decides every ticked slot exactly once, on the
-    chain as it is in that slot, however late its thread runs: the shape of
-    Haskell's forge loop, ``forkBlockForging``, which runs ``forge`` once per change of
-    ``knownSlotWatcher`` (NodeKernel.hs:545-560, BlockchainTime/API.hs:57-70).
+    The slot is a ``TVar``, as ``hardForkBlockchainTime``'s ``slotVar``
+    (HardFork.hs:81-92): it starts ``CurrentSlotUnknown`` and each
+    :meth:`tick` publishes the next slot, ``start + 1`` first. The loop reads
+    it in its ``knownSlotWatcher`` transaction (:meth:`get_current_slot`
+    with a ``tx``) and blocks until it changes, so it decides every ticked
+    slot exactly once, on the chain as it is in that slot, however late its
+    thread runs: Haskell's ``forkBlockForging``, which runs ``forge`` once per
+    change of ``knownSlotWatcher`` (NodeKernel.hs:545-560,
+    BlockchainTime/API.hs:57-77).
+
+    The loop has decided the published slot when its reader comes back to
+    it (a second read of the same slot, before it ``retry`` s) or reads an
+    unknown slot. The object is also the loop's ``block_received_event``: the
+    FORGE-6 gate 1 waits on it, and that wait returns at the next tick.
+    ``slot`` is the slot the fake ChainDB's tip trails.
     """
 
     def __init__(self, slot: int) -> None:
+        from vibe.core.stm import TVar
+
         self.slot = slot
+        self.slot_var = TVar(CURRENT_SLOT_UNKNOWN)
+        self._published: CurrentSlot = CURRENT_SLOT_UNKNOWN
         self._cond = threading.Condition()
-        self._waiting = False
-        self._ticked = False
+        self._reads = 0
+        self._idle = False
+        self._gen = 0
         self._released = False
         self._exited = False
 
+    # BlockchainTime ------------------------------------------------------
+
+    def get_current_slot(self, tx: Any = None) -> CurrentSlot:
+        if tx is None:
+            from vibe.core.stm import atomically
+
+            return atomically(lambda t: t.read(self.slot_var))  # type: ignore[no-any-return]
+        v = tx.read(self.slot_var)
+        with self._cond:
+            if v is self._published or v == self._published:
+                self._reads += 1
+                if v is CURRENT_SLOT_UNKNOWN or self._reads >= 2:
+                    self._idle = True
+                    self._cond.notify_all()
+        return v  # type: ignore[no-any-return]
+
+    # block_received_event (FORGE-6 gate 1) ---------------------------------
+
     def wait(self, timeout: float | None = None) -> bool:
         with self._cond:
-            self._waiting = True
+            self._idle = True
             self._cond.notify_all()
-            self._cond.wait_for(lambda: self._ticked or self._released)
-            self._ticked = False
-            self._waiting = False
+            gen = self._gen
+            self._cond.wait_for(lambda: self._gen != gen or self._released)
         return True
 
     def clear(self) -> None:
         return None
+
+    # The test's side -------------------------------------------------------
 
     def exited(self) -> None:
         with self._cond:
@@ -204,26 +235,40 @@ class SlotTicks:
         The 60 s bound only catches a hung loop; nothing is decided by it.
         """
         with self._cond:
-            done = self._cond.wait_for(
-                lambda: (self._waiting and not self._ticked) or self._exited, timeout=60
-            )
+            done = self._cond.wait_for(lambda: self._idle or self._exited, timeout=60)
             assert done, "the forge loop never came back to wait for the next slot"
             return not self._exited
 
-    def tick(self) -> bool:
-        """Move the clock to the next slot once the loop has decided this one."""
+    def publish(self, slot: CurrentSlot) -> None:
+        """Publish ``slot`` as the current slot (a commit wakes the loop's ``retry``)."""
+        from vibe.core.stm import atomically
+
+        with self._cond:
+            if isinstance(slot, int):
+                self.slot = slot
+            self._published = slot
+            self._idle = False
+            self._reads = 0
+            self._gen += 1
+            # Under the condition, so that a read of the old value is never
+            # counted for the new one.
+            atomically(lambda tx: tx.write(self.slot_var, slot))
+            self._cond.notify_all()
+
+    def tick(self, by: int = 1) -> bool:
+        """Move the clock ``by`` slots once the loop has decided this one."""
         if not self.await_decided():
             return False
-        with self._cond:
-            self.slot += 1
-            self._ticked = True
-            self._cond.notify_all()
+        self.publish(self.slot + by)
         return True
 
     def release(self) -> None:
+        from vibe.core.stm import wake_retrying
+
         with self._cond:
             self._released = True
             self._cond.notify_all()
+        wake_retrying()
 
 
 # ---------------------------------------------------------------------------
@@ -359,15 +404,13 @@ def loop_config(
 ) -> NodeConfig:
     """A block producer's ``NodeConfig`` for the forge loop over :class:`FakeChainDb`.
 
-    0.05 s slots, epochs of 10 000 slots, ``k = 1``; the devnet
+    A system start ``start_slot`` 0.05 s slots ago, ``k = 1``; the devnet
     ``CardanoProtocolParams`` (the forge's block config) and a ``pInfoConfig``
     whose consensus config is :func:`hard_fork_consensus_config`.
     """
     fields: dict[str, Any] = {
         "network_magic": DEVNET_MAGIC,
         "pool_keys": keys,
-        "slot_length": 0.05,
-        "epoch_length": 10_000,
         "security_param": 1,
         "active_slot_coeff": f,
         "system_start": datetime.now(UTC) - timedelta(seconds=start_slot * 0.05),
@@ -394,11 +437,17 @@ def run_loop(
     config_changes: dict[str, Any] | None = None,
     chain_db: Callable[[Callable[[], int]], FakeChainDb] | None = None,
     peer_tip_block_no: int | None = None,
+    epoch_length: int = 10_000,
+    drive: Callable[[SlotTicks, LoopRun], bool] | None = None,
 ) -> LoopRun:
     """Run the real forge loop through ``slots`` ticked slots over a :class:`FakeChainDb`.
 
     ``view(pool_id, slot)`` is the slot's ledger view (``None``: no ledger view,
-    ``TraceNoLedgerView``); default our pool alone at sigma 1. An exception the
+    ``TraceNoLedgerView``); default our pool alone at sigma 1. The FORGE-6
+    gates 3 and 4 see single-era epochs of ``epoch_length`` slots (the
+    fake has no ledger state for ``tip_and_slot_epochs``). ``drive(ticks,
+    run)`` replaces the default ``slots`` ticks (it returns ``False`` when the
+    loop ended). An exception the
     loop raises ends the run early and is kept in ``raised``; a loop that ends
     without one before shutdown fails the run.
     """
@@ -413,8 +462,6 @@ def run_loop(
     pool_id = hashlib.blake2b(keys.cold_vk, digest_size=28).digest()
     run = LoopRun(cdb, keys, pool_id)
     config = loop_config(keys, f=f, start_slot=start_slot, **(config_changes or {}))
-    start = config.system_start
-    sc = SlotConfig(system_start=start, slot_length=0.05, epoch_length=config.epoch_length)
 
     def _view(trace: Any, _cfg: Any, slot: int, _unticked: Any) -> Any:
         v = view(pool_id, slot) if view is not None else sole_pool_view(pool_id)
@@ -442,7 +489,7 @@ def run_loop(
         try:
             forge_loop_mod.forge_loop(
                 config,
-                sc,
+                ticks,
                 shutdown,
                 ticks,
                 chain_db=cdb,
@@ -456,14 +503,21 @@ def run_loop(
             ticks.exited()
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(slot_arithmetic, "wall_clock_to_slot", lambda _t, _sc: ticks.slot)
+        mp.setattr(
+            forge_loop_mod,
+            "tip_and_slot_epochs",
+            lambda _cfg, _cdb, tip, slot: (tip // epoch_length, slot // epoch_length),
+        )
         mp.setattr(forge_loop_mod, "get_ledger_view", _view)
         mp.setattr(forge_loop_mod, "get_ticked_chain_dep_state", _tick)
         mp.setattr(trace_mod, "trace_forge_event", _trace)
         t = threading.Thread(target=_forge_thread, daemon=True)
         t.start()
         try:
-            ended = not all(ticks.tick() for _ in range(slots)) or not ticks.await_decided()
+            driven = (
+                drive(ticks, run) if drive is not None else all(ticks.tick() for _ in range(slots))
+            )
+            ended = not driven or not ticks.await_decided()
         finally:
             shutdown.set()
             ticks.release()
@@ -496,7 +550,6 @@ def devnet_config(db: Path, **changes: Any) -> NodeConfig:
         db_path=db,
         cardano_protocol_params=params,
         protocol_info=pinfo,
-        epoch_length=500,
         security_param=5,
         active_slot_coeff=0.05,
         **changes,
