@@ -31,6 +31,35 @@ patch that output (rework plan §2.4, decision D1):
 
 All three profiles rewrite the topologies from cardano-testnet's 127.0.0.1
 ports to the compose service names, and restrict key file permissions.
+
+Two KES knobs (M7.3.10, for the CPH-14/FORGE-5 devnet run) set the Shelley
+genesis ``slotsPerKESPeriod`` and ``maxKESEvolutions`` on any profile.
+cardano-testnet 11.2.4 has no create-env flag for either (its genesis options
+are the network magic, epoch length, slot length and active slot coefficient,
+Parsers/Cardano.hs:319-350; ``defaultShelleyGenesis`` keeps
+``shelleyGenesisDefaults`` for the rest, Testnet/Defaults.hs:410-441: 129600 and 60
+in the 11.2.4 output of tests/conformance/vectors/ledger/devnet-conway/env), so they are patched into the generated genesis
+like the profiles' ``protocolVersion``, and the configuration's
+``ShelleyGenesisHash`` is recomputed. They are the ``ShelleyGenesis`` fields
+``sgSlotsPerKESPeriod``/``sgMaxKESEvolutions``, read from these JSON keys by
+``instance FromJSON ShelleyGenesis`` (cardano-ledger
+eras/shelley/impl/src/Cardano/Ledger/Shelley/Genesis.hs:494-505). The guards
+are the ones the Haskell node would hit later:
+
+* ``maxKESEvolutions`` above the 64 periods of ``Sum6KES`` fails the node's
+  start-up ``validateGenesis`` (cardano-node Cardano/Node/Protocol/Shelley.hs:
+  151-155, calling the ledger's ``validateGenesis``, Genesis.hs:718-756, with
+  the ``describeValidationErr`` text of Genesis.hs:696-703; ``TotalPeriodsKES``
+  doubles per ``SumKES`` level from 1 for ``SingleKES``, cardano-base
+  cardano-crypto-class KES/Sum.hs:198 and KES/Single.hs:102);
+* ``slotsPerKESPeriod`` 0 makes every header validation call ``error``
+  (``doValidateKESSignature``, ouroboros-consensus-protocol
+  Ouroboros/Consensus/Protocol/Praos.hs:626-662), so it is refused here.
+
+The opcerts cardano-testnet issues start at KES period 0 whatever the period
+length (measured: the opcerts of the devnet fixture
+tests/conformance/vectors/block/devnet-resign-chain/keys encode KES period 0),
+so nothing else in the environment depends on the two knobs.
 """
 
 from __future__ import annotations
@@ -54,6 +83,13 @@ EXPECTED_HEADER_PV = {
     "conway-experimental": [12, 0],
     "testnet-default": [12, 0],
 }
+
+
+# ``totalPeriodsKES (Proxy @(Sum6KES Ed25519DSIGN Blake2b_256))``: 2^6 periods,
+# the bound of the ledger's ``checkKesEvolutions`` (Genesis.hs:752-756).
+SUM6KES_TOTAL_PERIODS = 2**6
+# Both knobs are Word64 fields of ShelleyGenesis (Genesis.hs:306-315).
+WORD64_MAX = 2**64 - 1
 
 
 def blake2b_256(path: Path) -> str:
@@ -110,6 +146,54 @@ def apply_profile(out: Path, profile: str) -> None:
     cfg_path.write_text(json.dumps(cfg, indent=4) + "\n")
 
 
+def slots_per_kes_period(text: str) -> int:
+    """``--slots-per-kes-period``: a Word64 above 0 (doValidateKESSignature, Praos.hs:626-662)."""
+    value = int(text)
+    if value > WORD64_MAX:
+        raise argparse.ArgumentTypeError(f"{value}: slotsPerKESPeriod is a Word64")
+    if value <= 0:
+        raise argparse.ArgumentTypeError(
+            f"{value}: slotsPerKESPeriod must be positive "
+            "(kesPeriod: slots per KES period was set to zero)"
+        )
+    return value
+
+
+def max_kes_evolutions(text: str) -> int:
+    """``--max-kes-evolutions``: a Word64 the node's validateGenesis accepts."""
+    value = int(text)
+    if not 0 <= value <= WORD64_MAX:
+        raise argparse.ArgumentTypeError(f"{value}: maxKESEvolutions is a Word64")
+    if value > SUM6KES_TOTAL_PERIODS:
+        # describeValidationErr (MaxKESEvolutionsUnsupported ...), Genesis.hs:696-703.
+        raise argparse.ArgumentTypeError(
+            "You have specified a 'maxKESEvolutions' higher than that supported by "
+            f"the underlying algorithm. You requested {value} but the algorithm "
+            f"supports a maximum of {SUM6KES_TOTAL_PERIODS}"
+        )
+    return value
+
+
+def apply_kes_knobs(out: Path, slots_per_period: int | None, max_evolutions: int | None) -> None:
+    """Set the genesis ``slotsPerKESPeriod``/``maxKESEvolutions`` and rehash it.
+
+    Leaves the files untouched when neither knob is given, so the default
+    environment stays byte for byte what the profile wrote.
+    """
+    knobs = {"slotsPerKESPeriod": slots_per_period, "maxKESEvolutions": max_evolutions}
+    knobs = {k: v for k, v in knobs.items() if v is not None}
+    if not knobs:
+        return
+    sg_path = out / "shelley-genesis.json"
+    sg = json.loads(sg_path.read_text())
+    sg.update(knobs)
+    sg_path.write_text(json.dumps(sg, indent=4) + "\n")
+    cfg_path = out / "configuration.yaml"  # JSON content, v2 schema
+    cfg = json.loads(cfg_path.read_text())
+    cfg["Configuration"]["Protocol"]["ShelleyGenesisHash"] = blake2b_256(sg_path)
+    cfg_path.write_text(json.dumps(cfg, indent=4) + "\n")
+
+
 def rewrite_topologies(out: Path) -> None:
     """Point each node's local roots at the other pools' compose services."""
     for i, _service in SERVICES.items():
@@ -141,6 +225,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--slot-length", type=float)
     p.add_argument("--active-slots-coeff", type=float)
     p.add_argument("--num-dreps", type=int)
+    p.add_argument("--slots-per-kes-period", type=slots_per_kes_period)
+    p.add_argument("--max-kes-evolutions", type=max_kes_evolutions)
     args = p.parse_args(argv)
 
     out: Path = args.out
@@ -152,6 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     shutil.rmtree(staging, ignore_errors=True)
     create_env(staging, args)
     apply_profile(staging, args.profile)
+    apply_kes_knobs(staging, args.slots_per_kes_period, args.max_kes_evolutions)
     rewrite_topologies(staging)
     restrict_keys(staging)
     for item in staging.iterdir():
@@ -167,6 +254,8 @@ def main(argv: list[str] | None = None) -> int:
         "active_slots_coeff": sg["activeSlotsCoeff"],
         "system_start": sg["systemStart"],
         "security_param": sg["securityParam"],
+        "slots_per_kes_period": sg["slotsPerKESPeriod"],
+        "max_kes_evolutions": sg["maxKESEvolutions"],
         "genesis_protocol_version": sg["protocolParams"]["protocolVersion"],
         "expected_header_protocol_version": EXPECTED_HEADER_PV[args.profile],
     }

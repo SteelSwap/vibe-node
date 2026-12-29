@@ -99,6 +99,30 @@ The header protocol version comes from the node, not the genesis.
 Every profile rewrites the topologies so that each node's local roots are the
 other two compose services on port 3001.
 
+### KES knobs
+
+`--slots-per-kes-period N` and `--max-kes-evolutions N` (through
+`DEVNET_INIT_ARGS`, on any profile) set the Shelley genesis
+`slotsPerKESPeriod` and `maxKESEvolutions`, which create-env leaves at 129600
+and 60. cardano-testnet 11.2.4 has no create-env flag for either, so
+`init_env.py` patches them into the generated genesis and recomputes
+`ShelleyGenesisHash`, as the profiles do for `protocolVersion`. A short period
+and few evolutions let a run reach the end of a key's life (the KES-period run
+of CPH-14 and FORGE-5):
+
+```bash
+DEVNET_INIT_ARGS='--slots-per-kes-period 20 --max-kes-evolutions 4' \
+    docker compose -f infra/devnet/docker-compose.yml -p vibe-devnet up -d
+```
+
+Values the Haskell node refuses are refused before create-env runs: a
+`maxKESEvolutions` above 64 (the node's start-up `validateGenesis`, with its
+`describeValidationErr` text; `Sum6KES` has 64 periods) and a
+`slotsPerKESPeriod` of 0 (header validation calls `error` on it). `devnet.json`
+records the values the genesis carries as `slots_per_kes_period` and
+`max_kes_evolutions`, the battery runner's `requires` key names. The opcerts
+create-env issues start at KES period 0 whatever the period length.
+
 ## Project runs: `devnet-run` and the devnet lock
 
 Inside the project, every devnet runs on one shared devnet host through
