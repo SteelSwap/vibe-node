@@ -2,6 +2,9 @@
 # "Battery runner"). Two Haskell nodes only; every outcome is deliberate:
 #   chain-at-20       pass   both Haskell nodes agree on a tip at block >= 20
 #   tip-node-1/2      pass   one concurrent group of two read-only tip queries
+#   start-tipmon      pass   a passive step that brings up tipmon (starts = ["tipmon"]) ...
+#   tip-beside-start  pass   ... beside a read-only tip query in the same group
+#   restart-tipmon    void   starts tipmon again while it runs: refused, not run
 #   wants-f-one       void   requires f = 1 on an f = 0.05 network: refused, not run
 #   deliberate-fail   fail   recorded, and the battery goes on
 #   fresh-node-2      pass   wipes node2 (haskell-node-2 removed first), starts it empty
@@ -45,6 +48,38 @@ kind = "read-only"
 group = "tips"
 timeout_s = 120
 needs_services = ["haskell-node-2"]
+
+# Interface v1.1 `starts`: a passive step may bring up a service on its first
+# start, beside the other steps of its group; the restart check ignores that
+# service for the group's window. tipmon (the monitor profile, the devnet-init
+# image: nothing to build) follows both Haskell nodes until stopped.
+[[step]]
+name = "start-tipmon"
+run = "infra/devnet/scripts/battery_steps/start_service.sh"
+args = ["tipmon"]
+kind = "passive"
+group = "starts"
+timeout_s = 120
+starts = ["tipmon"]
+env = { COMPOSE_PROFILES = "monitor", TIPMON_NODES = "haskell-node-1=haskell:n2n:tipmon-haskell-node-1:3001,haskell-node-2=haskell:n2n:tipmon-haskell-node-2:3001" }
+
+[[step]]
+name = "tip-beside-start"
+run = "infra/devnet/scripts/battery_steps/tip.sh"
+args = ["haskell-node-1"]
+kind = "read-only"
+group = "starts"
+timeout_s = 120
+needs_services = ["haskell-node-1"]
+
+[[step]]
+name = "restart-tipmon"
+run = "infra/devnet/scripts/battery_steps/start_service.sh"
+args = ["tipmon"]
+kind = "state-changing"
+timeout_s = 120
+starts = ["tipmon"]
+env = { COMPOSE_PROFILES = "monitor" }
 
 [[step]]
 name = "wants-f-one"
