@@ -8,6 +8,10 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-29 — Keep-alive's `MsgDone` was sent; the test's peer was cancelled before it read it](2026-12-29-m7-7-12e-close-at-once-keepalive-done.md)** (M7.7.12e)
+    - A once-a-day CI flake of `test_close_at_once_tears_the_connection_down`: all three apps `AsyncCancelled`, no `KeepAliveDone` at the peer
+    - Haskell queues `MsgDone` before keep-alive's `unregister` can kill the mux, and the mux drains its egress up to 2 s; vibe's muxer writes it before the runner's close, as the event trace shows
+    - The harness cancelled the peer's thread as the node's connection ended; it now lets the peer read the close and end by itself (forced interleaving: 5 of 5 failures before, 10 of 10 passes after)
 - **[2026-12-28 — The whole UTxO, a chunk at a time, off the event loop](2026-12-28-m7-8-13c-lsq-traverse-worker.md)** (M7.8.13c, VNODE-556)
     - `GetUTxOWhole`, `GetUTxOByAddress` and `GetCBOR` of either: Haskell's range-read loop through the forker, `anachrony` for an earlier era
     - Answered in a worker thread of the run's registry; the worker ends before the forker closes when the connection drops

@@ -1561,8 +1561,14 @@ Tests:
   the close alone, keep-alive's unregister kills a fetch client still
   registered, the mux's teardown follows, and keep-alive may be cancelled
   before its return is recorded, in Haskell too (`miniProtocolKilled`'s
-  `cancelGroup`, `Network/Mux.hs:547-575`); the test accepts that only
-  after the fetch client's end.
+  `cancelGroup`, `network-mux/src/Network/Mux.hs:547-579`); the test accepts that only
+  after the fetch client's end. `MsgDone` reaches the peer in every
+  branch: keep-alive's `send` has queued it before its `unregister` can
+  start the kill, and the kill leaves the muxer to drain the egress queue
+  (up to 2 s, `Mux.hs:547-556`). Once the runner returns, the harness waits
+  for the peer's side to read the close and end by itself, as a remote node
+  reads every byte ahead of the close; it used to cancel it, which lost an
+  already written `MsgDone` on a loaded CI runner (M7.7.12e).
 - `packages/vibe-cardano/tests/node/test_n2n_connection.py`: the runner's
   outcomes (contexts and channels, deactivate, close, an exception, the
   teardown's order (every app still running cancelled, oldest first,

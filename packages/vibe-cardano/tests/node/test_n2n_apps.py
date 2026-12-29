@@ -482,11 +482,28 @@ def test_close_at_once_tears_the_connection_down(
     apps end without a poll. Keep-alive sends ``MsgDone`` and returns. If its ``unregister``
     finds the fetch client still registered it throws ``AsyncCancelled`` to it (R:43-96); an
     app killed by an asynchronous exception shuts the mux down (``miniProtocolKilled``,
-    network-mux ``Network/Mux.hs:547-575``), which cancels chain-sync, still waiting for the
+    ``network-mux/src/Network/Mux.hs:547-579``), which cancels chain-sync, still waiting for the
     server, and keep-alive too if its return is not recorded yet: its release waits for the
     fetch client to go (R:67-96), then races the mux's ``cancelGroup``, in Haskell as here.
     Otherwise the fetch client returns after ``MsgClientDone``, chain-sync ends at its next
     message, and keep-alive's return is recorded.
+
+    The peer reads ``MsgDone`` in every branch, so the test requires it in each. Keep-alive
+    reads ``Terminate`` in ``decisionSTM`` after its pong and answers ``SendMsgDone``
+    (``keepAliveClient``, ouroboros-network
+    ``ouroboros-network/lib/Ouroboros/Network/KeepAlive.hs:42-103``); the driver's ``send``
+    has queued the bytes for the muxer when it returns (``muxChannel``,
+    ``network-mux/src/Network/Mux.hs:850-900``), and only then does the client return and
+    its ``unregister`` throw the ``AsyncCancelled`` that can kill the mux. The kill's
+    ``cancelGroup`` stops the mini-protocol threads, not the muxer, which runs until the
+    egress queue is empty, for up to 2 s (``miniProtocolKilled``,
+    ``network-mux/src/Network/Mux.hs:547-556``). vibe's muxer writes the queued ``MsgDone``
+    on its loop's next turn, before the runner's later close (``_close_mux``) runs there. A
+    branch in which the peer never reads ``MsgDone`` is one Haskell's ordering rules out.
+    Its one CI failure (2026-12-29: all three apps ``AsyncCancelled``, no ``KeepAliveDone``)
+    was the harness: the peer's thread was cancelled when the node's connection ended,
+    before it handled the ``MsgDone`` already written to it (``H.Peer.overview``,
+    M7.7.12e).
     """
     _no_poll(monkeypatch)
     node = H.Node(registry)
