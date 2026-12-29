@@ -569,7 +569,7 @@ _RETURN_DELAYS = [
 
 @pytest.mark.parametrize(("result", "delay"), _RETURN_DELAYS)
 def test_node_to_node_return_policy_is_haskells_return_policy(result: Any, delay: float) -> None:
-    """One returned app: ``epReturnDelay`` of its value (ExitPolicy.hs:24-37)."""
+    """One returned app: ``returnPolicy`` of its value (ExitPolicy.hs:24-37)."""
     assert node_to_node_return_policy({"ChainSyncClient": MiniProtocolOutcome(result)}) == delay
 
 
@@ -598,8 +598,9 @@ def test_a_warm_connection_is_repromoted_after_the_return_policy_delay(
 ) -> None:
     """Hot apps returned: ``PeerWarm``, the policy's delay armed for the outcomes so far, then
     ``activatePeerConnection`` (PSA:952-979) by the runner itself: the hot apps run again
-    and the status is ``PeerHot`` (the governor's re-promotion of a warm local root,
-    ``Governor/Monitor.hs:114-190``). The delay here is Haskell's, scaled by 1/1000.
+    and the status is ``PeerHot``. That is the governor's re-promotion of a warm local
+    root, by its ``connections`` monitor (``Governor/Monitor.hs:114-190``). The delay here
+    is Haskell's, scaled by 1/1000.
     """
     runs: list[float] = []
     seen: list[dict[str, Any]] = []

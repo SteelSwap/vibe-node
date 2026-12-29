@@ -197,7 +197,7 @@ def mk_initiator_context(
 
 
 #: The initiators this runner starts, by temperature: ``(label, mini-protocol
-#: number, app)`` (``nodeToNodeProtocols``, NodeToNode.hs:259-334, less
+#: number, app)`` (``nodeToNodeProtocols``, ``Cardano/Network/NodeToNode.hs:259-334``, less
 #: tx-submission and peer sharing; see the module docstring).
 INITIATOR_PROTOCOLS: dict[ProtocolTemperature, tuple[tuple[str, int, str], ...]] = {
     ProtocolTemperature.ESTABLISHED: (
@@ -325,8 +325,8 @@ class InitiatorConnection:
             going warm the runner waits the delay ``return_policy`` gives for
             the outcomes so far (:func:`node_to_node_return_policy`, plus the
             caller's fuzz), then starts the hot protocols again, as the
-            governor does for a warm local root of a hot target
-            (``Governor/Monitor.hs:139-190``, then ``activatePeerConnection``).
+            governor's ``connections`` monitor and then its promotion do for
+            a warm local root of a hot target (``Governor/Monitor.hs:114-190``).
             ``None`` (the default) leaves a warm connection warm until
             :meth:`start_protocols`.
     """
@@ -585,9 +585,9 @@ class InitiatorConnection:
     def _arm_repromote(self) -> TVar | None:
         """The re-promotion timer of a connection that just went warm, if it has a policy.
 
-        The governor sets the warm peer's activate time to ``now`` plus the
-        delay ``monitorPeerConnection`` returned (``setActivateTimes``,
-        ``Governor/Monitor.hs:114-190``); ``Nothing`` sets none.
+        The governor's ``connections`` (``Governor/Monitor.hs:114-190``) sets
+        the warm peer's activate time to now plus the delay
+        ``monitorPeerConnection`` returned; ``Nothing`` sets none.
         """
         if self.return_policy is None:
             return None
