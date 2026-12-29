@@ -782,6 +782,14 @@ findings = ["EPOCH-12", "EPOCH-13", "EPOCH-04"]
 labels = []
 
 [[module]]
+id = "m7.4.13c"
+slug = "evid4-refreeze"
+session = "S4b"
+kind = "repair"
+findings = ["EVID-4"]
+labels = []
+
+[[module]]
 id = "m7.4.14"
 slug = "reward-calc"
 session = "S4b"
