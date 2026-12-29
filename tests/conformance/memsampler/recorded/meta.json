@@ -1,8 +1,10 @@
 {
   "what": "One m7.0.13 devnet run through infra/devnet/scripts/memsoak.sh (commit 90671571): memsampler snapshot (/proc and cgroup v2 files of every node process, snapshot.json), the first sample rounds (samples.jsonl) and haskell-node-1's own Resources traces (haskell-node-1.resources.log)",
   "producer": "two cardano-node 11.2.4 block producers and vibe-uv-standin on the devnet; the Linux /proc and cgroup v2 files of their processes",
-  "unpinned": "the Haskell nodes' image ID and --version were not recorded: registered as EVID-4 (tests/conformance/divergences/conformance.toml); a re-run of memsoak.sh records them",
-  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py)",
+  "haskell_image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "haskell_image": "vibe-node/haskell-oracle:11.2.4, the toolbox pin (infra/haskell-oracle/README.md): the image of both block producers (docker-compose.yml's x-haskell-node image, HASKELL_IMAGE; the run's compose listing names that tag for both, and haskell-node-1.resources.log comes from the container whose cgroup snapshot/ records)",
+  "haskell_image_id_source": "the run is vibe-devnet-m7-0-13-20261222t002030-0368, a devnet-run of commit 1fcd6f9d (lock taken 2026-12-22T00:20:34Z). host-run.sh at that commit exits before any container starts unless vibe-node/haskell-oracle:11.2.4 is one of the toolbox pins. On that devnet host the tag's last tag time is 2026-12-21T21:08:19Z, before the run, and it still names this ID, so it named it during the run; the devnet-run there 25 s earlier (commit aafed224) printed the same ID as pinned",
+  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py); M7.0.13b (EVID-4): the Haskell nodes' pinned image recorded",
   "covers": [
     "haskell-node-1.resources.log",
     "samples.jsonl",
