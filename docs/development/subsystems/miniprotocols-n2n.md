@@ -1568,9 +1568,11 @@ stateDiagram-v2
   switch in between gives `NoLongerIntersects` or the new intersection's
   ledger, what the single transaction would have seen).
   The fetch client reads it as `headerForgeUTCTime`, so it no longer gets
-  `None`. The in-future judgement, the ledger view and its forecast wait,
-  and the wait when the intersection's ledger cannot place the slot are
-  m7.7.13's; here `PastHorizonException` ends the peer's client.
+  `None`. When the intersection's ledger cannot place the slot, the client
+  runs `checkPreferTheirsOverOurs` and waits for our selection to move, as
+  `readLedgerState` does (since m7.7.12c; before it `PastHorizonException`
+  ended the peer's client). The in-future judgement and the ledger view
+  with its forecast wait are m7.7.13's.
 - **Strict headers.** The initiator codecs (`_cardano_codecs`) register the
   strict Shelley-era header decoders (TPraos `BHeader` for Shelley to
   Alonzo, Praos `Header` for Babbage and Conway). Registering again is a

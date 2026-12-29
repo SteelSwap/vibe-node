@@ -179,6 +179,9 @@ class _PunishingChainDb:
     def get_past_ledger(self, _point: object) -> None:
         return None
 
+    def get_current_chain(self, _tx: object = None) -> AnchoredFragment[Any]:
+        return AnchoredFragment.from_oldest_first(ANCHOR_GENESIS, [])
+
     async def add_block_async(self, punish: Any, blk: Any) -> Any:
         self.added.append(blk)
         if blk is self.bad:

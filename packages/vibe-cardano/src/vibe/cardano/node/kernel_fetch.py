@@ -243,6 +243,32 @@ def cardano_chain_comparison(bcfg: Any) -> PraosChainComparison[Any, Any, Any, A
     )
 
 
+def _prefer_theirs_over_ours(bcfg: Any) -> Callable[[Any, Any], bool]:
+    """``shouldSwitch . preferAnchoredCandidate bcfg emptyPerasWeightSnapshot ourFrag theirFrag``.
+
+    The test of ``checkPreferTheirsOverOurs`` (ouroboros-consensus
+    ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1840-1862``).
+    ``ourFrag`` holds our headers and ``theirFrag`` theirs with their slot
+    times; ``preferAnchoredCandidate`` reads both through ``getHeader1``, so
+    the select view here takes either. Our and their fragments intersect by
+    construction, the precondition of ``plausibleCandidateChain``, which this
+    then equals.
+    """
+    from vibe.cardano.consensus.hardfork.cardano import chain_sel
+    from vibe.cardano.consensus.header_validation import HeaderWithTime
+
+    def get_header1(h: Any) -> Any:
+        return h.hwt_header if isinstance(h, HeaderWithTime) else h
+
+    cmp = PraosChainComparison(
+        select_view=lambda h: chain_sel.select_view(bcfg, get_header1(h)),
+        tiebreaker_order=chain_sel.CARDANO_CHAIN_ORDER,
+        chain_order_config=chain_sel.project_chain_order_config(bcfg),
+        compare_tiebreaker=chain_sel.CARDANO_CHAIN_ORDER.compare,
+    )
+    return cmp.plausible_candidate_chain
+
+
 def init_cardano_block_fetch_kernel(
     chain_db: Any,
     top_level_config: Any,
@@ -303,7 +329,10 @@ def init_cardano_block_fetch_kernel(
         system_start=system_start,
         get_current_slot=get_current_slot,
         header_checks=cardano_slot_time_header_checks(
-            chain_db.get_past_ledger, top_level_config.ledger
+            chain_db.get_past_ledger,
+            top_level_config.ledger,
+            prefer_theirs=_prefer_theirs_over_ours(bcfg),
+            get_current_chain=chain_db.get_current_chain,
         ),
         get_header=chain_sel.get_header,
     )

@@ -1592,19 +1592,19 @@ Each gap must be matched to Haskell behavior exactly.
 
 ## Networking — the chain-sync client's slot time does not wait past the horizon
 
-**Spec reference:** Haskell: `checkTime`'s `readLedgerState` (ouroboros-consensus 88ae3dbc, `MiniProtocol/ChainSync/Client.hs:1786-1830`), `judgeHeaderArrival` (`Client/InFutureCheck.hs:147-153`), `mkHeaderWithTime` (`HeaderValidation.hs:649-668`).
+**Spec reference:** Haskell: `checkTime`'s `readLedgerState` (ouroboros-consensus 88ae3dbc, `MiniProtocol/ChainSync/Client.hs:1786-1830`), `checkPreferTheirsOverOurs` (`:1840-1862`), `judgeHeaderArrival` (`Client/InFutureCheck.hs:147-153`), `mkHeaderWithTime` (`HeaderValidation.hs:649-668`).
 
 **Era:** all
 
 **Spec says:** nothing.
 
-**Haskell does:** the client reads the ledger state at the most recent intersection (`getPastLedger`), and judges the header's arrival against that state's hard fork summary. When the summary cannot place the header's slot (`PastHorizon`), it runs `checkPreferTheirsOverOurs` and `retry`s: it waits until the selection moves and the intersection's ledger can place the slot.
+**Haskell does:** the client reads the ledger state at the most recent intersection (`getPastLedger`), and judges the header's arrival against that state's hard fork summary. When the summary cannot place the header's slot (`PastHorizon`), it runs `checkPreferTheirsOverOurs` (`CandidateTooSparse` when our selection already beats their fragment) and `retry`s: it waits until the selection moves and the intersection's ledger can place the slot.
 
-**Delta:** m7.7.12d's `SlotTimeHeaderChecks` computes the same slot time (`slotToWallclock` over the same summary) but does not wait: `PastHorizonException` propagates and ends the peer's chain-sync client. There is also no in-future judgement and no ledger view (both m7.7.13's).
+**Delta:** none left for the slot time. m7.7.12d's `SlotTimeHeaderChecks` computed the same slot time but did not wait: `PastHorizonException` ended the connection. With the M7.7.12c cutover that made the live node redial several times per catch-up. In the two-node loopback, the drops at slots 505, 1023 and 1519 turned a 109-block devnet sync into about a minute of redial waits. Since M7.7.12c, `check_time` (`network/chainsync_slot_time.py`) does what `readLedgerState` does on `PastHorizon`. It runs `checkPreferTheirsOverOurs` with `preferAnchoredCandidate` of the Cardano chain order (`node/kernel_fetch.py`, `_prefer_theirs_over_ours`), then blocks in a `vibe.core.stm` `retry` on `getCurrentChain`. That `retry` wakes when our selection changes, and a registry `throwTo` interrupts it (the chain-sync app's loop runs masked). It then re-runs `intersectsWithCurrentChain`. The two reads are plain calls rather than one transaction, and the missing-ledger case re-runs the intersection, as before. The in-future judgement and the ledger view's forecast wait (`projectLedgerView`, `TraceWaitingBeyondForecastHorizon`) are still M7.7.13's.
 
-**Implications:** live since the M7.7.12c cutover. A peer whose headers run more than the summary's safe zone past our selection loses its connection and is redialled (after the connector's error delay) instead of being waited for. During bulk sync from a peer far ahead, this costs reconnections. Our verdicts on blocks, transactions and the tip do not change, but sync can be slower than Haskell's.
+**Implications:** a peer whose headers run past the safe zone of our selection keeps its connection and is waited for, as by Haskell. `tests/node/test_two_node_loopback.py` checks that each server is dialled once and that no `PastHorizon` line appears; the 109-block sync takes about 6 s. `tests/conformance/consensus/test_chainsync_slot_time_vectors.py` checks the wait, the `CandidateTooSparse` disconnect and the `retry` on `getCurrentChain`.
 
-**Status:** open, assigned: m7.7.13 (VNODE-574, the real `checkTime`).
+**Status:** closed for the slot time (M7.7.12c, VNODE-567). The ledger view's forecast wait stays with M7.7.13 (VNODE-574).
 
 **Discovered during:** m7.7.12d (VNODE-756)
 

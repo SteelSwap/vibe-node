@@ -27,13 +27,12 @@ the kernel's decision loop, keep-alive), ``addFetchedBlock`` into ChainSel.
   in flight with another peer" in bulk sync (``fetchDecisions``), the LIVE-1
   check of ``docs/development/milestones.md`` over sockets.
 
-Until M7.7.13 the chain-sync client does not wait when a header's slot is past
-the intersection ledger's horizon: it raises ``PastHorizonException``, the
-connection ends and is redialled after ``returnPolicy``'s delay (gap entry "the
-chain-sync client's slot time does not wait past the horizon",
-``docs/specs/gaps/networking.md``). The devnet chain's 500-slot epochs make
-that happen a few times per sync here, so B reconnects and the sync takes
-about a minute.
+B dials each server once and keeps the connection for the whole sync. The
+devnet chain's 500-slot epochs put headers past the intersection ledger's
+horizon a few times per sync (slots 505, 1023 and 1519). The chain-sync
+client then waits for B's selection to move, as Haskell's ``readLedgerState``
+does (``MiniProtocol/ChainSync/Client.hs:1786-1830``), instead of ending the
+connection, so no ``PastHorizon`` line and no second connect appear.
 
 Both nodes stop on ``SIGTERM`` with status 0.
 """
@@ -72,7 +71,12 @@ SNAPSHOT = "1293_db-analyser"
 STARTED = "Node started: receive, serve and chainsel threads"
 #: What B's log must not contain: a peer punished for an invalid block, a
 #: protocol time limit, an ingress budget overrun.
-FORBIDDEN = ("PeerSentAnInvalidBlockException", "ExceededTimeLimit", "IngressQueueOverRun")
+FORBIDDEN = (
+    "PeerSentAnInvalidBlockException",
+    "ExceededTimeLimit",
+    "IngressQueueOverRun",
+    "PastHorizon",
+)
 ADDED_FETCH_REQUEST = "BlockFetch.Client.AddedFetchRequest "
 REJECTED_FETCH_BATCH = "BlockFetch.Client.RejectedFetchBatch "
 PEERS_FETCH = "BlockFetch.Decision.PeersFetch "
@@ -275,7 +279,7 @@ def _assert_clean_connects(fresh: _Node, servers: list[_Node]) -> None:
     for a in servers:
         # The lines infra/devnet/scripts/n2n_both_ways.sh and
         # tests/conformance/network_oracle/test_devnet_topology_dial.py parse.
-        assert f"Peer 127.0.0.1:{a.port} connecting" in log
+        assert log.count(f"Peer 127.0.0.1:{a.port} connecting") == 1, "redialled"
         assert f"Peer 127.0.0.1:{a.port} connected (v" in log
     for needle in FORBIDDEN:
         assert needle not in log, needle
@@ -385,9 +389,8 @@ def _live1_violations(fetch: _FetchLog) -> list[tuple[_Request, _Request]]:
     the request: an idle connection that already fetched the blocks is still
     in it, a connection whose chain-sync client ended is not. A shutting-down
     peer whose decision was declined for another reason first is not told
-    apart; here the connections end from the chain-sync side
-    (``PastHorizonException``) or after the sync (``SIGTERM``), so none is
-    asked for blocks in that state.
+    apart; here the connections end only after the sync (``SIGTERM``), so
+    none is asked for blocks in that state.
     """
     out = []
     for i, first in enumerate(fetch.requests):
@@ -465,6 +468,11 @@ def test_two_upstream_peers_are_never_asked_for_the_same_block(work: Path) -> No
     fresh, servers = _sync(work, 2)
     _assert_clean_connects(fresh, servers)
     fetch = _fetch_log(fresh.log())
-    assert {_remote_port(r.peer) for r in fetch.requests} == {a.port for a in servers}
+    # Bulk sync fetches from one peer at a time (``bfcMaxConcurrencyBulkSync = 1`` of
+    # ``defaultBlockFetchConfiguration``, ouroboros-network
+    # cardano-diffusion/lib/Cardano/Network/Diffusion/Configuration.hs:89-99), so how
+    # the requests spread over A and A2 depends on timing; each goes to one of them.
+    peers = {_remote_port(r.peer) for r in fetch.requests}
+    assert peers and peers <= {a.port for a in servers}
     assert fetch.decisions, "no PeersFetch trace"
     assert not _live1_violations(fetch)
