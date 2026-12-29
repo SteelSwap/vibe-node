@@ -47,7 +47,10 @@ def test_gate_1_opens_once_our_tip_reaches_the_peer() -> None:
 
 # FORGE-6 gates 3 and 4 are kept for now (NOT in Haskell, an interim deviation,
 # see the gap entry). The loop's nonce is now the ticked state's, which crosses
-# epochs as Haskell's does; M7.8.15 (VNODE-579) deletes the gates.
+# epochs as Haskell's does; M7.8.15 (VNODE-579) deletes the gates. Since
+# M7.3.17b the gates read both epochs from ``tip_and_slot_epochs`` (the hard
+# fork EpochInfo of the current ledger); the fake ChainDB has no ledger, so
+# ``run_loop`` stands in single-era epochs of ``epoch_length`` slots.
 
 
 def _boundary_slots(caplog: pytest.LogCaptureFixture, event: str) -> list[int]:
@@ -64,7 +67,7 @@ def test_gate_4_waits_in_the_epoch_after_the_tip(caplog: pytest.LogCaptureFixtur
     forged; the others forge.
     """
     with caplog.at_level("DEBUG", logger="vibe.cardano.node.forge_loop"):
-        forged = _forged(slots=20, config_changes={"epoch_length": 10})
+        forged = _forged(slots=20, epoch_length=10)
     waits = _boundary_slots(caplog, "EpochBoundaryWait")
     assert forged
     assert sorted(waits) == [s for s in range(101, 121) if s % 10 in (0, 1, 2)]
@@ -78,7 +81,7 @@ def test_gate_3_skips_two_epochs_past_the_tip(caplog: pytest.LogCaptureFixture) 
     ``EpochBoundaryWait``. Nothing is forged.
     """
     with caplog.at_level("DEBUG", logger="vibe.cardano.node.forge_loop"):
-        forged = _forged(slots=8, config_changes={"epoch_length": 2})
+        forged = _forged(slots=8, epoch_length=2)
     skips = _boundary_slots(caplog, "EpochBoundarySkip")
     waits = _boundary_slots(caplog, "EpochBoundaryWait")
     assert forged == []

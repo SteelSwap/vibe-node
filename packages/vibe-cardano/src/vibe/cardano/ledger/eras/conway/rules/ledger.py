@@ -27,7 +27,7 @@ vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Ledger.hs
 The rule's ``assertions`` (``shelleyLedgerAssertions``, the deposit-pot check) are not
 ported: the node runs with ``globalAssertionPolicy`` off.
 
-Nothing on the live path calls this module before checkpoint C2 (M7.8.9).
+The node's mempool runs it on every transaction since the mempool cutover (M7.8.9).
 """
 
 from __future__ import annotations

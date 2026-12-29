@@ -11,21 +11,29 @@ Haskell (paths relative to
   ``SlotLength``; vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Time.hs:61-166);
 * ``BlockchainTime/WallClock/HardFork.hs`` — ``HardForkBlockchainTimeArgs``
   (:46-65), ``hardForkBlockchainTime`` (:68-151), ``getCurrentSlot'`` (:158-176);
+* ``BlockchainTime/WallClock/Default.hs`` — ``defaultSystemTime`` (:12-21),
+  ``waitForSystemStart`` (:23-33);
 * ``BlockchainTime/WallClock/Util.hs`` — ``SystemClockMovedBackException`` (:65-71).
 
 Time is exact. ``NominalDiffTime`` (picosecond fixed point in Haskell) is a
 ``fractions.Fraction`` of seconds here, never a float, so slot ↔ time
 arithmetic matches Haskell bit for bit (CPH-6, brief consensus-hfc module 4).
 
-Haskell's ``STM m a`` reads become plain methods returning a consistent
-snapshot; ``m a`` actions become ``async`` methods (the same mapping as the
-ChainDB/LedgerDB contracts).
+Haskell's ``STM m a`` reads become methods that take an optional
+``vibe.core.stm.Transaction``: inside it when given (so a consumer can block
+on them in its own transaction, as ``knownSlotWatcher`` does), otherwise a
+one-read transaction of their own. ``m a`` actions become ``async`` methods
+(the same mapping as the ChainDB/LedgerDB contracts, whose ``cdbChain``
+readers take the same optional ``tx``).
 
 Contract module (rework plan §2.2, S3b row): imports only the standard library
 and other contract modules at import time; the implementation imports the rest
 lazily. Implementation: plan module 3.17, part 3.17a
 (m7.3.17a-hardfork-time-library: ``hard_fork_blockchain_time`` and its loop);
-part 3.17b wires it into the node in place of ``slot_arithmetic.SlotClock``.
+part 3.17b (m7.3.17b-hardfork-time-wiring) added ``default_system_time``,
+``known_slot_watcher`` and the ``tx`` form of ``get_current_slot``, and wired
+them into the node (``vibe.cardano.node.run``, ``vibe.cardano.node.forge_loop``)
+in place of the deleted ``slot_arithmetic`` module and ``SlotClock``.
 """
 
 from __future__ import annotations
@@ -39,7 +47,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 if TYPE_CHECKING:
     # Type-only: consensus.hardfork.history imports this module at import time.
     from vibe.cardano.consensus.hardfork.combinator.state import HardForkLedgerConfig
-    from vibe.core.resource_registry import ResourceRegistry
+    from vibe.core.resource_registry import ResourceRegistry, Watcher
 
 __haskell_api__ = "Ouroboros.Consensus.BlockchainTime"
 
@@ -49,6 +57,7 @@ __haskell_api__ = "Ouroboros.Consensus.BlockchainTime"
 # block's (m7.3.12).
 type LedgerConfig = HardForkLedgerConfig
 type Tracer = Callable[[Any], None]  # trace sink; trace namespaces are NEW (EVID-14)
+type Transaction = Any  # vibe.core.stm.Transaction (an STM read's optional tx)
 
 __all__ = [
     "BackoffDelay",
@@ -69,10 +78,13 @@ __all__ = [
     "WithArrivalTime",
     "add_rel_time",
     "check_valid_clock_change",
+    "default_system_time",
     "diff_rel_time",
     "from_relative_time",
     "get_current_slot_",
     "hard_fork_blockchain_time",
+    "known_slot_watcher",
+    "map_trace_blockchain_time_event",
     "slot_length_from_millisec",
     "slot_length_from_sec",
     "slot_length_to_millisec",
@@ -239,13 +251,44 @@ class BlockchainTime(Protocol):
     """The node's single global notion of the current slot.
 
     Haskell: ``Ouroboros.Consensus.BlockchainTime.API.BlockchainTime``
-    (.../BlockchainTime/API.hs:28-34). ``getCurrentSlot`` is an ``STM`` read,
-    so here it is a plain method that never blocks.
+    (.../BlockchainTime/API.hs:28-34). ``getCurrentSlot`` is an ``STM`` read:
+    inside ``tx`` when one is given (a consumer's own transaction, which may
+    ``retry`` on it), otherwise a transaction of its own; it never blocks.
     """
 
-    def get_current_slot(self) -> CurrentSlot:
+    def get_current_slot(self, tx: Transaction | None = None) -> CurrentSlot:
         """``getCurrentSlot``: the current slot, or :data:`CURRENT_SLOT_UNKNOWN`."""
         ...
+
+
+def known_slot_watcher(btime: BlockchainTime, notify: Callable[[int], None]) -> Watcher[int, int]:
+    """``knownSlotWatcher``: a watcher that runs ``notify`` on each change of the known slot.
+
+    ``wFingerprint = id``, ``wInitial = Nothing`` (the first known slot is
+    notified at once), and the reader ``retry`` s while the slot is
+    :data:`CURRENT_SLOT_UNKNOWN`, so ``notify`` is not called until the
+    current slot becomes known. Under load a slot may be skipped: ``notify``
+    sees the latest slot, not every one.
+
+    Haskell: ``knownSlotWatcher`` (.../BlockchainTime/API.hs:57-77); the
+    watcher runs with ``runWatcher`` (``vibe.core.resource_registry``,
+    Util/STM.hs:124-151).
+    """
+    from vibe.core.resource_registry import Watcher
+    from vibe.core.stm import RetryTransaction
+
+    def get_current_slot_(tx: Transaction) -> int:
+        slot = btime.get_current_slot(tx)
+        if isinstance(slot, CurrentSlotUnknown):
+            raise RetryTransaction
+        return slot
+
+    return Watcher(
+        w_fingerprint=lambda slot: slot,
+        w_initial=None,
+        w_notify=notify,
+        w_reader=get_current_slot_,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -314,35 +357,104 @@ class TraceStartTimeInTheFuture:
 
 
 @dataclass(frozen=True, slots=True)
-class TraceCurrentSlotUnknown:
+class TraceCurrentSlotUnknown[T]:
     """The wall clock is past the horizon of the tip's ``Summary`` (normal while syncing).
 
     Haskell: ``TraceCurrentSlotUnknown t PastHorizonException``
     (.../BlockchainTime/WallClock/Util.hs:35-48), traced by ``getCurrentSlot'``
-    (HardFork.hs:170-172). ``past_horizon`` is the
+    (HardFork.hs:170-172) with ``t = RelativeTime``. ``past_horizon`` is the
     ``hardfork.history.PastHorizonException``.
     """
 
-    time: RelativeTime
+    time: T
     past_horizon: Exception
 
 
 @dataclass(frozen=True, slots=True)
-class TraceSystemClockMovedBack:
+class TraceSystemClockMovedBack[T]:
     """The clock moved back within ``max_clock_rewind``; the slot is kept, not decreased.
 
     Haskell: ``TraceSystemClockMovedBack t t`` (.../BlockchainTime/WallClock/Util.hs:49-60),
-    traced by ``checkValidClockChange`` (HardFork.hs:143-148).
+    traced by ``checkValidClockChange`` (HardFork.hs:143-148) with ``t = RelativeTime``.
     """
 
-    previous_time: RelativeTime
-    new_time: RelativeTime
+    previous_time: T
+    new_time: T
 
 
-type TraceBlockchainTimeEvent = (
-    TraceStartTimeInTheFuture | TraceCurrentSlotUnknown | TraceSystemClockMovedBack
+type TraceBlockchainTimeEvent[T] = (
+    TraceStartTimeInTheFuture | TraceCurrentSlotUnknown[T] | TraceSystemClockMovedBack[T]
 )
-"""Haskell ``TraceBlockchainTimeEvent RelativeTime`` (.../BlockchainTime/WallClock/Util.hs:25-61)."""
+"""Haskell ``TraceBlockchainTimeEvent t`` (.../BlockchainTime/WallClock/Util.hs:25-61):
+``hardForkBlockchainTime`` traces it at ``t = RelativeTime``."""
+
+
+def map_trace_blockchain_time_event[T, U](
+    f: Callable[[T], U], ev: TraceBlockchainTimeEvent[T]
+) -> TraceBlockchainTimeEvent[U]:
+    """``fmap f`` of a :data:`TraceBlockchainTimeEvent`: ``f`` applied to each of its times.
+
+    Haskell: the derived ``Functor (TraceBlockchainTimeEvent)``
+    (.../BlockchainTime/WallClock/Util.hs:59); the node maps
+    ``fromRelativeTime systemStart`` over the events of its
+    ``hardForkBlockchainTime`` so that its tracer logs UTC times
+    (ouroboros-consensus-diffusion Ouroboros/Consensus/Node.hs:558-560).
+    ``TraceStartTimeInTheFuture`` holds no ``t`` and is returned as it is.
+    """
+    if isinstance(ev, TraceCurrentSlotUnknown):
+        return TraceCurrentSlotUnknown(f(ev.time), ev.past_horizon)
+    if isinstance(ev, TraceSystemClockMovedBack):
+        return TraceSystemClockMovedBack(f(ev.previous_time), f(ev.new_time))
+    return ev
+
+
+# ---------------------------------------------------------------------------
+# BlockchainTime.WallClock.Default
+# ---------------------------------------------------------------------------
+
+
+class _DefaultSystemTime:
+    """The :class:`SystemTime` of :func:`default_system_time`: the OS clock."""
+
+    __slots__ = ("start", "tracer")
+
+    def __init__(self, start: SystemStart, tracer: Tracer) -> None:
+        self.start = start
+        self.tracer = tracer
+
+    async def system_time_current(self) -> RelativeTime:
+        """``systemTimeCurrent = toRelativeTime start <$> getCurrentTime`` (Default.hs:19)."""
+        return to_relative_time(self.start, datetime.now(UTC))
+
+    async def system_time_wait(self) -> None:
+        """``systemTimeWait = waitForSystemStart start tracer`` (Default.hs:20).
+
+        ``waitForSystemStart`` (Default.hs:23-33): when the system start is in
+        the future, trace :class:`TraceStartTimeInTheFuture` with the delay
+        and sleep for it.
+        """
+        import asyncio
+
+        now = datetime.now(UTC)
+        if self.start.utc > now:
+            delay = to_relative_time(SystemStart(now), self.start.utc).seconds
+            self.tracer(TraceStartTimeInTheFuture(self.start, delay))
+            await asyncio.sleep(_nominal_delay_seconds(delay))
+
+
+def default_system_time(start: SystemStart, tracer: Tracer) -> SystemTime:
+    """``defaultSystemTime``: the wall clock as time since ``start``.
+
+    ``system_time_current`` reads the OS clock (``getCurrentTime``) and
+    subtracts the system start; ``system_time_wait`` returns once the clock
+    has reached the system start, tracing :class:`TraceStartTimeInTheFuture`
+    first when it has to wait. ``tracer`` gets the start-time event (Haskell's
+    ``blockchainTimeTracer``, ``TraceBlockchainTimeEvent UTCTime``).
+
+    Haskell: ``defaultSystemTime`` and ``waitForSystemStart``
+    (.../BlockchainTime/WallClock/Default.hs:12-33).
+    """
+    return _DefaultSystemTime(start, tracer)
 
 
 async def get_current_slot_(
@@ -420,8 +532,8 @@ class _HardForkBlockchainTime:
 
     Haskell: ``BlockchainTime { getCurrentSlot = readTVar slotVar }``
     (.../BlockchainTime/WallClock/HardFork.hs:89-92). ``slot_var`` is a
-    ``vibe.core.stm.TVar``, so a consumer may read it inside its own STM
-    transaction.
+    ``vibe.core.stm.TVar``; :meth:`get_current_slot` reads it inside the
+    caller's transaction when given one.
     """
 
     __slots__ = ("slot_var",)
@@ -429,10 +541,12 @@ class _HardForkBlockchainTime:
     def __init__(self, slot_var: Any) -> None:
         self.slot_var = slot_var
 
-    def get_current_slot(self) -> CurrentSlot:
+    def get_current_slot(self, tx: Transaction | None = None) -> CurrentSlot:
+        if tx is not None:
+            return tx.read(self.slot_var)  # type: ignore[no-any-return]
         from vibe.core.stm import atomically
 
-        return atomically(lambda tx: tx.read(self.slot_var))
+        return atomically(lambda t: t.read(self.slot_var))
 
 
 async def hard_fork_blockchain_time(args: HardForkBlockchainTimeArgs) -> BlockchainTime:

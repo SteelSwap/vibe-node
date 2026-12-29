@@ -176,6 +176,91 @@ def test_revalidation_matches_haskell() -> None:
     assert {n: e.hex() for n, e in dropped.items()} == want_dropped
 
 
+def test_node_wiring_revalidates_on_a_new_tip(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The node's mempool (``open_node_mempool`` over ``chain_db_ledger_interface``, its sync
+    watcher linked to the registry) revalidates when the ChainDB's tip moves, on its own.
+
+    ``forkSyncStateOnTipPointChange`` (Mempool/Init.hs:54-82) runs ``implSyncWithLedger``
+    (Update.hs:530-692) when ``getTip`` of ``getCurrentLedger`` changes
+    (Mempool/Impl/Common.hs:248-263). The ChainDB is :class:`cm.FrozenChainDB`: the
+    corpus's start state, then Haskell's frozen new tip (``revalidation_devnet.json``),
+    published outside ``vibe.core.stm`` as vibe's LedgerDB publishes it, so the watcher
+    picks it up at its 1 s re-check. Expected: Haskell's kept and dropped split (203/15),
+    the dropped ones in ``TraceMempoolRemoveTxs`` with Haskell's ``ApplyTxErr`` bytes.
+    The watcher thread ticks too, so the frozen tick is the Conway era ledger here (the
+    registry's threads do not inherit the context).
+    """
+    import threading
+    import time
+
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.consensus.hardfork.cardano.node_to_client_versions import (
+        CARDANO_NODE_TO_CLIENT_VERSION_19,
+    )
+    from vibe.cardano.consensus.hardfork.combinator import ledger as hfl
+    from vibe.cardano.consensus.shelley.ledger import ShelleyTip
+    from vibe.cardano.ledger.eras.shelley.ledger_state import decode_new_epoch_state
+    from vibe.cardano.mempool.api import AddTxOnBehalfOf, MempoolTxAdded
+    from vibe.cardano.mempool.init import SYNC_WATCHER_LABEL
+    from vibe.cardano.mempool.internal_state import (
+        TraceMempoolRemoveTxs,
+        chain_db_ledger_interface,
+    )
+    from vibe.cardano.mempool.node_ledger import (
+        CARDANO_MEMPOOL_INSTANCES,
+        encode_node_apply_tx_err,
+        open_node_mempool,
+    )
+    from vibe.core.resource_registry import with_registry
+    from vibe.core.stm import atomically
+
+    monkeypatch.setitem(hfl._REAL_ERA_LEDGERS, CardanoEra.CONWAY, cm.FrozenTick())
+    frozen = cm.load_revalidation()
+    rows = {r["n"]: r for r in txdiff.corpus_rows() if r["accepted"]}
+    chain_db = cm.FrozenChainDB(cm.mempool_start_nes())
+    events: list[Any] = []
+    enc = encode_node_apply_tx_err(CARDANO_NODE_TO_CLIENT_VERSION_19)
+    with with_registry() as reg:
+        mp = open_node_mempool(
+            reg,
+            chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES, chain_db),
+            cm.devnet_ledger_config(),
+            tracer=events.append,
+        )
+        assert SYNC_WATCHER_LABEL in {t.name for t in threading.enumerate()}
+        by_txid: dict[bytes, int] = {}
+        for n in frozen["mempool"]:
+            gtx = cm.conway_gentx(bytes.fromhex(rows[n]["cbor"]))
+            by_txid[bytes(gtx.tx_id)] = n
+            res = mp.add_tx(AddTxOnBehalfOf.ADD_TX_FOR_LOCAL_CLIENT, gtx)
+            assert isinstance(res, MempoolTxAdded), n
+        old = cm.snapshot_telescope().current.current_state.shelley_ledger_tip
+        events.clear()
+        chain_db.set(
+            decode_new_epoch_state(bytes.fromhex(frozen["new_tip_nes_cbor"])),
+            ShelleyTip(old.shelley_tip_slot_no, old.shelley_tip_block_no + 1, cm.NEW_TIP_HASH),
+        )
+        deadline = time.monotonic() + 15
+        while not any(isinstance(e, TraceMempoolRemoveTxs) for e in events):
+            assert time.monotonic() < deadline, "the sync watcher never revalidated"
+            time.sleep(0.05)
+        snap = atomically(mp.get_snapshot)
+        kept = [
+            by_txid[bytes(CARDANO_MEMPOOL_INSTANCES.tx_forget_validated(t[0]).tx_id)]
+            for t in snap.snapshot_txs
+        ]
+    dropped = {
+        by_txid[bytes(gtx.tx_id)]: enc(err).hex()
+        for ev in events
+        if isinstance(ev, TraceMempoolRemoveTxs)
+        for gtx, err in ev.txs
+    }
+    assert kept == [a["n"] for a in frozen["answers"] if a["accepted"]]
+    assert len(kept) == 203 and len(dropped) == 15
+    assert dropped == {a["n"]: a["err_cbor"] for a in frozen["answers"] if not a["accepted"]}
+    assert chain_db.opened  # the forker came from the ChainDB (openReadOnlyForkerAtPoint)
+
+
 def test_revalidation_with_a_wrong_tip_state_disagrees() -> None:
     """Mutation: revalidating on the start state instead of Haskell's new tip keeps everything,
     so the differential above can fail.
@@ -444,9 +529,10 @@ def test_open_node_mempool_over_a_ledger_interface(monkeypatch: pytest.MonkeyPat
     first = next(r for r in txdiff.corpus_rows() if r["accepted"])
     with with_registry() as reg:
         with pytest.raises(TypeError, match="LedgerConfig"):
-            open_node_mempool(reg, iface)
-        mp, got = open_node_mempool(reg, iface, cm.devnet_ledger_config())
-        assert got is iface
+            open_node_mempool(reg, iface, None)
+        with pytest.raises(TypeError, match="LedgerInterface"):
+            open_node_mempool(reg, {"maxBlockBodySize": 90112}, cm.devnet_ledger_config())
+        mp = open_node_mempool(reg, iface, cm.devnet_ledger_config())
         cap = atomically(mp.get_capacity)
         assert cap.tm_phase1.byte_size.un_byte_size32 == 129024
         gtx = cm.conway_gentx(bytes.fromhex(first["cbor"]))

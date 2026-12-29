@@ -435,10 +435,13 @@ async def run_local_tx_submission_server(
     (``mkHandlers``, :132-141), registered as ``localTxSubmissionProtocol``
     of the ``responder`` (:499-520).
 
-    ``codec`` defaults to the node's ``cTxSubmissionCodec``,
+    ``codec`` defaults to the node's ``cTxSubmissionCodec`` at
+    ``CardanoNodeToClientVersion19``,
     :func:`vibe.cardano.mempool.node_ledger.node_codec_local_tx_submission`
-    (the production ``GenTx`` decoder; a refusal of the fail-closed mempool
-    gets no reply). Tests inject another. Each run has its own registry for
+    (the production ``GenTx`` decoder; ``MsgRejectTx`` carries Haskell's
+    ``ApplyTxErr`` bytes, and only a tx the ledger cannot judge yet gets no
+    reply). The node passes the codec of the agreed version
+    (:func:`_n2c_responders`); tests inject another. Each run has its own registry for
     the thread a blocking ``addLocalTxs`` runs in (``vibe.cardano.consensus.
     miniprotocol.local_tx_submission.server``); it closes when the run ends.
     ``runPeer``'s ``TraceSendRecv`` is not ported, as for local tx-monitor.
@@ -451,7 +454,8 @@ async def run_local_tx_submission_server(
     Raises:
         DecoderFailure: the client's bytes are not a message of ``StIdle``
             (a wrong head at once; a ``GenTx`` that does not decode).
-        MempoolFailClosedNoReply: the fail-closed mempool refused the tx.
+        MempoolFailClosedNoReply: the mempool refused a tx the ledger cannot
+            judge yet (``MempoolFailClosed``).
     """
     from vibe.cardano.consensus.miniprotocol.local_tx_submission.server import (
         local_tx_submission_server,
@@ -518,15 +522,23 @@ def _n2c_responders(
         logger.warning("N2C local chain-sync: skipped (no ChainDB available)")
 
     # Local tx-submission server (protocol 6): aTxSubmissionServer over the
-    # node's mempool (NodeToClient.hs:455-465). In production the node always
-    # passes a mempool (run.py); without one (tests of the listener alone) the
-    # responder is skipped, as local tx-monitor is.
+    # node's mempool (NodeToClient.hs:455-465), with cTxSubmissionCodec at the
+    # agreed block version (``encodeNodeToClient ccfg version``,
+    # NodeToClient.hs:209-213, 242): MsgRejectTx carries the ApplyTxErr encoded
+    # at it. In production the node always passes a mempool (run.py); without
+    # one (tests of the listener alone) the responder is skipped, as local
+    # tx-monitor is.
     if mempool is not None:
+        from vibe.cardano.mempool.node_ledger import node_codec_local_tx_submission
+
+        lts_codec = node_codec_local_tx_submission(block_version)
         responders.append(
             (
                 "n2c-local-txsubmission",
                 channels[LOCAL_TX_SUBMISSION_ID],
-                lambda: run_local_tx_submission_server(channels[LOCAL_TX_SUBMISSION_ID], mempool),
+                lambda: run_local_tx_submission_server(
+                    channels[LOCAL_TX_SUBMISSION_ID], mempool, codec=lts_codec
+                ),
             )
         )
     else:

@@ -31,18 +31,15 @@ Evidence:
 from __future__ import annotations
 
 import threading
-from datetime import UTC, datetime
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from vibe.cardano.consensus import slot_arithmetic
 from vibe.cardano.consensus.forecast import OutsideForecastRange
 from vibe.cardano.consensus.hardfork.cardano.eras import ByronBlockNotSupported, CardanoEra
 from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
-from vibe.cardano.consensus.slot_arithmetic import SlotConfig
 from vibe.cardano.forge import trace as trace_mod
 from vibe.cardano.forge.api import BlockContext
 from vibe.cardano.forge.trace import (
@@ -171,24 +168,25 @@ def test_the_loop_on_the_nodes_chain_db_traces_haskells_events(tmp_path: Path) -
     """The real loop on the ported ChainDB, from the tip's slot: each later slot runs
     the block context, the forker at 1812, the forecast and the tick, and a pool
     that is not in ``nesPd`` never leads (``TraceNodeNotLeader``), in
-    Haskell's trace order (``forge``, Forge.hs:72-113).
+    Haskell's trace order (``forge``, Forge.hs:72-113). The FORGE-6 gates 3
+    and 4 read the epochs from the ChainDB's current ledger
+    (``tip_and_slot_epochs``, the hard fork ``EpochInfo``): slots 1813-1815
+    are in the tip's epoch 3 of the devnet's 500-slot epochs, so no gate fires.
     """
     keys = _make_pool_keys()
 
     def body(config: Any, chain_db: Any) -> tuple[list[Any], Point]:
         traces: list[Any] = []
         ticks = SlotTicks(DEVNET_TIP_SLOT)
-        sc = SlotConfig(system_start=datetime.now(UTC), slot_length=0.1, epoch_length=500)
         shutdown = threading.Event()
 
         def forge_thread() -> None:
             try:
-                forge_loop_mod.forge_loop(config, sc, shutdown, ticks, chain_db=chain_db)
+                forge_loop_mod.forge_loop(config, ticks, shutdown, ticks, chain_db=chain_db)
             finally:
                 ticks.exited()
 
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(slot_arithmetic, "wall_clock_to_slot", lambda _t, _sc: ticks.slot)
             mp.setattr(trace_mod, "trace_forge_event", lambda _l, _c, ev: traces.append(ev))
             t = threading.Thread(target=forge_thread, daemon=True)
             t.start()

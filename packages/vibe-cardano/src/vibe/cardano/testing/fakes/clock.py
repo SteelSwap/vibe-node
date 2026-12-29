@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 from fractions import Fraction
+from typing import Any
 
 from vibe.cardano.consensus.blockchain_time import (
     CurrentSlot,
@@ -68,11 +69,37 @@ class FakeClock:
 
 
 class FakeBlockchainTime:
-    """A ``BlockchainTime`` whose current slot is set by the test."""
+    """A ``BlockchainTime`` whose current slot is set by the test.
+
+    The slot is a ``vibe.core.stm.TVar``, as ``hardForkBlockchainTime``'s
+    ``slotVar`` is (HardFork.hs:84-92), so a consumer can block on it in its
+    own transaction (``knownSlotWatcher``) and :meth:`set` wakes it.
+    """
 
     def __init__(self, current_slot: CurrentSlot) -> None:
-        self.current_slot = current_slot
+        from vibe.core.stm import TVar
 
-    def get_current_slot(self) -> CurrentSlot:
-        """``getCurrentSlot``."""
-        return self.current_slot
+        self.slot_var = TVar(current_slot)
+
+    @property
+    def current_slot(self) -> CurrentSlot:
+        """The current slot (a read of its own)."""
+        return self.get_current_slot()
+
+    @current_slot.setter
+    def current_slot(self, slot: CurrentSlot) -> None:
+        self.set(slot)
+
+    def get_current_slot(self, tx: Any = None) -> CurrentSlot:
+        """``getCurrentSlot``: inside ``tx`` when given."""
+        if tx is not None:
+            return tx.read(self.slot_var)  # type: ignore[no-any-return]
+        from vibe.core.stm import atomically
+
+        return atomically(lambda t: t.read(self.slot_var))  # type: ignore[no-any-return]
+
+    def set(self, slot: CurrentSlot) -> None:
+        """Publish ``slot`` (a commit, which wakes every transaction blocked on it)."""
+        from vibe.core.stm import atomically
+
+        atomically(lambda tx: tx.write(self.slot_var, slot))

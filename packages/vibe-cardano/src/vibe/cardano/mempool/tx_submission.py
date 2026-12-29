@@ -11,7 +11,8 @@ return the two adapters built here.
 ``txForgetValidated`` and ``txWireSize`` come from the block's class
 instances, which Python passes as one object (:class:`TxSubmissionInstances`;
 the mock block's ``vibe.cardano.testing.mock_ledger.SimpleBlockMempool`` is
-one, the Cardano instance of M7.8.9 will be another). Nothing here knows the
+one, the node's ``vibe.cardano.mempool.node_ledger.CARDANO_MEMPOOL_INSTANCES``
+another). Nothing here knows the
 Cardano ``GenTxId``.
 
 **The thread bridge (vibe-only).** In Haskell the TxSubmission inbound
@@ -58,8 +59,7 @@ coroutine: it first tries the read on the loop without waiting (an
 held, it runs the waiting ``atomically`` in a registry thread
 (:func:`atomically_off_loop`, label :data:`READER_THREAD_LABEL`), so
 other coroutines (keep-alive, chain-sync of other peers) keep running. The
-node's LocalTxMonitor reads the mempool the same way
-(``vibe.cardano.mempool.node_ledger``).
+node's LocalTxMonitor reads the mempool the same way.
 """
 
 from __future__ import annotations

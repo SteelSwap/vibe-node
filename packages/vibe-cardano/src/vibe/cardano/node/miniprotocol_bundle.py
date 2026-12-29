@@ -180,7 +180,7 @@ async def launch_responder_bundle(
         as Haskell's mux waits for its mini-protocol threads.
     """
     # Lazy imports to avoid circular dependencies.
-    from vibe.cardano.mempool.node_ledger import CardanoTxSubmissionInstances
+    from vibe.cardano.mempool.node_ledger import CARDANO_MEMPOOL_INSTANCES
     from vibe.cardano.network.blockfetch.codec import BLOCK_FETCH_N2N_ID
     from vibe.cardano.network.blockfetch_server import run_block_fetch_server
     from vibe.cardano.network.chainsync import CHAIN_SYNC_N2N_ID
@@ -293,16 +293,18 @@ async def launch_responder_bundle(
 
     # Tx-submission server: the Inbound V1 port pulls txs from the peer into
     # the node's mempool, through consensus's reader and writer
-    # (Network/NodeToNode.hs:364-374: mapTxSubmissionMempoolReader
-    # txForgetValidated $ getMempoolReader getMempool, and getMempoolWriter
-    # getMempool). The mempool rejects every tx until M7.8.9
-    # (vibe.cardano.mempool.node_ledger). The reader and writer wait and add
-    # in threads of a registry of this connection's own, closed when the
+    # (ouroboros-consensus-diffusion Network/NodeToNode.hs:345, 373-374:
+    # mapTxSubmissionMempoolReader txForgetValidated $ getMempoolReader
+    # getMempool, and getMempoolWriter getMempool). Their txForgetValidated and
+    # txId are the block's, those run.py opens the mempool with
+    # (CARDANO_MEMPOOL_INSTANCES, since M7.8.9): the snapshot holds validated
+    # txs. The reader and writer wait
+    # and add in threads of a registry of this connection's own, closed when the
     # server ends (the connection's threads end with it, as Haskell's do).
     if mempool is not None:
 
         async def _tx_submission() -> None:
-            inst = CardanoTxSubmissionInstances()
+            inst = CARDANO_MEMPOOL_INSTANCES
             with with_registry() as registry:
                 reader = map_tx_submission_mempool_reader(
                     inst.tx_forget_validated, get_mempool_reader(mempool, inst, registry)

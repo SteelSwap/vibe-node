@@ -11,6 +11,9 @@
   ``infra/devnet/scripts/battery.sh`` (a TOML manifest of ordered steps on one
   devnet: the env guard, voiding, the records). Standard library only, on the
   devnet host's own python3 (3.11 or later, for tomllib).
+* :mod:`vibe.tools.devnet.sync_measure`: the host side of the battery step
+  ``battery_steps/sync_measure.sh`` (M7.8.9): vibe joins a running devnet and
+  syncs with a mirrored payment load; blocks a second and memory per window.
 
 This ``__init__`` imports nothing.
 """
