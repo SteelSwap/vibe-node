@@ -140,14 +140,15 @@ The entry below comes from the kept-divergence review of 2026-12-21. The status 
 
 ---
 
-## Miniprotocols (N2N) — the pipelined block-fetch client starts its timer when it starts reading
+## Miniprotocols (N2N) — the legacy pipelined block-fetch client started its timer when it started reading
 
 **Spec reference:** none. Haskell: `runPipelinedPeerWithLimits` (`Driver/Limits.hs:497-522`), with its receiver on a thread of its own
 **Era:** all
 **Spec says:** `BFBusy` and `BFStreaming` time out after 60 s.
 **Haskell does:** The receiver thread starts each wait as soon as the previous message is decoded.
 **Delta:** `run_block_fetch_pipelined` reads with `ChannelReader` in a loop that also hands each block to the block queue, and the queue is bounded. While `block_queue.put` waits for space, the next 60 s wait has not started yet. Our timer can therefore start later than Haskell's, never earlier. A slow peer is disconnected no sooner than Haskell would disconnect it.
-**Implications:** We never disconnect a peer that Haskell keeps. Moving this client onto `ProtocolRunner.send_pipelined`/`collect` (m7.7.9, with the tag-24 block codec) removes the delta.
+**Implications:** We never disconnected a peer that Haskell keeps.
+**Our status:** closed at M7.7.12c (VNODE-567): `run_block_fetch_pipelined` is deleted with the legacy `PeerManager`. The node's block-fetch client is the m7.7.9b port (`network/blockfetch_client.py`), which sends with `ProtocolRunner.send_pipelined` and collects through the runner's own reader, as Haskell's `blockFetchClient` runs on `runPipelinedPeerWithLimits`. The Delta above describes the deleted client.
 **Discovered during:** m7.7.3 (VNODE-452)
 
 ---
@@ -184,9 +185,9 @@ The entry below comes from the kept-divergence review of 2026-12-21. The status 
 **Era:** all
 **Spec says:** nothing.
 **Haskell does:** The inbound adds each acknowledged transaction to the validating mempool through `mempoolAddTxs`. It skips txids whose transactions are already there (`mempoolHasTx`).
-**Delta:** Since M7.8.7c the responder bundle runs the inbound with `mapTxSubmissionMempoolReader txForgetValidated (getMempoolReader mempool)` and `getMempoolWriter mempool` over the node's mempool, each connection with a registry of its own for the threads the reads and adds run in. The old path, `mempool.add_tx` of raw message bytes, is gone (LTX-MISS-2). The mempool fails closed in the node until the C2 swap (M7.6.9) and per transaction for unported rules after it ([mempool gap](mempool.md#mempool-the-m7-mempool-fails-closed-in-the-node-until-the-c2-swap-and-per-tx-for-unported-rules)): every pulled transaction is rejected, which the inbound only traces, so the connection carries on. As before, the peer manager's duplex responder passes `mempool=None`, so on outbound connections the tx-submission responder does not run at all. Haskell runs it on every duplex connection.
-**Implications:** A transaction submitted to a Haskell peer is pulled by vibe and rejected, where Haskell's mempool would take a valid one. The `applyTx` mempool (M7.8.9) ends this. The duplex gating belongs to the peer manager.
-**Our status:** the writer is wired (M7.8.7c, VNODE-551); kept until the `applyTx` mempool, M7.8.9 (VNODE-573). The responder on duplex outbound connections is M7.7.12 (VNODE-567).
+**Delta:** Since M7.8.7c the responder bundle runs the inbound with `mapTxSubmissionMempoolReader txForgetValidated (getMempoolReader mempool)` and `getMempoolWriter mempool` over the node's mempool, each connection with a registry of its own for the threads the reads and adds run in. The old path, `mempool.add_tx` of raw message bytes, is gone (LTX-MISS-2). The mempool fails closed in the node until the C2 swap (M7.6.9) and per transaction for unported rules after it ([mempool gap](mempool.md#mempool-the-m7-mempool-fails-closed-in-the-node-until-the-c2-swap-and-per-tx-for-unported-rules)): every pulled transaction is rejected, which the inbound only traces, so the connection carries on. Until M7.7.12c the legacy peer manager's duplex responder passed `mempool=None`, so on outbound connections the tx-submission responder did not run at all; since the cutover `StaticPeerConnector` launches the responder bundle on a duplex outbound connection with the node's mempool, as Haskell runs it on every duplex connection.
+**Implications:** A transaction submitted to a Haskell peer is pulled by vibe and rejected, where Haskell's mempool would take a valid one. The `applyTx` mempool (M7.8.9) ends this. The duplex gating is the connector's (`node/static_peers.py`).
+**Our status:** the writer is wired (M7.8.7c, VNODE-551); kept until the `applyTx` mempool, M7.8.9 (VNODE-573). The responder on duplex outbound connections runs since M7.7.12c (VNODE-567).
 **Discovered during:** m7.7.6a (VNODE-672)
 
 ---

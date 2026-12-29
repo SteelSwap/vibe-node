@@ -101,9 +101,10 @@ raises `TypeError`.
 mini-protocol run. As in Haskell, where the mux's monitor turns a mini-protocol
 exception into a failed mux (network-mux `Network/Mux.hs:614-621`), the whole
 connection is then torn down: `node/miniprotocol_bundle.run_miniprotocol` sets the
-connection's failure event, and `inbound_server` and `peer_manager` stop waiting
-on the mux and close everything; the peer manager then reconnects with its
-backoff. A mini-protocol that returns is a clean exit and the connection carries
+connection's failure event, and `inbound_server` and `static_peers` stop waiting
+on the mux and close everything; on an outbound connection the initiator apps'
+runner (`n2n_connection.InitiatorConnection`) ends the same way when one of its
+apps raises, and `StaticPeerConnector` then redials after its delay. A mini-protocol that returns is a clean exit and the connection carries
 on (responders are restarted, as the inbound governor does).
 
 The size accounting copies `runDecoderWithLimit` (Driver/Limits.hs:281-331).
