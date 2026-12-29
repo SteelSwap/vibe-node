@@ -439,6 +439,7 @@ def run_loop(
     peer_tip_block_no: int | None = None,
     epoch_length: int = 10_000,
     drive: Callable[[SlotTicks, LoopRun], bool] | None = None,
+    start_known: bool = False,
 ) -> LoopRun:
     """Run the real forge loop through ``slots`` ticked slots over a :class:`FakeChainDb`.
 
@@ -447,13 +448,17 @@ def run_loop(
     gates 3 and 4 see single-era epochs of ``epoch_length`` slots (the
     fake has no ledger state for ``tip_and_slot_epochs``). ``drive(ticks,
     run)`` replaces the default ``slots`` ticks (it returns ``False`` when the
-    loop ended). An exception the
+    loop ended). ``start_known``: the clock already knows ``start_slot``
+    when the loop starts (otherwise it starts ``CurrentSlotUnknown``). An
+    exception the
     loop raises ends the run early and is kept in ``raised``; a loop that ends
     without one before shutdown fails the run.
     """
     from vibe.cardano.forge.trace import TraceNoLedgerView
 
     ticks = SlotTicks(start_slot)
+    if start_known:
+        ticks.publish(start_slot)
     cdb = (
         chain_db(lambda: ticks.slot)
         if chain_db is not None

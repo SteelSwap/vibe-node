@@ -47,6 +47,14 @@ def test_nothing_runs_while_the_slot_is_unknown() -> None:
     assert _forged(run) == [101, 102]
 
 
+def test_the_first_known_slot_is_decided_at_once() -> None:
+    """``wInitial = Nothing``: ``runWatcher`` runs ``forge`` on the slot it first reads
+    (Util/STM.hs:133-138), the start-up slot included.
+    """
+    run = run_loop(_make_pool_keys(), start_known=True, drive=lambda t, _r: t.tick())
+    assert _checked(run) == [100, 101]
+
+
 def test_unknown_again_stops_forging_until_a_slot_is_known() -> None:
     """Known to unknown (the tip fell past the safe zone) and back: only the known slots run."""
 
