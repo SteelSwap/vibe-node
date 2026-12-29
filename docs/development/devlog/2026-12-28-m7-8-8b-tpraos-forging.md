@@ -61,10 +61,26 @@ The 432 Alonzo blocks of the preview ImmutableDB fixture (chunks 00000 and 00001
 
 Mutants, each caught by the new tests: swapping the nonce and leader certificates in the header (13 failures), building every era's body with the Alonzo pattern (9), dropping the wrong-VRF guard (2), moving the KES guard by one period (3), and writing the body size off by one (9).
 
+## 2026-12-29: the leader check, and the C2 cutover branch
+
+The branch above waited unmerged while main moved on (the M7.8.9b typed `ShelleyValidatedTx`, the M7.6.9c envelope bytes on forged blocks, the M7.6.9d ChainDB cutover). It is merged, not rebuilt, into the C2 cutover branch `m7.8.8b-tpraos-forging-c2`, made from the current main. Two of the six conflicts needed thought:
+
+- `_extract_tx(vtx, era)`: main's path for the mempool's typed `ShelleyValidatedTx` stays first. That type holds a `ConwayTx` (the mempool instance is Conway's only), so in Shelley, Allegra or Mary it is now a `TypeError` naming the era, never an Alonzo body. Then the era family's `SegWitTx` or `AlonzoSegWitTx`.
+- main's ChainDB codec round trip for forged blocks now runs over Shelley to Conway, not only Babbage and Conway: the VolatileDB's hard fork codec takes the forged TPraos blocks too.
+
+The task also named the TPraos `checkIsLeader` with the overlay schedule. It is now ported as a library function:
+
+- `vibe.cardano.protocol.tpraos.overlay`: `OBftSlot`, `classify_overlay_slot` and `lookup_in_overlay_schedule` (cardano-protocol-tpraos `Rules/Overlay.hs:293-344`). All arithmetic is exact (`Fraction`), and the genesis key of an active slot is `Set.elemAt` over the keys in byte order.
+- `vibe.cardano.consensus.protocol.tpraos`: `TickedTPraosState`, `meets_leader_threshold` (the raw 64-byte leader output through `checkLeaderValue`, not Praos's `"L"` hash) and `tpraos_check_is_leader`.
+
+The overlay rows are worked by hand from Haskell's formulas. One row needs exact arithmetic: with d = 11/20 and slot 100, a float gives position 56 (`55.00000000000001`) where Haskell gives 55, and with f = 1/5 that is the difference between an active slot and a non-active one. The 600 rows of the 11.2.4 leader oracle run as Praos slots: their `mkInputVRF` hash XOR `seedL` is our `mkSeed`, and a leader's two certificates verify against their seeds. A `checkIsLeader` proof forged into a block in each TPraos era gives a header whose certificates verify under its own VRF key.
+
+Mutants, each caught: float `d` (1 failure), unsorted genesis keys (10), the nonce seed swapped for the leader seed (2), and the threshold checked on `rho` instead of `y` (1).
+
 ## What is left
 
-- The TPraos leader check (`checkIsLeader` with the overlay schedule) and the TPraos consensus configs of `protocol_info_cardano` are M7.3.18 (DEFER-LOW). Until then nothing in the running node makes a `TPraosIsLeader`. No target network is in a TPraos era, and preview forging stays off. The gap entry is now ["the TPraos eras forge as Haskell does, but no TPraos leader check feeds them yet"](../../specs/gaps/block_production.md).
-- There is no devnet run here. A devnet that starts in a TPraos era needs the leader check first.
+- What feeds the leader check in a running node: the TPraos `tickChainDepState` and the `TPraosLedgerView` forecast (the hard fork's TPraos `tick` and `check` still raise), and the TPraos consensus configs of `protocol_info_cardano`. Filling those configs also turns on the Byron-to-Shelley `tpraosInitialNonce` translation, which changes replays from Byron, so it stays with M7.3.18 (DEFER-LOW). Until then nothing in the running node makes a `TPraosIsLeader`. No target network is in a TPraos era, and preview forging stays off. The gap entry is now ["the TPraos eras forge as Haskell does, but the TPraos leader check is not wired into the hard fork yet"](../../specs/gaps/block_production.md).
+- There is no devnet run here. A devnet that starts in a TPraos era needs the wiring above first.
 
 ## Issues Encountered & Fixed
 
@@ -72,3 +88,4 @@ Mutants, each caught by the new tests: swapping the nonce and leader certificate
 |---|---|
 | The first counts in the preview test were guesses (10 blocks with transactions, one protocol version). | Measured and pinned: 2 blocks with transactions; versions 6.0 and 7.2. |
 | `test_chunked_bignum_slices.py` called the private `_extract_tx(tx)`, which now takes the era (Shelley-family and Alonzo-family transactions split differently). | The test passes `CardanoEra.CONWAY`. |
+| The float counterexample first picked for the exact-rational overlay row (`30 * 0.1`) is exactly 3.0 in IEEE doubles, so the test meant to show a float would disagree failed. | Searched for a real one: `100 * (11/20)` is `55.00000000000001` as a float. |

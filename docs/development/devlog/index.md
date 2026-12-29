@@ -67,6 +67,7 @@ Each entry is organized by phase, with specific module and work item details.
     - `forgeTPraosFields`, `tpraosCheckCanForge` and the TPraos `mkHeader` ported; the Shelley family forges the three-segment body
     - The four consensus golden TPraos headers re-signed byte for byte from the ledger examples' seeds; 432 Haskell-written preview Alonzo blocks re-forged byte for byte
     - The "forge builds its own body" row was already done by M7.8.8a: struck with evidence
+    - 2026-12-29: the TPraos `checkIsLeader` and overlay schedule ported as library functions, and the branch merged onto current main for the C2 cutover
 - **[2026-12-27 — The mux tests wait in turns, not seconds](2026-12-27-m7-7-2b-mux-test-turns.md)** (M7.7.2b, VNODE-760)
     - A CI load flake of the full-duplex mux test, traced to its 1 s wall-clock wait, not to the mux: a stall before the muxer's step lets the expired timer cancel a waiter whose segment is already queued
     - The 56 waits in the mux tests are now bounded in event-loop turns; 0 failures in 50 loaded runs; an injected stall fails the old test 3 of 3
