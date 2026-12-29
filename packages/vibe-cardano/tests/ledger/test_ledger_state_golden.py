@@ -30,14 +30,14 @@ from pathlib import Path
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_full, decode_list
-from vibe.cardano.binary.decoding import DecoderErrorDeserialiseFailure
+from vibe.cardano.binary.decoding import DecoderErrorDeserialiseFailure, Version
+from vibe.cardano.binary.encoder import Encoder, encode_list
 from vibe.cardano.consensus.ledger.tables import (
     InMemoryUTxOTables,
     stow_ledger_tables,
     unstow_ledger_tables,
 )
 from vibe.cardano.ledger.api import query_codec as q
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.credential import (
     key_hash_obj,
     script_hash_obj,
@@ -199,7 +199,6 @@ DEVNET = REPO / "tests/conformance/vectors/ledger"
 V2_SNAPSHOT = DEVNET / "devnet-conway/snapshot/1349_db-analyser"
 
 
-@pytest.mark.skipif(not V2_SNAPSHOT.is_dir(), reason="m7.0.10 ledger vectors not present")
 def test_haskell_v2_snapshot_keeps_the_utxo_in_its_tables() -> None:
     """A2 against a real 11.2.4 LedgerDB V2 (InMemory) snapshot of the Conway devnet.
 
@@ -228,8 +227,8 @@ def test_haskell_v2_snapshot_keeps_the_utxo_in_its_tables() -> None:
     assert tables.tables_size == 9
     assert nes_codec.encode_new_epoch_state(nes, nes_codec.CONWAY, tables) == stowed_raw
 
-    e9 = Enc(9)
-    e9.list_len(1)
+    e9 = Encoder(Version(9))
+    e9.encode_list_len(1)
     nes_codec.enc_utxo_tables_mempack(e9, tables)
     assert e9.result() == (V2_SNAPSHOT / "tables").read_bytes()
 
@@ -329,7 +328,7 @@ def test_leios_committee_golden() -> None:
     for version in (12, 13):
         data = (BINARY / f"LeiosCommitteePV{version}.cbor").read_bytes()
         committee = decode_full(version, "LeiosCommittee", dec_leios_committee, data)
-        e = Enc(version)
+        e = Encoder(version)
         enc_leios_committee(e, committee)
         assert e.result() == data
         assert [s.seat_vkey is None for s in committee.leios_committee_seats] == [True, False]
@@ -368,7 +367,7 @@ def test_stake_pool_state_metadata_is_strict_maybe() -> None:
     for md in (b"\x81" + metadata, b"\x80"):
         raw = head + md + tail
         sps = decode_full(9, "StakePoolState", lambda d: dec_stake_pool_state(d, Interns()), raw)
-        e = Enc(9)
+        e = Encoder(Version(9))
         enc_stake_pool_state(e, sps)
         assert e.result() == raw
     # The params' forms (bare record, ``null``) are not a ``StrictMaybe``.
@@ -440,8 +439,8 @@ def test_query_result_round_trip(name: str) -> None:
     dec, enc = QUERY[name]
     data = (QUERIES / f"{name}.cbor").read_bytes()
     results = decode_full(11, name, _qlist(dec), data)
-    e = Enc(11)
-    e.list_(results, enc)
+    e = Encoder(Version(11))
+    encode_list(e, enc, results)
     assert e.result() == data
 
 
@@ -494,8 +493,8 @@ def test_shelley_utxo_state_accepts_cbor_tx_out() -> None:
     entry = b"\x58" + bytes([len(packed)]) + packed
     assert raw.count(entry) == 1
     head = b"\x82\x58" + bytes([len(addr)]) + addr
-    word = Enc(2)
-    word.word(coin)
+    word = Encoder(Version(2))
+    word.encode_word(coin)
     variant = raw.replace(entry, head + word.result())
     assert (
         nes_codec.encode_new_epoch_state(
@@ -530,8 +529,8 @@ def test_shelley_stashed_avvm_round_trips() -> None:
         dataclasses.replace(nes, stashed_avvm_addresses=stashed), nes_codec.SHELLEY
     )
     addr = out.compact_addr()
-    word = Enc(2)
-    word.word(out.coin())
+    word = Encoder(Version(2))
+    word.encode_word(out.coin())
     expect = (
         b"\xa1\x82\x58\x20"
         + tx_in_id_bytes(txin)

@@ -76,33 +76,60 @@ from . import context_error_cases as CE
 from .translation_instance import (
     ERA_PROT_VER_HIGH,
     Instance,
+    golden,
+    instance,
     ledger_tx_info,
-    read_golden,
     rewrite_tx,
 )
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 ROOT = Path(__file__).resolve().parents[5]
-FORK_GOLDEN = json.loads(
-    (ROOT / "vendor/uplc/tests/golden/ledger_api_v1v2_1.71.0.0.golden.json").read_text()
-)
-CONTEXT_GOLDEN = json.loads(
-    (Path(__file__).parent / "golden" / "script_context_from_data.golden.json").read_text()
-)
 
 
 @cache
-def _golden(era: str) -> tuple[Instance, ...]:
-    return tuple(read_golden(era))
+def _fork_golden() -> dict:
+    """The uplc fork's frozen ``tx_info_to_data`` answers (read on first use)."""
+    return json.loads(
+        (ROOT / "vendor/uplc/tests/golden/ledger_api_v1v2_1.71.0.0.golden.json").read_text()
+    )
+
+
+@cache
+def _context_golden() -> dict:
+    """The frozen ``fromBuiltinData`` verdicts (read on first use)."""
+    return json.loads(
+        (Path(__file__).parent / "golden" / "script_context_from_data.golden.json").read_text()
+    )
 
 
 def _v1v2(era: str) -> list[Instance]:
-    return [i for i in _golden(era) if i.language in (Language.PlutusV1, Language.PlutusV2)]
+    return [i for i in golden(era) if i.language in (Language.PlutusV1, Language.PlutusV2)]
 
 
 def _translatable() -> list[Instance]:
     return _v1v2("conway") + [i for i in _v1v2("babbage") if i.tx is not None]
+
+
+def _translatable_id(i: Instance) -> str:
+    return f"{i.key}-{i.version}"
+
+
+# Collection keeps only the keys and ids of the translatable instances; the tests
+# resolve each instance from the shared cache, which is dropped here and at teardown.
+_TRANSLATABLE_KEYS = [i.key for i in _translatable()]
+_TRANSLATABLE_IDS = [_translatable_id(i) for i in _translatable()]
+golden.cache_clear()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _release_module_caches() -> Iterator[None]:
+    """Drop the decoded goldens, the context cases and the JSON goldens at module end."""
+    yield
+    golden.cache_clear()
+    _context_cases.cache_clear()
+    _fork_golden.cache_clear()
+    _context_golden.cache_clear()
 
 
 def _translate(inst: Instance, lti: object | None = None, lang: Language | None = None) -> object:
@@ -126,7 +153,7 @@ def _case_sha(inst: Instance) -> str:
 
 def test_golden_counts_and_pins() -> None:
     """The instance counts this module's evidence rests on, and the frozen answers' image."""
-    counts = Counter((i.era, i.version) for e in ("babbage", "conway") for i in _golden(e))
+    counts = Counter((i.era, i.version) for e in ("babbage", "conway") for i in golden(e))
     assert counts == {
         ("babbage", "PV1"): 47,
         ("babbage", "PV2"): 53,
@@ -136,11 +163,11 @@ def test_golden_counts_and_pins() -> None:
     }
     decodable = Counter(i.version for i in _v1v2("babbage") if i.tx is not None)
     assert decodable == {"PV1": 47, "PV2": 53}
-    assert all(i.tx is not None for i in _golden("conway"))
-    assert is_pinned(FORK_GOLDEN["oracle_image"]), FORK_GOLDEN["oracle_image"]
-    assert is_pinned(CONTEXT_GOLDEN["oracle"]["image_id"]), CONTEXT_GOLDEN["oracle"]
+    assert all(i.tx is not None for i in golden("conway"))
+    assert is_pinned(_fork_golden()["oracle_image"]), _fork_golden()["oracle_image"]
+    assert is_pinned(_context_golden()["oracle"]["image_id"]), _context_golden()["oracle"]
     for inst in _v1v2("babbage") + _v1v2("conway"):
-        rec = FORK_GOLDEN["tx_info"][inst.key]
+        rec = _fork_golden()["tx_info"][inst.key]
         assert rec["request_sha256"] == _case_sha(inst), inst.key
         assert rec["answer"]["ok"] and rec["answer"]["version"] == inst.version, inst.key
 
@@ -148,15 +175,16 @@ def test_golden_counts_and_pins() -> None:
 # --- acceptance 1: byte identity --------------------------------------------------------
 
 
-@pytest.mark.parametrize("inst", _translatable(), ids=lambda i: f"{i.key}-{i.version}")
-def test_tx_info_bytes_match_haskell(inst: Instance) -> None:
+@pytest.mark.parametrize("key", _TRANSLATABLE_KEYS, ids=_TRANSLATABLE_IDS)
+def test_tx_info_bytes_match_haskell(key: str) -> None:
     """Vibe's ``TxInfo`` ``toData`` bytes are Haskell's ``serialise (toData tiResult)``."""
+    inst = instance(key)
     info = _translate(inst)
     assert hasattr(info, "to_data"), info
     expected = ledger_api_v1.TxInfo if inst.language == Language.PlutusV1 else ledger_api_v2.TxInfo
     assert type(info) is expected
     got = encode_data(info.to_data()).hex()
-    assert got == FORK_GOLDEN["tx_info"][inst.key]["answer"]["data"]
+    assert got == _fork_golden()["tx_info"][inst.key]["answer"]["data"]
 
 
 def test_tx_info_byte_identity_counts() -> None:
@@ -193,7 +221,7 @@ def test_tx_info_bytes_match_live_oracle(oracle: SubprocessLedgerOracle) -> None
     n = 0
     for inst in _translatable():
         live = {k: v for k, v in oracle.plutus_tx_info_to_data(inst.result).items() if k != "id"}
-        assert live == FORK_GOLDEN["tx_info"][inst.key]["answer"], inst.key
+        assert live == _fork_golden()["tx_info"][inst.key]["answer"], inst.key
         assert encode_data(_translate(inst).to_data()).hex() == live["data"], inst.key
         n += 1
     assert n == 174
@@ -586,7 +614,7 @@ def test_script_context_cases_are_current() -> None:
     answers are unchanged).
     """
     cases = _context_cases()
-    recorded = CONTEXT_GOLDEN["cases"]
+    recorded = _context_golden()["cases"]
     assert set(cases) == set(recorded)
     assert len(cases) == 174 * 11
     for name, case in cases.items():
@@ -597,7 +625,7 @@ def test_script_context_from_data_matches_haskell() -> None:
     """The facade's ``from_data`` gives Haskell's ``fromBuiltinData`` verdict on every case."""
     verdicts: Counter = Counter()
     for name, case in _context_cases().items():
-        want = CONTEXT_GOLDEN["cases"][name]["answer"]
+        want = _context_golden()["cases"][name]["answer"]
         got = _verdict(_vibe_from_data(case["type"], bytes.fromhex(case["data"])))
         assert got == want, name
         verdicts[(name.rsplit("/", 1)[1], want["parsed"])] += 1
@@ -612,7 +640,7 @@ def test_script_context_round_trips() -> None:
         if not name.endswith("/ctx"):
             continue
         digest = hashlib.sha256(bytes.fromhex(case["data"])).hexdigest()
-        assert CONTEXT_GOLDEN["cases"][name]["answer"]["data_sha256"] == digest, name
+        assert _context_golden()["cases"][name]["answer"]["data_sha256"] == digest, name
 
 
 @pytest.mark.oracle
@@ -620,7 +648,7 @@ def test_script_context_from_data_live(oracle: SubprocessLedgerOracle) -> None:
     """The live oracle gives the frozen verdicts."""
     for name, case in _context_cases().items():
         live = oracle.plutus_ledger_api_from_data(case["type"], bytes.fromhex(case["data"]))
-        assert scv._digest(live) == CONTEXT_GOLDEN["cases"][name]["answer"], name
+        assert scv._digest(live) == _context_golden()["cases"][name]["answer"], name
 
 
 def test_context_error_live(tmp_path: Path) -> None:

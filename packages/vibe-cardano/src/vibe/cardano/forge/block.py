@@ -136,18 +136,29 @@ def _extract_tx(vtx: Any) -> Any:
     """``extractTx (ShelleyValidatedTx _txid vtx) = SL.extractValidatedTx vtx`` (Forge.hs:78-79).
 
     The body constructor needs each transaction's parts as their original
-    bytes (``originalBytes . view bodyTxL`` ..., I.hs:141-150), which is what
-    an ``AlonzoSegWitTx`` holds. Accepted here: an ``AlonzoSegWitTx`` as is,
-    or a transaction's original bytes, split by
-    :meth:`AlonzoSegWitTx.from_tx_bytes` (the parts' bytes are slices, never
-    re-encoded, as a memoized ``AlonzoTx`` keeps them). The typed
-    ``Validated (GenTx (ShelleyBlock proto era))`` (``ShelleyValidatedTx``)
-    arrives with m7.8.9 (ledger-supports-mempool) and plugs in here.
+    bytes and its is-valid flag (``originalBytes . view bodyTxL``, ``witsTxL``,
+    ``auxDataTxL``, ``isPhase2ValidTxL``, I.hs:126-160), which is what an
+    ``AlonzoSegWitTx`` holds. Accepted here:
+
+    * the mempool's typed ``Validated (GenTx (ShelleyBlock proto era))``, a
+      :class:`~vibe.cardano.consensus.shelley.mempool.ShelleyValidatedTx`
+      (m7.8.9b): ``extractValidatedTx`` gives the ``ConwayTx`` as validated (its
+      flag as ``applyAlonzoBasedTx`` set it), and ``ConwayTx.seg_wit_tx`` its parts'
+      original bytes;
+    * an ``AlonzoSegWitTx`` as is;
+    * a transaction's original bytes, split by :meth:`AlonzoSegWitTx.from_tx_bytes`
+      (the parts' bytes are slices, never re-encoded, as a memoized ``AlonzoTx``
+      keeps them).
 
     Raises:
         TypeError: anything else.
         DecoderError: bytes that are not an Alonzo-family transaction.
     """
+    from vibe.cardano.consensus.shelley.mempool import ShelleyValidatedTx
+    from vibe.cardano.ledger.api.mempool import extract_validated_tx
+
+    if isinstance(vtx, ShelleyValidatedTx):
+        return extract_validated_tx(vtx.vtx).seg_wit_tx()
     if isinstance(vtx, AlonzoSegWitTx):
         return vtx
     if isinstance(vtx, bytes | bytearray | memoryview):

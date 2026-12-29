@@ -31,8 +31,9 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder, encode_map
 from vibe.cardano.core_types import KeyHash, ScriptHash, TxId
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import AccountAddress, AccountId
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.credential import key_hash_obj, script_hash_obj
@@ -160,8 +161,8 @@ def _epoch_state(nes: Any, proposals: list[GovActionState]) -> Any:
 
 
 def _enc_drep_state_map(m: Any) -> bytes:
-    e = Enc(9)
-    e.map_(m, enc_credential, enc_drep_state, key=cred_ord)
+    e = Encoder(Version(9))
+    encode_map(e, enc_credential, enc_drep_state, m, key=cred_ord)
     return e.result()
 
 

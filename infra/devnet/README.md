@@ -196,6 +196,12 @@ infra/devnet/devnet-run --purpose "m7.0.14 power loss" --duration 4h \
 infra/devnet/devnet-run --slot long --profile conway \
     --purpose 'M7.0.12 PV10-11 HardForkInitiation' --duration 2h \
     -- infra/devnet/scripts/hardfork_pv11.sh
+
+# The M7.4.21 applyTx timing: Haskell (the pinned ledger oracle) and vibe's
+# library MEMPOOL on the gate corpus, alone on the host (both slots); results in
+# infra/devnet/results/m7.4.21/:
+infra/devnet/devnet-run --exclusive --purpose 'M7.4.21 applyTx timing' --duration 45m \
+    -- infra/devnet/scripts/applytx_timing.sh
 ```
 
 ```mermaid
@@ -593,6 +599,7 @@ check that the base's layers are a prefix of the build's (`images.json`).
 | amd64 | `sha256:f699a2c105b8de77eb0788446536c65252250e1c5037773466cacab6254b265b` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit da1ba95a (its five layers start with the base's three) | `tests/conformance/vectors/ledger/plutus-devnet/battery.jsonl`, `battery.meta.json` (M7.5.10, VNODE-571) |
 | amd64 | `sha256:b43e91389f5cf0395b17bdb5bf95e4f0ae416eb8f48f6f5eebde830a51dd655a` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit ee1eab9f (the same five layers as da1ba95a's build; only the revision label differs) | `tests/conformance/vectors/plutus/cost-model-governance/records.jsonl`, `cost_model_governance.meta.json` (M7.5.8 PLU-9, VNODE-498) |
 | amd64 | `sha256:50c86098cc34622586669d7e8f3f7151f6e22b4105b6fd944250051038111143` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit 49703f07 (the same five layers as da1ba95a's build; only the revision label differs) | `tests/conformance/vectors/ledger/v3_reject/cases.jsonl`, `run.json`, `meta.json` (M7.5.9b, VNODE-564) |
+| amd64 | `sha256:74ecd8ebfc01544ac7e072d98f2a12b3ae51c33c0abffb15ba3a0c3b9546e22b` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit a5ebddd9 (`scripts/chaindb_capture.sh`, 2026-12-28; `chain.meta.json`'s `devnet_init_built_from_node_image`, from the run's `facts.json`, records that the base's layers are a prefix of its own) | `tests/conformance/vectors/chaindb/devnet-live-forks/` (`capture.meta.json`), `tests/conformance/vectors/block/devnet-live-chain/` (`chain.meta.json`; its db-analyser snapshots and `env/`) (M7.0.11c) |
 | arm64 | `sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1` | `sha256:66690566d32fb64989f0a1747fa7db48222e9764daf6ff72b5bab7bd3a3c5496` (containerd store) | a local build outside the slots from the tree of commit c49011c6 (M7.0.6: its `/opt/devnet` scripts are that commit's, without the later `probe_tip.py`; containerd image store, created 2026-12-22T00:27Z); its five layers start with the base's three. It holds the release's `cardano-node` 11.2.4, `cardano-cli` 11.7.0.0 and `db-analyser` (git rev `206291115de9cc2c6661827e60748468062f421b`) | `tests/conformance/vectors/consensus/praos-header-replay-preview/` (`replay.meta.json`; m7.3.9b, VNODE-683), `praos-header-replay-preview-pv11-cut/`, `praos-header-replay-preview-pv11-tip/`, `praos-header-replay/chain.json` (m7.3.9b); `tests/conformance/vectors/network/n2c_cli_vibe.json` (m7.8.1c); `tests/conformance/vectors/node/genesis/errors.json` (m7.3.7); `tests/conformance/vectors/serialization/preview-history/summary.json`; the two db-analyser snapshots of `tests/conformance/vectors/ledger/preview-epoch-1519-script-data-hash/` (its README; m7.1.10b) |
 
 **Image tags and `--require-image-commit`.** Three images are built from the
@@ -1057,17 +1064,20 @@ stateDiagram-v2
   tipmon container or running the monitor outside the container; either of
   those would be a swap of that one module, and its tests are written
   against the interface and cross-checked with cbor2.
-- **The sampled rule (m7.0.7).** Nodes given as `cli` (`cardano-cli query
-  tip` on the node's socket) or `ping` (`cardano-cli ping --mode tip`) are
-  sampled and judged as before: per-node tip histories bounded to 2160
-  slots, a 10 s lookahead, fork evidence (two blocks at one height void a
-  match), vibe tips vouched for by a Haskell node. `tipmon replay` judges the
-  stored m7.0.7 samples (`results/m7.0.7/`, `samples.jsonl` lines without
-  `"format"`) with that rule. Sampled rounds carry no headers, so there is no
-  common ancestor to find: a sampled run has only the strict judgement
-  (`verdict_rule: strict`, `window: null`) whatever `--rule` says. The two kinds of node cannot be mixed in one
-  run. The `cli` and `ping` modes are removed once the m7.0.7b acceptance
-  pass below has run on the devnet host (VNODE-643, lane S0b).
+- **The sampled rule (m7.0.7), for replay only.** The m7.0.7 monitor sampled
+  tips with `cli` (`cardano-cli query tip` on the node's socket) and `ping`
+  (`cardano-cli ping --mode tip`) and judged them by per-node tip histories
+  bounded to 2160 slots, a 10 s lookahead, fork evidence (two blocks at one
+  height void a match) and vibe tips vouched for by a Haskell node. Those two
+  modes were removed after the M7.0.7b acceptance pass (VNODE-643,
+  `results/m7.0.7b/`): `n2n` is the only node method, and a `cli` or `ping`
+  node spec is refused. The rule stays so that `tipmon replay` still judges
+  the stored m7.0.7 samples (`results/m7.0.7/` and the fixtures in
+  `tests/conformance/tipmon/recorded/`, `samples.jsonl` lines without
+  `"format"`); a replay names each node as `NAME=KIND:n2n:HOST:PORT`, and only
+  the kind is read. Sampled rounds carry no headers, so there is no common
+  ancestor to find: a sampled replay has only the strict judgement
+  (`verdict_rule: strict`, `window: null`) whatever `--rule` says.
 - **The verdict needs vibe.** A run in which vibe produced nothing is not
   agreement, even though nothing disagreed. The summary's `verdict` has
   `run` (`vibe`, or `haskell-control`), `vibe_observed` (every monitored vibe
@@ -1149,9 +1159,30 @@ ran:
   it no vibe round agreed and its failures are `unreachable` or `timeout`.
 - `freeze`: the watchdog tripped.
 
-Still owed (VNODE-643, lane S0b): the 2.5 h acceptance pass of all these
-phases on the devnet host, with the 30 s proven-fork bar, after a fresh
-short-slot smoke run with a vibe image built from `main`.
+The M7.0.7b acceptance pass ran on 2026-12-28 at `main` 738b5770
+(`results/m7.0.7b/`): a short-slot smoke with the vibe image a long-slot build
+of that commit tagged (control and vibe 360/360 under both judgements,
+stop-vibe ok), then the 2.5 h pass. Its 2 h control had no divergence at all
+(7,199/7,199 rounds for the control and for vibe, under both judgements,
+while each followed head advanced several blocks at once in about 300 rounds),
+so it is inside the 30 s proven-fork bar; the
+partition was proven divergence (322 rounds, 3 of them `same_slot`); stopping
+vibe failed every round as `unreachable`; the freeze tripped the watchdog.
+`short-fork/control` read `NOT ok`: its 24 slot battles each settled within
+one round, so no round saw them, and each is listed in `forks`; whether that
+meets the card's "a short fork ... reported as divergence" is Elder's ruling,
+still open. `tests/conformance/tipmon/test_tipmon_acceptance.py` replays the
+frozen rounds to the committed summaries and runs the control check on
+mutants of them (a seen fork passes under 30 s and fails over it, an unproven
+one fails). The control's `ok` judges the Haskell pair only; vibe's
+criterion-7 score is the `vibe` class beside it. A first
+attempt was stopped after the devnet's chain halted 13 minutes into the
+control (no block for the 300-slot horizon, then `TraceNoLedgerView` in both
+Haskell nodes' logs): with k = 5 a 2 h control can end that way, and the
+summary's watchdog trips show it. With vibe not forging, the two Haskell pools hold two thirds of the stake, which puts the odds of a 300-slot gap at about 8% over a 2 h control (about 3.5e-5 after each block, 0.966^300 at f = 0.05); a halted run is stopped and run again (the abort is held in the milestones table). `tipmon-check.sh` rebuilds `vibe-uv-standin` and
+`devnet-init` at every invocation in the long slot, so a long run uses a
+rebuild of its commit, not the image ID a smoke used (`meta.json` names
+each).
 
 ```bash
 infra/devnet/devnet-run --purpose "tipmon control, stop vibe, freeze" --duration 2h20m \
@@ -1675,6 +1706,39 @@ No key leaves the run: the environment's keys stay in its `env` volume and the
 committee keys the script generates stay in `haskell-node-1`'s data volume
 (`/data/hf`); the exit trap takes the project down with `down -v`.
 
+## ChainDB capture (M7.0.11c)
+
+`scripts/chaindb_capture.sh` records chains and forks as two live Haskell
+nodes see them, for the ChainDB and block differentials. No vibe-node takes
+part. Run it in the long slot:
+
+```bash
+infra/devnet/devnet-run --slot long --profile conway \
+    --purpose 'M7.0.11c ChainDB capture' --duration 45m \
+    -- infra/devnet/scripts/chaindb_capture.sh
+```
+
+Both nodes start on a fresh environment. A helper container from the
+devnet-init image, with no network, reaches each node through its socket on
+the node's data volume (read-only), and starts a transaction load against
+each node (`chaindb_capture.py load`: `cardano-cli conway transaction build`,
+`sign` and `submit`, node 1 paying from `utxo1`, node 2 from `utxo2`). Then
+come `ROUNDS` (default 3) partitions: `haskell-node-2` leaves the compose
+network for `PARTITION_SECONDS` (15), each node's selected chain is read
+from Origin over node-to-client chain-sync (`snap`), and after the reconnect
+the chains are read every second until both nodes select the same tip. At the
+end the load stops, both nodes stop once they agree `FINAL_BLOCKS` (8) blocks
+later, their ChainDBs are copied out, and `chaindb_capture.py store` stores
+the ledger with db-analyser along node 1's ImmutableDB. The run takes about
+4 minutes after the image build. The directory
+(`$DEVNET_LOG_DIR/<project>.chaindb-capture/`, without the node log) is
+printed as a base64 tar between `=== CAPTURE-TAR-BEGIN` and
+`=== CAPTURE-TAR-END`; `python -m vibe.tools.oracle.chaindb_vectors
+--capture DIR` adopts it. `facts.json` names the node image ID, `cardano-node
+--version` and the devnet-init build, with whether the pinned base's layers
+are a prefix of its own; `facts.json` itself is not frozen: the adopt copies
+these into `capture.meta.json` and `chain.meta.json`. No key leaves the run.
+
 ## Files
 
 | Path | What it is |
@@ -1686,6 +1750,7 @@ committee keys the script generates stay in `haskell-node-1`'s data volume
 | `devnet.local.env.example` | template for the gitignored host settings |
 | `scripts/init_env.py` | `create-env` plus the profile patches and topology rewrite |
 | `scripts/smoke.sh` | the acceptance smoke check |
+| `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
 | `scripts/hardfork_pv11.sh`, `scripts/hardfork_pv11_store.py` | the M7.0.12 PV 10 to 11 `HardForkInitiation` scenario and its ledger store step |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
 | `scripts/probe_tip.py` | a stdlib N2N client that prints each node's tip (chain-sync `FindIntersect`) |
@@ -1694,7 +1759,7 @@ committee keys the script generates stay in `haskell-node-1`'s data volume
 | `results/m7.0.14/` | recorded power-loss runs (no host details) |
 | `scripts/run_devnet_tests.sh` | runs `tests/integration/devnet` against `haskell-node-1`, sampling its query answers into the dump volume |
 | `scripts/run_f_one.sh` | the M7.3.6 check on an `activeSlotsCoeff = 1` devnet with vibe-node as pool 3 |
-| `scripts/run_tcp_tests.sh` | the `tcp`-marked tests (real localhost sockets, deselected everywhere else) in the `devnet-tests` image, in the short slot with `--require-image-commit` (m7.0.15b; not run yet, see `docs/reference/testing.md`, "The tcp lane") |
+| `scripts/run_tcp_tests.sh` | the `tcp`-marked tests (real localhost sockets, deselected everywhere else) in the `devnet-tests` image, in the short slot with `--require-image-commit`, after a long-slot build of the same commit (m7.0.15b; first run 2026-12-28 at `b2e2fc50`: 8 of 8 passed; see `docs/reference/testing.md`, "The tcp lane") |
 | `scripts/sample_haskell_queries.sh` | one sample of `query tip`, `protocol-state` and `era-history`, run inside `haskell-node-1` |
 | `scripts/memsoak.sh` | memory soak with the m7.0.13 sampler (`vibe.tools.oracle.memsampler`, run on the host) and the tip monitor; see `docs/development/preview-sync-benchmark.md` |
 | `scripts/tipmon-check.sh` | the tip monitor's verification phases (control, partition, stop-vibe, freeze) and the m7.0.7b acceptance checks |

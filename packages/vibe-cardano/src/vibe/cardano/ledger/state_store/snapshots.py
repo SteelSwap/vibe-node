@@ -118,9 +118,9 @@ from vibe.cardano.binary.decoder import (
     decode_vmap_into,
     match_size,
 )
-from vibe.cardano.binary.decoding import DecoderErrorCustom
+from vibe.cardano.binary.decoding import DecoderErrorCustom, Version
+from vibe.cardano.binary.encoder import Encoder, encode_map
 from vibe.cardano.core_types import Credential, KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import NonZero, unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import (
@@ -1025,7 +1025,7 @@ def _write_pools(
 ) -> None:
     rows = []
     for pid, spss in pools.items():
-        e = Enc(9)
+        e = Encoder(Version(9))
         enc_stake_pool_snap_shot(e, spss)
         rows.append((bytes(pid), e.result()))
     store._db.executemany(f"INSERT INTO {g.tables['pools']} VALUES (?, ?)", rows)
@@ -1464,7 +1464,7 @@ class StoredPulserGovState:
 
     def encoded(self) -> bytes:
         """The record's CBOR (Conway, version 9: the only era this form exists in)."""
-        e = Enc(9)
+        e = Encoder(Version(9))
         enc_stored_gov_state(e, self)
         return e.result()
 
@@ -1586,13 +1586,13 @@ def dec_gov_state_into_store(d: VersionedDecoder, store: StateStore) -> StoredPu
     return StoredPulserGovState("m7.4.3-conway-gov-types", head, FrozenMap(g, P_DREPS, size), tail)
 
 
-def enc_stored_gov_state(e: Enc, gs: StoredPulserGovState) -> None:
+def enc_stored_gov_state(e: Encoder, gs: StoredPulserGovState) -> None:
     """The bytes ``dec_gov_state_into_store`` read: head, ``psDRepState`` (``encodeMap``), tail."""
     from vibe.cardano.ledger.eras.conway.state.vstate import enc_drep_state
 
-    e.raw(gs.head)
-    e.map_(gs.ps_drep_state, enc_credential, enc_drep_state, key=cred_ord)
-    e.raw(gs.tail)
+    e.encode_pre_encoded(gs.head)
+    encode_map(e, enc_credential, enc_drep_state, gs.ps_drep_state, key=cred_ord)
+    e.encode_pre_encoded(gs.tail)
 
 
 # -- the reward pulser (M7.4.15b) ------------------------------------------------------

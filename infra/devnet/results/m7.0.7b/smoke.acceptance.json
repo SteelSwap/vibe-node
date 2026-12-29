@@ -1,0 +1,84 @@
+{
+  "control": {
+    "bursts": 60,
+    "control": {
+      "agreed": 360,
+      "failures": {},
+      "match": {},
+      "max_slot_distance": 0,
+      "ratio": 1.0,
+      "rounds": 360
+    },
+    "false_divergence_rounds": 0,
+    "head_moves": {
+      "haskell-node-1": {
+        "advance": 107,
+        "advance_multi": 20,
+        "max_advance": 2,
+        "switch": 0
+      },
+      "haskell-node-2": {
+        "advance": 107,
+        "advance_multi": 20,
+        "max_advance": 2,
+        "switch": 0
+      },
+      "vibe-uv-standin": {
+        "advance": 107,
+        "advance_multi": 20,
+        "max_advance": 2,
+        "switch": 0
+      }
+    },
+    "longest_span_s": 0.0,
+    "ok": true,
+    "strict": true,
+    "vibe": {
+      "agreed": 360,
+      "failures": {},
+      "match": {},
+      "max_slot_distance": 0,
+      "ratio": 1.0,
+      "rounds": 360
+    }
+  },
+  "short-fork/control": {
+    "forks": [
+      {
+        "block": 82,
+        "hashes": [
+          "0x1eaf82d8893087916fa80dda89e4efaec4616009a3ba6caffccfd92227bcc80d",
+          "0xdb8704e848416c20a3605dd4fbbb56e8cf7506fba92e94368b8abd91b348a5f8"
+        ],
+        "ts": 1798439908.287
+      }
+    ],
+    "forks_received": 1,
+    "ok": false,
+    "proven_diverged_rounds": 0
+  },
+  "stop-vibe": {
+    "ok": true,
+    "vibe_after_stop": {
+      "agreed": 0,
+      "failures": {
+        "unreachable": 80
+      },
+      "match": {},
+      "max_slot_distance": null,
+      "ratio": 0.0,
+      "rounds": 80
+    },
+    "vibe_agreed_before_stop": true,
+    "vibe_before_stop": {
+      "agreed": 434,
+      "failures": {
+        "unreachable": 6
+      },
+      "match": {},
+      "max_slot_distance": 0,
+      "ratio": 0.9863636363636363,
+      "rounds": 440
+    }
+  }
+}

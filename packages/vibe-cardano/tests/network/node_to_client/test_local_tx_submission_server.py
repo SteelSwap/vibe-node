@@ -89,7 +89,7 @@ from vibe.cardano.network.node_to_client._cbor_codec import new_encoder
 from vibe.cardano.network.node_to_client.local_tx_submission import codec as lts_codec
 from vibe.cardano.network.node_to_client.local_tx_submission import server as lts_server
 from vibe.cardano.network.node_to_client.local_tx_submission import type as lts
-from vibe.cardano.network.txsubmission.cardano_codec import WireGenTx, decode_wire_gentx
+from vibe.cardano.serialization.gentx import GenTx, decode_gentx
 from vibe.cardano.testing import mock_ledger as m
 from vibe.core.protocols.codec import CodecError
 from vibe.core.protocols.limits import DecoderFailure
@@ -400,23 +400,12 @@ SUBMIT_ROWS = _jsonl(LEDGER_VECTORS / "n2c_submit.jsonl")
 def test_frozen_frames_decode_up_to_the_gentx_hook() -> None:
     """``codecLocalTxSubmission enc dec enc dec`` (NodeToClient.hs:209-213): ``[0, [6, #6.24(tx)]]``.
 
-    With the envelope decoder of :mod:`vibe.cardano.network.txsubmission.cardano_codec`
-    (``decodeNS`` and ``unwrapCBORinCBOR``, the same encoding for N2C,
-    Shelley/Node/Serialisation.hs:385-389) every frame gives era 6 and the row's
-    tx bytes. With the production decoder (m7.1.13a's ``decode_gentx``) the
-    frames split as the node split them: a GenTx the node closed on (63-byte
-    signature) is a codec error at the oracle's offset, the others decode with
-    the node's TxId. (The legacy codec's strict xfail in
-    ``tests/conformance/test_ledger_n2c_submit_vectors.py`` is M7.8.10's.)
+    With the production decoder (m7.1.13a's ``decode_gentx``; the interim
+    envelope decoder is gone since m7.8.7d) the frames split as the node split
+    them: a GenTx the node closed on (63-byte signature) is a codec error at the
+    oracle's offset, the others decode as era 6 with the node's TxId.
     """
-    codec = consensus_codec.default_codec_local_tx_submission(V19, decode_gentx=decode_wire_gentx)
     assert len(SUBMIT_ROWS) == 12
-    for r in SUBMIT_ROWS:
-        msg, rest = codec.decode(lts.StIdle, bytes.fromhex(r["sent_hex"]))
-        assert rest == b""
-        assert isinstance(msg, lts.MsgSubmitTx), r["label"]
-        assert isinstance(msg.tx, WireGenTx)
-        assert msg.tx.era_index == CONWAY and msg.tx.tx_bytes == bytes.fromhex(r["cbor"])
     production = consensus_codec.default_codec_local_tx_submission(V19)
     for r in SUBMIT_ROWS:
         frame = bytes.fromhex(r["sent_hex"])
@@ -427,6 +416,7 @@ def test_frozen_frames_decode_up_to_the_gentx_hook() -> None:
         else:
             msg, _ = production.decode(lts.StIdle, frame)
             assert isinstance(msg, lts.MsgSubmitTx) and msg.tx.tx_id.hex() == r["txid"], r["label"]
+            assert msg.tx.era_index == CONWAY
 
 
 def test_codec_reject_frames_are_the_live_answers() -> None:
@@ -714,21 +704,22 @@ class _ScriptedMempool:
 
 def test_live_node_answers_through_the_consensus_server() -> None:
     """The decodable frames: added gives ``8101``, rejected ``82 02 <reason>``, the live node's exact bytes."""
-    by_tx: dict[bytes, Any] = {}
+    by_tx: dict[str, Any] = {}
     rows = [r for r in SUBMIT_ROWS if r["node"]["outcome"] != "connection_closed"]
     assert sorted(r["node"]["outcome"] for r in rows) == ["MsgAcceptTx", "MsgRejectTx"] + [
         "MsgRejectTx"
     ]
     codec = lts_codec.codec_local_tx_submission(
         _no_tx,
-        decode_wire_gentx,
+        decode_gentx,
         lambda err: _encode(err),
         lambda d: hfc.decode_hard_fork_apply_tx_err(d, V19, decode_era=_raw_era_decoder),
     )
     events: list[Any] = []
 
-    def answer(tx: WireGenTx) -> Any:
-        reason = by_tx[tx.tx_bytes]
+    def answer(tx: GenTx) -> Any:
+        # The three rows share one body (one TxId): the answer is the current row's.
+        reason = by_tx["current"]
         if reason is None:
             return MempoolTxAdded(tx, {})
         return MempoolTxRejected(tx, _decode(bytes.fromhex(reason)))
@@ -736,7 +727,7 @@ def test_live_node_answers_through_the_consensus_server() -> None:
     async def main(reg: ResourceRegistry) -> list[bytes]:
         frames: list[bytes] = []
         for r in rows:
-            by_tx[bytes.fromhex(r["cbor"])] = r["node"]["reason_hex"]
+            by_tx["current"] = r["node"]["reason_hex"]
             mempool = _ScriptedMempool(answer)
             client_end, server_end, s2c = _channels()
             srv = consensus_server.local_tx_submission_server(events.append, mempool, reg)
@@ -757,7 +748,7 @@ def test_live_node_answers_through_the_consensus_server() -> None:
     assert [f.hex() for f in frames] == [r["node"]["answer_hex"] for r in rows]
     # TraceReceivedTx before addLocalTxs (Server.hs:31-32), one per submission.
     assert [type(e) for e in events] == [consensus_server.TraceReceivedTx] * 3
-    assert [e.tx.tx_bytes for e in events] == [bytes.fromhex(r["cbor"]) for r in rows]
+    assert [bytes(e.tx.tx_id).hex() for e in events] == [r["txid"] for r in rows]
 
 
 # --- Haskell's own mempool scripts, local adds through the server -----------

@@ -25,7 +25,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.ledger.core.base_types import Network
 from vibe.cardano.ledger.small_steps import (
     STS,
@@ -168,15 +168,15 @@ def apply_gov(
     return st, failures, list(events)
 
 
-def enc_ledger_gov_failure(e: Enc, f: ConwayGovFailure | ConwayMempoolFailure) -> None:
+def enc_ledger_gov_failure(e: Encoder, f: ConwayGovFailure | ConwayMempoolFailure) -> None:
     """``[3, failure]`` or ``[7, text]`` (``Sum ConwayGovFailure 3 !> To x``,
     ``Sum ConwayMempoolFailure 7 !> To t``, Ledger.hs:248, 253).
     """
     from vibe.cardano.ledger.eras.conway.rules.gov import enc_conway_gov_pred_failure
 
-    e.list_len(2)
+    e.encode_list_len(2)
     if isinstance(f, ConwayMempoolFailure):
-        e.word(7), e.text(f.text)
+        e.encode_word(7), e.encode_string(f.text)
         return
-    e.word(3)
+    e.encode_word(3)
     enc_conway_gov_pred_failure(e, f.failure)

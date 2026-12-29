@@ -7,7 +7,7 @@ Encoding.hs:56-57), around the places where the encoding depends on size or
 version:
 
 * ``blocks_made``: ``encodeMap`` switches to indefinite length above 23
-  entries from version 2 (Encoding/Encoder.hs:390-438, ``lengthThreshold``);
+  entries from version 2 (Encoding/Encoder.hs:397-408, 433-443, ``lengthThreshold``);
 * ``pparams`` / ``pparams_update``: the Conway field list
   (Core/PParams.hs:204-209) and the definite map of set fields
   (Core/PParams.hs:250-262), with 1 to 31 fields;

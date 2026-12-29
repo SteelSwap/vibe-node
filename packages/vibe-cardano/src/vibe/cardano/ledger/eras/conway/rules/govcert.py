@@ -32,8 +32,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import Credential
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import EpochInterval, Mismatch, add_epoch_interval
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.state.cert_state import (
@@ -151,7 +151,7 @@ ConwayGovCertPredFailure = (
 """``data ConwayGovCertPredFailure era`` (GovCert.hs:108-118); the union is in constructor order."""
 
 
-def _enc_mismatch_group(e: Enc, m: Mismatch[Coin]) -> None:
+def _enc_mismatch_group(e: Encoder, m: Mismatch[Coin]) -> None:
     """``ToGroup mm``: ``encCBORGroup`` of a ``Mismatch``, supplied then expected, inline
     in the sum's list (BaseTypes.hs:875-877).
     """
@@ -159,7 +159,7 @@ def _enc_mismatch_group(e: Enc, m: Mismatch[Coin]) -> None:
     enc_coin(e, m.expected)
 
 
-def enc_conway_gov_cert_pred_failure(e: Enc, f: ConwayGovCertPredFailure) -> None:
+def enc_conway_gov_cert_pred_failure(e: Encoder, f: ConwayGovCertPredFailure) -> None:
     """``EncCBOR (ConwayGovCertPredFailure era)``: ``Sum`` tags 0-5 (GovCert.hs:128-136).
 
     A credential is ``[tag, cred]``; a ``Mismatch`` is ``ToGroup``, so its two coins sit
@@ -167,22 +167,22 @@ def enc_conway_gov_cert_pred_failure(e: Enc, f: ConwayGovCertPredFailure) -> Non
     """
     match f:
         case ConwayDRepAlreadyRegistered(cred):
-            e.list_len(2), e.word(0)
+            e.encode_list_len(2), e.encode_word(0)
             enc_credential(e, cred)
         case ConwayDRepNotRegistered(cred):
-            e.list_len(2), e.word(1)
+            e.encode_list_len(2), e.encode_word(1)
             enc_credential(e, cred)
         case ConwayDRepIncorrectDeposit(mm):
-            e.list_len(3), e.word(2)
+            e.encode_list_len(3), e.encode_word(2)
             _enc_mismatch_group(e, mm)
         case ConwayCommitteeHasPreviouslyResigned(cred):
-            e.list_len(2), e.word(3)
+            e.encode_list_len(2), e.encode_word(3)
             enc_credential(e, cred)
         case ConwayDRepIncorrectRefund(mm):
-            e.list_len(3), e.word(4)
+            e.encode_list_len(3), e.encode_word(4)
             _enc_mismatch_group(e, mm)
         case ConwayCommitteeIsUnknown(cred):
-            e.list_len(2), e.word(5)
+            e.encode_list_len(2), e.encode_word(5)
             enc_credential(e, cred)
         case _:
             raise TypeError(f"not a ConwayGovCertPredFailure: {f!r}")

@@ -423,6 +423,14 @@ heads with no item structure, each sent once to the prefix check, the message
 ending at the check's last head. Keep-alive and every other protocol keep item
 framing, which is the same thing for a decoder that checks its lengths.
 
+The check holds every list length to cborg's `Int` bound, as the full decoder
+does (M7.7.5d, NET-16): cborg reads a length into an `Int`, so a `9b` head above
+2^63-1 is `DeserialiseFailure "expected list len"` at the head (the 11.2.4
+oracle row `list-len-too-big`). Because the check decides where a message ends,
+a bare `9b 80 00 00 00 00 00 00 00` in `StIdle`, or a peer list or address of
+that length in `StBusy`, is a `DecoderFailure` as soon as it arrives instead of
+a wait for the rest of a message Haskell has already refused.
+
 ```mermaid
 flowchart LR
     A["chunk from the mux"] --> B["CborHeadStream:<br/>next head"]
@@ -464,7 +472,7 @@ connection to a Haskell peer (findings NET-3, TXSUB-ACK).
 | vibe module | Haskell |
 |---|---|
 | `network/txsubmission/codec.py` | `Protocol.TxSubmission2.Type` and `.Codec`: states, state tokens, messages, `byteLimitsTxSubmission2`, `timeLimitsTxSubmission2`, `codecTxSubmission2` (`encodeTxSubmission2`, `decodeTxSubmission2`) and the prefix check |
-| `network/txsubmission/cardano_codec.py` | the hard-fork `GenTxId`/`GenTx` `encodeNodeToNode`/`decodeNodeToNode` at `CardanoNodeToNodeVersion2` (interim, until m7.1.13) |
+| `network/txsubmission/cardano_codec.py` | `cTxSubmission2Codec`: the hard-fork `GenTxId`/`GenTx` `encodeNodeToNode`/`decodeNodeToNode` at `CardanoNodeToNodeVersion2`, over `serialization/gentx.py` since M7.8.7d (the Byron `GenTx` envelope decoded here until M7.4.27) |
 | `network/txsubmission/inbound_v1.py` | `TxSubmission.Inbound.V1.txSubmissionInbound` under `txSubmissionServerPeerPipelined` |
 | `network/txsubmission/null_mempool.py` | an empty reader and a discarding writer, for tests of the inbound alone |
 | `network/txsubmission_protocol.py` | the stub loop the node still runs until M7.7.11b (announces no transactions) |
@@ -485,6 +493,20 @@ What the build changed:
   string. Every `GenTxId_*`/`GenTx_*` golden of the consensus suite
   decodes and re-encodes byte for byte, alone and inside the messages. Ids
   compare by hash only, ignoring the era, as `OneEraGenTxId` does.
+- **The production `GenTx` (M7.8.7d).** The values are `gentx.GenTx` and
+  `gentx.GenTxId`, the types the node's mempool holds: a Shelley-based
+  transaction is decoded in full by its era's ledger decoder at
+  `eraProtVerLow`. One that does not decode (a 63-byte signature, a
+  duplicate map key, trailing bytes in the CBOR-in-CBOR) fails
+  `MsgReplyTxs`'s decode, so the inbound ends in `DecoderFailure` and the
+  connection closes, as `runPeerWithLimits` and the mux do in Haskell. A
+  Byron `GenTx` is decoded as far as its `MempoolPayload` envelope (the
+  Byron ledger codecs are M7.4.27) and the mempool rejects it, as Haskell's
+  Conway mempool does (`HardForkApplyTxErrWrongEra`). The interim
+  `WireGenTx`/`WireGenTxId`, which read only the envelope and the body
+  hash, are deleted. `cardano_codec_tx_submission2()` and the mempool
+  reader/writer interface keep their names and shapes; only the element
+  types changed (see the [mempool page](mempool.md#the-hard-fork-gentx-in-the-mempool-and-n2n-txsubmission-m787d)).
 - **Inbound V1.** This is the 11.2.4 default (`TxSubmissionLogicV1`). After
   `MsgInit` the inbound waits `TxSubmissionInitDelay` (60 s, NET-19). It
   then runs `serverIdle`/`handleReply`/`acknowledgeTxIds`/`serverReqTxs`/
@@ -1029,8 +1051,9 @@ sequenceDiagram
 - **The body check.** For Cardano, `blockMatchesHeader` is the hard fork
   combinator's: `False` across eras, otherwise the era's check, which for
   the Shelley-based eras compares the body hash only. The body size is the
-  BBODY rule's (M7.4.22). Byron and Dijkstra fail closed: vibe raises
-  rather than answers, because it has no consensus block for either yet.
+  BBODY rule's (M7.4.22). Byron blocks and EBBs are checked with Byron's
+  own `abobMatchesBody` since M7.7.9c (below); Dijkstra fails closed (vibe
+  raises rather than answers, because it has no consensus block yet).
 - **Decoding.** `MsgBlock` goes through `decode_n2n_block_strict` inside the
   codec, and the `HardForkBlock` is built there. An Alonzo-family body whose
   IsValid indices are not strictly ascending fails that decode, as Haskell's
@@ -1067,6 +1090,56 @@ The devnet checks (an adversarial server against both clients, and the
 client against two Haskell peers) read files written by
 `tests/conformance/network_oracle/capture_blockfetch_client.py`; they skip
 until a run captures them.
+
+### Byron blocks in `HardForkBlock` (m7.7.9c, VNODE-705 / VNODE-590)
+
+Until this part, `hard_fork_block` raised `ByronBlockNotSupported` for era 0,
+so a Byron block fetched by the ported client ended the connection where
+Haskell stores it, and `estimate_block_size` of a Byron header raised too. The Byron
+consensus block already existed (`consensus/byron/serialisation.py`,
+M7.2.13a; its `blockMatchesHeader`, M7.3.8d); M7.7.9c puts it inside the hard
+fork block, as Haskell's `OneEraBlock` does, and reuses Byron's decoders
+rather than writing new ones.
+
+This changes the ported client (m7.7.9b) and the ported ChainDB codecs only.
+The running node still uses the legacy block-fetch client, which logs and
+drops a Byron block (`node/peer_manager.py`, the block sink's `put`) until
+the M7.7.12 cutover makes the ported client the node's client.
+
+| vibe | Haskell (ouroboros-consensus 88ae3dbc) |
+|---|---|
+| `client_interface.hard_fork_block` (era 0) | `decodeDiskHfcBlock` tags 0 and 1: `BlockByron <$> decodeByronBoundaryBlock` / `decodeByronRegularBlock epochSlots` (`Cardano/Node.hs:181-207`, `Byron/Ledger/Serialisation.hs:209-242`) |
+| `HardForkBlock.get_header_fields` | `getBlockHeaderFields` over Byron's `HasHeader (Header ByronBlock)` (`Byron/Ledger/Block.hs:232-238`) |
+| `chain_sel.get_header`, `HardForkHeader.header_prev_hash` / `header_is_ebb`, `header_to_is_ebb` | `GetHeader (HardForkBlock xs)` (`HardFork/Combinator/Block.hs:58-77`) over Byron's `getHeader`, `headerIsEBB` (`Byron/Ledger/Block.hs:154-189`) and `headerPrevHash` (`:240-246`) |
+| `estimate_block_size` (era 0) | the Cardano `estimateHfcBlockSize` (`Cardano/Node.hs:250-260`): `byronHeaderBlockSizeHint` with **no** wrapper bytes (`Byron/Node/Serialisation.hs:79-80`); the Shelley-based eras add 2 |
+| `HardForkVolatileCodec` / `HardForkImmutableCodec`, `unnest_header` | `encodeDiskHfcBlock`, `getHfcBinaryBlockInfo` (Byron's `byronBinaryBlockInfo` unshifted), `decodeNested` (Byron's `decodeDiskDep` then `nest`), `unnest` (`Cardano/Node.hs:159-248`, `SerialiseDisk.hs:83-91`, `Byron/Node/Serialisation.hs:206-276`, `Byron/Ledger/Serialisation.hs:112-124`) |
+
+One detail is easy to get wrong: the combinator's default
+`estimateHfcBlockSize` (`Serialisation/Common.hs:313-319`) adds 2 bytes for
+every era, but the Cardano instance overrides it and adds them only after
+Byron, because a Byron block is stored and sent as Byron's own `[0|1, block]`
+with no extra envelope. The measured Haskell sizes of the Byron goldens, 869
+and 94 bytes, are exactly the headers' size hints.
+
+The Byron decoders need the epoch size, which Haskell takes from the Byron
+entry of `CardanoCodecConfig`; vibe's strict HFC registry holds it once
+`register_byron_codecs` has run (the node does it at boot). Before that a Byron
+block still raises `ByronBlockNotSupported`, which stops a database open
+rather than truncating a file.
+
+Tests: `tests/conformance/network/test_blockfetch_client_vectors.py` now
+replays every Byron pair through `read_cardano_block` and compares both
+points, `blockMatchesHeader` and `estimateBlockSize` with Haskell's;
+`test_blockfetch_client.py::test_byron_*` checks the vendored `exampleBlock`
+and `exampleEBB` against Haskell's `Examples.hs` (slots, block numbers,
+previous hashes, `HeaderHash_Byron`); `storage/immutable_db/test_byron_hard_fork_codec.py`
+takes all 46 Haskell-written preprod Byron blocks through both codecs: fields
+equal to the secondary index and db-analyser's rows, the files `appendBlock`
+writes equal to cardano-node's, `ValidateAllChunks` to db-analyser's rows,
+and a sample of 276 of db-analyser's 3,599 corrupted copies repaired as db-analyser
+repaired them. Still outside this part: Byron's tiebreaker and select views
+(chain selection, `gaps/consensus.md`), the Byron integrity check in
+`hard_fork_check_integrity`, and the Byron ledger (M7.4.27).
 
 ## Block-fetch decision (m7.7.10, VNODE-547)
 

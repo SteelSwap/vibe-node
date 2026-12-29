@@ -59,9 +59,11 @@ from vibe.tools.conformance.blockdiff import (
     ChainBlock,
     HaskellVerdict,
     body_indefinite,
+    body_swap,
     foreign_body,
     kes_flip,
     read_immutable,
+    tx_count,
 )
 from vibe.tools.oracle.ledger import SubprocessLedgerOracle, require_freezable
 
@@ -71,6 +73,7 @@ CHAIN = VECTORS / "devnet-conway-chain"
 VERDICTS = VECTORS / "verdicts.jsonl"
 META = VECTORS / "verdicts.meta.json"
 TX_CHAIN = VECTORS / "devnet-conway-tx-chain"
+LIVE_CHAIN = VECTORS / "devnet-live-chain"
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +83,7 @@ class ChainVectors:
     chain: Path
     verdicts: Path
     meta: Path
+    body_swaps: bool = False
 
 
 CHAINS: dict[str, ChainVectors] = {
@@ -87,8 +91,15 @@ CHAINS: dict[str, ChainVectors] = {
     "devnet-conway-tx-chain": ChainVectors(
         TX_CHAIN, VECTORS / "tx-chain-verdicts.jsonl", VECTORS / "tx-chain-verdicts.meta.json"
     ),
+    "devnet-live-chain": ChainVectors(
+        LIVE_CHAIN,
+        VECTORS / "live-chain-verdicts.jsonl",
+        VECTORS / "live-chain-verdicts.meta.json",
+        body_swaps=True,
+    ),
 }
-"""The frozen chains by name: m7.0.11a's db-synthesizer chain and m7.4.25's chain with transactions."""
+"""The frozen chains by name: m7.0.11a's db-synthesizer chain, m7.4.25's chain with
+transactions, and M7.0.11c's chain of two live nodes (with the body-swap cases)."""
 PREVIEW_IMMUTABLE = REPO / "packages/vibe-cardano/tests/fixtures/haskell-db/preview/immutable"
 #: The preview block whose body the swapped-body cases carry: chunk 30380,
 #: its first block (slot 131241693, 1023 body bytes, Conway).
@@ -150,8 +161,28 @@ def read_foreign_body(path: Path = PREVIEW_IMMUTABLE) -> bytes:
     return blocks[index].body
 
 
-def compute(chain_dir: Path = CHAIN) -> tuple[list[BlockCase], dict[str, Any], str | None]:
-    """Every case's Haskell verdict and the control, from the oracle image."""
+def swap_donor(chain: Sequence[ChainBlock], b: ChainBlock) -> ChainBlock | None:
+    """The block whose body ``b``'s ``body_swap`` case carries (M7.0.11c).
+
+    The next block after ``b`` with transactions and another body; failing
+    that, the nearest such block before it. ``None`` when ``b`` has no
+    transactions or no other block has.
+    """
+    if tx_count(b) == 0:
+        return None
+    later = [d for d in chain[b.index + 1 :] if tx_count(d) and d.body != b.body]
+    earlier = [d for d in reversed(chain[: b.index]) if tx_count(d) and d.body != b.body]
+    return (later or earlier or [None])[0]
+
+
+def compute(
+    chain_dir: Path = CHAIN, body_swaps: bool = False
+) -> tuple[list[BlockCase], dict[str, Any], str | None]:
+    """Every case's Haskell verdict and the control, from the oracle image.
+
+    ``body_swaps`` adds, for every block with transactions, the block with
+    the body of another such block of the chain (:func:`swap_donor`).
+    """
     chain = read_immutable(chain_dir / "immutable")
     meta = json.loads((chain_dir / "chain.json").read_text())
     if [(b.slot, i) for i, b in enumerate(chain)] != [
@@ -168,13 +199,26 @@ def compute(chain_dir: Path = CHAIN) -> tuple[list[BlockCase], dict[str, Any], s
     control: list[dict[str, Any]] = []
 
     def case(
-        kind: str, b: int, parent: int, mode: str, raw: bytes, answer: Mapping[str, Any]
+        kind: str,
+        b: int,
+        parent: int,
+        mode: str,
+        raw: bytes,
+        answer: Mapping[str, Any],
+        donor: int | None = None,
     ) -> None:
         cid = f"{kind}/{b}" if mode == "validate" else f"{kind}-{mode}/{b}"
         cases.append(
             BlockCase(
-                cid, kind, b, parent, mode, hashlib.sha256(raw).hexdigest(), verdict_of(answer)
-            )  # type: ignore[arg-type]
+                cid,
+                kind,
+                b,
+                parent,
+                mode,  # type: ignore[arg-type]
+                hashlib.sha256(raw).hexdigest(),
+                verdict_of(answer),
+                donor,
+            )
         )
 
     with SubprocessLedgerOracle(mounts=[str(chain_dir.resolve())]) as oracle:
@@ -203,6 +247,10 @@ def compute(chain_dir: Path = CHAIN) -> tuple[list[BlockCase], dict[str, Any], s
             if b.index % FOREIGN_EVERY == 0:
                 raw = foreign_body(b, foreign)
                 case("foreign_body", b.index, p, "validate", raw, probe(parent_sid, raw))
+            donor = swap_donor(chain, b) if body_swaps else None
+            if donor is not None:
+                raw = body_swap(b, donor)
+                case("body_swap", b.index, p, "validate", raw, probe(parent_sid, raw), donor.index)
             case("duplicate", p, p, "validate", chain[p].raw, probe(parent_sid, chain[p].raw))
             if b.index + 1 < len(chain):
                 nxt = chain[b.index + 1]
@@ -283,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
     target = CHAINS[args.chain]
     if args.run:
         adopt(args.run, target.chain)
-    cases, extra, iid = compute(target.chain)
+    cases, extra, iid = compute(target.chain, target.body_swaps)
     text = render(cases)
     if args.check:
         meta = json.loads(target.meta.read_text())

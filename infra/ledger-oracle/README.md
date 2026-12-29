@@ -585,7 +585,7 @@ of what it encoded. It shows what the goldens and the memoised-bytes oracle
 cannot: the bytes Haskell writes for a value it constructed, including the
 switch to indefinite length above 23 entries (`encodeMap`, `encodeSet`,
 `encodeList`; `variableMapLenEncoding`/`variableListLenEncoding`,
-`Encoding/Encoder.hs:390-491`). Types (`LedgerOracle.Encode.codecs`, era types
+`Encoding/Encoder.hs:397-508`). Types (`LedgerOracle.Encode.codecs`, era types
 at Conway):
 
 | `type` | Haskell value | Encoder |
@@ -821,9 +821,12 @@ the ledger error. The source is `applyBlockOp` in
 db-synthesizer chain and its mutations into `tests/conformance/vectors/block/`
 (`--check` compares and writes nothing; `--chain devnet-conway-tx-chain` does
 the same for m7.4.25's chain with transactions, from
-`infra/devnet/scripts/tx_block_chain.py`); `tests/conformance/differential/block/`
-compares vibe with them offline ("Block differential" in
-`docs/reference/testing.md`).
+`infra/devnet/scripts/tx_block_chain.py`, and `--chain devnet-live-chain` for
+M7.0.11c's ImmutableDB of two live nodes, `chaindb_capture.sh`, whose cases
+add `body_swap`: a block with the body of another block of the same chain,
+both with transactions; frozen with e5, `sha256:f7550510…`);
+`tests/conformance/differential/block/` compares vibe with them offline
+("Block differential" in `docs/reference/testing.md`).
 
 ## ChainDB session endpoints (m7.0.11 part b)
 
@@ -871,6 +874,19 @@ DIR` first adopts the forks `infra/devnet/scripts/fork_chains.py` forged;
 `--check` compares and writes nothing); `tests/conformance/differential/chainsel/`
 compares vibe with them offline ("Chain-selection differential" in
 `docs/reference/testing.md`).
+
+**Live forks (M7.0.11c).** `--capture DIR` adopts the output of
+`infra/devnet/scripts/chaindb_capture.sh` (two live 11.2.4 devnet nodes under
+a transaction load, partitioned three times): `chaindb_open` with `from` over
+each node's stopped ChainDB and `chaindb_blocks` of node 1's give the `final`
+chain and its recorded tip, and each node's chain at each split, as it served
+it over chain-sync, is a fork with the node's own tip as its recorded tip.
+`--fixture devnet-live-forks` freezes (and `--check`s) its scenarios, with
+`body_swap` (a block carrying another block's non-empty body), into
+`live-scenarios.jsonl`; its meta's `control.live` adds node 2's ChainDB
+against node 1's, the served bytes against the ChainDB's, and each round's
+live heal against the oracle's `pair` outcomes. Frozen with e6
+(`sha256:56c884a4…`); every control holds.
 
 ## Era translation (`translate_era`, `translate_chain_dep_state`; m7.3.15)
 

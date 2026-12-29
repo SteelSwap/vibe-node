@@ -35,7 +35,7 @@ from .test_govcert_matches_haskell import check_row
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 VECTORS = Path(__file__).resolve().parent / "vectors/ledger/govcert-order"
-META = json.loads((VECTORS / "meta.json").read_text()) if (VECTORS / "meta.json").exists() else {}
+META = json.loads((VECTORS / "meta.json").read_text())
 
 
 def _file(rel: str) -> bytes:
@@ -60,8 +60,6 @@ def test_registration_order_equals_the_ledger(pv: int, name: str) -> None:
 
 def test_the_order_vectors_are_the_generator_cases() -> None:
     """Every frozen case is :data:`ORDER_CASES`' and both orders are there, valid and not."""
-    if not CASES:
-        pytest.skip("govcert-order vectors not recorded")
     assert META["oracle"]["target"] == "cardano-node 11.2.4"
     assert META["cases"] == [n for n, _ in vectors.ORDER_CASES]
     for pv in META["pvs"]:

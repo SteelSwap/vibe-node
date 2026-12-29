@@ -642,8 +642,6 @@ class _FixtureLedger:
 
 
 def _session_rows() -> list[dict]:
-    if not SESSIONS.is_file():
-        pytest.skip(f"{SESSIONS.relative_to(ROOT)} not captured (module m7.8.2a)")
     rows = [json.loads(x) for x in SESSIONS.read_text().splitlines() if x]
     return [r for r in rows if r["session"] == "local-state-query"]
 
@@ -820,6 +818,7 @@ async def _balanced(db: Any, before: Any, timeout: float = 2.0) -> bool:
     return True
 
 
+@pytest.mark.golden  # the 11.2.4 node's frozen replies (m7.0.15: never skipped)
 async def test_live_session_over_the_running_listener() -> None:
     """Rows 0-10 sent over the Unix socket get the 11.2.4 node's replies, then a restart.
 

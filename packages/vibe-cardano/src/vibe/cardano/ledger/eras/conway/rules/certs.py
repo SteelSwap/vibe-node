@@ -39,8 +39,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import Credential
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.eras.conway.governance.procedures import DRepVoter, GovPurposeId
 from vibe.cardano.ledger.eras.conway.governance.proposals import GovActionState
 from vibe.cardano.ledger.eras.conway.governance.state import Committee
@@ -105,13 +105,13 @@ class CertEvent:
     event: Any
 
 
-def enc_conway_certs_pred_failure(e: Enc, f: ConwayCertsPredFailure) -> None:
+def enc_conway_certs_pred_failure(e: Encoder, f: ConwayCertsPredFailure) -> None:
     """``EncCBOR (ConwayCertsPredFailure era)``: ``Sum CertFailure 1 !> To x``
     (Certs.hs:157-165): ``[1, cert failure]``.
     """
     if not isinstance(f, CertFailure):
         raise TypeError(f"not a ConwayCertsPredFailure: {f!r}")
-    e.list_len(2), e.word(1)
+    e.encode_list_len(2), e.encode_word(1)
     enc_conway_cert_pred_failure(e, f.failure)
 
 

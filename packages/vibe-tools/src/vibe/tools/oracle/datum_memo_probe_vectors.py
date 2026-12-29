@@ -123,8 +123,9 @@ class _Golden:
     """One golden ledger state: its ``utxosUtxo`` term and the address and value of its output."""
 
     def __init__(self, name: str) -> None:
+        from vibe.cardano.binary.decoding import Version
+        from vibe.cardano.binary.encoder import Encoder
         from vibe.cardano.consensus.hardfork.combinator import serialise_disk as sd
-        from vibe.cardano.ledger.core._encoder import Enc
         from vibe.cardano.ledger.eras.shelley.ledger_state_codec import enc_utxo_mempack
 
         self.name = name
@@ -132,7 +133,7 @@ class _Golden:
         st = sd.decode_disk_ledger_state(self.data).current.current_state
         self.epoch = int(st.shelley_ledger_state.nes_el) + 1
         utxo = st.shelley_ledger_state.nes_es.es_l_state.ls_utxo_state.utxos_utxo
-        e = Enc(7)
+        e = Encoder(Version(7))
         enc_utxo_mempack(e, utxo)
         self.term = e.result()
         if self.data.count(self.term) != 1:

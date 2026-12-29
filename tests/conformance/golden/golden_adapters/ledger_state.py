@@ -31,10 +31,10 @@ from pathlib import Path, PurePosixPath
 from golden_adapters._base import Adapter
 from golden_adapters.ledger_tx import _sorted, pretty
 from vibe.cardano.binary.decoder import decode_full, decode_list
+from vibe.cardano.binary.encoder import Encoder, encode_list
 from vibe.cardano.ledger.api.query_codec import QUERY_RESULT_CODECS
 from vibe.cardano.ledger.api.query_json import QUERY_RESULT_JSON
 from vibe.cardano.ledger.core import _aeson
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.state_codec import dec_leios_committee, enc_leios_committee
 from vibe.tools.conformance.golden import MissingCodecError
 from vibe.tools.oracle.types import GoldenCase, register_codec
@@ -45,7 +45,7 @@ def _version(case: GoldenCase) -> int:
 
 
 def _enc(value: object, case: GoldenCase) -> bytes:
-    e = Enc(_version(case))
+    e = Encoder(_version(case))
     enc_leios_committee(e, value)  # type: ignore[arg-type]
     return e.result()
 
@@ -87,8 +87,8 @@ def _dec_query_results(case: GoldenCase) -> object:
 
 def _enc_query_results(value: object, case: GoldenCase) -> bytes:
     _, _, enc = _query(case)
-    e = Enc(_version(case))
-    e.list_(value, enc)  # type: ignore[arg-type]
+    e = Encoder(_version(case))
+    encode_list(e, enc, value)  # type: ignore[arg-type]
     return e.result()
 
 

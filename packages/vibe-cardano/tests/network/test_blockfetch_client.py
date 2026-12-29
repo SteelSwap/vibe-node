@@ -32,7 +32,6 @@ import pytest
 
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.consensus.hardfork.cardano.eras import (
-    ByronBlockNotSupported,
     CardanoEra,
     block_tag_of_era,
 )
@@ -690,37 +689,97 @@ def test_estimate_block_size(era: str, cardano_decoders: None) -> None:
     assert ci.block_fetch_size(_hwt(hdr)) == want
 
 
-def test_byron_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The receive path has no Byron block yet: ``hard_fork_block`` and the size
-    estimate raise rather than answer (docs/specs/gaps/networking.md, "Byron and
-    Dijkstra pairs fail closed"). ``block_matches_header`` answers for Byron
-    (Byron's ``abobMatchesBody``, m7.3.8d): an EBB header over a regular block
-    does not match, and the era mismatch comes first.
+#: The Byron goldens' block and header bytes come from ``exampleBlock`` and
+#: ``exampleEBB`` (ouroboros-consensus-cardano
+#: ``src/unstable-byron-testlib/Test/Consensus/Byron/Examples.hs:154-183``),
+#: forged for ``kEpochSlots dummyK`` = 100 slots per epoch.
+BYRON_GOLDEN_EPOCH_SLOTS = 100
+BYRON_VECTORS = ROOT / "tests/conformance/vectors/network/blockfetch-client/golden.jsonl"
+
+
+@pytest.fixture
+def byron_decoders(cardano_decoders: None) -> None:
+    """:func:`cardano_decoders` plus Byron's (``register_byron_codecs``, m7.2.13a)."""
+    from vibe.cardano.consensus.byron import serialisation as bs
+
+    bs.register_byron_codecs(bs.ByronCodecConfig(BYRON_GOLDEN_EPOCH_SLOTS))
+
+
+def _haskell_byron(name: str) -> dict[str, Any]:
+    import json
+
+    for line in BYRON_VECTORS.read_text().splitlines():
+        v = json.loads(line)
+        if v["case"]["name"] == f"golden/Byron_{name}":
+            return v["haskell"]  # type: ignore[no-any-return]
+    raise AssertionError(name)
+
+
+@pytest.mark.parametrize("kind", ["regular", "EBB"])
+def test_byron_golden_pair(kind: str, byron_decoders: None) -> None:
+    """The receive path takes a Byron block (M7.7.9c): ``read_cardano_block``
+    builds ``HardForkBlock`` over the ``ByronBlock``, whose point is the
+    header's and Haskell's (the blockfetch-client-traces exporter's
+    ``blockPoint``); Byron's ``blockMatchesHeader`` holds; ``estimateBlockSize``
+    is the header's ``byronHeaderBlockSizeHint`` with no wrapper bytes
+    (Cardano/Node.hs:250-251), Haskell's 869 and 94, which is also the hint of
+    ``getHeader`` of the block (``exampleHeader = getHeader exampleBlock``,
+    Examples.hs:185-189: the block's length plus 7 + 2).
     """
     from vibe.cardano.consensus.byron import serialisation as bs
 
-    with pytest.raises(ByronBlockNotSupported):
+    hdr, blk = _golden("Header", f"Byron_{kind}"), _golden("Block", f"Byron_{kind}")
+    want = _haskell_byron(kind)
+    assert (hdr.era_index, blk.era_index) == (0, 0)
+    assert isinstance(blk, ci.HardForkBlock) and isinstance(blk.block, bs.ByronBlock)
+    assert blk.block.is_ebb == (kind == "EBB")
+    assert [block_point(hdr).slot, block_point(hdr).hash.hex()] == want["header_point"]["value"]
+    assert block_point(blk) == block_point(hdr)
+    assert block_matches_header(hdr, blk) is True
+    assert ci.block_matches_header(_hwt(hdr), blk) is blk
+    size = want["size"]["value"]
+    assert ci.estimate_block_size(hdr) == size
+    assert ci.block_fetch_size(_hwt(hdr)) == size
+    assert ci.estimate_block_size(blk.get_header()) == size
+    assert size == len(blk.block.annotation) + 7 + 2
+
+
+def test_byron_header_fields_are_haskells_examples(byron_decoders: None) -> None:
+    """``exampleBlock`` is forged at ``SlotNo 1``, ``BlockNo 1`` on top of
+    ``exampleEBB``; ``exampleEBB`` at ``SlotNo 0``, ``BlockNo 0`` on
+    ``GenesisHash`` (Examples.hs:154-177, 227-234). The regular block's hash
+    is the ``HeaderHash_Byron`` golden (``exampleHeaderHash = blockHash
+    exampleBlock``, Examples.hs:259-260). ``headerIsEBB`` is the EBB's epoch 0.
+    """
+    from vibe.cardano.network.block import GENESIS_HASH, BlockHash
+
+    disk = ROOT / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano/disk"
+    regular, ebb = _golden("Block", "Byron_regular"), _golden("Block", "Byron_EBB")
+    golden_hash = (disk / "HeaderHash_Byron").read_bytes()
+    assert golden_hash[:2] == b"\x58\x20"  # a 32-byte CBOR byte string
+    r, e = regular.get_header_fields(), ebb.get_header_fields()
+    assert (r.slot, r.block_no, r.hash) == (1, 1, golden_hash[2:])
+    assert (e.slot, e.block_no) == (0, 0)
+    assert regular.get_header().header_prev_hash() == BlockHash(e.hash)
+    assert ebb.get_header().header_prev_hash() == GENESIS_HASH
+    assert ebb.get_header().header_is_ebb() == 0
+    assert regular.get_header().header_is_ebb() is None
+
+
+def test_byron_cross_pairs_and_block_shapes(byron_decoders: None) -> None:
+    """An EBB header over the regular block (and the reverse) does not match
+    (``abobMatchesBody`` of a mixed pair is ``False``); a Byron header over a
+    Shelley block is ``False`` by the era mismatch first (``matchNS``).
+    ``hard_fork_block`` wraps only a ``ByronBlock`` for era 0.
+    """
+    regular, ebb = _golden("Block", "Byron_regular"), _golden("Block", "Byron_EBB")
+    assert block_matches_header(_golden("Header", "Byron_EBB"), regular) is False
+    assert block_matches_header(_golden("Header", "Byron_regular"), ebb) is False
+    assert (
+        block_matches_header(_golden("Header", "Byron_regular"), _golden("Block", "Shelley"))
+        is False
+    )
+    assert block_matches_header(_golden("Header", "Shelley"), regular) is False
+    assert ci.hard_fork_block(0, regular.block, regular.envelope) == regular
+    with pytest.raises(TypeError, match="ByronBlock"):
         ci.hard_fork_block(0, object())
-
-    @dataclass
-    class Hdr:
-        era_index: int
-        header: Any = None
-
-    @dataclass
-    class Blk:
-        era_index: int
-        block: Any = None
-
-    seen = []
-
-    def byron(hdr: Any, blk: Any) -> bool:
-        seen.append((hdr, blk))
-        return True
-
-    monkeypatch.setattr(bs, "block_matches_header", byron)
-    assert block_matches_header(Hdr(0, "h"), Blk(0, "b")) is True
-    assert seen == [("h", "b")]
-    assert block_matches_header(Hdr(0), Blk(1)) is False  # the era mismatch comes first
-    with pytest.raises(ByronBlockNotSupported):
-        ci.estimate_block_size(Hdr(0))

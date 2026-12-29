@@ -34,6 +34,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import cache
 from pathlib import Path
 
 from vibe.cardano.binary.decoder import VersionedDecoder
@@ -124,6 +125,26 @@ def _loop(d: VersionedDecoder, n: int | None):
 def read_golden(era: str) -> list[Instance]:
     """Every ``TranslationInstance`` of ``era``'s golden, in order."""
     return read_instances(GOLDENS[era].read_bytes(), era)
+
+
+@cache
+def golden(era: str) -> tuple[Instance, ...]:
+    """``era``'s instances, decoded once and shared by the txinfo test modules.
+
+    A test that reads an instance several times gets the same objects. The modules
+    parametrize over ``Instance.key`` only, and clear this cache when collection has
+    taken the keys and again at each module's teardown, so the decoded transactions
+    and UTxOs are not held for the whole session.
+    """
+    return tuple(read_golden(era))
+
+
+def instance(key: str) -> Instance:
+    """The instance of ``key`` (``"era/index"``), from :func:`golden`."""
+    era, index = key.split("/")
+    inst = golden(era)[int(index)]
+    assert inst.key == key, (inst.key, key)
+    return inst
 
 
 def read_instances(raw: bytes, era: str) -> list[Instance]:

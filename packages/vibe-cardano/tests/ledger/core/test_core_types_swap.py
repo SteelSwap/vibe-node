@@ -413,14 +413,14 @@ def test_state_codec_account_address_is_the_address_port() -> None:
     decoder, ``DeserialiseFailure`` with Haskell's text just after the bytes, and the
     bytes are a ``ShortByteString`` (``expected string`` on any other item).
     """
-    from vibe.cardano.binary.decoding import DecoderErrorDeserialiseFailure
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import DecoderErrorDeserialiseFailure, Version
+    from vibe.cardano.binary.encoder import Encoder
     from vibe.cardano.ledger.core.state_codec import dec_account_address, enc_account_address
 
     good = bytes.fromhex("e1" + _KH.hex())
     acct = decode_full(10, "AccountAddress", dec_account_address, _cbor_bytes(good))
     assert acct == decode_account_address(good)
-    e = Enc(10)
+    e = Encoder(Version(10))
     enc_account_address(e, acct)
     assert e.result() == _cbor_bytes(good)
     bad = _cbor_bytes(bytes.fromhex("e2" + _KH.hex()))

@@ -51,7 +51,7 @@ IMMUTABLE = REPO / "packages/vibe-cardano/tests/fixtures/haskell-db/preview/immu
 CHUNKS = (30380, 30381, 30382)
 VECTORS = REPO / "tests/conformance/vectors/ledger/preview-epoch-1519-script-data-hash"
 CONWAY_PROT_VER_LOW = 9
-_MAP_THRESHOLD = 23  # variableMapLenEncoding (cardano-ledger-binary Encoder.hs:436-443)
+_MAP_THRESHOLD = 23  # variableMapLenEncoding (cardano-ledger-binary Encoder.hs:433-443)
 
 
 # ---------------------------------------------------------------------------

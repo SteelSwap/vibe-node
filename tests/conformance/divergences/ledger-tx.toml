@@ -196,3 +196,24 @@ owner_branch = "m7.8.10-local-txsubmission"
 raises = ["NotImplementedError"]
 match = "EncCBOR of a purpose with tag"
 note = "verdict and NoRedeemer order agree; only the TxCert/Voter purpose item's EncCBOR is held (text only)"
+
+# m7.8.9b: the gate corpus through the consensus mempool instance
+# (ConwayLedgerSupportsMempool). Since M7.4.9b every Plutus kind agrees with
+# Haskell there too (the m7.8.9b LTX-12 entries are deleted); only
+# plutus_extra_redeemer's BadTranslation bytes are held, as above.
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus_consensus.py::test_phase2_extra_redeemer_bytes_wait_on_m7_8_10[10]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "encode_conway_context_error"
+note = "verdict agrees; only the BadTranslation payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) is held (text only)"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_tx_corpus_consensus.py::test_phase2_extra_redeemer_bytes_wait_on_m7_8_10[11]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "encode_conway_context_error"
+note = "verdict agrees; only the BadTranslation payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) is held (text only)"

@@ -382,12 +382,10 @@ def test_an_unknown_samples_format_is_refused():
         Round.from_dict({"round": 0, "ts": 1.0, "nodes": {}, "format": 3})
 
 
-def test_the_rule_follows_the_node_methods():
-    assert tipmon.rule_for(NODES) == "ancestry"
-    cli = NodeSpec.parse("haskell-node-1=haskell:cli:/sockets/haskell-node-1/node.socket")
-    assert tipmon.rule_for([cli]) == "sampled"
-    with pytest.raises(ValueError, match="do not mix"):
-        tipmon.rule_for([cli, V])
+def test_the_ancestry_rule_is_the_default():
+    """Every node is followed (n2n is the only method since m7.0.7b), so ancestry is the default."""
+    assert TipMon(NODES, lambda n: None, clock=lambda: 0.0).rule == "ancestry"
+    assert TipMon(NODES, lambda n: None, clock=lambda: 0.0, rule="sampled").rule == "sampled"
 
 
 def test_the_watchdog_trips_on_a_followed_chain_that_stops_growing():
@@ -439,10 +437,11 @@ def test_the_stored_m7_0_7_samples_still_replay_with_the_sampled_rule():
 
     recorded = Path(__file__).parent / "recorded" / "samples.jsonl"
     rounds = read_rounds(recorded.read_text().splitlines())
+    # Sampled with cli and ping; a replay names each node's kind, whatever its method.
     nodes = [
-        NodeSpec.parse("haskell-node-1=haskell:cli:/sockets/haskell-node-1/node.socket"),
-        NodeSpec.parse("haskell-node-2=haskell:cli:/sockets/haskell-node-2/node.socket"),
-        NodeSpec.parse("vibe-uv-standin=vibe:ping:vibe-uv-standin:3001"),
+        NodeSpec.parse("haskell-node-1=haskell:n2n:tipmon-haskell-node-1:3001"),
+        NodeSpec.parse("haskell-node-2=haskell:n2n:tipmon-haskell-node-2:3001"),
+        NodeSpec.parse("vibe-uv-standin=vibe:n2n:tipmon-vibe-uv-standin:3001"),
     ]
     d = replay(rounds, nodes)
     assert d["rule"] == "sampled" and d["classes"]["control"]["agreed"] == 88
@@ -797,9 +796,10 @@ def test_the_rule_option_selects_the_verdict_and_the_exit_status(tmp_path):
 
 
 def test_a_sampled_run_has_only_the_strict_judgement():
+    """Format-1 (sampled) rounds replay with the sampled rule, which has only strict."""
     cli = [
-        NodeSpec.parse("haskell-node-1=haskell:cli:/s1"),
-        NodeSpec.parse("haskell-node-2=haskell:cli:/s2"),
+        NodeSpec.parse("haskell-node-1=haskell:n2n:h1:3001"),
+        NodeSpec.parse("haskell-node-2=haskell:n2n:h2:3001"),
     ]
     t = Tip(100, 5, "0x" + "ab" * 32)
     rounds = [Round(i, 1000.0 + i, {n.name: NodeSample(t) for n in cli}) for i in range(5)]
@@ -1038,12 +1038,20 @@ def test_run_passes_the_rule_and_the_startup_timeout(tmp_path, monkeypatch):
         seen.update(kw)
         raise Stop
 
+    class NoFollowers:
+        def __init__(self, *args, **kw):
+            pass
+
+        def start(self):
+            return self
+
     monkeypatch.setattr(tipmon, "TipMon", fake)
+    monkeypatch.setattr(tipmon, "FollowerPool", NoFollowers)
     nodes = [
         "--node",
-        "haskell-node-1=haskell:cli:/s1",
+        "haskell-node-1=haskell:n2n:h1:3001",
         "--node",
-        "haskell-node-2=haskell:cli:/s2",
+        "haskell-node-2=haskell:n2n:h2:3001",
     ]
     argv = ["run", *nodes, "--out", str(tmp_path), "--rule", "strict", "--startup-timeout", "7"]
     with pytest.raises(Stop):

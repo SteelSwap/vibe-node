@@ -237,6 +237,51 @@ def test_the_ledger_era_forges_its_own_block(
     assert led.block_header.body.slot_no == 10
 
 
+@pytest.mark.parametrize("era", [CardanoEra.BABBAGE, CardanoEra.CONWAY])
+def test_a_forged_block_round_trips_through_the_chain_db_codec(
+    forging: hff.HardForkBlockForging, era: CardanoEra
+) -> None:
+    """A forged block carries its envelope bytes (m7.6.9c), so the ChainDB's codec takes it.
+
+    ``encodeDiskHfcBlock`` (N.hs:159-180) writes ``prependTag (era + 1)`` over the era
+    block, the bytes the forge's own ``disk_block_bytes`` gives; decoding them gives
+    the same block back. ``getHfcBinaryBlockInfo`` (N.hs:224-248) is
+    ``shelleyBinaryBlockInfo`` (Shelley/Ledger/Block.hs:329-338) shifted by the
+    2-byte envelope: the header starts after the envelope's list head and tag and the
+    era block's one-byte list head (offset 3) and is ``serialize`` of the header, its
+    memoised bytes. The VolatileDB slices the header with it (``GetRawHeader``).
+    """
+    from vibe.cardano.storage.immutable_db.api import BlockComponent
+    from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec
+    from vibe.cardano.storage.volatile_db.impl import VolatileDbArgs
+    from vibe.cardano.storage.volatile_db.impl import open_db as open_volatile_db
+    from vibe.cardano.testing.fakes.fs import SimHasFS
+
+    cfg = _cfg(_genesis())
+    forging.update_forge_state(cfg, 10, _cds(era))
+    blk = forging.forge_block(_args(cfg, era))
+    codec = HardForkVolatileCodec()
+    raw = codec.encode_disk(blk)
+    assert raw == disk_block_bytes(era, blk.block)
+    header_bytes = blk.block.shelley_block_raw.block_header.memo.original_bytes
+    assert codec.get_binary_block_info(blk) == (3, len(header_bytes))
+    assert raw[3 : 3 + len(header_bytes)] == header_bytes
+    back = codec.decode_disk(raw)
+    assert back.get_header() == blk.get_header()
+    assert codec.encode_disk(back) == raw
+    assert codec.get_binary_block_info(back) == codec.get_binary_block_info(blk)
+    vol = open_volatile_db(
+        VolatileDbArgs(check_integrity=lambda _b: True, codec=codec, has_fs=SimHasFS())
+    )
+    try:
+        vol.put_block(blk)
+        h = blk.get_header_fields().hash
+        assert vol.get_block_component(BlockComponent.GET_RAW_BLOCK, h) == raw
+        assert vol.get_block_component(BlockComponent.GET_RAW_HEADER, h) == header_bytes
+    finally:
+        vol.close_db()
+
+
 def test_tpraos_eras_have_records_that_wait_for_m7_8_8b(forging: hff.HardForkBlockForging) -> None:
     """Shelley..Alonzo have ``shelleySharedBlockForging`` records (N.hs:1037-1048): the
     forge state updates (``HotKey.evolve``, NT.hs:115-117), never
@@ -316,26 +361,70 @@ def test_is_leader_and_forge_state_info_must_match_the_era(
 
 
 def test_transactions_must_be_in_the_ledger_era(forging: hff.HardForkBlockForging) -> None:
-    """``injectValidatedTxs`` (F.hs:350-366): a Byron transaction on a Conway ledger
-    does not decode there (``rematchValidatedTxs``, InjectTxs.hs:160-170), so it is
-    rejected and Haskell calls ``error`` with the "untranslatable" text, before the
-    ``IsLeader`` match is looked at. A Babbage transaction is decoded again as a
-    Conway one, which needs m7.1.13's GenTx codecs.
+    """``injectValidatedTxs`` (F.hs:350-366) over ``rematchValidatedTxs`` (InjectTxs.hs:75-213),
+    checked before the ``IsLeader`` match: Haskell calls ``error`` and forges nothing for
+
+    * a Byron transaction on a Conway ledger: it never decodes there, so it is rejected
+      ("untranslatable", F.hs:364-366), with nothing forgotten;
+    * a Babbage transaction that Conway's body decoder refuses (an empty withdrawals map,
+      Conway/TxBody.hs:205-210): rejected, the same ``error``;
+    * a Babbage transaction that decodes again as a Conway one: upgraded, ``ApplyTxs``,
+      the "translated" ``error`` (F.hs:358-360);
+    * a batch mixing a Conway and an upgraded Babbage transaction:
+      ``rematchValidatedTxs``'s own ``error`` (InjectTxs.hs:192-193).
+
+    The Babbage era's ``txForgetValidated`` is a stand-in for m7.8.9b's
+    (``ShelleyTx txid (extractValidatedTx vtx)``); the decode is the real codecs'.
     """
+    from vibe.cardano.consensus.hardfork.combinator import inject_txs as itx
+    from vibe.cardano.consensus.hardfork.combinator import mempool as hfm
+
+    from .test_hfc_match_tx import FakeEra, case_gentx
+
     cfg = _cfg(_genesis())
     byron_tx = hff.HardForkValidatedGenTx(0, b"")
-    with pytest.raises(RuntimeError) as ei:
-        forging.forge_block(_args(cfg, 6, txs=(byron_tx,), leader_era=5))
+    with hfm.with_era_ledger_supports_mempool({0: FakeEra()}):
+        with pytest.raises(RuntimeError) as ei:
+            forging.forge_block(_args(cfg, 6, txs=(byron_tx,), leader_era=5))
     assert str(ei.value) == hff.UNTRANSLATABLE_IMPOSSIBLE
-    babbage_tx = hff.HardForkValidatedGenTx(5, b"")
-    with pytest.raises(NotImplementedError, match="m7.1.13"):
-        forging.forge_block(_args(cfg, 6, txs=(babbage_tx,)))
+
+    def validated(case: str) -> hff.HardForkValidatedGenTx:
+        return hff.HardForkValidatedGenTx(5, case_gentx(case))
+
+    babbage = {5: FakeEra(tx_forget_validated=lambda v: v)}
+    stub = _Stub()
+    rec = hff.HardForkBlockForging("x", (None,) * 6 + (stub,))
+    with hfm.with_era_ledger_supports_mempool(babbage):
+        with pytest.raises(RuntimeError) as ei:
+            rec.forge_block(_args(cfg, 6, txs=(validated("Babbage+05a0"),), leader_era=5))
+        assert str(ei.value) == hff.UNTRANSLATABLE_IMPOSSIBLE
+        with pytest.raises(RuntimeError) as ei:
+            rec.forge_block(_args(cfg, 6, txs=(validated("Babbage"),)))
+        assert str(ei.value) == hff.APPLY_TXS_IMPOSSIBLE
+        conway = hff.HardForkValidatedGenTx(6, "conway")
+        with pytest.raises(RuntimeError) as ei:
+            rec.forge_block(_args(cfg, 6, txs=(conway, validated("Babbage"))))
+        assert str(ei.value) == itx.BATCH_SPANS_ERAS
+        # A rejection wins over the mix (the ``case`` on the rejections comes first).
+        with pytest.raises(RuntimeError) as ei:
+            rec.forge_block(
+                _args(cfg, 6, txs=(conway, validated("Babbage"), validated("Babbage+05a0")))
+            )
+        assert str(ei.value) == hff.UNTRANSLATABLE_IMPOSSIBLE
+    assert stub.forged == []
+    # Without the fake, the table holds m7.8.9b's Babbage entry (registered since m7.8.9d).
+    from vibe.cardano.consensus.shelley.mempool import PreConwayLedgerSupportsMempool
+
+    assert isinstance(hfm.era_ledger_supports_mempool(5), PreConwayLedgerSupportsMempool)
+    assert stub.forged == []
 
 
-def test_conway_transactions_reach_the_conway_record() -> None:
+def test_conway_transactions_reach_the_conway_record(monkeypatch: pytest.MonkeyPatch) -> None:
     """``fbTxs = map unwrapValidatedGenTx txs'`` (F.hs:429): the era record gets the
     era transactions, in order, with the era's config and ticked state.
     """
+    # The stub's block is no ShelleyBlock: stand in for its envelope bytes.
+    monkeypatch.setattr(hff, "era_block_envelope", lambda era, blk: ("envelope", era, blk))
     stub = _Stub()
     rec = hff.HardForkBlockForging("x", (None,) * 6 + (stub,))
     cfg = _cfg(_genesis())
@@ -347,6 +436,7 @@ def test_conway_transactions_reach_the_conway_record() -> None:
     assert args.fb_is_leader == _leader(6).is_leader
     assert isinstance(args.fb_current_ticked_ledger_state, TickedShelleyLedgerState)
     assert out.era_index == 6 and out.block is stub.block
+    assert out.envelope == ("envelope", CardanoEra.CONWAY, stub.block)
 
 
 # ---------------------------------------------------------------------------
