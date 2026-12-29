@@ -1950,12 +1950,24 @@ the delay switches can be left out.)
 - **Void (exit 2):** `haskell-node-1` or `vibe-relay` not running, the devnet's magic
   not 42 (the frozen half's), a docker error, or `haskell-node-1`'s `query tip`
   failing. Any failed case is a fail (exit 1).
-- **Read-only:** `docker compose ps`, `exec`, `logs` and `config`, and the cli in a
-  one-shot container: `run --rm --no-deps` of the `vibe-cli` service when the compose
-  set has it (the one `n2n_both_ways.sh`'s override defines, the relay volume at
-  `/vibe`), else `docker run --rm --network none` of `vibe-devnet-init:11.2.4` with the
-  relay volume (its name from `docker compose config`) mounted read-only. It never
-  runs `up` and never starts, stops or restarts a service.
+- **Read-only:** `docker compose ps`, `exec`, `logs` and `config`, and the cli in
+  one throwaway container started detached (`sleep infinity`) and removed when the
+  driver ends, a void included: `run -d --rm --no-deps` of the `vibe-cli` service when
+  the compose set has it (the one `n2n_both_ways.sh`'s override defines, the relay
+  volume at `/vibe`), else `docker run -d --rm --network none` of
+  `vibe-devnet-init:11.2.4` with the relay volume (its name from `docker compose
+  config`) mounted read-only. Every case runs in it by `docker exec`. It never runs
+  `up` and never starts, stops or restarts a service.
+- **Why `exec`, not a one-shot `compose run`:** `docker compose run` writes a newline
+  of its own to stderr when the command exits non-zero, so through it every refused
+  handshake's stderr had one more trailing newline than the frozen half (N1 step 06,
+  2026-12-29: the three wrong-magic cases failed on that newline alone). Measured on
+  the devnet host with a stub N2C server that answers 11.2.4's frozen `MsgRefuse`
+  bytes and then closes, at once or after 1 s: the same cli image gives the frozen
+  half's stderr byte for byte through `docker run -i` and `docker exec`, and the extra
+  newline through `docker compose run --rm -T`. vibe's refusal bytes for these cases
+  equal the frozen ones (`run_n2c_handshake_server` on the same proposals), and the
+  stub's close timing made no difference.
 - **Inputs:** `DEVNET_LOG_DIR` (required), `COMPOSE_FILE` (default
   `infra/devnet/docker-compose.yml`), `COMPOSE_PROJECT_NAME` (default `PROJECT`), and
   the switches `HASKELL_SERVICE` (`haskell-node-1`), `VIBE_SERVICE` (`vibe-relay`),

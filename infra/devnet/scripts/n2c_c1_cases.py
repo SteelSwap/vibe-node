@@ -21,11 +21,18 @@ legacy path fails closed (M7.6.9). If vibe does answer it, the tip must be in
 the same era as haskell-node-1's live ``query tip`` (right magic, an accepted
 handshake) and within TIP_SLACK_SLOTS slots of it.
 
-Read-only: ``docker compose ps``/``exec``/``logs``/``config``, and the cli in a
-one-shot container (``run --rm`` of the CLI_SERVICE service when the compose
+Read-only: ``docker compose ps``/``exec``/``logs``/``config``, and the cli in
+one throwaway container, started detached (``sleep infinity``) and removed when
+the driver ends: ``run -d --rm`` of the CLI_SERVICE service when the compose
 set has it, the vibe-cli service of n2n_both_ways.sh's override; otherwise
-``docker run --rm --network none`` of CLI_IMAGE with the relay volume mounted
-read-only). Nothing is started, stopped or restarted. Writes cases.json and
+``docker run -d --rm --network none`` of CLI_IMAGE with the relay volume
+mounted read-only. Each case runs in it by ``docker exec``, not by a one-shot
+``docker compose run``: compose's ``run`` writes a newline of its own to stderr
+when the command exits non-zero (measured: a stub server sending 11.2.4's
+frozen ``MsgRefuse``, through ``compose run -T``, gives the cli's stderr one
+more trailing newline than through ``docker exec`` or ``docker run``), so every
+refused handshake differed from the frozen half by that newline. No service is
+started, stopped or restarted. Writes cases.json and
 summary.json to $DEVNET_LOG_DIR; exit 0 pass, 1 fail, 2 void (a service not
 running, the devnet's magic not the frozen one, a docker error, a cli timeout
 on the Haskell side of query-tip).
@@ -67,6 +74,7 @@ WAIT = bool(ANCHOR or E("START_AFTER_S"))
 READY_TIMEOUT, READY_POLL = float(E("READY_TIMEOUT_S", "900")), float(E("READY_POLL_S", "10"))
 DC = ["docker", "compose", "--profile", E("VIBE_PROFILE", "vibe-relay")]
 FROZEN = ROOT / "tests/conformance/vectors/network/n2c_cli_haskell.json"
+CLI_CONTAINER: list[str] = []  # the cli container cli_argv started, for remove_cli
 SCRUB = [
     (re.compile(r'("(?:network_rtt|handshake rtt)":)[-+0-9.eE]+'), r"\1<rtt>"),
     (re.compile(r"((?:network|handshake) rtt:\s*)[0-9.]+s"), r"\1<rtt>s"),
@@ -189,16 +197,29 @@ def wait_ready(cli: list[str], t0: float) -> int:
 
 
 def cli_argv() -> list[str]:
-    """The one-shot cli container's argv prefix (ends with the image or service)."""
+    """Start the cli container; the ``docker exec`` argv prefix (ends with ``timeout``)."""
     if CLI_SERVICE in sh(DC + ["--profile", CLI_SERVICE, "config", "--services"]).stdout.split():
-        cli = DC + ["--profile", CLI_SERVICE, "run", "--rm", "-T", "--no-deps"]
-        cli += ["--entrypoint", "timeout", CLI_SERVICE]
+        start = DC + ["--profile", CLI_SERVICE, "run", "-d", "--rm", "--no-deps"]
+        start += ["--entrypoint", "sleep", CLI_SERVICE, "infinity"]
     else:
         vols = json.loads(sh(DC + ["config", "--format", "json"]).stdout).get("volumes", {})
         vol = vols.get("relay", {}).get("name") or f"{os.environ['COMPOSE_PROJECT_NAME']}_relay"
-        cli = ["docker", "run", "--rm", "--network", "none", "-v", f"{vol}:{Path(SOCK).parent}:ro"]
-        cli += ["--entrypoint", "timeout", CLI_IMAGE]
-    return cli
+        start = ["docker", "run", "-d", "--rm", "--network", "none"]
+        start += ["-v", f"{vol}:{Path(SOCK).parent}:ro", "--entrypoint", "sleep", CLI_IMAGE]
+        start += ["infinity"]
+    lines = sh(start).stdout.split()
+    if not lines:
+        raise Void(f"{' '.join(start[:4])} ... printed no container")
+    CLI_CONTAINER.append(lines[-1])
+    return ["docker", "exec", lines[-1], "timeout"]
+
+
+def remove_cli() -> None:
+    """Remove the cli container ``cli_argv`` started (``--rm`` would only on its exit)."""
+    while CLI_CONTAINER:
+        subprocess.run(
+            ["docker", "rm", "-f", CLI_CONTAINER.pop()], capture_output=True, check=False
+        )
 
 
 def main() -> int:
@@ -262,7 +283,11 @@ if __name__ == "__main__":
         print("n2c_c1_cases: DEVNET_LOG_DIR is not set", file=sys.stderr)
         sys.exit(2)
     try:
-        sys.exit(main())
+        try:
+            code = main()
+        finally:
+            remove_cli()
+        sys.exit(code)
     except (Void, subprocess.TimeoutExpired, KeyError, ValueError) as e:
         summary = {"verdict": "void", "reason": f"{type(e).__name__}: {e}"}
         Path(E("DEVNET_LOG_DIR"), "summary.json").write_text(json.dumps(summary) + "\n")

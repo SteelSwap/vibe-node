@@ -8,9 +8,12 @@ frozen Haskell half (``vectors/network/n2c_cli_haskell.json``). Here a fake
 appends the inbound_server.py line each case's handshake gives to a fake
 vibe-relay log. Checked: the verdicts (pass, fail, void) and their exit codes,
 both cli modes (the compose ``vibe-cli`` service and the ``docker run``
-fallback with the relay volume read-only), that the driver never starts,
-stops or restarts a service and never sends a wrong-magic handshake to the
-Haskell node, and the scrub.
+fallback with the relay volume read-only), that every case runs by ``docker
+exec`` in the one detached cli container and never by ``compose run`` (whose
+stderr newline on a non-zero exit made every refusal differ), that the
+container is removed when the driver ends, void included, that the driver
+never starts, stops or restarts a service and never sends a wrong-magic
+handshake to the Haskell node, and the scrub.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ REPO = Path(__file__).resolve().parents[3]
 DRIVER = REPO / "infra/devnet/scripts/n2c_c1_cases.py"
 FROZEN = json.loads((REPO / "tests/conformance/vectors/network/n2c_cli_haskell.json").read_text())
 HASKELL = {c["label"]: c for c in FROZEN["cases"]}
+CLI = "fakecli0123"  # the container id the fake docker's ``run -d`` prints
 TIP = {"block": 9, "epoch": 0, "era": "Conway", "hash": "ab" * 32, "slot": 400}
 
 FAKE_DOCKER = r"""
@@ -37,6 +41,7 @@ import datetime, json, os, sys
 d = os.environ["FAKE_DOCKER_DIR"]
 sc = json.load(open(os.path.join(d, "scenario.json")))
 argv = sys.argv[1:]
+CLI = "fakecli0123"
 with open(os.path.join(d, "calls.jsonl"), "a") as f:
     f.write(json.dumps(argv) + "\n")
 def now():
@@ -53,6 +58,10 @@ if "cardano-cli" in argv:
         with open(os.path.join(d, "log.jsonl"), "a") as f:
             f.write(json.dumps([now(), r["line"]]) + "\n")
     out(r["stdout"], r["stderr"], r["exit_code"])
+if "run" in argv and "-d" in argv:
+    out(CLI + "\n")
+if argv[:3] == ["rm", "-f", CLI]:
+    out()
 if "ps" in argv:
     # "vibe_after_ps": vibe-relay is missing from the first N `ps` answers.
     n = len([1 for line in open(os.path.join(d, "calls.jsonl")) if '"ps"' in line])
@@ -147,13 +156,19 @@ def _run(
 
 
 def _assert_read_only(calls: list[list[str]]) -> None:
-    for argv in calls:
+    starts = [c for c in calls if "run" in c]
+    assert len(starts) == 1, starts  # the one cli container
+    assert {"-d", "--rm"} <= set(starts[0]) and starts[0][-1] == "infinity", starts[0]
+    assert calls[-1] == ["rm", "-f", CLI], calls[-1]  # removed when the driver ends
+    for argv in calls[:-1]:
         assert not {"up", "restart", "stop", "start", "down", "kill", "rm", "create"} & set(argv)
-        if "exec" in argv:  # only `cat` and a right-magic `query tip` reach haskell-node-1
+        if argv[:2] == ["exec", CLI]:  # the cli container
+            assert argv[2] == "timeout", argv
+        elif "exec" in argv:  # only `cat` and a right-magic `query tip` reach haskell-node-1
             right_magic_tip = ["--testnet-magic", "42", "--socket-path", "/data/node.socket"]
             assert "cat" in argv or argv[-4:] == right_magic_tip, argv
-        if "run" in argv:  # a one-shot cli container, removed when it exits
-            assert "--rm" in argv, argv
+        if "cardano-cli" in argv and argv[0] != "exec":  # never `compose run` per case
+            assert argv[:2] == ["compose", "--profile"] and "exec" in argv, argv
 
 
 def test_all_cases_pass_through_the_vibe_cli_service(tmp_path: Path) -> None:
@@ -161,10 +176,18 @@ def test_all_cases_pass_through_the_vibe_cli_service(tmp_path: Path) -> None:
     assert (code, summary["verdict"]) == (0, "pass"), summary
     assert summary["magic"] == 42
     assert sorted(summary["cases"]) == sorted(set(drv.capture.CASES) - {"submit-wrong-magic"})
-    runs = [c for c in calls if "cardano-cli" in c and "run" in c]
-    assert len(runs) == 7 and all(
-        c[c.index("run") :][:4] == ["run", "--rm", "-T", "--no-deps"] for c in runs
-    )
+    start = next(c for c in calls if "run" in c)
+    assert start[start.index("run") :] == [
+        "run",
+        "-d",
+        "--rm",
+        "--no-deps",
+        "--entrypoint",
+        "sleep",
+        "vibe-cli",
+        "infinity",
+    ]
+    assert len([c for c in calls if c[:2] == ["exec", CLI] and "cardano-cli" in c]) == 7
     _assert_read_only(calls)
     cases = json.loads((tmp_path / "step/cases.json").read_text())["cases"]
     assert {r["label"]: r["vibe"]["expected_line"] for r in cases}["ping-query-wrong-magic"] == (
@@ -176,16 +199,22 @@ def test_docker_run_fallback_mounts_the_relay_volume_read_only(tmp_path: Path) -
     code, summary, calls = _run(tmp_path, services=["haskell-node-1", "vibe-relay"])
     assert code == 0, summary
     runs = [c for c in calls if c[0] == "run"]
-    assert len(runs) == 7
-    assert runs[0][:7] == [
-        "run",
-        "--rm",
-        "--network",
-        "none",
-        "-v",
-        "proj_relay:/vibe:ro",
-        "--entrypoint",
+    assert runs == [
+        [
+            "run",
+            "-d",
+            "--rm",
+            "--network",
+            "none",
+            "-v",
+            "proj_relay:/vibe:ro",
+            "--entrypoint",
+            "sleep",
+            drv.CLI_IMAGE,
+            "infinity",
+        ]
     ]
+    assert len([c for c in calls if c[:2] == ["exec", CLI] and "cardano-cli" in c]) == 7
     _assert_read_only(calls)
 
 
@@ -229,6 +258,7 @@ def test_void_without_a_judgeable_devnet(tmp_path: Path, over: dict, why: str) -
     assert (code, summary["verdict"]) == (2, "void")
     assert why in summary["reason"]
     assert not any("cardano-cli" in c for c in calls)
+    assert not any("run" in c or c[:1] == ["rm"] for c in calls)  # judged void before the cli
 
 
 def test_scrub_and_expected_lines() -> None:
@@ -267,6 +297,7 @@ def test_a_delayed_start_is_void_when_the_relay_never_comes(tmp_path: Path) -> N
     assert (code, summary["verdict"]) == (2, "void")
     assert "not ready 0s after the start time: not running: ['vibe-relay']" in summary["reason"]
     assert not _readiness_pings(calls)
+    assert calls[-1] == ["rm", "-f", CLI]  # the cli container goes on a void too
 
 
 def test_the_anchor_is_the_soak_steps_mark(tmp_path: Path) -> None:
