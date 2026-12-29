@@ -1,0 +1,39 @@
+{
+  "card": "VNODE-498 (PLU-9); VNODE-571 governance row (live devnet route)",
+  "covers": [
+    "records.jsonl"
+  ],
+  "devnet": {
+    "commit": "ee1eab9f4504db27d9fd4dcc05e2792dc3912a10",
+    "images": {
+      "vibe-devnet-init:11.2.4": "sha256:b43e91389f5cf0395b17bdb5bf95e4f0ae416eb8f48f6f5eebde830a51dd655a",
+      "vibe-node/haskell-oracle:11.2.4": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
+    },
+    "init_image_id": "sha256:b43e91389f5cf0395b17bdb5bf95e4f0ae416eb8f48f6f5eebde830a51dd655a",
+    "script": "infra/devnet/scripts/cost_model_governance.sh",
+    "toolbox_image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
+  },
+  "findings": [
+    "PLU-9"
+  ],
+  "module": "m7.5.8",
+  "ok": true,
+  "outcomes": {
+    "MsgAcceptTx": 20,
+    "MsgRejectTx": 45
+  },
+  "records": {
+    "battery_pparams": 2,
+    "enacted": 2,
+    "end": 1,
+    "epoch_pparams": 4,
+    "gov_state_proposals": 2,
+    "included": 15,
+    "p0": 1,
+    "start": 1,
+    "submit": 65,
+    "vote_window": 2
+  },
+  "regenerate": "infra/devnet/devnet-run --ref <devnet.commit> --purpose \"m7.5.8 cost-model governance\" --duration 40m -- infra/devnet/scripts/cost_model_governance.sh | tee <log>; python infra/devnet/scripts/freeze_cost_model_governance.py --log <log>",
+  "target": "cardano-node 11.2.4 (cardano-ledger 8af7a3a9, plutus 261766ad)"
+}
