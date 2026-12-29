@@ -13,7 +13,9 @@ codecs rejected it too, by accident: pycardano made cbor2pure return an indefini
 array as ``IndefiniteFrozenList``, which is not a ``list``. ``legacy_cbor`` returns
 ``IndefiniteArray``, a ``list`` subclass, so each guard now checks
 ``type(msg) is list``. (Peer sharing normalised an indefinite message to a list on
-``main``; Haskell rejects it, and so does vibe now.)
+``main``; Haskell rejects it, and so does vibe now.) The last two tests run
+the node's own paths: the bearer N2N handshake server and the M7 block-fetch
+client's driver.
 """
 
 from __future__ import annotations
@@ -23,14 +25,15 @@ import importlib
 
 import pytest
 
-from vibe.cardano.network.handshake.codec import (
-    build_version_table,
-    encode_propose_versions,
+from vibe.cardano.network.handshake import api as hs_api
+from vibe.cardano.network.handshake import server as hs_server
+from vibe.cardano.network.handshake.client import handshake_client_proposal
+from vibe.cardano.network.handshake.codec import encode_handshake_message
+from vibe.cardano.network.handshake.node_to_node_version import (
+    node_to_node_version_codec,
+    node_to_node_version_data_codec,
 )
-from vibe.cardano.network.handshake_protocol import (
-    HandshakeError,
-    run_handshake_server,
-)
+from vibe.cardano.network.handshake.node_to_node_versions import node_to_node_versions
 
 pytestmark = pytest.mark.unit
 
@@ -71,43 +74,73 @@ def test_chainsync_example_from_review() -> None:
         chainsync.decode_client_message(bytes.fromhex("9f00ff"))
 
 
-class _OneShotChannel:
-    def __init__(self, data: bytes) -> None:
-        self._data = data
-        self.sent: list[bytes] = []
-
-    async def recv(self) -> bytes:
-        return self._data
-
-    async def send(self, data: bytes) -> None:
-        self.sent.append(data)
-
-
 def test_handshake_server_rejects_indefinite_proposal() -> None:
+    """The N2N handshake server reads ``MsgProposeVersions`` with ``decodeListLen``
+    (``codecHandshake``, ouroboros-network
+    ``framework/lib/Ouroboros/Network/Protocol/Handshake/Codec.hs:108-192``): an
+    indefinite proposal is a decoder failure and no reply is written
+    (``runHandshakeServer``, Handshake.hs:238-277, the bearer handshake the
+    node's listener runs).
+    """
     # N2N only: the N2C server's answer to an indefinite proposal is checked
     # against a live 11.2.4 node (the ``indefinite-list`` row of
     # tests/conformance/vectors/network/n2c_handshake.jsonl).
     magic = 2
-    definite = encode_propose_versions(build_version_table(magic))
-    server = run_handshake_server
-    # The definite proposal is accepted (the server sends MsgAcceptVersion).
-    ok = _OneShotChannel(definite)
-    asyncio.run(server(ok, magic))
-    assert ok.sent
-    bad = _OneShotChannel(_indefinite(definite))
-    with pytest.raises(HandshakeError, match="Invalid MsgProposeVersions"):
-        asyncio.run(server(bad, magic))
-    assert bad.sent == []
+    versions = node_to_node_versions(magic, lambda _v, agreed: agreed)
+    definite = encode_handshake_message(
+        node_to_node_version_codec,
+        handshake_client_proposal(node_to_node_version_data_codec, versions),
+    )
+    # The definite proposal is accepted (the server writes MsgAcceptVersion).
+    ok = hs_server.run_n2n_handshake_server(definite, versions)
+    assert isinstance(ok.outcome, hs_api.HandshakeNegotiationResult)
+    assert ok.reply is not None
+    bad = hs_server.run_n2n_handshake_server(_indefinite(definite), versions)
+    assert isinstance(bad.outcome, hs_server.DecodeFailure)
+    assert bad.reply is None
 
 
-def test_pipelined_block_fetch_drops_indefinite_msg_block() -> None:
+def test_block_fetch_client_rejects_indefinite_msg_block() -> None:
+    """``codecBlockFetch`` reads ``MsgBlock`` with ``decodeListLen``
+    (``BlockFetch/Codec.hs:74-137``): the M7 client's driver fails an indefinite
+    one with ``DecoderFailure`` in BFStreaming, before the block is handed on,
+    and the failure ends the client (and so the connection, as Haskell's mux
+    does).
+    """
+    from datetime import UTC, datetime
+
+    from vibe.cardano.network.anchored_fragment import AnchoredFragment, AnchorGenesis
+    from vibe.cardano.network.block import HeaderFields, Point
     from vibe.cardano.network.blockfetch.codec import (
         encode_batch_done,
         encode_block,
         encode_start_batch,
     )
-    from vibe.cardano.network.blockfetch_protocol import run_block_fetch_pipelined
-    from vibe.cardano.network.chainsync import Point
+    from vibe.cardano.network.blockfetch_client import block_fetch_client
+    from vibe.cardano.network.blockfetch_client_state import (
+        AcknowledgedFetchRequest,
+        FetchClientContext,
+        FetchClientPolicy,
+        FetchRequest,
+        add_new_fetch_request,
+        new_fetch_client_state_vars,
+    )
+    from vibe.cardano.network.blockfetch_protocol import BlockFetchState
+    from vibe.cardano.network.chainsync_client import ControlMessage
+    from vibe.cardano.network.peer_gsv import GSV, PeerGSV
+    from vibe.cardano.serialization.cardano_block import decode_serialised
+    from vibe.core.protocols.limits import DecoderFailure
+
+    class Hdr:
+        def get_header_fields(self) -> HeaderFields:
+            return HeaderFields(slot=1, block_no=1, hash=b"\xaa" * 32)
+
+    class Blk:
+        def __init__(self, data: bytes) -> None:
+            self.data = data
+
+        def get_header_fields(self) -> HeaderFields:
+            return Hdr().get_header_fields()
 
     block = b"\xde\xad" * 50
 
@@ -123,34 +156,39 @@ def test_pipelined_block_fetch_drops_indefinite_msg_block() -> None:
             async def recv(self) -> bytes:
                 return await queue.get()
 
-        ranges: asyncio.Queue = asyncio.Queue()
-        ranges.put_nowait((Point(slot=1, hash=b"\xaa" * 32), Point(slot=2, hash=b"\xbb" * 32)))
-        stop = asyncio.Event()
         got: list[bytes] = []
+        ctrl = [ControlMessage.CONTINUE]
 
-        async def on_block(b: bytes) -> None:
-            got.append(b)
+        def tracer(e: object) -> None:
+            if isinstance(e, AcknowledgedFetchRequest):
+                ctrl[0] = ControlMessage.TERMINATE
 
-        async def stop_soon() -> None:
-            await asyncio.sleep(0.1)
-            stop.set()
+        async def add(_p: Point, b: Blk) -> None:
+            got.append(b.data)
 
-        stopper = asyncio.create_task(stop_soon())
-        await run_block_fetch_pipelined(
-            Channel(),
-            range_queue=ranges,
-            on_block_received=on_block,
-            stop_event=stop,
-            max_in_flight=1,
+        policy = FetchClientPolicy(
+            block_fetch_size=lambda _h: 1_000,
+            block_matches_header=lambda _h, b: b,
+            add_fetched_block=add,
+            header_forge_utc_time=lambda _h: datetime(2026, 1, 1, tzinfo=UTC),
         )
-        await stopper
+        vars_ = new_fetch_client_state_vars()
+        gsv = PeerGSV(0, GSV(10**10, 2 * 10**6, 0), GSV(10**10, 2 * 10**6, 0))
+        req = FetchRequest((AnchoredFragment.from_oldest_first(AnchorGenesis(), [Hdr()]),))
+        add_new_fetch_request(tracer, policy.block_fetch_size, req, gsv, vars_)
+        await asyncio.wait_for(
+            block_fetch_client(
+                FetchClientContext(policy=policy, state_vars=vars_, tracer=tracer),
+                Channel(),
+                control_message=lambda: ctrl[0],
+                read_block=lambda d: Blk(decode_serialised(d)),
+            ),
+            5,
+        )
         return got
 
     definite = encode_block(block)
-    assert len(asyncio.run(run(definite))) == 1
-    # Rejected before any block is handed on, and the failure is re-raised so
-    # the connection is torn down, as Haskell's mux does (m7.7.3).
-    from vibe.core.protocols.limits import DecoderFailure
-
-    with pytest.raises(DecoderFailure):
+    assert asyncio.run(run(definite)) == [block]
+    with pytest.raises(DecoderFailure) as info:
         asyncio.run(run(_indefinite(definite)))
+    assert info.value.state is BlockFetchState.BFStreaming
