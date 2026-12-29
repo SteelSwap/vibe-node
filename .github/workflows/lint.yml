@@ -1,10 +1,19 @@
 name: Lint & Format
 
+# Ruff and ty check only Python under src/, packages/ and tests/, so a change that
+# touches nothing but documentation skips this workflow.
 on:
   push:
     branches: [main]
+    paths-ignore: ['docs/**', 'mkdocs.yml', '**/*.md']
   pull_request:
     branches: [main, 'm7.**']
+    paths-ignore: ['docs/**', 'mkdocs.yml', '**/*.md']
+
+# A new push to a pull request (or to main) cancels the run it supersedes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   lint:

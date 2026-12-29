@@ -71,7 +71,7 @@ class _Lazy:
 class PotentialPParamsUpdate:
     """A prediction that may still change until it is solidified (CBOR ``[2, [] / [pp]]``).
 
-    Haskell keeps this one field lazy on purpose (Governance.hs:96-101): Conway's
+    Haskell keeps this one field lazy on purpose (State/Governance.hs:96-101): Conway's
     ``predictFuturePParams`` stores a thunk over the DRep pulser's ratify result
     (Conway/Governance.hs:303-327), and nothing forces it before
     ``solidifyFuturePParams`` (:135-140) two stability windows before the epoch end, or
@@ -197,8 +197,9 @@ def next_epoch_updated_pparams(gov_state: GovState) -> PParams | None:
 def solidify_future_pparams(future: FuturePParams) -> FuturePParams:
     """Turn a potential update into a definite one (or into no update).
 
-    This is where a lazy :class:`PotentialPParamsUpdate` is forced (TICK runs it two
-    stability windows before the epoch end, Shelley/Rules/Tick.hs:149-156).
+    This is where a lazy :class:`PotentialPParamsUpdate` is forced (TICK's
+    ``solidifyNextEpochPParams`` runs it two stability windows before the epoch end,
+    Shelley/Rules/Tick.hs:144-156).
 
     Haskell: Cardano.Ledger.State.Governance.solidifyFuturePParams
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/Governance.hs:135-140).

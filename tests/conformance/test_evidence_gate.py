@@ -79,6 +79,24 @@ def test_ci_pytest_command_selects_everything() -> None:
     assert not any("divergences" in p or "conformance" in p for p in plugins_off)
 
 
+def test_ci_skips_the_full_run_only_for_docs_only_pull_requests() -> None:
+    """The full run is skipped only on the docs scope, which a pull request alone can get.
+
+    A docs-only pull request runs the test files that read the docs instead; every push
+    to main still runs the whole suite.
+    """
+    text = (ROOT / ".github/workflows/tests.yml").read_text()
+    lines = text.splitlines()
+    full = next(
+        i for i, line in enumerate(lines) if line.strip().startswith("run:") and "pytest" in line
+    )
+    assert lines[full - 1].strip() == "if: steps.scope.outputs.scope != 'docs'"
+    scope = text[text.index("- name: Choose the test scope") : text.index("- name: Run tests")]
+    assert "scope=all" in scope
+    assert scope.count("scope=docs") == 1
+    assert scope.index('if [ "$EVENT" = pull_request ]') < scope.index("scope=docs")
+
+
 def test_pytest_configuration_collects_every_test_tree() -> None:
     """The ``testpaths`` cover ``tests/`` and every package suite; ``addopts`` drops only tcp."""
     ini = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["pytest"]["ini_options"]

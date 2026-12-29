@@ -276,9 +276,8 @@ def mismatch_future_era(mismatch: MismatchEraInfo) -> SingleEraInfo:
     ``mismatchNotFirst`` walks the eras until one side sits at the current
     one (``ML``: the query side, so the ledger side is returned; ``MR``: the
     ledger side, so the query side is returned; ``MS``: both later, recurse;
-    sop-extras Data/SOP/Match.hs:240-247 as it stood in the ouroboros-consensus
-    tree before 61cf7744c extracted it). That is the side with the larger era
-    index.
+    vendor/sop-extras/sop-extras/src/Data/SOP/Match.hs:293-300, sop-extras
+    0.4.2.0). That is the side with the larger era index.
     """
     if mismatch.other_era_index > mismatch.ledger_era_index:
         return mismatch.other_era

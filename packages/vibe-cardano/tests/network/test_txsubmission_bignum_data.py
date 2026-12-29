@@ -20,6 +20,12 @@ second transaction has such a datum in its witness set. The synthetic Conway tra
 datum. Haskell's verdicts and TxIds are the pinned 11.2.4 ledger oracle's
 (``gentx`` kind, image ID ``sha256:0d75268a...``, 2026-12-27), frozen here and
 re-asked live by the ``oracle`` test.
+
+Since m7.8.7d the N2N codec decodes each ``GenTx`` with the era's production
+ledger decoder (:func:`~vibe.cardano.network.txsubmission.cardano_codec.
+decode_node_to_node_gentx`), which reads ``Data`` with ``decodeData``'s rules
+and frames the other parts as well-formed CBOR (M7.1.12c), so these are its
+checks now; M7.1.12c wrote them against the interim envelope codec.
 """
 
 from __future__ import annotations
@@ -35,9 +41,9 @@ from vibe.cardano.network.node_to_client._cbor_codec import run_decoder
 from vibe.cardano.network.txsubmission import codec as ts
 from vibe.cardano.network.txsubmission.cardano_codec import (
     cardano_codec_tx_submission2,
-    decode_wire_gentx,
-    encode_wire_gentx,
+    decode_node_to_node_gentx,
 )
+from vibe.cardano.serialization.gentx import encode_gentx
 from vibe.core.protocols.codec import CodecError
 
 BLOCK = (
@@ -272,27 +278,44 @@ def test_the_fixture_is_the_preview_block() -> None:
     assert b"\xc2\x5f\x58\x40" in wits[1]
 
 
+# Haskell's re-encoding (``toCBORForMempoolSubmission``, ``Rec AlonzoTx``,
+# cardano-ledger 8af7a3a9 ``eras/alonzo/impl/src/Cardano/Ledger/Alonzo/
+# Tx.hs:547-554``) writes the four fields as a definite array, so the
+# indefinite-array case goes back out as the definite one; the body and the
+# witnesses keep their original bytes.
+_REENCODED = {
+    "preview babbage tx 1 as an indefinite array": lambda: _babbage_tx(1),
+}
+
+
 @pytest.mark.parametrize("name", list(ACCEPTED))
 def test_gentx_with_chunked_bignum_data_is_accepted(name: str) -> None:
-    """Haskell accepts; vibe accepts, with Haskell's TxId, and re-encodes byte for byte."""
+    """Haskell accepts; vibe's production ``GenTx`` decoder (m7.8.7d) accepts, with
+    Haskell's TxId, and writes back Haskell's re-encoding.
+
+    The two Dijkstra cases carry the datum in a sub-transaction (body key 23),
+    Dijkstra-only content that vibe's decode-only Dijkstra ``GenTx`` codec
+    (m7.1.13b) refuses: the known Dijkstra residual of the upgrade track
+    (VNODE-598), strict xfails in ``tests/conformance/divergences/network.toml``.
+    """
     era, tx, txid = ACCEPTED[name]
     wire = _gentx(era, tx())
-    value, rest = run_decoder(decode_wire_gentx, wire)
+    value, rest = run_decoder(decode_node_to_node_gentx, wire)
     assert rest == b""
     assert value.era_index == era
-    assert value.tx_bytes == tx()
-    assert value.tx_id.raw_hash.hex() == txid
-    assert encode_wire_gentx(value) == wire
+    assert bytes(value.tx_id).hex() == txid
+    expected = _gentx(era, _REENCODED[name]()) if name in _REENCODED else wire
+    assert encode_gentx(value) == expected
 
 
 def test_txid_is_the_hash_of_the_body_slice() -> None:
     """``txIdTx`` (``Shelley/Ledger/Mempool.hs:228-230``): the body's original bytes."""
-    value, _ = run_decoder(decode_wire_gentx, _gentx(_CONWAY, _conway_tx(_SMALL_CHUNKED)))
-    assert value.tx_id.raw_hash == _blake(_CONWAY_BODY)
+    value, _ = run_decoder(decode_node_to_node_gentx, _gentx(_CONWAY, _conway_tx(_SMALL_CHUNKED)))
+    assert bytes(value.tx_id) == _blake(_CONWAY_BODY)
     _, bodies, _, _, _, _ = _block_parts()
     for i in range(2):
-        value, _ = run_decoder(decode_wire_gentx, _gentx(_BABBAGE, _babbage_tx(i)))
-        assert value.tx_id.raw_hash == _blake(bodies[i])
+        value, _ = run_decoder(decode_node_to_node_gentx, _gentx(_BABBAGE, _babbage_tx(i)))
+        assert bytes(value.tx_id) == _blake(bodies[i])
 
 
 def test_reply_txs_carrying_the_preview_tx_decodes() -> None:
@@ -301,7 +324,7 @@ def test_reply_txs_carrying_the_preview_tx_decodes() -> None:
     expected = bytes([0x82, 0x03, 0x9F]) + wire + _gentx(_CONWAY, _conway_tx(_NBIG)) + b"\xff"
     msg = CODEC.decode(expected)
     assert isinstance(msg, ts.MsgReplyTxs)
-    assert [t.tx_id.raw_hash.hex() for t in msg.txs] == [
+    assert [bytes(t.tx_id).hex() for t in msg.txs] == [
         ACCEPTED["preview babbage tx 1 (datum c2 5f 58 40 ...)"][2],
         ACCEPTED["conway redeemer -(65 bytes), datum 65 bytes"][2],
     ]
@@ -310,12 +333,12 @@ def test_reply_txs_carrying_the_preview_tx_decodes() -> None:
 
 def test_a_simple_value_haskell_refuses_is_still_refused() -> None:
     """``0xf8 0x10``: ``decodeData`` answers "Unrecognized value of type TypeSimple"
-    (the oracle, at byte 76 in the witnesses and 115 in a Dijkstra body); the
-    well-formed skip refuses it too.
+    (the oracle, at byte 76 in the witnesses and 115 in a Dijkstra body); vibe's
+    decoder refuses it too, at the same bytes.
     """
     for era, tx in REFUSED:
         with pytest.raises(CodecError, match="invalid two-byte encoding of simple value 16"):
-            run_decoder(decode_wire_gentx, _gentx(era, tx()))
+            run_decoder(decode_node_to_node_gentx, _gentx(era, tx()))
     wire = _gentx(_CONWAY, _conway_tx(_SMALL_CHUNKED, datum=b"\xf8\x10"))
     with pytest.raises(CodecError):
         CODEC.decode(bytes([0x82, 0x03, 0x9F]) + wire + b"\xff")
@@ -323,24 +346,24 @@ def test_a_simple_value_haskell_refuses_is_still_refused() -> None:
 
 @pytest.mark.parametrize("name", list(REFUSED_BY_BOTH))
 def test_what_the_well_formed_skip_refuses_haskell_refuses(name: str) -> None:
-    """Each other form the codec now refuses, Haskell (the oracle) refuses too."""
+    """Each other form the well-formed framing refuses, Haskell (the oracle) refuses too."""
     era, tx, _, vibe = REFUSED_BY_BOTH[name]
     with pytest.raises(CodecError, match=re.escape(vibe)):
-        run_decoder(decode_wire_gentx, _gentx(era, tx()))
+        run_decoder(decode_node_to_node_gentx, _gentx(era, tx()))
 
 
 def test_a_truncated_transaction_still_ends_in_end_of_input() -> None:
     """A transaction cut inside its witness set fails with cborg's ``end of input``.
 
     Haskell (the oracle) says ``end of input`` too, at the byte where its
-    decoder ran out (2927 here); vibe reports the start of the item it was
-    skipping, as it did with ``skip_term``. The offset is diagnostics only:
-    either way the message fails and the connection closes.
+    decoder ran out (2927 here); since m7.8.7d vibe's full decoder reports the
+    same byte. The offset is diagnostics only: either way the message fails
+    and the connection closes.
     """
     tx = _babbage_tx(1)
     cut = tx[: len(tx) - 40]
-    with pytest.raises(CodecError, match='"end of input"'):
-        run_decoder(decode_wire_gentx, _gentx(_BABBAGE, cut))
+    with pytest.raises(CodecError, match='2927 "end of input"'):
+        run_decoder(decode_node_to_node_gentx, _gentx(_BABBAGE, cut))
 
 
 @pytest.mark.oracle

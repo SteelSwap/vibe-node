@@ -38,3 +38,11 @@
 [submodule "vendor/typed-protocols"]
 	path = vendor/typed-protocols
 	url = https://github.com/IntersectMBO/typed-protocols.git
+[submodule "vendor/serialise"]
+	path = vendor/serialise
+	url = https://github.com/well-typed/cborg.git
+	shallow = true
+[submodule "vendor/sop-extras"]
+	path = vendor/sop-extras
+	url = https://github.com/input-output-hk/sop-extras.git
+	shallow = true

@@ -28,3 +28,24 @@ finding = "NET-15"
 owner_branch = "m7.7.12-n2n-diffusion-wiring"
 raises = ["AssertionError"]
 note = "no connection manager: Haskell releases an inbound connection none of whose responders has started after ProtocolIdleTimeout (defaultProtocolIdleTimeout = 5, ConnectionManager/Core.hs:279-280; measured 5.001 s); vibe keeps it open"
+
+# N2N TxSubmission2 GenTx with plutus Data bignums over chunks (M7.1.12c, kept
+# by m7.8.7d's production GenTx codec): a Dijkstra sub-transaction (body key
+# 23) is Dijkstra-only content, refused by the m7.1.13b decode-only Dijkstra
+# codec (the Dijkstra GenTx residual), where the 11.2.4 oracle decodes it.
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/network/test_txsubmission_bignum_data.py::test_gentx_with_chunked_bignum_data_is_accepted[dijkstra sub-tx datum 65 bytes (in the body)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["CodecError"]
+match = "Unexpected map key 23"
+note = "Dijkstra GenTx whose body carries a sub-transaction (key 23, decodeSubTransactions, Dijkstra/TxBody.hs:438-440, :472-476): the oracle decodes it (TxId 89f3748f...); vibe's m7.1.13b decode-only codec reads Dijkstra with Conway's body decoder, which refuses key 23 (the Dijkstra GenTx residual, gaps/serialization.md); the full Dijkstra tx decoder is NEW (plan §7.1)"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/network/test_txsubmission_bignum_data.py::test_gentx_with_chunked_bignum_data_is_accepted[dijkstra sub-tx datum c2 5f 41 05 ff (in the body)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["CodecError"]
+match = "Unexpected map key 23"
+note = "Dijkstra GenTx whose body carries a sub-transaction (key 23, decodeSubTransactions, Dijkstra/TxBody.hs:438-440, :472-476): the oracle decodes it (TxId 11cda41d...); vibe's m7.1.13b decode-only codec reads Dijkstra with Conway's body decoder, which refuses key 23 (the Dijkstra GenTx residual, gaps/serialization.md); the full Dijkstra tx decoder is NEW (plan §7.1)"

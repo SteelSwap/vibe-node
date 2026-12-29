@@ -86,7 +86,8 @@ from vibe.cardano.network.node_to_client.local_tx_monitor import codec as ltm_co
 from vibe.cardano.network.node_to_client.local_tx_monitor import server as ltm_server
 from vibe.cardano.network.node_to_client.local_tx_monitor import type as ltm
 from vibe.cardano.network.node_to_client.version import NodeToClientVersion
-from vibe.cardano.network.txsubmission.cardano_codec import WireGenTx, decode_wire_gentx
+from vibe.cardano.network.txsubmission.cardano_codec import decode_node_to_node_gentx
+from vibe.cardano.serialization.gentx import GenTx, decode_gentx
 from vibe.core.protocols.limits import DecoderFailure
 from vibe.core.protocols.runner import ChannelReader
 from vibe.core.resource_registry import ResourceRegistry, with_registry
@@ -147,8 +148,8 @@ def _golden(name: str) -> bytes:
     return path.read_bytes()
 
 
-def _gentx(era: str) -> WireGenTx:
-    value, rest = run_decoder(decode_wire_gentx, _golden(f"GenTx_{era}"))
+def _gentx(era: str) -> GenTx:
+    value, rest = run_decoder(decode_node_to_node_gentx, _golden(f"GenTx_{era}"))
     assert rest == b""
     return value
 
@@ -309,7 +310,7 @@ def _accepting_mempool(
     return mp, ledger
 
 
-def _add(mp: MempoolImpl, tx: WireGenTx) -> None:
+def _add(mp: MempoolImpl, tx: GenTx) -> None:
     assert isinstance(mp.add_tx(LOCAL, tx), MempoolTxAdded)
 
 
@@ -421,32 +422,6 @@ def test_live_sizes_and_measures_with_overrides(case: dict[str, Any]) -> None:
         asyncio.run(main(reg))
 
 
-def _size_tx_f(tx_bytes: bytes) -> int:
-    """``sizeAlonzoTxF`` of an Alonzo-family transaction's bytes (Alonzo/Tx.hs:377-385).
-
-    The original bytes of ``[body, wits, isValid, aux]``, split with cbor2's stream
-    offsets, go to the library's port, :func:`~vibe.cardano.ledger.eras.alonzo.tx.size_alonzo_tx`.
-    """
-    import io
-
-    import cbor2
-
-    from vibe.cardano.ledger.eras.alonzo.tx import size_alonzo_tx
-
-    assert tx_bytes[0] == 0x84, "a definite 4-element Alonzo-family transaction"
-    fp = io.BytesIO(tx_bytes)
-    fp.seek(1)
-    dec = cbor2.CBORDecoder(fp)
-    parts = []
-    for _ in range(4):
-        start = fp.tell()
-        dec.decode()
-        parts.append(tx_bytes[start : fp.tell()])
-    assert fp.tell() == len(tx_bytes)
-    body, wits, _is_valid, aux = parts
-    return size_alonzo_tx(body, wits, None if aux == b"\xf6" else aux)
-
-
 class _LiveConway(nl.FailClosedCardanoMempool):
     """Test-only: a valid Conway tx without scripts, measured as Haskell's ``txMeasure`` does.
 
@@ -455,23 +430,21 @@ class _LiveConway(nl.FailClosedCardanoMempool):
     ``txMeasureAlonzo`` is ``AlonzoMeasure <$> txInBlockSize st tx <*> exunits``
     (:636-650), and
     ``txInBlockSize`` is ``txsz + perTxOverhead`` with ``txsz = tx ^. sizeTxF``
-    and ``perTxOverhead = 4`` (:203-205, :426-439). ``sizeTxF`` is ``sizeAlonzoTxF``
-    (Alonzo/Tx.hs:377-385): the size of ``toCBORForSizeComputation`` (:485-496),
-    ``[body, wits, aux]`` over their original bytes, without the is-valid flag, so one
-    byte less than ``WireGenTx.tx_bytes`` (the live 11.2.4 ``MsgReplyGetSizes`` of
-    ``n2c_ltm_mempool.jsonl`` shows it). No scripts: zero ExUnits and zero
-    reference-script bytes. ``msNumBytes`` sums these byte measures
-    (Mempool/Impl/Common.hs:201, :679), so ``MsgReplyGetSizes`` carries
-    ``sizeTxF + 4`` per tx.
+    and ``perTxOverhead = 4`` (:203-205, :426-439). ``sizeTxF`` is the length of
+    ``toCBORForSizeComputation`` (``[body, wits, aux]``, Alonzo/Tx.hs:377-385,
+    485-496), the era tx's ``size()``: without the is-valid flag, so one byte less
+    than the wire transaction (the live 11.2.4 ``MsgReplyGetSizes`` of
+    ``n2c_ltm_mempool.jsonl`` shows it). No scripts: zero
+    ExUnits and zero reference-script bytes. ``msNumBytes`` sums these byte
+    measures (Mempool/Impl/Common.hs:201, :679), so ``MsgReplyGetSizes``
+    carries ``sizeTxF + 4`` per tx.
     """
 
     def apply_tx(self, cfg: Any, wti: Any, slot: int, tx: Any, st: Any) -> tuple[Any, Any]:
         return st, tx
 
     def tx_measure_phase1(self, cfg: Any, st: Any, tx: Any) -> Any:
-        return AlonzoMeasure(
-            ByteSize32(_size_tx_f(tx.tx_bytes) + PER_TX_OVERHEAD), ExUnitsNatural(0, 0)
-        )
+        return AlonzoMeasure(ByteSize32(tx.tx.size() + PER_TX_OVERHEAD), ExUnitsNatural(0, 0))
 
     def tx_measure_phase2(self, cfg: Any, st: Any, tx: Any) -> Any:
         return RefScriptSize.zero()
@@ -513,8 +486,7 @@ def test_live_conway_instance_counts_per_tx_overhead() -> None:
         sess = _Session(mp, reg, inst)
         assert await sess.ask(ACQUIRE) == _acquired(1327)
         sizes = _decode_reply(BUSY[ltm.StBusyKind.GetSizes], await sess.ask(GET_SIZES))
-        expected = _size_tx_f(conway.tx_bytes) + _size_tx_f(babbage.tx_bytes) + 2 * PER_TX_OVERHEAD
-        assert expected == len(conway.tx_bytes) + len(babbage.tx_bytes) + 2 * (PER_TX_OVERHEAD - 1)
+        expected = conway.tx.size() + babbage.tx.size() + 2 * PER_TX_OVERHEAD
         assert sizes.sizes.size_in_bytes == expected
         assert sizes.sizes.number_of_txs == 2
 
@@ -540,7 +512,7 @@ def test_ltm_mempool_live_session_replays() -> None:
     assert meta["target"] == "cardano-node 11.2.4"
     rows = _jsonl(LTM_MEMPOOL)
     txs = [
-        run_decoder(decode_wire_gentx, nl_gentx)[0]
+        run_decoder(decode_gentx, nl_gentx)[0]
         for nl_gentx in (bytes.fromhex(t["gentx_hex"]) for t in meta["txs"])
     ]
 

@@ -481,8 +481,8 @@ def code(
     import logging
     from pathlib import Path
 
-    from vibe.tools.ingest.code import pinned_refs
     from vibe.tools.ingest.config import CODE_REPOS
+    from vibe.tools.ingest.refs import pinned_refs
 
     if repo is not None and repo not in CODE_REPOS:
         raise typer.BadParameter(

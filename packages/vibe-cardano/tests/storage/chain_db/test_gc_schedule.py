@@ -58,6 +58,8 @@ from vibe.cardano.storage.chain_db.types import ScheduledGC
 from vibe.core import stm
 from vibe.core.resource_registry import with_registry
 from vibe.tools.oracle import gc_schedule_vectors as vectors
+from vibe.tools.testing import lazy_jsonl
+from vibe.tools.testing.lazy_jsonl import RowRef
 
 REPO = Path(__file__).resolve().parents[5]
 S = PICOSECONDS_PER_SECOND
@@ -230,7 +232,16 @@ def _vector_cases() -> list[dict[str, Any]]:
     return out
 
 
-CASES = _vector_cases()
+def _vector_refs() -> list[RowRef]:
+    """The cases of every part file as :class:`RowRef`: each test parses only its own line.
+
+    The decoded cases are not kept at collection, where every worker would hold
+    all of them for the whole session.
+    """
+    return [ref for f in vectors.files() for ref in lazy_jsonl.index(f, ("case", "seed"))]
+
+
+CASE_REFS = _vector_refs()
 needs_vectors = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 
 
@@ -251,7 +262,8 @@ def test_vectors_are_the_pinned_haskell_sources() -> None:
         vendored = REPO / "vendor/ouroboros-consensus" / path
         assert hashlib.sha256(vendored.read_bytes()).hexdigest() == sha, path
     cov = meta["coverage"]
-    assert cov["cases"] == len(CASES) == vectors.COUNT
+    # The parametrized refs are every case the strict loader reads.
+    assert cov["cases"] == len(_vector_cases()) == len(CASE_REFS) == vectors.COUNT
     # The branches the replay must reach: a zero delay (the GC fires at the
     # arrival time, before the main thread's 1 ps wait), batching, a delay
     # the interval divides and one it does not.
@@ -320,9 +332,12 @@ def _check_properties(case: dict[str, Any], summaries: list[list[int]]) -> dict[
 
 
 @needs_vectors
-@pytest.mark.parametrize("case", CASES, ids=[f"case{c['case']}-seed{c['seed']}" for c in CASES])
-def test_run_gc_schedule_matches_haskell(case: dict[str, Any]) -> None:
+@pytest.mark.parametrize(
+    "ref", CASE_REFS, ids=[f"case{r['case']}-seed{r['seed']}" for r in CASE_REFS]
+)
+def test_run_gc_schedule_matches_haskell(ref: RowRef) -> None:
     """Vibe's schedule gives Haskell's queues, GCs, model summaries and property verdicts."""
+    case = ref.load()
     params = _params(case)
     blocks = [(s, a) for s, a in case["blocks"]]
     assert blocks == [(n, n * S) for n in range(1, case["num_blocks"] + 1)]  # genBlocks
