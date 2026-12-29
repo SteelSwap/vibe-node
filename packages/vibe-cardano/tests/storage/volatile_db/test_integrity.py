@@ -354,50 +354,34 @@ def test_validate_all_over_a_body_haskell_cannot_build_raises(tmp_path: Path) ->
         _open(tmp_path / "nv", DATA + disk, BlockValidationPolicy.NO_VALIDATION)
 
 
-def test_an_envelope_the_decoder_rejects_is_false() -> None:
-    """A disk block whose envelope is not the ``82 <tag>`` Haskell writes is
-    read with the envelope decoder (``decodeDiskHfcBlock``,
-    Cardano/Node.hs:181-207); one it rejects (here era tag 9, which no era
-    has) is a decode failure, so ``False`` (truncated under ``ValidateAll``),
-    not an exception out of the open (M7.2.7c).
-    """
-    from dataclasses import replace
+def test_an_envelope_the_decoder_rejects_is_truncated_at_its_offset(tmp_path: Path) -> None:
+    """A disk block whose envelope is not the ``82 <tag>`` Haskell writes is read
+    with the envelope decoder (``decodeDiskHfcBlock``, Cardano/Node.hs:181-207);
+    one it rejects (here era tag 9, which no era has) is a decode failure: the
+    codec raises ``DecoderError``, and under ``ValidateAll`` the file is cut at
+    the block's start with ``ReadFailed``, not an exception out of the open.
 
-    from vibe.cardano.binary.decoder import decode_full
-    from vibe.cardano.binary.decoding import DecoderError, Version
-    from vibe.cardano.serialization import cardano_block as cb
+    M7.2.7c checked this at ``node_check_integrity``, which decoded the bytes and
+    answered ``False`` only for a ``DecoderError``. Since M7.6.9d the codec
+    decodes the block as the file is parsed and the check takes the decoded
+    ``HardForkBlock``, as Haskell's ``nodeCheckIntegrity`` does; that a non-decoder
+    exception propagates instead of answering is
+    :func:`test_validate_all_over_a_body_haskell_cannot_build_raises`.
+    """
+    from vibe.cardano.binary.decoding import DecoderError
+    from vibe.cardano.storage.volatile_db.types import BlockReadErr, ReadFailed
 
     raw = _raw(0)
     assert raw[:2] == b"\x82\x07"
     bad = b"\x98\x02\x09" + raw[2:]
     with pytest.raises(DecoderError):
-        decode_full(Version(0), "CardanoBlock", cb.decode_disk_block, bad)
-    assert node_check_integrity(CardanoStorageConfig(SPKP), replace(_block(0), raw=bad)) is False
-
-
-def test_only_decoder_errors_are_a_false(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The era decode's ``DecoderError`` (Haskell's ``DecoderError`` /
-    ``DeserialiseFailure``) answers ``False``; any other exception from it is
-    not a verdict and propagates (M7.2.7c; the catch was every exception).
-    """
-    from vibe.cardano.binary.decoding import DecoderErrorCustom
-    from vibe.cardano.serialization import cardano_block as cb
-
-    blk, cfg = _block(0), CardanoStorageConfig(SPKP)
-    assert node_check_integrity(cfg, blk) is True
-
-    def decoder_error(_d: object) -> object:
-        raise DecoderErrorCustom("Block", "planted")
-
-    monkeypatch.setattr(cb, "decode_disk_block_strict", decoder_error)
-    assert node_check_integrity(cfg, blk) is False
-
-    def bug(_d: object) -> object:
-        raise IndexError("planted")
-
-    monkeypatch.setattr(cb, "decode_disk_block_strict", bug)
-    with pytest.raises(IndexError, match="planted"):
-        node_check_integrity(cfg, blk)
+        CODEC.decode_disk(bad)
+    db, events, after = _open(tmp_path, DATA + bad, BlockValidationPolicy.VALIDATE_ALL)
+    (ev,) = events
+    assert isinstance(ev, Truncate) and (ev.path, ev.offset) == (PATH, len(DATA)), ev
+    assert isinstance(ev.error, BlockReadErr) and isinstance(ev.error.error, ReadFailed), ev
+    assert after == DATA
+    db.close_db()
 
 
 # ---------------------------------------------------------------------------
