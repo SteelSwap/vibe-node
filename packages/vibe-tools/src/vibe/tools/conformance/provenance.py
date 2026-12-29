@@ -158,6 +158,10 @@ README_PINS: Mapping[str, str] = {
         "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit ee1eab9f; "
         "M7.5.8's cost-model governance run)"
     ),
+    "sha256:50c86098cc34622586669d7e8f3f7151f6e22b4105b6fd944250051038111143": (
+        "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit 49703f07; "
+        "M7.5.9b's live V3 reject battery)"
+    ),
     "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1": (
         "infra/devnet/README.md, pinned vibe-devnet-init builds (arm64, tree of commit "
         "c49011c6; pinned by M7.3.9b, VNODE-683)"

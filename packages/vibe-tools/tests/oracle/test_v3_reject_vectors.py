@@ -150,3 +150,22 @@ def test_freeze_refuses_host_looking_text_the_scrub_left(tmp_path, leak: str) ->
     with pytest.raises(SystemExit, match="host-looking"):
         V.freeze(_console(case0=row), None, tmp_path)
     assert not (tmp_path / "meta.json").exists()
+
+
+def test_a_ghc_unit_id_in_a_cli_call_stack_is_not_host_text(tmp_path) -> None:  # noqa: ANN001
+    """A cardano-cli call stack's GHC unit ID is not host text; an address next to it is.
+
+    The stack names units such as ``cardano-cli-11.7.0.0-<22-char hash>`` (measured on the
+    first devnet run), whose four-part version reads as an IPv4 address.
+    """
+    stack = (
+        "fromExceptTCli, called at src/Cardano/CLI/EraBased/Transaction/Run.hs:110:36 in "
+        "cardano-cli-11.7.0.0-F7vHA5ed7B0GVVEjjIZLDa:Cardano.CLI.EraBased.Transaction.Run"
+    )
+    row = json.loads(_console().splitlines()[11][6:])
+    row["cli"]["stderr"] = stack
+    V.freeze(_console(case0=row), None, tmp_path)
+    assert (tmp_path / "meta.json").exists()
+    row["cli"]["stderr"] = stack + " peer 192.0.2.7"
+    with pytest.raises(SystemExit, match="host-looking"):
+        V.freeze(_console(case0=row), None, tmp_path / "again")

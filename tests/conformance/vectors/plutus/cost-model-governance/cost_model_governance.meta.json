@@ -1,5 +1,8 @@
 {
   "card": "VNODE-498 (PLU-9); VNODE-571 governance row (live devnet route)",
+  "covers": [
+    "records.jsonl"
+  ],
   "devnet": {
     "commit": "ee1eab9f4504db27d9fd4dcc05e2792dc3912a10",
     "images": {

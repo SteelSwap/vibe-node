@@ -45,6 +45,9 @@ _WORK = re.compile(r"/tmp/v3rej/[A-Za-z0-9_.-]+")
 #: What must not survive the scrub: host-looking paths and IPv4 addresses.
 _HOSTLIKE_PATH = re.compile(r"/(?:home|Users|private)/|(?<![\w/])~/")
 _HOSTLIKE = re.compile(_HOSTLIKE_PATH.pattern + r"|(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+#: A GHC unit ID in a cardano-cli call stack (``cardano-cli-11.7.0.0-F7vHA5ed7B0GVVEjjIZLDa``):
+#: its four-part version reads as an IPv4 address, so the version is masked before the scan.
+_UNIT_ID_VERSION = re.compile(r"(?<=[a-z]-)\d+(?:\.\d+){3}(?=-[A-Za-z0-9]{22}\b)")
 #: The phase each case runs in, and the protocol version it must be judged at.
 PHASE = {n: ("P2", 10) if n == "v2_mint_with_drep_vote" else ("P3", 11) for n in CASES}
 
@@ -71,7 +74,7 @@ def _scrub(obj: object) -> object:
 
 def _refuse_hostlike(obj: object, where: str = "") -> None:
     if isinstance(obj, str):
-        m = _HOSTLIKE.search(obj)
+        m = _HOSTLIKE.search(_UNIT_ID_VERSION.sub("<version>", obj))
         if m:
             raise SystemExit(f"host-looking text survives the scrub at {where or '/'}")
     elif isinstance(obj, list):

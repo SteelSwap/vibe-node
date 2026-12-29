@@ -152,6 +152,8 @@ def main(argv: list[str] | None = None) -> int:
         "records": dict(sorted(Counter(r["kind"] for r in records).items())),
         "outcomes": dict(sorted(Counter(r["outcome"] for r in submits).items())),
         "regenerate": REGEN,
+        # The evidence gate's coverage: the record names the file it vouches for.
+        "covers": ["records.jsonl"],
     }
     args.out.mkdir(parents=True, exist_ok=True)
     with (args.out / "records.jsonl").open("w") as f:

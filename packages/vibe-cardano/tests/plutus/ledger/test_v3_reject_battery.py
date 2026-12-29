@@ -75,14 +75,6 @@ from . import phase2_fixture as F
 
 pytestmark = pytest.mark.golden
 
-#: The tests that read the frozen run skip, by the evidence gate's one allowed route,
-#: until ``v3_reject_vectors`` has frozen it; once it is committed the mark fails them
-#: and is deleted.
-PENDING = pytest.mark.pending_evidence(
-    path="tests/conformance/vectors/ledger/v3_reject/meta.json",
-    reason="M7.5.9b (VNODE-564): the live V3 reject battery has not run on the devnet yet "
-    "(infra/devnet/scripts/v3_reject_battery.sh; milestones.md)",
-)
 
 ROOT = F.ROOT
 VEC = ROOT / "tests/conformance/vectors/ledger/v3_reject"
@@ -207,8 +199,13 @@ def _vibe(name: str) -> tuple[bool, object]:
 
 
 def _utxos_failure(reason_hex: str) -> list:
-    """``[6 (Conway), [ConwayUtxowFailure 1 [UtxoFailure 0 [UtxosFailure 0 x]]]]``, alone."""
-    era, failures = cbor2.loads(bytes.fromhex(reason_hex))
+    """``[[6 (Conway), [ConwayUtxowFailure 1 [UtxoFailure 0 [UtxosFailure 0 x]]]]]``, alone.
+
+    The ``MsgRejectTx`` reason is the HFC's ``ApplyTxErr``, ``[[era, failures]]``, as 5.10's
+    :func:`.plutus_devnet.reason_failures` reads it (measured: the frozen run's reasons start
+    ``81 82 06``).
+    """
+    ((era, failures),) = cbor2.loads(bytes.fromhex(reason_hex))
     assert era == 6, era
     assert len(failures) == 1, failures
     ((tag1, (tag2, (tag3, utxos))),) = failures
@@ -239,7 +236,6 @@ def _txins(items: list) -> tuple[TxIn, ...]:
 # --- the frozen run --------------------------------------------------------------------
 
 
-@PENDING
 def test_the_run_is_complete_and_haskell_answered_as_written_down() -> None:
     meta = json.loads((VEC / "meta.json").read_text())
     assert meta["outcomes"] == EXPECTED
@@ -276,7 +272,6 @@ def test_runner_scripts_are_the_phase2_cases_scripts() -> None:
     }
 
 
-@PENDING
 @pytest.mark.parametrize("name", sorted(EXPECTED))
 def test_vibe_ref_input_and_phase2_verdict_matches_haskell(name: str) -> None:
     """UTXO ``disjointRefInputs`` plus phase 2 (not the whole LEDGER rule; module doc)."""
@@ -284,7 +279,6 @@ def test_vibe_ref_input_and_phase2_verdict_matches_haskell(name: str) -> None:
     assert accepted is (_cases()[name]["outcome"] == "MsgAcceptTx")
 
 
-@PENDING
 def test_v2_with_votes_is_voting_procedures_field_not_supported() -> None:
     """TxInfo.hs:375-404: a V2 script's context refuses the transaction's votes (tag 12)."""
     haskell, vibe = _bad_translation("v2_mint_with_drep_vote")
@@ -299,7 +293,6 @@ def test_v2_with_votes_is_voting_procedures_field_not_supported() -> None:
     assert enc_voting_procedures(vibe.voting_procedures) == cbor2.dumps(payload)
 
 
-@PENDING
 def test_v1_with_a_plain_reference_input_is_accepted_in_conway() -> None:
     """The card expected ``ReferenceInputsNotSupported``; that is Babbage's V1 rule only.
 
@@ -314,7 +307,6 @@ def test_v1_with_a_plain_reference_input_is_accepted_in_conway() -> None:
     assert len(result.pwcs) == 1
 
 
-@PENDING
 def test_v1_with_an_inline_datum_reference_input_is_inline_datums_not_supported() -> None:
     """``transTxInInfoV1`` refuses the reference input's inline datum.
 
@@ -356,7 +348,6 @@ def _same_shape_utxo_rule(name: str) -> tuple[TxIn, ...]:
     return common
 
 
-@PENDING
 def test_v3_spend_input_also_referenced_is_not_disjoint() -> None:
     """PV 11 (TxInfo.hs:512, :825-836): ``ReferenceInputsNotDisjointFromInputs`` (tag 15)."""
     common_utxo = _same_shape_utxo_rule("v3_spend_input_also_referenced")
@@ -367,7 +358,6 @@ def test_v3_spend_input_also_referenced_is_not_disjoint() -> None:
     assert _txins(common) == tuple(vibe.common) == common_utxo
 
 
-@PENDING
 def test_v2_control_of_the_same_shape_is_accepted() -> None:
     """UTXO's disjointness stops at PV 10 and V2's TxInfo has no PV 11 check: accepted."""
     _same_shape_utxo_rule("v2_spend_input_also_referenced")
@@ -376,7 +366,6 @@ def test_v2_control_of_the_same_shape_is_accepted() -> None:
     assert len(result.pwcs) == 1
 
 
-@PENDING
 def test_debug_blob_is_vibes_plutus_with_context_byte_for_byte() -> None:
     """Alonzo/Rules/Utxos.hs:259-288: ``FailedUnexpectedly [PlutusFailure text b64]``."""
     name = "v3_always_fails_is_valid_true"
