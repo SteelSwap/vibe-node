@@ -394,9 +394,10 @@ def test_a_bad_set_tag_in_the_gov_state_fails_both_restores(offset: int, tmp_pat
     (cardano-ledger-binary ``Decoding/Decoder.hs:1338-1345``,
     ``decodeSetLikeEnforceNoDuplicates`` :1057-1074). So tag 259 on any of them is a
     decoder failure at the file offset just past the tag: ``ReadSnapshotFailed`` with
-    Haskell's text. The in-memory ``load_snapshot`` (the gov state typed at load,
-    M7.4.3b) and the store restore (``dec_gov_state_into_store``, its fields decoded with
-    the typed decoders) both answer it, the store untouched.
+    Haskell's text (both read from that source; no oracle run on these mutants). The
+    in-memory ``load_snapshot`` (the gov state typed at load, M7.4.3b) and the store
+    restore (``dec_gov_state_into_store``, its fields decoded with the typed decoders)
+    both answer it, the store untouched.
     """
     ledger = _write(tmp_path, _tag_259_state(offset), TABLES)
     want = _in_memory(ledger, _ds(SOURCE))

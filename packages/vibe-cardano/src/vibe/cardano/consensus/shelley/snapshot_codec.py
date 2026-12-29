@@ -194,7 +194,8 @@ def current_shelley_ledger_state(st: HardForkLedgerState) -> ShelleyLedgerState:
 
 
 # ---------------------------------------------------------------------------
-# Typed governance state (a view over ledger_state_codec's undecoded term)
+# Typed governance state (typed at load since M7.4.3b; the store-held view and a
+# caller-built undecoded term)
 # ---------------------------------------------------------------------------
 
 

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["gov_state_bytes", "gov_state_from_bytes", "with_gov_state"]
+__all__ = ["gov_state_bytes", "gov_state_from_bytes"]
 
 
 def gov_state_bytes(gov: Any) -> bytes:
@@ -54,13 +54,3 @@ def gov_state_from_bytes(raw: bytes) -> Any:
     if encode_conway_gov_state(gov) != raw:
         raise ValueError("the edited ConwayGovState does not re-encode to its bytes")
     return gov
-
-
-def with_gov_state(nes: Any, gov: Any) -> Any:
-    """``nes`` with ``nesEs . esLState . lsUTxOState . utxosGovState`` set to ``gov``."""
-    import dataclasses as dc
-
-    es = nes.nes_es
-    ls = es.es_l_state
-    us = dc.replace(ls.ls_utxo_state, utxos_gov_state=gov)
-    return dc.replace(nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_utxo_state=us)))

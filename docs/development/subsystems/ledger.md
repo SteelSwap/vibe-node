@@ -168,7 +168,9 @@ RatifyState`, Governance/Internal.hs:686-687) and keeps the store's layout. A ma
 gov state is refused at load, at its file offset, with Haskell's text: each set tag of
 the 1349 devnet snapshot's gov state tagged 259 gives `DeserialiseFailure <tag offset +
 3> "Expecteg tag 258 but got tag 259"` from both restores
-(`test_sqlite_restore.py`), and a seeded 1500-flip fuzz of the gov state gives both the
+(`test_sqlite_restore.py`; the text and offset are read from cborg's `allowTag`,
+cardano-ledger-binary `Decoding/Decoder.hs:1338-1345`, which fails once the 3-byte tag
+is consumed, not observed from an 11.2.4 oracle run on these mutants), and a seeded 1500-flip fuzz of the gov state gives both the
 same answer in every case. Good snapshots still re-encode byte for byte (the ten
 db-analyser snapshots, the 18 epoch-boundary states, the disk goldens). The vector
 tools that splice the gov state's fields (`vibe.tools.oracle.gov_state_edit`) write the
@@ -294,8 +296,10 @@ becomes `TxOut_AddrHash28_AdaOnly[_DataHash32]`, anything else keeps its address
 Decoding validates exactly what the era's `unpackM` validates (unknown tags, `VarLen`
 overflow, short or leftover bytes, a native reference script that does not decode).
 
-The governance state is kept as one undecoded CBOR term until its owners land (m7.4.3,
-with m7.4.2's protocol parameters); re-encoding writes the bytes back. `nesRu` is typed
+A Conway governance state is decoded in place at load into m7.4.3's `ConwayGovState`
+(M7.4.3b, below) and re-encoded with its encoder; a pre-Conway one (Shelley to Babbage)
+is still kept as one undecoded CBOR term, written back as its bytes, until the
+pre-Conway `ShelleyGovState` hook lands. `nesRu` is typed
 (m7.4.15a, below). A CBOR-form `TxOut` inside `UTxOState` (snapshots
 written before MemPack) waits for m7.1.8's wire decoder (strict-xfail, finding CDB-16).
 
@@ -383,8 +387,11 @@ Five behaviours to know:
 * **The tables decoder is stricter than the state decoder.** Inside `UTxOState` a
   `TxIn` may be MemPack bytes or CBOR `[txid, ix]`; in the `tables` file only MemPack
   is accepted (`decodeMemPack`). A Byron tip has an empty map.
-* **The governance state stays undecoded by default.** `typed_gov=True` decodes the
-  Conway `ConwayGovState` into m7.4.3's types and writes it back with its encoder.
+* **A Conway governance state is typed at load (M7.4.3b).** `ledger_state_codec`
+  decodes it in place into m7.4.3's `ConwayGovState` and writes it back with its
+  encoder; a pre-Conway one stays one undecoded term until the `ShelleyGovState` hook.
+  `typed_gov=True` only matters for a store-held state (`StoredPulserGovState`, given
+  its typed view); for an in-memory Conway state it changes nothing.
   Credentials (m7.1.4), proposal procedures (m7.1.9, `decode_proposal_procedure`
   and `decode_gov_action`) and, since M7.4.23a, the pulser snapshot's `DRepState`
   values (the `_wire` leaf delegates to the voting state's port, DRep.hs:178-199)
@@ -393,10 +400,11 @@ Five behaviours to know:
   `GovAction`, which m7.1.9 now decodes, so the `queryProposals` and `queryRatifyState`
   goldens decode and re-encode byte for byte.
 
-Until module 3.14 replaces the `ExtLedgerState` strip, three positions accept any
-well-formed CBOR term where 11.2.4 checks the structure: the `WithOrigin AnnTip`, the
-`PerasState`, and (unless `typed_gov=True`) the governance state. A snapshot that is
-malformed in one of those places loads here and fails in Haskell. The codec is not on
+Until module 3.14 replaces the `ExtLedgerState` strip, two positions accept any
+well-formed CBOR term where 11.2.4 checks the structure: the `WithOrigin AnnTip` and the
+`PerasState`. A snapshot that is malformed in one of those places loads here and fails
+in Haskell. (The Conway governance state was a third until M7.4.3b typed it at load; a
+pre-Conway one is still undecoded, held to the `ShelleyGovState` hook.) The codec is not on
 the live path, and the gap is recorded in the
 [storage gaps](../../specs/gaps/storage.md). The AnnTip and PerasState cases are strict
 xfails owned by 3.14.
