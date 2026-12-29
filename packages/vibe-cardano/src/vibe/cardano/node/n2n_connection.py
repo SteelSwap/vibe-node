@@ -38,9 +38,15 @@ mux do:
   (``AllSucceeded``: ``PeerWarm``, :1006-1014); a later
   :meth:`InitiatorConnection.start_protocols` of the hot temperature is
   ``activatePeerConnection`` (:952-979): ``Continue`` to the hot variable
-  and the hot protocols started again on the same mux. Who promotes a warm
-  connection (the governor; at the m7.7.12c cutover, ``peer_manager``) is
-  not this module's.
+  and the hot protocols started again on the same mux. Haskell's governor
+  re-promotes a warm local root once the delay ``monitorPeerConnection``
+  (:908-948) computed from the return values has passed: ``returnPolicy``
+  (ouroboros-consensus ``Ouroboros/Consensus/Node/ExitPolicy.hs:24-37``) and
+  the governor's ``connections`` (``PeerSelection/Governor/Monitor.hs:114-190``). vibe has no governor (m7.7.12c), so the
+  runner does it itself when it is given a ``return_policy``
+  (:func:`node_to_node_return_policy`): on going warm it arms that delay,
+  then starts the hot protocols again. :attr:`InitiatorConnection.peer_status`
+  is ``pchPeerStatus`` (:437).
 
 Here each app's thread is a linked thread of a registry private to the
 connection, and reaches the mux loop through a
@@ -59,14 +65,15 @@ network-mux never fails because the mux stops (``recv`` retries on an
 empty ingress queue, Mux.hs:902-916), so a thread the teardown reaches
 blocked in ``recv`` ends with the cancel, not with this mux's
 ``MuxClosedError`` (m7.7.12d; ``docs/specs/gaps/networking.md``). Once
-every started app has returned, the runner closes the mux too. Tx-submission stays the legacy
-stub until m7.7.11b and peer sharing in the responder bundle, so the hot set
-here is chain-sync and block-fetch and the established set keep-alive. Peer
-selection's side of the loop (the peer status, ``PeerCooling``, the
-connection manager's demotions) is m7.7.12c's.
+every started app has returned, the runner closes the mux too. The
+initiator-side tx-submission client is m7.7.11b's and peer sharing runs in
+the responder bundle, so the hot set here is chain-sync and block-fetch and
+the established set keep-alive.
 
-m7.7.12d builds this as a library; ``node/peer_manager.py`` runs it from the
-m7.7.12c cutover, over the connection's existing mux and channels.
+m7.7.12d built this as a library. Since the m7.7.12c cutover
+:class:`~vibe.cardano.node.static_peers.StaticPeerConnector` runs one per
+outbound connection, over the connection's mux and channels, on a linked
+thread of the node's registry, and redials when it ends.
 
 Implementation module (a ``__haskell_api__`` marker belongs only on the
 contract paths); Haskell counterpart named above.
@@ -81,7 +88,14 @@ from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from vibe.cardano.network.chainsync_client import ControlMessage
+from vibe.cardano.network.chainsync_client import (
+    AskedToTerminate,
+    ChainSyncClientResult,
+    ControlMessage,
+    ForkTooDeep,
+    NoMoreIntersection,
+    RolledBackPastIntersection,
+)
 from vibe.cardano.network.control_message import ControlMessageVar, write_control_messages
 from vibe.cardano.network.node_to_node import (
     BLOCK_FETCH_MINI_PROTOCOL_NUM,
@@ -96,11 +110,15 @@ from vibe.core.timer import register_delay
 
 __all__ = [
     "INITIATOR_PROTOCOLS",
+    "REPROMOTE_ERROR_DELAY",
     "ControlMessageBundle",
     "InitiatorConnection",
     "MiniProtocolOutcome",
+    "PeerStatus",
     "ProtocolTemperature",
+    "ReturnPolicy",
     "mk_initiator_context",
+    "node_to_node_return_policy",
 ]
 
 
@@ -110,6 +128,22 @@ class ProtocolTemperature(enum.Enum):
     HOT = "Hot"
     WARM = "Warm"
     ESTABLISHED = "Established"
+
+
+class PeerStatus(enum.Enum):
+    """``PeerStatus`` (ouroboros-network ``Ouroboros/Network/PeerSelection/Types.hs:23-38``).
+
+    The runner writes ``PeerWarm`` when the established protocols start,
+    ``PeerHot`` when the hot ones start, ``PeerWarm`` again when they have all
+    returned, and ``PeerCold`` once the connection has ended (``PeerCooling``,
+    the connection manager's wait for the connection to close, is not
+    modelled: the runner returns only once its mux is closed).
+    """
+
+    COLD = "PeerCold"
+    COOLING = "PeerCooling"
+    WARM = "PeerWarm"
+    HOT = "PeerHot"
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +213,16 @@ INITIATOR_PROTOCOLS: dict[ProtocolTemperature, tuple[tuple[str, int, str], ...]]
 #: The label of the mux's outcome, when the runner runs the mux.
 MUX = "Mux"
 
+#: ``repromoteErrorDelay = 10`` (ouroboros-network
+#: ``Ouroboros/Network/Diffusion/Policies.hs:82-83``): the node's
+#: ``epErrorDelay``, the re-promotion delay of a mini-protocol that ended with
+#: an exception (the consensus node passes it as ``daRepromoteErrorDelay``).
+REPROMOTE_ERROR_DELAY = 10.0
+
+#: ``RepromoteDelay`` of a return that is not chain-sync's
+#: (``returnPolicy NoInitiatorResult``, ExitPolicy.hs:24-25).
+_NO_INITIATOR_RESULT_DELAY = 10.0
+
 #: ``spsDeactivateTimeout = deactivateTimeout`` (Diffusion/Policies.hs:31-32).
 DEACTIVATE_TIMEOUT = 300.0
 #: ``spsCloseConnectionTimeout = closeConnectionTimeout`` (Diffusion/Policies.hs:41-42).
@@ -200,6 +244,52 @@ class MiniProtocolOutcome:
 
     result: Any = None
     error: BaseException | None = None
+
+
+#: A return policy over the connection's outcomes, by label: the re-promotion
+#: delay in seconds, or ``None`` when no app has ended (``monitorPeerConnection``'s
+#: ``Maybe RepromoteDelay``).
+ReturnPolicy = Callable[[dict[str, MiniProtocolOutcome]], float | None]
+
+
+def _chain_sync_return_delay(result: ChainSyncClientResult) -> float:
+    """``returnPolicy (ChainSyncInitiatorResult result)`` (ExitPolicy.hs:26-37)."""
+    if isinstance(result, ForkTooDeep | NoMoreIntersection):
+        return 120.0
+    if isinstance(result, RolledBackPastIntersection):
+        return 180.0
+    assert isinstance(result, AskedToTerminate), result
+    return 10.0
+
+
+def node_to_node_return_policy(outcomes: dict[str, MiniProtocolOutcome]) -> float | None:
+    """The re-promotion delay of a connection's ended apps, the largest of them.
+
+    Haskell: ``monitorPeerConnection`` (ouroboros-network
+    ``Ouroboros/Network/PeerSelection/PeerStateActions.hs:908-948``) folds
+    every app's result with ``RepromoteDelay``'s ``Max`` semigroup
+    (``Ouroboros/Network/ExitPolicy.hs:17-21``): a returned app gives
+    ``epReturnDelay`` of its value, the node's ``returnPolicy``
+    (ouroboros-consensus ``Ouroboros/Consensus/Node/ExitPolicy.hs:24-37``:
+    chain-sync's ``ForkTooDeep`` and ``NoMoreIntersection`` 120 s,
+    ``RolledBackPastIntersection`` 180 s, ``AskedToTerminate`` 10 s, every
+    other app's ``NoInitiatorResult`` 10 s), an app that raised gives
+    ``epErrorDelay`` (:data:`REPROMOTE_ERROR_DELAY`), and an app still running
+    gives nothing. ``None`` when nothing has ended. The mux's own outcome
+    (:data:`MUX`) is not an app and is skipped.
+    """
+    delays = [
+        REPROMOTE_ERROR_DELAY
+        if out.error is not None
+        else (
+            _chain_sync_return_delay(out.result)
+            if isinstance(out.result, ChainSyncClientResult)
+            else _NO_INITIATOR_RESULT_DELAY
+        )
+        for label, out in outcomes.items()
+        if label != MUX
+    ]
+    return max(delays) if delays else None
 
 
 class InitiatorConnection:
@@ -231,6 +321,14 @@ class InitiatorConnection:
             until :meth:`start_protocols` (tests).
         deactivate_timeout: ``spsDeactivateTimeout``.
         close_timeout: ``spsCloseConnectionTimeout``.
+        return_policy: when given, a warm connection re-promotes itself: on
+            going warm the runner waits the delay ``return_policy`` gives for
+            the outcomes so far (:func:`node_to_node_return_policy`, plus the
+            caller's fuzz), then starts the hot protocols again, as the
+            governor does for a warm local root of a hot target
+            (``Governor/Monitor.hs:139-190``, then ``activatePeerConnection``).
+            ``None`` (the default) leaves a warm connection warm until
+            :meth:`start_protocols`.
     """
 
     def __init__(
@@ -248,6 +346,7 @@ class InitiatorConnection:
         start_established: bool = True,
         deactivate_timeout: float = DEACTIVATE_TIMEOUT,
         close_timeout: float = CLOSE_CONNECTION_TIMEOUT,
+        return_policy: ReturnPolicy | None = None,
     ) -> None:
         if (channels is None) != (mux_loop is None):
             raise ValueError("give both channels and mux_loop, or neither")
@@ -282,12 +381,23 @@ class InitiatorConnection:
         self._warm = False
         self.deactivate_timeout = deactivate_timeout
         self.close_timeout = close_timeout
+        self.return_policy = return_policy
+        #: ``pchPeerStatus`` (PeerStateActions.hs:437).
+        self._status = TVar(PeerStatus.COLD)
 
     # -- reading ----------------------------------------------------------------
 
     def results(self) -> dict[str, MiniProtocolOutcome]:
         """The outcomes so far (``atomically`` of the completion actions)."""
         return dict(self.outcomes.value)
+
+    def _set_status(self, status: PeerStatus) -> None:
+        atomically(lambda tx: tx.write(self._status, status), max_retries=BLOCKING)
+
+    @property
+    def peer_status(self) -> PeerStatus:
+        """The connection's :class:`PeerStatus`: ``readTVar pchPeerStatus``."""
+        return self._status.value
 
     @property
     def failure(self) -> BaseException | None:
@@ -358,6 +468,12 @@ class InitiatorConnection:
         )
         loop = self._mux_loop
         assert loop is not None
+        if temperature is ProtocolTemperature.HOT:
+            # activatePeerConnection writes PeerHot (PeerStateActions.hs:952-979)
+            self._set_status(PeerStatus.HOT)
+        elif self._status.value is PeerStatus.COLD:
+            # establishPeerConnection's PeerWarm (PeerStateActions.hs:777-860)
+            self._set_status(PeerStatus.WARM)
         for label, num, app in INITIATOR_PROTOCOLS[temperature]:
             self._expected.add(label)
             channel = LoopChannel(self._channels[num], loop)
@@ -404,11 +520,14 @@ class InitiatorConnection:
           every app has ``close_timeout`` to end, else the connection ends;
         * every started app returned: the connection ends;
         * every hot app returned after a deactivation: the connection is
-          warm, and a hot start request re-activates it.
+          warm, and a hot start request re-activates it; with a
+          ``return_policy`` the runner makes that request itself once the
+          policy's delay has passed.
 
         The runner then cancels the apps still running, oldest first, and
         closes the mux once they have ended (:meth:`_cancel_apps`); leaving
-        the registry ends the mux's thread.
+        the registry ends the mux's thread. :attr:`peer_status` is then
+        ``PeerCold``.
         """
         with with_registry() as reg:
             if self._owns_mux:
@@ -427,6 +546,7 @@ class InitiatorConnection:
             self._close_mux()
             if self._owns_mux:
                 self._await_mux_end()
+        self._set_status(PeerStatus.COLD)
         return self.results()
 
     def _cancel_apps(self) -> None:
@@ -462,14 +582,27 @@ class InitiatorConnection:
 
         atomically(ended, max_retries=BLOCKING)
 
+    def _arm_repromote(self) -> TVar | None:
+        """The re-promotion timer of a connection that just went warm, if it has a policy.
+
+        The governor sets the warm peer's activate time to ``now`` plus the
+        delay ``monitorPeerConnection`` returned (``setActivateTimes``,
+        ``Governor/Monitor.hs:114-190``); ``Nothing`` sets none.
+        """
+        if self.return_policy is None:
+            return None
+        delay = self.return_policy({k: v for k, v in self.results().items() if k != MUX})
+        return None if delay is None else register_delay(delay)
+
     def _monitor(self, reg: Any) -> None:
         seen = self._seen
         hot_timeout: TVar | None = None  # registerDelay spsDeactivateTimeout
         close_timeout: TVar | None = None  # registerDelay spsCloseConnectionTimeout
+        repromote: TVar | None = None  # the warm connection's activate time
 
         def wait(
             tx: Transaction,
-        ) -> tuple[tuple[ProtocolTemperature, ...], dict[str, Any], bool, bool]:
+        ) -> tuple[tuple[ProtocolTemperature, ...], dict[str, Any], bool, bool, bool]:
             requests = tx.read(self._requests)
             outs = tx.read(self.outcomes)
             if requests:
@@ -477,15 +610,23 @@ class InitiatorConnection:
             fresh = {k: v for k, v in outs.items() if k not in seen}
             hot = hot_timeout is not None and bool(tx.read(hot_timeout))
             close = close_timeout is not None and bool(tx.read(close_timeout))
-            if requests or fresh or hot or close:
-                return requests, fresh, hot, close
+            due = repromote is not None and bool(tx.read(repromote))
+            if requests or fresh or hot or close or due:
+                return requests, fresh, hot, close, due
             raise RetryTransaction
 
         while True:
-            requests, fresh, hot_expired, close_expired = atomically(wait, max_retries=BLOCKING)
+            requests, fresh, hot_expired, close_expired, repromote_due = atomically(
+                wait, max_retries=BLOCKING
+            )
+            if repromote_due:
+                repromote = None
+                requests = (*requests, ProtocolTemperature.HOT)
             if close_timeout is None:
                 for temp in requests:
                     self._fork(reg, temp)
+            if not self._warm:
+                repromote = None  # re-activated already, by a request
             for label, out in fresh.items():
                 seen.add(label)
                 if out.error is not None or label == MUX:
@@ -506,5 +647,7 @@ class InitiatorConnection:
                 if not any(_TEMPERATURE_OF[lbl] is ProtocolTemperature.HOT for lbl in running):
                     hot_timeout = None  # AllSucceeded: PeerWarm (PeerStateActions.hs:1006-1014)
                     self._warm = True
+                    self._set_status(PeerStatus.WARM)
+                    repromote = self._arm_repromote()
                 elif hot_expired:
                     return  # deactivate timed out: Mux.stop (PeerStateActions.hs:1024-1033)
