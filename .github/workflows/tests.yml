@@ -74,16 +74,14 @@ jobs:
           echo "Test scope: $scope"
 
       - name: Run tests
-        env:
-          SCOPE: ${{ steps.scope.outputs.scope }}
+        if: steps.scope.outputs.scope != 'docs'
+        run: uv run pytest -n auto -v --tb=short -p no:sugar -p no:benchmark --ignore=tests/benchmark --timeout=60
+
+      - name: Run the docs tests
+        if: steps.scope.outputs.scope == 'docs'
         run: |
-          args=(-n auto -v --tb=short -p no:sugar -p no:benchmark --ignore=tests/benchmark --timeout=60)
-          if [ "$SCOPE" = docs ]; then
-            mapfile -t files < <(git grep -l -E "\"docs\"|'docs'|docs/|mkdocs|\.md\b" -- \
-              'tests/*.py' 'tests/**/*.py' 'packages/*/tests/**/*.py' ':(exclude)tests/benchmark/**')
-            [ ${#files[@]} -gt 0 ] || files=(tests/docs)
-            echo "Docs-only change: running the ${#files[@]} test files that read the docs"
-            uv run pytest "${args[@]}" "${files[@]}"
-          else
-            uv run pytest "${args[@]}"
-          fi
+          mapfile -t files < <(git grep -l -E "\"docs\"|'docs'|docs/|mkdocs|\.md\b" -- \
+            'tests/*.py' 'tests/**/*.py' 'packages/*/tests/**/*.py' ':(exclude)tests/benchmark/**')
+          [ ${#files[@]} -gt 0 ] || files=(tests/docs)
+          echo "Docs-only change: running the ${#files[@]} test files that read the docs"
+          uv run pytest -n auto -v --tb=short -p no:sugar -p no:benchmark --timeout=60 "${files[@]}"
