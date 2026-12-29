@@ -34,7 +34,7 @@ from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
 from vibe.cardano.ledger.core.base_types import ProtVer
 from vibe.cardano.node.cardano_config import build_node_configuration
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 INIT_ENV = ROOT / "infra/devnet/scripts/init_env.py"
 FROZEN_ENV = ROOT / "tests/conformance/vectors/ledger/devnet-conway/env"
 
