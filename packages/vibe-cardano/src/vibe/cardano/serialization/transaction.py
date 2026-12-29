@@ -9,17 +9,16 @@ witness sets (index 2), and auxiliary data (index 3) from the block array,
 using pycardano types where possible and falling back to raw CBOR values where
 pycardano can't handle era-specific structures.
 
-This module is on its way out (M7.1.14). What is left is only what a src path
-still reaches: ``decode_block_body_from_array`` (``node/peer_manager.py`` and
-``sync/replay.py``) and the helpers it calls, including the ``_tx_hash``
-re-encode of a decoded tx body and ``_normalize_cbor_types`` (also reached from
-``serialization/block.py``). The bytes-level ``decode_block_body`` and
+This module is on its way out (M7.1.14). What is left: ``decode_block_body_from_array``
+and the helpers it calls, including the ``_tx_hash`` re-encode of a decoded tx
+body, which no src path calls since M7.7.12c deleted ``node/peer_manager.py``
+(the node reads fetched blocks through ``vibe.cardano.ledger.eras.block``; tests
+still call it), and ``_normalize_cbor_types``, which ``serialization/block.py``
+still reaches. The bytes-level ``decode_block_body`` and
 ``decode_block_transactions`` had no src caller and were deleted in part
 M7.1.14a. Haskell takes a TxId over the body's original bytes, never a
 re-encoding (``Cardano.Ledger.Core.txIdTxBody``, Core.hs:671-675, through
-``Cardano.Ledger.MemoBytes.Internal.getMemoSafeHash``, MemoBytes/Internal.hs);
-the module goes once ``peer_manager.py`` and ``replay.py`` read blocks through
-``vibe.cardano.ledger.eras.block`` (M7.7.12, M7.6.9).
+``Cardano.Ledger.MemoBytes.Internal.getMemoSafeHash``, MemoBytes/Internal.hs).
 
 Spec references:
   - shelley.cddl: transaction_body, transaction_witness_set

@@ -706,8 +706,8 @@ def mk_block_fetch_consensus_interface(
       ``STM`` allocation. For the Cardano block it binds as
       ``lambda _tx: mk_for_diffusion_pipelining(CARDANO_DIFFUSION_PIPELINING)``
       (``storage/chain_db/invalid_block_punishment.py``, m7.6.9c): a
-      ``vibe.core.stm`` ``TVar`` needs no transaction to allocate. The live
-      binding is the M7.6.9 cutover's.
+      ``vibe.core.stm`` ``TVar`` needs no transaction to allocate. The node
+      binds it in :func:`vibe.cardano.node.kernel_fetch.init_cardano_block_fetch_kernel`.
     * ``chain_comparison``: ``mkChainComparison`` of the empty weight
       snapshot (``plausibleCandidateChain`` and ``compareCandidateChains``,
       CI:245-293), for Cardano a :class:`PraosChainComparison` over
@@ -721,11 +721,11 @@ def mk_block_fetch_consensus_interface(
     * ``csj_tracer``: ``dbfTracer``; unused while CSJ is disabled.
     * ``mk_disconnect``: vibe-only. The ``disconnect`` punishment of one
       fetched block, by default ``mkPunishThisThread``, which
-      ``mkAddFetchedBlock_`` takes per block (CI:194-195). The legacy
-      ``PeerManager``, whose block-fetch clients share one event loop, passes
-      one that closes only the sending peer's connection until M7.7.12c puts
-      each client on a thread of its own (storage gap entry
-      "``mkPunishThisThread`` targets the whole calling thread").
+      ``mkAddFetchedBlock_`` takes per block (CI:194-195). The node keeps
+      the default: since M7.7.12c each block-fetch client runs on a thread
+      of its own (:mod:`vibe.cardano.node.n2n_apps`), so the punishment
+      ends only the sending peer's client, as in Haskell. Tests pass their
+      own.
 
     Haskell: ``mkBlockFetchConsensusInterface`` (CI:131-303).
     """
