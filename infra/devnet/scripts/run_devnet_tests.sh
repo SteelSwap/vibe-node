@@ -20,6 +20,11 @@
 # machine and starts its own devnet-run runs (killcycle.sh MODE=power-loss),
 # so it is left out too: inside the compose network it would only skip, and
 # --require-oracles fails a skip.
+# Two more are left out for the same reason, until a driver runs them:
+# test_forge_kes_period_live.py (M7.8.15a) reads the logs of a dedicated run with
+# a short slotsPerKESPeriod (VIBE_DEVNET_KES_*), which no script makes yet (the lane
+# devnet-checks row of milestones.md); test_chain_order_devnet.py (M7.3.5,
+# VNODE-554) carries a skip mark until its fork scenarios have a driver.
 set -euo pipefail
 : "${PROJECT:?run through infra/devnet/devnet-run}"
 export DEVNET_INIT_ARGS="${DEVNET_INIT_ARGS:---active-slots-coeff 0.2}"
@@ -54,5 +59,7 @@ echo "tip block $block; $samples query samples in the dump volume"
 
 "${C[@]}" --profile tests run --rm devnet-tests tests/integration/devnet \
     --ignore=tests/integration/devnet/test_leader_f_one_live.py \
-    --ignore=tests/integration/devnet/test_power_loss.py -p no:cacheprovider -ra --require-oracles "$@" \
+    --ignore=tests/integration/devnet/test_power_loss.py \
+    --ignore=tests/integration/devnet/test_forge_kes_period_live.py \
+    --ignore=tests/integration/devnet/test_chain_order_devnet.py -p no:cacheprovider -ra --require-oracles "$@" \
     | tee "$DEVNET_LOG_DIR/$PROJECT.pytest.txt"
