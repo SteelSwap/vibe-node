@@ -1,0 +1,17 @@
+module = "m7.0.6c"
+vnode = "VNODE-778"
+state = "merged"
+closes = []
+summary = "C2 battery tooling: the drivers and the manifest for the C2 rehearsal battery on one devnet. battery_steps/killcycle_step.sh runs killcycle.sh (kill or power-loss cycles) as a battery step: the battery's compose files (killcycle.sh's new KILLCYCLE_COMPOSE_FILE; unset, killcycle is unchanged), the driven service brought back when it ran before, and summary.json from report.json (pass only on exit 0 and ok, plus MAX_UNLINKED for the M7.2.6c parent_of re-check). battery_steps/tx_load.sh runs scripts/tx_load.py in gov-runner: one chain of simple Conway payments per Haskell node from its own genesis UTxO key, each spending the previous change, submitted over node-to-client LocalTxSubmission at a set rate, with submitted, accepted and rejected counts. battery_steps/script_step.sh runs a stand-alone script that brings up its own devnets (scenario.sh). init_env.py --ledger-snapshots INTERVAL[,RATE_LIMIT] writes the LedgerDB snapshot policy (the keys of the 11.2.4 release's configuration, no write delay) so ledger-snapshot cuts can fire. batteries/c2.toml: chain-at-20, tx-load, the seed-7 scenarios, then the M7.2.6 kill re-run on #218's seed (pass: unlinked = 0) and M7.0.14 run A (50 cycles, seed 1414, the Haskell control first), with commented placeholders for the steps other lanes supply. Built and tested offline only (a fake docker); the live run is the session's, under the devnet lock."
+
+[[evidence]]
+label = "Docker-free tests of the step drivers and the C2 manifest (fake docker on PATH): killcycle_step.sh, tx_load.py and tx_load.sh, script_step.sh, killcycle.sh's KILLCYCLE_COMPOSE_FILE dry run"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/test_battery_steps.py"
+
+[[evidence]]
+label = "init_env.py --ledger-snapshots: the written policy against the release's mainnet-config.json keys and vibe's reader"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/test_init_env_snapshots.py"
+
+[[evidence]]
+label = "The C2 rehearsal battery manifest"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/batteries/c2.toml"

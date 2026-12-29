@@ -573,6 +573,20 @@ manifest, the step interface and the records are in
 smoke battery's records are in `infra/devnet/results/battery-smoke/`. The Docker-free tests are
 `packages/vibe-cardano/tests/storage/test_battery_runner.py`.
 
+The C2 rehearsal battery (`infra/devnet/batteries/c2.toml`, M7.0.6c) runs the C2 devnet checks that have drivers on
+one devnet: a payment load (`battery_steps/tx_load.sh`), the seed-7 scenarios (`battery_steps/script_step.sh`), then,
+last, the M7.2.6 kill re-run (pass: `report.json` ok and unlinked = 0 in every cycle) and the M7.0.14 power-loss run A
+(control first) through `battery_steps/killcycle_step.sh`, which writes the step's `summary.json` from killcycle's
+`report.json` and brings the driven service back. Its env takes `init_env.py --ledger-snapshots 100,0`, so
+ledger-snapshot cuts can fire. The drivers' Docker-free tests (a fake `docker` on `PATH`) are
+`packages/vibe-cardano/tests/storage/test_battery_steps.py`, the snapshot option's
+`packages/vibe-cardano/tests/storage/test_init_env_snapshots.py`.
+
+```bash
+infra/devnet/devnet-run --purpose "C2 rehearsal battery" --duration 20h \
+    -- infra/devnet/scripts/battery.sh infra/devnet/batteries/c2.toml
+```
+
 ### Power-loss chaos (criterion 8)
 
 A process kill keeps the page cache. A power cut does not. The power-loss

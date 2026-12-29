@@ -1497,7 +1497,11 @@ Settings (environment): `SERVICE` (`vibe-relay`, or `vibe-uv-standin`), `CYCLES`
 default; always printed and recorded, and the same seed gives the same
 schedule), `SIGNAL` (`KILL`), `MODE` (`process-kill`), `CHECK`,
 `RESTART_TIMEOUT_S` (600), `FINAL_TIMEOUT_S` (600), `WARMUP_BLOCKS` (20),
-`STARTUP_TIMEOUT_S` (300), `POLL_S` (2), `DRY_RUN`.
+`STARTUP_TIMEOUT_S` (300), `POLL_S` (2), `DRY_RUN`, and
+`KILLCYCLE_COMPOSE_FILE` (unset: `docker-compose.yml` alone; `:`-separated
+compose files to use instead, which the battery step `killcycle_step.sh`
+sets to the battery's own; the chaos override in it is used in power-loss
+mode only).
 
 Results go to `$VIBE_DEVNET_DIR/logs/<project>.killcycle/`:
 
@@ -1618,6 +1622,14 @@ How it works, where it differs from the kill cycles:
 - **LazyFS write-back.** `LAZYFS_WRITEBACK_S` (30) is the checkpoint period
   in the relay. `0` means nothing is written back, so a cut loses everything
   since the container started.
+- **Ledger snapshots.** With the default snapshot policy a `ledger-snapshot`
+  cut never fires: a snapshot is written 5 minutes to 6 hours after it is
+  due, longer than a cycle's arm window, so the class is always cut by the
+  clock (`timed-fallback`), and both Haskell nodes trace
+  `ImplausibleSnapshotPolicy`. Generate the env with
+  `DEVNET_INIT_ARGS='--ledger-snapshots 100,0'` (`init_env.py`: a snapshot
+  every 100 slots, written at once, no rate limit; the C2 battery sets it in
+  `init_args`) so the class can fire.
 
 Results go to `$VIBE_DEVNET_DIR/logs/<project>.powerloss-<service>/`, with the
 same files as the kill cycles (`<service>.log` for the node's log) plus
@@ -1850,7 +1862,73 @@ touched, and a name the pinned compose files do not declare (`docker compose
 the step instead of wiping nothing. `killcycle.sh`'s exit removes only the
 container, so the relay's named volume survives and the next `create_vibe`
 reuses it; a kill battery that needs a fresh relay lists `wipe_volumes =
-["relay"]`.
+["relay"]` (a power-loss control, `["haskell-relay"]`, which needs the chaos
+override in `compose_files`).
+
+**The drivers** in `scripts/battery_steps/` (each sources `lib.sh`, whose
+`finish` writes `summary.json`):
+
+| Driver | Kind | What it does |
+|---|---|---|
+| `chain_agree.sh MIN [T]` | passive | both Haskell nodes at one tip, block >= MIN |
+| `tip.sh SERVICE` | read-only | `cardano-cli query tip` on a Haskell node's socket |
+| `start_service.sh`, `stop_service.sh` | state-changing, destructive | start a service that is not running; stop one |
+| `deliberate_fail.sh` | any | always fails (the smoke battery) |
+| `killcycle_step.sh` | destructive | `killcycle.sh` (kill or power-loss cycles) as a step, below |
+| `tx_load.sh` | state-changing | a payment load on the running devnet, below |
+| `script_step.sh SCRIPT [ARGS]` | the script's | a stand-alone script that brings up its own devnets (`scenario.sh`): pass on exit 0; with `REPORT_PREFIX` its report lines go into the summary |
+
+`killcycle_step.sh` runs `killcycle.sh` with the step's env (`SERVICE`,
+`MODE`, `SEED`, `CYCLES`, ...: "Kill cycles") and the battery's compose files
+(`KILLCYCLE_COMPOSE_FILE` = `COMPOSE_FILE`: killcycle drops the chaos override
+in process-kill mode and adds it back in power-loss mode). killcycle's exit
+removes the container it drove, so the step brings the service up again
+(`up -d --no-deps`, the battery's files) when it ran before the step
+(`RESTORE=auto`, or `1`/`0`). The summary is pass only when killcycle exits
+0 and `report.json` says ok, and with `MAX_UNLINKED=N` when every cycle's
+checker counted at most N unlinked adoptions (the M7.2.6c `parent_of`
+re-check: `MAX_UNLINKED=0`); its detail holds the report's counts, first
+failures and path. killcycle still builds its images and runs `up -d
+--no-deps` of both Haskell nodes, a no-op on running nodes with the same
+files. Needles on the driven service count nothing: its container is gone
+when the runner reads the logs.
+
+`tx_load.sh` runs `scripts/tx_load.py` in the `gov-runner` service (`docker
+compose --profile governance run --rm -T --no-deps`): one chain of simple
+Conway payments per target node (`TX_LOAD_NODES`, default `haskell-node-1`;
+the i-th target pays from `utxo-keys/utxo<i>`), each spending the previous
+one's change, which the node's mempool already holds, so no output is spent
+twice and no confirmation is awaited. Payments are built with `build-raw`
+and a fixed fee above the minimum, signed, and submitted over node-to-client
+LocalTxSubmission (`n2c_submit.submit_one`), at `TX_LOAD_RATE` a second over
+all targets for `TX_LOAD_DURATION` seconds. After a reject or a transport
+error the chain re-reads the ledger and skips every input the run submitted.
+`tx_load.log` has a `TXLOAD` line per payment and a `TXLOAD-SUMMARY`; the
+step passes with at least `TX_LOAD_MIN_ACCEPTED` (1) accepted and at most
+`TX_LOAD_MAX_REJECTED` (0) rejected plus errors. `TX_LOAD_DRY_RUN=1` prints
+the command without docker. A step cannot run beside it (a group holds
+passive and read-only steps only), so a node-to-client step that needs a
+non-empty mempool follows it or drives its own load.
+
+**The C2 rehearsal battery** (`batteries/c2.toml`, M7.0.6c) holds the C2
+devnet checks whose drivers exist: `chain-at-20`, `tx-load` (both Haskell
+nodes, 2 a second for 10 minutes), the seed-7 scenarios (`script_step.sh
+scenario.sh --all --seed 7`), then the destructive steps last: the M7.2.6
+kill re-run on #218's seed `2117046936` with `MAX_UNLINKED=0` (#218's
+`MIN_S`/`MAX_S` were not recorded, so its kill points do not replay; the pass
+is unlinked = 0, not its exact counts), and the M7.0.14 run A again
+(`CYCLES=50 SEED=1414`), the `haskell-relay` control first, then vibe; a vibe
+result counts only when the control passed. Its `init_args` turn on the
+snapshot policy above. Commented placeholders name the owners of the steps
+other lanes supply: submit-to-vibe over node-to-client (the coordinator,
+M7.8.9), the block and header injector (the coordinator) and the fork switch
+after a restart (S6). The steps take about 16 h; at f = 0.05 with vibe not
+forging, a chain halt (which ends the battery) has about a 4% chance an hour.
+
+```bash
+infra/devnet/devnet-run --purpose "C2 rehearsal battery" --duration 20h \
+    -- infra/devnet/scripts/battery.sh infra/devnet/batteries/c2.toml
+```
 
 **Records**, under `$DEVNET_LOG_DIR/$PROJECT.battery-<name>/`: `setup.log` and
 `env.json` (the env the steps ran against), `images.json` (image IDs and
@@ -1910,10 +1988,12 @@ times are that host's.
 | `Dockerfile.vibe-node` | the vibe-node image (pinned base images; the entrypoint runs the venv's python directly) and the `devnet-tests` stage |
 | `devnet-run`, `lib/host-run.sh` | the lock wrapper (local half and host half) |
 | `devnet.local.env.example` | template for the gitignored host settings |
-| `scripts/init_env.py` | `create-env` plus the profile patches and topology rewrite |
+| `scripts/init_env.py` | `create-env` plus the profile patches and topology rewrite; `--ledger-snapshots INTERVAL[,RATE_LIMIT]` writes a LedgerDB snapshot policy |
 | `scripts/smoke.sh` | the acceptance smoke check |
 | `scripts/battery.sh`, `batteries/`, `scripts/battery_steps/` | the battery runner (`vibe.tools.devnet.battery` on the host), the battery manifests and the step drivers (see "Battery runner") |
 | `results/battery-smoke/` | the smoke battery's records (no host details) |
+| `batteries/c2.toml` | the C2 rehearsal battery (M7.0.6c) |
+| `scripts/tx_load.py` | the payment load `battery_steps/tx_load.sh` runs in `gov-runner` |
 | `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
 | `scripts/hardfork_pv11.sh`, `scripts/hardfork_pv11_store.py` | the M7.0.12 PV 10 to 11 `HardForkInitiation` scenario and its ledger store step |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
