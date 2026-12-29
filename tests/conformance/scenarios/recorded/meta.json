@@ -1,8 +1,11 @@
 {
   "what": "A recorded relay-isolate scenario run (seed 7, the Haskell subject) that `vibe.tools.oracle.scenarios judge` re-judges offline (commit 9cfaa044)",
-  "producer": "the m7.0.12 devnet scenario harness with cardano-node 11.2.4 nodes",
-  "unpinned": "the run's report names no image ID and no cardano-node --version: registered as EVID-4 (tests/conformance/divergences/conformance.toml); a re-run records them",
-  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py)",
+  "producer": "the m7.0.12 devnet scenario harness with cardano-node 11.2.4 nodes: control-a relay-isolate, a short-slot devnet-run of commit fe395075 on 2026-12-26 (lock taken 00:57:24Z; infra/devnet/results/m7.0.12/README.md, the run table)",
+  "haskell_image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "haskell_image": "vibe-node/haskell-oracle:11.2.4, the toolbox pin (infra/haskell-oracle/README.md); haskell-node-1, haskell-node-2 and haskell-subject all run it (HASKELL_IMAGE: docker-compose.yml's x-haskell-node image and scenarios/docker-compose.scenarios.yml's haskell-subject at fe395075)",
+  "haskell_image_id_source": "the run's own devnet-run output: 'devnet-run: vibe-node/haskell-oracle:11.2.4 = <this ID> (pinned)', which host-run.sh prints after refusing any unpinned image and before the scenario starts; the tag's last tag time on that devnet host (2026-12-21T21:08:19Z) predates the run and it still names this ID",
+  "genesis": "shelley-genesis.json is the run's own, written by cardano-testnet create-env in the devnet-init image built FROM that toolbox image; that build's own ID was not recorded",
+  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py); M7.0.12c (EVID-4): the Haskell nodes' pinned image recorded",
   "covers": [
     "relay-isolate-7-haskell/report.json",
     "relay-isolate-7-haskell/samples.jsonl",
