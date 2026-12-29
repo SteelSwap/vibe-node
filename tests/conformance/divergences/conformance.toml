@@ -234,13 +234,6 @@ raises = ["AssertionError"]
 note = "apply_tx_corpus.py's chain.json, env and 1349 snapshot (devnet-init image) are named by no record: apply_tx.meta.json records the oracle run (VNODE-499)"
 
 [[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/ledger/devnet-conway-n2c]"
-finding = "EVID-4"
-owner_branch = "m7.0.10b-oracle-extras"
-raises = ["AssertionError"]
-note = "the N2C submit chain's chain.json, env and 1358 snapshot (devnet-init image) are named by no record: n2c_submit.meta.json records the submissions (VNODE-499)"
-
-[[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/network/chainsync_client_haskell.jsonl]"
 finding = "EVID-4"
 owner_branch = "m7.7.8-chainsync-client"
