@@ -8,3 +8,7 @@ summary = "One external memory sampler (vibe.tools.oracle.memsampler, the MemSam
 [[evidence]]
 label = "Devnet run vibe-devnet-m7-0-13-20261222t002030-0368: python child selected under uv run; VmRSS = ps; VmRSS = cardano-node's own Resources RSS for 361/361 pairs (PR #192)"
 url = "https://github.com/SteelSwap/vibe-node/pull/192"
+
+[[evidence]]
+label = "M7.0.13b (EVID-4): the recorded memsoak run's record names the pinned Haskell image of its two block producers (tests/conformance/memsampler/recorded/meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/memsampler/recorded/meta.json"

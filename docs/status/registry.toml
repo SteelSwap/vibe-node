@@ -95,6 +95,22 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.11d"
+slug = "chainsel-era-ledger"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.0.11e"
+slug = "evid4-refreeze"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.0"
 slug = "rework-kickoff"
 session = "S0b"
@@ -175,11 +191,27 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.12c"
+slug = "evid4-refreeze"
+session = "S0b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.13"
 slug = "soak-memory"
 session = "S0b"
 kind = "repair"
 findings = ["EVID-9", "LIVE-7"]
+labels = []
+
+[[module]]
+id = "m7.0.13b"
+slug = "evid4-refreeze"
+session = "S0b"
+kind = "repair"
+findings = []
 labels = []
 
 [[module]]
@@ -798,8 +830,24 @@ findings = ["EPOCH-12", "EPOCH-13", "EPOCH-04"]
 labels = []
 
 [[module]]
+id = "m7.4.13c"
+slug = "evid4-refreeze"
+session = "S4b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.4.14"
 slug = "reward-calc"
+session = "S4b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.4.14c"
+slug = "evid4-refreeze"
 session = "S4b"
 kind = "repair"
 findings = []
@@ -848,6 +896,14 @@ labels = []
 [[module]]
 id = "m7.4.20"
 slug = "api-state-query"
+session = "S4b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.4.20c"
+slug = "evid4-refreeze"
 session = "S4b"
 kind = "repair"
 findings = []
@@ -1078,6 +1134,14 @@ findings = ["CDB-03", "EPOCH-06", "EPOCH-08", "EPOCH-09", "EPOCH-17", "RUN-2", "
 labels = ["critical-path", "cutover"]
 
 [[module]]
+id = "m7.6.9e"
+slug = "cdb-inv-1-sessions-from-genesis"
+session = "S6"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.7.0"
 slug = "contracts"
 session = "S7"
@@ -1248,6 +1312,14 @@ labels = []
 [[module]]
 id = "m7.8.11b"
 slug = "ltm-acquire-cancel"
+session = "S8a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.8.11c"
+slug = "ltm-prefix-check"
 session = "S8a"
 kind = "repair"
 findings = []

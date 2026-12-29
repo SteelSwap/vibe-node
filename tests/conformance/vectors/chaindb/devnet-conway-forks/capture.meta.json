@@ -1,0 +1,18 @@
+{
+  "what": "fork_chains.py's own output in devnet-conway-forks/: the devnet's conway profile genesis and configuration files the seven forked ChainDBs were forged with (env/) and each fork's pool set and slot ranges (forks.json); the blocks the oracle exported from those ChainDBs (blocks.bin, blocks.json, chains.json) are ../scenarios.meta.json's",
+  "generator": "infra/devnet/scripts/fork_chains.py, run with docker run --network none in the devnet-init image (its docstring's command)",
+  "written_by": "vibe.tools.oracle.chaindb_vectors.adopt, which copied env/ and forks.json unchanged (byte for byte the run's output)",
+  "image_id": "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1",
+  "image": "vibe-devnet-init:11.2.4, a pinned build (infra/devnet/README.md, Pinned vibe-devnet-init builds)",
+  "image_id_source": "the capture ran on 2026-12-26 at 00:40:10Z with the tag vibe-devnet-init:11.2.4 on the Docker daemon where the same tag held this ID for the M7.0.11a chain the day before; the tag's last tag time there is 2026-12-22T00:27:42Z (before both runs) and it still names this ID, so no other image held the tag in between; the genesis systemStart (2026-12-26T00:40:27Z) is that run's",
+  "oracle_scenarios": "../scenarios.meta.json records the e6 ledger oracle's ChainDB outcomes on these forks",
+  "provenance": "M7.0.11e (EVID-4): the capture record the evidence gate asked for (VNODE-560)",
+  "covers": [
+    "env/alonzo-genesis.json",
+    "env/byron-genesis.json",
+    "env/configuration.yaml",
+    "env/conway-genesis.json",
+    "env/shelley-genesis.json",
+    "forks.json"
+  ]
+}
