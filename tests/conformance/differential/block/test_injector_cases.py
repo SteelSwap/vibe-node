@@ -285,9 +285,13 @@ def test_each_fork_is_a_chain_of_resigned_blocks(name: str, fork_after: int, len
 
 @pytest.mark.parametrize("name", sorted(TIES))
 def test_each_tie_is_two_equal_length_forks_whose_order_vibe_agrees_on(name: str) -> None:
-    """Two one-block forks of the same length after a common parent; the expected tip is
-    the one Haskell's ``comparePraos`` under ``RestrictedVRFTiebreaker 5`` keeps (vibe's
-    port, replayed on Haskell-computed vectors in test_chain_order_vectors.py, agrees)."""
+    """Two one-block forks of the same length after a common parent.
+
+    The expected tip is the one Haskell's ``comparePraos`` under
+    ``RestrictedVRFTiebreaker 5`` keeps (vibe's port, replayed on Haskell-computed
+    vectors in test_chain_order_vectors.py, agrees).
+    """
+    from vibe.cardano.consensus.protocol.abstract import ShouldSwitch
     from vibe.cardano.consensus.protocol.praos_common import (
         PraosTiebreakerView,
         RestrictedVRFTiebreaker,
@@ -314,8 +318,10 @@ def test_each_tie_is_two_equal_length_forks_whose_order_vibe_agrees_on(name: str
             ptv_tie_break_vrf=h.vrf_res.output,
         )
 
-    switch = compare_praos(RestrictedVRFTiebreaker(C.VRF_TIEBREAK_MAX_DIST), view(ours), view(cand))
-    kept = cand if type(switch).__name__ == "ShouldSwitch" else ours
+    switch = compare_praos(
+        RestrictedVRFTiebreaker(C.VRF_TIEBREAK_MAX_DIST), view(ours), view(cand)
+    )
+    kept = cand if isinstance(switch, ShouldSwitch) else ours
     assert case.expect_tip == kept
     assert (kept is cand) == name.endswith(("switch_lower", "higher_issue_no"))
     dist = abs(ours.slot - cand.slot)
