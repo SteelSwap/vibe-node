@@ -55,7 +55,7 @@ from typing import Any
 
 import pytest
 
-from .test_node_boot import _LOCAL_CHAIN_SYNC, _N2C_V23, _read_message, _sdu
+from .test_node_boot import _LOCAL_CHAIN_SYNC, _N2C_V23, _connect_local, _read_message, _sdu
 
 pytestmark = pytest.mark.timeout(300)
 
@@ -165,7 +165,7 @@ class _Node:
 
     def wait_started(self, timeout: float = 90.0) -> None:
         """Until the start-up line is logged and the N2C socket exists (the serve
-        thread binds it after the line).
+        thread binds it after the line; :meth:`tip` waits for its ``listen``).
         """
         end = time.monotonic() + timeout
         while STARTED not in self.log() or not self.socket_path.exists():
@@ -183,9 +183,7 @@ class _Node:
         from vibe.cardano.network.block import ORIGIN
         from vibe.cardano.network.chainsync import encode_find_intersect
 
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(10)
-            s.connect(str(self.socket_path))
+        with _connect_local(str(self.socket_path)) as s:
             s.sendall(_sdu(0, cbor2.dumps([0, {_N2C_V23: [MAGIC, False]}])))
             _read_message(s, 0)
             s.sendall(_sdu(_LOCAL_CHAIN_SYNC, encode_find_intersect([ORIGIN])))

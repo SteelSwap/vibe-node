@@ -337,18 +337,68 @@ def _read_message(sock: Any, num: int) -> Any:
             continue
 
 
+def _connect_local(path: str, timeout: float = 30.0) -> Any:
+    """A connected ``AF_UNIX`` socket to the node's N2C ``path``, retried until it listens.
+
+    The socket file exists from ``bind``, a moment before ``listen``
+    (``asyncio``'s ``create_unix_server`` binds, then ``Server._start_serving``
+    listens), and a ``connect`` in between is refused. So a missing file and
+    ``ECONNREFUSED`` are retried until ``timeout``; the socket is returned with
+    a 10 s timeout on each read.
+    """
+    import socket
+    import time
+
+    end = time.monotonic() + timeout
+    while True:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.settimeout(10)
+            s.connect(path)
+        except FileNotFoundError, ConnectionRefusedError:
+            s.close()
+            if time.monotonic() > end:
+                raise
+            time.sleep(0.02)
+            continue
+        except BaseException:
+            s.close()
+            raise
+        return s
+
+
+def test_a_local_client_waits_for_a_bound_socket_to_listen() -> None:
+    """A socket bound but not yet listening refuses ``connect``; ``_connect_local`` waits for ``listen``."""
+    import socket
+    import tempfile
+
+    short = Path(tempfile.mkdtemp(prefix="vn-bind-"))
+    path = str(short / "node.socket")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+            server.bind(path)  # the file exists from here
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as early:
+                with pytest.raises(ConnectionRefusedError):
+                    early.connect(path)
+            timer = threading.Timer(0.2, server.listen)
+            timer.start()
+            try:
+                with _connect_local(path, timeout=10.0) as client:
+                    assert client.getpeername() == path
+            finally:
+                timer.join()
+    finally:
+        shutil.rmtree(short, ignore_errors=True)
+
+
 def _local_chain_sync_client(path: str, out: dict[str, Any]) -> None:
     """``N2C V23``, then local chain-sync from Origin: the initial rollback, then the first block."""
-    import socket
-
     import cbor2
 
     from vibe.cardano.network.block import ORIGIN
     from vibe.cardano.network.chainsync import encode_find_intersect, encode_request_next
 
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(10)
-        s.connect(path)
+    with _connect_local(path) as s:
         s.sendall(_sdu(0, cbor2.dumps([0, {_N2C_V23: [MAGIC, False]}])))
         out["handshake"] = _read_message(s, 0)
         s.sendall(_sdu(_LOCAL_CHAIN_SYNC, encode_find_intersect([ORIGIN])))
@@ -409,10 +459,6 @@ def test_the_whole_node_serves_a_local_client_and_stops_cleanly_on_sigterm(
 
             def client() -> None:
                 try:
-                    for _ in range(500):
-                        if (short / "node.socket").exists():
-                            break
-                        threading.Event().wait(0.02)
                     _local_chain_sync_client(str(short / "node.socket"), seen)
                 except BaseException as e:  # noqa: BLE001 - reported by the test below
                     failures.append(e)
