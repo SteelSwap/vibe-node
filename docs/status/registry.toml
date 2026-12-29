@@ -1222,6 +1222,14 @@ findings = ["N2C-11"]
 labels = []
 
 [[module]]
+id = "m7.8.11b"
+slug = "ltm-acquire-cancel"
+session = "S8a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.8.12"
 slug = "lsq-server-forker"
 session = "S8a"
