@@ -2,6 +2,9 @@
   "module": "M7.4.18 (VNODE-559)",
   "producer": "genesis_staking_chain.py in vibe-devnet-init:11.2.4",
   "node_version": "cardano-node 11.2.4 - linux-x86_64 - ghc-9.6\ngit rev 206291115de9cc2c6661827e60748468062f421b",
+  "devnet_init_image": "sha256:8ec1672ccff5ee521f13eecede7eea3aeeb7b11d51117c3ef8d5adcc42b6dc69 (amd64), the local vibe-devnet-init:11.2.4 build the run used, as its own images.json recorded it (local_image_id_unpinned). Not a pin: the tag has moved since, and on the devnet host the same ID is now tagged vibe-devnet-init:a242c5e26776. Recorded from docker image inspect on 2026-12-29 so the run can be reproduced: its first three layers are the pinned toolbox's below, and infra/devnet/Dockerfile.init adds two (apt-get install python3, and a COPY of init_env.py, probe_header_pv.py and probe_tip.py), no Haskell program",
+  "base_image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "base_image": "vibe-node/haskell-oracle:11.2.4, the pinned amd64 toolbox whose cardano-node, db-synthesizer and db-analyser wrote every file here",
   "db_analyser": "the image's release db-analyser and db-synthesizer (cardano-node 11.2.4)",
   "files_sha256": {
     "env/alonzo-genesis.json": "4291b3e5fbcdd1f1daed9ab8f78e4d0181eb7eac4506e34c8aa0fecab6051f3b",
