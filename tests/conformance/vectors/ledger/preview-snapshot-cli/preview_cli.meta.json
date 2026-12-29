@@ -1,0 +1,356 @@
+{
+  "module": "M7.4.19 (VNODE-568)",
+  "producer": "preview_snapshot_cli.py in vibe-devnet-init:11.2.4",
+  "node_version": "cardano-node 11.2.4 - linux-x86_64 - ghc-9.6\ngit rev 206291115de9cc2c6661827e60748468062f421b",
+  "cli_version": "cardano-cli 11.7.0.0 - linux-x86_64 - ghc-9.6\ngit rev 206291115de9cc2c6661827e60748468062f421b",
+  "network_magic": 2,
+  "snapshot": "131397079",
+  "seed_sha256": {
+    "db/clean": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "db/immutable/30415.chunk": "253acccf850074f0c6309d4790ac05e45afb3d9bca8c9597d495da6a37e1b01b",
+    "db/immutable/30415.primary": "9ceb7918d458398e75c5204ed67d5a203e32a934947c39b6243cb4e6ed3042d4",
+    "db/immutable/30415.secondary": "4c26d4c3d893a3043cd47a611733b46127e1f6a9dd71961e275f4577e50dfaae",
+    "db/ledger/131397079/meta": "b9ef3e455cbec193a7de4d2e04482d523ece7d56d8d167616fc38fdc2bbffcaf",
+    "db/ledger/131397079/state": "84ae9b595c223a09758abf32d8d5faf7ba3622c7a1f3b462e49e1310bf9f5529",
+    "db/ledger/131397079/tables": "bf8dafa52a3e79d715ea439f76cacec425b19345e703f85b55744b03b08034e5",
+    "db/protocolMagicId": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35"
+  },
+  "config_sha256": {
+    "SHA256SUMS": "a1e357b60433e1900b1da02f5a8aa82fd912d2218c095e98ec64c39e4753deaf",
+    "alonzo-genesis.json": "7333bfafe311589fa09e8bf59a47ec0d85a1959f00748cc0800591d2c7646408",
+    "byron-genesis.json": "71d2a0844c5b613b7ba30231544e401c836980b92993e6e4f8035b870b8c454d",
+    "checkpoints.json": "6f1e5d7b7da8bed39fae89aeab3f8d238f9841d9bcd047cc91b6d0e59a676155",
+    "config.json": "95514d85262accc2b7fe5cc93b1f08877e163bc86fd390be7e5a8bc162ac239b",
+    "conway-genesis.json": "8084f642f123b534e7a728ce39a475e347edb7cf98383601d1c968df62439c97",
+    "peer-snapshot.json": "00d8c558cae75f5ea553b45b62043c4f5a541145d9a15154f04750abcd9ea2b6",
+    "shelley-genesis.json": "c5ccb45161676718a8c08b1362ec1ef2cee516fd123aecafacf0f3e4625a746a",
+    "topology.book.json": "32595b3aefdda4d478f5f8c8f535e04730269dbbf444aa54010b3f90f8524409",
+    "topology.json": "3fdce78984245df8d91766bb73eb354abd60a4b90a22a9cb5c6973f248efb97f"
+  },
+  "tip_at_start": {
+    "block": 4987892,
+    "epoch": 1520,
+    "era": "Conway",
+    "hash": "41116ebafcefe1f95c6abc62b6c08c7e751121898e610476f8851bcef6632bc8",
+    "slot": 131397079,
+    "slotInEpoch": 69079,
+    "slotsToEpochEnd": 17321,
+    "syncProgress": "99.65"
+  },
+  "node_ready_s": 10,
+  "tip_at_end": {
+    "block": 4987892,
+    "epoch": 1520,
+    "era": "Conway",
+    "hash": "41116ebafcefe1f95c6abc62b6c08c7e751121898e610476f8851bcef6632bc8",
+    "slot": 131397079,
+    "slotInEpoch": 69079,
+    "slotsToEpochEnd": 17321,
+    "syncProgress": "99.65"
+  },
+  "stream_sha256": {
+    "query-gov-state.0.c2s.bin": "783e22b2b9de0aa56d222b9f4621f156e65193cdcae5fd56f78204d0e0b9a6e8",
+    "query-gov-state.0.s2c.bin": "f943069f435766ada6d1c3d63731b3e4e2f213a9e5cc2d970cee24cdc2a7f605",
+    "query-gov-state.1.c2s.bin": "f09fe6dfb7f5c179b5ec88ec5c256028b5f099882b740a813b84fca006714a06",
+    "query-gov-state.1.s2c.bin": "907cc2582517825f4762673ed295059531e4319249f62d7ad71752be9be5b28c",
+    "query-pool-state-all.0.c2s.bin": "2382eaade8917402de767decd0b17f697c4939f9e3a92733e0727583337967f6",
+    "query-pool-state-all.0.s2c.bin": "e56551fc4c452d0ad30610466d14a191bdfe6fe64eda613022624b357aabd2f4",
+    "query-pool-state-all.1.c2s.bin": "8fbd276d323a86a63175fbdc375e086149d1f5f4801d5a2ea41624b9dbb045e9",
+    "query-pool-state-all.1.s2c.bin": "f8a64f371f8ee5f8f6fbe4d1129922d63544d8e5f2cd88d75c768d426036e8d9",
+    "query-protocol-parameters.0.c2s.bin": "40f52650b5e3d7aee99a32a5f03a8b4825e61a09a6127dbc5384998249ee76d5",
+    "query-protocol-parameters.0.s2c.bin": "22d206daed790758028a2e7f0a02f7c342f0d033b5c0baa55d0988f823514553",
+    "query-protocol-parameters.1.c2s.bin": "092e2020848fe18759126c3e2ea261355ec208d2783f4492f933e744f45da334",
+    "query-protocol-parameters.1.s2c.bin": "a22d6073161c927cfb131e2a7549089d871d083c6edf019b14ee8399973804f8",
+    "query-protocol-parameters.2.c2s.bin": "ecc605cd630a4c8deb5481d25a0048d1cc79ca99d91f809271c6bd1a877a5260",
+    "query-protocol-parameters.2.s2c.bin": "e83777f7a5e4d57c0e0854c704311c2ff1d99f183c9e30d5fa28ca362ccec5ac",
+    "query-stake-distribution.0.c2s.bin": "fb69ab4afe25b37e0ab6d92e93e6f1b15f5d23ab689e6392878a2c4777f971e7",
+    "query-stake-distribution.0.s2c.bin": "e8ba722e37032d8294846be6c45375de5acf419e7790d55a999f6ba5ba13fc3e",
+    "query-stake-distribution.1.c2s.bin": "a075955570c47f22f235c01570d2d93e507c34d1a28ec4a2579bd68ab5bc826b",
+    "query-stake-distribution.1.s2c.bin": "0ab97049b2ee990f84f74e91b096a9e3821606e3061aaf4f2ec69b37781cc526",
+    "query-stake-snapshot-all.0.c2s.bin": "6bdd1421ca469413d5bac3c365495df4d4cdf32c247c0df1ca04d82b3f796141",
+    "query-stake-snapshot-all.0.s2c.bin": "6c8d6dfd6d58073d37e4cb65df96b0850208fe0b44d57ad11ea5b6c889542f75",
+    "query-stake-snapshot-all.1.c2s.bin": "07e70bba25d0a754a9ec4967b4e0eb2a0b11edf89d7a56716cf654e49dea0fef",
+    "query-stake-snapshot-all.1.s2c.bin": "0fbe0fcf46cb044900154fc61fc4bb958adfdb8e10eb7c5763972c8b6631045b",
+    "query-tip-after.0.c2s.bin": "5d0841871089ee7120df9fc2829e624e49c1f4e59565003a2dbe91833789c92b",
+    "query-tip-after.0.s2c.bin": "c101a08379b4d96db9f03a9008475ed169c4050d60eab2aa143f77cebd4f0cc0",
+    "query-tip-after.1.c2s.bin": "c691bde29e83e19315decd9798068ac0e2f69f9a989f81d1bead03d193714eec",
+    "query-tip-after.1.s2c.bin": "33497b62558f9a89462dac5ccdb09f3b910e5c79d5d02e1e8129b4c3ea66b82f",
+    "query-tip-before.0.c2s.bin": "90d3bfaedb82d8eec202b615821e94bcee93dbb75e2c314edc05b636d6b6decf",
+    "query-tip-before.0.s2c.bin": "598245ca0383f98afa0b04814445bf2194ffb348f740b2dde139455cbe5dfeea",
+    "query-tip-before.1.c2s.bin": "674a53025d8ec1477376571a592c2309304cbeccaadd5d6d228d9f0727310a00",
+    "query-tip-before.1.s2c.bin": "90ffa6b4e930f19219e11cdddc79e6a4abce3f8b4cae3e51dda7759278ef9fcc",
+    "query-treasury.0.c2s.bin": "7f808249a065ab2aa7a4fc2f2decf633816aa2c1094cd62d0fc49120a8b6e506",
+    "query-treasury.0.s2c.bin": "fe4eb4e7ff7f4b0e5983f6397778077a87f914dd7956a7076490a2c503fcaea8",
+    "query-treasury.1.c2s.bin": "85a1a918209b2d18e9a866695df757c3c02539e939d7bdc9061a9507d54c216b",
+    "query-treasury.1.s2c.bin": "38e6a1d6f071b3c080ee06efae18b6b650cabe79de7c4678a724014e98678907",
+    "query-utxo-whole.0.c2s.bin": "929d2dead7938c5733a73c619ee722995830ef7705a674c2933df4a98b229cd8",
+    "query-utxo-whole.0.s2c.bin": "ebcfcdc24db512fca3e510c0ad3596332ccc93b49621b7866d7457b9adaf131f",
+    "query-utxo-whole.1.c2s.bin": "5fce594e1dce390e63bcae584f784cdbd2e57d559785946a7104ace06adba505",
+    "query-utxo-whole.1.s2c.bin": "28f54f206d4a29e719da3bdcf86e9813e1b63dfb8f500b5a38a3f54d7b934d0c"
+  },
+  "n2c_version": 23,
+  "haskell_answers": {
+    "query-tip-before": [
+      {
+        "query": "QueryHardFork/GetCurrentEra",
+        "haskell_len": 3,
+        "haskell_sha256": "5d2f8feb3960c1aba05199e0981839150634fa11a992702ab27c97a305584ef1"
+      },
+      {
+        "query": "QueryIfCurrent/GetGenesisConfig",
+        "haskell_len": 786,
+        "haskell_sha256": "d96e9913fd059516a1cf0fede29c61b4796c4967dfbb2233f01529743847272d"
+      },
+      {
+        "query": "QueryHardFork/GetCurrentEra",
+        "haskell_len": 3,
+        "haskell_sha256": "5d2f8feb3960c1aba05199e0981839150634fa11a992702ab27c97a305584ef1"
+      },
+      {
+        "query": "QueryHardFork/GetInterpreter",
+        "haskell_len": 284,
+        "haskell_sha256": "0ebfdfbecd069db0485a4f19f790623d1820d81b719210fd4e9ea101ecbbe0bf"
+      },
+      {
+        "query": "GetChainBlockNo",
+        "haskell_len": 9,
+        "haskell_sha256": "da0a1c23676ca4e3aca67306aeb36fe9a7a6809c7463e7e2b0effbfc4452f97d"
+      },
+      {
+        "query": "GetChainPoint",
+        "haskell_len": 42,
+        "haskell_sha256": "d2e1433329685989dd0d1f0a3457a95220f66ebdd446d7dd3159cf6277a55585"
+      },
+      {
+        "query": "GetSystemStart",
+        "haskell_len": 10,
+        "haskell_sha256": "cb8fb062c2671a3cd1945ebd2351dd70890d35e5e56ad2a9634d474395526291"
+      }
+    ],
+    "query-protocol-parameters": [
+      {
+        "query": "QueryHardFork/GetCurrentEra",
+        "haskell_len": 3,
+        "haskell_sha256": "5d2f8feb3960c1aba05199e0981839150634fa11a992702ab27c97a305584ef1"
+      },
+      {
+        "query": "QueryIfCurrent/GetGenesisConfig",
+        "haskell_len": 786,
+        "haskell_sha256": "d96e9913fd059516a1cf0fede29c61b4796c4967dfbb2233f01529743847272d"
+      },
+      {
+        "query": "QueryHardFork/GetCurrentEra",
+        "haskell_len": 3,
+        "haskell_sha256": "5d2f8feb3960c1aba05199e0981839150634fa11a992702ab27c97a305584ef1"
+      },
+      {
+        "query": "QueryIfCurrent/GetCurrentPParams",
+        "haskell_len": 2996,
+        "haskell_sha256": "7da0ea4256effdc5cf80728d03e302055e5dd06ee48e2f145504e727de3a7d18"
+      }
+    ],
+    "query-stake-snapshot-all": [
+      {
+        "query": "QueryHardFork/GetCurrentEra",
+        "haskell_len": 3,
+        "haskell_sha256": "5d2f8feb3960c1aba05199e0981839150634fa11a992702ab27c97a305584ef1"
+      },
+      {
+        "query": "QueryIfCurrent/GetGenesisConfig",
+        "haskell_len": 786,
+        "haskell_sha256": "d96e9913fd059516a1cf0fede29c61b4796c4967dfbb2233f01529743847272d"
+      },
+      {
+        "query": "QueryHardFork/GetCurrentEra",
+        "haskell_len": 3,
+        "haskell_sha256": "5d2f8feb3960c1aba05199e0981839150634fa11a992702ab27c97a305584ef1"
+      },
+      {
+        "query": "QueryIfCurrent/GetCBOR/GetStakeSnapshots",
+        "haskell_len": 38140,
+        "haskell_sha256": "1e728e9ded71b6b7b3c25ac1a22c000bbf4e67279093ee770792795f4cb7d93a"
+      }
+    ],
+    "query-stake-distribution": [
+      {
+        "query": "QueryHardFork/GetCurrentEra",
+        "haskell_len": 3,
+        "haskell_sha256": "5d2f8feb3960c1aba05199e0981839150634fa11a992702ab27c97a305584ef1"
+      },
+      {
+        "query": "QueryIfCurrent/GetGenesisConfig",
+        "haskell_len": 786,
+        "haskell_sha256": "d96e9913fd059516a1cf0fede29c61b4796c4967dfbb2233f01529743847272d"
+      },
+      {
+        "query": "QueryHardFork/GetCurrentEra",
+        "haskell_len": 3,
+        "haskell_sha256": "5d2f8feb3960c1aba05199e0981839150634fa11a992702ab27c97a305584ef1"
+      },
+      {
+        "query": "QueryIfCurrent/GetStakeDistribution2",
+        "haskell_len": 65744,
+        "haskell_sha256": "c2f55a0d68ebfa1d157f265fa0fe569b15967d027e80772f883c2949f216540d"
+      }
+    ],
+    "query-gov-state": [
+      {
+        "query": "QueryHardFork/GetCurrentEra",
+        "haskell_len": 3,
+        "haskell_sha256": "5d2f8feb3960c1aba05199e0981839150634fa11a992702ab27c97a305584ef1"
+      },
+      {
+        "query": "QueryIfCurrent/GetGenesisConfig",
+        "haskell_len": 786,
+        "haskell_sha256": "d96e9913fd059516a1cf0fede29c61b4796c4967dfbb2233f01529743847272d"
+      },
+      {
+        "query": "QueryIfCurrent/GetGovState",
+        "haskell_len": 1476211,
+        "haskell_sha256": "700bbff27e4a21e140539f89c0855fd8759ab623e7f7d8d5ed74afa0759a88aa"
+      }
+    ],
+    "query-treasury": [
+      {
+        "query": "QueryHardFork/GetCurrentEra",
+        "haskell_len": 3,
+        "haskell_sha256": "5d2f8feb3960c1aba05199e0981839150634fa11a992702ab27c97a305584ef1"
+      },
+      {
+        "query": "QueryIfCurrent/GetGenesisConfig",
+        "haskell_len": 786,
+        "haskell_sha256": "d96e9913fd059516a1cf0fede29c61b4796c4967dfbb2233f01529743847272d"
+      },
+      {
+        "query": "QueryIfCurrent/GetAccountState",
+        "haskell_len": 22,
+        "haskell_sha256": "5e0c06400575c497951753219cd0770f898966786594288ec46633e2451fe6b8"
+      }
+    ],
+    "query-pool-state-all": [
+      {
+        "query": "QueryHardFork/GetCurrentEra",
+        "haskell_len": 3,
+        "haskell_sha256": "5d2f8feb3960c1aba05199e0981839150634fa11a992702ab27c97a305584ef1"
+      },
+      {
+        "query": "QueryIfCurrent/GetGenesisConfig",
+        "haskell_len": 786,
+        "haskell_sha256": "d96e9913fd059516a1cf0fede29c61b4796c4967dfbb2233f01529743847272d"
+      },
+      {
+        "query": "QueryHardFork/GetCurrentEra",
+        "haskell_len": 3,
+        "haskell_sha256": "5d2f8feb3960c1aba05199e0981839150634fa11a992702ab27c97a305584ef1"
+      },
+      {
+        "query": "QueryIfCurrent/GetEpochNo",
+        "haskell_len": 6,
+        "haskell_sha256": "37fc69a8dd9a6adcb293ad0a77abe492fe162031817fafd9112d77ae661e903b"
+      },
+      {
+        "query": "QueryIfCurrent/GetCBOR/GetPoolState",
+        "haskell_len": 230475,
+        "haskell_sha256": "d0d53777fb3b4b07460641cd4ec4964d979fcf4f587d429f5410cf0bdbb35575"
+      }
+    ],
+    "query-utxo-whole": [
+      {
+        "query": "QueryHardFork/GetCurrentEra",
+        "haskell_len": 3,
+        "haskell_sha256": "5d2f8feb3960c1aba05199e0981839150634fa11a992702ab27c97a305584ef1"
+      },
+      {
+        "query": "QueryIfCurrent/GetGenesisConfig",
+        "haskell_len": 786,
+        "haskell_sha256": "d96e9913fd059516a1cf0fede29c61b4796c4967dfbb2233f01529743847272d"
+      },
+      {
+        "query": "QueryHardFork/GetCurrentEra",
+        "haskell_len": 3,
+        "haskell_sha256": "5d2f8feb3960c1aba05199e0981839150634fa11a992702ab27c97a305584ef1"
+      },
+      {
+        "query": "QueryIfCurrent/GetUTxOWhole",
+        "haskell_len": 664822482,
+        "haskell_sha256": "e275d0fc30eb3ea096854a7693e4617099ea35b1660464b5e90455768523d259"
+      }
+    ],
+    "query-tip-after": [
+      {
+        "query": "QueryHardFork/GetCurrentEra",
+        "haskell_len": 3,
+        "haskell_sha256": "5d2f8feb3960c1aba05199e0981839150634fa11a992702ab27c97a305584ef1"
+      },
+      {
+        "query": "QueryIfCurrent/GetGenesisConfig",
+        "haskell_len": 786,
+        "haskell_sha256": "d96e9913fd059516a1cf0fede29c61b4796c4967dfbb2233f01529743847272d"
+      },
+      {
+        "query": "QueryHardFork/GetCurrentEra",
+        "haskell_len": 3,
+        "haskell_sha256": "5d2f8feb3960c1aba05199e0981839150634fa11a992702ab27c97a305584ef1"
+      },
+      {
+        "query": "QueryHardFork/GetInterpreter",
+        "haskell_len": 284,
+        "haskell_sha256": "0ebfdfbecd069db0485a4f19f790623d1820d81b719210fd4e9ea101ecbbe0bf"
+      },
+      {
+        "query": "GetChainBlockNo",
+        "haskell_len": 9,
+        "haskell_sha256": "da0a1c23676ca4e3aca67306aeb36fe9a7a6809c7463e7e2b0effbfc4452f97d"
+      },
+      {
+        "query": "GetChainPoint",
+        "haskell_len": 42,
+        "haskell_sha256": "d2e1433329685989dd0d1f0a3457a95220f66ebdd446d7dd3159cf6277a55585"
+      },
+      {
+        "query": "GetSystemStart",
+        "haskell_len": 10,
+        "haskell_sha256": "cb8fb062c2671a3cd1945ebd2351dd70890d35e5e56ad2a9634d474395526291"
+      }
+    ]
+  },
+  "vibe_utxo": {
+    "count": 3205496,
+    "lovelace": 29991822969130829
+  },
+  "files_sha256": {
+    "preview_cli.jsonl": "3955159b99fcac33e94489d7d65b28134f7fa2808f0442dd74f96d79508e48fd",
+    "streams/query-gov-state.0.c2s.bin": "783e22b2b9de0aa56d222b9f4621f156e65193cdcae5fd56f78204d0e0b9a6e8",
+    "streams/query-gov-state.1.c2s.bin": "f09fe6dfb7f5c179b5ec88ec5c256028b5f099882b740a813b84fca006714a06",
+    "streams/query-pool-state-all.0.c2s.bin": "2382eaade8917402de767decd0b17f697c4939f9e3a92733e0727583337967f6",
+    "streams/query-pool-state-all.1.c2s.bin": "8fbd276d323a86a63175fbdc375e086149d1f5f4801d5a2ea41624b9dbb045e9",
+    "streams/query-protocol-parameters.0.c2s.bin": "40f52650b5e3d7aee99a32a5f03a8b4825e61a09a6127dbc5384998249ee76d5",
+    "streams/query-protocol-parameters.0.s2c.bin": "22d206daed790758028a2e7f0a02f7c342f0d033b5c0baa55d0988f823514553",
+    "streams/query-protocol-parameters.1.c2s.bin": "092e2020848fe18759126c3e2ea261355ec208d2783f4492f933e744f45da334",
+    "streams/query-protocol-parameters.1.s2c.bin": "a22d6073161c927cfb131e2a7549089d871d083c6edf019b14ee8399973804f8",
+    "streams/query-protocol-parameters.2.c2s.bin": "ecc605cd630a4c8deb5481d25a0048d1cc79ca99d91f809271c6bd1a877a5260",
+    "streams/query-protocol-parameters.2.s2c.bin": "e83777f7a5e4d57c0e0854c704311c2ff1d99f183c9e30d5fa28ca362ccec5ac",
+    "streams/query-stake-distribution.0.c2s.bin": "fb69ab4afe25b37e0ab6d92e93e6f1b15f5d23ab689e6392878a2c4777f971e7",
+    "streams/query-stake-distribution.0.s2c.bin": "e8ba722e37032d8294846be6c45375de5acf419e7790d55a999f6ba5ba13fc3e",
+    "streams/query-stake-distribution.1.c2s.bin": "a075955570c47f22f235c01570d2d93e507c34d1a28ec4a2579bd68ab5bc826b",
+    "streams/query-stake-distribution.1.s2c.bin": "0ab97049b2ee990f84f74e91b096a9e3821606e3061aaf4f2ec69b37781cc526",
+    "streams/query-stake-snapshot-all.0.c2s.bin": "6bdd1421ca469413d5bac3c365495df4d4cdf32c247c0df1ca04d82b3f796141",
+    "streams/query-stake-snapshot-all.0.s2c.bin": "6c8d6dfd6d58073d37e4cb65df96b0850208fe0b44d57ad11ea5b6c889542f75",
+    "streams/query-stake-snapshot-all.1.c2s.bin": "07e70bba25d0a754a9ec4967b4e0eb2a0b11edf89d7a56716cf654e49dea0fef",
+    "streams/query-stake-snapshot-all.1.s2c.bin": "0fbe0fcf46cb044900154fc61fc4bb958adfdb8e10eb7c5763972c8b6631045b",
+    "streams/query-tip-after.0.c2s.bin": "5d0841871089ee7120df9fc2829e624e49c1f4e59565003a2dbe91833789c92b",
+    "streams/query-tip-after.0.s2c.bin": "c101a08379b4d96db9f03a9008475ed169c4050d60eab2aa143f77cebd4f0cc0",
+    "streams/query-tip-after.1.c2s.bin": "c691bde29e83e19315decd9798068ac0e2f69f9a989f81d1bead03d193714eec",
+    "streams/query-tip-after.1.s2c.bin": "33497b62558f9a89462dac5ccdb09f3b910e5c79d5d02e1e8129b4c3ea66b82f",
+    "streams/query-tip-before.0.c2s.bin": "90d3bfaedb82d8eec202b615821e94bcee93dbb75e2c314edc05b636d6b6decf",
+    "streams/query-tip-before.0.s2c.bin": "598245ca0383f98afa0b04814445bf2194ffb348f740b2dde139455cbe5dfeea",
+    "streams/query-tip-before.1.c2s.bin": "674a53025d8ec1477376571a592c2309304cbeccaadd5d6d228d9f0727310a00",
+    "streams/query-tip-before.1.s2c.bin": "90ffa6b4e930f19219e11cdddc79e6a4abce3f8b4cae3e51dda7759278ef9fcc",
+    "streams/query-treasury.0.c2s.bin": "7f808249a065ab2aa7a4fc2f2decf633816aa2c1094cd62d0fc49120a8b6e506",
+    "streams/query-treasury.0.s2c.bin": "fe4eb4e7ff7f4b0e5983f6397778077a87f914dd7956a7076490a2c503fcaea8",
+    "streams/query-treasury.1.c2s.bin": "85a1a918209b2d18e9a866695df757c3c02539e939d7bdc9061a9507d54c216b",
+    "streams/query-treasury.1.s2c.bin": "38e6a1d6f071b3c080ee06efae18b6b650cabe79de7c4678a724014e98678907",
+    "streams/query-utxo-whole.0.c2s.bin": "929d2dead7938c5733a73c619ee722995830ef7705a674c2933df4a98b229cd8",
+    "streams/query-utxo-whole.1.c2s.bin": "5fce594e1dce390e63bcae584f784cdbd2e57d559785946a7104ace06adba505"
+  }
+}

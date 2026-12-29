@@ -407,10 +407,52 @@ about 26 s and 4.5 GB peak memory, with the table read through a read-only `mmap
 The files were written by a Haskell node after 10.7, not by 11.2.4 itself, so the
 byte-for-byte result shows that we write what that node wrote. 11.2.4's own re-encoding
 of the preview `state` has not been compared; on the devnet it has (the
-`ext_ledger_state_sha256` above). The `cardano-cli` query
-comparison on preview (`GetCurrentPParams`, `GetStakeSnapshots`,
-`GetStakeDistribution2`, `GetGovState`, `GetChainAccountState`, `GetUTxOWhole`,
-`GetPoolState`) is not run here: the N2C answers for those queries are module 4.20's.
+`ext_ledger_state_sha256` above).
+
+**cardano-cli on the preview snapshot (run 2026-12-29).** A Haskell cardano-node
+11.2.4 opened that snapshot on the devnet host
+(`infra/ledger-oracle/scripts/preview_snapshot_cli.py`, through
+`preview_snapshot_cli_devnet.sh`, in the devnet-init image with no network). Its
+database held only the snapshot, the one ImmutableDB chunk that ends at the snapshot's
+block (chunk 30415, whose last block is slot 131,397,079), `protocolMagicId` and a
+`clean` marker. With the marker the ImmutableDB validates only that chunk
+(`ValidateMostRecentChunk`), so the node's tip was the snapshot's (block 4,987,892, hash
+`41116eba…632bc8`, epoch 1520) and it replayed no block. The published preview
+configuration was used unchanged, with a topology of no peers (`bootstrapPeers: null`;
+an empty list is refused at start). The tip was the same before and after the commands.
+cardano-cli 11.7.0.0 then ran `query protocol-parameters` (`GetCurrentPParams`),
+`stake-snapshot --all-stake-pools` (`GetCBOR GetStakeSnapshots`), `stake-distribution`
+(`GetStakeDistribution2`), `gov-state` (`GetGovState`), `treasury` (`GetAccountState`,
+the card's `GetChainAccountState`), `pool-state --all-stake-pools` (`GetEpochNo`, then
+`GetCBOR GetPoolState`), `utxo --whole-utxo` (`GetUTxOWhole`) and `query tip` (the era
+probe, `GetInterpreter`, the chain point, block number and system start) through a
+proxy that recorded both byte streams of every connection.
+`vibe.tools.oracle.preview_snapshot_queries` answered every `MsgQuery` from vibe's own
+decode of the same `state` and `tables` and encoded vibe's `MsgResult` with the node's
+codec at the negotiated version (NodeToClientV_23). All 41 answers are byte-identical to
+Haskell's, the whole UTxO included: a 664,822,482-byte result, 3,205,496 entries,
+29,991,822,969,130,829 lovelace (cardano-cli's own count and sum). The comparison took
+about 12 minutes and 5.7 GB peak memory.
+
+vibe's server does not answer these queries yet: its pure-query hook fails closed
+until m7.8.13 lands. So the harness maps each Conway query to the ledger function
+Haskell's `answerPureBlockQuery` arm calls (Shelley/Ledger/Query.hs:409-525):
+`getPParams`, `queryStakeSnapshots`, `poolsByTotalStakeFraction`, `queryGovState` on
+the typed `ConwayGovState`, `queryChainAccountState`, `queryPoolState`, the compact
+genesis, and `encodeShelleyResult maxBound` for `GetCBOR`. Every other query goes
+through vibe's own `answerQuery` on a V2 LedgerDB forker, including `GetUTxOWhole` on
+the traversing path (m7.8.13c). On the devnet cli capture the same harness gives
+Haskell's bytes for every query of the same eight commands, and that check runs in CI.
+The Haskell side is frozen in
+`tests/conformance/vectors/ledger/preview-snapshot-cli`: every client stream, every
+server stream except three, and a record naming the node version and every file. The
+three are kept as SHA-256 and length only: the whole UTxO's (664 MB), and the gov-state
+and pool-state answers, which carry what other preview operators registered on chain
+(pool relays, many of them private-network addresses, and metadata URLs); the
+repository does not republish those, so cardano-cli's stdout of those two commands is
+kept as SHA-256 and length too. `tests/conformance/test_preview_snapshot_cli.py`
+repeats the comparison when `VIBE_PREVIEW_SNAPSHOT` names the snapshot directory, after
+checking its SHA-256 against the record.
 
 ### Where the state lives (decisions A2 and A3)
 
