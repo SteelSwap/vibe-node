@@ -99,7 +99,7 @@ id = "m7.0.11e"
 slug = "evid4-refreeze"
 session = "S0a"
 kind = "repair"
-findings = ["EVID-4"]
+findings = []
 labels = []
 
 [[module]]
