@@ -248,24 +248,20 @@ def register_targets(nes_cbor: bytes) -> bytes:
     (``ensWithdrawals`` of its ``RatifyState``, Epoch.hs:213-246) and the return account
     of every working proposal (the removed ones are refunded, ``returnProposalDeposits``,
     :183-197).
-    Registered accounts are left as they are. Written with vibe's codecs (the gov state
-    stays Haskell's bytes).
+    Registered accounts are left as they are. Written with vibe's codecs; the gov state,
+    typed at load since M7.4.3b, re-encodes to Haskell's bytes (every frozen NEWEPOCH
+    vector round-trips byte-exactly).
     """
-    from vibe.cardano.binary.decoder import decode_full
     from vibe.cardano.ledger.core.coin import CompactCoin
     from vibe.cardano.ledger.eras.conway.governance.proposals import proposals_actions
-    from vibe.cardano.ledger.eras.conway.governance.state import (
-        decode_conway_gov_state,
-        get_ratify_state,
-    )
+    from vibe.cardano.ledger.eras.conway.governance.state import get_ratify_state
     from vibe.cardano.ledger.eras.conway.state.account import ConwayAccountState
     from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 
     nes = nes_codec.decode_new_epoch_state(nes_cbor, nes_codec.CONWAY)
     es = nes.nes_es
     ls = es.es_l_state
-    raw = ls.ls_utxo_state.utxos_gov_state.raw
-    gov = decode_full(nes_codec.CONWAY.version, "ConwayGovState", decode_conway_gov_state, raw)
+    gov = ls.ls_utxo_state.utxos_gov_state  # typed at load (M7.4.3b): a ConwayGovState
     rs = get_ratify_state(gov)
     targets = list(rs.rs_enact_state.ens_withdrawals)
     for gas in proposals_actions(gov.cgs_proposals):

@@ -92,7 +92,7 @@ def test_newepoch_matches_haskell(name: str, tmp_path: Path) -> None:
 
 
 def _gov(nes: Any) -> tuple[Any, Any, Any]:
-    return _pparams(nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw)
+    return _pparams(nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state)
 
 
 def _treasury(nes: Any) -> int:
