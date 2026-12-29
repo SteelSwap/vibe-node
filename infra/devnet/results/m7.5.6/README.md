@@ -34,5 +34,6 @@ timing fails on three of the six workloads:
 This is the CEK (phase-2) share only, for one script that spends the whole
 transaction budget. The gate is 250 ms p99 for a whole worst-case `applyTx`
 (rework plan, "The timing gate"), so the CEK share alone is about twice the
-limit. The faster CEK is module M7.5.12 (VNODE-578, decision D4), which starts
-only when this gate fails; it is recorded here and not started in this run.
+limit. The faster CEK is module M7.5.12 (VNODE-578). Decision D4 is approved:
+M7.5.12 starts when this gate fails, with no further go. This run records the
+failure and does not start it.
