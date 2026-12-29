@@ -251,7 +251,7 @@
     "BHFC-M3",
     "VNODE-646"
    ],
-   "haskell": "ouroboros-network/lib/Ouroboros/Network/BlockFetch/Client.hs:260-262 blockFetchClient",
+   "haskell": "ouroboros-network/lib/Ouroboros/Network/BlockFetch/Client.hs:52-57 BlockFetchProtocolFailure",
    "module": "M7.3.8",
    "name": "body_swap",
    "prefix": 5,
@@ -282,7 +282,7 @@
     "BHFC-M3",
     "VNODE-646"
    ],
-   "haskell": "ouroboros-network/lib/Ouroboros/Network/BlockFetch/Client.hs:260-262 blockFetchClient",
+   "haskell": "ouroboros-network/lib/Ouroboros/Network/BlockFetch/Client.hs:52-57 BlockFetchProtocolFailure",
    "module": "M7.3.8",
    "name": "rs_body_hash",
    "prefix": 5,

@@ -35,8 +35,9 @@ M7.3.8 (CPH-2, CPH-15, BHFC-M3; VNODE-645, VNODE-646):
   ``rs_body_hash``: the header's body hash flipped. The block-fetch client
   refuses both before the ledger sees them: ``blockMatchesHeader`` (the body
   hash, ouroboros-consensus-cardano Shelley/Ledger/Block.hs:218-223) fails and
-  the client throws ``BlockFetchProtocolFailureInvalidBody``
-  (ouroboros-network/lib/Ouroboros/Network/BlockFetch/Client.hs:260-262).
+  the client throws ``BlockFetchProtocolFailureInvalidBody`` (declared in
+  ouroboros-network/lib/Ouroboros/Network/BlockFetch/Client.hs:52-57, thrown
+  by ``blockFetchClient`` where it matches each received block).
   Offline, ``apply_block`` reports BBODY's ``InvalidBodyHashBBODY`` for the
   same block: the live path stops earlier.
 * ``rs_body_size``: the header's body size + 1, the body hash right: the block
@@ -354,11 +355,11 @@ def build(chain_dir: Path = CHAIN, foreign: Path = FOREIGN_BODY) -> dict[str, An
     add("body_swap", _MODULE_3_8_BODY,
         "the header unchanged, the body of a preview block with a transaction", t,
         [Crafted(swapped, blocks[t].header_offset, blocks[t].header_size, False)], "reject",
-        f"{BFC}:260-262 blockFetchClient", "fetch",
+        f"{BFC}:52-57 BlockFetchProtocolFailure", "fetch",
         ("BlockFetchProtocolFailureInvalidBody",))  # fmt: skip
     add("rs_body_hash", _MODULE_3_8_BODY, R.MUTATIONS["rs_body_hash"].what, t,
         [resigned(chain, t, mut("rs_body_hash"), valid=False)], "reject",
-        f"{BFC}:260-262 blockFetchClient", "fetch",
+        f"{BFC}:52-57 BlockFetchProtocolFailure", "fetch",
         ("BlockFetchProtocolFailureInvalidBody",))  # fmt: skip
     add("rs_body_size", _MODULE_3_8_BODY, R.MUTATIONS["rs_body_size"].what, t,
         [resigned(chain, t, mut("rs_body_size"), valid=False)], "reject",

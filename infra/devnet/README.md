@@ -1717,6 +1717,65 @@ printed as a base64 tar between `=== CAPTURE-TAR-BEGIN` and
 are a prefix of its own; `facts.json` itself is not frozen: the adopt copies
 these into `capture.meta.json` and `chain.meta.json`. No key leaves the run.
 
+## Crafted-header injector (M7.3.8, M7.3.9b(b))
+
+`vibe.tools.devnet.injector` is a test peer that serves crafted headers and
+blocks to a victim node over N2N chain-sync and block-fetch (VNODE-645,
+VNODE-646, VNODE-683; CPH-2, CPH-15, BHFC-M3). Its cases are frozen in
+`tests/conformance/vectors/injector/cases.json` by
+`python -m vibe.tools.conformance.injector_cases` (`--check` rebuilds and
+compares): the first blocks of the M7.0.11c re-signing chain
+(`tests/conformance/vectors/block/devnet-resign-chain`, kept with its three
+pools' throwaway keys), then one or two blocks whose header is forged again
+by `vibe.tools.conformance.resign`, so its KES and VRF signatures hold and
+only the field under test is wrong. The module docstrings list every case
+and the Haskell check it is aimed at.
+
+It is a battery step, under the step interface of the battery runner
+(`scripts/battery.sh`, VNODE-774; on its own branch until that merges):
+
+```bash
+infra/devnet/devnet-run --purpose 'M7.3.8 injector' --duration 30m -- bash -c '
+  export COMPOSE_FILE=infra/devnet/docker-compose.yml:infra/devnet/injector/docker-compose.injector.yml
+  DEVNET_LOG_DIR=$DEVNET_LOG_DIR/$PROJECT.injector infra/devnet/scripts/battery_steps/injector.sh [CASE ...]'
+```
+
+and in a manifest a `passive` step with `run =
+"infra/devnet/scripts/battery_steps/injector.sh"` and the override in
+`compose_files`. It builds nothing and starts no devnet service: one one-off
+container of the toolbox image (`vibe-devnet-init:11.2.4`, the pinned Haskell
+image plus python3) with `network_mode: none` runs every case on its own
+loopback. Per case the injector listens, a fresh `cardano-node run` boots on
+the re-signing chain's genesis with an empty database and the injector as its
+only local root (the chain's configuration, with absolute genesis paths and
+the chain-sync, block-fetch and ChainDB traces at Info), and the run watches
+the victim's log for the case's error constructor and polls its tip with
+`cardano-cli query tip`.
+
+* **The reveal gate.** The first invalid block's header is held back
+  (`MsgAwaitReply`) until the victim has fetched the block before it, plus
+  2 s, so a rejection leaves the victim's tip exactly there.
+* **A fresh victim per case**, instead of one victim reconnecting after each
+  punishment: no cold-peer backoff or time-wait between cases, and no case
+  sees an earlier case's chain.
+* **The verdict.** A control passes when the victim adopts the served tip
+  and logs no rejection constructor. A mutant passes when the victim logs its
+  constructor (`UnexpectedBlockNo`, `HeaderSizeTooLarge`,
+  `BlockFetchProtocolFailureInvalidBody`, `CounterTooSmallOCERT`, ...) and no
+  other, and its tip is the block before the invalid one. A victim that never
+  completes a handshake makes the case void.
+
+Records, in the step's `$DEVNET_LOG_DIR`: `summary.json` (verdict, counts,
+per-case detail), `marks.json` (per-case start, end and verdict), `run.log`,
+and per case `cases/<case>/result.json`, `events.jsonl` (each handshake,
+intersection, header sent, range fetched, the reveal) and `victim.log` (the
+victim's JSON trace). Exit 0 every case passed, 1 any failed, 2 none failed
+but some are void.
+
+Not here yet: a vibe-node victim (the step's victim is Haskell; vibe's live
+path validates headers only after C2, PC-C), and `KESAfterEndOCERT`, which
+the re-signing chain cannot carry (every slot is in KES period 0).
+
 ## Files
 
 | Path | What it is |
@@ -1729,6 +1788,7 @@ these into `capture.meta.json` and `chain.meta.json`. No key leaves the run.
 | `scripts/init_env.py` | `create-env` plus the profile patches and topology rewrite |
 | `scripts/smoke.sh` | the acceptance smoke check |
 | `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
+| `injector/docker-compose.injector.yml`, `scripts/battery_steps/injector.sh` | the crafted-header injector (M7.3.8, M7.3.9b(b); `vibe.tools.devnet.injector`): its one-off toolbox container and its battery step (see "Crafted-header injector") |
 | `scripts/hardfork_pv11.sh`, `scripts/hardfork_pv11_store.py` | the M7.0.12 PV 10 to 11 `HardForkInitiation` scenario and its ledger store step |
 | `scripts/probe_header_pv.py` | a stdlib N2N client that records header protocol versions |
 | `scripts/probe_tip.py` | a stdlib N2N client that prints each node's tip (chain-sync `FindIntersect`) |

@@ -215,7 +215,8 @@ def cbor_decode(buf: bytes, off: int = 0) -> tuple[Any, int]:
 # Cases
 # ---------------------------------------------------------------------------
 
-#: The N2N mini-protocol numbers (cardano-diffusion/lib/Cardano/Network/NodeToNode.hs:541-554).
+#: The N2N mini-protocol numbers: ``chainSyncMiniProtocolNum`` to ``peerSharingMiniProtocolNum``
+#: (cardano-diffusion/lib/Cardano/Network/NodeToNode.hs:541-554).
 HANDSHAKE, CHAIN_SYNC, BLOCK_FETCH, TX_SUBMISSION, KEEP_ALIVE, PEER_SHARING = 0, 2, 3, 4, 8, 10
 #: The N2N versions an 11.2.4 node knows (``NodeToNodeVersion``, Version.hs:84-111).
 N2N_VERSIONS = (14, 15, 16)

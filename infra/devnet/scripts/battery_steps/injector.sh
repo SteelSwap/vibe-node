@@ -3,10 +3,10 @@
 # (M7.3.8 CPH-2/CPH-15/BHFC-M3, VNODE-645/646; M7.3.9b(b), VNODE-683).
 # infra/devnet/README.md, "Crafted-header injector".
 #
-# Step interface (the battery runner's, infra/devnet/README.md "Battery
-# runner"): run from the tree's root with COMPOSE_FILE (the pinned set, which
-# must include injector/docker-compose.injector.yml) and DEVNET_LOG_DIR (the
-# step's own directory). It writes $DEVNET_LOG_DIR/summary.json and
+# Step interface (the battery runner's, scripts/battery.sh, VNODE-774): run
+# from the tree's root with COMPOSE_FILE (the pinned set, which must include
+# injector/docker-compose.injector.yml) and DEVNET_LOG_DIR (the step's own
+# directory). It writes $DEVNET_LOG_DIR/summary.json and
 # marks.json and exits 0 pass, 1 fail, 2 void. Kind: passive. It only starts
 # one one-off container (network_mode none), never `up`, and touches no
 # devnet service.
