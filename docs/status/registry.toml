@@ -794,7 +794,7 @@ id = "m7.4.14c"
 slug = "evid4-refreeze"
 session = "S4b"
 kind = "repair"
-findings = ["EVID-4"]
+findings = []
 labels = []
 
 [[module]]
