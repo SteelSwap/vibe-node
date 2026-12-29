@@ -1190,11 +1190,27 @@ findings = ["NET-11"]
 labels = ["cutover"]
 
 [[module]]
+id = "m7.7.11b"
+slug = "txsubmission-outbound-live"
+session = "S7"
+kind = "repair"
+findings = []
+labels = ["cutover"]
+
+[[module]]
 id = "m7.7.12"
 slug = "n2n-diffusion-wiring"
 session = "S7"
 kind = "repair"
 findings = ["CDB-12", "NET-7", "NET-M3"]
+labels = ["cutover"]
+
+[[module]]
+id = "m7.7.12c"
+slug = "n2n-diffusion-cutover"
+session = "S7"
+kind = "repair"
+findings = []
 labels = ["cutover"]
 
 [[module]]
