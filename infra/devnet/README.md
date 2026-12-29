@@ -2277,6 +2277,45 @@ environment, working directory, exposed port, every installed distribution
 and version, the `/app` listing and the node's `--help` were byte-identical
 between `vibe-devnet-vibe-node:8d07d4ca36d8` and `:3da2db147fc6`.
 
+### The N1 battery (`batteries/n1.toml`)
+
+The N1 network checks on one conway devnet, in one long slot (about 3 h when
+every step ends on time, at most about 4 h 15 with every step at its timeout):
+
+```bash
+infra/devnet/devnet-run --purpose "N1 battery" --duration 4h30m \
+    -- infra/devnet/scripts/battery.sh infra/devnet/batteries/n1.toml
+```
+
+| # | Step | Group | Kind | What it judges |
+|---|---|---|---|---|
+| 01 | `sdu-image` | | state-changing | builds the tcpdump sidecar image (`sdu_pcap.sh --build-image`), so the soak's capture is up before vibe-relay dials |
+| 02 | `n2n-precapture` | | read-only | M7.7.4e: the handshake and mux-teardown captures against haskell-node-1 (`PRECAPTURE_ONLY=1`) |
+| 03 | `bad-prefix-haskell` | | read-only | M7.8.2b: the Haskell half, frozen from haskell-node-1's socket (`HALF=haskell SERVICE=haskell-node-1`) |
+| 04 | `n2n-soak` | soak | passive, `starts` vibe-relay | M7.7.4e (with M7.7.4c, M7.7.5 keep-alive, M7.7.7d): the 4500 s both-ways soak |
+| 05 | `sdu-soak` | soak | passive | M7.7.2c: SDU framing on every connection opened in the soak (`REQUIRE_FULL_SDU=0`) |
+| 06 | `c1-cases` | soak | read-only | M7.8.1e: the C1 N2C cases from SOAK_START + 600 s (`START_ANCHOR=n2n-soak:SOAK_START`) |
+| 07 | `tx-load` | load | passive | M7.8.7c: 3600 s of load on haskell-node-1 (utxo2, utxo3), then the drain |
+| 08 | `mp4-capture` | load | passive | M7.7.6b: the capture over the load (`UNTIL_STEP=tx-load`), judged `JUDGE=mp4` (NET-18) |
+| 09 | `sdu-judge-load` | | read-only | M7.7.2c: M7.7.2 part 1 (NET-2) on step 08's capture (`--judge FROM_STEP=mp4-capture JOIN_MID_STREAM=1`) |
+| 10 | `bad-prefix-vibe` | | state-changing | M7.8.2b: vibe's half against step 03's rows (`FROZEN_STEP=bad-prefix-haskell`) |
+| 11 | `peer-sharing` | | state-changing | M7.7.5e: vibe-relay recreated; a PeerSharing Haskell relay learns the Haskell nodes from vibe |
+
+The order rules follow from the runner. vibe-relay's first start is the
+soak's (`starts` is for a first start only), so no step before it starts
+vibe-relay. No other step of the soak group lists vibe-relay in
+`needs_services`: `sdu-soak` and `c1-cases` wait for it themselves. Only
+passive and read-only steps are grouped. The bad-prefix vibe half is
+state-changing, so a vibe crash there is a fail, not a void. `peer-sharing`
+runs last and needs only the Haskell nodes, because a crash in step 10 marks
+vibe-relay broken and `peer-sharing` brings it back itself. The pinned
+compose set is `docker-compose.yml` plus `docker-compose.relay-alias.yml`.
+`peer-sharing/docker-compose.peer-sharing.yml` is not pinned, because it
+requires `PS_DIR`, which only `peer_sharing_capture.sh` sets, and it would
+replace vibe-relay's `--config` and `--topology` for the soak. That driver
+adds it to `COMPOSE_FILE` for its own calls. The M7.0.12b s2 cases are not
+in the battery: they have no driver yet and stay a scenario hold.
+
 ## Files
 
 | Path | What it is |
