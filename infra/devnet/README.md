@@ -961,7 +961,7 @@ stateDiagram-v2
   reconnects and offers its head, points back at 1, 2, 4, 8 ... and its
   oldest point; if the node has none of them it follows from Origin again.
 - **Agreement: the window judgement (criterion 7, `--rule window`, the
-  default pending Elder's confirmation).** Every second a round snapshots
+  default, confirmed by Elder 2026-12-29).** Every second a round snapshots
   every follower's head and the headers it added. For each pair the monitor
   walks both heads' prev hashes down to where the two followed chains meet,
   their common ancestor. The pair is within the window when both heads are
