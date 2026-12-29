@@ -830,8 +830,9 @@ def test_a_five_block_branch_beats_a_single_sibling_that_sorts_first() -> None:
 def test_tips_more_than_five_slots_apart_the_current_chain_stays_on_a_switch() -> None:
     """A two-block fork off the selected chain whose tip is 7 slots after the
     selected tip, with the lowest VRF: Conway's ``RestrictedVRFTiebreaker 5``
-    does not compare the VRFs (``ShouldNotSwitch EQ``, Praos/Common.hs:139-151),
-    so ``chainSelectionForBlock`` keeps the current chain (no switch, no
+    does not compare the VRFs (``vrfArmed`` is false, so ``comparePraos`` answers
+    ``ShouldNotSwitch EQ``, Praos/Common.hs:125-150, 159-162), so
+    ``chainSelectionForBlock`` keeps the current chain (no switch, no
     extension traced).
     """
     db, volatile = _open(n_volatile=5)

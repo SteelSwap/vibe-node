@@ -42,7 +42,8 @@ registry closes it (``closeDB`` is allocated there by ``openDBInternal``).
 Deviations: ``protocol_info_cardano`` leaves ``configStorage`` unset, so the
 storage config is an explicit argument (:func:`cardano_storage_config` builds
 it from the protocol parameters); the LoE customisation of ``runWith``
-(``setLoEinChainDbArgs``, ND:541) is Genesis mode's (not ported).
+(ND:467-481), ``setLoEinChainDbArgs`` (bound at line 512 of that file,
+applied at line 541), is Genesis mode's (not ported).
 """
 
 from __future__ import annotations
@@ -115,17 +116,19 @@ def cardano_storage_config(params: Any) -> NodeStorageConfig:
 
     The Byron entry is ``ByronStorageConfig blockConfig`` of
     ``protocolInfoByron``: ``mkByronConfig compactedGenesisConfig pVer sVer``
-    (Byron/Node.hs:236, 255-257, 276-286; compacting empties ``gdAvvmDistr``
-    only, Byron/Ledger/Config.hs:105-112), of which Byron's
+    (Byron/Node.hs:216-236, 255-257, 276-286; compacting, ``compactGenesisConfig``,
+    empties ``gdAvvmDistr`` only, Byron/Ledger/Config.hs:105-112), of which Byron's
     ``nodeCheckIntegrity = verifyBlockIntegrity . getByronBlockConfig``
-    (Byron/Node.hs:333) reads two projections (Byron/Ledger/Config.hs:59-66):
-    ``byronProtocolMagicId`` (``gdProtocolMagicId``) and ``byronEpochSlots =
-    configEpochSlots`` = ``kEpochSlots gdK`` = ``10 * k`` (cardano-ledger
+    (Byron/Node.hs:333) reads two projections, ``byronProtocolMagicId`` and
+    ``byronEpochSlots`` (Byron/Ledger/Config.hs:59-66): ``byronProtocolMagicId``
+    (``gdProtocolMagicId``) and ``byronEpochSlots = configEpochSlots`` =
+    ``kEpochSlots gdK`` = ``10 * k`` (cardano-ledger
     Cardano/Chain/Genesis/Config.hs:91-113, Cardano/Chain/ProtocolConstants.hs:44-45);
     :func:`vibe.cardano.consensus.byron.integrity.byron_block_config` takes
     exactly those two. Every Shelley-based era's entry holds
-    ``slotsPerKESPeriod``, the Shelley genesis's (``sgSlotsPerKESPeriod``,
-    the same for every era, Node.hs:630, :1014).
+    ``slotsPerKESPeriod``, the Shelley genesis's ``sgSlotsPerKESPeriod``, the same
+    for every era: ``praosParams`` sets it and ``slotToPeriod`` asserts TPraos's
+    equal (Cardano/Node.hs:627-630, 1012-1014).
 
     The chunk info is the first era's, ``nodeImmutableDbChunkInfo``
     (HardFork/Combinator/Node/InitStorage.hs:21-28): Byron's ``simpleChunkInfo

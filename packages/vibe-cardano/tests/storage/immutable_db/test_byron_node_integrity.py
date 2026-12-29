@@ -118,8 +118,9 @@ def node_storage(monkeypatch: pytest.MonkeyPatch) -> NodeStorageConfig:
     (``cardano_storage_config``: the chunk info and the ``CardanoStorageConfig``
     with its Byron ``BlockConfig``), and the Byron codecs registered as
     ``run_node`` registers them. The protocol magic and the chunk size must
-    come from the Byron genesis (Byron/Node.hs:255-257,
-    Byron/Ledger/Config.hs:59-66).
+    come from the Byron genesis (``protocolInfoByron``'s ``compactedGenesisConfig``
+    and ``blockConfig``, Byron/Node.hs:255-257; ``byronProtocolMagicId``,
+    ``byronProtocolMagic`` and ``byronEpochSlots``, Byron/Ledger/Config.hs:59-66).
     """
     from vibe.cardano.consensus.byron.serialisation import (
         ByronCodecConfig,

@@ -510,7 +510,8 @@ def test_gate_blocks_only_through_chain_sel() -> None:
 #: ``[[symbol]]`` entries, so the gate keeps them from coming back): run.py's legacy open
 #: path, Mithril snapshot choice, nonce cache and snapshot loop (step 1), and the N2C
 #: listener's fail-closed LocalStateQuery shim (step 3; Haskell always runs
-#: ``aStateQueryServer`` over ``getChainDB``, NodeToClient.hs:467-479, Node.hs:713-717).
+#: ``aStateQueryServer`` over ``getChainDB``, NodeToClient.hs:467-479, built by
+#: ``mkNodeToClientApps``, Node.hs:706-717).
 BOOT_SYMBOLS: dict[str, tuple[str, ...]] = {
     "vibe.cardano.node.run": (
         "_legacy_open_chain_db_and_ledger",
@@ -656,7 +657,8 @@ def test_gate_forge_leads_from_the_ledger_db() -> None:
 #: MEMP-3, RUN-M2, LTX-14, owned by M7.8.9). Haskell: ``initNodeKernel`` opens
 #: the mempool with ``openMempool registry (chainDBLedgerInterface chainDB)
 #: (configLedger cfg)`` (ouroboros-consensus-diffusion
-#: Ouroboros/Consensus/NodeKernel.hs:499-506). ``MempoolFailClosed`` and
+#: Ouroboros/Consensus/NodeKernel.hs:229-240, the call at lines 499-506 of that file).
+#: ``MempoolFailClosed`` and
 #: ``MempoolFailClosedNoReply`` are not here: since m7.8.9d they are the
 #: per-transaction refusal of a tx the ledger cannot judge yet.
 PENDING_M7_8_9_MODULE = "vibe.cardano.mempool.node_ledger"

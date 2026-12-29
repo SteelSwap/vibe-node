@@ -570,10 +570,11 @@ async def test_local_state_query_runs_over_the_chain_db_and_config(
     (localStateQueryServerPeer (hStateQueryServer rr))``, with ``hStateQueryServer
     rr = localStateQueryServer (ExtLedgerCfg cfg) $ \\target ->
     ChainDB.allocInRegistryReadOnlyForkerAtPoint getChainDB target rr``
-    (ouroboros-consensus-diffusion Ouroboros/Consensus/Network/NodeToClient.hs:142-144,
-    215-223, 467-479). The node passes ``pInfoConfig`` and the ChainDB
-    (``mkNodeToClientApps nodeKernelArgs nodeKernel``, Node.hs:713-717). The
-    served answers are test_lsq_server.py's; here the listener's wiring: the
+    (``aStateQueryServer``, ouroboros-consensus-diffusion
+    Ouroboros/Consensus/Network/NodeToClient.hs:467-479; the fields at :142-144 and
+    :215-223). The node passes ``pInfoConfig`` and the ChainDB
+    (``mkNodeToClientApps nodeKernelArgs nodeKernel``, Consensus/Node.hs:712-717).
+    The served answers are test_lsq_server.py's; here the listener's wiring: the
     first state-query message starts the server over this ChainDB's view and
     this config, in a registry of the run's own.
     """

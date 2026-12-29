@@ -6,15 +6,15 @@ ouroboros-consensus 88ae3dbc), the section "Whether the node has been caught up"
 (GSM:575-605). Only this record is ported: the GSM itself
 (``initializationGsmState``, ``enterCaughtUp``/``enterPreSyncing``, GSM:181-560)
 is not, so the boot records the kernel's fixed initial state once, where the
-NodeKernel's ``initializationGsmState`` and ``recordGsmState`` run
-(NodeKernel.hs:486-495): ``PreSyncing``, the state ``initializationGsmState``
-gives without the caught-up marker file (GSM:190-198), which is also the
-``TooOld`` judgement ``node/kernel_fetch.py`` assumes. Nothing records a later
+NodeKernel's ``initInternalState`` runs ``initializationGsmState`` and
+``recordGsmState`` (NodeKernel.hs:473-495): ``PreSyncing``, the state
+``initializationGsmState`` gives without the caught-up marker file (GSM:190-198), which
+is also the ``TooOld`` judgement ``node/kernel_fetch.py`` assumes. Nothing records a later
 one (docs/specs/gaps/consensus.md, "The ChainDB never delays its snapshots: no
 GSM records CaughtUp").
 
-``runWith`` creates it before the ChainDB opens (Node.hs:514) and hands it to
-``delaySnapshotsOnceCaughtUp`` (Node.hs:896-907), whose
+``runWith`` (Consensus/Node.hs:481) creates it before the ChainDB opens (line 514)
+and hands it to ``delaySnapshotsOnceCaughtUp`` (Node.hs:896-907), whose
 ``cdbsDelaySnapshots`` blocks in :func:`await_has_been_caught_up` until the
 first state is recorded.
 

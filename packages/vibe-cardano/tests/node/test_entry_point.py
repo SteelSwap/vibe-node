@@ -111,7 +111,8 @@ def test_the_configured_query_batch_size_reaches_the_node_config(
     started: list[NodeConfig], tmp_path: Path, topology: str
 ) -> None:
     """``srnQueryBatchSize`` is the configuration's ``LedgerDB.QueryBatchSize``
-    (cardano-node Run.hs:528, :592-596; POM.hs:542).
+    (cardano-node ``handleSimpleNode``, Cardano/Node/Run.hs:322-596, at line 528;
+    ``parseLedgerDbConfig``, POM.hs:491-542).
     """
     env = tmp_path / "env"
     shutil.copytree(DEVNET_ENV, env)

@@ -99,7 +99,7 @@ class TraceNoLedgerState:
     """``TraceNoLedgerState SlotNo (Point blk)`` (Tracers.hs:333-344).
 
     No ledger state at ``point`` (``bcPrevPoint``): the chain switched away from
-    it between ``getBlockContext`` and the forker (Forge.hs:86-93).
+    it between ``getBlockContext`` and the forker (``forge``, NodeKernel/Forge.hs:72-93).
     """
 
     slot: int
@@ -196,8 +196,8 @@ class TraceDidntAdoptBlock:
 class TraceForgedInvalidBlock:
     """``TraceForgedInvalidBlock SlotNo blk (ExtValidationError blk)`` (Tracers.hs:413-420).
 
-    ``reason`` is the ``InvalidBlockReason`` ``getIsInvalidBlock`` gives for the
-    block's hash (Forge.hs:298-317).
+    ``reason`` is the ``ExtValidationError`` ``getIsInvalidBlock`` gives for the
+    block's hash (``addBlockToChainDB``, NodeKernel/Forge.hs:274-299).
     """
 
     slot: int

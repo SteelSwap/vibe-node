@@ -45,8 +45,8 @@ survived the cut fails; a copy the storage code cannot open fails; no trace
 is fine, no database fails; the input is never written.
 
 Haskell: ``chainSelSync`` writes the block before chain selection
-(Storage/ChainDB/Impl/ChainSel.hs:450-457), ``putBlock`` is one unbuffered
-write (Storage/VolatileDB/Impl.hs:376-397); the restart validates everything
+(Storage/ChainDB/Impl/ChainSel.hs:419-457), ``putBlock`` (``putBlockImpl``) is
+one unbuffered write (Storage/VolatileDB/Impl.hs:376-397); the restart validates everything
 after an unclean stop (``maybeValidateAll``, ouroboros-consensus-diffusion
 Ouroboros/Consensus/Node.hs:516-522).
 """

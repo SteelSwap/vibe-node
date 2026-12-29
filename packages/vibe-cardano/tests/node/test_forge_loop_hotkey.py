@@ -119,7 +119,7 @@ def _devnet_params(slots_per_kes_period: int, max_kes_evolutions: int) -> Any:
     """The devnet ``CardanoProtocolParams`` whose Shelley genesis has this run's
     ``slotsPerKESPeriod`` and ``maxKESEvolutions``: the node reads both the
     ``NodeConfig`` values and the forge's block config from the one genesis
-    (``node/__main__.py``; Cardano/Node.hs:627-641), and ``forgeShelleyBlock``'s
+    (``node/__main__.py``; ``praosParams``, Cardano/Node.hs:627-641), and ``forgeShelleyBlock``'s
     ``verifyBlockIntegrity`` assert reads the genesis value (m7.8.8a).
     """
     params = read_cardano_protocol_params(

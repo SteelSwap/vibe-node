@@ -149,8 +149,9 @@ def _run_to_completion[R](coro: Coroutine[Any, Any, R]) -> R:
 def _ledger_dir(has_fs: Any) -> Path | None:
     """The LedgerDB's directory on disk, for a backend that keeps a store there; ``None`` off disk.
 
-    Haskell's ``mkResources`` gets the LedgerDB's ``SomeHasFS`` (``lgrHasFS args``,
-    ``Ouroboros/Consensus/Storage/LedgerDB.hs:90-95``); vibe's backends take a directory
+    Haskell's ``openDB`` gives ``mkResources`` the LedgerDB's ``SomeHasFS``
+    (``lgrHasFS args``, ``Ouroboros/Consensus/Storage/LedgerDB.hs:77-95``); vibe's
+    backends take a directory
     (:meth:`~vibe.cardano.storage.ledger_db.v2.backend.BackendArgs.mk_resources`),
     so the ChainDB passes the file path the LedgerDB's file system is
     mounted at, and ``None`` for a simulated file system, where only the

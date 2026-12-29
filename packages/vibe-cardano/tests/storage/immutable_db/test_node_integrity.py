@@ -283,7 +283,7 @@ def test_the_node_passes_one_integrity_check_to_both_stores() -> None:
     """``openChainDB`` passes one ``nodeCheckIntegrity (configStorage cfg)``
     as ``immCheckIntegrity`` and ``volCheckIntegrity``
     (ouroboros-consensus-diffusion Ouroboros/Consensus/Node.hs:869-879;
-    Args.hs:201, 211; ``CardanoStorageConfig``'s Byron entry,
+    ``completeChainDbArgs``, Args.hs:196-219; ``CardanoStorageConfig``'s Byron entry,
     Cardano/Node.hs:866-867). Without the Byron entry a restart after an
     unclean stop with Byron blocks in either store would raise
     ``NoByronStorageConfig`` where Haskell keeps or truncates.

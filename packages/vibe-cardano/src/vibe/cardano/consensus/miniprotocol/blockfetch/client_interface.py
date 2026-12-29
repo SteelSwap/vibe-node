@@ -516,7 +516,9 @@ def _no_csj_trace(_event: object) -> None:
 
 
 def punish_this_thread(_blk: Any) -> InvalidBlockPunishment:
-    """``mkPunishThisThread``, taken for each fetched block (CI:207): the default ``disconnect``."""
+    """``mkPunishThisThread``, taken for each fetched block by ``mkAddFetchedBlock_``
+    (CI:194-195): the default ``disconnect``.
+    """
     return mk_punish_this_thread()
 
 
@@ -718,7 +720,8 @@ def mk_block_fetch_consensus_interface(
       or for a :class:`HardForkBlock` its era block's.
     * ``csj_tracer``: ``dbfTracer``; unused while CSJ is disabled.
     * ``mk_disconnect``: vibe-only. The ``disconnect`` punishment of one
-      fetched block, by default ``mkPunishThisThread`` (CI:207). The legacy
+      fetched block, by default ``mkPunishThisThread``, which
+      ``mkAddFetchedBlock_`` takes per block (CI:194-195). The legacy
       ``PeerManager``, whose block-fetch clients share one event loop, passes
       one that closes only the sending peer's connection until M7.7.12c puts
       each client on a thread of its own (storage gap entry

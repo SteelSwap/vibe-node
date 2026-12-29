@@ -5,12 +5,12 @@ at 88ae3dbc) takes the ledger state at ``bcPrevPoint`` from
 ``withReadOnlyForkerAtPoint chainDB (SpecificPoint bcPrevPoint)``: a ``Left``
 (``PointNotOnChain`` / ``PointTooOld``, the chain switched since
 ``getBlockContext``) traces ``TraceNoLedgerState`` and exits; a ``Right``
-traces ``TraceLedgerState`` (Forge.hs:84-102). ``getLedgerView``
+traces ``TraceLedgerState`` (``forge``, Forge.hs:72-102). ``getLedgerView``
 (Forge.hs:327-356) forecasts the view for the slot from that state's ledger
 (``ledgerViewForecastAt``): ``OutsideForecastRange`` traces
 ``TraceNoLedgerView`` and exits, otherwise ``TraceLedgerView``. The stake the
 leader check reads is that view's ``plvPoolDistr``: ``nesPd`` of the ledger
-state (``protocolLedgerView``, Shelley/Ledger/Ledger.hs:879), so it is exact,
+state (``protocolLedgerView``, Shelley/Ledger/SupportsProtocol.hs:86-98), so it is exact,
 with no copy of it anywhere else (rows 836 and 837).
 
 Evidence:
@@ -81,7 +81,8 @@ def _haskell_pool_distrs() -> tuple[Any, Any]:
     """Haskell's ``nesPd`` at 1812 and the one NEWEPOCH installs at 2000.
 
     At the boundary ``nesPd' = ssStakeMarkPoolDistr`` of the state's snapshots
-    (Conway Rules/NewEpoch.hs:178), which the forecast's tick reaches (TICKF).
+    (``newEpochTransition``, Conway/Rules/NewEpoch.hs:154-188, at line 178), which the
+    forecast's tick reaches (TICKF).
     """
     st = decode_ext_ledger_state(HASKELL_1812.read_bytes())
     nes = st.ledger_state.current.current_state.shelley_ledger_state
@@ -170,7 +171,7 @@ def test_the_loop_on_the_nodes_chain_db_traces_haskells_events(tmp_path: Path) -
     """The real loop on the ported ChainDB, from the tip's slot: each later slot runs
     the block context, the forker at 1812, the forecast and the tick, and a pool
     that is not in ``nesPd`` never leads (``TraceNodeNotLeader``), in
-    Haskell's trace order (Forge.hs:72-113).
+    Haskell's trace order (``forge``, Forge.hs:72-113).
     """
     keys = _make_pool_keys()
 

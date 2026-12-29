@@ -342,7 +342,8 @@ async def node_appends(base: Path) -> Path:
     arguments; 10 synthetic Conway blocks after the tip, of which the first 7
     (k = 3) are appended the way the ChainDB's ``copyToImmutableDB`` appends
     them (``appendBlock`` of the block the VolatileDB holds, Background.hs:
-    184-224, ImmutableDB/Impl.hs:498-623), starting chunk 00002. Returns the
+    184-224; the ImmutableDB's ``appendBlockImpl``, ImmutableDB/Impl.hs:498-623),
+    starting chunk 00002. Returns the
     database directory.
 
     The synthetic blocks are not ledger-valid, so they are appended directly

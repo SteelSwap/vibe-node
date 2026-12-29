@@ -4,13 +4,15 @@ Haskell (ouroboros-consensus 88ae3dbc unless noted):
 
 * the fetch client calls ``addFetchedBlock``, which ``mkAddFetchedBlock``
   allocates once per peer (``bracketFetchClient``, ouroboros-network
-  ``BlockFetch/ClientRegistry.hs:116-117``) with a fresh
+  ``BlockFetch/ClientRegistry.hs:83-117``) with a fresh
   ``mkForDiffusionPipelining`` state (``MiniProtocol/BlockFetch/ClientInterface.hs:176-180``);
   ``mkAddFetchedBlock_`` (:184-230) gives ``addBlockAsync`` the punishment
-  ``branch`` over the ``Invalidity``: ``BlockPrefix`` disconnects,
-  ``BlockItself`` under ``DiffusionPipeliningOn`` (``Node.hs:601``) is
-  forgiven once per better tentative header
-  (``Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:64-87``);
+  ``branch`` over the ``Invalidity``
+  (``Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:27-29, 90-92``):
+  ``BlockPrefix`` disconnects, ``BlockItself`` under ``DiffusionPipeliningOn``
+  (``Consensus/Config.hs:81``, which ``runWith``, ``Consensus/Node.hs:481``,
+  passes at line 601) is forgiven once per better tentative header
+  (``mkForDiffusionPipelining``, ``InvalidBlockPunishment.hs:64-87``);
 * ``disconnect`` is ``mkPunishThisThread`` (:48-53). The legacy PeerManager
   runs every peer on one loop, so the interim punishment closes only the
   sending connection (storage gap entry "the legacy ``PeerManager`` punishes

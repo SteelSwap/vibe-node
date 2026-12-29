@@ -105,8 +105,8 @@ def node_check_integrity(cfg: CardanoStorageConfig, blk: HardForkBlock) -> bool:
     * Dijkstra: ``UnsupportedEra``, as its decoders raise.
 
     Both stores are opened with it (``immCheckIntegrity``,
-    ``volCheckIntegrity``, ChainDB/Impl/Args.hs:206-217; ``openChainDB``,
-    Node.hs:869-879).
+    ``volCheckIntegrity``, set by ``completeChainDbArgs``,
+    ChainDB/Impl/Args.hs:196-219; ``openChainDB``, Consensus/Node.hs:869-879).
 
     Raises:
         AlignedValidFlagsError: an Alonzo-family body whose IsValid indices

@@ -217,9 +217,9 @@ def _unwrap(ev: Any) -> Any:
 
 
 def _ledger_init(trace: list) -> dict:
-    """How the LedgerDB's ``initialize`` started, from its trace events (API.hs:586-639):
-    ``ReplayFromSnapshot``/``ReplayFromGenesis``, the ``InvalidSnapshot`` skips and the
-    ``ReplayedBlock`` count.
+    """How the LedgerDB's ``initialize`` started, from the trace events of its
+    ``tryNewestFirst`` (API.hs:586-653): ``ReplayFromSnapshot``/``ReplayFromGenesis``,
+    the ``InvalidSnapshot`` skips and the ``ReplayedBlock`` count.
     """
     from vibe.cardano.storage.ledger_db.api import (
         ReplayedBlock,

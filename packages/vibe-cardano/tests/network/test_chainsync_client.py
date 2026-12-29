@@ -466,9 +466,9 @@ async def test_find_intersect_offers_the_immutable_anchor_of_a_short_fragment() 
 
     The restored chain of the M7.0.14 power-loss run: block 744 over the
     ImmutableDB tip 743, devnet ``k = 5`` (synthetic hashes; the slots and
-    block numbers are the run's). Haskell's ``findIntersectionTop`` offers
-    ``AF.selectPoints (mkOffsets k (AF.length ourFrag)) ourFrag``
-    (``Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1056-1064``).
+    block numbers are the run's). Haskell's ``findIntersectionTop`` offers, in its
+    ``findIntersection``, ``AF.selectPoints (mkOffsets k (AF.length ourFrag)) ourFrag``
+    (``Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1050-1064``).
     ``mkOffsets 5 1 = [0, 1]``: the last offset is ``min k (length frag)``
     (:2045-2049), and offset ``length frag`` is the anchor (ouroboros-network
     ``api/lib/Ouroboros/Network/AnchoredFragment.hs:392-398``, ``selectPoints``

@@ -128,8 +128,9 @@ objects:
 Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.Backend``
 (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/Backend.hs:36-86)
 has no store layer and no such kit; the pinned-read checks are the property
-Haskell's InMemory handle has by construction (a held handle's ``Data.Map``
-never changes, ``InMemory.hs:90-103``).
+Haskell's InMemory handle has by construction
+(``newInMemoryLedgerTablesHandle`` closes over the tables: a held handle's
+``Data.Map`` never changes, ``InMemory.hs:75-103``).
 """
 
 from __future__ import annotations

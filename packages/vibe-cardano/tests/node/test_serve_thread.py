@@ -1,8 +1,8 @@
 """The serve thread: linked N2N and N2C servers (KERN-1) and a stop that leaves no task pending.
 
 Haskell runs the diffusion's remote and local threads under ``Async.race`` in
-the node's main thread (ouroboros-network
-``ouroboros-network/lib/Ouroboros/Network/Diffusion.hs:268-275``; labels
+the node's main thread (``runM``, ouroboros-network
+``ouroboros-network/lib/Ouroboros/Network/Diffusion.hs:164, :268-275``; labels
 ``diffusion-local`` :337, ``diffusion-remote`` :428), so an exception in
 either ends the node. vibe's ``_run_serve_thread`` forks the two servers as
 linked tasks of the node's registry (``NodeThreads.fork_linked_task``,

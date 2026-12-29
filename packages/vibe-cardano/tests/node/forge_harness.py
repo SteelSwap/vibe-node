@@ -169,7 +169,7 @@ class SlotTicks:
     ``block_received_event``, which is this object: ``wait`` returns only when
     the test ticks. So the loop decides every ticked slot exactly once, on the
     chain as it is in that slot, however late its thread runs: the shape of
-    Haskell's forge loop, which runs ``forge`` once per change of
+    Haskell's forge loop, ``forkBlockForging``, which runs ``forge`` once per change of
     ``knownSlotWatcher`` (NodeKernel.hs:545-560, BlockchainTime/API.hs:57-70).
     """
 

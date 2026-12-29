@@ -4,9 +4,10 @@ The devnet kill-cycle harness (:mod:`vibe.tools.devnet.killcycle`) rebuilds
 what the node adopted from these lines. With ``VIBE_TRACE_ADD_BLOCK=1`` the
 boot's ChainDB tracer (``open_chain_db``'s ``updateTracer`` target) logs every
 ``TraceAddBlockEvent (AddedToCurrentChain ...)`` and ``TraceAddBlockEvent
-(SwitchedToAFork ...)`` that ``switchTo`` traces (ChainDB/Impl/ChainSel.hs:968-981;
-the constructors are ChainDB/Impl/Types.hs:948-964, ported in
-``storage/chain_db/chain_sel_types.py``) as::
+(SwitchedToAFork ...)`` that ``switchTo`` traces through its ``mkTraceEvent``
+(ChainDB/Impl/ChainSel.hs:968-981; the constructors are
+ChainDB/Impl/Types.hs:948-964, ported in ``storage/chain_db/chain_sel_types.py``)
+as::
 
     TraceAddBlockEvent.<kind> {"kind":..., "newtip":[slot, hash, block_no],
                                "headers":[[slot, hash, block_no], ...],
@@ -23,7 +24,7 @@ switch ``kind`` is ``"TraceAddBlockEvent.SwitchedToAFork"``, vibe's
 header follows), ``rollback`` (how many blocks of the old chain left it) and
 ``intersection`` (the point both chains share, ``null`` for an extension) are
 vibe-only fields, computed from the same two fragments with ``AF.intersect``
-(AnchoredFragment.hs:656-717); points are ``[slot, hash hex, block number]``
+(Network/AnchoredFragment.hs:656-717); points are ``[slot, hash hex, block number]``
 where Haskell renders ``"slot"`` and ``"hash"`` objects (gap entry,
 docs/specs/gaps/storage.md, "The add-block trace line is vibe's format"). Off
 by default: during a bulk sync it is one line per block (vibe-only; Haskell's

@@ -417,7 +417,8 @@ def _block_fetch_interface(config: NodeConfig, chain_db: Any) -> Any:
     """The block-fetch interface whose ``mkAddFetchedBlock`` the connections use.
 
     ``mkBlockFetchConsensusInterface`` over ``defaultChainDbView chainDB``
-    with the node's ``DiffusionPipeliningOn`` (``Node.hs:601``) and
+    with the node's ``DiffusionPipeliningOn`` (``Consensus/Config.hs:81``;
+    ``runWith`` passes it, ``Consensus/Node.hs:481``, at ``:601``) and
     ``mkForDiffusionPipelining`` for the Cardano block. The legacy
     ``PeerManager`` runs no fetch decision (the shared range queue stands in
     until M7.7.12c), so the decision's inputs are stand-ins that refuse to
@@ -504,7 +505,7 @@ class PeerManager:
     interface's ``mkAddFetchedBlock`` (``addBlockAsync`` with the
     diffusion-pipelining punishment, ``_fetch_interface``), one allocation
     per connection, as ``bracketFetchClient`` allocates the policy per peer
-    (ouroboros-network ``BlockFetch/ClientRegistry.hs:116-117``).
+    (ouroboros-network ``BlockFetch/ClientRegistry.hs:75``, lines 116-117).
 
     Args:
         config: Node configuration (for network_magic and peer list).
@@ -1273,7 +1274,7 @@ class PeerManager:
 
         ``mkAddFetchedBlock`` runs once per connection, so each peer has its
         own pipelining punishment state (``bracketFetchClient`` allocates the
-        policy per peer, ``BlockFetch/ClientRegistry.hs:116-117``). Its
+        policy per peer, ``BlockFetch/ClientRegistry.hs:75``, lines 116-117). Its
         ``disconnect`` is the interim :class:`_CloseConnectionPunishment` of
         this connection, bound to the running loop.
 
@@ -1364,11 +1365,12 @@ class PeerManager:
         else runs here: the ledger state, the stake and the nonces are
         ChainSel's. An exception (a storage failure among them) is not
         caught: the processor is a linked task, so it ends the node, as an
-        exception out of Haskell's ChainDB runners does (``Background.hs:114``,
-        ``:143``). ``block_received_event`` only wakes the forge loop early.
+        exception out of Haskell's ChainDB runners does (``launchBgTasks`` forks
+        them linked, ``Background.hs:107-114``, ``:142-143``).
+        ``block_received_event`` only wakes the forge loop early.
 
         Haskell: the fetch client's ``addFetchedBlock`` call (ouroboros-network
-        ``.../BlockFetch/Client.hs``), ``mkAddFetchedBlock_`` (CI:184-230).
+        ``.../Network/BlockFetch/Client.hs``), ``mkAddFetchedBlock_`` (CI:184-230).
         """
         if fetched.add is None:
             return

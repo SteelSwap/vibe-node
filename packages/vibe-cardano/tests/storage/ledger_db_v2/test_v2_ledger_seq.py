@@ -117,8 +117,9 @@ def test_query_batch_size():
 
 
 def test_query_batch_size_from_config():
-    """POM.hs:542: an absent ``QueryBatchSize`` is ``DefaultQueryBatchSize``, a set one
-    ``RequestedQueryBatchSize``; nothing else is a batch size.
+    """``parseLedgerDbConfig`` (POM.hs:491-542, at line 542): an absent ``QueryBatchSize``
+    is ``DefaultQueryBatchSize``, a set one ``RequestedQueryBatchSize``; nothing else is a
+    batch size.
     """
     assert query_batch_size_from_config("DefaultQueryBatchSize") == DefaultQueryBatchSize()
     assert query_batch_size_from_config(7) == RequestedQueryBatchSize(7)

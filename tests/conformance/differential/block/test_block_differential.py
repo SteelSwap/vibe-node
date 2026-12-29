@@ -599,8 +599,9 @@ def test_chain_sel_sink_ledger_state_matches_db_analyser(
     The sink runs the node's ChainDB with the real Conway era ledger (TICK, BBODY,
     LEDGERS, m7.4.25), as the node does since M7.6.9d. At the control snapshots
     (blocks 51, 84, 108; slots 671, 1293, 1812) the current ``ExtLedgerState``,
-    encoded as the snapshot ``state`` file (``encodeDiskExtLedgerState``,
-    Ledger/Extended.hs:411-433), equals the one db-analyser wrote: the
+    encoded as the snapshot ``state`` file (``encodeDiskExtLedgerState`` over
+    ``encodeExtLedgerState``, Ledger/Extended.hs:411-433, 440-453), equals the one
+    db-analyser wrote: the
     ``NewEpochState`` (its pool distribution moves in epoch 3, after the rewards) and
     the ``HeaderState`` (``encodeHeaderState``, HeaderValidation.hs:728-739: the
     epoch, evolving, candidate, lab and previous-epoch nonces and the opcert

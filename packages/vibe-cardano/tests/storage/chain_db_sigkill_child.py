@@ -23,8 +23,9 @@ ChainDB (the registry runs ``closeDB``) and prints ``done <tip hash hex>``.
 
 The chain file is a sequence of ``[4-byte big-endian length][disk block]``.
 The optional last argument sets ``volMaxBlocksPerFile`` (default Haskell's
-1000, VolatileDB/Impl.hs:179-189) and, with it, ``cdbsGcDelay`` 0 and
-``cdbsGcInterval`` 10 ms (defaults 60 s and 10 s, ChainDB/Impl/Args.hs:105-139),
+1000, ``defaultArgs``, VolatileDB/Impl.hs:179-189) and, with it, ``cdbsGcDelay``
+0 and ``cdbsGcInterval`` 10 ms (defaults 60 s and 10 s, ``defaultSpecificArgs``,
+ChainDB/Impl/Args.hs:105-139),
 so that the garbage collection removes the files whose blocks were copied to
 the ImmutableDB within the short chain, as the Haskell storage tests shorten
 them.
@@ -35,7 +36,7 @@ change of the selected chain to stderr in the node's line format, which
 
 Haskell: ``openChainDB`` (ouroboros-consensus-diffusion
 ``Ouroboros/Consensus/Node.hs:850-883``), ``addBlockAsync`` and
-``blockProcessed`` (Storage/ChainDB/API.hs:180-204, 590-591).
+``blockProcessed`` (Storage/ChainDB/API.hs:180-204, 556-573).
 """
 
 from __future__ import annotations

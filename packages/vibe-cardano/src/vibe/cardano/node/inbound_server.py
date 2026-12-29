@@ -698,7 +698,7 @@ async def run_n2c_server(
         top_level_config: The node's ``TopLevelConfig`` (``pInfoConfig``,
             ``NodeKernelArgs{cfg}``, NodeToClient.hs:132-148), which local
             state-query answers with. The node passes it with the ChainDB
-            (``mkNodeToClientApps nodeKernelArgs nodeKernel``, Node.hs:713-717);
+            (``mkNodeToClientApps nodeKernelArgs nodeKernel``, Node.hs:712-717);
             without either (a listener test) no state-query responder runs.
     """
     from vibe.cardano.network.handshake import server as hs_server

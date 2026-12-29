@@ -13,10 +13,10 @@ and Handlers/TopLevel.hs, cited as ``Run.hs`` and ``TopLevel.hs``)::
           check_db_marker -> with_lock_db -> run_with_checked_db
           body(last_shutdown_was_clean, continue_with_clean_chain_db):
             with_registry() as registry                    Node.hs:483 withRegistry
-              _open_node(config, registry, clean)          Node.hs:507-545
-                split_gen x 4 of a fresh Random            Node.hs:661-664, :1101 newStdGen
-                new_has_been_caught_up()                   Node.hs:514
-                sanity_check_snapshot_policy_args          Node.hs:526-529
+              _open_node(config, registry, clean)          ``runWith`` Node.hs:481-545
+                split_gen x 4 of a fresh Random            Node.hs:481, :661-664, :1101 newStdGen
+                new_has_been_caught_up()                   Node.hs:481, :514
+                sanity_check_snapshot_policy_args          Node.hs:481, :526-529
                 open_chain_db(registry, ...,               Node.hs:531-545 openChainDB
                   customise = delay_snapshots_once_caught_up(hbc)
                               . maybe_validate_all(clean))  Node.hs:516-522, :896-907
@@ -266,13 +266,13 @@ def _run_serve_thread(
     clients (``diffusion-local``), each a linked task of the node's registry
     (``fork_linked_task``, ``NodeThreads.fork_linked_task``): a server that
     fails ends the node, as Haskell's diffusion runs the remote and the local
-    thread under ``Async.race`` in the node's main thread
-    (ouroboros-network ``Ouroboros/Network/Diffusion.hs:268-275``, labels
+    thread under ``Async.race`` in the node's main thread (``runM``,
+    ouroboros-network ``Ouroboros/Network/Diffusion.hs:164, :268-275``, labels
     ``diffusion-local`` :337 and ``diffusion-remote`` :428). Without
     ``fork_linked_task`` they are plain tasks.
 
     Local state-query gets the node's ``TopLevelConfig`` and the ChainDB
-    (``mkNodeToClientApps nodeKernelArgs nodeKernel``, Node.hs:713-717).
+    (``mkNodeToClientApps nodeKernelArgs nodeKernel``, Node.hs:712-717).
 
     On shutdown the servers are cancelled and awaited, each awaiting its
     connection handlers and their mini-protocol tasks; anything still
@@ -598,16 +598,18 @@ def _run_threads_until_exception(
     (``closeDB`` among them, after the threads). All this happens before the
     first exception reaches ``run_with_checked_db``, so vibe writes the clean
     marker only after the close; Haskell writes it first and closes the
-    ChainDB when ``withRegistry`` ends (Node.hs:483, 547). The first
-    exception goes into ``first_box`` for the shell's guard (:func:`run_with`).
+    ChainDB when ``withRegistry`` ends in ``runWith`` (Node.hs:481-483, :547).
+    The first exception goes into ``first_box`` for the shell's guard
+    (:func:`run_with`).
 
     A thread that fails while it stops cannot replace the first exception.
     For the node threads :class:`NodeThreads` logs it. For the ChainDB's
     threads, forked on the registry directly, the shell keeps the first
     exception here and in :func:`run_with` and logs the other one. In Haskell
     the threads are cancelled at this point and the link ignores their
-    ``AsyncCancelled`` (``linkToRegistry``, resource-registry
-    ``Control/ResourceRegistry.hs`` ``forkLinkedThread``/``linkTo``); a copy or
+    ``AsyncCancelled`` (``linkToRegistry``, resource-registry ^>=0.4
+    ``Control.ResourceRegistry``, not vendored, ``Control/ResourceRegistry.hs``
+    ``forkLinkedThread``/``linkTo``); a copy or
     GC that raised something else after the ``SIGTERM`` would be thrown to the
     main thread once ``closeRegistry``'s mask ends. vibe keeps the first
     exception instead, the same rule as for the node threads and for signals.
@@ -716,21 +718,23 @@ def _open_node(
     In Haskell's order (Node.hs:507-545):
 
     * the random generators: ``rng`` (default ``random.Random()`` from OS
-      entropy, ``newStdGen``, Node.hs:1101) split four times, in
-      ``runWith``'s ``where`` order (Node.hs:661-664): the GSM's anti
-      thundering herd, peer selection, keep-alive, the N2N apps, and the
-      rest is ``snapshotDelayRng``. Only the last has a user yet: the
-      ChainDB's snapshot runner. The N2N apps make their own
+      entropy, ``newStdGen`` in ``stdLowLevelRunNodeArgsIO``, Node.hs:1080,
+      :1101) split four times, in ``runWith``'s ``where`` order (Node.hs:481,
+      :661-664): the GSM's anti thundering herd, peer selection, keep-alive,
+      the N2N apps, and the rest is ``snapshotDelayRng``. Only the last has a
+      user yet: the ChainDB's snapshot runner. The N2N apps make their own
       (``n2n_apps.py``), peer selection and the GSM are not ported;
-    * ``hasBeenCaughtUp <- GSM.newHasBeenCaughtUp`` (Node.hs:514);
-    * ``sanityCheckSnapshotPolicyArgs`` of the configured policy
-      (Node.hs:526-529): each issue is traced (logged); the node goes on, as
-      Haskell's does;
-    * ``openChainDB registry cfg initLedger`` (Node.hs:531-545) with
-      ``stdMkChainDbHasFS`` of the database path for both file systems
-      (Node.hs:1035-1040), ``updateChainDbDefaults`` of the node's tracer,
-      query batch size and snapshot policy (Node.hs:1111, :1154-1164), ``CardanoStorageConfig`` of
-      the protocol parameters and ``customiseArgs =
+    * ``hasBeenCaughtUp <- GSM.newHasBeenCaughtUp`` (GSM.hs:590-591; ``runWith``,
+      Node.hs:481, :514);
+    * ``sanityCheckSnapshotPolicyArgs`` (Snapshots.hs:875-876) of the configured
+      policy, in ``runWith`` (Node.hs:481, :526-529): each issue is traced
+      (logged); the node goes on, as Haskell's does;
+    * ``openChainDB registry cfg initLedger`` (Node.hs:850-883, called at
+      :531-545) with ``stdMkChainDbHasFS`` of the database path for both file
+      systems (Node.hs:1035-1040), ``updateChainDbDefaults`` of the node's
+      tracer, query batch size and snapshot policy (Node.hs:1154-1164, used at
+      :1111), ``CardanoStorageConfig`` of the protocol parameters and
+      ``customiseArgs =
       delaySnapshotsOnceCaughtUp hasBeenCaughtUp . maybeValidateAll``
       (Node.hs:516-522, :896-907; no LoE, no ``llrnCustomiseChainDbArgs``).
 
@@ -740,7 +744,7 @@ def _open_node(
 
     The returned function records the kernel's initial GSM state
     (``PreSyncing``: no GSM is ported, see :mod:`vibe.cardano.node.gsm`), as
-    ``initNodeKernel`` does first (NodeKernel.hs:486-495), then starts the
+    ``initNodeKernel`` does first (NodeKernel.hs:229, :486-495), then starts the
     node's threads with ``start_threads`` (default
     :func:`_start_node_threads`; tests pass a stub).
     """

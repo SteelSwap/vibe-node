@@ -62,14 +62,14 @@ class _InterimTickedLedgerState:
 
     ``tip_point`` is ``bcPrevPoint``, the tip of the ledger state the forker at
     ``bcPrevPoint`` gives (``withReadOnlyForkerAtPoint chainDB (SpecificPoint
-    bcPrevPoint)``, NodeKernel/Forge.hs:89-100), which ``forgeShelleyBlock``
+    bcPrevPoint)`` in ``forge``, NodeKernel/Forge.hs:61-100), which ``forgeShelleyBlock``
     reads for the header's ``prevHash`` (Shelley/Ledger/Forge.hs:81-86).
     ``era`` is the era of that ledger state: Haskell forges in the era of the
     state ticked to the slot (``hardForkForgeBlock``,
     HardFork/Combinator/Forging.hs:313-326); the two differ only across an era
     boundary, which the forecast does not cross yet (plan module 3.18), so the
     loop never gets this far there. The full ticked ledger state
-    (``getTickedLedgerState``, Forge.hs:415-438) is M7.8.15's.
+    (``getTickedLedgerState``, NodeKernel/Forge.hs:415-426) is M7.8.15's.
     """
 
     tip_point: Any

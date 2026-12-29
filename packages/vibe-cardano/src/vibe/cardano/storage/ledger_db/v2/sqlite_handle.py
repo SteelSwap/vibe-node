@@ -18,8 +18,9 @@ MemPack value bytes (``None``: deleted). Where LSM duplicates its table per
 handle (``duplicateLSMTable``), ``duplicate`` shares the pin and the tuple,
 and ``duplicate_with_diffs`` shares them and adds one layer, so *k* states
 cost one store version plus *k* layers. Values are written as LSM writes
-them, ``toTxOutBytes`` with the state after the block (``forgetLedgerTables
-st1``, LSM.hs:298-302), and read as LSM reads them, ``fromTxOutBytes`` in
+them, ``toTxOutBytes`` (LSM.hs:141-144) with the state after the block
+(``forgetLedgerTables st1`` in the ``where`` of ``implDuplicateWithDiffs``,
+LSM.hs:262-302), and read as LSM reads them, ``fromTxOutBytes`` in
 the reading state's era: like LSM, no ``upgradeTables`` runs (the read-era
 decode is the upgrade).
 
@@ -178,7 +179,8 @@ class SqliteHandle[L]:
     def close(self) -> None:
         """Close the handle and release its reference to the pin; a second close is traced as :class:`HandleAlreadyClosed`.
 
-        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LSM.closeLSMTable`` via ``close`` (LSM.hs:227).
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LSM.closeLSMTable`` (LSM.hs:195-197),
+        which ``newLSMLedgerTablesHandle`` installs as ``close`` (LSM.hs:214-227).
         """
         res = self._res
         with ordered(LockLevel.L3_LEAF, res._lock):
@@ -313,7 +315,9 @@ class SqliteHandle[L]:
     def tables_size(self) -> int:
         """Entries in this handle's tables, fixed when the handle was made.
 
-        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LSM.newLSMLedgerTablesHandle`` ``tablesSize`` (LSM.hs:236).
+        Haskell: the ``tablesSize`` field (V2/LedgerSeq.hs:135) that
+        ``Ouroboros.Consensus.Storage.LedgerDB.V2.LSM.newLSMLedgerTablesHandle``
+        sets (LSM.hs:214-236).
         """
         with ordered(LockLevel.L3_LEAF, self._res._lock):
             if self._closed:

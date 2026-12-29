@@ -47,7 +47,8 @@ def cardano_check_integrity(
 
     Haskell has one predicate, ``nodeCheckIntegrity (configStorage cfg)``,
     which ``openChainDB`` passes as both ``immCheckIntegrity`` and
-    ``volCheckIntegrity`` (Node.hs:869-879; ChainDB/Impl/Args.hs:206-217),
+    ``volCheckIntegrity`` (Consensus/Node.hs:869-879; ``completeChainDbArgs``,
+    ChainDB/Impl/Args.hs:196-219),
     on the store's own decoded block. The stores this adapter serves
     (:class:`CardanoVolatileCodec`, the ImmutableDB's ``CardanoImmutableCodec``)
     decode only the envelope and the header (:class:`CardanoDiskBlock`), so
@@ -66,7 +67,7 @@ def cardano_check_integrity(
       (``decodeShelleyBlock``, Shelley/Ledger/Block.hs:320-327) and
       ``mkShelleyBlock``. A block the strict decoder refuses answers
       ``False``: Haskell's ``decodeDisk`` would already have failed inside the
-      parser (``withStreamIncrementalOffsets``, Util/CBOR.hs:298-300), which
+      parser (``withStreamIncrementalOffsets``'s ``go``, Util/CBOR.hs:277-300), which
       truncates at the same offset with ``BlockReadErr`` / ``ChunkErrRead``;
       the lenient adapter passes the block and the open truncates there with
       ``BlockCorruptedErr`` / ``ChunkErrCorrupt`` (gap entry,

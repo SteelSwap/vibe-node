@@ -69,8 +69,9 @@ DEVNET_TIP_BLOCK_NO = 108
 
 @pytest.mark.golden
 def test_the_nodes_chain_db_at_the_immutable_tip(tmp_path: Path) -> None:
-    """``Empty (Anchor 1812 h 108)``: slots up to 1812 are immutable (Forge.hs:216-220),
-    a later one builds block 109 on the tip, and the forged header says so.
+    """``Empty (Anchor 1812 h 108)``: slots up to 1812 are immutable
+    (``mkCurrentBlockContext``, Forge.hs:212-220, the branch at 216-220), a later one
+    builds block 109 on the tip, and the forged header says so.
     """
 
     def body(_config: Any, chain_db: Any) -> Any:
@@ -125,10 +126,11 @@ def _header_bodies(run: LoopRun) -> list[list[Any]]:
 
 
 def test_loop_tip_in_the_forge_slot_forges_a_sibling() -> None:
-    """EQ branch (Forge.hs:251-261): the tip's own block number on the tip's
-    predecessor, where a child (``blockNo + 1`` in its parent's slot) would be
-    rejected by Haskell's envelope check. The ledger state is the forker's at
-    that predecessor (``SpecificPoint bcPrevPoint``, Forge.hs:89-93), not the tip's.
+    """EQ branch of ``mkCurrentBlockContext`` (Forge.hs:212-261, the branch at 251-261):
+    the tip's own block number on the tip's predecessor, where a child (``blockNo + 1``
+    in its parent's slot) would be rejected by Haskell's envelope check. The ledger
+    state is the forker's at that predecessor (``SpecificPoint bcPrevPoint`` in
+    ``forge``, Forge.hs:72-93), not the tip's.
     """
     run = run_loop(_make_pool_keys(), lag=0)
     assert run.forged

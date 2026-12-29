@@ -2,9 +2,9 @@
 
 Haskell: ``Ouroboros.Consensus.Node.GSM`` (GSM.hs:576-605, ouroboros-consensus
 88ae3dbc), ``delaySnapshotsOnceCaughtUp`` (Node.hs:896-907) and the generator
-split of ``runWith`` (Node.hs:661-664). The ChainDB side (a snapshot runner
-blocked in the ``retry`` is stopped by ``closeDB``) is in
-``test_chain_db_open.py``.
+split of ``runWith`` (Consensus/Node.hs:481; its ``where``, lines 661-664). The
+ChainDB side (a snapshot runner blocked in the ``retry`` is stopped by
+``closeDB``) is in ``test_chain_db_open.py``.
 """
 
 from __future__ import annotations
@@ -94,7 +94,10 @@ def test_await_retries_until_known() -> None:
 
 
 def test_the_delay_answers_at_once_after_the_boots_record() -> None:
-    """The boot records ``PreSyncing`` (NodeKernel.hs:486-495): no delay, and no block."""
+    """The boot (``initInternalState``, NodeKernel.hs:473-495) records ``PreSyncing``.
+
+    No delay, and no block.
+    """
     hbc = new_has_been_caught_up()
     delay = delay_of(hbc)
     _record(hbc, GsmState.PRE_SYNCING)

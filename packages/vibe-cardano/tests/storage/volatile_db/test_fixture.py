@@ -294,7 +294,7 @@ def test_maybe_validate_all_picks_the_volatile_validation_policy(
     ``False`` for it (the ledger oracle's ``fixture/k/bad_sig`` cases).
 
     * After a clean stop (the default ``volValidationPolicy =
-      NoValidation``, VolatileDB/Impl.hs:188) ``parseBlockFile`` does not
+      NoValidation``, VolatileDB/Impl.hs:171, :188) ``parseBlockFile`` does not
       call the check (Parser.hs:96-107): the file and all 774 blocks are kept.
     * After an unclean stop (``ensureValidateAll``, ChainDB/Impl/Args.hs:
       162-175, ``ValidateAll``) the parse stops at block 386 with

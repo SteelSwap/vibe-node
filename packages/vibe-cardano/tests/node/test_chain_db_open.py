@@ -21,7 +21,7 @@ none). The checks are Haskell's:
   boundary;
 * the LedgerDB tip's ``encodeHeaderState`` (HeaderValidation.hs:728-739) is
   db-analyser's at slot 1812, byte for byte;
-* ``openDBInternal``'s open traces come in Haskell's order (Impl.hs:165-231),
+* ``openDBInternal``'s open traces come in Haskell's order (Impl.hs:141, :165-231),
   the ImmutableDB tip is chain.json's, and ``initialChainSelection`` over an
   empty VolatileDB leaves ``cdbChain`` empty at the ImmutableDB tip;
 * the per-database events reach the ChainDB tracer wrapped in their
@@ -316,7 +316,7 @@ def _bg_threads() -> list[str]:
 def test_open_chain_db_launches_the_background_threads_and_closes(
     pinfo_and_storage: tuple[ProtocolInfo, cdo.NodeStorageConfig],
 ) -> None:
-    """``openChainDB`` is ``openDBInternal args True`` (Node.hs:850-883, Impl.hs:141-148).
+    """``openChainDB`` is ``openDBInternal args True`` (Consensus/Node.hs:850-883, Impl.hs:141-148).
 
     The entry point the 6.9d boot calls: the background threads run, the
     returned arguments are what ``customiseArgs`` returned, and ``closeDB``
@@ -366,8 +366,9 @@ def test_open_chain_db_without_a_snapshot_delay_rng_is_refused_before_opening(
     """``cdbsSnapshotDelayRNG = noDefault`` (Args.hs:137): no ChainDB without the RNG.
 
     Haskell's ``Incomplete`` arguments do not type-check as complete ones
-    until the RNG is given (``Node.hs:661-664`` passes the node's split
-    ``StdGen``). vibe's argument record defaults it to ``None``, so
+    until the RNG is given (``runWith``, Consensus/Node.hs:481, passes
+    ``openChainDB`` the ``snapshotDelayRng`` its ``where`` splits off the node's
+    ``StdGen`` at line 664). vibe's argument record defaults it to ``None``, so
     ``open_chain_db`` refuses it before anything is opened or forked,
     rather than the snapshot runner failing at its first delayed request.
     """
@@ -422,7 +423,7 @@ def test_maybe_validate_all_after_an_unclean_shutdown_validates_every_chunk(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """``maybeValidateAll`` (Node.hs:516-522): unclean, both stores validate everything.
+    """``maybeValidateAll`` (Consensus/Node.hs:516-522): unclean, both stores validate everything.
 
     Every chunk Haskell wrote passes ``ValidateAllChunks``: the open keeps all
     109 blocks, and the files come out byte for byte as Haskell wrote them.
@@ -480,7 +481,10 @@ def test_the_read_only_view_refuses_the_validate_all_rewrite(
 
 
 def test_update_chain_db_defaults_follows_node_hs() -> None:
-    """``updateChainDbDefaults`` (Node.hs:1154-1164): the override validates all; the tracer wraps."""
+    """``updateChainDbDefaults`` (Consensus/Node.hs:1154-1164).
+
+    The override validates all; the tracer wraps.
+    """
     trace: list[Any] = []
     plain = cdo.update_chain_db_defaults(default_args(), tracer=trace.append)
     assert "validation_policy" not in plain.imm_overrides
@@ -505,7 +509,7 @@ def test_update_chain_db_defaults_follows_node_hs() -> None:
 
 
 def test_std_mk_chain_db_has_fs_mounts_each_relative_path(tmp_path: Path) -> None:
-    """``rootPath </> relPath`` (Node.hs:1035-1040)."""
+    """``stdMkChainDbHasFS``: ``rootPath </> relPath`` (Consensus/Node.hs:1035-1040)."""
     mk = cdo.std_mk_chain_db_has_fs(tmp_path)
     for rel in ("immutable", "volatile", "ledger", "gsm"):
         (tmp_path / rel).mkdir()
@@ -551,11 +555,12 @@ def test_the_integrity_check_is_verify_block_integrity_per_era(
 def test_the_integrity_check_passes_the_preprod_byron_blocks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Byron dispatches to Byron's ``verifyBlockIntegrity . getByronBlockConfig``
-    (Byron/Node.hs:333) with the Byron entry ``cardano_storage_config`` builds from
-    the preprod genesis: all 46 Haskell-written preprod Byron blocks (the genesis
-    EBB first) pass; a bumped signature byte of a main block fails (cardano-node
-    11.2.4's own verdicts on the same blocks: ``test_byron_node_integrity.py``).
+    """Byron dispatches to Byron's ``nodeCheckIntegrity``, which is
+    ``verifyBlockIntegrity . getByronBlockConfig`` (Byron/Node.hs:333), with the Byron
+    entry ``cardano_storage_config`` builds from the preprod genesis: all 46
+    Haskell-written preprod Byron blocks (the genesis EBB first) pass; a bumped
+    signature byte of a main block fails (cardano-node 11.2.4's own verdicts on the
+    same blocks: ``test_byron_node_integrity.py``).
     Before M7.6.9d the ChainDB's check raised ``ByronBlockNotSupported`` here.
     """
     from vibe.cardano.consensus.byron import serialisation as bs
@@ -971,12 +976,12 @@ def test_close_db_stops_a_snapshot_runner_waiting_for_the_gsm(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """``delaySnapshotsOnceCaughtUp`` before the kernel records a GSM state (Node.hs:896-907).
+    """``delaySnapshotsOnceCaughtUp`` (Consensus/Node.hs:896-907) before a GSM state is recorded.
 
     ``cdbsDelaySnapshots`` is ``atomically (awaitHasBeenCaughtUp hbc)``, which
     ``retry``s while nothing is recorded (GSM.hs:603-605): the snapshot runner
     takes the first request and waits there, writing nothing. ``closeDB``
-    still stops it (``cdbKillBgThreads`` cancels the runner, Impl.hs:327-360;
+    still stops it (``cdbKillBgThreads`` cancels the runner, ChainDB/Impl.hs:430-449;
     an STM ``retry`` is interruptible), and every background thread ends.
     """
     from vibe.cardano.node.gsm import new_has_been_caught_up

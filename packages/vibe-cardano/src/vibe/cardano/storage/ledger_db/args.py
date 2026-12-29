@@ -79,7 +79,8 @@ def query_batch_size_from_config(raw: Any) -> QueryBatchSize:
 
     Haskell: ``parseLedgerDbConfig``,
     ``(fmap RequestedQueryBatchSize <$> o .:? "QueryBatchSize") .!= DefaultQueryBatchSize``
-    (vendor/cardano-node/cardano-node/src/Cardano/Node/Configuration/POM.hs:542).
+    (vendor/cardano-node/cardano-node/src/Cardano/Node/Configuration/POM.hs:491-542,
+    the parse at line 542).
     """
     if raw == "DefaultQueryBatchSize":
         return DefaultQueryBatchSize()

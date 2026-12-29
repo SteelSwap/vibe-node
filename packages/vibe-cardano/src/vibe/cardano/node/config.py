@@ -145,13 +145,14 @@ class NodeConfig:
             means none (no metrics endpoint).
         snapshot_policy_args: the LedgerDB's ``SnapshotPolicyArgs`` from the
             configuration file's ``LedgerDB`` section (``srnSnapshotPolicyArgs``
-            of ``ncLedgerDbConfig``, Node.hs:1154-1164); ``None`` keeps the
+            of ``ncLedgerDbConfig``, Consensus/Node.hs:390); ``None`` keeps the
             LedgerDB's default (``defaultSnapshotPolicyArgs``).
         query_batch_size: the LedgerDB's ``QueryBatchSize`` from the same
-            section (``srnQueryBatchSize``, cardano-node Run.hs:528, :592-596;
-            ``updateQueryBatchSize`` in ``updateChainDbDefaults``,
-            Node.hs:1154-1164); ``None`` keeps the default
-            (``DefaultQueryBatchSize``).
+            section (``srnQueryBatchSize``, Consensus/Node.hs:391, which
+            cardano-node's ``handleSimpleNode`` sets from ``ncLedgerDbConfig``,
+            Cardano/Node/Run.hs:322-596, at line 528; ``updateChainDbDefaults``,
+            Consensus/Node.hs:1154-1164, applies it with ``updateQueryBatchSize``);
+            ``None`` keeps the default (``DefaultQueryBatchSize``).
         ledger_db_backend: vibe-only, the LedgerDB V2 table backend:
             ``"in-memory"`` (the default; Haskell's ``V2InMemory``,
             ``selectorToArgs``, cardano-node Configuration/LedgerDB.hs:80-81)
