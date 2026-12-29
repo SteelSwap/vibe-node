@@ -5465,11 +5465,17 @@ Evidence:
     app/DBAnalyser/Parsers.hs:193-200), 1,211 Conway blocks across the epoch 1038 to 1039
     boundary at slot 89,769,600, 908 transactions in 621 blocks, 543 blocks with Plutus
     scripts (`vectors/block/preview-replay`, digests only: the blocks' slots, hashes and
-    transaction counts, and the SHA-256 of every input file). That freeze is
+    transaction counts, and the SHA-256 of every input file). The first freeze was
     e5's: the oracle replays A to B with `tickThenApply` and digests its state at 51
     blocks (every 25th, the epoch-1039 block at slot 89,769,600, the first and the last),
     and its end state equals db-analyser's B on all 11 control fields (tip, the six
-    digests, NES, epoch, and the state file). e5's `digests` op encodes the whole
+    digests, NES, epoch, and the state file). *Re-frozen in M7.0.11c (2026-12-28)* with
+    the pinned amd64 e7 image on the devnet host (`preview_replay_devnet.sh`:
+    `replay_vectors --ext-digest --nes-every 25`, then `--check`): Haskell's
+    `ExtLedgerState` digest after every one of the 1,211 blocks (`apply_block`'s
+    `ext_digest`, equal to `digests`' on the 51 scheduled blocks), the whole
+    `NewEpochState` digest at 49 blocks, and the same control, now with the end NES; it
+    reproduces e5's freeze on every digest that one had. The freeze took 110 minutes. e5's `digests` op encodes the whole
     2.8-million-entry UTxO, measured at about 20 s and 6 GB a call (2.8 GB resident after
     `load_snapshot`), so the freeze runs with `--rts "-c -M5g"`, about 6 GB of container
     memory to itself and about 52 minutes; it digests every 25th block rather than every
@@ -5483,6 +5489,10 @@ Haskell's, and at the end vibe's `state` and `tables` files are db-analyser's B 
 (more than the card's 1,000) end in exactly the state `db-analyser --store-ledger` wrote,
 and `tick_then_apply`, which runs every Plutus script, ends there too. A scratch run that
 digested vibe's state after every block found the two modes equal at every block.
+Against the M7.0.11c e7 re-freeze the same test compares more (2026-12-28): vibe's
+`ExtLedgerState` digest equals Haskell's after every one of the 1,211 blocks, and its
+whole `NewEpochState` (the UTxO included) equals Haskell's at all 49 NES-digested blocks,
+in both modes.
 
 The acceptance evidence was reviewed by mutation: 29 one-line mutants of the key sets,
 the glue's stow and unstow, the diff plumbing (`diff`, `_block_diffs`, the sink's
@@ -5545,12 +5555,10 @@ boundary (both above). The devnet hard-fork chain adds the PV 10 to 11 boundary
 (M7.4.23, "The devnet hard fork"): there the Haskell side is db-analyser's snapshots,
 not the oracle.
 
-Held off: Haskell digests after *every* preview block
-(the e5 `digests` op encodes the whole UTxO; `digests_ext` and `apply_block` `ext_digest`
-from the e7 image hash only the `ExtLedgerState`, m7.0.11c, and the preview freeze with
-them waits for a preview re-run); a preview
-`NewEpochState` digest (a preview `nes_cbor` is over a gigabyte of hex; the oracle client
-reads it buffered since m7.0.11c, and the freeze waits for a preview re-run); a mempool vector with a Plutus
+*Done in M7.0.11c:* Haskell's `ExtLedgerState` after *every* preview block and a preview
+`NewEpochState` digest at every 25th block (the e7 re-freeze above); vibe's replay gives
+both in `tick_then_apply` and in `tick_then_reapply` (`test_preview_replay.py`, gated on
+the preview inputs; 14 minutes for both modes). Held off: a mempool vector with a Plutus
 transaction that has a validity interval (the path the system-start fix also repairs);
 a block that Haskell rejects because an `IsValid = False` transaction's scripts pass
 (`PassedUnexpectedly` through BBODY: every frozen block's `IsValid = False` transactions
