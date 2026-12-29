@@ -1,0 +1,26 @@
+{
+  "what": "the 11.2.4 chain M7.4.13's epoch-boundary cases start from: the devnet's conway profile genesis and configuration files (env/), the chain's block slots and checkpoints (chain.json) and the db-analyser snapshots before three consecutive epoch boundaries (snapshot/)",
+  "generator": "infra/devnet/scripts/epoch_boundary_chain.py, run with docker run --network none in the devnet-init image (its docstring's command)",
+  "image_id": "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1",
+  "image": "vibe-devnet-init:11.2.4, a pinned build (infra/devnet/README.md, Pinned vibe-devnet-init builds)",
+  "image_id_source": "the capture ran on 2026-12-24 at 06:23:35Z with the tag vibe-devnet-init:11.2.4; one minute before it, docker image inspect of that tag on the same Docker daemon gave this ID, the tag's last tag time there is 2026-12-22T00:27:42Z (before the run) and it still names this ID, so no other image held the tag in between; the genesis systemStart (2026-12-24T06:23:52Z) is that run's",
+  "oracle_cases": "../meta.json records the ledger oracle's answers on these snapshots (the chain-e* cases)",
+  "provenance": "M7.4.13c (EVID-4): the capture record the evidence gate asked for; meta.json covers the oracle's case files only",
+  "covers": [
+    "chain.json",
+    "env/alonzo-genesis.json",
+    "env/byron-genesis.json",
+    "env/configuration.yaml",
+    "env/conway-genesis.json",
+    "env/shelley-genesis.json",
+    "snapshot/1348_db-analyser/meta",
+    "snapshot/1348_db-analyser/state",
+    "snapshot/1348_db-analyser/tables",
+    "snapshot/1898_db-analyser/meta",
+    "snapshot/1898_db-analyser/state",
+    "snapshot/1898_db-analyser/tables",
+    "snapshot/873_db-analyser/meta",
+    "snapshot/873_db-analyser/state",
+    "snapshot/873_db-analyser/tables"
+  ]
+}

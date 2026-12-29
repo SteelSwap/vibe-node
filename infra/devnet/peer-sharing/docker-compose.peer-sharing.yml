@@ -1,0 +1,73 @@
+# The M7.7.5 peer-sharing check (NET-16, LIVE-5): a compose override for
+# infra/devnet/docker-compose.yml (plus, in a battery, its pinned alias
+# override). Only infra/devnet/scripts/peer_sharing_capture.sh uses it; it
+# appends this file to COMPOSE_FILE and sets PS_DIR, an absolute directory of
+# the step's logs holding the files scripts/peer_sharing_devnet.py writes:
+#
+#   configuration.yaml      the environment's, with PeerSharing: true and the
+#                           genesis files named by /env paths
+#   vibe-topology.json      node3's local roots as IP literals
+#   psrelay-topology.json   vibe-relay's IP literal, no ledger peers
+#
+# Both nodes need PeerSharing: true: the handshake agrees PeerSharingEnabled
+# only if both sides offer it (acceptableVersion, `local <> remote`), and
+# cardano-testnet writes PeerSharing: false (Testnet/Defaults.hs:353).
+# Nothing here publishes a port, fixes a subnet or names a container.
+
+services:
+  # The base file's keyless vibe-relay (same image, volume, environment and
+  # `run` flags, no key flag), recreated with the generated configuration and
+  # topology. The alias vibe-node, the name the Haskell nodes' topologies give
+  # pool 3, is kept, so they still dial it.
+  vibe-relay:
+    networks:
+      default:
+        aliases: [vibe-node]
+    volumes:
+      - ${PS_DIR:?set by peer_sharing_capture.sh}:/ps:ro
+    command:
+      - run
+      - --config
+      - /ps/configuration.yaml
+      - --topology
+      - /ps/vibe-topology.json
+      - --database-path
+      - /data/db
+      - --socket-path
+      - /data/node.socket
+      - --host-addr
+      - 0.0.0.0
+      - --port
+      - "3001"
+
+  # A keyless Haskell 11.2.4 relay with PeerSharing: true: the base file's
+  # Haskell `run` flags minus every key flag, its own volume, one local root
+  # (vibe-relay). It is a relay only: no flag names a key (the env volume
+  # it reads its genesis files from holds pools-keys/, as for vibe-relay).
+  haskell-psrelay:
+    profiles: [psrelay]
+    image: ${HASKELL_IMAGE:-vibe-node/haskell-oracle:11.2.4}
+    restart: "no"
+    stop_grace_period: 30s
+    volumes:
+      - env:/env:ro
+      - psrelay:/data
+      - ${PS_DIR:?set by peer_sharing_capture.sh}:/ps:ro
+    command:
+      - cardano-node
+      - run
+      - --config
+      - /ps/configuration.yaml
+      - --topology
+      - /ps/psrelay-topology.json
+      - --database-path
+      - /data/db
+      - --socket-path
+      - /data/node.socket
+      - --host-addr
+      - 0.0.0.0
+      - --port
+      - "3001"
+
+volumes:
+  psrelay:

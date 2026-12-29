@@ -1,0 +1,17 @@
+# The relay-alias override of infra/devnet/scripts/n2n_both_ways.sh (M7.7.4b,
+# M7.7.4e): vibe-relay answers as vibe-node on the devnet network, the name the
+# Haskell nodes' topologies give pool 3 (scripts/init_env.py), so the Haskell
+# nodes dial it as well as it dialling them. vibe-cli runs cardano-cli against
+# vibe-relay's N2C socket. A battery pins this file after docker-compose.yml.
+services:
+  vibe-relay:
+    networks:
+      default:
+        aliases: [vibe-node]
+  vibe-cli:
+    profiles: [vibe-cli]
+    image: vibe-devnet-init:11.2.4
+    restart: "no"
+    volumes:
+      - relay:/vibe:ro
+    entrypoint: ["cardano-cli"]

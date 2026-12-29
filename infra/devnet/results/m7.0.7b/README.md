@@ -116,9 +116,10 @@ The one `NOT ok` line, `short-fork/control`, is the round-visibility of
 slot battles that settle within a second, which a 1 s round cannot catch by
 design ("Rounds see heads"); each one is listed in `forks` (all 24 are two
 headers in one slot). The VNODE-643 card's acceptance says "a short fork (two
-blocks at one height) ... reported as divergence": whether a slot battle
-listed in `forks` but seen by no round meets it is Elder's ruling, still
-open. The mutant test (Files, below) shows that one a round does see is reported as
+blocks at one height) ... reported as divergence": Elder ruled on
+2026-12-28 that a slot battle listed in `forks` but seen by no round meets
+it (the M7.0.7 close-out; the gap, that no deeper-fork scenario was run, is
+in `docs/specs/gap-analysis.md`, "the tip monitor's short fork"). The mutant test (Files, below) shows that one a round does see is reported as
 `same_slot` divergence and passes the control. Note too that the control's
 `ok` judges only the Haskell pair: vibe's criterion-7 score is its own class
 (`vibe` in acceptance.json), 7,199/7,199 here. The `cli` and

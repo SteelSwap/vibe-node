@@ -1,0 +1,13 @@
+module = "m7.0.11e"
+vnode = "VNODE-560"
+state = "merged"
+closes = []
+summary = "EVID-4 for the two devnet-init captures of the block and chain-selection differentials, which no record named: block_chain.py's ImmutableDB, env/, snapshots and chain.json (vectors/block/devnet-conway-chain/, M7.0.11a) and fork_chains.py's env/ and forks.json (vectors/chaindb/devnet-conway-forks/, M7.0.11 part b). Both were in fact produced by a pinned image, so the records only lacked the tie: devnet-conway-chain/chain.meta.json and devnet-conway-forks/capture.meta.json name every file and the pinned vibe-devnet-init:11.2.4 build sha256:e68ae13f... Both captures ran with that tag on one Docker daemon (2026-12-25 and 2026-12-26); seven minutes before the first a docker images listing showed the tag at this ID, the tag's last tag time (2026-12-22T00:27:42Z) predates both and it still names the same ID, the committed files equal the runs' outputs byte for byte, and each genesis systemStart is its run's. foreign-body.cbor is a preview block's body that verdicts.meta.json already traces. No data changed; both conformance.toml entries are gone and the gate passes."
+
+[[evidence]]
+label = "Capture record of the db-synthesizer chain (vectors/block/devnet-conway-chain/chain.meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/block/devnet-conway-chain/chain.meta.json"
+
+[[evidence]]
+label = "Capture record of the forked ChainDBs' environment (vectors/chaindb/devnet-conway-forks/capture.meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/chaindb/devnet-conway-forks/capture.meta.json"
