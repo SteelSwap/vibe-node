@@ -14,12 +14,18 @@ module holds what a node needs to *forge* a block in those eras:
   :func:`forge_tpraos_fields` (``forgeTPraosFields``), which the TPraos
   ``mkHeader`` of :mod:`vibe.cardano.forge.block` calls;
 * ``TPraosCannotForge`` and :func:`tpraos_check_can_forge`
-  (``tpraosCheckCanForge``).
+  (``tpraosCheckCanForge``);
+* the leader check :func:`tpraos_check_is_leader` (``checkIsLeader``) over a
+  ``Ticked TPraosState`` (:class:`TickedTPraosState`): the overlay schedule
+  (:mod:`vibe.cardano.protocol.tpraos.overlay`) first, then, in a Praos slot,
+  :func:`meets_leader_threshold` on the certified leader value.
 
-The rest of the ``ConsensusProtocol (TPraos c)`` instance (``checkIsLeader``
-with the overlay schedule, ``tickChainDepState``, ``updateChainDepState``,
-``reupdateChainDepState``) is TPraos validation, plan module 3.18
-(M7.3.18, DEFER-LOW). The protocol state ``TPraosState`` is
+The rest of the ``ConsensusProtocol (TPraos c)`` instance
+(``tickChainDepState``, which builds the ticked state from a
+``TPraosLedgerView`` forecast, ``updateChainDepState``,
+``reupdateChainDepState``) is TPraos validation, plan module 3.18 (M7.3.18,
+DEFER-LOW); until it lands the hard fork combinator does not call
+:func:`tpraos_check_is_leader` (its TPraos ``tick`` raises). The protocol state ``TPraosState`` is
 :mod:`vibe.cardano.consensus.protocol.tpraos_state`'s (plan module 3.15).
 
 Haskell sources (11.2.4 pins, ouroboros-consensus 88ae3dbc):
@@ -29,13 +35,17 @@ ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/TPraos.hs:
 ``forgeTPraosFields`` (T:132-160), ``TPraosParams`` (T:172-206),
 ``mkTPraosParams`` (T:208-231), ``TPraosIsLeader`` (T:233-240),
 ``TPraosConfig`` (T:245-252), ``protoMaxMajorPV`` (T:256-257),
-``TPraosCannotForge`` (T:461-482), ``tpraosCheckCanForge`` (T:484-509).
+``TPraosCannotForge`` (T:461-482), ``tpraosCheckCanForge`` (T:484-509),
+``Ticked TPraosState`` (T:298-301), ``checkIsLeader`` (T:318-370),
+``meetsLeaderThreshold`` (T:432-453); ``firstSlotOfEpochOfSlot`` is
+ouroboros-consensus-protocol Ouroboros/Consensus/Protocol/Ledger/Util.hs:45-51.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.consensus.blockchain_time import SystemStart
@@ -43,12 +53,14 @@ from vibe.cardano.consensus.protocol.abstract import SecurityParam
 from vibe.cardano.consensus.protocol.praos_common import MaxMajorProtVer, PraosCanBeLeader
 from vibe.cardano.crypto.vrf import CertifiedVRF, hash_vrf_vkey
 from vibe.cardano.ledger.core.base_types import ActiveSlotCoeff, Nonce
-from vibe.cardano.ledger.core.keys import VKey
+from vibe.cardano.ledger.core.keys import VKey, hash_key
 
 if TYPE_CHECKING:
     from vibe.cardano.consensus.hardfork.history.epoch_info import EpochInfo
     from vibe.cardano.consensus.protocol.hotkey import HotKey, KESInfo
+    from vibe.cardano.consensus.protocol.tpraos_state import ChainDepState
     from vibe.cardano.protocol.praos.header import OCert
+    from vibe.cardano.protocol.tpraos.api import TPraosLedgerView
 
 __all__ = [
     "TPraosCannotForge",
@@ -59,11 +71,16 @@ __all__ = [
     "TPraosIsLeader",
     "TPraosParams",
     "TPraosToSign",
+    "TickedTPraosState",
+    "UnknownGenesisKeyInOverlaySchedule",
+    "first_slot_of_epoch_of_slot",
     "forge_tpraos_fields",
     "forging_vrf_hash",
+    "meets_leader_threshold",
     "mk_tpraos_params",
     "proto_max_major_pv",
     "tpraos_check_can_forge",
+    "tpraos_check_is_leader",
 ]
 
 
@@ -343,5 +360,139 @@ def tpraos_check_can_forge(
     if gen_vrf_hash is not None and bytes(gen_vrf_hash) != bytes(forging_vrf_hash):
         return TPraosCannotForgeWrongVRF(
             gen_vrf_hash=bytes(gen_vrf_hash), forging_vrf_hash=bytes(forging_vrf_hash)
+        )
+    return None
+
+
+# ---------------------------------------------------------------------------
+# checkIsLeader (T:298-370, T:432-453)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class TickedTPraosState:
+    """The TPraos chain-dependent state ticked to a slot, with the ledger view of that slot.
+
+    Haskell: ``data instance Ticked TPraosState = TickedChainDepState
+    {tickedTPraosStateChainDepState, tickedTPraosStateLedgerView}`` (T:298-301).
+    ``tickChainDepState`` builds it (M7.3.18).
+
+    Attributes:
+        ticked_tpraos_state_chain_dep_state: The ledger's ``ChainDepState``
+            (:class:`vibe.cardano.consensus.protocol.tpraos_state.ChainDepState`).
+        ticked_tpraos_state_ledger_view: The ``TPraosLedgerView``
+            (:class:`vibe.cardano.protocol.tpraos.api.TPraosLedgerView`).
+    """
+
+    ticked_tpraos_state_chain_dep_state: ChainDepState
+    ticked_tpraos_state_ledger_view: TPraosLedgerView
+
+
+def first_slot_of_epoch_of_slot(ei: EpochInfo, slot: int) -> int:
+    """``epochInfoFirst ei =<< epochInfoEpoch ei slot``.
+
+    Haskell: ``firstSlotOfEpochOfSlot`` (Protocol/Ledger/Util.hs:45-51), over
+    ``History.toPureEpochInfo``: a ``PastHorizonException`` propagates.
+    """
+    return ei.epoch_info_first(ei.epoch_info_epoch(slot))
+
+
+def meets_leader_threshold(
+    cfg: TPraosConfig, ledger_view: TPraosLedgerView, key_hash: bytes, cert_nat: CertifiedVRF
+) -> bool:
+    """``checkLeaderValue (certifiedOutput certNat) r (tpraosLeaderF tpraosParams)``.
+
+    ``r = maybe 0 individualPoolStake (Map.lookup keyHash poolDistr)``. Unlike
+    Praos's, the value checked is the certified VRF output itself (64 bytes,
+    ``certNatMax = 2^512``), not its ``"L"``-prefixed hash.
+
+    Haskell: ``meetsLeaderThreshold`` (T:432-453); ``checkLeaderValue`` is
+    cardano-protocol-tpraos BlockHeader.hs:341-352
+    (:func:`vibe.cardano.consensus.protocol.leader.check_leader_value`).
+    """
+    from vibe.cardano.consensus.protocol.leader import check_leader_value
+
+    entry = ledger_view.tplv_pool_distr.un_pool_distr.get(key_hash)
+    sigma = entry.individual_pool_stake if entry is not None else Fraction(0)
+    return check_leader_value(cert_nat.output, sigma, cfg.tpraos_params.tpraos_leader_f)
+
+
+class UnknownGenesisKeyInOverlaySchedule(RuntimeError):
+    """Haskell's ``error "unknown genesis key in overlay schedule"`` (T:350-351).
+
+    The overlay schedule named a genesis key that ``tplvGenDelegs`` does not
+    hold; the schedule is built from that very key set, so this cannot happen
+    on a consistent ledger view.
+    """
+
+
+def tpraos_check_is_leader(
+    cfg: TPraosConfig,
+    can_be_leader: PraosCanBeLeader,
+    slot: int,
+    ticked: TickedTPraosState,
+) -> TPraosIsLeader | None:
+    """``Just`` the leader proof if this node may forge in ``slot``, else ``Nothing`` (``None``).
+
+    With ``eta0 = ticknStateEpochNonce``, ``rho = evalCertified (mkSeed seedEta
+    slot eta0)`` and ``y = evalCertified (mkSeed seedL slot eta0)`` under the
+    credentials' VRF key, ``lookupInOverlaySchedule firstSlot gkeys d f slot``
+    (``firstSlot = firstSlotOfEpochOfSlot``, ``gkeys`` the genesis keys of
+    ``tplvGenDelegs``, ``d = tplvD``, ``f = tpraosLeaderF``) decides:
+
+    * ``Nothing`` (a Praos slot): ``TPraosIsLeader rho y Nothing`` iff
+      :func:`meets_leader_threshold` holds for ``hashKey coldVK`` and ``y``;
+    * ``Just NonActiveSlot``: nobody forges;
+    * ``Just (ActiveSlot gk)``: if ``gk``'s delegate is ``hashKey coldVK``,
+      ``TPraosIsLeader rho y (Just genDlgVRFHash)`` (the leader value is not
+      checked); another delegate: ``Nothing``; ``gk`` missing from the map:
+      Haskell's ``error``.
+
+    Both VRF proofs are evaluated before the case, as Haskell's lazy ``rho``
+    and ``y`` are only forced by a ``Just`` result; evaluating them eagerly
+    changes no answer (``evalCertified`` is pure).
+
+    Haskell: ``checkIsLeader`` of ``instance ConsensusProtocol (TPraos c)`` (T:318-370).
+
+    Raises:
+        UnknownGenesisKeyInOverlaySchedule: Haskell's ``error`` (T:350-351).
+        PastHorizonException: from the epoch info (``toPureEpochInfo``).
+    """
+    from vibe.cardano.consensus.protocol.leader import _eval_certified
+    from vibe.cardano.protocol.tpraos.header import SEED_ETA, SEED_L, mk_seed
+    from vibe.cardano.protocol.tpraos.overlay import NonActiveSlot, lookup_in_overlay_schedule
+
+    chain_state = ticked.ticked_tpraos_state_chain_dep_state
+    lv = ticked.ticked_tpraos_state_ledger_view
+    # Map.keysSet / Map.lookup over the key hashes' bytes (Haskell's Ord on Hash).
+    dlg_map = {bytes(k): v for k, v in lv.tplv_gen_delegs.gen_delegs.items()}
+    first_slot = first_slot_of_epoch_of_slot(cfg.tpraos_epoch_info, slot)
+    eta0 = chain_state.cs_tickn.tickn_state_epoch_nonce
+    vkh_cold = bytes(hash_key(can_be_leader.praos_can_be_leader_cold_ver_key))
+    sk_vrf = can_be_leader.praos_can_be_leader_sign_key_vrf
+    rho = _eval_certified(mk_seed(SEED_ETA, slot, eta0), sk_vrf)
+    y = _eval_certified(mk_seed(SEED_L, slot, eta0), sk_vrf)
+
+    overlay = lookup_in_overlay_schedule(
+        first_slot, dlg_map.keys(), lv.tplv_d, cfg.tpraos_params.tpraos_leader_f, slot
+    )
+    if overlay is None:
+        if meets_leader_threshold(cfg, lv, vkh_cold, y):
+            return TPraosIsLeader(
+                tpraos_is_leader_eta=rho,
+                tpraos_is_leader_proof=y,
+                tpraos_is_leader_gen_vrf_hash=None,
+            )
+        return None
+    if isinstance(overlay, NonActiveSlot):
+        return None
+    pair = dlg_map.get(overlay.genesis_key_hash)
+    if pair is None:
+        raise UnknownGenesisKeyInOverlaySchedule("unknown genesis key in overlay schedule")
+    if bytes(pair.key_hash) == vkh_cold:
+        return TPraosIsLeader(
+            tpraos_is_leader_eta=rho,
+            tpraos_is_leader_proof=y,
+            tpraos_is_leader_gen_vrf_hash=bytes(pair.vrf_hash),
         )
     return None

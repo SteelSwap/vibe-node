@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -451,3 +452,94 @@ def test_forging_vrf_hash_is_the_hash_of_the_derived_vrf_key() -> None:
     vk, sk = _example_vrf()
     cbl = PraosCanBeLeader(VKey(b"\x00" * 32), sk, PraosCredentialsUnsound(None, None))  # type: ignore[arg-type]
     assert forging_vrf_hash(cbl) == hash_vrf_vkey(vk) == _blake2b_256(vk)
+
+
+# ---------------------------------------------------------------------------
+# checkIsLeader -> forgeShelleyBlock (TPraos.hs:318-370, Forge.hs:41-86)
+# ---------------------------------------------------------------------------
+
+
+@needs_golden
+@pytest.mark.parametrize(("name", "era"), TPRAOS)
+def test_a_check_is_leader_proof_forges_a_header_whose_certificates_verify(
+    name: str, era: CardanoEra
+) -> None:
+    """The ``TPraosIsLeader`` of ``checkIsLeader`` goes into the forged header as is.
+
+    ``checkIsLeader`` (f = 1, d = 0, so a Praos slot that leads) evaluates
+    ``rho`` on ``mkSeed seedEta slot eta0`` and ``y`` on ``mkSeed seedL slot
+    eta0``; ``forgeTPraosFields`` copies them into ``bheaderEta`` and
+    ``bheaderL`` (TPraos.hs:150-151), and ``bheaderVrfVK`` is the derived VRF
+    key: so the two certificates verify against those seeds under the header's
+    own VRF key, the check the OVERLAY rule's ``praosVrfChecks`` makes
+    (Overlay.hs:193-217), and ``tpraosCheckCanForge`` passes.
+    """
+    from vibe.cardano.consensus.blockchain_time import slot_length_from_sec
+    from vibe.cardano.consensus.hardfork.history.epoch_info import fixed_epoch_info
+    from vibe.cardano.consensus.protocol.tpraos import TickedTPraosState, tpraos_check_is_leader
+    from vibe.cardano.consensus.protocol.tpraos_state import ChainDepState, PrtclState, TicknState
+    from vibe.cardano.crypto.vrf import verify_certified
+    from vibe.cardano.ledger.core.base_types import (
+        Nonce,
+        PositiveUnitInterval,
+        mk_active_slot_coeff,
+    )
+    from vibe.cardano.ledger.core.keys import GenDelegs
+    from vibe.cardano.ledger.core.state.pool_distr import PoolDistr
+    from vibe.cardano.protocol.tpraos.api import TPraosLedgerView
+    from vibe.cardano.protocol.tpraos.header import SEED_ETA, SEED_L, mk_seed
+
+    golden = _golden(name).block_header
+    hot_key, can_be_leader = _example_hot_key_and_leader(golden.body.ocert)
+    f_one = PositiveUnitInterval.bound_rational(1)
+    assert f_one is not None
+    cfg = _tpraos_cfg(_synth_genesis(), ProtVer(11, 6))
+    params = dataclasses.replace(
+        cfg.protocol.tpraos_params, tpraos_leader_f=mk_active_slot_coeff(f_one)
+    )
+    tpraos_cfg = TPraosConfig(params, fixed_epoch_info(100, slot_length_from_sec(1)))
+    cfg = dataclasses.replace(cfg, protocol=tpraos_cfg)
+    eta0 = Nonce(b"\x3c" * 32)
+    ticked = TickedTPraosState(
+        ChainDepState(
+            PrtclState({}, NEUTRAL_NONCE, NEUTRAL_NONCE),
+            TicknState(eta0, NEUTRAL_NONCE),
+            NEUTRAL_NONCE,
+        ),
+        TPraosLedgerView(
+            tplv_d=Fraction(0),  # type: ignore[arg-type]
+            tplv_extra_entropy=NEUTRAL_NONCE,
+            tplv_pool_distr=PoolDistr({}, 1),  # type: ignore[arg-type]
+            tplv_gen_delegs=GenDelegs({}),
+            tplv_chain_checks=None,  # type: ignore[arg-type]
+        ),
+    )
+    slot = 9
+    is_leader = tpraos_check_is_leader(tpraos_cfg, can_be_leader, slot, ticked)
+    assert is_leader is not None
+    kes = KESInfo(kes_start_period=0, kes_end_period=62, kes_evolution=0)
+    assert (
+        tpraos_check_can_forge(tpraos_cfg, forging_vrf_hash(can_be_leader), slot, is_leader, kes)
+        is None
+    )
+    args = ForgeBlockArgs(
+        fb_config=cfg,
+        fb_current_block_no=3,
+        fb_current_slot_no=slot,
+        fb_current_ticked_ledger_state=_ticked(ShelleyTip(8, 2, _mk_dummy_hash(2))),
+        fb_txs=(),
+        fb_is_leader=is_leader,
+    )
+    forged = forge_shelley_block(hot_key, can_be_leader, args, era=era)
+    _era, blk = _ledger_block(disk_block_bytes(era, forged))
+    hb = blk.block_header.body
+    vrf_vk, _sk = _example_vrf()
+    assert hb.vrf_vk == vrf_vk and hb.slot_no == slot
+    assert (hb.eta, hb.leader) == (
+        is_leader.tpraos_is_leader_eta,
+        is_leader.tpraos_is_leader_proof,
+    )
+    assert verify_certified(hb.vrf_vk, mk_seed(SEED_ETA, slot, eta0), hb.eta)
+    assert verify_certified(hb.vrf_vk, mk_seed(SEED_L, slot, eta0), hb.leader)
+    # The certificates are not interchangeable (seedEta /= seedL).
+    assert not verify_certified(hb.vrf_vk, mk_seed(SEED_L, slot, eta0), hb.eta)
