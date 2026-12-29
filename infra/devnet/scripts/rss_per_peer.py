@@ -21,7 +21,12 @@ the thread names from ``/proc/<pid>/task/<tid>/comm``: CPython 3.14 gives each
 ``threading.Thread`` its name as the OS thread name, cut to 15 bytes, so the
 app threads read ``ChainSyncClient``, ``BlockFetchClien`` and
 ``KeepAliveClient``, the connection threads ``Connection ...`` and the
-outbound connector ``vibe-receive``.
+outbound connector ``vibe-receive``. It also counts the established TCP
+connections of the process's network namespace by remote address, from
+``/proc/<pid>/net/tcp`` and ``/proc/<pid>/net/tcp6`` (state ``01``,
+TCP_ESTABLISHED), both directions: the thread names show only vibe's outbound
+connections, and a Haskell node may also dial vibe-relay (the relay-alias
+override makes it answer as ``vibe-node``, a root of both Haskell nodes).
 
 Commands (each exits 0 ok or pass, 1 fail, 2 void or bad input):
 
@@ -31,12 +36,18 @@ Commands (each exits 0 ok or pass, 1 fail, 2 void or bad input):
   topology.
 * ``sample``: one phase. Polls every ``--interval`` seconds until the phase
   settles, then takes ``--samples`` measurement samples; appends every row
-  to ``--out`` (JSONL). Prints the reason; exit 0 measured, 1 the node
-  process went away (fail), 2 the phase never settled (void).
+  to ``--out`` (JSONL). ``--peer NAME=ADDRS`` (repeated) names each Haskell
+  node and its container addresses, ``--absent NAME`` a peer the phase must
+  have no connection to; both go into the phase record for the judge. Prints
+  the reason; exit 0 measured, 1 the node process went away (fail), 2 the
+  phase never settled or bad input (void).
 * ``judge``: the verdict over every phase of ``--samples``; writes
   ``--out`` (the step's detail) and prints ``verdict<TAB>reason``.
 * ``amend``: rewrites the step's ``summary.json`` when the driver could not
   restore vibe-relay or stopped before its verdict.
+* ``mark``: sets ``--key`` in ``--marks`` (the step's ``marks.json``) to the
+  current time, RFC3339 UTC with milliseconds like the runner's
+  ``STEP_START``, so later steps can start their log windows after it.
 
 Settled: at least ``--settle-min`` seconds since the phase began, and the last
 ``--window`` samples all read, one pid, one thread count, a VmRSS range of at
@@ -45,8 +56,13 @@ most ``--settle-rss-kib``, and (when the thread names are readable) as many
 
 The verdict (:func:`judge`):
 
-* void: a phase did not settle, or the RSS delta and its noise straddle the
-  limit (inconclusive).
+* void: a phase did not settle; a phase's TCP connections are unreadable, it
+  has a connection to a peer it must not reach (``--absent``) or a sample with
+  none to a peer it must reach; a peer count was measured only once, so its
+  restart-to-restart noise is unknown; the RSS delta is below minus its noise
+  (one peer costs more than two beyond the noise: the measurement is not
+  consistent); or the RSS delta and its noise straddle the limit
+  (inconclusive).
 * fail: a phase with readable names runs other than 3 app threads and one
   ``Connection`` thread per upstream peer; the per-peer thread delta is
   outside 4 +- 1; or the per-peer RSS delta minus its noise is above the
@@ -67,17 +83,27 @@ chains never do, at most the minimum high watermark 2 * 3 * 64 KiB = 384 KiB
 ``blockfetch_decision.py`` ``MIN_LOW_WATER_MARK``), plus one pymalloc arena,
 1 MiB, the step by which a CPython process's heap grows (3 arenas *
 1048576 bytes/arena in ``sys._debugmallocstats()`` on CPython 3.14, our
-measurement). The noise is the larger of the two-peer phases' difference
-(the restart-to-restart repeatability of the same topology, measured by
-bracketing the one-peer phase) and the largest half-range of a phase's
-samples.
+measurement). The driver measures both peer counts twice, alternating (two,
+one, two, one), so the noise is the larger of the restart-to-restart
+difference of the same topology (the largest between two phases with the same
+peer count, for either count) and the largest half-range of a phase's
+samples. One measurement per count cannot show its own restart noise: a
+one-peer restart that happens to read high would pull the delta toward zero
+and pass a real per-peer cost over the limit.
+
+This is a per-peer check on the thread model, not the memory gate: the gate
+(average RSS at or under the Haskell node's) is ``memsoak.sh``'s separate
+measurement.
 """
 
 from __future__ import annotations
 
 import argparse
 import copy
+import datetime
+import ipaddress
 import json
+import re
 import statistics
 import subprocess
 import sys
@@ -112,6 +138,9 @@ THREAD_KINDS: tuple[tuple[str, str], ...] = (
     ("receive", "vibe-receive"),
 )
 APP_KINDS = ("chain_sync", "block_fetch", "keep_alive")
+
+#: ``st`` of an established socket in ``/proc/<pid>/net/tcp`` (TCP_ESTABLISHED).
+TCP_ESTABLISHED = "01"
 
 #: Consecutive read errors after the first good read that mean the process is gone.
 STOPPED_AFTER_ERRORS = 3
@@ -197,10 +226,58 @@ def read_threads(proc_root: Path, pid: int) -> tuple[int, dict[str, int]]:
     return len(tids), dict(sorted(kinds.items()))
 
 
+def _proc_net_addr(hex_addr: str) -> str:
+    """The address of a ``/proc/net/tcp{,6}`` ``ADDR:PORT`` field, as text.
+
+    The kernel prints each 32-bit word of the address in host byte order
+    (``%08X``), so a little-endian host reverses the bytes of every word.
+    IPv4-mapped IPv6 addresses read as their IPv4 address.
+    """
+    raw = bytes.fromhex(hex_addr.split(":", 1)[0])
+    if sys.byteorder == "little":
+        raw = b"".join(raw[i : i + 4][::-1] for i in range(0, len(raw), 4))
+    addr = ipaddress.ip_address(raw)
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return str(addr)
+
+
+def read_tcp(proc_root: Path, pid: int) -> dict[str, int]:
+    """Established TCP connections of ``pid``'s network namespace, by remote address.
+
+    Reads ``/proc/<pid>/net/tcp`` and ``tcp6``; raises ``OSError`` only when
+    neither is readable (a host without IPv6 has no ``tcp6``).
+    """
+    counts: Counter[str] = Counter()
+    read_any = False
+    for name in ("tcp", "tcp6"):
+        try:
+            lines = (proc_root / str(pid) / "net" / name).read_text().splitlines()
+        except OSError:
+            continue
+        read_any = True
+        for line in lines[1:]:
+            f = line.split()
+            if len(f) > 3 and f[3] == TCP_ESTABLISHED:
+                counts[_proc_net_addr(f[2])] += 1
+    if not read_any:
+        raise OSError(f"cannot read {proc_root}/{pid}/net/tcp or tcp6")
+    return dict(sorted(counts.items()))
+
+
+def parse_peer(spec: str) -> tuple[str, list[str]]:
+    """``NAME=ADDR[ ADDR...]`` (spaces or commas) as ``(name, addresses)``."""
+    name, sep, rest = spec.partition("=")
+    addrs = [str(ipaddress.ip_address(a)) for a in re.split(r"[\s,]+", rest) if a]
+    if not sep or not name or not addrs:
+        raise ValueError(f"--peer {spec!r}: want NAME=ADDR with at least one address")
+    return name, addrs
+
+
 def make_reader(
     container: str, proc_root: Path, cgroup_root: Path, docker: str
 ) -> Callable[[], dict[str, Any]]:
-    """One sample of vibe-relay's node process: ts, pid, VmRSS, threads and names."""
+    """One sample of vibe-relay's node process: ts, pid, VmRSS, threads, names, TCP."""
     from vibe.tools.oracle.memsampler import ContainerNode, ProcMemSampler
 
     node = ContainerNode("vibe-relay", "vibe", container, proc_root=proc_root, docker=docker)
@@ -210,7 +287,7 @@ def make_reader(
         pid = node.pid()
         row = sampler.read("vibe-relay", "vibe", pid)
         threads, named = read_threads(proc_root, pid)
-        return {
+        out = {
             "ts": row.ts,
             "pid": pid,
             "vmrss_kb": row.vmrss_kb,
@@ -219,6 +296,11 @@ def make_reader(
             "threads": threads,
             "named": named,
         }
+        try:
+            out["tcp"] = read_tcp(proc_root, pid)
+        except (OSError, ValueError) as exc:  # the judge voids a phase without it
+            out.update(tcp=None, tcp_error=str(exc))
+        return out
 
     return read
 
@@ -273,6 +355,8 @@ def run_phase(
     window: int,
     settle_rss_kib: int,
     samples: int,
+    peer_addrs: Mapping[str, Sequence[str]] | None = None,
+    absent: Sequence[str] = (),
     clock: Callable[[], float] = time.time,
     sleep: Callable[[float], None] = time.sleep,
 ) -> tuple[str, str]:
@@ -280,7 +364,8 @@ def run_phase(
 
     ``status`` is ``measured``, ``stopped`` (the node process went away or was
     replaced after the first good read: a fail) or ``never_settled`` (void).
-    Every row and the phase's end record go to ``emit``.
+    Every row and the phase's end record go to ``emit``; the end record carries
+    ``peer_addrs`` and ``absent`` for the judge's TCP check.
     """
     from_errors = (OSError, ValueError, RuntimeError, subprocess.SubprocessError)
     start = clock()
@@ -345,6 +430,8 @@ def run_phase(
             "status": status,
             "reason": reason,
             "settle_s": None if settled_at is None else round(settled_at - start, 1),
+            "peer_addrs": {k: list(v) for k, v in (peer_addrs or {}).items()},
+            "absent": list(absent),
         }
     )
     return status, reason
@@ -359,6 +446,48 @@ def _mode(values: Iterable[int]) -> int:
     return Counter(values).most_common(1)[0][0]
 
 
+def _tcp_to(row: Mapping[str, Any], addrs: Sequence[str]) -> int:
+    tcp = row.get("tcp") or {}
+    return sum(int(tcp.get(a, 0)) for a in addrs)
+
+
+def tcp_void(phase: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> str | None:
+    """Why a phase's TCP connections do not show its topology; ``None`` if they do.
+
+    Every measurement sample must have read the connections, have none to a
+    peer in ``absent`` and at least one to every other named peer, and the
+    peers it must reach must number the phase's ``peers``.
+    """
+    name = phase["phase"]
+    addrs: Mapping[str, Sequence[str]] = phase.get("peer_addrs") or {}
+    absent = list(phase.get("absent") or [])
+    if not addrs:
+        return f"phase {name}: no upstream peer addresses, its TCP connections cannot be checked"
+    unknown = [a for a in absent if a not in addrs]
+    if unknown:
+        return f"phase {name}: no address for the absent peer(s) {unknown}"
+    present = [p for p in addrs if p not in absent]
+    if len(present) != phase["peers"]:
+        return f"phase {name}: {len(present)} peers to reach ({present}), {phase['peers']} upstream peers"
+    m = [r for r in rows if r.get("measure")]
+    for r in m:
+        if r.get("tcp") is None:
+            return (
+                f"phase {name}: TCP connections unreadable ({r.get('tcp_error', 'no tcp field')})"
+            )
+    for peer in absent:
+        n = max(_tcp_to(r, addrs[peer]) for r in m)
+        if n:
+            return (
+                f"phase {name}: {n} established TCP connection(s) to {peer}"
+                f" {list(addrs[peer])}, which this phase must not reach"
+            )
+    for peer in present:
+        if min(_tcp_to(r, addrs[peer]) for r in m) == 0:
+            return f"phase {name}: a sample with no established TCP connection to {peer}"
+    return None
+
+
 def summarize_phase(phase: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """One phase's numbers from its measurement rows."""
     m = [r for r in rows if r.get("measure")]
@@ -369,9 +498,16 @@ def summarize_phase(phase: Mapping[str, Any], rows: Sequence[Mapping[str, Any]])
         "reason": phase.get("reason", ""),
         "settle_s": phase.get("settle_s"),
         "samples": len(m),
+        "absent": list(phase.get("absent") or []),
     }
     if not m:
         return out
+    addrs = phase.get("peer_addrs") or {}
+    out["tcp_to_peer"] = {
+        p: {"min": min(_tcp_to(r, a) for r in m), "max": max(_tcp_to(r, a) for r in m)}
+        for p, a in addrs.items()
+    }
+    out["tcp_void"] = tcp_void(phase, rows)
     rss = [r["vmrss_kb"] for r in m]
     named = [r.get("named") or {} for r in m]
     out.update(
@@ -426,6 +562,11 @@ def judge(
     lo = [s for s in summaries if s["peers"] == lo_n]
     hi = [s for s in summaries if s["peers"] == hi_n]
 
+    # the topology each phase reached, from its TCP connections
+    for s in summaries:
+        if s["tcp_void"]:
+            return done("void", s["tcp_void"])
+
     # threads
     failures = []
     readable = all(s["names_readable"] for s in summaries)
@@ -463,7 +604,7 @@ def judge(
         default=0.0,
     )
     spread = max((s["vmrss_kib"]["max"] - s["vmrss_kib"]["min"]) / 2 for s in summaries)
-    bracketed = len(hi) > 1 or len(lo) > 1
+    repeated = len(hi) > 1 and len(lo) > 1
     noise = max(drift, spread)
     lower, upper = delta - noise, delta + noise
     detail["rss"] = {
@@ -471,7 +612,8 @@ def judge(
         f"{lo_n}_peer_kib": round(mean(lo), 1),
         "delta_kib_per_peer": round(delta, 1),
         "ratio_to_harness": round(delta / HARNESS_RSS_KIB_PER_PEER, 2),
-        "drift_kib": round(drift, 1) if bracketed else None,
+        "repeated": repeated,
+        "drift_kib": round(drift, 1) if repeated else None,
         "spread_kib": round(spread, 1),
         "noise_kib": round(noise, 1),
         "lower_kib": round(lower, 1),
@@ -481,10 +623,22 @@ def judge(
         f"{delta:.0f} +- {noise:.0f} KiB per upstream peer (limit {rss_limit_kib:.0f} KiB,"
         f" harness {HARNESS_RSS_KIB_PER_PEER} KiB)"
     )
-    if lower > rss_limit_kib:
+    if repeated and lower > rss_limit_kib:
         failures.append(f"RSS {rss_text} is over the limit")
     if failures:
         return done("fail", "; ".join(failures))
+    if not repeated:
+        return done(
+            "void",
+            f"each peer count needs two phases to measure its restart-to-restart noise"
+            f" ({len(hi)} at {hi_n} peers, {len(lo)} at {lo_n}): RSS {rss_text}",
+        )
+    if upper < 0:
+        return done(
+            "void",
+            f"inconsistent: RSS {rss_text} is below minus its noise"
+            f" ({lo_n} peer(s) read above {hi_n} beyond the noise)",
+        )
     if upper > rss_limit_kib:
         return done("void", f"inconclusive: RSS {rss_text} straddles the limit")
     names = "" if readable else " (thread names unreadable: judged on totals)"
@@ -510,6 +664,22 @@ def amend(
         if doc.get("verdict") == "pass":
             reason = f"{reason} (the measurement passed: {doc.get('reason', '')})"
         doc.update(verdict="void", reason=reason)
+    return doc
+
+
+def now_rfc3339(now: datetime.datetime | None = None) -> str:
+    """UTC with milliseconds and ``Z``, the runner's ``STEP_START`` format."""
+    # timezone.utc, not datetime.UTC (3.11): the host python3 may be 3.10
+    now = now or datetime.datetime.now(datetime.timezone.utc)  # noqa: UP017
+    return now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def set_mark(marks: Path, key: str, value: str | None = None) -> dict[str, Any]:
+    """``marks`` (the step's ``marks.json``) with ``key`` set to now (or ``value``)."""
+    doc = _load_json(marks)
+    doc = dict(doc) if isinstance(doc, dict) else {}
+    doc[key] = value or now_rfc3339()
+    marks.write_text(json.dumps(doc, sort_keys=True) + "\n")
     return doc
 
 
@@ -550,6 +720,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     s.add_argument("--proc-root", type=Path, default=Path("/proc"))
     s.add_argument("--cgroup-root", type=Path, default=Path("/sys/fs/cgroup"))
     s.add_argument("--docker", default="docker")
+    s.add_argument("--peer", action="append", default=[], metavar="NAME=ADDRS")
+    s.add_argument("--absent", action="append", default=[], metavar="NAME")
     j = sub.add_parser("judge")
     j.add_argument("--samples", type=Path, required=True)
     j.add_argument("--out", type=Path, required=True)
@@ -558,6 +730,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     a.add_argument("--summary", type=Path, required=True)
     a.add_argument("--reason", required=True)
     a.add_argument("--if-empty", action="store_true")
+    k = sub.add_parser("mark")
+    k.add_argument("--marks", type=Path, required=True)
+    k.add_argument("--key", required=True)
     args = p.parse_args(argv)
 
     if args.cmd == "one-peer":
@@ -582,7 +757,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(why)
             return 2
         return 0
+    if args.cmd == "mark":
+        set_mark(args.marks, args.key)
+        return 0
     if args.cmd == "sample":
+        try:
+            peer_addrs = dict(parse_peer(x) for x in args.peer)
+        except ValueError as exc:
+            print(exc)
+            return 2
+        missing = [a for a in args.absent if a not in peer_addrs]
+        if missing:
+            print(f"--absent {missing}: not among the --peer names {sorted(peer_addrs)}")
+            return 2
         read = make_reader(args.container, args.proc_root, args.cgroup_root, args.docker)
         with args.out.open("a") as fh:
 
@@ -601,6 +788,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 window=args.window,
                 settle_rss_kib=args.settle_rss_kib,
                 samples=args.samples,
+                peer_addrs=peer_addrs,
+                absent=args.absent,
             )
         print(reason)
         return {"measured": 0, "stopped": 1}.get(status, 2)
