@@ -130,16 +130,17 @@ them to Haskell's bytes; the stand-in structure round trip is kept as a second l
 Haskell's Proposals and GovActionReorderSpec properties are ported in `test_proposals.py`.
 
 **The store-held typed view (wave X, the held row; finding EPOCH-10).** The
-`NewEpochState` codec holds a Conway gov state in one of three forms: the typed
-`ConwayGovState`, one undecoded term (`UndecodedGovState`, the default) or, decoded into
-the state store, a `StoredPulserGovState` (the completed pulser's `psDRepState` in a
+`NewEpochState` codec holds a Conway gov state in one of two forms: the typed
+`ConwayGovState` (the default since M7.4.3b) or, decoded into the state store, a
+`StoredPulserGovState` (the completed pulser's `psDRepState` in a
 `pulsing_snapshot` group, the rest of the record as bytes around it).
 `StoredPulserGovState.typed()` (`governance.state.decode_conway_gov_state_around`) reads
 those bytes with the decoders `decode_conway_gov_state` uses, in Haskell's order
 (`decodeRecordNamedT "ConwayGovState" (const 7)`, `Governance.hs:350-358`; `RecD
 DRComplete`, `RecD PulsingSnapshot`, `DRepPulser.hs:164-170, 482-486`), and puts the
 store's map in `psDRepState`: nothing is copied out of the store.
-`typed_conway_gov_state` gives the typed record of any of the three forms. Every rule
+`typed_conway_gov_state` gives the typed record of either form, and of a third that
+only a caller builds (one undecoded term, `UndecodedGovState`). Every rule
 and query that took only the typed record now reads the store-loaded state through it:
 NEWEPOCH (and so EPOCH's `setFreshDRepPulsingState` and `fresh_drep_pulser`), TICKF,
 TICK's `solidifyNextEpochPParams`, RUPD's `startStep` (`prevPParamsEpochStateL`), the
@@ -156,9 +157,27 @@ kernel's forecast past the tip now equals Haskell's frozen view
 `solidifyNextEpochPParams`) read an undecoded term as Conway's, as the parameter
 accessors beside them already did; a pre-Conway undecoded gov state is not read there
 (gap entry "the HFC reads Conway's next-epoch parameters by projection, and has no
-pre-Conway `ShelleyGovState`" in `docs/specs/gaps/consensus.md`). The codec still keeps
-the gov state undecoded by default: typing it at load is a held row (the live path
-takes no new rejections before C2).
+pre-Conway `ShelleyGovState`" in `docs/specs/gaps/consensus.md`).
+
+**The gov state typed at load (M7.4.3b, VNODE-777).** The codec decodes a Conway gov
+state in place, on the file's decoder, as Haskell's `decShareCBOR` of `UTxOState` does
+(`utxosGovState <- decShareCBOR is`, Shelley `LedgerState/Types.hs:268-284`): without a
+store with `decode_conway_gov_state`, with one through `dec_gov_state_into_store`, which
+now decodes every field with the same typed decoders (the `RatifyState` with `RecD
+RatifyState`, Governance/Internal.hs:686-687) and keeps the store's layout. A malformed
+gov state is refused at load, at its file offset, with Haskell's text: each set tag of
+the 1349 devnet snapshot's gov state tagged 259 gives `DeserialiseFailure <tag offset +
+3> "Expecteg tag 258 but got tag 259"` from both restores
+(`test_sqlite_restore.py`; the text and offset are read from cborg's `allowTag`,
+cardano-ledger-binary `Decoding/Decoder.hs:1338-1345`, which fails once the 3-byte tag
+is consumed, not observed from an 11.2.4 oracle run on these mutants), and a seeded 1500-flip fuzz of the gov state gives both the
+same answer in every case. Good snapshots still re-encode byte for byte (the ten
+db-analyser snapshots, the 18 epoch-boundary states, the disk goldens). The vector
+tools that splice the gov state's fields (`vibe.tools.oracle.gov_state_edit`) write the
+same snapshots as before: 43 tool outputs are byte-identical to the pre-M7.4.3b tools'
+and 17 committed Haskell `pre.nes.cbor` gov states equal the edited ones. A pre-Conway
+gov state (Shelley to Babbage) is still one undecoded term, held to the pre-Conway
+`ShelleyGovState` hook ([milestones](../milestones.md#s0s4)).
 
 ## Protocol parameters (Conway)
 
@@ -277,8 +296,10 @@ becomes `TxOut_AddrHash28_AdaOnly[_DataHash32]`, anything else keeps its address
 Decoding validates exactly what the era's `unpackM` validates (unknown tags, `VarLen`
 overflow, short or leftover bytes, a native reference script that does not decode).
 
-The governance state is kept as one undecoded CBOR term until its owners land (m7.4.3,
-with m7.4.2's protocol parameters); re-encoding writes the bytes back. `nesRu` is typed
+A Conway governance state is decoded in place at load into m7.4.3's `ConwayGovState`
+(M7.4.3b, below) and re-encoded with its encoder; a pre-Conway one (Shelley to Babbage)
+is still kept as one undecoded CBOR term, written back as its bytes, until the
+pre-Conway `ShelleyGovState` hook lands. `nesRu` is typed
 (m7.4.15a, below). A CBOR-form `TxOut` inside `UTxOState` (snapshots
 written before MemPack) waits for m7.1.8's wire decoder (strict-xfail, finding CDB-16).
 
@@ -366,8 +387,11 @@ Five behaviours to know:
 * **The tables decoder is stricter than the state decoder.** Inside `UTxOState` a
   `TxIn` may be MemPack bytes or CBOR `[txid, ix]`; in the `tables` file only MemPack
   is accepted (`decodeMemPack`). A Byron tip has an empty map.
-* **The governance state stays undecoded by default.** `typed_gov=True` decodes the
-  Conway `ConwayGovState` into m7.4.3's types and writes it back with its encoder.
+* **A Conway governance state is typed at load (M7.4.3b).** `ledger_state_codec`
+  decodes it in place into m7.4.3's `ConwayGovState` and writes it back with its
+  encoder; a pre-Conway one stays one undecoded term until the `ShelleyGovState` hook.
+  `typed_gov=True` only matters for a store-held state (`StoredPulserGovState`, given
+  its typed view); for an in-memory Conway state it changes nothing.
   Credentials (m7.1.4), proposal procedures (m7.1.9, `decode_proposal_procedure`
   and `decode_gov_action`) and, since M7.4.23a, the pulser snapshot's `DRepState`
   values (the `_wire` leaf delegates to the voting state's port, DRep.hs:178-199)
@@ -376,10 +400,11 @@ Five behaviours to know:
   `GovAction`, which m7.1.9 now decodes, so the `queryProposals` and `queryRatifyState`
   goldens decode and re-encode byte for byte.
 
-Until module 3.14 replaces the `ExtLedgerState` strip, three positions accept any
-well-formed CBOR term where 11.2.4 checks the structure: the `WithOrigin AnnTip`, the
-`PerasState`, and (unless `typed_gov=True`) the governance state. A snapshot that is
-malformed in one of those places loads here and fails in Haskell. The codec is not on
+Until module 3.14 replaces the `ExtLedgerState` strip, two positions accept any
+well-formed CBOR term where 11.2.4 checks the structure: the `WithOrigin AnnTip` and the
+`PerasState`. A snapshot that is malformed in one of those places loads here and fails
+in Haskell. (The Conway governance state was a third until M7.4.3b typed it at load; a
+pre-Conway one is still undecoded, held to the `ShelleyGovState` hook.) The codec is not on
 the live path, and the gap is recorded in the
 [storage gaps](../../specs/gaps/storage.md). The AnnTip and PerasState cases are strict
 xfails owned by 3.14.
@@ -3973,8 +3998,8 @@ runs consensus's `ledgerViewForecastAt` under the HFC-completed Conway config
 (`complete_ledger_config` with the summary's `EpochInfo`) at every slot from 1500 to
 `maxFor - 1` (150 and 159 slots) and compares the view's `PoolDistr` with Haskell's pool by
 pool (the exact sigma, the stake, the VRF key hash, the total) and as bytes. It does so on
-two forms of the held state: the kernel's snapshot decode, whose gov state is undecoded,
-and a `StateStore` decode of the same `NewEpochState` (`StoredPulserGovState`); TICKF's
+two forms of the held state: the kernel's snapshot decode, whose gov state is typed at
+load (M7.4.3b; undecoded when this was written), and a `StateStore` decode of the same `NewEpochState` (`StoredPulserGovState`); TICKF's
 boundary branch reads both through M7.4.3's `typed_conway_gov_state`. The tip's `nesPd`
 is checked to differ from the answer. Two TICKF mutants fail it
 (`test_post_boundary_forecast_mutants_are_killed`): one keeps the tip's `nesPd`, the other
@@ -5354,8 +5379,9 @@ sequenceDiagram
 What each step does:
 
 - **Tick.** `SL.applyTickNoEvents` (TICK, m7.4.24) on the `NewEpochState`, whose gov
-  state is typed first (the snapshot loader keeps it as one undecoded term; Haskell's is
-  always a `ConwayGovState`). The tip is kept; `shelleyAfterVoting` resets to 0 when the
+  state is typed first when it is not already (the snapshot loader types a Conway one
+  at load since M7.4.3b; a store-held one gets its typed view; Haskell's is always a
+  `ConwayGovState`). The tip is kept; `shelleyAfterVoting` resets to 0 when the
   slot is in a later epoch than the tip (`isNewEpoch`); the ticked tables are
   `emptyLedgerTables`, because only blocks and era translations change the UTxO.
 - **Apply.** `applyHelper`: the values handed in (the block's keys, as the LedgerDB read

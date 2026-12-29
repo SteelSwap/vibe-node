@@ -2166,13 +2166,13 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Delta:** M7.3.15 ports the typed pre-Conway records: `ShelleyPParams` (Shelley, Allegra, Mary), `AlonzoPParams` and `BabbagePParams` with their update records, their CBOR codecs (`encodeListLen n` and the fields; the update as a tag-keyed map), and the three upgrade functions (`ledger.eras.{shelley,alonzo,babbage}.pparams`, Conway's in `ledger.eras.conway.translation`). There are two differences from Haskell:
 
 1. The genesis still holds its own `ShelleyGenesisPParams` record (`ledger.eras.shelley.genesis`, a contract module). `shelley_pparams_from_genesis` converts it field by field where Haskell has one type.
-2. The `NewEpochState` codec still keeps the gov state as one undecoded term (route (b) of 2026-12-23; m7.4.3 owns the typed hook). The era translations decode it with `decode_shelley_gov_state`, and the translated state holds a typed `ShelleyGovState`/`ConwayGovState`. The codec now also writes a typed gov state.
+2. The `NewEpochState` codec still keeps a pre-Conway gov state as one undecoded term (route (b) of 2026-12-23); a Conway one it decodes into `ConwayGovState` at load since M7.4.3b (option b of Elder's 2026-12-29 ruling left pre-Conway out, held to the pre-Conway `ShelleyGovState` hook). The era translations decode a pre-Conway one with `decode_shelley_gov_state`, and the translated state holds a typed `ShelleyGovState`/`ConwayGovState`. The codec also writes a typed gov state.
 
 The codec is byte-exact on the gov state of the five pre-Conway golden ledger states. Those goldens carry no proposed update, so the `PParamsUpdate` codec is checked only on the empty map.
 
 **Implications:** none for the values: the conversion is field for field and the codec round-trips Haskell's bytes. The genesis record and the undecoded term go when the genesis contract and the codec take the typed records.
 
-**Status:** kept until m7.4.3 (gov state codec) and a genesis-contract change (owned by the conformance harness session) adopt the records.
+**Status:** kept until the pre-Conway `ShelleyGovState` hook types the pre-Conway gov state in the codec (the Conway half is done in M7.4.3b) and a genesis-contract change (owned by the conformance harness session) adopts the records.
 
 **Discovered during:** M7.3.15 (VNODE-530)
 
@@ -2410,7 +2410,7 @@ The codec is byte-exact on the gov state of the five pre-Conway golden ledger st
 **Era:** Conway
 **Spec says:** nothing.
 **Haskell does:** the gov state is a lazy value in the ledger state's heap. Each mempool transaction reads the same `ConwayGovState`.
-**Delta:** a ticked state loaded through the `StateStore` holds its gov state as `StoredPulserGovState`, the pulser moved to store rows. A state read from a snapshot holds it as `UndecodedGovState`. M7.4.21's `mk_mempool_state` refused both. `vibe.cardano.ledger.api.mempool.typed_gov_state` (M7.8.9b) now reads either one through M7.4.3's `typed_conway_gov_state`: it decodes the raw bytes of an `UndecodedGovState` with `decode_conway_gov_state`, and views a `StoredPulserGovState` with `decode_conway_gov_state_around` (`stored.typed()`, its `psDRepState` stays the store's map). The Conway mempool instance keeps a one-entry identity cache, so one ticked state is decoded once, not once per transaction, and the states it returns hold the typed `ConwayGovState`.
+**Delta:** a ticked state loaded through the `StateStore` holds its gov state as `StoredPulserGovState`, the pulser moved to store rows. A state read from a snapshot held it as `UndecodedGovState` until M7.4.3b, which decodes it into `ConwayGovState` at load; an `UndecodedGovState` is now only one a caller builds. M7.4.21's `mk_mempool_state` refused both. `vibe.cardano.ledger.api.mempool.typed_gov_state` (M7.8.9b) now reads either one through M7.4.3's `typed_conway_gov_state`: it decodes the raw bytes of an `UndecodedGovState` with `decode_conway_gov_state`, and views a `StoredPulserGovState` with `decode_conway_gov_state_around` (`stored.typed()`, its `psDRepState` stays the store's map). The Conway mempool instance keeps a one-entry identity cache, so one ticked state is decoded once, not once per transaction, and the states it returns hold the typed `ConwayGovState`.
 **Implications:** the verdicts are the same: through the instance, a `StateStore`-backed corpus state gives the same stage, TxId and bytes as the in-memory one. The cost is one decode or view per ticked state.
 **Status:** implemented in M7.8.9b (VNODE-753), over M7.4.3's typed view since the merge of the M7.4 stack.
 **Discovered during:** M7.4.21 (the `mk_mempool_state` refusal), folded into M7.8.9b
