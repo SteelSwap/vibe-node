@@ -10,10 +10,11 @@ nobody keeps a copy.
 
 Haskell: ``Cardano.Ledger.BaseTypes``
 (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes.hs),
-plus ``mkShelleyGlobals`` and the stability-window helpers from
-``Cardano.Ledger.Shelley.{Genesis,StabilityWindow}``
-(vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Genesis.hs:768-791,
-StabilityWindow.hs:14-34).
+plus ``mkShelleyGlobals`` from ``Cardano.Ledger.Shelley.Genesis``
+(vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Genesis.hs:768-791)
+and the stability-window helpers ``computeStabilityWindow`` and
+``computeRandomnessStabilisationWindow`` from ``Cardano.Ledger.Shelley.StabilityWindow``
+(StabilityWindow.hs:14-34).
 
 Representation choices (Haskell → Python):
 
@@ -51,7 +52,13 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, Protocol, Self, TypeVar
 
-from vibe.cardano.binary.decoding import Decoder, Version, decode_full_decoder
+from vibe.cardano.binary.decoding import (
+    Decoder,
+    DecoderErrorCustom,
+    DecoderErrorSizeMismatch,
+    Version,
+    decode_full_decoder,
+)
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -249,10 +256,18 @@ def decode_prot_ver(d: Decoder, prot_ver_high: int) -> ProtVer:
     """
     max_major = prot_ver_high + 1
     if not MIN_VERSION <= max_major <= MAX_VERSION:
-        d.fail(f"Unsupported protocol version {max_major}")
+        # succVersion = mkVersion32 (v + 1) (Version.hs:111-123, 153-156).
+        d.fail(
+            f"Unsupported version value: {max_major}. Expected value in bounds: "
+            f"[{MIN_VERSION}, {MAX_VERSION}]"
+        )
     pv = ProtVer.decode(d)
     if pv.major > max_major:
-        d.fail(f"Protocol version {pv.major} exceeds the maximum expected version of {max_major}")
+        # ``show`` of a ``Version`` is ``Version n`` (derived Show, Version.hs:55-56).
+        d.fail(
+            f"Protocol version Version {pv.major} exceeds the maximum expected version of "
+            f"Version {max_major}"
+        )
     return pv
 
 
@@ -334,7 +349,7 @@ class BoundedRatio:
     def bound_rational(cls, r: Fraction | int) -> Self | None:
         """``boundRational``: ``Nothing`` (``None``) when out of bounds or too precise.
 
-        Haskell: fromRationalBoundedRatio / fromRatioBoundedRatio
+        Haskell: ``fromRationalBoundedRatio`` / ``fromRatioBoundedRatio``
         (BaseTypes.hs:349-381): first both numerator and denominator of the
         normalised rational must be within ``Word64``, then the value within
         ``[minBound, maxBound]``.
@@ -424,32 +439,40 @@ class BoundedRatio:
     def decode(cls, d: Decoder) -> Self:
         """``decCBOR`` of ``BoundedRatio b Word64`` (BaseTypes.hs:407-429).
 
-        Before v12 (``fromCBOR``, BaseTypes.hs:387-403): ``assertTag 30``, an
-        array (definite or indefinite) of ``decodeInteger``s that must hold
-        exactly two values, a non-zero denominator, ``n % d`` (normalised,
-        so ``[2, 4]`` is accepted as 1/2), then ``boundRational``
-        (Plain.hs:159-168, 180-188). From v12: ``decodeIntegralRational
-        @Word64`` (DecCBOR.hs:271-280), whose elements are ``Word64``s.
+        Before v12 (``fromCBOR``, BaseTypes.hs:387-403): ``decodeRationalWithTag``
+        (Plain.hs:159-168): ``assertTag 30``, which peeks the token and fails at
+        its start with "Expected tag" when it is not a tag (Plain.hs:180-189);
+        an array (definite or indefinite) of ``decodeInteger``s, all read before
+        the count is checked, that must hold exactly two values
+        (``DecoderErrorSizeMismatch "Rational" 2 n``); a non-zero denominator;
+        ``n % d`` (normalised, so ``[2, 4]`` is accepted as 1/2). From v12:
+        ``decodeIntegralRational @Word64`` (DecCBOR.hs:271-280), the same with
+        ``Word64`` elements (``decodeList``). Then ``boundRational``, whose
+        ``Nothing`` is ``DecoderErrorCustom "BoundedRatio" (show r)``, ``r`` the
+        normalised rational (``3 % 2``, a negative numerator parenthesised).
         """
-        if d.decode_tag() != 30:
-            d.fail("Expected tag 30")
-        length = d.decode_list_len_or_indef()
-        values: list[int] = []
-        decode_elem = d.decode_word64 if d.version >= 12 else d.decode_integer
-        if length is None:
-            while not d.decode_break_or():
-                values.append(decode_elem())
+        from vibe.cardano.binary.decoder import assert_tag, decode_collection_with_len
+
+        if d.version < 12:
+            # fromPlainDecoder Plain.decodeRationalWithTag: the same steps as
+            # Decoder.hs:514-526's decodeRationalWithTag.
+            from vibe.cardano.binary.decoder import decode_rational_with_tag
+
+            r = decode_rational_with_tag(d)
         else:
-            for _ in range(length):
-                values.append(decode_elem())
-        if len(values) != 2:
-            d.fail(f"Rational: size mismatch, expected 2, got {len(values)}")
-        num, den = values
-        if den == 0:
-            d.fail("Denominator cannot be zero")
-        bounded = cls.bound_rational(Fraction(num, den))
+            assert_tag(d, 30)
+            count, values = decode_collection_with_len(
+                d, lambda d: d.decode_list_len_or_indef(), lambda d: d.decode_word64()
+            )
+            if count != 2:
+                raise DecoderErrorSizeMismatch("Rational", 2, count)
+            num, den = values
+            if den == 0:
+                d.fail("Denominator cannot be zero")
+            r = Fraction(num, den)
+        bounded = cls.bound_rational(r)
         if bounded is None:
-            d.fail(f"BoundedRatio: {num} % {den} out of bounds")
+            raise DecoderErrorCustom("BoundedRatio", _aeson().show_rational(r))
         return bounded
 
     def to_json(self) -> object:
@@ -591,8 +614,9 @@ class Nonce:
 
         Both version branches are ``decodeRecordSum``: list (definite or
         indefinite), ``decodeWord`` constructor tag, fields, then the size
-        check. The hash is ``decodeBytes`` checked to 32 bytes
-        (``packByteString``, DecCBOR.hs:555-561).
+        check. The hash is ``decodeBytes`` checked to 32 bytes (``packByteString``
+        in ``instance DecCBOR (PackedBytes n)``, then ``DecCBOR (Hash h a)``,
+        DecCBOR.hs:555-561).
         """
         from vibe.cardano.binary.decoder import decode_record_sum
 
@@ -660,7 +684,7 @@ class Url:
     def text_to_url(cls, n: int, t: str) -> Self:
         """``textToUrl n t``: fail when ``t`` is longer than ``n`` UTF-8 bytes."""
         if len(t.encode("utf-8")) > n:
-            raise ValueError(f"Text exceeds {n} bytes")
+            raise ValueError(text_size_n_failure(n, t))
         return cls(t)
 
     def enc_cbor(self, e: _Encoder) -> None:
@@ -678,7 +702,10 @@ class Url:
 
     @classmethod
     def decode(cls, d: Decoder) -> Self:
-        """``textDecCBOR 128`` from v9, else ``textDecCBOR 64`` (BaseTypes.hs:679-686)."""
+        """``textDecCBOR 128`` from v9, else ``textDecCBOR 64``.
+
+        ``instance DecCBOR Url`` (BaseTypes.hs:679-686).
+        """
         return _decode_text_bounded(d, cls)
 
 
@@ -692,7 +719,7 @@ class DnsName:
     def text_to_dns(cls, n: int, t: str) -> Self:
         """``textToDns n t``."""
         if len(t.encode("utf-8")) > n:
-            raise ValueError(f"Text exceeds {n} bytes")
+            raise ValueError(text_size_n_failure(n, t))
         return cls(t)
 
     def enc_cbor(self, e: _Encoder) -> None:
@@ -709,17 +736,38 @@ class DnsName:
 
     @classmethod
     def decode(cls, d: Decoder) -> Self:
-        """Same bounds as :meth:`Url.decode` (BaseTypes.hs:692-698)."""
+        """Same bounds as :meth:`Url.decode` (``instance DecCBOR DnsName``, BaseTypes.hs:692-698)."""
         return _decode_text_bounded(d, cls)
 
 
-def _decode_text_bounded(d: Decoder, cls: type[U]) -> U:
-    # textDecCBOR n = decCBOR >>= textSizeN n (BaseTypes.hs:645-661).
-    limit = 128 if d.version >= 9 else 64
+def text_size_n_failure(n: int, t: str) -> str:
+    """``textSizeN n t``'s ``fail`` text: the bound, ``show t`` and the UTF-8 length.
+
+    Haskell: Cardano.Ledger.BaseTypes.textSizeN (BaseTypes.hs:645-658):
+    ``"Text exceeds " ++ show n ++ " bytes:" ++ show t ++ "\n  Got " ++ show len
+    ++ " bytes instead.\n"``, ``len`` being ``lengthWord8 t``.
+    """
+    from vibe.cardano.binary.term_show import show_string
+
+    size = len(t.encode("utf-8"))
+    return f"Text exceeds {n} bytes:{show_string(t)}\n  Got {size} bytes instead.\n"
+
+
+def decode_text_size_n(d: Decoder, n: int) -> str:
+    """``textDecCBOR n = decCBOR >>= textSizeN n`` (BaseTypes.hs:660-661).
+
+    The text is read whole, then a text longer than ``n`` UTF-8 bytes fails
+    after it with :func:`text_size_n_failure`'s text.
+    """
     t = d.decode_string()
-    if len(t.encode("utf-8")) > limit:
-        d.fail(f"Text exceeds {limit} bytes")
-    return cls(t)
+    if len(t.encode("utf-8")) > n:
+        d.fail(text_size_n_failure(n, t))
+    return t
+
+
+def _decode_text_bounded(d: Decoder, cls: type[U]) -> U:
+    # textDecCBOR 128 from v9, else textDecCBOR 64 (BaseTypes.hs:679-698).
+    return cls(decode_text_size_n(d, 128 if d.version >= 9 else 64))
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -760,8 +808,9 @@ class EpochInterval:
     """``newtype EpochInterval = EpochInterval {unEpochInterval :: Word32}``.
 
     A number of epochs (a positive change to an ``EpochNo``). Defined in
-    cardano-slotting and re-exported by ``Cardano.Ledger.BaseTypes``
-    (BaseTypes.hs:147, 152); rework plan §11.1 places it here.
+    cardano-slotting and re-exported by ``Cardano.Ledger.BaseTypes`` (its
+    ``import Cardano.Slotting.Slot as Slotting`` and ``module Slotting``
+    export); rework plan §11.1 places it here.
 
     Haskell: Cardano.Slotting.Slot.EpochInterval
     (vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Slot.hs:128-133).
@@ -884,7 +933,8 @@ def _is_zero(x: object) -> bool:
     with 0 (NonZero.hs:80-100); ``Coin`` is ``(== Coin 0)``
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/Coin.hs:245-246).
     Any other type has no instance, so only :func:`unsafe_non_zero` wraps it
-    (as ``NonZero (CompactForm Coin)`` is built in Haskell, Coin.hs:248-249).
+    (as ``NonZero (CompactForm Coin)`` is built in Haskell by
+    ``toCompactCoinNonZero``, Coin.hs:248-249).
     """
     from vibe.cardano.ledger.core.coin import Coin
 
@@ -906,9 +956,9 @@ class NonZero(Generic[T]):
     are the inner type's (newtype-derived).
 
     Haskell: Cardano.Ledger.BaseTypes.NonZero, re-exported by
-    Cardano.Ledger.BaseTypes (BaseTypes.hs:28, 106)
-    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes/NonZero.hs:76-78,
-    123-141).
+    Cardano.Ledger.BaseTypes (``module NonZero`` in its export list)
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/BaseTypes/NonZero.hs:76-78);
+    ``nonZero``, ``nonZeroM`` and ``unsafeNonZero`` at NonZero.hs:123-141.
     CBOR: the inner value's encoding (``deriving newtype EncCBOR``,
     NonZero.hs:78); decoding is the inner ``decCBOR >>= nonZeroM``, so a zero
     fails (NonZero.hs:102-103, 126-129). The inner codec is passed in, as
@@ -937,7 +987,8 @@ class NonZero(Generic[T]):
         ``parse`` is the inner type's ``parseJSON``. A zero fails with Haskell's
         ``"Encountered zero while trying to construct a NonZero value"``. This is
         the path ``sgSecurityParam`` (``NonZero Word64``) takes when a Shelley
-        genesis is read (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Genesis.hs:312, 502).
+        genesis is read (the field and ``instance FromJSON ShelleyGenesis``:
+        vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/Genesis.hs:312, 494-502).
         """
         x = parse(v)
         if _is_zero(x):
@@ -984,9 +1035,10 @@ class BlocksMade:
 
     Blocks made per stake pool in an epoch (``nesBprev``/``nesBcur``). Keys
     are 28-byte pool key hashes (``KeyHash``); their Haskell ``Ord`` compares
-    big-endian packed words, which is byte order
-    (vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/PackedBytes/Internal.hs:91-94,
-    323-330). Values are ``Natural`` counts. ``Eq`` only, like Haskell; the
+    big-endian packed words, which is byte order (``instance Ord (PackedBytes n)``
+    and ``packBytes28``,
+    vendor/cardano-base/cardano-crypto-class/src/Cardano/Crypto/PackedBytes/Internal.hs:91-94,
+    322-330). Values are ``Natural`` counts. ``Eq`` only, like Haskell; the
     default is the empty map (``Default`` via ``Map``). The map is copied into
     a read-only view, so the invariants checked here cannot be broken later,
     as a Haskell ``Map`` is immutable.
@@ -1035,7 +1087,8 @@ class BlocksMade:
         """``decodeMap decCBOR decCBOR`` = ``decodeMapByKey`` (Decoder.hs:791-820).
 
         * v ≥ 9: definite or indefinite; a duplicate key fails
-          (``decodeMapLikeEnforceNoDuplicates``, Decoder.hs:824-845, 1033-1053).
+          (``decodeMapLikeEnforceNoDuplicates`` and
+          ``decodeListLikeEnforceNoDuplicates``, Decoder.hs:824-845, 1033-1053).
         * v 2-8: definite or indefinite; ``Map.fromList``, so a later
           duplicate replaces an earlier one.
         * v < 2: definite only, keys strictly increasing (``decodeMapSkel``,

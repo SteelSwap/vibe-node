@@ -83,7 +83,6 @@ RefScriptSize = Callable[[Any], int | None]
 #: ``natVersion @10``: up to PV 10 the reference scripts are counted against the UTxO
 #: before the block only (C:374-375).
 _PV_REF_SCRIPTS_PER_BLOCK_ACCUMULATE = 10
-_WORD16_MAX = 2**16 - 1
 
 
 # ---------------------------------------------------------------------------
@@ -323,37 +322,6 @@ def ref_script_original_size(out: Any) -> int | None:
 # ---------------------------------------------------------------------------
 
 
-def _txouts(body: Any) -> dict[Any, Any]:
-    """``txouts txBody``: each output under ``TxIn (txIdTxBody txBody) ix``.
-
-    ``zip outputs [minBound ..]`` over ``TxIx`` (a ``Word16``) stops at index 65535.
-    Haskell: vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/UTxO.hs:146-158.
-    """
-    from vibe.cardano.core_types import TxIn
-
-    tx_id = body.tx_id()
-    return {
-        TxIn(tx_id, ix): sized.value
-        for ix, sized in zip(range(_WORD16_MAX + 1), body.raw.outputs, strict=False)
-    }
-
-
-def _coll_outs(body: Any) -> dict[Any, Any]:
-    """``collOuts txBody``: the collateral return under index ``length outputs``.
-
-    ``mkCollateralTxIn``: when the outputs do not fit a ``Word16`` the index is
-    ``maxBound``. Haskell: vendor/cardano-ledger/eras/babbage/impl/src/Cardano/Ledger/Babbage/Collateral.hs:43-60.
-    """
-    from vibe.cardano.core_types import TxIn
-
-    ret = body.raw.collateral_return
-    if ret is None:
-        return {}
-    n = len(body.raw.outputs)
-    ix = n if n <= _WORD16_MAX else _WORD16_MAX
-    return {TxIn(body.tx_id(), ix): ret.value}
-
-
 def total_ref_script_size_in_block(
     prot_ver: Any, txs: Sequence[Any], utxo: Any, ref_script_size: RefScriptSize
 ) -> int:
@@ -365,7 +333,8 @@ def total_ref_script_size_in_block(
     added, with ``Map.union`` keeping an entry already there, so a later transaction
     that references an earlier one's output pays for its script.
     """
-    from vibe.cardano.ledger.core.state.utxo import UTxO
+    from vibe.cardano.ledger.core.state.utxo import UTxO, txouts
+    from vibe.cardano.ledger.eras.babbage.collateral import coll_outs
     from vibe.cardano.ledger.eras.conway.utxo import tx_non_distinct_ref_scripts_size
 
     def size(acc: Any, tx: Any) -> int:
@@ -380,8 +349,10 @@ def total_ref_script_size_in_block(
     total = 0
     for tx in txs:
         total += size(UTxO(acc_map), tx)
-        to_add = _txouts(tx.body) if tx.is_valid else _coll_outs(tx.body)
-        for k, v in to_add.items():
+        # ``txouts txBody`` / ``collOuts txBody`` (UTxO.hs:146-158, Collateral.hs:43-60):
+        # the shared helpers, in-state compact outputs as Haskell's body holds them.
+        to_add = txouts(tx.body) if tx.is_valid else coll_outs(tx.body)
+        for k, v in to_add.un_utxo.items():
             acc_map.setdefault(k, v)
     return total
 

@@ -1,0 +1,218 @@
+{
+  "cases": 1648,
+  "chain": "devnet-resign-chain",
+  "control": [
+    {
+      "block": 41,
+      "digests": {
+        "epoch": "1",
+        "ext_ledger_state": "ad2648a6a6377646989fe4272f62b2cee65100888ed799584827280e615e1b8c",
+        "gov_state": "66a90c3ea568a2e0ad0f65689bf251699de0bfbcc0a6bd9b10051f78c97c0719",
+        "pool_distr": "1a3498de186f4bcb118d214f0a7d69f19336e4606bbc5cc120dd34f3ec0032f0",
+        "pparams": "9fc1736e0c077f4949d6fbeb72d9c3e479ce0f611fcf5883dd7d26f08c721329",
+        "praos_state": "307788a02c41f3a7037f32f752b6ce7b1afe4ff44a676b91d908d27ac0116ea6",
+        "utxo": "c42d1535e499d7fcd8d3ac332d4c7b5f306d8b670e30036d6546ced2950e3f22"
+      },
+      "digests_equal": {
+        "ext_ledger_state": true,
+        "gov_state": true,
+        "pool_distr": true,
+        "pparams": true,
+        "praos_state": true,
+        "utxo": true
+      },
+      "slot": 699,
+      "snapshot": "699_db-analyser",
+      "tip_equal": true
+    },
+    {
+      "block": 67,
+      "digests": {
+        "epoch": "2",
+        "ext_ledger_state": "07dfa614d231e2811c87d9a9765aa5e3ae71e10e9745e825b8d5d986c26cbe23",
+        "gov_state": "54d3a9455bc8eeade3ba2009823b126ea7044116f3fc57eb0161de138d3e4f35",
+        "pool_distr": "1a3498de186f4bcb118d214f0a7d69f19336e4606bbc5cc120dd34f3ec0032f0",
+        "pparams": "9fc1736e0c077f4949d6fbeb72d9c3e479ce0f611fcf5883dd7d26f08c721329",
+        "praos_state": "32307cc887d2da95a22782576cb381a5b665788a150c9531796e52d84bd73b3f",
+        "utxo": "c42d1535e499d7fcd8d3ac332d4c7b5f306d8b670e30036d6546ced2950e3f22"
+      },
+      "digests_equal": {
+        "ext_ledger_state": true,
+        "gov_state": true,
+        "pool_distr": true,
+        "pparams": true,
+        "praos_state": true,
+        "utxo": true
+      },
+      "slot": 1285,
+      "snapshot": "1285_db-analyser",
+      "tip_equal": true
+    },
+    {
+      "block": 103,
+      "digests": {
+        "epoch": "3",
+        "ext_ledger_state": "0595073ab8d80a86710ace30f16e1b809bc97fb3a1c8d4e1763455121badba70",
+        "gov_state": "eb289ca6dbcd62fbf3776fecec7004ae07dd8349c3de4ae9c49b82a44f8a6061",
+        "pool_distr": "f743ca9dae701652055bc6a81ae67099b5651d82b46edecadaab37588a2afc77",
+        "pparams": "9fc1736e0c077f4949d6fbeb72d9c3e479ce0f611fcf5883dd7d26f08c721329",
+        "praos_state": "e665e058e2acab4a42784e415020f58bb9b410b10c086ba6082c3838fd4e14ed",
+        "utxo": "c42d1535e499d7fcd8d3ac332d4c7b5f306d8b670e30036d6546ced2950e3f22"
+      },
+      "digests_equal": {
+        "ext_ledger_state": true,
+        "gov_state": true,
+        "pool_distr": true,
+        "pparams": true,
+        "praos_state": true,
+        "utxo": true
+      },
+      "slot": 1956,
+      "snapshot": "1956_db-analyser",
+      "tip_equal": true
+    }
+  ],
+  "counts": {
+    "rs_block_no": {
+      "accepted": 0,
+      "rejected": 103
+    },
+    "rs_body_hash": {
+      "accepted": 0,
+      "rejected": 103
+    },
+    "rs_body_size": {
+      "accepted": 0,
+      "rejected": 103
+    },
+    "rs_issuer_other": {
+      "accepted": 1,
+      "rejected": 102
+    },
+    "rs_issuer_unregistered": {
+      "accepted": 0,
+      "rejected": 103
+    },
+    "rs_ocert_n1": {
+      "accepted": 103,
+      "rejected": 0
+    },
+    "rs_ocert_n2": {
+      "accepted": 0,
+      "rejected": 103
+    },
+    "rs_ocert_period": {
+      "accepted": 0,
+      "rejected": 103
+    },
+    "rs_ocert_unsigned": {
+      "accepted": 0,
+      "rejected": 103
+    },
+    "rs_prev_hash": {
+      "accepted": 0,
+      "rejected": 103
+    },
+    "rs_pv_major": {
+      "accepted": 103,
+      "rejected": 0
+    },
+    "rs_pv_minor": {
+      "accepted": 103,
+      "rejected": 0
+    },
+    "rs_slot": {
+      "accepted": 4,
+      "rejected": 99
+    },
+    "rs_slot_stale_vrf": {
+      "accepted": 0,
+      "rejected": 103
+    },
+    "rs_vrf_vk_other": {
+      "accepted": 0,
+      "rejected": 103
+    },
+    "valid": {
+      "accepted": 103,
+      "rejected": 0
+    }
+  },
+  "epoch_nonces": {
+    "0": "50383959d61accf99bcec1e2ea2451be4e416f04ebd113f246b8c731805e5b2d",
+    "1": "ad5d6e7360808539859dbb69eea8581086d3ed343b50306a053210c0ada3f8cc",
+    "2": "8540db86a6caf11dfd1c47a5b611b03f1e09d9f42a5ec06a6f975df98a8634e9",
+    "3": "ced0e1cd26ce8c166d40ac1ec77d6eb9eab2ade9e33e2deb47a0fa560f1033db"
+  },
+  "mutations": {
+    "rs_block_no": {
+      "aims_at": "the envelope's UnexpectedBlockNo (validateEnvelope)",
+      "what": "block number + 1000"
+    },
+    "rs_body_hash": {
+      "aims_at": "BBODY's InvalidBodyHashBBODY",
+      "what": "body hash with its last bit flipped"
+    },
+    "rs_body_size": {
+      "aims_at": "BBODY's WrongBlockBodySizeBBODY",
+      "what": "body size + 1"
+    },
+    "rs_issuer_other": {
+      "aims_at": "the leader check for that pool (VRFLeaderValueTooBig unless it leads the slot too)",
+      "what": "issued by another kept pool: its cold key, VRF, opcert and KES key"
+    },
+    "rs_issuer_unregistered": {
+      "aims_at": "an issuer with no opcert counter: NoCounterForKeyHashOCERT (checked before the VRF)",
+      "what": "issued by a seeded pool no genesis registers"
+    },
+    "rs_ocert_n1": {
+      "aims_at": "the OCERT counter rule: one more than the last counter is allowed",
+      "what": "opcert counter + 1, issued again with the cold key"
+    },
+    "rs_ocert_n2": {
+      "aims_at": "CounterOverIncrementedOCERT",
+      "what": "opcert counter + 2, issued again with the cold key"
+    },
+    "rs_ocert_period": {
+      "aims_at": "KESBeforeStartOCERT",
+      "what": "opcert start period + 1, issued again with the cold key"
+    },
+    "rs_ocert_unsigned": {
+      "aims_at": "InvalidSignatureOCERT",
+      "what": "opcert counter + 1, the old cold signature kept"
+    },
+    "rs_prev_hash": {
+      "aims_at": "the envelope's UnexpectedPrevHash",
+      "what": "previous hash: the grandparent's (genesis for the second block)"
+    },
+    "rs_pv_major": {
+      "aims_at": "the header's protocol version (Haskell 11.2.4 accepts major 12 in a Conway header)",
+      "what": "protocol version major + 1"
+    },
+    "rs_pv_minor": {
+      "aims_at": "no check on the minor version in a header",
+      "what": "protocol version minor + 1"
+    },
+    "rs_slot": {
+      "aims_at": "the leader check at another slot (VRFLeaderValueTooBig unless the pool leads it too)",
+      "what": "slot + 1 (- 1 at an epoch's last slot), the VRF evaluated again for the new slot"
+    },
+    "rs_slot_stale_vrf": {
+      "aims_at": "VRFKeyBadProof: the proof is not for mkInputVRF of the header's slot",
+      "what": "the slot moved as rs_slot, the VRF proof of the original slot kept"
+    },
+    "rs_vrf_vk_other": {
+      "aims_at": "VRFKeyWrongVRFKey: the key's hash is not the registered one",
+      "what": "another kept pool's VRF verification key, the proof the issuer's"
+    }
+  },
+  "oracle": {
+    "image_id": "sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c",
+    "target": "cardano-node 11.2.4"
+  },
+  "resign_control": {
+    "blocks": 104,
+    "byte_equal": 104
+  },
+  "verdicts_sha256": "c906beaadeb948c4f31237ebdfb876edf46f70da75757edde0c27a0a3d8cae76"
+}

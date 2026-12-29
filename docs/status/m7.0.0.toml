@@ -2,7 +2,7 @@ module = "m7.0.0"
 vnode = "VNODE-435"
 pr = [155, 185]
 state = "verified"
-summary = "Rework kickoff: conventions, fakes skeleton, contract layering test, status plumbing, PR template, public review and plan pages. Verified: the layering test passes, mkdocs build --strict renders the generated status tables (a row per system and per registry module), the two public pages carry no local paths, and the contract citation audit the S0b ruling requires resolves every citation of a verified contract module at the 11.2.4 pins."
+summary = "Rework kickoff: conventions, fakes skeleton, contract layering test, status plumbing, PR template, public review and plan pages. Verified: the layering test passes, mkdocs build --strict renders the generated status tables (a row per system and per registry module), the two public pages carry no local paths, and the contract citation audit the S0b ruling requires resolves every citation of a verified contract module at the 11.2.4 pins. Tightened 2026-12-28: a cited range passes only when it holds the declaration or instance head of a symbol the text names, matched as a whole name (mutant tests: a range one line off the head, a substring-only name, an instance head outside the range, a range holding another docstring name than the one its sentence gives); the verified m7.5.0 holds its 4 failing citations by module in tests/contracts/citation_holds.py."
 
 [[evidence]]
 label = "Layering test (tests/contracts/test_api_layering.py)"
@@ -15,3 +15,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/docs/test_public_p
 [[evidence]]
 label = "Contract citation audit against vendor/ at the pins (tests/contracts/test_contract_citations.py)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/contracts/test_contract_citations.py"
+
+[[evidence]]
+label = "Held citations of verified contract modules, by module with the finding (tests/contracts/citation_holds.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/contracts/citation_holds.py"

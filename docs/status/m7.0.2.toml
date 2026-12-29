@@ -1,6 +1,14 @@
 module = "m7.0.2"
 vnode = "VNODE-477"
 pr = [168, 186]
-state = "merged"
+state = "verified"
 closes = ["EVID-15"]
-summary = "Haskell oracle toolbox: the cardano-node 11.2.4 release binaries in a reproducible image pinned by image ID (infra/haskell-oracle), the DockerOracleToolbox client and the S0a oracle types contract (vibe.tools.oracle.types); docker-compose cardano-node pinned to 11.2.4 by digest; Ogmios service, tests and eval-pycardano removed."
+summary = "Haskell oracle toolbox: the cardano-node 11.2.4 release binaries in a reproducible image pinned by image ID (infra/haskell-oracle), the DockerOracleToolbox client and the S0a oracle types contract (vibe.tools.oracle.types); docker-compose cardano-node pinned to 11.2.4 by digest; Ogmios service, tests and eval-pycardano removed. Verified 2026-12-28: the toolbox's oracle tests pass with --require-oracles on the pinned amd64 image (sha256:9ae7695cdc02, classic-store ID of the amd64 pin), on the devnet host in a short devnet-run slot with main aed12879: 8 passed, no skips. Each card item is answered by the 11.2.4 release binaries themselves: the image ID is one of PINNED_IMAGES; cardano-node --version is 11.2.4 and cardano-cli 11.7.0.0, both at git rev 206291115de9; cardano-cli conway transaction txid gives the Conway golden tx its id and rejects the truncated and trailing-byte mutants (DeserialiseFailure, DecoderErrorLeftover); db-analyser --help has --store-ledger and --db-validation validate-all-blocks and no --only-immutable-db; cardano-testnet create-env runs. The arm64 pin passed the same tests in #168 and #186. Both compose cardano-node images are pinned by digest (docker-compose.yml, infra/preview-sync/docker-compose.haskell-sync.yml), and no Ogmios is left in the evidence chain (the ogmios package in uv.lock is a pycardano dependency no test uses)."
+
+[[evidence]]
+label = "Toolbox oracle tests (tests/conformance/toolbox, -m oracle --require-oracles): 8 passed on the pinned amd64 image on the devnet host, 2026-12-28 (docs/reference/testing.md, Haskell oracle toolbox)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/toolbox/test_toolbox.py"
+
+[[evidence]]
+label = "Pinned image IDs, both architectures (infra/haskell-oracle/README.md, vibe.tools.oracle.toolbox.PINNED_IMAGES)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/haskell-oracle/README.md"
