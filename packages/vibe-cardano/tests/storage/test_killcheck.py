@@ -522,10 +522,20 @@ def test_empty_trace_fails(killed_db: dict, tmp_path: Path) -> None:
 #: uniform in [0, MAX_DELAY) seconds (the chain takes about two seconds).
 KILLS = 20
 MAX_DELAY = 2.0
+#: The bound on one child's start, from the spawn to its ``ready`` line (M7.2.6d). A
+#: start is mostly the interpreter, its imports and the ChainDB open: a few seconds
+#: even on a loaded host. A child that is not ready by then hangs.
+READY_S = 30.0
+#: The test's own pytest-timeout, a backstop only (M7.2.6d). It runs a few dozen
+#: children and a ChainDB check after each, so a total bound measures the host's load,
+#: not the node: the earlier SIGKILL test it replaced went past a 600 s total under two
+#: full suites. Each start has its own bound (``READY_S``) and each run is killed within
+#: ``MAX_DELAY`` of it.
+TOTAL_TIMEOUT_S = 3600
 
 
 @pytest.mark.slow
-@pytest.mark.timeout(600)
+@pytest.mark.timeout(TOTAL_TIMEOUT_S)
 def test_sigkill_never_loses_an_added_block(killed_db: dict, tmp_path: Path) -> None:
     """Power loss at any time, the process-kill half: every block ``blockProcessed``
     acknowledged is on disk after a SIGKILL at a random moment (seeded), and a clean
@@ -550,8 +560,14 @@ def test_sigkill_never_loses_an_added_block(killed_db: dict, tmp_path: Path) -> 
             with err.open("ab") as fh:
                 proc = _child(base, chain_file, "run", fh)
                 assert proc.stdout is not None
+                watchdog = threading.Timer(READY_S, proc.kill)
+                watchdog.start()
                 ready = proc.stdout.readline().decode()
-                assert ready.startswith("ready "), (ready, err.read_text()[-2000:])
+                watchdog.cancel()
+                assert ready.startswith("ready "), (
+                    f"child {cycle} not ready within {READY_S} s" if not ready else ready,
+                    err.read_text()[-2000:],
+                )
                 timer = threading.Timer(delay, proc.kill)
                 timer.start()
                 lines = proc.stdout.read().decode().splitlines()
