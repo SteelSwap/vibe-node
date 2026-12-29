@@ -758,6 +758,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.4.3b"
+slug = "gov-state-typed-at-load"
+session = "S4b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.4.4"
 slug = "ledger-state"
 session = "S4b"
