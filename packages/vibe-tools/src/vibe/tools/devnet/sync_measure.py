@@ -180,6 +180,7 @@ def analyse(
             "capacity": held[-1]["capacity"] if held else None,
         }
     out["vibe_mempool"] = pools
+    out["mempool_agreement"] = mempool_agreement(tips, haskell, vibe, catch["t"], t_end)
     rows = read_rows(json.dumps(m) for m in mem)  # the sampler's own row type
     out["memory"] = {
         name: {
@@ -193,6 +194,90 @@ def analyse(
         )
     }
     return out
+
+
+def mempool_agreement(tips: list[dict], haskell: str, vibe: str, lo: float, hi: float) -> dict:
+    """Polls in ``[lo, hi]`` where both mempools answered: how many gave the
+    same ``MsgAcquired`` slot, size and count (``differ`` lists the others).
+    """
+    same, differ = 0, []
+    for r in tips:
+        h, v = r.get(haskell, {}).get("mempool"), r.get(vibe, {}).get("mempool")
+        if not (lo <= r["t"] <= hi and isinstance(h, dict) and isinstance(v, dict)):
+            continue
+        if "count" not in h or "count" not in v:
+            continue
+        keys = ("slot", "size", "count", "capacity")
+        if all(h.get(k) == v.get(k) for k in keys):
+            same += 1
+        else:
+            differ.append(
+                {
+                    "t": r["t"],
+                    haskell: {k: h.get(k) for k in keys},
+                    vibe: {k: v.get(k) for k in keys},
+                }
+            )
+    return {"polls": same + len(differ), "same": same, "differ": differ[:20]}
+
+
+def load_counts(lines: list[str], t_catch: float | None) -> dict:
+    """The mirrored load's answers from its ``LOAD`` and ``LOAD-VIBE`` lines,
+    before and after the catch-up (the load container is stopped at the end, so
+    its ``LOAD-SUMMARY`` may be missing). A vibe answer counts in the window of
+    the Haskell submission of the same txid.
+    """
+    sent: dict[str, float] = {}
+    out: dict[str, dict] = {"haskell": {}, "vibe_before_catchup": {}, "vibe_after_catchup": {}}
+    for line in lines:
+        if line.startswith("LOAD {"):
+            r = json.loads(line[5:])
+            if "txid" in r:
+                sent[r["txid"]] = r.get("t", 0.0)
+                o = r.get("haskell", "error")
+                out["haskell"][o] = out["haskell"].get(o, 0) + 1
+        elif line.startswith("LOAD-VIBE "):
+            r = json.loads(line[10:])
+            o = r.get("outcome") or "error"
+            if o == "MsgRejectTx":
+                o += ":" + _reject_text(r.get("reason_hex", ""))
+            after = t_catch is not None and sent.get(r["txid"], 0.0) >= t_catch
+            w = out["vibe_after_catchup" if after else "vibe_before_catchup"]
+            w[o] = w.get(o, 0) + 1
+    return out
+
+
+def _reject_text(reason_hex: str) -> str:
+    """A ``ConwayMempoolFailure`` text, or the reason's first bytes in hex."""
+    raw = bytes.fromhex(reason_hex)
+    at = raw.find(b"\x82\x07")
+    if at >= 0 and len(raw) > at + 3 and raw[at + 2] >> 5 == 3:
+        return raw[at + 2 :].decode("utf-8", "replace")[2:60].strip()
+    return reason_hex[:24]
+
+
+def reanalyse(step_dir: Path) -> dict:
+    """``measure.json`` again from a step directory's files (the same analysis)."""
+    m = json.loads((step_dir / "measure.json").read_text())
+    st = m["settings"]
+    mem_file = step_dir / "mem.jsonl"
+    mem = (
+        [json.loads(x) for x in mem_file.read_text().splitlines() if x.strip()]
+        if mem_file.exists()
+        else []
+    )
+    res = analyse(
+        read_tips(step_dir / "tips.log"), mem, haskell=st["haskell"], vibe=st["vibe"],
+        t_start=m["t_start"], t_end=m["t_end"], epoch_length=m["epoch_length"], max_lag=st["max_lag"],
+    )  # fmt: skip
+    load = step_dir / "load.log"
+    lines = load.read_text(errors="replace").splitlines() if load.exists() else []
+    res["load_counts"] = load_counts(lines, res.get("catchup", {}).get("t_catch"))
+    for k in ("settings", "started_at", "epoch_length", "load"):
+        res[k] = m.get(k)
+    v, why = verdict(res)
+    res.update(verdict=v, reason=why)
+    return res
 
 
 def verdict(result: dict) -> tuple[str, str]:
@@ -327,10 +412,16 @@ def run(args: argparse.Namespace) -> int:
     result["load"] = next(
         (json.loads(x[13:]) for x in reversed(load) if x.startswith("LOAD-SUMMARY ")), None
     )
+    result["load_counts"] = load_counts(load, result.get("catchup", {}).get("t_catch"))
     v, why = verdict(result)
     result.update(verdict=v, reason=why)
     print(json.dumps(result, sort_keys=True))
     return 0 if v == "pass" else 1
+
+
+def _report(args: argparse.Namespace) -> int:
+    print(json.dumps(reanalyse(args.dir), sort_keys=True))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -349,6 +440,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--key", type=int, default=3)
     r.add_argument("--max-lag", type=int, default=2)
     r.set_defaults(fn=run)
+    rp = sub.add_parser("report", help="measure.json again from a step directory's files")
+    rp.add_argument("--dir", type=Path, required=True)
+    rp.set_defaults(fn=_report)
     args = ap.parse_args(argv)
     return args.fn(args)
 
