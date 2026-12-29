@@ -1,0 +1,317 @@
+"""The M7.8.9 live-check steps, checked without Docker.
+
+``infra/devnet/scripts/submit_to_vibe.py`` (the transaction mutations, the
+LocalTxMonitor client's bytes, the judge's retry rule), the step
+``battery_steps/submit_to_vibe.sh`` (its dry run), the manifest
+``batteries/m789-submit.toml`` and ``vibe.tools.devnet.sync_measure.analyse``.
+The live run itself is in infra/devnet/results/m7.8.9/.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+import pytest
+
+from vibe.tools.devnet import battery
+from vibe.tools.devnet.sync_measure import analyse, verdict
+
+pytestmark = pytest.mark.unit
+
+REPO = Path(__file__).resolve().parents[4]
+SCRIPTS = REPO / "infra/devnet/scripts"
+VECTORS = REPO / "tests/conformance/vectors/ledger/n2c_submit.jsonl"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("submit_to_vibe", SCRIPTS / "submit_to_vibe.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+stv = _load()
+
+
+@pytest.fixture(scope="module")
+def valid() -> tuple[bytes, bytes]:
+    """A cardano-cli-signed Conway transaction from the 11.2.4 devnet, and its vkey."""
+    for line in VECTORS.read_text().splitlines():
+        r = json.loads(line)
+        if r["label"] == "control_valid":
+            tx = bytes.fromhex(r["cbor"])
+            return tx, _witnesses(tx)[0][0]
+    raise AssertionError("no control_valid row")
+
+
+def _witnesses(tx: bytes) -> list:
+    """Key 0 of the witness set, behind its tag 258 (probe_header_pv.dec: ("tag", n, v))."""
+    raw = stv.dec(tx)[0][1][0]
+    assert raw[:2] == ("tag", 258)
+    return raw[2]
+
+
+def test_signature_and_vkey_lengths(valid) -> None:
+    tx, vkey = valid
+    assert len(_witnesses(tx)[0][1]) == 64
+    for how, (klen, slen) in {"sig-63": (32, 63), "sig-65": (32, 65), "vkey-31": (31, 64)}.items():
+        w = _witnesses(stv.mutate(tx, vkey, how))
+        assert [len(w[0][0]), len(w[0][1])] == [klen, slen], how
+        # The body is untouched: the txid is the original's.
+        assert stv.n2c.txid_of(stv.mutate(tx, vkey, how)) == stv.n2c.txid_of(tx)
+
+
+def test_flip_changes_one_signature_byte(valid) -> None:
+    tx, vkey = valid
+    out = stv.mutate(tx, vkey, "sig-flip")
+    assert len(out) == len(tx)
+    diff = [i for i, (a, b) in enumerate(zip(tx, out, strict=True)) if a != b]
+    assert len(diff) == 1
+    assert _witnesses(out)[0][1][-1] == _witnesses(tx)[0][1][-1] ^ 1
+
+
+def test_duplicate_witness_keeps_the_tag_and_doubles_the_set(valid) -> None:
+    tx, vkey = valid
+    out = stv.mutate(tx, vkey, "dup-witness")
+    items = _witnesses(out)
+    assert len(items) == 2 and items[0] == items[1] == _witnesses(tx)[0]
+    assert len(out) == len(tx) + 1 + 2 + 32 + 2 + 64  # one witness more, same header width
+    assert stv.n2c.txid_of(out) == stv.n2c.txid_of(tx)
+
+
+def test_trailing_byte(valid) -> None:
+    tx, vkey = valid
+    assert stv.mutate(tx, vkey, "trailing") == tx + b"\x00"
+    sent = stv.n2c.msg_submit_tx(tx + b"\x00")
+    assert sent.startswith(b"\x82\x00\x82\x06\xd8\x18")
+
+
+def test_verdict_and_settled() -> None:
+    assert stv.verdict({"outcome": "MsgRejectTx", "reason_hex": "8201"}) == "MsgRejectTx:8201"
+    assert stv.verdict({"outcome": "connection_closed", "closed_by": "EOF"}) == "connection_closed"
+    assert stv.settled({"slot": 5}, {"slot": 5})
+    assert not stv.settled({"slot": 5}, {"slot": 6})
+    assert not stv.settled({"slot": 5}, {"error": "x"})
+
+
+def test_judge_retries_only_a_rejection_pair_that_raced_a_tip(valid, monkeypatch) -> None:
+    tx, _ = valid
+    answers = iter(
+        [
+            (
+                {"outcome": "MsgRejectTx", "reason_hex": "aa"},
+                {"outcome": "MsgRejectTx", "reason_hex": "bb"},
+            ),
+            (
+                {"outcome": "MsgRejectTx", "reason_hex": "aa"},
+                {"outcome": "MsgRejectTx", "reason_hex": "aa"},
+            ),
+        ]
+    )
+    slots = iter([10, 11, 10, 11, 12, 12, 12, 12])  # moved, then settled
+    pending: list = []
+
+    def submit(sock, magic, t):
+        if not pending:
+            pending.extend(next(answers))
+        return dict(pending.pop(0))
+
+    monkeypatch.setattr(stv, "submit", submit)
+    monkeypatch.setattr(
+        stv, "monitor", lambda sock, magic, ids=(): {"slot": next(slots), "has": {}}
+    )
+    out = stv.judge("h", "v", 42, tx, retries=5)
+    assert out["attempts"] == 2 and out["verdict_match"]
+
+    # Settled slots and different bytes: a real disagreement, not sent again.
+    monkeypatch.setattr(stv, "monitor", lambda sock, magic, ids=(): {"slot": 7, "has": {}})
+    answers = iter(
+        [
+            (
+                {"outcome": "MsgRejectTx", "reason_hex": "aa"},
+                {"outcome": "MsgRejectTx", "reason_hex": "bb"},
+            )
+        ]
+    )
+    pending.clear()
+    out = stv.judge("h", "v", 42, tx, retries=5)
+    assert out["attempts"] == 1 and not out["verdict_match"]
+
+    # An accept on one side is never sent again.
+    answers = iter([({"outcome": "MsgAcceptTx"}, {"outcome": "connection_closed"})])
+    pending.clear()
+    monkeypatch.setattr(
+        stv, "monitor", lambda sock, magic, ids=(): {"slot": next(iter([1, 2, 3, 4])), "has": {}}
+    )
+    out = stv.judge("h", "v", 42, tx, retries=5)
+    assert out["attempts"] == 1 and not out["verdict_match"]
+
+
+def _sdu(proto: int, payload: bytes) -> bytes:
+    return struct.pack(">IHH", 0, proto | 0x8000, len(payload)) + payload
+
+
+def test_monitor_speaks_local_tx_monitor() -> None:
+    """The client's bytes, against a scripted responder on a Unix socket."""
+    short = tempfile.mkdtemp(prefix="m789", dir="/tmp")  # AF_UNIX paths are short
+    path = os.path.join(short, "s")
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(path)
+    srv.listen(1)
+    txid = "11" * 32
+    got: list[tuple[int, bytes]] = []
+    replies = {
+        b"\x81\x01": b"\x82\x02\x19\x05\x4f",  # MsgAcquired 1359
+        b"\x81\x09": b"\x82\x0a\x83\x1a\x00\x02\xc0\x00\x18\xcc\x01",  # sizes [180224, 204, 1]
+        b"\x82\x07\x82\x06\x58\x20" + bytes.fromhex(txid): b"\x82\x08\xf5",
+    }
+
+    def serve() -> None:
+        conn, _ = srv.accept()
+        with conn:
+            buf = b""
+            while True:
+                data = conn.recv(65536)
+                if not data:
+                    return
+                buf += data
+                while len(buf) >= 8:
+                    _ts, proto, n = struct.unpack(">IHH", buf[:8])
+                    if len(buf) < 8 + n:
+                        break
+                    msg, buf = buf[8 : 8 + n], buf[8 + n :]
+                    got.append((proto, msg))
+                    if proto == 0:
+                        conn.sendall(_sdu(0, b"\x83\x01\x19\x80\x17\x82\x18\x2a\xf4"))
+                    elif msg in replies:
+                        conn.sendall(_sdu(9, replies[msg]))
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    out = stv.monitor(path, 42, [txid])
+    t.join(timeout=5)
+    srv.close()
+    shutil.rmtree(short, ignore_errors=True)
+    assert out == {
+        "slot": 1359,
+        "capacity": 180224,
+        "size": 204,
+        "count": 1,
+        "sizes_hex": "820a831a0002c00018cc01",
+        "has": {txid: True},
+    }
+    assert [p for p, _ in got] == [0, 9, 9, 9, 9, 9]
+    assert got[-2:] == [(9, b"\x81\x03"), (9, b"\x81\x00")]
+
+
+def test_monitor_reports_a_missing_socket(tmp_path) -> None:
+    assert "error" in stv.monitor(str(tmp_path / "none.socket"), 42)
+
+
+def test_manifest_and_dry_run() -> None:
+    m = battery.load_manifest((REPO / "infra/devnet/batteries/m789-submit.toml").read_text(), REPO)
+    assert [s["name"] for s in m["steps"]] == ["chain-at-20", "start-vibe-relay", "submit-to-vibe"]
+    env = {k: v for k, v in os.environ.items() if k not in ("DEVNET_LOG_DIR", "COMPOSE_FILE")}
+    r = subprocess.run(
+        [str(SCRIPTS / "battery_steps/submit_to_vibe.sh")],
+        env={**env, "SUBMIT_DRY_RUN": "1", "SUBMIT_CASES": "valid,sig-63"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "tx-submit /opt/submit/submit_to_vibe.py check" in r.stdout
+    assert "--cases valid,sig-63" in r.stdout
+
+
+def test_cases_are_documented() -> None:
+    doc = stv.__doc__
+    for c in stv.CASES:
+        assert f"\n{c} " in doc, c
+
+
+# ---------------------------------------------------------------------------
+# sync_measure.analyse
+# ---------------------------------------------------------------------------
+
+
+def _tip(t: float, hb: int, vb: int | None, mem: dict | None = None) -> dict:
+    row = {"t": t, "haskell-node-1": {"block_no": hb, "slot": hb * 20, "hash": f"h{hb}"}}
+    row["vibe-relay"] = (
+        {"error": "connect"} if vb is None else {"block_no": vb, "slot": vb * 20, "hash": f"h{vb}"}
+    )
+    if mem is not None:
+        row["vibe-relay"]["mempool"] = mem
+    return row
+
+
+def _mem(ts: float, node: str, cur: int) -> dict:
+    return {
+        "ts": ts,
+        "node": node,
+        "kind": "vibe",
+        "pid": 1,
+        "vmrss_kb": cur // 1024,
+        "cgroup_current_bytes": cur,
+    }
+
+
+def test_analyse_catchup_and_steady() -> None:
+    tips = [_tip(99.0, 1000, None), _tip(101.0, 1000, None), _tip(110.0, 1001, 100)]
+    tips += [_tip(110.0 + i, 1001, 100 + 100 * i) for i in range(1, 10)]
+    tips += [_tip(120.0, 1002, 1002, {"capacity": 180224, "size": 400, "count": 2})]
+    tips += [
+        _tip(
+            120.0 + i, 1002 + i // 10, 1002 + i // 10, {"capacity": 180224, "size": 0, "count": 0}
+        )
+        for i in range(1, 60)
+    ]
+    mem = [_mem(100.0 + i, "vibe-relay", 100_000_000 + i * 1000) for i in range(0, 80, 2)]
+    out = analyse(
+        tips,
+        mem,
+        haskell="haskell-node-1",
+        vibe="vibe-relay",
+        t_start=100.0,
+        t_end=179.0,
+        epoch_length=500,
+    )
+    c = out["catchup"]
+    assert out["caught_up"] and c["block_no"] == 1002 and c["seconds_from_start"] == 20.0
+    assert c["blocks_per_s_wall"] == round(1002 / 20, 3)
+    assert c["blocks_per_s_sync"] == round((1002 - 100) / 10, 3)
+    assert c["epoch"] == 1002 * 20 // 500
+    assert out["haskell_at_start"]["block_no"] == 1000
+    s = out["steady"]
+    assert s["share_same_tip"] == 1.0 and s["in_sync_at_end"]
+    assert out["vibe_mempool"]["steady"]["max_count"] == 2
+    assert out["memory"]["catchup"]["vibe-relay"]["cgroup_current_bytes"]["samples"] == 11
+    assert verdict(out)[0] == "pass"
+
+
+def test_analyse_never_caught_up() -> None:
+    tips = [_tip(100.0 + i, 1000 + i, 10 * i) for i in range(1, 5)]
+    out = analyse(
+        tips,
+        [],
+        haskell="haskell-node-1",
+        vibe="vibe-relay",
+        t_start=100.0,
+        t_end=105.0,
+        epoch_length=500,
+    )
+    assert not out["caught_up"] and verdict(out)[0] == "fail"
+
+
+def test_sync_measure_step_is_executable() -> None:
+    assert os.access(SCRIPTS / "battery_steps/sync_measure.sh", os.X_OK)
+    assert sys.executable
