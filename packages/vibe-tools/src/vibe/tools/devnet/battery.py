@@ -15,7 +15,10 @@ a word), when a service it needs is not running, or when an earlier step broke
 that service ("voided by <step>"). A passive or read-only step is void after
 the fact if a container (re)started during it or a service it needed stopped.
 Any step is void if haskell-node-1 was running but its tip did not advance for
-``stall_s`` seconds.
+``stall_s`` seconds. A step may bring up the services it lists in ``starts``
+(interface v1.1), on their first start only. Each step runs in its own process
+group, killed at its timeout and when it ends; a TERM, INT or HUP to the runner
+kills every running step and still writes the records.
 
 Standard library only: it runs on the devnet host's own python3 (3.11 or
 later, for tomllib), outside the containers. Nothing written names the host.
@@ -57,7 +60,22 @@ STEP_KEYS = {
     "needle_services",
     "wipe_volumes",
     "env",
+    "starts",
 }
+#: Step variables the runner sets; a step's ``env`` may not replace them.
+RESERVED_ENV = {
+    "COMPOSE_FILE",
+    "COMPOSE_PROJECT_NAME",
+    "PROJECT",
+    "DEVNET_LOG_DIR",
+    "BATTERY_DIR",
+    "STEP_NAME",
+    "STEP_INDEX",
+    "STEP_START",
+    "BATTERY_START",
+}
+#: The genesis env volume: the env guard reads it once, so no step wipes it.
+ENV_VOLUME = "env"
 #: ``requires`` key -> (file, field) in the running env.
 ENV_KEYS = {
     "profile": ("devnet", "profile"),
@@ -86,6 +104,12 @@ def _num(v: Any) -> bool:
 
 def _strs(v: Any) -> bool:
     return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def _list(table: dict, key: str) -> list[str]:
+    """``table[key]`` when it is a list of strings, else [] (the type error is reported apart)."""
+    v = table.get(key, [])
+    return list(v) if _strs(v) else []
 
 
 def _path_errors(p: str, root: Path | None, what: str, executable: bool) -> list[str]:
@@ -170,13 +194,21 @@ def load_manifest(text: str, root: Path | None = None) -> dict[str, Any]:
             argv = list(run)
         else:
             errs.append(f"{where}: run must be an executable under infra/devnet/ or an argv list")
-        for key in ("args", "needs_services", "needles", "needle_services", "wipe_volumes"):
+        lists = ("args", "needs_services", "needles", "needle_services", "wipe_volumes", "starts")
+        for key in lists:
             if not _strs(s.get(key, [])):
                 errs.append(f"{where}: {key} must be a list of strings")
         if s.get("needles") and not s.get("needle_services"):
             errs.append(f"{where}: needles need needle_services")
         if s.get("wipe_volumes") and kind != "destructive":
             errs.append(f"{where}: wipe_volumes is for destructive steps only")
+        if ENV_VOLUME in _list(s, "wipe_volumes"):
+            errs.append(f"{where}: wipe_volumes may not name {ENV_VOLUME!r} (the genesis env)")
+        both = set(_list(s, "starts")) & set(_list(s, "needs_services"))
+        if both:
+            errs.append(
+                f"{where}: a step cannot need a service it starts: {', '.join(sorted(both))}"
+            )
         if not isinstance(s.get("group", ""), str):
             errs.append(f"{where}: group must be a string")
         timeout_s = s.get("timeout_s", 600)
@@ -185,6 +217,11 @@ def load_manifest(text: str, root: Path | None = None) -> dict[str, Any]:
         env = s.get("env", {})
         if not (isinstance(env, dict) and all(isinstance(v, str) for v in env.values())):
             errs.append(f"{where}: env must be a table of strings")
+        elif RESERVED_ENV & set(env):
+            errs.append(
+                f"{where}: env may not set {', '.join(sorted(RESERVED_ENV & set(env)))} "
+                "(the runner sets them)"
+            )
         req = s.get("requires", {})
         errs += _requires_errors(req, where)
         merged = (
@@ -197,13 +234,19 @@ def load_manifest(text: str, root: Path | None = None) -> dict[str, Any]:
                 "dir": f"{i:02d}-{n}",
                 "kind": kind,
                 "group": s.get("group", ""),
-                "argv": argv + list(s.get("args", [])),
+                "argv": argv + _list(s, "args"),
                 "timeout_s": timeout_s,
                 "requires": merged,
                 "env": env,
                 **{
-                    k: list(s.get(k, []))
-                    for k in ("needs_services", "needles", "needle_services", "wipe_volumes")
+                    k: _list(s, k)
+                    for k in (
+                        "needs_services",
+                        "needles",
+                        "needle_services",
+                        "wipe_volumes",
+                        "starts",
+                    )
                 },
             }
         )
@@ -225,6 +268,15 @@ def load_manifest(text: str, root: Path | None = None) -> dict[str, Any]:
                 f"group {st['group']!r} mixes kinds: {st['name']} is {st['kind']}; "
                 "a group runs passive and read-only steps only"
             )
+    for b in batches:
+        for st in b:
+            for other in b:
+                clash = set(st["starts"]) & set(other["needs_services"])
+                if other is not st and clash:
+                    errs.append(
+                        f"group {st['group']!r}: {other['name']} needs {', '.join(sorted(clash))}, "
+                        f"which {st['name']} starts (a concurrent step waits for it itself)"
+                    )
     if errs:
         raise ManifestError("\n".join(errs))
     return {
@@ -290,24 +342,47 @@ def battery_exit(verdicts: list[str]) -> int:
 
 
 def pre_void(
-    step: dict, running: set[str], broken_by: dict[str, str], mismatch: str | None
+    step: dict,
+    running: set[str],
+    broken_by: dict[str, str],
+    mismatch: str | None,
+    ran: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[str, str | None] | None:
-    """Why a step is void before it runs, and the step that broke it (or None)."""
+    """Why a step is void before it runs, and the step that broke it (or None).
+
+    ``ran``: every service seen running so far; a ``starts`` service is for
+    its first start only (interface v1.1).
+    """
     if mismatch:
         return mismatch, None
     for svc in step["needs_services"]:
         if svc in broken_by:
             return f"voided by {broken_by[svc]}: {svc} broke there", broken_by[svc]
     missing = [s for s in step["needs_services"] if s not in running]
-    return (f"needed service not running: {', '.join(missing)}", None) if missing else None
+    if missing:
+        return f"needed service not running: {', '.join(missing)}", None
+    up = [s for s in step.get("starts", []) if s in running]
+    if up:
+        return f"would restart a running service: {', '.join(up)}", None
+    again = [s for s in step.get("starts", []) if s in ran]
+    if again:
+        return f"starts is for a first start only: {', '.join(again)} ran before", None
+    return None
 
 
-def quiet_change(before: dict, after: dict, needs: list[str]) -> str | None:
-    """Why a passive/read-only window is void: a container (re)started, or a needed service stopped."""
+def quiet_change(
+    before: dict, after: dict, needs: list[str], ignore: set[str] | frozenset[str] = frozenset()
+) -> str | None:
+    """Why a passive/read-only window is void: a container (re)started, or a needed service stopped.
+
+    A container counts as (re)started when it is new or its start time
+    changed, whether or not it still runs. ``ignore``: the services the
+    window's steps list in ``starts``.
+    """
     for svc, a in sorted(after.items()):
         b = before.get(svc)
-        if a["running"] and not (
-            b and b["running"] and (b["id"], b["started_at"]) == (a["id"], a["started_at"])
+        if svc not in ignore and (
+            b is None or (b["id"], b["started_at"]) != (a["id"], a["started_at"])
         ):
             return f"container restarted during a passive step: {svc}"
     stopped = [
@@ -348,10 +423,18 @@ def utc_now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
-def _sh(*cmd: str, check: bool = True, log: Any = None) -> str:
-    r = subprocess.run(
-        cmd, check=False, text=True, stdout=subprocess.PIPE, stderr=log or subprocess.STDOUT
-    )
+def _sh(*cmd: str, check: bool = True, log: Any = None, timeout: float | None = None) -> str:
+    try:
+        r = subprocess.run(
+            cmd,
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=log or subprocess.STDOUT,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{' '.join(cmd[:4])} ... did not answer within {timeout:g}s") from None
     if check and r.returncode:
         raise RuntimeError(
             f"{' '.join(cmd[:4])} ... exit {r.returncode}: {r.stdout[-300:].strip()}"
@@ -360,7 +443,7 @@ def _sh(*cmd: str, check: bool = True, log: Any = None) -> str:
 
 
 def snapshot(project: str) -> dict[str, dict]:
-    """The project's service containers (one-off runs excluded), running ones first."""
+    """The project's service containers by service (one-off runs excluded)."""
     ids = _sh(
         "docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={project}"
     ).split()
@@ -368,10 +451,13 @@ def snapshot(project: str) -> dict[str, dict]:
     for c in json.loads(_sh("docker", "inspect", *ids)) if ids else []:
         labels = c["Config"]["Labels"] or {}
         svc = labels.get("com.docker.compose.service")
-        if (
-            not svc
-            or labels.get("com.docker.compose.oneoff") == "True"
-            or out.get(svc, {}).get("running")
+        if not svc or labels.get("com.docker.compose.oneoff") == "True":
+            continue
+        have = out.get(svc)
+        # One container per service: the running one, else the latest started.
+        if have and (have["running"], have["started_at"]) >= (
+            c["State"]["Running"],
+            c["State"]["StartedAt"],
         ):
             continue
         out[svc] = {
@@ -399,7 +485,9 @@ def tip_block(snap: dict, magic: Any) -> int | None:
             "--socket-path",
             "/data/node.socket",
         )
-        return int(json.loads(_sh(*cmd, log=subprocess.DEVNULL))["block"])
+        # Bounded: a node that accepts the query and never answers must not
+        # hold up the step timeouts in the poll loop.
+        return int(json.loads(_sh(*cmd, log=subprocess.DEVNULL, timeout=20))["block"])
     except (RuntimeError, ValueError, KeyError, TypeError):
         return None
 
@@ -432,8 +520,21 @@ def needle_counts(
     return counts
 
 
+#: The volumes the pinned compose files declare, every profile's included.
+DECLARED_VOLUMES = ("docker", "compose", "--profile", "*", "config", "--volumes")
+
+
 def wipe(project: str, volume: str) -> None:
-    """Remove every container using the compose volume (stopped first), then the volume."""
+    """Remove every container using the compose volume (stopped first), then the volume.
+
+    The name must be a volume of the pinned compose files, every profile
+    included (``relay`` belongs to a profiled service), so a typo voids the
+    step instead of wiping nothing.
+    A declared volume that does not exist (never created, or wiped before) is
+    already empty.
+    """
+    if volume not in _sh(*DECLARED_VOLUMES, log=subprocess.DEVNULL).split():
+        raise RuntimeError(f"{volume!r} is not a volume of the compose files")
     names = _sh(
         "docker",
         "volume",
@@ -465,7 +566,27 @@ def _read(path: Path) -> Any:
         return None
 
 
+class Stopped(RuntimeError):
+    """The runner got TERM, INT or HUP (devnet-run's teardown, a slot limit)."""
+
+
+def _on_signal(signum: int, _frame: Any) -> None:
+    raise Stopped(f"signal {signal.Signals(signum).name}")
+
+
+def _kill_group(pid: int, sig: int) -> None:
+    try:
+        os.killpg(pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 class Runner:
+    #: Seconds between two tip polls of haskell-node-1.
+    TIP_POLL_S = 10.0
+    #: Seconds between two checks of the running steps.
+    LOOP_S = 1.0
+
     def __init__(self, plan: dict, root: Path, out: Path) -> None:
         self.plan, self.root, self.out = plan, root, out
         self.project = os.environ["COMPOSE_PROJECT_NAME"]
@@ -475,6 +596,14 @@ class Runner:
         self.broken_by: dict[str, str] = {}
         self.devnet: dict = {}
         self.shelley: dict = {}
+        #: Every service seen running so far (``starts`` is for a first start).
+        self.ran: set[str] = set()
+        # One stall watch for the whole battery, so a stall that spans several
+        # short steps is seen too; it restarts when haskell-node-1 is down or
+        # is a new container.
+        self.watch = StallWatch(plan["stall_s"], time.monotonic())
+        self.watched: str | None = None
+        self.next_tip = 0.0
 
     def setup(self) -> None:
         """Build (long slot only), generate the env, start the network, read the env."""
@@ -491,8 +620,14 @@ class Runner:
             print(_sh(*c, "up", "-d", "--no-deps", *self.plan["up"], log=log), file=log)
         _write(self.out / "env.json", {"devnet": self.devnet, "shelley_kes": self.shelley})
 
+    def snap(self) -> dict:
+        snap = snapshot(self.project)
+        self.ran |= {s for s, c in snap.items() if c["running"]}
+        return snap
+
     def record(self, st: dict, row: dict, summary: Any, snap: dict) -> None:
         self.rows.append(row)
+        self.rows.sort(key=lambda r: r["index"])
         rec = {
             **row,
             "summary": summary,
@@ -522,19 +657,38 @@ class Runner:
             "voided_by": kw.get("voided_by"),
         }
 
+    def poll_tip(self, now: float) -> bool:
+        """Every ``TIP_POLL_S``: haskell-node-1's tip; True once it has not advanced for ``stall_s``."""
+        if now < self.next_tip:
+            return False
+        self.next_tip = now + self.TIP_POLL_S
+        try:
+            snap = self.snap()
+        except RuntimeError:  # docker did not answer this time: no observation
+            return False
+        node = snap.get(TIP_SERVICE, {})
+        if not node.get("running") or node["id"] != self.watched:
+            self.watch.reset(now)
+            self.watched = node["id"] if node.get("running") else None
+            if not node.get("running"):
+                return False
+        return self.watch.observe(tip_block(snap, self.devnet.get("testnet_magic")), now)
+
     def batch(self, batch: list[dict]) -> None:
-        before = snapshot(self.project)
+        before = self.snap()
         running = {s for s, c in before.items() if c["running"]}
-        todo = []
+        todo, wiped = [], False
         for st in batch:
             why = pre_void(
                 st,
                 running,
                 self.broken_by,
                 env_mismatch(st["requires"], self.devnet, self.shelley),
+                self.ran,
             )
             try:
                 for vol in [] if why else st["wipe_volumes"]:
+                    wiped = True
                     wipe(self.project, vol)
             except RuntimeError as exc:
                 why = (f"volume wipe failed: {exc}", None)
@@ -543,53 +697,62 @@ class Runner:
             else:
                 todo.append(st)
         if not todo:
+            if wiped:  # a failed wipe may have stopped a service
+                self.mark_broken(before, self.snap(), batch, False)
             return
         procs, started = {}, utc_now()
-        for st in todo:
-            d = self.out / st["dir"]
-            d.mkdir(exist_ok=True)
-            env = {
-                **os.environ,
-                **st["env"],
-                "DEVNET_LOG_DIR": str(d),
-                "BATTERY_DIR": str(self.out),
-                "STEP_NAME": st["name"],
-                "STEP_INDEX": str(st["index"]),
-                "STEP_START": started,
-                "BATTERY_START": self.start,
-            }
-            with open(d / "output.log", "w") as log:
-                p = subprocess.Popen(
-                    st["argv"],
-                    cwd=self.root,
-                    env=env,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    stdin=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
-            procs[st["name"]] = [p, time.monotonic() + st["timeout_s"], None]
-        watch, stalled, next_tip = StallWatch(self.plan["stall_s"], time.monotonic()), False, 0.0
-        while any(p.poll() is None for p, _, _ in procs.values()):
-            now = time.monotonic()
-            for entry in procs.values():
-                p, deadline, killed = entry
-                if p.poll() is None and now > deadline:
-                    try:
-                        os.killpg(p.pid, signal.SIGTERM if killed is None else signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    entry[2], entry[1] = now, now + 10
-            if now >= next_tip:
-                snap, next_tip = snapshot(self.project), now + 10
-                if snap.get(TIP_SERVICE, {}).get("running"):
-                    stalled |= watch.observe(
-                        tip_block(snap, self.devnet.get("testnet_magic")), now
+        try:
+            for st in todo:
+                d = self.out / st["dir"]
+                d.mkdir(exist_ok=True)
+                env = {
+                    **os.environ,
+                    **st["env"],
+                    "DEVNET_LOG_DIR": str(d),
+                    "BATTERY_DIR": str(self.out),
+                    "STEP_NAME": st["name"],
+                    "STEP_INDEX": str(st["index"]),
+                    "STEP_START": started,
+                    "BATTERY_START": self.start,
+                }
+                with open(d / "output.log", "w") as log:
+                    p = subprocess.Popen(
+                        st["argv"],
+                        cwd=self.root,
+                        env=env,
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                        stdin=subprocess.DEVNULL,
+                        start_new_session=True,
                     )
-                else:
-                    watch.reset(now)
-            time.sleep(1)
-        ended, after = utc_now(), snapshot(self.project)
+                procs[st["name"]] = [p, time.monotonic() + st["timeout_s"], None]
+            stalled = False
+            while any(p.poll() is None for p, _, _ in procs.values()):
+                now = time.monotonic()
+                for entry in procs.values():
+                    p, deadline, killed = entry
+                    if p.poll() is None and now > deadline:
+                        _kill_group(p.pid, signal.SIGTERM if killed is None else signal.SIGKILL)
+                        entry[2], entry[1] = now, now + 10
+                stalled |= self.poll_tip(now)
+                time.sleep(self.LOOP_S)
+        finally:
+            # The step's whole process tree: what a driver left behind, a
+            # timed-out step's children that outlived TERM, and every step
+            # still running when the battery itself is stopped.
+            live = [p for p, _, _ in procs.values() if p.poll() is None]
+            for p, _, _ in procs.values():
+                _kill_group(p.pid, signal.SIGTERM)
+            for p in live:
+                try:
+                    p.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
+            for p, _, _ in procs.values():
+                _kill_group(p.pid, signal.SIGKILL)
+                p.wait()
+        ended, after = utc_now(), self.snap()
+        ignore = {svc for st in todo for svc in st["starts"]}
         for st in todo:
             p, _, killed = procs[st["name"]]
             d = self.out / st["dir"]
@@ -598,7 +761,9 @@ class Runner:
                 p.returncode, summary, st["timeout_s"] if killed is not None else None
             )
             why = (
-                quiet_change(before, after, st["needs_services"]) if st["kind"] in QUIET else None
+                quiet_change(before, after, st["needs_services"], ignore)
+                if st["kind"] in QUIET
+                else None
             )
             if stalled:
                 why = f"network stalled: {TIP_SERVICE}'s tip did not advance for {self.plan['stall_s']}s"
@@ -616,9 +781,13 @@ class Runner:
                 marks=marks if isinstance(marks, dict) else {},
             )
             self.record(st, row, summary, after)
+        self.mark_broken(before, after, todo, stalled)
+
+    def mark_broken(self, before: dict, after: dict, steps: list[dict], stalled: bool) -> None:
+        """Services the window broke ("voided by"), and those a later step mended."""
         for svc in newly_down(before, after) + ([TIP_SERVICE] if stalled else []):
             culprit = next(
-                (s["name"] for s in todo if svc in s["needs_services"]), todo[0]["name"]
+                (s["name"] for s in steps if svc in s["needs_services"]), steps[0]["name"]
             )
             self.broken_by.setdefault(svc, culprit)
         # A service a later step started again (down before, or a new container) is whole again.
@@ -633,9 +802,12 @@ class Runner:
             for f in self.plan["compose_files"]
         ]
         setup_error = None
+        old = {
+            s: signal.signal(s, _on_signal) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+        }
         try:
             self.setup()
-            first = images_of(snapshot(self.project))
+            first = images_of(self.snap())
             images: dict[str, Any] = {
                 "commit": self.commit,
                 "start": {"utc": utc_now(), "images": first},
@@ -643,15 +815,21 @@ class Runner:
             _write(self.out / "images.json", images)
             for batch in self.plan["batches"]:
                 self.batch(batch)
-            last = images_of(snapshot(self.project))
+            last = images_of(self.snap())
             if {s: i["id"] for s, i in last.items()} != {s: i["id"] for s, i in first.items()}:
                 images["end"] = {"utc": utc_now(), "images": last}
                 _write(self.out / "images.json", images)
-        except (RuntimeError, ValueError, OSError) as exc:
-            setup_error = str(exc)
+        except Exception as exc:  # any failure: every step still gets a record, and battery.json
+            setup_error = str(exc) or type(exc).__name__
+            # A second signal must not cut the records short.
+            for s in old:
+                signal.signal(s, signal.SIG_IGN)
             done = {r["name"] for r in self.rows}
             for st in (s for s in self.plan["steps"] if s["name"] not in done):
-                self.record(st, self.row(st, "void", f"battery stopped: {exc}"), None, {})
+                self.record(st, self.row(st, "void", f"battery stopped: {setup_error}"), None, {})
+        finally:
+            for s, h in old.items():
+                signal.signal(s, h)
         code = battery_exit([r["verdict"] for r in self.rows])
         table = [
             {k: r[k] for k in ("name", "kind", "verdict", "reason", "voided_by")}

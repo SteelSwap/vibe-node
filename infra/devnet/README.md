@@ -1741,11 +1741,14 @@ Each `[[step]]` has `name` (`[a-z0-9-]+`, unique; its directory is
 `NN-<name>`), `run` (an executable under `infra/devnet/`, or an argv list),
 `args`, `kind` (`passive`, `read-only`, `state-changing`, `destructive`),
 `group`, `timeout_s` (default 600), `needs_services`, `requires`, `needles`
-with `needle_services`, `wipe_volumes` and `env`. Any other key, a bad name, a
-duplicate step, a group with a state-changing or destructive step, a group
-whose steps are not consecutive, `wipe_volumes` on a non-destructive step and
-an unknown `requires` key are manifest errors: the battery stops with exit 2
-before any docker call.
+with `needle_services`, `wipe_volumes`, `env` and `starts` (interface v1.1).
+Any other key, a bad name, a duplicate step, a group with a state-changing or
+destructive step, a group whose steps are not consecutive, `wipe_volumes` on a
+non-destructive step or naming `env` (the genesis env the guard reads once), an
+`env` that sets a variable the runner sets (`COMPOSE_FILE`, `PROJECT`,
+`DEVNET_LOG_DIR`, ...), a step that needs a service it `starts`, a step that
+needs a service another step of its group `starts`, and an unknown `requires`
+key are manifest errors: the battery stops with exit 2 before any docker call.
 
 **Order and groups.** Steps run in order. Consecutive steps with the same
 non-empty `group` run concurrently, and only passive and read-only steps may
@@ -1760,7 +1763,12 @@ a running service, writes `summary.json` (`{"verdict": "pass" | "fail" |
 "void", "reason": ...}`) and optional `marks.json`, and exits 0 pass, 1 fail,
 2 void. Any other exit, a timeout or a missing summary is an error (a fail).
 When the exit code and the summary disagree, the worse wins (pass, void, fail,
-error, in that order).
+error, in that order). Each step runs in its own process group: at its
+`timeout_s` the group gets TERM, then KILL 10 s later, and when the step ends
+whatever it left running in the group is killed. When the runner itself gets
+TERM, INT or HUP (devnet-run's teardown, the short slot's limit), it kills
+every running step's group, records the unfinished steps void ("battery
+stopped: signal SIGTERM") and still writes `battery.json`.
 
 **The env guard.** After `devnet-init`, the runner reads `/env/devnet.json` and
 the KES knobs of `/env/shelley-genesis.json` and compares each step's
@@ -1777,14 +1785,27 @@ running, or when an earlier step broke that service: then it is recorded
 "voided by <step>". A service breaks when it was running before a step and is
 not after it, or (haskell-node-1) when its tip stalls; a later step that starts
 it again mends it. A passive or read-only step is void afterwards if a
-container (re)started during it or a service it needs stopped. Any step is
-void if haskell-node-1 ran but its tip did not advance for `stall_s` seconds
-(the runner polls `cardano-cli query tip` every 10 s). One-off containers
-(`docker compose run --rm`) are not counted.
+container (re)started during it (a new container, or a new start time, even if
+it stopped again) or a service it needs stopped. Any step is void if
+haskell-node-1 ran but its tip did not advance for `stall_s` seconds (the
+runner polls `cardano-cli query tip` every 10 s, each query bounded to 20 s;
+one watch for the whole battery, so a stall across several short steps
+counts). One-off containers (`docker compose run --rm`) are not counted.
+
+**`starts`** (v1.1). A step may bring up the services it lists in `starts`,
+on their first start only: if one runs when the step begins it is void
+("would restart a running service"), and if one ran earlier in the battery it
+is void ("starts is for a first start only"). The restart check ignores the
+`starts` services of every step in the window (a group's steps share one
+window), and checks every other service as usual. Once started, the service
+is a normal running service for every later step.
 
 **The volume wipe.** Before a destructive step, every volume in its
 `wipe_volumes` (compose names, e.g. `relay`) is removed: the containers using
-it are stopped and removed first. `killcycle.sh`'s exit removes only the
+it are stopped and removed first. Only the run's own project volumes are
+touched, and a name the pinned compose files do not declare (`docker compose
+--profile '*' config --volumes`: `relay` belongs to a profiled service) voids
+the step instead of wiping nothing. `killcycle.sh`'s exit removes only the
 container, so the relay's named volume survives and the next `create_vibe`
 reuses it; a kill battery that needs a fresh relay lists `wipe_volumes =
 ["relay"]`.

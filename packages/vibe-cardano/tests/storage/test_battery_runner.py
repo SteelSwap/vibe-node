@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -351,3 +353,332 @@ def test_cli_check_refuses_a_bad_manifest_before_docker(tmp_path: Path) -> None:
         check=False,
     )
     assert r.returncode == 2 and "duplicate step name" in r.stderr
+
+
+# ---- the review's runner passes: concurrency, process trees, stall, starts ----
+
+#: A driver whose behaviour comes from the step's env: $DO runs first (sh).
+EVAL_DRIVER = """#!/bin/sh
+# $1: verdict to report, $2: exit code
+[ -z "$DO" ] || eval "$DO"
+printf '{"verdict": "%s", "reason": "driver"}' "$1" > "$DEVNET_LOG_DIR/summary.json"
+exit "$2"
+"""
+
+#: ``set.py SERVICE FIELD VALUE``: edit the fake container table (JSON value).
+SET_PY = """import json, sys
+p, svc, field, value = sys.argv[1:5]
+d = json.load(open(p))
+d.setdefault(svc, {"id": svc, "running": False, "started_at": "t0", "image": "i", "image_id": "sha"})
+d[svc][field] = json.loads(value)
+json.dump(d, open(p, "w"))
+"""
+
+
+class Harness:
+    """A runner over real step processes, the docker calls replaced by a JSON container table."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.root, self.out = tmp_path / "root", tmp_path / "out"
+        drv = self.root / "infra/devnet/e.sh"
+        drv.parent.mkdir(parents=True)
+        drv.write_text(EVAL_DRIVER)
+        drv.chmod(drv.stat().st_mode | stat.S_IXUSR)
+        (self.root / "infra/devnet/c.yml").write_text("services: {}\n")
+        self.state = tmp_path / "state.json"
+        self.state.write_text(json.dumps({"haskell-node-1": c("1"), "haskell-node-2": c("2")}))
+        setpy = tmp_path / "set.py"
+        setpy.write_text(SET_PY)
+        self.set = f'"{sys.executable}" "{setpy}" "{self.state}"'
+        self.tip = [0]  # the fake tip: advances on every poll unless frozen
+        self.frozen = tmp_path / "frozen"
+        self.pids = tmp_path / "pids"
+        monkeypatch.setenv("COMPOSE_PROJECT_NAME", "vibe-devnet-test")
+        monkeypatch.setattr(battery, "snapshot", lambda _p: json.loads(self.state.read_text()))
+        monkeypatch.setattr(battery, "tip_block", self.fake_tip)
+        monkeypatch.setattr(battery, "needle_counts", lambda st, *_: {})
+        monkeypatch.setattr(battery, "images_of", lambda snap: {})
+        monkeypatch.setattr(battery.Runner, "TIP_POLL_S", 0.2)
+        monkeypatch.setattr(battery.Runner, "LOOP_S", 0.05)
+
+        def fake_setup(r: battery.Runner) -> None:
+            r.devnet, r.shelley = DEVNET, KES
+
+        monkeypatch.setattr(battery.Runner, "setup", fake_setup)
+
+    def fake_tip(self, _snap: dict, _magic: object) -> int:
+        if not self.frozen.exists():
+            self.tip[0] += 1
+        return self.tip[0]
+
+    def run(self, steps: str, battery_extra: str = "") -> tuple[dict, int]:
+        text = (
+            f'[battery]\nname = "t"\ncompose_files = ["infra/devnet/c.yml"]\n{battery_extra}\n'
+            + steps
+        )
+        self.out.mkdir(exist_ok=True)
+        code = battery.Runner(load_manifest(text, self.root), self.root, self.out).run()
+        rows = {r["name"]: r for r in json.loads((self.out / "steps.json").read_text())}
+        return rows, code
+
+
+def estep(name: str, do: str = "", verdict: str = "pass", code: int = 0, **extra: str) -> str:
+    lines = [
+        "[[step]]",
+        f'name = "{name}"',
+        'run = "infra/devnet/e.sh"',
+        f'args = ["{verdict}", "{code}"]',
+        f"env = {{ DO = {json.dumps(do)} }}",
+    ]
+    extra.setdefault("kind", '"passive"')
+    return "\n".join(lines + [f"{k} = {v}" for k, v in extra.items()]) + "\n"
+
+
+@pytest.fixture
+def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Harness:
+    return Harness(tmp_path, monkeypatch)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # A zombie (exited, not yet reaped by its parent) is not running.
+    r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    return bool(r.stdout.strip()) and not r.stdout.strip().startswith("Z")
+
+
+def test_a_group_runs_concurrently(harness: Harness) -> None:
+    # Each step waits for the other's file: run one after the other, both time out.
+    wait = 'touch "$BATTERY_DIR/{me}"; n=0; until [ -e "$BATTERY_DIR/{other}" ]; do sleep 0.1; n=$((n+1)); [ $n -lt 100 ] || exit 3; done'
+    rows, code = harness.run(
+        estep("a", wait.format(me="a", other="b"), group='"g"', timeout_s="15")
+        + estep("b", wait.format(me="b", other="a"), group='"g"', timeout_s="15")
+    )
+    assert {n: r["verdict"] for n, r in rows.items()} == {"a": "pass", "b": "pass"}
+    assert code == 0
+
+
+def test_a_group_is_a_barrier(harness: Harness) -> None:
+    # The step after a group starts only once every step of the group ended.
+    rows, _ = harness.run(
+        estep("a", "sleep 1", group='"g"')
+        + estep("b", "sleep 2", group='"g"')
+        + estep("c", kind='"state-changing"')
+    )
+    assert rows["c"]["started_utc"] >= rows["b"]["ended_utc"] == rows["a"]["ended_utc"]
+
+
+def test_a_timeout_kills_the_step_s_whole_process_tree(harness: Harness) -> None:
+    # The child ignores TERM: only the runner's KILL of the group ends it.
+    do = f'sh -c \'trap "" TERM; echo $$ > "{harness.pids}"; sleep 300\' & sleep 300'
+    t0 = time.monotonic()
+    rows, code = harness.run(estep("slow", do, timeout_s="1"))
+    assert rows["slow"]["verdict"] == "error" and "timeout after 1s" in rows["slow"]["reason"]
+    assert code == 1 and time.monotonic() - t0 < 30
+    assert not _alive(int(harness.pids.read_text()))
+
+
+def test_what_a_step_leaves_behind_is_killed(harness: Harness) -> None:
+    do = f"sh -c 'echo $$ > \"{harness.pids}\"; exec sleep 300' & sleep 0.5"
+    rows, _ = harness.run(estep("leaves", do))
+    assert rows["leaves"]["verdict"] == "pass"
+    assert not _alive(int(harness.pids.read_text()))
+
+
+def test_a_stall_voids_the_step_and_only_needers_follow(harness: Harness) -> None:
+    rows, code = harness.run(
+        estep("stalls", f'touch "{harness.frozen}"; sleep 2; rm "{harness.frozen}"')
+        + estep("needs-1", needs_services='["haskell-node-1"]')
+        + estep("needs-2", "sleep 0.5", needs_services='["haskell-node-2"]'),
+        "stall_s = 1",
+    )
+    assert rows["stalls"]["verdict"] == "void"
+    assert rows["stalls"]["reason"].startswith("network stalled: haskell-node-1's tip")
+    assert rows["needs-1"]["voided_by"] == "stalls"
+    assert rows["needs-2"]["verdict"] == "pass"
+    assert code == 2
+
+
+def test_a_restart_voids_a_passive_step_not_a_destructive_one(harness: Harness) -> None:
+    bump = f"{harness.set} haskell-node-2 started_at '\"t{{n}}\"'"
+    rows, _ = harness.run(
+        estep("quiet", bump.format(n=1), kind='"read-only"')
+        + estep("loud", bump.format(n=2), kind='"destructive"')
+        + estep("crashed", bump.format(n=3) + f"; {harness.set} haskell-node-2 running false")
+    )
+    assert rows["quiet"]["verdict"] == "void"
+    assert rows["quiet"]["reason"].startswith(
+        "container restarted during a passive step: haskell-node-2 (the step said pass"
+    )
+    assert rows["loud"]["verdict"] == "pass"
+    # Restarted and down again by the end of the window is still a restart.
+    assert rows["crashed"]["reason"].startswith("container restarted during a passive step")
+
+
+def test_starts_brings_up_a_service_once(harness: Harness) -> None:
+    up = f"{harness.set} vibe-relay running true"
+    rows, code = harness.run(
+        estep("relay-up", up, starts='["vibe-relay"]', group='"g"')
+        + estep("sibling", "sleep 0.3", group='"g"', needs_services='["haskell-node-1"]')
+        + estep("needs-relay", needs_services='["vibe-relay"]')
+        + estep("again", starts='["vibe-relay"]')
+        + estep("down", f"{harness.set} vibe-relay running false", kind='"destructive"')
+        + estep("third", starts='["vibe-relay"]')
+    )
+    assert rows["relay-up"]["verdict"] == "pass" and rows["sibling"]["verdict"] == "pass"
+    assert rows["needs-relay"]["verdict"] == "pass"
+    assert rows["again"]["reason"] == "would restart a running service: vibe-relay"
+    assert rows["third"]["reason"] == "starts is for a first start only: vibe-relay ran before"
+    assert code == 2
+
+
+def test_a_stopped_battery_kills_its_steps_and_writes_its_records(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def stop(self: battery.Runner, now: float) -> bool:
+        # As devnet-run's teardown would, once the step's sleep is running.
+        if harness.pids.exists() and harness.pids.read_text().strip():
+            raise battery.Stopped("signal SIGTERM")
+        return False
+
+    monkeypatch.setattr(battery.Runner, "poll_tip", stop)
+    do = f'sleep 300 & echo $! > "{harness.pids}"; wait'
+    rows, code = harness.run(estep("long", do) + estep("next"))
+    assert rows["long"]["reason"] == rows["next"]["reason"] == "battery stopped: signal SIGTERM"
+    assert code == 2 and not _alive(int(harness.pids.read_text()))
+    assert json.loads((harness.out / "battery.json").read_text())["exit"] == 2
+
+
+def test_run_installs_its_signal_handlers(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = {}
+
+    def fake_setup(r: battery.Runner) -> None:
+        seen.update({s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP)})
+        r.devnet, r.shelley = DEVNET, KES
+
+    monkeypatch.setattr(battery.Runner, "setup", fake_setup)
+    before = signal.getsignal(signal.SIGTERM)
+    harness.run(estep("a"))
+    assert set(seen.values()) == {battery._on_signal}
+    assert signal.getsignal(signal.SIGTERM) == before
+    with pytest.raises(battery.Stopped):
+        battery._on_signal(signal.SIGTERM, None)
+
+
+def test_setup_reads_the_kes_knobs_and_builds_only_in_the_long_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sg = {"slotsPerKESPeriod": 129600, "maxKESEvolutions": 60, "epochLength": 500}
+    calls: list[tuple[str, ...]] = []
+
+    def fake_sh(*cmd: str, **_kw: object) -> str:
+        calls.append(cmd)
+        if cmd[-1] == "/env/devnet.json":
+            return json.dumps(DEVNET)
+        return json.dumps(sg) if cmd[-1] == "/env/shelley-genesis.json" else ""
+
+    monkeypatch.setattr(battery, "_sh", fake_sh)
+    monkeypatch.setenv("COMPOSE_PROJECT_NAME", "p")
+    plan = load_manifest(SMOKE.read_text(), REPO)
+    for slot, builds in (("long", True), ("short", False)):
+        calls.clear()
+        monkeypatch.setenv("VIBE_DEVNET_SLOT", slot)
+        r = battery.Runner(plan, REPO, tmp_path)
+        r.setup()
+        assert r.shelley == {"slotsPerKESPeriod": 129600, "maxKESEvolutions": 60}
+        assert r.devnet == DEVNET
+        assert any("build" in c for c in calls) is builds
+        assert calls[-1][-4:] == ("-d", "--no-deps", "haskell-node-1", "haskell-node-2")
+    assert env_mismatch({"max_kes_evolutions": 62}, r.devnet, r.shelley) == (
+        "env mismatch: max_kes_evolutions wants 62, /env has 60"
+    )
+
+
+def test_wipe_refuses_a_volume_the_compose_files_do_not_declare(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_sh(*cmd: str, **_kw: object) -> str:
+        calls.append(cmd)
+        if cmd == battery.DECLARED_VOLUMES:
+            return "env\nnode1\nnode2\nrelay\n"
+        if cmd[:3] == ("docker", "volume", "ls"):
+            return "p_relay\n"
+        return "c1\n" if cmd[:2] == ("docker", "ps") else ""
+
+    monkeypatch.setattr(battery, "_sh", fake_sh)
+    with pytest.raises(RuntimeError, match="'reley' is not a volume"):
+        battery.wipe("p", "reley")
+    calls.clear()
+    battery.wipe("p", "relay")
+    # Every profile: relay belongs to a profiled service.
+    assert battery.DECLARED_VOLUMES[2:4] == ("--profile", "*")
+    assert ("docker", "volume", "rm", "p_relay") in calls
+    assert any(c[:3] == ("docker", "stop", "-t") for c in calls)
+    ls = next(c for c in calls if c[:3] == ("docker", "volume", "ls"))
+    assert "label=com.docker.compose.project=p" in ls
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (step("a", env='{ COMPOSE_FILE = "x.yml" }'), "env may not set COMPOSE_FILE"),
+        (step("a", "destructive", wipe_volumes='["env"]'), "may not name 'env'"),
+        (
+            step("a", starts='["r"]', needs_services='["r"]'),
+            "cannot need a service it starts: r",
+        ),
+        (
+            step("a", starts='["r"]', group='"g"')
+            + step("b", group='"g"', needs_services='["r"]'),
+            "b needs r, which a starts",
+        ),
+        (step("a", needs_services="5"), "needs_services must be a list of strings"),
+    ],
+)
+def test_review_manifest_errors(body: str, expected: str) -> None:
+    assert expected in errors(HEAD + body)
+
+
+def test_cli_compose_file_is_the_pinned_set_absolute(tmp_path: Path) -> None:
+    m = tmp_path / "m.toml"
+    m.write_text(
+        HEAD.replace(
+            '["infra/devnet/docker-compose.yml"]',
+            '["infra/devnet/docker-compose.yml", "infra/devnet/docker-compose.yml"]',
+        )
+        + step("a")
+    )
+    r = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "vibe.tools.devnet.battery",
+            "compose-file",
+            "--manifest",
+            str(m),
+            "--root",
+            str(REPO),
+        ],
+        env={**os.environ, "PYTHONPATH": str(REPO / "packages/vibe-tools/src")},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    f = str(REPO / "infra/devnet/docker-compose.yml")
+    assert r.stdout.strip() == f"{f}:{f}"
+
+
+def test_a_stall_across_short_steps_is_seen(harness: Harness) -> None:
+    # Each step is shorter than stall_s; the stall spans them.
+    harness.frozen.touch()
+    rows, _ = harness.run(
+        estep("s1", "sleep 0.6") + estep("s2", "sleep 0.6") + estep("s3", "sleep 0.6"),
+        "stall_s = 1",
+    )
+    assert rows["s3"]["reason"].startswith("network stalled")
