@@ -2167,7 +2167,8 @@ compose file set, exported to every step as `COMPOSE_FILE`; their sha256 go
 into `battery.json`) and `requires` (network-wide). Four optional keys set up
 the network: `build` (services built next to `devnet-init`, long slot only),
 `up` (started with `up -d --no-deps`; default both Haskell nodes),
-`init_args` (`DEVNET_INIT_ARGS` for `init_env.py`) and `stall_s` (default 120).
+`init_args` (`DEVNET_INIT_ARGS` for `init_env.py`), `stall_s` (default 120)
+and `stop_on_stall` (default true).
 Each `[[step]]` has `name` (`[a-z0-9-]+`, unique; its directory is
 `NN-<name>`), `run` (an executable under `infra/devnet/`, or an argv list),
 `args`, `kind` (`passive`, `read-only`, `state-changing`, `destructive`),
@@ -2222,6 +2223,15 @@ haskell-node-1 ran but its tip did not advance for `stall_s` seconds (the
 runner polls `cardano-cli query tip` every 10 s, each query bounded to 20 s;
 one watch for the whole battery, so a stall across several short steps
 counts). One-off containers (`docker compose run --rm`) are not counted.
+A stall also ends the battery when `stop_on_stall` is true, which is the default: a devnet that halts never comes back.
+With k = 5 and f = 0.05, a run of 300 slots with no block halts the
+chain for good. The runner then stops every running step at once, with TERM and
+then KILL after 10 s, the same path as a timeout, and records those steps void
+"network stalled". Every later step is recorded void "battery stopped:
+network stalled in <step>" (`voided_by` that step) without running, and the
+battery exits 2, or 1 if an earlier step failed. A halt is seen within
+`stall_s` plus one 10 s poll. A normal gap at f = 0.05 that long (1,200 slots
+at 0.1 s with no block) has a probability of about e^-60.
 
 **`starts`** (v1.1). A step may bring up the services it lists in `starts`,
 on their first start only: if one runs when the step begins it is void

@@ -496,7 +496,7 @@ def test_a_stall_voids_the_step_and_only_needers_follow(harness: Harness) -> Non
         estep("stalls", f'touch "{harness.frozen}"; sleep 2; rm "{harness.frozen}"')
         + estep("needs-1", needs_services='["haskell-node-1"]')
         + estep("needs-2", "sleep 0.5", needs_services='["haskell-node-2"]'),
-        "stall_s = 1",
+        "stall_s = 1\nstop_on_stall = false",
     )
     assert rows["stalls"]["verdict"] == "void"
     assert rows["stalls"]["reason"].startswith("network stalled: haskell-node-1's tip")
@@ -683,6 +683,43 @@ def test_a_stall_across_short_steps_is_seen(harness: Harness) -> None:
     harness.frozen.touch()
     rows, _ = harness.run(
         estep("s1", "sleep 0.6") + estep("s2", "sleep 0.6") + estep("s3", "sleep 0.6"),
-        "stall_s = 1",
+        "stall_s = 1\nstop_on_stall = false",
     )
     assert rows["s3"]["reason"].startswith("network stalled")
+
+
+def test_a_stall_ends_the_battery_by_default(harness: Harness) -> None:
+    # A halted devnet does not come back: the running steps are killed at once
+    # (not left to their timeouts) and recorded void, every later step is void
+    # without running, and the battery exits 2.
+    harness.frozen.touch()
+    do = f'echo $$ > "{harness.pids}"; sleep 300'
+    t0 = time.monotonic()
+    rows, code = harness.run(
+        estep("soak", do, group='"g"', timeout_s="600")
+        + estep("beside", "sleep 300", group='"g"', timeout_s="600")
+        + estep("later", kind='"state-changing"', needs_services='["haskell-node-2"]')
+        + estep("last"),
+        "stall_s = 1",
+    )
+    assert time.monotonic() - t0 < 30
+    assert not _alive(int(harness.pids.read_text()))
+    for name in ("soak", "beside"):
+        assert rows[name]["verdict"] == "void"
+        assert rows[name]["reason"].startswith("network stalled: haskell-node-1's tip")
+    for name in ("later", "last"):
+        assert rows[name]["verdict"] == "void"
+        assert rows[name]["reason"].startswith("battery stopped: network stalled in soak")
+        assert rows[name]["voided_by"] == "soak"
+    assert code == 2
+    battery_json = json.loads((harness.out / "battery.json").read_text())
+    assert battery_json["exit"] == 2 and len(battery_json["steps"]) == 4
+
+
+def test_stop_on_stall_must_be_a_bool() -> None:
+    text = (
+        '[battery]\nname = "t"\ncompose_files = ["infra/devnet/docker-compose.yml"]\n'
+        'stop_on_stall = "yes"\n' + step("a")
+    )
+    with pytest.raises(ManifestError, match="stop_on_stall must be true or false"):
+        load_manifest(text, REPO)
