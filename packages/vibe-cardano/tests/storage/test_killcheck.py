@@ -216,10 +216,17 @@ def test_resumed_database_passes_over_both_runs(killed_db: dict) -> None:
     assert result["trace"]["adopted"] in (len(chain), len(chain) - 1)
     assert result["trace"]["tip"]["hash"] == _hash(chain[-1])
     assert set(killed_db["reported"]) <= set(replay(read_events(killed_db["done_events"])).adopted)
-    # The ImmutableDB spans many 10·k-slot chunks from chunk 0, opened with
-    # ValidateAllChunks (the restart after a kill); the background copy may
-    # trail the tip by more than k when the child closes.
-    assert result["immutable_tip"]["slot"] >= 10 * 5 * 20
+    # The ImmutableDB spans several 10·k-slot chunks from chunk 0, opened with
+    # ValidateAllChunks (the restart after a kill). How far the background copy
+    # got when the child closed depends on the machine: closeDB stops it wherever
+    # it is (990 of the chain's slots on a loaded runner, about 1000 when idle),
+    # so the floor is three chunks, not a slot near the tip. What the copy does
+    # guarantee: it never takes the newest k blocks of the selected chain
+    # (copyToImmutableDB, Storage/ChainDB/Impl/Background.hs:161-230).
+    k = 5
+    assert result["immutable_tip"]["slot"] >= 2 * 10 * k
+    hashes = [_hash(r) for r in chain]
+    assert hashes.index(result["immutable_tip"]["hash"]) <= len(chain) - 1 - k
 
 
 def test_lost_blocks_fail_with_detail(killed_db: dict, tmp_path: Path) -> None:
