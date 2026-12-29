@@ -584,7 +584,7 @@ one devnet: a payment load (`battery_steps/tx_load.sh`), the seed-7 scenarios (`
 last, the M7.2.6 kill re-run (pass: `report.json` ok and unlinked = 0 in every cycle) and the M7.0.14 power-loss run A
 (control first) through `battery_steps/killcycle_step.sh`, which writes the step's `summary.json` from killcycle's
 `report.json` and brings the driven service back (not after a TERM). Its env takes
-`init_env.py --ledger-snapshots 100,0`, so ledger-snapshot cuts can fire; the scenarios' own devnets do not
+`init_env.py --ledgerdb-snapshots 100,0`, so ledger-snapshot cuts can fire; the scenarios' own devnets do not
 (`script_step.sh` drops the battery's `DEVNET_INIT_ARGS`). The payment load passes when each node takes every payment
 into its mempool; rejects a fork causes count as `orphaned`, and block inclusion (`confirmed`) is reported, not
 required. The drivers' Docker-free tests (a fake `docker` on `PATH`) are

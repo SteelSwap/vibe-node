@@ -44,7 +44,7 @@
 #
 # init_args: a ledger snapshot every 100 slots (10 s), written at once, no rate
 # limit, so the power-loss lane's ledger-snapshot cuts can fire (row 500;
-# init_env.py --ledger-snapshots). The default policy writes one at the
+# init_env.py --ledgerdb-snapshots). The default policy writes one at the
 # earliest 5 minutes after it is due, which a 10-60 s cycle never sees. The
 # battery's env only: script_step.sh does not pass it to the seed-7 scenarios'
 # own devnets, which keep the default policy the m7.0.12 runs had.
@@ -60,7 +60,7 @@
 name = "c2"
 compose_files = ["infra/devnet/docker-compose.yml", "infra/devnet/chaos/docker-compose.chaos.yml"]
 requires = { profile = "conway", f = 0.05, slot_length = 0.1, epoch_length = 500, genesis_protocol_version = "10.0" }
-init_args = ["--ledger-snapshots", "100,0"]
+init_args = ["--ledgerdb-snapshots", "100,0"]
 
 [[step]]
 # vibe-node syncs from the Haskell nodes: vibe-relay (the base file's, built and

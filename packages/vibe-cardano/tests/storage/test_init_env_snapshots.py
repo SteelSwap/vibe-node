@@ -1,8 +1,8 @@
-"""``init_env.py --ledger-snapshots``: the devnet's LedgerDB snapshot policy (M7.0.6c).
+"""``init_env.py --ledgerdb-snapshots``: the devnet's LedgerDB snapshot policy (M7.0.6c).
 
 The power-loss lane's ``ledger-snapshot`` cuts never fired on the devnet
 (infra/devnet/results/m7.0.14/README.md): the default policy writes a snapshot
-5 minutes to 6 hours after it is due. ``--ledger-snapshots INTERVAL[,RATE]``
+5 minutes to 6 hours after it is due. ``--ledgerdb-snapshots INTERVAL[,RATE]``
 writes ``Configuration.Storage.LedgerDB.Snapshots`` with no write delay.
 Checked here without cardano-testnet: the parse, the written object (the keys
 of the 11.2.4 release's own configuration), the refusal of a rate limit
@@ -82,7 +82,7 @@ def test_parse_refuses(text: str) -> None:
 
 
 def test_the_option_writes_the_policy(generate) -> None:
-    cfg, meta = generate("--ledger-snapshots", "100,0")
+    cfg, meta = generate("--ledgerdb-snapshots", "100,0")
     want = {"Interval": 100, "RateLimit": 0, "MinDelay": 0, "MaxDelay": 0}
     assert cfg["Configuration"]["Storage"]["LedgerDB"]["Snapshots"] == want
     assert meta["ledger_snapshots"] == want
@@ -96,7 +96,7 @@ def test_the_keys_are_the_release_configuration_s(generate) -> None:
         (REPO / "vendor/cardano-node/configuration/cardano/mainnet-config.json").read_text()
     )
     theirs = release["Configuration"]["Storage"]["LedgerDB"]["Snapshots"]
-    cfg, _ = generate("--ledger-snapshots", "100")
+    cfg, _ = generate("--ledgerdb-snapshots", "100")
     ours = cfg["Configuration"]["Storage"]["LedgerDB"]["Snapshots"]
     # RateLimit is not in the release file; vibe's port of cardano-config
     # (mithrilSnapshotOptions) and the adapter (snapshotRateLimit) name it.
@@ -104,7 +104,7 @@ def test_the_keys_are_the_release_configuration_s(generate) -> None:
 
 
 def test_vibe_reads_the_policy_it_states(generate) -> None:
-    cfg, _ = generate("--ledger-snapshots", "100,3")
+    cfg, _ = generate("--ledgerdb-snapshots", "100,3")
     ledger_db = cfg["Configuration"]["Storage"]["LedgerDB"]
     assert _snapshot_policy("LedgerDB", ledger_db) == {
         "interval": 100,
@@ -124,7 +124,7 @@ def test_no_option_leaves_the_configuration_as_generated(generate) -> None:
 def test_a_rate_limit_haskell_calls_implausible_is_refused(generate) -> None:
     # 100 slots of 0.1 s = 10 s: a 10 s rate limit is RateLimitExceedsInterval.
     with pytest.raises(SystemExit, match="ImplausibleSnapshotPolicy"):
-        generate("--ledger-snapshots", "100,10")
+        generate("--ledgerdb-snapshots", "100,10")
 
 
 def test_an_existing_env_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,5 +133,5 @@ def test_an_existing_env_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     out.mkdir()
     assert init_env.main(["--out", str(out)]) == 0
     before = (out / "configuration.yaml").read_text()
-    assert init_env.main(["--out", str(out), "--ledger-snapshots", "100"]) == 0
+    assert init_env.main(["--out", str(out), "--ledgerdb-snapshots", "100"]) == 0
     assert (out / "configuration.yaml").read_text() == before

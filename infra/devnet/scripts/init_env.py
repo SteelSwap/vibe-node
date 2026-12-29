@@ -32,7 +32,7 @@ patch that output (rework plan §2.4, decision D1):
 All three profiles rewrite the topologies from cardano-testnet's 127.0.0.1
 ports to the compose service names, and restrict key file permissions.
 
-``--ledger-snapshots INTERVAL[,RATE_LIMIT]`` (default: the configuration as
+``--ledgerdb-snapshots INTERVAL[,RATE_LIMIT]`` (default: the configuration as
 generated) writes a LedgerDB snapshot policy into ``configuration.yaml``, so
 that ledger snapshots are written often enough on a 0.1 s-slot devnet for the
 power-loss lane's ``ledger-snapshot`` cuts to fire (VNODE-482): see
@@ -128,13 +128,13 @@ def parse_ledger_snapshots(text: str) -> tuple[int, int]:
     parts = text.split(",")
     if len(parts) > 2 or not all(p.strip().isdigit() for p in parts):
         raise argparse.ArgumentTypeError(
-            f"--ledger-snapshots wants INTERVAL[,RATE_LIMIT] (whole numbers), not {text!r}"
+            f"--ledgerdb-snapshots wants INTERVAL[,RATE_LIMIT] (whole numbers), not {text!r}"
         )
     interval, rate = int(parts[0]), int(parts[1]) if len(parts) == 2 else 0
     if interval <= 0:
         # cardano-node: "Non-positive SnapshotInterval" (POM.hs:494); the
         # envelope's Interval is a NonZero too (CardanoConfigAdapter.hs:250).
-        raise argparse.ArgumentTypeError("--ledger-snapshots: INTERVAL must be positive")
+        raise argparse.ArgumentTypeError("--ledgerdb-snapshots: INTERVAL must be positive")
     return interval, rate
 
 
@@ -165,7 +165,7 @@ def apply_ledger_snapshots(out: Path, interval: int, rate_limit: int) -> dict:
     interval_s = interval * float(sg["slotLength"])
     if rate_limit >= interval_s:
         raise SystemExit(
-            f"init_env: --ledger-snapshots rate limit {rate_limit}s is not below the interval "
+            f"init_env: --ledgerdb-snapshots rate limit {rate_limit}s is not below the interval "
             f"({interval} slots = {interval_s:g}s): Haskell traces ImplausibleSnapshotPolicy "
             "(RateLimitExceedsInterval)"
         )
@@ -210,7 +210,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--active-slots-coeff", type=float)
     p.add_argument("--num-dreps", type=int)
     p.add_argument(
-        "--ledger-snapshots",
+        "--ledgerdb-snapshots",
+        dest="ledger_snapshots",
         type=parse_ledger_snapshots,
         metavar="INTERVAL[,RATE_LIMIT]",
         help="write a LedgerDB snapshot policy: every INTERVAL slots, written at once, "

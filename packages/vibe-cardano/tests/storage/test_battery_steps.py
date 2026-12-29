@@ -736,7 +736,7 @@ def test_script_step_does_not_pass_the_battery_init_args_on(
     # The runner puts the battery's init_args in every step's env; a script's
     # own devnets (scenario.sh's) do not get them unless the step says so.
     step = _script_tree(bench, SCENARIO_LIKE)
-    r = bench.run(step, "fake.sh", DEVNET_INIT_ARGS="--ledger-snapshots 100,0", **env)
+    r = bench.run(step, "fake.sh", DEVNET_INIT_ARGS="--ledgerdb-snapshots 100,0", **env)
     assert r.returncode == 0, r.stdout + r.stderr
     log = (bench.log / "script.log").read_text()
     assert f"init args: {'unset' if got is None else got}\n" in log
@@ -797,7 +797,7 @@ def test_c2_manifest_plan() -> None:
         assert steps[name]["wipe_volumes"] == [wipe]
     # The power-loss services and volumes come from the chaos override.
     assert "infra/devnet/chaos/docker-compose.chaos.yml" in plan["compose_files"]
-    assert plan["init_args"] == ["--ledger-snapshots", "100,0"]
+    assert plan["init_args"] == ["--ledgerdb-snapshots", "100,0"]
     assert plan["up"] == ["haskell-node-1", "haskell-node-2"] and plan["build"] == []
     assert steps["scenarios-seed-7"]["argv"][1:] == ["scenario.sh", "--all", "--seed", "7"]
     # The placeholders other lanes fill are comments, not steps.

@@ -1708,7 +1708,7 @@ How it works, where it differs from the kill cycles:
   due, longer than a cycle's arm window, so the class is always cut by the
   clock (`timed-fallback`), and both Haskell nodes trace
   `ImplausibleSnapshotPolicy`. Generate the env with
-  `DEVNET_INIT_ARGS='--ledger-snapshots 100,0'` (`init_env.py`: a snapshot
+  `DEVNET_INIT_ARGS='--ledgerdb-snapshots 100,0'` (`init_env.py`: a snapshot
   every 100 slots, written at once, no rate limit; the C2 battery sets it in
   `init_args`) so the class can fire.
 
@@ -2514,7 +2514,7 @@ in the battery: they have no driver yet and stay a scenario hold.
 | `Dockerfile.vibe-node` | the vibe-node image (pinned base images; the entrypoint runs the venv's python directly) and the `devnet-tests` stage |
 | `devnet-run`, `lib/host-run.sh` | the lock wrapper (local half and host half) |
 | `devnet.local.env.example` | template for the gitignored host settings |
-| `scripts/init_env.py` | `create-env` plus the profile patches and topology rewrite; `--ledger-snapshots INTERVAL[,RATE_LIMIT]` writes a LedgerDB snapshot policy |
+| `scripts/init_env.py` | `create-env` plus the profile patches and topology rewrite; `--ledgerdb-snapshots INTERVAL[,RATE_LIMIT]` writes a LedgerDB snapshot policy |
 | `scripts/smoke.sh` | the acceptance smoke check |
 | `scripts/battery.sh`, `batteries/`, `scripts/battery_steps/` | the battery runner (`vibe.tools.devnet.battery` on the host), the battery manifests and the step drivers (see "Battery runner") |
 | `results/battery-smoke/` | the smoke battery's records (no host details) |
