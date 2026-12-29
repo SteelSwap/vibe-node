@@ -90,7 +90,7 @@ do not vote on a new constitution or treasury withdrawals, the committee does no
 on its own replacement or on no-confidence. In the bootstrap phase (protocol version 9)
 only parameter changes, hard forks and info actions may be proposed, the committee and
 pools vote only on those, and DReps only on info actions. The failures, their order and their bytes are checked against the Haskell node's
-`applyTx` at protocol versions 9, 10 and 11 (59 transactions at each, frozen in
+`applyTx` at protocol versions 9, 10 and 11 (69 transactions at each, frozen in
 `tests/conformance/vectors/ledger/gov/`), and the Haskell node's own GOV tests are
 transcribed.
 
