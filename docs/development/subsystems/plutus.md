@@ -293,6 +293,19 @@ The Plutus share of the worst case now fits inside 250 ms, but the gate is set o
 
 On a development workstation, as a dry run of the harness (uplc's own iteration counts, not yet Haskell's): at the devnet budget, `loop`, `add-integer` and `unconstr-data` take 239 to 289 ms per evaluation, and the other three take under 10 ms. So the CEK share is at or over the limit before the devnet run. If the run confirms it, module 5.12 starts (decision D4).
 
+**The devnet run (devnet window 1, 2026-12-28).** `cek_timing_gate.sh` ran alone on the devnet host (`--exclusive`, commit df2c8ec1, CPython 3.14.11, 100 timed evaluations after one warm-up). The results are in `infra/devnet/results/m7.5.6/`. Every spent budget equals the Haskell golden's, and every program one iteration longer runs out, at both protocol versions. The timing fails:
+
+| workload | iterations (Haskell) | p99 at PV 10 | p99 at PV 11 | CEK share p99 ≤ 250 ms |
+|---|---|---|---|---|
+| `loop` | 14,595 | 465 ms | 478 ms | FAIL |
+| `add-integer` | 11,131 | 471 ms | 493 ms | FAIL |
+| `unconstr-data` | 12,662 | 490 ms | 515 ms | FAIL |
+| `sha2-10KiB` | 333 | 24 ms | 25 ms | pass |
+| `ed25519` | 184 | 8 ms | 17 ms | pass |
+| `bls-miller-loop` | 26 | 11 ms | 10 ms | pass |
+
+The dry run's 239 to 289 ms were workstation numbers at uplc's own iteration counts; these are the gate's. The cheap-builtin workloads are about twice the limit for the CEK share alone, so the gate goes to module 5.12 (VNODE-578, decision D4), which this run does not start.
+
 ## Verification
 
 What is checked against Haskell, how, and with what result at the 5.10 branch (`vendor/uplc` at c425ecff, the uplc#22 merge, the 11.2.4 ledger oracle image `vibe-node/ledger-oracle:11.2.4-e4`). "Live" needs the oracle image and is skipped without it (`oracle` marker); "golden" replays frozen Haskell answers and runs in CI.
@@ -337,7 +350,7 @@ Work in this lane that is known but held, as of 2026-12-24. Every row names the 
 | `blsDeserialize` for the cardano-base serde vectors (strict xfail) | pyblst has no uncompressed decode; no 11.2.4 builtin uses one | VNODE-467 (M7.5.5b) | pyblst or the fork gains `blst_p{1,2}_deserialize` |
 | libsecp256k1 0.3.2 in CI and the node images ([gap](../../specs/gaps/plutus.md#plutus-ci-and-the-node-images-use-the-distributions-libsecp256k1-not-the-pinned-032)) | belongs to the CI and image owners | VNODE-490 (M7.0.15) | 0.15 builds 0.3.2 |
 | ~~The random-term differential against the 1.71 sidecar under E and G~~ | **done** (wave K): 2702 seeded closed terms, every builtin (and the size-dependent ones on far-apart sizes), case/constr, delay/force and error; every term agrees with the plutus 1.71.0.0 `uplc` on result or error class and exact budget, in counting and restricting mode (theeldermillenial/uplc#20, `tests/test_random_term_differential.py`) | VNODE-479 (M7.5.6) | done |
-| The CEK share of the timing gate on the devnet host | the job is `infra/devnet/scripts/cek_timing_gate.sh` (branch `m7.5.6c-cek-timing-gate`): it records the Haskell golden at the devnet's `maxTxExUnits`, then times the node's phase-2 path ("Timing feasibility"); not run yet | VNODE-479 (M7.5.6); the faster CEK, M7.5.12 (VNODE-578, Backlog), only if it fails | a devnet run under the devnet-run lock |
+| The CEK share of the timing gate on the devnet host | measured in devnet window 1 (2026-12-28, `infra/devnet/results/m7.5.6/`): every budget equals Haskell's, but `loop`, `add-integer` and `unconstr-data` take 465 to 515 ms p99 against 250 ms, so the gate fails | M7.5.12 (VNODE-578), decision D4 | M7.5.12's CEK passes the same job |
 | The whole timing gate (rework plan items 1-3: full `applyTx` of a worst-case transaction at 250 ms p99, the typical-load mean at most 10 ms, max-size blocks); the CEK run above settles only its phase-2 share | measurement points 4.21 and 8.9 (full `applyTx`) and 0.9 (a timing column on every differential transaction) | M7.4.21's and M7.8.9's cards; VNODE-552 (M7.0.9) | the C2 differential timing column (m7.int.c2) |
 | The fork's own `benchmarks/cek_max_budget.py` and 14,000,000-memory goldens: the benchmark always exits 0, judges the maximum without the budget column and calls the machine under variant G; `max_budget_cases.py`'s `TX_BUDGET` comment calls the 14,000,000 memory conservative; the golden names no oracle image ID. The devnet gate no longer uses them | uplc fork lane, with M7.5.6 | VNODE-479 (comment) | this row | the fork's next change to its max-budget files |
 | A plan for a native CEK machine in Rattle or Rust (decision B6): design note, Python binding, platform matrix, verification plan | plan only, not scheduled | VNODE-595 (M7.5.12b), Backlog (low) | Elder schedules it |
