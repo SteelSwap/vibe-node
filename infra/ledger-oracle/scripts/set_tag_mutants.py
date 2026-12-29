@@ -1,23 +1,23 @@
-"""Snapshots with one set tag retagged, and Haskell's answer to each (M7.4.3b).
+"""Ledger snapshots with one set tag retagged, and Haskell's answer to each (M7.4.3b).
 
 Stdlib only: it runs on the devnet host, from set_tag_mutants_devnet.sh.
 
-The source is a committed devnet chain whose ImmutableDB is committed too, so
-db-analyser can start from its snapshot: ``tests/conformance/vectors/block/
-devnet-conway-tx-chain`` and its snapshot ``1462_db-analyser`` (both written by
-cardano-node 11.2.4). Every CBOR set in a NewEpochState is read with
-``allowTag 258`` (cardano-ledger-binary Decoding/Decoder.hs:1338-1345), the
-Conway gov state's included since M7.4.3b types it at load. Each case retags the
-tag-258 head ``d9 01 02`` at one offset of the snapshot's ``state`` to 259: every
-occurrence of those three bytes, so the set is not chosen by our own decoder
-(an occurrence inside a byte string only changes the bytes there).
+Every CBOR set in a NewEpochState is read with ``allowTag 258``
+(cardano-ledger-binary Decoding/Decoder.hs:1338-1345), the Conway gov state's
+included now that M7.4.3b types it at load. The sources are two committed devnet
+snapshots written by cardano-node 11.2.4 (:data:`SOURCES`): the one the sqlite
+restore tests mutate, and the newest of the tx chain's. Each case retags the
+tag-258 head ``d9 01 02`` at one offset of a snapshot's ``state`` to 259, at every
+offset where those three bytes occur, so the sets are not chosen by our own
+decoder (an occurrence inside a byte string only changes the bytes there).
 
-``make WORK`` writes ``WORK/env`` and one db-analyser database per case under
-``WORK/cases`` (``control``, the snapshot unchanged, and ``tag259-<offset>``),
-each with the chain's ImmutableDB and the snapshot under ``ledger/``.
+``make WORK`` writes, per source, ``WORK/<source>/env`` and one snapshot
+directory per case, ``WORK/<source>/<case>/<slot>_db-analyser`` (``control`` the
+snapshot unchanged, ``tag259-<offset>`` a mutant), and ``WORK/requests.jsonl``: one
+ledger-oracle ``load_snapshot`` request per case.
 
-``collect OUT IMAGE_ID`` reads each case's db-analyser output and exit code from
-OUT and writes ``OUT/results.json``.
+``collect OUT IMAGE_ID`` pairs ``OUT/requests.jsonl`` with the oracle's
+``OUT/answers.jsonl`` and writes ``OUT/results.json``.
 """
 
 from __future__ import annotations
@@ -28,10 +28,20 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-CHAIN = REPO / "tests/conformance/vectors/block/devnet-conway-tx-chain"
-SLOT = 1462
-SNAPSHOT = CHAIN / f"snapshot/{SLOT}_db-analyser"
+VECTORS = REPO / "tests/conformance/vectors"
+SOURCES = {
+    "devnet-conway-1349": (
+        VECTORS / "ledger/devnet-conway/snapshot/1349_db-analyser",
+        VECTORS / "ledger/devnet-conway/env",
+    ),
+    "devnet-conway-tx-chain-1462": (
+        VECTORS / "block/devnet-conway-tx-chain/snapshot/1462_db-analyser",
+        VECTORS / "block/devnet-conway-tx-chain/env",
+    ),
+}
 SET_TAG = bytes.fromhex("d90102")
+#: Where the oracle container sees WORK.
+MOUNT = Path("/work")
 
 
 def offsets(state: bytes) -> list[int]:
@@ -50,46 +60,59 @@ def mutant(state: bytes, i: int) -> bytes:
 
 
 def make(work: Path) -> None:
-    shutil.copytree(CHAIN / "env", work / "env")
-    state = (SNAPSHOT / "state").read_bytes()
-    cases = {"control": state} | {f"tag259-{i}": mutant(state, i) for i in offsets(state)}
-    for name, body in cases.items():
-        db = work / "cases" / name
-        shutil.copytree(CHAIN / "immutable", db / "immutable")
-        snap = db / "ledger" / f"{SLOT}_db-analyser"
-        snap.mkdir(parents=True)
-        for f in ("meta", "tables"):
-            shutil.copyfile(SNAPSHOT / f, snap / f)
-        (snap / "state").write_bytes(body)
-    print(f"set_tag_mutants: {len(cases)} cases in {work / 'cases'}")
+    requests = []
+    for source, (snapshot, env) in SOURCES.items():
+        shutil.copytree(env, work / source / "env")
+        state = (snapshot / "state").read_bytes()
+        cases = {"control": state} | {f"tag259-{i}": mutant(state, i) for i in offsets(state)}
+        for name, body in cases.items():
+            snap = work / source / name / snapshot.name
+            snap.mkdir(parents=True)
+            for f in ("meta", "tables"):
+                shutil.copyfile(snapshot / f, snap / f)
+            (snap / "state").write_bytes(body)
+            requests.append(
+                {
+                    "op": "load_snapshot",
+                    "path": str(MOUNT / source / name / snapshot.name),
+                    "config": str(MOUNT / source / "env/configuration.yaml"),
+                    "id": len(requests) + 1,
+                }
+            )
+    (work / "requests.jsonl").write_text("".join(json.dumps(r) + "\n" for r in requests))
+    print(f"set_tag_mutants: {len(requests)} cases from {len(SOURCES)} snapshots in {work}")
 
 
 def collect(out: Path, image_id: str) -> None:
+    requests = [json.loads(ln) for ln in (out / "requests.jsonl").read_text().splitlines()]
+    answers = {}
+    for ln in (out / "answers.jsonl").read_text().splitlines():
+        a = json.loads(ln)
+        answers[a.get("id")] = a
     rows = []
-    for rc in sorted(out.glob("*.rc")):
-        name = rc.stem
-        text = (out / f"{name}.txt").read_text(errors="replace")
+    for r in requests:
+        source, name = Path(r["path"]).relative_to(MOUNT).parts[:2]
+        a = answers.get(r["id"], {})
         rows.append(
             {
+                "source": source,
                 "case": name,
                 "offset": None if name == "control" else int(name.split("-")[1]),
-                "exit": int(rc.read_text().strip()),
-                "lines": [
-                    ln.rstrip() for ln in text.splitlines() if "TraceImmutableDBEvent" not in ln
-                ],
+                "ok": a.get("ok"),
+                "error_text": a.get("error_text"),
+                "answer": a,
             }
         )
-    rows.sort(key=lambda r: -1 if r["offset"] is None else r["offset"])
     meta = {
         "module": "m7.4.3b",
         "image_id": image_id,
-        "chain": str(CHAIN.relative_to(REPO)),
-        "snapshot": SNAPSHOT.name,
-        "command": "db-analyser --db CASE --config env/configuration.yaml --in-mem "
-        f"--verbose --analyse-from {SLOT} --trace-ledger --num-blocks-to-process 1",
+        "op": "load_snapshot (LedgerOracle.Ledger.loadSnapshotOp, openStateRefFromSnapshot)",
+        "sources": {s: str(p.relative_to(REPO)) for s, (p, _) in SOURCES.items()},
         "cases": rows,
     }
     (out / "results.json").write_text(json.dumps(meta, indent=1) + "\n")
+    bad = [r for r in rows if r["ok"] is None]
+    print(f"set_tag_mutants: {len(rows)} answers, {len(bad)} missing")
 
 
 if __name__ == "__main__":
