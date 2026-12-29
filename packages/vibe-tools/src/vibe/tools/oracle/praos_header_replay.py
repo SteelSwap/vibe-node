@@ -14,9 +14,10 @@ its ImmutableDB is available, VNODE-683).
 Per header (``validateHeader`` of the ChainDB, HeaderValidation.hs:514-542,
 without the envelope, which the harness only checks for linkage):
 
-1. the ledger view for its slot: the Praos view of the 3.11b kernel
-   (:meth:`vibe.cardano.node.kernel.NodeKernel.ledger_view`, the port of
-   ``getLedgerView``) answered from the snapshot of the header's epoch, wrapped
+1. the ledger view for its slot: the Praos view (``ledgerViewForecastAt`` at the
+   snapshot's tip, ``protocolLedgerView`` of the snapshot's state ticked within
+   its epoch after it; :class:`EpochLedgerViews`) answered from the snapshot of
+   the header's epoch, wrapped
    in the hard fork view with the snapshot telescope's past bounds and its
    ``mostRecentTransitionInfo`` (``protocolLedgerView`` of the hard fork
    block, HardFork/Combinator/Ledger.hs:448-473). Within an epoch the Praos
@@ -103,6 +104,7 @@ from typing import Any
 
 from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW, decode_full_decoder
 from vibe.cardano.binary.reader import CborReader
+from vibe.cardano.consensus.forecast import ledger_view_forecast_at, protocol_ledger_view
 from vibe.cardano.consensus.hardfork.cardano.eras import (
     CardanoEra,
     era_index_of_block_tag,
@@ -125,7 +127,6 @@ from vibe.cardano.consensus.ledger.snapshot import (
 from vibe.cardano.consensus.protocol.praos import HeaderView, PraosLedgerView
 from vibe.cardano.consensus.shelley.block import protocol_header_view
 from vibe.cardano.network.block import GenesisHash
-from vibe.cardano.node.kernel import NodeKernel
 from vibe.cardano.protocol.praos.header import Header, decode_header
 from vibe.cardano.storage.cardano_disk import cbor_item_end, decode_cardano_disk_block
 
@@ -273,44 +274,91 @@ def header_state_bytes(state_file: bytes) -> bytes:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True)
+class _EpochSource:
+    """A snapshot's current-era ``ShelleyLedgerConfig``, state and epoch arithmetic."""
+
+    cfg: Any
+    state: Any
+    era_start_slot: int
+    era_start_epoch: int
+    epoch_size: int
+
+    def epoch_of(self, slot: int) -> int:
+        """``slotToEpoch`` of the current era's ``EraParams``, no later era known
+        (HardFork/History/Qry.hs).
+        """
+        return self.era_start_epoch + (slot - self.era_start_slot) // self.epoch_size
+
+    def praos_view(self, slot: int) -> PraosLedgerView:
+        """The snapshot's Praos view for a ``slot`` of its epoch, at or after its tip.
+
+        At the tip it is ``forecastFor (ledgerViewForecastAt cfg st) slot``;
+        after it, ``protocolLedgerView`` of the state ticked within its epoch
+        (Shelley/Ledger/SupportsProtocol.hs:79-127): TICKF changes nothing
+        inside an epoch, and the harness has one snapshot per epoch, so it does
+        not stop at the forecast range ``3k/f`` slots after the tip as the
+        forge's view does.
+        """
+        from vibe.cardano.consensus.shelley.ledger import TickedShelleyLedgerState
+        from vibe.cardano.network.block import Origin
+
+        st = self.state
+        forecast = ledger_view_forecast_at(self.cfg, st)
+        at = forecast.forecast_at
+        if not isinstance(at, Origin):
+            if slot == at:
+                return forecast.forecast_for(slot)  # type: ignore[no-any-return]
+            if slot < at:
+                raise LookupError(f"slot {slot} is before the snapshot's tip at {at}")
+        ticked = TickedShelleyLedgerState(
+            st.shelley_ledger_tip, st.shelley_ledger_transition, st.shelley_ledger_state
+        )
+        return protocol_ledger_view(self.cfg, ticked)  # type: ignore[no-any-return]
+
+
 class EpochLedgerViews:
     """The hard fork ledger view of a slot, from the snapshot of the slot's epoch.
 
     For ``slot`` the snapshot used is the latest one whose tip is at or before
-    ``slot`` and in the same epoch; there the 3.11b kernel's
-    :meth:`~vibe.cardano.node.kernel.NodeKernel.ledger_view` is exactly
-    ``forecastFor`` of ``ledgerViewForecastAt`` (the current forecast) at the
-    tip and ``protocolLedgerView`` of the state ticked within its epoch after
-    it. No snapshot for the epoch is a harness input error (``LookupError``),
-    not a verdict.
+    ``slot`` and in the same epoch; its Praos view is ``forecastFor`` of
+    ``ledgerViewForecastAt`` (the current forecast) at the tip and
+    ``protocolLedgerView`` of the state ticked within its epoch after it
+    (:class:`_EpochSource`). No snapshot for the epoch is a harness input error
+    (``LookupError``), not a verdict.
     """
 
     def __init__(self, ledger_cfg: Any, snapshots: Sequence[Snapshot]) -> None:
         self._cfg = ledger_cfg
         entries = []
         for snap in sorted(snapshots, key=lambda s: s.tip_slot):
-            kernel = NodeKernel(chain_db=None)
-            kernel.set_ext_ledger_state(ledger_cfg, snap.ext)
-            held = kernel._held
-            assert held is not None
-            entries.append((snap, kernel, held))
+            hfs = snap.ext.ledger_state
+            era = hfs.era
+            src = _EpochSource(
+                cfg=ledger_cfg.per_era[era].shelley_ledger_config,
+                state=hfs.current.current_state,
+                era_start_slot=hfs.current.current_start.bound_slot,
+                era_start_epoch=hfs.current.current_start.bound_epoch,
+                epoch_size=ledger_cfg.shape.eras[era].era_epoch_size,
+            )
+            entries.append((snap, src))
         self._entries = entries
         self.used: dict[str, list[int]] = {}
 
-    def snapshot_for(self, slot: int) -> tuple[Snapshot, NodeKernel]:
+    def snapshot_for(self, slot: int) -> tuple[Snapshot, _EpochSource]:
         best = None
-        for snap, kernel, held in self._entries:
-            if snap.tip_slot <= slot and held.epoch_of(snap.tip_slot) == held.epoch_of(slot):
-                best = (snap, kernel)
+        for snap, src in self._entries:
+            if snap.tip_slot <= slot and src.epoch_of(snap.tip_slot) == src.epoch_of(slot):
+                best = (snap, src)
         if best is None:
             raise LookupError(f"no snapshot of the epoch of slot {slot} at or before it")
         return best
 
     def praos_view(self, slot: int) -> PraosLedgerView:
-        """The Praos ledger view for ``slot`` (3.11b's ``NodeKernel.ledger_view``)."""
-        snap, kernel = self.snapshot_for(slot)
+        """The Praos ledger view for ``slot``, from the snapshot of its epoch."""
+        snap, src = self.snapshot_for(slot)
         self.used.setdefault(snap.name, []).append(slot)
-        return kernel.ledger_view(slot)
+        return src.praos_view(slot)
 
     def at(self, slot: int) -> hfc.HardForkLedgerView:
         """``protocolLedgerView`` of the hard fork block for ``slot``.
@@ -320,7 +368,7 @@ class EpochLedgerViews:
         snapshot's ledger telescope (within an era and an epoch the ticked
         state's is the same: HardFork/Combinator/Ledger.hs:168-209).
         """
-        snap, _kernel = self.snapshot_for(slot)
+        snap, _src = self.snapshot_for(slot)
         hfs = snap.ext.ledger_state
         view = self.praos_view(slot)
         return hfc.HardForkLedgerView(
@@ -508,8 +556,8 @@ def slot_epoch(inputs: ReplayInputs, slot: int) -> int:
     """The epoch of ``slot`` in the final snapshot's current era.
 
     ``slotToEpoch`` of that era's ``EraSummary`` (HardFork/History/Qry.hs): its
-    start ``Bound`` and its ``EraParams`` epoch size, as the 3.11b kernel's
-    ``epoch_of``. Not ``slot // epochLength``: a chain whose Byron epochs have
+    start ``Bound`` and its ``EraParams`` epoch size, as
+    :meth:`_EpochSource.epoch_of`. Not ``slot // epochLength``: a chain whose Byron epochs have
     another length (preprod's four 21,600-slot epochs) puts every later epoch
     boundary elsewhere. Valid for slots of that era and of earlier eras with
     the same epoch size starting on an epoch boundary of it.

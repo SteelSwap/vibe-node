@@ -2,15 +2,12 @@
 
 The running node never decoded tag 258 to a Python set: importing pycardano 0.19.2
 popped 258 from cbor2pure's semantic decoders, so the legacy modules got
-``CBORTag(258, list)``. Two users depend on it:
-
-* ``serialization/transaction.py``: ``decode_block_body_from_array`` hashes a tx body
-  by re-encoding the decoded map (``_tx_hash``). A set re-encodes in hash order, so a
-  Conway body whose input set has two or more entries hashed to a wrong TxId that
-  changed with ``PYTHONHASHSEED``. Live block intake (``node/peer_manager.py``) and the
-  replay both use this path.
-* ``sync/replay.py``: ``_unwrap_cbor_set`` only recognises ``CBORTag``; a set made
-  the replay drop every Conway input (body key 0) and certificate (key 4).
+``CBORTag(258, list)``. ``serialization/transaction.py`` depends on it:
+``decode_block_body_from_array`` hashes a tx body by re-encoding the decoded map
+(``_tx_hash``). A set re-encodes in hash order, so a Conway body whose input set has
+two or more entries hashed to a wrong TxId that changed with ``PYTHONHASHSEED``.
+(The other user, the ``cred_stakes`` replay's ``_unwrap_cbor_set``, was deleted at
+the M7.6.9d ChainDB cutover.)
 
 Each check runs in a fresh interpreter per seed, because the hash seed is fixed at
 interpreter start.
@@ -35,7 +32,6 @@ from vibe.cardano.serialization import legacy_cbor
 from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
 from vibe.cardano.serialization.legacy_cbor import CBORTag
 from vibe.cardano.serialization.transaction import decode_block_body_from_array
-from vibe.cardano.sync.replay import _extract_outputs_inputs_from_block_body
 
 ins = CBORTag(258, [[bytes([i]) * 32, i] for i in range(5)])
 cert = [0, [0, b"\x11" * 28]]  # stake registration, Conway tag-258 cert set
@@ -45,13 +41,10 @@ block = legacy_cbor.dumps([[], [body], [{}], {}, []])
 block_array = legacy_cbor.loads(block)
 
 decoded = decode_block_body_from_array(block_array, CardanoEra.CONWAY, skip_pycardano=True)
-consumed, created, certs = _extract_outputs_inputs_from_block_body(block_array, CardanoEra.CONWAY)
 print(json.dumps({
     "inputs_type": type(block_array[1][0][0]).__name__,
     "tx_hash": decoded.transactions[0].tx_hash.hex(),
     "want": hashlib.blake2b(body_cbor, digest_size=32).hexdigest(),
-    "consumed": [c.hex() for c in consumed],
-    "certs": len(certs),
 }))
 """
 
@@ -65,14 +58,11 @@ def _probe(seed: str) -> dict:
 
 
 @pytest.mark.parametrize("seed", SEEDS)
-def test_multi_input_tx_hash_and_replay_unwrap_are_seed_independent(seed: str) -> None:
+def test_multi_input_tx_hash_is_seed_independent(seed: str) -> None:
     got = _probe(seed)
     assert got["inputs_type"] == "CBORTag"
     # The tx hash is the hash of the body's own bytes, under every seed.
     assert got["tx_hash"] == got["want"]
-    # Replay sees all five inputs in wire order and the certificate set.
-    assert got["consumed"] == [(bytes([i]) * 32 + i.to_bytes(2, "big")).hex() for i in range(5)]
-    assert got["certs"] == 1
 
 
 def test_set_tag_decodes_as_a_tag_in_wire_order() -> None:

@@ -1,6 +1,6 @@
 # Node
 
-Node orchestration: the run shell, the database checks around it, the node's threads, the forge loop, peer management and the NodeKernel consensus state.
+Node orchestration: the run shell, the database checks around it, the node's threads, the forge loop and peer management.
 
 ## Run shell
 
@@ -52,7 +52,7 @@ The node ends only by an exception. `SIGTERM` exits with status 0, `SIGINT` with
 
 The first exception decides both, as in Haskell, where the exit path runs in `catch` handlers with asynchronous exceptions masked. Once the main thread leaves its wait, a `SIGTERM` or `SIGINT` is logged and dropped (a second one kills the process), a thread that fails while it stops is logged instead of linked, and an error from closing the ChainDB is logged. So a corruption still ends with status 1 and no `clean` when `SIGTERM` arrives during the close, and `SIGTERM` still ends with status 0 and `clean` when a peer connection fails while it is torn down ([gap entry](../../../specs/gaps/block_production.md#kernel-node-threads-get-1-s-to-stop-on-the-shutdown-event-before-the-registry-cancels-them)).
 
-`_legacy_open_chain_db_and_ledger` holds the pre-rework start-up (storage construction, opening the ImmutableDB in place, nonce bootstrap and oracle, ledger snapshot restore, stake seeding, mempool and kernel construction) in one function. Its docstring lists which module replaces each part. There is no Mithril import step: `--database-path` is a Haskell-layout database and `<db>/immutable` is opened where it is (M7.2.7). Both stores honour their validation policies: the ImmutableDB `ValidateAllChunks` and the VolatileDB `ValidateAll` after an unclean stop (M7.2.7b, m7.2.6b), each with the Cardano `nodeCheckIntegrity`; see the [gap entry](../../../specs/gaps/storage.md#storage-the-volatiledb-ignores-its-validation-policy-after-an-unclean-shutdown).
+`_open_node` opens the node's ChainDB as Haskell's `runWith` does before `continueWithCleanChainDB` (Node.hs:507-545): the random generators, the ChainDB through `node/chain_db_open.open_chain_db` (`openChainDB`, Node.hs:850-883, over `openDBInternal` with the LedgerDB `initialize`), then the node's threads. Since the M7.6.9d cutover there is no legacy start-up path: no nonce bootstrap or cache, no ledger snapshot restore of its own and no stake seeding. There is no Mithril import step: `--database-path` is a Haskell-layout database and `<db>/immutable` is opened where it is (M7.2.7). Both stores honour their validation policies: the ImmutableDB `ValidateAllChunks` and the VolatileDB `ValidateAll` after an unclean stop (M7.2.7b, m7.2.6b), each with the Cardano `nodeCheckIntegrity`; see the [gap entry](../../../specs/gaps/storage.md#storage-the-volatiledb-ignores-its-validation-policy-after-an-unclean-shutdown).
 
 ### Database root files
 
@@ -155,7 +155,7 @@ The shell, the ChainDB arguments it sets and the `NodeThreads` scope handed to `
 
 ### Node Kernel API (contract)
 
-The `NodeKernel` and `NodeKernelArgs` records copied field by field from `Ouroboros.Consensus.NodeKernel`, with `initNodeKernel` and the TxSubmission mempool reader/writer. M7.8.18 rewrites `vibe.cardano.node.kernel` as this record.
+The `NodeKernel` and `NodeKernelArgs` records copied field by field from `Ouroboros.Consensus.NodeKernel`, with `initNodeKernel` and the TxSubmission mempool reader/writer. The pre-M7 `vibe.cardano.node.kernel` was deleted at the M7.6.9d ChainDB cutover (its nonces, stake and delegation now come from the LedgerDB's ledger states); M7.8.18 builds the node kernel as this record.
 
 ::: vibe.cardano.node.kernel_api
     options:
@@ -167,15 +167,6 @@ The `NodeKernel` and `NodeKernelArgs` records copied field by field from `Ourobo
 Slot-by-slot leader check and block forging. Runs as the `vibe-forge` linked thread and wakes on slot boundaries or block arrival.
 
 ::: vibe.cardano.node.forge_loop
-    options:
-      show_source: false
-      members_order: source
-
-### Node Kernel
-
-Praos chain-dependent state — epoch nonces, delegation, stake distribution, protocol parameters. Nonce checkpoints for fork switch rollback.
-
-::: vibe.cardano.node.kernel
     options:
       show_source: false
       members_order: source

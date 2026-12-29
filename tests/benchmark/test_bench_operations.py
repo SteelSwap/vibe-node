@@ -2,7 +2,10 @@
 
 Measures performance of the core operational code paths:
 - VolatileDB read/write
-- LedgerDB UTxO lookup and block application
+
+(The pre-M7 LedgerDB UTxO benchmarks were deleted with it at the M7.6.9d
+ChainDB cutover; the ported LedgerDB's UTxO tables are benchmarked in
+``test_bench_sqlite_utxo_backend.py``.)
 
 Run: uv run pytest tests/benchmark/test_bench_operations.py -v --benchmark-only
 """
@@ -10,11 +13,9 @@ Run: uv run pytest tests/benchmark/test_bench_operations.py -v --benchmark-only
 from __future__ import annotations
 
 import hashlib
-from typing import Any
 
 from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
 from vibe.cardano.storage.immutable_db.api import BlockComponent
-from vibe.cardano.storage.ledger import LedgerDB
 from vibe.cardano.testing.chain_blocks import open_volatile_db, synth_block
 
 # ---------------------------------------------------------------------------
@@ -25,26 +26,6 @@ from vibe.cardano.testing.chain_blocks import open_volatile_db, synth_block
 def _make_hash(seed: int) -> bytes:
     """Deterministic 32-byte hash from an integer seed."""
     return hashlib.blake2b(seed.to_bytes(8, "big"), digest_size=32).digest()
-
-
-def _make_txin_key(tx_idx: int) -> bytes:
-    """Create a 34-byte TxIn key: 32-byte tx_hash + 2-byte index."""
-    tx_hash = _make_hash(tx_idx)
-    return tx_hash + (tx_idx % 65536).to_bytes(2, "big")
-
-
-def _make_utxo_entry(tx_idx: int) -> tuple[bytes, dict[str, Any]]:
-    """Create a (key, column_values) pair for LedgerDB insertion."""
-    key = _make_txin_key(tx_idx)
-    tx_hash = key[:32]
-    tx_index = tx_idx % 65536
-    return key, {
-        "tx_hash": tx_hash,
-        "tx_index": tx_index,
-        "address": f"addr_test1qz{tx_idx:040d}",
-        "value": 2_000_000 + tx_idx,
-        "datum_hash": b"",
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -104,88 +85,3 @@ class TestVolatileDB:
                 db.put_block(blk)
 
         benchmark.pedantic(add_batch, rounds=100)
-
-
-# ---------------------------------------------------------------------------
-# LedgerDB / UTxO benchmarks
-# ---------------------------------------------------------------------------
-
-
-class TestLedgerDB:
-    """Benchmark LedgerDB UTxO operations.
-
-    The LedgerDB is the performance-critical component for block
-    validation. UTxO lookup and block application must be fast.
-    """
-
-    def test_utxo_lookup_hit(self, benchmark) -> None:
-        """Look up an existing UTxO by TxIn key."""
-        db = LedgerDB(k=100)
-        # Seed with 10,000 UTxOs
-        entries = [_make_utxo_entry(i) for i in range(10_000)]
-        db.apply_block(consumed=[], created=entries, block_slot=0)
-        target_key = _make_txin_key(5000)
-
-        result = benchmark.pedantic(db.get_utxo, args=(target_key,), rounds=100)
-        assert result is not None
-
-    def test_utxo_lookup_miss(self, benchmark) -> None:
-        """Look up a non-existent UTxO (miss path)."""
-        db = LedgerDB(k=100)
-        entries = [_make_utxo_entry(i) for i in range(10_000)]
-        db.apply_block(consumed=[], created=entries, block_slot=0)
-        missing_key = _make_txin_key(99999)
-
-        result = benchmark.pedantic(db.get_utxo, args=(missing_key,), rounds=100)
-        assert result is None
-
-    def test_apply_block_300_mutations(self, benchmark) -> None:
-        """Apply a block with 150 consumed + 150 created UTxOs.
-
-        This is the typical block application workload — roughly 300 total
-        UTxO mutations per block on mainnet.
-        """
-
-        def apply_one():
-            db = LedgerDB(k=100)
-            # Seed with initial UTxOs
-            initial = [_make_utxo_entry(i) for i in range(1000)]
-            db.apply_block(consumed=[], created=initial, block_slot=0)
-
-            # Apply a block: consume 150, create 150 new
-            consumed_keys = [_make_txin_key(i) for i in range(150)]
-            created = [_make_utxo_entry(1000 + i) for i in range(150)]
-            db.apply_block(consumed=consumed_keys, created=created, block_slot=1)
-
-        benchmark.pedantic(apply_one, rounds=100)
-
-    def test_rollback_single_block(self, benchmark) -> None:
-        """Roll back a single block."""
-
-        def rollback_one():
-            db = LedgerDB(k=100)
-            initial = [_make_utxo_entry(i) for i in range(1000)]
-            db.apply_block(consumed=[], created=initial, block_slot=0)
-
-            consumed_keys = [_make_txin_key(i) for i in range(50)]
-            created = [_make_utxo_entry(1000 + i) for i in range(50)]
-            db.apply_block(consumed=consumed_keys, created=created, block_slot=1)
-
-            db.rollback(1)
-
-        benchmark.pedantic(rollback_one, rounds=100)
-
-    def test_utxo_lookup_in_large_set(self, benchmark) -> None:
-        """UTxO lookup in a set of 100,000 entries."""
-        db = LedgerDB(k=10)
-        # Build in batches to avoid huge single-block inserts
-        batch_size = 10_000
-        for batch in range(10):
-            start = batch * batch_size
-            entries = [_make_utxo_entry(start + i) for i in range(batch_size)]
-            db.apply_block(consumed=[], created=entries, block_slot=batch)
-
-        target_key = _make_txin_key(50_000)
-
-        result = benchmark.pedantic(db.get_utxo, args=(target_key,), rounds=100)
-        assert result is not None

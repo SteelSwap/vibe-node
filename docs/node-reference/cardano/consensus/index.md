@@ -177,7 +177,7 @@ library: `hard_fork_blockchain_time` in `consensus/blockchain_time.py`,
 `real_header_in_future_check` in `consensus/in_future_check.py`, and
 `RunWithCachedSummary` in `consensus/hardfork/history/caching.py`. Part 3.17b
 wires the clock into the node (replacing `SlotClock` in `node/run.py`, the
-epoch arithmetic in `node/run.py`, `node/kernel.py` and `node/forge_loop.py`,
+epoch arithmetic in `node/run.py` and `node/forge_loop.py` (`node/kernel.py` was deleted at the M7.6.9d cutover),
 and `fixed_epoch_info` callers), deletes `consensus/slot_arithmetic.py`, and
 runs the devnet and preprod checks. Until 3.17b lands, nothing on the node's
 path calls this code.

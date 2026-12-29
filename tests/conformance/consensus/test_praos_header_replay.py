@@ -11,7 +11,8 @@ vibe replays every header from ``Origin`` (``pInfoInitLedger``'s ``HeaderState``
 plan module 3.16) with the hard fork protocol's ``tick`` and ``update``
 (Praos ``tickChainDepState`` and ``updateChainDepState``: the KES, OCert and
 VRF checks of 3.9a), each header against its epoch's Praos ledger view derived
-by the 3.11b kernel from the decoded snapshot
+from the decoded snapshot (its forecast at the tip, its state ticked within
+the epoch after it)
 (:mod:`vibe.tools.oracle.praos_header_replay`). Evidence:
 
 * zero rejections over all 161 headers;
@@ -194,7 +195,8 @@ def test_every_ledger_view_is_haskells(
 ) -> None:
     """The Praos view each header was validated against is the oracle's ``protocolLedgerView``.
 
-    vibe's view (3.11b's kernel over 3.14a's decode of the epoch snapshot) is
+    vibe's view (the forecast and ``protocolLedgerView`` over 3.14a's decode of
+    the epoch snapshot) is
     compared field by field with Haskell's for the same snapshot ticked to the
     header's slot: the pool distribution pool by pool (exact sigma, stake, VRF
     key hash, total), the header and body size limits and the protocol version.
@@ -204,7 +206,7 @@ def test_every_ledger_view_is_haskells(
     assert [r["slot"] for r in rows] == [h.slot for h in inputs.headers]
     views = R.EpochLedgerViews(inputs.cfg.ledger, inputs.snapshots)
     for row in rows:
-        snap, _kernel = views.snapshot_for(row["slot"])
+        snap, _src = views.snapshot_for(row["slot"])
         assert snap.name == row["snapshot"]
         view = views.praos_view(row["slot"])
         assert _ours(view) == _haskell_pools(frozen["pool_distrs"][row["pool_distr"]])
@@ -732,7 +734,7 @@ class _RecordingViews(R.EpochLedgerViews):
 
     def praos_view(self, slot: int) -> P.PraosLedgerView:
         view = super().praos_view(slot)
-        snap, _kernel = self.snapshot_for(slot)
+        snap, _src = self.snapshot_for(slot)
         pv = view.plv_protocol_version
         self.seen[slot] = (
             snap.name,

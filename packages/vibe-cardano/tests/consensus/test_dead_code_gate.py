@@ -22,10 +22,11 @@ unescaped dot matches the ``consensus/praos-header-replay`` vector paths. This
 test is the narrowed gate: it checks the deleted modules and names, not names
 that merely contain them.
 
-``consensus/praos_state.py`` (the legacy nonce state the live node still
-uses) is out of M7.3.1's scope; it goes with the post-C2 switch to
-``consensus.protocol.praos.PraosState`` (VNODE-638). So the gate allows those
-two ``PraosState`` definitions and no third one.
+``consensus/praos_state.py`` (the legacy nonce state; since the M7.6.9d
+ChainDB cutover only the Mithril nonce bootstrap, ``sync/mithril.py``, reads
+it, and its cache file is gone) is out of M7.3.1's scope; it goes with the
+post-C2 switch to ``consensus.protocol.praos.PraosState`` (VNODE-638). So the
+gate allows those two ``PraosState`` definitions and no third one.
 """
 
 from __future__ import annotations

@@ -330,8 +330,8 @@ def test_legacy_header_decoder_reports_the_golden_era(path: Path) -> None:
 def test_byron_error_keeps_the_not_implemented_paths() -> None:
     """``ByronBlockNotSupported`` is a ``NotImplementedError`` (plan §4.4: no new rejection).
 
-    ChainDB's inline Byron header fallback and the Mithril and replay readers
-    catch ``NotImplementedError``; the typed error must still reach them.
+    The Mithril readers catch ``NotImplementedError``; the typed error must
+    still reach them.
     """
     assert issubclass(ByronBlockNotSupported, NotImplementedError)
     assert not issubclass(ByronBlockNotSupported, ValueError)
@@ -361,16 +361,3 @@ def test_chain_sync_header_decode_by_ns_index(path: Path) -> None:
         return
     assert decode_block_header_raw(_unwrap24(payload), era).era is era
     assert era.name == name.upper()
-
-
-@pytest.mark.parametrize("path", _goldens(DISK, "Block"), ids=_ids)
-def test_chain_sync_header_wrapper_uses_the_n2n_index(path: Path) -> None:
-    """The ChainDB wraps a stored block's header with the index of the N2N ``Header_*`` golden."""
-    from vibe.cardano.storage.chaindb import ChainDB
-
-    name, _ = _era_label(path)
-    wrapped = ChainDB._extract_header_from_block(path.read_bytes())
-    assert wrapped is not None
-    n2n_index = _int(_items(_term((N2N / f"Header_{path.name.split('_', 1)[1]}").read_bytes()))[0])
-    assert wrapped[0] == n2n_index
-    _expect_era(wrapped[0], name)

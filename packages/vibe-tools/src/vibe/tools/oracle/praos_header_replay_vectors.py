@@ -137,7 +137,7 @@ def compute(image: str = DEFAULT_IMAGE) -> tuple[dict, str]:
     with SubprocessLedgerOracle(image=image, mounts=[str(VECTORS.resolve())]) as o:
         ids: dict[str, str] = {}
         for h in inputs.headers:
-            snap, _kernel = views.snapshot_for(h.slot)
+            snap, _src = views.snapshot_for(h.slot)
             if snap.name not in ids:
                 path = (VECTORS / "snapshot" / snap.name).resolve()
                 ids[snap.name] = o.load_snapshot(str(path), config)
@@ -272,7 +272,7 @@ def live_views(root: Path, image: str = DEFAULT_IMAGE) -> tuple[dict[str, Any], 
     with SubprocessLedgerOracle(image=image, mounts=[str(root)]) as o:
         ids: dict[str, str] = {}
         for h in inputs.headers:
-            snap, _kernel = views.snapshot_for(h.slot)
+            snap, _src = views.snapshot_for(h.slot)
             if snap.name not in ids:
                 for old in ids.values():
                     o.drop_state(old)

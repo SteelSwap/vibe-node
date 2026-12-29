@@ -8,7 +8,6 @@ Tests cover:
 - Pool retirement queues retirement
 - Compute per-pool stake distribution from delegations + UTxO
 - Apply multiple certs in order
-- NodeKernel delegation integration
 """
 
 from __future__ import annotations
@@ -35,7 +34,6 @@ from vibe.cardano.ledger.delegation import (
     compute_pool_stake_distribution,
     extract_certs_from_tx,
 )
-from vibe.cardano.node.kernel import NodeKernel
 
 # ---------------------------------------------------------------------------
 # Test fixtures
@@ -429,32 +427,3 @@ class TestExtractCertsFromTx:
         tx = FakeTx(body=None)
         certs = extract_certs_from_tx(tx)
         assert certs == []
-
-
-# ---------------------------------------------------------------------------
-# Test: NodeKernel delegation integration
-# ---------------------------------------------------------------------------
-
-
-class TestNodeKernelDelegation:
-    """NodeKernel tracks the legacy delegation state (the epoch-boundary hook's input)."""
-
-    def test_initial_state_empty(self) -> None:
-        kernel = NodeKernel()
-        assert kernel.delegation_state.rewards == {}
-        assert kernel.delegation_state.delegations == {}
-        assert kernel.delegation_state.pools == {}
-
-    def test_apply_delegation_certs(self) -> None:
-        """NodeKernel.apply_delegation_certs processes certs from txs."""
-        kernel = NodeKernel()
-
-        pool_reg = PoolRegistration(_make_pool_params(POOL_1))
-        stake_reg = StakeRegistration(_make_stake_cred(CRED_A))
-        deleg = StakeDelegation(_make_stake_cred(CRED_A), _make_pkh(POOL_1))
-
-        tx = FakeTx(body=FakeTxBody(certificates=[pool_reg, stake_reg, deleg]))
-        kernel.apply_delegation_certs([tx], current_epoch=0)
-
-        assert POOL_1 in kernel.delegation_state.pools
-        assert kernel.delegation_state.delegations[CRED_A] == POOL_1

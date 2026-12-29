@@ -5,8 +5,9 @@ satisfies :class:`~vibe.tools.conformance.chainsel_diff.VibeChainSelSink` with
 vibe's ChainSel port (``vibe.cardano.storage.chain_db.chain_sel``) over vibe's
 real ImmutableDB and VolatileDB (on disk, in a temporary directory), a V2
 LedgerDB on the Cardano ``ExtLedgerState`` and the Cardano Praos chain order.
-It answers one question before the C2 cutover (m7.6.9): does the library that
-replaces the legacy ChainDB select Haskell's tip on Cardano blocks?
+It answers one question: does the ChainSel library the node's ChainDB runs
+(since the M7.6.9d cutover) select Haskell's tip on Cardano blocks, with the
+chain order and the stores wired by hand rather than by ``openChainDB``?
 
 What is real and what stands in:
 
@@ -26,19 +27,13 @@ What is real and what stands in:
   ``ExtLedgerState`` of the frozen genesis files: the HFC ledger view
   (``protocolLedgerView``), ``validateHeader`` with the envelope checks and
   Praos ``updateChainDepState`` (``validateKESSignature`` then
-  ``validateVRFSignature``, the nonces ticked at the epoch boundary).
-  The Conway era ledger (``IsLedger``/``ApplyBlock`` of ``ShelleyBlock``,
-  m7.4.25, with BBODY m7.4.22 and LEDGERS behind it) was not on this
-  module's base; it still installs the test fake ``EnvelopeOnlyEraLedger``
-  (m7.4.25's rename of the old placeholder; switching to the real era ledger
-  is held off, owner m7.0.11 part b, milestones S0/S4; no TICK,
-  no BBODY), with ``blockMatchesHeader`` (m7.3.8c, the body hash against the
-  header's) in front of it under ``validate=True``: the one BBODY check a
-  same-hash body mutation trips that exists here (BBODY's
-  ``InvalidBodyHashBBODY``; its ``WrongBlockBodySizeBBODY`` is not modelled).
-  ``validate=False`` instead accepts every block (``tick_then_reapply``, no
-  check at all), to tell a chain-selection disagreement from a missing
-  validator.
+  ``validateVRFSignature``, the nonces ticked at the epoch boundary), and
+  the real Conway era ledger (``IsLedger``/``ApplyBlock`` of
+  ``ShelleyBlock``, m7.4.25: TICK, BBODY m7.4.22 and LEDGERS), the one the
+  node runs since the M7.6.9d cutover (milestones row 557). Stored blocks
+  are decoded with the node's HFC disk codec. ``validate=False`` instead
+  accepts every block (``tick_then_reapply``, no check at all), to tell a
+  chain-selection disagreement from a missing validator.
 * **Adapter simplifications that cannot move the tip**: diffusion
   pipelining is ``DisableDiffusionPipelining`` (the tentative header only
   feeds tentative followers, and there are none; ``getTipPoint`` reads
@@ -64,106 +59,39 @@ __all__ = ["ChainSelLibrarySink", "cardano_chain_sel_config"]
 
 
 # ---------------------------------------------------------------------------
-# The Cardano block as the LedgerDB's ``ApplyBlock`` reads it
+# The LedgerDB's ``ApplyBlock`` over stored blocks
 # ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class _HardForkBlock:
-    """``HardForkBlock (OneEraBlock xs)`` of a stored block: its era, the era's
-    ``ShelleyBlock`` and ``getHeader``, as ``tick_then_*`` and the HFC read it.
-    """
-
-    era_index: int
-    block: Any
-
-    def get_header(self) -> Any:
-        from vibe.cardano.consensus.hardfork.combinator.block import HardForkHeader
-        from vibe.cardano.consensus.shelley.block import get_header
-
-        return HardForkHeader(self.era_index, get_header(self.block))
-
-    def get_header_fields(self) -> Any:
-        return self.get_header().get_header_fields()
-
-    def needed_tx_ins_for_block(self) -> frozenset[Any]:
-        """``neededTxInsForBlock``: the frozen blocks carry no transaction (asserted on decode)."""
-        return frozenset()
-
-
-def _hard_fork_block(disk: Any) -> _HardForkBlock:
-    """The consensus block of a stored ``CardanoDiskBlock`` (``decodeDisk`` of the HFC block)."""
-    from vibe.cardano.binary.decoder import decode_full
-    from vibe.cardano.consensus.hardfork.cardano.eras import ERA_NAMES
-    from vibe.cardano.consensus.shelley.block import mk_shelley_block
-    from vibe.cardano.ledger.eras import block as lb
-    from vibe.cardano.serialization.cardano_block import decode_disk_block_bytes
-
-    cb = decode_disk_block_bytes(disk.raw)
-    era = ERA_NAMES[cb.era_index]
-    raw = decode_full(lb.era_version(era), "Block", lambda d: lb.decode_block(d, era), cb.raw)
-    body = raw.block_body
-    n = len(getattr(body, "abb_tx_bodies", getattr(body, "tx_bodies", ())))
-    if n:
-        raise NotImplementedError("a block with transactions needs neededTxInsForBlock (m7.4.25)")
-    return _HardForkBlock(cb.era_index, mk_shelley_block(raw))
-
-
-@dataclass(frozen=True, slots=True)
-class _BodyHashLedger:
-    """The Conway era ledger stand-in: ``EnvelopeOnlyEraLedger`` with ``blockMatchesHeader`` in front.
-
-    Under a validating policy a block whose body hash is not its header's is
-    the era's ``LedgerErr`` (BBODY's ``InvalidBodyHashBBODY``, cardano-ledger
-    Shelley/Rules/Bbody.hs); otherwise the placeholder applies the block
-    without the ledger rules. Test adapter only.
-    """
-
-    inner: Any
-
-    def apply_chain_tick_ledger_result(self, evs: Any, cfg: Any, slot: int, st: Any) -> Any:
-        return self.inner.apply_chain_tick_ledger_result(evs, cfg, slot, st)
-
-    def apply_block_ledger_result_with_validation(
-        self, policy: Any, evs: Any, cfg: Any, blk: Any, st: Any
-    ) -> Any:
-        from vibe.cardano.consensus.shelley.block import block_matches_header, get_header
-        from vibe.cardano.ledger.small_steps import ValidateNone
-
-        if not isinstance(policy, ValidateNone) and not block_matches_header(
-            get_header(blk.block), blk.block
-        ):
-            return ("InvalidBodyHashBBODY", bytes(blk.get_header_fields().hash).hex())
-        return self.inner.apply_block_ledger_result_with_validation(policy, evs, cfg, blk, st)
 
 
 class _CardanoApplyBlock:
     """The LedgerDB's ``ApplyBlock`` over stored blocks: decode, then the real
-    ``ExtLedgerApplyBlock`` with the era-ledger stand-in installed.
+    ``ExtLedgerApplyBlock`` over the real era ledgers.
 
+    A stored block is decoded once with the node's HFC disk codec
+    (``HardForkVolatileCodec.decode_disk``, ``decodeDisk`` of the
+    ``HardForkBlock``, HardFork/Combinator/Serialisation/SerialiseDisk.hs).
     ``validate=False`` runs ``tick_then_reapply`` for ``tick_then_apply`` too:
     every block is accepted, nothing is checked.
     """
 
     def __init__(self, ext_cfg: Any, *, validate: bool) -> None:
-        from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
         from vibe.cardano.storage.ledger_db.ext_ledger import ExtLedgerApplyBlock
-        from vibe.cardano.testing.fakes.era_ledger import EnvelopeOnlyEraLedger
+        from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec
 
         self._inner = ExtLedgerApplyBlock(ext_cfg)
         self._validate = validate
-        self._ledgers = {CardanoEra.CONWAY: _BodyHashLedger(EnvelopeOnlyEraLedger("Conway"))}
-        self._cache: dict[bytes, _HardForkBlock] = {}
+        self._codec = HardForkVolatileCodec()
+        self._cache: dict[bytes, Any] = {}
 
     @property
     def ledger_error(self) -> type[Exception]:
         return self._inner.ledger_error
 
-    def _blk(self, disk: Any) -> _HardForkBlock:
+    def _blk(self, disk: Any) -> Any:
         key = bytes(disk.raw)
         b = self._cache.get(key)
         if b is None:
-            b = self._cache[key] = _hard_fork_block(disk)
+            b = self._cache[key] = self._codec.decode_disk(key)
         return b
 
     def get_tip(self, state: Any) -> Any:
@@ -173,18 +101,12 @@ class _CardanoApplyBlock:
         return self._inner.get_block_key_sets(self._blk(blk))
 
     def tick_then_apply(self, evs: Any, blk: Any, state: Any, values: Any) -> Any:
-        from vibe.cardano.consensus.hardfork.combinator.ledger import with_era_ledgers
-
-        with with_era_ledgers(self._ledgers):
-            if self._validate:
-                return self._inner.tick_then_apply(evs, self._blk(blk), state, values)
-            return self._inner.tick_then_reapply(evs, self._blk(blk), state, values)
+        if self._validate:
+            return self._inner.tick_then_apply(evs, self._blk(blk), state, values)
+        return self._inner.tick_then_reapply(evs, self._blk(blk), state, values)
 
     def tick_then_reapply(self, evs: Any, blk: Any, state: Any, values: Any) -> Any:
-        from vibe.cardano.consensus.hardfork.combinator.ledger import with_era_ledgers
-
-        with with_era_ledgers(self._ledgers):
-            return self._inner.tick_then_reapply(evs, self._blk(blk), state, values)
+        return self._inner.tick_then_reapply(evs, self._blk(blk), state, values)
 
 
 # ---------------------------------------------------------------------------

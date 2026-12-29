@@ -1,9 +1,13 @@
-"""Inspect the live ChainDB praos_state_tvar to see actual runtime state."""
+"""Inspect a pre-M7.6.9d nonce cache file to see the runtime state it recorded.
+
+Usage: python - <cache file> < diagnose_live.py (the node writes no such file
+since M7.6.9d; the nonces live in the LedgerDB's ledger state).
+"""
 from __future__ import annotations
-import json, time
+import json, sys, time
 from pathlib import Path
 
-cache = json.loads(Path("/data/praos_state.cache.json").read_text())
+cache = json.loads(Path(sys.argv[1]).read_text())
 print(f"Persisted cache last write tip-side:")
 print(f"  current_epoch={cache['current_epoch']}")
 print(f"  evolving = {cache['evolving_nonce']}")

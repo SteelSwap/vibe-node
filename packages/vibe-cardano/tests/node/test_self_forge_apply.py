@@ -1,116 +1,141 @@
-"""Self-forged block deferred apply tests (VNODE-416 Phase 2B).
+"""M7.6.9d: a forged block goes to the ChainDB through ``addBlockAsync``.
 
-Validates the forge_loop -> asyncio main loop marshalling pattern that
-keeps post-adoption bookkeeping on the single writer thread.
+Haskell's ``addBlockToChainDB`` (ouroboros-consensus-diffusion
+NodeKernel/Forge.hs:274-323 at 88ae3dbc): the forged block goes to
+``addBlockAsync chainDB noPunish newBlock`` ("there's no way to punish
+yourself") and the forge thread waits for ``blockProcessed``. Unless the result
+is ``SuccesfullyAddedBlock (blockPoint newBlock)``, ``getIsInvalidBlock`` of its
+hash decides: no reason traces ``TraceDidntAdoptBlock``, a reason
+``TraceForgedInvalidBlock slot newBlock reason``; otherwise
+``TraceAdoptedBlock``. No post-adoption bookkeeping runs anywhere else: the
+ledger state, the stake and the nonces are ChainSel's (the 5 s barrier and the
+apply on the receive thread are gone).
 
-The full integration is exercised by the conformance test suite; the
-unit tests here cover the primitives:
-
-  * call_soon_threadsafe + threading.Event handshake structure
-  * require_block_on_chain_hash short-circuit
+Evidence: the node's own ported ChainDB over the frozen 11.2.4 devnet database
+rejects a block whose issuer no ledger elects, and the forge thread, on its own
+event loop, gets ``TraceForgedInvalidBlock`` with the ChainDB's reason while
+the tip stays at 1812; a fake ChainDB answers the three other outcomes.
 """
 
 from __future__ import annotations
 
 import asyncio
-import threading
+from pathlib import Path
+from typing import Any
 
 import pytest
 
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import HardForkBlock
+from vibe.cardano.crypto.kes import CARDANO_KES_DEPTH, kes_keygen
+from vibe.cardano.forge.api import BlockContext
+from vibe.cardano.forge.block import era_block_envelope
+from vibe.cardano.forge.trace import (
+    TraceAdoptedBlock,
+    TraceDidntAdoptBlock,
+    TraceForgedInvalidBlock,
+)
+from vibe.cardano.network.block import Point
+from vibe.cardano.node.forge_loop import add_block_to_chain_db, get_block_context
+from vibe.cardano.storage.chain_db.api import FailedToAddBlock, SuccesfullyAddedBlock
 
-def test_self_forged_block_marshals_apply_to_main_loop() -> None:
-    """call_soon_threadsafe + Event barrier round-trips correctly."""
+from .forge_harness import DEVNET_TIP_SLOT, FakeChainDb, forge_on, with_devnet_chain_db
+
+SLOT = 120
+
+
+def _forged(slot: int = SLOT) -> Any:
+    ctx = BlockContext(8, Point(slot=slot - 1, hash=b"\x11" * 32))
+    return forge_on(slot, ctx, kes_keygen(CARDANO_KES_DEPTH))
+
+
+def _add(chain_db: Any, forged: Any) -> tuple[bool, list[Any]]:
+    traces: list[Any] = []
     loop = asyncio.new_event_loop()
-    done = threading.Event()
-    result = {"ran": False, "thread": None}
+    try:
+        ok = add_block_to_chain_db(traces.append, chain_db, loop, SLOT, forged)
+    finally:
+        loop.close()
+    return ok, traces
 
-    def _runner():
+
+@pytest.mark.golden
+def test_the_nodes_chain_db_rejects_a_block_no_ledger_elects(tmp_path: Path) -> None:
+    """``addBlockAsync`` on the ported ChainDB, from a loop that is not ChainSel's:
+    ChainSel marks the block invalid, the forge traces ``TraceForgedInvalidBlock``
+    with that reason, and the tip does not move.
+    """
+
+    def body(_config: Any, chain_db: Any) -> Any:
+        slot = DEVNET_TIP_SLOT + 3
+        ctx = get_block_context(chain_db, slot)
+        assert isinstance(ctx, BlockContext)
+        forged = forge_on(slot, ctx, kes_keygen(CARDANO_KES_DEPTH))
+        traces: list[Any] = []
+        loop = asyncio.new_event_loop()
         try:
-            loop.run_forever()
+            ok = add_block_to_chain_db(traces.append, chain_db, loop, slot, forged)
         finally:
             loop.close()
+        reason = chain_db.get_is_invalid_block().forget_fingerprint(forged.block.block_hash)
+        return ok, traces, chain_db.get_tip_point(), reason, forged
 
-    runner_thread = threading.Thread(target=_runner, daemon=True)
-    runner_thread.start()
-
-    def _on_loop():
-        async def _work():
-            result["ran"] = True
-            result["thread"] = threading.current_thread().name
-
-        asyncio.ensure_future(_work()).add_done_callback(lambda _f: done.set())
-
-    loop.call_soon_threadsafe(_on_loop)
-    assert done.wait(timeout=2.0)
-    assert result["ran"] is True
-    # The work ran on the runner thread, NOT the test thread.
-    assert result["thread"] is not None
-    assert result["thread"] != threading.current_thread().name
-
-    loop.call_soon_threadsafe(loop.stop)
-    runner_thread.join(timeout=2.0)
+    ok, traces, tip, reason, forged = with_devnet_chain_db(tmp_path, body)
+    assert ok is False
+    assert reason is not None
+    assert traces == [TraceForgedInvalidBlock(DEVNET_TIP_SLOT + 3, forged, reason)]
+    assert tip.slot == DEVNET_TIP_SLOT
 
 
-def test_forge_thread_blocks_until_threading_event_set() -> None:
-    """The forge thread MUST block on the Event before polling next slot."""
-    apply_done = threading.Event()
-    barrier_completed = {"value": False}
-
-    def _forge_thread():
-        # Mimic the forge_loop pattern: wait on the event.
-        ok = apply_done.wait(timeout=1.0)
-        barrier_completed["value"] = ok
-
-    t = threading.Thread(target=_forge_thread)
-    t.start()
-
-    # The forge thread is currently blocked.
-    assert not barrier_completed["value"]
-
-    # Simulate the deferred-apply callback firing.
-    apply_done.set()
-    t.join(timeout=2.0)
-    assert barrier_completed["value"] is True
+def test_the_block_is_the_hard_fork_block_of_its_era_with_no_punishment() -> None:
+    forged = _forged()
+    cdb = FakeChainDb(lambda: SLOT)
+    ok, traces = _add(cdb, forged)
+    assert ok is True
+    ((punish, blk),) = cdb.added
+    assert asyncio.run(punish.enact(None)) is None  # noPunishment
+    assert isinstance(blk, HardForkBlock)
+    assert blk.era_index == CardanoEra.CONWAY
+    assert blk.block is forged.shelley_block
+    assert blk.envelope == era_block_envelope(forged.era, forged.shelley_block)
+    assert traces == [TraceAdoptedBlock(SLOT, forged, ())]
 
 
-@pytest.mark.asyncio
-async def test_deferred_apply_skips_if_block_no_longer_on_chain() -> None:
-    """When require_block_on_chain_hash isn't in fragment_tvar, helper returns."""
-    from vibe.cardano.node.kernel import NodeKernel
-    from vibe.cardano.node.ledger_updater import (
-        InlineEpochCursor,
-        apply_adopted_block,
+def test_another_tip_is_didnt_adopt() -> None:
+    """``SuccesfullyAddedBlock`` of another point (the block lost chain selection)."""
+    forged = _forged()
+    cdb = FakeChainDb(
+        lambda: SLOT, result=lambda _b: SuccesfullyAddedBlock(Point(slot=SLOT, hash=b"\x99" * 32))
     )
-    from vibe.core.stm import TVar
+    ok, traces = _add(cdb, forged)
+    assert ok is False
+    assert traces == [TraceDidntAdoptBlock(SLOT, forged)]
 
-    kernel = NodeKernel(chain_db=None)
-    kernel._replay_complete = True
 
-    # Build a chain_db stub with an empty fragment.
-    class _FakeChainDB:
-        fragment_tvar = TVar(([], 0))
+def test_failed_to_add_without_a_reason_is_didnt_adopt() -> None:
+    cdb = FakeChainDb(lambda: SLOT, result=lambda _b: FailedToAddBlock("closed"))
+    forged = _forged()
+    ok, traces = _add(cdb, forged)
+    assert ok is False
+    assert traces == [TraceDidntAdoptBlock(SLOT, forged)]
 
-    kernel._chain_db = _FakeChainDB()
 
-    # The forged block hash is NOT in the (empty) fragment, so the
-    # helper should detect this and return without mutating state.
-    forged_hash = b"\xff" * 32
-    cursor = InlineEpochCursor()
-    # Capture state BEFORE call.
-    before_cred_stakes = dict(kernel._cred_stakes)
-    await apply_adopted_block(
-        node_kernel=kernel,
-        ledger_db=None,
-        block_body=None,
-        slot=100,
-        epoch_cursor=cursor,
-        epoch_length=432000,
-        body=None,
-        track_certs=False,
-        near_tip=True,
-        rollback_depth=0,
-        path_label="forge_self",
-        require_block_on_chain_hash=forged_hash,
+def test_an_invalid_block_is_forged_invalid_with_the_chain_dbs_reason() -> None:
+    forged = _forged()
+    h = (
+        HardForkBlock(
+            int(forged.era),
+            forged.shelley_block,
+            era_block_envelope(forged.era, forged.shelley_block),
+        )
+        .get_header_fields()
+        .hash
     )
-    # State unchanged -- the helper short-circuited.
-    assert kernel._cred_stakes == before_cred_stakes
+    cdb = FakeChainDb(
+        lambda: SLOT,
+        result=lambda _b: SuccesfullyAddedBlock(Point(slot=SLOT - 1, hash=b"\x11" * 32)),
+    )
+    cdb.invalid[h] = "the reason"
+    ok, traces = _add(cdb, forged)
+    assert ok is False
+    assert traces == [TraceForgedInvalidBlock(SLOT, forged, "the reason")]

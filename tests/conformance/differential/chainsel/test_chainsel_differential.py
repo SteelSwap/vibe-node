@@ -21,12 +21,12 @@ run offline:
   tiebreaker; a block whose predecessor is missing waits; a same-hash invalid
   block makes Haskell ignore the genuine block of that hash; a flipped KES
   signature is ``InvalidKesSignatureOCERT``-class and the genuine block wins);
-* vibe's chain sink (today's ChainDB) is compared tip by tip, kind by kind;
-  the kinds where it disagrees are registered divergences
-  (tests/conformance/divergences/conformance.toml);
-* module 6.6a's ChainSel library (``ChainSelLibrarySink``, what the m7.6.9
-  cutover wires in) is compared the same way and on the final invalid set,
-  with a control that its invalid kinds need the validators behind the forker.
+* vibe's chain sink (the node's ChainDB since the M7.6.9d cutover:
+  ``openChainDB`` with the real Conway era ledger) is compared tip by tip,
+  kind by kind, and on the final invalid set;
+* module 6.6a's ChainSel library (``ChainSelLibrarySink``) is compared the
+  same way, with a control that its invalid kinds need the validators behind
+  the forker.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ from pathlib import Path
 
 import pytest
 
-from vibe.tools.conformance.blockdiff import LegacyChainDBSink
+from vibe.tools.conformance.blockdiff import ChainSelSink
 from vibe.tools.conformance.chainsel_diff import (
     Codec,
     ForkBlock,
@@ -347,8 +347,10 @@ def test_haskell_invalid_first_stops_the_chain(
 
 
 # ---------------------------------------------------------------------------
-# vibe: the chain sink (today's ChainDB)
+# vibe: the chain sink (the node's ChainDB since the M7.6.9d cutover)
 # ---------------------------------------------------------------------------
+
+CONFIG = FORKS / "env/configuration.yaml"
 
 
 FORK_NAMES = ("all", "p1", "p12", "p13", "p2", "p23", "p3")
@@ -360,7 +362,8 @@ GROUPS = tuple(g for k in KINDS for g in ([f"tie/{x}" for x in FORK_NAMES] if k 
 def test_vibe_chain_sink(
     outcomes: list[ScenarioOutcome], fixture: tuple[dict[str, ForkBlock], dict], group: str
 ) -> None:
-    """The vibe ChainDB selects Haskell's tip after every block of every scenario of the group.
+    """The node's ChainDB (``openChainDB``, the real Conway era ledger) selects Haskell's tip
+    after every block of every scenario of the group and ends with Haskell's invalid set.
 
     Stops at the first scenario that differs.
     """
@@ -371,19 +374,20 @@ def test_vibe_chain_sink(
     ]
     assert scenarios, group
     for o in scenarios:
-        sink = LegacyChainDBSink()
+        sink = ChainSelSink(config=CONFIG)
         try:
             diff = run_vibe(sink, o, blocks)
+            invalid = sink.invalid_paths()
         finally:
             sink.close()
         assert diff is None, diff
+        want = dict(o.final.invalid)
+        assert invalid == want, f"{o.scenario.sid}: vibe invalid {invalid}, Haskell {want}"
 
 
 # ---------------------------------------------------------------------------
-# vibe: module 6.6a's ChainSel library (what the C2 cutover, m7.6.9, wires in)
+# vibe: module 6.6a's ChainSel library (the library the node's ChainDB runs)
 # ---------------------------------------------------------------------------
-
-CONFIG = FORKS / "env/configuration.yaml"
 
 
 @pytest.mark.parametrize("group", GROUPS)
@@ -394,9 +398,8 @@ def test_vibe_chainsel_library_sink(
     Haskell's invalid set (hashes and the error's first three constructors).
 
     The validation behind the forker is the real HFC ``ExtLedgerState`` tick and
-    ``applyHelper`` (Praos header checks included) with the Conway era ledger
-    stood in for (``ChainSelLibrarySink``'s docstring). Stops at the first
-    scenario that differs.
+    ``applyHelper`` (Praos header checks included) and the real Conway era ledger
+    (``ChainSelLibrarySink``'s docstring). Stops at the first scenario that differs.
     """
     blocks, _ = fixture
     kind, _, first = group.partition("/")
