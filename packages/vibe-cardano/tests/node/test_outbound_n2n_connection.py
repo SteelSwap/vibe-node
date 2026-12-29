@@ -264,6 +264,7 @@ def test_a_responder_failure_closes_the_connection(caplog: pytest.LogCaptureFixt
                 wait_until(lambda: len(remote.connections) == 2, 10, "the redial")
                 assert first.closed.is_set()
                 rng = random.Random(SEED)
+                rng.getrandbits(64)  # the connection's own generator, split off at its start
                 assert run.sleeps.delays == [10.0 + rng.uniform(0.1, 4.0)]
                 wait_until(lambda: apps.count("ka") == 2, 5, "the second connection's apps")
             finally:
@@ -299,6 +300,9 @@ def test_a_punished_fetch_client_ends_only_its_connection() -> None:
             wait_until(lambda: apps.count("bf") == 3, 5, "the new fetch client")
             assert len(run.remotes[1].connections) == 1 and not other.closed.is_set()
             rng = random.Random(SEED)
+            # the two connections' own generators, split off as they started
+            rng.getrandbits(64)
+            rng.getrandbits(64)
             assert run.sleeps.delays == [10.0 + rng.uniform(0.1, 4.0)]
             wait_until(lambda: run.connector.connected_count == 2, 5, "both connected")
         finally:

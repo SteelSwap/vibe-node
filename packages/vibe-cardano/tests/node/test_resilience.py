@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import threading
 from typing import Any
 
 import pytest
@@ -40,7 +41,7 @@ from vibe.cardano.network.connection_id import ConnectionId, SockAddrInet
 from vibe.cardano.node import static_peers
 from vibe.cardano.node.config import PeerAddress
 from vibe.cardano.node.db_lock import DbLocked
-from vibe.cardano.node.n2n_connection import MiniProtocolOutcome
+from vibe.cardano.node.n2n_connection import MiniProtocolOutcome, node_to_node_return_policy
 from vibe.cardano.node.static_peers import (
     CLEAR_FAIL_COUNT_DELAY,
     StaticPeer,
@@ -278,6 +279,7 @@ def test_an_established_failure_waits_the_error_delay_then_redials(
     """
     connector, sleeps, connects = _run([step], waits=1, apps=ConnectorApps(**app))
     rng = random.Random(SEED)
+    rng.getrandbits(64)  # the connection's own generator, split off at its start
     assert sleeps.delays == [10.0 + rng.uniform(0.1, 4.0)]
     assert _fail_count(connector) == 1
     assert connects.calls == 2
@@ -300,6 +302,7 @@ def test_the_fail_count_clears_once_the_peer_was_hot_long_enough(
     connector, sleeps, _ = _run(steps, waits=4)
     rng = random.Random(SEED)
     want = [cold_peer_retry_delay(n, rng.uniform(-2.0, 2.0)) for n in (1, 2)]
+    rng.getrandbits(64)  # the connection's own generator, split off at its start
     want.append(10.0 + rng.uniform(0.1, 4.0))
     want.append(cold_peer_retry_delay(4, rng.uniform(-2.0, 2.0)))
     assert sleeps.delays == want
@@ -323,10 +326,73 @@ def test_the_warm_and_cold_delays_add_the_governors_fuzz() -> None:
         [], network_magic=MAGIC, peer_sharing=False, rng=random.Random(SEED)
     )
     rng = random.Random(SEED)
-    assert connector._warm_return_policy(outs) == 180.0 + rng.uniform(0.1, 10.0)
+    conn_rng = random.Random(SEED + 1)
+    assert connector._warm_return_policy(outs, random.Random(SEED + 1)) == 180.0 + (
+        conn_rng.uniform(0.1, 10.0)
+    )
     assert connector._cold_delay(outs) == 180.0 + rng.uniform(0.1, 4.0)
     assert connector._cold_delay({}) == 0.0
-    assert connector._warm_return_policy({}) is None
+    assert connector._warm_return_policy({}, conn_rng) is None
+
+
+class _ThreadRecordingRandom(random.Random):
+    """A ``random.Random`` that records the thread of every draw."""
+
+    def __init__(self, seed: int) -> None:
+        self.threads: set[int] = set()
+        super().__init__(seed)
+
+    def random(self) -> float:
+        self.threads.add(threading.get_ident())
+        return super().random()
+
+    def getrandbits(self, k: int, /) -> int:
+        self.threads.add(threading.get_ident())
+        return super().getrandbits(k)
+
+
+def test_the_connectors_generator_is_drawn_only_on_the_event_loop() -> None:
+    """A connection goes warm (chain-sync rolled back past the intersection): its warm fuzz is
+    drawn on the connection's runner thread from the connection's own generator, split off the
+    connector's on the loop, so the connector's generator is never drawn off the loop and a
+    seed gives the same draws whatever the threads' timing (the governor's ``connections``
+    draws every fuzz from one generator, Monitor.hs:114-190).
+    """
+    tip = Tip(point=ORIGIN, block_number=0)
+    rolled_back = RolledBackPastIntersection(ORIGIN, tip, tip)
+    warm_calls: list[float | None] = []
+
+    def policy(outcomes: dict[str, MiniProtocolOutcome]) -> float | None:
+        delay = node_to_node_return_policy(outcomes)
+        warm_calls.append(delay)
+        return delay
+
+    rng = _ThreadRecordingRandom(SEED)
+    sleeps = Sleeps(0)
+    connects = _Connects([_FakeMux])
+    with with_registry() as reg:
+        lt = LoopThread(reg)
+
+        async def loop_ident() -> int:
+            return threading.get_ident()
+
+        loop_thread = lt.call(loop_ident())
+        connector = StaticPeerConnector(
+            [StaticPeer(ADDR)],
+            network_magic=MAGIC,
+            peer_sharing=False,
+            apps=ConnectorApps(cs=lambda _ctx, _ch: rolled_back),
+            registry=reg,
+            rng=rng,
+            return_policy=policy,
+            sleep=sleeps,
+        )
+        connector._connect = connects  # type: ignore[method-assign]
+        lt.call(connector.start())
+        wait_until(lambda: 180.0 in warm_calls, 10, "the connection going warm")
+        lt.call(connector.stop())
+        lt.close()
+    assert rng.threads == {loop_thread}
 
 
 # ---------------------------------------------------------------------------
