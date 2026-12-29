@@ -2020,7 +2020,7 @@ intersection, header sent, rollback, range fetched, gate and phase) and
 when none failed but one is void.
 
 Runs: `results/m7.3.8-injector/` (the first 21 cases against Haskell, all
-pass) and `results/m7.3.8c-injector/` (the 30 cases, both victims).
+pass). The two-victim smoke of the 30 cases is still to run.
 
 Not here yet: `KESAfterEndOCERT`, which the re-signing chain cannot carry
 (every slot is in KES period 0).
