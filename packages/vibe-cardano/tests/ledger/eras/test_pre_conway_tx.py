@@ -10,8 +10,9 @@ shared, version-gated decoders allow more (``EraTxRules``).
 Evidence:
 
 * ``golden/pre_conway_tx.oracle.jsonl`` (``python -m vibe.tools.oracle.pre_conway_tx_vectors``,
-  ``--check`` compares): per era, the probes and 1000 seeded mutations, each asked of the
-  pinned oracle as ``tx`` at ``eraProtVerLow`` and as ``gentx``; the two Alonzo
+  ``--check`` compares): per era, the probes and 1000 seeded mutations (drawn by
+  ``random.Random`` from a fixed seed, so a fresh process draws the frozen corpus), each
+  asked of the pinned oracle as ``tx`` at ``eraProtVerLow`` and as ``gentx``; the two Alonzo
   transactions of the preview chunks 00000-00001;
 * ``golden/pre_conway_apply_tx.oracle.jsonl``: ``matchTx`` end to end, Babbage ``GenTx``s
   applied to the Conway devnet ledger (2398 rows);
@@ -229,6 +230,28 @@ def test_the_frozen_probes_are_the_generators() -> None:
         ]
         assert probes == [(n, raw.hex()) for n, raw in vectors.probe_cases(era)]
         assert len({n for n, _ in probes}) == len(probes)
+
+
+def test_the_frozen_mutations_are_the_generators() -> None:
+    """The mutation rows are the draw the generator makes today, in this process.
+
+    ``mutations`` is ``random.Random`` from the era's fixed seed (M7.1.15): its corpus does
+    not depend on what else is loaded, unlike the Hypothesis draw it replaced, which mixed
+    in constants from the loaded local modules. So the frozen names, bases and patches
+    are checked here, not only by ``pre_conway_tx_vectors --check`` against the oracle.
+    """
+    for era in ERAS:
+        bases = _bases()[era]
+        frozen = [
+            (r["name"], r["base"], r["patch"])
+            for r in _rows()
+            if r["era"] == era and r["group"] == "mutation"
+        ]
+        drawn = [
+            (n, b, conway_vectors.patch_of(bases[b][1], raw))
+            for n, b, raw in vectors.mutations(era, bases)
+        ]
+        assert frozen == drawn, era
 
 
 @pytest.mark.oracle
