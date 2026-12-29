@@ -106,8 +106,7 @@ def _kit_args() -> SqliteArgs:
     )
 
 
-def test_handle_kit_against_the_in_memory_reference(tmp_path: Path) -> None:
-    """Every open sqlite handle answers as its in-memory twin, through folds, skipped folds and leaks."""
+def _kit_factory(tmp_path: Path) -> tuple[list[SqliteResources], Any]:
     made: list[SqliteResources] = []
 
     def make(tracer: Any) -> SqliteResources:
@@ -115,9 +114,29 @@ def test_handle_kit_against_the_in_memory_reference(tmp_path: Path) -> None:
         made.append(res)
         return res
 
-    kit.run_handle_kit(make)
-    assert sum(r.folds for r in made) > 10
-    assert sum(r.skipped_folds for r in made) > 0
+    return made, make
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_handle_kit_against_the_in_memory_reference(tmp_path: Path, seed: int) -> None:
+    """Every open sqlite handle answers as its in-memory twin, through folds, skipped folds and leaks.
+
+    One seed of :func:`~vibe.cardano.testing.table_backend_kit.run_handle_kit`
+    per test (about 2 s each), so that no one test nears CI's per-test limit
+    on a loaded runner. Every seed folds; seed 0 also skips a fold on a busy
+    store.
+    """
+    made, make = _kit_factory(tmp_path)
+    kit.check_handles_against_reference(make, seed=seed)
+    assert sum(r.folds for r in made) > 0
+    if seed == 0:
+        assert sum(r.skipped_folds for r in made) > 0
+
+
+def test_a_held_handle_survives_folds(tmp_path: Path) -> None:
+    """The kit's held-handle check (the rest of ``run_handle_kit``)."""
+    _made, make = _kit_factory(tmp_path)
+    kit.check_held_handle_survives_folds(make)
 
 
 def test_a_fold_moves_the_anchors_descendants_and_leaves_held_ancestors(tmp_path: Path) -> None:

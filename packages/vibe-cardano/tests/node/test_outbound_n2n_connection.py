@@ -284,12 +284,19 @@ async def test_the_sink_raises_decoder_failure(inner: bytes) -> None:
     assert target.empty()
 
 
-async def test_a_byron_block_reaches_the_chain_db_path() -> None:
+async def test_a_byron_block_reaches_the_chain_db_path(monkeypatch: pytest.MonkeyPatch) -> None:
     """With the Byron codecs registered (the node registers them at start), a
     Byron block decodes as Haskell's does: a Byron HardForkBlock, queued.
+
+    The registries are the process's (one registration per tag), so the test
+    registers into fresh copies, as the other Byron codec tests do.
     """
     _goldens()
     from vibe.cardano.consensus.byron import serialisation as bs
+    from vibe.cardano.serialization import cardano_block as cb
+
+    monkeypatch.setattr(cb, "_BLOCK_DECODERS", dict(cb._DEFAULT_BLOCK_DECODERS))
+    monkeypatch.setattr(cb, "_HEADER_DECODERS", dict(cb._DEFAULT_HEADER_DECODERS))
 
     bs.register_byron_codecs(bs.ByronCodecConfig(100))  # the goldens' kEpochSlots
     target: asyncio.Queue = asyncio.Queue()
