@@ -54,6 +54,7 @@ from vibe.cardano.network.anchored_fragment import (
 )
 from vibe.cardano.network.block import ORIGIN, block_point
 from vibe.cardano.network.blockfetch_client import read_cardano_block
+from vibe.cardano.network.chainsync_client import ChainSyncClientException
 from vibe.cardano.network.chainsync_client_state import (
     ChainSyncClientHandle,
     ChainSyncState,
@@ -398,33 +399,35 @@ def test_consistent_view_rolls_a_newer_history_back_to_the_fragment() -> None:
     assert db.history_reads == 1
 
 
-def test_consistent_view_rereads_until_the_history_agrees() -> None:
-    """A history that does not hold the fragment's blocks (the selection moved between the
-    two reads) is read again; the read that agrees is returned.
+def test_consistent_view_fails_when_the_anchor_moved() -> None:
+    """The steady state once the chain is ``k`` long: a selection extends it by one block between
+    the two reads, so the history (the newest ``k`` states) no longer holds the fragment's oldest
+    block. The view raises after one read instead of handing over a history that ``withTime``
+    would pair with the next block's slot times.
     """
-    hs = _chain(8)
-    other = [_H(10 * (i + 1) + 1, i) for i in range(8)]  # another chain: other hashes
-    frag = _frag(hs, 0, 5)
-    good = _history(hs, 0, 5)
-    db = _RacingChainDb(frag, [_history(other, 0, 6), _history(other, 0, 6), good])
-    view = n2n_apps.consistent_chain_db_view(db)
-    view.get_current_chain()
-    assert view.get_header_state_history() is good
-    assert db.history_reads == 3
-
-
-def test_consistent_view_gives_up_after_its_bound() -> None:
-    """With no agreeing read within :data:`CONSISTENT_READ_ATTEMPTS`, the last read is returned
-    as it is (the client then fails the intersection, as with a plain read).
-    """
-    hs = _chain(8)
-    frag = _frag(hs, 3, 8)
-    newer = _history(hs, 6, 8)  # its anchor has passed the fragment's
+    hs = _chain(10)
+    frag = _frag(hs, 3, 8)  # k = 5: blocks 3..7, anchored at 2
+    newer = _history(hs, 4, 9)  # one selection later: blocks 4..8, anchored at 3
     db = _RacingChainDb(frag, [newer])
     view = n2n_apps.consistent_chain_db_view(db)
     view.get_current_chain()
-    assert view.get_header_state_history() is newer
-    assert db.history_reads == n2n_apps.CONSISTENT_READ_ATTEMPTS
+    with pytest.raises(n2n_apps.InconsistentChainDbReads) as info:
+        view.get_header_state_history()
+    assert isinstance(info.value, ChainSyncClientException)
+    assert info.value.fragment_head == frag.head_point()
+    assert db.history_reads == 1
+
+
+def test_consistent_view_fails_after_a_fork_switch() -> None:
+    """A history of another chain (the fragment's head is no longer selected) is not re-read."""
+    hs = _chain(8)
+    other = [_H(10 * (i + 1) + 1, i) for i in range(8)]  # another chain: other hashes
+    db = _RacingChainDb(_frag(hs, 0, 5), [_history(other, 0, 6)])
+    view = n2n_apps.consistent_chain_db_view(db)
+    view.get_current_chain()
+    with pytest.raises(n2n_apps.InconsistentChainDbReads):
+        view.get_header_state_history()
+    assert db.history_reads == 1
 
 
 def test_consistent_view_pins_the_fragment_per_thread() -> None:
