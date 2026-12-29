@@ -183,6 +183,14 @@ findings = ["EVID-9", "LIVE-7"]
 labels = []
 
 [[module]]
+id = "m7.0.13b"
+slug = "evid4-refreeze"
+session = "S0b"
+kind = "repair"
+findings = ["EVID-4"]
+labels = []
+
+[[module]]
 id = "m7.0.14"
 slug = "power-loss-chaos"
 session = "S0b"
