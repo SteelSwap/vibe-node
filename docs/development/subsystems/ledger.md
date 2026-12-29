@@ -168,9 +168,11 @@ RatifyState`, Governance/Internal.hs:686-687) and keeps the store's layout. A ma
 gov state is refused at load, at its file offset, with Haskell's text: each set tag of
 the 1349 devnet snapshot's gov state tagged 259 gives `DeserialiseFailure <tag offset +
 3> "Expecteg tag 258 but got tag 259"` from both restores
-(`test_sqlite_restore.py`; the text and offset are read from cborg's `allowTag`,
+(`test_sqlite_restore.py`; the text and offset are cborg's `allowTag`,
 cardano-ledger-binary `Decoding/Decoder.hs:1338-1345`, which fails once the 3-byte tag
-is consumed, not observed from an 11.2.4 oracle run on these mutants), and a seeded 1500-flip fuzz of the gov state gives both the
+is consumed, and are observed from 11.2.4: the pinned e7 ledger oracle's `load_snapshot`
+refuses all 52 set-tag mutants of two committed snapshots this way and loads both
+controls, `vectors/ledger/set-tag-mutants`), and a seeded 1500-flip fuzz of the gov state gives both the
 same answer in every case. Good snapshots still re-encode byte for byte (the ten
 db-analyser snapshots, the 18 epoch-boundary states, the disk goldens). The vector
 tools that splice the gov state's fields (`vibe.tools.oracle.gov_state_edit`) write the
