@@ -15,7 +15,9 @@ a word), when a service it needs is not running, or when an earlier step broke
 that service ("voided by <step>"). A passive or read-only step is void after
 the fact if a container (re)started during it or a service it needed stopped.
 Any step is void if haskell-node-1 was running but its tip did not advance for
-``stall_s`` seconds. A step may bring up the services it lists in ``starts``
+``stall_s`` seconds; with ``stop_on_stall`` (the default) a stall also ends the
+battery: the running steps are killed and recorded void, and every later step
+is void without running (a halted devnet does not come back). A step may bring up the services it lists in ``starts``
 (interface v1.1), on their first start only. Each step runs in its own process
 group, killed at its timeout and when it ends; a TERM, INT or HUP to the runner
 kills every running step and still writes the records.
@@ -46,7 +48,16 @@ from typing import Any
 KINDS = ("passive", "read-only", "state-changing", "destructive")
 QUIET = ("passive", "read-only")
 NAME_RE = re.compile(r"[a-z0-9-]+\Z")
-BATTERY_KEYS = {"name", "compose_files", "requires", "build", "up", "init_args", "stall_s"}
+BATTERY_KEYS = {
+    "name",
+    "compose_files",
+    "requires",
+    "build",
+    "up",
+    "init_args",
+    "stall_s",
+    "stop_on_stall",
+}
 STEP_KEYS = {
     "name",
     "run",
@@ -163,6 +174,9 @@ def load_manifest(text: str, root: Path | None = None) -> dict[str, Any]:
     stall_s = bat.get("stall_s", 120)
     if not (_num(stall_s) and stall_s > 0):
         errs.append("[battery]: stall_s must be a positive number")
+    stop_on_stall = bat.get("stop_on_stall", True)
+    if not isinstance(stop_on_stall, bool):
+        errs.append("[battery]: stop_on_stall must be true or false")
     base_req = bat.get("requires", {})
     errs += _requires_errors(base_req, "[battery]")
     raw = doc.get("step", [])
@@ -286,6 +300,7 @@ def load_manifest(text: str, root: Path | None = None) -> dict[str, Any]:
         "up": bat.get("up", ["haskell-node-1", "haskell-node-2"]),
         "init_args": bat.get("init_args", []),
         "stall_s": stall_s,
+        "stop_on_stall": stop_on_stall,
         "steps": steps,
         "batches": batches,
     }
@@ -598,6 +613,8 @@ class Runner:
         self.shelley: dict = {}
         #: Every service seen running so far (``starts`` is for a first start).
         self.ran: set[str] = set()
+        #: Why the battery stopped early (a stall with ``stop_on_stall``), and in which step.
+        self.halted: tuple[str, str] | None = None
         # One stall watch for the whole battery, so a stall that spans several
         # short steps is seen too; it restarts when haskell-node-1 is down or
         # is a new container.
@@ -735,6 +752,8 @@ class Runner:
                         _kill_group(p.pid, signal.SIGTERM if killed is None else signal.SIGKILL)
                         entry[2], entry[1] = now, now + 10
                 stalled |= self.poll_tip(now)
+                if stalled and self.plan.get("stop_on_stall", True):
+                    break  # the finally kills every running step's group (TERM, then KILL)
                 time.sleep(self.LOOP_S)
         finally:
             # The step's whole process tree: what a driver left behind, a
@@ -782,6 +801,12 @@ class Runner:
             )
             self.record(st, row, summary, after)
         self.mark_broken(before, after, todo, stalled)
+        if stalled and self.plan.get("stop_on_stall", True):
+            self.halted = (
+                f"network stalled in {todo[0]['name']}: {TIP_SERVICE}'s tip did not advance "
+                f"for {self.plan['stall_s']}s",
+                todo[0]["name"],
+            )
 
     def mark_broken(self, before: dict, after: dict, steps: list[dict], stalled: bool) -> None:
         """Services the window broke ("voided by"), and those a later step mended."""
@@ -814,6 +839,16 @@ class Runner:
             }
             _write(self.out / "images.json", images)
             for batch in self.plan["batches"]:
+                if self.halted:
+                    for st in batch:
+                        row = self.row(
+                            st,
+                            "void",
+                            f"battery stopped: {self.halted[0]}",
+                            voided_by=self.halted[1],
+                        )
+                        self.record(st, row, None, {})
+                    continue
                 self.batch(batch)
             last = images_of(self.snap())
             if {s: i["id"] for s, i in last.items()} != {s: i["id"] for s, i in first.items()}:
