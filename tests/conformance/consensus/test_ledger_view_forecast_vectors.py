@@ -13,8 +13,8 @@ Every row is checked (plan module 3.11, parts a and b):
 * the view at the tip (``currentForecast``);
 * the future branch (``futureForecast``, the ledger's TICKF, m7.4.24): the next
   slot, the first slot of the next epoch (TICKF's boundary branch installs the
-  mark's pool distribution and rotates the pparams, Conway Rules/Tickf.hs:42-66)
-  and the last slot in range;
+  mark's pool distribution and rotates the pparams: the ``transitionRules`` of
+  ``STS (TICKF era)``, Conway Rules/Tickf.hs:22-66) and the last slot in range;
 * ``protocolLedgerView`` of the state ticked by vibe's hard-fork ``applyChainTick``
   (the ledger's TICK, NEWEPOCH at the boundary) to each of Haskell's tick slots,
   within the epoch and across the boundary.

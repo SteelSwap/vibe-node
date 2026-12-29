@@ -447,8 +447,9 @@ def test_kernel_next_epoch_view_has_haskells_post_boundary_pparams(
     name: str, before: tuple[int, int], after: tuple[int, int]
 ) -> None:
     """The next epoch's size limits and protocol version are the ones Haskell's ledger
-    holds after the boundary: TICKF's rotation (``cur = nextEpochPParams``, Conway
-    Rules/Tickf.hs:62-66), not the held state's.
+    holds after the boundary: TICKF's rotation (``cur = nextEpochPParams`` in the
+    ``transitionRules`` of ``STS (TICKF era)``, Conway Rules/Tickf.hs:22-66), not the
+    held state's.
 
     The M7.0.12 devnet ran a ``HardForkInitiation`` to 11.0, ratified at the boundary
     into epoch 3 and enacted at the one into epoch 4. The held state is the
