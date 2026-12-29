@@ -1,12 +1,36 @@
 {
-  "what": "Haskell-written PraosState values from the preview testnet and the original headers between them (README.md; M7.3.3, commits 58d8277e, e5b74f2f, 9b581d63)",
-  "producers": {
-    "praos_state_89765262.cbor, praos_state_89766608.cbor": "a cardano-node 10.x preview node's own LedgerDB snapshots (7-field PraosState)",
-    "praos_state_17331828.cbor, praos_state_17340524.cbor, praos_state_89735034.cbor, praos_state_89743744.cbor, praos_state_89771093.cbor": "db-analyser --store-ledger of cardano-node 11.2.4 over a preview Haskell node DB",
-    "headers_<lo>_<hi>.cbor": "that node's ImmutableDB, cut by python -m vibe.tools.oracle.praos_preview_fixtures"
+  "what": "Haskell-written PraosState values from the preview testnet and the original headers between them (README.md; M7.3.3, commits 58d8277e, e5b74f2f, 9b581d63; M7.3.3a)",
+  "image": "vibe-node/haskell-oracle:11.2.4, the oracle toolbox (infra/haskell-oracle/README.md, the pinned arm64 row); db-analyser of the cardano-node 11.2.4 release, run as its entrypoint",
+  "image_id": "sha256:66690566d32fb64989f0a1747fa7db48222e9764daf6ff72b5bab7bd3a3c5496",
+  "states": {
+    "praos_state_89765262.cbor, praos_state_89766608.cbor": {
+      "written_by": "db-analyser --db <preview ImmutableDB> --config <the preview config.json> --in-mem --analyse-from 89735034 --store-ledger <slot>, from snapshot A (89735034_db-analyser), on 2026-12-29 (05:33:49Z to 05:36:12Z); the PraosState cut out of each snapshot's state file with praos_preview_fixtures state",
+      "image_id_source": "the run's own log printed docker image inspect --format '{{.Id}}' of the tag before and after the three runs: this ID both times",
+      "replaces": "the 7-field states a cardano-node 10.x preview node had written into its own LedgerDB snapshots (M7.3.3's first freeze); the 11.2.4 states have the eighth field praosStatePreviousEpochNonce (ouroboros-consensus 5598d9fbbb), and their other seven fields are the old files' byte for byte, so no Haskell answer moved",
+      "sha256": {
+        "praos_state_89765262.cbor": "4369d66b60c356e893bc376c42e0a331cf4991e756624e26b07f3b4931345e2b",
+        "praos_state_89766608.cbor": "74dafc5c79bccd31a31040dfd77139d6f773ba811af567af806090efbea02965"
+      },
+      "ran_on": "an arm64 Docker daemon outside the devnet hosts: our copy of the preview ImmutableDB and snapshot A lives only there, and the pinned toolbox build there is the arm64 one"
+    },
+    "praos_state_89735034.cbor, praos_state_89771093.cbor": {
+      "written_by": "M7.3.3's db-analyser runs of 2026-12-22 (below), and again, byte for byte, by the snapshots A (89735034) and B (89771093) that db-analyser stored on 2026-12-26 for M7.4.25 under this image, whose run log printed this ID before both runs (tests/conformance/vectors/block/preview-replay/replay.meta.json records their state files' SHA-256; tests/conformance/vectors/ledger/reward_info/preview-1038-likelihoods.meta.json the same run)",
+      "checked": "2026-12-29 (M7.3.3a): praos_preview_fixtures state on A's and B's state files gives these two files byte for byte"
+    },
+    "praos_state_89743744.cbor": {
+      "written_by": "M7.3.3's db-analyser run of 2026-12-22 (below), and again on 2026-12-29 (05:25:38Z to 05:33:49Z) by db-analyser --analyse-from 89735034 --store-ledger 89743744 from snapshot A under this image (the same logged ID): byte for byte the committed file"
+    },
+    "praos_state_17331828.cbor, praos_state_17340524.cbor": {
+      "written_by": "db-analyser --in-mem replays of the preview ImmutableDB from genesis (--store-ledger 17331828, then --analyse-from 17331828 --store-ledger 17340524), 2026-12-22 21:54Z to 22:17Z, the first two runs of the queue that also stored 89735034, 89743744 and 89771093",
+      "image_id_source": "the session transcript of that run: every db-analyser run of the queue used the tag vibe-node/haskell-oracle:11.2.4 on one Docker daemon, and docker images listings on that daemon showed the tag at 66690566d32f at 20:16Z, 20:18Z and 21:52Z that day (before the queue) and from 2026-12-23 00:09Z on (after it), as today; two clean builds of the recipe give this same ID. A re-run would replay about 765,800 blocks from genesis, so these two were tied, not re-cut"
+    }
   },
-  "unpinned": "no image ID or --version for db-analyser or the preview node, and two states come from a 10.x node: registered as EVID-4 (packages are owned by m7.3.3); re-cut every state with a pinned 11.2.4 db-analyser",
-  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py)",
+  "headers": {
+    "files": "headers_<lo>_<hi>.cbor",
+    "written_by": "praos_preview_fixtures headers: the original header bytes of every block with lo < slot <= hi, cut from the same preview ImmutableDB's chunk files (byte slicing, nothing decoded); the blocks are the chain's own, not an oracle's answer",
+    "checked": "2026-12-29 (M7.3.3a): cut again from our copy of that ImmutableDB, all three files byte for byte"
+  },
+  "provenance": "M7.3.3a (EVID-4): every state is now db-analyser 11.2.4's under the pinned toolbox; the record names the image ID and the runs. m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py)",
   "covers": [
     "headers_17331829_17340524.cbor",
     "headers_89735035_89743744.cbor",

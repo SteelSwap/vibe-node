@@ -518,6 +518,14 @@ findings = ["CDB-15", "CPH-11", "CPH-8", "CPH-22", "RUN-5"]
 labels = []
 
 [[module]]
+id = "m7.3.3a"
+slug = "evid4-refreeze"
+session = "S3a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.3.5"
 slug = "praos-chain-order"
 session = "S3a"
