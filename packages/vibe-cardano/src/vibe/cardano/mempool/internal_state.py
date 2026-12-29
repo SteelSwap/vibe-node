@@ -38,8 +38,7 @@ LedgerDB ``ReadOnlyForker`` is one, so :func:`chain_db_ledger_interface`
 **The ledger interface.** :func:`chain_db_ledger_interface` is
 ``chainDBLedgerInterface`` (Common.hs:247-263): the mempool over the M7
 ChainDB, as ``initNodeKernel`` opens it (NodeKernel.hs:499-506). The node
-runs it from the C2 cutover (M7.6.9); until then it opens the interim
-interface of :mod:`vibe.cardano.mempool.node_ledger` (m7.8.7c).
+runs it since the mempool cutover (M7.8.9, ``vibe.cardano.node.run``).
 """
 
 from __future__ import annotations
