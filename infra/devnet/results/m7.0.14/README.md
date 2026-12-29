@@ -137,8 +137,8 @@ on a block that is on neither Haskell node's chain.** The Haskell control passed
 50 of 50 cycles. vibe passed cycles 1 to 42. After the cut of cycle 43 it
 restarted onto the losing sibling of a one-block fork and stayed there. It
 failed to resync after cycles 43, 44, 45 and 46, waiting 600 s each time.
-The harness was stopped by an outside SIGTERM during cycle 47 (see "What is
-missing" below). This is the held re-run of the 50 vibe cycles (caveat 3
+The run was stopped on purpose during cycle 47, after the four failed
+cycles (see "What is missing" below). This is the held re-run of the 50 vibe cycles (caveat 3
 above). It also gives the devnet evidence that M7.2.6 and M7.2.7 wait for:
 the Haskell-format VolatileDB and ImmutableDB with `nodeCheckIntegrity`,
 and `ValidateAllChunks` and `ValidateAll` after an unclean stop.
@@ -254,14 +254,23 @@ the ChainDB cutover (M7.6.9). Neither is fixed here.
 
 ### What is missing
 
-- **Cycles 47 to 50 and vibe's final comparison.** During cycle 47's restart
-  wait, at 20:36:57 UTC, `killcycle.sh` got a SIGTERM (exit 143). It wrote
-  the partial `report.json` and `devnet-run` tore the project down. The
-  session that ran the lane sent no signal, and the sender is not known.
-  The node had been stuck on `d302fcec` for 45 minutes by then. With four
-  failed cycles already recorded, the missing four could not change the
-  verdict.
+- **Cycles 47 to 50 and vibe's final comparison.** The run was stopped
+  deliberately, by the coordinator's decision after the failure: the session
+  coordinating the lane sent the harness a SIGTERM at 20:36:31 UTC, and
+  `killcycle.sh` stopped during cycle 47's restart wait at 20:36:57 UTC
+  (exit 143). Its exit trap wrote the partial `report.json`, marked
+  aborted, and `devnet-run` tore the project down. The node had been stuck
+  on `d302fcec` for 45 minutes by then. With four failed cycles already
+  recorded, the missing four could not change the verdict. (The run's own
+  agent first logged the signal as coming from an unknown sender; it was
+  this stop.)
 - **A Haskell-run initial chain selection over this VolatileDB.** The proof
   that Haskell picks `ed2cd84a` is its own `SwitchedToAFork` at slot 22833,
   the same select-view comparison, not a cardano-node restart on the same
-  database. The stopped volume was removed by the teardown.
+  database. Before the stop, a copy of vibe's database as it stood stuck on
+  block 744 was taken, with the run's genesis files, configuration and
+  topology (no keys), vibe's full log and the per-cycle results. It is kept
+  on the devnet host outside the run tooling's retention, not in the
+  repository, for M7.6.9d's regression gate: the ported initial chain
+  selection must select the Haskell chain from it. Haskell's own selection
+  over the same database can be run on it there.
