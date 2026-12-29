@@ -187,11 +187,15 @@ async def run_n2n_server(
     def answer(data: bytes) -> hs_server.HandshakeServerRun:
         return hs_server.run_n2n_handshake_server(data, versions)
 
-    conn_tasks: list[asyncio.Task[None]] = []
+    # The connection handlers, cancelled and awaited when the listener stops.
+    conn_tasks: set[asyncio.Task[Any]] = set()
 
     async def handle_connection(
         reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
+        task = asyncio.current_task()
+        if task is not None:
+            conn_tasks.add(task)
         peer_info = writer.get_extra_info("peername")
         logger.info(
             "Peer %s connected (inbound)",
@@ -212,6 +216,9 @@ async def run_n2n_server(
         stop = asyncio.Event()
         # Set when a mini-protocol fails; the connection is then torn down.
         failed = asyncio.Event()
+        # The connection's mini-protocol tasks, awaited when it closes (the
+        # mux's threads end with the mux, network-mux Mux.hs:607-660).
+        protocol_tasks: list[asyncio.Task[None]] = []
 
         try:
             run = await hs_server.run_handshake_server_on_bearer(
@@ -273,7 +280,7 @@ async def run_n2n_server(
             # Launch responder bundle (chain-sync server, block-fetch server,
             # keep-alive server, tx-submission server, and the peer-sharing
             # server only when the handshake agreed PeerSharingEnabled).
-            await launch_responder_bundle(
+            protocol_tasks += await launch_responder_bundle(
                 resp_channels,
                 chain_db,
                 mempool,
@@ -290,7 +297,7 @@ async def run_n2n_server(
             # InitiatorOnlyDiffusionMode connection we start no initiators
             # (Haskell: min diffusionMode, NodeToNode/Version.hs:136).
             if duplex:
-                await launch_initiator_bundle(
+                protocol_tasks += await launch_initiator_bundle(
                     init_channels, stop, peer_info=str(peer_info), failed=failed
                 )
 
@@ -309,6 +316,10 @@ async def run_n2n_server(
             logger.debug("N2N inbound %s ended: %s", peer_info, exc)
         finally:
             stop.set()
+            for t in protocol_tasks:
+                t.cancel()
+            if protocol_tasks:
+                await asyncio.gather(*protocol_tasks, return_exceptions=True)
             if mux is not None:
                 await mux.close()
             if mux_task is not None and not mux_task.done():
@@ -318,6 +329,8 @@ async def run_n2n_server(
                 except asyncio.CancelledError, Exception:
                     pass
             await bearer.close()
+            if task is not None:
+                conn_tasks.discard(task)
 
     try:
         server = await asyncio.start_server(handle_connection, host, port)
@@ -334,10 +347,15 @@ async def run_n2n_server(
     finally:
         if "server" in locals():
             server.close()
+        # Every connection handler is cancelled and awaited before the listener
+        # returns, so none is left pending when the serve thread's loop closes.
+        pending = list(conn_tasks)
+        for t in pending:
+            t.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        if "server" in locals():
             await server.wait_closed()
-        for task in conn_tasks:
-            if not task.done():
-                task.cancel()
 
 
 async def _n2c_responder(run_once: Any, name: str) -> None:
@@ -368,38 +386,6 @@ async def _n2c_responder(run_once: Any, name: str) -> None:
         # Every run first waits on its channel; yield anyway so a run that
         # returns at once cannot starve the event loop.
         await asyncio.sleep(0)
-
-
-class LocalStateQueryUnavailable(RuntimeError):
-    """A LocalStateQuery message reached a listener that has no ``TopLevelConfig`` or ChainDB.
-
-    Interim (vibe-only, listed in the C2 cutover manifest): Haskell always runs
-    ``aStateQueryServer`` over ``getChainDB`` (NodeToClient.hs:467-479). The
-    node passes ``pInfoConfig`` and the ChainDB at the ChainDB cutover.
-    """
-
-
-async def _local_state_query_unavailable(channel: MiniProtocolChannel) -> None:
-    """Protocol 7 when the listener has no ``TopLevelConfig`` or ChainDB: fail closed.
-
-    Waits for the client's first LocalStateQuery bytes and then raises
-    :class:`LocalStateQueryUnavailable`, which fails the mux and closes the
-    connection with no reply (network-mux Mux.hs:614-621). Nothing happens
-    before a message arrives, so the rest of the connection is untouched until
-    the client uses protocol 7; the end of input is a clean return. A
-    responder is always registered: a protocol-7 message with no reader would
-    leave the client waiting forever.
-
-    No Haskell counterpart (gap entry "LocalStateQuery fails closed"); the
-    ChainDB cutover (M7.6.9) deletes it.
-    """
-    data = await channel.recv()
-    if data is None:
-        return
-    raise LocalStateQueryUnavailable(
-        "LocalStateQuery needs the node's TopLevelConfig and ChainDB: the ChainDB "
-        "cutover (M7.6.9) and protocol_info_cardano (m7.3.16)"
-    )
 
 
 def _trace_local_tx_submission(ev: Any) -> None:
@@ -479,22 +465,29 @@ def _n2c_responders(
     (ouroboros-consensus-diffusion Ouroboros/Consensus/Network/NodeToClient.hs:499-520).
     ``version`` and ``block_version`` are the agreed ``NodeToClientVersion``
     and its ``BlockNodeToClientVersion`` (Node.hs:795-802); they pick the codecs.
-    Local tx-submission (m7.8.10b), local state-query (m7.8.12c) and local
-    tx-monitor (m7.8.11a) are the M7 ports; chain-sync is still the pre-M7
-    body, whose port is m7.8.14.
+    All four are the M7 ports: local chain-sync (m7.8.14b, registered since
+    M7.6.9d), local tx-submission (m7.8.10b), local state-query (m7.8.12c,
+    over the ported ChainDB since M7.6.9d) and local tx-monitor (m7.8.11a).
+    The node always passes the ChainDB, its ``TopLevelConfig`` and the
+    mempool (``run._run_serve_thread``); a listener test that leaves one out
+    runs without the responders that need it.
     """
-    from vibe.cardano.network.local_chainsync_protocol import create_local_chainsync_server
+    from vibe.cardano.network.node_to_client.local_chain_sync.server import (
+        run_local_chain_sync_server,
+    )
     from vibe.cardano.network.node_to_client.local_tx_monitor import server as ltm_server
     from vibe.core.resource_registry import with_registry
 
     responders: list[tuple[str, Any]] = []
 
-    # Local chain-sync server (protocol 5).
+    # Local chain-sync server (protocol 5): aChainSyncServer over the ChainDB
+    # (NodeToClient.hs:438-453), a SelectedChain follower of serialised
+    # blocks per run, closed however the run ends.
     if chain_db is not None:
         responders.append(
             (
                 "n2c-local-chainsync",
-                lambda: create_local_chainsync_server(channels[CHAIN_SYNC_N2C_ID], chain_db).run(),
+                lambda: run_local_chain_sync_server(chain_db, channels[CHAIN_SYNC_N2C_ID]),
             )
         )
     else:
@@ -521,8 +514,9 @@ def _n2c_responders(
     # \target -> ChainDB.allocInRegistryReadOnlyForkerAtPoint getChainDB target rr``
     # (NodeToClient.hs:142-144, 215-223, 467-479). Each run (the responder is
     # restarted after MsgDone) has its own registry, which closes a forker still
-    # acquired when the run ends. Without the node's TopLevelConfig and ChainDB
-    # (the running node until M7.6.9 and m7.3.16) protocol 7 fails closed.
+    # acquired when the run ends. The node always passes its TopLevelConfig and
+    # the ChainDB (Node.hs:713-717); a listener test without them runs no
+    # responder on protocol 7, as one without a mempool runs none on 6 and 9.
     lsq_channel = channels[LOCAL_STATE_QUERY_ID]
     if top_level_config is not None and chain_db is not None:
         from vibe.cardano.consensus.ledger.extended import ExtLedgerCfg
@@ -546,13 +540,6 @@ def _n2c_responders(
                 await run_local_state_query_server_peer(server, lsq_codec, lsq_channel)
 
         responders.append(("n2c-local-statequery", _local_state_query))
-    else:
-        logger.warning(
-            "N2C local state-query: fails closed (no TopLevelConfig and ChainDB until M7.6.9)"
-        )
-        responders.append(
-            ("n2c-local-statequery", lambda: _local_state_query_unavailable(lsq_channel))
-        )
 
     # Local tx-monitor server (protocol 9): aTxMonitorServer, ``runPeer
     # cTxMonitorCodec channel (localTxMonitorServerPeer (localTxMonitorServer
@@ -678,10 +665,9 @@ async def run_n2c_server(
         shutdown_event: Set when the node is shutting down.
         top_level_config: The node's ``TopLevelConfig`` (``pInfoConfig``,
             ``NodeKernelArgs{cfg}``, NodeToClient.hs:132-148), which local
-            state-query answers with. Local state-query runs only with it and
-            an M7 ChainDB; without them protocol 7 fails closed
-            (:func:`_local_state_query_unavailable`). The node passes both at
-            the ChainDB cutover (M7.6.9).
+            state-query answers with. The node passes it with the ChainDB
+            (``mkNodeToClientApps nodeKernelArgs nodeKernel``, Node.hs:713-717);
+            without either (a listener test) no state-query responder runs.
     """
     from vibe.cardano.network.handshake import server as hs_server
     from vibe.cardano.network.handshake.api import (

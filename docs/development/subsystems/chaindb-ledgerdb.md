@@ -1343,3 +1343,48 @@ flowchart LR
 threads are M7.7.12c's. The forge loop keeps FORGE-6 gates 3 and 4 and its interim
 ticked state for the merge with M7.8.15. The forecast is the current era's only
 (M7.3.18).
+
+### ChainDB cutover (6.9): the servers and the serve thread (6.9d step 3, VNODE-566)
+
+Step 3 serves the ported ChainDB on every responder and links the servers to the
+node's registry, as Haskell's diffusion does (ouroboros-consensus `88ae3dbc`,
+`ouroboros-consensus-diffusion/.../Network/NodeToNode.hs`, `NodeToClient.hs`;
+ouroboros-network `ouroboros-network/lib/Ouroboros/Network/Diffusion.hs:268-275`).
+
+```mermaid
+flowchart TB
+    subgraph serve["serve thread (vibe-serve)"]
+        R["diffusion-remote<br/>run_n2n_server"] --> C["connection handler<br/>(awaited on stop)"]
+        C --> CS["cs-server: run_chain_sync_headers_server"]
+        C --> BF["bf-server: run_block_fetch_server"]
+        L["diffusion-local<br/>run_n2c_server"] --> LC["local chain-sync<br/>run_local_chain_sync_server"]
+        L --> LSQ["local state-query<br/>(pInfoConfig, ChainDB)"]
+    end
+    R -. "linked task: failure ends the node" .-> REG["node registry (main thread)"]
+    L -. "linked task" .-> REG
+    CS --> DB["ported ChainDB"]
+    BF --> DB
+    LC --> DB
+    LSQ --> DB
+```
+
+| Piece | Haskell | Vibe |
+|---|---|---|
+| N2N chain-sync responder | `aChainSyncServer` (`NodeToNode.hs:858-883`) | `miniprotocol_bundle.launch_responder_bundle`: `run_chain_sync_headers_server` over the ChainDB's `SelectedChain` follower, restarted after `MsgDone` |
+| N2N block-fetch responder | `aBlockFetchServer` (`NodeToNode.hs:918-933`) | `run_block_fetch_server` over the ChainDB's iterators |
+| N2C local chain-sync | `aChainSyncServer` (`NodeToClient.hs:438-453`) | `inbound_server._n2c_responders`: `run_local_chain_sync_server` |
+| N2C local state-query | `aStateQueryServer` (`NodeToClient.hs:467-479`), `mkNodeToClientApps nodeKernelArgs nodeKernel` (`Node.hs:713-717`) | the serve thread passes `pInfoConfig` and the ChainDB; the fail-closed shim is deleted |
+| Remote and local threads | `Async.race` of the remote and local diffusion threads, labels `diffusion-local` (:337) and `diffusion-remote` (:428) | `_run_serve_thread` forks both through `NodeThreads.fork_linked_task`: a failure reaches the main thread as `ExceptionInLinkedThread` (KERN-1) |
+| Threads closed before exit | `withRegistry` closes every thread it forked | the servers await their connection handlers, which await their mini-protocol tasks; `PeerManager.stop` awaits the block processors; the serve loop runs `_cancel_remaining_tasks` before it closes; no shutdown-watcher tasks |
+
+**Verification.** `node/test_serve_thread.py`: a raising N2N or N2C server ends the
+node through the registry with its label; at a stop with a live N2N connection (handshake
+done, keep-alive answered) and an N2C connection in its handshake, no task is pending
+before the loop's final cancel, and no `Task was destroyed` is logged.
+`node/test_responder_on_demand.py` and `node/test_responder_restart.py` run the
+responders over the ported follower API. `network/n2c/test_n2c_server_cutover.py`
+checks protocol 7's wiring to the ChainDB's view and the config.
+`storage/chain_db/test_c2_cutover_manifest.py`: `test_gate_boot_through_open_db` passes.
+`network/test_chainsync_client.py`: a one-block chain over the ImmutableDB tip offers
+the tip and the anchor (`[744, 743]` at `k = 5`, `selectPoints`,
+`AnchoredFragment.hs:392-398`).

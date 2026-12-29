@@ -210,17 +210,6 @@ def _run_receive_thread(
         return fork_linked_task(loop, label, coro)
 
     async def _main() -> None:
-        # Asyncio shutdown event for this thread's tasks
-        async_shutdown = asyncio.Event()
-
-        # Watch the threading.Event and bridge to asyncio
-        async def _watch_shutdown():
-            while not shutdown_event.is_set():
-                await asyncio.sleep(0.1)
-            async_shutdown.set()
-
-        asyncio.create_task(_watch_shutdown(), name="shutdown-watcher")
-
         peer_manager = PeerManager(
             config,
             chain_db=chain_db,
@@ -235,10 +224,12 @@ def _run_receive_thread(
             peer_manager.add_peer(peer_addr)
 
         await peer_manager.start()
-
-        # Wait for shutdown
-        await async_shutdown.wait()
-        await peer_manager.stop()
+        try:
+            # The main thread's shutdown event, read here: no watcher task.
+            while not shutdown_event.is_set():
+                await asyncio.sleep(0.1)
+        finally:
+            await peer_manager.stop()
 
     try:
         loop.run_until_complete(_main())
@@ -261,76 +252,84 @@ def _run_receive_thread(
 def _run_serve_thread(
     config: NodeConfig,
     chain_db: Any,
-    node_kernel: Any,
     mempool: Any,
     shutdown_event: threading.Event,
+    fork_linked_task: Callable[
+        [asyncio.AbstractEventLoop, str, Coroutine[Any, Any, None]], asyncio.Task[None]
+    ]
+    | None = None,
 ) -> None:
     """Thread 3: block serving (inbound N2N + N2C servers).
 
-    Creates its own asyncio event loop. Runs the TCP listener for
-    inbound peer connections and the Unix socket for local clients.
+    Creates its own asyncio event loop. Runs the TCP listener for inbound
+    peer connections (``diffusion-remote``) and the Unix socket for local
+    clients (``diffusion-local``), each a linked task of the node's registry
+    (``fork_linked_task``, ``NodeThreads.fork_linked_task``): a server that
+    fails ends the node, as Haskell's diffusion runs the remote and the local
+    thread under ``Async.race`` in the node's main thread
+    (ouroboros-network ``Ouroboros/Network/Diffusion.hs:268-275``, labels
+    ``diffusion-local`` :337 and ``diffusion-remote`` :428). Without
+    ``fork_linked_task`` they are plain tasks.
+
+    Local state-query gets the node's ``TopLevelConfig`` and the ChainDB
+    (``mkNodeToClientApps nodeKernelArgs nodeKernel``, Node.hs:713-717).
+
+    On shutdown the servers are cancelled and awaited, each awaiting its
+    connection handlers and their mini-protocol tasks; anything still
+    pending is cancelled before the loop closes (:func:`_cancel_remaining_tasks`),
+    so no task is destroyed pending (Haskell's ``ResourceRegistry`` closes
+    every thread it forked before ``withRegistry`` returns).
     """
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
 
+    def fork(label: str, coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        if fork_linked_task is None:
+            return loop.create_task(coro, name=label)
+        return fork_linked_task(loop, label, coro)
+
+    top_level_config = None if config.protocol_info is None else config.protocol_info.pinfo_config
+
     async def _main() -> None:
         async_shutdown = asyncio.Event()
-
-        async def _watch_shutdown():
-            while not shutdown_event.is_set():
-                await asyncio.sleep(0.1)
-            async_shutdown.set()
-
-        asyncio.create_task(_watch_shutdown(), name="shutdown-watcher")
-
-        tasks: list[asyncio.Task[None]] = []
-
-        # N2N TCP server
-        tasks.append(
-            asyncio.create_task(
+        tasks = [
+            fork(
+                "diffusion-remote",
                 _run_n2n_server(
                     config.host,
                     config.port,
                     config.network_magic,
-                    node_kernel,
+                    None,
                     mempool,
                     async_shutdown,
                     chain_db=chain_db,
                     peer_sharing=config.peer_sharing,
                 ),
-                name="n2n-server",
             )
-        )
-
-        # N2C Unix socket server (if configured). No top_level_config yet: the
-        # legacy ChainDB has no read-only forker, so local state-query fails
-        # closed. The ChainDB cutover (M7.6.9) passes pInfoConfig and the M7
-        # ChainDB here (mkNodeToClientApps nodeKernelArgs nodeKernel,
-        # Ouroboros/Consensus/Node.hs:713-717).
+        ]
         if config.socket_path is not None:
             tasks.append(
-                asyncio.create_task(
+                fork(
+                    "diffusion-local",
                     _run_n2c_server(
                         config.socket_path,
                         config.network_magic,
                         chain_db,
                         mempool,
                         async_shutdown,
+                        top_level_config=top_level_config,
                     ),
-                    name="n2c-server",
                 )
             )
-
-        # Wait for shutdown
-        await async_shutdown.wait()
-
-        for task in tasks:
-            if not task.done():
+        try:
+            # The main thread's shutdown event, read here: no watcher task.
+            while not shutdown_event.is_set():
+                await asyncio.sleep(0.1)
+        finally:
+            async_shutdown.set()
+            for task in tasks:
                 task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError, Exception:
-                    pass
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     try:
         loop.run_until_complete(_main())
@@ -339,6 +338,7 @@ def _run_serve_thread(
         logger.error("Serve thread error: %s", exc, exc_info=True)
         raise
     finally:
+        _cancel_remaining_tasks(loop)
         loop.close()
         logger.info("Serve thread stopped")
 
@@ -833,14 +833,12 @@ def _start_node_threads(config: NodeConfig, chain_db: Any, threads: NodeThreads)
     copy, GC, the LedgerDB task watcher and the snapshot runner) are already
     running: ``open_chain_db`` forked them on the same registry.
 
-    Since M7.6.9d step 2 the receive thread hands fetched blocks to the
-    ported ChainDB (``addBlockAsync`` through the block-fetch interface) and
-    the forge loop reads its block context, ledger view and chain-dependent
-    state from it; the servers are switched in the next steps of M7.6.9d.
+    Since M7.6.9d the receive thread hands fetched blocks to the ported
+    ChainDB (``addBlockAsync`` through the block-fetch interface), the forge
+    loop reads its block context, ledger view and chain-dependent state from
+    it, and the N2N and N2C servers serve it (``aChainSyncServer``,
+    ``aBlockFetchServer``, local chain-sync and local state-query).
     """
-    from .kernel import NodeKernel
-
-    node_kernel = NodeKernel(chain_db=chain_db)
     slot_config = SlotConfig(
         system_start=config.system_start,
         slot_length=config.slot_length,
@@ -880,7 +878,7 @@ def _start_node_threads(config: NodeConfig, chain_db: Any, threads: NodeThreads)
     )
     threads.fork_linked_thread(
         "vibe-serve",
-        lambda: _run_serve_thread(config, chain_db, node_kernel, mempool, shutdown),
+        lambda: _run_serve_thread(config, chain_db, mempool, shutdown, threads.fork_linked_task),
     )
     if config.is_block_producer:
         threads.fork_linked_thread(

@@ -534,6 +534,14 @@ def _block_transition_error(exc: BaseException) -> Any:
     return None
 
 
+_FROM_ERA = frozenset(
+    {"HardForkLedgerErrorFromEra", "HardForkValidationErrFromEra", "HardForkEnvelopeErrFromEra"}
+)
+"""The HFC constructors the oracle's ``extErrPath`` follows with the era's name
+(``eraPath``: infra/ledger-oracle ``LedgerOracle/Ledger.hs:676-690``, the arms at
+:679, :682 and :686). Only after these does :func:`vibe_err_path` insert the era."""
+
+
 def vibe_err_path(exc: BaseException) -> tuple[str, ...]:
     """The constructor path of a vibe ``ExtValidationError`` in Haskell's names.
 
@@ -541,7 +549,7 @@ def vibe_err_path(exc: BaseException) -> tuple[str, ...]:
     (``ExtValidationErrorLedger``, ``ExtValidationErrorHeader``, ...) and hold
     the wrapped error in ``error`` (or ``args[0]``). An HFC ``...FromEra``
     error is followed by its era's name in lower case (the oracle writes the
-    ``NS`` index as the era's name), a ``BlockTransitionError`` by
+    ``NS`` index as the era's name; :data:`_FROM_ERA`), a ``BlockTransitionError`` by
     ``BlockTransitionErrorInternal`` and the spine of its first failure
     (:func:`_failure_spine`). :func:`compare_verdicts` compares it with the
     oracle's path (infra/ledger-oracle ``showSpine``).
@@ -552,7 +560,7 @@ def vibe_err_path(exc: BaseException) -> tuple[str, ...]:
         name = type(cur).__name__
         path.append(_VIBE_NAMES.get(name, name))
         era = getattr(cur, "era", None)
-        if era is not None and hasattr(era, "name"):
+        if name in _FROM_ERA and era is not None and hasattr(era, "name"):
             path.append(era.name.lower())
         inner = getattr(cur, "error", None)
         if inner is None and cur.args:

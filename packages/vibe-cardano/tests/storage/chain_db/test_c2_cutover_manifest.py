@@ -392,7 +392,7 @@ def test_guard_flags_a_new_user_and_names_the_manifest_line(tmp_path: Path) -> N
     assert "headerStateChainDep" in message
     assert '"vibe.cardano.node.new_consumer" = "<module id that switches it>"' in message
     # A use the manifest already freezes is not new.
-    frozen = Use("vibe.cardano.node.miniprotocol_bundle", "attribute", "close_follower")
+    frozen = Use("vibe.cardano.node.kernel", "attribute", "_cred_stakes")
     assert _new_uses("attribute", {frozen}) == []
 
 
@@ -611,7 +611,28 @@ def test_gate_blocks_only_through_chain_sel() -> None:
     assert not remaining, "\n".join(remaining)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="m7.6.9 cutover (C2): RUN-2, RUN-M1")
+#: The legacy boot's symbols, gone since M7.6.9d (inlined from the manifest's former
+#: ``[[symbol]]`` entries, so the gate keeps them from coming back): run.py's legacy open
+#: path, Mithril snapshot choice, nonce cache and snapshot loop (step 1), and the N2C
+#: listener's fail-closed LocalStateQuery shim (step 3; Haskell always runs
+#: ``aStateQueryServer`` over ``getChainDB``, NodeToClient.hs:467-479, Node.hs:713-717).
+BOOT_SYMBOLS: dict[str, tuple[str, ...]] = {
+    "vibe.cardano.node.run": (
+        "_legacy_open_chain_db_and_ledger",
+        "_legacy_async_init",
+        "_legacy_replay_cred_stakes",
+        "_reconcile_praos_cache",
+        "_restore_selected_chain",
+        "_snapshot_loop",
+        "STALE_PRAOS_CACHE_SUFFIX",
+    ),
+    "vibe.cardano.node.inbound_server": (
+        "_local_state_query_unavailable",
+        "LocalStateQueryUnavailable",
+    ),
+}
+
+
 def test_gate_boot_through_open_db() -> None:
     """The node opens its ChainDB only through ``open_db``.
 
@@ -619,15 +640,16 @@ def test_gate_boot_through_open_db() -> None:
     ``ChainDB.openDB`` (``ChainDB/Impl.hs:125-139``) -> ``openDBInternal``
     (``Impl.hs:141-381``), which opens the ImmutableDB, the VolatileDB and the LedgerDB
     (``LedgerDB.openDB`` -> ``initialize``) and runs ``initialChainSelection``. Checked by
-    AST, so this test never imports the node.
+    AST, so this test never imports the node. Passing since M7.6.9d step 3.
     """
     remaining: list[str] = []
+    symbols = {**BOOT_SYMBOLS}
     for sym in MANIFEST.get("symbol", []):
-        path = _module_path(sym["module"])
+        symbols[sym["module"]] = (*symbols.get(sym["module"], ()), *sym["names"])
+    for module, names in symbols.items():
+        path = _module_path(module)
         defined = _defined_names(path) if path is not None else set()
-        remaining += [
-            f"{sym['module']}.{n} is still defined" for n in sym["names"] if n in defined
-        ]
+        remaining += [f"{module}.{n} is still defined" for n in names if n in defined]
     impl = _module_path("vibe.cardano.storage.chain_db.impl")
     if impl is None:
         remaining.append("vibe.cardano.storage.chain_db.impl does not exist (6.7b)")

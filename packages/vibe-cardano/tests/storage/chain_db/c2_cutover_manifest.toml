@@ -4,7 +4,7 @@
 # Until then test_c2_cutover_manifest.py freezes the set: a NEW use in product
 # code (packages/{vibe-cardano,vibe-core,vibe-tools}/src, infra/**/*.py) fails
 # CI; a use that has gone is only a warning. The cutover PR deletes the
-# modules, attributes, file names and boot symbols below, then this manifest
+# modules, attributes and file names below, then this manifest
 # and the growth guard, and turns the six C2 entry gates on.
 #
 # Haskell citations are ouroboros-consensus 88ae3dbc, paths relative to
@@ -174,8 +174,9 @@ name = "close_follower"
 haskell = "followerClose of the Follower record (Storage/ChainDB/API.hs:1018; Storage/ChainDB/Impl/Follower.hs:164-165)"
 replacement = "Follower.follower_close (vibe.cardano.storage.chain_db.follower_impl)"
 findings = ["CDB-03"]
+# No users left: M7.6.9d step 3 serves chain-sync with the ported follower
+# (``run_chain_sync_headers_server``). The entry stays so a new use is still flagged.
 [attribute.users]
-"vibe.cardano.node.miniprotocol_bundle" = "m7.6.9"
 
 [[attribute]]
 name = "apply_adopted_block"
@@ -263,16 +264,3 @@ replacement = "vibe.cardano.storage.ledger_db.snapshots.take_snapshot (6.4a)"
 findings = ["LIVE-3", "LIVE-4"]
 [file_name.users]
 "vibe.tools.oracle.chaos" = "m7.6.9"
-
-# ---------------------------------------------------------------------------
-# Boot symbols that must be gone at C2 (checked by test_gate_boot_through_open_db)
-# ---------------------------------------------------------------------------
-
-# m7.8.12c: the N2C listener's fail-closed LocalStateQuery shim, for a node
-# that cannot yet pass its TopLevelConfig and an M7 ChainDB.
-[[symbol]]
-module = "vibe.cardano.node.inbound_server"
-names = ["_local_state_query_unavailable", "LocalStateQueryUnavailable"]
-haskell = "none: aStateQueryServer always runs over getChainDB (ouroboros-consensus-diffusion Ouroboros/Consensus/Network/NodeToClient.hs:467-479); the node passes pInfoConfig and the ChainDB (Node.hs:713-717)"
-replacement = "run_n2c_server(top_level_config=..., chain_db=<M7 ChainDB>) from the node's run"
-findings = ["N2C-07"]

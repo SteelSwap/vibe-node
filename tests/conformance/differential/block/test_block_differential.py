@@ -461,9 +461,15 @@ def test_ledger_placeholder_premise_holds(chain: list[ChainBlock], meta: dict) -
     def snapshot(name: str):  # noqa: ANN202
         return decode_ext_ledger_state((CHAIN / "snapshot" / name / "state").read_bytes())
 
+    def pool_distr(st):  # noqa: ANN001, ANN202
+        return st.ledger_state.current.current_state.shelley_ledger_state.nes_pd
+
     genesis, epoch3 = snapshot("0_db-analyser"), snapshot("1812_db-analyser")
-    pd0 = genesis.ledger_state.current.current_state.shelley_ledger_state.nes_pd
-    pd3 = epoch3.ledger_state.current.current_state.shelley_ledger_state.nes_pd
+    pd0, pd3 = pool_distr(genesis), pool_distr(epoch3)
+    # Slot 0's distribution is the one of epochs 1 and 2 (the 671 and 1293
+    # control snapshots), not only the two control digests alike.
+    assert pool_distr(snapshot("671_db-analyser")) == pd0
+    assert pool_distr(snapshot("1293_db-analyser")) == pd0
     assert pd0 != pd3
     nonce3 = epoch3.header_state.header_state_chain_dep.current.current_state
     codec = HardForkVolatileCodec()
@@ -837,6 +843,27 @@ def test_vibe_err_path_uses_haskell_names() -> None:
         "HeaderEnvelopeError",
         "UnexpectedBlockNo",
     )
+
+
+def test_vibe_err_path_names_the_era_only_after_a_from_era_constructor() -> None:
+    """Only ``...FromEra`` errors are followed by their era (the oracle's ``eraPath``).
+
+    infra/ledger-oracle ``LedgerOracle/Ledger.hs:676-690``: ``extErrPath``
+    inserts the era after ``HardForkLedgerErrorFromEra``,
+    ``HardForkValidationErrFromEra`` and ``HardForkEnvelopeErrFromEra`` only
+    (:679, :682, :686). Any other exception that happens to carry an ``era``
+    with a ``name`` gets none.
+    """
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.consensus.ledger.extended import ExtValidationErrorLedger
+
+    class SomeEraTaggedError(Exception):
+        def __init__(self, era: CardanoEra) -> None:
+            super().__init__()
+            self.era = era
+
+    exc = ExtValidationErrorLedger(SomeEraTaggedError(CardanoEra.CONWAY))
+    assert vibe_err_path(exc) == ("ExtValidationErrorLedger", "SomeEraTaggedError")
 
 
 def test_vibe_err_path_descends_into_the_era_error() -> None:

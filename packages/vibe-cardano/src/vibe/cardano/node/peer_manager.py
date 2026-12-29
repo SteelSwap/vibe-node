@@ -528,6 +528,7 @@ class PeerManager:
         "_shared_range_queue",
         "_shared_block_queue",
         "_processor_task",
+        "_processors",
         "_nonce_worker_task",
         "_range_tracker",
         "_chain_sync_peer",
@@ -577,6 +578,11 @@ class PeerManager:
         self._shared_range_queue: asyncio.Queue | None = None
         self._shared_block_queue: asyncio.Queue | None = None
         self._processor_task: asyncio.Task | None = None
+        # Every shared processor started, until it ends: a chain-sync peer's
+        # disconnect clears ``_processor_task`` (the next peer starts a new
+        # one) while the old one may still be draining; ``stop`` cancels and
+        # awaits them all, so none is left pending when the loop closes.
+        self._processors: set[asyncio.Task[None]] = set()
         self._nonce_worker_task: asyncio.Task | None = None
         self._range_tracker: _RangeTracker | None = None
         self._chain_sync_peer: str | None = None
@@ -635,7 +641,14 @@ class PeerManager:
             peer.task = task
 
     async def stop(self) -> None:
-        """Disconnect all peers and cancel reconnect loops."""
+        """Disconnect all peers, cancel the reconnect loops and the shared block processors.
+
+        Every task the manager started is cancelled and awaited here, so
+        none is left pending when the receive thread's loop closes (Haskell's
+        ``ResourceRegistry`` closes the threads it forked before
+        ``withRegistry`` returns). A processor's exception was already linked
+        to the node's registry when it ended (``fork_linked_task``).
+        """
         self._stopped = True
         for peer in self._peers.values():
             await self._disconnect_peer(peer)
@@ -645,6 +658,12 @@ class PeerManager:
                     await peer.task
                 except asyncio.CancelledError, Exception:
                     pass
+        processors = list(self._processors)
+        for t in processors:
+            t.cancel()
+        if processors:
+            await asyncio.gather(*processors, return_exceptions=True)
+        self._processor_task = None
 
     async def _peer_loop(self, peer: _PeerConnection) -> None:
         """Connection loop for a single peer -- connect, run, reconnect.
@@ -1293,6 +1312,8 @@ class PeerManager:
             ADD_BLOCK_RUNNER, self._shared_block_processor(stop_event)
         )
         self._processor_task = task
+        self._processors.add(task)
+        task.add_done_callback(self._processors.discard)
         return task
 
     def _start_inline_block_processor(
