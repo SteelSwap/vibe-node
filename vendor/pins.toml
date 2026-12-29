@@ -120,4 +120,4 @@ reason = "Elder's uplc fork, the Python Plutus evaluator (an editable path depen
 
 [[unpinned]]
 path = "vendor/pycardano"
-reason = "The pycardano fork, vibe's wire layer through vibe.cardano.core_types; its pin is the pyproject git rev and uv.lock, and the gitlink is the same commit."
+reason = "The pycardano fork, vibe's wire layer through vibe.cardano.core_types. The dependency installs from the pyproject git rev and uv.lock, not from this submodule; the submodule stays as the source of the frozen Haskell-oracle vectors (test/resources/haskell/ledger_oracle, e.g. conway_tx_decode.json; Elder's ruling 2026-12-29, M7.4.26). Its gitlink is the pyproject rev (test_pycardano_gitlink_is_the_pyproject_rev)."
