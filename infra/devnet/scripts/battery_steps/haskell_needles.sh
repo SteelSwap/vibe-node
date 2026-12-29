@@ -23,10 +23,16 @@
 # the window, vibe-relay has no address, or no line of either log names that
 # address (the window shows no connection with vibe). The chain-sync check
 # can fire only when a Haskell node runs a chain-sync client against vibe,
-# which needs docker-compose.relay-alias.yml in COMPOSE_FILE; without it the
-# pass reason says the check was vacuous. Output: haskell-node-N.log,
-# haskell_needles.json.
+# which needs docker-compose.relay-alias.yml in the files vibe-relay was
+# started from; without it the pass reason says the check was vacuous.
+# Output: haskell-node-N.log, haskell_needles.json.
+#
+# RELAY_COMPOSE_FILE, when set, is the compose file list vibe-relay was started
+# from (the battery's own COMPOSE_FILE may carry an override that replaces
+# vibe-relay, such as the chaos file); every docker compose call here, and the
+# relay-alias test, use it.
 . "$(dirname "$0")/lib.sh"
+export COMPOSE_FILE="${RELAY_COMPOSE_FILE:-$COMPOSE_FILE}"
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 export PYTHONPATH="$ROOT/packages/vibe-tools/src${PYTHONPATH:+:$PYTHONPATH}"
 out="$DEVNET_LOG_DIR"

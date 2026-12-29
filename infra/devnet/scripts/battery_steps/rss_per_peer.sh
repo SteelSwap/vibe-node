@@ -25,9 +25,17 @@
 # Every sample also counts the established TCP connections of vibe-relay's
 # network namespace by remote address (/proc/<pid>/net/tcp and tcp6), against
 # the Haskell containers' addresses read at the start: a one-peer phase is void
-# unless it has no connection to haskell-node-2 in either direction (with
-# docker-compose.relay-alias.yml pinned, haskell-node-2 dials vibe-relay as
-# vibe-node), and every phase is void unless each peer it must reach has one.
+# unless it has no connection to haskell-node-2 in either direction, and every
+# phase is void unless each peer it must reach has one.
+#
+# The files. vibe-relay is addressed through RELAY_COMPOSE_FILE when it is set
+# (the files vibe-relay was started from: the battery's own COMPOSE_FILE may
+# carry an override that replaces vibe-relay, such as the chaos file), else
+# COMPOSE_FILE. The four measured phases recreate it from those files less
+# docker-compose.relay-alias.yml: with the alias, haskell-node-2 dials
+# vibe-relay as vibe-node, which no one-peer topology of vibe's can stop, so
+# every phase measures only the peers vibe dials. The restore uses the files
+# unchanged, the alias included.
 #
 # Why restart vibe-relay rather than cut haskell-node-2 off: the producers'
 # own link (haskell-node-1 <-> haskell-node-2) carries the chain, and vibe-relay
@@ -84,7 +92,17 @@ ONE_TOPOLOGY=/rss/topology.json
 SUMMARY="$OUT/summary.json"
 SAMPLES_FILE="$OUT/samples.jsonl"
 MARKS="$OUT/marks.json"
-BASE_FILES="$COMPOSE_FILE"
+BASE_FILES="${RELAY_COMPOSE_FILE:-$COMPOSE_FILE}"
+export COMPOSE_FILE="$BASE_FILES"
+# MEAS_FILES: BASE_FILES without the relay-alias file (see "The files").
+MEAS_FILES=""
+IFS=: read -r -a _files <<<"$BASE_FILES"
+for _f in "${_files[@]}"; do
+    case "$_f" in
+        *docker-compose.relay-alias.yml) ;;
+        *) MEAS_FILES="${MEAS_FILES:+$MEAS_FILES:}$_f" ;;
+    esac
+done
 export PYTHONPATH="$PWD/packages/vibe-tools/src"
 export COMPOSE_PROFILES="${COMPOSE_PROFILES:+$COMPOSE_PROFILES,}vibe-relay,probe"
 export RSS_TOPO_DIR="$OUT/one-peer"
@@ -175,7 +193,7 @@ phase() {
 one_peer_phase() {
     local why
     NEED_RESTORE=1
-    recreate "$2" "$BASE_FILES:$OVERRIDE" || finish void "vibe-relay recreate failed (phase $1)"
+    recreate "$2" "$MEAS_FILES:$OVERRIDE" || finish void "vibe-relay recreate failed (phase $1)"
     docker inspect -f '{{json .Args}}' "$(docker compose ps -q vibe-relay)" >"$OUT/vibe-relay-args.$1.json" \
         || finish void "cannot inspect vibe-relay (phase $1)"
     why="$(python3 "$HELPER" check-args --args "$OUT/vibe-relay-args.$1.json" --topology "$ONE_TOPOLOGY")" \
@@ -183,11 +201,12 @@ one_peer_phase() {
     phase "$1" 1 haskell-node-2
 }
 
-# two_peer_phase NAME MARK: recreate on the original topology and sample.
+# two_peer_phase NAME MARK: recreate on the original topology and sample
+# (from MEAS_FILES: a restore is still owed when they leave out the alias).
 two_peer_phase() {
     NEED_RESTORE=1
-    recreate "$2" "$BASE_FILES" || finish void "vibe-relay recreate failed (phase $1)"
-    NEED_RESTORE=0
+    recreate "$2" "$MEAS_FILES" || finish void "vibe-relay recreate failed (phase $1)"
+    [ "$MEAS_FILES" != "$BASE_FILES" ] || NEED_RESTORE=0
     phase "$1" 2
 }
 

@@ -779,7 +779,10 @@ def _drive(tmp: Path, **fake: str) -> int:
     return p.returncode
 
 
-ONE_FILES = f"{BASE_FILES}:infra/devnet/scripts/battery_steps/rss_per_peer.compose.yml"
+# The measured phases' files: BASE_FILES less the relay-alias file, so no
+# Haskell node dials vibe-relay as vibe-node while it is measured.
+MEAS_FILES = "infra/devnet/docker-compose.yml"
+ONE_FILES = f"{MEAS_FILES}:infra/devnet/scripts/battery_steps/rss_per_peer.compose.yml"
 
 
 def _marks(tmp: Path) -> dict[str, str]:
@@ -791,7 +794,7 @@ def test_driver_pass_measures_two_one_two_one_and_restores(tmp_path):
     s = _summary(tmp_path)
     assert (code, s["verdict"]) == (0, "pass"), s
     ups = _ups(tmp_path)
-    assert [f for f, _a in ups] == [BASE_FILES, ONE_FILES, BASE_FILES, ONE_FILES, BASE_FILES]
+    assert [f for f, _a in ups] == [MEAS_FILES, ONE_FILES, MEAS_FILES, ONE_FILES, BASE_FILES]
     assert [p["phase"] for p in s["detail"]["phases"]] == ["two", "one", "two-b", "one-b"]
     assert s["detail"]["rss"]["delta_kib_per_peer"] == 300
     assert s["detail"]["rss"]["repeated"] is True
@@ -911,3 +914,29 @@ def test_driver_term_restores_within_the_kill_grace(tmp_path):
     assert files == BASE_FILES
     assert "--timeout 5" in args
     assert (tmp_path / "state").read_text().strip() == "base"
+
+
+def test_driver_addresses_vibe_relay_through_relay_compose_file(tmp_path):
+    # the battery's COMPOSE_FILE replaces vibe-relay (a chaos override); the
+    # driver uses RELAY_COMPOSE_FILE for every call, the restore included
+    chaos = "infra/devnet/docker-compose.yml:infra/devnet/docker-compose.chaos.yml"
+    code = _drive(tmp_path, COMPOSE_FILE=chaos, RELAY_COMPOSE_FILE=BASE_FILES)
+    s = _summary(tmp_path)
+    assert (code, s["verdict"]) == (0, "pass"), s
+    used = {line.split("|", 1)[0] for line in (tmp_path / "docker.log").read_text().splitlines()}
+    assert "docker-compose.chaos.yml" not in " ".join(used)
+    assert [f for f, _a in _ups(tmp_path)] == [
+        MEAS_FILES,
+        ONE_FILES,
+        MEAS_FILES,
+        ONE_FILES,
+        BASE_FILES,
+    ]
+
+
+def test_driver_without_the_alias_measures_from_the_files_unchanged(tmp_path):
+    base = "infra/devnet/docker-compose.yml"
+    code = _drive(tmp_path, COMPOSE_FILE=base)
+    s = _summary(tmp_path)
+    assert (code, s["verdict"]) == (0, "pass"), s
+    assert [f for f, _a in _ups(tmp_path)] == [base, ONE_FILES, base, ONE_FILES, base]

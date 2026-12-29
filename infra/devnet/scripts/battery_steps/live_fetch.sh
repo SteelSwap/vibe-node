@@ -26,7 +26,12 @@
 # peers took part (chain-sync FoundIntersection lines in the window). So the
 # step must run before any state-changing step of the battery, or with
 # LOG_SINCE set after the last one.
+#
+# RELAY_COMPOSE_FILE, when set, is the compose file list vibe-relay was started
+# from (the battery's own COMPOSE_FILE may carry an override that replaces
+# vibe-relay, such as the chaos file); every docker compose call here uses it.
 . "$(dirname "$0")/lib.sh"
+export COMPOSE_FILE="${RELAY_COMPOSE_FILE:-$COMPOSE_FILE}"
 ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 export PYTHONPATH="$ROOT/packages/vibe-tools/src${PYTHONPATH:+:$PYTHONPATH}"
 checks="${1:-live1,live10}"

@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -142,6 +143,7 @@ def test_the_mux_needles_are_the_haskell_texts() -> None:
 FAKE_DOCKER = r"""#!/usr/bin/env bash
 # The fake docker: argv to $FAKE/argv, canned answers from $FAKE.
 echo "$*" >>"$FAKE/argv"
+echo "$COMPOSE_FILE" >>"$FAKE/compose_files"
 case "$*" in
     *" logs "*vibe-relay*) cat "$FAKE/vibe-relay.log" ;;
     *" logs "*haskell-node-1*) cat "$FAKE/haskell-node-1.log" ;;
@@ -320,3 +322,76 @@ def test_haskell_needles_step_states_the_relay_alias(
     assert rc == 0, summary
     assert summary["detail"]["haskell_dials_vibe"] is dials
     assert ("vacuous" in summary["reason"]) is not dials
+
+
+# ---- RELAY_COMPOSE_FILE: vibe-relay's own files, not the battery's ----------
+
+CHAOS = "infra/devnet/docker-compose.yml:infra/devnet/docker-compose.chaos.yml"
+RELAY = "infra/devnet/docker-compose.yml:infra/devnet/docker-compose.relay-alias.yml"
+
+
+def test_live_fetch_step_reads_vibe_relay_through_relay_compose_file(fake: Path) -> None:
+    (fake / "vibe-relay.log").write_text("starting\n")
+    _run(fake, "live_fetch.sh", env_extra={"COMPOSE_FILE": CHAOS, "RELAY_COMPOSE_FILE": RELAY})
+    used = set((fake / "compose_files").read_text().split())
+    assert used == {RELAY}
+
+
+def test_haskell_needles_step_uses_relay_compose_file_and_its_alias(fake: Path) -> None:
+    (fake / "haskell-node-1.log").write_text(QUIET + "\n")
+    (fake / "haskell-node-2.log").write_text(QUIET + "\n")
+    rc, summary = _run(
+        fake,
+        "haskell_needles.sh",
+        env_extra={"COMPOSE_FILE": CHAOS, "RELAY_COMPOSE_FILE": RELAY},
+    )
+    assert rc == 0, summary
+    assert summary["detail"]["haskell_dials_vibe"] is True
+    assert set((fake / "compose_files").read_text().split()) == {RELAY}
+
+
+# ---- wait_slot.sh ------------------------------------------------------------
+
+
+def _devnet_started(fake: Path, seconds_ago: float, slot_length: float) -> None:
+    start = datetime.now(UTC) - timedelta(seconds=seconds_ago)
+    (fake / "devnet.json").write_text(
+        json.dumps(
+            {"system_start": start.strftime("%Y-%m-%dT%H:%M:%SZ"), "slot_length": slot_length}
+        )
+    )
+
+
+def test_wait_slot_passes_at_once_when_the_slot_is_past(fake: Path) -> None:
+    _devnet_started(fake, 3600, 0.1)  # slot ~36000
+    rc, summary = _run(
+        fake, "wait_slot.sh", env_extra={"WAIT_SLOT": "8000", "RELAY_COMPOSE_FILE": RELAY}
+    )
+    assert (rc, summary["verdict"]) == (0, "pass"), summary
+    assert summary["detail"]["waited_s"] == 0
+    assert summary["detail"]["slot"] >= 36000
+    assert set((fake / "compose_files").read_text().split()) == {RELAY}
+
+
+def test_wait_slot_waits_for_a_near_slot(fake: Path) -> None:
+    _devnet_started(fake, 10, 0.1)  # slot ~100; slot 115 is ~1.5 s away
+    rc, summary = _run(fake, "wait_slot.sh", env_extra={"WAIT_SLOT": "115"})
+    assert (rc, summary["verdict"]) == (0, "pass"), summary
+    assert 0 < summary["detail"]["waited_s"] <= 2.5
+    assert summary["detail"]["slot"] >= 115
+
+
+@pytest.mark.parametrize(
+    ("env_extra", "needle"),
+    [
+        ({}, "WAIT_SLOT must be a positive integer"),
+        ({"WAIT_SLOT": "abc"}, "WAIT_SLOT must be a positive integer"),
+        ({"WAIT_SLOT": "0"}, "WAIT_SLOT must be a positive integer"),
+        ({"WAIT_SLOT": "999999999", "WAIT_SLOT_MAX_S": "60"}, "over WAIT_SLOT_MAX_S (60 s)"),
+    ],
+)
+def test_wait_slot_void(fake: Path, env_extra: dict[str, str], needle: str) -> None:
+    _devnet_started(fake, 10, 0.1)
+    rc, summary = _run(fake, "wait_slot.sh", env_extra=env_extra)
+    assert (rc, summary["verdict"]) == (2, "void"), summary
+    assert needle in summary["reason"]
