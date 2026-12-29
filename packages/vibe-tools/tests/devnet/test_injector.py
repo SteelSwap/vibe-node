@@ -19,6 +19,32 @@ streams (no socket) with the frozen cases (``tests/conformance/vectors/injector/
   ``MsgNoBlocks`` for a range the case does not hold; keep-alive echoes;
 * the case file, the victim's configuration and topology, the log scan and
   the verdict rule, and the judge's ``summary.json``/``marks.json`` and exit.
+
+The prepared-chain injector (M7.3.8c), below the M7.3.8 tests:
+``vibe.tools.devnet.injector`` serves a case's *phases* (whole
+chains from genesis, over a pool of blocks) to a victim node; these tests
+pin what it puts on the wire against the Haskell node's own bytes, and drive
+its chain-sync and block-fetch state machines over in-memory streams:
+
+* the era indices and envelopes: the vendored ouroboros-consensus-cardano
+  goldens (``golden/cardano/CardanoNodeToNodeVersion2/Header_*`` and
+  ``Block_*``, ``golden/cardano/disk/Block_*``) are ``[era, tag24(header)]``
+  for a header and ``tag24(disk block)`` for a block, with the era indices
+  and disk tags the cases use;
+* the handshake: for an initiator-only proposal, the injector's
+  ``MsgAcceptVersion`` is byte for byte the reply a live 11.2.4 node gave
+  (``tests/conformance/vectors/network/n2n_handshake.json``);
+* the message shapes: every message the responder sends in every case is one
+  of the server rules of ``chain-sync.cddl`` and ``block-fetch.cddl``
+  (cardano-diffusion/protocols/cddl/specs, transcribed below);
+* phases: a fork is a ``MsgRollBackward`` to the last block the chains share
+  once the victim has fetched the phase's tip, then the new blocks; a
+  duplicate header is held until its first copy is fetched; a re-served chain
+  rolls back and forward again; a phase ends on a time-out when the victim
+  never fetches its tip; block-fetch serves a range from any phase;
+* the outcome rule, the comparison of vibe with Haskell
+  (``expected-before-C2``), the two-victim ``summary.json``, and vibe's log
+  parsing (tip and rejections) from lines its ChainDB tracer writes.
 """
 
 from __future__ import annotations
@@ -307,9 +333,14 @@ def test_case_file_shape() -> None:
     for c in cf.cases.values():
         if c.verdict == "reject":
             assert c.needles and c.stage in ("header", "fetch", "ledger", "decode"), c.name
-            assert c.expect_tip.valid and not c.blocks[c.first_invalid].valid
-        for x, y in zip(c.blocks, c.blocks[1:], strict=False):
-            assert x.block_no + 1 == y.block_no or not y.valid, c.name
+            assert c.expect_tip is not None and c.expect_tip.valid
+            assert c.first_invalid is not None or c.scripted, c.name
+        for ph in c.phases:  # every phase is a chain, up to its first invalid block
+            chain = [c.blocks[i] for i in ph]
+            for x, y in zip(chain, chain[1:], strict=False):
+                assert x.block_no + 1 == y.block_no or not y.valid or c.name.startswith("dup_"), (
+                    c.name
+                )
 
 
 def test_case_file_refuses_a_reject_case_without_an_invalid_block(tmp_path: Path) -> None:
@@ -401,7 +432,7 @@ def test_judge_voids_an_expected_case_with_no_result(tmp_path: Path) -> None:
     _result(tmp_path, "control", "pass")
     code, doc = I.judge(tmp_path, ["control", "rs_block_no"])
     assert code == 2
-    assert doc["detail"]["rs_block_no"]["verdict"] == "void"
+    assert doc["detail"]["rs_block_no"]["status"] == "void"
 
 
 # ---------------------------------------------------------------------------
@@ -411,8 +442,13 @@ def test_judge_voids_an_expected_case_with_no_result(tmp_path: Path) -> None:
 STEP = ROOT / "infra/devnet/scripts/battery_steps/injector.sh"
 
 
-def _run_step(tmp_path: Path, compose_file: str) -> tuple[int, list[str]]:
-    """Run the step with stub ``docker`` and ``python3``; return its exit and the stubs' calls."""
+def _run_step(
+    tmp_path: Path, compose_file: str, extra: dict[str, str] | None = None, no_vibe: bool = False
+) -> tuple[int, list[str]]:
+    """Run the step with stub ``docker`` and ``python3``; return its exit and the stubs' calls.
+
+    ``no_vibe``: the stub ``docker image inspect`` fails for the vibe-node image.
+    """
     import os
     import shutil
     import subprocess
@@ -422,7 +458,12 @@ def _run_step(tmp_path: Path, compose_file: str) -> tuple[int, list[str]]:
     calls = tmp_path / "calls"
     for tool in ("docker", "python3"):
         stub = bin_dir / tool
-        stub.write_text(f'#!/bin/sh\necho "{tool} $*" >>"{calls}"\nexit 0\n')
+        miss = (
+            'case "$*" in *"image inspect"*vibe-devnet-vibe-node*) exit 1 ;; esac\n'
+            if tool == "docker" and no_vibe
+            else ""
+        )
+        stub.write_text(f'#!/bin/sh\necho "{tool} $*" >>"{calls}"\n{miss}exit 0\n')
         stub.chmod(0o755)
     bash = shutil.which("bash")
     assert bash
@@ -430,6 +471,7 @@ def _run_step(tmp_path: Path, compose_file: str) -> tuple[int, list[str]]:
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "DEVNET_LOG_DIR": str(out),
         "COMPOSE_FILE": compose_file,
+        **(extra or {}),
     }
     p = subprocess.run([bash, str(STEP), "control"], cwd=ROOT, env=env, capture_output=True)
     return p.returncode, calls.read_text().splitlines() if calls.exists() else []
@@ -451,6 +493,50 @@ def test_the_step_takes_the_pinned_set_relative_or_absolute(
     assert code == 0, calls
     assert any(c.startswith("docker compose --profile injector run") for c in calls), calls
     assert calls[-1].startswith("python3 -m vibe.tools.devnet.injector judge"), calls
+
+
+PINNED = f"{ROOT}/infra/devnet/docker-compose.yml:{ROOT}/infra/devnet/injector/docker-compose.injector.yml"
+
+
+def test_the_step_runs_each_victim_in_its_own_container(tmp_path: Path) -> None:
+    code, calls = _run_step(tmp_path, PINNED)
+    runs = [c for c in calls if c.startswith("docker compose --profile injector run")]
+    assert len(runs) == 2
+    assert " injector run --victim haskell " in runs[0] and "/haskell:/out" in runs[0]
+    assert " injector-vibe run --victim vibe " in runs[1] and "/vibe:/out" in runs[1]
+    assert "--victims haskell vibe" in calls[-1] and "--after-c2" not in calls[-1]
+    images = json.loads((tmp_path / "out" / "images.json").read_text())
+    assert [i["image"] for i in images] == [
+        "vibe-devnet-init:11.2.4",
+        "vibe-devnet-vibe-node:local",
+    ]
+
+
+def test_the_step_skips_vibe_without_its_image_and_the_judge_voids_it(tmp_path: Path) -> None:
+    code, calls = _run_step(tmp_path, PINNED, no_vibe=True)
+    runs = [c for c in calls if c.startswith("docker compose --profile injector run")]
+    assert len(runs) == 1 and "--victim haskell" in runs[0]
+    assert "--victims haskell vibe" in calls[-1]
+    assert "does not run" in (tmp_path / "out" / "run.log").read_text()
+
+
+@pytest.mark.parametrize(
+    ("env", "want"),
+    [
+        ({"INJECTOR_VICTIMS": "haskell"}, "--victims haskell --expect"),
+        ({"INJECTOR_AFTER_C2": "1"}, "--victims haskell vibe --after-c2 --expect"),
+    ],
+)
+def test_the_step_takes_its_victims_and_the_c2_switch(
+    tmp_path: Path, env: dict[str, str], want: str
+) -> None:
+    code, calls = _run_step(tmp_path, PINNED, env)
+    assert code == 0 and want in calls[-1], calls
+
+
+def test_the_step_refuses_an_unknown_victim(tmp_path: Path) -> None:
+    code, calls = _run_step(tmp_path, PINNED, {"INJECTOR_VICTIMS": "rust"})
+    assert code == 2 and not calls
 
 
 def test_the_step_is_void_without_the_injector_override(tmp_path: Path) -> None:
@@ -561,3 +647,431 @@ async def test_run_case_against_a_stand_in_victim(tmp_path: Path, name: str) -> 
     saved = json.loads((tmp_path / "out" / name / "result.json").read_text())
     assert saved["verdict"] == "pass"
     assert (tmp_path / "out" / name / "events.jsonl").is_file()
+
+
+# ===========================================================================
+# M7.3.8c: the prepared-chain injector
+# ===========================================================================
+
+GOLDEN = ROOT / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano"
+N2N = GOLDEN / "CardanoNodeToNodeVersion2"
+HANDSHAKES = ROOT / "tests/conformance/vectors/network/n2n_handshake.json"
+
+
+# ---------------------------------------------------------------------------
+# Against the Haskell node's bytes
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("era", "index", "disk_tag"), [("Babbage", 5, 6), ("Conway", 6, 7)])
+def test_era_indices_and_disk_tags_are_the_goldens(era: str, index: int, disk_tag: int) -> None:
+    hdr, _ = I.cbor_decode((N2N / f"Header_{era}").read_bytes())
+    assert hdr[0] == index and isinstance(hdr[1], I.Tag) and hdr[1].tag == 24
+    disk = (GOLDEN / "disk" / f"Block_{era}").read_bytes()
+    assert disk[:2] == bytes([0x82, disk_tag])  # [tag, block]
+    assert {"Babbage": I.BABBAGE_ERA_INDEX, "Conway": I.CONWAY_ERA_INDEX}[era] == index
+    from vibe.tools.conformance.injector_cases import BABBAGE_DISK_TAG
+
+    assert BABBAGE_DISK_TAG == 6
+
+
+def test_header_envelope_is_the_n2n_golden() -> None:
+    """``[era, tag24(header)]``: SerialiseNodeToNode.hs:143-148, golden ``Header_Conway``."""
+    golden = (N2N / "Header_Conway").read_bytes()
+    (era, wrapped), _ = I.cbor_decode(golden)
+    assert I.cbor_encode([I.CONWAY_ERA_INDEX, I.Tag(24, wrapped.value)]) == golden
+
+
+def test_block_envelope_is_the_n2n_golden_of_the_disk_block() -> None:
+    """``MsgBlock``'s block is ``tag24`` of the disk bytes: S2N:136-141, goldens ``Block_Conway``."""
+    disk = (GOLDEN / "disk" / "Block_Conway").read_bytes()
+    assert I.cbor_encode(I.Tag(24, disk)) == (N2N / "Block_Conway").read_bytes()
+
+
+def _handshake_rows() -> list[dict[str, Any]]:
+    rows = json.loads(HANDSHAKES.read_text())["rows"]
+    out = []
+    for r in rows:
+        if r["outcome"] != "reply" or len(r["payloads_hex"]) != 1:
+            continue
+        try:
+            prop, _ = I.cbor_decode(bytes.fromhex(r["payloads_hex"][0]))
+        except ValueError:  # a malformed proposal row (Incomplete is a ValueError)
+            continue
+        if not (isinstance(prop, list) and prop[:1] == [0] and isinstance(prop[1], dict)):
+            continue
+        common = [v for v in prop[1] if v in I.N2N_VERSIONS]
+        reply, _ = I.cbor_decode(bytes.fromhex(r["reply_hex"]))
+        # Initiator-only proposals the node accepted with our magic and no query.
+        if (
+            common
+            and reply[0] == 1
+            and prop[1][max(common)][1] is True
+            and not prop[1][max(common)][3]
+        ):
+            out.append(r)
+    return out
+
+
+@pytest.mark.parametrize("row", _handshake_rows(), ids=lambda r: r["label"])
+async def test_accept_version_is_the_live_nodes_reply(row: dict[str, Any]) -> None:
+    prop, _ = I.cbor_decode(bytes.fromhex(row["payloads_hex"][0]))
+    p = _Peer("control")
+    p.send(I.HANDSHAKE, prop)
+    await p.recv(I.HANDSHAKE)
+    (num, payload) = p.writer.sdus[0]
+    assert num == I.HANDSHAKE | 0x8000
+    assert payload.hex() == row["reply_hex"]
+    await p.close()
+
+
+def test_the_capture_has_initiator_only_rows() -> None:
+    assert {r["label"] for r in _handshake_rows()} >= {"ping", "v14", "v16-only"}
+
+
+#: The server-side rules (tag, arity) of chain-sync.cddl:11-18 (msgAwaitReply,
+#: msgRollForward, msgRollBackward, msgIntersectFound, msgIntersectNotFound)
+#: and block-fetch.cddl:18-23 (msgStartBatch, msgNoBlocks, msgBlock, msgBatchDone).
+SERVER_RULES = {
+    I.CHAIN_SYNC: {1: 1, 2: 3, 3: 3, 5: 3, 6: 2},
+    I.BLOCK_FETCH: {2: 1, 3: 1, 4: 2, 5: 1},
+}
+
+
+def _point_ok(p: Any) -> bool:
+    """``encodePoint`` (Block.hs:408-414): ``[]`` or ``[slot, 32-byte hash]``."""
+    return p == [] or (
+        isinstance(p, list) and len(p) == 2 and isinstance(p[0], int) and len(p[1]) == 32
+    )
+
+
+def _tip_ok(t: Any) -> bool:
+    """``encodeTip`` (Block.hs:302-313): ``[point, blockNo]``."""
+    return isinstance(t, list) and len(t) == 2 and _point_ok(t[0]) and isinstance(t[1], int)
+
+
+def check_shape(proto: int, msg: Any) -> None:
+    assert isinstance(msg, list) and msg, msg
+    assert SERVER_RULES[proto].get(msg[0]) == len(msg), (proto, msg)
+    if proto == I.CHAIN_SYNC:
+        if msg[0] == 2:
+            era, wrapped = msg[1]
+            assert era in (I.BABBAGE_ERA_INDEX, I.CONWAY_ERA_INDEX)
+            assert (
+                isinstance(wrapped, I.Tag)
+                and wrapped.tag == 24
+                and isinstance(wrapped.value, bytes)
+            )
+        if msg[0] in (3, 5):
+            assert _point_ok(msg[1])
+        if msg[0] in (2, 3, 5, 6):
+            assert _tip_ok(msg[-1])
+    if proto == I.BLOCK_FETCH and msg[0] == 4:
+        assert isinstance(msg[1], I.Tag) and msg[1].tag == 24
+
+
+# ---------------------------------------------------------------------------
+# Phases, holds and the block-fetch server
+# ---------------------------------------------------------------------------
+
+
+class _Victim(_Peer):
+    """A cooperative victim: follows chain-sync and fetches each new header's block."""
+
+    async def next(self, timeout: float = 1.0) -> Any:
+        self.send(I.CHAIN_SYNC, [0])
+        (m,) = await self.recv(I.CHAIN_SYNC, timeout=timeout)
+        check_shape(I.CHAIN_SYNC, m)
+        if m == [1]:
+            (m,) = await self.recv(I.CHAIN_SYNC, timeout=timeout)
+            check_shape(I.CHAIN_SYNC, m)
+        return m
+
+    async def fetch(self, b: I.Block) -> None:
+        self.send(I.BLOCK_FETCH, [0, b.point, b.point])
+        got = await self.recv(I.BLOCK_FETCH, 3)
+        for m in got:
+            check_shape(I.BLOCK_FETCH, m)
+        assert got[1] == [4, I.Tag(24, b.raw)]
+
+    async def start(self) -> None:
+        await self.handshake()
+        self.send(I.CHAIN_SYNC, [4, [[]]])
+        (found,) = await self.recv(I.CHAIN_SYNC)
+        check_shape(I.CHAIN_SYNC, found)
+        rb = await self.next()
+        assert rb[:2] == [3, []]
+
+    async def follow(self, n: int) -> list[Any]:
+        """``n`` chain-sync answers, fetching the block of each header (in order)."""
+        out = []
+        for _ in range(n):
+            m = await self.next()
+            out.append(m)
+            if m[0] == 2:
+                h = I.cbor_decode(m[1][1].value)[0]
+                pool = {b.hash: b for b in self.case.blocks}
+                import hashlib
+
+                await self.fetch(pool[hashlib.blake2b(m[1][1].value, digest_size=32).digest()])
+                assert (
+                    h[0][0]
+                    == pool[hashlib.blake2b(m[1][1].value, digest_size=32).digest()].block_no
+                )
+        return out
+
+
+def _hashes(case: I.Case, msgs: list[Any]) -> list[Any]:
+    import hashlib
+
+    names = {b.hash: i for i, b in enumerate(case.blocks)}
+    out: list[Any] = []
+    for m in msgs:
+        if m[0] == 2:
+            out.append(names[hashlib.blake2b(m[1][1].value, digest_size=32).digest()])
+        elif m[0] == 3:
+            out.append(("rollback", None if m[1] == [] else names[bytes(m[1][1])]))
+    return out
+
+
+async def test_a_deep_fork_rolls_back_to_the_shared_block_then_serves_the_fork() -> None:
+    v = _Victim("fork_switch_depth3", reveal_delay=0.02)
+    await v.start()
+    first = await v.follow(6)
+    assert _hashes(v.case, first) == [0, 1, 2, 3, 4, 5]
+    second = await v.follow(5)
+    assert _hashes(v.case, second) == [("rollback", 2), 6, 7, 8, 9]
+    assert second[-1][2] == [v.case.blocks[9].point, 6]  # the advertised tip is the fork's
+    assert v.inj.phase == 1 and [e["kind"] for e in v.events.items].count("phase") == 1
+    await v.close()
+
+
+async def test_a_fork_past_k_rolls_back_to_genesis_block() -> None:
+    v = _Victim("fork_beyond_k", reveal_delay=0.02)
+    await v.start()
+    await v.follow(8)
+    (rb,) = await v.follow(1)
+    assert _hashes(v.case, [rb]) == [("rollback", 0)]
+    await v.close()
+
+
+async def test_a_duplicate_header_waits_for_its_first_copys_fetch() -> None:
+    v = _Victim("dup_header_repeat", reveal_delay=0.02)
+    await v.start()
+    for i in range(6):
+        m = await v.next()
+        assert _hashes(v.case, [m]) == [i]
+    v.send(I.CHAIN_SYNC, [0])
+    assert await v.recv(I.CHAIN_SYNC) == [[1]]  # held: block 5 not fetched yet
+    await v.quiet(I.CHAIN_SYNC, 0.1)
+    await v.fetch(v.case.blocks[5])
+    (m,) = await v.recv(I.CHAIN_SYNC)
+    assert _hashes(v.case, [m]) == [5]
+    await v.close()
+
+
+async def test_a_reserved_chain_rolls_back_and_forward_again() -> None:
+    v = _Victim("dup_rollback_reserve", reveal_delay=0.02)
+    await v.start()
+    await v.follow(6)
+    msgs = await v.follow(3)
+    assert _hashes(v.case, msgs) == [("rollback", 3), 4, 5]
+    assert v.inj.phase == 2
+    await v.close()
+
+
+async def test_a_wrong_era_header_goes_out_in_the_babbage_envelope() -> None:
+    v = _Victim("wrong_era_header", reveal_delay=0.02)
+    await v.start()
+    msgs = await v.follow(6)
+    assert [m[1][0] for m in msgs] == [6, 6, 6, 6, 6, 5]
+    await v.close()
+
+
+async def test_a_phase_ends_on_its_timeout_when_its_tip_is_never_fetched() -> None:
+    cf = _cf()
+    case = cf.cases["fork_shorter_depth3"]
+    p = _Peer("fork_shorter_depth3")
+    p.inj = I.Injector(case, cf.network_magic, p.events, reveal_delay=5, phase_timeout=0.05)
+    p.task.cancel()
+    p.reader = asyncio.StreamReader()
+    p.task = asyncio.get_running_loop().create_task(p.inj.handle(p.reader, p.writer))
+    await p.handshake()
+    p.send(I.CHAIN_SYNC, [4, [[]]])
+    p.send(I.CHAIN_SYNC, [0])
+    await p.recv(I.CHAIN_SYNC, 2)
+    for _ in range(6):
+        p.send(I.CHAIN_SYNC, [0])
+        await p.recv(I.CHAIN_SYNC)
+    p.send(I.CHAIN_SYNC, [0])
+    assert await p.recv(I.CHAIN_SYNC) == [[1]]
+    (rb,) = await p.recv(I.CHAIN_SYNC, timeout=2)
+    assert rb[:2] == [3, case.blocks[2].point]
+    p.inj.close()
+    await p.close()
+
+
+async def test_block_fetch_serves_a_range_of_an_earlier_phase() -> None:
+    v = _Victim("fork_switch_depth3", reveal_delay=0.02)
+    await v.start()
+    await v.follow(6)
+    await v.follow(5)  # now phase 1
+    b = v.case.blocks
+    v.send(I.BLOCK_FETCH, [0, b[3].point, b[5].point])  # A's blocks, not on the fork
+    got = await v.recv(I.BLOCK_FETCH, 5)
+    assert [m[1].value for m in got[1:-1]] == [b[3].raw, b[4].raw, b[5].raw]
+    await v.close()
+
+
+@pytest.mark.parametrize("name", sorted(json.loads(CASES.read_text())["cases"], key=str), ids=str)
+async def test_every_case_speaks_the_cddl(name: Any) -> None:
+    """A cooperative victim follows the case to its end; every message has a server rule's shape."""
+    v = _Victim(name["name"], reveal_delay=0.01)
+    v.inj.phase_timeout = 0.2
+    await v.start()
+    headers = 0
+    while True:
+        try:
+            (m,) = await v.follow(1)
+        except AssertionError as exc:
+            assert "timed out" in str(exc)
+            break
+        headers += m[0] == 2
+    assert headers >= len(v.case.phases[0])
+    v.inj.close()
+    await v.close()
+
+
+def test_every_case_loads_with_its_phases_holds_and_tip() -> None:
+    cf = _cf()
+    assert len(cf.cases) == 30
+    for c in cf.cases.values():
+        assert c.phases and all(c.phases)
+        if c.verdict == "observe":
+            assert c.expect_tip is None
+        else:
+            assert c.expect_tip is not None
+        if c.verdict == "reject":
+            assert c.needles
+    f = cf.cases["fork_switch_depth3"]
+    assert f.phases == ((0, 1, 2, 3, 4, 5), (0, 1, 2, 6, 7, 8, 9)) and f.expect_tip == f.served_tip
+    assert cf.cases["dup_header_repeat"].holds == frozenset({(0, 6)})
+    assert cf.cases["rs_block_no"].holds == frozenset({(0, 5)})
+    assert not cf.cases["control"].scripted and cf.cases["fork_beyond_k"].scripted
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"phases": [[0, 99]]}, "does not hold"),
+        ({"phases": [[0, 1]], "expect": {"verdict": "accept"}}, "names its expected tip"),
+        ({"holds": [[0, 0]]}, "after the first"),
+        ({"expect": {"verdict": "reject", "tip": 1}}, "constructors"),
+        ({"expect": {"verdict": "maybe"}}, "verdict"),
+    ],
+)
+def test_case_file_refuses_a_bad_script(tmp_path: Path, change: dict, match: str) -> None:
+    doc = json.loads(CASES.read_text())
+    doc["cases"] = [dict(doc["cases"][0], **change)]
+    bad = tmp_path / "cases.json"
+    bad.write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match=match):
+        I.CaseFile.load(bad)
+
+
+# ---------------------------------------------------------------------------
+# Outcomes, the comparison and the judge
+# ---------------------------------------------------------------------------
+
+
+def test_the_outcome_rule() -> None:
+    cf = _cf()
+    rej = cf.cases["rs_block_no"]
+    parent, mutant = rej.blocks[4].hash.hex(), rej.blocks[5].hash.hex()
+    o = I.outcome
+    assert o(rej, mutant, [], True, True)["verdict"] == "adopted"
+    assert o(rej, parent, ["UnexpectedBlockNo"], True, True)["verdict"] == "rejected"
+    kept = o(rej, parent, [], True, True)
+    assert kept["verdict"] == "rejected" and kept["tip_name"] == "pool[4] #4"
+    assert o(rej, None, [], True, True)["verdict"] == "stalled"
+    assert o(rej, None, [], False, True)["verdict"] == "void"
+    ex = o(rej, parent, [], True, False, "boom")
+    assert ex["verdict"] == "exited" and "boom" in ex["reason"]
+
+
+def _res(verdict: str, outcome: str, tip: str | None = "t") -> dict[str, Any]:
+    return {"verdict": verdict, "reason": "r", "outcome": {"verdict": outcome, "tip": tip}}
+
+
+@pytest.mark.parametrize(
+    ("h", "v", "status"),
+    [
+        (_res("pass", "rejected"), _res("fail", "rejected"), "pass"),
+        (_res("pass", "rejected"), _res("fail", "adopted", "u"), "expected-before-C2"),
+        (_res("pass", "adopted"), _res("fail", "rejected"), "fail"),
+        (_res("pass", "rejected"), _res("fail", "rejected", "u"), "fail"),
+        (_res("pass", "rejected"), _res("fail", "stalled", None), "fail"),
+        (_res("fail", "adopted"), _res("pass", "adopted"), "fail"),
+        (_res("pass", "adopted"), _res("void", "void", None), "void"),
+        (_res("pass", "adopted"), None, "void"),
+    ],
+)
+def test_vibe_is_judged_against_haskell(h: Any, v: Any, status: str) -> None:
+    assert I.compare(h, v, True, True)[0] == status
+
+
+def test_after_c2_an_adoption_haskell_rejects_fails() -> None:
+    assert (
+        I.compare(_res("pass", "rejected"), _res("fail", "adopted", "u"), True, False)[0] == "fail"
+    )
+
+
+def _write(d: Path, victim: str, name: str, r: dict[str, Any]) -> None:
+    p = d / victim / "cases" / name
+    p.mkdir(parents=True)
+    (p / "result.json").write_text(json.dumps({"case": name, "start": "s", "end": "e", **r}))
+
+
+def test_judge_sets_vibe_against_haskell(tmp_path: Path) -> None:
+    _write(tmp_path, "haskell", "a", _res("pass", "adopted"))
+    _write(tmp_path, "vibe", "a", _res("pass", "adopted"))
+    _write(tmp_path, "haskell", "b", _res("pass", "rejected"))
+    _write(tmp_path, "vibe", "b", _res("fail", "adopted", "u"))
+    code, doc = I.judge(tmp_path, ["a", "b"], ["haskell", "vibe"])
+    assert code == 0 and doc["verdict"] == "pass"
+    assert doc["counts"] == {"pass": 1, "expected-before-C2": 1, "void": 0, "fail": 0}
+    assert doc["detail"]["b"]["status"] == "expected-before-C2" and not doc["detail"]["b"]["pass"]
+    assert doc["victims"] == ["haskell", "vibe"] and doc["oracle"] == "haskell"
+    saved = json.loads((tmp_path / "summary.json").read_text())
+    assert saved["detail"]["a"]["vibe"]["outcome"]["verdict"] == "adopted"
+    marks = json.loads((tmp_path / "marks.json").read_text())
+    assert marks["b"]["verdict"] == "expected-before-C2"
+
+
+def test_judge_voids_a_missing_vibe_run(tmp_path: Path) -> None:
+    _write(tmp_path, "haskell", "a", _res("pass", "adopted"))
+    code, doc = I.judge(tmp_path, ["a"], ["haskell", "vibe"])
+    assert code == 2 and doc["detail"]["a"]["status"] == "void"
+    code, doc = I.judge(tmp_path, ["a"], ["haskell"])
+    assert code == 0
+
+
+# ---------------------------------------------------------------------------
+# vibe's log
+# ---------------------------------------------------------------------------
+
+VIBE_LOG = """\
+2026-12-29 12:20:35,1 vibe.cardano.node.chain_db_trace.add_block INFO TraceAddBlockEvent.AddedToCurrentChain {"kind":"AddedToCurrentChain","newtip":[65,"ee",4],"headers":[[65,"ee",4]],"prev":"bb","rollback":0,"intersection":null}
+2026-12-29 12:20:36,1 vibe.cardano.node.chain_db_trace.add_block INFO TraceAddBlockEvent.AddBlockValidation.InvalidBlock {"kind":"InvalidBlock","block":[73,"0d"],"error":"ExtValidationErrorHeader(UnexpectedBlockNo(expected=5, actual=1005))"}
+2026-12-29 12:20:37,1 vibe.cardano.node.miniprotocol_bundle WARNING Initiator 127.0.0.1:3001: block-fetch error, closing the connection: DecoderFailure: x
+2026-12-29 12:20:38,1 vibe.cardano.node.chain_db_trace.add_block INFO TraceAddBlockEvent.SwitchedToAFork {"kind":"SwitchedToAFork","newtip":[95,"ff",6],"headers":[],"prev":"aa","rollback":3,"intersection":[49,"cc",2]}
+"""
+
+
+def test_vibe_tip_and_rejections_come_from_its_log() -> None:
+    assert I.vibe_tip(VIBE_LOG) == {"hash": "ff", "slot": 95, "block": 6}
+    assert I.vibe_tip("nothing\n") is None
+    rej = I.vibe_rejections(VIBE_LOG)
+    assert rej[0].startswith("InvalidBlock: ExtValidationErrorHeader(UnexpectedBlockNo")
+    assert "closing the connection" in rej[1] and len(rej) == 2
+    assert I.scan_log(VIBE_LOG, ("UnexpectedBlockNo",)) == {"UnexpectedBlockNo": 1}

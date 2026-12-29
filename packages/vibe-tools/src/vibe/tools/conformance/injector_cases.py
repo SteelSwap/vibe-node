@@ -1,7 +1,7 @@
-"""The crafted-header injector's cases: re-signed mutants of the M7.0.11c chain (M7.3.8, M7.3.9b(b)).
+"""The prepared-chain injector's cases over the M7.0.11c chain (M7.3.8, M7.3.8c, M7.3.9b(b), M7.3.13c).
 
-:mod:`vibe.tools.devnet.injector` serves these to a live Haskell node over
-N2N chain-sync and block-fetch. Each case is the first blocks of the
+:mod:`vibe.tools.devnet.injector` serves these to a live Haskell node and to
+vibe-node over N2N chain-sync and block-fetch. The header cases are the first blocks of the
 re-signing chain (``tests/conformance/vectors/block/devnet-resign-chain``,
 committed with its three pools' throwaway keys) and then one or two crafted
 blocks. A crafted header is forged again by :mod:`vibe.tools.conformance.resign`
@@ -68,6 +68,48 @@ Praos.hs:576-606):
   (``slotsPerKESPeriod`` 129,600, the chain ends near slot 2,000) and an
   opcert's start period is at least 0, so ``kp < c0 + 60`` always holds.
 
+M7.3.8c (VNODE-645), prepared chains of several phases (``phases``: whole
+chains from genesis, over the case's pool of blocks; the injector rolls a
+victim back to the last shared block between them, see its docstring):
+
+* ``fork_switch_depth3``: blocks 0-5, then a fork from block 2 of four
+  re-signed blocks (3' to 6', each block's slot and issuer, ``rs_pv_minor``'s
+  change on 3' so the hashes differ). Longer, within k = 5: Haskell switches
+  (``chainSelectionForBlock``, ouroboros-consensus
+  Storage/ChainDB/Impl/ChainSel.hs:618-632).
+* ``fork_shorter_depth3``: the same fork, two blocks long (3', 4'): shorter,
+  Haskell keeps block 5.
+* ``fork_beyond_k``: blocks 0-7, then an eight-block fork from block 0, a
+  rollback of 7 > k: the ChainSync client throws
+  ``RolledBackPastIntersection`` (ouroboros-consensus
+  MiniProtocol/ChainSync/Client.hs:1555-1590) and the tip stays at block 7.
+* ``dup_header_repeat``: block 5's header sent twice (the second held until
+  the first is fetched): the ChainSync client's envelope check on the
+  repeated header, ``UnexpectedBlockNo``; the tip stays at block 5.
+* ``dup_rollback_reserve``: blocks 0-5, a rollback to block 3, then blocks 4
+  and 5 again: legal, the tip stays at block 5.
+
+Invalid blocks:
+
+* ``foreign_tx_ledger``: block 5 re-signed over the foreign body (its hash,
+  ``hashAlonzoSegWits``, cardano-ledger Alonzo/BlockBody/Internal.hs:189-210,
+  and size in the header), so the body matches and the ledger rejects its
+  transactions: ``LedgersFailure``.
+* ``aligned_valid_flags_dup``: the same body with IsValid indices ``[0, 0]``:
+  ``alignedValidFlags`` (Internal.hs:277-291) is ``replicate`` of a negative
+  count, an exception in Haskell's lazy block value. An *observe* case: the
+  run records what each node does (VNODE-679, ``gaps/serialization.md``).
+
+M7.3.13c (VNODE-516), the hard-fork combinator's era checks:
+
+* ``wrong_era_header``: the genuine block 5 with its header sent in the
+  Babbage envelope ``[5, tag24(header)]``: ``HardForkEnvelopeErrWrongEra``
+  (``additionalEnvelopeChecks``, HardFork/Combinator/Ledger.hs:384-404).
+* ``wrong_era_block``: block 5 served under disk tag 6 (Babbage): the header
+  is Conway, the block Babbage, ``blockMatchesHeader`` is False
+  (HardFork/Combinator/Block.hs:62-71) and the block-fetch client throws
+  ``BlockFetchProtocolFailureInvalidBody``.
+
 ``python -m vibe.tools.conformance.injector_cases`` writes
 ``tests/conformance/vectors/injector/cases.json``; ``--check`` rebuilds it
 and compares. Test tooling only: nothing here is on the live path.
@@ -88,7 +130,12 @@ from typing import Any
 from vibe.cardano.crypto.vrf import CertifiedVRF
 from vibe.tools.conformance import resign as R
 from vibe.tools.conformance.blockdiff import KES_SIGNATURE_SIZE, foreign_body
-from vibe.tools.devnet.injector import cbor_decode, cbor_encode
+from vibe.tools.devnet.injector import (
+    BABBAGE_ERA_INDEX,
+    CONWAY_ERA_INDEX,
+    cbor_decode,
+    cbor_encode,
+)
 
 REPO = Path(__file__).resolve().parents[6]
 BLOCK_VECTORS = REPO / "tests/conformance/vectors/block"
@@ -101,9 +148,18 @@ OUT = REPO / "tests/conformance/vectors/injector/cases.json"
 #: same pool as blocks 3 and 4 (so ``ocert_counter_minus1`` can raise the
 #: counter on block 4 and fall back on block 5), its parent at slot 65.
 TARGET = 5
+#: The genuine blocks ``cases.json`` keeps as the shared prefix chain: enough
+#: for the fork cases (``k`` is 5; ``fork_beyond_k`` serves blocks 0-7).
+CHAIN_LEN = 10
+#: The disk era tags of ``encodeDiskHfcBlock`` (ouroboros-consensus-cardano
+#: Cardano/Node.hs: Byron EBB 0 and main 1, then Shelley 2 ... Babbage 6, Conway 7).
+BABBAGE_DISK_TAG = 6
 _MODULE_3_8 = ("M7.3.8", ["CPH-2", "CPH-15", "BHFC-M3", "VNODE-645"])
 _MODULE_3_8_BODY = ("M7.3.8", ["CPH-2", "CPH-15", "BHFC-M3", "VNODE-646"])
 _MODULE_3_9 = ("M7.3.9", ["VNODE-683"])
+_MODULE_3_8C = ("M7.3.8c", ["VNODE-645"])
+_MODULE_3_13C = ("M7.3.13c", ["VNODE-516"])
+_MODULE_7_7_9 = ("M7.7.9", ["VNODE-679"])
 
 HV = "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderValidation.hs"
 EC = "ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Protocol/EnvelopeChecks.hs"
@@ -113,6 +169,15 @@ PRAOS = (
 )
 BFC = "ouroboros-network/lib/Ouroboros/Network/BlockFetch/Client.hs"
 BBODY = "eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/Bbody.hs"
+AVF = "eras/alonzo/impl/src/Cardano/Ledger/Alonzo/BlockBody/Internal.hs:277-291 alignedValidFlags"
+CSC = "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs"
+CHAINSEL = "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs"
+HFC_LEDGER = (
+    "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Ledger.hs"
+)
+HFC_BLOCK = (
+    "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Block.hs"
+)
 
 NOT_CONSTRUCTIBLE = [
     {
@@ -187,6 +252,7 @@ class Crafted:
     header_offset: int
     header_size: int
     valid: bool
+    header_era: int = CONWAY_ERA_INDEX
 
     @property
     def header(self) -> bytes:
@@ -195,7 +261,9 @@ class Crafted:
     def record(self) -> dict[str, Any]:
         """The ``cases.json`` entry: the fields :class:`vibe.tools.devnet.injector.Block` reads."""
         body, _ = cbor_decode(self.header)
+        extra = {} if self.header_era == CONWAY_ERA_INDEX else {"header_era": self.header_era}
         return {
+            **extra,
             "raw": self.raw.hex(),
             "header_offset": self.header_offset,
             "header_size": self.header_size,
@@ -204,6 +272,10 @@ class Crafted:
             "slot": body[0][1],
             "valid": self.valid,
         }
+
+    @property
+    def hash(self) -> bytes:
+        return hashlib.blake2b(self.header, digest_size=32).digest()
 
 
 def _genuine(b: Any) -> Crafted:
@@ -257,6 +329,65 @@ def header_size_pad(chain: R.ResignChain, index: int, max_bh: int) -> int:
         pad += 1
 
 
+def branch(chain: R.ResignChain, start: int, stop: int, prev_hash: bytes) -> list[Crafted]:
+    """Blocks ``start .. stop - 1`` forged again as a fork after ``prev_hash``.
+
+    The first block's protocol version minor goes up by one (``rs_pv_minor``,
+    which Haskell accepts) so that it differs from the original even when
+    ``prev_hash`` is its own parent; every later block follows the one before
+    it. Same slots and issuers, so every leader check and opcert counter holds.
+    """
+    out: list[Crafted] = []
+    prev = prev_hash
+    for i in range(start, stop):
+        c = resigned(
+            chain, i, R.MUTATIONS["rs_pv_minor"].apply if i == start else None,
+            valid=True, prev_hash=prev,
+        )  # fmt: skip
+        out.append(c)
+        prev = c.hash
+    return out
+
+
+def body_segments(body: bytes) -> list[bytes]:
+    """The four CBOR items of an Alonzo-family block body (bodies, witnesses, aux data, IsValid)."""
+    out, off = [], 0
+    while off < len(body):
+        _, end = cbor_decode(body, off)
+        out.append(body[off:end])
+        off = end
+    if len(out) != 4:
+        raise ValueError(f"a block body has 4 segments, not {len(out)}")
+    return out
+
+
+def with_body(chain: R.ResignChain, index: int, body: bytes, *, valid: bool) -> Crafted:
+    """Block ``index`` with ``body`` after its header, re-signed to name that body's hash and size.
+
+    The body hash is ``hashAlonzoSegWits`` of the four segments (cardano-ledger
+    eras/alonzo/impl/src/Cardano/Ledger/Alonzo/BlockBody/Internal.hs:189-210),
+    the size their total length, so the block-fetch body check and BBODY's
+    size and hash checks hold and the ledger sees the transactions.
+    """
+    from vibe.cardano.ledger.eras.alonzo.block_body import hash_alonzo_seg_wits
+
+    h = hash_alonzo_seg_wits(*body_segments(body))
+    b = chain.blocks[index]
+    hdr = R.decode_praos_header(b.header)
+    honest = R.forge_of(hdr, chain.signer, chain.nonce_at(hdr.body.slot_no))
+    forged = dataclasses.replace(honest, body_hash=h, body_size=len(body))
+    new = R.header_bytes(R.forge_header(forged, chain.signer))
+    raw = b.raw[: b.header_offset] + new + body
+    return Crafted(raw, b.header_offset, len(new), valid)
+
+
+def retagged(c: Crafted, disk_tag: int) -> Crafted:
+    """``c`` with another era's tag in its disk envelope ``[tag, block]`` (the header is unchanged)."""
+    if c.raw[0] != 0x82 or c.raw[1] >= 24 or disk_tag >= 24:
+        raise ValueError("expected a [small tag, block] disk envelope")
+    return dataclasses.replace(c, raw=bytes([0x82, disk_tag]) + c.raw[2:], valid=False)
+
+
 def _pparams(chain_dir: Path) -> tuple[int, int, int]:
     g = json.loads((chain_dir / "env/shelley-genesis.json").read_text())
     pp = g["protocolParams"]
@@ -302,22 +433,31 @@ def build(chain_dir: Path = CHAIN, foreign: Path = FOREIGN_BODY) -> dict[str, An
         haskell: str,
         stage: str = "",
         needles: tuple[str, ...] = (),
+        *,
+        phases: list[list[int]] | None = None,
+        holds: list[list[int]] | None = None,
+        tip: int | None = None,
     ) -> None:
         expect: dict[str, Any] = {"verdict": verdict}
-        if verdict == "reject":
+        if verdict in ("reject", "observe") and (stage or needles):
             expect.update(stage=stage, needles=list(needles))
-        cases.append(
-            {
-                "name": name,
-                "module": mod[0],
-                "findings": mod[1],
-                "what": what,
-                "prefix": prefix,
-                "blocks": [c.record() for c in crafted],
-                "expect": expect,
-                "haskell": haskell,
-            }
-        )
+        if tip is not None:
+            expect["tip"] = tip
+        row: dict[str, Any] = {
+            "name": name,
+            "module": mod[0],
+            "findings": mod[1],
+            "what": what,
+            "prefix": prefix,
+            "blocks": [c.record() for c in crafted],
+            "expect": expect,
+            "haskell": haskell,
+        }
+        if phases is not None:
+            row["phases"] = phases
+        if holds:
+            row["holds"] = holds
+        cases.append(row)
 
     def mut(kind: str) -> Callable[[R.Forge, R.MutationContext], R.Forge]:
         return R.MUTATIONS[kind].apply
@@ -402,6 +542,67 @@ def build(chain_dir: Path = CHAIN, foreign: Path = FOREIGN_BODY) -> dict[str, An
             [resigned(chain, t, mut(kind), valid=False)], "reject", where,
             "header", (needle,))  # fmt: skip
 
+    # -- M7.3.8c: prepared chains (forks, duplicates, an invalid ledger block) --
+    # Pool indices below: the genuine prefix first (0 .. prefix-1), then the
+    # case's own blocks in order. k (securityParam) is 5.
+    k = int(json.loads((chain_dir / "env/shelley-genesis.json").read_text())["securityParam"])
+    cs = f"{CSC}:1495-1590 rollForward / rollBackward"
+    a5 = list(range(t + 1))  # the genuine chain 0..5
+    b3 = branch(chain, 3, 7, blocks[2].hash)  # 3'..6' after block 2: pool 6..9
+    add("fork_switch_depth3", _MODULE_3_8C,
+        f"blocks 0-{t} adopted, then a fork after block 2 one block longer (3'-6'): "
+        "the victim rolls back 3 blocks and switches", t + 1, b3, "accept",
+        f"{CHAINSEL}:618-632 chainSelectionForBlock (a longer chain is preferred)",
+        phases=[a5, [0, 1, 2, 6, 7, 8, 9]], tip=9)  # fmt: skip
+    add("fork_shorter_depth3", _MODULE_3_8C,
+        f"blocks 0-{t} adopted, then a shorter fork after block 2 (3'-4'): the victim keeps "
+        f"block {t}", t + 1, b3[:2], "accept",
+        f"{CHAINSEL}:618-632 chainSelectionForBlock (a shorter candidate is not preferred)",
+        phases=[a5, [0, 1, 2, 6, 7]], tip=t)  # fmt: skip
+    deep = k + 2
+    a7 = list(range(deep + 1))  # genuine 0..7
+    b1 = branch(chain, 1, deep + 2, blocks[0].hash)  # 1'..8' after block 0: pool 8..15
+    add("fork_beyond_k", _MODULE_3_8C,
+        f"blocks 0-{deep} adopted, then a longer fork after block 0 (1'-{deep + 1}'): "
+        f"a rollback of {deep} blocks, past k = {k}; the victim keeps block {deep}",
+        deep + 1, b1, "reject", cs, "header", ("RolledBackPastIntersection",),
+        phases=[a7, [0, *range(deep + 1, deep + 1 + len(b1))]], tip=deep)  # fmt: skip
+    add("dup_header_repeat", _MODULE_3_8C,
+        f"blocks 0-{t}, then block {t}'s header again", t + 1, [], "reject", env, "header",
+        ("UnexpectedBlockNo",), phases=[[*a5, t]], holds=[[0, t + 1]], tip=t)  # fmt: skip
+    add("dup_rollback_reserve", _MODULE_3_8C,
+        f"blocks 0-{t}, a rollback to block 3, then blocks 4-{t} served again: nothing changes",
+        t + 1, [], "accept", cs, phases=[a5, a5[:4], a5], tip=t)  # fmt: skip
+    foreign_body_bytes = foreign.read_bytes()
+    add("foreign_tx_ledger", _MODULE_3_8C,
+        "the body of a preview block with a transaction, the header re-signed to name its "
+        "hash and size: the transaction spends inputs the devnet never had", t,
+        [with_body(chain, t, foreign_body_bytes, valid=False)], "reject",
+        f"cardano-ledger {BBODY} bbodyTransition (LEDGERS)", "ledger",
+        ("LedgersFailure",))  # fmt: skip
+    seg = body_segments(foreign_body_bytes)
+    dup_flags = b"".join([*seg[:3], cbor_encode([0, 0])])
+    add("aligned_valid_flags_dup", _MODULE_7_7_9,
+        "the foreign body with its IsValid indices [0, 0] (repeated), the header re-signed "
+        "to name it: Haskell's lazy alignedValidFlags calls error (gap entry "
+        "serialization.md, IsValid); a measurement", t,
+        [with_body(chain, t, dup_flags, valid=False)], "observe", f"cardano-ledger {AVF}",
+        "decode", ("AlignedValidFlagsError", "replicate takes a nonnegative integer argument"))  # fmt: skip
+
+    # -- M7.3.13c: wrong-era blocks ------------------------------------------
+    genuine_t = _genuine(blocks[t])
+    add("wrong_era_header", _MODULE_3_13C,
+        f"block {t}'s Conway header in a Babbage chain-sync envelope "
+        f"([{BABBAGE_ERA_INDEX}, tag24(header)])", t,
+        [dataclasses.replace(genuine_t, valid=False, header_era=BABBAGE_ERA_INDEX)], "reject",
+        f"{HFC_LEDGER}:391-404 additionalEnvelopeChecks", "header",
+        ("HardForkEnvelopeErrWrongEra",))  # fmt: skip
+    add("wrong_era_block", _MODULE_3_13C,
+        f"block {t}'s header as is, its block tagged Babbage on the wire "
+        f"([{BABBAGE_DISK_TAG}, block])", t, [retagged(genuine_t, BABBAGE_DISK_TAG)], "reject",
+        f"{HFC_BLOCK}:62-71 blockMatchesHeader; {BFC}:52-57", "fetch",
+        ("BlockFetchProtocolFailureInvalidBody",))  # fmt: skip
+
     return {
         "what": (
             "the crafted-header injector's cases (M7.3.8, M7.3.9b(b)): the first blocks of the "
@@ -418,7 +619,7 @@ def build(chain_dir: Path = CHAIN, foreign: Path = FOREIGN_BODY) -> dict[str, An
         "max_block_header_size": max_bh,
         "max_block_body_size": max_bb,
         "target_block": t,
-        "chain": [_genuine(b).record() for b in blocks[: t + 1]],
+        "chain": [_genuine(b).record() for b in blocks[:CHAIN_LEN]],
         "cases": cases,
         "not_constructible": NOT_CONSTRUCTIBLE,
     }

@@ -88,7 +88,23 @@ def _crafted(name: str):
 
 
 def _genuine():
-    return [_cf().cases["control"].blocks[i] for i in range(C.TARGET + 1)]
+    from vibe.tools.devnet.injector import Block
+
+    return [Block.of_json(b) for b in _doc()["chain"]]
+
+
+#: The prepared-chain cases (M7.3.8c, M7.3.13c, the IsValid measurement).
+PREPARED = {
+    "fork_switch_depth3",
+    "fork_shorter_depth3",
+    "fork_beyond_k",
+    "dup_header_repeat",
+    "dup_rollback_reserve",
+    "foreign_tx_ledger",
+    "aligned_valid_flags_dup",
+    "wrong_era_header",
+    "wrong_era_block",
+}
 
 
 def test_frozen_cases_are_a_rebuild() -> None:
@@ -99,15 +115,20 @@ def test_prefix_is_the_chains_and_every_case_is_listed() -> None:
     chain = _chain()
     for i, b in enumerate(_genuine()):
         assert b.raw == chain.blocks[i].raw and b.hash == chain.blocks[i].hash
-    assert set(_cf().cases) == set(CHANGED) | {"control", "body_swap", "kes_sig_truncated",
-                                               "ocert_counter_minus1"}  # fmt: skip
+    assert len(_genuine()) == C.CHAIN_LEN
+    assert set(_cf().cases) == set(CHANGED) | PREPARED | {"control", "body_swap",
+                                                          "kes_sig_truncated",
+                                                          "ocert_counter_minus1"}  # fmt: skip
     assert [n["aims_at"] for n in _doc()["not_constructible"]] == ["KESAfterEndOCERT"]
 
 
 def test_every_crafted_header_is_validly_signed() -> None:
     spkp = _chain().signer.slots_per_kes_period
     checked = 0
+    none = set()
     for name, case in _cf().cases.items():
+        if not _crafted(name):
+            none.add(name)
         for b in _crafted(name):
             if name == "kes_sig_truncated":
                 continue
@@ -119,9 +140,13 @@ def test_every_crafted_header_is_validly_signed() -> None:
             msg = signable_representation(h.body)
             assert kes_verify(h.body.ocert.vk_hot, R.CARDANO_KES_DEPTH, t, h.sig, msg), name
             checked += 1
-    # No new header: control, body_swap; not signed: the truncated one and the opcert-period one;
-    # two new headers: ocert_counter_minus1.
-    assert checked == len(_cf().cases) - 3
+    # No new header: control, the duplicates, the wrong-era cases (body_swap's header is the
+    # genuine one). Signed: each CHANGED mutant but rs_ocert_period (KESBeforeStartOCERT comes
+    # before the signature), ocert_counter_minus1's two, the forks' branches (4, 2 and 8)
+    # and the two body cases; the truncated signature is skipped.
+    assert none == {"control", "dup_header_repeat", "dup_rollback_reserve", "wrong_era_header",
+                    "wrong_era_block", "body_swap"}  # fmt: skip
+    assert checked == (len(CHANGED) - 1) + 2 + (4 + 2 + 8) + 2
 
 
 @pytest.mark.parametrize("name", sorted(CHANGED))
@@ -208,3 +233,93 @@ def test_expectations_follow_haskells_frozen_verdicts() -> None:
         else:
             assert case.needles == (offline[name],), name
     assert seen == 12
+
+
+# ---------------------------------------------------------------------------
+# M7.3.8c: the prepared chains
+# ---------------------------------------------------------------------------
+
+
+def _pool(name: str):
+    return _cf().cases[name].blocks
+
+
+@pytest.mark.parametrize(
+    ("name", "fork_after", "length"),
+    [("fork_switch_depth3", 2, 4), ("fork_shorter_depth3", 2, 2), ("fork_beyond_k", 0, 8)],
+)
+def test_each_fork_is_a_chain_of_resigned_blocks(name: str, fork_after: int, length: int) -> None:
+    case = _cf().cases[name]
+    first, second = case.phases
+    genuine = _genuine()
+    assert [case.blocks[i].hash for i in first] == [g.hash for g in genuine[: len(first)]]
+    fork = [case.blocks[i] for i in second[fork_after + 1 :]]
+    assert second[: fork_after + 1] == first[: fork_after + 1] and len(fork) == length
+    prev = genuine[fork_after].hash
+    for b in fork:
+        h = _hdr(b.header).body
+        g = genuine[b.block_no]
+        assert h.prev_hash == prev and b.hash != g.hash
+        assert (b.slot, h.issuer_vk, h.ocert) == (g.slot, _hdr(g.header).body.issuer_vk,
+                                                  _hdr(g.header).body.ocert)  # fmt: skip
+        prev = b.hash
+    k = json.loads((C.CHAIN / "env/shelley-genesis.json").read_text())["securityParam"]
+    depth = len(first) - 1 - fork_after
+    assert (depth > k) == (name == "fork_beyond_k")
+    longer = fork[-1].block_no > case.blocks[first[-1]].block_no
+    assert longer == (name != "fork_shorter_depth3")
+    want = case.served_tip if name == "fork_switch_depth3" else case.blocks[first[-1]]
+    assert case.expect_tip == want
+
+
+def test_the_duplicates_repeat_genuine_blocks() -> None:
+    dup = _cf().cases["dup_header_repeat"]
+    assert dup.phases == ((0, 1, 2, 3, 4, 5, 5),) and (0, 6) in dup.holds
+    rr = _cf().cases["dup_rollback_reserve"]
+    assert [len(p) for p in rr.phases] == [6, 4, 6] and rr.expect_tip == rr.served_tip
+
+
+def _segments(b) -> list[bytes]:
+    return C.body_segments(b.raw[b.header_offset + b.header_size :])
+
+
+@pytest.mark.parametrize("name", ["foreign_tx_ledger", "aligned_valid_flags_dup"])
+def test_a_body_case_names_its_body_hash_and_size(name: str) -> None:
+    from vibe.cardano.ledger.eras.alonzo.block_body import hash_alonzo_seg_wits
+
+    (b,) = _crafted(name)
+    h = _hdr(b.header).body
+    seg = _segments(b)
+    assert h.body_hash == hash_alonzo_seg_wits(*seg)
+    assert h.body_size == sum(map(len, seg))
+    foreign = C.body_segments(C.FOREIGN_BODY.read_bytes())
+    assert seg[:3] == foreign[:3]
+    assert (seg[3] == foreign[3]) == (name == "foreign_tx_ledger")
+
+
+def test_the_repeated_is_valid_index_is_vibes_aligned_valid_flags_error() -> None:
+    """The block decodes; its transactions fail to align (vibe's port of the lazy
+    ``alignedValidFlags``, gap entry serialization.md "IsValid").
+    """
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.ledger.eras import block as lb
+    from vibe.cardano.ledger.eras.alonzo.block_body import AlignedValidFlagsError
+    from vibe.cardano.serialization.cardano_block import decode_disk_block_bytes
+
+    (b,) = _crafted("aligned_valid_flags_dup")
+    assert _segments(b)[3] == bytes.fromhex("820000")
+    env = decode_disk_block_bytes(b.raw)
+    blk = decode_full(
+        lb.era_version("Conway"), "Block", lambda d: lb.decode_block(d, "Conway"), env.raw
+    )
+    with pytest.raises(AlignedValidFlagsError):
+        blk.block_body.txs()
+
+
+def test_the_wrong_era_cases_change_only_the_era() -> None:
+    g = _genuine()[C.TARGET]
+    (we,) = [b for b in _pool("wrong_era_header") if not b.valid]
+    assert (we.raw, we.header_era) == (g.raw, 5)
+    (wb,) = [b for b in _pool("wrong_era_block") if not b.valid]
+    assert wb.header_era == 6 and wb.raw[:2] == bytes([0x82, C.BABBAGE_DISK_TAG])
+    assert wb.raw[2:] == g.raw[2:] and wb.hash == g.hash
