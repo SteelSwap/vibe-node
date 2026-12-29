@@ -46,7 +46,9 @@ governor's targets, churn and peer discovery; forgetting a peer after
 as Haskell never forgets a local root); the outbound socket bound to the
 listening address and the reuse of one duplex connection both ways
 (``ConnectionManager/Core.hs``); the fail count's clear armed at every
-promotion to hot (here only at the connection's first).
+promotion to hot (here only at the connection's first); the governor's one
+``stdGen`` for every fuzz (here the warm fuzz of a connection comes from a
+generator split off at its start, see :meth:`StaticPeerConnector._warm_return_policy`).
 """
 
 from __future__ import annotations
@@ -54,6 +56,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import enum
+import functools
 import logging
 import random
 import socket
@@ -340,7 +343,9 @@ class StaticPeerConnector:
         apps: the initiator apps (:func:`~vibe.cardano.node.n2n_apps.mk_initiator_apps`).
         registry: the registry the connection threads are forked on.
         rng: the generator of the retry fuzz (the node's peer-selection
-            generator; ``stdGen`` of the governor's state).
+            generator; ``stdGen`` of the governor's state). It is drawn
+            only on the event loop: each connection's warm fuzz comes from a
+            generator split off it when the connection starts.
         return_policy: the re-promotion delay of a connection's outcomes
             (:func:`~vibe.cardano.node.n2n_connection.node_to_node_return_policy`);
             ``None`` leaves a warm connection warm.
@@ -579,18 +584,31 @@ class StaticPeerConnector:
         with contextlib.suppress(Exception):
             await conn.bearer.close()
 
-    def _warm_return_policy(self, outcomes: dict[str, MiniProtocolOutcome]) -> float | None:
+    def _warm_return_policy(
+        self, outcomes: dict[str, MiniProtocolOutcome], rng: random.Random
+    ) -> float | None:
         """The re-promotion delay of a connection gone warm: the policy's, plus ``(0.1, 10)`` fuzz.
 
         Haskell: the governor's ``connections`` monitor adds ``aFuzz``,
         ``randomR (0.1, 10)``, to a demotion to warm, and never goes below 0
         (Monitor.hs:114-190).
+
+        It runs on the connection's ``Connection <ConnectionId>`` thread
+        (the runner's monitor arms the re-promotion), so ``rng`` is the
+        connection's own generator, split off the connector's on the event
+        loop when the connection started (:meth:`_run_connection`). Haskell
+        draws ``aFuzz`` and ``rFuzz`` from the governor's one ``stdGen``
+        inside the ``connections`` STM decision (Monitor.hs:114-190, the
+        draws at :147-148, the generator written back at :255); here
+        the connector's generator is drawn only on the loop and each
+        connection's only on its runner thread, so a seed gives the same
+        draws whatever the threads' timing.
         """
         assert self._return_policy is not None
         delay = self._return_policy(outcomes)
         if delay is None:
             return None
-        return max(delay + self._rng.uniform(0.1, 10.0), 0.0)
+        return max(delay + rng.uniform(0.1, 10.0), 0.0)
 
     def _cold_delay(self, outcomes: dict[str, MiniProtocolOutcome]) -> float:
         """The wait after an established connection ended: its ``RepromoteDelay`` plus ``(0.1, 4)`` fuzz.
@@ -656,6 +674,11 @@ class StaticPeerConnector:
         failed = asyncio.Event()
         done = asyncio.Event()
         resp_tasks: list[asyncio.Task[None]] = []
+        return_policy: ReturnPolicy | None = None
+        if self._return_policy is not None:
+            # split on this loop: the runner thread draws only from its own
+            conn_rng = random.Random(self._rng.getrandbits(64))
+            return_policy = functools.partial(self._warm_return_policy, rng=conn_rng)
         runner = InitiatorConnection(
             self._apps,
             conn.version,
@@ -664,7 +687,7 @@ class StaticPeerConnector:
             channels=conn.channels,
             mux_loop=loop,
             peer_trustable=state.peer.trustable,
-            return_policy=None if self._return_policy is None else self._warm_return_policy,
+            return_policy=return_policy,
         )
         sharing_addr = SharingAddress(ip=address.host, port=address.port)
         state.connection, state.runner, state.runner_done = conn, runner, done
