@@ -1424,7 +1424,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** a Haskell node asking vibe-node for peers got wrong addresses, and the addresses vibe-node learned were wrong too. It does not change block or transaction validity.
 
-**Status:** repaired in M7.7.5a (VNODE-653); devnet verification pending. Both codecs are ported token by token onto `binary.Encoder`/`binary.CborReader`. vibe writes the little-endian word on every host. Haskell's own output depends on its host's byte order, so a Haskell node on a big-endian host would write network order; no supported platform is big-endian. The server leaves out entries that are not IP literals (Haskell's server can only hold `SockAddr`s). The 7 strict xfails in `tests/conformance/divergences/network.toml` pass against the sidecar's Haskell-encoded vectors and are deleted. The responder that shares only advertisable peers waits for M7.2.10. Since M7.7.5b both protocols run on the shared driver, which enforces `byteLimitsKeepAlive` and `byteLimitsPeerSharing` and fails a wrong token as soon as it arrives; devnet verification is still pending.
+**Status:** repaired in M7.7.5a (VNODE-653); devnet verification pending. Both codecs are ported token by token onto `binary.Encoder`/`binary.CborReader`. vibe writes the little-endian word on every host. Haskell's own output depends on its host's byte order, so a Haskell node on a big-endian host would write network order; no supported platform is big-endian. The server leaves out entries that are not IP literals (Haskell's server can only hold `SockAddr`s). The 7 strict xfails in `tests/conformance/divergences/network.toml` pass against the sidecar's Haskell-encoded vectors and are deleted. Since M7.7.5f the responder shares only what Haskell's does (advertised, connected successfully, fail count 0; gap entry "the known peers are fed by the interim peer manager's connection events"), and inbound connections answer from the same node-wide state as outbound ones. Since M7.7.5b both protocols run on the shared driver, which enforces `byteLimitsKeepAlive` and `byteLimitsPeerSharing` and fails a wrong token as soon as it arrives; devnet verification is still pending.
 
 **Discovered during:** fidelity review (NET-16), the preview deployment (LIVE-5), and the m7.0.5 CDDL lane.
 
@@ -1684,7 +1684,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Haskell does:** discovers peers from the topology, the ledger and peer sharing; reuses one duplex connection per peer pair; applies idle and time-wait timeouts and accept limits (hard 512, soft 384, delay 5 s); resolves DNS names (A, AAAA and SRV) to one peer per address and re-resolves on TTL expiry. The 11.2.4 mainnet topology has empty roots and relies on `bootstrapPeers` plus ledger peers.
 
-**Delta:** vibe-node connects to a static list of peers with exponential backoff and never churns. Under D1 the list comes from `topology.json`, read by `readTopologyFileOrError` at start-up (M7.2.10b; `vibe.cardano.node.__main__.topology_peers`): every local-root group's access points, the public roots and, with `UseBootstrapPeers`, the bootstrap peers, each once under Haskell's `Eq RelayAccessPoint`. Valencies and trustable flags are kept on `NodeConfig.topology` but not acted on. Local roots with `behindFirewall` are dialled, where Haskell only reuses their inbound connection: `behindFirewall` gives the root `Provenance` `Inbound` (ouroboros-network `orphan-instances/Ouroboros/Network/OrphanInstances.hs:152-156`), the governor passes it to the connection manager (`localRootConnectionProvenance`, `PeerSelection/Governor/EstablishedPeers.hs:221-227`), and `acquireOutboundConnectionImpl` refuses to open a new connection for it (`InboundConnectionNotFound`, `ConnectionManager/Core.hs:1390-1397`). vibe has no duplex-connection reuse, so without the dial it could never run the initiator protocols with such a peer. Bootstrap peers are dialled for the whole run, where Haskell uses them only while the ledger is `TooOld` (`requiresBootstrapPeers`, cardano-diffusion `Cardano/Network/PeerSelection/Bootstrap.hs:44-46`). Ledger peers, `useLedgerAfterSlot` and `peerSnapshotFile` are parsed but not acted on. Each peer pair uses two TCP connections (one each way); inbound connections are not limited or idled out. Names are resolved by the OS resolver once per connect, where Haskell queries DNS itself with the `dns` library (ouroboros-network `RootPeersDNS/DNSActions.hs:237`, `:295`, `:564`) and so never reads `/etc/hosts`. vibe dials a domain without aeson's trailing `.`, because glibc's resolver does not match `/etc/hosts` names that end in one (measured in a Debian 12 container, glibc 2.36: `getent ahosts` finds an `extra_hosts` name only without the dot); a name without the dot may also go through the resolver's search list. There is no SRV (CIP-155) lookup: an SRV access point, which Haskell accepts, is skipped with a warning. The PeerSharing client sends no requests and the server shares only advertisable addresses.
+**Delta:** vibe-node connects to a static list of peers with exponential backoff and never churns. Under D1 the list comes from `topology.json`, read by `readTopologyFileOrError` at start-up (M7.2.10b; `vibe.cardano.node.__main__.topology_peers`): every local-root group's access points, the public roots and, with `UseBootstrapPeers`, the bootstrap peers, each once under Haskell's `Eq RelayAccessPoint`. Valencies and trustable flags are kept on `NodeConfig.topology` but not acted on. Local roots with `behindFirewall` are dialled, where Haskell only reuses their inbound connection: `behindFirewall` gives the root `Provenance` `Inbound` (ouroboros-network `orphan-instances/Ouroboros/Network/OrphanInstances.hs:152-156`), the governor passes it to the connection manager (`localRootConnectionProvenance`, `PeerSelection/Governor/EstablishedPeers.hs:221-227`), and `acquireOutboundConnectionImpl` refuses to open a new connection for it (`InboundConnectionNotFound`, `ConnectionManager/Core.hs:1390-1397`). vibe has no duplex-connection reuse, so without the dial it could never run the initiator protocols with such a peer. Bootstrap peers are dialled for the whole run, where Haskell uses them only while the ledger is `TooOld` (`requiresBootstrapPeers`, cardano-diffusion `Cardano/Network/PeerSelection/Bootstrap.hs:44-46`). Ledger peers, `useLedgerAfterSlot` and `peerSnapshotFile` are parsed but not acted on. Each peer pair uses two TCP connections (one each way); inbound connections are not limited or idled out. Names are resolved by the OS resolver once per connect, where Haskell queries DNS itself with the `dns` library (ouroboros-network `RootPeersDNS/DNSActions.hs:237`, `:295`, `:564`) and so never reads `/etc/hosts`. vibe dials a domain without aeson's trailing `.`, because glibc's resolver does not match `/etc/hosts` names that end in one (measured in a Debian 12 container, glibc 2.36: `getent ahosts` finds an `extra_hosts` name only without the dot); a name without the dot may also go through the resolver's search list. There is no SRV (CIP-155) lookup: an SRV access point, which Haskell accepts, is skipped with a warning. The PeerSharing client sends no requests. Since M7.7.5f the server shares what Haskell's does, `computePeerSharingPeers` over `availableToShare` of a ported `KnownPeers` (advertised, connected successfully, fail count 0), from one node-wide state that both inbound and outbound connections use; the events that feed it are the interim peer manager's (gap entry "the known peers are fed by the interim peer manager's connection events").
 
 **Implications:** block and transaction validity and tip selection are unaffected, and the devnet works with static roots. On public networks vibe-node never discovers or churns peers, which raises eclipse and isolation risk over 10 days; a stock Haskell topology gives few or no peers unless `bootstrapPeers` or explicit roots are set, so the run instructions must ship explicit roots. Unlimited, never-idled inbound connections expose RSS (criterion 6) to connection floods during adversarial testing.
 
@@ -1922,5 +1922,112 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Status:** kept (library in m7.7.12b, VNODE-567); the thread per mini-protocol client was decided by Elder (2026-12-26), as built, over one shared receive loop with the punishment and the registries' `throwTo` retargeted to asyncio tasks. The node runs it from the m7.7.12c cutover, where the RSS per peer is measured against the Haskell node on the devnet.
 
 **Discovered during:** m7.7.12b (VNODE-567)
+
+---
+
+## Networking — the known peers are fed by the interim peer manager's connection events
+
+**Spec reference:** Haskell, ouroboros-network f4bf3dd0: `KnownPeers` (`ouroboros-network/lib/Ouroboros/Network/PeerSelection/State/KnownPeers.hs`); the governor's completions that change it: `jobPromoteColdPeer` (`ouroboros-network/lib/Ouroboros/Network/PeerSelection/Governor/EstablishedPeers.hs:470-640`), `jobPromoteWarmPeer` (`Governor/ActivePeers.hs:427-620`), `connections` (`Governor/Monitor.hs:114-329`), `localRoots` (`cardano-diffusion/lib/Cardano/Network/PeerSelection/Governor/Monitor.hs`), `jobReqPublicRootPeers` (`Governor/RootPeers.hs:96-215`), the inbound-peer branch of `belowTarget` (`Governor/KnownPeers.hs:56-226`), and `aboveTarget` (`Governor/KnownPeers.hs:482-560`).
+
+**Era:** all (N2N V14 onwards)
+
+**Spec says:** the network spec describes the governor's targets and peer states, not these completions.
+
+**Haskell does:** the governor's jobs and monitors change `KnownPeers`. A cold-to-warm promotion that succeeds sets the successful-connection flag and clears the tepid flag (a peer it does not know gets a fresh record, not shared); one that fails raises the fail count and sets the next connect time (`fuzz(-2, 2) + 5 · 2^min(fc - 1, 5)` s). A warm-to-hot promotion sets the fail count to clear 120 s later. An asynchronous demotion to cold raises the fail count with the peer's re-promote delay plus a fuzz of 0.1 to 4 s. Local roots override the advertise flag, public roots keep theirs, and bootstrap peers are `DoNotAdvertisePeer` (`toAdvertisePeersMap`, `cardano-diffusion/lib/Cardano/Network/PeerSelection/ExtraRootPeers.hs:184-188`). Below the known-peer target, with peer sharing enabled, the governor inserts up to `min(10, target - known)` mature inbound duplex peers, shareable at once, and retries 60 s later; it uses them when a coin flip says so or when no peer can be asked for peers. Above the target, `aboveTarget` forgets cold peers, and the Cardano monitors purge ledger, big-ledger and bootstrap peers that leave their sets.
+
+**Delta:** vibe has no governor (NET-15), so `PeerManager` (`node/peer_manager.py`) reports its own connection events to `PeerSelectionGovernor` (`network/peer_selection/governor/governor.py`), which applies the Haskell completions to a ported `KnownPeers`:
+
+- a completed handshake is the cold-to-warm success **and** the warm-to-hot one, because vibe starts the hot protocols at once. A producer's keep-alive-only peer, which Haskell keeps warm, also gets its fail count cleared after 120 s;
+- a connect that fails before the handshake is the cold-to-warm failure, and any end of a connection vibe did not ask for is the asynchronous demotion, always with the 10 s error re-promote delay (`REPROMOTE_ERROR_DELAY`; Haskell picks the delay from how the connection ended);
+- `enableAction`, the bootstrap-sensitive mode and the churn and Genesis sync targets are not modelled. The known-peer target is fixed at the configuration's `DeadlineTargetNumberOfKnownPeers` (`NodeConfig.target_number_of_known_peers`);
+- the coin flip is always bypassed, because no peer-sharing client runs, so no peer can be asked for peers. The inbound peers are picked from a seeded `random.Random` shuffle, not Haskell's `StdGen` stream;
+- inbound-learned peers are never dialled, so the cold-to-warm and demotion events never fire for them; they stay shareable until they disconnect from the inbound side (and stay known after that);
+- `aboveTarget`'s forgetting and the ledger, big-ledger and bootstrap purges are not ported. vibe has no ledger or big-ledger peers, and its bootstrap peers are dialled for the whole run (NET-15).
+
+**Implications:** for the peers vibe has, the share set is Haskell's: advertise flag, a successful connection and a zero fail count, with the same 120 s clear after a failure and the same one-iteration publication lag. It differs where vibe's connections differ from the governor's: a keep-alive-only producer peer can be shared 120 s after it connects, an inbound-learned peer stays shareable while known even after it has gone, and the inbound peers chosen when more than 10 are waiting are not the ones Haskell would pick. None of this changes block, transaction or tip validity.
+
+**Status:** open, partly repaired in M7.7.5f: the share set, the node-wide state and the inbound-peer insertion are ported; the events go away when a ported governor drives the connections (NET-15).
+
+**Discovered during:** M7.7.5f
+
+---
+
+## Networking — the peer-selection governor stand-in wakes for the share set
+
+**Spec reference:** Haskell: `peerSelectionGovernorLoop` (ouroboros-network f4bf3dd0, `ouroboros-network/lib/Ouroboros/Network/PeerSelection/Governor.hs:542-641`) and `wakeupDecision` (`:731-738`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** each iteration publishes `toPublicState`, reads the clock, applies `KnownPeers.setCurrentTime` and then blocks until one guarded decision is ready. A running node's governor has many: job completions, connection monitoring, churn, root-peer refreshes, and a timeout wakeup with the earliest time of its many timers. A fail count that falls due is cleared at the next iteration after its time and published at the one after that.
+
+**Delta:** the stand-in has only the completions vibe reports and the inbound-peer decision, so it adds its own wakeups to keep the same timing: at the earliest clear-fail-count time, immediately after `setCurrentTime` changed the share set (to publish it), at the inbound-peers retry time, and when a fresh inbound duplex peer matures. It also polls its shutdown flag every 0.5 s.
+
+**Implications:** the clear lands at its time plus one iteration, as in Haskell. On a quiet node vibe's governor wakes less often than Haskell's, and on a busy one each wakeup is one extra iteration, which reads only the known peers. No validity or tip decision depends on it.
+
+**Status:** kept until a ported governor (NET-15) has the other decisions.
+
+**Discovered during:** M7.7.5f
+
+---
+
+## Networking — the inbound duplex peers mature when read
+
+**Spec reference:** Haskell: `inboundGovernorStep` and `maturedPeers` (ouroboros-network f4bf3dd0, `ouroboros-network/framework/lib/Ouroboros/Network/InboundGovernor.hs`, `inboundMaturePeerDelay` = 15 minutes); the state's `freshDuplexPeers` and `matureDuplexPeers` (`framework/lib/Ouroboros/Network/InboundGovernor/State.hs:88-111`); `inactionTimeout` = 31.415927 s (`InboundGovernor.hs:92-93`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** the inbound governor moves a duplex peer from `freshDuplexPeers` to `matureDuplexPeers` when it wakes and the peer is 15 minutes old. It wakes on connection events and at the latest after `inactionTimeout` (31.4 s), so a peer matures between 15 min and about 15 min 31 s after its connection was registered.
+
+**Delta:** vibe has no inbound governor (NET-15). `InboundDuplexPeersVar` (`network/inbound_governor_state.py`) is written by `run_n2n_server` (`node/inbound_server.py`) and matures a peer when the peer-selection governor reads it, so exactly 15 minutes after registration.
+
+**Implications:** an inbound peer may enter the known peers, and the share set, up to 31.4 s earlier than on a Haskell node. No validity or tip decision depends on it.
+
+**Status:** kept until the inbound governor is ported (NET-15).
+
+**Discovered during:** M7.7.5f
+
+---
+
+## Networking — local roots given by domain are known peers only after their first connect
+
+**Spec reference:** Haskell: `localRootPeersProvider` (ouroboros-network f4bf3dd0, `ouroboros-network/lib/Ouroboros/Network/PeerSelection/RootPeersDNS/LocalRootPeers.hs:63-200`), which resolves the local roots, and the `localRoots` monitor, which inserts the resolved addresses into the known peers.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** resolves each domain access point with its own DNS client and inserts every resolved address as a local root, with the group's advertise flag, before connecting to any of them; it re-resolves on TTL expiry.
+
+**Delta:** vibe resolves at connect time with the OS resolver (NET-15). A domain root becomes a known peer only after its first successful connect, keyed by the address the socket reached and the configured port. A connect to a domain that has never resolved is not reported, so it has no fail count. If the name later resolves to another address, the new address replaces the old one in the local roots.
+
+**Implications:** a domain local root is shareable only after vibe connected to it, which Haskell also requires (`knownSuccessfulConnection`), so the share set is the same once both are connected. Only one address per name is known, where Haskell knows all of them.
+
+**Status:** kept until the DNS root-peer providers are ported (NET-15).
+
+**Discovered during:** M7.7.5f
+
+---
+
+## Networking — vibe's outbound connections are not bound to its listening address
+
+**Spec reference:** Haskell: `acquireOutboundConnectionImpl` (ouroboros-network f4bf3dd0, `ouroboros-network/framework/lib/Ouroboros/Network/ConnectionManager/Core.hs:1264-1490`) binds an outbound socket to the node's listening address (`ipv4Address`/`ipv6Address`, `bind snocket socket`, `:1471-1490`) when the node runs in `InitiatorAndResponderDiffusionMode`, so the remote sees the outbound connection come from the node's server port.
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** after `configureSocket` (which sets the address-reuse options), an outbound connection uses the server's address and port, so the remote's inbound governor records the node's real listening address in its duplex peers, and the remote can later share it.
+
+**Delta:** vibe's outbound sockets get an ephemeral port. A remote Haskell node that sees vibe only by its outbound connection records it at that ephemeral port, which nobody can dial. vibe keys its own inbound duplex peers by the remote's socket address in the same way, so a Haskell node's outbound connection to vibe is keyed by its listening address, as Haskell's would be.
+
+**Implications:** Haskell nodes do not learn vibe-node from its outbound connections, and may share a useless address for it after 15 minutes. It changes no validity or tip decision, but limits how vibe-node is discovered on a public network.
+
+**Status:** open, for the connection-manager work (NET-15).
+
+**Discovered during:** M7.7.5f
 
 ---

@@ -40,4 +40,4 @@
 - `storage/volatile.py:230` — every block add
 - `storage/chaindb.py:150, :178, :272, :280, :290` — per-block chain ops
 - `node/kernel.py:323` — every block added to kernel
-- `ledger/delegation.py:170, :178, :189, :199, :206` — every delegation cert
+- ~~`ledger/delegation.py:170, :178, :189, :199, :206` — every delegation cert~~ (file deleted by m7.4.26)

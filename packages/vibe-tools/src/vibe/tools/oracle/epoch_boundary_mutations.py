@@ -35,10 +35,11 @@ assertions, exactly as for a state the rules produced.
   their sum).
 
 The hard-fork mutations (module m7.4.23b, :data:`HARDFORK_MUTATIONS`) also edit the
-gov state, which vibe does not decode yet: its seven fields are split as CBOR terms
-and ``curPParams``/``futurePParams`` re-encoded with vibe's ``ConwayPParams`` and
-``FuturePParams`` codecs (Governance.hs:358-373, State/Governance.hs:150-155), the
-other five kept as bytes. Each sets ``futurePParams = DefinitePParamsUpdate`` with a
+gov state: its ``EncCBOR`` bytes (``gov_state_edit``; the codec types it at load,
+M7.4.3b) are split into the seven fields as CBOR terms and ``curPParams``/
+``futurePParams`` re-encoded with vibe's ``ConwayPParams`` and ``FuturePParams``
+codecs (Governance.hs:358-373, State/Governance.hs:150-155), the other five kept as
+bytes, and the record decoded back, checked to write the same bytes. Each sets ``futurePParams = DefinitePParamsUpdate`` with a
 new protocol version, so EPOCH runs HARDFORK (Conway Rules/HardFork.hs:66-118):
 
 * ``hf10``: PV 9.0 -> 10.0 (``updateDRepDelegations``) over inconsistent DRep
@@ -322,15 +323,12 @@ def _gov_with_versions(nes: Any, cur: tuple[int, int], future: tuple[int, int]) 
         encode_future_pparams,
     )
     from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
-    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import UndecodedGovState
+    from vibe.tools.oracle.gov_state_edit import gov_state_bytes, gov_state_from_bytes
 
     es = nes.nes_es
     ls = es.es_l_state
     us = ls.ls_utxo_state
-    gov = us.utxos_gov_state
-    if not isinstance(gov, UndecodedGovState):
-        raise TypeError(f"expected an undecoded gov state, not {type(gov).__name__}")
-    raw = gov.raw
+    raw = gov_state_bytes(us.utxos_gov_state)
     r = CborReader(raw)
     if r.decode_list_len() != 7:
         raise ValueError("ConwayGovState is a record of 7 fields")
@@ -346,7 +344,7 @@ def _gov_with_versions(nes: Any, cur: tuple[int, int], future: tuple[int, int]) 
     fut_pp = dc.replace(pp, cpp_protocol_version=ProtVer(*future))
     items[3] = cur_pp.to_cbor()
     items[5] = encode_future_pparams(DefinitePParamsUpdate(fut_pp), lambda p: p.to_cbor())
-    gov2 = UndecodedGovState(gov.owner, b"\x87" + b"".join(items))
+    gov2 = gov_state_from_bytes(b"\x87" + b"".join(items))
     us2 = dc.replace(us, utxos_gov_state=gov2)
     return dc.replace(nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_utxo_state=us2)))
 
@@ -445,15 +443,13 @@ def _gov_future(nes: Any, future: Callable[[Any], Any]) -> Any:
     from vibe.cardano.binary.reader import CborReader
     from vibe.cardano.ledger.core.state.governance import encode_future_pparams
     from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
-    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY, UndecodedGovState
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY
+    from vibe.tools.oracle.gov_state_edit import gov_state_bytes, gov_state_from_bytes
 
     es = nes.nes_es
     ls = es.es_l_state
     us = ls.ls_utxo_state
-    gov = us.utxos_gov_state
-    if not isinstance(gov, UndecodedGovState):
-        raise TypeError(f"expected an undecoded gov state, not {type(gov).__name__}")
-    raw = gov.raw
+    raw = gov_state_bytes(us.utxos_gov_state)
     r = CborReader(raw)
     if r.decode_list_len() != 7:
         raise ValueError("ConwayGovState is a record of 7 fields")
@@ -466,7 +462,7 @@ def _gov_future(nes: Any, future: Callable[[Any], Any]) -> Any:
         raise ValueError("trailing bytes after ConwayGovState")
     pp = ConwayPParams.from_cbor(items[3], CONWAY.version)
     items[5] = encode_future_pparams(future(pp), lambda p: p.to_cbor())
-    gov2 = UndecodedGovState(gov.owner, b"\x87" + b"".join(items))
+    gov2 = gov_state_from_bytes(b"\x87" + b"".join(items))
     us2 = dc.replace(us, utxos_gov_state=gov2)
     return dc.replace(nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_utxo_state=us2)))
 
@@ -546,15 +542,13 @@ def _gov_reward_pp(nes: Any, field: int) -> Any:
     """
     from vibe.cardano.binary.reader import CborReader
     from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
-    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY, UndecodedGovState
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY
+    from vibe.tools.oracle.gov_state_edit import gov_state_bytes, gov_state_from_bytes
 
     es = nes.nes_es
     ls = es.es_l_state
     us = ls.ls_utxo_state
-    gov = us.utxos_gov_state
-    if not isinstance(gov, UndecodedGovState):
-        raise TypeError(f"expected an undecoded gov state, not {type(gov).__name__}")
-    raw = gov.raw
+    raw = gov_state_bytes(us.utxos_gov_state)
     r = CborReader(raw)
     if r.decode_list_len() != 7:
         raise ValueError("ConwayGovState is a record of 7 fields")
@@ -571,7 +565,7 @@ def _gov_reward_pp(nes: Any, field: int) -> Any:
     if pp.to_cbor() != items[field]:
         raise ValueError("the parameters do not round-trip")
     items[field] = _reward_pp(pp).to_cbor()
-    gov2 = UndecodedGovState(gov.owner, b"\x87" + b"".join(items))
+    gov2 = gov_state_from_bytes(b"\x87" + b"".join(items))
     us2 = dc.replace(us, utxos_gov_state=gov2)
     return dc.replace(nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_utxo_state=us2)))
 

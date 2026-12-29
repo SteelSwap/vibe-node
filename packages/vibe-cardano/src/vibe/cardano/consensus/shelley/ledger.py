@@ -429,9 +429,10 @@ def get_pparams(nes: NewEpochState) -> Any:
 def _next_epoch_updated_pparams(era: CardanoEra, nes: NewEpochState) -> Any:
     """``nextEpochUpdatedPParams (nes ^. newEpochStateGovStateL)`` = ``knownFuturePParams``.
 
-    Only Conway's gov state is read (``future_pparams_epoch_state``, which reads
-    an undecoded ``ConwayGovState`` term read-only, Elder's route (b) of
-    2026-12-23); before Conway there is no ``ShelleyGovState`` decoder.
+    Only Conway's gov state is read (``future_pparams_epoch_state``: the typed
+    ``ConwayGovState`` the codec decodes at load, M7.4.3b, answers directly; a
+    store-held or explicitly built one is projected read-only from its bytes, Elder's
+    route (b) of 2026-12-23); before Conway there is no ``ShelleyGovState`` decoder.
 
     Haskell: ``Cardano.Ledger.State.Governance.nextEpochUpdatedPParams``
     (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/Governance.hs:125-133).

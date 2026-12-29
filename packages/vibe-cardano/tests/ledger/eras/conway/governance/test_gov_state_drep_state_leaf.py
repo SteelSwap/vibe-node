@@ -14,7 +14,6 @@ does the whole state around it.
 
 from __future__ import annotations
 
-import dataclasses
 import hashlib
 import json
 from pathlib import Path
@@ -57,8 +56,11 @@ def _nes_file(name: str, f: str, sha: str) -> bytes:
     return data
 
 
-def _typed_gov(nes: Any) -> Any:
-    raw = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw
+def _typed_gov(data: bytes) -> Any:
+    """Haskell's ``utxosGovState`` bytes in the file, and their standalone typed decode."""
+    from vibe.tools.oracle.gov_vectors import gov_state_slice
+
+    raw = gov_state_slice(data)
     return raw, decode_full(CONWAY_VERSION, "ConwayGovState", decode_conway_gov_state, raw)
 
 
@@ -70,17 +72,17 @@ def test_the_vectors_are_present() -> None:
 def test_the_gov_state_and_the_whole_state_round_trip(name: str, f: str, sha: str) -> None:
     """Typed, with no stand-in leaf: the gov state's bytes and the file's bytes back."""
     data = _nes_file(name, f, sha)
-    nes = nes_codec.decode_new_epoch_state(data, nes_codec.CONWAY)
-    raw, gov = _typed_gov(nes)
+    raw, gov = _typed_gov(data)
     assert encode_conway_gov_state(gov) == raw
     pulser = gov.cgs_drep_pulsing_state
     assert isinstance(pulser, DRComplete)
     drep_state = pulser.snapshot.ps_drep_state
     assert all(isinstance(v, DRepState) for v in drep_state.values())
-    us = dataclasses.replace(nes.nes_es.es_l_state.ls_utxo_state, utxos_gov_state=gov)
-    ls = dataclasses.replace(nes.nes_es.es_l_state, ls_utxo_state=us)
-    typed = dataclasses.replace(nes, nes_es=dataclasses.replace(nes.nes_es, es_l_state=ls))
-    assert nes_codec.encode_new_epoch_state(typed, nes_codec.CONWAY) == data
+    # the codec decodes the same record in place (M7.4.3b) and writes the file back
+    nes = nes_codec.decode_new_epoch_state(data, nes_codec.CONWAY)
+    loaded = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+    assert encode_conway_gov_state(loaded) == raw
+    assert nes_codec.encode_new_epoch_state(nes, nes_codec.CONWAY) == data
 
 
 def test_the_vectors_exercise_the_leaf() -> None:
@@ -88,9 +90,9 @@ def test_the_vectors_exercise_the_leaf() -> None:
     states = [
         v
         for name, f, sha in FILES
-        for v in _typed_gov(
-            nes_codec.decode_new_epoch_state(_nes_file(name, f, sha), nes_codec.CONWAY)
-        )[1].cgs_drep_pulsing_state.snapshot.ps_drep_state.values()
+        for v in _typed_gov(_nes_file(name, f, sha))[
+            1
+        ].cgs_drep_pulsing_state.snapshot.ps_drep_state.values()
     ]
     assert states
     assert any(s.drep_delegs for s in states)

@@ -36,7 +36,10 @@ from pathlib import Path
 import pytest
 
 from vibe.cardano.network import keepalive, peersharing
-from vibe.cardano.network.peersharing_protocol import run_peer_sharing_server
+from vibe.cardano.network.peer_selection.governor.types import (
+    make_public_peer_selection_state_var,
+)
+from vibe.cardano.network.peersharing_protocol import new_peer_sharing_api, run_peer_sharing_server
 from vibe.core.protocols.agency import ProtocolError
 from vibe.core.protocols.codec import CodecError
 from vibe.core.protocols.limits import ProtocolLimitFailure
@@ -110,13 +113,11 @@ async def _vibe_outcome(parts: list[bytes]) -> str:
     restarts the on-demand responder when new ingress arrives (M7.7.4c).
     """
     chan = _Sdus(parts)
-
-    async def provider(_amount: int) -> list[peersharing.PeerAddress]:
-        return []
-
+    # A node that shares nothing: the empty public peer-selection state.
+    api = new_peer_sharing_api(make_public_peer_selection_state_var())
     try:
         while True:
-            await run_peer_sharing_server(chan, peer_provider=provider)
+            await run_peer_sharing_server(chan, api)
             if not chan.parts:
                 break
     except _Drained:

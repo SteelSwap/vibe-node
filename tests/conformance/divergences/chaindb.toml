@@ -17,18 +17,6 @@
 # with "Failed" (pytest.fail).
 # A test_id may appear in only one file. See docs/reference/testing.md.
 
-# M7.6.4e: the in-memory snapshot restore keeps the Conway gov state as one undecoded
-# term, so a malformed term inside it that 11.2.4's loadSnapshot refuses is read. The
-# store restore of the same snapshot refuses it, as Haskell does. M7.4.3's typing of the
-# gov state at load (held to C2 by the live-path rule) sees the XPASS.
-
-[[divergence]]
-test_id = "packages/vibe-cardano/tests/storage/ledger_db_snapshots/test_sqlite_restore.py::test_a_bad_set_tag_in_the_gov_state_fails_the_in_memory_load"
-finding = "EPOCH-10"
-owner_branch = "m7.4.3-conway-gov-types"
-raises = ["AssertionError"]
-note = "load_snapshot keeps UndecodedGovState; allowTag 258 (Decoder.hs:1338-1345) on drepDelegs is never run"
-
 # --- m7.0.14 power-loss run B (VNODE-482, 2026-12-28, seed 1414, at aed12879): the
 # Haskell control passed 50/50; vibe failed from cycle 43 (infra/devnet/results/m7.0.14,
 # "Run B"). Registered so the failure is tracked until C2.

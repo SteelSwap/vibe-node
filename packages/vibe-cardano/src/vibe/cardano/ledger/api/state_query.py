@@ -19,13 +19,14 @@ Filters follow Haskell exactly: some queries read an empty set as "all"
 are read through the ``Mapping`` interface only (a lookup per requested key, a scan for
 "all").
 
-A state decoded from a snapshot holds its gov state undecoded (``UndecodedGovState``),
-or with its pulser's ``psDRepState`` in the state store (``StoredPulserGovState``). The
+A state decoded from a snapshot holds its gov state typed (``ConwayGovState``, decoded in
+place by the ``NewEpochState`` codec, M7.4.3b), or with its pulser's ``psDRepState`` in
+the state store (``StoredPulserGovState``). The
 parameter queries (``queryCurrentPParams``, ``queryFuturePParams``,
 ``queryStakeSnapshots``'s version, the wallet's ``pp``) read through
 ``curPParamsEpochStateL`` (``cur_pparams_epoch_state``), as Haskell does; the other
 gov-state queries read its typed view (``typed_conway_gov_state``, M7.4.3), so both
-answer on such a state as on the typed one.
+answer on a store-held state as on the typed one.
 
 Haskell: Cardano.Ledger.Api.State.Query
 (vendor/cardano-ledger/libs/cardano-ledger-api/src/Cardano/Ledger/Api/State/Query.hs),
@@ -318,10 +319,10 @@ def _all_or_restrict[K, V](m: Mapping[K, V], keys: Set[K]) -> Mapping[K, V]:
 def _gov(nes: NewEpochState) -> ConwayGovState:
     """``nesEpochStateL . epochStateGovStateL``: the UTxO state's governance state.
 
-    The typed ``ConwayGovState``, or the typed view of an undecoded or store-held one
-    (``typed_conway_gov_state``, M7.4.3): a state decoded from bytes holds it as an
-    ``UndecodedGovState``, or as a ``StoredPulserGovState`` over a store, and these
-    queries are Conway's. The parameter queries do not come here
+    The typed ``ConwayGovState`` (a state decoded from bytes holds it typed, M7.4.3b),
+    or the typed view of a store-held or explicitly undecoded one
+    (``typed_conway_gov_state``, M7.4.3): a ``StoredPulserGovState`` over a store, or an
+    ``UndecodedGovState``; these queries are Conway's. The parameter queries do not come here
     (``cur_pparams_epoch_state``).
     """
     from vibe.cardano.ledger.eras.conway.governance.state import typed_conway_gov_state
@@ -637,7 +638,7 @@ def query_current_pparams(nes: NewEpochState) -> ConwayPParams:
     """``curPParamsGovStateL`` of the gov state. Haskell: ``queryCurrentPParams`` (Query.hs:406-410).
 
     Read with ``cur_pparams_epoch_state`` (``curPParamsEpochStateL``, the same lens path),
-    which also answers for a gov state still undecoded after a snapshot load.
+    which also answers for a store-held gov state (``StoredPulserGovState``).
     """
     from vibe.cardano.ledger.eras.shelley.ledger_state import cur_pparams_epoch_state
 
