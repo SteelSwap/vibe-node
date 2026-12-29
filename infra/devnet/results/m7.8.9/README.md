@@ -10,7 +10,9 @@ Haskell image is the pinned toolbox, `vibe-node/haskell-oracle:11.2.4`,
 `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38`.
 The files below are the battery runner's records and the steps' own output
 lines, copied by a filter that drops project names and cgroup paths; the
-drivers' `output.log`, `setup.log` and the nodes' logs stay on the host.
+drivers' `output.log`, `setup.log` and the nodes' logs stay on the host,
+except the five `setup.log` lines that name the built `vibe-devnet-init`
+image (`setup.init-image.log` in each sync run).
 Nothing here names the host, a path or an address.
 
 ## The first run found a main regression: vibe never synced
@@ -56,7 +58,11 @@ each; both mempools were then asked over LocalTxMonitor. All 15 verdicts are
 Haskell's, every reject's `ApplyTxErr` is byte for byte Haskell's, and after
 every transaction both mempools gave the same `MsgAcquired` slot (776),
 `MsgReplyGetSizes` (capacity 129024 bytes, the size and the count) and
-`MsgReplyHasTx`. No pair needed a resend.
+`MsgReplyHasTx`. No pair needed a resend. (At this commit the step listed the
+mempool answers without judging them; since the review fix it fails on any
+mempool difference and voids a case where haskell-node-1 gives no answer, see
+`infra/devnet/README.md`. Neither changes this run's outcome: every answer
+came and every mempool answer was equal.)
 
 | Case | haskell-node-1 | vibe | `ApplyTxErr` (both) | Mempool after (both) |
 |---|---|---|---|---|
@@ -97,15 +103,19 @@ transaction.
 cutover and once on the baseline, main `bf60e845` (the node's mempool fails
 closed). Both trees carry M7.0.6c's `tx_load.sh` (branch
 `m7.0.6c-c2-battery-tooling`, `776fd511`), these steps and the fetch fix, so
-the mempool is the only difference.
+the mempool is the only difference. The steps run one after another
+(`steps.json`): `tx-load` fills the chain for 30 minutes and ends before
+`sync-measure` starts vibe, so while vibe synced and through the steady
+window the only transactions were `sync-measure`'s own mirrored load at
+2 tx/s.
 
 | | cutover (`sync-cutover-f0c64c3e/`) | baseline (`sync-baseline-520b9e72/`) |
 |---|---|---|
 | Commit | `f0c64c3e` (`m7.8.9-live-measure`: `m7.8.9-live-check` + M7.0.6c) | `520b9e72` (`m7.8.9-live-sync`: main `bf60e845` + M7.0.6c) |
 | vibe image | `sha256:c5703175ed11846467235c17d2147a5a970fda3427f7356975989db41c92adc3` | `sha256:01e7301d92f3afd987adeb86065b0e04b79981f7217481dbe0db4d1c2a6d6d01` |
-| `vibe-devnet-init` image (tx-submit, load, tips) | `sha256:76c1b1422f20c1cdf07751deebf68c1d90b1a6fd276327253ef5b0373464d09b` | `sha256:64bcaa5df6c001c70ca66fc7c73ac6a28d91bd422982637449288c8632c3f759` |
+| `vibe-devnet-init` image (tx-submit, load, tips; from the run's `setup.log`, `setup.init-image.log`: `images.json` lists only the node services) | `sha256:76c1b1422f20c1cdf07751deebf68c1d90b1a6fd276327253ef5b0373464d09b` | `sha256:64bcaa5df6c001c70ca66fc7c73ac6a28d91bd422982637449288c8632c3f759` |
 | Battery (UTC) | 17:48:10 to 18:31:27, exit 0 | 18:33:12 to 19:16:27, exit 1 (`submit-to-vibe`, as expected) |
-| `tx-load` (30 min at 4 tx/s to both Haskell nodes) | 7200 accepted, 7198 confirmed | 7200 accepted, 7198 confirmed |
+| `tx-load` (30 min at 4 tx/s to both Haskell nodes, before vibe started) | 7200 accepted, 7198 confirmed | 7200 accepted, 7198 confirmed |
 | Haskell tip when vibe started | block 660, slot 18655 (epoch 37) | block 630, slot 18588 (epoch 37) |
 | Catch-up from genesis | block 9 to 672 in 30 s (first block 8.4 s after `up`) | block 2 to 644 in 29 s (first block 8.4 s after `up`) |
 | Blocks/s while syncing (first block to the Haskell tip) | **22.1** | **22.1** |
@@ -122,7 +132,8 @@ the mempool is the only difference.
 | `submit-to-vibe` after the steady window | pass: 15 of 15, same bytes, same mempools (15 to 19 txs) | fail: every decodable tx closes the connection; vibe's mempool empty |
 
 How it was measured (`sync_measure.sh`, `vibe.tools.devnet.sync_measure`):
-with the devnet at block 20 and the load running, the step starts a tip
+after `tx-load` has ended, with the Haskell nodes at about block 630 to 660
+(the row above), the step starts a tip
 poller (N2N tips of haskell-node-1 and vibe-relay every second, both
 mempools over LocalTxMonitor every fifth poll), `compose up -d vibe-relay`
 on an empty volume, M7.0.13's sampler (`vibe.tools.oracle.memsampler`,
@@ -137,7 +148,8 @@ never came). `mem.jsonl` and `tips.jsonl` are the raw samples.
 
 What the numbers say:
 
-- The live mempool watcher costs nothing measurable here: sync speed is the
+- The live mempool watcher costs nothing measurable here (with the 2 tx/s
+  mirrored load as the only traffic): sync speed is the
   same (22.1 blocks/s both), and vibe's memory is within 1 MiB in every
   window, while the cutover's mempool held up to 43 transactions and
   revalidated on every block. On this devnet vibe uses about 2.5 times
@@ -179,7 +191,9 @@ show it (it fails closed before `applyTx`).
 | `sync-baseline-520b9e72/` | section 2, baseline: the same steps |
 
 Each holds the runner's `battery.json`, `steps.json`, `env.json` and
-`images.json`, and per step its `summary.json` and `record.json`.
+`images.json`, and per step its `summary.json` and `record.json`. The two
+sync runs also hold `setup.init-image.log`, the lines of the run's
+`setup.log` where compose built `vibe-devnet-init:11.2.4`, verbatim.
 
 ## Reproducing
 

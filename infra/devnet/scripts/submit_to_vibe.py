@@ -18,12 +18,26 @@ transactions from one of the devnet's funded genesis keys
 vibe (``n2c_submit.submit_one``: one fresh connection per transaction,
 handshake at ``NodeToClientV_23``), and after each asks both nodes' mempools
 ``MsgGetSizes`` and ``MsgHasTx`` over LocalTxMonitor. One ``SUBMIT {...}`` line
-per transaction, then ``SUBMIT-SUMMARY {...}``; exit 0 only if every verdict
-(``MsgAcceptTx``, ``MsgRejectTx``, the connection closed, no answer) is the
-Haskell node's and every ``MsgRejectTx`` carries Haskell's ``ApplyTxErr``
-bytes. The mempool answers are recorded and compared, but they are not part
-of the verdict: a block between the two submissions moves one mempool before
-the other.
+per transaction, then ``SUBMIT-SUMMARY {...}``.
+
+The Haskell node is the oracle, and only an answer counts: ``MsgAcceptTx``,
+``MsgRejectTx`` or the connection closed (a decoder failure). A transport
+failure (``error``, ``timeout``, ``unexpected``, ``handshake_refused``, no
+outcome) is no answer. Per case:
+
+* the Haskell node gave no answer, or its LocalTxMonitor after the submission
+  failed: the case is **void**, whatever vibe did (the same failure on both
+  sides is not agreement);
+* otherwise it is a **mismatch** if vibe's verdict is not Haskell's (a vibe
+  transport failure included), a ``MsgRejectTx`` carries other ``ApplyTxErr``
+  bytes, or vibe's mempool after the submission (``MsgReplyGetSizes``
+  capacity, size and count, and ``MsgReplyHasTx``) is not Haskell's (a vibe
+  LocalTxMonitor failure included).
+
+Exit 1 (``fail``) if any case is a mismatch, else 2 (``void``) if any case is
+void, else 0 (``pass``): the battery's order, the worse wins. Two mempool
+snapshots that name different slots (a block reached one node first) are
+asked again, up to ``--retries`` times, before they are compared.
 
 The cases, in order (each spends its own output of ``fanout`` unless said):
 
@@ -275,11 +289,22 @@ def submit(sock: str, magic: int, tx: bytes) -> dict:
     return res
 
 
+#: The outcomes that are a node's answer to ``MsgSubmitTx``; anything else
+#: (``error``, ``timeout``, ``unexpected``, ``handshake_refused``) is a
+#: transport failure, no answer.
+ANSWERS = ("MsgAcceptTx", "MsgRejectTx", "connection_closed")
+
+
 def verdict(res: dict) -> str:
     """The comparable part of an answer: the outcome, and a reject's bytes."""
     if res.get("outcome") == "MsgRejectTx":
         return "MsgRejectTx:" + res.get("reason_hex", "")
     return str(res.get("outcome"))
+
+
+def answered(res: dict) -> bool:
+    """The node answered: accepted, rejected or closed the connection."""
+    return res.get("outcome") in ANSWERS
 
 
 def settled(*snaps: dict) -> bool:
@@ -496,15 +521,31 @@ def judge(h_sock: str, v_sock: str, magic: int, tx: bytes, retries: int) -> dict
         if same or not both_rejected or settled(hb, ha, vb, va):
             break
     last = attempts[-1]
+    # A block between the two monitors moves one mempool first: ask both again
+    # while the snapshots differ and name different slots.
+    polls = 1
+    while not _mempool_match(ha, va) and not settled(ha, va) and polls < max(1, retries):
+        ha, va = monitor(h_sock, magic, ids), monitor(v_sock, magic, ids)
+        polls += 1
+    h_ok, h_mem_ok = answered(last["haskell"]), "error" not in ha
+    void_reason = None
+    if not h_ok:
+        void_reason = "haskell: no answer to MsgSubmitTx"
+    elif not h_mem_ok:
+        void_reason = "haskell: LocalTxMonitor failed"
     return {
         "txid": txid,
         "haskell": last["haskell"],
         "vibe": last["vibe"],
-        "verdict_match": verdict(last["haskell"]) == verdict(last["vibe"]),
+        # The oracle did not answer: nothing to compare vibe with.
+        "void": void_reason is not None,
+        "void_reason": void_reason,
+        "verdict_match": h_ok and verdict(last["haskell"]) == verdict(last["vibe"]),
         "attempts": len(attempts),
         "slots": last["slots"],
         "haskell_mempool": ha,
         "vibe_mempool": va,
+        "mempool_polls": polls,
         "mempool_match": _mempool_match(ha, va),
     }
 
@@ -512,6 +553,56 @@ def judge(h_sock: str, v_sock: str, magic: int, tx: bytes, retries: int) -> dict
 def _mempool_match(h: dict, v: dict) -> bool:
     keys = ("capacity", "size", "count", "has")
     return "error" not in h and "error" not in v and all(h.get(k) == v.get(k) for k in keys)
+
+
+def summarise(rows: list[dict], haskell: str, vibe: str) -> dict:
+    """The step's summary: ``fail`` if a judged case differs, else ``void`` if a
+    case had no Haskell answer, else ``pass``.
+    """
+    void = [r["case"] for r in rows if r["void"]]
+    judged = [r for r in rows if not r["void"]]
+    bad = [r["case"] for r in judged if not r["verdict_match"]]
+    mem = [r["case"] for r in judged if not r["mempool_match"]]
+    if bad or mem:
+        result = "fail"
+        parts = [f"verdicts differ on {', '.join(bad)}"] if bad else []
+        parts += [f"mempools differ on {', '.join(mem)}"] if mem else []
+        reason = f"{len(rows)} transactions against {haskell}: " + "; ".join(parts)
+        if void:
+            reason += f"; no {haskell} answer (void) on {', '.join(void)}"
+    elif void:
+        result = "void"
+        reason = f"{haskell} gave no answer on {len(void)} of {len(rows)}: {', '.join(void)}"
+    else:
+        result = "pass"
+        reason = (
+            f"{len(rows)} transactions: every verdict, every rejection's bytes "
+            f"and every mempool answer are {haskell}'s"
+        )
+    return {
+        "verdict": result,
+        "reason": reason,
+        "cases": len(rows),
+        "verdict_mismatches": bad,
+        "mempool_mismatches": mem,
+        "void_cases": void,
+        "haskell": haskell,
+        "vibe": vibe,
+        "table": [
+            {
+                "case": r["case"],
+                "haskell": verdict(r["haskell"])[:80],
+                "vibe": verdict(r["vibe"])[:80],
+                "match": None if r["void"] else r["verdict_match"],
+                "mempool_match": None if r["void"] else r["mempool_match"],
+            }
+            for r in rows
+        ],
+    }
+
+
+#: ``summarise``'s verdict as the exit code (the battery's 0 pass, 1 fail, 2 void).
+EXIT = {"pass": 0, "fail": 1, "void": 2}
 
 
 def wait_synced(h_svc: str, v_svc: str, magic: int, timeout: float) -> dict:
@@ -570,32 +661,9 @@ def cmd_check(args: argparse.Namespace) -> int:
         }
         emit("SUBMIT", row)
         rows.append(row)
-    bad = [r["case"] for r in rows if not r["verdict_match"]]
-    mem = [r["case"] for r in rows if not r["mempool_match"]]
-    summary = {
-        "verdict": "fail" if bad else "pass",
-        "cases": len(rows),
-        "verdict_mismatches": bad,
-        "mempool_mismatches": mem,
-        "haskell": args.haskell,
-        "vibe": args.vibe,
-        "table": [
-            {
-                "case": r["case"],
-                "haskell": verdict(r["haskell"])[:80],
-                "vibe": verdict(r["vibe"])[:80],
-                "match": r["verdict_match"],
-            }
-            for r in rows
-        ],
-    }
-    summary["reason"] = (
-        f"{len(rows)} transactions: every verdict and every rejection's bytes are {args.haskell}'s"
-        if not bad
-        else f"{len(bad)} of {len(rows)} differ from {args.haskell}: {', '.join(bad)}"
-    )
+    summary = summarise(rows, args.haskell, args.vibe)
     emit("SUBMIT-SUMMARY", summary)
-    return 1 if bad else 0
+    return EXIT[summary["verdict"]]
 
 
 # ---------------------------------------------------------------------------

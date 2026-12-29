@@ -1924,12 +1924,20 @@ transaction, as `ledger-oracle/scripts/n2c_submit.py`) to the Haskell node and
 then to vibe. Per transaction it records both verdicts (`MsgAcceptTx`,
 `MsgRejectTx` with the `ApplyTxErr` hex, the connection closed, no answer),
 and both mempools over LocalTxMonitor before and after (`MsgAcquired` slot,
-`MsgReplyGetSizes`, `MsgReplyHasTx`). It passes only if every verdict and
-every reject's bytes are the Haskell node's; the mempool answers are listed
-(`mempool_mismatches`) but not judged, since a block between the two
-submissions moves one mempool first. A pair of rejects that differ while a
-mempool changed slot is sent again (`SUBMIT_RETRIES`): a reject changes no
-mempool, and `expired-ttl`'s error names the slot.
+`MsgReplyGetSizes`, `MsgReplyHasTx`). The Haskell node is the oracle, and
+only an answer counts (`MsgAcceptTx`, `MsgRejectTx`, the connection closed):
+a case where it gave no answer (`error`, `timeout`, `unexpected`,
+`handshake_refused`) or its LocalTxMonitor failed after the submission is
+**void** (`void_cases`), whatever vibe did, so the same transport failure on
+both sides is never agreement. On every other case vibe must give the same
+verdict, the same reject bytes and the same mempool after the submission
+(capacity, size, count and `MsgReplyHasTx`); a vibe transport or
+LocalTxMonitor failure is a mismatch (`verdict_mismatches`,
+`mempool_mismatches`). A pair of rejects that differ while a mempool changed
+slot is sent again (`SUBMIT_RETRIES`): a reject changes no mempool, and
+`expired-ttl`'s error names the slot. Two mempool snapshots that differ and
+name different slots (a block reached one node first) are asked again, up to
+`SUBMIT_RETRIES` times, before they are compared.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -1948,8 +1956,11 @@ The cases: `fanout`, `valid`, `valid-chained` (spends a mempool output),
 to a DRep nobody registered: `DelegateeDRepNotRegisteredDELEG`,
 cardano-ledger Conway/Rules/Deleg.hs:223-229) and `valid-after`. Output:
 `submit.log` (`SUBMIT` lines), `submit.json` (the verdict table) and
-`summary.json`. Exit 0 pass, 1 a verdict or a reject's bytes differ, 2 void (a
-service not running, vibe never at the tip).
+`summary.json`. The exit rule, the worse wins: 1 fail if, on any case the
+Haskell node answered, vibe's verdict, a reject's bytes or vibe's mempool
+answer differs (or the transactions could not be built); else 2 void if any
+case is void, a service is not running or vibe never reached the tip; else 0
+pass.
 
 **`battery_steps/sync_measure.sh`** (state-changing, `starts` the vibe
 service; `vibe.tools.devnet.sync_measure` on the host). After a step that grew

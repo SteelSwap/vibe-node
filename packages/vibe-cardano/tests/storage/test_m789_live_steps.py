@@ -157,6 +157,175 @@ def test_judge_retries_only_a_rejection_pair_that_raced_a_tip(valid, monkeypatch
     assert out["attempts"] == 1 and not out["verdict_match"]
 
 
+POOL = {"slot": 40, "capacity": 129024, "size": 237, "count": 1, "has": {}}
+
+
+def _check(monkeypatch, capsys, tmp_path, cases, *, retries: int = 3) -> tuple[int, dict]:
+    """``cmd_check`` end to end with the nodes scripted: ``cases`` maps a case to
+    ``(haskell answer, vibe answer, haskell mempools, vibe mempools)``, the
+    mempools a list of LocalTxMonitor answers (the last one repeats).
+    """
+    (tmp_path / "devnet.json").write_text('{"testnet_magic": 42}')
+    monkeypatch.setattr(stv, "ENV", tmp_path)
+    monkeypatch.setattr(stv, "SOCKETS", Path("/sockets"))
+    monkeypatch.setattr(stv, "wait_synced", lambda *a: {"synced": True})
+    monkeypatch.setattr(stv, "Cli", lambda *a: None)
+    monkeypatch.setattr(stv, "Key", lambda *a: None)
+    names = list(cases)
+    monkeypatch.setattr(
+        stv,
+        "build_cases",
+        lambda cli, key, cs: [{"case": c, "tx": bytes([i]) * 8} for i, c in enumerate(names)],
+    )
+    monkeypatch.setattr(stv.n2c, "txid_of", lambda tx: tx[:1].hex() * 32)
+    state = {"case": None, "polls": {"h": 0, "v": 0}}
+
+    def side(sock: str) -> str:
+        return "h" if "/haskell-node-1/" in sock else "v"
+
+    def submit(sock, magic, tx):
+        state["case"] = names[tx[0]]
+        state["polls"] = {"h": 0, "v": 0}
+        h, v, _, _ = cases[state["case"]]
+        return dict(h if side(sock) == "h" else v)
+
+    def monitor(sock, magic, ids=()):
+        if not ids:  # the snapshot before the submission
+            return dict(POOL)
+        _, _, hm, vm = cases[state["case"]]
+        k = side(sock)
+        seq = hm if k == "h" else vm
+        out = seq[min(state["polls"][k], len(seq) - 1)]
+        state["polls"][k] += 1
+        return dict(out)
+
+    monkeypatch.setattr(stv, "submit", submit)
+    monkeypatch.setattr(stv, "monitor", monitor)
+    args = stv.argparse.Namespace(
+        haskell="haskell-node-1",
+        vibe="vibe-relay",
+        key=3,
+        cases=",".join(c for c in names if c in stv.CASES) or "all",
+        retries=retries,
+        sync_timeout=1.0,
+    )
+    rc = stv.cmd_check(args)
+    lines = capsys.readouterr().out.splitlines()
+    summary = [ln for ln in lines if ln.startswith("SUBMIT-SUMMARY ")]
+    return rc, json.loads(summary[-1][len("SUBMIT-SUMMARY ") :])
+
+
+ACCEPT = {"outcome": "MsgAcceptTx"}
+
+
+@pytest.mark.parametrize("failure", ["error", "timeout", "unexpected", "handshake_refused"])
+def test_the_same_transport_failure_on_both_sides_is_void_not_agreement(
+    failure, monkeypatch, capsys, tmp_path
+) -> None:
+    """No answer from the oracle voids the case: the old step passed (exit 0): both sides "error" counted as agreement."""
+    gone = {"outcome": failure, "error": "x"}
+    rc, out = _check(monkeypatch, capsys, tmp_path, {"valid": (gone, gone, [POOL], [POOL])})
+    assert (rc, out["verdict"]) == (2, "void")
+    assert out["void_cases"] == ["valid"]
+    assert out["table"][0]["match"] is None
+
+
+def test_a_missing_outcome_and_a_failed_haskell_monitor_are_void(
+    monkeypatch, capsys, tmp_path
+) -> None:
+    rc, out = _check(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        {
+            "valid": ({}, {}, [POOL], [POOL]),
+            "resubmit": (ACCEPT, ACCEPT, [{"error": "connect"}], [POOL]),
+        },
+    )
+    assert (rc, out["verdict"]) == (2, "void")
+    assert out["void_cases"] == ["valid", "resubmit"]
+
+
+def test_vibe_alone_failing_where_haskell_answered_is_a_mismatch(
+    monkeypatch, capsys, tmp_path
+) -> None:
+    rc, out = _check(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        {"valid": (ACCEPT, {"outcome": "timeout"}, [POOL], [POOL])},
+    )
+    assert (rc, out["verdict"], out["verdict_mismatches"]) == (1, "fail", ["valid"])
+
+
+def test_a_mismatch_outranks_a_void_case(monkeypatch, capsys, tmp_path) -> None:
+    gone = {"outcome": "error", "error": "x"}
+    rc, out = _check(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        {
+            "valid": (gone, gone, [POOL], [POOL]),
+            "sig-flip": (
+                {"outcome": "MsgRejectTx", "reason_hex": "aa"},
+                {"outcome": "MsgRejectTx", "reason_hex": "bb"},
+                [POOL],
+                [POOL],
+            ),
+        },
+    )
+    assert (rc, out["verdict"]) == (1, "fail")
+    assert out["verdict_mismatches"] == ["sig-flip"] and out["void_cases"] == ["valid"]
+
+
+def test_a_mempool_mismatch_fails_the_step(monkeypatch, capsys, tmp_path) -> None:
+    """Same verdicts, vibe's mempool not Haskell's at the same slot: the old step passed."""
+    rc, out = _check(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        {"valid": (ACCEPT, ACCEPT, [POOL], [dict(POOL, count=0, size=0)])},
+    )
+    assert (rc, out["verdict"], out["mempool_mismatches"]) == (1, "fail", ["valid"])
+    assert out["verdict_mismatches"] == []
+    # vibe's LocalTxMonitor failing is a mismatch too.
+    rc, out = _check(
+        monkeypatch, capsys, tmp_path, {"valid": (ACCEPT, ACCEPT, [POOL], [{"error": "x"}])}
+    )
+    assert (rc, out["mempool_mismatches"]) == (1, ["valid"])
+
+
+def test_mempools_at_different_slots_are_asked_again(monkeypatch, capsys, tmp_path) -> None:
+    moved = dict(POOL, slot=41, count=0, size=0)
+    rc, out = _check(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        {"valid": (ACCEPT, ACCEPT, [moved, moved], [POOL, moved])},
+    )
+    assert (rc, out["verdict"]) == (0, "pass")
+    # Still apart after every retry: a mismatch.
+    rc, out = _check(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        {"valid": (ACCEPT, ACCEPT, [moved], [POOL])},
+        retries=2,
+    )
+    assert (rc, out["mempool_mismatches"]) == (1, ["valid"])
+
+
+def test_every_answer_the_same_passes(monkeypatch, capsys, tmp_path) -> None:
+    closed = {"outcome": "connection_closed", "closed_by": "EOF"}
+    rc, out = _check(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        {"valid": (ACCEPT, ACCEPT, [POOL], [POOL]), "sig-63": (closed, closed, [POOL], [POOL])},
+    )
+    assert (rc, out["verdict"], out["void_cases"]) == (0, "pass", [])
+
+
 def _sdu(proto: int, payload: bytes) -> bytes:
     return struct.pack(">IHH", 0, proto | 0x8000, len(payload)) + payload
 

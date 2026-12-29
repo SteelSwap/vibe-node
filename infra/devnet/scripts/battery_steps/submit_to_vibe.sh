@@ -25,11 +25,14 @@
 # transaction with both answers, ApplyTxErr hex, both mempools' MsgAcquired
 # slot, GetSizes and HasTx, then SUBMIT-SUMMARY), submit.err, submit.json (the
 # SUBMIT-SUMMARY object: the verdict table, verdict_mismatches,
-# mempool_mismatches) and summary.json. Exit 0 pass: every verdict and every
-# rejection's bytes are the Haskell node's; 1 fail: any differs, or the
-# transactions could not be built; 2 void: a service is not running, or vibe
-# never reached the Haskell tip. The mempool answers are recorded and listed
-# (mempool_mismatches) but are not part of the verdict.
+# mempool_mismatches, void_cases) and summary.json. The Haskell node is the
+# oracle: a case where it gave no answer (a transport failure, its
+# LocalTxMonitor failing) is void, whatever vibe did. Exit 1 fail: on a case
+# Haskell answered, vibe's verdict, a rejection's bytes or vibe's mempool
+# after the submission (GetSizes, HasTx) differs (a vibe transport failure
+# included), or the transactions could not be built; else 2 void: a case is
+# void, a service is not running, or vibe never reached the Haskell tip; else
+# 0 pass.
 set -euo pipefail
 VIBE="${SUBMIT_VIBE:-vibe-relay}"
 HASKELL="${SUBMIT_HASKELL:-haskell-node-1}"
