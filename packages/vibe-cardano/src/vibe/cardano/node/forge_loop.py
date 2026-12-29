@@ -506,23 +506,35 @@ def forge_loop(
                 unticked = forker.roforker_get_ledger_state()
             trace(TraceLedgerState(slot, prev_point))
 
-            ledger_view = get_ledger_view(trace, cfg, slot, unticked)
-            if ledger_view is None:
-                continue
-            ticked = get_ticked_chain_dep_state(cfg, slot, unticked, ledger_view)
+            try:
+                ledger_view = get_ledger_view(trace, cfg, slot, unticked)
+                if ledger_view is None:
+                    continue
+                ticked = get_ticked_chain_dep_state(cfg, slot, unticked, ledger_view)
 
-            # getIsLeaderProof (Forge.hs:102-109, 377-413): updateForgeState
-            # evolves the HotKey to the slot's KES period, then checkIsLeader
-            # and praosCheckCanForge; any other outcome is traced and exits.
-            is_leader = get_is_leader_proof(
-                trace,
-                forge_state_info_tracer,
-                block_forging,
-                top_level_config,
-                slot,
-                ticked,
-                protocol=hard_fork_leader_check,
-            )
+                # getIsLeaderProof (Forge.hs:102-109, 377-413): updateForgeState
+                # evolves the HotKey to the slot's KES period, then checkIsLeader
+                # and praosCheckCanForge; any other outcome is traced and exits.
+                is_leader = get_is_leader_proof(
+                    trace,
+                    forge_state_info_tracer,
+                    block_forging,
+                    top_level_config,
+                    slot,
+                    ticked,
+                    protocol=hard_fork_leader_check,
+                )
+            except NotImplementedError as exc:
+                # Interim, not Haskell: a forecast or leader check this port does
+                # not have yet (the cross-era forecast past a known era end and
+                # the TPraos forecast, M7.3.18; a Byron state's
+                # ByronBlockNotSupported, DEFER-LOW). Haskell forecasts across
+                # eras here (HardFork/Combinator/Ledger.hs:475-620); vibe logs the
+                # error and forges nothing in the slot, with no trace event. Any
+                # other exception (a storage failure among them) still ends the
+                # linked forge thread.
+                logger.error("No leadership check at slot %d (not ported): %s", slot, exc)
+                continue
             if is_leader is None:
                 continue
 

@@ -40,7 +40,7 @@ import pytest
 
 from vibe.cardano.consensus import slot_arithmetic
 from vibe.cardano.consensus.forecast import OutsideForecastRange
-from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+from vibe.cardano.consensus.hardfork.cardano.eras import ByronBlockNotSupported, CardanoEra
 from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
 from vibe.cardano.consensus.slot_arithmetic import SlotConfig
 from vibe.cardano.forge import trace as trace_mod
@@ -249,6 +249,29 @@ def test_outside_the_forecast_range_the_loop_forges_nothing() -> None:
     assert run.blocks == []
     assert sum(isinstance(ev, TraceNoLedgerView) for ev in run.traces) == 4
     assert not any(isinstance(ev, TraceForgedBlock) for ev in run.traces)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        NotImplementedError("the cross-era forecast (M7.3.18)"),
+        ByronBlockNotSupported("Byron ledger view"),
+    ],
+)
+def test_a_forecast_not_ported_logs_and_skips_the_slot(error: Exception) -> None:
+    """The consensus gap entry's residuals (1) and (2): a forecast this port does not
+    have yet raises ``NotImplementedError`` (``ByronBlockNotSupported`` is one). The
+    loop logs it and forges nothing in the slot; the linked forge thread does not end.
+    """
+
+    def not_ported(_pool: bytes, _slot: int) -> Any:
+        raise error
+
+    run = run_loop(_make_pool_keys(), view=not_ported, slots=4)
+    assert run.raised is None
+    assert run.blocks == []
+    assert not any(isinstance(ev, (TraceLedgerView, TraceForgedBlock)) for ev in run.traces)
+    assert sum(isinstance(ev, TraceLedgerState) for ev in run.traces) == 4
 
 
 def test_the_loop_forges_again_once_the_forecast_reaches_the_slot() -> None:
