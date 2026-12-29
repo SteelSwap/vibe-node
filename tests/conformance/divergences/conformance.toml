@@ -206,13 +206,6 @@ raises = ["AssertionError"]
 note = "the preview PraosState vectors name no db-analyser image or --version, and two states come from a 10.x node's own snapshots; re-cut them with a pinned 11.2.4 db-analyser (VNODE-541)"
 
 [[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/consensus/fixtures/gen-header/meta.json]"
-finding = "EVID-4"
-owner_branch = "m7.0.10c-gen-header"
-raises = ["AssertionError"]
-note = "the gen-header parser fixtures come from two dev builds (sha256:59d9f3e5..., sha256:6dace1ff...) that nothing pins; re-record with the pinned m7.0.10c image or later (VNODE-545)"
-
-[[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[packages/vibe-cardano/tests/crypto/fixtures/cardano-cli/meta.json]"
 finding = "EVID-4"
 owner_branch = "m7.1.2-dsign-libsodium"

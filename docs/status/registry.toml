@@ -79,6 +79,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.10f"
+slug = "evid4-refreeze"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.9"
 slug = "tx-differential"
 session = "S0a"
