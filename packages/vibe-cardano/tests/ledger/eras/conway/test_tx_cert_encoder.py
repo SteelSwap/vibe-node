@@ -6,14 +6,14 @@
 ``encodeShelleyDelegCert`` (eras/shelley/impl/src/Cardano/Ledger/Shelley/TxCert.hs:477-497),
 ``withStakePoolParamsFlatEncoding``
 (libs/cardano-ledger-core/src/Cardano/Ledger/State/StakePool.hs:701-725) and
-``EncCBOR ConwayGovCert`` (TxCert.hs:647-673).
+``EncCBOR ConwayGovCert`` (Conway/TxCert.hs:647-673).
 
 The Haskell bytes, all in the pinned cardano-ledger (8af7a3a9):
 
 * ``eras/conway/impl/golden/tx.cbor``: ``exampleTx`` written by ``toCBOR`` at
-  ``eraProtVerLow`` (9); ``cborAnnGoldenSpec`` holds the encoder to it
-  (libs/cardano-ledger-core/testlib/Test/Cardano/Ledger/Era.hs:164-169). 19 certificates,
-  tags 0-4, 7-11 and 14-18, ``ConwayUpdateDRep`` among them.
+  ``eraProtVerLow`` (9); ``ledgerEraTestMain`` holds the encoder to it with
+  ``cborAnnGoldenSpec`` (libs/cardano-ledger-core/testlib/Test/Cardano/Ledger/Era.hs:143-169).
+  19 certificates, tags 0-4, 7-11 and 14-18, ``ConwayUpdateDRep`` among them.
 * ``eras/conway/impl/golden/translations.cbor``: 100 generated ``TranslationInstance``s
   written by ``serialize (eraProtVerHigh @ConwayEra)`` (11;
   eras/alonzo/impl/testlib/Test/Cardano/Ledger/Alonzo/Translation/Golden.hs:40-44), each
