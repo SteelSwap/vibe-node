@@ -326,8 +326,6 @@ def test_devnet_script_data_hash_agrees_with_haskell() -> None:
     from .ledger import plutus_devnet as P
 
     run = P.live_run()
-    if run is None:
-        pytest.skip("no frozen battery run and VIBE_DEVNET_PLUTUS_CONSOLE is not set")
     assert P.run_problems(run) == []
     pparams = run.pparams()
     accepted = [r for r in run.cases if r.get("outcome") == "MsgAcceptTx"]

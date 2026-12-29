@@ -492,8 +492,6 @@ def test_live_run_agrees_with_haskell() -> None:
     run's console named by ``VIBE_DEVNET_PLUTUS_CONSOLE`` before it is frozen.
     """
     run = P.live_run()
-    if run is None:
-        pytest.skip("no frozen run and VIBE_DEVNET_PLUTUS_CONSOLE is not set")
     assert P.run_problems(run) == []
     # The one-short cases sit on the boundary of the run's own cost model.
     battery = json.loads(P.INPUT.read_text())

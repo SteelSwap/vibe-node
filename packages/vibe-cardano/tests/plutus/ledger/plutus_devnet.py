@@ -738,15 +738,14 @@ def freeze(console: Path, out: Path = VECTORS) -> None:
     (out / "battery.meta.json").write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
 
 
-def load_frozen(out: Path = VECTORS) -> Run | None:
-    """The frozen run of :func:`freeze` (``None`` before one is frozen).
+def load_frozen(out: Path = VECTORS) -> Run:
+    """The frozen run of :func:`freeze`.
 
     The ``images`` record, which :func:`freeze` moves into ``battery.meta.json``,
     is rebuilt from the meta, so :func:`run_problems` checks the frozen run as it
-    checked the console.
+    checked the console. The run is committed, so it is read directly: a
+    missing file fails (the evidence gate's rule, M7.0.15b).
     """
-    if not (out / "battery.meta.json").is_file():
-        return None
     devnet = json.loads((out / "battery.meta.json").read_text())["devnet"]
     images = {
         "kind": "images",
@@ -759,11 +758,11 @@ def load_frozen(out: Path = VECTORS) -> Run | None:
     return Run([images, *(_loads(x) for x in lines if x)])
 
 
-def live_run() -> Run | None:
+def live_run() -> Run:
     """The run the live tests compare.
 
     A console named by ``VIBE_DEVNET_PLUTUS_CONSOLE`` (a new run, before it is
-    frozen), else the frozen run, else ``None``.
+    frozen), else the frozen run.
     """
     import os
 

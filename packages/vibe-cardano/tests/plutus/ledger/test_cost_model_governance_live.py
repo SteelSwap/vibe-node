@@ -231,8 +231,6 @@ def test_run_finished(run: list[dict]) -> None:
 
 def test_frozen_provenance() -> None:
     """The frozen run names the pinned toolbox image and the full commit it ran."""
-    if not META.exists():
-        pytest.skip("no frozen run yet (milestones.md, M7.5.8 PLU-9 / VNODE-571)")
     from vibe.tools.oracle.toolbox import PINNED_IMAGES
 
     meta = json.loads(META.read_text())
