@@ -52,3 +52,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/consen
 [[evidence]]
 label = "pin checks and frozen-run reproduction on the oracle image (oracle-marked; 10 passed on e7, 2026-12-26)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_ledger_oracle_state.py"
+
+[[evidence]]
+label = "M7.0.10e (EVID-4): capture record naming the pinned toolbox build for the N2C run's env/, snapshot and chain.json (devnet-conway-n2c/chain.meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/ledger/devnet-conway-n2c/chain.meta.json"

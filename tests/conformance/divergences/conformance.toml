@@ -227,13 +227,6 @@ raises = ["AssertionError"]
 note = "primitive_table.py writes no meta; coders.oracle.meta.json beside it records the coders table's run, not this one. Re-freeze with a meta naming the image (VNODE-465)"
 
 [[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/ledger/devnet-conway-n2c]"
-finding = "EVID-4"
-owner_branch = "m7.0.10b-oracle-extras"
-raises = ["AssertionError"]
-note = "the N2C submit chain's chain.json, env and 1358 snapshot (devnet-init image) are named by no record: n2c_submit.meta.json records the submissions (VNODE-499)"
-
-[[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_evidence_has_a_provenance_record[tests/conformance/vectors/network/chainsync_client_haskell.jsonl]"
 finding = "EVID-4"
 owner_branch = "m7.7.8-chainsync-client"

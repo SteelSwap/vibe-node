@@ -1,0 +1,23 @@
+{
+  "what": "the devnet chain of the M7.0.10b raw N2C short-signature run: the devnet's conway profile genesis and configuration files (env/, cardano-testnet create-env's output as /opt/devnet/init_env.py patches it), db-analyser --store-ledger's snapshot at the ImmutableDB tip, slot 1358, of the chain db-synthesizer forged (snapshot/1358_db-analyser/) and that tip (chain.json); the twelve submissions and the node's and the oracle's answers are ../n2c_submit.meta.json's",
+  "generator": "infra/ledger-oracle/scripts/n2c_submit.py (its chain step is apply_tx_corpus.chain), run by infra/ledger-oracle/scripts/n2c_submit_devnet.sh through infra/devnet/devnet-run on the first devnet host: one network-less container of vibe-devnet-init:11.2.4, at commit a09d991e986525c8bc697ae5a92bbd70e2d01e31",
+  "written_by": "vibe.tools.oracle.n2c_vectors --run, which copied env/'s five genesis and configuration files (its GENESIS list; the run's env/devnet.json and other env/ files are left out), chain.json and snapshot/ unchanged (the committed files equal the run's surviving output byte for byte)",
+  "image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "image": "vibe-node/haskell-oracle:11.2.4, the pinned amd64 toolbox (infra/haskell-oracle/README.md; vibe.tools.oracle.toolbox.PINNED_IMAGES): every Haskell program that wrote these files (cardano-testnet create-env, db-synthesizer, db-analyser) is this image's",
+  "image_id_source": "the run held the devnet lock from 2026-12-22T01:54:26Z; its devnet-run console printed 'vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695c... (pinned)' (infra/devnet/lib/host-run.sh checks the tag against PINNED_IMAGES and exports it as HASKELL_IMAGE), the ID ../n2c_submit.meta.json records as devnet.toolbox_image_id, and n2c_submit_devnet.sh then built devnet-init FROM that tag (infra/devnet/Dockerfile.init at that commit: the base plus Debian's python3 and two Python scripts, no Haskell program of its own). On that Docker daemon the tag's last tag time is 2026-12-21T21:08:19Z, before the run, and it still names this ID; the genesis systemStart (2026-12-22T01:54:42Z) is that run's",
+  "devnet_init": "the devnet-init build's own ID was not recorded, and the tag has moved since, so this record names the pinned base whose binaries ran",
+  "byte_check": "2026-12-29 (M7.0.10e): the run's output directory still on the first devnet host gives these nine files' SHA-256s exactly: chain.json ac3ab1ed..., env/alonzo-genesis.json 4291b3e5..., env/byron-genesis.json f51d3186..., env/configuration.yaml 2383aa57..., env/conway-genesis.json 7f6b45c2..., env/shelley-genesis.json 75cd5411..., snapshot meta 7e2c0d26..., state cde266d6..., tables c779a63a...",
+  "oracle": "../n2c_submit.meta.json records the ledger oracle's replay of the run on this snapshot",
+  "provenance": "M7.0.10e (EVID-4): the capture record the evidence gate asked for (VNODE-545)",
+  "covers": [
+    "chain.json",
+    "env/alonzo-genesis.json",
+    "env/byron-genesis.json",
+    "env/configuration.yaml",
+    "env/conway-genesis.json",
+    "env/shelley-genesis.json",
+    "snapshot/1358_db-analyser/meta",
+    "snapshot/1358_db-analyser/state",
+    "snapshot/1358_db-analyser/tables"
+  ]
+}
