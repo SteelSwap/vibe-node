@@ -1078,6 +1078,14 @@ findings = ["CDB-03", "EPOCH-06", "EPOCH-08", "EPOCH-09", "EPOCH-17", "RUN-2", "
 labels = ["critical-path", "cutover"]
 
 [[module]]
+id = "m7.6.9e"
+slug = "cdb-inv-1-sessions-from-genesis"
+session = "S6"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.7.0"
 slug = "contracts"
 session = "S7"
@@ -1123,6 +1131,14 @@ slug = "peersharing-keepalive"
 session = "S7"
 kind = "repair"
 findings = ["NET-16", "LIVE-5"]
+labels = []
+
+[[module]]
+id = "m7.7.5f"
+slug = "known-peers"
+session = "S7"
+kind = "repair"
+findings = []
 labels = []
 
 [[module]]
@@ -1174,11 +1190,27 @@ findings = ["NET-11"]
 labels = ["cutover"]
 
 [[module]]
+id = "m7.7.11b"
+slug = "txsubmission-outbound-live"
+session = "S7"
+kind = "repair"
+findings = []
+labels = ["cutover"]
+
+[[module]]
 id = "m7.7.12"
 slug = "n2n-diffusion-wiring"
 session = "S7"
 kind = "repair"
 findings = ["CDB-12", "NET-7", "NET-M3"]
+labels = ["cutover"]
+
+[[module]]
+id = "m7.7.12c"
+slug = "n2n-diffusion-cutover"
+session = "S7"
+kind = "repair"
+findings = []
 labels = ["cutover"]
 
 [[module]]
@@ -1248,6 +1280,14 @@ labels = []
 [[module]]
 id = "m7.8.11b"
 slug = "ltm-acquire-cancel"
+session = "S8a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.8.11c"
+slug = "ltm-prefix-check"
 session = "S8a"
 kind = "repair"
 findings = []
