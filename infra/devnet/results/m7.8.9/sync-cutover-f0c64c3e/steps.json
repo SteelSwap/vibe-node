@@ -1,0 +1,90 @@
+[
+ {
+  "ended_utc": "2026-12-29T17:50:25.597Z",
+  "exit": 0,
+  "group": "",
+  "index": 1,
+  "kind": "passive",
+  "marks": {},
+  "name": "chain-at-20",
+  "needles": {
+   "haskell-node-1": {
+    "Exception": 0
+   },
+   "haskell-node-2": {
+    "Exception": 0
+   }
+  },
+  "reason": "both Haskell nodes at one tip, block >= 20",
+  "started_utc": "2026-12-29T17:49:11.542Z",
+  "verdict": "pass",
+  "voided_by": null
+ },
+ {
+  "ended_utc": "2026-12-29T18:20:27.457Z",
+  "exit": 0,
+  "group": "",
+  "index": 2,
+  "kind": "state-changing",
+  "marks": {},
+  "name": "tx-load",
+  "needles": {
+   "haskell-node-1": {
+    "Exception": 0
+   },
+   "haskell-node-2": {
+    "Exception": 0
+   }
+  },
+  "reason": "tx load to haskell-node-1,haskell-node-2: submitted 7200, accepted 7200, rejected 0, orphaned 0, errors 0, starved 0, confirmed 7198",
+  "started_utc": "2026-12-29T17:50:25.744Z",
+  "verdict": "pass",
+  "voided_by": null
+ },
+ {
+  "ended_utc": "2026-12-29T18:31:23.523Z",
+  "exit": 0,
+  "group": "",
+  "index": 3,
+  "kind": "state-changing",
+  "marks": {},
+  "name": "sync-measure",
+  "needles": {
+   "haskell-node-1": {
+    "Exception": 0,
+    "Traceback": 0
+   },
+   "vibe-relay": {
+    "Exception": 0,
+    "Traceback": 0
+   }
+  },
+  "reason": "caught up to block 672 (epoch 38) in 38.357 s, 22.1 blocks/s; 600 s steady, same tip 0.9983",
+  "started_utc": "2026-12-29T18:20:28.707Z",
+  "verdict": "pass",
+  "voided_by": null
+ },
+ {
+  "ended_utc": "2026-12-29T18:31:26.353Z",
+  "exit": 0,
+  "group": "",
+  "index": 4,
+  "kind": "state-changing",
+  "marks": {},
+  "name": "submit-to-vibe",
+  "needles": {
+   "haskell-node-1": {
+    "Exception": 4,
+    "Traceback": 0
+   },
+   "vibe-relay": {
+    "Exception": 0,
+    "Traceback": 0
+   }
+  },
+  "reason": "15 transactions: every verdict and every rejection's bytes are haskell-node-1's",
+  "started_utc": "2026-12-29T18:31:24.352Z",
+  "verdict": "pass",
+  "voided_by": null
+ }
+]

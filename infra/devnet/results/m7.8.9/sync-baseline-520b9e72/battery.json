@@ -1,0 +1,44 @@
+{
+ "commit": "520b9e7284ac77249af49a2408f8c383f4522a2a",
+ "compose_files": [
+  {
+   "path": "infra/devnet/docker-compose.yml",
+   "sha256": "30da8fbefcd899cca7ee380c71a4501711bd7e6a6b48a8778378a41f6d410225"
+  }
+ ],
+ "ended_utc": "2026-12-29T19:16:27.359Z",
+ "exit": 1,
+ "name": "m789-sync",
+ "setup_error": null,
+ "started_utc": "2026-12-29T18:33:12.607Z",
+ "steps": [
+  {
+   "kind": "passive",
+   "name": "chain-at-20",
+   "reason": "both Haskell nodes at one tip, block >= 20",
+   "verdict": "pass",
+   "voided_by": null
+  },
+  {
+   "kind": "state-changing",
+   "name": "tx-load",
+   "reason": "tx load to haskell-node-1,haskell-node-2: submitted 7200, accepted 7200, rejected 0, orphaned 0, errors 0, starved 0, confirmed 7198",
+   "verdict": "pass",
+   "voided_by": null
+  },
+  {
+   "kind": "state-changing",
+   "name": "sync-measure",
+   "reason": "caught up to block 644 (epoch 38) in 37.361 s, 22.138 blocks/s; 600 s steady, same tip 0.9817",
+   "verdict": "pass",
+   "voided_by": null
+  },
+  {
+   "kind": "state-changing",
+   "name": "submit-to-vibe",
+   "reason": "11 of 15 differ from haskell-node-1: fanout, valid, valid-chained, sig-flip, dup-witness, expired-ttl, wrong-network, double-spend, resubmit, unregistered-drep, valid-after",
+   "verdict": "fail",
+   "voided_by": null
+  }
+ ]
+}

@@ -1,0 +1,60 @@
+[
+ {
+  "ended_utc": "2026-12-29T17:44:29.417Z",
+  "exit": 0,
+  "group": "",
+  "index": 1,
+  "kind": "passive",
+  "marks": {},
+  "name": "chain-at-20",
+  "needles": {
+   "haskell-node-1": {
+    "Exception": 0
+   },
+   "haskell-node-2": {
+    "Exception": 0
+   }
+  },
+  "reason": "both Haskell nodes at one tip, block >= 20",
+  "started_utc": "2026-12-29T17:43:06.202Z",
+  "verdict": "pass",
+  "voided_by": null
+ },
+ {
+  "ended_utc": "2026-12-29T17:44:30.599Z",
+  "exit": 0,
+  "group": "",
+  "index": 2,
+  "kind": "state-changing",
+  "marks": {},
+  "name": "start-vibe-relay",
+  "needles": {},
+  "reason": "vibe-relay started",
+  "started_utc": "2026-12-29T17:44:29.597Z",
+  "verdict": "pass",
+  "voided_by": null
+ },
+ {
+  "ended_utc": "2026-12-29T17:44:39.822Z",
+  "exit": 0,
+  "group": "",
+  "index": 3,
+  "kind": "state-changing",
+  "marks": {},
+  "name": "submit-to-vibe",
+  "needles": {
+   "haskell-node-1": {
+    "Exception": 4,
+    "Traceback": 0
+   },
+   "vibe-relay": {
+    "Exception": 0,
+    "Traceback": 0
+   }
+  },
+  "reason": "15 transactions: every verdict and every rejection's bytes are haskell-node-1's",
+  "started_utc": "2026-12-29T17:44:30.682Z",
+  "verdict": "pass",
+  "voided_by": null
+ }
+]
