@@ -15,8 +15,10 @@ Haskell (ouroboros-consensus 88ae3dbc unless noted):
 * ``csIdling`` (``Client/State.hs:60``) is set on ``MsgAwaitReply``.
 
 Evidence: the node's own ChainDB over the frozen 11.2.4 devnet database (a
-block Haskell's node wrote, added through the kernel, is adopted), the
-vendored Haskell golden Conway block, and fakes for the races.
+block Haskell's node wrote, added through the kernel, is adopted; a
+selection started between the two reads of ``findIntersection`` waits for
+both), the vendored Haskell golden Conway block, and fakes for the
+punishment race and the gate-1 feed.
 """
 
 from __future__ import annotations
@@ -37,10 +39,7 @@ from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.consensus.blockchain_time import SystemStart
 from vibe.cardano.consensus.hardfork.cardano import chain_sel
 from vibe.cardano.consensus.header_validation import (
-    AnnTip,
-    HeaderState,
     HeaderStateHistory,
-    HeaderStateWithTime,
 )
 from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
     HardForkBlock,
@@ -52,9 +51,8 @@ from vibe.cardano.network.anchored_fragment import (
     Anchor,
     AnchoredFragment,
 )
-from vibe.cardano.network.block import ORIGIN, block_point
+from vibe.cardano.network.block import block_point
 from vibe.cardano.network.blockfetch_client import read_cardano_block
-from vibe.cardano.network.chainsync_client import ChainSyncClientException
 from vibe.cardano.network.chainsync_client_state import (
     ChainSyncClientHandle,
     ChainSyncState,
@@ -301,28 +299,18 @@ def test_cardano_codecs_from_two_threads_at_once() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 5. The chain-sync ChainDbView's two reads agree
+# Fakes: headers and their header states
 # ---------------------------------------------------------------------------
 
 
 class _H:
-    """A header with its fields."""
+    """A header with its fields (the gate-1 feed tests)."""
 
     def __init__(self, slot: int, block_no: int) -> None:
         self._f = SimpleNamespace(slot=slot, block_no=block_no, hash=bytes([block_no]) * 32)
 
     def get_header_fields(self) -> Any:
         return self._f
-
-
-def _state(h: _H | None) -> HeaderStateWithTime[Any]:
-    tip: Any
-    if h is None:
-        tip = ORIGIN
-    else:
-        f = h.get_header_fields()
-        tip = AnnTip(f.slot, f.block_no, f.hash)
-    return HeaderStateWithTime(HeaderState(tip, None), float(0 if h is None else h._f.slot))
 
 
 def _chain(n: int) -> list[_H]:
@@ -339,110 +327,97 @@ def _frag(hs: list[_H], start: int, stop: int) -> AnchoredFragment[Any]:
     return AnchoredFragment.from_oldest_first(anchor, hs[start:stop])
 
 
-def _history(hs: list[_H], start: int, stop: int) -> HeaderStateHistory[Any]:
-    anchor = _state(hs[start - 1] if start else None)
-    return HeaderStateHistory(anchor, tuple(_state(h) for h in hs[start:stop]))
+# ---------------------------------------------------------------------------
+# 5. findIntersection's chain and header-state history are of one selection
+# ---------------------------------------------------------------------------
 
 
-class _RacingChainDb:
-    """``getCurrentChain`` and ``getHeaderStateHistory`` as separate reads, with scripted histories."""
+def _add_and_wait(chain_db: Any, disk: bytes, timeout: float = 30) -> Any:
+    """Add the devnet block through ``addBlockAsync`` and wait until ChainSel has selected it."""
+    from vibe.cardano.storage.chain_db.api import no_punishment
 
-    def __init__(self, frag: AnchoredFragment[Any], histories: list[Any]) -> None:
-        self.frag = frag
-        self.histories = histories
-        self.history_reads = 0
-
-    def get_current_chain(self) -> AnchoredFragment[Any]:
-        return self.frag
-
-    def get_header_state_history(self) -> Any:
-        self.history_reads += 1
-        return self.histories.pop(0) if len(self.histories) > 1 else self.histories[0]
-
-    def get_past_ledger(self, _point: object) -> None:
-        return None
-
-    def get_is_invalid_block(self) -> None:
-        return None
+    blk = _fetched(disk)
+    point = block_point(blk)
+    asyncio_run(chain_db.add_block_async(no_punishment(), blk))
+    deadline = time.monotonic() + timeout
+    while chain_db.get_tip_point() != point and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert chain_db.get_tip_point() == point
+    return point
 
 
-def _agrees(frag: AnchoredFragment[Any], history: HeaderStateHistory[Any]) -> bool:
-    return [s.hswt_header_state.header_state_tip for s in history.states] == [
-        AnnTip(h.get_header_fields().slot, h.get_header_fields().block_no, h._f.hash)
-        for h in frag.to_oldest_first()
+def _pairs(frag: AnchoredFragment[Any], history: HeaderStateHistory[Any]) -> list[tuple[Any, Any]]:
+    """``withTime``'s pairing: each header of ``frag`` with the history state in its position."""
+    from vibe.cardano.consensus.header_validation import header_state_point
+
+    return [
+        (block_point(h), header_state_point(st.hswt_header_state))
+        for h, st in zip(frag.to_oldest_first(), history.states, strict=False)
     ]
 
 
-def test_consistent_view_returns_an_agreeing_history_as_it_is() -> None:
-    hs = _chain(5)
-    frag, history = _frag(hs, 0, 5), _history(hs, 0, 5)
-    db = _RacingChainDb(frag, [history])
-    view = n2n_apps.consistent_chain_db_view(db)
-    assert view.get_current_chain() is frag
-    assert view.get_header_state_history() is history
-    assert db.history_reads == 1
+@pytest.mark.golden
+def test_find_intersection_reads_chain_and_history_of_one_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A selection that arrives between the two reads of ``findIntersection`` waits for both:
+    ``getCurrentChain`` and ``getHeaderStateHistory`` are of one selection, as in Haskell's one
+    ``atomically`` (``MiniProtocol/ChainSync/Client.hs:1050-1056``), so no header is paired with
+    another block's header state and slot time.
 
-
-def test_consistent_view_rolls_a_newer_history_back_to_the_fragment() -> None:
-    """A selection that extends the chain between the two reads: the history holds the
-    fragment's blocks, so it is rolled back to the fragment's head and trimmed to its length.
+    The selection of the next devnet block is started between the two reads of the joint read
+    and of the two plain reads. In the plain order the history is already the new selection's
+    (every header paired with the next block's state); in the joint read the selection waits on
+    the ``cdbChain`` lock until both reads are taken.
     """
-    hs = _chain(8)
-    frag = _frag(hs, 1, 5)
-    db = _RacingChainDb(frag, [_history(hs, 0, 7)])
-    view = n2n_apps.consistent_chain_db_view(db)
-    got_frag = view.get_current_chain()
-    got = view.get_header_state_history()
-    assert got_frag is frag
-    assert len(got.states) == frag.length() and _agrees(frag, got)
-    assert got.anchor.hswt_header_state.header_state_tip.ann_tip_block_no == 0
-    assert db.history_reads == 1
+    from vibe.cardano.storage.ledger_db.v2.impl import V2LedgerDB
 
+    disks = _devnet_disk_blocks(8)
 
-def test_consistent_view_fails_when_the_anchor_moved() -> None:
-    """The steady state once the chain is ``k`` long: a selection extends it by one block between
-    the two reads, so the history (the newest ``k`` states) no longer holds the fragment's oldest
-    block. The view raises after one read instead of handing over a history that ``withTime``
-    would pair with the next block's slot times.
-    """
-    hs = _chain(10)
-    frag = _frag(hs, 3, 8)  # k = 5: blocks 3..7, anchored at 2
-    newer = _history(hs, 4, 9)  # one selection later: blocks 4..8, anchored at 3
-    db = _RacingChainDb(frag, [newer])
-    view = n2n_apps.consistent_chain_db_view(db)
-    view.get_current_chain()
-    with pytest.raises(n2n_apps.InconsistentChainDbReads) as info:
-        view.get_header_state_history()
-    assert isinstance(info.value, ChainSyncClientException)
-    assert info.value.fragment_head == frag.head_point()
-    assert db.history_reads == 1
+    def body(_config: Any, chain_db: Any) -> Any:
+        for disk in disks[:6]:
+            _add_and_wait(chain_db, disk)
+        tip_before = chain_db.get_tip_point()
+        seen: dict[str, Any] = {}
+        original = V2LedgerDB.header_state_history_reader
 
+        def select_meanwhile(disk: bytes) -> None:
+            t = threading.Thread(target=_add_and_wait, args=(chain_db, disk))
+            t.start()
+            t.join(timeout=1.0)
+            seen["tip_while_reading"] = chain_db.get_tip_point()
+            seen["thread"] = t
 
-def test_consistent_view_fails_after_a_fork_switch() -> None:
-    """A history of another chain (the fragment's head is no longer selected) is not re-read."""
-    hs = _chain(8)
-    other = [_H(10 * (i + 1) + 1, i) for i in range(8)]  # another chain: other hashes
-    db = _RacingChainDb(_frag(hs, 0, 5), [_history(other, 0, 6)])
-    view = n2n_apps.consistent_chain_db_view(db)
-    view.get_current_chain()
-    with pytest.raises(n2n_apps.InconsistentChainDbReads):
-        view.get_header_state_history()
-    assert db.history_reads == 1
+        def reader(self: Any) -> Any:
+            if "disk" in seen:
+                select_meanwhile(seen.pop("disk"))
+            return original(self)
 
+        monkeypatch.setattr(V2LedgerDB, "header_state_history_reader", reader)
 
-def test_consistent_view_pins_the_fragment_per_thread() -> None:
-    """The history matches the fragment the calling thread read last."""
-    hs = _chain(6)
-    db = _RacingChainDb(_frag(hs, 0, 3), [_history(hs, 0, 6)])
-    view = n2n_apps.consistent_chain_db_view(db)
-    view.get_current_chain()
-    db.frag = _frag(hs, 0, 6)
-    seen: list[Any] = []
-    t = threading.Thread(target=lambda: seen.append(view.get_current_chain()))
-    t.start()
-    t.join()
-    got = view.get_header_state_history()
-    assert len(got.states) == 3 and seen[0].length() == 6
+        # The joint read: the selection started inside it cannot publish until it returns.
+        seen["disk"] = disks[6]
+        frag, history = chain_db.get_current_chain_and_header_state_history()
+        joint_tip_while_reading = seen["tip_while_reading"]
+        seen["thread"].join(timeout=30)
+        joint = (frag, history)
+
+        # The plain order, as the pre-fix client read them: the same selection in between.
+        frag2 = chain_db.get_current_chain()
+        select_meanwhile(disks[7])
+        seen["thread"].join(timeout=30)
+        history2 = chain_db.get_header_state_history()
+        return tip_before, joint_tip_while_reading, joint, (frag2, history2)
+
+    tip_before, tip_while, (frag, history), (frag2, history2) = with_devnet_chain_db(
+        tmp_path, body, empty=True
+    )
+    assert tip_while == tip_before, "the selection published while the joint read held the lock"
+    assert frag.head_point() == tip_before
+    assert len(history.states) == frag.length()
+    assert all(h == s for h, s in _pairs(frag, history))
+    # The race the joint read closes: the plain reads pair every header with another block's state.
+    assert any(h != s for h, s in _pairs(frag2, history2))
 
 
 # ---------------------------------------------------------------------------

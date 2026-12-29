@@ -1737,9 +1737,8 @@ What changes on the running node:
 Recorded in the gap documents: no governor and no outbound bind (the
 [static-peers entry](../../specs/gaps/networking.md#networking-no-peer-selection-governor-connection-manager-or-inbound-governor-static-peers-only)),
 the runner's re-promotion, the rethrow policy on the initiator apps only, the
-wall-clock slot for the fetch mode, the bounded consistent read of the chain
-and the header-state history, and vibe's log lines for the client traces
-(the networking gaps' deliberate deviations), gate 1's feed
+wall-clock slot for the fetch mode, and vibe's log lines for the client
+traces (the networking gaps' deliberate deviations), gate 1's feed
 (FORGE-6), and Byron candidates now ending the node where the legacy path
 dropped their blocks (the Byron entry).
 

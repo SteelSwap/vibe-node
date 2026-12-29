@@ -12,9 +12,10 @@ NTN below):
 * ``ExpandedInitiatorContext`` (ouroboros-network ``Context.hs:22-28``):
   :class:`ExpandedInitiatorContext`;
 * the decoders of ``mkCodecs version`` (``defaultCodecs``, NTN:434-544): :class:`N2NCodecs`;
-* the chain-sync client's ``ChainDbView`` over the node's ChainDB
-  (``defaultChainDbView``, read in one transaction by ``findIntersection``):
-  :func:`consistent_chain_db_view`.
+* the chain-sync client's ``ChainDbView`` over the node's ChainDB:
+  ``defaultChainDbView`` (C:235-243), whose chain and header-state history
+  ``findIntersection`` reads together (the ChainDB's
+  ``get_current_chain_and_header_state_history``).
 
 Each app is a blocking function: the mux's connection layer runs each one in
 an OS thread of its own (Haskell forks one thread per mini-protocol), passes
@@ -54,8 +55,6 @@ from vibe.cardano.network.blockfetch_client_registry import (
     bracket_sync_with_fetch_client,
 )
 from vibe.cardano.network.chainsync_client import (
-    ChainDbView,
-    ChainSyncClientException,
     ChainSyncClientResult,
     ConfigEnv,
     ControlMessage,
@@ -78,10 +77,8 @@ from vibe.core.stm import TVar
 
 __all__ = [
     "ExpandedInitiatorContext",
-    "InconsistentChainDbReads",
     "N2NCodecs",
     "N2NInitiatorApps",
-    "consistent_chain_db_view",
     "mk_initiator_apps",
 ]
 
@@ -172,144 +169,6 @@ def _cardano_codecs(_version: object) -> N2NCodecs:
 # ---------------------------------------------------------------------------
 
 
-class InconsistentChainDbReads(ChainSyncClientException):
-    """Our fragment and header-state history were read from different selections.
-
-    Raised by :func:`consistent_chain_db_view`'s ``get_header_state_history``
-    when the history it read does not hold the fragment's blocks, before
-    ``MsgFindIntersect`` is sent. Like every :class:`ChainSyncClientException`
-    it ends the connection (``ShutdownPeer``); the connector redials. Haskell
-    has no counterpart: its ``findIntersection`` reads the two in one
-    transaction, so they always agree. vibe-only (gap entry "the chain-sync
-    client's chain and header-state reads are not one transaction",
-    ``docs/specs/gaps/networking.md``).
-    """
-
-    def __init__(self, fragment_head: Any, history_tip: Any) -> None:
-        super().__init__(fragment_head, history_tip)
-        self.fragment_head, self.history_tip = fragment_head, history_tip
-
-
-def _history_matching(frag: Any, history: Any) -> Any | None:
-    """``history`` cut to the states of ``frag``'s blocks, or ``None`` if it does not hold them.
-
-    The states are those of the same blocks, so a history read after our
-    selection grew past ``frag`` gives, rolled back to ``frag``'s head and
-    trimmed to its length, the history that a read together with ``frag``
-    would have given (each state's slot time does not depend on the tip it
-    was read at). It does not hold them once its anchor has passed
-    ``frag``'s, or when ``frag``'s head is no longer on our chain.
-    """
-    from vibe.cardano.consensus.header_validation import header_state_point
-
-    head = frag.head_point()
-    n = frag.length()
-    if header_state_point(history.current().hswt_header_state) == head and (
-        len(history.states) == n
-    ):
-        return history
-    rolled = history.rewind(head)
-    if rolled is None or len(rolled[0].states) < n:
-        return None
-    trimmed = rolled[0].trim(n)
-    if header_state_point(trimmed.anchor.hswt_header_state) != frag.anchor_point():
-        return None
-    return trimmed
-
-
-class _ConsistentChainDbReads:
-    """The two ChainDB reads of ``findIntersection``, made to agree (see :func:`consistent_chain_db_view`).
-
-    ``base`` is ``defaultChainDbView chainDB``; the other two reads are its own.
-    """
-
-    __slots__ = ("_base", "_last")
-
-    def __init__(self, base: ChainDbView) -> None:
-        self._base = base
-        self._last = threading.local()
-
-    def get_current_chain(self) -> Any:
-        frag = self._base.get_current_chain()
-        self._last.frag = frag
-        return frag
-
-    def get_header_state_history(self) -> Any:
-        frag = getattr(self._last, "frag", None)
-        if frag is None:
-            frag = self.get_current_chain()
-        history = self._base.get_header_state_history()
-        matching = _history_matching(frag, history)
-        if matching is None:
-            from vibe.cardano.consensus.header_validation import header_state_point
-
-            raise InconsistentChainDbReads(
-                frag.head_point(), header_state_point(history.current().hswt_header_state)
-            )
-        return matching
-
-    def get_past_ledger(self, point: Any) -> Any:
-        assert self._base.get_past_ledger is not None
-        return self._base.get_past_ledger(point)
-
-    def get_is_invalid_block(self) -> Any:
-        assert self._base.get_is_invalid_block is not None
-        return self._base.get_is_invalid_block()
-
-
-def consistent_chain_db_view(chain_db: Any) -> ChainDbView:
-    """``defaultChainDbView chainDB``, with ``getHeaderStateHistory`` made to agree with ``getCurrentChain``.
-
-    Haskell's ``findIntersection`` reads ``getCurrentChain`` and
-    ``getHeaderStateHistory`` in one ``atomically``, so the fragment and the
-    header states are of the same selection. The node's ChainDB reads the
-    two separately (``cdbChain``, then the LedgerDB, which commits a new
-    selection just before ``cdbChain`` is written), so a selection between
-    the client's two calls would give a history that does not match the
-    fragment, and ``attemptRollback`` would then pair headers with the wrong
-    slot times or fail with ``InvalidIntersection``.
-
-    Here ``get_current_chain`` reads the fragment, as ``defaultChainDbView``
-    does (it is also the per-header read of ``intersectsWithCurrentChain``,
-    so it stays one plain read), and remembers it for the calling thread.
-    ``get_header_state_history`` then reads the history once and returns the
-    part of it that holds the fragment's blocks: the history itself when its
-    tip is the fragment's head and its length the fragment's, else the
-    history rolled back to that head and trimmed to that length. That covers
-    a selection that extended the chain between the two reads while the
-    chain is shorter than ``k``.
-
-    The history does not hold them when its anchor has passed the
-    fragment's (any extension once the chain is ``k`` long, since both
-    keep only the newest ``k``) or when the fragment's head is no longer on
-    our chain (a fork switch). A later read cannot help: the LedgerDB
-    commits a selection before ``cdbChain`` is written, so the history is
-    never older than the fragment read before it, and the fragment is
-    already the client's. The view then raises
-    :class:`InconsistentChainDbReads`, which ends the connection
-    (``ShutdownPeer``) before ``MsgFindIntersect`` is sent. Handing the
-    history over as it is would not fail: ``withTime`` (no length assertion
-    unless :data:`~vibe.cardano.network.chainsync_client.ASSERTIONS`) would
-    pair each header with a later block's slot time, and ``attemptRollback``
-    would keep a history shorter than the candidate. A ChainDB read of both
-    under one lock would close the race (S6's, not here). vibe-only (gap
-    entry "the chain-sync client's chain and header-state reads are not one
-    transaction", ``docs/specs/gaps/networking.md``).
-
-    Haskell: ``defaultChainDbView`` (ouroboros-consensus
-    ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:235-243``);
-    the one transaction is ``findIntersection``'s
-    (``MiniProtocol/ChainSync/Client.hs:1050-1056``).
-    """
-    reads = _ConsistentChainDbReads(default_chain_db_view(chain_db))
-    return ChainDbView(
-        get_current_chain=reads.get_current_chain,
-        get_header_state_history=reads.get_header_state_history,
-        get_past_ledger=reads.get_past_ledger,
-        get_is_invalid_block=reads.get_is_invalid_block,
-    )
-
-
 @dataclass(frozen=True, slots=True)
 class N2NInitiatorApps:
     """The client apps of ``mkApps`` over one kernel.
@@ -343,7 +202,7 @@ class N2NInitiatorApps:
         ``PeerTrustable`` (NTN:840), and ``chainSyncRng``: every peer's client
         starts from the same generator, split once from the apps' (the
         ``StMustReply`` draws, NTN:796, :837). Its ``ChainDbView`` is
-        :func:`consistent_chain_db_view` of the kernel's ChainDB.
+        ``defaultChainDbView`` of the kernel's ChainDB.
 
         Haskell: ``aChainSyncClient`` (NTN:799-856).
         """
@@ -357,7 +216,7 @@ class N2NInitiatorApps:
             async with bracket_chain_sync_client(kernel.get_chain_sync_handles, them) as cs_state:
                 cfg = ConfigEnv(
                     security_param=kernel.security_param,
-                    chain_db_view=consistent_chain_db_view(kernel.get_chain_db),
+                    chain_db_view=default_chain_db_view(kernel.get_chain_db),
                     header_checks=kernel.header_checks,
                     read_header=codecs.read_header,
                     tracer=lambda ev: tracer((them, ev)),
