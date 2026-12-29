@@ -15,3 +15,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "The C2 rehearsal battery manifest"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/batteries/c2.toml"
+
+[[evidence]]
+label = "vibe-follows proven on the devnet (2026-12-29): the smoke battery, led by vibe_follows.sh, ran twice in the long slot. At main 2ad6ef36 plus this tooling (44a824d0), vibe-follows failed at once: vibe-relay logged CBOR failed with error: DeserialiseFailure 0 \"expected list len\", the block-fetch regression of #332 that every earlier M7.0.6 check passed. With the M7.6.9f fix merged (59c18a2b, run at 67dbbb24), vibe-follows passed: vibe-relay at a Haskell node's tip, block >= 20. Every other smoke step gave the verdict its header lists in both runs (deliberate-fail fail, three voids, the rest pass)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/scripts/battery_steps/vibe_follows.sh"
