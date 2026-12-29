@@ -118,7 +118,9 @@ kind = "passive"
 group = "soak"
 timeout_s = 5100  # CAPTURE_S plus the judge
 needs_services = ["haskell-node-1"]
-env = { UNTIL_STEP = "n2n-soak", CAPTURE_S = "4800", REQUIRE_FULL_SDU = "0" }
+# JOIN_MID_STREAM: the soak starts vibe-relay at the same instant, so vibe may
+# dial before tcpdump is up; such a connection is judged from its first whole SDU.
+env = { UNTIL_STEP = "n2n-soak", CAPTURE_S = "4800", REQUIRE_FULL_SDU = "0", JOIN_MID_STREAM = "1" }
 
 [[step]]
 name = "c1-cases"

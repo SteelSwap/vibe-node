@@ -2306,7 +2306,7 @@ infra/devnet/devnet-run --purpose "N1 battery" --duration 4h30m \
 | 02 | `n2n-precapture` | | read-only | M7.7.4e: the handshake and mux-teardown captures against haskell-node-1 (`PRECAPTURE_ONLY=1`) |
 | 03 | `bad-prefix-haskell` | | read-only | M7.8.2b: the Haskell half, frozen from haskell-node-1's socket (`HALF=haskell SERVICE=haskell-node-1`) |
 | 04 | `n2n-soak` | soak | passive, `starts` vibe-relay | M7.7.4e (with M7.7.4c, M7.7.5 keep-alive, M7.7.7d): the 4500 s both-ways soak |
-| 05 | `sdu-soak` | soak | passive | M7.7.2c: SDU framing on every connection opened in the soak (`REQUIRE_FULL_SDU=0`) |
+| 05 | `sdu-soak` | soak | passive | M7.7.2c: SDU framing on every connection of the soak, from its first whole SDU (`REQUIRE_FULL_SDU=0 JOIN_MID_STREAM=1`: vibe may dial before tcpdump is up) |
 | 06 | `c1-cases` | soak | read-only | M7.8.1e: the C1 N2C cases from SOAK_START + 600 s (`START_ANCHOR=n2n-soak:SOAK_START`) |
 | 07 | `tx-load` | load | passive | M7.8.7c: 3600 s of load on haskell-node-1 (utxo2, utxo3), then the drain |
 | 08 | `mp4-capture` | load | passive | M7.7.6b: the capture over the load (`UNTIL_STEP=tx-load`), judged `JUDGE=mp4` (NET-18) |
