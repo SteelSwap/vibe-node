@@ -1174,6 +1174,14 @@ findings = ["CDB-12", "NET-7", "NET-M3"]
 labels = ["cutover"]
 
 [[module]]
+id = "m7.7.12e"
+slug = "close-at-once-keepalive-done"
+session = "S7"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.7.13"
 slug = "chainsync-client-validation"
 session = "S7"
