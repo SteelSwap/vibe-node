@@ -8,6 +8,10 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-29 — Keep-alive's `MsgDone` was sent; the test's peer was cancelled before it read it](2026-12-29-m7-7-12e-close-at-once-keepalive-done.md)** (M7.7.12e)
+    - A once-a-day CI flake of `test_close_at_once_tears_the_connection_down`: all three apps `AsyncCancelled`, no `KeepAliveDone` at the peer
+    - Haskell queues `MsgDone` before keep-alive's `unregister` can kill the mux, and the mux drains its egress up to 2 s; vibe's muxer writes it before the runner's close, as the event trace shows
+    - The harness cancelled the peer's thread as the node's connection ended; it now lets the peer read the close and end by itself (forced interleaving: 5 of 5 failures before, 10 of 10 passes after)
 - **[2026-12-29 — A waited-for thread is gone from the registry](2026-12-29-m7-8-11b-ltm-acquire-cancel.md)** (M7.8.11b)
     - `count_resources()` ports `countResources`; the CI-flaky LocalTxMonitor acquire test counts resources instead of OS threads
     - The thread bridge hands over the outcome only after the thread has unregistered, as `waitThread` sees it
