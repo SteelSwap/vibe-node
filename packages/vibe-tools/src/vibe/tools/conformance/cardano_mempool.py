@@ -27,10 +27,15 @@ mempool reads its ledger:
   as the ticked state, and any other slot is refused. The HFC tick around it
   (``extendToSlot``, ``mostRecentTransitionInfo``) is vibe's
   (:func:`vibe.cardano.consensus.hardfork.combinator.ledger.apply_chain_tick`). The
-  real Conway tick is plan module 4.25's (``ShelleyBlock``'s ``IsLedger``), which
-  is not registered yet (``docs/development/milestones.md``, wave Q M7.8.9d); this
+  real Conway tick (plan module 4.25, ``ShelleyBlock``'s ``IsLedger``) is registered
+  since M7.4.25, but it would tick the frozen *ticked* state a second time; this
   stand-in is installed only with :func:`frozen_tick`, for the duration of the
   mempool calls that tick (opening it and syncing it), never on a live path.
+
+Since M7.8.9 the node's own wiring is exercised too: :class:`FrozenChainDB` is a
+ChainDB the node's ``chain_db_ledger_interface`` reads, and
+:func:`open_n2c_submit_chain_db` opens the node's real ChainDB with its LedgerDB at
+the tip of the live 11.2.4 LocalTxSubmission session (``n2c_submit.jsonl``).
 
 The mempool runs on a simulated clock (``SimClock``), so validation takes no time:
 the timeouts of :data:`~vibe.cardano.mempool.api.MEMPOOL_TIMEOUT_DEFAULTS` are on and
@@ -48,7 +53,10 @@ from typing import Any
 from vibe.tools.conformance import txdiff
 
 __all__ = [
+    "N2C_SUBMIT",
+    "N2C_SUBMIT_CHAIN",
     "CardanoMempoolHarness",
+    "FrozenChainDB",
     "FrozenLedgerDB",
     "FrozenTick",
     "GateCorpusMempoolSink",
@@ -57,6 +65,8 @@ __all__ = [
     "frozen_tick",
     "mempool_start_nes",
     "mempool_verdict",
+    "n2c_submit_rows",
+    "open_n2c_submit_chain_db",
     "snapshot_telescope",
     "thread",
 ]
@@ -579,6 +589,110 @@ def revalidate(frozen: Mapping[str, Any]) -> tuple[list[int], dict[int, bytes]]:
                 n = by_txid[bytes(gtx.tx_id)]  # already a GenTx (Common.hs:706-712)
                 dropped[n] = enc(err)
     return kept, dropped
+
+
+# ---------------------------------------------------------------------------
+# The node's wiring: chainDBLedgerInterface over a ChainDB (M7.8.9)
+# ---------------------------------------------------------------------------
+
+
+class FrozenChainDB:
+    """The two fields of the ``ChainDB`` record ``chainDBLedgerInterface`` reads, over frozen states.
+
+    ``get_current_ledger`` (``getCurrentLedger``, Storage/ChainDB/API.hs:248) gives an
+    ``ExtLedgerState``-shaped value whose ``ledger_state`` is a :class:`FrozenLedgerDB`
+    state; ``open_read_only_forker_at_point`` (Query.hs:347-352) gives a read-only forker
+    over that state's UTxO table. :meth:`set` moves the tip as adopting a block would.
+
+    The tip is held in a plain attribute, not a ``vibe.core.stm`` ``TVar``, as vibe's
+    LedgerDB publishes its tip (``chain_db_ledger_interface``'s docstring): a waiting
+    sync watcher sees a new tip at its next re-run, within ``atomically``'s 1 s re-check.
+    A test adapter for the node's wiring
+    (``open_node_mempool(registry, chain_db_ledger_interface(...), cfg)``), never on a
+    live path.
+    """
+
+    def __init__(self, nes: Any, tip: Any = None) -> None:
+        self._state = FrozenLedgerDB._state(nes, tip)
+        self.opened: list[Any] = []
+
+    def set(self, nes: Any, tip: Any) -> None:
+        """Make ``nes`` (under ``tip``) the LedgerDB tip."""
+        self._state = FrozenLedgerDB._state(nes, tip)
+
+    def get_current_ledger(self) -> Any:
+        from types import SimpleNamespace
+
+        return SimpleNamespace(ledger_state=self._state[0])
+
+    def open_read_only_forker_at_point(self, target: Any) -> Any:
+        self.opened.append(target)
+        return _TablesForker(self._state[1])
+
+
+#: The live 11.2.4 LocalTxSubmission session (m7.0.10b) and its chain's snapshot at the tip.
+N2C_SUBMIT = txdiff.VECTORS / "n2c_submit.jsonl"
+N2C_SUBMIT_CHAIN = txdiff.VECTORS / "devnet-conway-n2c"
+
+
+def n2c_submit_rows() -> list[dict[str, Any]]:
+    """The 12 frames the live node received, in order, with its answers."""
+    import json
+
+    return [json.loads(x) for x in N2C_SUBMIT.read_text().splitlines() if x.strip()]
+
+
+def open_n2c_submit_chain_db(registry: Any) -> tuple[Any, Any]:
+    """The node's ChainDB (``openChainDB``) with its LedgerDB at the session's tip state; and the ``ProtocolInfo``.
+
+    ``protocolInfoCardano`` of the devnet-conway-n2c node configuration
+    (:func:`vibe.tools.conformance.blockdiff.devnet_protocol_info`), and
+    :func:`vibe.cardano.node.chain_db_open.open_chain_db` with an empty ImmutableDB,
+    VolatileDB and ``ledger/`` mount over an in-memory file system, so the LedgerDB's
+    ``initialize`` starts from its genesis argument (``InitFromGenesis``, LedgerDB/API.hs:
+    590-606). That argument (``pInfoInitLedger`` in the node) is the frozen
+    ``1358_db-analyser`` snapshot instead: the ``ExtLedgerState`` the live node held at
+    the session's tip, slot 1358, with its UTxO table. The fixture has no ImmutableDB
+    chunks, so this is how the LedgerDB anchor becomes that state. The ChainDB's
+    background threads run, as in the node. The real era ledgers are registered
+    (Conway's tick, M7.4.25).
+    """
+    import dataclasses
+    import random
+
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.consensus.hardfork.combinator.ledger import era_ledger
+    from vibe.cardano.consensus.hardfork.combinator.state import Current, HardForkState
+    from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
+    from vibe.cardano.consensus.shelley.snapshot_codec import decode_snapshot_tables
+    from vibe.cardano.node.chain_db_open import open_chain_db
+    from vibe.cardano.storage.chain_db.args import default_args
+    from vibe.cardano.testing.fakes.fs import SimHasFS
+    from vibe.tools.conformance.blockdiff import devnet_protocol_info
+
+    pinfo, storage = devnet_protocol_info(N2C_SUBMIT_CHAIN / "env/configuration.yaml")
+    snap = N2C_SUBMIT_CHAIN / "snapshot/1358_db-analyser"
+    ext = decode_ext_ledger_state((snap / "state").read_bytes())
+    tables = decode_snapshot_tables(ext.ledger_state, (snap / "tables").read_bytes())
+    tele = ext.ledger_state
+    cur = dataclasses.replace(tele.current.current_state, shelley_ledger_tables=tables)
+    init = dataclasses.replace(
+        ext, ledger_state=HardForkState(tele.past, Current(tele.current.current_start, cur))
+    )
+    era_ledger(CardanoEra.CONWAY)  # registers the real era ledgers, as run.py does
+    imm = SimHasFS()
+    mounts = {"volatile": SimHasFS(), "ledger": SimHasFS(), "gsm": SimHasFS()}
+    chain_db, _args = open_chain_db(
+        registry,
+        pinfo.pinfo_config,
+        init,
+        lambda _rel: imm,
+        lambda rel: mounts[rel.path],
+        storage,
+        snapshot_delay_rng=random.Random(0),
+        def_args=default_args(),
+    )
+    return chain_db, pinfo
 
 
 def main(argv: list[str] | None = None) -> int:

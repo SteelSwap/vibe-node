@@ -32,9 +32,12 @@ which closes the socket.
 
 Local tx-submission (mini-protocol 6) is the M7 port (m7.8.10b): with the
 node's mempool the listener runs ``aTxSubmissionServer`` over it; a wrong head
-closes the connection at once, the pre-M7 flat frame is a codec failure, and
-none of the 12 frames a live 11.2.4 node received
-(``tests/conformance/vectors/ledger/n2c_submit.jsonl``) gets a reply.
+closes the connection at once and the pre-M7 flat frame is a codec failure.
+Since M7.8.9 the node's mempool reads the ChainDB's ledger: over the node's
+ChainDB at the tip a live 11.2.4 node held
+(``tests/conformance/vectors/ledger/n2c_submit.jsonl``), each of the 12 frames
+that node received gets its answer on a fresh connection, byte for byte
+(``MsgAcceptTx``, ``MsgRejectTx`` with the node's ``ApplyTxErr``, or EOF).
 
 Local state-query (mini-protocol 7) is the M7 port (m7.8.12c): with the node's
 ``TopLevelConfig`` and the ported ChainDB (passed since M7.6.9d) the listener
@@ -170,14 +173,22 @@ LOCAL_TX_MONITOR = 9
 
 @pytest.fixture
 async def n2c_socket_mempool() -> AsyncIterator[str]:
-    """``run_n2c_server`` with the node's mempool (fail closed, empty), at the frozen session's tip.
+    """``run_n2c_server`` with an empty mempool over the stand-in ledger, at the frozen session's tip.
 
-    The mempool's parameters are those of ``capacity_devnet.json``, the frozen
-    session's (tests/mempool/test_capacity.py), and its ledger tip is the
-    session's slot 1326, so ``MsgAcquired`` carries 1327.
+    The frozen LocalTxMonitor session's tip (slot 1326) has no frozen ledger
+    state, so the mempool runs over the shared stand-in
+    (``vibe.cardano.testing.fakes.mempool_ledger``): the capacity of
+    ``capacity_devnet.json``'s parameters (tests/mempool/test_capacity.py), a
+    ledger tip at slot 1326 (so ``MsgAcquired`` carries 1327), and every tx
+    refused per transaction.
     """
-    from vibe.cardano.mempool import node_ledger as nl
     from vibe.cardano.network.block import Point
+    from vibe.cardano.testing.fakes.mempool_ledger import (
+        FixedTipLedger,
+        FixedTipLedgerState,
+        capacity_unit_of_protocol_params,
+        open_stand_in_mempool,
+    )
     from vibe.core.resource_registry import with_registry
 
     tmp = tempfile.mkdtemp(prefix="vn-n2c-")
@@ -185,8 +196,10 @@ async def n2c_socket_mempool() -> AsyncIterator[str]:
     shutdown = asyncio.Event()
     with with_registry() as reg:
         tip = Point(_SESSIONS_META["tip"]["slot"], b"\x5a" * 32)
-        mempool, _ = nl.open_node_mempool(
-            reg, _DEVNET_PP, interim_ledger=nl.InterimNodeLedger(nl.NodeMempoolLedgerState(tip))
+        mempool, _ = open_stand_in_mempool(
+            reg,
+            ledger=FixedTipLedger(FixedTipLedgerState(tip)),
+            capacity_unit=capacity_unit_of_protocol_params(_DEVNET_PP),
         )
         task = asyncio.create_task(run_n2c_server(path, MAGIC, None, mempool, shutdown))
         for _ in range(500):
@@ -511,35 +524,83 @@ async def test_local_tx_submission_flat_legacy_frame_is_a_codec_failure(
         conn.close()
 
 
-@pytest.mark.parametrize("label", [r["label"] for r in _SUBMIT_ROWS])
-async def test_local_tx_submission_frozen_frames_get_no_reply(
-    n2c_socket_mempool: str, label: str
-) -> None:
-    """Each of the 12 frames a live 11.2.4 node received, on a fresh connection: no reply, EOF, nothing admitted.
+@pytest.fixture
+async def n2c_socket_live_mempool() -> AsyncIterator[str]:
+    """``run_n2c_server`` with the node's mempool over the node's ChainDB at the frozen submit session's tip.
 
-    For the nine frames the node closed on (63-byte signatures), that is the
-    node's recorded answer: EOF, the mempool unchanged, the node still
-    serving. For the three it answered (``control_flip``, ``control_valid``,
-    ``control_valid_again``), it is the fail-closed answer until M7.8.9 (and
-    the m7.1.13 ``GenTx`` stub's on this base): never a ``MsgAcceptTx`` or a
-    vibe-only ``MsgRejectTx``. A new connection is served afterwards.
+    :func:`vibe.tools.conformance.cardano_mempool.open_n2c_submit_chain_db` (the
+    LedgerDB anchored at the ``1358_db-analyser`` state the live node held) and
+    ``open_node_mempool(registry, chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES,
+    chain_db), configLedger)``, as ``run.py`` opens them (NodeKernel.hs:499-506).
     """
-    row = next(r for r in _SUBMIT_ROWS if r["label"] == label)
-    node = row["node"]
-    if node["outcome"] == "connection_closed":
-        assert node["closed_by"] == "EOF" and node["running_after"] is True
-        assert node["after"]["mempool_txs"] == node["before"]["mempool_txs"]
-    conn = await _handshake_v23(n2c_socket_mempool)
-    try:
-        await conn.send(LOCAL_TX_SUBMISSION, bytes.fromhex(row["sent_hex"]))
-        assert await conn.closes_within(2.0)
-    finally:
-        conn.close()
-    conn2 = await _handshake_v23(n2c_socket_mempool)
-    try:
-        assert not await conn2.closes_within(0.2)
-    finally:
-        conn2.close()
+    from vibe.cardano.mempool.internal_state import chain_db_ledger_interface
+    from vibe.cardano.mempool.node_ledger import CARDANO_MEMPOOL_INSTANCES, open_node_mempool
+    from vibe.core.resource_registry import with_registry
+    from vibe.tools.conformance.cardano_mempool import open_n2c_submit_chain_db
+
+    tmp = tempfile.mkdtemp(prefix="vn-n2c-")
+    path = os.path.join(tmp, "node.socket")
+    shutdown = asyncio.Event()
+    with with_registry() as reg:
+        chain_db, pinfo = open_n2c_submit_chain_db(reg)
+        mempool = open_node_mempool(
+            reg,
+            chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES, chain_db),
+            pinfo.pinfo_config.ledger,
+        )
+        task = asyncio.create_task(
+            run_n2c_server(
+                path, MAGIC, chain_db, mempool, shutdown, top_level_config=pinfo.pinfo_config
+            )
+        )
+        for _ in range(500):
+            if os.path.exists(path):
+                break
+            await asyncio.sleep(0.01)
+        try:
+            yield path
+        finally:
+            shutdown.set()
+            await asyncio.wait_for(task, 10)
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+async def test_local_tx_submission_frozen_frames_get_the_nodes_answers(
+    n2c_socket_live_mempool: str,
+) -> None:
+    """The 12 frames a live 11.2.4 node received, in its order, each on a fresh V23 connection: its answers.
+
+    ``control_valid`` gets ``MsgAcceptTx``; ``control_flip`` and
+    ``control_valid_again`` get ``MsgRejectTx`` with the node's ``ApplyTxErr``
+    bytes, encoded at the agreed block version (``CardanoNodeToClientVersion19``
+    for V23, NodeToClient.hs:209-213, 242), and the connection stays open; the
+    nine 63-byte-signature frames close the connection with no reply, as the
+    node's did (``closed_by`` EOF, the node still serving). A new connection is
+    served after each.
+    """
+    path = n2c_socket_live_mempool
+    for row in _SUBMIT_ROWS:
+        node = row["node"]
+        conn = await _handshake_v23(path)
+        try:
+            await conn.send(LOCAL_TX_SUBMISSION, bytes.fromhex(row["sent_hex"]))
+            if node["answer_hex"] is None:
+                assert node["closed_by"] == "EOF" and node["running_after"] is True
+                assert await conn.closes_within(5.0), row["label"]
+            else:
+                sdu = await conn.read_sdu(30.0)
+                assert sdu is not None, row["label"]
+                mode_proto, payload = sdu
+                assert mode_proto == _RESPONDER | LOCAL_TX_SUBMISSION
+                assert payload.hex() == node["answer_hex"], row["label"]
+                assert not await conn.closes_within(0.2), row["label"]
+        finally:
+            conn.close()
+        conn2 = await _handshake_v23(path)
+        try:
+            assert not await conn2.closes_within(0.2)
+        finally:
+            conn2.close()
 
 
 async def test_local_tx_submission_is_skipped_without_a_mempool(n2c_socket: str) -> None:
