@@ -222,7 +222,7 @@ async def run_keep_alive_server(
     *,
     stop_event: asyncio.Event | None = None,
     time_limits: ProtocolTimeLimits[KeepAliveState] = KEEP_ALIVE_TIME_LIMITS,
-) -> None:
+) -> bytes | None:
     """``keepAliveServer`` (KeepAlive.hs:106-116): echo each ping until ``MsgDone``.
 
     Run as ``aKeepAliveServer`` runs it, under ``runPeerWithLimits ...
@@ -241,6 +241,10 @@ async def run_keep_alive_server(
     :meth:`vibe.core.multiplexer.MiniProtocolChannel.start`, awaited by the
     caller (:func:`vibe.cardano.node.miniprotocol_bundle.launch_responder_bundle`)
     before this function runs.
+
+    Returns the driver's trailing bytes (``runPeerWithLimits``'s ``Maybe bytes``,
+    :attr:`~vibe.core.protocols.runner.ProtocolRunner.trailing`), which the
+    mux pushes back to the channel's ingress queue when the run ends.
     """
     runner = ProtocolRunner(
         role=PeerRole.Responder,
@@ -252,11 +256,11 @@ async def run_keep_alive_server(
     )
     while True:
         if stop_event is not None and stop_event.is_set():
-            return
+            return runner.trailing
         msg = await runner.recv_message()
         if isinstance(msg, KaMsgKeepAlive):
             await runner.send_message(KaMsgKeepAliveResponse(msg.cookie))
         elif isinstance(msg, KaMsgDone):
-            return
+            return runner.trailing
         else:  # unreachable: the runner admits only StClient's messages
             raise ProtocolError(f"Keep-alive server: unexpected {type(msg).__name__}")

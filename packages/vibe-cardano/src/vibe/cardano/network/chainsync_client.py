@@ -126,6 +126,7 @@ from vibe.cardano.network.pipeline_decision import (
 )
 from vibe.core.protocols.agency import Message, PeerRole
 from vibe.core.protocols.codec import CodecError
+from vibe.core.protocols.limits import ProtocolTimeLimitsWithRnd
 from vibe.core.protocols.runner import ProtocolRunner
 from vibe.core.stm import atomically
 
@@ -1325,8 +1326,7 @@ async def chain_sync_client(
     dyn: DynamicEnv,
     channel: object,
     *,
-    peer_trustable: bool = False,
-    idle_timeout: float | None = DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT,
+    time_limits: ProtocolTimeLimitsWithRnd | None = None,
     rnd: random.Random | None = None,
 ) -> ChainSyncClientResult:
     """Run the ChainSync client on a mux channel until it ends.
@@ -1334,19 +1334,33 @@ async def chain_sync_client(
     Returns the :class:`ChainSyncClientResult` of a graceful end (``MsgDone``
     sent); raises a :class:`ChainSyncClientException`, or the driver's
     ``ExceededSizeLimit``/``ExceededTimeLimit``/``DecoderFailure``, otherwise.
-    The driver enforces ``byteLimitsChainSync`` and ``timeLimitsChainSync``
-    as ``runPipelinedPeerWithLimitsRnd`` does (ouroboros-consensus
+    The driver enforces ``byteLimitsChainSync`` and the given time limits, as
+    ``runPipelinedPeerWithLimitsRnd`` does with ``chainSyncTimeouts
+    peerTrustable`` (ouroboros-consensus
     ``.../Ouroboros/Consensus/Network/NodeToNode.hs:835-841``).
+
+    Args:
+        time_limits: the limits ``aChainSyncClient`` passes the driver:
+            ``chainSyncTimeouts peerTrustable``, the ``mkApps`` argument
+            (NodeToNode.hs:785-787, :840) that the node builds as
+            ``timeLimitsChainSync llrnChainSyncIdleTimeout``
+            (``.../Ouroboros/Consensus/Node.hs:700``). ``None`` is that
+            node's limits for a peer that is not trustable:
+            ``time_limits_chain_sync(DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT, False)``.
+        rnd: the generator the ``StMustReply`` draws start from
+            (``chainSyncRng``, NodeToNode.hs:796, :837).
 
     Haskell: ``chainSyncClient`` (C:856-998).
     """
+    if time_limits is None:
+        time_limits = time_limits_chain_sync(DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT, False)
     runner: ProtocolRunner[ChainSyncState] = ProtocolRunner(
         role=PeerRole.Initiator,
         protocol=ChainSyncProtocol(),
         codec=ChainSyncClientCodec(cfg.read_header),
         channel=channel,
         size_limits=byte_limits_chain_sync(),
-        time_limits=time_limits_chain_sync(idle_timeout, peer_trustable),
+        time_limits=time_limits,
         rnd=rnd,
     )
     try:

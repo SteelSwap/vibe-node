@@ -1,6 +1,6 @@
 module = "m7.8.16"
 vnode = "VNODE-582"
-pr = 177
+pr = [177, 302, 315]
 state = "merged"
 closes = []
-summary = "Thread supervisor library: vibe.core.resource_registry implements Control.ResourceRegistry (allocate/release/close newest first, forkThread/forkLinkedThread, known-thread and closed-registry checks), io-classes link/withAsync and the Util.STM watchers, plus linked asyncio tasks; a crashed linked thread ends the process with status 1 (0 after ExitSuccess) as cardano-node's top-level handler does. Library only: KERN-1 is claimed by the run.py wiring after 2.8."
+summary = "Thread supervisor library: vibe.core.resource_registry implements Control.ResourceRegistry (allocate/release/close newest first, forkThread/forkLinkedThread, known-thread and closed-registry checks), io-classes link/withAsync and the Util.STM watchers, plus linked asyncio tasks; a crashed linked thread ends the process with status 1 (0 after ExitSuccess) as cardano-node's top-level handler does (#177). M7.8.16c (#302, VNODE-660): a throw that reaches a bracket's release while it cleans up after e stays pending until e's handler is done, and a linked thread ends with e, as GHC's masked catch makes it; vibe matches the GHC 9.6.7 reference vector in all 11 scenarios. M7.8.16d (#315, VNODE-761): the store's lock-liveness tests run on a RAM filesystem (vibe.cardano.testing.ram_dir), since every stuck frame under a loaded suite was a sqlite sync, not a held lock. KERN-1 is not closed yet: run.py links the receive, serve and forge threads, the block processors and the snapshot loop (m7.2.8, m7.2.8b), but the legacy ChainSel runner thread (M7.6.9) and the serve thread's server tasks are not linked."

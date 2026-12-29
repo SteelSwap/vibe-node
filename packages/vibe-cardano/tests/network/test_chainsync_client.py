@@ -76,6 +76,7 @@ from vibe.cardano.network.chainsync_client_state import (
 from vibe.cardano.network.chainsync_protocol import (
     ChainSyncProtocol,
     ChainSyncState,
+    ChainSyncStateToken,
     CsMsgFindIntersect,
     CsMsgRequestNext,
     CsMsgRollForward,
@@ -86,7 +87,11 @@ from vibe.cardano.network.pipeline_decision import (
     run_pipeline_decision,
 )
 from vibe.core.protocols.agency import PeerRole
-from vibe.core.protocols.limits import DecoderFailure
+from vibe.core.protocols.limits import (
+    DecoderFailure,
+    ExceededTimeLimit,
+    ProtocolTimeLimitsWithRnd,
+)
 from vibe.core.protocols.runner import ProtocolRunner
 from vibe.core.stm import TVar, atomically
 
@@ -1228,6 +1233,30 @@ async def test_malformed_header_tears_the_client_down(shelley_headers: None) -> 
     with pytest.raises(DecoderFailure):
         await asyncio.wait_for(csc.chain_sync_client(cfg, Recorder().env(), ch), 10)
     srv.cancel()
+
+
+async def test_time_limits_argument_is_what_the_driver_enforces() -> None:
+    """The client runs under the limits it is given: ``chainSyncTimeouts peerTrustable``
+    of ``mkApps`` (ouroboros-consensus ``Network/NodeToNode.hs:785-787``, :840), not
+    a fixed ``timeLimitsChainSync``. A server that never answers ``MsgFindIntersect``
+    ends the client with ``ExceededTimeLimit`` in ``StIntersect`` after the given 0.2 s,
+    well before ``timeLimitsChainSync``'s ``shortWait`` (10 s) there.
+    """
+    asked: list[object] = []
+
+    def limit(token: object, rnd: Any) -> tuple[float | None, Any]:
+        asked.append(token)
+        return 0.2, rnd
+
+    ch = Channel()
+    cfg = csc.ConfigEnv(security_param=4, chain_db_view=FakeDb([], k=4).view())
+    limits = ProtocolTimeLimitsWithRnd(time_limit_for_state_with_rnd=limit)
+    with pytest.raises(ExceededTimeLimit):
+        await asyncio.wait_for(
+            csc.chain_sync_client(cfg, Recorder().env(), ch, time_limits=limits), 5
+        )
+    assert asked == [ChainSyncStateToken.StIntersect]
+    assert ch.sent.qsize() == 1  # the MsgFindIntersect, never answered
 
 
 def test_codec_rejects_a_client_message() -> None:

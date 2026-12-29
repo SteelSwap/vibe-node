@@ -251,7 +251,8 @@ class ImmutableDbArgs[H, Blk]:
 
     The fields Haskell's ``defaultArgs`` leaves as ``noDefault`` come first and
     are required, except ``check_integrity``, which defaults to the
-    fail-closed :func:`integrity_unavailable` until M7.3.8; the rest carry
+    fail-closed :func:`integrity_unavailable` for library tests (the node
+    passes ``nodeCheckIntegrity`` since M7.2.7b); the rest carry
     Haskell's defaults, except the cache size (:data:`DEFAULT_CACHE_CONFIG`).
     ``immRegistry`` is ``spawn``: the DB's only use of its registry is to fork
     the index cache's expiry thread (iterators are closed by their caller).
