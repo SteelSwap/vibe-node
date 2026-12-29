@@ -409,9 +409,9 @@ def test_sigma_at_epochs_3_and_4_of_a_genesis_start_is_haskells(eb_pinfo: Protoc
 @pytest.mark.oracle  # the direct check runs the oracle image (m7.0.15)
 @pytest.mark.skip(
     reason=(
-        "VNODE-540: the pinned ledger-oracle image has no init_ext_ledger_state op "
-        "(pInfoInitLedger as disk CBOR and digests); the op is specified for Elder's "
-        "image order and this check runs once it is in the image"
+        "VNODE-540: pInfoInitLedger is checked offline by M7.4.18's byte-equal block-0 "
+        "state and tables (test_genesis_block0_state.py); no pinned ledger-oracle image "
+        "has the init_ext_ledger_state op, this runs if one ever does, nothing waits on it"
     )
 )
 def test_init_ext_ledger_state_equals_the_oracles() -> None:
