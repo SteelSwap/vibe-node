@@ -3,13 +3,9 @@
 The marker records ``(anchor_slot, anchor_hash, mithril_epoch)``: the
 ImmutableDB tip of the Mithril-restored database when the node first
 opened it (``ensure_mithril_anchor``, since M7.2.7; before, the copy-and-
-convert import wrote it). Without it, ``run.py`` defaults
-``anchor_slot = tip_slot`` and ``replay_cred_stakes`` becomes a no-op
-that still flips ``_replay_complete=True`` — silently telling the forge
-interlock that replay is done when it hasn't run.
-
-TODO(chaindb-ledgerdb: delete with replay.py): the marker, and these tests,
-go with replay.py.
+convert import wrote it). Its reader, the ``cred_stakes`` replay from the
+anchor, was deleted at the M7.6.9d ChainDB cutover; the marker stays with
+``sync/mithril.py``.
 
 These tests cover the round-trip (write → read), the corrupt-marker
 fallback, and the first-boot derivation from the ImmutableDB tip, written

@@ -15,7 +15,7 @@ vendor/ouroboros-consensus/tracing/Ouroboros/Consensus/Tracing/Consensus.hs:116-
 
 The log here is written by the real ``trace_forge_event`` through the node's
 text formatter (``logging_config.configure_logging``), plus the forge loop's own
-``NoForgeEra`` and ``Failed to forge`` lines formatted from their format strings
+``Failed to forge`` line formatted from its format string
 in ``node/forge_loop.py``. It is then fed to the scripts' own code: the Python
 summary of ``run_f_one.sh`` and the bash regexes of ``forge_watcher.sh``.
 """
@@ -40,6 +40,8 @@ from vibe.cardano.forge.trace import (
     TraceBlockContext,
     TraceDidntAdoptBlock,
     TraceForgedBlock,
+    TraceForgedInvalidBlock,
+    TraceLedgerState,
     TraceLedgerView,
     TraceNodeCannotForge,
     TraceNodeIsLeader,
@@ -119,6 +121,7 @@ def _slot_events(slot: int, outcome: str) -> list[object]:
     head: list[object] = [
         TraceStartLeadershipCheck(slot),
         TraceBlockContext(slot, 7, prev),
+        TraceLedgerState(slot, prev),
         TraceLedgerView(slot),
     ]
     if outcome == "not_leader":
@@ -129,14 +132,16 @@ def _slot_events(slot: int, outcome: str) -> list[object]:
         return [
             TraceStartLeadershipCheck(slot),
             TraceBlockContext(slot, 7, prev),
+            TraceLedgerState(slot, prev),
             TraceNoLedgerView(slot, OutsideForecastRange(prev.slot, slot, slot)),
         ]
     forged = _forged(slot)
-    tail = (
-        [TraceAdoptedBlock(slot, forged, ())]
-        if outcome == "adopted"
-        else [TraceDidntAdoptBlock(slot, forged)]
-    )
+    if outcome == "adopted":
+        tail: list[object] = [TraceAdoptedBlock(slot, forged, ())]
+    elif outcome == "forged_invalid":
+        tail = [TraceForgedInvalidBlock(slot, forged, "InvalidBlockReason")]
+    else:
+        tail = [TraceDidntAdoptBlock(slot, forged)]
     return [*head, TraceNodeIsLeader(slot), TraceForgedBlock(slot, prev, forged), *tail]
 
 
@@ -174,9 +179,9 @@ def _counts(out: str) -> dict[str, int]:
 
 def test_run_f_one_counts_the_new_texts(tmp_path: Path) -> None:
     """Elected: slots 10..14 (12 cannot forge); forged 10, 11, 13 and 14; orphaned 11
-    (``TraceDidntAdoptBlock``); slot 9 not leading, slot 15 no ledger view.
+    (``TraceDidntAdoptBlock``); 14 forged invalid (``TraceForgedInvalidBlock``);
+    slot 9 not leading, slot 15 no ledger view.
     """
-    no_era = _loop_format("Forge.Loop.NoForgeEra: ") % 16
     failed = _loop_format("Failed to forge block at slot ") % (17, "boom")
     log = _log(
         {
@@ -185,10 +190,10 @@ def test_run_f_one_counts_the_new_texts(tmp_path: Path) -> None:
             11: "didnt_adopt",
             12: "cannot_forge",
             13: "adopted",
-            14: "adopted",
+            14: "forged_invalid",
             15: "no_ledger_view",
         },
-        (no_era, failed),
+        (failed,),
     )
     assert 'With label "Cardano", Leading slot 10' in log
     assert 'With label "Cardano", Not leading slot 9' in log
@@ -198,7 +203,7 @@ def test_run_f_one_counts_the_new_texts(tmp_path: Path) -> None:
     assert counts["forged"] == 4
     assert counts["orphaned"] == 1
     assert counts["cannot_forge"] == 1
-    assert counts["no_forge_era"] == 1
+    assert counts["forged_invalid"] == 1
     assert counts["failed_to_forge"] == 1
     assert counts["skipped_behind_peer"] == 0
     # An elected slot that was not forged (12) and a failed forge fail the check.

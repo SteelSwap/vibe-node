@@ -1,31 +1,23 @@
-"""C2 cutover manifest, legacy-growth guard and the C2 entry gates (m7.6.9a).
+"""The C2 entry gates of the ChainDB cutover (m7.6.9, VNODE-566), and their scanner.
 
-The ChainDB cutover (plan module m7.6.9, VNODE-566) replaces the node's boot
-path with Haskell's ``Node.runWith`` -> ``openChainDB`` -> ``ChainDB.openDB``
--> ``openDBInternal`` (``Ouroboros/Consensus/Node.hs:467-540, 850-883`` and
+The cutover (M7.6.9d) replaced the node's boot path with Haskell's
+``Node.runWith`` -> ``openChainDB`` -> ``ChainDB.openDB`` -> ``openDBInternal``
+(``Ouroboros/Consensus/Node.hs:467-540, 850-883`` and
 ``Ouroboros/Consensus/Storage/ChainDB/Impl.hs:125-381`` at ouroboros-consensus
-``88ae3dbc``) and deletes the pre-port storage stack. Until the cutover lands,
-``c2_cutover_manifest.toml`` next to this file freezes every use of that stack
-in product code, so the set can only shrink:
-
-* the **growth guard** (``test_no_new_*``) fails when a product file under
-  ``packages/{vibe-cardano,vibe-core,vibe-tools}/src`` or ``infra/`` imports a
-  legacy module, uses a legacy attribute or names a legacy on-disk file and
-  that use is not in the manifest. A use that has disappeared is only a
-  warning (``test_manifest_is_current``);
-* the six **C2 entry gates** (``test_gate_*``) each assert one structural
-  fact of the Haskell node that is false on main today. They are
-  ``xfail(strict=True)``: a gate that starts passing early is an XPASS and
-  fails CI, so the manifest and the gates stay honest. The cutover PR deletes
-  the markers, the manifest and the growth guard.
+``88ae3dbc``) and deleted the pre-port storage stack. The six **C2 entry gates**
+(``test_gate_*``) each assert one structural fact of the Haskell node; they
+were ``xfail(strict=True)`` until the cutover and pass since. The legacy names
+they look for are inlined below (:data:`LEGACY`, from the former
+``c2_cutover_manifest.toml``, deleted with its growth guard at M7.6.9d), so a
+use that comes back fails its gate.
 
 The scanner walks every AST node, not only module level, because the legacy
-boot imports lazily inside functions. It resolves relative imports, judges
+boot imported lazily inside functions. It resolves relative imports, judges
 ``from P import N`` as ``P.N`` when that is a module, counts a string
 constant equal to a legacy module or attribute name as a use (the
 ``importlib.import_module`` and ``getattr`` routes), and counts any
 non-docstring string constant containing a legacy file name. A use inside
-another legacy module is not counted: the whole set is deleted together.
+another legacy module is not counted: the whole set was deleted together.
 
 This is a floor, not proof: dynamically built names escape it, and short
 generic attribute names (``ledger_db``, ``immutable_db``) are deliberately not
@@ -37,23 +29,13 @@ acceptance.
 from __future__ import annotations
 
 import ast
-import tomllib
-import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[5]
-MANIFEST_PATH = Path(__file__).with_name("c2_cutover_manifest.toml")
-REGISTRY_PATH = ROOT / "docs/status/registry.toml"
 PACKAGES = ("vibe-cardano", "vibe-core", "vibe-tools")
 SKIP_DIRS = frozenset({"vendor", ".venv", "node_modules", "tests", "__pycache__"})
-KINDS = {"module": "module", "attribute": "attribute", "file_name": "file_name"}
-THIS_MODULE = "m7.6.9"
-#: The cutover's own card ID besides its registry findings (milestones.md).
-EXTRA_FINDINGS = frozenset({"VNODE-710"})
 
 
 @dataclass(frozen=True, order=True)
@@ -74,16 +56,67 @@ class Legacy:
     file_names: frozenset[str]
 
 
-def load_manifest(path: Path = MANIFEST_PATH) -> dict:
-    with path.open("rb") as fh:
-        return tomllib.load(fh)
+#: The pre-port storage stack's modules, each with its Haskell counterpart (the
+#: former manifest's ``haskell`` field, ouroboros-consensus 88ae3dbc, paths under
+#: ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/``).
+LEGACY_MODULES: dict[str, str] = {
+    # openDBInternal (Storage/ChainDB/Impl.hs:141-381) and the API.ChainDB record.
+    "vibe.cardano.storage.chaindb": "vibe.cardano.storage.chain_db.impl.open_db",
+    # Storage/LedgerDB/V2/LedgerSeq.hs:161-186.
+    "vibe.cardano.storage.ledger_seq": "vibe.cardano.storage.ledger_db.v2.ledger_seq",
+    # Storage/ChainDB/Impl/Follower.hs:92-165.
+    "vibe.cardano.storage.chain_follower": "vibe.cardano.storage.chain_db.follower_impl",
+    # The LedgerTables of the ExtLedgerState (Storage/LedgerDB/V2/InMemory.hs:75-90).
+    "vibe.cardano.storage.ledger": "vibe.cardano.storage.ledger_db.v2",
+    # None: ChainSel validates through LedgerDB.validateFork (ChainSel.hs:1305).
+    "vibe.cardano.node.ledger_updater": "vibe.cardano.storage.chain_db.chain_sel",
+    # Storage/LedgerDB/API.hs:532-678, initialize and replayStartingWith.
+    "vibe.cardano.sync.replay": "vibe.cardano.storage.ledger_db.api.initialize",
+    # The ChainDB record (Storage/ChainDB/API.hs:179-260).
+    "vibe.core.storage.interfaces": "vibe.cardano.storage.chain_db.api",
+    # None in the node: the in-memory ChainDB is the storage tests' model.
+    "vibe.core.storage.memory": "vibe.cardano.testing.fakes.chain_db.FakeChainDB",
+}
 
+#: Distinctive attribute names only the pre-port stack used (``ledger_db``,
+#: ``immutable_db`` and the like are deliberately not tracked).
+LEGACY_ATTRIBUTES = frozenset(
+    {
+        "_ledger_seq",  # LedgerDB V2 keeps its LedgerSeq private (V2/LedgerSeq.hs:183-185)
+        "praos_nonce_tvar",  # headerStateChainDep of getCurrentLedger (API.hs:248)
+        "praos_state_tvar",  # the same, per point: getHeaderStateHistory (API.hs:258)
+        "fragment_tvar",  # cdbChain (Impl/Types.hs:300), getCurrentChain (API.hs:207)
+        "tip_tvar",  # getTipPoint (API.hs:299)
+        "add_block_inline",  # none: every block goes through addBlockAsync (ChainSel.hs:292-299)
+        "set_immutable_tip",  # none: openDBInternal anchors at the ImmutableDB tip
+        "init_praos_state",  # none: the ChainDepState comes from LedgerDB initialize
+        "start_chain_sel_runner",  # launchBgTasks forks addBlockRunner (Background.hs:96-143)
+        "stop_chain_sel_runner",  # closeDB (Impl.hs:430-437)
+        "close_follower",  # followerClose (Impl/Follower.hs:164-165)
+        "apply_adopted_block",  # none: validateFork applies a block once (ChainSel.hs:1305)
+        "replay_cred_stakes",  # none: LedgerDB initialize replays the stake (API.hs:532-658)
+        "_cred_stakes",  # none: the stake is in the ExtLedgerState (Ledger/Extended.hs:120-125)
+        "PERSIST_FILENAME",  # none: ChainDepState is only in the snapshot (Extended.hs:411-433)
+        "LEGACY_FILENAME",  # none: there is no nonce oracle file
+    }
+)
 
-MANIFEST = load_manifest()
+#: On-disk file names of the pre-port stack (any non-docstring string constant
+#: containing one is a use).
+LEGACY_FILE_NAMES = frozenset(
+    {
+        "praos_state.cache.json",  # ChainDepState lives in the LedgerDB snapshot
+        "praos_state.json",  # the retired nonce oracle file
+        "replay.checkpoint.json",  # a restart replays from the newest snapshot (tryNewestFirst)
+        "ledger-snapshots",  # the LedgerDB lists only ledger/ (Snapshots.hs:318-323)
+        ".arrow",  # snapshots are ledger/<slot>[_suffix] directories (V2/InMemory.hs:190-227)
+    }
+)
+
 LEGACY = Legacy(
-    modules=frozenset(e["name"] for e in MANIFEST.get("module", [])),
-    attributes=frozenset(e["name"] for e in MANIFEST.get("attribute", [])),
-    file_names=frozenset(e["name"] for e in MANIFEST.get("file_name", [])),
+    modules=frozenset(LEGACY_MODULES),
+    attributes=LEGACY_ATTRIBUTES,
+    file_names=LEGACY_FILE_NAMES,
 )
 
 
@@ -216,25 +249,6 @@ def scan(root: Path, legacy: Legacy = LEGACY) -> tuple[set[Use], list[str]]:
     return uses, errors
 
 
-def manifest_uses(manifest: dict = MANIFEST) -> dict[Use, str]:
-    """The frozen uses from the manifest, each with the module that switches it."""
-    out: dict[Use, str] = {}
-    for kind in KINDS:
-        for entry in manifest.get(kind, []):
-            for user, switched_by in entry.get("users", {}).items():
-                out[Use(user, kind, entry["name"])] = switched_by
-    return out
-
-
-def allowed_uses(manifest: dict = MANIFEST) -> set[Use]:
-    """Uses that are not legacy at all (a new module reusing a listed name)."""
-    return {Use(a["user"], a["kind"], a["value"]) for a in manifest.get("allow", [])}
-
-
-def _entry(kind: str, name: str, manifest: dict = MANIFEST) -> dict:
-    return next(e for e in manifest.get(kind, []) if e["name"] == name)
-
-
 _SCAN_CACHE: dict[str, tuple[set[Use], list[str]]] = {}
 
 
@@ -245,8 +259,8 @@ def repo_scan() -> tuple[set[Use], list[str]]:
 
 
 def live_uses() -> set[Use]:
-    """The repo's legacy uses that are not allow-listed."""
-    return repo_scan()[0] - allowed_uses()
+    """The repo's legacy uses."""
+    return repo_scan()[0]
 
 
 # ---------------------------------------------------------------------------
@@ -351,64 +365,13 @@ def test_scanner_reports_a_file_that_does_not_parse(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Manifest and growth guard (deleted by the cutover PR together with the manifest)
+# The repo scan
 # ---------------------------------------------------------------------------
 
 
 def test_every_product_file_parses() -> None:
     _, errors = repo_scan()
     assert not errors, "product files the scanner cannot parse:\n" + "\n".join(errors)
-
-
-def _new_uses(kind: str, uses: set[Use] | None = None) -> list[Use]:
-    frozen = set(manifest_uses())
-    pool = live_uses() if uses is None else uses - allowed_uses()
-    return sorted(u for u in pool if u.kind == kind and u not in frozen)
-
-
-def _guard_message(new: list[Use]) -> str:
-    lines = [
-        "New use of the pre-port storage stack that the ChainDB cutover (m7.6.9) deletes.",
-        "Code against vibe.cardano.storage.chain_db.api or vibe.cardano.storage.ledger_db.api",
-        "instead, or freeze the use in packages/vibe-cardano/tests/storage/chain_db/"
-        "c2_cutover_manifest.toml with the module that switches it:",
-    ]
-    for use in new:
-        entry = _entry(use.kind, use.value)
-        lines.append(f"  {use.user}: {use.kind} {use.value!r} (Haskell: {entry['haskell']})")
-        lines.append(f'    under [[{use.kind}]] name = "{use.value}", [{use.kind}.users] add:')
-        lines.append(f'    "{use.user}" = "<module id that switches it>"')
-    return "\n".join(lines)
-
-
-def test_guard_flags_a_new_user_and_names_the_manifest_line(tmp_path: Path) -> None:
-    """A use outside the manifest is reported with its Haskell replacement and the TOML line."""
-    _tree(tmp_path)
-    _write(tmp_path, f"{VC}/node/new_consumer.py", "def f(db):\n    return db.praos_nonce_tvar\n")
-    uses, _ = scan(tmp_path)
-    new = _new_uses("attribute", uses)
-    assert new == [Use("vibe.cardano.node.new_consumer", "attribute", "praos_nonce_tvar")]
-    message = _guard_message(new)
-    assert "headerStateChainDep" in message
-    assert '"vibe.cardano.node.new_consumer" = "<module id that switches it>"' in message
-    # A use the manifest already freezes is not new.
-    frozen = Use("vibe.cardano.node.run", "attribute", "praos_nonce_tvar")
-    assert _new_uses("attribute", {frozen}) == []
-
-
-def test_no_new_user_of_a_legacy_module() -> None:
-    new = _new_uses("module")
-    assert not new, _guard_message(new)
-
-
-def test_no_new_user_of_a_legacy_attribute() -> None:
-    new = _new_uses("attribute")
-    assert not new, _guard_message(new)
-
-
-def test_no_new_reference_to_a_legacy_file_name() -> None:
-    new = _new_uses("file_name")
-    assert not new, _guard_message(new)
 
 
 def _defined_names(path: Path) -> set[str]:
@@ -434,62 +397,8 @@ def _module_path(dotted: str) -> Path | None:
     return None
 
 
-def test_manifest_is_current() -> None:
-    """Entries the scan no longer finds are warnings: removing a use must not break CI."""
-    found = repo_scan()[0]
-    for use in sorted(set(manifest_uses()) - found):
-        warnings.warn(
-            f"c2_cutover_manifest.toml: {use} is gone; drop it from the manifest", stacklevel=1
-        )
-    for name in sorted(LEGACY.modules):
-        if _module_path(name) is None:
-            warnings.warn(f"c2_cutover_manifest.toml: legacy module {name} is gone", stacklevel=1)
-    for sym in MANIFEST.get("symbol", []):
-        path = _module_path(sym["module"])
-        defined = _defined_names(path) if path is not None else set()
-        for name in sym["names"]:
-            if name not in defined:
-                warnings.warn(
-                    f"c2_cutover_manifest.toml: {sym['module']}.{name} is gone", stacklevel=1
-                )
-
-
-def _registry() -> dict[str, list[str]]:
-    with REGISTRY_PATH.open("rb") as fh:
-        reg = tomllib.load(fh)
-    return {m["id"]: list(m.get("findings", [])) for m in reg["module"]}
-
-
-def test_manifest_shape() -> None:
-    registry = _registry()
-    allowed_findings = set(registry[THIS_MODULE]) | EXTRA_FINDINGS
-    problems: list[str] = []
-    for kind in KINDS:
-        names = [e["name"] for e in MANIFEST.get(kind, [])]
-        if len(names) != len(set(names)):
-            problems.append(f"[[{kind}]]: duplicate names")
-        for entry in MANIFEST.get(kind, []):
-            where = f"[[{kind}]] {entry.get('name')!r}"
-            for field in ("haskell", "replacement"):
-                if not str(entry.get(field, "")).strip():
-                    problems.append(f"{where}: no {field}")
-            for finding in entry.get("findings", []):
-                if finding not in allowed_findings:
-                    problems.append(f"{where}: finding {finding} is not one of m7.6.9's")
-            for user, switched_by in entry.get("users", {}).items():
-                if switched_by not in registry:
-                    problems.append(f"{where}: {user} is switched by unknown module {switched_by}")
-    for sym in MANIFEST.get("symbol", []):
-        if not sym.get("haskell") or not sym.get("names"):
-            problems.append(f"[[symbol]] {sym.get('module')}: needs haskell and names")
-    for allow in MANIFEST.get("allow", []):
-        if allow.get("kind") not in KINDS or not allow.get("reason"):
-            problems.append(f"[[allow]] {allow}: needs a known kind and a reason")
-    assert not problems, "\n".join(problems)
-
-
 # ---------------------------------------------------------------------------
-# The C2 entry gates. The cutover PR deletes the xfail markers.
+# The C2 entry gates (xfail until M7.6.9d; passing since the cutover)
 # ---------------------------------------------------------------------------
 
 
@@ -511,9 +420,6 @@ def _remaining(
     return out
 
 
-@pytest.mark.xfail(
-    strict=True, reason="m7.6.9 cutover (C2): CDB-03, RUN-2, EPOCH-08, EPOCH-09, LIVE-2"
-)
 def test_gate_one_ledger_state() -> None:
     """One ``ExtLedgerState`` LedgerSeq is the node's only ledger state.
 
@@ -536,9 +442,6 @@ def test_gate_one_ledger_state() -> None:
     assert not remaining, "\n".join(remaining)
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="m7.6.9 cutover (C2): RUN-M1, VNODE-710"
-)
 def test_gate_no_nonce_cache() -> None:
     """The nonces come only from the LedgerDB's ``ExtLedgerState`` (the VNODE-710 C2 gate).
 
@@ -565,11 +468,6 @@ def test_gate_no_nonce_cache() -> None:
     assert not remaining, "\n".join(remaining)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="m7.6.9 cutover (C2): LIVE-3, LIVE-4, EPOCH-17, EPOCH-06",
-)
 def test_gate_snapshots_only_through_ledger_db() -> None:
     """Ledger snapshots exist only as the LedgerDB's ``ledger/<slot>[_suffix]`` directories.
 
@@ -587,9 +485,6 @@ def test_gate_snapshots_only_through_ledger_db() -> None:
     assert not remaining, "\n".join(remaining)
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="m7.6.9 cutover (C2): EVID-MISS-1, CDB-03"
-)
 def test_gate_blocks_only_through_chain_sel() -> None:
     """Every block enters through ``addBlockAsync`` and the ChainSel queue.
 
@@ -611,7 +506,29 @@ def test_gate_blocks_only_through_chain_sel() -> None:
     assert not remaining, "\n".join(remaining)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="m7.6.9 cutover (C2): RUN-2, RUN-M1")
+#: The legacy boot's symbols, gone since M7.6.9d (from the former manifest's
+#: ``[[symbol]]`` entries, so the gate keeps them from coming back): run.py's legacy open
+#: path, Mithril snapshot choice, nonce cache and snapshot loop (step 1), and the N2C
+#: listener's fail-closed LocalStateQuery shim (step 3; Haskell always runs
+#: ``aStateQueryServer`` over ``getChainDB``, NodeToClient.hs:467-479, built by
+#: ``mkNodeToClientApps``, Node.hs:706-717).
+BOOT_SYMBOLS: dict[str, tuple[str, ...]] = {
+    "vibe.cardano.node.run": (
+        "_legacy_open_chain_db_and_ledger",
+        "_legacy_async_init",
+        "_legacy_replay_cred_stakes",
+        "_reconcile_praos_cache",
+        "_restore_selected_chain",
+        "_snapshot_loop",
+        "STALE_PRAOS_CACHE_SUFFIX",
+    ),
+    "vibe.cardano.node.inbound_server": (
+        "_local_state_query_unavailable",
+        "LocalStateQueryUnavailable",
+    ),
+}
+
+
 def test_gate_boot_through_open_db() -> None:
     """The node opens its ChainDB only through ``open_db``.
 
@@ -619,15 +536,13 @@ def test_gate_boot_through_open_db() -> None:
     ``ChainDB.openDB`` (``ChainDB/Impl.hs:125-139``) -> ``openDBInternal``
     (``Impl.hs:141-381``), which opens the ImmutableDB, the VolatileDB and the LedgerDB
     (``LedgerDB.openDB`` -> ``initialize``) and runs ``initialChainSelection``. Checked by
-    AST, so this test never imports the node.
+    AST, so this test never imports the node. Passing since M7.6.9d step 3.
     """
     remaining: list[str] = []
-    for sym in MANIFEST.get("symbol", []):
-        path = _module_path(sym["module"])
+    for module, names in BOOT_SYMBOLS.items():
+        path = _module_path(module)
         defined = _defined_names(path) if path is not None else set()
-        remaining += [
-            f"{sym['module']}.{n} is still defined" for n in sym["names"] if n in defined
-        ]
+        remaining += [f"{module}.{n} is still defined" for n in names if n in defined]
     impl = _module_path("vibe.cardano.storage.chain_db.impl")
     if impl is None:
         remaining.append("vibe.cardano.storage.chain_db.impl does not exist (6.7b)")
@@ -697,11 +612,11 @@ def test_forge_scan_sees_attribute_and_getattr_reads(tmp_path: Path) -> None:
     ]
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="m7.6.9 cutover (C2): EPOCH-08, EPOCH-09"
-)
 def test_gate_forge_leads_from_the_ledger_db() -> None:
     """The forge takes its ledger view and ``ChainDepState`` from the LedgerDB.
+
+    Passes since M7.6.9d step 2 (EPOCH-08, EPOCH-09): the forge loop reads the
+    forker's ``ExtLedgerState`` at ``bcPrevPoint`` and the kernel's globals are gone.
 
     Haskell's ``forge`` reads the ``ExtLedgerState`` at the block's predecessor from a
     LedgerDB forker (``roforkerGetLedgerState``, ``NodeKernel/Forge.hs:96``), forecasts
@@ -726,3 +641,68 @@ def test_gate_forge_leads_from_the_ledger_db() -> None:
         for path in sorted(init.parent.rglob("*.py")):
             remaining += [f"{path.parent.name}/{r}" for r in _forge_legacy_reads(path)]
     assert not remaining, "\n".join(remaining)
+
+
+# ---------------------------------------------------------------------------
+# Pending for M7.8.9: the node mempool's interim ledger
+# ---------------------------------------------------------------------------
+
+#: The node mempool's interim ledger interface and fail-closed instances
+#: (m7.8.7c), from the former manifest's m7.8.7e entry. The node's run still
+#: opens its mempool through their arm of ``open_node_mempool`` (the node
+#: configuration's protocol parameters instead of a ``LedgerInterface``).
+#: M7.8.9's cutover, next in the C2 train, swaps the run to
+#: ``open_node_mempool(registry, chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES,
+#: <ChainDB>), <HFC LedgerConfig>)`` and deletes them with that arm (findings
+#: MEMP-3, RUN-M2, LTX-14, owned by M7.8.9). Haskell: ``initNodeKernel`` opens
+#: the mempool with ``openMempool registry (chainDBLedgerInterface chainDB)
+#: (configLedger cfg)`` (ouroboros-consensus-diffusion
+#: Ouroboros/Consensus/NodeKernel.hs:229-240, the call at lines 499-506 of that file).
+#: ``MempoolFailClosed`` and
+#: ``MempoolFailClosedNoReply`` are not here: since m7.8.9d they are the
+#: per-transaction refusal of a tx the ledger cannot judge yet.
+PENDING_M7_8_9_MODULE = "vibe.cardano.mempool.node_ledger"
+PENDING_M7_8_9_NAMES = frozenset(
+    {
+        "InterimNodeLedger",
+        "NodeMempoolLedgerState",
+        "TickedNodeMempoolLedgerState",
+        "NodeMempoolConfig",
+        "interim_capacity_unit",
+        "FailClosedCardanoMempool",
+        "FAIL_CLOSED",
+    }
+)
+
+
+def _pending_users(root: Path) -> list[str]:
+    """Uses of the pending names outside the module that defines them."""
+    legacy = Legacy(frozenset(), PENDING_M7_8_9_NAMES, frozenset())
+    uses, errors = scan(root, legacy)
+    return errors + [
+        f"{u.user}: {u.value}" for u in sorted(uses) if u.user != PENDING_M7_8_9_MODULE
+    ]
+
+
+def test_pending_scan_sees_a_new_user(tmp_path: Path) -> None:
+    _tree(tmp_path)
+    _write(tmp_path, f"{VC}/mempool/node_ledger.py", "class InterimNodeLedger: ...\n")
+    assert _pending_users(tmp_path) == []
+    _write(
+        tmp_path,
+        f"{VC}/node/kernel.py",
+        "from vibe.cardano.mempool.node_ledger import InterimNodeLedger\n",
+    )
+    assert _pending_users(tmp_path) == ["vibe.cardano.node.kernel: InterimNodeLedger"]
+
+
+def test_pending_m7_8_9_interim_mempool_gains_no_user() -> None:
+    """The interim mempool ledger stays inside ``node_ledger`` until M7.8.9 deletes it.
+
+    Enforced, not closed: the names may still be defined and used by
+    ``open_node_mempool``'s interim arm, but nothing else may come to use
+    them, so M7.8.9's cutover deletes them with that arm alone.
+    """
+    path = _module_path(PENDING_M7_8_9_MODULE)
+    assert path is not None
+    assert not _pending_users(ROOT), "\n".join(_pending_users(ROOT))

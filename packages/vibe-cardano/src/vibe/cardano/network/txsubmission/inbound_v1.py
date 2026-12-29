@@ -440,7 +440,7 @@ async def run_tx_submission_inbound(
     init_delay: float | None = DEFAULT_TX_SUBMISSION_INIT_DELAY,
     max_unacked: int = MAX_UNACKNOWLEDGED_TX_IDS,
     tracer: Callable[[object], None] | None = None,
-) -> None:
+) -> bytes | None:
     """Run the tx-submission server on ``channel`` until the peer sends ``MsgDone``.
 
     Awaits ``MsgInit``, waits ``init_delay`` seconds, then runs the server
@@ -465,6 +465,11 @@ async def run_tx_submission_inbound(
             ``None`` is ``NoTxSubmissionInitDelay``.
         max_unacked: ``NumTxIdsToAck``, the window of unacknowledged txids.
         tracer: Receives the ``TraceTxSubmissionInbound`` events; ``None`` logs them.
+
+    Returns:
+        The driver's trailing bytes after ``MsgDone`` (``runPipelinedPeerWithLimits``'s
+        ``Maybe bytes``), which the mux pushes back to the channel's ingress
+        queue when the run ends.
     """
     runner: ProtocolRunner[Any] = ProtocolRunner(
         role=PeerRole.Responder,
@@ -487,3 +492,4 @@ async def run_tx_submission_inbound(
             st = await server.server_idle(st)
     finally:
         await runner.aclose()
+    return runner.trailing

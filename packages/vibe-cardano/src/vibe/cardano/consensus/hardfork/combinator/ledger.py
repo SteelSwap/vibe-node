@@ -19,7 +19,9 @@ Contract module (rework plan §2.2, S3b row). Implementation: plan module 3.13
 in parts: the block-era match and ``WrongEra`` of ``apply``/``reapply`` by
 3.13a (m7.3.13a-hfc-wrong-era); the tick (``applyChainTickLedgerResult``,
 ``tickOne``), the HFC ``protocolLedgerView`` (Ledger.hs:448-473) and the
-per-era dispatch by 3.13b (m7.3.13b-ext-ledger-tick-apply);
+per-era dispatch by 3.13b (m7.3.13b-ext-ledger-tick-apply); the HFC
+``ledgerViewForecastAt`` within the current era (Ledger.hs:475-620) by M7.6.9d,
+for the forge's ``getLedgerView``;
 ``hard_fork_summary`` by 3.12; ``additional_envelope_checks`` by 3.8a
 (m7.3.8a-header-validation), whose per-era step (``distribTopLevelConfig`` and
 the Shelley ``envelopeChecks``) is plan module 3.8b.
@@ -97,6 +99,7 @@ __all__ = [
     "apply_chain_tick",
     "era_ledger",
     "hard_fork_summary",
+    "ledger_view_forecast_at",
     "protocol_ledger_view",
     "reapply_block_ledger_result",
     "with_era_ledgers",
@@ -397,6 +400,101 @@ def protocol_ledger_view(cfg: HardForkLedgerConfig, st: TickedHardForkLedgerStat
     return HardForkLedgerView(
         st.transition, HardForkState(per_era.past, Current(per_era.current.current_start, view))
     )
+
+
+def _era_ledger_view_forecast_at(era: CardanoEra, cfg: Any, st: Any) -> Any:
+    """The era's ``ledgerViewForecastAt``; ``cfg`` is its completed ledger config.
+
+    Babbage and Conway: the Praos instance
+    (:func:`vibe.cardano.consensus.forecast.ledger_view_forecast_at`, plan module
+    3.11a). Shelley to Alonzo: the TPraos instance (plan module 3.18, DEFER-LOW).
+    Byron: DEFER-LOW.
+    """
+    if era in _PRAOS_ERAS:
+        from vibe.cardano.consensus.forecast import ledger_view_forecast_at as praos_forecast
+
+        return praos_forecast(cfg, st)
+    if era == CardanoEra.BYRON:
+        raise ByronBlockNotSupported("ledger view forecast (Byron ledgerViewForecastAt)")
+    raise NotImplementedError(
+        f"TPraos ledgerViewForecastAt of {era.name} lands in m7.3.18-tpraos-validation"
+    )
+
+
+def ledger_view_forecast_at(cfg: HardForkLedgerConfig, st: HardForkLedgerState) -> Any:
+    """The hard fork ``ledgerViewForecastAt``: the current era's forecast, with its transition.
+
+    ``forecastOne`` of the current era: the era's ``ledgerViewForecastAt``
+    under its config completed with ``epochInfoLedger cfg st``, annotated with
+    the era's tip (``annForecastTip``) and the era's end when
+    ``singleEraTransition'`` knows it (``annForecastEnd = mkUpperBound params
+    start <$> ...``). ``mkHardForkForecast`` then gives, for a slot ``sno``
+    (``oneForecast``):
+
+    * no known end: ``TransitionUnknown tip`` over the era's view at ``sno``
+      (``endUnknown``);
+    * a known end after ``sno``: ``TransitionKnown (boundEpoch end)``
+      (``beforeKnownEnd``);
+    * ``sno`` at or after a known end of the last era the code knows:
+      ``OutsideForecastRange {at, boundSlot end, sno}``.
+
+    The past eras are the state's own (``shiftView``). An era's own forecast
+    raises its ``OutsideForecastRange`` past its ``maxFor``.
+
+    Not ported: the forecast across a known era end into the next era
+    (``afterKnownEnd`` over ``crossEraForecastWith``, the ``CrossEraForecaster``
+    of ``hardForkEraTranslation``) raises ``NotImplementedError`` (plan module
+    3.18; gap entry "the forge loop's ledger view is the forecast from the
+    ledger state at bcPrevPoint", docs/specs/gaps/consensus.md).
+
+    Haskell: ``LedgerSupportsProtocol (HardForkBlock xs)``, ``ledgerViewForecastAt``
+    (Ledger.hs:475-520), ``mkHardForkForecast`` and ``oneForecast``
+    (Ledger.hs:534-620).
+    """
+    from vibe.cardano.consensus.forecast import Forecast, OutsideForecastRange
+    from vibe.cardano.consensus.hardfork.combinator.protocol import HardForkLedgerView
+    from vibe.cardano.consensus.hardfork.combinator.state import (
+        TransitionKnown,
+        TransitionUnknown,
+        _ledger_tip_slot,
+        _single_era_transition,
+    )
+    from vibe.cardano.consensus.hardfork.history.summary import mk_upper_bound
+
+    ei = epoch_info_ledger(cfg, st)
+    i = len(st.past)
+    era = era_of_index(i)
+    cur = st.current
+    start = cur.current_start
+    params = cfg.shape.eras[i]
+    era_forecast = _era_ledger_view_forecast_at(
+        era, _complete_ledger_config(cfg.per_era[i], ei), cur.current_state
+    )
+    tip = _ledger_tip_slot(cur.current_state)
+    end_epoch = _single_era_transition(cfg, i, cur)
+    end = None if end_epoch is None else mk_upper_bound(params, start, end_epoch)
+    last_known_era = i + 1 >= len(cfg.shape.eras)
+
+    def view_of(transition: TransitionInfo, view: Any) -> HardForkLedgerView:
+        return HardForkLedgerView(transition, HardForkState(st.past, Current(start, view)))
+
+    def forecast_for(sno: int) -> HardForkLedgerView:
+        if end is None:
+            return view_of(TransitionUnknown(tip), era_forecast.forecast_for(sno))
+        if sno < end.bound_slot:
+            return view_of(TransitionKnown(end.bound_epoch), era_forecast.forecast_for(sno))
+        if last_known_era:
+            raise OutsideForecastRange(
+                outside_forecast_at=era_forecast.forecast_at,
+                outside_forecast_max_for=end.bound_slot,
+                outside_forecast_for=sno,
+            )
+        raise NotImplementedError(
+            f"forecast of slot {sno} across the {era.name} era's end at slot "
+            f"{end.bound_slot} (crossEraForecast): plan module 3.18"
+        )
+
+    return Forecast(era_forecast.forecast_at, forecast_for)
 
 
 def _era_apply_block_ledger_result_with_validation(

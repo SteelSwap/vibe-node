@@ -78,10 +78,11 @@ in-memory path's acceptance is a Haskell disagreement, registered as a
 strict-xfail divergence (``tests/conformance/divergences/chaindb.toml``,
 EPOCH-10, owner M7.4.3: typing the gov state at load, held to C2).
 
-What is not here: the layered table handle that would put this store under
-the LedgerDB (``Resources.open_state_ref_from_snapshot`` and
-``snapshot_manager`` for this backend) is not built, so ``initialize`` still
-opens snapshots with the in-memory backend; the node switches with 6.9.
+The LedgerDB uses it through the sqlite store backend's ``Resources``
+(:mod:`~vibe.cardano.storage.ledger_db.v2.sqlite_handle`, M7.6.9d):
+``open_state_ref_from_snapshot`` is :func:`restore_snapshot_into_store` and
+the handle's ``take_handle_snapshot`` is :func:`sqlite_take_handle_snapshot`
+over its layers merged with its version.
 """
 
 from __future__ import annotations

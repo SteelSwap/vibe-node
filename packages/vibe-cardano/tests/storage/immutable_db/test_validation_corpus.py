@@ -31,6 +31,7 @@ it wrote and false on each corpus block with a changed KES-signature byte.
 from __future__ import annotations
 
 import functools
+import hashlib
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -45,6 +46,7 @@ from vibe.cardano.storage.immutable_db.cardano_codec import (
     CardanoDiskBlock,
     cardano_check_integrity,
 )
+from vibe.cardano.storage.immutable_db.chunks import chunk_index_of_slot
 from vibe.cardano.storage.immutable_db.impl import (
     ImmutableDbArgs,
     ImmutableDBImpl,
@@ -415,12 +417,54 @@ def _oracle_cases() -> list[Case]:
     return cases
 
 
+def _digest_of(files: dict[str, bytes]) -> dict[str, str]:
+    return {n: hashlib.sha256(data).hexdigest() for n, data in files.items()}
+
+
+def _digest(d: Path) -> dict[str, str]:
+    return _digest_of(read_dir(d))
+
+
+def _tip_text(tip: object) -> str:
+    """A tip ``(slot, hash hex)``, ``None`` (Origin), or the open's failure."""
+    if tip is None:
+        return "Origin"
+    if isinstance(tip, tuple):
+        return f"{tip[0]}@{tip[1][:8]}"
+    return f"open failed: {tip}"
+
+
+def _files_diff(theirs: dict[str, str], ours: dict[str, str]) -> str:
+    names = sorted(set(theirs) | set(ours))
+    return ", ".join(n for n in names if theirs.get(n) != ours.get(n))
+
+
 @pytest.mark.oracle
 @pytest.mark.parametrize("policy", POLICIES[RUN_A], ids=_policy_id)
 def test_db_analyser_repairs_as_we_do(tmp_path: Path, policy: ValidationPolicy) -> None:
-    """db-analyser opens the ImmutableDB with Haskell's ``validateAndReopen``.
-    On each broken copy it must leave our tip and our files; on each copy we
-    repaired it must change nothing and report the same tip.
+    """db-analyser opens the ImmutableDB with Haskell's ``validateAndReopen``
+    and streams it from genesis; on every case we must do the same.
+
+    Per case, on three copies of the broken files:
+
+    * Haskell's open: ``db-analyser`` with no analysis (``OnlyValidation``,
+      :func:`.db_analyser.db_analyser_tip`) gives the tip and repairs the
+      copy in place without streaming a block. Our open of our copy must give
+      the same tip and the same files.
+    * Haskell's stream: ``--show-slot-block-no`` on its repaired copy
+      (:func:`.db_analyser.db_analyser_stream`) gives the rows streamed from
+      genesis and, if it died, the failure. Ours (:func:`.db_analyser.our_stream`)
+      must stream the same rows and fail at the same point with the same
+      failure. Under ``ValidateMostRecentChunk`` a damaged chunk before the
+      tip's is neither read nor repaired on open (Validation.hs:271-306), so
+      the open succeeds and the stream fails in that chunk: an emptied chunk 0
+      fails the first header with ``FsReachedEOF`` from ``hGetExactlyAt``
+      (Iterator.hs:698). Our open must leave those older chunks' files as
+      they were.
+    * Haskell's open of our repaired copy changes nothing and gives our tip.
+
+    Every case runs; the mismatches are reported together at the end, with
+    the per-case results.
 
     db-analyser does not run the node's integrity check: it completes its
     ChainDB arguments with ``const True`` (``completeChainDbArgs ... (const
@@ -431,12 +475,20 @@ def test_db_analyser_repairs_as_we_do(tmp_path: Path, policy: ValidationPolicy) 
     at all when it is the chunk's last. Our copy is opened with the same
     accept-all check, not :func:`oracle_integrity`.
     """
-    import hashlib
     import os
 
-    from vibe.tools.oracle.toolbox import IMAGE_ENV, DockerOracleToolbox
+    from vibe.tools.oracle.toolbox import IMAGE_ENV, DockerOracleToolbox, ToolboxError
 
-    from .db_analyser import db_analyser_open
+    from .db_analyser import (
+        StreamError,
+        StreamOutcome,
+        compare,
+        db_analyser_stream,
+        db_analyser_tip,
+        our_stream,
+        parse_stream_failure,
+        stream_error_of,
+    )
 
     if not os.environ.get(IMAGE_ENV):
         pytest.skip(
@@ -447,28 +499,94 @@ def test_db_analyser_repairs_as_we_do(tmp_path: Path, policy: ValidationPolicy) 
     if not toolbox.available():
         pytest.skip(f"Haskell oracle image {toolbox.image!r} not available")
 
-    def digest(d: Path) -> dict[str, str]:
-        return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in d.iterdir()}
-
     validate_all = policy is ALL
-    for case in _oracle_cases():
+
+    def accept_all(_blk: Any) -> bool:
+        return True  # db-analyser's integrity check is ``const True`` (Run.hs:201)
+
+    # An open that raises is an outcome too: its failure stands for the tip.
+    def their_tip_of(d: Path) -> tuple[int, str] | StreamError | None:
+        try:
+            return db_analyser_tip(toolbox, d.parent, PREVIEW_CONFIG, validate_all)
+        except ToolboxError as e:
+            return parse_stream_failure(e.stderr) or StreamError(f"exit {e.returncode}")
+
+    def our_open(d: Path) -> tuple[tuple[int, str] | StreamError | None, StreamOutcome]:
+        """Our tip after one open, and our stream after a second."""
+        try:
+            db = open_case(d, policy, fail_closed=False, check_integrity=accept_all)
+        except Exception as e:  # noqa: BLE001 - compared with Haskell's outcome
+            return stream_error_of(e), StreamOutcome((), stream_error_of(e))
+        t = db.get_tip()
+        db.close_db()
+        db = open_case(d, policy, fail_closed=False, check_integrity=accept_all)
+        try:
+            out = our_stream(db)
+        finally:
+            db.close_db()
+        return (None if t is ORIGIN else (t.slot_no, t.hash.hex())), out
+
+    cases = _oracle_cases()
+    table: list[str] = []
+    mismatches: list[str] = []
+    for case in cases:
+        problems: list[str] = []
         ours = tmp_path / case.name / "ours" / "immutable"
         theirs = tmp_path / case.name / "theirs" / "immutable"
         write_dir(ours, case.files)
         write_dir(theirs, case.files)
-        # db-analyser's integrity check is ``const True`` (Run.hs:201).
-        db = open_case(ours, policy, fail_closed=False, check_integrity=lambda _blk: True)
-        tip = db.get_tip()
-        db.close_db()
-        want = None if tip is ORIGIN else (tip.slot_no, tip.hash.hex())
 
-        # The broken copy, repaired by Haskell.
-        their_tip, _ = db_analyser_open(toolbox, theirs.parent, PREVIEW_CONFIG, validate_all)
-        assert their_tip == want, case.name
-        assert digest(theirs) == digest(ours), case.name
+        # Haskell: open (repairs in place), then stream from genesis.
+        their_tip = their_tip_of(theirs)
+        their_files = _digest(theirs)
+        their_stream = db_analyser_stream(toolbox, theirs.parent, PREVIEW_CONFIG, validate_all)
+        if _digest(theirs) != their_files:
+            problems.append("Haskell's stream run changed its repaired files")
 
-        # Our repaired copy, opened by Haskell.
-        before = digest(ours)
-        again, _ = db_analyser_open(toolbox, ours.parent, PREVIEW_CONFIG, validate_all)
-        assert again == want, case.name
-        assert digest(ours) == before, case.name
+        # Ours: open, then open again and stream.
+        tip, stream = our_open(ours)
+        our_files = _digest(ours)
+
+        if their_tip != tip:
+            problems.append(f"tip: Haskell {_tip_text(their_tip)}, ours {_tip_text(tip)}")
+        if their_files != our_files:
+            problems.append(f"files differ: {_files_diff(their_files, our_files)}")
+        if their_stream.error != stream.error:
+            problems.append(f"stream failure: Haskell {their_stream.error}, ours {stream.error}")
+        if their_stream.rows != stream.rows:
+            rows = compare(list(their_stream.rows), list(stream.rows))
+            problems.append("stream rows: " + "; ".join(rows[:3]))
+        if not validate_all and isinstance(tip, tuple):
+            # ValidateMostRecentChunk reads nothing before the tip's chunk.
+            tip_chunk = chunk_index_of_slot(PREVIEW_CHUNK_INFO, tip[0])
+            given = _digest_of(case.files)
+            touched = [
+                n
+                for n in sorted(set(given) | set(our_files))
+                if int(n.split(".")[0]) < tip_chunk and given.get(n) != our_files.get(n)
+            ]
+            if touched:
+                problems.append(f"older chunk files changed: {', '.join(touched)}")
+
+        # Haskell opens our repaired copy: no change, the same tip.
+        before = _digest(ours)
+        again = their_tip_of(ours)
+        if again != tip:
+            problems.append(f"Haskell reopens ours at {_tip_text(again)}, not {_tip_text(tip)}")
+        if _digest(ours) != before:
+            problems.append(f"Haskell changed our files: {_files_diff(before, _digest(ours))}")
+
+        table.append(
+            f"{case.name:32} open {_tip_text(their_tip):18} Haskell stream {their_stream} "
+            f"| ours {_tip_text(tip)}, {stream}" + ("" if problems else " | agree")
+        )
+        mismatches += [f"{case.name}: {p}" for p in problems]
+        shutil.rmtree(tmp_path / case.name)
+
+    report = "\n".join(table)
+    print(f"\n{len(cases)} cases, policy {_policy_id(policy)}:\n{report}")
+    assert not mismatches, (
+        f"{len(mismatches)} mismatches over {len(cases)} cases:\n"
+        + "\n".join(mismatches)
+        + f"\n\nper case:\n{report}"
+    )

@@ -21,7 +21,8 @@
 #    "cannot forge"); and that the log has no traceback and no "Failed to
 #    forge". It reports, without enforcing, the first checked slot (the forge
 #    loop's peer-sync gate, gap entry FORGE-6), orphaned forges (forged but
-#    not adopted), NoForgeEra slots and asyncio "Task was destroyed" lines.
+#    not adopted), forged blocks ChainSel found invalid and asyncio "Task
+#    was destroyed" lines.
 #    The forge's lines are Haskell's TraceForgeEvent texts, labelled
 #    'With label "Cardano", ' (vibe.cardano.forge.trace; ouroboros-consensus
 #    tracing/Ouroboros/Consensus/Tracing/Consensus.hs, forHuman);
@@ -88,13 +89,14 @@ gaps = [(a, b) for a, b in zip(elected, elected[1:]) if b != a + 1]
 counts = {
     # TraceForgedBlock (the old "Forged block #n at slot s").
     "forged": len(re.findall(L + r"Forged block in slot \d+", log)),
-    # TraceDidntAdoptBlock: add_block_inline did not adopt the forged block, where
+    # TraceDidntAdoptBlock: the ChainDB did not adopt the forged block, where
     # the loop used to log "Forged block #n at slot s orphaned (tip changed)".
     "orphaned": len(re.findall(L + r"Didn't adopt forged block in slot \d+", log)),
     "cannot_forge": len(cannot_forge),
     # FORGE-6 gate 5 is deleted (M7.8.15a): the line should never appear.
     "skipped_behind_peer": len(re.findall(r"Skipping forge at slot", log)),
-    "no_forge_era": len(re.findall(r"Forge\.Loop\.NoForgeEra: slot=\d+", log)),
+    # TraceForgedInvalidBlock: ChainSel found the forged block invalid (M7.6.9d).
+    "forged_invalid": len(re.findall(L + r"Forged invalid block in slot \d+", log)),
     "failed_to_forge": len(re.findall(r"Failed to forge block", log)),
     "tracebacks": log.count("Traceback (most recent call last)"),
     "asyncio_task_destroyed": log.count("Task was destroyed but it is pending"),

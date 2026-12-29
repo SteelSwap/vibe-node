@@ -232,9 +232,6 @@ NOT_EVIDENCE: Mapping[str, str] = {
         "recorded by record_legacy_cbor_baseline.py: vibe output, not Haskell; read by "
         "test_legacy_cbor.py"
     ),
-    _VC + "storage/chain_db/c2_cutover_manifest.toml": (
-        "the C2 cutover list (M7.6.9a), vibe-node's own; read by test_c2_cutover_manifest.py"
-    ),
     "tests/conformance/divergences/": (
         "the divergence registry, vibe-node's own list of known divergences; read by the "
         "divergences plugin"
@@ -258,6 +255,18 @@ README_PINS: Mapping[str, str] = {
     ),
     "sha256:413cd90ec9a4846e0b331f2950fc1b2e017066522b5ef5f9d34b5a312f8b8f1a": (
         "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit fbb0f581)"
+    ),
+    "sha256:f699a2c105b8de77eb0788446536c65252250e1c5037773466cacab6254b265b": (
+        "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit da1ba95a; "
+        "M7.5.10's live Plutus battery)"
+    ),
+    "sha256:b43e91389f5cf0395b17bdb5bf95e4f0ae416eb8f48f6f5eebde830a51dd655a": (
+        "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit ee1eab9f; "
+        "M7.5.8's cost-model governance run)"
+    ),
+    "sha256:50c86098cc34622586669d7e8f3f7151f6e22b4105b6fd944250051038111143": (
+        "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit 49703f07; "
+        "M7.5.9b's live V3 reject battery)"
     ),
     "sha256:74ecd8ebfc01544ac7e072d98f2a12b3ae51c33c0abffb15ba3a0c3b9546e22b": (
         "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit a5ebddd9; "

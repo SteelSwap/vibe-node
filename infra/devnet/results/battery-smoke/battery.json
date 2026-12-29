@@ -1,0 +1,107 @@
+{
+  "commit": "ebc9879fb9d77492bbaa15a854439e988fef1d5f",
+  "compose_files": [
+    {
+      "path": "infra/devnet/docker-compose.yml",
+      "sha256": "f899dfd1e65cf73a31c73d1cf1a7e1eb10a5141b2095552a396857cc91a5dbaa"
+    }
+  ],
+  "ended_utc": "2026-12-29T02:12:26.127Z",
+  "exit": 1,
+  "name": "smoke",
+  "setup_error": null,
+  "started_utc": "2026-12-29T02:09:52.670Z",
+  "steps": [
+    {
+      "kind": "passive",
+      "name": "chain-at-20",
+      "reason": "both Haskell nodes at one tip, block >= 20",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "read-only",
+      "name": "tip-node-1",
+      "reason": "haskell-node-1 answered query tip (Conway, past block 0)",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "read-only",
+      "name": "tip-node-2",
+      "reason": "haskell-node-2 answered query tip (Conway, past block 0)",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "passive",
+      "name": "start-tipmon",
+      "reason": "tipmon started",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "read-only",
+      "name": "tip-beside-start",
+      "reason": "haskell-node-1 answered query tip (Conway, past block 0)",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "state-changing",
+      "name": "restart-tipmon",
+      "reason": "would restart a running service: tipmon",
+      "verdict": "void",
+      "voided_by": null
+    },
+    {
+      "kind": "passive",
+      "name": "wants-f-one",
+      "reason": "env mismatch: f wants 1, /env has 0.05",
+      "verdict": "void",
+      "voided_by": null
+    },
+    {
+      "kind": "read-only",
+      "name": "deliberate-fail",
+      "reason": "deliberate failure: this step always fails",
+      "verdict": "fail",
+      "voided_by": null
+    },
+    {
+      "kind": "destructive",
+      "name": "fresh-node-2",
+      "reason": "haskell-node-2 started",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "passive",
+      "name": "agree-after-wipe",
+      "reason": "both Haskell nodes at one tip, block >= 30",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "destructive",
+      "name": "stop-node-2",
+      "reason": "haskell-node-2 stopped",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "read-only",
+      "name": "tip-node-2-after",
+      "reason": "voided by stop-node-2: haskell-node-2 broke there",
+      "verdict": "void",
+      "voided_by": "stop-node-2"
+    },
+    {
+      "kind": "read-only",
+      "name": "tip-node-1-after",
+      "reason": "haskell-node-1 answered query tip (Conway, past block 0)",
+      "verdict": "pass",
+      "voided_by": null
+    }
+  ]
+}

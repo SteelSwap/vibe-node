@@ -45,16 +45,25 @@ pytestmark = pytest.mark.skipif(
 
 
 def _bootstrap(stop_at_epoch: int):
-    from vibe.cardano.node.run import _open_immutable_db
+    from vibe.cardano.storage.fs.api import MountPoint
+    from vibe.cardano.storage.fs.io import io_has_fs
+    from vibe.cardano.storage.immutable_db.cardano_codec import CardanoImmutableCodec
     from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info
+    from vibe.cardano.storage.immutable_db.impl import ImmutableDbArgs, open_db
     from vibe.cardano.storage.immutable_db.types import ValidationPolicy
+    from vibe.cardano.storage.volatile_db.cardano_codec import cardano_check_integrity
     from vibe.cardano.sync.mithril import bootstrap_praos_nonce
 
-    db = _open_immutable_db(
-        MITHRIL_DB / "immutable",
-        cardano_chunk_info(SECURITY_PARAM),
-        ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK,
-        129_600,  # preview slotsPerKESPeriod
+    # The legacy disk-block codec the nonce bootstrap reads (it is no longer
+    # on the node's boot path, M7.6.9d).
+    db = open_db(
+        ImmutableDbArgs(
+            has_fs=io_has_fs(MountPoint(str(MITHRIL_DB / "immutable"))),
+            chunk_info=cardano_chunk_info(SECURITY_PARAM),
+            check_integrity=cardano_check_integrity(129_600),  # preview slotsPerKESPeriod
+            codec_config=CardanoImmutableCodec(),
+            validation_policy=ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK,
+        )
     )
     try:
         return bootstrap_praos_nonce(

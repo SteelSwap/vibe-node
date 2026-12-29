@@ -448,6 +448,14 @@ def test_tx_monitor_acquire_waits_off_the_loop_while_the_state_is_held() -> None
 
     And cancelling the server (the connection going down) while it waits
     ends the registry thread it waits in.
+
+    A waiting acquire holds two resources of the registry: its thread and
+    the bridge's own allocated key (``call_in_registry_thread``). Whether
+    the thread has ended is checked as Haskell can observe it, with
+    ``countResources`` (RR:1077-1084): ``cancelThread`` returns once the
+    thread's ``finally unregisterThread`` has removed its resource
+    (RR:1278-1279, 1333-1337). The OS thread leaves ``threading.enumerate()``
+    a moment after that, which no Haskell code can see (m7.8.11b).
     """
     from vibe.cardano.consensus.miniprotocol.local_tx_monitor.server import ACQUIRE_THREAD_LABEL
     from vibe.core.stm import put_tmvar, take_tmvar
@@ -458,6 +466,7 @@ def test_tx_monitor_acquire_waits_off_the_loop_while_the_state_is_held() -> None
     async def main(reg: ResourceRegistry, mp: MempoolImpl) -> tuple[bytes, int]:
         var = mp.mp_env.mp_env_state_var
         held = atomically(lambda t: take_tmvar(t, var))
+        base = reg.count_resources()  # the sync watcher's thread
         ltm = _LtmClient(mp, reg)
         try:
             task = asyncio.ensure_future(ltm.ask(_ACQUIRE))
@@ -466,20 +475,24 @@ def test_tx_monitor_acquire_waits_off_the_loop_while_the_state_is_held() -> None
                 await asyncio.sleep(0.01)
                 ticks += 1
             assert not task.done()
-            assert len(waiting()) == 1
+            assert reg.count_resources() == base + 2
+            assert waiting()  # an OS thread, off the loop
             atomically(lambda t: put_tmvar(t, var, held))
             reply = await asyncio.wait_for(task, 10)
+            assert reg.count_resources() == base  # waitThread: unregistered first
             # Hold the state again and close while the next acquire waits.
             await ltm.c2s.put(b"\x81\x03")  # MsgRelease
             held = atomically(lambda t: take_tmvar(t, var))
             await ltm.c2s.put(_ACQUIRE)
-            await asyncio.to_thread(_wait, lambda: len(waiting()) == 1)
+            await asyncio.to_thread(_wait, lambda: reg.count_resources() == base + 2)
         finally:
             await ltm.close()
-        # The cancel waits at most THREAD_CANCEL_GRACE_S for the thread
-        # (call_in_registry_thread), so on a loaded machine it can still be
-        # unwinding when close returns: it must end, bounded, not instantly.
-        await asyncio.to_thread(_wait, lambda: waiting() == [])
+        # close waits for the thread (cancelThread, RR:1278-1279), at most
+        # THREAD_CANCEL_GRACE_S here (call_in_registry_thread): on a loaded
+        # machine it can still be ending as close returns, so wait, bounded,
+        # for the registry's count, which the thread itself takes back as it
+        # unregisters (RR:1333-1337); its OS thread is not looked at.
+        await asyncio.to_thread(_wait, lambda: reg.count_resources() == base)
         atomically(lambda t: put_tmvar(t, var, held))
         return reply, ticks
 

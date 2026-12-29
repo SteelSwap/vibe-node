@@ -1,9 +1,9 @@
 module = "m7.2.1"
 vnode = "VNODE-444"
-pr = 202
+pr = [202, 291]
 state = "verified"
-closes = ["STOR-IV-16"]
-summary = "ImmutableDB on-disk format in Haskell's layout: chunk geometry (10·k slots from the first era, EBB at relative slot 0), primary and secondary index codecs and file functions, the file-backed Index, the OpenState and impl skeletons for 2.2-2.4, and the fs-api IO HasFS. Every primary and secondary file of five Haskell-written preview chunks decodes and re-encodes byte-identical; CRC-32 and the blake2b-256 header hash match all 892 entries. In preprod chunk 00000 as cardano-node 11.2.4 wrote it, read as validateChunk reads it (readAllEntries with IsEBB, Validation.hs:395), the genesis EBB's entry is EBB (EpochNo 0), the 10 later entries are slots, the file re-encodes byte-identical, and chunkSlotForBoundaryBlock (Layout.hs:206-214) maps the EBB to relative slot 0 of chunk 0, which Haskell's primary index fills with that entry."
+closes = ["STOR-IV-16", "BHFC-14"]
+summary = "ImmutableDB on-disk format in Haskell's layout: chunk geometry (10·k slots from the first era, EBB at relative slot 0), primary and secondary index codecs and file functions, the file-backed Index, the OpenState and impl skeletons for 2.2-2.4, and the fs-api IO HasFS. Every primary and secondary file of five Haskell-written preview chunks decodes and re-encodes byte-identical; CRC-32 and the blake2b-256 header hash match all 892 entries. In preprod chunk 00000 as cardano-node 11.2.4 wrote it, read as validateChunk reads it (readAllEntries with IsEBB, Validation.hs:395), the genesis EBB's entry is EBB (EpochNo 0), the 10 later entries are slots, the file re-encodes byte-identical, and chunkSlotForBoundaryBlock (Layout.hs:206-214) maps the EBB to relative slot 0 of chunk 0, which Haskell's primary index fills with that entry. BHFC-14 (the node's chunk size was the Shelley epoch, so Haskell tools could not read the database) is closed by #291 (m7.2.7b): node/run.py opens the ImmutableDB with node_immutable_db_chunk_info, nodeImmutableDbChunkInfo of the first era, the Byron genesis's kEpochSlots = 10 * k (HardFork/Combinator/Node/InitStorage.hs:21-28, Byron/Node.hs:313-319; 21600 on preprod, 50 on the devnet), and db-analyser 11.2.4 reads a database the node appended to with the same rows and tip."
 
 [[evidence]]
 label = "Fixture tests over 5 Haskell-written preview chunk triples (892 blocks): byte-identical index round trips, CRC and header-hash checks"
@@ -12,3 +12,11 @@ url = "https://github.com/SteelSwap/vibe-node/pull/202"
 [[evidence]]
 label = "preprod chunk 00000 (cardano-node 11.2.4): the genesis EBB's secondary entry is an EpochNo at relative slot 0"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/immutable_db/test_secondary.py"
+
+[[evidence]]
+label = "BHFC-14: node_immutable_db_chunk_info is the Byron genesis's 10 * k (preprod 21600, devnet 50; the Byron k wins over the Shelley k), the chunk info node/run.py opens the ImmutableDB with since #291"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/immutable_db/test_node_integrity.py"
+
+[[evidence]]
+label = "BHFC-14: db-analyser 11.2.4 reads the database the node appended to: its frozen rows and tip equal the node's (test_appended_files_give_the_rows_db_analyser_printed)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/immutable_db/test_node_inplace_boot.py"

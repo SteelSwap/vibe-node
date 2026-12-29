@@ -1,0 +1,44 @@
+{
+  "argv": [
+    "infra/devnet/scripts/battery_steps/stop_service.sh",
+    "haskell-node-2"
+  ],
+  "commit": "ebc9879fb9d77492bbaa15a854439e988fef1d5f",
+  "ended_utc": "2026-12-29T02:12:24.838Z",
+  "env": {
+    "active_slots_coeff": 0.05,
+    "epoch_length": 500,
+    "expected_header_protocol_version": [
+      11,
+      6
+    ],
+    "genesis_protocol_version": {
+      "major": 10,
+      "minor": 0
+    },
+    "profile": "conway",
+    "security_param": 5,
+    "slot_length": 0.1,
+    "system_start": "2026-12-29T02:10:09Z",
+    "testnet_magic": 42
+  },
+  "exit": 0,
+  "group": "",
+  "images": {
+    "haskell-node-1": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+    "haskell-node-2": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
+  },
+  "index": 11,
+  "kind": "destructive",
+  "marks": {},
+  "name": "stop-node-2",
+  "needles": {},
+  "reason": "haskell-node-2 stopped",
+  "started_utc": "2026-12-29T02:12:22.837Z",
+  "summary": {
+    "reason": "haskell-node-2 stopped",
+    "verdict": "pass"
+  },
+  "verdict": "pass",
+  "voided_by": null
+}

@@ -76,6 +76,7 @@ from vibe.cardano.network.chainsync_client_state import (
 from vibe.cardano.network.chainsync_protocol import (
     ChainSyncProtocol,
     ChainSyncState,
+    ChainSyncStateToken,
     CsMsgFindIntersect,
     CsMsgRequestNext,
     CsMsgRollForward,
@@ -86,7 +87,11 @@ from vibe.cardano.network.pipeline_decision import (
     run_pipeline_decision,
 )
 from vibe.core.protocols.agency import PeerRole
-from vibe.core.protocols.limits import DecoderFailure
+from vibe.core.protocols.limits import (
+    DecoderFailure,
+    ExceededTimeLimit,
+    ProtocolTimeLimitsWithRnd,
+)
 from vibe.core.protocols.runner import ProtocolRunner
 from vibe.core.stm import TVar, atomically
 
@@ -436,6 +441,50 @@ async def test_find_intersect_from_genesis_offers_origin_twice() -> None:
     result, ch = await run_client(db, server, rec)
     assert ch.log[0] == bytes.fromhex("82049f8080ff")
     assert result == csc.AskedToTerminate()
+
+
+class _ShortFragmentDb(FakeDb):
+    """A current chain of fewer than ``k`` blocks over a non-genesis anchor (the ImmutableDB tip)."""
+
+    def __init__(self, anchor: TH, blocks: list[TH], k: int) -> None:
+        super().__init__([anchor, *blocks], k)
+        self.anchor, self.blocks = anchor, blocks
+
+    def view(self) -> csc.ChainDbView:
+        return csc.ChainDbView(
+            get_current_chain=lambda: AnchoredFragment.from_oldest_first(
+                anchor_from_block(self.anchor), self.blocks
+            ),
+            get_header_state_history=lambda: HeaderStateHistory(
+                _state(self.anchor), tuple(_state(h) for h in self.blocks)
+            ),
+        )
+
+
+async def test_find_intersect_offers_the_immutable_anchor_of_a_short_fragment() -> None:
+    """M7.0.14 condition 2: a one-block chain over the ImmutableDB tip offers the tip and the anchor.
+
+    The restored chain of the M7.0.14 power-loss run: block 744 over the
+    ImmutableDB tip 743, devnet ``k = 5`` (synthetic hashes; the slots and
+    block numbers are the run's). Haskell's ``findIntersectionTop`` offers, in its
+    ``findIntersection``, ``AF.selectPoints (mkOffsets k (AF.length ourFrag)) ourFrag``
+    (``Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1050-1064``).
+    ``mkOffsets 5 1 = [0, 1]``: the last offset is ``min k (length frag)``
+    (:2045-2049), and offset ``length frag`` is the anchor (ouroboros-network
+    ``api/lib/Ouroboros/Network/AnchoredFragment.hs:392-398``, ``selectPoints``
+    over ``AnchoredSeq.selectOffsets``, ``AnchoredSeq.hs:670-688``). So the
+    points are ``[744, anchor 743]``: a peer whose chain forked right after
+    743 still finds an intersection. The legacy Fibonacci points never
+    offered the anchor, and the relay stayed at "no intersection".
+    """
+    imm_tip = TH(slot=22821, block_no=743, hash=hashlib.blake2b(b"743", digest_size=32).digest())
+    b744 = TH(slot=22833, block_no=744, hash=hashlib.blake2b(b"744", digest_size=32).digest())
+    db = _ShortFragmentDb(imm_tip, [b744], k=5)
+    assert csc.mk_offsets(5, 1) == [0, 1]
+    server = Server(chain(3, "z"))  # no common point: the client ends with ForkTooDeep
+    result, ch = await run_client(db, server, Recorder())
+    assert ch.log[0] == _find_intersect_bytes([pt(b744), Point(22821, imm_tip.hash)])
+    assert isinstance(result, csc.ForkTooDeep)
 
 
 async def test_points_recomputed_at_every_connect() -> None:
@@ -1228,6 +1277,30 @@ async def test_malformed_header_tears_the_client_down(shelley_headers: None) -> 
     with pytest.raises(DecoderFailure):
         await asyncio.wait_for(csc.chain_sync_client(cfg, Recorder().env(), ch), 10)
     srv.cancel()
+
+
+async def test_time_limits_argument_is_what_the_driver_enforces() -> None:
+    """The client runs under the limits it is given: ``chainSyncTimeouts peerTrustable``
+    of ``mkApps`` (ouroboros-consensus ``Network/NodeToNode.hs:785-787``, :840), not
+    a fixed ``timeLimitsChainSync``. A server that never answers ``MsgFindIntersect``
+    ends the client with ``ExceededTimeLimit`` in ``StIntersect`` after the given 0.2 s,
+    well before ``timeLimitsChainSync``'s ``shortWait`` (10 s) there.
+    """
+    asked: list[object] = []
+
+    def limit(token: object, rnd: Any) -> tuple[float | None, Any]:
+        asked.append(token)
+        return 0.2, rnd
+
+    ch = Channel()
+    cfg = csc.ConfigEnv(security_param=4, chain_db_view=FakeDb([], k=4).view())
+    limits = ProtocolTimeLimitsWithRnd(time_limit_for_state_with_rnd=limit)
+    with pytest.raises(ExceededTimeLimit):
+        await asyncio.wait_for(
+            csc.chain_sync_client(cfg, Recorder().env(), ch, time_limits=limits), 5
+        )
+    assert asked == [ChainSyncStateToken.StIntersect]
+    assert ch.sent.qsize() == 1  # the MsgFindIntersect, never answered
 
 
 def test_codec_rejects_a_client_message() -> None:

@@ -228,7 +228,7 @@ The evaluator is the uplc package as forked by Elder Millenial (`vendor/uplc`, `
 
 | Criterion | Score | Notes |
 |-----------|-------|-------|
-| Maintenance | 5 | maintained in step with vibe-node; pinned by commit (a87125d1, fork master at the uplc#23 merge, the cbor2 6.3.0.post1 index bump on top of the uplc#22 merge) |
+| Maintenance | 5 | maintained in step with vibe-node; pinned by commit (2e74e803, fork master at the uplc#24 merge, the pyblst fork built against blst 0.3.15, on top of the uplc#23 merge, the cbor2 6.3.0.post1 index bump) |
 | License | 5 | MIT, compatible with AGPL-3.0; copied plutus sources listed in `NOTICE.md` (Apache-2.0) |
 | Python 3.14 | 5 | tested on 3.14 with vibe-node |
 | Performance | 3 | pure-Python iterative CEK; the Plutus share of the worst case fits the 250 ms gate on a workstation (devnet run pending); native CEK planned (B6) |
@@ -274,7 +274,7 @@ them is a direct vibe-node dependency.
 | Binding | C library | cardano-node 11.2.4 links | Pin (decision B7) |
 |---|---|---|---|
 | python-secp256k1-cardano (`pysecp256k1`, ctypes) | system libsecp256k1 | libsecp256k1 0.3.2 (`acf5c55a`, iohk-nix) | fork master's `install_secp256k1.sh` builds 0.3.2 with the iohk-nix flags (theeldermillenial/uplc#14) |
-| pyblst | blst compiled into the wheel | blst 0.3.15 | open: the fork's lock has pyblst 0.3.14, which bundles blst 0.3.16 (the 0.3.15 pin is approved; the pyblst fork it needs waits for Elder's approval, VNODE-467) |
+| pyblst | blst compiled into the extension | blst 0.3.15 (`supranational/blst` `v0.3.15`, `6d960cd0`, portable, iohk-nix `overlays/crypto/libblst.nix`) | `pyblst==0.3.15+blst.0.3.15` from the theeldermillenial/pyblst fork at `517c595c` (fork PR #1: blst pinned to `6d960cd0` with the `portable` feature, and `BlstP{1,2}Element.deserialize` bound), pinned by theeldermillenial/uplc#24 (M7.5.5b, VNODE-467). PyPI's pyblst 0.3.15 compiles in blst 0.3.16, and the local version label refuses it. The fork has no wheels: it builds from source with a Rust toolchain |
 | PyNaCl | libsodium bundled in the wheel | IOG libsodium `dbb48cce` | PyNaCl 1.6.2 (decision B4): the builtin gives the IOG libsodium's verdict on all 103,110 cases of M7.1.2's corpus (`tests/plutus/test_ed25519_builtin_haskell_corpus.py`) |
 
 - **Size checks before the C call.** The fork checks every argument size

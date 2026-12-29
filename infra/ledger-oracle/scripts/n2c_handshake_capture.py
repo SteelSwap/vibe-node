@@ -37,9 +37,10 @@ Wire formats (paths under vendor/, the 11.2.4 pins):
   (cardano-diffusion/api/lib/Cardano/Network/NodeToClient/Version.hs:84-152);
 * replies ``[1, v, data]``, ``[2, refuseReason]``, ``[3, versionTable]``
   (ouroboros-network/framework/lib/Ouroboros/Network/Protocol/Handshake/Codec.hs:119-150);
-  after ``MsgQueryReply`` the node keeps the connection open for
-  ``handshake_QUERY_SHUTDOWN_DELAY`` (20 s, Handshake.hs:279-283), so the
-  script closes it itself once the reply is in;
+  after ``MsgQueryReply`` the handler sleeps ``handshake_QUERY_SHUTDOWN_DELAY``
+  (20 s, Handshake.hs:279-283) but the node closes the socket at once
+  (ConnectionManager/Core.hs:903-905, Server.hs:241-248); the script closes
+  its end itself once the reply is in;
 * the local server runs with ``noTimeLimitsHandshake``
   (cardano-diffusion/lib/Cardano/Network/Diffusion.hs:92-100): a proposal cut
   short gets no answer at all, recorded as ``no_reply`` after ``--wait``.
