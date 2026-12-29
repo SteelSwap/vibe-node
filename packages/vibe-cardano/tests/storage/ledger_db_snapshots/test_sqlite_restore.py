@@ -9,14 +9,13 @@ table (``loadSnapshot``, V2/InMemory.hs:227-275), and the store version is
 written back by :func:`~vibe.cardano.storage.ledger_db.v2.sqlite_snapshot.sqlite_take_snapshot`
 as db-analyser's three files, byte for byte.
 
-Every damaged snapshot here but one answers what the in-memory
+Every damaged snapshot here answers what the in-memory
 ``load_snapshot`` answers, the same ``SnapshotFailure`` (or the same
 ``FsError``), and leaves the store as it was: the container's failures, the
 ledger damage L1-L12, a checksum mismatch found after the last row, and
-``Origin``. The exception is pinned: damage inside the Conway gov state, which
-the store restore decodes (as Haskell does) and ``load_snapshot`` keeps
-undecoded. A restore of a large synthetic table holds a fraction of the
-in-memory restore's Python memory.
+``Origin``, and damage inside the Conway gov state, which both restores decode
+as Haskell does (M7.4.3b). A restore of a large synthetic table holds a fraction
+of the in-memory restore's Python memory.
 """
 
 from __future__ import annotations
@@ -363,53 +362,50 @@ def test_origin_is_init_failure_genesis(tmp_path: Path) -> None:
     assert got == InitFailureGenesis()
 
 
-DREP_DELEGS_TAG = 5544
-"""Offset in ``SOURCE``'s ``state`` of the set tag of a ``DRepState``'s ``drepDelegs``
-inside the Conway gov state's pulser (``psDRepState``; the gov state spans bytes
-1648-9429 of the file).
+GOV_SET_TAGS = {
+    5466: "psDRepState, a DRepState's drepDelegs",
+    5544: "psDRepState, a DRepState's drepDelegs",
+    5622: "psDRepState, a DRepState's drepDelegs",
+    9424: "the RatifyState's rsExpired",
+}
+"""Offsets in ``SOURCE``'s ``state`` of every set tag (258) inside the Conway gov state
+(bytes 1648-9429 of the file): the three ``drepDelegs`` sets of the completed pulser's
+``psDRepState`` and the ``rsExpired`` set of its ``RatifyState``.
 """
 
 
-def _tag_259_state() -> bytes:
-    """``STATE`` with the ``drepDelegs`` set tagged 259 instead of 258: well-formed CBOR."""
-    i = DREP_DELEGS_TAG
-    # [expiry 1000, SNothing, deposit 1000000, tag 258 [KeyHash credential]]
-    assert STATE[i - 10 : i + 8] == bytes.fromhex("841903e8801a000f4240d90102818200581c")
+def _tag_259_state(i: int) -> bytes:
+    """``STATE`` with the set at ``i`` tagged 259 instead of 258: well-formed CBOR."""
+    if i == 9424:
+        # rsExpired (empty), then rsDelayed False: the last two RatifyState fields
+        assert STATE[i : i + 5] == bytes.fromhex("d9010280f4")
+    else:
+        # [expiry 1000, SNothing, deposit 1000000, tag 258 [KeyHash credential]]
+        assert STATE[i - 10 : i + 8] == bytes.fromhex("841903e8801a000f4240d90102818200581c")
     return STATE[: i + 2] + b"\x03" + STATE[i + 3 :]
 
 
-def test_a_bad_set_tag_in_the_gov_state_fails_the_store_restore(tmp_path: Path) -> None:
-    """Haskell decodes the Conway gov state structurally, and ``drepDelegs`` is a set read
-    with ``allowTag 258`` (cardano-ledger-binary ``Decoding/Decoder.hs:1338-1345``,
-    ``decodeSetLikeEnforceNoDuplicates`` :1057-1074), so tag 259 there is a decoder failure,
-    ``ReadSnapshotFailed`` with Haskell's text. The store restore decodes ``psDRepState``
-    into the store (``dec_gov_state_into_store``) and fails the same way, the store untouched.
+@pytest.mark.parametrize("offset", sorted(GOV_SET_TAGS))
+def test_a_bad_set_tag_in_the_gov_state_fails_both_restores(offset: int, tmp_path: Path) -> None:
+    """Haskell decodes the Conway gov state structurally in place (``decShareCBOR`` of
+    ``UTxOState``, Shelley LedgerState/Types.hs:268-284; ``decodeRecordNamedT
+    "ConwayGovState"``, Conway Governance.hs:341-358; ``RecD RatifyState``,
+    Governance/Internal.hs:686-687), and every set there is read with ``allowTag 258``
+    (cardano-ledger-binary ``Decoding/Decoder.hs:1338-1345``,
+    ``decodeSetLikeEnforceNoDuplicates`` :1057-1074). So tag 259 on any of them is a
+    decoder failure at the file offset just past the tag: ``ReadSnapshotFailed`` with
+    Haskell's text. The in-memory ``load_snapshot`` (the gov state typed at load,
+    M7.4.3b) and the store restore (``dec_gov_state_into_store``, its fields decoded with
+    the typed decoders) both answer it, the store untouched.
     """
-    ledger = _write(tmp_path, _tag_259_state(), TABLES)
-    with StateStore.open(ledger) as store:
-        held = _restore(ledger, _ds(OTHER), store)
-        assert isinstance(held, RestoredSnapshot)
-        held.backend.close()
-        before = _store_view(store)
-        got = _restore(ledger, _ds(SOURCE), store)
-        assert isinstance(got, InitFailureRead) and isinstance(got.error, ReadSnapshotFailed), got
-        assert "Expecteg tag 258 but got tag 259" in got.error.reason
-        assert _store_view(store) == before
-        assert not Path(f"{store.path}{STAGING_SUFFIX}").exists()
-
-
-def test_a_bad_set_tag_in_the_gov_state_fails_the_in_memory_load(tmp_path: Path) -> None:
-    """Haskell's answer for the in-memory restore too: ``ReadSnapshotFailed`` (see above).
-
-    A registered divergence (``tests/conformance/divergences/chaindb.toml``, EPOCH-10):
-    ``load_snapshot`` keeps the whole Conway gov state as one undecoded term
-    (``UndecodedGovState``), so a malformed set inside it loads. Typing the gov state at
-    load is M7.4.3's held milestones row (gated to C2); it turns this test green.
-    """
-    ledger = _write(tmp_path, _tag_259_state(), TABLES)
-    got = _in_memory(ledger, _ds(SOURCE))
-    assert isinstance(got, InitFailureRead) and isinstance(got.error, ReadSnapshotFailed), got
-    assert "Expecteg tag 258 but got tag 259" in got.error.reason
+    ledger = _write(tmp_path, _tag_259_state(offset), TABLES)
+    want = _in_memory(ledger, _ds(SOURCE))
+    got = _check_same_answer_and_store_unchanged(ledger)
+    text = f'DeserialiseFailure {offset + 3} "Expecteg tag 258 but got tag 259"'
+    for answer in (want, got):
+        assert isinstance(answer, InitFailureRead), answer
+        assert isinstance(answer.error, ReadSnapshotFailed), answer
+        assert text in answer.error.reason, answer.error.reason
 
 
 def test_metadata_failures_are_the_in_memory_ones(tmp_path: Path) -> None:

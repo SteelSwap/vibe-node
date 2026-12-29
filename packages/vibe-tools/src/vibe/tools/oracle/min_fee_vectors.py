@@ -228,7 +228,7 @@ def write_snapshot(
         encode_snapshot_state,
         encode_snapshot_tables,
     )
-    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import UndecodedGovState
+    from vibe.tools.oracle.gov_state_edit import gov_state_bytes, gov_state_from_bytes
 
     data = (src / "state").read_bytes()
     st = decode_snapshot_state(data)
@@ -243,10 +243,8 @@ def write_snapshot(
         es = nes.nes_es
         ls = es.es_l_state
         us = ls.ls_utxo_state
-        gov = us.utxos_gov_state
-        if not isinstance(gov, UndecodedGovState):
-            raise TypeError(type(gov).__name__)
-        gov2 = dc.replace(gov, raw=dp._splice_cur_pparams(gov.raw, pp_bytes))
+        raw = gov_state_bytes(us.utxos_gov_state)
+        gov2 = gov_state_from_bytes(dp._splice_cur_pparams(raw, pp_bytes))
         ls2 = dc.replace(ls, ls_utxo_state=dc.replace(us, utxos_gov_state=gov2))
         nes2 = dc.replace(nes, nes_es=dc.replace(es, es_l_state=ls2))
         sls2 = dc.replace(sls, shelley_ledger_state=nes2)

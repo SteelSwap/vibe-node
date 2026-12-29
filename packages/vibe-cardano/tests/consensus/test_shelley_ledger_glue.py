@@ -198,11 +198,11 @@ def test_the_tick_resets_the_transition_only_on_a_new_epoch(cfg: Any, st0: Any) 
 
 def test_the_tick_runs_tick_on_the_typed_new_epoch_state(cfg: Any, st0: Any) -> None:
     """``SL.applyTickNoEvents globals nes slot`` (Validation.hs:186-193): across the
-    boundary NEWEPOCH runs (``nesEL`` 0 to 1); the snapshot's undecoded gov state is
-    typed first, as Haskell's always is.
+    boundary NEWEPOCH runs (``nesEL`` 0 to 1) on the snapshot's gov state, typed at
+    load (M7.4.3b), as Haskell's always is.
     """
     nes0 = st0.shelley_ledger_state
-    assert not isinstance(nes0.nes_es.es_l_state.ls_utxo_state.utxos_gov_state, ConwayGovState)
+    assert isinstance(nes0.nes_es.es_l_state.ls_utxo_state.utxos_gov_state, ConwayGovState)
     within = _ticked(cfg, st0, EPOCH - 1).ticked_shelley_ledger_state
     assert within.nes_el == nes0.nes_el == 0
     gov = within.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
