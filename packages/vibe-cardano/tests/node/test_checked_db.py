@@ -185,21 +185,23 @@ def test_marker_bytes_equal_a_haskell_written_marker(tmp_path: Path) -> None:
     assert (db / "protocolMagicId").read_bytes() == haskell
 
 
-_HASKELL_DB = os.environ.get("VIBE_HASKELL_PREVIEW_DB")
-
-
 @pytest.mark.oracle
-@pytest.mark.skipif(
-    _HASKELL_DB is None,
-    reason=(
-        "needs VIBE_HASKELL_PREVIEW_DB: the database directory of a Haskell preview "
-        "node, for example a Mithril-restored preview db"
-    ),
-)
-def test_marker_bytes_equal_a_haskell_preview_db_marker() -> None:
-    assert _HASKELL_DB is not None
-    marker = Path(_HASKELL_DB) / "protocolMagicId"
-    assert marker.read_bytes() == db_marker.db_marker_contents(2)
+@pytest.mark.skipif(HASKELL_NODE_SKIP is not None, reason=HASKELL_NODE_SKIP or "")
+def test_marker_bytes_equal_a_haskell_preview_db_marker(tmp_path: Path) -> None:
+    """The ``protocolMagicId`` file cardano-node 11.2.4 writes into a fresh
+    preview database has the bytes vibe writes for preview's magic 2
+    (``checkDbMarker``, DbMarker.hs:85-130; the file is the magic in decimal,
+    no newline).
+    """
+    db = tmp_path / "db"
+    node = HaskellNodeOnDb(db, PREVIEW_CONFIG)
+    try:
+        node.start()
+        node.wait_ready()
+        assert node.stop() == 0, node.logs()
+    finally:
+        node.close()
+    assert (db / "protocolMagicId").read_bytes() == db_marker.db_marker_contents(2)
 
 
 # ---------------------------------------------------------------------------
@@ -214,6 +216,23 @@ _HOLD_LOCK = textwrap.dedent(
     fcntl.flock(fd, fcntl.LOCK_EX)
     print("locked", flush=True)
     time.sleep(float(sys.argv[2]))
+    """
+)
+
+
+_TRY_LOCK = textwrap.dedent(
+    """
+    import sys, time
+    from vibe.cardano.node import db_lock
+    from vibe.cardano.storage.fs.api import MountPoint
+    started = time.monotonic()
+    try:
+        with db_lock.with_lock_db(MountPoint(sys.argv[1])):
+            print("taken", flush=True)
+            sys.exit(0)
+    except db_lock.DbLocked:
+        print("DbLocked", time.monotonic() - started, flush=True)
+        sys.exit(3)
     """
 )
 
@@ -316,13 +335,21 @@ def test_lock_excludes_a_haskell_node_both_ways(tmp_path: Path) -> None:
         assert 'The db is used by another process. File "/db/lock" is locked' in node.logs()
         node.remove()
 
-        # The Haskell node holds the lock: vibe gets DbLocked after 2 s.
+        # The Haskell node holds the lock: vibe gets DbLocked after 2 s. The
+        # refused attempt runs in its own process, which exits on DbLocked as
+        # the node does (withLockDB_ leaves its lock thread blocked on the
+        # flock, DbLock.hs:51-91; in this test process that orphaned thread
+        # would take the lock when cardano-node exits and hold it).
         node.start()
         node.wait_ready()
-        started = time.monotonic()
-        with pytest.raises(db_lock.DbLocked), db_lock.with_lock_db(mp):
-            pytest.fail("lock taken while cardano-node holds it")
-        assert 2.0 <= time.monotonic() - started < 3.0
+        refused = subprocess.run(
+            [sys.executable, "-c", _TRY_LOCK, str(db)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert refused.returncode == 3, refused.stdout + refused.stderr
+        assert 2.0 <= float(refused.stdout.split()[-1]) < 3.0, refused.stdout
         assert node.stop() == 0, node.logs()
         with db_lock.with_lock_db(mp):  # released by the node's exit
             pass

@@ -405,9 +405,11 @@ def test_cli_connection_ends_like_haskell(label: str) -> None:
     (ConnectionHandler.hs:446-474), so the client ends first. After
     ``MsgQueryReply`` the 11.2.4 node ends the connection at once
     (ConnectionManager/Core.hs:903-905, ``terminateInboundWithErrorOrQuery``;
-    measured in m7.8.17a's ``n2c_cli.jsonl``), while vibe's listener holds it
-    20 s: the version-query cases are strict xfails with the same owner as
-    ``test_n2c_cli_vectors.py::test_version_query_connection_closes_like_haskell``.
+    measured in m7.8.17a's ``n2c_cli.jsonl``). vibe's listener does too since
+    M7.8.1d (``test_n2c_cli_vectors.py::test_version_query_connection_closes_like_haskell``),
+    but the frozen vibe half was captured while it held the connection 20 s:
+    the version-query cases stay strict xfails until the vibe half is
+    re-captured (a devnet-window job).
     After a refusal both sides close at once and the order is a race, so it is
     not compared.
     """

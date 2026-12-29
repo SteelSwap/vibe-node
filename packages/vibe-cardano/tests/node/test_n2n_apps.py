@@ -30,7 +30,7 @@ from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
     DiffusionPipeliningSupport,
 )
 from vibe.cardano.network import blockfetch_client_state as bcs
-from vibe.cardano.network import chainsync_client as csc
+from vibe.cardano.network import chainsync_protocol as csp
 from vibe.cardano.network.block import block_point
 from vibe.cardano.network.blockfetch_client_registry import read_fetch_clients_status
 from vibe.cardano.network.blockfetch_client_state import AddedFetchRequest
@@ -169,8 +169,12 @@ def test_cannot_rollback(registry: Any) -> None:
 _SHORT = 0.5
 
 
-def _scaled_limits(idle_timeout: float | None, peer_trustable: bool) -> Any:
-    real = _REAL_LIMITS(idle_timeout, peer_trustable)
+def _scaled_limits(peer_trustable: bool) -> Any:
+    """``chainSyncTimeouts`` for the test: the node's ``timeLimitsChainSync`` with ``shortWait``
+    scaled in ``StNext StCanAwait``, passed to ``mkApps`` as the node passes its own
+    (``Node.hs:700``).
+    """
+    real = csp.time_limits_chain_sync(csp.DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT, peer_trustable)
 
     def limit(token: object, rnd: Any) -> Any:
         if token is ChainSyncStateToken.StNextCanAwait:
@@ -180,10 +184,7 @@ def _scaled_limits(idle_timeout: float | None, peer_trustable: bool) -> Any:
     return ProtocolTimeLimitsWithRnd(time_limit_for_state_with_rnd=limit)
 
 
-_REAL_LIMITS = csc.time_limits_chain_sync
-
-
-def test_chain_sync_kills_block_fetch(registry: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_chain_sync_kills_block_fetch(registry: Any) -> None:
     """``ChainSync kills BlockFetch`` (LinkedThreads.hs:61-117): the server sends one header (tip
     at the second block, header point at the first), then nothing. The chain-sync client ends
     with ``ExceededTimeLimit``, the fetch client with ``AsyncCancelled``, and the block is never
@@ -203,8 +204,7 @@ def test_chain_sync_kills_block_fetch(registry: Any, monkeypatch: pytest.MonkeyP
     the peer (``RepromoteDelay 120``, Node/ExitPolicy.hs:29) and leaves its connection up.
     That order failed this test on CI.
     """
-    monkeypatch.setattr(csc, "time_limits_chain_sync", _scaled_limits)
-    node = H.Node(registry)
+    node = H.Node(registry, chain_sync_timeouts=_scaled_limits)
     dull = H.chain(5, fork_no=1)
     peer = node.connect(H.Peer(1, H.BlockTree(dull), H.NodeState(tip=dull[1], header=dull[0])))
     other = H.chain(H.K, fork_no=2)
@@ -482,11 +482,28 @@ def test_close_at_once_tears_the_connection_down(
     apps end without a poll. Keep-alive sends ``MsgDone`` and returns. If its ``unregister``
     finds the fetch client still registered it throws ``AsyncCancelled`` to it (R:43-96); an
     app killed by an asynchronous exception shuts the mux down (``miniProtocolKilled``,
-    network-mux ``Network/Mux.hs:547-575``), which cancels chain-sync, still waiting for the
+    ``network-mux/src/Network/Mux.hs:547-579``), which cancels chain-sync, still waiting for the
     server, and keep-alive too if its return is not recorded yet: its release waits for the
     fetch client to go (R:67-96), then races the mux's ``cancelGroup``, in Haskell as here.
     Otherwise the fetch client returns after ``MsgClientDone``, chain-sync ends at its next
     message, and keep-alive's return is recorded.
+
+    The peer reads ``MsgDone`` in every branch, so the test requires it in each. Keep-alive
+    reads ``Terminate`` in ``decisionSTM`` after its pong and answers ``SendMsgDone``
+    (``keepAliveClient``, ouroboros-network
+    ``ouroboros-network/lib/Ouroboros/Network/KeepAlive.hs:42-103``); the driver's ``send``
+    has queued the bytes for the muxer when it returns (``muxChannel``,
+    ``network-mux/src/Network/Mux.hs:850-900``), and only then does the client return and
+    its ``unregister`` throw the ``AsyncCancelled`` that can kill the mux. The kill's
+    ``cancelGroup`` stops the mini-protocol threads, not the muxer, which runs until the
+    egress queue is empty, for up to 2 s (``miniProtocolKilled``,
+    ``network-mux/src/Network/Mux.hs:547-556``). vibe's muxer writes the queued ``MsgDone``
+    on its loop's next turn, before the runner's later close (``_close_mux``) runs there. A
+    branch in which the peer never reads ``MsgDone`` is one Haskell's ordering rules out.
+    Its one CI failure (2026-12-29: all three apps ``AsyncCancelled``, no ``KeepAliveDone``)
+    was the harness: the peer's thread was cancelled when the node's connection ended,
+    before it handled the ``MsgDone`` already written to it (``H.Peer.overview``,
+    M7.7.12e).
     """
     _no_poll(monkeypatch)
     node = H.Node(registry)

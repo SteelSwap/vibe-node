@@ -1,0 +1,5 @@
+{
+    "type": "NodeOperationalCertificateIssueCounter",
+    "description": "Next certificate issue number: 1",
+    "cborHex": "820158202dfffaeed0786e7be9708fc57252db7947cd05aee9d780f1f3993564100c0304"
+}

@@ -29,9 +29,15 @@ What it checks, on a copy (it never writes to its input):
    blocks known to have left the selected chain. Where a run's first event
    follows a block the trace never carried (a kill after that block's
    ``put_block`` and before its trace line), the block's parent is read from
-   the copy's VolatileDB (``BlockInfo.biPrevHash``: the header's own
-   predecessor hash, bound to the block's hash), so the replay can join the
-   runs. An empty trace fails: nothing would have been checked.
+   the copy, so the replay can join the runs: from the VolatileDB
+   (``BlockInfo.biPrevHash``: the header's own predecessor hash, bound to
+   the block's hash), else from the ImmutableDB, where the restart may have
+   copied the block and garbage-collected its VolatileDB file (its header's
+   predecessor hash, read at the block's point; the ImmutableDB is looked up
+   by point, so its index is streamed once, on the first such block, from
+   the oldest traced block it holds to its tip, into a map from hash to
+   slot: see :func:`_parent_of`). ``parent_links`` counts the links read
+   from each. An empty trace fails: nothing would have been checked.
 3. Every adopted block must be in the VolatileDB (``get_block_info`` and the
    raw block) or the ImmutableDB (``get_block``). The one allowed absence is a
    block the replay saw *leave* the selected chain (cut off by a later event
@@ -66,6 +72,12 @@ open fails; adopted blocks the copy no longer holds are counted as
 ``lost_adopted`` and listed, not failed; the trace may be empty (nothing to
 count). The restart that follows judges the rest: it must trace
 ``LastShutdownUnclean`` and re-converge on the Haskell tip.
+
+The node's ImmutableDB is Haskell's own layout (``NNNNN.chunk``,
+``.primary``, ``.secondary``, opened in place since the M7.2.7 cutover), so
+the Haskell ``db-analyser`` reads the same directory
+(``tests/fixtures/haskell-db/preview/db-analyser``). This checker does not
+run it: the vibe-node image it runs in has no Haskell binaries.
 
 Usage (inside the vibe-node image, the stopped node's volume mounted
 read-only; ``infra/devnet/scripts/killcycle.sh`` does this)::
@@ -116,22 +128,81 @@ def _point(slot: int, block_hash: bytes, block_no: int) -> dict:
     return Point(slot, block_hash.hex(), block_no).to_json()
 
 
-def _parent_of(info_of: Any) -> Any:
-    """``replay``'s ``parent_of`` over the VolatileDB's ``get_block_info``:
-    (predecessor hex, point) of a stored block the trace does not carry.
+def _parent_of(info_of: Any, immutable_db: Any, events: list, sources: dict) -> Any:
+    """``replay``'s ``parent_of`` over the copy: (predecessor hex, point) of a
+    stored block the trace does not carry, from the VolatileDB's
+    ``get_block_info``, else from the ImmutableDB. ``sources`` counts the
+    links read from each.
+
+    The ImmutableDB has no index by hash (``getBlockComponent`` takes a
+    point, ImmutableDB/Impl.hs:447-496), so on the first block the VolatileDB
+    does not hold, the ImmutableDB is streamed once (``stream``,
+    ImmutableDB/Impl/Iterator.hs:119-267, reading ``GetHash`` and ``GetSlot``
+    only: the secondary index, no block) into a map from hash to slot, and the
+    block's header is then read at its point. The stream starts at the oldest
+    block of the trace (``events``) that the ImmutableDB holds and ends at its
+    tip: a walk stops at the first block of the rebuilt chain, which is a
+    traced block or one an earlier walk found, and the ImmutableDB holds one
+    chain, so every block of it a walk needs lies after that traced block. A
+    walk that would go back past every traced block (to genesis) stops
+    unlinked instead, which keeps the earlier run's blocks required: the
+    bound never excuses a block. When the ImmutableDB holds no traced block,
+    no link is read from it.
     """
-    from vibe.cardano.network.block import BlockHash
+    from vibe.cardano.consensus.block.real_point import RealPoint
+    from vibe.cardano.network.block import BlockHash, Origin
+    from vibe.cardano.storage.immutable_db.api import (
+        BlockComponent,
+        StreamFromInclusive,
+        StreamToInclusive,
+        has_block,
+        iterator_to_list,
+        tuple_component,
+    )
+
+    imm_slots: dict | None = None
+
+    def imm_index() -> dict:
+        tip = immutable_db.get_tip()
+        if isinstance(tip, Origin):
+            return {}
+        traced = sorted(
+            (p.slot, p.hash) for ev in events for p in ev.headers if p.slot <= tip.slot_no
+        )
+        for slot, h_hex in traced:
+            try:
+                start = RealPoint(slot, bytes.fromhex(h_hex))
+            except ValueError:
+                continue
+            if has_block(immutable_db, start):
+                spec = tuple_component(BlockComponent.GET_HASH, BlockComponent.GET_SLOT)
+                end = StreamToInclusive(RealPoint(tip.slot_no, bytes(tip.hash)))
+                it = immutable_db.stream(spec, StreamFromInclusive(start), end)
+                return dict(iterator_to_list(it))
+        return {}
+
+    def link(prev: Any, slot: int, h_hex: str, block_no: int) -> tuple:
+        prev_hex = bytes(prev.hash).hex() if isinstance(prev, BlockHash) else GENESIS_PREV
+        return prev_hex, Point(slot, h_hex, block_no)
 
     def parent_of(h_hex: str) -> tuple | None:
+        nonlocal imm_slots
         try:
-            info = info_of(bytes.fromhex(h_hex))
+            h = bytes.fromhex(h_hex)
         except ValueError:
             return None
-        if info is None:
+        info = info_of(h)
+        if info is not None:
+            sources["volatile"] += 1
+            return link(info.prev_hash, info.slot_no, h_hex, info.block_no)
+        if imm_slots is None:
+            imm_slots = imm_index()
+        slot = imm_slots.get(h)
+        if slot is None:
             return None
-        prev = info.prev_hash
-        prev_hex = prev.hash.hex() if isinstance(prev, BlockHash) else GENESIS_PREV
-        return prev_hex, Point(info.slot_no, h_hex, info.block_no)
+        hdr = immutable_db.get_block_component(BlockComponent.GET_HEADER, RealPoint(slot, h))
+        sources["immutable"] += 1
+        return link(hdr.header_prev_hash(), slot, h_hex, hdr.get_header_fields().block_no)
 
     return parent_of
 
@@ -223,7 +294,10 @@ def _check_copy(db: Path, config: Path, events: list) -> tuple[Adoptions, dict]:
         imm_tip_slot = None if isinstance(imm_tip, Origin) else imm_tip.slot_no
         imm_tip_hash = None if isinstance(imm_tip, Origin) else bytes(imm_tip.hash)
         info_of = volatile_db.get_block_info()
-        adoptions = replay(events, parent_of=_parent_of(info_of))
+        parent_links = {"volatile": 0, "immutable": 0}
+        adoptions = replay(
+            events, parent_of=_parent_of(info_of, immutable_db, events, parent_links)
+        )
         selected = adoptions.selected_hashes()
         counts = {"volatile": 0, "immutable": 0, "collected_fork_blocks": 0, "missing": 0}
         missing: list = []
@@ -280,6 +354,7 @@ def _check_copy(db: Path, config: Path, events: list) -> tuple[Adoptions, dict]:
         "immutable_tip": {"slot": imm_tip_slot, "hash": imm_tip_hash.hex()}
         if imm_tip_hash is not None
         else None,
+        "parent_links": parent_links,
         "restored_blocks": restored,
         "restored_tip": restored_tip,
         "restored_behind_trace_tip_by": (

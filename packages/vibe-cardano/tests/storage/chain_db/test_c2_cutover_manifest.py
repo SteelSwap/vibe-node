@@ -640,3 +640,67 @@ def test_gate_forge_leads_from_the_ledger_db() -> None:
         for path in sorted(init.parent.rglob("*.py")):
             remaining += [f"{path.parent.name}/{r}" for r in _forge_legacy_reads(path)]
     assert not remaining, "\n".join(remaining)
+
+
+# ---------------------------------------------------------------------------
+# Pending for M7.8.9: the node mempool's interim ledger
+# ---------------------------------------------------------------------------
+
+#: The node mempool's interim ledger interface and fail-closed instances
+#: (m7.8.7c), from the former manifest's m7.8.7e entry. The node's run still
+#: opens its mempool through their arm of ``open_node_mempool`` (the node
+#: configuration's protocol parameters instead of a ``LedgerInterface``).
+#: M7.8.9's cutover, next in the C2 train, swaps the run to
+#: ``open_node_mempool(registry, chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES,
+#: <ChainDB>), <HFC LedgerConfig>)`` and deletes them with that arm (findings
+#: MEMP-3, RUN-M2, LTX-14, owned by M7.8.9). Haskell: ``initNodeKernel`` opens
+#: the mempool with ``openMempool registry (chainDBLedgerInterface chainDB)
+#: (configLedger cfg)`` (ouroboros-consensus-diffusion
+#: Ouroboros/Consensus/NodeKernel.hs:499-506). ``MempoolFailClosed`` and
+#: ``MempoolFailClosedNoReply`` are not here: since m7.8.9d they are the
+#: per-transaction refusal of a tx the ledger cannot judge yet.
+PENDING_M7_8_9_MODULE = "vibe.cardano.mempool.node_ledger"
+PENDING_M7_8_9_NAMES = frozenset(
+    {
+        "InterimNodeLedger",
+        "NodeMempoolLedgerState",
+        "TickedNodeMempoolLedgerState",
+        "NodeMempoolConfig",
+        "interim_capacity_unit",
+        "FailClosedCardanoMempool",
+        "FAIL_CLOSED",
+    }
+)
+
+
+def _pending_users(root: Path) -> list[str]:
+    """Uses of the pending names outside the module that defines them."""
+    legacy = Legacy(frozenset(), PENDING_M7_8_9_NAMES, frozenset())
+    uses, errors = scan(root, legacy)
+    return errors + [
+        f"{u.user}: {u.value}" for u in sorted(uses) if u.user != PENDING_M7_8_9_MODULE
+    ]
+
+
+def test_pending_scan_sees_a_new_user(tmp_path: Path) -> None:
+    _tree(tmp_path)
+    _write(tmp_path, f"{VC}/mempool/node_ledger.py", "class InterimNodeLedger: ...\n")
+    assert _pending_users(tmp_path) == []
+    _write(
+        tmp_path,
+        f"{VC}/node/kernel.py",
+        "from vibe.cardano.mempool.node_ledger import InterimNodeLedger\n",
+    )
+    assert _pending_users(tmp_path) == ["vibe.cardano.node.kernel: InterimNodeLedger"]
+
+
+def test_pending_m7_8_9_interim_mempool_gains_no_user() -> None:
+    """The interim mempool ledger stays inside ``node_ledger`` until M7.8.9 deletes it.
+
+    Enforced, not closed: the names may still be defined and used by
+    ``open_node_mempool``'s interim arm, but nothing else may come to use
+    them, so M7.8.9's cutover deletes them with that arm alone.
+    """
+    path = _module_path(PENDING_M7_8_9_MODULE)
+    assert path is not None
+    assert not _pending_users(ROOT), "\n".join(_pending_users(ROOT))

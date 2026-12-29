@@ -105,7 +105,7 @@ sequenceDiagram
   else refused
     H->>C: MsgRefuse, then socket closed
   else version query
-    H->>C: MsgQueryReply, socket held 20 s, then closed
+    H->>C: MsgQueryReply, then socket closed
   else agreed (NodeToClientV_23)
     H->>C: MsgAcceptVersion
     H->>M: mux + local chain-sync, tx-submission, state-query, tx-monitor (5, 6, 7, 9)
@@ -136,10 +136,11 @@ Three behaviours no spec states, all followed from Haskell and recorded in the
 numbers the codec cannot decode are dropped from a proposal, while a repeated one ends the connection; and the
 refusal texts are GHC `show` output. The local server runs with `noTimeLimitsHandshake`
 (`cardano-diffusion/lib/Cardano/Network/Diffusion.hs:92-100`): a proposal cut short is never answered. After
-`MsgQueryReply` the connection handler waits `handshake_QUERY_SHUTDOWN_DELAY` (20 s), and the listener holds the
-socket that long; the m7.8.17a capture shows the node closing it at once instead (the connection manager removes a
-query connection, `ConnectionManager/Core.hs:903-905`), a held-off divergence owned by m7.8.1 (see the
-[gap analysis](../../specs/gaps/miniprotocols_n2c.md)).
+`MsgQueryReply` the connection handler sleeps `handshake_QUERY_SHUTDOWN_DELAY` (20 s), but the socket does not wait
+for it: the connection manager removes a query connection (`ConnectionManager/Core.hs:903-905`) and the server closes
+the socket of a `Disconnected` one (`Server.hs:241-248`), which the m7.8.17a capture measured. Since M7.8.1d the
+listener closes the socket right after the reply too (see the [gap analysis](../../specs/gaps/miniprotocols_n2c.md));
+until then it held it 20 s.
 
 Verification:
 
@@ -155,7 +156,7 @@ Verification:
   `tests/conformance/vectors/network/n2c_handshake.jsonl`;
 - `packages/vibe-cardano/tests/network/n2c/test_n2c_server_cutover.py` (part b): the same 38 proposals sent to the
   running listener over its Unix socket give the same bytes, the same closes and the same silence; then what
-  follows each outcome (refusal closes, agreement keeps, query holds then closes), a proposal split over two SDUs,
+  follows each outcome (refusal closes, agreement keeps, query closes right after the reply), a proposal split over two SDUs,
   an SDU on mini-protocol 0 after the handshake, and a decoder failure and an injected exception in one
   mini-protocol, each of which must close the socket within a second, and a responder restarted after `MsgDone`;
 - `tests/conformance/cddl/test_n2c_handshake.py::test_running_listener_replies_validate` (part b, CDDL sidecar):
@@ -165,8 +166,8 @@ Verification:
 - `tests/conformance/test_n2c_cli_vectors.py` (m7.8.17a, tests 5-6) replaces the earlier check by hand: both
   proposals cardano-cli 11.7.0.0 sends (`8200a119801782182af4` for queries, `8200a119801782182af5` for
   `ping --mode query`), as recorded from the 11.2.4 node, get the node's reply bytes from the pure server and
-  from the running listener. The same capture shows the node closing a version-query connection at once; the
-  listener's 20 s hold is a held-off divergence (see
+  from the running listener. The same capture shows the node closing a version-query connection at once, and
+  so does the listener since M7.8.1d (`test_version_query_connection_closes_like_haskell`; see
   [cardano-cli conformance](#cardano-cli-conformance-m7817a)).
 - `tests/conformance/test_n2c_cli_handshake_vectors.py` (part c): cardano-cli 11.2.4 itself against the running
   listener, below.
@@ -228,10 +229,11 @@ With the Haskell half (`n2c_cli_haskell.json`, from `infra/ledger-oracle/scripts
 `infra/devnet/devnet-run`) the tests also compare, case by case, exit code, stdout and stderr (scrubbing only RTT
 values and GHC unit-id hashes, on both halves), the proposal and reply SDUs, and who closed first where Haskell fixes
 the order. An accepted ping leaves the server's mux running, so the client ends first. After `MsgQueryReply` the
-node ends the connection at once (measured in m7.8.17a's capture), while vibe's listener holds it 20 s: the two
-version-query cases are strict xfails in `tests/conformance/divergences/n2c.toml` with the
-[gap entry](../../specs/gaps/miniprotocols_n2c.md)'s owner (m7.8.1). Until the Haskell half is captured those tests
-skip.
+node ends the connection at once (measured in m7.8.17a's capture). The Haskell half was frozen from the pinned
+devnet-init build (commit 1f36cd35), so these comparisons run. vibe's listener has closed a version-query connection
+right after the reply since M7.8.1d, but the frozen vibe half was captured while it still held the connection 20 s:
+the two version-query cases stay strict xfails in `tests/conformance/divergences/n2c.toml` (see the
+[gap entry](../../specs/gaps/miniprotocols_n2c.md)) until the vibe half is re-captured, a devnet-window job (window 3).
 
 ## Protocol types and codecs (m7.8.2a, b)
 
@@ -414,19 +416,24 @@ On the wire:
   `GenTx` decoder is still a stub, whose `NotImplementedError` also closes the connection with no reply; the
   production decoder takes over with no change here;
 * the only `MsgRejectTx` payload the node can send is `encodeNodeToClient` of a `HardForkApplyTxErr`;
-* **the fail-closed rule.** While the mempool fails closed (until M7.8.9), it refuses every transaction with the
-  vibe-only `MempoolFailClosed`. The node cannot state Haskell's answer for such a tx, so the node's reject encoder
-  (`node_ledger.encode_node_apply_tx_err`) raises `MempoolFailClosedNoReply` instead: the run ends with nothing
-  written and the mux closes the connection. No non-Haskell reject bytes exist anywhere. No reply was decided by
-  Elder (2026-12-26), as built, over a vibe-only `MsgRejectTx` reason, which would give cardano-cli an error message
-  but put bytes on the wire that Haskell never sends; it lasts until M7.8.9;
-* `MsgAcceptTx [1]` as soon as the mempool admits a tx (none does until M7.8.9; a test instance proves the path).
+* **the fail-closed rule.** The node's mempool fails closed until the C2 swap (M7.6.9): it refuses every
+  transaction with the vibe-only `MempoolFailClosed`. Since m7.8.9d the library mempool over
+  `CardanoMempoolInstances` refuses that way only per tx: a Plutus script before m7.4.9b, or a pre-Conway, Byron
+  or Dijkstra ledger. The node cannot state Haskell's answer for such a tx, so the node's reject encoder
+  (`node_ledger.encode_node_apply_tx_err`) raises `MempoolFailClosedNoReply` instead, whether or not the refusal is
+  wrapped in `HardForkApplyTxErrFromEra`. The run ends with nothing written, and the mux closes the connection.
+  No non-Haskell reject bytes exist anywhere. Elder decided on no reply (2026-12-26), as built. The alternative,
+  a vibe-only `MsgRejectTx` reason, would give cardano-cli an error message but would put bytes on the wire that
+  Haskell never sends;
+* `MsgAcceptTx [1]` as soon as the mempool admits a tx. Over `CardanoMempoolInstances` the tx differential's N2C
+  sink (m7.8.9d) gets Haskell's `MsgAcceptTx` and Haskell's `MsgRejectTx` bytes on every corpus and mutation kind.
+  The node's run gets the same at the C2 swap.
 
-**The short-signature guard.** The node's codec is the production `GenTx` codec (`serialization.gentx`), never the
-envelope decoder `decode_wire_gentx`, which reads only the envelope and the body hash and so would let a 63-byte
-signature through. `test_no_n2c_path_accepts_a_short_signature` runs the nine frames a live 11.2.4 node closed on
-through the node's codec over a mempool that admits everything: none gets a reply. The same frames under the envelope
-decoder get `8101`, which the test asserts as the documented hazard.
+**The short-signature guard.** The node's codec is the production `GenTx` codec (`serialization.gentx`).
+`test_no_n2c_path_accepts_a_short_signature` runs the nine frames a live 11.2.4 node closed on through the node's
+codec over a mempool that admits everything: none decodes, so none gets a reply. The interim envelope decoder
+`decode_wire_gentx`, which read only the envelope and the body hash and so let a 63-byte signature through, is deleted
+since M7.8.7d (the mempool and N2N TxSubmission use `serialization.gentx` too).
 
 **Evidence (b).** `packages/vibe-cardano/tests/network/n2c/test_local_tx_submission_wiring.py` (the live node's
 `8101` for `control_valid` through an accepting test mempool; `82 02 ‖ ApplyTxErr_WrongEraShelley` for a golden
@@ -483,12 +490,12 @@ Payloads at `CardanoNodeToClientVersion19`:
 | Payload | Wire | Codec today |
 |---|---|---|
 | `SlotNo` | a `Word64` (golden `SlotNo` = `182a`) | `encode_slot_no`/`decode_slot_no` |
-| `GenTxId` | `[era, bytes .size 32]` (Byron `[0, [tag, h32]]`) | the interim `WireGenTxId` codec (`network/txsubmission/cardano_codec.py`) |
-| `GenTx` | `[era, #6.24(tx)]` | the interim `WireGenTx` codec, until m7.1.13's `serialization/gentx.py` lands |
+| `GenTxId` | `[era, bytes .size 32]` (Byron `[0, [tag, h32]]`) | `serialization.gentx.encode_gentxid`/`decode_gentxid` (since M7.8.7d; Byron's `decodeByronGenTxId` ported) |
+| `GenTx` | `[era, #6.24(tx)]` | `serialization.gentx.encode_gentx`/`decode_gentx` (since M7.8.7d; Byron's is M7.4.27) |
 | sizes | `[capacity, bytes, count]`, each a `Word32` | `MempoolSizeAndCapacity` |
 | measures | `[count, {name: [used, capacity]}]` | `mk_measures_map` |
 
-The N2C and N2N `GenTx`/`GenTxId` goldens are byte-identical, so the interim codecs read and write the N2C forms.
+The N2C and N2N `GenTx`/`GenTxId` goldens are byte-identical, so the same codecs read and write both forms.
 `HasTx` compares the hash only, as `OneEraGenTxId`'s `Eq` ignores the era (`AcrossEras.hs:449-463`).
 
 **What the server reads.** `MsgAcquire` is one STM read of `(getCapacity, getSnapshot)`; `MsgAcquired` carries
@@ -524,9 +531,11 @@ or `AwaitAcquire`'s `check` retries). Cancelling the connection ends that thread
 10. `tests/conformance/cddl/test_n2c_local_tx_monitor.py` (CDDL sidecar): every frame the server writes in the frozen
     session, the six measure sessions and a session over every era's golden is a `localTxMonitorMessage`.
 
-**Not verified here (devnet).** A live session with transactions in the mempool
-(`n2c_session_capture.py --ltm-mempool`, replayed by `test_ltm_mempool_live_session_replays`, which skips until it is
-captured), and the `cardano-cli query tx-mempool` differential against an 11.2.4 node. Until m7.8.9 gives the mempool
+11. A live 11.2.4 session with transactions in the mempool (`n2c_ltm_mempool.jsonl`, captured by
+    `n2c_session_capture.py --ltm-mempool` from the pinned devnet-init build) replays through the server byte for
+    byte in `test_ltm_mempool_live_session_replays`.
+
+**Not verified here (devnet).** The `cardano-cli query tx-mempool` differential against an 11.2.4 node. Until m7.8.9 gives the mempool
 the real ledger tip, `MsgAcquired` carries the interim ledger's slot. See the
 [gap entries](../../specs/gaps/miniprotocols_n2c.md).
 
@@ -1231,12 +1240,10 @@ probe's `GetGenesisConfig` answer is m7.8.13's, so the probe's server session (`
 it; `query tip`'s own connection (`GetChainPoint`, `GetChainBlockNo`, the HFC queries) already gets Haskell's
 bytes from the server.
 
-Two more checks fail today on the running listener and are held off:
-
-- `test_running_listener_query_tip` sends `query tip`'s connections to `run_n2c_server`; its pre-M7 LSQ body
-  fails on `MsgAcquire VolatileTip` `[8]` and closes the connection (m7.8.12, the server wiring);
-- `test_version_query_connection_closes_like_haskell`: the listener holds a version-query connection 20 s
-  (m7.8.1).
+Two checks that failed on the running listener have since passed: `query tip`'s connections through
+`run_n2c_server` (m7.8.12c, test 9 above), and `test_version_query_connection_closes_like_haskell`, the
+listener closing a version-query connection right after `MsgQueryReply` as the node does (M7.8.1d; it held the
+connection 20 s before).
 
 ### The differential (deferred to C3)
 

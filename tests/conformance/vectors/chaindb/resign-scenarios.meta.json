@@ -1,0 +1,45 @@
+{
+  "blocks": 182,
+  "chain": "block/devnet-resign-chain",
+  "control": {
+    "restart_tip": {
+      "same_tip": 156
+    }
+  },
+  "counts": {
+    "rs_first/rs_block_no": 6,
+    "rs_first/rs_issuer_other": 6,
+    "rs_first/rs_issuer_unregistered": 6,
+    "rs_first/rs_ocert_n1": 6,
+    "rs_first/rs_ocert_n2": 6,
+    "rs_first/rs_ocert_period": 6,
+    "rs_first/rs_ocert_unsigned": 6,
+    "rs_first/rs_prev_hash": 6,
+    "rs_first/rs_pv_major": 6,
+    "rs_first/rs_pv_minor": 6,
+    "rs_first/rs_slot": 6,
+    "rs_first/rs_slot_stale_vrf": 6,
+    "rs_first/rs_vrf_vk_other": 6,
+    "rs_second/rs_block_no": 6,
+    "rs_second/rs_issuer_other": 6,
+    "rs_second/rs_issuer_unregistered": 6,
+    "rs_second/rs_ocert_n1": 6,
+    "rs_second/rs_ocert_n2": 6,
+    "rs_second/rs_ocert_period": 6,
+    "rs_second/rs_ocert_unsigned": 6,
+    "rs_second/rs_prev_hash": 6,
+    "rs_second/rs_pv_major": 6,
+    "rs_second/rs_pv_minor": 6,
+    "rs_second/rs_slot": 6,
+    "rs_second/rs_slot_stale_vrf": 6,
+    "rs_second/rs_vrf_vk_other": 6
+  },
+  "k": 5,
+  "oracle": {
+    "image_id": "sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c",
+    "target": "cardano-node 11.2.4"
+  },
+  "scenarios": 156,
+  "scenarios_sha256": "b9cebf732132b7907e6d7387c1236221c90db5cd4ce259b3cf5512e39a2d5c81",
+  "steps": 468
+}

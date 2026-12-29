@@ -34,6 +34,7 @@ from __future__ import annotations
 import ast
 import functools
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -79,14 +80,29 @@ def _files(suffixes: tuple[str, ...]) -> list[Path]:
 
 
 @functools.cache
-def _py_trees() -> tuple[tuple[Path, ast.Module], ...]:
-    trees = []
+def _py_facts() -> tuple[tuple[Path, tuple[tuple[int, str], ...], frozenset[str]], ...]:
+    """Per Python file: the modules it imports and the classes it defines.
+
+    These are the only facts the tests read from a parse. Each tree is
+    reduced to them and dropped at once, so one AST is alive at a time.
+    Keeping every tree of the repo cached held about 0.7 GB per worker.
+    """
+    facts = []
     for p in _files((".py",)):
         try:
-            trees.append((p, ast.parse(p.read_text(encoding="utf-8"), str(p))))
+            tree = ast.parse(p.read_text(encoding="utf-8"), str(p))
         except SyntaxError, UnicodeDecodeError:  # not Python we import
             continue
-    return tuple(trees)
+        classes = frozenset(n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef))
+        facts.append((p, tuple(_imported_modules(p, tree)), classes))
+        del tree
+    return tuple(facts)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _drop_py_facts() -> Iterator[None]:
+    yield
+    _py_facts.cache_clear()
 
 
 def _module_name(path: Path) -> str | None:
@@ -141,8 +157,8 @@ def test_the_deleted_module_files_are_gone() -> None:
 def test_nothing_imports_a_deleted_module() -> None:
     hits = [
         f"{p.relative_to(ROOT)}:{line}: {mod}"
-        for p, tree in _py_trees()
-        for line, mod in _imported_modules(p, tree)
+        for p, imports, _ in _py_facts()
+        for line, mod in imports
         if any(mod == d or mod.startswith(d + ".") for d in DELETED_MODULES)
     ]
     assert not hits, "imports of deleted consensus modules:\n" + "\n".join(hits)
@@ -199,10 +215,9 @@ def test_header_validation_has_no_invented_checkpoints() -> None:
 def test_no_third_praos_state() -> None:
     homes = {
         str(p.relative_to(ROOT))
-        for p, tree in _py_trees()
+        for p, _, classes in _py_facts()
         if p.is_relative_to(ROOT / "packages") and "tests" not in p.relative_to(ROOT).parts
-        for n in ast.walk(tree)
-        if isinstance(n, ast.ClassDef) and n.name == "PraosState"
+        if "PraosState" in classes
     }
     assert homes <= PRAOS_STATE_HOMES, (
         f"PraosState defined outside its homes: {homes - PRAOS_STATE_HOMES}"

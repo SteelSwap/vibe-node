@@ -695,7 +695,6 @@ def startup(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[list[Any], _Recor
 
     calls: list[Any] = []
     monkeypatch.setattr(run_module, "run_node", calls.append)
-    monkeypatch.delenv("VIBE_MITHRIL_SNAPSHOT_PATH", raising=False)
     records = _Records()
     handler = logging.Handler()
     handler.emit = records.append  # type: ignore[method-assign]

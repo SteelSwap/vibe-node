@@ -99,8 +99,9 @@ cd vibe-node
 
 # Install; this also compiles libsodium and the mandatory _sodium extension
 # (the Praos VRF; Ed25519 is PyNaCl). Needs a C/C++ compiler, make and autotools,
-# and git (pycardano comes from a pinned fork commit; cbor2 installs from the
-# fork's release wheels).
+# git (pycardano comes from a pinned fork commit; cbor2 installs from the
+# fork's release wheels) and a Rust toolchain (cargo): pyblst, the BLS12-381
+# binding, builds from source from a pinned fork commit with blst 0.3.15.
 uv sync
 ./scripts/build-sodium.sh   # checks the extension loads (rebuilds if it does not)
 

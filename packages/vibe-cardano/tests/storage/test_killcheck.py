@@ -26,6 +26,13 @@ node logs; the checker reads that trace as the harness does. Then:
   the line) is joined to the next run through the copy's VolatileDB parent
   links, and passes;
 * an empty trace fails: nothing would have been checked;
+* (m7.2.6c) the copy opens as the node's restart after a kill: the
+  VolatileDB with ``ValidateAll`` (a flipped KES-signature byte truncates
+  the file at its block); a run joined through untraced blocks that are in
+  the ImmutableDB only is not left unlinked. m7.2.6c's preprod Byron case is
+  not here: since M7.6.9d the copy opens through ``openChainDB``, whose
+  LedgerDB replays the ImmutableDB, and the Byron ledger is m7.4.27
+  (VNODE-584), so a Byron chain opens in neither the node nor the checker yet;
 * the checker never writes to its input: a read-only tree, unchanged (names,
   sizes, modes, mtimes and SHA-256) after the check;
 * (slow) seeded SIGKILLs at random moments never lose an acknowledged block,
@@ -445,6 +452,56 @@ def test_untraced_block_joins_the_runs(killed_db: dict, tmp_path: Path) -> None:
     assert result["verdict"] == "pass", result["problems"]
     assert result["trace"]["resets"] >= 1 and result["trace"]["unlinked"] == 0
     assert result["trace"]["dropped"] == 0
+
+
+def test_parent_of_reads_the_immutable_db(killed_db: dict, tmp_path: Path) -> None:
+    """A run's first event follows blocks the trace never carried, and those
+    blocks are in the ImmutableDB only, as after a restart that copied them
+    there and garbage-collected their VolatileDB files (#218's 35 unlinked
+    restarts). The checker reads the parent links from the ImmutableDB copy
+    and joins the runs; the VolatileDB alone would leave them unlinked.
+    """
+    lines = killed_db["done_events"].read_text().splitlines(keepends=True)
+    trace = [i for i, ln in enumerate(lines) if "TraceAddBlockEvent." in ln]
+    dropped = trace[10:15]
+    gone = [h.hash for ev in read_events_from([lines[i] for i in dropped]) for h in ev.headers]
+    # The premise: the untraced blocks left the VolatileDB (k = 5, copied
+    # and collected long before the end of the chain).
+    volatile = b"".join(p.read_bytes() for p in (killed_db["done"] / "volatile").glob("*.dat"))
+    raws = {_hash(r): r for r in killed_db["chain"]}
+    assert not any(raws[h] in volatile for h in gone)
+    events = tmp_path / "events.log"
+    events.write_text("".join(ln for i, ln in enumerate(lines) if i not in dropped))
+    result = check_process_kill(killed_db["done"], events, CONFIG)
+    assert result["verdict"] == "pass", result["problems"]
+    assert result["trace"]["unlinked"] == 0 and result["trace"]["dropped"] == 0
+    assert result["parent_links"] == {"volatile": 0, "immutable": len(gone)}
+
+
+def test_volatile_db_opens_with_validate_all(killed_db: dict, tmp_path: Path) -> None:
+    """The copy's VolatileDB opens with ``ValidateAll``, as the node's restart
+    after a kill (``ensureValidateAll``, ChainDB/Impl/Args.hs:162-175): a
+    block whose KES signature no longer verifies truncates its file at the
+    block (``BlockCorruptedErr``, VolatileDB/Impl/Parser.hs:96-107), so it
+    and the blocks after it in that file are reported missing.
+    """
+    from .volatile_db.test_fixture import kes_signature_span
+
+    bad = tmp_path / "bad"
+    shutil.copytree(killed_db["done"], bad)
+    blocks = _newest_volatile_file(bad)
+    data = bytearray(blocks.read_bytes())
+    raw = next(r for r in reversed(killed_db["chain"]) if bytes(data).find(r) > 0)
+    offset = bytes(data).find(raw)
+    start, end = kes_signature_span(raw)
+    data[offset + (start + end) // 2] ^= 0x01
+    blocks.write_bytes(bytes(data))
+
+    result = check_process_kill(bad, killed_db["done_events"], CONFIG)
+    assert result["verdict"] == "fail"
+    (cut,) = result["volatile_truncations"]
+    assert cut["offset"] == offset and "BlockCorruptedErr" in cut["error"]
+    assert result["counts"]["missing"] >= 1
 
 
 def test_empty_trace_fails(killed_db: dict, tmp_path: Path) -> None:

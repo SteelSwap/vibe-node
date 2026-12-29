@@ -214,12 +214,21 @@ def cardano_chain_sel_config(k: int, epoch_length: int) -> Any:
 
 
 def _err_path(e: Any) -> tuple[str, ...]:
-    """The first three constructors of an ``ExtValidationError`` (through ``.error``)."""
+    """The first three constructors of an ``ExtValidationError`` (through ``.error``).
+
+    By Haskell's constructor names: a vibe class named otherwise (vibe's
+    ``HeaderEnvelopeFailure`` is the ``HeaderEnvelopeError`` constructor of
+    ``HeaderError``) is renamed as :func:`~vibe.tools.conformance.blockdiff.vibe_err_path`
+    renames it (M7.0.11c: the re-signed envelope mutations are the first
+    chain-selection scenarios whose invalid block fails the envelope).
+    """
     from vibe.cardano.consensus.hardfork.combinator.ledger import HardForkLedgerErrorFromEra
+    from vibe.tools.conformance.blockdiff import _VIBE_NAMES
 
     out: list[str] = []
     while e is not None and len(out) < 3:
-        out.append(type(e).__name__)
+        name = type(e).__name__
+        out.append(_VIBE_NAMES.get(name, name))
         if isinstance(e, HardForkLedgerErrorFromEra):
             out.append(e.era.name.lower())
             break

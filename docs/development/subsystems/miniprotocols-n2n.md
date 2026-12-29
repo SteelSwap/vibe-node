@@ -119,9 +119,13 @@ run without limits, as Haskell runs them with `runPeer`
 (ouroboros-consensus `Network/NodeToClient.hs:448-487`).
 
 The chain-sync server always treats its peer as untrusted (`IsNotTrustable`,
-NodeToNode.hs:875-880). The client takes `peer_trustable` from its caller. The
-topology plumbing that sets it is not wired yet, so every peer is untrusted for
-now. The tables are checked against the vendored Haskell sources line by line in
+NodeToNode.hs:875-880). The client takes its time limits from its caller
+(m7.7.8b): `chain_sync_client(..., time_limits=...)` is handed
+`chainSyncTimeouts peerTrustable` by the initiator app (NodeToNode.hs:840), where
+`chainSyncTimeouts` is the `mkApps` argument (NodeToNode.hs:785-787) and the
+node's is `timeLimitsChainSync llrnChainSyncIdleTimeout` (ouroboros-consensus
+`Ouroboros/Consensus/Node.hs:700`). The topology plumbing that sets
+`PeerTrustable` is not wired yet, so every peer is untrusted for now. The tables are checked against the vendored Haskell sources line by line in
 `packages/vibe-cardano/tests/network/test_n2n_driver_limits.py`, which also ports
 the five chain-sync time-limit properties of
 `Cardano.Network.Protocol.ChainSync.Codec.TimeLimits.Test`.
@@ -323,17 +327,55 @@ stateDiagram-v2
     RUNNING --> KILLED: failure or close
 ```
 
-SDUs a finished run did not read stay in the channel and start the next run at
-once, as Haskell's pushed-back bytes do. Tests:
-`packages/vibe-core/tests/multiplexer/test_on_demand_start.py`, including a
-port of `prop_mux_start` (`network-mux/test/Test/Mux.hs:1762-1810, 2040-2068`),
-and `packages/vibe-cardano/tests/node/test_responder_on_demand.py`. Still open:
-the initiators' `StartEagerly` (M7.7.3, VNODE-452), the mux-owned job pool, the
-end-of-run `UnexpectedIngress` check and push-back of the driver's trailing
-bytes; node-to-client responders still start at once (they run without time
-limits, so the start mode is not observable). Devnet verification is pending:
+Tests: `packages/vibe-core/tests/multiplexer/test_on_demand_start.py`,
+including a port of `prop_mux_start` (`network-mux/test/Test/Mux.hs:1762-1810,
+2040-2068`), and `packages/vibe-cardano/tests/node/test_responder_on_demand.py`.
+Still open: the initiators' `StartEagerly` (M7.7.3, VNODE-452). Devnet verification is pending:
 a 70-minute `n2n_both_ways.sh` run with two Haskell 11.2.4 nodes, with no
 `ExceededTimeLimit` and no redial on vibe's outbound connections.
+
+## Responder runs are jobs of the mux, with push-back (M7.7.4d, VNODE-460)
+
+Haskell's inbound governor runs a responder with `runResponder`
+(`InboundGovernor.hs:793-827`), which is `runMiniProtocol` on the connection's
+mux; the mux's monitor forks the run, `miniProtocolJob` (network-mux
+`Network/Mux.hs:321-396`), into the job pool the mux holds for its whole life
+(`withJobPool`, :280-290). The run returns `runPeerWithLimits`'s result and the
+bytes its driver read past the last message, `(a, Maybe trailing)`. Since
+M7.7.4d `launch_responder_bundle` does the same through
+`MiniProtocolChannel.run_mini_protocol`, and each N2N server returns
+`ProtocolRunner.trailing`:
+
+```mermaid
+sequenceDiagram
+    participant P as peer
+    participant D as demuxer
+    participant J as mux job (run_mini_protocol)
+    participant R as restart loop (_restarting)
+    P->>D: one SDU: 82 02 | 00
+    D->>J: queued; the on-demand start runs the job
+    J->>J: peer sharing reads MsgDone (82 02); trailing = 00
+    J->>D: clean end: StatusIdle, push 00 back to the ingress queue
+    J-->>R: completion: Right ()
+    R->>J: run_mini_protocol again (Right () restarts)
+    J->>J: starts at once on 00: DecoderFailure
+    J-->>D: MiniProtocolException: the mux fails, the connection closes
+```
+
+A run that throws fails the mux (`MiniProtocolException`, Mux.hs:614-621), so
+the connection ends even if nothing else watches the run; when the mux stops or
+fails, the runs still going are cancelled, oldest first and each waited for,
+before any channel closes (`closeJobPool`), and their completions answer
+`MuxShutdown`. A `StartEagerly` direction that ends with bytes left is
+`UnexpectedIngress` (Mux.hs:374-380); no N2N direction is registered
+`StartEagerly` yet (the initiators' start mode is M7.7.3). The N2C responders
+run the same way (`_n2c_responder`, M7.8.1's push-back row): they now start on
+demand, as their `StartOnDemand` registrations say
+(`cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:147-189`), and
+`81 03 ff ff` on local tx-submission closes the connection, as on a Haskell
+node. Tests:
+`packages/vibe-core/tests/multiplexer/test_mini_protocol_job.py` and
+`packages/vibe-cardano/tests/node/test_responder_push_back.py`.
 
 ## Keep-alive and peer sharing (M7.7.5a, VNODE-653; M7.7.5b)
 
@@ -442,9 +484,10 @@ flowchart LR
     E --> G["trailing bytes stay buffered:<br/>start of the next message"]
 ```
 
-Trailing bytes left when a run ends (`82 02 00`) are still dropped, where
-Haskell pushes them back to the mux ingress queue (`pushBackIngressQueue`,
-network-mux `Network/Mux.hs:392`); that is M7.7.4d. The live oracle for these
+Trailing bytes left when a run ends (`82 02 00`) are pushed back to the mux
+ingress queue since M7.7.4d (`pushBackIngressQueue`, network-mux
+`Network/Mux.hs:392`), so the restarted responder fails on `00`, as Haskell's
+does; see [responder runs are jobs of the mux](#responder-runs-are-jobs-of-the-mux-with-push-back-m774d-vnode-460). The live oracle for these
 inputs is the `--raw-request-hex` option of
 `infra/ledger-oracle/scripts/n2n_peer_sharing_capture.py`, checked by
 `tests/conformance/test_n2n_peer_sharing_devnet_vectors.py` once a devnet run
@@ -472,7 +515,7 @@ connection to a Haskell peer (findings NET-3, TXSUB-ACK).
 | vibe module | Haskell |
 |---|---|
 | `network/txsubmission/codec.py` | `Protocol.TxSubmission2.Type` and `.Codec`: states, state tokens, messages, `byteLimitsTxSubmission2`, `timeLimitsTxSubmission2`, `codecTxSubmission2` (`encodeTxSubmission2`, `decodeTxSubmission2`) and the prefix check |
-| `network/txsubmission/cardano_codec.py` | the hard-fork `GenTxId`/`GenTx` `encodeNodeToNode`/`decodeNodeToNode` at `CardanoNodeToNodeVersion2` (interim, until m7.1.13) |
+| `network/txsubmission/cardano_codec.py` | `cTxSubmission2Codec`: the hard-fork `GenTxId`/`GenTx` `encodeNodeToNode`/`decodeNodeToNode` at `CardanoNodeToNodeVersion2`, over `serialization/gentx.py` since M7.8.7d (the Byron `GenTx` envelope decoded here until M7.4.27) |
 | `network/txsubmission/inbound_v1.py` | `TxSubmission.Inbound.V1.txSubmissionInbound` under `txSubmissionServerPeerPipelined` |
 | `network/txsubmission/null_mempool.py` | an empty reader and a discarding writer, for tests of the inbound alone |
 | `network/txsubmission_protocol.py` | the stub loop the node still runs until M7.7.11b (announces no transactions) |
@@ -493,6 +536,20 @@ What the build changed:
   string. Every `GenTxId_*`/`GenTx_*` golden of the consensus suite
   decodes and re-encodes byte for byte, alone and inside the messages. Ids
   compare by hash only, ignoring the era, as `OneEraGenTxId` does.
+- **The production `GenTx` (M7.8.7d).** The values are `gentx.GenTx` and
+  `gentx.GenTxId`, the types the node's mempool holds: a Shelley-based
+  transaction is decoded in full by its era's ledger decoder at
+  `eraProtVerLow`. One that does not decode (a 63-byte signature, a
+  duplicate map key, trailing bytes in the CBOR-in-CBOR) fails
+  `MsgReplyTxs`'s decode, so the inbound ends in `DecoderFailure` and the
+  connection closes, as `runPeerWithLimits` and the mux do in Haskell. A
+  Byron `GenTx` is decoded as far as its `MempoolPayload` envelope (the
+  Byron ledger codecs are M7.4.27) and the mempool rejects it, as Haskell's
+  Conway mempool does (`HardForkApplyTxErrWrongEra`). The interim
+  `WireGenTx`/`WireGenTxId`, which read only the envelope and the body
+  hash, are deleted. `cardano_codec_tx_submission2()` and the mempool
+  reader/writer interface keep their names and shapes; only the element
+  types changed (see the [mempool page](mempool.md#the-hard-fork-gentx-in-the-mempool-and-n2n-txsubmission-m787d)).
 - **Inbound V1.** This is the 11.2.4 default (`TxSubmissionLogicV1`). After
   `MsgInit` the inbound waits `TxSubmissionInitDelay` (60 s, NET-19). It
   then runs `serverIdle`/`handleReply`/`acknowledgeTxIds`/`serverReqTxs`/
@@ -1523,6 +1580,16 @@ stateDiagram-v2
   seed, and every peer's chain-sync client starts its time-limit draws from
   that seed, so every peer draws the same sequence, as Haskell's
   `chainSyncRng` (`NodeToNode.hs:796`, `:835-837`).
+- **`chainSyncTimeouts` (m7.7.8b).** `mk_initiator_apps` takes
+  `chain_sync_timeouts`, a function from `PeerTrustable` to the chain-sync
+  time limits, as Haskell's `mkApps` takes `chainSyncTimeouts`
+  (`NodeToNode.hs:785-787`). `a_chain_sync_client` applies it to the
+  context's `eic_extra_flags` and hands the result to `chain_sync_client`
+  (`NodeToNode.hs:840`). Without one it is
+  `functools.partial(time_limits_chain_sync, 3373)`, the node's
+  `timeLimitsChainSync llrnChainSyncIdleTimeout` (`Node.hs:700`); tests pass
+  scaled limits there instead of monkeypatching the module, as Haskell's
+  ThreadNet passes `waitForever` limits (`Test/ThreadNet/Network.hs:1118-1119`).
 - **Forge gate 1's feed (Q5(b)).** `max_candidate_head_block_no` reads the
   largest head block number of the current chain-sync candidates, and
   `CandidatePeerTip` gives it in the gate's encoding (`0` for none). It is
@@ -1547,8 +1614,14 @@ Tests:
   the close alone, keep-alive's unregister kills a fetch client still
   registered, the mux's teardown follows, and keep-alive may be cancelled
   before its return is recorded, in Haskell too (`miniProtocolKilled`'s
-  `cancelGroup`, `Network/Mux.hs:547-575`); the test accepts that only
-  after the fetch client's end.
+  `cancelGroup`, `network-mux/src/Network/Mux.hs:547-579`); the test accepts that only
+  after the fetch client's end. `MsgDone` reaches the peer in every
+  branch: keep-alive's `send` has queued it before its `unregister` can
+  start the kill, and the kill leaves the muxer to drain the egress queue
+  (up to 2 s, `Mux.hs:547-556`). Once the runner returns, the harness waits
+  for the peer's side to read the close and end by itself, as a remote node
+  reads every byte ahead of the close; it used to cancel it, which lost an
+  already written `MsgDone` on a loaded CI runner (M7.7.12e).
 - `packages/vibe-cardano/tests/node/test_n2n_connection.py`: the runner's
   outcomes (contexts and channels, deactivate, close, an exception, the
   teardown's order (every app still running cancelled, oldest first,

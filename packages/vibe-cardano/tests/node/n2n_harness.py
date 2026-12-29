@@ -897,6 +897,10 @@ _SLICE = 0.05
 #: server's ``IG.idleTimeout`` (``lib/Ouroboros/Network/Diffusion.hs:762``).
 PROTOCOL_IDLE_TIMEOUT = 5.0
 
+#: How long ``Peer.overview`` waits, once the node's runner has returned, for the
+#: peer's side to read the close and end by itself (it takes milliseconds).
+PEER_END_WAIT = 5.0
+
 #: How a thread ended (the runner's record).
 Outcome = MiniProtocolOutcome
 
@@ -947,6 +951,7 @@ class Peer:
     ended: threading.Event = field(default_factory=threading.Event)
     connection: InitiatorConnection | None = None
     _ready: threading.Event = field(default_factory=threading.Event)
+    _peer_ended: threading.Event = field(default_factory=threading.Event)
     _loop: asyncio.AbstractEventLoop | None = None
     _served: _ServedState | None = None
     _mux: _CountingMux | None = None
@@ -1070,15 +1075,39 @@ class Peer:
 
         The runner (``InitiatorConnection``) runs the node's mux on its own
         thread and the three apps on theirs, and returns once the connection
-        has ended.
+        has ended. Then the overview waits, up to :data:`PEER_END_WAIT`, for
+        the peer's side to end by itself before its registry closes, which
+        cancels whatever of the peer still runs.
+
+        The peer stands for another node, and a remote node reads every SDU
+        that reached its end of the bearer before it reads the close: the
+        socket delivers the bytes ahead of the FIN, and the peer's
+        ``demuxer`` (``network-mux/src/Network/Mux/Ingress.hs:104-160``)
+        queues each SDU for its mini-protocol in the order read. The node's
+        runner closes the bearer last, so the peer's side ends by itself
+        once it has handled what the node wrote. Cancelling it at once,
+        as this overview did, could drop a message the node had written:
+        under CPU load the peer's thread got no turn between the node
+        writing keep-alive's ``MsgDone`` and the cancel, which then cut off
+        the keep-alive server before it handled ``MsgDone`` (CI,
+        ``test_close_at_once_tears_the_connection_down``, M7.7.12e).
+        Haskell's peer simulator has no such window: its servers talk to the
+        clients over ``createConnectedChannels`` (ouroboros-consensus
+        ``ouroboros-consensus-diffusion/test/consensus-test/Test/Consensus/PeerSimulator/Run.hs:207,
+        251``), without a mux or a bearer to close.
         """
         node_end, peer_end = _PipeEnd(), _PipeEnd()
         node_end.peer, peer_end.peer = peer_end, node_end
+
+        def peer_thread() -> None:
+            try:
+                self.peer_side(peer_end)
+            finally:
+                self._peer_ended.set()
+
         try:
             with with_registry() as reg:
-                reg.fork_linked_thread(
-                    f"PeerSimulator {self.pid}", lambda: self.peer_side(peer_end)
-                )
+                reg.fork_linked_thread(f"PeerSimulator {self.pid}", peer_thread)
                 while not self._ready.wait(_SLICE):
                     pass
                 self._mux = _CountingMux(node_end, is_initiator=True)
@@ -1091,6 +1120,10 @@ class Peer:
                     start_established=self.with_keep_alive,
                 )
                 self.connection.run()
+                # in slices, so that a throwTo (the node registry's cancel) lands
+                deadline = time.monotonic() + PEER_END_WAIT
+                while not self._peer_ended.wait(_SLICE) and time.monotonic() < deadline:
+                    pass
         finally:
             self.ended.set()
 
@@ -1124,6 +1157,7 @@ class Node:
         *,
         k: int = K,
         pipelining: DiffusionPipeliningSupport = DiffusionPipeliningSupport.DIFFUSION_PIPELINING_OFF,
+        chain_sync_timeouts: Any = None,
     ) -> None:
         self.registry = registry
         self.db = ChainDb(k)
@@ -1150,7 +1184,10 @@ class Node:
             header_matches_block=lambda h, b: hash_body(b.body) == h.body_hash,
             get_header=lambda b: b.header,
         )
-        self.apps = mk_initiator_apps(self.kernel, mk_codecs=test_codecs)
+        # ``chainSyncTimeouts`` of ``mkApps`` (NTN:785-787); ``None`` is the node's.
+        self.apps = mk_initiator_apps(
+            self.kernel, mk_codecs=test_codecs, chain_sync_timeouts=chain_sync_timeouts
+        )
         self.peers: dict[int, Peer] = {}
         registry.fork_linked_thread("ChainDB.addBlockRunner", self.db.add_block_runner)
         start_block_fetch_logic(

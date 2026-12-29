@@ -1,0 +1,26 @@
+module = "m7.8.13"
+vnode = "VNODE-556"
+pr = [278, 297, 320]
+state = "merged"
+closes = []
+summary = "The Shelley LocalStateQuery results, in three merged parts; N2C-06 stays open. Part a (PR #278) ported encodeShelleyResult/decodeShelleyResult (Shelley/Ledger/Query.hs:891-981) as a dispatcher over every constructor in Haskell's order, with the results the vendored goldens cover: GetLedgerTip, GetEpochNo, GetNonMyopicMemberRewards, GetCurrentPParams, GetGenesisConfig (the 15-field LegacyShelleyGenesis record at version 2), GetLedgerPeerSnapshot (LedgerPeers/Type.hs and RelayAccessPoint.hs), GetStakeDistribution2 and GetMaxMajorProtocolVersion. Part b (PR #297) ported the other 29 constructors, the five Conway governance ones of m7.8.6c included, each at Haskell's encoding (toEraCBOR at the era's eraProtVerLow, plain toCBOR for GetStakePools, Serialise for GetCBOR and DebugChainDepState, decodeTuple 2 below version 12), and ledger.api.query_json prints the 24 itGoldenToJSON ledger-api goldens. Part c (PR #320) answers the two QFTraverseTables queries, GetUTxOWhole and GetUTxOByAddress, with Haskell's range-read loop (answerShelleyTraversingQueries, Query.hs:1078-1139; answerBlockQueryHFTraverse and ejectHardForkTxOut, Cardano/QueryHF.hs:40-119), reading the forker in QueryBatchSize chunks on a worker thread of the run's registry and encoding the MsgResult in a second one, so neither O(UTxO) step runs on the shared serve loop (gap entry: LocalStateQuery answers the traversing queries on a worker thread). Verified offline against Haskell: all 70 Shelley-era Result_* goldens; every element of the 21 Conway ledger-api query goldens, the ChainDepState and LedgerState disk goldens of every era and the outputs of the six era tx goldens decode and re-encode byte for byte; the 24 JSON goldens print byte for byte; 22 frozen cardano-node 11.2.4 replies to cardano-cli 11.7.0.0 round-trip, and the query-utxo-whole and query-utxo-address sessions get the node's bytes through the server and over the listener's socket; the GetUTxOWhole answer on the Haskell-written devnet snapshot 1349_db-analyser has the ledger oracle's UTxO digest and size. Still open in this module (N2C-06): the era answers answerPureBlockQuery, answerShelleyLookupQueries (GetUTxOByTxIn) and answerBlockQueryHFLookup, which fail closed with UnsupportedQuery today (26 strict xfails in tests/conformance/divergences/n2c.toml owned by m7.8.13: the 25 cardano-cli session replays of test_lsq_session_through_vibe_server, N2C-16, plus the Shelley LedgerConfig golden, N2C-07, which has no N2C LedgerConfig codec; the Cardano LedgerConfig result also needs the Byron encoder and waits on M7.4.27); the data gaps behind two results (query-gov-state's pulsing snapshot DRepState is m7.1.0b's stub, pre-Babbage UTxO results with CBOR TxOuts wait for M7.1.15); and a live 11.2.4 capture of the results, the only check of real genesis delegates and domain or SRV relays. The live LocalStateQuery wiring is M7.6.9's. Structure only, with no Haskell bytes in the repo: GetRewardProvenance, GetRewardInfoPools, the compact TxOut tags 3 and 4 and the pre-Conway GetFuturePParams."
+
+[[evidence]]
+label = "part a: every Shelley-era Result_* golden and the Test.Consensus.Shelley.Examples values rebuilt from the Haskell sources, with the negative cases and Haskell's texts"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/n2c/test_shelley_query_result_codec.py"
+
+[[evidence]]
+label = "part a: every LedgerPeerSnapshot and relay branch of GetLedgerPeerSnapshot"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/peer_selection/test_ledger_peer_snapshot_codec.py"
+
+[[evidence]]
+label = "part b: the ledger-api query goldens, the disk goldens, the era tx goldens' outputs and the cardano-cli replies and GetCBOR payloads, byte for byte"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/n2c/test_shelley_ledger_query_results.py"
+
+[[evidence]]
+label = "part c: GetUTxOWhole and GetUTxOByAddress over a real V2 LedgerDB on the Haskell-written devnet snapshot, the worker and encoding threads, and cancellation before the forker closes"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/n2c/test_lsq_traversing_queries.py"
+
+[[evidence]]
+label = "part c: the cardano-cli 11.2.4 query-utxo-whole and query-utxo-address sessions, byte for byte through the server and the listener's socket"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_n2c_cli_vectors.py"

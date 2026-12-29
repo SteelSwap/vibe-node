@@ -17,9 +17,11 @@ bytes each). The answers are the committed capture,
 What happens after the reply is read off the Haskell connection handler
 (vendor/ouroboros-network/ouroboros-network/framework/lib/Ouroboros/Network/
 ConnectionHandler.hs:443-479): a refusal (``Left err``) ends the handler, so
-the socket closes; an agreed version starts the mux on the socket; a version
-query waits ``handshake_QUERY_SHUTDOWN_DELAY`` (20 s, Protocol/Handshake.hs:279-283)
-and then closes.
+the socket closes; an agreed version starts the mux on the socket; after a
+version query the handler sleeps ``handshake_QUERY_SHUTDOWN_DELAY`` (20 s,
+Protocol/Handshake.hs:279-283), but the connection manager ends the connection
+first (ConnectionManager/Core.hs:903-905) and the server closes the socket
+(Server.hs:241-248), so the socket closes right after the reply.
 
 After the handshake the mux runs the four node-to-client mini-protocols
 (5, 6, 7 and 9, ``nodeToClientProtocols``,
@@ -184,7 +186,7 @@ async def n2c_socket_mempool() -> AsyncIterator[str]:
     with with_registry() as reg:
         tip = Point(_SESSIONS_META["tip"]["slot"], b"\x5a" * 32)
         mempool, _ = nl.open_node_mempool(
-            reg, _DEVNET_PP, ledger=nl.InterimNodeLedger(nl.NodeMempoolLedgerState(tip))
+            reg, _DEVNET_PP, interim_ledger=nl.InterimNodeLedger(nl.NodeMempoolLedgerState(tip))
         )
         task = asyncio.create_task(run_n2c_server(path, MAGIC, None, mempool, shutdown))
         for _ in range(500):
@@ -275,25 +277,23 @@ async def test_agreed_version_keeps_the_connection(n2c_socket: str, label: str) 
         conn.close()
 
 
-async def test_query_holds_the_connection_then_closes(
-    n2c_socket: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """After ``MsgQueryReply`` the node waits ``handshake_QUERY_SHUTDOWN_DELAY``, then closes.
+async def test_query_reply_closes_the_connection(n2c_socket: str) -> None:
+    """After ``MsgQueryReply`` the socket closes at once, as the 11.2.4 node's does.
 
-    ConnectionHandler.hs:475-479 and Protocol/Handshake.hs:279-283 (20 s). The
-    delay is shortened here; :func:`test_query_shutdown_delay_is_haskells`
-    checks its value.
+    The handler writes ``HandshakeConnectionQuery`` and then sleeps
+    ``handshake_QUERY_SHUTDOWN_DELAY`` (ConnectionHandler.hs:475-479), but the
+    connection manager returns ``Disconnected`` for it
+    (ConnectionManager/Core.hs:903-905) and the server closes the socket
+    (Server.hs:241-248). The capture of the same proposal (row ``query``)
+    traced the connection gone 37 µs after ``Send.QueryReply``. The bound is
+    far below the 20 s delay, so a listener that held the connection fails.
     """
-    from vibe.cardano.network.handshake import server as srv
-
-    monkeypatch.setattr(srv, "HANDSHAKE_QUERY_SHUTDOWN_DELAY_S", 0.6)
     row = _BY_LABEL["query"]
     conn = await _connect(n2c_socket)
     try:
         await conn.send(0, bytes.fromhex(row["proposal_hex"]))
         assert (await conn.read_handshake(len(row["reply_hex"]) // 2)).hex() == row["reply_hex"]
-        assert not await conn.closes_within(0.2)
-        assert await conn.closes_within(2.0)
+        assert await conn.closes_within(2.0), "the listener held the version-query connection"
     finally:
         conn.close()
 
@@ -357,7 +357,12 @@ async def test_decoder_failure_in_one_protocol_closes_the_connection(
 async def test_exception_in_one_protocol_closes_the_connection(
     n2c_socket_mempool: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Any exception of one mini-protocol tears the connection down (Mux.hs:614-621)."""
+    """Any exception of one mini-protocol tears the connection down (Mux.hs:614-621).
+
+    The responders start on demand (``StartOnDemand``,
+    cardano-diffusion/lib/Cardano/Network/NodeToClient.hs:147-189): the run
+    begins when the client's first local tx-monitor bytes arrive.
+    """
     from vibe.cardano.network.node_to_client.local_tx_monitor import server as ltm_server
 
     started = asyncio.Event()
@@ -371,6 +376,9 @@ async def test_exception_in_one_protocol_closes_the_connection(
     monkeypatch.setattr(ltm_server, "local_tx_monitor_server_peer", failing_monitor)
     conn = await _handshake_v23(n2c_socket_mempool)
     try:
+        assert not await conn.closes_within(0.2)
+        assert not started.is_set()
+        await conn.send(LOCAL_TX_MONITOR, b"\x81\x01")  # MsgAcquire starts the run
         await asyncio.wait_for(started.wait(), 1.0)
         assert await conn.closes_within(1.0)
     finally:
@@ -405,6 +413,45 @@ async def test_responder_that_returns_is_restarted(n2c_socket_mempool: str) -> N
         assert not await conn.closes_within(0.3)
         await conn.send(6, b"\xff\xff")
         assert await conn.closes_within(1.0)
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(
+    ("protocol", "data"),
+    [(6, b"\x81\x03\xff\xff"), (LOCAL_TX_MONITOR, b"\x81\x00\xff")],
+    ids=["local-tx-submission", "local-tx-monitor"],
+)
+async def test_bytes_after_msg_done_are_pushed_back_to_the_next_run(
+    n2c_socket_mempool: str, protocol: int, data: bytes
+) -> None:
+    """Bytes in the ``MsgDone`` SDU start the restarted run, which fails on them (M7.8.1, N2C mux push-back).
+
+    The run returns ``runPeer``'s trailing bytes and its mux job pushes them
+    back to the ingress queue (``pushBackIngressQueue``, network-mux
+    Mux.hs:390-393); the inbound governor restarts the responder, the new run
+    reads ``ff`` first, and its ``DecoderFailure`` fails the mux (Mux.hs:614-621).
+    A Haskell node closes such a connection; before the push-back vibe dropped
+    the bytes and kept it open.
+    """
+    conn = await _handshake_v23(n2c_socket_mempool)
+    try:
+        await conn.send(protocol, data)
+        assert await conn.closes_within(5.0)
+    finally:
+        conn.close()
+
+
+async def test_message_after_msg_done_is_answered_by_the_next_run(n2c_socket_mempool: str) -> None:
+    """``MsgDone`` and ``MsgAcquire`` in one SDU: the restarted tx-monitor run answers ``MsgAcquired``."""
+    conn = await _handshake_v23(n2c_socket_mempool)
+    try:
+        await conn.send(LOCAL_TX_MONITOR, b"\x81\x00\x81\x01")
+        sdu = await conn.read_sdu(5.0)
+        assert sdu is not None
+        mode_proto, payload = sdu
+        assert mode_proto == _RESPONDER | LOCAL_TX_MONITOR
+        assert payload[:2] == b"\x82\x02"  # MsgAcquired slot (Codec.hs:87-88)
     finally:
         conn.close()
 

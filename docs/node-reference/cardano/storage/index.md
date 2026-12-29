@@ -318,12 +318,25 @@ from `Validation.hs`), byte for byte; opening it again must change nothing; and 
 lost blocks again must reproduce Haskell's original files byte for byte. Where Haskell would
 call its integrity check, the cases run with an oracle check that accepts exactly the
 fixture's blocks, and again with the fail-closed default. Opening run 00000-00001 (432 blocks) takes about
-20 ms with `VALIDATE_ALL_CHUNKS` and 9 ms with `VALIDATE_MOST_RECENT_CHUNK`. The same corpus
-is ready to run through db-analyser 11.2.4, which opens a broken copy with Haskell's own
-validation (`test_db_analyser_repairs_as_we_do`); it needs the oracle image and is skipped
-without it. db-analyser's integrity check is `const True`, not the node's
-(`Cardano/Tools/DBAnalyser/Run.hs:195-201`), so it keeps a block whose CRC does not match; the
-test opens our copy with the same accept-all check.
+20 ms with `VALIDATE_ALL_CHUNKS` and 9 ms with `VALIDATE_MOST_RECENT_CHUNK`. A sample of the
+same corpus (58 cases of run 00000-00001: every block family at the first, middle and last
+block of each chunk, every index family, the stray chunks, the untouched run) runs through
+db-analyser 11.2.4 under both policies (`test_db_analyser_repairs_as_we_do`, M7.2.2b); it needs
+the oracle image and is skipped without it. For each case it compares two things. The first is
+Haskell's open: db-analyser with no analysis flag runs `OnlyValidation`, which opens and repairs
+the copy and prints its tip without reading a block (`Parsers.hs:180`, `Analysis.hs:121`,
+`Run.hs:236-264`). The second is Haskell's stream: `--show-slot-block-no` streams every header
+from genesis, and the test records the rows and the failure, if any. Our open must give the same
+tip and files. Our stream must give the same rows and the same failure. Under
+`VALIDATE_MOST_RECENT_CHUNK` both sides open a database whose chunk 0 is cut, emptied or lost
+without touching chunk 0. The stream then fails there: an emptied chunk 0 fails on the first
+header with `FsReachedEOF` from `hGetExactlyAt` (`Iterator.hs:698`), and a deleted chunk 0 or
+index file fails with `FsResourceDoesNotExist`. All 116 case-policy pairs agree. Every case
+runs and every mismatch is reported at the end. db-analyser's integrity check is `const True`,
+not the node's (`Cardano/Tools/DBAnalyser/Run.hs:195-201`), so it keeps a block whose CRC does
+not match; the test opens our copy with the same accept-all check. A row shows the header's own
+hash (`headerHash hdr`, `Analysis.hs:326-329`), so a block with a changed byte in a chunk the open
+did not read shows its changed hash on both sides.
 
 The chunk assertions of `Chunks.Internal` (`assertSameChunk`, `assertWithinBounds`,
 `assertChunkCanContainEBB`) follow Haskell's `asserts` cabal flag: off by default, as in

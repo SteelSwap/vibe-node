@@ -76,8 +76,11 @@ class Wanton:
     ``send``: Haskell runs every mini-protocol as a job of the mux's JobPool
     and shuts the outstanding jobs down when the mux stops or fails
     (``withJobPool``, Mux.hs:280-290), so a ``send`` waiting in its ``retry``
-    never outlives the mux. vibe-node's callers own their mini-protocol
-    tasks, so the closed Wanton wakes its waiters and they raise.
+    never outlives the mux. A run of the mux's own job pool
+    (:meth:`~vibe.core.multiplexer.mux.MiniProtocolChannel.run_mini_protocol`,
+    since M7.7.4d) is cancelled before the channels close; for a caller that
+    still runs a mini-protocol in a task of its own, the closed Wanton wakes
+    its waiters and they raise.
     """
 
     __slots__ = ("_buf", "_off", "_space", "_closed")

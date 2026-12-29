@@ -114,8 +114,11 @@ async def launch_responder_bundle(
     chain-sync, block-fetch, tx-submission and peer sharing
     ``StartOnDemand``, keep-alive ``StartOnDemandAny`` (cardano-diffusion
     ``Cardano/Network/NodeToNode.hs:262-330``). Here every responder task
-    loops over :meth:`~vibe.core.multiplexer.MiniProtocolChannel.start`, the
-    run, and ``mark_idle`` after a clean return:
+    loops over
+    :meth:`~vibe.core.multiplexer.MiniProtocolChannel.run_mini_protocol`,
+    each run a job of the connection's mux (``miniProtocolJob`` in the mux's
+    ``withJobPool``, network-mux ``Network/Mux.hs:280-290, 321-396``), so
+    the mux owns the runs and cancels them when it stops or fails:
 
     * the run, and so its ``runPeerWithLimits`` time limits, begins only
       once the peer's first SDU for that protocol is queued (the mux
@@ -128,17 +131,21 @@ async def launch_responder_bundle(
       does inside the responder thread (ouroboros-consensus 88ae3dbc,
       ``Ouroboros/Consensus/Network/NodeToNode.hs:858-880``,
       ``bracketWithPrivateRegistry``), so an idle connection holds none;
-    * a run that returns cleanly (the peer sent ``MsgDone``) is started on
+    * a run that returns cleanly (the peer sent ``MsgDone``) has the bytes
+      its driver read past ``MsgDone`` pushed back to the channel's ingress
+      queue (``pushBackIngressQueue``, Mux.hs:390-393) and is started on
       demand again on the same channel (``Right ()``,
-      ``TrResponderRestarted``). An exception, a closed channel included,
-      propagates to :func:`run_miniprotocol`, which sets ``failed`` so the
-      connection is torn down, as Haskell's mux does on ``Left e``.
+      ``TrResponderRestarted``), so those bytes start the next run at once.
+      An exception fails the mux, which ends the connection, and reaches
+      :func:`run_miniprotocol` through the run's completion, which sets
+      ``failed`` too, as Haskell's mux does on ``Left e``.
 
     The channels must come from the connection's
     :class:`~vibe.core.multiplexer.Multiplexer`
     (:func:`~vibe.cardano.network.node_to_node.register_node_to_node_protocols`),
-    which gives them its shared on-demand state; a channel built on its own
-    starts only on its own data.
+    which gives them its shared on-demand state and job pool; a channel
+    built on its own starts only on its own data, and its runs fail only
+    their own completion.
 
     Args:
         channels: ``dict[int, MiniProtocolChannel]`` mapping protocol_id to channel.
@@ -194,20 +201,27 @@ async def launch_responder_bundle(
     async def _restarting(run_once: Any, name: str, num: int) -> None:
         """``runResponder`` and the restart loop of the inbound governor.
 
-        Each iteration waits for the mux's on-demand start of the channel of
-        mini-protocol ``num``
-        (``runMiniProtocolSTM``, Mux.hs:930-990), runs ``run_once()``, and
-        on a clean return marks the channel idle (Mux.hs:387) and starts it
-        again on demand (InboundGovernor.hs:466-470). An exception (a closed
-        channel, a protocol error) propagates to ``_safe``: Haskell's
-        ``Left e`` case, where the mux stops, so ``_safe`` fails the
-        connection.
+        Each iteration is one ``runResponder`` (InboundGovernor.hs:793-827):
+        ``runMiniProtocol`` on the responder direction of mini-protocol
+        ``num`` (:meth:`~vibe.core.multiplexer.MiniProtocolChannel.run_mini_protocol`),
+        whose job, in the mux's job pool, waits for the on-demand start,
+        runs ``run_once()`` and, on a clean return, marks the channel idle
+        and pushes the run's trailing bytes back to its ingress queue
+        (network-mux Mux.hs:366-393). ``run_once()`` returns those bytes,
+        ``runPeerWithLimits``'s ``Maybe bytes``. On ``Right ()`` the
+        responder is run again (InboundGovernor.hs:466-470), so bytes the
+        peer sent after ``MsgDone`` start the next run at once. An
+        exception (a closed channel, a protocol error) fails the mux and
+        reaches ``_safe`` through the completion: Haskell's ``Left e`` case,
+        so ``_safe`` fails the connection too.
         """
         channel = channels[num]
+
+        async def action(_channel: Any) -> tuple[None, bytes | None]:
+            return None, await run_once()
+
         while not stop_event.is_set():
-            await channel.start()
-            await run_once()
-            channel.mark_idle()
+            await channel.run_mini_protocol(action).wait()
             if stop_event.is_set():
                 return
             logger.debug("Responder %s: %s terminated cleanly, restarting", peer_info, name)

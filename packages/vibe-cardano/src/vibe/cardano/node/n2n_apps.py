@@ -35,6 +35,7 @@ contract paths); Haskell counterpart named above.
 from __future__ import annotations
 
 import asyncio
+import functools
 import random
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass
@@ -54,11 +55,15 @@ from vibe.cardano.network.chainsync_client import (
     chain_sync_client,
     default_chain_db_view,
 )
-from vibe.cardano.network.chainsync_protocol import DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT
+from vibe.cardano.network.chainsync_protocol import (
+    DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT,
+    time_limits_chain_sync,
+)
 from vibe.cardano.network.control_message import ControlMessageVar
 from vibe.cardano.network.keepalive_protocol import KEEP_ALIVE_INTERVAL, run_keep_alive_client
 from vibe.cardano.network.keepalive_registry import bracket_keep_alive_client
 from vibe.cardano.node.kernel_fetch import BlockFetchKernel
+from vibe.core.protocols.limits import ProtocolTimeLimitsWithRnd
 from vibe.core.resource_registry import asyncio_run
 from vibe.core.stm import TVar
 
@@ -153,7 +158,7 @@ class N2NInitiatorApps:
     chain_sync_tracer: Callable[[object], None]
     header_metrics_tracer: Callable[[Any, int, float], None]
     fetch_metrics_tracer: Callable[[Any, int, int, float], None]
-    chain_sync_idle_timeout: float | None
+    chain_sync_timeouts: Callable[[bool], ProtocolTimeLimitsWithRnd]
     keep_alive_interval: float
     chain_sync_seed: int
 
@@ -165,9 +170,10 @@ class N2NInitiatorApps:
         ``bracketSyncWithFetchClient`` is outside ``bracketChainSyncClient``,
         so that every candidate chain has a fetch client to fetch it with
         (NTN:813-818). The client runs under ``byteLimitsChainSync`` and
-        ``timeLimitsChainSync`` with the peer's ``PeerTrustable`` and
-        ``chainSyncRng``: every peer's client starts from the same generator,
-        split once from the apps' (the ``StMustReply`` draws, NTN:796, :835-837).
+        ``chainSyncTimeouts peerTrustable``, the apps' limits for the peer's
+        ``PeerTrustable`` (NTN:840), and ``chainSyncRng``: every peer's client
+        starts from the same generator, split once from the apps' (the
+        ``StMustReply`` draws, NTN:796, :837).
 
         Haskell: ``aChainSyncClient`` (NTN:799-856).
         """
@@ -196,8 +202,7 @@ class N2NInitiatorApps:
                     cfg,
                     dyn,
                     channel,
-                    peer_trustable=ctx.eic_extra_flags,
-                    idle_timeout=self.chain_sync_idle_timeout,
+                    time_limits=self.chain_sync_timeouts(ctx.eic_extra_flags),
                     rnd=rnd,
                 )
 
@@ -288,13 +293,20 @@ def mk_initiator_apps(
     chain_sync_tracer: Callable[[object], None] = _no_trace,
     header_metrics_tracer: Callable[[Any, int, float], None] = _no_trace,
     fetch_metrics_tracer: Callable[[Any, int, int, float], None] = _no_trace,
-    chain_sync_idle_timeout: float | None = DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT,
+    chain_sync_timeouts: Callable[[bool], ProtocolTimeLimitsWithRnd] | None = None,
     keep_alive_interval: float = KEEP_ALIVE_INTERVAL,
 ) -> N2NInitiatorApps:
-    """``mkApps kernel rng tracers mkCodecs ...``, the client half.
+    """``mkApps kernel rng tracers mkCodecs byteLimits chainSyncTimeouts ...``, the client half.
 
-    ``chain_sync_idle_timeout`` is the node's ``ChainSyncIdleTimeout``
-    (3373 s, ``Diffusion/Configuration.hs:80-81``); ``keep_alive_interval``
+    ``chain_sync_timeouts`` is ``chainSyncTimeouts`` (NTN:785-787): the
+    chain-sync time limits for a ``PeerTrustable`` (``True``: ``IsTrustable``).
+    The node passes ``timeLimitsChainSync llrnChainSyncIdleTimeout``
+    (ouroboros-consensus ``.../Ouroboros/Consensus/Node.hs:700``):
+    ``functools.partial(time_limits_chain_sync, idle)`` with the node's
+    ``ChainSyncIdleTimeout``; ``None`` is that with the default 3373 s
+    (``Diffusion/Configuration.hs:80-81``). Tests pass their own, as
+    Haskell's ThreadNet passes ``waitForever`` limits
+    (``Test/ThreadNet/Network.hs:1118-1119``). ``keep_alive_interval``
     is ``KeepAliveInterval 10`` (NTN:1107), a parameter for tests only. The
     tracers are ``chainSyncClientTracer`` (labelled with the peer),
     ``reportHeader`` and ``reportFetch`` of ``ReportPeerMetrics``.
@@ -311,7 +323,11 @@ def mk_initiator_apps(
         chain_sync_tracer=chain_sync_tracer,
         header_metrics_tracer=header_metrics_tracer,
         fetch_metrics_tracer=fetch_metrics_tracer,
-        chain_sync_idle_timeout=chain_sync_idle_timeout,
+        chain_sync_timeouts=(
+            chain_sync_timeouts
+            if chain_sync_timeouts is not None
+            else functools.partial(time_limits_chain_sync, DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT)
+        ),
         keep_alive_interval=keep_alive_interval,
         chain_sync_seed=gen.getrandbits(64),
     )

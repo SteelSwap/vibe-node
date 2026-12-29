@@ -34,19 +34,18 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from vibe.cardano.binary.decoding import Decoder
+from vibe.cardano.core_types import TxId
 from vibe.cardano.network.chainsync_client import ControlMessage
 from vibe.cardano.network.txsubmission import codec as ts
 from vibe.cardano.network.txsubmission import inbound_v1 as v1
 from vibe.cardano.network.txsubmission import outbound as ob
 from vibe.cardano.network.txsubmission import simple_mempool as sm
-from vibe.cardano.network.txsubmission.cardano_codec import (
-    WireGenTxId,
-    cardano_codec_tx_submission2,
-)
+from vibe.cardano.network.txsubmission.cardano_codec import cardano_codec_tx_submission2
 from vibe.cardano.network.txsubmission.null_mempool import (
     DiscardingMempoolWriter,
     EmptyMempoolReader,
 )
+from vibe.cardano.serialization.gentx import GenTxId
 from vibe.core.protocols.agency import PeerRole, ProtocolError
 from vibe.core.protocols.runner import ProtocolRunner
 from vibe.core.resource_registry import ResourceRegistry, with_registry
@@ -455,9 +454,9 @@ def test_ack_window_walkthrough() -> None:
 #: as four big-endian ``Word64``s, the era ignored
 #: (``OptimizedTxIdComparison.hs:56-63``). ``_B`` and ``_A`` share their first
 #: word and differ in the second; ``_C`` is a Byron id with the largest hash.
-_A = WireGenTxId(6, bytes(7) + b"\x02" + b"\xff" * 24)  # Conway
-_B = WireGenTxId(5, bytes(7) + b"\x02" + bytes(23) + b"\x01")  # Babbage
-_C = WireGenTxId(0, b"\xff" * 32, byron_tag=0)  # Byron, ByronTxId
+_A = GenTxId(6, TxId(bytes(7) + b"\x02" + b"\xff" * 24))  # Conway
+_B = GenTxId(5, TxId(bytes(7) + b"\x02" + bytes(23) + b"\x01"))  # Babbage
+_C = GenTxId(0, TxId(b"\xff" * 32), byron_tag=0)  # Byron, ByronTxId
 
 
 def _wire_txid(era: int, raw_hash: bytes, byron_tag: int | None = None) -> bytes:
@@ -472,7 +471,7 @@ def _wire_txid(era: int, raw_hash: bytes, byron_tag: int | None = None) -> bytes
 
 @pytest.mark.parametrize("arrival", list(itertools.permutations((_A, _B, _C))))
 def test_txs_are_requested_in_gentxid_order_not_arrival_order(
-    arrival: tuple[WireGenTxId, ...],
+    arrival: tuple[GenTxId, ...],
 ) -> None:
     """``serverReqTxs``: ``Map.splitAt maxTxToRequest (availableTxids st)``
     (V1.hs:407-418), and the request carries ``Map.keys`` (TxSubmission2/
@@ -504,8 +503,8 @@ def test_txs_are_requested_in_gentxid_order_not_arrival_order(
         return sent
 
     sent = asyncio.run(run())
-    first = _wire_txid(5, _B.raw_hash) + _wire_txid(6, _A.raw_hash)
-    second = _wire_txid(0, _C.raw_hash, byron_tag=0)
+    first = _wire_txid(5, bytes(_B.tx_id)) + _wire_txid(6, bytes(_A.tx_id))
+    second = _wire_txid(0, bytes(_C.tx_id), byron_tag=0)
     assert sent[0] == b"\x82\x02\x9f" + first + b"\xff"
     assert sent[2] == b"\x82\x02\x9f" + second + b"\xff"
     # The pipelined txid requests in between and after (V1.hs:426-448).
