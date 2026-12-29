@@ -22,24 +22,19 @@ The payloads, all eight eras ``EraNodeToClientEnabled`` at V19:
   (Shelley/Node/Serialisation.hs:391-396) or ``decodeByronGenTxId``
   (Byron/Node/Serialisation.hs:181-183). These are the instances the N2N
   codec uses at ``CardanoNodeToNodeVersion2`` (Serialisation.hs:228-233,
-  Byron :148-150), the same bytes, so the defaults are m7.7.x's
-  :func:`~vibe.cardano.network.txsubmission.cardano_codec.decode_wire_gentxid` /
-  ``encode_wire_gentxid``. A txid that does not decode is a codec failure:
-  the run ends with no ``MsgReplyHasTx``.
+  Byron :148-150), the same bytes, so the defaults are
+  :func:`~vibe.cardano.serialization.gentx.decode_gentxid` /
+  ``encode_gentxid`` (Byron's ``[tag, hash]`` included). A txid that does not
+  decode is a codec failure: the run ends with no ``MsgReplyHasTx``.
 * ``GenTx`` (``MsgReplyNextTx``): SerialiseNodeToClient.hs:362-367; Shelley's
-  ``toCBOR`` is ``wrapCBORinCBOR`` (Serialisation.hs:384-389), Byron's
-  ``encodeByronGenTx`` (Byron Serialisation.hs:177-179); the defaults are
-  :func:`~vibe.cardano.network.txsubmission.cardano_codec.encode_wire_gentx` /
-  ``decode_wire_gentx``.
+  ``toCBOR`` is ``wrapCBORinCBOR`` of the era's re-encoding
+  (Serialisation.hs:384-389), Byron's ``encodeByronGenTx`` (Byron
+  Serialisation.hs:177-179); the defaults are
+  :func:`~vibe.cardano.serialization.gentx.encode_gentx` /
+  ``decode_gentx``, the codecs of the ``GenTx`` the node's mempool holds
+  (:mod:`vibe.cardano.mempool.node_ledger`, m7.8.7d).
 * ``SlotNo`` (``MsgAcquired``): SerialiseNodeToClient.hs:376-381,
   :func:`~vibe.cardano.consensus.hardfork.combinator.serialise_node_to_client.encode_slot_no`.
-
-**Interim payload type.** The defaults are the ``WireGenTx`` codecs because
-the node's mempool holds ``WireGenTx`` values
-(:mod:`vibe.cardano.mempool.node_ledger`), and the server encodes what the
-mempool holds. When plan module 1.13 (gentx-codecs) swaps the mempool's tx
-type to :mod:`vibe.cardano.serialization.gentx`, these defaults move with it
-(the LocalTxSubmission codec already defaults to the ``gentx`` stubs).
 """
 
 from __future__ import annotations
@@ -60,11 +55,11 @@ from vibe.cardano.network.node_to_client.local_tx_monitor.codec import (
     cardano_codec_local_tx_monitor,
 )
 from vibe.cardano.network.node_to_client.version import NodeToClientVersion
-from vibe.cardano.network.txsubmission.cardano_codec import (
-    decode_wire_gentx,
-    decode_wire_gentxid,
-    encode_wire_gentx,
-    encode_wire_gentxid,
+from vibe.cardano.serialization.gentx import (
+    decode_gentx,
+    decode_gentxid,
+    encode_gentx,
+    encode_gentxid,
 )
 
 # Haskell: Ouroboros.Consensus.Network.NodeToClient (defaultCodecs)
@@ -76,17 +71,17 @@ def default_codec_local_tx_monitor(
     version: HardForkNodeToClientVersion,
     network_version: NodeToClientVersion = NodeToClientVersion.NodeToClientV_23,
     *,
-    encode_txid: Callable[[Any], bytes] = encode_wire_gentxid,
-    decode_txid: Callable[[Decoder], Any] = decode_wire_gentxid,
-    encode_tx: Callable[[Any], bytes] = encode_wire_gentx,
-    decode_tx: Callable[[Decoder], Any] = decode_wire_gentx,
+    encode_txid: Callable[[Any], bytes] = encode_gentxid,
+    decode_txid: Callable[[Decoder], Any] = decode_gentxid,
+    encode_tx: Callable[[Any], bytes] = encode_gentx,
+    decode_tx: Callable[[Decoder], Any] = decode_gentx,
 ) -> LocalTxMonitorCodec[Any, Any, int]:
     """``cTxMonitorCodec = codecLocalTxMonitor networkVersion enc dec enc dec enc dec`` (NodeToClient.hs:224-233).
 
     ``version`` is the block's node-to-client version
     (:data:`~vibe.cardano.consensus.hardfork.cardano.node_to_client_versions.CARDANO_NODE_TO_CLIENT_VERSION_19`);
     ``network_version`` the negotiated one, which the Cardano wrapper ignores.
-    The ``WireGenTx`` payload codecs do not depend on ``version``: at V19
+    The ``GenTx`` payload codecs do not depend on ``version``: at V19
     every era is enabled, so ``dispatchEncoder``/``dispatchDecoder`` are
     ``encodeNS``/``decodeNS`` (module docstring).
     """

@@ -184,7 +184,7 @@ async def n2c_socket_mempool() -> AsyncIterator[str]:
     with with_registry() as reg:
         tip = Point(_SESSIONS_META["tip"]["slot"], b"\x5a" * 32)
         mempool, _ = nl.open_node_mempool(
-            reg, _DEVNET_PP, ledger=nl.InterimNodeLedger(nl.NodeMempoolLedgerState(tip))
+            reg, _DEVNET_PP, interim_ledger=nl.InterimNodeLedger(nl.NodeMempoolLedgerState(tip))
         )
         task = asyncio.create_task(run_n2c_server(path, MAGIC, None, mempool, shutdown))
         for _ in range(500):

@@ -28,14 +28,13 @@ For the generator's summaries there is no ledger state: the tests stand in
 
 from __future__ import annotations
 
-import json
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 import pytest
+from consensus.hfc_history_vectors import CASES, DEVNET_ROWS, devnet
 
-from vibe.cardano.binary.decoder import VersionedDecoder, enforce_size
 from vibe.cardano.consensus.block.real_point import RealPoint
 from vibe.cardano.consensus.blockchain_time import (
     CURRENT_SLOT_UNKNOWN,
@@ -46,16 +45,8 @@ from vibe.cardano.consensus.blockchain_time import (
     get_current_slot_,
     hard_fork_blockchain_time,
 )
-from vibe.cardano.consensus.hardfork.cardano.node import cardano_ledger_config
-from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
-    read_cardano_protocol_params,
-)
 from vibe.cardano.consensus.hardfork.combinator import ledger as hfc_ledger
-from vibe.cardano.consensus.hardfork.combinator import serialise_disk as sd
-from vibe.cardano.consensus.hardfork.combinator.state import (
-    HardForkLedgerState,
-    epoch_info_ledger,
-)
+from vibe.cardano.consensus.hardfork.combinator.state import epoch_info_ledger
 from vibe.cardano.consensus.hardfork.history import (
     PastHorizonException,
     RunWithCachedSummary,
@@ -67,28 +58,35 @@ from vibe.cardano.consensus.hardfork.history import (
     wallclock_to_slot,
 )
 from vibe.cardano.consensus.hardfork.history import summary as sm
-from vibe.cardano.consensus.hardfork.history.qry import decode_interpreter
 from vibe.cardano.consensus.in_future_check import (
     DEFAULT_CLOCK_SKEW,
     FarFutureHeaderException,
     real_header_in_future_check,
 )
-from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.testing.fakes.clock import FakeClock
 from vibe.core.resource_registry import with_registry
-from vibe.tools.oracle.hfc_summary_vectors import OUT, VECTORS, case_config
+from vibe.tools.testing.lazy_jsonl import RowRef
 
 pytestmark = [pytest.mark.conformance, pytest.mark.golden]
 
-HISTORY = Path(__file__).resolve().parents[1] / "vectors" / "consensus" / "hfc-history"
 PS = 10**12
 BACKOFF = BackoffDelay(Fraction(60))
 HASH = bytes(32)
 
-CASES = [json.loads(line) for line in (HISTORY / "summary.jsonl").read_text().splitlines()]
-DEVNET_ROWS = [
-    r for r in (json.loads(line) for line in OUT.read_text().splitlines()) if r["accepted"]
-]
+# CASES and DEVNET_ROWS (hfc_history_vectors) are RowRefs: the ``case`` and ``row``
+# fixtures give each parametrized test a fresh parse of its own line.
+
+
+@pytest.fixture
+def case(request: pytest.FixtureRequest) -> dict[str, Any]:
+    ref: RowRef = request.param
+    return ref.load()
+
+
+@pytest.fixture
+def row(request: pytest.FixtureRequest) -> dict[str, Any]:
+    ref: RowRef = request.param
+    return ref.load()
 
 
 def _ps(n: int) -> Fraction:
@@ -105,8 +103,9 @@ async def _backoff() -> BackoffDelay:
 
 def test_case_counts() -> None:
     assert len(CASES) == 300
-    assert sum(len(c["times"]) for c in CASES) == 13317
-    assert sum(len(c["slots"]) for c in CASES) == 11872
+    cases = [c.load() for c in CASES]
+    assert sum(len(c["times"]) for c in cases) == 13317
+    assert sum(len(c["slots"]) for c in cases) == 11872
     assert len(DEVNET_ROWS) == 6
 
 
@@ -137,7 +136,7 @@ async def _check_times(run: RunWithCachedSummary, times: list[list[Any]]) -> int
     return unknown
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda c: f"seed{c['seed']}")
+@pytest.mark.parametrize("case", CASES, ids=lambda c: f"seed{c['seed']}", indirect=True)
 async def test_current_slot_is_haskells_wallclock_to_slot(case: dict[str, Any]) -> None:
     summary = _summary(case)
     run = run_with_cached_summary(lambda: summary)
@@ -145,10 +144,10 @@ async def test_current_slot_is_haskells_wallclock_to_slot(case: dict[str, Any]) 
     assert unknown == sum(1 for _, a in case["times"] if a is None)
 
 
-SHORTENED = [c for c in CASES if c["n_eras"] > 1 and len(_summary(c).eras) > 1]
+SHORTENED = [c for c in CASES if c["n_eras"] > 1 and len(_summary(c.load()).eras) > 1]
 
 
-@pytest.mark.parametrize("case", SHORTENED[:40], ids=lambda c: f"seed{c['seed']}")
+@pytest.mark.parametrize("case", SHORTENED[:40], ids=lambda c: f"seed{c['seed']}", indirect=True)
 async def test_cached_summary_refreshes_on_past_horizon(case: dict[str, Any]) -> None:
     """A stale one-era cache answers like Haskell after ``cachedRunQuery`` refreshes it."""
     full = _summary(case)
@@ -167,7 +166,7 @@ async def test_cached_summary_refreshes_on_past_horizon(case: dict[str, Any]) ->
     assert (len(calls) > 0) == (len(beyond_first) > 0)
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda c: f"seed{c['seed']}")
+@pytest.mark.parametrize("case", CASES, ids=lambda c: f"seed{c['seed']}", indirect=True)
 async def test_in_future_judgement_uses_haskells_slot_onset(
     case: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -209,22 +208,8 @@ async def test_in_future_judgement_uses_haskells_slot_onset(
 # ---------------------------------------------------------------------------
 
 
-def _decode_state(data: bytes) -> HardForkLedgerState:
-    """The ledger part of a V2 snapshot ``state`` file (Snapshots.hs:401-414, 467)."""
-    d = VersionedDecoder(data, 2)
-    enforce_size(d, "snapshot", 2)
-    d.decode_word8()
-    d.decode_list_len()
-    return sd.decode_disk_ledger_state_from(d)
-
-
-def _devnet(row: dict[str, Any], tmp_path: Path) -> tuple[Any, HardForkLedgerState, Summary]:
-    config = case_config(row, tmp_path)
-    npc = build_node_configuration(["run", "--config", str(config)]).protocol_config
-    cfg = cardano_ledger_config(read_cardano_protocol_params(npc))
-    st = _decode_state((VECTORS / row["snapshot"] / "state").read_bytes())
-    haskell = decode_interpreter(bytes.fromhex(row["interpreter_cbor"]), 8).summary
-    return cfg, st, haskell
+# The ledger snapshot decoding and the devnet case setup (``devnet``) are in
+# hfc_history_vectors, shared with test_chainsync_slot_time_vectors.
 
 
 def _instants(haskell: Summary) -> list[Fraction]:
@@ -244,12 +229,12 @@ def _instants(haskell: Summary) -> list[Fraction]:
     return sorted(out)
 
 
-@pytest.mark.parametrize("row", DEVNET_ROWS, ids=lambda r: r["name"])
+@pytest.mark.parametrize("row", DEVNET_ROWS, ids=lambda r: r["name"], indirect=True)
 async def test_blockchain_time_from_devnet_ledger_state(
     row: dict[str, Any], tmp_path: Path
 ) -> None:
     """``hardForkBlockchainTime`` over vibe's decoded state agrees with Haskell's summary."""
-    cfg, st, haskell = _devnet(row, tmp_path)
+    cfg, st, haskell = devnet(row, tmp_path)
     haskell_epochs = summary_to_epoch_info(haskell)
     unknown = 0
     for t in _instants(haskell):
@@ -285,10 +270,10 @@ async def test_blockchain_time_from_devnet_ledger_state(
     assert unknown >= 2  # at least the two instants after the horizon
 
 
-@pytest.mark.parametrize("row", DEVNET_ROWS, ids=lambda r: r["name"])
+@pytest.mark.parametrize("row", DEVNET_ROWS, ids=lambda r: r["name"], indirect=True)
 def test_in_future_onset_from_devnet_ledger_state(row: dict[str, Any], tmp_path: Path) -> None:
     """``judgeHeaderArrival`` over vibe's decoded state gives the onset of Haskell's summary."""
-    cfg, st, haskell = _devnet(row, tmp_path)
+    cfg, st, haskell = devnet(row, tmp_path)
     check = real_header_in_future_check(DEFAULT_CLOCK_SKEW, FakeClock())
     end = haskell.eras[-1].era_end
     assert end is not None

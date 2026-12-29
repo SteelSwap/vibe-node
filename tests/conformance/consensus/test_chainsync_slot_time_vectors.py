@@ -19,13 +19,13 @@ the horizon (Haskell then waits, M7.7.13's; here the client ends).
 
 from __future__ import annotations
 
-import json
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from consensus.hfc_history_vectors import CASES, DEVNET_ROWS, devnet
 
 from vibe.cardano.consensus.blockchain_time import RelativeTime
 from vibe.cardano.consensus.hardfork.combinator import ledger as hfc_ledger
@@ -45,30 +45,28 @@ from vibe.cardano.network.chainsync_slot_time import (
     SlotTimeHeaderChecks,
     cardano_slot_time_header_checks,
 )
+from vibe.tools.testing.lazy_jsonl import RowRef
 
 pytestmark = [pytest.mark.conformance, pytest.mark.golden]
 
-HISTORY = Path(__file__).resolve().parents[1] / "vectors" / "consensus" / "hfc-history"
 PS = 10**12
 INTERSECTION = Point(slot=7, hash=b"\x07" * 32)
-CASES = [json.loads(line) for line in (HISTORY / "summary.jsonl").read_text().splitlines()]
+
+# CASES and DEVNET_ROWS (hfc_history_vectors, shared with the 3.17a module) are
+# RowRefs: the ``case`` and ``row`` fixtures give each parametrized test a fresh parse
+# of its own line.
 
 
-def _load_time_vectors() -> Any:
-    """The 3.17a test module (its devnet loader), by path: conformance tests are not a package."""
-    import importlib.util
-    import sys
-
-    path = Path(__file__).with_name("test_hard_fork_time_vectors.py")
-    spec = importlib.util.spec_from_file_location("vibe_tests_hard_fork_time_vectors", path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+@pytest.fixture
+def case(request: pytest.FixtureRequest) -> dict[str, Any]:
+    ref: RowRef = request.param
+    return ref.load()
 
 
-V = _load_time_vectors()
+@pytest.fixture
+def row(request: pytest.FixtureRequest) -> dict[str, Any]:
+    ref: RowRef = request.param
+    return ref.load()
 
 
 def _hdr(slot: int) -> Any:
@@ -100,11 +98,11 @@ async def _slot_time(checks: SlotTimeHeaderChecks, slot: int) -> Any:
 
 def test_vector_counts() -> None:
     assert len(CASES) == 300
-    assert sum(len(c["slots"]) for c in CASES) == 11872
-    assert len(V.DEVNET_ROWS) == 6
+    assert sum(len(c.load()["slots"]) for c in CASES) == 11872
+    assert len(DEVNET_ROWS) == 6
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda c: f"seed{c['seed']}")
+@pytest.mark.parametrize("case", CASES, ids=lambda c: f"seed{c['seed']}", indirect=True)
 async def test_slot_time_is_haskells_slot_to_wallclock(
     case: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -135,10 +133,10 @@ async def test_slot_time_is_haskells_slot_to_wallclock(
     assert past == sum(1 for r in case["slots"] if r[3] is None)
 
 
-@pytest.mark.parametrize("row", V.DEVNET_ROWS, ids=lambda r: r["name"])
+@pytest.mark.parametrize("row", DEVNET_ROWS, ids=lambda r: r["name"], indirect=True)
 async def test_slot_time_from_devnet_ledger_state(row: dict[str, Any], tmp_path: Path) -> None:
     """The Cardano checks over vibe's decoded devnet state give the onsets of Haskell's summary."""
-    cfg, st, haskell = V._devnet(row, tmp_path)
+    cfg, st, haskell = devnet(row, tmp_path)
     checks = cardano_slot_time_header_checks(lambda _p: SimpleNamespace(ledger_state=st), cfg)
     end = haskell.eras[-1].era_end
     assert end is not None

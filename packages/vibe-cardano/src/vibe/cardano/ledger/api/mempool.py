@@ -18,7 +18,9 @@ mirrors the Shelley API module the node actually uses.
 Only the Conway era is in scope (earlier eras are DEFER-LOW). The rule behind it is
 Conway's MEMPOOL (:mod:`vibe.cardano.ledger.eras.conway.rules.mempool`) over LEDGER
 (:mod:`vibe.cardano.ledger.eras.conway.rules.ledger`), m7.4.21. Nothing on the live path
-calls this module before checkpoint C2 (M7.8.9 wires it into the mempool).
+calls this module before checkpoint C2. The consensus mempool instance
+(:class:`vibe.cardano.consensus.shelley.mempool.ConwayLedgerSupportsMempool`, M7.8.9b)
+calls it as ``applyShelleyTx`` and ``reapplyShelleyTx`` do; the node wiring is M7.8.9d.
 """
 
 from __future__ import annotations
@@ -42,12 +44,14 @@ __all__ = [
     "ValidatedTx",
     "apply_tx",
     "apply_tx_with_full_validation",
+    "extract_validated_tx",
     "internal_apply_tx_with_validation",
     "internal_reapply_validated_tx",
     "mk_mempool_env",
     "mk_mempool_state",
     "reapply_tx",
     "reapply_validated_tx",
+    "typed_gov_state",
 ]
 
 
@@ -146,6 +150,14 @@ class ValidatedTx:
     slot_no: int
 
 
+def extract_validated_tx(vtx: ValidatedTx) -> Any:
+    """``extractValidatedTx validatedTx = getValidatedTxStAnnTx validatedTx ^. txStAnnTxG``
+    (Mempool.hs:106-107): the transaction inside the ``StAnnTx`` (for Conway the
+    ``ConwayTx`` as validated, its is-valid flag as the mempool set it).
+    """
+    return vtx.st_ann_tx.tx
+
+
 @dataclass(frozen=True, slots=True)
 class Validated:
     """``newtype Validated tx`` (deprecated in Haskell; Mempool.hs:111-115)."""
@@ -153,16 +165,29 @@ class Validated:
     tx: Any
 
 
-def _typed_gov_state(gov: Any) -> Any:
+def typed_gov_state(gov: Any) -> Any:
     """The gov state as a ``ConwayGovState``: LEDGER reads its proposals, committee and
     constitution, so a state decoded from bytes, which holds it undecoded
     (``UndecodedGovState``) or with its pulser in the state store
     (``StoredPulserGovState``), gives its typed view (``typed_conway_gov_state``,
-    M7.4.3; ``DecCBOR (ConwayGovState era)``).
+    M7.4.3; ``DecCBOR (ConwayGovState era)``,
+    vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:341-356,
+    at Conway's ``eraProtVerLow``).
+
+    Each call builds the view again; the consensus mempool instance
+    (:mod:`vibe.cardano.consensus.shelley.mempool`, m7.8.9b) builds it once per ticked
+    ledger state, not once per transaction.
+
+    Raises:
+        TypeError: anything that is not a Conway gov state.
     """
     from vibe.cardano.ledger.eras.conway.governance.state import typed_conway_gov_state
 
     return typed_conway_gov_state(gov)
+
+
+#: The name 4.21 gave it; kept for its callers.
+_typed_gov_state = typed_gov_state
 
 
 def mk_mempool_env(nes: Any, slot: int) -> LedgerEnv:
@@ -185,13 +210,13 @@ def mk_mempool_env(nes: Any, slot: int) -> LedgerEnv:
 
 def mk_mempool_state(nes: Any) -> Any:
     """``mkMempoolState``: ``esLState (nesEs nes)`` (Mempool.hs:384-385), with its gov
-    state typed (:func:`_typed_gov_state`): the same value, decoded.
+    state typed (:func:`typed_gov_state`): the same value, decoded.
     """
     import dataclasses
 
     ls = nes.nes_es.es_l_state
     us = ls.ls_utxo_state
-    gov = _typed_gov_state(us.utxos_gov_state)
+    gov = typed_gov_state(us.utxos_gov_state)
     if gov is us.utxos_gov_state:
         return ls
     return dataclasses.replace(ls, ls_utxo_state=dataclasses.replace(us, utxos_gov_state=gov))

@@ -4965,8 +4965,9 @@ re-application) skips them. Each failure is lifted with `shelleyTo`/`alonzoTo`/
 `babbageToConwayUtxowPredFailure` (Utxow.hs:289-327); the MIR failure has no Conway
 constructor and raises, as Haskell's `error "Impossible"` does. The UTXO sub-rule is
 Conway's UTXO (`utxo_rule()`, `trans @(EraRule "UTXO" era)` at Babbage/Rules/Utxow.hs:406),
-found when called. Nothing on the live path calls the rule yet; the live mempool still
-fails closed until M7.8.9.
+found when called. Nothing on the live path calls the rule yet; the node's mempool still
+fails closed until the C2 swap (M7.6.9), and the
+library mempool of M7.8.9d refuses a Plutus transaction per tx (`MempoolFailClosed`).
 
 Evidence (`packages/vibe-cardano/tests/ledger/eras/conway/test_conway_utxow.py`). UTXOW
 runs as LEDGER runs it (Conway/Rules/Ledger.hs:439-451): `UtxoEnv slot pp certState` with
