@@ -255,11 +255,14 @@ def test_an_invalid_block_kills_only_the_thread_that_fetched_it() -> None:
     )
     iface = kernel.block_fetch_interface
     stop = threading.Event()
+    added_good = threading.Event()
 
     def client(blk: HardForkBlock) -> str:
         async def run() -> str:
             add = atomically(iface.mk_add_fetched_block)
             await add(block_point(blk), blk)
+            if blk is good:
+                added_good.set()
             for _ in range(200):
                 if stop.is_set():
                     return "done"
@@ -273,6 +276,8 @@ def test_an_invalid_block_kills_only_the_thread_that_fetched_it() -> None:
         b = reg.fork_thread("fetch client B", lambda: client(good))
         with pytest.raises(PeerSentAnInvalidBlockException):
             a.wait_thread()
+        # B's add can come after A's punishment: nothing orders the two threads.
+        assert added_good.wait(10), "client B never added its block"
         assert db.added.count(good) == 1
         stop.set()
         assert b.wait_thread() == "done"
