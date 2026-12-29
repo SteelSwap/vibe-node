@@ -27,8 +27,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_map, decode_rational, decode_rec_d
+from vibe.cardano.binary.encoder import Encoder, encode_map, encode_rational
 from vibe.cardano.core_types import KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import BlocksMade
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.state.stake_pool import StakePoolParams
@@ -111,9 +111,9 @@ def _natural(x: int) -> int:
     return x
 
 
-def enc_desirability(e: Enc, x: Desirability) -> None:
+def enc_desirability(e: Encoder, x: Desirability) -> None:
     """``EncCBOR Desirability``: ``Rec Desirability !> To p1 !> To p2`` (RewardProvenance.hs:236-238)."""
-    e.list_len(2)
+    e.encode_list_len(2)
     enc_double(e, x.desirability_score)
     enc_double(e, x.hit_rate_estimate)
 
@@ -123,17 +123,17 @@ def dec_desirability(d: D) -> Desirability:
     return decode_rec_d(d, 2, lambda d: Desirability(d.decode_double(), d.decode_double()))
 
 
-def enc_reward_provenance_pool(e: Enc, p: RewardProvenancePool) -> None:
+def enc_reward_provenance_pool(e: Encoder, p: RewardProvenancePool) -> None:
     """``EncCBOR RewardProvenancePool``: ten ``To`` fields (RewardProvenance.hs:243-256)."""
-    e.list_len(10)
-    e.integer(_natural(p.pool_blocks_p))
-    e.rational(p.sigma_p)
-    e.rational(p.sigma_a_p)
+    e.encode_list_len(10)
+    e.encode_integer(_natural(p.pool_blocks_p))
+    encode_rational(e, p.sigma_p)
+    encode_rational(e, p.sigma_a_p)
     enc_coin(e, p.owner_stake_p)
     enc_stake_pool_params(e, p.stake_pool_params_p)
-    e.rational(p.pledge_ratio_p)
+    encode_rational(e, p.pledge_ratio_p)
     enc_coin(e, p.max_p_p)
-    e.rational(p.app_perf_p)
+    encode_rational(e, p.app_perf_p)
     enc_coin(e, p.pool_r_p)
     enc_coin(e, p.l_reward_p)
 
@@ -158,21 +158,21 @@ def dec_reward_provenance_pool(d: D) -> RewardProvenancePool:
     return decode_rec_d(d, 10, body)
 
 
-def enc_reward_provenance(e: Enc, p: RewardProvenance) -> None:
+def enc_reward_provenance(e: Encoder, p: RewardProvenance) -> None:
     """``EncCBOR RewardProvenance``: sixteen ``To`` fields (RewardProvenance.hs:273-292)."""
-    e.list_len(16)
-    e.word(p.spe)
+    e.encode_list_len(16)
+    e.encode_word(p.spe)
     enc_blocks_made(e, p.blocks)
     for c in (p.max_ll, p.delta_r1, p.delta_r2, p.r, p.total_stake):
         enc_coin(e, c)
-    e.integer(p.blocks_count)
-    e.rational(p.d)
-    e.integer(p.exp_blocks)
-    e.rational(p.eta)
+    e.encode_integer(p.blocks_count)
+    encode_rational(e, p.d)
+    e.encode_integer(p.exp_blocks)
+    encode_rational(e, p.eta)
     for c in (p.r_pot, p.delta_t1, p.active_stake):
         enc_coin(e, c)
-    e.map_(p.pools, enc_bytes, enc_reward_provenance_pool)
-    e.map_(p.desirabilities, enc_bytes, enc_desirability)
+    encode_map(e, enc_bytes, enc_reward_provenance_pool, p.pools)
+    encode_map(e, enc_bytes, enc_desirability, p.desirabilities)
 
 
 def dec_reward_provenance(d: D) -> RewardProvenance:

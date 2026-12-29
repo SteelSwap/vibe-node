@@ -20,9 +20,10 @@ from types import MappingProxyType, SimpleNamespace
 import pytest
 
 from vibe.cardano.binary.decoder import decode_full
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.ledger.api import query_codec as q
 from vibe.cardano.ledger.api import state_query as sq
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import NonNegativeInterval, UnitInterval
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import credential_hash
@@ -85,7 +86,7 @@ def test_non_myopic_member_rewards_codec_matches_consensus_golden() -> None:
             key(2): {mk_key_hash(3): Coin(9)},
         }
     )
-    e = Enc(11)
+    e = Encoder(Version(11))
     q.enc_non_myopic_member_rewards(e, value)
     assert e.result() == inner
     assert (

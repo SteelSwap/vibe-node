@@ -90,10 +90,9 @@ CONWAY = nes_codec.CONWAY
 
 
 def _jsonl_states(vset: str) -> list[tuple[str, bytes]]:
-    f = LEDGER / vset / "ticked.oracle.jsonl"
-    if not f.exists():
-        return []
-    rows = [json.loads(x) for x in f.read_text().splitlines()]
+    rows = [
+        json.loads(x) for x in (LEDGER / vset / "ticked.oracle.jsonl").read_text().splitlines()
+    ]
     return [(f"{vset}:{r['case']}", bytes.fromhex(r["nes_cbor"])) for r in rows]
 
 
@@ -187,8 +186,6 @@ def test_the_view_round_trips_haskells_gov_state(name: str, tmp_path: Path) -> N
 
 def test_the_vectors_are_not_vacuous() -> None:
     """The round trip covers well over a hundred Haskell states, the rich ones included."""
-    if not STATES:
-        pytest.skip("vectors not recorded")
     assert len(STATES) >= 100
     assert len(RICH) == 4
 
@@ -197,8 +194,6 @@ def test_the_view_refuses_leftover_bytes(tmp_path: Path) -> None:
     """Each part is decoded whole (``decodeFullDecoder``): a byte after the head or the tail
     is ``DecoderErrorLeftover``, as for the whole record.
     """
-    if not RICH:
-        pytest.skip("vectors not recorded")
     with _stored(BY_NAME[RICH[0]], tmp_path) as nes:
         gov = _gov(nes)
         for bad in (
@@ -301,8 +296,6 @@ def test_each_field_family_mutant_is_killed(
     """The view with one field family read wrong no longer gives Haskell's bytes on the
     rich states (the plain decode of the reference bytes is taken before the mutation).
     """
-    if not RICH:
-        pytest.skip("vectors not recorded")
     assert all(_round_trips(n, tmp_path / f"ok-{i}") for i, n in enumerate(RICH))
     wants = {n: _haskell_gov_bytes(BY_NAME[n]) for n in RICH}
     module, attr, make = MUTANTS[family]
@@ -319,9 +312,9 @@ def test_each_field_family_mutant_is_killed(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", CASES or [pytest.param(None)], ids=_ids if CASES else None)
+@pytest.mark.parametrize("case", CASES, ids=_ids)
 def test_tick_on_a_store_loaded_state_matches_haskell(
-    case: tuple[str, dict[str, Any]] | None, tmp_path: Path
+    case: tuple[str, dict[str, Any]], tmp_path: Path
 ) -> None:
     """``applyTick`` of the store-loaded pre-state, its gov state never typed in memory,
     gives Haskell's post ``NewEpochState`` byte for byte: NEWEPOCH (``eNo /= succ eL``:
@@ -329,8 +322,6 @@ def test_tick_on_a_store_loaded_state_matches_haskell(
     ``setFreshDRepPulsingState`` builds the fresh pulser from the store), RUPD's
     ``startStep`` (``prevPParamsEpochStateL``) and ``solidifyNextEpochPParams``.
     """
-    if case is None:
-        pytest.skip("tick vectors not recorded")
     vset, c = case
     files = _files(vset, c)
     post = nes_codec.decode_new_epoch_state(files["post.nes.cbor"], CONWAY)
@@ -355,11 +346,7 @@ def _forecast_pre(row: dict[str, Any]) -> bytes:
     return _files("epoch-boundary", c)["pre.nes.cbor"]
 
 
-def _forecast_rows() -> list[Any]:
-    return ROWS or [pytest.param(None, marks=pytest.mark.skip(reason="forecast vectors absent"))]
-
-
-@pytest.mark.parametrize("row", _forecast_rows(), ids=lambda r: r["name"] if r else "pending")
+@pytest.mark.parametrize("row", ROWS, ids=lambda r: r["name"])
 def test_tickf_on_a_store_loaded_state_matches_haskell(
     row: dict[str, Any], tmp_path: Path
 ) -> None:
@@ -444,7 +431,5 @@ def test_obligations_and_the_typed_hook_on_a_store_loaded_state(name: str, tmp_p
 
 def test_proposal_deposits_are_obligations() -> None:
     """Not vacuous: a rich state's gov obligation is its proposals' deposits, non-zero."""
-    if "ratify:mixed" not in BY_NAME:
-        pytest.skip("vectors not recorded")
     mem = _typed_in_memory(BY_NAME["ratify:mixed"])
     assert _gov(mem).obligation_gov_state().obl_proposal.un_coin > 0

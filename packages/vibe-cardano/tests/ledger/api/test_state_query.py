@@ -30,10 +30,11 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import decode_full, decode_list
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder, encode_list
 from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.api import query_codec as q
 from vibe.cardano.ledger.api import state_query as sq
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import AccountId
 from vibe.cardano.ledger.core.base_types import (
     BlocksMade,
@@ -259,14 +260,14 @@ def golden(name: str) -> bytes:
     return (QUERIES / f"{name}.cbor").read_bytes()
 
 
-def encode_results(results: Sequence[Any], enc: Callable[[Enc, Any], None]) -> bytes:
+def encode_results(results: Sequence[Any], enc: Callable[[Encoder, Any], None]) -> bytes:
     """``serialize 11 [x]``: ``encodeList`` of the results (``EncCBOR [a]``)."""
-    e = Enc(11)
-    e.list_(results, enc)
+    e = Encoder(Version(11))
+    encode_list(e, enc, results)
     return e.result()
 
 
-def assert_golden(name: str, results: Sequence[Any], enc: Callable[[Enc, Any], None]) -> None:
+def assert_golden(name: str, results: Sequence[Any], enc: Callable[[Encoder, Any], None]) -> None:
     assert encode_results(results, enc) == golden(name), name
 
 

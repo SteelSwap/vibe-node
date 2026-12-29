@@ -1,12 +1,12 @@
 module = "m7.0.6b"
 vnode = "VNODE-642"
 pr = 249
-state = "merged"
+state = "verified"
 closes = []
-summary = "A second, short devnet slot beside the m7.0.6 lock: devnet-run --slot short runs of at most 15 minutes under a hard timeout, their own lock, holder, queue and run directories under the lock directory's short/, compose projects named vibe-devshort-* that the m7.0.6 sweep cannot reach, no image builds or pulls (a docker wrapper), --exclusive (long then short lock) for timed runs, and a private pre-run hook (VIBE_DEVNET_PREFLIGHT). Default long runs are unchanged."
+summary = "A second, short devnet slot beside the m7.0.6 lock: devnet-run --slot short runs of at most 15 minutes under a hard timeout, their own lock, holder, queue and run directories under the lock directory's short/, compose projects named vibe-devshort-* that the m7.0.6 sweep cannot reach, no image builds or pulls (a docker wrapper), --exclusive (long then short lock) for timed runs, and a private pre-run hook (VIBE_DEVNET_PREFLIGHT). Default long runs are unchanged. Verified 2026-12-28 at main aed12879: the Docker-free lock tests (tests/conformance/devnet_lock/, 75 at PR #249, now 819 with the follow-ups) give 807 passed and 12 skipped, the skips being the by-id cases of volumes, which docker names only by name; with the live runs on the devnet host (infra/devnet/results/m7.0.6b/) every card item is met: a short run beside a long one with neither tearing down the other's resources, a short run past its limit stopped and its slot released, --exclusive waiting for and holding both slots, and a failing VIBE_DEVNET_PREFLIGHT refusing the run and freeing the lock. Test infrastructure with no Haskell counterpart (the card says so); the devnets it runs are Haskell 11.2.4 nodes."
 
 [[evidence]]
-label = "75 Docker-free lock tests, including the m7.0.6 sweep against a live short devnet (tests/conformance/devnet_lock/)"
+label = "Docker-free lock tests, including the m7.0.6 sweep against a live short devnet (tests/conformance/devnet_lock/): 75 at PR #249; on 2026-12-28, 819 collected, 807 passed, 12 skipped by design (volume by id)"
 url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/devnet_lock"
 
 [[evidence]]

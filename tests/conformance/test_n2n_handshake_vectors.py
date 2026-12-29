@@ -37,15 +37,8 @@ from vibe.cardano.network.handshake.node_to_node_versions import node_to_node_ve
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 PATH = Path(__file__).parent / "vectors" / "network" / "n2n_handshake.json"
-DOC = json.loads(PATH.read_text()) if PATH.exists() else {}
-ROWS = {r["label"]: r for r in DOC.get("rows", [])}
-
-needs_capture = pytest.mark.skipif(
-    not ROWS,
-    reason="no n2n_handshake vectors yet: run "
-    "tests/conformance/network_oracle/capture_n2n_handshake.py against a devnet Haskell node "
-    "under the devnet lock",
-)
+DOC = json.loads(PATH.read_text())
+ROWS = {r["label"]: r for r in DOC["rows"]}
 
 
 def _haskell_local_versions():
@@ -68,7 +61,6 @@ def _haskell_local_versions():
     )
 
 
-@needs_capture
 def test_capture_is_complete() -> None:
     assert "11.2.4" in DOC["node_version"]
     assert next(iter(ROWS)) == "ping-query"
@@ -76,7 +68,6 @@ def test_capture_is_complete() -> None:
         assert r["outcome"] in ("reply", "closed", "no_reply"), r["label"]
 
 
-@needs_capture
 def test_query_reply_is_the_node_table() -> None:
     """Vibe's own encoding of the derived table is the Haskell node's reply."""
     local = _haskell_local_versions()
@@ -87,8 +78,7 @@ def test_query_reply_is_the_node_table() -> None:
     )
 
 
-@needs_capture
-@pytest.mark.parametrize("label", list(ROWS) or ["none"])
+@pytest.mark.parametrize("label", list(ROWS))
 def test_vibe_answers_like_haskell(label: str) -> None:
     """Same bytes in, same answer out."""
     row = ROWS[label]
@@ -110,7 +100,6 @@ def test_vibe_answers_like_haskell(label: str) -> None:
         pytest.fail(f"the Haskell node neither answered nor closed: {row}")
 
 
-@needs_capture
 def test_v16_proposal_decodes() -> None:
     """The V16 5-field entry the node was offered decodes per the v16 CDDL."""
     data = bytes.fromhex(ROWS["v16-only"]["payloads_hex"][0])

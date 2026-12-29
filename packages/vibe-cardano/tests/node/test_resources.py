@@ -555,8 +555,6 @@ oracle = pytest.importorskip("vibe.tools.oracle.metrics_exposition_oracle")
 
 
 def _golden() -> dict[str, Any]:
-    if not GOLDEN.exists():
-        pytest.skip(f"{GOLDEN.name} not recorded")
     return json.loads(GOLDEN.read_text())["cases"]
 
 
@@ -603,11 +601,7 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-_LISTENING = (
-    sorted(n for n, c in json.loads(GOLDEN.read_text())["cases"].items() if c["listening"])
-    if GOLDEN.exists()
-    else []
-)
+_LISTENING = sorted(n for n, c in _golden().items() if c["listening"])
 
 
 @pytest.mark.parametrize("name", _LISTENING)

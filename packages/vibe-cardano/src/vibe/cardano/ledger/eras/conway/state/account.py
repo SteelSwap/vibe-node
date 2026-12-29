@@ -15,8 +15,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_null_maybe, decode_record_named
+from vibe.cardano.binary.encoder import Encoder, encode_map, encode_null_maybe
 from vibe.cardano.core_types import Credential, KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import CompactCoin
 from vibe.cardano.ledger.core.credential import cred_ord
 from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateMap, as_state_map
@@ -110,12 +110,12 @@ def _dec_account_state(d: VersionedDecoder, ix: Interns) -> ConwayAccountState:
     return decode_record_named(d, "ConwayAccountState", lambda _s: 4, body)
 
 
-def _enc_account_state(e: Enc, s: ConwayAccountState) -> None:
-    e.list_len(4)
+def _enc_account_state(e: Encoder, s: ConwayAccountState) -> None:
+    e.encode_list_len(4)
     enc_compact_coin(e, s.balance)
     enc_compact_coin(e, s.deposit)
-    e.null_maybe(s.stake_pool_delegation, lambda e, k: e.bytes_(k))
-    e.null_maybe(s.drep_delegation, enc_drep)
+    encode_null_maybe(e, lambda e, k: e.encode_bytes(k), s.stake_pool_delegation)
+    encode_null_maybe(e, enc_drep, s.drep_delegation)
 
 
 def dec_conway_accounts(d: VersionedDecoder, ix: Interns) -> ConwayAccounts:
@@ -137,6 +137,6 @@ def dec_conway_accounts(d: VersionedDecoder, ix: Interns) -> ConwayAccounts:
     return ConwayAccounts(InMemoryStateMap(cred_ord, m))
 
 
-def enc_conway_accounts(e: Enc, a: ConwayAccounts) -> None:
+def enc_conway_accounts(e: Encoder, a: ConwayAccounts) -> None:
     """``EncCBOR ConwayAccounts``: newtype-derived ``Map`` encoding."""
-    e.map_(a.ca_states, enc_credential, _enc_account_state, key=cred_ord)
+    encode_map(e, enc_credential, _enc_account_state, a.ca_states, key=cred_ord)

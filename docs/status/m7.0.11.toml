@@ -3,7 +3,7 @@ vnode = "VNODE-560"
 pr = [273, 285, 304]
 state = "merged"
 closes = []
-summary = "Part a of two. The ledger oracle's apply_block op (Forker.applyBlock: the block's key sets, tickThenApply or tickThenReapply on the ExtLedgerState, diffs applied back; decodeDisk refuses leftover bytes), pinned as image e5 (sha256:f75505101b61...). 659 Haskell block verdicts frozen on a db-synthesizer Conway chain (108 valid blocks validated and reapplied; kes_flip, body_indefinite, foreign_body, duplicate and orphan cases), with a Haskell-vs-Haskell control equal to db-analyser's tip and digests at three snapshots. The block harness (ImmutableDB reader with CRC checks, mutations, verdict comparison, chain and ledger sinks) registers strict xfails: the legacy ChainDB adopts a block Haskell rejects for InvalidKesSignatureOCERT (EVID-MISS-1, M7.6.9), and the ledger sink waits for protocol_info_cardano (M7.3.16). It gives block-level evidence for CPH-4, LTX-MISS-1, LTX-1 and EVID-MISS-3, which their modules close. Part b (VNODE-712): ChainDB session ops on the oracle (chaindb_open, add_block, tip, close: the node's openChainDB and addBlockAsync), pinned as image e6 (sha256:56c884a4...), and a chain-selection differential of 380 frozen scenarios (forks, orphans, same-hash body swaps, invalid blocks) with a Haskell-vs-Haskell control. M7.6.6a's ChainSel through ChainSelLibrarySink agrees on all 380; the legacy ChainDB fails five, registered as strict xfails for M7.6.9 (CDB-08, CDB-01). A devnet-captured control, re-signed header mutations and the Mithril replay are part c (VNODE-748)."
+summary = "Part a of two. The ledger oracle's apply_block op (Forker.applyBlock: the block's key sets, tickThenApply or tickThenReapply on the ExtLedgerState, diffs applied back; decodeDisk refuses leftover bytes), pinned as image e5 (sha256:f75505101b61...). 659 Haskell block verdicts frozen on a db-synthesizer Conway chain (108 valid blocks validated and reapplied; kes_flip, body_indefinite, foreign_body, duplicate and orphan cases), with a Haskell-vs-Haskell control equal to db-analyser's tip and digests at three snapshots. The block harness (ImmutableDB reader with CRC checks, mutations, verdict comparison, chain and ledger sinks) registers strict xfails: the legacy ChainDB adopts a block Haskell rejects for InvalidKesSignatureOCERT (EVID-MISS-1, M7.6.9), and the ledger sink waits for protocol_info_cardano (M7.3.16). It gives block-level evidence for CPH-4, LTX-MISS-1, LTX-1 and EVID-MISS-3, which their modules close. Part b (VNODE-712): ChainDB session ops on the oracle (chaindb_open, add_block, tip, close: the node's openChainDB and addBlockAsync), pinned as image e6 (sha256:56c884a4...), and a chain-selection differential of 380 frozen scenarios (forks, orphans, same-hash body swaps, invalid blocks) with a Haskell-vs-Haskell control. M7.6.6a's ChainSel through ChainSelLibrarySink agrees on all 380; the legacy ChainDB fails five, registered as strict xfails for M7.6.9 (CDB-08, CDB-01). Part c (VNODE-748, M7.0.11c), first row done: infra/devnet/scripts/chaindb_capture.sh ran two live 11.2.4 devnet nodes under a transaction load and partitioned them three times (every round forked and healed to the longer fork); the forks as each node served them and the chain Haskell selects over node 1's stopped ChainDB are frozen with e6 as 252 chain-selection scenarios (body_swap among them: a block carrying another block's non-empty body), and every Haskell-vs-Haskell control holds (each chain ends at the live node's tip, node 2's ChainDB selects node 1's chain, served bytes equal the ChainDB's, the oracle selects the fork both live nodes healed to); node 1's ImmutableDB (45 blocks, 20 with a transaction) is a third block-differential chain, 267 e5 verdicts with 20 body swaps, its apply_block control equal to db-analyser at slots 839 and 1564, and vibe's ledger sink agrees on all 267. The legacy ChainDB fails the same kinds as on the db-synthesizer forks plus body_swap (CDB-01), and the ChainSel library sink cannot apply blocks with transactions yet (its era ledger is the stand-in): registered. Part c, re-signed header mutations (EVID-MISS-1): vibe.tools.conformance.resign re-signs a mutated header with the pool's own keys (vibe's forgePraosFields over a KES HotKey, evalCertified of mkInputVRF, an opcert re-issued by the cold key) on a 104-block db-synthesizer chain kept with its three pools' keys (block_chain.py --keep-keys); every header re-signed unchanged is its own bytes, and so are 5,000 of M7.0.10c's frozen gen-header headers. 1,648 apply_block verdicts on 15 mutations (slot, block number, previous hash, body hash and size, protocol version, opcert counter, period and cold signature, issuer, VRF key) and 156 ChainDB scenarios, frozen from e7 (e5 and e6 give the same bytes); none is a KES failure. vibe's ledger sink and module 6.6a's ChainSel library agree on every verdict, digest, tip and invalid set; the legacy ChainDB differs on 90 scenarios (adopts what Haskell rejects), registered as strict xfails in divergences/chaindb.toml (EVID-MISS-1, CDB-01, M7.6.9). Still held in part c: the db-analyser validate-all-blocks cross-check and the Mithril replay (M7.2.7)."
 
 [[evidence]]
 label = "Frozen Haskell block verdicts and the Haskell-vs-Haskell control (e5 image)"
@@ -18,9 +18,41 @@ label = "Verdict freezer and --check against the pinned image (vibe.tools.oracle
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-tools/src/vibe/tools/oracle/block_vectors.py"
 
 [[evidence]]
+label = "M7.0.11c: re-signed header mutations, the signing path (vibe.tools.conformance.resign)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-tools/src/vibe/tools/conformance/resign.py"
+
+[[evidence]]
+label = "M7.0.11c: Haskell's verdicts on the re-signed mutations (e7) and their tests"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/block/resign-verdicts.meta.json"
+
+[[evidence]]
+label = "M7.0.11c: the re-signed chain-selection scenarios (e7)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/chaindb/resign-scenarios.meta.json"
+
+[[evidence]]
+label = "M7.0.11c: the re-signed header differential (test_resigned_headers.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/block/test_resigned_headers.py"
+
+[[evidence]]
 label = "Frozen chain-selection scenarios and their Haskell control (e6 image)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/chaindb/scenarios.meta.json"
 
 [[evidence]]
 label = "Chain-selection differential tests (tests/conformance/differential/chainsel/)"
 url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/differential/chainsel"
+
+[[evidence]]
+label = "M7.0.11c: chains and forks of two live 11.2.4 nodes, the capture record and the frozen scenarios (e6)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/chaindb/live-scenarios.meta.json"
+
+[[evidence]]
+label = "M7.0.11c: the chain-selection differential on the live forks"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/chainsel/test_chainsel_live_capture.py"
+
+[[evidence]]
+label = "M7.0.11c: the live chain's block verdicts with body swaps (e5)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/block/live-chain-verdicts.meta.json"
+
+[[evidence]]
+label = "M7.0.11c: the capture script (infra/devnet/scripts/chaindb_capture.sh)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/scripts/chaindb_capture.sh"

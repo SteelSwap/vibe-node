@@ -103,7 +103,8 @@ class PingTip:
     Haskell: ``Cardano.Network.Ping.PingTip`` and its ``ToJSON`` instance
     (vendor/ouroboros-network/cardano-diffusion/ping/Cardano/Network/
     Ping.hs:522-528, :555-561). ``TipGenesis`` is reported as slot 0, empty
-    hash, block 0 (Ping.hs:812-814).
+    hash, block 0 (``recvMsgIntersectNotFound`` in ``go`` of ``chainSyncClient``,
+    Ping.hs:803-814).
 
     The JSON ``hash`` is ``hexStr`` (Ping.hs:530-531): ``"0x"`` followed by
     each byte in hex **without zero padding**, so a byte below ``0x10`` prints
@@ -151,8 +152,9 @@ class DbAnalyserOutput:
     the analyses that print results (e.g. CSV benchmarks); ``trace`` holds
     stderr, where the analysis tracer writes one ``[<seconds>s] <event>`` line
     per event, e.g. the ``--show-slot-block-no`` rows and ``Snapshot stored at
-    SlotNo N`` (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/
-    unstable-cardano-tools/Cardano/Tools/DBAnalyser/Run.hs:166-167, :263-264,
+    SlotNo N`` (the tracers ``analyse`` makes,
+    vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/
+    unstable-cardano-tools/Cardano/Tools/DBAnalyser/Run.hs:163-167, :263-264,
     :285-291).
     """
 

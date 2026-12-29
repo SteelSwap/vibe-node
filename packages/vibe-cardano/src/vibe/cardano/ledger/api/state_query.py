@@ -171,19 +171,28 @@ class MemberStatus(enum.IntEnum):
 
 @dataclass(frozen=True, slots=True)
 class MemberAuthorized:
-    """``MemberAuthorized`` (tag 0, Query/Governance.hs:51, 60): the member's hot credential."""
+    """``MemberAuthorized`` (Query/Governance.hs:51): the member's hot credential.
+
+    Tag 0 in ``instance EncCBOR HotCredAuthStatus`` (Query/Governance.hs:57-60).
+    """
 
     credential: Credential
 
 
 @dataclass(frozen=True, slots=True)
 class MemberNotAuthorized:
-    """``MemberNotAuthorized`` (tag 1, Query/Governance.hs:53, 61): enacted, no hot credential registered."""
+    """``MemberNotAuthorized`` (Query/Governance.hs:53): enacted, no hot credential registered.
+
+    Tag 1 in ``instance EncCBOR HotCredAuthStatus`` (Query/Governance.hs:57-61).
+    """
 
 
 @dataclass(frozen=True, slots=True)
 class MemberResigned:
-    """``MemberResigned`` (tag 2, Query/Governance.hs:54, 62): resigned, with the optional anchor."""
+    """``MemberResigned`` (Query/Governance.hs:54): resigned, with the optional anchor.
+
+    Tag 2 in ``instance EncCBOR HotCredAuthStatus`` (Query/Governance.hs:57-62).
+    """
 
     anchor: Anchor | None
 
@@ -205,27 +214,42 @@ class NextEpochChangeTag(enum.IntEnum):
 
 @dataclass(frozen=True, slots=True)
 class ToBeEnacted:
-    """``ToBeEnacted`` (tag 0, Query/Governance.hs:74, 85): not a member yet; will be at the next epoch."""
+    """``ToBeEnacted`` (Query/Governance.hs:74): not a member yet; will be at the next epoch.
+
+    Tag 0 in ``instance EncCBOR NextEpochChange`` (Query/Governance.hs:82-85).
+    """
 
 
 @dataclass(frozen=True, slots=True)
 class ToBeRemoved:
-    """``ToBeRemoved`` (tag 1, Query/Governance.hs:76, 86)."""
+    """``ToBeRemoved`` (Query/Governance.hs:76).
+
+    Tag 1 in ``instance EncCBOR NextEpochChange`` (Query/Governance.hs:82-86).
+    """
 
 
 @dataclass(frozen=True, slots=True)
 class NoChangeExpected:
-    """``NoChangeExpected`` (tag 2, Query/Governance.hs:77, 87)."""
+    """``NoChangeExpected`` (Query/Governance.hs:77).
+
+    Tag 2 in ``instance EncCBOR NextEpochChange`` (Query/Governance.hs:82-87).
+    """
 
 
 @dataclass(frozen=True, slots=True)
 class ToBeExpired:
-    """``ToBeExpired`` (tag 3, Query/Governance.hs:78, 88)."""
+    """``ToBeExpired`` (Query/Governance.hs:78).
+
+    Tag 3 in ``instance EncCBOR NextEpochChange`` (Query/Governance.hs:82-88).
+    """
 
 
 @dataclass(frozen=True, slots=True)
 class TermAdjusted:
-    """``TermAdjusted`` (tag 4, Query/Governance.hs:79, 89): the member's new expiry epoch."""
+    """``TermAdjusted`` (Query/Governance.hs:79): the member's new expiry epoch.
+
+    Tag 4 in ``instance EncCBOR NextEpochChange`` (Query/Governance.hs:82-89).
+    """
 
     epoch_no: int
 

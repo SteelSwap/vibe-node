@@ -311,8 +311,10 @@ The interim cborg-semantics reader outside `binary/` (`ledger/core/_cbor.py`)
 was deleted: its codecs read through `VersionedDecoder` and write through
 `binary/encoder.py` (VNODE-625), so `binary/` holds the one reader. The Plutus
 `Data` reader moved to the uplc fork (`uplc.data_codec`, m7.5.2b). The
-ledger-state encoder `ledger/core/_encoder.py` still duplicates
-`binary/encoder.py` until #208 merges (gap entry "CBOR comes from Python libraries").
+interim ledger-state encoder `ledger/core/_encoder.py` (`Enc`) was deleted too
+(M7.4.1b, VNODE-625): every ledger-state, query and rule-failure codec writes
+through `binary/encoder.py`, so `binary/` also holds the one encoder (gap entry
+"CBOR comes from Python libraries").
 
 ---
 

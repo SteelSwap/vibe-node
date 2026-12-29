@@ -33,12 +33,12 @@ must be equal; the sender's ``AcknowledgedFetchRequest`` and
 ``SendFetchRequest`` sequences must start with Haskell's and equal them when
 the run ends normally; ``ClientTerminating`` must close a normal run.
 
-Byron pairs: ``blockMatchesHeader`` and the block's point answer as Haskell
-does (Byron's ``abobMatchesBody``, m7.3.8d); the receive path still refuses a
-Byron block (``read_cardano_block``) and ``estimateBlockSize`` of a Byron
-header raises ``ByronBlockNotSupported`` (M7.7.9; gaps/networking.md, "Byron
-and Dijkstra pairs fail closed"). The vectors are committed, so a missing file
-fails (the m7.0.15b audit removed the skip).
+Byron pairs: ``read_cardano_block`` builds the Byron ``HardForkBlock``
+(M7.7.9c), and the header's and block's points, ``blockMatchesHeader``
+(Byron's ``abobMatchesBody``, m7.3.8d) and ``estimateBlockSize`` (the header's
+``byronHeaderBlockSizeHint``, no wrapper bytes) answer as Haskell does. The
+vectors are committed, so a missing file fails (the m7.0.15b audit removed the
+skip).
 """
 
 from __future__ import annotations
@@ -62,7 +62,6 @@ from vibe.cardano.consensus.hardfork.cardano.eras import (
 )
 from vibe.cardano.consensus.hardfork.combinator.block import block_matches_header
 from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
-    HardForkBlock,
     estimate_block_size,
 )
 from vibe.cardano.ledger.eras.alonzo.block_body import AlignedValidFlagsError
@@ -94,7 +93,6 @@ from vibe.cardano.network.blockfetch_client_state import (
 )
 from vibe.cardano.network.chainsync_client import ControlMessage, read_cardano_header
 from vibe.cardano.network.peer_gsv import GSV, PeerGSV
-from vibe.cardano.serialization.cardano_block import decode_n2n_block_strict
 from vibe.core.stm import atomically
 from vibe.tools.oracle import blockfetch_client_traces as bct
 
@@ -506,38 +504,22 @@ def test_golden_pair_matches_haskell(v: dict[str, Any], cardano_decoders: None) 
     assert bct.stored_case(full) == case
     header_bytes, block_bytes = bytes.fromhex(full["header"]), bytes.fromhex(full["block"])
     hdr = decode_full(0, "Header", read_cardano_header, header_bytes)
-    byron = "Byron" in case["name"]
     if "block_decode" in h:
         # Haskell's decode is bottom (alignedValidFlags: an ErrorCall).
         assert h["block_decode"]["error_call"]
         with pytest.raises(Exception, match="alignedValidFlags"):
             decode_full(0, "Block", read_cardano_block, block_bytes)
         return
-    if byron and h["block_era"] == 0:
-        # The receive path still fails closed on a Byron block (M7.7.9's
-        # hard_fork_block; gaps/networking.md); the pair itself is checked on
-        # the decoded Byron block (m7.3.8d).
-        with pytest.raises(Exception, match="Byron"):
-            decode_full(0, "Block", read_cardano_block, block_bytes)
-        envelope, value = decode_full(0, "Block", decode_n2n_block_strict, block_bytes)
-        blk = HardForkBlock(envelope.era_index, value, envelope)
-        point = block_point(value)
-    else:
-        blk = decode_full(0, "Block", read_cardano_block, block_bytes)
-        point = block_point(blk)
+    # Byron blocks and EBBs too (M7.7.9c): the receive path builds their
+    # HardForkBlock, and a Byron header's estimate is its size hint, with no
+    # wrapper bytes (Cardano/Node.hs:250-251).
+    blk = decode_full(0, "Block", read_cardano_block, block_bytes)
     assert blk.era_index == h["block_era"]
     assert hdr.era_index == h["header_era"]
-    if h["header_era"] != 0:
-        assert {"ok": True, "value": _pt(block_point(hdr))} == h["header_point"]
-    assert {"ok": True, "value": _pt(point)} == h["block_point"]
+    assert {"ok": True, "value": _pt(block_point(hdr))} == h["header_point"]
+    assert {"ok": True, "value": _pt(block_point(blk))} == h["block_point"]
     assert _forced(lambda: block_matches_header(hdr, blk)) == h["matches"]
-    if h["header_era"] == 0:
-        assert _forced(lambda: estimate_block_size(hdr)) == {
-            "ok": False,
-            "error": "ByronBlockNotSupported",
-        }
-    else:
-        assert _forced(lambda: estimate_block_size(hdr)) == h["size"]
+    assert _forced(lambda: estimate_block_size(hdr)) == h["size"]
 
 
 def test_golden_verdicts_cover_every_case() -> None:
@@ -554,6 +536,11 @@ def test_golden_verdicts_cover_every_case() -> None:
     assert by_name["fixture/7/0/next-body"]["matches"]["value"] is False
     assert by_name["fixture/5/0/next-block"]["matches"]["value"] is True
     assert "block_decode" in by_name["fixture/7/is-valid-unsorted"]
+    # The Byron pairs the receive path now takes (M7.7.9c): Haskell answers
+    # every field for them, so the replay above compares each one.
+    for name in ("golden/Byron_regular", "golden/Byron_EBB"):
+        assert by_name[name]["matches"] == {"ok": True, "value": True}
+        assert by_name[name]["size"]["ok"] and by_name[name]["header_point"]["ok"]
 
 
 # ---------------------------------------------------------------------------

@@ -4,11 +4,11 @@
 and what LedgerDB snapshots serialize. The records are Conway-instantiated: the
 era-indexed fields hold the Conway types (``ConwayGovState``, ``ConwayCertState``,
 ``ConwayInstantStake``) and ``stashed_avvm_addresses`` is ``()`` (``None``) for every
-era after Shelley (Types.hs:357-359).
+era after Shelley (``type family StashedAVVMAddresses``, Types.hs:357-359).
 
 The field order of every record is the Haskell constructor order. The CBOR field
 order is the same except for ``LedgerState``, which encodes the cert state first
-(Types.hs:506-509); m7.4.4/m7.4.19 own the codecs.
+(``instance EncCBOR (LedgerState era)``, Types.hs:498-509); m7.4.4/m7.4.19 own the codecs.
 
 The in-memory ``NewEpochState`` holds no UTxO: ``utxos_utxo`` is ``EMPTY_UTXO`` and the
 UTxO is the LedgerDB table (decision A2, as Haskell's LedgerDB V2 holds
@@ -58,8 +58,9 @@ __haskell_api__ = "Cardano.Ledger.Shelley.LedgerState"
 class UTxOState:
     """UTxO, deposit pot, fee pot, governance state, instant stake and donations.
 
-    Invariant (Haskell comment, Types.hs:192-197): ``utxos_instant_stake`` is the stake of
-    ``utxos_utxo``, maintained incrementally by the UTXO rule.
+    Invariant (the Haskell comment on ``data UTxOState``, Types.hs:192-198):
+    ``utxos_instant_stake`` is the stake of ``utxos_utxo``, maintained incrementally by
+    the UTXO rule.
 
     Haskell: Cardano.Ledger.Shelley.LedgerState.Types.UTxOState
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/LedgerState/Types.hs:198-206,

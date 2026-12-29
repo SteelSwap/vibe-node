@@ -33,13 +33,16 @@ from these Haskell instances (ouroboros-consensus 5.5.0.0, 88ae3dbc):
 * ``GetHeader (HardForkBlock xs)``: ``getHeader`` and ``headerIsEBB``
   (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Block.hs:58-76);
   a Shelley-based header is never an EBB (``headerIsEBB = const Nothing``,
-  Shelley/Ledger/Block.hs:226).
+  Shelley/Ledger/Block.hs:226), a Byron boundary header always is
+  (Byron/Ledger/Block.hs:183-189).
 
-Byron headers are DEFER-LOW (gap entry "Byron headers have no tiebreaker
-view or tentative header view", ``docs/specs/gaps/consensus.md``): the PBFT
-order and the across-era rule are ported, but ``tiebreakerView``,
-``tentativeHeaderView`` and ``headerIsEBB`` of a real Byron header raise
+Byron headers are DEFER-LOW for chain selection (gap entry "Byron headers
+have no tiebreaker view or tentative header view",
+``docs/specs/gaps/consensus.md``): the PBFT order and the across-era rule are
+ported, but ``tiebreakerView`` and ``tentativeHeaderView`` of a real Byron
+header raise
 :class:`~vibe.cardano.consensus.hardfork.cardano.eras.ByronBlockNotSupported`.
+``getHeader`` and ``headerIsEBB`` of a Byron block answer (M7.7.9c).
 Dijkstra (era 7) raises ``UnsupportedEra``, as elsewhere.
 
 ``inspect_ledger`` keeps ChainSel's default (no events): the Cardano
@@ -344,16 +347,20 @@ CARDANO_DIFFUSION_PIPELINING = HardForkDiffusionPipelining(CARDANO_ERA_PIPELININ
 
 
 def header_to_is_ebb(hdr: Any) -> bool:
-    """``headerToIsEBB``: the era header's ``headerIsEBB``; never for a Shelley-based header.
+    """``headerToIsEBB``: whether the era header's ``headerIsEBB`` is ``Just``.
 
-    Haskell: ``headerIsEBB`` of ``GetHeader (HardForkBlock xs)`` (Block.hs:73-76);
-    the Shelley instance is ``const Nothing`` (Shelley/Ledger/Block.hs:226).
+    A Byron boundary header is an EBB, a Byron main header is not (Byron's
+    ``headerIsEBB``, Byron/Ledger/Block.hs:183-189, through
+    :meth:`~vibe.cardano.consensus.hardfork.combinator.block.HardForkHeader.header_is_ebb`);
+    a Shelley-based header never is.
 
-    Raises:
-        ByronBlockNotSupported: a Byron header (DEFER-LOW).
+    Haskell: ``headerToIsEBB = toIsEBB . isJust . headerIsEBB``
+    (Block/Abstract.hs:175-176) over ``headerIsEBB`` of ``GetHeader
+    (HardForkBlock xs)`` (Block.hs:73-76); the Shelley instance is ``const
+    Nothing`` (Shelley/Ledger/Block.hs:226).
     """
     if era_of_index(hdr.era_index) == CardanoEra.BYRON:
-        raise ByronBlockNotSupported("headerIsEBB")
+        return hdr.header.header_is_ebb() is not None  # type: ignore[no-any-return]
     return False
 
 
@@ -361,20 +368,23 @@ def get_header(blk: Any) -> Any:
     """``HardForkHeader`` of the era block's ``getHeader``.
 
     ``blk`` is a hard fork block of one era: an object with ``era_index`` and
-    ``block``, the era's consensus block (for the Shelley-based eras a
-    ``ShelleyBlock``, as
+    ``block``, the era's consensus block (a ``ByronBlock`` for Byron, for the
+    Shelley-based eras a ``ShelleyBlock``, as
     :func:`~vibe.cardano.consensus.miniprotocol.blockfetch.client_interface.hard_fork_block`
-    builds it). The header keeps the block's cached hash.
+    builds it). The header keeps the block's cached hash. A Byron block's
+    header is Byron's ``getHeader`` (ouroboros-consensus-cardano
+    ``src/byron/Ouroboros/Consensus/Byron/Ledger/Block.hs:154-174``,
+    :func:`vibe.cardano.consensus.byron.serialisation.get_header`): the
+    block's header, slot and hash, and the size hint ``len(block) + 7 + 2``.
 
     Haskell: ``getHeader = HardForkHeader . oneEraBlockHeader . getHardForkBlock`` (Block.hs:58-60).
-
-    Raises:
-        ByronBlockNotSupported: a Byron block (DEFER-LOW).
     """
     from vibe.cardano.consensus.hardfork.combinator.block import HardForkHeader
 
     if era_of_index(blk.era_index) == CardanoEra.BYRON:
-        raise ByronBlockNotSupported("getHeader of a Byron block")
+        from vibe.cardano.consensus.byron.serialisation import get_header as byron_get_header
+
+        return HardForkHeader(blk.era_index, byron_get_header(blk.block))
     return HardForkHeader(blk.era_index, shelley.get_header(blk.block))
 
 

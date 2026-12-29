@@ -464,14 +464,49 @@ def decode_client_message(cbor_bytes: bytes) -> ClientMessage:
     return decode_message(cbor_bytes, PeerSharingState.StIdle)  # type: ignore[return-value]
 
 
+#: ``maxBound :: Int`` on the 64-bit hosts the Haskell node runs on.
+_MAX_INT: int = (1 << 63) - 1
+
+
+def _list_len(head: CborHead) -> int:
+    """``decodeListLen`` with cborg's ``Int`` bound: a length above 2^63-1 fails.
+
+    cborg reads a list length into an ``Int``, so ``9b`` heads above
+    ``maxBound :: Int`` are a ``DeserialiseFailure "expected list len"`` at
+    the head (cborg-0.2.10.0 ``Codec.CBOR.Read``, ``tryConsumeListLen``; the
+    11.2.4 oracle row ``list-len-too-big`` in
+    packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl,
+    and ``CborReader.decode_list_len``). ``cbor_prefix.decode_list_len`` takes
+    any ``Word64``; the full decode refuses the message anyway, but peer
+    sharing is framed by this check, so without the bound a ``9b 80..`` head
+    would wait for the rest of a message Haskell has already refused.
+    """
+    n = decode_list_len(head)
+    if n > _MAX_INT:
+        fail(f"expected list len, got length {n}")
+    return n
+
+
+def _list_len_or_indef(head: CborHead) -> int | None:
+    """``decodeListLenOrIndef`` with the same ``Int`` bound as :func:`_list_len`.
+
+    cborg-0.2.10.0 ``tryConsumeListLenOrIndef``; ``CborReader.decode_list_len_or_indef``.
+    """
+    n = decode_list_len_or_indef(head)
+    if n is not None and n > _MAX_INT:
+        fail(f"expected list len or indef, got length {n}")
+    return n
+
+
 def _address_decode(head: CborHead) -> Generator[None, CborHead]:
     """``decodeRemoteAddress`` (PeerSelection/PeerSharing/Codec.hs:49-65) head by head.
 
-    ``_ <- decodeListLen`` (the length is not checked), ``tok <- decodeWord``;
+    ``_ <- decodeListLen`` (the length is not checked, but cborg's ``Int``
+    bound is, :func:`_list_len`), ``tok <- decodeWord``;
     0: ``decodeWord32`` and the port (``decodePortNumber = decodeWord16``,
     :18-19); 1: four ``decodeWord32`` and the port; else ``fail``.
     """
-    decode_list_len(head)
+    _list_len(head)
     tok = decode_word((yield))
     if tok == _ADDR_IPV4:
         decode_word32((yield))
@@ -500,14 +535,16 @@ def _peer_sharing_decode(state: PeerSharingState) -> Generator[None, CborHead]:
 
     No declared length is checked, so this check, not the CBOR item, decides
     where the message ends: it returns exactly where Haskell's decoder returns.
+    Every list length is held to cborg's ``Int`` bound (:func:`_list_len`), so
+    a length above 2^63-1 fails at its head, as in Haskell (M7.7.5d, NET-16).
     """
-    decode_list_len((yield))
+    _list_len((yield))
     key = decode_word((yield))
     if state is PeerSharingState.StIdle and key == _MSG_SHARE_REQUEST:
         decode_word8((yield))
         return
     if state is PeerSharingState.StBusy and key == _MSG_SHARE_PEERS:
-        n = decode_list_len_or_indef((yield))
+        n = _list_len_or_indef((yield))
         if n is None:
             yield from decode_sequence_len_indef((yield), _address_decode)
         else:

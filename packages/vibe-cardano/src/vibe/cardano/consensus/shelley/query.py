@@ -77,7 +77,6 @@ from vibe.cardano.consensus.ledger.query import QueryFootprint
 from vibe.cardano.consensus.shelley.network_protocol_version import ShelleyNodeToClientVersion
 from vibe.cardano.core_types import Credential, TxIn
 from vibe.cardano.ledger.api.state_query import MemberStatus
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.address import (
     Addr,
     AddrBootstrap,
@@ -643,7 +642,7 @@ def _enc_credential(e: Encoder, c: Credential) -> None:
 
     ``ToCBOR`` is ``toPlainEncoding shelleyProtVer . encCBOR`` (Credential.hs:318-325, 346-347).
     """
-    out = Enc(_SHELLEY_PROT_VER)
+    out = Encoder(_SHELLEY_PROT_VER)
     enc_credential(out, c)
     e.encode_pre_encoded(out.result())
 

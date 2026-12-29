@@ -27,11 +27,19 @@ the same exact durations as Haskell's ``IOSim`` run.
 
 **Forkers.** The mempool reads ledger tables through a read-only forker of
 the LedgerDB. Haskell's ``ReadOnlyForker`` runs in ``m``; vibe's LedgerDB
-contract (``vibe.cardano.storage.ledger_db.api.ReadOnlyForker``) is ``async``,
-while the mempool is called from plain threads. The mempool therefore takes a
-synchronous :class:`MempoolForker` with the two fields it uses
-(``roforkerClose``, ``roforkerReadTables``); the bridge onto the LedgerDB is
-the node wiring's (m7.8.7c) and is recorded in ``docs/specs/gaps/mempool.md``.
+contract (``vibe.cardano.storage.ledger_db.api.ReadOnlyForker``) is
+synchronous and thread-safe (decision C2), like the mempool, which is called
+from plain threads. The mempool types its forker as :class:`MempoolForker`,
+the two fields it uses (``roforkerClose``, ``roforkerReadTables``); a
+LedgerDB ``ReadOnlyForker`` is one, so :func:`chain_db_ledger_interface`
+(m7.8.7e) hands it over as it is, with no bridge
+(``docs/specs/gaps/mempool.md``, "the mempool's forker is synchronous").
+
+**The ledger interface.** :func:`chain_db_ledger_interface` is
+``chainDBLedgerInterface`` (Common.hs:247-263): the mempool over the M7
+ChainDB, as ``initNodeKernel`` opens it (NodeKernel.hs:499-506). The node
+runs it from the C2 cutover (M7.6.9); until then it opens the interim
+interface of :mod:`vibe.cardano.mempool.node_ledger` (m7.8.7c).
 """
 
 from __future__ import annotations
@@ -40,7 +48,7 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from vibe.cardano.consensus.ledger.supports_mempool import (
     Invalidated,
@@ -73,8 +81,16 @@ from vibe.cardano.mempool.txseq import (
     to_tuples,
 )
 from vibe.cardano.network.block import Origin, PointOrOrigin, point_hash
-from vibe.cardano.storage.ledger_db.api import PointNotOnChain, PointTooOld
+from vibe.cardano.storage.ledger_db.api import (
+    PointNotOnChain,
+    PointTooOld,
+    SpecificPoint,
+    ledger_state_read_only_forker,
+)
 from vibe.core.stm import TMVar, Transaction
+
+if TYPE_CHECKING:
+    from vibe.cardano.storage.chain_db.api import ChainDB
 
 __haskell_module__ = "Ouroboros.Consensus.Mempool.Impl.Common"
 
@@ -103,6 +119,7 @@ __all__ = [
     "TraceMempoolSynced",
     "TraceMempoolTipMovedBetweenSTMBlocks",
     "ValidatedTxWithDiffs",
+    "chain_db_ledger_interface",
     "compute_snapshot",
     "init_internal_state",
     "init_mempool_env",
@@ -244,6 +261,68 @@ class LedgerInterface:
     """
 
     get_current_ledger_state: Callable[[Transaction], MempoolLedgerDBView]
+
+
+def chain_db_ledger_interface(
+    inst: MempoolInstances, chain_db: ChainDB[Any, Any]
+) -> LedgerInterface:
+    """``chainDBLedgerInterface``: the mempool's ledger interface over the ChainDB (Common.hs:247-263).
+
+    Haskell (ouroboros-consensus 88ae3dbc)::
+
+        getCurrentLedgerState = do
+          st <- ChainDB.getCurrentLedger chainDB
+          pure $ MempoolLedgerDBView (ledgerState st)
+               $ fmap (second ledgerStateReadOnlyForker)
+               $ ChainDB.openReadOnlyForkerAtPoint chainDB
+                   (SpecificPoint (castPoint $ getTip st))
+
+    The view's state is ``ledgerState`` of the ``ExtLedgerState`` at the
+    LedgerDB tip (``getCurrentLedger``, Query.hs:312-314). Its forker action
+    opens a read-only forker at exactly that state's point, never at whatever
+    the tip is when the action runs (``openReadOnlyForkerAtPoint``,
+    Query.hs:347-352), and views it as a ``LedgerState`` forker
+    (``ledgerStateReadOnlyForker``, Forker.hs:204-221). If the state has left
+    the LedgerDB meanwhile, the action returns the ``GetForkerError``
+    (``PointNotOnChain``/``PointTooOld``) unchanged, and ``initMempoolEnv``
+    and ``implSyncWithLedger`` start again (Common.hs:304-312,
+    Update.hs:573-579, ``TraceMempoolTipMovedBetweenSTMBlocks``). The forker is
+    not registered anywhere: the mempool closes it itself (Update.hs:641, 665,
+    682), as the Haskell comment on ``mldViewGetForker`` says
+    (Common.hs:239-244).
+
+    ``getTip`` of the ``ExtLedgerState`` is ``castPoint . getTip .
+    ledgerState`` (Ledger/Extended.hs:164-165): ``inst.get_tip`` of the
+    ledger state (the ``IsLedger LedgerState blk`` constraint's ``GetTip``).
+    ``chain_db`` is the ChainDB record
+    (:class:`vibe.cardano.storage.chain_db.api.ChainDB`); only
+    ``get_current_ledger`` and ``open_read_only_forker_at_point`` are used.
+
+    **The STM read.** Haskell's ``getCurrentLedger`` reads the LedgerDB's
+    ``TVar``, so the sync watcher's ``retry`` (Init.hs:64-82) wakes the moment
+    chain selection switches the tip. vibe's LedgerDB publishes its tip in a
+    lock-guarded cell, not a ``vibe.core.stm`` ``TVar``: the read here is
+    consistent but is not in the transaction's read set, so a waiting watcher
+    sees a new tip at its next re-run (any ``TVar`` commit, or
+    ``atomically``'s 1 s re-check), unless the switch calls
+    ``vibe.core.stm.wake_retrying`` (``docs/specs/gaps/mempool.md``, "the
+    node's mempool does not follow the LedgerDB tip yet").
+    """
+
+    def get_current_ledger_state(_tx: Transaction) -> MempoolLedgerDBView:
+        st = chain_db.get_current_ledger()
+        ls = st.ledger_state
+        target = SpecificPoint(inst.get_tip(ls))
+
+        def get_forker() -> Any:
+            frk = chain_db.open_read_only_forker_at_point(target)
+            if is_forker_error(frk):
+                return frk
+            return ledger_state_read_only_forker(frk)
+
+        return MempoolLedgerDBView(ls, get_forker)
+
+    return LedgerInterface(get_current_ledger_state)
 
 
 # ---------------------------------------------------------------------------

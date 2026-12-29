@@ -4,8 +4,9 @@ Implements :class:`vibe.tools.oracle.types.TipMonitor`. Criterion 7 asks that
 vibe "agrees on tip selection to within a generous 2160 slots for the
 entirety of that 10 days" with the Haskell node. The monitor watches every
 node and scores each round (every ``interval`` seconds, default 1) for each
-pair of nodes. How it reads the nodes gives the round rule: the ancestry rule
-(every node followed over chain-sync) or the sampled rule (m7.0.7 tips).
+pair of nodes. It follows every node over chain-sync and judges by the
+ancestry rule; the sampled rule (m7.0.7 tips) is kept only to replay the
+stored m7.0.7 samples.
 Under the ancestry rule each round gets two judgements, the window judgement
 (criterion 7's own wording) and the strict one (exact ancestry, a
 diagnostic); ``--rule`` picks the one that decides the verdict ("Verdict").
@@ -120,9 +121,13 @@ ahead of the tip it announces; that is at the tip (``tipmon_follow``).
 The sampled rule (m7.0.7, ``format`` 1 samples)
 -----------------------------------------------
 
-Kept for nodes read with ``cli`` or ``ping`` and for replaying the stored
-m7.0.7 runs (``infra/devnet/results/m7.0.7``, samples without ``"format"``).
-Every ``interval`` seconds it reads the tip of every node, all nodes at once:
+Kept only for replaying the stored m7.0.7 runs (``infra/devnet/results/m7.0.7``
+and the fixtures in ``tests/conformance/tipmon/recorded/``, samples without
+``"format"``). The monitor no longer samples tips: the ``cli`` and ``ping``
+modes that wrote those samples were removed after the m7.0.7b acceptance
+pass (VNODE-643; ``infra/devnet/results/m7.0.7b``). A replayed sample's node
+names its kind, whatever its method. Those runs read, every ``interval``
+seconds, the tip of every node, all nodes at once:
 
 * a Haskell node with ``cardano-cli query tip`` over its N2C socket
   (cardano-cli 11.7.0.0, the 11.2.4 release; output shape recorded in
@@ -215,7 +220,7 @@ node is a timeout within seconds), ``handshake``, ``protocol``,
 ``unconfirmed_too_long`` (window). vibe is the node under test and may fail chain-sync in any
 of these ways: each is a classified failure of its rounds, and the follower
 reconnects, so it never stops the monitor. ``missing`` (below) applies too.
-Under the sampled rule the kinds are:
+Under the sampled rule (stored m7.0.7 samples) the kinds are:
 
 * ``unreachable``: cardano-cli could not run or exited non-zero (no socket,
   connection refused, handshake refused, DNS failure of a stopped container);
@@ -331,7 +336,6 @@ import math
 import os
 import signal
 import socket
-import subprocess
 import sys
 import time
 from collections import deque
@@ -344,8 +348,7 @@ from pathlib import Path
 from typing import Literal
 
 from vibe.tools.oracle import tipmon_follow
-from vibe.tools.oracle.toolbox import parse_ping_tip, parse_query_tip, ping_hex_str
-from vibe.tools.oracle.types import PingTip, QueryTipOutput, TipAgreementReport
+from vibe.tools.oracle.types import PingTip, TipAgreementReport
 
 __all__ = [
     "DEFAULT_GRACE_S",
@@ -366,7 +369,6 @@ __all__ = [
     "VERDICT_RULES",
     "WINDOW_SLOTS",
     "AncestryEvaluator",
-    "CliProbe",
     "Evaluated",
     "Evaluator",
     "FollowerPool",
@@ -454,7 +456,7 @@ RUN_VIBE = "vibe"
 RUN_HASKELL_CONTROL = "haskell-control"
 
 NodeKind = Literal["haskell", "vibe"]
-Method = Literal["cli", "ping", "n2n"]
+Method = Literal["n2n"]
 
 
 # ---------------------------------------------------------------------------
@@ -482,41 +484,6 @@ class Tip:
     def key(self) -> tuple[int, int, str]:
         return (self.slot, self.block, self.hash)
 
-    @classmethod
-    def from_ping(cls, tip: PingTip) -> Tip:
-        """Ping's tip; anything that is neither genesis nor a 32-byte hash is a parse failure.
-
-        Ping decodes the hash as any ``ByteString`` (``HeaderHash
-        ChainSyncBlock = ByteString``, Ping.hs:782) and prints genesis as
-        slot 0, empty hash, block 0 (:813). An empty hash with a non-zero slot
-        or block is therefore a malformed tip, not genesis, and a header hash
-        (32 bytes) prints as 32 to 64 digits (``hexStr`` drops leading zeros
-        of each byte, :530-531).
-        """
-        digits = tip.hash_hex[2:] if tip.hash_hex.startswith("0x") else None
-        if digits == "":
-            if tip.slot_no != 0 or tip.block_no != 0:
-                raise ValueError(
-                    f"ping tip has an empty hash at slot {tip.slot_no}, block {tip.block_no}"
-                )
-            return GENESIS_TIP
-        if digits is None or not 32 <= len(digits) <= 64 or not _is_hex(digits):
-            raise ValueError(f"ping hash {tip.hash_hex!r} is not a 32-byte hash")
-        return cls(tip.slot_no, tip.block_no, tip.hash_hex)
-
-    @classmethod
-    def from_query(cls, out: QueryTipOutput) -> Tip:
-        """``query tip``'s tip: genesis only when slot, hash and block are all absent."""
-        if out.hash is None:
-            if out.slot is not None or out.block is not None:
-                raise ValueError("query tip has a slot or block but no hash")
-            return GENESIS_TIP
-        if out.slot is None or out.block is None:
-            raise ValueError("query tip has a hash but no slot or block")
-        if len(out.hash) != 32:
-            raise ValueError(f"query tip hash has {len(out.hash)} bytes, not 32")
-        return cls(out.slot, out.block, ping_hex_str(out.hash))
-
     def to_ping(self, rtt_s: float = 0.0) -> PingTip:
         digits = self.hash[2:]
         raw = b"" if self.origin else (bytes.fromhex(digits) if len(digits) == 64 else None)
@@ -524,19 +491,16 @@ class Tip:
 
 
 GENESIS_TIP = Tip(0, 0, "0x")
-_HEX_DIGITS = frozenset("0123456789abcdef")
-
-
-def _is_hex(digits: str) -> bool:
-    return _HEX_DIGITS.issuperset(digits)
 
 
 @dataclass(frozen=True, slots=True)
 class NodeSpec:
-    """One monitored node: ``NAME=KIND:METHOD:TARGET``.
+    """One monitored node: ``NAME=KIND:n2n:HOST:PORT``, followed over N2N chain-sync.
 
-    ``cli`` targets are an N2C socket path, ``ping`` and ``n2n`` (the
-    chain-sync follower) targets ``HOST:PORT``.
+    ``n2n`` is the only method. The m7.0.7 ``cli`` (``cardano-cli query tip``)
+    and ``ping`` (``cardano-cli ping --mode tip``) modes were removed after the
+    m7.0.7b acceptance pass (VNODE-643); their stored samples still replay
+    with the sampled rule, which judges by kind and name only.
     """
 
     name: str
@@ -553,10 +517,13 @@ class NodeSpec:
         kind, method, target = parts
         if kind not in ("haskell", "vibe"):
             raise ValueError(f"node {name}: kind must be haskell or vibe, not {kind!r}")
-        if method not in ("cli", "ping", "n2n"):
-            raise ValueError(f"node {name}: method must be cli, ping or n2n, not {method!r}")
-        if method in ("ping", "n2n") and not target.rpartition(":")[2].isdigit():
-            raise ValueError(f"node {name}: {method} target must be HOST:PORT, not {target!r}")
+        if method != "n2n":
+            raise ValueError(
+                f"node {name}: method must be n2n (the cli and ping modes were removed),"
+                f" not {method!r}"
+            )
+        if not target.rpartition(":")[2].isdigit():
+            raise ValueError(f"node {name}: n2n target must be HOST:PORT, not {target!r}")
         return cls(name, kind, method, target)  # type: ignore[arg-type]
 
 
@@ -650,111 +617,6 @@ class Round:
 def read_rounds(lines: Iterable[str]) -> list[Round]:
     """Parse ``samples.jsonl`` lines (blank lines skipped)."""
     return [Round.from_dict(json.loads(line)) for line in lines if line.strip()]
-
-
-# ---------------------------------------------------------------------------
-# Probes: cardano-cli query tip (N2C) and cardano-cli ping --mode tip (N2N)
-# ---------------------------------------------------------------------------
-
-
-def _brief(text: str) -> str:
-    """Non-empty lines of a tool's output joined, at most 300 characters."""
-    return " | ".join(x.strip() for x in text.splitlines() if x.strip())[:300]
-
-
-def _resolve(host: str, port: int) -> str:
-    """``HOST:PORT`` as an address literal ping accepts (``a.b.c.d:p`` or ``[v6]:p``)."""
-    info = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    family, _, _, _, sockaddr = sorted(info, key=lambda i: i[0] != socket.AF_INET)[0]
-    ip = sockaddr[0]
-    return f"[{ip}]:{port}" if family == socket.AF_INET6 else f"{ip}:{port}"
-
-
-class CliProbe:
-    """Reads one node's tip with the 11.2.4 ``cardano-cli`` binary."""
-
-    def __init__(
-        self,
-        magic: int,
-        *,
-        cardano_cli: str = "cardano-cli",
-        timeout_s: float = PROBE_TIMEOUT_S,
-        run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
-        resolve: Callable[[str, int], str] | None = None,
-    ) -> None:
-        self.magic = magic
-        self.cardano_cli = cardano_cli
-        self.timeout_s = timeout_s
-        self._run = run
-        self._resolve = resolve or _resolve
-
-    def argv(self, node: NodeSpec, address: str | None = None) -> list[str]:
-        if node.method == "cli":
-            return [
-                self.cardano_cli,
-                "query",
-                "tip",
-                "--socket-path",
-                node.target,
-                "--testnet-magic",
-                str(self.magic),
-            ]
-        return [
-            self.cardano_cli,
-            "ping",
-            "--mode",
-            "tip",
-            "--json",
-            "--quiet",
-            "--count",
-            "1",
-            "--network-magic",
-            str(self.magic),
-            address or node.target,
-        ]
-
-    def __call__(self, node: NodeSpec) -> NodeSample:
-        t0 = time.monotonic()
-        address = None
-        if node.method == "ping":
-            # Resolve the name here, with the libc resolver: ping's own DNS
-            # client did not resolve compose service names (devnet shakedown,
-            # 'file path "vibe-uv-standin:3001" does not exist').
-            host, _, port = node.target.rpartition(":")
-            try:
-                address = self._resolve(host.strip("[]"), int(port))
-            except OSError as e:
-                return NodeSample(None, "unreachable", f"cannot resolve {host}: {e}")
-        try:
-            r = self._run(
-                self.argv(node, address),
-                capture_output=True,
-                text=True,
-                timeout=self.timeout_s,
-                stdin=subprocess.DEVNULL,
-            )
-        except subprocess.TimeoutExpired:
-            return NodeSample(
-                None, "timeout", f"no answer in {self.timeout_s:g} s", self.timeout_s
-            )
-        except OSError as e:
-            return NodeSample(None, "unreachable", f"cannot run {self.cardano_cli}: {e}")
-        lat = time.monotonic() - t0
-        if r.returncode != 0:
-            detail = _brief(r.stderr) or _brief(r.stdout) or f"exit {r.returncode}"
-            return NodeSample(None, "unreachable", detail, lat)
-        try:
-            if node.method == "cli":
-                tip = Tip.from_query(parse_query_tip(r.stdout))
-            else:
-                tip = Tip.from_ping(parse_ping_tip(r.stdout))
-        except (ValueError, KeyError, TypeError) as e:
-            # cardano-cli ping exits 0 and prints no tip when the node answers
-            # MsgFindIntersect [] with MsgIntersectFound (Ping.hs:803-808).
-            err = _brief(r.stderr)
-            detail = f"{type(e).__name__}: {str(e)[:150]}" + (f" | stderr: {err}" if err else "")
-            return NodeSample(None, "parse", detail[:300], lat)
-        return NodeSample(tip, latency_s=lat)
 
 
 # ---------------------------------------------------------------------------
@@ -2100,17 +1962,6 @@ def steady_clock(
     return lambda: offset + mono()
 
 
-def rule_for(nodes: Sequence[NodeSpec]) -> str:
-    """The ancestry rule when every node is followed (``n2n``), else the sampled rule."""
-    methods = {n.method for n in nodes}
-    if "n2n" in methods and methods != {"n2n"}:
-        raise ValueError(
-            "the chain-sync follower (n2n) judges every node by ancestry: do not mix it"
-            f" with cli or ping nodes ({sorted(methods)})"
-        )
-    return RULE_ANCESTRY if methods == {"n2n"} else RULE_SAMPLED
-
-
 class FollowerPool:
     """One :class:`~vibe.tools.oracle.tipmon_follow.Follower` per ``n2n`` node; a round source."""
 
@@ -2187,9 +2038,11 @@ class TipMon:
     """Samples every node, keeps the histories, judges agreement and runs the watchdogs.
 
     Implements :class:`vibe.tools.oracle.types.TipMonitor`. With a ``source``
-    (a :class:`FollowerPool`) the rounds are follower snapshots judged by the
-    ancestry rule; otherwise ``probe`` reads each node's tip (the sampled
-    rule).
+    (a :class:`FollowerPool`, what ``run`` uses) the rounds are follower
+    snapshots judged by the ancestry rule (``rule``'s default). Without one,
+    rounds come from :meth:`ingest` (``replay``) or from ``probe``, a callable
+    giving each node's sample; ``rule="sampled"`` judges them by the m7.0.7
+    sampled rule, which only stored m7.0.7 samples still use.
     """
 
     def __init__(
@@ -2215,7 +2068,7 @@ class TipMon:
         self.nodes = list(nodes)
         self.probe = probe
         self.source = source
-        self.rule = rule if rule is not None else rule_for(nodes)
+        self.rule = rule if rule is not None else RULE_ANCESTRY
         if source is not None and self.rule != RULE_ANCESTRY:
             raise ValueError("a follower source is judged by the ancestry rule")
         self.clock = steady_clock() if clock is None else clock
@@ -2441,23 +2294,16 @@ def _cmd_run(args: argparse.Namespace) -> int:
         fh.write(rnd.to_json() + "\n")
         fh.flush()
 
-    try:
-        rule = rule_for(nodes)
-    except ValueError as e:
-        raise SystemExit(str(e)) from None
-    probe = CliProbe(args.magic, cardano_cli=args.cardano_cli, timeout_s=args.probe_timeout)
-    source = None
-    if rule == RULE_ANCESTRY:
-        source = FollowerPool(
-            nodes,
-            args.magic,
-            window_slots=args.window_slots,
-            probe_timeout_s=args.probe_timeout,
-            keepalive_s=args.keepalive,
-        ).start()
+    source = FollowerPool(
+        nodes,
+        args.magic,
+        window_slots=args.window_slots,
+        probe_timeout_s=args.probe_timeout,
+        keepalive_s=args.keepalive,
+    ).start()
     mon = TipMon(
         nodes,
-        probe,
+        lambda n: MISSING,
         source=source,
         horizon=horizon,
         window_slots=args.window_slots,
@@ -2614,7 +2460,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         p.add_argument(
             "--node",
             action="append",
-            help="NAME=haskell|vibe:n2n|cli|ping:TARGET (repeatable; default $TIPMON_NODES)",
+            help="NAME=haskell|vibe:n2n:HOST:PORT (repeatable; default $TIPMON_NODES)",
         )
         p.add_argument("--genesis", type=Path, help="shelley-genesis.json (enables the watchdog)")
         p.add_argument("--window-slots", type=int, default=WINDOW_SLOTS)
@@ -2628,7 +2474,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             default=RULE_WINDOW,
             help="the judgement that decides the verdict: window (criterion 7, the default"
             " pending Elder's confirmation) or strict (every round on one chain); both are"
-            " reported. Sampled (cli/ping) runs have only the strict judgement",
+            " reported. Replayed m7.0.7 samples (format 1) have only the strict judgement",
         )
         p.add_argument(
             "--startup-timeout",
@@ -2644,7 +2490,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             " in which vibe produced nothing fails closed",
         )
 
-    p = sub.add_parser("run", help="sample the nodes and write samples.jsonl and summary.json")
+    p = sub.add_parser("run", help="follow the nodes and write samples.jsonl and summary.json")
     common(p)
     p.add_argument("--magic", type=int, default=int(os.environ.get("TIPMON_MAGIC", "42")))
     env_duration = os.environ.get("TIPMON_DURATION")
@@ -2654,7 +2500,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=float(env_duration) if env_duration else None,
         help="seconds (default $TIPMON_DURATION, else until stopped)",
     )
-    p.add_argument("--cardano-cli", default="cardano-cli")
     p.add_argument(
         "--keepalive",
         type=float,

@@ -48,14 +48,8 @@ from vibe.cardano.network.handshake.node_to_node_versions import node_to_node_ve
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 PATH = Path(__file__).parent / "vectors" / "network" / "n2n_ping.json"
-DOC = json.loads(PATH.read_text()) if PATH.exists() else {}
-CASES = {c["label"]: c for c in DOC.get("cases", [])}
-
-needs_capture = pytest.mark.skipif(
-    not CASES,
-    reason="no n2n_ping vectors: run tests/conformance/network_oracle/capture_n2n_ping.py "
-    "under the docker lock",
-)
+DOC = json.loads(PATH.read_text())
+CASES = {c["label"]: c for c in DOC["cases"]}
 
 #: cardano-node 11.2.4's git rev (the vendor/cardano-node pin).
 NODE_REV = "206291115de9cc2c6661827e60748468062f421b"
@@ -127,13 +121,11 @@ def _handshake_sdus(case: dict) -> tuple[bytes, bytes]:
     return bytes.fromhex(cli[0]["payload_hex"]), bytes.fromhex(vibe[0]["payload_hex"])
 
 
-@needs_capture
 def test_capture_is_from_cardano_cli_11_2_4() -> None:
     assert NODE_REV in DOC["cardano_cli_version"]
     assert set(CASES) == set(EXPECTED)
 
 
-@needs_capture
 @pytest.mark.parametrize("label", sorted(EXPECTED))
 def test_haskell_proposal_is_the_ping_table(label: str) -> None:
     """Haskell's bytes equal the table transcribed from Ping.hs, and vibe decodes them."""
@@ -146,7 +138,6 @@ def test_haskell_proposal_is_the_ping_table(label: str) -> None:
     assert sorted(msg.versions) == list(NodeToNodeVersion)
 
 
-@needs_capture
 def test_haskell_v16_entry_decodes_with_five_fields() -> None:
     """The V16 proposal of a Haskell client decodes per node-to-node-version-data-v16.cddl."""
     from vibe.cardano.network.handshake.node_to_node_version import (
@@ -169,7 +160,6 @@ def test_haskell_v16_entry_decodes_with_five_fields() -> None:
     )
 
 
-@needs_capture
 @pytest.mark.parametrize("label", sorted(EXPECTED))
 def test_vibe_reply_is_haskells(label: str) -> None:
     """Vibe's recorded reply equals the Haskell-derived bytes, and the pure server still gives it."""
@@ -179,7 +169,6 @@ def test_vibe_reply_is_haskells(label: str) -> None:
     assert srv.run_n2n_handshake_server(proposal, local).reply == reply
 
 
-@needs_capture
 def test_haskell_decodes_vibes_query_reply() -> None:
     """cardano-cli printed vibe's table: V14 and V15 with the node's data (Ping.hs:1280-1296)."""
     case = CASES["query"]
@@ -196,7 +185,6 @@ def test_haskell_decodes_vibes_query_reply() -> None:
     assert tables == {"NodeToNodeV_14": data, "NodeToNodeV_15": data}
 
 
-@needs_capture
 def test_haskell_accepts_vibes_accept_and_pings() -> None:
     """After vibe's MsgAcceptVersion, ping ran keep-alive on the mux: one cookie answered."""
     case = CASES["ping"]
@@ -208,7 +196,6 @@ def test_haskell_accepts_vibes_accept_and_pings() -> None:
     assert ("vibe", "820100") in keep_alive
 
 
-@needs_capture
 @pytest.mark.parametrize("label", ["query-wrong-magic", "ping-wrong-magic"])
 def test_haskell_reads_vibes_refusal(label: str) -> None:
     """Haskell's client decoded vibe's MsgRefuse as a message and failed the handshake.

@@ -100,35 +100,37 @@ def nes_span(state: bytes) -> tuple[int, int]:
 
 def _gov_action_state(i: int, deposit: int, cred: Any) -> bytes:
     """``EncCBOR (GovActionState era)`` of an ``InfoAction`` (Procedures.hs:333-343)."""
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
     from vibe.cardano.ledger.core.credential import credential_hash, is_script_hash_obj
 
     is_script = is_script_hash_obj(cred)
     h = credential_hash(cred)
-    e = Enc(9)
-    e.list_len(7)
-    e.list_len(2)  # GovActionId
-    e.bytes_(hashlib.blake2b(f"vibe-drep-pulser-tx-{i}".encode(), digest_size=32).digest())
-    e.word(0)
+    e = Encoder(Version(9))
+    e.encode_list_len(7)
+    e.encode_list_len(2)  # GovActionId
+    e.encode_bytes(hashlib.blake2b(f"vibe-drep-pulser-tx-{i}".encode(), digest_size=32).digest())
+    e.encode_word(0)
     for _ in range(3):  # committee, DRep and pool votes
-        e.map_len(0)
-    e.list_len(4)  # ProposalProcedure
-    e.word(deposit)
-    e.bytes_(bytes([0xF0 if is_script else 0xE0]) + bytes(h))  # testnet account address
-    e.list_len(1)
-    e.word(6)  # InfoAction
-    e.list_len(2)  # Anchor
-    e.text("")
-    e.bytes_(bytes(32))
-    e.word(2)  # proposed in
-    e.word(30)  # expires after
+        e.encode_map_len(0)
+    e.encode_list_len(4)  # ProposalProcedure
+    e.encode_word(deposit)
+    e.encode_bytes(bytes([0xF0 if is_script else 0xE0]) + bytes(h))  # testnet account address
+    e.encode_list_len(1)
+    e.encode_word(6)  # InfoAction
+    e.encode_list_len(2)  # Anchor
+    e.encode_string("")
+    e.encode_bytes(bytes(32))
+    e.encode_word(2)  # proposed in
+    e.encode_word(30)  # expires after
     return e.result()
 
 
 def _with_proposals(gov_raw: bytes, extra: list[bytes]) -> bytes:
     """The ``ConwayGovState`` with ``extra`` appended to its proposals' ``OMap``."""
     from vibe.cardano.binary.decoder import VersionedDecoder
-    from vibe.cardano.ledger.core._encoder import Enc
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import Encoder
 
     d = VersionedDecoder(gov_raw, 9)
     n = d.decode_list_len()
@@ -146,8 +148,8 @@ def _with_proposals(gov_raw: bytes, extra: list[bytes]) -> bytes:
         items.append(gov_raw[s : d.offset()])
     rest = gov_raw[d.offset() :]
     items += extra
-    e = Enc(9)
-    e.list_len(len(items))
+    e = Encoder(Version(9))
+    e.encode_list_len(len(items))
     return head + b"\x82" + roots + e.result() + b"".join(items) + rest
 
 

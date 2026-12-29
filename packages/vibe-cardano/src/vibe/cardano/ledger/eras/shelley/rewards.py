@@ -42,8 +42,8 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, NewType
 
 from vibe.cardano.binary.decoder import VersionedDecoder, decode_rational, decode_rec_d
+from vibe.cardano.binary.encoder import Encoder, encode_rational
 from vibe.cardano.core_types import Credential, KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import (
     BlocksMade,
     NonNegativeInterval,
@@ -267,11 +267,11 @@ def leader_reward_to_general(r: LeaderOnlyReward) -> Reward:
     return Reward(RewardType.LEADER_REWARD, r.l_reward_pool, r.l_reward_amount)
 
 
-def enc_leader_only_reward(e: Enc, r: LeaderOnlyReward) -> None:
+def enc_leader_only_reward(e: Encoder, r: LeaderOnlyReward) -> None:
     """``encode $ Rec LeaderOnlyReward !> To pool !> To c`` (Rewards.hs:231-232)."""
-    e.list_len(2)
-    e.bytes_(r.l_reward_pool)
-    e.integer(r.l_reward_amount.un_coin)
+    e.encode_list_len(2)
+    e.encode_bytes(r.l_reward_pool)
+    e.encode_integer(r.l_reward_amount.un_coin)
 
 
 def dec_leader_only_reward(d: VersionedDecoder) -> LeaderOnlyReward:
@@ -301,15 +301,15 @@ class PoolRewardInfo:
     pool_leader_reward: LeaderOnlyReward
 
 
-def enc_pool_reward_info(e: Enc, p: PoolRewardInfo) -> None:
+def enc_pool_reward_info(e: Encoder, p: PoolRewardInfo) -> None:
     """``EncCBOR PoolRewardInfo``: a 5-element ``Rec`` (Rewards.hs:260-269)."""
     from vibe.cardano.ledger.core.state_codec import enc_stake_pool_snap_shot
 
-    e.list_len(5)
-    e.rational(p.pool_relative_stake)
-    e.integer(p.pool_pot.un_coin)
+    e.encode_list_len(5)
+    encode_rational(e, p.pool_relative_stake)
+    e.encode_integer(p.pool_pot.un_coin)
     enc_stake_pool_snap_shot(e, p.pool_ps)
-    e.integer(p.pool_blocks)
+    e.encode_integer(p.pool_blocks)
     enc_leader_only_reward(e, p.pool_leader_reward)
 
 

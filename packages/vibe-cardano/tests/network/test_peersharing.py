@@ -28,12 +28,16 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as hst
 
+from vibe.cardano.binary.decoding import DecoderError
+from vibe.cardano.binary.reader import CborReader
 from vibe.cardano.network import peersharing_protocol
 from vibe.cardano.network.mux.api import ExceededTimeLimit
 from vibe.cardano.network.peersharing import (
@@ -55,6 +59,7 @@ from vibe.cardano.network.peersharing import (
     encode_peer_address,
     encode_share_peers,
     encode_share_request,
+    peer_sharing_prefix_check,
 )
 from vibe.cardano.network.peersharing_protocol import (
     PeerSharingProtocolViolation,
@@ -62,6 +67,7 @@ from vibe.cardano.network.peersharing_protocol import (
     run_peer_sharing_server,
 )
 from vibe.core.protocols import Agency, ProtocolError
+from vibe.core.protocols.cbor_prefix import PrefixDecodeFailure
 from vibe.core.protocols.limits import DecoderFailure, ExceededSizeLimit
 from vibe.core.protocols.runner import ChannelReader
 
@@ -525,6 +531,132 @@ async def test_server_rejects_at_once(hex_: str) -> None:
     with pytest.raises(DecoderFailure) as info:
         await asyncio.wait_for(server, 1)
     assert info.value.state is PeerSharingState.StIdle
+
+
+# ---------------------------------------------------------------------------
+# cborg's Int bound on list lengths (M7.7.5d, NET-16): cborg reads a list
+# length into an ``Int``, so a ``9b`` head above 2^63-1 fails at the head
+# (``DeserialiseFailure 0 "expected list len"``). The 11.2.4 oracle froze that
+# verdict for ``decodeListLen`` on ``9b8000000000000000`` (row
+# ``list-len-too-big``). Peer sharing is framed by its decoder, so before the
+# bound these heads waited for the rest of a message Haskell has refused.
+# ---------------------------------------------------------------------------
+
+_ORACLE = Path(__file__).resolve().parents[1] / "binary/golden/primitive_decoders.oracle.jsonl"
+_TOO_BIG = "9b8000000000000000"  # 2^63
+_INT_MAX = "9b7fffffffffffffff"  # 2^63 - 1
+
+
+def _oracle_rows(case_id: str) -> list[dict]:
+    with _ORACLE.open() as f:
+        rows = [json.loads(line) for line in f]
+    return [r for r in rows if r["id"] == case_id]
+
+
+def _heads(hex_: str) -> list[tuple[int, int, int]]:
+    """The item heads of ``hex_`` as ``(major, ai, argument)``, as the scanner sends them."""
+    data = bytes.fromhex(hex_)
+    out, i = [], 0
+    while i < len(data):
+        ib = data[i]
+        major, ai = ib >> 5, ib & 0x1F
+        width = {24: 1, 25: 2, 26: 4, 27: 8}.get(ai, 0)
+        arg = int.from_bytes(data[i + 1 : i + 1 + width], "big") if width else ai
+        out.append((major, ai, -1 if ai == 31 else arg))
+        i += 1 + width
+    return out
+
+
+def _check_fails_at(state: PeerSharingState, hex_: str) -> int | None:
+    """Feed ``hex_``'s heads to the prefix check; the index of the head it fails on."""
+    check = peer_sharing_prefix_check(state)
+    assert check is not None
+    next(check)
+    for i, head in enumerate(_heads(hex_)):
+        try:
+            check.send(head)
+        except PrefixDecodeFailure:
+            return i
+        except StopIteration:
+            return None
+    return None
+
+
+def test_oracle_refuses_a_list_len_above_int_max() -> None:
+    """The frozen Haskell verdict: cborg's ``decodeListLen`` fails on 2^63 at offset 0."""
+    rows = _oracle_rows("list-len-too-big")
+    assert rows and all(r["cbor"] == _TOO_BIG and r["decoder"] == "list_len" for r in rows)
+    assert all(r["verdict"]["ok"] is False for r in rows)
+    assert {r["verdict"]["error"]["text"] for r in rows} == {
+        'DeserialiseFailure 0 "expected list len"'
+    }
+    # Our full decoder agrees, for both list-length primitives the codec uses.
+    with pytest.raises(DecoderError):
+        CborReader(bytes.fromhex(_TOO_BIG)).decode_list_len()
+    with pytest.raises(DecoderError):
+        CborReader(bytes.fromhex(_TOO_BIG)).decode_list_len_or_indef()
+    assert CborReader(bytes.fromhex(_INT_MAX)).decode_list_len() == (1 << 63) - 1
+    assert CborReader(bytes.fromhex(_INT_MAX)).decode_list_len_or_indef() == (1 << 63) - 1
+
+
+@pytest.mark.parametrize(
+    ("state", "prefix", "at"),
+    [
+        # The message's own ``_ <- decodeListLen`` (Codec.hs:62).
+        (PeerSharingState.StIdle, "", 0),
+        (PeerSharingState.StBusy, "", 0),
+        # ``decodeListWith``'s ``decodeListLenOrIndef`` (Codec.hs:88-93).
+        (PeerSharingState.StBusy, "8201", 2),
+        # ``decodeRemoteAddress``'s ``_ <- decodeListLen`` (PeerSharing/Codec.hs:51),
+        # in an indefinite and in a definite peer list.
+        (PeerSharingState.StBusy, "82019f", 3),
+        (PeerSharingState.StBusy, "820181", 3),
+    ],
+)
+def test_prefix_check_fails_a_list_len_above_int_max(
+    state: PeerSharingState, prefix: str, at: int
+) -> None:
+    """2^63 fails at its head; 2^63-1 passes the head, as cborg takes it
+    (FAILS without the bound: every 2^63 head is taken and the check waits).
+    """
+    assert _check_fails_at(state, prefix + _TOO_BIG) == at
+    assert _check_fails_at(state, prefix + _INT_MAX) is None
+    with pytest.raises(ValueError):
+        decode_message(bytes.fromhex(prefix + _TOO_BIG), state)
+
+
+async def test_server_rejects_a_list_len_above_int_max_at_once() -> None:
+    """A bare ``9b 80..`` in StIdle's ``waitForever`` is a DecoderFailure at once
+    (FAILS without the bound: the server waits forever for the key).
+    """
+    client_end, server_end = _pair()
+    server = _server(server_end)
+    await client_end.send(bytes.fromhex(_TOO_BIG))
+    with pytest.raises(DecoderFailure) as info:
+        await asyncio.wait_for(server, 1)
+    assert info.value.state is PeerSharingState.StIdle
+
+
+@pytest.mark.parametrize("reply", ["8201" + _TOO_BIG, "82019f" + _TOO_BIG])
+async def test_client_rejects_a_list_len_above_int_max_at_once(reply: str) -> None:
+    """A peer list or address of length 2^63 in StBusy fails at its head,
+    not at ``longWait`` (FAILS without the bound: the client times out here).
+    """
+    client_end, server_end = _pair()
+
+    async def on_peers(_peers: list[PeerAddress]) -> None:
+        raise AssertionError("a refused reply must not be delivered")
+
+    client = asyncio.create_task(
+        run_peer_sharing_client(
+            client_end, on_peers_received=on_peers, request_interval=0, max_peers_per_request=10
+        )
+    )
+    await asyncio.wait_for(server_end.recv(), 1)
+    await server_end.send(bytes.fromhex(reply))
+    with pytest.raises(DecoderFailure) as info:
+        await asyncio.wait_for(client, 1)
+    assert info.value.state is PeerSharingState.StBusy
 
 
 def _padded_ipv4(size: int) -> bytes:

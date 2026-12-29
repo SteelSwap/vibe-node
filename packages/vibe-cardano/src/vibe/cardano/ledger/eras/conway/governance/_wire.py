@@ -39,7 +39,7 @@ Encoders return the bytes the serialization layer's ``Encoder``
 the Conway protocol versions 9-11 (from version 9 sets carry tag 258; maps and
 lists of more than 23 entries are indefinite-length,
 ``variableListLenEncoding``/``variableMapLenEncoding``,
-vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding/Encoder.hs:397-491).
+vendor/cardano-ledger/libs/cardano-ledger-binary/src/Cardano/Ledger/Binary/Encoding/Encoder.hs:397-508).
 Map and set entries are written in the key's Haskell ``Ord``; the ``*_key``
 functions give that order for keys that have no Python ordering.
 """
@@ -65,7 +65,7 @@ from vibe.cardano.binary.encoder import (
     variable_map_len_encoding,
 )
 from vibe.cardano.core_types import Credential, KeyHash, ScriptHash
-from vibe.cardano.ledger.core._encoder import Enc
+from vibe.cardano.ledger.core.base_types import decode_text_size_n
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import (
     KEY_HASH_TAG,
@@ -162,7 +162,7 @@ def enc_list(items: Iterable[bytes]) -> bytes:
 
 
 def enc_seq(xs: Sequence[T], enc: Callable[[T], bytes]) -> bytes:
-    """``encodeSeq``/``encodeStrictSeq`` (Encoder.hs:512-520): variable-length list."""
+    """``encodeSeq``/``encodeStrictSeq`` (Encoder.hs:512-518): variable-length list."""
     return enc_list(enc(x) for x in xs)
 
 
@@ -345,7 +345,7 @@ def enc_drep_state(state: DRepState) -> bytes:
     """
     from vibe.cardano.ledger.eras.conway.state import vstate
 
-    e = Enc(int(_CONWAY_VERSION))
+    e = Encoder(Version(_CONWAY_VERSION))
     vstate.enc_drep_state(e, state)
     return e.result()
 
@@ -516,9 +516,7 @@ def dec_anchor(d: Decoder) -> Anchor:
     """
 
     def body(d: Decoder) -> Anchor:
-        url = d.decode_string()
-        if len(url.encode("utf-8")) > _URL_LIMIT:
-            d.fail(f"Text exceeds {_URL_LIMIT} bytes")
+        url = decode_text_size_n(d, _URL_LIMIT)
         return Anchor(url, dec_safe_hash(d))  # type: ignore[arg-type]
 
     return rec_d_below_12(d, "Anchor", 2, body)

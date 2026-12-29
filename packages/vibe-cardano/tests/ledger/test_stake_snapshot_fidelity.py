@@ -23,9 +23,9 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder
-from vibe.cardano.binary.decoding import DecoderError
+from vibe.cardano.binary.decoding import DecoderError, Version
+from vibe.cardano.binary.encoder import Encoder
 from vibe.cardano.core_types import KeyHash
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.base_types import unsafe_non_zero
 from vibe.cardano.ledger.core.coin import Coin, CompactCoin
 from vibe.cardano.ledger.core.credential import (
@@ -72,7 +72,7 @@ def _swd(rng: random.Random) -> StakeWithDelegation:
 
 
 def _enc(snap: Any) -> bytes:
-    e = Enc(9)
+    e = Encoder(Version(9))
     enc_snap_shot(e, snap)
     return e.result()
 
@@ -119,17 +119,17 @@ def test_a_group_built_after_a_restart_never_reuses_a_retired_groups_tables(
 
 def _gov_with_drep_state(gov: StoredPulserGovState, cred: Any, drep_state: bytes) -> bytes:
     """The gov state with ``psDRepState`` replaced by one DRep whose state is ``drep_state``."""
-    e = Enc(9)
-    e.raw(gov.head)
-    e.map_len(1)
+    e = Encoder(Version(9))
+    e.encode_pre_encoded(gov.head)
+    e.encode_map_len(1)
     enc_credential(e, cred)
-    e.raw(drep_state)
-    e.raw(gov.tail)
+    e.encode_pre_encoded(drep_state)
+    e.encode_pre_encoded(gov.tail)
     return e.result()
 
 
 def _drep_state_bytes(s: DRepState) -> bytes:
-    e = Enc(9)
+    e = Encoder(Version(9))
     enc_drep_state(e, s)
     return e.result()
 
@@ -158,7 +158,7 @@ def test_streamed_ps_drep_state_keeps_the_recd_verdicts(tmp_path: Path, form: st
         if form == "indefinite_drep_state":
             body = _indefinite(body, 4)
         elif form == "indefinite_anchor":
-            ea = Enc(9)
+            ea = Encoder(Version(9))
             enc_anchor(ea, anchor)
             a = ea.result()
             assert body.count(a) == 1
@@ -274,7 +274,7 @@ def _with_snapshots(nes: Any, ss: Any) -> Any:
 
 
 def _enc_all(ss: Any) -> bytes:
-    e = Enc(9)
+    e = Encoder(Version(9))
     enc_snap_shots(e, ss)
     return e.result()
 
@@ -331,7 +331,7 @@ def _bls_key_state_bytes() -> bytes:
 
     vk = pyblst.BlstP2Element().hash_to_group(b"vk", b"vibe-test").compress()
     pop = pyblst.BlstP1Element().hash_to_group(b"pop", b"vibe-test").compress()
-    e = Enc(9)
+    e = Encoder(Version(9))
     enc_bls_key_state(e, BlsKeyState(BlsKey(vk, pop), 12))
     return e.result()
 
@@ -339,7 +339,7 @@ def _bls_key_state_bytes() -> bytes:
 def _pool_distr_bytes() -> bytes:
     from vibe.cardano.ledger.core.state_codec import PoolDistr, enc_pool_distr
 
-    e = Enc(9)
+    e = Encoder(Version(9))
     enc_pool_distr(e, PoolDistr({}, unsafe_non_zero(Coin(7))))
     return e.result()
 

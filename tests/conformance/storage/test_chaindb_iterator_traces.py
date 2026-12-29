@@ -43,6 +43,7 @@ import asyncio
 import hashlib
 import json
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -50,9 +51,11 @@ import pytest
 from storage.chaindb_sm_replay import (
     ITERATOR_COMMANDS,
     Replay,
+    case_at,
+    case_refs,
     iterator_result_gced_eq,
+    load_part,
 )
-from storage.chaindb_sm_replay import cases as load_cases
 
 from vibe.cardano.storage.chain_db.iterator_impl import (
     BlockGCedFromVolatileDB,
@@ -68,14 +71,23 @@ from vibe.tools.oracle import chaindb_sm_traces as sm
 REPO = Path(__file__).resolve().parents[3]
 VENDOR = REPO / "vendor/ouroboros-consensus"
 
-_FILES = sorted(sm.OUT_DIR.glob("*.jsonl")) if sm.OUT_DIR.exists() else []
+_FILES = sorted(p for p in sm.OUT_DIR.iterdir() if p.suffix == ".jsonl")
 pytestmark = pytest.mark.conformance  # frozen Haskell evidence: never skips (m7.0.15b audit)
 
-_CASES = [
-    (i, c)
-    for i, c in load_cases(_FILES)
-    if any(s["cmd"]["cmd"] in ITERATOR_COMMANDS for s in c.steps)
-]
+_CASES = case_refs(_FILES, ITERATOR_COMMANDS)
+
+
+@pytest.fixture
+def case(request: pytest.FixtureRequest) -> sm.Case:
+    """The case a parametrized id names, loaded from its part file."""
+    return case_at(request.param)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _drop_loaded_part() -> Iterator[None]:
+    """Free the last part file loaded once the module is done."""
+    yield
+    load_part.cache_clear()
 
 
 def _resp_kind(name: str, resp: dict[str, Any]) -> str:
@@ -113,7 +125,7 @@ def replay(case: sm.Case) -> tuple[Counter[str], list[Any]]:
     return asyncio.run(run())
 
 
-@pytest.mark.parametrize(("case"), [c for _, c in _CASES], ids=[i for i, _ in _CASES])
+@pytest.mark.parametrize(("case"), _CASES, ids=[r.id for r in _CASES], indirect=True)
 def test_iterator_responses_equal_haskell(case: sm.Case) -> None:
     """Every iterator response of the case equals Haskell's (the model's, which the real ChainDB gave)."""
     replay(case)

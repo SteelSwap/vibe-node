@@ -15,6 +15,8 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from vibe.cardano.binary.decoding import Version
+from vibe.cardano.binary.encoder import Encoder, encode_map, encode_map_ascending, encode_set
 from vibe.cardano.consensus.ledger.tables import (
     InMemoryUTxOTables,
     iter_tables,
@@ -22,14 +24,13 @@ from vibe.cardano.consensus.ledger.tables import (
     unstow_ledger_tables,
 )
 from vibe.cardano.core_types import TxIn
-from vibe.cardano.ledger.core._encoder import Enc
 from vibe.cardano.ledger.core.coin import CompactCoin
 from vibe.cardano.ledger.core.credential import (
     cred_ord,
     key_hash_obj,
     script_hash_obj,
 )
-from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateMap
+from vibe.cardano.ledger.core.state.state_map import InMemoryStateMap, StateMap, StateSet
 from vibe.cardano.ledger.core.state.utxo import UTxO
 from vibe.cardano.ledger.core.state_codec import enc_compact_coin, enc_credential
 from vibe.cardano.ledger.core.tx_out import mk_tx_out, pack_tx_in
@@ -57,9 +58,9 @@ def test_state_map_encodes_as_map(n: int, seed: int) -> None:
     assert isinstance(sm, StateMap) and sm == plain
     assert [k for k, _ in sm.ordered_items()] == sorted(plain, key=cred_ord)
     for version in (2, 9):
-        a, b = Enc(version), Enc(version)
-        a.map_(plain, enc_credential, enc_compact_coin, key=cred_ord)
-        b.map_(sm, enc_credential, enc_compact_coin, key=cred_ord)
+        a, b = Encoder(version), Encoder(version)
+        encode_map(a, enc_credential, enc_compact_coin, plain, key=cred_ord)
+        encode_map(b, enc_credential, enc_compact_coin, sm, key=cred_ord)
         assert a.result() == b.result()
 
 
@@ -152,9 +153,29 @@ def test_map_uses_the_scan_only_for_its_own_order() -> None:
         tag, h = cred_ord(c)
         return (-tag, bytes(255 - b for b in h))
 
-    a, b = Enc(9), Enc(9)
-    a.map_(plain, enc_credential, enc_compact_coin, key=cred_ord)
-    b.map_(InMemoryStateMap(reverse, plain), enc_credential, enc_compact_coin, key=cred_ord)
+    a, b = Encoder(Version(9)), Encoder(Version(9))
+    encode_map(a, enc_credential, enc_compact_coin, plain, key=cred_ord)
+    encode_map(b, enc_credential, enc_compact_coin, InMemoryStateMap(reverse, plain), key=cred_ord)
+    assert a.result() == b.result()
+
+
+class _ScanOnlyMap(InMemoryStateMap):  # type: ignore[type-arg]
+    """A stand-in store that may only be read by its ``ordered_items`` scan."""
+
+    __slots__ = ()
+
+    def items(self):  # type: ignore[no-untyped-def, override]
+        raise AssertionError("the encoder collected the map instead of scanning it")
+
+
+@pytest.mark.parametrize("version", [1, 2, 9, 12])
+def test_map_streams_a_state_map_in_its_own_order(version: int) -> None:
+    """``encode_map`` scans a ``StateMap`` kept in the requested ``Ord``; bytes as the sort."""
+    rng = random.Random(31)
+    plain = {_cred(rng): CompactCoin(i + 1) for i in range(30)}
+    a, b = Encoder(Version(version)), Encoder(Version(version))
+    encode_map(a, enc_credential, enc_compact_coin, plain, key=cred_ord)
+    encode_map(b, enc_credential, enc_compact_coin, _ScanOnlyMap(cred_ord, plain), key=cred_ord)
     assert a.result() == b.result()
 
 
@@ -162,7 +183,59 @@ def test_map_ascending_checks_the_count() -> None:
     rng = random.Random(19)
     c = _cred(rng)
     with pytest.raises(ValueError, match="header says 2 entries, got 1"):
-        Enc(9).map_ascending(2, iter([(c, CompactCoin(1))]), enc_credential, enc_compact_coin)
+        encode_map_ascending(
+            Encoder(Version(9)), enc_credential, enc_compact_coin, 2, iter([(c, CompactCoin(1))])
+        )
+
+
+class _ScanSet(StateSet):
+    """A ``StateSet`` that scans in ``key_order`` and counts its scans (or yields too few)."""
+
+    def __init__(self, order, xs, short: bool = False):  # type: ignore[no-untyped-def]
+        self._order, self._xs, self._short, self.scans = order, frozenset(xs), short, 0
+
+    @property
+    def key_order(self):  # type: ignore[no-untyped-def]
+        return self._order
+
+    def ordered(self):  # type: ignore[no-untyped-def]
+        self.scans += 1
+        xs = sorted(self._xs, key=self._order)
+        return iter(xs[1:] if self._short else xs)
+
+    def with_delta(self, delta):  # type: ignore[no-untyped-def]
+        raise NotImplementedError
+
+    def __contains__(self, x: object) -> bool:
+        return x in self._xs
+
+    def __iter__(self):  # type: ignore[no-untyped-def]
+        return iter(self._xs)
+
+    def __len__(self) -> int:
+        return len(self._xs)
+
+
+@pytest.mark.parametrize("version", [1, 2, 9, 12])
+def test_set_streams_a_state_set_in_its_own_order(version: int) -> None:
+    """``encode_set`` scans a ``StateSet`` kept in the requested ``Ord``; bytes as the sort."""
+    rng = random.Random(23)
+    xs = {_cred(rng) for _ in range(30)}
+    s = _ScanSet(cred_ord, xs)
+    a, b = Encoder(Version(version)), Encoder(Version(version))
+    encode_set(a, enc_credential, frozenset(xs), key=cred_ord)
+    encode_set(b, enc_credential, s, key=cred_ord)
+    assert s.scans == 1 and a.result() == b.result()
+    c = Encoder(Version(version))
+    encode_set(c, enc_credential, s, key=lambda x: cred_ord(x))  # another key object: sorted
+    assert s.scans == 1
+
+
+def test_set_scan_checks_the_count() -> None:
+    rng = random.Random(29)
+    s = _ScanSet(cred_ord, {_cred(rng) for _ in range(3)}, short=True)
+    with pytest.raises(ValueError, match="header says 3 elements, got 2"):
+        encode_set(Encoder(Version(9)), enc_credential, s, key=cred_ord)
 
 
 class _PackedOrderTables(InMemoryUTxOTables):

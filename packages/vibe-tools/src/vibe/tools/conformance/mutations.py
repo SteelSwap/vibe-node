@@ -57,8 +57,9 @@ __all__ = [
 ]
 
 _BREAK = 0xFF
-#: CBOR tag 258: a set (CIP-0021 / the ledger's ``encodeSetTag``,
-#: cardano-ledger-binary Cardano/Ledger/Binary/Encoding/Encoder.hs ``setTag``).
+#: CBOR tag 258: a set (CIP-0021 / the ledger's ``setTag``, cardano-ledger-binary
+#: Cardano/Ledger/Binary/Decoding/Decoder.hs:893-894, which ``encodeSet`` writes,
+#: Encoding/Encoder.hs:479-491).
 SET_TAG = 258
 
 
