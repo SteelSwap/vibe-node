@@ -1684,16 +1684,16 @@ sequenceDiagram
     A->>A: addBlockAsync (ChainSel on its own thread)
     A-->>C: a chain-sync result: warm, re-promoted after returnPolicy's delay
     A-->>C: an exception: the connection ends
-    C-->>SP: storage failure: re-raised (the node ends); else: redial after the delay
+    C-->>SP: a ShutdownNode outcome: re-raised (the node ends); else: redial after the delay
 ```
 
 | vibe | Haskell (ouroboros-network f4bf3dd0, ouroboros-consensus 88ae3dbc) |
 |---|---|
 | `node/run.py` `_start_node_threads`: the kernel, `start_block_fetch_logic`, `mk_initiator_apps`, the receive thread | `initNodeKernel` (`NodeKernel.hs:229-240`, the `blockFetchLogic` thread at :372-381) and the diffusion layer running `mkApps` (`Network/NodeToNode.hs:759-793`) |
 | `node/kernel_fetch.py` `init_cardano_block_fetch_kernel`, `cardano_chain_comparison` | `mkBlockFetchConsensusInterface` with the Cardano block's `SelectView` and `ChainOrderConfig` (`MiniProtocol/BlockFetch/ClientInterface.hs`), `mkPunishThisThread` (`InvalidBlockPunishment.hs:49-53`) |
-| `node/static_peers.py` `StaticPeerConnector`, `static_peers` | the governor's local and public roots with the peer state actions (`withPeerStateActions`, `PeerStateActions.hs:592-620`); `isPeerTrustable` (`LocalRootPeers.hs:46-54`); the cold-peer retry (`EstablishedPeers.hs:463-467, 521-530`) and `repromoteErrorDelay` (`Diffusion/Policies.hs:82-83`) |
+| `node/static_peers.py` `StaticPeerConnector`, `static_peers` | the governor's local and public roots with the peer state actions (`withPeerStateActions`, `PeerStateActions.hs:592-620`); `isPeerTrustable` (`LocalRootPeers.hs:46-54`); the cold-peer retry (`EstablishedPeers.hs:463-467, 521-530`), the `connections` monitor's re-promotion and redial delays with `aFuzz` and `rFuzz` (`Governor/Monitor.hs:114-190`), `repromoteErrorDelay` and `policyClearFailCountDelay` (`Diffusion/Policies.hs:82-83, 146-171`) |
 | `node/n2n_connection.py` `node_to_node_return_policy`, `return_policy` | `returnPolicy` (`Node/ExitPolicy.hs:24-37`) |
-| the connector's failure split | `consensusRethrowPolicy` (`Node/RethrowPolicy.hs:50-144`), `ShutdownNode` / `ShutdownPeer` |
+| `node/static_peers.py` `shuts_down_node` | `consensusRethrowPolicy`'s `ShutdownNode` cases (`Node/RethrowPolicy.hs:50-144`); every other exception `ShutdownPeer` |
 | `node/n2n_trace.py` | the `BlockFetch` decision and client-state tracers and the chain-sync client tracer |
 | `kernel_fetch.CandidatePeerTip`, gated on `cs_idling` | none (forge gate 1, vibe-only; [FORGE-6](../../specs/gaps/block_production.md#forging-the-forge-loop-skips-slots-that-haskells-forge-loop-checks)) |
 
@@ -1705,18 +1705,26 @@ What changes on the running node:
   chain-sync against the first peer only.
 - **The peers.** `static_peers(config)` is every peer of `NodeConfig.peers`
   (local roots, public roots, bootstrap peers), trustable only for a local
-  root marked trustable. A failed connect is retried after Haskell's
-  cold-peer delay, `5 · 2^min(n−1, 5)` s with a ±2 s fuzz from the node's
-  peer-selection RNG; an established connection that fails is redialled
-  after 10 s. The log lines `Peer <host:port> connecting` and
+  root marked trustable. The retry timing is the governor's, with its fuzz
+  drawn from the node's peer-selection RNG (`Governor/Monitor.hs:114-190`,
+  `EstablishedPeers.hs:463-467, 521-530`, `Diffusion/Policies.hs:146-171`).
+  A failed connect waits `5 · 2^min(n−1, 5)` s ± 2 s. An established
+  connection that ends waits its `RepromoteDelay` (10 s when an app raised,
+  `returnPolicy`'s value when chain-sync returned) plus 0.1 to 4 s. A
+  connection gone warm is re-promoted after `returnPolicy`'s delay plus 0.1
+  to 10 s. The fail count clears once a connection has been hot for 120 s.
+  The log lines `Peer <host:port> connecting` and
   `Peer <host:port> connected (v<n>, magic <m>)`, which the devnet scripts
   read, are unchanged.
 - **The budgets.** Every direction has the `nodeToNodeProtocols` ingress
   budget, the block-fetch initiator's 23,083,962 bytes included.
 - **Punishment.** An invalid block ends the sender's fetch-client thread, and
   so its connection, by `mkPunishThisThread`.
-- **Failures.** A storage failure on a connection ends the node; any other
-  failure ends only the connection.
+- **Failures.** An initiator app's exception that `consensusRethrowPolicy`
+  calls `ShutdownNode` (a storage failure, a closed ChainDB, the clock moving
+  back) ends the node; any other failure, a plain `OSError` included, ends
+  only the connection. A responder's exception is not classified yet: it
+  ends only the connection (the rethrow-policy gap entry).
 - **Duplex responders.** An outbound connection that agreed duplex runs the
   responder bundle with the node's mempool, so the tx-submission inbound runs
   on it, as Haskell runs it on every duplex connection.
@@ -1728,9 +1736,10 @@ What changes on the running node:
 
 Recorded in the gap documents: no governor and no outbound bind (the
 [static-peers entry](../../specs/gaps/networking.md#networking-no-peer-selection-governor-connection-manager-or-inbound-governor-static-peers-only)),
-the runner's re-promotion, the rethrow split, the wall-clock slot for the
-fetch mode and the bounded consistent read of the chain and the header-state
-history (the networking gaps' deliberate deviations), gate 1's feed
+the runner's re-promotion, the rethrow policy on the initiator apps only, the
+wall-clock slot for the fetch mode, the bounded consistent read of the chain
+and the header-state history, and vibe's log lines for the client traces
+(the networking gaps' deliberate deviations), gate 1's feed
 (FORGE-6), and Byron candidates now ending the node where the legacy path
 dropped their blocks (the Byron entry).
 

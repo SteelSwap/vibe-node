@@ -44,11 +44,11 @@ graph TD
     BFL -. "exception" .-> MAIN
     RECV -. "exception" .-> MAIN
     SERVE -. "exception" .-> MAIN
-    CONN -. "storage failure (ShutdownNode)" .-> MAIN
+    CONN -. "ShutdownNode exception" .-> MAIN
     MAIN -->|"close: cancel threads, free resources, exit 1"| EXIT["process exit"]
 ```
 
-The registry is implemented (plan module 8.16), and every long-lived thread of the node is on it: `run.py` forks the receive, serve and forge threads with `NodeThreads.fork_linked_thread`, `open_chain_db` forks the ChainDB's background threads (since the M7.6.9d ChainDB cutover), and since the M7.7.12c diffusion cutover the kernel's `NodeKernel.blockFetchLogic` thread decides which peer fetches which block. Each outbound connection is a linked `Connection <id>` thread on the node's registry; its app threads are linked threads of a registry private to the connection, so an app that fails ends its connection (Haskell's mux monitor), and only a storage failure ends the node ([rethrow policy](../specs/gaps/networking.md#networking-the-connectors-rethrow-policy-storage-failures-end-the-node-every-other-failure-only-the-connection)). The NodeKernel record that holds the registry is plan module 8.18.
+The registry is implemented (plan module 8.16), and every long-lived thread of the node is on it: `run.py` forks the receive, serve and forge threads with `NodeThreads.fork_linked_thread`, `open_chain_db` forks the ChainDB's background threads (since the M7.6.9d ChainDB cutover), and since the M7.7.12c diffusion cutover the kernel's `NodeKernel.blockFetchLogic` thread decides which peer fetches which block. Each outbound connection is a linked `Connection <id>` thread on the node's registry; its app threads are linked threads of a registry private to the connection, so an app that fails ends its connection (Haskell's mux monitor), and only an exception the rethrow policy calls `ShutdownNode` (a storage failure, a closed ChainDB, the clock moving back) ends the node ([rethrow policy](../specs/gaps/networking.md#networking-the-connectors-rethrow-policy-an-initiator-apps-shutdownnode-exception-ends-the-node-every-other-failure-only-the-connection)). The NodeKernel record that holds the registry is plan module 8.18.
 
 ## The Extended Ledger State and Block Application
 
