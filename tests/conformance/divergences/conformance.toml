@@ -213,13 +213,6 @@ raises = ["AssertionError"]
 note = "the memsoak.sh run's Haskell nodes are recorded by kind only (no image ID, no --version); a memsoak.sh re-run records them (VNODE-473)"
 
 [[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/scenarios/recorded/meta.json]"
-finding = "EVID-4"
-owner_branch = "m7.0.12-devnet-scenarios"
-raises = ["AssertionError"]
-note = "the recorded relay-isolate run's report names no image ID and no --version for its Haskell nodes; a re-run records them (VNODE-468)"
-
-[[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[packages/vibe-cardano/tests/fixtures/praos/preview/meta.json]"
 finding = "EVID-4"
 owner_branch = "m7.3.3-praos-state"
