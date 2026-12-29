@@ -192,13 +192,6 @@ note = "test_snap_rotation.py asserts the legacy ring's total_stake (every regis
 # adds a record naming the files) and deletes the entry.
 
 [[divergence]]
-test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[tests/conformance/tipmon/recorded/meta.json]"
-finding = "EVID-4"
-owner_branch = "m7.0.7b-chain-sync-follower"
-raises = ["AssertionError"]
-note = "the tip-monitor rounds and the follow --record transcripts name the vibe-devnet-init:11.2.4 image but not its ID or the nodes' --version; VNODE-643's re-capture records either"
-
-[[divergence]]
 test_id = "tests/conformance/test_evidence_gate.py::test_record_is_tied_to_a_pinned_haskell_build[packages/vibe-cardano/tests/fixtures/praos/preview/meta.json]"
 finding = "EVID-4"
 owner_branch = "m7.3.3-praos-state"

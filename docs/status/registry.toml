@@ -183,6 +183,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.7d"
+slug = "evid4-refreeze"
+session = "S0b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.12"
 slug = "devnet-scenarios"
 session = "S0b"
