@@ -1732,7 +1732,9 @@ only the field under test is wrong. The module docstrings list every case
 and the Haskell check it is aimed at.
 
 It is a battery step, under the step interface of the battery runner
-(`scripts/battery.sh`, VNODE-774; on its own branch until that merges):
+(`scripts/battery.sh`, VNODE-774, merged in #329). The step refuses (exit 2) a
+`COMPOSE_FILE` without the injector override; the paths may be relative to the
+tree's root, as below, or absolute, as the runner exports them:
 
 ```bash
 infra/devnet/devnet-run --purpose 'M7.3.8 injector' --duration 30m -- bash -c '

@@ -405,6 +405,61 @@ def test_judge_voids_an_expected_case_with_no_result(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# The battery step's compose guard (infra/devnet/scripts/battery_steps/injector.sh)
+# ---------------------------------------------------------------------------
+
+STEP = ROOT / "infra/devnet/scripts/battery_steps/injector.sh"
+
+
+def _run_step(tmp_path: Path, compose_file: str) -> tuple[int, list[str]]:
+    """Run the step with stub ``docker`` and ``python3``; return its exit and the stubs' calls."""
+    import os
+    import shutil
+    import subprocess
+
+    bin_dir, out = tmp_path / "bin", tmp_path / "out"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls"
+    for tool in ("docker", "python3"):
+        stub = bin_dir / tool
+        stub.write_text(f'#!/bin/sh\necho "{tool} $*" >>"{calls}"\nexit 0\n')
+        stub.chmod(0o755)
+    bash = shutil.which("bash")
+    assert bash
+    env = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "DEVNET_LOG_DIR": str(out),
+        "COMPOSE_FILE": compose_file,
+    }
+    p = subprocess.run([bash, str(STEP), "control"], cwd=ROOT, env=env, capture_output=True)
+    return p.returncode, calls.read_text().splitlines() if calls.exists() else []
+
+
+@pytest.mark.parametrize(
+    "compose_file",
+    [
+        "infra/devnet/docker-compose.yml:infra/devnet/injector/docker-compose.injector.yml",
+        # The battery runner's form: battery.py compose-file joins absolute paths.
+        f"{ROOT}/infra/devnet/docker-compose.yml:{ROOT}/infra/devnet/injector/docker-compose.injector.yml",
+    ],
+    ids=["relative", "absolute"],
+)
+def test_the_step_takes_the_pinned_set_relative_or_absolute(
+    tmp_path: Path, compose_file: str
+) -> None:
+    code, calls = _run_step(tmp_path, compose_file)
+    assert code == 0, calls
+    assert any(c.startswith("docker compose --profile injector run") for c in calls), calls
+    assert calls[-1].startswith("python3 -m vibe.tools.devnet.injector judge"), calls
+
+
+def test_the_step_is_void_without_the_injector_override(tmp_path: Path) -> None:
+    code, calls = _run_step(tmp_path, f"{ROOT}/infra/devnet/docker-compose.yml")
+    assert code == 2
+    assert not calls
+
+
+# ---------------------------------------------------------------------------
 # A whole case run against a stand-in victim (localhost TCP)
 # ---------------------------------------------------------------------------
 

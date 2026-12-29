@@ -21,8 +21,10 @@
 # INJECTOR_TIMEOUT (default 150) bounds each case in seconds.
 set -euo pipefail
 : "${DEVNET_LOG_DIR:?run as a battery step (DEVNET_LOG_DIR)}" "${COMPOSE_FILE:?run as a battery step (COMPOSE_FILE)}"
+# The battery runner exports the pinned set as absolute paths (battery.py
+# compose-file); a hand-run step may give them relative to the tree's root.
 case ":$COMPOSE_FILE:" in
-    *:infra/devnet/injector/docker-compose.injector.yml:*) ;;
+    *[:/]infra/devnet/injector/docker-compose.injector.yml:*) ;;
     *) echo "injector.sh: COMPOSE_FILE lacks infra/devnet/injector/docker-compose.injector.yml" >&2; exit 2 ;;
 esac
 export PYTHONPATH="$PWD/packages/vibe-tools/src${PYTHONPATH:+:$PYTHONPATH}"
