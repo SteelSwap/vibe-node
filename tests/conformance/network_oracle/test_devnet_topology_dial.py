@@ -17,7 +17,7 @@ This test reads the node's log, captured after the devnet has run for a while::
 
 and checks that the logged ``NetworkConfig`` trace equals the recorded one and
 that every outbound connection the node opened (``Peer <host:port> connecting``,
-``vibe.cardano.node.peer_manager``) went to one of the two roots, both of them
+``vibe.cardano.node.static_peers``) went to one of the two roots, both of them
 completing the handshake. It is skipped while ``VIBE_DEVNET_VIBE_LOG`` is unset.
 """
 

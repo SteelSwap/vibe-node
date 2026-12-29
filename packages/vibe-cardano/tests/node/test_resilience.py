@@ -1,235 +1,389 @@
-"""Connection resilience tests -- exponential backoff and error recovery.
+"""The static-peer connector's redial policy: Haskell's retry delays, fail count and rethrow policy.
 
-Tests the PeerManager's reconnect behaviour when peer connections fail
-or drop unexpectedly (MuxClosedError, ConnectionError, OSError).
+:class:`~vibe.cardano.node.static_peers.StaticPeerConnector` stands in for the
+peer-selection governor's handling of one peer (ouroboros-network f4bf3dd0):
 
-Haskell ref:
-    Ouroboros.Network.PeerSelection.Governor.ActivePeers -- the governor
-    uses exponential backoff with a cap for peer reconnection delays.
-    Our _peer_loop mirrors this pattern: 1s -> 2s -> 4s -> ... -> 60s cap,
-    reset on successful reconnection.
+* a failed connect or handshake (a failed cold to warm promotion) waits
+  ``fuzz + 5 * 2^min(n-1, 5)`` seconds, ``fuzz`` from ``randomR (-2, 2)``
+  (``jobPromoteColdPeer``,
+  ``ouroboros-network/lib/Ouroboros/Network/PeerSelection/Governor/EstablishedPeers.hs:470-560``);
+* an established connection that ends (an asynchronous demotion to cold) waits
+  its ``RepromoteDelay`` plus ``randomR (0.1, 4)`` (the governor's
+  ``connections``, ``PeerSelection/Governor/Monitor.hs:114-190``): 10 s for an
+  error, ``repromoteErrorDelay`` (``Diffusion/Policies.hs:82-83``);
+* every failure counts (``reportFailures``,
+  ``PeerSelection/State/KnownPeers.hs:452-500``), and the count is cleared once
+  the peer has been hot for ``policyClearFailCountDelay`` (``setCurrentTime``,
+  KnownPeers.hs:307-345);
+* an exception the node's rethrow policy calls ``ShutdownNode``
+  (``consensusRethrowPolicy``, ouroboros-consensus
+  ``Ouroboros/Consensus/Node/RethrowPolicy.hs:50-144``) ends the node; any
+  other ends only the connection (``ShutdownPeer``).
 
-Spec ref:
-    Ouroboros network spec, Chapter 2 -- connection management
+The connections here are in memory: a fake mux whose channels fail with
+``MuxClosedError`` once it stops, under the real runner on its linked thread.
+The socket-level connection is ``test_outbound_n2n_connection.py``.
 """
 
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
-from unittest.mock import AsyncMock, patch
+import random
+from typing import Any
 
 import pytest
 
-from vibe.cardano.node.config import NodeConfig, PeerAddress
-from vibe.cardano.node.peer_manager import PeerManager, _PeerConnection
-from vibe.core.multiplexer import MuxClosedError
+from vibe.cardano.consensus.blockchain_time import SystemClockMovedBackException
+from vibe.cardano.network.block import ORIGIN, Tip
+from vibe.cardano.network.chainsync_client import RolledBackPastIntersection
+from vibe.cardano.network.connection_id import ConnectionId, SockAddrInet
+from vibe.cardano.node import static_peers
+from vibe.cardano.node.config import PeerAddress
+from vibe.cardano.node.db_lock import DbLocked
+from vibe.cardano.node.n2n_connection import MiniProtocolOutcome
+from vibe.cardano.node.static_peers import (
+    CLEAR_FAIL_COUNT_DELAY,
+    StaticPeer,
+    StaticPeerConnector,
+    _Connection,
+    cold_peer_retry_delay,
+    shuts_down_node,
+)
+from vibe.cardano.storage.chain_db.api import ClosedDBError, PeerSentAnInvalidBlockException
+from vibe.core.multiplexer import BearerClosedError, MuxClosedError
+from vibe.core.protocols.limits import ExceededTimeLimit
+from vibe.core.resource_registry import ExceptionInLinkedThread, with_registry
+
+from .static_peer_harness import ConnectorApps, LoopThread, Sleeps, wait_until
+
+pytestmark = pytest.mark.unit
+
+MAGIC = 42
+SEED = 7
+ADDR = PeerAddress(host="192.0.2.1", port=3001)
+CONN = ConnectionId(
+    SockAddrInet(40000, bytes([192, 0, 2, 9])), SockAddrInet(3001, bytes([192, 0, 2, 1]))
+)
+
 
 # ---------------------------------------------------------------------------
-# Helpers
+# An in-memory connection: channels that fail once the mux stops
 # ---------------------------------------------------------------------------
 
 
-def _make_config() -> NodeConfig:
-    """Minimal NodeConfig for PeerManager tests."""
-    return NodeConfig(
-        network_magic=2,  # preview
-        slot_length=1.0,
-        epoch_length=432000,
-        security_param=2160,
-        active_slot_coeff=0.05,
-        system_start=datetime(2022, 11, 1, tzinfo=UTC),
-        host="127.0.0.1",
-        port=3001,
-    )
+class _FakeChannel:
+    def __init__(self) -> None:
+        self._closed = asyncio.Event()
+
+    @property
+    def is_closed(self) -> bool:
+        return self._closed.is_set()
+
+    @property
+    def egress_buffered(self) -> int:
+        return 0
+
+    async def send(self, _payload: bytes) -> None:
+        if self.is_closed:
+            raise MuxClosedError("channel closed")
+
+    async def recv(self) -> bytes:
+        await self._closed.wait()
+        raise MuxClosedError("channel closed")
+
+    def close(self) -> None:
+        self._closed.set()
 
 
-def _make_peer() -> _PeerConnection:
-    """Create a _PeerConnection with a dummy address."""
-    return _PeerConnection(address=PeerAddress(host="10.0.0.1", port=3001))
+class _FakeMux:
+    """``run`` until ``close`` (or ``after`` seconds, then ``error``); the channels close with it."""
+
+    def __init__(self, error: BaseException | None = None, after: float | None = None) -> None:
+        self.channels = {n: _FakeChannel() for n in (2, 3, 8)}
+        self.error = error
+        self.after = after
+        self._stop = asyncio.Event()
+
+    async def run(self) -> None:
+        try:
+            if self.after is None:
+                await self._stop.wait()
+            else:
+                await asyncio.wait_for(self._stop.wait(), self.after)
+        except TimeoutError:
+            if self.error is not None:
+                raise self.error from None
+        finally:
+            for ch in self.channels.values():
+                ch.close()
+
+    async def close(self) -> None:
+        self._stop.set()
+        for ch in self.channels.values():
+            ch.close()
 
 
-# ---------------------------------------------------------------------------
-# Tests
-# ---------------------------------------------------------------------------
+class _FakeBearer:
+    async def close(self) -> None:
+        return None
 
 
-class TestExponentialBackoffTiming:
-    """Verify that reconnect delay doubles each attempt and caps at 60s."""
+class _Connects:
+    """The connector's ``_connect``: each call takes the next step.
 
-    def test_delay_doubles_and_caps(self) -> None:
-        """Backoff sequence: 1, 2, 4, 8, 16, 32, 60, 60."""
-        peer = _make_peer()
-        assert peer.reconnect_delay == 1.0
-
-        expected = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 60.0, 60.0]
-        delays: list[float] = []
-
-        for _ in expected:
-            delays.append(peer.reconnect_delay)
-            peer.reconnect_delay = min(peer.reconnect_delay * 2, 60.0)
-
-        assert delays == expected
-
-    def test_cap_never_exceeded(self) -> None:
-        """After many failures the delay never exceeds 60s."""
-        peer = _make_peer()
-        for _ in range(100):
-            peer.reconnect_delay = min(peer.reconnect_delay * 2, 60.0)
-        assert peer.reconnect_delay == 60.0
-
-
-class TestBackoffResetsOnSuccess:
-    """Verify that backoff resets to 1s after a successful reconnection."""
-
-    def test_reset_after_success(self) -> None:
-        """After escalating backoff, a successful connect resets to 1s."""
-        peer = _make_peer()
-
-        # Escalate backoff 5 times: 1 -> 2 -> 4 -> 8 -> 16 -> 32
-        for _ in range(5):
-            peer.reconnect_delay = min(peer.reconnect_delay * 2, 60.0)
-        assert peer.reconnect_delay == 32.0
-        assert peer.reconnect_attempt == 0  # not yet incremented in unit test
-
-        # Simulate what _peer_loop does on successful connect.
-        peer.reconnect_delay = 1.0
-        peer.reconnect_attempt = 0
-        assert peer.reconnect_delay == 1.0
-        assert peer.reconnect_attempt == 0
-
-    def test_attempt_counter_resets(self) -> None:
-        """reconnect_attempt resets to 0 after success."""
-        peer = _make_peer()
-        peer.reconnect_attempt = 7
-        peer.reconnect_delay = 60.0
-
-        # Simulate successful connect.
-        peer.reconnect_delay = 1.0
-        peer.reconnect_attempt = 0
-
-        assert peer.reconnect_attempt == 0
-        assert peer.reconnect_delay == 1.0
-
-
-class TestMuxClosedErrorDoesntCrash:
-    """Verify that MuxClosedError during the mux task is caught gracefully.
-
-    When a peer disconnects, the multiplexer raises MuxClosedError.  The
-    _peer_loop must catch this, log at INFO, and continue to the
-    reconnect backoff -- not crash the entire peer task.
+    A step is an exception (the connect fails with it) or a ``_FakeMux``
+    factory (the connect succeeds on it); once the steps run out, the call
+    waits until the connector stops.
     """
 
-    @pytest.mark.asyncio
-    async def test_mux_closed_caught_in_peer_loop(self) -> None:
-        """_peer_loop catches MuxClosedError and retries."""
-        config = _make_config()
-        mgr = PeerManager(config)
-        peer_addr = PeerAddress(host="10.0.0.1", port=3001)
-        mgr.add_peer(peer_addr)
+    def __init__(self, steps: list[Any]) -> None:
+        self.steps = list(steps)
+        self.calls = 0
 
-        peer = mgr._peers[str(peer_addr)]
-        call_count = 0
+    async def __call__(self, address: PeerAddress) -> _Connection:
+        self.calls += 1
+        if not self.steps:
+            await asyncio.Event().wait()
+        step = self.steps.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        mux = step()
+        return _Connection(
+            address=address,
+            bearer=_FakeBearer(),  # type: ignore[arg-type]
+            mux=mux,
+            mux_task=asyncio.ensure_future(mux.run()),
+            connection_id=CONN,
+            version=None,
+            channels=mux.channels,
+            resp_channels={},
+            duplex=False,
+            peer_sharing=False,
+        )
 
-        async def _fake_connect(self_arg, p: _PeerConnection) -> None:
-            nonlocal call_count
-            call_count += 1
-            p.connected = True
-            p.mux_task = asyncio.create_task(_raise_mux_closed())
 
-        async def _raise_mux_closed() -> None:
-            raise MuxClosedError("bearer gone")
+def _run(
+    steps: list[Any], waits: int, apps: ConnectorApps | None = None
+) -> tuple[StaticPeerConnector, Sleeps, _Connects]:
+    """Run one static peer through ``steps`` until the connector has waited ``waits`` times."""
+    sleeps = Sleeps(waits)
+    connects = _Connects(steps)
+    with with_registry() as reg:
+        lt = LoopThread(reg)
+        connector = StaticPeerConnector(
+            [StaticPeer(ADDR)],
+            network_magic=MAGIC,
+            peer_sharing=False,
+            apps=apps or ConnectorApps(),
+            registry=reg,
+            rng=random.Random(SEED),
+            sleep=sleeps,
+        )
+        connector._connect = connects  # type: ignore[method-assign]
+        lt.call(connector.start())
+        wait_until(lambda: len(sleeps.delays) >= waits, 15, f"{waits} redial waits")
+        # the dial after the last wait (the steps have run out: it waits for the stop)
+        wait_until(lambda: connects.calls > waits, 5, "the redial after the last wait")
+        lt.call(connector.stop())
+        lt.close()
+    return connector, sleeps, connects
 
-        async def _fake_disconnect(self_arg, p: _PeerConnection) -> None:
-            p.connected = False
 
-        with (
-            patch.object(PeerManager, "_connect_peer", _fake_connect),
-            patch.object(PeerManager, "_disconnect_peer", _fake_disconnect),
-            patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
-        ):
+def _fail_count(connector: StaticPeerConnector) -> int:
+    return connector._peers[str(ADDR)].fail_count
 
-            async def _stop_after_two(delay: float) -> None:
-                if call_count >= 2:
-                    mgr._stopped = True
 
-            mock_sleep.side_effect = _stop_after_two
+# ---------------------------------------------------------------------------
+# A failed connect: jobPromoteColdPeer's backoff
+# ---------------------------------------------------------------------------
 
-            await mgr._peer_loop(peer)
 
-        # Should have attempted connect at least twice (initial + 1 reconnect)
-        assert call_count >= 2
-        # Backoff delay should have doubled.
-        assert peer.reconnect_delay >= 2.0
+def test_cold_peer_retry_delay_is_haskells_formula() -> None:
+    """``delay failCount = fuzz + 5 * 2 ^ (pred failCount `min` 5)``: 5, 10, 20, 40, 80, 160."""
+    assert [cold_peer_retry_delay(n, 0.0) for n in range(1, 9)] == [
+        5,
+        10,
+        20,
+        40,
+        80,
+        160,
+        160,
+        160,
+    ]
+    assert cold_peer_retry_delay(3, -1.5) == 18.5
 
-    @pytest.mark.asyncio
-    async def test_connection_error_caught(self) -> None:
-        """ConnectionError during _connect_peer triggers reconnect, not crash."""
-        config = _make_config()
-        mgr = PeerManager(config)
-        peer_addr = PeerAddress(host="10.0.0.2", port=3001)
-        mgr.add_peer(peer_addr)
 
-        peer = mgr._peers[str(peer_addr)]
-        call_count = 0
+def test_failed_connects_wait_haskells_delays_with_the_seeded_fuzz() -> None:
+    """Eight refusals in a row: each wait is the formula with the next ``randomR (-2, 2)``."""
+    connector, sleeps, connects = _run([ConnectionRefusedError()] * 8, waits=8)
+    rng = random.Random(SEED)
+    want = [cold_peer_retry_delay(n, rng.uniform(-2.0, 2.0)) for n in range(1, 9)]
+    assert sleeps.delays == want
+    assert connects.calls == 9
+    assert _fail_count(connector) == 8
 
-        async def _fail_connect(self_arg, p: _PeerConnection) -> None:
-            nonlocal call_count
-            call_count += 1
-            raise ConnectionRefusedError("connection refused")
 
-        async def _fake_disconnect(self_arg, p: _PeerConnection) -> None:
-            p.connected = False
+@pytest.mark.parametrize(
+    "error",
+    [
+        MuxClosedError("mux closed"),
+        BearerClosedError("bearer closed"),
+        ConnectionError("Handshake with 192.0.2.1:3001 failed: handshake outcome refused"),
+        OSError("no route to host"),
+        TimeoutError(),
+    ],
+    ids=lambda e: type(e).__name__,
+)
+def test_every_connect_error_redials(error: BaseException) -> None:
+    """Whatever the connect or handshake raised, the peer is dialled again after the first delay."""
+    _connector, sleeps, connects = _run([error], waits=1)
+    rng = random.Random(SEED)
+    assert sleeps.delays == [cold_peer_retry_delay(1, rng.uniform(-2.0, 2.0))]
+    assert connects.calls == 2
 
-        with (
-            patch.object(PeerManager, "_connect_peer", _fail_connect),
-            patch.object(PeerManager, "_disconnect_peer", _fake_disconnect),
-            patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
-        ):
 
-            async def _stop_after_three(delay: float) -> None:
-                if call_count >= 3:
-                    mgr._stopped = True
+# ---------------------------------------------------------------------------
+# An established connection that ends: the asynchronous demotion to cold
+# ---------------------------------------------------------------------------
 
-            mock_sleep.side_effect = _stop_after_three
 
-            await mgr._peer_loop(peer)
+def _ends_with(error: BaseException) -> Any:
+    return lambda: _FakeMux(error=error, after=0.05)
 
-        assert call_count >= 3
-        # After 3 failures: delays used were 1, 2, 4 -- next would be 8.
-        assert peer.reconnect_delay >= 4.0
 
-    @pytest.mark.asyncio
-    async def test_os_error_caught(self) -> None:
-        """OSError (e.g. network unreachable) triggers reconnect."""
-        config = _make_config()
-        mgr = PeerManager(config)
-        peer_addr = PeerAddress(host="10.0.0.3", port=3001)
-        mgr.add_peer(peer_addr)
+def _boom(_ctx: Any, _channel: Any) -> None:
+    raise ValueError("a client failed")
 
-        peer = mgr._peers[str(peer_addr)]
-        call_count = 0
 
-        async def _fail_connect(self_arg, p: _PeerConnection) -> None:
-            nonlocal call_count
-            call_count += 1
-            raise OSError("Network unreachable")
+def _invalid_block(_ctx: Any, _channel: Any) -> None:
+    # what mkPunishThisThread throws into the fetch client's thread
+    raise PeerSentAnInvalidBlockException()
 
-        async def _fake_disconnect(self_arg, p: _PeerConnection) -> None:
-            p.connected = False
 
-        with (
-            patch.object(PeerManager, "_connect_peer", _fail_connect),
-            patch.object(PeerManager, "_disconnect_peer", _fake_disconnect),
-            patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep,
-        ):
+@pytest.mark.parametrize(
+    ("step", "app"),
+    [
+        pytest.param(_ends_with(MuxClosedError("mux closed")), {}, id="MuxClosedError"),
+        pytest.param(_ends_with(BearerClosedError("peer closed")), {}, id="BearerClosedError"),
+        pytest.param(_ends_with(ConnectionResetError()), {}, id="ConnectionResetError"),
+        pytest.param(_FakeMux, {"cs": _boom}, id="runner-error"),
+        pytest.param(_FakeMux, {"bf": _invalid_block}, id="invalid-block"),
+    ],
+)
+def test_an_established_failure_waits_the_error_delay_then_redials(
+    step: Any, app: dict[str, Any]
+) -> None:
+    """``ShutdownPeer``: the connection ends, the peer is cold with ``repromoteErrorDelay`` 10 s
+    plus ``randomR (0.1, 4)``, one failure counted, then the peer is dialled again.
+    """
+    connector, sleeps, connects = _run([step], waits=1, apps=ConnectorApps(**app))
+    rng = random.Random(SEED)
+    assert sleeps.delays == [10.0 + rng.uniform(0.1, 4.0)]
+    assert _fail_count(connector) == 1
+    assert connects.calls == 2
+    assert connector.connected_count == 0
 
-            async def _stop_after_two(delay: float) -> None:
-                if call_count >= 2:
-                    mgr._stopped = True
 
-            mock_sleep.side_effect = _stop_after_two
+def test_the_fail_count_clears_once_the_peer_was_hot_long_enough(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two refusals, a connection that fails, a refusal: the last wait is for ``n = 4`` while
+    the clear is pending (``policyClearFailCountDelay`` 120 s), for ``n = 2`` once it has fired.
+    """
+    assert CLEAR_FAIL_COUNT_DELAY == 120.0
+    steps = [
+        ConnectionRefusedError(),
+        ConnectionRefusedError(),
+        _ends_with(MuxClosedError("mux closed")),
+        ConnectionRefusedError(),
+    ]
+    connector, sleeps, _ = _run(steps, waits=4)
+    rng = random.Random(SEED)
+    want = [cold_peer_retry_delay(n, rng.uniform(-2.0, 2.0)) for n in (1, 2)]
+    want.append(10.0 + rng.uniform(0.1, 4.0))
+    want.append(cold_peer_retry_delay(4, rng.uniform(-2.0, 2.0)))
+    assert sleeps.delays == want
+    assert _fail_count(connector) == 4
 
-            await mgr._peer_loop(peer)
+    monkeypatch.setattr(static_peers, "CLEAR_FAIL_COUNT_DELAY", 0.0)
+    connector, sleeps, _ = _run(steps, waits=4)
+    fuzz4 = want[3] - cold_peer_retry_delay(4, 0.0)  # the same fourth draw
+    assert sleeps.delays == [*want[:3], cold_peer_retry_delay(2, fuzz4)]
+    assert _fail_count(connector) == 2
 
-        assert call_count >= 2
+
+def test_the_warm_and_cold_delays_add_the_governors_fuzz() -> None:
+    """The governor's ``connections`` (Monitor.hs:114-190) adds ``randomR (0.1, 10)`` to
+    the return delay of a peer gone warm, ``randomR (0.1, 4)`` to one gone cold; no ended
+    app: no warm delay, a cold one of 0.
+    """
+    tip = Tip(point=ORIGIN, block_number=0)
+    outs = {"ChainSyncClient": MiniProtocolOutcome(RolledBackPastIntersection(ORIGIN, tip, tip))}
+    connector = StaticPeerConnector(
+        [], network_magic=MAGIC, peer_sharing=False, rng=random.Random(SEED)
+    )
+    rng = random.Random(SEED)
+    assert connector._warm_return_policy(outs) == 180.0 + rng.uniform(0.1, 10.0)
+    assert connector._cold_delay(outs) == 180.0 + rng.uniform(0.1, 4.0)
+    assert connector._cold_delay({}) == 0.0
+    assert connector._warm_return_policy({}) is None
+
+
+# ---------------------------------------------------------------------------
+# The rethrow policy: ShutdownNode ends the node
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("error", "fatal"),
+    [
+        (ClosedDBError(), True),
+        (DbLocked("/db/lock"), True),
+        (SystemClockMovedBackException(10, 5), True),
+        (ExceptionInLinkedThread("t", ClosedDBError()), True),
+        (PeerSentAnInvalidBlockException(), False),
+        (ExceededTimeLimit("StNext"), False),
+        (MuxClosedError("x"), False),
+        (ConnectionResetError(), False),
+        (OSError("a network error"), False),
+        (TimeoutError(), False),
+        (ValueError(), False),
+    ],
+    ids=lambda v: type(v).__name__ if isinstance(v, BaseException) else str(v),
+)
+def test_shuts_down_node_is_the_consensus_rethrow_policy(
+    error: BaseException, fatal: bool
+) -> None:
+    assert shuts_down_node(error) is fatal
+
+
+def test_a_storage_failure_in_a_connection_ends_the_node() -> None:
+    """``ShutdownNode``: the ``Connection`` thread re-raises the failure, linked to the
+    registry's owner, as ``classifyExceptions`` throws to the main thread
+    (ConnectionHandler.hs:294-313); no redial.
+    """
+
+    def fails(_ctx: Any, _channel: Any) -> None:
+        raise ClosedDBError()
+
+    sleeps = Sleeps(1)
+    connects = _Connects([_FakeMux])
+    with pytest.raises(ExceptionInLinkedThread) as info:
+        with with_registry() as reg:
+            lt = LoopThread(reg)
+            connector = StaticPeerConnector(
+                [StaticPeer(ADDR)],
+                network_magic=MAGIC,
+                peer_sharing=False,
+                apps=ConnectorApps(cs=fails),
+                registry=reg,
+                rng=random.Random(SEED),
+                sleep=sleeps,
+            )
+            connector._connect = connects  # type: ignore[method-assign]
+            lt.call(connector.start())
+            wait_until(lambda: False, 10, "the linked failure")
+    assert info.value.label == f"Connection {CONN}"
+    assert isinstance(info.value.exception, ClosedDBError)
+    assert sleeps.delays == []
+    assert connects.calls == 1
