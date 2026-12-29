@@ -1425,10 +1425,13 @@ How it works:
   block was stored and before its line), the checker joins the runs through
   that block's predecessor hash in the copy's VolatileDB; if it cannot join
   them, the earlier run's blocks stay required. The copy must also open
-  without error, and
-  `praos_state.cache.json` must load. Haskell's `db-analyser` cannot check
-  this database yet, because vibe's ImmutableDB is not in the Haskell layout
-  until the ImmutableDB cutover. `CHECK` replaces the checker (see the script
+  without error through `open_chain_db_internal` (`openChainDB` with no
+  background threads), and the report gives how its LedgerDB initialised
+  (`ledger_init`: the snapshot it replayed from or genesis, the snapshots it
+  skipped as invalid, the blocks it replayed). There is no nonce cache to
+  load since the M7.6.9d cutover: the nonces are in the LedgerDB's ledger
+  states. The checker does not run Haskell's `db-analyser` on the copy.
+  `CHECK` replaces the checker (see the script
   header). It is trusted operator code: it runs after the forge guard with
   full docker access, no guard covers it, and it must touch no container but
   its own.
