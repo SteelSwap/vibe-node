@@ -139,6 +139,16 @@ def _topology_root_flags(topology: Any) -> dict[str, _RootFlags]:
     inserts these into the known peers from the governor's local-roots
     monitor and public-roots job; ``producer_addresses`` is
     ``producerAddresses`` (cardano-node Topology.hs:94-125).
+
+    The local roots are the groups as ``LocalRootPeers.fromGroups`` keeps
+    them (vendor/ouroboros-network/ouroboros-network/lib/Ouroboros/Network/PeerSelection/State/LocalRootPeers.hs:159-180):
+    walking the groups in order, a peer an earlier group lists is dropped
+    from a later one (the first group's flag wins), and a group whose warm
+    valency ``min w (size g')`` or hot valency ``min h w'`` comes out 0 is
+    dropped whole, its peers still counting as seen. A dropped peer is no
+    local root. Haskell runs this on the resolved addresses; this runs it on
+    the configured ``host:port`` spellings, so two spellings that resolve to
+    one address are not merged.
     """
     if topology is None:
         return {}
@@ -159,10 +169,16 @@ def _topology_root_flags(topology: Any) -> dict[str, _RootFlags]:
 
     out: dict[str, _RootFlags] = {}
     local, public = producer_addresses(topology)
-    for _hot, _warm, group in local:
-        for ap, cfg in group.items():
-            if (k := key(ap)) is not None:
-                out[k] = dataclasses.replace(out.get(k, _RootFlags()), local=cfg.peer_advertise)
+    seen: set[str] = set()
+    for hot, warm, group in local:
+        keyed = [(k, cfg) for ap, cfg in group.items() if (k := key(ap)) is not None]
+        kept = {k: cfg for k, cfg in keyed if k not in seen}
+        seen.update(k for k, _cfg in keyed)
+        warm_valency = min(warm, len(kept))
+        if warm_valency <= 0 or min(hot, warm_valency) <= 0:
+            continue
+        for k, cfg in kept.items():
+            out[k] = dataclasses.replace(out.get(k, _RootFlags()), local=cfg.peer_advertise)
     for ap, adv in public.items():
         if (k := key(ap)) is not None:
             out[k] = dataclasses.replace(out.get(k, _RootFlags()), public=adv)
@@ -760,8 +776,11 @@ class PeerManager:
         """Give the governor the roots whose addresses are known.
 
         The public config roots and bootstrap peers first (``jobReqPublicRootPeers``),
-        then the local roots (Cardano's ``localRoots`` monitor), so an
-        address that is both ends with its local root's advertise flag.
+        then the local roots (Cardano's ``localRoots`` monitor). An address
+        that is both is given to both; the governor keeps the local and
+        public sets apart as Haskell does (each completion drops the local
+        roots from the extra peers), so it keeps its local root's advertise
+        flag on every later report too.
         """
         if self._governor is None:
             return

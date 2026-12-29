@@ -10,6 +10,7 @@ Haskell, ouroboros-network f4bf3dd0 (the 11.2.4 pin):
 * ``GMO`` = vendor/ouroboros-network/ouroboros-network/lib/Ouroboros/Network/PeerSelection/Governor/Monitor.hs
 * ``GRP`` = vendor/ouroboros-network/ouroboros-network/lib/Ouroboros/Network/PeerSelection/Governor/RootPeers.hs
 * ``CMO`` = vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/PeerSelection/Governor/Monitor.hs
+* ``XRP`` = vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/PeerSelection/ExtraRootPeers.hs
 * ``DIF`` = vendor/ouroboros-network/ouroboros-network/lib/Ouroboros/Network/Diffusion.hs
 
 vibe-node has no peer-selection governor yet (it dials its topology peers,
@@ -87,11 +88,12 @@ Time = float
 
 @dataclass(frozen=True, slots=True)
 class PeerSelectionState:
-    """The fields of ``PeerSelectionState`` (GT:627-) the known-peer set needs.
+    """The fields of ``PeerSelectionState`` (GT:627-722) the known-peer set needs.
 
     ``local_root_peers`` is the local roots with their advertise flag
     (``LocalRootPeers``, reduced to its map); ``public_config_peers`` and
-    ``bootstrap_peers`` are Cardano's extra peers (``ExtraPeers``);
+    ``bootstrap_peers`` are Cardano's extra peers (``ExtraPeers``), disjoint
+    from each other and from the local roots;
     ``established_peers`` the addresses with a live outbound connection.
     ``std_gen`` is the governor's random seed (``stdGen``).
     """
@@ -191,12 +193,15 @@ class PeerSelectionGovernor:
         self._completions.put(completion)
 
     def local_roots(self, roots: Mapping[Any, PeerAdvertise]) -> None:
-        """The local roots changed: Cardano's ``localRoots`` monitor (CMO:197-271).
+        """The local roots changed: Cardano's ``localRoots`` monitor (CMO:197-390).
 
         Every current root is (re)inserted with ``(Nothing, Just advertise)``,
         so the topology flag overrides an earlier one; a removed root stays
         known with its last flag. A set equal to the current one is no change
-        (the monitor's ``check``).
+        (the monitor's ``check``). The new local roots leave the public roots
+        and bootstrap peers, "to maintain the invariant that the local and
+        public sets are non-overlapping" (the monitor's ``publicRootPeers'``,
+        ``PublicRootPeers.difference`` by ``localRootPeersSet``).
         """
         new_roots = dict(roots)
 
@@ -204,7 +209,15 @@ class PeerSelectionGovernor:
             if new_roots == dict(st.local_root_peers):
                 return st
             known = kp.insert({p: (None, a) for p, a in new_roots.items()}, st.known_peers)
-            return replace(st, local_root_peers=new_roots, known_peers=known)
+            return replace(
+                st,
+                local_root_peers=new_roots,
+                known_peers=known,
+                public_config_peers={
+                    p: a for p, a in st.public_config_peers.items() if p not in new_roots
+                },
+                bootstrap_peers=st.bootstrap_peers.difference(new_roots),
+            )
 
         self.submit(completion)
 
@@ -214,19 +227,25 @@ class PeerSelectionGovernor:
         """Public config roots and bootstrap peers: the extra-peers insert of
         ``jobReqPublicRootPeers`` (GRP:96-215).
 
-        Every current extra peer is (re)inserted with ``(Nothing, Just pa)``,
-        ``pa`` from ``toAdvertisePeersMap``: the configured flag for a public
-        root, ``DoNotAdvertisePeer`` for a bootstrap peer.
+        The current local roots are left out first: the job's ``newPeers``
+        is the result less ``LocalRootPeers.keysSet (localRootPeers st)``, so
+        a local root never becomes an extra peer and keeps its local root's
+        advertise flag. A public root that is also a bootstrap peer is only a
+        bootstrap peer (``fromMapAndSet``, XRP:136-142). Every remaining extra
+        peer is (re)inserted with ``(Nothing, Just pa)``, ``pa`` from
+        ``toAdvertisePeersMap``: the configured flag for a public root,
+        ``DoNotAdvertisePeer`` for a bootstrap peer.
         """
         public = dict(public_config_peers)
         bootstrap = frozenset(bootstrap_peers)
 
         def completion(st: PeerSelectionState, _now: Time) -> PeerSelectionState:
-            adv = to_advertise_peers_map(public, bootstrap)
+            local = st.local_root_peers
+            bs = frozenset(p for p in bootstrap if p not in local)
+            pub = {p: a for p, a in public.items() if p not in local and p not in bs}
+            adv = to_advertise_peers_map(pub, bs)
             known = kp.insert({p: (None, a) for p, a in adv.items()}, st.known_peers)
-            return replace(
-                st, public_config_peers=public, bootstrap_peers=bootstrap, known_peers=known
-            )
+            return replace(st, public_config_peers=pub, bootstrap_peers=bs, known_peers=known)
 
         self.submit(completion)
 

@@ -11,7 +11,9 @@ peer.
 
 ``CMO`` = vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/PeerSelection/Governor/Monitor.hs,
 ``GRP`` = vendor/ouroboros-network/ouroboros-network/lib/Ouroboros/Network/PeerSelection/Governor/RootPeers.hs,
-``XRP`` = vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/PeerSelection/ExtraRootPeers.hs.
+``XRP`` = vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/PeerSelection/ExtraRootPeers.hs,
+``LRP`` = vendor/ouroboros-network/ouroboros-network/lib/Ouroboros/Network/PeerSelection/State/LocalRootPeers.hs,
+``GAP`` = vendor/ouroboros-network/ouroboros-network/lib/Ouroboros/Network/PeerSelection/Governor/ActivePeers.hs.
 
 The harness: the node's :func:`~vibe.cardano.node.run.new_node_peer_selection`,
 an inbound connection to :func:`~vibe.cardano.node.inbound_server.run_n2n_server`
@@ -360,3 +362,136 @@ async def test_the_peer_loop_reports_failed_dials_and_dropped_connections() -> N
         _info(ps, a_up).known_peer_fail_count,
         _info(ps, a_down).known_peer_fail_count,
     ) == counts
+
+
+def _selection() -> NodePeerSelection:
+    return new_node_peer_selection(
+        node_config.NodeConfig(network_magic=MAGIC, peer_sharing=True, pool_keys=None)
+    )
+
+
+def test_a_local_root_that_is_a_public_root_keeps_its_flag_after_a_domain_connects() -> None:
+    """A local root also listed as a public root is never a public root
+    (``jobReqPublicRootPeers``' ``newPeers``, GRP:96-215; ``localRoots``,
+    CMO:197-390). The first connect of a domain root reports the roots again;
+    the local root keeps ``advertise: false`` and is not shared.
+    """
+    nt = _topology(
+        [{"accessPoints": [_ap("192.0.2.1", 3001)], "advertise": False, "valency": 1}],
+        [
+            {
+                "accessPoints": [_ap("192.0.2.1", 3001), _ap("relay.example", 3002)],
+                "advertise": True,
+            }
+        ],
+    )
+    ps = _selection()
+    pm = _manager(nt, ps, [("192.0.2.1", 3001), ("relay.example", 3002)])
+    pm._report_initial_roots()
+    x = PeerAddress("192.0.2.1", 3001)
+    pm._report_connection_success(pm._peers["192.0.2.1:3001"], None, PeerSharing.ENABLED)
+    _publish(ps)
+    assert _info(ps, x).known_peer_advertise is DONT
+    assert ps.governor.public_state().available_to_share == frozenset()
+    relay = pm._peers["relay.example:3002"]
+    pm._report_connection_success(relay, _Writer(("192.0.2.9", 3002)), PeerSharing.ENABLED)
+    _publish(ps)
+    assert _info(ps, x).known_peer_advertise is DONT
+    assert ps.governor.public_state().available_to_share == {PeerAddress("192.0.2.9", 3002)}
+
+
+def test_a_local_root_that_is_a_bootstrap_peer_stays_shared_after_a_domain_connects() -> None:
+    """The mirror case: a local root with ``advertise: true`` that is also a
+    bootstrap peer keeps ``DoAdvertisePeer`` when a bootstrap domain's first
+    connect reports the roots again.
+    """
+    nt = _topology(
+        [{"accessPoints": [_ap("192.0.2.1", 3001)], "advertise": True, "valency": 1}],
+        None,
+        [_ap("192.0.2.1", 3001), _ap("bootstrap.example", 3001)],
+    )
+    ps = _selection()
+    pm = _manager(nt, ps, [("192.0.2.1", 3001), ("bootstrap.example", 3001)])
+    pm._report_initial_roots()
+    x = PeerAddress("192.0.2.1", 3001)
+    pm._report_connection_success(pm._peers["192.0.2.1:3001"], None, PeerSharing.ENABLED)
+    _publish(ps)
+    assert ps.governor.public_state().available_to_share == {x}
+    boot = pm._peers["bootstrap.example:3001"]
+    pm._report_connection_success(boot, _Writer(("198.51.100.4", 3001)), PeerSharing.ENABLED)
+    _publish(ps)
+    assert _info(ps, x).known_peer_advertise is DO
+    assert ps.governor.public_state().available_to_share == {x}
+
+
+def test_local_root_flags_follow_from_groups() -> None:
+    """``LocalRootPeers.fromGroups`` (LRP:159-180): a peer
+    listed by two groups belongs to the first, and a group whose hot valency
+    comes out 0 is dropped, so its peers are no local roots.
+    """
+    from vibe.cardano.node.peer_manager import _topology_root_flags
+
+    nt = _topology(
+        [
+            {"accessPoints": [_ap("192.0.2.1", 3001)], "advertise": False, "hotValency": 1},
+            {
+                "accessPoints": [_ap("192.0.2.1", 3001), _ap("192.0.2.2", 3001)],
+                "advertise": True,
+                "hotValency": 1,
+            },
+            {"accessPoints": [_ap("192.0.2.3", 3001)], "advertise": True, "hotValency": 0},
+            {"accessPoints": [_ap("192.0.2.1", 3001)], "advertise": True, "hotValency": 1},
+        ],
+        [{"accessPoints": [_ap("192.0.2.3", 3001)], "advertise": False}],
+    )
+    flags = _topology_root_flags(nt)
+    assert flags["192.0.2.1:3001"].local is DONT
+    assert flags["192.0.2.2:3001"].local is DO
+    assert flags["192.0.2.3:3001"].local is None
+    assert flags["192.0.2.3:3001"].public is DONT
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.t = 1000.0
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def test_a_dropped_peer_is_shared_again_120s_after_it_reconnects() -> None:
+    """The peer manager's connect is also the warm-to-hot completion
+    (``jobPromoteWarmPeer``, GAP:427-599): it schedules the fail-count clear 120 s on, the
+    only way back to fail count 0, so a peer that dropped once is shared
+    again 120 s after it reconnects.
+    """
+    from vibe.cardano.network.peer_selection.state import known_peers as kp
+
+    nt = _topology([{"accessPoints": [_ap("192.0.2.1", 3001)], "advertise": True, "valency": 1}])
+    ps = _selection()
+    clock = _Clock()
+    ps.governor._clock = clock
+    pm = _manager(nt, ps, [("192.0.2.1", 3001)])
+    pm._report_initial_roots()
+    x = PeerAddress("192.0.2.1", 3001)
+    peer = pm._peers["192.0.2.1:3001"]
+    pm._report_connection_success(peer, None, PeerSharing.ENABLED)
+    _publish(ps)
+    assert ps.governor.public_state().available_to_share == {x}
+    assert kp.min_clear_fail_count_time(ps.governor.state.known_peers) == clock.t + 120
+    clock.t += 10
+    pm._report_connection_failure(peer, was_connected=True)
+    _publish(ps)
+    assert ps.governor.public_state().available_to_share == frozenset()
+    assert _info(ps, x).known_peer_fail_count == 1
+    clock.t += 10
+    t_up = clock.t
+    pm._report_connection_success(peer, None, PeerSharing.ENABLED)
+    _publish(ps)
+    assert ps.governor.public_state().available_to_share == frozenset()
+    assert kp.min_clear_fail_count_time(ps.governor.state.known_peers) == t_up + 120
+    clock.t = t_up + 120
+    ps.governor.step()
+    ps.governor.step()
+    assert _info(ps, x).known_peer_fail_count == 0
+    assert ps.governor.public_state().available_to_share == {x}

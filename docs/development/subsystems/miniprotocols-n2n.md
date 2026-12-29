@@ -531,8 +531,8 @@ Where the three fields come from:
 
 | Haskell event | effect on the share set | vibe's stand-in |
 |---|---|---|
-| local roots (`localRoots` monitor) | inserted with the topology's `advertise` flag, which overrides | `PeerManager._report_roots` at start, and at a domain root's first connect |
-| public roots, bootstrap peers (`jobReqPublicRootPeers`) | public roots with their flag; bootstrap peers `DoNotAdvertisePeer` | the same |
+| local roots (`localRoots` monitor) | the groups as `LocalRootPeers.fromGroups` keeps them (a peer in two groups belongs to the first; a group whose valency comes out 0 is dropped), inserted with their `advertise` flag, which overrides; they leave the public roots and bootstrap peers | `PeerManager._report_roots` at start, and at a domain root's first connect |
+| public roots, bootstrap peers (`jobReqPublicRootPeers`) | the local roots left out, so a local root keeps its own flag; public roots with their flag; bootstrap peers `DoNotAdvertisePeer`, also when they are listed as public roots | the same |
 | cold to warm success (`jobPromoteColdPeer`) | successful connection; the fail count is **not** reset | `_report_connection_success` after the handshake |
 | cold to warm failure | fail count +1 | `_report_connection_failure`, before the handshake completed |
 | asynchronous demotion to cold (`Monitor.connections`) | fail count +1 | `_report_connection_failure`, after it completed (any drop vibe did not ask for) |

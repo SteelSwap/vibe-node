@@ -96,14 +96,19 @@ def to_public_state(known_peers: kp.KnownPeers) -> PublicPeerSelectionState:
 def to_advertise_peers_map(
     public_config_peers: Mapping[Any, PeerAdvertise], bootstrap_peers: Set[Any]
 ) -> dict[Any, PeerAdvertise]:
-    """``toAdvertisePeersMap`` (XRP:184-188).
+    """``toAdvertisePeersMap`` (XRP:184-188) of the ``ExtraPeers`` the two make.
 
     The public config roots with their configured flag, and every bootstrap
-    peer with ``DoNotAdvertisePeer``; an address in both keeps its public
-    root flag (``Map``'s left-biased ``<>``).
+    peer with ``DoNotAdvertisePeer``. ``ExtraPeers`` keeps its map and set
+    disjoint (``invariant``, XRP:133-134), with the bootstrap peers taking
+    priority: ``fromMapAndSet`` (XRP:136-142) drops the bootstrap peers from
+    the map, and so does ``ExtraPeers``' ``Semigroup`` instance (XRP:107-113).
+    So an address that is both a public root and a bootstrap peer is only a
+    bootstrap peer, with ``DoNotAdvertisePeer``, whatever its public flag
+    (``toAdvertisePeersMap``'s left-biased ``<>`` never sees it in the map).
     """
-    out: dict[Any, PeerAdvertise] = dict.fromkeys(
-        bootstrap_peers, PeerAdvertise.DO_NOT_ADVERTISE_PEER
-    )
-    out.update(public_config_peers)
+    out: dict[Any, PeerAdvertise] = {
+        p: a for p, a in public_config_peers.items() if p not in bootstrap_peers
+    }
+    out.update(dict.fromkeys(bootstrap_peers, PeerAdvertise.DO_NOT_ADVERTISE_PEER))
     return out

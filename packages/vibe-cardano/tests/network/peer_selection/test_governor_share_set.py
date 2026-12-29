@@ -8,6 +8,8 @@ Haskell, ouroboros-network f4bf3dd0 (the 11.2.4 pin):
 * ``GAP`` = vendor/ouroboros-network/ouroboros-network/lib/Ouroboros/Network/PeerSelection/Governor/ActivePeers.hs
 * ``GMO`` = vendor/ouroboros-network/ouroboros-network/lib/Ouroboros/Network/PeerSelection/Governor/Monitor.hs
 * ``CMO`` = vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/PeerSelection/Governor/Monitor.hs
+* ``GRP`` = vendor/ouroboros-network/ouroboros-network/lib/Ouroboros/Network/PeerSelection/Governor/RootPeers.hs
+* ``XRP`` = vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/PeerSelection/ExtraRootPeers.hs
 
 Each governor step is one iteration of ``peerSelectionGovernorLoop``
 (GOV:512-641): publish the state, ``setCurrentTime``, one decision. So a
@@ -25,6 +27,7 @@ import pytest
 from vibe.cardano.network.handshake.node_to_node_version import PeerSharing
 from vibe.cardano.network.inbound_governor_state import InboundDuplexPeersVar
 from vibe.cardano.network.peer_selection.governor.governor import PeerSelectionGovernor
+from vibe.cardano.network.peer_selection.governor.types import to_advertise_peers_map
 from vibe.cardano.network.peer_selection.state import known_peers as kp
 from vibe.cardano.network.peersharing import PeerAddress
 from vibe.cardano.node.topology import PeerAdvertise
@@ -197,14 +200,70 @@ def test_forgettable_peer_is_forgotten_on_its_sixth_failure_roots_never() -> Non
 
 
 def test_bootstrap_peers_are_never_shared_public_roots_by_their_flag() -> None:
+    """``ExtraPeers`` keeps the bootstrap peers out of the public map
+    (``fromMapAndSet``, XRP:136-142): B, a public root with ``advertise: true``
+    that is also a bootstrap peer, is only a bootstrap peer and is never shared.
+    """
     gov, _ = governor()
-    gov.public_roots({A: DO, B: DONT}, {B, X})
+    gov.public_roots({A: DO, B: DO}, {B, X})
     for p in (A, B, X):
         gov.promote_cold_done(p, ON)
     apply_all(gov)
-    # B is a public root and a bootstrap peer: the public flag wins (XRP:184-188).
     assert shared(gov) == {A}
+    assert gov.state.known_peers.all_peers[B].known_peer_advertise is DONT
     assert gov.state.known_peers.all_peers[X].known_peer_advertise is DONT
+    assert B not in gov.state.public_config_peers
+    assert gov.state.bootstrap_peers == {B, X}
+
+
+def test_to_advertise_peers_map_puts_bootstrap_peers_first() -> None:
+    """``toAdvertisePeersMap`` (XRP:184-188) over ``fromMapAndSet`` (XRP:136-142):
+    a public root that is also a bootstrap peer gets ``DoNotAdvertisePeer``.
+    """
+    assert to_advertise_peers_map({A: DO, B: DO}, {A}) == {A: DONT, B: DO}
+
+
+def test_a_local_root_keeps_its_flag_when_the_public_roots_are_reported_again() -> None:
+    """A local root is never an extra peer: ``jobReqPublicRootPeers``' ``newPeers``
+    leaves out the local roots (GRP:96-215) and ``localRoots`` drops them from
+    the public roots (CMO:197-390). Reporting the roots again, with the local
+    roots unchanged, keeps the local root's flag.
+    """
+    gov, _ = governor()
+    gov.public_roots({A: DO}, frozenset())
+    gov.local_roots({A: DONT})
+    gov.promote_cold_done(A, ON)
+    gov.promote_warm_done(A)
+    apply_all(gov)
+    assert shared(gov) == frozenset()
+    assert A not in gov.state.public_config_peers
+    # A domain public root B resolves: the roots are reported again.
+    gov.public_roots({A: DO, B: DO}, frozenset())
+    gov.local_roots({A: DONT})
+    gov.promote_cold_done(B, ON)
+    apply_all(gov)
+    assert gov.state.known_peers.all_peers[A].known_peer_advertise is DONT
+    assert shared(gov) == {B}
+    assert gov.state.public_config_peers == {B: DO}
+
+
+def test_a_local_root_that_is_a_bootstrap_peer_keeps_its_flag() -> None:
+    """The mirror case: a local root with ``advertise: true`` that is also a
+    bootstrap peer stays shared when the bootstrap peers are reported again.
+    """
+    gov, _ = governor()
+    gov.public_roots({}, {A})
+    gov.local_roots({A: DO})
+    gov.promote_cold_done(A, ON)
+    apply_all(gov)
+    assert shared(gov) == {A}
+    gov.public_roots({}, {A, X})
+    gov.local_roots({A: DO})
+    apply_all(gov)
+    assert gov.state.known_peers.all_peers[A].known_peer_advertise is DO
+    assert shared(gov) == {A}
+    assert gov.state.bootstrap_peers == {X}
+    assert gov.state.unforgettable(A)
 
 
 def test_local_roots_reinsertion_overrides_the_advertise_flag() -> None:
