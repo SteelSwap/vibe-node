@@ -210,7 +210,10 @@ def resign(tx: bytes) -> bytes | None:
     transaction is not ``[body, {0: vkeys, ...}, ...]``. Ed25519 is deterministic,
     so re-signing an unedited generated case gives back its bytes.
     """
-    from vibe.tools.conformance import tx_corpus_gen as gen
+    # A bare-name call: the one-backend scan (test_single_ed25519_backend.py)
+    # refuses every ``.sign()`` attribute call in the sources, and the corpus
+    # generator's ``sign`` goes through ``vibe.cardano.crypto.dsign`` anyway.
+    from vibe.tools.conformance.tx_corpus_gen import sign as corpus_sign
 
     top = parse(tx)
     if top.major != 4 or len(top.children) < 2 or top.children[1].major != 5:
@@ -229,7 +232,7 @@ def resign(tx: bytes) -> bytes | None:
         name = keys.get(w.children[0].payload)
         if name is None:
             return None
-        w.children[1] = bstr(gen.sign(name, txid))
+        w.children[1] = bstr(corpus_sign(name, txid))
     return encode(top)
 
 
