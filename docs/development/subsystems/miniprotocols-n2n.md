@@ -1346,11 +1346,14 @@ flowchart TD
   `calculatePeerFetchInFlightLimits` (at least 192 KiB and 384 KiB). The
   fetch mode is deadline while the chain is fewer than 1000 slots behind the
   wall clock and bootstrap peers are not required, and bulk sync otherwise.
-- **Not ported.** The Genesis decision (`Decision/Genesis.hs`), which
+- **Genesis.** The Genesis decision (`Decision/Genesis.hs`), which
   11.2.4's Praos mode never calls but GenesisMode (the official configs)
-  calls while the node is `TooOld` with LoE/GDD on (`FetchMode.hs:19-32`); it
-  is M7.7.16 ([Genesis mode](../genesis-mode.md)). Also the Peras branches of
-  the fragment comparisons, which an empty Peras weight snapshot never takes.
+  calls while the node is `TooOld` with LoE/GDD on (`FetchMode.hs:19-32`),
+  is a library since M7.7.16a; see
+  [the Genesis block-fetch decision](#the-genesis-block-fetch-decision-m7716a-vnode-796)
+  below.
+- **Not ported.** The Peras branches of the fragment comparisons, which an
+  empty Peras weight snapshot never takes.
 
 Tests: `packages/vibe-cardano/tests/network/test_blockfetch_decision.py`
 (`prop_comparePeerGSV` and `prop_comparePeerGSVEq` with Haskell's
@@ -1362,6 +1365,74 @@ each stage, run by the `fetch-decision-traces` image
 (`infra/ledger-oracle/fetch-decision-traces/`). Every stage, every decline
 and every helper agree. The live check, the same decisions on a devnet with
 two Haskell nodes, comes with m7.7.12.
+
+## The Genesis block-fetch decision (M7.7.16a, VNODE-796)
+
+While a Genesis-mode node syncs, it fetches blocks from **one peer at a
+time**. The decision loop runs every 40 ms instead of 10 ms. It picks the best
+candidate and asks the first peer in its `PeersOrder` that can serve the
+oldest missing block. If ChainSel then goes hungry for longer than the grace
+period (10 s), that peer is moved to the back of the order and demoted from
+the CSJ dynamo role. This is a port of `Decision/Genesis.hs` at
+ouroboros-network f4bf3dd0. The loop dispatches to it for a
+`GenesisFetchMode` snapshot. Nothing in vibe's node selects that mode yet:
+M7.7.16b keys the fetch mode on the LoE/GDD flag, and M7.3.19e lifts the
+start-up refusal ([Genesis mode](../genesis-mode.md)).
+
+| vibe module | Haskell (ouroboros-network f4bf3dd0, `Decision/Genesis.hs` = DG) |
+|---|---|
+| `network/blockfetch_decision_genesis.py` | `fetchDecisionsGenesisM` (DG:162-233) with `checkLastChainSelStarvation`, `alignPeersOrderWithActualPeers` and `setCurrentPeer`; the pure `fetchDecisionsGenesis` (DG:315-398), `selectTheCandidate`, `dropAlreadyFetched`, `selectThePeer`, `makeFetchRequest`, `dropAlreadyInFlightWithPeer` (DG:400-619) |
+| `network/blockfetch_state.py` | the `GenesisFetchMode` branch of `fetchDecisionsForStateSnapshot` (`State.hs:254-263`); `getMonotonicTime` is the loop's `clock` |
+| `network/blockfetch_decision.py` | `FetchDeclineConcurrencyLimit` carries a `FetchMode`, so it can carry `GenesisFetchMode` (D:219-227) |
+
+```mermaid
+flowchart TD
+    S{"ChainSel starved at or after<br/>start + grace (10 s)?"} -- yes --> D["trace PeerStarvedUs, demote the CSJ dynamo,<br/>current peer to the back"]
+    S -- no --> A
+    D --> A["align PeersOrder with the live peers"]
+    A --> C["selectTheCandidate: plausible, intersecting,<br/>the best one (the first on ties)"]
+    C --> F{"blocks left to fetch?"}
+    F -- no --> X1["AlreadyFetched to every peer in the race"]
+    F -- yes --> P["selectThePeer: the first peer, in order,<br/>whose candidate holds the oldest missing block"]
+    P --> X2["earlier peers: AlreadyFetched<br/>later peers: ConcurrencyLimit GenesisFetchMode 1"]
+    P --> R["makeFetchRequest: drop in-flight blocks, trim to its candidate,<br/>fetchRequestDecision BulkSync with 0 concurrent peers"]
+    R --> W["write PeersOrder: a new start time if nothing was in flight"]
+```
+
+- **Effects in Haskell's order.** With ChainSel starvation ongoing, the
+  clock is read even when there is no current peer (DG:284-286). The
+  `PeersOrder` is written only when there is a decision (DG:215-229). A
+  starvation demotion with no request after it is therefore not kept, and
+  the next iteration demotes the same peer again. vibe does the same.
+- **Declines in `tell` order.** The result is the request first, then the
+  declines in the order the `Writer` collected them. The peers after the
+  chosen one are declined before any decline of the chosen peer itself.
+- **The concurrency bypass is Haskell's.** `fetchRequestDecision` gets 0
+  concurrent peers, which bypasses the limit only while
+  `maxConcurrencyBulkSync` is at least 1, as in Haskell.
+- **Two vibe-side constraints.** ChainSel's starvation time is a float of
+  `time.monotonic()` seconds, while the loop's times are integer
+  picoseconds. The decision converts the float exactly and floors it
+  ([networking gaps](../../specs/gaps/networking.md)). `demoteCSJDynamo`
+  must be synchronous, because the loop runs in its own thread. The node's
+  current hook (`client_interface.demote_chain_sync_jumping_dynamo`) is
+  `async`, so the decision refuses it with a `TypeError`. M7.7.15b and
+  M7.7.16b bind the real synchronous `rotateDynamo`.
+
+Tests:
+
+- `packages/vibe-cardano/tests/network/test_blockfetch_decision_genesis.py`
+  traces every function's branches by hand against the cited DG lines.
+- `test_blockfetch_logic.py` runs network's own Genesis example properties
+  (`prop_blockFetchStatic*Genesis` and `prop_terminateGenesis`, network
+  `Test/Ouroboros/Network/BlockFetch.hs:78-87`) with the real fetch clients.
+  It uses the Genesis variants of the trace properties, which accept only
+  the longest candidate's blocks.
+- `test_blockfetch_state.py` checks the dispatch and the 40 ms interval.
+- `tests/conformance/network/test_fetch_decision_genesis_vectors.py`
+  replays Haskell's own `fetchDecisionsGenesisM`: decisions, traces,
+  demotions and `PeersOrder` writes. It is pending until M7.0.16's T8
+  export is frozen.
 
 ## Block-fetch logic and the client registries (m7.7.12a, VNODE-567)
 
