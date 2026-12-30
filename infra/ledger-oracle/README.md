@@ -423,10 +423,14 @@ e8 is built on the devnet host's classic image store by
 `build_genesis_traces.sh`): twice on top of the deps image
 `vibe-node/ledger-oracle-deps:11.2.4-m7010`
 (`sha256:414a8371…`, the full ID in the Base row of "Genesis traces"),
-the base genesis-traces is pinned on, the second time with every stage the
-runtime image is built from after `deps` uncached (`build`,
-`gen-header-deps`, `gen-header-build`, `runtime`), and the two image IDs
-compared. The script never builds the deps image and never downloads GHC or
+the base genesis-traces is pinned on, the second time with the `build`
+stage (the oracle's own compile, the only source e8 changes) uncached, and
+the two image IDs compared. As `build_genesis_traces.sh` uncaches only
+`gt-build`, the gen-header stages (e7's source and dependencies) and the
+runtime's apt layer stay cached: uncaching them would fetch their package
+tarballs and apt packages again on every build. `OFFLINE=1` builds with
+`--network none`, so a layer the host's build cache lacks fails instead of
+downloading. The script never builds the deps image and never downloads GHC or
 the dependency set: it refuses (exit 3) when the deps image is missing or
 when its build-plan files (`cabal.project`, the freeze file,
 `ledger-oracle.cabal`, which the `build` stage compiles against, since the

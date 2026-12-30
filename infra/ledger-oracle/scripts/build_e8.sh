@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # build_e8.sh: the ledger oracle's e8 image (M7.0.16c, VNODE-807: e7 plus the
 # LoE ChainDB sessions), built twice on the devnet host on top of the pinned
-# deps image, the second time with every stage after deps uncached, and the
-# two image IDs compared. amd64 only: there is no arm64 e8 pin. Run it only
+# deps image, the second time with the `build` stage (the oracle's own
+# compile) uncached, and the two image IDs compared. amd64 only: there is no arm64 e8 pin. Run it only
 # through the devnet lock, in the long slot:
 #
 #   infra/devnet/devnet-run --slot long --purpose 'M7.0.16c amd64 ledger-oracle e8 build' \
@@ -24,15 +24,20 @@
 #     replaced by the image, so the tree's copies are not used;
 #  3. build 1: the runtime target with the deps stage taken from the image
 #     (--build-context deps=docker-image://...), named $NAME;
-#  4. build 2: the same with every stage the runtime image is built from
-#     after deps uncached (build, gen-header-deps, gen-header-build, runtime:
-#     the runtime stage copies from build and gen-header-build, which starts
-#     from gen-header-deps; ../Dockerfile), named $NAME-rebuild;
+#  4. build 2: the same with the `build` stage uncached, named $NAME-rebuild.
+#     `build` compiles the oracle's source, the only source e8 changes; the
+#     runtime image's layers that copy from it are rebuilt because their input
+#     is new. The gen-header stages (gen-header's source and dependencies are
+#     e7's) and the runtime's apt layer stay cached, as build_genesis_traces.sh
+#     uncaches only its gt-build stage: uncaching them would re-download their
+#     package tarballs and apt packages on every build;
 #  5. print both image IDs and `ledger-oracle --version` of build 1; exit 1 if
 #     the IDs differ (both images are kept for the comparison).
 # The gen-header stages fetch a package tarball from CHaP only when the deps
-# image's cabal cache did not keep it (../README.md "Known limits"); nothing
-# else is fetched. As for the other images, the containerd store may end a
+# image's cabal cache did not keep it (../README.md "Known limits"), and the
+# runtime stage installs apt packages; on a host whose build cache holds those
+# layers nothing is fetched. OFFLINE=1 builds with --network none, so a layer
+# that is not cached fails instead of downloading. As for the other images, the containerd store may end a
 # build with a rewrite-timestamp/unpack error after the image is named: the
 # image is complete, so the script compares the IDs and does not trust the
 # exit status. No prune, no daemon change, no push.
@@ -72,12 +77,15 @@ if [ "$in_image" != "$in_tree" ]; then
     exit 3
 fi
 
+net=()
+[ "${OFFLINE:-0}" = 1 ] && net=(--network none)
+
 build() {  # build TAG ARG...: one build, named TAG; logs to stderr, the image ID to stdout
     local tag=$1 start=$SECONDS rc=0
     shift
     echo "build_e8: building $tag" >&2
     docker buildx build --progress=plain --provenance=false \
-        --build-arg SOURCE_DATE_EPOCH="$EPOCH" "$@" \
+        --build-arg SOURCE_DATE_EPOCH="$EPOCH" "${net[@]}" "$@" \
         --target runtime \
         --build-context deps=docker-image://"$DEPS" \
         --output "type=image,name=$tag,rewrite-timestamp=true" \
@@ -88,7 +96,7 @@ build() {  # build TAG ARG...: one build, named TAG; logs to stderr, the image I
 }
 
 id1="$(build "$NAME")"
-id2="$(build "$NAME-rebuild" --no-cache-filter build,gen-header-deps,gen-header-build,runtime)"
+id2="$(build "$NAME-rebuild" --no-cache-filter build)"
 echo "build_e8: build 1 $id1"
 echo "build_e8: build 2 $id2"
 docker run --rm --network none "$NAME" --version
