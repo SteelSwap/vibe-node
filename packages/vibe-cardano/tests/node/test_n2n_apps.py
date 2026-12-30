@@ -640,6 +640,10 @@ def test_tx_submission_client_relays_the_mempool_and_ends_on_terminate(registry:
 # ---------------------------------------------------------------------------
 
 
+# The peer's own thread, its overview thread, the node's mux thread and the four app threads.
+PEER_THREADS = 7
+
+
 def test_measure_threads_and_rss_per_peer(registry: Any) -> None:
     """Threads and RSS of 1 and of 10 connected peers, each with its four app threads.
 
@@ -661,10 +665,15 @@ def test_measure_threads_and_rss_per_peer(registry: Any) -> None:
     node.connect(H.Peer(1, tree, H.banal(trunk[-1])))
     node.wait_tip(trunk[-1])
     H.wait_until(lambda: node.handles() == {1}, 5, "peer 1 registered")
+    # A peer's chain-sync handle registers before all of its app threads have started,
+    # so a count taken right then can miss one under load (6.9/peer on the runner): wait
+    # until each peer's seven threads are up before measuring.
+    H.wait_until(lambda: ours() == PEER_THREADS, 5, f"peer 1's {PEER_THREADS} threads")
     one_threads, one_rss = ours(), H.rss_bytes()
     for pid in range(2, 11):
         node.connect(H.Peer(pid, tree, H.banal(trunk[-1])))
     H.wait_until(lambda: node.handles() == set(range(1, 11)), 10, "10 peers registered")
+    H.wait_until(lambda: ours() == 10 * PEER_THREADS, 10, f"10 peers' {10 * PEER_THREADS} threads")
     ten_threads, ten_rss = ours(), H.rss_bytes()
     print(
         "\nper-peer measurement:"
