@@ -125,11 +125,12 @@ and `decode_tx_in` are vibe's (`Summands`/`RecordNamed` through `vibe.cardano.bi
 building the fork types. `from_cbor_both_addr` and `from_cbor_account_address` read the
 address bytes with `decode_byte_array` (cborg's `decodeByteArray`, `expected string` on
 anything but a definite byte string below version 12). A malformed address fails inside the decoder (`DeserialiseFailure`, Haskell's text and offset); the ledger-state codec's account address uses the same port. The pin is the fork's `main` at
-4781d47a (fork PRs #15 to #25; M7.1.4e moved it from 91a27fc, the #16 merge, to 049db84,
+35268a67 (fork PRs #15 to #26; M7.1.4e moved it from 91a27fc, the #16 merge, to 049db84,
 the #19 merge, wave O's catch-up with main moved it on to the #22 merge, 796d8a8,
 M7.1.4d to the #23 merge, d90657b, the cbor2 6.3.0.post1 index bump, and wave R2 to the
 #25 merge: #24, metadata at any nesting depth, M7.1.12, and #25, tag 30 left to cbor2,
-M7.1.4d); the
+M7.1.4d; then to the #26 merge, 35268a67, which loads the fork's chain-context backends,
+CIP modules and transaction builder lazily, an off-plan import-cost trim, VNODE-782); the
 [dependency audit](../../reference/dependency-audit.md#cbor2-6x-fork) has it.
 
 What the fork's PRs give vibe, and how it is checked against Haskell
