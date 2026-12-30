@@ -110,3 +110,25 @@ owner_branch = "m7.1.12-pv11-preview-tail"
 raises = ["AssertionError"]
 note = "the two deep-metadata transactions' e4 oracle answers were frozen by hand with no record: the README names the e4 tag, not an image ID (VNODE-534); re-ask the pinned e4 image and write a record naming its ID"
 
+
+# --- m7.0.11g block-only cases (tests/conformance/differential/block/test_block_only_cases.py):
+# a transaction flagged valid whose PlutusV3 script fails, in a block. vibe gives Haskell's
+# verdict, stage, error path, failure spines and the base64 PlutusWithContext
+# (test_vibe_gives_haskells_plutus_failure_but_its_message); the full comparison reads the
+# PlutusFailure message, the same held text as PLU-1 on the transaction path.
+
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_block_only_cases.py::test_vibe_gives_haskells_verdict[flag_valid_script_fails-10]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "pretty pwcArgs"
+note = "BlockTransitionErrorInternal (LedgersFailure ... ValidationTagMismatch Phase2Valid (FailedUnexpectedly [PlutusFailure])): the block is rejected as Haskell rejects it and the base64 reconstruction is Haskell's; the PlutusFailure text needs show (pretty pwcArgs), held for M7.8.10"
+
+[[divergence]]
+test_id = "tests/conformance/differential/block/test_block_only_cases.py::test_vibe_gives_haskells_verdict[flag_valid_script_fails-11]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "pretty pwcArgs"
+note = "BlockTransitionErrorInternal (LedgersFailure ... ValidationTagMismatch Phase2Valid (FailedUnexpectedly [PlutusFailure])): the block is rejected as Haskell rejects it and the base64 reconstruction is Haskell's; the PlutusFailure text needs show (pretty pwcArgs), held for M7.8.10"

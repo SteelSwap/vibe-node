@@ -1,0 +1,13 @@
+module = "m7.7.15"
+vnode = "VNODE-794"
+state = "merged"
+closes = []
+summary = "ChainSync jumping, part a only (M7.7.15a, VNODE-794): the CSJ governor as a library. network/chainsync_client_state.py gains the jumping states (Dynamo, Objector, Disengaged, Jumper; DynamoInitState, ObjectorInitState, JumperInitState; Happy, LookingForIntersection, FoundIntersection; JumpInfo with Haskell's head-point equality; ouroboros-consensus 88ae3dbc ChainSync/Client/State.hs:176-313) and network/chainsync_jumping.py ports Jumping.hs:238-1103 (the Jumping hooks, noJumping, mkJumping, nextInstruction, onRollForward, onRollBackward, onAwaitReply, processJumpResult with the bisection and maybeElectNewObjector, updateJumpInfo, registerClient/engageClient, unregisterClient, rotateDynamo, backfillDynamo, promoteToDynamo, electNewObjector, the traces), every STM function taking the caller's transaction so one Haskell transaction is one vibe transaction. Nothing in the node calls it: the ChainSync client keeps the CSJ-disabled hooks until part b (M7.7.15b, VNODE-795: the jump path in the client, Restart, InvalidJumpResponse, updateJumpInfo with setCandidate, the real rotateDynamo hook; after the C2 train, M7.7.13 and M7.7.14b). Evidence so far is hand-traced unit tests citing the Haskell lines (not Haskell's answers); the Haskell governor runs (tests/conformance/network/test_csj_governor_vectors.py) are pending the M7.0.16 genesis-traces image. One design-document delta recorded in docs/specs/gaps/consensus.md (the dynamo is replaced only for a rollback past its last jump). Stays 'merged' until 15b lands and the CSJ evidence is frozen (docs/development/genesis-mode.md)."
+
+[[evidence]]
+label = "hand-traced unit tests of every governor function (Jumping.hs line citations)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/test_chainsync_jumping.py"
+
+[[evidence]]
+label = "consumer of Haskell's governor runs (pending the M7.0.16 genesis-traces image)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/network/test_csj_governor_vectors.py"

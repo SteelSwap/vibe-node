@@ -128,6 +128,27 @@ the day; re-judged with the current judge the same results give **33 pass,
 (`packages/vibe-tools/tests/devnet/test_injector.py::test_the_frozen_smoke_rejudged`).
 The judged N5 run uses the corrected loop.
 
+## Re-judged with a pending module (M7.3.8g)
+
+The C2 battery showed that the C2 train does not fix `dup_header_repeat`:
+only the ChainSync client's header validation (M7.7.13, VNODE-574) can
+refuse the repeated header, since the block itself is already in the
+ChainDB. The case now names `pending = "M7.7.13"` in `cases.json`, and the
+judge reports a vibe adoption there as `expected-pending` until it is run
+with `--landed M7.7.13`. These records, unchanged, re-judged with the case
+file (`judge --cases tests/conformance/vectors/injector/cases.json`):
+
+| Judge flags | pass | expected-before-C2 | expected-pending | void | fail | exit |
+|---|---|---|---|---|---|---|
+| (default) | 33 | 1 (`wrong_era_header`) | 1 (`dup_header_repeat`) | 1 | 0 | 2 |
+| `--after-c2` | 33 | 0 | 1 (`dup_header_repeat`) | 1 | 1 (`wrong_era_header`) | 1 |
+| `--after-c2 --landed M7.7.13` | 33 | 0 | 0 | 1 | 2 | 1 |
+
+The void is `dup_rollback_reserve`, as above. `wrong_era_header` fails under
+`--after-c2` because these are pre-C2 vibe records; the C2 battery measured
+vibe refusing it. `summary.json` is not rewritten
+(`test_the_frozen_smoke_rejudged_with_the_pending_modules`).
+
 ## Files
 
 * `summary.json`, `marks.json`: the merged judge.

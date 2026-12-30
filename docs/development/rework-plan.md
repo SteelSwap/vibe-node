@@ -419,6 +419,7 @@ Package layout mirrors cardano-ledger: one core package and one package per era 
 
 - **Retired modules.** 6.8 extledgerstate (moved to 3.13/3.14); 8.4 hotkey (moved to 3.10 and 2.9); 2.12 trace-namespace (EVID-14 is NEW).
 - **New, split and renamed modules.** 0.10b oracle-extras (every extra oracle endpoint the "done" criteria need, a `gen-header` tool built from `ouroboros-consensus-cardano/app/GenHeader/` in ouroboros-consensus, and Haskell storage-model traces; due WD12). 1.13 gentx-codecs ships codecs only and edits no protocol, mempool or node file; on N2C a decode failure is a codec error that terminates the connection, never `MsgRejectTx`. 1.15 pre-conway-tx-decoders moved from DEFER-LOW to repair (Elder, 2026-12-25): decode-only `GenTx` decoders for Shelley, Allegra, Mary, Alonzo, Babbage and Dijkstra, each at its own `eraProtVerLow`, plus the HFC's `matchTx`, so an other-era tx in the N2C/N2N envelope gets Haskell's era-mismatch answer instead of a different decode verdict. Decode only: Dijkstra validation still fails loudly until the upgrade track. 1.14 legacy-serialization-removal (Wave E) deletes the legacy serializers after 6.9, 7.12 and 8.9 merge. 2.13 byron-block-decode adds Byron main-block, header and EBB decode so `ValidateAllChunks` (`C/Storage/ImmutableDB/Impl/Parser.hs:95-175`) can parse preprod's Byron-era chunks after an unclean shutdown. 4.9 is split into 4.9a (UTXOS structure, critical path) and 4.9b (phase-2 wiring). 5.12 cek-native exists only if the timing gate fails. 8.16 is the thread supervisor (starts day 1); 8.18 is the node-kernel record (lands last).
+- **Genesis mode (Elder, 2026-12-29).** Decision D1's `GenesisMode` refusal is reversed: Genesis mode is repair, as 11.2.4 runs it, under the M7.3.19 umbrella (VNODE-783). New modules: 3.19 genesis-mode (parts a-e: config, GSM library, GSM wiring, Genesis node kernel, acceptance), 3.20 genesis-density-disconnector, 6.10 chainsel-loe, 7.14 chainsync-lop-historicity, 7.15 chainsync-jumping, 7.16 genesis-blockfetch, 7.17 outbound-connections-state, 7.18 big-ledger-peers, 0.16 genesis-oracle (a new `genesis-traces` image) and 2.14 deterministic-clock. The pure libraries start now; nothing is wired into the running node until the C2 train and 7.13 merge. The modules, the order and the evidence plan are on the [Genesis mode design](genesis-mode.md) page.
 - **Gate statements.** 3.13 makes no call-site edits; header validation goes live only through 6.9 (block path) and 7.13 (chain-sync client); the `ReapplyOnlyEraLedger` placeholder never reaches a live path on `main`; `hfc.validate_block` and its call sites are deleted by 4.1 only; 3.13's 1,000-block preview replay moves to 4.25.
 - **ExtLedgerState has three fields in 11.2.4** (`C/Ledger/Extended.hs:120-124`): ledger state, header state and Peras state. The codec encodes a length-3 list and decodes length 2 or 3 (`C/Ledger/Extended.hs:425-490`). Peras *behaviour* stays NEW; only the placeholder state and its CBOR exist.
 - **Haskell model traces, not Python model ports, for ChainDB/LedgerDB.** 0.10b runs Haskell's own storage-test reference models and state machines (fixed seeds) in the oracle image and exports command/response traces; vibe must replay every trace with identical responses. 6.6 and 6.9 are also not done until the 0.11 block differential passes with forks deeper than 1, duplicate blocks and invalid blocks.
@@ -507,7 +508,7 @@ EPOCH-08 and EPOCH-09 close with 6.9 (registry), not with the deletions above: 6
 | Area | Items |
 |---|---|
 | Eras, protocols, node versions | Leios EB mempool measures and other Leios behaviour not required by the upgrade track's target release; Peras (cert/vote DBs, object diffusion, ChainDB Peras fields; only the `PerasState` placeholder and CBOR stay) |
-| Genesis mode and peer selection | Genesis/CSJ/GSM/LoE and the CaughtUp marker (RUN-19); peer-selection governor, connection manager, ledger peers, bootstrap-peer semantics, accept limits (NET-15) |
+| Peer selection beyond Genesis | Churn, `monitorLedgerStateJudgement` and `jobVerifyPeerSnapshot`, the hot-peer demotion policy, the bootstrap monitors, the connection manager and accept limits (the rest of NET-15). **Genesis mode itself moved to repair on 2026-12-29** (Elder, VNODE-783): GSM, LoE, GDD, LoP, CSJ, the historicity check, Devoted BlockFetch, the trusted-state signal and big ledger peers are modules M7.3.19, M7.3.20, M7.6.10, M7.7.14 to M7.7.18, M7.0.16 and M7.2.14; see [Genesis mode design](genesis-mode.md). RUN-19 closes with M7.3.19, NET-15 with M7.7.18 (the Genesis slice; the rest above is recorded as a gap against M7.3.19) |
 | Protocol versions and APIs | N2N V16, TxSubmission inbound V2 (unless the upgrade track's target release needs them); cardano-rpc / gRPC (N2C-18); LSQ BlockQuery tags vibe never answered (decode only, fail closed) |
 | Ledger extras | The `V2LSM` ledger tables backend (11.2.4 has no V1/LMDB backend), snapshot-converter; block-diffusion pipelining (tentative headers); ledger events, `evalTxExUnits`, canonical ledger state, Agda conformance |
 | Node features | Checkpoint *enforcement*, `MultipleDbPaths`, kes-agent, dmq-node |
@@ -535,10 +536,10 @@ All **298 IDs** (the review's 289 findings, 269 in its system sections and 20 in
 
 | Bucket | Count | IDs |
 |---|---|---|
-| Rework modules | 287 | see the generated module table |
+| Rework modules | 289 | see the generated module table |
 | Upgrade track | 3 | CPH-20, BHFC-13, N2C-17 |
 | DEFER-LOW | 4 | CPH-9, CRYPTO-M1 (3.18); CRYPTO-16, BHFC-2 (4.27) |
-| NEW | 4 | NET-15, N2C-18, RUN-19, EVID-14 |
+| NEW | 2 | N2C-18, EVID-14 |
 
 | Session | Findings closed |
 |---|---|
@@ -547,16 +548,16 @@ All **298 IDs** (the review's 289 findings, 269 in its system sections and 20 in
 | S1 | 26 |
 | S2 | 25 |
 | S3a | 28 |
-| S3b | 20 |
+| S3b | 21 |
 | S4a | 23 |
 | S4b | 20 |
 | S5 | 17 |
 | S6 | 36 |
-| S7 | 27 |
+| S7 | 28 |
 | S8a | 26 |
 | S8b | 29 |
 
-Reconciled 2026-12-24: CRYPTO-15 closes with m7.8.15 (S8b), not m7.1.2 (S1); PLU-M3 with m7.1.11 (S1), not m7.5.2 (S5); NET-19 (found after the review) with m7.7.6 (S7). Reconciled 2026-12-25: BHFC-1 closes with m7.1.14 (S1), the network path; m7.2.13 (S2) closed its decode and storage half. Reconciled 2026-12-25 (later): LTX-MISS-2 closes with m7.8.7 (S8b), whose 8.7c swaps the bundle from null_mempool to the 8.7b reader/writer, not m7.7.6 (S7).
+Reconciled 2026-12-24: CRYPTO-15 closes with m7.8.15 (S8b), not m7.1.2 (S1); PLU-M3 with m7.1.11 (S1), not m7.5.2 (S5); NET-19 (found after the review) with m7.7.6 (S7). Reconciled 2026-12-25: BHFC-1 closes with m7.1.14 (S1), the network path; m7.2.13 (S2) closed its decode and storage half. Reconciled 2026-12-25 (later): LTX-MISS-2 closes with m7.8.7 (S8b), whose 8.7c swaps the bundle from null_mempool to the 8.7b reader/writer, not m7.7.6 (S7). Reconciled 2026-12-29: Genesis mode moved from NEW to repair (Elder, VNODE-783), so RUN-19 closes with m7.3.19 (S3b) and NET-15 with m7.7.18 (S7, the big-ledger-peer slice Genesis needs; the rest of NET-15 stays NEW, recorded as a gap against m7.3.19).
 
 **Residual risk:** library work and the module that makes a fix live are different PRs. The closing PR must cite the library modules' Haskell evidence; the library PR must not claim the finding.
 
@@ -633,7 +634,7 @@ The guiding rule is **prefer existing tools and Elder's forks over in-house port
 
 | # | Thing | Before | Plan wanted | Forced? | Elder's decision |
 |---|---|---|---|---|---|
-| D1 | Config and CLI | `VIBE_*` env vars, `VIBE_PEERS` | `cardano-node run` flags, `config.json` and `topology.json` | No, but the evaluator will run Haskell-style configs | **Approved.** This includes the official 11.2.4 envelope config format, `bootstrapPeers` and a loud refusal of `GenesisMode`. The `VIBE_*` env vars are dropped. |
+| D1 | Config and CLI | `VIBE_*` env vars, `VIBE_PEERS` | `cardano-node run` flags, `config.json` and `topology.json` | No, but the evaluator will run Haskell-style configs | **Approved.** This includes the official 11.2.4 envelope config format, `bootstrapPeers` and a loud refusal of `GenesisMode`. The `VIBE_*` env vars are dropped. *2026-12-29:* the `GenesisMode` refusal is reversed: Elder chose to implement Genesis mode as 11.2.4 runs it (M7.3.19, VNODE-783, [design](genesis-mode.md)). The refusal stays until M7.3.19e, which first accepts only `LocalRootsOnly` topologies and lifts it fully after M7.7.18. |
 | D2 | Container process | `uv run` wrapper as PID 1 | The venv's python directly | No | **Approved** (one process fewer; RSS is measured on the real process). |
 | D3 | Package layout | Mixed | Paths mirroring the Haskell modules | No | **Approved** (in progress). |
 | D4 | Test oracle (#168, merged) | Ogmios | The Haskell 11.2.4 tool binaries | No | **Approved.** Ogmios is no longer required: conformance runs against the Haskell node and its tools directly. |

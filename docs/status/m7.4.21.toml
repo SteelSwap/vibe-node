@@ -10,7 +10,7 @@ label = "Gate corpus: vibe MEMPOOL against 11.2.4 applyTx at PV 10 and 11, plus 
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_tx_corpus.py"
 
 [[evidence]]
-label = "Frozen gate corpus, oracle image sha256:f75505101b61, --check agrees (corpus.meta.json)"
+label = "Frozen gate corpus, generator version 3 (11,916 rows), pinned e7 oracle image sha256:b6c7702c35b4, --check agrees; the 11,105 version-2 rows first frozen with sha256:f75505101b61, the same answers (corpus.meta.json)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/corpus/corpus.meta.json"
 
 [[evidence]]
@@ -32,3 +32,11 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "applyTx timing on the devnet host, Haskell (pinned e7 oracle) and vibe on the gate corpus at PV 10 and 11 (infra/devnet/results/m7.4.21/)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/results/m7.4.21/README.md"
+
+[[evidence]]
+label = "M7.4.21d: generator version 3, the audit's G2, G7 and C-04 kinds (811 rows) judged by the pinned e7 oracle at PV 10 and 11; vibe byte-equal through the library MEMPOOL, the consensus instance and MempoolImpl, each kind's rule read from Haskell's answers, G2 mutants killed (tests/conformance/differential/tx/corpus/README.md, Generator version 3)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/corpus/README.md"
+
+[[evidence]]
+label = "M7.4.21d: the 811 version-3 rows through the node's LocalTxSubmission server, Haskell's MsgAcceptTx/MsgRejectTx bytes at PV 10 and 11 (tests/conformance/differential/tx/test_cardano_mempool.py, test_n2c_server_matches_haskell_on_version_3)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_cardano_mempool.py"
