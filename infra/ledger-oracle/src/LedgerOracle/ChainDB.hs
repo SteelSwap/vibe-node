@@ -43,6 +43,35 @@
 -- * @chaindb_blocks@: 'streamAll' of 'GetRawBlock' (@API.hs:907-913@), the
 --   selected chain from genesis as the ChainDB serves it.
 -- * @chaindb_close@: 'closeDB', 'closeRegistry', and the directory removed.
+--
+-- LoE sessions (M7.0.16c, T3 of VNODE-807; first in the e8 image):
+--
+-- * @chaindb_open@ with @loe: true@: as above, but 'openDBInternal' without
+--   the background threads (@Storage/ChainDB/Impl.hs:141-381@, its @False@
+--   argument) and a forked 'intAddBlockRunner' (@Impl/Types.hs:412-433@), as
+--   the ChainDB's state-machine test opens it
+--   (@ouroboros-consensus/test/storage-test/Test/Ouroboros/Storage/ChainDB/StateMachine.hs:444-451@)
+--   and the peer simulator's node does
+--   (@ouroboros-consensus-diffusion/test/consensus-test/Test/Consensus/PeerSimulator/NodeLifecycle.hs:135-185@).
+--   Its 'cdbsLoE' (@Impl/Args.hs:91-93@) reads a 'StrictTVar' holding an
+--   @LoE (AnchoredFragment (HeaderWithTime blk))@, as Genesis mode's
+--   @mkGenesisNodeKernelArgs@ sets it to an action read from a TVar
+--   (@ouroboros-consensus-diffusion/.../Node/Genesis.hs:225-247@); it starts
+--   'LoEDisabled'. Every answer of such a session carries @loe_debug@: the
+--   'ChainSelectionLoEDebug' events (@Impl/Types.hs:943-944@, traced by
+--   @constructPreferableCandidates@, @Impl/ChainSel.hs:730-733@) since the
+--   last answer, kept apart from @events@.
+-- * @chaindb_set_loe@: writes the TVar, nothing else (the q-s-m's
+--   @UpdateLoE@ writes @varLoEFragment@ and then triggers chain selection,
+--   @StateMachine.hs:529-534@; here the trigger is its own op).
+-- * @chaindb_trigger_reprocess@: 'triggerChainSelection' (@API.hs:631-633@),
+--   whose 'ChainSelReprocessLoEBlocks' the runner handles
+--   (@Impl/ChainSel.hs:377-418@), waiting for its promise.
+-- * @chaindb_restart@: 'intCopyToImmutableDB' (@Impl/Background.hs:161-230@),
+--   the runner cancelled, 'closeDB', then 'openDBInternal' and a runner again
+--   with the same TVar (the peer simulator's @lifecycleStop@, copy first,
+--   @NodeLifecycle.hs:248-262@, then @mkChainDb@; the q-s-m's @close@ and
+--   @open@, @StateMachine.hs:444-464@).
 module LedgerOracle.ChainDB (
   ChainDbEnv,
   newChainDbEnv,
@@ -54,26 +83,34 @@ import Cardano.Ledger.BaseTypes (unNonZero)
 import Cardano.Protocol.Crypto (StandardCrypto)
 import qualified Cardano.Tools.DBAnalyser.Block.Cardano as DBA
 import Cardano.Tools.DBAnalyser.HasAnalysis (mkProtocolInfo)
-import Control.Exception (SomeException, displayException, onException, try)
+import Control.Concurrent (ThreadId, forkFinally, killThread)
+import Control.Exception (SomeException, displayException, onException, throwIO, try)
+import Control.Monad (forM_)
 import Control.ResourceRegistry (ResourceRegistry, closeRegistry, unsafeNewRegistry, withRegistry)
 import Control.Tracer (Tracer, mkTracer)
 import Data.Aeson ((.:), (.:?), (.=))
 import qualified Data.Aeson as A
+import qualified Data.Aeson.KeyMap as KM
 import qualified Data.Aeson.Types as A
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Base16 as B16
 import qualified Data.ByteString.Lazy as BSL
 import qualified Data.ByteString.Short as SBS
+import Data.Foldable (toList)
 import Data.IORef
+import Data.List (nub)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
+import Data.Void (absurd)
+import qualified GHC.Conc as GHC
 import LedgerOracle.Ledger (decodeDiskBlock, extErrPath)
 import Ouroboros.Consensus.Block (
   BlockNo (..),
   ChainHash (..),
+  GetHeader (..),
   Header,
   HeaderHash,
   Point,
@@ -90,10 +127,13 @@ import Ouroboros.Consensus.Block (
   realPointHash,
   withOriginToMaybe,
  )
+import Ouroboros.Consensus.BlockchainTime (RelativeTime (..), getSlotLength)
 import Ouroboros.Consensus.Cardano.Block (CardanoBlock)
-import Ouroboros.Consensus.Config (configSecurityParam, configStorage)
+import Ouroboros.Consensus.Config (TopLevelConfig, configLedger, configSecurityParam, configStorage)
 import Ouroboros.Consensus.Config.SecurityParam (maxRollbacks)
-import Ouroboros.Consensus.HardFork.Combinator (OneEraHash (..))
+import Ouroboros.Consensus.HardFork.Combinator (HardForkLedgerConfig (..), OneEraHash (..))
+import qualified Ouroboros.Consensus.HardFork.History as History
+import Ouroboros.Consensus.HeaderValidation (HeaderWithTime (..))
 import Ouroboros.Consensus.Ledger.Extended (ExtValidationError)
 import Ouroboros.Consensus.Node.InitStorage (nodeCheckIntegrity, nodeImmutableDbChunkInfo)
 import Ouroboros.Consensus.Node.ProtocolInfo (ProtocolInfo (..))
@@ -103,11 +143,14 @@ import Ouroboros.Consensus.Storage.ChainDB.API (
   ChainDB,
   Iterator (..),
   IteratorResult (..),
+  LoE (..),
  )
 import qualified Ouroboros.Consensus.Storage.ChainDB.API as ChainDB
 import Ouroboros.Consensus.Storage.ChainDB.API.Types.InvalidBlockPunishment (noPunishment)
 import qualified Ouroboros.Consensus.Storage.ChainDB.Impl as ChainDBImpl
 import Ouroboros.Consensus.Storage.ChainDB.Impl.Args (
+  ChainDbArgs (cdbsArgs),
+  ChainDbSpecificArgs (cdbsLoE),
   RelativeMountPoint (..),
   completeChainDbArgs,
   defaultArgs,
@@ -123,7 +166,7 @@ import Ouroboros.Consensus.Storage.Common (BlockComponent (..))
 import qualified Ouroboros.Consensus.Storage.LedgerDB as LedgerDB
 import Ouroboros.Consensus.Storage.LedgerDB.V2.Backend (SomeBackendArgs (..))
 import qualified Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory as InMemory
-import Ouroboros.Consensus.Util.IOLike (atomically)
+import Ouroboros.Consensus.Util.IOLike (StrictTVar, atomically, newTVarIO, readTVarIO, writeTVar)
 import Ouroboros.Consensus.Util.STM (WithFingerprint (..))
 import qualified Ouroboros.Network.AnchoredFragment as AF
 import System.Directory (
@@ -156,6 +199,32 @@ data Session = Session
   , sEvents :: !(IORef [A.Value])
   -- ^ The ChainDB's chain-selection trace events since the last answer,
   -- newest first.
+  , sLoE :: !(Maybe LoESession)
+  -- ^ 'Just' for a session opened with @loe: true@.
+  }
+
+-- | The LoE fragment as 'cdbsLoE' returns it ('GetLoEFragment', API.hs:1152).
+type LoEFragment = LoE (AF.AnchoredFragment (HeaderWithTime Blk))
+
+-- | What an LoE session holds besides its ChainDB.
+data LoESession = LoESession
+  { lsVar :: !(StrictTVar IO LoEFragment)
+  -- ^ What 'cdbsLoE' reads: Genesis mode's @lgnkaLoEFragmentTVar@
+  -- (Node/Genesis.hs:225-247), the q-s-m's @varLoEFragment@
+  -- (StateMachine.hs:441); it outlives a restart.
+  , lsDebug :: !(IORef [A.Value])
+  -- ^ The 'ChainSelectionLoEDebug' events since the last answer, newest first.
+  , lsRunner :: !(IORef (Maybe (ChainDBImpl.Internal IO Blk, Runner)))
+  -- ^ The open ChainDB's internals and its add-block runner.
+  }
+
+-- | A forked 'intAddBlockRunner' (the q-s-m's @addBlockAsync@ thread,
+-- StateMachine.hs:428 and :444-451). It is not linked to the RPC
+-- thread, so a chain-selection exception ends the session's ops, not the
+-- oracle: 'rDied' holds the exception text once the thread is gone.
+data Runner = Runner
+  { rThread :: !ThreadId
+  , rDied :: !(GHC.TVar (Maybe Text))
   }
 
 data ChainDbEnv = ChainDbEnv
@@ -176,6 +245,9 @@ chainDbOps =
   , "chaindb_reopen"
   , "chaindb_blocks"
   , "chaindb_close"
+  , "chaindb_set_loe"
+  , "chaindb_trigger_reprocess"
+  , "chaindb_restart"
   ]
 
 -- | Answer one ChainDB op. 'Left' is an error the RPC layer reports as an
@@ -190,6 +262,9 @@ chainDbOp env op val = do
     "chaindb_reopen" -> withParsed sessionId (\sid -> withSession sid reopenOp)
     "chaindb_blocks" -> withParsed sessionId (\sid -> withSession sid blocksOp)
     "chaindb_close" -> withParsed sessionId (closeOp env)
+    "chaindb_set_loe" -> withParsed parseSetLoE (\(sid, spec) -> withSession sid (setLoEOp spec))
+    "chaindb_trigger_reprocess" -> withParsed sessionId (\sid -> withSession sid triggerReprocessOp)
+    "chaindb_restart" -> withParsed sessionId (\sid -> withSession sid restartOp)
     other -> pure (Left ("unknown op: " <> other))
   case r of
     Right x -> pure x
@@ -201,13 +276,14 @@ chainDbOp env op val = do
   withSession sid k =
     Map.lookup sid <$> readIORef (ceSessions env) >>= \case
       Nothing -> pure (Left ("unknown session " <> T.pack (show sid)))
-      Just s -> k s
+      Just s -> k s >>= withLoEDebug s
 
 sessionId :: A.Value -> A.Parser Int
 sessionId = A.withObject "session request" (.: "session")
 
-parseOpen :: A.Value -> A.Parser (FilePath, Maybe FilePath)
-parseOpen = A.withObject "chaindb_open" $ \o -> (,) <$> o .: "config" <*> o .:? "from"
+parseOpen :: A.Value -> A.Parser (FilePath, Maybe FilePath, Bool)
+parseOpen = A.withObject "chaindb_open" $ \o ->
+  (,,) <$> o .: "config" <*> o .:? "from" <*> (maybe False id <$> o .:? "loe")
 
 parseAdd :: A.Value -> A.Parser (Int, BSL.ByteString)
 parseAdd = A.withObject "chaindb_add_block" $ \o -> do
@@ -215,6 +291,24 @@ parseAdd = A.withObject "chaindb_add_block" $ \o -> do
   blockHex <- o .: "block"
   raw <- either (fail . ("block is not hex: " <>)) pure (B16.decode (TE.encodeUtf8 (T.strip blockHex)))
   pure (sid, BSL.fromStrict raw)
+
+-- | @{session, loe}@: @loe@ is @null@ ('LoEDisabled') or @{anchor, blocks}@,
+-- disk-encoded blocks as hex (@anchor@ @null@ for 'AF.AnchorGenesis').
+parseSetLoE :: A.Value -> A.Parser (Int, Maybe (Maybe BSL.ByteString, [BSL.ByteString]))
+parseSetLoE = A.withObject "chaindb_set_loe" $ \o -> do
+  sid <- o .: "session"
+  loe <- o .: "loe"
+  spec <- case loe of
+    A.Null -> pure Nothing
+    _ -> flip (A.withObject "loe") loe $ \l -> do
+      anchor <- l .:? "anchor"
+      blocks <- l .: "blocks"
+      fmap Just $ (,) <$> traverse unhexBlock anchor <*> traverse unhexBlock blocks
+  pure (sid, spec)
+ where
+  unhexBlock :: Text -> A.Parser BSL.ByteString
+  unhexBlock t =
+    either (fail . ("block is not hex: " <>)) (pure . BSL.fromStrict) (B16.decode (TE.encodeUtf8 (T.strip t)))
 
 getPInfo :: ChainDbEnv -> FilePath -> IO (ProtocolInfo Blk)
 getPInfo env path =
@@ -256,8 +350,8 @@ copyTree src dst = do
     )
     entries
 
-openOp :: ChainDbEnv -> (FilePath, Maybe FilePath) -> IO (Either Text A.Value)
-openOp env (configPath, from) = do
+openOp :: ChainDbEnv -> (FilePath, Maybe FilePath, Bool) -> IO (Either Text A.Value)
+openOp env (configPath, from, loe) = do
   pinfo <- getPInfo env configPath
   (sid, dir) <- newSessionDir env
   copied <- case from of
@@ -274,20 +368,33 @@ openOp env (configPath, from) = do
   case copied of
     Left e -> removePathForcibly dir >> pure (Left e)
     Right subs -> do
-      s <- Session pinfo dir <$> newIORef Nothing <*> newIORef [] <*> newIORef []
+      mLoE <-
+        if loe
+          then fmap Just $ LoESession <$> newTVarIO LoEDisabled <*> newIORef [] <*> newIORef Nothing
+          else pure Nothing
+      s <- Session pinfo dir <$> newIORef Nothing <*> newIORef [] <*> newIORef [] <*> pure mLoE
       opened <- openChainDb s `onException` removePathForcibly dir
       writeIORef (sDb s) (Just opened)
       modifyIORef' (ceSessions env) (Map.insert sid s)
       st <- stateJson s
       evs <- takeEvents s
       let k = unNonZero (maxRollbacks (configSecurityParam (pInfoConfig pinfo)))
-      pure . Right . A.object $
-        ["ok" .= True, "session" .= sid, "k" .= k, "copied" .= subs, "events" .= evs] <> st
+      withLoEDebug s . Right . A.object $
+        ["ok" .= True, "session" .= sid, "k" .= k, "copied" .= subs, "events" .= evs]
+          <> st
+          <> ["loe" .= True | loe]
 
 -- | The node's 'openChainDB' (@Node.hs:869-883@) over the session's directory,
 -- with the in-memory V2 LedgerDB (db-analyser's and db-synthesizer's
 -- default, @DBSynthesizer/Run.hs:160-176@), a fixed snapshot-delay seed (it
 -- only times snapshot writes) and the trace events recorded.
+--
+-- An LoE session instead sets 'cdbsLoE' to read its TVar (as
+-- @mkGenesisNodeKernelArgs@ does, Node/Genesis.hs:239-247) and opens with
+-- 'ChainDBImpl.openDBInternal' without the background threads, then forks
+-- 'intAddBlockRunner' (@mkChainDb@, NodeLifecycle.hs:135-185; the q-s-m's
+-- @open@, StateMachine.hs:444-451). No copy, GC or snapshot thread runs: the
+-- copy to the ImmutableDB happens in @chaindb_restart@ only.
 openChainDb :: Session -> IO (ResourceRegistry IO, ChainDB IO Blk)
 openChainDb s = do
   reg <- unsafeNewRegistry
@@ -307,17 +414,79 @@ openChainDb s = do
             (mkStdGen 0)
             (LedgerDB.LedgerDbBackendArgsV2 (SomeBackendArgs InMemory.InMemArgs))
             defaultArgs
-  db <- ChainDBImpl.openDB args `onException` closeRegistry reg
-  pure (reg, db)
+  case sLoE s of
+    Nothing -> do
+      db <- ChainDBImpl.openDB args `onException` closeRegistry reg
+      pure (reg, db)
+    Just ls -> do
+      let loeArgs = args{cdbsArgs = (cdbsArgs args){cdbsLoE = readTVarIO (lsVar ls)}}
+      (db, internal) <- ChainDBImpl.openDBInternal loeArgs False `onException` closeRegistry reg
+      runner <- startRunner internal
+      writeIORef (lsRunner ls) (Just (internal, runner))
+      pure (reg, db)
 
+-- | 'closeDB' and the registry; an LoE session's runner is cancelled first,
+-- as the q-s-m's @close@ cancels its thread before 'closeDB'
+-- (StateMachine.hs:461-464).
 closeChainDb :: Session -> IO ()
 closeChainDb s =
   readIORef (sDb s) >>= \case
     Nothing -> pure ()
     Just (reg, db) -> do
       writeIORef (sDb s) Nothing
+      forM_ (sLoE s) $ \ls ->
+        readIORef (lsRunner ls) >>= \case
+          Nothing -> pure ()
+          Just (_, r) -> writeIORef (lsRunner ls) Nothing >> stopRunner r
       ChainDB.closeDB db
       closeRegistry reg
+
+{-------------------------------------------------------------------------------
+  The add-block runner of an LoE session
+-------------------------------------------------------------------------------}
+
+-- | Fork 'intAddBlockRunner' (the q-s-m's @async (intAddBlockRunner internal)@,
+-- StateMachine.hs:449; @forkLinkedThread@ in NodeLifecycle.hs:182). Not
+-- linked: its exception is kept in 'rDied' and answered as an error.
+startRunner :: ChainDBImpl.Internal IO Blk -> IO Runner
+startRunner internal = do
+  died <- GHC.newTVarIO Nothing
+  tid <-
+    forkFinally
+      (ChainDBImpl.intAddBlockRunner internal)
+      (\r -> GHC.atomically (GHC.writeTVar died (Just (either (T.pack . displayException) absurd r))))
+  pure (Runner tid died)
+
+-- | Cancel the runner and wait until it is gone (@cancel@ waits for the
+-- thread, StateMachine.hs:463).
+stopRunner :: Runner -> IO ()
+stopRunner r = do
+  killThread (rThread r)
+  GHC.atomically (GHC.readTVar (rDied r) >>= maybe GHC.retry (const (pure ())))
+
+-- | Run an action that waits for the runner (a promise), unless the runner
+-- dies first: then the answer is an error, not a hang. Outside an LoE session
+-- the action just runs (the background threads of 'ChainDBImpl.openDB' serve
+-- the queue there).
+awaitChainSel :: Session -> IO a -> IO (Either Text a)
+awaitChainSel s act = case sLoE s of
+  Nothing -> Right <$> act
+  Just ls ->
+    readIORef (lsRunner ls) >>= \case
+      Nothing -> pure (Left "the session's ChainDB is closed")
+      Just (_, r) -> do
+        res <- GHC.newTVarIO Nothing
+        tid <- forkFinally act (GHC.atomically . GHC.writeTVar res . Just)
+        out <-
+          GHC.atomically $
+            (GHC.readTVar res >>= maybe GHC.retry (pure . Right))
+              `GHC.orElse` (GHC.readTVar (rDied r) >>= maybe GHC.retry (pure . Left))
+        case out of
+          Right (Right a) -> pure (Right a)
+          Right (Left e) -> throwIO e
+          Left e -> do
+            killThread tid
+            pure (Left ("the chain selection runner died: " <> e))
 
 reopenOp :: Session -> IO (Either Text A.Value)
 reopenOp s = do
@@ -337,7 +506,7 @@ closeOp env sid =
       modifyIORef' (ceSessions env) (Map.delete sid)
       closeChainDb s
       removePathForcibly (sDir s)
-      pure (Right (A.object ["ok" .= True]))
+      withLoEDebug s (Right (A.object ["ok" .= True]))
 
 {-------------------------------------------------------------------------------
   Adding a block
@@ -360,9 +529,15 @@ addBlockOp raw s =
         _ <- takeEvents s
         let rp = blockRealPoint blk
         modifyIORef' (sGiven s) (rp :)
-        promise <- ChainDB.addBlockAsync db noPunishment blk
-        written <- atomically (blockWrittenToDisk promise)
-        processed <- atomically (blockProcessed promise)
+        waited <- awaitChainSel s $ do
+          promise <- ChainDB.addBlockAsync db noPunishment blk
+          written <- atomically (blockWrittenToDisk promise)
+          processed <- atomically (blockProcessed promise)
+          pure (written, processed)
+        either (pure . Left) (answer blk rp db) waited
+ where
+  answer :: Blk -> RealPoint Blk -> ChainDB IO Blk -> (Bool, AddBlockResult Blk) -> IO (Either Text A.Value)
+  answer blk rp db (written, processed) = do
         (isInvalid, isValid, chain) <-
           atomically $
             (,,)
@@ -387,6 +562,116 @@ addBlockOp raw s =
           , "events" .= evs
           ]
             <> st
+
+{-------------------------------------------------------------------------------
+  LoE operations
+-------------------------------------------------------------------------------}
+
+withLoE :: Session -> (LoESession -> IO (Either Text A.Value)) -> IO (Either Text A.Value)
+withLoE s k = maybe (pure (Left "not an LoE session (chaindb_open with loe: true)")) k (sLoE s)
+
+-- | @chaindb_set_loe@: write the LoE TVar and nothing else, as Genesis mode's
+-- governor writes @varLoEFragment@ (and the q-s-m's @updateLoE@ before it
+-- triggers chain selection, StateMachine.hs:529-534). The fragment holds the
+-- given blocks' headers ('getHeader'), anchored at the anchor block's point
+-- or at genesis, each with 'loeSlotTime'.
+setLoEOp :: Maybe (Maybe BSL.ByteString, [BSL.ByteString]) -> Session -> IO (Either Text A.Value)
+setLoEOp spec s = withLoE s $ \ls -> do
+  let cfg = pInfoConfig (sPInfo s)
+      decode = decodeDiskBlock cfg
+      value = case spec of
+        Nothing -> Right LoEDisabled
+        Just (anchorRaw, raws) -> do
+          anchor <- traverse decode anchorRaw
+          blks <- traverse decode raws
+          toTime <- loeSlotTime cfg
+          let hwt b = HeaderWithTime{hwtHeader = getHeader b, hwtSlotRelativeTime = toTime (blockSlot b)}
+          pure . LoEEnabled $
+            AF.fromOldestFirst
+              (maybe AF.AnchorGenesis (AF.castAnchor . AF.anchorFromBlock) anchor)
+              (map hwt blks)
+  case value of
+    Left e -> pure (Left e)
+    Right v -> do
+      atomically (writeTVar (lsVar ls) v)
+      st <- stateJson s
+      pure . Right . A.object $ ["ok" .= True] <> st
+
+-- | The relative time of a slot, for the LoE fragment's 'HeaderWithTime's.
+--
+-- Chain selection never reads 'hwtSlotRelativeTime': it maps 'hwtHeader'
+-- over the fragment for the trace (ChainSel.hs:730-733), and
+-- @sanitizeLoEFrag@ and @trimToLoE@ work on points (@splitAfterPoint@,
+-- @intersect@, ChainSel.hs:795-850). So the time is computed the simple way
+-- rather than by 'mkHeaderWithTime' (HeaderValidation.hs:649-666), whose
+-- summary would need a ledger state that can translate the slot (a
+-- 'PastHorizon' error otherwise): @slot * slotLength@ with the slot length
+-- every Shelley-based era of the configuration's 'History.Shape' shares.
+-- That is the HFC's own answer when the Byron era holds no slot, as in the
+-- chain-selection fixture (@devnet-conway-forks@: every
+-- @Test<Era>HardForkAtEpoch@ is 0, and every Shelley-based era's slot length
+-- is the Shelley genesis' @slotLength@, 0.1 s). The upstream tests attach a
+-- time the same way, from the configuration alone (@attachSlotTime@,
+-- unstable-consensus-testlib Test/Util/Header.hs:43-56). A configuration whose
+-- Shelley-based eras differ is refused.
+loeSlotTime :: TopLevelConfig Blk -> Either Text (SlotNo -> RelativeTime)
+loeSlotTime cfg = case nub (map (getSlotLength . History.eraSlotLength) shelleyBased) of
+  [len] -> Right (\(SlotNo slot) -> RelativeTime (fromIntegral slot * len))
+  lens -> Left ("the Shelley-based eras do not share one slot length: " <> T.pack (show lens))
+ where
+  -- 'CardanoEras' starts with Byron.
+  shelleyBased = drop 1 (toList (History.getShape (hardForkLedgerConfigShape (configLedger cfg))))
+
+-- | @chaindb_trigger_reprocess@: 'ChainDB.triggerChainSelection'
+-- (API.hs:631-633), waiting until the runner has handled its
+-- 'ChainSelReprocessLoEBlocks' (ChainSel.hs:377-418).
+triggerReprocessOp :: Session -> IO (Either Text A.Value)
+triggerReprocessOp s = withLoE s $ \_ ->
+  readIORef (sDb s) >>= \case
+    Nothing -> pure (Left "the session's ChainDB is closed")
+    Just (_, db) -> do
+      _ <- takeEvents s
+      done <- awaitChainSel s (ChainDB.triggerChainSelection db)
+      case done of
+        Left e -> pure (Left e)
+        Right () -> do
+          st <- stateJson s
+          evs <- takeEvents s
+          pure . Right . A.object $ ["ok" .= True, "events" .= evs] <> st
+
+-- | @chaindb_restart@: 'intCopyToImmutableDB' (the blocks more than @k@ deep
+-- on the selection go to the ImmutableDB, Background.hs:161-230), then the
+-- runner cancelled, 'closeDB', and the ChainDB opened again with the same LoE
+-- TVar: the peer simulator's @lifecycleStop@ (copy, then release,
+-- NodeLifecycle.hs:248-262) and @mkChainDb@. The reopened ChainDB's
+-- 'initialChainSelection' keeps at most @k@ blocks past the ImmutableDB tip
+-- when the LoE is enabled (ChainSel.hs:199-210).
+restartOp :: Session -> IO (Either Text A.Value)
+restartOp s = withLoE s $ \ls ->
+  readIORef (lsRunner ls) >>= \case
+    Nothing -> pure (Left "the session's ChainDB is closed")
+    Just (internal, r) ->
+      GHC.readTVarIO (rDied r) >>= \case
+        Just e -> pure (Left ("the chain selection runner died: " <> e))
+        Nothing -> do
+          _ <- ChainDBImpl.intCopyToImmutableDB internal
+          closeChainDb s
+          _ <- takeEvents s
+          opened <- openChainDb s
+          writeIORef (sDb s) (Just opened)
+          st <- stateJson s
+          evs <- takeEvents s
+          pure . Right . A.object $ ["ok" .= True, "events" .= evs] <> st
+
+-- | Add the LoE session's 'ChainSelectionLoEDebug' events since the last
+-- answer to an answer object, as @loe_debug@ (oldest first). Other sessions'
+-- answers are left as they are.
+withLoEDebug :: Session -> Either Text A.Value -> IO (Either Text A.Value)
+withLoEDebug s = \case
+  Right (A.Object o) | Just ls <- sLoE s -> do
+    dbg <- reverse <$> atomicModifyIORef' (lsDebug ls) (\vs -> ([], vs))
+    pure (Right (A.Object (KM.insert "loe_debug" (A.toJSON dbg) o)))
+  other -> pure other
 
 {-------------------------------------------------------------------------------
   Reading the state
@@ -465,10 +750,19 @@ blocksOp s =
 -- (@Storage/ChainDB/Impl/Types.hs:903-990@) and the validation events of
 -- initial chain selection, in a compact form: the constructor, the block's
 -- point, and for 'InvalidBlock' the error path.
+--
+-- An LoE session also keeps every 'ChainSelectionLoEDebug' (Types.hs:943-944)
+-- in its own buffer ('loeDebugJson'). They are traced whether or not the LoE
+-- is enabled, so they never go into @events@.
 sessionTracer :: Session -> Tracer IO (TraceEvent Blk)
-sessionTracer s = mkTracer $ \ev -> case eventJson ev of
-  Nothing -> pure ()
-  Just v -> atomicModifyIORef' (sEvents s) (\vs -> (v : vs, ()))
+sessionTracer s = mkTracer $ \ev -> do
+  case (sLoE s, ev) of
+    (Just ls, TraceAddBlockEvent (ChainSelectionLoEDebug cur loe)) ->
+      atomicModifyIORef' (lsDebug ls) (\vs -> (loeDebugJson cur loe : vs, ()))
+    _ -> pure ()
+  case eventJson ev of
+    Nothing -> pure ()
+    Just v -> atomicModifyIORef' (sEvents s) (\vs -> (v : vs, ()))
 
 takeEvents :: Session -> IO [A.Value]
 takeEvents s = reverse <$> atomicModifyIORef' (sEvents s) (\vs -> ([], vs))
@@ -498,6 +792,28 @@ eventJson = \case
     ValidCandidate frag ->
       Just (A.object (["ev" .= ("ValidCandidate" :: Text), "phase" .= phase] <> pointJson "tip" (castPoint (AF.headPoint frag))))
     _ -> Nothing
+
+-- | One 'ChainSelectionLoEDebug' event by hashes: @cur@ is the current
+-- chain's anchor and head (@null@ for genesis), @loe@ the sanitised LoE
+-- fragment (@sanitizeLoEFrag@, ChainSel.hs:795-806, with the times dropped,
+-- :730-733) as @{anchor, blocks}@, or @null@ for 'LoEDisabled'.
+loeDebugJson :: AF.AnchoredFragment (Header Blk) -> LoE (AF.AnchoredFragment (Header Blk)) -> A.Value
+loeDebugJson cur loe =
+  A.object
+    [ "cur" .= [pointHashJson (AF.anchorPoint cur), pointHashJson (AF.headPoint cur)]
+    , "loe" .= case loe of
+        LoEDisabled -> A.Null
+        LoEEnabled frag ->
+          A.object
+            [ "anchor" .= pointHashJson (AF.anchorPoint frag)
+            , "blocks" .= map (hashHex . blockHash) (AF.toOldestFirst frag)
+            ]
+    ]
+ where
+  pointHashJson :: Point (Header Blk) -> Maybe Text
+  pointHashJson p = case pointHash p of
+    GenesisHash -> Nothing
+    BlockHash h -> Just (hashHex h)
 
 {-------------------------------------------------------------------------------
   JSON helpers

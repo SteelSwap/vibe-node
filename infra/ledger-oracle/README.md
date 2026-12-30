@@ -409,6 +409,62 @@ below, and only there, equal with the unit IDs masked. The same run froze
 M7.4.6's block-tail cases (`BBODY_FREEZE=1`) and M7.4.23's tick-only
 boundaries (`HFPV11_FREEZE=1`) with this image.
 
+**e8 (M7.0.16c, VNODE-807 T3): amd64 only.** e8 is the e7 source plus the
+LoE sessions ("LoE sessions" above): `chaindb_open`'s `loe` flag and the ops
+`chaindb_set_loe`, `chaindb_trigger_reprocess` and `chaindb_restart`, all in
+`LedgerOracle.ChainDB`. Every other op answers as in e7, an e6/e7 ChainDB
+session included (its answers gain no field), and the `version` op's `ops`
+list grows by the three names. No package is added: the new imports come from
+`base`, `aeson`, `ouroboros-consensus` and `ouroboros-network:api`, all
+already in `build-depends`, so the freeze file is unchanged.
+
+e8 is built on the devnet host's classic image store by
+`scripts/build_e8.sh`, the way genesis-traces is pinned ("Genesis traces",
+`build_genesis_traces.sh`): twice on top of the deps image
+`vibe-node/ledger-oracle-deps:11.2.4-m7010`
+`sha256:414a83719408ee94749e869bd8e2edb9ffd9ca98a10aca147c995b9e52423592`,
+the base genesis-traces is pinned on, the second time with every stage the
+runtime image is built from after `deps` uncached (`build`,
+`gen-header-deps`, `gen-header-build`, `runtime`), and the two image IDs
+compared. The script never builds the deps image and never downloads GHC or
+the dependency set: it refuses (exit 3) when the deps image is missing or
+when its build-plan files (`cabal.project`, the freeze file,
+`ledger-oracle.cabal`, which the `build` stage compiles against, since the
+`deps` stage is replaced by the image) are not the tree's, and warns when the
+deps image is not `414a8371…`.
+
+```bash
+infra/devnet/devnet-run --slot long --purpose 'M7.0.16c amd64 ledger-oracle e8 build' \
+    --duration 3h -- infra/ledger-oracle/scripts/build_e8.sh
+
+# The builds the script runs, from the repository root (the second adds
+# --no-cache-filter build,gen-header-deps,gen-header-build,runtime and is
+# named ...-e8-rebuild):
+docker buildx build --progress=plain --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  --target runtime \
+  --build-context deps=docker-image://vibe-node/ledger-oracle-deps:11.2.4-m7010 \
+  --output type=image,name=vibe-node/ledger-oracle:11.2.4-e8,rewrite-timestamp=true \
+  infra/ledger-oracle
+```
+
+**So e8's reproducibility is shown on top of that pinned deps image, not from
+the toolchain up.** The e7 builds above (`build_e7_oci.sh`, the arm64 pins)
+built their own `deps` stage from the toolchain and are the toolchain-level
+proof for e7's deps stage; this README does not establish that `414a8371…`
+equals that stage ("Genesis traces" notes that it differs from the
+`3989755b…` "Mempool traces" records). That gap is VNODE-813. The deps ID is
+recorded as e8's base wherever its pin is described: here, in
+`vibe.tools.oracle.ledger` (`LOE_SESSION_BASE_DEPS_IMAGE_ID`), and in
+`loe-scenarios.meta.json` (`oracle.base_deps_image_id`).
+
+**There is no arm64 e8 pin**
+(`vibe.tools.oracle.ledger.LOE_SESSION_PIN_ARCHES`): an arm64 machine's
+newest pin is e7, which lacks the LoE ops, so the LoE recorder refuses to
+start there and the oracle test that needs the ops skips, naming the missing
+pin. The e8 pin (amd64, classic store, with its base) is added to the table
+above and to `PINNED_IMAGES` once the two builds agree; until then no e8 build
+is pinned and nothing is frozen from one.
+
 **Finding (cross-arch, m7.0.11c; owner M7.8.10's text row):**
 `utxo_order_cases --check` differs on one of its 23 cases, at both PVs:
 `plutus-upper-bound-past-horizon`, Haskell's `CollectErrors
@@ -502,6 +558,7 @@ closed rather than counting it as a rejection.
 | `protocol_ledger_view` | `protocolLedgerView` of a ticked state (below; from the e3 image) |
 | `apply_block` | the LedgerDB forker's `tickThenApply` (or `tickThenReapply`) of one disk-encoded block on a held state: Haskell's block verdict, and on acceptance a new state id ("Block application endpoint" below; m7.0.11a, from the e5 image; `ext_digest` from the e7 image) |
 | `chaindb_open`, `chaindb_add_block`, `chaindb_tip`, `chaindb_reopen`, `chaindb_blocks`, `chaindb_close` | a session on a real ChainDB: blocks given one at a time to Haskell's chain selection, its tip, current chain and invalid blocks read back, a restart, the selected chain streamed ("ChainDB session endpoints" below; m7.0.11 part b, from the e6 image) |
+| `chaindb_set_loe`, `chaindb_trigger_reprocess`, `chaindb_restart` (and `chaindb_open`'s `loe`) | an LoE session: a ChainDB whose `cdbsLoE` reads a TVar the client writes, the reprocessing of postponed blocks, a restart that copies to the ImmutableDB first; every answer carries the `ChainSelectionLoEDebug` events ("LoE sessions" below; M7.0.16c, from the e8 image, amd64 only) |
 | `drop_state` | free a state |
 | `translate_era` | `translateLedgerStateWith` of `hardForkEraTranslation` out of a disk-encoded Cardano ledger state's era ("Era translation" below; from the e3 image) |
 | `translate_chain_dep_state` | `translateWith` of `translateChainDepState hardForkEraTranslation` out of a disk-encoded chain-dependent state's era (from the e3 image) |
@@ -887,6 +944,116 @@ it over chain-sync, is a fork with the node's own tip as its recorded tip.
 against node 1's, the served bytes against the ChainDB's, and each round's
 live heal against the oracle's `pair` outcomes. Frozen with e6
 (`sha256:56c884a4…`); every control holds.
+
+### LoE sessions (M7.0.16c, VNODE-807 T3; the e8 image)
+
+`chaindb_open` with `"loe": true` opens an LoE session, the ChainDB the
+Limit-on-Eagerness differential (M7.6.10) compares vibe's
+`ChainSelLoESink` with. It differs from a plain session in three ways, each
+as the upstream drivers of a ChainDB with an LoE do it (ouroboros-consensus
+5.5.0.0 at `88ae3dbc`; a short path is under
+`ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/`;
+`Impl.hs`, `Impl/…` and `API.hs` are under its `Storage/ChainDB/`, and
+`ChainSel.hs` is `Storage/ChainDB/Impl/ChainSel.hs`):
+
+* it opens with `openDBInternal args False` (`Impl.hs:141-381`):
+  no background threads, so nothing copies to the ImmutableDB, collects
+  garbage or takes snapshots on its own, and a forked `intAddBlockRunner`
+  (`Impl/Types.hs:412-433`) serves the chain-selection queue, as the
+  ChainDB state-machine test's `open`
+  (`ouroboros-consensus/test/storage-test/Test/Ouroboros/Storage/ChainDB/StateMachine.hs:444-451`)
+  and the peer simulator's `mkChainDb`
+  (`ouroboros-consensus-diffusion/test/consensus-test/Test/Consensus/PeerSimulator/NodeLifecycle.hs:135-185`)
+  do. The runner is not linked to the RPC thread: if chain selection throws,
+  the session's next ops answer an error object ("the chain selection runner
+  died: …") and the oracle goes on;
+* its `cdbsLoE` (`Impl/Args.hs:91-93`) reads a `StrictTVar` holding an
+  `LoE (AnchoredFragment (HeaderWithTime blk))`, which starts `LoEDisabled`
+  and outlives a restart, as Genesis mode's `mkGenesisNodeKernelArgs` reads its
+  LoE from a TVar (`ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node/Genesis.hs:217-248`);
+* every answer of the session carries `loe_debug`: the
+  `ChainSelectionLoEDebug curChain loe` events (`Impl/Types.hs:943-944`,
+  traced by `constructPreferableCandidates`, `Impl/ChainSel.hs:730-733`)
+  since the last answer, oldest first. They are traced whether or not the LoE
+  is enabled, so they are kept apart from `events`, which stays what it is
+  for every session.
+
+| Op | What it runs |
+|----|--------------|
+| `chaindb_set_loe` | writes the TVar and nothing else: `loe` is `null` (`LoEDisabled`) or `{anchor, blocks}`, disk-encoded blocks as hex (`anchor` `null` for `AnchorGenesis`), whose headers (`getHeader`) make the fragment. The q-s-m's `UpdateLoE` writes its TVar and then triggers chain selection (`StateMachine.hs:529-534`); here the trigger is its own op |
+| `chaindb_trigger_reprocess` | `triggerChainSelection` (`API.hs:631-633`), waiting until the runner has handled its `ChainSelReprocessLoEBlocks` (`ChainSel.hs:377-418`) |
+| `chaindb_restart` | `intCopyToImmutableDB` (`Impl/Background.hs:161-230`: the blocks more than `k` deep on the selection go to the ImmutableDB), the runner cancelled, `closeDB`, then `openDBInternal` and a runner again with the same TVar: the peer simulator's `lifecycleStop` (copy, then release, `NodeLifecycle.hs:248-262`) and `mkChainDb`. The reopened ChainDB's `initialChainSelection` keeps at most `k` blocks past the ImmutableDB tip when the LoE is enabled (`ChainSel.hs:199-210`). `chaindb_reopen` does not copy first |
+
+`chaindb_add_block` on an LoE session waits for `blockProcessed` as on any
+session. Each answer has the state fields of `chaindb_tip` (and `events` for
+the trigger and the restart).
+
+```json
+{"op": "chaindb_open", "config": "/…/env/configuration.yaml", "loe": true}
+{"ok": true, "session": 1, "k": 5, "copied": [], "events": [], "tip_slot": null, "tip_hash": null, "tip_block_no": null, "anchor": null, "chain": [], "invalid": [], "loe": true, "loe_debug": []}
+{"op": "chaindb_set_loe", "session": 1, "loe": {"anchor": null, "blocks": ["8206…", "8206…"]}}
+{"ok": true, "tip_slot": null, "tip_hash": null, "tip_block_no": null, "anchor": null, "chain": [], "invalid": [], "loe_debug": []}
+{"op": "chaindb_add_block", "session": 1, "block": "8206…"}
+{"ok": true, "given": true, "written": true, …, "loe_debug": [{"cur": [null, null], "loe": {"anchor": null, "blocks": ["<hash 0>", "<hash 1>"]}}]}
+{"op": "chaindb_set_loe", "session": 1, "loe": null}
+{"op": "chaindb_trigger_reprocess", "session": 1}
+{"ok": true, "events": […], "tip_slot": …, "loe_debug": [{"cur": [null, "<head hash>"], "loe": null}, …]}
+{"op": "chaindb_restart", "session": 1}
+{"ok": true, "events": [{"ev": "ValidCandidate", "phase": "init", …}], "tip_slot": …, "loe_debug": []}
+```
+
+A `loe_debug` event is `{cur: [anchor, head], loe}`: the current chain's
+anchor and head hashes (`null` for genesis) and the sanitised LoE
+(`sanitizeLoEFrag`, `ChainSel.hs:795-806`) as `{anchor, blocks}` by header
+hash, or `null` for `LoEDisabled`.
+
+**The slot times of the fragment.** The TVar holds `HeaderWithTime`s, but
+chain selection never reads `hwtSlotRelativeTime`: it maps `hwtHeader` over
+the fragment for the trace (`ChainSel.hs:730-733`), and `sanitizeLoEFrag`
+and `trimToLoE` work on points (`splitAfterPoint`, `intersect`,
+`ChainSel.hs:795-850`). So `chaindb_set_loe` does not call
+`mkHeaderWithTime` (`HeaderValidation.hs:649-666`), whose summary needs a
+ledger state able to translate the slot (`PastHorizon` otherwise): the time
+of slot `s` is `s × L`, `L` the one slot length every Shelley-based era of
+the configuration's `Shape` has (`LedgerOracle.ChainDB.loeSlotTime`; a
+configuration whose Shelley-based eras differ is refused). That is the
+hard-fork combinator's own answer when the Byron era holds no slot, as in
+`devnet-conway-forks`: every `Test<Era>HardForkAtEpoch` is 0 (Byron's
+`slotDuration` of 1 s never applies) and the Shelley genesis' `slotLength`
+is 0.1 s (`test_chaindb_loe_vectors.py` checks both). The upstream tests
+attach times from the configuration alone too (`attachSlotTime`,
+`ouroboros-consensus/src/unstable-consensus-testlib/Test/Util/Header.hs:43-56`).
+
+`python -m vibe.tools.oracle.chaindb_loe_vectors --freeze` records the LoE
+scenarios of `build_loe_scenarios` (the 380 base scenarios of
+`devnet-conway-forks` × the LoE values `genesis`, `behind`, `prefix`,
+`common`: `set_loe`, every block, `restart`, `set_loe` disabled,
+`trigger_reprocess`; 1,520 sessions, 52,832 ops) into
+`tests/conformance/vectors/chaindb/loe-scenarios.jsonl` and
+`loe-scenarios.meta.json`; `--check` compares and writes nothing; `--only ID …`
+(ids, or prefixes ending in `/`) is a dry run. A session that fails is
+reported and the run goes on, but nothing is frozen then. Its meta's controls
+(Haskell against Haskell) count: under `common` a linear fork's tip after
+each block equals the frozen base row's (`scenarios.jsonl`); under `genesis`
+no tip before the restart passes block `k - 1`; and, without an expectation,
+whether the final tip is the base scenario's. e8 is pinned for amd64 only, so
+the freeze runs on the devnet host: `oracle_checks_devnet.sh` with
+`LOE_FREEZE=1` (or `LOE_DRY="loe/genesis/linear/p2"` for an unwritten run).
+`tests/conformance/differential/chainsel/test_chainsel_loe_differential.py`
+compares vibe with the frozen rows, and
+`test_chainsel_oracle_live.py::test_frozen_loe_outcomes_match_the_oracle`
+re-asks them from the image (it skips on an image without the ops, naming the
+missing arm64 e8 pin).
+
+**Coverage gaps (VNODE-812, "M7.0.16d LoE coverage: rows reaching
+sanitizeLoEFrag's fallback and UpdateLoE before reprocessing").** The
+scenarios are the consumer's, unchanged, and two behaviours are probably not
+reached by them: `sanitizeLoEFrag`'s `Nothing` branch (an LoE fragment that
+does not contain the current chain's anchor, `ChainSel.hs:801-806`), and an
+enabled LoE that advances before a reprocess (every row disables the LoE
+before its only `trigger_reprocess`; the q-s-m's `UpdateLoE` moves an
+enabled fragment and triggers at once, `StateMachine.hs:529-534`). VNODE-812
+owns rows for both.
 
 ## Re-signed header mutations (M7.0.11c)
 
@@ -2711,7 +2878,9 @@ sample, checks its SHA-256, runs vibe's checks, and requires Haskell's
 the oracle contract (`vibe.tools.oracle.types`), plus `encode`,
 `encode_primitive` and `update_cost_models`, and for the e7 ops `block_txids`/`block_txids_detailed`,
 `digests_ext`, `apply_block_detailed(..., ext_digest=True)` and
-`scripts_needed`/`scripts_needed_detailed` (`ScriptsNeededAnswer`, `ScriptNeeded`). It refuses an image that is not pinned and runs the
+`scripts_needed`/`scripts_needed_detailed` (`ScriptsNeededAnswer`, `ScriptNeeded`), and for the e8
+LoE sessions `chaindb_open(..., loe=True)`, `chaindb_set_loe`, `chaindb_trigger_reprocess` and
+`chaindb_restart`. It refuses an image that is not pinned and runs the
 checked ID (above); its `image_id` is what the vector generators record. Override the image with
 `VIBE_LEDGER_ORACLE_IMAGE`.
 

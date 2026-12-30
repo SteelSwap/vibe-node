@@ -81,6 +81,8 @@ __all__ = [
     "ALLOW_UNPINNED_ENV",
     "DEFAULT_IMAGE",
     "IMAGE_ENV",
+    "LOE_SESSION_BASE_DEPS_IMAGE_ID",
+    "LOE_SESSION_PIN_ARCHES",
     "PINNED_IMAGES",
     "ApplyTxAnswer",
     "EncodeAnswer",
@@ -200,13 +202,39 @@ then e6 (e5 plus m7.0.11 part b's ChainDB session ops ``chaindb_open``,
 m7.0.11c's ``block_txids``, ``digests_ext``, ``apply_block``'s ``ext_digest`` option and
 ``scripts_needed``; ``11.2.4-e7`` and, uncached, ``11.2.4-e7-c``), and e7's amd64 build
 (m7.0.11c: built twice by a BuildKit builder of its own, its OCI and Docker exports
-loaded, ``infra/ledger-oracle/scripts/build_e7_oci.sh``).
+loaded, ``infra/ledger-oracle/scripts/build_e7_oci.sh``). e8 (e7 plus M7.0.16c's LoE
+sessions: ``chaindb_open``'s ``loe`` flag, ``chaindb_set_loe``,
+``chaindb_trigger_reprocess``, ``chaindb_restart``) is pinned for **amd64 only**,
+built twice on the devnet host's classic store on top of the pinned deps image
+(:data:`LOE_SESSION_BASE_DEPS_IMAGE_ID`) by ``infra/ledger-oracle/scripts/build_e8.sh``,
+so its reproducibility is shown on that base, not from the toolchain up (VNODE-813).
+There is no arm64 e8 pin (:data:`LOE_SESSION_PIN_ARCHES`), so on an arm64 machine the
+LoE oracle test skips and the LoE vectors are frozen and checked on amd64.
 Each later build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,
 ``config_digest`` under the classic store. The README's "Pinned image" table
 records the same IDs and the build command.
 """
+
+LOE_SESSION_PIN_ARCHES: tuple[str, ...] = ("amd64",)
+"""The architectures with a pinned image that has the LoE session ops (e8, M7.0.16c).
+
+There is no arm64 e8 pin: an arm64 machine's pinned image (e7 at most) lacks
+``chaindb_set_loe``, ``chaindb_trigger_reprocess`` and ``chaindb_restart``, and
+the oracle test that needs them skips, naming this."""
+
+LOE_SESSION_BASE_DEPS_IMAGE_ID = (
+    "sha256:414a83719408ee94749e869bd8e2edb9ffd9ca98a10aca147c995b9e52423592"
+)
+"""The deps image e8 is built on (``vibe-node/ledger-oracle-deps:11.2.4-m7010``).
+
+``build_e8.sh`` builds e8 twice with this image as its ``deps`` stage (the base
+genesis-traces is pinned on), so e8's two equal IDs show reproducibility on top
+of it, not from the toolchain up: that this image equals a deps stage built from
+the toolchain is not established (VNODE-813; infra/ledger-oracle/README.md,
+"Pinned image", e8). ``loe-scenarios.meta.json`` records it as
+``oracle.base_deps_image_id``."""
 
 DecodeKind = Literal[
     "tx",
@@ -1261,7 +1289,9 @@ class SubprocessLedgerOracle:
 
     # -- ChainDB sessions (m7.0.11 part b; the e6 image or later) ----------
 
-    def chaindb_open(self, config: str, from_db: str | None = None) -> dict[str, object]:
+    def chaindb_open(
+        self, config: str, from_db: str | None = None, *, loe: bool = False
+    ) -> dict[str, object]:
         """Open a ChainDB session: the node's ``openChainDB`` over a fresh directory.
 
         ``config`` is the node configuration file (its genesis files define the
@@ -1272,13 +1302,24 @@ class SubprocessLedgerOracle:
         ``{session, k, tip_slot, tip_hash, tip_block_no, anchor, chain, invalid,
         events}`` (infra/ledger-oracle/README.md, "ChainDB session endpoints").
 
+        ``loe=True`` (the e8 image) opens an LoE session: ``openDBInternal``
+        without background threads, a forked ``intAddBlockRunner`` and a
+        ``cdbsLoE`` TVar that starts ``LoEDisabled``; the answer adds ``loe:
+        true``, and every answer of the session carries ``loe_debug`` (see
+        :meth:`chaindb_set_loe`). The flag is sent only when set, so other
+        requests are the e6 ones.
+
         Haskell: ``openChainDB`` (ouroboros-consensus-diffusion
         Ouroboros/Consensus/Node.hs:869-883), ``ChainDB.openDB``
-        (Storage/ChainDB/Impl.hs:125-139).
+        (Storage/ChainDB/Impl.hs:125-139); with ``loe``, ``openDBInternal``
+        (Impl.hs:141-381) as the ChainDB state-machine test opens it
+        (test/storage-test/Test/Ouroboros/Storage/ChainDB/StateMachine.hs:444-451).
         """
         payload: dict[str, object] = {"op": "chaindb_open", "config": os.path.abspath(config)}
         if from_db is not None:
             payload["from"] = os.path.abspath(from_db)
+        if loe:
+            payload["loe"] = True
         return self._checked(payload, "session")
 
     def chaindb_add_block(self, session: int, block_cbor: bytes) -> dict[str, object]:
@@ -1316,6 +1357,66 @@ class SubprocessLedgerOracle:
     def chaindb_close(self, session: int) -> None:
         """``closeDB``, close the session's registry and remove its directory."""
         self._checked({"op": "chaindb_close", "session": session}, "ok")
+
+    # -- LoE sessions (M7.0.16c; the e8 image) -----------------------------
+
+    def chaindb_set_loe(
+        self,
+        session: int,
+        *,
+        enabled: bool,
+        anchor: bytes | None = None,
+        blocks: Sequence[bytes] = (),
+    ) -> dict[str, object]:
+        """Write the LoE session's ``cdbsLoE`` TVar; nothing else runs.
+
+        ``enabled=False`` is ``LoEDisabled`` (``"loe": null`` on the wire);
+        otherwise ``LoEEnabled`` of the fragment of ``blocks``' headers (disk
+        encodings, oldest first), anchored at ``anchor``'s point (a disk
+        block) or at genesis. The answer is the state fields of
+        :meth:`chaindb_tip` and ``loe_debug``: the ``ChainSelectionLoEDebug``
+        events since the last answer, each ``{cur: [anchor hash, head hash],
+        loe: null | {anchor, blocks}}`` by header hash (``null`` for genesis).
+
+        Haskell: the q-s-m's ``UpdateLoE`` writes ``varLoEFragment``
+        (StateMachine.hs:529-534); ``GetLoEFragment`` (Storage/ChainDB/API.hs:1152).
+        """
+        loe: object = (
+            {
+                "anchor": None if anchor is None else anchor.hex(),
+                "blocks": [b.hex() for b in blocks],
+            }
+            if enabled
+            else None
+        )
+        return self._checked(
+            {"op": "chaindb_set_loe", "session": session, "loe": loe}, "chain", "open"
+        )
+
+    def chaindb_trigger_reprocess(self, session: int) -> dict[str, object]:
+        """``triggerChainSelection``, waiting until the runner has reprocessed (an LoE session).
+
+        The answer is ``{events, loe_debug}`` and the state fields of :meth:`chaindb_tip`.
+
+        Haskell: ``triggerChainSelection`` (Storage/ChainDB/API.hs:631-633), the
+        ``ChainSelReprocessLoEBlocks`` arm of ``chainSelSync`` (Impl/ChainSel.hs:377-418).
+        """
+        return self._checked({"op": "chaindb_trigger_reprocess", "session": session}, "chain")
+
+    def chaindb_restart(self, session: int) -> dict[str, object]:
+        """``intCopyToImmutableDB``, cancel the runner, ``closeDB``, reopen with the same LoE.
+
+        Unlike :meth:`chaindb_reopen`, the blocks more than ``k`` deep are
+        copied to the ImmutableDB first, so the reopened ChainDB's initial
+        chain selection starts from a known ImmutableDB tip. The answer is
+        ``{events, loe_debug}`` and the state fields of :meth:`chaindb_tip`.
+
+        Haskell: ``copyToImmutableDB`` (Impl/Background.hs:161-230), the peer
+        simulator's ``lifecycleStop`` and ``mkChainDb``
+        (ouroboros-consensus-diffusion test/consensus-test/Test/Consensus/PeerSimulator/NodeLifecycle.hs:135-185,
+        :248-262); ``initialChainSelection``'s k-cap (Impl/ChainSel.hs:199-210).
+        """
+        return self._checked({"op": "chaindb_restart", "session": session}, "chain")
 
     def model_traces(self, model: str, seed: int, count: int) -> object:
         """Storage reference-model traces: m7.0.10b adds this endpoint."""
