@@ -12,9 +12,16 @@ set (Shelley/Rules/Utxo.hs:440), same-block spends around an IsValid=False trans
 (Babbage/Rules/Utxos.hs:139-155, 201-222).
 
 The inputs are committed (``tests/conformance/vectors/block/block-only-cases``: the
-blocks and ``manifest.json``) with **no expected answer**. Haskell's answers are the
-pinned e7 image's ``apply_block`` (``--freeze``); until they are frozen the vibe-versus-
-Haskell tests skip, and the input tests below hold the generator to the committed bytes.
+blocks and ``manifest.json``) with **no expected answer**; the input tests below hold the
+generator to the committed bytes. Haskell's answers are the pinned e7 image's
+``apply_block`` (``--freeze``: ``verdicts.jsonl``, ``meta.json`` naming the image). vibe
+answers through the LedgerDB's ``ExtLedgerApplyBlock`` (``tickThenApply``, the path
+ChainSel's ``validateFork`` takes; :class:`~vibe.tools.conformance.blockdiff.LibraryExtLedgerSink`),
+and is compared on the verdict, the stage, the whole error path, every failure's
+constructors in order and every argument each failure holds (batch A's strict
+``compare_verdicts``); for an accepted block, the new tip and every ledger digest Haskell
+froze. The oracle's ``apply_block`` gives the error as ``Show`` text
+only (``infra/ledger-oracle`` ``applyBlockOp``): a block's error has no wire encoding.
 """
 
 from __future__ import annotations
@@ -28,9 +35,13 @@ import pytest
 from vibe.tools.conformance import block_only_cases as boc
 from vibe.tools.conformance.blockdiff import (
     LibraryExtLedgerSink,
+    _block_transition_error,
     compare_digests,
     compare_verdicts,
+    haskell_atoms,
+    haskell_failures,
     ledger_digests,
+    vibe_atoms,
 )
 
 pytestmark = pytest.mark.conformance
@@ -224,15 +235,116 @@ def test_the_frozen_verdicts_cover_the_manifest() -> None:
 
 @pytest.mark.parametrize(("case", "pv"), CASE_PVS)
 def test_vibe_gives_haskells_verdict(case: str, pv: int) -> None:
-    """Same verdict; for a rejection the error path and every failure in Haskell's order
-    (:func:`~vibe.tools.conformance.blockdiff.compare_verdicts`); for an acceptance every
-    ledger digest Haskell froze (:func:`~vibe.tools.conformance.blockdiff.compare_digests`).
+    """Same verdict. For a rejection: the stage, the whole error path to its leaf, every
+    failure in Haskell's order to its leaf, and every argument of every failure
+    (:func:`~vibe.tools.conformance.blockdiff.compare_verdicts`: sizes, coins, hashes,
+    inputs, networks, credential kinds). For an acceptance: the new tip and every ledger
+    digest Haskell froze (:func:`~vibe.tools.conformance.blockdiff.compare_digests`).
     """
     h = boc.haskell_verdict(_haskell()[(case, pv)])
     v = _vibe(case, pv)
     diff = compare_verdicts(h, v)
     assert diff is None, diff
     if h.accepted:
+        tip = v.state.ext.header_state.header_state_tip
+        assert (h.tip_slot, h.tip_hash, h.block_no) == (
+            tip.ann_tip_slot_no,
+            tip.ann_tip_info.tip_info.hex(),
+            tip.ann_tip_block_no,
+        )
         assert h.digests, "an accepted case is frozen with its digests"
         diff = compare_digests(h, ledger_digests(v.state))
         assert diff is None, diff
+    else:
+        assert (h.stage, v.stage) == ("tickThenApply", "tickThenApply")
+
+
+PLUTUS_CASES = [
+    (r["case"], r["pv"]) for r in boc.load_verdicts() if "PlutusFailure" in (r["err_text"] or "")
+]
+
+
+def _plutus_failures(o: Any) -> list[Any]:
+    """The ``PlutusFailure``s in a vibe failure, depth first."""
+    import dataclasses
+
+    if type(o).__name__ == "PlutusFailure":
+        return [o]
+    if dataclasses.is_dataclass(o) and not isinstance(o, type):
+        return [p for f in dataclasses.fields(o) for p in _plutus_failures(getattr(o, f.name))]
+    if isinstance(o, list | tuple):
+        return [p for x in o for p in _plutus_failures(x)]
+    return []
+
+
+def test_the_plutus_cases_are_the_mis_flagged_failing_script() -> None:
+    """The cases whose comparison waits on M7.8.10's message (PLU-1, conformance.toml)."""
+    assert PLUTUS_CASES == [("flag_valid_script_fails", 10), ("flag_valid_script_fails", 11)]
+
+
+@pytest.mark.parametrize(("case", "pv"), PLUTUS_CASES)
+def test_vibe_gives_haskells_plutus_failure_but_its_message(case: str, pv: int) -> None:
+    """While the ``PlutusFailure`` message is held (M7.8.10), all of the rest.
+
+    :func:`test_vibe_gives_haskells_verdict` is a registered divergence for these
+    cases (PLU-1): reading the message raises. Here: the verdict, the stage, the
+    path and every failure's spine (``arguments=False``), and the failure's only
+    arguments but the message, the base64 ``PlutusWithContext`` (``B64.encode
+    (Plain.serialize' pwc)``, Alonzo/Rules/Utxos.hs:290), byte for byte.
+    """
+    h = boc.haskell_verdict(_haskell()[(case, pv)])
+    v = _vibe(case, pv)
+    diff = compare_verdicts(h, v, arguments=False)
+    assert diff is None, diff
+    assert (h.stage, v.stage) == ("tickThenApply", "tickThenApply")
+    (text,) = haskell_failures(h.err_text or "")
+    bte = _block_transition_error(v.exception)
+    (pf,) = _plutus_failures(bte.failures[0])
+    message, reconstruction = haskell_atoms(text)
+    assert vibe_atoms(pf.reconstruction) == [reconstruction]
+    assert bytes.fromhex(message).startswith(b"\nThe PlutusV3 script failed:\n")
+
+
+def test_the_strict_comparison_sees_a_wrong_argument() -> None:
+    """One integer off in a failure's ``Mismatch`` is a difference (``arguments``)."""
+    import dataclasses
+
+    from vibe.cardano.ledger.core.base_types import Mismatch
+
+    h = boc.haskell_verdict(_haskell()[("refs_block_over_by_one", 10)])
+    v = _vibe("refs_block_over_by_one", 10)
+    assert compare_verdicts(h, v) is None
+    bte = _block_transition_error(v.exception)
+    (f,) = bte.failures
+    assert f.mismatch == Mismatch(1_048_577, 1_048_576)
+    off = dataclasses.replace(f, mismatch=Mismatch(1_048_578, 1_048_576))
+    object.__setattr__(bte, "failures", (off,))
+    try:
+        assert "arguments differ" in (compare_verdicts(h, v) or "")
+    finally:
+        object.__setattr__(bte, "failures", (f,))
+
+
+def test_the_leaf_after_a_bare_nullary_argument_is_compared() -> None:
+    """The oracle's path stops at ``UtxoFailure`` before ``InputSetEmptyUTxO``
+    (``showSpine`` follows only a bracketed argument); the leaf comes from the failure's
+    text, so a vibe path without it is a difference.
+    """
+    import dataclasses
+
+    h = boc.haskell_verdict(_haskell()[("input_set_empty", 10)])
+    assert h.err_path[-1] == "UtxoFailure"
+    v = _vibe("input_set_empty", 10)
+    assert v.err_path[-1] == "InputSetEmptyUTxO"
+    assert compare_verdicts(h, v) is None
+    short = dataclasses.replace(v, err_path=v.err_path[:-1])
+    assert "error path differs" in (compare_verdicts(h, short) or "")
+
+
+def test_a_text_literal_past_latin1_is_its_utf8() -> None:
+    """``Show Text`` writes U+221E as ``\\8734``; vibe's ``str`` atoms are UTF-8."""
+    assert haskell_atoms('PlutusFailure "(-\\8734 , +\\8734)" "QQ=="') == [
+        "(-∞ , +∞)".encode().hex(),
+        b"QQ==".hex(),
+    ]
+    assert vibe_atoms("(-∞ , +∞)") == ["(-∞ , +∞)".encode().hex()]

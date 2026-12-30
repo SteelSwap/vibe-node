@@ -2033,9 +2033,39 @@ The derived states are not committed: `derive_snapshot` rebuilds them, and
 e7 image and writes `verdicts.jsonl` and `meta.json`. It ran once on the
 devnet host (2026-12-30, image ID `sha256:b6c7702c35b4...`, which `meta.json`
 records); `--check` asked again and got the same 58 verdicts.
-`test_block_only_cases.py` compares vibe with them: every failure in order
-(`compare_verdicts`) and, for accepted blocks, the post-state digests. vibe
-gives Haskell's verdict on all 58. Haskell's answers settle two PV splits:
+`test_block_only_cases.py` compares vibe with them. vibe answers through the
+LedgerDB's `ExtLedgerApplyBlock` (`tickThenApply`), the path ChainSel's
+`validateFork` takes (`LibraryExtLedgerSink`). The comparison is the strict
+`compare_verdicts` of conformance batch A, plus the stage and the tip:
+
+* for a rejection: the stage (`tickThenApply`), the whole error path down to its
+  leaf, every failure in Haskell's order down to its leaf, and every argument of
+  every failure (`haskell_atoms` and `vibe_atoms`: sizes, coins, hashes, inputs,
+  networks and credential kinds);
+* for an acceptance: the new tip (slot, hash, block number) and every post-state
+  digest.
+
+The oracle's `apply_block` gives the error as `Show` text only, because
+`ExtValidationError` has no `EncCBOR`, so there are no error bytes to compare.
+
+vibe gives Haskell's answer on 56 of the 58 in full. The other two are
+`flag_valid_script_fails` at PV 10 and PV 11, and both differ only in
+`PlutusFailure`'s message. vibe holds that text (`show (pretty pwcArgs)`) for
+M7.8.10, so these two are registered divergences PLU-1 in
+`divergences/conformance.toml`. `test_vibe_gives_haskells_plutus_failure_but_its_message`
+compares everything else on them: the verdict, the stage, the path, the spines
+and the base64 `PlutusWithContext`, byte for byte.
+
+Wiring the strict comparison exposed two gaps in the comparator; both are fixed in
+`blockdiff`:
+
+* The oracle's `err_path` stops before a bare nullary argument, for example at
+  `UtxoFailure` before `InputSetEmptyUTxO`. The comparator now reads the leaf from
+  the first failure's text.
+* A `Text` literal with a character past U+00FF, such as the `\8734` (∞) in a
+  validity range, decodes to UTF-8.
+
+Haskell's answers settle two PV splits:
 `refs_block_created_in_block` and `refs_block_collateral_return` pass at PV 10
 (the block-start UTxO) and fail with `BodyRefScriptsSizeTooBig` at PV 11 (the
 running union), and `mempool_only_unelected_cc_vote` is accepted in a block at

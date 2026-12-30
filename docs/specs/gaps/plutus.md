@@ -1115,7 +1115,7 @@ ledger oracle, plus the V3-must-return-unit pair (PLU-8).
 
 **Delta:** vibe's `script_failure_header_lines` gives the seven header lines, equal to Haskell's on every failing case of the 5.10 battery; `script_failure_message`, which would add the arguments, raises `NotImplementedError` because those `Pretty` instances are not ported (the fork has none for its ledger-API types).
 
-**Node-path reachability:** text only. The text is the first field of `PlutusFailure` inside a rejected transaction's `ApplyTxErr`, which only the N2C LocalTxSubmission reply carries. The base64 blob (the second field) is complete and byte-equal to Haskell's. No verdict, budget or block depends on the text.
+**Node-path reachability:** text only. The text is the first field of `PlutusFailure` inside a rejected transaction's `ApplyTxErr`, which only the N2C LocalTxSubmission reply carries. The base64 blob (the second field) is complete and byte-equal to Haskell's. No verdict, budget or block depends on the text. In a block the text sits inside the `BlockTransitionError`, which no protocol carries (it has no `EncCBOR`). M7.0.11g's `flag_valid_script_fails`, judged by the e7 `apply_block` at PV 10 and 11, agrees with Haskell on the verdict, the path, every failure and the base64 blob. Its full comparison is registered as PLU-1 in `divergences/conformance.toml`, waiting on the text.
 
 **Implications:** until it is ported, M7.8.10 cannot send Haskell's reject bytes for a transaction whose script fails with `is_valid = true`.
 

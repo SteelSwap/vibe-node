@@ -5801,12 +5801,13 @@ not the oracle.
 both in `tick_then_apply` and in `tick_then_reapply` (`test_preview_replay.py`, gated on
 the preview inputs; 14 minutes for both modes). Held off: a mempool vector with a Plutus
 transaction that has a validity interval (the path the system-start fix also repairs);
-a block that Haskell rejects because an `IsValid = False` transaction's scripts pass
-(`PassedUnexpectedly` through BBODY: every frozen block's `IsValid = False` transactions
-really fail, and a node's mempool never forwards one that does not, so it needs a
-hand-built block; the rule itself is checked against Haskell's bytes by the M7.4.9b UTXOS
-vectors, `test_utxos_phase2_matches_haskell.py`'s `pass-invalid` cases);
-ledger events. Nothing on the live path calls the glue before checkpoint C2: wiring it
+ledger events. *Done in M7.0.11g:* a block that Haskell rejects because an
+`IsValid = False` transaction's scripts pass (`PassedUnexpectedly` through BBODY). A
+node's mempool never forwards such a transaction, so the block is hand-built:
+`flag_invalid_script_passes` and `flag_invalid_no_scripts` of the block-only cases,
+frozen from the pinned e7 `apply_block` at PV 10 and 11. vibe gives Haskell's
+`ValidationTagMismatch Phase2Invalid PassedUnexpectedly` (testing guide, "Block-only
+transaction outcomes"). Nothing on the live path calls the glue before checkpoint C2: wiring it
 into ChainSel and the LedgerDB is M7.6.9d / M7.7.12c.
 
 ### Legacy ledger removal (m7.4.26)
