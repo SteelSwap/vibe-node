@@ -416,24 +416,54 @@ LoE sessions ("LoE sessions" above): `chaindb_open`'s `loe` flag and the ops
 session included (its answers gain no field), and the `version` op's `ops`
 list grows by the three names. No package is added: the new imports come from
 `base`, `aeson`, `ouroboros-consensus` and `ouroboros-network:api`, all
-already in `build-depends`, so the freeze file is unchanged. It is built on
-the devnet host as the amd64 e7 pin was, with the same script under its own
-tag (devnet-run does not forward the local environment, hence `env`):
+already in `build-depends`, so the freeze file is unchanged.
+
+e8 is built on the devnet host's classic image store by
+`scripts/build_e8.sh`, the way genesis-traces is pinned ("Genesis traces",
+`build_genesis_traces.sh`): twice on top of the deps image
+`vibe-node/ledger-oracle-deps:11.2.4-m7010`
+`sha256:414a83719408ee94749e869bd8e2edb9ffd9ca98a10aca147c995b9e52423592`,
+the base genesis-traces is pinned on, the second time with every stage the
+runtime image is built from after `deps` uncached (`build`,
+`gen-header-deps`, `gen-header-build`, `runtime`), and the two image IDs
+compared. The script never builds the deps image and never downloads GHC or
+the dependency set: it refuses (exit 3) when the deps image is missing or
+when its build-plan files (`cabal.project`, the freeze file,
+`ledger-oracle.cabal`, which the `build` stage compiles against, since the
+`deps` stage is replaced by the image) are not the tree's, and warns when the
+deps image is not `414a8371…`.
 
 ```bash
-infra/devnet/devnet-run --slot long --purpose 'M7.0.16c amd64 ledger-oracle e8 OCI build' \
-    --duration 4h -- env ORACLE_TAG=11.2.4-e8 infra/ledger-oracle/scripts/build_e7_oci.sh
+infra/devnet/devnet-run --slot long --purpose 'M7.0.16c amd64 ledger-oracle e8 build' \
+    --duration 3h -- infra/ledger-oracle/scripts/build_e8.sh
+
+# The builds the script runs, from the repository root (the second adds
+# --no-cache-filter build,gen-header-deps,gen-header-build,runtime and is
+# named ...-e8-rebuild):
+docker buildx build --progress=plain --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  --target runtime \
+  --build-context deps=docker-image://vibe-node/ledger-oracle-deps:11.2.4-m7010 \
+  --output type=image,name=vibe-node/ledger-oracle:11.2.4-e8,rewrite-timestamp=true \
+  infra/ledger-oracle
 ```
 
-`ORACLE_TAG` (default `11.2.4-e7`) and `NO_CACHE_STAGES` (default
-`build,gen-header-deps,gen-header-build,runtime`) parametrise both build
-scripts; unset, they are the e7 builds above. **There is no arm64 e8 pin**
+**So e8's reproducibility is shown on top of that pinned deps image, not from
+the toolchain up.** The e7 builds above (`build_e7_oci.sh`, the arm64 pins)
+built their own `deps` stage from the toolchain and are the toolchain-level
+proof for e7's deps stage; this README does not establish that `414a8371…`
+equals that stage ("Genesis traces" notes that it differs from the
+`3989755b…` "Mempool traces" records). That gap is VNODE-813. The deps ID is
+recorded as e8's base wherever its pin is described: here, in
+`vibe.tools.oracle.ledger` (`LOE_SESSION_BASE_DEPS_IMAGE_ID`), and in
+`loe-scenarios.meta.json` (`oracle.base_deps_image_id`).
+
+**There is no arm64 e8 pin**
 (`vibe.tools.oracle.ledger.LOE_SESSION_PIN_ARCHES`): an arm64 machine's
 newest pin is e7, which lacks the LoE ops, so the LoE recorder refuses to
 start there and the oracle test that needs the ops skips, naming the missing
-pin. The e8 pin is added to the table above and to `PINNED_IMAGES` once a
-build reproduces; until then no e8 build is pinned and nothing is frozen
-from one.
+pin. The e8 pin (amd64, classic store, with its base) is added to the table
+above and to `PINNED_IMAGES` once the two builds agree; until then no e8 build
+is pinned and nothing is frozen from one.
 
 **Finding (cross-arch, m7.0.11c; owner M7.8.10's text row):**
 `utxo_order_cases --check` differs on one of its 23 cases, at both PVs:

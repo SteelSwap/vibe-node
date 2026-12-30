@@ -306,6 +306,10 @@ def test_meta_records_the_pin_counts_and_hashes(fixture, built) -> None:
     assert m["oracle"] == {
         "image_id": PINNED_IMAGES[-1].manifest_digest,
         "target": "cardano-node 11.2.4",
+        # e8's base (build_e8.sh), the deps image genesis-traces is pinned on.
+        "base_deps_image_id": (
+            "sha256:414a83719408ee94749e869bd8e2edb9ffd9ca98a10aca147c995b9e52423592"
+        ),
     }
     assert m["fixture"] == "devnet-conway-forks"
     assert m["fixture_sha256"] == chaindb_vectors.fixture_hashes(FORKS)

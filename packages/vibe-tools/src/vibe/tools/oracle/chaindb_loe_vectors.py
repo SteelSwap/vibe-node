@@ -84,6 +84,7 @@ from vibe.tools.conformance.chainsel_diff import (
 )
 from vibe.tools.oracle.chaindb_vectors import FORKS, REPO, SCENARIOS, VECTORS, fixture_hashes
 from vibe.tools.oracle.ledger import (
+    LOE_SESSION_BASE_DEPS_IMAGE_ID,
     LOE_SESSION_PIN_ARCHES,
     LedgerOracleError,
     SubprocessLedgerOracle,
@@ -314,8 +315,14 @@ def meta(run: Run, text: str, ctl: Mapping[str, Any], fixture: Path = FORKS) -> 
     iid = require_freezable(run.image_id)
     hashes = fixture_hashes(fixture)
     return {
-        # The pinned image's ID, never a tag (a tag can name any build).
-        "oracle": {"image_id": iid, "target": run.target},
+        # The pinned image's ID, never a tag (a tag can name any build), and the
+        # deps image e8 is built on (build_e8.sh; its reproducibility is shown on
+        # top of that base, VNODE-813).
+        "oracle": {
+            "image_id": iid,
+            "target": run.target,
+            "base_deps_image_id": LOE_SESSION_BASE_DEPS_IMAGE_ID,
+        },
         "fixture": fixture.name,
         "fixture_sha256": hashes,
         "k": run.k,

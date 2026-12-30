@@ -81,6 +81,7 @@ __all__ = [
     "ALLOW_UNPINNED_ENV",
     "DEFAULT_IMAGE",
     "IMAGE_ENV",
+    "LOE_SESSION_BASE_DEPS_IMAGE_ID",
     "LOE_SESSION_PIN_ARCHES",
     "PINNED_IMAGES",
     "ApplyTxAnswer",
@@ -203,10 +204,12 @@ m7.0.11c's ``block_txids``, ``digests_ext``, ``apply_block``'s ``ext_digest`` op
 (m7.0.11c: built twice by a BuildKit builder of its own, its OCI and Docker exports
 loaded, ``infra/ledger-oracle/scripts/build_e7_oci.sh``). e8 (e7 plus M7.0.16c's LoE
 sessions: ``chaindb_open``'s ``loe`` flag, ``chaindb_set_loe``,
-``chaindb_trigger_reprocess``, ``chaindb_restart``) is pinned for **amd64 only**
-(``ORACLE_TAG=11.2.4-e8 build_e7_oci.sh`` on the devnet host): there is no arm64 e8
-pin (:data:`LOE_SESSION_PIN_ARCHES`), so on an arm64 machine the LoE oracle test
-skips and the LoE vectors are frozen and checked on amd64.
+``chaindb_trigger_reprocess``, ``chaindb_restart``) is pinned for **amd64 only**,
+built twice on the devnet host's classic store on top of the pinned deps image
+(:data:`LOE_SESSION_BASE_DEPS_IMAGE_ID`) by ``infra/ledger-oracle/scripts/build_e8.sh``,
+so its reproducibility is shown on that base, not from the toolchain up (VNODE-813).
+There is no arm64 e8 pin (:data:`LOE_SESSION_PIN_ARCHES`), so on an arm64 machine the
+LoE oracle test skips and the LoE vectors are frozen and checked on amd64.
 Each later build answers every earlier frozen vector identically, re-checked with it.
 
 ``manifest_digest`` is the image ID under Docker's containerd image store,
@@ -220,6 +223,18 @@ LOE_SESSION_PIN_ARCHES: tuple[str, ...] = ("amd64",)
 There is no arm64 e8 pin: an arm64 machine's pinned image (e7 at most) lacks
 ``chaindb_set_loe``, ``chaindb_trigger_reprocess`` and ``chaindb_restart``, and
 the oracle test that needs them skips, naming this."""
+
+LOE_SESSION_BASE_DEPS_IMAGE_ID = (
+    "sha256:414a83719408ee94749e869bd8e2edb9ffd9ca98a10aca147c995b9e52423592"
+)
+"""The deps image e8 is built on (``vibe-node/ledger-oracle-deps:11.2.4-m7010``).
+
+``build_e8.sh`` builds e8 twice with this image as its ``deps`` stage (the base
+genesis-traces is pinned on), so e8's two equal IDs show reproducibility on top
+of it, not from the toolchain up: that this image equals a deps stage built from
+the toolchain is not established (VNODE-813; infra/ledger-oracle/README.md,
+"Pinned image", e8). ``loe-scenarios.meta.json`` records it as
+``oracle.base_deps_image_id``."""
 
 DecodeKind = Literal[
     "tx",
