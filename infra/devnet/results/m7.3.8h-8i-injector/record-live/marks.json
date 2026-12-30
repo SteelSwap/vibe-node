@@ -1,0 +1,12 @@
+{
+ "far_future_header": {
+  "end": "2026-12-30T08:15:25.142Z",
+  "start": "2026-12-30T08:12:46.459Z",
+  "verdict": "expected-pending"
+ },
+ "near_future_header": {
+  "end": "2026-12-30T08:16:03.295Z",
+  "start": "2026-12-30T08:13:56.388Z",
+  "verdict": "expected-pending"
+ }
+}

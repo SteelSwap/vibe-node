@@ -37,6 +37,7 @@ __all__ = [
     "FsErrorType",
     "FsPath",
     "Handle",
+    "HasBlockIO",
     "HasFS",
     "MountPoint",
     "OpenMode",
@@ -368,6 +369,47 @@ class HasFS[H](Protocol):
         offset: int,
     ) -> int:
         """Write from a caller buffer at a file offset (``hPutBufSomeAt``, API.hs:201-207)."""
+        ...
+
+
+# ---------------------------------------------------------------------------
+# Durability: the two synchronisation fields of blockio's HasBlockIO
+# ---------------------------------------------------------------------------
+
+
+class HasBlockIO[H](Protocol):
+    """The ``fsync`` half of blockio's ``HasBlockIO`` record (vibe-only use).
+
+    fs-api 0.4.0.0's ``HasFS`` has no way to make a write durable: fs-api
+    leaves that to blockio (``System.FS.BlockIO.API``, blockio 0.2.1.0, the
+    version cardano-node 11.2.4 builds against through ouroboros-consensus's
+    LSM backend; ``infra/ledger-oracle/cabal.project.freeze``). This protocol
+    carries only the two ``HasBlockIO`` fields vibe needs, with blockio's
+    names; the record's other fields (``submitIO``, ``hAdvise``, file locks,
+    hard links, ...) are not ported. Like ``HasFS`` it is passed next to the
+    ``HasFS`` whose handles and paths it takes, as blockio's
+    ``synchroniseFile :: HasFS m h -> HasBlockIO m h -> FsPath -> m ()`` does.
+
+    Haskell uses it for LSM snapshots only; vibe also uses it where a power
+    cut could otherwise stop the node from restarting (the DB marker,
+    ``vibe.cardano.node.db_marker``; ``docs/specs/gaps/storage.md``, "the DB
+    marker is fsynced when it is created").
+    """
+
+    def h_synchronise(self, h: Handle[H]) -> None:
+        """Flush the file's contents and metadata to the device (``hSynchronise``).
+
+        The IO instance is ``fsync`` on the handle's descriptor
+        (``System.FS.BlockIO.Internal.hSynchronise``, ``Unix.fileSynchronise``).
+        """
+        ...
+
+    def synchronise_directory(self, path: FsPath) -> None:
+        """Flush a directory's entries to the device (``synchroniseDirectory``).
+
+        The IO instance opens the directory ``ReadMode`` and ``fsync`` s it
+        (``System.FS.BlockIO.Internal.synchroniseDirectory``).
+        """
         ...
 
 

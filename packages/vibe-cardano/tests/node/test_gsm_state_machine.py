@@ -20,8 +20,8 @@ Each scenario's expected states are traced by hand through GSM:231-437, and
 for the T actions also through T's model (``fixupModelState``, T:793-894);
 each test cites the lines. They are not Haskell answers: those come from the
 M7.0.16 genesis-traces image (``realGsmEntryPoints`` under IOSim on T's
-generated action sequences), which ``tests/conformance/genesis/test_gsm_vectors.py``
-replays once frozen.
+generated action sequences), frozen in ``tests/conformance/vectors/genesis/gsm-{run,gen}.jsonl``
+and replayed row by row by ``tests/conformance/genesis/test_gsm_vectors.py``.
 """
 
 from __future__ import annotations

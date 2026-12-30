@@ -3,10 +3,9 @@
 Haskell: ouroboros-network f4bf3dd0,
 ``ouroboros-network/lib/Ouroboros/Network/BlockFetch/Decision/Genesis.hs``
 (DG). Every expectation below is read off the cited lines by hand; none is
-an answer Haskell computed. Haskell's own answers come from the M7.0.16 T8
-export (``fetch-decision-traces`` extended with ``fetchDecisionsGenesisM``),
-replayed by ``tests/conformance/network/test_fetch_decision_genesis_vectors.py``
-once it is frozen.
+an answer Haskell computed. Haskell's own answers are the M7.0.16 T8
+export (the genesis-traces image's ``fetch-genesis`` family), replayed by
+``tests/conformance/network/test_fetch_decision_genesis_vectors.py``.
 """
 
 from __future__ import annotations

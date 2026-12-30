@@ -47,26 +47,62 @@ RUN mkdir -p genesis-traces/app genesis-traces/upstream/consensus-test genesis-t
 ############################################################################
 FROM gt-deps AS gt-build
 
-# Haskell's own test modules, from the release tarballs that `cabal update`
-# fetched (the index signature covers their hashes) and the libraries are
-# built from. vendor_upstream.sh checks every module it copies and every
-# library module whose behaviour the vectors record by SHA-256 (the same
-# hashes as vendor/ at the 11.2.4 pins, checked again by
+# Haskell's own test modules, from the CHaP release tarballs the libraries
+# are built from. `cabal update` fetches only the package index, not the
+# tarballs, and the deps stage builds against a BuildKit cache mount that may
+# already hold the built store, in which case cabal never downloads them: the
+# tarballs may be missing from /root/.cabal/packages (the first devnet build
+# failed that way). So this stage gets them itself. For each package it reads
+# the tarball's SHA-256 from CHaP's signed index (01-index.tar, whose TUF
+# signatures `cabal update` verified against the root keys in
+# ../cabal.project), requires it to equal the pin below, uses the tarball
+# cabal kept if there is one or downloads it from CHaP if not, and checks the
+# bytes against that SHA-256. Any failure stops the build with a message that
+# names the package. vendor_upstream.sh then checks every module it copies
+# and every library module whose behaviour the vectors record by SHA-256 (the
+# same hashes as vendor/ at the 11.2.4 pins, checked again by
 # packages/vibe-tools/tests/oracle/test_genesis_traces.py), makes the five
 # export-list edits it documents and checks the result by SHA-256, so the
 # build fails if anything else would change.
+ARG CHAP=/root/.cabal/packages/cardano-haskell-packages
+ARG CONSENSUS_TARBALL_SHA256=d0cfbdb5e4ba5608e93d0e54810609be39b0bbaf6a9f4a21fefe9506a1fa3a92
+ARG NETWORK_TARBALL_SHA256=b3b048ba492f5522c7bafc473bf8e491018d4e6c5ea70d4649ecf7a5cc4c3649
+ARG DIFFUSION_TARBALL_SHA256=891571c311cd540dd91d8646855b3ed87e6d0ff88db3bb511b4a3d830d778744
 COPY genesis-traces/vendor_upstream.sh genesis-traces/upstream-copy.sha256 \
      genesis-traces/upstream-check.sha256 genesis-traces/upstream-edited.sha256 \
      ./genesis-traces/
 RUN set -eu; \
-    mkdir -p /tmp/upstream; \
-    for p in ouroboros-consensus-5.5.0.0 ouroboros-network-2.1.1.0 cardano-diffusion-1.4.1.0; do \
-      t="$(find /root/.cabal/packages -name "$p.tar.gz")"; \
-      test "$(printf '%s\n' "$t" | grep -c .)" = 1; \
-      tar -xzf "$t" -C /tmp/upstream; \
+    mkdir -p /tmp/upstream /tmp/tarballs; \
+    printf '%s\n' \
+      "ouroboros-consensus 5.5.0.0 ${CONSENSUS_TARBALL_SHA256}" \
+      "ouroboros-network 2.1.1.0 ${NETWORK_TARBALL_SHA256}" \
+      "cardano-diffusion 1.4.1.0 ${DIFFUSION_TARBALL_SHA256}" \
+    | while read -r name ver pin; do \
+      p="$name-$ver"; \
+      idx="$(tar -xOf "${CHAP}/01-index.tar" "$name/$ver/package.json" \
+               | jq -r ".signed.targets[\"<repo>/package/$p.tar.gz\"].hashes.sha256")"; \
+      if [ -z "$idx" ] || [ "$idx" = null ]; then \
+        echo "gt-build: $p: no tarball entry in the CHaP index ${CHAP}/01-index.tar" >&2; exit 1; \
+      fi; \
+      if [ "$idx" != "$pin" ]; then \
+        echo "gt-build: $p: the CHaP index gives SHA-256 '$idx', the Dockerfile pins $pin" >&2; exit 1; \
+      fi; \
+      t="${CHAP}/$name/$ver/$p.tar.gz"; \
+      if [ -f "$t" ]; then \
+        echo "gt-build: $p: using the tarball cabal kept"; \
+      else \
+        t="/tmp/tarballs/$p.tar.gz"; \
+        echo "gt-build: $p: not in ${CHAP}; downloading it from CHaP"; \
+        curl --proto '=https' --tlsv1.2 -fsSL "https://chap.intersectmbo.org/package/$p.tar.gz" -o "$t" \
+          || { echo "gt-build: $p: download from https://chap.intersectmbo.org failed" >&2; exit 1; }; \
+      fi; \
+      echo "$pin  $t" | sha256sum -c --quiet - \
+        || { echo "gt-build: $p: $t does not have the CHaP index SHA-256 $pin" >&2; exit 1; }; \
+      tar -xzf "$t" -C /tmp/upstream \
+        || { echo "gt-build: $p: cannot unpack $t" >&2; exit 1; }; \
     done; \
     genesis-traces/vendor_upstream.sh /tmp/upstream /oracle/genesis-traces/upstream; \
-    rm -rf /tmp/upstream
+    rm -rf /tmp/upstream /tmp/tarballs
 COPY genesis-traces/app ./genesis-traces/app
 # The last command runs Haskell's own Genesis tests (Genesis/Tests.hs:31-35),
 # GSM tests (GSM.hs:70-87) and leaky bucket tests (LeakyBucket/Tests.hs:58)

@@ -7,18 +7,36 @@ ouroboros-consensus-diffusion/Ouroboros/Consensus/Node/DbMarker.hs, cited as
 root holding the network magic in decimal ASCII, with no newline: ``2`` for
 preview, ``764824073`` for mainnet. A Haskell node and vibe-node write the same
 bytes, so either can open a directory the other created.
+
+Two deliberate differences, both for power-loss recovery (M7.2.8c,
+VNODE-808); no peer can see the marker:
+
+* vibe fsyncs a marker it creates, then the database root, before it returns.
+  Haskell never does, so a power cut in the seconds after a node's first
+  start can leave an empty ``protocolMagicId``, which both nodes then refuse
+  on every restart (``CorruptDbMarker``).
+* A marker that is the root's only entry and holds a proper prefix of the
+  expected contents (the empty file included) is what a cut inside that
+  creation leaves, so vibe removes it and creates it again; Haskell returns
+  ``CorruptDbMarker`` (or ``NetworkMagicMismatch`` for a prefix that parses).
+
+Every other case is Haskell's ``checkDbMarker``. ``docs/specs/gaps/storage.md``,
+"the DB marker is fsynced when it is created".
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 
 from vibe.cardano.storage.fs.api import (
     AllowExisting,
     AppendMode,
+    FsError,
     FsPath,
     Handle,
+    HasBlockIO,
     HasFS,
     MountPoint,
     ReadMode,
@@ -37,6 +55,8 @@ __all__ = [
     "db_marker_contents",
     "db_marker_parse",
 ]
+
+logger = logging.getLogger(__name__)
 
 DB_MARKER_FILE = "protocolMagicId"
 """The marker file name. Haskell: ``dbMarkerFile`` (DbMarker.hs:159-162)."""
@@ -89,7 +109,10 @@ class CorruptDbMarker(DbMarkerError):
 
 
 def check_db_marker[H](
-    has_fs: HasFS[H], mount_point: MountPoint, network_magic: int
+    has_fs: HasFS[H],
+    mount_point: MountPoint,
+    network_magic: int,
+    has_block_io: HasBlockIO[H],
 ) -> DbMarkerError | None:
     """Check (or create, in an empty directory) the marker; ``None`` if it is fine.
 
@@ -100,6 +123,23 @@ def check_db_marker[H](
       then empty the marker is written (``AppendMode MustBeNew``), otherwise
       :class:`NoDbMarkerAndNotEmpty`.
 
+    ``has_block_io`` makes a new marker durable: its handle is synchronised
+    before it is closed, then the root directory, so that once this returns a
+    power cut leaves the marker with its contents. Haskell has no such step
+    and no such argument.
+
+    A cut during the creation itself (from the open until the file's
+    synchronisation returns) can leave the marker with fewer bytes than
+    ``dbMarkerContents``, empty included, where the file system keeps the new
+    entry. Nothing else is in the root then: the marker is the first entry a
+    start creates (``lock`` and the ChainDB come after this returns). So a
+    marker that is the root's only entry and holds a proper prefix of the
+    expected contents is treated as absent: it is removed, the root is
+    synchronised, and the marker is created again as above. Haskell returns
+    ``CorruptDbMarker`` there (``NetworkMagicMismatch`` for a non-empty
+    prefix, which parses). A marker with any other entry beside it, or with
+    any other contents, gets Haskell's answer.
+
     File-system errors propagate as ``FsError``, as in Haskell.
 
     Haskell: ``checkDbMarker`` (DbMarker.hs:65-110), which returns ``Either``.
@@ -107,29 +147,52 @@ def check_db_marker[H](
     root = mk_fs_path([])
     p_file = fs_path_from_list([DB_MARKER_FILE])
     full_path = fs_to_file_path(mount_point, p_file)
+    expected = db_marker_contents(network_magic)
     if has_fs.does_file_exist(p_file):
-        actual = _read_network_magic_file(has_fs, p_file, full_path)
-        if isinstance(actual, DbMarkerError):
-            return actual
-        if actual != network_magic:
-            return NetworkMagicMismatch(full_path, actual, network_magic)
-        return None
+        contents = _read_network_magic_file(has_fs, p_file)
+        if not _is_cut_creation(has_fs, root, contents, expected):
+            actual = db_marker_parse(full_path, contents)
+            if isinstance(actual, DbMarkerError):
+                return actual
+            if actual != network_magic:
+                return NetworkMagicMismatch(full_path, actual, network_magic)
+            return None
+        # vibe-only (VNODE-808): the remains of a creation a power cut
+        # interrupted. Its removal is made durable before the new creation,
+        # so a cut from here on leaves either this marker, an empty root, or
+        # the new marker's own creation window again.
+        logger.warning(
+            "%s holds %r, a proper prefix of %r, and is the only entry of the database "
+            "root: a creation cut short by a power loss; writing it again",
+            full_path,
+            contents,
+            expected,
+        )
+        has_fs.remove_file(p_file)
+        has_block_io.synchronise_directory(root)
     has_fs.create_directory_if_missing(False, root)
     if has_fs.list_directory(root):
         return NoDbMarkerAndNotEmpty(full_path)
     # createNetworkMagicFile (DbMarker.hs:104-110)
     h = has_fs.h_open(p_file, AppendMode(AllowExisting.MUST_BE_NEW))
     try:
-        _put_all(has_fs, h, db_marker_contents(network_magic))
+        _put_all(has_fs, h, expected)
+        # vibe-only (VNODE-808): the contents reach the device before the
+        # file's directory entry is made durable, so no cut can leave the
+        # entry with fewer bytes than ``dbMarkerContents``.
+        has_block_io.h_synchronise(h)
     finally:
         has_fs.h_close(h)
+    has_block_io.synchronise_directory(root)
     return None
 
 
-def _read_network_magic_file[H](
-    has_fs: HasFS[H], p_file: FsPath, full_path: str
-) -> int | DbMarkerError:
-    """``readNetworkMagicFile`` (DbMarker.hs:98-102): ``withFile`` + ``hGetAll``."""
+def _read_network_magic_file[H](has_fs: HasFS[H], p_file: FsPath) -> bytes:
+    """``readNetworkMagicFile`` (DbMarker.hs:98-102): ``withFile`` + ``hGetAll``.
+
+    Returns the bytes; the caller parses them (``dbMarkerParse``), after the
+    vibe-only check for a cut creation.
+    """
     h = has_fs.h_open(p_file, ReadMode())
     try:
         parts: list[bytes] = []
@@ -137,7 +200,30 @@ def _read_network_magic_file[H](
             parts.append(chunk)
     finally:
         has_fs.h_close(h)
-    return db_marker_parse(full_path, b"".join(parts))
+    return b"".join(parts)
+
+
+def _is_cut_creation[H](has_fs: HasFS[H], root: FsPath, contents: bytes, expected: bytes) -> bool:
+    """Is the marker what a power cut inside its own creation leaves? (vibe-only)
+
+    True when ``contents`` is a proper prefix of ``expected`` (the empty file
+    included) and the marker is the only entry of the root. No Haskell
+    counterpart: ``checkDbMarker`` parses whatever it reads. See
+    ``docs/specs/gaps/storage.md``, "the DB marker is fsynced when it is
+    created".
+
+    A root that cannot be listed is not shown to be lone, so the answer is
+    ``False`` and the caller gives Haskell's answer, which never lists the
+    root when a marker exists: the listing must not turn Haskell's
+    ``DbMarkerError`` into an ``FsError``.
+    """
+    if len(contents) >= len(expected) or not expected.startswith(contents):
+        return False
+    try:
+        entries = has_fs.list_directory(root)
+    except FsError:
+        return False
+    return entries == frozenset({DB_MARKER_FILE})
 
 
 def _put_all[H](has_fs: HasFS[H], h: Handle[H], data: bytes) -> None:

@@ -278,8 +278,11 @@ Details that are easy to get wrong:
 
 Evidence: `packages/vibe-cardano/tests/network/peer_selection/test_outbound_state.py`,
 hand-traced from the lines above (not Haskell answers). The Haskell answers are
-M7.0.16's T1(d) vectors; `tests/conformance/genesis/test_outbound_connections_state_vectors.py`
-reads them and skips as pending evidence until they are frozen.
+M7.0.16's T1(d) vectors (`tests/conformance/vectors/genesis/outbound-state.jsonl`,
+frozen); `tests/conformance/genesis/test_outbound_connections_state_vectors.py`
+replays all 1200 rows and vibe agrees on every one: the association mode, the
+outbound connections state and the trustable local roots. No group in the vectors
+is reshaped by `LocalRootPeers.fromGroups`, which this library does not port.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

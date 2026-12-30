@@ -13,6 +13,11 @@ Every operation is a raw POSIX call on a file descriptor (``os.open``,
 there is no user-space buffering and no ``fsync``, exactly as in Haskell, so a
 write is in the kernel's page cache when the call returns and a power loss can
 drop it, as it can for the Haskell node.
+
+:func:`io_has_block_io` is the ``fsync`` half of blockio 0.2.1.0's
+``ioHasBlockIO`` (``System/FS/BlockIO/Internal.hs``) over an :class:`IoHasFS`,
+for the few writes vibe makes durable (``HasBlockIO``,
+``vibe.cardano.storage.fs.api``).
 """
 
 from __future__ import annotations
@@ -41,7 +46,14 @@ from vibe.cardano.storage.fs.api import (
     fs_to_file_path,
 )
 
-__all__ = ["HandleOS", "IoHasFS", "io_has_fs", "io_to_fs_error_type"]
+__all__ = [
+    "HandleOS",
+    "IoHasBlockIO",
+    "IoHasFS",
+    "io_has_block_io",
+    "io_has_fs",
+    "io_to_fs_error_type",
+]
 
 
 class HandleOS:
@@ -474,3 +486,32 @@ def io_has_fs(mount: MountPoint) -> IoHasFS:
     Haskell: ``System.FS.IO.ioHasFS`` (IO.hs:43-100).
     """
     return IoHasFS(mount)
+
+
+class IoHasBlockIO:
+    """``HasBlockIO[HandleOS]``'s synchronisation fields over an :class:`IoHasFS`.
+
+    Haskell: blockio 0.2.1.0 ``System.FS.BlockIO.Internal.ioHasBlockIO``'s
+    ``hSynchronise`` (``fsync`` on the handle's descriptor through
+    ``withOpenHandle``, ``Unix.fileSynchronise``) and ``synchroniseDirectory hfs``
+    (``withFile hfs path ReadMode hSynchronise``).
+    """
+
+    def __init__(self, has_fs: IoHasFS) -> None:
+        self.has_fs = has_fs
+
+    def h_synchronise(self, h: Handle[HandleOS]) -> None:
+        with self.has_fs._rethrow(h.handle_path), h.handle_raw.fd("hSynchronise") as fd:
+            os.fsync(fd)
+
+    def synchronise_directory(self, path: FsPath) -> None:
+        h = self.has_fs.h_open(path, ReadMode())
+        try:
+            self.h_synchronise(h)
+        finally:
+            self.has_fs.h_close(h)
+
+
+def io_has_block_io(has_fs: IoHasFS) -> IoHasBlockIO:
+    """The synchronisation fields of ``ioHasBlockIO hfs`` (blockio 0.2.1.0)."""
+    return IoHasBlockIO(has_fs)

@@ -17,7 +17,9 @@
 # network_mode none: the case's traffic never leaves the container, so the
 # devnet's own nodes are neither seen nor touched. The tree's tools, the
 # frozen cases and the chain's genesis are mounted read-only; the step mounts
-# its own $DEVNET_LOG_DIR at /out.
+# its own $DEVNET_LOG_DIR at /out. With INJECTOR_LIVE=1 (M7.3.8i) the step
+# also runs infra/devnet/scripts/block_chain.py and the live-cases command in
+# `injector`, then mounts the forged chain at /live for both victims.
 services:
   injector:
     profiles: [injector]
