@@ -38,3 +38,62 @@ finding = "EVID-5"
 owner_branch = "m7.5.11-txinfo-alonzo-babbage-eras"
 raises = ["MissingCodecError"]
 note = "babbage translations.cbor (GoldenTranslation: TranslationInstance tx/utxo/TxInfo) has no vibe codec; needs the babbage TxInfo translation (DEFER-LOW)"
+
+# --- M7.5.9d (VNODE-571): the PlutusV1/V2 context-error cases (audit gap G6),
+# tests/conformance/vectors/ledger/v1v2-context/, frozen from the pinned e7 ledger
+# oracle's applyTx at PV 10 and 11. vibe gives Haskell's verdict, TxId and mempool step
+# on all 49 cases through the library, the Conway mempool instance and the node's
+# MempoolImpl, and every byte of the 38 rejections but the held BadTranslation payload,
+# whose EncCBOR (ConwayContextError, Conway/TxInfo.hs:244-268) is checked against the
+# error vibe builds (test_vibe_gives_haskells_answer). The whole bytes need
+# encode_conway_context_error, which raises: over N2C the node's LocalTxSubmission run
+# throws and the connection ends where Haskell sends MsgRejectTx
+# (docs/specs/gaps/plutus.md, "the ConwayContextError CBOR encoder is not ported").
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_v1v2_context_haskell.py::test_vibe_gives_haskells_whole_error[pv10-library]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "encode_conway_context_error"
+note = "38 rejected V1/V2 context-error cases: verdict, TxId and every byte but the BadTranslation payload agree; the payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) is held, so the whole ApplyTxError (and the N2C MsgRejectTx) cannot be written"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_v1v2_context_haskell.py::test_vibe_gives_haskells_whole_error[pv10-instance]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "encode_conway_context_error"
+note = "38 rejected V1/V2 context-error cases: verdict, TxId and every byte but the BadTranslation payload agree; the payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) is held, so the whole ApplyTxError (and the N2C MsgRejectTx) cannot be written"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_v1v2_context_haskell.py::test_vibe_gives_haskells_whole_error[pv10-mempool]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "encode_conway_context_error"
+note = "38 rejected V1/V2 context-error cases: verdict, TxId and every byte but the BadTranslation payload agree; the payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) is held, so the whole ApplyTxError (and the N2C MsgRejectTx) cannot be written"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_v1v2_context_haskell.py::test_vibe_gives_haskells_whole_error[pv11-library]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "encode_conway_context_error"
+note = "38 rejected V1/V2 context-error cases: verdict, TxId and every byte but the BadTranslation payload agree; the payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) is held, so the whole ApplyTxError (and the N2C MsgRejectTx) cannot be written"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_v1v2_context_haskell.py::test_vibe_gives_haskells_whole_error[pv11-instance]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "encode_conway_context_error"
+note = "38 rejected V1/V2 context-error cases: verdict, TxId and every byte but the BadTranslation payload agree; the payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) is held, so the whole ApplyTxError (and the N2C MsgRejectTx) cannot be written"
+
+[[divergence]]
+test_id = "tests/conformance/differential/tx/test_v1v2_context_haskell.py::test_vibe_gives_haskells_whole_error[pv11-mempool]"
+finding = "PLU-1"
+owner_branch = "m7.8.10-local-txsubmission"
+raises = ["NotImplementedError"]
+match = "encode_conway_context_error"
+note = "38 rejected V1/V2 context-error cases: verdict, TxId and every byte but the BadTranslation payload agree; the payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) is held, so the whole ApplyTxError (and the N2C MsgRejectTx) cannot be written"
