@@ -32,6 +32,7 @@ flowchart LR
 
 - **A retry loop could not hit the window.** The first hand-over test held the `Future`'s lock at random moments and waited for the main thread to block entering it. The main thread spends almost all its time inside `Condition.wait`, so it blocked in the `finally` re-acquire instead (which releases on the way out) and the test never reached the leaking window. The test now pauses the waiting thread with a `sys.settrace` hook at the `call` of `__enter__` on the chosen lock, takes the lock, and lets it go on: it blocks in exactly that acquire every time.
 - **The base run hung in teardown.** On the code before the fix the test fixture's `FileHandler.close()` waited for the handler lock the dead thread owned, which is row 5 itself. The fixture now gives such a handler a fresh lock before closing it.
+- **Two import gates failed at integration.** The lane's targeted runs did not include them. `test_throw_safe_runtime.py` imports `legacy_cbor`, because row 21's lock lives there, so it joins the legacy importers ratchet next to `test_legacy_cbor_deep_encode.py`. The pre-import list names the legacy tx-submission module that the N2N inbound bundle imports lazily, and the M7.7.11b pending scan counts that name as a use; the run shell is now an allowed user, and M7.7.11b drops the name when it deletes the module.
 
 ## Verification
 
