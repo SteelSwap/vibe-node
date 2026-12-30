@@ -34,9 +34,11 @@ run offline:
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -45,6 +47,7 @@ from vibe.tools.conformance.blockdiff import ChainSelSink
 from vibe.tools.conformance.chainsel_diff import (
     Codec,
     ForkBlock,
+    HaskellStep,
     ReopenableChainSelSink,
     ScenarioOutcome,
     Step,
@@ -56,6 +59,7 @@ from vibe.tools.conformance.chainsel_diff import (
     reopen_vibe,
     run_vibe,
     steps_sha256,
+    vibe_event_names,
 )
 from vibe.tools.conformance.chainsel_library import ChainSelLibrarySink
 from vibe.tools.oracle.ledger import is_pinned
@@ -497,3 +501,94 @@ def test_vibe_chainsel_library_sink_needs_its_validators(
         if diff is not None:
             return
     pytest.fail(f"every {kind} scenario agrees without validation")
+
+
+# ---------------------------------------------------------------------------
+# The trace events and ``written`` (M7.0.11f: chainsel-17, -19, -21, -24..29)
+# ---------------------------------------------------------------------------
+
+
+def _first_step(
+    outcomes: list[ScenarioOutcome], pred: Callable[[HaskellStep], bool]
+) -> tuple[ScenarioOutcome, int]:
+    for o in outcomes:
+        for i, h in enumerate(o.steps):
+            if pred(h):
+                return o, i
+    raise AssertionError("no frozen step matches")
+
+
+def test_haskell_events_and_written_are_frozen_for_every_ignore_and_switch(
+    outcomes: list[ScenarioOutcome],
+) -> None:
+    """The events ``run_vibe`` compares reach every outcome ChainSel traces here but
+    ``IgnoreInvalidBlock`` (no frozen scenario re-sends a block after its VolatileDB GC),
+    and ``written`` is ``False`` exactly at ``IgnoreBlockOlderThanImmTip``.
+    """
+    names = {e.split(":")[0] for o in outcomes for h in o.steps for e in h.events}
+    assert names == {
+        "IgnoreBlockOlderThanImmTip",
+        "IgnoreBlockAlreadyInVolatileDB",
+        "TryAddToCurrentChain",
+        "TrySwitchToAFork",
+        "StoreButDontChange",
+        "AddedToCurrentChain",
+        "SwitchedToAFork",
+        "InvalidBlock",
+        "ValidCandidate",
+    }
+    for o in outcomes:
+        for h in o.steps:
+            assert h.written == ("IgnoreBlockOlderThanImmTip" not in h.events), o.scenario.sid
+
+
+@pytest.mark.parametrize(
+    "event", ["IgnoreBlockOlderThanImmTip", "IgnoreBlockAlreadyInVolatileDB", "SwitchedToAFork"]
+)
+def test_run_vibe_compares_the_events_and_written(
+    outcomes: list[ScenarioOutcome], fixture: tuple[dict[str, ForkBlock], dict], event: str
+) -> None:
+    """Control: the node's ChainDB agrees on a step whose events include ``event``, and
+    the same run differs once Haskell's recorded events or ``written`` are changed (the
+    tip alone cannot tell an ignored block from a re-processed one, chainsel-17/19).
+    """
+    blocks, _ = fixture
+    o, i = _first_step(outcomes, lambda h: event in h.events)
+
+    def run(step: HaskellStep) -> str | None:
+        steps = (*o.steps[:i], step, *o.steps[i + 1 :])
+        sink = ChainSelSink(config=CONFIG)
+        try:
+            return run_vibe(sink, dataclasses.replace(o, steps=steps), blocks)
+        finally:
+            sink.close()
+
+    h = o.steps[i]
+    assert run(h) is None
+    other = tuple("StoreButDontChange" if e == event else e for e in h.events)
+    assert "vibe events" in (run(dataclasses.replace(h, events=other)) or "")
+    assert "vibe written" in (run(dataclasses.replace(h, written=not h.written)) or "")
+
+
+def test_vibe_event_names_follow_the_oracles_filter() -> None:
+    """Queue, VolatileDB-write and selection-change events are not compared (the oracle's
+    ``eventJson`` drops them); an invalid block carries its error's first three constructors.
+    """
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.consensus.hardfork.combinator.ledger import HardForkLedgerErrorFromEra
+    from vibe.cardano.consensus.ledger.extended import ExtValidationErrorLedger
+    from vibe.cardano.storage.chain_db import chain_sel_types as t
+
+    err = ExtValidationErrorLedger(HardForkLedgerErrorFromEra(CardanoEra.CONWAY, ValueError()))
+    evs = [
+        t.AddedBlockToQueue(None, t.RisingEdge()),  # type: ignore[arg-type]
+        t.TryAddToCurrentChain(None),  # type: ignore[arg-type]
+        t.AddBlockValidation(t.InvalidBlock(err, None)),  # type: ignore[arg-type]
+        t.ChangingSelection(None),  # type: ignore[arg-type]
+        t.IgnoreInvalidBlock(None, err),  # type: ignore[arg-type]
+    ]
+    assert vibe_event_names(evs) == (
+        "TryAddToCurrentChain",
+        "InvalidBlock:ExtValidationErrorLedger>HardForkLedgerErrorFromEra>conway",
+        "IgnoreInvalidBlock:ExtValidationErrorLedger>HardForkLedgerErrorFromEra>conway",
+    )

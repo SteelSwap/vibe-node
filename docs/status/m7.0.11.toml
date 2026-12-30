@@ -60,3 +60,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/scripts/cha
 [[evidence]]
 label = "M7.0.11e (EVID-4): capture records naming the pinned devnet-init build for the db-synthesizer chain and the forks' environment (devnet-conway-chain/chain.meta.json, devnet-conway-forks/capture.meta.json)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/block/devnet-conway-chain/chain.meta.json"
+
+[[evidence]]
+label = "M7.0.11f: strict compare_verdicts (whole path and every failure spine to the leaf, every error's arguments) and the ChainSel trace events and written flag compared after every chain-selection step"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-tools/src/vibe/tools/conformance/blockdiff.py"
