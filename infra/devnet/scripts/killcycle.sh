@@ -316,6 +316,7 @@ if [ "$DRY_RUN" = 1 ]; then
                 echo "+ ${CK[*]}"
             fi
             echo "+ docker start <$SERVICE container>; poll probe_tip.py until past max(pre-cut tip, restored tip) or at a Haskell tip (<= ${RESTART_TIMEOUT_S}s); require LastShutdownUnclean in its log"
+            echo "+ docker logs --since <restart> <$SERVICE container> | the first OpenedDB line > $OUT/checks/cycle-$(printf '%03d' "$i").opened.log"
             continue
         fi
         echo "cycle $i sleep ${SLEEPS[$((i - 1))]}"
@@ -362,8 +363,13 @@ start_vibe() {  # (re)start vibe; LAST_START is the --since bound of its log.
     LAST_START="$(now_s)"
     docker start "$CID" >/dev/null
 }
-run_log() {  # vibe's adoption lines since its last start
-    docker logs --since "$LAST_START" "$CID" 2>&1 | grep -F 'TraceAddBlockEvent.' || true
+# The node's adoption lines since its last start: vibe's
+# TraceAddBlockEvent.* and, for the Haskell control, its ChainDB adoptions
+# (their newtip and newSuffixSelectView.blockNo number the tip it reopens
+# with; vibe.tools.oracle.chaos.haskell_block_numbers).
+ADOPTION_LINES='TraceAddBlockEvent\.|"ns":"ChainDB\.AddBlockEvent\.(AddedToCurrentChain|SwitchedToAFork)"'
+run_log() {
+    docker logs --since "$LAST_START" "$CID" 2>&1 | grep -E "$ADOPTION_LINES" || true
 }
 
 write_report() {  # report.json from cycles.jsonl and final.json; extra args: more --param
@@ -597,13 +603,20 @@ power_loss_cycle() {
     # TraceLastShutdownUnclean (Recovery.hs:82; ChainDB.LastShutdownUnclean in
     # its log), vibe's "TraceLastShutdownUnclean" (node/recovery.py).
     log_has "$LAST_START" 'LastShutdownUnclean' && unclean=1
+    # The chain a Haskell node reopened with: its first OpenedDB, traced once
+    # initialChainSelection has run (ChainDB/Impl.hs:192, 311). vibe's comes
+    # from the killcheck's open of the cut volume (restored_tip).
+    docker logs --since "$LAST_START" "$CID" 2>&1 \
+        | grep -F '"ns":"ChainDB.OpenEvent.OpenedDB"' >"$OUT/checks/cycle-$tag.opened.log" || true
 
     "${CH[@]}" cycle --cycle "$i" --sleep "$sleep_s" --cut-class "$class" --cut "$cut" \
         --kill-at "$kill_at" --exit-code "$exit_code" --running-at-cut "$running" \
         --tip-before "$tip_before" --resync-bar "$bar" \
         --lazyfs-log "$OUT/checks/cycle-$tag.lazyfs.log" \
         --check "$check_out" --check-rc "$rc" --unclean-traced "$unclean" \
-        --resync-s "$resync_s" --resync "$OUT/resync.json" >>"$OUT/cycles.jsonl"
+        --resync-s "$resync_s" --resync "$OUT/resync.json" \
+        --opened "$OUT/checks/cycle-$tag.opened.log" --adoptions "$OUT/adoptions.log" \
+        >>"$OUT/cycles.jsonl"
     cp "$OUT/resync.json" "$OUT/run-start.json"
     echo "killcycle: cycle $i/$CYCLES slept ${sleep_s}s, class $class, cut $cut, exit $exit_code, check rc $rc, unclean traced $unclean, resync ${resync_s}s"
 }

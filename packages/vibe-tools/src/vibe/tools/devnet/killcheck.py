@@ -351,6 +351,7 @@ def _check_copy(db: Path, config: Path, events: list) -> tuple[Adoptions, dict]:
     return adoptions, {
         "counts": counts,
         "missing": missing[:MAX_LISTED],
+        "missing_hashes": [m["hash"] for m in missing],
         "immutable_tip": {"slot": imm_tip_slot, "hash": imm_tip_hash.hex()}
         if imm_tip_hash is not None
         else None,
@@ -461,6 +462,7 @@ def check_power_loss(db: Path, events_file: Path, config: Path) -> dict:
                 counts = found.pop("counts")
                 lost = counts.pop("missing")
                 result["lost"] = found.pop("missing")  # the listed ones, with why
+                result["lost_hashes"] = found.pop("missing_hashes")  # all of them
                 result["counts"] = counts
                 result.update(found)
             except Exception as exc:  # noqa: BLE001 - the copy must open

@@ -372,6 +372,63 @@ def _stats(xs: list) -> dict | None:
     }
 
 
+#: Haskell's ChainDB trace lines (cardano-node 11.2.4's JSON, ``"ns"``) the
+#: power-loss lane keeps for the Haskell control: its adoptions, which carry
+#: each new tip as ``hash@slot`` and its block number
+#: (``newSuffixSelectView.blockNo``), and ``OpenedDB``, traced once
+#: ``initialChainSelection`` has chosen the chain the node reopened with
+#: (ChainDB/Impl.hs:192, 311).
+HASKELL_TIP_NS = (
+    "ChainDB.AddBlockEvent.AddedToCurrentChain",
+    "ChainDB.AddBlockEvent.SwitchedToAFork",
+)
+HASKELL_OPENED_NS = "ChainDB.OpenEvent.OpenedDB"
+
+
+def _haskell_lines(lines: Iterable[str], names: tuple[str, ...]) -> Iterable[dict]:
+    for raw in lines:
+        i = raw.find("{")
+        if i < 0:
+            continue
+        try:
+            d = json.loads(raw[i:])
+        except ValueError:
+            continue
+        if isinstance(d, dict) and d.get("ns") in names and isinstance(d.get("data"), dict):
+            yield d["data"]
+
+
+def haskell_block_numbers(lines: Iterable[str]) -> dict:
+    """``{hash: block number}`` of every tip the Haskell node's adoption lines
+    name (``newtip`` ``hash@slot``, ``newSuffixSelectView.blockNo``).
+    """
+    out: dict = {}
+    for d in _haskell_lines(lines, HASKELL_TIP_NS):
+        tip, view = d.get("newtip"), d.get("newSuffixSelectView") or {}
+        if isinstance(tip, str) and "@" in tip and isinstance(view.get("blockNo"), int):
+            out[tip.split("@", 1)[0]] = view["blockNo"]
+    return out
+
+
+def haskell_reopened_tip(opened: Iterable[str], adoptions: Iterable[str]) -> dict | None:
+    """The tip a Haskell node reopened with after a cut: the first
+    ``OpenedDB``'s ``tip`` (slot and hash), its block number looked up in the
+    node's own adoption lines (``None`` when no line names that block). ``None``
+    without an ``OpenedDB`` line; a genesis tip is block number -1.
+    """
+    for d in _haskell_lines(opened, (HASKELL_OPENED_NS,)):
+        tip = d.get("tip") or {}
+        if tip.get("kind") != "BlockPoint":
+            return {"slot": None, "hash": None, "block_no": -1}
+        h = tip.get("headerHash")
+        return {
+            "slot": tip.get("slot"),
+            "hash": h,
+            "block_no": haskell_block_numbers(adoptions).get(h),
+        }
+    return None
+
+
 def build_report(cycles: list, final: dict, params: dict) -> dict:
     """``report.json`` for a power-loss run. ``ok`` needs, in every cycle: the
     node running when its cut was due and not dying before the cut (``died``),
@@ -380,6 +437,16 @@ def build_report(cycles: list, final: dict, params: dict) -> dict:
     chosen), and a resync within the bound; and at the end, the node running
     and on the same tip as both Haskell nodes. Lost blocks are counted, not
     failed.
+
+    Two loss measures (VNODE-806). ``restored_behind_cut_blocks`` is
+    comparable across nodes: per cycle, how many blocks the chain the node
+    reopened with is behind its tip at the cut (``restored_behind_cut_by``;
+    vibe's reopened tip from the killcheck's open of the cut volume,
+    Haskell's from its own ``OpenedDB`` trace). ``lost_adopted_blocks`` is
+    vibe's only (the killcheck looks every traced adoption up in the cut
+    volume; ``None`` for a node it does not open), summed per cycle, so a
+    block lost once and never fetched again counts again in every later
+    cycle; ``lost_adopted_unique`` counts each lost hash once.
     """
     failures = []
     counts = {
@@ -393,7 +460,12 @@ def build_report(cycles: list, final: dict, params: dict) -> dict:
         "unclean_not_traced": 0,
         "cuts_dropping_data": 0,
         "lost_adopted_blocks": 0,
+        "restored_behind_cut_blocks": 0,
+        "restored_behind_cut_unknown": 0,
     }
+    lost_measured = False
+    lost_hashes: set = set()
+    behind: list = []
     by_kind = {k: 0 for k in CUT_KINDS}
     by_class: dict = {}
     resync, dropped = [], []
@@ -452,9 +524,21 @@ def build_report(cycles: list, final: dict, params: dict) -> dict:
         if isinstance(n, int):
             dropped.append(n)
             counts["cuts_dropping_data"] += n > 0
-        lost = ((c.get("check") or {}).get("details") or {}).get("lost_adopted")
+        details = (c.get("check") or {}).get("details") or {}
+        lost = details.get("lost_adopted")
         if isinstance(lost, int):
+            lost_measured = True
             counts["lost_adopted_blocks"] += lost
+            lost_hashes.update(details.get("lost_hashes") or ())
+        b = c.get("restored_behind_cut_by")
+        if isinstance(b, int):
+            behind.append(b)
+            counts["restored_behind_cut_blocks"] += b
+        else:
+            counts["restored_behind_cut_unknown"] += 1
+    if not lost_measured:
+        counts["lost_adopted_blocks"] = None
+    counts["lost_adopted_unique"] = len(lost_hashes) if lost_measured else None
     if final.get("running_at_end") is not True:
         failures.append(
             {"cycle": None, "reason": "the node was not running at the final comparison"}
@@ -487,6 +571,7 @@ def build_report(cycles: list, final: dict, params: dict) -> dict:
         "cuts": {"by_kind": by_kind, "by_class": by_class},
         "failures": failures,
         "restart_to_resync_s": _stats(resync),
+        "restored_behind_cut_by": _stats(behind),
         "unsynced_bytes_dropped": _stats(dropped),
         "final_tips": final,
         "loadavg_at_report": _loadavg(),
@@ -552,6 +637,13 @@ def _cmd_cycle(a: argparse.Namespace) -> int:
         check = {"verdict": "error", "rc": a.check_rc, "output": check}
     resync = _read_json(a.resync) or {}
     tip_before = json.loads(a.tip_before) if a.tip_before else None
+    details = {k: v for k, v in check.items() if k != "verdict"}
+    # The chain the node reopened with: vibe's from the killcheck's open of
+    # the cut volume, Haskell's from its own OpenedDB trace (VNODE-806).
+    reopened = haskell_reopened_tip(_read_lines(a.opened), _read_lines(a.adoptions))
+    restored = reopened if reopened is not None else details.get("restored_tip")
+    before_no = (tip_before or {}).get("block_no") if isinstance(tip_before, dict) else None
+    after_no = (restored or {}).get("block_no") if isinstance(restored, dict) else None
     line = {
         "cycle": a.cycle,
         "sleep_s": a.sleep,
@@ -566,8 +658,12 @@ def _cmd_cycle(a: argparse.Namespace) -> int:
         "check": {
             "verdict": check.get("verdict"),
             "rc": a.check_rc,
-            "details": {k: v for k, v in check.items() if k != "verdict"},
+            "details": details,
         },
+        "reopened_tip": reopened,
+        "restored_behind_cut_by": before_no - after_no
+        if isinstance(before_no, int) and isinstance(after_no, int)
+        else None,
         "unclean_traced": bool(a.unclean_traced),
         "restart_to_resync_s": a.resync_s if a.resync_s is not None and a.resync_s >= 0 else None,
         "tip_after_resync": resync.get("vibe_tip"),
@@ -643,6 +739,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     s.add_argument("--unclean-traced", type=int, default=0)
     s.add_argument("--resync-s", type=float, default=None, help="negative: timed out")
     s.add_argument("--resync", help="the last resynced output (JSON file)")
+    s.add_argument(
+        "--opened", help="a Haskell node's first OpenedDB line after the restart (file)"
+    )
+    s.add_argument("--adoptions", help="the node's adoption lines so far (file)")
     s.set_defaults(fn=_cmd_cycle)
 
     s = sub.add_parser("report", help="write report.json; exit 1 unless the run passed")

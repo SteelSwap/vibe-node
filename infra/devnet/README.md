@@ -1779,6 +1779,20 @@ How it works, where it differs from the kill cycles:
   For vibe it runs inside `killcheck --mode power-loss`, which also opens a
   copy with the node's storage code (an exception fails) and counts adopted
   blocks the copy no longer holds as `lost_adopted`, which does not fail.
+- **Lost blocks, for both nodes** (VNODE-806). Each cycle records
+  `restored_behind_cut_by`: how many blocks the chain the node reopened with
+  is behind its tip at the cut. vibe's reopened tip is the killcheck's
+  `restored_tip`. Haskell's is its own `ChainDB.OpenEvent.OpenedDB` line,
+  traced once `initialChainSelection` has run (ChainDB/Impl.hs:192, 311;
+  `checks/cycle-NNN.opened.log`), numbered from its
+  `AddedToCurrentChain`/`SwitchedToAFork` lines, which `adoptions.log` now
+  keeps for Haskell too. The report sums it as
+  `counts.restored_behind_cut_blocks` (cycles without a number:
+  `restored_behind_cut_unknown`) and gives its spread in
+  `restored_behind_cut_by`. `lost_adopted_blocks` stays vibe's only (null
+  for the Haskell control, which no killcheck opens): summed per cycle, it
+  counts a block lost once and never fetched again in every later cycle, so
+  `lost_adopted_unique` counts each lost hash once.
 - **The restart.** It must trace `LastShutdownUnclean` (Haskell:
   `ChainDB.LastShutdownUnclean`; vibe: `TraceLastShutdownUnclean` in
   `node/recovery.py`), then resync past the higher of the pre-cut tip (the
