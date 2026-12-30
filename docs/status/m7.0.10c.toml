@@ -20,3 +20,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/ledger-oracle/gen-
 [[evidence]]
 label = "re-check on the pinned e7 image, 2026-12-26: genheader_vectors --check, 104 batches byte-identical, 7,000 samples re-validated identically"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-tools/src/vibe/tools/oracle/genheader_vectors.py"
+
+[[evidence]]
+label = "M7.0.10f (EVID-4): the gen-header parser fixtures' record names the pinned m7.0.10c build (shared gen-header layers, four outputs re-run byte for byte)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/consensus/fixtures/gen-header/meta.json"

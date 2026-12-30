@@ -2,8 +2,9 @@
  "meta": {
   "producer": "vibe.tools.oracle.genesis_oracle",
   "cardano_node": "11.2.4 (git rev 206291115de9cc2c6661827e60748468062f421b)",
-  "image": "vibe-node/ledger-oracle-toolchain:11.2.4",
-  "image_id": "sha256:e9fb4d2f1bc733717107c4bf7f8c9320f9e2fd6b0e39def8451f56db0482594a"
+  "image": "vibe-node/ledger-oracle-deps:11.2.4-m7010",
+  "image_id": "sha256:3989755b0321da8c9115f2f9ec4d9fa3be1d61b1fe63786b504c568bf392a15a",
+  "note": "re-frozen 2026-12-29 (M7.3.7c, EVID-4): the first freeze named the local toolchain build sha256:e9fb4d2f..., which nothing pins. The same producer (genesis_oracle read-natural --ghc-image) on the pinned deps stage above, which is built on the toolchain stage and reports the same ghc and base (the fields below); run with the pinned deps stage above (README_PINS, the ledger oracle README's Mempool traces pin), every case came back byte for byte and only image and image_id changed; it ran on an arm64 Docker daemon outside the devnet hosts, because that pinned deps image is an arm64 build"
  },
  "ghc": "9.6.7",
  "base": "4.18.3.0",
