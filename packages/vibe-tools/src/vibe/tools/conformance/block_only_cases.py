@@ -350,7 +350,7 @@ def pin(ix: int) -> In:
 
 
 @dataclass(frozen=True, slots=True)
-class Tx:
+class BuiltTx:
     """A built transaction: its bytes, its id and its outputs as :class:`In` (by index)."""
 
     cbor: bytes
@@ -386,7 +386,7 @@ class Spec:
     change: bool = True
 
 
-def build(s: Spec, ctx: g.Ctx | None = None) -> Tx:
+def build(s: Spec, ctx: g.Ctx | None = None) -> BuiltTx:
     """Balance, fee and sign ``s`` with :func:`~vibe.tools.conformance.tx_corpus_gen.finish`."""
     import random
 
@@ -451,7 +451,7 @@ def build(s: Spec, ctx: g.Ctx | None = None) -> Tx:
         owner, script = s.coll_return
         back = sum(c.coin for c in s.collateral) - COLLATERAL_TOTAL
         coll_return = In(txid, len(outs), back, owner, 0 if script is None else len(script))
-    return Tx(cbor, txid, tuple(outs), coll_return)
+    return BuiltTx(cbor, txid, tuple(outs), coll_return)
 
 
 def plutus_spend(
@@ -486,18 +486,18 @@ class Case:
     name: str
     gap: str
     what: str
-    txs: tuple[Tx, ...]
+    txs: tuple[BuiltTx, ...]
     valid: tuple[bool, ...]
 
 
-def _refs_block(extra: int) -> list[Tx]:
+def _refs_block(extra: int) -> list[BuiltTx]:
     """Five transactions referencing ``REF_A`` and a sixth referencing output ``extra``."""
     txs = [build(payment(k, refs=[30])) for k in range(5)]
     txs.append(build(payment(5, refs=[extra])))
     return txs
 
 
-def _created(script_owner: str = "bk13") -> Tx:
+def _created(script_owner: str = "bk13") -> BuiltTx:
     """A valid transaction creating an output that carries a ``REF_C``-byte reference script."""
     return build(
         Spec(ins=[pin(12)], outs=[(script_owner, 100_000_000, g.ns_exact(REF_C, script_owner))])
@@ -697,12 +697,12 @@ def case_input_set_empty() -> Case:
         "G13 tx-utxo-05",
         "no spend inputs; w1 withdraws its 5,000,000 reward balance, pays 4,000,000 to bk0 "
         "and 1,000,000 in fee",
-        (Tx(cbor, txid, (In(txid, 0, 4_000_000, "bk0"),)),),
+        (BuiltTx(cbor, txid, (In(txid, 0, 4_000_000, "bk0"),)),),
         (True,),
     )
 
 
-def _invalid_with_return() -> Tx:
+def _invalid_with_return() -> BuiltTx:
     t = build(plutus_spend(PLUTUS_V3_FAIL, 20, 1, is_valid=False, coll_return=True))
     assert t.coll_return is not None
     return t
