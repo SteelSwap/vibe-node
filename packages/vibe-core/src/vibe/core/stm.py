@@ -37,7 +37,7 @@ from __future__ import annotations
 import sys
 import threading
 from collections.abc import Callable
-from typing import Any, TypeVar
+from typing import Any, Protocol, TypeVar
 
 __all__ = [
     "TVar",
@@ -54,6 +54,8 @@ __all__ = [
     "take_tmvar",
     "with_tmvar",
     "with_tmvar_and",
+    "RetryObserver",
+    "set_retry_observer",
 ]
 
 T = TypeVar("T")
@@ -220,8 +222,12 @@ def atomically(fn: Callable[[Transaction], T], max_retries: int = 1000) -> T:
                 # here, with nothing committed (m7.8.7c).
                 interrupted = _masked_interrupt_pending()
                 if not interrupted:
-                    # Wait for any TVar change notification
-                    _retry_cond.wait(timeout=1.0)
+                    observer = _retry_observer
+                    if observer is None:
+                        # Wait for any TVar change notification
+                        _retry_cond.wait(timeout=1.0)
+                    else:
+                        _observed_wait(observer)
             if interrupted:
                 _raise_masked_interrupt()
             continue
@@ -232,12 +238,69 @@ def atomically(fn: Callable[[Transaction], T], max_retries: int = 1000) -> T:
                 tx._commit()
                 # Notify any retrying transactions that TVars changed
                 if tx._writes:
+                    observer = _retry_observer
+                    if observer is not None:
+                        observer.waking_all()
                     _retry_cond.notify_all()
                 return result
             # Validation failed — retry
             continue
 
     raise RuntimeError(f"STM transaction failed after {max_retries} retries")
+
+
+class RetryObserver(Protocol):
+    """Watches the threads blocked in ``retry``: the hook a simulated clock needs.
+
+    io-sim knows when every thread is blocked, because it schedules them, and
+    only then moves its clock (``IOSim``'s role in the consensus tests;
+    ``vibe.core.sim_clock``). With OS threads the simulated clock has to be
+    told. Every method is called with the commit lock held, so a thread's
+    "blocked" and a commit's "wake everyone" are ordered: a commit that could
+    change what a blocked transaction read is seen after the thread said it
+    blocks, or the thread re-validates and does not block.
+
+    No observer is installed by default, and then :func:`atomically` runs
+    exactly as it does without this hook.
+    """
+
+    def retry_blocked(self) -> None:
+        """The calling thread is about to wait in ``retry`` (its read set is still valid)."""
+        ...
+
+    def retry_woken(self) -> None:
+        """The calling thread's wait in ``retry`` ended (woken, or the 1 s re-check). May raise."""
+        ...
+
+    def waking_all(self) -> None:
+        """A commit with writes, or :func:`wake_retrying`, is about to wake every waiter."""
+        ...
+
+
+_retry_observer: RetryObserver | None = None
+
+
+def set_retry_observer(observer: RetryObserver | None) -> RetryObserver | None:
+    """Install ``observer`` (``None`` removes it); return the one it replaces.
+
+    Used by ``vibe.core.sim_clock.SimClock`` only; production code installs
+    none. Installed under the commit lock, so no transaction sees half of a
+    change.
+    """
+    global _retry_observer
+    with _retry_cond:
+        previous = _retry_observer
+        _retry_observer = observer
+    return previous
+
+
+def _observed_wait(observer: RetryObserver) -> None:
+    """``_retry_cond.wait(timeout=1.0)``, told to ``observer``. Called with the commit lock held."""
+    observer.retry_blocked()
+    try:
+        _retry_cond.wait(timeout=1.0)
+    finally:
+        observer.retry_woken()
 
 
 def _masked_interrupt_pending() -> bool:
@@ -266,6 +329,9 @@ def wake_retrying() -> None:
     TVars did not change just block again.
     """
     with _retry_cond:
+        observer = _retry_observer
+        if observer is not None:
+            observer.waking_all()
         _retry_cond.notify_all()
 
 
