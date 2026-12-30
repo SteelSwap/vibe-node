@@ -19,3 +19,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "Shelley diffusion pipelining: the five branches and the subsequence-consistency property"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/consensus/test_shelley_diffusion_pipelining.py"
+
+[[evidence]]
+label = "Restart against Haskell's frozen reopen answers: the node's ChainDB closed and reopened after each of the 380 chain-selection scenarios gives Haskell's post-restart tip, current chain and invalid set, the 73 where initialChainSelection picks the other equal-length tip included (6.6d)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/chainsel/test_chainsel_differential.py"
