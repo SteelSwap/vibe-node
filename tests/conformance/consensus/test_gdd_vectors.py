@@ -111,9 +111,11 @@ def test_gdd_pure_matches_haskell() -> None:
     for i, case in enumerate(cases):
         candidates = [(c["peer"], _frag(c["fragment"])) for c in case["candidates"]]
         by_peer = dict(candidates)
+        # ``densityDisconnect`` reads only the latest slot and the idling flag;
+        # a state whose peer has no candidate keeps an empty one.
         states = {
             p: ChainSyncState(
-                cs_candidate=by_peer[p],
+                cs_candidate=by_peer.get(p, AnchoredFragment.empty(ANCHOR_GENESIS)),
                 cs_idling=bool(st["idling"]),
                 cs_latest_slot=None if st["latest_slot"] is None else _slot(st["latest_slot"]),
             )
