@@ -20,3 +20,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differ
 [[evidence]]
 label = "Script integrity hash equals the on-chain one on 908 preview transactions (tests/conformance/differential/tx/test_integrity_preview.py)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_integrity_preview.py"
+
+[[evidence]]
+label = "Whole ApplyTxErr of the 34 min-fee cases, the Conway golden tx's 61 failures included, byte-equal through the mempool and the library (tests/conformance/differential/tx/test_min_fee_full_error.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_min_fee_full_error.py"

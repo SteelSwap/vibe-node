@@ -31,7 +31,6 @@ and applies each case to its own state after the case's parent. Agreement is:
 from __future__ import annotations
 
 import dataclasses
-import enum
 import functools
 import hashlib
 import json
@@ -47,7 +46,9 @@ from vibe.tools.conformance.blockdiff import (
     LibraryExtLedgerSink,
     _block_transition_error,
     compare_verdicts,
+    haskell_atoms,
     haskell_failures,
+    vibe_atoms,
 )
 
 pytestmark = pytest.mark.conformance
@@ -100,7 +101,6 @@ def test_the_ex_units_cases_sit_at_and_past_the_limit() -> None:
 
 
 def _with_raw(b: Any, raw: bytes) -> Any:
-    import dataclasses
 
     return dataclasses.replace(b, raw=raw)
 
@@ -340,57 +340,6 @@ def test_vibe_minimum_fee_on_the_block_path_is_haskells(case_id: str) -> None:
     assert n >= 1
 
 
-_ATOM = re.compile(
-    r'"([0-9a-f]{8,})"'
-    r'|(?<![0-9A-Za-z_."])(-?\d+)(?![0-9A-Za-z_."])'
-    r"|\b(Conway(?:Spending|Minting|Certifying|Rewarding|Voting|Proposing))\b"
-)
-_PURPOSES = (
-    "ConwaySpending",
-    "ConwayMinting",
-    "ConwayCertifying",
-    "ConwayRewarding",
-    "ConwayVoting",
-    "ConwayProposing",
-)
-
-
-def _haskell_atoms(text: str) -> list[Any]:
-    """The hashes (quoted hex), numbers and redeemer purposes of a failure's ``Show`` text, in order."""
-    return [
-        m.group(1) or (int(m.group(2)) if m.group(2) is not None else m.group(3))
-        for m in _ATOM.finditer(text)
-    ]
-
-
-def _vibe_atoms(o: Any) -> list[Any]:
-    """The same atoms of a vibe failure, in field order; sets and maps in Haskell's ``Ord``
-    order (``fromList`` prints them sorted), redeemer purposes by their ``Show`` name.
-    """
-    if o is None or isinstance(o, (bool, str, enum.Enum)):
-        return []
-    if isinstance(o, int):
-        return [int(o)]
-    if isinstance(o, (bytes, bytearray, memoryview)):
-        return [bytes(o).hex()]
-    name = type(o).__name__
-    if name == "TransactionInput":
-        return _vibe_atoms(o.transaction_id) + _vibe_atoms(o.index)
-    if name == "StakeCredential":
-        return _vibe_atoms(o.credential)
-    if name in ("ExtraRedeemers", "MissingRedeemers"):
-        return [a for tag, ix in o.purposes for a in [_PURPOSES[tag], *_vibe_atoms(ix)]]
-    if dataclasses.is_dataclass(o):
-        return [a for f in dataclasses.fields(o) for a in _vibe_atoms(getattr(o, f.name))]
-    if isinstance(o, dict):
-        return [a for k in sorted(o, key=_vibe_atoms) for a in _vibe_atoms(k) + _vibe_atoms(o[k])]
-    if isinstance(o, (set, frozenset)):
-        return [a for x in sorted(o, key=_vibe_atoms) for a in _vibe_atoms(x)]
-    if isinstance(o, (list, tuple)):
-        return [a for x in o for a in _vibe_atoms(x)]
-    raise TypeError(f"no atoms for {name}")
-
-
 @pytest.mark.parametrize("case_id", [c.case_id for c in CASES])
 def test_vibe_failure_payloads_are_haskells(case_id: str) -> None:
     """Every failure's payload, LEDGERS's nested ones included: the hashes and numbers of
@@ -403,7 +352,7 @@ def test_vibe_failure_payloads_are_haskells(case_id: str) -> None:
     assert len(bte.failures) == len(tops)
     atoms = 0
     for f, t in zip(bte.failures, tops, strict=True):
-        want = _haskell_atoms(t)
-        assert _vibe_atoms(f) == want, t
+        want = haskell_atoms(t)
+        assert vibe_atoms(f) == want, t
         atoms += len(want)
     assert atoms > 0
