@@ -9,33 +9,32 @@ are this repository's generators' and that every answer has the documented
 form. The Genesis library lanes (GSM, LoP, GDD, CSJ, Genesis block fetch,
 config) replay the same files against their code.
 
-Until the image is built and pinned on the devnet host, no vector file
-exists and each test skips as pending evidence (``require_frozen``); the
-freezing PR replaces those calls with direct reads.
+The files are frozen from the pinned image (``genesis_traces.PINNED_IMAGES``)
+and read directly: a missing file fails, it does not skip.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from vibe.tools.conformance.divergences import require_frozen
 from vibe.tools.oracle import genesis_traces as G
 
 pytestmark = pytest.mark.conformance
 
-REASON = "VNODE-801: M7.0.16 genesis-traces vectors are not frozen yet (image not built)"
-
 STDIN_FAMILIES = [f for f in G.FAMILIES if f.inputs is not None]
 DRAWN_FAMILIES = [f for f in G.FAMILIES if f.inputs is None]
 
-#: The keys each family's Haskell answer carries (README.md, "Fields per family").
+#: The exact keys each family's Haskell answer (stdin families) or record
+#: (drawn families) carries (README.md, "Fields per family"): a key the
+#: exporter writes that is not listed here fails, so no field goes unread.
 ANSWER_KEYS: dict[str, set[str]] = {
-    "config": {"id"},
+    "config": {"id", "consensus_mode", "flags", "genesis_config"},
     "leaky-bucket-run": {
         "id",
         "config",
@@ -58,6 +57,9 @@ ANSWER_KEYS: dict[str, set[str]] = {
     },
     "gsm-run": {
         "id",
+        "upstream_peer_bound",
+        "initial_judgement",
+        "haa_satisfied",
         "initial_model",
         "steps",
         "precondition_failed_at",
@@ -68,6 +70,9 @@ ANSWER_KEYS: dict[str, set[str]] = {
     },
     "gsm-gen": {
         "id",
+        "upstream_peer_bound",
+        "initial_judgement",
+        "haa_satisfied",
         "initial_model",
         "steps",
         "precondition_failed_at",
@@ -98,19 +103,28 @@ ANSWER_KEYS: dict[str, set[str]] = {
     },
     "fetch-genesis": {"id", "decisions", "peers_order_written", "demoted_dynamos", "trace"},
 }
-
-
-def _read(path: Path) -> bytes:
-    require_frozen(path, REASON)
-    return path.read_bytes()  # pragma: no cover - reached once the vectors are frozen
+#: ``config``'s answer when the parser rejects the file.
+CONFIG_ERROR_KEYS = {"id", "error"}
+#: The inputs the GSM exporter echoes in its answer (Gsm.hs writes
+#: ``haa_satisfied`` in ``allPeerSets`` order, so it is compared as sets).
+GSM_ECHOED = ("upstream_peer_bound", "initial_judgement", "haa_satisfied")
 
 
 def _meta(path: Path) -> dict[str, Any]:
-    return json.loads(_read(path))
+    return json.loads(path.read_bytes())
 
 
-def _check_meta(meta: dict[str, Any], files: dict[str, bytes]) -> None:
+def _check_meta(
+    meta: dict[str, Any],
+    files: dict[str, bytes],
+    command: list[str],
+    function: str,
+    rule: str,
+) -> None:
     assert G.is_pinned(meta["exporter"]["image_id"]), meta["exporter"]["image_id"]
+    assert meta["exporter"]["command"] == command
+    assert meta["haskell"]["function"] == function
+    assert meta["generation"]["rule"] == rule
     assert meta["haskell"]["sources"] == G.haskell_sources()
     assert meta["haskell"]["cardano_node_sources"] == G.CARDANO_NODE_SOURCES
     assert meta["files"] == {n: hashlib.sha256(d).hexdigest() for n, d in sorted(files.items())}
@@ -118,18 +132,33 @@ def _check_meta(meta: dict[str, Any], files: dict[str, bytes]) -> None:
 
 @pytest.mark.parametrize("fam", STDIN_FAMILIES, ids=lambda f: f.name)
 def test_stdin_family_inputs_are_ours_and_answers_documented(fam: G.Family) -> None:
-    data = _read(fam.path)
-    _check_meta(_meta(fam.meta_path), {fam.path.name: data})
+    data = fam.path.read_bytes()
+    _check_meta(
+        _meta(fam.meta_path), {fam.path.name: data}, list(fam.command), fam.function, fam.rule
+    )
     rows = G.load(data)
     assert fam.inputs is not None
     assert [r["case"] for r in rows] == fam.inputs()
     for r in rows:
+        assert set(r) == {"case", "haskell"}, r.keys()
         assert r["haskell"]["id"] == r["case"]["id"]
         if fam.name == "config" and "error" in r["haskell"]:
+            assert set(r["haskell"]) == CONFIG_ERROR_KEYS, (r["case"]["id"], r["haskell"].keys())
             continue
-        missing = ANSWER_KEYS[fam.name] - set(r["haskell"])
-        assert not missing, (fam.name, r["case"]["id"], missing)
+        assert set(r["haskell"]) == ANSWER_KEYS[fam.name], (
+            fam.name,
+            r["case"]["id"],
+            r["haskell"].keys(),
+        )
         if fam.name == "gsm-run":
+            for key in GSM_ECHOED[:2]:
+                assert r["haskell"][key] == r["case"][key], (r["case"]["id"], key)
+            assert sorted(map(sorted, r["haskell"]["haa_satisfied"])) == sorted(
+                map(sorted, r["case"]["haa_satisfied"])
+            ), r["case"]["id"]
+            assert [s["action"] for s in r["haskell"]["steps"]] == r["case"]["actions"], r["case"][
+                "id"
+            ]
             # gsm_cases() are written to satisfy the GSM test's preconditions
             # (GSM.hs:613-643); a run the exporter cut short is a bad input.
             assert r["haskell"]["precondition_failed_at"] is None, r["case"]["id"]
@@ -137,23 +166,74 @@ def test_stdin_family_inputs_are_ours_and_answers_documented(fam: G.Family) -> N
 
 @pytest.mark.parametrize("fam", DRAWN_FAMILIES, ids=lambda f: f.name)
 def test_drawn_family_records_are_documented(fam: G.Family) -> None:
-    data = _read(fam.path)
-    _check_meta(_meta(fam.meta_path), {fam.path.name: data})
+    data = fam.path.read_bytes()
+    _check_meta(
+        _meta(fam.meta_path), {fam.path.name: data}, list(fam.command), fam.function, fam.rule
+    )
     rows = G.load(data)
     count = int(fam.command[-2])
     assert [r["id"] for r in rows] == list(range(count))
     for r in rows:
-        missing = ANSWER_KEYS[fam.name] - set(r)
-        assert not missing, (fam.name, r["id"], missing)
+        assert set(r) == ANSWER_KEYS[fam.name], (fam.name, r["id"], r.keys())
+
+
+#: The ``events`` a peer-sim record can hold. Only the node's connection
+#: threads trace into the ``StateView``'s ``svTrace`` (PeerSimulator/Run.hs at
+#: the pin, :530-536); the GDD watcher, the BlockFetch logic (``lrTracer``,
+#: :484-505) and the scheduler (``tracer0``, :646-669) do not, so their
+#: ``GDDDisconnected``, ``RotatedDynamo`` and ``NewTick`` summaries never
+#: appear in the frozen records.
+EVENTS = {"Csj", "ChainSyncClientTermination", "BlockFetchClientTermination"}
+#: The keys of each event kind (the exporter's ``summary``, PeerSim.hs).
+EVENT_KEYS = {
+    "Csj": {"event", "peer", "csj"},
+    "ChainSyncClientTermination": {"event", "peer", "reason"},
+    "BlockFetchClientTermination": {"event", "peer", "reason"},
+}
+#: The termination reasons, Haskell's constructors (the exporter's ``csTermJ``
+#: and ``bfTermJ``).
+TERMINATION_REASONS = {
+    "ChainSyncClientTermination": {
+        "TraceExceededSizeLimitCS",
+        "TraceExceededTimeLimitCS",
+        "TraceTerminatedByGDDGovernor",
+        "TraceTerminatedByLoP",
+    },
+    "BlockFetchClientTermination": {"TraceExceededSizeLimitBF", "TraceExceededTimeLimitBF"},
+}
+#: Every key of a peer-sim record that was run (README.md, "peer-sim").
+RECORD_KEYS = {
+    "key",
+    "name",
+    "case",
+    "seed",
+    "size",
+    "discarded",
+    "genesis_test",
+    "selected_chain",
+    "tip_block",
+    "peer_results",
+    "only_expected_exceptions",
+    "verdict",
+    "property_holds",
+    "events",
+    "trace_sha256",
+}
 
 
 def test_peer_sim_records_cover_every_key() -> None:
-    keys_data = _read(G.PEER_SIM.keys_path)
+    keys_data = G.PEER_SIM.keys_path.read_bytes()
     keys = G.load(keys_data)
     files = {G.PEER_SIM.keys_path.name: keys_data}
     for k in keys:
         files[G.PEER_SIM.key_path(k["key"]).name] = G.PEER_SIM.key_path(k["key"]).read_bytes()
-    _check_meta(_meta(G.PEER_SIM.meta_path), files)
+    _check_meta(
+        _meta(G.PEER_SIM.meta_path),
+        files,
+        G.PEER_SIM.command,
+        G.PEER_SIM.function,
+        G.PEER_SIM.rule,
+    )
     tags = {
         "EmptyBucket",
         "DensityTooLow",
@@ -161,19 +241,43 @@ def test_peer_sim_records_cover_every_key() -> None:
         "ExceededTimeLimit",
         "AsyncCancelled",
     }
+    assert [k["key"] for k in keys] == list(range(len(keys)))
+    assert all(set(k) == {"key", "name", "test_count", "max_size"} for k in keys), keys
+    n = G.PEER_SIM.count
     for k in keys:
         rows = G.load(files[G.PEER_SIM.key_path(k["key"]).name])
-        assert [r["case"] for r in rows] == list(range(G.PEER_SIM.count))
+        assert [r["case"] for r in rows] == list(range(n))
         for r in rows:
+            assert (r["key"], r["name"]) == (k["key"], k["name"]), r["case"]
             assert r["seed"] == G.PEER_SIM.seed_for(k["key"]) + r["case"]
+            # The generation rule (peer-sim.meta.json): size (i * max_size) // (count - 1).
+            assert r["size"] == (r["case"] * k["max_size"]) // (n - 1), (k["name"], r["case"])
             if r["discarded"]:
                 # The scenario's generator discarded the draw (QuickCheck's
                 # discard): there is no run to record.
                 assert set(r) == {"key", "name", "case", "seed", "size", "discarded"}, r
                 continue
+            assert set(r) == RECORD_KEYS, (k["name"], r["case"], r.keys())
+            assert re.fullmatch(r"[0-9a-f]{64}", r["trace_sha256"]), r["trace_sha256"]
             for pr in r["peer_results"]:
-                if pr["exception"] is not None:
-                    assert pr["exception"]["constructor"] in tags | {"unexpected"}
+                assert set(pr) == {"peer", "exception"}, pr
+                assert pr["exception"] is None or set(pr["exception"]) == {
+                    "constructor",
+                    "show",
+                }, pr
+            ctors = [
+                pr["exception"]["constructor"]
+                for pr in r["peer_results"]
+                if pr["exception"] is not None
+            ]
+            assert set(ctors) <= tags | {"unexpected"}, ctors
+            # hasOnlyExpectedExceptions (Setup.hs:282-300), as the exporter writes it.
+            assert r["only_expected_exceptions"] == ("unexpected" not in ctors)
+            for e in r["events"]:
+                assert e["event"] in EVENTS, e
+                assert set(e) == EVENT_KEYS[e["event"]], e
+                if e["event"] in TERMINATION_REASONS:
+                    assert e["reason"] in TERMINATION_REASONS[e["event"]], e
             # Haskell's own verdict: the upstream property holds on every frozen
             # case, or discards it (==>), which QuickCheck does not count as a failure.
             assert r["verdict"] in ("holds", "discarded"), (k["name"], r["case"], r["verdict"])
