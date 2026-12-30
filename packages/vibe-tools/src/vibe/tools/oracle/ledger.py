@@ -60,6 +60,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import shutil
 import subprocess
 import threading
@@ -83,6 +84,7 @@ __all__ = [
     "IMAGE_ENV",
     "LOE_SESSION_BASE_DEPS_IMAGE_ID",
     "LOE_SESSION_PIN_ARCHES",
+    "host_arch",
     "PINNED_IMAGES",
     "ApplyTxAnswer",
     "EncodeAnswer",
@@ -222,7 +224,20 @@ LOE_SESSION_PIN_ARCHES: tuple[str, ...] = ("amd64",)
 
 There is no arm64 e8 pin: an arm64 machine's pinned image (e7 at most) lacks
 ``chaindb_set_loe``, ``chaindb_trigger_reprocess`` and ``chaindb_restart``, and
-the oracle test that needs them skips, naming this."""
+the oracle test that needs them skips, naming this. On an architecture listed
+here a missing op is a failure instead (a stale image tag must not hide the
+comparison)."""
+
+
+def host_arch() -> str:
+    """This machine's architecture in Docker's spelling (``amd64``, ``arm64``).
+
+    The oracle images run natively (README: never emulated), so this is the
+    architecture of the image the client starts.
+    """
+    m = platform.machine().lower()
+    return {"x86_64": "amd64", "aarch64": "arm64"}.get(m, m)
+
 
 LOE_SESSION_BASE_DEPS_IMAGE_ID = (
     "sha256:414a83719408ee94749e869bd8e2edb9ffd9ca98a10aca147c995b9e52423592"

@@ -14,7 +14,8 @@ scenarios (``loe-scenarios.jsonl``, M7.0.16c) with
 ``vibe.tools.oracle.chaindb_loe_vectors.compute``. Their ops
 (``chaindb_set_loe``, ``chaindb_trigger_reprocess``, ``chaindb_restart``) are
 first in e8, which is pinned for amd64 only: on an arm64 machine, whose pinned
-image lacks them, it skips and says so.
+image lacks them, it skips and says so; on amd64 an image without them fails
+the test (a stale tag must not hide the comparison), unless no image is built.
 """
 
 from __future__ import annotations
@@ -88,8 +89,13 @@ def test_frozen_loe_outcomes_match_the_oracle() -> None:
             ops = o.version().get("ops", [])
     except ledger.LedgerOracleError as e:
         pytest.skip(str(e))
-    if not all(op in ops for op in chaindb_loe_vectors.LOE_OPS):  # type: ignore[operator]
-        pytest.skip(f"{ledger.DEFAULT_IMAGE}: {chaindb_loe_vectors.NO_LOE_OPS}")
+    if not chaindb_loe_vectors.has_loe_ops({"ops": ops}):
+        if ledger.host_arch() not in ledger.LOE_SESSION_PIN_ARCHES:
+            pytest.skip(f"{ledger.DEFAULT_IMAGE}: {chaindb_loe_vectors.NO_LOE_OPS}")
+        pytest.fail(
+            f"{ledger.DEFAULT_IMAGE} lacks the LoE session ops on {ledger.host_arch()}, "
+            "which has an e8 pin: set VIBE_LEDGER_ORACLE_IMAGE to the pinned e8 image"
+        )
     run = chaindb_loe_vectors.compute()
     assert not run.crashes, run.crashes
     assert ledger.is_pinned(run.image_id)

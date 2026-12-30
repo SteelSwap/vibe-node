@@ -342,3 +342,41 @@ def test_the_recorder_writes_where_the_consumer_reads() -> None:
     )
     assert "vectors/chaindb/loe-scenarios.jsonl" in consumer.read_text()
     assert rec.LOE_SCENARIOS == chaindb_vectors.VECTORS / "loe-scenarios.jsonl"
+
+
+def test_probe_answers_whether_the_image_has_the_loe_ops(fixture, capsys) -> None:
+    blocks, _ = fixture
+    with_ops = FakeLoEOracle(blocks)
+    assert rec.probe(lambda: with_ops) == 0 and with_ops.closed
+    without = FakeLoEOracle(blocks, ops=ALL_OPS[:4])
+    assert rec.probe(lambda: without) == rec.PROBE_LACKS_OPS == 3 and without.closed
+    assert "no arm64 e8 pin" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("controls_hold", [True, False])
+def test_freeze_writes_nothing_when_a_control_fails(
+    fixture, built, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, controls_hold: bool
+) -> None:
+    """``--freeze`` checks the controls before it writes, as it does for failed sessions."""
+    _, loe = built
+    sc = next(s for s in loe if s.sid == "loe/common/linear/p2")
+    run = rec.Run(
+        outcomes=[_outcome(sc, [(None, None, None)] * len(sc.ops))],
+        k=5,
+        image_id=PINNED_IMAGES[-1].manifest_digest,
+        target="cardano-node 11.2.4",
+    )
+    ctl = rec.control(run.outcomes, rec.base_outcomes(FORKS), 5)
+    if controls_hold:
+        ctl = {**ctl, "common_linear_adds_differ": [], "genesis_before_restart_exceeds": []}
+    else:
+        assert rec.control_failures(ctl) == ["common_linear_adds"]
+    monkeypatch.setattr(rec, "compute", lambda only=(): run)
+    monkeypatch.setattr(rec, "control", lambda *_: ctl)
+    monkeypatch.setattr(rec, "VECTORS", tmp_path)
+    monkeypatch.setattr(rec, "LOE_SCENARIOS", tmp_path / "loe-scenarios.jsonl")
+    monkeypatch.setattr(rec, "LOE_META", tmp_path / "loe-scenarios.meta.json")
+    monkeypatch.setattr(rec, "REPO", tmp_path)
+    assert rec.main(["--freeze"]) == (0 if controls_hold else 1)
+    written = sorted(p.name for p in tmp_path.iterdir())
+    assert written == (["loe-scenarios.jsonl", "loe-scenarios.meta.json"] if controls_hold else [])

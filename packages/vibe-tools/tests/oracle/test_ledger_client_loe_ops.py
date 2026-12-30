@@ -95,3 +95,18 @@ def test_trigger_and_restart_send_the_session(oracle) -> None:
 def test_an_error_object_raises(oracle, call) -> None:
     with pytest.raises(LedgerOracleError, match="not an LoE session"):
         call(oracle)
+
+
+@pytest.mark.parametrize(
+    ("machine", "arch"),
+    [("x86_64", "amd64"), ("AMD64", "amd64"), ("arm64", "arm64"), ("aarch64", "arm64")],
+)
+def test_host_arch_is_dockers_spelling(
+    monkeypatch: pytest.MonkeyPatch, machine: str, arch: str
+) -> None:
+    """The live LoE test skips only off :data:`LOE_SESSION_PIN_ARCHES`, so the spelling must match."""
+    from vibe.tools.oracle import ledger
+
+    monkeypatch.setattr(ledger.platform, "machine", lambda: machine)
+    assert ledger.host_arch() == arch
+    assert (arch in ledger.LOE_SESSION_PIN_ARCHES) == (arch == "amd64")

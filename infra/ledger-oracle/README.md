@@ -969,7 +969,8 @@ as the upstream drivers of a ChainDB with an LoE do it (ouroboros-consensus
   died: …") and the oracle goes on;
 * its `cdbsLoE` (`Impl/Args.hs:91-93`) reads a `StrictTVar` holding an
   `LoE (AnchoredFragment (HeaderWithTime blk))`, which starts `LoEDisabled`
-  and outlives a restart, as Genesis mode's `mkGenesisNodeKernelArgs` reads its
+  and outlives a restart (which resets an enabled LoE to
+  `LoEEnabled (Empty AnchorGenesis)`, below), as Genesis mode's `mkGenesisNodeKernelArgs` reads its
   LoE from a TVar (`ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node/Genesis.hs:217-248`);
 * every answer of the session carries `loe_debug`: the
   `ChainSelectionLoEDebug curChain loe` events (`Impl/Types.hs:943-944`,
@@ -982,11 +983,21 @@ as the upstream drivers of a ChainDB with an LoE do it (ouroboros-consensus
 |----|--------------|
 | `chaindb_set_loe` | writes the TVar and nothing else: `loe` is `null` (`LoEDisabled`) or `{anchor, blocks}`, disk-encoded blocks as hex (`anchor` `null` for `AnchorGenesis`), whose headers (`getHeader`) make the fragment. The q-s-m's `UpdateLoE` writes its TVar and then triggers chain selection (`StateMachine.hs:529-534`); here the trigger is its own op |
 | `chaindb_trigger_reprocess` | `triggerChainSelection` (`API.hs:631-633`), waiting until the runner has handled its `ChainSelReprocessLoEBlocks` (`ChainSel.hs:377-418`) |
-| `chaindb_restart` | `intCopyToImmutableDB` (`Impl/Background.hs:161-230`: the blocks more than `k` deep on the selection go to the ImmutableDB), the runner cancelled, `closeDB`, then `openDBInternal` and a runner again with the same TVar: the peer simulator's `lifecycleStop` (copy, then release, `NodeLifecycle.hs:248-262`) and `mkChainDb`. The reopened ChainDB's `initialChainSelection` keeps at most `k` blocks past the ImmutableDB tip when the LoE is enabled (`ChainSel.hs:199-210`). `chaindb_reopen` does not copy first |
+| `chaindb_restart` | `intCopyToImmutableDB` (`Impl/Background.hs:161-230`: the blocks more than `k` deep on the selection go to the ImmutableDB), the runner cancelled, `closeDB`, an enabled LoE reset to `LoEEnabled (Empty AnchorGenesis)` (a disabled one stays disabled), then `openDBInternal` and a runner again with the same TVar: the peer simulator's `lifecycleStop` (copy, release, then `case lrLoEVar of LoEEnabled var -> modifyTVar var (const (AF.Empty AF.AnchorGenesis))`, `NodeLifecycle.hs:248-270`, the reset at :266-268; a Genesis node's TVar starts at that value too, `Node/Genesis.hs:226-233`) and `mkChainDb`. The reopened ChainDB's `initialChainSelection` reads only whether the LoE is enabled (`void initialLoE`, `Impl.hs:219`, :229) and keeps at most `k` blocks past the ImmutableDB tip when it is (`ChainSel.hs:199-210`). `chaindb_reopen` does not copy or reset |
 
 `chaindb_add_block` on an LoE session waits for `blockProcessed` as on any
 session. Each answer has the state fields of `chaindb_tip` (and `events` for
 the trigger and the restart).
+
+The restart's reset is not visible in the scenarios recorded below, whose
+order is `set_loe` (enabled), the blocks, `chaindb_restart`, `set_loe`
+disabled, `trigger_reprocess`: between the restart and the `set_loe` that
+disables the LoE, only the reopened ChainDB's `initialChainSelection` reads
+the TVar, and only whether it is enabled (`void initialLoE`, `Impl.hs:219`,
+:229), which the reset keeps. Chain selection proper reads the fragment
+(`cdbLoE`, `ChainSel.hs:730`) only on an add or a reprocess, and the copy to
+the ImmutableDB does not read it. Rows that use the LoE after a restart
+(VNODE-812) would see the reset.
 
 ```json
 {"op": "chaindb_open", "config": "/…/env/configuration.yaml", "loe": true}
@@ -995,11 +1006,11 @@ the trigger and the restart).
 {"ok": true, "tip_slot": null, "tip_hash": null, "tip_block_no": null, "anchor": null, "chain": [], "invalid": [], "loe_debug": []}
 {"op": "chaindb_add_block", "session": 1, "block": "8206…"}
 {"ok": true, "given": true, "written": true, …, "loe_debug": [{"cur": [null, null], "loe": {"anchor": null, "blocks": ["<hash 0>", "<hash 1>"]}}]}
+{"op": "chaindb_restart", "session": 1}
+{"ok": true, "events": [{"ev": "ValidCandidate", "phase": "init", …}], "tip_slot": …, "loe_debug": []}
 {"op": "chaindb_set_loe", "session": 1, "loe": null}
 {"op": "chaindb_trigger_reprocess", "session": 1}
 {"ok": true, "events": […], "tip_slot": …, "loe_debug": [{"cur": [null, "<head hash>"], "loe": null}, …]}
-{"op": "chaindb_restart", "session": 1}
-{"ok": true, "events": [{"ev": "ValidCandidate", "phase": "init", …}], "tip_slot": …, "loe_debug": []}
 ```
 
 A `loe_debug` event is `{cur: [anchor, head], loe}`: the current chain's

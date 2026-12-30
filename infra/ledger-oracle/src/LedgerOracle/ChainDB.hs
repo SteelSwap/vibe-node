@@ -56,7 +56,7 @@
 --   Its 'cdbsLoE' (@Impl/Args.hs:91-93@) reads a 'StrictTVar' holding an
 --   @LoE (AnchoredFragment (HeaderWithTime blk))@, as Genesis mode's
 --   @mkGenesisNodeKernelArgs@ sets it to an action read from a TVar
---   (@ouroboros-consensus-diffusion/.../Node/Genesis.hs:225-247@); it starts
+--   (@ouroboros-consensus-diffusion/.../Node/Genesis.hs:217-248@); it starts
 --   'LoEDisabled'. Every answer of such a session carries @loe_debug@: the
 --   'ChainSelectionLoEDebug' events (@Impl/Types.hs:943-944@, traced by
 --   @constructPreferableCandidates@, @Impl/ChainSel.hs:730-733@) since the
@@ -68,10 +68,12 @@
 --   whose 'ChainSelReprocessLoEBlocks' the runner handles
 --   (@Impl/ChainSel.hs:377-418@), waiting for its promise.
 -- * @chaindb_restart@: 'intCopyToImmutableDB' (@Impl/Background.hs:161-230@),
---   the runner cancelled, 'closeDB', then 'openDBInternal' and a runner again
---   with the same TVar (the peer simulator's @lifecycleStop@, copy first,
---   @NodeLifecycle.hs:248-262@, then @mkChainDb@; the q-s-m's @close@ and
---   @open@, @StateMachine.hs:444-464@).
+--   the runner cancelled, 'closeDB', an enabled LoE reset to
+--   @LoEEnabled (Empty AnchorGenesis)@, then 'openDBInternal' and a runner
+--   again with the same TVar (the peer simulator's @lifecycleStop@: copy
+--   first, release, reset the LoE var, @NodeLifecycle.hs:248-270@, the reset
+--   at :266-268; then @mkChainDb@; the q-s-m's @close@ and @open@,
+--   @StateMachine.hs:444-464@).
 module LedgerOracle.ChainDB (
   ChainDbEnv,
   newChainDbEnv,
@@ -166,7 +168,7 @@ import Ouroboros.Consensus.Storage.Common (BlockComponent (..))
 import qualified Ouroboros.Consensus.Storage.LedgerDB as LedgerDB
 import Ouroboros.Consensus.Storage.LedgerDB.V2.Backend (SomeBackendArgs (..))
 import qualified Ouroboros.Consensus.Storage.LedgerDB.V2.InMemory as InMemory
-import Ouroboros.Consensus.Util.IOLike (StrictTVar, atomically, newTVarIO, readTVarIO, writeTVar)
+import Ouroboros.Consensus.Util.IOLike (StrictTVar, atomically, modifyTVar, newTVarIO, readTVarIO, writeTVar)
 import Ouroboros.Consensus.Util.STM (WithFingerprint (..))
 import qualified Ouroboros.Network.AnchoredFragment as AF
 import System.Directory (
@@ -210,8 +212,9 @@ type LoEFragment = LoE (AF.AnchoredFragment (HeaderWithTime Blk))
 data LoESession = LoESession
   { lsVar :: !(StrictTVar IO LoEFragment)
   -- ^ What 'cdbsLoE' reads: Genesis mode's @lgnkaLoEFragmentTVar@
-  -- (Node/Genesis.hs:225-247), the q-s-m's @varLoEFragment@
-  -- (StateMachine.hs:441); it outlives a restart.
+  -- (Node/Genesis.hs:217-248), the q-s-m's @varLoEFragment@
+  -- (StateMachine.hs:441); it outlives a restart (reset there when enabled,
+  -- as @lifecycleStop@ resets it, NodeLifecycle.hs:266-268).
   , lsDebug :: !(IORef [A.Value])
   -- ^ The 'ChainSelectionLoEDebug' events since the last answer, newest first.
   , lsRunner :: !(IORef (Maybe (ChainDBImpl.Internal IO Blk, Runner)))
@@ -641,11 +644,16 @@ triggerReprocessOp s = withLoE s $ \_ ->
 
 -- | @chaindb_restart@: 'intCopyToImmutableDB' (the blocks more than @k@ deep
 -- on the selection go to the ImmutableDB, Background.hs:161-230), then the
--- runner cancelled, 'closeDB', and the ChainDB opened again with the same LoE
--- TVar: the peer simulator's @lifecycleStop@ (copy, then release,
--- NodeLifecycle.hs:248-262) and @mkChainDb@. The reopened ChainDB's
--- 'initialChainSelection' keeps at most @k@ blocks past the ImmutableDB tip
--- when the LoE is enabled (ChainSel.hs:199-210).
+-- runner cancelled, 'closeDB', an enabled LoE reset to
+-- @LoEEnabled (Empty AnchorGenesis)@, and the ChainDB opened again with the
+-- same TVar: the peer simulator's @lifecycleStop@ (copy, release, then
+-- @case lrLoEVar of LoEEnabled var -> modifyTVar var (const (AF.Empty
+-- AF.AnchorGenesis))@, NodeLifecycle.hs:248-270, the reset at :266-268; a
+-- Genesis node's TVar starts at that value too, Node/Genesis.hs:226-233) and
+-- @mkChainDb@. A disabled LoE stays disabled. The reopened ChainDB's
+-- 'initialChainSelection' reads only whether the LoE is enabled
+-- (@void initialLoE@, Impl.hs:219, :229) and then keeps at most @k@ blocks
+-- past the ImmutableDB tip (ChainSel.hs:199-210).
 restartOp :: Session -> IO (Either Text A.Value)
 restartOp s = withLoE s $ \ls ->
   readIORef (lsRunner ls) >>= \case
@@ -656,12 +664,18 @@ restartOp s = withLoE s $ \ls ->
         Nothing -> do
           _ <- ChainDBImpl.intCopyToImmutableDB internal
           closeChainDb s
+          atomically $ modifyTVar (lsVar ls) resetLoE
           _ <- takeEvents s
           opened <- openChainDb s
           writeIORef (sDb s) (Just opened)
           st <- stateJson s
           evs <- takeEvents s
           pure . Right . A.object $ ["ok" .= True, "events" .= evs] <> st
+ where
+  resetLoE :: LoEFragment -> LoEFragment
+  resetLoE = \case
+    LoEEnabled _ -> LoEEnabled (AF.Empty AF.AnchorGenesis)
+    LoEDisabled -> LoEDisabled
 
 -- | Add the LoE session's 'ChainSelectionLoEDebug' events since the last
 -- answer to an answer object, as @loe_debug@ (oldest first). Other sessions'
