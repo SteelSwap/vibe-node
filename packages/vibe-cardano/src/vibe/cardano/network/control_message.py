@@ -21,6 +21,17 @@ client polls the control message (m7.7.12b polled it every 50 ms). What a
 client reads is the ``TVar``'s value, as in Haskell; only how it is woken
 differs.
 
+The watcher list's lock is a
+:class:`~vibe.core.resource_registry.MaskedLock` (M7.7.12f row 7). It was a
+bare lock, which a cancel landing right after the acquire in :meth:`_notify`
+(on the connection's thread) left held: the peer's apps then hung in a masked
+:meth:`watch`, their registry entries were never removed, and the next
+connection to that peer blocked. The waits themselves are the STM ``retry``
+of the Haskell transaction (decision D3 (b)): a client runs the transaction
+that reads the ``TVar`` and, where it would ``retry``, awaits the wake-up
+:meth:`watch` registers. So there is no ``Condition`` here to make masked,
+only the list.
+
 Implementation module (a ``__haskell_api__`` marker belongs only on the
 contract paths); Haskell counterpart named above.
 """
@@ -29,10 +40,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import threading
 from collections.abc import Iterable, Iterator
 
 from vibe.cardano.network.chainsync_client import ControlMessage
+from vibe.core.resource_registry import MaskedLock
 from vibe.core.stm import Transaction, TVar, atomically
 
 __all__ = ["ControlMessageVar", "write_control_messages"]
@@ -54,7 +65,7 @@ class ControlMessageVar:
 
     def __init__(self, initial: ControlMessage = ControlMessage.CONTINUE) -> None:
         self.tvar = TVar(initial)
-        self._lock = threading.Lock()
+        self._lock = MaskedLock()  # withMVar: no throw can leave it held (M7.7.12f row 7)
         self._watchers: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
 
     def __call__(self) -> ControlMessage:

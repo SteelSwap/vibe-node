@@ -24,6 +24,7 @@ the tests after it.
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -31,6 +32,9 @@ from typing import Any
 
 import pytest
 
+from vibe.cardano.network.blockfetch_client_state import TFetchRequestVar
+from vibe.cardano.network.chainsync_client import ControlMessage
+from vibe.cardano.network.control_message import ControlMessageVar
 from vibe.cardano.node import n2n_apps
 from vibe.core.resource_registry import AsyncCancelled, thread_id, with_registry
 
@@ -199,3 +203,53 @@ def test_a_throw_to_a_header_registration_leaves_its_lock_free() -> None:
     )
     assert isinstance(t.error, AsyncCancelled)
     assert free, "the header registration lock was left held by the cancelled caller"
+
+
+# ---------------------------------------------------------------------------
+# Row 7: ControlMessageVar's watcher lock
+# ---------------------------------------------------------------------------
+
+
+def test_a_throw_to_a_control_message_write_leaves_the_watcher_lock_free() -> None:
+    """P1 on ``ControlMessageVar._lock`` through the real ``write`` (its ``_notify``).
+
+    Haskell: the control message is a ``StrictTVar`` written with
+    ``atomically`` (``PeerStateActions.hs:968-969, 1057-1060``): nothing a
+    ``throwTo`` can leave half done. Survey row 7: the connection's thread
+    writes ``Terminate`` unmasked, and a cancel landing after the bare
+    acquire left the lock held (4 of 200), so the peer's apps hung in a
+    masked ``watch``.
+    """
+    var = ControlMessageVar()
+    t, free = _p1(var._lock, lambda: var.write(ControlMessage.TERMINATE), "Connection")
+    assert isinstance(t.error, AsyncCancelled)
+    assert free, "the control message's watcher lock was left held by the cancelled writer"
+    assert var() is ControlMessage.TERMINATE  # the write committed before the wake-up
+    # A watcher still registers and is woken afterwards.
+    loop = asyncio.new_event_loop()
+    try:
+        event = asyncio.Event()
+        with var.watch(loop, event):
+            var.write(ControlMessage.CONTINUE)
+            loop.run_until_complete(asyncio.wait_for(event.wait(), 1))
+    finally:
+        loop.close()
+
+
+# ---------------------------------------------------------------------------
+# Row 17: TFetchRequestVar's waiter lock
+# ---------------------------------------------------------------------------
+
+
+def test_a_throw_to_a_fetch_request_notify_leaves_the_waiter_lock_free() -> None:
+    """P1 on ``TFetchRequestVar._lock`` through the real ``notify``.
+
+    Haskell: ``TFetchRequestVar`` is a ``TMergeVar`` of ``StrictTVar`` s
+    (``BlockFetch/ClientState.hs:760-792``): writing it is one ``atomically``.
+    Survey row 17: the decision thread's notify runs unmasked, and a bare lock
+    left held there blocked the client's next ``waiter`` for good.
+    """
+    var = TFetchRequestVar()
+    t, free = _p1(var._lock, var.notify, "blockFetchLogic")
+    assert isinstance(t.error, AsyncCancelled)
+    assert free, "the fetch request's waiter lock was left held by the cancelled notify"
