@@ -191,6 +191,38 @@ ANSWERS: dict[tuple[str, str], dict] = {
     (a["id"], a["request"]): a for a in map(json.loads, gzip.open(dev.ANSWERS, "rt"))
 }
 
+META = json.loads(dev.META.read_text())
+
+
+def test_the_meta_names_the_answers() -> None:
+    """The freeze's record: a pinned image, the file hashes and the answer counts.
+
+    The evidence gate (``provenance.py``) checks only that ``meta.json`` names each
+    file and a pinned image; this ties the bytes and the counts, so a swapped or
+    partly re-frozen ``answers.jsonl.gz`` fails here.
+    """
+    from vibe.tools.oracle.ledger import is_pinned
+
+    assert is_pinned(META["image_id"])
+    assert (META["module"], META["op"], META["target"]) == (
+        "m7.0.8c",
+        "decode",
+        "cardano-node 11.2.4",
+    )
+    for name, sha in META["files"].items():
+        assert hashlib.sha256((dev.OUT_DIR / name).read_bytes()).hexdigest() == sha, name
+    assert set(META["files"]) == {"cases.jsonl.gz", "manifest.json", "answers.jsonl.gz"}
+    assert META["cases"] == len(CASES)
+    assert META["answers"] == len(ANSWERS) == MANIFEST["requests"]
+    assert set(ANSWERS) == {(r["id"], n) for r in CASES for n, _ in dev.requests_of(r)}
+    oks = [a["ok"] for a in ANSWERS.values()]
+    assert (META["accepted"], META["rejected"], META["exceptions"]) == (
+        oks.count(True),
+        oks.count(False),
+        oks.count(None),
+    )
+
+
 #: ``MsgSubmitTx`` = ``[0, tx]``: the two bytes ahead of the ``GenTx`` in the frame the
 #: node reads (``encodeLocalTxSubmission``, ouroboros-network
 #: ``Protocol/LocalTxSubmission/Codec.hs:101-128``). A failure offset in the frame is
