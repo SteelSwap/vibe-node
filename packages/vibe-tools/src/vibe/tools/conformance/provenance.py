@@ -160,6 +160,16 @@ INPUTS: Mapping[str, str] = {
         "the manifest of those inputs (seed, sources, the corpus pre-states they are "
         "judged on); it names no image because no Haskell has answered yet"
     ),
+    "tests/conformance/vectors/block/block-only-cases/blocks/": (
+        "M7.0.11g's re-signed blocks: vibe-built transactions in block 68 of the "
+        "re-signing chain, its header forged again by vibe.tools.conformance.resign; the "
+        "ledger oracle's input, not Haskell output (meta.json, once frozen, names the image "
+        "that judged them)"
+    ),
+    "tests/conformance/vectors/block/block-only-cases/manifest.json": (
+        "M7.0.11g's case list: what each block holds and the derived states' hashes, "
+        "with no expected answer"
+    ),
 }
 """Path prefixes under the evidence roots that hold inputs, with the reason."""
 
