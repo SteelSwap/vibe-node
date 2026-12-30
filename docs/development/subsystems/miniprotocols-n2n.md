@@ -1190,11 +1190,15 @@ flowchart TD
     AT -- "onset - arrival > 2 s" --> FF[[InFutureHeaderExceedsClockSkew]]
     AT -- "0 < onset - now <= 2 s" --> SLEEP[threadDelay until the onset] --> PV
     AT -- onset passed --> PV{"projectLedgerView C:1867-1884<br/>forecastFor (ledgerViewForecastAt lst) slot"}
-    PV -- OutsideForecastRange --> TW[TraceWaitingBeyondForecastHorizon] --> W1
+    PV -- OutsideForecastRange --> TW[TraceWaitingBeyondForecastHorizon] --> W2
     W1{"checkPreferTheirsOverOurs C:1840-1862"} -- ours is better --> CTS[[CandidateTooSparse]]
     W1 -- theirs preferable --> RETRY["retry: wait for our selection to move,<br/>then intersectsWithCurrentChain again"]
     RETRY -- NoLongerIntersects --> FI[drain, find a new intersection]
     RETRY -- still intersects --> AT
+    W2{"readLedgerState with projectLedgerView only C:1728-1736<br/>(no second arrival check or delay)"} -- "no view: checkPreferTheirsOverOurs" --> CTS
+    W2 -- "no view, theirs preferable: retry" --> W2
+    W2 -- NoLongerIntersects --> FI
+    W2 -- ledger view --> TA[TraceAccessingForecastHorizon] --> VH
     PV -- ledger view --> VH{"validateHeader cfg C:1900-1933<br/>envelope, then Praos updateChainDepState"}
     VH -- failure --> HE[[HeaderError point err ourTip theirTip]]
     VH -- ok --> LOP[checkLoP, setCandidate, TraceValidatedHeader]
@@ -1227,8 +1231,9 @@ state-machine tests over hand-made headers; no node path can reach it, since
 (`chainsync_slot_time.py`, `SlotTimeHeaderChecks`) is deleted.
 
 The deviations are recorded in [the networking gaps](../../specs/gaps/networking.md):
-the two reads of `readLedgerState`, the task-level `throwTo`, and the watcher's wake on
-`cdbInvalid`. Tests:
+the two reads of `readLedgerState`, the task-level `throwTo`, the watcher's wake on
+`cdbInvalid`, and the headers of eras whose checks are not ported yet (Byron and
+TPraos, plan module 3.18), which end the connection without a verdict. Tests:
 
 - `packages/vibe-cardano/tests/network/test_chainsync_header_checks.py`: the real
   client with the TestBlock's instances: `UnexpectedBlockNo` for a repeated header,

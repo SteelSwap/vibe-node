@@ -334,7 +334,7 @@ async def test_a_valid_chain_is_accepted() -> None:
 async def test_dup_header_repeat_is_unexpected_block_no() -> None:
     """G19 ``dup_header_repeat``: blocks 0-5, then block 5's header again.
 
-    Haskell rejects the repeat in ``validateEnvelope`` (HeaderValidation.hs:520-545):
+    Haskell rejects the repeat in ``validateEnvelope`` (HeaderValidation.hs:377-389):
     ``HeaderError point (HeaderEnvelopeError (UnexpectedBlockNo 6 5)) ourTip theirTip``
     (C:1928-1932), and the client ends with it. Fails without M7.7.13: the stand-in
     accepted the repeat and synced on.

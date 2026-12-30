@@ -379,7 +379,7 @@ async def test_dup_header_repeat_is_unexpected_block_no(
 ) -> None:
     """G19 ``dup_header_repeat``: blocks 0-5 then block 5's header again is
     ``HeaderError (point 5) (HeaderEnvelopeError (UnexpectedBlockNo 6 5)) ourTip theirTip``
-    (``validateEnvelope``, HeaderValidation.hs:520-545; C:1926-1932), and the client ends
+    (``validateEnvelope``, HeaderValidation.hs:377-389; C:1926-1932), and the client ends
     with it. Fails without M7.7.13: the stand-in validated nothing.
     """
     first = inputs.headers[:6]

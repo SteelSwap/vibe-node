@@ -421,6 +421,32 @@ async def test_the_wait_is_a_retry_on_get_current_chain() -> None:
     await asyncio.wait_for(task, 5)
 
 
+async def test_the_wait_reads_get_tip_point_when_given() -> None:
+    """With ``get_tip_point`` (the node passes the ChainDB's ``getTipPoint``) the wait reads
+    only the tip point in the transaction, never ``getCurrentChain``'s ``k``-header fragment,
+    and still returns when another thread commits a new head.
+    """
+    import asyncio
+
+    from vibe.core.stm import TVar, atomically
+
+    tip = TVar(_OUR_HEAD)
+    checks = cardano_chain_sync_header_checks(
+        SimpleNamespace(ledger=None),
+        FakeClock(LATE),
+        get_past_ledger=lambda _p: None,
+        get_is_invalid_block=lambda: None,
+        get_current_chain=lambda _tx: pytest.fail("the wait built the current chain"),
+        get_tip_point=lambda tx: tx.read(tip),
+        prefer_theirs=lambda _o, _t: True,
+    )
+    task = asyncio.create_task(checks._wait_our_chain_moved(_OUR_HEAD))
+    await asyncio.sleep(0.3)
+    assert not task.done(), "returned while our chain's tip was unchanged"
+    atomically(lambda tx: tx.write(tip, Point(slot=8, hash=b"\x08" * 32)))
+    await asyncio.wait_for(task, 5)
+
+
 async def test_a_cancelled_wait_ends_its_helper_transaction() -> None:
     """The wait can be cancelled (``throwTo`` into a blocked ``retry``): its helper transaction
     ends too, so nothing outlives the cancelled client. A later commit to the chain no longer

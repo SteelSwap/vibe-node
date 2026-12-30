@@ -276,8 +276,10 @@ candidate, in the Haskell node's order:
    wrong, and the peer is disconnected. If the slot starts within 2 s, the node
    waits until it starts and then goes on. This is the simple part of
    Ouroboros Chronos.
-3. **Can we judge it yet?** Validating a header needs the stake distribution
-   and the nonce of its epoch, the **ledger view**. The node reads it from its
+3. **Can we judge it yet?** Validating a header needs the **ledger view** of
+   its slot: the pools' stake distribution, the maximum header and block body
+   sizes and the protocol version. (The epoch nonce is not in it; it is in the
+   header state the client keeps for the peer's chain.) The node reads it from its
    ledger at the point where the two chains meet. That ledger can answer only
    up to 3k/f slots ahead (the forecast range above). For a header further
    out, the client waits until the node's own chain moves forward. While
@@ -289,7 +291,9 @@ candidate, in the Haskell node's order:
    proof and leader threshold.
 
 Next to the client, a watcher waits for the node to find a block invalid.
-When it does, every peer whose candidate holds that block is disconnected.
+When it does, every peer whose candidate holds that block is disconnected,
+except where the block is the candidate's newest header: with pipelining a
+peer may announce a block before it has checked it, so the tip is forgiven.
 Each failure disconnects with the Haskell node's exception, so the peer
 handling (the rethrow policy) is the same.
 

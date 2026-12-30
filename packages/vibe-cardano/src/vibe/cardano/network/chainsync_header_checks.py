@@ -46,7 +46,7 @@ C below, C:1483-1527):
    ``updateChainDepState``); the client wraps a failure in
    ``HeaderError point err ourTip theirTip``.
 
-One documented deviation (``docs/specs/gaps/miniprotocols_n2n.md``,
+One documented deviation (``docs/specs/gaps/networking.md``,
 "readLedgerState reads the intersection and the past ledger in two steps"):
 Haskell's ``readLedgerStateHelper`` reads ``intersectsWithCurrentChain`` and
 ``getPastLedger`` in one STM transaction, so the ledger at the intersection
@@ -383,6 +383,7 @@ def _same_selection(a: KnownIntersectionState, b: KnownIntersectionState) -> boo
 
 def wait_for_our_chain_to_move(
     get_current_chain: Callable[[Any], Any],
+    get_tip_point: Callable[[Any], Any] | None = None,
 ) -> Callable[[Any], Awaitable[None]]:
     """The ``retry`` of ``readLedgerState``: wait until ``getCurrentChain``'s head moves.
 
@@ -392,6 +393,12 @@ def wait_for_our_chain_to_move(
     a helper thread (``asyncio.to_thread``), so the client's task stays
     cancellable while it waits; a cancel writes a stop ``TVar`` that ends
     the transaction, so the helper never outlives the wait.
+
+    ``get_tip_point`` (the ChainDB's ``getTipPoint``, Query.hs:230-235, taking
+    a transaction) reads the same head without building the ``k``-header
+    fragment. The ``vibe.core.stm`` retry wakes on every commit in the node,
+    not only on ``cdbChain``'s, so the node passes it; ``None`` reads
+    ``get_current_chain(tx).head_point()``.
 
     Haskell: the ``retry`` in ``readLedgerStateHelper`` (C:1820-1823).
     """
@@ -403,7 +410,10 @@ def wait_for_our_chain_to_move(
         def moved(tx: Any) -> None:
             if tx.read(stop):
                 return
-            if get_current_chain(tx).head_point() == head:
+            tip = (
+                get_current_chain(tx).head_point() if get_tip_point is None else get_tip_point(tx)
+            )
+            if tip == head:
                 raise RetryTransaction
 
         try:
@@ -424,6 +434,7 @@ def cardano_chain_sync_header_checks(
     prefer_theirs: Callable[[Any, Any], bool],
     clock_skew: Any = None,
     pipelining: Any = None,
+    get_tip_point: Callable[[Any], Any] | None = None,
 ) -> ChainSyncHeaderChecks:
     """The node's :class:`ChainSyncHeaderChecks` for the Cardano block.
 
@@ -441,7 +452,9 @@ def cardano_chain_sync_header_checks(
       protocol checks, as the ChainDB runs them (``applyHelper``);
     * ``getPastLedger`` and ``getIsInvalidBlock`` are the ChainDB's
       (``defaultChainDbView``, C:235-243), ``get_current_chain`` its
-      ``getCurrentChain`` taking a ``vibe.core.stm`` transaction;
+      ``getCurrentChain`` taking a ``vibe.core.stm`` transaction, and
+      ``get_tip_point`` its ``getTipPoint`` for the wait's cheap re-read
+      (:func:`wait_for_our_chain_to_move`);
     * ``pipelining`` ``None`` is ``DiffusionPipeliningOn``, the 11.2.4 node's.
 
     Haskell: the ``ConfigEnv`` of ``hChainSyncClient`` in ``mkHandlers``
@@ -472,7 +485,7 @@ def cardano_chain_sync_header_checks(
         get_past_ledger=get_past_ledger,
         get_is_invalid_block=get_is_invalid_block,
         prefer_theirs=prefer_theirs,
-        wait_our_chain_moved=wait_for_our_chain_to_move(get_current_chain),
+        wait_our_chain_moved=wait_for_our_chain_to_move(get_current_chain, get_tip_point),
         pipelining=(
             DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON
             if pipelining is None

@@ -340,6 +340,7 @@ def init_cardano_block_fetch_kernel(
             get_past_ledger=chain_db.get_past_ledger,
             get_is_invalid_block=chain_db.get_is_invalid_block,
             get_current_chain=chain_db.get_current_chain,
+            get_tip_point=chain_db.get_tip_point,
             prefer_theirs=_prefer_theirs_over_ours(bcfg),
             pipelining=DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON,
         ),
