@@ -1416,6 +1416,11 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
         "observed": {
             "tip": tip,
             "needles": {k: v for k, v in seen.items() if v},
+            "equivalents": (
+                scan_log(text, (NEEDLE_EQUIVALENTS[case.name][0],))
+                if case.name in NEEDLE_EQUIVALENTS
+                else {}
+            ),
             "connections": inj.connections,
             "headers_sent": len(inj.sent_headers),
             "phase": inj.phase,
@@ -1456,6 +1461,46 @@ _RANK = {"pass": 0, "void": 1, "fail": 2}
 #: A case's status in the summary: the step passes with expected-before-C2 and
 #: expected-pending rows.
 STATUSES = ("pass", "tip-only", "expected-before-C2", "expected-pending", "void", "fail")
+
+
+#: A Haskell class vibe's log can only state in its own words, per case
+#: (M7.3.8; coordinator ruling 2026-12-30): ``case: (vibe's text, Haskell's
+#: needle)``. aligned_valid_flags_dup's IsValid indices make
+#: cardano-ledger's ``alignedValidFlags`` call ``Seq.replicate`` with a
+#: negative count (Alonzo/BlockBody/Internal.hs:279-286, called at 228), and
+#: GHC's ErrorCall text is Haskell's only trace of it; vibe's port logs
+#: ``alignedValidFlags: Seq.replicate -1``. The gap entry is
+#: docs/specs/gaps/networking.md, "IsValid indices are not ascending". The
+#: mapping applies to that case only, and only where the tip and the drops
+#: agree too (:func:`_tip_status`).
+NEEDLE_EQUIVALENTS: dict[str, tuple[str, str]] = {
+    "aligned_valid_flags_dup": (
+        "alignedValidFlags: Seq.replicate",
+        "replicate takes a nonnegative integer argument",
+    ),
+}
+
+
+def _equivalent(h: dict[str, Any], v: dict[str, Any]) -> tuple[str, str] | None:
+    """The case's :data:`NEEDLE_EQUIVALENTS` entry, when vibe's log showed its
+    text and Haskell's showed the needle it stands for.
+    """
+    eq = NEEDLE_EQUIVALENTS.get(str(h.get("case")))
+    if eq is None or h.get("case") != v.get("case"):
+        return None
+    said = ((v.get("observed") or {}).get("equivalents") or {}).get(eq[0])
+    return eq if said and eq[1] in rejection_classes(h) else None
+
+
+def _rescan_equivalent(v: dict[str, Any], log: Path, name: str) -> None:
+    """Count the case's :data:`NEEDLE_EQUIVALENTS` text in a vibe record that
+    predates ``observed.equivalents`` (from its victim.log, when kept).
+    """
+    obs = v.setdefault("observed", {})
+    if obs.get("equivalents") is None and log.is_file():
+        obs["equivalents"] = scan_log(
+            log.read_text(errors="replace"), (NEEDLE_EQUIVALENTS[name][0],)
+        )
 
 
 def rejection_classes(r: dict[str, Any]) -> list[str]:
@@ -1520,7 +1565,9 @@ def compare(
     dropped = _drop_status(hd, vd, (h.get("expect") or {}).get("stage", ""), landed)
     if dropped is not None and dropped[0] == "fail":
         return "fail", f"{says} ({dropped[1]})"
-    status, why = _tip_status(h, v, ho, vo, same, says, before_c2, pending, landed)
+    status, why = _tip_status(
+        h, v, ho, vo, same, says, before_c2, pending, landed, drops_agree=dropped is None
+    )
     if dropped is not None and status in ("pass", "tip-only"):
         return dropped[0], f"{says} ({dropped[1]})"
     return status, why
@@ -1596,6 +1643,7 @@ def _tip_status(
     before_c2: bool,
     pending: str,
     landed: Any,
+    drops_agree: bool = True,
 ) -> tuple[str, str]:
     """The tip and rejection part of :func:`compare`."""
     if same:
@@ -1615,6 +1663,10 @@ def _tip_status(
         # and the status says so instead of passing.
         if ho.get("verdict") == "rejected":
             hc, vc = rejection_classes(h), rejection_classes(v)
+            eq = _equivalent(h, v) if hc and vc != hc and drops_agree else None
+            if eq is not None:
+                vc = sorted({*vc, eq[1]})
+                says += f"; vibe's {eq[0]!r} stands for haskell's {eq[1]!r} (NEEDLE_EQUIVALENTS)"
             if hc and vc != hc:
                 if not vc:
                     return "tip-only", (
@@ -1681,6 +1733,8 @@ def judge(
     cases: dict[str, Any] = {}
     for n in names:
         h, v = haskell.get(n), vibe.get(n)
+        if v is not None and n in NEEDLE_EQUIVALENTS:
+            _rescan_equivalent(v, out / "vibe" / "cases" / n / "victim.log", n)
         src = h or v or {}
         if pending is not None and n in pending:
             pend = pending[n] or ""
