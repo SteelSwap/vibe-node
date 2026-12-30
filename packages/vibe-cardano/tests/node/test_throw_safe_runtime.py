@@ -644,6 +644,9 @@ def test_a_throw_to_the_main_thread_entering_the_hand_over_wait_leaves_the_slot_
         ended = _ends_within("hardForkBlockchainTime", 1.0)
         assert outcome and isinstance(outcome[0], AsyncCancelled), outcome
         assert ended, "the slot loop's thread could not hand over: the wait's lock was left held"
+        # P1 step 6: the lock the throw hit (the timer's, since M7.7.12f) is free, so
+        # every later register_delay and timeout in the process still works.
+        assert _takes_within(lock, 1.0), "the wait's lock was left held by the main thread"
 
 
 def test_a_throw_to_the_main_thread_entering_the_stop_wait_leaves_the_threads_free_to_end() -> (
