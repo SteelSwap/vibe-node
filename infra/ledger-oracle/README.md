@@ -2123,8 +2123,9 @@ Known limits:
   the tarballs itself. The ledger oracle's `storage-traces-build` stage
   (`Dockerfile`, `CONSENSUS_TARBALL` at line 235) makes the same
   assumption, as do `consensus-traces-build` in the same file and the
-  blockfetch-client, fetch-decision, mempool, peer-hash and tx-submission
-  outbound exporters, which read `CONSENSUS_TARBALL` / `NETWORK_TARBALL`
+  blockfetch-client, fetch-decision, mempool, peer-hash, tx-submission
+  outbound and ChainDB state-machine (`storage-traces/chaindb-sm`)
+  exporters, which read `CONSENSUS_TARBALL` / `NETWORK_TARBALL`
   straight from `/root/.cabal/packages` with no fallback (the
   `hfc-history-build`, `gen-header-build` and N2N server stages already
   fetch and check). They are unchanged here; a deps image built against a
