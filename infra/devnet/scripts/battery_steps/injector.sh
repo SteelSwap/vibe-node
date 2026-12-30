@@ -26,7 +26,10 @@
 # images by ID. The judge (the host's python3) then sets vibe's outcome
 # against Haskell's, the oracle; a vibe adoption of what Haskell rejects in a
 # header-stage case is expected-before-C2 (INJECTOR_AFTER_C2=1 makes it a
-# fail); every other disagreement fails.
+# fail), and in a case whose `pending` module (cases.json; M7.3.8g) has not
+# landed it is expected-pending; INJECTOR_LANDED (space-separated module IDs,
+# e.g. "M7.7.13") names the landed ones, which are then judged. Every other
+# disagreement fails.
 # INJECTOR_TIMEOUT (default 150) bounds each case in seconds.
 set -euo pipefail
 : "${DEVNET_LOG_DIR:?run as a battery step (DEVNET_LOG_DIR)}" "${COMPOSE_FILE:?run as a battery step (COMPOSE_FILE)}"
@@ -85,5 +88,10 @@ for v in "${victims[@]}"; do
 done
 after=()
 [ "${INJECTOR_AFTER_C2:-0}" = 1 ] && after=(--after-c2)
+read -r -a landed_ids <<<"${INJECTOR_LANDED:-}"
+for m in ${landed_ids[@]+"${landed_ids[@]}"}; do
+    after+=(--landed "$m")
+done
 exec python3 -m vibe.tools.devnet.injector judge --out "$DEVNET_LOG_DIR" \
+    --cases tests/conformance/vectors/injector/cases.json \
     --victims "${victims[@]}" ${after[@]+"${after[@]}"} --expect "${cases[@]}"

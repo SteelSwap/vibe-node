@@ -2580,7 +2580,8 @@ The judge then compares, per case:
 | Status | When |
 |---|---|
 | `pass` | the Haskell check passed, and vibe's outcome is Haskell's: the same adopted or rejected, on the same tip |
-| `expected-before-C2` | in a case of the `header` stage, vibe adopted what Haskell rejected. vibe's live path validates headers only after the C2 train (PC-C), so this is recorded, not failed; `--after-c2` (`INJECTOR_AFTER_C2=1`) makes it a `fail` |
+| `expected-before-C2` | in a case of the `header` stage with no pending module, vibe adopted what Haskell rejected. vibe's live path validates headers only after the C2 train (PC-C), so this is recorded, not failed; `--after-c2` (`INJECTOR_AFTER_C2=1`) makes it a `fail` |
+| `expected-pending` | in a case that names a `pending` module (`cases.json`), vibe adopted what Haskell rejected, and the judge was not told that module has landed. Recorded, not failed, with or without `--after-c2`; `--landed MODULE` (`INJECTOR_LANDED`) judges the case by the rows above and below. Only `dup_header_repeat` names one, `M7.7.13` (M7.3.8g): Haskell's ChainSync client refuses the repeated header (`checkValid`, `UnexpectedBlockNo`), which no ChainDB check can do, so C2 does not bring it to vibe; M7.7.13's chain-sync header validation does |
 | `void` | a victim did not run, did not connect, or has no result; Haskell's run ended before the case's last phase was served; or vibe agreed with Haskell but its run ended before the last phase, or before the injector served it the crafted header Haskell was served (it kept the parent without being asked) |
 | `fail` | anything else: vibe rejected what Haskell adopted, adopted what Haskell rejected at the fetch, decode or ledger stage, took another fork than Haskell in an accept case, kept a different tip, stalled or exited, or the Haskell check failed |
 
@@ -2622,11 +2623,14 @@ It starts no devnet service. Per victim it runs one one-off container with
 
 Environment: `INJECTOR_VICTIMS` (default `haskell vibe`), `INJECTOR_CASES`
 or the step's arguments (default all), `INJECTOR_TIMEOUT` (seconds per case,
-default 150), `INJECTOR_AFTER_C2=1`.
+default 150), `INJECTOR_AFTER_C2=1`, `INJECTOR_LANDED` (space-separated
+module IDs whose pending cases are judged, e.g. `INJECTOR_LANDED=M7.7.13`;
+passed as `--landed M7.7.13`). The judge reads each case's pending module
+from `tests/conformance/vectors/injector/cases.json` (`--cases`).
 
 Records, in the step's `$DEVNET_LOG_DIR`: `summary.json` (`verdict`,
-`reason`, `counts` per status, `victims`, `oracle`, `before_c2`, and per case
-`detail`: module, findings, what, expect, status, reason and each victim's
+`reason`, `counts` per status, `victims`, `oracle`, `before_c2`, `landed`, and
+per case `detail`: module, findings, what, expect, pending, status, reason and each victim's
 outcome and check), `marks.json` (per case start, end and status),
 `images.json` (both images by ID), `run.log`, and per victim and case
 `<victim>/cases/<case>/result.json`, `events.jsonl` (each handshake,
@@ -2639,7 +2643,11 @@ pass) and `results/m7.3.8c-injector/` (the 36 cases, both victims, on the
 second devnet host: 34 pass, 2 expected-before-C2, `fork_beyond_k`'s
 expectation corrected to Haskell's measured `NoMoreIntersection`; the
 corrected judge makes `dup_rollback_reserve` void, because its Haskell run
-ended before the last phase: 33 pass, 2 expected-before-C2, 1 void).
+ended before the last phase: 33 pass, 2 expected-before-C2, 1 void; with
+the case file's pending module, M7.3.8g, `dup_header_repeat` is
+expected-pending: 33 pass, 1 expected-before-C2, 1 expected-pending, 1 void,
+and under `--after-c2` 33 pass, 1 expected-pending, 1 void, 1 fail, the fail
+being `wrong_era_header`, whose pre-C2 record the C2 battery supersedes).
 `tests/integration/devnet/test_chain_order_devnet.py` (M7.3.5) reads that
 summary for the tie and fork cases.
 

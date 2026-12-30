@@ -82,10 +82,14 @@ container per victim, then :func:`judge` writes ``summary.json`` and
 A case passes when Haskell's check passes and vibe's outcome (verdict and tip)
 is Haskell's; a vibe ``adopted`` where Haskell ``rejected`` in a case of the
 ``header`` stage is ``expected-before-C2`` (vibe validates headers on its
-live path only after the C2 train), not a failure of the step. Any other
-disagreement fails, before C2 too. An agreement is void, not a pass, when
-the run did not cover the case: it ended before the last phase, or vibe was
-never served the crafted header Haskell was (:func:`reach`, :func:`compare`).
+live path only after the C2 train), not a failure of the step. A case may
+name a ``pending`` module (M7.3.8g): the module whose landing makes Haskell's
+rejection a must-pass. Until ``judge --landed`` names it, a vibe adoption of
+what Haskell rejects in that case is ``expected-pending`` (with or without
+``--after-c2``), also not a failure. Any other disagreement fails, before C2
+too. An agreement is void, not a pass, when the run did not cover the case:
+it ended before the last phase, or vibe was never served the crafted header
+Haskell was (:func:`reach`, :func:`compare`).
 
 Standard library only (Python 3.10 or later): it runs in the toolbox image
 (``vibe-devnet-init``: the pinned Haskell image plus python3), in the
@@ -94,6 +98,7 @@ vibe-node image, and on the devnet host's own python3 for the judge.
     python3 -m vibe.tools.devnet.injector serve --cases FILE --case NAME [--port P]
     python3 -m vibe.tools.devnet.injector run --cases FILE --env DIR --out DIR [--victim V] [--only NAME ...]
     python3 -m vibe.tools.devnet.injector judge --out DIR [--expect NAME ...] [--victims haskell vibe]
+        [--after-c2] [--landed MODULE ...] [--cases FILE]
 """
 
 from __future__ import annotations
@@ -314,7 +319,9 @@ class Case:
     case's own); ``phases`` the chains served in turn, each a tuple of pool
     indices from genesis; ``holds`` the ``(phase, position)`` pairs held back
     until the block before them is fetched; ``tip_index`` the pool index of
-    the tip Haskell must end on (for ``observe``, of none).
+    the tip Haskell must end on (for ``observe``, of none); ``pending`` the
+    module whose landing makes the case's rejection a must-pass for vibe
+    (empty: judged as soon as the C2 rule allows).
     """
 
     name: str
@@ -329,6 +336,7 @@ class Case:
     phases: tuple[tuple[int, ...], ...] = ()
     holds: frozenset[tuple[int, int]] = frozenset()
     tip_index: int | None = None
+    pending: str = ""
 
     @property
     def first_invalid(self) -> int | None:
@@ -352,6 +360,10 @@ class Case:
     def scripted(self) -> bool:
         """More than the plain chain: several phases, a repeated block or an extra hold."""
         return len(self.phases) > 1 or self.phases[0] != tuple(range(len(self.blocks)))
+
+
+#: A plan module ID, as a case's ``pending`` names it (``M7.7.13``, ``M7.3.8c``).
+_MODULE_ID = re.compile(r"M\d+(\.\d+[a-z]*)+")
 
 
 def _default_holds(
@@ -416,6 +428,11 @@ class CaseFile:
             needles = tuple(exp.get("needles", ()))
             if verdict == "reject" and not needles:
                 raise ValueError(f"{name}: a reject case names the constructors it expects")
+            pending = str(c.get("pending", ""))
+            if pending and (verdict != "reject" or not _MODULE_ID.fullmatch(pending)):
+                raise ValueError(
+                    f"{name}: pending {pending!r} needs a reject case and a module ID"
+                )
             cases[name] = Case(
                 name,
                 c["module"],
@@ -429,6 +446,7 @@ class CaseFile:
                 phases,
                 frozenset(holds),
                 tip,
+                pending,
             )
         return cls(int(doc["network_magic"]), cases)
 
@@ -1299,6 +1317,7 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
             "tip_block_no": case.expect_tip.block_no if case.expect_tip is not None else None,
             "served_tip": case.served_tip.hash.hex(),
             "phases": len(case.phases),
+            "pending": case.pending or None,
         },
         "observed": {
             "tip": tip,
@@ -1327,8 +1346,9 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
 # ---------------------------------------------------------------------------
 
 _RANK = {"pass": 0, "void": 1, "fail": 2}
-#: A case's status in the summary: the step passes with expected-before-C2 rows.
-STATUSES = ("pass", "expected-before-C2", "void", "fail")
+#: A case's status in the summary: the step passes with expected-before-C2 and
+#: expected-pending rows.
+STATUSES = ("pass", "expected-before-C2", "expected-pending", "void", "fail")
 
 
 def _results(d: Path) -> dict[str, dict[str, Any]]:
@@ -1340,9 +1360,20 @@ def _results(d: Path) -> dict[str, dict[str, Any]]:
 
 
 def compare(
-    h: dict[str, Any] | None, v: dict[str, Any] | None, vibe_ran: bool, before_c2: bool
+    h: dict[str, Any] | None,
+    v: dict[str, Any] | None,
+    vibe_ran: bool,
+    before_c2: bool,
+    pending: str = "",
+    landed: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[str, str]:
-    """A case's status from Haskell's result and vibe's: ``(status, reason)``."""
+    """A case's status from Haskell's result and vibe's: ``(status, reason)``.
+
+    ``pending`` is the case's pending module (``Case.pending``); ``landed`` the
+    modules the judge is told have landed. A pending module not landed turns
+    a vibe adoption of what Haskell rejects into ``expected-pending``; once
+    landed, the case is judged by the rules below it.
+    """
     if h is None:
         return "void", "haskell: no result (the case did not run)"
     if h.get("verdict") != "pass":
@@ -1375,17 +1406,18 @@ def compare(
         if hob.get("invalid_header_sent") and vob.get("invalid_header_sent") is False:
             return "void", f"vibe: never served the case's invalid header ({says})"
         return "pass", says
+    adopted_rejected = vo.get("verdict") == "adopted" and ho.get("verdict") == "rejected"
+    # A case with a pending module: its rejection is must-pass only once that
+    # module lands (Case.pending; dup_header_repeat waits for M7.7.13, the
+    # chain-sync client's header validation, which comes after the C2 train).
+    if pending and pending not in landed and adopted_rejected:
+        return "expected-pending", says + f" (pending {pending}: must pass once it lands)"
     # Only a header-stage case is excused: C2 brings chain-sync header validation
     # to vibe's live path (milestones.md, the M7.7.13 row). An adoption at the
     # fetch, decode or ledger stage, or a chain-selection difference on an
     # accept case, is a real disagreement before C2 too.
     stage = (h.get("expect") or {}).get("stage")
-    if (
-        before_c2
-        and stage == "header"
-        and vo.get("verdict") == "adopted"
-        and ho.get("verdict") == "rejected"
-    ):
+    if before_c2 and stage == "header" and adopted_rejected:
         return "expected-before-C2", says + " (vibe validates headers live only after C2)"
     return "fail", says + (f" (vibe: {vo.get('reason')})" if vo.get("reason") else "")
 
@@ -1401,16 +1433,22 @@ def judge(
     expected: list[str] | None = None,
     victims: list[str] | None = None,
     before_c2: bool = True,
+    landed: list[str] | None = None,
+    pending: dict[str, str] | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Read every victim's ``out/<victim>/cases/<case>/result.json`` (a bare
     ``out/cases`` is Haskell's, the M7.3.8 layout); write ``summary.json`` and
     ``marks.json``.
 
     ``victims`` are the victims that should have run (default: those with a
-    directory). Returns ``(exit code, summary)``: 0 every case passed or is
-    expected-before-C2, 1 any failed, 2 none failed but some are void (a case
-    listed in ``expected`` with no result is void).
+    directory). ``landed`` names the modules that have landed (``--landed``);
+    ``pending`` maps case names to their pending module (from the case file,
+    ``--cases``); a case it does not name takes the ``pending`` its results
+    recorded. Returns ``(exit code, summary)``: 0 every case passed or is
+    expected-before-C2 or expected-pending, 1 any failed, 2 none failed but
+    some are void (a case listed in ``expected`` with no result is void).
     """
+    done = frozenset(landed or ())
     hdir = out / "haskell" if (out / "haskell").is_dir() else out
     haskell = _results(hdir)
     vibe_ran = (out / "vibe").is_dir() or "vibe" in (victims or [])
@@ -1424,13 +1462,18 @@ def judge(
     cases: dict[str, Any] = {}
     for n in names:
         h, v = haskell.get(n), vibe.get(n)
-        status, reason = compare(h, v, vibe_ran, before_c2)
         src = h or v or {}
+        if pending is not None and n in pending:
+            pend = pending[n] or ""
+        else:
+            pend = (src.get("expect") or {}).get("pending") or ""
+        status, reason = compare(h, v, vibe_ran, before_c2, pend, done)
         cases[n] = {
             "module": src.get("module"),
             "findings": src.get("findings"),
             "what": src.get("what"),
             "expect": src.get("expect"),
+            "pending": pend or None,
             "status": status,
             "pass": status == "pass",
             "reason": reason,
@@ -1447,6 +1490,7 @@ def judge(
         "counts": counts,
         "victims": ["haskell", *(["vibe"] if vibe_ran else [])],
         "before_c2": before_c2,
+        "landed": sorted(done),
         "oracle": "haskell",
         "detail": cases,
     }
@@ -1498,6 +1542,20 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="no expected-before-C2: a vibe that adopts what Haskell rejects fails",
     )
+    j.add_argument(
+        "--landed",
+        action="append",
+        default=[],
+        metavar="MODULE",
+        help="a pending module that has landed (repeatable): its cases are judged, "
+        "not expected-pending",
+    )
+    j.add_argument(
+        "--cases",
+        type=Path,
+        help="the case file whose pending modules the judge uses (default: those "
+        "the results recorded)",
+    )
     ls = sub.add_parser("list", help="print the case names")
     ls.add_argument("--cases", type=Path, required=True)
     a = ap.parse_args(argv)
@@ -1506,7 +1564,12 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(CaseFile.load(a.cases).cases))
         return 0
     if a.cmd == "judge":
-        code, doc = judge(a.out, a.expect, a.victims, before_c2=not a.after_c2)
+        pend = None
+        if a.cases is not None:
+            pend = {n: c.pending for n, c in CaseFile.load(a.cases).cases.items()}
+        code, doc = judge(
+            a.out, a.expect, a.victims, before_c2=not a.after_c2, landed=a.landed, pending=pend
+        )
         print(doc["verdict"], doc["reason"])
         return code
     cf = CaseFile.load(a.cases)
