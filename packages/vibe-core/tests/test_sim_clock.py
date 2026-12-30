@@ -90,6 +90,32 @@ def test_real_timeout_unchanged() -> None:
     assert timeout(0, lambda tx: read_tmvar(tx, full)) is None
 
 
+def test_real_thread_delay_of_max_bound_does_not_overflow(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``threadDelay maxBound`` (the GSM with no age limit, ``Node/GSM.hs:354``) sleeps in chunks.
+
+    A single ``time.sleep`` of ``maxBound`` microseconds raises ``OverflowError``.
+    """
+    slept: list[float] = []
+
+    class _Stop(Exception):
+        pass
+
+    def fake_sleep(s: float) -> None:
+        slept.append(s)
+        if len(slept) == 3:
+            raise _Stop
+
+    monkeypatch.setattr(timer.time, "sleep", fake_sleep)
+    with pytest.raises(_Stop):
+        REAL_CLOCK.thread_delay(Fraction(2**63 - 1, 10**6))
+    assert slept == [86_400.0, 86_400.0, 86_400.0]
+    slept.clear()
+    REAL_CLOCK.thread_delay(Fraction(3, 2))
+    REAL_CLOCK.thread_delay(0)
+    REAL_CLOCK.thread_delay(-1)
+    assert slept == [1.5]
+
+
 def test_atomically_with_monotonic_time_reads_the_time_once_before_the_transaction() -> None:
     v = TVar(0)
     seen: list[int] = []
