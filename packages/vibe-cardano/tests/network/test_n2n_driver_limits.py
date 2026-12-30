@@ -74,6 +74,7 @@ from vibe.cardano.network.txsubmission.null_mempool import (
     EmptyMempoolReader,
 )
 from vibe.cardano.serialization.gentx import GenTxId
+from vibe.cardano.testing.fakes.chainsync_header_checks import UnvalidatedHeaderChecks
 from vibe.core.protocols.limits import (
     LARGE_BYTE_LIMIT,
     LONG_WAIT,
@@ -477,7 +478,12 @@ def _cs_client(feed: Feed, candidates: list | None = None, control=None):
             HeaderStateWithTime(HeaderState(ORIGIN, None), 0), ()
         ),
     )
-    cfg = csc.ConfigEnv(security_param=4, chain_db_view=view, read_header=_read_cs_hdr)
+    cfg = csc.ConfigEnv(
+        security_param=4,
+        chain_db_view=view,
+        header_checks=UnvalidatedHeaderChecks(),
+        read_header=_read_cs_hdr,
+    )
     dyn = csc.DynamicEnv(
         set_candidate=(candidates.append if candidates is not None else lambda _c: None),
         set_latest_slot=lambda _s: None,

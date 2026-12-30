@@ -829,7 +829,7 @@ def test_chain_sync_rng_is_split_once_and_shared_by_every_peer(
         draws[_ch] = [rnd.random() for _ in range(4)]
 
     @contextlib.asynccontextmanager
-    async def bracket(_handles: Any, _peer: Any) -> Any:
+    async def bracket(_handles: Any, _peer: Any, **_kw: Any) -> Any:
         yield None
 
     monkeypatch.setattr(n2n_apps, "chain_sync_client", client)
@@ -845,6 +845,7 @@ def test_chain_sync_rng_is_split_once_and_shared_by_every_peer(
         security_param=2,
         get_chain_db=None,
         header_checks=None,
+        get_diffusion_pipelining_support=None,
     )
     apps = n2n_apps.mk_initiator_apps(
         kernel, random.Random(7), mk_codecs=lambda _v: n2n_apps.N2NCodecs()
@@ -879,7 +880,7 @@ def test_chain_sync_client_runs_under_chain_sync_timeouts_of_the_peer_trustable(
         got[ch] = time_limits
 
     @contextlib.asynccontextmanager
-    async def bracket(_handles: Any, _peer: Any) -> Any:
+    async def bracket(_handles: Any, _peer: Any, **_kw: Any) -> Any:
         yield None
 
     monkeypatch.setattr(n2n_apps, "chain_sync_client", client)
@@ -895,6 +896,7 @@ def test_chain_sync_client_runs_under_chain_sync_timeouts_of_the_peer_trustable(
         security_param=2,
         get_chain_db=None,
         header_checks=None,
+        get_diffusion_pipelining_support=None,
     )
     asked: list[bool] = []
 

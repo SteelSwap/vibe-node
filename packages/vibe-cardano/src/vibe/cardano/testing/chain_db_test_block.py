@@ -101,6 +101,7 @@ from vibe.cardano.network.block import (
     GenesisHash,
     HeaderFields,
     HeaderHash,
+    Origin,
     Point,
     PointOrOrigin,
 )
@@ -146,7 +147,10 @@ __all__ = [
     "mk_next_ebb_",
     "prefer_bft_with_ebbs",
     "select_view",
+    "test_block_chain_sync_header_checks",
+    "test_block_hard_fork_summary",
     "test_block_is_valid",
+    "test_block_ledger_view_forecast_at",
     "test_ext_genesis",
     "tie_break_hash",
 ]
@@ -909,6 +913,105 @@ def mk_header_with_time(ext: object, hdr: Any) -> HeaderWithTime[Any]:
     return HeaderWithTime(
         hdr, RelativeTime(Fraction(hdr.get_header_fields().slot * SLOT_LENGTH_S))
     )
+
+
+def test_block_hard_fork_summary(cfg: TestBlockConfig) -> Any:
+    """``hardForkSummary = neverForksHardForkSummary id`` of the TestBlock (TB:745-747).
+
+    One unbounded era: ``eraEpochSize``, ``eraSlotLength = slotLengthFromSec
+    20`` and ``eraGenesisWin = 2k`` of ``mkTestConfig`` (TB:811-826).
+    """
+    from vibe.cardano.consensus.blockchain_time import SlotLength
+    from vibe.cardano.consensus.hardfork.history.summary import never_forks_summary
+
+    return never_forks_summary(
+        cfg.epoch_size, SlotLength(Fraction(SLOT_LENGTH_S)), 2 * cfg.k, None
+    )
+
+
+test_block_hard_fork_summary.__test__ = False  # type: ignore[attr-defined]
+
+
+def test_block_ledger_view_forecast_at(_cfg: object, st: TestLedger) -> Any:
+    """``ledgerViewForecastAt _ = trivialForecast`` (TB:737-739): ``()`` at every slot."""
+    from vibe.cardano.consensus.forecast import constant_forecast_of
+
+    p = st.last_applied_point
+    return constant_forecast_of(None, ORIGIN if isinstance(p, Origin) else p.slot)
+
+
+test_block_ledger_view_forecast_at.__test__ = False  # type: ignore[attr-defined]
+
+
+def test_block_chain_sync_header_checks(
+    cfg: TestBlockConfig,
+    system_time: Any,
+    *,
+    get_past_ledger: Callable[[Any], Any],
+    get_is_invalid_block: Callable[[], Any],
+    get_current_chain: Callable[[Any], Any],
+    pipelining: Any,
+    prefer_theirs: Callable[[Any, Any], bool] | None = None,
+    ledger_view_forecast_at: Callable[[Any, Any], Any] = test_block_ledger_view_forecast_at,
+) -> Any:
+    """The chain-sync client's header checks (M7.7.13) over the TestBlock's instances.
+
+    The node's checks
+    (:class:`~vibe.cardano.network.chainsync_header_checks.ChainSyncHeaderChecks`)
+    with the TestBlock dictionaries Haskell's ``TestBlock`` gives them:
+    ``realHeaderInFutureCheck defaultClockSkew system_time`` over
+    ``neverForksHardForkSummary`` (TB:745-747), ``trivialForecast``
+    (TB:737-739; a test may pass a bounded one), ``validateHeader`` through
+    :class:`EnvelopeView` (the envelope, TB:694-735, and ``Bft`` with mock
+    signatures, TB:549-568), ``headerPrevHash = thPrevHash``.
+    ``prefer_theirs`` (``checkPreferTheirsOverOurs``) defaults to the
+    longer chain (``preferAnchoredCandidate`` by block number, without the
+    TestBlock's tiebreaker).
+    """
+    from vibe.cardano.consensus.header_validation import validate_header_history
+    from vibe.cardano.consensus.in_future_check import (
+        DEFAULT_CLOCK_SKEW,
+        real_header_in_future_check,
+    )
+    from vibe.cardano.network.chainsync_header_checks import (
+        ChainSyncHeaderChecks,
+        wait_for_our_chain_to_move,
+    )
+
+    top = cfg.top_level_config()
+
+    def validate(ledger_view: Any, hdr: Any, slot_time: Any, history: Any) -> Any:
+        return validate_header_history(
+            top, ledger_view, EnvelopeView(hdr, cfg), slot_time, history
+        )
+
+    def prefer(ours: Any, theirs: Any) -> bool:
+        # The longer chain; the TestBlock's tiebreaker plays no part in these tests.
+        def length(frag: Any) -> int:
+            n = frag.head_block_no()
+            return -1 if isinstance(n, Origin) else int(n)
+
+        return length(theirs) > length(ours)
+
+    return ChainSyncHeaderChecks(
+        in_future_check=real_header_in_future_check(
+            DEFAULT_CLOCK_SKEW,
+            system_time,
+            hard_fork_summary=lambda _lcfg, _lst: test_block_hard_fork_summary(cfg),
+        ),
+        ledger_config=cfg,
+        ledger_view_forecast_at=ledger_view_forecast_at,
+        validate_header=validate,
+        get_past_ledger=get_past_ledger,
+        get_is_invalid_block=get_is_invalid_block,
+        prefer_theirs=prefer if prefer_theirs is None else prefer_theirs,
+        wait_our_chain_moved=wait_for_our_chain_to_move(get_current_chain),
+        pipelining=pipelining,
+        header_prev_hash=lambda hdr: hdr.prev_hash,
+    )
+
+
+test_block_chain_sync_header_checks.__test__ = False  # type: ignore[attr-defined]
 
 
 def chain_sel_config(cfg: TestBlockConfig, get_header: Callable[[Any], Any] | None = None) -> Any:

@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
@@ -61,7 +61,7 @@ from vibe.cardano.network.blockfetch_logic import (
     block_fetch_logic,
     default_block_fetch_configuration,
 )
-from vibe.cardano.network.chainsync_client import HeaderChecks, UnvalidatedHeaderChecks
+from vibe.cardano.network.chainsync_client import HeaderChecks
 from vibe.cardano.network.chainsync_client_state import (
     ChainSyncClientHandleCollection,
     new_chain_sync_client_handle_collection,
@@ -109,8 +109,10 @@ class BlockFetchKernel:
         block_fetch_interface: ``blockFetchInterface`` of ``InternalState``.
         security_param: ``protocolSecurityParam (configConsensus
             getTopLevelConfig)``, the chain-sync client's ``k``.
-        header_checks: the chain-sync client's ``someHeaderInFutureCheck`` and
-            header validation (m7.7.13; the stand-in validates nothing).
+        header_checks: the chain-sync client's header checks over ``cfg``,
+            ``someHeaderInFutureCheck`` and the ``ChainDbView`` (M7.7.13:
+            :class:`~vibe.cardano.network.chainsync_header_checks.ChainSyncHeaderChecks`
+            in the node); no default.
         get_diffusion_pipelining_support: ``getDiffusionPipeliningSupport``.
     """
 
@@ -120,7 +122,7 @@ class BlockFetchKernel:
     get_chain_sync_handles: ChainSyncClientHandleCollection[Any]
     block_fetch_interface: BlockFetchConsensusInterfaceImpl
     security_param: int
-    header_checks: HeaderChecks = field(default_factory=UnvalidatedHeaderChecks)
+    header_checks: HeaderChecks
     get_diffusion_pipelining_support: DiffusionPipeliningSupport = (
         DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON
     )
@@ -142,8 +144,8 @@ def init_block_fetch_kernel(
     get_ledger_state_judgement: Callable[[Transaction], LedgerStateJudgement] = (
         lambda _tx: LedgerStateJudgement.TOO_OLD
     ),
+    header_checks: HeaderChecks,
     block_fetch_chain_db_view: BlockFetchChainDbView | None = None,
-    header_checks: HeaderChecks | None = None,
     header_matches_block: Callable[[Any, Any], bool] | None = None,
     get_header: Callable[[Any], Any] | None = None,
 ) -> BlockFetchKernel:
@@ -205,7 +207,7 @@ def init_block_fetch_kernel(
         get_chain_sync_handles=var_chain_sync_handles,
         block_fetch_interface=block_fetch_interface,
         security_param=security_param,
-        header_checks=header_checks if header_checks is not None else UnvalidatedHeaderChecks(),
+        header_checks=header_checks,
         get_diffusion_pipelining_support=pipelining,
     )
 
@@ -274,6 +276,7 @@ def init_cardano_block_fetch_kernel(
     top_level_config: Any,
     *,
     system_start: Any,
+    system_time: Any,
     get_current_slot: Callable[[Transaction], int | None],
 ) -> BlockFetchKernel:
     """The node's :class:`BlockFetchKernel` for ``CardanoBlock`` over its ChainDB.
@@ -290,17 +293,21 @@ def init_cardano_block_fetch_kernel(
       ``BlockSupportsDiffusionPipelining (CardanoBlock c)``, allocated per
       fetch client;
     * ``chain_comparison``: :func:`cardano_chain_comparison`;
-    * ``header_checks``: the chain-sync header checks with each header's
-      slot time from the ledger at the intersection
-      (:func:`~vibe.cardano.network.chainsync_slot_time.cardano_slot_time_header_checks`
-      over ``getPastLedger`` and ``configLedger cfg``; header validation
-      itself is m7.7.13);
+    * ``header_checks``: the chain-sync client's header checks (M7.7.13,
+      :func:`~vibe.cardano.network.chainsync_header_checks.cardano_chain_sync_header_checks`):
+      ``chainSyncFutureCheck = realHeaderInFutureCheck defaultClockSkew
+      systemTime`` (``Node.hs:591``, ``Node.hs:1143-1144``), the hard fork
+      ``ledgerViewForecastAt`` and ``validateHeader cfg``, over the ChainDB's
+      ``getPastLedger``, ``getIsInvalidBlock`` and ``getCurrentChain``, with
+      ``checkPreferTheirsOverOurs``'s ``preferAnchoredCandidate``;
     * ``get_header``: ``getHeader`` of ``GetHeader (HardForkBlock xs)``
       (:func:`vibe.cardano.consensus.hardfork.cardano.chain_sel.get_header`,
       Byron blocks included);
     * ``disconnect``: the default ``mkPunishThisThread``.
 
-    ``system_start`` is ``getSystemStart (configBlock cfg)``; ``get_current_slot``
+    ``system_start`` is ``getSystemStart (configBlock cfg)``; ``system_time``
+    the node's ``SystemTime`` (``defaultSystemTime systemStart``, the one its
+    ``BlockchainTime`` reads, ``Node.hs:503-510``); ``get_current_slot``
     is ``getCurrentSlot btime`` (``None`` is ``CurrentSlotUnknown``), which
     decides between bulk sync and deadline mode. The node passes the slot of
     its hard-fork ``BlockchainTime`` (``_start_node_threads``, since M7.3.17b).
@@ -310,7 +317,7 @@ def init_cardano_block_fetch_kernel(
     and ``initInternalState`` (NK:463-532).
     """
     from vibe.cardano.consensus.hardfork.cardano import chain_sel
-    from vibe.cardano.network.chainsync_slot_time import cardano_slot_time_header_checks
+    from vibe.cardano.network.chainsync_header_checks import cardano_chain_sync_header_checks
     from vibe.cardano.storage.chain_db.invalid_block_punishment import (
         mk_for_diffusion_pipelining,
     )
@@ -327,11 +334,14 @@ def init_cardano_block_fetch_kernel(
         chain_comparison=cardano_chain_comparison(bcfg),
         system_start=system_start,
         get_current_slot=get_current_slot,
-        header_checks=cardano_slot_time_header_checks(
-            chain_db.get_past_ledger,
-            top_level_config.ledger,
-            prefer_theirs=_prefer_theirs_over_ours(bcfg),
+        header_checks=cardano_chain_sync_header_checks(
+            top_level_config,
+            system_time,
+            get_past_ledger=chain_db.get_past_ledger,
+            get_is_invalid_block=chain_db.get_is_invalid_block,
             get_current_chain=chain_db.get_current_chain,
+            prefer_theirs=_prefer_theirs_over_ours(bcfg),
+            pipelining=DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON,
         ),
         get_header=chain_sel.get_header,
     )

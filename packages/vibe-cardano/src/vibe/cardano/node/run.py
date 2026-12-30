@@ -993,6 +993,20 @@ def _system_start(config: NodeConfig, cfg: Any) -> Any:
     return SystemStart(params.byron_protocol_params.byron_genesis.system_start)
 
 
+def _system_time(config: NodeConfig, cfg: Any) -> Any:
+    """``systemTime = defaultSystemTime systemStart (blockchainTimeTracer ...)`` (Node.hs:506-510).
+
+    ``defaultSystemTime`` reads the OS clock and subtracts the system start;
+    it keeps no state, so the value :func:`_start_blockchain_time` builds
+    for the ``BlockchainTime`` and the one the chain-sync client's in-future
+    check reads (``realHeaderInFutureCheck llrnMaxClockSkew systemTime``,
+    Node.hs:591) are the same clock, as Haskell's one ``systemTime`` is.
+    """
+    from vibe.cardano.consensus.blockchain_time import default_system_time
+
+    return default_system_time(_system_start(config, cfg), _blockchain_time_tracer)
+
+
 def _current_slot_or_none(slot: Any) -> int | None:
     """A ``CurrentSlot`` as the block-fetch kernel takes it: ``CurrentSlotUnknown`` is ``None``.
 
@@ -1032,7 +1046,6 @@ def _start_blockchain_time(config: NodeConfig, chain_db: Any, threads: NodeThrea
     from vibe.cardano.consensus.blockchain_time import (
         BackoffDelay,
         HardForkBlockchainTimeArgs,
-        default_system_time,
         hard_fork_blockchain_time,
     )
     from vibe.core.resource_registry import asyncio_run
@@ -1042,7 +1055,7 @@ def _start_blockchain_time(config: NodeConfig, chain_db: Any, threads: NodeThrea
         raise ValueError("the node's BlockchainTime needs NodeConfig.protocol_info")
     cfg = pinfo.pinfo_config
     system_start = _system_start(config, cfg)
-    system_time = default_system_time(system_start, _blockchain_time_tracer)
+    system_time = _system_time(config, cfg)
     handoff: concurrent.futures.Future[Any] = concurrent.futures.Future()
 
     async def backoff_delay() -> BackoffDelay:
@@ -1153,6 +1166,9 @@ def _start_node_threads(
         top_level_config,
         # getSystemStart (configBlock cfg), as the node's BlockchainTime reads it.
         system_start=_system_start(config, top_level_config),
+        # The chain-sync client's in-future check reads the node's systemTime
+        # (realHeaderInFutureCheck defaultClockSkew systemTime, Node.hs:591, M7.7.13).
+        system_time=_system_time(config, top_level_config),
         # getCurrentSlot btime; CurrentSlotUnknown is None.
         get_current_slot=lambda _tx: _current_slot_or_none(btime.get_current_slot()),
     )

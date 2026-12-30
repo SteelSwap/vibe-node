@@ -58,7 +58,7 @@ from vibe.cardano.network.chainsync_client_state import (
     ChainSyncState,
     new_chain_sync_client_handle_collection,
 )
-from vibe.cardano.network.chainsync_slot_time import SlotTimeHeaderChecks
+from vibe.cardano.network.chainsync_header_checks import ChainSyncHeaderChecks
 from vibe.cardano.node import n2n_apps
 from vibe.cardano.node.kernel_fetch import (
     CandidatePeerTip,
@@ -130,12 +130,13 @@ def test_kernel_adds_a_fetched_block_that_chain_sel_adopts(tmp_path: Path) -> No
             chain_db,
             tlc,
             system_start=SystemStart(config.system_start),
+            system_time=None,
             get_current_slot=lambda _tx: None,
         )
         iface = kernel.block_fetch_interface
         assert kernel.security_param == tlc.protocol.k
         assert kernel.get_chain_db is chain_db
-        assert isinstance(kernel.header_checks, SlotTimeHeaderChecks)
+        assert isinstance(kernel.header_checks, ChainSyncHeaderChecks)
         assert iface.header_block_fetch_size is estimate_block_size
         assert iface.get_header is chain_sel.get_header
         cmp = iface.chain_comparison
@@ -232,6 +233,11 @@ class _PunishingChainDb:
     def get_current_chain(self, _tx: object = None) -> AnchoredFragment[Any]:
         return AnchoredFragment.from_oldest_first(ANCHOR_GENESIS, [])
 
+    def get_is_invalid_block(self) -> Any:
+        from vibe.cardano.network.blockfetch.consensus_interface import initial_with_fingerprint
+
+        return initial_with_fingerprint(lambda _h: None)
+
     async def add_block_async(self, punish: Any, blk: Any) -> Any:
         self.added.append(blk)
         if blk is self.bad:
@@ -251,7 +257,7 @@ def test_an_invalid_block_kills_only_the_thread_that_fetched_it() -> None:
     db = _PunishingChainDb(bad)
     tlc = SimpleNamespace(block=None, protocol=SimpleNamespace(k=5), ledger=None)
     kernel = init_cardano_block_fetch_kernel(
-        db, tlc, system_start=None, get_current_slot=lambda _tx: None
+        db, tlc, system_start=None, system_time=None, get_current_slot=lambda _tx: None
     )
     iface = kernel.block_fetch_interface
     stop = threading.Event()

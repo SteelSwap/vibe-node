@@ -252,7 +252,11 @@ class N2NInitiatorApps:
 
         ``bracketSyncWithFetchClient`` is outside ``bracketChainSyncClient``,
         so that every candidate chain has a fetch client to fetch it with
-        (NTN:813-818). The client runs under ``byteLimitsChainSync`` and
+        (NTN:813-818); ``bracketChainSyncClient`` gets the client's tracer,
+        ``defaultChainDbView``, the version and
+        ``getDiffusionPipeliningSupport`` for its ``rejectInvalidBlocks``
+        watcher (NTN:821-831), and the client the kernel's header checks
+        (``chainSyncFutureCheck`` and ``cfg``, M7.7.13). The client runs under ``byteLimitsChainSync`` and
         ``chainSyncTimeouts peerTrustable``, the apps' limits for the peer's
         ``PeerTrustable`` (NTN:840), and ``chainSyncRng``: every peer's client
         starts from the same generator, split once from the apps' (the
@@ -267,14 +271,25 @@ class N2NInitiatorApps:
         rnd = random.Random(self.chain_sync_seed)
         tracer, metrics = self.chain_sync_tracer, self.header_metrics_tracer
 
+        def cs_tracer(ev: object) -> None:
+            tracer((them, ev))
+
         async def run() -> ChainSyncClientResult:
-            async with bracket_chain_sync_client(kernel.get_chain_sync_handles, them) as cs_state:
+            chain_db_view = default_chain_db_view(kernel.get_chain_db)
+            async with bracket_chain_sync_client(
+                kernel.get_chain_sync_handles,
+                them,
+                tracer=cs_tracer,
+                chain_db_view=chain_db_view,
+                version=version,
+                pipelining=kernel.get_diffusion_pipelining_support,
+            ) as cs_state:
                 cfg = ConfigEnv(
                     security_param=kernel.security_param,
-                    chain_db_view=default_chain_db_view(kernel.get_chain_db),
+                    chain_db_view=chain_db_view,
                     header_checks=kernel.header_checks,
                     read_header=codecs.read_header,
-                    tracer=lambda ev: tracer((them, ev)),
+                    tracer=cs_tracer,
                 )
                 dyn = DynamicEnv.from_state_view(
                     cs_state,

@@ -1,0 +1,417 @@
+"""The chain-sync client's header checks over Haskell-forged Conway headers (M7.7.13, NET-5, CPH-19).
+
+The node's checks
+(:func:`~vibe.cardano.network.chainsync_header_checks.cardano_chain_sync_header_checks`:
+``realHeaderInFutureCheck defaultClockSkew``, the hard fork ``ledgerViewForecastAt`` and
+``validateHeader cfg``) run inside the real client
+(:func:`~vibe.cardano.network.chainsync_client.chain_sync_client`), which reads the
+headers off the wire with the strict N2N codec, against the six-epoch 11.2.4 Conway
+devnet chain of ``tests/conformance/vectors/consensus/praos-header-replay/`` (161
+headers forged by Haskell's ``db-synthesizer``; ``db-analyser --store-ledger``
+snapshots at slots 2, 508, 1064, 1549, 2022, 2504 and 2773; k = 5, f = 1/20, so the
+stability window 3k/f is 300 slots).
+
+The replay gate (every header Haskell accepted is accepted, zero false rejections):
+
+* **Gate A, the full hooks.** Our selection is a snapshot's block (and ``Origin``,
+  with ``pInfoInitLedger``); the peer serves the headers after it. ``checkTime`` reads
+  that ledger at the intersection, so a header gets through only within its forecast
+  range (``maxFor = succ tip + 3k/f``, Shelley ``SupportsProtocol.hs:55-77``); every
+  header in range must be accepted, and the first one past it must make the client
+  wait (``TraceWaitingBeyondForecastHorizon``), not reject.
+* **Gate B, ``validateHeader`` for every header.** The checks' ``validate_header`` for
+  all 161 headers in chain order, each against its epoch's ledger view
+  (:class:`~vibe.tools.oracle.praos_header_replay.EpochLedgerViews`, whose views
+  ``test_praos_header_replay.py`` checks against the pinned oracle's).
+
+What is missing for Gate A to cover every header: a ledger state at a block at most
+300 slots before each header, i.e. ``db-analyser --store-ledger`` snapshots at least
+every 300 slots (one per epoch is what the corpus has). The test counts what each
+gate covered.
+
+The audit rows with Cardano headers: ``dup_header_repeat`` (G19 headers-praos-56,
+chainsel-48, wire-37: blocks 0-5 then block 5's header again is
+``HeaderError (HeaderEnvelopeError (UnexpectedBlockNo 6 5))``) and a Praos failure (a
+flipped KES signature byte is ``HeaderError (HeaderProtocolError
+(HardForkValidationErrFromEra (InvalidKesSignatureOCERT ...)))``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
+
+import cbor2
+import pytest
+
+from vibe.cardano.consensus.blockchain_time import RelativeTime
+from vibe.cardano.consensus.hardfork.combinator.ledger import hard_fork_summary
+from vibe.cardano.consensus.hardfork.combinator.protocol import HardForkValidationErrFromEra
+from vibe.cardano.consensus.header_validation import (
+    HeaderEnvelopeFailure,
+    HeaderProtocolError,
+    HeaderStateHistory,
+    HeaderStateWithTime,
+    UnexpectedBlockNo,
+    mk_header_state_with_time_from_summary,
+)
+from vibe.cardano.consensus.protocol import praos as P
+from vibe.cardano.network import chainsync_client as csc
+from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, Anchor, AnchoredFragment
+from vibe.cardano.network.block import ORIGIN, Point, Tip, encode_tip
+from vibe.cardano.network.blockfetch.consensus_interface import Fingerprint, WithFingerprint
+from vibe.cardano.network.chainsync import (
+    MsgDone,
+    MsgFindIntersect,
+    decode_client_message,
+    encode_await_reply,
+    encode_intersect_found,
+    encode_intersect_not_found,
+)
+from vibe.cardano.network.chainsync_header_checks import cardano_chain_sync_header_checks
+from vibe.cardano.testing.fakes.clock import FakeClock
+from vibe.core.stm import TVar
+from vibe.tools.oracle import praos_header_replay as R
+
+pytestmark = [pytest.mark.golden, pytest.mark.conformance]
+
+REPO = Path(__file__).resolve().parents[3]
+CHAIN = REPO / "tests/conformance/vectors/consensus/praos-header-replay"
+#: 3k/f of the devnet (k = 5, f = 1/20).
+STABILITY_WINDOW = 300
+#: A clock past every onset of the chain: no header is in the future.
+LATE = RelativeTime(Fraction(10**9))
+
+
+@pytest.fixture(autouse=True)
+def _assertions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``ENABLE_ASSERTIONS``: every ``KnownIntersectionState`` is checked."""
+    monkeypatch.setattr(csc, "ASSERTIONS", True)
+
+
+@pytest.fixture(scope="module")
+def inputs() -> R.ReplayInputs:
+    from vibe.cardano.node.n2n_apps import _cardano_codecs
+
+    _cardano_codecs(None)  # the strict Shelley-era N2N header decoders
+    return R.load_replay_dir(CHAIN)
+
+
+@pytest.fixture(scope="module")
+def origin_ext() -> Any:
+    """``pInfoInitLedger``: the ledger at ``Origin`` (``protocolInfoCardano``)."""
+    from vibe.cardano.consensus.hardfork.cardano.node import protocol_info_cardano
+    from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
+        protocol_params_from_files,
+    )
+    from vibe.cardano.node.cardano_config import build_node_configuration
+    from vibe.cardano.node.protocol.cardano import read_genesis_files
+    from vibe.cardano.storage.fs.api import MountPoint
+    from vibe.cardano.storage.fs.io import io_has_fs
+
+    nc = build_node_configuration(["run", "--config", str(CHAIN / "env/configuration.yaml")])
+    params = protocol_params_from_files(
+        nc.protocol_config, read_genesis_files(nc.protocol_config, nc.protocol_files)
+    )
+    genesis_dir = Path(nc.protocol_config.shelley.genesis_file).parent
+    return protocol_info_cardano(io_has_fs(MountPoint(str(genesis_dir))), params).pinfo_init_ledger
+
+
+# ---------------------------------------------------------------------------
+# The wire, our node, the peer
+# ---------------------------------------------------------------------------
+
+
+def wire_header(h: R.ChainHeader, raw: bytes | None = None) -> bytes:
+    """``encodeNodeToNode`` of the hard fork header: ``[era index, tag24(header bytes)]``."""
+    return cbor2.dumps([int(h.era), cbor2.CBORTag(24, raw if raw is not None else h.raw)])
+
+
+def pt(h: R.ChainHeader) -> Point:
+    return Point(h.slot, h.hash)
+
+
+class Channel:
+    def __init__(self) -> None:
+        self.inbox: asyncio.Queue[bytes] = asyncio.Queue()
+        self.sent: asyncio.Queue[bytes] = asyncio.Queue()
+
+    async def send(self, payload: bytes) -> None:
+        await self.sent.put(payload)
+
+    async def recv(self) -> bytes:
+        return await self.inbox.get()
+
+
+class Peer:
+    """Intersects at the first point it knows, then rolls forward ``script`` in order."""
+
+    def __init__(self, known: list[Any], script: list[tuple[R.ChainHeader, bytes]]) -> None:
+        self.known = known
+        self.script = script
+        last = script[-1][0]
+        self.tip = Tip(pt(last), last.block_no)
+
+    async def run(self, ch: Channel) -> None:
+        i = 0
+        while True:
+            msg = decode_client_message(await ch.sent.get())
+            if isinstance(msg, MsgDone):
+                return
+            if isinstance(msg, MsgFindIntersect):
+                found = next((p for p in msg.points if p in self.known), None)
+                if found is None:
+                    await ch.inbox.put(encode_intersect_not_found(self.tip))
+                else:
+                    await ch.inbox.put(encode_intersect_found(found, self.tip))
+                continue
+            if i < len(self.script):
+                h, wire = self.script[i]
+                i += 1
+                await ch.inbox.put(b"\x83\x02" + wire + encode_tip(self.tip))
+            else:
+                await ch.inbox.put(encode_await_reply())
+
+
+class Node:
+    """Our selection: an empty fragment anchored at one block whose ledger we have."""
+
+    def __init__(self, inputs: R.ReplayInputs, anchor: R.ChainHeader | None, ext: Any) -> None:
+        self.cfg = inputs.cfg
+        self.ext = ext
+        if anchor is None:
+            self.anchor_point: Any = ORIGIN
+            frag_anchor: Any = ANCHOR_GENESIS
+        else:
+            self.anchor_point = pt(anchor)
+            frag_anchor = Anchor(slot=anchor.slot, hash=anchor.hash, block_no=anchor.block_no)
+        self.frag: AnchoredFragment[Any] = AnchoredFragment.from_oldest_first(frag_anchor, [])
+        self.chain = TVar(self.frag)
+        summary = hard_fork_summary(self.cfg.ledger, ext.ledger_state)
+        self.history = HeaderStateHistory(
+            mk_header_state_with_time_from_summary(summary, ext.header_state), ()
+        )
+        if anchor is None:
+            self.history = HeaderStateHistory(
+                HeaderStateWithTime(ext.header_state, RelativeTime(Fraction(0))), ()
+            )
+
+    def get_past_ledger(self, point: Any) -> Any:
+        return self.ext if point == self.anchor_point else None
+
+    def view(self) -> csc.ChainDbView:
+        return csc.ChainDbView(
+            get_current_chain=lambda: self.frag,
+            get_header_state_history=lambda: self.history,
+            get_is_invalid_block=lambda: WithFingerprint(lambda _h: None, Fingerprint(0)),
+        )
+
+    def checks(self) -> Any:
+        return cardano_chain_sync_header_checks(
+            self.cfg,
+            FakeClock(LATE),
+            get_past_ledger=self.get_past_ledger,
+            get_is_invalid_block=lambda: WithFingerprint(lambda _h: None, Fingerprint(0)),
+            get_current_chain=lambda tx: tx.read(self.chain),
+            prefer_theirs=lambda _ours, _theirs: True,
+        )
+
+
+async def run_client(
+    node: Node,
+    script: list[tuple[R.ChainHeader, bytes]],
+    *,
+    stop_at: R.ChainHeader | None = None,
+    timeout: float = 120,
+    traces: list[object] | None = None,
+) -> tuple[Any, list[object], AnchoredFragment[Any] | None]:
+    """The client against a peer serving ``script`` after our anchor; stops at ``stop_at``."""
+    traces = [] if traces is None else traces
+    seen: list[AnchoredFragment[Any]] = []
+    cfg = csc.ConfigEnv(
+        security_param=node.cfg.protocol.k,
+        chain_db_view=node.view(),
+        header_checks=node.checks(),
+        tracer=traces.append,
+    )
+
+    def control() -> csc.ControlMessage:
+        if stop_at is not None and seen and seen[-1].head_point() == pt(stop_at):
+            return csc.ControlMessage.TERMINATE
+        return csc.ControlMessage.CONTINUE
+
+    dyn = csc.DynamicEnv(
+        set_candidate=seen.append,
+        set_latest_slot=lambda _s: None,
+        idling=csc.Idling(lambda: None, lambda: None),
+        control_message=control,
+    )
+    ch = Channel()
+    peer = Peer([node.anchor_point], script)
+    srv = asyncio.create_task(peer.run(ch))
+    try:
+        result = await asyncio.wait_for(csc.chain_sync_client(cfg, dyn, ch), timeout)
+    finally:
+        srv.cancel()
+    return result, traces, seen[-1] if seen else None
+
+
+def _starts(inputs: R.ReplayInputs, origin_ext: Any) -> list[tuple[R.ChainHeader | None, Any]]:
+    """``Origin`` and every snapshot's block, with the ledger there."""
+    by_slot = {h.slot: h for h in inputs.headers}
+    out: list[tuple[R.ChainHeader | None, Any]] = [(None, origin_ext)]
+    for snap in inputs.snapshots:
+        out.append((by_slot[snap.tip_slot], snap.ext))
+    return out
+
+
+def _in_range(anchor: R.ChainHeader | None, h: R.ChainHeader) -> bool:
+    """``maxFor = succWithOrigin at + 3k/f`` (Shelley SupportsProtocol.hs:55-77), exclusive."""
+    at = -1 if anchor is None else anchor.slot
+    return h.slot < at + 1 + STABILITY_WINDOW
+
+
+# ---------------------------------------------------------------------------
+# The replay gate
+# ---------------------------------------------------------------------------
+
+
+async def test_gate_a_every_header_in_range_passes_the_full_hooks(
+    inputs: R.ReplayInputs, origin_ext: Any
+) -> None:
+    """From ``Origin`` and from every snapshot's block: every header within the forecast
+    range of that ledger is accepted by the client (record arrival, known-invalid,
+    ``checkTime``, ``validateHeader``), and the candidate ends at the last of them.
+    """
+    covered: set[bytes] = set()
+    for anchor, ext in _starts(inputs, origin_ext):
+        after = [h for h in inputs.headers if anchor is None or h.block_no > anchor.block_no]
+        window = [h for h in after if _in_range(anchor, h)]
+        if not window:
+            continue
+        node = Node(inputs, anchor, ext)
+        result, traces, cand = await run_client(
+            node, [(h, wire_header(h)) for h in window], stop_at=window[-1]
+        )
+        assert result == csc.AskedToTerminate(), (anchor and anchor.slot, result)
+        assert cand is not None and cand.head_point() == pt(window[-1])
+        validated = [
+            ev.header.get_header_fields().hash
+            for ev in traces
+            if isinstance(ev, csc.TraceValidatedHeader)
+        ]
+        assert validated == [h.hash for h in window]
+        assert not [ev for ev in traces if isinstance(ev, csc.TraceException)]
+        covered |= set(validated)
+    # 161 headers; what the seven ledgers in the corpus can reach through the full hooks.
+    assert len(inputs.headers) == 161
+    assert len(covered) == GATE_A_COVERED, len(covered)
+
+
+#: Headers Gate A reaches with the corpus's seven ledgers (Origin and the snapshots).
+GATE_A_COVERED = 107
+
+
+async def test_gate_a_past_the_forecast_range_the_client_waits(
+    inputs: R.ReplayInputs, origin_ext: Any
+) -> None:
+    """The first header past ``Origin``'s forecast range makes the client wait
+    (``TraceWaitingBeyondForecastHorizon``), not reject: G19 headers-praos-42.
+    """
+    window = [h for h in inputs.headers if _in_range(None, h)]
+    beyond = next(h for h in inputs.headers if not _in_range(None, h))
+    node = Node(inputs, None, origin_ext)
+    script = [(h, wire_header(h)) for h in [*window, beyond]]
+    traces: list[object] = []
+    with pytest.raises(TimeoutError):
+        await run_client(node, script, timeout=10, traces=traces)
+    # The run is cancelled while it waits for our selection to move.
+    assert csc.TraceWaitingBeyondForecastHorizon(beyond.slot) in traces
+    assert not [ev for ev in traces if isinstance(ev, csc.TraceException)]
+    validated = [
+        ev.header.get_header_fields().hash
+        for ev in traces
+        if isinstance(ev, csc.TraceValidatedHeader)
+    ]
+    assert validated == [h.hash for h in window]
+
+
+async def test_gate_b_validate_header_accepts_every_header(inputs: R.ReplayInputs) -> None:
+    """``validateHeader cfg`` of the node's checks over all 161 headers, each with its
+    epoch's ledger view: zero rejections, and the history's tip is the last header's.
+    """
+    from vibe.cardano.binary.decoder import decode_full
+    from vibe.cardano.network.chainsync_client import read_cardano_header
+
+    views = R.EpochLedgerViews(inputs.cfg.ledger, inputs.snapshots)
+    checks = cardano_chain_sync_header_checks(
+        inputs.cfg,
+        FakeClock(LATE),
+        get_past_ledger=lambda _p: pytest.fail("validateHeader reads no ledger"),
+        get_is_invalid_block=lambda: pytest.fail("not checked here"),
+        get_current_chain=lambda _tx: pytest.fail("not waited on here"),
+        prefer_theirs=lambda _o, _t: True,
+    )
+    history = HeaderStateHistory(HeaderStateWithTime(inputs.start, RelativeTime(Fraction(0))), ())
+    for h in inputs.headers:
+        hdr = decode_full(0, "Header", read_cardano_header, wire_header(h))
+        assert hdr.get_header_fields().hash == h.hash
+        history = checks.validate_header(
+            views.at(h.slot), hdr, RelativeTime(Fraction(h.slot)), history
+        )
+    assert len(history.states) == len(inputs.headers)
+    tip = history.current().hswt_header_state.header_state_tip
+    assert (tip.ann_tip_slot_no, tip.ann_tip_block_no) == (
+        inputs.headers[-1].slot,
+        inputs.headers[-1].block_no,
+    )
+
+
+# ---------------------------------------------------------------------------
+# The audit rows with Cardano headers
+# ---------------------------------------------------------------------------
+
+
+async def test_dup_header_repeat_is_unexpected_block_no(
+    inputs: R.ReplayInputs, origin_ext: Any
+) -> None:
+    """G19 ``dup_header_repeat``: blocks 0-5 then block 5's header again is
+    ``HeaderError (point 5) (HeaderEnvelopeError (UnexpectedBlockNo 6 5)) ourTip theirTip``
+    (``validateEnvelope``, HeaderValidation.hs:520-545; C:1926-1932), and the client ends
+    with it. Fails without M7.7.13: the stand-in validated nothing.
+    """
+    first = inputs.headers[:6]
+    assert [h.block_no for h in first] == list(range(6))
+    node = Node(inputs, None, origin_ext)
+    script = [(h, wire_header(h)) for h in [*first, first[5]]]
+    with pytest.raises(csc.HeaderError) as info:
+        await run_client(node, script)
+    exc = info.value
+    assert exc.point == pt(first[5])
+    assert isinstance(exc.error, HeaderEnvelopeFailure)
+    assert exc.error.error == UnexpectedBlockNo(expected=6, actual=5)
+    assert exc.our_tip == Tip(ORIGIN, 0)
+    assert exc.their_tip == Tip(pt(first[5]), 5)
+
+
+async def test_a_bad_kes_signature_is_a_header_protocol_error(
+    inputs: R.ReplayInputs, origin_ext: Any
+) -> None:
+    """One flipped byte of block 6's KES signature (the header's last bytes): ``HeaderError
+    (HeaderProtocolError (HardForkValidationErrFromEra (InvalidKesSignatureOCERT ...)))``
+    (Praos.hs:645-646). Fails without M7.7.13: the stand-in validated nothing.
+    """
+    first = inputs.headers[:7]
+    target = first[6]
+    raw = bytearray(target.raw)
+    raw[-1] ^= 0x01
+    node = Node(inputs, None, origin_ext)
+    script = [(h, wire_header(h)) for h in first[:6]] + [(target, wire_header(target, bytes(raw)))]
+    with pytest.raises(csc.HeaderError) as info:
+        await run_client(node, script)
+    err = info.value.error
+    assert isinstance(err, HeaderProtocolError)
+    assert isinstance(err.error, HardForkValidationErrFromEra)
+    assert isinstance(err.error.error, P.InvalidKesSignatureOCERT)
