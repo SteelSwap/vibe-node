@@ -364,6 +364,16 @@ def test_haskell_reopened_tip_numbers_its_block() -> None:
     )
     assert chaos.haskell_reopened_tip([genesis], [])["block_no"] == -1
     assert chaos.haskell_reopened_tip([], HS_ADOPTIONS) is None
+    # A block in the middle of a catch-up batch is not a newtip of the node's
+    # own lines; a producer that added it on its own names it (VNODE-806).
+    assert chaos.haskell_reopened_tip([opened], [], HS_ADOPTIONS)["block_no"] == 313
+    assert chaos.haskell_reopened_tip([opened], HS_ADOPTIONS[:1], HS_ADOPTIONS)["block_no"] == 313
+
+
+def test_haskell_log_tip_is_the_last_adoption() -> None:
+    assert chaos.haskell_log_tip(HS_ADOPTIONS) == {"slot": 9126, "hash": TIP_H, "block_no": 313}
+    assert chaos.haskell_log_tip(HS_ADOPTIONS[:1])["block_no"] == 312
+    assert chaos.haskell_log_tip(["not json at all"]) is None
 
 
 def test_the_script_keeps_both_nodes_adoption_lines(tmp_path: Path) -> None:
@@ -453,6 +463,22 @@ def test_cycle_and_report_commands(tmp_path: Path, capsys: pytest.CaptureFixture
     assert chaos.main(hs_args) == 0
     hs = json.loads(capsys.readouterr().out)
     assert hs["reopened_tip"]["block_no"] == 313 and hs["restored_behind_cut_by"] == 3
+    assert hs["behind_from"] == "probe" and hs["tip_at_kill"] is None
+    # The tip the trace ended on at the kill wins over the probe taken before
+    # arming: two blocks adopted while the fault waited count (VNODE-806).
+    at_kill = json.dumps({"slot": 9170, "hash": "ee", "block_no": 318})
+    assert chaos.main([*hs_args, "--tip-at-kill", at_kill]) == 0
+    hs = json.loads(capsys.readouterr().out)
+    assert hs["behind_from"] == "kill" and hs["restored_behind_cut_by"] == 5
+    assert hs["tip_before_cut"]["block_no"] == 316
+    assert chaos.main([*hs_args, "--tip-at-kill", "null"]) == 0
+    assert json.loads(capsys.readouterr().out)["restored_behind_cut_by"] == 3
+    # The other nodes' lines number a reopened tip the node's own do not.
+    adopted.write_text(HS_ADOPTIONS[0] + "\n")
+    chain = tmp_path / "chain.log"
+    chain.write_text("\n".join(HS_ADOPTIONS) + "\n")
+    assert chaos.main([*hs_args, "--chain-lines", str(chain)]) == 0
+    assert json.loads(capsys.readouterr().out)["reopened_tip"]["block_no"] == 313
     cycles = tmp_path / "cycles.jsonl"
     cycles.write_text(json.dumps(line) + "\n")
     final = tmp_path / "final.json"

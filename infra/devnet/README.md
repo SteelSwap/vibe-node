@@ -1781,12 +1781,19 @@ How it works, where it differs from the kill cycles:
   blocks the copy no longer holds as `lost_adopted`, which does not fail.
 - **Lost blocks, for both nodes** (VNODE-806). Each cycle records
   `restored_behind_cut_by`: how many blocks the chain the node reopened with
-  is behind its tip at the cut. vibe's reopened tip is the killcheck's
-  `restored_tip`. Haskell's is its own `ChainDB.OpenEvent.OpenedDB` line,
-  traced once `initialChainSelection` has run (ChainDB/Impl.hs:192, 311;
-  `checks/cycle-NNN.opened.log`), numbered from its
-  `AddedToCurrentChain`/`SwitchedToAFork` lines, which `adoptions.log` now
-  keeps for Haskell too. The report sums it as
+  is behind its tip at the cut. The tip at the cut is `tip_at_kill`, the one
+  the node's adoption trace ends on when it is killed, so blocks adopted
+  while an armed fault waits to fire (up to `ARM_TIMEOUT_S`) count. The probe
+  taken before arming (`tip_before_cut`) stands in only for a run that traced
+  no adoption; `behind_from` says which was used. vibe's reopened tip is the
+  killcheck's `restored_tip`. Haskell's is its own
+  `ChainDB.OpenEvent.OpenedDB` line, traced once `initialChainSelection` has
+  run (ChainDB/Impl.hs:192, 311; `checks/cycle-NNN.opened.log`), numbered from
+  its `AddedToCurrentChain`/`SwitchedToAFork` lines, which `adoptions.log` now
+  keeps for Haskell too. A node catching up adds blocks in batches and names
+  only each batch's last block as `newtip`, so a tip its own lines do not
+  number is looked up in the two Haskell producers' lines (`chain.log`), which
+  add blocks one at a time while in step. The report sums it as
   `counts.restored_behind_cut_blocks` (cycles without a number:
   `restored_behind_cut_unknown`) and gives its spread in
   `restored_behind_cut_by`. `lost_adopted_blocks` stays vibe's only (null

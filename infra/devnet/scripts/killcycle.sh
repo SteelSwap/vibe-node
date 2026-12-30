@@ -310,6 +310,7 @@ if [ "$DRY_RUN" = 1 ]; then
             fi
             echo "+ docker kill --signal=KILL <$SERVICE container>"
             echo "+ docker logs --since <start> <$SERVICE container> | LazyFS lines > $OUT/checks/cycle-$(printf '%03d' "$i").lazyfs.log"
+            echo "+ the tip at the kill: the one its adoption trace ends on (the probe if the run traced none)"
             if [ -n "$CHECK" ]; then
                 echo "+ KC_CYCLE=$i KC_NAME=$PROJECT-killcheck-$i ... bash -c $(printf '%q' "$CHECK")"
             else
@@ -317,6 +318,7 @@ if [ "$DRY_RUN" = 1 ]; then
             fi
             echo "+ docker start <$SERVICE container>; poll probe_tip.py until past max(pre-cut tip, restored tip) or at a Haskell tip (<= ${RESTART_TIMEOUT_S}s); require LastShutdownUnclean in its log"
             echo "+ docker logs --since <restart> <$SERVICE container> | the first OpenedDB line > $OUT/checks/cycle-$(printf '%03d' "$i").opened.log"
+            [ "$IS_VIBE" = 1 ] || echo "+ docker compose logs haskell-node-1 haskell-node-2 | adoption lines > $OUT/chain.log"
             continue
         fi
         echo "cycle $i sleep ${SLEEPS[$((i - 1))]}"
@@ -536,7 +538,7 @@ LAZYFS_LINES='^\[[0-9-]+ [0-9:.]+\] \[console\]|^lazyfs-(run|ctl):'
 # container (and LazyFS, if it still runs, with its un-fsynced pages).
 power_loss_cycle() {
     local i="$1" sleep_s class cut running=0 kill_at t_cut op rgx deadline exit_code
-    local tip_before check_out rc=0 bar resync_s unclean=0 tag
+    local tip_before tip_at_kill check_out rc=0 bar resync_s unclean=0 tag
     sleep_s="${SLEEPS[$((i - 1))]}" class="${CLASSES[$((i - 1))]}"
     tag="$(printf '%03d' "$i")"
     sleep "$sleep_s"
@@ -582,8 +584,17 @@ power_loss_cycle() {
         >"$OUT/checks/cycle-$tag.lazyfs.log" || true
     run_log >"$OUT/ended-run.log"
     cat "$OUT/ended-run.log" >>"$OUT/adoptions.log"
+    # The tip at the cut (VNODE-806): the one the adoption trace ends on at the
+    # kill, so blocks adopted while an armed fault waited to fire count. The
+    # probe above was taken before arming; it stands in for a run that traced
+    # no adoption (chaos.py cycle, behind_from).
+    if [ "$IS_VIBE" = 1 ]; then
+        tip_at_kill="$("${KC[@]}" log-tip --events "$OUT/adoptions.log")"
+    else
+        tip_at_kill="$("${CH[@]}" haskell-log-tip --lines "$OUT/ended-run.log")"
+    fi
     if [ "$tip_before" = null ] && [ "$IS_VIBE" = 1 ]; then
-        tip_before="$("${KC[@]}" log-tip --events "$OUT/adoptions.log")"
+        tip_before="$tip_at_kill"
     fi
 
     check_out="$OUT/checks/cycle-$tag.json"
@@ -608,15 +619,22 @@ power_loss_cycle() {
     # from the killcheck's open of the cut volume (restored_tip).
     docker logs --since "$LAST_START" "$CID" 2>&1 \
         | grep -F '"ns":"ChainDB.OpenEvent.OpenedDB"' >"$OUT/checks/cycle-$tag.opened.log" || true
+    # The Haskell producers' adoption lines number that tip when the node's
+    # own lines do not: catching up, it names only each batch's last block.
+    : >"$OUT/chain.log"
+    if [ "$IS_VIBE" = 0 ]; then
+        "${C[@]}" logs --no-log-prefix haskell-node-1 haskell-node-2 2>&1 \
+            | grep -E "$ADOPTION_LINES" >"$OUT/chain.log" || true
+    fi
 
     "${CH[@]}" cycle --cycle "$i" --sleep "$sleep_s" --cut-class "$class" --cut "$cut" \
         --kill-at "$kill_at" --exit-code "$exit_code" --running-at-cut "$running" \
-        --tip-before "$tip_before" --resync-bar "$bar" \
+        --tip-before "$tip_before" --tip-at-kill "$tip_at_kill" --resync-bar "$bar" \
         --lazyfs-log "$OUT/checks/cycle-$tag.lazyfs.log" \
         --check "$check_out" --check-rc "$rc" --unclean-traced "$unclean" \
         --resync-s "$resync_s" --resync "$OUT/resync.json" \
         --opened "$OUT/checks/cycle-$tag.opened.log" --adoptions "$OUT/adoptions.log" \
-        >>"$OUT/cycles.jsonl"
+        --chain-lines "$OUT/chain.log" >>"$OUT/cycles.jsonl"
     cp "$OUT/resync.json" "$OUT/run-start.json"
     echo "killcycle: cycle $i/$CYCLES slept ${sleep_s}s, class $class, cut $cut, exit $exit_code, check rc $rc, unclean traced $unclean, resync ${resync_s}s"
 }
