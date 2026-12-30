@@ -722,7 +722,7 @@ id = "m7.3.17"
 slug = "hardfork-time-wiring"
 session = "S3b"
 kind = "repair"
-findings = ["CDB-06", "CPH-19", "FORGE-7", "RUN-6", "BHFC-3"]
+findings = ["CDB-06", "FORGE-7", "RUN-6", "BHFC-3"]
 labels = []
 
 [[module]]
@@ -1354,7 +1354,10 @@ id = "m7.7.13"
 slug = "chainsync-client-validation"
 session = "S7"
 kind = "repair"
-findings = ["NET-5"]
+# CPH-19 (no header in-future check) moved here from m7.3.17 on 2026-12-29
+# with its devnet InFutureCheck acceptance: checkTime runs in the ChainSync
+# client (VNODE-574).
+findings = ["NET-5", "CPH-19"]
 labels = []
 
 [[module]]
