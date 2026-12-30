@@ -176,7 +176,7 @@ genesisTestJ gt =
           ]
     , "schedule"
         .= A.object
-          [ "peers" .= peersJ (\ps -> [A.object ["time" .= timeJ t, "point" .= schedulePointJ p] | (t, p) <- ps]) (psSchedule sched)
+          [ "peers" .= peersJ (\ps -> A.toJSON [A.object ["time" .= timeJ t, "point" .= schedulePointJ p] | (t, p) <- ps]) (psSchedule sched)
           , "start_order" .= map show (psStartOrder sched)
           , "min_end_time" .= timeJ (psMinEndTime sched)
           ]
