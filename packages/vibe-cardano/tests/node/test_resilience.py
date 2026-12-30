@@ -35,8 +35,14 @@ from typing import Any
 import pytest
 
 from vibe.cardano.consensus.blockchain_time import SystemClockMovedBackException
-from vibe.cardano.network.block import ORIGIN, Tip
-from vibe.cardano.network.chainsync_client import RolledBackPastIntersection
+from vibe.cardano.consensus.header_validation import HeaderEnvelopeFailure, UnexpectedBlockNo
+from vibe.cardano.network.block import ORIGIN, Point, Tip
+from vibe.cardano.network.chainsync_client import (
+    REJECT_INVALID_BLOCKS_LABEL,
+    HeaderError,
+    InvalidBlock,
+    RolledBackPastIntersection,
+)
 from vibe.cardano.network.connection_id import ConnectionId, SockAddrInet
 from vibe.cardano.node import static_peers
 from vibe.cardano.node.config import PeerAddress
@@ -261,6 +267,24 @@ def _invalid_block(_ctx: Any, _channel: Any) -> None:
     raise PeerSentAnInvalidBlockException()
 
 
+_P5 = Point(slot=5, hash=b"\x05" * 32)
+
+
+def _header_error(_ctx: Any, _channel: Any) -> None:
+    # the chain-sync client's disconnect = throwIO (ChainSync/Client.hs:897, 1928-1932)
+    raise HeaderError(
+        _P5, HeaderEnvelopeFailure(UnexpectedBlockNo(6, 5)), Tip(ORIGIN, 0), Tip(_P5, 5)
+    )
+
+
+def _rejected_invalid_block(_ctx: Any, _channel: Any) -> None:
+    # invalidBlockRejector's InvalidBlock through withWatcher's link (Util/STM.hs:218-221):
+    # a SystemExit subclass in vibe
+    raise ExceptionInLinkedThread(
+        REJECT_INVALID_BLOCKS_LABEL, InvalidBlock(_P5, _P5.hash, "invalid")
+    )
+
+
 @pytest.mark.parametrize(
     ("step", "app"),
     [
@@ -269,6 +293,10 @@ def _invalid_block(_ctx: Any, _channel: Any) -> None:
         pytest.param(_ends_with(ConnectionResetError()), {}, id="ConnectionResetError"),
         pytest.param(_FakeMux, {"cs": _boom}, id="runner-error"),
         pytest.param(_FakeMux, {"bf": _invalid_block}, id="invalid-block"),
+        pytest.param(_FakeMux, {"cs": _header_error}, id="chain-sync-HeaderError"),
+        pytest.param(
+            _FakeMux, {"cs": _rejected_invalid_block}, id="chain-sync-InvalidBlock-linked"
+        ),
     ],
 )
 def test_an_established_failure_waits_the_error_delay_then_redials(
@@ -276,6 +304,12 @@ def test_an_established_failure_waits_the_error_delay_then_redials(
 ) -> None:
     """``ShutdownPeer``: the connection ends, the peer is cold with ``repromoteErrorDelay`` 10 s
     plus ``randomR (0.1, 4)``, one failure counted, then the peer is dialled again.
+
+    The chain-sync cases are M7.7.13's drop: a ``ChainSyncClientException``, bare or inside
+    ``ExceptionInLinkedThread`` (a ``SystemExit`` subclass in vibe), is ``ShutdownPeer``
+    (``consensusRethrowPolicy``, ``Ouroboros/Consensus/Node/RethrowPolicy.hs:117, 119-122,
+    139``), so the connector redials and the node runs on. The connections themselves are
+    ``test_n2n_apps.py``'s section 10.
     """
     connector, sleeps, connects = _run([step], waits=1, apps=ConnectorApps(**app))
     rng = random.Random(SEED)
