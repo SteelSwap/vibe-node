@@ -184,8 +184,32 @@ class Transaction:
             tvar._write(new_value)
 
 
+def _masked_or_none() -> Any:
+    """The registry's ``masked()`` once ``vibe.core.resource_registry`` is loaded, else ``None``.
+
+    Only that module throws asynchronous exceptions (``_throw_to``), so until it
+    is imported no throw can land and nothing needs masking. Looked up in
+    ``sys.modules``, as :func:`_masked_interrupt_pending` is: this module does
+    not import the registry.
+    """
+    registry = sys.modules.get("vibe.core.resource_registry")
+    return None if registry is None else registry.masked()
+
+
 def atomically(fn: Callable[[Transaction], T], max_retries: int = 1000) -> T:
     """Run a transaction function atomically.
+
+    Runs masked against ``throwTo`` (``vibe.core.resource_registry``), with a
+    blocking ``retry`` still interruptible. A throw that arrives meanwhile is
+    raised when the transaction ends, committed or not. GHC never delivers an
+    asynchronous exception inside a commit; vibe's ``throwTo``
+    (``PyThreadState_SetAsyncExc``) could, at the return of the C ``acquire``
+    inside ``threading.Condition.__enter__``. The commit lock was then held,
+    the ``with`` block never started, nothing released the lock, and every
+    later transaction in the process blocked
+    (``tests/test_stm_async_exceptions.py``). Deferring a throw that lands
+    while the transaction runs is timing GHC allows too: the exception could
+    have arrived just after the commit.
 
     The function receives a Transaction object for reading/writing TVars.
     If a conflict is detected at commit time (another thread modified a
@@ -206,6 +230,15 @@ def atomically(fn: Callable[[Transaction], T], max_retries: int = 1000) -> T:
     Raises:
         RuntimeError: If max_retries exceeded.
     """
+    mask = _masked_or_none()
+    if mask is None:
+        return _atomically(fn, max_retries)
+    with mask:
+        return _atomically(fn, max_retries)
+
+
+def _atomically(fn: Callable[[Transaction], T], max_retries: int) -> T:
+    """:func:`atomically`'s loop, run masked once the registry is loaded."""
     for attempt in range(max_retries):
         tx = Transaction()
 
@@ -288,7 +321,13 @@ def set_retry_observer(observer: RetryObserver | None) -> RetryObserver | None:
     change.
     """
     global _retry_observer
-    with _retry_cond:
+    mask = _masked_or_none()
+    if mask is None:
+        with _retry_cond:
+            previous = _retry_observer
+            _retry_observer = observer
+        return previous
+    with mask, _retry_cond:
         previous = _retry_observer
         _retry_observer = observer
     return previous
@@ -328,6 +367,15 @@ def wake_retrying() -> None:
     ``throwTo`` wakes a thread blocked in ``retry`` the same way. Waiters whose
     TVars did not change just block again.
     """
+    mask = _masked_or_none()
+    if mask is None:
+        _wake_all()
+        return
+    with mask:
+        _wake_all()
+
+
+def _wake_all() -> None:
     with _retry_cond:
         observer = _retry_observer
         if observer is not None:

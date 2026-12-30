@@ -31,9 +31,11 @@ genesis throws ``NoGenesisBlock``. Bounds the ChainDB rejects
 (``InvalidIteratorRange``, start after end) propagate. Every exception ends
 the mini-protocol and so the connection. ``MsgClientDone`` ends the server.
 
-Not here: the live node still serves block-fetch from the legacy
-``blockfetch_protocol``/``BlockProvider`` path until the C2 cutover
-(M7.6.9/M7.7.12) swaps the bundle to :func:`run_block_fetch_server`.
+The node runs :func:`run_block_fetch_server` as the block-fetch responder
+of every node-to-node connection, inbound and outbound duplex
+(``launch_responder_bundle``, :mod:`vibe.cardano.node.miniprotocol_bundle`,
+since M7.6.9d). The legacy ``blockfetch_protocol`` server it replaced was
+deleted at the M7.7.12c cutover.
 """
 
 from __future__ import annotations

@@ -37,10 +37,11 @@ The server is generic in the component ``b`` (the payload of
 the node-to-client server (M7.8.14) runs the same function over a follower
 of serialised blocks with its own codec.
 
-Not here: the live node still serves chain-sync from
-:func:`vibe.cardano.network.chainsync_protocol.run_chain_sync_server` until
-the C2 cutover (M7.6.9/M7.7.12) swaps the bundle to
-:func:`run_chain_sync_headers_server`.
+The node runs :func:`run_chain_sync_headers_server` as the chain-sync
+responder of every node-to-node connection, inbound and outbound duplex
+(``launch_responder_bundle``, :mod:`vibe.cardano.node.miniprotocol_bundle`,
+since M7.6.9d). The legacy server it replaced was deleted at the M7.7.12c
+cutover.
 """
 
 from __future__ import annotations

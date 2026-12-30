@@ -15,8 +15,9 @@ The N2N arguments carry ``timeLimitsHandshake`` (``shortWait`` = 10 s in both
 states, ``Handshake/Codec.hs:80-88``;
 ``cardano-diffusion/lib/Cardano/Network/Diffusion.hs:82-91``).
 
-The node under test is vibe's own listener (``run_n2n_server``) and
-``PeerManager._connect_peer``; the peer is a raw socket that speaks SDUs.
+The node under test is vibe's own listener (``run_n2n_server``) and the
+static-peer connector's dial (``StaticPeerConnector._connect``); the peer is
+a raw socket that speaks SDUs.
 Expected bytes are written by hand from the Haskell encoders
 (``nodeToNodeCodecCBORTerm``, Version.hs:173-189; ``codecHandshake``,
 Handshake/Codec.hs:119-150).
@@ -33,9 +34,9 @@ from collections.abc import AsyncIterator
 import pytest
 
 from vibe.cardano.network.handshake import api as hs_api
-from vibe.cardano.node.config import NodeConfig
+from vibe.cardano.node.config import PeerAddress
 from vibe.cardano.node.inbound_server import run_n2n_server
-from vibe.cardano.node.peer_manager import PeerAddress, PeerManager, _PeerConnection
+from vibe.cardano.node.static_peers import StaticPeerConnector
 
 pytestmark = pytest.mark.conformance
 
@@ -284,12 +285,13 @@ class _Server:
 async def _outbound(remote: _Server, *, peer_sharing: bool = False):
     server = await asyncio.start_server(remote.handle, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
-    pm = PeerManager(NodeConfig(network_magic=MAGIC, peer_sharing=peer_sharing, pool_keys=None))
-    peer = _PeerConnection(address=PeerAddress(host="127.0.0.1", port=port))
+    connector = StaticPeerConnector([], network_magic=MAGIC, peer_sharing=peer_sharing)
+    opened: list = []
     try:
-        yield pm, peer
+        yield connector, PeerAddress(host="127.0.0.1", port=port), opened
     finally:
-        await pm._disconnect_peer(peer)
+        for conn in opened:
+            await connector._close_connection(conn)
         server.close()
         await server.wait_closed()
 
@@ -306,14 +308,14 @@ async def test_outbound_proposal_and_no_handshake_channel_after() -> None:
         b"\x83\x01\x0f" + _vd(MAGIC, False, 0, False),
         after=_sdu(0, b"\x82\x00\xa0", initiator=False),
     )
-    async with _outbound(remote) as (pm, peer):
-        await pm._connect_peer(peer)
+    async with _outbound(remote) as (connector, address, opened):
+        conn = await connector._connect(address)
+        opened.append(conn)
         assert remote.proposal == PROPOSAL_OFF
-        assert peer.connected
-        assert peer.mux_task is not None
+        assert conn.mux_task is not None
         # UnknownMiniProtocol 0 (Ingress.hs:130): the mux ends.
-        await asyncio.wait_for(asyncio.shield(asyncio.wait([peer.mux_task])), 2.0)
-        assert peer.mux_task.done()
+        await asyncio.wait_for(asyncio.shield(asyncio.wait([conn.mux_task])), 2.0)
+        assert conn.mux_task.done()
 
 
 @pytest.mark.parametrize(
@@ -334,8 +336,8 @@ async def test_outbound_proposal_and_no_handshake_channel_after() -> None:
 )
 async def test_outbound_failures_end_the_connection(label: str, reply: bytes) -> None:
     remote = _Server(reply)
-    async with _outbound(remote) as (pm, peer):
-        with pytest.raises(ConnectionError):
-            await pm._connect_peer(peer)
-        assert peer.mux is None, label
+    async with _outbound(remote) as (connector, address, _opened):
+        with pytest.raises(ConnectionError, match=f"Handshake with {address} failed"):
+            await connector._connect(address)
+        # the connection is closed, no mux left running
         await asyncio.wait_for(remote.closed.wait(), 2.0)

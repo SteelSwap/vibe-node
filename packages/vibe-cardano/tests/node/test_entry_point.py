@@ -197,6 +197,21 @@ def test_the_configured_mempool_settings_reach_the_node_mempool(
         "_start_blockchain_time",
         lambda _config, _chain_db, _threads: SimpleNamespace(get_current_slot=lambda *_: 0),
     )
+    # M7.7.12c's block-fetch kernel and initiator apps read the ChainDB, which
+    # this test does not open: stand them in too, recording the kernel's
+    # arguments.
+    import vibe.cardano.node.kernel_fetch as kf
+    import vibe.cardano.node.n2n_apps as apps_module
+
+    kernel_kw: dict[str, object] = {}
+
+    def fake_kernel(*_args: object, **kw: object) -> object:
+        kernel_kw.update(kw)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(kf, "init_cardano_block_fetch_kernel", fake_kernel)
+    monkeypatch.setattr(kf, "start_block_fetch_logic", lambda *_a, **_kw: None)
+    monkeypatch.setattr(apps_module, "mk_initiator_apps", lambda *_a, **_kw: None)
     forked: list[str] = []
     with with_registry() as reg:
         threads = SimpleNamespace(
@@ -211,7 +226,28 @@ def test_the_configured_mempool_settings_reach_the_node_mempool(
     assert seen["cfg"] is config.protocol_info.pinfo_config.ledger
     assert seen["capacity_override"] == want_override
     assert seen["timeout_config"] == want_timeouts
-    assert "vibe-serve" in forked
+    assert "vibe-serve" in forked and "vibe-receive" in forked
+    # The kernel reads the node's BlockchainTime (getCurrentSlot btime, the
+    # stand-in's slot 0) and the system start that clock reads.
+    get_current_slot = kernel_kw["get_current_slot"]
+    assert callable(get_current_slot) and get_current_slot(None) == 0
+    assert kernel_kw["system_start"] == run_module._system_start(
+        config, config.protocol_info.pinfo_config
+    )
+
+
+def test_the_kernel_reads_current_slot_unknown_as_none() -> None:
+    """The block-fetch kernel's ``getCurrentSlot btime``: ``CurrentSlotUnknown`` is ``None``.
+
+    ``readFetchModeDefault`` reads ``CurrentSlotUnknown`` as bulk sync
+    (ClientInterface.hs:86-130); the kernel's ``get_current_slot`` says it with
+    ``None`` (``_current_slot_or_none``), and a known slot passes as it is.
+    """
+    from vibe.cardano.consensus.blockchain_time import CURRENT_SLOT_UNKNOWN
+    from vibe.cardano.node.run import _current_slot_or_none
+
+    assert _current_slot_or_none(CURRENT_SLOT_UNKNOWN) is None
+    assert _current_slot_or_none(42) == 42
 
 
 def test_genesis_mode_exits_1(started: list[NodeConfig], capsys: pytest.CaptureFixture) -> None:

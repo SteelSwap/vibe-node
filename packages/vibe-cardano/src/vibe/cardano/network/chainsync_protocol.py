@@ -1,4 +1,4 @@
-"""Chain-Sync miniprotocol — typed protocol FSM, codec, and client.
+"""Chain-Sync miniprotocol — typed protocol FSM, limits and codec.
 
 Implements the chain-sync miniprotocol as a typed state machine following
 the Ouroboros typed-protocols pattern. The protocol has four states:
@@ -13,14 +13,18 @@ The Haskell spec distinguishes two sub-states within StNext:
     TokMustReply — server must respond with RollForward or RollBackward (no AwaitReply)
 
 After MsgAwaitReply, the protocol transitions from StNext(CanAwait) to
-StNext(MustReply). We model this with a single StNext enum value and
-track the can_await / must_reply distinction at the client level, since
-the wire protocol uses the same state for both and the distinction only
-affects which server responses are valid.
+StNext(MustReply). We model this with a single StNext enum value; the
+driver keys the per-state limits by :class:`ChainSyncStateToken`, which
+keeps the two apart (``ChainSyncProtocol.state_token``).
+
+The peers are elsewhere: the client is consensus's ``chainSyncClient``
+(:mod:`vibe.cardano.network.chainsync_client`) and the node-to-node server
+``chainSyncServerForFollower`` (:mod:`vibe.cardano.network.chainsync_server`).
+The M7.7.12c cutover deleted this module's legacy client, sync loop and
+server.
 
 Haskell reference:
     Ouroboros/Network/Protocol/ChainSync/Type.hs (ChainSync protocol type)
-    Ouroboros/Network/Protocol/ChainSync/Client.hs (ChainSyncClient)
     Ouroboros/Network/Protocol/ChainSync/Codec.hs  (codecChainSync)
 
 Spec reference:
@@ -29,17 +33,14 @@ Spec reference:
 
 from __future__ import annotations
 
-import asyncio
 import enum
 import logging
 import random
-import time
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Callable, Generator
 from typing import Any
 
 from vibe.cardano.network.block_prefix import decode_point, decode_tip
 from vibe.cardano.network.chainsync import (
-    ORIGIN,
     MsgAwaitReply,
     MsgDone,
     MsgFindIntersect,
@@ -64,7 +65,6 @@ from vibe.cardano.network.chainsync import (
 from vibe.core.protocols.agency import (
     Agency,
     Message,
-    PeerRole,
     Protocol,
     ProtocolError,
 )
@@ -85,7 +85,6 @@ from vibe.core.protocols.limits import (
     ProtocolSizeLimits,
     ProtocolTimeLimitsWithRnd,
 )
-from vibe.core.protocols.runner import ProtocolRunner
 
 __all__ = [
     "DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT",
@@ -98,10 +97,6 @@ __all__ = [
     "time_limits_chain_sync",
     "ChainSyncProtocol",
     "ChainSyncCodec",
-    "ChainSyncClient",
-    "ChainProvider",
-    "run_chain_sync",
-    "run_chain_sync_server",
     # Re-export message wrappers for convenience
     "CsMsgRequestNext",
     "CsMsgAwaitReply",
@@ -128,9 +123,9 @@ class ChainSyncState(enum.Enum):
         StIdle, StNext (StCanAwait | StMustReply), StIntersect, StDone.
 
     We collapse StNext's two sub-states into a single value here.
-    The TokCanAwait/TokMustReply distinction is tracked at the client
-    level since it only affects which server responses are valid, not
-    the fundamental agency assignment.
+    The TokCanAwait/TokMustReply distinction is the
+    :class:`ChainSyncStateToken` the driver holds: it only affects which
+    server responses are valid and the time limit, not the agency.
     """
 
     StIdle = "st_idle"
@@ -281,7 +276,7 @@ class CsMsgAwaitReply(Message[ChainSyncState]):
 
     In the Haskell spec this transitions from StNext(TokCanAwait) to
     StNext(TokMustReply). Since we model both as StNext, this is a
-    self-transition. The client tracks must_reply state internally.
+    self-transition; the state token becomes ``StNextMustReply``.
     """
 
     __slots__ = ("inner",)
@@ -655,530 +650,3 @@ class ChainSyncCodec:
             return CsMsgDone()
         else:
             raise ValueError(f"Unexpected client message: {type(msg).__name__}")
-
-
-# ---------------------------------------------------------------------------
-# High-level client
-# ---------------------------------------------------------------------------
-
-
-class ChainSyncClient:
-    """High-level chain-sync client that uses ProtocolRunner.
-
-    Legacy: the driver of :func:`run_chain_sync` and of the server tests. The
-    consensus client (``chainSyncClient``) is
-    :mod:`vibe.cardano.network.chainsync_client`; m7.7.12 moves the node onto
-    it and removes this class with :func:`run_chain_sync`.
-
-    Provides ergonomic async methods for the three client-side actions:
-    find_intersection, request_next, and done. Handles the AwaitReply
-    sub-state internally, blocking until the server provides a real
-    response (RollForward or RollBackward).
-
-    Parameters
-    ----------
-    runner : ProtocolRunner[ChainSyncState]
-        A protocol runner already set up with ChainSyncProtocol, codec,
-        and a connected mux channel.
-    """
-
-    __slots__ = ("_runner",)
-
-    def __init__(self, runner: ProtocolRunner[ChainSyncState]) -> None:
-        self._runner = runner
-
-    @property
-    def state(self) -> ChainSyncState:
-        """Current protocol state."""
-        return self._runner.state
-
-    @property
-    def is_done(self) -> bool:
-        """Whether the protocol has terminated."""
-        return self._runner.is_done
-
-    async def find_intersection(
-        self, points: list[PointOrOrigin]
-    ) -> tuple[PointOrOrigin | None, Tip]:
-        """Send FindIntersect and return the result.
-
-        Parameters
-        ----------
-        points : list[PointOrOrigin]
-            Candidate intersection points, highest slot first.
-
-        Returns:
-        -------
-        tuple[PointOrOrigin | None, Tip]
-            The intersection point (or None if not found) and the
-            server's current tip.
-
-        Raises:
-        ------
-        ProtocolError
-            If not in StIdle state.
-        """
-        await self._runner.send_message(CsMsgFindIntersect(points))
-        response = await self._runner.recv_message()
-
-        if isinstance(response, CsMsgIntersectFound):
-            return (response.point, response.tip)
-        elif isinstance(response, CsMsgIntersectNotFound):
-            return (None, response.tip)
-        else:
-            raise ProtocolError(f"Unexpected response to FindIntersect: {type(response).__name__}")
-
-    async def request_next(
-        self,
-    ) -> CsMsgRollForward | CsMsgRollBackward | CsMsgAwaitReply:
-        """Send RequestNext and return the server's response.
-
-        If the server responds with AwaitReply, this returns immediately
-        with the AwaitReply message. The caller can then wait and call
-        recv_after_await() to get the actual roll forward/backward.
-
-        Returns:
-        -------
-        CsMsgRollForward | CsMsgRollBackward | CsMsgAwaitReply
-            The server's response.
-        """
-        await self._runner.send_message(CsMsgRequestNext())
-        response = await self._runner.recv_message()
-
-        if isinstance(response, (CsMsgRollForward, CsMsgRollBackward, CsMsgAwaitReply)):
-            return response
-        else:
-            raise ProtocolError(f"Unexpected response to RequestNext: {type(response).__name__}")
-
-    async def recv_after_await(self) -> CsMsgRollForward | CsMsgRollBackward:
-        """Receive the server's response after an AwaitReply.
-
-        After AwaitReply, the protocol is in StNext(MustReply) — the
-        server MUST send RollForward or RollBackward. No further
-        AwaitReply is permitted.
-
-        Returns:
-        -------
-        CsMsgRollForward | CsMsgRollBackward
-            The server's response with chain data.
-
-        Raises:
-        ------
-        ProtocolError
-            If the server sends an unexpected message (including another
-            AwaitReply, which violates the MustReply invariant).
-        """
-        response = await self._runner.recv_message()
-
-        if isinstance(response, (CsMsgRollForward, CsMsgRollBackward)):
-            return response
-        elif isinstance(response, CsMsgAwaitReply):
-            raise ProtocolError(
-                "Server sent AwaitReply after AwaitReply — violates "
-                "TokMustReply invariant. After AwaitReply, the server "
-                "must respond with RollForward or RollBackward."
-            )
-        else:
-            raise ProtocolError(f"Unexpected message after AwaitReply: {type(response).__name__}")
-
-    async def done(self) -> None:
-        """Send Done to terminate the protocol.
-
-        After calling this, no further messages can be sent or received.
-        """
-        await self._runner.send_message(CsMsgDone())
-
-
-# ---------------------------------------------------------------------------
-# High-level sync loop
-# ---------------------------------------------------------------------------
-
-#: Type alias for roll-forward callback.
-OnRollForward = Callable[[bytes, Tip], Awaitable[None]]
-
-#: Type alias for roll-backward callback.
-OnRollBackward = Callable[[PointOrOrigin, Tip], Awaitable[None]]
-
-
-async def run_chain_sync(
-    channel: object,
-    known_points: list[PointOrOrigin],
-    on_roll_forward: OnRollForward,
-    on_roll_backward: OnRollBackward,
-    *,
-    stop_event: asyncio.Event | None = None,
-    pipeline_depth: int = 200,
-    peer_trustable: bool = False,
-    idle_timeout: float | None = DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT,
-    rnd: random.Random | None = None,
-) -> None:
-    """Run the chain-sync protocol loop.
-
-    Legacy, for m7.7.12 to replace: the peer manager's chain-sync path
-    (``node/peer_manager.py``) still runs this loop, with points computed
-    once at startup and a fixed ``250 * peers`` pipeline depth. The Haskell
-    client, :func:`vibe.cardano.network.chainsync_client.chain_sync_client`,
-    takes the points from the current chain at every connect, keeps a
-    candidate fragment and pipelines with the 200/300 low/high marks.
-
-    This is the main entry point for syncing the chain. It:
-    1. Creates a ProtocolRunner with ChainSyncProtocol and codec.
-    2. Finds the intersection from known_points.
-    3. Loops: request_next, dispatch to callbacks.
-    4. Handles AwaitReply (waits for server to produce new block).
-    5. Stops when stop_event is set or the channel closes.
-
-    Parameters
-    ----------
-    channel : MiniProtocolChannel
-        The mux channel for chain-sync.
-    known_points : list[PointOrOrigin]
-        Points to find intersection from (highest slot first).
-        If empty, Origin will be used.
-    on_roll_forward : OnRollForward
-        Async callback invoked on each roll-forward with (header, tip).
-    on_roll_backward : OnRollBackward
-        Async callback invoked on each roll-backward with (point, tip).
-    stop_event : asyncio.Event | None
-        If provided, the loop exits when this event is set.
-    peer_trustable : bool
-        ``IsTrustable`` for a peer the topology marks trustable: no
-        ``StNext StMustReply`` timeout (``timeLimitsChainSync``).
-    idle_timeout : float | None
-        ``ChainSyncIdleTimeout`` in seconds (``None``: no idle timeout).
-    rnd : random.Random | None
-        Generator for the ``StMustReply`` timeout draw (Haskell's
-        ``chainSyncRng``).
-
-    The runner enforces Haskell's per-state limits: ``byteLimitsChainSync``
-    and ``timeLimitsChainSync idleTimeout peerTrustable``, as consensus runs
-    the client with ``runPipelinedPeerWithLimitsRnd`` (ouroboros-consensus
-    ``Network/NodeToNode.hs:835-841``). A broken limit raises
-    ``ExceededSizeLimit`` or ``ExceededTimeLimit``, which tears the
-    connection down.
-
-    Raises:
-    ------
-    ProtocolError
-        If intersection is not found (no common point with the server).
-    """
-    protocol = ChainSyncProtocol()
-    codec = ChainSyncCodec()
-    runner = ProtocolRunner(
-        role=PeerRole.Initiator,
-        protocol=protocol,
-        codec=codec,
-        channel=channel,
-        size_limits=byte_limits_chain_sync(),
-        time_limits=time_limits_chain_sync(idle_timeout, peer_trustable),
-        rnd=rnd,
-    )
-    client = ChainSyncClient(runner)
-
-    # Step 1: Find intersection
-    if not known_points:
-        known_points = [ORIGIN]
-
-    intersection, tip = await client.find_intersection(known_points)
-    if intersection is None:
-        raise ProtocolError(
-            "No intersection found with the server. The consumer's "
-            "known points do not overlap with the producer's chain."
-        )
-
-    logger.info(
-        "Chain-sync intersection at %s (server tip: block #%d)",
-        intersection,
-        tip.block_number,
-        extra={
-            "event": "chainsync.intersect",
-            "point": str(intersection),
-            "tip_block": tip.block_number,
-        },
-    )
-    # Haskell-matching intersection event for log correlation
-    logger.info(
-        "ChainSync.Client.FoundIntersection: point=%s tip_block=%d",
-        intersection,
-        tip.block_number,
-    )
-
-    # Step 2: Pipelined sync loop.
-    # A sender keeps up to ``pipeline_depth`` MsgRequestNext in flight with
-    # ``send_pipelined``; the receiver collects the replies in order. The
-    # runner reads each reply under its state's limits (StNext StCanAwait,
-    # then StNext StMustReply after MsgAwaitReply), as Haskell's pipelined
-    # driver does.
-    #
-    # Haskell ref: chainSyncClient pipelines MsgRequestNext
-    # (SendMsgRequestNextPipelined / CollectResponse). Its pipelining
-    # decision (low/high marks) is in chainsync_client.py (m7.7.8); this
-    # legacy loop keeps a fixed depth until m7.7.12 retires it.
-    pipeline_space = asyncio.Event()
-    pipeline_space.set()
-    sent = asyncio.Event()
-
-    async def _pipeline_sender() -> None:
-        """Send MsgRequestNext up to the pipeline depth."""
-        try:
-            while True:
-                if stop_event is not None and stop_event.is_set():
-                    return
-                if runner.outstanding < pipeline_depth:
-                    await runner.send_pipelined(CsMsgRequestNext())
-                    sent.set()
-                else:
-                    pipeline_space.clear()
-                    await pipeline_space.wait()  # Wake when the receiver collects
-        finally:
-            sent.set()  # let an idle receiver see the stop
-
-    async def _pipeline_receiver() -> None:
-        """Collect and dispatch replies."""
-        while True:
-            if stop_event is not None and stop_event.is_set():
-                return
-            while not runner.outstanding:
-                if sender_task.done():
-                    return
-                sent.clear()
-                await sent.wait()
-            response = await runner.collect()
-            if isinstance(response, CsMsgAwaitReply):
-                # The server is at its tip. MsgAwaitReply does not complete the
-                # request: its MsgRollForward/MsgRollBackward follows.
-                continue
-            pipeline_space.set()
-            if isinstance(response, CsMsgRollForward):
-                await on_roll_forward(response.header, response.tip)
-            elif isinstance(response, CsMsgRollBackward):
-                await on_roll_backward(response.point, response.tip)
-
-    sender_task = asyncio.create_task(_pipeline_sender())
-    try:
-        await _pipeline_receiver()
-    finally:
-        sender_task.cancel()
-        try:
-            await sender_task
-        except asyncio.CancelledError:
-            pass
-        await runner.aclose()
-
-
-# ---------------------------------------------------------------------------
-# Chain provider interface (for the server)
-# ---------------------------------------------------------------------------
-
-
-class ChainProvider:
-    """Interface for providing chain data to the chain-sync server.
-
-    The server calls these methods to answer client requests. Implementations
-    can wrap ChainDB, an in-memory chain, or any other block source.
-
-    Haskell reference:
-        Ouroboros.Consensus.MiniProtocol.ChainSync.Server (chainSyncServerForFollower)
-        The Haskell server uses a "follower" that tracks each client's read pointer.
-    """
-
-    async def get_tip(self) -> Tip:
-        """Return the current chain tip."""
-        raise NotImplementedError
-
-    async def find_intersect(
-        self, points: list[PointOrOrigin]
-    ) -> tuple[PointOrOrigin | None, Tip]:
-        """Find the best intersection point from the client's known points.
-
-        Returns (intersection_point, tip) where intersection_point is None
-        if no common point exists.
-        """
-        raise NotImplementedError
-
-    async def next_block(
-        self, client_point: PointOrOrigin
-    ) -> tuple[str, bytes | None, PointOrOrigin | None, Tip]:
-        """Get the next update after the client's current position.
-
-        Returns a tuple of (action, header, point, tip) where action is:
-        - "roll_forward": header and tip are set, point is the new position
-        - "roll_backward": point and tip are set (rollback target)
-        - "await": client is at tip, no new data
-
-        The server should block when "await" would be returned, until a
-        new block arrives or stop is requested.
-        """
-        raise NotImplementedError
-
-
-# ---------------------------------------------------------------------------
-# N2N chain-sync server
-# ---------------------------------------------------------------------------
-
-
-async def _send_update(
-    runner: ProtocolRunner,
-    action: str,
-    header: Any,
-    point: PointOrOrigin | None,
-    tip: Tip,
-) -> None:
-    """Send one update in ``StNext``: Haskell's ``sendNext``, total over
-    ``AddBlock``/``RollBack`` (ouroboros-consensus 88ae3dbc,
-    ``Ouroboros/Consensus/MiniProtocol/ChainSync/Server.hs:144-155``).
-
-    Anything else, a roll-forward without a header included, is a
-    ``ProtocolError``: the server never skips a reply (NET-M1).
-    """
-    if action == "roll_forward" and header:
-        t_send_start = time.monotonic()
-        await runner.send_message(CsMsgRollForward(header=header, tip=tip))
-        send_ms = (time.monotonic() - t_send_start) * 1000
-        if send_ms > 1.0:
-            logger.info("ChainSync.Server.Timing: send_header=%.1fms", send_ms)
-    elif action == "roll_backward" and point is not None:
-        logger.info("ChainSync.Server.RollBack: to_slot=%s", getattr(point, "slot", "?"))
-        await runner.send_message(CsMsgRollBackward(point=point, tip=tip))
-    else:
-        raise ProtocolError(
-            f"chain-sync server: no update to send in StNext ({action!r}, "
-            f"header={'present' if header else 'missing'}, point={point!r})"
-        )
-
-
-async def run_chain_sync_server(
-    channel: object,
-    follower: Any = None,
-    chain_provider: Any = None,
-    *,
-    stop_event: asyncio.Event | None = None,
-    idle_timeout: float | None = DEFAULT_CHAIN_SYNC_IDLE_TIMEOUT,
-    rnd: random.Random | None = None,
-) -> bytes | None:
-    """Run the server side of the N2N chain-sync protocol.
-
-    Responds to client MsgFindIntersect and MsgRequestNext messages by
-    querying either a ChainFollower (preferred) or a ChainProvider (legacy).
-
-    Haskell reference:
-        Ouroboros/Network/Protocol/ChainSync/Server.hs (chainSyncServerPeer);
-        ``chainSyncServerForFollower`` (ouroboros-consensus 88ae3dbc,
-        Ouroboros/Consensus/MiniProtocol/ChainSync/Server.hs:99-166).
-
-    M7.7.7d interim (NET-M1); deleted at M7.7.12, when the live node moves
-    to ``run_chain_sync_headers_server``. Every ``MsgRequestNext`` gets
-    exactly one ``MsgRollForward`` or ``MsgRollBackward``, at once or after
-    exactly one ``MsgAwaitReply``, and a roll-forward carries the stored
-    header (the follower reads it from the databases when its fragment entry
-    has none). Exceptions, cancellation included, propagate: the mux then
-    ends the connection, as when a Haskell server thread dies, instead of
-    the bundle restarting the server in ``StIdle`` while the client waits in
-    ``StMustReply``.
-
-    Parameters
-    ----------
-    channel : MiniProtocolChannel
-        The mux channel for chain-sync (responder direction).
-    follower : ChainFollower | None
-        Per-connection chain follower (new path). Takes precedence over
-        chain_provider when provided.
-    chain_provider : ChainProvider | None
-        Legacy source of chain data. Used when follower is None.
-    stop_event : asyncio.Event | None
-        If provided, the server exits when this event is set.
-    idle_timeout : float | None
-        ``ChainSyncIdleTimeout`` in seconds (``None``: none): how long the
-        server waits in ``StIdle`` for the client's next message.
-    rnd : random.Random | None
-        Generator for ``timeLimitsChainSync`` (Haskell's ``chainSyncRng'``).
-
-    The runner enforces ``byteLimitsChainSync`` and
-    ``timeLimitsChainSync idleTimeout IsNotTrustable``, as consensus runs the
-    server with ``runPeerWithLimitsRnd`` (ouroboros-consensus
-    ``Network/NodeToNode.hs:875-880``).
-
-    Returns the driver's trailing bytes (``runPeerWithLimits``'s ``Maybe bytes``,
-    :attr:`~vibe.core.protocols.runner.ProtocolRunner.trailing`), which the
-    mux pushes back to the channel's ingress queue when the run ends.
-    """
-    protocol = ChainSyncProtocol()
-    codec = ChainSyncCodec()
-    runner = ProtocolRunner(
-        role=PeerRole.Responder,
-        protocol=protocol,
-        codec=codec,
-        channel=channel,
-        size_limits=byte_limits_chain_sync(),
-        time_limits=time_limits_chain_sync(idle_timeout, peer_trustable=False),
-        rnd=rnd,
-    )
-
-    client_point: PointOrOrigin = ORIGIN
-
-    logger.debug("Chain-sync server started (follower=%s)", follower.id if follower else "none")
-
-    while True:
-        if stop_event is not None and stop_event.is_set():
-            return runner.trailing
-
-        # In StIdle, the client has agency — wait for their message.
-        msg = await runner.recv_message()
-
-        if isinstance(msg, CsMsgFindIntersect):
-            # Client wants to find intersection.
-            if follower is not None:
-                intersect, tip = await follower.find_intersect(msg.points)
-            else:
-                intersect, tip = await chain_provider.find_intersect(msg.points)
-            if intersect is not None:
-                client_point = intersect
-                await runner.send_message(CsMsgIntersectFound(point=intersect, tip=tip))
-            else:
-                await runner.send_message(CsMsgIntersectNotFound(tip=tip))
-
-        elif isinstance(msg, CsMsgRequestNext):
-            # handleRequestNext (Server.hs:126-155): an update now, or
-            # MsgAwaitReply and then exactly one update.
-            if follower is not None:
-                action, header, point, tip = await follower.instruction()
-            else:
-                action, header, point, tip = await chain_provider.next_block(client_point)
-
-            if action == "await":
-                # At tip — send MsgAwaitReply IMMEDIATELY to transition
-                # Haskell's client from StCanAwait (10s timeout) to
-                # StMustReply (601-911s timeout for non-trustable,
-                # infinite for trustable peers).
-                #
-                # Haskell ref: chainSyncServerPeer in Server.hs
-                #   Right waiting -> Yield MsgAwaitReply $ Effect (waiting >>= ...)
-                await runner.send_message(CsMsgAwaitReply())
-
-                # Now in StMustReply — block until data arrives
-                # (followerInstructionBlocking, Server.hs:134-142).
-                if follower is not None:
-                    action, header, point, tip = await follower.instruction_blocking()
-                else:
-                    # Legacy path: poll chain_provider
-                    while True:
-                        if stop_event is not None and stop_event.is_set():
-                            return runner.trailing
-                        action, header, point, tip = await chain_provider.next_block(client_point)
-                        if action != "await":
-                            break
-                        await asyncio.sleep(0.001)
-
-            if follower is None:
-                client_point = point  # type: ignore[assignment]
-            await _send_update(runner, action, header, point, tip)
-
-        elif isinstance(msg, CsMsgDone):
-            logger.debug("Chain-sync server: client sent Done")
-            return runner.trailing
-
-        else:
-            logger.warning(
-                "Chain-sync server: unexpected message %s",
-                type(msg).__name__,
-            )
