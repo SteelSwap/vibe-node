@@ -14,17 +14,6 @@
 #   infra/devnet/devnet-run --slot long --purpose 'M7.0.11c amd64 ledger-oracle e7 OCI build' \
 #       --duration 4h -- infra/ledger-oracle/scripts/build_e7_oci.sh
 #
-# A later image of the same Dockerfile is built the same way under its own tag
-# (devnet-run does not forward the local environment, so set it in the command):
-#
-#   infra/devnet/devnet-run --slot long --purpose 'M7.0.16c amd64 ledger-oracle e8 OCI build' \
-#       --duration 4h -- env ORACLE_TAG=11.2.4-e8 infra/ledger-oracle/scripts/build_e7_oci.sh
-#
-# ORACLE_TAG (default 11.2.4-e7) is the tag; its last part (e7, e8) names the
-# builder and the work directory. NO_CACHE_STAGES (default
-# build,gen-header-deps,gen-header-build,runtime) are the stages build 2
-# leaves uncached. With neither set the script is the e7 build it always was.
-#
 # Steps:
 #  1. create a docker-container builder of its own (BuildKit $BUILDKIT_IMAGE,
 #     the version the arm64 pins were built with), refusing to reuse one;
@@ -50,14 +39,11 @@ set -euo pipefail
 : "${PROJECT:?run me through infra/devnet/devnet-run}"
 
 REPO=vibe-node/ledger-oracle
-ORACLE_TAG="${ORACLE_TAG:-11.2.4-e7}"
-NO_CACHE_STAGES="${NO_CACHE_STAGES:-build,gen-header-deps,gen-header-build,runtime}"
-TAG=$REPO:$ORACLE_TAG
-label="${ORACLE_TAG##*-}"
+TAG=$REPO:11.2.4-e7
 EPOCH=1797288911
 BUILDKIT_IMAGE="${BUILDKIT_IMAGE:-moby/buildkit:v0.23.2}"
-BUILDER="vibe-$label-repro-${PROJECT#vibe-devnet-}"
-work="$PWD/.$label-oci"
+BUILDER="vibe-e7-repro-${PROJECT#vibe-devnet-}"
+work="$PWD/.e7-oci"
 
 [ -f infra/ledger-oracle/Dockerfile ] || { echo "build_e7_oci: run from the repository root" >&2; exit 2; }
 if docker buildx inspect "$BUILDER" >/dev/null 2>&1; then
@@ -78,7 +64,6 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$work"
 
-echo "build_e7_oci: $TAG (build 2 uncached: $NO_CACHE_STAGES)"
 echo "build_e7_oci: docker $(docker version --format '{{.Server.Version}}'), $(docker buildx version)"
 docker buildx create --name "$BUILDER" --driver docker-container \
     --driver-opt "image=$BUILDKIT_IMAGE" >/dev/null
@@ -90,8 +75,8 @@ build() {  # build N ARG...: one build into $work/eN.tar (OCI) and $work/eN.dock
     echo "build_e7_oci: build $n"
     docker buildx build --builder "$BUILDER" --progress=plain --provenance=false \
         --build-arg SOURCE_DATE_EPOCH="$EPOCH" "$@" \
-        --output "type=oci,dest=$work/e$n.tar,name=$TAG-oci$n,rewrite-timestamp=true" \
-        --output "type=docker,dest=$work/e$n.docker.tar,name=$TAG-oci$n,rewrite-timestamp=true" \
+        --output "type=oci,dest=$work/e$n.tar,name=$REPO:11.2.4-e7-oci$n,rewrite-timestamp=true" \
+        --output "type=docker,dest=$work/e$n.docker.tar,name=$REPO:11.2.4-e7-oci$n,rewrite-timestamp=true" \
         infra/ledger-oracle
     echo "build_e7_oci: build $n done after $((SECONDS - start)) s"
 }
@@ -125,12 +110,12 @@ load() {
     echo "$out" >&2
     case "$out" in
         *"Loaded image ID: "*) echo "${out##*Loaded image ID: }" ;;
-        *) docker image inspect --format '{{.Id}}' "$TAG-oci$1" ;;
+        *) docker image inspect --format '{{.Id}}' "$REPO:11.2.4-e7-oci$1" ;;
     esac
 }
 
 build 1
-build 2 --no-cache-filter "$NO_CACHE_STAGES"
+build 2 --no-cache-filter build,gen-header-deps,gen-header-build,runtime
 docker buildx rm "$BUILDER" >/dev/null && echo "build_e7_oci: builder $BUILDER removed (both builds done)"
 
 read -r man1 cfg1 < <(digests "$work/e1.tar")
@@ -163,7 +148,7 @@ echo "build_e7_oci: OK: both builds are manifest $man1, config $cfg1"
 
 old="$(docker image inspect --format '{{.Id}}' "$TAG" 2>/dev/null || true)"
 docker tag "$id1" "$TAG"
-docker rmi "$TAG-oci1" "$TAG-oci2" >/dev/null
+docker rmi "$REPO:11.2.4-e7-oci1" "$REPO:11.2.4-e7-oci2" >/dev/null
 echo "build_e7_oci: $TAG = $(docker image inspect --format '{{.Id}}' "$TAG")"
 if [ -n "$old" ] && [ "$old" != "$id1" ]; then
     tags="$(docker image inspect --format '{{join .RepoTags " "}}' "$old")"
