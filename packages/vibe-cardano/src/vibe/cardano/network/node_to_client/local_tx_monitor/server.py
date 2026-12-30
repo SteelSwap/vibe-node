@@ -213,7 +213,10 @@ async def local_tx_monitor_server_peer[TxId, Tx, Slot, A](
             state (``throwIO (DecoderFailure tok failure)``, Simple.hs:158-170),
             including a txid its decoder rejects and end of input.
     """
-    reader = ChannelReader(channel)
+    # The codec's decoder, head by head (``runDecoderWithChannel``, Simple.hs:322-336):
+    # a wrong token fails at once, and a decode that reads past an item (``80``,
+    # then ``decodeWord``) waits, as the 11.2.4 node does (M7.8.11c).
+    reader = ChannelReader(channel, prefix_check=codec.prefix_check)
     current: Any = await server
     while True:
         match current:

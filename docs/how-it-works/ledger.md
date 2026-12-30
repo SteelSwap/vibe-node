@@ -74,8 +74,10 @@ epochs to every DRep's expiry if the transaction has a proposal, and empties the
 withdrawn accounts. 195 such transactions, at protocol versions 9, 10 and 11, give the
 same verdicts, state and error bytes as the Haskell node's ledger.
 
-None of these rules is on the node's live path yet. The transaction rule that wraps them
-(LEDGER, M7.4.21) and the live certificate path (M7.4.26) come next.
+These rules are on the node's live path for blocks since the ChainDB cutover (M7.6.9d):
+every block goes through the transaction rule that wraps them (LEDGER, M7.4.21). The old
+lenient certificate path was deleted by M7.4.26. Transactions submitted to the mempool
+reach them with M7.8.9.
 
 Proposals and votes go through the **GOV** rule, a port of the Haskell node's
 `Conway.Rules.Gov`. Each proposal must pay exactly the governance-action deposit, return
@@ -90,7 +92,7 @@ do not vote on a new constitution or treasury withdrawals, the committee does no
 on its own replacement or on no-confidence. In the bootstrap phase (protocol version 9)
 only parameter changes, hard forks and info actions may be proposed, the committee and
 pools vote only on those, and DReps only on info actions. The failures, their order and their bytes are checked against the Haskell node's
-`applyTx` at protocol versions 9, 10 and 11 (59 transactions at each, frozen in
+`applyTx` at protocol versions 9, 10 and 11 (69 transactions at each, frozen in
 `tests/conformance/vectors/ledger/gov/`), and the Haskell node's own GOV tests are
 transcribed.
 

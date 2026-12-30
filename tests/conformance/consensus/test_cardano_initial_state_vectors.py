@@ -32,6 +32,7 @@ specified in the VNODE-540 oracle-op note and skipped here.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -39,7 +40,6 @@ from typing import Any
 import cbor2
 import pytest
 
-from vibe.cardano.binary.decoder import VersionedDecoder
 from vibe.cardano.consensus.hardfork.cardano.node import ProtocolInfo, protocol_info_cardano
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import protocol_params_from_files
 from vibe.cardano.consensus.ledger.snapshot import decode_ext_ledger_state
@@ -60,12 +60,20 @@ FORECAST = REPO / "tests/conformance/vectors/consensus/ledger-view-forecast/fore
 EPOCH_LENGTH = 500
 
 
-def _protocol_info(env: Path = DEVNET / "env") -> ProtocolInfo:
-    config = env / "configuration.yaml"
-    nc = build_node_configuration(["run", "--config", str(config)])
+PREVIEW = REPO / "infra/preview-deploy/haskell-preview/config"
+
+
+def _params(env: Path, config_name: str) -> tuple[Any, Path]:
+    nc = build_node_configuration(["run", "--config", str(env / config_name)])
     files = read_genesis_files(nc.protocol_config, nc.protocol_files)
-    params = protocol_params_from_files(nc.protocol_config, files)
     genesis_dir = Path(nc.protocol_config.shelley.genesis_file).parent
+    return protocol_params_from_files(nc.protocol_config, files), genesis_dir
+
+
+def _protocol_info(
+    env: Path = DEVNET / "env", config_name: str = "configuration.yaml"
+) -> ProtocolInfo:
+    params, genesis_dir = _params(env, config_name)
     return protocol_info_cardano(io_has_fs(MountPoint(str(genesis_dir))), params)
 
 
@@ -247,24 +255,18 @@ def test_committee_constitution_and_parameters_equal_the_snapshots(
 ) -> None:
     """The gov state's committee, constitution and current parameters.
 
-    The snapshot's gov state is read field by field (its DRep pulser holds
-    ``DRepState`` values whose decoder is m7.1.0b's).
+    The snapshot's gov state is the typed record the codec decodes at load (M7.4.3b).
     """
-    from vibe.cardano.ledger.eras.conway.governance import state as gs
+    from vibe.cardano.ledger.eras.conway.governance.state import ConwayGovState
 
     ours = _current(pinfo.pinfo_init_ledger).shelley_ledger_state
     ours_gov = ours.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
-    raw = _current(haskell).shelley_ledger_state.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
-    d = VersionedDecoder(bytes(raw.raw), 10)
-    w, bd = gs._w(), gs._bd()
-    assert d.decode_list_len() == 7
-    gs.decode_proposals_share(d)
-    committee = bd.decode_strict_maybe(d, gs.decode_committee)
-    constitution = w.dec_constitution(d)
-    cur = w.dec_pparams(d)
-    assert ours_gov.cgs_committee == committee
-    assert ours_gov.cgs_constitution == constitution
-    assert ours_gov.cgs_cur_pparams == cur
+    theirs = _current(haskell).shelley_ledger_state.nes_es.es_l_state.ls_utxo_state
+    gov = theirs.utxos_gov_state
+    assert isinstance(gov, ConwayGovState)
+    assert ours_gov.cgs_committee == gov.cgs_committee
+    assert ours_gov.cgs_constitution == gov.cgs_constitution
+    assert ours_gov.cgs_cur_pparams == gov.cgs_cur_pparams
 
 
 # ---------------------------------------------------------------------------
@@ -416,11 +418,60 @@ def test_sigma_at_epochs_3_and_4_of_a_genesis_start_is_haskells(eb_pinfo: Protoc
 @pytest.mark.oracle  # the direct check runs the oracle image (m7.0.15)
 @pytest.mark.skip(
     reason=(
-        "VNODE-540: the pinned ledger-oracle image has no init_ext_ledger_state op "
-        "(pInfoInitLedger as disk CBOR and digests); the op is specified for Elder's "
-        "image order and this check runs once it is in the image"
+        "VNODE-540: pInfoInitLedger is checked offline by M7.4.18's byte-equal block-0 "
+        "state and tables (test_genesis_block0_state.py); no pinned ledger-oracle image "
+        "has the init_ext_ledger_state op, this runs if one ever does, nothing waits on it"
     )
 )
 def test_init_ext_ledger_state_equals_the_oracles() -> None:
     """``init_ext_ledger_state``: Haskell's ``pInfoInitLedger`` of the devnet env, byte for byte."""
     raise AssertionError("unreachable while skipped")
+
+
+@pytest.mark.parametrize(
+    ("env", "config_name", "magic", "start"),
+    [
+        (DEVNET / "env", "configuration.yaml", 42, datetime(2026, 12, 22, 1, 4, 47, tzinfo=UTC)),
+        (PREVIEW, "config.json", 2, datetime(2022, 10, 25, tzinfo=UTC)),
+    ],
+    ids=["devnet", "preview"],
+)
+def test_block_config_gives_the_byron_genesis_start_and_magic(
+    env: Path, config_name: str, magic: int, start: datetime
+) -> None:
+    """The block config's system start is the Byron genesis start (M7.8.12e).
+
+    ``protocolInfoCardano``'s block config is ``CardanoBlockConfig`` of the
+    eight eras (Cardano/Block.hs:1184-1196, filled by ``cfg``,
+    Cardano/Node.hs:824-875).
+
+    The hard fork system start and network magic are ``getSameConfigValue``,
+    Byron's (HardFork/Combinator/Node.hs:35-56).
+
+    The node's blockchain time starts from that value (``runWith``,
+    Consensus/Node.hs:467-504), and so does the Byron genesis fallback, so
+    both paths agree. On both configs the Byron start time and the Shelley
+    system start name the same instant.
+
+    The Shelley-based eras use the restricted VRF tiebreaker from Conway on
+    (``mkShelleyBlockConfig``, Shelley/Ledger/Config.hs:67-93), and a node
+    with no leader credentials has no issuer keys.
+    """
+    from vibe.cardano.consensus.blockchain_time import SystemStart
+    from vibe.cardano.consensus.config.supports_node import get_network_magic, get_system_start
+    from vibe.cardano.consensus.shelley.block import shelley_vrf_tiebreaker_flavor
+
+    info = _protocol_info(env, config_name)
+    bcfg = info.pinfo_config.block
+    params, _ = _params(env, config_name)
+    byron = params.byron_protocol_params.byron_genesis
+    assert len(bcfg) == 8
+    assert get_system_start(bcfg) == SystemStart(start) == SystemStart(byron.system_start)
+    assert get_network_magic(bcfg) == magic == byron.protocol_magic
+    shelley = params.cardano_ledger_transition_config.shelley_genesis
+    assert {c.get_system_start() for c in bcfg[1:]} == {SystemStart(shelley.sg_system_start)}
+    assert SystemStart(shelley.sg_system_start) == SystemStart(start)
+    assert [c.shelley_vrf_tiebreaker_flavor for c in bcfg[1:]] == [
+        shelley_vrf_tiebreaker_flavor(era < 6) for era in range(1, 8)
+    ]
+    assert all(c.shelley_block_issuer_vkeys == {} for c in bcfg[1:])

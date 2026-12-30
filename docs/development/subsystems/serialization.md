@@ -417,6 +417,33 @@ the pinned 11.2.4 ledger oracle wrote (`python -m vibe.tools.oracle.certs_govern
   `DRep` tag 4, the voter tag 5 refusal, the empty inner vote map, the hard-fork
   version bound) each fail the rows they must fail.
 
+The encoder is `governance/_wire.py`'s `encode_conway_tx_cert`, a writer on the
+caller's `Encoder` (`enc_tx_cert` gives the bytes at version 9). It is ported from
+`EncCBOR (ConwayTxCert era)` (`Conway/TxCert.hs:783-787`), `EncCBOR ConwayDelegCert`
+(`Conway/TxCert.hs:491-537`), `encodeShelleyDelegCert` and `encodePoolCert`
+(`Shelley/TxCert.hs:477-497`) and `EncCBOR ConwayGovCert` (`Conway/TxCert.hs:647-673`).
+A registration or unregistration without a deposit, and a stake-only delegation, take
+their Shelley tags 0, 1 and 2. The pool registration writes the flat pool parameters
+from `state_codec.stake_pool_params_flat_encoding` (`withStakePoolParamsFlatEncoding`,
+`State/StakePool.hs:701-725`): 9 fields, or 10 from version 12 when the pool has a
+BLS key. Checked by `packages/vibe-cardano/tests/ledger/eras/conway/test_tx_cert_encoder.py`
+against bytes Haskell's encoder wrote:
+
+- **Goldens:** each of the 19 certificates of the Conway golden `tx.cbor` (written at
+  version 9) and the 1644 of `translations.cbor` (100 generated transactions written at
+  version 11) is decoded and written again, byte for byte. Between them they hold every
+  constructor (tags 0 to 4 and 7 to 18), both anchor forms, and pools with more than 23
+  owners and relays (the indefinite-length forms).
+- **Round trip:** the 111 certificates of the fork's accepted Conway vectors decode back
+  to the same value. 65 come back byte for byte; the other 46 are hand-made forms the
+  decoder accepts and the encoder does not write (indefinite arrays, a margin not in
+  lowest terms, an owner set without tag 258).
+- **UTXOW:** a `MissingRedeemers` of a certifying purpose is one of the items of
+  Haskell's frozen `ApplyTxError` bytes on all 48 scripts-needed cases that report one
+  (`tests/conformance/differential/tx/test_scripts_needed_oracle.py`).
+- **Mutations:** six mutants (the tag 12 and 13 lengths, the null anchor, the pool
+  array length, the retirement epoch, the Shelley-form match) each fail these tests.
+
 ### Conway transactions (m7.1.11)
 
 A Conway transaction is decoded by the pycardano fork's `Tx.from_cbor` at the decoder's
@@ -553,12 +580,36 @@ update (key 6) are the fork's decoders since the M7.1.4e repin onto fork main 04
 era's `PParamsUpdate`). The table walk reads both keys as raw items; before the repin it
 raised `NotImplementedError` (no verdict) for them.
 
+vibe also decodes the certificates field by field itself, as Conway's `decode_conway_tx_cert`
+does (M7.1.15, branch `m7.1.12-m7.1.15-txid-freeze`): `ledger/eras/shelley/tx_cert.py`
+ports `DecCBOR (ShelleyTxCert era)` (`decodeRecordSum "ShelleyTxCert"`, `TxCert.hs:518-537`:
+the delegation and pool decoders Conway shares, the genesis delegation's three hashes, the
+MIR certificate with its pot, target and `DeltaCoin` integers, and `invalidKey` naming the
+decoder version's era). `test_pre_conway_certs.py` runs it on key 4 of the fork's frozen
+verdicts at versions 2 to 8: the 326 certificates of the 536 accepted transactions equal
+the fork's, and the 195 rows Haskell refuses inside key 4 fail at Haskell's offset with
+Haskell's text, but for 9 unknown credential tags inside MIR maps, whose text is the
+known role-blind credential gap ([gap](../../specs/gaps/serialization.md#serialization-credentials-are-pycardanos-role-blind-records-haskells-roles-are-phantoms)).
+The decoder runs over the whole transaction, as Haskell's does: a record short of its
+fields reads on into the witness set and fails there.
+
+A CBOR `TxOut` in a pre-Babbage ledger state (`ledger_state_codec._dec_cbor_tx_out`) is the
+era's body output decoder at the state's version, since `decShareCBOR` of `ShelleyTxOut`
+and `AlonzoTxOut` falls back to the `decCBOR` the body runs on key 1. Over the frozen
+corpus every output of a Shelley to Alonzo transaction Haskell accepts decodes there to
+the transaction decoder's output, and every output inside which Haskell's decoder failed
+is refused (`test_the_state_tx_out_decoder_is_the_body_outputs`).
+
 Checked by `packages/vibe-cardano/tests/ledger/eras/test_pre_conway_tx.py` against two
 files the pinned 11.2.4 oracle wrote (`python -m vibe.tools.oracle.pre_conway_tx_vectors`).
-The frozen rows' answers are the e4 oracle's (`test_frozen_vectors_are_the_live_oracles`).
-`--check` regenerates the apply rows identically, but in a fresh worktree (wave R) it
-drew a different Hypothesis mutation corpus (3,302 of 5,805 rows differ in name and
-patch), so it reports a difference with no verdict in it (held off, milestones S1/S3/S5):
+The frozen rows' answers are the pinned oracle's (the amd64 e7 build since the M7.1.15 re-freeze, whose `decode` op is e4's; `test_frozen_vectors_are_the_live_oracles`).
+The mutation corpus was a Hypothesis `@seed` draw, and in a fresh worktree (wave R) it
+drew a different corpus (3,302 of 5,805 rows differ in name and patch): Hypothesis mixes
+integer constants it finds in the loaded local modules into its choices
+(`_get_local_constants`). Since M7.1.15 the draw is `random.Random` from each era's seed,
+over the whole era `tx.cbor` goldens (their update and genesis-delegation and MIR
+certificates included), and `test_the_frozen_mutations_are_the_generators` redraws it in
+the test process; the file below is re-frozen from that draw:
 
 - **`pre_conway_tx.oracle.jsonl`, 5805 rows.** Each row is asked as `tx` at the era's
   `eraProtVerLow` and as `gentx` (the hard-fork envelope). Per era (1160 or 1161 rows):
@@ -712,7 +763,11 @@ flowchart LR
 
 A transaction of Dijkstra-only content (guards, PlutusV4, body keys 23-27, indefinite
 strings, pool BLS keys) is a decode failure here. Haskell decodes it and its Conway
-mempool answers `WrongEra`, so the transaction is refused either way. Checked by
+mempool answers `WrongEra`, so the transaction is refused either way, but the session
+is not the same: vibe's decode failure closes the connection where Haskell replies.
+This residual is compared case by case (M7.1.13c): each of the 45 oracle rows and 49
+devnet `apply_tx` rows on which Haskell answers `WrongEra` asserts Haskell's outcome
+and is a registered strict xfail (BHFC-13, upgrade track VNODE-598). Checked by
 `packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py` against two frozen
 11.2.4 ledger-oracle files (`python -m vibe.tools.oracle.dijkstra_gentx_vectors`).
 `dijkstra_gentx.oracle.jsonl` holds 2525 transactions: the rule probes, every Conway-accepted
@@ -772,7 +827,7 @@ Work in this lane that is known but held, as of 2026-12-24. Every row names the 
 | ~~1.8: output verdicts the pinned fork gets wrong, 12 oracle rows and 22 strict xfails in `serialization.toml` (the M7.1.4e repin onto fork main deleted 15: (a) an asset name given as indefinite-length bytes and (e) tag 24 over indefinite bytes in an inline datum or reference script, both fixed by fork PR #19). Left: (d) a null under output key 2 or 3, fixed on the fork branch at c277475 ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-read-a-null-under-an-optional-map-key-as-an-absent-field)). (b) A multi-asset map over `isMultiAssetSmallEnough` (`44*assets + 28*policies > 65535`, Mary `Value.hs:331-341, 743-745`), in an output or in the mint; 1489 assets under one policy fit in a 16 KiB tx. (c) A PlutusV3 reference script in a Babbage output ([gap](../../specs/gaps/serialization.md#serialization-the-pycardano-fork-has-no-multiasset-size-bound-and-takes-plutusv3-reference-scripts-in-babbage))~~ Done: the 22 entries XPASSed at the repin onto pycardano fork main 796d8a8 (fork PR #20, 2026-12-26) and were deleted | the fixes are on fork branch `m7.1.8-multiasset-compact-bound`, whose PR is not opened yet | VNODE-686 (M7.1.4d repin) | the fork PR merges and vibe repins; the 22 entries then XPASS and are deleted |
 | 1.8: failure offsets inside an output. vibe reports the output's start and the fork's text; Haskell reports the offset where cborg stopped ([gap](../../specs/gaps/serialization.md#serialization-a-txout-decode-failure-is-reported-at-the-outputs-start-not-where-haskell-stopped)) | text only, the verdicts agree; the fork tracks no offsets | pycardano fork lane (VNODE-686 comment) | the fork's decoders carry offsets |
 | 1.8: `TxOut.to_cbor()` of a decoded output whose inline datum is a CBOR list raises `TypeError` | encode only; vibe writes outputs from `original_cbor`, and no verdict re-encodes an output | pycardano fork lane | something re-encodes a decoded output |
-| 1.8: a CBOR `TxOut` in an Allegra, Mary or Alonzo `UTxOState` (`ShelleyTxOut` with a Mary value, `AlonzoTxOut`) raises `NotImplementedError` | pre-Babbage states only (DEFER-LOW) | VNODE-561 (M7.1.15) | M7.1.15 |
+| ~~1.8: a CBOR `TxOut` in an Allegra, Mary or Alonzo `UTxOState` (`ShelleyTxOut` with a Mary value, `AlonzoTxOut`) raises `NotImplementedError`~~ Done by M7.1.15 (branch `m7.1.12-m7.1.15-txid-freeze`) | done | VNODE-561 (M7.1.15) | done |
 | 1.15: the full-history gate, so that every pre-Conway tx of the ~~preview and~~ preprod histories decodes with Haskell's TxIds. Done for preview in wave R (the M7.1.15 section above): every Alonzo and Babbage block, transaction and output, 0 failures, equal to db-analyser 11.2.4; 5,836 sampled TxIds equal to Haskell's. ~~The PV 11 preview tail~~ checked in wave R2 (it holds no pre-Conway block; the history is unchanged on the new DB, the M7.1.15 section above). Still held: preprod (with Shelley, Allegra and Mary) and every TxId (the `block_txids` op) | a preprod ImmutableDB; the oracle op | VNODE-561 (M7.1.15) | milestones, S1/S3/S5 (wave R, M7.1.15) |
 | 1.15a: `matchTx` rows for Shelley, Allegra, Mary and Alonzo `GenTx`s | the oracle's `apply_tx` takes Babbage, Conway and Dijkstra only | the oracle lane (VNODE-721) | the image has the op; then `run_apply` takes an era |
 | 1.15a: the 4228 block's minimum fee (1006053) | `alonzoMinFeeTx` is M7.4.5's, not on the base | VNODE-561 comment (M7.4.5 fees-minutxo) | M7.4.5 lands an Alonzo fee function |

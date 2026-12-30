@@ -1,0 +1,182 @@
+{
+ "aligned_valid_flags_dup": {
+  "end": "2026-12-29T20:08:04.684Z",
+  "start": "2026-12-29T20:00:33.870Z",
+  "verdict": "pass"
+ },
+ "body_swap": {
+  "end": "2026-12-29T20:03:38.850Z",
+  "start": "2026-12-29T19:58:29.554Z",
+  "verdict": "pass"
+ },
+ "control": {
+  "end": "2026-12-29T20:01:41.187Z",
+  "start": "2026-12-29T19:57:43.880Z",
+  "verdict": "pass"
+ },
+ "dup_header_repeat": {
+  "end": "2026-12-29T20:07:22.086Z",
+  "start": "2026-12-29T20:00:16.917Z",
+  "verdict": "expected-before-C2"
+ },
+ "dup_rollback_reserve": {
+  "end": "2026-12-29T20:07:33.358Z",
+  "start": "2026-12-29T20:00:23.231Z",
+  "verdict": "pass"
+ },
+ "foreign_tx_ledger": {
+  "end": "2026-12-29T20:07:46.532Z",
+  "start": "2026-12-29T20:00:27.506Z",
+  "verdict": "pass"
+ },
+ "fork_beyond_k": {
+  "end": "2026-12-29T20:16:33.451Z",
+  "start": "2026-12-29T20:16:07.739Z",
+  "verdict": "pass"
+ },
+ "fork_shorter_depth3": {
+  "end": "2026-12-29T20:06:47.732Z",
+  "start": "2026-12-29T20:00:01.027Z",
+  "verdict": "pass"
+ },
+ "fork_switch_depth3": {
+  "end": "2026-12-29T20:06:36.655Z",
+  "start": "2026-12-29T19:59:54.633Z",
+  "verdict": "pass"
+ },
+ "kes_sig_truncated": {
+  "end": "2026-12-29T20:04:23.746Z",
+  "start": "2026-12-29T19:58:50.837Z",
+  "verdict": "pass"
+ },
+ "ocert_counter_minus1": {
+  "end": "2026-12-29T20:05:03.613Z",
+  "start": "2026-12-29T19:59:10.050Z",
+  "verdict": "pass"
+ },
+ "rs_block_no": {
+  "end": "2026-12-29T20:02:17.629Z",
+  "start": "2026-12-29T19:57:57.614Z",
+  "verdict": "pass"
+ },
+ "rs_block_size": {
+  "end": "2026-12-29T20:03:20.421Z",
+  "start": "2026-12-29T19:58:23.210Z",
+  "verdict": "pass"
+ },
+ "rs_body_hash": {
+  "end": "2026-12-29T20:03:57.361Z",
+  "start": "2026-12-29T19:58:37.029Z",
+  "verdict": "pass"
+ },
+ "rs_body_size": {
+  "end": "2026-12-29T20:04:10.542Z",
+  "start": "2026-12-29T19:58:44.452Z",
+  "verdict": "pass"
+ },
+ "rs_header_size": {
+  "end": "2026-12-29T20:03:02.349Z",
+  "start": "2026-12-29T19:58:16.776Z",
+  "verdict": "pass"
+ },
+ "rs_issuer_unregistered": {
+  "end": "2026-12-29T20:05:57.042Z",
+  "start": "2026-12-29T19:59:35.548Z",
+  "verdict": "pass"
+ },
+ "rs_ocert_n1": {
+  "end": "2026-12-29T20:02:04.074Z",
+  "start": "2026-12-29T19:57:53.371Z",
+  "verdict": "pass"
+ },
+ "rs_ocert_n2": {
+  "end": "2026-12-29T20:04:50.421Z",
+  "start": "2026-12-29T19:59:03.637Z",
+  "verdict": "pass"
+ },
+ "rs_ocert_period": {
+  "end": "2026-12-29T20:05:43.895Z",
+  "start": "2026-12-29T19:59:29.204Z",
+  "verdict": "pass"
+ },
+ "rs_ocert_unsigned": {
+  "end": "2026-12-29T20:05:30.583Z",
+  "start": "2026-12-29T19:59:22.750Z",
+  "verdict": "pass"
+ },
+ "rs_prev_hash": {
+  "end": "2026-12-29T20:02:49.011Z",
+  "start": "2026-12-29T19:58:10.381Z",
+  "verdict": "pass"
+ },
+ "rs_pv_minor": {
+  "end": "2026-12-29T20:01:52.619Z",
+  "start": "2026-12-29T19:57:48.087Z",
+  "verdict": "pass"
+ },
+ "rs_slot_parent": {
+  "end": "2026-12-29T20:02:30.910Z",
+  "start": "2026-12-29T19:58:03.978Z",
+  "verdict": "pass"
+ },
+ "rs_slot_stale_vrf": {
+  "end": "2026-12-29T20:06:10.305Z",
+  "start": "2026-12-29T19:59:41.901Z",
+  "verdict": "pass"
+ },
+ "rs_vrf_key_unregistered": {
+  "end": "2026-12-29T20:05:17.059Z",
+  "start": "2026-12-29T19:59:16.443Z",
+  "verdict": "pass"
+ },
+ "rs_vrf_output_foreign": {
+  "end": "2026-12-29T20:04:37.237Z",
+  "start": "2026-12-29T19:58:57.263Z",
+  "verdict": "pass"
+ },
+ "rs_vrf_vk_other": {
+  "end": "2026-12-29T20:06:23.442Z",
+  "start": "2026-12-29T19:59:48.273Z",
+  "verdict": "pass"
+ },
+ "tie_outside_window_keep_first": {
+  "end": "2026-12-29T20:08:40.200Z",
+  "start": "2026-12-29T20:00:56.141Z",
+  "verdict": "pass"
+ },
+ "tie_outside_window_keep_first_rev": {
+  "end": "2026-12-29T20:08:51.416Z",
+  "start": "2026-12-29T20:01:00.375Z",
+  "verdict": "pass"
+ },
+ "tie_same_slot_higher_issue_no": {
+  "end": "2026-12-29T20:09:04.674Z",
+  "start": "2026-12-29T20:01:04.628Z",
+  "verdict": "pass"
+ },
+ "tie_same_slot_lower_issue_no": {
+  "end": "2026-12-29T20:09:15.859Z",
+  "start": "2026-12-29T20:01:11.001Z",
+  "verdict": "pass"
+ },
+ "tie_vrf_keep_lower": {
+  "end": "2026-12-29T20:08:29.071Z",
+  "start": "2026-12-29T20:00:51.857Z",
+  "verdict": "pass"
+ },
+ "tie_vrf_switch_lower": {
+  "end": "2026-12-29T20:08:17.765Z",
+  "start": "2026-12-29T20:00:45.494Z",
+  "verdict": "pass"
+ },
+ "wrong_era_block": {
+  "end": "2026-12-29T20:09:51.984Z",
+  "start": "2026-12-29T20:01:21.623Z",
+  "verdict": "pass"
+ },
+ "wrong_era_header": {
+  "end": "2026-12-29T20:09:33.835Z",
+  "start": "2026-12-29T20:01:15.286Z",
+  "verdict": "expected-before-C2"
+ }
+}

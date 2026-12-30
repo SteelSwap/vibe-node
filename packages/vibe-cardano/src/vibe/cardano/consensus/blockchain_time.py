@@ -8,7 +8,7 @@ Haskell (paths relative to
 * ``BlockchainTime/WallClock/Types.hs`` — ``SystemTime`` (:56-69),
   ``WithArrivalTime`` (:76-82), ``addRelTime``/``diffRelTime`` (:43-47), and the
   re-exports of ``Cardano.Slotting.Time`` (``SystemStart``, ``RelativeTime``,
-  ``SlotLength``; vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Time.hs:61-166);
+  ``SlotLength``; vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Time.hs:61-165);
 * ``BlockchainTime/WallClock/HardFork.hs`` — ``HardForkBlockchainTimeArgs``
   (:46-65), ``hardForkBlockchainTime`` (:68-151), ``getCurrentSlot'`` (:158-176);
 * ``BlockchainTime/WallClock/Default.hs`` — ``defaultSystemTime`` (:12-21),
@@ -131,7 +131,7 @@ class SlotLength:
     """Length of a slot in seconds, exact.
 
     Haskell: ``Cardano.Slotting.Time.SlotLength``
-    (vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Time.hs:121-166);
+    (vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Time.hs:121-165);
     CBOR is the length in whole milliseconds (``slotLengthToMillisec``).
     """
 
@@ -188,7 +188,7 @@ def slot_length_from_millisec(ms: int) -> SlotLength:
 
 
 def slot_length_to_millisec(sl: SlotLength) -> int:
-    """``slotLengthToMillisec``: truncating, as Haskell's ``truncate`` (Time.hs:156-166)."""
+    """``slotLengthToMillisec``: truncating, as Haskell's ``truncate`` (Time.hs:156-165)."""
     return int(sl.seconds * 1000)
 
 
@@ -316,7 +316,8 @@ class HardForkBlockchainTimeArgs:
     ``hfbtGetLedgerState :: STM m (LedgerState blk EmptyMK)`` (the tip's HFC
     ledger state); ``ledger_config`` is ``hfbtLedgerConfig`` (for Cardano the
     ``HardForkLedgerConfig``), which the clock passes with that state to
-    ``hardForkSummary`` (HardFork.hs:77, 101-102). ``max_clock_rewind`` is seconds.
+    ``hardForkSummary`` (``hardForkBlockchainTime``'s ``summarize``, HardFork.hs:76-77,
+    101-102). ``max_clock_rewind`` is seconds.
     """
 
     backoff_delay: Callable[[], Awaitable[BackoffDelay]]

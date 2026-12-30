@@ -1,0 +1,186 @@
+{
+  "benchmark": "M7.4.4 uncached-disk re-measure (VNODE-602): per-case timeline of the commit gate series",
+  "source": "linux_quiet_rerun_uncached_gate.json and linux_quiet_rerun_uncached_gate_reap.json, with the run's work-directory log files on the devnet host",
+  "how_reconstructed": "The series recorded no per-case start time. Each start is rebuilt from the series start (the previous step's log file time), each earlier case's wall_s, and the recorded quiet-rule waits ('at' plus 'seconds'). The setup between cases (fresh container, store copy) was not timed, so every start is a lower bound: the rebuilt gate series ends at 07:01:26Z against its log's 07:06:34Z, and the reap series at 08:05:46Z against 08:09:27Z",
+  "measured_run": "2026-12-29T05:49:23Z to 08:47:39Z; the store generator ran first and wrote gen.log at 06:03:34Z",
+  "overlap_window": "2026-12-29T05:18:57Z to 05:19:33Z, another job's read-only inspection of the host. It fell inside a failed first start of this run (05:18-05:19Z), and every measured case started at 06:03:34Z or later, so no case overlaps it",
+  "gate_rule": "p99 <= 2 s and max < 20 s for every N",
+  "series": [
+    {
+      "series": "gate (no reap pending)",
+      "log_end": "2026-12-29T07:06:34Z",
+      "cases": [
+        {
+          "run": "vibe-quiet-gate-2600000-cold-x-r0",
+          "start_at_or_after": "2026-12-29T06:03:34Z",
+          "wall_s": 35,
+          "host_load_1m_start": 1.64,
+          "worst_p99_s": 0.8267,
+          "worst_max_s": 0.8267,
+          "gate": "pass"
+        },
+        {
+          "run": "vibe-quiet-gate-2600000-warm-x-r0",
+          "start_at_or_after": "2026-12-29T06:04:09Z",
+          "wall_s": 81,
+          "host_load_1m_start": 1.48,
+          "worst_p99_s": 0.5388,
+          "worst_max_s": 0.5388,
+          "gate": "pass"
+        },
+        {
+          "run": "vibe-quiet-gate-2600000-cold-x-r1",
+          "start_at_or_after": "2026-12-29T06:10:40Z",
+          "wall_s": 62,
+          "host_load_1m_start": 3.92,
+          "worst_p99_s": 0.4697,
+          "worst_max_s": 7.817,
+          "gate": "pass"
+        },
+        {
+          "run": "vibe-quiet-gate-2600000-warm-x-r1",
+          "start_at_or_after": "2026-12-29T06:15:05Z",
+          "wall_s": 154,
+          "host_load_1m_start": 3.58,
+          "worst_p99_s": 0.351,
+          "worst_max_s": 0.351,
+          "gate": "pass"
+        },
+        {
+          "run": "vibe-quiet-gate-2600000-cold-x-r2",
+          "start_at_or_after": "2026-12-29T06:21:34Z",
+          "wall_s": 139,
+          "host_load_1m_start": 3.99,
+          "worst_p99_s": 5.8166,
+          "worst_max_s": 8.0454,
+          "gate": "fail"
+        },
+        {
+          "run": "vibe-quiet-gate-2600000-warm-x-r2",
+          "start_at_or_after": "2026-12-29T06:27:33Z",
+          "wall_s": 222,
+          "host_load_1m_start": 3.19,
+          "worst_p99_s": 0.3669,
+          "worst_max_s": 0.3669,
+          "gate": "pass"
+        },
+        {
+          "run": "vibe-quiet-gate-5200000-cold-x-r0",
+          "start_at_or_after": "2026-12-29T06:31:15Z",
+          "wall_s": 94,
+          "host_load_1m_start": 2.8,
+          "worst_p99_s": 4.753,
+          "worst_max_s": 6.6651,
+          "gate": "fail"
+        },
+        {
+          "run": "vibe-quiet-gate-5200000-warm-x-r0",
+          "start_at_or_after": "2026-12-29T06:41:48Z",
+          "wall_s": 93,
+          "host_load_1m_start": 3.39,
+          "worst_p99_s": 0.3787,
+          "worst_max_s": 0.3787,
+          "gate": "pass"
+        },
+        {
+          "run": "vibe-quiet-gate-5200000-cold-x-r1",
+          "start_at_or_after": "2026-12-29T06:49:19Z",
+          "wall_s": 76,
+          "host_load_1m_start": 3.3,
+          "worst_p99_s": 0.5882,
+          "worst_max_s": 6.439,
+          "gate": "pass"
+        },
+        {
+          "run": "vibe-quiet-gate-5200000-warm-x-r1",
+          "start_at_or_after": "2026-12-29T06:52:51Z",
+          "wall_s": 335,
+          "host_load_1m_start": 3.54,
+          "worst_p99_s": 19.8694,
+          "worst_max_s": 19.8694,
+          "gate": "fail"
+        },
+        {
+          "run": "vibe-quiet-gate-5200000-cold-x-r2",
+          "start_at_or_after": "2026-12-29T06:58:26Z",
+          "wall_s": 95,
+          "host_load_1m_start": 3.19,
+          "worst_p99_s": 3.3516,
+          "worst_max_s": 4.1757,
+          "gate": "fail"
+        },
+        {
+          "run": "vibe-quiet-gate-5200000-warm-x-r2",
+          "start_at_or_after": "2026-12-29T07:00:01Z",
+          "wall_s": 85,
+          "host_load_1m_start": 3.23,
+          "worst_p99_s": 0.3507,
+          "worst_max_s": 0.3507,
+          "gate": "pass"
+        }
+      ],
+      "summary": "8 of 12 runs pass (each run covers N = 1 and N = 10)"
+    },
+    {
+      "series": "gate with a reap pending",
+      "log_end": "2026-12-29T08:09:27Z",
+      "cases": [
+        {
+          "run": "vibe-quiet-gate-2600000-reap-x-r0",
+          "start_at_or_after": "2026-12-29T07:06:34Z",
+          "wall_s": 734,
+          "host_load_1m_start": 2.11,
+          "worst_p99_s": 24.0672,
+          "worst_max_s": 38.6525,
+          "gate": "fail"
+        },
+        {
+          "run": "vibe-quiet-gate-2600000-reap-x-r1",
+          "start_at_or_after": "2026-12-29T07:18:48Z",
+          "wall_s": 484,
+          "host_load_1m_start": 3.29,
+          "worst_p99_s": 6.9172,
+          "worst_max_s": 9.697,
+          "gate": "fail"
+        },
+        {
+          "run": "vibe-quiet-gate-2600000-reap-x-r2",
+          "start_at_or_after": "2026-12-29T07:33:23Z",
+          "wall_s": 456,
+          "host_load_1m_start": 3.82,
+          "worst_p99_s": 8.0962,
+          "worst_max_s": 8.6272,
+          "gate": "fail"
+        },
+        {
+          "run": "vibe-quiet-gate-5200000-reap-x-r0",
+          "start_at_or_after": "2026-12-29T07:40:59Z",
+          "wall_s": 457,
+          "host_load_1m_start": 3.43,
+          "worst_p99_s": 8.942,
+          "worst_max_s": 10.5254,
+          "gate": "fail"
+        },
+        {
+          "run": "vibe-quiet-gate-5200000-reap-x-r1",
+          "start_at_or_after": "2026-12-29T07:48:36Z",
+          "wall_s": 546,
+          "host_load_1m_start": 3.67,
+          "worst_p99_s": 21.2293,
+          "worst_max_s": 21.2293,
+          "gate": "fail"
+        },
+        {
+          "run": "vibe-quiet-gate-5200000-reap-x-r2",
+          "start_at_or_after": "2026-12-29T07:57:42Z",
+          "wall_s": 484,
+          "host_load_1m_start": 3.06,
+          "worst_p99_s": 11.3439,
+          "worst_max_s": 11.3439,
+          "gate": "fail"
+        }
+      ],
+      "summary": "0 of 6 runs pass (each run covers N = 1 and N = 10)"
+    }
+  ]
+}

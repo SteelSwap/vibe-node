@@ -1,0 +1,51 @@
+{
+ "case": "rs_header_size",
+ "end": "2026-12-29T20:03:02.349Z",
+ "expect": {
+  "needles": [
+   "HeaderSizeTooLarge"
+  ],
+  "phases": 1,
+  "served_tip": "0ba3f9385d972c4d24f146f05dd5900226cade7d52ad29ebef96f7531f067286",
+  "stage": "header",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_block_no": 4,
+  "verdict": "reject"
+ },
+ "findings": [
+  "CPH-2",
+  "CPH-15",
+  "BHFC-M3",
+  "VNODE-645"
+ ],
+ "haskell": "ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Protocol/EnvelopeChecks.hs:76-91 envelopeCheck",
+ "module": "M7.3.8",
+ "observed": {
+  "connections": 1,
+  "headers_sent": 6,
+  "invalid_block_fetched": true,
+  "invalid_header_sent": true,
+  "needles": {
+   "HeaderSizeTooLarge": 1
+  },
+  "phase": 0,
+  "tip": {
+   "block": 4,
+   "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+   "slot": 65
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "exited": false,
+  "reason": "InvalidBlock: ExtValidationErrorHeader(\"ExtValidationErrorHeader HeaderEnvelopeFailure(error=OtherHeaderEnvelopeError(error=HardForkEnvelopeErrFromEra('HardForkEnvelopeErrFromEra CONWAY: HeaderSizeTooLarge(header_size=1102, max_header_size=1100)')))\")",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_name": "pool[4] #4",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with HeaderSizeTooLarge; tip stays at ee58a05c2e77dab8",
+ "start": "2026-12-29T20:02:49.012Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "VRF output + 253 zero bytes: the header one past maxBlockHeaderSize 1100"
+}

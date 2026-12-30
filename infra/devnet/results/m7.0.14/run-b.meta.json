@@ -1,0 +1,28 @@
+{
+  "what": "M7.0.14 run B (VNODE-482, finding EVID-10): the 50-cycle power-loss re-run, seed 1414, on the Haskell-format stores (after #230, #291), through tests/integration/devnet/test_power_loss.py and infra/devnet/devnet-run at commit aed12879e59abf82e5b13cf93bb0d21a845936a8, 2026-12-28. The Haskell control ran first, then vibe-relay; README.md, 'Run B', has the results",
+  "image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "image": "vibe-node/haskell-oracle:11.2.4 (pinned; the two block producers, and the FROM image of the chaos Haskell relay)",
+  "node_version": "cardano-node 11.2.4 - linux-x86_64 - ghc-9.6\ngit rev 206291115de9cc2c6661827e60748468062f421b",
+  "built_images": {
+    "vibe-devnet-chaos-haskell:11.2.4 (tagged :aed12879e59a)": "sha256:5bc965529c7bd5de283a9d0b75fd9f8f78f9e37ff6da004f44318f6c7f49ffc1",
+    "vibe-devnet-chaos-vibe:local (tagged :aed12879e59a)": "sha256:86e05ab7af11603fc58f09ea9c35dac101ae1ce6fa790377990a80de7338ce96",
+    "vibe-devnet-vibe-node:local (tagged :aed12879e59a)": "sha256:64462c72fc87dfe2c06c04ef8ee63a3cfafa20c80a20495e7261506487b88c13",
+    "vibe-devnet-init:11.2.4 (tagged :aed12879e59a)": "sha256:2049e1802d54db356072c6fc303ae598b88df23a63df074245085b7fd54b0440"
+  },
+  "built_images_note": "built by the runs from the shipped commit (label org.opencontainers.image.revision = aed12879e59abf82e5b13cf93bb0d21a845936a8), amd64; not pins: the chaos Haskell image adds LazyFS to the pinned oracle image and runs its cardano-node unchanged",
+  "files": {
+    "run-b-haskell-relay.report.json": "the control's report.json (killcycle.sh), project session label replaced by <session>",
+    "run-b-haskell-relay.cycles.jsonl": "the control's 50 cycles, one line each",
+    "run-b-haskell-relay.final.json": "the control's final tip comparison",
+    "run-b-vibe-relay.report.json": "vibe's report.json: 46 cycles run, ok false, the abort (exit 143) recorded",
+    "run-b-vibe-relay.cycles.jsonl": "vibe's 46 cycles, one line each",
+    "run-b-vibe-relay.final.json": "vibe's final tip comparison: not made (aborted)",
+    "run-b-vibe-relay.cycle-043.log": "vibe's log from the cycle-43 cut to 10 s after the restart (docker logs of the relay; LazyFS lines dropped, IPv4 addresses masked, lines cut at 400 characters)",
+    "run-b-fork-744.haskell.jsonl": "the two Haskell 11.2.4 producers' own traces (ForgedBlock, AddedToCurrentChain, AdoptedBlock, TrySwitchToAFork, SwitchedToAFork) for the two block-744 siblings at slot 22833 and their successor; the compose prefix and the container-ID host field removed"
+  },
+  "producer_commands": [
+    "VIBE_POWER_LOSS=1 .venv/bin/python -m pytest -p no:sugar -s --require-oracles tests/integration/devnet/test_power_loss.py",
+    "docker image inspect -f '{{.Id}} {{index .Config.Labels \"org.opencontainers.image.revision\"}}' <image>",
+    "docker run --rm --entrypoint cardano-node vibe-node/haskell-oracle:11.2.4 --version"
+  ]
+}

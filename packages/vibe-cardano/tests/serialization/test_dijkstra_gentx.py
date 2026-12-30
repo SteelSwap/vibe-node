@@ -21,12 +21,19 @@ Evidence, all Haskell's (``python -m vibe.tools.oracle.dijkstra_gentx_vectors``)
   cardano-ledger's Dijkstra ``golden/tx.cbor``.
 
 vibe must give Haskell's verdict on every row; where Conway's decoder accepts the
-re-encoding, also Haskell's TxId, re-encoding and offset. Two classes are expected
-otherwise and counted: the residual (Haskell's Dijkstra decoder accepts Dijkstra-only
-content that Conway's refuses, so Haskell answers ``WrongEra`` from the mempool where
-vibe's decode refuses; the verdict on the transaction is the same), and rows where
-vibe's Conway decoder already disagrees with Haskell's (strict xfails of
-``test_conway_tx.py``, owned by the VNODE-686 repin).
+re-encoding, also Haskell's TxId, re-encoding and offset. Rows where vibe's Conway
+decoder already disagrees with Haskell's (strict xfails of ``test_conway_tx.py``, the
+VNODE-686 repin) are counted and must stay at none.
+
+The residual is compared case by case (M7.1.13c, gap G5 of the conformance audit): on a
+row where Haskell's Dijkstra decoder accepts Dijkstra-only content that Conway's refuses
+(selected from Haskell's answers alone), Haskell's outcome is a decoded ``GenTx`` that
+its Conway mempool answers ``HardForkApplyTxErrWrongEra``
+(``HardFork/Combinator/Mempool.hs:357-362``, ``matchTx`` failing in ``txMeasurePhase1``).
+Each such row is its own case asserting that outcome; vibe's decode refuses them today,
+so each is a registered strict xfail (``tests/conformance/divergences/serialization.toml``,
+BHFC-13, upgrade track VNODE-598) and any change, in vibe or in the frozen answers, is
+noticed.
 """
 
 from __future__ import annotations
@@ -78,6 +85,26 @@ V9 = ERA_PROT_VER_LOW["Conway"]
 #: ``HardForkApplyTxErrWrongEra`` (Dijkstra transaction, Conway ledger), as the oracle encodes it.
 WRONG_ERA = "8282076844696a6b73747261820666436f6e776179"
 ANNOTATOR = "Duplicates found, expected no duplicates"
+#: The message of the residual's strict xfails (the registry's ``match``).
+REFUSES_WRONG_ERA = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+
+
+def _haskell_wrong_era(row: dict) -> bool:
+    """Haskell decodes the ``GenTx`` (version 12) but Conway's decoder refuses its
+    re-encoding, so ``matchTx`` fails and the Conway mempool answers ``WrongEra``
+    (``HardFork/Combinator/Mempool.hs:357-362``). Read from Haskell's answers only.
+    """
+    hs = row["haskell"]
+    conway = hs.get("conway")
+    return bool(hs["tx"]["ok"] and conway is not None and not conway["ok"])
+
+
+#: The decode rows on which Haskell answers ``WrongEra`` (the residual), one case each.
+WRONG_ERA_ROWS = [r for r in ROWS if _haskell_wrong_era(r)]
+#: The devnet ``apply_tx`` rows Haskell answers with ``WrongEra``, one case each.
+APPLY_WRONG_ERA = [
+    i for i, r in enumerate(APPLY_ROWS) if r["haskell"].get("err_cbor") == WRONG_ERA
+]
 
 
 def _require(path: Path) -> Path:
@@ -155,9 +182,20 @@ def _check(raw: bytes, row: dict) -> str:
             raise AssertionError("matchTx to Conway fails where Haskell's Conway decode accepts")
         return "accepted"
     if hs["tx"]["ok"]:
-        if tx is not None:
-            raise AssertionError("vibe accepts Dijkstra-only content Conway refuses")
-        return "residual"
+        # Haskell's outcome: the GenTx decodes, matchTx's Conway decode of the
+        # re-encoding fails, the mempool answers WrongEra (Mempool.hs:357-362).
+        if tx is None or gtx is None:
+            raise AssertionError(f"{REFUSES_WRONG_ERA}: {err}")
+        if tx.tx_id().hex() != hs["tx"]["txid"] or gtx.tx_id.hex() != hs["n2n"]["txid"]:
+            raise AssertionError("TxId differs from Haskell's")
+        if (
+            gtx.era_index != hs["n2n"]["era_index"]
+            or _b2b(tx.to_cbor()) != hs["tx"]["reencode_blake2b"]
+        ):
+            raise AssertionError("era or re-encoding differs from Haskell's")
+        if g.rematch_gentx(gtx, 6) is not None:
+            raise AssertionError("matchTx to Conway succeeds where Haskell answers WrongEra")
+        return "wrong era"
     if tx is not None:
         raise AssertionError(f"vibe accepts, Haskell refuses: {hs['tx'].get('error')}")
     assert err is not None and gerr is not None
@@ -214,16 +252,42 @@ def test_every_rule_is_exercised_both_ways() -> None:
     assert refused[("D1", "4")]
 
 
-@pytest.mark.parametrize("row", PROBES, ids=lambda r: r["name"])
+@pytest.mark.parametrize(
+    "row", [r for r in PROBES if not _haskell_wrong_era(r)], ids=lambda r: r["name"]
+)
 def test_probe_outcome_is_haskells(row: dict) -> None:
     _check(_row_bytes(row), row)
 
 
+def test_the_wrong_era_rows_are_the_residual() -> None:
+    """The residual, from Haskell's answers: 8 probes and 37 planted rows (A1, A2 and the
+    indefinite-length vkey and native-script tag 6 probes; empty guards planted).
+    """
+    assert Counter(r["group"] for r in WRONG_ERA_ROWS) == {"probe": 8, "mutation": 37}
+    assert len(APPLY_WRONG_ERA) == 49
+    assert all(
+        r["haskell"]["n2n"]["ok"] and r["haskell"]["n2n"]["era_index"] == 7 for r in WRONG_ERA_ROWS
+    )
+
+
+@pytest.mark.parametrize("row", WRONG_ERA_ROWS, ids=lambda r: r["name"])
+def test_wrong_era_row_outcome_is_haskells(row: dict) -> None:
+    """Haskell decodes it and its Conway mempool answers ``WrongEra``; vibe must too.
+    Each case is a registered strict xfail (BHFC-13) until the upgrade track's Dijkstra
+    decoder (VNODE-598) lands.
+    """
+    assert _check(_row_bytes(row), row) == "wrong era"
+
+
 def test_every_row_outcome_is_haskells() -> None:
-    """All 2525 rows (probes, the corpus in both forms, the planted rules)."""
+    """All 2525 rows but the residual (probes, the corpus in both forms, the planted
+    rules); the residual is compared one case each above.
+    """
     seen: Counter[tuple[str, str]] = Counter()
     bad = []
     for r in ROWS:
+        if _haskell_wrong_era(r):
+            continue
         try:
             seen[(r["group"], _check(_row_bytes(r), r))] += 1
         except AssertionError as e:
@@ -237,7 +301,7 @@ def test_every_row_outcome_is_haskells() -> None:
     inherited = sum(n for (_, cls), n in seen.items() if cls == "inherited")
     assert inherited == 0, seen
     assert seen[("corpus", "accepted")] > 1400 and seen[("corpus", "refused here")] > 400, seen
-    assert seen[("mutation", "refused here")] > 350 and seen[("mutation", "residual")] > 30, seen
+    assert seen[("mutation", "refused here")] > 350, seen
 
 
 # --- 2. apply_tx on the Conway devnet snapshot ----------------------------------------
@@ -249,31 +313,30 @@ def test_apply_tx_rows_are_the_generators() -> None:
     assert META["apply_tx"]["final_digests_equal"]
 
 
+@cache
+def _apply_cases() -> list[dict]:
+    return list(vectors.apply_cases())
+
+
 def test_apply_tx_is_matchtx_of_vibes_decode() -> None:
     """Haskell's mempool answer for a ``GenTx`` at index 7 is vibe's decode, then
     ``matchTx``: a decode failure (stage ``decode``), ``WrongEra`` when the Conway decode
     of the re-encoding fails, else exactly the answer for vibe's Conway transaction
-    (Haskell's answer for the same bytes as Conway; ``err_cbor`` included).
+    (Haskell's answer for the same bytes as Conway; ``err_cbor`` included). The rows
+    Haskell answers with ``WrongEra`` are compared one case each below.
     """
     seen: Counter[str] = Counter()
-    for c, r in zip(vectors.apply_cases(), APPLY_ROWS, strict=True):
+    for i, (c, r) in enumerate(zip(_apply_cases(), APPLY_ROWS, strict=True)):
+        if i in APPLY_WRONG_ERA:
+            continue
         hs = r["haskell"]
         gtx, err = _outcome(_decode_gentx, vectors.gentx(c["raw"], 7))
         if gtx is None:
-            if hs.get("err_cbor") == WRONG_ERA:
-                # The residual: Dijkstra-only content Conway's decoder refuses; Haskell
-                # decodes it and its Conway mempool answers WrongEra.
-                assert "reencode_blake2b" in r and r["conway"]["stage"] == "decode", r["n"]
-                seen["residual"] += 1
-                continue
             assert hs["stage"] == "decode" and not hs["accepted"], (r["n"], r["variant"], err)
             seen["decode"] += 1
             continue
         conway = g.rematch_gentx(gtx, 6)
-        if conway is None:
-            assert hs["err_cbor"] == WRONG_ERA, (r["n"], r["variant"])
-            seen["wrong era"] += 1
-            continue
+        assert conway is not None, ("matchTx fails, Haskell's answer is not WrongEra", r["n"])
         assert isinstance(conway.tx, ConwayTx)
         assert _b2b(gtx.tx.to_cbor()) == r["reencode_blake2b"]
         assert hs["txid"] in (None, conway.tx_id.hex()) and hs["txid"] == r["conway"]["txid"]
@@ -281,8 +344,31 @@ def test_apply_tx_is_matchtx_of_vibes_decode() -> None:
             k: r["conway"].get(k) for k in ("accepted", "stage", "err_cbor")
         }, (r["n"], r["variant"])
         seen["accepted" if hs["accepted"] else "refused by the ledger"] += 1
-    assert seen["decode"] >= 50 and seen["residual"] >= 40, seen
+    assert seen["decode"] >= 50, seen
     assert seen["accepted"] >= 200 and seen["refused by the ledger"] >= 250, seen
+
+
+@pytest.mark.parametrize(
+    "i", APPLY_WRONG_ERA, ids=lambda i: f"n{APPLY_ROWS[i]['n']} {APPLY_ROWS[i]['variant']}"
+)
+def test_apply_tx_wrong_era_is_haskells(i: int) -> None:
+    """Haskell decodes the ``GenTx``, Conway's decoder refuses its re-encoding (the
+    oracle's ``conway`` stage ``decode``), and the mempool answers ``WrongEra`` in
+    ``txMeasurePhase1`` (``HardFork/Combinator/Mempool.hs:357-362``). vibe must decode
+    it with Haskell's re-encoding and fail ``matchTx``. Each case is a registered strict
+    xfail (BHFC-13) until the upgrade track's Dijkstra decoder (VNODE-598) lands.
+    """
+    r = APPLY_ROWS[i]
+    hs = r["haskell"]
+    assert hs["stage"] == "txMeasurePhase1" and not hs["accepted"]
+    assert r["conway"]["stage"] == "decode" and "reencode_blake2b" in r
+    gtx, err = _outcome(_decode_gentx, vectors.gentx(_apply_cases()[i]["raw"], 7))
+    if gtx is None:
+        raise AssertionError(f"{REFUSES_WRONG_ERA}: {err}")
+    assert gtx.era_index == 7 and _b2b(gtx.tx.to_cbor()) == r["reencode_blake2b"]
+    assert g.rematch_gentx(gtx, 6) is None, (
+        "matchTx to Conway succeeds where Haskell answers WrongEra"
+    )
 
 
 # --- 3. the goldens ---------------------------------------------------------------------
@@ -391,7 +477,8 @@ MUTANTS: dict[str, tuple[str, Any]] = {
 
 @pytest.mark.parametrize("mutant", list(MUTANTS))
 def test_mutants_are_caught(mutant: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    rows = PROBES + [r for r in ROWS if r["group"] == "mutation"][::4]
+    rows = [r for r in PROBES if not _haskell_wrong_era(r)]
+    rows += [r for r in ROWS if r["group"] == "mutation" and not _haskell_wrong_era(r)][::4]
     assert _failures(rows) == 0
     name, replacement = MUTANTS[mutant]
     owner: Any = dtx

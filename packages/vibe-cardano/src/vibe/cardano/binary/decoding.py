@@ -298,7 +298,8 @@ def show_decoder_error(e: DecoderError) -> str:
 #: runs ``guardFixedSized``: an Ed25519 key and signature (``PinnedSizedBytes``,
 #: ``psbFromByteStringM``, cardano-base PinnedSizedBytes.hs:259-269), a Praos VRF
 #: key and proof (cardano-crypto-praos VRF/Praos.hs:281-305), and the mainnet KES
-#: signature, ``Sum6KES Ed25519DSIGN Blake2b_256`` with its synonyms expanded
+#: signature, ``Sum6KES Ed25519DSIGN Blake2b_256`` with its synonyms expanded, whose
+#: ``rawDecodeFixedSized`` is the ``FixedSizeCodec (SigKES (SumKES h d))`` instance's
 #: (KES/Sum.hs:323-341). A hash, and a ``SumKES`` verification key (a hash,
 #: ``hashFromByteStringM``, KES/Sum.hs:317-321), take ``None``.
 ED25519_VKEY_TYPE = "PinnedSizedBytes 32"

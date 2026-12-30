@@ -430,9 +430,10 @@ class Mutation:
     apply: Callable[[Forge, MutationContext], Forge]
     header_level: bool = True
     """Whether the field is checked by the header (Praos and envelope checks)
-    rather than the era ledger's BBODY: the chain-selection scenarios use the
-    header-level ones only, since the vibe ChainSel sinks run a stand-in era
-    ledger (``chainsel_library``)."""
+    rather than the era ledger's BBODY: the frozen chain-selection scenarios
+    use the header-level ones only, chosen when the vibe ChainSel library sink
+    ran a stand-in era ledger (``chainsel_library`` runs the real Conway era
+    ledger since M7.0.11d)."""
 
 
 def _flip_last(b: bytes) -> bytes:

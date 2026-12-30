@@ -19,3 +19,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "Haskell's own state queries on 70 states, 1,593 answers byte for byte, 201 of them GetStakeDistribution2's poolsByTotalStakeFraction (M7.4.20b) (test_query_vectors.py, vectors from infra/ledger-oracle/query-vectors)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/api/test_query_vectors.py"
+
+[[evidence]]
+label = "M7.4.20c (EVID-4): the state-query vectors re-checked byte for byte with the pinned deps image and their record tied to it (query.meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/ledger/state_query/query.meta.json"
