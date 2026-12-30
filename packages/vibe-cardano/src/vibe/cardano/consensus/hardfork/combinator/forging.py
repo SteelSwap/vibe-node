@@ -29,10 +29,9 @@ text; ``Match.mustMatchNS lbl`` is
 eighth ``CardanoEras`` era, whose record Haskell builds with
 ``praosSharedBlockForging``) is ``UnsupportedEra`` on the 11.2.4 repair target
 and is never the current era here. Byron has no record (``OptSkip``; Byron
-credentials are DEFER-LOW). Shelley..Alonzo get TPraos records whose
-``check_can_forge`` and ``forge_block`` raise ``NotImplementedError`` until
-m7.8.8b, so the dispatch never answers ``CurrentEraLacksBlockForging`` where
-Haskell has a forging.
+credentials are DEFER-LOW). Shelley..Alonzo get TPraos records
+(``shelleySharedBlockForging``: ``tpraosCheckCanForge`` and the TPraos
+``mkHeader``, m7.8.8b), Babbage and Conway Praos records.
 
 **Transactions.** ``hardForkForgeBlock`` re-matches the validated transactions
 to the ledger's era (``rematchValidatedTxs``, HardFork/Combinator/InjectTxs.hs:75-213)

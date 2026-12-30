@@ -715,23 +715,23 @@ Since M7.8.15a the live forge loop holds its KES key only in this `HotKey` (`ins
 
 **Discovered during:** M7.8.5a (block context port, 2026-12-24); updated by M7.8.5b (call sites, 2026-12-24)
 
-## Forging — the TPraos eras (Shelley to Alonzo) cannot forge yet
+## Forging — the TPraos eras (Shelley to Alonzo) forge as Haskell does, but the TPraos leader check is not wired into the hard fork yet
 
-**Spec reference:** none (node behaviour). Haskell: `shelleySharedBlockForging` (ouroboros-consensus-cardano `Shelley/Node/TPraos.hs:71-138`), TPraos `mkHeader` and `forgeTPraosFields` (`Shelley/Protocol/TPraos.hs`), `tpraosCheckCanForge` (ouroboros-consensus-protocol `Protocol/TPraos.hs`), and their use in `blockForgingShelleyBased` (`Cardano/Node.hs:1005-1050`).
+**Spec reference:** none (node behaviour). Haskell: `shelleySharedBlockForging` (ouroboros-consensus-cardano `Shelley/Node/TPraos.hs:102-137`), TPraos `mkHeader` (`Shelley/Protocol/TPraos.hs:99-125`), `forgeTPraosFields` and `tpraosCheckCanForge` (ouroboros-consensus-protocol `Protocol/TPraos.hs:132-160`, `:484-509`), the TPraos `completeConsensusConfig` (`Shelley/ShelleyHFC.hs:265-270`), and their use in `blockForgingShelleyBased` (`Cardano/Node.hs:1005-1050`). The TPraos `checkIsLeader` (`Protocol/TPraos.hs:318-370`) and `meetsLeaderThreshold` (`:432-453`), with the overlay schedule (`classifyOverlaySlot`, `lookupInOverlaySchedule`, cardano-protocol-tpraos `Rules/Overlay.hs:314-344`).
 
 **Era:** Shelley, Allegra, Mary, Alonzo
 
 **Spec says:** a slot leader of a TPraos era forges a block with a TPraos header (separate nonce and leader VRF certificates).
 
-**Haskell does:** builds one `BlockForging` record for every Shelley-based era over one shared HotKey: TPraos records for Shelley..Alonzo and Praos records for Babbage, Conway and Dijkstra. Each record's `forgeBlock` is `forgeShelleyBlock` with its protocol's `mkHeader`.
+**Haskell does:** builds one `BlockForging` record for every Shelley-based era over one shared HotKey: TPraos records for Shelley..Alonzo and Praos records for Babbage, Conway and Dijkstra. Each record's `forgeBlock` is `forgeShelleyBlock` with its protocol's `mkHeader`; a TPraos record's `checkCanForge` is `tpraosCheckCanForge` with the hash of its own VRF key. The leader proof a TPraos record gets comes from the TPraos `checkIsLeader`.
 
-**Delta:** M7.8.8a ports `forgeShelleyBlock`, `praosSharedBlockForging` and the hard fork dispatch for the Praos eras. The Cardano assembly (`consensus.hardfork.combinator.forging.cardano_block_forgings`) builds the TPraos records too, so the dispatch never reports `CurrentEraLacksBlockForging` where Haskell has a forging, and their forge state updates (`HotKey.evolve`) work. But their `check_can_forge` and `forge_block` raise `NotImplementedError` naming M7.8.8b. Dijkstra's record is not built: Dijkstra is `UnsupportedEra` on the 11.2.4 repair target.
+**Delta:** M7.8.8a ported forging for the Praos eras; M7.8.8b ports it for the TPraos eras (`vibe.cardano.consensus.protocol.tpraos`: `TPraosParams`, `mk_tpraos_params`, `TPraosConfig`, `TPraosIsLeader`, `forge_tpraos_fields`, `tpraos_check_can_forge`; `forge.block`: the TPraos `mkHeader`, the Shelley-family body for Shelley, Allegra and Mary) and the TPraos leader check as a library function (`tpraos_check_is_leader` over a `TickedTPraosState`, with `meets_leader_threshold` and the overlay schedule in `vibe.cardano.protocol.tpraos.overlay`). Forged TPraos headers and blocks are Haskell's bytes (the four consensus golden TPraos blocks re-signed from their seeds; 432 Haskell-written preview Alonzo blocks re-forged). What is not ported is what feeds the leader check in a running node: the TPraos `tickChainDepState` and the `TPraosLedgerView` forecast (the hard fork's TPraos `tick` and `check` still raise, `hardfork/combinator/protocol.py`), the hard fork `check`'s dispatch of a TPraos era to `tpraos_check_is_leader` (it calls the Praos `check_is_leader` for every era it reaches), and the TPraos partial consensus configs in `protocol_info_cardano` (`cardano_consensus_config` keeps `None` for Shelley..Alonzo; filling it with `mkTPraosParams` also turns on the Byron-to-Shelley `tpraosInitialNonce` translation, a behaviour change for replays from Byron). All four are TPraos validation, M7.3.18 (VNODE-585). `completeConsensusConfig` has two ports meanwhile: `hardfork/combinator/basics.complete_consensus_config` builds the `TPraosConfig` (`ShelleyHFC.hs:265-270`; `distrib_top_level_config`, so forging and queries), while `protocol._complete_consensus_config`, which `tick`, `check`, `update` and `reupdate` use, still raises `NotImplementedError` for a TPraos era on purpose, as the guard for those unwired steps; M7.3.18 replaces it with the `basics` one. So nothing in the running node produces a `TPraosIsLeader`, and the node's leadership step is Praos's. Dijkstra's record is not built: Dijkstra is `UnsupportedEra` on the 11.2.4 repair target.
 
-**Implications:** vibe-node forges only in Babbage and Conway. Every target network (preview, preprod, mainnet, the devnet) is in Conway, so no running node is affected. A devnet started in a TPraos era would log a failed forge in every slot it leads until the chain reaches Babbage.
+**Implications:** the library forges any Shelley-based era as Haskell does, and decides TPraos leadership as Haskell does given a ticked TPraos state. The running node still forges only in Babbage and Conway. Every target network (preview, preprod, mainnet, the devnet) is in Conway, so no running node is affected. A devnet started in a TPraos era would forge nothing until the chain reaches Babbage: in every slot the forge loop's hard fork ledger view and tick raise `NotImplementedError` for the pre-Babbage state (`hardfork/combinator/ledger.py`, `protocol._complete_consensus_config`) before any leader check, and `node/forge_loop.py` logs "No leadership check at slot N (not ported)" and skips the slot. The interim adapter `forge_block`'s refusal of a non-`TPraosIsLeader` proof in a TPraos era is a guard for direct callers only; the loop never reaches it.
 
-**Status:** open, owned by M7.8.8b (FORGE-8 for the TPraos eras).
+**Status:** forging and the leader check closed by M7.8.8b (FORGE-8 for the TPraos eras); the TPraos tick, ledger view forecast and the TPraos configs of `protocol_info_cardano` stay with M7.3.18 (DEFER-LOW).
 
-**Discovered during:** M7.8.8a (Praos block forging, 2026-12-25)
+**Discovered during:** M7.8.8a (Praos block forging, 2026-12-25); narrowed by M7.8.8b (TPraos block forging and the TPraos leader check, 2026-12-28 and 2026-12-29)
 
 ## Forging — the forge's validated transactions: `rematchValidatedTxs` is ported, the typed `ShelleyValidatedTx` is not yet
 
@@ -745,11 +745,13 @@ Since M7.8.15a the live forge loop holds its KES key only in this `HotKey` (`ins
 
 **Delta:** M7.8.9c ports this exactly (`consensus.hardfork.combinator.forging._inject_validated_txs` over `inject_txs.rematch_validated_txs`, each `error` a `RuntimeError` with Haskell's text): another Shelley-based era is forgotten by its era instance and re-decoded with the real `GenTx` codecs, and across the Byron boundary nothing is decoded or forgotten. Until m7.8.9b the validated transaction the forge gets is not the typed `ShelleyValidatedTx`: `forge.block._extract_tx` takes an `AlonzoSegWitTx` or a transaction's original bytes, and an era with no registered instance raises `NotImplementedError` naming m7.8.9b when a transaction of it must be forgotten (still no block, as in Haskell).
 
-**Implications:** none on verdicts: Haskell forges nothing in every cross-era case, and neither does vibe. The forge golden tests (`packages/vibe-cardano/tests/forge/test_forge_shelley_block_golden.py`) are unchanged.
+Since M7.8.8b, `_extract_tx` also forges Shelley, Allegra and Mary bodies, and there it differs from Haskell: a typed `ShelleyValidatedTx` in a Shelley-family era raises `TypeError` ("a validated Alonzo-family transaction in ..."). In Haskell every Shelley-based era's mempool holds `ShelleyValidatedTx` and `extractTx` always succeeds (`Shelley/Ledger/Forge.hs:78-79`). vibe's only mempool instance is Conway's, so a `ShelleyValidatedTx` here always wraps a `ConwayTx`, and splitting it into a Shelley-family body would be wrong; the refusal stands until a Shelley-family mempool instance exists. A Shelley-family transaction reaches the forge as a `SegWitTx` or as its bytes.
 
-**Status:** the `rematchValidatedTxs` half resolved (M7.8.9c, VNODE-573); the typed `ShelleyValidatedTx` half is m7.8.9b's; the milestones row closes in m7.8.9d.
+**Implications:** none on verdicts: Haskell forges nothing in every cross-era case, and neither does vibe. The forge golden tests (`packages/vibe-cardano/tests/forge/test_forge_shelley_block_golden.py`) are unchanged. The Shelley-family `TypeError` cannot fire on a target network (all are in Conway) or in a running node (a TPraos-era forge loop skips every slot before forging, see the TPraos entry above).
 
-**Discovered during:** M7.8.8a (Praos block forging); updated in M7.8.9c.
+**Status:** the `rematchValidatedTxs` half resolved (M7.8.9c, VNODE-573); the typed `ShelleyValidatedTx` half is m7.8.9b's; the milestones row closes in m7.8.9d. The Shelley-family refusal goes when a Shelley, Allegra or Mary mempool instance is ported (DEFER-LOW: no target network is in those eras).
+
+**Discovered during:** M7.8.8a (Praos block forging); updated in M7.8.9c and M7.8.8b (2026-12-29).
 
 ## Forging — the interim forge adapter takes the era from the tip and a ticked state holding only the tip
 
@@ -773,7 +775,7 @@ Since M7.8.15a the live forge loop holds its KES key only in this `HotKey` (`ins
 
 **Spec reference:** none (node behaviour). Haskell: `forgeShelleyBlock` returns `assert (verifyBlockIntegrity (configSlotsPerKESPeriod (configConsensus fbConfig)) blk) blk` (ouroboros-consensus-cardano `Shelley/Ledger/Forge.hs:64-67`); `verifyBlockIntegrity` (`Shelley/Ledger/Integrity.hs:15-22`).
 
-**Era:** Babbage, Conway (and the TPraos eras once M7.8.8b lands)
+**Era:** Shelley onward (the TPraos eras since M7.8.8b)
 
 **Spec says:** nothing about self-checks.
 

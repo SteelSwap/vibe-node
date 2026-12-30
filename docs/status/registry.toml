@@ -1515,6 +1515,14 @@ findings = ["FORGE-8"]
 labels = []
 
 [[module]]
+id = "m7.8.8b"
+slug = "tpraos-forging"
+session = "S8b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.8.9"
 slug = "ledger-supports-mempool"
 session = "S8b"

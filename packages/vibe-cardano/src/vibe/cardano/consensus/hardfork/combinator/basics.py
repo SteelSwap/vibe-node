@@ -42,7 +42,9 @@ def complete_consensus_config(partial: Any, ei: EpochInfo) -> Any:
     """``completeConsensusConfig'``: an era's consensus config with the HFC's ``EpochInfo``.
 
     Praos: ``completeConsensusConfig _ praosEpochInfo praosParams =
-    PraosConfig{..}`` (ShelleyHFC.hs:258-263). Any other protocol uses the
+    PraosConfig{..}`` (ShelleyHFC.hs:258-263); TPraos:
+    ``completeConsensusConfig _ tpraosEpochInfo tpraosParams = TPraosConfig{..}``
+    (ShelleyHFC.hs:265-270, m7.8.8b). Any other protocol uses the
     class default, ``PartialConsensusConfig p = ConsensusConfig p`` and
     ``completeConsensusConfig _ _ = id`` (PartialConfig.hs:37-61; Byron's
     ``PBft``, ByronHFC.hs:260).
@@ -50,9 +52,12 @@ def complete_consensus_config(partial: Any, ei: EpochInfo) -> Any:
     Haskell: ``completeConsensusConfig'`` (Basics.hs:238-246).
     """
     from vibe.cardano.consensus.protocol.praos import PraosConfig, PraosParams
+    from vibe.cardano.consensus.protocol.tpraos import TPraosConfig, TPraosParams
 
     if isinstance(partial, PraosParams):
         return PraosConfig(praos_params=partial, praos_epoch_info=ei)
+    if isinstance(partial, TPraosParams):
+        return TPraosConfig(tpraos_params=partial, tpraos_epoch_info=ei)
     return partial
 
 

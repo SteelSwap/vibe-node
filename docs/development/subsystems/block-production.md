@@ -18,7 +18,9 @@ Intersection of ouroboros-consensus (leader check, header creation, the forging 
 | `NodeKernel.Forge` | `forge`: one leadership check and forge per slot; `getIsLeaderProof` | `vibe.cardano.node.forge` (`getIsLeaderProof`, 8.15a); the rest of `forge` still in `vibe.cardano.node.forge_loop` | 8.15a → 8.15 |
 | `Shelley.Ledger.Forge` | `forgeShelleyBlock` | `vibe.cardano.forge.api` (contract), `vibe.cardano.forge.block` | 8.0b → 8.8a |
 | `Shelley.Node.Praos` | `praosBlockForging`, `praosSharedBlockForging` | `vibe.cardano.forge.block` (the per-era records the hard fork record holds, 8.8a); `vibe.cardano.consensus.shelley.node_praos` (the record the forge loop drives, whose `forgeBlock` is the interim adapter `forge.block.forge_block`, 8.15a) | 8.8a, 8.15a |
-| `Shelley.Node.TPraos` | `shelleySharedBlockForging`, TPraos `mkHeader` | `vibe.cardano.forge.block` (records only) | 8.8a → 8.8b |
+| `Shelley.Node.TPraos`, `Shelley.Protocol.TPraos` | `shelleyBlockForging`, `shelleySharedBlockForging`, TPraos `mkHeader` | `vibe.cardano.forge.block` | 8.8a → 8.8b |
+| `Protocol.TPraos` | `TPraosParams`, `mkTPraosParams`, `TPraosConfig`, `TPraosIsLeader`, `forgeTPraosFields`, `TPraosCannotForge`, `tpraosCheckCanForge`, `Ticked TPraosState`, `checkIsLeader`, `meetsLeaderThreshold` (the tick and the state updates are 3.18's) | `vibe.cardano.consensus.protocol.tpraos` | 8.8b |
+| `Rules.Overlay` (cardano-protocol-tpraos) | `OBftSlot`, `classifyOverlaySlot`, `lookupInOverlaySchedule` (the OVERLAY transition is 3.18's) | `vibe.cardano.protocol.tpraos.overlay` | 8.8b |
 | `HardFork.Combinator.Forging`, `Cardano.Node` | `hardForkBlockForging` (`hardForkUpdateForgeState`, `hardForkCheckCanForge`, `hardForkForgeBlock`), `mkBlockForgings`, `blockForgingShelleyBased` | `vibe.cardano.consensus.hardfork.combinator.forging` | 8.8a |
 | `Node.Tracers`, `Tracing.Consensus` | `TraceForgeEvent`, its texts, namespaces and severities | `vibe.cardano.forge.trace` | 8.15a |
 | `Protocol.Ledger.HotKey` | KES key evolution and signing | `vibe.cardano.consensus.protocol.hotkey` | 3.10 |
@@ -114,7 +116,7 @@ A forged block is now the one Haskell's forging code builds (finding FORGE-8, Pr
 
 The hand-built body (`_build_block_body`), the hand-built header (`_build_header_body`), the hard-coded `82 07 85` prefix, `DEFAULT_PROTOCOL_VERSION` and `DEFAULT_MAX_BLOCK_BODY_SIZE` are deleted, along with the self-referential `test_forge_parity.py`.
 
-The era comes from the hard fork combinator, not a constant. `consensus.hardfork.combinator.forging` ports `hardForkBlockForging` (`HardFork/Combinator/Forging.hs:79-431`) and the Cardano assembly `mkBlockForgings` / `blockForgingShelleyBased` (`Cardano/Node.hs:975-1050`): one record per Shelley credential, labelled `"Cardano"`, over one HotKey shared by the per-era records (`Shelley_Babbage`, `Shelley_Conway`, and TPraos placeholders for Shelley..Alonzo).
+The era comes from the hard fork combinator, not a constant. `consensus.hardfork.combinator.forging` ports `hardForkBlockForging` (`HardFork/Combinator/Forging.hs:79-431`) and the Cardano assembly `mkBlockForgings` / `blockForgingShelleyBased` (`Cardano/Node.hs:975-1050`): one record per Shelley credential, labelled `"Cardano"`, over one HotKey shared by the per-era records (`Shelley_Babbage`, `Shelley_Conway`, and the TPraos records for Shelley..Alonzo, which forge since M7.8.8b).
 
 ```mermaid
 flowchart LR
@@ -124,8 +126,9 @@ flowchart LR
   L["OneEraIsLeader"] --> M["mustMatchNS IsLeader"]
   M --> D
   D -- "Byron: no record" --> E1["error: current era lacks block forging"]
-  D -- "Shelley..Alonzo" --> E2["NotImplementedError (m7.8.8b)"]
-  D -- "Babbage / Conway" --> F["forgeShelleyBlock<br/>(era TopLevelConfig, era ticked state)"]
+  D -- "Shelley..Alonzo" --> F2["forgeShelleyBlock, TPraos mkHeader<br/>(TPraosConfig, M7.8.8b)"]
+  D -- "Babbage / Conway" --> F["forgeShelleyBlock, Praos mkHeader<br/>(era TopLevelConfig, era ticked state)"]
+  F2 --> B
   F --> B["HardForkBlock era block"]
   B --> W["encodeDiskHfcBlock: [era + 1, block]"]
 ```
@@ -134,7 +137,7 @@ flowchart LR
 
 `injectValidatedTxs` (`Forging.hs:341-366`) runs `rematchValidatedTxs` (M7.8.9c, `inject_txs.rematch_validated_txs`) over the mempool snapshot's validated transactions. Those were just revalidated against the very state the block is forged on, so anything but "all in the ledger's era" is Haskell's `error` and no block: a transaction that cannot be translated (any across the Byron boundary, or one whose bytes do not decode in the ledger's era) is `UNTRANSLATABLE_IMPOSSIBLE`, a batch that decodes again in the ledger's era is `APPLY_TXS_IMPOSSIBLE`, and a mixed batch is `rematchValidatedTxs`'s own error. Between Shelley-based eras the re-decode uses the real `GenTx` codecs; across Byron nothing is decoded. See the gap entry "the forge's validated transactions".
 
-The forge loop is not yet the port of `forge` (M7.8.15). Once the leadership step below says `ShouldForge`, its record's `forgeBlock` calls the interim adapter `forge.block.forge_block`, which builds the era's `TopLevelConfig` from the Shelley genesis and `cardanoProtocolVersion` (both from the node's `CardanoProtocolParams`) and a ticked state holding only the tip at `bcPrevPoint`, and signs through the HotKey that `updateForgeState` evolved (M7.8.15a). The era is `forge_loop.forge_era`, carried in the loop's interim ticked ledger state: the tip's era tag, or the era the epoch-0 triggers reach on an empty chain. The fragment entry it stores is tagged with the forged block's era. See the gap entries "the TPraos eras cannot forge yet", "the interim forge adapter takes the era from the tip" and "`assert (verifyBlockIntegrity ...)` runs" in [the block-production gaps](../../specs/gaps/block_production.md).
+The forge loop is not yet the port of `forge` (M7.8.15). Once the leadership step below says `ShouldForge`, its record's `forgeBlock` calls the interim adapter `forge.block.forge_block`, which builds the era's `TopLevelConfig` from the Shelley genesis and `cardanoProtocolVersion` (both from the node's `CardanoProtocolParams`) and a ticked state holding only the tip at `bcPrevPoint`, and signs through the HotKey that `updateForgeState` evolved (M7.8.15a). The era is `forge_loop.forge_era`, carried in the loop's interim ticked ledger state: the tip's era tag, or the era the epoch-0 triggers reach on an empty chain. The fragment entry it stores is tagged with the forged block's era. See the gap entries "the TPraos eras forge as Haskell does, but the TPraos leader check is not wired into the hard fork yet", "the interim forge adapter takes the era from the tip" and "`assert (verifyBlockIntegrity ...)` runs" in [the block-production gaps](../../specs/gaps/block_production.md).
 
 Verified offline against Haskell-written blocks:
 
@@ -143,6 +146,52 @@ Verified offline against Haskell-written blocks:
 - the hard fork dispatch's branches against `Forging.hs` (`packages/vibe-cardano/tests/consensus/test_hfc_forging.py`), and the forge loop's forged headers (`ProtVer 11 6`, Conway tag) in `packages/vibe-cardano/tests/node/test_forge_loop_block_context.py`.
 
 The devnet check, Haskell 11.2.4 nodes adopting vibe-forged Conway blocks with header `ProtVer 11 6`, is M7.8.15's.
+
+## TPraos-era forging (M7.8.8b)
+The Shelley, Allegra, Mary and Alonzo records forge too (FORGE-8, TPraos eras). `forge_shelley_block` is one function for every Shelley-based era, as Haskell's is; the era picks two things:
+
+| Era | Body (`mkBasicBlockBody & txSeqBlockBodyL .~ txs`) | Header (`mkHeader`) | `configSlotsPerKESPeriod` |
+|---|---|---|---|
+| Shelley, Allegra, Mary | `ShelleyBlockBody` pattern, 3 segments (`mk_shelley_block_body`, cardano-ledger `Shelley/BlockBody/Internal.hs:170-202`) | TPraos: `forgeTPraosFields` signs the 15-field `BHBody`, the `BHeader` pattern memoizes it (`Shelley/Protocol/TPraos.hs:99-125`) | `tpraosSlotsPerKESPeriod` (`TPraos.hs:80`) |
+| Alonzo | `AlonzoBlockBody` pattern, 4 segments (`mk_alonzo_block_body`) | TPraos | `tpraosSlotsPerKESPeriod` |
+| Babbage, Conway | `AlonzoBlockBody` pattern | Praos: `forgePraosFields`, `Header` (`Shelley/Protocol/Praos.hs:97-120`) | `praosSlotsPerKESPeriod` |
+
+`vibe.cardano.consensus.protocol.tpraos` is the forging half of `Ouroboros.Consensus.Protocol.TPraos`: `TPraosParams` and `mk_tpraos_params` (`mkTPraosParams`, one value shared by the four eras, `Cardano/Node.hs:618-623`), `TPraosConfig` (the hard fork's `complete_consensus_config` builds it from the params and its `EpochInfo`, `ShelleyHFC.hs:265-270`), `TPraosIsLeader` (the nonce and leader certificates, and the genesis delegate's VRF key hash in the overlay schedule), `forge_tpraos_fields` and `tpraos_check_can_forge`. A TPraos record's `check_can_forge` runs Haskell's two guards in order: the key's start KES period after the wall-clock period (`TPraosCannotForgeKeyNotUsableYet`), then, in the overlay schedule, a delegate VRF key hash other than `forgingVRFHash`, the hash of the record's own VRF key (`TPraosCannotForgeWrongVRF`, `Shelley/Node/TPraos.hs:118-137`).
+
+```mermaid
+flowchart LR
+  IL["TPraosIsLeader<br/>eta, leader, genVRFHash?"] --> FT["forgeTPraosFields<br/>issuer vk, VRF vk, eta, leader, opcert"]
+  HK["HotKey (shared)"] --> FT
+  BODY["era body:<br/>ShelleyBlockBody / AlonzoBlockBody"] --> BH["BHBody<br/>block no, slot, prev hash,<br/>bsize, bhash, ProtVer"]
+  FT --> BH
+  BH --> SIG["HotKey.sign<br/>(serialize' pvMajor body)"]
+  SIG --> HDR["BHeader pattern<br/>(memoized at pvMajor)"]
+  HDR --> BLK["mkShelleyBlock + assert verifyBlockIntegrity"]
+```
+
+Verified offline against Haskell's bytes:
+
+- **the consensus golden TPraos blocks** (`golden/cardano/disk/Block_{Shelley,Allegra,Mary,Alonzo}` in ouroboros-consensus-cardano): their keys are the ledger examples' seeded keys (`Test/Cardano/Protocol/TPraos/Examples.hs`). From the seeds alone, `forge_tpraos_fields` with a real HotKey gives each golden header byte for byte, KES signature and both VRF certificates included, and the era's body constructor gives each golden body. `forge_shelley_block` over the golden's transaction gives the golden disk block except the header's body size, a placeholder (2345) in the example, which the forge writes as the body's actual size;
+- **preview, 432 Alonzo blocks** from the ImmutableDB fixture chunks 00000 and 00001 (headers at `ProtVer 6 0` and `7 2`): all re-forged from their own transactions byte for byte, with the HotKey stand-in that checks the signed bytes;
+- `tpraosCheckCanForge`'s guards and their order, and every TPraos era through the hard fork dispatch (`packages/vibe-cardano/tests/forge/test_forge_tpraos_golden.py`, `tests/forge/test_block.py`, `tests/consensus/test_hfc_forging.py`).
+
+The TPraos leader check is ported as a library function, `tpraos_check_is_leader` (`checkIsLeader`, `Protocol/TPraos.hs:318-370`). It asks the overlay schedule (`lookupInOverlaySchedule` from the epoch's first slot, `firstSlotOfEpochOfSlot`; exact rationals; the genesis key by `Set.elemAt` over the sorted keys) and evaluates the VRF certificates on `mkSeed seedEta slot eta0` and `mkSeed seedL slot eta0` only where Haskell's lazy `rho` and `y` are forced: `y` in a Praos slot, `rho` only for a leader, neither in a non-active slot or another delegate's. A Praos slot leads when `meetsLeaderThreshold` holds for the raw 64-byte leader output. In an overlay slot only the genesis delegate whose key hash is our cold key's leads, with the delegate's registered VRF key hash and no leader-value check; a non-active slot leads nobody.
+
+```mermaid
+flowchart TD
+  S["slot, eta0 = ticknStateEpochNonce<br/>firstSlot = firstSlotOfEpochOfSlot slot"] --> O{"lookupInOverlaySchedule<br/>firstSlot gkeys d f slot"}
+  O -- "Nothing (Praos slot)" --> T{"meetsLeaderThreshold y<br/>(y = evalCertified (mkSeed seedL slot eta0))"}
+  T -- "yes" --> L1["TPraosIsLeader rho y Nothing<br/>(rho = evalCertified (mkSeed seedEta slot eta0))"]
+  T -- "no" --> N["Nothing"]
+  O -- "Just NonActiveSlot" --> N
+  O -- "Just (ActiveSlot gk)" --> G{"genDelegs gk = our cold key hash?"}
+  G -- "yes" --> L2["TPraosIsLeader rho y (Just genVRFHash)"]
+  G -- "no" --> N
+```
+
+Tests: the overlay tables worked from Haskell's formulas (d in 0, 1/2, 1 and 11/20, where a float `d` would pick another slot), the `ceiling (d * epochLength)` overlay count, the 600 seeded rows of the 11.2.4 Praos leader oracle reused as `d = 0` TPraos slots (their `mkInputVRF` hash XOR-anchors `mkSeed`; no Haskell TPraos or overlay oracle vector exists), the overlay delegate cases in epochs 1 and 3 (epoch 1's first slot, 100, is not a multiple of the overlay period 60, so the epoch-relative offset matters), and a `checkIsLeader` proof forged into a header in each TPraos era whose two certificates verify against their seeds (`tests/consensus/protocol/test_tpraos_check_is_leader.py`, `tests/forge/test_forge_tpraos_golden.py`).
+
+Not in this module: what feeds the leader check in a running node (the TPraos `tickChainDepState` and the `TPraosLedgerView` forecast, so the hard fork's TPraos `tick` and `check` still raise), the hard fork `check`'s dispatch of a TPraos era to `tpraos_check_is_leader`, the replacement of `protocol._complete_consensus_config` (which raises for TPraos as the guard for those steps) by `basics.complete_consensus_config`, and the TPraos configs of `protocol_info_cardano` are TPraos validation, M7.3.18 (DEFER-LOW). Until then nothing in the running node makes a `TPraosIsLeader`: in a TPraos era the forge loop's ledger view and tick raise `NotImplementedError` before any leader check, and it logs "No leadership check at slot N (not ported)" and skips the slot. The interim adapter `forge_block`'s refusal of a non-`TPraosIsLeader` proof in a TPraos era is a guard for direct callers; the loop never reaches it. No target network is in a TPraos era, and preview forging stays off.
 
 ## Leadership step (M7.8.15a)
 The per-slot leadership step follows `forge` → `getIsLeaderProof` → `checkShouldForge` (`NodeKernel/Forge.hs:72-149, 377-413`; `Block/Forging.hs:163-209`) with the Praos `BlockForging` of `praosSharedBlockForging` (`Shelley/Node/Praos.hs:59-92`). At start-up the loop builds the `HotKey` with `instantiatePraosCredentials maxKESEvo` (`maxKESEvo` is the Shelley genesis `maxKESEvolutions`, now `NodeConfig.max_kes_evolutions`) and the record around it, as `blockForgingShelleyBased` does (`Cardano/Node.hs:1009-1040`). Every slot then traces Haskell's `TraceForgeEvent`s in Haskell's order and exits early where Haskell does:
