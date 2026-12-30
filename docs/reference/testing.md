@@ -124,6 +124,51 @@ nothing to ask one. The reason is required, and a divergence-registry entry
 for such a test fails the run (`divergence-registry`), so no entry can count
 it as divergent, or as passing once the entry is deleted.
 
+## Simulated time (M7.2.14)
+
+The Haskell consensus tests run the code under test in io-sim's `IOSim`, whose
+clock moves only when every thread is blocked. Timeouts there fire at their
+deadline exactly, however slow the machine is. The Genesis components (the
+GSM's 20-minute hold, the LoP leaky bucket, the GDD rate limit; see
+[Genesis mode](../development/genesis-mode.md)) are tested the same way in vibe:
+
+- **`vibe.core.timer`** takes an optional `clock`. `register_delay`,
+  `thread_delay`, `timeout`, `get_monotonic_time_ns`, `get_current_time_ns` and
+  `atomically_with_monotonic_time` use `REAL_CLOCK` (the operating system's
+  clocks and the one timer thread) when none is given, which is exactly the
+  behaviour from before M7.2.14. Haskell: the `IOLike m` class
+  (`Ouroboros/Consensus/Util/IOLike.hs:86-114`), with `m = IO` in the node.
+- **`vibe.core.sim_clock.SimClock`** is the `IOSim` role. Time is a counter of
+  nanoseconds. `fork` starts a tracked thread, `run_until_quiescent` waits until
+  every tracked thread is blocked (in `thread_delay` or in an STM `retry`), and
+  `advance(d)` fires each timer at its deadline, letting the threads settle after
+  each one. `run(main)` advances by itself until `main` returns, as `runSim`
+  does, and raises `SimDeadlock` when nothing can run and no timer is pending.
+  The STM learns about blocked threads through `vibe.core.stm.set_retry_observer`.
+  No observer is installed outside a `SimClock`, so `atomically` runs as before.
+
+```mermaid
+sequenceDiagram
+    participant D as test driver
+    participant C as SimClock
+    participant T as tracked thread
+    D->>C: fork(body)
+    T->>C: register_delay(20 min) / thread_delay(d)
+    T-->>C: blocked (retry or sleep)
+    D->>C: advance(d)
+    C->>C: run_until_quiescent
+    C->>T: at each deadline: write the delay TVar, release the sleeper
+    T-->>C: blocked again (or done)
+    C-->>D: time = target
+```
+
+What is not simulated: which of two threads runnable at the same simulated
+instant runs first is the operating system's choice, so a test that depends on
+that order must fix it itself (the Haskell GSM test does that with `boringDur`).
+A tracked thread that blocks on anything else (a lock, a socket, `time.sleep`)
+looks runnable, and `run_until_quiescent` raises `SimStuck` after its real-time
+limit. The tests are `packages/vibe-core/tests/test_sim_clock.py`.
+
 ## CI
 
 CI is three workflows: `lint`, `tests` and `docs`. `tests.yml` runs the whole

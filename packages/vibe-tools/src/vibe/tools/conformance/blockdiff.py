@@ -81,6 +81,7 @@ __all__ = [
     "SECONDARY_ENTRY",
     "BlockCase",
     "ChainBlock",
+    "ChainSelLoESink",
     "ChainSelSink",
     "ChainStep",
     "HaskellVerdict",
@@ -1444,11 +1445,7 @@ class ChainSelSink:
     """
 
     def __init__(self, chain_dir: Path | None = None, *, config: Path | None = None) -> None:
-        import contextlib
-
         from vibe.cardano.consensus.hardfork.combinator.init_storage import node_check_integrity
-        from vibe.cardano.node import chain_db_open as cdo
-        from vibe.cardano.storage.chain_db.args import default_args
         from vibe.cardano.storage.fs.api import MountPoint
         from vibe.cardano.storage.fs.io import io_has_fs
         from vibe.cardano.storage.immutable_db.impl import ImmutableDbArgs
@@ -1456,7 +1453,6 @@ class ChainSelSink:
         from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkImmutableCodec
         from vibe.cardano.testing.fakes.fs import SimHasFS
         from vibe.cardano.testing.fakes.read_only_fs import ReadOnlyHasFS
-        from vibe.core.resource_registry import with_registry
 
         if (chain_dir is None) == (config is None):
             raise TypeError("give a chain directory or a node configuration, not both")
@@ -1491,30 +1487,41 @@ class ChainSelSink:
                 hidden=[p.name for p in snapshots.iterdir() if p.name != "0_db-analyser"],
             )
         mounts = {"volatile": SimHasFS(), "ledger": ledger_fs, "gsm": SimHasFS()}
+        self._pinfo, self._storage = pinfo, storage
+        self._imm_fs, self._mounts = imm_fs, mounts
+        self._open()
 
-        def open_db() -> None:
-            self._stack = contextlib.ExitStack()
-            try:
-                reg = self._stack.enter_context(with_registry())
-                self.chain_db, _args, self._internal = cdo.open_chain_db_internal(
-                    reg,
-                    pinfo.pinfo_config,
-                    pinfo.pinfo_init_ledger,
-                    lambda _rel: imm_fs,
-                    lambda rel: mounts[rel.path],
-                    storage,
-                    def_args=cdo.update_chain_db_defaults(
-                        default_args(), tracer=self.trace.append
-                    ),
-                    launch_bg_tasks=False,
-                )
-            except BaseException:
-                self._stack.close()
-                raise
-            self.cdb: Any = self.chain_db._get_env()
+    def _customise(self, args: Any) -> Any:
+        """``customiseArgs`` of ``openChainDB`` (identity here; :class:`ChainSelLoESink` sets ``cdbsLoE``)."""
+        return args
 
-        self._open_db = open_db
-        open_db()
+    def _open(self) -> None:
+        """``openChainDB`` over the sink's file systems (the same ones on a reopen)."""
+        import contextlib
+
+        from vibe.cardano.node import chain_db_open as cdo
+        from vibe.cardano.storage.chain_db.args import default_args
+        from vibe.core.resource_registry import with_registry
+
+        pinfo, mounts, imm_fs = self._pinfo, self._mounts, self._imm_fs
+        self._stack = contextlib.ExitStack()
+        try:
+            reg = self._stack.enter_context(with_registry())
+            self.chain_db, _args, self._internal = cdo.open_chain_db_internal(
+                reg,
+                pinfo.pinfo_config,
+                pinfo.pinfo_init_ledger,
+                lambda _rel: imm_fs,
+                lambda rel: mounts[rel.path],
+                self._storage,
+                def_args=cdo.update_chain_db_defaults(default_args(), tracer=self.trace.append),
+                customise=self._customise,
+                launch_bg_tasks=False,
+            )
+        except BaseException:
+            self._stack.close()
+            raise
+        self.cdb: Any = self.chain_db._get_env()
 
     def add_block(self, block_cbor: bytes) -> None:
         """Decode a disk block with the codec and give it to ChainSel; wait until processed."""
@@ -1633,7 +1640,136 @@ class ChainSelSink:
         """
         self._internal.int_copy_to_immutable_db()
         self._stack.close()
-        self._open_db()
+        self._open()
+
+
+class ChainSelLoESink(ChainSelSink):
+    """:class:`ChainSelSink` whose ChainDB reads the Limit on Eagerness from the sink (M7.6.10).
+
+    A test adapter, never on the live path. ``cdbsLoE`` is set through
+    ``openChainDB``'s ``customiseArgs`` to an action that returns the sink's
+    current LoE, as Genesis mode's ``setLoEinChainDbArgs`` sets it to ``join
+    (readTVarIO varGetLoEFragment)`` (Node/Genesis.hs:239-247) and the q-s-m to
+    ``readTVarIO varLoEFragment`` (StateMachine.hs:441). Satisfies
+    :class:`~vibe.tools.conformance.chainsel_diff.VibeChainSelLoESink`:
+
+    * :meth:`set_loe` builds the fragment from the disk blocks' headers
+      (``getHeader``), anchored at a block's or at genesis; chain selection
+      reads only the points, and the trace drops the times;
+    * :meth:`reprocess` is ``triggerChainSelection`` with one
+      ``addBlockRunner`` round (``ChainSelReprocessLoEBlocks``);
+    * :meth:`restart` is ``intCopyToImmutableDB``, ``closeDB`` and an
+      ``openDB`` on the same file systems with the same LoE action.
+
+    Haskell: ``openChainDB`` (Node.hs:850-883), ``setLoEinChainDbArgs``
+    (Node/Genesis.hs:239-247), ``triggerChainSelection`` (ChainDB/API.hs:631-633),
+    ``copyToImmutableDB`` (ChainDB/Impl/Background.hs:161-230).
+    """
+
+    def __init__(self, *, config: Path) -> None:
+        from vibe.cardano.storage.chain_db.api import LOE_DISABLED
+
+        self._loe: Any = LOE_DISABLED
+        self._debug_seen = 0
+        super().__init__(config=config)
+
+    def _customise(self, args: Any) -> Any:
+        import dataclasses
+
+        return dataclasses.replace(
+            args, specific=dataclasses.replace(args.specific, loe=lambda: self._loe)
+        )
+
+    def set_loe(self, anchor: bytes | None, blocks: Any) -> None:
+        """``LoEEnabled`` of the fragment of these disk blocks' headers, anchored at ``anchor``'s."""
+        from vibe.cardano.network.anchored_fragment import (
+            ANCHOR_GENESIS,
+            AnchoredFragment,
+            anchor_from_block,
+        )
+        from vibe.cardano.storage.chain_db.api import LoEEnabled
+        from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec
+
+        codec = HardForkVolatileCodec()
+        get_header = self.cdb.cdb_top_level_config.get_header
+
+        def hdr(raw: bytes) -> Any:
+            return get_header(codec.decode_disk(raw))
+
+        a = ANCHOR_GENESIS if anchor is None else anchor_from_block(hdr(anchor))
+        self._loe = LoEEnabled(AnchoredFragment.from_oldest_first(a, [hdr(b) for b in blocks]))
+
+    def set_loe_disabled(self) -> None:
+        """``LoEDisabled``."""
+        from vibe.cardano.storage.chain_db.api import LOE_DISABLED
+
+        self._loe = LOE_DISABLED
+
+    def reprocess(self) -> None:
+        """``triggerChainSelection``: queue ``ChainSelReprocessLoEBlocks``, run one round, wait."""
+        import asyncio
+
+        from vibe.cardano.storage.chain_db.chain_sel import (
+            chain_sel_sync,
+            trigger_chain_selection_async,
+        )
+        from vibe.cardano.storage.chain_db.chain_sel_types import (
+            get_chain_sel_message,
+            processed_chain_sel_message,
+        )
+
+        cdb = self.cdb
+
+        async def one_round() -> None:
+            promise = await trigger_chain_selection_async(cdb)
+            msg = get_chain_sel_message(
+                self.trace.append, cdb.cdb_chain_sel_starvation, cdb.cdb_chain_sel_queue
+            )
+            await chain_sel_sync(cdb, msg)
+            processed_chain_sel_message(cdb.cdb_chain_sel_queue, msg)
+            await promise.wait_chain_selection_promise()
+
+        asyncio.run(one_round())
+
+    def restart(self) -> None:
+        """``intCopyToImmutableDB``, ``closeDB``, then ``openDB`` again (the same file systems).
+
+        :meth:`ChainSelSink.reopen`; the reopened ChainDB reads the same LoE
+        action, since ``_customise`` sets it again.
+        """
+        self.reopen()
+
+    def take_loe_debug(self) -> list[Any]:
+        """The ``ChainSelectionLoEDebug`` events since the last call, as
+        :class:`~vibe.tools.conformance.chainsel_diff.LoEDebug`.
+        """
+        from vibe.cardano.storage.chain_db.chain_sel_types import ChainSelectionLoEDebug
+        from vibe.tools.conformance.chainsel_diff import LOE_SPEC_DISABLED, LoEDebug, LoESpec
+
+        def hx(p: Any) -> str | None:
+            h = getattr(p, "hash", None)
+            return None if h is None else bytes(h).hex()
+
+        out: list[Any] = []
+        evs = self.events()
+        for e in evs[self._debug_seen :]:
+            if not isinstance(e, ChainSelectionLoEDebug):
+                continue
+            loe = e.loe
+            frag = getattr(loe, "value", None)
+            spec = (
+                LOE_SPEC_DISABLED
+                if frag is None
+                else LoESpec(
+                    True,
+                    hx(frag.anchor_point()),
+                    tuple(bytes(h.get_header_fields().hash).hex() for h in frag.to_oldest_first()),
+                )
+            )
+            cur = e.cur_chain
+            out.append(LoEDebug((hx(cur.anchor_point()), hx(cur.head_point())), spec))
+        self._debug_seen = len(evs)
+        return out
 
 
 class LibraryExtLedgerSink:

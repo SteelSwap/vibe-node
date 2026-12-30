@@ -1075,7 +1075,7 @@ def test_chain_selection_for_block_rechecks_after_storing() -> None:
     assert db.chain() == chain
 
 
-def test_chain_sel_sync_takes_add_block_messages_only() -> None:
-    """``ChainSelReprocessLoEBlocks`` and ``ChainSelAddPerasCert`` are not ported (plan §7.2)."""
-    with pytest.raises(TypeError, match="ChainSelAddBlock"):
+def test_chain_sel_sync_refuses_other_messages() -> None:
+    """``ChainSelAddPerasCert`` is not ported (plan §7.2); the reprocess arm is (M7.6.10)."""
+    with pytest.raises(TypeError, match="ChainSelAddPerasCert"):
         run(chain_sel_sync(ChainDb().cdb, object()))  # type: ignore[arg-type]

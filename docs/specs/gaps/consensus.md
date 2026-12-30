@@ -1402,7 +1402,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** steady-state Praos chain selection, which is what a Praos-mode devnet tests, is unchanged. Catch-up behaviour next to Genesis-mode peers differs (LoE, GDD/LoP disconnections). Per D1, a configuration that asks for `GenesisMode` is **refused loudly**, never silently run as Praos. Recheck if a release flips a default before the claim.
 
-**Status:** kept by decision (NEW items in the rework plan); loud refusal required by D1.
+**Status:** *Genesis mode: in progress* (2026-12-29, M7.3.19, VNODE-783). History: from 2026-12-21 this entry was kept by decision (NEW items in the rework plan), with the loud refusal required by D1. On 2026-12-29 Elder chose to implement `GenesisMode` as 11.2.4 runs it, because the official mainnet, preview and preprod configurations set it. The modules, the order and the evidence plan are on the [Genesis mode design](../../development/genesis-mode.md) page: the GSM (M7.3.19b/c), LoE in ChainSel (M7.6.10), the GDD (M7.3.20), LoP and the historicity check (M7.7.14), CSJ (M7.7.15), Devoted BlockFetch (M7.7.16), the trusted-state signal (M7.7.17) and big ledger peers (M7.7.18). **The loud refusal stays until M7.3.19e**, which first accepts GenesisMode only for `LocalRootsOnly` topologies (Elder's interim gate) and lifts it fully once M7.7.18 lands. Still kept by decision: Peras behaviour (weights are empty in 11.2.4), block-diffusion pipelining and checkpoint enforcement (NEW), and the rest of NET-15 (churn, the judgement monitors, the hot-peer demotion policy), which M7.3.19 records as a gap.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
@@ -1936,3 +1936,23 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 **Status:** closed in M7.6.9d (step 2): the forge reads the forecast of the ledger state at `bcPrevPoint` (entry "the forge loop's ledger view is the forecast from the ledger state at bcPrevPoint"), so nothing reads the legacy copy's pool distribution; `seed_legacy_stake_copy_from_genesis`, the kernel's pool distributions and the fail-closed gate are deleted, and the epoch-3 and epoch-4 sigma test passes. ~~interim (M7.3.16b, VNODE-746, Elder-approved 2026-12-26). The seed and the forge's fail-closed gate (M7.3.16c) go together. Deleted when the ledger's own boundary (M7.4.23a, M7.4.15b) runs on applied blocks and the M7.4.25 / M7.6.9 cutover lands (owner m7.6.9 / S6 with m7.4.23a / S4b; gate C2)~~; M7.8.18 deletes the rest of the legacy copy (`_cred_stakes`, the delegation state, the journal) with `sync.replay`.
 
 **Discovered during:** M7.3.16 review (PR #274)
+
+## Consensus — ChainSync jumping: the dynamo is replaced only for a rollback past its last jump
+
+**Spec reference:** none in the Ouroboros Genesis paper (CSJ is an engineering component of the Haskell node). Consensus's own Genesis design document, at ouroboros-consensus 88ae3dbc `docs/website/contents/references/miscellaneous/genesis_design.md:337-338` ("The {Dynamo} is a peer chosen to run full ChainSync. It has never sent MsgAwaitReply or MsgRollBack."). Haskell: `onRollBackward` and `onAwaitReply` (`ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client/Jumping.hs:513-566`).
+
+**Era:** all (Genesis mode only; CSJ is off in Praos mode)
+
+**Spec says:** the design document describes the dynamo as a peer that has never sent `MsgAwaitReply` or `MsgRollBack`.
+
+**Haskell does:** `MsgAwaitReply` disengages the dynamo (J:555-557), but a rollback disengages it only when the rollback slot is before the slot of its last jump instruction (`slot < lastJumpSlot`, J:536-540). A dynamo that rolls back within the headers it served since its last jump stays the dynamo. Two more places in the same document differ from the code: its suggested bucket capacity of 5000 tokens (`genesis_design.md:603`; the code's default is 100 000, `Node/Genesis.hs:174`) and its statement that jumpers earn tokens for an accepted jump (`genesis_design.md:380`; only `checkLoP` grants tokens, `MiniProtocol/ChainSync/Client.hs:1976-1994`); both are M7.7.14's.
+
+**Delta:** vibe follows the code. `on_roll_backward` (`network/chainsync_jumping.py`, M7.7.15a) disengages the dynamo only when `slot < last_jump_slot`, with `Origin` before every slot.
+
+**Implications:** none against Haskell; the delta is between the design document and the Haskell code. A port written from the document would replace honest dynamos on short rollbacks, change which peer serves headers, and so change the LoE fragment and the GDD's comparisons while syncing.
+
+**Evidence:** `packages/vibe-cardano/tests/network/test_chainsync_jumping.py` (`test_dynamo_rolling_back_before_its_last_jump_is_replaced`, `test_dynamo_at_origin_never_rolls_back_before_its_last_jump`); Haskell's own governor runs replayed by `tests/conformance/network/test_csj_governor_vectors.py` once M7.0.16 freezes them.
+
+**Status:** recorded; vibe matches the Haskell code. [Genesis mode](../../development/genesis-mode.md), M7.7.15 (VNODE-794).
+
+**Discovered during:** M7.7.15a (VNODE-794)
