@@ -385,8 +385,8 @@ def test_transaction_failure_text_is_haskells(request_kind: str, shard: int) -> 
     text``. Text only, the verdicts and offsets agree (:func:`test_vibe_decodes_as_haskell`):
     the Conway decoder is the pycardano fork's (design D-I1), which tracks no offsets
     and words its failures its own way. Inside a ``GenTx`` the era-index edits also
-    reach the pre-Conway decoders (vibe's era rules over the fork's parts): 448 rows,
-    180 of them differ. Strict xfails (``divergences/serialization.toml``,
+    reach the pre-Conway decoders (vibe's era rules over the fork's parts): 504 rows,
+    202 of them differ. Strict xfails (``divergences/serialization.toml``,
     VNODE-686), gaps "Conway transaction decode failures" and "a GenTx decode failure"
     in ``docs/specs/gaps/serialization.md``.
     """

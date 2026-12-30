@@ -931,16 +931,16 @@ note = "45 cases, one per stored block, whose bumped byte turns the era tag 7 (C
 
 # --- m7.0.8c decode-edge probes (VNODE-488, audit gap G3): the text of a
 # transaction's own decode failure (Conway; inside a GenTx also a pre-Conway era's,
-# 448 era-index rows, 180 of them differ). vibe's verdict, TxId and (through the node's N2C
-# codec) failure offset are Haskell's on all 27,347 requests of the pinned 11.2.4-e7
+# 504 era-index rows, 202 of them differ). vibe's verdict, TxId and (through the node's N2C
+# codec) failure offset are Haskell's on all 30,553 requests of the pinned 11.2.4-e7
 # oracle's answers (test_vibe_decodes_as_haskell). The transaction's own failure text
 # is the pycardano fork's (design D-I1): on the `tx` request the offset is the fork's
 # (0, it tracks none) and the wording its own; inside a GenTx's tag 24 the offset is
 # Haskell's (the end of the GenTx) and the wording the fork's. Text only: a decode
 # failure closes the N2C connection and disconnects an N2N peer with no reply, so it
 # reaches traces only. Gaps "Conway transaction decode failures" and "a GenTx decode
-# failure ..." in docs/specs/gaps/serialization.md. 9,700 tx and 6,606 n2c-gentx rows
-# differ, 0 and 3,542 agree; eight shards per request.
+# failure ..." in docs/specs/gaps/serialization.md. 10,807 tx and 7,435 n2c-gentx rows
+# differ, 0 and 3,876 agree; eight shards per request.
 
 [[divergence]]
 test_id = "tests/conformance/test_decode_edge_vectors.py::test_transaction_failure_text_is_haskells[tx-0]"
