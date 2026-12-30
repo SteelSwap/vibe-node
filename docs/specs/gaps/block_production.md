@@ -650,7 +650,7 @@ What is still not GHC's:
 
 1. **asyncio's own internals (D5).** A throw that lands inside an event loop's bookkeeping is handled by `asyncio_run` (the entry above), not by these pieces; asyncio's internal locks and futures are out of scope.
 2. **Signal handlers other than the node's.** A handler installed by a library or a test that raises still raises in the main thread at any bytecode.
-3. **The other sites of the survey** belong to the lanes: the codec registration locks, `ControlMessageVar` and `_record` (S7), the storage locks and the ledger store's pool (S6, built: storage entry "throw-safe storage locks"), the logging handler locks (S2, decision D4 (a): a masked re-entrant `createLock`), the lazy imports and the run-shell `handoff` (S2), and `legacy_cbor`'s stack-size lock (S8).
+3. **The other sites of the survey** belong to the lanes: the codec registration locks, `ControlMessageVar`, `TFetchRequestVar`, `_record` and `_close_mux` (S7, built: [networking](networking.md#networking-throw-safe-codec-registration-watcher-locks-app-outcomes-and-the-mux-close-m7712f-lane-s7)), the storage locks and the ledger store's pool (S6, built: storage entry "throw-safe storage locks"), the logging handler locks (S2, decision D4 (a): a masked re-entrant `createLock`), the lazy imports and the run-shell `handoff` (S2), and `legacy_cbor`'s stack-size lock (S8).
 4. **The leaky bucket (D6).** The Genesis leaky bucket (VNODE-783) must throw to its peer through a core-A `ThreadId`, not an ident, once it is wired. The sqlite ledger store flavor gets this audit before it is selectable.
 5. **One pending throw per thread.** GHC queues the `throwTo`s to a masked thread and delivers the first when it unmasks; the later ones wait in the queue while the handler that catches the first runs masked. `_throw_to` keeps one pending throw per thread, and a second replaces the first. With signals now going through `_throw_to`, a linked failure thrown while a masked main thread still holds a `SIGTERM`'s `SystemExit(0)` replaces it, and the node ends with status 1 where Haskell ends with `ExitSuccess`. Also, the relay delivers a moment after the handler returns: if another exception makes the main thread leave its wait in that moment, the `SystemExit(0)` lands while the shell stops the node threads (logged as a failure of that step; the first exception still decides the exit). Both need a signal and a linked failure within a few milliseconds of each other; neither leaves a lock held.
 6. **Start-up `SIGTERM`.** At the cardano-node pin a `SIGTERM` during start-up throws `SigTermException` and one at runtime `ExitSuccess` (`throwSigTerm`, `TopLevel.hs:101-105`). vibe throws `SystemExit(0)` in both phases, as it did before M7.7.12f.
@@ -659,7 +659,7 @@ What is still not GHC's:
 
 **Discovered during:** the throw-safe locks survey (2026-12-30), after the M7.7.12c cutover.
 
-**Status:** core pieces built in M7.7.12f; lane S6 built (storage); the lane pieces S2, S7 and S8 are open.
+**Status:** core pieces and lanes S6 and S7 built in M7.7.12f; the lane pieces S2 and S8 are open.
 
 ## Forging — KES secret keys live in ordinary Python memory, with no kes-agent
 

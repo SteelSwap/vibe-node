@@ -104,7 +104,14 @@ from vibe.cardano.network.node_to_node import (
 )
 from vibe.cardano.node.n2n_apps import ExpandedInitiatorContext, N2NInitiatorApps
 from vibe.core.multiplexer.thread_channel import LoopChannel
-from vibe.core.resource_registry import Thread, asyncio_run, with_registry
+from vibe.core.resource_registry import (
+    ExitCaseException,
+    ExitCaseSuccess,
+    Thread,
+    asyncio_run,
+    general_bracket,
+    with_registry,
+)
 from vibe.core.stm import BLOCKING, RetryTransaction, Transaction, TVar, atomically
 from vibe.core.timer import register_delay
 
@@ -227,6 +234,16 @@ _NO_INITIATOR_RESULT_DELAY = 10.0
 DEACTIVATE_TIMEOUT = 300.0
 #: ``spsCloseConnectionTimeout = closeConnectionTimeout`` (Diffusion/Policies.hs:41-42).
 CLOSE_CONNECTION_TIMEOUT = 120.0
+
+#: How long :meth:`InitiatorConnection._close_mux` waits for the mux's close
+#: (vibe-only: Haskell's ``Mux.stop`` only queues the shutdown; the 5 s bound
+#: is the one the wait had before M7.7.12f).
+CLOSE_MUX_WAIT_S = 5.0
+
+
+def _acquire_nothing() -> None:
+    """The acquire of :meth:`InitiatorConnection._record`'s bracket: the job holds no resource."""
+
 
 _TEMPERATURE_OF = {
     label: temp for temp, protos in INITIATOR_PROTOCOLS.items() for label, _n, _a in protos
@@ -410,16 +427,40 @@ class InitiatorConnection:
     # -- the connection ---------------------------------------------------------
 
     def _record(self, label: str, body: Callable[[], Any]) -> Callable[[], None]:
-        def run() -> None:
-            try:
-                out = MiniProtocolOutcome(result=body())
-            except BaseException as exc:
-                out = MiniProtocolOutcome(error=exc)
+        """The body of the thread that runs ``body``: run it, then record how it ended under ``label``.
+
+        Haskell: ``forkJob'`` (network-mux ``Control/Concurrent/JobPool.hs:117-163``)
+        forks under ``mask_`` and runs ``restore action`` inside the job's
+        handler; the handler runs masked and the result is written with
+        ``atomically`` while still masked, and ``miniProtocolJob``'s
+        ``handleAsyncException`` records a kill the same way
+        (``Network/Mux.hs:402-430``). So nothing can skip the write. Here the
+        write is :func:`~vibe.core.resource_registry.general_bracket`'s
+        release, masked, with the body's result or the exception it raised;
+        that exception is then the outcome, not the thread's failure, as the
+        job pool reports it rather than rethrowing it. It used to be written
+        from an unmasked ``except`` clause, and a throw that landed between
+        the clause and the transaction (a cancel at a connection's end, a
+        punishment) ended the thread with no outcome, so the monitor waited
+        out its whole timeout (M7.7.12f row 9).
+        """
+
+        def release(_nothing: None, exit_case: ExitCaseSuccess[Any] | ExitCaseException) -> None:
+            if isinstance(exit_case, ExitCaseSuccess):
+                out = MiniProtocolOutcome(result=exit_case.value)
+            else:
+                out = MiniProtocolOutcome(error=exit_case.exception)
 
             def stm(tx: Transaction) -> None:
                 tx.write(self.outcomes, {**tx.read(self.outcomes), label: out})
 
             atomically(stm, max_retries=BLOCKING)
+
+        def run() -> None:
+            try:
+                general_bracket(_acquire_nothing, release, lambda _nothing: body())
+            except BaseException:  # noqa: BLE001 - recorded by the release: the outcome reports it
+                pass
 
         return run
 
@@ -432,13 +473,46 @@ class InitiatorConnection:
         asyncio_run(main())
 
     def _close_mux(self) -> None:
+        """``Mux.stop``, then wait (at most :data:`CLOSE_MUX_WAIT_S`) for the close to finish.
+
+        Haskell: ``stop`` is one ``atomically (writeTQueue muxControlCmdQueue
+        CmdShutdown)`` (network-mux ``Network/Mux.hs:195-197``). Here the close
+        is a coroutine on the mux's loop. The coroutine sets a ``TVar`` as it
+        ends, and this thread waits for it in STM, raced against a
+        ``registerDelay``: a throw interrupts that wait and leaves nothing
+        held. It used to wait on the ``concurrent.futures.Future`` of the
+        coroutine, whose ``result`` takes the future's ``Condition`` (an
+        ``RLock``) in Python code; a throw that landed just after the acquire
+        left the lock owned by this thread, and the loop's ``set_result``,
+        and with it the whole loop, blocked on it (M7.7.12f row 16). A close
+        that fails, or a loop that has stopped, leaves the mux down either way.
+        """
         loop = self._mux_loop
         if loop is None or loop.is_closed():
             return
+        closed = TVar(False)
+
+        async def close() -> None:
+            try:
+                await self.mux.close()
+            except Exception:  # noqa: BLE001 - the close failed: the mux is down either way
+                pass
+            finally:
+                atomically(lambda tx: tx.write(closed, True))
+
+        coro = close()
         try:
-            asyncio.run_coroutine_threadsafe(self.mux.close(), loop).result(5)
-        except Exception:  # the loop stopped, or the close failed: the mux is down either way
-            pass
+            asyncio.run_coroutine_threadsafe(coro, loop)
+        except RuntimeError:  # the loop has closed
+            coro.close()
+            return
+        expired = register_delay(CLOSE_MUX_WAIT_S)
+
+        def ended(tx: Transaction) -> None:
+            if not tx.read(closed) and not tx.read(expired):
+                raise RetryTransaction
+
+        atomically(ended, max_retries=BLOCKING)
 
     def start_protocols(self, temperature: ProtocolTemperature) -> None:
         """``startProtocols tok``: ask for each initiator of ``temperature`` to be started.

@@ -2131,3 +2131,34 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 **Discovered during:** M7.7.5f
 
 ---
+
+## Networking — throw-safe codec registration, watcher locks, app outcomes and the mux close (M7.7.12f lane S7)
+
+**Spec reference:** none (runtime supervision is not in the formal specs). Haskell: GHC base `mask`, `withMVar` and `throwTo` (not vendored); `defaultCodecs` (ouroboros-consensus 88ae3dbc, `Ouroboros/Consensus/Network/NodeToNode.hs:434-544`), pure codec values; the control message `StrictTVar`s (ouroboros-network f4bf3dd0, `ouroboros-network/api/lib/Ouroboros/Network/ControlMessage.hs:27-55`) and `TFetchRequestVar` (`BlockFetch/ClientState.hs:760-792`); `forkJob'` (`network-mux/src/Control/Concurrent/JobPool.hs:117-163`) and `miniProtocolJob`'s `handleAsyncException` (`network-mux/src/Network/Mux.hs:402-430`); `Mux.stop` (`Network/Mux.hs:195-197`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** an app's codecs are values, so building them takes no lock. The control message and the fetch request are `StrictTVar`s written with `atomically`, which a `throwTo` cannot cut in half. A mini-protocol job runs `restore action` inside a handler that runs masked, and writes its result with `atomically` while still masked, so no throw can skip the write. `Mux.stop` queues the shutdown with one `atomically` and shares no lock with the mux's threads.
+
+**Delta:** CPython raises an asynchronous exception at the check that ends a call, so a throw pending while a thread blocks in a bare lock's C acquire lands right after the acquire, before the `with` body, and the lock stays held (the locks survey of 2026-12-30, the kernel entry in [block production](block_production.md)). Lane S7 of M7.7.12f closes the network sites:
+
+- **Codec registration (survey row 3).** Every chain-sync and block-fetch app built its codecs under a bare global lock (`_CODEC_REGISTRATION_LOCK`, and `_HEADER_REGISTRATION_LOCK` inside it), before its bracket; a cancel there left the lock held (150 of 200 in the survey) and no later app on any connection started. `_cardano_codecs` now checks, with no lock, whether the strict decoders are all registered (`ledger.eras.block.decoders_registered`); the node registers them at start, so a live app never takes the lock. Otherwise it registers under a `MaskedLock` held masked (`withMVarMasked`), and the header registration lock is one too. The registration itself has no Haskell counterpart: Haskell's codecs need none.
+- **Watcher locks (rows 7 and 17).** `ControlMessageVar` and `TFetchRequestVar` keep lists of asyncio waiters to wake after a write. Their bare locks were taken unmasked by the writer (the connection's thread, the decision thread), and a cancel left them held (4 of 200 for the control message): the apps then hung in a masked `watch` or `waiter`. Both are `MaskedLock`s now. The waits are the STM `retry` of the Haskell transaction (decision D3 (b)): the client runs the transaction over the `TVar` and awaits the wake-up only where it would `retry`. So there is no `Condition` here to make masked.
+- **App outcomes (row 9).** `InitiatorConnection._record` wrote an app's outcome from an unmasked `except` clause, and a throw that landed between the clause and the transaction ended the thread with no outcome, so the monitor waited out its timeout. The write is now `general_bracket`'s release, masked, with the body's result or exception. The exception stays the outcome, not the thread's failure, as the job pool reports it.
+- **The mux close (row 16).** `_close_mux` waited in `concurrent.futures.Future.result`, whose `Condition` (an `RLock`) is taken in Python code; a throw left it owned by the connection's thread and the loop's `set_result` blocked on it, and every mux on that loop with it (86 of 200 in the survey). The close coroutine now sets a `TVar` as it ends, and the connection's thread waits for it in STM against a `registerDelay` of `CLOSE_MUX_WAIT_S` (5 s, the old bound).
+
+What is still not Haskell's:
+
+1. **The wait for the close.** `Mux.stop` does not wait; `_close_mux` still waits up to 5 s for the close, so that the connection's registry ends after its mux. The wait can be interrupted and holds nothing.
+2. **A cancel before an app's body starts.** A cancel that reaches an app's thread before its body runs (a registry close, or `_cancel_apps` once the monitor is over) records no outcome, as before this change; Haskell's `forkJob'` forks under `mask_`, so its handler always runs. No thrower reaches such a thread while the monitor still reads the outcomes, so the monitor's wait is unaffected.
+3. **`_mux_ready` and `_run_mux`.** They run only when the connection owns its mux, which the node never does (the survey's unreachable list); they keep their `threading.Event`.
+
+**Implications:** a connection's end, a punishment, a linked failure or a teardown can no longer leave the codec, control-message or fetch-request locks held, wedge a mux loop on a close's future, or leave an app's outcome unrecorded. Each fix has a test that fails on the code before it (`packages/vibe-cardano/tests/node/test_throw_safe_network.py`).
+
+**Status:** built in M7.7.12f (lane S7).
+
+**Discovered during:** the throw-safe locks survey (2026-12-30), after the M7.7.12c cutover.
+
+---

@@ -61,8 +61,7 @@ from vibe.cardano.network.chainsync_client_state import (
     view_chain_sync_state,
 )
 from vibe.cardano.storage.chain_db.api import Invalidity, PeerSentAnInvalidBlockException
-from vibe.core import resource_registry as rr
-from vibe.core.resource_registry import with_async
+from vibe.core.resource_registry import with_registry
 from vibe.core.stm import TVar, atomically
 
 pytestmark = pytest.mark.unit
@@ -370,7 +369,11 @@ def test_default_chain_db_view_reads_the_chain_db() -> None:
 
 
 class Fetcher:
-    """A fetch-client thread: calls ``addFetchedBlock`` on its loop, then idles to be punished."""
+    """A fetch-client thread: calls ``addFetchedBlock`` on its loop, then idles to be punished.
+
+    A registry thread, as the node's fetch client is: ``mkPunishThisThread``
+    pins the calling registry thread (M7.7.12f core-A) and refuses any other.
+    """
 
     def __init__(self, add_fetched_block: Any, blk: Blk) -> None:
         self.error: BaseException | None = None
@@ -386,17 +389,19 @@ class Fetcher:
             except BaseException as exc:
                 self.error = exc
 
-        # A thread of vibe.core.resource_registry, as the node's fetch clients
-        # run in (``mkPunishThisThread``'s ``myThreadId`` names only those,
-        # M7.7.12f core-A).
-        self.os_thread = rr._OSThread("fetcher", run)  # noqa: SLF001
-        self.thread = self.os_thread._thread  # noqa: SLF001
-        self.os_thread.start()
+        self._registry = with_registry()
+        self.thread = self._registry.__enter__().fork_thread("BlockFetchClient test-peer", run)
         assert self.added.wait(5)
 
+    def alive(self) -> bool:
+        return not self.thread._done.is_set()  # type: ignore[attr-defined]
+
     def join(self) -> None:
-        self.thread.join(5)
-        assert not self.thread.is_alive()
+        deadline = time.monotonic() + 5
+        while self.alive() and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert not self.alive()
+        self._registry.__exit__(None, None, None)
 
 
 def _punishment_of(view: View) -> Any:
@@ -421,11 +426,11 @@ def test_add_fetched_block_hands_the_block_over_without_waiting() -> None:
     iface, view, _h, _ = make()
     add = atomically(iface.mk_add_fetched_block)
     blk = Blk(Hdr(3, 1), 7)
-    # On a registry thread, as a fetch client calls it (M7.7.12f core-A).
-    with_async(
-        lambda: asyncio.run(asyncio.wait_for(add(Point(slot=3, hash=b"\0" * 32), blk), 5)),
-        lambda t: t.wait_thread(),
-    )
+    with with_registry() as reg:  # the fetch client runs on a registry thread (core-A)
+        reg.fork_thread(
+            "BlockFetchClient test-peer",
+            lambda: asyncio.run(asyncio.wait_for(add(Point(slot=3, hash=b"\0" * 32), blk), 5)),
+        ).wait_thread()
     assert view.added[0][1] is blk
 
 
@@ -471,7 +476,7 @@ def test_block_itself_defers_to_the_pipelining_punishment_with_pipelining_on() -
     f = Fetcher(atomically(iface.mk_add_fetched_block), blk)
     asyncio.run(_punishment_of(view).enact(Invalidity.BlockItself))
     time.sleep(0.05)
-    assert f.thread.is_alive() and f.error is None
+    assert f.alive() and f.error is None
     assert len(stand_in.calls) == 1
     bcfg, header, disconnect = stand_in.calls[0]
     assert bcfg is BCFG and header == blk.header
