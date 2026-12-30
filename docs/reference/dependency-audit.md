@@ -274,7 +274,7 @@ and its encoders in its own module:
 | `ledger/byron.py` | m7.4.27 byron-ledger-pbft |
 | ~~`plutus/cost_model.py`, `plutus/evaluate.py`~~ | deleted by m7.5.8 ledger-language-costmodels (nothing in production imported them) |
 | `storage/chaindb.py` | m7.6.9 chaindb-cutover |
-| `sync/mithril.py` | m7.2.7 imm-cutover-mithril-inplace; m7.4.26 ledger-legacy-removal deleted its two positional ledger-snapshot decoders (`bootstrap_protocol_params`, `bootstrap_delegation_state`); the last `legacy_cbor` use, the nonce bootstrap's `_extract_nonce_fields`, goes with m7.3.14b |
+| ~~`sync/mithril.py`~~ | off `legacy_cbor`: m7.2.7 imm-cutover-mithril-inplace; m7.4.26 ledger-legacy-removal deleted its two positional ledger-snapshot decoders (`bootstrap_protocol_params`, `bootstrap_delegation_state`); m7.3.14b deleted the last `legacy_cbor` use, the nonce bootstrap's `_extract_nonce_fields`, so the module is off `legacy_cbor` |
 | `sync/replay.py` | m7.6.4 ledgerdb-snapshots-replay |
 
 Several of them re-encode decoded values instead of keeping the original
