@@ -168,7 +168,8 @@ class GenTxId:
         tx_id: The TxId hash (``toRawTxIdHash``).
         byron_tag: Byron's ``TxId (GenTx ByronBlock)`` constructor (0
             ``ByronTxId``, 1 ``ByronDlgId``, 2 ``ByronUpdateProposalId``, 3
-            ``ByronUpdateVoteId``; Byron/Ledger/Mempool.hs:365-386); ``None``
+            ``ByronUpdateVoteId``, the tags of ``encodeByronGenTxId`` and
+            ``decodeByronGenTxId``, Byron/Ledger/Mempool.hs:365-386); ``None``
             for a Shelley-based era.
     """
 
@@ -208,7 +209,9 @@ TxPayloadDecoder = Callable[[Decoder], Any]
 ``d`` is a decoder over the whole tag-24 contents at the era's
 ``eraProtVerLow``; the registry checks that the decoder consumed them all.
 The value must keep its original bytes (``tx_id()`` is over the body's).
-Haskell: ``eraDecoder @era ((. Full) . runAnnotator <$> decCBOR)`` (M:285-290).
+Haskell: the ``fromCBOR`` of ``FromCBOR (GenTx (ShelleyBlock proto era))``,
+``eraDecoder @era ((. Full) . runAnnotator <$> decCBOR)`` under ``unwrapCBORinCBOR``
+(M:285-290).
 """
 
 TxEncoder = Callable[[Any], bytes]
@@ -341,7 +344,7 @@ def decode_gentx_in_era(era_index: int, d: Decoder) -> GenTx:
 def encode_gentx_payload(tx: GenTx) -> bytes:
     """The era ``GenTx``'s ``toCBOR``: ``tag24(encode_tx(tx))``, Haskell's re-encoding.
 
-    This is ``ser`` of ``matchTx`` (IT:238). For Byron it is the stored Byron
+    This is ``ser`` of ``matchTx`` (IT:239). For Byron it is the stored Byron
     encoding (:class:`GenTx`), ``[tag, payload]``, never tag 24.
 
     Haskell: ``toCBOR (ShelleyTx _txid tx) = wrapCBORinCBOR toCBOR tx`` (M:280-283);
@@ -366,8 +369,8 @@ def gentx_id(tx: GenTx) -> GenTxId:
     (WrapGenTxId . txId) . getOneEraGenTx . getHardForkGenTx``
     (HardFork/Combinator/Mempool.hs:567-573); per era ``txId (ShelleyTx i _) =
     ShelleyTxId i`` (M:255-256). Byron's ``txId`` keeps the payload's
-    constructor (``ByronTx`` gives ``ByronTxId``, ``ByronDlg`` ``ByronDlgId``,
-    ...; Byron/Ledger/Mempool.hs:222-232): the tag of the stored ``[tag,
+    constructor (``ByronTx`` gives ``ByronTxId``, ``ByronDlg`` ``ByronDlgId``, and so
+    on, in the ``HasTxId (GenTx ByronBlock)`` instance, Byron/Ledger/Mempool.hs:212-216): the tag of the stored ``[tag,
     payload]`` encoding (:class:`GenTx`).
     """
     if tx.era_index == CardanoEra.BYRON:
@@ -398,8 +401,8 @@ def encode_gentx(tx: GenTx) -> bytes:
     """``NS`` of the era ``GenTx``: ``[era_index, tag24(encode_tx(tx))]``.
 
     Haskell: ``encodeNodeToNode = dispatchEncoder `after` (getOneEraGenTx .
-    getHardForkGenTx)`` (SerialiseNodeToNode.hs:153-158; N2C
-    SerialiseNodeToClient.hs:363-367) over ``toCBOR`` (S:222-226, N2C S:385-389).
+    getHardForkGenTx)`` (SerialiseNodeToNode.hs:154-158; N2C ``encodeNodeToClient``,
+    SerialiseNodeToClient.hs:362-367) over ``toCBOR`` (S:222-226, N2C S:385-389).
     """
     return encode_ns(tx.era_index, encode_gentx_payload(tx))
 
@@ -408,8 +411,8 @@ def decode_gentx(d: Decoder) -> GenTx:
     """Decode ``NS`` of the era ``GenTx`` (:func:`decode_gentx_in_era`).
 
     Haskell: ``decodeNodeToNode = fmap (HardForkGenTx . OneEraGenTx) .:
-    dispatchDecoder`` (SerialiseNodeToNode.hs:153-158; N2C
-    SerialiseNodeToClient.hs:363-367), ``decodeNS`` (AcrossEras.hs:140-158).
+    dispatchDecoder`` (SerialiseNodeToNode.hs:154-159; N2C ``decodeNodeToClient``,
+    SerialiseNodeToClient.hs:362-367), ``decodeNS`` (AcrossEras.hs:140-158).
     """
     _, tx = decode_ns(d, decode_gentx_in_era)
     return tx
@@ -426,7 +429,8 @@ def _encode_tx_id(tx_id: TxId) -> bytes:
 def encode_gentxid(txid: GenTxId) -> bytes:
     """``[era_index, bytes(32)]``; Byron ``[0, [tag, bytes(32)]]``.
 
-    Haskell: ``encodeNodeToNode _ _ = toEraCBOR @era`` (S:229-233; N2C S:392-396);
+    Haskell: ``encodeNodeToNode _ _ = toEraCBOR @era`` (S:229-233; N2C
+    ``encodeNodeToClient``, S:392-396);
     ``EncCBOR TxId`` is the hash's bytes. Byron: ``encodeByronGenTxId``
     (Byron/Ledger/Mempool.hs:365-374; Byron/Node/Serialisation.hs:148-150, N2C
     :181-183), ``encodeListLen 2``, the constructor's ``Word8`` and the
@@ -485,8 +489,10 @@ def decode_gentxid(d: Decoder) -> GenTxId:
     Every Shelley-based era (Dijkstra too) decodes its ``GenTxId`` with the
     same ``DecCBOR TxId``; Byron with ``decodeByronGenTxId`` (:func:`_byron_gentxid`).
 
-    Haskell: ``decodeNodeToNode _ _ = fromEraCBOR @era`` (S:229-233; N2C S:392-396);
-    Byron Byron/Node/Serialisation.hs:148-150 (N2C :181-183).
+    Haskell: ``decodeNodeToNode _ _ = fromEraCBOR @era`` (S:229-233; N2C
+    ``decodeNodeToClient``, S:392-396);
+    Byron's ``decodeNodeToNode _ _ = decodeByronGenTxId``, Byron/Node/Serialisation.hs:148-150
+    (N2C :181-183).
     """
     _, txid = decode_ns(d, _decode_era_gentxid)
     return txid
@@ -531,7 +537,7 @@ def rematch_gentx(tx: GenTx, target_era_index: int) -> GenTx | None:
     Haskell: ``matchTx`` (IT:216-246); callers ``HardFork/Combinator/Mempool.hs``
     :361, :401, :496, through ``matchTx``
     (``consensus/hardfork/combinator/inject_txs.py``), and ``rematchValidatedTxs``
-    (IT:163-181) there too.
+    (IT:75-193) there too, whose ``go'`` re-decodes (IT:163-181).
     """
     if not 0 <= target_era_index < NS_ERA_COUNT:
         raise ValueError(f"no era at index {target_era_index}")

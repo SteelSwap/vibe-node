@@ -139,7 +139,8 @@ ConwayTxWits = AlonzoTxWits
 def _dec_wit_vkey(d: Decoder) -> None:
     """``DecCBOR (WitVKey kr)``: ``decodeRecordNamed "WitVKey" (const 2)`` of a ``VKey``
     and a ``SignedDSIGN`` (libs/cardano-ledger-core/src/Cardano/Ledger/Keys/WitVKey.hs:106-110),
-    both ``decodeFixedSized`` (cardano-crypto-class Cardano/Crypto/DSIGN/Ed25519.hs:356-375).
+    both ``FromCBOR`` instances' ``fromCBOR = decodeFixedSized`` (cardano-crypto-class
+    Cardano/Crypto/DSIGN/Ed25519.hs:356-375).
     """
     from vibe.cardano.binary.decoder import decode_record_named
 
@@ -181,7 +182,7 @@ def check_tx_wits(d: Decoder) -> None:
       era))`` (eras/allegra/impl/src/Cardano/Ledger/Allegra/Scripts.hs:246-287), the
       list definite or indefinite. The fork's ``NativeScript`` takes a ``RequireMOf``
       count outside ``Int`` and a slot outside ``Word64``;
-    * keys 0 and 2, ``addrWitsSetDecoder`` (W:633-649) of :func:`_dec_wit_vkey` and
+    * keys 0 and 2, ``setOrListWitsDecoder`` over ``addrWitsSetDecoder`` (W:630-649) of :func:`_dec_wit_vkey` and
       :func:`_dec_bootstrap_witness`. The pinned fork takes a key, signature, chain code
       or attributes as indefinite-length bytes (fixed on fork main by PR #19; the
       repin is VNODE-686's). Below version 9 they are plain lists.

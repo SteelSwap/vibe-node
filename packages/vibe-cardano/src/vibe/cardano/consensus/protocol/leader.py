@@ -8,9 +8,9 @@ cardano-protocol 0.2.0.3, cardano-ledger-core 1.23.0.0, non-integral 1.0.0.0):
   vendor/ouroboros-consensus/ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs);
 * ``BoundedNatural``, ``checkLeaderValue`` and ``checkLeaderNatValue`` from
   ``Cardano.Protocol.TPraos.BlockHeader`` (``BH`` =
-  vendor/cardano-ledger/libs/cardano-protocol/src/Cardano/Protocol/TPraos/BlockHeader.hs);
+  vendor/cardano-ledger-protocol/libs/cardano-protocol/src/Cardano/Protocol/TPraos/BlockHeader.hs);
 * ``mkInputVRF`` and ``vrfLeaderValue`` from ``Cardano.Protocol.Praos.VRF``
-  (``VRF`` = vendor/cardano-ledger/libs/cardano-protocol/src/Cardano/Protocol/Praos/VRF.hs);
+  (``VRF`` = vendor/cardano-ledger-protocol/libs/cardano-protocol/src/Cardano/Protocol/Praos/VRF.hs);
 * ``taylorExpCmp`` and ``CompareResult`` from ``Cardano.Ledger.NonIntegral`` (``NI`` =
   vendor/cardano-ledger/libs/non-integral/src/Cardano/Ledger/NonIntegral.hs);
 * ``FixedPoint`` (``Digits34``) from ``Cardano.Ledger.BaseTypes`` (``BT`` =
@@ -104,12 +104,19 @@ class FixedPoint:
 
     @classmethod
     def from_integer(cls, i: int) -> FixedPoint:
-        """``fromInteger`` / ``fromIntegral``: exact; the leader check's use is BH:403."""
+        """``fromInteger`` / ``fromIntegral``: exact.
+
+        The leader check's use is ``recip_q`` in ``checkLeaderNatValue`` (BH:400-403).
+        """
         return cls(i * FP_PRECISION)
 
     @classmethod
     def from_rational(cls, r: Fraction) -> FixedPoint:
-        """``fromRational``: ``floor (r * 10^34)``; the leader check's uses are BH:402-404."""
+        """``fromRational``: ``floor (r * 10^34)``.
+
+        The leader check's uses are ``recip_q`` and ``x`` in ``checkLeaderNatValue``
+        (BH:400-404).
+        """
         return cls((r.numerator * FP_PRECISION) // r.denominator)
 
     def __add__(self, other: FixedPoint) -> FixedPoint:
@@ -254,7 +261,7 @@ def check_leader_value(cert_vrf_output: bytes, sigma: Fraction, f: ActiveSlotCoe
 
 
 _TAYLOR_BOUND = FixedPoint.from_integer(3)
-"""``taylorExpCmp 3``: the error bound of the leader check (BH:390)."""
+"""``taylorExpCmp 3``: the error bound of the leader check (``checkLeaderNatValue``, BH:384-396)."""
 
 
 def check_leader_nat_value(bn: BoundedNatural, sigma: Fraction, f: ActiveSlotCoeff) -> bool:
@@ -303,7 +310,7 @@ def mk_input_vrf(slot: int, epoch_nonce: Nonce) -> bytes:
 
 
 _LEADER_VALUE_MAX = 2 ** (8 * 32)
-"""``2 ^ (8 * hashSize (Proxy @HASH))`` with ``HASH = Blake2b_256`` (VRF:111-118)."""
+"""``2 ^ (8 * hashSize (Proxy @HASH))`` with ``HASH = Blake2b_256`` (``vrfLeaderValue``, VRF:110-117)."""
 
 
 def _vrf_leader_value(rho: CertifiedVRF) -> BoundedNatural:
@@ -316,7 +323,7 @@ def _vrf_leader_value(rho: CertifiedVRF) -> BoundedNatural:
 def _eval_certified(input_vrf: bytes, sign_key_vrf: bytes) -> CertifiedVRF:
     """``evalCertified () input sk`` for ``PraosVRF``: the proof and the output it certifies.
 
-    Haskell: ``Cardano.Crypto.VRF.Class.evalCertified`` (Class.hs:320-326), with
+    Haskell: ``Cardano.Crypto.VRF.Class.evalCertified`` (Class.hs:351-357), with
     ``evalVRF`` of ``PraosVRF`` (cardano-crypto-praos ``Cardano/Crypto/VRF/Praos.hs``:
     prove, then ``outputFromProof``).
     """
