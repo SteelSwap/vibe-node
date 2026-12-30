@@ -570,6 +570,27 @@ def test_the_live_step_forges_a_chain_then_runs_its_cases(tmp_path: Path) -> Non
     assert f" --cases {out}/live/cases.json " in calls[-1]
 
 
+def test_the_m7713_battery_judges_every_case_but_rs_block_size() -> None:
+    """injector-m7713.toml (M7.7.13's acceptance, VNODE-574) runs every frozen
+    case but rs_block_size (the coordinator's M7.3.8 class), then the live
+    cases, each judged as landed with nothing excused: a case added to
+    cases.json must join its list or be named here as left out.
+    """
+    from vibe.tools.devnet.battery import load_manifest
+
+    text = (ROOT / "infra/devnet/batteries/injector-m7713.toml").read_text()
+    frozen, live = load_manifest(text, ROOT)["steps"]
+    judged = {"INJECTOR_LANDED": "M7.7.13", "INJECTOR_AFTER_C2": "1"}
+    for step in (frozen, live):
+        assert step["argv"] == ["infra/devnet/scripts/battery_steps/injector.sh"]
+        assert judged.items() <= step["env"].items(), step["env"]
+    every = {c["name"] for c in json.loads(CASES.read_text())["cases"]}
+    listed = frozen["env"]["INJECTOR_CASES"].split()
+    assert len(listed) == len(set(listed))
+    assert every - set(listed) == {"rs_block_size"} and set(listed) <= every
+    assert live["env"]["INJECTOR_LIVE"] == "1" and "INJECTOR_CASES" not in live["env"]
+
+
 def test_the_live_step_is_void_when_the_chain_is_not_forged(tmp_path: Path) -> None:
     code, calls = _run_step(tmp_path, PINNED, {"INJECTOR_LIVE": "1"}, fail_on="block_chain.py")
     assert code == 2
