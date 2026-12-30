@@ -35,7 +35,7 @@ flowchart LR
 
 ## Verification
 
-`packages/vibe-cardano/tests/node/test_throw_safe_runtime.py`: on the code before the fix 9 of its 12 tests fail, each with the leak it targets ("the handler's lock was left held", "the process-wide stack size was left at 268435456", "159 modules are left to a lazy import", "the slot loop's thread could not hand over", "the thread could not record its end"); after it, 12 of 12 pass in about 3.5 s per run. The gap entry is [Kernel — throw-safe runtime](../../specs/gaps/block_production.md#kernel-throw-safe-runtime-logging-the-deep-stack-encode-lazy-imports-and-the-run-shells-waits-m7712f-s2-and-s8).
+`packages/vibe-cardano/tests/node/test_throw_safe_runtime.py`: on the code before the fix 9 of its 12 tests fail, each with the leak it targets ("the handler's lock was left held", "the process-wide stack size was left at 268435456", "217 modules are left to a lazy import", "the slot loop's thread could not hand over", "the thread could not record its end"); after it, 12 of 12 pass in about 3.5 s per run. The gap entry is [Kernel — throw-safe runtime](../../specs/gaps/block_production.md#kernel-throw-safe-runtime-logging-the-deep-stack-encode-lazy-imports-and-the-run-shells-waits-m7712f-s2-and-s8).
 
 ## What is left
 
