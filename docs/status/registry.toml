@@ -1509,6 +1509,17 @@ kind = "repair"
 findings = ["N2C-04", "N2C-07"]
 labels = []
 
+# Part of m7.8.12 (VNODE-546, coordinator-approved 2026-12-29): GetSystemStart over
+# LocalStateQuery raised AttributeError on the live node because protocolInfoCardano's
+# TopLevelConfig had block=None; the hard fork block config is built into pinfo_config.
+[[module]]
+id = "m7.8.12e"
+slug = "lsq-system-start"
+session = "S8a"
+kind = "repair"
+findings = []
+labels = []
+
 [[module]]
 id = "m7.8.13"
 slug = "lsq-shelley-results"

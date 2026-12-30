@@ -446,6 +446,22 @@ repositories about 0.6 s. The plugin's extra checks add no measurable time;
 the unit job (about 17 minutes today) grows by about two seconds at
 `-n auto`.
 
+### Oracle tests CI skips, and their frozen counterparts (M7.0.11f)
+
+The gate lets an `oracle`-marked test skip: it asks the Haskell oracle image (or
+data outside the repository) live, and CI has neither. The 2026-12-29
+conformance audit named six whose evidence is cited for a row. Each, why it
+skips, and whether a frozen-answer variant can run in CI without Docker:
+
+| Test | Why it skips in CI | Frozen counterpart in CI |
+|---|---|---|
+| `tests/conformance/differential/tx/test_integrity_preview.py::test_vibe_integrity_hashes_on_preview` | needs the preview ChainDB and snapshots A and B (`VIBE_PREVIEW_*`), not in the repository | partly: the always-on tests check the frozen rows (908 txs, Haskell's on-chain hash equal to the frozen vibe hash), but nothing re-runs vibe's `mk_script_integrity_tx`. A CI variant needs each transaction, its resolved reference inputs and the two epochs' parameters committed, which is new data from the preview inputs, not an answer already committed |
+| `tests/conformance/test_cardano_era_index_oracle.py` | asks the oracle image live (`decode_detailed`) | partly: `packages/vibe-cardano/tests/serialization/test_cardano_envelopes.py` compares vibe's era index on 201 frozen envelope answers (`golden/envelopes.oracle.jsonl`), goldens and tag mutations included. The 0..255 tag and `NS` index sweeps and the `WrongEra` names have no frozen answers: held off (needs an oracle run to freeze them) |
+| `packages/vibe-cardano/tests/consensus/test_hfc_match_tx.py::test_the_frozen_verdicts_are_the_live_oracle_s` | needs the pinned e4 image | no: the `CONWAY_VERDICTS` / `BABBAGE_VERDICTS` tables CI checks vibe against are transcribed from the Haskell sources; no oracle answer is committed. Held off (needs an oracle run to freeze the `decode` answers) |
+| `packages/vibe-cardano/tests/plutus/ledger/test_txinfo_v1v2.py` and `test_txinfo_v3.py` `::test_context_error_oracle_answers_as_frozen` | re-asks the oracle image | yes, already: `test_context_error_live` in both modules compares vibe with the frozen `applyTx` answers (`context_error_cases.py`) in CI; the oracle test only re-checks the freeze |
+| `tests/conformance/differential/block/test_e7_ops_oracle_live.py` | needs the e7 image's ops | no for `scripts_needed` of the hand-built transaction and the 16 tx-chain transactions (no answers committed; held off, needs an e7 run to freeze them; the 908 preview and 840 corpus questions are frozen and run in CI through `test_scripts_needed_haskell.py`). `block_txids` and `digests_ext` check the image against Haskell evidence, Haskell against Haskell, with no vibe half |
+| `tests/conformance/consensus/test_envelope_oracle.py` | needs the e3+ image's `envelope_checks` and `verify_header_integrity` ops | no answers committed today; freezing them is the audit's G17 (M7.3.8) |
+
 ### The tcp lane (M7.0.15b)
 
 `addopts` deselects `tcp` (real localhost sockets, timing-sensitive in a
@@ -1624,8 +1640,21 @@ flowchart LR
   differs from the valid block's or that repeat a stored one: a body
   mutation keeps its header's hash, and what a ChainDB does with a second
   block of a known hash is part b's question (ChainDB session ops on the
-  oracle). Verdicts agree when both accept, or both reject with the same
-  first two constructors of the error path (`compare_verdicts`).
+  oracle). Verdicts agree (`compare_verdicts`) when both accept, or both
+  reject with the same error. Since M7.0.11f that comparison is strict: vibe's
+  error path is Haskell's whole path down to its leaf (every wrapper, the era
+  and the error constructor, no fewer and no more; `HASKELL_WRAPPERS` names the
+  wrapper constructors with their Haskell sources), every
+  `BlockTransitionError` failure is Haskell's down to its leaf, all of them in
+  Haskell's order, and every error's arguments are Haskell's: the hashes, byte
+  strings, numbers, redeemer purposes, `Network`s and credential constructors
+  (`KeyHashObj`/`ScriptHashObj`) of the oracle's `Show` text, in order
+  (`haskell_atoms`), against the same atoms of vibe's error (`vibe_atoms`). So
+  a `Mismatch`'s supplied and expected values, `UnexpectedBlockNo`'s block
+  numbers, `UnexpectedPrevHash`'s hashes, a Praos error's counters, KES periods,
+  VRF output and proof are all compared. Before, a vibe failure spine that was
+  a prefix of Haskell's (one constructor long, at worst) passed, and no
+  argument was compared outside `test_bbody_cases.py`.
 * **Today.** ~~The legacy ChainDB agrees on the valid chain and on duplicates
   and adopts every flipped-KES block (EVID-MISS-1, owned by m7.6.9).~~ The
   legacy ChainDB is deleted (M7.6.9d); `ChainSelSink`, the node's own
@@ -1705,7 +1734,7 @@ flowchart LR
     B --> S["scenarios<br/>linear, reverse, duplicate, pair,<br/>tie, interleaved, invalid_*"]
     S --> H["fresh ChainDB session (e6)<br/>chaindb_add_block per block,<br/>chaindb_tip, chaindb_reopen"]
     H --> O["scenarios.jsonl<br/>+ control"]
-    O --> V["vibe chain sink<br/>(ChainDB tip per block)"]
+    O --> V["vibe chain sink<br/>(ChainDB tip per block,<br/>then closeDB/openDB)"]
 ```
 
 * **The forks.** `infra/devnet/scripts/fork_chains.py` runs the 11.2.4
@@ -1729,6 +1758,23 @@ flowchart LR
   written, `getIsValid`, its invalid-set entry and the chain-selection trace
   events. After the last: the fragment, its anchor and every invalid block;
   the same after `closeDB` and `openDB` (initial chain selection).
+* **What is compared** (`run_vibe`). The tip after the setup and after every
+  block, and the final invalid set. Since M7.0.11f also, after every block, the
+  chain-selection trace events, in order, and the `written` flag
+  (`step_trace_difference`): vibe's `TraceAddBlockEvent` payloads named as the
+  oracle's `eventJson` names Haskell's (`vibe_event_names`: the `Ignore...`
+  events, `TryAddToCurrentChain`, `TrySwitchToAFork`, `StoreButDontChange`,
+  `AddedToCurrentChain`, `SwitchedToAFork`, and `InvalidBlock` with its error's
+  first three constructors and `ValidCandidate` from `AddBlockValidation`), and
+  `blockWrittenToDisk` against Haskell's `written`. The tip alone cannot tell
+  an ignored block from a re-processed one, so this is what pins
+  `IgnoreBlockOlderThanImmTip` (`written` false) and
+  `IgnoreBlockAlreadyInVolatileDB`. Both sinks, every kind of all three
+  scenario sets (`scenarios`, `live-scenarios`, `resign-scenarios`) agree.
+  `IgnoreInvalidBlock` appears in no frozen scenario (a known-invalid block is
+  still in the VolatileDB when it is re-sent, so Haskell answers
+  `IgnoreBlockAlreadyInVolatileDB`); freezing one that reaches it needs an
+  oracle run (a re-send after the invalid block's VolatileDB GC).
 * **The control** (Haskell against Haskell). Each fork given block by block
   ends at the tip and fragment db-synthesizer's ChainDB recorded. A restart
   selects the incremental tip except in 73 scenarios, all with two
@@ -1755,6 +1801,21 @@ flowchart LR
   invalid adoptions (`invalid_body`, `invalid_kes`, `invalid_first`: CDB-01)
   went with it, and their strict xfails left
   `tests/conformance/divergences/conformance.toml`.
+* **The restart (M7.6.6d).** After each scenario the same test restarts the
+  chain sink (`ChainSelSink.reopen`: `closeDB`, then `openDB` on the same
+  in-memory file systems, after the one `copyToImmutableDB` that Haskell's
+  background copy runner does in the oracle session) and compares it with
+  Haskell's `chaindb_reopen` answer (`chainsel_diff.reopen_vibe`): the tip,
+  the current chain's anchor and headers, and the invalid set (empty again
+  unless initial chain selection meets the invalid block). All 380 agree,
+  including the 73 where Haskell's restart leaves the incremental tip for
+  the other candidate of the same length, because `initialChainSelection`
+  ranks candidates by the unrestricted `Ord` (`ChainSel.hs:115-290`,
+  `Praos/Common.hs:181-185`). The copy does not change any answer in this
+  set: a block more than `k` behind the tip is already refused by
+  `olderThanImmTip` (`ChainSel.hs:428-433`), so it never reaches the
+  VolatileDB. `test_reopen_vibe_catches_a_kept_incumbent` is the control: a
+  restart that keeps the incumbent fails all 73.
 * **After the cutover.** A second sink, `ChainSelLibrarySink`
   (`vibe.tools.conformance.chainsel_library`, a test adapter), drives module
   6.6a's ChainSel port (`chain_sel.py`, what m7.6.9 wires in) over vibe's
@@ -1776,8 +1837,9 @@ flowchart LR
   and error constructors). The control `..._needs_its_validators` shows the
   invalid kinds differ once every block is accepted (`tick_then_reapply`), so
   the agreement there is the validators' (CDB-08 and CDB-01 closed in
-  M7.6.9d). Restarts are not compared: nothing copies blocks to the
-  ImmutableDB without the 6.7 background thread.
+  M7.6.9d). The library sink is not restarted: it has no `reopen`, and the
+  node's ChainDB above runs the same `initial_chain_selection` on its
+  restarts.
 
 `test_chainsel_oracle_live.py` (marker `oracle`) replays every scenario on
 the local image and skips without one that has the ChainDB session ops.

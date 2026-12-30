@@ -201,7 +201,12 @@ The implementation `addBlock` additionally provides client code with various not
     (`packages/vibe-cardano/tests/storage/chain_db/test_chain_sel_cardano.py`). As in Haskell,
     the initial selection sorts its candidates by the total `Ord` (the unrestricted VRF
     order), so a lower-VRF sibling more than five slots from the tip, which Conway's
-    restricted tiebreaker never switches to, is selected after a restart.
+    restricted tiebreaker never switches to, is selected after a restart. The node's ChainDB
+    is restarted after each of the 380 frozen chain-selection scenarios and gives Haskell's
+    post-restart tip, current chain and invalid set in all of them, the 73 restarts where
+    Haskell picks the other equal-length tip included
+    (`tests/conformance/differential/chainsel/test_chainsel_differential.py::test_vibe_chain_sink`,
+    module 6.6d).
 
 ### Ignore
 
