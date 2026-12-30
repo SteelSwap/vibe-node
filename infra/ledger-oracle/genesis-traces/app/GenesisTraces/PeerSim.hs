@@ -3,7 +3,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE GADTs #-}
+{-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE TypeApplications #-}
+{-# OPTIONS_GHC -Wno-orphans #-}
 
 -- | @genesis-traces peer-sim@ (T2, and the CSJ part of T1): the upstream
 -- Genesis peer-simulator scenarios of ouroboros-consensus-diffusion 5.5.0.0,
@@ -84,7 +86,9 @@ import Test.Consensus.PeerSimulator.Trace
   , TraceSchedulerEvent (..)
   )
 import Test.Consensus.PointSchedule
-  ( CSJParams (..)
+  ( BlockFetchTimeout (..)
+  , CSJParams (..)
+  , ChainSyncTimeout (..)
   , GenesisTest (..)
   , GenesisTestFull
   , HasPointScheduleTestParams (..)
@@ -148,6 +152,12 @@ peersJ f Peers{honestPeers, adversarialPeers} =
   A.toJSON $
     [A.object ["peer" .= show (HonestPeer k), "value" .= f v] | (k, v) <- Map.toList honestPeers]
       <> [A.object ["peer" .= show (AdversarialPeer k), "value" .= f v] | (k, v) <- Map.toList adversarialPeers]
+
+-- The two timeout records of @Test/Consensus/PointSchedule.hs:565-576@
+-- (ouroboros-consensus 5.5.0.0) derive no 'Show'; 'genesisTestJ' writes them
+-- with 'show' like the other scenario parameters, so derive the stock one.
+deriving instance Show BlockFetchTimeout
+deriving instance Show ChainSyncTimeout
 
 genesisTestJ :: GenesisTestFull TestBlock -> A.Value
 genesisTestJ gt =
