@@ -2011,7 +2011,9 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** none that a peer or the chain can see: in both nodes the peer's block-fetch client ends with an exception and the connection closes.
 
-**Status:** measured; the M7.7.9 half of the held-off row is done. The vectors' `fixture/7/is-valid-unsorted` and `is-valid-duplicate` rows pin it.
+**Injector judge mapping:** the devnet injector (M7.3.8) judges a case by the rejection class each node logs. For this case the classes cannot match: Haskell logs GHC's `ErrorCall` text, "replicate takes a nonnegative integer argument", which is not a named rejection, and vibe's connection ends with `DecoderFailure (BFStreaming)`, whose message is the `AlignedValidFlagsError` text: "block-fetch: alignedValidFlags: Seq.replicate -1 (indices [0, 0])". The judge therefore treats one pair as equivalent, and no other: vibe's `alignedValidFlags: Seq.replicate` text (`AlignedValidFlagsError`) against that exact `ErrorCall` text, cited to `alignedValidFlags` and its negative `Seq.replicate` (cardano-ledger 8af7a3a9, `Alonzo/BlockBody/Internal.hs:284-291`, called from the block-body decoder at :233). It counts as a pass only when the drop, the tip and the verdict also match Haskell's. vibe does not copy GHC's text, because it comes from GHC's base library and can change with the compiler version. Measured on the devnet in the M7.7.13 pre-check (`aligned_valid_flags_dup`): one connection, the same tip, a redial after Haskell's 10 s `repromoteErrorDelay` plus jitter.
+
+**Status:** measured; the M7.7.9 half of the held-off row is done. The vectors' `fixture/7/is-valid-unsorted` and `is-valid-duplicate` rows pin it. The judge mapping above is the coordinator's ruling of 2026-12-30 (M7.7.13 acceptance, VNODE-574).
 
 **Discovered during:** M7.7.9b (VNODE-705)
 
