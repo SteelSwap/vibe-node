@@ -49,6 +49,9 @@ def _fake_create_env(out: Path, _args: argparse.Namespace) -> None:
         "activeSlotsCoeff": 0.05,
         "systemStart": "2026-12-29T00:00:00Z",
         "securityParam": 5,
+        # cardano-testnet 11.2.4's defaults; init_env records both (M7.3.10).
+        "slotsPerKESPeriod": 129600,
+        "maxKESEvolutions": 60,
     }
     (out / "shelley-genesis.json").write_text(json.dumps(sg))
 
