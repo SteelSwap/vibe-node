@@ -2561,7 +2561,9 @@ Both pipes are buffered (`bufsize=-1`, m7.0.11c): an answer is read in
 pipe-sized chunks. The client used `bufsize=0` before, whose `readline()`
 makes one system call per byte (measured: a 4 MB answer line took 1.47 s that
 way and 0.017 s buffered), so a preview `nes_cbor` of over a gigabyte of hex
-was out of reach. The change touches no request or answer: the frozen devnet
+was out of reach (M7.0.11c's preview re-freeze then read 51 preview
+`nes_cbor` answers through it on the devnet host, `preview_replay_devnet.sh`).
+The change touches no request or answer: the frozen devnet
 replays (`replay_vectors --check` of `devnet-replay` and `tx-chain-replay`
 with e5), `block_vectors --check` (both chains, e5) and `chaindb_vectors
 --check` (e6) agree through it.
@@ -2772,9 +2774,12 @@ without the op.
 ## RealPoint endpoints (VNODE-637)
 
 The ops are in `src/LedgerOracle/RealPoint.hs`, dispatched from `Rpc.hs`,
-and first built in the e4 image ("Pinned image"). Their vectors are not
-recorded yet: they are held off (`docs/development/milestones.md`, "Held off,
-with owner and tracking", S0/S4) until the next S3a PR.
+and first built in the e4 image ("Pinned image"). Their vectors were frozen on
+2026-12-28 (M7.3.0a): `packages/vibe-cardano/tests/consensus/golden/real_point.oracle.jsonl`,
+198 rows, written on the devnet host by the pinned amd64 e7 build
+(`sha256:b6c7702c…`, which carries e4's ops) through
+`RP_FREEZE=1 scripts/oracle_checks_devnet.sh`, whose `--check` step then agreed.
+`test_real_point.py` reads them directly; vibe agrees on every row.
 
 `LedgerOracle.RealPoint` answers the Cardano block's `RealPoint` codec with the
 11.2.4 libraries (ouroboros-consensus 88ae3dbc). The block is `CardanoBlock

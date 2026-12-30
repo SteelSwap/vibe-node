@@ -17,9 +17,12 @@ checked against bytes it wrote:
   for byte) and Babbage/Alonzo goldens with one field Conway's body decoder
   refuses added. Their verdicts are frozen in :data:`CONWAY_VERDICTS` /
   :data:`BABBAGE_VERDICTS` from the Haskell sources named per row, and the
-  oracle test ``tests/conformance/test_hfc_match_tx_oracle.py`` checks the
+  oracle test :func:`test_the_frozen_verdicts_are_the_live_oracle_s` checks the
   frozen table against the ledger oracle (``decode`` op, kind ``tx``, at the
-  ledger era's ``eraProtVerLow``).
+  ledger era's ``eraProtVerLow``). That check needs the pinned e4 image, so it
+  skips in CI, and no record of its answers is committed, so in CI the tables
+  rest on the Haskell sources alone (M7.0.15 holds off freezing its answers: that
+  needs an oracle run).
 * ``applyHelper`` (``HardFork/Combinator/Mempool.hs:490-557``) and the HFC
   ``txMeasurePhase1``/``txMeasurePhase2`` (Mempool.hs:357-435) all start with
   ``matchTx``; ``Left`` is ``HardForkApplyTxErrWrongEra``, raised before any era

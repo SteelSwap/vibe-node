@@ -229,19 +229,19 @@ _pparams_cache: tuple[bytes, tuple[Any, Any]] | None = None
 def _gov_state_pparams(gov: Any) -> tuple[ConwayPParams, FuturePParams]:
     """``cgsCurPParams`` and ``cgsFuturePParams`` of a Conway gov state, however it is held.
 
-    A typed ``ConwayGovState`` answers directly. The ``NewEpochState`` codec
-    still keeps the gov state undecoded (``UndecodedGovState``, or
-    ``StoredPulserGovState`` when the pulser went to the state store) until
-    m7.4.3's typed hook lands in it, so for those the 7-field
-    ``decodeRecordNamedT "ConwayGovState"`` record
-    (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:341-356)
-    is read read-only: proposals, committee and constitution skipped whole, then
-    ``cgsCurPParams`` with the ledger's ``ConwayPParams`` decoder, ``cgsPrevPParams``
-    skipped, ``cgsFuturePParams`` with ``decode_future_pparams`` (Elder's route (b)
-    of 2026-12-23, first written for the HFC transition check in plan module
-    3.12). The term was accepted by the snapshot load, so the projection gives
-    the parameters Haskell reads. The last answer is cached: the forecast and
-    every summary ask for it.
+    A typed ``ConwayGovState`` answers directly: the ``NewEpochState`` codec decodes a
+    Conway gov state in place at load (M7.4.3b). The two other forms, the store-held
+    ``StoredPulserGovState`` (its pulser's ``psDRepState`` in the state store) and an
+    explicitly built ``UndecodedGovState``, are read read-only from their bytes: the
+    7-field ``decodeRecordNamedT "ConwayGovState"`` record
+    (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:341-356),
+    proposals, committee and constitution skipped whole, then ``cgsCurPParams`` with
+    the ledger's ``ConwayPParams`` decoder, ``cgsPrevPParams`` skipped,
+    ``cgsFuturePParams`` with ``decode_future_pparams`` (Elder's route (b) of
+    2026-12-23, first written for the HFC transition check in plan module 3.12). The
+    store restore decodes every field of the record at load as well (M7.4.3b), so the
+    projection gives the parameters Haskell reads. The last answer is cached: the
+    forecast and every summary ask for it.
     """
     global _pparams_cache
     if hasattr(gov, "cgs_cur_pparams"):

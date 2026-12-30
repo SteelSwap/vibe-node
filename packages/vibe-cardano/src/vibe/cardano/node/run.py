@@ -976,9 +976,9 @@ def _system_start(config: NodeConfig, cfg: Any) -> Any:
     The hard fork block's is ``getSameConfigValue getSystemStart``
     (HardFork/Combinator/Node.hs:36), the same value in every era; Byron's
     is ``gdStartTime`` of the Byron genesis (byron/Ouroboros/Consensus/Byron/
-    Node.hs:292-296). ``protocolInfoCardano``'s ``TopLevelConfig`` has no
-    block config yet (``cardano_top_level_config`` sets ``block=None``), so
-    until it does the Byron genesis start time of the node's
+    Node.hs:292-296). ``protocolInfoCardano``'s ``TopLevelConfig`` carries
+    the block config since M7.8.12e (``cardano_block_config``); for a config
+    built without one the Byron genesis start time of the node's
     ``CardanoProtocolParams`` stands in for it: the value Haskell's Byron
     block config gives.
     """

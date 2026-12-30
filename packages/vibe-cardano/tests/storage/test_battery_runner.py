@@ -73,12 +73,13 @@ def errors(text: str) -> str:
 
 def test_smoke_manifest_plans_one_concurrent_group() -> None:
     plan = load_manifest(SMOKE.read_text(), REPO)
-    assert [[s["dir"] for s in b] for b in plan["batches"]][:5] == [
-        ["01-chain-at-20"],
-        ["02-tip-node-1", "03-tip-node-2"],
-        ["04-start-tipmon", "05-tip-beside-start"],
-        ["06-restart-tipmon"],
-        ["07-wants-f-one"],
+    assert [[s["dir"] for s in b] for b in plan["batches"]][:6] == [
+        ["01-vibe-follows"],
+        ["02-chain-at-20"],
+        ["03-tip-node-1", "04-tip-node-2"],
+        ["05-start-tipmon", "06-tip-beside-start"],
+        ["07-restart-tipmon"],
+        ["08-wants-f-one"],
     ]
     starts = {s["name"]: s["starts"] for s in plan["steps"]}
     assert starts["start-tipmon"] == starts["restart-tipmon"] == ["tipmon"]
@@ -264,7 +265,7 @@ def test_stall_watch() -> None:
 DRIVER = """#!/bin/sh
 # $1: verdict to report, $2: exit code, $3: optional service to stop
 if [ -n "$3" ]; then
-  python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]]["running"]=False; json.dump(d,open(p,"w"))' "$STATE" "$3"
+  python3 -c 'import json,os,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]]["running"]=False; json.dump(d,open(p+".tmp","w")); os.replace(p+".tmp",p)' "$STATE" "$3"
 fi
 printf '{"verdict": "%s", "reason": "driver"}' "$1" > "$DEVNET_LOG_DIR/summary.json"
 printf '{"SOAK_START": "%s"}' "$STEP_START" > "$DEVNET_LOG_DIR/marks.json"
@@ -369,13 +370,17 @@ printf '{"verdict": "%s", "reason": "driver"}' "$1" > "$DEVNET_LOG_DIR/summary.j
 exit "$2"
 """
 
-#: ``set.py SERVICE FIELD VALUE``: edit the fake container table (JSON value).
-SET_PY = """import json, sys
+#: ``set.py SERVICE FIELD VALUE``: edit the fake container table (JSON value). The
+#: table is written to a temp file and renamed into place, so the runner's poll never
+#: reads it half-written (a loaded suite once read it empty: VNODE-774).
+SET_PY = """import json, os, sys
 p, svc, field, value = sys.argv[1:5]
 d = json.load(open(p))
 d.setdefault(svc, {"id": svc, "running": False, "started_at": "t0", "image": "i", "image_id": "sha"})
 d[svc][field] = json.loads(value)
-json.dump(d, open(p, "w"))
+with open(p + ".tmp", "w") as fh:
+    json.dump(d, fh)
+os.replace(p + ".tmp", p)
 """
 
 

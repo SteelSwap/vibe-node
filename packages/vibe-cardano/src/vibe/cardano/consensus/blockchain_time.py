@@ -8,7 +8,7 @@ Haskell (paths relative to
 * ``BlockchainTime/WallClock/Types.hs`` — ``SystemTime`` (:56-69),
   ``WithArrivalTime`` (:76-82), ``addRelTime``/``diffRelTime`` (:43-47), and the
   re-exports of ``Cardano.Slotting.Time`` (``SystemStart``, ``RelativeTime``,
-  ``SlotLength``; vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Time.hs:61-166);
+  ``SlotLength``; vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Time.hs:61-165);
 * ``BlockchainTime/WallClock/HardFork.hs`` — ``HardForkBlockchainTimeArgs``
   (:46-65), ``hardForkBlockchainTime`` (:68-151), ``getCurrentSlot'`` (:158-176);
 * ``BlockchainTime/WallClock/Default.hs`` — ``defaultSystemTime`` (:12-21),
@@ -131,7 +131,7 @@ class SlotLength:
     """Length of a slot in seconds, exact.
 
     Haskell: ``Cardano.Slotting.Time.SlotLength``
-    (vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Time.hs:121-166);
+    (vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Time.hs:121-165);
     CBOR is the length in whole milliseconds (``slotLengthToMillisec``).
     """
 
@@ -188,7 +188,7 @@ def slot_length_from_millisec(ms: int) -> SlotLength:
 
 
 def slot_length_to_millisec(sl: SlotLength) -> int:
-    """``slotLengthToMillisec``: truncating, as Haskell's ``truncate`` (Time.hs:156-166)."""
+    """``slotLengthToMillisec``: truncating, as Haskell's ``truncate`` (Time.hs:156-165)."""
     return int(sl.seconds * 1000)
 
 
@@ -316,7 +316,8 @@ class HardForkBlockchainTimeArgs:
     ``hfbtGetLedgerState :: STM m (LedgerState blk EmptyMK)`` (the tip's HFC
     ledger state); ``ledger_config`` is ``hfbtLedgerConfig`` (for Cardano the
     ``HardForkLedgerConfig``), which the clock passes with that state to
-    ``hardForkSummary`` (HardFork.hs:77, 101-102). ``max_clock_rewind`` is seconds.
+    ``hardForkSummary`` (``hardForkBlockchainTime``'s ``summarize``, HardFork.hs:76-77,
+    101-102). ``max_clock_rewind`` is seconds.
     """
 
     backoff_delay: Callable[[], Awaitable[BackoffDelay]]
@@ -362,7 +363,7 @@ class TraceCurrentSlotUnknown[T]:
 
     Haskell: ``TraceCurrentSlotUnknown t PastHorizonException``
     (.../BlockchainTime/WallClock/Util.hs:35-48), traced by ``getCurrentSlot'``
-    (HardFork.hs:170-172) with ``t = RelativeTime``. ``past_horizon`` is the
+    (HardFork.hs:166-172) with ``t = RelativeTime``. ``past_horizon`` is the
     ``hardfork.history.PastHorizonException``.
     """
 
@@ -375,7 +376,7 @@ class TraceSystemClockMovedBack[T]:
     """The clock moved back within ``max_clock_rewind``; the slot is kept, not decreased.
 
     Haskell: ``TraceSystemClockMovedBack t t`` (.../BlockchainTime/WallClock/Util.hs:49-60),
-    traced by ``checkValidClockChange`` (HardFork.hs:143-148) with ``t = RelativeTime``.
+    traced by ``checkValidClockChange`` (HardFork.hs:125-149) with ``t = RelativeTime``.
     """
 
     previous_time: T
@@ -395,10 +396,11 @@ def map_trace_blockchain_time_event[T, U](
     """``fmap f`` of a :data:`TraceBlockchainTimeEvent`: ``f`` applied to each of its times.
 
     Haskell: the derived ``Functor (TraceBlockchainTimeEvent)``
-    (.../BlockchainTime/WallClock/Util.hs:59); the node maps
+    (.../BlockchainTime/WallClock/Util.hs:59); ``runWith``
+    (ouroboros-consensus-diffusion Ouroboros/Consensus/Node.hs:467-481) maps
     ``fromRelativeTime systemStart`` over the events of its
-    ``hardForkBlockchainTime`` so that its tracer logs UTC times
-    (ouroboros-consensus-diffusion Ouroboros/Consensus/Node.hs:558-560).
+    ``hardForkBlockchainTime`` so that its tracer logs UTC times (the
+    ``hfbtTracer`` it passes, lines 558-561 of that file).
     ``TraceStartTimeInTheFuture`` holds no ``t`` and is returned as it is.
     """
     if isinstance(ev, TraceCurrentSlotUnknown):
@@ -423,11 +425,16 @@ class _DefaultSystemTime:
         self.tracer = tracer
 
     async def system_time_current(self) -> RelativeTime:
-        """``systemTimeCurrent = toRelativeTime start <$> getCurrentTime`` (Default.hs:19)."""
+        """``systemTimeCurrent`` (Types.hs:57) as ``defaultSystemTime`` (Default.hs:17-21) sets it.
+
+        The field is set on line 19: ``toRelativeTime start <$> getCurrentTime``.
+        """
         return to_relative_time(self.start, datetime.now(UTC))
 
     async def system_time_wait(self) -> None:
-        """``systemTimeWait = waitForSystemStart start tracer`` (Default.hs:20).
+        """``systemTimeWait`` (Types.hs:63) as ``defaultSystemTime`` (Default.hs:17-21) sets it.
+
+        The field is set on line 20: ``waitForSystemStart start tracer``.
 
         ``waitForSystemStart`` (Default.hs:23-33): when the system start is in
         the future, trace :class:`TraceStartTimeInTheFuture` with the delay
@@ -530,8 +537,9 @@ def _nominal_delay_seconds(delay: Fraction) -> float:
 class _HardForkBlockchainTime:
     """The :class:`BlockchainTime` returned by :func:`hard_fork_blockchain_time`.
 
-    Haskell: ``BlockchainTime { getCurrentSlot = readTVar slotVar }``
-    (.../BlockchainTime/WallClock/HardFork.hs:89-92). ``slot_var`` is a
+    Haskell: ``BlockchainTime { getCurrentSlot = readTVar slotVar }``, as
+    ``hardForkBlockchainTime`` returns it
+    (.../BlockchainTime/WallClock/HardFork.hs:76-89). ``slot_var`` is a
     ``vibe.core.stm.TVar``; :meth:`get_current_slot` reads it inside the
     caller's transaction when given one.
     """

@@ -247,7 +247,7 @@ def ledger_translations(cfg: HardForkLedgerConfig) -> tuple[Translate[Any, Any],
     :func:`vibe.cardano.consensus.hardfork.cardano.can_hard_fork.cardano_ledger_translations`
     (plan module 3.15; an implementation module, so imported here on use).
 
-    Haskell: ``translateLS`` in ``extendToSlot`` (State.hs:327-330).
+    Haskell: ``translateLS`` in ``extendToSlot`` (State.hs:331-334).
     """
     from vibe.cardano.consensus.hardfork.cardano.can_hard_fork import (
         cardano_ledger_translations,
@@ -520,8 +520,9 @@ def match_era(other_era: int, st: HardForkState[Any]) -> MismatchEraInfo | None:
 
     Haskell: ``matchNS``/``matchTelescope`` (sop-extras ``Data.SOP.Match``),
     turned into ``MismatchEraInfo`` (AcrossEras.hs:469-475) by the HFC's
-    ``applyBlockLedgerResult`` (Ledger.hs:256-265), ``check`` (Protocol.hs:316-335)
-    and ``applyTx`` (Mempool.hs).
+    ``applyBlockLedgerResultWithValidation`` (HardFork/Combinator/Ledger.hs:251-267),
+    ``update`` (HardFork/Combinator/Protocol.hs:319-340) and ``applyTx = applyHelper``
+    (HardFork/Combinator/Mempool.hs:490-497).
     """
     ledger_era = len(st.past)
     if other_era == ledger_era:
@@ -548,7 +549,10 @@ def encode_telescope_into[T](
     encode_current: Callable[[bytearray, CardanoEra, T], None],
     st: HardForkState[T],
 ) -> None:
-    """``encodeTelescope`` into ``buf``; ``encode_current`` appends the current state."""
+    """``encodeTelescope`` into ``buf``; ``encode_current`` appends the current state.
+
+    Haskell: ``encodeTelescope`` (HardFork/Combinator/Serialisation/Common.hs:375-395).
+    """
     from vibe.cardano.consensus.hardfork.history.era_params import _serialise
     from vibe.cardano.consensus.hardfork.history.summary import encode_bound_into
 

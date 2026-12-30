@@ -12,8 +12,8 @@ A :class:`Qry` is evaluated against *one* era at a time: ``run_query`` tries
 the eras oldest first and returns the first era's answer; if no era can answer
 it raises :class:`PastHorizonException`. The primed queries
 (``slot_to_epoch_``, ``epoch_to_slot_``) do not read era parameters, so their
-valid range includes the era's end bound (Qry.hs:596-604); ``EpochInfo`` is
-built from those.
+valid range includes the era's end bound (Qry.hs:632-634, 653-655, as the note on the
+primed forms above ``wallclockToSlot`` says); ``EpochInfo`` is built from those.
 
 The Peras round queries (``slotToPerasRoundNo`` and friends, Qry.hs:671-765)
 are NEW (rework plan §7.2) and not part of this contract.
@@ -122,25 +122,25 @@ class Interpreter:
 
 
 def _abs_to_rel_time(era: EraSummary, t: Fraction) -> Fraction | None:
-    """``EAbsToRelTime``: ``t >= boundTime eraStart`` (Qry.hs:300-303)."""
+    """``EAbsToRelTime``: ``t >= boundTime eraStart`` (``evalExprInEra``'s ``go``, Qry.hs:301-304)."""
     start = era.era_start.bound_time.seconds
     return t - start if t >= start else None
 
 
 def _abs_to_rel_slot(era: EraSummary, s: int) -> int | None:
-    """``EAbsToRelSlot``: ``s >= boundSlot eraStart`` (Qry.hs:304-307)."""
+    """``EAbsToRelSlot``: ``s >= boundSlot eraStart`` (``evalExprInEra``'s ``go``, Qry.hs:305-308)."""
     start = era.era_start.bound_slot
     return s - start if s >= start else None
 
 
 def _abs_to_rel_epoch(era: EraSummary, e: int) -> int | None:
-    """``EAbsToRelEpoch``: ``e >= boundEpoch eraStart`` (Qry.hs:308-311)."""
+    """``EAbsToRelEpoch``: ``e >= boundEpoch eraStart`` (``evalExprInEra``'s ``go``, Qry.hs:309-312)."""
     start = era.era_start.bound_epoch
     return e - start if e >= start else None
 
 
 def _rel_to_abs_time(era: EraSummary, t_in_era: Fraction) -> Fraction | None:
-    """``ERelToAbsTime``: ``absTime <= boundTime end`` (Qry.hs:324-328)."""
+    """``ERelToAbsTime``: ``absTime <= boundTime end`` (``evalExprInEra``'s ``go``, Qry.hs:325-329)."""
     abs_time = t_in_era + era.era_start.bound_time.seconds
     end = era.era_end
     if end is not None and not abs_time <= end.bound_time.seconds:
@@ -149,7 +149,10 @@ def _rel_to_abs_time(era: EraSummary, t_in_era: Fraction) -> Fraction | None:
 
 
 def _rel_to_abs_slot(era: EraSummary, s_in_era: int, t_in_slot: Fraction) -> int | None:
-    """``ERelToAbsSlot``: before the end slot, or at it with no time into the slot (Qry.hs:329-335)."""
+    """``ERelToAbsSlot``: before the end slot, or at it with no time into the slot.
+
+    Haskell: ``evalExprInEra``'s ``go``, Qry.hs:330-336.
+    """
     abs_slot = s_in_era + era.era_start.bound_slot
     end = era.era_end
     if end is not None and not (
@@ -160,7 +163,10 @@ def _rel_to_abs_slot(era: EraSummary, s_in_era: int, t_in_slot: Fraction) -> int
 
 
 def _rel_to_abs_epoch(era: EraSummary, e_in_era: int, s_in_epoch: int) -> int | None:
-    """``ERelToAbsEpoch``: before the end epoch, or at it at slot 0 of the epoch (Qry.hs:336-342)."""
+    """``ERelToAbsEpoch``: before the end epoch, or at it at slot 0 of the epoch.
+
+    Haskell: ``evalExprInEra``'s ``go``, Qry.hs:337-343.
+    """
     abs_epoch = e_in_era + era.era_start.bound_epoch
     end = era.era_end
     if end is not None and not (
@@ -171,35 +177,41 @@ def _rel_to_abs_epoch(era: EraSummary, e_in_era: int, s_in_epoch: int) -> int | 
 
 
 def _rel_time_to_slot(era: EraSummary, t_in_era: Fraction) -> tuple[int, Fraction]:
-    """``ERelTimeToSlot``: ``getTimeInEra t `divMod'` slotLen`` (Qry.hs:364-366), exact."""
+    """``ERelTimeToSlot``: ``getTimeInEra t `divMod'` slotLen``, exact.
+
+    Haskell: ``evalExprInEra``'s ``go``, Qry.hs:366-368.
+    """
     slot_len = era.era_params.era_slot_length.seconds
     q = (t_in_era / slot_len).__floor__()
     return q, t_in_era - q * slot_len
 
 
 def _rel_slot_to_time(era: EraSummary, s_in_era: int) -> Fraction:
-    """``ERelSlotToTime``: ``fromIntegral s * slotLen`` (Qry.hs:367-369)."""
+    """``ERelSlotToTime``: ``fromIntegral s * slotLen`` (``evalExprInEra``'s ``go``, Qry.hs:369-371)."""
     return s_in_era * era.era_params.era_slot_length.seconds
 
 
 def _rel_slot_to_epoch(era: EraSummary, s_in_era: int) -> tuple[int, int]:
-    """``ERelSlotToEpoch``: ``s `divMod` epochSize`` (Qry.hs:370-372)."""
+    """``ERelSlotToEpoch``: ``s `divMod` epochSize`` (``evalExprInEra``'s ``go``, Qry.hs:372-374)."""
     return divmod(s_in_era, era.era_params.era_epoch_size)
 
 
 def _rel_epoch_to_slot(era: EraSummary, e_in_era: int) -> int:
-    """``ERelEpochToSlot``: ``e * epochSize`` (Qry.hs:373-375)."""
+    """``ERelEpochToSlot``: ``e * epochSize`` (``evalExprInEra``'s ``go``, Qry.hs:375-377)."""
     return e_in_era * era.era_params.era_epoch_size
 
 
 def _slot_in_era(era: EraSummary, s: int) -> bool:
-    """The ``ESlotLength``/``EGenesisWindow`` guard: start <= s < end, end exclusive (Qry.hs:421-430)."""
+    """The ``ESlotLength``/``EGenesisWindow`` guard: start <= s < end, end exclusive.
+
+    Haskell: ``evalExprInEra``'s ``go``, Qry.hs:425-429, 435-439.
+    """
     end = era.era_end
     return s >= era.era_start.bound_slot and (end is None or s < end.bound_slot)
 
 
 def _epoch_size(era: EraSummary, e: int) -> int | None:
-    """``EEpochSize``: start <= e < end epoch, end exclusive (Qry.hs:426-430)."""
+    """``EEpochSize``: start <= e < end epoch, end exclusive (``evalExprInEra``'s ``go``, Qry.hs:430-434)."""
     end = era.era_end
     if e >= era.era_start.bound_epoch and (end is None or e < end.bound_epoch):
         return era.era_params.era_epoch_size
@@ -398,8 +410,9 @@ def epoch_to_size(epoch: int) -> Qry[int]:
 def slot_to_genesis_window(slot: int) -> Qry[int]:
     """``slotToGenesisWindow``: the era's ``GenesisWindow`` in slots.
 
-    Haskell exposes it as an ``Expr`` (``EGenesisWindow``, Qry.hs:813-815;
-    guard as ``ESlotLength``, :431-435); here it is wrapped as a
+    Haskell exposes it as an ``Expr``, ``slotToGenesisWindow`` (Qry.hs:813-815), whose
+    ``EGenesisWindow`` has the guard of ``ESlotLength`` (``evalExprInEra``'s ``go``,
+    Qry.hs:435-439); here it is wrapped as a
     single-expression :class:`Qry`, which is how Haskell callers run it
     (``qryFromExpr``).
     """

@@ -47,7 +47,6 @@ from typing import Any
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder
-from vibe.cardano.binary.reader import CborReader
 from vibe.cardano.consensus.block.real_point import block_real_point
 from vibe.cardano.consensus.blockchain_time import RelativeTime
 from vibe.cardano.consensus.byron.ledger import ByronLedgerState
@@ -80,7 +79,6 @@ from vibe.cardano.consensus.shelley.block import mk_shelley_header
 from vibe.cardano.consensus.shelley.ledger import ShelleyTip
 from vibe.cardano.core_types import TxId, TxIn
 from vibe.cardano.ledger.core.base_types import (
-    NEUTRAL_NONCE,
     PositiveUnitInterval,
     mk_active_slot_coeff,
 )
@@ -175,18 +173,9 @@ def _preview_past() -> tuple[tuple[Any, ...], Any]:
 
 
 def _praos_bytes(name: str) -> bytes:
-    """A preview ``PraosState``; a 10.x 7-field state gets a neutral previous epoch
-    nonce (ouroboros-consensus 5598d9fbbb added the field; the first epoch
-    boundary overwrites it), as the m7.3.13b test reads it.
-    """
+    """A preview ``PraosState``: db-analyser 11.2.4's 8-field form (M7.3.3a)."""
     data = (PREVIEW / name).read_bytes()
-    if data[2] == 0x87:
-        r = CborReader(data)
-        r.decode_list_len(), r.decode_word(), r.decode_list_len()
-        for _ in range(5):
-            r.skip_term()
-        at = r.offset()
-        data = bytes([0x82, 0x00, 0x88]) + data[3:at] + NEUTRAL_NONCE.to_cbor() + data[at:]
+    assert data[:3] == bytes([0x82, 0x00, 0x88]), name  # encodeVersion 0, 8 fields
     return data
 
 

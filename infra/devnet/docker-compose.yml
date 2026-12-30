@@ -44,7 +44,9 @@ services:
     volumes:
       - env:/env
     # DEVNET_INIT_ARGS passes extra create-env parameters (for example
-    # --active-slots-coeff 0.2); empty means cardano-testnet's defaults.
+    # --active-slots-coeff 0.2) and the two KES genesis knobs
+    # (--slots-per-kes-period N, --max-kes-evolutions N, patched into the
+    # Shelley genesis); empty means cardano-testnet's defaults.
     environment:
       PROFILE: ${PROFILE:-conway}
       DEVNET_INIT_ARGS: ${DEVNET_INIT_ARGS:-}

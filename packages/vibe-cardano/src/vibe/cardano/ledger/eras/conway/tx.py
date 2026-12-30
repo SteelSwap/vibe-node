@@ -49,8 +49,8 @@ of ``ppRefScriptCostMultiplierG`` (6/5) every ``ppRefScriptCostStrideG`` (25 600
 :mod:`vibe.cardano.ledger.eras.conway.utxo`.
 
 Haskell counterpart (11.2.4 pins, ``T`` =
-vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Tx.hs; ``I`` =
-vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/BlockBody/Internal.hs;
+vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Tx.hs;
+``I`` = vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/BlockBody/Internal.hs;
 ``C`` = vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Tx.hs).
 """
 
@@ -125,7 +125,10 @@ def _with_flag(is_valid: bool) -> bytes:
 
 
 def _flag_of(tx: Tx) -> bool:
-    """``atIsPhase2Valid``: the flag, ``IsValid True`` when the record has none (T:597-600)."""
+    """``atIsPhase2Valid`` (T:211): the flag, ``IsValid True`` when the record has none.
+
+    The ``AlonzoTx`` ``decCBOR`` peeks for the flag (T:589-600).
+    """
     return bool(tx.valid)
 
 
@@ -376,6 +379,9 @@ def check_tx_native_scripts(data: bytes, version: int) -> None:
     scripts are the body view's (:func:`conway_tx_body_view`). Haskell refuses the
     transaction where its ``Timelock`` decoder fails; so does this.
 
+    Haskell: the ``DecCBOR (Annotator (Timelock era))`` instance
+    (vendor/cardano-ledger/eras/allegra/impl/src/Cardano/Ledger/Allegra/Scripts.hs:286-287).
+
     Raises:
         DecoderErrorDeserialiseFailure: a native script Haskell refuses (offsets into
             ``data``).
@@ -400,6 +406,8 @@ def check_tx_native_scripts(data: bytes, version: int) -> None:
 
 def conway_tx_view(tx: Tx, data: bytes, version: int) -> ConwayTx:
     """The view over a transaction the fork decoded from all of ``data`` at ``version``.
+
+    Haskell: the ``AlonzoTx`` ``decCBOR`` (T:589-600), on the fork's decode.
 
     Raises:
         DecoderErrorDeserialiseFailure: vibe's decoder of body field 4, 19 or 20, or of

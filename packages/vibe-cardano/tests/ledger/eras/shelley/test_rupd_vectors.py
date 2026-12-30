@@ -193,10 +193,8 @@ def test_start_step_on_a_store_loaded_state_equals_haskells(tmp_path: Path) -> N
     from vibe.cardano.ledger.state_store.snapshots import FrozenMap, FrozenSet
 
     with StateStore.open(tmp_path) as store:
-        nes, plain = _stored("block-1399.nes.cbor", store)
-        typed = _typed_with_versions(
-            nes, plain.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw
-        )
+        nes, _plain = _stored("block-1399.nes.cbor", store)
+        typed = _typed_with_versions(nes)  # the store's typed view of the gov state
         g = devnet_globals(1399)
         go = typed.nes_es.es_snapshots.ss_stake_go.gs_snap_shot.ss_active_stake.un_active_stake
         assert isinstance(go, FrozenMap)

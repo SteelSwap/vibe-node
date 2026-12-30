@@ -11,7 +11,7 @@ while the root ``tests/`` is not a package: its subdirectories with an
 ``__init__.py`` are top-level packages of their own (``conformance``,
 ``unit``, ...). Under ``--import-mode=importlib``, pytest names a root file in
 a directory without ``__init__.py`` from the rootdir instead
-(``tests/test_mithril_nonce.py`` becomes ``tests.test_mithril_nonce``,
+(a file ``tests/test_x.py`` would become ``tests.test_x``,
 ``tests/conformance/golden/conftest.py`` becomes
 ``tests.conformance.golden.conftest``) and registers the root ``tests/`` as
 the namespace package ``tests``. Whichever ``tests`` is imported first wins

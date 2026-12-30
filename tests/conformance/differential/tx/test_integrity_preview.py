@@ -38,12 +38,27 @@ META = ip.load_meta_file()
 ROWS = ip.load_rows()
 
 
+E5 = "sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060"
+E7_AMD64 = "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173"
+REFROZEN_FROM = {E7_AMD64: E5}
+"""The replay's re-freezes: M7.0.11c re-froze ``preview-replay`` with the pinned amd64 e7
+image from the same input files, and it reproduces the e5 freeze on every digest that one
+had (test_preview_replay.py). The rows here were derived from the e5 freeze, so its image
+is the one they record."""
+
+
+def _images_of(replay: dict) -> set[str]:
+    """The oracle images whose freeze of this replay's inputs the committed one reproduces."""
+    image = replay["oracle"]["image_id"]
+    return {image} | ({REFROZEN_FROM[image]} if image in REFROZEN_FROM else set())
+
+
 def test_rows_are_what_the_meta_says() -> None:
     """The rows' hash, the replay they come from, the module that wrote them, the counts."""
     assert hashlib.sha256(ip.ROWS.read_bytes()).hexdigest() == META["rows_sha256"]
     assert META["module"] == "m7.4.8"
     replay = load_meta(snp.REPLAY)
-    assert META["haskell"]["oracle_image_id"] == replay["oracle"]["image_id"]
+    assert META["haskell"]["oracle_image_id"] in _images_of(replay)
     assert META["inputs_sha256"]["start_snapshot"] == replay["files"]["start_snapshot"]
     assert META["inputs_sha256"]["chunks"] == replay["files"]["chunks"]
     assert len(ROWS) == replay["txs"]
