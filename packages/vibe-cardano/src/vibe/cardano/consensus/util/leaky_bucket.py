@@ -39,9 +39,11 @@ The clock. Every reading of the time (``getMonotonicTime``) and every timer
 ``vibe.core.timer`` uses. M7.2.14 (VNODE-803) brings the node's one
 injectable clock with a "run until quiescent, then advance" driver, the role
 IOSim plays in Haskell's tests (``LB`` tests run under ``runSimOrThrow``). Until
-it lands, :class:`BucketClock` is the seam: the two methods are the interface
-the Genesis design names (``monotonic`` and ``register_delay``), and the
-default adapter is replaced by M7.2.14's clock at integration.
+it lands, :class:`BucketClock` is the seam. Its two methods are the bucket's
+own needs in Haskell's units (``get_monotonic_time`` in picoseconds,
+``register_delay`` in microseconds), not M7.2.14's clock interface, which
+reads nanoseconds and takes seconds; at integration the default becomes an
+adapter over M7.2.14's clock, converting the units.
 
 No ``orElse``. ``vibe.core.stm`` has none. The leaker's one ``orElse``
 (LB:385-387) is one transaction body here: neither branch writes, so trying

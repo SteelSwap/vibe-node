@@ -76,6 +76,14 @@ def test_leaky_bucket_matches_haskell_iosim_runs() -> None:
     cases = data["cases"]
     assert cases, "no cases"
     for i, case in enumerate(cases):
+        # The runner waits for the leaker's reaction to the start and to every
+        # configuration change, which only a positive rate gives (LB:248-251).
+        # prop_random's generator makes every rate positive (T:88-89); a
+        # zero-rate case needs a runner that does not wait, so fail it fast.
+        rates = [case["config"]["rate"]] + [
+            a["set_config"]["rate"] for a in case["actions"] if "set_config" in a
+        ]
+        assert all(Fraction(r) > 0 for r in rates), f"case {i}: a non-positive rate"
         clock = sim.ManualClock()
         throws = bool(case["config"]["throw_on_empty"])
 

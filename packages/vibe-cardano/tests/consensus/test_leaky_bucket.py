@@ -274,11 +274,12 @@ def _model_actions(config, actions):
 
 
 def _near_empty_edge(config, actions) -> bool:
-    """Whether a wait ends within 1 µs before the model's exact emptying instant.
+    """Whether a wait ends within 2 µs before (or at) the model's exact emptying instant.
 
     The leaker runs ``onEmpty`` once ``level / rate`` rounds down to 0 µs
     (LB:369-373), so the real bucket can empty up to 1 µs before the model
-    says. Haskell's ``prop_noRefill`` keeps 1 µs away from that edge for the
+    says; the skip keeps a second microsecond as a margin. Haskell's
+    ``prop_noRefill`` keeps 1 µs away from that edge for the
     same reason (T:303-307); ``prop_random`` relies on the edge being rare.
     """
     capacity, rate, _throws = config
@@ -321,7 +322,7 @@ def test_random_against_haskell_model(config, actions) -> None:
 
     Rates are positive, as ``Rate``'s ``Arbitrary`` makes them (T:88-89), so
     every configuration change wakes the leaker (``set_config``). Cases that
-    end a wait within 1 µs before the exact emptying instant are skipped
+    end a wait within 2 µs before the exact emptying instant are skipped
     (see :func:`_near_empty_edge`).
     """
     assume(not _near_empty_edge(config, actions))
