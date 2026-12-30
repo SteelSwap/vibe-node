@@ -682,7 +682,7 @@ What is still not GHC's:
 2. **Handlers that are not ours.** A handler added by a library or a test keeps `logging`'s bare `RLock`, and `logging`'s module lock stays bare (taken mostly at import time).
 3. **Lazy imports outside the listed paths.** The closure test does not follow function-local imports on other paths (the chain-sync and block-fetch apps, whose modules the older list imports); it leaves out the sqlite LedgerDB flavor (not selectable, D6), the test helpers and Mithril; and it does not follow a third-party package's own lazy imports.
 4. **`shutdown`.** `NodeThreads.shutdown` is still a `threading.Event`; only the main thread sets it and the node's threads only read `is_set()`, which takes no lock.
-5. **Memory.** The pre-import loads the 128 modules at start rather than on first use; a running node imports them anyway (the ledger rules on the first block, Plutus on the first script, the LSQ server on the first N2C client).
+5. **Memory.** The pre-import loads the 128 modules at start rather than on first use (measured at this ref: about 15 MB more peak resident memory and 0.14 s more start-up); a running node imports them anyway (the ledger rules on the first block, Plutus on the first script, the LSQ server on the first N2C client).
 
 **Implications:** a log line, a deep encode, a first import or the main thread's waits at start-up and at shutdown can no longer be left holding a lock that another thread then waits for without end, so a cancel or a `SIGTERM` cannot turn a clean shutdown into an exit hang through them. Each fix has a test that fails on the code before it (`packages/vibe-cardano/tests/node/test_throw_safe_runtime.py`).
 
