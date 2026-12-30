@@ -7,7 +7,8 @@
 -- | Shared JSON forms of the genesis-traces exporter (M7.0.16).
 --
 -- The forms are documented in tests/conformance/vectors/genesis/README.md
--- ("JSON forms"); this module is the only place that writes or reads them.
+-- ("JSON forms"); this module is the only place that writes or reads them,
+-- except for csj-governor's own forms (hex hashes, GenesisTraces/Csj.hs).
 -- Nothing here decides anything: every answer the vectors record comes from
 -- the library or test code the subcommand modules call.
 module GenesisTraces.Common
