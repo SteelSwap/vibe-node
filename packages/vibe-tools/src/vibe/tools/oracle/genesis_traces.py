@@ -28,8 +28,8 @@ peer-sim           every scenario of the Genesis ``TestSuite`` (Uniform, CSJ, GD
                    events of every run
 csj-governor       the ChainSync jumping governor's hooks (``mkJumping``,
                    ``registerClient``, ``unregisterClient``, ``rotateDynamo``,
-                   ``Client/Jumping.hs``) over a handle collection under IOSim, on
-                   scripted client calls (:mod:`vibe.tools.oracle.csj_governor_cases`)
+                   ``Client/Jumping.hs``) over a handle collection under IOSim, driven
+                   at the hook level (:mod:`vibe.tools.oracle.csj_governor_cases`)
 =================  =======================================================================
 
 The ``*-gen``, ``gdd-static`` and ``peer-sim`` families draw their inputs with
@@ -868,7 +868,8 @@ CSJ_GOVERNOR = Family(
     ("csj-governor",),
     "the Jumping hooks of mkJumping and registerClient, unregisterClient and rotateDynamo "
     "(MiniProtocol/ChainSync/Client/Jumping.hs) over newChainSyncClientHandleCollection "
-    "under IOSim, called as Client.hs calls them; jgNextInstruction under a timeout",
+    "under IOSim, driven at the hook level, each call in the ChainSync client's "
+    "transaction shape; jgNextInstruction under a timeout",
     csj_governor_cases,
     "csj_governor_cases()",
     "tests/conformance/network/test_csj_governor_vectors.py",

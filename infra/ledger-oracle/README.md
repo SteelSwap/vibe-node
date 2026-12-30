@@ -2251,10 +2251,11 @@ Design:
       counts it), and the CSJ events of the run (the CSJ roles, the GDD's
       disconnections and the dynamo rotations are traced elsewhere and never
       reach the `StateView`'s trace);
-    - `csj-governor` (M7.0.16c): scripted ChainSync-client calls into the
-      jumping governor's hooks (`mkJumping`, `registerClient`,
-      `unregisterClient`, `rotateDynamo`) over a handle collection in IOSim,
-      with every peer's jumping state after each call;
+    - `csj-governor` (M7.0.16c): scripts that drive the jumping governor
+      at its hook level (`mkJumping`'s hooks, `registerClient`,
+      `unregisterClient`, `rotateDynamo`), each call in the ChainSync
+      client's transaction shape, over a handle collection in IOSim, with
+      every peer's jumping state after each call;
     - `tasty`: the upstream trees.
 
 ```bash

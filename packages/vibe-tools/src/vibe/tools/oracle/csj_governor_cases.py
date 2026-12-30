@@ -1,12 +1,13 @@
 """Scripts for the ``csj-governor`` genesis-traces family (M7.0.16c, T1(e)).
 
-Each case is a script of ChainSync-client calls into Haskell's ChainSync
-jumping governor, ouroboros-consensus 88ae3dbc
+Each case is a script of calls into Haskell's ChainSync jumping governor,
+ouroboros-consensus 88ae3dbc
 ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client/Jumping.hs``
-(J below). The exporter (``infra/ledger-oracle/genesis-traces/app/GenesisTraces/Csj.hs``)
-runs every operation through the linked library under IOSim, the way the
-ChainSync client calls it (``Client.hs``), and writes what each one returned,
-traced and left in every peer's handle. The JSON form is in
+(J below), at its hook level. The exporter (``infra/ledger-oracle/genesis-traces/app/GenesisTraces/Csj.hs``)
+runs each operation as one invocation of one J entry point or hook in the
+linked library under IOSim, in the transaction shape the ChainSync client
+(``Client.hs``) gives it, and writes what each one returned, traced and left
+in every peer's handle. The JSON form is in
 ``tests/conformance/vectors/genesis/README.md`` ("csj-governor").
 
 The scripts are hand-written so that every branch of J runs at least once,
@@ -36,119 +37,217 @@ fork   after               blocks (slot)         first block that disagrees
 ``c``  t5 (fork 1)         c6 (11) .. c8 (15)    t6 (slot 12)
 =====  ==================  ====================  ===========================
 
-J branch coverage (lines at the pin; the numbers are case ids, as a replay
-through vibe-node's port classifies every step):
+Which script reaches which branch of J is :data:`COVERAGE` (J's lines at
+the pin, then the branch; J's ``error`` calls are not branches the scripts
+take). It is measured, not claimed:
+``tests/conformance/network/test_csj_governor_vectors.py``
+(``test_the_scripts_reach_every_listed_j_branch``) replays every script
+through vibe-node's port, classifies each op by the peer's state before it
+and the events it traced, and requires every branch to be reached by exactly
+the cases listed here.
 
-==============================================  ====================================
-J branch                                        cases
-==============================================  ====================================
-registerClient: CaughtUp (856)                  1
-registerClient: PreSyncing / Syncing (858-859)  0, 1 / every case but 1
-engageClient: no dynamo (877-879)               every case; 1 and 2 beside
-                                                disengaged peers
-engageClient: a dynamo, its jump info none /
-  some (880-882)                                every case but 1 and 13 / 0
-nextInstruction (424-459):
-  Disengaged DisengagedDone (431)               1, 2, 3, 4, 5
-  Disengaged Disengaging (432-434)              4
-  Dynamo DynamoStarting (435-438)               0, 4, 14
-  Dynamo DynamoStarted (439-440)                0, 2, 3, 4, 8, 9
-  Objector Starting (441-444)                   5, 7, 8, 9, 11
-  Objector Started (445)                        5
-  jumper with no jump: retry, BlockedOnJump,    0, 2, 10 (Happy FreshJumper),
-    blocked (447-448, 296-304)                  0 (Happy StartedJumper), 5
-                                                (LookingForIntersection), 7, 15
-                                                (FoundIntersection)
-  Happy FreshJumper with a jump (452-455)       every case but 1, 2 and 13
-  other jumper with a jump (456-457)            0, 5, 6 (Happy StartedJumper);
-                                                5-9, 11, 14, 15 (Looking...)
-onRollForward (479-511):
-  objector at its bad point (481-484)           5 (none elected), 7 (one elected)
-  objector, another point (485)                 5
-  Disengaged (486)                              1
-  Jumper (487)                                  0 (Happy), 15 (Looking...),
-                                                7, 15 (FoundIntersection)
-  dynamo past the boundary (488-492, 496-511)   every case but 1, 2; from Origin
-                                                in most; 12 with jump size 0; 3
-                                                while DynamoStarting
-  dynamo within the boundary (493)              0, 12 (at the last jump's slot),
-                                                13 (from Origin)
-onRollBackward (527-540):
-  objector before its bad point (530-532)       7, 11 (to Origin)
-  objector, not before (533)                    5 (to the bad point's slot)
-  Disengaged / Jumper (534-535)                 1 / 0 (Happy), 15 (Looking...,
-                                                FoundIntersection)
-  dynamo before its last jump (537-539)         0
-  dynamo, not before (540)                      5 (to the last jump), 12 (Origin)
-onAwaitReply (553-566):
-  Dynamo (555-557)                              2, 3, 4, 8, 10, 14
-  Objector (558-560)                            8 (Starting), 11 (Started)
-  Jumper (561-564)                              2 (Happy), 9 (Looking...), 15
-                                                (FoundIntersection)
-  Disengaged (565-566)                          1, 4 (Disengaging)
-processJumpResult (583-660), Dynamo:
-  accepted JumpToGoodPoint (587-588)            3
-  rejected JumpToGoodPoint (589-591)            4
-  accepted / rejected JumpTo (594-595)          3 / 3
-processJumpResult, Disengaged (596)             1
-processJumpResult, Objector:
-  accepted JumpToGoodPoint (599-600)            5
-  rejected JumpToGoodPoint (601-605)            11
-  accepted / rejected JumpTo (608-609)          5 / 5
-processJumpResult, jumper, accepted JumpTo:
-  LookingForIntersection (621-625)              5, 6, 7, 8, 9, 11, 14, 15
-  Happy StartedJumper (626-631)                 0, 3, 4, 5, 6
-  Happy FreshJumper (632-633)                   10
-processJumpResult, jumper, rejected JumpTo:
-  LookingForIntersection (649-650)              5, 6, 7, 8, 9, 11, 14, 15
-  Happy StartedJumper with a good jump (651)    5, 6
-  Happy StartedJumper with none: the empty
-    fragment (651-652, mkGoodJumpInfo 672-678)  6, 7, 8, 9, 11, 14, 15
-  Happy FreshJumper (653-654)                   10
-processJumpResult, jumper, JumpToGoodPoint
-  accepted / rejected (659-660)                 3 / 3
-lookForIntersection (688-710): the good point
-  not in the bad fragment (splitAfterPoint
-  gives Nothing, 692-694)                       6
-  one block left / more (696-702 / 703-710)     5, 6, 7, 8, 9, 11, 14, 15 (both)
-maybeElectNewObjector (717-735):
-  no objector (719-722)                         5, 6, 7, 8, 9, 11, 14, 15
-  objector kept (724-728)                       6, 9, 11, 14, 15; 7 (also a tie
-                                                at the same slot)
-  objector replaced (729-735)                   7 (it was Starting), 8 (Started)
-updateJumpInfo: Disengaged / other (744-745)    1 / every case but 1
-unregisterClient (893-900):
-  Disengaged / Jumper (897-898)                 1 / 9
-  Objector (899)                                6, 9 (one elected), 15 (none)
-  Dynamo (900)                                  9 (a Started objector promoted)
-rotateDynamo (917-947):
-  unknown peer (921-923)                        1
-  not the dynamo (944-946)                      1
-  the only engaged peer, the sequence still
-    rotated (927, 936-938)                      1
-  a new dynamo (939-943)                        14 (an Objector Starting, then a
-                                                jumper; a disengaged peer skipped)
-backfillDynamo (964-977):
-  an Objector Started (968-970)                 8, 9
-  the first engaged peer (971-972, 975-977)     0, 2, 3, 4, 10, 14
-  none left (974)                               2
-promoteToDynamo (989-1020):
-  Objector Started (998-1002)                   8, 9
-  other, with / without jump info (1005-1011)   0, 3, 4, 14 / 2, 4, 10, 14
-  Disengaged peers left alone (1018)            2, 8, 14
-electNewObjector (1057-1075):
-  none (1063)                                   5, 11, 15
-  the oldest bad point (1061, 1064-1066)        6, 7, 8, 9, 11
-  a tie: the earlier peer in the handle
-    sequence (sortOn is stable)                 11 (p4 registered before p3)
-==============================================  ====================================
+The scripts drive J at its hook level. Some sequences are not ones the
+ChainSync client makes (hooks on a peer whose ``jgNextInstruction`` is still
+blocked, as in cases 7 and 15; ``JumpTo`` and ``JumpToGoodPoint`` results
+sent to a dynamo or a disengaged peer, as in cases 1 and 3). Every answer is
+still J's own: a blocked call commits nothing (J:446-448 is a read-only
+``Left`` path, and the exporter's timeout aborts the retrying transaction).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["TREE", "block_hash", "csj_governor_cases"]
+__all__ = ["COVERAGE", "TREE", "block_hash", "csj_governor_cases"]
+
+#: For every branch of J (lines at the pin), the cases that reach it; checked
+#: against a replay by test_the_scripts_reach_every_listed_j_branch.
+COVERAGE: dict[str, tuple[int, ...]] = {
+    "856 registerClient: CaughtUp": (1,),
+    "858-859 registerClient: PreSyncing": (0, 1),
+    "858-859 registerClient: Syncing": (0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16),
+    "877-879 engageClient: no dynamo": (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16),
+    "877-879 engageClient: no dynamo, beside disengaged peers": (1, 2),
+    "880-882 engageClient: a dynamo without jump info": (
+        0,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        14,
+        15,
+        16,
+    ),
+    "880-882 engageClient: a dynamo with jump info": (0, 16),
+    "431 nextInstruction: Disengaged DisengagedDone": (1, 2, 3, 4, 5),
+    "432-434 nextInstruction: Disengaged Disengaging": (4,),
+    "435-438 nextInstruction: Dynamo DynamoStarting": (0, 4, 14),
+    "439-440 nextInstruction: Dynamo DynamoStarted": (0, 2, 3, 4, 8, 9),
+    "441-444 nextInstruction: Objector Starting": (5, 7, 8, 9, 11),
+    "445 nextInstruction: Objector Started": (5,),
+    "447-448 nextInstruction: no jump, blocks: Happy FreshJumper": (0, 2, 10),
+    "447-448 nextInstruction: no jump, blocks: Happy StartedJumper": (0,),
+    "447-448 nextInstruction: no jump, blocks: LookingForIntersection": (5,),
+    "447-448 nextInstruction: no jump, blocks: FoundIntersection": (7, 15),
+    "452-455 nextInstruction: a jump: Happy FreshJumper": (
+        0,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        14,
+        15,
+        16,
+    ),
+    "456-457 nextInstruction: a jump: Happy StartedJumper": (0, 5, 6, 16),
+    "456-457 nextInstruction: a jump: LookingForIntersection": (5, 6, 7, 8, 9, 11, 14, 15, 16),
+    "481-484 onRollForward: an objector at its bad point": (5, 7),
+    "485 onRollForward: an objector, another point": (5,),
+    "486 onRollForward: Disengaged": (1,),
+    "487 onRollForward: a jumper: Happy StartedJumper": (0,),
+    "487 onRollForward: a jumper: LookingForIntersection": (15,),
+    "487 onRollForward: a jumper: FoundIntersection": (7, 15),
+    "488-492, 496-511 onRollForward: a dynamo past the jump boundary": (
+        0,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+    ),
+    "488-492, 496-511 onRollForward: a dynamo past the jump boundary, from Origin": (
+        0,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+    ),
+    "488-492, 496-511 onRollForward: a dynamo past the jump boundary, jump size 0": (12,),
+    "488-492, 496-511 onRollForward: a dynamo past the jump boundary, DynamoStarting": (3,),
+    "493 onRollForward: a dynamo within the jump boundary": (0, 12, 13),
+    "493 onRollForward: a dynamo within the jump boundary, from Origin": (13,),
+    "530-532 onRollBackward: an objector, before its bad point": (7, 11),
+    "533 onRollBackward: an objector, not before its bad point": (5,),
+    "534 onRollBackward: Disengaged": (1,),
+    "535 onRollBackward: a jumper: Happy StartedJumper": (0,),
+    "535 onRollBackward: a jumper: LookingForIntersection": (15,),
+    "535 onRollBackward: a jumper: FoundIntersection": (15,),
+    "537-539 onRollBackward: a dynamo, before its last jump": (0,),
+    "540 onRollBackward: a dynamo, not before its last jump": (5, 12),
+    "555-557 onAwaitReply: a dynamo": (2, 3, 4, 8, 10, 14),
+    "558-560 onAwaitReply: an objector": (8, 11),
+    "561-564 onAwaitReply: a jumper: Happy FreshJumper": (2,),
+    "561-564 onAwaitReply: a jumper: LookingForIntersection": (9,),
+    "561-564 onAwaitReply: a jumper: FoundIntersection": (15,),
+    "565-566 onAwaitReply: Disengaged DisengagedDone": (1,),
+    "565-566 onAwaitReply: Disengaged Disengaging": (4,),
+    "587-588 processJumpResult: a dynamo, accepted JumpToGoodPoint": (3,),
+    "589-591 processJumpResult: a dynamo, rejected JumpToGoodPoint": (4,),
+    "594 processJumpResult: a dynamo, accepted JumpTo": (3,),
+    "595 processJumpResult: a dynamo, rejected JumpTo": (3,),
+    "596 processJumpResult: Disengaged": (1,),
+    "599-600 processJumpResult: an objector, accepted JumpToGoodPoint": (5,),
+    "601-605 processJumpResult: an objector, rejected JumpToGoodPoint": (11,),
+    "608 processJumpResult: an objector, accepted JumpTo": (5,),
+    "609 processJumpResult: an objector, rejected JumpTo": (5,),
+    "621-625 processJumpResult: accepted JumpTo: LookingForIntersection": (
+        5,
+        6,
+        7,
+        8,
+        9,
+        11,
+        14,
+        15,
+        16,
+    ),
+    "626-631 processJumpResult: accepted JumpTo: Happy StartedJumper": (0, 3, 4, 5, 6, 16),
+    "632-633 processJumpResult: accepted JumpTo: Happy FreshJumper": (10,),
+    "649-650 processJumpResult: rejected JumpTo: LookingForIntersection": (
+        5,
+        6,
+        7,
+        8,
+        9,
+        11,
+        14,
+        15,
+        16,
+    ),
+    "651-652 processJumpResult: rejected JumpTo: Happy StartedJumper with a good jump": (5, 6, 16),
+    "651-652, 672-678 processJumpResult: rejected JumpTo: Happy StartedJumper with none": (
+        6,
+        7,
+        8,
+        9,
+        11,
+        14,
+        15,
+        16,
+    ),
+    "653-654 processJumpResult: rejected JumpTo: Happy FreshJumper": (10,),
+    "659 processJumpResult: a jumper, accepted JumpToGoodPoint": (3,),
+    "660 processJumpResult: a jumper, rejected JumpToGoodPoint": (3,),
+    "692-694 lookForIntersection: the good point not in the bad fragment": (6,),
+    "696-702 lookForIntersection: one block left": (5, 6, 7, 8, 9, 11, 14, 15, 16),
+    "703-710 lookForIntersection: more than one block left": (5, 6, 7, 8, 9, 11, 14, 15, 16),
+    "719-722 maybeElectNewObjector: no objector": (5, 6, 7, 8, 9, 11, 14, 15, 16),
+    "724-728 maybeElectNewObjector: the objector kept": (6, 7, 9, 11, 14, 15),
+    "724-728 maybeElectNewObjector: the objector kept, a tie at the same slot": (7, 14),
+    "729-735 maybeElectNewObjector: the objector replaced": (7, 8),
+    "744 updateJumpInfo: Disengaged": (1,),
+    "745 updateJumpInfo: engaged": (0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16),
+    "897 unregisterClient: Disengaged": (1,),
+    "898 unregisterClient: a jumper": (9,),
+    "899 unregisterClient: an objector": (6, 9, 15),
+    "900 unregisterClient: a dynamo": (9,),
+    "921-923 rotateDynamo: an unknown peer": (1,),
+    "936-938 rotateDynamo: the only engaged peer": (1,),
+    "939-943 rotateDynamo: a new dynamo": (14,),
+    "944-946 rotateDynamo: not the dynamo": (1,),
+    "968-970 backfillDynamo: a Started objector": (8, 9),
+    "971-972 backfillDynamo: the first engaged peer": (0, 2, 3, 4, 10, 14),
+    "974 backfillDynamo: no engaged peer left": (2,),
+    "998-1002 promoteToDynamo: an Objector Started": (8, 9),
+    "1005-1011 promoteToDynamo: with jump info (DynamoStarting)": (0, 3, 4, 14),
+    "1005-1011 promoteToDynamo: without jump info (DynamoStarted)": (2, 4, 10, 14),
+    "1018 promoteToDynamo: disengaged peers left alone": (2, 4, 8, 9, 14),
+    "1061 electNewObjector: a tie, the earlier peer in the handle sequence": (11,),
+    "1063 electNewObjector: no FoundIntersection jumper": (5, 11, 15),
+    "1064-1066 electNewObjector: the oldest bad point": (6, 7, 8, 9, 11),
+}
 
 
 def block_hash(path: list[int]) -> str:
@@ -206,7 +305,7 @@ def _point(name: str | None) -> Any:
     return [slot, block_hash(path)]
 
 
-# --- operations (the client's calls) -----------------------------------------
+# --- operations (one J call each) --------------------------------------------
 
 
 def reg(peer: str, gsm: str = "Syncing") -> dict[str, Any]:
@@ -374,8 +473,10 @@ def _scripts() -> list[tuple[int, list[dict[str, Any]]]]:
                 rej("p2", T(6)),
             ],
         ),
-        # 4: a DynamoStarting rejects its good point: it is disengaging
-        # (Restart, then RunNormally) and p3 (no jump info) is the dynamo.
+        # 4: p2, promoted to DynamoStarting when p1 idles, takes its good point
+        # (nxt: JumpToGoodPoint, now DynamoStarted) and rejects it (J:589-591):
+        # it is disengaging (Restart, then RunNormally) and p3 (no jump info)
+        # is the dynamo.
         (
             4,
             [
@@ -762,6 +863,38 @@ def _scripts() -> list[tuple[int, list[dict[str, Any]]]]:
                 nxt("p3"),
                 idle("p3"),
                 unreg("p2"),
+            ],
+        ),
+        # 16: jump infos headed at genesis in the Maybe slots. The dynamo's
+        # candidate is empty and anchored at genesis: p3 registers with that
+        # as its next jump (beside p2 with none), the dynamo's jump sends it
+        # to both (SentJumpInstruction to genesis), and p2 accepts it (Happy
+        # StartedJumper (Just it); its jump info is it too). p2 then rejects
+        # the next jump with that genesis-headed good jump and bisects; p3,
+        # with no accepted jump, rejects and gets mkGoodJumpInfo's empty
+        # genesis-anchored fragment as its good jump (J:672-678; that value
+        # only ever lands in non-Maybe slots).
+        (
+            4,
+            [
+                reg("p1"),
+                reg("p2"),
+                cand("p1", _frag([])),
+                reg("p3"),
+                fwd("p1", "t3"),
+                nxt("p2"),
+                acc("p2", _frag([])),
+                cand("p1", T(4)),
+                fwd("p1", "t5"),
+                nxt("p2"),
+                rej("p2", T(4)),
+                nxt("p2"),
+                acc("p2", T(2)),
+                nxt("p2"),
+                rej("p2", T(3)),
+                nxt("p3"),
+                rej("p3", T(4)),
+                nxt("p3"),
             ],
         ),
     ]

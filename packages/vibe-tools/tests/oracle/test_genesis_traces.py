@@ -528,7 +528,7 @@ def test_csj_governor_cases_are_what_the_exporter_accepts() -> None:
     by replaying them (tests/conformance/network/test_csj_governor_vectors.py).
     """
     cases = csj_governor_cases()
-    assert [c["id"] for c in cases] == list(range(16))
+    assert [c["id"] for c in cases] == list(range(17))
     for case in cases:
         cid = case["id"]
         assert set(case) == {"id", "jump_size", "blocks", "ops"}
