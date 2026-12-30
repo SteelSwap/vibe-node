@@ -1096,7 +1096,7 @@ and index parsers, and `VIBE_MITHRIL_SNAPSHOT_PATH`) is deleted.
 | Chain tip when the VolatileDB has no chain | the ImmutableDB tip anchor (`getTipAnchor`, API.hs:612-615; ChainSel.hs:161-169) | `initial_chain_selection` of the ported ChainDB (since M7.6.9d) |
 | Copy blocks deeper than k | `copyToImmutableDB` → `appendBlock` (Impl.hs:498-623) | `chain_db/background.py` `copy_to_immutable_db`, a linked thread (since M7.6.9d) |
 | Look a block up | `getBlockComponent` by `RealPoint` (ChainDB/Impl/Query.hs) | `ChainDB.get_block_component` by point (since M7.6.9d) |
-| Ledger state | LedgerDB `initialize`: the newest usable snapshot in `ledger/`, then a replay of the ImmutableDB blocks (LedgerDB/API.hs:532-658) | `ledger_db/api.py` `initialize` (since M7.6.9d; the nonces are in its ledger states) |
+| Ledger state | LedgerDB `initialize`: the newest usable snapshot in `ledger/`, then a replay of the ImmutableDB blocks (LedgerDB/API.hs:532-658) | `ledger_db/api.py` `initialize` (since M7.6.9d; the nonces are in its ledger states: the loaded snapshot's `HeaderState` is the replay's start, M7.3.14b, `tests/node/test_boot_snapshot_header_state.py`) |
 
 A Mithril download carries the Haskell node's `ledger/` snapshots, which the LedgerDB
 `initialize` restores from (since M7.6.9d; before, the node ran legacy nonce, stake,

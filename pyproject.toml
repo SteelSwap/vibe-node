@@ -53,7 +53,9 @@ cbor2 = { index = "cbor2-fork" }
 # lists the legacy importers.
 pycardano = { git = "https://github.com/theeldermillenial/pycardano", rev = "4781d47a6c958c57aef0f6f2d0580bbd9a5e40bc" }
 # uplc fork: the vendor/uplc submodule, pinned at the fork's master at the
-# theeldermillenial/uplc#24 merge (pyblst pinned to the theeldermillenial/pyblst
+# theeldermillenial/uplc#26 merge (the faster CEK machine: same steps, budgets,
+# results and errors as plutus 1.71's, module 5.12), after the #25 merge (builtin
+# names print as plutus 1.71.0.0's lowerInitialChar (show fun), module 5.1), the #24 merge (pyblst pinned to the theeldermillenial/pyblst
 # fork, built from source with Rust against blst 0.3.15, the blst cardano-node
 # 11.2.4 links), after the #23 merge (the cbor2 6.3.0.post1 index bump), the #22
 # merge (the PlutusLedgerApi.V3 types, module 5.9b), the #20 merge (the CEK
@@ -137,11 +139,11 @@ exclude = ["vendor/", ".venv/", "build/", "dist/", "*.egg-info"]
 # Devnet container scripts run on Debian's python3 (3.13), not the project's 3.14.
 # The memory sampler, the tip monitor and what they import run on the Docker host's own
 # python3 or the toolbox image's (3.10 or later; m7.0.13, m7.0.7), and so do the
-# kill-cycle helper (m7.2.6) and the scenario runner (m7.0.12). The adversarial-peer harness and the
+# kill-cycle helper (m7.2.6), the scenario runner (m7.0.12) and the crafted-header injector (m7.3.8). The adversarial-peer harness and the
 # battery runner (tomllib) run on the devnet host's own python3 (3.11 or later; m7.7.2), and the oracle capture scripts in
 # infra/ledger-oracle/scripts run inside the oracle and devnet images (3.11 or later).
 # tests/conformance/test_script_target_versions.py parses each file at its pinned grammar.
-per-file-target-version = { "infra/ledger-oracle/scripts/*.py" = "py311", "tests/conformance/network_oracle/mux_peer.py" = "py311", "tests/conformance/network_oracle/capture_mux_teardown.py" = "py311", "tests/conformance/network_oracle/pcap_sdus.py" = "py311", "infra/devnet/scripts/*.py" = "py313", "packages/vibe-tools/src/vibe/tools/oracle/memsampler.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon_cbor.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon_follow.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/toolbox.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/types.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/__init__.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/killcycle.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/battery.py" = "py311", "packages/vibe-tools/src/vibe/tools/oracle/chaos.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/scenarios.py" = "py310" }
+per-file-target-version = { "infra/ledger-oracle/scripts/*.py" = "py311", "tests/conformance/network_oracle/mux_peer.py" = "py311", "tests/conformance/network_oracle/capture_mux_teardown.py" = "py311", "tests/conformance/network_oracle/pcap_sdus.py" = "py311", "infra/devnet/scripts/*.py" = "py313", "packages/vibe-tools/src/vibe/tools/oracle/memsampler.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon_cbor.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/tipmon_follow.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/toolbox.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/types.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/__init__.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/killcycle.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/injector.py" = "py310", "packages/vibe-tools/src/vibe/tools/devnet/battery.py" = "py311", "packages/vibe-tools/src/vibe/tools/oracle/chaos.py" = "py310", "packages/vibe-tools/src/vibe/tools/oracle/scenarios.py" = "py310" }
 
 [tool.ruff.lint]
 select = ["D", "E", "F", "I", "UP", "W"]

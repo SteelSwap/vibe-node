@@ -1,0 +1,6 @@
+{
+  "what": "the crafted-header injector's cases (M7.3.8, M7.3.9b(b)): the first blocks of the db-synthesizer chain in ../block/devnet-resign-chain (Haskell's bytes, fixture_meta_sha256 in cases.json is that chain's chain.meta.json), then each case's crafted blocks, mutated and re-signed by vibe-node with the chain's throwaway pool keys; each case's expect is vibe's expectation of Haskell's verdict, which the devnet run observes (infra/devnet/results/m7.3.8-injector/)",
+  "generator": "python -m vibe.tools.conformance.injector_cases",
+  "image_id": "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1",
+  "covers": ["cases.json"]
+}
