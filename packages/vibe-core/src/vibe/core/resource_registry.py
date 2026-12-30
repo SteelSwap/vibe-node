@@ -195,8 +195,8 @@ import sys
 import threading
 import time
 import traceback
-from collections.abc import Callable, Coroutine
-from contextlib import AbstractContextManager
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import AbstractContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Any, NoReturn, Protocol
@@ -206,6 +206,7 @@ __haskell_api__ = "Control.ResourceRegistry"
 __all__ = [
     "THREAD_CANCEL_GRACE_S",
     "AsyncCancelled",
+    "AsyncThrowTarget",
     "Context",
     "ExceptionInLinkedThread",
     "ExitCaseException",
@@ -229,6 +230,7 @@ __all__ = [
     "with_async",
     "with_registry",
     "with_watcher",
+    "with_watcher_async",
 ]
 
 THREAD_CANCEL_GRACE_S = 1.0
@@ -2451,3 +2453,98 @@ def with_watcher[A, FP, R](label: str, watcher: Watcher[A, FP], inner: Callable[
         return inner()
 
     return _with_async(label, lambda: _run_watcher(watcher), run_inner)
+
+
+# ---------------------------------------------------------------------------
+# throwTo and withWatcher for a coroutine (vibe-only)
+# ---------------------------------------------------------------------------
+
+
+class AsyncThrowTarget:
+    """``throwTo`` the asyncio task that made it, from any thread (vibe-only).
+
+    Haskell has only threads: ``throwTo tid e`` raises ``e`` in ``tid`` at
+    once, wherever it is blocked. A coroutine cannot take an exception at an
+    arbitrary bytecode (see :func:`asyncio_run`), so here the exception is
+    recorded and the task is cancelled; the code that made the target turns
+    the task's ``CancelledError`` into the recorded exception with
+    :meth:`reraise`. Every wait of such a task must therefore be an
+    ``await`` (cancellable), not a blocking call on the loop's thread.
+
+    :meth:`throw_to` may be called from any thread: on the target's loop it
+    cancels at once, from another thread through ``call_soon_threadsafe``. A
+    throw after :meth:`close`, or once the loop has closed, is dropped, as a
+    ``throwTo`` to a thread that has finished does nothing. Only the first
+    throw is kept: the task is already unwinding when a second arrives.
+
+    Make it inside the task (it reads the running loop and the current task).
+    """
+
+    __slots__ = ("_loop", "_open", "_task", "_thrown")
+
+    def __init__(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        task = asyncio.current_task()
+        if task is None:  # pragma: no cover - always made inside a task
+            raise RuntimeError("AsyncThrowTarget must be made inside a task")
+        self._task = task
+        self._thrown: BaseException | None = None
+        self._open = True
+
+    def throw_to(self, exc: BaseException) -> None:
+        """Raise ``exc`` in the target task: record it and cancel the task. Any thread."""
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is self._loop:
+            self._deliver(exc)
+            return
+        try:
+            self._loop.call_soon_threadsafe(self._deliver, exc)
+        except RuntimeError:  # the loop has closed: the target is gone
+            pass
+
+    def _deliver(self, exc: BaseException) -> None:
+        """On the target's loop: record the first throw and cancel the task."""
+        if self._open and self._thrown is None:
+            self._thrown = exc
+            self._task.cancel()
+
+    @property
+    def thrown(self) -> BaseException | None:
+        """The exception thrown to the task, if one was."""
+        return self._thrown
+
+    def reraise(self) -> None:
+        """Raise the thrown exception, if any (call it where the task's ``CancelledError`` lands)."""
+        exc = self._thrown
+        if exc is not None:
+            raise exc from None
+
+    def close(self) -> None:
+        """Stop taking throws: the task has left the code that handles them. On the loop."""
+        self._open = False
+
+
+@asynccontextmanager
+async def with_watcher_async[A, FP](
+    label: str, watcher: Watcher[A, FP], target: AsyncThrowTarget
+) -> AsyncIterator[Thread[NoReturn]]:
+    """:func:`with_watcher` around a block of a coroutine (vibe-only).
+
+    The watcher runs in a thread of its own for the duration of the block, as
+    ``withWatcher`` runs it in a ``withAsync`` thread (STM.hs:204-221). The
+    ``link`` re-raises the watcher's exception as :class:`ExceptionInLinkedThread`
+    in the task that owns ``target`` (:meth:`AsyncThrowTarget.throw_to`): the
+    task is cancelled and its owner raises the exception with
+    :meth:`AsyncThrowTarget.reraise`. On exit the thread is cancelled and
+    waited for, as ``withAsync``'s ``uninterruptibleCancel``.
+    """
+    thread: _OSThread[NoReturn] = _OSThread(label, lambda: _run_watcher(watcher))
+    thread.start()
+    thread.add_link(lambda exc: target.throw_to(ExceptionInLinkedThread(label, exc)))
+    try:
+        yield thread
+    finally:
+        thread.cancel_thread()
