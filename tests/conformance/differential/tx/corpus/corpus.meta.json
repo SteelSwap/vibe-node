@@ -4,9 +4,10 @@
     "by_family": {
       "corpus": 500,
       "corpus_mutation": 1110,
-      "generated": 9495
+      "generated": 10305,
+      "setup": 1
     },
-    "cases": 11105,
+    "cases": 11916,
     "pv10": {
       "apply_tx_error_constructors": {
         "ConwayCertsFailure.CertFailure.DelegFailure.DelegAccountAlreadyRegistered": 30,
@@ -24,7 +25,7 @@
         "ConwayCertsFailure.CertFailure.PoolFailure.StakePoolNotRegisteredOnKeyPOOL": 20,
         "ConwayCertsFailure.CertFailure.PoolFailure.StakePoolRetirementWrongEpochPOOL": 30,
         "ConwayCertsFailure.CertFailure.PoolFailure.WrongNetworkPOOL": 30,
-        "ConwayGovFailure.DisallowedVoters": 35,
+        "ConwayGovFailure.DisallowedVoters": 49,
         "ConwayGovFailure.GovActionsDoNotExist": 30,
         "ConwayGovFailure.InvalidGuardrailsScriptHash": 7,
         "ConwayGovFailure.InvalidPrevGovActionId": 7,
@@ -40,17 +41,21 @@
         "ConwayTreasuryValueMismatch": 132,
         "ConwayTxRefScriptsSizeTooBig": 60,
         "ConwayUtxowFailure.ConflictingMetadataHash": 40,
-        "ConwayUtxowFailure.ExtraRedeemers": 110,
+        "ConwayUtxowFailure.ExtraRedeemers": 140,
         "ConwayUtxowFailure.ExtraneousScriptWitnessesUTXOW": 33,
+        "ConwayUtxowFailure.InvalidMetadata": 83,
         "ConwayUtxowFailure.InvalidWitnessesUTXOW": 630,
-        "ConwayUtxowFailure.MissingRedeemers": 20,
-        "ConwayUtxowFailure.MissingScriptWitnessesUTXOW": 83,
+        "ConwayUtxowFailure.MalformedReferenceScripts": 107,
+        "ConwayUtxowFailure.MissingRedeemers": 50,
+        "ConwayUtxowFailure.MissingRequiredDatums": 40,
+        "ConwayUtxowFailure.MissingScriptWitnessesUTXOW": 123,
         "ConwayUtxowFailure.MissingTxBodyMetadataHash": 70,
         "ConwayUtxowFailure.MissingTxMetadata": 40,
-        "ConwayUtxowFailure.MissingVKeyWitnessesUTXOW": 313,
+        "ConwayUtxowFailure.MissingVKeyWitnessesUTXOW": 513,
         "ConwayUtxowFailure.NotAllowedSupplementalDatums": 30,
         "ConwayUtxowFailure.PPViewHashesDontMatch": 153,
         "ConwayUtxowFailure.ScriptWitnessNotValidatingUTXOW": 89,
+        "ConwayUtxowFailure.UnspendableUTxONoDatumHash": 40,
         "ConwayUtxowFailure.UtxoFailure.BabbageNonDisjointRefInputs": 70,
         "ConwayUtxowFailure.UtxoFailure.BabbageOutputTooSmallUTxO": 110,
         "ConwayUtxowFailure.UtxoFailure.BadInputsUTxO": 180,
@@ -65,7 +70,7 @@
         "ConwayUtxowFailure.UtxoFailure.OutsideValidityIntervalUTxO": 250,
         "ConwayUtxowFailure.UtxoFailure.ScriptsNotPaidUTxO": 20,
         "ConwayUtxowFailure.UtxoFailure.TooManyCollateralInputs": 20,
-        "ConwayUtxowFailure.UtxoFailure.UtxosFailure.CollectErrors": 40,
+        "ConwayUtxowFailure.UtxoFailure.UtxosFailure.CollectErrors": 70,
         "ConwayUtxowFailure.UtxoFailure.UtxosFailure.ValidationTagMismatch": 71,
         "ConwayUtxowFailure.UtxoFailure.ValueNotConservedUTxO": 313,
         "ConwayUtxowFailure.UtxoFailure.WrongNetwork": 85,
@@ -98,6 +103,10 @@
           "ledger_reject": 150,
           "undecodable": 270
         },
+        "datums": {
+          "accepted": 70,
+          "ledger_reject": 80
+        },
         "fees": {
           "accepted": 200,
           "ledger_reject": 110,
@@ -105,7 +114,7 @@
         },
         "governance": {
           "accepted": 433,
-          "ledger_reject": 305,
+          "ledger_reject": 325,
           "undecodable": 42
         },
         "inputs": {
@@ -117,19 +126,22 @@
           "ledger_reject": 80
         },
         "metadata": {
-          "accepted": 220,
-          "ledger_reject": 120,
+          "accepted": 287,
+          "ledger_reject": 203,
           "undecodable": 90
         },
         "outputs": {
-          "accepted": 720,
-          "ledger_reject": 275,
+          "accepted": 783,
+          "ledger_reject": 382,
           "undecodable": 160
         },
         "ref_inputs": {
           "accepted": 240,
           "ledger_reject": 210,
           "undecodable": 40
+        },
+        "setup": {
+          "accepted": 1
         },
         "short_signature": {
           "accepted": 20,
@@ -147,13 +159,13 @@
           "undecodable": 20
         },
         "withdrawals": {
-          "accepted": 148,
-          "ledger_reject": 252,
+          "accepted": 218,
+          "ledger_reject": 302,
           "undecodable": 20
         },
         "witnesses": {
           "accepted": 110,
-          "ledger_reject": 430,
+          "ledger_reject": 630,
           "undecodable": 20
         }
       },
@@ -234,6 +246,9 @@
         },
         "coll_return": {
           "accepted": 30
+        },
+        "coll_return_ref_script_malformed": {
+          "ledger_reject": 20
         },
         "coll_script_address": {
           "ledger_reject": 20
@@ -453,6 +468,19 @@
         "md_ok": {
           "accepted": 150
         },
+        "md_plutus_edge": {
+          "accepted": 37,
+          "ledger_reject": 3
+        },
+        "md_plutus_malformed": {
+          "ledger_reject": 40
+        },
+        "md_plutus_ok": {
+          "accepted": 30
+        },
+        "md_plutus_pv11": {
+          "ledger_reject": 40
+        },
         "md_text_too_long": {
           "undecodable": 40
         },
@@ -615,6 +643,19 @@
         "out_ref_script": {
           "accepted": 40
         },
+        "out_ref_script_edge": {
+          "accepted": 33,
+          "ledger_reject": 7
+        },
+        "out_ref_script_malformed": {
+          "ledger_reject": 40
+        },
+        "out_ref_script_plutus": {
+          "accepted": 30
+        },
+        "out_ref_script_pv11": {
+          "ledger_reject": 40
+        },
         "out_valid": {
           "accepted": 300
         },
@@ -630,6 +671,12 @@
         "plutus_bad_integrity": {
           "ledger_reject": 30
         },
+        "plutus_datum_missing": {
+          "ledger_reject": 40
+        },
+        "plutus_datum_supplied": {
+          "accepted": 40
+        },
         "plutus_extra_redeemer": {
           "ledger_reject": 20
         },
@@ -638,6 +685,12 @@
         },
         "plutus_is_valid_false": {
           "ledger_reject": 30
+        },
+        "plutus_no_datum_v1v2": {
+          "ledger_reject": 40
+        },
+        "plutus_no_datum_v3": {
+          "accepted": 30
         },
         "plutus_no_integrity": {
           "ledger_reject": 20
@@ -682,6 +735,9 @@
         "pool_reg_new": {
           "accepted": 40
         },
+        "pool_reg_owner_unsigned": {
+          "ledger_reject": 40
+        },
         "pool_reg_wrong_network": {
           "ledger_reject": 30
         },
@@ -705,6 +761,9 @@
         },
         "prop_deposit_wrong": {
           "ledger_reject": 30
+        },
+        "prop_guard_script_missing": {
+          "ledger_reject": 20
         },
         "prop_hard_fork": {
           "accepted": 17,
@@ -779,6 +838,9 @@
         "reg_deposit_ok": {
           "accepted": 40
         },
+        "reg_deposit_unsigned": {
+          "ledger_reject": 40
+        },
         "reg_deposit_wrong": {
           "ledger_reject": 40
         },
@@ -802,6 +864,9 @@
         },
         "script_data_hash_33": {
           "undecodable": 30
+        },
+        "setup_v3": {
+          "accepted": 1
         },
         "sig_0": {
           "undecodable": 30
@@ -926,8 +991,14 @@
         "vote_cc_unelected": {
           "ledger_reject": 40
         },
+        "vote_cc_unsigned": {
+          "ledger_reject": 30
+        },
         "vote_drep": {
           "accepted": 100
+        },
+        "vote_drep_unsigned": {
+          "ledger_reject": 30
         },
         "vote_empty": {
           "undecodable": 20
@@ -938,12 +1009,18 @@
         "vote_many": {
           "accepted": 20
         },
+        "vote_many_one_unsigned": {
+          "ledger_reject": 30
+        },
         "vote_missing_action": {
           "ledger_reject": 30
         },
         "vote_spo": {
           "accepted": 28,
           "ledger_reject": 12
+        },
+        "vote_spo_unsigned": {
+          "ledger_reject": 30
         },
         "vote_unknown_voter": {
           "ledger_reject": 30
@@ -965,6 +1042,18 @@
         },
         "wd_partial": {
           "ledger_reject": 40
+        },
+        "wd_script_native": {
+          "accepted": 30
+        },
+        "wd_script_native_missing": {
+          "ledger_reject": 20
+        },
+        "wd_script_plutus": {
+          "accepted": 40
+        },
+        "wd_script_plutus_wire_index": {
+          "ledger_reject": 30
         },
         "wd_then_unreg": {
           "accepted": 20
@@ -1038,15 +1127,15 @@
         }
       },
       "by_mempool_stage": {
-        "None": 4230,
-        "applyTx": 3996,
+        "None": 4501,
+        "applyTx": 4536,
         "decode": 2759,
         "txMeasurePhase1": 60,
         "txMeasurePhase2": 60
       },
       "by_stage": {
-        "accepted": 4230,
-        "ledger_reject": 4116,
+        "accepted": 4501,
+        "ledger_reject": 4656,
         "undecodable": 2759
       },
       "decoder_errors": {
@@ -1058,8 +1147,10 @@
       "by_kind": {
         "cc_auth_and_vote": 30,
         "certs_many": 36,
+        "md_plutus_pv11": 40,
         "mut_redeemer_index_oob_list": 30,
         "mut_redeemer_index_oob_map": 30,
+        "out_ref_script_pv11": 40,
         "plutus_bad_integrity": 30,
         "plutus_no_integrity": 20,
         "pool_reg_dup_vrf": 40,
@@ -1074,7 +1165,7 @@
         "wit_integrity_without_scripts": 30,
         "wit_redeemer_no_script": 13
       },
-      "count": 486
+      "count": 566
     },
     "pv11": {
       "apply_tx_error_constructors": {
@@ -1095,7 +1186,7 @@
         "ConwayCertsFailure.CertFailure.PoolFailure.StakePoolRetirementWrongEpochPOOL": 30,
         "ConwayCertsFailure.CertFailure.PoolFailure.VRFKeyHashAlreadyRegistered": 40,
         "ConwayCertsFailure.CertFailure.PoolFailure.WrongNetworkPOOL": 30,
-        "ConwayGovFailure.DisallowedVoters": 35,
+        "ConwayGovFailure.DisallowedVoters": 49,
         "ConwayGovFailure.GovActionsDoNotExist": 30,
         "ConwayGovFailure.InvalidGuardrailsScriptHash": 7,
         "ConwayGovFailure.InvalidPrevGovActionId": 7,
@@ -1112,17 +1203,21 @@
         "ConwayTreasuryValueMismatch": 132,
         "ConwayTxRefScriptsSizeTooBig": 60,
         "ConwayUtxowFailure.ConflictingMetadataHash": 40,
-        "ConwayUtxowFailure.ExtraRedeemers": 110,
+        "ConwayUtxowFailure.ExtraRedeemers": 140,
         "ConwayUtxowFailure.ExtraneousScriptWitnessesUTXOW": 33,
+        "ConwayUtxowFailure.InvalidMetadata": 43,
         "ConwayUtxowFailure.InvalidWitnessesUTXOW": 630,
-        "ConwayUtxowFailure.MissingRedeemers": 20,
-        "ConwayUtxowFailure.MissingScriptWitnessesUTXOW": 83,
+        "ConwayUtxowFailure.MalformedReferenceScripts": 67,
+        "ConwayUtxowFailure.MissingRedeemers": 50,
+        "ConwayUtxowFailure.MissingRequiredDatums": 40,
+        "ConwayUtxowFailure.MissingScriptWitnessesUTXOW": 123,
         "ConwayUtxowFailure.MissingTxBodyMetadataHash": 70,
         "ConwayUtxowFailure.MissingTxMetadata": 40,
-        "ConwayUtxowFailure.MissingVKeyWitnessesUTXOW": 313,
+        "ConwayUtxowFailure.MissingVKeyWitnessesUTXOW": 513,
         "ConwayUtxowFailure.NotAllowedSupplementalDatums": 30,
         "ConwayUtxowFailure.ScriptIntegrityHashMismatch": 153,
         "ConwayUtxowFailure.ScriptWitnessNotValidatingUTXOW": 89,
+        "ConwayUtxowFailure.UnspendableUTxONoDatumHash": 40,
         "ConwayUtxowFailure.UtxoFailure.BabbageOutputTooSmallUTxO": 110,
         "ConwayUtxowFailure.UtxoFailure.BadInputsUTxO": 180,
         "ConwayUtxowFailure.UtxoFailure.CollateralContainsNonADA": 30,
@@ -1136,7 +1231,7 @@
         "ConwayUtxowFailure.UtxoFailure.OutsideValidityIntervalUTxO": 250,
         "ConwayUtxowFailure.UtxoFailure.ScriptsNotPaidUTxO": 20,
         "ConwayUtxowFailure.UtxoFailure.TooManyCollateralInputs": 20,
-        "ConwayUtxowFailure.UtxoFailure.UtxosFailure.CollectErrors": 40,
+        "ConwayUtxowFailure.UtxoFailure.UtxosFailure.CollectErrors": 70,
         "ConwayUtxowFailure.UtxoFailure.UtxosFailure.ValidationTagMismatch": 71,
         "ConwayUtxowFailure.UtxoFailure.ValueNotConservedUTxO": 313,
         "ConwayUtxowFailure.UtxoFailure.WrongNetwork": 85,
@@ -1169,6 +1264,10 @@
           "ledger_reject": 150,
           "undecodable": 270
         },
+        "datums": {
+          "accepted": 70,
+          "ledger_reject": 80
+        },
         "fees": {
           "accepted": 200,
           "ledger_reject": 110,
@@ -1176,7 +1275,7 @@
         },
         "governance": {
           "accepted": 447,
-          "ledger_reject": 291,
+          "ledger_reject": 311,
           "undecodable": 42
         },
         "inputs": {
@@ -1188,19 +1287,22 @@
           "ledger_reject": 80
         },
         "metadata": {
-          "accepted": 220,
-          "ledger_reject": 120,
+          "accepted": 327,
+          "ledger_reject": 163,
           "undecodable": 90
         },
         "outputs": {
-          "accepted": 720,
-          "ledger_reject": 275,
+          "accepted": 823,
+          "ledger_reject": 342,
           "undecodable": 160
         },
         "ref_inputs": {
           "accepted": 310,
           "ledger_reject": 140,
           "undecodable": 40
+        },
+        "setup": {
+          "accepted": 1
         },
         "short_signature": {
           "accepted": 20,
@@ -1218,13 +1320,13 @@
           "undecodable": 20
         },
         "withdrawals": {
-          "accepted": 148,
-          "ledger_reject": 252,
+          "accepted": 218,
+          "ledger_reject": 302,
           "undecodable": 20
         },
         "witnesses": {
           "accepted": 110,
-          "ledger_reject": 430,
+          "ledger_reject": 630,
           "undecodable": 20
         }
       },
@@ -1307,6 +1409,9 @@
         "coll_return": {
           "accepted": 30
         },
+        "coll_return_ref_script_malformed": {
+          "ledger_reject": 20
+        },
         "coll_script_address": {
           "ledger_reject": 20
         },
@@ -1525,6 +1630,19 @@
         "md_ok": {
           "accepted": 150
         },
+        "md_plutus_edge": {
+          "accepted": 37,
+          "ledger_reject": 3
+        },
+        "md_plutus_malformed": {
+          "ledger_reject": 40
+        },
+        "md_plutus_ok": {
+          "accepted": 30
+        },
+        "md_plutus_pv11": {
+          "accepted": 40
+        },
         "md_text_too_long": {
           "undecodable": 40
         },
@@ -1687,6 +1805,19 @@
         "out_ref_script": {
           "accepted": 40
         },
+        "out_ref_script_edge": {
+          "accepted": 33,
+          "ledger_reject": 7
+        },
+        "out_ref_script_malformed": {
+          "ledger_reject": 40
+        },
+        "out_ref_script_plutus": {
+          "accepted": 30
+        },
+        "out_ref_script_pv11": {
+          "accepted": 40
+        },
         "out_valid": {
           "accepted": 300
         },
@@ -1702,6 +1833,12 @@
         "plutus_bad_integrity": {
           "ledger_reject": 30
         },
+        "plutus_datum_missing": {
+          "ledger_reject": 40
+        },
+        "plutus_datum_supplied": {
+          "accepted": 40
+        },
         "plutus_extra_redeemer": {
           "ledger_reject": 20
         },
@@ -1710,6 +1847,12 @@
         },
         "plutus_is_valid_false": {
           "ledger_reject": 30
+        },
+        "plutus_no_datum_v1v2": {
+          "ledger_reject": 40
+        },
+        "plutus_no_datum_v3": {
+          "accepted": 30
         },
         "plutus_no_integrity": {
           "ledger_reject": 20
@@ -1754,6 +1897,9 @@
         "pool_reg_new": {
           "accepted": 40
         },
+        "pool_reg_owner_unsigned": {
+          "ledger_reject": 40
+        },
         "pool_reg_wrong_network": {
           "ledger_reject": 30
         },
@@ -1777,6 +1923,9 @@
         },
         "prop_deposit_wrong": {
           "ledger_reject": 30
+        },
+        "prop_guard_script_missing": {
+          "ledger_reject": 20
         },
         "prop_hard_fork": {
           "accepted": 6,
@@ -1849,6 +1998,9 @@
         "reg_deposit_ok": {
           "accepted": 40
         },
+        "reg_deposit_unsigned": {
+          "ledger_reject": 40
+        },
         "reg_deposit_wrong": {
           "ledger_reject": 40
         },
@@ -1872,6 +2024,9 @@
         },
         "script_data_hash_33": {
           "undecodable": 30
+        },
+        "setup_v3": {
+          "accepted": 1
         },
         "sig_0": {
           "undecodable": 30
@@ -1996,8 +2151,14 @@
         "vote_cc_unelected": {
           "ledger_reject": 40
         },
+        "vote_cc_unsigned": {
+          "ledger_reject": 30
+        },
         "vote_drep": {
           "accepted": 100
+        },
+        "vote_drep_unsigned": {
+          "ledger_reject": 30
         },
         "vote_empty": {
           "undecodable": 20
@@ -2008,12 +2169,18 @@
         "vote_many": {
           "accepted": 20
         },
+        "vote_many_one_unsigned": {
+          "ledger_reject": 30
+        },
         "vote_missing_action": {
           "ledger_reject": 30
         },
         "vote_spo": {
           "accepted": 28,
           "ledger_reject": 12
+        },
+        "vote_spo_unsigned": {
+          "ledger_reject": 30
         },
         "vote_unknown_voter": {
           "ledger_reject": 30
@@ -2035,6 +2202,18 @@
         },
         "wd_partial": {
           "ledger_reject": 40
+        },
+        "wd_script_native": {
+          "accepted": 30
+        },
+        "wd_script_native_missing": {
+          "ledger_reject": 20
+        },
+        "wd_script_plutus": {
+          "accepted": 40
+        },
+        "wd_script_plutus_wire_index": {
+          "ledger_reject": 30
         },
         "wd_then_unreg": {
           "accepted": 20
@@ -2108,15 +2287,15 @@
         }
       },
       "by_mempool_stage": {
-        "None": 4274,
-        "applyTx": 3952,
+        "None": 4625,
+        "applyTx": 4412,
         "decode": 2759,
         "txMeasurePhase1": 60,
         "txMeasurePhase2": 60
       },
       "by_stage": {
-        "accepted": 4274,
-        "ledger_reject": 4072,
+        "accepted": 4625,
+        "ledger_reject": 4532,
         "undecodable": 2759
       },
       "decoder_errors": {
@@ -2127,24 +2306,24 @@
   },
   "files": {
     "cases.jsonl.gz": {
-      "bytes": 2708698,
-      "sha256": "ddbbfe37a6e98437fd959a0ca5e29bd745ae63d4878a2e330663d007e3eb6105"
+      "bytes": 2953833,
+      "sha256": "03238313603ed4c92a6bf5df9c0bdf72fe8dfb3c44a4197766a81b84147fdd6b"
     },
     "pv10/pre.nes.cbor.gz": {
       "bytes": 9417,
       "sha256": "c73d68d450708e5f5f3b2caa5cede2103de71aa171365b1b4b2d42fca5ced17c"
     },
     "pv10/verdicts.jsonl.gz": {
-      "bytes": 519606,
-      "sha256": "bbf1e118dce58226dedeb7f7bbb0505385add870c6fa89e530f6f42b4ab45ab1"
+      "bytes": 563714,
+      "sha256": "0f8e645d59633347a6766966be2c1a7b763027afe03312df19d6104c8cc26942"
     },
     "pv11/pre.nes.cbor.gz": {
       "bytes": 9437,
       "sha256": "77b505f59b5bad3d8178bd400be968b4f71b771766ae8414e9ca3e6d1ffb247e"
     },
     "pv11/verdicts.jsonl.gz": {
-      "bytes": 523252,
-      "sha256": "192d84be6236156f9c2c72f8d1c3f2c637bca5c7fdbfbeb409eac15896517b28"
+      "bytes": 567013,
+      "sha256": "22bbbb2074000f1748c355ff6b6006a824fb41ff2441fbcb1aa941fca6b9638a"
     }
   },
   "generator": {
@@ -2248,6 +2427,10 @@
       "coll_return": {
         "cls": "collateral",
         "count": 30
+      },
+      "coll_return_ref_script_malformed": {
+        "cls": "outputs",
+        "count": 20
       },
       "coll_script_address": {
         "cls": "collateral",
@@ -2469,6 +2652,22 @@
         "cls": "metadata",
         "count": 150
       },
+      "md_plutus_edge": {
+        "cls": "metadata",
+        "count": 40
+      },
+      "md_plutus_malformed": {
+        "cls": "metadata",
+        "count": 40
+      },
+      "md_plutus_ok": {
+        "cls": "metadata",
+        "count": 30
+      },
+      "md_plutus_pv11": {
+        "cls": "metadata",
+        "count": 40
+      },
       "md_text_too_long": {
         "cls": "metadata",
         "count": 40
@@ -2537,6 +2736,22 @@
         "cls": "outputs",
         "count": 40
       },
+      "out_ref_script_edge": {
+        "cls": "outputs",
+        "count": 40
+      },
+      "out_ref_script_malformed": {
+        "cls": "outputs",
+        "count": 40
+      },
+      "out_ref_script_plutus": {
+        "cls": "outputs",
+        "count": 30
+      },
+      "out_ref_script_pv11": {
+        "cls": "outputs",
+        "count": 40
+      },
       "out_valid": {
         "cls": "outputs",
         "count": 300
@@ -2557,6 +2772,14 @@
         "cls": "collateral",
         "count": 30
       },
+      "plutus_datum_missing": {
+        "cls": "datums",
+        "count": 40
+      },
+      "plutus_datum_supplied": {
+        "cls": "datums",
+        "count": 40
+      },
       "plutus_extra_redeemer": {
         "cls": "collateral",
         "count": 20
@@ -2567,6 +2790,14 @@
       },
       "plutus_is_valid_false": {
         "cls": "collateral",
+        "count": 30
+      },
+      "plutus_no_datum_v1v2": {
+        "cls": "datums",
+        "count": 40
+      },
+      "plutus_no_datum_v3": {
+        "cls": "datums",
         "count": 30
       },
       "plutus_no_integrity": {
@@ -2625,6 +2856,10 @@
         "cls": "certificates",
         "count": 40
       },
+      "pool_reg_owner_unsigned": {
+        "cls": "witnesses",
+        "count": 40
+      },
       "pool_reg_wrong_network": {
         "cls": "certificates",
         "count": 30
@@ -2656,6 +2891,10 @@
       "prop_deposit_wrong": {
         "cls": "governance",
         "count": 30
+      },
+      "prop_guard_script_missing": {
+        "cls": "governance",
+        "count": 20
       },
       "prop_hard_fork": {
         "cls": "governance",
@@ -2743,6 +2982,10 @@
       },
       "reg_deposit_ok": {
         "cls": "certificates",
+        "count": 40
+      },
+      "reg_deposit_unsigned": {
+        "cls": "witnesses",
         "count": 40
       },
       "reg_deposit_wrong": {
@@ -2937,9 +3180,17 @@
         "cls": "governance",
         "count": 40
       },
+      "vote_cc_unsigned": {
+        "cls": "witnesses",
+        "count": 30
+      },
       "vote_drep": {
         "cls": "governance",
         "count": 100
+      },
+      "vote_drep_unsigned": {
+        "cls": "witnesses",
+        "count": 30
       },
       "vote_empty": {
         "cls": "governance",
@@ -2953,6 +3204,10 @@
         "cls": "governance",
         "count": 20
       },
+      "vote_many_one_unsigned": {
+        "cls": "witnesses",
+        "count": 30
+      },
       "vote_missing_action": {
         "cls": "governance",
         "count": 30
@@ -2960,6 +3215,10 @@
       "vote_spo": {
         "cls": "governance",
         "count": 40
+      },
+      "vote_spo_unsigned": {
+        "cls": "witnesses",
+        "count": 30
       },
       "vote_unknown_voter": {
         "cls": "governance",
@@ -2988,6 +3247,22 @@
       "wd_partial": {
         "cls": "withdrawals",
         "count": 40
+      },
+      "wd_script_native": {
+        "cls": "withdrawals",
+        "count": 30
+      },
+      "wd_script_native_missing": {
+        "cls": "withdrawals",
+        "count": 20
+      },
+      "wd_script_plutus": {
+        "cls": "withdrawals",
+        "count": 40
+      },
+      "wd_script_plutus_wire_index": {
+        "cls": "withdrawals",
+        "count": 30
       },
       "wd_then_unreg": {
         "cls": "withdrawals",
@@ -3086,17 +3361,17 @@
     "mutation_per_kind": 30,
     "seed": 421,
     "sources_sha256": {
-      "packages/vibe-tools/src/vibe/tools/conformance/mutations.py": "c8ea8be0f029861f29199885afc5e76acd483c2976fd6b0fb23826ba3fedeac4",
-      "packages/vibe-tools/src/vibe/tools/conformance/tx_corpus.py": "5dc5b411fdda462500f10858f147917034fe589ab46f71b52b0374417c81a99d",
-      "packages/vibe-tools/src/vibe/tools/conformance/tx_corpus_gen.py": "752ba05fa391822f64ef28ac664170cda0823a06437e80ea486b0f6d9f4e4bba",
-      "packages/vibe-tools/src/vibe/tools/conformance/txdiff.py": "a0856ad5e4b038da17dc68afda3e97b1a424449208d20a3f00621d3fdd2fe990",
-      "packages/vibe-tools/src/vibe/tools/oracle/gov_vectors.py": "5553bbeb95de40e57bb736f8afdccf98f07fb9cd95027588bab2aeb369e85788"
+      "packages/vibe-tools/src/vibe/tools/conformance/mutations.py": "e327fc1e8b445c223298319d2261636f924d7aab9489db51b55ffb281692e7e9",
+      "packages/vibe-tools/src/vibe/tools/conformance/tx_corpus.py": "9b84edce8ef82402484f0e075691df6b6ef973d3af312156f1a4cefc9c393b14",
+      "packages/vibe-tools/src/vibe/tools/conformance/tx_corpus_gen.py": "19a12bb8e519685d9d3c5a2677fea8354c607fd2f47167ee148b47e052b00453",
+      "packages/vibe-tools/src/vibe/tools/conformance/txdiff.py": "11fd07214277f1ee759d57d823ed07ad1ac5a6e652f025949ea3539f0d96779a",
+      "packages/vibe-tools/src/vibe/tools/oracle/gov_vectors.py": "a4c939f01589321cd7bc11f2faa80ab9455d093502d29806a6f573650871728f"
     },
-    "version": 2
+    "version": 3
   },
   "module": "m7.4.21",
   "oracle": {
-    "image_id": "sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060",
+    "image_id": "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",
     "target": "cardano-node 11.2.4"
   },
   "shard": 250,

@@ -478,7 +478,9 @@ class VibeVerdict:
     predicate failure of a ``BlockTransitionError``, in order
     (:func:`vibe_failure_spines`); ``state`` the new state of an accepted block
     and ``diff`` the UTxO table diff the block wrote (``LedgerSinkState`` sinks);
-    ``exception`` the rejection's ``ExtValidationError`` itself, where the sink keeps it.
+    ``exception`` the rejection's ``ExtValidationError`` itself, where the sink keeps it;
+    ``stage`` the step that rejected in the oracle's names (``tickThenApply``), where
+    the sink knows it.
     """
 
     accepted: bool
@@ -488,6 +490,7 @@ class VibeVerdict:
     failures: tuple[tuple[str, ...], ...] = ()
     diff: Any = None
     exception: BaseException | None = None
+    stage: str | None = None
 
 
 _VIBE_NAMES: Mapping[str, str] = {
@@ -767,7 +770,8 @@ _HS_ATOM = re.compile(
     r"|(?<![0-9A-Za-z_.'])([0-9a-f]{56}|[0-9a-f]{64})(?![0-9A-Za-z_.'])"
     r"|(?<![0-9A-Za-z_.'\"])(-?\d+)(?![0-9A-Za-z_.'\"])"
     r"|\b(Conway(?:Spending|Minting|Certifying|Withdrawing|Voting|Proposing)"
-    r"|Testnet|Mainnet|ScriptHashObj|KeyHashObj)\b"
+    r"|Testnet|Mainnet|ScriptHashObj|KeyHashObj"
+    r"|Phase2Invalid|Phase2Valid|CommitteeVoter|DRepVoter|StakePoolVoter)\b"
 )
 _HS_PURPOSES = (
     "ConwaySpending",
@@ -786,6 +790,13 @@ _HS_NAMED_ORD = {
     "Mainnet": "\x001",
     "ScriptHashObj": "\x000",
     "KeyHashObj": "\x001",
+    # ``IsPhase2Valid`` (Alonzo/Tx.hs:159-161: Phase2Invalid | Phase2Valid) and ``Voter``
+    # (Conway/Governance/Procedures.hs:351-354: CommitteeVoter | DRepVoter | StakePoolVoter).
+    "Phase2Invalid": "\x000",
+    "Phase2Valid": "\x001",
+    "CommitteeVoter": "\x000",
+    "DRepVoter": "\x001",
+    "StakePoolVoter": "\x002",
 }
 _HS_ESCAPES = {
     "NUL": 0, "SOH": 1, "STX": 2, "ETX": 3, "EOT": 4, "ENQ": 5, "ACK": 6, "BEL": 7,
@@ -811,9 +822,11 @@ _HS_SIMPLE = {
 def _haskell_string(body: str) -> bytes:
     """The bytes of a ``Show``n Haskell string literal's body (``showLitChar``), Latin-1.
 
-    ``ByteString``'s ``Show`` is ``Char8``'s, so a byte string prints as a literal.
+    ``ByteString``'s ``Show`` is ``Char8``'s, so a byte string prints as a literal. A
+    literal with a character past U+00FF is a ``Text`` (``PlutusFailure``'s message
+    prints ``+\\8734`` for an unbounded interval): its UTF-8 bytes, as vibe's ``str``.
     """
-    out = bytearray()
+    out: list[int] = []
     i = 0
     while i < len(body):
         c = body[i]
@@ -845,6 +858,8 @@ def _haskell_string(body: str) -> bytes:
                     break
             else:
                 raise ValueError(f"unknown escape in Haskell string: {body[i : i + 6]!r}")
+    if any(c > 0xFF for c in out):
+        return "".join(map(chr, out)).encode("utf-8")
     return bytes(out)
 
 
@@ -853,9 +868,10 @@ def haskell_atoms(text: str) -> list[Any]:
 
     Hashes and byte strings (quoted hex, a quoted literal decoded to its bytes, a
     ``[0x..]`` byte array, a bare 28- or 32-byte hex hash) as lower-case hex;
-    integers (a ``Rational``'s ``n % d`` is two); redeemer purposes, ``Network``s and
-    a ``Credential``'s constructor (``ScriptHashObj``/``KeyHashObj``) by name. Other
-    constructor names, units and record field names carry no atom.
+    integers (a ``Rational``'s ``n % d`` is two); redeemer purposes, ``Network``s,
+    a ``Credential``'s constructor (``ScriptHashObj``/``KeyHashObj``), an
+    ``IsPhase2Valid`` (``Phase2Invalid``/``Phase2Valid``) and a ``Voter``'s constructor
+    by name. Other constructor names, units and record field names carry no atom.
     """
     out: list[Any] = []
     for m in _HS_ATOM.finditer(text):
@@ -919,6 +935,16 @@ def vibe_atoms(o: Any) -> list[Any]:
             for (tag, item), sh in o.redeemers
             for a in [_HS_PURPOSES[tag], *vibe_atoms(item), *vibe_atoms(sh)]
         ]
+    if name == "ValidationTagMismatch":
+        # ``ValidationTagMismatch IsPhase2Valid TagMismatchDescription`` (Alonzo and Conway
+        # Rules/Utxos.hs): the flag is a vibe ``bool``, Haskell's ``Show`` names it.
+        return ["Phase2Valid" if o.is_valid else "Phase2Invalid", *vibe_atoms(o.description)]
+    if name in ("CommitteeVoter", "DRepVoter", "StakePoolVoter"):
+        return [name, *(a for f in dataclasses.fields(o) for a in vibe_atoms(getattr(o, f.name)))]
+    if name == "PlutusFailure":
+        # ``PlutusFailure Text ByteString`` (Alonzo/Rules/Utxos.hs:260), both fields lazy:
+        # reading a message vibe holds (M7.8.10) raises its NotImplementedError.
+        return vibe_atoms(o.message) + vibe_atoms(o.reconstruction)
     if dataclasses.is_dataclass(o) and not isinstance(o, type):
         return [a for f in dataclasses.fields(o) for a in vibe_atoms(getattr(o, f.name))]
     if getattr(type(o), "__slots__", None) == () and not getattr(o, "__dict__", None):
@@ -1021,9 +1047,17 @@ def compare_verdicts(
             return f"error class differs: Haskell {h.err_path[:depth]}, vibe {v.err_path[:depth]}"
         return None
     want = through_leaf(h.err_path)
+    texts = haskell_failures(h.err_text or "")
+    if want and _is_wrapper(want[-1]) and texts and "BlockTransitionErrorInternal" in want:
+        # The oracle's ``showSpine`` stops before a bare nullary argument (``UtxoFailure
+        # InputSetEmptyUTxO``); the leaf is in the first failure's text.
+        at = want.index("BlockTransitionErrorInternal") + 1
+        first = haskell_spine(texts[0], bare=True)
+        if first[: len(want) - at] != want[at:]:
+            return f"Haskell's error path {want} is not its first failure's {first}"
+        want = through_leaf((*want[:at], *first))
     if tuple(v.err_path) != want:
         return f"error path differs: Haskell {want}, vibe {v.err_path}"
-    texts = haskell_failures(h.err_text or "")
     hs = tuple(through_leaf(haskell_spine(t, bare=True)) for t in texts)
     if hs or v.failures:
         if len(hs) != len(v.failures):
@@ -1869,6 +1903,11 @@ class LibraryExtLedgerSink:
             new, d = f(ComputeLedgerEvents.OmitLedgerEvents, blk, state.ext, values)
         except ExtValidationError as e:
             return VibeVerdict(
-                False, vibe_err_path(e), str(e), failures=vibe_failure_spines(e), exception=e
+                False,
+                vibe_err_path(e),
+                str(e),
+                failures=vibe_failure_spines(e),
+                exception=e,
+                stage="tickThenApply" if mode == "validate" else "tickThenReapply",
             )
         return VibeVerdict(True, state=LedgerSinkState(new, apply_diff(state.utxo, d)), diff=d)

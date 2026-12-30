@@ -351,8 +351,9 @@ def test_ref_script_size_boundary() -> None:
     consensus's ``txMeasure`` refuses it first (the gate corpus freezes ``ref_size_over_by_one``
     at ``txMeasurePhase2``, which is M7.8.9's); LEDGER's own check is what refuses it
     inside a block (LEDGERS under BBODY, whose default is ``conway_ledgers()`` since
-    m7.4.25), so the boundary is pinned here. Held off: a Haskell block vector over the
-    limit (the ``apply_block`` oracle op), the m7.4.25 apply_block differential's.
+    m7.4.25), so the boundary is pinned here. The block itself is M7.0.11g's
+    ``tx_refs_at_limit`` and ``tx_refs_over_by_one``, judged by the pinned e7
+    ``apply_block`` at PV 10 and 11 (``test_block_only_cases.py``).
     """
     imp = TxImp()
     a = _native_ref_output(imp, 110_021)
@@ -376,8 +377,10 @@ def test_ledger_checks_fail_in_haskell_order() -> None:
 
     The mempool cannot show the first two together (consensus's ``txMeasure`` refuses a
     transaction over the reference-script limit before ``applyTx``); a block can (BBODY
-    runs ``conway_ledgers()`` since m7.4.25). Held off: that block as a Haskell
-    ``apply_block`` vector, the m7.4.25 apply_block differential's.
+    runs ``conway_ledgers()`` since m7.4.25). That block is M7.0.11g's ``x2_control_valid``,
+    judged by the pinned e7 ``apply_block`` (``test_block_only_cases.py``): Haskell's
+    ``BlockTransitionError`` there lists the GOV, CERTS and these four failures last
+    first, and vibe's block path gives the same list.
     """
     from vibe.cardano.ledger.core.address import AccountAddress, AccountId
     from vibe.cardano.ledger.core.base_types import Network

@@ -1,0 +1,37 @@
+{
+  "card": "VNODE-571",
+  "cases": 49,
+  "cases_sha256": "6ad0a46e8814094531b61237862feeb8b70ffe0cf96d37cfb2f17434911e86db",
+  "covers": [
+    "cases.jsonl"
+  ],
+  "freeze": "python -m vibe.tools.conformance.v1v2_context_cases --freeze",
+  "generator": {
+    "seed": 421,
+    "sources_sha256": {
+      "packages/vibe-tools/src/vibe/tools/conformance/tx_corpus_gen.py": "19a12bb8e519685d9d3c5a2677fea8354c607fd2f47167ee148b47e052b00453",
+      "packages/vibe-tools/src/vibe/tools/conformance/v1v2_context_cases.py": "d5049bf9edd808241a936a768a2760388ee652a2a97ad81eadac81509bed98b3"
+    }
+  },
+  "module": "m7.5.9d",
+  "oracle_op": "apply_tx (intervene: true) on the ticked corpus state, plus decode",
+  "oracle_tag": "vibe-node/ledger-oracle:11.2.4-e7",
+  "pre_state": "tests/conformance/differential/tx/corpus/pv<N>/pre.nes.cbor.gz",
+  "states": {
+    "pv10": {
+      "pre_nes_sha256": "4f833809a74a7486e04dd09ce1e00c217930181b13bda0b0f40d0bf2da9444b4",
+      "protocol_version": [
+        10,
+        0
+      ]
+    },
+    "pv11": {
+      "pre_nes_sha256": "334415a564e3c6f8733d1bc5dacfeaa21e9f4d59f85f2d588acb99e859550a6a",
+      "protocol_version": [
+        11,
+        0
+      ]
+    }
+  },
+  "what": "inputs only: signed Conway transactions with PlutusV1/V2 scripts for the ContextError rows tx-utxo-31b/31c/31h/31i/31k/31l/31m (and 31j), to be judged by the pinned ledger oracle's applyTx at PV 10 and 11; no verdict"
+}
