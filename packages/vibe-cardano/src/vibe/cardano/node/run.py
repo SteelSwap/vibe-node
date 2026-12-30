@@ -395,10 +395,12 @@ _WORKER_LAZY_MODULES: tuple[str, ...] = (
     "vibe.cardano.consensus.hardfork.cardano.can_hard_fork",
     "vibe.cardano.consensus.hardfork.cardano.chain_sel",
     "vibe.cardano.consensus.hardfork.cardano.node_to_client_versions",
+    "vibe.cardano.consensus.hardfork.cardano.query_hf",
     "vibe.cardano.consensus.hardfork.combinator.basics",
     "vibe.cardano.consensus.hardfork.combinator.ledger",
     "vibe.cardano.consensus.hardfork.combinator.mempool",
     "vibe.cardano.consensus.hardfork.combinator.protocol",
+    "vibe.cardano.consensus.hardfork.combinator.query_answer",
     "vibe.cardano.consensus.hardfork.combinator.serialise_node_to_client",
     "vibe.cardano.consensus.hardfork.combinator.serialise_query_result",
     "vibe.cardano.consensus.ledger.snapshot",
@@ -413,7 +415,11 @@ _WORKER_LAZY_MODULES: tuple[str, ...] = (
     "vibe.cardano.consensus.miniprotocol.local_tx_submission.codec",
     "vibe.cardano.consensus.miniprotocol.local_tx_submission.server",
     "vibe.cardano.consensus.protocol.hotkey",
+    "vibe.cardano.consensus.shelley.query_tables",
     "vibe.cardano.consensus.shelley.snapshot_codec",
+    "vibe.cardano.crypto.kes_serialization",
+    "vibe.cardano.crypto.text_envelope",
+    "vibe.cardano.forge.forging",
     "vibe.cardano.ledger.api.query_codec",
     "vibe.cardano.ledger.api.state_query",
     "vibe.cardano.ledger.core._aeson",
@@ -427,6 +433,7 @@ _WORKER_LAZY_MODULES: tuple[str, ...] = (
     "vibe.cardano.ledger.core.state.governance",
     "vibe.cardano.ledger.core.translation",
     "vibe.cardano.ledger.eras.allegra.translation",
+    "vibe.cardano.ledger.eras.alonzo.genesis",
     "vibe.cardano.ledger.eras.alonzo.plutus",
     "vibe.cardano.ledger.eras.alonzo.plutus.collect",
     "vibe.cardano.ledger.eras.alonzo.plutus.context",
@@ -506,23 +513,51 @@ _WORKER_LAZY_MODULES: tuple[str, ...] = (
     "vibe.cardano.ledger.state_store.snapshots",
     "vibe.cardano.ledger.state_store.views",
     "vibe.cardano.mempool.tx_submission",
+    "vibe.cardano.network.blockfetch.server_codec",
+    "vibe.cardano.network.blockfetch_decision_genesis",
+    "vibe.cardano.network.blockfetch_server",
     "vibe.cardano.network.handshake.node_to_node_version",
     "vibe.cardano.network.handshake.node_to_node_versions",
     "vibe.cardano.network.handshake.server",
     "vibe.cardano.network.node_to_client.local_chain_sync.server",
     "vibe.cardano.network.node_to_client.versions",
+    "vibe.cardano.network.peer_selection.governor.types",
+    "vibe.cardano.network.peer_selection.state",
+    "vibe.cardano.network.peer_selection.state.known_peers",
+    "vibe.cardano.network.peersharing_protocol",
+    "vibe.cardano.network.txsubmission.cardano_codec",
+    "vibe.cardano.network.txsubmission_protocol",
+    "vibe.cardano.node.cardano_config",
+    "vibe.cardano.node.genesis_config",
+    "vibe.cardano.node.kernel_api",
+    "vibe.cardano.node.parsers",
+    "vibe.cardano.node.pom",
+    "vibe.cardano.node.protocol._credentials",
     "vibe.cardano.node.protocol._ghc_read",
+    "vibe.cardano.node.protocol.byron",
+    "vibe.cardano.node.protocol.cardano",
+    "vibe.cardano.node.protocol.checkpoints",
+    "vibe.cardano.node.protocol.shelley",
+    "vibe.cardano.node.topology",
+    "vibe.cardano.node.topology_json",
     "vibe.cardano.protocol.tpraos.overlay",
     "vibe.cardano.storage.chain_db.chain_sel",
+    "vibe.cardano.storage.immutable_db.stream",
     "vibe.cardano.storage.ledger_db.diff",
     "vibe.cardano.storage.ledger_db.ext_ledger",
+    "vibe.cardano.storage.ledger_db.forker",
+    # Third-party, imported inside a function by the modules above.
+    "yaml",
 )
 """Modules the worker threads would import lazily, imported by :func:`_preimport_modules` (M7.7.12f row 22).
 
-Every ``vibe.cardano`` module that a function-local ``import`` reaches,
-transitively, from the mempool, the local state query, local tx-submission and
-local tx-monitor servers, the ledger rules and the Plutus evaluation (the
-paths of the N2C/N2N workers, ``addBlockRunner`` and the mempool's sync),
+Every module that an ``import`` reaches, transitively, from the mempool, the
+local state query, local tx-submission and local tx-monitor servers, the N2N
+inbound server's mini-protocol bundle, the ledger rules and the Plutus
+evaluation (the paths of the N2C/N2N workers, ``addBlockRunner`` and the
+mempool's sync), following top-level and function-local imports alike (a
+module loaded at top level can import lazily: the LSQ codec's
+``consensus.ledger.query`` imports ``query_answer`` inside ``answer_query``),
 less those the imports above already load. A lazy first import on a worker
 thread takes the import system's per-module lock (``_ModuleLock``) and the
 module's top-level code runs under it: a cancel that lands there (a worker's

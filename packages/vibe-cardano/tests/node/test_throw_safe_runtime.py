@@ -391,38 +391,55 @@ def _source(root: Path, module: str) -> Path | None:
     return None
 
 
-def _function_imports(root: Path, module: str) -> set[str]:
-    """The non-stdlib modules ``module`` imports inside a function (``from a import b``: ``a.b`` too)."""
+def _is_type_checking(node: ast.If) -> bool:
+    """Whether ``node`` is ``if TYPE_CHECKING:`` (its body never runs)."""
+    test = node.test
+    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+    )
+
+
+def _imports(root: Path, module: str) -> set[str]:
+    """The non-stdlib modules ``module`` imports (``from a import b``: ``a.b`` too).
+
+    At its top level and inside its functions alike, but not in an ``if
+    TYPE_CHECKING:`` body. The top-level imports are followed too: a module
+    the worker paths load at top level can itself import lazily (the LSQ
+    codec loads ``consensus.ledger.query`` at its top level, whose
+    ``answer_query`` imports ``query_answer`` inside the function).
+    """
     source = _source(root, module)
     if source is None:
         return set()
     package = module if source.name == "__init__.py" else module.rpartition(".")[0]
     found: set[str] = set()
-    for fn in ast.walk(ast.parse(source.read_text())):
-        if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
+    todo: list[ast.AST] = [ast.parse(source.read_text())]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, ast.If) and _is_type_checking(node):
+            todo.extend(node.orelse)
             continue
-        for node in ast.walk(fn):
-            if isinstance(node, ast.Import):
-                found.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
-                if node.level:
-                    parts = package.split(".")
-                    base = ".".join(
-                        parts[: len(parts) - (node.level - 1)]
-                        + ([node.module] if node.module else [])
-                    )
-                else:
-                    base = node.module or ""
-                found.add(base)
-                for alias in node.names:
-                    sub = f"{base}.{alias.name}"
-                    if sub.startswith("vibe.cardano.") and _source(root, sub) is not None:
-                        found.add(sub)
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                parts = package.split(".")
+                base = ".".join(
+                    parts[: len(parts) - (node.level - 1)] + ([node.module] if node.module else [])
+                )
+            else:
+                base = node.module or ""
+            found.add(base)
+            for alias in node.names:
+                sub = f"{base}.{alias.name}"
+                if sub.startswith("vibe.cardano.") and _source(root, sub) is not None:
+                    found.add(sub)
+        todo.extend(ast.iter_child_nodes(node))
     return {m for m in found if m and m.split(".")[0] not in sys.stdlib_module_names}
 
 
 def _lazy_closure() -> set[str]:
-    """Every module reached from :data:`_WORKER_ROOTS` through function-local imports, transitively."""
+    """Every module reached from :data:`_WORKER_ROOTS` through imports, top-level or not, transitively."""
     root = _package_root()
     todo: list[str] = []
     for name in _WORKER_ROOTS:
@@ -439,7 +456,7 @@ def _lazy_closure() -> set[str]:
             continue
         seen.add(module)
         if module.startswith("vibe.cardano."):
-            todo.extend(_function_imports(root, module))
+            todo.extend(_imports(root, module))
     return seen
 
 
@@ -455,9 +472,12 @@ def test_preimport_loads_every_module_the_worker_paths_import_lazily() -> None:
     whatever other tests needed.
     """
     closure = _lazy_closure()
-    # The closure is not vacuous: it reaches the LSQ server and the Plutus evaluator.
+    # The closure is not vacuous: it reaches the LSQ server and the Plutus evaluator,
+    # and, through a top-level import (the LSQ codec's consensus.ledger.query), the
+    # query answering that answer_query imports inside the function.
     assert "vibe.cardano.consensus.miniprotocol.local_state_query.server" in closure
     assert "vibe.cardano.ledger.core.plutus.evaluate" in closure
+    assert "vibe.cardano.consensus.hardfork.combinator.query_answer" in closure
     program = (
         "import json, sys\n"
         "from vibe.cardano.node import run\n"

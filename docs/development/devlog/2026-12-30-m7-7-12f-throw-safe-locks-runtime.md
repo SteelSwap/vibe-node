@@ -25,7 +25,7 @@ flowchart LR
 
 - **Logging (row 5).** `configure_logging`'s handlers create a `MaskedHandlerLock`: Elder's D4 (a), a `MaskedLock(reentrant=True)` with the `acquire`, `release` and `_at_fork_reinit` that `logging` calls. Only the acquire and release are masked; the write itself can still be cancelled.
 - **The deep-stack encode (row 21).** The lock is a `MaskedLock`, and the whole set-start-restore section runs in `masked()`.
-- **Lazy imports (row 22).** `_preimport_modules` imports 128 more modules: every module the mempool, the N2C servers, the ledger rules and the Plutus evaluation reach through function-local imports. A test recomputes that closure from the sources in a fresh interpreter, so a new lazy import on those paths fails the suite until it is added.
+- **Lazy imports (row 22).** `_preimport_modules` imports 159 more modules: every module the mempool, the N2C servers, the N2N inbound bundle, the ledger rules and the Plutus evaluation reach through imports, top-level and function-local alike (the review found that following function-local imports only missed 31, the LSQ query answering among them). A test recomputes that closure from the sources in a fresh interpreter, so a new lazy import on those paths fails the suite until it is added.
 - **The run shell's waits (row 23).** The hand-over is a `TMVar`, and each node thread's end is a `TVar` its registry thread writes in its (masked) done callback. The main thread waits for both with STM `timeout`, which a throw interrupts at once and which takes no lock a throw can leave behind.
 
 ## Dead ends
@@ -35,7 +35,7 @@ flowchart LR
 
 ## Verification
 
-`packages/vibe-cardano/tests/node/test_throw_safe_runtime.py`: on the code before the fix 9 of its 11 tests fail, each with the leak it targets ("the handler's lock was left held", "the process-wide stack size was left at 268435456", "128 modules are left to a lazy import", "the slot loop's thread could not hand over", "the thread could not record its end"); after it, 11 of 11 pass in five runs out of five, in about 3.3 s per run. The gap entry is [Kernel — throw-safe runtime](../../specs/gaps/block_production.md#kernel-throw-safe-runtime-logging-the-deep-stack-encode-lazy-imports-and-the-run-shells-waits-m7712f-s2-and-s8).
+`packages/vibe-cardano/tests/node/test_throw_safe_runtime.py`: on the code before the fix 9 of its 12 tests fail, each with the leak it targets ("the handler's lock was left held", "the process-wide stack size was left at 268435456", "159 modules are left to a lazy import", "the slot loop's thread could not hand over", "the thread could not record its end"); after it, 12 of 12 pass in about 3.5 s per run. The gap entry is [Kernel — throw-safe runtime](../../specs/gaps/block_production.md#kernel-throw-safe-runtime-logging-the-deep-stack-encode-lazy-imports-and-the-run-shells-waits-m7712f-s2-and-s8).
 
 ## What is left
 
