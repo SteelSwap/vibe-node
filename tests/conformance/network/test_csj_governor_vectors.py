@@ -1,54 +1,70 @@
-"""Replay Haskell's own ChainSync-jumping governor runs (M7.7.15a; vectors from M7.0.16).
+"""Replay Haskell's own ChainSync-jumping governor runs (M7.7.15a; vectors from M7.0.16c).
 
-The vectors (``tests/conformance/vectors/genesis/csj-governor/``) are to hold
-scripted runs of ouroboros-consensus 88ae3dbc's ``Jumping`` functions
-(``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client/Jumping.hs``)
-over a ``ChainSyncClientHandleCollection`` under IOSim (T1(e) on the
-Genesis mode page): every operation of a script and, after it, the
-instruction or trace it gave and every peer's jumping state, next jump, jump
-info and candidate. This test runs
-:mod:`vibe.cardano.network.chainsync_jumping` on the same scripts and
-compares every step. The pinned M7.0.16 ``genesis-traces`` image (VNODE-801)
-has no such subcommand, so the replay stays pending (``pending_evidence``);
-the hand-traced unit tests are
+The ``csj-governor`` family (``tests/conformance/vectors/genesis/csj-governor.jsonl``,
+its meta beside it; README.md there, "csj-governor") holds scripted runs of
+ouroboros-consensus 88ae3dbc's ``Jumping`` hooks
+(``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client/Jumping.hs``,
+J below) over a ``ChainSyncClientHandleCollection`` under IOSim (T1(e) on the
+Genesis mode page): the ``genesis-traces csj-governor`` subcommand
+(``infra/ledger-oracle/genesis-traces/app/GenesisTraces/Csj.hs``) runs every
+operation of a script the way the ChainSync client calls it and writes, after
+each one, the instruction or trace it gave and every peer's jumping state, next
+jump, jump info, candidate and latest slot. The scripts are
+:func:`vibe.tools.oracle.csj_governor_cases.csj_governor_cases` (the J branch
+each one covers is listed there). This test runs
+:mod:`vibe.cardano.network.chainsync_jumping` on the same scripts, through the
+same hooks (:func:`~vibe.cardano.network.chainsync_jumping.mk_jumping`), and
+compares every step. Until the rebuilt image's family is frozen the replay is
+pending (``pending_evidence``); :func:`test_scripts_never_reach_j_error_paths`
+runs now. The hand-traced unit tests are
 ``packages/vibe-cardano/tests/network/test_chainsync_jumping.py``. What the
-frozen ``peer-sim`` family does give this library is checked at the end of
-this module: every CSJ event the upstream peer simulator traced is one of
-this library's events.
+frozen ``peer-sim`` family gives this library is checked at the end of this
+module: every CSJ event the upstream peer simulator traced is one of this
+library's events.
 
-The exporter format this consumer reads (one JSON object per line)::
+A row is ``{"case": case, "haskell": {"id", "steps"}}``, one step per op::
 
-    {"case": {"id": int, "jump_size": int,
-              "blocks": [[hash, slot, block_no], ...],
-              "ops": [op, ...]},
-     "steps": [step, ...]}            # one step per op
+    case = {"id": int, "jump_size": int,
+            "blocks": [[hash, slot, block_no], ...],
+            "ops": [op, ...]}
 
-* a fragment is ``{"anchor": null | [slot, hash, block_no], "blocks": [hash, ...]}``,
-  a point ``null`` (``GenesisPoint``) or ``[slot, hash]``, a slot ``null``
-  (``Origin``) or an int;
-* ops (the client's calls, Client.hs:441-461, :1153-1156, :1258-1298,
-  :1401-1411, :1502-1522, :1617-1622; ClientInterface.hs:302-303):
-  ``{"op": "register", "peer", "gsm": "PreSyncing"|"Syncing"|"CaughtUp"}``,
-  ``{"op": "unregister", "peer"}``,
-  ``{"op": "set_candidate", "peer", "fragment"}`` (``setCandidate`` and
-  ``jgUpdateJumpInfo`` in one transaction, the jump info's fragment being the
-  candidate), ``{"op": "next_instruction", "peer"}`` (``nextInstruction
-  (pure ())``), ``{"op": "roll_forward", "peer", "point"}``,
-  ``{"op": "roll_backward", "peer", "slot"}``, ``{"op": "await_reply", "peer"}``,
-  ``{"op": "jump_result", "peer", "accepted": bool, "kind": "JumpTo" |
-  "JumpToGoodPoint", "fragment"}``, ``{"op": "rotate_dynamo", "peer"}``;
-* a step is ``{"result": instruction | null, "trace": [event, ...],
-  "seq": [peer, ...], "states": {peer: state}, "next_jumps": {peer: head |
-  null}, "jump_infos": {peer: head | null}, "candidates": {peer: head}}``
-  where ``head`` is a jump info's or fragment's head point (``JumpInfo``'s
-  ``Eq``, State.hs:276-277), as :func:`state_j`, :func:`instruction_j` and
+* a hash is hex, the TestHash path's fork numbers as 8 big-endian bytes each
+  (``block_no`` is the path's length); a fragment is ``{"anchor": null |
+  [slot, hash, block_no], "blocks": [hash, ...]}``, a point ``null``
+  (``GenesisPoint``) or ``[slot, hash]``, a slot ``null`` (``Origin``) or an
+  int;
+* ops (the client's calls, Client.hs:441-461, :1153-1156, :1270): ``{"op":
+  "register", "peer", "gsm": "PreSyncing"|"Syncing"|"CaughtUp"}`` and
+  ``{"op": "unregister", "peer"}`` (``registerClient``/``unregisterClient``,
+  their events traced as ``acquireContext``/``releaseContext`` do),
+  ``{"op": "set_candidate", "peer", "fragment"}`` (``jgUpdateJumpInfo``,
+  ``setCandidate`` and ``setLatestSlot`` of the fragment's head in one
+  transaction, Client.hs:1153-1156), ``{"op": "next_instruction", "peer"}``
+  (``jgNextInstruction``, cut off by a ``timeout`` when it blocks: a
+  ``null`` result after ``BlockedOnJump``), ``{"op": "roll_forward", "peer",
+  "point"}``, ``{"op": "roll_backward", "peer", "slot"}``, ``{"op":
+  "await_reply", "peer"}``, ``{"op": "jump_result", "peer", "accepted":
+  bool, "kind": "JumpTo" | "JumpToGoodPoint", "fragment"}`` (the
+  ``jgOnRollForward``, ``jgOnRollBackward``, ``jgOnAwaitReply`` and
+  ``jgProcessJumpResult`` hooks), ``{"op": "rotate_dynamo", "peer"}``;
+* a step is ``{"result": instruction | null, "trace": [event, ...], "seq":
+  [peer, ...], "states": {peer: state}, "next_jumps": {peer: head | null},
+  "jump_infos": {peer: head | null}, "candidates": {peer: head},
+  "latest_slots": {peer: null | "origin" | slot}}`` where ``head`` is a jump
+  info's or fragment's head point (``JumpInfo``'s ``Eq``, State.hs:276-277),
+  ``next_jumps`` has the jumpers only and ``latest_slots`` is ``csLatestSlot``
+  (``null`` is ``SNothing``), as :func:`state_j`, :func:`instruction_j` and
   :func:`event_j` below write them.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -76,6 +92,7 @@ from vibe.cardano.network.chainsync_jumping import (
     BecomingObjector,
     BlockedOnJump,
     InitializedAsDynamo,
+    Jumping,
     JumpInstruction,
     JumpTo,
     JumpToGoodPoint,
@@ -89,30 +106,26 @@ from vibe.cardano.network.chainsync_jumping import (
     SentJumpInstruction,
     TraceCsjReason,
     make_context,
-    next_instruction,
-    on_await_reply,
-    on_roll_backward,
-    on_roll_forward,
-    process_jump_result,
+    mk_jumping,
     register_client,
     rotate_dynamo,
     unregister_client,
-    update_jump_info,
 )
 from vibe.cardano.node.gsm import GsmState
-from vibe.core.stm import TVar, atomically
+from vibe.core.stm import TVar, atomically, set_retry_observer
 from vibe.tools.oracle import genesis_traces as G
+from vibe.tools.oracle.csj_governor_cases import csj_governor_cases
 
 REPO = Path(__file__).resolve().parents[3]
-VECTORS = REPO / "tests/conformance/vectors/genesis/csj-governor"
-META = VECTORS / "traces.meta.json"
+DATA = G.CSJ_GOVERNOR.path
+META = G.CSJ_GOVERNOR.meta_path
 
 pytestmark = pytest.mark.conformance
 
 PENDING = (
-    "M7.0.16 (VNODE-801): the pinned genesis-traces image has no csj-governor "
-    "subcommand (T1(e): Jumping.hs functions over a handle collection under IOSim); "
-    "no frozen family carries the Jumping operation sequences"
+    "M7.0.16c (VNODE-807): the csj-governor family (T1(e): the Jumping hooks over a "
+    "handle collection under IOSim) comes with the genesis-traces image rebuild; "
+    "the frozen file is not committed yet"
 )
 
 
@@ -127,6 +140,13 @@ def point_j(p: PointOrOrigin) -> Any:
 
 def slot_j(s: Any) -> Any:
     return None if isinstance(s, Origin) else s
+
+
+def latest_slot_j(s: Any) -> Any:
+    """``csLatestSlot``: ``SNothing`` is ``null``, ``SJust Origin`` ``"origin"``."""
+    if s is None:
+        return None
+    return "origin" if isinstance(s, Origin) else s
 
 
 def head_j(j: JumpInfo | None) -> Any:
@@ -174,7 +194,7 @@ def state_j(st: Any) -> dict[str, Any]:
 
 
 def instruction_j(instr: Any) -> Any:
-    """``Instruction`` (Jumping.hs:358-366); ``null`` for ``Left ()``."""
+    """``Instruction`` (Jumping.hs:358-366); ``null`` when the call blocked."""
     match instr:
         case None:
             return None
@@ -214,20 +234,58 @@ def event_j(ev: Any) -> Any:
 # ---------------------------------------------------------------------------
 
 
+class _Blocked(Exception):
+    """The replay thread's transaction would block in ``retry``."""
+
+
+class _CutOffWhenBlocked:
+    """Ends the replay thread's transaction at the moment it would block.
+
+    Haskell's exporter runs ``timeout 1 (jgNextInstruction hooks)`` under
+    IOSim: with no other thread to wake it, the blocked transaction is
+    aborted by the timeout and nothing it read or wrote commits. A
+    :class:`vibe.core.stm.RetryObserver` raising from ``retry_blocked``
+    aborts this side's transaction at the same point (the commit lock is
+    released on the way out), with no wall-clock wait. Other threads' waits
+    are not touched.
+    """
+
+    def __init__(self) -> None:
+        self.thread = threading.get_ident()
+
+    def retry_blocked(self) -> None:
+        if threading.get_ident() == self.thread:
+            raise _Blocked
+
+    def retry_woken(self) -> None:
+        pass
+
+    def waking_all(self) -> None:
+        pass
+
+
+@contextmanager
+def _cut_off_when_blocked() -> Iterator[None]:
+    previous = set_retry_observer(_CutOffWhenBlocked())
+    try:
+        yield
+    finally:
+        set_retry_observer(previous)
+
+
 class Replay:
-    """One case: the handle collection, the peers' contexts and the steps."""
+    """One case: the handle collection, the peers' contexts and hooks, the steps."""
 
     def __init__(self, case: dict[str, Any]) -> None:
         self.blocks = {
             h: HeaderFields(slot=s, block_no=b, hash=bytes.fromhex(h))
             for h, s, b in case["blocks"]
         }
+        self.jump_size = case["jump_size"]
         self.col = new_chain_sync_client_handle_collection()
         self.events: list[Any] = []
-        self.ctx = atomically(
-            lambda tx: make_context(tx, self.col, case["jump_size"], self.events.append)
-        )
         self.peers: dict[Any, PeerContext[Any]] = {}
+        self.hooks: dict[Any, Jumping] = {}
 
     def frag(self, f: dict[str, Any]) -> AnchoredFragment[HeaderFields]:
         a = f["anchor"]
@@ -245,9 +303,11 @@ class Replay:
     def apply(self, op: dict[str, Any]) -> Any:
         kind = op["op"]
         peer = op.get("peer")
-        pctx = self.peers.get(peer)
         if kind == "register":
+            # Client.hs:441-457 (acquireContext) and :436-438: a context per
+            # client, register in one transaction, trace, then mkJumping.
             cs_state = TVar(initial_chain_sync_state())
+            jump_info_var = TVar(None)
 
             def mk_handle(jumping: TVar) -> ChainSyncClientHandle:
                 return ChainSyncClientHandle(
@@ -255,57 +315,75 @@ class Replay:
                     csch_on_gsm_state_changed=lambda _tx, _s, _t: None,
                     csch_state=cs_state,
                     csch_jumping=jumping,
-                    csch_jump_info=TVar(None),
+                    csch_jump_info=jump_info_var,
                 )
 
             gsm = GsmState(op["gsm"])
-            ctx, ev = atomically(
-                lambda tx: register_client(tx, gsm, self.ctx, peer, cs_state, mk_handle)
-            )
-            self.peers[peer] = ctx
-            self._trace(ev)
+
+            def acquire(tx: Any) -> Any:
+                ctx = make_context(tx, self.col, self.jump_size, self.events.append)
+                return register_client(tx, gsm, ctx, peer, cs_state, mk_handle)
+
+            pctx, ev = atomically(acquire)
+            if ev is not None:
+                pctx.tracer(ev)
+            self.peers[peer] = pctx
+            self.hooks[peer] = mk_jumping(pctx)
             return None
+        if kind == "rotate_dynamo":
+            rotate_dynamo(self.events.append, self.col, peer)
+            return None
+        pctx = self.peers[peer]
+        hooks = self.hooks[peer]
         if kind == "unregister":
-            self._trace(atomically(lambda tx: unregister_client(tx, pctx)))
-            del self.peers[peer]
+            # Client.hs:459-461 (releaseContext).
+            ev = atomically(lambda tx: unregister_client(tx, pctx))
+            if ev is not None:
+                pctx.tracer(ev)
+            del self.peers[peer], self.hooks[peer]
             return None
         if kind == "set_candidate":
             j = self.jump_info(op["fragment"])
 
             def stm(tx: Any) -> None:
+                # Client.hs:1153-1156: updateJumpInfoSTM, setCandidate, setLatestSlot.
+                hooks.jg_update_jump_info(tx, j)
                 st = tx.read(pctx.handle.csch_state)
-                tx.write(pctx.handle.csch_state, replace(st, cs_candidate=j.their_fragment))
-                update_jump_info(tx, pctx, j)
+                tx.write(
+                    pctx.handle.csch_state,
+                    replace(
+                        st,
+                        cs_candidate=j.their_fragment,
+                        cs_latest_slot=j.their_fragment.head_slot(),
+                    ),
+                )
 
             atomically(stm)
             return None
         if kind == "next_instruction":
-            return atomically(lambda tx: next_instruction(tx, pctx, block=False))
+            # Client.hs:1270, under the exporter's timeout.
+            with _cut_off_when_blocked():
+                try:
+                    return hooks.jg_next_instruction()
+                except _Blocked:
+                    return None
         if kind == "roll_forward":
-            p = self.point(op["point"])
-            self._trace(atomically(lambda tx: on_roll_forward(tx, pctx, p)))
+            hooks.jg_on_roll_forward(self.point(op["point"]))
             return None
         if kind == "roll_backward":
-            s = ORIGIN if op["slot"] is None else op["slot"]
-            self._trace(atomically(lambda tx: on_roll_backward(tx, pctx, s)))
+            hooks.jg_on_roll_backward(ORIGIN if op["slot"] is None else op["slot"])
             return None
         if kind == "await_reply":
-            self._trace(atomically(lambda tx: on_await_reply(tx, pctx)))
+            hooks.jg_on_await_reply()
             return None
         if kind == "jump_result":
             j = self.jump_info(op["fragment"])
             jump = JumpTo(j) if op["kind"] == "JumpTo" else JumpToGoodPoint(j)
-            result = AcceptedJump(jump) if op["accepted"] else RejectedJump(jump)
-            self._trace(atomically(lambda tx: process_jump_result(tx, pctx, result)))
-            return None
-        if kind == "rotate_dynamo":
-            rotate_dynamo(self.events.append, self.col, peer)
+            hooks.jg_process_jump_result(
+                AcceptedJump(jump) if op["accepted"] else RejectedJump(jump)
+            )
             return None
         raise AssertionError(f"unknown op {kind!r}")
-
-    def _trace(self, ev: Any) -> None:
-        if ev is not None:
-            self.events.append(ev)
 
     def step(self, op: dict[str, Any]) -> dict[str, Any]:
         self.events.clear()
@@ -325,25 +403,53 @@ class Replay:
             "candidates": {
                 str(p): point_j(h.csch_state.value.cs_candidate.head_point()) for p, h in handles
             },
+            "latest_slots": {
+                str(p): latest_slot_j(h.csch_state.value.cs_latest_slot) for p, h in handles
+            },
         }
+
+
+def replay_case(case: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every step of one script, run through this library."""
+    replay = Replay(case)
+    return [replay.step(op) for op in case["ops"]]
+
+
+def test_scripts_never_reach_j_error_paths() -> None:
+    """Every script runs through this library to the end (offline, no image).
+
+    The library raises ``CsjInvariantViolation`` exactly where J calls
+    ``error`` (J:495, :638, :656-657, :934), so a script that ran into one of
+    them would fail here before Haskell's exporter ever saw it. Every
+    ``next_instruction`` that blocks is a jumper's, after ``BlockedOnJump``.
+    """
+    for case in csj_governor_cases():
+        steps = replay_case(case)
+        assert len(steps) == len(case["ops"])
+        for op, step in zip(case["ops"], steps, strict=True):
+            if op["op"] == "next_instruction" and step["result"] is None:
+                assert step["trace"] == ["BlockedOnJump"], (case["id"], op)
+                assert step["states"][op["peer"]]["tag"] == "Jumper", (case["id"], op)
 
 
 @pytest.mark.pending_evidence(path=str(META.relative_to(REPO)), reason=PENDING)
 def test_csj_governor_replays_haskell() -> None:
     """Every step of every frozen script equals Haskell's."""
     meta = json.loads(META.read_text())
-    cases = 0
-    for batch in meta["batches"]:
-        for line in (VECTORS / batch).read_text().splitlines():
-            record = json.loads(line)
-            replay = Replay(record["case"])
-            for i, (op, expected) in enumerate(
-                zip(record["case"]["ops"], record["steps"], strict=True)
-            ):
-                got = replay.step(op)
-                assert got == expected, f"case {record['case']['id']} step {i} ({op})"
-            cases += 1
-    assert cases == meta["coverage"]["cases"]
+    data = DATA.read_bytes()
+    assert meta["files"] == {DATA.name: hashlib.sha256(data).hexdigest()}
+    rows = G.load(data)
+    assert [r["case"] for r in rows] == csj_governor_cases()
+    steps = 0
+    for row in rows:
+        case, haskell = row["case"], row["haskell"]
+        assert haskell["id"] == case["id"]
+        replay = Replay(case)
+        for i, (op, expected) in enumerate(zip(case["ops"], haskell["steps"], strict=True)):
+            got = replay.step(op)
+            assert got == expected, f"case {case['id']} step {i} ({op})"
+            steps += 1
+    assert steps == sum(len(c["ops"]) for c in csj_governor_cases())
 
 
 # ---------------------------------------------------------------------------
