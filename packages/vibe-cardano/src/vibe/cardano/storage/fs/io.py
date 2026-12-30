@@ -25,7 +25,6 @@ from __future__ import annotations
 import errno
 import os
 import shutil
-import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -45,6 +44,7 @@ from vibe.cardano.storage.fs.api import (
     WriteMode,
     fs_to_file_path,
 )
+from vibe.core.resource_registry import MaskedLock
 
 __all__ = [
     "HandleOS",
@@ -61,8 +61,16 @@ class HandleOS:
 
     Haskell: ``System.FS.IO.Handle.HandleOS`` (Handle.hs:24-30): the file
     path (for error messages) and an ``MVar (Maybe Fd)``, ``Nothing`` once
-    closed. The ``MVar`` is a lock here; ``Eq`` compares the ``MVar``, that is
+    closed. The ``MVar`` is a :class:`~vibe.core.resource_registry.MaskedLock`
+    here (``withMVar``: taken and put back masked, so a ``throwTo`` never
+    leaves it taken, M7.7.12f row 12); ``Eq`` compares the ``MVar``, that is
     object identity.
+
+    An operation on the descriptor holds :attr:`lock` in a ``with``
+    statement and reads the descriptor with :meth:`open_fd` inside it
+    (``withOpenHandle``). It is not a ``@contextmanager``: a throw that
+    landed in contextlib's frames left the generator suspended with the lock
+    taken.
     """
 
     __slots__ = ("_fd", "_lock", "file_path")
@@ -70,7 +78,7 @@ class HandleOS:
     def __init__(self, file_path: str, fd: int) -> None:
         self.file_path = file_path
         self._fd: int | None = fd
-        self._lock = threading.Lock()
+        self._lock = MaskedLock()
 
     def __repr__(self) -> str:
         return f"<Handle {self.file_path}>"
@@ -91,18 +99,22 @@ class HandleOS:
                 fd, self._fd = self._fd, None
                 os.close(fd)
 
-    @contextmanager
-    def fd(self, label: str) -> Iterator[int]:
-        """Run an operation on the open descriptor, or fail as Haskell does on
-        a closed handle (an ``IllegalOperation`` ``userError``).
+    @property
+    def lock(self) -> MaskedLock:
+        """The ``MVar``: hold it (``with``) around :meth:`open_fd` and the operation."""
+        return self._lock
+
+    def open_fd(self, label: str) -> int:
+        """The open descriptor, or fail as Haskell does on a closed handle (an
+        ``IllegalOperation`` ``userError``). Call with :attr:`lock` held.
 
         Haskell: ``withOpenHandle`` and ``handleClosedException``
         (Handle.hs:52-62).
         """
-        with self._lock:
-            if self._fd is None:
-                raise _ClosedHandleError(f"{label}: FHandle closed")
-            yield self._fd
+        fd = self._fd
+        if fd is None:
+            raise _ClosedHandleError(f"{label}: FHandle closed")
+        return fd
 
 
 class _ClosedHandleError(Exception):
@@ -362,32 +374,44 @@ class IoHasFS:
             SeekMode.RELATIVE_SEEK: os.SEEK_CUR,
             SeekMode.SEEK_FROM_END: os.SEEK_END,
         }[mode]
-        with self._rethrow(h.handle_path), h.handle_raw.fd("seek") as fd:
+        raw = h.handle_raw
+        with self._rethrow(h.handle_path), raw.lock:
+            fd = raw.open_fd("seek")
             os.lseek(fd, offset, whence)
 
     def h_get_some(self, h: Handle[HandleOS], n: int) -> bytes:
         """Haskell: ``hGetSome`` (IO.hs:59-60), ``read`` (Unix.hs:131-135)."""
-        with self._rethrow(h.handle_path), h.handle_raw.fd("read") as fd:
+        raw = h.handle_raw
+        with self._rethrow(h.handle_path), raw.lock:
+            fd = raw.open_fd("read")
             return os.read(fd, n)
 
     def h_get_some_at(self, h: Handle[HandleOS], n: int, offset: int) -> bytes:
         """Haskell: ``hGetSomeAt`` (IO.hs:61-62), ``pread`` (Unix.hs:143-146)."""
-        with self._rethrow(h.handle_path), h.handle_raw.fd("pread") as fd:
+        raw = h.handle_raw
+        with self._rethrow(h.handle_path), raw.lock:
+            fd = raw.open_fd("pread")
             return os.pread(fd, n, offset)
 
     def h_put_some(self, h: Handle[HandleOS], data: bytes) -> int:
         """Haskell: ``hPutSome`` (IO.hs:67-69), ``write`` (Unix.hs:116-119)."""
-        with self._rethrow(h.handle_path), h.handle_raw.fd("write") as fd:
+        raw = h.handle_raw
+        with self._rethrow(h.handle_path), raw.lock:
+            fd = raw.open_fd("write")
             return os.write(fd, data)
 
     def h_truncate(self, h: Handle[HandleOS], size: int) -> None:
         """Haskell: ``hTruncate`` (IO.hs:63-64), ``truncate`` (Unix.hs:160-163)."""
-        with self._rethrow(h.handle_path), h.handle_raw.fd("truncate") as fd:
+        raw = h.handle_raw
+        with self._rethrow(h.handle_path), raw.lock:
+            fd = raw.open_fd("truncate")
             os.ftruncate(fd, size)
 
     def h_get_size(self, h: Handle[HandleOS]) -> int:
         """Haskell: ``hGetSize`` (IO.hs:65-66), ``getSize`` (Unix.hs:171-177)."""
-        with self._rethrow(h.handle_path), h.handle_raw.fd("getSize") as fd:
+        raw = h.handle_raw
+        with self._rethrow(h.handle_path), raw.lock:
+            fd = raw.open_fd("getSize")
             return os.fstat(fd).st_size
 
     def create_directory(self, path: FsPath) -> None:
@@ -445,7 +469,9 @@ class IoHasFS:
         self, h: Handle[HandleOS], buf: bytearray | memoryview, buf_offset: int, count: int
     ) -> int:
         """Haskell: ``hGetBufSome`` (IO.hs:88-90), ``readBuf`` (Unix.hs:137-138)."""
-        with self._rethrow(h.handle_path), h.handle_raw.fd("readBuf") as fd:
+        raw = h.handle_raw
+        with self._rethrow(h.handle_path), raw.lock:
+            fd = raw.open_fd("readBuf")
             return os.readv(fd, [memoryview(buf)[buf_offset : buf_offset + count]])
 
     def h_get_buf_some_at(
@@ -457,14 +483,18 @@ class IoHasFS:
         offset: int,
     ) -> int:
         """Haskell: ``hGetBufSomeAt`` (IO.hs:91-93), ``preadBuf`` (Unix.hs:148-152)."""
-        with self._rethrow(h.handle_path), h.handle_raw.fd("preadBuf") as fd:
+        raw = h.handle_raw
+        with self._rethrow(h.handle_path), raw.lock:
+            fd = raw.open_fd("preadBuf")
             return os.preadv(fd, [memoryview(buf)[buf_offset : buf_offset + count]], offset)
 
     def h_put_buf_some(
         self, h: Handle[HandleOS], buf: bytes | bytearray | memoryview, buf_offset: int, count: int
     ) -> int:
         """Haskell: ``hPutBufSome`` (IO.hs:94-96), ``writeBuf`` (Unix.hs:140-141)."""
-        with self._rethrow(h.handle_path), h.handle_raw.fd("writeBuf") as fd:
+        raw = h.handle_raw
+        with self._rethrow(h.handle_path), raw.lock:
+            fd = raw.open_fd("writeBuf")
             return os.write(fd, memoryview(buf)[buf_offset : buf_offset + count])
 
     def h_put_buf_some_at(
@@ -476,7 +506,9 @@ class IoHasFS:
         offset: int,
     ) -> int:
         """Haskell: ``hPutBufSomeAt`` (IO.hs:97-99), ``pwriteBuf`` (Unix.hs:154-158)."""
-        with self._rethrow(h.handle_path), h.handle_raw.fd("pwriteBuf") as fd:
+        raw = h.handle_raw
+        with self._rethrow(h.handle_path), raw.lock:
+            fd = raw.open_fd("pwriteBuf")
             return os.pwrite(fd, memoryview(buf)[buf_offset : buf_offset + count], offset)
 
 
@@ -501,7 +533,9 @@ class IoHasBlockIO:
         self.has_fs = has_fs
 
     def h_synchronise(self, h: Handle[HandleOS]) -> None:
-        with self.has_fs._rethrow(h.handle_path), h.handle_raw.fd("hSynchronise") as fd:
+        raw = h.handle_raw
+        with self.has_fs._rethrow(h.handle_path), raw.lock:
+            fd = raw.open_fd("hSynchronise")
             os.fsync(fd)
 
     def synchronise_directory(self, path: FsPath) -> None:
