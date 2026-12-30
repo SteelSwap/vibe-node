@@ -1,8 +1,9 @@
 """Chain-selection differential harness (plan module m7.0.11, part b; VNODE-712).
 
 Block sequences with forks go to a real 11.2.4 ChainDB (the ledger oracle's
-ChainDB session ops) and to vibe's ChainDB, and the selected tip after every
-block is compared (:func:`run_vibe`). The set of blocks Haskell records as
+ChainDB session ops) and to vibe's ChainDB, and the selected tip, the
+chain-selection trace events and the ``written`` flag after every block are
+compared (:func:`run_vibe`). The set of blocks Haskell records as
 invalid is compared for the sink that has one (the library sink below);
 Haskell's state after a restart is frozen and checked on the Haskell side
 only: no vibe sink restarts yet. This module holds what both sides share;
@@ -66,6 +67,7 @@ from vibe.tools.conformance.blockdiff import (
     body_swap,
     cbor_item_end,
     kes_flip,
+    vibe_err_path,
 )
 
 __all__ = [
@@ -88,7 +90,9 @@ __all__ = [
     "render_outcomes",
     "run_vibe",
     "step_of",
+    "step_trace_difference",
     "steps_sha256",
+    "vibe_event_names",
 ]
 
 Tip = tuple[int | None, str | None, int | None]
@@ -581,7 +585,9 @@ def run_vibe(
 ) -> str | None:
     """Feed the scenario to ``sink``; ``None`` if every recorded tip agrees, else the first difference.
 
-    The tip is compared after the setup and after every step.
+    The tip is compared after the setup and after every step; after every step
+    also the chain-selection trace events and the ``written`` flag
+    (:func:`step_trace_difference`).
     """
     sc = outcome.scenario
     for st in sc.setup:
@@ -590,9 +596,100 @@ def run_vibe(
     if got != outcome.setup_tip:
         return f"{sc.sid} after the setup: vibe tip {got}, Haskell tip {outcome.setup_tip}"
     for i, (st, h) in enumerate(zip(sc.steps, outcome.steps, strict=True)):
+        seen = len(_add_block_events(sink))
         sink.add_block(st.raw(blocks))
         got = _vibe_tip(sink.tip())
+        what = st.block[:16] + (f" ({st.mutation})" if st.mutation else "")
         if got != h.tip:
-            what = st.block[:16] + (f" ({st.mutation})" if st.mutation else "")
             return f"{sc.sid} step {i} [{what}]: vibe tip {got}, Haskell tip {h.tip}"
+        if trace := step_trace_difference(sink, h, seen):
+            return f"{sc.sid} step {i} [{what}]: {trace}"
+    return None
+
+
+# ---------------------------------------------------------------------------
+# vibe: the chain-selection trace and ``blockWrittenToDisk`` (M7.0.11f)
+# ---------------------------------------------------------------------------
+
+_NAMED_EVENTS = frozenset(
+    {
+        "IgnoreBlockOlderThanImmTip",
+        "IgnoreBlockAlreadyInVolatileDB",
+        "TryAddToCurrentChain",
+        "TrySwitchToAFork",
+        "StoreButDontChange",
+        "AddedToCurrentChain",
+        "SwitchedToAFork",
+    }
+)
+
+
+def vibe_event_names(events: Iterable[Any]) -> tuple[str, ...]:
+    """The vibe ``TraceAddBlockEvent`` payloads, named as :func:`event_names` names Haskell's.
+
+    The oracle's ``sessionTracer`` keeps these events of ``TraceAddBlockEvent``
+    (infra/ledger-oracle ``LedgerOracle/ChainDB.hs`` ``eventJson``): the two
+    ``Ignore...`` events without an error, ``IgnoreInvalidBlock`` with its error,
+    ``TryAddToCurrentChain``, ``TrySwitchToAFork``, ``StoreButDontChange``,
+    ``AddedToCurrentChain``, ``SwitchedToAFork``, and from ``AddBlockValidation``
+    ``InvalidBlock`` (with its error) and ``ValidCandidate``; every other event
+    (queue, VolatileDB write, pipelining, LoE debug, ``ChangingSelection``) is
+    dropped on both sides. An error is named by its path's first three
+    constructors (:func:`~vibe.tools.conformance.blockdiff.vibe_err_path`).
+    Haskell: ``TraceAddBlockEvent`` (Storage/ChainDB/Impl/Types.hs:911-990).
+    """
+    out: list[str] = []
+    for e in events:
+        name = type(e).__name__
+        if name == "AddBlockValidation":
+            e = e.event
+            name = type(e).__name__
+            if name == "InvalidBlock":
+                out.append("InvalidBlock:" + ">".join(vibe_err_path(e.error)[:3]))
+            elif name == "ValidCandidate":
+                out.append(name)
+        elif name == "IgnoreInvalidBlock":
+            out.append("IgnoreInvalidBlock:" + ">".join(vibe_err_path(e.reason)[:3]))
+        elif name in _NAMED_EVENTS:
+            out.append(name)
+    return tuple(out)
+
+
+def _add_block_events(sink: Any) -> list[Any]:
+    """The sink's ``TraceAddBlockEvent`` payloads so far, in order.
+
+    :class:`~vibe.tools.conformance.blockdiff.ChainSelSink` gives them through
+    ``events()``; :class:`~vibe.tools.conformance.chainsel_library.ChainSelLibrarySink`
+    keeps the raw ``TraceEvent`` list as ``events``.
+    """
+    from vibe.cardano.storage.chain_db.chain_sel_types import AddBlockTraceEvent
+
+    evs = getattr(sink, "events", None)
+    if evs is None:
+        return []
+    if callable(evs):
+        return list(evs())
+    return [e.event for e in evs if isinstance(e, AddBlockTraceEvent)]
+
+
+def step_trace_difference(sink: Any, h: HaskellStep, seen: int) -> str | None:
+    """``None`` if the step's trace events and ``written`` flag are Haskell's, else what differs.
+
+    ``seen`` is how many add-block events the sink had before the step. The events
+    are compared in order (:func:`vibe_event_names` against Haskell's frozen
+    ``events``), and ``blockWrittenToDisk`` against Haskell's ``written``: ``False``
+    exactly when the block was older than the immutable tip or already known invalid
+    (``chainSelSync``, ChainSel.hs:433-448: the ``IgnoreBlockOlderThanImmTip`` and
+    ``IgnoreInvalidBlock`` branches deliver ``False``, the others write the block or
+    find it there). A sink without a trace
+    (``events``) or without ``written`` is a difference: both test sinks keep them.
+    """
+    if getattr(sink, "events", None) is None or getattr(sink, "written", None) is None:
+        return "the sink keeps no chain-selection trace or written flags"
+    got = vibe_event_names(_add_block_events(sink)[seen:])
+    if got != h.events:
+        return f"vibe events {list(got)}, Haskell events {list(h.events)}"
+    written = sink.written[-1] if sink.written else None
+    if written != h.written:
+        return f"vibe written {written}, Haskell written {h.written}"
     return None
