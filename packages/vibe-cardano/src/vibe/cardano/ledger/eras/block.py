@@ -57,7 +57,6 @@ raw slices (the body hash and size need nothing else).
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -72,6 +71,7 @@ from vibe.cardano.ledger.eras.shelley.block_body import (
     TxPartDecoders,
     decode_shelley_block_body,
 )
+from vibe.core.resource_registry import MaskedLock
 
 __all__ = [
     "SHELLEY_BASED_ERAS",
@@ -86,6 +86,7 @@ __all__ = [
     "block_issuer_block_header",
     "block_list_len",
     "decode_block",
+    "decoders_registered",
     "encode_block",
     "hash_block_body",
     "needed_tx_ins_for_block",
@@ -406,8 +407,11 @@ def register_header_decoders() -> None:
     # One lock over check-then-register: the initiator runner forks the
     # chain-sync and block-fetch apps on their own threads and each builds its
     # codecs, so two threads can reach here at once. Haskell's codecs are
-    # pure values with no registration, hence no race to mirror.
-    with _HEADER_REGISTRATION_LOCK:
+    # pure values with no registration, hence no race to mirror. Held masked
+    # (``withMVarMasked``, M7.7.12f row 3): with a bare lock, a cancel that
+    # landed right after the acquire left it held for good, and every later
+    # app on every connection blocked here.
+    with _HEADER_REGISTRATION_LOCK.masked():
         for era in SHELLEY_BASED_ERAS:
             index = int(CardanoEra[era.upper()])
             if getattr(cb._HEADER_DECODERS[index], "__vibe_ledger_header__", False):
@@ -421,7 +425,29 @@ def register_header_decoders() -> None:
             cb.register_header_decoder(index, dec)
 
 
-_HEADER_REGISTRATION_LOCK = threading.Lock()
+_HEADER_REGISTRATION_LOCK = MaskedLock()
+
+
+def decoders_registered() -> bool:
+    """Whether :func:`register_header_decoders` and :func:`register_block_decoders` have nothing left to do.
+
+    Takes no lock (reads of module dictionaries only), so the N2N codecs can
+    skip the registration lock once the node has registered at start
+    (M7.7.12f row 3). A ``False`` only sends the caller to the locked,
+    idempotent registration.
+    """
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, block_tag_of_era
+    from vibe.cardano.serialization import cardano_block as cb
+
+    for era in SHELLEY_BASED_ERAS:
+        cardano_era = CardanoEra[era.upper()]
+        if not getattr(cb._HEADER_DECODERS[int(cardano_era)], "__vibe_ledger_header__", False):
+            return False
+        if not getattr(
+            cb._BLOCK_DECODERS[block_tag_of_era(cardano_era)], "__vibe_ledger_block__", False
+        ):
+            return False
+    return all(_TX_PARTS[era] is not _DEFAULT_TX_PARTS[era] for era in _TX_PARTS_MODULE)
 
 
 def era_version(era: str) -> Version:
