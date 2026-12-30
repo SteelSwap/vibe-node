@@ -694,10 +694,13 @@ Tests:
 - **A property.** `prop_densityDisconnectStatic`'s statement: some peer
   goes, never the honest one. It runs on a simpler generator than Haskell's
   `genChains`: a full-density honest chain and strictly sparser forks.
-- **The frozen Haskell answers.** `sharedCandidatePrefix` and
-  `densityDisconnect` runs from the M7.0.16 `genesis-traces` image will be
-  replayed by `tests/conformance/consensus/test_gdd_vectors.py`. It is
-  pending until VNODE-801 freezes them.
+- **The frozen Haskell answers.** `tests/conformance/consensus/test_gdd_vectors.py`
+  replays the `sharedCandidatePrefix` and `densityDisconnect` runs of the
+  M7.0.16 `genesis-traces` image (VNODE-801): the 150 `gdd-static` cases
+  drawn by `prop_densityDisconnectStatic`'s own generator and the 15
+  hand-picked `gdd-run` inputs. The LoE fragment, every suffix, the losing
+  peers in order, every peer's `DensityBounds` and the property's verdict
+  equal Haskell's on all 165 rows.
 
 ## Genesis evidence: the genesis-traces oracle (M7.0.16)
 

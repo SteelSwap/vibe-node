@@ -1606,9 +1606,9 @@ Tests:
   the longest candidate's blocks.
 - `test_blockfetch_state.py` checks the dispatch and the 40 ms interval.
 - `tests/conformance/network/test_fetch_decision_genesis_vectors.py`
-  replays Haskell's own `fetchDecisionsGenesisM`: decisions, traces,
-  demotions and `PeersOrder` writes. It is pending until M7.0.16's T8
-  export is frozen.
+  replays Haskell's own `fetchDecisionsGenesisM` from M7.0.16's
+  `fetch-genesis` vectors: the decisions, traces, demotions and
+  `PeersOrder` writes equal Haskell's on all 200 rows.
 
 ## Block-fetch logic and the client registries (m7.7.12a, VNODE-567)
 
