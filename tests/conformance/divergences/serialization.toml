@@ -167,8 +167,9 @@ owner_branch = "m7.1.7-cardano-envelope-codecs"
 raises = ["AssertionError"]
 note = "45 cases, one per stored block, whose bumped byte turns the era tag 7 (Conway) into 8 (Dijkstra). Haskell's decodeDisk runs the Dijkstra block decoder, which fails at the end of the header, so ValidateAllChunks truncates the chunk there (InvalidChunkFile .. ChunkErrRead); vibe's storage/cardano_disk adapter reads a tag-8 block by its envelope and header only and keeps it (RewriteSecondaryIndex). M7.1.7's removal of the adapter must turn all 45 into agreements: this test then passes (strict XPASS) and the entry is deleted. Only disk corruption reaches this case; no chain we run has a Dijkstra block. The other 2,061 cases agree (test_validate_all_repairs_as_db_analyser)"
 
-# --- m7.0.8c decode-edge probes (VNODE-488, audit gap G3): the text of a Conway
-# transaction's own decode failure. vibe's verdict, TxId and (through the node's N2C
+# --- m7.0.8c decode-edge probes (VNODE-488, audit gap G3): the text of a
+# transaction's own decode failure (Conway; inside a GenTx also a pre-Conway era's,
+# 448 era-index rows, 180 of them differ). vibe's verdict, TxId and (through the node's N2C
 # codec) failure offset are Haskell's on all 27,347 requests of the pinned 11.2.4-e7
 # oracle's answers (test_vibe_decodes_as_haskell). The transaction's own failure text
 # is the pycardano fork's (design D-I1): on the `tx` request the offset is the fork's
@@ -240,53 +241,53 @@ test_id = "tests/conformance/test_decode_edge_vectors.py::test_transaction_failu
 finding = "VNODE-686"
 owner_branch = "m7.1.4-pycardano-fork-failure-texts"
 raises = ["AssertionError"]
-note = "n2c-gentx shard 0: a Conway transaction's own decode failure carries the pycardano fork's wording inside tag 24 (the offset is Haskell's), not cardano-ledger's; text only, the verdict agrees"
+note = "n2c-gentx shard 0: a transaction's own decode failure (Conway, or the pre-Conway era an era-index edit selects) carries the pycardano fork's wording inside tag 24 (the offset is Haskell's), not cardano-ledger's; text only, the verdict agrees"
 
 [[divergence]]
 test_id = "tests/conformance/test_decode_edge_vectors.py::test_transaction_failure_text_is_haskells[n2c-gentx-1]"
 finding = "VNODE-686"
 owner_branch = "m7.1.4-pycardano-fork-failure-texts"
 raises = ["AssertionError"]
-note = "n2c-gentx shard 1: a Conway transaction's own decode failure carries the pycardano fork's wording inside tag 24 (the offset is Haskell's), not cardano-ledger's; text only, the verdict agrees"
+note = "n2c-gentx shard 1: a transaction's own decode failure (Conway, or the pre-Conway era an era-index edit selects) carries the pycardano fork's wording inside tag 24 (the offset is Haskell's), not cardano-ledger's; text only, the verdict agrees"
 
 [[divergence]]
 test_id = "tests/conformance/test_decode_edge_vectors.py::test_transaction_failure_text_is_haskells[n2c-gentx-2]"
 finding = "VNODE-686"
 owner_branch = "m7.1.4-pycardano-fork-failure-texts"
 raises = ["AssertionError"]
-note = "n2c-gentx shard 2: a Conway transaction's own decode failure carries the pycardano fork's wording inside tag 24 (the offset is Haskell's), not cardano-ledger's; text only, the verdict agrees"
+note = "n2c-gentx shard 2: a transaction's own decode failure (Conway, or the pre-Conway era an era-index edit selects) carries the pycardano fork's wording inside tag 24 (the offset is Haskell's), not cardano-ledger's; text only, the verdict agrees"
 
 [[divergence]]
 test_id = "tests/conformance/test_decode_edge_vectors.py::test_transaction_failure_text_is_haskells[n2c-gentx-3]"
 finding = "VNODE-686"
 owner_branch = "m7.1.4-pycardano-fork-failure-texts"
 raises = ["AssertionError"]
-note = "n2c-gentx shard 3: a Conway transaction's own decode failure carries the pycardano fork's wording inside tag 24 (the offset is Haskell's), not cardano-ledger's; text only, the verdict agrees"
+note = "n2c-gentx shard 3: a transaction's own decode failure (Conway, or the pre-Conway era an era-index edit selects) carries the pycardano fork's wording inside tag 24 (the offset is Haskell's), not cardano-ledger's; text only, the verdict agrees"
 
 [[divergence]]
 test_id = "tests/conformance/test_decode_edge_vectors.py::test_transaction_failure_text_is_haskells[n2c-gentx-4]"
 finding = "VNODE-686"
 owner_branch = "m7.1.4-pycardano-fork-failure-texts"
 raises = ["AssertionError"]
-note = "n2c-gentx shard 4: a Conway transaction's own decode failure carries the pycardano fork's wording inside tag 24 (the offset is Haskell's), not cardano-ledger's; text only, the verdict agrees"
+note = "n2c-gentx shard 4: a transaction's own decode failure (Conway, or the pre-Conway era an era-index edit selects) carries the pycardano fork's wording inside tag 24 (the offset is Haskell's), not cardano-ledger's; text only, the verdict agrees"
 
 [[divergence]]
 test_id = "tests/conformance/test_decode_edge_vectors.py::test_transaction_failure_text_is_haskells[n2c-gentx-5]"
 finding = "VNODE-686"
 owner_branch = "m7.1.4-pycardano-fork-failure-texts"
 raises = ["AssertionError"]
-note = "n2c-gentx shard 5: a Conway transaction's own decode failure carries the pycardano fork's wording inside tag 24 (the offset is Haskell's), not cardano-ledger's; text only, the verdict agrees"
+note = "n2c-gentx shard 5: a transaction's own decode failure (Conway, or the pre-Conway era an era-index edit selects) carries the pycardano fork's wording inside tag 24 (the offset is Haskell's), not cardano-ledger's; text only, the verdict agrees"
 
 [[divergence]]
 test_id = "tests/conformance/test_decode_edge_vectors.py::test_transaction_failure_text_is_haskells[n2c-gentx-6]"
 finding = "VNODE-686"
 owner_branch = "m7.1.4-pycardano-fork-failure-texts"
 raises = ["AssertionError"]
-note = "n2c-gentx shard 6: a Conway transaction's own decode failure carries the pycardano fork's wording inside tag 24 (the offset is Haskell's), not cardano-ledger's; text only, the verdict agrees"
+note = "n2c-gentx shard 6: a transaction's own decode failure (Conway, or the pre-Conway era an era-index edit selects) carries the pycardano fork's wording inside tag 24 (the offset is Haskell's), not cardano-ledger's; text only, the verdict agrees"
 
 [[divergence]]
 test_id = "tests/conformance/test_decode_edge_vectors.py::test_transaction_failure_text_is_haskells[n2c-gentx-7]"
 finding = "VNODE-686"
 owner_branch = "m7.1.4-pycardano-fork-failure-texts"
 raises = ["AssertionError"]
-note = "n2c-gentx shard 7: a Conway transaction's own decode failure carries the pycardano fork's wording inside tag 24 (the offset is Haskell's), not cardano-ledger's; text only, the verdict agrees"
+note = "n2c-gentx shard 7: a transaction's own decode failure (Conway, or the pre-Conway era an era-index edit selects) carries the pycardano fork's wording inside tag 24 (the offset is Haskell's), not cardano-ledger's; text only, the verdict agrees"
