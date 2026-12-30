@@ -422,7 +422,7 @@ e8 is built on the devnet host's classic image store by
 `scripts/build_e8.sh`, the way genesis-traces is pinned ("Genesis traces",
 `build_genesis_traces.sh`): twice on top of the deps image
 `vibe-node/ledger-oracle-deps:11.2.4-m7010`
-`sha256:414a83719408ee94749e869bd8e2edb9ffd9ca98a10aca147c995b9e52423592`,
+(`sha256:414a8371…`, the full ID in the Base row of "Genesis traces"),
 the base genesis-traces is pinned on, the second time with every stage the
 runtime image is built from after `deps` uncached (`build`,
 `gen-header-deps`, `gen-header-build`, `runtime`), and the two image IDs
