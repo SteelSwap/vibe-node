@@ -491,6 +491,13 @@ class _AsyncExceptionCarrier(BaseException):
         if exc is None:
             return _StrayAsyncException()
         _arrived(me, exc)
+        if depth == 0:
+            landed = sys._getframe(1)
+            if landed.f_code is _WITH_REGISTRY_EXIT_CODE and landed.f_lasti == 0:
+                # Landed on the entry (RESUME) of with_registry's __exit__,
+                # the one point before its mask: run the exit here instead
+                # (M7.7.12f row 19, see _exit_where_landed).
+                return _exit_where_landed(landed, exc)
         return exc
 
 
@@ -2553,12 +2560,28 @@ class _Registry:
 
 
 class _WithRegistry(AbstractContextManager[ResourceRegistry]):
+    """``withRegistry``: ``bracket newRegistry closeRegistry`` (RR:733-737).
+
+    The release runs masked, as ``bracket`` 's does. ``__exit__`` masks the
+    owner with plain loads and stores as its first statement, before any
+    eval-breaker point, as :func:`general_bracket` 's handler does; the one
+    point before that store is the function's own entry (its ``RESUME``),
+    where a throw that was already pending lands. The carrier then runs the
+    exit itself (:func:`_exit_where_landed`), so the registry is closed
+    however the throw arrives (M7.7.12f row 19). Before, a throw at that
+    entry, or any throw other than the registry's own failure in the
+    pre-close loop, left the registry open with its threads running.
+    """
+
     def __enter__(self) -> ResourceRegistry:
         import vibe.core.stm  # noqa: F401 -- loaded now, not first by _throw_to under a lock
 
-        self._registry = _Registry()
+        registry = _Registry()
+        self._registry = registry
+        self._owner = registry.owner
+        self._c_owner = ctypes.c_ulong(registry.owner)
         _install_main_wake()
-        return self._registry
+        return registry
 
     def __exit__(
         self,
@@ -2566,45 +2589,128 @@ class _WithRegistry(AbstractContextManager[ResourceRegistry]):
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> bool:
+        # Masked first, with no eval-breaker point before the store (plain
+        # loads, membership tests, a dict store): GHC's bracket release runs
+        # masked. A carrier already pending is cleared by the C call below
+        # before the next such point and deferred.
+        me = self._owner
+        if me in _mask_depth:
+            _mask_depth[me] = _mask_depth[me] + 1
+        else:
+            _mask_depth[me] = 1
+        if me in _in_flight:
+            _set_async_exc(self._c_owner, None)
+            _take_back_in_flight(me)
+        try:
+            return self._exit_masked(exc, None)
+        finally:
+            # No frame cycle (see _take_deferred): an exception raised by the
+            # exit has this frame in its traceback, and ``self`` reaches the
+            # registry's ``_first_failure``.
+            exc = tb = None
+            del self
+
+    def _exit_masked(self, exc: BaseException | None, arrived: BaseException | None) -> bool:
+        """The exit with this thread masked one level by the caller; that level ends here.
+
+        Marks the registry closing (no linked failure is thrown from then
+        on), drops a thrown failure that has not arrived (raised below
+        instead), closes the registry, then ends the mask. What leaves, in
+        order: the registry's first linked failure, unless it already is
+        what propagates (Haskell delivers the pending ``throwTo`` once
+        ``closeRegistry`` 's mask ends, so it replaces whatever was
+        propagating); else a throw from elsewhere that arrived meanwhile
+        (``arrived``, one that interrupted a wait, or one deferred until the
+        mask's end), delivered after the close as GHC delivers a ``throwTo``
+        at the unmask; else what the close raised; else ``exc`` propagates.
+        """
         registry = self._registry
-        # Stop deliveries; drop a thrown failure that has not arrived yet (it
-        # is raised below instead). A delivery may land while we do this.
-        while True:
-            try:
-                with registry._lock.masked():
-                    registry._closing = True
-                    thrown = registry._failure_thrown
-                if thrown:
-                    _clear_async_exc(registry.owner)
-                break
-            except ExceptionInLinkedThread as arrived:
-                if arrived is not registry._first_failure:
-                    raise
+        me = self._owner
+        interrupts: list[BaseException] = [] if arrived is None else [arrived]
+
+        def mark_closing() -> bool:
+            with registry._lock.masked():
+                registry._closing = True
+                return registry._failure_thrown
+
+        thrown = _uninterruptibly(interrupts, mark_closing)
+        if thrown:
+            # The failure was thrown and has not arrived: drop it, it is raised
+            # below (as _clear_async_exc did, but only that throw: one from
+            # elsewhere stays pending for the end of the mask).
+            first = registry._first_failure
+            if _rethrow_pending.get(me) is first:
+                _rethrow_pending.pop(me, None)
+            if _swallowed.get(me) is first:
+                _swallowed.pop(me, None)
+            _await_throwers(me)
+            if _deferred.get(me) is first:
+                _held.pop(me, None)  # first: a throw after it is deferred, as to a masked thread
+                _deferred.pop(me, None)
+            first = None
         close_exc: BaseException | None = None
         try:
             registry.close_registry()
         except BaseException as e:
             close_exc = e
         failure = registry._first_failure
+        deferred = _mask_pop()
+        outside = [e for e in interrupts if e is not failure]
+        if deferred is not None and deferred is not failure:
+            outside.append(deferred)
+        outcome: BaseException | None = None
         if failure is not None and not (_in_chain(exc, failure) or _in_chain(close_exc, failure)):
-            # Haskell delivers the pending throwTo once closeRegistry's mask
-            # ends, so the linked failure replaces whatever was propagating.
-            failure.__context__ = close_exc or exc
-            try:
-                raise failure
-            finally:
-                # No frame cycle (see _take_deferred): ``failure`` and the
-                # registry (its ``_first_failure``, reached through ``self``
-                # too) hold the exception.
-                failure = close_exc = exc = tb = registry = None  # type: ignore[assignment]
-                del self
-        if close_exc is not None:
-            try:
-                raise close_exc
-            finally:
-                close_exc = exc = tb = registry = None  # type: ignore[assignment]
-                del self
-        return False
+            outcome = failure
+        elif outside:
+            outcome = outside[-1]
+        elif close_exc is not None:
+            outcome = close_exc
+        if outcome is None:
+            return False
+        if outcome is not exc and outcome is not close_exc:
+            outcome.__context__ = close_exc or exc
+        try:
+            raise outcome
+        finally:
+            # No frame cycle (see _take_deferred): ``outcome`` and the
+            # registry (its ``_first_failure``, reached through ``self``
+            # too) hold the exception.
+            outcome = failure = close_exc = exc = arrived = deferred = None  # type: ignore[assignment]
+            interrupts = outside = []
+            registry = None  # type: ignore[assignment]
+            del self
+
+
+_WITH_REGISTRY_EXIT_CODE = _WithRegistry.__exit__.__code__
+
+
+def _exit_where_landed(frame: Any, thrown: BaseException) -> BaseException:
+    """A throw landed on ``_WithRegistry.__exit__`` 's entry: close the registry, then raise.
+
+    CPython checks for a pending asynchronous exception at every function
+    entry (``RESUME``), so a throw set just before the ``with`` statement
+    calls ``__exit__`` lands there, before ``__exit__`` 's first statement
+    can mask the thread, and ``__exit__`` never runs: the registry stayed
+    open (M7.7.12f row 19). The carrier (running in the owner, at that
+    entry) calls this instead of returning the throw: it masks the thread
+    as ``__exit__`` would, runs the exit with the throw as one that arrived
+    meanwhile, and returns what the exit raises, which the carrier hands to
+    CPython to raise at the entry. So the registry is closed, and the throw
+    (or the registry's first failure) leaves afterwards, as from GHC's
+    masked ``bracket`` release.
+    """
+    local = frame.f_locals
+    cm: _WithRegistry = local["self"]
+    exc: BaseException | None = local["exc"]
+    local = None  # type: ignore[assignment]
+    _mask_push()
+    try:
+        cm._exit_masked(exc, thrown)
+    except BaseException as outcome:
+        return outcome
+    finally:
+        cm = exc = frame = None  # type: ignore[assignment]
+    return thrown  # pragma: no cover - an arrived throw always leaves the exit
 
 
 def _in_chain(exc: BaseException | None, target: BaseException) -> bool:
