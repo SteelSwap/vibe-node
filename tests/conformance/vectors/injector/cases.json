@@ -858,7 +858,7 @@
    "findings": [
     "VNODE-645"
    ],
-   "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderValidation.hs:368-387 validateEnvelope",
+   "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1900-1933 checkValid; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderStateHistory.hs:227-247 validateHeader; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderValidation.hs:377-380 validateEnvelope",
    "holds": [
     [
      0,
@@ -867,6 +867,7 @@
    ],
    "module": "M7.3.8c",
    "name": "dup_header_repeat",
+   "pending": "M7.7.13",
    "phases": [
     [
      0,
@@ -1411,5 +1412,5 @@
   }
  ],
  "target_block": 5,
- "what": "the crafted-header injector's cases (M7.3.8, M7.3.9b(b)): the first blocks of the M7.0.11c re-signing chain, then each case's crafted blocks, re-signed with the chain's throwaway pool keys"
+ "what": "the prepared-chain injector's cases (M7.3.8c; M7.3.8, M7.3.9b(b), M7.3.13c, M7.3.5): the first blocks of the M7.0.11c re-signing chain, then each case's crafted blocks, re-signed with the chain's throwaway pool keys; a case's pending names the module whose landing makes its rejection must-pass for vibe"
 }

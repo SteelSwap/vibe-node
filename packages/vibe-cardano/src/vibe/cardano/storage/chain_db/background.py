@@ -74,9 +74,11 @@ from vibe.cardano.storage.chain_db.chain_sel import chain_sel_sync
 from vibe.cardano.storage.chain_db.chain_sel_types import (
     AddBlockTraceEvent,
     ChainSelMessage,
+    ChainSelReprocessLoEBlocks,
     ChainSelStarvationTraceEvent,
     InternalChain,
     PoppedBlockFromQueue,
+    PoppedReprocessLoEBlocksFromQueue,
     PoppingFromQueue,
     close_chain_sel_queue,
     get_chain_sel_message,
@@ -669,18 +671,20 @@ def ledger_db_task_watcher(
 
 
 def add_block_runner(fuse: Fuse, cdb: ChainDbEnv[Any, Any]) -> NoReturn:
-    """Forever: take the oldest queued block and run chain selection for it, under ``fuse``.
+    """Forever: take the oldest queued message and run chain selection for it, under ``fuse``.
 
     Each round traces ``PoppingFromQueue``, then, with full load on the fuse
     (a second runner on the same fuse raises ``FuseBlownException``), takes
     a message (``getChainSelMessage``, tracing the starvation), traces
-    ``PoppedBlockFromQueue`` and runs ``chainSelSync`` and
+    ``PoppedBlockFromQueue`` (``PoppedReprocessLoEBlocksFromQueue`` for a
+    reprocessing of LoE-postponed blocks) and runs ``chainSelSync`` and
     ``processedChainSelMessage`` for it. If that raises, or the thread is
-    cancelled meanwhile, the block's ``varBlockWrittenToDisk`` gets ``False``
+    cancelled meanwhile, a block's ``varBlockWrittenToDisk`` gets ``False``
     and its ``varBlockProcessed`` ``FailedToAddBlock "Failed to add block
-    synchronously"`` (unless already filled), the queue is closed (every
-    queued block fails with ``"Queue flushed"``) and the exception is
-    re-raised; the fuse then stays blown (``withFuse``'s WARNING).
+    synchronously"`` (a reprocess message's ``varProcessed`` gets ``()``),
+    unless already filled; the queue is closed (every queued message's
+    promise is delivered) and the exception is re-raised; the fuse then stays
+    blown (``withFuse``'s WARNING).
 
     The message is taken masked (``bracketOnError``'s acquire); the wait for
     one stays interruptible (an STM ``retry``), so a cancel while the queue
@@ -717,13 +721,21 @@ def add_block_runner(fuse: Fuse, cdb: ChainDbEnv[Any, Any]) -> NoReturn:
         ) -> None:
             if isinstance(exit_case, ExitCaseSuccess):
                 return  # ``bracketOnError``: nothing to release on success
-            bta = msg.block_to_add
-            bta.var_block_written_to_disk.try_put(False)
-            bta.var_block_processed.try_put(FailedToAddBlock("Failed to add block synchronously"))
+            if isinstance(msg, ChainSelReprocessLoEBlocks):
+                msg.var_processed.try_put(None)
+            else:
+                bta = msg.block_to_add
+                bta.var_block_written_to_disk.try_put(False)
+                bta.var_block_processed.try_put(
+                    FailedToAddBlock("Failed to add block synchronously")
+                )
             close_chain_sel_queue(queue)
 
         def use(msg: ChainSelMessage) -> None:
-            trace(PoppedBlockFromQueue(block_real_point(msg.block_to_add.block_to_add)))
+            if isinstance(msg, ChainSelReprocessLoEBlocks):
+                trace(PoppedReprocessLoEBlocksFromQueue())
+            else:
+                trace(PoppedBlockFromQueue(block_real_point(msg.block_to_add.block_to_add)))
             runner.run(chain_sel_sync(cdb, msg))
             processed_chain_sel_message(queue, msg)
 

@@ -12,13 +12,14 @@ What is here, in Haskell order:
   ``vibe.core.stm`` ``TVar`` since m7.6.9c);
 * ``InvalidBlocks`` and ``InvalidBlockInfo`` (T:539-574);
 * ``ChainSelQueue``, ``BlockToAdd``, ``ChainSelMessage`` and their operations
-  (T:576-797). Only the ``ChainSelAddBlock`` message is ported:
-  ``ChainSelReprocessLoEBlocks`` (the Limit on Eagerness) and
-  ``ChainSelAddPerasCert`` are NEW (plan §7.2);
+  (T:576-797). The ``ChainSelAddBlock`` and ``ChainSelReprocessLoEBlocks``
+  messages are ported (the second, the Limit on Eagerness's, since M7.6.10:
+  docs/development/genesis-mode.md); ``ChainSelAddPerasCert`` is NEW (plan
+  §7.2; 11.2.4 runs no Peras);
 * the chain-selection trace types (T:802-1158): ``TraceAddBlockEvent``,
   ``SelectionChangedInfo``, ``TraceValidationEvent``,
   ``TracePipeliningEvent``, ``TraceInitChainSelEvent`` and
-  ``TraceChainSelStarvationEvent``, without the LoE and Peras constructors.
+  ``TraceChainSelStarvationEvent``, without the Peras constructors.
 
 Python shapes of the STM pieces (the storage gap entry "ChainDB and LedgerDB
 publish state through one immutable snapshot swap, not STM"):
@@ -66,6 +67,7 @@ from vibe.cardano.storage.chain_db.api import (
     AddBlockResult,
     FailedToAddBlock,
     InvalidBlockPunishment,
+    LoE,
 )
 from vibe.cardano.storage.chain_db.follower_impl import FollowerEnv
 from vibe.core import stm
@@ -77,11 +79,13 @@ __all__ = [
     "AddBlockValidation",
     "AddedBlockToQueue",
     "AddedBlockToVolatileDB",
+    "AddedReprocessLoEBlocksToQueue",
     "AddedToCurrentChain",
     "BlockToAdd",
     "ChainSelAddBlock",
     "ChainSelMessage",
     "ChainSelQueue",
+    "ChainSelReprocessLoEBlocks",
     "ChainSelStarvationEvent",
     "ChainSelStarvationTraceEvent",
     "ChainSelectionLoEDebug",
@@ -101,6 +105,7 @@ __all__ = [
     "OutdatedTentativeHeader",
     "PipeliningEvent",
     "PoppedBlockFromQueue",
+    "PoppedReprocessLoEBlocksFromQueue",
     "PoppingFromQueue",
     "PromiseVar",
     "RisingEdge",
@@ -117,6 +122,7 @@ __all__ = [
     "Var",
     "WeightedSelectView",
     "add_block_to_add",
+    "add_reprocess_loe_blocks",
     "check_internal_chain",
     "close_chain_sel_queue",
     "get_chain_sel_message",
@@ -422,15 +428,28 @@ class BlockToAdd[Blk]:
 class ChainSelAddBlock[Blk]:
     """Haskell: constructor ``ChainSelAddBlock !(BlockToAdd m blk)`` of ``ChainSelMessage`` (T:611-612).
 
-    The other constructors (``ChainSelAddPerasCert``, ``ChainSelReprocessLoEBlocks``)
-    are NEW (plan §7.2).
+    ``ChainSelAddPerasCert`` is NEW (plan §7.2).
     """
 
     block_to_add: BlockToAdd[Blk]
 
 
-type ChainSelMessage = ChainSelAddBlock[Any]
-"""Haskell: ``data ChainSelMessage m blk`` (T:610-622), its ``ChainSelAddBlock`` constructor only."""
+@dataclass(frozen=True, slots=True)
+class ChainSelReprocessLoEBlocks:
+    """Reprocess the blocks the LoE postponed; ``var_processed`` is the ``ChainSelectionPromise``'s.
+
+    It shares the FIFO with the blocks, so it sees every block queued before
+    it, and it has no point (it is not in the queue's multiset).
+
+    Haskell: constructor ``ChainSelReprocessLoEBlocks !(StrictTMVar m ())`` of
+    ``ChainSelMessage`` (T:618-621).
+    """
+
+    var_processed: PromiseVar[None]
+
+
+type ChainSelMessage = ChainSelAddBlock[Any] | ChainSelReprocessLoEBlocks
+"""Haskell: ``data ChainSelMessage m blk`` (T:610-621), without ``ChainSelAddPerasCert``."""
 
 
 class _AddBlockPromise[Blk]:
@@ -483,13 +502,18 @@ class ChainSelQueue:
         with self._lock:
             return len(self._items)
 
-    async def _write(self, msg: ChainSelMessage, pt: RealPoint) -> int:
-        """``writeTBQueue`` and the ``MultiSet.insert``, one step; returns the new length."""
+    async def _write(self, msg: ChainSelMessage, pt: RealPoint | None) -> int:
+        """``writeTBQueue`` and the ``MultiSet.insert``, one step; returns the new length.
+
+        ``pt`` is ``None`` for a message without a point
+        (``ChainSelReprocessLoEBlocks``: ``addReprocessLoEBlocks`` inserts none, T:689-705).
+        """
         while True:
             with self._lock:
                 if len(self._items) < self.capacity:
                     self._items.append(msg)
-                    self._points[pt] += 1
+                    if pt is not None:
+                        self._points[pt] += 1
                     n = len(self._items)
                 else:
                     n = 0
@@ -590,6 +614,36 @@ async def add_block_to_add[Blk](
     return _AddBlockPromise(written, processed)
 
 
+class _ChainSelectionPromise:
+    """``ChainSelectionPromise`` over a reprocess message's variable (``readTMVar``)."""
+
+    __slots__ = ("_processed",)
+
+    def __init__(self, processed: PromiseVar[None]) -> None:
+        self._processed = processed
+
+    async def wait_chain_selection_promise(self) -> None:
+        await self._processed.read()
+
+
+async def add_reprocess_loe_blocks(
+    tracer: Callable[[Any], None], queue: ChainSelQueue
+) -> _ChainSelectionPromise:
+    """Queue a ``ChainSelReprocessLoEBlocks``; waits while the queue is full.
+
+    ``tracer`` takes ``TraceAddBlockEvent``s: ``AddedReprocessLoEBlocksToQueue
+    RisingEdge`` before and ``FallingEdgeWith`` the new queue length after.
+    No point enters the multiset.
+
+    Haskell: ``addReprocessLoEBlocks`` (T:689-705).
+    """
+    processed: PromiseVar[None] = PromiseVar()
+    tracer(AddedReprocessLoEBlocksToQueue(RisingEdge()))
+    size = await queue._write(ChainSelReprocessLoEBlocks(processed), None)
+    tracer(AddedReprocessLoEBlocksToQueue(FallingEdgeWith(size)))
+    return _ChainSelectionPromise(processed)
+
+
 def get_chain_sel_message(
     starvation_tracer: Callable[[ChainSelStarvationEvent], None],
     starvation_var: Var[ChainSelStarvation],
@@ -609,29 +663,37 @@ def get_chain_sel_message(
     if prev is not ChainSelStarvationOngoing():
         starvation_tracer(ChainSelStarvationEvent(RisingEdge()))
     msg = queue.read_blocking()
-    # terminateStarvationMeasure: only a ChainSelAddBlock ends it with a point.
-    pt = block_real_point(msg.block_to_add.block_to_add)
-    starvation_tracer(ChainSelStarvationEvent(FallingEdgeWith(pt)))
-    starvation_var.write(ChainSelStarvationEndedAt(time.monotonic()))
+    # terminateStarvationMeasure: only a ChainSelAddBlock ends it (T:737-744);
+    # a ChainSelReprocessLoEBlocks leaves the starvation ongoing.
+    if isinstance(msg, ChainSelAddBlock):
+        pt = block_real_point(msg.block_to_add.block_to_add)
+        starvation_tracer(ChainSelStarvationEvent(FallingEdgeWith(pt)))
+        starvation_var.write(ChainSelStarvationEndedAt(time.monotonic()))
     return msg
 
 
 def close_chain_sel_queue(queue: ChainSelQueue) -> None:
-    """Flush the queue and fail every flushed block's ``block_processed`` promise.
+    """Flush the queue and deliver every flushed message's promise.
 
-    Haskell: ``closeChainSelQueue`` (T:747-759): ``tryPutTMVar
-    (varBlockProcessed ab) (FailedToAddBlock "Queue flushed")``.
+    A block's ``block_processed`` gets ``FailedToAddBlock "Queue flushed"``;
+    a reprocess message's promise gets ``()``.
+
+    Haskell: ``closeChainSelQueue`` (T:747-759).
     """
     for msg in queue.flush():
-        msg.block_to_add.var_block_processed.try_put(FailedToAddBlock("Queue flushed"))
+        if isinstance(msg, ChainSelReprocessLoEBlocks):
+            msg.var_processed.try_put(None)
+        else:
+            msg.block_to_add.var_block_processed.try_put(FailedToAddBlock("Queue flushed"))
 
 
 def processed_chain_sel_message(queue: ChainSelQueue, msg: ChainSelMessage) -> None:
-    """Drop the processed block's point from the multiset.
+    """Drop the processed block's point from the multiset (a reprocess message has none).
 
     Haskell: ``processedChainSelMessage`` (T:762-774).
     """
-    queue._delete_point(block_real_point(msg.block_to_add.block_to_add))
+    if isinstance(msg, ChainSelAddBlock):
+        queue._delete_point(block_real_point(msg.block_to_add.block_to_add))
 
 
 def member_chain_sel_queue(queue: ChainSelQueue) -> Callable[[RealPoint], bool]:
@@ -771,6 +833,18 @@ class PoppedBlockFromQueue:
 
 
 @dataclass(frozen=True, slots=True)
+class AddedReprocessLoEBlocksToQueue:
+    """Haskell: ``AddedReprocessLoEBlocksToQueue (Enclosing' Word)`` (T:929)."""
+
+    edge: RisingEdge | FallingEdgeWith[int]
+
+
+@dataclass(frozen=True, slots=True)
+class PoppedReprocessLoEBlocksFromQueue:
+    """Haskell: ``PoppedReprocessLoEBlocksFromQueue`` (T:931)."""
+
+
+@dataclass(frozen=True, slots=True)
 class AddedBlockToVolatileDB:
     """Haskell: ``AddedBlockToVolatileDB (RealPoint blk) BlockNo IsEBB Enclosing`` (T:933).
 
@@ -808,15 +882,14 @@ class StoreButDontChange:
 
 @dataclass(frozen=True, slots=True)
 class ChainSelectionLoEDebug:
-    """The current chain and the LoE fragment; ``loe`` is ``None`` for ``LoEDisabled``.
+    """The current chain and the sanitised LoE fragment (its headers without the time).
 
-    The LoE is NEW (plan §7.2), so ``loe`` is always ``None``.
-
-    Haskell: ``ChainSelectionLoEDebug (AnchoredFragment (Header blk)) (LoE ...)`` (T:944).
+    Haskell: ``ChainSelectionLoEDebug (AnchoredFragment (Header blk)) (LoE
+    (AnchoredFragment (Header blk)))`` (T:944).
     """
 
     cur_chain: AnchoredFragment[Any]
-    loe: None = None
+    loe: LoE[AnchoredFragment[Any]]
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,0 +1,605 @@
+{
+  "block": {
+    "index": 68,
+    "original_sha256": "b7fcd025044d43a772488424af3afa7dc3987c32707751c983eaa4eec838c0b6",
+    "slot": 1313
+  },
+  "cases": [
+    {
+      "block": "blocks/control_empty_body.cbor",
+      "block_sha256": "b7fcd025044d43a772488424af3afa7dc3987c32707751c983eaa4eec838c0b6",
+      "case": "control_empty_body",
+      "gap": "control",
+      "is_valid": [],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [],
+      "what": "block 68 itself: an empty body, the header re-signed unchanged (its own bytes)"
+    },
+    {
+      "block": "blocks/control_payment.cbor",
+      "block_sha256": "ca027d1ee72e0e9b5984028cebbfc3e83504dc74944cbe6007f371fd31677f93",
+      "case": "control_payment",
+      "gap": "control",
+      "is_valid": [
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "9f5e6c0429eb361c1484281d8b590963121be6e491f6cf1c0e8187df31c5c2cf"
+      ],
+      "what": "one key payment from a planted output: the derived state's outputs are spendable"
+    },
+    {
+      "block": "blocks/refs_block_at_limit.cbor",
+      "block_sha256": "bbb1052d393e94667e298899bbcd71c7900f801f5aaef01b27cbb08a55ce96f0",
+      "case": "refs_block_at_limit",
+      "gap": "G18 blocks-body-05",
+      "is_valid": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "08a79e805e858344e0335c96fd7411db41cb051dc0ed3dc353a6f4bdd38c03b9",
+        "cf4b293c0b502298d075682e82c3b3da61f237c2a00e6680ed5e1d9c9cdac172",
+        "034bc6f625062bf7655871058d63c90cbe6a26d1af24d41e86e3bb904f8ed6e3",
+        "8b560f7a05131b46f2d1968a7dfe4763f185061a9e2bd9d5174a8922fec8cc8f",
+        "392e5a5ce4caa5b6188b11ceafcb70227d4d758fa61c3dff9017263d438d30d7",
+        "9b1004bbf318c6bab28a7b757a7484b708a60e54357ba95d1f89499f98f0ed84"
+      ],
+      "what": "five txs reference REF_A (200000), a sixth REF_B (48576): 1048576 bytes"
+    },
+    {
+      "block": "blocks/refs_block_over_by_one.cbor",
+      "block_sha256": "f994b20f7f2f738521f50ffadaec9b9bb89b2dea4cfcb69a2b1e8fb0d208b5fa",
+      "case": "refs_block_over_by_one",
+      "gap": "G18 blocks-body-05",
+      "is_valid": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "08a79e805e858344e0335c96fd7411db41cb051dc0ed3dc353a6f4bdd38c03b9",
+        "cf4b293c0b502298d075682e82c3b3da61f237c2a00e6680ed5e1d9c9cdac172",
+        "034bc6f625062bf7655871058d63c90cbe6a26d1af24d41e86e3bb904f8ed6e3",
+        "8b560f7a05131b46f2d1968a7dfe4763f185061a9e2bd9d5174a8922fec8cc8f",
+        "392e5a5ce4caa5b6188b11ceafcb70227d4d758fa61c3dff9017263d438d30d7",
+        "00b206137c0e0fafcedf815e4a08cc0a29a1bf8db7b2612da611a867ea0ff147"
+      ],
+      "what": "five txs reference REF_A (200000), a sixth REF_B + 1: 1048577 bytes"
+    },
+    {
+      "block": "blocks/refs_block_created_in_block.cbor",
+      "block_sha256": "8d192437540c74747707158a31f6bfc1355657074585ff183ee1616d151fb9c0",
+      "case": "refs_block_created_in_block",
+      "gap": "G18 blocks-body-05",
+      "is_valid": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "11f15bce99a0914d821a325c22affd9203e0bb577bd415c74474ecc1d0f56179",
+        "08a79e805e858344e0335c96fd7411db41cb051dc0ed3dc353a6f4bdd38c03b9",
+        "cf4b293c0b502298d075682e82c3b3da61f237c2a00e6680ed5e1d9c9cdac172",
+        "034bc6f625062bf7655871058d63c90cbe6a26d1af24d41e86e3bb904f8ed6e3",
+        "8b560f7a05131b46f2d1968a7dfe4763f185061a9e2bd9d5174a8922fec8cc8f",
+        "392e5a5ce4caa5b6188b11ceafcb70227d4d758fa61c3dff9017263d438d30d7",
+        "0dd280bda91e8d0c1d0c78258616b13c4f63301b2a2db4a21e1bbb71091a2f84"
+      ],
+      "what": "tx0 creates a 12000-byte reference script; txs 1-5 reference REF_A (200000); tx6 references tx0's output and REF_B (48576). Block-start UTxO sum 1048576; running-union sum 1060576"
+    },
+    {
+      "block": "blocks/refs_block_collateral_return.cbor",
+      "block_sha256": "9daa77d986901deacf3e6d7ff93e26fff72b62aaf712fd92e9e6d5b135dd2d75",
+      "case": "refs_block_collateral_return",
+      "gap": "G18 blocks-body-05",
+      "is_valid": [
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "f55506c40481c8f4aabebcc41db3cb72058223e9b5b50f16cbda3ac741b11196",
+        "08a79e805e858344e0335c96fd7411db41cb051dc0ed3dc353a6f4bdd38c03b9",
+        "cf4b293c0b502298d075682e82c3b3da61f237c2a00e6680ed5e1d9c9cdac172",
+        "034bc6f625062bf7655871058d63c90cbe6a26d1af24d41e86e3bb904f8ed6e3",
+        "8b560f7a05131b46f2d1968a7dfe4763f185061a9e2bd9d5174a8922fec8cc8f",
+        "392e5a5ce4caa5b6188b11ceafcb70227d4d758fa61c3dff9017263d438d30d7",
+        "524c364a281ebc207aae7f0806c3880aee30f3b96747340359e5fe173ebd9294"
+      ],
+      "what": "tx0 is IsValid=False (failing PlutusV3) with a collateral return carrying a 12000-byte reference script; txs 1-5 reference REF_A; tx6 references the collateral return and REF_B. Block-start sum 1048576; running-union (collOuts) sum 1060576"
+    },
+    {
+      "block": "blocks/refs_block_spent_still_counted.cbor",
+      "block_sha256": "a0b2e7e5819b440d827023286684e5de4a2dc22024a534ba4ea6e40b60fde518",
+      "case": "refs_block_spent_still_counted",
+      "gap": "G18 blocks-body-05",
+      "is_valid": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "420a35f5daf002448af7a4cd61c5337816f3f141796bc7f124e57d79eb5b6e3e",
+        "08a79e805e858344e0335c96fd7411db41cb051dc0ed3dc353a6f4bdd38c03b9",
+        "cf4b293c0b502298d075682e82c3b3da61f237c2a00e6680ed5e1d9c9cdac172",
+        "034bc6f625062bf7655871058d63c90cbe6a26d1af24d41e86e3bb904f8ed6e3",
+        "8b560f7a05131b46f2d1968a7dfe4763f185061a9e2bd9d5174a8922fec8cc8f",
+        "392e5a5ce4caa5b6188b11ceafcb70227d4d758fa61c3dff9017263d438d30d7",
+        "60b32f8c4f1f2e3c2de0104e33254f54ac048446a60ad045466102175f0c371d"
+      ],
+      "what": "tx0 spends planted output 33 (a 48576-byte reference script); txs 1-5 reference REF_A; tx6 references the spent output 33 (BadInputsUTxO). Sum with output 33 counted twice 1097152; once 1048576"
+    },
+    {
+      "block": "blocks/tx_refs_at_limit.cbor",
+      "block_sha256": "186754d68800db5bb03168f28c8b523921fc1ac5a4f5a2be6521525372043dba",
+      "case": "tx_refs_at_limit",
+      "gap": "G13 tx-utxo-53 blocks-body-22",
+      "is_valid": [
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "f73b1cb95d46145c3e0c74d33ab07eb7844a3a3bd076ab81a99b48a948a04418"
+      ],
+      "what": "one tx references REF_TA + REF_TF: 204800 bytes"
+    },
+    {
+      "block": "blocks/tx_refs_over_by_one.cbor",
+      "block_sha256": "90f9ded1819370b6e2b09fd535159753c78688395d69257651c8996d0b7d4132",
+      "case": "tx_refs_over_by_one",
+      "gap": "G13 tx-utxo-53 blocks-body-22",
+      "is_valid": [
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "f74cd3e8f1056a3e5be446a291547aceb3d7ce7a52a67a03c4ad6ff0d47b10e1"
+      ],
+      "what": "one tx references REF_TA + REF_TF + 1: 204801 bytes"
+    },
+    {
+      "block": "blocks/tx_refs_over_created_in_block.cbor",
+      "block_sha256": "739e4d284da516e38600b0c41c3275f0bc36d9c27aa8bc6829ffa25abf617d43",
+      "case": "tx_refs_over_created_in_block",
+      "gap": "G13 tx-utxo-53 blocks-body-22",
+      "is_valid": [
+        true,
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "11f15bce99a0914d821a325c22affd9203e0bb577bd415c74474ecc1d0f56179",
+        "00b0ae07029707d8d624bd24c1870523a951de23484c1d3bd9ee985b70eaa2ad"
+      ],
+      "what": "tx0 creates a 12000-byte reference script; tx1 references REF_TA (196603) and it: 208603 bytes against the UTxO after tx0, 196603 against the block start"
+    },
+    {
+      "block": "blocks/x2_withdrawal.cbor",
+      "block_sha256": "9ee66ff7b1684673c6a3bfc1321af48626db059f2a4855bef82deeae45f9d6e2",
+      "case": "x2_withdrawal",
+      "gap": "G13 blocks-body-20 tx-certs-gov-X2",
+      "is_valid": [
+        false
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "5b510e65f4e30f1005a52f3888b5177b357e943b255616ab4d1d4d8279487727"
+      ],
+      "what": "one IsValid=False PlutusV3 spend (failing script, key collateral) that withdraws 0 from the unregistered account bk3 (ConwayWithdrawalsMissingAccounts)"
+    },
+    {
+      "block": "blocks/x2_treasury.cbor",
+      "block_sha256": "e396b86b830bb777d9aa8624662bed6436cfdb8dce40e053a7289e776771bbb1",
+      "case": "x2_treasury",
+      "gap": "G13 blocks-body-20 tx-certs-gov-X2",
+      "is_valid": [
+        false
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "afa2cf935f2699aec63c575bae02980c6882663522b0260c67f6320c62126020"
+      ],
+      "what": "one IsValid=False PlutusV3 spend (failing script, key collateral) that states the treasury plus one (ConwayTreasuryValueMismatch)"
+    },
+    {
+      "block": "blocks/x2_cert.cbor",
+      "block_sha256": "f56137786345c1e816d194e2cbfc8d3aa0ed7859a01e391f4483f01748f80588",
+      "case": "x2_cert",
+      "gap": "G13 blocks-body-20 tx-certs-gov-X2",
+      "is_valid": [
+        false
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "d7b0467eb94d856a67515a070d70a2831b1018ce2a7f660bbe32e2efa1012948"
+      ],
+      "what": "one IsValid=False PlutusV3 spend (failing script, key collateral) that vote-delegates the unregistered credential bk4 (CERTS)"
+    },
+    {
+      "block": "blocks/x2_vote.cbor",
+      "block_sha256": "7c647a0ae2a9464b5d3bf7185f34b7dc4e4bb04f6e7b97b81d6e6eb29d988dbe",
+      "case": "x2_vote",
+      "gap": "G13 blocks-body-20 tx-certs-gov-X2",
+      "is_valid": [
+        false
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "11052ab8160f081cff8e155da783aa2bd5a72a5a9f3b1e12da5913bdd5a8d0d8"
+      ],
+      "what": "one IsValid=False PlutusV3 spend (failing script, key collateral) that votes on G0 as the unregistered DRep bk5 (GOV)"
+    },
+    {
+      "block": "blocks/x2_proposal.cbor",
+      "block_sha256": "3626cecac6440956ff5a466a4d555d76d0bdd636220394b4544cbd74732cb22d",
+      "case": "x2_proposal",
+      "gap": "G13 blocks-body-20 tx-certs-gov-X2",
+      "is_valid": [
+        false
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "eeececc16f3816ecdcb9e5b0a26d08613f72ef321fa3c5751d42c6c2a1b582c8"
+      ],
+      "what": "one IsValid=False PlutusV3 spend (failing script, key collateral) that proposes an info action returning to the unregistered account bk6 (GOV)"
+    },
+    {
+      "block": "blocks/x2_refs.cbor",
+      "block_sha256": "52e41fffe8352f793f6947ab90341f36a9c0b6fee2754c99a826959c92da6247",
+      "case": "x2_refs",
+      "gap": "G13 blocks-body-20 tx-certs-gov-X2",
+      "is_valid": [
+        false
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "dc7adcb1801d27441cd4519ec7d64ad3012bcaed1226b5b0870ac1341ba3a9bb"
+      ],
+      "what": "one IsValid=False PlutusV3 spend (failing script, key collateral) that references 204801 bytes of scripts (ConwayTxRefScriptsSizeTooBig)"
+    },
+    {
+      "block": "blocks/x2_all.cbor",
+      "block_sha256": "7743692d6ad7a94c98831d48c4166d5c849c808d05edf6f84c85a72d77b64a9a",
+      "case": "x2_all",
+      "gap": "G13 blocks-body-20 tx-certs-gov-X2",
+      "is_valid": [
+        false
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "3e52a6cee50acaec44e29273ab5b48da4ed20470fda49f3c91e3f770c2eb574a"
+      ],
+      "what": "one IsValid=False PlutusV3 spend (failing script, key collateral) that withdraws 0 from the unregistered account bk3 (ConwayWithdrawalsMissingAccounts); states the treasury plus one (ConwayTreasuryValueMismatch); vote-delegates the unregistered credential bk4 (CERTS); votes on G0 as the unregistered DRep bk5 (GOV); proposes an info action returning to the unregistered account bk6 (GOV); references 204801 bytes of scripts (ConwayTxRefScriptsSizeTooBig)"
+    },
+    {
+      "block": "blocks/x2_control_valid.cbor",
+      "block_sha256": "4b75106674e7fd94cfb3c700f38b2dca8fbc96f88a82c71367bad9302d62497b",
+      "case": "x2_control_valid",
+      "gap": "G13 blocks-body-20",
+      "is_valid": [
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "65e1d4ff15c2675cecf605874cb7daa7e937ab67cdb333684a8c06df3e514516"
+      ],
+      "what": "x2_all's body flagged IsValid=True, spending the succeeding PlutusV3 output instead, so LEDGER runs every skipped check"
+    },
+    {
+      "block": "blocks/mempool_only_unelected_cc_vote.cbor",
+      "block_sha256": "7f6c7ffd56cb5f0d74bc27749fe5a1304cc291be5456a5bad6c85165a43f804a",
+      "case": "mempool_only_unelected_cc_vote",
+      "gap": "G13 blocks-body-25",
+      "is_valid": [
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "19a94755ffb15a073973a59c82fe8a8021ea279ca1d87883cf2fedc36872e957"
+      ],
+      "what": "a payment with a vote on G0 by h3, the hot key of the non-member c3 (MEMPOOL's ConwayMempoolFailure before PV 11, GOV's check from PV 11)"
+    },
+    {
+      "block": "blocks/mempool_only_all_inputs_spent.cbor",
+      "block_sha256": "bb5de9b10fa6b7e1df70f28c67a120553b4f1816fc9e246a5971fdbd6f18f6c4",
+      "case": "mempool_only_all_inputs_spent",
+      "gap": "G13 blocks-body-25",
+      "is_valid": [
+        true,
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "93b0beafefcae97499092e3b2b846ef0e40e2ac76f44aed0023445d7f5513229",
+        "58da9b12ee167f9cbb729073a25d8cf0f5e93675488f5b826215b60ee7e8d893"
+      ],
+      "what": "tx1 spends only planted output 9, which tx0 spent (MEMPOOL's 'All inputs are spent' never runs for a block)"
+    },
+    {
+      "block": "blocks/input_set_empty.cbor",
+      "block_sha256": "92dd504240d686b8ff287cb7a9d6aaee142c5c1a89e0b7003a62c8433e378b46",
+      "case": "input_set_empty",
+      "gap": "G13 tx-utxo-05",
+      "is_valid": [
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "c6f9eb278adf9c31b85b0ec46c733e9eec1e130ef33b3802b867971644172b57"
+      ],
+      "what": "no spend inputs; w1 withdraws its 5,000,000 reward balance, pays 4,000,000 to bk0 and 1,000,000 in fee"
+    },
+    {
+      "block": "blocks/same_block_collateral_return.cbor",
+      "block_sha256": "873e18cb3ab3fd7143ea05e2f7090f643802b9de5d2fffde4014d8d537d56704",
+      "case": "same_block_collateral_return",
+      "gap": "G13 blocks-body-27",
+      "is_valid": [
+        false,
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "25486fdef9202790572361d9aedc2cbf103cb840997de92d185c2901a3f8de85",
+        "803a82129ad26604748a325311f934bd52ac793f969c0fcff3c5ddf4aef0dd7b"
+      ],
+      "what": "tx0 is IsValid=False (failing PlutusV3, collateral from bk1 with a return); tx1 spends the collateral return TxIn (txid, #outputs)"
+    },
+    {
+      "block": "blocks/same_block_invalid_output.cbor",
+      "block_sha256": "bcfc86439a2a4daa2c526ba89dc5499d464f0bd0703b951d0221724cc01f7ce1",
+      "case": "same_block_invalid_output",
+      "gap": "G13 blocks-body-27",
+      "is_valid": [
+        false,
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "25486fdef9202790572361d9aedc2cbf103cb840997de92d185c2901a3f8de85",
+        "891129fae166c66a1631ca6b95fe1606f12875b8f01b22c04d276b097b56bd54"
+      ],
+      "what": "tx0 is IsValid=False (failing PlutusV3, collateral from bk1 with a return); tx1 spends the IsValid=False transaction's regular output 0"
+    },
+    {
+      "block": "blocks/same_block_collateral_input.cbor",
+      "block_sha256": "67c518676388098c8b0e76d0b40df313250677ea395b180d92f38aaa9967fa6b",
+      "case": "same_block_collateral_input",
+      "gap": "G13 blocks-body-27",
+      "is_valid": [
+        false,
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "25486fdef9202790572361d9aedc2cbf103cb840997de92d185c2901a3f8de85",
+        "a5142d312530251dfe1d5ecaedb3935fc77dcdb71c72314c685075a212164541"
+      ],
+      "what": "tx0 is IsValid=False (failing PlutusV3, collateral from bk1 with a return); tx1 spends the IsValid=False transaction's collateral input"
+    },
+    {
+      "block": "blocks/same_block_invalid_input.cbor",
+      "block_sha256": "ba3715da2d87b3a1bd2afdffa8887f4e4a438d9c4815ce1e7b1bff97da0e875b",
+      "case": "same_block_invalid_input",
+      "gap": "G13 blocks-body-27",
+      "is_valid": [
+        false,
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "25486fdef9202790572361d9aedc2cbf103cb840997de92d185c2901a3f8de85",
+        "c2eb2d2d20ed2486f04172319d9e2cb325d59746b2ed7bcfed6831446b9c1c9b"
+      ],
+      "what": "tx0 is IsValid=False (failing PlutusV3, collateral from bk1 with a return); tx1 spends the IsValid=False transaction's regular key input"
+    },
+    {
+      "block": "blocks/flag_invalid_script_fails.cbor",
+      "block_sha256": "76a1a164702170a6e18490176091506037442c0aa1c57e71229f902ff92d12fe",
+      "case": "flag_invalid_script_fails",
+      "gap": "G13 blocks-body-28/29",
+      "is_valid": [
+        false
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "1f4e6941eef74c74c3e18ce863ec68a81be3ade8d574ee0f8233f62056590e84"
+      ],
+      "what": "a failing PlutusV3 spend flagged IsValid=False (the control)"
+    },
+    {
+      "block": "blocks/flag_valid_script_fails.cbor",
+      "block_sha256": "f06b22f384ca3438f42b4c6d084877fe4b0a5b18dba87ebb3e797fe894c51a08",
+      "case": "flag_valid_script_fails",
+      "gap": "G13 blocks-body-28/29",
+      "is_valid": [
+        true
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "1f4e6941eef74c74c3e18ce863ec68a81be3ade8d574ee0f8233f62056590e84"
+      ],
+      "what": "a failing PlutusV3 spend flagged IsValid=True"
+    },
+    {
+      "block": "blocks/flag_invalid_script_passes.cbor",
+      "block_sha256": "f6cb11448eb8807f6f769788b75e1a4f3806f2a6798d4828da7a360fdcd9e817",
+      "case": "flag_invalid_script_passes",
+      "gap": "G13 blocks-body-28/29",
+      "is_valid": [
+        false
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "1ea8756d3ccac8c254628df3eabb4ae463a637801f1c4c91d8cce4dcf1119eb1"
+      ],
+      "what": "a succeeding PlutusV3 spend flagged IsValid=False"
+    },
+    {
+      "block": "blocks/flag_invalid_no_scripts.cbor",
+      "block_sha256": "e6279235cd8e7ab0c8fe3f21788d695e8fe684682af4ba2fd95e33c7ae66e0f8",
+      "case": "flag_invalid_no_scripts",
+      "gap": "G13 blocks-body-28/29",
+      "is_valid": [
+        false
+      ],
+      "pvs": [
+        10,
+        11
+      ],
+      "txids": [
+        "5c5070e7a9667b02cc627f421208dbd3e0d8e54ee55258f4a543e8b1ff3075c7"
+      ],
+      "what": "a key payment without scripts flagged IsValid=False"
+    }
+  ],
+  "chain": "devnet-resign-chain",
+  "expected": "none: every verdict comes from the oracle (verdicts.jsonl, written by --freeze)",
+  "generator": {
+    "module": "vibe.tools.conformance.block_only_cases",
+    "sources_sha256": {
+      "vibe.tools.conformance.block_only_cases": "841e411e9ca63634102728c7bba75f427bcdcd90364870475785fa4ca0ad3433",
+      "vibe.tools.conformance.resign": "ccfb7c631193e8d21422099feb1d226ed7ea8e1f76fdb409e0f06b0fc33ae3f3",
+      "vibe.tools.conformance.tx_corpus": "46791e70a4cabb228098d4267ec3371f0d5353816dcb3f7bd1b5a43c92b4e309",
+      "vibe.tools.conformance.tx_corpus_gen": "c617eacffbdfec505dcd49f9621f063315e7e9c9cb3969371ab4606235bff35d",
+      "vibe.tools.oracle.gov_vectors": "a4c939f01589321cd7bc11f2faa80ab9455d093502d29806a6f573650871728f"
+    },
+    "version": 1
+  },
+  "module": "m7.0.11g",
+  "oracle": {
+    "digests": true,
+    "freeze": "python -m vibe.tools.conformance.block_only_cases --freeze",
+    "image": "vibe-node/ledger-oracle:11.2.4-e7",
+    "mode": "validate",
+    "op": "apply_block"
+  },
+  "parent": {
+    "index": 67,
+    "snapshot": "1285_db-analyser"
+  },
+  "states": {
+    "pv10": {
+      "derived_from": "tests/conformance/vectors/block/devnet-resign-chain/snapshot/1285_db-analyser",
+      "edits": "gov_vectors.setup_nes(pv=10) + tx_corpus.with_accounts + 26 planted outputs under d6d6423f056e754a5270d577ea5443a93238b18c7b0cac127d08d56aab363429",
+      "state_sha256": "b4e1933c01c24c959b6e578bef48312c2ee228ac4cb92a345f82e0ceecbd859e",
+      "tables_sha256": "78287c4e89d17657609a03b0103662917c63fb7d0871f44d4969f9020522d176"
+    },
+    "pv11": {
+      "derived_from": "tests/conformance/vectors/block/devnet-resign-chain/snapshot/1285_db-analyser",
+      "edits": "gov_vectors.setup_nes(pv=11) + tx_corpus.with_accounts + 26 planted outputs under d6d6423f056e754a5270d577ea5443a93238b18c7b0cac127d08d56aab363429",
+      "state_sha256": "0edb3495f1eee56e522d6301de0ef9f6b335f598d29ff6331207b8f6e3a1a114",
+      "tables_sha256": "78287c4e89d17657609a03b0103662917c63fb7d0871f44d4969f9020522d176"
+    }
+  }
+}

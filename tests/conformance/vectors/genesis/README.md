@@ -1,0 +1,158 @@
+# Genesis vectors (M7.0.16)
+
+Haskell's own answers for the Ouroboros Genesis components of cardano-node
+11.2.4, frozen from the `genesis-traces` image
+(`infra/ledger-oracle/genesis-traces/`, `infra/ledger-oracle/README.md`
+"Genesis traces"). The writer is `python -m vibe.tools.oracle.genesis_traces`.
+The consumer is `tests/conformance/genesis/test_genesis_traces_vectors.py`;
+the Genesis library lanes add their own replays of the same files.
+
+**Status: no vectors yet.** This README is the only file here until the
+image is built on the devnet host and pinned. Until then every consumer test
+skips as pending evidence (`require_frozen`, VNODE-801), and the first commit
+of a vector file turns those skips into failures that the freezing PR
+replaces with direct reads.
+
+## Files
+
+Each family is one `<family>.jsonl` file with a `<family>.meta.json` beside
+it. The meta names the image ID, the linked package versions, the hashes of
+every Haskell source involved, the generation rule and the SHA-256 of each
+file. The peer simulator writes one file per scenario key.
+
+| File | Subcommand | Haskell code that answers | Inputs |
+| --- | --- | --- | --- |
+| `config.jsonl` | `config` | `mkGenesisConfig` (`Node/Genesis.hs`) after cardano-node's own `FromJSON GenesisConfigFlags` (`Orphans.hs:49-59`, copied verbatim) and the `ConsensusMode`/`LowLevelGenesisOptions` steps of `POM.hs` (:398, :410, :835, :839, :957-963) | `config_cases()` |
+| `leaky-bucket-gen.jsonl` | `leaky-bucket gen 801000000 200 60` | `LeakyBucket.evalAgainstBucket` in IOSim, the test's `modelActions` | drawn by `prop_random`'s generator |
+| `leaky-bucket-run.jsonl` | `leaky-bucket run` | the same | `leaky_bucket_cases()` |
+| `gsm-gen.jsonl` | `gsm gen 801100000 300 30` | `GSM.realGsmEntryPoints` in IOSim, with the GSM test's `GsmView`, model and `perform` | drawn by the GSM test's generator |
+| `gsm-run.jsonl` | `gsm run` | the same | `gsm_cases()` |
+| `gdd-static.jsonl` | `gdd static 801200000 150 50` | `sharedCandidatePrefix`, `densityDisconnect` (`Genesis/Governor.hs`) | drawn by `prop_densityDisconnectStatic`'s generator |
+| `gdd-run.jsonl` | `gdd run` | the same | `gdd_cases()` |
+| `outbound-state.jsonl` | `outbound-state` | `readAssociationMode`, `outboundConnectionsState` (cardano-diffusion `Governor/Types.hs`) | `outbound_cases()` |
+| `fetch-genesis.jsonl` | `fetch-genesis` | `fetchDecisionsGenesisM` (`BlockFetch/Decision/Genesis.hs`) in IOSim | `fetch_genesis_cases()` |
+| `peer-sim-keys.jsonl` | `peer-sim list` | the Genesis `TestSuite`'s keys | |
+| `peer-sim_KK.jsonl` | `peer-sim run KK SEED 10` | the scenario's `ConformanceTest` through `runGenesisTest` | drawn by the scenario's generator |
+
+For the families with inputs (`run`, `config`, `outbound-state`,
+`fetch-genesis`), a line is `{"case": <input>, "haskell": <answer>}`. For the
+families the exporter draws (`*-gen`, `gdd-static`, `peer-sim_*`), a line is
+the exporter's own record, inputs included.
+
+## JSON forms
+
+| Value | Form |
+| --- | --- |
+| `Rational` | `[numerator, denominator]` in Haskell's normal form |
+| `DiffTime`, `NominalDiffTime`, monotonic `Time` | integer picoseconds (a `Time` counts from the start of the simulation) |
+| TestBlock | `{"hash": [fork numbers, oldest first], "slot": n, "valid": bool}`; the block number is the path's length |
+| point | `"origin"` or `{"slot", "hash"}` |
+| anchor | `"genesis"` or `{"slot", "hash", "block_no"}` |
+| fragment | `{"anchor": anchor, "blocks": [block, ...]}`, oldest first |
+| peer | Haskell's `show` (`Amara`, `HonestPeer 1`, `AdversarialPeer 2`) or the input's own name |
+| constructor | Haskell's `show` of the value (`PreSyncing`, `ModelCaughtUp (Time 3s)`, `Unrestricted`) |
+
+## Fields per family
+
+**config.** `case`: `{"id", "config": <top level of a flat config file>}`.
+`haskell`: `{"id", "consensus_mode", "flags": null | {enable_csj,
+enable_loe_and_gdd, enable_lop, block_fetch_grace_period, bucket_capacity,
+bucket_rate, csj_jump_size, gdd_rate_limit}, "genesis_config":
+{block_fetch_grace_period, lop: null | {capacity, rate}, csj: null |
+{jump_size}, loe_and_gdd: null | {gdd_rate_limit}, historicity_cutoff: null |
+ps, show}}`, or `{"id", "error"}` when the parser rejects the file. `flags` is
+null in Praos mode (POM.hs:957-963).
+
+**leaky-bucket.** `case`/record: `{"id", "config": {capacity, rate,
+throw_on_empty}, "actions": [{"tag": "Wait", "delay"} | {"tag": "Fill",
+"tokens"} | {"tag": "SetPaused", "paused"} | {"tag": "SetConfigWait",
+"config", "delay"}]}`. Answer: `steps` (after each action, the run of the
+actions so far: `{"state": {level, time, paused, generation}}` or
+`{"exception": "EmptyBucket"}`), `final`, `on_empty` (every time the
+`onEmpty` action fired), `model` (`modelActions`) and `model_agrees`
+(`prop_random`'s comparison). `steps` and `final` come from `prop_random`'s
+own runs (the test's `mkConfig` and `applyActions`); `on_empty` comes from
+one more run whose `onEmpty` first records the clock, so that its extra
+transaction never decides a recorded state.
+
+**gsm.** `case`/record: `{"id", "upstream_peer_bound": null | peer,
+"initial_judgement": "TooOld" | "YoungEnough", "haa_satisfied": [[peer, ...],
+...], "actions": [{"tag": "Disconnect" | "StartIdling", "peer"} | {"tag":
+"ExtendSelection", "slots"} | {"tag": "ModifyCandidate" | "NewCandidate",
+"peer", "blocks"} | {"tag": "ReadGsmState" | "ReadMarker"} | {"tag":
+"TimePasses", "tenths"}]}`. `haa_satisfied` lists the peer sets for which the
+Honest Availability Assumption holds. Answer: `initial_model`, `steps`
+(`action`, `result`, `sut_gsm_state`, `sut_marker`, `clock`, `model`),
+`precondition_failed_at` (null, or the index of the first action whose
+precondition fails; the run stops there), `final_sut_gsm_state`,
+`final_model`, `gsm_died` (null or the exception) and `events` (`[time,
+show of the event]`, the GSM's `TraceGsmEvent`s and the test's
+begin/end markers).
+
+**gdd.** `case`: `{"id", "k", "genesis_window", "cur_chain": fragment,
+"candidates": [{"peer", "fragment"}], "states": [{"peer", "latest_slot": null
+| "origin" | slot, "idling"}]}` (a peer without a state has sent no header).
+Answer: `loe_fragment`, `suffixes`, `disconnect` (the losing peers, in
+Haskell's order) and `density_bounds` (`{peer, bounds:
+{clipped_fragment, offers_more_than_k, lower_bound, upper_bound,
+has_block_after, latest_slot, idling}}`). Fragments carry each header's
+`rel_time` (picoseconds; `densityDisconnect` does not read it).
+`gdd-static` records add `property_holds`.
+
+**outbound-state.** `case`: `{"id", "use_ledger_peers", "peer_sharing",
+"bootstrap_peers": null | n, "consensus_mode", "min_big_ledger_peers",
+"local_roots": [{hot, warm, peers: [{addr, trustable}]}], "established",
+"active_big_ledger", "established_bootstrap", "active_bootstrap"}`. Answer:
+`association_mode`, `outbound_state`, `trustable_local_roots`,
+`local_roots_kept` (after `fromGroups`' structure invariant).
+
+**fetch-genesis.** `case`: the fetch-decision vectors' case form
+(`tests/conformance/vectors/network/fetch-decision/`, M7.7.10: `blocks` rows,
+`current`, `fetched`, `fetched_max_slot`, `peers`, `policy`) plus
+`policy.grace_period` (ps), `now` (ps), `starvation` (`"ongoing"` or
+`{"ended_at": ps}`) and `peers_order` (`{current: null | peer, all: [peer],
+start: ps}`). It has no `mode` (the Genesis decision has none) and its
+`comparison` is always `"praos"`: the exporter runs the node's Praos chain
+comparison. Answer: `decisions` (`{peer, decision}` in the order the
+function returns them; a decision is `{"decline", "args"}` or
+`{"fragments"}`), `peers_order_written`, `demoted_dynamos`, `trace`.
+
+**peer-sim.** `peer-sim-keys.jsonl`: `{"key", "name", "test_count",
+"max_size"}` per scenario. `peer-sim_KK.jsonl`: `{"key", "name", "case",
+"seed", "size", "genesis_test": {k, genesis_window, lop, csj_jump_size,
+slot_length, block_tree, schedule, ...}, "selected_chain", "tip_block",
+"discarded": false, "peer_results": [{peer, exception: null | {constructor,
+show}}], "only_expected_exceptions", "verdict", "property_holds", "events",
+"trace_sha256"}`. `verdict` is QuickCheck's on the one case: `holds`,
+`discarded` (the property's `==>` failed, as in `Uniform.hs:119`; not a
+failure) or `fails`; `property_holds` is `verdict == "holds"`. A draw the
+scenario's generator discards (QuickCheck's `discard`, as in
+`LongRangeAttack.hs:73-82` and `DensityDisconnect.hs:571-578`) is the line
+`{"key", "name", "case", "seed", "size", "discarded": true}` and nothing
+else. `name` is the tasty path, top-level group first.
+`events` keeps the GDD disconnections, the chain-sync and block-fetch client
+terminations, the CSJ events, the dynamo rotations and the CSJ role of every
+peer (`Dynamo`, `Objector`, `Disengaged`, `Jumper/Happy`,
+`Jumper/LookingForIntersection`, `Jumper/FoundIntersection`) at each tick
+where the roles change. `constructor` is one of `EmptyBucket`,
+`DensityTooLow`, `CandidateTooSparse`, `ExceededTimeLimit`, `AsyncCancelled`
+(the exceptions the test accepts) or `unexpected`.
+
+## The lane replays (to align when the vectors are frozen)
+
+Each Genesis library lane of wave 1 wrote its replay before this image's
+file layout settled, so the replays read their own paths and forms. They all
+skip as pending evidence today. The freezing PR points each one at its family
+here and adapts its field reads to the forms above; until then a replay's
+path is not a promise that the file will appear there.
+
+| Lane | Replay | Reads today | Family here |
+| --- | --- | --- | --- |
+| M7.3.19a config | `tests/conformance/genesis/test_genesis_config_vectors.py` | `genesis_config.jsonl` | `config` |
+| M7.3.19b GSM | `tests/conformance/genesis/test_gsm_vectors.py` | `gsm/real_gsm_entry_points.jsonl` | `gsm-run`, `gsm-gen` |
+| M7.3.20a GDD | `tests/conformance/consensus/test_gdd_vectors.py` | `gdd_pure.json` | `gdd-run`, `gdd-static` |
+| M7.7.14a leaky bucket | `tests/conformance/consensus/test_leaky_bucket_vectors.py` | `leaky_bucket.json` | `leaky-bucket-run`, `leaky-bucket-gen` |
+| M7.7.16a Genesis fetch decision | `tests/conformance/network/test_fetch_decision_genesis_vectors.py` | `fetch-decision-genesis/` | `fetch-genesis` |
+| M7.7.17a trusted-state rule | `tests/conformance/genesis/test_outbound_connections_state_vectors.py` | `outbound_connections_state.jsonl` | `outbound-state` |
+| M7.7.15a CSJ governor | `tests/conformance/network/test_csj_governor_vectors.py` | `csj-governor/` | none yet: the `Jumping` operation sequences (T1(e) on the Genesis mode page) are not an exporter subcommand. `peer-sim` carries CSJ roles and events for the whole-client checks of M7.7.15b |
+| M7.6.10 LoE in ChainSel | `tests/conformance/differential/chainsel/test_chainsel_loe_differential.py` | `../chaindb/loe-scenarios.jsonl` | none yet: T3 (the Genesis mode page) gives the ledger-oracle ChainDB session (`infra/ledger-oracle/src/LedgerOracle/ChainDB.hs`) a `cdbsLoE` TVar and the `set_loe`, `trigger_reprocess` and `restart` operations. The session has `chaindb_reopen` (M7.6.6d), which is the restart; it has no LoE TVar, `set_loe` or `trigger_reprocess`, and this image has none of them |

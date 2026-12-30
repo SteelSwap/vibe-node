@@ -400,9 +400,14 @@ class GateCorpusMempoolSink:
         self.harness = CardanoMempoolHarness(nes)
         self.start = self.harness.state()
         self.before: dict[int, Any] = {}
+        self.setup: Any = None
 
     def prepare(self, rows: Any, verdicts: Any) -> None:
-        """Thread the ``corpus`` family's Haskell-accepted transactions in order."""
+        """Thread the ``corpus`` family's Haskell-accepted transactions in order, then the
+        ``setup`` family (generator version 3) from the tick.
+        """
+        from vibe.tools.conformance import tx_corpus
+
         for r, v in zip(rows, verdicts, strict=True):
             if r["family"] != "corpus":
                 continue
@@ -412,6 +417,34 @@ class GateCorpusMempoolSink:
                 if got[0] != "accepted":
                     raise AssertionError(f"pv{self.pv} corpus case {r['n']}: {got}")
         self.end = self.harness.state()
+        setup_rows = [
+            (r, v)
+            for r, v in zip(rows, verdicts, strict=True)
+            if r["family"] == tx_corpus.SETUP_FAMILY
+        ]
+        if setup_rows:
+            self.harness.restore(self.start)
+            self.setup = self.harness.state()
+            for r, v in setup_rows:
+                if (
+                    v["stage"] != "accepted"
+                    or self.add_now(bytes.fromhex(r["cbor"]))[0] != "accepted"
+                ):
+                    self.setup = None
+                    break
+                self.setup = self.harness.state()
+            self.harness.restore(self.end)
+
+    def state_for(self, row: Any) -> Any:
+        """The mempool state a case is judged against (``tx_corpus.state_key``)."""
+        from vibe.tools.conformance import tx_corpus
+
+        key = tx_corpus.state_key(row)
+        if key == "setup":
+            if self.setup is None:
+                raise AssertionError(f"pv{self.pv}: vibe did not reach the setup state")
+            return self.setup
+        return self.before[key] if isinstance(key, int) else self.start
 
     def add_now(self, cbor: bytes) -> tuple[str, str | None, str | None]:
         """``addTx`` on the mempool as it stands; the verdict."""
@@ -436,7 +469,7 @@ class GateCorpusMempoolSink:
 
     def judge(self, row: Any) -> tuple[str, str | None, str | None]:
         """One case against the mempool's state before its base."""
-        state = self.before[row["base_n"]] if row["base_n"] is not None else self.start
+        state = self.state_for(row)
         self.harness.restore(state)
         try:
             return self.add_now(bytes.fromhex(row["cbor"]))

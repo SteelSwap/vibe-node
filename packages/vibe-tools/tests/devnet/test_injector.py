@@ -505,6 +505,8 @@ def test_the_step_runs_each_victim_in_its_own_container(tmp_path: Path) -> None:
     assert " injector run --victim haskell " in runs[0] and "/haskell:/out" in runs[0]
     assert " injector-vibe run --victim vibe " in runs[1] and "/vibe:/out" in runs[1]
     assert "--victims haskell vibe" in calls[-1] and "--after-c2" not in calls[-1]
+    assert "--landed" not in calls[-1]
+    assert " --cases tests/conformance/vectors/injector/cases.json " in calls[-1]
     images = json.loads((tmp_path / "out" / "images.json").read_text())
     assert [i["image"] for i in images] == [
         "vibe-devnet-init:11.2.4",
@@ -525,6 +527,14 @@ def test_the_step_skips_vibe_without_its_image_and_the_judge_voids_it(tmp_path: 
     [
         ({"INJECTOR_VICTIMS": "haskell"}, "--victims haskell --expect"),
         ({"INJECTOR_AFTER_C2": "1"}, "--victims haskell vibe --after-c2 --expect"),
+        (
+            {"INJECTOR_LANDED": "M7.7.13 M7.7.14"},
+            "--victims haskell vibe --landed M7.7.13 --landed M7.7.14 --expect",
+        ),
+        (
+            {"INJECTOR_AFTER_C2": "1", "INJECTOR_LANDED": " M7.7.13 "},
+            "--victims haskell vibe --after-c2 --landed M7.7.13 --expect",
+        ),
     ],
 )
 def test_the_step_takes_its_victims_and_the_c2_switch(
@@ -958,6 +968,10 @@ def test_every_case_loads_with_its_phases_holds_and_tip() -> None:
     assert cf.cases["dup_header_repeat"].holds == frozenset({(0, 6)})
     assert cf.cases["rs_block_no"].holds == frozenset({(0, 5)})
     assert not cf.cases["control"].scripted and cf.cases["fork_beyond_k"].scripted
+    # M7.3.8g: only dup_header_repeat waits on a module (M7.7.13, VNODE-574).
+    assert {n: c.pending for n, c in cf.cases.items() if c.pending} == {
+        "dup_header_repeat": "M7.7.13"
+    }
 
 
 @pytest.mark.parametrize(
@@ -968,6 +982,8 @@ def test_every_case_loads_with_its_phases_holds_and_tip() -> None:
         ({"holds": [[0, 0]]}, "after the first"),
         ({"expect": {"verdict": "reject", "tip": 1}}, "constructors"),
         ({"expect": {"verdict": "maybe"}}, "verdict"),
+        # cases[0] is the control: an accept case cannot wait on a module.
+        ({"pending": "M7.7.13"}, "pending"),
     ],
 )
 def test_case_file_refuses_a_bad_script(tmp_path: Path, change: dict, match: str) -> None:
@@ -1039,6 +1055,66 @@ def test_after_c2_an_adoption_haskell_rejects_fails() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("h", "v", "before_c2", "landed", "status"),
+    [
+        # A pending module not landed: an adoption of what Haskell rejects is
+        # expected-pending, before C2 and after, whatever the stage.
+        (_res("pass", "rejected"), _res("fail", "adopted", "u"), False, set(), "expected-pending"),
+        (_res("pass", "rejected"), _res("fail", "adopted", "u"), True, set(), "expected-pending"),
+        (
+            _res("pass", "rejected", stage="ledger"),
+            _res("fail", "adopted", "u", "ledger"),
+            False,
+            {"M7.1.1"},
+            "expected-pending",
+        ),
+        # Landed: judged as a case without pending.
+        (_res("pass", "rejected"), _res("fail", "adopted", "u"), False, {"M7.7.13"}, "fail"),
+        (
+            _res("pass", "rejected"),
+            _res("fail", "adopted", "u"),
+            True,
+            {"M7.7.13"},
+            "expected-before-C2",
+        ),
+        # Only an adoption of a rejection waits: other disagreements fail,
+        # an agreement passes.
+        (_res("pass", "rejected"), _res("fail", "rejected", "u"), False, set(), "fail"),
+        (_res("pass", "adopted"), _res("fail", "rejected"), False, set(), "fail"),
+        (_res("pass", "rejected"), _res("fail", "stalled", None), False, set(), "fail"),
+        (_res("pass", "rejected"), _res("fail", "rejected"), False, set(), "pass"),
+    ],
+)
+def test_a_pending_module_holds_its_rejection_until_it_lands(
+    h: Any, v: Any, before_c2: bool, landed: set[str], status: str
+) -> None:
+    got, reason = I.compare(h, v, True, before_c2, "M7.7.13", landed)
+    assert got == status
+    if status == "expected-pending":
+        assert "pending M7.7.13" in reason
+
+
+def test_judge_counts_expected_pending_as_no_failure(tmp_path: Path) -> None:
+    """``pending`` recorded in the results (``expect.pending``) is used when
+    no case file is given; the step's exit stays 0.
+    """
+    h = _res("pass", "rejected")
+    h["expect"]["pending"] = "M7.7.13"
+    _write(tmp_path, "haskell", "p", h)
+    _write(tmp_path, "vibe", "p", {**_res("fail", "adopted", "u"), "expect": h["expect"]})
+    code, doc = I.judge(tmp_path, ["p"], ["haskell", "vibe"], before_c2=False)
+    assert code == 0 and doc["verdict"] == "pass"
+    assert doc["counts"]["expected-pending"] == 1 and doc["detail"]["p"]["pending"] == "M7.7.13"
+    marks = json.loads((tmp_path / "marks.json").read_text())
+    assert marks["p"]["verdict"] == "expected-pending"
+    code, doc = I.judge(tmp_path, ["p"], ["haskell", "vibe"], False, ["M7.7.13"])
+    assert code == 1 and doc["detail"]["p"]["status"] == "fail"
+    # A case file without pending for the case overrides the records.
+    code, doc = I.judge(tmp_path, ["p"], ["haskell", "vibe"], False, [], {"p": ""})
+    assert code == 1 and doc["detail"]["p"]["pending"] is None
+
+
 def _write(d: Path, victim: str, name: str, r: dict[str, Any]) -> None:
     p = d / victim / "cases" / name
     p.mkdir(parents=True)
@@ -1052,7 +1128,13 @@ def test_judge_sets_vibe_against_haskell(tmp_path: Path) -> None:
     _write(tmp_path, "vibe", "b", _res("fail", "adopted", "u"))
     code, doc = I.judge(tmp_path, ["a", "b"], ["haskell", "vibe"])
     assert code == 0 and doc["verdict"] == "pass"
-    assert doc["counts"] == {"pass": 1, "expected-before-C2": 1, "void": 0, "fail": 0}
+    assert doc["counts"] == {
+        "pass": 1,
+        "expected-before-C2": 1,
+        "expected-pending": 0,
+        "void": 0,
+        "fail": 0,
+    }
     assert doc["detail"]["b"]["status"] == "expected-before-C2" and not doc["detail"]["b"]["pass"]
     assert doc["victims"] == ["haskell", "vibe"] and doc["oracle"] == "haskell"
     saved = json.loads((tmp_path / "summary.json").read_text())
@@ -1160,10 +1242,97 @@ def test_the_frozen_smoke_rejudged(tmp_path: Path) -> None:
     frozen = json.loads((FROZEN / "summary.json").read_text())
     code, doc = I.judge(tmp_path, list(frozen["detail"]), ["haskell", "vibe"])
     assert code == 2
-    assert doc["counts"] == {"pass": 33, "expected-before-C2": 2, "void": 1, "fail": 0}
+    assert doc["counts"] == {
+        "pass": 33,
+        "expected-before-C2": 2,
+        "expected-pending": 0,
+        "void": 1,
+        "fail": 0,
+    }
     changed = {n for n, c in doc["detail"].items() if c["status"] != frozen["detail"][n]["status"]}
     assert changed == {"dup_rollback_reserve"}
     assert doc["detail"]["dup_rollback_reserve"]["status"] == "void"
+
+
+def _frozen_smoke(tmp_path: Path) -> list[str]:
+    for p in sorted((FROZEN / "cases").glob("*/*.json")):
+        d = tmp_path / p.parent.name / "cases" / p.stem
+        d.mkdir(parents=True)
+        (d / "result.json").write_bytes(p.read_bytes())
+    return list(json.loads((FROZEN / "summary.json").read_text())["detail"])
+
+
+def _pending() -> dict[str, str]:
+    return {n: c.pending for n, c in I.CaseFile.load(CASES).cases.items()}
+
+
+@pytest.mark.parametrize(
+    ("before_c2", "landed", "code", "counts", "dup", "wrong_era"),
+    [
+        # Before C2 the case file's pending module wins over the C2 excuse.
+        (True, [], 2, (33, 1, 1, 1, 0), "expected-pending", "expected-before-C2"),
+        # After C2: dup_header_repeat still waits for M7.7.13; wrong_era_header
+        # (no pending) is judged, and these pre-C2 records fail it.
+        (False, [], 1, (33, 0, 1, 1, 1), "expected-pending", "fail"),
+        (False, ["M7.7.13"], 1, (33, 0, 0, 1, 2), "fail", "fail"),
+        (True, ["M7.7.13"], 2, (33, 2, 0, 1, 0), "expected-before-C2", "expected-before-C2"),
+    ],
+    ids=["before-c2", "after-c2", "after-c2-landed", "before-c2-landed"],
+)
+def test_the_frozen_smoke_rejudged_with_the_pending_modules(
+    tmp_path: Path,
+    before_c2: bool,
+    landed: list[str],
+    code: int,
+    counts: tuple[int, ...],
+    dup: str,
+    wrong_era: str,
+) -> None:
+    """The 2026-12-29 records with the case file's ``pending`` (M7.3.8g):
+    ``dup_header_repeat`` is ``expected-pending`` on M7.7.13 until
+    ``--landed M7.7.13``, whatever ``--after-c2`` says.
+    """
+    names = _frozen_smoke(tmp_path)
+    got, doc = I.judge(tmp_path, names, ["haskell", "vibe"], before_c2, landed, _pending())
+    assert got == code
+    assert tuple(doc["counts"][k] for k in I.STATUSES) == counts
+    assert doc["detail"]["dup_header_repeat"]["status"] == dup
+    assert doc["detail"]["dup_header_repeat"]["pending"] == "M7.7.13"
+    assert doc["detail"]["wrong_era_header"]["status"] == wrong_era
+    assert doc["landed"] == landed
+    if dup == "expected-pending":
+        assert "pending M7.7.13" in doc["detail"]["dup_header_repeat"]["reason"]
+
+
+def test_the_judge_cli_reads_pending_from_the_case_file(tmp_path: Path) -> None:
+    """``judge --after-c2 --cases``: exit 1 on ``wrong_era_header`` alone;
+    ``--landed M7.7.13`` adds ``dup_header_repeat`` to the failures.
+    """
+    names = _frozen_smoke(tmp_path)
+    base = ["judge", "--out", str(tmp_path), "--victims", "haskell", "vibe", "--after-c2"]
+    base += ["--cases", str(CASES)]
+    assert I.main([*base, "--expect", *names]) == 1
+    doc = json.loads((tmp_path / "summary.json").read_text())
+    assert doc["counts"]["expected-pending"] == 1 and doc["counts"]["fail"] == 1
+    assert I.main([*base, "--landed", "M7.7.13", "--expect", *names]) == 1
+    doc = json.loads((tmp_path / "summary.json").read_text())
+    assert doc["counts"]["expected-pending"] == 0 and doc["counts"]["fail"] == 2
+    assert doc["landed"] == ["M7.7.13"]
+    # Without --cases the records name no pending (they predate it).
+    assert I.main(base[:-2] + ["--expect", *names]) == 1
+    doc = json.loads((tmp_path / "summary.json").read_text())
+    assert doc["counts"]["expected-pending"] == 0 and doc["counts"]["fail"] == 2
+
+
+@pytest.mark.parametrize("bad", ["m7.7.13", "M7.7.13,", "7.7.13", "M7.7.13 M7.7.14", ""])
+def test_the_judge_refuses_a_misspelt_landed_module(tmp_path: Path, bad: str) -> None:
+    """A ``--landed`` value that is no module ID would match no case's
+    ``pending`` and leave its rejection silently expected-pending: refused.
+    """
+    with pytest.raises(SystemExit) as e:
+        I.main(["judge", "--out", str(tmp_path), "--landed", bad])
+    assert e.value.code == 2
+    assert not (tmp_path / "summary.json").exists()
 
 
 # ---------------------------------------------------------------------------

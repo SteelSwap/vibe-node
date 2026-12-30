@@ -503,6 +503,244 @@ or `tables` file. On preview, an env-gated test (`VIBE_PREVIEW_AB_DIR`) boots
 from a Haskell 11.2.4 snapshot and checks the header state of a second Haskell
 snapshot at the ImmutableDB tip.
 
+## The Genesis configuration (M7.3.19a, VNODE-784)
+
+The first part of [Genesis mode](../genesis-mode.md): the configuration every
+Genesis component reads, built as cardano-node 11.2.4 builds it. Nothing reads
+it yet, and the start-up refusal of `GenesisMode` stays until M7.3.19e.
+
+```mermaid
+flowchart LR
+  L["legacy config.json<br/>LowLevelGenesisOptions"] -->|"FromJSON GenesisConfigFlags<br/>Orphans.hs:49-59"| F["GenesisConfigFlags"]
+  E["envelope config.json<br/>Consensus.LowLevelGenesisOptions"] -->|"same parse (Q7)<br/>CardanoConfigAdapter.hs:282-295"| F
+  F --> M{"ConsensusMode<br/>POM.hs:957-963"}
+  M -->|GenesisMode| G["mkGenesisConfig (Just flags)"]
+  M -->|PraosMode| P["mkGenesisConfig Nothing<br/>(everything off)"]
+  G --> NC["NodeConfiguration.genesis_config"]
+  P --> NC
+```
+
+| Haskell | vibe |
+|---|---|
+| `GenesisConfigFlags`, `defaultGenesisConfigFlags` (consensus `Node/Genesis.hs:76-99`) | `node/genesis_config.py`: `GenesisConfigFlags`, `DEFAULT_GENESIS_CONFIG_FLAGS` |
+| `mkGenesisConfig`, `enableGenesisConfigDefault`, `disableGenesisConfig` (`Genesis.hs:101-190`) | `mk_genesis_config`, `ENABLE_GENESIS_CONFIG_DEFAULT`, `DISABLE_GENESIS_CONFIG` |
+| `GenesisConfig`, `LoEAndGDDConfig`, `LoEAndGDDParams` (`Genesis.hs:55-73, 192-198`) | `GenesisConfig`, `LoEAndGDDEnabled`/`LoEAndGDDDisabled`, `LoEAndGDDParams` |
+| `ChainSyncLoPBucketConfig`, `CSJConfig` (`ChainSync/Client.hs:187-233`), `HistoricityCutoff` (`Client/HistoricityCheck.hs:117-120`) | the same names in `node/genesis_config.py`, which the LoP, CSJ and historicity modules (M7.7.14, M7.7.15) import |
+| `FromJSON GenesisConfigFlags` (cardano-node `Orphans.hs:49-59`) | `pom.genesis_config_flags` |
+| `makeNodeConfiguration`'s `mGenesisConfigFlags` (`POM.hs:957-963`) | `pom.make_node_configuration`: `NodeConfiguration.genesis_config` is always a `GenesisConfig`, disabled in Praos mode |
+
+What `GenesisMode` with no `LowLevelGenesisOptions` gives, which is what the
+official mainnet, preview and preprod files give: LoE and GDD on with a 1 s GDD
+rate limit, CSJ on with jumps of 4320 slots, the LoP bucket on with 100 000
+tokens leaking at 500 per second, and a historicity cutoff of 133 200 s. The
+last two values and the jump size are the same on every network.
+
+Behaviour copied as Haskell has it:
+
+- **The options are parsed in every mode.** POM decodes `LowLevelGenesisOptions`
+  even in Praos mode (`POM.hs:409-410`), so a malformed object stops a Praos
+  configuration too; only `makeNodeConfiguration` drops the flags. Before this
+  part vibe kept the object as an unchecked dict.
+- **`BlockFetchGracePeriod` is dead.** It reaches `gcBlockFetchConfig` and
+  nothing else: the node runs `defaultBlockFetchConfiguration`'s constant 10 s
+  in both modes (consensus `Node.hs:981`).
+- **Times are exact.** `DiffTime` values are picoseconds, floored as `Pico`'s
+  `fromRational` floors, and `BucketRate` is an exact `Fraction`.
+
+The envelope dialect gets its flags from cardano-config, which is not vendored.
+vibe applies the legacy parse there too; open question Q7 on the design page
+measures the 11.2.4 binary to confirm the envelope's defaults.
+
+Evidence: `packages/vibe-cardano/tests/node/test_genesis_config.py`, hand-traced
+from the lines above (not Haskell answers). The Haskell answers are M7.0.16's T9
+vectors; `tests/conformance/genesis/test_genesis_config_vectors.py` reads them
+and skips as pending evidence until they are frozen.
+
+## The Genesis State Machine library (m7.3.19b)
+
+The GSM decides whether the node counts as caught up. That answer feeds the
+ledger-state judgement the peer governor and block-fetch read, the snapshot
+delay, and (in Genesis mode) the Limit on Eagerness. M7.3.19b ports Haskell's
+`Ouroboros.Consensus.Node.GSM` (ouroboros-consensus `88ae3dbc`, GSM.hs:86-605)
+into `vibe.cardano.node.gsm` as a library. No kernel thread runs it yet: the
+node still records `PreSyncing` once at boot, and wiring is M7.3.19c, after the
+C2 train merges. The design and the rest of Genesis mode are in
+[Genesis mode](../genesis-mode.md#23-gsm-gsm181-437).
+
+```mermaid
+stateDiagram-v2
+  [*] --> PreSyncing: no marker, or the marker's tip is too old
+  [*] --> CaughtUp: marker present and the tip young enough
+  PreSyncing --> Syncing: isHaaSatisfied
+  Syncing --> PreSyncing: HAA lost (checked first, same transaction)
+  Syncing --> CaughtUp: some peer, every peer idle, no better candidate
+  CaughtUp --> PreSyncing: after the 20 min hold, tip older than 20 min + bonus
+```
+
+| Haskell (GSM.hs) | vibe (`node/gsm.py`) | Notes |
+|---|---|---|
+| `DurationFromNow`, `CandidateVersusSelection`, `GsmView`, `GsmEntryPoints` (:86-179) | the same names | `After` carries exact `Fraction` seconds |
+| `initializationGsmState` (:181-207) | `initialization_gsm_state` | a too-old marker is removed |
+| `gsmStateToLedgerJudgement` (:211-215) | `gsm_state_to_ledger_judgement` | |
+| `realGsmEntryPoints` (:231-437) | `real_gsm_entry_points` | the mutual recursion is a loop; the `orElse` is one STM body (Q9) |
+| `blockWhileCaughtUp` bonus (:320-342) | one `randint(0, 300)` per CaughtUp stay | Python's `random.Random`, not `StdGen`: the bonus *values* differ |
+| `realDurationUntilTooOld` (:467-502) | `real_duration_until_too_old` | takes a synchronous `system_time_current`; `clock_system_time_current` builds one on the clock |
+| `realMarkerFileView`, `markerFile` (:514-556) | `real_marker_file_view`, `MARKER_FILE` | `CaughtUpMarker` on the `gsm` mount |
+| `TraceGsmEvent` and its tracing (consensus `Tracing/Consensus.hs:2097-2167`) | `GsmEvent*`, `gsm_event_namespace`/`_severity`/`_for_machine`/`_metric` | `Consensus.GSM.*` namespaces, `LeaveCaughtUp` at Warning |
+
+**Timing.** Every wait (the `minCaughtUpDuration` hold, the age timeout, the
+`threadDelay maxBound` of a node with no age limit) goes through
+`vibe.core.timer` with an optional clock, so the tests drive it with the
+simulated clock of M7.2.14 ([Simulated time](../../reference/testing.md#simulated-time-m7214)).
+In production the clock argument is left out and the real clock is used.
+
+**Evidence.** `packages/vibe-cardano/tests/node/test_gsm_state_machine.py`
+runs the GSM in a port of the Haskell test's rig (`setupGsm` and `perform`,
+`Test/Consensus/GSM.hs:160-185`, :445-490; now
+`vibe.cardano.testing.gsm_harness`). Its expected states are traced by hand
+through GSM.hs, and each test cites the lines: the `prop_yield_regression`
+flicker, the write-then-mark and unmark-then-write order, the 8 s hold to the
+millisecond, the bonus drawn once per stay and reused on a re-arm, HAA loss
+winning over caught-up in one transaction, a non-intersecting candidate
+blocking, and the marker file on disk. A Hypothesis test runs a port of the
+Haskell test's model (`Model`, `transition`, `fixupModelState`) against the
+GSM. These are a second opinion, not Haskell answers. The Haskell answers come
+from M7.0.16 (VNODE-801): `realGsmEntryPoints` under IOSim on the generator's
+action sequences. `tests/conformance/genesis/test_gsm_vectors.py` replays them
+through the same rig, and is skipped as pending evidence until the file is
+frozen.
+
+## The Genesis density disconnector, pure part (M7.3.20a, VNODE-790)
+
+In GenesisMode the node does not select past k blocks beyond the youngest
+header that every peer's candidate agrees on. That limit is the Limit on
+Eagerness (LoE). The Genesis density disconnector (GDD) moves it. It computes
+the LoE fragment from the candidates, then disconnects the peers whose
+chains are sparser than another peer's in the Genesis window after the LoE
+tip. Once a sparse peer is gone, the candidates agree further, and the LoE
+and the selection move on. Part a is the pure core. Part b (M7.3.20b) adds
+the watcher thread, its traces and a thread-safe kill. Nothing in the running
+node calls it yet. The whole plan is on the [Genesis mode](../genesis-mode.md)
+page.
+
+```mermaid
+flowchart LR
+  C["candidates, one per peer<br/>(csCandidate)"] --> S["shared_candidate_prefix<br/>cut after the immutable tip,<br/>strip the common prefix"]
+  S --> L["LoE fragment<br/>(immutable tip .. youngest shared header)"]
+  S --> X["each peer's suffix after it"]
+  L --> W["Genesis window:<br/>succ(LoE tip slot) .. + sgen"]
+  X --> D["density_disconnect<br/>DensityBounds per peer"]
+  W --> D
+  ST["ChainSync states<br/>(csLatestSlot, csIdling)"] --> D
+  D --> K["losing peers"]
+```
+
+Haskell: `Ouroboros.Consensus.Genesis.Governor` (ouroboros-consensus 88ae3dbc,
+`Genesis/Governor.hs`) and `stripCommonPrefix` from
+`Ouroboros.Consensus.Util.AnchoredFragment`.
+
+| Haskell | vibe |
+|---|---|
+| `stripCommonPrefix` (Util/AnchoredFragment.hs:250-282) | `consensus/util/anchored_fragment.py` `strip_common_prefix` |
+| `sharedCandidatePrefix` (Governor.hs:294-315) | `consensus/genesis/governor.py` `shared_candidate_prefix` |
+| `DensityBounds` (Governor.hs:343-352) | `DensityBounds` |
+| `densityDisconnect` (Governor.hs:377-501) | `density_disconnect` |
+
+`strip_common_prefix` sits in the consensus utility module, as Haskell's
+does. The design table named `network/anchored_fragment.py`, but that is the
+port of ouroboros-network's `AnchoredFragment`, which has no such function.
+
+The rules, each pinned by a test (`packages/vibe-cardano/tests/consensus/test_genesis_governor.py`):
+
+- **The LoE fragment** is the common prefix of the candidates' suffixes after
+  the immutable tip, and it is anchored there. If a candidate does not reach
+  the immutable tip, such as a new peer's `Empty AnchorGenesis`, it counts as
+  empty at the immutable tip. That pins the LoE.
+- **The window** runs from `succWithOrigin (headSlot loe)`, for `sgen` slots.
+  A peer's bounds count the headers of its suffix inside the window. A header
+  past the window, in the suffix or only in `csLatestSlot` (a header beyond
+  the forecast horizon), closes the window.
+- **A peer is skipped** when it has no ChainSync state, or when
+  `csLatestSlot` is `SNothing`. Its candidate still shapes the LoE.
+- **Four guards, in Haskell's order**, decide if `peer0` loses to `peer1`:
+  1. `peer0` idles, or has sent a header past the LoE, or has one past the
+     window.
+  2. The two clipped fragments differ in their **oldest** point.
+  3. `peer1` offers strictly more than k headers, or `peer0` is complete
+     (`lb0 == ub0`).
+  4. `lb1 >= (lb0 if idling0 else ub0)`. Equal density is enough to lose, so
+     two disagreeing peers with equal, complete density both lose.
+- **Who is safe.** One peer alone is never disconnected. A lagging peer on
+  the same chain as another has an empty suffix, whose oldest point is the
+  LoE tip. Guard 1 keeps it only while it is not idling. This corrects an
+  earlier line on the Genesis mode page.
+- **Order.** The losing peers come in the order of the suffixes, without
+  duplicates (`nubOrd`).
+
+Tests:
+
+- **Hand traces.** These are vibe's reading of each cited line, plus the
+  worked example of Note [Chain disagreement]. They are not Haskell answers.
+- **A property.** `prop_densityDisconnectStatic`'s statement: some peer
+  goes, never the honest one. It runs on a simpler generator than Haskell's
+  `genChains`: a full-density honest chain and strictly sparser forks.
+- **The frozen Haskell answers.** `sharedCandidatePrefix` and
+  `densityDisconnect` runs from the M7.0.16 `genesis-traces` image will be
+  replayed by `tests/conformance/consensus/test_gdd_vectors.py`. It is
+  pending until VNODE-801 freezes them.
+
+## Genesis evidence: the genesis-traces oracle (M7.0.16)
+
+The Genesis components ([Genesis mode](../genesis-mode.md): the GSM, the GDD,
+LoE, LoP, CSJ, Genesis block fetch, the trusted-state rule and the
+configuration) are checked against Haskell's own answers. Those answers come
+from one oracle image, `genesis-traces`
+(`infra/ledger-oracle/genesis-traces/`, `infra/ledger-oracle/README.md`
+"Genesis traces"). It was Elder's Q6 decision. The image links the
+cardano-node 11.2.4 build plan and compiles Haskell's own Genesis test
+modules next to an exporter. The exporter runs the library code on JSON
+inputs, or on inputs drawn by Haskell's test generators from fixed seeds:
+
+```mermaid
+flowchart LR
+  subgraph image["genesis-traces image (11.2.4 build plan)"]
+    lib["linked libraries<br/>GSM.hs, Genesis/Governor.hs,<br/>LeakyBucket.hs, Decision/Genesis.hs,<br/>cardano-diffusion Governor/Types.hs,<br/>Node/Genesis.hs"]
+    tests["Haskell's own tests<br/>consensus-diffusion-test (50 modules),<br/>LeakyBucket/Tests.hs"]
+    exp["exporter subcommands<br/>config, leaky-bucket, gsm, gdd,<br/>outbound-state, fetch-genesis, peer-sim"]
+    tests --> exp
+    lib --> exp
+  end
+  py["vibe.tools.oracle.genesis_traces<br/>(inputs, pinned image only)"] -->|JSON lines| exp
+  exp -->|answers| vec["tests/conformance/vectors/genesis/*.jsonl<br/>+ .meta.json"]
+  vec --> consumer["tests/conformance/genesis/<br/>test_genesis_traces_vectors.py"]
+  vec --> lanes["the Genesis library lanes' replays<br/>(19a, 19b, 20a, 14a, 15a, 16a, 17a)"]
+```
+
+| Family | Haskell code | Feeds |
+| --- | --- | --- |
+| `config` | `mkGenesisConfig` after cardano-node's `FromJSON GenesisConfigFlags` (Orphans.hs:49-59, copied verbatim) and POM.hs's Genesis steps | M7.3.19a |
+| `leaky-bucket-*` | `LeakyBucket` under IOSim, the bucket test's actions and model | M7.7.14a |
+| `gsm-*` | `realGsmEntryPoints` under IOSim, the GSM test's `GsmView`, model and generator | M7.3.19b |
+| `gdd-*` | `sharedCandidatePrefix`, `densityDisconnect` | M7.3.20a |
+| `outbound-state` | `readAssociationMode`, `outboundConnectionsState` | M7.7.17a |
+| `fetch-genesis` | `fetchDecisionsGenesisM` in IOSim | M7.7.16a |
+| `peer-sim` | every Genesis `TestSuite` scenario through the peer simulator, with the CSJ roles and events | M7.7.15a, and later the whole-node runs |
+
+**Status (2026-12-29).** The image is written but not built: the exporter
+has not been compiled yet. It builds only on the devnet host
+(`infra/ledger-oracle/scripts/build_genesis_traces.sh`, through
+`infra/devnet/devnet-run`). Until it is built and its ID pinned, no vector
+file exists. The consumer test skips as pending evidence (VNODE-801), and
+`tests/conformance/vectors/genesis/README.md` documents every family's
+fields. `packages/vibe-tools/tests/oracle/test_genesis_traces.py` checks
+offline what the image will compile:
+
+- the source manifests and every cited line equal `vendor/` at the pins;
+- the five export-list edits are the only edits;
+- the copied cardano-node instance is verbatim;
+- the input generators are deterministic and meet the Haskell
+  preconditions.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 
