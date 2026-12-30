@@ -4,9 +4,9 @@
 #
 # SRC holds the unpacked release tarballs the libraries are built from
 # (ouroboros-consensus-5.5.0.0/, ouroboros-network-2.1.1.0/,
-# cardano-diffusion-1.4.1.0/; the Dockerfile unpacks the CHaP tarballs that
-# `cabal update` fetched, whose hashes the index signature covers). DEST is
-# genesis-traces/upstream.
+# cardano-diffusion-1.4.1.0/; the Dockerfile's gt-build stage gets the CHaP
+# tarballs itself and checks each against the SHA-256 in CHaP's signed index
+# before unpacking it). DEST is genesis-traces/upstream.
 #
 #  1. Every file of upstream-copy.sha256 (the 50 modules of the
 #     consensus-diffusion-test suite and the leaky bucket's tests) and of

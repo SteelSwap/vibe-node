@@ -2036,9 +2036,18 @@ Design:
   `cabal.project` and `cabal.project.freeze` and pins quickcheck-dynamic
   4.0.1, the one library the GSM test needs that the 11.2.4 freeze does not
   pin. No other image changes.
+- **The release tarballs, fetched and checked by the build.** `cabal update`
+  fetches only the package index, and the deps stage may build against a
+  cache mount that already holds the store, so cabal need not have kept the
+  ouroboros-consensus 5.5.0.0, ouroboros-network 2.1.1.0 and
+  cardano-diffusion 1.4.1.0 tarballs. The `gt-build` stage reads each
+  tarball's SHA-256 from CHaP's signed index (`01-index.tar`, verified by
+  `cabal update`), requires it to equal the Dockerfile's pin, uses the
+  tarball cabal kept or downloads it from CHaP, and checks its bytes. Any
+  failure stops the build with a message naming the package.
 - **Haskell's tests, compiled with five checked edits.** `vendor_upstream.sh`
-  takes the release tarballs that `cabal update` fetched and checks by
-  SHA-256 the 51 test modules it copies (`upstream-copy.sha256`: the whole
+  takes those unpacked tarballs and checks by SHA-256 the 51 test modules
+  it copies (`upstream-copy.sha256`: the whole
   consensus-diffusion-test module set and the leaky bucket's
   `LeakyBucket/Tests.hs`) and the 20 library modules whose behaviour the
   vectors record (`upstream-check.sha256`). It then makes five export-list
@@ -2099,6 +2108,27 @@ Then, to freeze the vectors:
 As for the other exporters, the containerd store may end a build with the
 `rewrite-timestamp` / `unpack` error after the image is named. Compare the
 image ID.
+
+`build_genesis_traces.sh` prints the ID of the deps image it builds on and
+warns, without failing, when that is not the ID recorded for
+`vibe-node/ledger-oracle-deps:11.2.4-m7010` under "Mempool traces" above
+(`sha256:3989755b…`). Record the deps ID next to the genesis-traces IDs.
+
+Known limits:
+
+- **Other stages still assume cabal kept the tarballs.** The first devnet
+  build of this image failed because the deps stage's store came from the
+  BuildKit cache mount, so `/root/.cabal/packages` held the indexes but none
+  of the three tarballs. `gt-build` now fetches and checks
+  the tarballs itself. The ledger oracle's `storage-traces-build` stage
+  (`Dockerfile`, `CONSENSUS_TARBALL` at line 235) makes the same
+  assumption, as do `consensus-traces-build` in the same file and the
+  blockfetch-client, fetch-decision, mempool, peer-hash and tx-submission
+  outbound exporters, which read `CONSENSUS_TARBALL` / `NETWORK_TARBALL`
+  straight from `/root/.cabal/packages` with no fallback (the
+  `hfc-history-build`, `gen-header-build` and N2N server stages already
+  fetch and check). They are unchanged here; a deps image built against a
+  warm cache mount would make them fail the same way.
 
 ## Peer-hash traces (m7.7.12d)
 
