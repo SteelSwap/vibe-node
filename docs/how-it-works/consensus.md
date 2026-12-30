@@ -57,7 +57,7 @@ flowchart LR
     Q -->|no| W["wait until the onset,<br/>then process"]
 ```
 
-Both are ports of the Haskell node (`hardForkBlockchainTime` and `realHeaderInFutureCheck`), with exact time: no floating-point rounding, so a 0.1 s devnet slot boundary falls exactly where the Haskell node puts it. They are checked against the same Haskell-computed era-history answers and against real devnet ledger states (module 3.17a). Module 3.17b made the clock the running node's: at start-up, right after it opens its database, the node builds the blockchain time from the era history of its current ledger, exactly as the Haskell node's `runWith` does, and waits there if the network's start time is still in the future. The forger runs on it (see [block production](block-production.md)). The ChainSync client gains the in-future check in the networking work (module 7.13).
+Both are ports of the Haskell node (`hardForkBlockchainTime` and `realHeaderInFutureCheck`), with exact time: no floating-point rounding, so a 0.1 s devnet slot boundary falls exactly where the Haskell node puts it. They are checked against the same Haskell-computed era-history answers and against real devnet ledger states (module 3.17a). Module 3.17b made the clock the running node's: at start-up, right after it opens its database, the node builds the blockchain time from the era history of its current ledger, exactly as the Haskell node's `runWith` does, and waits there if the network's start time is still in the future. The forger runs on it (see [block production](block-production.md)). The ChainSync client runs the in-future check since the networking module 7.7.13 (see "Following a Peer's Chain" below).
 
 ```mermaid
 sequenceDiagram
@@ -263,8 +263,50 @@ its `ChainSync.Client` module (rework module 7.7.8), and since module 7.7.12c
 the node runs one for every peer it connects to, beside a block-fetch client
 for the same peer. One decision thread looks at every peer's candidate and
 asks one peer at a time for the blocks it wants, as the Haskell node does.
-Header validation is added in 7.7.13; until then a bad header is caught when
-its block is checked, and the peer that sent it is disconnected.
+
+Since module 7.7.13 the client checks every header before it extends the
+candidate, in the Haskell node's order:
+
+1. **Known invalid?** If the header's parent is a block the node has already
+   found invalid, the peer is disconnected. The header itself is let through,
+   because with block diffusion pipelining a peer may announce a block before
+   it has checked it.
+2. **On time?** The header's slot has a start time. If that is more than 2 s
+   after the moment the header arrived, the peer's clock (or the peer) is
+   wrong, and the peer is disconnected. If the slot starts within 2 s, the node
+   waits until it starts and then goes on. This is the simple part of
+   Ouroboros Chronos.
+3. **Can we judge it yet?** Validating a header needs the stake distribution
+   and the nonce of its epoch, the **ledger view**. The node reads it from its
+   ledger at the point where the two chains meet. That ledger can answer only
+   up to 3k/f slots ahead (the forecast range above). For a header further
+   out, the client waits until the node's own chain moves forward. While
+   it waits it checks whether the peer's chain could ever win. If the node's
+   chain is already better, the peer is disconnected: its chain is too sparse.
+4. **Valid?** The header must follow its predecessor: the next block number,
+   a later slot, and the right previous hash. Its Praos fields must also
+   check out: the KES signature, the operational certificate, and the VRF
+   proof and leader threshold.
+
+Next to the client, a watcher waits for the node to find a block invalid.
+When it does, every peer whose candidate holds that block is disconnected.
+Each failure disconnects with the Haskell node's exception, so the peer
+handling (the rethrow policy) is the same.
+
+```mermaid
+flowchart LR
+    H[header from the peer] --> K{parent known invalid?}
+    K -- yes --> X1[[disconnect: InvalidBlock]]
+    K -- no --> T{slot starts within 2 s?}
+    T -- no --> X2[[disconnect: InFutureHeaderExceedsClockSkew]]
+    T -- yes, after waiting for it --> F{ledger view in range?}
+    F -- no --> P{could their chain win?}
+    P -- no --> X3[[disconnect: CandidateTooSparse]]
+    P -- yes --> WAIT[wait for our chain to move] --> F
+    F -- yes --> V{envelope and Praos checks}
+    V -- fail --> X4[[disconnect: HeaderError]]
+    V -- pass --> C[extend the candidate]
+```
 
 ## Forks and Chain Selection
 

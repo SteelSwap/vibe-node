@@ -1570,7 +1570,7 @@ Each gap must be matched to Haskell behavior exactly.
 
 ---
 
-## Networking — the m7.7.8 chain-sync client validates no header (the node's client since M7.7.12c)
+## Networking — the m7.7.8 chain-sync client validates no header (the node's client since M7.7.12c; resolved in M7.7.13)
 
 **Spec reference:** Haskell: `chainSyncClient` and `bracketChainSyncClient` (ouroboros-consensus 88ae3dbc, `Client.hs:342-497`, `856-993`), `checkKnownInvalid`, `checkTime` and `checkValid` (`Client.hs:1646-1962`), `invalidBlockRejector` (`Client.hs:2103-2163`); Praos mode with Genesis off: `Ouroboros/Consensus/Node/Genesis.hs:116-119` and `Ouroboros/Consensus/Node.hs:576-579` (no chain-sync jumping, no limit-on-patience bucket, `HistoricityCheck.noCheck`).
 
@@ -1584,13 +1584,13 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** since M7.7.12c the client is live with no header validation beyond the slot time. A header the ledger would reject is not refused at chain-sync: its block is fetched and judged by ChainSel's block validation, which punishes the fetching peer, where Haskell disconnects at the header. The tip vibe selects is unchanged, since an invalid block is never adopted; the peer is dropped later than Haskell drops it. m7.7.13 supplies the real `HeaderChecks`.
 
-**Status:** open, assigned: m7.7.13 (VNODE-574: header validation, the invalid-block checks). The wiring half is closed at M7.7.12c (VNODE-567): the node runs the client, the legacy loop and the peer-manager callbacks are deleted, and the strict decoders are registered in production. The history: m7.7.12b wires the client into the per-peer initiator app `aChainSyncClient` (`node/n2n_apps.py`), inside `bracketSyncWithFetchClient` and `bracketChainSyncClient` as Haskell runs it, tested end to end over the real ChainSel (`tests/node/test_n2n_apps.py`). That was a library until the m7.7.12c cutover. The stand-in `UnvalidatedHeaderChecks` gives no slot time, and the block-fetch client needs one for every block (`headerForgeUTCTime`, CI:295-298), so the cutover needs m7.7.13's checks or a slot-time stand-in. m7.7.12d builds that stand-in (`network/chainsync_slot_time.py`, `SlotTimeHeaderChecks`): `mkHeaderWithTime` over the hard fork summary of the intersection's ledger (`getPastLedger`), checked against the 3.17a era-history vectors (`tests/conformance/consensus/test_chainsync_slot_time_vectors.py`), and the end-to-end tests now use it over the harness's real `getPastLedger`.
+**Status:** resolved in M7.7.13 (VNODE-574; findings NET-5 and CPH-19). The node's `HeaderChecks` are `network/chainsync_header_checks.py`'s `ChainSyncHeaderChecks`, built by `cardano_chain_sync_header_checks` in `kernel_fetch.init_cardano_block_fetch_kernel`: `checkKnownInvalid` (`Client.hs:1652-1691`), the whole `checkTime` (`Client.hs:1712-1888`: `realHeaderInFutureCheck defaultClockSkew systemTime`, `projectLedgerView` with its forecast wait and the `TraceWaitingBeyondForecastHorizon` / `TraceAccessingForecastHorizon` events) and `checkValid`'s `validateHeader` (`Client.hs:1900-1933`, `HeaderError point err ourTip theirTip`). `bracket_chain_sync_client` runs the `invalidBlockRejector` watcher (`Client.hs:2103-2163`) as `withWatcher` does (`Client.hs:381-384`), and its `cschGDDKill` is thread-safe. The stand-in `UnvalidatedHeaderChecks` is a test fake (`vibe.cardano.testing.fakes.chainsync_header_checks`), and `SlotTimeHeaderChecks` is deleted. Evidence: `packages/vibe-cardano/tests/network/test_chainsync_header_checks.py` and `tests/conformance/consensus/test_chainsync_header_checks_devnet.py` (the replay gate: the 161 Haskell-forged devnet headers, zero false rejections). The deviations that remain are the entries below. The history before M7.7.13: the wiring half is closed at M7.7.12c (VNODE-567): the node runs the client, the legacy loop and the peer-manager callbacks are deleted, and the strict decoders are registered in production. The history: m7.7.12b wires the client into the per-peer initiator app `aChainSyncClient` (`node/n2n_apps.py`), inside `bracketSyncWithFetchClient` and `bracketChainSyncClient` as Haskell runs it, tested end to end over the real ChainSel (`tests/node/test_n2n_apps.py`). That was a library until the m7.7.12c cutover. The stand-in `UnvalidatedHeaderChecks` gives no slot time, and the block-fetch client needs one for every block (`headerForgeUTCTime`, CI:295-298), so the cutover needs m7.7.13's checks or a slot-time stand-in. m7.7.12d builds that stand-in (`network/chainsync_slot_time.py`, `SlotTimeHeaderChecks`): `mkHeaderWithTime` over the hard fork summary of the intersection's ledger (`getPastLedger`), checked against the 3.17a era-history vectors (`tests/conformance/consensus/test_chainsync_slot_time_vectors.py`), and the end-to-end tests now use it over the harness's real `getPastLedger`.
 
 **Discovered during:** m7.7.8 (VNODE-496)
 
 ---
 
-## Networking — the chain-sync client's slot time does not wait past the horizon
+## Networking — the chain-sync client's slot time does not wait past the horizon (resolved in M7.7.12c and M7.7.13)
 
 **Spec reference:** Haskell: `checkTime`'s `readLedgerState` (ouroboros-consensus 88ae3dbc, `MiniProtocol/ChainSync/Client.hs:1786-1830`), `checkPreferTheirsOverOurs` (`:1840-1862`), `judgeHeaderArrival` (`Client/InFutureCheck.hs:147-153`), `mkHeaderWithTime` (`HeaderValidation.hs:649-668`).
 
@@ -1604,9 +1604,81 @@ Each gap must be matched to Haskell behavior exactly.
 
 **Implications:** a peer whose headers run past the safe zone of our selection keeps its connection and is waited for, as by Haskell. `tests/node/test_two_node_loopback.py` checks that each server is dialled once and that no `PastHorizon` line appears; the 109-block sync takes about 6 s. `tests/conformance/consensus/test_chainsync_slot_time_vectors.py` checks the wait, the `CandidateTooSparse` disconnect and the `retry` on `getCurrentChain`.
 
-**Status:** closed for the slot time (M7.7.12c, VNODE-567). The ledger view's forecast wait stays with M7.7.13 (VNODE-574).
+**Status:** closed for the slot time (M7.7.12c, VNODE-567) and for the ledger view's forecast wait (M7.7.13, VNODE-574: `projectLedgerView`, `Client.hs:1867-1884`, waits in the same `readLedgerState` and traces `TraceWaitingBeyondForecastHorizon` and `TraceAccessingForecastHorizon`, `Client.hs:1726-1738`). The slot time is now the onset `judgeHeaderArrival` gives (`realHeaderInFutureCheck`), and the two reads are the entry below.
 
 **Discovered during:** m7.7.12d (VNODE-756)
+
+---
+
+## Networking — `readLedgerState` reads the intersection and the past ledger in two steps
+
+**Spec reference:** Haskell: `readLedgerStateHelper` (ouroboros-consensus 88ae3dbc, `MiniProtocol/ChainSync/Client.hs:1800-1825`), the `error` "intersection not within last k blocks" (`:1810-1819`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** one STM transaction runs `intersectsWithCurrentChain` and `getPastLedger mostRecentIntersection`. The ledger at the intersection it has just found is always in the LedgerDB's window, so a missing ledger is a bug, and the client calls `error`.
+
+**Delta:** vibe's ChainDB state is not in STM `TVar`s, so the two reads are separate calls (`ChainSyncHeaderChecks._read_ledger_state`, `network/chainsync_header_checks.py`). A selection switch between them can leave the ledger missing. vibe then re-runs `intersectsWithCurrentChain`. If our chain changed, it goes on with that answer (`NoLongerIntersects`, or the new intersection's ledger), which is what the single transaction would have read. Only when the chain is unchanged does it raise Haskell's error (`RuntimeError`).
+
+**Implications:** no verdict changes. The client sees the state Haskell's transaction would have seen, one read later. `tests/conformance/consensus/test_chainsync_slot_time_vectors.py` checks the three cases.
+
+**Discovered during:** m7.7.12d (VNODE-756); kept in M7.7.13 (VNODE-574)
+
+---
+
+## Networking — the chain-sync client's `throwTo` is a task cancel, and the watcher wraps its exception under the thread's label
+
+**Spec reference:** Haskell: `bracketChainSyncClient` (ouroboros-consensus 88ae3dbc, `MiniProtocol/ChainSync/Client.hs:342-497`): `withWatcher "ChainSync.Client.rejectInvalidBlocks"` (`:381-384`), `cschGDDKill = throwTo tid DensityTooLow` (`:418-435`); `withWatcher` and `link` (`Util/STM.hs`, io-classes `MonadAsync`); `consensusRethrowPolicy` (`Node/RethrowPolicy.hs:117-122`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** the client is a thread. The GDD kills it with `throwTo tid DensityTooLow`. The invalid-block watcher runs in an `async` linked to it, so the watcher's `InvalidBlock` arrives in the client as `ExceptionInLinkedThread (show threadId) (InvalidBlock ...)`. Both interrupt the client wherever it blocks, a `retry` included. The rethrow policy looks through `ExceptionInLinkedThread`, so either way the peer is shut down (`theyBuggyOrEvil`).
+
+**Delta:** vibe's client is an asyncio coroutine on its own OS thread, so a foreign thread cannot raise inside it. `vibe.core.resource_registry.AsyncThrowTarget` records the exception and cancels the client's task, from any thread (`call_soon_threadsafe`). `bracket_chain_sync_client` then raises the recorded exception in place of the `CancelledError`. Every wait in the checks is an `await`, so the cancel lands there too: the `retry` on our chain runs in a helper thread that a stop `TVar` ends (`wait_for_our_chain_to_move`), and the Chronos delay is `asyncio.sleep`. The watcher is an OS thread (`with_watcher_async`) whose failure is thrown in the same way, as `ExceptionInLinkedThread("ChainSync.Client.rejectInvalidBlocks", InvalidBlock ...)`. The label is the thread's name, where Haskell shows the thread id. `ExceptionInLinkedThread` is a `SystemExit` in vibe, so asyncio re-raises it through the client's event loop (`asyncio_run`), not into an awaiting task. The client's thread ends with it, and `static_peers.shuts_down_node` and the connection runner unwrap it as Haskell's policy does.
+
+**Implications:** the same peers are disconnected for the same reasons, and the traces show the same `TraceException (InvalidBlock ...)`. Only the label of the wrapper differs, which no verdict reads. `packages/vibe-cardano/tests/network/test_chainsync_header_checks.py` checks the watcher with and without pipelining, and `cschGDDKill` from another thread.
+
+**Discovered during:** M7.7.13 (VNODE-574)
+
+---
+
+## Networking — `cdbInvalid` is not an STM variable, so adding an invalid block wakes the watchers by hand
+
+**Spec reference:** Haskell: `cdbInvalid :: StrictTVar m (WithFingerprint (InvalidBlocks blk))` (ouroboros-consensus 88ae3dbc, `Storage/ChainDB/Impl/Types.hs`), `addInvalidBlock` in `ChainSel.hs:1365-1370`; `invalidBlockRejector`'s `wReader = getIsInvalidBlock` (`MiniProtocol/ChainSync/Client.hs:2120-2126`).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** every chain-sync client's watcher blocks in `atomically` on `cdbInvalid`'s fingerprint. ChainSel's `modifyTVar` wakes them all at once.
+
+**Delta:** vibe's `cdb_invalid` is a `chain_sel_types.Var`, a locked cell outside `vibe.core.stm`. A blocked `vibe.core.stm` transaction re-checks every second (`_retry_cond.wait(timeout=1.0)`), so on its own a watcher would see a new invalid block up to 1 s late. `chain_sel._add_invalid_block` calls `vibe.core.stm.wake_retrying()` after the change, which wakes them at once, as Haskell's commit does.
+
+**Implications:** none on verdicts. Without the wake, a peer serving a chain through a block found invalid would be disconnected up to 1 s later than Haskell disconnects it. The 1 s re-check stays as the fallback.
+
+**Discovered during:** M7.7.13 (VNODE-574)
+
+---
+
+## Networking — chain-sync headers of eras whose header checks are not ported end the connection
+
+**Spec reference:** Haskell: `validateHeader` of the hard fork protocol (ouroboros-consensus 88ae3dbc, `HardFork/Combinator/Protocol.hs`), Byron's PBFT and Shelley-to-Alonzo's TPraos `updateChainDepState`; the cross-era forecast (`HardFork/Combinator/Ledger.hs:534-620`).
+
+**Era:** Byron, Shelley, Allegra, Mary, Alonzo, and an era boundary inside a forecast
+
+**Spec says:** each era's protocol validates its headers.
+
+**Haskell does:** it validates every era's headers in the chain-sync client.
+
+**Delta:** vibe ports the Praos header checks (Babbage, Conway) only. A Byron header raises `ByronBlockNotSupported`, and a TPraos one `NotImplementedError` naming plan module 3.18. A forecast across a known era end also raises `NotImplementedError` (3.18). These are not `ChainSyncClientException`s: they end the client's thread and the connection, without a verdict. Until M7.7.13 the stand-in accepted such headers, and ChainSel's block validation stopped at the same unported rules (DEFER-LOW).
+
+**Implications:** a node syncing a chain with pre-Babbage history from a peer cannot follow those headers. That was already the case for their blocks. The node's supported starts (a Conway devnet from genesis, a Mithril snapshot in Conway) never reach these paths. Plan module 3.18 (TPraos validation) closes it.
+
+**Discovered during:** M7.7.13 (VNODE-574)
 
 ---
 
