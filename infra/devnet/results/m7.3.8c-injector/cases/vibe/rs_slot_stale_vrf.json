@@ -1,0 +1,48 @@
+{
+ "case": "rs_slot_stale_vrf",
+ "end": "2026-12-29T20:06:10.305Z",
+ "expect": {
+  "needles": [
+   "VRFKeyBadProof"
+  ],
+  "phases": 1,
+  "served_tip": "4d439f41e39b1930d4119a2e02ee5027edc2aa717a0b661f7aebc1e475eca52b",
+  "stage": "header",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_block_no": 4,
+  "verdict": "reject"
+ },
+ "findings": [
+  "VNODE-683"
+ ],
+ "haskell": "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:576-606 doValidateVRFSignature",
+ "module": "M7.3.9",
+ "observed": {
+  "connections": 1,
+  "headers_sent": 6,
+  "invalid_block_fetched": true,
+  "invalid_header_sent": true,
+  "needles": {
+   "VRFKeyBadProof": 1
+  },
+  "phase": 0,
+  "tip": {
+   "block": 4,
+   "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+   "slot": 65
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "exited": false,
+  "reason": "InvalidBlock: ExtValidationErrorHeader('ExtValidationErrorHeader HeaderProtocolError(error=HardForkValidationErrFromEra(\\'HardForkValidationErrFromEra CONWAY: VRFKeyBadProof(slot=74, epoch_nonce=Nonce(hash=b\\\\\\'P89Y\\\\\\\\xd6\\\\\\\\x1a\\\\\\\\xcc\\\\\\\\xf9\\\\\\\\x9b\\\\\\\\xce\\\\\\\\xc1\\\\\\\\xe2\\\\\\\\xea$Q\\\\\\\\xbeNAo\\\\\\\\x04\\\\\\\\xeb\\\\\\\\xd1\\\\\\\\x13\\\\\\\\xf2F\\\\\\\\xb8\\\\\\\\xc71\\\\\\\\x80^[-\\\\\\'), vrf_res=CertifiedVRF(output=b\"5\\\\\\\\x03\\\\\\\\xf79\\\\\\\\x9c\\\\\\\\xb4RaMVH.(}\\\\\\\\xb4\\\\\\\\\\\\\\\\\\\\\\\\xf7j\\\\\\\\xc5\\\\\\\\x12ae\\\\\\'\\\\\\\\xf67Hc.P)\\\\\\\\xec\\\\\\\\xf7\\\\\\\\x97\\\\\\\\xd2n\\\\\\\\xbdo\\\\\\\\xff\\\\\\\\xaebHN\\\\\\\\x8d\\\\\\\\xcb\\\\\\\\x8d{\\\\\\\\xc7v\\\\\\\\x00\\\\\\\\\\\\\\\\8\\\\\\\\xa2\\\\\\\\xb7\\\\\\\\x7fH\\\\\\\\x83\\\\\\\\xb9yv\\\\\\\\x11\\\\\\\\xc5;\\\\\\\\x1e\\\\\\\\x17\", proof=b\\\\\\'\\\\\\\\xdd\\\\\\\\x8b\\\\\\\\x9d>?X{\\\\\\\\xd8k\\\\\\\\xf7\\\\\\\\xfbj.g\\\\\\\\x7f\\\\\\\\x96\\\\\\\\x8d\\\\\\\\x0eU\\\\\\\\x9f\\\\\\\\x84\\\\\\\\xd4\\\\\\\\x8e\\\\\\\\xb2\\\\\\\\x8adp\\\\\\\\xd4\\\\\\\\x9bF\\\\\\\\xc9\\\\\\\\xeew\\\\\\\\xe5C\\\\\\\\x82s\\\\\\\\xd2\\\\\\\\x84\\\\\\\\x18\\\\\\\\xb9\\\\\\\\x03w&\\\\\\\\xd2\\\\\\\\xb0\\\\\\\\x1b1\\\\\\\\x14\\\\\\\\xd8\\\\\\\\x9c\\\\\\\\xe7`Dw0j\\\\\\\\xc2\\\\\\\\xeb\\\\\\\\xfd\\\\\\\\xae\\\\\\\\xfb\\\\\\\\xa6OW\\\\\\\\xf2\\\\\\\\xea\\\\\\\\xe7s\\\\\\\\x13\\\\\\\\xfe\\\\\\\\xdd=\\\\\\\\xdc\\\\\\\\x96\\\\\\\\x1e\\\\\\\\xd2\\\\\\\\x02J\\\\\\\\x0f\\\\\\'))\\'))')",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_name": "pool[4] #4",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with VRFKeyBadProof; tip stays at ee58a05c2e77dab8",
+ "start": "2026-12-29T20:05:57.043Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "the slot moved as rs_slot, the VRF proof of the original slot kept"
+}

@@ -1,23 +1,32 @@
 #!/usr/bin/env bash
-# injector.sh [CASE ...]: the crafted-header injector as a battery step
-# (M7.3.8 CPH-2/CPH-15/BHFC-M3, VNODE-645/646; M7.3.9b(b), VNODE-683).
-# infra/devnet/README.md, "Crafted-header injector".
+# injector.sh [CASE ...]: the prepared-chain injector as a battery step
+# (M7.3.8 CPH-2/CPH-15/BHFC-M3, VNODE-645/646; M7.3.8c prepared chains;
+# M7.3.9b(b), VNODE-683; M7.3.13c wrong-era blocks, VNODE-516).
+# infra/devnet/README.md, "Prepared-chain injector".
 #
 # Step interface (the battery runner's, scripts/battery.sh, VNODE-774): run
 # from the tree's root with COMPOSE_FILE (the pinned set, which must include
 # injector/docker-compose.injector.yml) and DEVNET_LOG_DIR (the step's own
 # directory). It writes $DEVNET_LOG_DIR/summary.json and
 # marks.json and exits 0 pass, 1 fail, 2 void. Kind: passive. It only starts
-# one one-off container (network_mode none), never `up`, and touches no
-# devnet service.
+# one-off containers (network_mode none), never `up`, and touches no devnet
+# service.
 #
 # Every case (default: all of tests/conformance/vectors/injector/cases.json,
-# or the CASE arguments, or INJECTOR_CASES) runs in that container: the
-# injector serves the case and a fresh Haskell victim on the re-signing
-# chain's genesis meets it. Per case, $DEVNET_LOG_DIR/cases/<case>/ holds
-# result.json, events.jsonl (what the injector saw and sent) and victim.log
-# (the victim's JSON trace); images.json names the toolbox image by ID.
-# The judge (the host's python3) then reads them.
+# or the CASE arguments, or INJECTOR_CASES) runs once per victim, each victim
+# in its own one-off container: the injector serves the case and a fresh
+# victim on the re-signing chain's genesis meets it.
+#   haskell  the `injector` service: cardano-node 11.2.4 of the toolbox image
+#   vibe     the `injector-vibe` service: the vibe-node image of this tree
+#            (vibe-devnet-vibe-node:${VIBE_DEVNET_IMAGE_TAG:-local}; the
+#            battery builds it with `build = ["vibe-node"]`)
+# INJECTOR_VICTIMS (default "haskell vibe") picks them. Per victim and case,
+# $DEVNET_LOG_DIR/<victim>/cases/<case>/ holds result.json, events.jsonl
+# (what the injector saw and sent) and victim.log; images.json names the
+# images by ID. The judge (the host's python3) then sets vibe's outcome
+# against Haskell's, the oracle; a vibe adoption of what Haskell rejects in a
+# header-stage case is expected-before-C2 (INJECTOR_AFTER_C2=1 makes it a
+# fail); every other disagreement fails.
 # INJECTOR_TIMEOUT (default 150) bounds each case in seconds.
 set -euo pipefail
 : "${DEVNET_LOG_DIR:?run as a battery step (DEVNET_LOG_DIR)}" "${COMPOSE_FILE:?run as a battery step (COMPOSE_FILE)}"
@@ -28,23 +37,53 @@ case ":$COMPOSE_FILE:" in
     *) echo "injector.sh: COMPOSE_FILE lacks infra/devnet/injector/docker-compose.injector.yml" >&2; exit 2 ;;
 esac
 export PYTHONPATH="$PWD/packages/vibe-tools/src${PYTHONPATH:+:$PYTHONPATH}"
-mkdir -p "$DEVNET_LOG_DIR/cases"
+read -r -a victims <<<"${INJECTOR_VICTIMS:-haskell vibe}"
+for v in "${victims[@]}"; do
+    case "$v" in haskell|vibe) ;; *) echo "injector.sh: unknown victim $v" >&2; exit 2 ;; esac
+done
+mkdir -p "$DEVNET_LOG_DIR"
 
 cases=("$@")
 [ ${#cases[@]} -gt 0 ] || read -r -a cases <<<"${INJECTOR_CASES:-}"
 [ ${#cases[@]} -gt 0 ] || mapfile -t cases < <(python3 -m vibe.tools.devnet.injector list \
     --cases tests/conformance/vectors/injector/cases.json)
 
-# The toolbox image the cases ran in, by ID (its tag moves with every long-run build).
-docker image inspect --format '{"image": "vibe-devnet-init:11.2.4", "id": "{{.Id}}", "revision": "{{index .Config.Labels "org.opencontainers.image.revision"}}"}' \
-    vibe-devnet-init:11.2.4 >"$DEVNET_LOG_DIR/images.json" || true
+vibe_image="vibe-devnet-vibe-node:${VIBE_DEVNET_IMAGE_TAG:-local}"
+# The images the cases ran in, by ID (their tags move with every long-run build).
+{
+    echo "["
+    sep=""
+    for img in vibe-devnet-init:11.2.4 "$vibe_image"; do
+        if ! line=$(docker image inspect --format "{\"image\": \"$img\", \"id\": \"{{.Id}}\", \"revision\": \"{{index .Config.Labels \"org.opencontainers.image.revision\"}}\"}" "$img" 2>/dev/null) \
+            || [ -z "$line" ]; then
+            line="{\"image\": \"$img\", \"id\": null}"
+        fi
+        printf '%s %s\n' "$sep" "$line"
+        sep=","
+    done
+    echo "]"
+} >"$DEVNET_LOG_DIR/images.json" || true
 
-rc=0
-docker compose --profile injector run --rm --no-deps -T \
-    --user "$(id -u):$(id -g)" \
-    -v "$DEVNET_LOG_DIR:/out" \
-    injector run --cases /injector/cases.json --env /chain/env --out /out \
-    --timeout "${INJECTOR_TIMEOUT:-150}" --only "${cases[@]}" \
-    >"$DEVNET_LOG_DIR/run.log" 2>&1 || rc=$?
-echo "injector run exit $rc" >>"$DEVNET_LOG_DIR/run.log"
-exec python3 -m vibe.tools.devnet.injector judge --out "$DEVNET_LOG_DIR" --expect "${cases[@]}"
+for v in "${victims[@]}"; do
+    service=injector
+    if [ "$v" = vibe ]; then
+        service=injector-vibe
+        if ! docker image inspect "$vibe_image" >/dev/null 2>&1; then
+            echo "injector.sh: no $vibe_image on this host: the vibe victim does not run" >>"$DEVNET_LOG_DIR/run.log"
+            continue
+        fi
+    fi
+    mkdir -p "$DEVNET_LOG_DIR/$v/cases"
+    rc=0
+    docker compose --profile injector run --rm --no-deps -T \
+        --user "$(id -u):$(id -g)" \
+        -v "$DEVNET_LOG_DIR/$v:/out" \
+        "$service" run --victim "$v" --cases /injector/cases.json --env /chain/env --out /out \
+        --timeout "${INJECTOR_TIMEOUT:-150}" --only "${cases[@]}" \
+        >>"$DEVNET_LOG_DIR/run.log" 2>&1 || rc=$?
+    echo "injector run ($v) exit $rc" >>"$DEVNET_LOG_DIR/run.log"
+done
+after=()
+[ "${INJECTOR_AFTER_C2:-0}" = 1 ] && after=(--after-c2)
+exec python3 -m vibe.tools.devnet.injector judge --out "$DEVNET_LOG_DIR" \
+    --victims "${victims[@]}" ${after[@]+"${after[@]}"} --expect "${cases[@]}"

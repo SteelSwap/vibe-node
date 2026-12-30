@@ -1,14 +1,19 @@
-# The crafted-header injector (M7.3.8, M7.3.9b(b); vibe.tools.devnet.injector):
-# a compose override for infra/devnet/docker-compose.yml. Only the battery
-# step infra/devnet/scripts/battery_steps/injector.sh uses it, as a one-off
-# container (`docker compose --profile injector run --rm`):
+# The prepared-chain injector (M7.3.8, M7.3.8c, M7.3.9b(b), M7.3.13c;
+# vibe.tools.devnet.injector): a compose override for
+# infra/devnet/docker-compose.yml. Only the battery step
+# infra/devnet/scripts/battery_steps/injector.sh uses it, as one-off
+# containers (`docker compose --profile injector run --rm`), one per victim:
 #
 #   COMPOSE_FILE=infra/devnet/docker-compose.yml:infra/devnet/injector/docker-compose.injector.yml
 #
-# One container runs every case: the injector on its loopback and, per case,
-# a fresh Haskell victim (cardano-node 11.2.4 of the toolbox image, the pinned
-# Haskell image plus python3) booted on the M7.0.11c re-signing chain's
-# genesis with an empty database and the injector as its only local root.
+# `injector` runs every case against Haskell: the injector on its loopback
+# and, per case, a fresh Haskell victim (cardano-node 11.2.4 of the toolbox
+# image, the pinned Haskell image plus python3) booted on the M7.0.11c
+# re-signing chain's genesis with an empty database and the injector as its
+# only local root. `injector-vibe` does the same against vibe-node, in the
+# vibe-node image of the tree (the injector is standard-library Python and
+# runs on the image's own interpreter; VIBE_TRACE_ADD_BLOCK=1 makes vibe log
+# its adoptions and rejections).
 # network_mode none: the case's traffic never leaves the container, so the
 # devnet's own nodes are neither seen nor touched. The tree's tools, the
 # frozen cases and the chain's genesis are mounted read-only; the step mounts
@@ -27,3 +32,19 @@ services:
       PYTHONPATH: /src
       PYTHONDONTWRITEBYTECODE: "1"
     entrypoint: ["python3", "-m", "vibe.tools.devnet.injector"]
+  injector-vibe:
+    profiles: [injector]
+    image: vibe-devnet-vibe-node:${VIBE_DEVNET_IMAGE_TAG:-local}
+    restart: "no"
+    network_mode: none
+    volumes:
+      - ../../packages/vibe-tools/src:/src:ro
+      - ../../tests/conformance/vectors/injector:/injector:ro
+      - ../../tests/conformance/vectors/block/devnet-resign-chain/env:/chain/env:ro
+    environment:
+      # The tree's injector first; vibe.cardano comes from the image's venv.
+      PYTHONPATH: /src
+      PYTHONDONTWRITEBYTECODE: "1"
+      VIBE_TRACE_ADD_BLOCK: "1"
+      HOME: /tmp
+    entrypoint: ["/app/.venv/bin/python", "-m", "vibe.tools.devnet.injector"]
