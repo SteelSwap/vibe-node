@@ -536,6 +536,7 @@ addBlockOp raw s =
           pure (written, processed)
         either (pure . Left) (answer blk rp db) waited
  where
+  answer :: Blk -> RealPoint Blk -> ChainDB IO Blk -> (Bool, AddBlockResult Blk) -> IO (Either Text A.Value)
   answer blk rp db (written, processed) = do
         (isInvalid, isValid, chain) <-
           atomically $
