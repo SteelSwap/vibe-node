@@ -1,0 +1,50 @@
+{
+ "case": "tie_outside_window_keep_first",
+ "end": "2026-12-29T20:01:00.375Z",
+ "expect": {
+  "needles": [],
+  "phases": 2,
+  "served_tip": "e990feb9870fceefe8c7d1fb1f24b0f2289b30bcc58e6fc227673fa7f17c27bb",
+  "stage": "",
+  "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "tip_block_no": 5,
+  "verdict": "accept"
+ },
+ "findings": [
+  "CPH-3",
+  "VNODE-554"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Protocol/Abstract.hs:376-385 preferCandidate (SelectView); ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:125-168 comparePraos; ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Config.hs:87-93 RestrictedVRFTiebreaker 5; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/AnchoredFragment.hs:186-203 preferAnchoredCandidate; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs:780-781 ((False, _, False, _): ShouldNotSwitch EQ)",
+ "module": "M7.3.5",
+ "observed": {
+  "connections": 1,
+  "headers_sent": 7,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "needles": {},
+  "phase": 1,
+  "tip": {
+   "block": 5,
+   "epoch": 0,
+   "era": "Conway",
+   "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+   "slot": 73,
+   "slotInEpoch": 73,
+   "slotsToEpochEnd": 427,
+   "syncProgress": "0.66"
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "exited": false,
+  "reason": "kept pool[5] #5, no rejection logged",
+  "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "tip_name": "pool[5] #5",
+  "verdict": "rejected"
+ },
+ "reason": "ended on the expected tip 3a6dc33394385a97 with no rejection logged",
+ "start": "2026-12-29T20:00:56.141Z",
+ "verdict": "pass",
+ "victim": "haskell",
+ "what": "blocks 0-5 (block 5 at slot 73), then blocks 0-4 and block 6 as block 5 (slot 95): 22 slots apart, no VRF comparison, the victim keeps block 5 (an unrestricted tiebreaker would take the other, whose VRF is lower)"
+}

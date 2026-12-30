@@ -1,7 +1,7 @@
 # Crafted-header injector: first run (M7.3.8, M7.3.9b(b))
 
 The smoke run of `infra/devnet/scripts/battery_steps/injector.sh` (see
-`infra/devnet/README.md`, "Crafted-header injector"), every case of
+`infra/devnet/README.md`, "Prepared-chain injector"), every case of
 `tests/conformance/vectors/injector/cases.json`, on the second devnet host
 through `devnet-run` (long slot) at commit `5cb13c6a`, 2026-12-29
 06:15-06:17 UTC. Images: the Haskell victim is cardano-node 11.2.4 of the

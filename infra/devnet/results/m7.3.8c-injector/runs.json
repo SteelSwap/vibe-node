@@ -1,0 +1,145 @@
+[
+ {
+  "battery_exit": 1,
+  "cases": [
+   "aligned_valid_flags_dup",
+   "body_swap",
+   "control",
+   "dup_header_repeat",
+   "dup_rollback_reserve",
+   "foreign_tx_ledger",
+   "fork_beyond_k",
+   "fork_shorter_depth3",
+   "fork_switch_depth3",
+   "kes_sig_truncated",
+   "ocert_counter_minus1",
+   "rs_block_no",
+   "rs_block_size",
+   "rs_body_hash",
+   "rs_body_size",
+   "rs_header_size",
+   "rs_issuer_unregistered",
+   "rs_ocert_n1",
+   "rs_ocert_n2",
+   "rs_ocert_period",
+   "rs_ocert_unsigned",
+   "rs_prev_hash",
+   "rs_pv_minor",
+   "rs_slot_parent",
+   "rs_slot_stale_vrf",
+   "rs_vrf_key_unregistered",
+   "rs_vrf_output_foreign",
+   "rs_vrf_vk_other",
+   "tie_outside_window_keep_first",
+   "tie_outside_window_keep_first_rev",
+   "tie_same_slot_higher_issue_no",
+   "tie_same_slot_lower_issue_no",
+   "tie_vrf_keep_lower",
+   "tie_vrf_switch_lower",
+   "wrong_era_block",
+   "wrong_era_header"
+  ],
+  "commit": "4cf36c7dac1d111fc73f5d907131ae2dc6e4870c",
+  "compose_files": [
+   {
+    "path": "infra/devnet/docker-compose.yml",
+    "sha256": "3dc4108cd41759f29ba9763c31c5be68d1d9db9f094b320a20d516dd31117faa"
+   },
+   {
+    "path": "infra/devnet/injector/docker-compose.injector.yml",
+    "sha256": "2fb15c0870b4d59579d7ec6d466208b6f807fc033059486987ca0f34727737d8"
+   }
+  ],
+  "counts": {
+   "expected-before-C2": 2,
+   "fail": 1,
+   "pass": 33,
+   "void": 0
+  },
+  "ended_utc": "2026-12-29T20:09:53.197Z",
+  "images": {
+   "devnet": {
+    "haskell-node-1": {
+     "id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+     "image": "vibe-node/haskell-oracle:11.2.4",
+     "repo_digests": []
+    },
+    "haskell-node-2": {
+     "id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+     "image": "vibe-node/haskell-oracle:11.2.4",
+     "repo_digests": []
+    }
+   },
+   "victims": [
+    {
+     "id": "sha256:d0d336495419b7b5a684b70a07fcd7644e5db7d1b2767259a9abe6c72febd9cb",
+     "image": "vibe-devnet-init:11.2.4",
+     "revision": "4cf36c7dac1d111fc73f5d907131ae2dc6e4870c"
+    },
+    {
+     "id": "sha256:96999ffe9d4ec0932de87e6f7041ad5c82ff26b15ba92a9ff944e38af052f2a9",
+     "image": "vibe-devnet-vibe-node:local",
+     "revision": "4cf36c7dac1d111fc73f5d907131ae2dc6e4870c"
+    }
+   ]
+  },
+  "run": "run 1: all 36 cases",
+  "started_utc": "2026-12-29T19:55:12.748Z",
+  "step_reason": "33 pass, 2 expected-before-C2, 0 void, 1 fail (fork_beyond_k: haskell: no RolledBackPastIntersection in the victim's log)",
+  "step_verdict": "fail"
+ },
+ {
+  "battery_exit": 0,
+  "cases": [
+   "fork_beyond_k"
+  ],
+  "commit": "1181a44953f6a5e1b7037a077f98648c168bd19a",
+  "compose_files": [
+   {
+    "path": "infra/devnet/docker-compose.yml",
+    "sha256": "3dc4108cd41759f29ba9763c31c5be68d1d9db9f094b320a20d516dd31117faa"
+   },
+   {
+    "path": "infra/devnet/injector/docker-compose.injector.yml",
+    "sha256": "2fb15c0870b4d59579d7ec6d466208b6f807fc033059486987ca0f34727737d8"
+   }
+  ],
+  "counts": {
+   "expected-before-C2": 0,
+   "fail": 0,
+   "pass": 1,
+   "void": 0
+  },
+  "ended_utc": "2026-12-29T20:16:34.826Z",
+  "images": {
+   "devnet": {
+    "haskell-node-1": {
+     "id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+     "image": "vibe-node/haskell-oracle:11.2.4",
+     "repo_digests": []
+    },
+    "haskell-node-2": {
+     "id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+     "image": "vibe-node/haskell-oracle:11.2.4",
+     "repo_digests": []
+    }
+   },
+   "victims": [
+    {
+     "id": "sha256:2c094e546a746b0829866b82bcde2b8487bd157dcc5ffe43dd8cca231d1693e8",
+     "image": "vibe-devnet-init:11.2.4",
+     "revision": "1181a44953f6a5e1b7037a077f98648c168bd19a"
+    },
+    {
+     "id": "sha256:eaf6fc893732a477f74682456a23639687296b7e7a2cc47e806f7f17bde3bc79",
+     "image": "vibe-devnet-vibe-node:local",
+     "revision": "1181a44953f6a5e1b7037a077f98648c168bd19a"
+    }
+   ]
+  },
+  "run": "run 2: fork_beyond_k with the updated expectation",
+  "started_utc": "2026-12-29T20:15:07.180Z",
+  "step_reason": "1 pass, 0 expected-before-C2, 0 void, 0 fail",
+  "step_verdict": "pass"
+ }
+]
