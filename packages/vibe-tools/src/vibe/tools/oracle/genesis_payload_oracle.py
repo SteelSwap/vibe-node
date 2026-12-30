@@ -32,6 +32,11 @@ Usage (needs docker and the image; nothing here runs in CI)::
 
     uv run python -m vibe.tools.oracle.genesis_payload_oracle payloads|injection|all
 
+The default ``--image`` is a local build that nothing pins. The committed goldens
+were re-frozen with the pinned deps stage (M7.3.7c, README_PINS), so pass it::
+
+    uv run python -m vibe.tools.oracle.genesis_payload_oracle payloads|injection --image vibe-node/ledger-oracle-deps:11.2.4-m7010
+
 The goldens go to ``tests/conformance/vectors/node/genesis/`` and are read by
 ``tests/conformance/test_genesis_payload_goldens.py``.
 """
