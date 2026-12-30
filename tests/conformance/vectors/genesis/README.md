@@ -43,7 +43,7 @@ table offline.
 | `fetch-genesis.jsonl` | `fetch-genesis` | `fetchDecisionsGenesisM` (`BlockFetch/Decision/Genesis.hs`) in IOSim | `fetch_genesis_cases()` |
 | `peer-sim-keys.jsonl` | `peer-sim list` | the Genesis `TestSuite`'s keys | |
 | `peer-sim_KK.jsonl` | `peer-sim run KK SEED 10` | the scenario's `ConformanceTest` through `runGenesisTest` | drawn by the scenario's generator |
-| `csj-governor.jsonl` | `csj-governor` | the ChainSync jumping hooks (`mkJumping`, `registerClient`, `unregisterClient`, `rotateDynamo`, `MiniProtocol/ChainSync/Client/Jumping.hs`) over `newChainSyncClientHandleCollection` in IOSim, called as `Client.hs` calls them | `csj_governor_cases()` (`vibe.tools.oracle.csj_governor_cases`) |
+| `csj-governor.jsonl` | `csj-governor` | the ChainSync jumping hooks (`mkJumping`, `registerClient`, `unregisterClient`, `rotateDynamo`, `MiniProtocol/ChainSync/Client/Jumping.hs`) over `newChainSyncClientHandleCollection` in IOSim, driven at the hook level, each call in the client's transaction shape | `csj_governor_cases()` (`vibe.tools.oracle.csj_governor_cases`) |
 
 For the families with inputs (`run`, `config`, `outbound-state`,
 `fetch-genesis`, `csj-governor`), a line is `{"case": <input>, "haskell": <answer>}`. For the
@@ -172,7 +172,7 @@ numbers, oldest first, as 8 big-endian bytes each; `block_no` is the path's
 length (`Test/Util/TestBlock.hs:218-233`). A fragment is `{"anchor": null |
 [slot, hash, block_no], "blocks": [hash, ...]}`, a point `null`
 (`GenesisPoint`) or `[slot, hash]`, a slot `null` (`Origin`) or an int. An op
-is one ChainSync-client call: `{"op": "register", "peer", "gsm":
+is one call into `Jumping.hs`: `{"op": "register", "peer", "gsm":
 "PreSyncing" | "Syncing" | "CaughtUp"}`, `{"op": "unregister", "peer"}`,
 `{"op": "set_candidate", "peer", "fragment"}`, `{"op": "next_instruction",
 "peer"}`, `{"op": "roll_forward", "peer", "point"}`, `{"op":
@@ -180,41 +180,51 @@ is one ChainSync-client call: `{"op": "register", "peer", "gsm":
 "jump_result", "peer", "accepted", "kind": "JumpTo" | "JumpToGoodPoint",
 "fragment"}` or `{"op": "rotate_dynamo", "peer"}`. A peer is the input's own
 name. The exporter (`GenesisTraces/Csj.hs`) runs a case in one IOSim run
-with one handle collection. `register` is `acquireContext`'s transaction
+with one handle collection and drives `Jumping.hs` at its hook level: each op
+is one invocation of one entry point or hook, in the transaction shape the
+ChainSync client gives it. `register` is `acquireContext`'s transaction
 (`Client.hs:441-457`: `makeContext`, `registerClient`), then its event is
 traced and the hooks are made with `mkJumping`. `unregister` is
 `releaseContext` (:459-461). `set_candidate` is `jgUpdateJumpInfo`, the
 candidate and `csLatestSlot` in one transaction (:1153-1156); its jump info
 has the fragment as `jTheirFragment` (`Jumping.hs` reads nothing else of
-it).
-`next_instruction` is `jgNextInstruction` under `timeout 1`: a jumper with no
-jump traces `BlockedOnJump` and blocks, and the result is `null`. The other
-ops are the `jgOnRollForward`, `jgOnRollBackward`, `jgOnAwaitReply` and
-`jgProcessJumpResult` hooks and `rotateDynamo`. The exporter fails on a case
-whose blocks are not a TestBlock tree with rising slots, whose fragments do
-not chain or whose ops name an unregistered peer. `haskell`: `{"id",
-"steps"}`, one step per op: `{"result": instruction | null, "trace":
-[event, ...], "seq": [peer, ...], "states": {peer: state}, "next_jumps":
-{peer: head | null}, "jump_infos": {peer: head | null}, "candidates": {peer:
-head}, "latest_slots": {peer: null | "origin" | slot}}`. `seq` is the handle
-sequence's order; `head` is a jump info's or fragment's head point (all
-`JumpInfo`'s `Eq` compares); `next_jumps` has the jumpers only;
-`latest_slots` is `csLatestSlot` (`null` is `SNothing`). An instruction is
-`"RunNormally"`, `"Restart"`, `{"JumpTo": head}` or `{"JumpToGoodPoint":
-head}`. An event is `"BlockedOnJump"`, `"InitializedAsDynamo"`,
-`{"BecomingObjector": peer | null}`, `{"NoLongerDynamo": [peer | null,
-reason]}`, `{"NoLongerObjector": [peer | null, reason]}`,
-`{"SentJumpInstruction": point}` or `{"RotatedDynamo": [old, new]}`, a
-reason being `show` (`BecauseCsjDisengage`, `BecauseCsjDisconnect`). A state
-is `{"tag": "Dynamo", "init": "Started" | {"Starting": head},
-"last_jump_slot": slot}`, `{"tag": "Objector", "init": "Starting" |
-"Started", "good": head, "bad": point}`, `{"tag": "Disengaged", "init":
-"Disengaging" | "DisengagedDone"}` or `{"tag": "Jumper", "state": {"tag":
-"Happy", "init": "FreshJumper" | "StartedJumper", "last": head | null} |
-{"tag": "LookingForIntersection", "good": head, "bad": head} | {"tag":
-"FoundIntersection", "init", "good": head, "bad": point}}`. The scripts
-avoid `Jumping.hs`'s `error` calls; `csj_governor_cases` lists the lines of
-`Jumping.hs` each one covers.
+it). `next_instruction` is `jgNextInstruction` under `timeout 1`: a jumper
+with no jump takes the read-only `Left` path (`Jumping.hs:446-448`), traces
+`BlockedOnJump` and blocks; the timeout aborts the retrying transaction, so
+the call commits nothing and the result is `null`. The other ops are the
+`jgOnRollForward`, `jgOnRollBackward`, `jgOnAwaitReply` and
+`jgProcessJumpResult` hooks and `rotateDynamo`. Some sequences are not ones
+the client makes (hooks on a peer whose `jgNextInstruction` is still
+blocked; `JumpTo` and `JumpToGoodPoint` results sent to a dynamo or a
+disengaged peer), but every answer is `Jumping.hs`'s own from the state the
+earlier calls left. The exporter fails on a case whose blocks are not a
+TestBlock tree with rising slots, whose fragments do not chain or whose ops
+name an unregistered peer. `haskell`: `{"id", "steps"}`, one step per op:
+`{"result": instruction | null, "trace": [event, ...], "seq": [peer, ...],
+"states": {peer: state}, "next_jumps": {peer: jump | null}, "jump_infos":
+{peer: jump | null}, "candidates": {peer: fragment}, "latest_slots": {peer:
+null | "origin" | slot}}`. `seq` is the handle sequence's order. A `jump` is
+a jump info's whole `jTheirFragment` in the fragment form above (anchor and
+every block: `Jumping.hs` reads whole fragments, :688-710, :1001,
+:1006-1010); it is never `null`, so `null` in a `Maybe` slot is always
+`Nothing`, also beside a jump info whose fragment is empty and anchored at
+genesis (case 16). `next_jumps` has the jumpers only; `latest_slots` is
+`csLatestSlot` (`null` is `SNothing`). An instruction is `"RunNormally"`,
+`"Restart"`, `{"JumpTo": jump}` or `{"JumpToGoodPoint": jump}`. An event is
+`"BlockedOnJump"`, `"InitializedAsDynamo"`, `{"BecomingObjector": peer |
+null}`, `{"NoLongerDynamo": [peer | null, reason]}`, `{"NoLongerObjector":
+[peer | null, reason]}`, `{"SentJumpInstruction": point}` or
+`{"RotatedDynamo": [old, new]}`, a reason being `show`
+(`BecauseCsjDisengage`, `BecauseCsjDisconnect`). A state is `{"tag":
+"Dynamo", "init": "Started" | {"Starting": jump}, "last_jump_slot": slot}`,
+`{"tag": "Objector", "init": "Starting" | "Started", "good": jump, "bad":
+point}`, `{"tag": "Disengaged", "init": "Disengaging" | "DisengagedDone"}`
+or `{"tag": "Jumper", "state": {"tag": "Happy", "init": "FreshJumper" |
+"StartedJumper", "last": jump | null} | {"tag": "LookingForIntersection",
+"good": jump, "bad": jump} | {"tag": "FoundIntersection", "init", "good":
+jump, "bad": point}}`. The scripts avoid `Jumping.hs`'s `error` calls;
+`csj_governor_cases.COVERAGE` lists the cases that reach each branch of
+`Jumping.hs`, and the replay test checks it.
 
 ## The lane replays
 
@@ -231,7 +241,7 @@ on every computed answer field.
 | M7.7.14a leaky bucket | `tests/conformance/consensus/test_leaky_bucket_vectors.py` | `leaky-bucket-run`, `leaky-bucket-gen` | 15 + 200 | agree |
 | M7.7.16a Genesis fetch decision | `tests/conformance/network/test_fetch_decision_genesis_vectors.py` | `fetch-genesis` | 200 | agree |
 | M7.7.17a trusted-state rule | `tests/conformance/genesis/test_outbound_connections_state_vectors.py` | `outbound-state` | 1200 | agree (`local_roots_kept` is compared as the input groups, which `fromGroups` leaves unchanged on every row; the test asserts it) |
-| M7.7.15a CSJ governor | `tests/conformance/network/test_csj_governor_vectors.py` | `csj-governor` | 16 | pending the image rebuild (M7.0.16c): the replay runs every script through `chainsync_jumping` with `mk_jumping`'s hooks and compares every step; the offline check that no script reaches `Jumping.hs`'s `error` calls runs now. `peer-sim` carries the CSJ events (not the roles) for the whole-client checks of M7.7.15b; the same file checks that each of its 1396 CSJ events is a `chainsync_jumping` event and is written back as Haskell's `show` |
+| M7.7.15a CSJ governor | `tests/conformance/network/test_csj_governor_vectors.py` | `csj-governor` | 17 | pending the image rebuild (M7.0.16c): the replay runs every script through `chainsync_jumping` with `mk_jumping`'s hooks and compares every step; the offline checks that no script reaches `Jumping.hs`'s `error` calls and that the scripts reach every branch `COVERAGE` lists run now. `peer-sim` carries the CSJ events (not the roles) for the whole-client checks of M7.7.15b; the same file checks that each of its 1396 CSJ events is a `chainsync_jumping` event and is written back as Haskell's `show` |
 | M7.6.10 LoE in ChainSel | `tests/conformance/differential/chainsel/test_chainsel_loe_differential.py` | none: `../chaindb/loe-scenarios.jsonl` | | pending: T3 (the Genesis mode page) gives the ledger-oracle ChainDB session (`infra/ledger-oracle/src/LedgerOracle/ChainDB.hs`) a `cdbsLoE` TVar and the `set_loe`, `trigger_reprocess` and `restart` operations. The session has `chaindb_reopen` (M7.6.6d), which is the restart; it has no LoE TVar, `set_loe` or `trigger_reprocess`, and this image has none of them |
 
 `peer-sim` (210 records, all `holds`) is checked by the consumer only: its
