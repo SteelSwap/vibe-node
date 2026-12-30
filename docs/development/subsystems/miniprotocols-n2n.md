@@ -1134,7 +1134,9 @@ stateDiagram-v2
   all three by default (`mkGenesisConfig`, Genesis.hs:108-190: a 4320-slot
   jump, a 100 000-token bucket leaking 500 tokens/s, a 133 200 s historicity
   cutoff). vibe refuses GenesisMode at start-up until M7.3.19e; the three are
-  M7.7.14 and M7.7.15 ([Genesis mode](../genesis-mode.md)). The invalid-block
+  M7.7.14 and M7.7.15 ([Genesis mode](../genesis-mode.md)). The jumping
+  governor is a library already (M7.7.15a,
+  [Chain-sync jumping](#chain-sync-jumping-m7715a-vnode-794)). The invalid-block
   watcher is not ported. See [the networking gaps](../../specs/gaps/networking.md).
 - **Not wired yet.** The node still syncs with the legacy
   `chainsync_protocol.run_chain_sync`. The peer manager starts it with the
@@ -1152,6 +1154,70 @@ outcome checks, and the vendored `Header_*` goldens through the codec),
 devnet checks are `tests/conformance/test_chainsync_client_devnet_vectors.py`,
 fed by `tests/conformance/network_oracle/capture_chainsync_client.py`. They
 skip until a run captures their vectors.
+
+## Chain-sync jumping (M7.7.15a, VNODE-794)
+
+Chain-sync jumping (CSJ) is how a Genesis-mode Haskell node avoids
+downloading the same headers from every peer while it syncs. One peer, the
+*dynamo*, serves headers as usual. Every `jumpSize` slots (4320 by default)
+the other peers, the *jumpers*, are asked with one `MsgFindIntersect`
+whether they have the dynamo's chain up to that point. A jumper that says no
+bisects the disagreement with more one-point jumps. The jumper with the
+oldest disagreement becomes the *objector*, which syncs normally so that the
+density disconnector (GDD) can choose between it and the dynamo. CSJ is a
+Haskell engineering component, not part of the Genesis paper, and it runs
+only in GenesisMode ([Genesis mode](../genesis-mode.md)).
+
+M7.7.15a ports the governor as a library. Nothing in the node calls it yet:
+the chain-sync client keeps Haskell's CSJ-disabled hooks (`noJumping`) until
+M7.7.15b, which needs the C2 train, M7.7.13's header validation and
+M7.7.14b's patience bucket.
+
+| vibe module | Haskell (ouroboros-consensus 88ae3dbc) |
+|---|---|
+| `network/chainsync_client_state.py` | the CSJ states: `ChainSyncJumpingState` (`Dynamo`, `Objector`, `Disengaged`, `Jumper`), `DynamoInitState`, `ObjectorInitState`, `JumperInitState`, `ChainSyncJumpingJumperState` (`Happy`, `LookingForIntersection`, `FoundIntersection`) and `JumpInfo`, whose equality is its fragment's head point (`ChainSync/Client/State.hs:176-313`) |
+| `network/chainsync_jumping.py` | `Ouroboros.Consensus.MiniProtocol.ChainSync.Client.Jumping` (`Jumping.hs:238-1103`): the `Jumping` hooks, `noJumping`, `mkJumping`, `nextInstruction`, `onRollForward`, `onRollBackward`, `onAwaitReply`, `processJumpResult`, `updateJumpInfo`, `registerClient`, `unregisterClient`, `rotateDynamo`, `backfillDynamo`, `promoteToDynamo`, `electNewObjector` and the traces |
+
+```mermaid
+stateDiagram-v2
+    [*] --> Dynamo: registered, no dynamo yet (PreSyncing or Syncing)
+    [*] --> Jumper: registered, a dynamo exists
+    [*] --> Disengaged: registered while CaughtUp
+    Jumper --> Jumper: accepted jump / bisecting a rejected one
+    Jumper --> Objector: intersection found, oldest disagreement
+    Jumper --> Disengaged: MsgAwaitReply
+    Objector --> Jumper: a jumper disagrees earlier, or a new dynamo is promoted
+    Objector --> Dynamo: dynamo lost, objector Started
+    Objector --> Disengaged: MsgAwaitReply, rollback before its bad point, its bad point arrives, rejected good point
+    Jumper --> Dynamo: dynamo lost or rotated (first engaged peer)
+    Dynamo --> Jumper: rotated by block-fetch (starvation), another dynamo promoted
+    Dynamo --> Disengaged: MsgAwaitReply, rollback before its last jump, rejected good point
+```
+
+- **One transaction per Haskell transaction.** Every governor function
+  takes the running `vibe.core.stm` transaction, so a caller runs exactly
+  the STM block Haskell runs. A jumper with nothing to do waits in a
+  blocking transaction (`BLOCKING`), as Haskell's `retry` does.
+- **Boundaries are Haskell's.** The dynamo triggers jumps when
+  `succWithOrigin slot > jumpSize + succWithOrigin lastJumpSlot`, before
+  the triggering header is validated, so the jump target is the candidate
+  without it. An objector is replaced only by a jumper whose disagreement
+  is strictly older; `sortOn` is stable, so ties go to the earlier peer in
+  registration order. A fresh jumper ignores the result of a jump made
+  before it was reset.
+- **The GSM is read once.** A peer that registers while the GSM is
+  `CaughtUp` stays disengaged for the life of its connection
+  (`Jumping.hs:795-841`).
+- **Haskell `error`s are `CsjInvariantViolation`.** For example, a dynamo
+  that must trigger jumps but has no jump info.
+
+Tests: `packages/vibe-cardano/tests/network/test_chainsync_jumping.py`
+traces each function's branches by hand against the cited Haskell lines.
+`tests/conformance/network/test_csj_governor_vectors.py` replays scripted
+governor runs exported from Haskell's own `Jumping` functions under IOSim.
+It is pending until the M7.0.16 `genesis-traces` image freezes them. The
+whole-client evidence, the upstream CSJ tests in the peer simulator, comes
+with M7.7.15b.
 
 ## Block-fetch client (m7.7.9b, VNODE-705)
 
