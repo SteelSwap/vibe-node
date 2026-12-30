@@ -8,8 +8,8 @@ then this test-only clock plays its part for the one other thread the bucket
 has, the leaker:
 
 * time moves only in :meth:`ManualClock.thread_delay`, called by the action;
-* a delay due within the wait (strictly before its end, as IOSim resumes the
-  action first at the wait's own end: :meth:`ManualClock.thread_delay`) is
+* a delay due within the wait (strictly before its end; a timer due at the
+  wait's own end is the "tie" of :meth:`ManualClock.thread_delay`) is
   fired at its deadline, oldest first, and if
   it is the timer the leaker is waiting on, the action waits for the leaker's
   reaction (a new timer, or ``on_empty``) before time moves on, as IOSim runs
@@ -41,8 +41,10 @@ from vibe.cardano.consensus.util.leaky_bucket import (
     Config,
     Handlers,
     State,
+    diff_time_to_microseconds_as_int,
     fill_,
     run_against_bucket,
+    seconds_rational_to_diff_time,
     set_paused_,
     update_config_,
 )
@@ -92,6 +94,12 @@ class ManualClock:
     reactions: TVar = field(default_factory=lambda: TVar(0))
     empties: TVar = field(default_factory=lambda: TVar(0))
     _forever: TVar = field(default_factory=lambda: TVar(False))
+    #: At a tie (:meth:`thread_delay`): the action's transactions since its
+    #: wait ended, while the leaker has not snapshotted yet; ``None`` otherwise.
+    tie: int | None = None
+    #: Ties this clock does not order as IOSim does (:meth:`action_tx`,
+    #: :meth:`action_ends`). A run that records one says nothing about Haskell.
+    unmodelled: list[str] = field(default_factory=list)
 
     # -- BucketClock ---------------------------------------------------------
 
@@ -144,25 +152,44 @@ class ManualClock:
     def thread_delay(self, d: int, throws: bool) -> None:
         """``threadDelay d`` under the manual clock (``d`` in picoseconds).
 
-        Which timers fire before the action resumes, as IOSim orders one
-        instant: every timer due before ``target``, and every timer already
-        due at the current instant (the leaker it woke is runnable, so it runs
-        as soon as the action blocks again, even for ``threadDelay 0``). A
-        timer due exactly at ``target`` does not: the action's own delay ends
-        at that instant too, and IOSim resumes the action first, so it may act
-        (or end, and cancel the leaker) before the leaker's snapshot. That is
-        the "exact same time (courtesy of IOSim)" T:298-304 keeps
-        ``prop_noRefill`` away from; the frozen M7.0.16 answers
-        ``leaky-bucket-run`` rows 0, 11 and 13 show it (the action waits to
-        the very instant the bucket empties and ends with level 0, no
-        ``EmptyBucket``, ``onEmpty`` never run).
+        Which timers fire before the action resumes: every timer due before
+        ``target``, and every timer already due at the current instant. A timer
+        due exactly at ``target`` (a *tie*) does not; it fires when the action
+        next waits, or never if the action ends first.
+
+        IOSim's order at a tie (io-sim 1.8.0.1, ``Control/Monad/IOSim/Internal.hs``):
+        ``reschedule`` (:732-752) queues the STM-blocked leaker (its
+        ``registerDelay`` TVar was written) *before* the action woken from
+        ``threadDelay``, and every committed ``atomically`` yields to the back
+        of the run queue (:483-503). So the leaker's wake-up transaction runs
+        first, then they alternate one transaction each; the leaker snapshots
+        the bucket in its third transaction (LB:362, :367-368 after the wake-up
+        at :385-387). Its snapshot therefore follows the action's first two
+        transactions at that instant, or the action's next wait if that comes
+        sooner; if the action ends with no transaction, its final snapshot
+        (LB:242) is the action's first and ``uninterruptibleCancel`` kills the
+        leaker after its second, before any snapshot. That is the "exact same
+        time (courtesy of IOSim)" T:298-304 keeps ``prop_noRefill`` away from;
+        the frozen M7.0.16 answers ``leaky-bucket-run`` rows 0, 11 and 13 show
+        it (the action waits to the very instant the bucket empties and ends
+        with level 0, no ``EmptyBucket``, ``onEmpty`` never run).
+
+        This clock lets the leaker snapshot at the action's next wait, so it
+        agrees with IOSim when the action makes at most two transactions
+        before that wait, or ends after at most two with a bucket the leaker
+        would not find empty. Any other tie is recorded in :attr:`unmodelled`
+        (:meth:`action_tx`, :meth:`action_ends`).
         """
         target = self.now + d
+        self.tie = None  # the action blocks: a pending tie's leaker runs now (below)
         while True:
             with self._lock:
                 due = [x for x in self.delays if x.deadline < target or x.deadline <= self.now]
                 if not due:
                     self.now = target
+                    current = [x for x in self.delays if x.seq == self._seq]
+                    if current and current[0].deadline == target:
+                        self.tie = 0
                     return
                 nxt = min(due, key=lambda x: (x.deadline, x.seq))
                 self.delays.remove(nxt)
@@ -172,6 +199,36 @@ class ManualClock:
             atomically(lambda tx, v=nxt.var: tx.write(v, True))
             if current:
                 self.await_reaction(before, throws)
+
+    def action_tx(self, what: str) -> None:
+        """The action makes a transaction (``fill'``, ``setPaused'``, ``updateConfig'``).
+
+        At a tie, IOSim's leaker snapshots before the action's third one
+        (:meth:`thread_delay`); this clock would let it snapshot later.
+        """
+        if self.tie is None:
+            return
+        self.tie += 1
+        if self.tie == 3:
+            self.unmodelled.append(f"{what} at {self.now} ps: third transaction after a tie")
+
+    def action_ends(self, state: State) -> None:
+        """The action has returned and ``state`` is the bucket's final snapshot.
+
+        After a tie with one or two transactions, IOSim's leaker snapshots the
+        same state before it is cancelled (:meth:`thread_delay`); this clock
+        never lets it. That is harmless when the leaker would only register a
+        new timer, which the cancellation discards; it is recorded when the
+        leaker would run ``onEmpty`` instead (LB:373-375).
+        """
+        if not self.tie or state.config.rate <= 0:
+            return
+        level, rate = state.level, state.config.rate
+        wait_us = diff_time_to_microseconds_as_int(seconds_rational_to_diff_time(level / rate))
+        if level <= 0 or wait_us <= 0:
+            self.unmodelled.append(
+                f"end at {self.now} ps after {self.tie} transaction(s) at a tie, bucket empty"
+            )
 
 
 def _bump(var: TVar) -> None:
@@ -208,9 +265,11 @@ class Sim:
         self.clock.thread_delay(d, self.throws)
 
     def fill(self, r: Fraction | int) -> None:
+        self.clock.action_tx("fill")
         fill_(self.handlers, Fraction(r), self.clock)
 
     def set_paused(self, p: bool) -> None:
+        self.clock.action_tx("setPaused")
         set_paused_(self.handlers, p, self.clock)
 
     def set_config(self, config: Config, throws: bool, react: bool = True) -> None:
@@ -221,10 +280,12 @@ class Sim:
         blocked after ``on_empty`` sees a new generation.
         """
         before = self.clock.counters()
+        self.clock.action_tx("updateConfig")
         update_config_(self.handlers, lambda lc: (lc[0], config), self.clock)
         self.throws = throws
         if react:
             self.clock.await_reaction(before, throws)
+            self.clock.tie = None  # the leaker has snapshotted the new configuration
 
 
 def run(
@@ -247,7 +308,10 @@ def run(
         sim = Sim(clock, handlers, throws)
         if started:
             clock.await_reaction(before, throws)
-        return action(sim)
+        result = action(sim)
+        tie_txs = clock.tie
+        clock.tie = None
+        return result, tie_txs
 
     def thread_main() -> None:
         try:
@@ -259,7 +323,14 @@ def run(
     t.start()
     t.join(30)
     assert not t.is_alive(), "the action did not end (a lost leaker reaction?)"
-    return out[0]
+    kind, value = out[0]
+    if kind != "ok":
+        return out[0]
+    state, (result, tie_txs) = value
+    clock.tie = tie_txs
+    clock.action_ends(state)
+    clock.tie = None
+    return "ok", (state, result)
 
 
 def state_tuple(state: State) -> tuple[Fraction, int, bool]:

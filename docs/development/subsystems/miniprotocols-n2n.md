@@ -1234,13 +1234,20 @@ Tests (`packages/vibe-cardano/tests/consensus/test_leaky_bucket.py`):
 - **The runner.** They run under a test-only manual clock
   (`leaky_bucket_sim.py`). It moves time only when the action waits, and it
   waits for the leaker at each instant, as IOSim does. Sometimes the action's
-  wait ends at the very instant a leaker timer fires. Then the action resumes
-  first, as under IOSim, and the leaker reacts only when the action next
-  waits. If the action has ended by then, the leaker never reacts. The frozen
-  answers below showed this rule: before it, the clock fired the timer first
-  and threw `EmptyBucket` where Haskell returns level 0. M7.2.14's `SimClock`
-  is not used here. It counts nanoseconds, and the vectors' delays are
-  picoseconds.
+  wait ends at the very instant a leaker timer fires (a tie). io-sim 1.8.0.1
+  queues the leaker first, but every committed transaction yields, so the two
+  threads alternate one transaction each and the leaker reads the bucket only
+  in its third. It therefore sees the action's first two transactions at that
+  instant, or fewer if the action waits again first. If the action ends with
+  no transaction, the leaker is cancelled before it reads the bucket. The
+  manual clock lets the leaker react at the action's next wait instead. That
+  gives the same answer when the action makes at most two transactions before
+  waiting, or ends after at most two with a bucket the leaker would not find
+  empty. The clock records any other tie, and the replay fails on it. The
+  frozen answers below showed the rule: before it, the clock fired the timer
+  first and threw `EmptyBucket` where Haskell returns level 0. Only hand cases
+  0, 5, 6, 10, 11, 12 and 13 have a tie. M7.2.14's `SimClock` is not used
+  here. It counts nanoseconds, and the vectors' delays are picoseconds.
 - **Hand traces.** These cover lines no Haskell test asserts: the version
   `TMVar` protocol, the early wake-up on a new rate, the zero-rate quirk,
   `fillOnOverflow = False` and the strict overflow test. They are vibe's

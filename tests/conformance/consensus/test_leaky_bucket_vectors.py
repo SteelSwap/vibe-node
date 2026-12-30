@@ -32,7 +32,11 @@ The clock. The replay runs under the picosecond manual clock of
 M7.2.14's :class:`vibe.core.sim_clock.SimClock`: the vectors' delays are
 ``DiffTime`` picoseconds (``prop_random`` draws them at picosecond scale,
 T:379-380; ``leaky-bucket-run`` row 1 waits 999999999999 ps), and SimClock
-counts nanoseconds, so it would round a delay and change the answer.
+counts nanoseconds, so it would round a delay and change the answer. Where an
+action's wait ends at the very instant the leaker's timer fires, the manual
+clock follows io-sim 1.8.0.1's order only in the cases
+``ManualClock.thread_delay`` names; every replay asserts that it stayed
+inside them.
 """
 
 from __future__ import annotations
@@ -143,6 +147,12 @@ def _replay_one(sim: Any, case: dict[str, Any], actions: list[dict], record: boo
 
     throws = bool(case["config"]["throw_on_empty"])
     kind, value = sim.run(mk(case["config"]), throws, action, clock, started=started)
+    # The manual clock orders a tie (a wait ending as the leaker's timer
+    # fires) as IOSim does only in the cases ManualClock.thread_delay names;
+    # a run outside them would be compared against a different interleaving.
+    assert not clock.unmodelled, (
+        f"a tie the manual clock does not order as IOSim: {clock.unmodelled}"
+    )
     if kind == "exc":
         assert value == sim.EmptyBucket(), f"unexpected exception {value!r}"
         return {"exception": "EmptyBucket"}, fired

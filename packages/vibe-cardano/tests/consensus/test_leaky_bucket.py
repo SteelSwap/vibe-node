@@ -213,13 +213,16 @@ def test_action_wins_when_its_wait_ends_as_the_bucket_empties(row, c, r, actions
     """The action's wait ends at the very instant the bucket empties: the action resumes first.
 
     The frozen M7.0.16 answers (``leaky-bucket-run.jsonl`` rows 0, 11, 13):
-    IOSim resumes the action whose ``threadDelay`` ends at the instant the
-    leaker's timer fires before the leaker, so ``evalAgainstBucket`` returns
-    level 0 at that time, ``onEmpty`` never runs and no ``EmptyBucket`` is
-    thrown, although the bucket is configured to throw (``prop_noRefill``
-    stays 1 µs away from this instant for that reason, T:298-304). Before
-    these rows the manual clock fired a timer due at the wait's end first
-    and threw.
+    the action's ``threadDelay`` ends at the instant the leaker's timer
+    fires and the action then ends. IOSim runs the leaker's wake-up first,
+    but each committed transaction yields (io-sim 1.8.0.1
+    ``Control/Monad/IOSim/Internal.hs``:483-503, :732-752), so the action's
+    final snapshot comes before the leaker's, and the leaker is cancelled
+    before it snapshots: ``evalAgainstBucket`` returns level 0 at that time,
+    ``onEmpty`` never runs and no ``EmptyBucket`` is thrown, although the
+    bucket is configured to throw (``prop_noRefill`` stays 1 µs away from
+    this instant for that reason, T:298-304). Before these rows the manual
+    clock fired a timer due at the wait's end first and threw.
     """
     clock = sim.ManualClock()
     fired: list[int] = []
@@ -243,6 +246,27 @@ def test_action_wins_when_its_wait_ends_as_the_bucket_empties(row, c, r, actions
     assert kind == "ok", f"row {row}: {value!r}"
     assert sim.state_tuple(value[0]) == (*want, False)
     assert fired == []
+    assert clock.unmodelled == []
+
+
+def test_a_tie_outside_the_modelled_order_is_recorded() -> None:
+    """A tie the manual clock cannot order as IOSim is recorded, not silently replayed.
+
+    The wait ends as the bucket empties, then the action pauses the bucket
+    and ends. Under IOSim the leaker snapshots after the action's final
+    snapshot and before its cancellation, so ``onEmpty`` would run at that
+    instant (:meth:`ManualClock.thread_delay`); this clock never lets it.
+    """
+    clock = sim.ManualClock()
+    cfg = sim.mk_config(clock, Fraction(1), Fraction(1), False)
+
+    def action(b) -> None:
+        b.wait(PS)
+        b.set_paused(True)
+
+    kind, _ = sim.run(cfg, False, action, clock)
+    assert kind == "ok"
+    assert len(clock.unmodelled) == 1
 
 
 # ---------------------------------------------------------------------------
