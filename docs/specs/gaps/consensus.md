@@ -1953,7 +1953,7 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 
 **Implications:** none against Haskell; the delta is between the design document and the Haskell code. A port written from the document would replace honest dynamos on short rollbacks, change which peer serves headers, and so change the LoE fragment and the GDD's comparisons while syncing.
 
-**Evidence:** `packages/vibe-cardano/tests/network/test_chainsync_jumping.py` (`test_dynamo_rolling_back_before_its_last_jump_is_replaced`, `test_dynamo_at_origin_never_rolls_back_before_its_last_jump`); Haskell's own governor runs replayed by `tests/conformance/network/test_csj_governor_vectors.py` once M7.0.16 freezes them.
+**Evidence:** `packages/vibe-cardano/tests/network/test_chainsync_jumping.py` (`test_dynamo_rolling_back_before_its_last_jump_is_replaced`, `test_dynamo_at_origin_never_rolls_back_before_its_last_jump`); Haskell's own governor runs, to be replayed by `tests/conformance/network/test_csj_governor_vectors.py` (pending: the pinned M7.0.16 `genesis-traces` image has no `Jumping` operation-sequence subcommand, T1(e)).
 
 **Status:** recorded; vibe matches the Haskell code. [Genesis mode](../../development/genesis-mode.md), M7.7.15 (VNODE-794).
 

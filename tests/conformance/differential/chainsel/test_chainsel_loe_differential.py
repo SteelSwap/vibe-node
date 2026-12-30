@@ -251,7 +251,7 @@ def test_vibe_loe_sink_on_a_linear_fork(
 
 
 # ---------------------------------------------------------------------------
-# vibe against Haskell (skipped until M7.0.16's vectors exist)
+# vibe against Haskell (skipped until T3's loe-scenarios.jsonl exists)
 # ---------------------------------------------------------------------------
 
 
