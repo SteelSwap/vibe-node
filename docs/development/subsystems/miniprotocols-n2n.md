@@ -1808,6 +1808,12 @@ its four app threads and its `Connection` thread; the devnet battery's
 peer (544 KiB, plus the 384 KiB minimum in-flight high watermark, plus one
 1 MiB pymalloc arena).
 
+On the devnet the live node measured well under the harness figure: the C2
+follow-up battery's `rss_per_peer.sh` step (2026-12-30, vibe at 5e0d886d,
+two Haskell 11.2.4 upstream peers) found 303 ± 149 KiB of VmRSS per
+upstream peer and 6 threads per peer, of them the 4 app threads, against
+the harness's 544 KiB and the 1952 KiB limit.
+
 ## The N2N diffusion cutover (m7.7.12c, VNODE-567)
 
 The fourth part of m7.7.12 makes the three libraries above the running node's
