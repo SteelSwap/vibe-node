@@ -476,8 +476,14 @@ def test_gate_run_wires_the_kernel_and_the_static_peers() -> None:
 #: ``aTxSubmission2Client``, ``Ouroboros/Consensus/Network/NodeToNode.hs:935-956``)
 #: and deletes the module; then this pending scan becomes a gate.
 PENDING_M7_7_11B_MODULE = "vibe.cardano.network.txsubmission_protocol"
-#: Its one remaining user: the inbound side's ``launch_initiator_bundle``.
-PENDING_M7_7_11B_USERS = frozenset({"vibe.cardano.node.miniprotocol_bundle"})
+#: Its remaining users: the inbound side's ``launch_initiator_bundle``, and the
+#: run shell's ``_WORKER_LAZY_MODULES``, which imports it on the main thread
+#: before the node threads start because the bundle imports it lazily
+#: (M7.7.12f row 22). The run shell only imports it; M7.7.11b drops it from
+#: that list when it deletes the module.
+PENDING_M7_7_11B_USERS = frozenset(
+    {"vibe.cardano.node.miniprotocol_bundle", "vibe.cardano.node.run"}
+)
 
 
 def _pending_users(root: Path) -> list[str]:
