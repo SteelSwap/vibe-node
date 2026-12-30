@@ -336,6 +336,56 @@ def test_an_app_exception_tears_the_connection_down(running: Any) -> None:
     assert mux.closed.is_set()
 
 
+def test_the_failure_is_the_first_synchronous_exception_not_the_cleanup_kill(
+    running: Any,
+) -> None:
+    """``miniProtocolKilled`` keeps "the first published synchronous mini-protocol exception"
+    (Mux.hs:556-566): a block-fetch failure's cleanup kills the chain-sync client first
+    (``bracketFetchClient``'s release, ClientRegistry.hs:181-191), yet the connection ends
+    with the block-fetch failure, as Haskell's ``TraceExceptionExit`` names it.
+    """
+    boom = ValueError("BlockFetchProtocolFailureInvalidBody")
+    killed = threading.Event()
+
+    def chain_sync(_ctx: Any) -> None:
+        assert killed.wait(5)
+        raise AsyncCancelled()  # the release's throwTo, recorded first
+
+    def block_fetch(_ctx: Any) -> None:
+        killed.set()
+        try:
+            _forever()
+        finally:
+            raise boom  # the release rethrows the client's failure
+
+    apps = FakeApps(cs=chain_sync, bf=block_fetch, ka=lambda _c: _forever())
+    conn = InitiatorConnection(apps, None, CONN, FakeMux())  # type: ignore[arg-type]
+    r = running(conn)
+    assert r.done.wait(5)
+    assert r.result is not None
+    assert list(r.result)[0] == "ChainSyncClient"
+    assert isinstance(r.result["ChainSyncClient"].error, AsyncCancelled)
+    assert r.result["BlockFetchClient"].error is boom
+    assert conn.failure is boom
+
+
+def test_with_only_kills_the_failure_is_the_first_kill(running: Any) -> None:
+    """No synchronous exception: the mux fails with the kill (``MiniProtocolAsyncException``,
+    Mux.hs:570-579), the first one recorded.
+    """
+
+    def killed(_ctx: Any) -> None:
+        raise AsyncCancelled()
+
+    apps = FakeApps(cs=killed, bf=lambda _c: _forever(), ka=lambda _c: _forever())
+    conn = InitiatorConnection(apps, None, CONN, FakeMux())  # type: ignore[arg-type]
+    r = running(conn)
+    assert r.done.wait(5)
+    assert r.result is not None
+    assert conn.failure is r.result["ChainSyncClient"].error
+    assert isinstance(conn.failure, AsyncCancelled)
+
+
 class _SnapshotMux(FakeMux):
     """A ``FakeMux`` that takes the runner's outcomes when the runner closes it."""
 

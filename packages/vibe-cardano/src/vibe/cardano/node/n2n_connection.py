@@ -105,7 +105,13 @@ from vibe.cardano.network.node_to_node import (
 )
 from vibe.cardano.node.n2n_apps import ExpandedInitiatorContext, N2NInitiatorApps
 from vibe.core.multiplexer.thread_channel import LoopChannel
-from vibe.core.resource_registry import Thread, asyncio_run, with_registry
+from vibe.core.resource_registry import (
+    AsyncCancelled,
+    ExceptionInLinkedThread,
+    Thread,
+    asyncio_run,
+    with_registry,
+)
 from vibe.core.stm import BLOCKING, RetryTransaction, Transaction, TVar, atomically
 from vibe.core.timer import register_delay
 
@@ -247,6 +253,9 @@ class MiniProtocolOutcome:
     result: Any = None
     error: BaseException | None = None
 
+
+#: ``SomeAsyncException``s: a mini-protocol thread killed from outside.
+_ASYNC_EXCEPTIONS = (AsyncCancelled, ExceptionInLinkedThread)
 
 #: A return policy over the connection's outcomes, by label: the re-promotion
 #: delay in seconds, or ``None`` when no app has ended (``monitorPeerConnection``'s
@@ -403,11 +412,23 @@ class InitiatorConnection:
 
     @property
     def failure(self) -> BaseException | None:
-        """The first exception that ended a thread of the connection, if any."""
-        for o in self.results().values():
-            if o.error is not None:
-                return o.error
-        return None
+        """The exception that ended the connection, if any: the first synchronous one.
+
+        Haskell: ``miniProtocolKilled`` (network-mux ``Mux.hs:547-579``). A
+        mini-protocol killed from outside (``AsyncCancelled``,
+        ``ExceptionInLinkedThread``: ``SomeAsyncException``) may be the cleanup
+        after another one failed, e.g. ``bracketFetchClient``'s release throws
+        ``AsyncCancelled`` to the chain-sync client once a block-fetch failure
+        has waited ``onExceptionTimeout`` for it (ClientRegistry.hs:160-191).
+        The mux then fails with "the first published synchronous mini-protocol
+        exception", so the original failure is the one the layers above see;
+        only with none does it fail with the kill (``MiniProtocolAsyncException``).
+        """
+        errors = [o.error for o in self.results().values() if o.error is not None]
+        for error in errors:
+            if not isinstance(error, _ASYNC_EXCEPTIONS):
+                return error
+        return errors[0] if errors else None
 
     # -- the connection ---------------------------------------------------------
 
