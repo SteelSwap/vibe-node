@@ -9,14 +9,18 @@
 -- | @genesis-traces csj-governor@ (T1(e), M7.0.16c): ChainSync jumping of
 -- ouroboros-consensus 5.5.0.0
 -- (@Ouroboros/Consensus/MiniProtocol/ChainSync/Client/Jumping.hs@, J below,
--- linked), driven operation by operation on scripted ChainSync-client calls
--- over a handle collection under IOSim.
+-- linked), driven at its hook level over a handle collection under IOSim.
 --
 -- Each stdin case is a script (vibe.tools.oracle.csj_governor_cases): a
 -- jump size, a TestBlock tree and a list of operations. A case runs in one
 -- @runSimOrThrow@ with one 'newChainSyncClientHandleCollection'
--- (@Client/State.hs:144-174@), and every operation is the call the
--- ChainSync client makes (@MiniProtocol/ChainSync/Client.hs@ at the pin):
+-- (@Client/State.hs:144-174@). Each operation is one invocation of one of
+-- J's entry points or hooks, in the transaction shape the ChainSync client
+-- (@MiniProtocol/ChainSync/Client.hs@ at the pin) gives it. The sequences
+-- are not all ones the client can make: some call a hook on a peer whose
+-- @jgNextInstruction@ is still blocked, and some send @JumpTo@ or
+-- @JumpToGoodPoint@ results to a dynamo or a disengaged peer. Every answer
+-- is still J's own, from the state the earlier calls left:
 --
 -- * @register@: 'makeContext' (J:341-349) and 'registerClient' (J:842-863)
 --   in one transaction with a fresh 'ChainSyncState' (Client.hs:404-410)
@@ -29,10 +33,12 @@
 -- * @set_candidate@: 'jgUpdateJumpInfo' (J:737-745 through J:309), the
 --   candidate and the latest slot in one transaction (Client.hs:1153-1156);
 -- * @next_instruction@: 'jgNextInstruction' (J:296-304; @nextInstruction@,
---   J:424-459), under @timeout 1@: a jumper with no jump traces
---   'BlockedOnJump' and blocks in @retry@ (what the client sees at
---   Client.hs:1270), and the timeout ends that transaction, so the result
---   is @null@;
+--   J:424-459), under @timeout 1@. For a jumper with no jump the first
+--   transaction takes the read-only @Left@ path (J:446-448: it reads the
+--   next-jump TVar and writes nothing), then 'BlockedOnJump' is traced and
+--   the second transaction blocks in @retry@ (what the client waits on at
+--   Client.hs:1270); the timeout aborts that transaction, so the blocked
+--   call commits nothing and the result is @null@;
 -- * @roll_forward@, @roll_backward@, @await_reply@, @jump_result@: the
 --   'jgOnRollForward', 'jgOnRollBackward', 'jgOnAwaitReply' and
 --   'jgProcessJumpResult' hooks (J:305-308; @onRollForward@ J:471-511,
@@ -43,13 +49,13 @@
 -- After each operation the exporter reads every handle of the collection
 -- (in 'cschcSeq' order) and writes the operation's result, the events
 -- traced during it ('TraceEventCsj' and 'TraceEventDbf', J:1077-1099) and
--- every peer's 'ChainSyncJumpingState', next jump, jump info, candidate
--- head and 'csLatestSlot'. A 'JumpInfo' is written as its fragment's head
--- point, which is all its 'Eq' compares (State.hs:276-277) and all J reads
--- of it besides the fragment. The jump infos the script gives carry
--- 'genesisPoint', an empty own fragment and the header-state history of the
--- empty chain ('HeaderStateHistory.fromChain', as
--- @test/consensus-test/Test/Consensus/MiniProtocol/ChainSync/CSJ.hs:126-131@
+-- every peer's 'ChainSyncJumpingState', next jump, jump info, candidate and
+-- 'csLatestSlot'. A fragment is written whole (anchor and every block); a
+-- 'JumpInfo' as its 'jTheirFragment', the only field J reads; a @Maybe@
+-- jump info as @null@ or that fragment, which is never @null@. The jump
+-- infos the script gives carry 'genesisPoint', an empty own fragment and
+-- the header-state history of the empty chain ('HeaderStateHistory.fromChain',
+-- as @test/consensus-test/Test/Consensus/MiniProtocol/ChainSync/CSJ.hs:126-131@
 -- builds it): J never reads them.
 --
 -- Hashes are hex: the TestHash path (oldest fork number first), each fork
@@ -125,7 +131,7 @@ import Ouroboros.Consensus.Util.IOLike
   )
 import Ouroboros.Network.AnchoredFragment (AnchoredFragment)
 import qualified Ouroboros.Network.AnchoredFragment as AF
-import Ouroboros.Network.Block (blockPoint, genesisPoint, pointHash, pointSlot)
+import Ouroboros.Network.Block (blockHash, blockPoint, genesisPoint, pointHash, pointSlot)
 import qualified Ouroboros.Network.Mock.Chain as MockChain
 import Test.Consensus.Genesis.Tests.DensityDisconnect (attachTimeUsingTestConfig)
 import Test.Util.Orphans.IOLike ()
@@ -358,9 +364,29 @@ pointJ p = case (pointSlot p, pointHash p) of
   (At (SlotNo s), BlockHash h) -> A.toJSON (s, hexOfHash h)
   _ -> A.Null
 
--- | A jump info as its fragment's head point ('JumpInfo''s 'Eq').
-jiHead :: JumpInfo TestBlock -> A.Value
-jiHead = pointJ . AF.headPoint . jTheirFragment
+-- | A fragment in the input's form, @{"anchor": null | [slot, hash,
+-- block_no], "blocks": [hash, ...]}@ (oldest first): J reads whole
+-- fragments ('AF.splitAfterPoint', 'AF.dropNewest', 'AF.length',
+-- 'AF.headSlot': J:688-710, :1001, :1006-1010), so all of it is recorded.
+-- Never @null@, so a @Maybe@ slot's @null@ is always 'Nothing'.
+fragJ :: HFrag -> A.Value
+fragJ frag = A.object ["anchor" .= anchorJ (AF.anchor frag), "blocks" .= map (hexOfHash . blockHash) (AF.toOldestFirst frag)]
+ where
+  anchorJ :: AF.Anchor (HeaderWithTime TestBlock) -> A.Value
+  anchorJ = \case
+    AF.AnchorGenesis -> A.Null
+    AF.Anchor (SlotNo s) h (BlockNo n) -> A.toJSON (s, hexOfHash h, n)
+
+-- | A jump info as its 'jTheirFragment', the only field of it J reads (see
+-- 'mkJumpInfo').
+jiJ :: JumpInfo TestBlock -> A.Value
+jiJ = fragJ . jTheirFragment
+
+-- | A @Maybe@ jump info: @null@ is 'Nothing'; 'Just' is never @null@, even
+-- for a jump info whose fragment is empty and anchored at genesis (what
+-- @mkGoodJumpInfo@, J:672-678, makes of a genesis-anchored rejected jump).
+maybeJiJ :: Maybe (JumpInfo TestBlock) -> A.Value
+maybeJiJ = maybe A.Null jiJ
 
 slotJ :: WithOrigin SlotNo -> A.Value
 slotJ = \case
@@ -380,29 +406,29 @@ stateJ = \case
   Dynamo ini lastJump ->
     A.object ["tag" .= ("Dynamo" :: Text), "init" .= dynInitJ ini, "last_jump_slot" .= slotJ lastJump]
   Objector ini good bad ->
-    A.object ["tag" .= ("Objector" :: Text), "init" .= showT ini, "good" .= jiHead good, "bad" .= pointJ bad]
+    A.object ["tag" .= ("Objector" :: Text), "init" .= showT ini, "good" .= jiJ good, "bad" .= pointJ bad]
   Disengaged ini -> A.object ["tag" .= ("Disengaged" :: Text), "init" .= showT ini]
   Jumper _ js -> A.object ["tag" .= ("Jumper" :: Text), "state" .= jumperJ js]
  where
   dynInitJ = \case
-    DynamoStarting ji -> A.object ["Starting" .= jiHead ji]
+    DynamoStarting ji -> A.object ["Starting" .= jiJ ji]
     DynamoStarted -> "Started"
   jumperJ = \case
     Happy ini lastAccepted ->
-      A.object ["tag" .= ("Happy" :: Text), "init" .= showT ini, "last" .= maybe A.Null jiHead lastAccepted]
+      A.object ["tag" .= ("Happy" :: Text), "init" .= showT ini, "last" .= maybeJiJ lastAccepted]
     LookingForIntersection good bad ->
-      A.object ["tag" .= ("LookingForIntersection" :: Text), "good" .= jiHead good, "bad" .= jiHead bad]
+      A.object ["tag" .= ("LookingForIntersection" :: Text), "good" .= jiJ good, "bad" .= jiJ bad]
     FoundIntersection ini good bad ->
       A.object
-        ["tag" .= ("FoundIntersection" :: Text), "init" .= showT ini, "good" .= jiHead good, "bad" .= pointJ bad]
+        ["tag" .= ("FoundIntersection" :: Text), "init" .= showT ini, "good" .= jiJ good, "bad" .= pointJ bad]
 
 -- | 'Instruction' (J:358-366).
 instructionJ :: Instruction TestBlock -> A.Value
 instructionJ = \case
   RunNormally -> "RunNormally"
   Restart -> "Restart"
-  JumpInstruction (JumpTo ji) -> A.object ["JumpTo" .= jiHead ji]
-  JumpInstruction (JumpToGoodPoint ji) -> A.object ["JumpToGoodPoint" .= jiHead ji]
+  JumpInstruction (JumpTo ji) -> A.object ["JumpTo" .= jiJ ji]
+  JumpInstruction (JumpToGoodPoint ji) -> A.object ["JumpToGoodPoint" .= jiJ ji]
 
 data Ev = EvCsj (TraceEventCsj Text TestBlock) | EvDbf (TraceEventDbf Text)
 
@@ -424,7 +450,7 @@ snapshot col = do
   rows <- forM hs $ \(p, h) -> do
     st <- readTVar (cschJumping h)
     nextJump <- case st of
-      Jumper var _ -> Just . maybe A.Null jiHead <$> readTVar var
+      Jumper var _ -> Just . maybeJiJ <$> readTVar var
       _ -> pure Nothing
     ji <- readTVar (cschJumpInfo h)
     cs <- readTVar (cschState h)
@@ -433,8 +459,8 @@ snapshot col = do
     [ "seq" .= [p | (p, _, _, _, _) <- rows]
     , "states" .= Map.fromList [(p, stateJ st) | (p, st, _, _, _) <- rows]
     , "next_jumps" .= Map.fromList [(p, v) | (p, _, Just v, _, _) <- rows]
-    , "jump_infos" .= Map.fromList [(p, maybe A.Null jiHead ji) | (p, _, _, ji, _) <- rows]
-    , "candidates" .= Map.fromList [(p, pointJ (AF.headPoint (csCandidate cs))) | (p, _, _, _, cs) <- rows]
+    , "jump_infos" .= Map.fromList [(p, maybeJiJ ji) | (p, _, _, ji, _) <- rows]
+    , "candidates" .= Map.fromList [(p, fragJ (csCandidate cs)) | (p, _, _, _, cs) <- rows]
     , "latest_slots" .= Map.fromList [(p, latestJ (csLatestSlot cs)) | (p, _, _, _, cs) <- rows]
     ]
 
