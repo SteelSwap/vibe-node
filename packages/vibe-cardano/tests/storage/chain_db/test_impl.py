@@ -1037,7 +1037,8 @@ class _ContendedLock:
 
     The copier's first acquire is tried without blocking; if another thread
     holds the lock (``switchTo``'s section), ``contended`` is set before the
-    copier blocks. Every other use is the real ``RLock``'s.
+    copier blocks. Every other use is the real lock's (a re-entrant
+    ``MaskedLock`` since M7.7.12f).
     """
 
     def __init__(self, real: Any, copier: list[int], contended: threading.Event) -> None:
@@ -1047,11 +1048,11 @@ class _ContendedLock:
 
     def __enter__(self) -> Any:
         if self._copier and threading.get_ident() == self._copier[0]:
-            if not self._real.acquire(blocking=False):
+            if not self._real.try_acquire():
                 self._contended.set()
-                self._real.acquire()
+                self._real.__enter__()
             return self
-        self._real.acquire()
+        self._real.__enter__()
         return self
 
     def __exit__(self, *_exc: Any) -> None:
