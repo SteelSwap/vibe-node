@@ -30,8 +30,9 @@ are linked threads of the same registry, forked after it. The main thread
 owns the registry and only waits. An exception in any linked thread is
 re-raised in the main thread as ``ExceptionInLinkedThread``, so the process
 exits with status 1, as ``forkLinkedThread`` threads end a Haskell node.
-``SIGTERM`` raises ``SystemExit(0)`` and ``SIGINT`` ``KeyboardInterrupt`` in
-the main thread. Either way the shell stops the node threads and closes the
+``SIGTERM`` throws ``SystemExit(0)`` and ``SIGINT`` ``KeyboardInterrupt`` to
+the main thread, from the ``vibe-signals`` relay thread (M7.7.12f core-B), so a
+signal waits for the main thread's masks as GHC's ``throwTo`` does. Either way the shell stops the node threads and closes the
 registry (node threads first, then the ChainDB's threads, then ``closeDB``),
 and then ``run_with_checked_db`` writes the ``clean`` marker unless the
 exception means database corruption. From the moment the main thread leaves
@@ -56,7 +57,12 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from vibe.cardano.storage.fs.api import MountPoint
-from vibe.core.resource_registry import ResourceRegistry, with_registry
+from vibe.core.resource_registry import (
+    ResourceRegistry,
+    install_signal_relay,
+    throw_to_main_from_signal,
+    with_registry,
+)
 
 from .config import NodeConfig
 from .db_lock import with_lock_db
@@ -389,22 +395,23 @@ registry's own cancel wait is ``THREAD_CANCEL_GRACE_S``)."""
 class _ShutdownMask:
     """Python's stand-in for GHC's masking of the node's exit path.
 
-    In GHC the exception that ends the node propagates through ``catch``
-    handlers (``bracket`` releases, ``onExceptionIf`` in Recovery.hs:157-160,
-    the top-level ``catches`` in TopLevel.hs:135-160), and every handler runs
-    with asynchronous exceptions masked. The ``throwTo`` of a later ``SIGTERM``
-    or ``SIGINT`` (TopLevel.hs:101-105, GHC's ``install_interrupt_handler``)
-    therefore waits and is never delivered: the first exception decides the
-    clean marker and the exit status, and the ChainDB close finishes.
+        In GHC the exception that ends the node propagates through ``catch``
+        handlers (``bracket`` releases, ``onExceptionIf`` in Recovery.hs:157-160,
+        the top-level ``catches`` in TopLevel.hs:135-160), and every handler runs
+        with asynchronous exceptions masked. The ``throwTo`` of a later ``SIGTERM``
+        or ``SIGINT`` (TopLevel.hs:101-105, GHC's ``install_interrupt_handler``)
+        therefore waits and is never delivered: the first exception decides the
+        clean marker and the exit status, and the ChainDB close finishes.
 
-    CPython cannot mask, and its signal handlers run in the main thread
-    whichever thread the kernel picked, so ``pthread_sigmask`` on the main
-    thread would not hold them back. Instead the handlers check this flag:
-    once set, a signal is logged and dropped, and its handler is reset to the
-    default action, so a second one kills the process (``CatchOnce`` for
-    ``SIGTERM``; GHC's RTS also ends the process on a second ``^C``). The flag
-    is set by the handlers themselves before they raise, and by the shell as
-    soon as the main thread leaves its wait, and it stays set until exit.
+        CPython cannot mask, and its signal handlers run in the main thread
+        whichever thread the kernel picked, so ``pthread_sigmask`` on the main
+        thread would not hold them back. Instead the handlers check this flag:
+        once set, a signal is logged and dropped, and its handler is reset to the
+        default action, so a second one kills the process (``CatchOnce`` for
+        ``SIGTERM``; GHC's RTS also ends the process on a second ``^C``). The flag
+        is set by the handlers themselves before they hand their exception to the
+    ``vibe-signals`` relay (which throws it to the main thread), and by the shell as
+        soon as the main thread leaves its wait, and it stays set until exit.
     """
 
     def __init__(self) -> None:
@@ -424,9 +431,19 @@ def install_sig_term_handler() -> None:
     corruption, so the clean marker is written. While the node is already
     ending the signal is dropped (:class:`_ShutdownMask`).
 
+    The handler does not raise (M7.7.12f core-B): it hands ``SystemExit(0)``
+    to the ``vibe-signals`` relay thread, which throws it to the main thread
+    (``vibe.core.resource_registry.throw_to_main_from_signal``), as
+    ``throwSigTerm`` is a ``throwTo`` from the handler's own thread. A raised
+    exception bypassed every mask (the survey left the STM commit lock, a
+    ``MaskedLock`` or the main thread's mask depth behind after 32 to 58 of
+    300 start-up ``SIGTERM`` s); the throw waits while the main thread is
+    masked and wakes it when it blocks.
+
     Haskell: ``installSigTermHandler``/``throwSigTerm``
-    (TopLevel.hs:100-121), installed at Run.hs:188 and Run.hs:462.
+    (TopLevel.hs:101-121), installed at Run.hs:188 and Run.hs:462.
     """
+    install_signal_relay()
 
     def handler(signum: int, frame: object) -> None:
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
@@ -435,18 +452,22 @@ def install_sig_term_handler() -> None:
             return
         _SHUTDOWN_MASK.masked = True
         logger.info("Received SIGTERM: shutting down")
-        raise SystemExit(0)
+        throw_to_main_from_signal(SystemExit(0))
 
     signal.signal(signal.SIGTERM, handler)
 
 
 def _install_sig_int_handler() -> None:
-    """``SIGINT`` raises ``KeyboardInterrupt`` (GHC's ``UserInterrupt``), unless masked.
+    """``SIGINT`` throws ``KeyboardInterrupt`` (GHC's ``UserInterrupt``) to main, unless masked.
 
     The same as Python's default handler except while the node is ending
-    (:class:`_ShutdownMask`). Haskell: GHC's ``install_interrupt_handler``
-    (``GHC.TopHandler``), which throws ``UserInterrupt`` to the main thread.
+    (:class:`_ShutdownMask`), and except that the exception goes through the
+    ``vibe-signals`` relay as a throw to the main thread instead of being
+    raised in the handler (M7.7.12f core-B; see :func:`install_sig_term_handler`).
+    Haskell: GHC's ``install_interrupt_handler`` (``GHC.TopHandler``), which
+    throws ``UserInterrupt`` to the main thread.
     """
+    install_signal_relay()
 
     def handler(signum: int, frame: object) -> None:
         if _SHUTDOWN_MASK.masked:
@@ -454,7 +475,7 @@ def _install_sig_int_handler() -> None:
             logger.warning("Received SIGINT while the node is already ending: ignored")
             return
         _SHUTDOWN_MASK.masked = True
-        signal.default_int_handler(signum, frame)
+        throw_to_main_from_signal(KeyboardInterrupt())
 
     signal.signal(signal.SIGINT, handler)
 

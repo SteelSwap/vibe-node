@@ -190,6 +190,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import ctypes
+import queue
 import signal
 import sys
 import threading
@@ -225,10 +226,12 @@ __all__ = [
     "fork_linked_watcher_allocate",
     "fork_linked_watcher_finalize",
     "general_bracket",
+    "install_signal_relay",
     "link",
     "masked",
     "my_thread_id",
     "thread_id",
+    "throw_to_main_from_signal",
     "with_async",
     "with_registry",
     "with_watcher",
@@ -1504,6 +1507,75 @@ def _install_main_wake() -> None:
         if not _wake_installed and signal.getsignal(_WAKE_SIGNAL) is signal.SIG_DFL:
             signal.signal(_WAKE_SIGNAL, _wake)
             _wake_installed = True
+
+
+# ---------------------------------------------------------------------------
+# Signals: the handler hands its exception to a relay thread (M7.7.12f core-B)
+# ---------------------------------------------------------------------------
+
+# (target ident, exception) pairs from signal handlers. A C SimpleQueue: its
+# put is reentrant, safe in a signal handler (CPython documents it for
+# handlers, ``__del__`` methods and weakref callbacks).
+_signal_queue: queue.SimpleQueue[tuple[int, BaseException]] = queue.SimpleQueue()
+_signal_relay: threading.Thread | None = None
+_signal_relay_lock = threading.Lock()
+
+
+def _relay_signals() -> None:
+    """The ``vibe-signals`` thread: ``throwTo`` each exception a signal handler queued."""
+    while True:
+        ident, exc = _signal_queue.get()
+        try:
+            _throw_to(ident, exc)
+        except BaseException:  # a bug here must not stop later signals
+            traceback.print_exc()
+        exc = None  # type: ignore[assignment]  # keep no throw alive between signals
+
+
+def install_signal_relay() -> None:
+    """Start the ``vibe-signals`` relay thread (once per process) and the main thread's wake-up.
+
+    Call it from the main thread before installing a handler that uses
+    :func:`throw_to_main_from_signal`: a handler cannot start a thread.
+
+    Haskell: GHC runs a signal handler as a thread of its own, which does
+    ``throwTo`` to the main thread (cardano-node's ``installSigTermHandler``
+    and ``throwSigTerm``, vendor/cardano-node/cardano-node/src/Cardano/Node/
+    Handlers/TopLevel.hs:101-121; GHC's ``install_interrupt_handler`` for
+    ``SIGINT``). The relay is that thread.
+    """
+    global _signal_relay
+    with _MASK, _signal_relay_lock:
+        if _signal_relay is None or not _signal_relay.is_alive():
+            relay = threading.Thread(target=_relay_signals, name="vibe-signals", daemon=True)
+            relay.start()
+            _signal_relay = relay
+    _install_main_wake()
+
+
+def throw_to_main_from_signal(exc: BaseException) -> None:
+    """For a signal handler: ``throwTo`` the main thread ``exc``, from the relay thread.
+
+    CPython runs a Python signal handler in the main thread, at any
+    eval-breaker point, and an exception it raises bypasses every mask of
+    this module: the survey (M7.7.12f row 2) left the STM commit lock held
+    after 44 and 50 of 300 ``SIGTERM`` s, a :class:`MaskedLock` held after 37
+    and 42, and the main thread masked for good after 32 to 45. So the
+    handler no longer raises: it queues ``exc`` and returns, and the
+    ``vibe-signals`` relay throws it to the main thread through
+    :func:`_throw_to`, which waits while the main thread is masked and wakes
+    it (``SIGUSR2``) when it blocks, as GHC's ``throwTo`` to a masked thread
+    waits for it to unmask or block interruptibly.
+
+    Without the relay (:func:`install_signal_relay` not called) ``exc`` is
+    raised here, as a raising handler did before.
+    """
+    relay = _signal_relay
+    if relay is None or not relay.is_alive():
+        raise exc
+    main = threading.main_thread().ident
+    assert main is not None
+    _signal_queue.put((main, exc))
 
 
 # ---------------------------------------------------------------------------
