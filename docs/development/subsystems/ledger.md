@@ -434,10 +434,52 @@ about 26 s and 4.5 GB peak memory, with the table read through a read-only `mmap
 The files were written by a Haskell node after 10.7, not by 11.2.4 itself, so the
 byte-for-byte result shows that we write what that node wrote. 11.2.4's own re-encoding
 of the preview `state` has not been compared; on the devnet it has (the
-`ext_ledger_state_sha256` above). The `cardano-cli` query
-comparison on preview (`GetCurrentPParams`, `GetStakeSnapshots`,
-`GetStakeDistribution2`, `GetGovState`, `GetChainAccountState`, `GetUTxOWhole`,
-`GetPoolState`) is not run here: the N2C answers for those queries are module 4.20's.
+`ext_ledger_state_sha256` above).
+
+**cardano-cli on the preview snapshot (run 2026-12-29).** A Haskell cardano-node
+11.2.4 opened that snapshot on the devnet host
+(`infra/ledger-oracle/scripts/preview_snapshot_cli.py`, through
+`preview_snapshot_cli_devnet.sh`, in the devnet-init image with no network). Its
+database held only the snapshot, the one ImmutableDB chunk that ends at the snapshot's
+block (chunk 30415, whose last block is slot 131,397,079), `protocolMagicId` and a
+`clean` marker. With the marker the ImmutableDB validates only that chunk
+(`ValidateMostRecentChunk`), so the node's tip was the snapshot's (block 4,987,892, hash
+`41116eba…632bc8`, epoch 1520) and it replayed no block. The published preview
+configuration was used unchanged, with a topology of no peers (`bootstrapPeers: null`;
+an empty list is refused at start). The tip was the same before and after the commands.
+cardano-cli 11.7.0.0 then ran `query protocol-parameters` (`GetCurrentPParams`),
+`stake-snapshot --all-stake-pools` (`GetCBOR GetStakeSnapshots`), `stake-distribution`
+(`GetStakeDistribution2`), `gov-state` (`GetGovState`), `treasury` (`GetAccountState`,
+the card's `GetChainAccountState`), `pool-state --all-stake-pools` (`GetEpochNo`, then
+`GetCBOR GetPoolState`), `utxo --whole-utxo` (`GetUTxOWhole`) and `query tip` (the era
+probe, `GetInterpreter`, the chain point, block number and system start) through a
+proxy that recorded both byte streams of every connection.
+`vibe.tools.oracle.preview_snapshot_queries` answered every `MsgQuery` from vibe's own
+decode of the same `state` and `tables` and encoded vibe's `MsgResult` with the node's
+codec at the negotiated version (NodeToClientV_23). All 41 answers are byte-identical to
+Haskell's, the whole UTxO included: a 664,822,482-byte result, 3,205,496 entries,
+29,991,822,969,130,829 lovelace (cardano-cli's own count and sum). The comparison took
+about 12 minutes and 5.7 GB peak memory.
+
+vibe's server does not answer these queries yet: its pure-query hook fails closed
+until m7.8.13 lands. So the harness maps each Conway query to the ledger function
+Haskell's `answerPureBlockQuery` arm calls (Shelley/Ledger/Query.hs:409-525):
+`getPParams`, `queryStakeSnapshots`, `poolsByTotalStakeFraction`, `queryGovState` on
+the typed `ConwayGovState`, `queryChainAccountState`, `queryPoolState`, the compact
+genesis, and `encodeShelleyResult maxBound` for `GetCBOR`. Every other query goes
+through vibe's own `answerQuery` on a V2 LedgerDB forker, including `GetUTxOWhole` on
+the traversing path (m7.8.13c). On the devnet cli capture the same harness gives
+Haskell's bytes for every query of the same eight commands, and that check runs in CI.
+The Haskell side is frozen in
+`tests/conformance/vectors/ledger/preview-snapshot-cli`: every client stream, every
+server stream except three, and a record naming the node version and every file. The
+three are kept as SHA-256 and length only: the whole UTxO's (664 MB), and the gov-state
+and pool-state answers, which carry what other preview operators registered on chain
+(pool relays, many of them private-network addresses, and metadata URLs); the
+repository does not republish those, so cardano-cli's stdout of those two commands is
+kept as SHA-256 and length too. `tests/conformance/test_preview_snapshot_cli.py`
+repeats the comparison when `VIBE_PREVIEW_SNAPSHOT` names the snapshot directory, after
+checking its SHA-256 against the record.
 
 ### Where the state lives (decisions A2 and A3)
 
@@ -2261,9 +2303,108 @@ The setup:
 * *The storage* (`linux_quiet_rerun_io.json`). After the container's page drop, a random
   4 KiB read of the store took 18 µs at p50 and 147-172 µs at p99. A 4 KiB `fdatasync`
   took 0.1 ms at p50. The cold-read figures (18 µs p50) were served from a cache below
-  the container, not from the device, so they hold for this storage only; re-measure on
-  an uncached disk (VNODE-602). The CPU-bound boundary does not depend on this. The
-  I/O-bound paths do: the commit gate and the WAL folds.
+  the container, not from the device, so they hold for this storage only. The
+  CPU-bound boundary does not depend on this. The I/O-bound paths do: the commit gate
+  and the WAL folds. They were re-measured on an uncached disk (VNODE-602, below), and
+  there they are several to tens of times slower, and the gate fails with a reap pending.
+
+*The uncached-disk re-measure* (M7.4.4, VNODE-602, 2026-12-29;
+`benchmarks/state_store/linux/uncached_remeasure.sh`,
+`linux_quiet_rerun_uncached_*.json`). The same two trees (the probes of 082dd749, the
+node's packages of 952571da) and the same `quiet_rerun.py` series ran again on the
+devnet host, whose containers use the host's own kernel and disk, so a dropped page is
+read from the device. The stores were regenerated the same way (8,720 and 9,354 MiB).
+The quiet rule held (no `pytest -n`, host load at most 4; 345 s of waits in all).
+Host load was 1.3-4.0 and container load 1.3-4.9.
+
+* *The storage* (`linux_quiet_rerun_uncached_io.json`, 20,000 reads × 3 per store,
+  before and after the series). A random 4 KiB read of a dropped store took 96-99 µs at
+  p50 (it was 18 µs), 108-176 µs at p99, and up to 3.2 ms at most. A 4 KiB `fdatasync`
+  took 2.4-3.3 ms at p50 (it was 0.1 ms), 5.7-20 ms at p99, and up to 91 ms at most.
+* *The commit gate, no reap* (`_uncached_gate.json`, 900 / 90 flushes per case): it
+  passed in 20 of the 24 run-cases, with p99 0.09-0.83 s. It failed in four.
+  Three were cold N = 1 runs, with p99 5.82, 4.75 and 3.35 s and max 8.05, 6.67 and
+  4.18 s. The fourth was a warm N = 10 run at 5.2 M, where 2 of the 30 flushes took
+  19.9 s (p99 19.87 s, just under the 20 s max). The p50 rose from 0.005-0.017 s to
+  0.028-0.042 s at N = 1, and from 0.10-0.20 s to 0.26-0.42 s at N = 10. Anon stayed at
+  109-117 MiB.
+* *The commit gate with a reap pending* (`_uncached_gate_reap.json`): it **failed in
+  every run**. The p50 was 0.65-0.78 s at N = 1 (it was 0.15 s) and 0.75-1.12 s at
+  N = 10 (it was 0.29-0.33 s). The p99 was 2.5-24.1 s at N = 1 and 2.0-21.2 s at
+  N = 10. The max was 8.6-38.7 s at N = 1 and 2.0-21.2 s at N = 10. The gate allows
+  2 s at p99 and 20 s at max.
+* *The WAL folds* (`_uncached_maint.json`, one sequential and one concurrent repetition
+  per run; the quiet re-run had two sequential, so the first is compared):
+  * The boundary's build and flush took 7.1-36.2 s; it was 1.6-3.6 s.
+  * `maintain()` took 2.4-48.5 s; it was 0.31-0.66 s.
+  * The tip flushes around it took 0.22-2.38 s; they were 0.08-0.36 s.
+  * In the concurrent step, the fold took 6.1-20.9 s, with 11 tip flushes during it
+    at p50 0.28-1.60 s and max 0.89-6.02 s (no errors). WAL growth was 260-262 MiB;
+    it was 22-69 MiB.
+
+Every run of every series exited 0, and the reaps and folds were complete. Only the
+time changed. The run did not show why the slow outliers happen. They come in a
+minority of runs (in the gate without a reap, mostly cold runs that started at a host
+load of 2.8-4.0), and a 4 KiB `fdatasync` here costs 24 to 33 times what it did, which
+alone moves every synchronous flush. **The recommendations below that rest on
+the quiet re-run's I/O figures (the gate passes with a reap; items 34 and 35) do not
+hold on this disk.** This is a verdict-level finding for the owner of M7.4.4: it is
+recorded here and not fixed.
+
+*The parts re-run* (M7.4.4, VNODE-602, 2026-12-29;
+`benchmarks/state_store/linux/parts_remeasure.sh` and `parts.py`,
+`linux_quiet_rerun_parts_{gate_reap_sync,gate_reap_nosync,maint_sync,maint_nosync}.json`).
+The two failing series, the gate with a reap pending and maint, ran again on the same
+disk, probes, code and stores, with timers on the store's own functions. This time the
+host had to be quiet before each run: a 1-minute host load of 1.0 or less (2,747 s of
+waits in all; each run started at host load 0.81-1.05). Each case ran after `sync(2)`,
+and the 5.2 M cases also ran without it.
+
+* *The gate with a reap pending passed in all six run-cases.* N = 1 gave p50 0.50-0.52 s,
+  p99 0.99-1.11 s and max 1.53-1.79 s. N = 10 gave p99 and max 1.01-1.59 s. The gate
+  allows 2 s at p99 and 20 s at max. With or without the `sync` the result was the same.
+  The earlier failures (p99 2.0-24.1 s) ran at host load 1.3-4.0. So on this disk the
+  gate tracks the host's other load, not the reap alone.
+* *The reap is most of a tip flush.* Over the gate's 1,053 timed flushes, `_reap`
+  took 75-77 % of flush time. Each reap deleted 250,000 rows in 0.37-0.40 s on average and at most 1.6 s. Collecting
+  the groups took nothing measurable. The rest (map writes and the commit's
+  `fdatasync`) took about 0.12 s a flush.
+* *Around a WAL fold, the tip flush's commit stalls, not its reap.*
+  * `maintain()` took 1.3-9.8 s, almost all of it in its first `PASSIVE` checkpoint
+    (1.0-9.5 s).
+  * In the concurrent step, one `maintain()` call's checkpoint took up to 14.4 s,
+    and the tip flushes during the fold took up to 4.8, 7.7, 9.1 and 20.05 s. Their reap took 0.07 s; the rest is the commit waiting for the device
+    the checkpoint is writing to.
+  * The first drain flushes after a fold took 14-33 s, nearly all in `_reap` (13.9-32.8 s
+    for 250,000 rows): the reap reads pages the fold has just dropped.
+  * No run gave an error. Every fold completed.
+
+*Where Haskell does this work.* Haskell's LedgerDB V2 keeps the equivalent work off the
+path that adds blocks:
+* `launchBgTasks` forks `ledgerDbTaskWatcher` as its own linked thread
+  (`ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Background.hs:107-115`).
+* That thread runs `tryTakeSnapshot` and `garbageCollect` when the immutable tip moves
+  (`Background.hs:321-342`).
+* Its `implGarbageCollect` drops old states from the in-memory `LedgerSeq` and closes
+  their handles (`Storage/LedgerDB/V2.hs:348-355`).
+* The snapshot itself is written by `snapshotRunner` (`Background.hs:128-130`).
+
+Ours runs inside each flush's transaction: `StateStore.flush` calls
+`self._reap(REAP_ROWS)` before the commit (`ledger/state_store/store.py:1607`,
+`_reap` at 1841). Today no node code calls the SQLite backend's commit; only the test
+harnesses do. So whether this commit would sit on block adoption is for the store's
+wiring to decide.
+
+**The follow-up (VNODE-780, ruled 2026-12-29):** move the reap out of the flush into a
+background linked thread, as Haskell's `ledgerDbTaskWatcher` does, so that a tip
+commit pays only its map writes and `fdatasync`. Keep the fold off any thread that
+must commit a tip. It lands before any node code commits through the SQLite backend.
+Its acceptance measures the commit p99 with a fold running at the same time, and re-runs
+the no-reap and reap-pending gates at host load at most 1 with the code as wired.
+**The gate depends on host load:** every failure came at host load 1.3-4.0. The memory
+and timing soaks run beside a Haskell node, so they must take this into account. The gate figures above say the reap is three quarters of a tip
+flush, and the fold figures say a commit that shares the device with a fold can wait
+20 s.
 
 *1. The commit gate* (`commit_gate_review.py ... driver`, `linux_quiet_rerun_gate.json` and
 `_gate_reap.json`). The `run_maintenance` loop ran in a `ResourceRegistry` linked thread
@@ -2395,8 +2536,9 @@ What the numbers imply. These are recommendations for Elder Millenial, not decis
   2.6 M and 0.95-1.24 s at 5.2 M, once per boundary that a scan pinned. With a driver it
   is 0.07-0.10 s. Both pass the gate, and the no-driver path releases the backlog's page
   cache sooner. Recommendation: the tip-path fold is acceptable until S6 wires the
-  loop, so the wiring is not a precondition for merging. Re-measure on an uncached disk
-  before the claim. *Follow-up 5* makes the API S6 wires stable and safe under the
+  loop, so the wiring is not a precondition for merging. On an uncached disk
+  (VNODE-602, above) the gate fails with a reap pending, and the folds take 2.4-48.5 s,
+  so this recommendation holds for cached storage only. *Follow-up 5* makes the API S6 wires stable and safe under the
   registry's cancellation (below).
 * **35.** A tip flush appends 22.3-24.2 MiB of WAL on the 44 M store, the same as on the
   1 M store, and a working step grows the WAL 22-69 MiB (at most 27% of the bound).
@@ -3732,22 +3874,41 @@ path calls this code before checkpoint C2.
 
 **Still pending.**
 
-* The NEWEPOCH oracle vectors beyond the nine devnet boundaries (donations, dormant
-  epochs, withdrawals, committee changes, a single reaped pool, a `Complete` reward
-  update, definite updates, non-boundary and skipped epochs, three chained
-  boundaries). The whole-`NewEpochState` comparison itself is done: with each
-  pre-state's gov state decoded typed (the credential leaf of #265 and the `DRepState`
-  leaf this module took), NEWEPOCH gives Haskell's post-state byte for byte on the
-  nine frozen boundaries (`test_new_epoch_gives_haskells_whole_state`).
+* *Done 2026-12-29:* the NEWEPOCH oracle vectors beyond the nine devnet boundaries
+  (`python -m vibe.tools.oracle.newepoch_vectors`, frozen by the pinned arm64 e7 oracle
+  `sha256:47a3d1a8...` in `tests/conformance/vectors/ledger/newepoch/`, 36 cases). A
+  donation and one reaped pool (`epoch_boundary_mutations.NEWEPOCH_MUTATIONS`); a
+  `Complete` reward update (the oracle cannot tick a ticked state, so each ticked state
+  is written back as a snapshot and re-loaded: RUPD starts at 901, pulses at 902 to 905
+  until Haskell's `nesRu` is `Complete`, then the boundary takes NewEpoch.hs:174); the
+  13 RATIFY states across their boundary into epoch 3 (the working proposals stay, so
+  the dormant counter is not counted; the committee comes from the enact state) and,
+  re-loaded from Haskell's own answer with the ledger tip moved to slot 1999 so the
+  horizon covers epoch 4, across the next boundary (chained boundaries: the enacted
+  withdrawals, the removed actions' deposits, a no-confidence motion wiping the hot
+  keys, a new committee and constitution, parameter changes adopted as the definite
+  update TICK solidified, the hard fork to 11.0). The withdrawal and return accounts of
+  `ratify_vectors`' world are unregistered, so four cases are run again with them
+  registered in Haskell's state first, and the payouts land (3,000,010 ada on `mixed`).
+  Two genesis edits (`securityParam` in the copied `shelley-genesis.json`, its hash in
+  `configuration.yaml`): with k = 1 the point of no return of epoch 1 is slot 880, so
+  a tick to 874 runs the non-boundary branch on an unsolidified prediction and
+  `predictFuturePParams` replaces it (the identity branch is all the devnet genesis
+  shows), and with k = 20 a tick from epoch 1 to slot 1500 skips epoch 2 and stays in
+  epoch 1. vibe's TICK gives Haskell's whole `NewEpochState` and pool distribution byte
+  for byte on all 36 (`conway/test_newepoch_vectors.py`); a NEWEPOCH crossing on a
+  skipped epoch and an identity prediction each fail. The whole-`NewEpochState`
+  comparison on the nine frozen boundaries stays
+  (`test_new_epoch_gives_haskells_whole_state`).
 * The store-loaded gov state: done in M7.4.3 (VNODE-491, wave X). NEWEPOCH and TICK
   run on a state loaded into the store through the `StoredPulserGovState`'s typed view
   (`test_stored_gov_state_view.py`); the EPOCH store tests run on the view too.
 * The reward-balance memory on the store (item 38 above): `apply_r_upd_filtered` adds
   every reward in one `with_delta`, faithful to Haskell, but at mainnet size that diff is
   large. A chunked or streamed apply is VNODE-699 (memory, not a verdict).
-* The non-identity branch of `predictFuturePParams` is covered by unit tests only: on
-  the devnet genesis, TICK solidifies the prediction before NEWEPOCH runs
-  (Tick.hs:149-156), so the oracle shows only the identity branch.
+* *Done 2026-12-29:* the non-identity branch of `predictFuturePParams` against the
+  oracle. On the devnet genesis TICK solidifies the prediction before NEWEPOCH runs
+  (Tick.hs:149-156); the `newepoch` vectors' k = 1 genesis reaches it (above).
 * A `Pulsing` `nesRu` at the boundary is completed first (`completeRupd`, M7.4.15b,
   NewEpoch.hs:170-173), then paid out by `updateRewards`. RATIFY and ENACT with proposals are M7.4.17's (ported;
   EPOCH runs them through `setFreshDRepPulsingState`), HARDFORK M7.4.23b's and TICK
@@ -4267,7 +4428,8 @@ fails closed there until 8.13.
 
 Verification (wave V), item by item:
 
-* **The initial state against Haskell's, byte for byte.** `tests/conformance/test_genesis_block0_state.py` builds `pInfoInitLedger` from the 11.2.4 `conway` devnet's `env/`, applies the devnet's empty block 0 through the M7.4.25 glue (`tickThenApply` and `tickThenReapply`), and requires the snapshot `state` file (the `ExtLedgerState` with the whole `NewEpochState`) and the `tables` file to equal what db-analyser 11.2.4 wrote after block 0 (`vectors/block/devnet-conway-chain/snapshot/0_db-analyser`). Mutants killed: no `resetStakeDistribution`, no DRep and delegation injection, no `alonzoInjectCostModels`. This closes EPOCH-16. Limit (wave V review): that devnet's genesis, like every genesis fixture on hand, has no `staking` pools or stake and no `initialDReps` or `delegs`, so the injection of those (`registerInitialStakePools`, `injectStakeCredentials`, `registerDRepsThenDelegs` with content) has no Haskell-state check yet; stake credentials are checked through DelegSpec below. Held row in the [milestones](../milestones.md#held-off-with-owner-and-tracking), owner M7.4.18.
+* **The initial state against Haskell's, byte for byte.** `tests/conformance/test_genesis_block0_state.py` builds `pInfoInitLedger` from the 11.2.4 `conway` devnet's `env/`, applies the devnet's empty block 0 through the M7.4.25 glue (`tickThenApply` and `tickThenReapply`), and requires the snapshot `state` file (the `ExtLedgerState` with the whole `NewEpochState`) and the `tables` file to equal what db-analyser 11.2.4 wrote after block 0 (`vectors/block/devnet-conway-chain/snapshot/0_db-analyser`). Mutants killed: no `resetStakeDistribution`, no DRep and delegation injection, no `alonzoInjectCostModels`. This closes EPOCH-16.
+* **Injection with content, both sources.** The wave V review held a row saying no genesis fixture had pools, stake, DReps or delegations. That was not quite so: create-env writes them into the genesis files' `extraConfig` (the `EmbeddedInjection` source), and `devnet-conway-chain` injects three pools, three stake credentials, three DReps and three delegations that way. What had no Haskell-state check was the legacy-field source (`resolveInjectionSource` with no `extraConfig` entry, Shelley Transition.hs:497-517). `vectors/block/devnet-conway-genesis-staking` checks it: `infra/devnet/scripts/genesis_staking_chain.py`, run in the devnet-init image on the devnet host, moves the content to Shelley `initialFunds` and `staking` and Conway `initialDReps` and `delegs`, adds two pools (the old `publicKey`/`rewardAccount` and the new `poolId`/`accountAddress` field names, owners, a script reward account, all three relay kinds, metadata), three staked credentials, a funded base address, a key DRep with an anchor and a script DRep, and delegations to a pool, to a DRep, to both, to `alwaysAbstain` and `alwaysNoConfidence`, and from an unregistered script credential; then 11.2.4's db-synthesizer forges the chain and `db-analyser --store-ledger 4` stores the state after its first block. The same test runs on both chains: vibe's `state` and `tables` after that block are db-analyser's byte for byte, in both modes. Haskell's state holds 5 pools and 5 DReps, and the unregistered credential sits in a pool's delegators and a DRep's delegations, as `processDelegation` puts it there without registering it (Conway Deleg.hs:308-375).
 * **GenesisSpec.** The golden (`conway-genesis.json` equals `expectedConwayGenesis`) was already ported; `prop "Upgrades"` (`propConwayPParamsUpgrade`, GenesisSpec.hs:28, 43-60) is a Hypothesis property over random Babbage parameters and random `UpgradeConwayPParams` (`packages/vibe-cardano/tests/genesis/test_conway_pparams_upgrade.py`), which also checks the Babbage fields `upgradeConwayPParams` keeps (PParams.hs:1098-1140). Mutants killed: the DRep deposit taken from the action deposit, `tau` from `rho`, the Babbage cost models winning over the upgrade's PlutusV3 model.
 * **DelegSpec "Transition creates the delegations correctly"** (DelegSpec.hs:595-612): `injectStakeCredentials` against three `DelegStake` certificates, PV 9 to 11 (`test_deleg_spec_imp.py`). Mutant killed: the pool's delegator set not updated.
 
@@ -4551,6 +4713,16 @@ its minimum coin):
   vibe's minimum fee equals Haskell's for every one. The freeze holds Haskell's answers
   and the inputs' SHA-256 only; the comparison runs where `VIBE_PREVIEW_DB` points at
   the same files.
+* the same test over `tests/conformance/vectors/ledger/min-fee-preview-tiers/`
+  (2026-12-29): the A to B window stops at tier 1, so this set reads the 1,103,746
+  preview transactions from B to slot 124,917,052 of a later preview ChainDB written by
+  an 11.2.4 node. By vibe's reading 11,971 reach tier 2, 10 tier 3, 3 tier 5 and one
+  each tiers 6 and 7 (179,414 bytes); none reach 4 or 8, which stay on the devnet set.
+  Every one of tier 3 and up and every tenth of tier 2 is frozen (912, with B's
+  parameters; the 3,004 over B's `maxTxExUnits`, which preview raised later in the
+  window, are left out, since Haskell's mempool refuses them in `txMeasure` before the
+  fee) by the pinned arm64 e7 oracle (`sha256:47a3d1a8...`). vibe's minimum fee equals
+  Haskell's on all 912 (1,074,824 to 5,166,630 lovelace).
 * the Haskell test suites: `tierRefScriptFee`'s table and linearity property (Conway
   impl/test/Main.hs:57-63), the Conway Imp `Reference scripts` cases (Imp/UtxoSpec.hs:
   143-185), and the Alonzo `goldenMinFee` block of node issue 4228 (Alonzo/Golden.hs:
@@ -5499,11 +5671,17 @@ Evidence:
     app/DBAnalyser/Parsers.hs:193-200), 1,211 Conway blocks across the epoch 1038 to 1039
     boundary at slot 89,769,600, 908 transactions in 621 blocks, 543 blocks with Plutus
     scripts (`vectors/block/preview-replay`, digests only: the blocks' slots, hashes and
-    transaction counts, and the SHA-256 of every input file). That freeze is
+    transaction counts, and the SHA-256 of every input file). The first freeze was
     e5's: the oracle replays A to B with `tickThenApply` and digests its state at 51
     blocks (every 25th, the epoch-1039 block at slot 89,769,600, the first and the last),
     and its end state equals db-analyser's B on all 11 control fields (tip, the six
-    digests, NES, epoch, and the state file). e5's `digests` op encodes the whole
+    digests, NES, epoch, and the state file). *Re-frozen in M7.0.11c (2026-12-28)* with
+    the pinned amd64 e7 image on the devnet host (`preview_replay_devnet.sh`:
+    `replay_vectors --ext-digest --nes-every 25`, then `--check`): Haskell's
+    `ExtLedgerState` digest after every one of the 1,211 blocks (`apply_block`'s
+    `ext_digest`, equal to `digests`' on the 51 scheduled blocks), the whole
+    `NewEpochState` digest at 49 blocks, and the same control, now with the end NES; it
+    reproduces e5's freeze on every digest that one had. The freeze took 110 minutes. e5's `digests` op encodes the whole
     2.8-million-entry UTxO, measured at about 20 s and 6 GB a call (2.8 GB resident after
     `load_snapshot`), so the freeze runs with `--rts "-c -M5g"`, about 6 GB of container
     memory to itself and about 52 minutes; it digests every 25th block rather than every
@@ -5517,6 +5695,10 @@ Haskell's, and at the end vibe's `state` and `tables` files are db-analyser's B 
 (more than the card's 1,000) end in exactly the state `db-analyser --store-ledger` wrote,
 and `tick_then_apply`, which runs every Plutus script, ends there too. A scratch run that
 digested vibe's state after every block found the two modes equal at every block.
+Against the M7.0.11c e7 re-freeze the same test compares more (2026-12-28): vibe's
+`ExtLedgerState` digest equals Haskell's after every one of the 1,211 blocks, and its
+whole `NewEpochState` (the UTxO included) equals Haskell's at all 49 NES-digested blocks,
+in both modes.
 
 The acceptance evidence was reviewed by mutation: 29 one-line mutants of the key sets,
 the glue's stow and unstow, the diff plumbing (`diff`, `_block_diffs`, the sink's
@@ -5579,12 +5761,10 @@ boundary (both above). The devnet hard-fork chain adds the PV 10 to 11 boundary
 (M7.4.23, "The devnet hard fork"): there the Haskell side is db-analyser's snapshots,
 not the oracle.
 
-Held off: Haskell digests after *every* preview block
-(the e5 `digests` op encodes the whole UTxO; `digests_ext` and `apply_block` `ext_digest`
-from the e7 image hash only the `ExtLedgerState`, m7.0.11c, and the preview freeze with
-them waits for a preview re-run); a preview
-`NewEpochState` digest (a preview `nes_cbor` is over a gigabyte of hex; the oracle client
-reads it buffered since m7.0.11c, and the freeze waits for a preview re-run); a mempool vector with a Plutus
+*Done in M7.0.11c:* Haskell's `ExtLedgerState` after *every* preview block and a preview
+`NewEpochState` digest at every 25th block (the e7 re-freeze above); vibe's replay gives
+both in `tick_then_apply` and in `tick_then_reapply` (`test_preview_replay.py`, gated on
+the preview inputs; 14 minutes for both modes). Held off: a mempool vector with a Plutus
 transaction that has a validity interval (the path the system-start fix also repairs);
 a block that Haskell rejects because an `IsValid = False` transaction's scripts pass
 (`PassedUnexpectedly` through BBODY: every frozen block's `IsValid = False` transactions

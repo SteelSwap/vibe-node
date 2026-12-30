@@ -58,9 +58,13 @@ Three instances:
   ``infra/preview-deploy/haskell-preview/config/config.json``; frozen in
   ``vectors/block/preview-replay``. Every input's SHA-256 is checked against the
   frozen meta before anything is replayed. None of these files is in the repository.
-  The committed freeze is e5's: Haskell's digests at every 25th block, the epoch-1039
-  block, the first and the last (51 blocks), and a Haskell control whose end state equals
-  db-analyser's B on every field (replay_vectors).
+  The committed freeze is the pinned amd64 e7 image's (M7.0.11c, ``replay_vectors
+  --ext-digest --nes-every 25``, infra/ledger-oracle/scripts/preview_replay_devnet.sh):
+  Haskell's ``ExtLedgerState`` digest after every block, the UTxO digest at every 25th
+  block, the epoch-1039 block, the first and the last (51 blocks), the whole
+  ``NewEpochState`` digest at every 25th block and the last (49), and a Haskell control
+  whose end state equals db-analyser's B on every field, the ``NewEpochState`` included.
+  It reproduces the earlier e5 freeze on every digest that one had.
 
 Also always on (m7.4.23, m7.0.12): the devnet PV 10 to 11 hard-fork chain
 (``tests/conformance/vectors/ledger/hardfork-pv11``), three segments frozen without
@@ -116,6 +120,9 @@ PREVIEW_OUT = VECTORS / "preview-replay"
 PREVIEW_CONFIG = ROOT / "infra/preview-deploy/haskell-preview/config/config.json"
 PREVIEW_ENV = ("VIBE_PREVIEW_DB", "VIBE_PREVIEW_SNAPSHOT_A", "VIBE_PREVIEW_SNAPSHOT_B")
 E5 = "sha256:f75505101b61bb5812cc71b2eb3a2e532f8b89841119dee4d2adff782fbc3060"
+E7_AMD64 = "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173"
+"""The pinned amd64 e7 build (config digest) that froze ``preview-replay`` (M7.0.11c)."""
+PREVIEW_NES_EVERY = 25
 MODES = ("validate", "reapply")
 REAPPLY_BLOCKS = 1000
 """Acceptance (2): at least this many blocks of ``tickThenReapply`` against db-analyser."""
@@ -247,9 +254,13 @@ def replay(
             got["ext_ledger_state_sha256"] = hashlib.sha256(
                 encode_ext_ledger_state_file(st.ext)
             ).hexdigest()
-            got["utxo_sha256"] = utxo.hexdigest()
-            got["epoch"] = st.ext.ledger_state.current.current_state.shelley_ledger_state.nes_el
             out.digested += 1
+        # An ``--ext-digest`` freeze has the ExtLedgerState digest on every block
+        # and the UTxO digest and epoch on the scheduled ones only.
+        if "utxo_sha256" in row:
+            got["utxo_sha256"] = utxo.hexdigest()
+        if "epoch" in row:
+            got["epoch"] = st.ext.ledger_state.current.current_state.shelley_ledger_state.nes_el
         if "nes_sha256" in row:
             got["nes_sha256"] = _nes_sha256(st)
             out.nes_checked += 1
@@ -314,6 +325,41 @@ def test_freeze_is_e5_and_its_control_agrees(name: str) -> None:
     assert meta["digested"] == f.blocks == len(rows)
     assert hashlib.sha256((f.out / ROWS).read_bytes()).hexdigest() == meta["rows_sha256"]
     assert all("nes_sha256" in r and "ext_ledger_state_sha256" in r for r in rows)
+    assert (rows[-1]["slot"], rows[-1]["hash"]) == (
+        meta["end"]["tip_slot"],
+        meta["end"]["tip_hash"],
+    )
+
+
+def test_preview_freeze_is_e7s_with_every_block_digested() -> None:
+    """The committed preview freeze (M7.0.11c, VNODE-529): the pinned amd64 e7 image,
+    Haskell's ``ExtLedgerState`` digest after every one of the 1,211 blocks (``ext_digest``),
+    the UTxO digest on the 51 scheduled blocks, the whole ``NewEpochState`` digest every
+    25th block and at the end, and a control in which every field of the reached state,
+    the ``NewEpochState`` included, equals db-analyser's snapshot B.
+    """
+    meta = load_meta(PREVIEW_OUT)
+    rows = load_rows(PREVIEW_OUT)
+    assert (meta["oracle"]["image_id"], meta["oracle"]["target"]) == (
+        E7_AMD64,
+        "cardano-node 11.2.4",
+    )
+    assert hashlib.sha256((PREVIEW_OUT / ROWS).read_bytes()).hexdigest() == meta["rows_sha256"]
+    assert meta["ext_digest"] is True and meta["nes_every"] == PREVIEW_NES_EVERY
+    assert (meta["start_slot"], meta["end_slot"], meta["blocks"], len(rows)) == (
+        89735034,
+        89771093,
+        1211,
+        1211,
+    )
+    assert meta["digested"] == 1211 and all("ext_ledger_state_sha256" in r for r in rows)
+    assert meta["utxo_digested"] == 51 == sum(1 for r in rows if "utxo_sha256" in r)
+    nes = [i for i, r in enumerate(rows, 1) if "nes_sha256" in r]
+    assert nes == [*range(PREVIEW_NES_EVERY, 1211, PREVIEW_NES_EVERY), 1211]
+    assert rows[-1]["nes_sha256"] == meta["end"]["nes_sha256"] is not None
+    assert meta["control"]["agrees"] and all(meta["control"]["equal"].values())
+    assert meta["control"]["equal"].keys() >= {"nes_sha256", "state_file", "utxo_sha256"}
+    assert meta["control"]["state_file_sha256"] == meta["end"]["ext_ledger_state_sha256"]
     assert (rows[-1]["slot"], rows[-1]["hash"]) == (
         meta["end"]["tip_slot"],
         meta["end"]["tip_hash"],
@@ -567,8 +613,8 @@ def test_preview_replay_through_the_glue(mode: str) -> None:
     inputs = preview_inputs()
     assert inputs is not None
     meta = load_meta(PREVIEW_OUT)
-    if meta["oracle"] is not None:  # an e5 freeze; else ``--inputs-only`` (B is db-analyser's)
-        assert meta["oracle"]["image_id"] == E5 and meta["control"]["agrees"], json.dumps(
+    if meta["oracle"] is not None:  # the e7 freeze; else ``--inputs-only`` (B is db-analyser's)
+        assert meta["oracle"]["image_id"] == E7_AMD64 and meta["control"]["agrees"], json.dumps(
             meta["control"], indent=2
         )
     outcome = run_instance(inputs, PREVIEW_OUT, mode)
@@ -576,6 +622,7 @@ def test_preview_replay_through_the_glue(mode: str) -> None:
         f"{len(outcome.disagreements)} disagreements: {outcome.disagreements[:5]}"
     )
     assert (outcome.blocks, outcome.digested) == (meta["blocks"], meta["digested"])
+    assert outcome.nes_checked == sum(1 for r in load_rows(PREVIEW_OUT) if "nes_sha256" in r)
     if mode == "reapply":
         assert outcome.blocks >= REAPPLY_BLOCKS
 
