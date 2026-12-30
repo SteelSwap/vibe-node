@@ -61,7 +61,7 @@ exit 0
 
 #: A stand-in for killcycle.sh: records the env it got, removes the service
 #: (as its exit trap's docker rm -f does), writes report.json and cycles.jsonl
-#: from STUB_OK / STUB_UNLINKED, exits STUB_RC. STUB_NO_REPORT=1 writes none;
+#: from STUB_OK / STUB_UNLINKED / STUB_CYCLES_RUN (default 2), exits STUB_RC. STUB_NO_REPORT=1 writes none;
 #: STUB_TERM=1 sends the step a TERM first (the runner's timeout).
 STUB_KILLCYCLE = r"""#!/usr/bin/env bash
 env | grep -E '^(KILLCYCLE_COMPOSE_FILE|SERVICE|MODE|SEED|CYCLES)=' | sort >"$STATE/killcycle.env"
@@ -70,7 +70,8 @@ rm -f "$STATE/up-$SERVICE"
 if [ "$MODE" = power-loss ]; then out="$DEVNET_LOG_DIR/$PROJECT.powerloss-$SERVICE"; else out="$DEVNET_LOG_DIR/$PROJECT.killcycle"; fi
 mkdir -p "$out"
 if [ "${STUB_NO_REPORT:-0}" != 1 ]; then
-    printf '{"ok": %s, "seed": 7, "counts": {"cycles_run": 2}, "failures": []}\n' "$STUB_OK" >"$out/report.json"
+    printf '{"ok": %s, "seed": 7, "counts": {"cycles_planned": 2, "cycles_run": %s}, "failures": []}\n' \
+        "$STUB_OK" "${STUB_CYCLES_RUN:-2}" >"$out/report.json"
     : >"$out/cycles.jsonl"
     for n in ${STUB_UNLINKED:-}; do
         printf '{"cycle": 1, "check": {"verdict": "pass", "details": {"trace": {"unlinked": %s}}}}\n' "$n" >>"$out/cycles.jsonl"
@@ -145,7 +146,62 @@ def bench(tmp_path: Path) -> Bench:
 
 def _killcycle_step(bench: Bench, **env: str) -> subprocess.CompletedProcess[str]:
     stub = _exe(bench.tmp / "killcycle-stub.sh", STUB_KILLCYCLE)
+    # The power-loss AppArmor preflight reads the host; here it reads the bench
+    # (no AppArmor unless a test says otherwise).
+    env.setdefault("APPARMOR_SYS", str(bench.tmp / "no-apparmor"))
     return bench.run(STEPS / "killcycle_step.sh", KILLCYCLE=str(stub), **env)
+
+
+def test_killcycle_step_is_void_when_no_cycle_ran(bench: Bench) -> None:
+    # The C2 battery's power-loss steps: the relay never started (runc could not
+    # apply the AppArmor profile), killcycle aborted with 0 of 50 cycles run.
+    r = _killcycle_step(
+        bench,
+        MODE="power-loss",
+        SERVICE="haskell-relay",
+        STUB_OK="false",
+        STUB_RC="1",
+        STUB_CYCLES_RUN="0",
+    )
+    assert r.returncode == 2, r.stdout + r.stderr
+    s = bench.summary()
+    assert s["verdict"] == "void", s
+    assert s["reason"].startswith("killcycle power-loss of haskell-relay ran 0 of 2 cycles: ")
+    assert "report.json is not ok" in s["reason"] and s["detail"]["void"] is True
+
+
+@pytest.mark.parametrize(("installed", "verdict"), [(False, "void"), (True, "pass")])
+def test_killcycle_step_power_loss_preflight_needs_the_apparmor_profile(
+    bench: Bench, installed: bool, verdict: str
+) -> None:
+    sys_dir, prof_dir = bench.tmp / "apparmor-sys", bench.tmp / "apparmor.d"
+    sys_dir.mkdir()
+    prof_dir.mkdir()
+    if installed:
+        (prof_dir / "vibe-devnet-lazyfs").write_text("profile vibe-devnet-lazyfs {}\n")
+    r = _killcycle_step(
+        bench,
+        MODE="power-loss",
+        SERVICE="haskell-relay",
+        STUB_OK="true",
+        APPARMOR_SYS=str(sys_dir),
+        APPARMOR_DIR=str(prof_dir),
+    )
+    s = bench.summary()
+    assert s["verdict"] == verdict, s
+    if not installed:
+        assert r.returncode == 2 and "vibe-devnet-lazyfs" in s["reason"]
+        # Void before killcycle ran.
+        assert not (bench.state / "killcycle.env").exists()
+    # A process-kill step needs no profile.
+    r = _killcycle_step(
+        bench,
+        SERVICE="vibe-relay",
+        STUB_OK="true",
+        APPARMOR_SYS=str(sys_dir),
+        APPARMOR_DIR=str(prof_dir),
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_killcycle_step_passes_on_an_ok_report_and_restores_the_service(bench: Bench) -> None:

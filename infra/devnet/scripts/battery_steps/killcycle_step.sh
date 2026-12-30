@@ -23,6 +23,17 @@
 #     every cycle's checker counted at most that many unlinked adoptions.
 #     Anything else fails, with the report's counts and first failures in the
 #     summary and the report's path beside them. A missing report fails too.
+#     A report with 0 cycles run is void, whatever else it says: no node was
+#     cut, so there is no result (a container that could not start, say);
+#   * a power-loss preflight: the chaos override runs the relays under the
+#     AppArmor profile vibe-devnet-lazyfs (infra/devnet/chaos/README.md,
+#     "Privileges"), installed by hand on each devnet host. Without it runc
+#     cannot start the relay ("unable to apply apparmor profile") and no cycle
+#     runs, so the step is void before it starts when AppArmor is active
+#     (APPARMOR_SYS, default /sys/kernel/security/apparmor, exists) and the
+#     profile file APPARMOR_DIR/APPARMOR_PROFILE (default
+#     /etc/apparmor.d/vibe-devnet-lazyfs) is not installed. The loaded-profile
+#     list and aa-status need root; the installed file is what boot loads.
 #
 # killcycle.sh itself builds its images, runs devnet-init (which keeps the
 # battery's env) and `up -d --no-deps` of both Haskell nodes, a no-op on the
@@ -54,6 +65,10 @@ case "$MODE:$SERVICE" in
     power-loss:haskell-relay) PROF=(--profile vibe-relay --profile chaos) ;;
     *) finish fail "SERVICE=$SERVICE is not one killcycle.sh may drive in $MODE mode" ;;
 esac
+if [ "$MODE" = power-loss ] && [ -d "${APPARMOR_SYS:-/sys/kernel/security/apparmor}" ]; then
+    profile="${APPARMOR_DIR:-/etc/apparmor.d}/${APPARMOR_PROFILE:-vibe-devnet-lazyfs}"
+    [ -f "$profile" ] || finish void "power-loss needs the AppArmor profile $profile, which this host has not installed (infra/devnet/chaos/README.md, Privileges)"
+fi
 up_now() { [ -n "$(docker compose "${PROF[@]}" ps -q --status running "$SERVICE" 2>/dev/null)" ]; }
 
 before=0
@@ -114,6 +129,10 @@ if isinstance(rep, dict):
                failure_count=len(rep.get("failures") or []))
     if rep.get("ok") is not True:
         problems.append(f"report.json is not ok ({doc['failure_count']} failures)")
+    counts = rep.get("counts") or {}
+    # No node was cut: void, not a result (a relay that never started, say).
+    doc["void"] = counts.get("cycles_run") == 0
+    doc["cycles_planned"] = counts.get("cycles_planned")
 if rc != 0:
     problems.append(f"killcycle.sh exit {rc}")
 if stopped:
@@ -146,6 +165,12 @@ PY
 
 why="$(python3 -c 'import json, sys; print("; ".join(json.load(open(sys.argv[1]))["problems"]))' \
     "$DEVNET_LOG_DIR/killcycle-step.json")"
+void="$(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(d.get("cycles_planned") if d.get("void") else "")' \
+    "$DEVNET_LOG_DIR/killcycle-step.json")"
+if [ -n "$void" ]; then
+    finish void "killcycle $MODE of $SERVICE ran 0 of $void cycles${why:+: $why}" \
+        "$DEVNET_LOG_DIR/killcycle-step.json"
+fi
 if [ -z "$why" ]; then
     finish pass "killcycle $MODE of $SERVICE: report ok${MAX_UNLINKED:+, unlinked <= $MAX_UNLINKED}" \
         "$DEVNET_LOG_DIR/killcycle-step.json"
