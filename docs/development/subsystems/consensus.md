@@ -180,10 +180,14 @@ Evidence (`packages/vibe-cardano/tests/consensus/test_praos_chain_dep_state.py`)
   for byte: inside an epoch, across an epoch boundary, and across the Babbage
   and the Conway window cut-offs.
 
-This is a library: the running node still keeps its nonces in
-`consensus/praos_state.py` and `consensus/nonce.py` until the module that
-wires `PraosState` into the ChainDB and LedgerDB (after checkpoint C2)
-replaces them and their JSON cache.
+This was first a library, beside the node's legacy nonce state in
+`consensus/praos_state.py` and its JSON cache. Since the M7.6.9d ChainDB
+cutover the running node keeps this `PraosState` as the `headerStateChainDep`
+of the LedgerDB's `ExtLedgerState` (`HeaderValidation.hs:185-187`), and since
+M7.3.14b a Mithril boot decodes it from the snapshot's `HeaderState`. The
+cutover deleted the cache, and M7.3.14c deleted `consensus/praos_state.py`
+once its last reader, the Mithril nonce bootstrap, was gone;
+`test_dead_code_gate.py` keeps it deleted and allows no second `PraosState`.
 
 ## Header validation (m7.3.8a)
 
