@@ -143,6 +143,41 @@ def _run_child(base: Path, chain_file: Path, err: Path, kill_after: int | None) 
     return reported
 
 
+def _collect_volatile(db: Path) -> None:
+    """Garbage-collect ``db``'s VolatileDB up to its ImmutableDB tip slot, as the
+    ChainDB's background GC does after a copy.
+
+    The child runs with ``cdbsGcDelay`` 0, so the collection is scheduled right
+    after each copy, but it is a background thread: on a loaded runner the
+    child's ``closeDB`` can stop it before it ran (every adopted block still
+    in ``volatile/``, none collected), and the tests that need blocks gone
+    from the VolatileDB lose their premise. This runs the same collection,
+    ``garbageCollect`` with the slot of the newest copied block
+    (``garbageCollectImpl``, VolatileDB/Impl.hs:453-516; scheduled with that
+    slot by ``copyToImmutableDBRunner``, Storage/ChainDB/Impl/Background.hs:258-295),
+    on the VolatileDB alone, so that no other file of the database changes.
+    """
+    from vibe.cardano.storage.fs.api import MountPoint
+    from vibe.cardano.storage.fs.io import io_has_fs
+    from vibe.cardano.storage.volatile_db import impl as vol_impl
+    from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec
+    from vibe.cardano.storage.volatile_db.types import mk_blocks_per_file
+
+    tip_slot = read_immutable(db / "immutable")[-1].slot
+    vol = vol_impl.open_db(
+        vol_impl.VolatileDbArgs(
+            check_integrity=lambda _blk: True,
+            codec=HardForkVolatileCodec(),
+            has_fs=io_has_fs(MountPoint(str(db / "volatile"))),
+            max_blocks_per_file=mk_blocks_per_file(BLOCKS_PER_FILE),
+        )
+    )
+    try:
+        vol.garbage_collect(tip_slot)
+    finally:
+        vol.close_db()
+
+
 @pytest.fixture(scope="module")
 def killed_db(tmp_path_factory: pytest.TempPathFactory) -> dict:
     """A database after one SIGKILLed child, and a copy after the resumed child."""
@@ -157,6 +192,7 @@ def killed_db(tmp_path_factory: pytest.TempPathFactory) -> dict:
     shutil.copytree(base, killed)
     shutil.copy(err, tmp / "killed.err")
     second = _run_child(base, chain_file, err, None)
+    _collect_volatile(base)
     slots = {b.slot for b in read_immutable(CHAIN / "immutable")}
     return {
         "chain": chain,
