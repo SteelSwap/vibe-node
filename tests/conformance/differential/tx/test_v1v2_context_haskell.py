@@ -35,17 +35,12 @@ from typing import Any
 import cbor2
 import pytest
 
-from vibe.tools.conformance import tx_corpus, txdiff
+from vibe.tools.conformance import mutations, tx_corpus, txdiff
 from vibe.tools.conformance import v1v2_context_cases as v
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
 
 PVS = tx_corpus.PVS
-ANSWERS_REL = "tests/conformance/vectors/ledger/v1v2-context/answers.jsonl"
-PENDING = (
-    "VNODE-571 (M7.5.9d): the inputs are committed; Haskell's applyTx answers are "
-    "frozen by `python -m vibe.tools.conformance.v1v2_context_cases --freeze`"
-)
 
 
 @functools.cache
@@ -202,7 +197,14 @@ def _enc_context_error(err: Any, tx_cbor: bytes) -> Any:
         certs = alonzo.certs_tx_body(body, CONWAY_ERA)
         (ix,) = [i for i, c in enumerate(certs) if c == err.tx_cert][:1] or [None]
         assert ix is not None, err
-        return [9, _set(raw[4])[ix]]
+        # The certificate as written, in wire order: cbor2 reads tag 258 into a Python
+        # set, whose iteration order is not the body's, so ``ix`` (vibe's position in
+        # the body's certificate list) must index the encoded items instead.
+        certs_item = mutations.map_get(mutations.parse(tx_cbor).children[0], 4)
+        assert certs_item is not None
+        if certs_item.major == 6:  # the set tag 258
+            certs_item = certs_item.children[0]
+        return [9, cbor2.loads(mutations.encode(certs_item.children[ix]))]
     if isinstance(err, conway.CurrentTreasuryFieldNotSupported):
         return [11, err.coin]
     if isinstance(err, conway.VotingProceduresFieldNotSupported):
@@ -223,7 +225,6 @@ def _answers() -> dict[str, dict[str, Any]]:
     return {r["name"]: r for r in v.load_answers()}
 
 
-@pytest.mark.pending_evidence(path=ANSWERS_REL, reason=PENDING)
 @pytest.mark.parametrize("pv", PVS, ids=[f"pv{pv}" for pv in PVS])
 @pytest.mark.parametrize("name", v.names())
 def test_vibe_gives_haskells_answer(name: str, pv: int, monkeypatch: pytest.MonkeyPatch) -> None:
