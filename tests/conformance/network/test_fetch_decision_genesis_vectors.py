@@ -1,43 +1,36 @@
 """Replay Haskell's own Genesis block-fetch decisions (M7.7.16a; vectors from M7.0.16 T8).
 
-The vectors (``tests/conformance/vectors/genesis/fetch-decision-genesis/``) are
-to hold, for generated decision inputs, what ouroboros-network 2.1.1.0's
-``fetchDecisionsGenesisM`` (Decision/Genesis.hs:162-233) and its pure core
-``fetchDecisionsGenesis`` (Decision/Genesis.hs:315-386) return, as the
-``fetch-decision-traces`` exporter extended by M7.0.16 (VNODE-801, plan item
-T8) will compute them under IOSim. This test runs
-:mod:`vibe.cardano.network.blockfetch_decision_genesis` on the same inputs and
-compares every answer. Until the vectors are frozen it is pending
-(``pending_evidence``); the hand-traced unit tests are
-``packages/vibe-cardano/tests/network/test_blockfetch_decision_genesis.py``.
+The vectors are the M7.0.16 ``genesis-traces`` family ``fetch-genesis``
+(``tests/conformance/vectors/genesis/fetch-genesis.jsonl``, README "Fields per
+family", **fetch-genesis**): 200 generated decision inputs and what
+ouroboros-network 2.1.1.0's ``fetchDecisionsGenesisM``
+(``Ouroboros/Network/BlockFetch/Decision/Genesis.hs:162-233``, f4bf3dd0)
+returned for each under IOSim, one decision-loop round at the case's
+``now`` (``infra/ledger-oracle/genesis-traces/app/GenesisTraces/FetchGenesis.hs``).
+This test runs
+:func:`vibe.cardano.network.blockfetch_decision_genesis.fetch_decisions_genesis_m`
+on the same inputs and compares the whole answer with ``==`` on every row:
+the decisions in the order the function returns them, every ``PeersOrder``
+written, every ``demoteCSJDynamo`` call and the trace. The hand-traced unit
+tests are ``packages/vibe-cardano/tests/network/test_blockfetch_decision_genesis.py``.
 
-The exporter format this consumer reads (one JSON object per line):
-
-* ``case``: every field of the Praos exporter's case
-  (``test_fetch_decision_vectors.Case``: ``id``, ``blocks``, ``mode``
-  (ignored), ``flavor``, ``comparison``, ``policy``, ``current``,
-  ``fetched``, ``fetched_max_slot``, ``peers``; the policy's
-  ``bulkSyncGracePeriod`` is 10 s), plus ``starvation`` (``null`` for
-  ``ChainSelStarvationOngoing``, else the ``ChainSelStarvationEndedAt`` time in
-  picoseconds), ``peers_order`` (``{"current": peer | null, "all": [peer],
-  "start": ps}``) and ``now`` (picoseconds: the IOSim clock when the call
-  runs, reached by a ``threadDelay``; no time passes during the call).
-* ``result``: ``decisions`` (``[{"peer", "decision"}]`` in result order),
-  ``trace`` (``[peer]`` of each ``PeerStarvedUs``), ``demoted`` (``[peer]``,
-  each ``demoteCSJDynamo`` call), ``written`` (every ``PeersOrder`` written, in
-  the ``peers_order`` form), and ``genesis``, the pure
-  ``fetchDecisionsGenesis`` on the input order: ``{"decision": {"peer",
-  "request"} | null, "declines": [{"peer", "decline"}]}``.
-
-Declines and requests are in the Praos exporter's form; a
-``FetchDeclineConcurrencyLimit``'s mode is ``"GenesisFetchMode"`` or the
-Praos mode's name.
+The case form is the M7.7.10 fetch-decision case
+(:class:`test_fetch_decision_vectors.Case`) without ``mode`` (the Genesis
+decision has none; the Praos mode the base class reads is not used) and with
+``comparison`` always ``"praos"``, plus ``policy.grace_period`` (ps, the
+policy's ``bulkSyncGracePeriod``), ``now`` (ps), ``starvation``
+(``"ongoing"`` or ``{"ended_at": ps}``) and ``peers_order``. The answer
+writes a ``FetchDeclineConcurrencyLimit``'s mode as ``"GenesisFetchMode"``
+or the Praos mode's name, a ``PeersOrder`` as ``{current, all, start}`` with
+``start`` in picoseconds, and each trace event as Haskell's ``show``
+(``deriving Show`` of ``TraceDecisionEvent``, Decision/Trace.hs:7-9).
 """
 
 from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -58,22 +51,15 @@ from vibe.cardano.network.blockfetch_decision import (  # noqa: E402
     FetchDeclineConcurrencyLimit,
 )
 from vibe.cardano.network.blockfetch_decision_genesis import (  # noqa: E402
-    fetch_decisions_genesis,
     fetch_decisions_genesis_m,
 )
 from vibe.cardano.network.blockfetch_state import PeersOrder, PeerStarvedUs  # noqa: E402
 from vibe.cardano.network.peer_gsv import PICO  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[3]
-VECTORS = REPO / "tests/conformance/vectors/genesis/fetch-decision-genesis"
-META = VECTORS / "decisions.meta.json"
+VECTORS = REPO / "tests/conformance/vectors/genesis/fetch-genesis.jsonl"
 
-pytestmark = pytest.mark.conformance
-
-PENDING = (
-    "M7.0.16 (VNODE-801) T8: fetch-decision-traces extended with fetchDecisionsGenesisM "
-    "(grace, starvation, current peer, PeersOrder) is not frozen yet"
-)
+pytestmark = pytest.mark.conformance  # frozen Haskell evidence: never skips
 
 
 def decline_j(d: FetchDecline) -> dict[str, Any]:
@@ -90,57 +76,63 @@ def order_j(o: PeersOrder) -> dict[str, Any]:
     return {"current": o.current, "all": list(o.all), "start": o.start}
 
 
+def _show_int(n: int) -> str:
+    """``showsPrec 11`` of an ``Int`` argument: negatives in parentheses."""
+    return f"({n})" if n < 0 else str(n)
+
+
+def event_j(e: Any) -> str:
+    """Haskell's ``show`` of the one event ``fetchDecisionsGenesisM`` traces."""
+    assert isinstance(e, PeerStarvedUs), f"unexpected trace event {e!r}"
+    return f"PeerStarvedUs {_show_int(e.peer)}"
+
+
 def run_case(raw: dict[str, Any]) -> dict[str, Any]:
-    """Every answer the exporter gives, from the Python port."""
-    c = fdv.Case(raw)
+    """Every answer the exporter's ``runCase`` gives, from the Python port."""
+    assert raw["comparison"] == "praos" and "mode" not in raw
+    c = fdv.Case({**raw, "mode": "bulk"})  # the base class's Praos mode is not read below
+    policy = replace(c.policy, bulk_sync_grace_period=raw["policy"]["grace_period"])
     po = raw["peers_order"]
     order0 = PeersOrder(current=po["current"], all=tuple(po["all"]), start=po["start"])
     s = raw["starvation"]
     starvation = (
-        ChainSelStarvationOngoing() if s is None else ChainSelStarvationEndedAt(Fraction(s, PICO))
+        ChainSelStarvationOngoing()
+        if s == "ongoing"
+        else ChainSelStarvationEndedAt(Fraction(s["ended_at"], PICO))
     )
     trace: list[Any] = []
     demoted: list[Any] = []
     written: list[PeersOrder] = []
-    candidates = list(zip(c.chains, c.peers, strict=True))
-    fetched = c.fetched.__contains__
     final = fetch_decisions_genesis_m(
         trace.append,
-        c.policy,
+        policy,
         c.cmp,
         c.current,
-        fetched,
+        c.fetched.__contains__,
         c.fetched_max,
         starvation,  # type: ignore[arg-type]
         (order0, written.append, demoted.append),
-        candidates,
+        list(zip(c.chains, c.peers, strict=True)),
         clock=lambda: raw["now"],
     )
-    pure, declines = fetch_decisions_genesis(
-        c.policy, c.cmp, c.current, fetched, c.fetched_max, candidates
-    )
     return {
+        "id": raw["id"],
         "decisions": [{"peer": i.peer, "decision": decision_j(d)} for d, i in final],
-        "trace": [e.peer for e in trace if isinstance(e, PeerStarvedUs)],
-        "demoted": demoted,
-        "written": [order_j(o) for o in written],
-        "genesis": {
-            "decision": None
-            if pure is None
-            else {"peer": pure[1].peer, "request": fdv.request_j(pure[0])},
-            "declines": [{"peer": i.peer, "decline": decline_j(d)} for d, i in declines],
-        },
+        "peers_order_written": [order_j(o) for o in written],
+        "demoted_dynamos": demoted,
+        "trace": [event_j(e) for e in trace],
     }
 
 
-@pytest.mark.pending_evidence(path=str(META.relative_to(REPO)), reason=PENDING)
+def test_show_int_matches_haskell() -> None:
+    """The negative-argument form ``event_j`` writes is ``showsPrec 11``'s."""
+    assert event_j(PeerStarvedUs(-5)) == "PeerStarvedUs (-5)"
+    assert event_j(PeerStarvedUs(389)) == "PeerStarvedUs 389"
+
+
 def test_genesis_fetch_decisions_replay_haskell() -> None:
-    """Every case's decisions, trace, demotions, order writes and pure decision equal Haskell's."""
-    meta = json.loads(META.read_text())
-    cases = 0
-    for batch in meta["batches"]:
-        for line in (VECTORS / batch).read_text().splitlines():
-            record = json.loads(line)
-            assert run_case(record["case"]) == record["result"], f"case {record['case']['id']}"
-            cases += 1
-    assert cases == meta["coverage"]["cases"]
+    """Every case's decisions, order writes, demotions and trace equal Haskell's."""
+    rows = [json.loads(line) for line in VECTORS.read_text().splitlines() if line]
+    assert len(rows) == 200
+    for record in rows:
+        assert run_case(record["case"]) == record["haskell"], f"case {record['case']['id']}"
