@@ -34,4 +34,4 @@ Each fix has a test that fails on the code before it and passes after: `test_thr
 
 ## What is left
 
-The rest of the survey's sites belong to the lanes: the storage locks (S6), the codec registration locks, `ControlMessageVar` and the app outcome recording (S7), the logging handler locks and the run-shell waits (S2), and `legacy_cbor`'s stack-size lock (S8). asyncio's own internals are out of scope (D5). The Genesis leaky bucket must throw through a core-A `ThreadId` once it is wired (D6).
+The rest of the survey's sites belong to the lanes, built in the same module and each with its own entry: the storage locks ([S6](2026-12-30-m7-7-12f-throw-safe-locks-storage.md)), the codec registration locks, `ControlMessageVar` and the app outcome recording ([S7](2026-12-30-m7-7-12f-throw-safe-locks-network.md)), and the logging handler locks, the run-shell waits and `legacy_cbor`'s stack-size lock ([S2 and S8](2026-12-30-m7-7-12f-throw-safe-locks-runtime.md)). asyncio's own internals are out of scope (D5). The Genesis leaky bucket must throw through a core-A `ThreadId` once it is wired (D6).
