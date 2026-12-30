@@ -1,0 +1,51 @@
+{
+ "case": "rs_prev_hash",
+ "end": "2026-12-29T20:02:49.011Z",
+ "expect": {
+  "needles": [
+   "UnexpectedPrevHash"
+  ],
+  "phases": 1,
+  "served_tip": "7c83bad6cccc2d43347f1e3b7416453262fc50e20ac515db3e58ff5383014648",
+  "stage": "header",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_block_no": 4,
+  "verdict": "reject"
+ },
+ "findings": [
+  "CPH-2",
+  "CPH-15",
+  "BHFC-M3",
+  "VNODE-645"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderValidation.hs:368-387 validateEnvelope",
+ "module": "M7.3.8",
+ "observed": {
+  "connections": 1,
+  "headers_sent": 6,
+  "invalid_block_fetched": true,
+  "invalid_header_sent": true,
+  "needles": {
+   "UnexpectedBlockNo": 1
+  },
+  "phase": 0,
+  "tip": {
+   "block": 4,
+   "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+   "slot": 65
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "exited": false,
+  "reason": "InvalidBlock: ExtValidationErrorHeader('ExtValidationErrorHeader HeaderEnvelopeFailure(error=UnexpectedBlockNo(expected=4, actual=5))')",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_name": "pool[4] #4",
+  "verdict": "rejected"
+ },
+ "reason": "no UnexpectedPrevHash in the victim's log",
+ "start": "2026-12-29T20:02:30.911Z",
+ "verdict": "fail",
+ "victim": "vibe",
+ "what": "previous hash: the grandparent's (genesis for the second block)"
+}

@@ -18,9 +18,6 @@ tests/property/test_cbor_roundtrip.py
 tests/property/test_codec_splits.py
 tests/property/test_protocol_props.py
 tests/property/test_segment_props.py
-tests/sync/__init__.py
-tests/sync/test_cbor2pure_race.py
-tests/test_mithril_nonce.py
 tests/unit/__init__.py
 tests/unit/test_bearer.py
 tests/unit/test_block_body.py

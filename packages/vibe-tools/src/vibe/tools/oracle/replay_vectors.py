@@ -24,15 +24,21 @@ blocks, the chunks or the snapshots):
   the end state's ``tables`` file is compared byte for byte by the control and
   by the vibe test instead); and ``epoch``. The ``digests`` op encodes the
   whole UTxO, which for a preview-sized table (2.8 million entries) takes the
-  oracle about 20 s and 6 GB, so a preview freeze digests a sample
-  (``apply_block``'s ``ext_digest``, from the e7 image, hashes the
-  ``ExtLedgerState`` alone, for every block; m7.0.11c, not used here yet);
+  oracle about 20 s and 6 GB, so a preview freeze digests a sample;
+* ``ext_ledger_state_sha256`` alone on every other block with ``--ext-digest``
+  (M7.0.11c, the e7 image): ``apply_block``'s ``ext_digest`` hashes the new
+  ``ExtLedgerState``'s ``state`` file encoding without encoding the UTxO, so
+  a preview freeze has Haskell's ``ExtLedgerState`` after every block. On the
+  digested blocks both are asked and must be equal (``ext_digest`` against
+  ``digests``: Haskell against Haskell), else the freeze stops;
 * ``nes_sha256`` (with ``--nes-every N``: every N-th block, the last, the end
   state and the control): SHA-256 of the oracle's ``digests`` ``nes_cbor``, the
   whole ``NewEpochState`` with its UTxO. Off by default: ``ext_ledger_state``
   and ``utxo`` already cover the whole state, and a preview-sized ``nes_cbor``
   is a line of over a gigabyte of hex on the oracle's pipe (read buffered since
-  m7.0.11c; no preview freeze has used it yet).
+  m7.0.11c). The preview freeze uses ``--nes-every 25`` (M7.0.11c: 49 NES
+  digests and the control's two, about 110 minutes in all with the pinned
+  amd64 e7 image and ``--rts "-c -M5g"``).
 
 and ``OUT/replay.meta.json``: the oracle image ID, the start and end slots,
 SHA-256 of the start snapshot's files, of every chunk and secondary index file
@@ -59,7 +65,7 @@ Usage::
 
     python -m vibe.tools.oracle.replay_vectors --snapshot DIR --immutable DIR \\
         --config FILE --end-slot N [--end-snapshot DIR] [--digest-every N] \\
-        [--digest-at SLOT] [--nes-every N] [--rts "-c -M5g"] --out DIR
+        [--digest-at SLOT] [--ext-digest] [--nes-every N] [--rts "-c -M5g"] --out DIR
     python -m vibe.tools.oracle.replay_vectors ... --check   # recompute, compare
 """
 
@@ -249,10 +255,17 @@ def compute(
     digest_every: int = 1,
     digest_at: Sequence[int] = (),
     nes_every: int = 0,
+    ext_digest: bool = False,
     progress: bool = False,
     rts: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any], str | None]:
-    """Every block's Haskell verdict and scheduled digests, the end state and the control."""
+    """Every block's Haskell verdict and scheduled digests, the end state and the control.
+
+    With ``ext_digest`` every block also gets ``apply_block``'s ``ext_digest``
+    (the e7 image): the ``ExtLedgerState`` digest alone on the blocks off the
+    schedule, and on the scheduled ones a control that it equals the
+    ``digests`` field of the same name (a :class:`RuntimeError` if not).
+    """
     blocks = inputs.blocks()
     if not blocks or blocks[-1].slot < inputs.end_slot:
         raise ValueError(f"the ImmutableDB has no block at or after slot {inputs.end_slot}")
@@ -269,7 +282,9 @@ def compute(
             raise RuntimeError(f"the start snapshot's tip is slot {start['tip_slot']}")
         for i, b in enumerate(blocks, 1):
             digested = i in schedule
-            a = oracle.apply_block_detailed(sid, b.raw, "validate", digests=digested)
+            a = oracle.apply_block_detailed(
+                sid, b.raw, "validate", digests=digested, ext_digest=ext_digest
+            )
             if not a["accepted"]:
                 raise RuntimeError(
                     f"Haskell rejects the chain's own block at slot {b.slot}: {a.get('err_text')}"
@@ -279,6 +294,11 @@ def compute(
             row = _row(a, b)
             if digested:
                 _digest_row(row, a["digests"])
+            if ext_digest:
+                ext = a["ext_ledger_state_sha256"]
+                if digested and ext != row["ext_ledger_state_sha256"]:
+                    raise RuntimeError(f"ext_digest and digests differ at slot {b.slot}")
+                row["ext_ledger_state_sha256"] = ext
             if nes_every and (i == len(blocks) or i % nes_every == 0):
                 row["nes_sha256"] = _nes_sha(oracle.digests_detailed(sid, nes=True))
             rows.append(row)
@@ -315,6 +335,8 @@ def compute(
         "start_snapshot": inputs.snapshot.name,
         "blocks": len(rows),
         "digested": sum(1 for r in rows if "ext_ledger_state_sha256" in r),
+        "utxo_digested": sum(1 for r in rows if "utxo_sha256" in r),
+        "ext_digest": ext_digest,
         "digest_every": digest_every,
         "digest_at": sorted(digest_at),
         "txs": sum(r["txs"] for r in rows),
@@ -414,6 +436,11 @@ def main(argv: list[str] | None = None) -> int:
         "--digest-at", type=int, action="append", default=[], help="also the first block at SLOT"
     )
     p.add_argument("--nes-every", type=int, default=0, help="NES digest every N blocks")
+    p.add_argument(
+        "--ext-digest",
+        action="store_true",
+        help="the ExtLedgerState digest after every block (apply_block's ext_digest, e7)",
+    )
     p.add_argument("--out", type=Path, required=True, help="vectors directory")
     p.add_argument("--check", action="store_true", help="recompute and compare with OUT")
     p.add_argument("--progress", action="store_true", help="report every 100 blocks")
@@ -439,6 +466,7 @@ def main(argv: list[str] | None = None) -> int:
         digest_every=args.digest_every,
         digest_at=args.digest_at,
         nes_every=args.nes_every,
+        ext_digest=args.ext_digest,
         progress=args.progress,
         rts=args.rts,
     )

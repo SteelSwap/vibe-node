@@ -34,7 +34,9 @@ checking.
 Filled in by plan module 3.11, in two parts: 3.11a (this code: the forecast
 type and its bounds, ``protocolLedgerView`` and the ledger view at the tip)
 and 3.11b (the ledger view of a later slot, through the ledger's TICKF
-``futureForecast``, m7.4.24, and the pool distribution it computes, m7.4.13).
+``futureForecast``, m7.4.24, and the pool distribution it installs, m7.4.13).
+Every row of Haskell's frozen ``ledger_view_forecast`` and ``protocol_ledger_view``
+answers is checked in ``tests/conformance/consensus/test_ledger_view_forecast_vectors.py``.
 """
 
 from __future__ import annotations
@@ -230,9 +232,11 @@ def ledger_view_forecast_at(
     tested in this order, so ``for`` below ``at`` takes the future branch, as
     in Haskell (the caller's precondition is ``NotOrigin for >= at``).
 
-    The future branch runs the ledger's TICKF (``future_forecast``), which is
-    m7.4.24's; until it lands it raises that module's ``NotImplementedError``
-    (plan module 3.11b).
+    The future branch runs the ledger's TICKF (``future_forecast``, m7.4.24),
+    which reads ``cfg``'s ``Globals.epoch_info``: ``cfg`` must be the era config
+    completed with the HFC summary's ``EpochInfo`` (``completeLedgerConfig'``, as
+    the hard-fork ``ledgerViewForecastAt`` does, HardFork/Combinator/Ledger.hs:475-520).
+    The partial config's ``dummyEpochInfo`` raises ``RuntimeError`` there.
 
     Haskell: ``ledgerViewForecastAt`` of ``class LedgerSupportsProtocol`` (LSP:69-73);
     the Praos instance (SSP:100-127).

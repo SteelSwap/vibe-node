@@ -94,8 +94,9 @@ def cardano_ledger_config(params: CardanoProtocolParams) -> HardForkLedgerConfig
     Dijkstra's partial config reads the Conway link's Shelley genesis and has
     no translation context; nothing reads it (Dijkstra is ``UnsupportedEra``).
 
-    Haskell: ``shape`` and ``ledgerConfig`` of ``protocolInfoCardano``
-    (Node.hs:577-583, :654-822, :1077-1106).
+    Haskell: ``shape`` and ``ledgerConfig`` of ``protocolInfoCardano`` (Node.hs:654-822,
+    :1077-1106), over the ``transitionConfigShelley`` to ``transitionConfigDijkstra`` chain
+    (Node.hs:577-583).
     """
     from vibe.cardano.consensus.byron.ledger import ByronPartialLedgerConfig, byron_era_params
     from vibe.cardano.consensus.hardfork.history.epoch_info import dummy_epoch_info
@@ -148,8 +149,11 @@ def cardano_ledger_config(params: CardanoProtocolParams) -> HardForkLedgerConfig
 
 
 def _security_param(params: CardanoProtocolParams) -> int:
-    """``k = assert (kByron == kShelley) kByron`` (Node.hs:790-791; the assertion is
-    compiled out of release builds, so Byron's ``k`` is used).
+    """``k = assert (kByron == kShelley) kByron``; the assertion is compiled out of release
+    builds, so Byron's ``k`` is used.
+
+    Haskell: the ``where`` clause of ``protocolInfoCardano`` (Node.hs:517-791, its lines
+    790-791).
     """
     return params.byron_protocol_params.byron_genesis.k
 
@@ -252,11 +256,11 @@ def cardano_block_config(params: CardanoProtocolParams) -> tuple[Any, ...]:
 def cardano_top_level_config(params: CardanoProtocolParams) -> TopLevelConfig:
     """``cfg`` of ``protocolInfoCardano``: consensus, ledger, block config, checkpoints.
 
-    The codec and storage configs are not built: vibe's block decoding (3.8c)
-    and storage take their parameters directly, so those fields are ``None``.
-    The block config (:func:`cardano_block_config`) is what the system start
-    and network magic are read from, for LocalStateQuery and for the node's
-    blockchain time.
+    The codec and storage configs of ``cfg`` (Node.hs:824-877) are not built:
+    vibe's block decoding (3.8c) and storage take their parameters directly,
+    so those fields are ``None``. The block config (:func:`cardano_block_config`)
+    is what the system start and network magic are read from, for
+    LocalStateQuery and for the node's blockchain time.
 
     Haskell: ``cfg`` (Cardano/Node.hs:824-875).
     """
@@ -283,10 +287,11 @@ def init_byron_ext_ledger_state(byron_params: Any) -> ExtLedgerState[Any]:
     hash, the UTxO ``genesisUtxo``, an update state with no proposal); the
     header state ``genesisHeaderState
     S.empty`` (an empty PBFT window); ``initPerasState`` at ``Origin`` is the
-    ``NoPerasEnabled`` resolver (Peras/Context.hs:694-697), which is
+    ``NoPerasEnabled`` resolver (``initPerasEpochContextResolver``,
+    Peras/Context.hs:686-697), which is
     :data:`DEFAULT_PERAS_STATE`.
 
-    Haskell: ``protocolInfoByron`` (byron/Ouroboros/Consensus/Byron/Node.hs:236-250),
+    Haskell: ``protocolInfoByron`` (byron/Ouroboros/Consensus/Byron/Node.hs:216-252),
     ``initByronLedgerState`` (byron/Ouroboros/Consensus/Byron/Ledger/Ledger.hs:131-153),
     ``initialChainValidationState`` (cardano-ledger Byron
     ``Cardano.Chain.Block.Validation``), ``genesisUtxo``
@@ -359,7 +364,7 @@ _SHELLEY_BASED_TRIGGER_NAMES = ("shelley", "allegra", "mary", "alonzo", "babbage
 
 
 def _per_era_trigger(params: CardanoProtocolParams, era: int) -> TriggerHardFork:
-    """``perEraTriggers``: the trigger *into* Shelley-based era ``era`` (Node.hs:908-917)."""
+    """``perEraTriggers``: the trigger *into* Shelley-based era ``era`` (Node.hs:918-927)."""
     name = _SHELLEY_BASED_TRIGGER_NAMES[era - 1]
     return to_trigger_hard_fork(
         ERA_PROT_VER_LOW[name], getattr(params.cardano_hard_fork_triggers, name)
@@ -508,10 +513,11 @@ def protocol_info_cardano(has_fs: HasFS, params: CardanoProtocolParams) -> Proto
     ``has_fs`` is Haskell's ``SomeHasFS m`` argument, the Shelley genesis
     file's directory (``shelleyGenesisFS``, cardano-node
     Protocol/Cardano.hs:156): the ledger's ``injectIntoTestState`` streams
-    initial funds and staking from files the genesis refers to
-    (Node.hs:930-945; cardano-ledger ``Shelley/Transition.hs:133``).
+    initial funds and staking from files the genesis refers to (``shelleyInjection``,
+    Node.hs:929-947; cardano-ledger ``Shelley/Transition.hs:133``).
 
-    Mainnet allows one set of Shelley credentials (Node.hs:517-520).
+    Mainnet allows one set of Shelley credentials (the first guard of
+    ``protocolInfoCardano``, Node.hs:517-520).
     ``validateGenesis`` is an ``assertWithMsg``, compiled out of release builds
     (Util/Assert.hs:9-13), so it is not run.
 

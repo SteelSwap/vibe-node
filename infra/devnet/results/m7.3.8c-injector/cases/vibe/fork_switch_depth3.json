@@ -1,0 +1,44 @@
+{
+ "case": "fork_switch_depth3",
+ "end": "2026-12-29T20:06:36.655Z",
+ "expect": {
+  "needles": [],
+  "phases": 2,
+  "served_tip": "4f2f0dcd10fce710c4ff8c9e8c8f103a1c71f628267277e7b82e5e4a6b0e4832",
+  "stage": "",
+  "tip": "4f2f0dcd10fce710c4ff8c9e8c8f103a1c71f628267277e7b82e5e4a6b0e4832",
+  "tip_block_no": 6,
+  "verdict": "accept"
+ },
+ "findings": [
+  "VNODE-645"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs:618-632 chainSelectionForBlock (a longer chain is preferred)",
+ "module": "M7.3.8c",
+ "observed": {
+  "connections": 1,
+  "headers_sent": 10,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "needles": {},
+  "phase": 1,
+  "tip": {
+   "block": 6,
+   "hash": "4f2f0dcd10fce710c4ff8c9e8c8f103a1c71f628267277e7b82e5e4a6b0e4832",
+   "slot": 95
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "exited": false,
+  "reason": "the served chain's tip, no rejection logged",
+  "tip": "4f2f0dcd10fce710c4ff8c9e8c8f103a1c71f628267277e7b82e5e4a6b0e4832",
+  "tip_name": "pool[9] #6",
+  "verdict": "adopted"
+ },
+ "reason": "ended on the expected tip 4f2f0dcd10fce710 with no rejection logged",
+ "start": "2026-12-29T20:06:23.443Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "blocks 0-5 adopted, then a fork after block 2 one block longer (3'-6'): the victim rolls back 3 blocks and switches"
+}

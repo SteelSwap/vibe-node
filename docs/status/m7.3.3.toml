@@ -19,3 +19,7 @@ url = "https://github.com/SteelSwap/vibe-node/pull/216"
 [[evidence]]
 label = "Devnet R1, run 20261223t184408-5c6d (2026-12-23, conway, f 0.5, tip block 1027, 28 query samples): test_praos_state_live.py passed; PraosState byte-identical to haskell-node-1's query protocol-state at every sampled tip on the final chain (the last at epoch 3 or later), and the Babbage 3k/f replay disagrees"
 url = "https://github.com/SteelSwap/vibe-node/pull/239"
+
+[[evidence]]
+label = "M7.3.3a (EVID-4): the two 10.x preview PraosStates re-cut with the pinned db-analyser 11.2.4 (first seven fields unchanged) and every preview vector's record tied to the pinned toolbox"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/fixtures/praos/preview/meta.json"

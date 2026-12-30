@@ -1,0 +1,42 @@
+{
+ "case": "ocert_counter_minus1",
+ "end": "2026-12-29T06:16:45.360Z",
+ "expect": {
+  "needles": [
+   "CounterTooSmallOCERT"
+  ],
+  "stage": "header",
+  "tip": "4fc02e2acca9f7fbeb124de64dfb6c0b1a463528c8e5a5824262218e77dd246d",
+  "tip_block_no": 4,
+  "verdict": "reject"
+ },
+ "findings": [
+  "VNODE-683"
+ ],
+ "haskell": "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:626-674 doValidateKESSignature",
+ "module": "M7.3.9",
+ "observed": {
+  "connections": 1,
+  "headers_sent": 6,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": true,
+  "needles": {
+   "CounterTooSmallOCERT": 3
+  },
+  "tip": {
+   "block": 4,
+   "epoch": 0,
+   "era": "Conway",
+   "hash": "4fc02e2acca9f7fbeb124de64dfb6c0b1a463528c8e5a5824262218e77dd246d",
+   "slot": 65,
+   "slotInEpoch": 65,
+   "slotsToEpochEnd": 435,
+   "syncProgress": "1.42"
+  },
+  "victim_exit": null
+ },
+ "reason": "rejected with CounterTooSmallOCERT; tip stays at 4fc02e2acca9f7fb",
+ "start": "2026-12-29T06:16:38.955Z",
+ "verdict": "pass",
+ "what": "block 4 with opcert counter + 1 (accepted), then block 5 by the same pool with the old counter"
+}

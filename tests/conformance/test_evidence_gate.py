@@ -565,9 +565,6 @@ UNPLACED: dict[str, str] = {
         "volatile/ files cardano-node left behind (an absent directory means the node removed "
         "it); not committed evidence, and the frozen answers it writes are read directly"
     ),
-    "tests/test_mithril_nonce.py::MITHRIL_DB / 'immutable'": (
-        "a Mithril-restored preview database outside the repository (MITHRIL_SNAPSHOT_PATH)"
-    ),
     "tests/benchmark/test_bench_sqlite_utxo_backend.py::d / f'{FILE_NAME}-wal'": (
         "the SQLite WAL file of a benchmark's temporary database"
     ),

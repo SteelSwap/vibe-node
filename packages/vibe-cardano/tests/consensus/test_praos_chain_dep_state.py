@@ -215,39 +215,12 @@ def _headers(name: str) -> list[tuple[int, P.HeaderView]]:
     return out
 
 
-# cardano-node 10.x wrote a 7-field PraosState (no praosStatePreviousEpochNonce;
-# ouroboros-consensus commit 5598d9fbbb, "Store previous epoch nonce in
-# PraosState", changed `enforceSize "PraosState" 7` to 8 with the version kept
-# at 0). The two 10.x preview states are read by inserting the field (its value
-# is never read before the first epoch boundary overwrites it) and compared
-# with it removed again: the other seven fields are compared byte for byte.
-def _legacy7_to_8(data: bytes) -> bytes:
-    r = CborReader(data)
-    assert data[:3] == bytes([0x82, 0x00, 0x87])
-    r.decode_list_len(), r.decode_word(), r.decode_list_len()
-    for _ in range(5):  # slot, counters, evolving, candidate, epoch
-        r.skip_term()
-    at = r.offset()
-    return bytes([0x82, 0x00, 0x88]) + data[3:at] + NEUTRAL_NONCE.to_cbor() + data[at:]
-
-
-def _drop_previous_epoch_nonce(data: bytes) -> bytes:
-    r = CborReader(data)
-    assert data[:3] == bytes([0x82, 0x00, 0x88])
-    r.decode_list_len(), r.decode_word(), r.decode_list_len()
-    for _ in range(5):
-        r.skip_term()
-    at = r.offset()
-    r.skip_term()
-    return bytes([0x82, 0x00, 0x87]) + data[3:at] + data[r.offset() :]
-
-
+# Every preview state is db-analyser 11.2.4's 8-field PraosState (M7.3.3a re-cut
+# the two that a 10.x node had written with 7 fields), so start and end states
+# are compared whole, praosStatePreviousEpochNonce included.
 def _start(name: str) -> P.PraosState:
     data = _fixture(name)
-    if data[2] == 0x87:
-        state = P.decode_praos_state(_legacy7_to_8(data))
-        assert _drop_previous_epoch_nonce(P.encode_praos_state(state)) == data
-        return state
+    assert data[:3] == bytes([0x82, 0x00, 0x88]), name  # encodeVersion 0, 8 fields
     state = P.decode_praos_state(data)
     assert P.encode_praos_state(state) == data
     return state
@@ -255,8 +228,8 @@ def _start(name: str) -> P.PraosState:
 
 def _expected(name: str, got: P.PraosState) -> tuple[bytes, bytes]:
     data = _fixture(name)
-    enc = P.encode_praos_state(got)
-    return (_drop_previous_epoch_nonce(enc) if data[2] == 0x87 else enc), data
+    assert data[:3] == bytes([0x82, 0x00, 0x88]), name
+    return P.encode_praos_state(got), data
 
 
 def _replay(cfg: P.PraosConfig, state: P.PraosState, headers, lo: int, hi: int) -> P.PraosState:

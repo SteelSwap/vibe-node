@@ -20,10 +20,10 @@ The UTXO sub-rule is :class:`vibe.cardano.ledger.eras.conway.rules.utxo.UTXO`
 (``conwayUtxoTransition``, which calls UTXOS), found by :func:`utxo_rule`. The tests run
 UTXOW with it, on the real ``UtxoEnv`` and ``AlonzoStAnnTx`` (M7.4.21).
 
-Not here yet (docs/development/subsystems/ledger.md, "Conway UTXOW"): the CBOR of
-``MissingRedeemers`` for a certifying purpose, which needs the ``ConwayTxCert`` encoder
-(m7.1.9). Nothing on the live path calls this module before checkpoint C2; the live
-mempool fails closed until M7.8.9.
+The CBOR of ``MissingRedeemers`` for a certifying purpose writes the certificate with
+m7.1.9's ``governance._wire.encode_conway_tx_cert`` (``EncCBOR (ConwayTxCert era)``).
+Nothing on the live path calls this module before checkpoint C2; the live mempool fails
+closed until M7.8.9.
 """
 
 from __future__ import annotations
@@ -129,6 +129,7 @@ def _enc_purpose_item(e: Encoder, tag: int, item: Any) -> None:
         enc_account_address,
         enc_proposal_procedure,
         enc_voter,
+        encode_conway_tx_cert,
     )
     from vibe.cardano.ledger.eras.conway.scripts import ConwayPurposeTag
 
@@ -139,9 +140,7 @@ def _enc_purpose_item(e: Encoder, tag: int, item: Any) -> None:
     elif tag == ConwayPurposeTag.MINTING:
         _enc_bytes(e, item)
     elif tag == ConwayPurposeTag.CERTIFYING:
-        raise NotImplementedError(
-            "MissingRedeemers CBOR of a certifying purpose waits on the ConwayTxCert encoder (m7.1.9)"
-        )
+        encode_conway_tx_cert(e, item)
     elif tag == ConwayPurposeTag.WITHDRAWING:
         e.encode_pre_encoded(enc_account_address(item))
     elif tag == ConwayPurposeTag.VOTING:

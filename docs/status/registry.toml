@@ -79,6 +79,30 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.10d"
+slug = "evid4-refreeze"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.0.10e"
+slug = "evid4-refreeze"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.0.10f"
+slug = "evid4-refreeze"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.9"
 slug = "tx-differential"
 session = "S0a"
@@ -191,6 +215,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.7d"
+slug = "evid4-refreeze"
+session = "S0b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.12"
 slug = "devnet-scenarios"
 session = "S0b"
@@ -260,6 +292,14 @@ slug = "dsign-libsodium"
 session = "S1"
 kind = "repair"
 findings = ["CRYPTO-3"]
+labels = []
+
+[[module]]
+id = "m7.1.2b"
+slug = "evid4-refreeze"
+session = "S1"
+kind = "repair"
+findings = []
 labels = []
 
 [[module]]
@@ -534,6 +574,14 @@ findings = ["CDB-15", "CPH-11", "CPH-8", "CPH-22", "RUN-5"]
 labels = []
 
 [[module]]
+id = "m7.3.3a"
+slug = "evid4-refreeze"
+session = "S3a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.3.5"
 slug = "praos-chain-order"
 session = "S3a"
@@ -619,6 +667,14 @@ slug = "protocol-config-genesis"
 session = "S3b"
 kind = "repair"
 findings = ["BHFC-6", "BHFC-15"]
+labels = []
+
+[[module]]
+id = "m7.3.7c"
+slug = "evid4-refreeze"
+session = "S3b"
+kind = "repair"
+findings = []
 labels = []
 
 [[module]]

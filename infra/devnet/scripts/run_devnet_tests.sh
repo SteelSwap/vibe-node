@@ -19,7 +19,11 @@
 # scripts/run_f_one.sh. test_power_loss.py (m7.0.14) runs on the operator's
 # machine and starts its own devnet-run runs (killcycle.sh MODE=power-loss),
 # so it is left out too: inside the compose network it would only skip, and
-# --require-oracles fails a skip.
+# --require-oracles fails a skip. test_chain_order_devnet.py (M7.3.5) reads the
+# frozen M7.3.8c injector run under infra/devnet/results/, which the
+# devnet-tests image does not hold (it copies tests/, not infra/), and drives
+# nothing on this devnet, so it is left out as well; it runs with the default
+# test paths everywhere else.
 set -euo pipefail
 : "${PROJECT:?run through infra/devnet/devnet-run}"
 export DEVNET_INIT_ARGS="${DEVNET_INIT_ARGS:---active-slots-coeff 0.2}"
@@ -54,5 +58,6 @@ echo "tip block $block; $samples query samples in the dump volume"
 
 "${C[@]}" --profile tests run --rm devnet-tests tests/integration/devnet \
     --ignore=tests/integration/devnet/test_leader_f_one_live.py \
-    --ignore=tests/integration/devnet/test_power_loss.py -p no:cacheprovider -ra --require-oracles "$@" \
+    --ignore=tests/integration/devnet/test_power_loss.py \
+    --ignore=tests/integration/devnet/test_chain_order_devnet.py -p no:cacheprovider -ra --require-oracles "$@" \
     | tee "$DEVNET_LOG_DIR/$PROJECT.pytest.txt"

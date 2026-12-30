@@ -1,0 +1,2375 @@
+{
+ "benchmark": "M7.4.4c decisive quiet re-run, series maint (benchmarks/state_store/linux/quiet_rerun.py)",
+ "machine": {
+  "python": "3.14.11",
+  "implementation": "CPython",
+  "sqlite": "3.46.1"
+ },
+ "measured_in": "Linux container, 6 GB cgroup limit (no swap), Docker volume; a fresh container and a fresh store copy per run",
+ "code": "952571da (head of #208), probes of 082dd749; shipped by 060ed4bb26c00bb72ba2e5932ace1569ac76b195",
+ "trees": [
+  "head"
+ ],
+ "store": "commit_gate.py gen: the stake-snapshot benchmark's components plus 44,000,000 synthetic UTxO rows (quiet_rerun.py gen)",
+ "quiet_rule": "before each run: no 'pytest -n' process and a 1-minute host load average <= 4.0 (waits recorded in 'waits')",
+ "waits": [
+  {
+   "before": "vibe-quiet-maint-2600000-warm-x-r2",
+   "seconds": 30,
+   "reasons": [
+    "load 4.3 > 4.0",
+    "load 5.2 > 4.0"
+   ],
+   "at": "2026-12-29T08:24:30Z"
+  },
+  {
+   "before": "vibe-quiet-maint-5200000-warm-x-r0",
+   "seconds": 30,
+   "reasons": [
+    "load 4.3 > 4.0",
+    "load 5.3 > 4.0"
+   ],
+   "at": "2026-12-29T08:31:47Z"
+  },
+  {
+   "before": "vibe-quiet-maint-5200000-cold-x-r2",
+   "seconds": 30,
+   "reasons": [
+    "load 4.1 > 4.0",
+    "load 5.6 > 4.0"
+   ],
+   "at": "2026-12-29T08:42:12Z"
+  }
+ ],
+ "units": "seconds; MiB (absolute readings); load averages: host = the machine running Docker, loadavg_1m* inside the container = the container's",
+ "rows": [
+  {
+   "accounts_requested": 2600000,
+   "rep": 0,
+   "case_requested": "cold",
+   "variant": "x",
+   "run": "vibe-quiet-maint-2600000-cold-x-r0",
+   "tree": "after",
+   "host_loadavg_start": [
+    2.65,
+    2.16,
+    2.31
+   ],
+   "host_loadavg_end": [
+    2.39,
+    2.19,
+    2.3
+   ],
+   "wall_s": 101,
+   "case": "cold",
+   "accounts": 2600000,
+   "utxo_rows": 44000000,
+   "baseline": {
+    "memory.current": 117.9,
+    "anon": 95.3,
+    "file": 21.6,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 21.5,
+    "active_file": 0.0,
+    "RssAnon": 95.2,
+    "RssFile": 12.6,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "wal_drop": false,
+   "driver_attached": true,
+   "after_warm": {
+    "memory.current": 117.9,
+    "anon": 95.3,
+    "file": 21.6,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 21.5,
+    "active_file": 0.0,
+    "RssAnon": 95.2,
+    "RssFile": 13.1,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "reps": [
+    {
+     "rep": 0,
+     "loadavg_1m_start": 2.65,
+     "boundary": {
+      "build_and_flush_s": 9.24,
+      "pending": true,
+      "wal_mib": 453.2,
+      "db_mib": 8720.3,
+      "after_release": {
+       "memory.current": 1063.6,
+       "anon": 110.4,
+       "file": 937.6,
+       "wal": 453.2
+      }
+     },
+     "tip_flush_1": {
+      "seconds": 1.398,
+      "db_grew_mib": 0.0,
+      "pending_after": true,
+      "memory.current": 1088.9,
+      "wal": 475.5
+     },
+     "window": [
+      {
+       "seconds": 1.72,
+       "memory.current": 1115.7,
+       "wal": 499.5
+      },
+      {
+       "seconds": 1.846,
+       "memory.current": 1142.6,
+       "wal": 523.6
+      },
+      {
+       "seconds": 1.644,
+       "memory.current": 1168.9,
+       "wal": 547.7
+      },
+      {
+       "seconds": 1.758,
+       "memory.current": 1195.7,
+       "wal": 571.9
+      }
+     ],
+     "maintain": {
+      "seconds": 33.721,
+      "complete": true,
+      "db_grew_mib": 450.6,
+      "peak": {
+       "memory.current": 1662.1,
+       "anon": 110.8,
+       "file_dirty": 66.0,
+       "RssAnon": 110.4,
+       "wal": 571.9
+      },
+      "after": {
+       "memory.current": 136.6,
+       "anon": 110.8,
+       "file": 22.8,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 22.8,
+       "active_file": 0.0,
+       "RssAnon": 110.4,
+       "RssFile": 13.8,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "tip_flush_2": {
+      "seconds": 0.452,
+      "after": {
+       "memory.current": 187.7,
+       "anon": 110.8,
+       "file": 73.1,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 73.0,
+       "active_file": 0.0,
+       "RssAnon": 110.4,
+       "RssFile": 13.8,
+       "VmSwap": 0.0,
+       "wal": 24.1
+      }
+     },
+     "loadavg_1m_end": 2.36
+    },
+    {
+     "rep": 1,
+     "loadavg_1m_start": 2.34,
+     "boundary": {
+      "build_and_flush_s": 9.77,
+      "pending": true,
+      "wal_mib": 453.6,
+      "db_mib": 9170.9,
+      "after_release": {
+       "memory.current": 1064.9,
+       "anon": 111.0,
+       "file": 938.2,
+       "wal": 453.6
+      }
+     },
+     "concurrent": {
+      "maintain_wall_s": 20.569,
+      "tip_flushes": 11,
+      "tip_p50_s": 1.479,
+      "tip_max_s": 3.616,
+      "wal_at_start_mib": 453.6,
+      "wal_peak_growth_mib": 260.1,
+      "peak_memory_current_mib": 1826.7,
+      "errors": [],
+      "after": {
+       "memory.current": 135.8,
+       "anon": 111.5,
+       "file": 23.1,
+       "file_dirty": 0.5,
+       "file_writeback": 0.0,
+       "inactive_file": 23.1,
+       "active_file": 0.0,
+       "RssAnon": 110.9,
+       "RssFile": 13.9,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "loadavg_1m_end": 2.28
+    }
+   ],
+   "end": {
+    "memory.current": 363.6,
+    "anon": 111.5,
+    "file": 243.6,
+    "file_dirty": 0.6,
+    "file_writeback": 0.0,
+    "inactive_file": 243.0,
+    "active_file": 0.0,
+    "RssAnon": 110.9,
+    "RssFile": 13.9,
+    "VmSwap": 0.0,
+    "wal": 17.6
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 2600000,
+   "rep": 0,
+   "case_requested": "warm",
+   "variant": "x",
+   "run": "vibe-quiet-maint-2600000-warm-x-r0",
+   "tree": "after",
+   "host_loadavg_start": [
+    2.95,
+    2.39,
+    2.37
+   ],
+   "host_loadavg_end": [
+    2.33,
+    2.33,
+    2.35
+   ],
+   "wall_s": 101,
+   "case": "warm",
+   "accounts": 2600000,
+   "utxo_rows": 44000000,
+   "baseline": {
+    "memory.current": 115.7,
+    "anon": 95.3,
+    "file": 19.4,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 19.4,
+    "active_file": 0.0,
+    "RssAnon": 94.9,
+    "RssFile": 12.8,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "wal_drop": false,
+   "driver_attached": true,
+   "after_warm": {
+    "memory.current": 660.7,
+    "anon": 109.2,
+    "file": 548.7,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 548.3,
+    "active_file": 0.0,
+    "RssAnon": 109.0,
+    "RssFile": 13.3,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "reps": [
+    {
+     "rep": 0,
+     "loadavg_1m_start": 2.95,
+     "boundary": {
+      "build_and_flush_s": 9.11,
+      "pending": true,
+      "wal_mib": 453.2,
+      "db_mib": 8720.3,
+      "after_release": {
+       "memory.current": 1061.5,
+       "anon": 110.3,
+       "file": 935.4,
+       "wal": 453.2
+      }
+     },
+     "tip_flush_1": {
+      "seconds": 0.251,
+      "db_grew_mib": 0.0,
+      "pending_after": true,
+      "memory.current": 1087.2,
+      "wal": 475.5
+     },
+     "window": [
+      {
+       "seconds": 0.259,
+       "memory.current": 1113.8,
+       "wal": 499.5
+      },
+      {
+       "seconds": 0.258,
+       "memory.current": 1140.2,
+       "wal": 523.6
+      },
+      {
+       "seconds": 0.248,
+       "memory.current": 1167.1,
+       "wal": 547.7
+      },
+      {
+       "seconds": 0.257,
+       "memory.current": 1193.6,
+       "wal": 571.9
+      }
+     ],
+     "maintain": {
+      "seconds": 48.492,
+      "complete": true,
+      "db_grew_mib": 450.6,
+      "peak": {
+       "memory.current": 1658.7,
+       "anon": 110.7,
+       "file_dirty": 69.4,
+       "RssAnon": 110.2,
+       "wal": 571.9
+      },
+      "after": {
+       "memory.current": 133.8,
+       "anon": 110.7,
+       "file": 20.5,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 20.5,
+       "active_file": 0.0,
+       "RssAnon": 110.2,
+       "RssFile": 13.6,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "tip_flush_2": {
+      "seconds": 0.371,
+      "after": {
+       "memory.current": 185.8,
+       "anon": 110.7,
+       "file": 70.9,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 70.8,
+       "active_file": 0.0,
+       "RssAnon": 110.2,
+       "RssFile": 13.7,
+       "VmSwap": 0.0,
+       "wal": 24.1
+      }
+     },
+     "loadavg_1m_end": 2.43
+    },
+    {
+     "rep": 1,
+     "loadavg_1m_start": 2.39,
+     "boundary": {
+      "build_and_flush_s": 10.25,
+      "pending": true,
+      "wal_mib": 453.6,
+      "db_mib": 9170.9,
+      "after_release": {
+       "memory.current": 1063.0,
+       "anon": 110.9,
+       "file": 936.0,
+       "wal": 453.6
+      }
+     },
+     "concurrent": {
+      "maintain_wall_s": 14.602,
+      "tip_flushes": 11,
+      "tip_p50_s": 1.319,
+      "tip_max_s": 3.709,
+      "wal_at_start_mib": 453.6,
+      "wal_peak_growth_mib": 260.1,
+      "peak_memory_current_mib": 1824.4,
+      "errors": [],
+      "after": {
+       "memory.current": 134.1,
+       "anon": 111.6,
+       "file": 20.9,
+       "file_dirty": 0.5,
+       "file_writeback": 0.0,
+       "inactive_file": 20.9,
+       "active_file": 0.0,
+       "RssAnon": 110.8,
+       "RssFile": 13.8,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "loadavg_1m_end": 2.39
+    }
+   ],
+   "end": {
+    "memory.current": 360.8,
+    "anon": 111.6,
+    "file": 241.4,
+    "file_dirty": 0.6,
+    "file_writeback": 0.0,
+    "inactive_file": 241.2,
+    "active_file": 0.0,
+    "RssAnon": 110.8,
+    "RssFile": 13.8,
+    "VmSwap": 0.0,
+    "wal": 17.6
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 2600000,
+   "rep": 1,
+   "case_requested": "cold",
+   "variant": "x",
+   "run": "vibe-quiet-maint-2600000-cold-x-r1",
+   "tree": "after",
+   "host_loadavg_start": [
+    2.91,
+    2.48,
+    2.4
+   ],
+   "host_loadavg_end": [
+    2.9,
+    2.61,
+    2.45
+   ],
+   "wall_s": 86,
+   "case": "cold",
+   "accounts": 2600000,
+   "utxo_rows": 44000000,
+   "baseline": {
+    "memory.current": 118.1,
+    "anon": 95.3,
+    "file": 21.6,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 21.6,
+    "active_file": 0.0,
+    "RssAnon": 94.9,
+    "RssFile": 12.5,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "wal_drop": false,
+   "driver_attached": true,
+   "after_warm": {
+    "memory.current": 118.1,
+    "anon": 95.3,
+    "file": 21.6,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 21.6,
+    "active_file": 0.0,
+    "RssAnon": 94.9,
+    "RssFile": 13.0,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "reps": [
+    {
+     "rep": 0,
+     "loadavg_1m_start": 2.91,
+     "boundary": {
+      "build_and_flush_s": 21.55,
+      "pending": true,
+      "wal_mib": 453.2,
+      "db_mib": 8720.3,
+      "after_release": {
+       "memory.current": 1063.7,
+       "anon": 110.4,
+       "file": 937.6,
+       "wal": 453.2
+      }
+     },
+     "tip_flush_1": {
+      "seconds": 1.787,
+      "db_grew_mib": 0.0,
+      "pending_after": true,
+      "memory.current": 1088.8,
+      "wal": 475.5
+     },
+     "window": [
+      {
+       "seconds": 1.254,
+       "memory.current": 1116.1,
+       "wal": 499.5
+      },
+      {
+       "seconds": 1.237,
+       "memory.current": 1142.8,
+       "wal": 523.6
+      },
+      {
+       "seconds": 1.221,
+       "memory.current": 1169.3,
+       "wal": 547.7
+      },
+      {
+       "seconds": 1.197,
+       "memory.current": 1195.7,
+       "wal": 571.9
+      }
+     ],
+     "maintain": {
+      "seconds": 2.757,
+      "complete": true,
+      "db_grew_mib": 450.6,
+      "peak": {
+       "memory.current": 1660.7,
+       "anon": 110.8,
+       "file_dirty": 40.8,
+       "RssAnon": 109.9,
+       "wal": 571.9
+      },
+      "after": {
+       "memory.current": 135.6,
+       "anon": 110.7,
+       "file": 22.7,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 22.7,
+       "active_file": 0.0,
+       "RssAnon": 109.9,
+       "RssFile": 13.6,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "tip_flush_2": {
+      "seconds": 2.378,
+      "after": {
+       "memory.current": 187.5,
+       "anon": 110.7,
+       "file": 73.1,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 72.9,
+       "active_file": 0.0,
+       "RssAnon": 109.9,
+       "RssFile": 13.6,
+       "VmSwap": 0.0,
+       "wal": 24.1
+      }
+     },
+     "loadavg_1m_end": 2.96
+    },
+    {
+     "rep": 1,
+     "loadavg_1m_start": 3.14,
+     "boundary": {
+      "build_and_flush_s": 9.49,
+      "pending": true,
+      "wal_mib": 453.6,
+      "db_mib": 9170.9,
+      "after_release": {
+       "memory.current": 1065.3,
+       "anon": 111.0,
+       "file": 938.2,
+       "wal": 453.6
+      }
+     },
+     "concurrent": {
+      "maintain_wall_s": 19.859,
+      "tip_flushes": 11,
+      "tip_p50_s": 1.592,
+      "tip_max_s": 3.995,
+      "wal_at_start_mib": 453.6,
+      "wal_peak_growth_mib": 260.1,
+      "peak_memory_current_mib": 1826.5,
+      "errors": [],
+      "after": {
+       "memory.current": 135.9,
+       "anon": 111.5,
+       "file": 23.0,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 23.0,
+       "active_file": 0.0,
+       "RssAnon": 110.6,
+       "RssFile": 13.6,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "loadavg_1m_end": 3.06
+    }
+   ],
+   "end": {
+    "memory.current": 362.9,
+    "anon": 111.5,
+    "file": 243.5,
+    "file_dirty": 0.1,
+    "file_writeback": 0.0,
+    "inactive_file": 243.3,
+    "active_file": 0.0,
+    "RssAnon": 110.6,
+    "RssFile": 13.6,
+    "VmSwap": 0.0,
+    "wal": 17.6
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 2600000,
+   "rep": 1,
+   "case_requested": "warm",
+   "variant": "x",
+   "run": "vibe-quiet-maint-2600000-warm-x-r1",
+   "tree": "after",
+   "host_loadavg_start": [
+    3.15,
+    2.74,
+    2.51
+   ],
+   "host_loadavg_end": [
+    2.33,
+    2.57,
+    2.47
+   ],
+   "wall_s": 100,
+   "case": "warm",
+   "accounts": 2600000,
+   "utxo_rows": 44000000,
+   "baseline": {
+    "memory.current": 117.0,
+    "anon": 95.3,
+    "file": 20.6,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 20.6,
+    "active_file": 0.0,
+    "RssAnon": 95.2,
+    "RssFile": 13.0,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "wal_drop": false,
+   "driver_attached": true,
+   "after_warm": {
+    "memory.current": 661.8,
+    "anon": 109.2,
+    "file": 550.0,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 549.4,
+    "active_file": 0.0,
+    "RssAnon": 109.1,
+    "RssFile": 13.5,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "reps": [
+    {
+     "rep": 0,
+     "loadavg_1m_start": 3.15,
+     "boundary": {
+      "build_and_flush_s": 10.38,
+      "pending": true,
+      "wal_mib": 453.2,
+      "db_mib": 8720.3,
+      "after_release": {
+       "memory.current": 1062.8,
+       "anon": 110.3,
+       "file": 936.6,
+       "wal": 453.2
+      }
+     },
+     "tip_flush_1": {
+      "seconds": 1.835,
+      "db_grew_mib": 0.0,
+      "pending_after": true,
+      "memory.current": 1088.2,
+      "wal": 475.5
+     },
+     "window": [
+      {
+       "seconds": 1.83,
+       "memory.current": 1115.0,
+       "wal": 499.5
+      },
+      {
+       "seconds": 1.381,
+       "memory.current": 1141.4,
+       "wal": 523.6
+      },
+      {
+       "seconds": 1.534,
+       "memory.current": 1167.8,
+       "wal": 547.7
+      },
+      {
+       "seconds": 1.091,
+       "memory.current": 1194.8,
+       "wal": 571.9
+      }
+     ],
+     "maintain": {
+      "seconds": 33.485,
+      "complete": true,
+      "db_grew_mib": 450.6,
+      "peak": {
+       "memory.current": 1660.6,
+       "anon": 110.8,
+       "file_dirty": 60.7,
+       "RssAnon": 110.4,
+       "wal": 571.9
+      },
+      "after": {
+       "memory.current": 134.4,
+       "anon": 110.7,
+       "file": 21.8,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 21.8,
+       "active_file": 0.0,
+       "RssAnon": 110.4,
+       "RssFile": 14.0,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "tip_flush_2": {
+      "seconds": 0.406,
+      "after": {
+       "memory.current": 186.2,
+       "anon": 110.7,
+       "file": 72.2,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 72.1,
+       "active_file": 0.0,
+       "RssAnon": 110.4,
+       "RssFile": 14.0,
+       "VmSwap": 0.0,
+       "wal": 24.1
+      }
+     },
+     "loadavg_1m_end": 2.55
+    },
+    {
+     "rep": 1,
+     "loadavg_1m_start": 2.51,
+     "boundary": {
+      "build_and_flush_s": 13.61,
+      "pending": true,
+      "wal_mib": 453.6,
+      "db_mib": 9170.9,
+      "after_release": {
+       "memory.current": 1063.8,
+       "anon": 111.0,
+       "file": 937.3,
+       "wal": 453.6
+      }
+     },
+     "concurrent": {
+      "maintain_wall_s": 16.609,
+      "tip_flushes": 11,
+      "tip_p50_s": 1.473,
+      "tip_max_s": 3.535,
+      "wal_at_start_mib": 453.6,
+      "wal_peak_growth_mib": 260.1,
+      "peak_memory_current_mib": 1826.5,
+      "errors": [],
+      "after": {
+       "memory.current": 136.1,
+       "anon": 111.4,
+       "file": 22.1,
+       "file_dirty": 0.6,
+       "file_writeback": 0.0,
+       "inactive_file": 22.1,
+       "active_file": 0.0,
+       "RssAnon": 110.8,
+       "RssFile": 13.8,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "loadavg_1m_end": 2.39
+    }
+   ],
+   "end": {
+    "memory.current": 362.4,
+    "anon": 111.5,
+    "file": 242.6,
+    "file_dirty": 0.1,
+    "file_writeback": 0.0,
+    "inactive_file": 242.2,
+    "active_file": 0.0,
+    "RssAnon": 110.8,
+    "RssFile": 13.8,
+    "VmSwap": 0.0,
+    "wal": 17.6
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 2600000,
+   "rep": 2,
+   "case_requested": "cold",
+   "variant": "x",
+   "run": "vibe-quiet-maint-2600000-cold-x-r2",
+   "tree": "after",
+   "host_loadavg_start": [
+    3.22,
+    2.78,
+    2.55
+   ],
+   "host_loadavg_end": [
+    3.77,
+    3.14,
+    2.7
+   ],
+   "wall_s": 110,
+   "case": "cold",
+   "accounts": 2600000,
+   "utxo_rows": 44000000,
+   "baseline": {
+    "memory.current": 117.1,
+    "anon": 95.3,
+    "file": 20.8,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 20.7,
+    "active_file": 0.0,
+    "RssAnon": 95.2,
+    "RssFile": 13.0,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "wal_drop": false,
+   "driver_attached": true,
+   "after_warm": {
+    "memory.current": 117.1,
+    "anon": 95.3,
+    "file": 20.8,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 20.7,
+    "active_file": 0.0,
+    "RssAnon": 95.2,
+    "RssFile": 13.3,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "reps": [
+    {
+     "rep": 0,
+     "loadavg_1m_start": 3.2,
+     "boundary": {
+      "build_and_flush_s": 15.78,
+      "pending": true,
+      "wal_mib": 453.2,
+      "db_mib": 8720.3,
+      "after_release": {
+       "memory.current": 1062.8,
+       "anon": 110.4,
+       "file": 936.8,
+       "wal": 453.2
+      }
+     },
+     "tip_flush_1": {
+      "seconds": 0.239,
+      "db_grew_mib": 0.0,
+      "pending_after": true,
+      "memory.current": 1088.2,
+      "wal": 475.5
+     },
+     "window": [
+      {
+       "seconds": 0.248,
+       "memory.current": 1114.8,
+       "wal": 499.5
+      },
+      {
+       "seconds": 0.253,
+       "memory.current": 1141.7,
+       "wal": 523.6
+      },
+      {
+       "seconds": 0.245,
+       "memory.current": 1168.8,
+       "wal": 547.7
+      },
+      {
+       "seconds": 0.248,
+       "memory.current": 1195.2,
+       "wal": 571.9
+      }
+     ],
+     "maintain": {
+      "seconds": 33.926,
+      "complete": true,
+      "db_grew_mib": 450.6,
+      "peak": {
+       "memory.current": 1659.8,
+       "anon": 110.8,
+       "file_dirty": 61.1,
+       "RssAnon": 110.6,
+       "wal": 571.9
+      },
+      "after": {
+       "memory.current": 135.0,
+       "anon": 110.8,
+       "file": 22.0,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 22.0,
+       "active_file": 0.0,
+       "RssAnon": 110.6,
+       "RssFile": 13.2,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "tip_flush_2": {
+      "seconds": 0.416,
+      "after": {
+       "memory.current": 187.0,
+       "anon": 110.8,
+       "file": 72.3,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 72.2,
+       "active_file": 0.0,
+       "RssAnon": 110.6,
+       "RssFile": 13.2,
+       "VmSwap": 0.0,
+       "wal": 24.1
+      }
+     },
+     "loadavg_1m_end": 3.65
+    },
+    {
+     "rep": 1,
+     "loadavg_1m_start": 4.87,
+     "boundary": {
+      "build_and_flush_s": 27.59,
+      "pending": true,
+      "wal_mib": 453.6,
+      "db_mib": 9170.9,
+      "after_release": {
+       "memory.current": 1064.1,
+       "anon": 111.0,
+       "file": 937.4,
+       "wal": 453.6
+      }
+     },
+     "concurrent": {
+      "maintain_wall_s": 10.987,
+      "tip_flushes": 11,
+      "tip_p50_s": 0.282,
+      "tip_max_s": 3.954,
+      "wal_at_start_mib": 453.6,
+      "wal_peak_growth_mib": 260.1,
+      "peak_memory_current_mib": 1826.2,
+      "errors": [],
+      "after": {
+       "memory.current": 135.6,
+       "anon": 111.5,
+       "file": 22.3,
+       "file_dirty": 0.6,
+       "file_writeback": 0.0,
+       "inactive_file": 22.3,
+       "active_file": 0.0,
+       "RssAnon": 111.1,
+       "RssFile": 13.4,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "loadavg_1m_end": 4.09
+    }
+   ],
+   "end": {
+    "memory.current": 363.1,
+    "anon": 111.5,
+    "file": 242.8,
+    "file_dirty": 0.6,
+    "file_writeback": 0.0,
+    "inactive_file": 242.3,
+    "active_file": 0.0,
+    "RssAnon": 111.1,
+    "RssFile": 13.4,
+    "VmSwap": 0.0,
+    "wal": 17.6
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 2600000,
+   "rep": 2,
+   "case_requested": "warm",
+   "variant": "x",
+   "run": "vibe-quiet-maint-2600000-warm-x-r2",
+   "tree": "after",
+   "host_loadavg_start": [
+    3.58,
+    3.54,
+    2.91
+   ],
+   "host_loadavg_end": [
+    2.89,
+    3.35,
+    2.9
+   ],
+   "wall_s": 91,
+   "case": "warm",
+   "accounts": 2600000,
+   "utxo_rows": 44000000,
+   "baseline": {
+    "memory.current": 117.4,
+    "anon": 95.3,
+    "file": 20.9,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 20.9,
+    "active_file": 0.0,
+    "RssAnon": 95.3,
+    "RssFile": 12.8,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "wal_drop": false,
+   "driver_attached": true,
+   "after_warm": {
+    "memory.current": 662.1,
+    "anon": 109.2,
+    "file": 550.2,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 549.8,
+    "active_file": 0.0,
+    "RssAnon": 109.1,
+    "RssFile": 13.3,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "reps": [
+    {
+     "rep": 0,
+     "loadavg_1m_start": 3.58,
+     "boundary": {
+      "build_and_flush_s": 7.11,
+      "pending": true,
+      "wal_mib": 453.2,
+      "db_mib": 8720.3,
+      "after_release": {
+       "memory.current": 1062.7,
+       "anon": 110.3,
+       "file": 936.8,
+       "wal": 453.2
+      }
+     },
+     "tip_flush_1": {
+      "seconds": 0.246,
+      "db_grew_mib": 0.0,
+      "pending_after": true,
+      "memory.current": 1088.3,
+      "wal": 475.5
+     },
+     "window": [
+      {
+       "seconds": 0.239,
+       "memory.current": 1114.9,
+       "wal": 499.5
+      },
+      {
+       "seconds": 0.258,
+       "memory.current": 1142.0,
+       "wal": 523.6
+      },
+      {
+       "seconds": 0.234,
+       "memory.current": 1169.0,
+       "wal": 547.7
+      },
+      {
+       "seconds": 0.237,
+       "memory.current": 1195.3,
+       "wal": 571.9
+      }
+     ],
+     "maintain": {
+      "seconds": 2.366,
+      "complete": true,
+      "db_grew_mib": 450.6,
+      "peak": {
+       "memory.current": 1661.0,
+       "anon": 110.7,
+       "file_dirty": 37.0,
+       "RssAnon": 110.5,
+       "wal": 571.9
+      },
+      "after": {
+       "memory.current": 135.8,
+       "anon": 110.7,
+       "file": 22.0,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 22.0,
+       "active_file": 0.0,
+       "RssAnon": 110.5,
+       "RssFile": 13.3,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "tip_flush_2": {
+      "seconds": 0.505,
+      "after": {
+       "memory.current": 186.6,
+       "anon": 110.7,
+       "file": 72.4,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 72.3,
+       "active_file": 0.0,
+       "RssAnon": 110.5,
+       "RssFile": 13.3,
+       "VmSwap": 0.0,
+       "wal": 24.1
+      }
+     },
+     "loadavg_1m_end": 3.46
+    },
+    {
+     "rep": 1,
+     "loadavg_1m_start": 3.41,
+     "boundary": {
+      "build_and_flush_s": 18.47,
+      "pending": true,
+      "wal_mib": 453.6,
+      "db_mib": 9170.9,
+      "after_release": {
+       "memory.current": 1064.4,
+       "anon": 111.0,
+       "file": 937.5,
+       "wal": 453.6
+      }
+     },
+     "concurrent": {
+      "maintain_wall_s": 6.134,
+      "tip_flushes": 11,
+      "tip_p50_s": 0.35,
+      "tip_max_s": 0.892,
+      "wal_at_start_mib": 453.6,
+      "wal_peak_growth_mib": 260.1,
+      "peak_memory_current_mib": 1827.3,
+      "errors": [],
+      "after": {
+       "memory.current": 136.4,
+       "anon": 111.4,
+       "file": 22.6,
+       "file_dirty": 0.4,
+       "file_writeback": 0.0,
+       "inactive_file": 22.6,
+       "active_file": 0.0,
+       "RssAnon": 111.0,
+       "RssFile": 13.8,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "loadavg_1m_end": 3.25
+    }
+   ],
+   "end": {
+    "memory.current": 362.8,
+    "anon": 111.4,
+    "file": 242.8,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 242.3,
+    "active_file": 0.0,
+    "RssAnon": 111.0,
+    "RssFile": 13.8,
+    "VmSwap": 0.0,
+    "wal": 17.6
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 5200000,
+   "rep": 0,
+   "case_requested": "cold",
+   "variant": "x",
+   "run": "vibe-quiet-maint-5200000-cold-x-r0",
+   "tree": "after",
+   "host_loadavg_start": [
+    2.85,
+    3.22,
+    2.9
+   ],
+   "host_loadavg_end": [
+    3.14,
+    3.18,
+    2.94
+   ],
+   "wall_s": 174,
+   "case": "cold",
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "baseline": {
+    "memory.current": 112.4,
+    "anon": 90.9,
+    "file": 20.4,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 20.3,
+    "active_file": 0.0,
+    "RssAnon": 90.4,
+    "RssFile": 12.5,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "wal_drop": false,
+   "driver_attached": true,
+   "after_warm": {
+    "memory.current": 112.4,
+    "anon": 90.9,
+    "file": 20.4,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 20.3,
+    "active_file": 0.0,
+    "RssAnon": 90.4,
+    "RssFile": 13.0,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "reps": [
+    {
+     "rep": 0,
+     "loadavg_1m_start": 2.85,
+     "boundary": {
+      "build_and_flush_s": 18.53,
+      "pending": true,
+      "wal_mib": 906.3,
+      "db_mib": 9354.5,
+      "after_release": {
+       "memory.current": 1988.5,
+       "anon": 106.2,
+       "file": 1852.0,
+       "wal": 906.3
+      }
+     },
+     "tip_flush_1": {
+      "seconds": 1.994,
+      "db_grew_mib": 0.0,
+      "pending_after": true,
+      "memory.current": 2013.8,
+      "wal": 928.6
+     },
+     "window": [
+      {
+       "seconds": 1.962,
+       "memory.current": 2039.0,
+       "wal": 950.9
+      },
+      {
+       "seconds": 1.508,
+       "memory.current": 2065.3,
+       "wal": 974.8
+      },
+      {
+       "seconds": 0.394,
+       "memory.current": 2092.1,
+       "wal": 998.9
+      },
+      {
+       "seconds": 1.091,
+       "memory.current": 2118.4,
+       "wal": 1023.0
+      }
+     ],
+     "maintain": {
+      "seconds": 36.649,
+      "complete": true,
+      "db_grew_mib": 901.0,
+      "peak": {
+       "memory.current": 3047.2,
+       "anon": 106.6,
+       "file_dirty": 62.1,
+       "RssAnon": 105.6,
+       "wal": 1023.0
+      },
+      "after": {
+       "memory.current": 130.8,
+       "anon": 106.6,
+       "file": 22.4,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 22.4,
+       "active_file": 0.0,
+       "RssAnon": 105.6,
+       "RssFile": 14.1,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "tip_flush_2": {
+      "seconds": 0.405,
+      "after": {
+       "memory.current": 182.8,
+       "anon": 106.6,
+       "file": 72.8,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 72.7,
+       "active_file": 0.0,
+       "RssAnon": 105.6,
+       "RssFile": 14.1,
+       "VmSwap": 0.0,
+       "wal": 24.1
+      }
+     },
+     "loadavg_1m_end": 2.53
+    },
+    {
+     "rep": 1,
+     "loadavg_1m_start": 2.82,
+     "boundary": {
+      "build_and_flush_s": 31.23,
+      "pending": true,
+      "wal_mib": 907.1,
+      "db_mib": 10255.5,
+      "after_release": {
+       "memory.current": 1990.2,
+       "anon": 106.9,
+       "file": 1853.1,
+       "wal": 907.1
+      }
+     },
+     "concurrent": {
+      "maintain_wall_s": 20.902,
+      "tip_flushes": 11,
+      "tip_p50_s": 1.458,
+      "tip_max_s": 6.022,
+      "wal_at_start_mib": 907.1,
+      "wal_peak_growth_mib": 261.5,
+      "peak_memory_current_mib": 3208.3,
+      "errors": [],
+      "after": {
+       "memory.current": 131.7,
+       "anon": 107.5,
+       "file": 22.7,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 22.7,
+       "active_file": 0.0,
+       "RssAnon": 106.8,
+       "RssFile": 14.2,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "loadavg_1m_end": 3.52
+    }
+   ],
+   "end": {
+    "memory.current": 826.7,
+    "anon": 107.5,
+    "file": 697.8,
+    "file_dirty": 0.1,
+    "file_writeback": 0.0,
+    "inactive_file": 697.2,
+    "active_file": 0.0,
+    "RssAnon": 106.8,
+    "RssFile": 14.2,
+    "VmSwap": 0.0,
+    "wal": 23.2
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 5200000,
+   "rep": 0,
+   "case_requested": "warm",
+   "variant": "x",
+   "run": "vibe-quiet-maint-5200000-warm-x-r0",
+   "tree": "after",
+   "host_loadavg_start": [
+    3.59,
+    3.43,
+    3.05
+   ],
+   "host_loadavg_end": [
+    2.43,
+    3.13,
+    2.99
+   ],
+   "wall_s": 124,
+   "case": "warm",
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "baseline": {
+    "memory.current": 110.2,
+    "anon": 90.9,
+    "file": 18.3,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 18.2,
+    "active_file": 0.0,
+    "RssAnon": 90.6,
+    "RssFile": 12.8,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "wal_drop": false,
+   "driver_attached": true,
+   "after_warm": {
+    "memory.current": 1185.1,
+    "anon": 104.8,
+    "file": 1076.4,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 1076.1,
+    "active_file": 0.0,
+    "RssAnon": 104.5,
+    "RssFile": 13.3,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "reps": [
+    {
+     "rep": 0,
+     "loadavg_1m_start": 3.46,
+     "boundary": {
+      "build_and_flush_s": 25.34,
+      "pending": true,
+      "wal_mib": 906.3,
+      "db_mib": 9354.5,
+      "after_release": {
+       "memory.current": 1986.6,
+       "anon": 106.2,
+       "file": 1849.9,
+       "wal": 906.3
+      }
+     },
+     "tip_flush_1": {
+      "seconds": 0.262,
+      "db_grew_mib": 0.0,
+      "pending_after": true,
+      "memory.current": 2011.9,
+      "wal": 928.6
+     },
+     "window": [
+      {
+       "seconds": 0.255,
+       "memory.current": 2036.9,
+       "wal": 950.9
+      },
+      {
+       "seconds": 0.263,
+       "memory.current": 2063.4,
+       "wal": 974.8
+      },
+      {
+       "seconds": 0.262,
+       "memory.current": 2090.4,
+       "wal": 998.9
+      },
+      {
+       "seconds": 0.254,
+       "memory.current": 2117.1,
+       "wal": 1023.0
+      }
+     ],
+     "maintain": {
+      "seconds": 5.215,
+      "complete": true,
+      "db_grew_mib": 901.0,
+      "peak": {
+       "memory.current": 3046.4,
+       "anon": 106.5,
+       "file_dirty": 42.6,
+       "RssAnon": 106.3,
+       "wal": 1023.0
+      },
+      "after": {
+       "memory.current": 129.1,
+       "anon": 106.5,
+       "file": 20.3,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 20.3,
+       "active_file": 0.0,
+       "RssAnon": 106.3,
+       "RssFile": 14.4,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "tip_flush_2": {
+      "seconds": 0.454,
+      "after": {
+       "memory.current": 180.8,
+       "anon": 106.5,
+       "file": 70.6,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 70.4,
+       "active_file": 0.0,
+       "RssAnon": 106.3,
+       "RssFile": 14.4,
+       "VmSwap": 0.0,
+       "wal": 24.1
+      }
+     },
+     "loadavg_1m_end": 3.1
+    },
+    {
+     "rep": 1,
+     "loadavg_1m_start": 3.01,
+     "boundary": {
+      "build_and_flush_s": 17.45,
+      "pending": true,
+      "wal_mib": 907.1,
+      "db_mib": 10255.5,
+      "after_release": {
+       "memory.current": 1988.4,
+       "anon": 106.8,
+       "file": 1850.9,
+       "wal": 907.1
+      }
+     },
+     "concurrent": {
+      "maintain_wall_s": 19.231,
+      "tip_flushes": 11,
+      "tip_p50_s": 1.595,
+      "tip_max_s": 5.927,
+      "wal_at_start_mib": 907.1,
+      "wal_peak_growth_mib": 261.5,
+      "peak_memory_current_mib": 3206.6,
+      "errors": [],
+      "after": {
+       "memory.current": 130.0,
+       "anon": 107.5,
+       "file": 20.6,
+       "file_dirty": 0.5,
+       "file_writeback": 0.0,
+       "inactive_file": 20.6,
+       "active_file": 0.0,
+       "RssAnon": 107.2,
+       "RssFile": 14.4,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "loadavg_1m_end": 3.27
+    }
+   ],
+   "end": {
+    "memory.current": 824.7,
+    "anon": 107.5,
+    "file": 695.6,
+    "file_dirty": 0.1,
+    "file_writeback": 0.0,
+    "inactive_file": 695.4,
+    "active_file": 0.0,
+    "RssAnon": 107.2,
+    "RssFile": 14.4,
+    "VmSwap": 0.0,
+    "wal": 23.2
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 5200000,
+   "rep": 1,
+   "case_requested": "cold",
+   "variant": "x",
+   "run": "vibe-quiet-maint-5200000-cold-x-r1",
+   "tree": "after",
+   "host_loadavg_start": [
+    2.83,
+    3.17,
+    3.02
+   ],
+   "host_loadavg_end": [
+    2.15,
+    2.66,
+    2.84
+   ],
+   "wall_s": 163,
+   "case": "cold",
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "baseline": {
+    "memory.current": 112.5,
+    "anon": 90.9,
+    "file": 20.4,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 20.4,
+    "active_file": 0.0,
+    "RssAnon": 90.4,
+    "RssFile": 12.6,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "wal_drop": false,
+   "driver_attached": true,
+   "after_warm": {
+    "memory.current": 112.5,
+    "anon": 90.9,
+    "file": 20.4,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 20.4,
+    "active_file": 0.0,
+    "RssAnon": 90.4,
+    "RssFile": 13.1,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "reps": [
+    {
+     "rep": 0,
+     "loadavg_1m_start": 2.83,
+     "boundary": {
+      "build_and_flush_s": 36.16,
+      "pending": true,
+      "wal_mib": 906.3,
+      "db_mib": 9354.5,
+      "after_release": {
+       "memory.current": 1988.4,
+       "anon": 106.2,
+       "file": 1852.0,
+       "wal": 906.3
+      }
+     },
+     "tip_flush_1": {
+      "seconds": 0.236,
+      "db_grew_mib": 0.0,
+      "pending_after": true,
+      "memory.current": 2013.4,
+      "wal": 928.6
+     },
+     "window": [
+      {
+       "seconds": 0.235,
+       "memory.current": 2038.4,
+       "wal": 950.9
+      },
+      {
+       "seconds": 0.254,
+       "memory.current": 2065.2,
+       "wal": 974.8
+      },
+      {
+       "seconds": 0.249,
+       "memory.current": 2091.7,
+       "wal": 998.9
+      },
+      {
+       "seconds": 0.242,
+       "memory.current": 2118.2,
+       "wal": 1023.0
+      }
+     ],
+     "maintain": {
+      "seconds": 36.106,
+      "complete": true,
+      "db_grew_mib": 901.0,
+      "peak": {
+       "memory.current": 3047.4,
+       "anon": 106.6,
+       "file_dirty": 55.7,
+       "RssAnon": 106.2,
+       "wal": 1023.0
+      },
+      "after": {
+       "memory.current": 130.9,
+       "anon": 106.6,
+       "file": 22.4,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 22.4,
+       "active_file": 0.0,
+       "RssAnon": 106.2,
+       "RssFile": 14.6,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "tip_flush_2": {
+      "seconds": 1.799,
+      "after": {
+       "memory.current": 182.5,
+       "anon": 106.6,
+       "file": 72.8,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 72.8,
+       "active_file": 0.0,
+       "RssAnon": 106.2,
+       "RssFile": 14.6,
+       "VmSwap": 0.0,
+       "wal": 24.1
+      }
+     },
+     "loadavg_1m_end": 1.57
+    },
+    {
+     "rep": 1,
+     "loadavg_1m_start": 1.44,
+     "boundary": {
+      "build_and_flush_s": 18.13,
+      "pending": true,
+      "wal_mib": 907.1,
+      "db_mib": 10255.5,
+      "after_release": {
+       "memory.current": 1990.2,
+       "anon": 106.9,
+       "file": 1853.1,
+       "wal": 907.1
+      }
+     },
+     "concurrent": {
+      "maintain_wall_s": 16.971,
+      "tip_flushes": 11,
+      "tip_p50_s": 1.211,
+      "tip_max_s": 5.656,
+      "wal_at_start_mib": 907.1,
+      "wal_peak_growth_mib": 261.5,
+      "peak_memory_current_mib": 3207.6,
+      "errors": [],
+      "after": {
+       "memory.current": 132.1,
+       "anon": 107.5,
+       "file": 22.7,
+       "file_dirty": 0.5,
+       "file_writeback": 0.0,
+       "inactive_file": 22.7,
+       "active_file": 0.0,
+       "RssAnon": 106.8,
+       "RssFile": 14.9,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "loadavg_1m_end": 2.87
+    }
+   ],
+   "end": {
+    "memory.current": 827.0,
+    "anon": 107.5,
+    "file": 697.8,
+    "file_dirty": 0.1,
+    "file_writeback": 0.0,
+    "inactive_file": 697.3,
+    "active_file": 0.0,
+    "RssAnon": 106.8,
+    "RssFile": 14.9,
+    "VmSwap": 0.0,
+    "wal": 23.2
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 5200000,
+   "rep": 1,
+   "case_requested": "warm",
+   "variant": "x",
+   "run": "vibe-quiet-maint-5200000-warm-x-r1",
+   "tree": "after",
+   "host_loadavg_start": [
+    3.4,
+    3.0,
+    2.95
+   ],
+   "host_loadavg_end": [
+    1.83,
+    2.51,
+    2.77
+   ],
+   "wall_s": 117,
+   "case": "warm",
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "baseline": {
+    "memory.current": 111.6,
+    "anon": 90.9,
+    "file": 19.5,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 19.5,
+    "active_file": 0.0,
+    "RssAnon": 90.5,
+    "RssFile": 12.6,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "wal_drop": false,
+   "driver_attached": true,
+   "after_warm": {
+    "memory.current": 1186.7,
+    "anon": 104.8,
+    "file": 1077.7,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 1077.3,
+    "active_file": 0.0,
+    "RssAnon": 104.5,
+    "RssFile": 13.3,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "reps": [
+    {
+     "rep": 0,
+     "loadavg_1m_start": 3.2,
+     "boundary": {
+      "build_and_flush_s": 21.5,
+      "pending": true,
+      "wal_mib": 906.3,
+      "db_mib": 9354.5,
+      "after_release": {
+       "memory.current": 1987.5,
+       "anon": 106.2,
+       "file": 1851.2,
+       "wal": 906.3
+      }
+     },
+     "tip_flush_1": {
+      "seconds": 0.224,
+      "db_grew_mib": 0.0,
+      "pending_after": true,
+      "memory.current": 2012.7,
+      "wal": 928.6
+     },
+     "window": [
+      {
+       "seconds": 0.237,
+       "memory.current": 2037.6,
+       "wal": 950.9
+      },
+      {
+       "seconds": 0.229,
+       "memory.current": 2064.1,
+       "wal": 974.8
+      },
+      {
+       "seconds": 0.224,
+       "memory.current": 2090.6,
+       "wal": 998.9
+      },
+      {
+       "seconds": 0.239,
+       "memory.current": 2117.2,
+       "wal": 1023.0
+      }
+     ],
+     "maintain": {
+      "seconds": 4.337,
+      "complete": true,
+      "db_grew_mib": 901.0,
+      "peak": {
+       "memory.current": 3047.3,
+       "anon": 106.5,
+       "file_dirty": 40.5,
+       "RssAnon": 106.0,
+       "wal": 1023.0
+      },
+      "after": {
+       "memory.current": 131.1,
+       "anon": 106.5,
+       "file": 21.5,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 21.5,
+       "active_file": 0.0,
+       "RssAnon": 106.0,
+       "RssFile": 14.4,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "tip_flush_2": {
+      "seconds": 1.893,
+      "after": {
+       "memory.current": 182.7,
+       "anon": 106.5,
+       "file": 71.9,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 71.6,
+       "active_file": 0.0,
+       "RssAnon": 106.0,
+       "RssFile": 14.4,
+       "VmSwap": 0.0,
+       "wal": 24.1
+      }
+     },
+     "loadavg_1m_end": 2.33
+    },
+    {
+     "rep": 1,
+     "loadavg_1m_start": 2.11,
+     "boundary": {
+      "build_and_flush_s": 22.79,
+      "pending": true,
+      "wal_mib": 907.1,
+      "db_mib": 10255.5,
+      "after_release": {
+       "memory.current": 1989.1,
+       "anon": 106.8,
+       "file": 1852.2,
+       "wal": 907.1
+      }
+     },
+     "concurrent": {
+      "maintain_wall_s": 16.968,
+      "tip_flushes": 11,
+      "tip_p50_s": 1.307,
+      "tip_max_s": 3.799,
+      "wal_at_start_mib": 907.1,
+      "wal_peak_growth_mib": 261.5,
+      "peak_memory_current_mib": 3206.9,
+      "errors": [],
+      "after": {
+       "memory.current": 131.1,
+       "anon": 107.6,
+       "file": 21.8,
+       "file_dirty": 0.5,
+       "file_writeback": 0.0,
+       "inactive_file": 21.8,
+       "active_file": 0.0,
+       "RssAnon": 106.6,
+       "RssFile": 14.4,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "loadavg_1m_end": 2.02
+    }
+   ],
+   "end": {
+    "memory.current": 826.4,
+    "anon": 107.5,
+    "file": 696.8,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 696.2,
+    "active_file": 0.0,
+    "RssAnon": 106.6,
+    "RssFile": 14.4,
+    "VmSwap": 0.0,
+    "wal": 23.2
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 5200000,
+   "rep": 2,
+   "case_requested": "cold",
+   "variant": "x",
+   "run": "vibe-quiet-maint-5200000-cold-x-r2",
+   "tree": "after",
+   "host_loadavg_start": [
+    3.18,
+    2.97,
+    2.92
+   ],
+   "host_loadavg_end": [
+    1.58,
+    2.47,
+    2.74
+   ],
+   "wall_s": 114,
+   "case": "cold",
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "baseline": {
+    "memory.current": 112.4,
+    "anon": 90.9,
+    "file": 20.4,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 20.4,
+    "active_file": 0.0,
+    "RssAnon": 90.4,
+    "RssFile": 13.0,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "wal_drop": false,
+   "driver_attached": true,
+   "after_warm": {
+    "memory.current": 112.4,
+    "anon": 90.9,
+    "file": 20.4,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 20.4,
+    "active_file": 0.0,
+    "RssAnon": 90.4,
+    "RssFile": 13.5,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "reps": [
+    {
+     "rep": 0,
+     "loadavg_1m_start": 3.18,
+     "boundary": {
+      "build_and_flush_s": 17.35,
+      "pending": true,
+      "wal_mib": 906.3,
+      "db_mib": 9354.5,
+      "after_release": {
+       "memory.current": 1988.5,
+       "anon": 106.2,
+       "file": 1852.0,
+       "wal": 906.3
+      }
+     },
+     "tip_flush_1": {
+      "seconds": 0.219,
+      "db_grew_mib": 0.0,
+      "pending_after": true,
+      "memory.current": 2014.0,
+      "wal": 928.6
+     },
+     "window": [
+      {
+       "seconds": 0.234,
+       "memory.current": 2038.7,
+       "wal": 950.9
+      },
+      {
+       "seconds": 0.232,
+       "memory.current": 2065.7,
+       "wal": 974.8
+      },
+      {
+       "seconds": 0.218,
+       "memory.current": 2092.7,
+       "wal": 998.9
+      },
+      {
+       "seconds": 0.217,
+       "memory.current": 2119.2,
+       "wal": 1023.0
+      }
+     ],
+     "maintain": {
+      "seconds": 4.427,
+      "complete": true,
+      "db_grew_mib": 901.0,
+      "peak": {
+       "memory.current": 3047.7,
+       "anon": 106.6,
+       "file_dirty": 43.6,
+       "RssAnon": 105.8,
+       "wal": 1023.0
+      },
+      "after": {
+       "memory.current": 130.9,
+       "anon": 106.6,
+       "file": 22.4,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 22.4,
+       "active_file": 0.0,
+       "RssAnon": 105.8,
+       "RssFile": 14.6,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "tip_flush_2": {
+      "seconds": 1.608,
+      "after": {
+       "memory.current": 183.1,
+       "anon": 106.6,
+       "file": 72.8,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 72.7,
+       "active_file": 0.0,
+       "RssAnon": 105.8,
+       "RssFile": 14.6,
+       "VmSwap": 0.0,
+       "wal": 24.1
+      }
+     },
+     "loadavg_1m_end": 2.55
+    },
+    {
+     "rep": 1,
+     "loadavg_1m_start": 2.21,
+     "boundary": {
+      "build_and_flush_s": 26.62,
+      "pending": true,
+      "wal_mib": 907.1,
+      "db_mib": 10255.5,
+      "after_release": {
+       "memory.current": 1990.2,
+       "anon": 106.8,
+       "file": 1853.1,
+       "wal": 907.1
+      }
+     },
+     "concurrent": {
+      "maintain_wall_s": 10.236,
+      "tip_flushes": 11,
+      "tip_p50_s": 0.746,
+      "tip_max_s": 1.177,
+      "wal_at_start_mib": 907.1,
+      "wal_peak_growth_mib": 261.5,
+      "peak_memory_current_mib": 3208.3,
+      "errors": [],
+      "after": {
+       "memory.current": 132.5,
+       "anon": 107.5,
+       "file": 22.7,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 22.7,
+       "active_file": 0.0,
+       "RssAnon": 106.8,
+       "RssFile": 14.2,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "loadavg_1m_end": 1.96
+    }
+   ],
+   "end": {
+    "memory.current": 827.4,
+    "anon": 107.5,
+    "file": 697.7,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 697.0,
+    "active_file": 0.0,
+    "RssAnon": 106.8,
+    "RssFile": 14.2,
+    "VmSwap": 0.0,
+    "wal": 23.2
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  },
+  {
+   "accounts_requested": 5200000,
+   "rep": 2,
+   "case_requested": "warm",
+   "variant": "x",
+   "run": "vibe-quiet-maint-5200000-warm-x-r2",
+   "tree": "after",
+   "host_loadavg_start": [
+    2.6,
+    2.57,
+    2.75
+   ],
+   "host_loadavg_end": [
+    1.28,
+    2.06,
+    2.54
+   ],
+   "wall_s": 126,
+   "case": "warm",
+   "accounts": 5200000,
+   "utxo_rows": 44000000,
+   "baseline": {
+    "memory.current": 111.3,
+    "anon": 90.9,
+    "file": 19.5,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 19.5,
+    "active_file": 0.0,
+    "RssAnon": 90.7,
+    "RssFile": 12.8,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "wal_drop": false,
+   "driver_attached": true,
+   "after_warm": {
+    "memory.current": 1186.2,
+    "anon": 104.8,
+    "file": 1077.7,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 1077.5,
+    "active_file": 0.0,
+    "RssAnon": 104.6,
+    "RssFile": 13.3,
+    "VmSwap": 0.0,
+    "wal": 0.0
+   },
+   "reps": [
+    {
+     "rep": 0,
+     "loadavg_1m_start": 2.47,
+     "boundary": {
+      "build_and_flush_s": 14.53,
+      "pending": true,
+      "wal_mib": 906.3,
+      "db_mib": 9354.5,
+      "after_release": {
+       "memory.current": 1987.5,
+       "anon": 106.2,
+       "file": 1851.2,
+       "wal": 906.3
+      }
+     },
+     "tip_flush_1": {
+      "seconds": 0.218,
+      "db_grew_mib": 0.0,
+      "pending_after": true,
+      "memory.current": 2013.3,
+      "wal": 928.6
+     },
+     "window": [
+      {
+       "seconds": 0.21,
+       "memory.current": 2037.7,
+       "wal": 950.9
+      },
+      {
+       "seconds": 0.217,
+       "memory.current": 2064.7,
+       "wal": 974.8
+      },
+      {
+       "seconds": 0.231,
+       "memory.current": 2091.1,
+       "wal": 998.9
+      },
+      {
+       "seconds": 0.207,
+       "memory.current": 2117.6,
+       "wal": 1023.0
+      }
+     ],
+     "maintain": {
+      "seconds": 35.277,
+      "complete": true,
+      "db_grew_mib": 901.0,
+      "peak": {
+       "memory.current": 3045.8,
+       "anon": 106.5,
+       "file_dirty": 75.1,
+       "RssAnon": 106.1,
+       "wal": 1023.0
+      },
+      "after": {
+       "memory.current": 129.7,
+       "anon": 106.5,
+       "file": 21.5,
+       "file_dirty": 0.0,
+       "file_writeback": 0.0,
+       "inactive_file": 21.5,
+       "active_file": 0.0,
+       "RssAnon": 106.1,
+       "RssFile": 14.7,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "tip_flush_2": {
+      "seconds": 0.349,
+      "after": {
+       "memory.current": 181.3,
+       "anon": 106.5,
+       "file": 71.9,
+       "file_dirty": 0.1,
+       "file_writeback": 0.0,
+       "inactive_file": 71.7,
+       "active_file": 0.0,
+       "RssAnon": 106.1,
+       "RssFile": 14.7,
+       "VmSwap": 0.0,
+       "wal": 24.1
+      }
+     },
+     "loadavg_1m_end": 1.76
+    },
+    {
+     "rep": 1,
+     "loadavg_1m_start": 1.64,
+     "boundary": {
+      "build_and_flush_s": 17.89,
+      "pending": true,
+      "wal_mib": 907.1,
+      "db_mib": 10255.5,
+      "after_release": {
+       "memory.current": 1989.0,
+       "anon": 106.8,
+       "file": 1852.2,
+       "wal": 907.1
+      }
+     },
+     "concurrent": {
+      "maintain_wall_s": 8.418,
+      "tip_flushes": 11,
+      "tip_p50_s": 0.296,
+      "tip_max_s": 3.16,
+      "wal_at_start_mib": 907.1,
+      "wal_peak_growth_mib": 261.5,
+      "peak_memory_current_mib": 3207.7,
+      "errors": [],
+      "after": {
+       "memory.current": 131.6,
+       "anon": 107.6,
+       "file": 21.8,
+       "file_dirty": 0.5,
+       "file_writeback": 0.0,
+       "inactive_file": 21.8,
+       "active_file": 0.0,
+       "RssAnon": 106.9,
+       "RssFile": 15.0,
+       "VmSwap": 0.0,
+       "wal": 0.0
+      }
+     },
+     "loadavg_1m_end": 1.5
+    }
+   ],
+   "end": {
+    "memory.current": 825.5,
+    "anon": 107.6,
+    "file": 696.8,
+    "file_dirty": 0.0,
+    "file_writeback": 0.0,
+    "inactive_file": 696.3,
+    "active_file": 0.0,
+    "RssAnon": 106.9,
+    "RssFile": 15.0,
+    "VmSwap": 0.0,
+    "wal": 23.2
+   },
+   "cgroup.memory.max": "6442450944",
+   "cgroup.memory.swap.max": "0"
+  }
+ ]
+}

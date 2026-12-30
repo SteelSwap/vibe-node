@@ -1,0 +1,53 @@
+{
+ "case": "dup_header_repeat",
+ "end": "2026-12-29T20:00:23.230Z",
+ "expect": {
+  "needles": [
+   "UnexpectedBlockNo"
+  ],
+  "phases": 1,
+  "served_tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "stage": "header",
+  "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "tip_block_no": 5,
+  "verdict": "reject"
+ },
+ "findings": [
+  "VNODE-645"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderValidation.hs:368-387 validateEnvelope",
+ "module": "M7.3.8c",
+ "observed": {
+  "connections": 1,
+  "headers_sent": 6,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "needles": {
+   "UnexpectedBlockNo": 3
+  },
+  "phase": 0,
+  "tip": {
+   "block": 5,
+   "epoch": 0,
+   "era": "Conway",
+   "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+   "slot": 73,
+   "slotInEpoch": 73,
+   "slotsToEpochEnd": 427,
+   "syncProgress": "0.66"
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "exited": false,
+  "reason": "UnexpectedBlockNo",
+  "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "tip_name": "pool[5] #5",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with UnexpectedBlockNo; tip stays at 3a6dc33394385a97",
+ "start": "2026-12-29T20:00:16.917Z",
+ "verdict": "pass",
+ "victim": "haskell",
+ "what": "blocks 0-5, then block 5's header again"
+}
