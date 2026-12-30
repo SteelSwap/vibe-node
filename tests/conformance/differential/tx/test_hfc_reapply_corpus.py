@@ -139,6 +139,8 @@ def _accepted(pv: int, shard: int) -> list[tuple[dict, Any]]:
     for r in ROWS[shard * tx_corpus.SHARD : (shard + 1) * tx_corpus.SHARD]:
         if r["family"] != "generated" or r["kind"] in PHASE2:
             continue
+        if tx_corpus.state_key(r) is not None:
+            continue  # the batch is reapplied on the tick; setup-state cases are not on it
         if verdicts[r["n"]]["stage"] != "accepted":
             continue
         tx = txdiff._decode_conway_tx(bytes.fromhex(r["cbor"]))
