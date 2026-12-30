@@ -1,0 +1,18 @@
+{
+ "accepted": 7387,
+ "answers": 27347,
+ "cases": 14004,
+ "exceptions": 0,
+ "files": {
+  "answers.jsonl.gz": "ac63dc28e2c8b6891553278c0a04fda87e6e13bb1f5957a44ef350eea1e6125f",
+  "cases.jsonl.gz": "ce7d7599bb405a51f4919fdbc44955ffdb050715b1caee2fd5d79ee28fc75b4d",
+  "manifest.json": "f8e1a8feb8fc0fe51f7671029b61bbe8a8c1482985900e4717fb7c57c2e5382d"
+ },
+ "image": "vibe-node/ledger-oracle:11.2.4-e7",
+ "image_id": "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",
+ "module": "m7.0.8c",
+ "op": "decode",
+ "rejected": 19960,
+ "seconds": 1.9,
+ "target": "cardano-node 11.2.4"
+}

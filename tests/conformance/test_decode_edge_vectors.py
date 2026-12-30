@@ -19,10 +19,10 @@ What runs now:
   deterministic, so the key map and the signing are the generator's);
 * each probe has the shape its name says.
 
-What waits for the freeze (``require_frozen``): vibe's verdict on every request
-against the pinned oracle's (``answers.jsonl.gz``). The freezing PR deletes the
-``require_frozen`` call (the gate then reads the file directly) and registers
-each disagreement it finds as a strict xfail with a gap entry.
+The comparison: vibe's verdict on every request against the pinned oracle's
+(``answers.jsonl.gz``, frozen once with the e7 ledger oracle; ``meta.json``
+names the image). Each disagreement is a conformance finding, registered as a
+strict xfail with a gap entry.
 
 Haskell sites: Alonzo ``TxWits.hs:569-614`` (redeemers), cardano-ledger-core
 ``Address.hs:459-475, 554-561, 655-700, 919-955`` (addresses and account
@@ -42,7 +42,6 @@ from pathlib import Path
 
 import pytest
 
-from vibe.tools.conformance.divergences import require_frozen
 from vibe.tools.conformance.mutations import encode, parse
 from vibe.tools.oracle import decode_edge_vectors as dev
 
@@ -222,11 +221,6 @@ def _haskell(answer: dict) -> tuple[str, str | None]:
 @pytest.mark.parametrize("chunk", sorted(CHUNKS))
 def test_vibe_decodes_as_haskell(chunk: str) -> None:
     """Same accept/reject on every request of the chunk, and on acceptance the TxId."""
-    require_frozen(
-        dev.ANSWERS,
-        "M7.0.8c (VNODE-488): the decode-edge inputs are committed; Haskell's answers "
-        "come from one freeze of the pinned ledger-oracle e7 image on the devnet host",
-    )
     answers: dict[tuple[str, str], dict] = {}
     for a in map(json.loads, gzip.open(dev.ANSWERS, "rt")):
         answers[a["id"], a["request"]] = a
