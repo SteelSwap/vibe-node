@@ -1956,3 +1956,21 @@ The `tables` file is read by Haskell's loader under the checksum, so 11.2.4 acce
 **Status:** recorded; vibe matches the Haskell code. [Genesis mode](../../development/genesis-mode.md), M7.7.15 (VNODE-794).
 
 **Discovered during:** M7.7.15a (VNODE-794)
+
+## Consensus — Genesis configuration: aeson's decode-error texts are not ported
+
+**Spec reference:** none (configuration parsing). Haskell, cardano-node 11.2.4 (20629111): `pncConsensusMode <- Last <$> v .:? "ConsensusMode"` and `pncGenesisConfigFlags <- Last <$> v .:? "LowLevelGenesisOptions"` (`cardano-node/src/Cardano/Node/Configuration/POM.hs:398, 410`), `instance FromJSON GenesisConfigFlags` (`cardano-node/src/Cardano/Node/Orphans.hs:49-59`), the file read with `decodeFileThrow` (`POM.hs:1067`); the messages are aeson 2.2.5.1's own `FromJSON` instances (`Integer`, `Word64`, `DiffTime`, `Bool`, `withObject`, the generic sum-type tag parser), a dependency pinned by the 11.2.4 freeze and not vendored.
+
+**Era:** all (node start-up, Genesis mode configuration)
+
+**Spec says:** nothing.
+
+**Haskell does:** refuses a malformed `ConsensusMode` or `LowLevelGenesisOptions` with aeson's path and message. Measured by the M7.0.16 `genesis-traces` image (`tests/conformance/vectors/genesis/config.jsonl`, the 8 refused rows), for example `Error in $.LowLevelGenesisOptions.BucketRate: parsing Integer failed, unexpected floating number 1.5`, `Error in $.LowLevelGenesisOptions.CSJJumpSize: parsing Word64 failed, value is either floating or will cause over or underflow -1.0` and `Error in $.ConsensusMode: parsing Cardano.Network.ConsensusMode.ConsensusMode failed, expected one of the tags ["GenesisMode","PraosMode"], but found tag "Genesis"`. On the legacy path the node raises this as the YAML reader's `ParseException`, not as a `NodeConfigurationError` (`CardanoConfigResolve.hs:167-175`).
+
+**Delta:** `vibe.cardano.node.pom` refuses exactly the same 8 rows, at the same JSON path, and accepts the other 33 with every resolved field equal (`consensus_mode`, the `GenesisConfigFlags`, every field of the `GenesisConfig`). Its messages are its own readers' (`unknown value 'Genesis'`, `expected an integer, but encountered 1.5`, `-1 is out of range`, `expected Bool, but encountered str`, Python type names where aeson writes `String`, `Array`), and `build_node_configuration` wraps them as `Error in creating the NodeConfiguration: <file>: <key>: <message>`.
+
+**Implications:** start-up only. The node refuses exactly the configurations Haskell refuses and runs the same Genesis configuration for every accepted one; only the explanatory text differs. No block, header or transaction is judged differently. The comparison is `test_vibe_rejection_texts_match_haskell`, one strict xfail per refused row (`tests/conformance/divergences/consensus.toml`); the verdicts, paths and fields are `test_vibe_matches_haskell_genesis_config`, which passes on all 41 rows.
+
+**Status:** kept. Porting aeson's messages to the node configuration readers belongs with M7.2.10c (VNODE-677), which ports aeson's error texts through `vibe.cardano.ledger.core._aeson`.
+
+**Discovered during:** M7.3.19a (VNODE-784), replaying the frozen M7.0.16 config vectors.

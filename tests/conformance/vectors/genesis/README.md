@@ -148,11 +148,11 @@ path is not a promise that the file will appear there.
 
 | Lane | Replay | Reads today | Family here |
 | --- | --- | --- | --- |
-| M7.3.19a config | `tests/conformance/genesis/test_genesis_config_vectors.py` | `genesis_config.jsonl` | `config` |
+| M7.3.19a config | `tests/conformance/genesis/test_genesis_config_vectors.py` | `config.jsonl` (repointed) | `config` |
 | M7.3.19b GSM | `tests/conformance/genesis/test_gsm_vectors.py` | `gsm/real_gsm_entry_points.jsonl` | `gsm-run`, `gsm-gen` |
 | M7.3.20a GDD | `tests/conformance/consensus/test_gdd_vectors.py` | `gdd_pure.json` | `gdd-run`, `gdd-static` |
 | M7.7.14a leaky bucket | `tests/conformance/consensus/test_leaky_bucket_vectors.py` | `leaky_bucket.json` | `leaky-bucket-run`, `leaky-bucket-gen` |
 | M7.7.16a Genesis fetch decision | `tests/conformance/network/test_fetch_decision_genesis_vectors.py` | `fetch-decision-genesis/` | `fetch-genesis` |
-| M7.7.17a trusted-state rule | `tests/conformance/genesis/test_outbound_connections_state_vectors.py` | `outbound_connections_state.jsonl` | `outbound-state` |
+| M7.7.17a trusted-state rule | `tests/conformance/genesis/test_outbound_connections_state_vectors.py` | `outbound-state.jsonl` (repointed) | `outbound-state` |
 | M7.7.15a CSJ governor | `tests/conformance/network/test_csj_governor_vectors.py` | `csj-governor/` | none yet: the `Jumping` operation sequences (T1(e) on the Genesis mode page) are not an exporter subcommand. `peer-sim` carries CSJ roles and events for the whole-client checks of M7.7.15b |
 | M7.6.10 LoE in ChainSel | `tests/conformance/differential/chainsel/test_chainsel_loe_differential.py` | `../chaindb/loe-scenarios.jsonl` | none yet: T3 (the Genesis mode page) gives the ledger-oracle ChainDB session (`infra/ledger-oracle/src/LedgerOracle/ChainDB.hs`) a `cdbsLoE` TVar and the `set_loe`, `trigger_reprocess` and `restart` operations. The session has `chaindb_reopen` (M7.6.6d), which is the restart; it has no LoE TVar, `set_loe` or `trigger_reprocess`, and this image has none of them |
