@@ -36,20 +36,17 @@ Haskell:
 from __future__ import annotations
 
 import json
-from fractions import Fraction
 
 import pytest
 
-from vibe.cardano.consensus.blockchain_time import SlotLength
+from vibe.cardano.consensus.byron.ledger import byron_era_params
 from vibe.cardano.consensus.hardfork.cardano.eras import DIJKSTRA_ERA_INDEX, CardanoEra
 from vibe.cardano.consensus.hardfork.cardano.protocol_params import (
     CardanoTriggerHardForkAtEpoch,
     read_cardano_protocol_params,
 )
 from vibe.cardano.consensus.hardfork.history import (
-    EraParams,
     Shape,
-    StandardSafeZone,
     Transitions,
     epoch_to_slot,
     run_query,
@@ -61,7 +58,7 @@ from vibe.cardano.consensus.hardfork.history.qry import (
     decode_interpreter,
     encode_interpreter,
 )
-from vibe.cardano.ledger.core.base_types import compute_stability_window
+from vibe.cardano.consensus.shelley.ledger import shelley_era_params
 from vibe.cardano.node.cardano_config import build_node_configuration
 from vibe.cardano.node.protocol.cardano import read_genesis_files
 
@@ -79,24 +76,18 @@ def _shape_and_triggers(devnet_dump) -> tuple[Shape, list]:
     nc = build_node_configuration(["run", "--config", str(devnet_dump.config)])
     files = read_genesis_files(nc.protocol_config, None)
     params = read_cardano_protocol_params(nc.protocol_config)
-    byron, sg = files.byron, files.shelley
-    k_byron = byron.k
-    byron_params = EraParams(
-        era_epoch_size=byron.epoch_slots,
-        era_slot_length=SlotLength(Fraction(byron.slot_duration_ms, 1000)),
-        era_safe_zone=StandardSafeZone(2 * k_byron),
-        era_genesis_win=2 * k_byron,
-    )
-    window = compute_stability_window(sg.sg_security_param, sg.sg_active_slot_coeff)
-    shelley_params = EraParams(
-        era_epoch_size=sg.sg_epoch_length,
-        era_slot_length=SlotLength(sg.sg_slot_length.seconds),
-        era_safe_zone=StandardSafeZone(window),
-        era_genesis_win=window,
-    )
+    # The node's own era parameters (byronEraParams, shelleyEraParams), not a
+    # copy of them here (VNODE-550 follow-up, M7.3.17b).
+    byron_params = byron_era_params(files.byron)
     # Byron, then Shelley, Allegra, Mary, Alonzo, Babbage, Conway. Dijkstra's
     # parameters are never reached: its trigger is a protocol version here.
-    shape = Shape((byron_params,) + (shelley_params,) * (int(CardanoEra.CONWAY)))
+    shape = Shape(
+        (byron_params,)
+        + tuple(
+            shelley_era_params(files.shelley, era)
+            for era in range(int(CardanoEra.SHELLEY), int(CardanoEra.CONWAY) + 1)
+        )
+    )
     t = params.cardano_hard_fork_triggers
     triggers = [t.shelley, t.allegra, t.mary, t.alonzo, t.babbage, t.conway]
     return shape, triggers

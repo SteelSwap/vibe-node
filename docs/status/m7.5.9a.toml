@@ -16,3 +16,11 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "the frozen 11.2.4 ledger oracle fromData verdicts (image sha256:04ad95cf), regenerated with python -m vibe.tools.oracle.script_context_vectors"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/plutus/ledger/golden/script_context_from_data.golden.json"
+
+[[evidence]]
+label = "M7.5.9d: 49 PlutusV1/V2 context-error cases (tx-utxo-31b/31c/31h/31i/31k-31m, the guard order, 31i against 31j/31k) judged by the pinned e7 applyTx at PV 10 and 11; vibe's library, mempool instance and node MempoolImpl give Haskell's verdict, TxId, mempool step and every byte but the held BadTranslation payload (PLU-1, six strict xfails)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_v1v2_context_haskell.py"
+
+[[evidence]]
+label = "the frozen V1/V2 context-error answers: pinned e7 image, inputs' SHA-256, gate corpus pre-states"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/ledger/v1v2-context/meta.json"

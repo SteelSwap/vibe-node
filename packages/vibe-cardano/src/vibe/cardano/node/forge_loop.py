@@ -1,11 +1,15 @@
 """Block forging loop -- VRF leader election and block production.
 
-Runs as an OS thread (not async). Uses threading.Event for slot timing
-and block arrival notification. Every read of the chain is a ChainDB query
-(``getCurrentChain``, ``withReadOnlyForkerAtPoint``, ``getTipPoint``), and the
-forged block goes to the ChainDB through ``addBlockAsync``.
+Runs as an OS thread (not async). The thread runs ``forge`` once for each
+change of the node's known slot (``knownSlotWatcher btime``, since M7.3.17b:
+the hard fork ``BlockchainTime``, never the wall clock directly). Every read
+of the chain is a ChainDB query (``getCurrentChain``,
+``withReadOnlyForkerAtPoint``, ``getTipPoint``, ``getCurrentLedger``), and
+the forged block goes to the ChainDB through ``addBlockAsync``.
 
 Haskell references:
+    - Ouroboros.Consensus.NodeKernel (forkBlockForging: knownSlotWatcher btime)
+    - Ouroboros.Consensus.BlockchainTime.API (knownSlotWatcher)
     - Ouroboros.Consensus.NodeKernel.Forge (forge, getBlockContext,
       getLedgerView, getTickedChainDepState, addBlockToChainDB;
       getIsLeaderProof is vibe.cardano.node.forge)
@@ -24,7 +28,6 @@ import asyncio
 import logging
 import threading
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from fractions import Fraction
 from typing import Any
 
@@ -44,6 +47,7 @@ __all__ = [
     "get_ledger_view",
     "get_ticked_chain_dep_state",
     "leader_sigma",
+    "tip_and_slot_epochs",
 ]
 
 logger = logging.getLogger(__name__)
@@ -213,9 +217,78 @@ def leader_sigma(ledger_view: PraosLedgerView, pool_id: bytes) -> Fraction:
     return entry.individual_pool_stake if entry is not None else Fraction(0)
 
 
+def tip_and_slot_epochs(
+    cfg: Any, chain_db: Any, tip_slot: int, slot: int
+) -> tuple[int, int] | None:
+    """The epochs of the tip's slot and of ``slot``, from the current ledger's ``EpochInfo``.
+
+    ``epochInfoLedger (configLedger cfg) (ledgerState <$> getCurrentLedger)``
+    (HardFork/Combinator/State.hs:161-168): the hard fork summary of the
+    ChainDB's current ledger state, so the epochs are per era (Byron epochs
+    of 21600 slots on preprod and mainnet, Shelley ones after), never one
+    era's ``slot // epochLength``. ``None`` when either slot is past that
+    summary's horizon (``PastHorizonException``, HardFork/History/Qry.hs:456):
+    the ledger read here may be older or newer than the one the
+    ``BlockchainTime`` cached its summary from, and a rollback can shorten the
+    horizon; the caller skips the slot rather than guessing.
+
+    Only the FORGE-6 gates 3 and 4 read it (interim, until M7.8.15); module
+    level so that tests can replace it.
+    """
+    from vibe.cardano.consensus.hardfork.combinator.state import epoch_info_ledger
+    from vibe.cardano.consensus.hardfork.history import PastHorizonException
+
+    ei = epoch_info_ledger(cfg.ledger, chain_db.get_current_ledger().ledger_state)
+    try:
+        return ei.epoch_info_epoch(tip_slot), ei.epoch_info_epoch(slot)
+    except PastHorizonException:
+        return None
+
+
+_STOPPED = object()
+
+
+class _WatcherStopped(Exception):
+    """The forge thread's watcher saw the node's shutdown event (vibe-only)."""
+
+
+def _run_watcher_until(watcher: Any, shutdown_event: threading.Event) -> None:
+    """``runWatcher`` of ``watcher`` in this thread, until ``shutdown_event`` is set.
+
+    The one port of ``runWatcher`` (Util/STM.hs:124-151) with its
+    ``blockUntilChanged`` (STM.hs:47-56), ``vibe.core.resource_registry``'s,
+    run on ``watcher`` wrapped so that it can stop: with ``wInitial =
+    Nothing`` the first value the reader gives is notified at once, then each
+    value whose fingerprint differs from the last one notified, every read
+    waiting as GHC's ``atomically`` does. The vibe-only ``shutdown_event``
+    check in the wrapped reader gives a value whose fingerprint differs from
+    every other, and its notification ends the thread, so the thread returns
+    when the node stops its threads (:meth:`vibe.cardano.node.run.NodeThreads.stop`
+    wakes blocked transactions); Haskell's thread is only cancelled.
+    """
+    from vibe.core.resource_registry import Watcher
+    from vibe.core.resource_registry import _run_watcher as run_watcher
+
+    def reader(tx: Any) -> Any:
+        return _STOPPED if shutdown_event.is_set() else watcher.w_reader(tx)
+
+    def fingerprint(a: Any) -> Any:
+        return _STOPPED if a is _STOPPED else watcher.w_fingerprint(a)
+
+    def notify(a: Any) -> None:
+        if a is _STOPPED:
+            raise _WatcherStopped
+        watcher.w_notify(a)
+
+    try:
+        run_watcher(Watcher(fingerprint, watcher.w_initial, notify, reader))
+    except _WatcherStopped:
+        return
+
+
 def forge_loop(
     config: NodeConfig,
-    slot_config: Any,
+    btime: Any,
     shutdown_event: threading.Event,
     block_received_event: threading.Event,
     chain_db: Any,
@@ -224,8 +297,14 @@ def forge_loop(
 ) -> None:
     """Slot-by-slot leadership check and block forging.
 
-    Runs as a regular OS thread function (NOT async). Wakes on either
-    the next slot boundary or when a new block arrives from a peer.
+    Runs as a regular OS thread function (NOT async). ``forge`` runs once
+    per change of the known current slot of ``btime`` (the node's hard fork
+    ``BlockchainTime``): ``knownSlotWatcher btime`` (BlockchainTime/API.hs:57-77)
+    as ``forkBlockForging`` runs it (NodeKernel.hs:539-564). While the slot
+    is unknown (the ledger tip is past the safe zone of the wall clock, as
+    while syncing) nothing runs and nothing is traced; a slot skipped under
+    load is not checked; a block arriving mid-slot does not run ``forge``
+    again.
 
     The start-up is ``blockForgingShelleyBased`` (ouroboros-consensus-cardano
     Cardano/Node.hs:1009-1040): ``hotKey <- instantiatePraosCredentials
@@ -251,7 +330,10 @@ def forge_loop(
     Interim until the full port (M7.8.15, VNODE-579): the era record of
     ``praos_block_forging`` instead of the hard fork one, so the leader check
     is :data:`vibe.cardano.node.forge.HardForkLeaderCheck`; FORGE-6 gates 1, 3
-    and 4; no mempool (MEMP-5).
+    and 4 (3 and 4 read the epochs from :func:`tip_and_slot_epochs`); no
+    mempool (MEMP-5); the watcher runs in this thread
+    (:func:`_run_watcher_until`), not in a ``forkLinkedWatcherAllocate``
+    thread of its own.
     """
     if config.pool_keys is None:
         return
@@ -264,6 +346,7 @@ def forge_loop(
         )
     cfg = pinfo.pinfo_config
 
+    from vibe.cardano.consensus.blockchain_time import known_slot_watcher
     from vibe.cardano.consensus.ledger.extended import TopLevelConfig
     from vibe.cardano.consensus.protocol.praos import PraosConfig, PraosParams
     from vibe.cardano.consensus.protocol.praos_common import (
@@ -272,10 +355,6 @@ def forge_loop(
         instantiate_praos_credentials,
     )
     from vibe.cardano.consensus.shelley.node_praos import praos_block_forging
-    from vibe.cardano.consensus.slot_arithmetic import (
-        slot_to_wall_clock,
-        wall_clock_to_slot,
-    )
     from vibe.cardano.forge import block as forge_block_module
     from vibe.cardano.forge.api import ForgeBlockArgs
     from vibe.cardano.forge.trace import (
@@ -385,8 +464,6 @@ def forge_loop(
             extra={"event": "ForgeStateInfo", "creds": _HFC_FORGE_LABEL},
         )
 
-    last_checked_slot = -1  # Track last slot we checked to avoid duplicates
-
     logger.info(
         "Forge loop started (%s, KES end period %d)",
         block_forging.forge_label,
@@ -398,6 +475,122 @@ def forge_loop(
             "kes_info": hot_key.get_info(),
         },
     )
+
+    def forge(slot: int) -> None:
+        # forge (NodeKernel/Forge.hs:61-149) for one known slot; each early
+        # ``return`` is its ``exitEarly`` (withEarlyExit_).
+        trace(TraceStartLeadershipCheck(slot))
+
+        # getBlockContext (Forge.hs:81, 166-182): which block to build on. A
+        # tip in this slot gives a sibling of it; an immutable slot or a tip
+        # from the future traces and forges nothing (exitEarly).
+        block_context = get_block_context(chain_db, slot)
+        if not isinstance(block_context, BlockContext):
+            trace(block_context)
+            return
+        prev_point = block_context.bc_prev_point
+        trace(TraceBlockContext(slot, block_context.bc_block_no, prev_point))
+
+        # NOT in Haskell (FORGE-6 gates 3 and 4, kept on purpose until
+        # M7.8.15's forge port, VNODE-579, deletes them): skip a slot in a
+        # later epoch than the ChainDB's tip. The epochs are the hard fork
+        # EpochInfo's of the current ledger (M7.3.17b), not slot // epochLength.
+        tip = chain_db.get_tip_point()
+        if isinstance(tip, Point):
+            epochs = tip_and_slot_epochs(cfg, chain_db, tip.slot, slot)
+            if epochs is None:
+                logger.debug("Forge.Loop.EpochPastHorizon: slot=%d tip_slot=%d", slot, tip.slot)
+                return
+            tip_epoch, forge_epoch = epochs
+            if forge_epoch > tip_epoch + 1:
+                logger.debug(
+                    "Forge.Loop.EpochBoundarySkip: slot=%d forge_epoch=%d tip_epoch=%d",
+                    slot,
+                    forge_epoch,
+                    tip_epoch,
+                )
+                return
+            if forge_epoch == tip_epoch + 1:
+                logger.debug(
+                    "Forge.Loop.EpochBoundaryWait: slot=%d forge_epoch=%d tip_epoch=%d",
+                    slot,
+                    forge_epoch,
+                    tip_epoch,
+                )
+                return
+
+        # The forker at bcPrevPoint (Forge.hs:84-140): if the chain switched
+        # away from bcPrevPoint since getBlockContext, no ledger state:
+        # TraceNoLedgerState, exitEarly.
+        with chain_db.with_read_only_forker_at_point(SpecificPoint(prev_point)) as forker:
+            if isinstance(forker, (PointNotOnChain, PointTooOld)):
+                trace(TraceNoLedgerState(slot, prev_point))
+                return
+            unticked = forker.roforker_get_ledger_state()
+        trace(TraceLedgerState(slot, prev_point))
+
+        try:
+            ledger_view = get_ledger_view(trace, cfg, slot, unticked)
+            if ledger_view is None:
+                return
+            ticked = get_ticked_chain_dep_state(cfg, slot, unticked, ledger_view)
+
+            # getIsLeaderProof (Forge.hs:102-109, 377-413): updateForgeState
+            # evolves the HotKey to the slot's KES period, then checkIsLeader
+            # and praosCheckCanForge; any other outcome is traced and exits.
+            is_leader = get_is_leader_proof(
+                trace,
+                forge_state_info_tracer,
+                block_forging,
+                top_level_config,
+                slot,
+                ticked,
+                protocol=hard_fork_leader_check,
+            )
+        except NotImplementedError as exc:
+            # Interim, not Haskell: a forecast or leader check this port does
+            # not have yet (the cross-era forecast past a known era end and
+            # the TPraos forecast, M7.3.18; a Byron state's
+            # ByronBlockNotSupported, DEFER-LOW). Haskell forecasts across
+            # eras here (HardFork/Combinator/Ledger.hs:475-620); vibe logs the
+            # error and forges nothing in the slot, with no trace event. Any
+            # other exception (a storage failure among them) still ends the
+            # linked forge thread.
+            logger.error("No leadership check at slot %d (not ported): %s", slot, exc)
+            return
+        if is_leader is None:
+            return
+
+        # No peer-tip check: Haskell's forge never reads a peer's tip; a block
+        # forged on a shorter chain simply loses chain selection. FORGE-6
+        # gate 5 (skip when an unvalidated peer tip was ahead) is deleted.
+
+        try:
+            # forgeBlock blockForging fbArgs (Forge.hs:119-140). The ticked
+            # ledger state is the adapter's: its tip, bcPrevPoint, and the
+            # ledger state's era. No mempool snapshot yet (MEMP-5).
+            forged = block_forging.forge_block(
+                ForgeBlockArgs(
+                    fb_config=top_level_config,
+                    fb_current_block_no=block_context.bc_block_no,
+                    fb_current_slot_no=slot,
+                    fb_current_ticked_ledger_state=_InterimTickedLedgerState(
+                        prev_point, unticked.ledger_state.era
+                    ),
+                    fb_txs=(),
+                    fb_is_leader=is_leader,
+                )
+            )
+            trace(TraceForgedBlock(slot, prev_point, forged))
+            # addBlockToChainDB (Forge.hs:146, 274-323).
+            add_block_to_chain_db(trace, chain_db, loop, slot, forged)
+        except Exception as exc:
+            # A ChainDB failure ends the node (the forge thread is linked;
+            # Storage/ChainDB/Impl/Background.hs:684-719). Other errors of
+            # the interim era adapter are logged, as before (M7.8.15).
+            if is_storage_failure(exc):
+                raise
+            logger.error("Failed to forge block at slot %d: %s", slot, exc)
 
     # The forge thread's own event loop, for addBlockAsync and blockProcessed.
     loop = asyncio.new_event_loop()
@@ -434,140 +627,10 @@ def forge_loop(
                 block_received_event.clear()
 
         # ---------------------------------------------------------------
-        # Main forge loop — runs until shutdown
+        # forkBlockForging: knownSlotWatcher btime $ \currentSlot ->
+        # withEarlyExit_ $ forge ... currentSlot (NodeKernel.hs:545-560)
         # ---------------------------------------------------------------
-
-        while not shutdown_event.is_set():
-            # Wait for next slot OR new block arrival (whichever first).
-            # This is the key difference from the async version: we wake
-            # immediately when a block arrives, eliminating one-slot lag.
-            next_slot = wall_clock_to_slot(datetime.now(UTC), slot_config) + 1
-            next_slot_time = slot_to_wall_clock(next_slot, slot_config)
-            timeout = max(0.0, (next_slot_time - datetime.now(UTC)).total_seconds())
-
-            block_received_event.wait(timeout=timeout)
-            block_received_event.clear()
-
-            if shutdown_event.is_set():
-                return
-
-            slot = wall_clock_to_slot(datetime.now(UTC), slot_config)
-
-            # Skip if we already checked this slot — prevents forging
-            # duplicate blocks when block_received_event wakes us mid-slot.
-            # Haskell's forge loop only checks each slot once.
-            if slot <= last_checked_slot:
-                continue
-            last_checked_slot = slot
-
-            trace(TraceStartLeadershipCheck(slot))
-
-            # getBlockContext (Forge.hs:81, 166-182): which block to build on. A
-            # tip in this slot gives a sibling of it; an immutable slot or a tip
-            # from the future traces and forges nothing (exitEarly).
-            block_context = get_block_context(chain_db, slot)
-            if not isinstance(block_context, BlockContext):
-                trace(block_context)
-                continue
-            prev_point = block_context.bc_prev_point
-            trace(TraceBlockContext(slot, block_context.bc_block_no, prev_point))
-
-            # NOT in Haskell (FORGE-6 gates 3 and 4, kept on purpose until
-            # M7.8.15's forge port, VNODE-579, deletes them): skip a slot in a
-            # later epoch than the ChainDB's tip.
-            tip = chain_db.get_tip_point()
-            if isinstance(tip, Point):
-                tip_epoch = tip.slot // config.epoch_length
-                forge_epoch = slot // config.epoch_length
-                if forge_epoch > tip_epoch + 1:
-                    logger.debug(
-                        "Forge.Loop.EpochBoundarySkip: slot=%d forge_epoch=%d tip_epoch=%d",
-                        slot,
-                        forge_epoch,
-                        tip_epoch,
-                    )
-                    continue
-                if forge_epoch == tip_epoch + 1:
-                    logger.debug(
-                        "Forge.Loop.EpochBoundaryWait: slot=%d forge_epoch=%d tip_epoch=%d",
-                        slot,
-                        forge_epoch,
-                        tip_epoch,
-                    )
-                    continue
-
-            # The forker at bcPrevPoint (Forge.hs:84-140): if the chain switched
-            # away from bcPrevPoint since getBlockContext, no ledger state:
-            # TraceNoLedgerState, exitEarly.
-            with chain_db.with_read_only_forker_at_point(SpecificPoint(prev_point)) as forker:
-                if isinstance(forker, (PointNotOnChain, PointTooOld)):
-                    trace(TraceNoLedgerState(slot, prev_point))
-                    continue
-                unticked = forker.roforker_get_ledger_state()
-            trace(TraceLedgerState(slot, prev_point))
-
-            try:
-                ledger_view = get_ledger_view(trace, cfg, slot, unticked)
-                if ledger_view is None:
-                    continue
-                ticked = get_ticked_chain_dep_state(cfg, slot, unticked, ledger_view)
-
-                # getIsLeaderProof (Forge.hs:102-109, 377-413): updateForgeState
-                # evolves the HotKey to the slot's KES period, then checkIsLeader
-                # and praosCheckCanForge; any other outcome is traced and exits.
-                is_leader = get_is_leader_proof(
-                    trace,
-                    forge_state_info_tracer,
-                    block_forging,
-                    top_level_config,
-                    slot,
-                    ticked,
-                    protocol=hard_fork_leader_check,
-                )
-            except NotImplementedError as exc:
-                # Interim, not Haskell: a forecast or leader check this port does
-                # not have yet (the cross-era forecast past a known era end and
-                # the TPraos forecast, M7.3.18; a Byron state's
-                # ByronBlockNotSupported, DEFER-LOW). Haskell forecasts across
-                # eras here (HardFork/Combinator/Ledger.hs:475-620); vibe logs the
-                # error and forges nothing in the slot, with no trace event. Any
-                # other exception (a storage failure among them) still ends the
-                # linked forge thread.
-                logger.error("No leadership check at slot %d (not ported): %s", slot, exc)
-                continue
-            if is_leader is None:
-                continue
-
-            # No peer-tip check: Haskell's forge never reads a peer's tip; a block
-            # forged on a shorter chain simply loses chain selection. FORGE-6
-            # gate 5 (skip when an unvalidated peer tip was ahead) is deleted.
-
-            try:
-                # forgeBlock blockForging fbArgs (Forge.hs:119-140). The ticked
-                # ledger state is the adapter's: its tip, bcPrevPoint, and the
-                # ledger state's era. No mempool snapshot yet (MEMP-5).
-                forged = block_forging.forge_block(
-                    ForgeBlockArgs(
-                        fb_config=top_level_config,
-                        fb_current_block_no=block_context.bc_block_no,
-                        fb_current_slot_no=slot,
-                        fb_current_ticked_ledger_state=_InterimTickedLedgerState(
-                            prev_point, unticked.ledger_state.era
-                        ),
-                        fb_txs=(),
-                        fb_is_leader=is_leader,
-                    )
-                )
-                trace(TraceForgedBlock(slot, prev_point, forged))
-                # addBlockToChainDB (Forge.hs:146, 274-323).
-                add_block_to_chain_db(trace, chain_db, loop, slot, forged)
-            except Exception as exc:
-                # A ChainDB failure ends the node (the forge thread is linked;
-                # Storage/ChainDB/Impl/Background.hs:684-719). Other errors of
-                # the interim era adapter are logged, as before (M7.8.15).
-                if is_storage_failure(exc):
-                    raise
-                logger.error("Failed to forge block at slot %d: %s", slot, exc)
+        _run_watcher_until(known_slot_watcher(btime, forge), shutdown_event)
     finally:
         loop.close()
         # forkLinkedWatcherAllocate ... finalize (NodeKernel.hs:539-570).
