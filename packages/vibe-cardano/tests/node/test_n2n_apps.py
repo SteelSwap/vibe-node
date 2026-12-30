@@ -650,15 +650,22 @@ def test_measure_threads_and_rss_per_peer(registry: Any) -> None:
     node = H.Node(registry)
     trunk = H.chain(3)
     tree = H.BlockTree(trunk)
-    base_threads, base_rss = threading.active_count(), H.rss_bytes()
+    # Only the threads this test starts: a thread an earlier test left on this worker may
+    # end at any time, which would move a process-wide count (threading.active_count).
+    base = set(threading.enumerate())
+
+    def ours() -> int:
+        return len(set(threading.enumerate()) - base)
+
+    base_threads, base_rss = 0, H.rss_bytes()
     node.connect(H.Peer(1, tree, H.banal(trunk[-1])))
     node.wait_tip(trunk[-1])
     H.wait_until(lambda: node.handles() == {1}, 5, "peer 1 registered")
-    one_threads, one_rss = threading.active_count(), H.rss_bytes()
+    one_threads, one_rss = ours(), H.rss_bytes()
     for pid in range(2, 11):
         node.connect(H.Peer(pid, tree, H.banal(trunk[-1])))
     H.wait_until(lambda: node.handles() == set(range(1, 11)), 10, "10 peers registered")
-    ten_threads, ten_rss = threading.active_count(), H.rss_bytes()
+    ten_threads, ten_rss = ours(), H.rss_bytes()
     print(
         "\nper-peer measurement:"
         f" threads base={base_threads} one={one_threads} ten={ten_threads}"
