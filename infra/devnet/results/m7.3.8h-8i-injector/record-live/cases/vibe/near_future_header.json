@@ -1,0 +1,63 @@
+{
+ "case": "near_future_header",
+ "end": "2026-12-30T08:16:03.295Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [],
+  "pending": "M7.7.13",
+  "phases": 1,
+  "served_tip": "52a506ebb3f96b863beaab24fa9eee2da64f44ea03c79d2f14889f5e45461c9f",
+  "stage": "",
+  "tip": "52a506ebb3f96b863beaab24fa9eee2da64f44ea03c79d2f14889f5e45461c9f",
+  "tip_block_no": 78,
+  "verdict": "accept",
+  "wait": true
+ },
+ "findings": [
+  "VNODE-805",
+  "VNODE-574"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client/InFutureCheck.hs handleHeaderArrival (waits for the onset), 206-207 defaultClockSkew",
+ "module": "M7.3.8i",
+ "observed": {
+  "connections": 1,
+  "drops": 0,
+  "early_drops": 0,
+  "headers_sent": 79,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "live": {
+   "fetched_before_onset_s": 0.9963526725769043,
+   "hash": "52a506ebb3f96b863beaab24fa9eee2da64f44ea03c79d2f14889f5e45461c9f",
+   "lead_s": 0.9973270893096924,
+   "onset": 1798618559.9,
+   "parent": "4152bcbcc0f8b83908cad4f1933f98cd8bd2b712985f4dc1489881096350ad1d",
+   "slot": 1979,
+   "target": 78
+  },
+  "needles": {},
+  "phase": 0,
+  "tip": {
+   "block": 78,
+   "hash": "52a506ebb3f96b863beaab24fa9eee2da64f44ea03c79d2f14889f5e45461c9f",
+   "slot": 1979
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": false,
+  "dropped_early": false,
+  "early_fetch": true,
+  "exited": false,
+  "reason": "the served chain's tip, no rejection logged",
+  "tip": "52a506ebb3f96b863beaab24fa9eee2da64f44ea03c79d2f14889f5e45461c9f",
+  "tip_name": "pool[78] #78",
+  "tip_role": "target",
+  "verdict": "adopted"
+ },
+ "reason": "fetched the target 1.00 s before its slot's onset",
+ "start": "2026-12-30T08:15:25.142Z",
+ "verdict": "fail",
+ "victim": "vibe",
+ "what": "a forged block's header 1 s before its slot's onset (inside the 2 s clock skew): the victim adopts it, but does not fetch it before the onset"
+}
