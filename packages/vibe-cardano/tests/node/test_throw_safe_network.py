@@ -25,6 +25,7 @@ the tests after it.
 from __future__ import annotations
 
 import asyncio
+import queue
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -36,6 +37,7 @@ from vibe.cardano.network.blockfetch_client_state import TFetchRequestVar
 from vibe.cardano.network.chainsync_client import ControlMessage
 from vibe.cardano.network.control_message import ControlMessageVar
 from vibe.cardano.node import n2n_apps
+from vibe.cardano.node.n2n_connection import InitiatorConnection
 from vibe.core.resource_registry import AsyncCancelled, thread_id, with_registry
 
 pytestmark = pytest.mark.unit
@@ -253,3 +255,173 @@ def test_a_throw_to_a_fetch_request_notify_leaves_the_waiter_lock_free() -> None
     t, free = _p1(var._lock, var.notify, "blockFetchLogic")
     assert isinstance(t.error, AsyncCancelled)
     assert free, "the fetch request's waiter lock was left held by the cancelled notify"
+
+
+# ---------------------------------------------------------------------------
+# Row 9: the outcome write of a connection's app thread
+# ---------------------------------------------------------------------------
+
+
+def _connection(loop: asyncio.AbstractEventLoop, mux: Any = None) -> InitiatorConnection:
+    """An initiator connection over a mux it does not own (as the node's connector passes one)."""
+    return InitiatorConnection(
+        None,  # type: ignore[arg-type]
+        None,
+        "conn-under-test",
+        mux,
+        channels={},
+        mux_loop=loop,
+    )
+
+
+def test_a_throw_landing_as_an_app_fails_still_records_its_outcome() -> None:
+    """A throw that lands between the app's failure and the outcome write cannot skip the write.
+
+    Haskell: ``forkJob'`` (network-mux ``Control/Concurrent/JobPool.hs:117-163``)
+    runs the job under ``mask_`` with ``restore action``: the handler and the
+    ``atomically`` that writes the result run masked, so a ``throwTo`` waits
+    until the result is written. Survey row 9: the outcome was written from an
+    unmasked ``except`` clause.
+
+    Deterministic: the app blocks in a C call (``SimpleQueue.get``) that ends
+    by raising ``queue.Empty``; the cancel thrown meanwhile is pending, and an
+    exception raised by a C call skips the check at its end, so the cancel
+    lands at the first check after it, which is in the handler.
+    """
+    loop = asyncio.new_event_loop()
+    conn = _connection(loop)
+    blocked = threading.Event()
+
+    def app() -> None:
+        blocked.set()
+        queue.SimpleQueue().get(timeout=0.3)  # raises queue.Empty from C
+
+    with with_registry() as reg:
+        thread = reg.fork_thread("ChainSyncClient conn-under-test", conn._record("cs", app))
+        assert blocked.wait(2)
+        time.sleep(0.05)
+        thread_id(thread).throw_to(AsyncCancelled())
+        deadline = time.monotonic() + 2
+        while not thread._done.is_set() and time.monotonic() < deadline:  # type: ignore[attr-defined]
+            time.sleep(0.01)
+    loop.close()
+    outcome = conn.results().get("cs")
+    assert outcome is not None, "the app thread ended with no outcome recorded"
+    assert isinstance(outcome.error, queue.Empty), outcome  # the app's own failure
+
+
+# ---------------------------------------------------------------------------
+# Row 16: _close_mux's wait
+# ---------------------------------------------------------------------------
+
+
+class _SlowCloseMux:
+    """A mux whose close takes a moment on its loop."""
+
+    def __init__(self, delay: float = 0.05) -> None:
+        self.closed = threading.Event()
+        self.delay = delay
+
+    async def close(self) -> None:
+        await asyncio.sleep(self.delay)
+        self.closed.set()
+
+
+class _LoopThread:
+    """An event loop running on a thread of its own, as ``vibe-receive`` runs the muxes."""
+
+    def __init__(self) -> None:
+        self.loop = asyncio.new_event_loop()
+        self.thread = threading.Thread(target=self.loop.run_forever, name="mux loop", daemon=True)
+        self.thread.start()
+
+    def responsive(self, bound: float) -> bool:
+        """Whether the loop runs a callback within ``bound`` seconds."""
+        ran = threading.Event()
+        self.loop.call_soon_threadsafe(ran.set)
+        return ran.wait(bound)
+
+    def stop(self) -> None:
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self.thread.join(2)
+        if not self.thread.is_alive():
+            self.loop.close()
+
+
+def test_a_throw_to_a_closing_connection_cannot_wedge_the_mux_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P1 on the close's future: a throw during ``_close_mux`` leaves the mux loop running.
+
+    Haskell: ``Mux.stop`` is one ``atomically (writeTQueue muxControlCmdQueue
+    CmdShutdown)`` (``Network/Mux.hs:195-197``): no lock is shared with the
+    mux's threads. Survey row 16: ``_close_mux`` waited in
+    ``concurrent.futures.Future.result``, whose ``Condition`` (an ``RLock``)
+    a throw could leave owned by the connection's thread; the loop's
+    ``set_result`` then blocked on it, and every mux on that loop with it
+    (86 of 200).
+
+    The future ``run_coroutine_threadsafe`` returns is held by a helper while
+    the connection's thread closes the mux, so that a wait on the future
+    blocks in the future's acquire; the throw then lands right after it.
+    """
+    lt = _LoopThread()
+    mux = _SlowCloseMux(0.3)  # still closing when the throw arrives
+    conn = _connection(lt.loop, mux)
+    real = asyncio.run_coroutine_threadsafe
+    holders: list[_Holder] = []
+    futures: list[Any] = []
+
+    def run_held(coro: Any, loop: asyncio.AbstractEventLoop) -> Any:
+        fut = real(coro, loop)
+        futures.append(fut)
+        holders.append(_Holder(fut._condition))
+        return fut
+
+    monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", run_held)
+    t = _Registered(conn._close_mux, "Connection conn-under-test")
+    try:
+        deadline = time.monotonic() + 2
+        while not holders and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert holders, "the close was never scheduled"
+        time.sleep(0.05)  # the connection's thread waits for the close
+        t.throw(AsyncCancelled())
+        time.sleep(0.02)
+        holders[0].let_go()
+        assert t.ended.wait(2), "the connection's thread never ended"
+        assert isinstance(t.error, AsyncCancelled)
+        assert mux.closed.wait(1), "the mux never closed"
+        time.sleep(0.05)  # the close's task ends: the loop sets the future's result
+        # (no repr of the future in the message: its repr takes the lock)
+        future_free = _takes_within(futures[0]._condition, 1.0)
+        assert future_free, "the close's future was left owned by the cancelled connection thread"
+        assert lt.responsive(1.0), "the mux loop was wedged on the close's future"
+    finally:
+        monkeypatch.undo()
+        t.close()
+        lt.stop()
+
+
+def test_close_mux_waits_for_the_close_then_returns() -> None:
+    """Without a throw, ``_close_mux`` returns once the mux's close has run on its loop."""
+    lt = _LoopThread()
+    mux = _SlowCloseMux()
+    conn = _connection(lt.loop, mux)
+    try:
+        started = time.monotonic()
+        conn._close_mux()
+        assert mux.closed.is_set()
+        assert time.monotonic() - started < 1.0
+    finally:
+        lt.stop()
+
+
+def test_close_mux_on_a_stopped_loop_returns_at_once() -> None:
+    """A mux whose loop has closed is down already: ``_close_mux`` returns without waiting."""
+    loop = asyncio.new_event_loop()
+    loop.close()
+    conn = _connection(loop, _SlowCloseMux())
+    started = time.monotonic()
+    conn._close_mux()
+    assert time.monotonic() - started < 0.5
