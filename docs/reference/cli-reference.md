@@ -102,10 +102,14 @@ mempool, LedgerDB and network settings are parsed and checked but not yet acted
 on; the gap entry names the module that wires each.
 
 `ConsensusMode: GenesisMode` parses (the official mainnet and preview files use
-it) and is then refused: vibe-node implements Praos mode only. Use a copy of the
+it) and is then refused: vibe-node implements Praos mode only, until Genesis
+mode lands ([M7.3.19](../development/genesis-mode.md)). Use a copy of the
 file with `"ConsensusMode": "PraosMode"` and without `LowLevelGenesisOptions`
 (valid only in Genesis mode); nothing else changes, so every hash still holds.
 The preview compose file's `genesis-init` service makes that copy with `jq`.
+`LowLevelGenesisOptions` is already parsed and checked as cardano-node does,
+in every mode, and resolved with `mkGenesisConfig` (M7.3.19a; see
+[the Genesis configuration](../development/subsystems/consensus.md#the-genesis-configuration-m7319a-vnode-784)).
 
 ### Genesis hashes
 

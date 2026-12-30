@@ -13,6 +13,9 @@ writes it at the top of each loop iteration with ``toPublicState`` (GT:856-862),
 and cardano-node creates the variable empty (``makePublicPeerSelectionStateVar``,
 GT:846-849), so a request before the governor's first iteration gets ``[]``.
 
+``AssociationMode`` (GT:725-744) is the classification the Cardano governor's
+trusted-state rule reads (M7.7.17a, :mod:`.outbound_state`).
+
 The policy values are ``simplePeerSelectionPolicy``'s (POL:146-172), which
 cardano-node uses unchanged for everything here; they are compile-time
 constants, with no configuration key.
@@ -20,6 +23,7 @@ constants, with no configuration key.
 
 from __future__ import annotations
 
+import enum
 from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from typing import Any
@@ -36,6 +40,7 @@ __all__ = [
     "POLICY_CLEAR_FAIL_COUNT_DELAY",
     "POLICY_MAX_CONNECTION_RETRIES",
     "REPROMOTE_ERROR_DELAY",
+    "AssociationMode",
     "PublicPeerSelectionState",
     "empty_public_peer_selection_state",
     "make_public_peer_selection_state_var",
@@ -112,3 +117,16 @@ def to_advertise_peers_map(
     }
     out.update(dict.fromkeys(bootstrap_peers, PeerAdvertise.DO_NOT_ADVERTISE_PEER))
     return out
+
+
+class AssociationMode(enum.Enum):
+    """``AssociationMode`` (GT:725-744): can this node only ever reach its local roots?
+
+    ``LOCAL_ROOTS_ONLY`` for a hidden relay or a block producer: no ledger peers,
+    no peer sharing, and no (or an empty list of) bootstrap peers;
+    ``UNRESTRICTED`` otherwise. Computed by ``readAssociationMode``
+    (:func:`.outbound_state.read_association_mode`).
+    """
+
+    LOCAL_ROOTS_ONLY = "LocalRootsOnly"
+    UNRESTRICTED = "Unrestricted"

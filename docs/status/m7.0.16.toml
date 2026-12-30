@@ -1,0 +1,5 @@
+module = "m7.0.16"
+vnode = "VNODE-801"
+state = "merged"
+closes = []
+summary = "The genesis-traces exporter image (infra/ledger-oracle/genesis-traces/), written but NOT built yet: the Dockerfile, the Haskell exporter (config, leaky-bucket, gsm, gdd, outbound-state, fetch-genesis, peer-sim and tasty subcommands over the cardano-node 11.2.4 build plan, compiling the consensus-diffusion-test modules and the leaky bucket's tests with five checked export-list edits), the Python writer vibe.tools.oracle.genesis_traces (no pinned image yet), the vector formats (tests/conformance/vectors/genesis/README.md, no vectors yet) and the consumer test, which skips as pending evidence until the vectors are frozen. The exporter has never been compiled: the first build runs on the devnet host through infra/ledger-oracle/scripts/build_genesis_traces.sh. Pending: the build, the image pin, the frozen vectors and their replay by the Genesis library lanes."

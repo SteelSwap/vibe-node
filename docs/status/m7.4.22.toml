@@ -20,3 +20,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differ
 [[evidence]]
 label = "No-false-reject preview replay, 1,211 blocks A to B through tickThenApply (m7.4.25, tests/conformance/differential/block/test_preview_replay.py)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/block/test_preview_replay.py"
+
+[[evidence]]
+label = "M7.0.11g: BBODY and LEDGERS on block-only outcomes against the pinned e7 apply_block at PV 10 and PV 11 (BodyRefScriptsSizeTooBig at the limit, over it and its PV 11 running union; IsValid=False transactions; same-block spends; mis-flagged transactions), every failure and argument compared (tests/conformance/differential/block/test_block_only_cases.py; vectors tests/conformance/vectors/block/block-only-cases)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/block/test_block_only_cases.py"

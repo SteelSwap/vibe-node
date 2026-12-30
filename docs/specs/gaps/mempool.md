@@ -411,7 +411,8 @@ How the refusal stays a refusal:
 *Evidence:*
 
 - `packages/vibe-cardano/tests/network/n2c/test_local_tx_submission_live.py`: the node's ChainDB, with its LedgerDB at the state a live 11.2.4 node held (slot 1358), and the node's `open_node_mempool` call. All 12 frames that node received (`n2c_submit.jsonl`) get its answers byte for byte, in its order: `MsgAcceptTx` for `control_valid`, its two `MsgRejectTx` and its nine closes; the mempool after each is the node's (1 tx, 204 bytes, slot 1359 at the end). The same over the N2C socket on V23 connections (`test_n2c_server_cutover.py`).
-- The gate corpus through `MempoolImpl` at PV 10 and PV 11: every decodable case gives Haskell's stage, TxId and bytes (`tests/conformance/differential/tx/test_cardano_mempool.py`); the tx differential's mempool and N2C sinks agree on all kinds (`test_tx_differential.py`).
+- The gate corpus through `MempoolImpl` at PV 10 and PV 11 (`tests/conformance/differential/tx/test_cardano_mempool.py`): all 8727 decodable non-Plutus cases per PV give Haskell's stage, TxId and bytes (7916 when this entry was written; M7.4.21d added 811). Its 811 version-3 rows also give Haskell's `MsgAcceptTx`/`MsgRejectTx` bytes through the LocalTxSubmission server. The 430 Plutus cases per PV failed closed before M7.4.9b (below).
+- The tx differential's mempool and N2C sinks agree on all 39 kinds (`test_tx_differential.py`): 278 accepted and 491 rejected byte for byte, plus 175 connection closes.
 - Revalidation through the node's wiring keeps and drops the same transactions as Haskell (203 and 15), with the same bytes (`test_node_wiring_revalidates_on_a_new_tip`).
 
 No block or tip behaviour changes.
