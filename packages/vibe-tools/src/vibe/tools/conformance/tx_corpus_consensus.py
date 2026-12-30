@@ -116,6 +116,7 @@ class ConsensusSink:
         self.nes = nes
         self.start, self.tables = _ticked(nes)
         self.before: dict[int, Any] = {}
+        self.setup: Any = None
 
     def prepare(
         self, rows: Sequence[Mapping[str, Any]], verdicts: Sequence[Mapping[str, Any]]
@@ -133,10 +134,28 @@ class ConsensusSink:
                 if out[0].stage != "accepted":
                     raise AssertionError(f"pv{self.pv} corpus case {r['n']}: {out[0]}")
                 st = out[1]
+        # Generator version 3's setup family, threaded from the tick (tx_corpus.judge).
+        setup = self.start
+        for r, v in zip(rows, verdicts, strict=True):
+            if r["family"] != tx_corpus.SETUP_FAMILY:
+                continue
+            out = self.add(setup, bytes.fromhex(r["cbor"]), WhetherToIntervene.INTERVENE)
+            if v["stage"] != "accepted" or out[0].stage != "accepted":
+                setup = None
+                break
+            setup = out[1]
+        self.setup = setup
 
     def state_for(self, row: Mapping[str, Any]) -> Any:
-        """The mempool state a case is judged against: before its base, or the tick."""
-        return self.before[row["base_n"]] if row["base_n"] is not None else self.start
+        """The mempool state a case is judged against: before its base, the setup state
+        (generator version 3), or the tick (:func:`vibe.tools.conformance.tx_corpus.state_key`).
+        """
+        key = tx_corpus.state_key(row)
+        if key == "setup":
+            if self.setup is None:
+                raise AssertionError(f"pv{self.pv}: vibe did not reach the setup state")
+            return self.setup
+        return self.before[key] if isinstance(key, int) else self.start
 
     def add(
         self, is_state: Any, cbor: bytes, wti: Any
@@ -260,15 +279,23 @@ def _judge_do_not_intervene(
             if a.accepted:
                 state = a.state_id
                 threaded.append(state)
+    setup = t0
+    for r in rows:
+        if r["family"] == tx_corpus.SETUP_FAMILY:
+            a = oracle.apply_tx_detailed(setup, bytes.fromhex(r["cbor"]))
+            if not a.accepted:
+                raise ValueError(f"Haskell refuses the setup transaction: {a.era_err_text}")
+            setup = a.state_id
+            threaded.append(setup)
+
+    def state_of(r: Mapping[str, Any]) -> str:
+        key = tx_corpus.state_key(r)
+        return setup if key == "setup" else before[key] if isinstance(key, int) else t0
+
     pick = [r for r in rows if r["n"] in targets]
     got = oracle.request_many(
         [
-            {
-                "op": "apply_tx",
-                "state": int(before[r["base_n"]] if r["base_n"] is not None else t0),
-                "cbor": r["cbor"],
-                "intervene": False,
-            }
+            {"op": "apply_tx", "state": int(state_of(r)), "cbor": r["cbor"], "intervene": False}
             for r in pick
         ]
     )
