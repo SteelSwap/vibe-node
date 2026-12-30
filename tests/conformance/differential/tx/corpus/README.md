@@ -37,6 +37,38 @@ cases per PV are judged too; the Plutus kinds must fail closed (`MempoolFailClos
 | `do_not_intervene.jsonl.gz` | per PV and `n`: the oracle's `apply_tx` with `intervene: false` (a peer's transaction, `applyAlonzoBasedTx`) on the 90 decodable cases whose is-valid flag is `False`, against the state their `Intervene` verdict was judged on; same fields as the verdicts |
 | `do_not_intervene.meta.json` | its provenance (image ID, the corpus meta it belongs to, the file's hash); frozen by `python -m vibe.tools.conformance.tx_corpus_consensus --freeze-do-not-intervene` |
 
+## Generator version 3: pending its freeze (`pending/`)
+
+`tx_corpus_gen` is at generator version 3 (m7.4.21d, the conformance audit's G2 and G7
+rows and C-04); the frozen corpus is still version 2. Version 3 appends 810 cases in 24
+kinds and one setup transaction after the 11,105 frozen rows, which keep their bytes and
+their numbers; the planted outputs and the ticked states (`pv<N>/pre.nes.cbor.gz`) do not
+change, so the sets built on them (scripts-needed, scripts-provided, utxo-order) keep
+theirs.
+
+| File | Contents |
+|---|---|
+| `pending/cases.jsonl.gz` | the new rows, numbered after the frozen ones, the same fields as `cases.jsonl.gz` and, on the cases judged on the setup state, `"state": "setup"`. **No verdict**: Haskell's come from the freeze |
+| `pending/manifest.json` | the new kinds (class, count, state, what the bytes do), the setup transaction (TxId, inputs, outputs, script accounts), the frozen pre-states' hashes, the freeze image and commands |
+
+The kinds: an unsigned tag-7 registration, unsigned DRep, committee and SPO voters (alone
+and one or two of three), a pool owner who does not sign; PlutusV1/V2/V3-locked outputs
+spent with and without their datum, V1/V2 and V3 outputs without a datum; well-formed,
+malformed, PV 11-only and edge Plutus scripts in an output, in a collateral return and in
+the auxiliary data; zero withdrawals from a native-script and a PlutusV3-script stake
+account (the redeemer at Haskell's `Ord AccountAddress` index, or at the map's wire
+position); a guardrails policy without its script. The kinds spending a Plutus-locked
+output or withdrawing from a script account are judged on the state the setup
+transaction leaves (it creates those outputs and registers the two script accounts with
+tag-0 certificates); the setup row itself is judged on the tick like any case.
+
+The freeze (on the devnet host, the pinned image): `python -m vibe.tools.conformance.tx_corpus --freeze`
+judges exactly the committed pending bytes (it refuses otherwise), writes every file and
+removes `pending/`; then `python -m vibe.tools.conformance.tx_corpus_consensus
+--freeze-do-not-intervene` (its meta names this meta's hash). Until then
+`test_tx_corpus_pending.py` checks that `pending/` is the generator's, byte for byte, and
+what each kind's bytes are; `--check-pending` does the same without pytest.
+
 Held off (each also named in the module docstring that owns it):
 
 | Item | Owner (module/lane) | Plane | Where recorded | Unblocks when |

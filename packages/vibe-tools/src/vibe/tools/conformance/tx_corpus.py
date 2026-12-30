@@ -36,7 +36,20 @@ The cases (:func:`cases`)
       (:mod:`vibe.tools.conformance.mutations`), 30 per kind, judged against
       the threaded state before their base;
     * the generated classes (:mod:`vibe.tools.conformance.tx_corpus_gen`),
-      each judged alone against the ticked state.
+      each judged alone against the ticked state;
+    * from generator version 3, ``setup``: one transaction
+      (:func:`~vibe.tools.conformance.tx_corpus_gen.setup_tx`) judged against the
+      ticked state; the generated kinds whose rows carry ``"state": "setup"`` are
+      judged against the state it leaves (Plutus-locked outputs with and without a
+      datum hash, two script stake accounts). The ticked state itself is unchanged.
+
+Version 3's cases wait for their freeze (pending/)
+    Until the corpus is re-frozen at :data:`~vibe.tools.conformance.tx_corpus_gen.GENERATOR_VERSION`,
+    the rows that version adds are committed without verdicts as the oracle's input:
+    ``pending/cases.jsonl.gz`` (the rows after the frozen ones, same fields) and
+    ``pending/manifest.json`` (the kinds, the setup transaction, the sources' hashes and
+    the freeze commands; :func:`pending_files`). ``--freeze`` judges exactly those bytes
+    (it refuses if the regenerated rows differ) and removes ``pending/``.
 
 What is frozen (tests/conformance/differential/tx/corpus/)
     ``cases.jsonl.gz`` (per case: ``n``, ``family``, ``cls``, ``kind``,
@@ -105,21 +118,28 @@ from vibe.tools.conformance.tx_corpus_gen import PLANT_TXID, PLANTED, SEED, Ctx
 __all__ = [
     "MUTATION_PER_KIND",
     "OUT",
+    "PENDING",
     "PHASE2_KINDS",
     "POST_PER_KIND",
     "PVS",
+    "SETUP_FAMILY",
     "SHARD",
     "CorpusLibrarySink",
     "cases",
     "context",
     "derive_snapshot",
+    "frozen_version",
     "load_cases",
     "load_pre",
     "load_verdicts",
     "main",
+    "pending_files",
+    "pending_manifest",
+    "pending_rows",
     "post_state_digests",
     "post_state_rows",
     "shards",
+    "state_key",
 ]
 
 REPO = Path(__file__).resolve().parents[6]
@@ -127,6 +147,15 @@ FIXTURE = txdiff.FIXTURE
 OUT = REPO / "tests/conformance/differential/tx/corpus"
 CASES = OUT / "cases.jsonl.gz"
 META = OUT / "corpus.meta.json"
+#: Version 3's input rows, committed without verdicts until the freeze (:func:`pending_files`).
+PENDING = OUT / "pending"
+PENDING_CASES = PENDING / "cases.jsonl.gz"
+PENDING_MANIFEST = PENDING / "manifest.json"
+#: The family of the setup transaction (generator version 3).
+SETUP_FAMILY = "setup"
+#: The image the version-3 freeze is planned with: the pinned amd64 e7 build on the
+#: devnet host (infra/ledger-oracle/README.md, m7.0.11c).
+FREEZE_IMAGE = "vibe-node/ledger-oracle:11.2.4-e7"
 PVS = (10, 11)
 #: Cases per test shard: one shard of vibe's ``MEMPOOL`` fits CI's 60 s per test.
 SHARD = 250
@@ -331,9 +360,11 @@ def context() -> Ctx:
     g = json.loads((FIXTURE / "env/shelley-genesis.json").read_text())
     pools = nes.nes_es.es_l_state.ls_cert_state.pstate.ps_stake_pools
     p1 = pools[gov_vectors.kh("p1")]
-    view = get_language_view(10, pp.cpp_cost_models, Language.PlutusV3)
-    if get_language_view(11, pp.cpp_cost_models, Language.PlutusV3) != view:
-        raise ValueError("the PlutusV3 language view depends on the protocol version")
+    views = {}
+    for lang in (Language.PlutusV1, Language.PlutusV2, Language.PlutusV3):
+        views[lang] = get_language_view(10, pp.cpp_cost_models, lang)
+        if get_language_view(11, pp.cpp_cost_models, lang) != views[lang]:
+            raise ValueError(f"the {lang.name} language view depends on the protocol version")
 
     def frac(x: Any) -> Fraction:
         return Fraction(str(x)) if not isinstance(x, Fraction) else x
@@ -364,7 +395,9 @@ def context() -> Ctx:
         max_tx_ex=(ex.mem, ex.steps),
         collateral_percent=pp.cpp_collateral_percentage,
         p1_vrf=bytes(p1.sps_vrf),
-        lang_view_v3=view,
+        lang_view_v3=views[Language.PlutusV3],
+        lang_view_v1=views[Language.PlutusV1],
+        lang_view_v2=views[Language.PlutusV2],
     )
 
 
@@ -373,22 +406,12 @@ def context() -> Ctx:
 # ---------------------------------------------------------------------------
 
 
-def cases() -> list[dict[str, Any]]:
-    """Every case, in corpus order; a function of :data:`SEED` and the frozen inputs alone."""
+def cases(version: int = tx_corpus_gen.GENERATOR_VERSION) -> list[dict[str, Any]]:
+    """Every case of generator ``version``, in corpus order; a function of :data:`SEED`
+    and the frozen inputs alone. A later version only appends rows.
+    """
     out: list[dict[str, Any]] = []
-
-    def add(family: str, cls: str, kind: str, index: int, base_n: int | None, cbor: bytes) -> None:
-        out.append(
-            {
-                "n": len(out),
-                "family": family,
-                "cls": cls,
-                "kind": kind,
-                "index": index,
-                "base_n": base_n,
-                "cbor": cbor.hex(),
-            }
-        )
+    add = _row_adder(out, 0)
 
     rows = txdiff.corpus_rows()
     for r in rows:
@@ -397,11 +420,69 @@ def cases() -> list[dict[str, Any]]:
         group = mutations.MUTATIONS[c.kind].group
         cls = "short_signature" if group == "short-signature" else f"corpus_{group}"
         add("corpus_mutation", cls, f"mut_{c.kind}", c.n, c.base_n, c.cbor)
-    ctx = context()
-    for name, k in tx_corpus_gen.KINDS.items():
-        for i in range(k.count):
-            add("generated", k.cls, name, i, None, tx_corpus_gen.build_case(name, i, ctx))
+    _add_generated(add, context(), version, 0)
     return out
+
+
+def _row_adder(out: list[dict[str, Any]], n0: int) -> Callable[..., None]:
+    """Append a case row to ``out``, numbered from ``n0``; ``state`` only when given (the
+    rows of generator versions 1 and 2 keep their bytes).
+    """
+
+    def add(
+        family: str,
+        cls: str,
+        kind: str,
+        index: int,
+        base_n: int | None,
+        cbor: bytes,
+        state: str | None = None,
+    ) -> None:
+        row: dict[str, Any] = {
+            "n": n0 + len(out),
+            "family": family,
+            "cls": cls,
+            "kind": kind,
+            "index": index,
+            "base_n": base_n,
+            "cbor": cbor.hex(),
+        }
+        if state is not None:
+            row["state"] = state
+        out.append(row)
+
+    return add
+
+
+def _add_generated(add: Callable[..., None], ctx: Ctx, version: int, after: int) -> None:
+    """The generated rows of the kinds ``after < since <= version``, in corpus order; the
+    setup row goes before the first kind of version 3.
+    """
+    setup = after >= 3
+    for name, k in tx_corpus_gen.kinds_at(version).items():
+        if k.since <= after:
+            continue
+        if k.since >= 3 and not setup:
+            add(SETUP_FAMILY, SETUP_FAMILY, "setup_v3", 0, None, tx_corpus_gen.setup_tx(ctx))
+            setup = True
+        for i in range(k.count):
+            cbor = tx_corpus_gen.build_case(name, i, ctx)
+            add("generated", k.cls, name, i, None, cbor, k.state)
+
+
+def state_key(row: Mapping[str, Any]) -> str | int | None:
+    """The state a case is judged against: ``"setup"`` (the state after the setup
+    transaction), a corpus index (the state before that ``corpus`` row, ``base_n``) or
+    ``None`` (the ticked state).
+    """
+    if row.get("state") == "setup":
+        return "setup"
+    return row["base_n"]
+
+
+def frozen_version() -> int:
+    """The generator version of the frozen corpus (``corpus.meta.json``)."""
+    return int(json.loads(META.read_text())["generator"]["version"])
 
 
 def corpus_index(rows: Sequence[Mapping[str, Any]]) -> dict[int, int]:
@@ -483,7 +564,9 @@ def judge(
     threaded on; every other case names a state that already exists (the
     tick, or the one before its base), so they go pipelined
     (:meth:`~vibe.tools.oracle.ledger.SubprocessLedgerOracle.request_many`).
-    A case's own new state is dropped: nothing builds on it.
+    A case's own new state is dropped: nothing builds on it. The ``setup`` family is
+    applied to the tick, threaded (one transaction from version 3); Haskell must accept
+    it, and the cases with ``"state": "setup"`` are judged against the state it leaves.
     """
     config = str((FIXTURE / "env/configuration.yaml").resolve())
     s0 = oracle.load_snapshot(str(snapshot.resolve()), config)
@@ -501,15 +584,26 @@ def judge(
                 state = a.state_id
                 threaded.append(state)
             answers[r["n"]] = a
-    rest = [r for r in rows if r["family"] != "corpus"]
+    setup = t0
+    for r in rows:
+        if r["family"] == SETUP_FAMILY:
+            a = oracle.apply_tx_detailed(setup, bytes.fromhex(r["cbor"]))
+            answers[r["n"]] = a
+            if not a.accepted:
+                raise ValueError(
+                    f"Haskell refuses the setup transaction: {a.era_err_text or a.err_text}"
+                )
+            setup = a.state_id
+            threaded.append(setup)
+
+    def state_of(r: Mapping[str, Any]) -> str:
+        key = state_key(r)
+        return setup if key == "setup" else before[key] if isinstance(key, int) else t0
+
+    rest = [r for r in rows if r["family"] not in ("corpus", SETUP_FAMILY)]
     got = oracle.request_many(
         [
-            {
-                "op": "apply_tx",
-                "state": int(before[r["base_n"]] if r["base_n"] is not None else t0),
-                "cbor": r["cbor"],
-                "intervene": True,
-            }
+            {"op": "apply_tx", "state": int(state_of(r)), "cbor": r["cbor"], "intervene": True}
             for r in rest
         ]
     )
@@ -618,6 +712,10 @@ def compute(image: str, work: Path) -> tuple[dict[str, bytes], dict[str, Any]]:
     from vibe.tools.oracle.ledger import SubprocessLedgerOracle
 
     rows = cases()
+    if PENDING_CASES.exists():
+        frozen, pending = list(load_cases()), _read_jsonl_gz(PENDING_CASES)
+        if rows != frozen + pending:
+            raise ValueError("the regenerated rows are not the frozen rows and pending/'s")
     files: dict[str, bytes] = {"cases.jsonl.gz": gz(jsonl(rows))}
     snaps = {pv: derive_snapshot(work, pv) for pv in PVS}
     verdicts: dict[int, list[dict[str, Any]]] = {}
@@ -716,8 +814,25 @@ def main(argv: list[str] | None = None) -> int:
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--freeze", action="store_true")
     g.add_argument("--check", action="store_true")
+    g.add_argument("--write-pending", action="store_true", help="no oracle: write pending/")
+    g.add_argument("--check-pending", action="store_true", help="no oracle: compare pending/")
     p.add_argument("--image", default=os.environ.get("VIBE_LEDGER_ORACLE_IMAGE", IMAGE))
     args = p.parse_args(argv)
+    if args.write_pending or args.check_pending:
+        files = pending_files()
+        if args.write_pending:
+            PENDING.mkdir(exist_ok=True)
+            for f, b in files.items():
+                (PENDING / f).write_bytes(b)
+            print(f"wrote {', '.join(sorted(files))} under {PENDING.relative_to(REPO)}")
+            return 0
+        bad = [
+            f
+            for f, b in files.items()
+            if not (PENDING / f).exists() or (PENDING / f).read_bytes() != b
+        ]
+        print("differ:", *bad, sep="\n  ") if bad else print("pending/ agrees")
+        return 1 if bad else 0
     work = Path(tempfile.mkdtemp(prefix="vibe-m7421-"))
     try:
         files, prov = compute(args.image, work)
@@ -744,8 +859,82 @@ def main(argv: list[str] | None = None) -> int:
         (OUT / f).parent.mkdir(parents=True, exist_ok=True)
         (OUT / f).write_bytes(b)
     META.write_text(json.dumps(m, indent=2, sort_keys=True) + "\n")
+    shutil.rmtree(PENDING, ignore_errors=True)  # its rows are in cases.jsonl.gz now
     print(f"froze {len(prov['rows'])} cases x {len(PVS)} PVs with {prov['image_id']}")
     return 0
+
+
+# ---------------------------------------------------------------------------
+# The pending rows: a new generator version's oracle input, before its freeze
+# ---------------------------------------------------------------------------
+
+
+def pending_rows() -> list[dict[str, Any]]:
+    """The rows :data:`~vibe.tools.conformance.tx_corpus_gen.GENERATOR_VERSION` appends to
+    the frozen corpus (numbered after it). That the generator still rebuilds the frozen
+    rows is test_tx_corpus.py's (``test_generated_cases_regenerate_from_the_seed``), and
+    ``--freeze`` checks both together.
+    """
+    out: list[dict[str, Any]] = []
+    add = _row_adder(out, len(load_cases()))
+
+    _add_generated(add, context(), tx_corpus_gen.GENERATOR_VERSION, frozen_version())
+    return out
+
+
+def pending_files() -> dict[str, bytes]:
+    """``pending/cases.jsonl.gz`` and ``pending/manifest.json``: no verdict, no oracle."""
+    rows = pending_rows()
+    case_bytes = gz(jsonl(rows))
+    return {"cases.jsonl.gz": case_bytes, "manifest.json": pending_manifest(rows, case_bytes)}
+
+
+def pending_manifest(rows: Sequence[Mapping[str, Any]], case_bytes: bytes) -> bytes:
+    """The manifest of the pending ``rows`` (whose gzipped JSON lines are ``case_bytes``)."""
+    ctx = context()
+    new = {k: v for k, v in tx_corpus_gen.KINDS.items() if v.since > frozen_version()}
+    setup = [r for r in rows if r["family"] == SETUP_FAMILY]
+    manifest = {
+        "module": "m7.4.21",
+        "purpose": (
+            "oracle input for the corpus re-freeze at generator version "
+            f"{tx_corpus_gen.GENERATOR_VERSION}: these rows carry no verdict; Haskell's "
+            "come from the freeze"
+        ),
+        "frozen_version": frozen_version(),
+        "generator_version": tx_corpus_gen.GENERATOR_VERSION,
+        "seed": SEED,
+        "rows": {"first_n": rows[0]["n"] if rows else None, "count": len(rows)},
+        "kinds": {
+            k: {"cls": v.cls, "count": v.count, "state": v.state, "note": v.note}
+            for k, v in new.items()
+        },
+        "setup": [
+            {
+                "n": r["n"],
+                "txid": tx_corpus_gen.setup_txid(ctx).hex(),
+                "inputs": list(tx_corpus_gen.SETUP_INPUTS),
+                "outputs": [
+                    {"language": f"PlutusV{lang}", "datum_hash": None if dh is None else dh.hex()}
+                    for lang, dh in tx_corpus_gen.SETUP_OUTPUTS
+                ],
+                "script_accounts": {k: h.hex() for k, h in tx_corpus_gen.SCRIPT_ACCOUNTS.items()},
+            }
+            for r in setup
+        ],
+        "states": {
+            f"pv{pv}": {"pre_nes_sha256": hashlib.sha256(load_pre(pv)).hexdigest()} for pv in PVS
+        },
+        "cases_sha256": hashlib.sha256(case_bytes).hexdigest(),
+        "freeze": {
+            "image": FREEZE_IMAGE,
+            "commands": [
+                f"python -m vibe.tools.conformance.tx_corpus --freeze --image {FREEZE_IMAGE}",
+                f"python -m vibe.tools.conformance.tx_corpus_consensus --freeze-do-not-intervene --image {FREEZE_IMAGE}",
+            ],
+        },
+    }
+    return (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
 
 
 # ---------------------------------------------------------------------------
@@ -793,7 +982,7 @@ class CorpusLibrarySink:
     from ``pv<N>/pre.nes.cbor.gz``. The ``corpus`` family is threaded in
     order, each Haskell-accepted transaction's state feeding the next
     (Mempool/Update.hs:342-347); every other case is judged against the state
-    before its base, or the ticked state. A rejection's ``err_cbor`` is
+    before its base, the setup state (generator version 3) or the ticked state. A rejection's ``err_cbor`` is
     ``ApplyTxError.to_cbor()``: the era-local bytes the corpus holds.
     """
 
@@ -807,6 +996,16 @@ class CorpusLibrarySink:
         self.start: Any = None
         self.before: dict[int, Any] = {}
         self.nes: Any = None
+        self.setup: Any = None
+
+    def state_for(self, row: Mapping[str, Any]) -> Any:
+        """The mempool state ``row`` is judged against (:func:`state_key`)."""
+        key = state_key(row)
+        if key == "setup":
+            if self.setup is None:
+                raise AssertionError(f"pv{self.pv}: vibe did not reach the setup state")
+            return self.setup
+        return self.before[key] if isinstance(key, int) else self.start
 
     def applies(self, haskell: txdiff.Verdict) -> bool:
         """Cases that reach Haskell's ``applyTx`` (txdiff's rule): decodable, past ``txMeasure``."""
@@ -840,6 +1039,20 @@ class CorpusLibrarySink:
                         f"pv{self.pv} corpus case {r['n']}: vibe rejects what Haskell accepted"
                     )
                 state = got[0]
+        # The setup family, threaded from the tick; a refusal leaves the setup state
+        # unreached (its cases then fail, and the setup row's own verdict differs).
+        setup = self.start
+        for r, v in zip(rows, verdicts, strict=True):
+            if r["family"] != SETUP_FAMILY:
+                continue
+            got = mempool.apply_tx_with_full_validation(
+                self.globals, self.env, setup, txdiff._decode_conway_tx(bytes.fromhex(r["cbor"]))
+            )
+            if v["stage"] != "accepted" or isinstance(got, mempool.ApplyTxError):
+                setup = None
+                break
+            setup = got[0]
+        self.setup = setup
 
     def post_state_sha256(self, row: Mapping[str, Any]) -> str | None:
         """SHA-256 of the ``NewEpochState`` after vibe's ``applyTx`` of ``row`` (``None``
@@ -850,7 +1063,7 @@ class CorpusLibrarySink:
         from vibe.cardano.ledger.api import mempool
         from vibe.cardano.ledger.eras.shelley.ledger_state import encode_new_epoch_state
 
-        state = self.before[row["base_n"]] if row["base_n"] is not None else self.start
+        state = self.state_for(row)
         tx = txdiff._decode_conway_tx(bytes.fromhex(row["cbor"]))
         got = mempool.apply_tx_with_full_validation(self.globals, self.env, state, tx)
         if isinstance(got, mempool.ApplyTxError):
@@ -863,7 +1076,7 @@ class CorpusLibrarySink:
         from vibe.cardano.ledger.api import mempool
 
         cbor = bytes.fromhex(row["cbor"])
-        state = self.before[row["base_n"]] if row["base_n"] is not None else self.start
+        state = self.state_for(row)
         try:
             tx = txdiff._decode_conway_tx(cbor)
         except DecoderError as e:

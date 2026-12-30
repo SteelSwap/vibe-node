@@ -151,6 +151,12 @@ INPUTS: Mapping[str, str] = {
         "pinned cardano-cli read, which no build can re-derive (M7.1.2b; its "
         "verification key is tied by meta.json beside it)"
     ),
+    "tests/conformance/differential/tx/corpus/pending/": (
+        "M7.4.21d: the gate corpus's generator-version-3 cases before their freeze, "
+        "the bytes tx_corpus_gen builds and the ledger oracle will judge, with no "
+        "verdict (test_tx_corpus_pending.py); `tx_corpus --freeze` removes the "
+        "directory, and this entry goes with it"
+    ),
 }
 """Path prefixes under the evidence roots that hold inputs, with the reason."""
 

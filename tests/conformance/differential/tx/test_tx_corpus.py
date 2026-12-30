@@ -72,10 +72,15 @@ def test_files_are_what_the_meta_says() -> None:
     assert META["module"] == "m7.4.21"
     gen = META["generator"]
     assert gen["seed"] == tx_corpus_gen.SEED
-    assert gen["version"] == tx_corpus_gen.GENERATOR_VERSION
+    # The frozen version is the generator's, or the one before it while the newer
+    # version's rows wait for their freeze in pending/ (test_tx_corpus_pending.py).
+    assert gen["version"] == tx_corpus_gen.GENERATOR_VERSION or (
+        gen["version"] == tx_corpus_gen.GENERATOR_VERSION - 1 and tx_corpus.PENDING.exists()
+    )
     assert gen["mutation_per_kind"] == tx_corpus.MUTATION_PER_KIND
     assert gen["kinds"] == {
-        k: {"cls": v.cls, "count": v.count} for k, v in tx_corpus_gen.KINDS.items()
+        k: {"cls": v.cls, "count": v.count}
+        for k, v in tx_corpus_gen.kinds_at(gen["version"]).items()
     }
     assert META["shard"] == tx_corpus.SHARD
     for f, want in META["files"].items():
@@ -410,14 +415,14 @@ def test_vibe_reapply_matches_haskell(pv: int, shard: int) -> None:
         if v_here[r["n"]]["stage"] != "accepted":
             continue
         tx = txdiff._decode_conway_tx(bytes.fromhex(r["cbor"]))
-        g, env, st = here.globals, here.env, here.start
+        g, env, st = here.globals, here.env, here.state_for(r)
         applied = mempool.apply_tx_with_full_validation(g, env, st, tx)
         assert not isinstance(applied, mempool.ApplyTxError), r["n"]
         state, vtx = applied
         assert vtx.protocol_version.major == pv, r["n"]
         assert mempool.reapply_validated_tx(g, env, st, vtx) == state, r["n"]
         assert mempool.reapply_tx(g, env, st, mempool.Validated(tx)) == state, r["n"]
-        cross = mempool.reapply_validated_tx(there.globals, there.env, there.start, vtx)
+        cross = mempool.reapply_validated_tx(there.globals, there.env, there.state_for(r), vtx)
         h = v_there[r["n"]]
         if h["stage"] == "accepted":
             assert not isinstance(cross, mempool.ApplyTxError), (r["n"], cross)
