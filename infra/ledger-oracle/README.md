@@ -2022,10 +2022,11 @@ evidence source for the Genesis libraries
 pure-function vectors, the peer-simulator scenarios and the configuration).
 The vector formats are in `tests/conformance/vectors/genesis/README.md`.
 
-**Status: written, not built.** The exporter has never been compiled. The
-first build runs on the devnet host. No image ID is pinned, so
-`vibe.tools.oracle.genesis_traces.PINNED_IMAGES` is empty and no vector
-exists yet.
+**Status: built and pinned (amd64, classic store).** Two builds on the
+devnet host (the second with `gt-build` uncached) gave the same image ID, and
+Haskell's own Genesis, GSM and leaky-bucket tasty trees passed in the image
+(43 tests). The IDs are under "Pinned build" below and in
+`vibe.tools.oracle.genesis_traces.PINNED_IMAGES`.
 
 Design:
 
@@ -2094,6 +2095,25 @@ docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 
   -f infra/ledger-oracle/genesis-traces/Dockerfile \
   --output type=image,name=vibe-node/genesis-traces:11.2.4-m7016,rewrite-timestamp=true \
   infra/ledger-oracle
+```
+
+### Pinned build
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+|------|-----------------------------------------------|------------------------------------------|
+| amd64 | none (built on the classic store only) | `sha256:9aca8e8099e7124d50c4b7a4a622301dcd478a43fe8f946f76f9e382b3f83b73` |
+| Base `vibe-node/ledger-oracle-deps:11.2.4-m7010` (classic store) | `sha256:414a83719408ee94749e869bd8e2edb9ffd9ca98a10aca147c995b9e52423592` | |
+
+The deps image the build ran on is not the
+`sha256:3989755b…` that "Mempool traces" records: that is the expected case
+(a deps stage built from today's Dockerfile differs in that layer;
+`build_genesis_traces.sh` warns and does not fail). The genesis-traces
+answers do not depend on it, and `--check` is the test.
+
+`genesis-traces --version` of the pinned image:
+
+```json
+{"compiler":"ghc 9.6.7","exporter":"genesis-traces","linked":{"QuickCheck":"2.18.0.0","aeson":"2.2.5.1","base":"4.18.3.0","cardano-diffusion":"1.4.1.0","cardano-ledger-core":"1.23.0.0","io-classes":"1.8.0.1","io-sim":"1.8.0.1","ouroboros-consensus":"5.5.0.0","ouroboros-network":"2.1.1.0","quickcheck-dynamic":"4.0.1","random":"1.3.1","tasty":"1.5.4"}}
 ```
 
 Then, to freeze the vectors:

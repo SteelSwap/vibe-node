@@ -34,11 +34,8 @@ drew). The other families read inputs that this module generates, from fixed
 seeds or as enumerations (:func:`inputs`). The JSON forms are in
 ``tests/conformance/vectors/genesis/README.md``.
 
-Nothing is frozen until the image is built on the devnet host
-(``infra/ledger-oracle/scripts/build_genesis_traces.sh``) and its ID is
-added to :data:`PINNED_IMAGES`; until then the consumer test
-``tests/conformance/genesis/test_genesis_traces_vectors.py`` skips as
-pending evidence (VNODE-801).
+Only a build whose ID is in :data:`PINNED_IMAGES` answers (the image is
+built on the devnet host by ``infra/ledger-oracle/scripts/build_genesis_traces.sh``).
 
 Usage (needs a pinned ``vibe-node/genesis-traces:11.2.4-m7016`` image)::
 
@@ -94,12 +91,23 @@ EXPORTER_DIR = REPO / "infra/ledger-oracle/genesis-traces"
 DEFAULT_IMAGE = "vibe-node/genesis-traces:11.2.4-m7016"
 ALLOW_UNPINNED_ENV = "VIBE_GENESIS_TRACES_ALLOW_UNPINNED"
 
-PINNED_IMAGES: tuple[ImagePin, ...] = ()
+PINNED_IMAGES: tuple[ImagePin, ...] = (
+    ImagePin(
+        arch="amd64",
+        # Built on the classic (overlay2) store only: no containerd-store build
+        # exists, so there is no manifest digest to pin.
+        manifest_digest="",
+        config_digest="sha256:9aca8e8099e7124d50c4b7a4a622301dcd478a43fe8f946f76f9e382b3f83b73",
+    ),
+)
 """Reproducible builds of ``infra/ledger-oracle/genesis-traces/Dockerfile``.
 
-Empty until the image is built on the devnet host
-(``infra/ledger-oracle/scripts/build_genesis_traces.sh`` builds it twice and
-compares the IDs). README.md, "Genesis traces", will record the same IDs.
+``config_digest`` is the image ID under Docker's classic store. Built on the
+devnet host by ``infra/ledger-oracle/scripts/build_genesis_traces.sh``, twice
+(the second time with ``gt-build`` uncached), with the same ID both times, on
+``vibe-node/ledger-oracle-deps:11.2.4-m7010`` image
+``sha256:414a83719408ee94749e869bd8e2edb9ffd9ca98a10aca147c995b9e52423592``.
+README.md, "Genesis traces", records the same IDs and the ``--version`` JSON.
 """
 
 #: ouroboros-consensus commit of the 5.5.0.0 release (vendor/ouroboros-consensus).
@@ -829,7 +837,7 @@ FAMILIES: tuple[Family, ...] = (
 
 def is_pinned(iid: str | None) -> bool:
     """True if ``iid`` is one of :data:`PINNED_IMAGES` (either store's ID)."""
-    return iid is not None and any(
+    return bool(iid) and any(
         iid in (p.manifest_digest, p.config_digest) for p in PINNED_IMAGES
     )
 
