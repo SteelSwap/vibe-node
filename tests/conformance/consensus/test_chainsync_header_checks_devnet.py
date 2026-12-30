@@ -18,7 +18,10 @@ The replay gate (every header Haskell accepted is accepted, zero false rejection
   that ledger at the intersection, so a header gets through only within its forecast
   range (``maxFor = succ tip + 3k/f``, Shelley ``SupportsProtocol.hs:55-77``); every
   header in range must be accepted, and the first one past it must make the client
-  wait (``TraceWaitingBeyondForecastHorizon``), not reject.
+  wait (``TraceWaitingBeyondForecastHorizon``), not reject. Across an epoch boundary:
+  the ledgers after the epoch-0 blocks at slots 240-499 (``tickThenReapply`` of the
+  corpus's blocks from the slot-2 snapshot) serve the headers up to slot 749, so the
+  forecast into epoch 1 runs through the full hooks too.
 * **Gate B, ``validateHeader`` for every header.** The checks' ``validate_header`` for
   all 161 headers in chain order, each against its epoch's ledger view
   (:class:`~vibe.tools.oracle.praos_header_replay.EpochLedgerViews`, whose views
@@ -312,6 +315,131 @@ async def test_gate_a_every_header_in_range_passes_the_full_hooks(
 
 #: Headers Gate A reaches with the corpus's seven ledgers (Origin and the snapshots).
 GATE_A_COVERED = 107
+
+
+@pytest.fixture(scope="module")
+def replayed(inputs: R.ReplayInputs) -> list[tuple[R.ChainHeader, Any]]:
+    """The ledger after each block from the first snapshot's (slot 2) through the first
+    of epoch 1 (slot 508): ``tickThenReapply`` of the corpus's own blocks
+    (``blocks.chunk``), with the UTxO table, as the LedgerDB's replay runs it
+    (:class:`~vibe.tools.conformance.blockdiff.LibraryExtLedgerSink`; Ledger/Abstract.hs
+    ``tickThenReapply``, Storage/LedgerDB/Forker.hs). The corpus has one snapshot per
+    epoch, so this is how Gate A gets ledgers near the end of epoch 0.
+    """
+    from vibe.tools.conformance.blockdiff import LibraryExtLedgerSink, cbor_item_end
+
+    data = (CHAIN / "blocks.chunk").read_bytes()
+    raws: list[bytes] = []
+    at = 0
+    while at < len(data):
+        end = cbor_item_end(data, at)
+        raws.append(data[at:end])
+        at = end
+    assert len(raws) == len(inputs.headers)
+    first, second = inputs.snapshots[0], inputs.snapshots[1]
+    assert (first.tip_slot, second.tip_slot) == (inputs.headers[0].slot, 508)
+    sink = LibraryExtLedgerSink(CHAIN / "env/configuration.yaml")
+    st = sink.load_state(CHAIN / "snapshot" / first.name)
+    out = [(inputs.headers[0], st.ext)]
+    for h, raw in zip(inputs.headers[1:], raws[1:], strict=False):
+        verdict = sink.apply(st, raw, "reapply")
+        assert verdict.accepted, (h.slot, verdict.err_text)
+        st = verdict.state
+        out.append((h, st.ext))
+        if h.slot >= second.tip_slot:
+            break
+    # The replay lands on Haskell's own ledger at slot 508 (``db-analyser
+    # --store-ledger``): the same ``HeaderState`` and the same Praos view.
+    from vibe.cardano.consensus.hardfork.combinator.ledger import ledger_view_forecast_at
+
+    last, ext = out[-1]
+    assert last.slot == second.tip_slot
+    assert ext.header_state == second.ext.header_state
+    lcfg = inputs.cfg.ledger
+    ours = ledger_view_forecast_at(lcfg, ext.ledger_state).forecast_for(last.slot)
+    theirs = ledger_view_forecast_at(lcfg, second.ext.ledger_state).forecast_for(last.slot)
+    assert ours.per_era.current.current_state == theirs.per_era.current.current_state
+    return out
+
+
+async def test_gate_a_across_the_epoch_boundary_passes_the_full_hooks(
+    inputs: R.ReplayInputs, replayed: list[tuple[R.ChainHeader, Any]]
+) -> None:
+    """From every epoch-0 block whose forecast range reaches epoch 1 (slots 240-499;
+    the boundary is slot 500, the range ``maxFor = succ tip + 3k/f``): every header in
+    range is accepted by the client, the epoch-1 ones (slots 508-749) included, each
+    checked against the epoch-0 ledger at the intersection.
+
+    ``checkTime`` (Client.hs, C:1712-1888) reads that ledger and ``projectLedgerView``
+    (C:1867-1884) asks the hard fork ``ledgerViewForecastAt`` (HardFork/Combinator/
+    Ledger.hs:475-520; the Praos Shelley era's at SupportsProtocol.hs:100-127,
+    ``futureLedgerView`` for a later slot: ``futureForecast``, TICKF across the epoch
+    boundary, Shelley/API/Forecast.hs:84-95, Conway/Rules/Tickf.hs) for an epoch-1 slot;
+    ``validateHeader`` then ticks the header state into epoch 1 (``tickChainDepState``'s
+    nonce rotation, Praos.hs:442-468) and checks the VRF against the new epoch nonce. The
+    live node runs this every epoch; the snapshot windows above never cross a boundary.
+    Each epoch-0 ledger's forecast for slot 508 is also Haskell's own epoch-1 view there
+    (the 508 snapshot's).
+
+    On this devnet the Praos view (pool distribution, size limits, protocol version) is
+    the same in epochs 0 and 1, so a forecast that answered with the epoch-0 view would
+    pass; what fails here is a forecast that will not cross the boundary (the client
+    waits), a TICKF that fails across it, or a header state that does not rotate the
+    epoch nonce (``VRFKeyBadProof`` at slot 508).
+    """
+    from vibe.cardano.consensus.hardfork.combinator.ledger import ledger_view_forecast_at
+
+    epoch_length = inputs.meta["epoch_length"]
+    crossed: set[bytes] = set()
+    starts = [
+        (a, ext)
+        for a, ext in replayed
+        if a.slot < epoch_length and a.slot + 1 + STABILITY_WINDOW > epoch_length
+    ]
+    assert (starts[0][0].slot, starts[-1][0].slot) == (240, 499)
+    lcfg = inputs.cfg.ledger
+    haskell_508 = ledger_view_forecast_at(lcfg, inputs.snapshots[1].ext.ledger_state)
+    theirs = haskell_508.forecast_for(508).per_era.current.current_state
+    for anchor, ext in starts:
+        tip = ext.header_state.header_state_tip
+        assert int(tip.ann_tip_slot_no) == anchor.slot  # an epoch-0 ledger
+        ours = ledger_view_forecast_at(lcfg, ext.ledger_state).forecast_for(508)
+        assert ours.per_era.current.current_state == theirs, anchor.slot
+        window = [
+            h for h in inputs.headers if h.block_no > anchor.block_no and _in_range(anchor, h)
+        ]
+        node = Node(inputs, anchor, ext)
+        served: list[Any] = []
+
+        def past_ledger(point: Any, node: Node = node, served: list[Any] = served) -> Any:
+            got = Node.get_past_ledger(node, point)
+            served.append(got)
+            return got
+
+        node.get_past_ledger = past_ledger  # type: ignore[method-assign]
+        result, traces, cand = await run_client(
+            node, [(h, wire_header(h)) for h in window], stop_at=window[-1], timeout=60
+        )
+        assert result == csc.AskedToTerminate(), (anchor.slot, result)
+        assert cand is not None and cand.head_point() == pt(window[-1])
+        assert not [ev for ev in traces if isinstance(ev, csc.TraceException)]
+        validated = [
+            ev.header.get_header_fields().hash
+            for ev in traces
+            if isinstance(ev, csc.TraceValidatedHeader)
+        ]
+        assert validated == [h.hash for h in window], anchor.slot
+        # checkTime read the epoch-0 ledger, and no other, for every header.
+        assert served and all(s is ext for s in served)
+        epoch1 = [h for h in window if h.slot // epoch_length == 1]
+        assert epoch1 and epoch1[0].slot == 508, anchor.slot
+        crossed |= {h.hash for h in epoch1}
+    # Epoch-1 headers checked from an epoch-0 ledger: slots 508 to 749.
+    assert len(crossed) == GATE_A_CROSSED, len(crossed)
+
+
+#: Epoch-1 headers Gate A reaches from the replayed epoch-0 ledgers.
+GATE_A_CROSSED = 14
 
 
 async def test_gate_a_past_the_forecast_range_the_client_waits(

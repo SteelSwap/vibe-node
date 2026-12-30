@@ -1243,7 +1243,10 @@ TPraos, plan module 3.18), which end the connection without a verdict. Tests:
   watcher with and without pipelining, and `cschGDDKill` from another thread.
 - `tests/conformance/consensus/test_chainsync_header_checks_devnet.py`: the replay
   gate over the 161 Haskell-forged Conway headers of the devnet corpus (zero false
-  rejections: 107 through the full hooks, all 161 through `validateHeader`),
+  rejections, an epoch boundary included: 107 through the full hooks, all 161
+  through `validateHeader`, and the 14 epoch-1 headers at slots 508-749 through the
+  full hooks from the epoch-0 ledgers at slots 240-499, replayed with
+  `tickThenReapply`, so `ledgerViewForecastAt` forecasts across the boundary),
   `dup_header_repeat` with real headers, and a flipped KES signature byte
   (`HeaderProtocolError` of `InvalidKesSignatureOCERT`).
 - `tests/conformance/consensus/test_chainsync_slot_time_vectors.py`: the slot time
