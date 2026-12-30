@@ -75,8 +75,9 @@ never counts as verified against Haskell.
   `type` alias of their union (`GetForkerError = PointNotOnChain | PointTooOld`).
   Exceptions (`ChainDbError`, `LedgerDbError`) are exception classes.
 - **Left out on purpose.** The Peras fields of the `ChainDB` record
-  (`getPerasWeightSnapshot` … `getTimeResolutionContextHandle`) and LoE are
-  NEW capabilities (plan §7.2). `rollback_exceeds_suffix` drops Haskell's
+  (`getPerasWeightSnapshot` … `getTimeResolutionContextHandle`) are
+  NEW capabilities (plan §7.2). The LoE type and `GetLoEFragment` came with
+  6.10 ([below](#limit-on-eagerness-in-chainsel-610-vnode-789)). `rollback_exceeds_suffix` drops Haskell's
   `PerasWeightSnapshot` argument: it is empty on every 11.2.4 network, so a
   fragment's weight is its length. Types the Haskell modules only re-export
   (`BlockComponent`, `StreamFrom`, `StreamTo`, `SeekBlockError`) belong to the
@@ -498,8 +499,9 @@ protocol, the envelope checks with `UnexpectedEBBInSlot`, the Peras certificate 
 `vibe.cardano.testing.chain_db_test_block` so the conformance replays and the unit tests share
 one block.
 
-Left out, as the plan says: Limit on Eagerness (the candidate is never trimmed), Peras weights
-(empty), `chainSelAsync` with `ChainSelReprocessLoEBlocks`, and `ChainSelAddPerasCert`. Not wired
+Left out, as the plan says: Peras weights (empty) and `ChainSelAddPerasCert`. The Limit on
+Eagerness, `chainSelAsync` and `ChainSelReprocessLoEBlocks` came with 6.10
+([below](#limit-on-eagerness-in-chainsel-610-vnode-789)). Not wired
 into the node yet: 6.7 opens the ChainDB and runs `addBlockRunner`, 6.9 switches the node over.
 
 ```mermaid
@@ -558,6 +560,59 @@ the invalid-block map, `olderThanImmTip` or the EBB envelope check removed, the 
 The legacy `tests/unit/test_chaindb_out_of_order.py` and
 `packages/vibe-cardano/tests/storage/test_chaindb_gaps2.py` stay: they test the legacy
 `storage/chaindb.py`, which runs the node until 6.9.
+
+### Limit on Eagerness in ChainSel (6.10, VNODE-789)
+
+The Limit on Eagerness (LoE) is the ChainDB half of Ouroboros Genesis: chain selection never
+selects more than `k` blocks past the fragment every peer agrees on. The whole design (GSM, GDD,
+LoP, CSJ, Devoted BlockFetch) is in [Genesis mode](../genesis-mode.md); this module is its
+"LoE in ChainSel" row. It is a library change only. Nothing in the running node sets an LoE
+(the default stays `LoEDisabled`, as in Haskell's `defaultArgs`, Args.hs:136), so the node
+behaves as before; M7.3.19d wires the GSM-driven action in.
+
+| Haskell (ouroboros-consensus at the pin) | vibe |
+|---|---|
+| `data LoE a = LoEDisabled \| LoEEnabled !a`, `GetLoEFragment` (API.hs:1141-1152) | `chain_db/api.py`: `LoEDisabled`, `LoEEnabled`, `LoE`, `LOE_DISABLED`, `GetLoEFragment` (they replace the old `"LoEDisabled"` string) |
+| `cdbsLoE` (Args.hs:91-93, :136), `cdbLoE` (Types.hs:374) | `ChainDbSpecificArgs.loe`, `ChainDbEnv.loe` (`cdb_loe`) |
+| `sanitizeLoEFrag`, `trimToLoE` (ChainSel.hs:795-850) | `chain_sel.sanitize_loe_frag`, `chain_sel.trim_to_loe` (same `error` texts, as `RuntimeError`) |
+| `constructPreferableCandidates` (ChainSel.hs:707-782) | reads the LoE once per call, traces `ChainSelectionLoEDebug` (the fragment's `hwtHeader`s), trims every diff **before** the preference filter |
+| `initialChainSelection` k-cap (ChainSel.hs:199-210; Impl.hs:219-230) | `initial_chain_selection(..., loe)`: `maximal_candidates(succs_of, k)` when enabled; `open_db` reads the LoE once and passes `void` of it |
+| `ChainSelReprocessLoEBlocks`, `addReprocessLoEBlocks`, `getChainSelMessage`, `closeChainSelQueue`, `processedChainSelMessage` (Types.hs:610-774) | `chain_sel_types.py`: the message, a queue write with no point, no starvation end for it, the promise filled on close |
+| the reprocess arm of `chainSelSync` (ChainSel.hs:377-418) | `chain_sel._reprocess_loe_blocks`: every successor of the anchor and of the selection not on it, in Haskell's order, through one `chainSelection` with no punishment |
+| `triggerChainSelectionAsync`, `chainSelAsync` (ChainSel.hs:333-337; Impl.hs:296) | `chain_sel.trigger_chain_selection_async`; `ChainDbRecord.chain_sel_async` (it raised `NotImplementedError` before) |
+| `addBlockRunner` (Background.hs:682-720) | traces `PoppedReprocessLoEBlocksFromQueue`; on an exception fills the reprocess promise |
+
+```mermaid
+flowchart LR
+    D[diffs from the paths] --> T[trimToLoE each diff<br/>k past the LoE tip,<br/>or the shared prefix]
+    L[cdbLoE, read once] --> S[sanitizeLoEFrag<br/>against the selection's anchor] --> T
+    S --> DBG[trace ChainSelectionLoEDebug]
+    T --> P[preferAnchoredCandidate filter] --> C[chainSelection]
+    R[ChainSelReprocessLoEBlocks<br/>no point, no starvation end] --> RP[every successor not selected] --> T
+```
+
+Checked by the unit tests in
+`packages/vibe-cardano/tests/storage/chain_db/test_chain_sel_loe.py`, each citing the Haskell
+lines it follows: the type and defaults, both `sanitizeLoEFrag` cases, `trimToLoE`'s branches
+and preconditions, the k-ahead stop under `Empty AnchorGenesis`, the trace stripping
+`HeaderWithTime`, the trim before preference, the reprocess (postponed blocks adopted, one
+`chainSelection` for every candidate, `loePoints` order, FIFO, no starvation end, the promise on
+close and on a runner exception), the k-cap of the initial selection and of a reopen, and
+`chain_sel_async` through the record. A 40-seed property test compares `trim_to_loe` with a port
+of the Haskell ChainDB model's `trimToLoE` (`storage-test/.../ChainDB/Model.hs:599-640`), used as
+a specification, not as Haskell output. Mutations (`take_oldest(k+1)`, no trim, no initial cap,
+reversed successor order) each fail tests.
+
+**The Haskell differential is pending M7.0.16 (VNODE-801).** `chainsel_diff` has the LoE
+operations (`set_loe`, `add`, `restart`, `trigger_reprocess`), `build_loe_scenarios` (the 380
+frozen scenarios × four LoE values: `Empty AnchorGenesis`, the empty fragment at the scenario's
+fork point, the first leaf's prefix one block past the fork point, and the common prefix), a
+codec, `run_vibe_loe` and `blockdiff.ChainSelLoESink` (the node's `openChainDB` with `cdbsLoE`
+set through `customiseArgs`). `tests/conformance/differential/chainsel/test_chainsel_loe_differential.py`
+compares tip, invalid set and `ChainSelectionLoEDebug` events after every operation once the
+oracle image freezes `tests/conformance/vectors/chaindb/loe-scenarios.jsonl`; until then those
+tests are `pending_evidence`. Its vibe-only tests (builder, codec, the sink on two linear forks)
+run now.
 
 ### ChainSel's Cardano instances (6.6b)
 

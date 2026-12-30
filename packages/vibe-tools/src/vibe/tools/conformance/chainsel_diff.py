@@ -44,10 +44,23 @@ pinned oracle image, and
   invalid set. Test
   adapters only, never on the live path.
 
+* **The Limit on Eagerness** (M7.6.10, the T3 row of
+  docs/development/genesis-mode.md §5). An :class:`LoEScenario` replays a
+  scenario as *operations*: ``set_loe`` (the ChainDB's ``cdbsLoE`` action
+  now returns that LoE, as the q-s-m's ``varLoEFragment``,
+  StateMachine.hs:441), ``add`` (a step), ``restart`` and ``trigger_reprocess``
+  (``triggerChainSelection``, API.hs:631-633). :func:`build_loe_scenarios`
+  crosses every scenario with four LoE values (:data:`LOE_KINDS`);
+  :func:`run_vibe_loe` compares, after every operation, the tip, the invalid
+  set and the ``ChainSelectionLoEDebug`` events (ChainSel.hs:730-733). The
+  Haskell side is the M7.0.16 oracle image's ChainDB session with an LoE
+  TVar; until its ``loe-scenarios.jsonl`` exists the consumer test skips.
+
 Haskell: ``Ouroboros.Consensus.Storage.ChainDB.Impl.ChainSel`` of
-ouroboros-consensus 5.5.0.0 (``chainSelSync`` ChainSel.hs:419-485,
-``chainSelectionForBlock`` :618-705, ``chainSelection`` :1115-1265,
-``validateCandidate`` :1292-1370, ``initialChainSelection`` :115-290).
+ouroboros-consensus 5.5.0.0 (``chainSelSync`` ChainSel.hs:342-485,
+``chainSelectionForBlock`` :618-705, ``constructPreferableCandidates``
+:707-882, ``chainSelection`` :1115-1265, ``validateCandidate`` :1292-1370,
+``initialChainSelection`` :115-290).
 """
 
 from __future__ import annotations
@@ -69,16 +82,27 @@ from vibe.tools.conformance.blockdiff import (
 )
 
 __all__ = [
+    "LOE_KINDS",
+    "LOE_SPEC_DISABLED",
     "MUTATIONS",
     "Codec",
     "ForkBlock",
     "HaskellFinal",
+    "HaskellLoEAnswer",
     "HaskellStep",
+    "LoECodec",
+    "LoEDebug",
+    "LoEOp",
+    "LoEScenario",
+    "LoEScenarioOutcome",
+    "LoESpec",
     "Scenario",
     "ScenarioOutcome",
     "Step",
     "Tip",
+    "VibeChainSelLoESink",
     "VibeChainSelSink",
+    "build_loe_scenarios",
     "build_scenarios",
     "cbor_item_end",
     "final_of",
@@ -86,7 +110,9 @@ __all__ = [
     "load_fixture",
     "load_outcomes",
     "render_outcomes",
+    "loe_steps_sha256",
     "run_vibe",
+    "run_vibe_loe",
     "step_of",
     "steps_sha256",
 ]
@@ -595,4 +621,343 @@ def run_vibe(
         if got != h.tip:
             what = st.block[:16] + (f" ({st.mutation})" if st.mutation else "")
             return f"{sc.sid} step {i} [{what}]: vibe tip {got}, Haskell tip {h.tip}"
+    return None
+
+
+# ---------------------------------------------------------------------------
+# The Limit on Eagerness (M7.6.10, genesis-mode.md §5 T3)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class LoESpec:
+    """An LoE value: ``LoEDisabled``, or ``LoEEnabled`` of a fragment of frozen blocks.
+
+    The fragment is ``anchor`` (a frozen block's hash, ``None`` for
+    ``AnchorGenesis``) and ``blocks``, oldest first, each the successor of the
+    one before (the first of ``anchor``). Haskell's fragment holds
+    ``HeaderWithTime``s (``GetLoEFragment``, API.hs:1149-1152); chain
+    selection reads only their points and the trace drops the times
+    (ChainSel.hs:730-733), so both sides build it from the headers.
+    """
+
+    enabled: bool
+    anchor: str | None = None
+    blocks: tuple[str, ...] = ()
+
+
+LOE_SPEC_DISABLED = LoESpec(False)
+"""``LoEDisabled``."""
+
+LOE_KINDS = ("genesis", "fork_point", "prefix", "common")
+"""The LoE values an :class:`LoEScenario` sets before its blocks (:func:`build_loe_scenarios`):
+
+* ``genesis``: ``LoEEnabled (Empty AnchorGenesis)``, the LoE in PreSyncing and
+  before the kernel sets the real action (Node/Genesis.hs:225-247, :271-272);
+* ``fork_point``: the empty fragment at the scenario's fork point (the last
+  block every leaf of the scenario shares): the LoE tip held at a block that
+  becomes the immutable tip;
+* ``prefix``: the first leaf's chain from genesis to one block past the fork
+  point ("fork prefix i");
+* ``common``: the chain from genesis to the fork point, what the GDD's
+  ``sharedCandidatePrefix`` gives when every peer serves one of the leaves
+  (Genesis/Governor.hs:294-315).
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class LoEOp:
+    """One operation of an :class:`LoEScenario`.
+
+    * ``add``: ``addBlockAsync`` of ``step``, waiting for ``blockProcessed``
+      (``chaindb_add_block``);
+    * ``set_loe``: the LoE action returns ``loe`` from now on; nothing runs
+      (Haskell writes the TVar ``cdbsLoE`` reads);
+    * ``trigger_reprocess``: ``triggerChainSelection``, waiting for the promise
+      (``ChainSelReprocessLoEBlocks``, ChainSel.hs:377-418);
+    * ``restart``: copy to the ImmutableDB what is older than the newest
+      ``k`` (``intCopyToImmutableDB``, Background.hs:161-230), ``closeDB``,
+      then ``openDB`` with the same LoE action: the initial chain selection
+      keeps at most ``k`` blocks past the ImmutableDB tip when the LoE is
+      enabled (ChainSel.hs:199-210). The copy is part of the operation on
+      both sides, so the ImmutableDB tip does not depend on when Haskell's
+      background thread ran.
+    """
+
+    op: str
+    step: Step | None = None
+    loe: LoESpec | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LoEScenario:
+    """A base :class:`Scenario` replayed under an LoE: ``set_loe``, the blocks,
+    ``restart``, ``set_loe`` disabled and ``trigger_reprocess``.
+    """
+
+    sid: str
+    base: str
+    kind: str
+    loe_kind: str
+    ops: tuple[LoEOp, ...]
+
+    def steps(self) -> tuple[Step, ...]:
+        return tuple(o.step for o in self.ops if o.step is not None)
+
+
+def _paths(chains: Mapping[str, Sequence[str]]) -> dict[str, tuple[str, ...]]:
+    """Each frozen block's chain from genesis (the forks are a tree)."""
+    out: dict[str, tuple[str, ...]] = {}
+    for name in sorted(chains):
+        c = chains[name]
+        for i, h in enumerate(c):
+            out.setdefault(h, tuple(c[: i + 1]))
+    return out
+
+
+def _loe_specs(sc: Scenario, paths: Mapping[str, tuple[str, ...]]) -> dict[str, LoESpec]:
+    """The :data:`LOE_KINDS` values of one scenario, from the frozen blocks it gives."""
+    given: list[str] = []
+    for st in sc.all_steps():
+        if st.block not in given:
+            given.append(st.block)
+    leaves = [h for h in given if not any(h != o and h in paths[o] for o in given)]
+    common = paths[leaves[0]]
+    for h in leaves[1:]:
+        common = common[: _common(common, paths[h])]
+    fp = common[-1] if common else None
+    first = paths[leaves[0]]
+    return {
+        "genesis": LoESpec(True),
+        "fork_point": LoESpec(True, fp),
+        "prefix": LoESpec(True, None, first[: min(len(common) + 1, len(first))]),
+        "common": LoESpec(True, None, common),
+    }
+
+
+def build_loe_scenarios(
+    scenarios: Sequence[Scenario], chains: Mapping[str, Sequence[str]]
+) -> list[LoEScenario]:
+    """Every base scenario under every :data:`LOE_KINDS` value (deterministic).
+
+    Operations: ``set_loe`` the value; ``add`` each setup and step block;
+    ``restart`` (the ``k``-capped initial selection); ``set_loe`` disabled
+    (CaughtUp, Node/Genesis.hs:277-278); ``trigger_reprocess`` (the postponed blocks
+    are adopted, ChainSel.hs:374-376).
+    """
+    paths = _paths(chains)
+    out: list[LoEScenario] = []
+    for sc in scenarios:
+        specs = _loe_specs(sc, paths)
+        for lk in LOE_KINDS:
+            ops = (
+                LoEOp("set_loe", loe=specs[lk]),
+                *(LoEOp("add", step=st) for st in sc.all_steps()),
+                LoEOp("restart"),
+                LoEOp("set_loe", loe=LOE_SPEC_DISABLED),
+                LoEOp("trigger_reprocess"),
+            )
+            out.append(LoEScenario(f"loe/{lk}/{sc.sid}", sc.sid, sc.kind, lk, ops))
+    return out
+
+
+def loe_steps_sha256(scenario: LoEScenario, blocks: Mapping[str, ForkBlock]) -> str:
+    """SHA-256 over the SHA-256 of every block an LoE scenario gives (:func:`steps_sha256`)."""
+    h = hashlib.sha256()
+    for st in scenario.steps():
+        h.update(hashlib.sha256(st.raw(blocks)).digest())
+    return h.hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class LoEDebug:
+    """One ``ChainSelectionLoEDebug curChain loe`` event (Types.hs:944), by hashes.
+
+    ``cur`` is the current chain's anchor and head (``None`` for genesis);
+    ``loe`` the sanitised LoE fragment (ChainSel.hs:795-806) as a
+    :class:`LoESpec`.
+    """
+
+    cur: tuple[str | None, str | None]
+    loe: LoESpec
+
+
+@dataclass(frozen=True, slots=True)
+class HaskellLoEAnswer:
+    """Haskell's ChainDB after one operation: the tip, every invalid block given
+    so far (hash and the error's first three constructors), and the
+    ``ChainSelectionLoEDebug`` events the operation traced, in order.
+    """
+
+    tip: Tip
+    invalid: tuple[tuple[str, tuple[str, ...]], ...]
+    loe_debug: tuple[LoEDebug, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class LoEScenarioOutcome:
+    """An LoE scenario and Haskell's answer after each of its operations."""
+
+    scenario: LoEScenario
+    answers: tuple[HaskellLoEAnswer, ...]
+    blocks_sha256: str = ""
+
+
+class LoECodec:
+    """JSON for LoE scenarios and outcomes, naming blocks by index as :class:`Codec` does."""
+
+    def __init__(self, codec: Codec) -> None:
+        self.codec = codec
+
+    def _ix(self, h: str | None) -> int | None:
+        return None if h is None else self.codec.index[h]
+
+    def _hx(self, i: int | None) -> str | None:
+        return None if i is None else self.codec.order[i]
+
+    def spec(self, sp: LoESpec) -> Any:
+        if not sp.enabled:
+            return None
+        return {"anchor": self._ix(sp.anchor), "blocks": [self._ix(h) for h in sp.blocks]}
+
+    def spec_of(self, v: Any) -> LoESpec:
+        if v is None:
+            return LOE_SPEC_DISABLED
+        return LoESpec(
+            True, self._hx(v["anchor"]), tuple(self.codec.order[i] for i in v["blocks"])
+        )
+
+    def op(self, o: LoEOp) -> Any:
+        if o.op == "add":
+            assert o.step is not None
+            return {"op": "add", "step": self.codec.step(o.step)}
+        if o.op == "set_loe":
+            assert o.loe is not None
+            return {"op": "set_loe", "loe": self.spec(o.loe)}
+        return {"op": o.op}
+
+    def op_of(self, v: Mapping[str, Any]) -> LoEOp:
+        if v["op"] == "add":
+            return LoEOp("add", step=self.codec.step_of(v["step"]))
+        if v["op"] == "set_loe":
+            return LoEOp("set_loe", loe=self.spec_of(v["loe"]))
+        return LoEOp(str(v["op"]))
+
+    def outcome(self, o: LoEScenarioOutcome, base: Scenario) -> dict[str, Any]:
+        s = o.scenario
+        return {
+            "scenario": s.sid,
+            "base": s.base,
+            "kind": s.kind,
+            "loe_kind": s.loe_kind,
+            "ops": [self.op(x) for x in s.ops],
+            "blocks_sha256": o.blocks_sha256,
+            "haskell": [
+                {
+                    "tip": self.codec.tip(a.tip),
+                    "invalid": [[self.codec.ref(h, base), list(p)] for h, p in a.invalid],
+                    "loe_debug": [
+                        {"cur": [self._ix(d.cur[0]), self._ix(d.cur[1])], "loe": self.spec(d.loe)}
+                        for d in a.loe_debug
+                    ],
+                }
+                for a in o.answers
+            ],
+        }
+
+    def outcome_of(self, d: Mapping[str, Any]) -> LoEScenarioOutcome:
+        sc = LoEScenario(
+            d["scenario"],
+            d["base"],
+            d["kind"],
+            d["loe_kind"],
+            tuple(self.op_of(v) for v in d["ops"]),
+        )
+        answers = tuple(
+            HaskellLoEAnswer(
+                self.codec.tip_of(a["tip"]),
+                tuple((self.codec.ref_of(r), tuple(p)) for r, p in a["invalid"]),
+                tuple(
+                    LoEDebug(
+                        (self._hx(x["cur"][0]), self._hx(x["cur"][1])), self.spec_of(x["loe"])
+                    )
+                    for x in a["loe_debug"]
+                ),
+            )
+            for a in d["haskell"]
+        )
+        return LoEScenarioOutcome(sc, answers, d.get("blocks_sha256", ""))
+
+
+@runtime_checkable
+class VibeChainSelLoESink(VibeChainSelSink, Protocol):
+    """A :class:`VibeChainSelSink` whose ChainDB reads its LoE from the sink."""
+
+    def set_loe(self, anchor: bytes | None, blocks: Sequence[bytes]) -> None:
+        """The LoE is now ``LoEEnabled`` of the fragment of these disk blocks' headers,
+        anchored at ``anchor``'s (genesis if ``None``); ``set_loe_disabled`` undoes it.
+        """
+        ...
+
+    def set_loe_disabled(self) -> None:
+        """The LoE is now ``LoEDisabled``."""
+        ...
+
+    def reprocess(self) -> None:
+        """``triggerChainSelection`` and wait."""
+        ...
+
+    def restart(self) -> None:
+        """``intCopyToImmutableDB``, ``closeDB``, ``openDB`` with the same LoE action."""
+        ...
+
+    def take_loe_debug(self) -> list[LoEDebug]:
+        """The ``ChainSelectionLoEDebug`` events since the last call."""
+        ...
+
+    def invalid_paths(self) -> dict[str, tuple[str, ...]]:
+        """``cdbInvalid``: hash hex to the error's first three constructors."""
+        ...
+
+
+def run_vibe_loe(
+    sink: VibeChainSelLoESink,
+    outcome: LoEScenarioOutcome,
+    blocks: Mapping[str, ForkBlock],
+) -> str | None:
+    """Replay the LoE scenario on ``sink``; ``None`` if every answer agrees, else the first difference.
+
+    After every operation: the tip, the invalid set and the
+    ``ChainSelectionLoEDebug`` events.
+    """
+    sc = outcome.scenario
+    for i, (op, h) in enumerate(zip(sc.ops, outcome.answers, strict=True)):
+        if op.op == "add":
+            assert op.step is not None
+            sink.add_block(op.step.raw(blocks))
+        elif op.op == "set_loe":
+            assert op.loe is not None
+            if op.loe.enabled:
+                sink.set_loe(
+                    None if op.loe.anchor is None else blocks[op.loe.anchor].raw,
+                    [blocks[x].raw for x in op.loe.blocks],
+                )
+            else:
+                sink.set_loe_disabled()
+        elif op.op == "trigger_reprocess":
+            sink.reprocess()
+        elif op.op == "restart":
+            sink.restart()
+        else:
+            raise ValueError(f"{sc.sid}: unknown operation {op.op!r}")
+        where = f"{sc.sid} op {i} ({op.op})"
+        got = _vibe_tip(sink.tip())
+        if got != h.tip:
+            return f"{where}: vibe tip {got}, Haskell tip {h.tip}"
+        inv = sink.invalid_paths()
+        if inv != dict(h.invalid):
+            return f"{where}: vibe invalid {inv}, Haskell {dict(h.invalid)}"
+        dbg = tuple(sink.take_loe_debug())
+        if dbg != h.loe_debug:
+            return f"{where}: vibe LoE debug {dbg}, Haskell {h.loe_debug}"
     return None
