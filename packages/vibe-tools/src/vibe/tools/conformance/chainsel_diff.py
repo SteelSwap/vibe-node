@@ -38,7 +38,7 @@ pinned oracle image, and
   block, the current chain fragment and every invalid block, and the same
   after a ``closeDB``/``openDB`` restart (``initialChainSelection``).
 * **vibe sinks.** Anything with ``add_block(bytes)`` and ``tip()`` (a
-  ``vibe.cardano.network.block.Tip``), and for the restart ``reopen()``
+  ``vibe.cardano.network.block.Tip``), and for the restart ``reopen()`` and ``current_chain()``
   (:class:`ReopenableChainSelSink`):
   :class:`vibe.tools.conformance.blockdiff.ChainSelSink` over the node's
   ChainDB (``openChainDB``), and
@@ -611,6 +611,10 @@ class ReopenableChainSelSink(VibeChainSelSink, Protocol):
         """Close the ChainDB and open it again on the same file systems; wait for the open."""
         ...
 
+    def current_chain(self) -> tuple[Any, tuple[str, ...]]:
+        """``getCurrentChain``: the anchor as a tip ``(slot, hash hex, block number)`` and the header hashes, oldest first."""
+        ...
+
 
 def reopen_vibe(sink: ReopenableChainSelSink, outcome: ScenarioOutcome) -> str | None:
     """Restart ``sink`` after the scenario; ``None`` if it agrees with Haskell's restart, else the difference.
@@ -621,8 +625,8 @@ def reopen_vibe(sink: ReopenableChainSelSink, outcome: ScenarioOutcome) -> str |
     VolatileDB blocks from the ImmutableDB tip by the unrestricted chain
     order, so an equal-length fork the incremental selection kept out (the
     restricted VRF tiebreaker, or arrival order) may win the restart. The
-    tip is compared; so are the current chain's anchor and headers
-    (``getCurrentChain``) when the sink has ``current_chain()``.
+    tip is compared, then the current chain's anchor and headers
+    (``getCurrentChain``, the sink's ``current_chain()``).
 
     Haskell: ``initialChainSelection`` (Storage/ChainDB/Impl/ChainSel.hs:115-290),
     the candidates sorted by ``compareChainDiffs`` (:1146-1148, :1425-1443),
@@ -639,12 +643,10 @@ def reopen_vibe(sink: ReopenableChainSelSink, outcome: ScenarioOutcome) -> str |
             f"{sc.sid} after the restart: vibe tip {got}, Haskell tip {want.tip}"
             f" (before the restart Haskell's tip was {outcome.final.tip})"
         )
-    current_chain = getattr(sink, "current_chain", None)
-    if current_chain is not None:
-        anchor, chain = current_chain()
-        if (anchor, chain) != (want.anchor, want.chain):
-            return (
-                f"{sc.sid} after the restart: vibe current chain {anchor} {list(chain)},"
-                f" Haskell {want.anchor} {list(want.chain)}"
-            )
+    anchor, chain = sink.current_chain()
+    if (anchor, chain) != (want.anchor, want.chain):
+        return (
+            f"{sc.sid} after the restart: vibe current chain {anchor} {list(chain)},"
+            f" Haskell {want.anchor} {list(want.chain)}"
+        )
     return None
