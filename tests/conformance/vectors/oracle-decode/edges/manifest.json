@@ -31,6 +31,9 @@
   "md_allegra_form": 8175,
   "md_alonzo_form": 8135,
   "md_ok": 7985,
+  "md_plutus_edge": 11736,
+  "md_plutus_ok": 11626,
+  "md_plutus_pv11": 11696,
   "mint_ok": 3725,
   "mut_indef_tx": 830,
   "mut_indef_wits": 920,
@@ -42,7 +45,12 @@
   "out_inline_datum": 3475,
   "out_min_exact": 3200,
   "out_ref_script": 3515,
+  "out_ref_script_edge": 11566,
+  "out_ref_script_plutus": 11456,
+  "out_ref_script_pv11": 11526,
   "out_valid": 2750,
+  "plutus_datum_supplied": 11306,
+  "plutus_no_datum_v3": 11426,
   "plutus_ref_spend": 7565,
   "plutus_spend": 7505,
   "pool_metadata_hash_31": 10715,
@@ -70,6 +78,7 @@
   "reg_deposit_ok": 4625,
   "reg_legacy": 4585,
   "regdeleg_ok": 5015,
+  "setup_v3": 11105,
   "stake_vote_deleg": 5059,
   "start_past": 4395,
   "ttl_future": 4255,
@@ -83,6 +92,8 @@
   "vote_many": 6435,
   "vote_spo": 6316,
   "wd_full": 5885,
+  "wd_script_native": 11776,
+  "wd_script_plutus": 11826,
   "wd_then_unreg": 6065,
   "wd_three": 6026,
   "wd_zero_delegated": 5985,
@@ -93,11 +104,11 @@
  "answers": "not frozen: run --freeze with a pinned ledger-oracle image",
  "by_group": {
   "address": 832,
-  "era": 579,
+  "era": 645,
   "isvalid": 82,
   "metadata": 63,
   "redeemer": 46,
-  "structural": 12402
+  "structural": 13972
  },
  "caps": {
   "envelope_bases": [
@@ -116,19 +127,19 @@
   "resigned_per_kind": 48,
   "structural_per_kind": 96
  },
- "cases": 14004,
- "cases_sha256": "ce7d7599bb405a51f4919fdbc44955ffdb050715b1caee2fd5d79ee28fc75b4d",
+ "cases": 15640,
+ "cases_sha256": "660397cff4c4e5497b3c232cedd0df06d8e85dfbf697f23cebb6ff77a1b9e3bb",
  "generator": "vibe.tools.oracle.decode_edge_vectors",
- "generator_version": 1,
+ "generator_version": 2,
  "module": "m7.0.8c",
- "requests": 27347,
- "resigned": 4763,
+ "requests": 30553,
+ "resigned": 5280,
  "seed": 20261229,
  "sources": {
   "packages/vibe-cardano/tests/fixtures/haskell-db/preview/immutable/30380.chunk": "75ff41e677a0fb9211b8e8dc68f16db3f4b62297a3ca81efdbc2c35c142d8620",
-  "tests/conformance/differential/tx/corpus/cases.jsonl.gz": "ddbbfe37a6e98437fd959a0ca5e29bd745ae63d4878a2e330663d007e3eb6105",
-  "tests/conformance/differential/tx/corpus/pv10/verdicts.jsonl.gz": "bbf1e118dce58226dedeb7f7bbb0505385add870c6fa89e530f6f42b4ab45ab1",
-  "tests/conformance/differential/tx/corpus/pv11/verdicts.jsonl.gz": "192d84be6236156f9c2c72f8d1c3f2c637bca5c7fdbfbeb409eac15896517b28",
+  "tests/conformance/differential/tx/corpus/cases.jsonl.gz": "03238313603ed4c92a6bf5df9c0bdf72fe8dfb3c44a4197766a81b84147fdd6b",
+  "tests/conformance/differential/tx/corpus/pv10/verdicts.jsonl.gz": "0f8e645d59633347a6766966be2c1a7b763027afe03312df19d6104c8cc26942",
+  "tests/conformance/differential/tx/corpus/pv11/verdicts.jsonl.gz": "22bbbb2074000f1748c355ff6b6006a824fb41ff2441fbcb1aa941fca6b9638a",
   "vendor/cardano-ledger/eras/alonzo/test-suite/golden/block.cbor": "c38e33f951f8854fa4411f9a53d0e85d0c9fd7b02bc92174f69b6f8d6b411593",
   "vendor/cardano-ledger/eras/alonzo/test-suite/golden/hex-block-node-issue-4228.cbor": "cb0ca686531b9cc4d1cd815d7295fed5a993313b5ab03cb5df3331440a575a37",
   "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano/disk/Block_Alonzo": "557054d5721561ebdd4f899ad8aeedfcb6b0e858bbc7bed9b92222d286127874",
@@ -2128,6 +2139,210 @@
    "resigned": 48,
    "signable": true
   },
+  "md_plutus_edge": {
+   "by_op": {
+    "add258": [
+     8,
+     8
+    ],
+    "arity_plus": [
+     10,
+     9
+    ],
+    "bytes_minus": [
+     8,
+     8
+    ],
+    "bytes_plus": [
+     8,
+     8
+    ],
+    "del": [
+     28,
+     10
+    ],
+    "dup": [
+     28,
+     10
+    ],
+    "flip_len": [
+     22,
+     9
+    ],
+    "map_extra_key": [
+     4,
+     4
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     14,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     38,
+     9
+    ]
+   },
+   "candidates": 180,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "md_plutus_ok": {
+   "by_op": {
+    "add258": [
+     12,
+     8
+    ],
+    "arity_plus": [
+     14,
+     8
+    ],
+    "bytes_minus": [
+     16,
+     9
+    ],
+    "bytes_plus": [
+     16,
+     9
+    ],
+    "del": [
+     43,
+     9
+    ],
+    "dup": [
+     43,
+     9
+    ],
+    "flip_len": [
+     35,
+     9
+    ],
+    "map_extra_key": [
+     5,
+     5
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     24,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     56,
+     9
+    ]
+   },
+   "candidates": 276,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "md_plutus_pv11": {
+   "by_op": {
+    "add258": [
+     11,
+     8
+    ],
+    "arity_plus": [
+     13,
+     8
+    ],
+    "bytes_minus": [
+     12,
+     8
+    ],
+    "bytes_plus": [
+     12,
+     8
+    ],
+    "del": [
+     43,
+     9
+    ],
+    "dup": [
+     43,
+     9
+    ],
+    "flip_len": [
+     34,
+     9
+    ],
+    "map_extra_key": [
+     8,
+     8
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     22,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     59,
+     8
+    ]
+   },
+   "candidates": 269,
+   "kept": 96,
+   "resigned": 46,
+   "signable": true
+  },
   "mint_ok": {
    "by_op": {
     "add258": [
@@ -2840,6 +3055,210 @@
    "resigned": 48,
    "signable": true
   },
+  "out_ref_script_edge": {
+   "by_op": {
+    "add258": [
+     8,
+     8
+    ],
+    "arity_plus": [
+     10,
+     8
+    ],
+    "bytes_minus": [
+     12,
+     9
+    ],
+    "bytes_plus": [
+     12,
+     9
+    ],
+    "del": [
+     36,
+     9
+    ],
+    "dup": [
+     36,
+     9
+    ],
+    "flip_len": [
+     27,
+     9
+    ],
+    "map_extra_key": [
+     5,
+     5
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     21,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     49,
+     9
+    ]
+   },
+   "candidates": 228,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "out_ref_script_plutus": {
+   "by_op": {
+    "add258": [
+     8,
+     8
+    ],
+    "arity_plus": [
+     10,
+     9
+    ],
+    "bytes_minus": [
+     11,
+     9
+    ],
+    "bytes_plus": [
+     11,
+     9
+    ],
+    "del": [
+     33,
+     9
+    ],
+    "dup": [
+     33,
+     9
+    ],
+    "flip_len": [
+     25,
+     9
+    ],
+    "map_extra_key": [
+     4,
+     4
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     19,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     44,
+     9
+    ]
+   },
+   "candidates": 210,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "out_ref_script_pv11": {
+   "by_op": {
+    "add258": [
+     8,
+     8
+    ],
+    "arity_plus": [
+     10,
+     9
+    ],
+    "bytes_minus": [
+     10,
+     9
+    ],
+    "bytes_plus": [
+     10,
+     9
+    ],
+    "del": [
+     30,
+     10
+    ],
+    "dup": [
+     30,
+     9
+    ],
+    "flip_len": [
+     23,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     17,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     39,
+     9
+    ]
+   },
+   "candidates": 192,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
   "out_valid": {
    "by_op": {
     "add258": [
@@ -2900,6 +3319,134 @@
     ]
    },
    "candidates": 160,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "plutus_datum_supplied": {
+   "by_op": {
+    "add258": [
+     12,
+     8
+    ],
+    "arity_plus": [
+     17,
+     8
+    ],
+    "bytes_minus": [
+     11,
+     8
+    ],
+    "bytes_plus": [
+     11,
+     8
+    ],
+    "del": [
+     43,
+     9
+    ],
+    "dup": [
+     43,
+     9
+    ],
+    "flip_len": [
+     31,
+     8
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     5,
+     5
+    ],
+    "retag_259": [
+     5,
+     5
+    ],
+    "retag_30": [
+     5,
+     5
+    ],
+    "swap": [
+     23,
+     8
+    ],
+    "untag": [
+     5,
+     5
+    ],
+    "widen": [
+     57,
+     8
+    ]
+   },
+   "candidates": 270,
+   "kept": 95,
+   "resigned": 48,
+   "signable": true
+  },
+  "plutus_no_datum_v3": {
+   "by_op": {
+    "add258": [
+     12,
+     8
+    ],
+    "arity_plus": [
+     16,
+     8
+    ],
+    "bytes_minus": [
+     11,
+     8
+    ],
+    "bytes_plus": [
+     11,
+     9
+    ],
+    "del": [
+     41,
+     9
+    ],
+    "dup": [
+     41,
+     9
+    ],
+    "flip_len": [
+     30,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     4,
+     4
+    ],
+    "retag_259": [
+     4,
+     4
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     22,
+     9
+    ],
+    "untag": [
+     4,
+     4
+    ],
+    "widen": [
+     53,
+     9
+    ]
+   },
+   "candidates": 255,
    "kept": 96,
    "resigned": 48,
    "signable": true
@@ -4656,6 +5203,70 @@
    "resigned": 48,
    "signable": true
   },
+  "setup_v3": {
+   "by_op": {
+    "add258": [
+     23,
+     9
+    ],
+    "arity_plus": [
+     26,
+     9
+    ],
+    "bytes_minus": [
+     27,
+     9
+    ],
+    "bytes_plus": [
+     27,
+     9
+    ],
+    "del": [
+     76,
+     10
+    ],
+    "dup": [
+     76,
+     9
+    ],
+    "flip_len": [
+     55,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     48,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     83,
+     9
+    ]
+   },
+   "candidates": 455,
+   "kept": 94,
+   "resigned": 48,
+   "signable": true
+  },
   "stake_vote_deleg": {
    "by_op": {
     "add258": [
@@ -5486,6 +6097,134 @@
    "candidates": 212,
    "kept": 96,
    "resigned": 48,
+   "signable": true
+  },
+  "wd_script_native": {
+   "by_op": {
+    "add258": [
+     13,
+     9
+    ],
+    "arity_plus": [
+     16,
+     9
+    ],
+    "bytes_minus": [
+     21,
+     9
+    ],
+    "bytes_plus": [
+     21,
+     9
+    ],
+    "del": [
+     49,
+     9
+    ],
+    "dup": [
+     49,
+     9
+    ],
+    "flip_len": [
+     41,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     29,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     62,
+     9
+    ]
+   },
+   "candidates": 316,
+   "kept": 96,
+   "resigned": 40,
+   "signable": true
+  },
+  "wd_script_plutus": {
+   "by_op": {
+    "add258": [
+     12,
+     8
+    ],
+    "arity_plus": [
+     16,
+     8
+    ],
+    "bytes_minus": [
+     14,
+     8
+    ],
+    "bytes_plus": [
+     14,
+     8
+    ],
+    "del": [
+     46,
+     9
+    ],
+    "dup": [
+     46,
+     9
+    ],
+    "flip_len": [
+     35,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     4,
+     4
+    ],
+    "retag_259": [
+     4,
+     4
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     25,
+     9
+    ],
+    "untag": [
+     4,
+     4
+    ],
+    "widen": [
+     62,
+     9
+    ]
+   },
+   "candidates": 289,
+   "kept": 96,
+   "resigned": 47,
    "signable": true
   },
   "wd_then_unreg": {
