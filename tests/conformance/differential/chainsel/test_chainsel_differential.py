@@ -23,7 +23,10 @@ run offline:
   signature is ``InvalidKesSignatureOCERT``-class and the genuine block wins);
 * vibe's chain sink (the node's ChainDB since the M7.6.9d cutover:
   ``openChainDB`` with the real Conway era ledger) is compared tip by tip,
-  kind by kind, and on the final invalid set;
+  kind by kind, and on the final invalid set; then it is restarted on the
+  same files and compared with Haskell's restart (tip, current chain,
+  invalid set), the 73 scenarios where Haskell's restart picks the other
+  equal-length tip included;
 * module 6.6a's ChainSel library (``ChainSelLibrarySink``) is compared the
   same way, with a control that its invalid kinds need the validators behind
   the forker.
@@ -42,6 +45,7 @@ from vibe.tools.conformance.blockdiff import ChainSelSink
 from vibe.tools.conformance.chainsel_diff import (
     Codec,
     ForkBlock,
+    ReopenableChainSelSink,
     ScenarioOutcome,
     Step,
     build_scenarios,
@@ -49,6 +53,7 @@ from vibe.tools.conformance.chainsel_diff import (
     load_fixture,
     load_outcomes,
     render_outcomes,
+    reopen_vibe,
     run_vibe,
     steps_sha256,
 )
@@ -363,8 +368,13 @@ def test_vibe_chain_sink(
     outcomes: list[ScenarioOutcome], fixture: tuple[dict[str, ForkBlock], dict], group: str
 ) -> None:
     """The node's ChainDB (``openChainDB``, the real Conway era ledger) selects Haskell's tip
-    after every block of every scenario of the group and ends with Haskell's invalid set.
+    after every block of every scenario of the group and ends with Haskell's invalid set;
+    then, restarted on the same files (``closeDB``, ``openDB``: ``initialChainSelection``),
+    it selects Haskell's post-restart tip and current chain and holds Haskell's
+    post-restart invalid set (:func:`reopen_vibe`).
 
+    The restart is compared for every scenario, the 73 where Haskell's restart picks
+    the other equal-length tip (``meta["control"]["restart_tip_differs"]``) included.
     Stops at the first scenario that differs.
     """
     blocks, _ = fixture
@@ -378,11 +388,61 @@ def test_vibe_chain_sink(
         try:
             diff = run_vibe(sink, o, blocks)
             invalid = sink.invalid_paths()
+            restart = None if diff is not None else reopen_vibe(sink, o)
+            restart_invalid = sink.invalid_paths()
         finally:
             sink.close()
         assert diff is None, diff
         want = dict(o.final.invalid)
         assert invalid == want, f"{o.scenario.sid}: vibe invalid {invalid}, Haskell {want}"
+        assert restart is None, restart
+        want = dict(o.reopen.invalid)
+        assert restart_invalid == want, (
+            f"{o.scenario.sid} after the restart: vibe invalid {restart_invalid}, Haskell {want}"
+        )
+
+
+class _StubReopenSink:
+    """A sink whose restart lands on a fixed tip and chain: the negative controls below."""
+
+    def __init__(self, tip: tuple, anchor: tuple, chain: tuple[str, ...]) -> None:
+        self._tip, self._anchor, self._chain = tip, anchor, chain
+        self.reopened = False
+
+    def add_block(self, block_cbor: bytes) -> None:
+        raise AssertionError("not fed")
+
+    def reopen(self) -> None:
+        self.reopened = True
+
+    def tip(self) -> object:
+        from vibe.cardano.network.block import TIP_GENESIS, Point, Tip
+
+        slot, h, bno = self._tip
+        return TIP_GENESIS if h is None else Tip(Point(slot, bytes.fromhex(h)), bno)
+
+    def current_chain(self) -> tuple[tuple, tuple[str, ...]]:
+        return self._anchor, self._chain
+
+
+def test_reopen_vibe_catches_a_kept_incumbent(outcomes: list[ScenarioOutcome], meta: dict) -> None:
+    """Control: a restart that keeps the pre-restart tip fails every scenario where
+    Haskell's restart picks the other tip, and a restart that lands on Haskell's
+    answer passes; a wrong current chain under the right tip fails too.
+    """
+    differ = [o for o in outcomes if o.scenario.sid in set(meta["control"]["restart_tip_differs"])]
+    assert len(differ) == meta["control"]["restart_tip"]["other_tip"] == 73
+    assert isinstance(_StubReopenSink(GENESIS, GENESIS, ()), ReopenableChainSelSink)
+    for o in differ:
+        kept = _StubReopenSink(o.final.tip, o.final.anchor, o.final.chain)
+        diff = reopen_vibe(kept, o)
+        assert kept.reopened
+        assert diff is not None and "after the restart: vibe tip" in diff, o.scenario.sid
+        right = _StubReopenSink(o.reopen.tip, o.reopen.anchor, o.reopen.chain)
+        assert reopen_vibe(right, o) is None, o.scenario.sid
+        wrong_chain = _StubReopenSink(o.reopen.tip, o.reopen.anchor, o.reopen.chain[:-1])
+        diff = reopen_vibe(wrong_chain, o)
+        assert diff is not None and "current chain" in diff, o.scenario.sid
 
 
 # ---------------------------------------------------------------------------

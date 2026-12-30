@@ -3,9 +3,11 @@
 Block sequences with forks go to a real 11.2.4 ChainDB (the ledger oracle's
 ChainDB session ops) and to vibe's ChainDB, and the selected tip after every
 block is compared (:func:`run_vibe`). The set of blocks Haskell records as
-invalid is compared for the sink that has one (the library sink below);
-Haskell's state after a restart is frozen and checked on the Haskell side
-only: no vibe sink restarts yet. This module holds what both sides share;
+invalid is compared for the sinks that have one. Haskell's state after a
+restart (``closeDB``, ``openDB``: ``initialChainSelection``) is compared for
+the sink that restarts (:func:`reopen_vibe`, the node's ChainDB): the tip,
+the current chain and, in the tests, the invalid set. This module holds what
+both sides share;
 ``vibe.tools.oracle.chaindb_vectors`` records the Haskell side with the
 pinned oracle image, and
 ``tests/conformance/differential/chainsel/`` compares vibe with it offline.
@@ -36,7 +38,8 @@ pinned oracle image, and
   block, the current chain fragment and every invalid block, and the same
   after a ``closeDB``/``openDB`` restart (``initialChainSelection``).
 * **vibe sinks.** Anything with ``add_block(bytes)`` and ``tip()`` (a
-  ``vibe.cardano.network.block.Tip``):
+  ``vibe.cardano.network.block.Tip``), and for the restart ``reopen()`` and ``current_chain()``
+  (:class:`ReopenableChainSelSink`):
   :class:`vibe.tools.conformance.blockdiff.ChainSelSink` over the node's
   ChainDB (``openChainDB``), and
   :class:`vibe.tools.conformance.chainsel_library.ChainSelLibrarySink` over
@@ -74,6 +77,7 @@ __all__ = [
     "ForkBlock",
     "HaskellFinal",
     "HaskellStep",
+    "ReopenableChainSelSink",
     "Scenario",
     "ScenarioOutcome",
     "Step",
@@ -86,6 +90,7 @@ __all__ = [
     "load_fixture",
     "load_outcomes",
     "render_outcomes",
+    "reopen_vibe",
     "run_vibe",
     "step_of",
     "steps_sha256",
@@ -595,4 +600,53 @@ def run_vibe(
         if got != h.tip:
             what = st.block[:16] + (f" ({st.mutation})" if st.mutation else "")
             return f"{sc.sid} step {i} [{what}]: vibe tip {got}, Haskell tip {h.tip}"
+    return None
+
+
+@runtime_checkable
+class ReopenableChainSelSink(VibeChainSelSink, Protocol):
+    """A :class:`VibeChainSelSink` that restarts: ``closeDB``, then ``openDB`` on the same files."""
+
+    def reopen(self) -> None:
+        """Close the ChainDB and open it again on the same file systems; wait for the open."""
+        ...
+
+    def current_chain(self) -> tuple[Any, tuple[str, ...]]:
+        """``getCurrentChain``: the anchor as a tip ``(slot, hash hex, block number)`` and the header hashes, oldest first."""
+        ...
+
+
+def reopen_vibe(sink: ReopenableChainSelSink, outcome: ScenarioOutcome) -> str | None:
+    """Restart ``sink`` after the scenario; ``None`` if it agrees with Haskell's restart, else the difference.
+
+    Run after :func:`run_vibe` on the same sink. Haskell's answer is the
+    oracle's ``chaindb_reopen``: ``closeDB`` and ``openDB`` on the session's
+    directory, whose ``initialChainSelection`` ranks every chain of
+    VolatileDB blocks from the ImmutableDB tip by the unrestricted chain
+    order, so an equal-length fork the incremental selection kept out (the
+    restricted VRF tiebreaker, or arrival order) may win the restart. The
+    tip is compared, then the current chain's anchor and headers
+    (``getCurrentChain``, the sink's ``current_chain()``).
+
+    Haskell: ``initialChainSelection`` (Storage/ChainDB/Impl/ChainSel.hs:115-290),
+    the candidates sorted by ``compareChainDiffs`` (:1146-1148, :1425-1443),
+    whose ``compareAnchoredFragments`` compares the tips' select views with
+    ``Ord`` (``comparePraos UnrestrictedVRFTiebreaker``,
+    ouroboros-consensus-protocol Praos/Common.hs:181-185).
+    """
+    sc = outcome.scenario
+    want = outcome.reopen
+    sink.reopen()
+    got = _vibe_tip(sink.tip())
+    if got != want.tip:
+        return (
+            f"{sc.sid} after the restart: vibe tip {got}, Haskell tip {want.tip}"
+            f" (before the restart Haskell's tip was {outcome.final.tip})"
+        )
+    anchor, chain = sink.current_chain()
+    if (anchor, chain) != (want.anchor, want.chain):
+        return (
+            f"{sc.sid} after the restart: vibe current chain {anchor} {list(chain)},"
+            f" Haskell {want.anchor} {list(want.chain)}"
+        )
     return None

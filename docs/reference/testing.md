@@ -1660,7 +1660,7 @@ flowchart LR
     B --> S["scenarios<br/>linear, reverse, duplicate, pair,<br/>tie, interleaved, invalid_*"]
     S --> H["fresh ChainDB session (e6)<br/>chaindb_add_block per block,<br/>chaindb_tip, chaindb_reopen"]
     H --> O["scenarios.jsonl<br/>+ control"]
-    O --> V["vibe chain sink<br/>(ChainDB tip per block)"]
+    O --> V["vibe chain sink<br/>(ChainDB tip per block,<br/>then closeDB/openDB)"]
 ```
 
 * **The forks.** `infra/devnet/scripts/fork_chains.py` runs the 11.2.4
@@ -1710,6 +1710,21 @@ flowchart LR
   invalid adoptions (`invalid_body`, `invalid_kes`, `invalid_first`: CDB-01)
   went with it, and their strict xfails left
   `tests/conformance/divergences/conformance.toml`.
+* **The restart (M7.6.6d).** After each scenario the same test restarts the
+  chain sink (`ChainSelSink.reopen`: `closeDB`, then `openDB` on the same
+  in-memory file systems, after the one `copyToImmutableDB` that Haskell's
+  background copy runner does in the oracle session) and compares it with
+  Haskell's `chaindb_reopen` answer (`chainsel_diff.reopen_vibe`): the tip,
+  the current chain's anchor and headers, and the invalid set (empty again
+  unless initial chain selection meets the invalid block). All 380 agree,
+  including the 73 where Haskell's restart leaves the incremental tip for
+  the other candidate of the same length, because `initialChainSelection`
+  ranks candidates by the unrestricted `Ord` (`ChainSel.hs:115-290`,
+  `Praos/Common.hs:181-185`). The copy does not change any answer in this
+  set: a block more than `k` behind the tip is already refused by
+  `olderThanImmTip` (`ChainSel.hs:428-433`), so it never reaches the
+  VolatileDB. `test_reopen_vibe_catches_a_kept_incumbent` is the control: a
+  restart that keeps the incumbent fails all 73.
 * **After the cutover.** A second sink, `ChainSelLibrarySink`
   (`vibe.tools.conformance.chainsel_library`, a test adapter), drives module
   6.6a's ChainSel port (`chain_sel.py`, what m7.6.9 wires in) over vibe's
@@ -1731,8 +1746,9 @@ flowchart LR
   and error constructors). The control `..._needs_its_validators` shows the
   invalid kinds differ once every block is accepted (`tick_then_reapply`), so
   the agreement there is the validators' (CDB-08 and CDB-01 closed in
-  M7.6.9d). Restarts are not compared: nothing copies blocks to the
-  ImmutableDB without the 6.7 background thread.
+  M7.6.9d). The library sink is not restarted: it has no `reopen`, and the
+  node's ChainDB above runs the same `initial_chain_selection` on its
+  restarts.
 
 `test_chainsel_oracle_live.py` (marker `oracle`) replays every scenario on
 the local image and skips without one that has the ChainDB session ops.
