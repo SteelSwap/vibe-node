@@ -954,7 +954,7 @@ async def test_every_case_speaks_the_cddl(name: Any) -> None:
 
 def test_every_case_loads_with_its_phases_holds_and_tip() -> None:
     cf = _cf()
-    assert len(cf.cases) == 36
+    assert len(cf.cases) == 39
     for c in cf.cases.values():
         assert c.phases and all(c.phases)
         if c.verdict == "observe":
@@ -968,9 +968,14 @@ def test_every_case_loads_with_its_phases_holds_and_tip() -> None:
     assert cf.cases["dup_header_repeat"].holds == frozenset({(0, 6)})
     assert cf.cases["rs_block_no"].holds == frozenset({(0, 5)})
     assert not cf.cases["control"].scripted and cf.cases["fork_beyond_k"].scripted
-    # M7.3.8g: only dup_header_repeat waits on a module (M7.7.13, VNODE-574).
+    # M7.3.8g: dup_header_repeat and M7.3.8h's known_invalid_header wait on a
+    # module (M7.7.13, VNODE-574); only the latter judges a disconnect.
     assert {n: c.pending for n, c in cf.cases.items() if c.pending} == {
-        "dup_header_repeat": "M7.7.13"
+        "dup_header_repeat": "M7.7.13",
+        "known_invalid_header": "M7.7.13",
+    }
+    assert {n: c.disconnect for n, c in cf.cases.items() if c.disconnect} == {
+        "known_invalid_header": '"exception":"InvalidBlock'
     }
 
 
@@ -982,8 +987,10 @@ def test_every_case_loads_with_its_phases_holds_and_tip() -> None:
         ({"holds": [[0, 0]]}, "after the first"),
         ({"expect": {"verdict": "reject", "tip": 1}}, "constructors"),
         ({"expect": {"verdict": "maybe"}}, "verdict"),
-        # cases[0] is the control: an accept case cannot wait on a module.
+        # cases[0] is the control: an accept case cannot wait on a module,
+        # nor expect a disconnect.
         ({"pending": "M7.7.13"}, "pending"),
+        ({"expect": {"verdict": "accept", "disconnect": "X"}}, "disconnect"),
     ],
 )
 def test_case_file_refuses_a_bad_script(tmp_path: Path, change: dict, match: str) -> None:
@@ -993,6 +1000,54 @@ def test_case_file_refuses_a_bad_script(tmp_path: Path, change: dict, match: str
     bad.write_text(json.dumps(doc))
     with pytest.raises(ValueError, match=match):
         I.CaseFile.load(bad)
+
+
+def test_a_disconnect_must_be_one_of_the_cases_needles(tmp_path: Path) -> None:
+    doc = json.loads(CASES.read_text())
+    (c,) = [c for c in doc["cases"] if c["name"] == "known_invalid_header"]
+    c["expect"] = dict(c["expect"], disconnect="NotANeedle")
+    doc["cases"] = [c]
+    bad = tmp_path / "cases.json"
+    bad.write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match="disconnect"):
+        I.CaseFile.load(bad)
+
+
+async def test_a_close_after_the_crafted_header_counts_as_a_drop() -> None:
+    """known_invalid_header: block 6 waits for block 5's fetch; the victim's
+    close counts as a drop only once a crafted header has gone out.
+    """
+    v = _Victim("known_invalid_header", reveal_delay=0.02)
+    await v.start()
+    got = await v.follow(7)  # blocks 0-4, then the invalid 5, then 6 on top of it
+    assert _hashes(v.case, got) == [0, 1, 2, 3, 4, 5, 6]
+    assert v.inj.drops == 0
+    await v.close()
+    assert v.inj.drops == 1
+    (d,) = [e for e in v.events.items if e["kind"] == "disconnect"]
+    assert d["after_invalid"] is True
+    early = _Victim("known_invalid_header", reveal_delay=0.02)
+    await early.start()
+    await early.follow(3)
+    await early.close()
+    assert early.inj.drops == 0
+
+
+def test_a_disconnect_case_needs_the_drop_and_for_haskell_its_needle() -> None:
+    case = _cf().cases["known_invalid_header"]
+    tip = case.expect_tip.hash.hex()
+    exc, body = case.needles
+    both = {exc: 1, body: 1}
+    assert I.decide(case, tip, both, True, True, 0)[0] == "fail"
+    assert I.decide(case, tip, both, True, True, 1) == (
+        "pass",
+        f"rejected with {exc} and dropped the connection; tip stays at {tip[:16]}",
+    )
+    assert I.decide(case, tip, {body: 1}, True, True, 1)[0] == "fail"
+    # vibe names its exceptions its own way: the drop is its whole check.
+    assert I.decide(case, tip, {body: 1}, True, True, 1, "vibe")[0] == "pass"
+    assert I.outcome(case, tip, ["x"], True, True, "", 2)["disconnected"] is True
+    assert I.outcome(case, tip, ["x"], True, True)["disconnected"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -1093,6 +1148,38 @@ def test_a_pending_module_holds_its_rejection_until_it_lands(
     assert got == status
     if status == "expected-pending":
         assert "pending M7.7.13" in reason
+
+
+def _disc(verdict: str, dropped: bool, tip: str | None = "t") -> dict[str, Any]:
+    r = _res(verdict, "rejected", tip)
+    r["expect"]["disconnect"] = "X"
+    r["outcome"]["disconnected"] = dropped
+    return r
+
+
+@pytest.mark.parametrize(
+    ("v", "landed", "status"),
+    [
+        # Haskell dropped the peer: vibe keeping it waits for M7.7.13 ...
+        (_disc("fail", False), set(), "expected-pending"),
+        # ... and fails once it has landed.
+        (_disc("fail", False), {"M7.7.13"}, "fail"),
+        (_disc("pass", True), set(), "pass"),
+        (_disc("pass", True), {"M7.7.13"}, "pass"),
+        # Another tip is a disagreement whatever the connection did.
+        (_disc("pass", True, "u"), set(), "fail"),
+    ],
+)
+def test_a_disconnect_case_compares_the_connection_too(
+    v: Any, landed: set[str], status: str
+) -> None:
+    got, reason = I.compare(_disc("pass", True), v, True, False, "M7.7.13", landed)
+    assert got == status
+    assert "haskell dropped the connection" in reason
+    # Without the case's expectation the connection is not judged.
+    plain = _res("pass", "rejected")
+    plain["outcome"]["disconnected"] = True
+    assert I.compare(plain, _res("fail", "rejected"), True, False)[0] == "pass"
 
 
 def test_judge_counts_expected_pending_as_no_failure(tmp_path: Path) -> None:

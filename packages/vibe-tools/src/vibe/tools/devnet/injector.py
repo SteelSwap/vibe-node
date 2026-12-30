@@ -87,7 +87,12 @@ name a ``pending`` module (M7.3.8g): the module whose landing makes Haskell's
 rejection a must-pass. Until ``judge --landed`` names it, a vibe adoption of
 what Haskell rejects in that case is ``expected-pending`` (with or without
 ``--after-c2``), also not a failure. Any other disagreement fails, before C2
-too. An agreement is void, not a pass, when the run did not cover the case:
+too. A case may expect a *disconnect* (``expect.disconnect``, M7.3.8h): the
+victim must close the injector's connection after the crafted header was
+sent (the injector counts those closes, ``observed.drops``, before the run
+ends; Haskell must also log the named needle), and vibe's disconnect is
+compared with Haskell's along with the verdict and tip. An agreement is
+void, not a pass, when the run did not cover the case:
 it ended before the last phase, or vibe was never served the crafted header
 Haskell was (:func:`reach`, :func:`compare`).
 
@@ -321,7 +326,9 @@ class Case:
     until the block before them is fetched; ``tip_index`` the pool index of
     the tip Haskell must end on (for ``observe``, of none); ``pending`` the
     module whose landing makes the case's rejection a must-pass for vibe
-    (empty: judged as soon as the C2 rule allows).
+    (empty: judged as soon as the C2 rule allows); ``disconnect`` the needle
+    of the exception with which the victim must drop the injector's
+    connection (empty: a disconnect is not judged).
     """
 
     name: str
@@ -337,6 +344,7 @@ class Case:
     holds: frozenset[tuple[int, int]] = frozenset()
     tip_index: int | None = None
     pending: str = ""
+    disconnect: str = ""
 
     @property
     def first_invalid(self) -> int | None:
@@ -433,6 +441,11 @@ class CaseFile:
                 raise ValueError(
                     f"{name}: pending {pending!r} needs a reject case and a module ID"
                 )
+            disconnect = str(exp.get("disconnect", ""))
+            if disconnect and (verdict != "reject" or disconnect not in needles):
+                raise ValueError(
+                    f"{name}: disconnect {disconnect!r} needs a reject case and one of its needles"
+                )
             cases[name] = Case(
                 name,
                 c["module"],
@@ -447,6 +460,7 @@ class CaseFile:
                 frozenset(holds),
                 tip,
                 pending,
+                disconnect,
             )
         return cls(int(doc["network_magic"]), cases)
 
@@ -534,6 +548,9 @@ class Injector:
         self.fetched: set[bytes] = set()
         self.sent_headers: set[bytes] = set()
         self.connections = 0
+        #: Connections the victim closed after a crafted (invalid) header was sent.
+        self.drops = 0
+        self._invalid = frozenset(b.hash for b in case.blocks if not b.valid)
         self._conn_ids = 0
         self.activity = time.monotonic()
         self.phase_events = [asyncio.Event() for _ in case.phases]
@@ -670,7 +687,12 @@ class Injector:
         try:
             await conn.run()
         except (asyncio.IncompleteReadError, ConnectionError) as exc:
-            self.events.add("disconnect", conn=conn.cid, reason=type(exc).__name__)
+            after = not self._invalid.isdisjoint(self.sent_headers)
+            if after:
+                self.drops += 1
+            self.events.add(
+                "disconnect", conn=conn.cid, reason=type(exc).__name__, after_invalid=after
+            )
         except Exception as exc:  # a malformed message from the victim: record and drop
             self.events.add("error", conn=conn.cid, reason=f"{type(exc).__name__}: {exc}")
         finally:
@@ -1043,8 +1065,15 @@ def decide(
     seen: dict[str, int],
     connected: bool,
     alive: bool,
+    drops: int = 0,
+    victim: str = "haskell",
 ) -> tuple[str, str]:
-    """The check of a run against the case's frozen Haskell expectation: ``(pass|fail|void, reason)``."""
+    """The check of a run against the case's frozen Haskell expectation: ``(pass|fail|void, reason)``.
+
+    A disconnect case also needs the victim to have dropped the injector's
+    connection after the crafted header (``drops``) and, for Haskell, the
+    disconnect's needle in its log (vibe names its exceptions its own way).
+    """
     others = sorted(n for n, k in seen.items() if k and n not in case.needles)
     if not connected:
         return "void", "the victim never completed a handshake with the injector"
@@ -1067,6 +1096,15 @@ def decide(
         return "fail", f"logged {', '.join(hits)} but also {', '.join(others)}"
     if tip_hash != want:
         return "fail", f"logged {hits[0]}, but the tip is {tip_hash}, not {str(want)[:16]}"
+    if case.disconnect:
+        if not drops:
+            return "fail", f"logged {hits[0]}, but never dropped the injector's connection"
+        if victim == "haskell" and not seen.get(case.disconnect):
+            return "fail", f"dropped the connection, but no {case.disconnect} in its log"
+        return (
+            "pass",
+            f"rejected with {hits[0]} and dropped the connection; tip stays at {str(want)[:16]}",
+        )
     return "pass", f"rejected with {hits[0]}; tip stays at {str(want)[:16]}"
 
 
@@ -1092,6 +1130,7 @@ def outcome(
     connected: bool,
     alive: bool,
     exit_line: str = "",
+    drops: int = 0,
 ) -> dict[str, Any]:
     """What the victim did, in the terms vibe and Haskell are compared on.
 
@@ -1118,6 +1157,7 @@ def outcome(
         "tip": tip_hash,
         "tip_name": tip_name(case, tip_hash),
         "exited": not alive,
+        "disconnected": drops > 0,
     }
 
 
@@ -1133,6 +1173,8 @@ def finished(case: Case, inj: Injector, tip_hash: str | None, seen: dict[str, in
     """
     want = case.expect_tip.hash.hex() if case.expect_tip is not None else None
     if want is None or tip_hash != want or not inj.last_phase or inj.pending():
+        return False
+    if case.disconnect and not inj.drops:
         return False
     return case.verdict == "accept" or any(seen.get(n) for n in case.needles)
 
@@ -1253,6 +1295,7 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
     settled_at: float | None = None
     last_tip: tuple[Any, float] = (None, time.monotonic())
     want = case.expect_tip.hash.hex() if case.expect_tip is not None else None
+    drops = 0  # read before the victim is stopped: stopping it closes the connection too
     try:
         while time.monotonic() - t0 < rc.timeout_s:
             await asyncio.sleep(rc.poll_s)
@@ -1280,6 +1323,7 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
                 and now - last_tip[1] >= rc.quiet_s
             ):
                 break
+        drops = inj.drops
         tip = await probe() or tip
         text = log_path.read_text(errors="replace")
         seen = scan_log(text, all_needles)
@@ -1297,7 +1341,7 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
         inj.close()
     connected = any(e["kind"] == "handshake" for e in events.items)
     tip_hash = tip.get("hash") if tip else None
-    verdict, reason = decide(case, tip_hash, seen, connected, alive)
+    verdict, reason = decide(case, tip_hash, seen, connected, alive, drops, rc.victim)
     hits = sorted(n for n, k in seen.items() if k)
     rejections = vibe_rejections(text) if vibe else []
     rejections += [n for n in hits if n not in " ".join(rejections)]
@@ -1318,6 +1362,7 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
             "served_tip": case.served_tip.hash.hex(),
             "phases": len(case.phases),
             "pending": case.pending or None,
+            "disconnect": case.disconnect or None,
         },
         "observed": {
             "tip": tip,
@@ -1327,9 +1372,10 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
             "phase": inj.phase,
             "invalid_header_sent": any(h in inj.sent_headers for h in invalid),
             "invalid_block_fetched": any(h in inj.fetched for h in invalid),
+            "drops": drops,
             "victim_exit": proc.returncode if not alive else None,
         },
-        "outcome": outcome(case, tip_hash, rejections, connected, alive, _last_line(text)),
+        "outcome": outcome(case, tip_hash, rejections, connected, alive, _last_line(text), drops),
         "verdict": verdict,
         "reason": reason,
         "start": start,
@@ -1389,11 +1435,25 @@ def compare(
     vo = v.get("outcome") or {}
     if vo.get("verdict") == "void":
         return "void", f"vibe: {vo.get('reason')}"
-    same = vo.get("verdict") == ho.get("verdict") and vo.get("tip") == ho.get("tip")
+    # A disconnect case (M7.3.8h) compares whether each victim dropped the
+    # injector's connection too: the ChainSync client's checkKnownInvalid
+    # refuses the peer, not the block, so the tip alone cannot tell.
+    disc = bool((h.get("expect") or {}).get("disconnect"))
+    kept = disc and bool(ho.get("disconnected")) and not vo.get("disconnected")
+    same = (
+        vo.get("verdict") == ho.get("verdict")
+        and vo.get("tip") == ho.get("tip")
+        and (not disc or bool(vo.get("disconnected")) == bool(ho.get("disconnected")))
+    )
     says = (
         f"haskell {ho.get('verdict')} at {ho.get('tip_name')}, "
         f"vibe {vo.get('verdict')} at {vo.get('tip_name')}"
     )
+    if disc:
+        says += (
+            f"; haskell {'dropped' if ho.get('disconnected') else 'kept'} the connection, "
+            f"vibe {'dropped' if vo.get('disconnected') else 'kept'} it"
+        )
     if same:
         # Haskell's tip is only vibe's answer if vibe met the whole case: a
         # run that stopped before the last phase, or before the crafted
@@ -1407,6 +1467,10 @@ def compare(
             return "void", f"vibe: never served the case's invalid header ({says})"
         return "pass", says
     adopted_rejected = vo.get("verdict") == "adopted" and ho.get("verdict") == "rejected"
+    # Keeping a connection Haskell drops is excused like an adoption of what
+    # Haskell rejects, and only while the case's pending module has not landed.
+    if kept and pending and pending not in landed:
+        return "expected-pending", says + f" (pending {pending}: must pass once it lands)"
     # A case with a pending module: its rejection is must-pass only once that
     # module lands (Case.pending; dup_header_repeat waits for M7.7.13, the
     # chain-sync client's header validation, which comes after the C2 train).
