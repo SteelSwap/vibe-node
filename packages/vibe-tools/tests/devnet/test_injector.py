@@ -52,6 +52,7 @@ from __future__ import annotations
 import asyncio
 import json
 import struct
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -443,11 +444,16 @@ STEP = ROOT / "infra/devnet/scripts/battery_steps/injector.sh"
 
 
 def _run_step(
-    tmp_path: Path, compose_file: str, extra: dict[str, str] | None = None, no_vibe: bool = False
+    tmp_path: Path,
+    compose_file: str,
+    extra: dict[str, str] | None = None,
+    no_vibe: bool = False,
+    fail_on: str = "",
 ) -> tuple[int, list[str]]:
     """Run the step with stub ``docker`` and ``python3``; return its exit and the stubs' calls.
 
-    ``no_vibe``: the stub ``docker image inspect`` fails for the vibe-node image.
+    ``no_vibe``: the stub ``docker image inspect`` fails for the vibe-node image;
+    ``fail_on``: a stub ``docker`` call whose arguments contain it fails.
     """
     import os
     import shutil
@@ -463,6 +469,8 @@ def _run_step(
             if tool == "docker" and no_vibe
             else ""
         )
+        if tool == "docker" and fail_on:
+            miss += f'case "$*" in *{fail_on}*) exit 1 ;; esac\n'
         stub.write_text(f'#!/bin/sh\necho "{tool} $*" >>"{calls}"\n{miss}exit 0\n')
         stub.chmod(0o755)
     bash = shutil.which("bash")
@@ -542,6 +550,32 @@ def test_the_step_takes_its_victims_and_the_c2_switch(
 ) -> None:
     code, calls = _run_step(tmp_path, PINNED, env)
     assert code == 0 and want in calls[-1], calls
+
+
+def test_the_live_step_forges_a_chain_then_runs_its_cases(tmp_path: Path) -> None:
+    """INJECTOR_LIVE=1 (M7.3.8i): block_chain.py in the toolbox image, then the
+    live case file, then both victims on that chain's genesis and cases.
+    """
+    code, calls = _run_step(tmp_path, PINNED, {"INJECTOR_LIVE": "1"})
+    assert code == 0, calls
+    runs = [c for c in calls if c.startswith("docker compose --profile injector run")]
+    assert len(runs) == 4
+    forge, cases, haskell, vibe = runs
+    assert "--entrypoint python3" in forge and "injector /scripts/block_chain.py" in forge
+    assert "--out /live --no-snapshots --slots 36000" in forge and "/live:/live " in forge
+    assert "injector live-cases --chain /live --out /live/cases.json" in cases
+    for r in (haskell, vibe):
+        assert "/live:/live:ro" in r and "--cases /live/cases.json --env /live/env" in r
+    out = tmp_path / "out"
+    assert f" --cases {out}/live/cases.json " in calls[-1]
+
+
+def test_the_live_step_is_void_when_the_chain_is_not_forged(tmp_path: Path) -> None:
+    code, calls = _run_step(tmp_path, PINNED, {"INJECTOR_LIVE": "1"}, fail_on="block_chain.py")
+    assert code == 2
+    assert not any("--victim" in c for c in calls)
+    doc = json.loads((tmp_path / "out" / "summary.json").read_text())
+    assert doc["verdict"] == "void" and "not forged" in doc["reason"]
 
 
 def test_the_step_refuses_an_unknown_victim(tmp_path: Path) -> None:
@@ -1441,3 +1475,203 @@ def test_vibe_tip_and_rejections_come_from_its_log() -> None:
     assert rej[0].startswith("InvalidBlock: ExtValidationErrorHeader(UnexpectedBlockNo")
     assert "closing the connection" in rej[1] and len(rej) == 2
     assert I.scan_log(VIBE_LOG, ("UnexpectedBlockNo",)) == {"UnexpectedBlockNo": 1}
+
+
+# ---------------------------------------------------------------------------
+# Live cases (M7.3.8i, VNODE-805): a chain forged at the step's start
+# ---------------------------------------------------------------------------
+
+CHAIN_DIR = ENV.parent
+
+
+def _live_doc(start: float, slot_length: float, **live: float) -> dict[str, Any]:
+    """The frozen chain as a live case file whose chain started at ``start``."""
+    doc = I.live_case_file(CHAIN_DIR)
+    doc["live"] = {"system_start": start, "slot_length": slot_length}
+    if live:
+        for c in doc["cases"]:
+            c["live"] = dict(c["live"], **live)
+    return doc
+
+
+def _live_cf(tmp_path: Path, doc: dict[str, Any]) -> I.CaseFile:
+    p = tmp_path / "live.json"
+    p.write_text(json.dumps(doc))
+    return I.CaseFile.load(p)
+
+
+def test_chunk_blocks_are_the_frozen_chains_records() -> None:
+    """The stdlib chunk splitter gives the blocks the vibe-side case builder froze."""
+    got = [
+        b
+        for chunk in sorted((CHAIN_DIR / "immutable").glob("*.chunk"))
+        for b in I.chunk_blocks(chunk.read_bytes())
+    ]
+    frozen = [I.Block.of_json(b) for b in json.loads(CASES.read_text())["chain"]]
+    assert got[: len(frozen)] == frozen
+    assert [b.block_no for b in got] == list(range(len(got)))
+
+
+def test_the_live_case_file_of_a_forged_chain(tmp_path: Path) -> None:
+    out = tmp_path / "live.json"
+    assert I.main(["live-cases", "--chain", str(CHAIN_DIR), "--out", str(out)]) == 0
+    doc = json.loads(out.read_text())
+    # systemStart 2026-12-28T18:22:41Z, 0.1 s slots
+    assert doc["live"] == {"system_start": 1798482161.0, "slot_length": 0.1}
+    cf = I.CaseFile.load(out)
+    far, near = cf.cases["far_future_header"], cf.cases["near_future_header"]
+    assert far.live is not None and far.live[2:] == (5.0, 6.0, 30.0)
+    assert far.disconnect == "FarFutureHeaderException" and far.pending == "M7.7.13"
+    assert near.verdict == "accept" and near.wait and near.pending == "M7.7.13"
+    assert far.expect_tip is None and far.target is None  # resolved at the case's start
+    assert len(far.blocks) == len(doc["chain"]) > 10
+
+
+def test_a_live_target_is_the_first_far_enough_block_after_a_gap(tmp_path: Path) -> None:
+    start, sl = 1_000_000.0, 0.1
+    cf = _live_cf(tmp_path, _live_doc(start, sl))
+    far, near = cf.cases["far_future_header"], cf.cases["near_future_header"]
+    slots = [b.slot for b in far.blocks]
+    now = start + 300 * sl  # slot 300
+    for case in (far, near):
+        r = I.resolve_live(case, now)
+        _ss, _sl, lead, gap, warm = case.live
+        on = [start + s * sl for s in slots]
+        p = r.target
+        assert on[p] - lead >= now + warm and on[p] - on[p - 1] >= gap
+        assert not any(
+            on[i] - lead >= now + warm and on[i] - on[i - 1] >= gap for i in range(1, p)
+        )
+        assert r.phases == (tuple(range(p + 1)),) and len(r.blocks) == p + 1
+        rel = {(ph, pos): t for ph, pos, t in r.release}
+        assert rel[(0, p)] == pytest.approx(on[p] - lead)
+        assert {pos for _, pos in rel} == {i for i in range(p) if on[i] > now} | {p}
+        assert all(rel[(0, i)] == on[i] for i in range(p) if on[i] > now)
+    rf = I.resolve_live(far, now)
+    assert not rf.blocks[rf.target].valid and rf.tip_index == rf.target - 1
+    assert rf.first_invalid == rf.target
+    rn = I.resolve_live(near, now)
+    assert all(b.valid for b in rn.blocks) and rn.tip_index == rn.target
+    with pytest.raises(ValueError, match="no block of the forged chain"):
+        I.resolve_live(far, start + slots[-1] * sl)
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"expect": {"verdict": "reject"}}, "named constructors"),
+        ({"expect": {"verdict": "observe"}}, "named constructors"),
+        ({"expect": {"verdict": "reject", "needles": ["X"], "wait": True}}, "wait"),
+        ({"expect": {"verdict": "accept", "disconnect": "X"}}, "disconnect"),
+        ({"live": {"lead_s": 6.0, "min_gap_s": 5.0, "warmup_s": 1.0}}, "lead_s"),
+        ({"pending": "m7.7.13"}, "module ID"),
+    ],
+)
+def test_a_live_case_file_refuses_a_bad_case(
+    tmp_path: Path, change: dict[str, Any], match: str
+) -> None:
+    doc = _live_doc(0.0, 0.1)
+    doc["cases"] = [dict(doc["cases"][0], **change)]
+    with pytest.raises(ValueError, match=match):
+        _live_cf(tmp_path, doc)
+    doc = _live_doc(0.0, 0.1)
+    del doc["live"]
+    with pytest.raises(ValueError, match="system_start"):
+        _live_cf(tmp_path, doc)
+
+
+class _LiveVictim(_Victim):
+    """A cooperative victim of an already resolved case (a live one)."""
+
+    def __init__(self, case: I.Case, inj: I.Injector | None = None) -> None:
+        self.case = case
+        self.events = inj.events if inj is not None else I.Events(None)
+        self.inj = inj or I.Injector(case, 42, self.events, 0.02)
+        self.reader = asyncio.StreamReader()
+        self.writer = _Writer()
+        self.task = asyncio.get_running_loop().create_task(
+            self.inj.handle(self.reader, self.writer)
+        )
+
+
+def _resolved(tmp_path: Path, name: str) -> I.Case:
+    """``name`` on the frozen chain at 0.01 s slots, started so the target goes out soon."""
+    import time
+
+    lv = {"lead_s": 0.05, "min_gap_s": 0.1, "warmup_s": 0.2}
+    case = _live_cf(tmp_path, _live_doc(0.0, 0.01, **lv)).cases[name]
+    start = time.time() - 0.3  # slots 0-30 are past, the rest arrive within ~2 s
+    case = replace(case, live=(start, *case.live[1:]))
+    return I.resolve_live(case, time.time())
+
+
+async def test_live_headers_go_out_no_sooner_than_their_release(tmp_path: Path) -> None:
+    import time
+
+    case = _resolved(tmp_path, "near_future_header")
+    rel = {pos: t for _, pos, t in case.release}
+    v = _LiveVictim(case)
+    await v.start()
+    for pos in range(case.target + 1):
+        (m,) = await v.follow(1)
+        assert _hashes(case, [m]) == [pos]
+        assert time.time() >= rel.get(pos, 0.0) - 0.01
+    p = case.target
+    assert v.inj.fetched_at[case.blocks[p].hash] < case.onset(p)  # this victim does not wait
+    assert not v.inj.pending()
+    await v.close()
+
+
+async def test_a_live_reject_target_is_withheld_after_a_drop(tmp_path: Path) -> None:
+    case = _resolved(tmp_path, "far_future_header")
+    p = case.target
+    v = _LiveVictim(case)
+    await v.start()
+    got = await v.follow(p + 1)
+    assert _hashes(case, got) == list(range(p + 1))
+    await v.close()
+    assert v.inj.drops == 1 and v.inj.withheld() and not v.inj.pending()
+    again = _LiveVictim(case, v.inj)  # the victim reconnects
+    await again.start()
+    assert _hashes(case, await again.follow(p)) == list(range(p))
+    again.send(I.CHAIN_SYNC, [0])
+    assert await again.recv(I.CHAIN_SYNC) == [[1]]  # the target is not served again
+    await again.quiet(I.CHAIN_SYNC, 0.2)
+    await again.close()
+
+
+def test_a_wait_case_needs_the_target_fetched_on_time(tmp_path: Path) -> None:
+    case = I.resolve_live(
+        _live_cf(tmp_path, _live_doc(0.0, 0.1)).cases["near_future_header"], 30.0
+    )
+    tip = case.expect_tip.hash.hex()
+    assert I.decide(case, tip, {}, True, True, early=-0.4)[0] == "pass"
+    assert I.decide(case, tip, {}, True, True, early=0.03)[0] == "pass"  # the tolerance
+    assert I.decide(case, tip, {}, True, True, early=0.8) == (
+        "fail",
+        "fetched the target 0.80 s before its slot's onset",
+    )
+    assert I.outcome(case, tip, [], True, True, early=0.8)["early_fetch"] is True
+    assert I.outcome(case, tip, [], True, True, early=-1.0)["early_fetch"] is False
+    assert I.outcome(case, tip, [], True, True)["early_fetch"] is None
+
+
+def _waited(early: bool, tip: str = "t") -> dict[str, Any]:
+    r = _res("pass", "adopted", tip)
+    r["expect"]["wait"] = True
+    r["outcome"]["early_fetch"] = early
+    return r
+
+
+@pytest.mark.parametrize(
+    ("v", "landed", "status"),
+    [
+        (_waited(True), set(), "expected-pending"),
+        (_waited(True), {"M7.7.13"}, "fail"),
+        (_waited(False), set(), "pass"),
+        (_waited(False, "u"), set(), "fail"),
+    ],
+)
+def test_a_wait_case_compares_the_fetch_time_too(v: Any, landed: set[str], status: str) -> None:
+    got, reason = I.compare(_waited(False), v, True, False, "M7.7.13", landed)
+    assert got == status and "haskell fetched the target on time" in reason

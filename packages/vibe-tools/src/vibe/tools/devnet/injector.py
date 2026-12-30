@@ -96,6 +96,32 @@ void, not a pass, when the run did not cover the case:
 it ended before the last phase, or vibe was never served the crafted header
 Haskell was (:func:`reach`, :func:`compare`).
 
+**Live cases** (M7.3.8i, VNODE-805: the ChainSync client's in-future check,
+``InFutureCheck``). A frozen chain's slots lie days in the past, so no header
+of it can be from the future. A live case file (``live-cases``) is written at
+the battery step's start from a chain Haskell forges then
+(``infra/devnet/scripts/block_chain.py --slots N --no-snapshots``:
+``cardano-testnet create-env`` stamps a fresh ``systemStart`` and
+``db-synthesizer`` forges every slot a pool leads, an hour ahead). Its blocks
+are the whole pool; when a live case starts (:func:`resolve_live`) the
+injector picks the *target*: the first block whose slot onset is more than
+``warmup_s`` + ``lead_s`` away and at least ``min_gap_s`` after its parent's.
+Every earlier header goes out no sooner than its slot's onset (a live
+replay), the target's ``lead_s`` seconds before it. ``far_future_header``
+(5 s early: past ``defaultClockSkew``, 2 s, InFutureCheck.hs:206-207) must
+be refused with ``FarFutureHeaderException`` (InFutureCheck.hs:115, thrown at
+168, inside the client's ``InFutureHeaderExceedsClockSkew``, ChainSync/Client.hs:1781)
+and the connection dropped; a reconnecting victim is not served the target
+again (it would be on time by then). ``near_future_header`` (1 s early,
+inside the skew) must be adopted, but not fetched before its slot's onset:
+the client holds a near-future header until then (``handleHeaderArrival``),
+so block-fetch cannot ask for it earlier (``expect.wait``; the injector
+records the fetch time). The lead stays inside the hard-fork time horizon:
+11.2.4's ``CardanoEras`` ends with Dijkstra, so Conway's safe zone, 3k/f
+slots rounded up to an epoch boundary (Shelley/Ledger/Ledger.hs:173), bounds
+what ``judgeHeaderArrival`` can translate; beyond it ``checkTime`` waits
+(``PastHorizon``, Client.hs:1765-1771) and nothing is judged.
+
 Standard library only (Python 3.10 or later): it runs in the toolbox image
 (``vibe-devnet-init``: the pinned Haskell image plus python3), in the
 vibe-node image, and on the devnet host's own python3 for the judge.
@@ -104,6 +130,7 @@ vibe-node image, and on the devnet host's own python3 for the judge.
     python3 -m vibe.tools.devnet.injector run --cases FILE --env DIR --out DIR [--victim V] [--only NAME ...]
     python3 -m vibe.tools.devnet.injector judge --out DIR [--expect NAME ...] [--victims haskell vibe]
         [--after-c2] [--landed MODULE ...] [--cases FILE]
+    python3 -m vibe.tools.devnet.injector live-cases --chain DIR --out FILE
 """
 
 from __future__ import annotations
@@ -120,7 +147,7 @@ import struct
 import sys
 import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -268,6 +295,9 @@ BABBAGE_ERA_INDEX = 5
 #: Haskell's N2N SDU payload limit (``sduSize`` of the socket bearer, 12,288 bytes).
 SDU_MAX = 12288
 _RESPONDER = 0x8000
+#: How long before its slot's onset a live target may be fetched and still count
+#: as on time (the victim and the injector share the host's clock).
+EARLY_TOLERANCE_S = 0.05
 #: What a case may expect of the victim: adopt the served chain, reject it, or
 #: (a measurement, Haskell's answer not yet frozen) whatever Haskell does.
 VERDICTS = ("accept", "reject", "observe")
@@ -328,7 +358,9 @@ class Case:
     module whose landing makes the case's rejection a must-pass for vibe
     (empty: judged as soon as the C2 rule allows); ``disconnect`` the needle
     of the exception with which the victim must drop the injector's
-    connection (empty: a disconnect is not judged).
+    connection (empty: a disconnect is not judged). A live case
+    (M7.3.8i) holds the whole forged chain until :func:`resolve_live` picks
+    its target, phase and tip.
     """
 
     name: str
@@ -345,6 +377,20 @@ class Case:
     tip_index: int | None = None
     pending: str = ""
     disconnect: str = ""
+    #: A live case (M7.3.8i): ``(system_start, slot_length, lead_s, min_gap_s,
+    #: warmup_s)``, the first two the chain's (epoch seconds, seconds).
+    live: tuple[float, float, float, float, float] | None = None
+    #: The victim must not fetch the target before its slot's onset (``expect.wait``).
+    wait: bool = False
+    #: Resolved live cases: the target's pool index and when each position goes out.
+    target: int | None = None
+    release: frozenset[tuple[int, int, float]] = frozenset()
+
+    def onset(self, i: int) -> float:
+        """Block ``i``'s slot onset, in epoch seconds (a live case's chain)."""
+        if self.live is None:
+            raise ValueError(f"{self.name}: not a live case")
+        return self.live[0] + self.blocks[i].slot * self.live[1]
 
     @property
     def first_invalid(self) -> int | None:
@@ -401,6 +447,9 @@ class CaseFile:
         cases: dict[str, Case] = {}
         for c in doc["cases"]:
             name = c["name"]
+            if "live" in c:
+                cases[name] = _live_case(c, doc, tuple(chain))
+                continue
             own = tuple(Block.of_json(b) for b in c["blocks"])
             served = tuple(chain[: int(c["prefix"])]) + own
             n = len(served)
@@ -502,6 +551,203 @@ class Events:
             self._fh = None
 
 
+def _live_case(c: dict[str, Any], doc: dict[str, Any], chain: tuple[Block, ...]) -> Case:
+    """A live case of a live case file (M7.3.8i): the whole chain, unresolved."""
+    name = c["name"]
+    lv, chain_live = c["live"], doc.get("live")
+    if not chain_live:
+        raise ValueError(f"{name}: a live case needs the file's live chain (system_start)")
+    exp = c["expect"]
+    verdict = exp["verdict"]
+    needles = tuple(exp.get("needles", ()))
+    if verdict not in ("accept", "reject") or (verdict == "reject") != bool(needles):
+        raise ValueError(f"{name}: a live case accepts, or rejects with named constructors")
+    disconnect = str(exp.get("disconnect", ""))
+    if disconnect and (verdict != "reject" or disconnect not in needles):
+        raise ValueError(f"{name}: disconnect {disconnect!r} needs one of the case's needles")
+    wait = bool(exp.get("wait", False))
+    if wait and verdict != "accept":
+        raise ValueError(f"{name}: wait is for a case whose target is adopted")
+    pending = str(c.get("pending", ""))
+    if pending and not _MODULE_ID.fullmatch(pending):
+        raise ValueError(f"{name}: pending {pending!r} needs a module ID")
+    params = (
+        float(chain_live["system_start"]),
+        float(chain_live["slot_length"]),
+        float(lv["lead_s"]),
+        float(lv["min_gap_s"]),
+        float(lv["warmup_s"]),
+    )
+    if not (0 < params[2] < params[3]):
+        raise ValueError(f"{name}: a live case needs 0 < lead_s < min_gap_s")
+    return Case(
+        name,
+        c["module"],
+        tuple(c["findings"]),
+        c["what"],
+        chain,
+        verdict,
+        exp.get("stage", ""),
+        needles,
+        c.get("haskell", ""),
+        (tuple(range(len(chain))),),
+        frozenset(),
+        None,
+        pending,
+        disconnect,
+        params,
+        wait,
+    )
+
+
+def resolve_live(case: Case, now: float) -> Case:
+    """A live case at ``now`` (epoch seconds): its target, its one phase, its tip and releases.
+
+    The target ``p`` is the first block with ``onset(p) - lead_s >= now + warmup_s``
+    and ``onset(p) - onset(p - 1) >= min_gap_s`` (its parent goes out before it
+    does). Blocks ``0 .. p-1`` go out no sooner than their slot's onset, ``p``
+    ``lead_s`` early. A reject case's target is the crafted (invalid) block and
+    its tip the parent; an accept case's tip is the target.
+    """
+    if case.live is None:
+        return case
+    _ss, _sl, lead, gap, warm = case.live
+    on = [case.onset(i) for i in range(len(case.blocks))]
+    p = next(
+        (i for i in range(1, len(on)) if on[i] - lead >= now + warm and on[i] - on[i - 1] >= gap),
+        None,
+    )
+    if p is None:
+        raise ValueError(
+            f"{case.name}: no block of the forged chain is {warm:g} s + {lead:g} s ahead "
+            f"with a {gap:g} s gap before it (the chain ends at slot {case.blocks[-1].slot})"
+        )
+    blocks = list(case.blocks[: p + 1])
+    if case.verdict == "reject":
+        blocks[p] = replace(blocks[p], valid=False)
+    release = {(0, i, on[i]) for i in range(p) if on[i] > now}
+    release.add((0, p, on[p] - lead))
+    return replace(
+        case,
+        blocks=tuple(blocks),
+        phases=(tuple(range(p + 1)),),
+        tip_index=p - 1 if case.verdict == "reject" else p,
+        target=p,
+        release=frozenset(release),
+    )
+
+
+def chunk_blocks(chunk: bytes) -> list[Block]:
+    """The blocks of an ImmutableDB chunk file: back-to-back disk blocks ``[era tag, block]``.
+
+    The header is the block's first item (``[header, bodies, witnesses, aux,
+    invalid]``); its hash is the header's Blake2b-256, its block number and
+    slot the header body's first two fields.
+    """
+    out, off = [], 0
+    while off < len(chunk):
+        _, end = cbor_decode(chunk, off)
+        raw = chunk[off:end]
+        _, tag_end = cbor_decode(raw, 1)  # after the outer array head: the era tag
+        head = tag_end + _array_head_size(raw, tag_end)
+        hdr_val, hdr_end = cbor_decode(raw, head)
+        header = raw[head:hdr_end]
+        out.append(
+            Block(
+                raw,
+                head,
+                len(header),
+                hashlib.blake2b(header, digest_size=32).digest(),
+                int(hdr_val[0][1]),
+                int(hdr_val[0][0]),
+            )
+        )
+        off = end
+    return out
+
+
+def _array_head_size(raw: bytes, off: int) -> int:
+    """The length of the definite array head at ``off`` (1, 2, 3, 5 or 9 bytes)."""
+    b = raw[off]
+    if b >> 5 != 4 or (b & 0x1F) > 27:
+        raise ValueError(f"no definite array head at byte {off}")
+    return {24: 2, 25: 3, 26: 5, 27: 9}.get(b & 0x1F, 1)
+
+
+#: The live cases (M7.3.8i, VNODE-805), for M7.7.13's acceptance (VNODE-574).
+_IFC = (
+    "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client"
+)
+LIVE_CASES: tuple[dict[str, Any], ...] = (
+    {
+        "name": "far_future_header",
+        "module": "M7.3.8i",
+        "findings": ["VNODE-805", "VNODE-574"],
+        "what": "a forged block's header 5 s before its slot's onset (past the 2 s clock "
+        "skew, inside the time horizon): the victim drops the connection",
+        "live": {"lead_s": 5.0, "min_gap_s": 6.0, "warmup_s": 30.0},
+        "expect": {
+            "verdict": "reject",
+            "stage": "header",
+            "needles": ["FarFutureHeaderException"],
+            "disconnect": "FarFutureHeaderException",
+        },
+        "haskell": f"{_IFC}/InFutureCheck.hs:115,168 FarFutureHeaderException, 206-207 "
+        f"defaultClockSkew; {_IFC}.hs:1781 InFutureHeaderExceedsClockSkew",
+        "pending": "M7.7.13",
+    },
+    {
+        "name": "near_future_header",
+        "module": "M7.3.8i",
+        "findings": ["VNODE-805", "VNODE-574"],
+        "what": "a forged block's header 1 s before its slot's onset (inside the 2 s clock "
+        "skew): the victim adopts it, but does not fetch it before the onset",
+        "live": {"lead_s": 1.0, "min_gap_s": 2.0, "warmup_s": 30.0},
+        "expect": {"verdict": "accept", "wait": True},
+        "haskell": f"{_IFC}/InFutureCheck.hs handleHeaderArrival (waits for the onset), "
+        "206-207 defaultClockSkew",
+        "pending": "M7.7.13",
+    },
+)
+
+
+def live_case_file(chain_dir: Path) -> dict[str, Any]:
+    """The live case file of a chain ``block_chain.py`` forged: its blocks and :data:`LIVE_CASES`."""
+    sg = json.loads((chain_dir / "env" / "shelley-genesis.json").read_text())
+    start = _utc_seconds(sg["systemStart"])
+    blocks: list[Block] = []
+    for chunk in sorted((chain_dir / "immutable").glob("*.chunk")):
+        blocks.extend(chunk_blocks(chunk.read_bytes()))
+    if not blocks:
+        raise ValueError(f"{chain_dir}: the ImmutableDB holds no block")
+    return {
+        "what": "the injector's live cases (M7.3.8i): a chain forged at the step's start",
+        "network_magic": int(sg["networkMagic"]),
+        "live": {"system_start": start, "slot_length": float(sg["slotLength"])},
+        "chain": [
+            {
+                "raw": b.raw.hex(),
+                "header_offset": b.header_offset,
+                "header_size": b.header_size,
+                "hash": b.hash.hex(),
+                "block_no": b.block_no,
+                "slot": b.slot,
+            }
+            for b in blocks
+        ],
+        "cases": [json.loads(json.dumps(c)) for c in LIVE_CASES],
+    }
+
+
+def _utc_seconds(iso: str) -> float:
+    """A genesis ``systemStart`` (``2026-12-30T07:00:00Z``) in epoch seconds."""
+    return (
+        datetime.strptime(iso.rstrip("Z"), "%Y-%m-%dT%H:%M:%S")
+        .replace(tzinfo=timezone.utc)
+        .timestamp()
+    )
+
+
 class _Gate:
     """A hold: open ``delay`` seconds after the victim fetches ``need``.
 
@@ -551,6 +797,10 @@ class Injector:
         #: Connections the victim closed after a crafted (invalid) header was sent.
         self.drops = 0
         self._invalid = frozenset(b.hash for b in case.blocks if not b.valid)
+        #: When each block was first fetched (epoch seconds): a live case's wait.
+        self.fetched_at: dict[bytes, float] = {}
+        #: A resolved live case's release times, by (phase, position).
+        self.release = {(p, pos): t for p, pos, t in case.release}
         self._conn_ids = 0
         self.activity = time.monotonic()
         self.phase_events = [asyncio.Event() for _ in case.phases]
@@ -614,9 +864,17 @@ class Injector:
         return self.phase == len(self.case.phases) - 1
 
     def pending(self) -> bool:
-        """Some armed gate is still closed: the injector has more to say."""
+        """Some armed gate is still closed, or a live header is still to go out."""
         gates = [*self.gates.values(), *(g for p, g in self.ends.items() if p >= self.phase)]
-        return any(g.armed and not g.event.is_set() for g in gates)
+        if any(g.armed and not g.event.is_set() for g in gates):
+            return True
+        return not self.withheld() and any(t > time.time() for t in self.release.values())
+
+    def withheld(self) -> bool:
+        """A live reject case after the victim dropped the connection: its target
+        is not served again (by now it may be on time, and would be adopted).
+        """
+        return self.case.target is not None and self.case.verdict == "reject" and self.drops > 0
 
     def _open(self, g: _Gate, delay: float, on_open: Any) -> asyncio.Task[None]:
         async def run() -> None:
@@ -630,6 +888,7 @@ class Injector:
     def _note_fetch(self, i: int) -> None:
         h = self.case.blocks[i].hash
         self.fetched.add(h)
+        self.fetched_at.setdefault(h, time.time())
         for key, g in self.gates.items():
             if g.need == h and g.task is None:
                 g.task = self._open(g, self.reveal_delay, lambda k=key: self._revealed(k))
@@ -864,7 +1123,8 @@ class _Conn:
                             break
                     chain = inj.chain(phase)
                     nxt = len(sent)
-                    if nxt >= len(chain):
+                    end = len(chain) - 1 if inj.withheld() else len(chain)
+                    if nxt >= end:
                         inj.at_end(phase)
                         if not awaited:
                             await self.send(CHAIN_SYNC, [1])  # MsgAwaitReply
@@ -883,6 +1143,13 @@ class _Conn:
                             else forever
                         )
                         await self._wait_any(gate.event, later)
+                        continue
+                    at = inj.release.get((phase, nxt))
+                    if at is not None and time.time() < at:
+                        if not awaited:
+                            await self.send(CHAIN_SYNC, [1])
+                            awaited = True
+                        await asyncio.sleep(at - time.time())
                         continue
                     b = blocks[chain[nxt]]
                     await self.send(CHAIN_SYNC, [2, [b.header_era, Tag(24, b.header)], inj.tip])
@@ -1067,12 +1334,16 @@ def decide(
     alive: bool,
     drops: int = 0,
     victim: str = "haskell",
+    early: float | None = None,
 ) -> tuple[str, str]:
     """The check of a run against the case's frozen Haskell expectation: ``(pass|fail|void, reason)``.
 
     A disconnect case also needs the victim to have dropped the injector's
     connection after the crafted header (``drops``) and, for Haskell, the
     disconnect's needle in its log (vibe names its exceptions its own way).
+    A ``wait`` case (M7.3.8i) needs the target fetched no sooner than its
+    slot's onset: ``early`` is how many seconds before the onset it was
+    fetched (``None``: not fetched).
     """
     others = sorted(n for n, k in seen.items() if k and n not in case.needles)
     if not connected:
@@ -1088,6 +1359,8 @@ def decide(
         if tip_hash != want:
             why = "exited" if not alive else "did not end there"
             return "fail", f"tip {tip_hash} is not the expected tip {want} (the victim {why})"
+        if case.wait and early is not None and early > EARLY_TOLERANCE_S:
+            return "fail", f"fetched the target {early:.2f} s before its slot's onset"
         return "pass", f"ended on the expected tip {str(want)[:16]} with no rejection logged"
     hits = [n for n in case.needles if seen.get(n)]
     if not hits:
@@ -1131,6 +1404,7 @@ def outcome(
     alive: bool,
     exit_line: str = "",
     drops: int = 0,
+    early: float | None = None,
 ) -> dict[str, Any]:
     """What the victim did, in the terms vibe and Haskell are compared on.
 
@@ -1158,6 +1432,7 @@ def outcome(
         "tip_name": tip_name(case, tip_hash),
         "exited": not alive,
         "disconnected": drops > 0,
+        "early_fetch": None if early is None else early > EARLY_TOLERANCE_S,
     }
 
 
@@ -1241,6 +1516,29 @@ class RunConfig:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+def _void_result(
+    d: Path, name: str, victim: str, case: Case, start: str, reason: str
+) -> dict[str, Any]:
+    """The result of a case that could not run (a live case with no target left)."""
+    result = {
+        "case": name,
+        "victim": victim,
+        "module": case.module,
+        "findings": list(case.findings),
+        "what": case.what,
+        "haskell": case.haskell,
+        "expect": {"verdict": case.verdict, "pending": case.pending or None},
+        "observed": {},
+        "outcome": {"verdict": "void", "reason": reason, "tip": None, "tip_name": None},
+        "verdict": "void",
+        "reason": reason,
+        "start": start,
+        "end": _utc(),
+    }
+    (d / "result.json").write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
+    return result
+
+
 async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[str, Any]:
     """Serve case ``name`` to a fresh victim; write ``out/<name>/result.json``."""
     case = cf.cases[name]
@@ -1249,6 +1547,15 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
     events = Events(d / "events.jsonl")
     start = _utc()
     t0 = time.monotonic()
+    if case.live is not None:
+        try:
+            case = resolve_live(case, time.time())
+        except ValueError as exc:
+            return _void_result(d, name, rc.victim, case, start, str(exc))
+        events.add(
+            "live_target", index=case.target, slot=case.blocks[case.target].slot,
+            onset=case.onset(case.target), release=max(t for *_, t in case.release),
+        )  # fmt: skip
     inj, server = await serve(
         case, cf.network_magic, "127.0.0.1", rc.port, events, rc.reveal_delay, rc.phase_timeout
     )
@@ -1296,6 +1603,7 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
     last_tip: tuple[Any, float] = (None, time.monotonic())
     want = case.expect_tip.hash.hex() if case.expect_tip is not None else None
     drops = 0  # read before the victim is stopped: stopping it closes the connection too
+    early: float | None = None
     try:
         while time.monotonic() - t0 < rc.timeout_s:
             await asyncio.sleep(rc.poll_s)
@@ -1324,6 +1632,9 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
             ):
                 break
         drops = inj.drops
+        if case.target is not None:
+            got = inj.fetched_at.get(case.blocks[case.target].hash)
+            early = None if got is None else case.onset(case.target) - got
         tip = await probe() or tip
         text = log_path.read_text(errors="replace")
         seen = scan_log(text, all_needles)
@@ -1341,7 +1652,7 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
         inj.close()
     connected = any(e["kind"] == "handshake" for e in events.items)
     tip_hash = tip.get("hash") if tip else None
-    verdict, reason = decide(case, tip_hash, seen, connected, alive, drops, rc.victim)
+    verdict, reason = decide(case, tip_hash, seen, connected, alive, drops, rc.victim, early)
     hits = sorted(n for n, k in seen.items() if k)
     rejections = vibe_rejections(text) if vibe else []
     rejections += [n for n in hits if n not in " ".join(rejections)]
@@ -1363,6 +1674,7 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
             "phases": len(case.phases),
             "pending": case.pending or None,
             "disconnect": case.disconnect or None,
+            "wait": case.wait or None,
         },
         "observed": {
             "tip": tip,
@@ -1374,8 +1686,18 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
             "invalid_block_fetched": any(h in inj.fetched for h in invalid),
             "drops": drops,
             "victim_exit": proc.returncode if not alive else None,
+            "live": None
+            if case.target is None
+            else {
+                "target": case.target,
+                "slot": case.blocks[case.target].slot,
+                "onset": case.onset(case.target),
+                "fetched_before_onset_s": early,
+            },
         },
-        "outcome": outcome(case, tip_hash, rejections, connected, alive, _last_line(text), drops),
+        "outcome": outcome(
+            case, tip_hash, rejections, connected, alive, _last_line(text), drops, early
+        ),
         "verdict": verdict,
         "reason": reason,
         "start": start,
@@ -1440,10 +1762,15 @@ def compare(
     # refuses the peer, not the block, so the tip alone cannot tell.
     disc = bool((h.get("expect") or {}).get("disconnect"))
     kept = disc and bool(ho.get("disconnected")) and not vo.get("disconnected")
+    # A wait case (M7.3.8i) compares whether each victim fetched the target
+    # before its slot's onset: Haskell's client holds a near-future header.
+    wait = bool((h.get("expect") or {}).get("wait"))
+    hurried = wait and ho.get("early_fetch") is False and bool(vo.get("early_fetch"))
     same = (
         vo.get("verdict") == ho.get("verdict")
         and vo.get("tip") == ho.get("tip")
         and (not disc or bool(vo.get("disconnected")) == bool(ho.get("disconnected")))
+        and (not wait or bool(vo.get("early_fetch")) == bool(ho.get("early_fetch")))
     )
     says = (
         f"haskell {ho.get('verdict')} at {ho.get('tip_name')}, "
@@ -1453,6 +1780,11 @@ def compare(
         says += (
             f"; haskell {'dropped' if ho.get('disconnected') else 'kept'} the connection, "
             f"vibe {'dropped' if vo.get('disconnected') else 'kept'} it"
+        )
+    if wait:
+        says += (
+            f"; haskell fetched the target {'early' if ho.get('early_fetch') else 'on time'}, "
+            f"vibe {'early' if vo.get('early_fetch') else 'on time'}"
         )
     if same:
         # Haskell's tip is only vibe's answer if vibe met the whole case: a
@@ -1467,9 +1799,10 @@ def compare(
             return "void", f"vibe: never served the case's invalid header ({says})"
         return "pass", says
     adopted_rejected = vo.get("verdict") == "adopted" and ho.get("verdict") == "rejected"
-    # Keeping a connection Haskell drops is excused like an adoption of what
-    # Haskell rejects, and only while the case's pending module has not landed.
-    if kept and pending and pending not in landed:
+    # Keeping a connection Haskell drops, or fetching a block Haskell waits
+    # for, is excused like an adoption of what Haskell rejects, and only while
+    # the case's pending module has not landed.
+    if (kept or hurried) and pending and pending not in landed:
         return "expected-pending", says + f" (pending {pending}: must pass once it lands)"
     # A case with a pending module: its rejection is must-pass only once that
     # module lands (Case.pending; dup_header_repeat waits for M7.7.13, the
@@ -1633,7 +1966,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     ls = sub.add_parser("list", help="print the case names")
     ls.add_argument("--cases", type=Path, required=True)
+    lc = sub.add_parser("live-cases", help="write the live case file of a forged chain")
+    lc.add_argument("--chain", type=Path, required=True, help="block_chain.py's --out")
+    lc.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
+
+    if a.cmd == "live-cases":
+        doc = live_case_file(a.chain)
+        a.out.write_text(json.dumps(doc, indent=1) + "\n")
+        CaseFile.load(a.out)  # refuse a file the run would refuse
+        print(f"{len(doc['chain'])} blocks, cases {[c['name'] for c in doc['cases']]}")
+        return 0
 
     if a.cmd == "list":
         print("\n".join(CaseFile.load(a.cases).cases))
@@ -1652,7 +1995,8 @@ def main(argv: list[str] | None = None) -> int:
 
         async def _serve() -> None:
             ev = Events(a.events)
-            _inj, server = await serve(cf.cases[a.case], cf.network_magic, a.host, a.port, ev)
+            case = resolve_live(cf.cases[a.case], time.time())
+            _inj, server = await serve(case, cf.network_magic, a.host, a.port, ev)
             async with server:
                 await server.serve_forever()
 

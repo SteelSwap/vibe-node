@@ -2506,7 +2506,7 @@ replace vibe-relay's `--config` and `--topology` for the soak. That driver
 adds it to `COMPOSE_FILE` for its own calls. The M7.0.12b s2 cases are not
 in the battery: they have no driver yet and stay a scenario hold.
 
-## Prepared-chain injector (M7.3.8, M7.3.8c, M7.3.8h, M7.3.9b(b), M7.3.13c)
+## Prepared-chain injector (M7.3.8, M7.3.8c, M7.3.8h, M7.3.8i, M7.3.9b(b), M7.3.13c)
 
 `vibe.tools.devnet.injector` is a test peer that serves a *prepared chain* to
 a victim node over N2N chain-sync and block-fetch (VNODE-645, VNODE-646,
@@ -2599,6 +2599,40 @@ The judge then compares, per case:
 The reason text is informational: the comparison is the verdict and the
 tip, not the wording of the error, because the two nodes log differently.
 
+### Live cases (M7.3.8i)
+
+A frozen chain's slots lie days in the past, so none of its headers can be
+from the future. The live cases test the ChainSync client's in-future check
+(`InFutureCheck`, VNODE-805, for M7.7.13's acceptance) on a chain Haskell
+forges when the step starts (`INJECTOR_LIVE=1`, `batteries/injector-live.toml`):
+
+1. `scripts/block_chain.py --no-snapshots --slots N` runs in the toolbox
+   image. `cardano-testnet create-env` stamps a fresh `systemStart`, and
+   `db-synthesizer` forges every slot a pool leads, N slots ahead
+   (`INJECTOR_LIVE_SLOTS`, default 36000: an hour at 0.1 s). It keeps no keys.
+2. `python3 -m vibe.tools.devnet.injector live-cases` splits the ImmutableDB
+   chunks into blocks and writes `live/cases.json` with the two live cases.
+3. Both victims boot on that chain's genesis, under `$DEVNET_LOG_DIR/live`.
+
+When a live case starts, the injector picks its *target*: the first block
+whose slot onset is more than `warmup_s` (30 s) plus `lead_s` away, with at
+least `min_gap_s` after its parent's. It replays the chain live: every
+earlier header goes out no sooner than its slot's onset, and the target's
+`lead_s` seconds before it.
+
+| Case | Lead | Haskell's answer |
+|---|---|---|
+| `far_future_header` | 5 s, past `defaultClockSkew` (2 s, InFutureCheck.hs:206-207) | `InFutureHeaderExceedsClockSkew (FarFutureHeaderException ...)` (InFutureCheck.hs:115, 168; ChainSync/Client.hs:1781): the connection is dropped and the tip stays at the parent. A reconnecting victim is not served the target again, because by then it would be on time |
+| `near_future_header` | 1 s, inside the skew | adopted, but the client holds the header until its slot's onset (`handleHeaderArrival`), so the block is not fetched before then. The injector records the fetch time; `expect.wait` makes the judge compare it with Haskell's |
+
+Both are pending M7.7.13. The lead must stay inside the hard-fork time
+horizon. 11.2.4's `CardanoEras` ends with Dijkstra, so Conway's horizon is
+its safe zone: 3k/f slots, rounded up to an epoch boundary
+(Shelley/Ledger/Ledger.hs:173), about 30-80 s on this profile. Beyond the
+horizon `checkTime` cannot translate the slot (`PastHorizon`), and it waits
+without judging (ChainSync/Client.hs:1765-1771). A header 120 s ahead is
+therefore never refused, and Haskell-forged blocks have no slot gap that long.
+
 ### Running it
 
 It is a battery step, under the step interface of the battery runner
@@ -2634,7 +2668,8 @@ It starts no devnet service. Per victim it runs one one-off container with
 
 Environment: `INJECTOR_VICTIMS` (default `haskell vibe`), `INJECTOR_CASES`
 or the step's arguments (default all), `INJECTOR_TIMEOUT` (seconds per case,
-default 150), `INJECTOR_AFTER_C2=1`, `INJECTOR_LANDED` (space-separated
+default 150), `INJECTOR_LIVE=1` and `INJECTOR_LIVE_SLOTS` (the live cases,
+above), `INJECTOR_AFTER_C2=1`, `INJECTOR_LANDED` (space-separated
 module IDs whose pending cases are judged, e.g. `INJECTOR_LANDED=M7.7.13`;
 passed as `--landed M7.7.13`; a value that is not a module ID, such as
 `m7.7.13` or `M7.7.13,`, stops the judge with exit 2). The judge reads each case's pending module
@@ -2681,7 +2716,7 @@ Not here yet: `KESAfterEndOCERT`, which the re-signing chain cannot carry
 | `results/battery-smoke/` | the smoke battery's records (no host details) |
 | `scripts/era_trigger_smoke.sh` | the era-trigger smoke: the two Haskell nodes start in Babbage and cross a `TestConwayHardForkAtEpoch` trigger (see "Era triggers") |
 | `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
-| `injector/docker-compose.injector.yml`, `scripts/battery_steps/injector.sh` | the prepared-chain injector (M7.3.8, M7.3.8c, M7.3.8h, M7.3.9b(b), M7.3.13c; `vibe.tools.devnet.injector`): its one-off containers (Haskell and vibe victims) and its battery step (see "Prepared-chain injector"); `batteries/injector.toml` |
+| `injector/docker-compose.injector.yml`, `scripts/battery_steps/injector.sh` | the prepared-chain injector (M7.3.8, M7.3.8c, M7.3.8h, M7.3.8i, M7.3.9b(b), M7.3.13c; `vibe.tools.devnet.injector`): its one-off containers (Haskell and vibe victims) and its battery step (see "Prepared-chain injector"); `batteries/injector.toml`, `batteries/injector-m738h.toml` (M7.3.8h's three cases), `batteries/injector-live.toml` (the live cases) |
 | `results/m7.3.8-injector/` | the injector's first run: summary, marks and per-case results (no host details) |
 | `results/m7.3.8c-injector/` | the injector's two-victim smoke (36 cases): merged summary, marks, per-run record, image IDs and per-case results of both victims (no host details) |
 | `scripts/sdu_pcap.sh` | the M7.7.2 part 1 SDU pcap: a passive tcpdump sidecar beside the N2N soak and its `pcap_sdus.py` judge (see "SDU pcap"); with `JUDGE=mp4`, the M7.7.6 NET-18 capture beside the tx load and its `pcap_mp4.py` judge |
