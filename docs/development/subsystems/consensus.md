@@ -455,6 +455,60 @@ or `tables` file. On preview, an env-gated test (`VIBE_PREVIEW_AB_DIR`) boots
 from a Haskell 11.2.4 snapshot and checks the header state of a second Haskell
 snapshot at the ImmutableDB tip.
 
+## The Genesis State Machine library (m7.3.19b)
+
+The GSM decides whether the node counts as caught up. That answer feeds the
+ledger-state judgement the peer governor and block-fetch read, the snapshot
+delay, and (in Genesis mode) the Limit on Eagerness. M7.3.19b ports Haskell's
+`Ouroboros.Consensus.Node.GSM` (ouroboros-consensus `88ae3dbc`, GSM.hs:86-605)
+into `vibe.cardano.node.gsm` as a library. No kernel thread runs it yet: the
+node still records `PreSyncing` once at boot, and wiring is M7.3.19c, after the
+C2 train merges. The design and the rest of Genesis mode are in
+[Genesis mode](../genesis-mode.md#23-gsm-gsm181-437).
+
+```mermaid
+stateDiagram-v2
+  [*] --> PreSyncing: no marker, or the marker's tip is too old
+  [*] --> CaughtUp: marker present and the tip young enough
+  PreSyncing --> Syncing: isHaaSatisfied
+  Syncing --> PreSyncing: HAA lost (checked first, same transaction)
+  Syncing --> CaughtUp: some peer, every peer idle, no better candidate
+  CaughtUp --> PreSyncing: after the 20 min hold, tip older than 20 min + bonus
+```
+
+| Haskell (GSM.hs) | vibe (`node/gsm.py`) | Notes |
+|---|---|---|
+| `DurationFromNow`, `CandidateVersusSelection`, `GsmView`, `GsmEntryPoints` (:86-179) | the same names | `After` carries exact `Fraction` seconds |
+| `initializationGsmState` (:181-207) | `initialization_gsm_state` | a too-old marker is removed |
+| `gsmStateToLedgerJudgement` (:211-215) | `gsm_state_to_ledger_judgement` | |
+| `realGsmEntryPoints` (:231-437) | `real_gsm_entry_points` | the mutual recursion is a loop; the `orElse` is one STM body (Q9) |
+| `blockWhileCaughtUp` bonus (:320-342) | one `randint(0, 300)` per CaughtUp stay | Python's `random.Random`, not `StdGen`: the bonus *values* differ |
+| `realDurationUntilTooOld` (:467-502) | `real_duration_until_too_old` | takes a synchronous `system_time_current`; `clock_system_time_current` builds one on the clock |
+| `realMarkerFileView`, `markerFile` (:514-556) | `real_marker_file_view`, `MARKER_FILE` | `CaughtUpMarker` on the `gsm` mount |
+| `TraceGsmEvent` and its tracing (consensus `Tracing/Consensus.hs:2097-2167`) | `GsmEvent*`, `gsm_event_namespace`/`_severity`/`_for_machine`/`_metric` | `Consensus.GSM.*` namespaces, `LeaveCaughtUp` at Warning |
+
+**Timing.** Every wait (the `minCaughtUpDuration` hold, the age timeout, the
+`threadDelay maxBound` of a node with no age limit) goes through
+`vibe.core.timer` with an optional clock, so the tests drive it with the
+simulated clock of M7.2.14 ([Simulated time](../../reference/testing.md#simulated-time-m7214)).
+In production the clock argument is left out and the real clock is used.
+
+**Evidence.** `packages/vibe-cardano/tests/node/test_gsm_state_machine.py`
+runs the GSM in a port of the Haskell test's rig (`setupGsm` and `perform`,
+`Test/Consensus/GSM.hs:160-185`, :445-490; now
+`vibe.cardano.testing.gsm_harness`). Its expected states are traced by hand
+through GSM.hs, and each test cites the lines: the `prop_yield_regression`
+flicker, the write-then-mark and unmark-then-write order, the 8 s hold to the
+millisecond, the bonus drawn once per stay and reused on a re-arm, HAA loss
+winning over caught-up in one transaction, a non-intersecting candidate
+blocking, and the marker file on disk. A Hypothesis test runs a port of the
+Haskell test's model (`Model`, `transition`, `fixupModelState`) against the
+GSM. These are a second opinion, not Haskell answers. The Haskell answers come
+from M7.0.16 (VNODE-801): `realGsmEntryPoints` under IOSim on the generator's
+action sequences. `tests/conformance/genesis/test_gsm_vectors.py` replays them
+through the same rig, and is skipped as pending evidence until the file is
+frozen.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 
