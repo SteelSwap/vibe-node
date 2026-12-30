@@ -97,6 +97,7 @@ from vibe.cardano.storage.ledger_db.v2.backend import (
     TraceLedgerTablesHandleLeaked,
 )
 from vibe.cardano.storage.ledger_db.v2.locks import LockLevel, ordered
+from vibe.core.resource_registry import MaskedLock, masked
 
 __all__ = [
     "InMemoryArgs",
@@ -339,8 +340,12 @@ class InMemoryHandle[L]:
         if was_closed:
             self._res._trace(HandleAlreadyClosed(self.handle_id))
         else:
-            self._finalizer.detach()
-            self._res._unregister(self)
+            # Masked (M7.7.12f row 6c): a throw between the close above and
+            # this would leave the closed handle registered, its finaliser
+            # gone. The trace stays unmasked.
+            with masked():
+                self._finalizer.detach()
+                self._res._unregister(self)
             self._res._trace(TraceLedgerTablesHandleClose(self.handle_id))
 
     def duplicate(self) -> InMemoryHandle[L]:
@@ -509,7 +514,9 @@ class InMemoryResources:
         self._open: weakref.WeakValueDictionary[int, InMemoryHandle[Any]] = (
             weakref.WeakValueDictionary()
         )
-        self._open_lock = threading.Lock()
+        # ``withMVar`` (M7.7.12f row 6c): taken and given back masked, so a
+        # throw into ``_register`` / ``_unregister`` cannot leave it held.
+        self._open_lock = MaskedLock()
         # Handle ids queued by finalizers: ``deque.append`` takes no lock.
         self._leaked: collections.deque[int] = collections.deque()
         self.released = False
