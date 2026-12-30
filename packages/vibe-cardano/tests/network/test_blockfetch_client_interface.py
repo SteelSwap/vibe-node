@@ -61,6 +61,8 @@ from vibe.cardano.network.chainsync_client_state import (
     view_chain_sync_state,
 )
 from vibe.cardano.storage.chain_db.api import Invalidity, PeerSentAnInvalidBlockException
+from vibe.core import resource_registry as rr
+from vibe.core.resource_registry import with_async
 from vibe.core.stm import TVar, atomically
 
 pytestmark = pytest.mark.unit
@@ -384,8 +386,12 @@ class Fetcher:
             except BaseException as exc:
                 self.error = exc
 
-        self.thread = threading.Thread(target=run, daemon=True)
-        self.thread.start()
+        # A thread of vibe.core.resource_registry, as the node's fetch clients
+        # run in (``mkPunishThisThread``'s ``myThreadId`` names only those,
+        # M7.7.12f core-A).
+        self.os_thread = rr._OSThread("fetcher", run)  # noqa: SLF001
+        self.thread = self.os_thread._thread  # noqa: SLF001
+        self.os_thread.start()
         assert self.added.wait(5)
 
     def join(self) -> None:
@@ -415,7 +421,11 @@ def test_add_fetched_block_hands_the_block_over_without_waiting() -> None:
     iface, view, _h, _ = make()
     add = atomically(iface.mk_add_fetched_block)
     blk = Blk(Hdr(3, 1), 7)
-    asyncio.run(asyncio.wait_for(add(Point(slot=3, hash=b"\0" * 32), blk), 5))
+    # On a registry thread, as a fetch client calls it (M7.7.12f core-A).
+    with_async(
+        lambda: asyncio.run(asyncio.wait_for(add(Point(slot=3, hash=b"\0" * 32), blk), 5)),
+        lambda t: t.wait_thread(),
+    )
     assert view.added[0][1] is blk
 
 

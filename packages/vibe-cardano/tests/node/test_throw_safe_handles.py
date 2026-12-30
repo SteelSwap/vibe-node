@@ -40,6 +40,8 @@ from vibe.cardano.storage.chain_db.api import (
 from vibe.core.resource_registry import AsyncCancelled, with_registry
 
 _REUSE_TRIES = 300
+#: Threads that missed the ident, kept running while the search goes on (see _innocent_with_ident).
+_KEEP_MISSED = 32
 
 
 class _Innocent:
@@ -86,12 +88,27 @@ def _ended_registry_thread[A](make: Callable[[], A]) -> tuple[A, int]:
 
 
 def _innocent_with_ident(ident: int) -> _Innocent:
-    """Start plain threads until one has ``ident`` (the OS reuses a freed ident); skip if none does."""
-    for _ in range(_REUSE_TRIES):
-        innocent = _Innocent()
-        if innocent.thread.ident == ident:
-            return innocent
-        innocent.end()
+    """Start plain threads until one has ``ident`` (the OS reuses a freed ident); skip if none does.
+
+    A thread that misses is kept running until the search ends: ended at
+    once, its stack would be the next one handed out, and every later start
+    would get that stack instead of the old thread's (seen once other tests
+    had run in the same process: the search then never found the ident).
+    """
+    missed: list[_Innocent] = []
+    try:
+        for _ in range(_REUSE_TRIES):
+            innocent = _Innocent()
+            if innocent.thread.ident == ident:
+                return innocent
+            missed.append(innocent)
+            if len(missed) >= _KEEP_MISSED:
+                for other in missed:
+                    other.end()
+                missed.clear()
+    finally:
+        for other in missed:
+            other.end()
     pytest.skip(f"no new thread got the old ident within {_REUSE_TRIES} starts")
 
 

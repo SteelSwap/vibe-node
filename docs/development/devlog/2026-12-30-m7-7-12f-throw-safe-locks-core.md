@@ -25,6 +25,8 @@ flowchart LR
 
 - **The first `MaskedCondition` lost wake-ups.** Its interruptible wait slept in 50 ms slices. When a notify raced the end of a slice, CPython handed it to the waiter that had just timed out, and the wait then slept another slice and missed it. A seeded race test with 1 ms slices lost 12 of 200 wake-ups. The wait now reports a wake-up at a slice's end, and the caller rechecks its predicate, as after any condition-variable wake.
 - **The first `Thread.start` probe lied.** A fresh thread started to check the limbo lock got the dead forker's ident, and so "owned" the leaked `RLock`. The test now reads the lock's own state.
+- **The stale-ident test skipped after other tests (review).** It started plain threads one at a time, ending each that missed the old ident. The ended thread's stack was then, it seems, the next one handed out (on macOS), so once other tests had run in the process, no new thread ever got the old ident and the test skipped without checking anything. Threads that miss are now kept running until the search ends. In the same order, the test now fails on the old code and passes on the new.
+- **A test the regression run missed (review).** `test_blockfetch_client_interface.py` ran its fetch clients on plain threads. The new `my_thread_id()` refuses those, so 5 tests failed. Their runners now run on registry threads, as the node's fetch clients do. No assertion changed.
 
 ## Verification
 
