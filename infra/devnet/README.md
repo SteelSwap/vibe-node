@@ -2651,8 +2651,12 @@ injector records when each header went out (`observed.live.lead_s`): a victim
 still catching up asks for the target only after its release, and gets it
 later than the case meant. A run whose target went out more than 0.3 s short
 of its lead, or not at all, is void (a far-future header arriving on time
-would be adopted). The far case wants 8 s after the parent's onset, so the
-parent goes out 3 s before the target and its adoption need not race the drop.
+would be adopted). The far case wants 6 s after the parent's onset, so the
+parent goes out 1 s before the target. A longer gap is rarer on a f = 0.05
+chain (an 8 s gap, 80 slots, comes once in about 60 blocks, two minutes,
+with a long tail), and the first live run timed out waiting for one. A target
+that would go out later than the case timeout less 30 s is refused at the
+start, and the case is void, instead of running into the timeout.
 
 ### Running it
 

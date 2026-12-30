@@ -1624,7 +1624,7 @@ def test_the_live_case_file_of_a_forged_chain(tmp_path: Path) -> None:
     assert doc["live"] == {"system_start": 1798482161.0, "slot_length": 0.1}
     cf = I.CaseFile.load(out)
     far, near = cf.cases["far_future_header"], cf.cases["near_future_header"]
-    assert far.live is not None and far.live[2:] == (5.0, 8.0, 30.0)
+    assert far.live is not None and far.live[2:] == (5.0, 6.0, 30.0)
     assert far.disconnect == "FarFutureHeaderException" and far.pending == "M7.7.13"
     assert near.verdict == "accept" and near.wait and near.pending == "M7.7.13"
     assert far.expect_tip is None and far.target is None  # resolved at the case's start
@@ -1658,6 +1658,12 @@ def test_a_live_target_is_the_first_far_enough_block_after_a_gap(tmp_path: Path)
     assert all(b.valid for b in rn.blocks) and rn.tip_index == rn.target
     with pytest.raises(ValueError, match="no block of the forged chain"):
         I.resolve_live(far, start + slots[-1] * sl)
+    # A target that goes out past the run's budget is no target.
+    p = rf.target
+    budget = start + slots[p] * sl - 5.0 - now
+    assert I.resolve_live(far, now, budget).target == p
+    with pytest.raises(ValueError, match="past the run's"):
+        I.resolve_live(far, now, budget - 0.5)
 
 
 @pytest.mark.parametrize(

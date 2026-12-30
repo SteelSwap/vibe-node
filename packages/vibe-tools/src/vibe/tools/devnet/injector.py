@@ -310,6 +310,9 @@ EARLY_TOLERANCE_S = 0.05
 #: release, so the header reaches it later than the case meant (a far-future
 #: header arriving on time would be adopted, a near one could not be early).
 LEAD_TOLERANCE_S = 0.3
+#: The part of a live run's timeout kept for the victim's answer after its
+#: target goes out (a drop, or the fetch at the onset and a settle).
+LIVE_ANSWER_S = 30.0
 #: What a case may expect of the victim: adopt the served chain, reject it, or
 #: (a measurement, Haskell's answer not yet frozen) whatever Haskell does.
 VERDICTS = ("accept", "reject", "observe")
@@ -612,12 +615,14 @@ def _live_case(c: dict[str, Any], doc: dict[str, Any], chain: tuple[Block, ...])
     )
 
 
-def resolve_live(case: Case, now: float) -> Case:
+def resolve_live(case: Case, now: float, within: float | None = None) -> Case:
     """A live case at ``now`` (epoch seconds): its target, its one phase, its tip and releases.
 
     The target ``p`` is the first block with ``onset(p) - lead_s >= now + warmup_s``
     and ``onset(p) - onset(p - 1) >= min_gap_s`` (its parent goes out before it
-    does). Blocks ``0 .. p-1`` go out no sooner than their slot's onset, ``p``
+    does). ``within``: the target must also go out within that many seconds
+    of ``now`` (the run's time budget), else no target (``ValueError``): a
+    rare gap must not run the case into its timeout. Blocks ``0 .. p-1`` go out no sooner than their slot's onset, ``p``
     ``lead_s`` early. A reject case's target is the crafted (invalid) block and
     its tip the parent; an accept case's tip is the target.
     """
@@ -633,6 +638,12 @@ def resolve_live(case: Case, now: float) -> Case:
         raise ValueError(
             f"{case.name}: no block of the forged chain is {warm:g} s + {lead:g} s ahead "
             f"with a {gap:g} s gap before it (the chain ends at slot {case.blocks[-1].slot})"
+        )
+    if within is not None and on[p] - lead > now + within:
+        raise ValueError(
+            f"{case.name}: the first block {warm:g} s + {lead:g} s ahead with a {gap:g} s "
+            f"gap before it goes out {on[p] - lead - now:.0f} s from now, past the run's "
+            f"{within:g} s"
         )
     blocks = list(case.blocks[: p + 1])
     if case.verdict == "reject":
@@ -697,7 +708,7 @@ LIVE_CASES: tuple[dict[str, Any], ...] = (
         "findings": ["VNODE-805", "VNODE-574"],
         "what": "a forged block's header 5 s before its slot's onset (past the 2 s clock "
         "skew, inside the time horizon): the victim drops the connection",
-        "live": {"lead_s": 5.0, "min_gap_s": 8.0, "warmup_s": 30.0},
+        "live": {"lead_s": 5.0, "min_gap_s": 6.0, "warmup_s": 30.0},
         "expect": {
             "verdict": "reject",
             "stage": "header",
@@ -1635,7 +1646,8 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
     t0 = time.monotonic()
     if case.live is not None:
         try:
-            case = resolve_live(case, time.time())
+            # The target must go out early enough to see the victim's answer.
+            case = resolve_live(case, time.time(), rc.timeout_s - LIVE_ANSWER_S)
         except ValueError as exc:
             return _void_result(d, name, rc.victim, case, start, str(exc))
         events.add(
