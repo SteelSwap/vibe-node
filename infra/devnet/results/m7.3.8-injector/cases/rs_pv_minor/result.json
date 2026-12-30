@@ -1,0 +1,41 @@
+{
+ "case": "rs_pv_minor",
+ "end": "2026-12-29T06:15:22.698Z",
+ "expect": {
+  "needles": [],
+  "stage": "",
+  "tip": "ae862f9aa1d2df231430b9fc5639ddd393a5010a961a6e903564443d36b3ac1a",
+  "tip_block_no": 5,
+  "verdict": "accept"
+ },
+ "findings": [
+  "CPH-2",
+  "CPH-15",
+  "BHFC-M3",
+  "VNODE-645"
+ ],
+ "haskell": "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:626-674 doValidateKESSignature",
+ "module": "M7.3.8",
+ "observed": {
+  "connections": 1,
+  "headers_sent": 6,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "needles": {},
+  "tip": {
+   "block": 5,
+   "epoch": 0,
+   "era": "Conway",
+   "hash": "ae862f9aa1d2df231430b9fc5639ddd393a5010a961a6e903564443d36b3ac1a",
+   "slot": 73,
+   "slotInEpoch": 73,
+   "slotsToEpochEnd": 427,
+   "syncProgress": "1.42"
+  },
+  "victim_exit": null
+ },
+ "reason": "adopted the served tip ae862f9aa1d2df23 with no rejection logged",
+ "start": "2026-12-29T06:15:18.475Z",
+ "verdict": "pass",
+ "what": "protocol version minor + 1 (accepted: a re-signed control)"
+}

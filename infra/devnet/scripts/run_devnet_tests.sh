@@ -19,12 +19,15 @@
 # scripts/run_f_one.sh. test_power_loss.py (m7.0.14) runs on the operator's
 # machine and starts its own devnet-run runs (killcycle.sh MODE=power-loss),
 # so it is left out too: inside the compose network it would only skip, and
-# --require-oracles fails a skip.
-# Two more are left out for the same reason, until a driver runs them:
-# test_forge_kes_period_live.py (M7.8.15a) reads the logs of a dedicated run with
-# a short slotsPerKESPeriod (VIBE_DEVNET_KES_*), which no script makes yet (the lane
-# devnet-checks row of milestones.md); test_chain_order_devnet.py (M7.3.5,
-# VNODE-554) carries a skip mark until its fork scenarios have a driver.
+# --require-oracles fails a skip. test_chain_order_devnet.py (M7.3.5) reads the
+# frozen M7.3.8c injector run under infra/devnet/results/, which the
+# devnet-tests image does not hold (it copies tests/, not infra/), and drives
+# nothing on this devnet, so it is left out as well; it runs with the default
+# test paths everywhere else.
+# test_forge_kes_period_live.py (M7.8.15a) is left out for the same reason
+# until a driver runs it: it reads the logs of a dedicated run with a short
+# slotsPerKESPeriod (VIBE_DEVNET_KES_*), which no script makes yet (the lane
+# devnet-checks row of milestones.md).
 set -euo pipefail
 : "${PROJECT:?run through infra/devnet/devnet-run}"
 export DEVNET_INIT_ARGS="${DEVNET_INIT_ARGS:---active-slots-coeff 0.2}"

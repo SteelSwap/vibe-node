@@ -1,0 +1,2999 @@
+{
+ "before_c2": true,
+ "counts": {
+  "expected-before-C2": 2,
+  "fail": 0,
+  "pass": 34,
+  "void": 0
+ },
+ "detail": {
+  "aligned_valid_flags_dup": {
+   "expect": {
+    "needles": [
+     "AlignedValidFlagsError",
+     "replicate takes a nonnegative integer argument"
+    ],
+    "phases": 1,
+    "served_tip": "96485fb039f30f26f2409b0d19e6d2d118b5387bf9ee258a538bb93dcebb7fea",
+    "stage": "decode",
+    "tip": null,
+    "tip_block_no": null,
+    "verdict": "observe"
+   },
+   "findings": [
+    "VNODE-679"
+   ],
+   "haskell": {
+    "end": "2026-12-29T20:00:45.493Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "replicate takes a nonnegative integer argument": 2
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "replicate takes a nonnegative integer argument",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "observed: tip ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2, logged replicate takes a nonnegative integer argument",
+    "start": "2026-12-29T20:00:33.870Z",
+    "verdict": "pass"
+   },
+   "module": "M7.7.9",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:08:04.684Z",
+    "observed": {
+     "connections": 9,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {},
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "WARNING Initiator 127.0.0.1:3055: block-fetch error, closing the connection: DecoderFailure: DecoderFailure (<BlockFetchState.BFStreaming: 'bf_streaming'>) MsgBlock: alignedValidFlags: Seq.replicate -1 (indices [0, 0])",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "observed: tip ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "start": "2026-12-29T20:07:46.533Z",
+    "verdict": "pass"
+   },
+   "what": "the foreign body with its IsValid indices [0, 0] (repeated), the header re-signed to name it: Haskell's lazy alignedValidFlags calls error (gap entry serialization.md, IsValid); a measurement"
+  },
+  "body_swap": {
+   "expect": {
+    "needles": [
+     "BlockFetchProtocolFailureInvalidBody"
+    ],
+    "phases": 1,
+    "served_tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+    "stage": "fetch",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-646"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:58:37.028Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "BlockFetchProtocolFailureInvalidBody": 2
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "BlockFetchProtocolFailureInvalidBody",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with BlockFetchProtocolFailureInvalidBody; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:58:29.554Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:03:38.850Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "LedgersFailure": 1,
+      "WrongBlockBodySizeBBODY": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorLedger('ExtValidationErrorLedger HardForkLedgerErrorFromEra(\"HardForkLedgerErrorFromEra CONWAY: BlockTransitionError(failures=(LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=ExtraRedeemers(purposes=((0, 0), (0, 1)))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=PPViewHashesDontMatch(mismatch=Mismatch(supplied=ScriptDataHash(hex=\\'1719391b9e85e723d4cef6a9bc6b620522a64f04972ce63200997ee01d2dcf5e\\'), expected=ScriptDataHash(hex=\\'109dd17996eb90b33329f556f43b04122443c7ae15b1782bd44646f7db8c3838\\')))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=ValueNotConservedUTxO(supplied=MaryValue(coin=0, multi_asset={}), expected=MaryValue(coin=615138958, multi_asset={b\\'\\\\\\\\xe7W\\\\\\\\x13\\\\\\\\r\\\\\\\\xf6E\\\\\\\\xe0\\\\\\\\xafo\\\\\\\\x94(\\\\\\\\xf5\\\\\\\\x1fi\\\\\\\\x0f\\\\\\\\x9d`<\\\\\\\\xec\\\\\\\\xd7\\\\\\\\xe3\\\\\\\\x9fxD|\\\\\\\\x1a\\\\\\\\xf5x\\': {b\\'\\': 1}, b\\'\\\\\\\\xc2\\\\\\\\xeb\\\\\\\\xb8\\\\\\\\xdb\\\\\\\\x08Q\\\\\\\\xd4\\\\\\\\xec\\\\\\\\x1b\\\\\\\\x83gS\\\\\\\\xba\\\\\\\\xf0\\\\\\\\x04\\\\\\\\xd5{~)\\\\\\\\xf3\\\\\\\\x00\\\\\\\\x920@\\\\\\\\xcc%\\\\\\\\xf9\\\\\\\\xc1\\': {b\\'\\': 1}, b\\'\\\\\\\\x91\\\\\\\\x9dL,\\\\\\\\x94U\\\\\\\\x01b\\\\\\\\x894\\\\\\\\x1b\\\\\\\\x1a\\\\\\\\x14\\\\\\\\xde\\\\\\\\xdfiv\\\\\\\\x87\\\\\\\\xaf1u\\\\\\\\x11p\\\\\\\\xd5j1Fn\\': {b\\'tSUNDAE\\': 1500000003}, b\\'\\\\\\\\xe9\\\\\\\\x08M\\\\\\\\x8d4\\\\\\\\x05\\\\\\\\x81@\\\\\\\\x1fH\\\\\\\\xdd\\\\\\\\x1c\\\\\\\\xeb\\\\\\\\x8f\\\\\\\\x88\\\\\\\\xb7\\\\\\\\x8c3\\\\\\\\x12\\\\\\\\x01d\\\\\\\\xb7\\\\\\\\xdb=FZJ\\\\\\\\x07\\': {b\\'\\': 1}})))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=BadInputsUTxO(ins=frozenset({TransactionInput(2de6b148775c9cdb80df1f50972e852003fa537a8345fb548123cc22d00e5efb#0), TransactionInput(0b646c938f0bef63b0ba427c2806096056c222f267746d5719b4c8da5f30a4dd#1), TransactionInput(e1d69ced45b1998deb9542fd92f4b724eeb5634a5d28a383e8c6ba5af0a824f1#0), TransactionInput(00886afeb13b7943fa6702cacec83409dd288f261ded328fb0cbcf81062a5c78#12), TransactionInput(09f12f9f7518862789045dc2dbd51434d79085093ddde0f9412309d59466890c#4), TransactionInput(2de6b148775c9cdb80df1f50972e852003fa537a8345fb548123cc22d00e5efb#1)})))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=NoCollateralInputs())))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=IncorrectTotalCollateralField(balance=DeltaCoin(delta=-601138958), declared=Coin(un_coin=5000000)))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=InsufficientCollateral(balance=DeltaCoin(delta=-601138958), required=Coin(un_coin=773330)))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=OutsideValidityIntervalUTxO(validity_interval=ValidityInterval(invalid_before=131241582, invalid_hereafter=131241882), slot=73))))), InvalidBodyHashBBODY(mismatch=Mismatch(supplied=b\\'\\\\\\\\xdc\\\\\\\\xb4\\\\\\\\x87|\\\\\\\\xc2\\\\\\\\xb4\\\\\\\\x94\\\\\\\\n\\\\\\\\xd2\\\\\\\\xb1\\\\\\\\xf0r\\\\\\\\xa8J\\\\\\\\xf6\\\\\\\\x9d\\\\\\\\x98\\\\\\\\x8eQ\\\\\\\\xc6\\\\\\\\xb2o\\\\\\\\xcbDI\\\\\\\\x7f\\\\\\\\xce\\\\\\\\xf6LT\\\\\\\\xd4\\\\\\\\r\\', expected=b\\')W\\\\\\\\x1d\\\\\\\\x16\\\\\\\\xf0\\\\\\\\x81p\\\\\\\\x9b<He\\\\\\\\x18`\\\\\\\\x07{\\\\\\\\xeb\\\\\\\\xf94\\\\\\\\n\\\\\\\\xbb?\\\\\\\\xc7\\\\\\\\x134C\\\\\\\\xc5O\\\\\\\\x1fZ^\\\\\\\\xdc\\\\\\\\xf1\\')), WrongBlockBodySizeBBODY(mismatch=Mismatch(supplied=1023, expected=4))))\")')",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "no BlockFetchProtocolFailureInvalidBody in the victim's log",
+    "start": "2026-12-29T20:03:20.422Z",
+    "verdict": "fail"
+   },
+   "what": "the header unchanged, the body of a preview block with a transaction"
+  },
+  "control": {
+   "expect": {
+    "needles": [],
+    "phases": 1,
+    "served_tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+    "stage": "",
+    "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+    "tip_block_no": 5,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-645"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:57:48.087Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 0,
+     "tip": {
+      "block": 5,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+      "slot": 73,
+      "slotInEpoch": 73,
+      "slotsToEpochEnd": 427,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+     "tip_name": "pool[5] #5",
+     "verdict": "adopted"
+    },
+    "reason": "ended on the expected tip 3a6dc33394385a97 with no rejection logged",
+    "start": "2026-12-29T19:57:43.880Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8",
+   "pass": true,
+   "reason": "haskell adopted at pool[5] #5, vibe adopted at pool[5] #5",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:01:41.187Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 0,
+     "tip": {
+      "block": 5,
+      "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+      "slot": 73
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+     "tip_name": "pool[5] #5",
+     "verdict": "adopted"
+    },
+    "reason": "ended on the expected tip 3a6dc33394385a97 with no rejection logged",
+    "start": "2026-12-29T20:01:29.957Z",
+    "verdict": "pass"
+   },
+   "what": "blocks 0-5 unchanged"
+  },
+  "dup_header_repeat": {
+   "expect": {
+    "needles": [
+     "UnexpectedBlockNo"
+    ],
+    "phases": 1,
+    "served_tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+    "stage": "header",
+    "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+    "tip_block_no": 5,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-645"
+   ],
+   "haskell": {
+    "end": "2026-12-29T20:00:23.230Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {
+      "UnexpectedBlockNo": 3
+     },
+     "phase": 0,
+     "tip": {
+      "block": 5,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+      "slot": 73,
+      "slotInEpoch": 73,
+      "slotsToEpochEnd": 427,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "UnexpectedBlockNo",
+     "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+     "tip_name": "pool[5] #5",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with UnexpectedBlockNo; tip stays at 3a6dc33394385a97",
+    "start": "2026-12-29T20:00:16.917Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8c",
+   "pass": false,
+   "reason": "haskell rejected at pool[5] #5, vibe adopted at pool[5] #5 (vibe validates headers live only after C2)",
+   "status": "expected-before-C2",
+   "vibe": {
+    "end": "2026-12-29T20:07:22.086Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 0,
+     "tip": {
+      "block": 5,
+      "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+      "slot": 73
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+     "tip_name": "pool[5] #5",
+     "verdict": "adopted"
+    },
+    "reason": "no UnexpectedBlockNo in the victim's log",
+    "start": "2026-12-29T20:07:05.876Z",
+    "verdict": "fail"
+   },
+   "what": "blocks 0-5, then block 5's header again"
+  },
+  "dup_rollback_reserve": {
+   "expect": {
+    "needles": [],
+    "phases": 3,
+    "served_tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+    "stage": "",
+    "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+    "tip_block_no": 5,
+    "verdict": "accept"
+   },
+   "findings": [
+    "VNODE-645"
+   ],
+   "haskell": {
+    "end": "2026-12-29T20:00:27.505Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 5,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+      "slot": 73,
+      "slotInEpoch": 73,
+      "slotsToEpochEnd": 427,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+     "tip_name": "pool[5] #5",
+     "verdict": "adopted"
+    },
+    "reason": "ended on the expected tip 3a6dc33394385a97 with no rejection logged",
+    "start": "2026-12-29T20:00:23.231Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8c",
+   "pass": true,
+   "reason": "haskell adopted at pool[5] #5, vibe adopted at pool[5] #5",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:07:33.358Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 2,
+     "tip": {
+      "block": 5,
+      "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+      "slot": 73
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+     "tip_name": "pool[5] #5",
+     "verdict": "adopted"
+    },
+    "reason": "ended on the expected tip 3a6dc33394385a97 with no rejection logged",
+    "start": "2026-12-29T20:07:22.087Z",
+    "verdict": "pass"
+   },
+   "what": "blocks 0-5, a rollback to block 3, then blocks 4-5 served again: nothing changes"
+  },
+  "foreign_tx_ledger": {
+   "expect": {
+    "needles": [
+     "LedgersFailure"
+    ],
+    "phases": 1,
+    "served_tip": "22c50fee370254a5ae33257d328485c042fa7ffc79462a1962880292282fcc3a",
+    "stage": "ledger",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-645"
+   ],
+   "haskell": {
+    "end": "2026-12-29T20:00:33.869Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "LedgersFailure": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "LedgersFailure",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with LedgersFailure; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:00:27.506Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8c",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:07:46.532Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "LedgersFailure": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorLedger('ExtValidationErrorLedger HardForkLedgerErrorFromEra(\"HardForkLedgerErrorFromEra CONWAY: BlockTransitionError(failures=(LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=ExtraRedeemers(purposes=((0, 0), (0, 1)))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=PPViewHashesDontMatch(mismatch=Mismatch(supplied=ScriptDataHash(hex=\\'1719391b9e85e723d4cef6a9bc6b620522a64f04972ce63200997ee01d2dcf5e\\'), expected=ScriptDataHash(hex=\\'109dd17996eb90b33329f556f43b04122443c7ae15b1782bd44646f7db8c3838\\')))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=ValueNotConservedUTxO(supplied=MaryValue(coin=0, multi_asset={}), expected=MaryValue(coin=615138958, multi_asset={b\\'\\\\\\\\xe7W\\\\\\\\x13\\\\\\\\r\\\\\\\\xf6E\\\\\\\\xe0\\\\\\\\xafo\\\\\\\\x94(\\\\\\\\xf5\\\\\\\\x1fi\\\\\\\\x0f\\\\\\\\x9d`<\\\\\\\\xec\\\\\\\\xd7\\\\\\\\xe3\\\\\\\\x9fxD|\\\\\\\\x1a\\\\\\\\xf5x\\': {b\\'\\': 1}, b\\'\\\\\\\\xc2\\\\\\\\xeb\\\\\\\\xb8\\\\\\\\xdb\\\\\\\\x08Q\\\\\\\\xd4\\\\\\\\xec\\\\\\\\x1b\\\\\\\\x83gS\\\\\\\\xba\\\\\\\\xf0\\\\\\\\x04\\\\\\\\xd5{~)\\\\\\\\xf3\\\\\\\\x00\\\\\\\\x920@\\\\\\\\xcc%\\\\\\\\xf9\\\\\\\\xc1\\': {b\\'\\': 1}, b\\'\\\\\\\\x91\\\\\\\\x9dL,\\\\\\\\x94U\\\\\\\\x01b\\\\\\\\x894\\\\\\\\x1b\\\\\\\\x1a\\\\\\\\x14\\\\\\\\xde\\\\\\\\xdfiv\\\\\\\\x87\\\\\\\\xaf1u\\\\\\\\x11p\\\\\\\\xd5j1Fn\\': {b\\'tSUNDAE\\': 1500000003}, b\\'\\\\\\\\xe9\\\\\\\\x08M\\\\\\\\x8d4\\\\\\\\x05\\\\\\\\x81@\\\\\\\\x1fH\\\\\\\\xdd\\\\\\\\x1c\\\\\\\\xeb\\\\\\\\x8f\\\\\\\\x88\\\\\\\\xb7\\\\\\\\x8c3\\\\\\\\x12\\\\\\\\x01d\\\\\\\\xb7\\\\\\\\xdb=FZJ\\\\\\\\x07\\': {b\\'\\': 1}})))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=BadInputsUTxO(ins=frozenset({TransactionInput(00886afeb13b7943fa6702cacec83409dd288f261ded328fb0cbcf81062a5c78#12), TransactionInput(09f12f9f7518862789045dc2dbd51434d79085093ddde0f9412309d59466890c#4), TransactionInput(2de6b148775c9cdb80df1f50972e852003fa537a8345fb548123cc22d00e5efb#1), TransactionInput(2de6b148775c9cdb80df1f50972e852003fa537a8345fb548123cc22d00e5efb#0), TransactionInput(e1d69ced45b1998deb9542fd92f4b724eeb5634a5d28a383e8c6ba5af0a824f1#0), TransactionInput(0b646c938f0bef63b0ba427c2806096056c222f267746d5719b4c8da5f30a4dd#1)})))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=NoCollateralInputs())))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=IncorrectTotalCollateralField(balance=DeltaCoin(delta=-601138958), declared=Coin(un_coin=5000000)))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=InsufficientCollateral(balance=DeltaCoin(delta=-601138958), required=Coin(un_coin=773330)))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=OutsideValidityIntervalUTxO(validity_interval=ValidityInterval(invalid_before=131241582, invalid_hereafter=131241882), slot=73)))))))\")')",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with LedgersFailure; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:07:33.359Z",
+    "verdict": "pass"
+   },
+   "what": "the body of a preview block with a transaction, the header re-signed to name its hash and size: the transaction spends inputs the devnet never had"
+  },
+  "fork_beyond_k": {
+   "expect": {
+    "needles": [
+     "NoMoreIntersection"
+    ],
+    "phases": 2,
+    "served_tip": "d87e24badeb4a35a6854a03f44d74226d56df41cc14da8d7f2d77ca1a862f8c0",
+    "stage": "header",
+    "tip": "cbb7b231ef8a418df14e0f99eea9fd105a6d297c23b055f9f3118cf57b2f2a21",
+    "tip_block_no": 7,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-645"
+   ],
+   "haskell": {
+    "end": "2026-12-29T20:16:14.133Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 16,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {
+      "NoMoreIntersection": 1
+     },
+     "phase": 1,
+     "tip": {
+      "block": 7,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "cbb7b231ef8a418df14e0f99eea9fd105a6d297c23b055f9f3118cf57b2f2a21",
+      "slot": 99,
+      "slotInEpoch": 99,
+      "slotsToEpochEnd": 401,
+      "syncProgress": "0.65"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "NoMoreIntersection",
+     "tip": "cbb7b231ef8a418df14e0f99eea9fd105a6d297c23b055f9f3118cf57b2f2a21",
+     "tip_name": "pool[7] #7",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with NoMoreIntersection; tip stays at cbb7b231ef8a418d",
+    "start": "2026-12-29T20:16:07.739Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8c",
+   "pass": true,
+   "reason": "haskell rejected at pool[7] #7, vibe rejected at pool[7] #7",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:16:33.451Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 16,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 7,
+      "hash": "cbb7b231ef8a418df14e0f99eea9fd105a6d297c23b055f9f3118cf57b2f2a21",
+      "slot": 99
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "kept pool[7] #7, no rejection logged",
+     "tip": "cbb7b231ef8a418df14e0f99eea9fd105a6d297c23b055f9f3118cf57b2f2a21",
+     "tip_name": "pool[7] #7",
+     "verdict": "rejected"
+    },
+    "reason": "no NoMoreIntersection in the victim's log",
+    "start": "2026-12-29T20:16:15.038Z",
+    "verdict": "fail"
+   },
+   "what": "blocks 0-7 adopted, then a longer fork after block 0 (1'-8'): a rollback of 7 blocks, past k = 5; the victim keeps block 7"
+  },
+  "fork_shorter_depth3": {
+   "expect": {
+    "needles": [],
+    "phases": 2,
+    "served_tip": "2788787ce7c0598b9205c674187775188967366d3b0990fa3d39b7ec4e32bb04",
+    "stage": "",
+    "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+    "tip_block_no": 5,
+    "verdict": "accept"
+   },
+   "findings": [
+    "VNODE-645"
+   ],
+   "haskell": {
+    "end": "2026-12-29T20:00:05.243Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 8,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 5,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+      "slot": 73,
+      "slotInEpoch": 73,
+      "slotsToEpochEnd": 427,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "kept pool[5] #5, no rejection logged",
+     "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+     "tip_name": "pool[5] #5",
+     "verdict": "rejected"
+    },
+    "reason": "ended on the expected tip 3a6dc33394385a97 with no rejection logged",
+    "start": "2026-12-29T20:00:01.027Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8c",
+   "pass": true,
+   "reason": "haskell rejected at pool[5] #5, vibe rejected at pool[5] #5",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:06:47.732Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 8,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 5,
+      "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+      "slot": 73
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "kept pool[5] #5, no rejection logged",
+     "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+     "tip_name": "pool[5] #5",
+     "verdict": "rejected"
+    },
+    "reason": "ended on the expected tip 3a6dc33394385a97 with no rejection logged",
+    "start": "2026-12-29T20:06:36.656Z",
+    "verdict": "pass"
+   },
+   "what": "blocks 0-5 adopted, then a shorter fork after block 2 (3'-4'): the victim keeps block 5"
+  },
+  "fork_switch_depth3": {
+   "expect": {
+    "needles": [],
+    "phases": 2,
+    "served_tip": "4f2f0dcd10fce710c4ff8c9e8c8f103a1c71f628267277e7b82e5e4a6b0e4832",
+    "stage": "",
+    "tip": "4f2f0dcd10fce710c4ff8c9e8c8f103a1c71f628267277e7b82e5e4a6b0e4832",
+    "tip_block_no": 6,
+    "verdict": "accept"
+   },
+   "findings": [
+    "VNODE-645"
+   ],
+   "haskell": {
+    "end": "2026-12-29T20:00:01.026Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 10,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 6,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "4f2f0dcd10fce710c4ff8c9e8c8f103a1c71f628267277e7b82e5e4a6b0e4832",
+      "slot": 95,
+      "slotInEpoch": 95,
+      "slotsToEpochEnd": 405,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "4f2f0dcd10fce710c4ff8c9e8c8f103a1c71f628267277e7b82e5e4a6b0e4832",
+     "tip_name": "pool[9] #6",
+     "verdict": "adopted"
+    },
+    "reason": "ended on the expected tip 4f2f0dcd10fce710 with no rejection logged",
+    "start": "2026-12-29T19:59:54.633Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8c",
+   "pass": true,
+   "reason": "haskell adopted at pool[9] #6, vibe adopted at pool[9] #6",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:06:36.655Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 10,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 6,
+      "hash": "4f2f0dcd10fce710c4ff8c9e8c8f103a1c71f628267277e7b82e5e4a6b0e4832",
+      "slot": 95
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "4f2f0dcd10fce710c4ff8c9e8c8f103a1c71f628267277e7b82e5e4a6b0e4832",
+     "tip_name": "pool[9] #6",
+     "verdict": "adopted"
+    },
+    "reason": "ended on the expected tip 4f2f0dcd10fce710 with no rejection logged",
+    "start": "2026-12-29T20:06:23.443Z",
+    "verdict": "pass"
+   },
+   "what": "blocks 0-5 adopted, then a fork after block 2 one block longer (3'-6'): the victim rolls back 3 blocks and switches"
+  },
+  "kes_sig_truncated": {
+   "expect": {
+    "needles": [
+     "DeserialiseFailure"
+    ],
+    "phases": 1,
+    "served_tip": "cb90b5fb01ffec193244a8afc694a568cefa69dcb7c6737a87dc44d381d2162d",
+    "stage": "decode",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:58:57.262Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "needles": {
+      "DeserialiseFailure": 2
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "DeserialiseFailure",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with DeserialiseFailure; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:58:50.837Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.9",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:04:23.746Z",
+    "observed": {
+     "connections": 4,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "DeserialiseFailure": 8
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "WARNING Initiator 127.0.0.1:3023: block-fetch error, closing the connection: DecoderFailure: DecoderFailure (<BlockFetchState.BFStreaming: 'bf_streaming'>) MsgBlock: Deserialisation failure while decoding CardanoBlock.; DeserialiseFailure",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with DeserialiseFailure; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:04:10.542Z",
+    "verdict": "pass"
+   },
+   "what": "the KES signature one byte short (447 bytes)"
+  },
+  "ocert_counter_minus1": {
+   "expect": {
+    "needles": [
+     "CounterTooSmallOCERT"
+    ],
+    "phases": 1,
+    "served_tip": "62452ab6a03910027ebe3417dea09ac250cbce4c5b1fa6575df0b749c617c1c2",
+    "stage": "header",
+    "tip": "4fc02e2acca9f7fbeb124de64dfb6c0b1a463528c8e5a5824262218e77dd246d",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:59:16.443Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "needles": {
+      "CounterTooSmallOCERT": 3
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "4fc02e2acca9f7fbeb124de64dfb6c0b1a463528c8e5a5824262218e77dd246d",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "CounterTooSmallOCERT",
+     "tip": "4fc02e2acca9f7fbeb124de64dfb6c0b1a463528c8e5a5824262218e77dd246d",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with CounterTooSmallOCERT; tip stays at 4fc02e2acca9f7fb",
+    "start": "2026-12-29T19:59:10.050Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.9",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:05:03.613Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "CounterTooSmallOCERT": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "4fc02e2acca9f7fbeb124de64dfb6c0b1a463528c8e5a5824262218e77dd246d",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorHeader(\"ExtValidationErrorHeader HeaderProtocolError(error=HardForkValidationErrFromEra('HardForkValidationErrFromEra CONWAY: CounterTooSmallOCERT(last_counter=1, current_counter=0)'))\")",
+     "tip": "4fc02e2acca9f7fbeb124de64dfb6c0b1a463528c8e5a5824262218e77dd246d",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with CounterTooSmallOCERT; tip stays at 4fc02e2acca9f7fb",
+    "start": "2026-12-29T20:04:50.421Z",
+    "verdict": "pass"
+   },
+   "what": "block 4 with opcert counter + 1 (accepted), then block 5 by the same pool with the old counter"
+  },
+  "rs_block_no": {
+   "expect": {
+    "needles": [
+     "UnexpectedBlockNo"
+    ],
+    "phases": 1,
+    "served_tip": "0d8d35715813732940143474897a9fc01460fb5723c5e21d77b6e2a6a0e67373",
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-645"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:58:03.978Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "needles": {
+      "UnexpectedBlockNo": 3
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "UnexpectedBlockNo",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with UnexpectedBlockNo; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:57:57.614Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:02:17.629Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "UnexpectedBlockNo": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorHeader('ExtValidationErrorHeader HeaderEnvelopeFailure(error=UnexpectedBlockNo(expected=5, actual=1005))')",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with UnexpectedBlockNo; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:02:04.075Z",
+    "verdict": "pass"
+   },
+   "what": "block number + 1000"
+  },
+  "rs_block_size": {
+   "expect": {
+    "needles": [
+     "BlockSizeTooLarge"
+    ],
+    "phases": 1,
+    "served_tip": "02196c5685fbd3d0ff5c980d9c736b52861504442662e330ac47e0b98992e73b",
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-645"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:58:29.553Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "needles": {
+      "BlockSizeTooLarge": 3
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "BlockSizeTooLarge",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with BlockSizeTooLarge; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:58:23.210Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:03:20.421Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "WrongBlockBodySizeBBODY": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorLedger(\"ExtValidationErrorLedger HardForkLedgerErrorFromEra('HardForkLedgerErrorFromEra CONWAY: BlockTransitionError(failures=(WrongBlockBodySizeBBODY(mismatch=Mismatch(supplied=4, expected=65537)),))')\")",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "no BlockSizeTooLarge in the victim's log",
+    "start": "2026-12-29T20:03:02.349Z",
+    "verdict": "fail"
+   },
+   "what": "body size = maxBlockBodySize 65536 + 1"
+  },
+  "rs_body_hash": {
+   "expect": {
+    "needles": [
+     "BlockFetchProtocolFailureInvalidBody"
+    ],
+    "phases": 1,
+    "served_tip": "b36423a100b9982d446a1c5163b71c274f7ba3745e50ac15b3f3aa5aa0f6c2ed",
+    "stage": "fetch",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-646"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:58:44.452Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "BlockFetchProtocolFailureInvalidBody": 2
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "BlockFetchProtocolFailureInvalidBody",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with BlockFetchProtocolFailureInvalidBody; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:58:37.029Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:03:57.361Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {},
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorLedger('ExtValidationErrorLedger HardForkLedgerErrorFromEra(\"HardForkLedgerErrorFromEra CONWAY: BlockTransitionError(failures=(InvalidBodyHashBBODY(mismatch=Mismatch(supplied=b\\')W\\\\\\\\x1d\\\\\\\\x16\\\\\\\\xf0\\\\\\\\x81p\\\\\\\\x9b<He\\\\\\\\x18`\\\\\\\\x07{\\\\\\\\xeb\\\\\\\\xf94\\\\\\\\n\\\\\\\\xbb?\\\\\\\\xc7\\\\\\\\x134C\\\\\\\\xc5O\\\\\\\\x1fZ^\\\\\\\\xdc\\\\\\\\xf1\\', expected=b\\')W\\\\\\\\x1d\\\\\\\\x16\\\\\\\\xf0\\\\\\\\x81p\\\\\\\\x9b<He\\\\\\\\x18`\\\\\\\\x07{\\\\\\\\xeb\\\\\\\\xf94\\\\\\\\n\\\\\\\\xbb?\\\\\\\\xc7\\\\\\\\x134C\\\\\\\\xc5O\\\\\\\\x1fZ^\\\\\\\\xdc\\\\\\\\xf0\\')),))\")')",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "no BlockFetchProtocolFailureInvalidBody in the victim's log",
+    "start": "2026-12-29T20:03:38.851Z",
+    "verdict": "fail"
+   },
+   "what": "body hash with its last bit flipped"
+  },
+  "rs_body_size": {
+   "expect": {
+    "needles": [
+     "WrongBlockBodySizeBBODY"
+    ],
+    "phases": 1,
+    "served_tip": "32bc9e7a8cf5669fba48b6a9faa68322d297a950be9a2229b3850ddd7defbc48",
+    "stage": "ledger",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-646"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:58:50.836Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "WrongBlockBodySizeBBODY": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "WrongBlockBodySizeBBODY",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with WrongBlockBodySizeBBODY; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:58:44.452Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:04:10.542Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "WrongBlockBodySizeBBODY": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorLedger(\"ExtValidationErrorLedger HardForkLedgerErrorFromEra('HardForkLedgerErrorFromEra CONWAY: BlockTransitionError(failures=(WrongBlockBodySizeBBODY(mismatch=Mismatch(supplied=4, expected=5)),))')\")",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with WrongBlockBodySizeBBODY; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:03:57.362Z",
+    "verdict": "pass"
+   },
+   "what": "body size + 1"
+  },
+  "rs_header_size": {
+   "expect": {
+    "needles": [
+     "HeaderSizeTooLarge"
+    ],
+    "phases": 1,
+    "served_tip": "0ba3f9385d972c4d24f146f05dd5900226cade7d52ad29ebef96f7531f067286",
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-645"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:58:23.209Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "needles": {
+      "HeaderSizeTooLarge": 3
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "HeaderSizeTooLarge",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with HeaderSizeTooLarge; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:58:16.776Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:03:02.349Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "HeaderSizeTooLarge": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorHeader(\"ExtValidationErrorHeader HeaderEnvelopeFailure(error=OtherHeaderEnvelopeError(error=HardForkEnvelopeErrFromEra('HardForkEnvelopeErrFromEra CONWAY: HeaderSizeTooLarge(header_size=1102, max_header_size=1100)')))\")",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with HeaderSizeTooLarge; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:02:49.012Z",
+    "verdict": "pass"
+   },
+   "what": "VRF output + 253 zero bytes: the header one past maxBlockHeaderSize 1100"
+  },
+  "rs_issuer_unregistered": {
+   "expect": {
+    "needles": [
+     "NoCounterForKeyHashOCERT"
+    ],
+    "phases": 1,
+    "served_tip": "e9bfe237a1f7e9ac8db623115ae14740d39f2535a28c441f6fd0dd79bbf915ef",
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:59:41.900Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "needles": {
+      "NoCounterForKeyHashOCERT": 3
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "NoCounterForKeyHashOCERT",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with NoCounterForKeyHashOCERT; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:59:35.548Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.9",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:05:57.042Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "NoCounterForKeyHashOCERT": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorHeader('ExtValidationErrorHeader HeaderProtocolError(error=HardForkValidationErrFromEra(\"HardForkValidationErrFromEra CONWAY: NoCounterForKeyHashOCERT(issuer=b\\'\\\\\\\\xc6XI[\\\\\\\\xfaD\\\\\\\\xe8\\\\\\\\xc9\\\\\\\\xb4\\\\\\\\xe4\\\\\\\\xacw\\\\\\\\x15\\\\\\\\xf8\\\\\\\\xc27j\\\\\\\\xbd\\\\\\\\x1b\\\\\\\\x97IvAU~\\\\\\\\xb5~\\\\\\\\xa7\\')\"))')",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with NoCounterForKeyHashOCERT; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:05:43.896Z",
+    "verdict": "pass"
+   },
+   "what": "issued by a seeded pool no genesis registers"
+  },
+  "rs_ocert_n1": {
+   "expect": {
+    "needles": [],
+    "phases": 1,
+    "served_tip": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+    "stage": "",
+    "tip": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+    "tip_block_no": 5,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-645"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:57:57.614Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 0,
+     "tip": {
+      "block": 5,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+      "slot": 73,
+      "slotInEpoch": 73,
+      "slotsToEpochEnd": 427,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+     "tip_name": "pool[5] #5",
+     "verdict": "adopted"
+    },
+    "reason": "ended on the expected tip 9315fcf0e7bb8a0f with no rejection logged",
+    "start": "2026-12-29T19:57:53.371Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8",
+   "pass": true,
+   "reason": "haskell adopted at pool[5] #5, vibe adopted at pool[5] #5",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:02:04.074Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 0,
+     "tip": {
+      "block": 5,
+      "hash": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+      "slot": 73
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+     "tip_name": "pool[5] #5",
+     "verdict": "adopted"
+    },
+    "reason": "ended on the expected tip 9315fcf0e7bb8a0f with no rejection logged",
+    "start": "2026-12-29T20:01:52.619Z",
+    "verdict": "pass"
+   },
+   "what": "opcert counter + 1, issued again with the cold key (accepted: a re-signed control)"
+  },
+  "rs_ocert_n2": {
+   "expect": {
+    "needles": [
+     "CounterOverIncrementedOCERT"
+    ],
+    "phases": 1,
+    "served_tip": "c75463068a0548e90d08b5be4a8c59c5d4100d8e38e3149dfa2fd736d6b792d7",
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:59:10.049Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "needles": {
+      "CounterOverIncrementedOCERT": 3
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "CounterOverIncrementedOCERT",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with CounterOverIncrementedOCERT; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:59:03.637Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.9",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:04:50.421Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "CounterOverIncrementedOCERT": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorHeader(\"ExtValidationErrorHeader HeaderProtocolError(error=HardForkValidationErrFromEra('HardForkValidationErrFromEra CONWAY: CounterOverIncrementedOCERT(last_counter=0, current_counter=2)'))\")",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with CounterOverIncrementedOCERT; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:04:37.237Z",
+    "verdict": "pass"
+   },
+   "what": "opcert counter + 2, issued again with the cold key"
+  },
+  "rs_ocert_period": {
+   "expect": {
+    "needles": [
+     "KESBeforeStartOCERT"
+    ],
+    "phases": 1,
+    "served_tip": "e0d0b24178b84f3d07055bc66163c79e16d182a581f63facd85ae598e43393f5",
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:59:35.548Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "needles": {
+      "KESBeforeStartOCERT": 3
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "KESBeforeStartOCERT",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with KESBeforeStartOCERT; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:59:29.204Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.9",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:05:43.895Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "KESBeforeStartOCERT": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorHeader(\"ExtValidationErrorHeader HeaderProtocolError(error=HardForkValidationErrFromEra('HardForkValidationErrFromEra CONWAY: KESBeforeStartOCERT(ocert_start_period=1, current_period=0)'))\")",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with KESBeforeStartOCERT; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:05:30.584Z",
+    "verdict": "pass"
+   },
+   "what": "opcert start period + 1, issued again with the cold key"
+  },
+  "rs_ocert_unsigned": {
+   "expect": {
+    "needles": [
+     "InvalidSignatureOCERT"
+    ],
+    "phases": 1,
+    "served_tip": "bd1a5de17b0fc077e94e9203cd7a003101a23d27b352dee3d482e0ee204c0784",
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:59:29.203Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "needles": {
+      "InvalidSignatureOCERT": 3
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidSignatureOCERT",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with InvalidSignatureOCERT; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:59:22.750Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.9",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:05:30.583Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "InvalidSignatureOCERT": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorHeader('ExtValidationErrorHeader HeaderProtocolError(error=HardForkValidationErrFromEra(\"HardForkValidationErrFromEra CONWAY: InvalidSignatureOCERT(ocert_counter=1, ocert_kes_period=0, message=\\'Verification failed\\')\"))')",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with InvalidSignatureOCERT; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:05:17.061Z",
+    "verdict": "pass"
+   },
+   "what": "opcert counter + 1, the old cold signature kept"
+  },
+  "rs_prev_hash": {
+   "expect": {
+    "needles": [
+     "UnexpectedPrevHash"
+    ],
+    "phases": 1,
+    "served_tip": "7c83bad6cccc2d43347f1e3b7416453262fc50e20ac515db3e58ff5383014648",
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-645"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:58:16.775Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "needles": {
+      "UnexpectedPrevHash": 3
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "UnexpectedPrevHash",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with UnexpectedPrevHash; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:58:10.381Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:02:49.011Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "UnexpectedBlockNo": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorHeader('ExtValidationErrorHeader HeaderEnvelopeFailure(error=UnexpectedBlockNo(expected=4, actual=5))')",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "no UnexpectedPrevHash in the victim's log",
+    "start": "2026-12-29T20:02:30.911Z",
+    "verdict": "fail"
+   },
+   "what": "previous hash: the grandparent's (genesis for the second block)"
+  },
+  "rs_pv_minor": {
+   "expect": {
+    "needles": [],
+    "phases": 1,
+    "served_tip": "ae862f9aa1d2df231430b9fc5639ddd393a5010a961a6e903564443d36b3ac1a",
+    "stage": "",
+    "tip": "ae862f9aa1d2df231430b9fc5639ddd393a5010a961a6e903564443d36b3ac1a",
+    "tip_block_no": 5,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-645"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:57:53.371Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 0,
+     "tip": {
+      "block": 5,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ae862f9aa1d2df231430b9fc5639ddd393a5010a961a6e903564443d36b3ac1a",
+      "slot": 73,
+      "slotInEpoch": 73,
+      "slotsToEpochEnd": 427,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "ae862f9aa1d2df231430b9fc5639ddd393a5010a961a6e903564443d36b3ac1a",
+     "tip_name": "pool[5] #5",
+     "verdict": "adopted"
+    },
+    "reason": "ended on the expected tip ae862f9aa1d2df23 with no rejection logged",
+    "start": "2026-12-29T19:57:48.087Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8",
+   "pass": true,
+   "reason": "haskell adopted at pool[5] #5, vibe adopted at pool[5] #5",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:01:52.619Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 0,
+     "tip": {
+      "block": 5,
+      "hash": "ae862f9aa1d2df231430b9fc5639ddd393a5010a961a6e903564443d36b3ac1a",
+      "slot": 73
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "ae862f9aa1d2df231430b9fc5639ddd393a5010a961a6e903564443d36b3ac1a",
+     "tip_name": "pool[5] #5",
+     "verdict": "adopted"
+    },
+    "reason": "ended on the expected tip ae862f9aa1d2df23 with no rejection logged",
+    "start": "2026-12-29T20:01:41.187Z",
+    "verdict": "pass"
+   },
+   "what": "protocol version minor + 1 (accepted: a re-signed control)"
+  },
+  "rs_slot_parent": {
+   "expect": {
+    "needles": [
+     "UnexpectedSlotNo"
+    ],
+    "phases": 1,
+    "served_tip": "d0ac47ed574b2d73ed71b48344c82fe9aa20a4094befab62ff163c2eab36a15b",
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "CPH-2",
+    "CPH-15",
+    "BHFC-M3",
+    "VNODE-645"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:58:10.381Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "needles": {
+      "UnexpectedSlotNo": 3
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "UnexpectedSlotNo",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with UnexpectedSlotNo; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:58:03.978Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:02:30.910Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "UnexpectedSlotNo": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorHeader('ExtValidationErrorHeader HeaderEnvelopeFailure(error=UnexpectedSlotNo(expected=66, actual=65))')",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with UnexpectedSlotNo; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:02:17.629Z",
+    "verdict": "pass"
+   },
+   "what": "slot = the parent's slot, the VRF evaluated for it"
+  },
+  "rs_slot_stale_vrf": {
+   "expect": {
+    "needles": [
+     "VRFKeyBadProof"
+    ],
+    "phases": 1,
+    "served_tip": "4d439f41e39b1930d4119a2e02ee5027edc2aa717a0b661f7aebc1e475eca52b",
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:59:48.273Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "needles": {
+      "VRFKeyBadProof": 3
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "VRFKeyBadProof",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with VRFKeyBadProof; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:59:41.901Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.9",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:06:10.305Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "VRFKeyBadProof": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorHeader('ExtValidationErrorHeader HeaderProtocolError(error=HardForkValidationErrFromEra(\\'HardForkValidationErrFromEra CONWAY: VRFKeyBadProof(slot=74, epoch_nonce=Nonce(hash=b\\\\\\'P89Y\\\\\\\\xd6\\\\\\\\x1a\\\\\\\\xcc\\\\\\\\xf9\\\\\\\\x9b\\\\\\\\xce\\\\\\\\xc1\\\\\\\\xe2\\\\\\\\xea$Q\\\\\\\\xbeNAo\\\\\\\\x04\\\\\\\\xeb\\\\\\\\xd1\\\\\\\\x13\\\\\\\\xf2F\\\\\\\\xb8\\\\\\\\xc71\\\\\\\\x80^[-\\\\\\'), vrf_res=CertifiedVRF(output=b\"5\\\\\\\\x03\\\\\\\\xf79\\\\\\\\x9c\\\\\\\\xb4RaMVH.(}\\\\\\\\xb4\\\\\\\\\\\\\\\\\\\\\\\\xf7j\\\\\\\\xc5\\\\\\\\x12ae\\\\\\'\\\\\\\\xf67Hc.P)\\\\\\\\xec\\\\\\\\xf7\\\\\\\\x97\\\\\\\\xd2n\\\\\\\\xbdo\\\\\\\\xff\\\\\\\\xaebHN\\\\\\\\x8d\\\\\\\\xcb\\\\\\\\x8d{\\\\\\\\xc7v\\\\\\\\x00\\\\\\\\\\\\\\\\8\\\\\\\\xa2\\\\\\\\xb7\\\\\\\\x7fH\\\\\\\\x83\\\\\\\\xb9yv\\\\\\\\x11\\\\\\\\xc5;\\\\\\\\x1e\\\\\\\\x17\", proof=b\\\\\\'\\\\\\\\xdd\\\\\\\\x8b\\\\\\\\x9d>?X{\\\\\\\\xd8k\\\\\\\\xf7\\\\\\\\xfbj.g\\\\\\\\x7f\\\\\\\\x96\\\\\\\\x8d\\\\\\\\x0eU\\\\\\\\x9f\\\\\\\\x84\\\\\\\\xd4\\\\\\\\x8e\\\\\\\\xb2\\\\\\\\x8adp\\\\\\\\xd4\\\\\\\\x9bF\\\\\\\\xc9\\\\\\\\xeew\\\\\\\\xe5C\\\\\\\\x82s\\\\\\\\xd2\\\\\\\\x84\\\\\\\\x18\\\\\\\\xb9\\\\\\\\x03w&\\\\\\\\xd2\\\\\\\\xb0\\\\\\\\x1b1\\\\\\\\x14\\\\\\\\xd8\\\\\\\\x9c\\\\\\\\xe7`Dw0j\\\\\\\\xc2\\\\\\\\xeb\\\\\\\\xfd\\\\\\\\xae\\\\\\\\xfb\\\\\\\\xa6OW\\\\\\\\xf2\\\\\\\\xea\\\\\\\\xe7s\\\\\\\\x13\\\\\\\\xfe\\\\\\\\xdd=\\\\\\\\xdc\\\\\\\\x96\\\\\\\\x1e\\\\\\\\xd2\\\\\\\\x02J\\\\\\\\x0f\\\\\\'))\\'))')",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with VRFKeyBadProof; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:05:57.043Z",
+    "verdict": "pass"
+   },
+   "what": "the slot moved as rs_slot, the VRF proof of the original slot kept"
+  },
+  "rs_vrf_key_unregistered": {
+   "expect": {
+    "needles": [
+     "VRFKeyWrongVRFKey"
+    ],
+    "phases": 1,
+    "served_tip": "d0809c0c2ea42e43b0ce0e9521a6b70448017a5389f75b0bc430138243195c5c",
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:59:22.749Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "needles": {
+      "VRFKeyWrongVRFKey": 3
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "VRFKeyWrongVRFKey",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with VRFKeyWrongVRFKey; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:59:16.443Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.9",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:05:17.059Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "VRFKeyWrongVRFKey": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorHeader('ExtValidationErrorHeader HeaderProtocolError(error=HardForkValidationErrFromEra(\\'HardForkValidationErrFromEra CONWAY: VRFKeyWrongVRFKey(pool=b\"5\\\\\\\\xe1\\\\\\\\x99x\\\\\\\\x18\\\\\\'\\\\\\\\x87\\\\\\\\xfc5\\\\\\\\xe7i( \\\\\\\\x17\\\\\\\\xf6\\\\\\\\x91N\\\\\\\\x11\\\\\\\\xeb\\\\\\\\xa4E\\\\\\\\x86\\\\\\\\x0c\\\\\\\\xc4I}\\\\\\\\xbf\\\\\\\\xa9\", registered_vrf_key_hash=b\\\\\\'\\\\\\\\xb4\\\\\\\\x0e*\\\\\\\\x903f\\\\\\\\x81=\\\\\\\\xc7mr\\\\\\\\xf43@\\\\\\\\x812\\\\\\\\x00~\\\\\\\\x14C,-I\\\\\\\\x13\\\\\\\\xa7\\\\\\\\xc0\\\\\\\\x94\\\\\\\\x1c\\\\\\\\xe3\\\\\\\\xce\\\\\\\\x8dq\\\\\\', header_vrf_key_hash=b\"@*;t%{\\\\\\\\xe5l\\\\\\\\xa8\\\\\\\\xed\\\\\\\\xecx3\\\\\\\\x12\\\\\\\\xd9l|\\\\\\\\xf0;\\\\\\\\xf9Q;\\\\\\\\xaf\\\\\\\\x99\\\\\\\\xbbLt\\\\\\\\x87\\\\\\\\xd6\\\\\\\\x0c\\\\\\'\\\\\\\\xb2\")\\'))')",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with VRFKeyWrongVRFKey; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:05:03.614Z",
+    "verdict": "pass"
+   },
+   "what": "a VRF key no pool registers, with its own valid proof"
+  },
+  "rs_vrf_output_foreign": {
+   "expect": {
+    "needles": [
+     "VRFKeyBadProof"
+    ],
+    "phases": 1,
+    "served_tip": "9a5dff81d45f89889bfd78374957e9373ae2838bf9bd6bedd4ee2b153acaa099",
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:59:03.636Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "needles": {
+      "VRFKeyBadProof": 3
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "VRFKeyBadProof",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with VRFKeyBadProof; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:58:57.263Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.9",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:04:37.237Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "VRFKeyBadProof": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorHeader('ExtValidationErrorHeader HeaderProtocolError(error=HardForkValidationErrFromEra(\"HardForkValidationErrFromEra CONWAY: VRFKeyBadProof(slot=73, epoch_nonce=Nonce(hash=b\\'P89Y\\\\\\\\xd6\\\\\\\\x1a\\\\\\\\xcc\\\\\\\\xf9\\\\\\\\x9b\\\\\\\\xce\\\\\\\\xc1\\\\\\\\xe2\\\\\\\\xea$Q\\\\\\\\xbeNAo\\\\\\\\x04\\\\\\\\xeb\\\\\\\\xd1\\\\\\\\x13\\\\\\\\xf2F\\\\\\\\xb8\\\\\\\\xc71\\\\\\\\x80^[-\\'), vrf_res=CertifiedVRF(output=b\\',\\\\\\\\x80\\\\\\\\x90x_\\\\\\\\x9e\\\\\\\\xfa\\\\\\\\x93\\\\\\\\x15\\\\\\\\xef1\\\\\\\\x85\\\\\\\\x18{C<\\\\\\\\xec`^@@\\\\\\\\xce\\\\\\\\x87\\\\\\\\x12\\\\\\\\xf2E/\\\\\\\\x10L\\\\\\\\x8a\\\\\\\\xc1v\\\\\\\\xb4\\\\\\\\xb8HV1o\\\\\\\\xedt\\\\\\\\xd7\\\\\\\\x1a\\\\\\\\x13OH\\\\\\\\x1b\\\\\\\\xe69;\\\\\\\\x14\\\\\\\\xe4\\\\\\\\xa5\\\\\\\\xf1\\\\\\\\xf0\\\\\\\\xcep\\\\\\\\xb0.\\\\\\\\xb0\\\\\\\\x9bH\\\\\\\\xc3\\\\\\\\xc7\\\\\\\\x03\\', proof=b\\'\\\\\\\\xdd\\\\\\\\x8b\\\\\\\\x9d>?X{\\\\\\\\xd8k\\\\\\\\xf7\\\\\\\\xfbj.g\\\\\\\\x7f\\\\\\\\x96\\\\\\\\x8d\\\\\\\\x0eU\\\\\\\\x9f\\\\\\\\x84\\\\\\\\xd4\\\\\\\\x8e\\\\\\\\xb2\\\\\\\\x8adp\\\\\\\\xd4\\\\\\\\x9bF\\\\\\\\xc9\\\\\\\\xeew\\\\\\\\xe5C\\\\\\\\x82s\\\\\\\\xd2\\\\\\\\x84\\\\\\\\x18\\\\\\\\xb9\\\\\\\\x03w&\\\\\\\\xd2\\\\\\\\xb0\\\\\\\\x1b1\\\\\\\\x14\\\\\\\\xd8\\\\\\\\x9c\\\\\\\\xe7`Dw0j\\\\\\\\xc2\\\\\\\\xeb\\\\\\\\xfd\\\\\\\\xae\\\\\\\\xfb\\\\\\\\xa6OW\\\\\\\\xf2\\\\\\\\xea\\\\\\\\xe7s\\\\\\\\x13\\\\\\\\xfe\\\\\\\\xdd=\\\\\\\\xdc\\\\\\\\x96\\\\\\\\x1e\\\\\\\\xd2\\\\\\\\x02J\\\\\\\\x0f\\'))\"))')",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with VRFKeyBadProof; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:04:23.746Z",
+    "verdict": "pass"
+   },
+   "what": "the issuer's VRF output for the parent's slot, this slot's proof"
+  },
+  "rs_vrf_vk_other": {
+   "expect": {
+    "needles": [
+     "VRFKeyWrongVRFKey"
+    ],
+    "phases": 1,
+    "served_tip": "0869f4ca6d45bb7aba230656f5126875d1108044dcc916acd67f4dde8481214b",
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "haskell": {
+    "end": "2026-12-29T19:59:54.633Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "needles": {
+      "VRFKeyWrongVRFKey": 3
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "VRFKeyWrongVRFKey",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with VRFKeyWrongVRFKey; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T19:59:48.273Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.9",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:06:23.442Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "VRFKeyWrongVRFKey": 1
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorHeader('ExtValidationErrorHeader HeaderProtocolError(error=HardForkValidationErrFromEra(\\'HardForkValidationErrFromEra CONWAY: VRFKeyWrongVRFKey(pool=b\"5\\\\\\\\xe1\\\\\\\\x99x\\\\\\\\x18\\\\\\'\\\\\\\\x87\\\\\\\\xfc5\\\\\\\\xe7i( \\\\\\\\x17\\\\\\\\xf6\\\\\\\\x91N\\\\\\\\x11\\\\\\\\xeb\\\\\\\\xa4E\\\\\\\\x86\\\\\\\\x0c\\\\\\\\xc4I}\\\\\\\\xbf\\\\\\\\xa9\", registered_vrf_key_hash=b\\\\\\'\\\\\\\\xb4\\\\\\\\x0e*\\\\\\\\x903f\\\\\\\\x81=\\\\\\\\xc7mr\\\\\\\\xf43@\\\\\\\\x812\\\\\\\\x00~\\\\\\\\x14C,-I\\\\\\\\x13\\\\\\\\xa7\\\\\\\\xc0\\\\\\\\x94\\\\\\\\x1c\\\\\\\\xe3\\\\\\\\xce\\\\\\\\x8dq\\\\\\', header_vrf_key_hash=b\\\\\\'\\\\\\\\xeb\\\\\\\\xc2\\\\\\\\xbeU\\\\\\\\x90L\\\\\\\\x14\\\\\\\\xec/\\\\\\\\xab\"\\\\\\\\xf20\\\\\\\\twan\\\\\\\\xeb~\\\\\\\\xf7\\\\\\\\x16\\\\\\\\x85g\\\\\\\\xd0\\\\\\\\xc9\\\\\\\\xd8\\\\\\\\xb6\\\\\\\\x1b\\\\\\\\xec\\\\\\\\x8e\\\\\\\\x9d\\\\\\\\xe9\\\\\\')\\'))')",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with VRFKeyWrongVRFKey; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:06:10.306Z",
+    "verdict": "pass"
+   },
+   "what": "another kept pool's VRF verification key, the proof the issuer's"
+  },
+  "tie_outside_window_keep_first": {
+   "expect": {
+    "needles": [],
+    "phases": 2,
+    "served_tip": "e990feb9870fceefe8c7d1fb1f24b0f2289b30bcc58e6fc227673fa7f17c27bb",
+    "stage": "",
+    "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+    "tip_block_no": 5,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-3",
+    "VNODE-554"
+   ],
+   "haskell": {
+    "end": "2026-12-29T20:01:00.375Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 7,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 5,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+      "slot": 73,
+      "slotInEpoch": 73,
+      "slotsToEpochEnd": 427,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "kept pool[5] #5, no rejection logged",
+     "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+     "tip_name": "pool[5] #5",
+     "verdict": "rejected"
+    },
+    "reason": "ended on the expected tip 3a6dc33394385a97 with no rejection logged",
+    "start": "2026-12-29T20:00:56.141Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.5",
+   "pass": true,
+   "reason": "haskell rejected at pool[5] #5, vibe rejected at pool[5] #5",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:08:40.200Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 7,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 5,
+      "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+      "slot": 73
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "kept pool[5] #5, no rejection logged",
+     "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+     "tip_name": "pool[5] #5",
+     "verdict": "rejected"
+    },
+    "reason": "ended on the expected tip 3a6dc33394385a97 with no rejection logged",
+    "start": "2026-12-29T20:08:29.072Z",
+    "verdict": "pass"
+   },
+   "what": "blocks 0-5 (block 5 at slot 73), then blocks 0-4 and block 6 as block 5 (slot 95): 22 slots apart, no VRF comparison, the victim keeps block 5 (an unrestricted tiebreaker would take the other, whose VRF is lower)"
+  },
+  "tie_outside_window_keep_first_rev": {
+   "expect": {
+    "needles": [],
+    "phases": 2,
+    "served_tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+    "stage": "",
+    "tip": "e990feb9870fceefe8c7d1fb1f24b0f2289b30bcc58e6fc227673fa7f17c27bb",
+    "tip_block_no": 5,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-3",
+    "VNODE-554"
+   ],
+   "haskell": {
+    "end": "2026-12-29T20:01:04.628Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 7,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 5,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "e990feb9870fceefe8c7d1fb1f24b0f2289b30bcc58e6fc227673fa7f17c27bb",
+      "slot": 95,
+      "slotInEpoch": 95,
+      "slotsToEpochEnd": 405,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "kept pool[6] #5, no rejection logged",
+     "tip": "e990feb9870fceefe8c7d1fb1f24b0f2289b30bcc58e6fc227673fa7f17c27bb",
+     "tip_name": "pool[6] #5",
+     "verdict": "rejected"
+    },
+    "reason": "ended on the expected tip e990feb9870fceef with no rejection logged",
+    "start": "2026-12-29T20:01:00.375Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.5",
+   "pass": true,
+   "reason": "haskell rejected at pool[6] #5, vibe rejected at pool[6] #5",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:08:51.416Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 7,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 5,
+      "hash": "e990feb9870fceefe8c7d1fb1f24b0f2289b30bcc58e6fc227673fa7f17c27bb",
+      "slot": 95
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "kept pool[6] #5, no rejection logged",
+     "tip": "e990feb9870fceefe8c7d1fb1f24b0f2289b30bcc58e6fc227673fa7f17c27bb",
+     "tip_name": "pool[6] #5",
+     "verdict": "rejected"
+    },
+    "reason": "ended on the expected tip e990feb9870fceef with no rejection logged",
+    "start": "2026-12-29T20:08:40.201Z",
+    "verdict": "pass"
+   },
+   "what": "blocks 0-4 and block 6 as block 5, then blocks 0-5: 22 slots apart, the victim keeps the fork it saw first"
+  },
+  "tie_same_slot_higher_issue_no": {
+   "expect": {
+    "needles": [],
+    "phases": 2,
+    "served_tip": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+    "stage": "",
+    "tip": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+    "tip_block_no": 5,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-3",
+    "VNODE-554"
+   ],
+   "haskell": {
+    "end": "2026-12-29T20:01:11.000Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 7,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 5,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+      "slot": 73,
+      "slotInEpoch": 73,
+      "slotsToEpochEnd": 427,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+     "tip_name": "pool[6] #5",
+     "verdict": "adopted"
+    },
+    "reason": "ended on the expected tip 9315fcf0e7bb8a0f with no rejection logged",
+    "start": "2026-12-29T20:01:04.628Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.5",
+   "pass": true,
+   "reason": "haskell adopted at pool[6] #5, vibe adopted at pool[6] #5",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:09:04.674Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 7,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 5,
+      "hash": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+      "slot": 73
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+     "tip_name": "pool[6] #5",
+     "verdict": "adopted"
+    },
+    "reason": "ended on the expected tip 9315fcf0e7bb8a0f with no rejection logged",
+    "start": "2026-12-29T20:08:51.417Z",
+    "verdict": "pass"
+   },
+   "what": "blocks 0-5, then blocks 0-4 and block 5 with its opcert issue number + 1: the same issuer and slot, the higher issue number wins; the victim switches"
+  },
+  "tie_same_slot_lower_issue_no": {
+   "expect": {
+    "needles": [],
+    "phases": 2,
+    "served_tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+    "stage": "",
+    "tip": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+    "tip_block_no": 5,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-3",
+    "VNODE-554"
+   ],
+   "haskell": {
+    "end": "2026-12-29T20:01:15.286Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 7,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 5,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+      "slot": 73,
+      "slotInEpoch": 73,
+      "slotsToEpochEnd": 427,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "kept pool[6] #5, no rejection logged",
+     "tip": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+     "tip_name": "pool[6] #5",
+     "verdict": "rejected"
+    },
+    "reason": "ended on the expected tip 9315fcf0e7bb8a0f with no rejection logged",
+    "start": "2026-12-29T20:01:11.001Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.5",
+   "pass": true,
+   "reason": "haskell rejected at pool[6] #5, vibe rejected at pool[6] #5",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:09:15.859Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 7,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 5,
+      "hash": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+      "slot": 73
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "kept pool[6] #5, no rejection logged",
+     "tip": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+     "tip_name": "pool[6] #5",
+     "verdict": "rejected"
+    },
+    "reason": "ended on the expected tip 9315fcf0e7bb8a0f with no rejection logged",
+    "start": "2026-12-29T20:09:04.675Z",
+    "verdict": "pass"
+   },
+   "what": "blocks 0-4 and block 5 with its opcert issue number + 1, then blocks 0-5: the lower issue number loses; the victim keeps the first"
+  },
+  "tie_vrf_keep_lower": {
+   "expect": {
+    "needles": [],
+    "phases": 2,
+    "served_tip": "abffa4805d61a24f021259a239e7783ef6a197b0484ba8e98a0d41e175f14341",
+    "stage": "",
+    "tip": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+    "tip_block_no": 6,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-3",
+    "VNODE-554"
+   ],
+   "haskell": {
+    "end": "2026-12-29T20:00:56.140Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 8,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 6,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+      "slot": 95,
+      "slotInEpoch": 95,
+      "slotsToEpochEnd": 405,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "kept pool[6] #6, no rejection logged",
+     "tip": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+     "tip_name": "pool[6] #6",
+     "verdict": "rejected"
+    },
+    "reason": "ended on the expected tip 9402f24c5603d744 with no rejection logged",
+    "start": "2026-12-29T20:00:51.857Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.5",
+   "pass": true,
+   "reason": "haskell rejected at pool[6] #6, vibe rejected at pool[6] #6",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:08:29.071Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 8,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 6,
+      "hash": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+      "slot": 95
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "kept pool[6] #6, no rejection logged",
+     "tip": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+     "tip_name": "pool[6] #6",
+     "verdict": "rejected"
+    },
+    "reason": "ended on the expected tip 9402f24c5603d744 with no rejection logged",
+    "start": "2026-12-29T20:08:17.766Z",
+    "verdict": "pass"
+   },
+   "what": "blocks 0-6, then blocks 0-5 and block 7 as block 6: block 6's VRF is lower, the victim keeps it"
+  },
+  "tie_vrf_switch_lower": {
+   "expect": {
+    "needles": [],
+    "phases": 2,
+    "served_tip": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+    "stage": "",
+    "tip": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+    "tip_block_no": 6,
+    "verdict": "accept"
+   },
+   "findings": [
+    "CPH-3",
+    "VNODE-554"
+   ],
+   "haskell": {
+    "end": "2026-12-29T20:00:51.857Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 8,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 6,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+      "slot": 95,
+      "slotInEpoch": 95,
+      "slotsToEpochEnd": 405,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+     "tip_name": "pool[6] #6",
+     "verdict": "adopted"
+    },
+    "reason": "ended on the expected tip 9402f24c5603d744 with no rejection logged",
+    "start": "2026-12-29T20:00:45.494Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.5",
+   "pass": true,
+   "reason": "haskell adopted at pool[6] #6, vibe adopted at pool[6] #6",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:08:17.765Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 8,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "needles": {},
+     "phase": 1,
+     "tip": {
+      "block": 6,
+      "hash": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+      "slot": 95
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+     "tip_name": "pool[6] #6",
+     "verdict": "adopted"
+    },
+    "reason": "ended on the expected tip 9402f24c5603d744 with no rejection logged",
+    "start": "2026-12-29T20:08:04.685Z",
+    "verdict": "pass"
+   },
+   "what": "blocks 0-5 and block 7 as block 6 (slot 99), then blocks 0-6 (block 6 at slot 95): equal length, 4 slots apart, block 6's VRF is lower: the victim switches"
+  },
+  "wrong_era_block": {
+   "expect": {
+    "needles": [
+     "BlockFetchProtocolFailureInvalidBody"
+    ],
+    "phases": 1,
+    "served_tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+    "stage": "fetch",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-516"
+   ],
+   "haskell": {
+    "end": "2026-12-29T20:01:29.110Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {
+      "BlockFetchProtocolFailureInvalidBody": 2
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "BlockFetchProtocolFailureInvalidBody",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with BlockFetchProtocolFailureInvalidBody; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:01:21.623Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.13c",
+   "pass": true,
+   "reason": "haskell rejected at pool[4] #4, vibe rejected at pool[4] #4",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-29T20:09:51.984Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {},
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorLedger('ExtValidationErrorLedger HardForkLedgerErrorWrongEra(\"HardForkLedgerErrorWrongEra MismatchEraInfo(other_era_index=5, other_era=SingleEraInfo(single_era_name=\\'Babbage\\'), ledger_era_index=6, ledger_era=SingleEraInfo(single_era_name=\\'Conway\\'))\")')",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "no BlockFetchProtocolFailureInvalidBody in the victim's log",
+    "start": "2026-12-29T20:09:33.836Z",
+    "verdict": "fail"
+   },
+   "what": "block 5's header as is, its block tagged Babbage on the wire ([6, block])"
+  },
+  "wrong_era_header": {
+   "expect": {
+    "needles": [
+     "HardForkEnvelopeErrWrongEra"
+    ],
+    "phases": 1,
+    "served_tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+    "stage": "header",
+    "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+    "tip_block_no": 4,
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-516"
+   ],
+   "haskell": {
+    "end": "2026-12-29T20:01:21.622Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "needles": {
+      "HardForkEnvelopeErrWrongEra": 3
+     },
+     "phase": 0,
+     "tip": {
+      "block": 4,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+      "slot": 65,
+      "slotInEpoch": 65,
+      "slotsToEpochEnd": 435,
+      "syncProgress": "0.66"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "HardForkEnvelopeErrWrongEra",
+     "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+     "tip_name": "pool[4] #4",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with HardForkEnvelopeErrWrongEra; tip stays at ee58a05c2e77dab8",
+    "start": "2026-12-29T20:01:15.286Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.13c",
+   "pass": false,
+   "reason": "haskell rejected at pool[4] #4, vibe adopted at pool[5] #5 (vibe validates headers live only after C2)",
+   "status": "expected-before-C2",
+   "vibe": {
+    "end": "2026-12-29T20:09:33.835Z",
+    "observed": {
+     "connections": 1,
+     "headers_sent": 6,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "needles": {},
+     "phase": 0,
+     "tip": {
+      "block": 5,
+      "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+      "slot": 73
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+     "tip_name": "pool[5] #5",
+     "verdict": "adopted"
+    },
+    "reason": "no HardForkEnvelopeErrWrongEra in the victim's log",
+    "start": "2026-12-29T20:09:15.860Z",
+    "verdict": "fail"
+   },
+   "what": "block 5's Conway header in a Babbage chain-sync envelope ([5, tag24(header)])"
+  }
+ },
+ "oracle": "haskell",
+ "reason": "34 pass, 2 expected-before-C2, 0 void, 0 fail",
+ "verdict": "pass",
+ "victims": [
+  "haskell",
+  "vibe"
+ ]
+}

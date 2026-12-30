@@ -1,0 +1,45 @@
+{
+ "case": "tie_vrf_switch_lower",
+ "end": "2026-12-29T20:08:17.765Z",
+ "expect": {
+  "needles": [],
+  "phases": 2,
+  "served_tip": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+  "stage": "",
+  "tip": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+  "tip_block_no": 6,
+  "verdict": "accept"
+ },
+ "findings": [
+  "CPH-3",
+  "VNODE-554"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Protocol/Abstract.hs:376-385 preferCandidate (SelectView); ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:125-168 comparePraos; ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Config.hs:87-93 RestrictedVRFTiebreaker 5; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/AnchoredFragment.hs:186-203 preferAnchoredCandidate; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs:780-781 ((False, _, True, LT): VRFTiebreak)",
+ "module": "M7.3.5",
+ "observed": {
+  "connections": 1,
+  "headers_sent": 8,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "needles": {},
+  "phase": 1,
+  "tip": {
+   "block": 6,
+   "hash": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+   "slot": 95
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "exited": false,
+  "reason": "the served chain's tip, no rejection logged",
+  "tip": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+  "tip_name": "pool[6] #6",
+  "verdict": "adopted"
+ },
+ "reason": "ended on the expected tip 9402f24c5603d744 with no rejection logged",
+ "start": "2026-12-29T20:08:04.685Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "blocks 0-5 and block 7 as block 6 (slot 99), then blocks 0-6 (block 6 at slot 95): equal length, 4 slots apart, block 6's VRF is lower: the victim switches"
+}

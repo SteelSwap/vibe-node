@@ -1,17 +1,16 @@
 {
-  "what": "Recorded output of Haskell's gen-header (ouroboros-consensus 5.5.0.0) for the Docker-free parser tests in test_genheader_client.py (README.md; M7.0.10c, commit 9bc4d11b)",
-  "builds": {
-    "m7.0.10c dev build": {
-      "image_id": "sha256:59d9f3e58ef8d1f96caeeede332b91ef8be042ece4642764f1f981ed361ee037",
-      "files": "every file but generate-seeded.json"
-    },
-    "11.2.4-m7010c-dev2": {
-      "image_id": "sha256:6dace1ff9ed67b2d28eefcd0e0eddc47233fcdf0a0cca4f6ed01e2d3d3e0d77d",
-      "files": "generate-seeded.json"
-    }
+  "what": "Recorded output of Haskell's gen-header (ouroboros-consensus 5.5.0.0) and of our gen-header-seeded for the Docker-free parser tests in test_genheader_client.py (README.md; M7.0.10c, commit 9bc4d11b)",
+  "image_id": "sha256:df7a7c36640bea8bfbce62bd99dfcbe5a438bc6d17900999382a878e7672db20",
+  "image": "vibe-node/ledger-oracle:11.2.4-m7010c, the pinned arm64 m7.0.10c build (infra/ledger-oracle/README.md, Pinned image; vibe.tools.oracle.ledger.PINNED_IMAGES)",
+  "recorded_with": {
+    "every file but generate-seeded.json": "the m7.0.10c dev build sha256:59d9f3e58ef8d1f96caeeede332b91ef8be042ece4642764f1f981ed361ee037 (not pinned)",
+    "generate-seeded.json": "the 11.2.4-m7010c-dev2 build sha256:6dace1ff9ed67b2d28eefcd0e0eddc47233fcdf0a0cca4f6ed01e2d3d3e0d77d (not pinned)"
   },
-  "unpinned": "both are dev builds no client or README pins (README.md says so): registered as EVID-4; re-record with the pinned m7.0.10c image or later",
-  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py)",
+  "same_programs": "M7.0.10f, 2026-12-29 (docker image inspect, read-only): the two dev builds and the pinned build share every layer the gen-header commands read, by diff ID: the Debian base, apt and library layers (sha256:e190899f..., e58727c9..., d7395d7b..., 46998298..., f58f4604...), the gen-header binary (sha256:c21763bc3b4034ff4ed51aab0d95ae69a8f1881fe0da85345bdfd0c1b660084a), gen-header.versions.json (sha256:9a010adbfa7478e13c82e3da6e1bd1b046e72c4757db4062873ee0933494938e) and the ldconfig layer (sha256:31a8f4b9...); the dev2 build and the pinned build also share the gen-header-seeded binary (sha256:5270fc0adcd746ecb94e707c11ffd8e59e1a7ea68a430df094988e73c1d1bd16). Only the ledger-oracle binary's layer differs, and no command here runs it. The pinned e7 build sha256:47a3d1a8... has the same gen-header, gen-header-seeded and versions layers",
+  "refreeze": "M7.0.10f, 2026-12-29T05:15:23Z, in the pinned build above on an arm64 Docker daemon outside the devnet hosts (the pinned m7.0.10c build is arm64 only; four runs of under a second each): cat /usr/local/share/gen-header/versions.json, gen-header-seeded --seed 1 --count 8, gen-header validate < generate.json and gen-header validate < tampered.json gave versions.json, generate-seeded.json, validate.txt and tampered-validate.txt back byte for byte",
+  "random_draws": "generate.json and generate-small-coeff.json are unseeded QuickCheck draws (gen-header generate), so no run gives their bytes back; active-slot-coeff.txt (the activeSlotCoeff texts of 1,500 such draws) was not re-run; all three are tied by the identical gen-header layer above",
+  "derived": "tampered.json is three samples of generate.json (README.md): checked 2026-12-29, sample 0 is generate.json's sample 0 with the header's last byte XOR 0x01, sample 1 is sample 3 (MutateKESKey) relabelled NoMutation, sample 2 is sample 0 relabelled MutateColdKey",
+  "provenance": "m7.0.15b: the evidence gate covers recorded data per file (tests/conformance/test_evidence_gate.py); M7.0.10f (EVID-4) ties it to the pinned build (VNODE-545)",
   "covers": [
     "active-slot-coeff.txt",
     "generate-seeded.json",

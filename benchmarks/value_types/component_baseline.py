@@ -15,8 +15,10 @@ with ``vibe.tools.memprof``:
   the newest k = 2160 blocks on disk, with only its index maps in RAM;
 * LedgerDB: ``storage.ledger.LedgerDB`` Arrow table plus its TxIn -> row dict, loaded
   with the snapshot's whole UTxO (what A1 replaces);
-* Ledger state: ``ledger.shelley_delegation.DelegationState`` rewards, delegations and
-  pools from the snapshot (what A3 moves to disk).
+* Ledger state: the legacy ``DelegationState``'s rewards, delegations and pools maps
+  from the snapshot (what A3 moves to disk). ``ledger/shelley_delegation.py`` was
+  deleted by M7.4.26; :class:`_LegacyAccounts` below holds the same three dicts, the
+  only fields the recorded run filled.
 
 It runs twice in fresh interpreters: once untraced (owner sizes and RSS steps; RSS is
 then not inflated by tracemalloc) and once traced (allocation sites). The comparison
@@ -39,7 +41,9 @@ import json
 import shutil
 import sys
 import tempfile
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from _common import emit, run_child, write_results
 from _preview_db import chunk_numbers, db_path, iter_chunk_blocks, iter_tables, latest_snapshot
@@ -47,10 +51,20 @@ from _preview_db import chunk_numbers, db_path, iter_chunk_blocks, iter_tables, 
 K = 2160
 
 
+@dataclass
+class _LegacyAccounts:
+    """The legacy ``DelegationState``'s filled maps (``ledger/shelley_delegation.py``,
+    deleted by M7.4.26): what the pre-rework node kept in RAM for the accounts and pools.
+    """
+
+    rewards: dict[bytes, int] = field(default_factory=dict)
+    delegations: dict[bytes, bytes] = field(default_factory=dict)
+    pools: dict[bytes, Any] = field(default_factory=dict)
+
+
 def build(db: Path, trace: bool, security_param: int = K) -> dict:
     from _mempack import read_tx_in, read_tx_out
 
-    from vibe.cardano.ledger.shelley_delegation import DelegationState
     from vibe.cardano.node.run import _open_immutable_db
     from vibe.cardano.serialization import legacy_cbor
     from vibe.cardano.storage.cardano_disk import decode_cardano_disk_block
@@ -125,7 +139,7 @@ def build(db: Path, trace: bool, security_param: int = K) -> dict:
     with prof.step("Ledger state (accounts, pools, DReps)"):
         state = legacy_cbor.loads((snap / "state").read_bytes())
         _vstate, pstate, dstate = state[1][0][-1][1][1][1][3][1][0]
-        deleg = DelegationState()
+        deleg = _LegacyAccounts()
         for (_tag, h), v in dstate[0][0].items():
             deleg.rewards[h] = v[0][0][0] if v[0] else 0
             if v[2]:

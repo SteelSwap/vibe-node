@@ -1,5 +1,5 @@
 module = "m7.0.11d"
-vnode = "VNODE-712"
+vnode = "VNODE-781"
 state = "merged"
 closes = []
 summary = "The ChainSel library sink of the conformance tooling (vibe.tools.conformance.chainsel_library, M7.0.11 part b) runs the real Conway era ledger, the one the node applies: the HFC's registered CONWAY_LEDGER of M7.4.25 (TICK, BBODY with M7.4.22's body-size and body-hash checks, LEDGERS over each transaction) behind the V2 LedgerDB forker, on blocks decoded with their transactions (decode_hard_fork_block), their neededTxInsForBlock read from the UTxO table and their diffs written back. The envelope-only stand-in and its blockMatchesHeader shim are gone; no era ledger is installed over the registered one. Haskell: ChainSel.validateCandidate through LedgerDB.validateFork and the forker's applyBlock (Forker.hs:424-457), over ApplyBlock of ExtLedgerState, the HFC block and the Conway ShelleyBlock (Shelley/Ledger/Ledger.hs:600-611). Against the frozen Haskell answers (e6 and e7 ChainDB scenarios) the library agrees on every case: the 380 db-synthesizer scenarios, all 11 kinds of the 252 live-fork scenarios of two 11.2.4 nodes (body_swap included; their 11 strict xfails are removed) and the 156 re-signed-header scenarios, tip after every block and invalid set; the validate=False controls still differ. New control: along node 1's final live chain from genesis, the LedgerDB tip has the e5 oracle's ExtLedgerState and UTxO digests at all 44 blocks node 1's ImmutableDB holds (20 with a transaction). Conformance tooling only, no live-path change. CDB-01 stays open for the legacy ChainDB (M7.6.9's cutover); M7.4.25 and M7.6.6's Cardano ChainSel differential reuse this sink."
@@ -19,3 +19,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differ
 [[evidence]]
 label = "Haskell's frozen live-fork scenarios (e6) and the live chain's block verdicts with digests (e5)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/chaindb/live-scenarios.meta.json"
+
+[[evidence]]
+label = "M7.0.11f: the library sink's ChainSel trace events and written flags agree with Haskell's after every step (run_vibe, step_trace_difference)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-tools/src/vibe/tools/conformance/chainsel_diff.py"

@@ -1,0 +1,837 @@
+{
+  "oracle": {
+    "image_id": "sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c",
+    "target": "cardano-node 11.2.4"
+  },
+  "generator": "python -m vibe.tools.oracle.newepoch_vectors",
+  "cases": [
+    {
+      "name": "donation",
+      "fixture": "epoch-boundary/chain",
+      "tick_slot": 1000,
+      "mutation": "donation",
+      "ratify": null,
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 873,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "753ac48db6e9a29aad9d0a800c7f9a7d3f6be74fc4d126d46d4a33a67eb3eb79",
+        "post.nes.cbor": "d2b1245c256f4b0614adb285f996126078e9c85515c0e2b104fc44d8cc7201c5",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "reap-one",
+      "fixture": "epoch-boundary/chain",
+      "tick_slot": 1000,
+      "mutation": "reap-one",
+      "ratify": null,
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 873,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "57dbdbc2808e2404f575589d8d1d1ef078424467a878aba5075c4eb5e46b4e9d",
+        "post.nes.cbor": "09f2fb7c9227f421e66240d44f6386168f190e2e1452f685faa61d1131b1dc2b",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "complete-rupd",
+      "fixture": "epoch-boundary/chain",
+      "tick_slot": 1000,
+      "mutation": null,
+      "ratify": null,
+      "security_param": null,
+      "pulse_to_complete": true,
+      "register_targets": false,
+      "tip_slot": 905,
+      "steps": [
+        [
+          901,
+          901
+        ],
+        [
+          902,
+          902
+        ],
+        [
+          903,
+          903
+        ],
+        [
+          904,
+          904
+        ],
+        [
+          905,
+          905
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "d6c5de8dd8d460907d45cc4c2d2cd777ab5c416e04a9d8e27189d945d54b7d56",
+        "post.nes.cbor": "9101957a20bf6a67576e0eb7d0839e39c21b87fff664318da6dc2a39d65483b4",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "predict-k1-t874",
+      "fixture": "epoch-boundary/chain",
+      "tick_slot": 874,
+      "mutation": "potential",
+      "ratify": null,
+      "security_param": 1,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 873,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "73609c7f2e1e22d271853a1d489aa2b6557847003a3866f4b63648e735aaaced",
+        "post.nes.cbor": "8f7e5860ef75126a7761a349c7ef0513edc7b9bb322d1b287fd97690667f4e04",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "predict-k1-t880",
+      "fixture": "epoch-boundary/chain",
+      "tick_slot": 880,
+      "mutation": "potential",
+      "ratify": null,
+      "security_param": 1,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 873,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "73609c7f2e1e22d271853a1d489aa2b6557847003a3866f4b63648e735aaaced",
+        "post.nes.cbor": "bfe33229c0ee96fc578132c3493b680020dcde5699af84b905cb86fd8f02030c",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "skip-k20-t1500",
+      "fixture": "epoch-boundary/chain",
+      "tick_slot": 1500,
+      "mutation": null,
+      "ratify": null,
+      "security_param": 20,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 873,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "58830c7f137ed685972afa9a4fdff32e75b79c82e659349948ebb6e05fa5b974",
+        "post.nes.cbor": "58830c7f137ed685972afa9a4fdff32e75b79c82e659349948ebb6e05fa5b974",
+        "post.pd.cbor": "38bdd773924d4902e335a924b63ee1527c8b3fd39877457a4519306bcee167d8"
+      }
+    },
+    {
+      "name": "ratify-mixed-e3",
+      "fixture": "devnet-conway",
+      "tick_slot": 1500,
+      "mutation": null,
+      "ratify": "mixed",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1349,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "07c61b86bafeb5be20288fb29af0de7963e98ebf31ae35ad4c225cf4dd817d94",
+        "post.nes.cbor": "b9db12d1422ccc3baa3656765677590bb182cbb0ea18dfd5dc421d211ccd7a4c",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-mixed-e4",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "mixed",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "b9db12d1422ccc3baa3656765677590bb182cbb0ea18dfd5dc421d211ccd7a4c",
+        "post.nes.cbor": "42fc6f25682d892587d2168d09f850acb2e798dc0ff3aa122960d51e4160b41c",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-no_confidence-e3",
+      "fixture": "devnet-conway",
+      "tick_slot": 1500,
+      "mutation": null,
+      "ratify": "no_confidence",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1349,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "a43741c0a38fe200da3fac3d608330f505238746e04ee8355481513833ba1138",
+        "post.nes.cbor": "8b9e766d9105770cb32892b9efcbf33cc6bdd2c984df38773878220bc995f388",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-no_confidence-e4",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "no_confidence",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "8b9e766d9105770cb32892b9efcbf33cc6bdd2c984df38773878220bc995f388",
+        "post.nes.cbor": "efe2395570a2ae8cdf4f5345fd415f6365464364070e0139e4264c6d5477fdab",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-update_committee-e3",
+      "fixture": "devnet-conway",
+      "tick_slot": 1500,
+      "mutation": null,
+      "ratify": "update_committee",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1349,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "11a725723189177d7c51a3ceb3ebb2bf45f7332f1cb421a399433080aee82b95",
+        "post.nes.cbor": "d5fdeba2459fa654ddfea84b7845905f84a10a2d66fd09ad062d4723050e69a3",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-update_committee-e4",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "update_committee",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "d5fdeba2459fa654ddfea84b7845905f84a10a2d66fd09ad062d4723050e69a3",
+        "post.nes.cbor": "a1623947e890474663c823eb655d7aa2952b5eacb14b3b7853dc6ae3ef629d7a",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-constitution-e3",
+      "fixture": "devnet-conway",
+      "tick_slot": 1500,
+      "mutation": null,
+      "ratify": "constitution",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1349,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "1995cb20c4f1ca378e795734f7659bacfe9788f788e3c0776733ca6eb90fa0be",
+        "post.nes.cbor": "6d2efe397e84e961aebbbca55b149b84d511be8d58eff4acf3ea25a4121baf62",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-constitution-e4",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "constitution",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "6d2efe397e84e961aebbbca55b149b84d511be8d58eff4acf3ea25a4121baf62",
+        "post.nes.cbor": "cc5fd248dc76a9aac2f7a1a184abf11293a4b9e96f52d9cd16d79ee9a0ea845e",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-hard_fork-e3",
+      "fixture": "devnet-conway",
+      "tick_slot": 1500,
+      "mutation": null,
+      "ratify": "hard_fork",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1349,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "50dfbd12a28b164534e510e84b9c2e904611d121ef11646d503b54c028e6d188",
+        "post.nes.cbor": "83792066ad2a3be1972eac5a55cc1e1eb77b9cea5294f8ce89589e36ad61c54c",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-hard_fork-e4",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "hard_fork",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "83792066ad2a3be1972eac5a55cc1e1eb77b9cea5294f8ce89589e36ad61c54c",
+        "post.nes.cbor": "42f7d7b4032cd65754eeb5b156b640174a5499330db31ea7b46af9a07eefae83",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-committee_too_small-e3",
+      "fixture": "devnet-conway",
+      "tick_slot": 1500,
+      "mutation": null,
+      "ratify": "committee_too_small",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1349,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "ba4d9557dcbaff34926b2c8e7dd6f5d6c0312970485808da5dcba9aa61abf42a",
+        "post.nes.cbor": "a3425c78232da5d440743b3c0d4096f7d96014e66083ec2969c52915856e8ccc",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-committee_too_small-e4",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "committee_too_small",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "a3425c78232da5d440743b3c0d4096f7d96014e66083ec2969c52915856e8ccc",
+        "post.nes.cbor": "156ba44d9abcd57fcc6ef10faf9f82a53238681e4d6cb16005d8245a7d29e445",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-committee_too_small_update-e3",
+      "fixture": "devnet-conway",
+      "tick_slot": 1500,
+      "mutation": null,
+      "ratify": "committee_too_small_update",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1349,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "4d75571a48782c4096398384f55f4f84a1250c6db12e20e1a762e44053fe2ea3",
+        "post.nes.cbor": "054af5d815e49af0538da884e3be7fcdf58a9e029010a566e104c5403e16ad98",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-committee_too_small_update-e4",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "committee_too_small_update",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "054af5d815e49af0538da884e3be7fcdf58a9e029010a566e104c5403e16ad98",
+        "post.nes.cbor": "a4c6ed382a8ae8e4c749a54e3795fa4d9cb74e54aa9801f6bbb4a51f0e588e11",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-no_committee-e3",
+      "fixture": "devnet-conway",
+      "tick_slot": 1500,
+      "mutation": null,
+      "ratify": "no_committee",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1349,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "516bb622207a702090797136ceb4754f0e15974ee3c3f2132249b6a0a1eb1b3c",
+        "post.nes.cbor": "4c5049cfaddf0cc00efb2d612d486a9c3c39203dc68307e5ad5a5bfdaddd485e",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-no_committee-e4",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "no_committee",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "4c5049cfaddf0cc00efb2d612d486a9c3c39203dc68307e5ad5a5bfdaddd485e",
+        "post.nes.cbor": "c2474a42c3ee4b694f904d903eb1992395d433d19f8456905d739d3dd36fc170",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-elect_committee-e3",
+      "fixture": "devnet-conway",
+      "tick_slot": 1500,
+      "mutation": null,
+      "ratify": "elect_committee",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1349,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "800208364a9cd61f84a15d22d920606a2269d6cbe00ceede048905fd87c553a7",
+        "post.nes.cbor": "a58fbaac2dea1d9e9ea891dfad39393510d79e02c27acae227972d40963bc9ac",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-elect_committee-e4",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "elect_committee",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "a58fbaac2dea1d9e9ea891dfad39393510d79e02c27acae227972d40963bc9ac",
+        "post.nes.cbor": "12755d9e0ee595dfac090b4b38309817c09c4895efb417816dde6c3d4f279873",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-bootstrap-e3",
+      "fixture": "devnet-conway",
+      "tick_slot": 1500,
+      "mutation": null,
+      "ratify": "bootstrap",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1349,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "722e12bbbcb7e30b6a41b2a1db36d971f62c341f3a532301b737b782fa16b463",
+        "post.nes.cbor": "564844b54c3e3ab1af6ea00eaae684acabd6ad6427dbb6f79daf80e597ba9a3b",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-bootstrap-e4",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "bootstrap",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "564844b54c3e3ab1af6ea00eaae684acabd6ad6427dbb6f79daf80e597ba9a3b",
+        "post.nes.cbor": "6ec3410cd48ba5f52b4bb68841bfa552f77cbf903cd74f0012fbced310da29ab",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-zero_thresholds-e3",
+      "fixture": "devnet-conway",
+      "tick_slot": 1500,
+      "mutation": null,
+      "ratify": "zero_thresholds",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1349,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "5826faf1d233ea0a6ac9412a15477b69e0caff5c169fdb4edb2dd3c80ddc5b6a",
+        "post.nes.cbor": "ab3daf3b6ebdc462d431267a0df6253897280b2dc4c8ee47a95bcf9dfc1a59a2",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-zero_thresholds-e4",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "zero_thresholds",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "ab3daf3b6ebdc462d431267a0df6253897280b2dc4c8ee47a95bcf9dfc1a59a2",
+        "post.nes.cbor": "afc94062b37cba64b8c6c2e4b09d5f10fedac995f6b023ec163816d4e81f184e",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-edges-e3",
+      "fixture": "devnet-conway",
+      "tick_slot": 1500,
+      "mutation": null,
+      "ratify": "edges",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1349,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "16d830281b9e987231be7c8797ff14e0249f6023a60ee9aaea027b11ffb5087c",
+        "post.nes.cbor": "ddfcd8a7ed15709e0aacc78c3a7c9f309e976c7bf7f928b56fb5ab2a23f9cde2",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-edges-e4",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "edges",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "ddfcd8a7ed15709e0aacc78c3a7c9f309e976c7bf7f928b56fb5ab2a23f9cde2",
+        "post.nes.cbor": "e9084783eca2fec5b9ded61c1a41882eed0e3dd0bb46f09bc2773f1fa16f65c1",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-word64-e3",
+      "fixture": "devnet-conway",
+      "tick_slot": 1500,
+      "mutation": null,
+      "ratify": "word64",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1349,
+      "steps": [],
+      "sha256": {
+        "pre.nes.cbor": "1ab608a425855f4dcbc6a0f1a36424e883d072df95f9caeb78f85a9c1fa31128",
+        "post.nes.cbor": "e9fbfd28699ab44bdbd9f0e60536df5c89ccc4ff3cc20086ce3e9385483503fb",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-word64-e4",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "word64",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": false,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "e9fbfd28699ab44bdbd9f0e60536df5c89ccc4ff3cc20086ce3e9385483503fb",
+        "post.nes.cbor": "15e300e4305dfcc80b8cd8332a4b43a62f41220553182727d283d5366a6f2eb3",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-mixed-e4-registered",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "mixed",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": true,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "4e4534e32f382d8495d22bd08fc86e5646d1c7ff735a1ad028cc2460944ac52e",
+        "post.nes.cbor": "4ea4f042c7cac19a9773f103400a5f054766b6d90118394cc0157ab30e6c3edb",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-no_confidence-e4-registered",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "no_confidence",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": true,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "4fcab77bd989bb4d54ea6a8ba0290df9353119a0135efa29d8b1e6e80977380c",
+        "post.nes.cbor": "a7b86102a4e2e52804b0e66d6dfc1af31c5e8f235c5d04a6e7347187faca9911",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-bootstrap-e4-registered",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "bootstrap",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": true,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "e9af77123269ad9f25c17485b7b546f3bd7496e9b2f78069d50e6ac169f611c9",
+        "post.nes.cbor": "ec67e37bdd8415f6bcef83d00248116c127eb89be2273d4326e3895760cae3de",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    },
+    {
+      "name": "ratify-edges-e4-registered",
+      "fixture": "devnet-conway",
+      "tick_slot": 2000,
+      "mutation": null,
+      "ratify": "edges",
+      "security_param": null,
+      "pulse_to_complete": false,
+      "register_targets": true,
+      "tip_slot": 1999,
+      "steps": [
+        [
+          1500,
+          1999
+        ]
+      ],
+      "sha256": {
+        "pre.nes.cbor": "52d38a647ba20bf36de0690e07b1b6f40e21130cde7f5d0e31ddefe4a2939b6f",
+        "post.nes.cbor": "d02ef69b99fe2cbcb638e1833b55706abe4f4ffdeb58bdc42ce8336ff975f89c",
+        "post.pd.cbor": "e0b82057209d6048c4b1be148d9ccfca211a9bb6b586651fe57f1056c144b939"
+      }
+    }
+  ],
+  "covers": [
+    "complete-rupd/post.nes.cbor",
+    "complete-rupd/post.pd.cbor",
+    "complete-rupd/pre.nes.cbor",
+    "donation/post.nes.cbor",
+    "donation/post.pd.cbor",
+    "donation/pre.nes.cbor",
+    "predict-k1-t874/post.nes.cbor",
+    "predict-k1-t874/post.pd.cbor",
+    "predict-k1-t874/pre.nes.cbor",
+    "predict-k1-t880/post.nes.cbor",
+    "predict-k1-t880/post.pd.cbor",
+    "predict-k1-t880/pre.nes.cbor",
+    "ratify-bootstrap-e3/post.nes.cbor",
+    "ratify-bootstrap-e3/post.pd.cbor",
+    "ratify-bootstrap-e3/pre.nes.cbor",
+    "ratify-bootstrap-e4-registered/post.nes.cbor",
+    "ratify-bootstrap-e4-registered/post.pd.cbor",
+    "ratify-bootstrap-e4-registered/pre.nes.cbor",
+    "ratify-bootstrap-e4/post.nes.cbor",
+    "ratify-bootstrap-e4/post.pd.cbor",
+    "ratify-bootstrap-e4/pre.nes.cbor",
+    "ratify-committee_too_small-e3/post.nes.cbor",
+    "ratify-committee_too_small-e3/post.pd.cbor",
+    "ratify-committee_too_small-e3/pre.nes.cbor",
+    "ratify-committee_too_small-e4/post.nes.cbor",
+    "ratify-committee_too_small-e4/post.pd.cbor",
+    "ratify-committee_too_small-e4/pre.nes.cbor",
+    "ratify-committee_too_small_update-e3/post.nes.cbor",
+    "ratify-committee_too_small_update-e3/post.pd.cbor",
+    "ratify-committee_too_small_update-e3/pre.nes.cbor",
+    "ratify-committee_too_small_update-e4/post.nes.cbor",
+    "ratify-committee_too_small_update-e4/post.pd.cbor",
+    "ratify-committee_too_small_update-e4/pre.nes.cbor",
+    "ratify-constitution-e3/post.nes.cbor",
+    "ratify-constitution-e3/post.pd.cbor",
+    "ratify-constitution-e3/pre.nes.cbor",
+    "ratify-constitution-e4/post.nes.cbor",
+    "ratify-constitution-e4/post.pd.cbor",
+    "ratify-constitution-e4/pre.nes.cbor",
+    "ratify-edges-e3/post.nes.cbor",
+    "ratify-edges-e3/post.pd.cbor",
+    "ratify-edges-e3/pre.nes.cbor",
+    "ratify-edges-e4-registered/post.nes.cbor",
+    "ratify-edges-e4-registered/post.pd.cbor",
+    "ratify-edges-e4-registered/pre.nes.cbor",
+    "ratify-edges-e4/post.nes.cbor",
+    "ratify-edges-e4/post.pd.cbor",
+    "ratify-edges-e4/pre.nes.cbor",
+    "ratify-elect_committee-e3/post.nes.cbor",
+    "ratify-elect_committee-e3/post.pd.cbor",
+    "ratify-elect_committee-e3/pre.nes.cbor",
+    "ratify-elect_committee-e4/post.nes.cbor",
+    "ratify-elect_committee-e4/post.pd.cbor",
+    "ratify-elect_committee-e4/pre.nes.cbor",
+    "ratify-hard_fork-e3/post.nes.cbor",
+    "ratify-hard_fork-e3/post.pd.cbor",
+    "ratify-hard_fork-e3/pre.nes.cbor",
+    "ratify-hard_fork-e4/post.nes.cbor",
+    "ratify-hard_fork-e4/post.pd.cbor",
+    "ratify-hard_fork-e4/pre.nes.cbor",
+    "ratify-mixed-e3/post.nes.cbor",
+    "ratify-mixed-e3/post.pd.cbor",
+    "ratify-mixed-e3/pre.nes.cbor",
+    "ratify-mixed-e4-registered/post.nes.cbor",
+    "ratify-mixed-e4-registered/post.pd.cbor",
+    "ratify-mixed-e4-registered/pre.nes.cbor",
+    "ratify-mixed-e4/post.nes.cbor",
+    "ratify-mixed-e4/post.pd.cbor",
+    "ratify-mixed-e4/pre.nes.cbor",
+    "ratify-no_committee-e3/post.nes.cbor",
+    "ratify-no_committee-e3/post.pd.cbor",
+    "ratify-no_committee-e3/pre.nes.cbor",
+    "ratify-no_committee-e4/post.nes.cbor",
+    "ratify-no_committee-e4/post.pd.cbor",
+    "ratify-no_committee-e4/pre.nes.cbor",
+    "ratify-no_confidence-e3/post.nes.cbor",
+    "ratify-no_confidence-e3/post.pd.cbor",
+    "ratify-no_confidence-e3/pre.nes.cbor",
+    "ratify-no_confidence-e4-registered/post.nes.cbor",
+    "ratify-no_confidence-e4-registered/post.pd.cbor",
+    "ratify-no_confidence-e4-registered/pre.nes.cbor",
+    "ratify-no_confidence-e4/post.nes.cbor",
+    "ratify-no_confidence-e4/post.pd.cbor",
+    "ratify-no_confidence-e4/pre.nes.cbor",
+    "ratify-update_committee-e3/post.nes.cbor",
+    "ratify-update_committee-e3/post.pd.cbor",
+    "ratify-update_committee-e3/pre.nes.cbor",
+    "ratify-update_committee-e4/post.nes.cbor",
+    "ratify-update_committee-e4/post.pd.cbor",
+    "ratify-update_committee-e4/pre.nes.cbor",
+    "ratify-word64-e3/post.nes.cbor",
+    "ratify-word64-e3/post.pd.cbor",
+    "ratify-word64-e3/pre.nes.cbor",
+    "ratify-word64-e4/post.nes.cbor",
+    "ratify-word64-e4/post.pd.cbor",
+    "ratify-word64-e4/pre.nes.cbor",
+    "ratify-zero_thresholds-e3/post.nes.cbor",
+    "ratify-zero_thresholds-e3/post.pd.cbor",
+    "ratify-zero_thresholds-e3/pre.nes.cbor",
+    "ratify-zero_thresholds-e4/post.nes.cbor",
+    "ratify-zero_thresholds-e4/post.pd.cbor",
+    "ratify-zero_thresholds-e4/pre.nes.cbor",
+    "reap-one/post.nes.cbor",
+    "reap-one/post.pd.cbor",
+    "reap-one/pre.nes.cbor",
+    "skip-k20-t1500/post.nes.cbor",
+    "skip-k20-t1500/post.pd.cbor",
+    "skip-k20-t1500/pre.nes.cbor"
+  ]
+}

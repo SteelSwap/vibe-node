@@ -53,8 +53,8 @@ vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/ouroboros-consensus-c
 ``BS`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Node/Serialisation.hs,
 ``BL`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Ledger/Serialisation.hs,
 ``SS`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Node/Serialisation.hs,
-``S2N`` = vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Serialisation/SerialiseNodeToNode.hs,
-``S2C`` = vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Serialisation/SerialiseNodeToClient.hs,
+``SN`` = vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Serialisation/SerialiseNodeToNode.hs,
+``SC`` = vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Serialisation/SerialiseNodeToClient.hs,
 ``HC`` = vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Serialisation/Common.hs,
 ``SD`` = vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/Serialisation.hs,
 ``NB`` = vendor/ouroboros-network/ouroboros-network/api/lib/Ouroboros/Network/Block.hs).
@@ -134,7 +134,7 @@ HEADER_OFFSET = 3
 Haskell computes it, it does not read it: ``shelleyBinaryBlockInfo`` says
 ``headerOffset = 1`` (the era block's ``encodeListLen``, B:333-335) and
 ``getHfcBinaryBlockInfo`` adds ``shiftHeaderOffset 2`` for the ``[tag,``
-envelope (N:228-243); Byron's ``byronBinaryBlockInfo`` is ``1 + 1 + 1``
+envelope (N:224-248); Byron's ``byronBinaryBlockInfo`` is ``1 + 1 + 1``
 (envelope list, tag, block list; BL:280-291) with no shift. The offset is
 into the bytes Haskell *writes* (:func:`encode_disk_block`), not the bytes
 it read: a Shelley-based era block is re-encoded with a canonical one-byte
@@ -154,8 +154,9 @@ is used for it as is.
 class CardanoBlock:
     """A block of any era, as the HFC envelope carries it.
 
-    Haskell: ``HardForkBlock (CardanoEras c)`` (``OneEraBlock``, an ``NS`` over
-    the eras); the ``Block*`` patterns name each era. Here the era block is
+    Haskell: ``HardForkBlock (CardanoEras c)`` (``newtype HardForkBlock``, a ``OneEraBlock``,
+    an ``NS`` over the eras; HardFork/Combinator/Basics.hs:128-131; ``type CardanoBlock``,
+    Cardano/Block.hs:428); the ``Block*`` patterns name each era. Here the era block is
     kept as its original bytes; :func:`decode_disk_block_strict` (and the
     N2N/N2C ``*_strict`` codecs) also decode it.
 
@@ -211,7 +212,8 @@ class NestedCtxt:
     """Which kind of header a header is: the era, and for Byron its context.
 
     Haskell: ``NestedCtxt Header (HardForkBlock (CardanoEras c))``, an
-    ``NCZ``/``NCS`` path to the era (its length is the era index) ending in
+    ``NCZ``/``NCS`` path to the era, whose length is the era index (``data instance
+    NestedCtxt_ (HardForkBlock xs)``, HardFork/Combinator/Block.hs:130-132), ending in
     the era's own context: ``CtxtShelley`` (trivial) for the Shelley-based
     eras, :class:`ByronHeaderCtxt` for Byron.
     """
@@ -272,8 +274,8 @@ HeaderDecoder = Callable[[Decoder, NestedCtxt], Any]
 :func:`decode_n2n_header_strict` runs it over the whole of the tag-24
 contents (:attr:`SerialisedHeader.raw`) inside ``fromSerialised``, which
 turns its failure, or bytes it leaves, into a failure of the envelope.
-Haskell: ``decodeShelleyHeader`` (B:347-357) via ``unwrapCBORinCBOR``
-(SS:206-212), Byron's ``decodeDiskDep`` (BS:256-276) via ``decodeDepPair``
+Haskell: ``decodeShelleyHeader`` (B:347-357) via the ``decodeNodeToNode`` of
+``unwrapCBORinCBOR`` (SS:206-212), Byron's ``decodeDiskDep`` (BS:255-275) via ``decodeDepPair``
 (SD:190-196)."""
 
 # Which module registers each era's decoder (the error raised until it does).
@@ -466,8 +468,8 @@ def decode_serialised(d: Decoder) -> bytes:
     byte string (cborg ``decodeBytes``).
 
     Haskell: ``decode`` of ``Serialised a`` (NB:501-504). This is the whole
-    N2N and N2C codec of ``Serialised (HardForkBlock xs)`` (S2N:142-148,
-    S2C:351-356) and the Shelley ``SerialisedHeader`` payload
+    N2N and N2C codec of ``Serialised (HardForkBlock xs)`` (SN:142-148,
+    SC:351-356) and the Shelley ``SerialisedHeader`` payload
     (``decodeTrivialSerialisedHeader``, SD:288-299).
     """
     if d.decode_tag() != 24:
@@ -573,7 +575,10 @@ def encode_disk_block(blk: CardanoBlock) -> bytes:
 
 
 def _decode_disk_head(d: Decoder) -> tuple[int, int, bool]:
-    """``enforceSize "CardanoBlock" 2`` and the tag: ``(tag, era_index, is_ebb)`` (N:181-191)."""
+    """``enforceSize "CardanoBlock" 2`` and the tag: ``(tag, era_index, is_ebb)``.
+
+    Haskell: the head of ``decodeDiskHfcBlock`` (N:181-205).
+    """
     n = d.decode_list_len()
     if n != 2:
         raise DecoderErrorSizeMismatch("CardanoBlock", 2, n)
@@ -630,8 +635,8 @@ def decode_disk_block_bytes(data: bytes) -> CardanoBlock:
     """:func:`decode_disk_block` over all of ``data`` (leftover bytes fail).
 
     Haskell: ``decodeDisk`` of one ImmutableDB/VolatileDB entry, whose
-    extent is known (``withStreamIncrementalOffsets``,
-    vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/CBOR.hs:276-306).
+    extent is known (``withStreamIncrementalOffsets``'s local ``go``,
+    vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/CBOR.hs:277-307).
     """
     from vibe.cardano.binary.decoder import decode_full
 
@@ -689,7 +694,7 @@ def decode_disk_dep_strict(ctxt: NestedCtxt, d: Decoder) -> Any:
     Runs the era's registered header decoder (:func:`register_header_decoder`)
     on ``d`` at the era's ``eraProtVerLow``, with ``ctxt``: for Byron
     ``decodeDiskDep ccfg`` with the boundary/regular context and its block
-    size (BS:255-276, then ``nest``), for the Shelley-based eras
+    size (BS:255-275, then ``nest``), for the Shelley-based eras
     ``decodeShelleyHeader``. Raises as :func:`decode_disk_block_strict` while
     the era has no decoder (``ByronBlockNotSupported`` until
     ``register_byron_codecs`` runs). Needs a ``VersionedDecoder``.
@@ -717,8 +722,8 @@ def cbor_item_end(buf: Any, offset: int) -> int:
     (storage/cardano_disk.py), moved here so the adapter can be deleted.
 
     Haskell: the extent cborg's incremental decoder consumes for one block
-    (``withStreamIncrementalOffsets``,
-    vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/CBOR.hs:276-306).
+    (``withStreamIncrementalOffsets``'s local ``go``,
+    vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/CBOR.hs:277-307).
     """
     from vibe.cardano.binary.decoding import DecoderErrorDeserialiseFailure
 
@@ -796,7 +801,7 @@ def encode_n2n_block(blk: CardanoBlock) -> bytes:
     """``tag24(encode_disk_block blk)``.
 
     Haskell: ``encodeNodeToNode ccfg _ = wrapCBORinCBOR (encodeDiskHfcBlock ccfg)``
-    (S2N:118-123); ``wrapCBORinCBOR`` (NB:454-455).
+    (SN:118-123); ``wrapCBORinCBOR`` (NB:454-455).
     """
     return encode_serialised(encode_disk_block(blk))
 
@@ -808,21 +813,21 @@ def decode_n2n_block(d: Decoder) -> CardanoBlock:
     CBOR-in-CBOR``.
 
     Haskell: ``decodeNodeToNode ccfg _ = unwrapCBORinCBOR (decodeDiskHfcBlock ccfg)``
-    (S2N:118-123); ``unwrapCBORinCBOR`` (NB:465-467).
+    (SN:118-123); ``unwrapCBORinCBOR`` (NB:465-467).
     """
     return _from_serialised(d, decode_disk_block, decode_serialised(d))
 
 
 def encode_n2c_block(blk: CardanoBlock) -> bytes:
     """Haskell: ``encodeNodeToClient ccfg _ = wrapCBORinCBOR (encodeDiskHfcBlock ccfg)``
-    (S2C:340-345); the same bytes as N2N.
+    (SC:340-345); the same bytes as N2N.
     """
     return encode_n2n_block(blk)
 
 
 def decode_n2c_block(d: Decoder) -> CardanoBlock:
     """Haskell: ``decodeNodeToClient ccfg _ = unwrapCBORinCBOR (decodeDiskHfcBlock ccfg)``
-    (S2C:340-345); the same codec as N2N.
+    (SC:340-345); the same codec as N2N.
     """
     return decode_n2n_block(d)
 
@@ -837,14 +842,14 @@ def decode_n2n_block_strict(d: Decoder) -> tuple[CardanoBlock, Any]:
     inner bytes with ``trailing bytes in CBOR-in-CBOR``.
 
     Haskell: ``decodeNodeToNode ccfg _ = unwrapCBORinCBOR (decodeDiskHfcBlock ccfg)``
-    (S2N:118-123); ``unwrapCBORinCBOR``/``fromSerialised`` (NB:465-486).
+    (SN:118-123); ``unwrapCBORinCBOR``/``fromSerialised`` (NB:465-486).
     """
     return _from_serialised(d, decode_disk_block_strict, decode_serialised(d))
 
 
 def decode_n2c_block_strict(d: Decoder) -> tuple[CardanoBlock, Any]:
     """Haskell: ``decodeNodeToClient ccfg _ = unwrapCBORinCBOR (decodeDiskHfcBlock ccfg)``
-    (S2C:340-345); the same codec as :func:`decode_n2n_block_strict`.
+    (SC:340-345); the same codec as :func:`decode_n2n_block_strict`.
     """
     return decode_n2n_block_strict(d)
 
@@ -897,9 +902,9 @@ def encode_serialised_header(hdr: SerialisedHeader) -> bytes:
     Byron: ``[0, [[0|1, block_size], tag24(header)]]``.
 
     Haskell: ``encodeNodeToNode`` for ``SerialisedHeader (HardForkBlock xs)``
-    = ``dispatchEncoder `after` distribSerialisedHeader`` (S2N:134-140,
-    48-68); Shelley ``encodeTrivialSerialisedHeader`` (SS:213-216), Byron
-    ``ByronNodeToNodeVersion2 -> encodeDisk ccfg`` (BS:113-127).
+    = ``dispatchEncoder `after` distribSerialisedHeader`` (SN:134-140,
+    48-68); Shelley ``encodeTrivialSerialisedHeader`` (SS:213-216), Byron's
+    ``encodeNodeToNode``, ``ByronNodeToNodeVersion2 -> encodeDisk ccfg`` (BS:113-127).
     """
     return encode_ns(hdr.era_index, _encode_header_payload(hdr))
 
@@ -908,10 +913,10 @@ def decode_serialised_header(d: Decoder) -> SerialisedHeader:
     """Inverse of :func:`encode_serialised_header`; the header bytes stay undecoded.
 
     Haskell: ``decodeNodeToNode`` for ``SerialisedHeader (HardForkBlock xs)``
-    = ``undistribSerialisedHeader <$> dispatchDecoder`` (S2N:134-140, 80-109);
+    = ``undistribSerialisedHeader <$> dispatchDecoder`` (SN:134-140, 80-109);
     ``decodeNS`` (``vibe.cardano.serialization.ns``); Shelley
-    ``decodeTrivialSerialisedHeader`` (SS:213-216), Byron ``decodeDisk ccfg``
-    of the ``GenDepPair`` (BS:129-140): ``enforceSize "DecodeDisk GenDepPair" 2``,
+    ``decodeTrivialSerialisedHeader`` (SS:213-216), Byron's ``decodeNodeToNode``,
+    ``decodeDisk ccfg`` of the ``GenDepPair`` (BS:129-140): ``enforceSize "DecodeDisk GenDepPair" 2``,
     ``enforceSize "decodeDiskDepIx ByronBlock" 2``, a ``Word8`` 0 or 1
     (else ``DecoderErrorUnknownTag``), a ``Word32`` size, ``Serialised``.
     """
@@ -925,9 +930,9 @@ def encode_n2n_header(era_index: int, header: SerialisedHeader) -> bytes:
     ``era_index`` must be the header's own (``ValueError`` otherwise).
 
     Haskell: ``SerialiseNodeToNode (HardForkBlock xs) (Header (HardForkBlock xs))``
-    via ``dispatchEncoder`` (S2N:48-68, 125-130); Shelley ``wrapCBORinCBOR
-    encodeShelleyHeader`` (SS:206-212), Byron V2 ``encodeDisk ccfg . unnest``
-    (BS:90-96). Both write the header's memoised bytes, so the bytes of the
+    via ``dispatchEncoder`` (SN:48-68, 125-130); Shelley ``wrapCBORinCBOR
+    encodeShelleyHeader`` (SS:206-212), Byron V2 ``encodeNodeToNode``, ``encodeDisk
+    ccfg . unnest`` (BS:90-96). Both write the header's memoised bytes, so the bytes of the
     header and of its ``SerialisedHeader`` are equal.
     """
     if era_index != header.era_index:
@@ -942,7 +947,9 @@ def decode_n2n_header(d: Decoder) -> tuple[int, SerialisedHeader]:
     ``unwrapCBORinCBOR decodeShelleyHeader`` / Byron's ``decodeDepPair``
     does inside Haskell's decoder).
 
-    Haskell: ``dispatchDecoder`` (S2N:80-109, 125-130) without the era step.
+    Haskell: ``dispatchDecoder`` (SN:80-109), as the ``SerialiseNodeToNode (HardForkBlock xs)
+    (Header (HardForkBlock xs))`` instance's ``decodeNodeToNode`` uses it (SN:125-130), without
+    the era step.
     """
     hdr = decode_serialised_header(d)
     return hdr.era_index, hdr
@@ -967,10 +974,11 @@ def decode_n2n_header_strict(d: Decoder) -> tuple[SerialisedHeader, Any]:
     CBOR-in-CBOR``. Returns the envelope value and the era decoder's value;
     raises as :func:`decode_disk_block_strict` while the era has no decoder.
 
-    Haskell: ``dispatchDecoder`` (S2N:80-109, 125-130) over the per-era
+    Haskell: ``dispatchDecoder`` (SN:80-109) in the header instance's ``decodeNodeToNode``
+    (SN:125-130), over the per-era
     ``decodeNodeToNode`` of ``Header``: Shelley-based ``unwrapCBORinCBOR
-    decodeShelleyHeader`` (SS:206-212, B:347-357), Byron V2 ``nest <$>
-    decodeDisk ccfg`` = the ``GenDepPair`` then ``decodeDepPair``'s
+    decodeShelleyHeader`` (SS:206-212, B:347-357), Byron V2 ``decodeNodeToNode``,
+    ``nest <$> decodeDisk ccfg`` = the ``GenDepPair`` then ``decodeDepPair``'s
     ``fromSerialised`` (BS:98-106, SD:190-210).
     """
     _, value = decode_ns(d, _decode_header_payload_strict)

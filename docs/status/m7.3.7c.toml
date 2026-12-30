@@ -1,0 +1,17 @@
+module = "m7.3.7c"
+vnode = "VNODE-510"
+state = "merged"
+closes = []
+summary = "EVID-4 for three M7.3.7 genesis goldens: payloads.json and injection.json named the local ledger-oracle-deps:11.2.4 build (sha256:82d04f69...) and read_natural.json the local ledger-oracle-toolchain:11.2.4 build (sha256:e9fb4d2f...), which nothing pins. Re-frozen through their own producers (genesis_payload_oracle payloads and injection, genesis_oracle read-natural) with the pinned deps stage vibe-node/ledger-oracle-deps:11.2.4-m7010 (sha256:3989755b..., the README pin of the Mempool traces), whose package db holds GHC 9.6.7, base 4.18.3.0 and the cardano-ledger, cardano-base, aeson, iproute and json-stream versions each meta lists: every case of the three files came back byte for byte (1,712 payload cases, 39 injection cases, 3,028 read_natural strings), only image and image_id changed, so no Haskell answer moved and no vibe test changed. Each embedded meta now names the pinned image and says where the re-freeze ran (an arm64 Docker daemon outside the devnet hosts, because that pin is an arm64 build). The three conformance.toml entries are gone and the evidence gate passes without them."
+
+[[evidence]]
+label = "Re-frozen payload goldens and their record naming the pinned deps image (vectors/node/genesis/payloads.json, meta)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/node/genesis/payloads.json"
+
+[[evidence]]
+label = "Re-frozen injection goldens and their record naming the pinned deps image (vectors/node/genesis/injection.json, meta)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/node/genesis/injection.json"
+
+[[evidence]]
+label = "Re-frozen Read Natural goldens and their record naming the pinned deps image (vectors/node/genesis/read_natural.json, meta)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/node/genesis/read_natural.json"

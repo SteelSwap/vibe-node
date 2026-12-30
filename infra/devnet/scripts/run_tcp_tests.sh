@@ -26,4 +26,5 @@ C=(docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT")
 "${C[@]}" --profile tests run --rm devnet-tests -m tcp -p no:cacheprovider -ra \
     --timeout=120 \
     packages/vibe-cardano/tests/network/test_mux_transport.py \
+    packages/vibe-tools/tests/devnet/test_injector.py \
     "$@" | tee "${DEVNET_LOG_DIR:-.}/$PROJECT.tcp-pytest.txt"
