@@ -1,7 +1,8 @@
 """``SimHasFS``: an in-memory :class:`~vibe.cardano.storage.fs.api.HasFS`.
 
-A port in spirit of fs-sim's ``simHasFS``/``simErrorHasFS`` (fs-sim 0.4.1.0,
-the version pinned with fs-api 0.4.0.0): files and directories live in
+A port in spirit of fs-sim's ``simHasFS``/``simErrorHasFS`` (fs-sim 0.5.0.1,
+the version cardano-node 11.2.4 builds with fs-api 0.4.0.0,
+``infra/ledger-oracle/cabal.project.freeze``): files and directories live in
 memory, every operation raises :class:`~vibe.cardano.storage.fs.api.FsError`
 the way the mock file system does, and an optional ``errors`` hook injects a
 failure before any operation, for crash and corruption tests of the storage
@@ -24,7 +25,7 @@ entry survives the cut and only unsynchronised bytes are lost, as with LazyFS,
 which keeps metadata and drops un-fsynced data pages; with
 ``keep_entries=False`` unsynchronised entries are lost too. Real file systems
 may do either, or a mix; tests should check both. There is no fs-sim
-counterpart (fs-sim 0.4.1.0 models no crash).
+counterpart (fs-sim 0.5.0.1 models no crash).
 
 A test that uses this fake never counts as verified against Haskell.
 """
