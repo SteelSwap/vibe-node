@@ -605,8 +605,9 @@ reversed successor order) each fail tests.
 
 **The Haskell differential is pending M7.0.16 (VNODE-801).** `chainsel_diff` has the LoE
 operations (`set_loe`, `add`, `restart`, `trigger_reprocess`), `build_loe_scenarios` (the 380
-frozen scenarios × four LoE values: `Empty AnchorGenesis`, the empty fragment at the scenario's
-fork point, the first leaf's prefix one block past the fork point, and the common prefix), a
+frozen scenarios × four LoE values: `Empty AnchorGenesis`, which `sanitizeLoEFrag` turns into
+the immutable tip, the first half of the common prefix, the first leaf's prefix one block past
+the fork point, and the common prefix), a
 codec, `run_vibe_loe` and `blockdiff.ChainSelLoESink` (the node's `openChainDB` with `cdbsLoE`
 set through `customiseArgs`). `tests/conformance/differential/chainsel/test_chainsel_loe_differential.py`
 compares tip, invalid set and `ChainSelectionLoEDebug` events after every operation once the

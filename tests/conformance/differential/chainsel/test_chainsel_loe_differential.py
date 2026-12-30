@@ -124,14 +124,14 @@ def test_loe_values_of_a_pair(base: list[Scenario], chains: dict[str, list[str]]
     a, p1 = chains["all"], chains["p1"]
     fp = next(i for i, (x, y) in enumerate(zip(a, p1, strict=False)) if x != y)
     assert got["genesis"] == LoESpec(True)
-    assert got["fork_point"] == LoESpec(True, a[fp - 1])
+    assert got["behind"] == LoESpec(True, None, tuple(a[: fp // 2]))
     assert got["common"] == LoESpec(True, None, tuple(a[:fp]))
     assert got["prefix"] == LoESpec(True, None, tuple(a[: fp + 1]))
     # A linear scenario's only leaf is its tip: common is the whole chain.
     lin = next(s for s in base if s.sid == "linear/p2")
     lg = {s.loe_kind: s.ops[0].loe for s in build_loe_scenarios([lin], chains)}
     assert lg["common"] == LoESpec(True, None, tuple(chains["p2"]))
-    assert lg["fork_point"] == LoESpec(True, chains["p2"][-1])
+    assert lg["behind"] == LoESpec(True, None, tuple(chains["p2"][: len(chains["p2"]) // 2]))
 
 
 def test_loe_codec_round_trips(
@@ -206,6 +206,9 @@ def test_vibe_loe_sink_on_a_linear_fork(
       ``Empty AnchorGenesis`` is the immutable tip, genesis here
       (:795-806); the restart's initial selection is capped at ``k`` too
       (:199-210);
+    * under ``behind`` (the fork's first half) the selection stops ``k``
+      blocks past the LoE tip, and after the restart's copy the initial
+      selection stops there again (:199-210 from the new ImmutableDB tip);
     * under ``common`` (the whole fork) nothing is held back;
     * after ``set_loe`` disabled and ``trigger_reprocess`` the tip is the fork's tip,
       the one db-synthesizer's ChainDB recorded (``chains.json``), since the
@@ -232,6 +235,11 @@ def test_vibe_loe_sink_on_a_linear_fork(
             for _op, _b, dbg in got[:-3]:
                 for d in dbg:
                     assert d.loe.enabled and not d.loe.blocks and d.loe.anchor == d.cur[0]
+        if sc.loe_kind == "behind":
+            # The LoE tip is block ``h - 1`` (h = half the fork): k past it,
+            # and the restart copies up to it, then caps k past it again.
+            h = len(chains[name]) // 2
+            assert max(adds) == h - 1 + K and restart_no == h - 1 + K, sc.sid
         if sc.loe_kind == "common":
             assert adds == list(range(len(adds))), sc.sid
         # The LoE is disabled before the last reprocess: its debug events say so.

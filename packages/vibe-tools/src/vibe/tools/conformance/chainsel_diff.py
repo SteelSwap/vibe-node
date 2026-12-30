@@ -649,14 +649,19 @@ class LoESpec:
 LOE_SPEC_DISABLED = LoESpec(False)
 """``LoEDisabled``."""
 
-LOE_KINDS = ("genesis", "fork_point", "prefix", "common")
+LOE_KINDS = ("genesis", "behind", "prefix", "common")
 """The LoE values an :class:`LoEScenario` sets before its blocks (:func:`build_loe_scenarios`):
 
 * ``genesis``: ``LoEEnabled (Empty AnchorGenesis)``, the LoE in PreSyncing and
-  before the kernel sets the real action (Node/Genesis.hs:225-247, :271-272);
-* ``fork_point``: the empty fragment at the scenario's fork point (the last
-  block every leaf of the scenario shares): the LoE tip held at a block that
-  becomes the immutable tip;
+  before the kernel sets the real action (Node/Genesis.hs:225-247, :271-272).
+  ``sanitizeLoEFrag`` turns it into the empty fragment at the immutable tip
+  (ChainSel.hs:795-806), so it also stands for "the LoE at the immutable
+  tip": any LoE fragment that does not contain the immutable tip, such as an
+  empty one anchored at a later block, is sanitised to the same value;
+* ``behind``: the first half of ``common`` (from genesis): an LoE tip
+  before the fork point, so every leaf is trimmed to the same ``k`` blocks
+  past it (the duplicates ``trimToLoE`` can make, Model.hs:597-604, :622-623), and the
+  restart's copy moves the ImmutableDB tip past genesis;
 * ``prefix``: the first leaf's chain from genesis to one block past the fork
   point ("fork prefix i");
 * ``common``: the chain from genesis to the fork point, what the GDD's
@@ -725,11 +730,10 @@ def _loe_specs(sc: Scenario, paths: Mapping[str, tuple[str, ...]]) -> dict[str, 
     common = paths[leaves[0]]
     for h in leaves[1:]:
         common = common[: _common(common, paths[h])]
-    fp = common[-1] if common else None
     first = paths[leaves[0]]
     return {
         "genesis": LoESpec(True),
-        "fork_point": LoESpec(True, fp),
+        "behind": LoESpec(True, None, common[: len(common) // 2]),
         "prefix": LoESpec(True, None, first[: min(len(common) + 1, len(first))]),
         "common": LoESpec(True, None, common),
     }
