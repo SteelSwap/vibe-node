@@ -250,10 +250,11 @@ def test_seg_wit_tx_splits_a_shelley_shaped_transaction() -> None:
 
 
 def test_forge_extract_tx_accepts_the_transactions() -> None:
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
     from vibe.cardano.forge.block import _extract_tx
 
     for tx in (*_block_txs(), _crafted_conway_tx()):
-        assert _extract_tx(tx) == AlonzoSegWitTx.from_tx_bytes(tx)
+        assert _extract_tx(tx, CardanoEra.CONWAY) == AlonzoSegWitTx.from_tx_bytes(tx)
 
 
 def test_crafted_conway_tx_parts_and_body_round_trip() -> None:

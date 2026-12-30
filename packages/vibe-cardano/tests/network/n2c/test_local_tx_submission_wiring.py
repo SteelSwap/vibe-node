@@ -31,10 +31,17 @@ Expectations, all Haskell-produced or transcribed from Haskell:
   so an indefinite-length array is a decoder failure (cborg's
   ``decodeListLen`` takes definite lengths only).
 
-The vibe-only rule (``docs/specs/gaps/mempool.md``, VNODE-551): while the node's
-mempool fails closed (until M7.8.9) a transaction it refused gets no reply at
-all; the run ends with :class:`~vibe.cardano.mempool.node_ledger.MempoolFailClosedNoReply`
-and the mux closes the connection. No non-Haskell reject bytes are ever sent.
+The vibe-only rule (``docs/specs/gaps/mempool.md``, VNODE-551): a transaction the
+ledger cannot judge yet (``MempoolFailClosed``, per transaction since M7.8.9) gets
+no reply at all; the run ends with
+:class:`~vibe.cardano.mempool.node_ledger.MempoolFailClosedNoReply` and the mux
+closes the connection. No non-Haskell reject bytes are ever sent.
+
+The mempools here run over the shared stand-in ledger
+(``vibe.cardano.testing.fakes.mempool_ledger``), so the server's framing is
+checked on its own. The node's mempool over the ChainDB and the real Conway
+rules, answering the frozen frames as the 11.2.4 node did, is
+``test_local_tx_submission_live.py``.
 """
 
 from __future__ import annotations
@@ -72,6 +79,13 @@ from vibe.cardano.network.node_to_client.local_tx_submission.codec import (
 )
 from vibe.cardano.node import inbound_server
 from vibe.cardano.serialization.gentx import encode_gentx, gentx_id
+from vibe.cardano.testing.fakes.mempool_ledger import (
+    STAND_IN_REFUSAL,
+    FixedTipLedger,
+    StandInCardanoMempoolInstances,
+    StandInMempoolConfig,
+    open_stand_in_mempool,
+)
 from vibe.core.protocols.codec import CodecError
 from vibe.core.protocols.limits import DecoderFailure
 from vibe.core.protocols.runner import ChannelReader
@@ -167,11 +181,11 @@ async def _reply(client: _End, timeout: float = 10.0) -> bytes:
 
 
 # ---------------------------------------------------------------------------
-# Test-only mempool instances (the M7.8.9 ledger stands in)
+# Test-only mempool instances (stand-ins for the Conway ledger)
 # ---------------------------------------------------------------------------
 
 
-class _AcceptingCardanoMempool(nl.FailClosedCardanoMempool):
+class _AcceptingCardanoMempool(StandInCardanoMempoolInstances):
     """Test-only: every tx is valid, measured by its wire size."""
 
     def apply_tx(self, cfg: Any, wti: Any, slot: int, tx: Any, st: Any) -> tuple[Any, Any]:
@@ -194,7 +208,7 @@ WRONG_ERA_SHELLEY = HardForkApplyTxErrWrongEra(
 )
 
 
-class _WrongEraCardanoMempool(nl.FailClosedCardanoMempool):
+class _WrongEraCardanoMempool(StandInCardanoMempoolInstances):
     """Test-only: ``txMeasure`` rejects with ``exampleApplyTxErrWrongEraShelley`` (Examples.hs:447-454)."""
 
     def tx_measure_phase1(self, cfg: Any, st: Any, tx: Any) -> Any:
@@ -215,8 +229,8 @@ def _open(
     return open_mempool(
         instances,
         reg,
-        nl.InterimNodeLedger().interface,
-        nl.NodeMempoolConfig(unit),
+        FixedTipLedger().interface,
+        StandInMempoolConfig(unit),
         NoMempoolCapacityBytesOverride() if override is None else override,
         None,
         lambda _ev: None,
@@ -297,15 +311,15 @@ async def test_a_rejected_tx_gets_the_golden_apply_tx_err() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 3. Fail closed: no reply
+# 3. A tx the ledger cannot judge: no reply
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("label", ["control_valid", "control_flip", "control_valid_again"])
-async def test_fail_closed_mempool_sends_no_reply(label: str) -> None:
-    """The fail-closed mempool's refusal is never put on the wire: the run raises, nothing is written."""
+async def test_per_tx_refusal_sends_no_reply(label: str) -> None:
+    """A ``MempoolFailClosed`` refusal is never put on the wire: the run raises, nothing is written."""
     with with_registry() as reg:
-        mp, _ = nl.open_node_mempool(reg)
+        mp, _ = open_stand_in_mempool(reg)
         reply, task = await _run_one(mp, _sent(label), _injected_codec())
         assert reply is None
         with pytest.raises(nl.MempoolFailClosedNoReply):
@@ -316,15 +330,15 @@ async def test_fail_closed_mempool_sends_no_reply(label: str) -> None:
 def test_the_node_reject_encoder_refuses_only_the_fail_closed_error() -> None:
     """``_encode``: ``MempoolFailClosed`` raises; a ``HardForkApplyTxErr`` is ``encodeNodeToClient`` of it."""
     enc = nl.encode_node_apply_tx_err(V19)
-    with pytest.raises(nl.MempoolFailClosedNoReply, match="M7.8.9"):
-        enc(nl.FAIL_CLOSED)
+    with pytest.raises(nl.MempoolFailClosedNoReply, match="stand-in test ledger"):
+        enc(STAND_IN_REFUSAL)
     assert enc(WRONG_ERA_SHELLEY) == _golden("ApplyTxErr_WrongEraShelley")
     # The node's codec writes MsgRejectTx [2, ApplyTxErr] with it, at its default version and at V19.
     for codec in (nl.node_codec_local_tx_submission(), nl.node_codec_local_tx_submission(V19)):
         frame = codec.encode(lts.MsgRejectTx(WRONG_ERA_SHELLEY))
         assert frame == b"\x82\x02" + _golden("ApplyTxErr_WrongEraShelley")
         with pytest.raises(nl.MempoolFailClosedNoReply):
-            codec.encode(lts.MsgRejectTx(nl.FAIL_CLOSED))
+            codec.encode(lts.MsgRejectTx(STAND_IN_REFUSAL))
 
 
 # ---------------------------------------------------------------------------
@@ -333,15 +347,16 @@ def test_the_node_reject_encoder_refuses_only_the_fail_closed_error() -> None:
 
 
 @pytest.mark.parametrize("label", sorted(BY_LABEL))
-async def test_the_node_codec_writes_nothing_for_any_frozen_frame_today(label: str) -> None:
-    """The node's own codec (``node_codec_local_tx_submission``) over the fail-closed mempool: no reply, the run raised.
+async def test_the_node_codec_writes_nothing_over_a_refusing_ledger(label: str) -> None:
+    """The node's own codec (``node_codec_local_tx_submission``) over a refusing stand-in: no reply, the run raised.
 
-    Before m7.1.13 the ``GenTx`` stub raises; after it the nine short
-    signatures are a ``DecoderFailure`` and the three decodable frames meet the
-    fail-closed mempool. Either way the connection closes with no reply.
+    The nine short signatures are a ``DecoderFailure`` and the three decodable
+    frames meet the per-transaction refusal. Either way the connection closes with
+    no reply. (Over the node's real mempool the three decodable frames get Haskell's
+    answers: ``test_local_tx_submission_live.py``.)
     """
     with with_registry() as reg:
-        mp, _ = nl.open_node_mempool(reg)
+        mp, _ = open_stand_in_mempool(reg)
         reply, task = await _run_one(mp, _sent(label), None)
         assert reply is None
         with pytest.raises(Exception):  # noqa: B017, PT011 - the class depends on m7.1.13

@@ -1,0 +1,90 @@
+{
+ "argv": [
+  "infra/devnet/scripts/battery_steps/tx_load.sh"
+ ],
+ "commit": "f0c64c3ea3afa2ca77842d66a53694b7d223cafa",
+ "ended_utc": "2026-12-29T18:20:27.457Z",
+ "env": {
+  "active_slots_coeff": 0.05,
+  "epoch_length": 500,
+  "expected_header_protocol_version": [
+   11,
+   6
+  ],
+  "genesis_protocol_version": {
+   "major": 10,
+   "minor": 0
+  },
+  "profile": "conway",
+  "security_param": 5,
+  "slot_length": 0.1,
+  "system_start": "2026-12-29T17:49:24Z",
+  "testnet_magic": 42
+ },
+ "exit": 0,
+ "group": "",
+ "images": {
+  "haskell-node-1": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "haskell-node-2": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
+ },
+ "index": 2,
+ "kind": "state-changing",
+ "marks": {},
+ "name": "tx-load",
+ "needles": {
+  "haskell-node-1": {
+   "Exception": 0
+  },
+  "haskell-node-2": {
+   "Exception": 0
+  }
+ },
+ "reason": "tx load to haskell-node-1,haskell-node-2: submitted 7200, accepted 7200, rejected 0, orphaned 0, errors 0, starved 0, confirmed 7198",
+ "started_utc": "2026-12-29T17:50:25.744Z",
+ "summary": {
+  "detail": {
+   "problems": [],
+   "runner_exit": 0,
+   "summary": {
+    "accepted": 7200,
+    "amount": 2000000,
+    "confirmed": 7198,
+    "duration_s": 1800.0,
+    "elapsed_s": 1799.8,
+    "errors": 0,
+    "fee": 500000,
+    "orphaned": 0,
+    "per_node": {
+     "haskell-node-1": {
+      "accepted": 3600,
+      "confirmed": 3599,
+      "errors": 0,
+      "orphaned": 0,
+      "rejected": 0,
+      "resyncs": 1,
+      "starved": 0,
+      "submitted": 3600
+     },
+     "haskell-node-2": {
+      "accepted": 3600,
+      "confirmed": 3599,
+      "errors": 0,
+      "orphaned": 0,
+      "rejected": 0,
+      "resyncs": 1,
+      "starved": 0,
+      "submitted": 3600
+     }
+    },
+    "rate": 4.0,
+    "rejected": 0,
+    "starved": 0,
+    "submitted": 7200
+   }
+  },
+  "reason": "tx load to haskell-node-1,haskell-node-2: submitted 7200, accepted 7200, rejected 0, orphaned 0, errors 0, starved 0, confirmed 7198",
+  "verdict": "pass"
+ },
+ "verdict": "pass",
+ "voided_by": null
+}

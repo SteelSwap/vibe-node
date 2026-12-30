@@ -30,7 +30,7 @@ The mempool also records each transaction's **wire size**, the number of bytes a
 
 ## How It Connects
 
-- Transactions enter the mempool from [**miniprotocols**](miniprotocols.md) — tx-submission (from peers) and local tx-submission (from wallets). Both feed vibe-node's mempool today, but until the ledger rules are wired into it (M7.8.9) the mempool rejects every transaction: peers' transactions are pulled, acknowledged and rejected, and a wallet's submission gets no reply.
+- Transactions enter the mempool from [**miniprotocols**](miniprotocols.md) — tx-submission (from peers) and local tx-submission (from wallets). Both feed vibe-node's mempool, which checks every transaction against the ledger at the current chain tip (since M7.8.9; before that it rejected everything). A transaction the ported rules cannot judge yet (for example, any transaction while the node is still syncing eras before Conway) is refused without a verdict, and a wallet that sent it gets no reply rather than an answer vibe-node cannot vouch for. vibe-node does not yet pass transactions on to its peers.
 - Each incoming transaction is validated by the [**ledger rules**](ledger.md) before being accepted.
 - [**Block production**](block-production.md) selects transactions from the mempool when forging a new block.
 - The mempool is synchronized with [**consensus**](consensus.md) — it knows which chain tip is current and scrubs accordingly.

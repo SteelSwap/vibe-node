@@ -671,10 +671,11 @@ What the build changed:
   there, and otherwise requests more.
 - **No more `mempool.add_tx` of raw bytes.** The responder bundle runs the
   inbound with consensus's reader and writer over the node's mempool
-  (`getMempoolReader`/`getMempoolWriter`, M7.8.7c; LTX-MISS-2). The mempool
-  rejects every transaction until the Cardano ledger instance lands
-  (M7.8.9), so transactions received over N2N are pulled, acknowledged and
-  rejected; the inbound only traces rejections, so the connection carries on.
+  (`getMempoolReader`/`getMempoolWriter`, M7.8.7c; LTX-MISS-2). Until M7.8.9
+  the mempool rejected every transaction; since M7.8.9 it runs over the
+  ChainDB's ledger with the block's instances (`NodeToNode.hs:345, 373-374`),
+  so a pulled transaction gets the ledger's verdict. The inbound only traces
+  rejections, so the connection carries on.
 
 ```mermaid
 sequenceDiagram

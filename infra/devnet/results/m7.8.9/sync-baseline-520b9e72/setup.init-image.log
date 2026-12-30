@@ -1,0 +1,5 @@
+#10 [devnet-init] exporting to image
+#10 exporting layers done
+#10 writing image sha256:64bcaa5df6c001c70ca66fc7c73ac6a28d91bd422982637449288c8632c3f759 done
+#10 naming to docker.io/library/vibe-devnet-init:11.2.4 done
+#10 DONE 0.0s

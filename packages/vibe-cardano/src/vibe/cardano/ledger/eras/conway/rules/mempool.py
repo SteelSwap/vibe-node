@@ -18,7 +18,7 @@ vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Rules/Mempool.h
   Haskell's ``show`` of the credentials (``NE.toList`` of the ``Set``: ascending);
 * ``trans @LEDGER``.
 
-Nothing on the live path calls this module before checkpoint C2 (M7.8.9).
+The node's mempool runs it on every transaction since the mempool cutover (M7.8.9).
 """
 
 from __future__ import annotations

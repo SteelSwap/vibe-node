@@ -22,8 +22,8 @@ UTXOW with it, on the real ``UtxoEnv`` and ``AlonzoStAnnTx`` (M7.4.21).
 
 The CBOR of ``MissingRedeemers`` for a certifying purpose writes the certificate with
 m7.1.9's ``governance._wire.encode_conway_tx_cert`` (``EncCBOR (ConwayTxCert era)``).
-Nothing on the live path calls this module before checkpoint C2; the live mempool fails
-closed until M7.8.9.
+Since the mempool cutover (M7.8.9) the node's mempool runs it on every transaction it
+is given.
 """
 
 from __future__ import annotations

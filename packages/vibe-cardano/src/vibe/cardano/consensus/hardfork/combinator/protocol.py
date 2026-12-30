@@ -285,6 +285,15 @@ def _complete_consensus_config(era: CardanoEra, partial_cfg: Any, ei: EpochInfo)
     Shelley/ShelleyHFC.hs:258-263). The TPraos eras (Shelley..Alonzo) are
     DEFER-LOW (plan module 3.18); Byron's PBFT is DEFER-LOW. Dijkstra is a
     Praos era in Haskell but is the upgrade track here: :class:`UnsupportedEra`.
+
+    Not Haskell's single ``completeConsensusConfig``: the TPraos instance
+    (ShelleyHFC.hs:265-270) is ported in
+    :func:`vibe.cardano.consensus.hardfork.combinator.basics.complete_consensus_config`
+    (M7.8.8b), which ``distrib_top_level_config`` uses (forging, queries). This copy
+    keeps raising for TPraos on purpose: it guards ``tick``, ``check``,
+    ``update`` and ``reupdate``, whose TPraos ``tickChainDepState``,
+    ``checkIsLeader`` dispatch and ``updateChainDepState`` are not wired.
+    M7.3.18 replaces it with the ``basics`` port when it wires all four.
     """
     if era in _PRAOS_ERAS:
         return PraosConfig(partial_cfg, ei)
@@ -314,7 +323,10 @@ def check(
     is that one value here. The result is the era's ``IsLeader``
     (``PraosIsLeader``), without the ``OneEraIsLeader`` injection: the era is
     the ticked state's (the postcondition of ``check``). A TPraos or Byron era
-    raises (plan module 3.18; DEFER-LOW).
+    raises (plan module 3.18; DEFER-LOW). Haskell runs the era's own
+    ``checkIsLeader``: for Shelley..Alonzo the TPraos one (TPraos.hs:318-370),
+    ported as :func:`vibe.cardano.consensus.protocol.tpraos.tpraos_check_is_leader`
+    (M7.8.8b) but not dispatched here yet; M7.3.18 routes a TPraos era to it.
 
     Haskell: ``check`` (Protocol.hs:258-306).
     """

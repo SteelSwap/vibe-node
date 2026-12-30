@@ -139,6 +139,81 @@ def test_the_configured_query_batch_size_reaches_the_node_config(
     assert config.query_batch_size == RequestedQueryBatchSize(7)
 
 
+def test_the_configured_mempool_settings_reach_the_node_mempool(
+    started: list[NodeConfig],
+    tmp_path: Path,
+    topology: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The configured mempool capacity override and timeouts reach ``open_node_mempool`` (M7.8.9).
+
+    cardano-node's ``handleSimpleNode`` passes ``srnMaybeMempoolCapacityOverride =
+    ncMaybeMempoolCapacityOverride`` (Cardano/Node/Run.hs:525) and
+    ``rnMempoolTimeoutConfig = Just MempoolTimeoutConfig {..}`` (Run.hs:411-414); the
+    consensus ``initNodeKernel`` opens the mempool with them and
+    ``chainDBLedgerInterface chainDB`` (NodeKernel.hs:499-506). Then the node's
+    ``_start_node_threads`` gives them, the ChainDB's ledger interface and the HFC
+    ``LedgerConfig`` to ``open_node_mempool``.
+    """
+    import threading
+    from types import SimpleNamespace
+
+    import vibe.cardano.mempool.node_ledger as nl
+    import vibe.cardano.node.run as run_module
+    from vibe.cardano.consensus.ledger.supports_mempool import ByteSize32
+    from vibe.cardano.mempool.api import MempoolCapacityBytesOverride, MempoolTimeoutConfig
+    from vibe.cardano.mempool.internal_state import LedgerInterface
+    from vibe.core.resource_registry import with_registry
+
+    env = tmp_path / "env"
+    shutil.copytree(DEVNET_ENV, env)
+    cfg = json.loads((env / "configuration.yaml").read_text())
+    cfg["Configuration"]["Mempool"] = {  # cardano-config's Mempool section
+        "CapacityBytesOverride": 123456,
+        "MempoolTimeoutSoft": 2,
+        "MempoolTimeoutHard": 3.5,
+        "MempoolTimeoutCapacity": 7,
+    }
+    (env / "configuration.yaml").write_text(json.dumps(cfg))
+    args = ["run", "--config", str(env / "configuration.yaml"), "--topology", topology]
+    assert entry.main([*args, "--database-path", str(tmp_path / "db")]) == 0
+    (config,) = started
+    want_override = MempoolCapacityBytesOverride(ByteSize32(123456))
+    want_timeouts = MempoolTimeoutConfig(2.0, 3.5, 7.0)
+    assert config.mempool_capacity_override == want_override
+    assert config.mempool_timeout_config == want_timeouts
+
+    seen: dict[str, object] = {}
+
+    def fake_open(registry: object, ledger: object, lcfg: object, **kw: object) -> object:
+        seen.update(registry=registry, ledger=ledger, cfg=lcfg, **kw)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(nl, "open_node_mempool", fake_open)
+    # The node's BlockchainTime (M7.3.17b) runs in a linked thread this fake
+    # registry never starts: stand it in with a clock whose slot is known.
+    monkeypatch.setattr(
+        run_module,
+        "_start_blockchain_time",
+        lambda _config, _chain_db, _threads: SimpleNamespace(get_current_slot=lambda *_: 0),
+    )
+    forked: list[str] = []
+    with with_registry() as reg:
+        threads = SimpleNamespace(
+            registry=reg,
+            shutdown=threading.Event(),
+            fork_linked_thread=lambda label, _body: forked.append(label),
+            fork_linked_task=None,
+        )
+        run_module._start_node_threads(config, object(), threads)  # type: ignore[arg-type]
+    assert seen["registry"] is reg
+    assert isinstance(seen["ledger"], LedgerInterface)
+    assert seen["cfg"] is config.protocol_info.pinfo_config.ledger
+    assert seen["capacity_override"] == want_override
+    assert seen["timeout_config"] == want_timeouts
+    assert "vibe-serve" in forked
+
+
 def test_genesis_mode_exits_1(started: list[NodeConfig], capsys: pytest.CaptureFixture) -> None:
     assert entry.main(["run", "--config", str(MAINNET)]) == 1
     assert "GenesisMode" in capsys.readouterr().err

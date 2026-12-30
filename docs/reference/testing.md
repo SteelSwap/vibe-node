@@ -904,7 +904,7 @@ the entry must be updated with the new reason. The vocabulary is closed
 | `CodecError` | A vibe protocol codec rejected Haskell's bytes (`vibe.core.protocols.codec`) |
 | `NameError` | A bug in vibe code, named by the note |
 | `UnsupportedEra` | A strict vibe codec met the Dijkstra era (index 7), which the 11.2.4 repair target stops on (`vibe.cardano.consensus.hardfork.cardano.eras`; upgrade track) |
-| `MempoolFailClosedNoReply` | The node's LocalTxSubmission run ended with no reply because the mempool refused the tx per transaction (`MempoolFailClosed`: a Plutus script before m7.4.9b, a pre-Conway, Byron or Dijkstra ledger; and every tx in the node until the C2 swap) (`vibe.cardano.mempool.node_ledger`) |
+| `MempoolFailClosedNoReply` | The node's LocalTxSubmission run ended with no reply because the mempool refused the tx per transaction (`MempoolFailClosed`: an unported rule, a pre-Conway, Byron or Dijkstra ledger, or any tx while the LedgerDB tip is before Conway; every tx in the node until M7.8.9) (`vibe.cardano.mempool.node_ledger`) |
 | `Failed` | `pytest.fail(...)`; needs `match` because the class alone says nothing |
 
 To find what a registered test raises, run it with `--runxfail`, which ignores
