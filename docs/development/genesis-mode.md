@@ -253,6 +253,9 @@ Two consequences for vibe:
   drawn once per `blockWhileCaughtUp` call and reused across re-arms (GSM:333-340). The order is
   remove the marker, then `writeGsmState PreSyncing` (GSM:271-279). CaughtUp **always exits to
   PreSyncing**.
+- **vibe.** The library port is M7.3.19b:
+  [the Genesis State Machine library](subsystems/consensus.md#the-genesis-state-machine-library-m7319b).
+  Its tests run under the M7.2.14 simulated clock.
 
 ### 2.4 The Genesis components (GenesisMode)
 
