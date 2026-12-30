@@ -2636,9 +2636,23 @@ Both are pending M7.7.13. The lead must stay inside the hard-fork time
 horizon. 11.2.4's `CardanoEras` ends with Dijkstra, so Conway's horizon is
 its safe zone: 3k/f slots, rounded up to an epoch boundary
 (Shelley/Ledger/Ledger.hs:173), about 30-80 s on this profile. Beyond the
-horizon `checkTime` cannot translate the slot (`PastHorizon`), and it waits
-without judging (ChainSync/Client.hs:1765-1771). A header 120 s ahead is
-therefore never refused, and Haskell-forged blocks have no slot gap that long.
+horizon `checkTime` cannot translate the slot (`PastHorizon`): it waits in
+`readLedgerState` without judging (ChainSync/Client.hs:1765-1771), until the
+victim's selection advances far enough, and then judges with the header's
+original arrival time. The horizon counts from the victim's ledger tip, not
+the clock. With the injector as the only peer the selection never advances,
+so a header 120 s ahead is waited on, never refused; and Haskell-forged
+blocks have no slot gap that long.
+
+Each victim's target is picked when its own run starts, so the two victims'
+targets are different blocks of the same chain. Their tips therefore compare
+by role (`outcome.tip_role`: `target`, `parent` or `other`), not by hash. The
+injector records when each header went out (`observed.live.lead_s`): a victim
+still catching up asks for the target only after its release, and gets it
+later than the case meant. A run whose target went out more than 0.3 s short
+of its lead, or not at all, is void (a far-future header arriving on time
+would be adopted). The far case wants 8 s after the parent's onset, so the
+parent goes out 3 s before the target and its adoption need not race the drop.
 
 ### Running it
 

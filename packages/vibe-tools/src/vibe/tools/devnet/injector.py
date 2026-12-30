@@ -122,8 +122,12 @@ so block-fetch cannot ask for it earlier (``expect.wait``; the injector
 records the fetch time). The lead stays inside the hard-fork time horizon:
 11.2.4's ``CardanoEras`` ends with Dijkstra, so Conway's safe zone, 3k/f
 slots rounded up to an epoch boundary (Shelley/Ledger/Ledger.hs:173), bounds
-what ``judgeHeaderArrival`` can translate; beyond it ``checkTime`` waits
-(``PastHorizon``, Client.hs:1765-1771) and nothing is judged.
+what ``judgeHeaderArrival`` can translate, counted from the victim's ledger
+tip; beyond it ``checkTime`` waits (``PastHorizon``, Client.hs:1765-1771)
+until the selection advances, which it never does with the injector as the
+only peer. Each victim picks its own target, so the two victims' tips compare
+by role (:func:`tip_role`), not by hash; a run whose target went out short of
+its lead (a victim still catching up asks late) is void (:func:`short_lead`).
 
 Standard library only (Python 3.10 or later): it runs in the toolbox image
 (``vibe-devnet-init``: the pinned Haskell image plus python3), in the
@@ -301,6 +305,11 @@ _RESPONDER = 0x8000
 #: How long before its slot's onset a live target may be fetched and still count
 #: as on time (the victim and the injector share the host's clock).
 EARLY_TOLERANCE_S = 0.05
+#: How much of a live target's lead (``lead_s``) the replay may miss before the
+#: run is void: a victim still catching up asks for the target only after its
+#: release, so the header reaches it later than the case meant (a far-future
+#: header arriving on time would be adopted, a near one could not be early).
+LEAD_TOLERANCE_S = 0.3
 #: What a case may expect of the victim: adopt the served chain, reject it, or
 #: (a measurement, Haskell's answer not yet frozen) whatever Haskell does.
 VERDICTS = ("accept", "reject", "observe")
@@ -688,7 +697,7 @@ LIVE_CASES: tuple[dict[str, Any], ...] = (
         "findings": ["VNODE-805", "VNODE-574"],
         "what": "a forged block's header 5 s before its slot's onset (past the 2 s clock "
         "skew, inside the time horizon): the victim drops the connection",
-        "live": {"lead_s": 5.0, "min_gap_s": 6.0, "warmup_s": 30.0},
+        "live": {"lead_s": 5.0, "min_gap_s": 8.0, "warmup_s": 30.0},
         "expect": {
             "verdict": "reject",
             "stage": "header",
@@ -822,6 +831,8 @@ class Injector:
         self.trigger = _trigger(case)
         #: When each block was first fetched (epoch seconds): a live case's wait.
         self.fetched_at: dict[bytes, float] = {}
+        #: When each header first went out (epoch seconds): a live case's lead.
+        self.sent_at: dict[bytes, float] = {}
         #: A resolved live case's release times, by (phase, position).
         self.release = {(p, pos): t for p, pos, t in case.release}
         self._conn_ids = 0
@@ -924,6 +935,7 @@ class Injector:
         """The header at ``pos`` of ``phase`` went out: arm what waits on it."""
         h = self.case.blocks[self.chain(phase)[pos]].hash
         self.sent_headers.add(h)
+        self.sent_at.setdefault(h, time.time())
         g = self.gates.get((phase, pos + 1))
         if g is not None and not g.armed:
             g.armed = True
@@ -1420,6 +1432,23 @@ def decide(
     return "pass", f"rejected with {hits[0]}; tip stays at {str(want)[:16]}"
 
 
+def short_lead(case: Case, lead: float | None) -> str | None:
+    """Why a live run did not test its case: the target went out with less
+    than its lead, or not at all (``None`` for a run that did).
+    """
+    if case.target is None or case.live is None:
+        return None
+    want = case.live[2]
+    if lead is None:
+        return "the live target's header never went out (the victim lagged or stopped)"
+    if lead < want - LEAD_TOLERANCE_S:
+        return (
+            f"the live target's header went out {lead:.2f} s before its slot's onset, "
+            f"not {want:g} s (the victim asked for it late)"
+        )
+    return None
+
+
 def _last_line(text: str) -> str:
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     return lines[-1][:400] if lines else ""
@@ -1433,6 +1462,21 @@ def tip_name(case: Case, tip_hash: str | None) -> str | None:
         if b.hash.hex() == tip_hash:
             return f"pool[{i}] #{b.block_no}"
     return f"unknown {tip_hash[:16]}"
+
+
+def tip_role(case: Case, tip_hash: str | None) -> str | None:
+    """A live case's tip by its place in the replay: ``target``, ``parent``
+    (the block before it) or ``other``. Each victim's target is picked when
+    its run starts, so two victims' targets are different blocks of the same
+    chain, and their tips compare by role, not by hash.
+    """
+    if tip_hash is None or case.target is None:
+        return None
+    if tip_hash == case.blocks[case.target].hash.hex():
+        return "target"
+    if tip_hash == case.blocks[case.target - 1].hash.hex():
+        return "parent"
+    return "other"
 
 
 def outcome(
@@ -1473,6 +1517,7 @@ def outcome(
         "exited": not alive,
         "disconnected": drops > 0,
         "dropped_early": early_drops > 0,
+        **({} if case.target is None else {"tip_role": tip_role(case, tip_hash)}),
         "early_fetch": None if early is None else early > EARLY_TOLERANCE_S,
     }
 
@@ -1647,6 +1692,7 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
         0  # read before the victim is stopped: stopping it closes the connection too
     )
     early: float | None = None
+    lead: float | None = None
     try:
         while time.monotonic() - t0 < rc.timeout_s:
             await asyncio.sleep(rc.poll_s)
@@ -1678,6 +1724,8 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
         if case.target is not None:
             got = inj.fetched_at.get(case.blocks[case.target].hash)
             early = None if got is None else case.onset(case.target) - got
+            out = inj.sent_at.get(case.blocks[case.target].hash)
+            lead = None if out is None else case.onset(case.target) - out
         tip = await probe() or tip
         text = log_path.read_text(errors="replace")
         seen = scan_log(text, all_needles)
@@ -1738,6 +1786,9 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
                 "target": case.target,
                 "slot": case.blocks[case.target].slot,
                 "onset": case.onset(case.target),
+                "hash": case.blocks[case.target].hash.hex(),
+                "parent": case.blocks[case.target - 1].hash.hex(),
+                "lead_s": lead,
                 "fetched_before_onset_s": early,
             },
         },
@@ -1757,6 +1808,11 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
         "start": start,
         "end": _utc(),
     }
+    short = short_lead(case, lead)
+    if short:
+        result["verdict"] = result["outcome"]["verdict"] = "void"
+        result["reason"] = result["outcome"]["reason"] = short
+        verdict, reason = "void", short
     events.add("verdict", verdict=verdict, reason=reason, outcome=result["outcome"]["verdict"])
     events.close()
     (d / "result.json").write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
@@ -1834,9 +1890,11 @@ def compare(
     # before its slot's onset: Haskell's client holds a near-future header.
     wait = bool((h.get("expect") or {}).get("wait"))
     hurried = wait and ho.get("early_fetch") is False and bool(vo.get("early_fetch"))
+    # A live case's tips compare by role (each victim had its own target).
+    tk = "tip_role" if "tip_role" in ho and "tip_role" in vo else "tip"
     same = (
         vo.get("verdict") == ho.get("verdict")
-        and vo.get("tip") == ho.get("tip")
+        and vo.get(tk) == ho.get(tk)
         and (
             not disc
             or (

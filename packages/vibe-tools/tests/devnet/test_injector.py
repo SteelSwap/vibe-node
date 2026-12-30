@@ -1624,7 +1624,7 @@ def test_the_live_case_file_of_a_forged_chain(tmp_path: Path) -> None:
     assert doc["live"] == {"system_start": 1798482161.0, "slot_length": 0.1}
     cf = I.CaseFile.load(out)
     far, near = cf.cases["far_future_header"], cf.cases["near_future_header"]
-    assert far.live is not None and far.live[2:] == (5.0, 6.0, 30.0)
+    assert far.live is not None and far.live[2:] == (5.0, 8.0, 30.0)
     assert far.disconnect == "FarFutureHeaderException" and far.pending == "M7.7.13"
     assert near.verdict == "accept" and near.wait and near.pending == "M7.7.13"
     assert far.expect_tip is None and far.target is None  # resolved at the case's start
@@ -1722,6 +1722,9 @@ async def test_live_headers_go_out_no_sooner_than_their_release(tmp_path: Path) 
         assert time.time() >= rel.get(pos, 0.0) - 0.01
     p = case.target
     assert v.inj.fetched_at[case.blocks[p].hash] < case.onset(p)  # this victim does not wait
+    lead = case.onset(p) - v.inj.sent_at[case.blocks[p].hash]
+    assert lead == pytest.approx(case.live[2], abs=0.04)  # the target went out lead_s early
+    assert I.short_lead(case, lead) is None
     assert not v.inj.pending()
     await v.close()
 
@@ -1779,3 +1782,52 @@ def _waited(early: bool, tip: str = "t") -> dict[str, Any]:
 def test_a_wait_case_compares_the_fetch_time_too(v: Any, landed: set[str], status: str) -> None:
     got, reason = I.compare(_waited(False), v, True, False, "M7.7.13", landed)
     assert got == status and "haskell fetched the target on time" in reason
+
+
+def test_a_live_run_without_its_lead_is_void(tmp_path: Path) -> None:
+    """A victim that asks for the target after its release gets it with less
+    than ``lead_s``: the far case would be on time, the near one could not be
+    early, so the run did not test its case.
+    """
+    cf = _live_cf(tmp_path, _live_doc(0.0, 0.1))
+    far = I.resolve_live(cf.cases["far_future_header"], 30.0)
+    assert I.short_lead(far, 5.0) is None
+    assert I.short_lead(far, 4.75) is None  # within LEAD_TOLERANCE_S
+    assert "went out 1.50 s before its slot's onset, not 5 s" in I.short_lead(far, 1.5)
+    assert "never went out" in I.short_lead(far, None)
+    assert I.short_lead(cf.cases["far_future_header"], None) is None  # unresolved
+    assert I.short_lead(_cf().cases["control"], None) is None  # not live
+
+
+def test_live_tips_compare_by_their_role(tmp_path: Path) -> None:
+    """Each victim's target is picked when its run starts: the two tips are
+    different blocks, the same place in the replay.
+    """
+    cf = _live_cf(tmp_path, _live_doc(0.0, 0.1))
+    far = I.resolve_live(cf.cases["far_future_header"], 30.0)
+    p = far.target
+    parent, target = far.blocks[p - 1].hash.hex(), far.blocks[p].hash.hex()
+    assert I.tip_role(far, parent) == "parent" and I.tip_role(far, target) == "target"
+    assert I.tip_role(far, far.blocks[0].hash.hex()) == "other"
+    assert I.tip_role(far, None) is None
+    assert "tip_role" not in I.outcome(_cf().cases["control"], None, [], True, True)
+
+    def res(role: str, tip: str, dropped: bool) -> dict[str, Any]:
+        r = _disc("pass", dropped, tip)
+        r["outcome"]["tip_role"] = role
+        return r
+
+    h = res("parent", "aa", True)
+    assert (
+        I.compare(h, res("parent", "bb", True), True, False, "M7.7.13", {"M7.7.13"})[0] == "pass"
+    )
+    got = I.compare(h, res("target", "cc", False), True, False, "M7.7.13", {"M7.7.13"})
+    assert got[0] == "fail"
+    # Before M7.7.13 lands, vibe keeping the peer and the far target waits for it.
+    got = I.compare(h, res("target", "cc", False), True, False, "M7.7.13")
+    assert got[0] == "expected-pending"
+    w = _waited(False, "aa")
+    w["outcome"]["tip_role"] = "target"
+    v = _waited(False, "bb")
+    v["outcome"]["tip_role"] = "target"
+    assert I.compare(w, v, True, False, "M7.7.13", {"M7.7.13"})[0] == "pass"
