@@ -219,6 +219,7 @@ for svc in haskell-node-1 haskell-node-2; do
     [ -n "$hcid" ] || finish void "$svc has no container"
     ips="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{.GlobalIPv6Address}} {{end}}' "$hcid")" \
         || finish void "cannot inspect $svc"
+    # Docker 29 prints an unset address as "invalid IP" (28: empty); parse_peer skips it.
     ips="$(echo $ips)" # one line, single spaces
     [ -n "$ips" ] || finish void "$svc has no network address"
     peer_args+=(--peer "$svc=$ips")
