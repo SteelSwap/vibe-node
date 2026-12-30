@@ -161,6 +161,10 @@ def _real_register_delay(seconds: Seconds) -> TVar:
     return var
 
 
+_MAX_SLEEP_CHUNK = Fraction(86_400)
+"""The longest single ``time.sleep`` of :meth:`RealClock.thread_delay`: one day."""
+
+
 class RealClock:
     """The wall and monotonic clocks of the operating system: ``IOLike IO``.
 
@@ -184,9 +188,19 @@ class RealClock:
         return _real_register_delay(seconds)
 
     def thread_delay(self, seconds: Seconds) -> None:
-        """``threadDelay``: ``time.sleep``; a non-positive delay returns at once."""
-        if seconds > 0:
-            time.sleep(float(seconds))
+        """``threadDelay``: ``time.sleep``; a non-positive delay returns at once.
+
+        A delay longer than :data:`_MAX_SLEEP_CHUNK` sleeps in chunks of it.
+        GHC's ``threadDelay`` accepts any ``Int`` microseconds, and the GSM
+        sleeps ``threadDelay maxBound`` (about 292,000 years) when the node has
+        no age limit (``Node/GSM.hs:354``), but ``time.sleep`` raises
+        ``OverflowError`` past about 292 years (its ``PyTime_t`` nanoseconds).
+        """
+        remaining = Fraction(seconds)
+        while remaining > 0:
+            chunk = min(remaining, _MAX_SLEEP_CHUNK)
+            time.sleep(float(chunk))
+            remaining -= chunk
 
     def __repr__(self) -> str:
         return "REAL_CLOCK"
