@@ -737,16 +737,27 @@ flowchart LR
 | `gdd-*` | `sharedCandidatePrefix`, `densityDisconnect` | M7.3.20a |
 | `outbound-state` | `readAssociationMode`, `outboundConnectionsState` | M7.7.17a |
 | `fetch-genesis` | `fetchDecisionsGenesisM` in IOSim | M7.7.16a |
-| `peer-sim` | every Genesis `TestSuite` scenario through the peer simulator, with the CSJ roles and events | M7.7.15a, and later the whole-node runs |
+| `peer-sim` | every Genesis `TestSuite` scenario through the peer simulator, with the CSJ events and client terminations (not the roles, which never reach `svTrace`) | M7.7.15a (event vocabulary only), and later the whole-node runs |
 
-**Status (2026-12-29).** The image is written but not built: the exporter
-has not been compiled yet. It builds only on the devnet host
-(`infra/ledger-oracle/scripts/build_genesis_traces.sh`, through
-`infra/devnet/devnet-run`). Until it is built and its ID pinned, no vector
-file exists. The consumer test skips as pending evidence (VNODE-801), and
-`tests/conformance/vectors/genesis/README.md` documents every family's
-fields. `packages/vibe-tools/tests/oracle/test_genesis_traces.py` checks
-offline what the image will compile:
+**Status (2026-12-30): built, pinned and frozen.** The image was built on the
+devnet host (`infra/ledger-oracle/scripts/build_genesis_traces.sh`, through
+`infra/devnet/devnet-run`) twice with the same ID, and its ID is pinned in
+`genesis_traces.PINNED_IMAGES` (amd64, classic store only, so it has no
+containerd manifest digest). Haskell's own Genesis, GSM and LeakyBucket tasty
+trees pass inside it (43 tests). Every family above is frozen under
+`tests/conformance/vectors/genesis/` (41 files); a second run with `--check`
+gave identical bytes for every file and meta. The consumer
+(`test_genesis_traces_vectors.py`) reads the files directly and checks each
+meta, the image pin, the source hashes, the inputs and the exact key sets.
+
+The lane replays agree with Haskell on every computed field of every row:
+config 41, GSM 307, GDD 165, leaky bucket 215, Genesis fetch decision 200,
+outbound state 1200. The one difference is the text of the 8 configuration
+refusals (aeson's messages; one strict xfail per row, owned by M7.2.10c).
+Two Haskell answers are not in this image: the CSJ governor's operation
+sequences (T1(e), M7.7.15a) and the ChainDB LoE session (T3, M7.6.10); both
+replays stay pending. `packages/vibe-tools/tests/oracle/test_genesis_traces.py`
+still checks offline what the image compiles:
 
 - the source manifests and every cited line equal `vendor/` at the pins;
 - the five export-list edits are the only edits;

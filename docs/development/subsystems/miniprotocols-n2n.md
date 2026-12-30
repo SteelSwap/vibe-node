@@ -1325,7 +1325,10 @@ Tests: `packages/vibe-cardano/tests/network/test_chainsync_jumping.py`
 traces each function's branches by hand against the cited Haskell lines.
 `tests/conformance/network/test_csj_governor_vectors.py` replays scripted
 governor runs exported from Haskell's own `Jumping` functions under IOSim.
-It is pending until the M7.0.16 `genesis-traces` image freezes them. The
+It stays pending: the pinned M7.0.16 `genesis-traces` image has no `Jumping`
+operation-sequence subcommand (T1(e)). The same file checks that each of the
+1396 CSJ events in the frozen `peer-sim` records reads into
+`chainsync_jumping`'s event types and writes back as Haskell's `show`. The
 whole-client evidence, the upstream CSJ tests in the peer simulator, comes
 with M7.7.15b.
 

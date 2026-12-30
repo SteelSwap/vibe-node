@@ -2125,6 +2125,12 @@ Then, to freeze the vectors:
 3. In the consumer test, replace the `require_frozen` calls with direct
    reads.
 
+Done 2026-12-30 for the build above (the classic config digest only; this
+build has no containerd manifest digest): run 1 wrote every family, run 2
+(`--check`) found every file and meta identical, and the consumer reads the
+files directly. The vectors and the lane replays' results are in
+`tests/conformance/vectors/genesis/README.md`.
+
 As for the other exporters, the containerd store may end a build with the
 `rewrite-timestamp` / `unpack` error after the image is named. Compare the
 image ID.

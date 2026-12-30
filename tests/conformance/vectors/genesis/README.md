@@ -150,21 +150,24 @@ roles; the full trace is kept only as `trace_sha256`. `constructor` is one of `E
 `DensityTooLow`, `CandidateTooSparse`, `ExceededTimeLimit`, `AsyncCancelled`
 (the exceptions the test accepts) or `unexpected`.
 
-## The lane replays (to align when the vectors are frozen)
+## The lane replays
 
-Each Genesis library lane of wave 1 wrote its replay before this image's
-file layout settled, so the replays read their own paths and forms. They all
-skip as pending evidence today. The freezing PR points each one at its family
-here and adapts its field reads to the forms above; until then a replay's
-path is not a promise that the file will appear there.
+Each Genesis library lane replays its families row by row through its own
+library code (frozen 2026-12-30, M7.0.16; the wave-1 replays first read their
+own paths, and the freezing PR pointed each one here). Every row is compared
+on every computed answer field.
 
-| Lane | Replay | Reads today | Family here |
-| --- | --- | --- | --- |
-| M7.3.19a config | `tests/conformance/genesis/test_genesis_config_vectors.py` | `config.jsonl` (repointed) | `config` |
-| M7.3.19b GSM | `tests/conformance/genesis/test_gsm_vectors.py` | `gsm/real_gsm_entry_points.jsonl` | `gsm-run`, `gsm-gen` |
-| M7.3.20a GDD | `tests/conformance/consensus/test_gdd_vectors.py` | `gdd_pure.json` | `gdd-run`, `gdd-static` |
-| M7.7.14a leaky bucket | `tests/conformance/consensus/test_leaky_bucket_vectors.py` | `leaky_bucket.json` | `leaky-bucket-run`, `leaky-bucket-gen` |
-| M7.7.16a Genesis fetch decision | `tests/conformance/network/test_fetch_decision_genesis_vectors.py` | `fetch-decision-genesis/` | `fetch-genesis` |
-| M7.7.17a trusted-state rule | `tests/conformance/genesis/test_outbound_connections_state_vectors.py` | `outbound-state.jsonl` (repointed) | `outbound-state` |
-| M7.7.15a CSJ governor | `tests/conformance/network/test_csj_governor_vectors.py` | `csj-governor/` | none yet: the `Jumping` operation sequences (T1(e) on the Genesis mode page) are not an exporter subcommand, so the replay stays pending. `peer-sim` carries the CSJ events (not the roles) for the whole-client checks of M7.7.15b; the same file checks that every one of them is a `chainsync_jumping` event |
-| M7.6.10 LoE in ChainSel | `tests/conformance/differential/chainsel/test_chainsel_loe_differential.py` | `../chaindb/loe-scenarios.jsonl` | none yet: T3 (the Genesis mode page) gives the ledger-oracle ChainDB session (`infra/ledger-oracle/src/LedgerOracle/ChainDB.hs`) a `cdbsLoE` TVar and the `set_loe`, `trigger_reprocess` and `restart` operations. The session has `chaindb_reopen` (M7.6.6d), which is the restart; it has no LoE TVar, `set_loe` or `trigger_reprocess`, and this image has none of them |
+| Lane | Replay | Family here | Rows | Result |
+| --- | --- | --- | --- | --- |
+| M7.3.19a config | `tests/conformance/genesis/test_genesis_config_vectors.py` | `config` | 41 | agree on every field; the 8 refusal texts differ (aeson's messages are not ported): one strict xfail per refused row, owned by `m7.2.10c-aeson-error-texts` |
+| M7.3.19b GSM | `tests/conformance/genesis/test_gsm_vectors.py` | `gsm-run`, `gsm-gen` | 7 + 300 | agree (2239 steps, 5779 events) |
+| M7.3.20a GDD | `tests/conformance/consensus/test_gdd_vectors.py` | `gdd-run`, `gdd-static` | 15 + 150 | agree |
+| M7.7.14a leaky bucket | `tests/conformance/consensus/test_leaky_bucket_vectors.py` | `leaky-bucket-run`, `leaky-bucket-gen` | 15 + 200 | agree |
+| M7.7.16a Genesis fetch decision | `tests/conformance/network/test_fetch_decision_genesis_vectors.py` | `fetch-genesis` | 200 | agree |
+| M7.7.17a trusted-state rule | `tests/conformance/genesis/test_outbound_connections_state_vectors.py` | `outbound-state` | 1200 | agree (`local_roots_kept` is compared as the input groups, which `fromGroups` leaves unchanged on every row; the test asserts it) |
+| M7.7.15a CSJ governor | `tests/conformance/network/test_csj_governor_vectors.py` | none yet | | pending: the `Jumping` operation sequences (T1(e) on the Genesis mode page) are not an exporter subcommand. `peer-sim` carries the CSJ events (not the roles) for the whole-client checks of M7.7.15b; the same file checks that each of its 1396 CSJ events is a `chainsync_jumping` event and is written back as Haskell's `show` |
+| M7.6.10 LoE in ChainSel | `tests/conformance/differential/chainsel/test_chainsel_loe_differential.py` | none: `../chaindb/loe-scenarios.jsonl` | | pending: T3 (the Genesis mode page) gives the ledger-oracle ChainDB session (`infra/ledger-oracle/src/LedgerOracle/ChainDB.hs`) a `cdbsLoE` TVar and the `set_loe`, `trigger_reprocess` and `restart` operations. The session has `chaindb_reopen` (M7.6.6d), which is the restart; it has no LoE TVar, `set_loe` or `trigger_reprocess`, and this image has none of them |
+
+`peer-sim` (210 records, all `holds`) is checked by the consumer only: its
+keys, seeds, sizes, verdicts and event kinds. Its whole-node comparison is
+T7 (M7.7.15b and later).

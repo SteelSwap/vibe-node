@@ -428,6 +428,17 @@ registry row: the parent's status file is written when its last part lands.
 | M7.0.16b scheduled-injector | S0a | VNODE-802 (Backlog) | parent's | M7.0.16, the M7.0.11c re-signing tooling |
 | M7.2.14 deterministic-clock | S2 | VNODE-803 (In Progress) | `docs/status/m7.2.14.toml` | none |
 
+**Genesis vectors frozen (M7.0.16, 2026-12-30).** The `genesis-traces` image is built, pinned
+(amd64, classic store) and reproducible, and every family is frozen under
+`tests/conformance/vectors/genesis/`. The wave-1 replays now read them, and vibe agrees with
+Haskell on every computed field of every row: 19a config 41, 19b GSM 307, 20a GDD 165, 14a
+leaky bucket 215, 16a Genesis fetch decision 200, 17a outbound state 1200. The only
+difference is the text of the 8 configuration refusals (aeson's messages), registered as one
+strict xfail per row under M7.2.10c. Still pending: the CSJ governor's operation sequences
+(T1(e), for 15a) and the ChainDB LoE session (T3, for M7.6.10) are not exported yet, so those
+two replays stay pending; the `peer-sim` records (T2) wait for the vibe peer simulator (T7). The
+[Genesis mode](genesis-mode.md#5-conformance-evidence-plan) page has the per-component results.
+
 **Critical path:** C2 train → M7.7.13 → 14b → 15b → 19d → 19e (LocalRootsOnly) → M7.7.18 → 19e
 (full lift). The rest of NET-15 (churn, the judgement monitors, the hot-peer demotion policy)
 stays NEW and is recorded as a gap against M7.3.19.
@@ -633,7 +644,7 @@ Wave F (PR #259), wave G (PR #268), wave H (PR #272), wave I and wave N. Gap ent
 |---|---|---|---|---|
 | Byron canonical-primitive and `decodeCrcProtected` failure texts (the key and signature texts are verified) | M7.2.13 follow-up, S2 | VNODE-590 | [serialization gaps](../specs/gaps/serialization.md): "Byron failure texts from cardano-crypto and cborg are partly verified" | crafted ledger-oracle cases |
 | Byron blocks and headers on the network path: the BHFC-1 residual (its decode and storage half closed by M7.2.13) | M7.1.14, S1 (with M7.6.7's ChainDB, S6) | VNODE-553, VNODE-558 | [storage gaps](../specs/gaps/storage.md): "the pre-M7.6 ChainDB copies to the ImmutableDB inline and stores no Byron block" | the legacy serialization removal deletes the old network decoders; genesis sync passes block 0 after it (a Mithril start is unaffected) |
-| aeson's JSON syntax-error texts, for topology and genesis files (S4 consumes) | M7.2.10c, S2 | VNODE-677 | [networking gaps](../specs/gaps/networking.md): "topology file: aeson's JSON syntax error texts"; [genesis entry](../specs/gap-analysis.md) | Elder's sign-off (error text only, held off under the scope rule) |
+| aeson's JSON syntax-error texts, for topology and genesis files (S4 consumes), and the 8 Genesis-configuration refusal texts of the M7.0.16 `config` vectors (one strict xfail per row, `consensus.toml`; M7.3.19a, 2026-12-30) | M7.2.10c, S2 | VNODE-677 | [networking gaps](../specs/gaps/networking.md): "topology file: aeson's JSON syntax error texts"; [genesis entry](../specs/gap-analysis.md) | Elder's sign-off (error text only, held off under the scope rule) |
 | RSS reported only on Linux, and none of Haskell's other fourteen resource fields | M7.2.11, S2 (kept) | VNODE-589 | [gap analysis](../specs/gap-analysis.md): "the Resources tracer reports RSS only, and nothing off Linux" | kept by decision (2026-12-24) |
 | Metrics endpoint beyond `Mem.resident`: the vibe-only `/health` route, HTTP/1.0 framing (11.2.4 is HTTP/1.1 with content negotiation), Haskell's other metrics, the `Resources` trace message, the refusal texts, and unknown tracing backends accepted where 11.2.4 refuses them | trace-dispatcher alignment (not scheduled), S2 | VNODE-589 | [gap analysis](../specs/gap-analysis.md): "Observability — stdlib logging and a home-made metrics endpoint instead of trace-dispatcher" | a trace-dispatcher port |
 | Topology: the start-up peer-snapshot checks and their refusals, the SIGHUP re-read, SRV access points; `behindFirewall` roots are dialled and DNS names lose aeson's trailing dot | NET-15 peer selection (kept), S7 | none (NET-15) | [networking gaps](../specs/gaps/networking.md): "topology: the start-up peer-snapshot checks and the `SIGHUP` re-read are not ported" | a peer-selection governor port |
