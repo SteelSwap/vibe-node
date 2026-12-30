@@ -88,10 +88,13 @@ rejection a must-pass. Until ``judge --landed`` names it, a vibe adoption of
 what Haskell rejects in that case is ``expected-pending`` (with or without
 ``--after-c2``), also not a failure. Any other disagreement fails, before C2
 too. A case may expect a *disconnect* (``expect.disconnect``, M7.3.8h): the
-victim must close the injector's connection after the crafted header was
-sent (the injector counts those closes, ``observed.drops``, before the run
-ends; Haskell must also log the named needle), and vibe's disconnect is
-compared with Haskell's along with the verdict and tip. An agreement is
+victim must close the injector's connection after the case's trigger header
+went out on it, the header on top of the invalid block (the injector counts
+those closes, ``observed.drops``, before the run ends; Haskell must also log
+the named needle), and never over the invalid block itself, before the
+trigger (``observed.early_drops``: Haskell's pipelining forgives an invalid
+candidate tip). vibe's disconnect is compared with Haskell's along with the
+verdict and tip. An agreement is
 void, not a pass, when the run did not cover the case:
 it ended before the last phase, or vibe was never served the crafted header
 Haskell was (:func:`reach`, :func:`compare`).
@@ -768,6 +771,22 @@ class _Gate:
                 t.cancel()
 
 
+def _trigger(case: Case) -> bytes | None:
+    """The header whose sending makes a victim's drop the case's disconnect:
+    the child of the first invalid block a phase serves (``checkKnownInvalid``
+    refuses a header on top of a known-invalid block, Client.hs:1687-1692,
+    while ``invalidBlockRejector`` forgives the invalid candidate tip itself,
+    Client.hs:2145-2152), or the invalid block itself when nothing is served on
+    top of it.
+    """
+    for chain in case.phases:
+        for pos, i in enumerate(chain):
+            if not case.blocks[i].valid:
+                j = chain[pos + 1] if pos + 1 < len(chain) else i
+                return case.blocks[j].hash
+    return None
+
+
 class Injector:
     """Serves one :class:`Case` to every connection (a victim reconnects after a punishment).
 
@@ -794,9 +813,13 @@ class Injector:
         self.fetched: set[bytes] = set()
         self.sent_headers: set[bytes] = set()
         self.connections = 0
-        #: Connections the victim closed after a crafted (invalid) header was sent.
+        #: Connections the victim closed after the case's trigger header went
+        #: out on them (``trigger``), and those it closed after an invalid
+        #: header but before the trigger (a drop Haskell does not make).
         self.drops = 0
+        self.early_drops = 0
         self._invalid = frozenset(b.hash for b in case.blocks if not b.valid)
+        self.trigger = _trigger(case)
         #: When each block was first fetched (epoch seconds): a live case's wait.
         self.fetched_at: dict[bytes, float] = {}
         #: A resolved live case's release times, by (phase, position).
@@ -946,11 +969,17 @@ class Injector:
         try:
             await conn.run()
         except (asyncio.IncompleteReadError, ConnectionError) as exc:
-            after = not self._invalid.isdisjoint(self.sent_headers)
-            if after:
-                self.drops += 1
+            # Only this connection's headers say what the victim dropped it over.
+            after = self.trigger is not None and self.trigger in conn.headers
+            early = not after and not self._invalid.isdisjoint(conn.headers)
+            self.drops += after
+            self.early_drops += early
             self.events.add(
-                "disconnect", conn=conn.cid, reason=type(exc).__name__, after_invalid=after
+                "disconnect",
+                conn=conn.cid,
+                reason=type(exc).__name__,
+                after_trigger=after,
+                before_trigger=early,
             )
         except Exception as exc:  # a malformed message from the victim: record and drop
             self.events.add("error", conn=conn.cid, reason=f"{type(exc).__name__}: {exc}")
@@ -990,6 +1019,8 @@ class _Conn:
         self.tasks: list[asyncio.Task[None]] = []
         self.wlock = asyncio.Lock()
         self.t0 = time.monotonic()
+        #: The headers this connection was sent.
+        self.headers: set[bytes] = set()
 
     def stop(self) -> None:
         for t in self.tasks:
@@ -1154,6 +1185,7 @@ class _Conn:
                     b = blocks[chain[nxt]]
                     await self.send(CHAIN_SYNC, [2, [b.header_era, Tag(24, b.header)], inj.tip])
                     sent.append(chain[nxt])
+                    self.headers.add(b.hash)
                     if b.hash not in inj.sent_headers:
                         inj.touch()  # news: a reconnecting victim's replay is not
                     inj._sent(phase, nxt)
@@ -1334,13 +1366,15 @@ def decide(
     alive: bool,
     drops: int = 0,
     victim: str = "haskell",
+    early_drops: int = 0,
     early: float | None = None,
 ) -> tuple[str, str]:
     """The check of a run against the case's frozen Haskell expectation: ``(pass|fail|void, reason)``.
 
     A disconnect case also needs the victim to have dropped the injector's
-    connection after the crafted header (``drops``) and, for Haskell, the
-    disconnect's needle in its log (vibe names its exceptions its own way).
+    connection after the trigger header (``drops``, :func:`_trigger`), never
+    before it (``early_drops``), and, for Haskell, the disconnect's needle in
+    its log (vibe names its exceptions its own way).
     A ``wait`` case (M7.3.8i) needs the target fetched no sooner than its
     slot's onset: ``early`` is how many seconds before the onset it was
     fetched (``None``: not fetched).
@@ -1370,6 +1404,11 @@ def decide(
     if tip_hash != want:
         return "fail", f"logged {hits[0]}, but the tip is {tip_hash}, not {str(want)[:16]}"
     if case.disconnect:
+        if early_drops:
+            return "fail", (
+                f"logged {hits[0]}, but dropped the connection before the trigger "
+                "header (over the invalid block itself)"
+            )
         if not drops:
             return "fail", f"logged {hits[0]}, but never dropped the injector's connection"
         if victim == "haskell" and not seen.get(case.disconnect):
@@ -1404,6 +1443,7 @@ def outcome(
     alive: bool,
     exit_line: str = "",
     drops: int = 0,
+    early_drops: int = 0,
     early: float | None = None,
 ) -> dict[str, Any]:
     """What the victim did, in the terms vibe and Haskell are compared on.
@@ -1432,6 +1472,7 @@ def outcome(
         "tip_name": tip_name(case, tip_hash),
         "exited": not alive,
         "disconnected": drops > 0,
+        "dropped_early": early_drops > 0,
         "early_fetch": None if early is None else early > EARLY_TOLERANCE_S,
     }
 
@@ -1602,7 +1643,9 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
     settled_at: float | None = None
     last_tip: tuple[Any, float] = (None, time.monotonic())
     want = case.expect_tip.hash.hex() if case.expect_tip is not None else None
-    drops = 0  # read before the victim is stopped: stopping it closes the connection too
+    drops = early_drops = (
+        0  # read before the victim is stopped: stopping it closes the connection too
+    )
     early: float | None = None
     try:
         while time.monotonic() - t0 < rc.timeout_s:
@@ -1631,7 +1674,7 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
                 and now - last_tip[1] >= rc.quiet_s
             ):
                 break
-        drops = inj.drops
+        drops, early_drops = inj.drops, inj.early_drops
         if case.target is not None:
             got = inj.fetched_at.get(case.blocks[case.target].hash)
             early = None if got is None else case.onset(case.target) - got
@@ -1652,7 +1695,9 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
         inj.close()
     connected = any(e["kind"] == "handshake" for e in events.items)
     tip_hash = tip.get("hash") if tip else None
-    verdict, reason = decide(case, tip_hash, seen, connected, alive, drops, rc.victim, early)
+    verdict, reason = decide(
+        case, tip_hash, seen, connected, alive, drops, rc.victim, early_drops, early
+    )
     hits = sorted(n for n, k in seen.items() if k)
     rejections = vibe_rejections(text) if vibe else []
     rejections += [n for n in hits if n not in " ".join(rejections)]
@@ -1685,6 +1730,7 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
             "invalid_header_sent": any(h in inj.sent_headers for h in invalid),
             "invalid_block_fetched": any(h in inj.fetched for h in invalid),
             "drops": drops,
+            "early_drops": early_drops,
             "victim_exit": proc.returncode if not alive else None,
             "live": None
             if case.target is None
@@ -1696,7 +1742,15 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
             },
         },
         "outcome": outcome(
-            case, tip_hash, rejections, connected, alive, _last_line(text), drops, early
+            case,
+            tip_hash,
+            rejections,
+            connected,
+            alive,
+            _last_line(text),
+            drops,
+            early_drops,
+            early,
         ),
         "verdict": verdict,
         "reason": reason,
@@ -1716,7 +1770,18 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
 _RANK = {"pass": 0, "void": 1, "fail": 2}
 #: A case's status in the summary: the step passes with expected-before-C2 and
 #: expected-pending rows.
-STATUSES = ("pass", "expected-before-C2", "expected-pending", "void", "fail")
+STATUSES = ("pass", "tip-only", "expected-before-C2", "expected-pending", "void", "fail")
+
+
+def rejection_classes(r: dict[str, Any]) -> list[str]:
+    """The case's needles a victim's log showed, but the disconnect needle:
+    the class of its rejection. The disconnect needle is Haskell's trace
+    form of the ChainSync client's exception, which vibe logs its own way
+    (the drop itself is compared).
+    """
+    disc = (r.get("expect") or {}).get("disconnect")
+    seen = (r.get("observed") or {}).get("needles") or {}
+    return sorted(k for k, n in seen.items() if n and k != disc)
 
 
 def _results(d: Path) -> dict[str, dict[str, Any]]:
@@ -1761,7 +1826,10 @@ def compare(
     # injector's connection too: the ChainSync client's checkKnownInvalid
     # refuses the peer, not the block, so the tip alone cannot tell.
     disc = bool((h.get("expect") or {}).get("disconnect"))
-    kept = disc and bool(ho.get("disconnected")) and not vo.get("disconnected")
+    kept = disc and (
+        (bool(ho.get("disconnected")) and not vo.get("disconnected"))
+        or (bool(vo.get("dropped_early")) and not ho.get("dropped_early"))
+    )
     # A wait case (M7.3.8i) compares whether each victim fetched the target
     # before its slot's onset: Haskell's client holds a near-future header.
     wait = bool((h.get("expect") or {}).get("wait"))
@@ -1769,7 +1837,13 @@ def compare(
     same = (
         vo.get("verdict") == ho.get("verdict")
         and vo.get("tip") == ho.get("tip")
-        and (not disc or bool(vo.get("disconnected")) == bool(ho.get("disconnected")))
+        and (
+            not disc
+            or (
+                bool(vo.get("disconnected")) == bool(ho.get("disconnected"))
+                and bool(vo.get("dropped_early")) == bool(ho.get("dropped_early"))
+            )
+        )
         and (not wait or bool(vo.get("early_fetch")) == bool(ho.get("early_fetch")))
     )
     says = (
@@ -1781,6 +1855,9 @@ def compare(
             f"; haskell {'dropped' if ho.get('disconnected') else 'kept'} the connection, "
             f"vibe {'dropped' if vo.get('disconnected') else 'kept'} it"
         )
+        if vo.get("dropped_early") or ho.get("dropped_early"):
+            who = [n for n, o in (("haskell", ho), ("vibe", vo)) if o.get("dropped_early")]
+            says += f"; {' and '.join(who)} dropped it over the invalid tip itself"
     if wait:
         says += (
             f"; haskell fetched the target {'early' if ho.get('early_fetch') else 'on time'}, "
@@ -1797,9 +1874,25 @@ def compare(
         hob, vob = h.get("observed") or {}, v.get("observed") or {}
         if hob.get("invalid_header_sent") and vob.get("invalid_header_sent") is False:
             return "void", f"vibe: never served the case's invalid header ({says})"
+        # The class of a rejection is compared too: both victims must name the
+        # same constructors (vibe's errors carry Haskell's constructor names).
+        # Where vibe's log names none, the agreement is on verdict and tip only,
+        # and the status says so instead of passing.
+        if ho.get("verdict") == "rejected":
+            hc, vc = rejection_classes(h), rejection_classes(v)
+            if hc and vc != hc:
+                if not vc:
+                    return "tip-only", (
+                        f"{says}; haskell rejected with {', '.join(hc)}, "
+                        "vibe's log names no rejection class"
+                    )
+                return "fail", (
+                    f"{says}, but haskell rejected with {', '.join(hc)}, vibe with {', '.join(vc)}"
+                )
         return "pass", says
     adopted_rejected = vo.get("verdict") == "adopted" and ho.get("verdict") == "rejected"
-    # Keeping a connection Haskell drops, or fetching a block Haskell waits
+    # Keeping a connection Haskell drops (or dropping it over the invalid tip,
+    # which Haskell's pipelining forgives), or fetching a block Haskell waits
     # for, is excused like an adoption of what Haskell rejects, and only while
     # the case's pending module has not landed.
     if (kept or hurried) and pending and pending not in landed:
@@ -1842,7 +1935,7 @@ def judge(
     ``pending`` maps case names to their pending module (from the case file,
     ``--cases``); a case it does not name takes the ``pending`` its results
     recorded. Returns ``(exit code, summary)``: 0 every case passed or is
-    expected-before-C2 or expected-pending, 1 any failed, 2 none failed but
+    tip-only, expected-before-C2 or expected-pending, 1 any failed, 2 none failed but
     some are void (a case listed in ``expected`` with no result is void).
     """
     done = frozenset(landed or ())
