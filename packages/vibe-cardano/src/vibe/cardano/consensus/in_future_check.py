@@ -144,7 +144,7 @@ class _RealHeaderInFutureCheck:
     """The record :func:`real_header_in_future_check` returns.
 
     Haskell: the ``HeaderInFutureCheck`` value built by ``realHeaderInFutureCheck``
-    (InFutureCheck.hs:143-176). ``arrival`` is ``(RealPoint, RelativeTime)``;
+    (InFutureCheck.hs:141-176). ``arrival`` is ``(RealPoint, RelativeTime)``;
     ``judgment`` is ``(RealPoint, RelativeTime, RelativeTime)``, the arrival
     with the slot onset.
     """

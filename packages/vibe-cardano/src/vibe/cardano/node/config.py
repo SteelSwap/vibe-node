@@ -168,6 +168,13 @@ class NodeConfig:
             file's ``MempoolTimeoutSoft``/``Hard``/``Capacity`` (Run.hs:411-414,
             always ``Just``); ``None`` means POM's defaults (1, 1.5 and 5 s,
             ``MEMPOOL_TIMEOUT_DEFAULTS``).
+        target_number_of_known_peers: the peer-selection governor's
+            ``targetNumberOfKnownPeers``: the configuration's
+            ``DeadlineTargetNumberOfKnownPeers`` (150 for a relay, 100 for a
+            block producer by default), the target Praos mode uses
+            (``getPeerSelectionTargets``, cardano-diffusion
+            Cardano/Network/PeerSelection/Churn.hs:104-107). The governor
+            inserts inbound peers into its known peers only below it.
     """
 
     network_magic: int
@@ -194,6 +201,7 @@ class NodeConfig:
     ledger_db_backend: str = "in-memory"
     mempool_capacity_override: Any = None
     mempool_timeout_config: Any = None
+    target_number_of_known_peers: int = 150
 
     @property
     def is_block_producer(self) -> bool:

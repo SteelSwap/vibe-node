@@ -90,11 +90,26 @@ from vibe.cardano.ledger.eras.conway.governance.procedures import (
     Vote,
 )
 from vibe.cardano.ledger.eras.conway.tx_cert import (
+    ConwayAuthCommitteeHotKey,
+    ConwayDelegCert,
+    ConwayRegCert,
+    ConwayRegDelegCert,
+    ConwayRegDRep,
+    ConwayResignCommitteeColdKey,
+    ConwayTxCert,
+    ConwayUnRegCert,
+    ConwayUnRegDRep,
+    ConwayUpdateDRep,
+    DelegStake,
+    DelegStakeVote,
+    DelegVote,
     DRep,
     DRepAlwaysAbstain,
     DRepAlwaysNoConfidence,
     DRepKeyHash,
     DRepScriptHash,
+    RegPool,
+    RetirePool,
 )
 
 if TYPE_CHECKING:
@@ -405,6 +420,147 @@ def dec_unit_interval(d: Decoder) -> Any:
     from vibe.cardano.ledger.core.base_types import UnitInterval
 
     return UnitInterval.decode(d)
+
+
+# ---------------------------------------------------------------------------
+# Certificates (m7.1.9): EncCBOR (ConwayTxCert era)
+# ---------------------------------------------------------------------------
+
+
+def encode_conway_tx_cert(e: Encoder, cert: ConwayTxCert) -> None:
+    """Write one certificate: ``[tag, fields...]``, the shortest form for each value.
+
+    Haskell: ``EncCBOR (ConwayTxCert era)``
+    (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/TxCert.hs:783-787, ``T``),
+    which dispatches to ``EncCBOR ConwayDelegCert`` (T:491-537), ``encodePoolCert``
+    (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/TxCert.hs:486-497)
+    and ``EncCBOR ConwayGovCert`` (T:647-673).
+
+    A registration or unregistration without a deposit, and a stake-only delegation,
+    are written in their Shelley form (tags 0, 1 and 2, ``encodeShelleyDelegCert``,
+    Shelley/TxCert.hs:477-484); with a deposit they are tags 7 and 8. The pool
+    registration's array holds the tag and the flat pool parameters
+    (``withStakePoolParamsFlatEncoding``,
+    vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/StakePool.hs:701-725:
+    9 fields, 10 from version 12 when the pool has a BLS key).
+
+    The fields are written as Haskell writes them: ``encCBOR @(Credential _)``
+    (``[0, keyhash]`` or ``[1, scripthash]``), ``encCBOR @Coin`` (``encodeInteger``),
+    ``encCBOR @EpochNo`` (``encodeWord64``), ``encCBOR @(KeyHash _)`` (the hash bytes),
+    ``encCBOR @DRep`` and ``encodeNullStrictMaybe encCBOR`` for the anchors. Each tag
+    is an ``encodeWord8``.
+    """
+    # The ledger-state leaf writers, imported when this runs (as ``cred_ord`` is below).
+    from vibe.cardano.ledger.core.state_codec import (
+        enc_anchor,
+        enc_credential,
+        enc_drep,
+        stake_pool_params_flat_encoding,
+    )
+
+    def head(n: int, tag: int) -> None:
+        e.encode_list_len(n)
+        e.encode_word8(tag)
+
+    def coin(c: int | Coin) -> None:
+        # newtype-derived over Integer (Coin.hs:105): encodeInteger
+        e.encode_integer(c if isinstance(c, int) else c.un_coin)
+
+    def anchor(a: Anchor | None) -> None:
+        if a is None:
+            e.encode_null()  # encodeNullStrictMaybe (Encoder.hs:340-343)
+        else:
+            enc_anchor(e, a)
+
+    match cert:
+        # EncCBOR ConwayDelegCert (T:491-537)
+        case ConwayRegCert(cred, None):
+            head(2, 0)
+            enc_credential(e, cred)
+        case ConwayUnRegCert(cred, None):
+            head(2, 1)
+            enc_credential(e, cred)
+        case ConwayDelegCert(cred, DelegStake(pool_id)):
+            head(3, 2)
+            enc_credential(e, cred)
+            e.encode_bytes(bytes(pool_id))
+        case ConwayRegCert(cred, deposit):
+            head(3, 7)
+            enc_credential(e, cred)
+            coin(deposit)
+        case ConwayUnRegCert(cred, deposit):
+            head(3, 8)
+            enc_credential(e, cred)
+            coin(deposit)
+        case ConwayDelegCert(cred, DelegVote(drep)):
+            head(3, 9)
+            enc_credential(e, cred)
+            enc_drep(e, drep)
+        case ConwayDelegCert(cred, DelegStakeVote(pool_id, drep)):
+            head(4, 10)
+            enc_credential(e, cred)
+            e.encode_bytes(bytes(pool_id))
+            enc_drep(e, drep)
+        case ConwayRegDelegCert(cred, DelegStake(pool_id), deposit):
+            head(4, 11)
+            enc_credential(e, cred)
+            e.encode_bytes(bytes(pool_id))
+            coin(deposit)
+        case ConwayRegDelegCert(cred, DelegVote(drep), deposit):
+            head(4, 12)
+            enc_credential(e, cred)
+            enc_drep(e, drep)
+            coin(deposit)
+        case ConwayRegDelegCert(cred, DelegStakeVote(pool_id, drep), deposit):
+            head(5, 13)
+            enc_credential(e, cred)
+            e.encode_bytes(bytes(pool_id))
+            enc_drep(e, drep)
+            coin(deposit)
+        # encodePoolCert (Shelley/TxCert.hs:486-497)
+        case RegPool(params):
+            n, fields = stake_pool_params_flat_encoding(e, params)
+            head(1 + n, 3)
+            fields(e)
+        case RetirePool(pool_id, epoch):
+            head(3, 4)
+            e.encode_bytes(bytes(pool_id))
+            e.encode_word64(epoch)  # EpochNo is newtype-derived over Word64 (EncCBOR.hs:442)
+        # EncCBOR ConwayGovCert (T:647-673)
+        case ConwayAuthCommitteeHotKey(cold, hot):
+            head(3, 14)
+            enc_credential(e, cold)
+            enc_credential(e, hot)
+        case ConwayResignCommitteeColdKey(cold, a):
+            head(3, 15)
+            enc_credential(e, cold)
+            anchor(a)
+        case ConwayRegDRep(cred, deposit, a):
+            head(4, 16)
+            enc_credential(e, cred)
+            coin(deposit)
+            anchor(a)
+        case ConwayUnRegDRep(cred, deposit):
+            head(3, 17)
+            enc_credential(e, cred)
+            coin(deposit)
+        case ConwayUpdateDRep(cred, a):
+            head(3, 18)
+            enc_credential(e, cred)
+            anchor(a)
+        case _:
+            raise TypeError(f"not a ConwayTxCert: {type(cert).__name__}")
+
+
+def enc_tx_cert(cert: ConwayTxCert) -> bytes:
+    """``serialize'`` of ``EncCBOR (ConwayTxCert era)`` at Conway's ``eraProtVerLow``.
+
+    The bytes :func:`encode_conway_tx_cert`
+    (vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/TxCert.hs:783-787)
+    writes on a version-9 ``Encoder``; a caller that holds an ``Encoder`` calls that writer, so
+    the version-12 pool BLS key follows the caller's version.
+    """
+    return _encode(lambda e: encode_conway_tx_cert(e, cert))
 
 
 # ---------------------------------------------------------------------------

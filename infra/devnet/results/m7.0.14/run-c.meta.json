@@ -1,0 +1,24 @@
+{
+  "what": "M7.0.14 run C (VNODE-482, finding EVID-10): the 50-cycle power-loss re-run at seed 1414 after the M7.6.9d ChainDB cutover, through tests/integration/devnet/test_power_loss.py and infra/devnet/devnet-run at commit 59c18a2bfe9e8e632a90c01d03db350973811c29 (main 2ad6ef36 plus the M7.6.9f fetched-block fix, the node code of main 6dea3bd5), 2026-12-29. The Haskell control ran first, then vibe-relay; README.md, 'Run C', has the results",
+  "image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "image": "vibe-node/haskell-oracle:11.2.4 (pinned; the two block producers, and the FROM image of the chaos Haskell relay)",
+  "built_images": {
+    "vibe-devnet-chaos-haskell:11.2.4 (tagged :59c18a2bfe9e)": "sha256:b28ab873aded7c7558516242974bb1f3818af9b9bdfac90976537598cf958308",
+    "vibe-devnet-chaos-vibe:local (tagged :59c18a2bfe9e)": "sha256:cf5565cba66d6add7287f5a34021ffe0f4ea9be348ffeaf91f31fff2e8c95669",
+    "vibe-devnet-vibe-node:local (tagged :59c18a2bfe9e)": "sha256:361371ad4c796c9c970223d724c23c98c1073514e12f4244e3e0d2dcdc9489ce",
+    "vibe-devnet-init:11.2.4 (tagged :59c18a2bfe9e)": "sha256:29ee613cb2a02ea8a059163af248ad89fb185161f62273459eecfbe1a7827b98"
+  },
+  "built_images_note": "built by the runs from the shipped commit (label org.opencontainers.image.revision = 59c18a2bfe9e8e632a90c01d03db350973811c29); not pins. The control's teardown listed a chaos vibe image left from run B (revision aed12879); the control does not run it, and the vibe lane rebuilt it at 59c18a2b before its run",
+  "files": {
+    "run-c-haskell-relay.report.json": "the control's report.json (killcycle.sh), project session label replaced by <session>",
+    "run-c-haskell-relay.cycles.jsonl": "the control's 50 cycles, one line each",
+    "run-c-haskell-relay.final.json": "the control's final tip comparison",
+    "run-c-vibe-relay.report.json": "vibe's report.json: 50 cycles run, ok true",
+    "run-c-vibe-relay.cycles.jsonl": "vibe's 50 cycles, one line each",
+    "run-c-vibe-relay.final.json": "vibe's final tip comparison: converged with both Haskell nodes"
+  },
+  "producer_commands": [
+    "VIBE_POWER_LOSS=1 .venv/bin/python -m pytest -p no:sugar -s --require-oracles tests/integration/devnet/test_power_loss.py",
+    "docker image inspect -f '{{.Id}} {{index .Config.Labels \"org.opencontainers.image.revision\"}}' <image>"
+  ]
+}

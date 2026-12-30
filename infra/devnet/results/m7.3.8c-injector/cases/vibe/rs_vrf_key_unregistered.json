@@ -1,0 +1,48 @@
+{
+ "case": "rs_vrf_key_unregistered",
+ "end": "2026-12-29T20:05:17.059Z",
+ "expect": {
+  "needles": [
+   "VRFKeyWrongVRFKey"
+  ],
+  "phases": 1,
+  "served_tip": "d0809c0c2ea42e43b0ce0e9521a6b70448017a5389f75b0bc430138243195c5c",
+  "stage": "header",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_block_no": 4,
+  "verdict": "reject"
+ },
+ "findings": [
+  "VNODE-683"
+ ],
+ "haskell": "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:576-606 doValidateVRFSignature",
+ "module": "M7.3.9",
+ "observed": {
+  "connections": 1,
+  "headers_sent": 6,
+  "invalid_block_fetched": true,
+  "invalid_header_sent": true,
+  "needles": {
+   "VRFKeyWrongVRFKey": 1
+  },
+  "phase": 0,
+  "tip": {
+   "block": 4,
+   "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+   "slot": 65
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "exited": false,
+  "reason": "InvalidBlock: ExtValidationErrorHeader('ExtValidationErrorHeader HeaderProtocolError(error=HardForkValidationErrFromEra(\\'HardForkValidationErrFromEra CONWAY: VRFKeyWrongVRFKey(pool=b\"5\\\\\\\\xe1\\\\\\\\x99x\\\\\\\\x18\\\\\\'\\\\\\\\x87\\\\\\\\xfc5\\\\\\\\xe7i( \\\\\\\\x17\\\\\\\\xf6\\\\\\\\x91N\\\\\\\\x11\\\\\\\\xeb\\\\\\\\xa4E\\\\\\\\x86\\\\\\\\x0c\\\\\\\\xc4I}\\\\\\\\xbf\\\\\\\\xa9\", registered_vrf_key_hash=b\\\\\\'\\\\\\\\xb4\\\\\\\\x0e*\\\\\\\\x903f\\\\\\\\x81=\\\\\\\\xc7mr\\\\\\\\xf43@\\\\\\\\x812\\\\\\\\x00~\\\\\\\\x14C,-I\\\\\\\\x13\\\\\\\\xa7\\\\\\\\xc0\\\\\\\\x94\\\\\\\\x1c\\\\\\\\xe3\\\\\\\\xce\\\\\\\\x8dq\\\\\\', header_vrf_key_hash=b\"@*;t%{\\\\\\\\xe5l\\\\\\\\xa8\\\\\\\\xed\\\\\\\\xecx3\\\\\\\\x12\\\\\\\\xd9l|\\\\\\\\xf0;\\\\\\\\xf9Q;\\\\\\\\xaf\\\\\\\\x99\\\\\\\\xbbLt\\\\\\\\x87\\\\\\\\xd6\\\\\\\\x0c\\\\\\'\\\\\\\\xb2\")\\'))')",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_name": "pool[4] #4",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with VRFKeyWrongVRFKey; tip stays at ee58a05c2e77dab8",
+ "start": "2026-12-29T20:05:03.614Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "a VRF key no pool registers, with its own valid proof"
+}

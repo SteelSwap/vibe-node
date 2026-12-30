@@ -304,9 +304,9 @@ _SAMPLE = {
 
 
 def _sample_groups() -> list[tuple[str, list[Any]]]:
-    from .test_byron_chunks import CASE_GROUPS
+    from .test_byron_chunks import BLOCK_GROUPS
 
-    groups = [(g, cases[:: _SAMPLE[g]]) for g, cases in CASE_GROUPS if g in _SAMPLE]
+    groups = [(g, cases[:: _SAMPLE[g]]) for g, cases in BLOCK_GROUPS if g in _SAMPLE]
     assert [g for g, _ in groups] == list(_SAMPLE)
     return groups
 

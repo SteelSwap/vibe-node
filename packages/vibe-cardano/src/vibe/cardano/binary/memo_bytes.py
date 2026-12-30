@@ -272,7 +272,7 @@ def eq_raw_type(x: Memoized[Any], y: Memoized[Any]) -> bool:
 
 
 class SafeToHash(Protocol):
-    """A value that keeps its own serialisation. Haskell: ``class SafeToHash t``.
+    """A value that keeps its own serialisation. Haskell: ``class SafeToHash t`` (Hashes.hs:347-356).
 
     ``MemoBytes`` and every ``Memoized`` type qualify; so do ``bytes``
     (``instance SafeToHash ByteString``) through ``original_bytes``.

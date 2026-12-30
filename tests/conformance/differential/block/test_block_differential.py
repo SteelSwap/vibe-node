@@ -78,11 +78,14 @@ from vibe.tools.conformance.blockdiff import (
     chain_scenario,
     compare_digests,
     compare_verdicts,
+    haskell_atoms,
     haskell_failure_spines,
     haskell_spine,
     ledger_digests,
     load_cases,
     read_immutable,
+    through_leaf,
+    vibe_atoms,
     vibe_err_path,
     vibe_failure_spines,
 )
@@ -721,15 +724,124 @@ def test_compare_verdicts_checks_every_failure_in_order(cases: list[BlockCase]) 
     assert [next(n for n in s if n in FOREIGN_BODY_FAILURES) for s in spines] == list(
         FOREIGN_BODY_FAILURES
     )
-    path = c.haskell.err_path
-    assert compare_verdicts(c.haskell, VibeVerdict(False, path, failures=spines)) is None
+    path = through_leaf(c.haskell.err_path)
+    spines = tuple(through_leaf(s) for s in spines)
+
+    def diff(p: tuple[str, ...], fs: tuple[tuple[str, ...], ...]) -> str:
+        return (
+            compare_verdicts(c.haskell, VibeVerdict(False, p, failures=fs), arguments=False) or ""
+        )
+
+    assert diff(path, spines) == ""
     swapped = (spines[1], spines[0], *spines[2:])
-    assert "failure 0 differs" in (
-        compare_verdicts(c.haskell, VibeVerdict(False, path, failures=swapped)) or ""
+    assert "failure 0 differs" in diff(path, swapped)
+    assert "10 failures in Haskell, 9 in vibe" in diff(path, spines[:-1])
+    # M7.0.11f: a spine that stops short of Haskell's leaf, or goes past it, differs
+    short = (spines[0][:-1], *spines[1:])
+    assert "failure 0 differs" in diff(path, short)
+    assert "error path differs" in diff(path[:-1], spines)
+    longer = ((*spines[0], "ConwaySpending"), *spines[1:])
+    assert "failure 0 differs" in diff(path, longer)
+    # and without the vibe exception the arguments cannot be compared
+    assert "keeps no exception" in (
+        compare_verdicts(c.haskell, VibeVerdict(False, path, failures=spines)) or ""
     )
-    assert "10 failures in Haskell, 9 in vibe" in (
-        compare_verdicts(c.haskell, VibeVerdict(False, path, failures=spines[:-1])) or ""
+
+
+def test_haskell_atoms_read_every_argument_form() -> None:
+    """``Mismatch`` values, bare and quoted hashes, ``Rational``s, byte arrays and
+    ``ByteString`` literals (``showLitChar`` escapes) all become atoms, in order.
+    """
+    assert haskell_atoms("UnexpectedBlockNo (BlockNo 1) (BlockNo 1001)") == [1, 1001]
+    assert haskell_atoms(
+        "WrongBlockBodySizeBBODY Mismatch (RelEQ) {supplied: 4, expected: 5}"
+    ) == [4, 5]
+    h = "f41109b24b805368df5bfe92a469a77c1801a856bb06458717cf26451211522b"
+    assert haskell_atoms(f"UnexpectedPrevHash (At {h}) GenesisHash") == [h]
+    assert haskell_atoms("VRFLeaderValueTooBig 7 (1 % 3) (A {v = 1 % 20, l = -5})") == [
+        7, 1, 3, 1, 20, -5,
+    ]  # fmt: skip
+    assert haskell_atoms("OutputVRF {getOutputVRFByteArray = [0xff, 0x09]}") == ["ff09"]
+    assert haskell_atoms(r'CertPraosVRF "k;\248\SOH\SO\&H\&0\n"') == [b"k;\xf8\x01\x0eH0\n".hex()]
+    assert haskell_atoms('InvalidKesSignatureOCERT 0 60 "Verification failed"') == [
+        0, 60, b"Verification failed".hex(),
+    ]  # fmt: skip
+    assert haskell_atoms("ExtraRedeemers (ConwaySpending (AsIx {unAsIx = 0}) :| [])") == [
+        "ConwaySpending", 0,
+    ]  # fmt: skip
+    # derived ``Show`` names the constructor, ``ConwayWithdrawing`` (Conway/Scripts.hs:206);
+    # ``ConwayRewarding`` is a pattern synonym and never shown
+    assert haskell_atoms("MissingRedeemers [(ConwayWithdrawing (AsIx {unAsIx = 2}),h)]") == [
+        "ConwayWithdrawing", 2,
+    ]  # fmt: skip
+
+
+def test_network_and_credential_constructors_are_atoms() -> None:
+    """A ``Network`` and a ``Credential``'s constructor are compared, not dropped
+    (bbody-cases ``utxo_tail_network_then_size/2``: ``WrongNetworkInTxBody Mismatch
+    {supplied: Mainnet, expected: Testnet}``); sets sort in Haskell's derived ``Ord``,
+    constructor order first (Credential.hs:98-101, BaseTypes.hs:885-888).
+    """
+    from vibe.cardano.core_types import Credential, ScriptHash
+    from vibe.cardano.core_types import KeyHash as VerificationKeyHash
+    from vibe.cardano.ledger.core.base_types import Network
+    from vibe.cardano.ledger.eras.conway.rules.utxo import WrongNetworkInTxBody
+
+    text = "WrongNetworkInTxBody Mismatch (RelEQ) {supplied: Mainnet, expected: Testnet}"
+    want = haskell_atoms(text)
+    assert want == ["Mainnet", "Testnet"]
+    assert vibe_atoms(WrongNetworkInTxBody(Network.MAINNET, Network.TESTNET)) == want
+    assert vibe_atoms(WrongNetworkInTxBody(Network.TESTNET, Network.MAINNET)) != want
+    h = "499766b0de0b887fbbe61f99aff47c05660b51dc3af52444f24d11a0"
+    shown = f'StakeKeyNotRegisteredDELEG (KeyHashObj (KeyHash {{unKeyHash = "{h}"}}))'
+    key = Credential(VerificationKeyHash(bytes.fromhex(h)))
+    script = Credential(ScriptHash(bytes.fromhex(h)))
+    assert haskell_atoms(shown) == ["KeyHashObj", h] == vibe_atoms(key)
+    assert vibe_atoms(script) == ["ScriptHashObj", h]
+    # every script credential sorts before every key credential, whatever the bytes
+    low = Credential(VerificationKeyHash(bytes(28)))
+    assert vibe_atoms({low, script}) == ["ScriptHashObj", h, "KeyHashObj", "00" * 28]
+
+
+def test_missing_redeemers_atoms_are_item_and_script_hash() -> None:
+    """``MissingRedeemers`` carries ``(PlutusPurpose AsItem era, ScriptHash)`` pairs
+    (Conway/Rules/Utxow.hs), not ``ExtraRedeemers``' indices: its atoms are the purpose,
+    the item's and the script hash, as the ``Show`` text gives them.
+    """
+    from vibe.cardano.core_types import ScriptHash
+    from vibe.cardano.core_types import TxIn as TransactionInput
+    from vibe.cardano.ledger.eras.conway.rules.utxow import MissingRedeemers
+
+    tx, sh = "ab" * 32, "cd" * 28
+    shown = (
+        "MissingRedeemers ((ConwaySpending (AsItem {unAsItem = TxIn (TxId {unTxId = "
+        f'SafeHash "{tx}"}}) (TxIx {{unTxIx = 1}})}}),ScriptHash "{sh}") :| [])'
     )
+    item = TransactionInput.from_primitive([bytes.fromhex(tx), 1])
+    vibe = MissingRedeemers((((0, item), ScriptHash(bytes.fromhex(sh))),))
+    assert vibe_atoms(vibe) == haskell_atoms(shown) == ["ConwaySpending", tx, 1, sh]
+
+
+def test_compare_verdicts_compares_mismatch_arguments() -> None:
+    """M7.0.11f: the right constructors with the wrong arguments differ (headers-praos-05)."""
+    from vibe.cardano.consensus.header_validation import HeaderEnvelopeFailure, UnexpectedBlockNo
+    from vibe.cardano.consensus.ledger.extended import ExtValidationErrorHeader
+
+    path = ("ExtValidationErrorHeader", "HeaderEnvelopeError", "UnexpectedBlockNo")
+    h = HaskellVerdict(
+        accepted=False,
+        err_path=path,
+        err_text="ExtValidationErrorHeader (HeaderEnvelopeError (UnexpectedBlockNo (BlockNo 1) (BlockNo 1001)))",
+    )
+
+    def verdict(expected: int, actual: int) -> VibeVerdict:
+        exc = ExtValidationErrorHeader(HeaderEnvelopeFailure(UnexpectedBlockNo(expected, actual)))
+        return VibeVerdict(False, vibe_err_path(exc), str(exc), exception=exc)
+
+    assert compare_verdicts(h, verdict(1, 1001)) is None
+    assert "UnexpectedBlockNo arguments differ" in (compare_verdicts(h, verdict(1, 1000)) or "")
+    assert "UnexpectedBlockNo arguments differ" in (compare_verdicts(h, verdict(1001, 1)) or "")
+    assert vibe_atoms(UnexpectedBlockNo(1, 1001)) == [1, 1001]
 
 
 def test_haskell_spine_is_the_oracles() -> None:

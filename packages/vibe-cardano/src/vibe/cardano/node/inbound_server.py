@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from typing import Any
 
 from vibe.cardano.network.chainsync import CHAIN_SYNC_N2C_ID
@@ -30,6 +31,7 @@ from vibe.cardano.network.node_to_node import (
     node_to_node_protocols,
     register_node_to_node_protocols,
 )
+from vibe.cardano.network.peersharing import PeerAddress
 from vibe.cardano.node.miniprotocol_bundle import launch_initiator_bundle, launch_responder_bundle
 from vibe.core.multiplexer import (
     Bearer,
@@ -95,6 +97,14 @@ def setup_n2c_mux(bearer: Bearer) -> tuple[Multiplexer, dict[int, MiniProtocolCh
     return mux, channels
 
 
+def _sock_addr(peername: Any) -> PeerAddress | None:
+    """The connection's remote address (``remoteAddress connId``), or ``None``."""
+    try:
+        return PeerAddress.from_socket(peername[0], peername[1])
+    except TypeError, IndexError, ValueError:
+        return None
+
+
 async def _wait_mux_or_shutdown(
     mux_task: asyncio.Task[None],
     shutdown_event: asyncio.Event,
@@ -131,6 +141,8 @@ async def run_n2n_server(
     chain_db: Any = None,
     *,
     peer_sharing: bool = True,
+    peer_sharing_api: Any = None,
+    inbound_peers: Any = None,
 ) -> None:
     """Run the TCP listener for inbound N2N peer connections.
 
@@ -170,6 +182,17 @@ async def run_n2n_server(
         peer_sharing: The node's ``PeerSharing`` setting, offered in the
             handshake. The PeerSharing responder runs on a connection only
             when the agreed value is ``PeerSharingEnabled``.
+        peer_sharing_api: The node's ``PeerSharingAPI``, the same one the
+            outbound connections' servers answer with: Haskell's
+            ``PeerSharingAPI`` is the node kernel's, not a connection's.
+            ``None`` answers from an empty public state.
+        inbound_peers: The node's
+            :class:`~vibe.cardano.network.inbound_governor_state.InboundDuplexPeersVar`:
+            each duplex connection's remote address and agreed
+            ``PeerSharing`` are registered there after the handshake and
+            removed on close, as the inbound governor registers and
+            unregisters the connection; the peer-selection governor reads the
+            mature ones. ``None`` registers nothing.
     """
     from vibe.cardano.network.handshake import api as hs_api
     from vibe.cardano.network.handshake import server as hs_server
@@ -216,6 +239,8 @@ async def run_n2n_server(
         stop = asyncio.Event()
         # Set when a mini-protocol fails; the connection is then torn down.
         failed = asyncio.Event()
+        # The remote address registered with the inbound duplex peers.
+        registered = None
         # The connection's mini-protocol tasks, awaited when it closes (the
         # mux's threads end with the mux, network-mux Mux.hs:607-660).
         protocol_tasks: list[asyncio.Task[None]] = []
@@ -265,6 +290,14 @@ async def run_n2n_server(
                 duplex=duplex,
             )
             mux_task = asyncio.create_task(mux.run(), name=f"mux-inbound-{peer_info}")
+            # The inbound governor's registration of a Duplex connection:
+            # its remote address joins freshDuplexPeers.
+            if duplex and inbound_peers is not None:
+                registered = _sock_addr(peer_info)
+                if registered is not None:
+                    inbound_peers.register_duplex(
+                        registered, agreed.peer_sharing, time.monotonic()
+                    )
             logger.info(
                 "Peer %s handshake accepted (inbound, v%d)",
                 peer_info,
@@ -286,6 +319,7 @@ async def run_n2n_server(
                 mempool,
                 stop,
                 peer_info=str(peer_info),
+                peer_sharing_api=peer_sharing_api,
                 peer_sharing=ps_enabled,
                 failed=failed,
             )
@@ -315,6 +349,8 @@ async def run_n2n_server(
         except Exception as exc:
             logger.debug("N2N inbound %s ended: %s", peer_info, exc)
         finally:
+            if registered is not None:
+                inbound_peers.unregister_connection(registered)
             stop.set()
             for t in protocol_tasks:
                 t.cancel()

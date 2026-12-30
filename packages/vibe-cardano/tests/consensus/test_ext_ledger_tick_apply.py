@@ -90,7 +90,6 @@ from vibe.cardano.consensus.protocol.praos_common import MaxMajorProtVer
 from vibe.cardano.consensus.shelley.block import mk_shelley_header
 from vibe.cardano.consensus.shelley.ledger import ShelleyTip
 from vibe.cardano.ledger.core.base_types import (
-    NEUTRAL_NONCE,
     PositiveUnitInterval,
     mk_active_slot_coeff,
 )
@@ -266,18 +265,9 @@ def _preview_cfg() -> ExtLedgerCfg:
 
 
 def _praos_state(name: str) -> P.PraosState:
-    """A preview ``PraosState``; a 10.x 7-field state gets a neutral previous epoch
-    nonce (ouroboros-consensus 5598d9fbbb added the field; the first epoch
-    boundary overwrites it).
-    """
+    """A preview ``PraosState``: db-analyser 11.2.4's 8-field form."""
     data = (PREVIEW / name).read_bytes()
-    if data[2] == 0x87:
-        r = CborReader(data)
-        r.decode_list_len(), r.decode_word(), r.decode_list_len()
-        for _ in range(5):
-            r.skip_term()
-        at = r.offset()
-        data = bytes([0x82, 0x00, 0x88]) + data[3:at] + NEUTRAL_NONCE.to_cbor() + data[at:]
+    assert data[:3] == bytes([0x82, 0x00, 0x88]), name
     return P.decode_praos_state(data)
 
 

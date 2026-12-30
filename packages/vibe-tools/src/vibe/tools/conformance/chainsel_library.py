@@ -334,6 +334,7 @@ class ChainSelLibrarySink:
         self._ldb, _ = init.mk_ledger_db(init.init_from_genesis())
 
         self.events: list[Any] = []
+        self.written: list[bool] = []  # ``blockWrittenToDisk`` of every add_block
         cfg = cardano_chain_sel_config(k, epoch_length)
         frag: AnchoredFragment[Any] = AnchoredFragment.empty(ANCHOR_GENESIS)
         # M7.6.7b's one ChainDbEnv (it replaced ChainSel's test-only record):
@@ -372,6 +373,7 @@ class ChainSelLibrarySink:
         )
         await chain_sel_sync(cdb, msg)
         processed_chain_sel_message(cdb.cdb_chain_sel_queue, msg)
+        self.written.append(await promise.block_written_to_disk())
         await promise.block_processed()
 
     def tip(self) -> Any:
@@ -398,6 +400,25 @@ class ChainSelLibrarySink:
         ``HardForkLedgerErrorFromEra``.
         """
         return {h: _err_path(e) for h, e in self.invalid().items()}
+
+    def ledger_state(self) -> Any:
+        """The LedgerDB's volatile tip and its whole UTxO table, as a
+        :class:`~vibe.tools.conformance.blockdiff.LedgerSinkState` (what
+        :func:`~vibe.tools.conformance.blockdiff.ledger_digests` hashes).
+
+        A forker at ``VolatileTip``: ``forkerGetLedgerState`` and ``readAll`` of its
+        tables handle, then ``forkerClose``. Haskell: ``openNewForkerAtTarget``
+        (LedgerDB/V2.hs:667-679), ``readAll`` (LedgerDB/V2/LedgerSeq.hs:126-129).
+        """
+        from vibe.cardano.storage.ledger_db.api import VolatileTip
+        from vibe.tools.conformance.blockdiff import LedgerSinkState
+
+        forker = self._ldb.open_forker_at_target(VolatileTip())
+        try:
+            ref = forker.ledger_seq.current_handle()
+            return LedgerSinkState(ref.state, dict(ref.tables.read_all(ref.state)))
+        finally:
+            forker.forker_close()
 
     def close(self) -> None:
         """Close the DBs and remove the temporary directory."""

@@ -348,8 +348,8 @@ def _poison_state(state: _KESState) -> _KESState:
 class _HotKey:
     """The ``HotKey`` record that ``mkHotKeyWith`` builds with no key producer.
 
-    Haskell: ``mkHotKeyWith`` (HK:292-357) with ``keyThreadMay = Nothing``, so
-    ``finalize`` does nothing (HK:322-325): a finalized static key still signs.
+    Haskell: ``mkHotKeyWith`` (HK:292-357) with ``keyThreadMay = Nothing``, so its
+    ``finalize`` field (HK:170) is ``pure ()``: a finalized static key still signs.
     """
 
     __slots__ = ("_lock", "_max_kes_evolutions", "_state")
@@ -409,18 +409,24 @@ class _HotKey:
         return _KESState(replace(info, kes_evolution=cur), _KESKey(key.ocert, sign_key))
 
     def get_info(self) -> KESInfo:
-        """Haskell: ``getInfo = kesStateInfo <$> readMVar varKESState`` (HK:330)."""
+        """Haskell: the ``getInfo`` field (HK:149).
+
+        ``mkHotKeyWith`` sets it to ``kesStateInfo <$> readMVar varKESState`` (HK:292-357).
+        """
         with self._lock:
             return self._state.info
 
     def get_ocert_maybe(self) -> OCert | None:
-        """Haskell: ``getOCertMaybe`` (HK:331-334)."""
+        """Haskell: the ``getOCertMaybe`` field (HK:151), as ``mkHotKeyWith`` sets it (HK:292-357)."""
         with self._lock:
             key = self._state.key
             return None if key is None else key.ocert
 
     def is_poisoned(self) -> bool:
-        """Haskell: ``isPoisoned = kesKeyIsPoisoned . kesStateKey`` (HK:335)."""
+        """Haskell: the ``isPoisoned`` field (HK:153).
+
+        ``mkHotKeyWith`` sets it to ``kesKeyIsPoisoned . kesStateKey`` (HK:292-357).
+        """
         with self._lock:
             return self._state.key is None
 
@@ -437,4 +443,8 @@ class _HotKey:
             return kes_sign(state.key.sign_key, state.info.kes_evolution, to_sign)
 
     def finalize(self) -> None:
-        """No key producer, so nothing to release (HK:322-325)."""
+        """No key producer, so nothing to release.
+
+        Haskell: the ``finalize`` field (HK:170), ``pure ()`` when ``mkHotKeyWith`` has no
+        ``keyThreadMay`` (HK:292-357).
+        """
