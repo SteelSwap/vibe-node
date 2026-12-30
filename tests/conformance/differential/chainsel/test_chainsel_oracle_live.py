@@ -8,6 +8,13 @@ It replays every scenario of ``tests/conformance/vectors/chaindb/scenarios.jsonl
 on fresh ChainDB sessions (``vibe.tools.oracle.chaindb_vectors.compute``) and
 requires the outcomes and the Haskell-vs-Haskell controls to equal the frozen
 files.
+
+``test_frozen_loe_outcomes_match_the_oracle`` does the same for the LoE
+scenarios (``loe-scenarios.jsonl``, M7.0.16c) with
+``vibe.tools.oracle.chaindb_loe_vectors.compute``. Their ops
+(``chaindb_set_loe``, ``chaindb_trigger_reprocess``, ``chaindb_restart``) are
+first in e8, which is pinned for amd64 only: on an arm64 machine, whose pinned
+image lacks them, it skips and says so.
 """
 
 from __future__ import annotations
@@ -17,9 +24,17 @@ import json
 import pytest
 
 from vibe.tools.conformance.chainsel_diff import Codec, load_fixture, render_outcomes
-from vibe.tools.oracle import chaindb_vectors, ledger
+from vibe.tools.oracle import chaindb_loe_vectors, chaindb_vectors, ledger
 
 pytestmark = pytest.mark.oracle
+
+PENDING_LOE_VECTORS = pytest.mark.pending_evidence(
+    path="tests/conformance/vectors/chaindb/loe-scenarios.jsonl",
+    reason=(
+        "VNODE-807 (M7.0.16c T3): frozen from the e8 image (amd64 only) by "
+        "python -m vibe.tools.oracle.chaindb_loe_vectors --freeze"
+    ),
+)
 
 OPS = ("chaindb_open", "chaindb_add_block", "chaindb_tip", "chaindb_reopen", "chaindb_close")
 
@@ -61,3 +76,26 @@ def test_frozen_live_capture_outcomes_match_the_oracle() -> None:
     blocks, _ = load_fixture(fx.dir)
     assert render_outcomes(outcomes, Codec(list(blocks), blocks)) == fx.scenarios.read_text()
     assert extra["control"] == json.loads(fx.meta.read_text())["control"]
+
+
+@PENDING_LOE_VECTORS
+def test_frozen_loe_outcomes_match_the_oracle() -> None:
+    """The LoE scenarios (M7.0.16c) and their controls, again from the oracle image."""
+    if not ledger.image_available(ledger.DEFAULT_IMAGE):
+        pytest.skip(f"{ledger.DEFAULT_IMAGE} is not built (infra/ledger-oracle/README.md)")
+    try:
+        with ledger.SubprocessLedgerOracle() as o:
+            ops = o.version().get("ops", [])
+    except ledger.LedgerOracleError as e:
+        pytest.skip(str(e))
+    if not all(op in ops for op in chaindb_loe_vectors.LOE_OPS):  # type: ignore[operator]
+        pytest.skip(f"{ledger.DEFAULT_IMAGE}: {chaindb_loe_vectors.NO_LOE_OPS}")
+    run = chaindb_loe_vectors.compute()
+    assert not run.crashes, run.crashes
+    assert ledger.is_pinned(run.image_id)
+    assert (
+        chaindb_loe_vectors.render(run.outcomes) == chaindb_loe_vectors.LOE_SCENARIOS.read_text()
+    )
+    assert run.k is not None
+    ctl = chaindb_loe_vectors.control(run.outcomes, chaindb_loe_vectors.base_outcomes(), run.k)
+    assert ctl == json.loads(chaindb_loe_vectors.LOE_META.read_text())["control"]
