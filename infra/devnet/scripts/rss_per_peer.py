@@ -271,9 +271,20 @@ def read_tcp(proc_root: Path, pid: int) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
+# How ``docker inspect`` prints a network's unset address: an empty string up
+# to Docker 28, ``invalid IP`` from Docker 29 (the zero ``netip.Addr``), which
+# the step script's ``{{.GlobalIPv6Address}}`` gives for a network without IPv6.
+DOCKER_UNSET_ADDRESS = "invalid IP"
+
+
 def parse_peer(spec: str) -> tuple[str, list[str]]:
-    """``NAME=ADDR[ ADDR...]`` (spaces or commas) as ``(name, addresses)``."""
+    """``NAME=ADDR[ ADDR...]`` (spaces or commas) as ``(name, addresses)``.
+
+    Docker's unset-address text (:data:`DOCKER_UNSET_ADDRESS`) is skipped;
+    any other token that is not an address is an error.
+    """
     name, sep, rest = spec.partition("=")
+    rest = rest.replace(DOCKER_UNSET_ADDRESS, " ")
     addrs = [str(ipaddress.ip_address(a)) for a in re.split(r"[\s,]+", rest) if a]
     if not sep or not name or not addrs:
         raise ValueError(f"--peer {spec!r}: want NAME=ADDR with at least one address")

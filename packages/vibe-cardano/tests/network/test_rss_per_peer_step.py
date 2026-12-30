@@ -511,6 +511,22 @@ def test_parse_peer():
             R.parse_peer(bad)
 
 
+def test_parse_peer_skips_dockers_unset_address():
+    # Docker 29 prints a network's unset GlobalIPv6Address as "invalid IP"
+    # (Docker 28 printed ""); the step's docker inspect template passes it on.
+    assert R.parse_peer("haskell-node-1=192.0.2.2 invalid IP") == (
+        "haskell-node-1",
+        ["192.0.2.2"],
+    )
+    assert R.parse_peer("haskell-node-1=192.0.2.2 invalid IP 192.0.2.3 invalid IP") == (
+        "haskell-node-1",
+        ["192.0.2.2", "192.0.2.3"],
+    )
+    for bad in ("haskell-node-1=invalid IP", "haskell-node-1=192.0.2.2 invalid"):
+        with pytest.raises(ValueError):
+            R.parse_peer(bad)
+
+
 def test_mark_cli_keeps_earlier_marks(tmp_path):
     marks = tmp_path / "marks.json"
     assert R.main(["mark", "--marks", str(marks), "--key", "RECREATE_TWO_START"]) == 0
