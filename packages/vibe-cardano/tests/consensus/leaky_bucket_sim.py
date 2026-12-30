@@ -8,7 +8,9 @@ then this test-only clock plays its part for the one other thread the bucket
 has, the leaker:
 
 * time moves only in :meth:`ManualClock.thread_delay`, called by the action;
-* a delay due within the wait is fired at its deadline, oldest first, and if
+* a delay due within the wait (strictly before its end, as IOSim resumes the
+  action first at the wait's own end: :meth:`ManualClock.thread_delay`) is
+  fired at its deadline, oldest first, and if
   it is the timer the leaker is waiting on, the action waits for the leaker's
   reaction (a new timer, or ``on_empty``) before time moves on, as IOSim runs
   every thread at an instant before advancing;
@@ -140,11 +142,25 @@ class ManualClock:
         atomically(wait, max_retries=BLOCKING)
 
     def thread_delay(self, d: int, throws: bool) -> None:
-        """``threadDelay d`` under the manual clock (``d`` in picoseconds)."""
+        """``threadDelay d`` under the manual clock (``d`` in picoseconds).
+
+        Which timers fire before the action resumes, as IOSim orders one
+        instant: every timer due before ``target``, and every timer already
+        due at the current instant (the leaker it woke is runnable, so it runs
+        as soon as the action blocks again, even for ``threadDelay 0``). A
+        timer due exactly at ``target`` does not: the action's own delay ends
+        at that instant too, and IOSim resumes the action first, so it may act
+        (or end, and cancel the leaker) before the leaker's snapshot. That is
+        the "exact same time (courtesy of IOSim)" T:298-304 keeps
+        ``prop_noRefill`` away from; the frozen M7.0.16 answers
+        ``leaky-bucket-run`` rows 0, 11 and 13 show it (the action waits to
+        the very instant the bucket empties and ends with level 0, no
+        ``EmptyBucket``, ``onEmpty`` never run).
+        """
         target = self.now + d
         while True:
             with self._lock:
-                due = [x for x in self.delays if x.deadline <= target]
+                due = [x for x in self.delays if x.deadline < target or x.deadline <= self.now]
                 if not due:
                     self.now = target
                     return

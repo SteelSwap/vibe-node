@@ -15,8 +15,11 @@ Three kinds of check, kept apart:
   ``TMVar`` protocol, ``fillOnOverflow = False``, the early wake-up). Each
   says which lines it follows. They are vibe's reading of the code, not
   Haskell answers.
-* **Haskell answers** come from the M7.0.16 genesis-traces image
-  (``tests/conformance/consensus/test_leaky_bucket_vectors.py``, pending).
+* **Haskell answers** come from the M7.0.16 genesis-traces image, frozen in
+  ``tests/conformance/vectors/genesis/leaky-bucket-{run,gen}.jsonl`` and
+  replayed row by row by ``tests/conformance/consensus/test_leaky_bucket_vectors.py``.
+  ``test_action_wins_when_its_wait_ends_as_the_bucket_empties`` is the unit
+  test from the rows that first disagreed.
 """
 
 from __future__ import annotations
@@ -181,6 +184,65 @@ def test_no_refill(c: Fraction, r: Fraction, too_long: bool) -> None:
     else:
         assert kind == "ok", value
         assert sim.state_tuple(value[0]) == (c - Fraction(ps, PS) * r, ps, False)
+
+
+_EXACT_EDGE_ROWS = [
+    # (leaky-bucket-run row, capacity, rate, actions, Haskell's final level and time)
+    (0, Fraction(1), Fraction(1), [("wait", PS)], (Fraction(0), PS)),
+    (
+        11,
+        Fraction(100_000),
+        Fraction(500),
+        [("wait", 199 * PS), ("fill", Fraction(1)), ("wait", PS + 2 * PS // 1000)],
+        (Fraction(0), 200 * PS + 2 * PS // 1000),
+    ),
+    (
+        13,
+        Fraction(7, 3),
+        Fraction(2, 3),
+        [("wait", 3 * PS), ("fill", Fraction(1, 3)), ("wait", PS)],
+        (Fraction(0), 4 * PS),
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("row", "c", "r", "actions", "want"), _EXACT_EDGE_ROWS, ids=lambda x: str(x)
+)
+def test_action_wins_when_its_wait_ends_as_the_bucket_empties(row, c, r, actions, want) -> None:
+    """The action's wait ends at the very instant the bucket empties: the action resumes first.
+
+    The frozen M7.0.16 answers (``leaky-bucket-run.jsonl`` rows 0, 11, 13):
+    IOSim resumes the action whose ``threadDelay`` ends at the instant the
+    leaker's timer fires before the leaker, so ``evalAgainstBucket`` returns
+    level 0 at that time, ``onEmpty`` never runs and no ``EmptyBucket`` is
+    thrown, although the bucket is configured to throw (``prop_noRefill``
+    stays 1 µs away from this instant for that reason, T:298-304). Before
+    these rows the manual clock fired a timer due at the wait's end first
+    and threw.
+    """
+    clock = sim.ManualClock()
+    fired: list[int] = []
+    cfg = sim.mk_config(clock, c, r, True)
+    inner = cfg.on_empty
+
+    def on_empty() -> None:
+        fired.append(clock.now)
+        inner()
+
+    from dataclasses import replace
+
+    def action(b) -> None:
+        for kind, arg in actions:
+            if kind == "wait":
+                b.wait(arg)
+            else:
+                b.fill(arg)
+
+    kind, value = sim.run(replace(cfg, on_empty=on_empty), True, action, clock)
+    assert kind == "ok", f"row {row}: {value!r}"
+    assert sim.state_tuple(value[0]) == (*want, False)
+    assert fired == []
 
 
 # ---------------------------------------------------------------------------
