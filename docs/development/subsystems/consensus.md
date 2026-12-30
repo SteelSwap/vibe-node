@@ -455,6 +455,59 @@ or `tables` file. On preview, an env-gated test (`VIBE_PREVIEW_AB_DIR`) boots
 from a Haskell 11.2.4 snapshot and checks the header state of a second Haskell
 snapshot at the ImmutableDB tip.
 
+## The Genesis configuration (M7.3.19a, VNODE-784)
+
+The first part of [Genesis mode](../genesis-mode.md): the configuration every
+Genesis component reads, built as cardano-node 11.2.4 builds it. Nothing reads
+it yet, and the start-up refusal of `GenesisMode` stays until M7.3.19e.
+
+```mermaid
+flowchart LR
+  L["legacy config.json<br/>LowLevelGenesisOptions"] -->|"FromJSON GenesisConfigFlags<br/>Orphans.hs:49-59"| F["GenesisConfigFlags"]
+  E["envelope config.json<br/>Consensus.LowLevelGenesisOptions"] -->|"same parse (Q7)<br/>CardanoConfigAdapter.hs:282-295"| F
+  F --> M{"ConsensusMode<br/>POM.hs:957-963"}
+  M -->|GenesisMode| G["mkGenesisConfig (Just flags)"]
+  M -->|PraosMode| P["mkGenesisConfig Nothing<br/>(everything off)"]
+  G --> NC["NodeConfiguration.genesis_config"]
+  P --> NC
+```
+
+| Haskell | vibe |
+|---|---|
+| `GenesisConfigFlags`, `defaultGenesisConfigFlags` (consensus `Node/Genesis.hs:76-99`) | `node/genesis_config.py`: `GenesisConfigFlags`, `DEFAULT_GENESIS_CONFIG_FLAGS` |
+| `mkGenesisConfig`, `enableGenesisConfigDefault`, `disableGenesisConfig` (`Genesis.hs:101-190`) | `mk_genesis_config`, `ENABLE_GENESIS_CONFIG_DEFAULT`, `DISABLE_GENESIS_CONFIG` |
+| `GenesisConfig`, `LoEAndGDDConfig`, `LoEAndGDDParams` (`Genesis.hs:55-73, 192-198`) | `GenesisConfig`, `LoEAndGDDEnabled`/`LoEAndGDDDisabled`, `LoEAndGDDParams` |
+| `ChainSyncLoPBucketConfig`, `CSJConfig` (`ChainSync/Client.hs:187-233`), `HistoricityCutoff` (`Client/HistoricityCheck.hs:117-120`) | the same names in `node/genesis_config.py`, which the LoP, CSJ and historicity modules (M7.7.14, M7.7.15) import |
+| `FromJSON GenesisConfigFlags` (cardano-node `Orphans.hs:49-59`) | `pom.genesis_config_flags` |
+| `makeNodeConfiguration`'s `mGenesisConfigFlags` (`POM.hs:957-963`) | `pom.make_node_configuration`: `NodeConfiguration.genesis_config` is always a `GenesisConfig`, disabled in Praos mode |
+
+What `GenesisMode` with no `LowLevelGenesisOptions` gives, which is what the
+official mainnet, preview and preprod files give: LoE and GDD on with a 1 s GDD
+rate limit, CSJ on with jumps of 4320 slots, the LoP bucket on with 100 000
+tokens leaking at 500 per second, and a historicity cutoff of 133 200 s. The
+last two values and the jump size are the same on every network.
+
+Behaviour copied as Haskell has it:
+
+- **The options are parsed in every mode.** POM decodes `LowLevelGenesisOptions`
+  even in Praos mode (`POM.hs:409-410`), so a malformed object stops a Praos
+  configuration too; only `makeNodeConfiguration` drops the flags. Before this
+  part vibe kept the object as an unchecked dict.
+- **`BlockFetchGracePeriod` is dead.** It reaches `gcBlockFetchConfig` and
+  nothing else: the node runs `defaultBlockFetchConfiguration`'s constant 10 s
+  in both modes (consensus `Node.hs:981`).
+- **Times are exact.** `DiffTime` values are picoseconds, floored as `Pico`'s
+  `fromRational` floors, and `BucketRate` is an exact `Fraction`.
+
+The envelope dialect gets its flags from cardano-config, which is not vendored.
+vibe applies the legacy parse there too; open question Q7 on the design page
+measures the 11.2.4 binary to confirm the envelope's defaults.
+
+Evidence: `packages/vibe-cardano/tests/node/test_genesis_config.py`, hand-traced
+from the lines above (not Haskell answers). The Haskell answers are M7.0.16's T9
+vectors; `tests/conformance/genesis/test_genesis_config_vectors.py` reads them
+and skips as pending evidence until they are frozen.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 
