@@ -10,7 +10,12 @@ form. The Genesis library lanes (GSM, LoP, GDD, CSJ, Genesis block fetch,
 config) replay the same files against their code.
 
 The files are frozen from the pinned image (``genesis_traces.PINNED_IMAGES``)
-and read directly: a missing file fails, it does not skip.
+and read directly: a missing file fails, it does not skip. The one exception
+is a family whose frozen file comes with an image not built yet
+(:data:`PENDING`): its checks are ``pending_evidence`` on its meta path, so
+they fail once the file lands with the mark still there. A rebuilt image
+re-freezes the earlier families with their first freeze's bytes
+(:func:`test_earlier_families_keep_their_first_freeze_data`).
 """
 
 from __future__ import annotations
@@ -27,8 +32,34 @@ from vibe.tools.oracle import genesis_traces as G
 
 pytestmark = pytest.mark.conformance
 
-STDIN_FAMILIES = [f for f in G.FAMILIES if f.inputs is not None]
-DRAWN_FAMILIES = [f for f in G.FAMILIES if f.inputs is None]
+#: Families frozen with an image not built yet: family name -> why.
+PENDING: dict[str, str] = {
+    G.CSJ_GOVERNOR.name: (
+        "M7.0.16c (VNODE-807): the csj-governor family (T1(e)) comes with the "
+        "genesis-traces image rebuild; the frozen file is not committed yet"
+    ),
+}
+
+
+def _params(fams: list[G.Family]) -> list[Any]:
+    return [
+        pytest.param(
+            f,
+            id=f.name,
+            marks=[
+                pytest.mark.pending_evidence(
+                    path=str(f.meta_path.relative_to(G.REPO)), reason=PENDING[f.name]
+                )
+            ]
+            if f.name in PENDING
+            else [],
+        )
+        for f in fams
+    ]
+
+
+STDIN_FAMILIES = _params([f for f in G.FAMILIES if f.inputs is not None])
+DRAWN_FAMILIES = _params([f for f in G.FAMILIES if f.inputs is None])
 
 #: The exact keys each family's Haskell answer (stdin families) or record
 #: (drawn families) carries (README.md, "Fields per family"): a key the
@@ -102,6 +133,8 @@ ANSWER_KEYS: dict[str, set[str]] = {
         "local_roots_kept",
     },
     "fetch-genesis": {"id", "decisions", "peers_order_written", "demoted_dynamos", "trace"},
+    # Every step is compared by its replay, tests/conformance/network/test_csj_governor_vectors.py.
+    "csj-governor": {"id", "steps"},
 }
 #: ``config``'s answer when the parser rejects the file.
 CONFIG_ERROR_KEYS = {"id", "error"}
@@ -120,6 +153,7 @@ def _check_meta(
     command: list[str],
     function: str,
     rule: str,
+    replay: str = G.GENESIS_REPLAY,
 ) -> None:
     assert G.is_pinned(meta["exporter"]["image_id"]), meta["exporter"]["image_id"]
     assert meta["exporter"]["command"] == command
@@ -128,13 +162,19 @@ def _check_meta(
     assert meta["haskell"]["sources"] == G.haskell_sources()
     assert meta["haskell"]["cardano_node_sources"] == G.CARDANO_NODE_SOURCES
     assert meta["files"] == {n: hashlib.sha256(d).hexdigest() for n, d in sorted(files.items())}
+    assert meta["replay"] == replay
 
 
-@pytest.mark.parametrize("fam", STDIN_FAMILIES, ids=lambda f: f.name)
+@pytest.mark.parametrize("fam", STDIN_FAMILIES)
 def test_stdin_family_inputs_are_ours_and_answers_documented(fam: G.Family) -> None:
     data = fam.path.read_bytes()
     _check_meta(
-        _meta(fam.meta_path), {fam.path.name: data}, list(fam.command), fam.function, fam.rule
+        _meta(fam.meta_path),
+        {fam.path.name: data},
+        list(fam.command),
+        fam.function,
+        fam.rule,
+        fam.replay,
     )
     rows = G.load(data)
     assert fam.inputs is not None
@@ -164,17 +204,40 @@ def test_stdin_family_inputs_are_ours_and_answers_documented(fam: G.Family) -> N
             assert r["haskell"]["precondition_failed_at"] is None, r["case"]["id"]
 
 
-@pytest.mark.parametrize("fam", DRAWN_FAMILIES, ids=lambda f: f.name)
+@pytest.mark.parametrize("fam", DRAWN_FAMILIES)
 def test_drawn_family_records_are_documented(fam: G.Family) -> None:
     data = fam.path.read_bytes()
     _check_meta(
-        _meta(fam.meta_path), {fam.path.name: data}, list(fam.command), fam.function, fam.rule
+        _meta(fam.meta_path),
+        {fam.path.name: data},
+        list(fam.command),
+        fam.function,
+        fam.rule,
+        fam.replay,
     )
     rows = G.load(data)
     count = int(fam.command[-2])
     assert [r["id"] for r in rows] == list(range(count))
     for r in rows:
         assert set(r) == ANSWER_KEYS[fam.name], (fam.name, r["id"], r.keys())
+
+
+def test_earlier_families_keep_their_first_freeze_data() -> None:
+    """A rebuilt image re-freezes the earlier families byte for byte: only metas change.
+
+    ``genesis_traces.FIRST_FREEZE_FILES`` holds every data file's SHA-256 under
+    the first frozen image; the writer refuses a family whose data differs, and
+    a meta from a later image names the first one as ``data_unchanged_since``.
+    """
+    metas = {f.name: f.meta_path for f in G.FAMILIES} | {"peer-sim": G.PEER_SIM.meta_path}
+    assert set(G.FIRST_FREEZE_FILES) == set(metas) - set(PENDING)
+    for name, files in G.FIRST_FREEZE_FILES.items():
+        for n, sha in files.items():
+            assert hashlib.sha256((G.OUT_DIR / n).read_bytes()).hexdigest() == sha, (name, n)
+        meta = _meta(metas[name])
+        assert meta["files"] == files, name
+        first = meta.get("data_unchanged_since", meta["exporter"]["image_id"])
+        assert first == G.FIRST_FREEZE_IMAGE, name
 
 
 #: The ``events`` a peer-sim record can hold. Only the node's connection

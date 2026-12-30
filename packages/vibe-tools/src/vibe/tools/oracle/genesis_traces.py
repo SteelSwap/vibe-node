@@ -25,7 +25,11 @@ outbound-state     ``readAssociationMode`` and ``outboundConnectionsState``
 fetch-genesis      ``fetchDecisionsGenesisM`` (``BlockFetch/Decision/Genesis.hs``)
 peer-sim           every scenario of the Genesis ``TestSuite`` (Uniform, CSJ, GDD,
                    LongRangeAttack, LoE, LoP) through the peer simulator, with the CSJ
-                   roles and events of every run
+                   events of every run
+csj-governor       the ChainSync jumping governor's hooks (``mkJumping``,
+                   ``registerClient``, ``unregisterClient``, ``rotateDynamo``,
+                   ``Client/Jumping.hs``) over a handle collection under IOSim, on
+                   scripted client calls (:mod:`vibe.tools.oracle.csj_governor_cases`)
 =================  =======================================================================
 
 The ``*-gen``, ``gdd-static`` and ``peer-sim`` families draw their inputs with
@@ -58,15 +62,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from vibe.tools.oracle.csj_governor_cases import csj_governor_cases
 from vibe.tools.oracle.ledger import image_id
 from vibe.tools.oracle.toolbox import ImagePin
 
 __all__ = [
     "ALLOW_UNPINNED_ENV",
     "CARDANO_NODE_SOURCES",
+    "CSJ_GOVERNOR",
     "DEFAULT_IMAGE",
     "EXPORTER_DIR",
     "FAMILIES",
+    "FIRST_FREEZE_FILES",
+    "FIRST_FREEZE_IMAGE",
+    "GENESIS_REPLAY",
     "OUT_DIR",
     "PEER_SIM",
     "PINNED_IMAGES",
@@ -172,6 +181,9 @@ def haskell_sources() -> dict[str, str]:
 # Families
 # ---------------------------------------------------------------------------
 
+#: The test that checks every family's files (and replays none of them).
+GENESIS_REPLAY = "tests/conformance/genesis/test_genesis_traces_vectors.py"
+
 
 @dataclass(frozen=True, slots=True)
 class Family:
@@ -185,6 +197,8 @@ class Family:
     inputs: Callable[[], list[dict[str, Any]]] | None = None
     #: The generation rule, for the meta file.
     rule: str = ""
+    #: The test that replays the family, for the meta file.
+    replay: str = GENESIS_REPLAY
 
     @property
     def path(self) -> Path:
@@ -847,6 +861,81 @@ FAMILIES: tuple[Family, ...] = (
     ),
 )
 
+#: The ChainSync jumping governor (T1(e), M7.0.16c): stdin scripts, frozen with
+#: the image rebuild that added the subcommand.
+CSJ_GOVERNOR = Family(
+    "csj-governor",
+    ("csj-governor",),
+    "the Jumping hooks of mkJumping and registerClient, unregisterClient and rotateDynamo "
+    "(MiniProtocol/ChainSync/Client/Jumping.hs) over newChainSyncClientHandleCollection "
+    "under IOSim, called as Client.hs calls them; jgNextInstruction under a timeout",
+    csj_governor_cases,
+    "csj_governor_cases()",
+    "tests/conformance/network/test_csj_governor_vectors.py",
+)
+
+FAMILIES = (*FAMILIES, CSJ_GOVERNOR)
+
+#: The image every family before ``csj-governor`` was first frozen from.
+FIRST_FREEZE_IMAGE = "sha256:9aca8e8099e7124d50c4b7a4a622301dcd478a43fe8f946f76f9e382b3f83b73"
+
+#: Each of those families' data files and their SHA-256 under
+#: :data:`FIRST_FREEZE_IMAGE` (the families' ``.meta.json`` "files" at that
+#: freeze). A later image re-freezes them with the same bytes: only the metas
+#: change (their image ID and ``data_unchanged_since``). :func:`main` refuses
+#: to write, and ``--check`` reports, a family whose data differs.
+FIRST_FREEZE_FILES: dict[str, dict[str, str]] = {
+    "config": {"config.jsonl": "029f4a605a08019cea8631e971bc0e0478a092c831bdd19df7ce1363a8118226"},
+    "leaky-bucket-gen": {
+        "leaky-bucket-gen.jsonl": "76a9adf6198740d5dcb57cedd666edf683d827519f8d3922c009b3b4dfc9a8f4"
+    },
+    "leaky-bucket-run": {
+        "leaky-bucket-run.jsonl": "d9febaa09d92758e528de46cad07429a11642b17294dd209926e7bff1239bccd"
+    },
+    "gsm-gen": {
+        "gsm-gen.jsonl": "5d624a1f017f676286cae91ac4df048226497de3acb3a0cc090d68b73e332cb0"
+    },
+    "gsm-run": {
+        "gsm-run.jsonl": "8067f5b3e26819d7252cae1012c203643c41da345593ff800b196953a296e8d5"
+    },
+    "gdd-static": {
+        "gdd-static.jsonl": "96da7e750a4964260efdeccccef7639bb0d78195accc3c69e3a3471cf19cb363"
+    },
+    "gdd-run": {
+        "gdd-run.jsonl": "e5e60e3960028bdbaac27c975209d759b146f0ad5c7cc66a84b9ea52fffa1f4d"
+    },
+    "outbound-state": {
+        "outbound-state.jsonl": "822bdf3f974f030ded90ccc83182802026befc9906350caac984a50a2f3c71f2"
+    },
+    "fetch-genesis": {
+        "fetch-genesis.jsonl": "f3417598579c0c19b87f94db5d54012ef09fe94a32411af89029805ceb0f5588"
+    },
+    "peer-sim": {
+        "peer-sim-keys.jsonl": "1ba994fc1f716b8fffddef5266d14f325a285eb2dcd4b8999d22d02933e1487a",
+        "peer-sim_00.jsonl": "05e5fcaa01c37ca99ab81f35cbeeee82a841cec110031ff67e589216c8f3d25f",
+        "peer-sim_01.jsonl": "04e08378f208e3db2072167aabfff8dc4782af33f68a229cbe68093aa92ee76e",
+        "peer-sim_02.jsonl": "a36b76e1abe09a1a15933333a38a71c8df4c6dbe865f4b9be7c84ae94cb0f295",
+        "peer-sim_03.jsonl": "69a344d97d31db0c21604981f7f54ea7e7aac0cad4bdfaf82e87b7567e5ca44c",
+        "peer-sim_04.jsonl": "9db22c91ba430c223f4e4c3df8fac7fa12ba94cffacbcda08421eada5bc9d95e",
+        "peer-sim_05.jsonl": "5aa09a8743e27cb18272ef7f7fa3c1db1c77f59d0cc1fafaa2753d5a86231c0f",
+        "peer-sim_06.jsonl": "0485b35fa21e95f4ea9b7e6d1607c9bd90753f7d49a523e77ccb839a761981a2",
+        "peer-sim_07.jsonl": "0d0ca4e80ecf854e3a6a4b3fa5d68b7185f22554ca3ee335f6eed8e1f11e50f5",
+        "peer-sim_08.jsonl": "bbe22b9100167e26d679c0fbb271618a4310f98d08ef516838f408b50cd1fd3b",
+        "peer-sim_09.jsonl": "7055e9f1fe6e12f7812911e4411ec12eac0ec4842eb849d311ead487104b771a",
+        "peer-sim_10.jsonl": "7b290f290b842f02752e1117f9712083e17f9cf1ab46802aefaca72b7d573ce7",
+        "peer-sim_11.jsonl": "9758abdbda51cab4352384cf943c6adc25adaafa76feece03c4f0e1a0f096d2e",
+        "peer-sim_12.jsonl": "791cb57867317b9e3212b3911673b41a2b875fd74e711f88aadcb0e053bb46e1",
+        "peer-sim_13.jsonl": "816e9c4d4f4a17ac3f522247c36a3637b9dbbbc2fa19e3c1eaf29394489797d7",
+        "peer-sim_14.jsonl": "0e98c6302ef5bda3f452ded33306b9a435e7d9c5aab727f4e3259ade04659908",
+        "peer-sim_15.jsonl": "0a82c2a2e4f93b6beb8cf1b15475fd314fc66eabf66145834a78dcd46e98dbf5",
+        "peer-sim_16.jsonl": "ad1ffe909ef45fc3fc70bd75fba30f8eb1079bf1cd5140d3a2a210dc408e376b",
+        "peer-sim_17.jsonl": "33de8d8ad4f58ef572bef45a4475d88abc3939799e695b3415a9159d65da3ef0",
+        "peer-sim_18.jsonl": "34e95c3fe63d4752f77c20525e6f39db38698774e0ec0cf14c22419067770a9a",
+        "peer-sim_19.jsonl": "634cccc2c26ca5c310b91d7667525202fcbc84ee5fceb138fc97f5b22e68b782",
+        "peer-sim_20.jsonl": "a909ec58d3158cefd59a8d0fd15b377e727de7c8c6a6fcc635964671e63574ec",
+    },
+}
+
 
 # ---------------------------------------------------------------------------
 # Running the image
@@ -932,9 +1021,15 @@ def meta_for(
     version: dict[str, Any],
     function: str,
     rule: str,
+    replay: str = GENESIS_REPLAY,
 ) -> dict[str, Any]:
-    """The ``.meta.json`` of one family."""
-    return {
+    """The ``.meta.json`` of one family.
+
+    A family of :data:`FIRST_FREEZE_FILES` frozen from another image records
+    that image as ``data_unchanged_since``: its data files are the first
+    freeze's bytes (:func:`main` writes nothing else).
+    """
+    meta = {
         "exporter": {
             "image": DEFAULT_IMAGE,
             "image_id": iid,
@@ -959,11 +1054,18 @@ def meta_for(
             "function": function,
         },
         "generation": {"rule": rule},
-        "files": {n: hashlib.sha256(d).hexdigest() for n, d in sorted(files.items())},
+        "files": _shas(files),
         "json_form": JSON_FORM,
-        "replay": "tests/conformance/genesis/test_genesis_traces_vectors.py",
+        "replay": replay,
         "regenerate": "python -m vibe.tools.oracle.genesis_traces",
     }
+    if name in FIRST_FREEZE_FILES and iid != FIRST_FREEZE_IMAGE:
+        meta["data_unchanged_since"] = FIRST_FREEZE_IMAGE
+    return meta
+
+
+def _shas(files: dict[str, bytes]) -> dict[str, str]:
+    return {n: hashlib.sha256(d).hexdigest() for n, d in sorted(files.items())}
 
 
 def _dump(meta: dict[str, Any]) -> str:
@@ -991,7 +1093,7 @@ def main(argv: list[str] | None = None) -> int:
     version = json.loads(_docker(iid, ["--version"]))
     wanted = set(args.family) if args.family else None
 
-    jobs: list[tuple[str, list[str], Path, Callable[[], dict[str, bytes]], str, str]] = []
+    jobs: list[tuple[str, list[str], Path, Callable[[], dict[str, bytes]], str, str, str]] = []
     for fam in FAMILIES:
         jobs.append(
             (
@@ -1001,6 +1103,7 @@ def main(argv: list[str] | None = None) -> int:
                 lambda fam=fam: {fam.path.name: _run_family(iid, fam)},
                 fam.function,
                 fam.rule,
+                fam.replay,
             )
         )
     jobs.append(
@@ -1011,14 +1114,23 @@ def main(argv: list[str] | None = None) -> int:
             lambda: _run_peer_sim(iid),
             PEER_SIM.function,
             PEER_SIM.rule,
+            GENESIS_REPLAY,
         )
     )
     status = 0
-    for name, command, meta_path, run, function, rule in jobs:
+    for name, command, meta_path, run, function, rule, replay in jobs:
         if wanted is not None and name not in wanted:
             continue
         want = run()
-        meta = _dump(meta_for(name, command, want, iid, version, function, rule))
+        first = FIRST_FREEZE_FILES.get(name)
+        if first is not None and first != _shas(want):
+            print(
+                f"{name}: DATA CHANGED since {FIRST_FREEZE_IMAGE}; nothing written",
+                file=sys.stderr,
+            )
+            status = 1
+            continue
+        meta = _dump(meta_for(name, command, want, iid, version, function, rule, replay))
         if args.check:
             have = {n: (OUT_DIR / n).read_bytes() for n in want if (OUT_DIR / n).is_file()}
             same = have == want and meta_path.is_file() and meta_path.read_text() == meta
