@@ -13,9 +13,17 @@ label = "the generator and its freeze command (vibe.tools.oracle.decode_edge_vec
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-tools/src/vibe/tools/oracle/decode_edge_vectors.py"
 
 [[evidence]]
-label = "the offline checks and the vibe-vs-Haskell comparison"
+label = "the offline checks and the strict vibe-vs-Haskell comparison through the node's decoders (N2C codec, Conway GenTx payload decoder, registered strict block decoder): verdict, TxId, GenTx failure offset and envelope/block failure text agree on all 27,347 requests; the transaction's own failure text is the fork's, 16 strict xfails (VNODE-686)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_decode_edge_vectors.py"
 
 [[evidence]]
 label = "Haskell's frozen answers and their provenance (meta.json: image ID, op, input hashes)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/oracle-decode/edges/meta.json"
+
+[[evidence]]
+label = "the N2C codec's failure text fixed to cborg's Show DeserialiseFailure (offset and escapes), found by these probes (run_decoder)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/src/vibe/cardano/network/node_to_client/_cbor_codec.py"
+
+[[evidence]]
+label = "the fork failure-text gap entries, with the decode-edge counts (gaps/serialization.md)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/docs/specs/gaps/serialization.md"
