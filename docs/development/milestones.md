@@ -338,6 +338,8 @@ Since 2026-12-24 a module may be split into parts (`a`, `b`, ...), each with its
 | VNODE-645 | M7.3.8b Praos envelope checks | S3a | In Progress |
 | VNODE-646 | M7.3.8c block-body integrity checks | S3a | In Progress (needs M7.1.12a) |
 | VNODE-747 | M7.3.8d Byron block integrity (`verifyBlockIntegrity`, `blockMatchesHeader`) as a library | S3a | In Progress |
+| VNODE-804 | M7.3.8h injector header cases (`kes_sig_bitflip`, `leader_value_too_big`, `known_invalid_header`), pending M7.7.13; live record in `infra/devnet/results/m7.3.8h-8i-injector/` | S0b | In Progress (PR) |
+| VNODE-805 | M7.3.8i injector live chain (`far_future_header`, `near_future_header`), pending M7.7.13; same record | S0b | In Progress (PR) |
 | VNODE-647 | M7.3.9a Praos header crypto checks | S3a | In Progress |
 | VNODE-683 | M7.3.9b real-chain and live-node evidence for the header checks | S3a | Backlog (local half built on `m7.3.9b-praos-header-evidence`; the preview run done in wave R, the PV 11 preview tail in wave R2 on `m7.3.9b-pv11-preview-tail`; preprod and the live-node mutations blocked on ops data) |
 | VNODE-648 | M7.3.11a protocol ledger view and forecast bounds | S3a | In Progress |
