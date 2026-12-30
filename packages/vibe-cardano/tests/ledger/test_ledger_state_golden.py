@@ -596,12 +596,129 @@ def test_state_tx_out_refuses_what_the_wire_decoder_refuses() -> None:
         decode_new_epoch_state(_conway_variant(zero))
 
 
-@pytest.mark.parametrize("era", [TxOutEra.ALLEGRA, TxOutEra.MARY, TxOutEra.ALONZO])
-def test_pre_babbage_cbor_tx_out_in_state_is_m7_1_15(era: TxOutEra) -> None:
-    """``ShelleyTxOut`` with a Mary value and ``AlonzoTxOut`` in a state: held off to M7.1.15."""
-    d = VersionedDecoder(b"\x82\x41\x00\x00", int(era))
-    with pytest.raises(NotImplementedError, match="M7.1.15"):
-        nes_codec.dec_share_tx_out(d, era)
+_PRE_BABBAGE = {
+    "Allegra": nes_codec.ALLEGRA,
+    "Mary": nes_codec.MARY,
+    "Alonzo": nes_codec.ALONZO,
+}
+
+
+def _pre_babbage_nes(era: str):  # type: ignore[no-untyped-def]
+    data = (CONSENSUS / f"cardano/disk/LedgerState_{era}").read_bytes()
+    s, e = _nes_in_hfc(data)
+    codec = _PRE_BABBAGE[era]
+    return data[s:e], codec, nes_codec.decode_new_epoch_state(data[s:e], codec)
+
+
+def _wire_value(e: Encoder, coin: int, ma: dict[bytes, dict[bytes, int]]) -> None:
+    """``encCBOR @MaryValue``: a coin, or ``[coin, multiasset]`` (Mary/Value.hs:354-362)."""
+    if not ma:
+        e.encode_word(coin)
+        return
+    e.encode_list_len(2)
+    e.encode_word(coin)
+    e.encode_map_len(len(ma))
+    for pid, assets in ma.items():
+        e.encode_bytes(pid)
+        e.encode_map_len(len(assets))
+        for name, n in assets.items():
+            e.encode_bytes(name)
+            e.encode_word(n)
+
+
+def _wire_out(era: str, out: CompactTxOut, data_hash: bytes | None = None) -> bytes:
+    """The golden's output as the era's CBOR ``TxOut``: ``[addr, value(, datum hash)]``."""
+    e = Encoder(Version(int(_PRE_BABBAGE[era].version)))
+    e.encode_list_len(2 if data_hash is None else 3)
+    e.encode_bytes(out.compact_addr())
+    _wire_value(e, *out.value(_PRE_BABBAGE[era].tx_out_era))
+    if data_hash is not None:
+        e.encode_bytes(data_hash)
+    return e.result()
+
+
+@pytest.mark.parametrize("era", sorted(_PRE_BABBAGE))
+def test_pre_babbage_utxo_state_accepts_cbor_tx_out(era: str) -> None:
+    """``decShareCBOR``: a non-bytes entry is the era's ``decCBOR`` (M7.1.15).
+
+    ``ShelleyTxOut`` for Allegra and Mary (Shelley/TxOut.hs:159-177) and ``AlonzoTxOut``
+    for Alonzo (Alonzo/TxOut.hs:390-426). Each golden (ouroboros-consensus
+    ``LedgerState_<Era>``, one output; Mary's and Alonzo's hold a multi-asset value) has its
+    MemPack entry written as the CBOR ``TxOut``: the state decodes to the same value and
+    re-encodes (with MemPack) to the golden bytes.
+    """
+    raw, codec, nes = _pre_babbage_nes(era)
+    [out] = nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo.values()
+    packed = out.mempack()
+    entry = b"\x58" + bytes([len(packed)]) + packed
+    assert raw.count(entry) == 1
+    variant = raw.replace(entry, _wire_out(era, out))
+    back = nes_codec.decode_new_epoch_state(variant, codec)
+    assert back == nes
+    assert nes_codec.encode_new_epoch_state(back, codec) == raw
+
+
+def test_alonzo_utxo_state_cbor_tx_out_keeps_its_datum_hash() -> None:
+    """Three items of ``DecCBOR (AlonzoTxOut era)`` keep the datum hash (Alonzo/TxOut.hs:390-412).
+
+    ``Just 3`` is ``mkTxOutCompact`` with ``SJust`` the hash; the indefinite form reads
+    the hash before the break. Mary's
+    ``ShelleyTxOut`` has no third item (``decodeRecordNamed "ShelleyTxOut" (const 2)``).
+    """
+    raw, codec, nes = _pre_babbage_nes("Alonzo")
+    [(txin, out)] = nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo.items()
+    packed = out.mempack()
+    entry = b"\x58" + bytes([len(packed)]) + packed
+    dh = bytes(range(32))
+    with_dh = _wire_out("Alonzo", out, dh)
+    got = nes_codec.decode_new_epoch_state(raw.replace(entry, with_dh), codec)
+    [back] = got.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo.values()
+    assert back.data_hash() == dh
+    assert back.value(TxOutEra.ALONZO) == out.value(TxOutEra.ALONZO)
+    assert back.compact_addr() == out.compact_addr()
+    indef = b"\x9f" + with_dh[1:] + b"\xff"
+    again = nes_codec.decode_new_epoch_state(raw.replace(entry, indef), codec)
+    assert again == got
+    mary_raw, mary_codec, mary = _pre_babbage_nes("Mary")
+    [mout] = mary.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo.values()
+    mpacked = mout.mempack()
+    mentry = b"\x58" + bytes([len(mpacked)]) + mpacked
+    with pytest.raises(DecoderErrorDeserialiseFailure):
+        nes_codec.decode_new_epoch_state(
+            mary_raw.replace(mentry, _wire_out("Mary", mout, dh)), mary_codec
+        )
+
+
+@pytest.mark.parametrize(
+    ("era", "case"),
+    [
+        ("Allegra", "multi-asset value"),
+        ("Mary", "datum hash"),
+        ("Alonzo", "map form"),
+        ("Alonzo", "four items"),
+    ],
+)
+def test_pre_babbage_state_tx_out_refuses_what_the_era_refuses(era: str, case: str) -> None:
+    """The era's ``decCBOR`` refuses what its transaction body refuses on key 1.
+
+    Allegra's value is ``Coin`` (``decodeWord64``, "expected word"); Mary's
+    ``ShelleyTxOut`` has two items; Alonzo's ``AlonzoTxOut`` is a 2- or 3-item array (no
+    Babbage map form, "wrong number of terms" past three).
+    """
+    raw, codec, nes = _pre_babbage_nes(era)
+    [out] = nes.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo.values()
+    packed = out.mempack()
+    entry = b"\x58" + bytes([len(packed)]) + packed
+    addr = out.compact_addr()
+    head = b"\x58" + bytes([len(addr)]) + addr
+    bad = {
+        "multi-asset value": b"\x82" + head + b"\x82\x1a\x00\x0f\x42\x40\xa0",
+        "datum hash": _wire_out(era, out, bytes(32)),
+        "map form": b"\xa2\x00" + head + b"\x01\x1a\x00\x0f\x42\x40",
+        "four items": b"\x84" + head + b"\x1a\x00\x0f\x42\x40\x58\x20" + bytes(32) + b"\x00",
+    }[case]
+    with pytest.raises(DecoderErrorDeserialiseFailure):
+        nes_codec.decode_new_epoch_state(raw.replace(entry, bad), codec)
 
 
 def test_utxo_tables_range_reads() -> None:

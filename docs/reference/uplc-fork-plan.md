@@ -47,7 +47,7 @@ from Haskell are listed in the [uplc gap report](uplc-gap-report.md).
 
 | | Commit | Contents |
 |---|---|---|
-| vibe-node's pin (`vendor/uplc`) | `2e74e803` | fork `master`: the merge of uplc #24 (pyblst pinned to the theeldermillenial/pyblst fork built against blst 0.3.15, M7.5.5b), after the #23 merge (the cbor2 6.3.0.post1 index bump, M7.1.4d, no code change), so #11 to #24 (#19: the V1/V2 script-context types, 5.9a; #20: the CEK random-term differential, whole-transaction-budget goldens and benchmark, 5.6; #21: hygiene; #22: the V3 script-context types, 5.9b). Wave K moved the pin from `d92c2846`, the #22 head, which 5.9b had pinned before #22 merged, to the #22 merge `c425ecff`; wave S (M7.1.4d) moved it on to the #23 merge (`a87125d1`), and M7.5.5b to the #24 merge |
+| vibe-node's pin (`vendor/uplc`) | `8c88c5c5` | fork `master`: the merge of uplc #26 (the faster CEK machine, M7.5.12), after the #25 merge (builtin names printed as plutus 1.71's, M7.5.1) and the merge of uplc #24 (pyblst pinned to the theeldermillenial/pyblst fork built against blst 0.3.15, M7.5.5b), after the #23 merge (the cbor2 6.3.0.post1 index bump, M7.1.4d, no code change), so #11 to #24 (#19: the V1/V2 script-context types, 5.9a; #20: the CEK random-term differential, whole-transaction-budget goldens and benchmark, 5.6; #21: hygiene; #22: the V3 script-context types, 5.9b). Wave K moved the pin from `d92c2846`, the #22 head, which 5.9b had pinned before #22 merged, to the #22 merge `c425ecff`; wave S (M7.1.4d) moved it on to the #23 merge (`a87125d1`), M7.5.5b to the #24 merge, M7.5.1 to the #25 merge (`1f4560d5`) and M7.5.12 to the #26 merge |
 | Open | none | |
 
 The next fork PR to merge on `master` reaches vibe-node with the next pin

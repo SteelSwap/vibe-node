@@ -72,7 +72,8 @@ class SecurityParam:
 
     Haskell: ``Ouroboros.Consensus.Config.SecurityParam.SecurityParam``
     (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Config/SecurityParam.hs:38-40),
-    re-exported by ``Ouroboros.Consensus.Protocol.Abstract`` (A:39).
+    re-exported by the export list of the ``module Ouroboros.Consensus.Protocol.Abstract``
+    header (A:14-40).
 
     Attributes:
         max_rollbacks: ``maxRollbacks``: a non-zero ``Word64``.
@@ -239,8 +240,9 @@ class ChainOrder[SV, Cfg, Reason](Protocol):
     ``compareCandidateChains`` via ``compareAnchoredFragments``).
     Whether to switch is decided by ``preferCandidate``, which must never be
     replaced by the ``Ord``: Praos with the restricted VRF tiebreaker is
-    deliberately not transitive
-    (vendor/ouroboros-consensus/ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:213-228).
+    deliberately not transitive (the ``ChainOrder (PraosTiebreakerView c)`` instance and its
+    Haddock note,
+    vendor/ouroboros-consensus/ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:187-270).
     """
 
     def prefer_candidate(self, cfg: Cfg, ours: SV, cand: SV) -> ShouldSwitchOutcome[Reason]:

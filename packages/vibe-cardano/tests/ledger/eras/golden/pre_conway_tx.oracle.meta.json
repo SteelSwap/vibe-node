@@ -13,8 +13,8 @@
         "a27f04c575ee70227343ef71b0667cd148b4197597bcb810e3af2d67295d014e"
       ],
       [
-        "allegra tx.cbor golden without update and genesis/MIR certificates",
-        "f17fef211fef0bafa9944c2242b38db3f90f4d47a99ad2422472d65867a1ede3"
+        "allegra tx.cbor golden",
+        "ac40135413a4c8fec85221877d4d47d6b2a59c7ed82e85445353a6a8920e93df"
       ],
       [
         "preview alonzo tx 0",
@@ -31,8 +31,8 @@
         "48ee7c0b83cdc19c7fd4cfa1ee2177cdc836d5f77684287c9a9820eeee51a82a"
       ],
       [
-        "alonzo tx.cbor golden without update and genesis/MIR certificates",
-        "317b57e092a08831f991ea53df04300b0d2dc5132126695f96f34bec85f616b3"
+        "alonzo tx.cbor golden",
+        "01c18ea0c93be3ad0b20e049db409bd1d977d27852fd9e620de898eaaee9c97e"
       ],
       [
         "preview alonzo tx 0",
@@ -49,8 +49,8 @@
         "48ee7c0b83cdc19c7fd4cfa1ee2177cdc836d5f77684287c9a9820eeee51a82a"
       ],
       [
-        "babbage tx.cbor golden without update and genesis/MIR certificates",
-        "384f3e4911d85110e9df4139c314a51b7750d2ce17d640638ca5282a4126ed72"
+        "babbage tx.cbor golden",
+        "65ce8f1a8b62b2ee780a253ba52481a1b44d0da5483411e10712e39ea1a64c19"
       ],
       [
         "preview alonzo tx 0",
@@ -91,8 +91,8 @@
         "a27f04c575ee70227343ef71b0667cd148b4197597bcb810e3af2d67295d014e"
       ],
       [
-        "mary tx.cbor golden without update and genesis/MIR certificates",
-        "3c00f79cccc5b3a0503653dead84d028edaa04e696e56133d8001b8687eb9d89"
+        "mary tx.cbor golden",
+        "f85c2168de3b3294ba13067b6d8b4a15ae20de10e7130ca6a8b08b4e8395a367"
       ],
       [
         "preview alonzo tx 0",
@@ -109,8 +109,8 @@
         "3e1e35042b0d70bfc308794399895e20abf6cf06f32bd0cd6fb7bf211c59b3dc"
       ],
       [
-        "shelley tx.cbor golden without update and genesis/MIR certificates",
-        "90dd4495a2e98b2120fb303151fcfbe59b1e1e0277ef79261ac4c91923f6acb8"
+        "shelley tx.cbor golden",
+        "a8e1dbb432ee6c809ff0a5a901584920c86fa1f69199d317e476f0275965ba7f"
       ],
       [
         "preview alonzo tx 0",
@@ -123,40 +123,40 @@
     ]
   },
   "oracle": {
-    "image_id": "sha256:0d75268a21b0d6b1be8c1976c1e2716e454c3d78e5931f2dcd16845bba9ab30f",
+    "image_id": "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",
     "target": "cardano-node 11.2.4"
   },
   "per_era": {
     "allegra": {
-      "accepted": 238,
+      "accepted": 276,
       "mutations": 1000,
       "preview": 0,
       "probes": 161,
       "rows": 1161
     },
     "alonzo": {
-      "accepted": 329,
+      "accepted": 353,
       "mutations": 1000,
       "preview": 2,
       "probes": 160,
       "rows": 1162
     },
     "babbage": {
-      "accepted": 217,
+      "accepted": 223,
       "mutations": 1000,
       "preview": 0,
       "probes": 160,
       "rows": 1160
     },
     "mary": {
-      "accepted": 248,
+      "accepted": 278,
       "mutations": 1000,
       "preview": 0,
       "probes": 161,
       "rows": 1161
     },
     "shelley": {
-      "accepted": 134,
+      "accepted": 133,
       "mutations": 1000,
       "preview": 0,
       "probes": 161,

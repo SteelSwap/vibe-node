@@ -5095,9 +5095,10 @@ is equivalent, in Haskell too: UTXOW's missing-script check reads its own
 `getReferenceScripts` of the same union (`sRefs`, Babbage Rules/Utxow.hs:354-369), and a
 native script outside `ScriptsProvided` is only not evaluated.
 
-Held off, with owners: the CBOR of `MissingRedeemers` for a certifying purpose (the
-`ConwayTxCert` encoder, m7.1.9); the `ConwayContextError` CBOR inside `BadTranslation`
-(m7.8.10). Done since: the UTXO rule and the `UtxoEnv`/`AlonzoStAnnTx` types (m7.4.9a),
+Held off, with owners: the `ConwayContextError` CBOR inside `BadTranslation`
+(m7.8.10). Done since: the CBOR of `MissingRedeemers` for a certifying purpose (m7.1.9's
+`ConwayTxCert` encoder; Haskell's `ApplyTxError` bytes on the 48 scripts-needed cases
+that report one), the UTXO rule and the `UtxoEnv`/`AlonzoStAnnTx` types (m7.4.9a),
 the Plutus scripts with context for phase 2 (m7.4.9b), the ledger-level differential
 sink (m7.4.21).
 

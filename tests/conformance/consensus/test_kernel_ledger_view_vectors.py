@@ -32,7 +32,10 @@ Rows:
   boundary (the ``epoch-boundary`` vectors' ``post.pd.cbor``), with two TICKF mutants;
 * past ``maxFor``: the forge's forecast raises Haskell's ``OutsideForecastRange``
   (``outsideForecastAt``, ``outsideForecastMaxFor``, ``outsideForecastFor``) for
-  every such row, so the forge traces ``TraceNoLedgerView`` there.
+  every such row, so the forge traces ``TraceNoLedgerView`` there;
+* the TICKF pparams half (M7.3.11): on the PV 10 to 11 devnet boundaries
+  (``ledger/hardfork-pv11``), the forge's next-epoch view has the size limits,
+  protocol version and pool distribution of Haskell's ledger after the boundary.
 """
 
 from __future__ import annotations
@@ -410,3 +413,87 @@ def test_mithril_boot_reads_the_highest_numbered_ledger_snapshot(
     kernel = _ForgeView(cardano_ledger_config(read_cardano_protocol_params(npc)), ext)
     tip = next(v for v in row["views"] if v["slot"] == row["forecast_at"])
     _same_view(kernel.ledger_view(tip["slot"]), tip)
+
+
+# --- The TICKF pparams half: a real PV 10 to 11 boundary ---------------------------
+
+PV11 = VECTORS / "ledger/hardfork-pv11"
+PV11_CASES = {c["name"]: c for c in json.loads((PV11 / "meta.json").read_text())["cases"]}
+
+
+def _pv11_file(name: str, file: str) -> bytes:
+    """A file of the ``hardfork-pv11`` boundary case ``name``, checked against its sha256."""
+    data = (PV11 / name / file).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == PV11_CASES[name]["sha256"][file]
+    return data
+
+
+def _pv11_forge_view(name: str) -> _ForgeView:
+    """The forge's forecast from the db-analyser snapshot just before the case's boundary."""
+    case = PV11_CASES[name]
+    ext = decode_ext_ledger_state(
+        (PV11 / "chain/snapshot" / case["snapshot"] / "state").read_bytes()
+    )
+    path = PV11 / "chain/env/configuration.yaml"
+    npc = build_node_configuration(["run", "--config", str(path)]).protocol_config
+    return _ForgeView(cardano_ledger_config(read_cardano_protocol_params(npc)), ext)
+
+
+def _size_and_version(view: PraosLedgerView) -> tuple[int, int, tuple[int, int]]:
+    pv = view.plv_protocol_version
+    return view.plv_max_header_size, view.plv_max_body_size, (int(pv.major), int(pv.minor))
+
+
+@pytest.mark.parametrize(
+    ("name", "before", "after"),
+    [("ratify-before", (10, 0), (10, 0)), ("enact-before", (10, 0), (11, 0))],
+)
+def test_forge_next_epoch_view_has_haskells_post_boundary_pparams(
+    name: str, before: tuple[int, int], after: tuple[int, int]
+) -> None:
+    """The next epoch's size limits and protocol version are the ones Haskell's ledger
+    holds after the boundary: TICKF's rotation (``cur = nextEpochPParams`` in the
+    ``transitionRules`` of ``STS (TICKF era)``, Conway Rules/Tickf.hs:22-66), not the
+    held state's.
+
+    The M7.0.12 devnet ran a ``HardForkInitiation`` to 11.0, ratified at the boundary
+    into epoch 3 and enacted at the one into epoch 4. The state is the db-analyser
+    11.2.4 snapshot one block before each boundary; Haskell's answer is the pinned
+    oracle's tick of it to the boundary's first slot (``post.nes.cbor`` and
+    ``post.pd.cbor``, M7.4.23). Checked through the forge's hard fork forecast
+    (M7.3.11, rehomed from the deleted kernel at the M7.6.9d cutover) at the first slot
+    of the next epoch and at ``maxFor - 1``; ``maxFor`` is ``OutsideForecastRange``.
+
+    Mutation check: at the enacting boundary the held state's version is 10.0 and
+    Haskell's next-epoch one 11.0, so a next-epoch view that kept the held
+    parameters fails; at the ratifying boundary 10.0 stays, so one that applied the
+    hard fork a boundary early fails.
+    """
+    from vibe.cardano.ledger.eras.conway.governance.state import typed_conway_gov_state
+
+    case = PV11_CASES[name]
+    post = nes_codec.decode_new_epoch_state(_pv11_file(name, "post.nes.cbor"), nes_codec.CONWAY)
+    pp = typed_conway_gov_state(
+        post.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+    ).cgs_cur_pparams
+    pv = pp.cpp_protocol_version
+    want = (pp.cpp_max_b_h_size, pp.cpp_max_b_b_size, (int(pv.major), int(pv.minor)))
+    assert want[2] == after
+    want_pd = _pv11_file(name, "post.pd.cbor")
+    fv = _pv11_forge_view(name)
+    assert fv.ext.ledger_state.era == CONWAY
+    tip = case["tip_slot"]
+    assert _size_and_version(fv.ledger_view(tip))[2] == before
+    first = case["tick_slot"]
+    with pytest.raises(fc.OutsideForecastRange) as e:
+        fv.ledger_view(tip + 10**6)
+    max_for = e.value.outside_forecast_max_for
+    assert first < max_for
+    with pytest.raises(fc.OutsideForecastRange):
+        fv.ledger_view(max_for)
+    for slot in (first, max_for - 1):
+        view = fv.ledger_view(slot)
+        assert _size_and_version(view) == want, slot
+        enc = Encoder(CONWAY_VERSION)
+        enc_pool_distr(enc, view.plv_pool_distr)
+        assert enc.result() == want_pd, slot

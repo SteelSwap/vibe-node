@@ -8,7 +8,8 @@ Praos chain order (``comparePraos`` with the per-era ``VRFTiebreakerFlavor``),
 Haskell sources (ouroboros-consensus 5.5.0.0, cardano-node 11.2.4), ``C`` =
 vendor/ouroboros-consensus/ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs.
 
-**The restricted chain order is not transitive** (C:213-228). Whether to
+**The restricted chain order is not transitive** (the Haddock note on the ``ChainOrder
+(PraosTiebreakerView c)`` instance, C:187-270). Whether to
 switch is decided by :func:`prefer_candidate`, pairwise, exactly where Haskell
 calls ``preferCandidate``. The total ``Ord`` (:func:`compare_tiebreaker_views`,
 always unrestricted) is only for sorting candidates, as Haskell's ChainSel and
@@ -155,8 +156,8 @@ class UnrestrictedVRFTiebreaker:
 class RestrictedVRFTiebreaker:
     """Compare the VRF tiebreakers only when the slots differ by at most ``max_dist``.
 
-    Conway and later use ``RestrictedVRFTiebreaker 5``
-    (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Config.hs:87-93).
+    Conway and later use ``RestrictedVRFTiebreaker 5`` (``shelleyVRFTiebreakerFlavor``,
+    vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Config.hs:87-93).
 
     Haskell: constructor ``RestrictedVRFTiebreaker SlotNo`` of ``VRFTiebreakerFlavor`` (C:104-120).
     """
@@ -200,7 +201,7 @@ def compare_praos(
     equal, the VRF comparison decides if it is armed (always under
     ``UnrestrictedVRFTiebreaker``; under ``RestrictedVRFTiebreaker`` only when
     the slots are at most ``max_dist`` apart), else ``ShouldNotSwitch EQ``.
-    The case table follows C:131-151 line by line.
+    The case table follows the ``case`` of ``comparePraos`` line by line (C:130-151).
 
     Haskell: ``comparePraos`` (C:125-168).
     """
@@ -242,7 +243,8 @@ def prefer_candidate(
 ) -> ShouldSwitchOutcome[PraosReasonForSwitch]:
     """The Praos ``ChainOrder``: ``preferCandidate cfg ours cand = comparePraos cfg ours cand``.
 
-    Not transitive under ``RestrictedVRFTiebreaker`` (C:213-228).
+    Not transitive under ``RestrictedVRFTiebreaker`` (the Haddock note on the
+    ``ChainOrder`` instance, C:187-270).
 
     Haskell: ``instance ChainOrder (PraosTiebreakerView c)`` (C:267-270).
     """

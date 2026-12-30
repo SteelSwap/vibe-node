@@ -1,9 +1,17 @@
 module = "m7.3.0b"
 vnode = "VNODE-502"
 pr = 176
-state = "merged"
-summary = "HFC and time contracts at their final paths: CardanoEra and block tags (Dijkstra = UnsupportedEra), the HardFork.History types, the HardForkState telescope, HFC ledger/protocol/mempool errors with WrongEra, ExtLedgerState with the Peras placeholder and all four ExtValidationError constructors, CardanoProtocolParams, BlockchainTime and the in-future check; fixed_epoch_info and FakeClock fakes. Era index, block tags and the 3-field ExtLedgerState layout checked against the ouroboros-consensus Cardano disk goldens."
+state = "verified"
+summary = "HFC and time contracts at their final paths: CardanoEra and block tags (Dijkstra = UnsupportedEra), the HardFork.History types, the HardForkState telescope, HFC ledger/protocol/mempool errors with WrongEra, ExtLedgerState with the Peras placeholder and all four ExtValidationError constructors, CardanoProtocolParams, BlockchainTime and the in-future check; fixed_epoch_info and FakeClock fakes. Era index, block tags and the 3-field ExtLedgerState layout checked against the ouroboros-consensus Cardano disk goldens. Verified 2026-12-28: the tightened citation audit (M7.0.0) passes on every contract file (80 citations fixed against the Haskell heads), every public class and function cites its Haskell source or is listed with a reason in NO_HASKELL_SYMBOL, and the layering test passes; the ExtLedgerState field and ExtValidationError constructor checks are the disk-golden tests below."
 
 [[evidence]]
 label = "ExtLedgerState_* and Block_* disk goldens (tests/consensus/test_hfc_contracts.py)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/consensus/test_hfc_contracts.py"
+
+[[evidence]]
+label = "Contract citation audit at the 11.2.4 pins, every public symbol cited (tests/contracts/test_contract_citations.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/contracts/test_contract_citations.py"
+
+[[evidence]]
+label = "Layering test (tests/contracts/test_api_layering.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/contracts/test_api_layering.py"
