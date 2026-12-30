@@ -2081,7 +2081,13 @@ Design:
     - `peer-sim`: each Genesis `TestSuite` scenario through `runGenesisTest`,
       the test's own verdict (`holds`, `discarded` or `fails`; a draw the
       scenario's generator discards is recorded as discarded, as QuickCheck
-      counts it), and the CSJ roles and events of the run;
+      counts it), and the CSJ events of the run (the CSJ roles, the GDD's
+      disconnections and the dynamo rotations are traced elsewhere and never
+      reach the `StateView`'s trace);
+    - `csj-governor` (M7.0.16c): scripted ChainSync-client calls into the
+      jumping governor's hooks (`mkJumping`, `registerClient`,
+      `unregisterClient`, `rotateDynamo`) over a handle collection in IOSim,
+      with every peer's jumping state after each call;
     - `tasty`: the upstream trees.
 
 ```bash
@@ -2130,6 +2136,13 @@ build has no containerd manifest digest): run 1 wrote every family, run 2
 (`--check`) found every file and meta identical, and the consumer reads the
 files directly. The vectors and the lane replays' results are in
 `tests/conformance/vectors/genesis/README.md`.
+
+The `csj-governor` subcommand (M7.0.16c) is not in that image. The rebuild
+that adds it re-freezes every family: the earlier families' data must come
+out byte for byte the same (`genesis_traces.FIRST_FREEZE_FILES`; the writer
+refuses to write a family whose data differs), so only their metas change.
+`python -m vibe.tools.oracle.genesis_traces --family csj-governor` writes the
+new family alone.
 
 As for the other exporters, the containerd store may end a build with the
 `rewrite-timestamp` / `unpack` error after the image is named. Compare the
