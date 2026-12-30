@@ -46,8 +46,11 @@ Plan module 3.14a (m7.3.14a-decode-ext-ledger-state): a library. Plan module
 ``CodecConfig (CardanoBlock c)`` snapshot codecs the LedgerDB's
 ``loadSnapshot``/``takeSnapshot`` take: this module's ``state`` decoder and
 encoder, the Cardano header hash, ``getTip`` and the Cardano tables codec of
-:mod:`vibe.cardano.consensus.shelley.snapshot_codec`. Starting the node from it
-(and deleting the block-replay nonce bootstrap) is 3.14b and 6.9.
+:mod:`vibe.cardano.consensus.shelley.snapshot_codec`. The node starts from it:
+since the M7.6.9d ChainDB cutover the LedgerDB's ``initialize`` loads the
+snapshot's ``ExtLedgerState`` through these codecs, and M7.3.14b deleted the
+block-replay nonce bootstrap, so the boot's ``PraosState`` is the snapshot
+``HeaderState``'s ``ChainDepState``.
 """
 
 from __future__ import annotations
