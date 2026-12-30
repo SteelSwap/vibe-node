@@ -1,6 +1,6 @@
-"""Generator version 3 of the M7.4.21 gate corpus, before its freeze (module m7.4.21d).
+"""Generator version 3 of the M7.4.21 gate corpus (module m7.4.21d), frozen 2026-12-30.
 
-The conformance audit's G2 and G7 rows have no Haskell answer yet: an unsigned tag-7
+The conformance audit's G2 and G7 rows, which had no Haskell answer before: an unsigned tag-7
 registration, unsigned committee, DRep and SPO voters and a pool owner who does not
 sign (``getConwayWitsVKeyNeeded``, Conway UTxO.hs:177-196, TxCert.hs:832-850, Shelley
 UTxO.hs:205-250); ``MissingRequiredDatums`` and ``UnspendableUTxONoDatumHash`` (Alonzo
@@ -9,12 +9,11 @@ Rules/Utxow.hs:241-242, UTxO.hs:256-279, CIP-69's V3 exemption);
 auxiliary data (``validateAlonzoTxAuxData``, Alonzo TxAuxData.hs:362-373, through Shelley
 Rules/Utxow.hs:453); the withdrawing and proposing purposes (Conway UTxO.hs:62-100).
 :mod:`vibe.tools.conformance.tx_corpus_gen` builds their kinds (``since=3``) and
-``tests/conformance/differential/tx/corpus/pending/`` holds the oracle's input: the new
-rows without a verdict, and a manifest. Nothing here states what Haskell will answer:
-the verdicts come from the freeze (``python -m vibe.tools.conformance.tx_corpus
---freeze`` with the pinned image), after which test_tx_corpus.py and
-test_tx_corpus_consensus.py judge every new case like the others and ``pending/`` is
-gone.
+the rows sat in ``tests/conformance/differential/tx/corpus/pending/`` (no verdict) until
+one freeze with the pinned e7 image (``python -m vibe.tools.conformance.tx_corpus
+--freeze``) judged them and removed ``pending/``. test_tx_corpus.py,
+test_tx_corpus_consensus.py and test_cardano_mempool.py judge every version-3 case
+against Haskell like the others. Nothing here states a verdict.
 
 These tests pin what the bytes are (each kind's name says what its bytes do), that they
 regenerate from the seed, and that the freeze's Haskell side judges each case on the
@@ -58,16 +57,7 @@ def _pending() -> list[dict[str, Any]]:
     ]
 
 
-def _manifest() -> dict[str, Any]:
-    return json.loads(tx_corpus.PENDING_MANIFEST.read_text())
-
-
-pending_only = pytest.mark.skipif(
-    not tx_corpus.PENDING.exists(), reason="version 3 is frozen: pending/ is gone"
-)
-
-
-# --- the pending input -------------------------------------------------------------------
+# --- the version-3 rows ------------------------------------------------------------------
 
 
 def test_pending_exists_exactly_while_the_corpus_is_older_than_the_generator() -> None:
@@ -75,23 +65,10 @@ def test_pending_exists_exactly_while_the_corpus_is_older_than_the_generator() -
     assert tx_corpus.frozen_version() in (g.GENERATOR_VERSION, g.GENERATOR_VERSION - 1)
 
 
-@pending_only
-def test_the_pending_files_are_reproducible() -> None:
-    """The cases file is the reproducible gzip of its rows, the manifest the generator's
-    for those rows (``--check-pending`` compares both with a fresh build in one go; the
-    rows themselves are rebuilt per kind below).
-    """
-    raw = tx_corpus.PENDING_CASES.read_bytes()
-    rows = _pending()
-    assert tx_corpus.gz(tx_corpus.jsonl(rows)) == raw
-    assert tx_corpus.pending_manifest(rows, raw) == tx_corpus.PENDING_MANIFEST.read_bytes()
-
-
-@pending_only
 @pytest.mark.parametrize("kind", ["setup_v3", *NEW])
-def test_the_pending_rows_regenerate_from_the_seed(kind: str, ctx: g.Ctx) -> None:
+def test_the_version_3_rows_regenerate_from_the_seed(kind: str, ctx: g.Ctx) -> None:
     """Same seed, same bytes (Antithesis determinism), kind by kind."""
-    rows = [r for r in _pending() if r["kind"] == kind]
+    rows = [r for r in _version_3_rows() if r["kind"] == kind]
     assert rows
     for r in rows:
         if r["family"] == tx_corpus.SETUP_FAMILY:
@@ -100,10 +77,12 @@ def test_the_pending_rows_regenerate_from_the_seed(kind: str, ctx: g.Ctx) -> Non
             assert g.build_case(r["kind"], r["index"], ctx).hex() == r["cbor"], r["n"]
 
 
-@pending_only
-def test_pending_rows_carry_no_verdict_and_follow_the_frozen_rows() -> None:
-    rows = _pending()
-    n0 = len(tx_corpus.load_cases())
+def test_the_version_3_rows_follow_the_version_2_rows() -> None:
+    """The setup transaction, then every version-3 kind, numbered on from the last
+    version-2 row and carrying no verdict of their own (the verdicts are per PV).
+    """
+    rows = _version_3_rows()
+    n0 = len(tx_corpus.load_cases()) - (0 if tx_corpus.PENDING.exists() else len(rows))
     assert [r["n"] for r in rows] == list(range(n0, n0 + len(rows)))
     for r in rows:
         assert set(r) in (FIELDS, FIELDS | {"state"}), r["n"]
@@ -115,27 +94,6 @@ def test_pending_rows_carry_no_verdict_and_follow_the_frozen_rows() -> None:
     for r in rows[1:]:
         assert r["family"] == "generated" and r["base_n"] is None
         assert r.get("state") == NEW[r["kind"]].state, r["n"]
-
-
-@pending_only
-def test_the_manifest_names_the_kinds_the_setup_and_the_unchanged_states(ctx: g.Ctx) -> None:
-    m = _manifest()
-    assert (m["frozen_version"], m["generator_version"]) == (2, 3)
-    assert m["seed"] == g.SEED
-    assert m["kinds"] == {
-        k: {"cls": v.cls, "count": v.count, "state": v.state, "note": v.note}
-        for k, v in NEW.items()
-    }
-    (setup,) = m["setup"]
-    assert setup["txid"] == g.setup_txid(ctx).hex()
-    # The ticked states the version-3 cases start from are the frozen ones.
-    frozen = json.loads(tx_corpus.META.read_text())["states"]
-    for pv in tx_corpus.PVS:
-        assert m["states"][f"pv{pv}"]["pre_nes_sha256"] == frozen[f"pv{pv}"]["pre_nes_sha256"]
-    assert m["freeze"]["image"] == tx_corpus.FREEZE_IMAGE
-    assert m["freeze"]["commands"][0].startswith(
-        "python -m vibe.tools.conformance.tx_corpus --freeze --image "
-    )
 
 
 def test_version_2_is_the_frozen_kinds() -> None:

@@ -89,12 +89,15 @@ def test_mempool_matches_haskell(pv: int, shard: int) -> None:
 
 @pytest.mark.parametrize("pv", PVS)
 def test_every_non_plutus_case_is_judged(pv: int) -> None:
-    """The counts the shards cover: 7916 decodable non-Plutus cases per PV, every stage seen."""
+    """The counts the shards cover per PV, every stage seen: 8727 decodable cases outside
+    the Plutus kinds, 7916 of generator version 2 and the 811 rows of version 3 (the
+    setup transaction and 810 cases, M7.4.21d).
+    """
     seen: Counter[str] = Counter()
     for r, v in zip(ROWS, tx_corpus.load_verdicts(pv), strict=True):
         if v["stage"] != "undecodable" and r["kind"] not in PHASE2:
             seen[v["stage"]] += 1
-    assert sum(seen.values()) == 7916, seen
+    assert sum(seen.values()) == 8727, seen
     assert seen["accepted"] > 4000 and seen["ledger_reject"] > 3700, seen
 
 
