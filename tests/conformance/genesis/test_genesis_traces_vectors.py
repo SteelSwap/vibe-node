@@ -9,9 +9,8 @@ are this repository's generators' and that every answer has the documented
 form. The Genesis library lanes (GSM, LoP, GDD, CSJ, Genesis block fetch,
 config) replay the same files against their code.
 
-Until the image is built and pinned on the devnet host, no vector file
-exists and each test skips as pending evidence (``require_frozen``); the
-freezing PR replaces those calls with direct reads.
+The files are frozen from the pinned image (``genesis_traces.PINNED_IMAGES``)
+and read directly: a missing file fails, it does not skip.
 """
 
 from __future__ import annotations
@@ -23,12 +22,9 @@ from typing import Any
 
 import pytest
 
-from vibe.tools.conformance.divergences import require_frozen
 from vibe.tools.oracle import genesis_traces as G
 
 pytestmark = pytest.mark.conformance
-
-REASON = "VNODE-801: M7.0.16 genesis-traces vectors are not frozen yet (image not built)"
 
 STDIN_FAMILIES = [f for f in G.FAMILIES if f.inputs is not None]
 DRAWN_FAMILIES = [f for f in G.FAMILIES if f.inputs is None]
@@ -100,13 +96,8 @@ ANSWER_KEYS: dict[str, set[str]] = {
 }
 
 
-def _read(path: Path) -> bytes:
-    require_frozen(path, REASON)
-    return path.read_bytes()  # pragma: no cover - reached once the vectors are frozen
-
-
 def _meta(path: Path) -> dict[str, Any]:
-    return json.loads(_read(path))
+    return json.loads(path.read_bytes())
 
 
 def _check_meta(meta: dict[str, Any], files: dict[str, bytes]) -> None:
@@ -118,7 +109,7 @@ def _check_meta(meta: dict[str, Any], files: dict[str, bytes]) -> None:
 
 @pytest.mark.parametrize("fam", STDIN_FAMILIES, ids=lambda f: f.name)
 def test_stdin_family_inputs_are_ours_and_answers_documented(fam: G.Family) -> None:
-    data = _read(fam.path)
+    data = fam.path.read_bytes()
     _check_meta(_meta(fam.meta_path), {fam.path.name: data})
     rows = G.load(data)
     assert fam.inputs is not None
@@ -137,7 +128,7 @@ def test_stdin_family_inputs_are_ours_and_answers_documented(fam: G.Family) -> N
 
 @pytest.mark.parametrize("fam", DRAWN_FAMILIES, ids=lambda f: f.name)
 def test_drawn_family_records_are_documented(fam: G.Family) -> None:
-    data = _read(fam.path)
+    data = fam.path.read_bytes()
     _check_meta(_meta(fam.meta_path), {fam.path.name: data})
     rows = G.load(data)
     count = int(fam.command[-2])
@@ -147,8 +138,17 @@ def test_drawn_family_records_are_documented(fam: G.Family) -> None:
         assert not missing, (fam.name, r["id"], missing)
 
 
+#: The ``events`` a peer-sim record can hold. Only the node's connection
+#: threads trace into the ``StateView``'s ``svTrace`` (PeerSimulator/Run.hs at
+#: the pin, :530-536); the GDD watcher, the BlockFetch logic (``lrTracer``,
+#: :484-505) and the scheduler (``tracer0``, :646-669) do not, so their
+#: ``GDDDisconnected``, ``RotatedDynamo`` and ``NewTick`` summaries never
+#: appear in the frozen records.
+EVENTS = {"Csj", "ChainSyncClientTermination", "BlockFetchClientTermination"}
+
+
 def test_peer_sim_records_cover_every_key() -> None:
-    keys_data = _read(G.PEER_SIM.keys_path)
+    keys_data = G.PEER_SIM.keys_path.read_bytes()
     keys = G.load(keys_data)
     files = {G.PEER_SIM.keys_path.name: keys_data}
     for k in keys:
@@ -161,19 +161,30 @@ def test_peer_sim_records_cover_every_key() -> None:
         "ExceededTimeLimit",
         "AsyncCancelled",
     }
+    assert [k["key"] for k in keys] == list(range(len(keys)))
+    n = G.PEER_SIM.count
     for k in keys:
         rows = G.load(files[G.PEER_SIM.key_path(k["key"]).name])
-        assert [r["case"] for r in rows] == list(range(G.PEER_SIM.count))
+        assert [r["case"] for r in rows] == list(range(n))
         for r in rows:
+            assert (r["key"], r["name"]) == (k["key"], k["name"]), r["case"]
             assert r["seed"] == G.PEER_SIM.seed_for(k["key"]) + r["case"]
+            # The generation rule (peer-sim.meta.json): size (i * max_size) // (count - 1).
+            assert r["size"] == (r["case"] * k["max_size"]) // (n - 1), (k["name"], r["case"])
             if r["discarded"]:
                 # The scenario's generator discarded the draw (QuickCheck's
                 # discard): there is no run to record.
                 assert set(r) == {"key", "name", "case", "seed", "size", "discarded"}, r
                 continue
-            for pr in r["peer_results"]:
-                if pr["exception"] is not None:
-                    assert pr["exception"]["constructor"] in tags | {"unexpected"}
+            ctors = [
+                pr["exception"]["constructor"]
+                for pr in r["peer_results"]
+                if pr["exception"] is not None
+            ]
+            assert set(ctors) <= tags | {"unexpected"}, ctors
+            # hasOnlyExpectedExceptions (Setup.hs:282-300), as the exporter writes it.
+            assert r["only_expected_exceptions"] == ("unexpected" not in ctors)
+            assert {e["event"] for e in r["events"]} <= EVENTS, r["events"]
             # Haskell's own verdict: the upstream property holds on every frozen
             # case, or discards it (==>), which QuickCheck does not count as a failure.
             assert r["verdict"] in ("holds", "discarded"), (k["name"], r["case"], r["verdict"])

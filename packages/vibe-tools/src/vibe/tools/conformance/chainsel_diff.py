@@ -57,8 +57,9 @@ pinned oracle image, and
   crosses every scenario with four LoE values (:data:`LOE_KINDS`);
   :func:`run_vibe_loe` compares, after every operation, the tip, the invalid
   set and the ``ChainSelectionLoEDebug`` events (ChainSel.hs:730-733). The
-  Haskell side is the M7.0.16 oracle image's ChainDB session with an LoE
-  TVar; until its ``loe-scenarios.jsonl`` exists the consumer test skips.
+  Haskell side is the ledger-oracle ChainDB session with an LoE TVar (T3; the
+  pinned M7.0.16 genesis-traces image has none); until its
+  ``loe-scenarios.jsonl`` exists the consumer test skips.
 
 Haskell: ``Ouroboros.Consensus.Storage.ChainDB.Impl.ChainSel`` of
 ouroboros-consensus 5.5.0.0 (``chainSelSync`` ChainSel.hs:342-485,

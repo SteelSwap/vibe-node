@@ -7,11 +7,9 @@ Haskell's own answers for the Ouroboros Genesis components of cardano-node
 The consumer is `tests/conformance/genesis/test_genesis_traces_vectors.py`;
 the Genesis library lanes add their own replays of the same files.
 
-**Status: no vectors yet.** This README is the only file here until the
-image is built on the devnet host and pinned. Until then every consumer test
-skips as pending evidence (`require_frozen`, VNODE-801), and the first commit
-of a vector file turns those skips into failures that the freezing PR
-replaces with direct reads.
+**Status: frozen.** Every family below is frozen from the pinned image
+(`genesis_traces.PINNED_IMAGES`, the `image_id` in each meta). The consumer
+reads the files directly: a missing file fails, it does not skip.
 
 ## Files
 
@@ -130,11 +128,18 @@ scenario's generator discards (QuickCheck's `discard`, as in
 `LongRangeAttack.hs:73-82` and `DensityDisconnect.hs:571-578`) is the line
 `{"key", "name", "case", "seed", "size", "discarded": true}` and nothing
 else. `name` is the tasty path, top-level group first.
-`events` keeps the GDD disconnections, the chain-sync and block-fetch client
-terminations, the CSJ events, the dynamo rotations and the CSJ role of every
-peer (`Dynamo`, `Objector`, `Disengaged`, `Jumper/Happy`,
-`Jumper/LookingForIntersection`, `Jumper/FoundIntersection`) at each tick
-where the roles change. `constructor` is one of `EmptyBucket`,
+`events` is the exporter's summary of the `StateView`'s `svTrace`: the CSJ
+events (`{"event": "Csj", "peer", "csj": show of the TraceEventCsj}`) and the
+chain-sync and block-fetch client terminations (`{"event":
+"ChainSyncClientTermination" | "BlockFetchClientTermination", "peer",
+"reason"}`). The exporter would also summarise the GDD disconnections, the
+dynamo rotations and each scheduler tick's CSJ roles, but those never reach
+`svTrace`: only the node's connection threads trace into it
+(`PeerSimulator/Run.hs:530-536` at the pin), while the GDD watcher and the
+BlockFetch logic trace to `lrTracer` (:484-505) and the scheduler to the
+test's own tracer (:646-669). So the frozen records have no
+`GDDDisconnected`, `RotatedDynamo` or `NewTick` events and no per-tick CSJ
+roles; the full trace is kept only as `trace_sha256`. `constructor` is one of `EmptyBucket`,
 `DensityTooLow`, `CandidateTooSparse`, `ExceededTimeLimit`, `AsyncCancelled`
 (the exceptions the test accepts) or `unexpected`.
 
@@ -154,5 +159,5 @@ path is not a promise that the file will appear there.
 | M7.7.14a leaky bucket | `tests/conformance/consensus/test_leaky_bucket_vectors.py` | `leaky_bucket.json` | `leaky-bucket-run`, `leaky-bucket-gen` |
 | M7.7.16a Genesis fetch decision | `tests/conformance/network/test_fetch_decision_genesis_vectors.py` | `fetch-decision-genesis/` | `fetch-genesis` |
 | M7.7.17a trusted-state rule | `tests/conformance/genesis/test_outbound_connections_state_vectors.py` | `outbound_connections_state.jsonl` | `outbound-state` |
-| M7.7.15a CSJ governor | `tests/conformance/network/test_csj_governor_vectors.py` | `csj-governor/` | none yet: the `Jumping` operation sequences (T1(e) on the Genesis mode page) are not an exporter subcommand. `peer-sim` carries CSJ roles and events for the whole-client checks of M7.7.15b |
+| M7.7.15a CSJ governor | `tests/conformance/network/test_csj_governor_vectors.py` | `csj-governor/` | none yet: the `Jumping` operation sequences (T1(e) on the Genesis mode page) are not an exporter subcommand, so the replay stays pending. `peer-sim` carries the CSJ events (not the roles) for the whole-client checks of M7.7.15b; the same file checks that every one of them is a `chainsync_jumping` event |
 | M7.6.10 LoE in ChainSel | `tests/conformance/differential/chainsel/test_chainsel_loe_differential.py` | `../chaindb/loe-scenarios.jsonl` | none yet: T3 (the Genesis mode page) gives the ledger-oracle ChainDB session (`infra/ledger-oracle/src/LedgerOracle/ChainDB.hs`) a `cdbsLoE` TVar and the `set_loe`, `trigger_reprocess` and `restart` operations. The session has `chaindb_reopen` (M7.6.6d), which is the restart; it has no LoE TVar, `set_loe` or `trigger_reprocess`, and this image has none of them |
