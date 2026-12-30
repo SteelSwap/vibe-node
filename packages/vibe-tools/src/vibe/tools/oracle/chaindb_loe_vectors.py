@@ -39,7 +39,8 @@ the op traced, in order; the hashes become fixture block indices through
 
 A scenario whose session fails (an error object, such as a chain-selection
 runner that died) is reported, the oracle process is restarted and the run
-goes on; nothing is frozen while any scenario failed.
+goes on; nothing is frozen while any scenario failed, nor while a control
+with an expectation (``common_linear_adds``, ``genesis_before_restart``) fails.
 
 Usage (needs the e8 oracle image, pinned for amd64 only; see
 infra/ledger-oracle/README.md)::
@@ -47,6 +48,7 @@ infra/ledger-oracle/README.md)::
     python -m vibe.tools.oracle.chaindb_loe_vectors --freeze   # write the vectors
     python -m vibe.tools.oracle.chaindb_loe_vectors --check    # recompute, compare bytes
     python -m vibe.tools.oracle.chaindb_loe_vectors --only loe/genesis/linear/   # dry run
+    python -m vibe.tools.oracle.chaindb_loe_vectors --probe    # exit 0 iff the image has the ops
 """
 
 from __future__ import annotations
@@ -190,6 +192,33 @@ def scenarios(fixture: Path = FORKS) -> tuple[list[Scenario], list[LoEScenario]]
     return base, build_loe_scenarios(base, hashes)
 
 
+def has_loe_ops(version: Mapping[str, Any]) -> bool:
+    """Whether an oracle's ``version`` answer lists every op of :data:`LOE_OPS`."""
+    ops = version.get("ops", [])
+    return all(op in ops for op in LOE_OPS)
+
+
+PROBE_LACKS_OPS = 3
+"""``--probe``'s exit status for an image without the LoE ops (0: it has them)."""
+
+
+def probe(oracle_factory: Callable[[], Any] | None = None) -> int:
+    """``--probe``: 0 when the oracle image has the LoE ops, :data:`PROBE_LACKS_OPS` if not.
+
+    For scripts that must skip, not fail, on an image without them
+    (``oracle_checks_devnet.sh``); an image the client refuses raises.
+    """
+    o = (oracle_factory or SubprocessLedgerOracle)()
+    try:
+        if has_loe_ops(o.version()):
+            print(f"{o.image_id} has the LoE session ops")
+            return 0
+        print(f"{o.image_id}: {NO_LOE_OPS}")
+        return PROBE_LACKS_OPS
+    finally:
+        o.close()
+
+
 def _selects(entry: str, sid: str) -> bool:
     return sid.startswith(entry) if entry.endswith("/") else sid == entry
 
@@ -223,7 +252,7 @@ def compute(
     o = factory()
     try:
         version = o.version()
-        if not all(op in version.get("ops", []) for op in LOE_OPS):
+        if not has_loe_ops(version):
             raise LedgerOracleError(NO_LOE_OPS)
         run.image_id = o.image_id
         run.target = version.get("target")
@@ -358,7 +387,14 @@ def main(argv: list[str] | None = None) -> int:
         metavar="ID",
         help="dry run: these scenario ids (or id prefixes ending in /), printed, nothing written",
     )
+    g.add_argument(
+        "--probe",
+        action="store_true",
+        help=f"exit 0 if the image has the LoE ops, {PROBE_LACKS_OPS} if not; nothing else runs",
+    )
     args = p.parse_args(argv)
+    if args.probe:
+        return probe()
     run = compute(only=args.only or ())
     print(
         f"{len(run.outcomes)} scenarios answered, {len(run.crashes)} failed, "
@@ -391,15 +427,16 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print("every answer and the controls agree")
         return 0
+    failing = control_failures(ctl)
+    if failing:
+        # As for a failed session: nothing that looks freezable is written.
+        print("CONTROL DISAGREES (nothing is frozen):", failing, json.dumps(ctl, indent=2))
+        return 1
     record = meta(run, text, ctl)
     VECTORS.mkdir(parents=True, exist_ok=True)
     LOE_SCENARIOS.write_text(text)
     LOE_META.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
     print(f"froze {len(run.outcomes)} scenarios into {LOE_SCENARIOS.relative_to(REPO)}")
-    failing = control_failures(ctl)
-    if failing:
-        print("CONTROL DISAGREES:", failing, json.dumps(ctl, indent=2))
-        return 1
     return 0
 
 

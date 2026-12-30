@@ -41,8 +41,12 @@
 # prints loe-scenarios.jsonl and loe-scenarios.meta.json as a base64 tar between
 # "=== LOE-TAR-BEGIN" and "=== LOE-TAR-END". LOE_DRY="ID ..." (scenario ids, or
 # id prefixes ending in /, such as loe/) runs just those scenarios, prints their
-# rows and any failed session, and writes nothing (allowed unpinned). Once
-# loe-scenarios.jsonl is committed the checks include its --check.
+# rows and any failed session, and writes nothing (allowed unpinned). Both
+# refuse (exit 2) on an image without the LoE ops (chaindb_loe_vectors --probe;
+# the default e7 image lacks them). Once loe-scenarios.jsonl is committed the
+# checks include its --check on an image with the ops; on one without (the
+# default e7) that step and the oracle test that re-asks the LoE rows are
+# reported as skipped, not failed.
 #
 # ALLOW_UNPINNED=1 lets an image that is not pinned answer the --check modes and
 # the tests (VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1): a cross-architecture reading
@@ -97,6 +101,27 @@ py() {  # py NAME ARG...: /app/.venv/bin/python ARG... in the test image, from t
         -e VIBE_LEDGER_ORACLE_ALLOW_UNPINNED="$UNPINNED" \
         --entrypoint /app/.venv/bin/python "$TESTS_IMAGE" "$@"
 }
+# loe_ops: 0 when $IMAGE has the LoE session ops (e8), 3 when it lacks them
+# (chaindb_loe_vectors --probe); anything else is the probe failing.
+loe_ops_rc=
+loe_ops() {
+    if [ -z "$loe_ops_rc" ]; then
+        loe_ops_rc=0
+        py loe-probe -m vibe.tools.oracle.chaindb_loe_vectors --probe || loe_ops_rc=$?
+    fi
+    return "$loe_ops_rc"
+}
+if [ "${LOE_FREEZE:-0}" = 1 ] || [ -n "${LOE_DRY:-}" ]; then
+    rc=0
+    loe_ops || rc=$?
+    if [ "$rc" != 0 ]; then
+        echo "oracle_checks: LOE_FREEZE and LOE_DRY need an image with the LoE session ops" \
+             "(e8, pinned for amd64 only); $IMAGE lacks them (probe exit $rc)." \
+             "Set VIBE_LEDGER_ORACLE_IMAGE=vibe-node/ledger-oracle:11.2.4-e8" >&2
+        exit 2
+    fi
+fi
+
 failed=()
 step() {  # step NAME ARG...: py, logged; a failure is recorded, not fatal
     local name=$1 start=$SECONDS rc=0
@@ -125,12 +150,33 @@ if [ "${SKIP_CHECKS:-0}" != 1 ]; then
     step scripts-needed-cases -m vibe.tools.conformance.scripts_needed_cases --check
     step utxo-order -m vibe.tools.conformance.utxo_order_cases --check
     step chaindb-vectors -m vibe.tools.oracle.chaindb_vectors --check
-    if [ -f tests/conformance/vectors/chaindb/loe-scenarios.jsonl ]; then
-        step chaindb-loe-vectors -m vibe.tools.oracle.chaindb_loe_vectors --check
+    # The LoE vectors need the e8 ops: on an image without them (the default
+    # e7) their --check and the live test that re-asks them are skipped, not
+    # failed (the test itself fails on amd64 when the ops are missing).
+    loe_rc=0 loe_deselect=()
+    if [ -f tests/conformance/vectors/chaindb/loe-scenarios.jsonl ] \
+        && { [ -z "${ONLY:-}" ] || [[ " $ONLY " == *" chaindb-loe-vectors "* ]] \
+             || [[ " $ONLY " == *" oracle-tests "* ]]; }; then
+        loe_ops || loe_rc=$?
+        if [ "$loe_rc" = 3 ]; then
+            loe_deselect=(--deselect
+                tests/conformance/differential/chainsel/test_chainsel_oracle_live.py::test_frozen_loe_outcomes_match_the_oracle)
+        fi
+        if [ -z "${ONLY:-}" ] || [[ " $ONLY " == *" chaindb-loe-vectors "* ]]; then
+            case "$loe_rc" in
+                0) step chaindb-loe-vectors -m vibe.tools.oracle.chaindb_loe_vectors --check ;;
+                3) echo "=== step chaindb-loe-vectors: skipped: $IMAGE lacks the LoE ops (needs e8)" ;;
+                *) echo "=== step chaindb-loe-vectors: the LoE ops probe failed (exit $loe_rc)"
+                   failed+=(chaindb-loe-vectors) ;;
+            esac
+        fi
     fi
     # (consensus/test_block_integrity_oracle.py reads vendor/ouroboros-consensus's
     # golden blocks, which devnet-run does not ship.)
+    [ "${#loe_deselect[@]}" = 0 ] \
+        || echo "oracle_checks: oracle-tests: test_frozen_loe_outcomes_match_the_oracle skipped: $IMAGE lacks the LoE ops (needs e8)"
     step oracle-tests -m pytest -p no:cacheprovider -o timeout=1800 -ra -m oracle \
+        "${loe_deselect[@]}" \
         tests/conformance/differential/block/test_e7_ops_oracle_live.py \
         tests/conformance/differential/block/test_block_oracle_live.py \
         tests/conformance/differential/chainsel/test_chainsel_oracle_live.py \
