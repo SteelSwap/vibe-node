@@ -285,8 +285,11 @@ def _with_limits(st: LedgerSinkState, **pparams: int) -> LedgerSinkState:
 
     ``cpp_max_b_b_size`` and ``cpp_max_b_h_size`` are the ``maxBlockBodySize``
     and ``maxBlockHeaderSize`` the ledger view carries into the envelope check
-    (``plvMaxBodySize``, ``plvMaxHeaderSize``: Protocol/Praos.hs:764-765 of
-    ouroboros-consensus-protocol, from the ledger's ``ChainChecksPParams``).
+    (``plvMaxBodySize``, ``plvMaxHeaderSize``: ``protocolLedgerView`` of
+    ``LedgerSupportsProtocol (ShelleyBlock (Praos crypto) era)``, which reads
+    ``ppMaxBBSizeL`` and ``ppMaxBHSizeL`` of the ticked state's current
+    protocol parameters, Shelley/Ledger/SupportsProtocol.hs:86-98 of
+    ouroboros-consensus-cardano).
     The BBODY rule reads neither (Shelley/Rules/Bbody.hs, Conway/Rules/Bbody.hs).
     """
     ext = st.ext
