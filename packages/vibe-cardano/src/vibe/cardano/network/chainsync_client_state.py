@@ -7,14 +7,17 @@ ouroboros-consensus 88ae3dbc,
 
 Each ``StrictTVar`` is a :class:`vibe.core.stm.TVar`; the ``STM m`` actions of
 :class:`ChainSyncClientHandleCollection` take the running
-:class:`vibe.core.stm.Transaction`. ChainSync jumping (CSJ) is a Genesis
-feature: the Haskell node in Praos mode, its default, runs with
-``CSJDisabled`` (ouroboros-consensus ``ouroboros-consensus-diffusion/.../Node/Genesis.hs:116-117``,
-``disableGenesisConfig``; cardano-node 20629111
-``cardano-node/src/Cardano/Node/Configuration/POM.hs:958``), where every
-handle's jumping state is ``Disengaged DisengagedDone`` and its jump info
-``Nothing``. Only those values are modelled here; the dynamo, objector and
-jumper states are not ported (see ``docs/specs/gaps/networking.md``).
+:class:`vibe.core.stm.Transaction`.
+
+ChainSync jumping (CSJ) state. A CSJ-disabled node (Praos mode, and every
+node until M7.7.15b wires CSJ into the client) keeps every handle at
+``Disengaged DisengagedDone`` with jump info ``Nothing``
+(``withCSJCallbacks ... CSJDisabled``, Client.hs:418-435). With CSJ enabled
+(Genesis mode, ``mkGenesisConfig``, ouroboros-consensus
+``ouroboros-consensus-diffusion/.../Node/Genesis.hs:136-143``) a handle is in
+one of the four :data:`ChainSyncJumpingState` constructors (ST:176-313),
+driven by :mod:`vibe.cardano.network.chainsync_jumping` (M7.7.15a, see
+``docs/development/genesis-mode.md``).
 """
 
 from __future__ import annotations
@@ -25,15 +28,30 @@ from dataclasses import dataclass
 from typing import Any, Generic, TypeVar
 
 from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, AnchoredFragment
-from vibe.cardano.network.block import SlotNo, WithOrigin
+from vibe.cardano.network.block import PointOrOrigin, SlotNo, WithOrigin
 from vibe.core.stm import Transaction, TVar
 
 __all__ = [
+    "DYNAMO_STARTED",
     "ChainSyncClientHandle",
     "ChainSyncClientHandleCollection",
+    "ChainSyncJumpingJumperState",
+    "ChainSyncJumpingState",
     "ChainSyncState",
     "Disengaged",
     "DisengagedInitState",
+    "Dynamo",
+    "DynamoInitState",
+    "DynamoStarted",
+    "DynamoStarting",
+    "FoundIntersection",
+    "Happy",
+    "JumpInfo",
+    "Jumper",
+    "JumperInitState",
+    "LookingForIntersection",
+    "Objector",
+    "ObjectorInitState",
     "initial_chain_sync_state",
     "new_chain_sync_client_handle_collection",
     "view_chain_sync_state",
@@ -75,23 +93,236 @@ def initial_chain_sync_state() -> ChainSyncState[Any]:
 
 
 class DisengagedInitState(enum.Enum):
-    """Haskell: ``data DisengagedInitState = Disengaging | DisengagedDone`` (ST:203-208)."""
+    """Haskell: ``data DisengagedInitState = Disengaging | DisengagedDone`` (ST:203-208).
+
+    ``Disengaging``: the client must restart ChainSync (the next instruction
+    is ``Restart``); ``DisengagedDone``: it runs ChainSync normally.
+    """
 
     DISENGAGING = "Disengaging"
     DISENGAGED_DONE = "DisengagedDone"
+
+
+class ObjectorInitState(enum.Enum):
+    """Haskell: ``data ObjectorInitState = Starting | Started`` (ST:193-201).
+
+    A ``Starting`` objector must first set the intersection of its ChainSync
+    server (a ``JumpToGoodPoint``) before it requests headers again.
+    """
+
+    STARTING = "Starting"
+    STARTED = "Started"
+
+
+class JumperInitState(enum.Enum):
+    """Haskell: ``data JumperInitState = FreshJumper | StartedJumper`` (ST:210-214).
+
+    ``FreshJumper``: the jumper has not been asked to jump yet.
+    """
+
+    FRESH_JUMPER = "FreshJumper"
+    STARTED_JUMPER = "StartedJumper"
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class JumpInfo:
+    """The ChainSync state a jump needs: a snapshot of the dynamo's known intersection.
+
+    ``their_fragment`` can be a proper prefix of the dynamo's candidate (a
+    jumper looking for an intersection jumps to a prefix of a rejected jump).
+
+    Equality (and the hash) is on ``AF.headPoint . jTheirFragment`` only,
+    as Haskell's ``instance Eq (JumpInfo blk)`` (ST:276-277).
+
+    Haskell: ``data JumpInfo blk`` (ST:260-274).
+
+    Attributes:
+        most_recent_intersection: ``jMostRecentIntersection :: Point blk``.
+        our_fragment: ``jOurFragment :: AnchoredFragment (Header blk)``.
+        their_fragment: ``jTheirFragment :: AnchoredFragment (HeaderWithTime blk)``.
+        their_header_state_history: ``jTheirHeaderStateHistory :: HeaderStateHistory blk``.
+    """
+
+    most_recent_intersection: PointOrOrigin
+    our_fragment: AnchoredFragment[Any]
+    their_fragment: AnchoredFragment[Any]
+    their_header_state_history: Any
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, JumpInfo):
+            return NotImplemented
+        return self.their_fragment.head_point() == other.their_fragment.head_point()
+
+    def __hash__(self) -> int:
+        return hash(self.their_fragment.head_point())
+
+
+class DynamoStarted:
+    """``DynamoStarted``: the dynamo runs ChainSync normally. A singleton.
+
+    Haskell: ``data DynamoInitState blk = DynamoStarting !(JumpInfo blk) | DynamoStarted``
+    (ST:176-184).
+    """
+
+    __slots__ = ()
+    _instance: DynamoStarted | None = None
+
+    def __new__(cls) -> DynamoStarted:
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
+    def __repr__(self) -> str:
+        return "DynamoStarted"
+
+
+#: The ``DynamoStarted`` singleton.
+DYNAMO_STARTED = DynamoStarted()
+
+
+@dataclass(frozen=True, slots=True)
+class DynamoStarting:
+    """``DynamoStarting !(JumpInfo blk)``: the dynamo must first set its server's intersection.
+
+    The pipeline may have been drained for jumps, so the server's
+    intersection may differ from the candidate's tip; the dynamo's first
+    instruction is ``JumpToGoodPoint`` of this jump info (ST:176-184).
+    """
+
+    jump_info: JumpInfo
+
+
+#: Haskell ``DynamoInitState blk`` (ST:176-184).
+type DynamoInitState = DynamoStarting | DynamoStarted
 
 
 @dataclass(frozen=True, slots=True)
 class Disengaged:
     """``Disengaged DisengagedInitState``: a peer CSJ does not ask to jump.
 
-    The only ``ChainSyncJumpingState`` constructor of a CSJ-disabled node
-    (``withCSJCallbacks ... CSJDisabled``, Client.hs:418-435).
+    Headers continue to be downloaded from it; it is never elected dynamo or
+    objector. The only ``ChainSyncJumpingState`` constructor of a
+    CSJ-disabled node (``withCSJCallbacks ... CSJDisabled``, Client.hs:418-435).
 
-    Haskell: ``ChainSyncJumpingState`` (ST:217-254).
+    Haskell: ``ChainSyncJumpingState`` (ST:238-240).
     """
 
     init_state: DisengagedInitState
+
+
+@dataclass(frozen=True, slots=True)
+class Dynamo:
+    """``Dynamo !(DynamoInitState blk) !(WithOrigin SlotNo)``: the peer CSJ follows.
+
+    There is exactly one unless there are no engaged peers. It runs ChainSync
+    normally; every ``jumpSize`` slots it tells the jumpers to jump to its
+    candidate.
+
+    Haskell: ``ChainSyncJumpingState`` (ST:218-226).
+
+    Attributes:
+        init_state: :data:`DynamoInitState`.
+        last_jump_slot: the last slot at which jumps were triggered.
+    """
+
+    init_state: DynamoInitState
+    last_jump_slot: WithOrigin[SlotNo]
+
+
+@dataclass(frozen=True, slots=True)
+class Objector:
+    """``Objector !ObjectorInitState !(JumpInfo blk) !(Point (Header blk))``.
+
+    At most one. A former jumper that disagreed with the dynamo; it runs
+    ChainSync normally so that GDD can decide between it and the dynamo.
+
+    Haskell: ``ChainSyncJumpingState`` (ST:227-237).
+
+    Attributes:
+        init_state: :class:`ObjectorInitState`.
+        good_jump: the youngest point where the objector agrees with the dynamo.
+        bad_point: where it dissented from the dynamo when it was a jumper.
+    """
+
+    init_state: ObjectorInitState
+    good_jump: JumpInfo
+    bad_point: PointOrOrigin
+
+
+@dataclass(frozen=True, slots=True)
+class Happy:
+    """``Happy JumperInitState !(Maybe (JumpInfo blk))``: the jumper agrees with the dynamo.
+
+    Haskell: ``ChainSyncJumpingJumperState`` (ST:287-290).
+
+    Attributes:
+        init_state: :class:`JumperInitState`.
+        last_accepted: the jump info of the last accepted jump (``None``: none yet).
+    """
+
+    init_state: JumperInitState
+    last_accepted: JumpInfo | None
+
+
+@dataclass(frozen=True, slots=True)
+class LookingForIntersection:
+    """``LookingForIntersection !(JumpInfo blk) !(JumpInfo blk)``: bisecting a disagreement.
+
+    INVARIANT: the tip of ``good``'s fragment is in ``bad``'s fragment or an
+    ancestor of it (ST:291-298).
+
+    Attributes:
+        good: a jump the jumper accepted.
+        bad: a jump the jumper rejected.
+    """
+
+    good: JumpInfo
+    bad: JumpInfo
+
+
+@dataclass(frozen=True, slots=True)
+class FoundIntersection:
+    """``FoundIntersection ObjectorInitState !(JumpInfo blk) !(Point (Header blk))``.
+
+    The jumper's latest agreement with the dynamo and the earliest
+    disagreement are known; the init state is the objector's, should it be
+    promoted (ST:299-305).
+
+    Attributes:
+        objector_init_state: :class:`ObjectorInitState` to use when promoted.
+        good: the jump info of the latest accepted jump.
+        bad_point: the point of the earliest rejected jump.
+    """
+
+    objector_init_state: ObjectorInitState
+    good: JumpInfo
+    bad_point: PointOrOrigin
+
+
+#: Haskell ``data ChainSyncJumpingJumperState blk`` (ST:282-306).
+type ChainSyncJumpingJumperState = Happy | LookingForIntersection | FoundIntersection
+
+
+@dataclass(frozen=True, slots=True)
+class Jumper:
+    """``Jumper !(StrictTVar m (Maybe (JumpInfo blk))) !(ChainSyncJumpingJumperState blk)``.
+
+    Any number of them. Asked regularly whether they agree with the
+    dynamo's chain; one that does not becomes a candidate objector.
+
+    Haskell: ``ChainSyncJumpingState`` (ST:241-249).
+
+    Attributes:
+        next_jump_var: a :class:`TVar` of ``Maybe (JumpInfo blk)``: the next jump to execute.
+        jumper_state: :data:`ChainSyncJumpingJumperState`.
+    """
+
+    next_jump_var: TVar
+    jumper_state: ChainSyncJumpingJumperState
+
+
+#: Haskell ``data ChainSyncJumpingState m blk`` (ST:216-250).
+type ChainSyncJumpingState = Dynamo | Objector | Disengaged | Jumper
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,6 +1,6 @@
 # Consensus
 
-Ouroboros Praos consensus primitives — epoch nonce evolution, slot arithmetic, and the Hard Fork Combinator validation layer.
+Ouroboros Praos consensus primitives — epoch nonce evolution, the hard-fork blockchain time and era history, and the Hard Fork Combinator validation layer.
 
 The `vibe.cardano.consensus` package `__init__` re-exports nothing: import each symbol from the module that defines it, as Haskell code imports from the defining `Ouroboros.Consensus.*` module. This keeps the consensus contract modules importable without dragging in implementation code (contract-layering guard, `tests/contracts/test_api_layering.py`). Chain order has one home, `comparePraos` (`Ouroboros.Consensus.Protocol.Praos.Common`), which the rework ports in M7.3.5.
 
@@ -148,7 +148,7 @@ Evidence, all computed by Haskell:
 - `packages/vibe-cardano/tests/consensus/test_hfc_history_golden.py`: the N2C `Result_HardFork` golden (the `GetInterpreter` result) and the eight `EraParams` of the `LedgerConfig` golden decode and re-encode byte for byte, and `summarize` of the example shape gives the golden summary.
 - `tests/conformance/consensus/test_hfc_history_replay.py` replays the `hfc-history` exporter's vectors (`tests/conformance/vectors/consensus/hfc-history/`, built by `infra/ledger-oracle`, README "HFC history vectors"): 300 summaries from Haskell's own `genSummary`, 200 `summarize` cases from `genShape`, 6 mainnet-, preprod- and devnet-shaped summaries, every slot and epoch up to two past the horizon and times around every bound (picosecond neighbours included), with each answer's era index and `PastHorizonException` at exactly the same arguments; 600 mutated summaries for `invariantSummary`; and 77 CBOR inputs with Haskell's decoder verdict, re-encoding, trailing bytes and `deserialiseOrFail` verdict.
 
-Nothing on the node's path calls the history yet: module 3.17 routes the clock and slot/epoch conversions through it (the library is part 3.17a, below; the wiring and the deletion of `slot_arithmetic.py` are part 3.17b). The Peras round queries are not ported ([gap entry](../../../specs/gaps/consensus.md#consensus-the-hard-fork-history-ports-peras-bounds-and-round-lengths-not-the-peras-round-queries)).
+Since part 3.17b the node's path calls the history: the node's clock (`hardForkBlockchainTime`) and the forge loop's epochs (`epochInfoLedger`) go through it, and the single-era `slot_arithmetic.py` is deleted (the library is part 3.17a, below; the wiring is part 3.17b). The Peras round queries are not ported ([gap entry](../../../specs/gaps/consensus.md#consensus-the-hard-fork-history-ports-peras-bounds-and-round-lengths-not-the-peras-round-queries)).
 
 ::: vibe.cardano.consensus.hardfork.history.era_params
     options:
@@ -176,11 +176,15 @@ Module 3.17 is split into two parts. Part 3.17a (this section) is the
 library: `hard_fork_blockchain_time` in `consensus/blockchain_time.py`,
 `real_header_in_future_check` in `consensus/in_future_check.py`, and
 `RunWithCachedSummary` in `consensus/hardfork/history/caching.py`. Part 3.17b
-wires the clock into the node (replacing `SlotClock` in `node/run.py`, the
-epoch arithmetic in `node/run.py` and `node/forge_loop.py` (`node/kernel.py` was deleted at the M7.6.9d cutover),
-and `fixed_epoch_info` callers), deletes `consensus/slot_arithmetic.py`, and
-runs the devnet and preprod checks. Until 3.17b lands, nothing on the node's
-path calls this code.
+(M7.3.17b, VNODE-684) wires the clock into the node: `node/run.py`
+(`_start_blockchain_time`) builds `hardForkBlockchainTime` over the ChainDB's
+current ledger in `runWith`'s order (`Node.hs:503-510, 547-563`), replacing
+`SlotClock`; the forge loop runs `forge` under `known_slot_watcher(btime, ...)`
+and takes the FORGE-6 gates' epochs from `epochInfoLedger`
+(`node/forge_loop.py` `tip_and_slot_epochs`); `consensus/slot_arithmetic.py`
+and `NodeConfig.slot_length`/`epoch_length` are deleted. The preprod and
+preview epoch checks and the preprod Mithril `PraosState` tick are owed
+(`docs/status/m7.3.17.toml`); the devnet in-future check moved to 7.13.
 
 | Haskell (ouroboros-consensus 5.5.0.0) | vibe | Notes |
 |---|---|---|
@@ -188,6 +192,9 @@ path calls this code.
 | `getCurrentSlot'` (:158-176) | `blockchain_time.get_current_slot_` | `CurrentSlotUnknown` and the backoff delay past the horizon, else the slot and the time left in it |
 | `checkValidClockChange` (:121-151, a `where` binding) | `blockchain_time.check_valid_clock_change` | the slot never decreases; a rewind within `max_clock_rewind` is traced, a larger one raises `SystemClockMovedBackException` |
 | `BlockchainTime/WallClock/Util.hs` `TraceBlockchainTimeEvent` | `TraceStartTimeInTheFuture`, `TraceCurrentSlotUnknown`, `TraceSystemClockMovedBack` | |
+| `BlockchainTime/WallClock/Default.hs` `defaultSystemTime`, `waitForSystemStart` (:12-33) | `blockchain_time.default_system_time` | the OS clock minus the system start; the wait traces `TraceStartTimeInTheFuture` (3.17b) |
+| `BlockchainTime/API.hs` `knownSlotWatcher` (:57-77) | `blockchain_time.known_slot_watcher` | fingerprint `id`, no initial value, the reader retries on `CurrentSlotUnknown` (3.17b) |
+| `getCurrentSlot = readTVar slotVar` (HardFork.hs:89-92) | `BlockchainTime.get_current_slot(tx=None)` | an STM read inside the caller's transaction when given one (3.17b) |
 | `HardFork/History/Caching.hs` `runWithCachedSummary` | `history.caching.run_with_cached_summary` | a past-horizon query refreshes the summary once and retries |
 | `MiniProtocol/ChainSync/Client/InFutureCheck.hs` `realHeaderInFutureCheck` (:134-176) | `in_future_check.real_header_in_future_check` | onset from `slotToWallclock`; too early when `skew < -(arrival - onset)`, judged on the arrival time; otherwise sleep until the onset |
 
@@ -426,15 +433,6 @@ Three more checks run on every `translate_era` answer (VNODE-530):
 Epoch nonces are the source of per-slot leader-election randomness. Each epoch's nonce derives from the previous epoch's nonce combined with VRF outputs from the stability window (first 2/3 of the epoch).
 
 ::: vibe.cardano.consensus.nonce
-    options:
-      show_source: false
-      members_order: source
-
-### Slot Arithmetic
-
-Wall-clock to slot conversion, epoch boundary detection, and slot timing for the forge loop.
-
-::: vibe.cardano.consensus.slot_arithmetic
     options:
       show_source: false
       members_order: source

@@ -1,0 +1,33 @@
+{
+  "answers_sha256": "3780a43cce33869387e85c81239bc8db66ab334eb1db189872f07d62aaa55e6e",
+  "card": "VNODE-571",
+  "cases": 49,
+  "check": "python -m vibe.tools.conformance.v1v2_context_cases --check",
+  "covers": [
+    "answers.jsonl"
+  ],
+  "inputs": "cases.jsonl",
+  "inputs_sha256": "6ad0a46e8814094531b61237862feeb8b70ffe0cf96d37cfb2f17434911e86db",
+  "module": "m7.5.9d",
+  "oracle": {
+    "image_id": "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",
+    "op": "apply_tx",
+    "target": "cardano-node 11.2.4"
+  },
+  "states": {
+    "pv10": {
+      "pre_nes_sha256": "4f833809a74a7486e04dd09ce1e00c217930181b13bda0b0f40d0bf2da9444b4",
+      "protocol_version": [
+        10,
+        0
+      ]
+    },
+    "pv11": {
+      "pre_nes_sha256": "334415a564e3c6f8733d1bc5dacfeaa21e9f4d59f85f2d588acb99e859550a6a",
+      "protocol_version": [
+        11,
+        0
+      ]
+    }
+  }
+}

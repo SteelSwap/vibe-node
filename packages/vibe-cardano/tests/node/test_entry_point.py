@@ -88,7 +88,11 @@ def test_devnet_relay_starts(
     assert config.topology is not None
     sg = json.loads((DEVNET_ENV / "shelley-genesis.json").read_text())
     assert config.network_magic == sg["networkMagic"]
-    assert config.epoch_length == sg["epochLength"]
+    # The epoch length reaches the node only through the genesis it was
+    # started with (the hard fork summary's era params, M7.3.17b).
+    assert config.cardano_protocol_params is not None
+    shelley = config.cardano_protocol_params.cardano_ledger_transition_config.shelley_genesis
+    assert shelley.sg_epoch_length == sg["epochLength"]
     assert (config.host, config.port) == ("127.0.0.1", 3001)
     assert config.socket_path == str(tmp_path / "node.socket")
     assert config.db_path == tmp_path / "db"

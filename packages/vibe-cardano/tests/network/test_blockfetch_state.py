@@ -17,6 +17,8 @@ Haskell: ouroboros-network f4bf3dd0,
 * ``fetchLogicIteration`` (S:122-199): ``registerDelay bulkSyncGracePeriod``,
   the ``PeersFetch`` trace, the posted statuses folded into the fingerprint.
 * ``fetchLogicIterations`` (S:85-107): ``threadDelay (loopInterval - delta)``.
+* The ``GenesisFetchMode`` branch (S:254-263) runs ``fetchDecisionsGenesisM``,
+  tested in ``test_blockfetch_decision_genesis.py``; here only the dispatch.
 
 ``registerDelay`` and ``timeout`` (io-classes ``MonadTimer.SI``) are
 :mod:`vibe.core.timer`, tested at the end.
@@ -57,6 +59,7 @@ from vibe.cardano.network.blockfetch_decision import (
     FetchDeclineChainNotPlausible,
     FetchDeclineConcurrencyLimit,
     FetchDeclineInFlightOtherPeer,
+    FetchDeclinePeerStarting,
     fetch_decisions,
 )
 from vibe.cardano.network.blockfetch_state import (
@@ -427,15 +430,36 @@ def test_snapshot_uses_the_peers_in_all_three_maps_in_peer_order() -> None:
     assert got[0][1].extra == (s1[2], 1)
 
 
-def test_genesis_snapshot_is_not_ported() -> None:
-    snapshot = _snapshot({}, {}, {}, GENESIS_FETCH_MODE)
-    with pytest.raises(NotImplementedError, match="Genesis fetch decision not ported"):
-        fetch_decisions_for_state_snapshot(
-            lambda _e: None,
-            policy(),
-            snapshot,
-            (INITIAL_PEERS_ORDER, lambda _o: None, lambda _p: None),
-        )
+def test_genesis_snapshot_runs_the_genesis_decision() -> None:
+    """``GenesisFetchMode -> fetchDecisionsGenesisM tracer policy ... peersOrderHandlers
+    peerChainsAndPeerInfo`` (S:254-263): the same rearranged peers, the handlers and the clock.
+
+    Peers 1 and 2 serve the same chain; the order is empty, so both are appended
+    in key order, peer 1 gets the request and peer 2 the Genesis concurrency
+    decline (DG:521-527). No block was in flight, so the order is written with
+    ``start`` from the clock and peer 1 current (DG:216-223).
+    """
+    s1, s2 = _state(), _state()
+    snapshot = _snapshot(
+        chains={2: chain(3), 1: chain(3)},
+        states={2: s2, 1: s1},
+        gsvs={2: DEFAULT_GSV, 1: DEFAULT_GSV},
+        mode=GENESIS_FETCH_MODE,
+    )
+    written: list[PeersOrder] = []
+    got = fetch_decisions_for_state_snapshot(
+        lambda _e: None,
+        policy(),
+        snapshot,
+        (INITIAL_PEERS_ORDER, written.append, lambda _p: None),
+        clock=lambda: 7 * MS,
+    )
+    assert [info.peer for _d, info in got] == [1, 2]
+    assert isinstance(got[0][0], FetchRequest)
+    assert [h.n for h in got[0][0].fragments[0].to_oldest_first()] == [1, 2, 3]
+    assert got[1][0] == FetchDeclineConcurrencyLimit(GENESIS_FETCH_MODE, 1)
+    assert got[0][1].extra == (s1[2], 1)
+    assert written == [PeersOrder(current=1, all=(1, 2), start=7 * MS)]
 
 
 def test_snapshot_subset_assertions(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -578,18 +602,33 @@ def test_loop_sleeps_the_rest_of_the_interval(mode: Any, delta: int, slept: list
     assert sleeps == slept
 
 
-def test_loop_with_a_genesis_snapshot_raises() -> None:
+def test_loop_with_a_genesis_snapshot_sleeps_the_genesis_interval() -> None:
+    """A ``GenesisFetchMode`` snapshot runs ``fetchDecisionsGenesisM`` and the loop sleeps
+    ``decisionLoopIntervalGenesis - delta`` (S:95-106; 40 ms in the policy).
+
+    The client has not started (``PeerFetchStatusStarting``), so the request is
+    declined and no ``PeersOrder`` is written; the clock is read only at the start
+    and end of the iteration (the starvation ended, so ``checkLastChainSelStarvation``
+    does not read it, DG:284-286).
+    """
     v = Vars()
     _write(v.mode, GENESIS_FETCH_MODE)
-    with pytest.raises(NotImplementedError):
-        fetch_logic_iterations(
-            lambda _e: None,
-            lambda _e: None,
-            policy(),
-            v.triggers(),
-            v.non_triggers(),
-            lambda _p: None,
-        )
+    ticks = iter([0, 3 * MS])
+    sleeps: list[int] = []
+    events: list[Any] = []
+    fetch_logic_iterations(
+        events.append,
+        lambda _e: None,
+        policy(),
+        v.triggers(),
+        v.non_triggers(),
+        lambda _p: None,
+        stop=lambda: True,
+        clock=lambda: next(ticks),
+        sleep=sleeps.append,
+    )
+    assert sleeps == [37 * MS]
+    assert events == [PeersFetch((TraceLabelPeer(1, FetchDeclinePeerStarting()),))]
 
 
 def test_peers_order_starts_empty() -> None:
