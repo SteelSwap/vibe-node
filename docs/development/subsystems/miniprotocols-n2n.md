@@ -1153,6 +1153,93 @@ devnet checks are `tests/conformance/test_chainsync_client_devnet_vectors.py`,
 fed by `tests/conformance/network_oracle/capture_chainsync_client.py`. They
 skip until a run captures their vectors.
 
+## The leaky bucket for the limit on patience (M7.7.14a, VNODE-792)
+
+In GenesisMode every chain-sync client races a leaky bucket: the Limit on
+Patience (LoP). A peer that does not send us useful headers fast enough
+lets the bucket run dry and is disconnected with `EmptyBucket`. Part a is the
+bucket itself, a library; part b (M7.7.14b) puts it into the chain-sync
+client. Nothing in the running node uses it yet. The whole plan is on the
+[Genesis mode](../genesis-mode.md) page.
+
+```mermaid
+sequenceDiagram
+  participant A as Action thread (the chain-sync client)
+  participant B as Bucket TVar
+  participant L as Leaker thread
+  A->>B: run_against_bucket: bucket starts full
+  A->>L: maybeStartThread: version 0 (rate > 0)
+  L->>B: snapshot: level, rate
+  L->>L: register_delay(level / rate)
+  A->>B: fill 1 token (validated header, new best block number)
+  Note over L: the timer fires
+  L->>B: snapshot: level > 0, so wait again
+  A->>B: update_config (GSM change: refill, new rate)
+  B-->>L: new version: wake now, recompute
+  Note over L: level reaches 0
+  L->>A: throwTo: on_empty's exception (EmptyBucket)
+```
+
+Haskell: `Ouroboros.Consensus.Util.LeakyBucket` (ouroboros-consensus
+88ae3dbc, `Util/LeakyBucket.hs`). The port is
+`packages/vibe-cardano/src/vibe/cardano/consensus/util/leaky_bucket.py`:
+
+| Haskell (LeakyBucket.hs) | vibe |
+|---|---|
+| `Config`, `dummyConfig`, `State`, `FillResult`, `Handlers` (:60-131) | `Config`, `dummy_config`, `State`, `FillResult`, `Handlers` |
+| `fill'`, `setPaused'`, `updateConfig'` (:134-161) | `fill_`, `set_paused_`, `update_config_` |
+| `execAgainstBucket`, `execAgainstBucket'`, `evalAgainstBucket`, `runAgainstBucket` (:167-285) | `exec_against_bucket`, `exec_against_bucket_`, `eval_against_bucket`, `run_against_bucket` |
+| `init`, `leak`, `snapshot`, `snapshotFill` (:289-419) | `_init`, `_leak`, `snapshot`, `snapshot_fill` |
+| `diffTimeToSecondsRational`, `secondsRationalToDiffTime`, `atomicallyWithMonotonicTime` (:423-438) | same names in snake case |
+
+How it carries Haskell's types:
+
+- **Exact arithmetic.** Levels, capacities and rates are `Fraction`s, as
+  Haskell's are `Rational`s. Times are integers of picoseconds, as GHC's
+  `DiffTime` is. `secondsRationalToDiffTime` rounds down to the picosecond,
+  and `diffTimeToMicrosecondsAsInt` (io-classes) rounds down to the
+  microsecond. So a bucket with a tiny positive level whose wait rounds to
+  0 µs runs `on_empty` at once, as Haskell's does (LeakyBucket.hs:371-373).
+- **Two threads.** The action runs in the calling thread and the leaker runs
+  beside it through `with_async`. What `on_empty` raises reaches the action's
+  thread through the resource registry's `throwTo`, so the action can catch
+  `EmptyBucket` itself (`prop_catchException`).
+- **The version `TMVar`, quirks included.** A configuration with rate 0
+  empties the leaker's version `TMVar` and puts nothing back. The next
+  positive rate puts version 0 again. A leaker still waiting on version 0 is
+  then not woken, and it wakes only at its old deadline. The tests pin this
+  down.
+- **One STM body for the `orElse`.** `vibe.core.stm` has no `orElse`. The
+  leaker's wait ("the timer fired, or else the version changed") is one
+  transaction body. Neither branch writes, so the transaction is the same.
+- **The clock is a seam.** Every time reading and every timer goes through a
+  `BucketClock` (`get_monotonic_time`, `register_delay`). The default is the
+  system's monotonic clock, the one `vibe.core.timer` uses. M7.2.14
+  (VNODE-803) brings the node's injectable clock and replaces the default at
+  integration.
+- **One edge differs.** If the leaker is cancelled while `on_empty` runs,
+  the cancel is not forwarded to the action. Haskell's `on_empty` is
+  `throwIO` or `pure ()` in every caller, so a cancel cannot land inside it
+  there.
+
+Tests (`packages/vibe-cardano/tests/consensus/test_leaky_bucket.py`):
+
+- **Haskell's own tests, ported.** These are the play tests, `prop_noRefill`
+  (with the LoP's 100 000 tokens at 500/s among the cases), the exception
+  tests, and `prop_random` against Haskell's model `modelActions` (Tests.hs).
+  The expected values are the ones written in those Haskell tests.
+- **The runner.** They run under a test-only manual clock
+  (`leaky_bucket_sim.py`). It moves time only when the action waits, and it
+  waits for the leaker at each instant, as IOSim does.
+- **Hand traces.** These cover lines no Haskell test asserts: the version
+  `TMVar` protocol, the early wake-up on a new rate, the zero-rate quirk,
+  `fillOnOverflow = False` and the strict overflow test. They are vibe's
+  reading of the code, not Haskell answers.
+- **The frozen Haskell answers.** IOSim runs from the M7.0.16
+  `genesis-traces` image will be replayed by
+  `tests/conformance/consensus/test_leaky_bucket_vectors.py`. It is pending
+  until VNODE-801 freezes them.
+
 ## Block-fetch client (m7.7.9b, VNODE-705)
 
 The per-peer block-fetch client is a port of ouroboros-network
