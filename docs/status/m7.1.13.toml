@@ -15,3 +15,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/m7.1.13b-dijkstra-gentx/packa
 [[evidence]]
 label = "the frozen 11.2.4 ledger oracle answers (image sha256:0d75268a), regenerated with python -m vibe.tools.oracle.dijkstra_gentx_vectors"
 url = "https://github.com/SteelSwap/vibe-node/blob/m7.1.13b-dijkstra-gentx/packages/vibe-cardano/tests/serialization/golden/dijkstra_gentx.oracle.jsonl"
+
+[[evidence]]
+label = "the Dijkstra GenTx residual compared case by case (1.13c): 45 decode rows and 49 devnet apply_tx rows on which the 11.2.4 node decodes and answers WrongEra, each a registered strict xfail (BHFC-13, upgrade track VNODE-598) where they were counted and passed"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/divergences/serialization.toml"

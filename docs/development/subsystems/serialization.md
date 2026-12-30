@@ -763,7 +763,11 @@ flowchart LR
 
 A transaction of Dijkstra-only content (guards, PlutusV4, body keys 23-27, indefinite
 strings, pool BLS keys) is a decode failure here. Haskell decodes it and its Conway
-mempool answers `WrongEra`, so the transaction is refused either way. Checked by
+mempool answers `WrongEra`, so the transaction is refused either way, but the session
+is not the same: vibe's decode failure closes the connection where Haskell replies.
+This residual is compared case by case (M7.1.13c): each of the 45 oracle rows and 49
+devnet `apply_tx` rows on which Haskell answers `WrongEra` asserts Haskell's outcome
+and is a registered strict xfail (BHFC-13, upgrade track VNODE-598). Checked by
 `packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py` against two frozen
 11.2.4 ledger-oracle files (`python -m vibe.tools.oracle.dijkstra_gentx_vectors`).
 `dijkstra_gentx.oracle.jsonl` holds 2525 transactions: the rule probes, every Conway-accepted

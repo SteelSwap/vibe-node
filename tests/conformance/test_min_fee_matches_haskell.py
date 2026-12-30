@@ -30,6 +30,10 @@ vibe's side is the library path: the typed :class:`~vibe.cardano.ledger.eras.con
 :func:`~vibe.cardano.ledger.eras.conway.utxo.get_conway_min_fee_tx_utxo` over the restricted
 UTxO (vibe's own decoding of the outputs), and
 :func:`~vibe.cardano.ledger.eras.babbage.tx_out.get_min_coin_tx_out`.
+
+This test reads only the minimum fee and the minimum coins from the frozen errors;
+tests/conformance/differential/tx/test_min_fee_full_error.py (M7.4.8d) compares the
+whole ``ApplyTxErr`` of every devnet case through vibe's mempool and ledger.
 """
 
 from __future__ import annotations
