@@ -420,8 +420,8 @@ def p_tie_break_vrf_value(raw: object) -> bytes:
     For a TPraos ``BHeader`` (Shelley to Alonzo) it is
     ``certifiedOutput . bheaderL . bhbody``, the leader value (``BHBody.leader``),
     not the nonce VRF ``bheaderEta``; Haskell notes that this was not an
-    intentional choice (TPraos.hs:133-138). For a Praos ``Header`` it is
-    ``certifiedOutput . hbVrfRes`` (PP:137-142).
+    intentional choice (the comment on ``pTieBreakVRFValue``, TPraos.hs:133-139). For a
+    Praos ``Header`` its ``pTieBreakVRFValue`` is ``certifiedOutput . hbVrfRes`` (PP:137-142).
 
     Haskell: ``pTieBreakVRFValue`` (TPraos.hs:139, PP:142).
     """
@@ -445,7 +445,7 @@ def tiebreaker_view(hdr: ShelleyHeader) -> PraosTiebreakerView:
     for a Praos header (Babbage, Conway) ``hbVk``, ``ocertN . hbOCert`` and
     ``hbVrfRes`` (PP:134-142); for a TPraos ``BHeader`` (Shelley to Alonzo)
     ``bheaderVk``, ``ocertN . bheaderOCert`` and the leader VRF ``bheaderL``
-    (TPraos.hs:127-139). Every Shelley-based era has ``TiebreakerView =
+    (``ProtocolHeaderSupportsProtocol (TPraos c)``, TPraos.hs:127-139). Every Shelley-based era has ``TiebreakerView =
     PraosTiebreakerView`` (``HasPraosTiebreakerView``), which is what lets the
     hard fork combinator compare them across eras.
 

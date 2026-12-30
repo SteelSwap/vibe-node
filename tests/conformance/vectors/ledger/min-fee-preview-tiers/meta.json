@@ -1,0 +1,44 @@
+{
+  "cases_sha256": "40c746320a5355026e0c2c3e26e87590574d615fcf4204f9cb3ee7c7d5857e9b",
+  "covers": [
+    "cases.jsonl"
+  ],
+  "end_slot": 124917052,
+  "fee": 65536,
+  "fixture": "tests/conformance/vectors/ledger/devnet-conway",
+  "inputs": {
+    "chunks": {
+      "count": 8136,
+      "first": "20780",
+      "last": "28915",
+      "sha256": "d707d1dffc3c55ed6d930ef45010457ef2ae5282d3affefee4898bf357354ace"
+    },
+    "snapshot": {
+      "meta": "b8caa980299dd87843fadafd7c0b71a8083034b86adfd17314e7f9d5389a35d5",
+      "state": "da9580ad2996d476e00f85d957b68ec4ff96f53650b7f5f3334cf0abaf1db8ef",
+      "tables": "7fbf4c0b8ee09cf442beb635811a2121b6771699f84cd15f25d51386fdcebeb9"
+    }
+  },
+  "oracle": {
+    "image_id": "sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c",
+    "target": "cardano-node 11.2.4"
+  },
+  "pparams_sha256": "806e39ae5b39f7751c1705ddafc775e949bbd889e4eeb3058fd5b15e671ae0a4",
+  "selection": {
+    "fee_not_rewritable": 0,
+    "min_ref_scripts_size": 51200,
+    "over_max_tx_ex_units": 3004,
+    "tier2_every": 10,
+    "tiers": {
+      "2": 11971,
+      "3": 10,
+      "5": 3,
+      "6": 1,
+      "7": 1
+    },
+    "window_txs": 1103746
+  },
+  "start_slot": 89771093,
+  "txs": 912,
+  "not_covered": "Reference-script tiers 4 and 8: no preview transaction of either tier in this window (or from B to slot 124,917,052; past that point only tiers 1 to 3), so both are checked only on the devnet set (the coordinator's ruling of 2026-12-29). Held off in docs/development/milestones.md until a preprod snapshot or a later preview window holds one"
+}

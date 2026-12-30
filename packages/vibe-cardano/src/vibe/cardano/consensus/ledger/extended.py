@@ -258,15 +258,18 @@ DEFAULT_PERAS_STATE_CBOR = bytes.fromhex("828301808080")
 """CBOR of :data:`DEFAULT_PERAS_STATE`: ``[[1, [], []], []]``.
 
 ``encodePerasState`` writes a list of 2 (Ledger/Peras.hs:76-88); the resolver
-is ``[1, curr, prev]`` (Peras/Context.hs:297-301); ``NoPerasEnabled`` and
-``SNothing`` are ``encodeMaybe Nothing`` = the empty list
-(Peras/Params.hs:248-251, Util/CBOR.hs:350-351). Every Cardano
+is ``[1, curr, prev]`` (the ``ToCBOR (PerasEpochContextResolver blk)`` instance,
+Peras/Context.hs:286-301); ``NoPerasEnabled`` and ``SNothing`` are ``encodeMaybe Nothing``
+= the empty list (``newtype PerasEnabled``'s ``ToCBOR`` and ``NoPerasEnabled``,
+Peras/Params.hs:247-258; ``encodeStrictMaybe``, Util/CBOR.hs:350-351). Every Cardano
 ``ExtLedgerState_*`` golden ends with these six bytes.
 """
 
 
 class PerasEnabledNotSupported(NotImplementedError):
     """A ``PerasEnabled`` epoch context: Peras is NEW (plan §7.2), so vibe has no type for it.
+
+    Haskell: the ``PerasEnabled`` pattern of ``newtype PerasEnabled`` (Peras/Params.hs:247-255).
 
     No era of node 11.2.4's Cardano chains enables Peras, and every
     ``ExtLedgerState_*`` golden (Dijkstra included) holds ``NoPerasEnabled``
@@ -482,8 +485,8 @@ def apply_chain_tick[L](
     the ledger view is ``protocolLedgerView`` of the **ticked** ledger state;
     the header state is ticked with the consensus config and that view
     (``tickHeaderState``, the HFC ``tick``). The Peras state is carried over
-    unchanged: 11.2.4 has the resolver tick disabled ("HOTFIX: disabled for
-    now", Extended.hs:248-257). The events are the ledger tick's.
+    unchanged: 11.2.4 has the resolver tick disabled in ``tickedPerasState`` ("HOTFIX:
+    disabled for now", Extended.hs:247-258). The events are the ledger tick's.
 
     Haskell: ``IsLedger ExtLedgerState blk``, ``applyChainTickLedgerResult``
     (Extended.hs:216-264).
@@ -734,7 +737,8 @@ def _encode_resolver_into(
     ``PerasEpochContextResolverError reason`` is ``[0, bytes]`` with the reason
     packed by ``Data.ByteString.Char8.pack`` (each character truncated to its
     low 8 bits); the window is ``[1, curr, prev]``, each ``NoPerasEnabled`` the
-    empty list (``encodeMaybe Nothing``, Peras/Params.hs:248-251).
+    empty list (``encodeMaybe Nothing``, the ``ToCBOR`` derived through ``newtype
+    PerasEnabled``, Peras/Params.hs:247-250).
     """
     from vibe.cardano.consensus.hardfork.history.era_params import _serialise
 
@@ -800,8 +804,8 @@ def encode_peras_state(st: PerasState) -> bytes:
 
 def _decode_cardano_binary_maybe[A](d: Decoder, decode_a: Callable[[Decoder], A]) -> A | None:
     """cardano-binary ``decodeMaybe``: a list of 0 is ``Nothing``, of 1 ``Just``, else
-    ``DecoderErrorUnknownTag "Maybe"`` (consensus imports it from ``Cardano.Binary``,
-    Util/CBOR.hs:37).
+    ``DecoderErrorUnknownTag "Maybe"`` (cardano-binary Cardano/Binary/FromCBOR.hs:445-453;
+    consensus imports it from ``Cardano.Binary`` into ``Ouroboros.Consensus.Util.CBOR``).
     """
     from vibe.cardano.binary.decoding import DecoderErrorUnknownTag
 
@@ -959,7 +963,7 @@ def decode_ext_ledger_state[L](
     :func:`read_ext_ledger_state` over all of ``data``, each callback given
     the bytes of its own term. Any other length fails with
     ``DecoderErrorCustom "ExtLedgerState" "unexpected list length: n"``, as
-    Haskell (Extended.hs:455-505), after the ledger and header state are
+    Haskell's ``decodeExtLedgerState`` (Extended.hs:455-505), after the ledger and header state are
     read; as with every ``decode_full`` failure it surfaces as
     ``DecoderErrorDeserialiseFailure "ExtLedgerState"``, and trailing bytes as
     ``DecoderErrorLeftover``.

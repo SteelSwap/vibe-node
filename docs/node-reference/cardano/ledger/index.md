@@ -152,14 +152,9 @@ reference implementation).
 
 ## Legacy modules
 
-These predate the rework and are deleted module by module as the port
-replaces them (rework plan §6).
-
-### Delegation
-
-Stake delegation state machine — registration, pool registration, delegation certificates, and epoch-boundary stake snapshots.
-
-::: vibe.cardano.ledger.delegation
-    options:
-      show_source: false
-      members_order: source
+These predated the rework and were deleted module by module as the port replaced them
+(rework plan §6). M7.4.26 (ledger-legacy-removal) deleted the last ones documented
+here: the lenient certificate path `ledger/delegation.py`, `ledger/shelley_delegation.py`
+(`DelegationState`) and `ledger/stake_credential.py`. Certificates go through the ported
+CERTS, CERT, DELEG, POOL and GOVCERT rules (above), which the node's ChainSel runs since
+the M7.6.9d ChainDB cutover.

@@ -156,3 +156,775 @@ note = "Byron's GenTx codec (decodeByronGenTx, Byron/Ledger/Mempool.hs) is DEFER
 # decodeMetadatum has no depth bound. Fork PR #24 made it iterative; at the repin onto
 # fork main 4781d47a (#24 and #25) the C2 gate and the two transactions XPASSed, the
 # summary was frozen again with 0 refusals, and the three entries were deleted.
+
+# --- m7.1.13c Dijkstra GenTx residual, compared case by case (VNODE-543, gap G5 of the
+# conformance audit). On each row Haskell's Dijkstra decoder (version 12) accepts
+# Dijkstra-only content that Conway's decoder refuses after matchTx's re-encoding, so the
+# 11.2.4 node decodes the GenTx and its Conway mempool answers HardForkApplyTxErrWrongEra
+# (HardFork/Combinator/Mempool.hs:357-362, err_cbor 8282076844696a6b73747261820666436f6e776179).
+# vibe's m7.1.13b decode-only codec reads Dijkstra with Conway's decoder and refuses at
+# decode, which closes an N2C/N2N session where Haskell replies. Once counted as
+# "residual" and passed; now one strict xfail each. The upgrade track's full Dijkstra
+# decoder (VNODE-598) turns them into XPASS: delete the entries then.
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards (key 14) [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 109, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards (key 14) [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 110, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: a credential guard (key 14) [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 111, a credential guard (body key 14, A2): the 11.2.4 oracle decodes the GenTx at index 7 (TxId 8f783a2a...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: a credential guard (key 14) [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 112, a credential guard (body key 14, A2): the 11.2.4 oracle decodes the GenTx at index 7 (TxId 8f783a2a...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: indefinite-length vkey [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 113, an indefinite-length vkey in a vkey witness: the 11.2.4 oracle decodes the GenTx at index 7 (TxId 20aa7d91...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: indefinite-length vkey [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 114, an indefinite-length vkey in a vkey witness: the 11.2.4 oracle decodes the GenTx at index 7 (TxId 20aa7d91...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: native script tag 6 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 117, a native script with tag 6: the 11.2.4 oracle decodes the GenTx at index 7 (TxId 20aa7d91...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: native script tag 6 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 118, a native script with tag 6: the 11.2.4 oracle decodes the GenTx at index 7 (TxId 20aa7d91...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 0 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2485, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 1 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2486, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 11 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2487, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId fc6e3585...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 12 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2488, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId a2838c86...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 22 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2489, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId 4dedcdd0...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 23 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2490, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c907022d...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 24 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2491, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId 2b268186...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 25 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2492, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId a544da75...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 27 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2493, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId 292baf5c...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 29 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2494, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId 4e1d9b7c...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 31 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2495, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId f44081aa...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 32 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2496, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId f89e6f89...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 33 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2497, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 34 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2498, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId 77b314e2...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 37 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2499, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId 7cc4007c...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 38 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2500, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 39 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2501, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 40 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2502, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 51 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2503, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 57 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2505, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 58 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2506, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 59 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2507, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 62 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2508, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 64 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2509, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 65 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2510, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 69 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2511, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 70 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2512, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 72 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2513, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 73 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2514, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 74 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2515, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 76 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2516, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 116 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2517, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId 8ebd4e09...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 117 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2518, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 119 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2520, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 120 [4]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2521, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId f4679633...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 121 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2522, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_wrong_era_row_outcome_is_haskells[residual: empty guards: conway case 123 [3]]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_gentx.oracle.jsonl case 2524, an empty guards set (body key 14, A1): the 11.2.4 oracle decodes the GenTx at index 7 (TxId c3d28dbc...) and Conway refuses its re-encoding, so Haskell answers WrongEra (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n0 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 0 (devnet tx 0 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n10 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 12 (devnet tx 10 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n20 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 24 (devnet tx 20 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n30 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 36 (devnet tx 30 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n40 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 48 (devnet tx 40 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n50 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 60 (devnet tx 50 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n60 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 72 (devnet tx 60 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n70 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 84 (devnet tx 70 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n80 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 96 (devnet tx 80 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n90 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 108 (devnet tx 90 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n100 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 120 (devnet tx 100 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n110 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 132 (devnet tx 110 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n120 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 144 (devnet tx 120 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n130 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 156 (devnet tx 130 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n140 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 168 (devnet tx 140 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n150 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 180 (devnet tx 150 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n160 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 192 (devnet tx 160 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n170 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 204 (devnet tx 170 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n180 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 216 (devnet tx 180 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n190 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 228 (devnet tx 190 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n200 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 240 (devnet tx 200 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n220 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 264 (devnet tx 220 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n230 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 276 (devnet tx 230 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n240 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 288 (devnet tx 240 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n250 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 300 (devnet tx 250 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n260 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 312 (devnet tx 260 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n270 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 324 (devnet tx 270 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n280 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 336 (devnet tx 280 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n290 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 348 (devnet tx 290 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n300 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 360 (devnet tx 300 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n310 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 372 (devnet tx 310 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n320 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 384 (devnet tx 320 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n330 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 396 (devnet tx 330 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n340 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 408 (devnet tx 340 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n350 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 420 (devnet tx 350 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n360 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 432 (devnet tx 360 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n370 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 444 (devnet tx 370 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n380 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 456 (devnet tx 380 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n390 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 468 (devnet tx 390 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n400 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 480 (devnet tx 400 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n410 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 492 (devnet tx 410 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n420 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 504 (devnet tx 420 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n430 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 516 (devnet tx 430 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n440 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 528 (devnet tx 440 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n450 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 540 (devnet tx 450 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n460 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 552 (devnet tx 460 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n470 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 564 (devnet tx 470 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n480 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 576 (devnet tx 480 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/serialization/test_dijkstra_gentx.py::test_apply_tx_wrong_era_is_haskells[n490 wrong era (empty guards)]"
+finding = "BHFC-13"
+owner_branch = "upgrade-track (VNODE-598)"
+raises = ["AssertionError"]
+match = "vibe refuses at decode where Haskell decodes and answers WrongEra"
+note = "dijkstra_apply_tx.oracle.jsonl row 588 (devnet tx 490 with an empty guards set, A1): the 11.2.4 node answers WrongEra in txMeasurePhase1 (Mempool.hs:357-362); vibe refuses at decode"
+
+# --- m7.0.11c validate-all-blocks cross-check (VNODE-748): db-analyser 11.2.4
+# --db-validation validate-all-blocks on 2,106 damaged copies of the live devnet chain.
+# vibe agrees on 2,061; the 45 below are the era-tag bumps 7 -> 8, one per block.
+[[divergence]]
+test_id = "packages/vibe-cardano/tests/storage/immutable_db/test_conway_live_chunks.py::test_era_tag_bumps_to_dijkstra_as_db_analyser"
+finding = "VNODE-748"
+owner_branch = "m7.1.7-cardano-envelope-codecs"
+raises = ["AssertionError"]
+note = "45 cases, one per stored block, whose bumped byte turns the era tag 7 (Conway) into 8 (Dijkstra). Haskell's decodeDisk runs the Dijkstra block decoder, which fails at the end of the header, so ValidateAllChunks truncates the chunk there (InvalidChunkFile .. ChunkErrRead); vibe's storage/cardano_disk adapter reads a tag-8 block by its envelope and header only and keeps it (RewriteSecondaryIndex). M7.1.7's removal of the adapter must turn all 45 into agreements: this test then passes (strict XPASS) and the entry is deleted. Only disk corruption reaches this case; no chain we run has a Dijkstra block. The other 2,061 cases agree (test_validate_all_repairs_as_db_analyser)"

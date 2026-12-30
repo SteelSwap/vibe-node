@@ -157,6 +157,7 @@ def _edit(nes: Any, fn: Callable[[dict[str, Any]], None]) -> Any:
     """Apply ``fn`` to the state's maps (as dicts) and rebuild the ``NewEpochState``."""
     from vibe.cardano.ledger.eras.conway.state.account import ConwayAccounts
     from vibe.cardano.ledger.eras.conway.state.stake import ConwayInstantStake
+    from vibe.tools.oracle.gov_state_edit import gov_state_bytes, gov_state_from_bytes
 
     es = nes.nes_es
     ls = es.es_l_state
@@ -167,13 +168,11 @@ def _edit(nes: Any, fn: Callable[[dict[str, Any]], None]) -> Any:
         "instant": dict(us.utxos_instant_stake.cis_credential_stake),
         "dreps": dict(cs.vstate.vs_dreps),
         "pools": dict(cs.pstate.ps_stake_pools),
-        "gov_raw": us.utxos_gov_state.raw,
+        "gov_raw": gov_state_bytes(us.utxos_gov_state),
         "proposals": [],
     }
     fn(parts)
-    gov = dataclasses.replace(
-        us.utxos_gov_state, raw=_with_proposals(parts["gov_raw"], parts["proposals"])
-    )
+    gov = gov_state_from_bytes(_with_proposals(parts["gov_raw"], parts["proposals"]))
     cs2 = dataclasses.replace(
         cs,
         conway_cert_d_state=dataclasses.replace(

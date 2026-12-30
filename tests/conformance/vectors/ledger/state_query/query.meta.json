@@ -1,9 +1,9 @@
 {
   "cases": 1593,
   "cases_module": "packages/vibe-cardano/tests/ledger/api/query_vector_cases.py",
-  "cases_module_sha256": "523219b0912dd799035b5f2df5bd8e3d06ebf7529b3233f1c191d30872141d50",
-  "deps_image": "vibe-node/ledger-oracle-deps:11.2.4",
-  "deps_image_id": "sha256:82d04f69d5ac28452942870adf07b453efdd060011256f398859a7d5301d826c",
+  "cases_module_sha256": "ce6619bacbf5b1daa0001b17eca51cfd7191afe05fa3af91a42f6a54f97fb071",
+  "deps_image": "vibe-node/ledger-oracle-deps:11.2.4-m7010",
+  "deps_image_id": "sha256:3989755b0321da8c9115f2f9ec4d9fa3be1d61b1fe63786b504c568bf392a15a",
   "exporter": "infra/ledger-oracle/query-vectors/app/Main.hs",
   "exporter_sha256": "16d2f222d5b3d5cba8ecb37b38c55da298f96395a22484ac98bae9ccee8ae5dc",
   "file_sha256": "8230cb3bb1e10018e67aa4670e0836fdf566624067a8f521fdede44daecca6cf",
@@ -11,6 +11,7 @@
   "generator": "infra/ledger-oracle/scripts/gen-query-vectors.sh",
   "ghc": "9.6.7",
   "haskell": "cardano-ledger-api 1.15.0.0, cardano-ledger-shelley 1.20.0.1 (cardano-node 11.2.4): Cardano.Ledger.Api.State.Query, Cardano.Ledger.Shelley.PoolRank.percentile', Cardano.Ledger.Shelley.API.Wallet.poolsByTotalStakeFraction",
+  "note": "re-frozen 2026-12-29 (M7.4.20c): gen-query-vectors.sh --check, then the write, gave query.json back byte for byte; both ran on an arm64 Docker daemon outside the devnet hosts, because the pinned deps image above is an arm64 build (README_PINS); an amd64 build of the deps stage would let the next re-freeze run on a devnet host",
   "percentile_cases": 163,
   "raw_output_sha256": "7fa582037561a57dffb9a5dd989dafdaaf74ddae9408a217c9d9bb2be13a1a2b",
   "states": 70

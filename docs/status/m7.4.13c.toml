@@ -1,0 +1,9 @@
+module = "m7.4.13c"
+vnode = "VNODE-527"
+state = "merged"
+closes = []
+summary = "EVID-4 for the epoch-boundary chain (vectors/ledger/epoch-boundary/chain/): epoch_boundary_chain.py's chain.json, env/ and three db-analyser snapshots were named by no record (meta.json covers the oracle's case files only). The data was in fact produced by a pinned image, so the record only lacked the tie: chain/chain.meta.json names every file and the pinned vibe-devnet-init:11.2.4 build sha256:e68ae13f... The capture ran on 2026-12-24 with that tag; a docker image inspect a minute before gave this ID, the tag's last tag time (2026-12-22T00:27:42Z) predates the run and it still names the same ID, and the committed genesis systemStart is that run's. No data changed; the conformance.toml entry is gone and the gate passes."
+
+[[evidence]]
+label = "The capture record of the epoch-boundary chain, naming the pinned devnet-init build and every file (chain/chain.meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/ledger/epoch-boundary/chain/chain.meta.json"

@@ -27,10 +27,11 @@ Haskell verdicts offline.
   11.2.4 (``Ledger/Extended.hs:94-115``), and neither has the era's
   ``BlockTransitionError`` (cardano-ledger Shelley/API/Validation.hs:231-245),
   so a rejection is compared by its constructor path
-  (:attr:`HaskellVerdict.err_path`) down to the era error and, for a
-  ``BlockTransitionError``, by every failure's constructor spine in order
-  (:func:`haskell_failure_spines`, from the frozen ``Show`` text), not by
-  bytes. An accepted block is compared by its state digests
+  (:attr:`HaskellVerdict.err_path`) down to the error itself, for a
+  ``BlockTransitionError`` by every failure's constructor spine in order
+  (:func:`haskell_failure_spines`, from the frozen ``Show`` text), and by
+  every error's arguments as that text shows them (:func:`haskell_atoms`),
+  not by bytes (:func:`compare_verdicts`). An accepted block is compared by its state digests
   (:func:`ledger_digests`): the ``ExtLedgerState`` file encoding and the UTxO
   table cover the whole state.
 * **vibe sinks.** :class:`vibe.tools.oracle.types.VibeChainSink` is vibe's
@@ -60,9 +61,11 @@ ChainDB session ops of part b.
 from __future__ import annotations
 
 import dataclasses
+import enum
 import functools
 import hashlib
 import json
+import re
 import struct
 import zlib
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -72,6 +75,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 
 __all__ = [
     "ERA_ERROR_DEPTH",
+    "HASKELL_WRAPPERS",
     "KES_SIGNATURE_SIZE",
     "MUTATIONS",
     "SECONDARY_ENTRY",
@@ -97,12 +101,15 @@ __all__ = [
     "foreign_body",
     "haskell_failure_spines",
     "haskell_failures",
+    "haskell_atoms",
     "haskell_spine",
     "kes_flip",
     "ledger_digests",
     "load_cases",
     "read_immutable",
+    "through_leaf",
     "tx_count",
+    "vibe_atoms",
     "vibe_err_path",
     "vibe_failure_spines",
 ]
@@ -503,8 +510,8 @@ def _failure_spine(f: Any) -> tuple[str, ...]:
     A wrapper constructor (one field, the inner failure, named ``failure`` or
     ``error``) is followed into; the first constructor that is not a wrapper ends
     the spine. Haskell's spine (:func:`haskell_spine`) goes on into the leaf's
-    first argument where ``Show`` parenthesises it, so vibe's spine is compared as
-    a prefix of Haskell's.
+    first argument where ``Show`` parenthesises it, so vibe's spine is compared
+    with Haskell's cut after its leaf (:func:`through_leaf`), whole.
     """
     out: list[str] = []
     cur = f
@@ -695,26 +702,314 @@ def haskell_failure_spines(err_text: str) -> tuple[tuple[str, ...], ...]:
 
 
 ERA_ERROR_DEPTH = 5
-"""How deep a rejection's path is compared at least: the ``ExtValidationError``
-constructor, its layer (``HardForkLedgerErrorFromEra``, ``HeaderProtocolError``),
-the HFC's ``FromEra``, the era, and the era error's first constructor; or the
-whole Haskell path when it is shorter (``HeaderEnvelopeError`` paths)."""
+"""How deep ``compare_verdicts(..., depth=None)`` compared a rejection's path before
+M7.0.11f made the comparison strict (the ``ExtValidationError`` constructor, its
+layer, the HFC's ``FromEra``, the era, the era error's first constructor). Kept for
+callers that name it; :func:`compare_verdicts` now compares the whole path."""
+
+HASKELL_WRAPPERS = frozenset(
+    {
+        # Ledger/Extended.hs:95-96 (ouroboros-consensus)
+        "ExtValidationErrorLedger",
+        "ExtValidationErrorHeader",
+        # HeaderValidation.hs:448-452
+        "HeaderProtocolError",
+        "HeaderEnvelopeError",
+        # HardFork/Combinator/Ledger.hs:127, :387; HardFork/Combinator/Protocol.hs:314
+        "HardForkLedgerErrorFromEra",
+        "HardForkEnvelopeErrFromEra",
+        "HardForkValidationErrFromEra",
+        # cardano-ledger Shelley/API/Validation.hs:232
+        "BlockTransitionErrorInternal",
+        # Conway/Rules/Bbody.hs:110; Shelley/Rules/Ledgers.hs:95
+        "LedgersFailure",
+        "LedgerFailure",
+        # Conway/Rules/Ledger.hs:122-124
+        "ConwayUtxowFailure",
+        "ConwayCertsFailure",
+        "ConwayGovFailure",
+        # Conway/Rules/Utxow.hs:64; Conway/Rules/Utxo.hs:79
+        "UtxoFailure",
+        "UtxosFailure",
+        # Conway/Rules/Certs.hs:113; Conway/Rules/Cert.hs:107-109
+        "CertFailure",
+        "DelegFailure",
+        "PoolFailure",
+        "GovCertFailure",
+        # Conway/Rules/Deleg.hs:108: the injected Shelley ``AccountAlreadyRegistered``
+        "DelegAccountAlreadyRegistered",
+    }
+)
+"""Haskell constructors that only embed a sub-rule's or a layer's error (the error is
+their one argument), and the oracle's era names after a ``FromEra`` constructor
+(lower case). A path or spine names wrappers down to its **leaf**, the first
+constructor that is not one: the error itself. What follows the leaf in Haskell's
+path is the leaf's first argument (``SlotNo``, ``KeyHash``, ``AsIx``), compared as an
+argument (:func:`haskell_atoms`), not as a constructor."""
 
 
-def compare_verdicts(h: HaskellVerdict, v: VibeVerdict, *, depth: int | None = None) -> str | None:
+def _is_wrapper(name: str) -> bool:
+    return name in HASKELL_WRAPPERS or name.islower()
+
+
+def through_leaf(path: Sequence[str]) -> tuple[str, ...]:
+    """``path`` down to and including its leaf (:data:`HASKELL_WRAPPERS`); whole if it has none."""
+    for i, name in enumerate(path):
+        if not _is_wrapper(name):
+            return tuple(path[: i + 1])
+    return tuple(path)
+
+
+_HS_ATOM = re.compile(
+    r'"((?:[^"\\]|\\.)*)"'
+    r"|\[(0x[0-9a-f]{2}(?:, 0x[0-9a-f]{2})*)\]"
+    r"|(?<![0-9A-Za-z_.'])([0-9a-f]{56}|[0-9a-f]{64})(?![0-9A-Za-z_.'])"
+    r"|(?<![0-9A-Za-z_.'\"])(-?\d+)(?![0-9A-Za-z_.'\"])"
+    r"|\b(Conway(?:Spending|Minting|Certifying|Withdrawing|Voting|Proposing)"
+    r"|Testnet|Mainnet|ScriptHashObj|KeyHashObj)\b"
+)
+_HS_PURPOSES = (
+    "ConwaySpending",
+    "ConwayMinting",
+    "ConwayCertifying",
+    "ConwayWithdrawing",  # ``ConwayRewarding`` is only a pattern synonym (Scripts.hs:319-320)
+    "ConwayVoting",
+    "ConwayProposing",
+)
+_HS_NAMED_ORD = {
+    # PlutusPurpose's constructors (Conway/Scripts.hs:202-208), ``Network``
+    # (BaseTypes.hs:885-888: Testnet | Mainnet) and ``Credential`` (Credential.hs:98-101:
+    # ScriptHashObj | KeyHashObj): derived ``Ord`` is constructor order, not the name's.
+    **{n: f"\x00{i}" for i, n in enumerate(_HS_PURPOSES)},
+    "Testnet": "\x000",
+    "Mainnet": "\x001",
+    "ScriptHashObj": "\x000",
+    "KeyHashObj": "\x001",
+}
+_HS_ESCAPES = {
+    "NUL": 0, "SOH": 1, "STX": 2, "ETX": 3, "EOT": 4, "ENQ": 5, "ACK": 6, "BEL": 7,
+    "BS": 8, "HT": 9, "LF": 10, "VT": 11, "FF": 12, "CR": 13, "SO": 14, "SI": 15,
+    "DLE": 16, "DC1": 17, "DC2": 18, "DC3": 19, "DC4": 20, "NAK": 21, "SYN": 22,
+    "ETB": 23, "CAN": 24, "EM": 25, "SUB": 26, "ESC": 27, "FS": 28, "GS": 29, "RS": 30,
+    "US": 31, "SP": 32, "DEL": 127,
+}  # fmt: skip
+_HS_SIMPLE = {
+    "a": 7,
+    "b": 8,
+    "f": 12,
+    "n": 10,
+    "r": 13,
+    "t": 9,
+    "v": 11,
+    "\\": 92,
+    '"': 34,
+    "'": 39,
+}
+
+
+def _haskell_string(body: str) -> bytes:
+    """The bytes of a ``Show``n Haskell string literal's body (``showLitChar``), Latin-1.
+
+    ``ByteString``'s ``Show`` is ``Char8``'s, so a byte string prints as a literal.
+    """
+    out = bytearray()
+    i = 0
+    while i < len(body):
+        c = body[i]
+        if c != "\\":
+            out.append(ord(c))
+            i += 1
+            continue
+        nxt = body[i + 1]
+        if nxt == "&":  # the empty escape that separates a numeric escape from a digit
+            i += 2
+        elif nxt.isdigit():
+            j = i + 1
+            while j < len(body) and body[j].isdigit():
+                j += 1
+            out.append(int(body[i + 1 : j]))
+            i = j
+        elif nxt == "^":
+            out.append(ord(body[i + 2]) - 64)
+            i += 3
+        elif nxt in _HS_SIMPLE:
+            out.append(_HS_SIMPLE[nxt])
+            i += 2
+        else:
+            # ``SOH`` is tried before ``SO`` (``showLitChar``'s "\SO\&H" disambiguation).
+            for name in sorted(_HS_ESCAPES, key=len, reverse=True):
+                if body.startswith(name, i + 1):
+                    out.append(_HS_ESCAPES[name])
+                    i += 1 + len(name)
+                    break
+            else:
+                raise ValueError(f"unknown escape in Haskell string: {body[i : i + 6]!r}")
+    return bytes(out)
+
+
+def haskell_atoms(text: str) -> list[Any]:
+    """The arguments of an error's ``Show`` text, in order: what :func:`vibe_atoms` gives.
+
+    Hashes and byte strings (quoted hex, a quoted literal decoded to its bytes, a
+    ``[0x..]`` byte array, a bare 28- or 32-byte hex hash) as lower-case hex;
+    integers (a ``Rational``'s ``n % d`` is two); redeemer purposes, ``Network``s and
+    a ``Credential``'s constructor (``ScriptHashObj``/``KeyHashObj``) by name. Other
+    constructor names, units and record field names carry no atom.
+    """
+    out: list[Any] = []
+    for m in _HS_ATOM.finditer(text):
+        lit, arr, bare, num, named = m.groups()
+        if lit is not None:
+            out.append(
+                lit if re.fullmatch(r"(?:[0-9a-f]{2}){4,}", lit) else _haskell_string(lit).hex()
+            )
+        elif arr is not None:
+            out.append("".join(b[2:] for b in arr.split(", ")))
+        elif bare is not None:
+            out.append(bare)
+        elif num is not None:
+            out.append(int(num))
+        else:
+            out.append(named)
+    return out
+
+
+def _ord_key(o: Any) -> list[Any]:
+    """Haskell's derived ``Ord`` on :func:`vibe_atoms`: a named atom by constructor index."""
+    return [_HS_NAMED_ORD.get(a, a) if isinstance(a, str) else a for a in vibe_atoms(o)]
+
+
+def vibe_atoms(o: Any) -> list[Any]:
+    """:func:`haskell_atoms` of a vibe error or failure: the same atoms, in field order.
+
+    Bytes and strings as hex (a ``Text`` or ``ByteString`` Haskell shows as a literal),
+    integers, a ``Fraction`` as numerator and denominator, sets and maps in Haskell's
+    ``Ord`` order (``fromList`` prints them sorted), redeemer purposes, a ``Network`` and
+    a credential's constructor by their ``Show`` name; an exception through its fields,
+    or its ``error``/``args``.
+    """
+    from fractions import Fraction
+
+    if isinstance(o, enum.Enum) and type(o).__name__ == "Network":
+        return [o.name.capitalize()]  # ``Show Network``: Testnet, Mainnet
+    if o is None or isinstance(o, (bool, enum.Enum)):
+        return []
+    if isinstance(o, str):
+        return [o.encode("utf-8").hex()]
+    if isinstance(o, int):
+        return [int(o)]
+    if isinstance(o, Fraction):
+        return [o.numerator, o.denominator]
+    if hasattr(o, "unbound_rational"):  # a BoundedRatio (``PositiveUnitInterval``, ...)
+        return vibe_atoms(Fraction(o.unbound_rational()))
+    if isinstance(o, (bytes, bytearray, memoryview)):
+        return [bytes(o).hex()]
+    name = type(o).__name__
+    if name == "TransactionInput":
+        return vibe_atoms(o.transaction_id) + vibe_atoms(o.index)
+    if name == "StakeCredential":
+        kind = "ScriptHashObj" if type(o.credential).__name__ == "ScriptHash" else "KeyHashObj"
+        return [kind, *vibe_atoms(o.credential)]
+    if name == "ExtraRedeemers":
+        return [a for tag, ix in o.purposes for a in [_HS_PURPOSES[tag], *vibe_atoms(ix)]]
+    if name == "MissingRedeemers":  # ``(PlutusPurpose AsItem era, ScriptHash)``: item, not index
+        return [
+            a
+            for (tag, item), sh in o.redeemers
+            for a in [_HS_PURPOSES[tag], *vibe_atoms(item), *vibe_atoms(sh)]
+        ]
+    if dataclasses.is_dataclass(o) and not isinstance(o, type):
+        return [a for f in dataclasses.fields(o) for a in vibe_atoms(getattr(o, f.name))]
+    if getattr(type(o), "__slots__", None) == () and not getattr(o, "__dict__", None):
+        return []  # a nullary constructor (``GenesisHash``, ``Origin``)
+    if isinstance(o, BaseException):
+        inner = getattr(o, "error", None)
+        return vibe_atoms(inner if inner is not None else list(o.args))
+    if isinstance(o, dict):
+        return [a for k in sorted(o, key=_ord_key) for a in vibe_atoms(k) + vibe_atoms(o[k])]
+    if isinstance(o, (set, frozenset)):
+        return [a for x in sorted(o, key=_ord_key) for a in vibe_atoms(x)]
+    if isinstance(o, (list, tuple)):
+        return [a for x in o for a in vibe_atoms(x)]
+    raise TypeError(f"no atoms for {name}")
+
+
+def _leaf_text(text: str, name: str) -> str | None:
+    """The ``Show`` text of the first ``name`` constructor in ``text``, with its arguments.
+
+    From the constructor to the bracket that encloses it, or a top-level ``,`` or ``:|``.
+    """
+    m = re.search(rf"(?<![0-9A-Za-z_.']){re.escape(name)}(?![0-9A-Za-z_.'])", text)
+    if m is None:
+        return None
+    depth = 0
+    i = m.start()
+    while i < len(text):
+        c = text[i]
+        if c == '"':
+            i += 1
+            while i < len(text) and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0 and (c == "," or text.startswith(" :| ", i)):
+            break
+        i += 1
+    return text[m.start() : i]
+
+
+def _vibe_leaf(exc: BaseException) -> Any:
+    """The innermost error of a vibe ``ExtValidationError`` (where :func:`vibe_err_path` stops)."""
+    cur: Any = exc
+    while isinstance(cur, BaseException):
+        inner = getattr(cur, "error", None)
+        if inner is None and cur.args and not dataclasses.is_dataclass(cur):
+            inner = cur.args[0]
+        if not isinstance(inner, BaseException):
+            return cur
+        cur = inner
+    return cur
+
+
+def _vibe_failure_leaf(f: Any) -> Any:
+    """A vibe predicate failure down through its wrappers (where :func:`_failure_spine` stops)."""
+    cur = f
+    for _ in range(16):
+        if not (dataclasses.is_dataclass(cur) and not isinstance(cur, type)):
+            return cur
+        fs = dataclasses.fields(cur)
+        if len(fs) != 1 or fs[0].name not in _WRAPPER_FIELDS:
+            return cur
+        cur = getattr(cur, fs[0].name)
+    return cur
+
+
+def compare_verdicts(
+    h: HaskellVerdict, v: VibeVerdict, *, depth: int | None = None, arguments: bool = True
+) -> str | None:
     """``None`` when vibe agrees with Haskell, else what differs.
 
     Agreement is the same verdict and, for a rejection:
 
     * the error path: with ``depth`` given, the first ``depth`` constructors are
-      equal; by default the two paths agree on as many constructors as both
-      have, and that is at least :data:`ERA_ERROR_DEPTH` (or Haskell's whole
-      path): down to the era error's constructors (the oracle's spine stops at
-      an unparenthesised argument, vibe's at a constructor that is not a
-      wrapper, so either may be the longer);
-    * by default also, for a ``BlockTransitionError``, the same failures in the
-      same order: as many as Haskell's, each vibe spine a prefix of Haskell's
-      (:func:`haskell_failure_spines`).
+      equal (nothing else is compared); by default vibe's whole path is Haskell's
+      down to its leaf (:func:`through_leaf`): every wrapper, the era and the error
+      itself, no fewer and no more;
+    * for a ``BlockTransitionError``, Haskell's failures, all of them, in order,
+      each vibe spine Haskell's down to its leaf (:func:`haskell_failure_spines`);
+    * with ``arguments`` (the default), each error's arguments: the hashes, byte
+      strings, numbers and redeemer purposes of Haskell's ``Show`` text, in order
+      (:func:`haskell_atoms`), are vibe's (:func:`vibe_atoms`): a ``Mismatch``'s
+      supplied and expected values, a header's block numbers and hashes, a
+      ``BadInputsUTxO``'s inputs. That needs the vibe exception
+      (:attr:`VibeVerdict.exception`); a verdict without one is a difference.
+      Haskell's error text is the oracle's ``show`` (``ExtValidationError`` has no
+      ``EncCBOR`` in 11.2.4, Ledger/Extended.hs:94-115), so its arguments are what
+      can be compared.
     """
     if h.accepted != v.accepted:
         return f"Haskell {'accepts' if h.accepted else 'rejects'}, vibe {'accepts' if v.accepted else 'rejects'}"
@@ -724,17 +1019,35 @@ def compare_verdicts(h: HaskellVerdict, v: VibeVerdict, *, depth: int | None = N
         if h.err_path[:depth] != v.err_path[:depth]:
             return f"error class differs: Haskell {h.err_path[:depth]}, vibe {v.err_path[:depth]}"
         return None
-    need = min(len(h.err_path), ERA_ERROR_DEPTH)
-    n = min(len(h.err_path), len(v.err_path))
-    if n < need or h.err_path[:n] != v.err_path[:n]:
-        return f"error path differs: Haskell {h.err_path}, vibe {v.err_path}"
-    hs = haskell_failure_spines(h.err_text or "")
+    want = through_leaf(h.err_path)
+    if tuple(v.err_path) != want:
+        return f"error path differs: Haskell {want}, vibe {v.err_path}"
+    texts = haskell_failures(h.err_text or "")
+    hs = tuple(through_leaf(haskell_spine(t, bare=True)) for t in texts)
     if hs or v.failures:
         if len(hs) != len(v.failures):
             return f"{len(hs)} failures in Haskell, {len(v.failures)} in vibe: {hs} / {v.failures}"
         for i, (hf, vf) in enumerate(zip(hs, v.failures, strict=True)):
-            if not vf or hf[: len(vf)] != vf:
+            if tuple(vf) != hf:
                 return f"failure {i} differs: Haskell {hf}, vibe {vf}"
+    if not arguments or not h.err_text:
+        return None
+    if v.exception is None:
+        return "vibe's verdict keeps no exception: the arguments cannot be compared"
+    bte = _block_transition_error(v.exception)
+    if texts:
+        assert bte is not None  # the failure counts agree
+        for i, (t, f) in enumerate(zip(texts, bte.failures, strict=True)):
+            ha, va = haskell_atoms(t), vibe_atoms(_vibe_failure_leaf(f))
+            if ha != va:
+                return f"failure {i} arguments differ: Haskell {ha}, vibe {va}"
+        return None
+    leaf = _leaf_text(h.err_text, want[-1])
+    if leaf is None:
+        return f"no {want[-1]} in Haskell's text"
+    ha, va = haskell_atoms(leaf[len(want[-1]) :]), vibe_atoms(_vibe_leaf(v.exception))
+    if ha != va:
+        return f"{want[-1]} arguments differ: Haskell {ha}, vibe {va}"
     return None
 
 
@@ -1110,9 +1423,12 @@ class ChainSelSink:
       (the state after block 0, at the ImmutableDB tip, so ``initialize``
       loads it and replays nothing);
     * ``ChainSelSink(config=...)``, a node configuration alone (the
-      chain-selection differential's forks): an empty ImmutableDB and an
-      empty ``ledger/`` mount, so ``initialize`` starts from genesis
-      (``InitFromGenesis``, the ``pInfoInitLedger`` with its UTxO tables);
+      chain-selection differential's forks, and the re-signed scenarios): an
+      empty ImmutableDB and an empty ``ledger/`` mount, so ``initialize``
+      starts from genesis (``InitFromGenesis``, the ``pInfoInitLedger`` with
+      its UTxO tables). The frozen ChainDB scenarios need this one: the
+      oracle's ``chaindb_open`` opens every session from the configuration
+      alone, so a scenario's setup blocks are volatile there too;
     * an empty VolatileDB in memory, and no background threads
       (``openDBInternal args False``): each :meth:`add_block` runs one
       chain-selection round itself.
@@ -1151,6 +1467,7 @@ class ChainSelSink:
         self.top_level_config = pinfo.pinfo_config
         self.trace: list[Any] = []
         self.punishments: list[tuple[bytes, Any]] = []
+        self.written: list[bool] = []  # ``blockWrittenToDisk`` of every add_block
         imm_fs = SimHasFS()
         ledger_fs: Any = SimHasFS()
         if chain_dir is not None:
@@ -1174,23 +1491,30 @@ class ChainSelSink:
                 hidden=[p.name for p in snapshots.iterdir() if p.name != "0_db-analyser"],
             )
         mounts = {"volatile": SimHasFS(), "ledger": ledger_fs, "gsm": SimHasFS()}
-        self._stack = contextlib.ExitStack()
-        try:
-            reg = self._stack.enter_context(with_registry())
-            self.chain_db, _args, _internal = cdo.open_chain_db_internal(
-                reg,
-                pinfo.pinfo_config,
-                pinfo.pinfo_init_ledger,
-                lambda _rel: imm_fs,
-                lambda rel: mounts[rel.path],
-                storage,
-                def_args=cdo.update_chain_db_defaults(default_args(), tracer=self.trace.append),
-                launch_bg_tasks=False,
-            )
-        except BaseException:
-            self._stack.close()
-            raise
-        self.cdb: Any = self.chain_db._get_env()
+
+        def open_db() -> None:
+            self._stack = contextlib.ExitStack()
+            try:
+                reg = self._stack.enter_context(with_registry())
+                self.chain_db, _args, self._internal = cdo.open_chain_db_internal(
+                    reg,
+                    pinfo.pinfo_config,
+                    pinfo.pinfo_init_ledger,
+                    lambda _rel: imm_fs,
+                    lambda rel: mounts[rel.path],
+                    storage,
+                    def_args=cdo.update_chain_db_defaults(
+                        default_args(), tracer=self.trace.append
+                    ),
+                    launch_bg_tasks=False,
+                )
+            except BaseException:
+                self._stack.close()
+                raise
+            self.cdb: Any = self.chain_db._get_env()
+
+        self._open_db = open_db
+        open_db()
 
     def add_block(self, block_cbor: bytes) -> None:
         """Decode a disk block with the codec and give it to ChainSel; wait until processed."""
@@ -1214,6 +1538,7 @@ class ChainSelSink:
             )
             await chain_sel_sync(cdb, msg)
             processed_chain_sel_message(cdb.cdb_chain_sel_queue, msg)
+            self.written.append(await promise.block_written_to_disk())
             await promise.block_processed()
 
         asyncio.run(one_round())
@@ -1257,6 +1582,58 @@ class ChainSelSink:
     def close(self) -> None:
         """Close the ChainDB: its registry runs ``closeDB`` (``cdbsRegistry``)."""
         self._stack.close()
+
+    def current_chain(self) -> tuple[Any, tuple[str, ...]]:
+        """``getCurrentChain`` as the frozen outcomes record it: the anchor as a tip
+        ``(slot, hash hex, block number)`` (all ``None`` at genesis) and the header
+        hashes, oldest first (``HaskellFinal.anchor`` and ``HaskellFinal.chain``).
+
+        Haskell: ``getCurrentChain`` (Storage/ChainDB/Impl/Query.hs:141-151).
+        """
+        from vibe.cardano.network.anchored_fragment import Anchor
+        from vibe.cardano.storage.chain_db.query import get_current_chain
+
+        frag = get_current_chain(self.cdb)
+        a = frag.anchor
+        anchor = (
+            (a.slot, bytes(a.hash).hex(), a.block_no)
+            if isinstance(a, Anchor)
+            else (None, None, None)
+        )
+        hashes = tuple(bytes(h.get_header_fields().hash).hex() for h in frag.to_oldest_first())
+        return anchor, hashes
+
+    def reopen(self) -> None:
+        """A restart: ``closeDB``, then ``openDB`` again on the same file systems.
+
+        The reopened ChainDB's initial chain selection
+        (``initialChainSelection``) starts from the ImmutableDB tip and every
+        block the VolatileDB holds, and ranks the candidates by the
+        unrestricted chain order; :meth:`tip`, :meth:`current_chain` and
+        :meth:`invalid_paths` then answer for the reopened ChainDB (the
+        invalid set starts empty, as ``cdbInvalid`` is in memory).
+
+        Before the close, the blocks more than ``k`` deep on the selected
+        chain are copied to the ImmutableDB (``intCopyToImmutableDB``, which is
+        the copy runner's ``copyToImmutableDB``). The oracle's
+        ``chaindb_reopen`` opens its ChainDB with the background threads,
+        whose copy runner does this as soon as the chain grows past ``k``;
+        this sink runs no background thread, so it does the copy here, once.
+        The frozen chain-selection scenarios do not tell the two apart (a
+        block more than ``k`` behind the selected tip is already refused by
+        ``olderThanImmTip``, which reads the current chain's anchor,
+        ChainSel.hs:428-433 and :572-584, so it never reaches the
+        VolatileDB), but the copied ImmutableDB is the state
+        Haskell restarts from.
+
+        Haskell: ``closeDB`` (Storage/ChainDB/Impl.hs:430-466), ``openDB``
+        (:125-139), ``copyToImmutableDB`` (Impl/Background.hs:161-212),
+        ``initialChainSelection`` (Impl/ChainSel.hs:115-290); the oracle's
+        ``reopenOp`` (infra/ledger-oracle/src/LedgerOracle/ChainDB.hs:322-330).
+        """
+        self._internal.int_copy_to_immutable_db()
+        self._stack.close()
+        self._open_db()
 
 
 class LibraryExtLedgerSink:

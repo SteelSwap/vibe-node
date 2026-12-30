@@ -1,0 +1,24 @@
+# The prepared-chain injector battery (M7.3.8, M7.3.8c, M7.3.9b(b), M7.3.13c;
+# infra/devnet/README.md, "Prepared-chain injector"). One passive step: every
+# case of tests/conformance/vectors/injector/cases.json against a fresh
+# Haskell victim, then against a fresh vibe victim, each in its own one-off
+# container with no network; summary.json sets vibe's outcome against
+# Haskell's. The devnet's own two Haskell nodes run beside it untouched (the
+# runner's stall watch follows haskell-node-1). `build` makes the vibe-node
+# image of the shipped tree, so this battery needs the long slot. Run:
+#   infra/devnet/devnet-run --purpose "M7.3.8c injector" --duration 2h --exclusive \
+#       -- env COMPOSE_PROFILES=vibe infra/devnet/scripts/battery.sh infra/devnet/batteries/injector.toml
+# (COMPOSE_PROFILES=vibe lets the setup's `docker compose build` name the
+# vibe-node service of the `vibe` profile; the step runs its own containers
+# under --profile injector.)
+
+[battery]
+name = "injector"
+compose_files = ["infra/devnet/docker-compose.yml", "infra/devnet/injector/docker-compose.injector.yml"]
+build = ["vibe-node"]
+
+[[step]]
+name = "injector"
+run = "infra/devnet/scripts/battery_steps/injector.sh"
+kind = "passive"
+timeout_s = 7200

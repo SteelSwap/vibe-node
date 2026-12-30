@@ -39,7 +39,10 @@ The block's transactions (``txSeqBlockBodyL``) are decoded from the body's segme
 with Conway's transaction decoder (:func:`tx_seq_block_body`), once, and only when
 the body has any.
 
-Nothing on the live path calls this rule before checkpoint C2.
+The node runs this rule on every block chain selection validates: since the M7.6.9d ChainDB cutover,
+chain selection's ``applyBlock`` goes through the Shelley ledger's ``applyBlockEither``
+(:func:`~vibe.cardano.ledger.eras.shelley.api.validation.apply_block_either_no_events`,
+called from ``consensus/shelley/ledger.py``), whose default BBODY is this one.
 """
 
 from __future__ import annotations

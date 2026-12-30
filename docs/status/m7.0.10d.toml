@@ -1,0 +1,9 @@
+module = "m7.0.10d"
+vnode = "VNODE-499"
+state = "merged"
+closes = []
+summary = "EVID-4 for the M7.0.10 devnet chain, which no record named: apply_tx_corpus.py's env/, the 1349 db-analyser snapshot and chain.json (vectors/ledger/devnet-conway/). The data was in fact produced by a pinned build, so the record only lacked the tie: devnet-conway/chain.meta.json names every file and the pinned toolbox sha256:9ae7695c... whose create-env, db-synthesizer and db-analyser wrote them. The run's own devnet-run console printed that the tag vibe-node/haskell-oracle:11.2.4 held this pinned ID before apply_tx_devnet.sh built devnet-init FROM it (Dockerfile.init adds only python3 and two scripts); the tag's last tag time on that Docker daemon (2026-12-21T21:08:19Z) predates the run and it still names the same ID; the run's output, still on the first devnet host, equals the nine committed files byte for byte; and the genesis systemStart is the run's. The devnet-init build's own ID was never recorded, so the record names the base, as n2c_submit.meta.json already does. No data changed; the conformance.toml entry is gone and the gate passes."
+
+[[evidence]]
+label = "Capture record of the apply_tx acceptance chain (vectors/ledger/devnet-conway/chain.meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/ledger/devnet-conway/chain.meta.json"

@@ -95,8 +95,9 @@ class OCert:
     Haskell: ``data OCert c = OCert {ocertVkHot, ocertN, ocertKESPeriod, ocertSigma}``
     (O:84-96). It is a CBOR *group* of four fields (O:108-128); as a value of its
     own (``EncCBOR``/``DecCBOR`` via ``CBORGroup``) it is a 4-element list,
-    which is how it sits in a Praos header body (H:220, 234) and in an opcert
-    file.
+    which is how it sits in a Praos header body (the ``DecCBOR (HeaderBody crypto)``
+    instance and its ``decoder``, ``mapCoder unCBORGroup From`` and ``unCBORGroup <$>
+    decCBOR``, H:207-221, 223-235) and in an opcert file.
 
     Attributes:
         vk_hot: ``ocertVkHot``: the 32-byte KES verification key.
@@ -412,12 +413,12 @@ class Header:
 
     @property
     def body(self) -> HeaderBody:
-        """``headerBody`` of the ``Header`` pattern (H:160)."""
+        """``headerBody`` of the ``Header`` pattern (H:161)."""
         return self.memo.raw_type.body
 
     @property
     def sig(self) -> bytes:
-        """``headerSig`` of the ``Header`` pattern (H:160): the 448-byte KES signature."""
+        """``headerSig`` of the ``Header`` pattern (H:161): the 448-byte KES signature."""
         return self.memo.raw_type.sig
 
     def enc_cbor(self, e: Any) -> None:
@@ -430,7 +431,7 @@ def mk_header(body: HeaderBody, sig: bytes) -> Header:
 
     Used when vibe builds a header itself (forging, tests), never for received bytes.
 
-    Haskell: the ``Header`` pattern's builder (H:162-163).
+    Haskell: the ``Header`` pattern and its builder (H:156-163).
     """
     from vibe.cardano.binary.memo_bytes import mk_memoized
 

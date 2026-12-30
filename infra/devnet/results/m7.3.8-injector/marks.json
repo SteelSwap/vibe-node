@@ -1,0 +1,107 @@
+{
+ "body_swap": {
+  "end": "2026-12-29T06:16:06.170Z",
+  "start": "2026-12-29T06:15:58.714Z",
+  "verdict": "pass"
+ },
+ "control": {
+  "end": "2026-12-29T06:15:18.474Z",
+  "start": "2026-12-29T06:15:14.223Z",
+  "verdict": "pass"
+ },
+ "kes_sig_truncated": {
+  "end": "2026-12-29T06:16:26.254Z",
+  "start": "2026-12-29T06:16:19.899Z",
+  "verdict": "pass"
+ },
+ "ocert_counter_minus1": {
+  "end": "2026-12-29T06:16:45.360Z",
+  "start": "2026-12-29T06:16:38.955Z",
+  "verdict": "pass"
+ },
+ "rs_block_no": {
+  "end": "2026-12-29T06:15:33.290Z",
+  "start": "2026-12-29T06:15:26.955Z",
+  "verdict": "pass"
+ },
+ "rs_block_size": {
+  "end": "2026-12-29T06:15:58.714Z",
+  "start": "2026-12-29T06:15:52.318Z",
+  "verdict": "pass"
+ },
+ "rs_body_hash": {
+  "end": "2026-12-29T06:16:13.574Z",
+  "start": "2026-12-29T06:16:06.170Z",
+  "verdict": "pass"
+ },
+ "rs_body_size": {
+  "end": "2026-12-29T06:16:19.899Z",
+  "start": "2026-12-29T06:16:13.575Z",
+  "verdict": "pass"
+ },
+ "rs_header_size": {
+  "end": "2026-12-29T06:15:52.317Z",
+  "start": "2026-12-29T06:15:45.990Z",
+  "verdict": "pass"
+ },
+ "rs_issuer_unregistered": {
+  "end": "2026-12-29T06:17:10.846Z",
+  "start": "2026-12-29T06:17:04.439Z",
+  "verdict": "pass"
+ },
+ "rs_ocert_n1": {
+  "end": "2026-12-29T06:15:26.955Z",
+  "start": "2026-12-29T06:15:22.698Z",
+  "verdict": "pass"
+ },
+ "rs_ocert_n2": {
+  "end": "2026-12-29T06:16:38.954Z",
+  "start": "2026-12-29T06:16:32.619Z",
+  "verdict": "pass"
+ },
+ "rs_ocert_period": {
+  "end": "2026-12-29T06:17:04.438Z",
+  "start": "2026-12-29T06:16:58.062Z",
+  "verdict": "pass"
+ },
+ "rs_ocert_unsigned": {
+  "end": "2026-12-29T06:16:58.062Z",
+  "start": "2026-12-29T06:16:51.757Z",
+  "verdict": "pass"
+ },
+ "rs_prev_hash": {
+  "end": "2026-12-29T06:15:45.990Z",
+  "start": "2026-12-29T06:15:39.665Z",
+  "verdict": "pass"
+ },
+ "rs_pv_minor": {
+  "end": "2026-12-29T06:15:22.698Z",
+  "start": "2026-12-29T06:15:18.475Z",
+  "verdict": "pass"
+ },
+ "rs_slot_parent": {
+  "end": "2026-12-29T06:15:39.665Z",
+  "start": "2026-12-29T06:15:33.290Z",
+  "verdict": "pass"
+ },
+ "rs_slot_stale_vrf": {
+  "end": "2026-12-29T06:17:17.212Z",
+  "start": "2026-12-29T06:17:10.847Z",
+  "verdict": "pass"
+ },
+ "rs_vrf_key_unregistered": {
+  "end": "2026-12-29T06:16:51.756Z",
+  "start": "2026-12-29T06:16:45.360Z",
+  "verdict": "pass"
+ },
+ "rs_vrf_output_foreign": {
+  "end": "2026-12-29T06:16:32.619Z",
+  "start": "2026-12-29T06:16:26.254Z",
+  "verdict": "pass"
+ },
+ "rs_vrf_vk_other": {
+  "end": "2026-12-29T06:17:23.567Z",
+  "start": "2026-12-29T06:17:17.212Z",
+  "verdict": "pass"
+ }
+}

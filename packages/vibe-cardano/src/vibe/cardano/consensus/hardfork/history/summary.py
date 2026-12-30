@@ -96,7 +96,7 @@ INIT_BOUND = Bound(RelativeTime(Fraction(0)), 0, 0, 0)
 type EraEnd = Bound | None
 """Haskell ``EraEnd``: ``EraEnd !Bound`` or ``EraUnbounded`` (``None``) (Summary.hs:226-239).
 
-CBOR: the ``Bound``, or ``null`` for ``EraUnbounded`` (Summary.hs:603-612).
+CBOR (``Serialise EraEnd``): the ``Bound``, or ``null`` for ``EraUnbounded`` (Summary.hs:603-612).
 """
 
 
@@ -313,7 +313,7 @@ def encode_relative_time_into(buf: bytearray, t: RelativeTime) -> None:
 
     Haskell: ``toCBOR = toCBOR . nominalDiffTimeToSeconds`` (a ``Pico``, whose
     ``ToCBOR`` is the ``Integer`` inside ``MkFixed``; cardano-slotting
-    ``Time.hs:82-89``, cardano-binary ``ToCBOR.hs:503-504``). Times past
+    Cardano/Slotting/Time.hs:81-89, cardano-binary ``ToCBOR.hs:503-504``). Times past
     ``2^64`` ps (about 213 days) become CBOR bignums, as cborg's
     ``encodeInteger`` writes them. ``NominalDiffTime`` cannot hold a finer
     value, so a time that is not a whole number of picoseconds is a bug here.
@@ -325,7 +325,10 @@ def encode_relative_time_into(buf: bytearray, t: RelativeTime) -> None:
 
 
 def decode_relative_time_from(r: Decoder) -> RelativeTime:
-    """``fromCBOR = RelativeTime . secondsToNominalDiffTime <$> fromCBOR``: picoseconds (Time.hs:85-86)."""
+    """``fromCBOR = RelativeTime . secondsToNominalDiffTime <$> fromCBOR``: picoseconds.
+
+    Haskell: cardano-slotting Cardano/Slotting/Time.hs:84-85.
+    """
     return RelativeTime(Fraction(r.decode_integer(), _PICO))
 
 
@@ -343,7 +346,7 @@ def encode_bound_into(buf: bytearray, b: Bound) -> None:
 
 
 def decode_bound_from(r: Decoder) -> Bound:
-    """``Serialise Bound`` decode (Summary.hs:583-601).
+    """``Serialise Bound`` ``decode`` (Summary.hs:583-601).
 
     The three common fields are decoded first; length 3 is the pre-Peras form
     (next round 0), 4 reads the round, anything else fails
@@ -371,7 +374,7 @@ def encode_era_end_into(buf: bytearray, end: EraEnd) -> None:
 
 
 def decode_era_end_from(r: Decoder) -> EraEnd:
-    """``Serialise EraEnd`` decode: ``peekTokenType`` ``TypeNull`` is unbounded (Summary.hs:607-612)."""
+    """``Serialise EraEnd`` ``decode``: ``peekTokenType`` ``TypeNull`` is unbounded (Summary.hs:607-612)."""
     if r.peek_token_type() is TokenType.NULL:
         r.decode_null()
         return None
@@ -387,7 +390,7 @@ def encode_era_summary_into(buf: bytearray, s: EraSummary) -> None:
 
 
 def decode_era_summary_from(r: Decoder) -> EraSummary:
-    """``Serialise EraSummary`` decode: ``enforceSize "EraSummary" 3`` (Summary.hs:623-628)."""
+    """``Serialise EraSummary`` ``decode``: ``enforceSize "EraSummary" 3`` (Summary.hs:623-628)."""
     n = r.decode_list_len()
     if n != 3:
         r.fail(f"EraSummary: expected list of length 3, got {n}")
@@ -410,7 +413,7 @@ def encode_summary_into(buf: bytearray, summary: Summary) -> None:
 
 
 def decode_summary_from(r: Decoder, n_eras: int) -> Summary:
-    """``Serialise (Summary xs)`` decode (Summary.hs:669-679).
+    """``Serialise (Summary xs)`` ``decode`` (Summary.hs:669-679).
 
     ``Serialise [a]`` decodes a definite or an indefinite array, every element
     in full; then all but the first ``n_eras`` summaries are dropped (a server
@@ -438,7 +441,7 @@ def encode_summary(summary: Summary) -> bytes:
 
 
 def decode_summary(data: bytes, n_eras: int) -> Summary:
-    """``Serialise (Summary xs)`` decode, keeping at most ``n_eras`` summaries (Summary.hs:669-679).
+    """``Serialise (Summary xs)`` ``decode``, keeping at most ``n_eras`` summaries (Summary.hs:669-679).
 
     ``n_eras`` is the length of the era list (``lengthSList``): 8 for
     ``CardanoEras`` in 11.2.4. Trailing bytes are ignored, as

@@ -1,0 +1,9 @@
+module = "m7.0.12c"
+vnode = "VNODE-468"
+state = "merged"
+closes = []
+summary = "EVID-4 for the recorded relay-isolate scenario (tests/conformance/scenarios/recorded/): its record named no image ID and no --version for the Haskell nodes. The run was in fact made with a pinned image, so the record only lacked the tie: it is control-a relay-isolate, a short-slot devnet-run of commit fe395075, whose own output printed 'vibe-node/haskell-oracle:11.2.4 = sha256:9ae7695c... (pinned)' (host-run.sh refuses an unpinned image before the scenario starts; the results README's run table says the same). The run's log and its pulled report, samples and genesis are byte-identical to the committed files, and the tag's last tag time on that devnet host predates the run. The record now names that ID as haskell_image_id. No data changed; the conformance.toml entry is gone and the gate passes. The genesis came from a devnet-init build of that base whose own ID was not recorded (said in the record)."
+
+[[evidence]]
+label = "The recorded scenario's record, naming the pinned Haskell image of its run (tests/conformance/scenarios/recorded/meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/scenarios/recorded/meta.json"

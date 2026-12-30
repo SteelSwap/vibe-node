@@ -15,10 +15,6 @@ HFC codec and ``node_check_integrity``, ``open_imm`` of
 * ``stream_all`` yields exactly the blocks of the secondary indexes, the
   same count and last ``(slot, hash)`` the removed copy-and-convert import
   read (432 for chunks 0-1, 460 for chunks 30380-30382);
-* the nonce bootstrap over ``stream`` (``sync/mithril.py``, no longer called
-  by the boot) equals the removed chunk-walking and vibe-ImmutableDB
-  variants on the same chunks (values recorded from the old code before it
-  was deleted);
 * ``VALIDATE_ALL_CHUNKS`` (after an unclean stop) keeps every block of an
   intact database, and ``maybe_validate_all`` of the last shutdown picks the
   policy: a corrupt block in an older chunk is truncated after an unclean
@@ -55,7 +51,6 @@ from vibe.cardano.storage.immutable_db.api import (
 )
 from vibe.cardano.storage.immutable_db.chunks import cardano_chunk_info
 from vibe.cardano.storage.immutable_db.types import ValidationPolicy
-from vibe.cardano.sync.mithril import bootstrap_praos_nonce
 from vibe.cardano.testing.chain_blocks import synth_block
 
 from .db_analyser import (
@@ -68,12 +63,7 @@ from .db_analyser import (
 from .haskell_db import FIXTURE_DIR, entries_of
 from .test_node_integrity import PREVIEW_STORAGE, kes_signature_offset, open_imm
 
-PREVIEW_GENESIS_HASH = bytes.fromhex(
-    "363498d1024f84bb39d3fa9593ce391483cb40d479b87233f868d6e57c3a400d"
-)
 K = 432
-EPOCH_LENGTH = 86_400
-F = 0.05
 CHUNK_INFO = cardano_chunk_info(K)
 #: The node's storage config for preview: ``10 * k`` slot chunks.
 STORAGE = NodeStorageConfig(chunk_info=CHUNK_INFO, integrity=PREVIEW_STORAGE.integrity)
@@ -84,25 +74,15 @@ def open_node_imm(imm_dir: Path, policy: ValidationPolicy) -> Any:
     return open_imm(imm_dir, policy, STORAGE)
 
 
-#: Per fixture run: the number of blocks, the last (slot, hash), and the
-#: Praos state the removed bootstraps computed (both agreed), recorded from
-#: the pre-M7.2.7 code on these chunks.
+#: Per fixture run: the number of blocks and the last (slot, hash).
 RUNS = {
     (0, 1): {
         "count": 432,
         "last": (8620, "2221ae9de50b014d1a97ed566c48463a077e0da7aa70980af37f30ce292a4d58"),
-        "evolving": "cb7d7ce66e7dcba88be9c36f6f4521db27d3591da0d113f5a7ff504a681d13f9",
-        "lab": "a9ad76dd1b1cd02ee57037e02bbbeceee671c96c93c6a99f24545792d290a516",
-        "epoch": 0,
-        "window": 25_920,
     },
     (30380, 30381, 30382): {
         "count": 460,
         "last": (131_254_555, "4615ecc61045fa73ca89cf7e53cb4a3a5a06cdc9b382da02f14c0e0d6eaf36d0"),
-        "evolving": "c4b795ed8eb0e2b8ef23d0e868c6f8d3566327640a89d72fbd8d05a47dfd47e0",
-        "lab": "6afc4c7b9fa56e913796d1625464e33585f74c850130f9bcafbb6075734053b3",
-        "epoch": 1519,
-        "window": 34_560,
     },
 }
 
@@ -201,28 +181,6 @@ def test_the_mithril_db_opens_in_place(tmp_path: Path, run) -> None:
     assert total - imm_total < 64 * 1024, "the open copied block data out of immutable/"
 
 
-def test_nonce_bootstrap_over_stream_equals_the_old_bootstraps(tmp_path: Path, run) -> None:
-    db = mithril_like_db(tmp_path, run)
-    imm = open_legacy_imm(db / "immutable", ValidationPolicy.VALIDATE_MOST_RECENT_CHUNK)
-    try:
-        # Chunks 30380-30382 hang off a chain the fixture does not hold; the
-        # removed bootstraps read only these chunks from the genesis state,
-        # and so does this one.
-        state = bootstrap_praos_nonce(
-            from_fixture_start(imm, run), PREVIEW_GENESIS_HASH, EPOCH_LENGTH, K, F
-        )
-    finally:
-        imm.close_db()
-    expected = RUNS[run]
-    assert state.epoch_nonce == PREVIEW_GENESIS_HASH
-    assert state.evolving_nonce.hex() == expected["evolving"]
-    assert state.candidate_nonce.hex() == expected["evolving"]
-    assert state.lab_nonce.hex() == expected["lab"]
-    assert state.last_epoch_block_nonce == b"\x00" * 32
-    assert state.current_epoch == expected["epoch"]
-    assert state.randomness_stabilisation_window == expected["window"]
-
-
 def test_validate_all_chunks_keeps_every_block(tmp_path: Path) -> None:
     """After an unclean stop the ImmutableDB validates every chunk; an
     intact Mithril DB loses nothing.
@@ -309,27 +267,6 @@ AFTER_APPEND = FIXTURE_DIR.parent / "db-analyser" / "show-slot-block-no-after-ap
 PREVIEW_CONFIG = (
     Path(__file__).resolve().parents[5] / "infra/preview-deploy/haskell-preview/config/config.json"
 )
-
-
-def open_legacy_imm(imm_dir: Path, policy: ValidationPolicy) -> Any:
-    """The ImmutableDB with the legacy disk-block codec ``bootstrap_praos_nonce``
-    reads; ``nodeCheckIntegrity`` through the adapter.
-    """
-    from vibe.cardano.storage.fs.api import MountPoint
-    from vibe.cardano.storage.fs.io import io_has_fs
-    from vibe.cardano.storage.immutable_db.cardano_codec import CardanoImmutableCodec
-    from vibe.cardano.storage.immutable_db.impl import ImmutableDbArgs, open_db
-    from vibe.cardano.storage.volatile_db.cardano_codec import cardano_check_integrity
-
-    return open_db(
-        ImmutableDbArgs(
-            has_fs=io_has_fs(MountPoint(str(imm_dir))),
-            chunk_info=CHUNK_INFO,
-            check_integrity=cardano_check_integrity(STORAGE.integrity.slots_per_kes_period),
-            codec_config=CardanoImmutableCodec(),
-            validation_policy=policy,
-        )
-    )
 
 
 #: The blocks ``node_appends`` adds on the fixture tip, and how many of them it

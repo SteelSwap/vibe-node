@@ -1469,8 +1469,9 @@ class StoredPulserGovState:
         return e.result()
 
     def __eq__(self, other: object) -> bool:
-        """``Eq (ConwayGovState era)`` on what is decoded: the same bytes, or an
-        undecoded term of the same bytes (the record without a store).
+        """``Eq (ConwayGovState era)`` on what is decoded: the same bytes, the typed
+        record of the same bytes (what the codec decodes without a store, M7.4.3b), or an
+        undecoded term of the same bytes.
         """
         if isinstance(other, StoredPulserGovState):
             return (
@@ -1478,6 +1479,13 @@ class StoredPulserGovState:
                 and self.tail == other.tail
                 and self.ps_drep_state == other.ps_drep_state
             )
+        from vibe.cardano.ledger.eras.conway.governance.state import (
+            ConwayGovState,
+            encode_conway_gov_state,
+        )
+
+        if isinstance(other, ConwayGovState):
+            return self.encoded() == encode_conway_gov_state(other)
         raw = getattr(other, "raw", None)
         if isinstance(raw, bytes):
             return self.encoded() == raw
@@ -1551,21 +1559,33 @@ def _rec_d_header(d: VersionedDecoder, n: int) -> None:
 def dec_gov_state_into_store(d: VersionedDecoder, store: StateStore) -> StoredPulserGovState:
     """``DecShareCBOR (ConwayGovState era)`` (Governance.hs:341-358), ``psDRepState`` into the store.
 
-    The six fields before the pulser and everything after ``psDRepState`` are read as
-    well-formed terms and kept as bytes, as the whole record was; the record and the
-    ``DRComplete`` / ``PulsingSnapshot`` headers are checked as Haskell checks them
-    (``decodeRecordNamedT`` const 7; ``RecD`` of 2 and of 4, DRepPulser.hs:164-170,
+    Every field around ``psDRepState`` is decoded with the typed decoder
+    ``decode_conway_gov_state_around`` runs (the six fields before the pulser,
+    ``psProposals``, ``psDRepDistr``, ``psPoolDistr`` and the ``RatifyState``, ``DecCBOR``
+    Internal.hs:686-687), on the file's decoder, so
+    the store restore refuses at the file offset what Haskell's ``decShareCBOR`` refuses
+    (M7.4.3b: a set tag other than 258 in ``rsExpired`` too, not only in
+    ``psDRepState``). The store keeps its layout: the fields around ``psDRepState`` are
+    held as their bytes (``head``, ``tail``) and the typed values are dropped; the record
+    and the ``DRComplete`` / ``PulsingSnapshot`` headers are checked as Haskell checks
+    them (``decodeRecordNamedT`` const 7; ``RecD`` of 2 and of 4, DRepPulser.hs:164-170,
     482-489); ``psDRepState`` streams into a ``pulsing_snapshot`` group.
     """
+    from vibe.cardano.ledger.eras.conway.governance.drep_pulser import (
+        dec_ps_drep_distr,
+        dec_ps_pool_distr,
+        dec_ps_proposals,
+    )
+    from vibe.cardano.ledger.eras.conway.governance.enact import decode_ratify_state
+    from vibe.cardano.ledger.eras.conway.governance.state import _decode_fields_before_pulser
 
     def before(d: VersionedDecoder) -> int | None:
         n = d.decode_list_len_or_indef()
-        for _ in range(6):
-            d.decode_term()
+        _decode_fields_before_pulser(d)
         _rec_d_header(d, 2)  # DRComplete
         _rec_d_header(d, 4)  # PulsingSnapshot
-        d.decode_term()  # psProposals
-        d.decode_term()  # psDRepDistr
+        dec_ps_proposals(d)
+        dec_ps_drep_distr(d)
         return n
 
     n, head = d.with_slice(before)
@@ -1578,8 +1598,8 @@ def dec_gov_state_into_store(d: VersionedDecoder, store: StateStore) -> StoredPu
     )
 
     def after(d: VersionedDecoder) -> None:
-        d.decode_term()  # psPoolDistr
-        d.decode_term()  # RatifyState
+        dec_ps_pool_distr(d)
+        decode_ratify_state(d)  # RecD RatifyState (Internal.hs:686-687)
         _end_record(d, "ConwayGovState", n, 7)
 
     _, tail = d.with_slice(after)

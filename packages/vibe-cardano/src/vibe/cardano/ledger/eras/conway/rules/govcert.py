@@ -20,9 +20,10 @@ is ``DRepState`` (libs/cardano-ledger-core/src/Cardano/Ledger/DRep.hs:166-200), 
 committee state ``CommitteeState`` / ``CommitteeAuthorization``
 (libs/cardano-ledger-core/src/Cardano/Ledger/State/CertState.hs:308-337).
 
-The CERT rule (``rules/cert.py``) dispatches here. Nothing on the live path calls this
-rule before checkpoint C2; the live certificate path (``ledger/delegation.py``) is
-replaced by M7.4.26.
+The CERT rule (``rules/cert.py``) dispatches here. The live path reaches it since
+the M7.6.9d ChainDB cutover (ChainSel's ``validateFork`` through BBODY, LEDGERS,
+LEDGER, CERTS and CERT); the legacy lenient certificate path
+(``ledger/delegation.py``) was deleted by M7.4.26.
 """
 
 from __future__ import annotations
