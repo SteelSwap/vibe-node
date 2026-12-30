@@ -48,9 +48,12 @@ peer type must be orderable with Haskell's ``Ord`` (an ``int`` here in
 tests; the node's socket-address peer needs Haskell's ``SockAddr`` order,
 owed by the m7.7.12 cutover).
 
-The Genesis decision (``fetchDecisionsGenesisM``) is not ported
-(``docs/specs/gaps/networking.md``, "The Genesis fetch decision is not
-ported"): a ``GenesisFetchMode`` snapshot raises ``NotImplementedError``.
+A ``GenesisFetchMode`` snapshot runs the Genesis decision
+(:func:`vibe.cardano.network.blockfetch_decision_genesis.fetch_decisions_genesis_m`,
+``fetchDecisionsGenesisM``, M7.7.16a), the only reader of the loop's
+``PeersOrder`` and of ``demote_csj_dynamo``, and the loop then sleeps the
+Genesis interval (40 ms). Nothing in vibe's node selects that mode yet
+(M7.7.16b; ``docs/development/genesis-mode.md``).
 
 The ``assert`` calls of S are compiled out of the node's build; they are
 checked here only when ``blockfetch_client_state.ASSERTIONS`` is on.
@@ -132,7 +135,8 @@ def _assert(cond: bool, what: str) -> None:
 class PeersOrder:
     """``data PeersOrder peer`` (ClientState.hs:795-804): the bulk-sync peer order of Genesis.
 
-    Carried through the loop as in Haskell; only the Genesis decision reads it.
+    Carried through the loop as in Haskell; only the Genesis decision reads
+    and writes it (:mod:`vibe.cardano.network.blockfetch_decision_genesis`).
 
     Attributes:
         current: ``peersOrderCurrent``: the peer being fetched from, if any.
@@ -356,6 +360,12 @@ def read_state_variables(
 # Decisions on a snapshot, and acting on them
 # ---------------------------------------------------------------------------
 
+
+def _monotonic_pico() -> int:
+    """``getMonotonicTime`` in picoseconds."""
+    return time.monotonic_ns() * 1000
+
+
 #: ``(PeersOrder, PeersOrder -> m (), peer -> m ())``: the Genesis decision's handlers.
 type PeersOrderHandlers = tuple[PeersOrder, Callable[[PeersOrder], None], Callable[[Any], Any]]
 
@@ -365,6 +375,8 @@ def fetch_decisions_for_state_snapshot(
     policy: FetchDecisionPolicy[Any],
     snapshot: FetchStateSnapshot,
     peers_order_handlers: PeersOrderHandlers,
+    *,
+    clock: Callable[[], int] = _monotonic_pico,
 ) -> list[tuple[FetchDecision[FetchRequest[Any]], PeerInfo[Any, Any, Any]]]:
     """Rearrange the snapshot into the decision's input and decide.
 
@@ -372,13 +384,13 @@ def fetch_decisions_for_state_snapshot(
     and the GSVs, in ascending peer order (``Map.toList`` of two
     ``Map.intersectionWith``). Each is ``(candidate, PeerInfo(status, in
     flight, gsv, peer, extra=(state vars, peer)))``. A Praos fetch mode
-    runs :func:`~vibe.cardano.network.blockfetch_decision.fetch_decisions`.
+    runs :func:`~vibe.cardano.network.blockfetch_decision.fetch_decisions`;
+    ``GenesisFetchMode`` runs
+    :func:`~vibe.cardano.network.blockfetch_decision_genesis.fetch_decisions_genesis_m`
+    with the tracer, the starvation, the ``PeersOrder`` handlers and
+    ``clock`` (``getMonotonicTime``, picoseconds).
 
     Haskell: ``fetchDecisionsForStateSnapshot`` (S:204-281).
-
-    Raises:
-        NotImplementedError: a ``GenesisFetchMode`` snapshot; the Genesis
-            decision is not ported (Haskell 11.2.4 runs Praos mode).
     """
     _assert(
         set(snapshot.peer_chains) <= set(snapshot.peer_states),
@@ -418,8 +430,21 @@ def fetch_decisions_for_state_snapshot(
             peer_chains_and_peer_info,
         )
     if isinstance(mode, GenesisFetchMode):
-        # fetchDecisionsGenesisM would take decision_tracer and peers_order_handlers.
-        raise NotImplementedError("Genesis fetch decision not ported (not used by 11.2.4)")
+        # Imported here: the Genesis module imports PeersOrder and the trace from this one.
+        from vibe.cardano.network.blockfetch_decision_genesis import fetch_decisions_genesis_m
+
+        return fetch_decisions_genesis_m(
+            decision_tracer,
+            policy,
+            snapshot.chain_comparison,
+            snapshot.current_chain,
+            snapshot.fetched_blocks,
+            snapshot.fetched_max_slot_no,
+            snapshot.chain_sel_starvation,
+            peers_order_handlers,
+            peer_chains_and_peer_info,
+            clock=clock,
+        )
     raise TypeError(f"fetchDecisionsForStateSnapshot: not a FetchMode: {mode!r}")
 
 
@@ -464,6 +489,8 @@ def fetch_logic_iteration(
     fingerprint: FetchStateFingerprint,
     peers_order_var: TVar,
     demote_csj_dynamo: Callable[[Any], Any],
+    *,
+    clock: Callable[[], int] = _monotonic_pico,
 ) -> tuple[FetchStateFingerprint, FetchMode]:
     """One iteration: wait for a change, decide, trace, post the requests.
 
@@ -471,7 +498,9 @@ def fetch_logic_iteration(
     move the download to another peer when every chain-sync client is
     blocked on the forecast horizon and the current block-fetch peer sends
     nothing. Returns the fingerprint with the posted statuses folded in, and
-    the snapshot's fetch mode (which sets the loop interval).
+    the snapshot's fetch mode (which sets the loop interval). ``clock`` is
+    ``getMonotonicTime`` for the Genesis decision; ``demote_csj_dynamo``
+    must be synchronous (only the Genesis decision calls it).
 
     Haskell: ``fetchLogicIteration`` (S:122-199).
     """
@@ -498,6 +527,7 @@ def fetch_logic_iteration(
         policy,
         snapshot,
         (peers_order, write_peers_order, demote_csj_dynamo),
+        clock=clock,
     )
 
     decision_tracer(
@@ -522,11 +552,6 @@ def fetch_logic_iteration(
     )
     fingerprint3 = update_fetch_state_fingerprint_peer_status(status_updates, fingerprint2)
     return fingerprint3, snapshot.fetch_mode
-
-
-def _monotonic_pico() -> int:
-    """``getMonotonicTime`` in picoseconds."""
-    return time.monotonic_ns() * 1000
 
 
 def _sleep_pico(delay: int) -> None:
@@ -556,7 +581,8 @@ def fetch_logic_iterations(
     Runs until an exception ends it: in the node, ``AsyncCancelled`` from the
     thread's owner. ``stop`` (vibe-only, for tests) is checked after each
     iteration; ``clock`` and ``sleep`` (picoseconds) are the monotonic clock
-    and ``threadDelay``.
+    and ``threadDelay``; the same ``clock`` is the Genesis decision's
+    ``getMonotonicTime``.
 
     Haskell: ``fetchLogicIterations`` (S:57-107) with ``iterateForever`` (S:110-111).
     """
@@ -573,6 +599,7 @@ def fetch_logic_iterations(
             fingerprint,
             peers_order_var,
             demote_csj_dynamo,
+            clock=clock,
         )
         end = clock()
         delta = end - start

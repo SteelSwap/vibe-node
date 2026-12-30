@@ -39,11 +39,17 @@ Differences from the IOSim run, none of which the properties depend on:
   action's (every state action is one ``atomically`` followed by its trace).
 * Sizes are capped (common prefix and each fork at most 12 blocks) to keep
   each run short; IOSim's examples are QuickCheck-sized.
+* In ``GenesisFetchMode`` only the longest candidate is fetched, so a run
+  counts as finished once one of the longest candidates is in the heap (and
+  the clients are idle); it then runs 0.2 s more (five 40 ms decision
+  intervals) before it is stopped, where IOSim stops after 1 s per candidate
+  block (E:283-287).
 
-Genesis variants (``prop_blockFetchStatic*Genesis``, ``prop_terminateGenesis``)
-are not ported: the Genesis fetch decision is not (gap
-``docs/specs/gaps/networking.md``, "The Genesis fetch decision is not
-ported").
+The Genesis variants (``prop_blockFetchStatic*Genesis``,
+``prop_terminateGenesis``, T:78-87, T:106-108, T:177-179, T:917-918) run the
+same examples in ``GenesisFetchMode`` (M7.7.16a), with
+``tracePropertyBlocksRequestedAndReceivedPerPeerGenesis`` (T:323-372) and
+``tracePropertyBlocksRequestedAndReceivedAllPeersGenesis`` (T:420-480).
 """
 
 from __future__ import annotations
@@ -75,7 +81,10 @@ from vibe.cardano.network.block import (
     read_point,
 )
 from vibe.cardano.network.blockfetch.consensus_interface import (
+    GENESIS_FETCH_MODE,
     ChainSelStarvationEndedAt,
+    FetchMode,
+    GenesisFetchMode,
     PraosFetchMode,
     initial_with_fingerprint,
 )
@@ -210,7 +219,7 @@ class SamplePolicy:
 
     def __init__(
         self,
-        mode: PraosFetchMode,
+        mode: FetchMode,
         current: AnchoredFragment[Blk],
         candidates: dict[int, AnchoredFragment[Blk]],
     ) -> None:
@@ -227,7 +236,7 @@ class SamplePolicy:
     def read_current_chain(self, tx: Transaction) -> AnchoredFragment[Blk]:
         return self.current
 
-    def read_fetch_mode(self, tx: Transaction) -> PraosFetchMode:
+    def read_fetch_mode(self, tx: Transaction) -> FetchMode:
         return self.mode
 
     def read_fetched_blocks(self, tx: Transaction) -> Callable[[Any], bool]:
@@ -262,7 +271,8 @@ class SamplePolicy:
     def read_chain_sel_starvation(self, tx: Transaction) -> ChainSelStarvationEndedAt:
         return ChainSelStarvationEndedAt(0)
 
-    async def demote_chain_sync_jumping_dynamo(self, _peer: Any) -> None:
+    def demote_chain_sync_jumping_dynamo(self, _peer: Any) -> None:
+        """``\\_ -> pure ()`` (E:323); synchronous, as the decision loop calls it."""
         return None
 
 
@@ -431,7 +441,7 @@ class Run:
 
 
 def run_example(
-    mode: PraosFetchMode,
+    mode: FetchMode,
     current: AnchoredFragment[Blk],
     candidates: list[AnchoredFragment[Blk]],
     *,
@@ -522,8 +532,13 @@ def run_example(
         ),
     )
 
+    genesis = isinstance(mode, GenesisFetchMode)
+
     def all_fetched() -> bool:
         heap = iface.heap.value
+        if genesis:
+            # Genesis fetches one longest candidate (DG:442-474).
+            return any(all(p in heap for p in chain_points(c)) for c in longest(candidates))
         return all(p in heap for c in candidates for p in chain_points(c))
 
     initial_heap = iface.heap.value
@@ -560,6 +575,8 @@ def run_example(
                     finished = True
                     break
                 time.sleep(0.01)
+            if finished and genesis:
+                time.sleep(0.2)
         else:
             time.sleep(terminate_after)
             atomically(lambda tx: tx.write(control, ControlMessage.TERMINATE))
@@ -597,6 +614,11 @@ def run_example(
     assert atomically(lambda tx: tx.read(keep_alive_registry.dq_registry)) == {}
     assert atomically(lambda tx: tx.read(keep_alive_registry.keep_registry)) == {}
     return Run(trace=trace, finished=finished, client_errors=client_errors)
+
+
+def longest(candidates: list[AnchoredFragment[Blk]]) -> list[AnchoredFragment[Blk]]:
+    n = max(c.length() for c in candidates)
+    return [c for c in candidates if c.length() == n]
 
 
 def read_registry(fetch_registry: Any) -> dict[Any, Any]:
@@ -641,6 +663,45 @@ def check_blocks_requested_and_received_all_peers(
     required = set(chain_points(fork1)) | set(chain_points(fork2))
     assert {p for pts in requested_points(events).values() for p in pts} == required
     assert {p for pts in received_points(events).values() for p in pts} == required
+
+
+def _genesis_required(
+    fork1: Any, fork2: Any, f: Callable[[int, Any], Any], union: Any
+) -> list[Any]:
+    """The accepted answers: the longer fork's, or with equal lengths either's or both."""
+    a, b = f(1, fork1), f(2, fork2)
+    if fork1.length() == fork2.length():
+        return [a, b, union(a, b)]
+    return [b] if fork1.length() < fork2.length() else [a]
+
+
+def check_blocks_requested_and_received_per_peer_genesis(
+    fork1: AnchoredFragment[Blk], fork2: AnchoredFragment[Blk], events: list[Any]
+) -> None:
+    """``tracePropertyBlocksRequestedAndReceivedPerPeerGenesis`` (T:323-372): the
+    per-peer sequences are those of the longer suffix, or either or both if equal.
+    """
+
+    def per_peer(peer: int, fork: Any) -> dict[int, list[Point]]:
+        pts = chain_points(fork)
+        return {peer: pts} if pts else {}
+
+    required = _genesis_required(fork1, fork2, per_peer, lambda a, b: {**a, **b})
+    assert requested_points(events) in required, "should request the expected blocks"
+    assert received_points(events) in required, "should receive the expected blocks"
+
+
+def check_blocks_requested_and_received_all_peers_genesis(
+    fork1: AnchoredFragment[Blk], fork2: AnchoredFragment[Blk], events: list[Any]
+) -> None:
+    """``tracePropertyBlocksRequestedAndReceivedAllPeersGenesis`` (T:420-480): the blocks
+    requested and received are those of the longer fork, or either or both if equal.
+    """
+    required = _genesis_required(fork1, fork2, lambda _peer, f: set(chain_points(f)), set.union)
+    requested = {p for pts in requested_points(events).values() for p in pts}
+    received = {p for pts in received_points(events).values() for p in pts}
+    assert requested in required, "should request the expected blocks"
+    assert received in required, "should receive the expected blocks"
 
 
 def check_no_duplicate_blocks_between_peers(events: list[Any]) -> None:
@@ -709,14 +770,16 @@ PROPERTY_SETTINGS = settings(
 
 
 @pytest.mark.parametrize(
-    "mode", [PraosFetchMode.FetchModeBulkSync, PraosFetchMode.FetchModeDeadline]
+    "mode",
+    [PraosFetchMode.FetchModeBulkSync, PraosFetchMode.FetchModeDeadline, GENESIS_FETCH_MODE],
 )
 @PROPERTY_SETTINGS
 @given(forks=chain_forks())
-def test_block_fetch_static_no_overlap(mode: PraosFetchMode, forks: Any) -> None:
+def test_block_fetch_static_no_overlap(mode: FetchMode, forks: Any) -> None:
     """``prop_blockFetchStaticNoOverlap``: the current chain is the common prefix, so only the
-    two disjoint suffixes are fetched. Bulk sync (Haskell's run) checks the per-peer
-    sequences; both Praos modes check client-state sanity and the in-flight accounting.
+    two disjoint suffixes are fetched. Bulk sync (Haskell's Praos run) checks the per-peer
+    sequences, Genesis (``prop_blockFetchStaticNoOverlapGenesis``) those of the longer
+    suffix; every mode checks client-state sanity and the in-flight accounting.
     """
     common, left, right = forks
     fork1, fork2 = frag(left), frag(right)
@@ -729,18 +792,23 @@ def test_block_fetch_static_no_overlap(mode: PraosFetchMode, forks: Any) -> None
     events = run.trace.client_events()
     if mode is PraosFetchMode.FetchModeBulkSync:
         check_blocks_requested_and_received_per_peer(suffix1, suffix2, events)
+    elif mode is GENESIS_FETCH_MODE:
+        check_blocks_requested_and_received_per_peer_genesis(suffix1, suffix2, events)
     check_client_state_sanity(events)
     check_in_flight(events)
 
 
 @pytest.mark.parametrize(
-    "mode", [PraosFetchMode.FetchModeBulkSync, PraosFetchMode.FetchModeDeadline]
+    "mode",
+    [PraosFetchMode.FetchModeBulkSync, PraosFetchMode.FetchModeDeadline, GENESIS_FETCH_MODE],
 )
 @PROPERTY_SETTINGS
 @given(forks=chain_forks())
-def test_block_fetch_static_with_overlap(mode: PraosFetchMode, forks: Any) -> None:
+def test_block_fetch_static_with_overlap(mode: FetchMode, forks: Any) -> None:
     """``prop_blockFetchStaticWithOverlap``: the current chain is empty, so both whole forks are
-    fetched; in bulk sync no block is asked of both peers (``InFlightOtherPeer``).
+    fetched; in bulk sync no block is asked of both peers (``InFlightOtherPeer``). Genesis
+    (``prop_blockFetchStaticWithOverlapGenesis``) fetches the longer fork, from one peer at a
+    time, so no block is asked of both peers either.
     """
     _common, left, right = forks
     fork1, fork2 = frag(left), frag(right)
@@ -750,6 +818,9 @@ def test_block_fetch_static_with_overlap(mode: PraosFetchMode, forks: Any) -> No
     events = run.trace.client_events()
     if mode is PraosFetchMode.FetchModeBulkSync:
         check_blocks_requested_and_received_all_peers(fork1, fork2, events)
+        check_no_duplicate_blocks_between_peers(events)
+    elif mode is GENESIS_FETCH_MODE:
+        check_blocks_requested_and_received_all_peers_genesis(fork1, fork2, events)
         check_no_duplicate_blocks_between_peers(events)
     else:
         # Deadline mode may fetch a block from both peers; the union is still all of it.
@@ -767,14 +838,15 @@ TERMINATE_SCALE = 0.01
 
 
 @pytest.mark.parametrize(
-    "mode", [PraosFetchMode.FetchModeBulkSync, PraosFetchMode.FetchModeDeadline]
+    "mode",
+    [PraosFetchMode.FetchModeBulkSync, PraosFetchMode.FetchModeDeadline, GENESIS_FETCH_MODE],
 )
 @settings(max_examples=8, derandomize=True, deadline=None)
 @given(
     forks=chain_forks(),
     delay=st.floats(min_value=0.1, max_value=4.99, allow_nan=False),
 )
-def test_terminate(mode: PraosFetchMode, forks: Any, delay: float) -> None:
+def test_terminate(mode: FetchMode, forks: Any, delay: float) -> None:
     """``prop_terminate``: one peer, delayed channels; ``Terminate`` after
     ``length fork * delay / 2``; block fetch must stop within ``delay * 100 + 500``
     (times scaled by :data:`TERMINATE_SCALE`). ``SmallDelay`` is below 5 s (Utils.hs:111-115).
