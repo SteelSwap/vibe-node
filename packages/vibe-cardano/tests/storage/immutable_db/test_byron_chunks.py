@@ -335,7 +335,28 @@ def _cases_by_block() -> Iterator[tuple[str, list[tuple[str, Mutation | None]]]]
         yield f"chunk{chunk}-block{i}", cases
 
 
-CASE_GROUPS = list(_cases_by_block())
+def _parts(
+    groups: list[tuple[str, list[tuple[str, Mutation | None]]]],
+) -> Iterator[tuple[str, list[tuple[str, Mutation | None]]]]:
+    """Each block's cases in parts of at most :data:`MAX_GROUP` (ids ``...-partK``)."""
+    for group, cases in groups:
+        if len(cases) <= MAX_GROUP:
+            yield group, cases
+        else:
+            for k, j in enumerate(range(0, len(cases), MAX_GROUP)):
+                yield f"{group}-part{k}", cases[j : j + MAX_GROUP]
+
+
+#: The most cases one parametrized test runs. Each case opens a copy of the chunks with
+#: ``ValidateAllChunks`` (27 to 70 ms on the local machine); chunk 0's block 2 alone has
+#: 2114 mutations, which as one test took 58 s against the suite's 60 s timeout. Every
+#: case still runs, in parts of at most this many.
+MAX_GROUP = 100
+
+#: The corpus by block, whole (``test_byron_hard_fork_codec.py`` samples it by name).
+BLOCK_GROUPS = list(_cases_by_block())
+#: The parametrized groups: every case of :data:`BLOCK_GROUPS`, in parts.
+CASE_GROUPS = list(_parts(BLOCK_GROUPS))
 
 
 def test_every_vector_is_a_corpus_case() -> None:
