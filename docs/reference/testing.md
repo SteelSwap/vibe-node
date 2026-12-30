@@ -1968,9 +1968,16 @@ The derived states are not committed: `derive_snapshot` rebuilds them, and
   `provenance.INPUTS`.
 
 `python -m vibe.tools.conformance.block_only_cases --freeze` asks the pinned
-e7 image and writes `verdicts.jsonl` and `meta.json`. Until that runs,
-`test_block_only_cases.py` checks only the inputs and that vibe returns a
-verdict for every case. Its Haskell comparison is pending (`require_frozen`).
+e7 image and writes `verdicts.jsonl` and `meta.json`. It ran once on the
+devnet host (2026-12-30, image ID `sha256:b6c7702c35b4...`, which `meta.json`
+records); `--check` asked again and got the same 58 verdicts.
+`test_block_only_cases.py` compares vibe with them: every failure in order
+(`compare_verdicts`) and, for accepted blocks, the post-state digests. vibe
+gives Haskell's verdict on all 58. Haskell's answers settle two PV splits:
+`refs_block_created_in_block` and `refs_block_collateral_return` pass at PV 10
+(the block-start UTxO) and fail with `BodyRefScriptsSizeTooBig` at PV 11 (the
+running union), and `mempool_only_unelected_cc_vote` is accepted in a block at
+PV 10 and refused at PV 11.
 
 The first run found a crash. vibe raised `NotImplementedError` for
 `flag_valid_script_fails`: Haskell rejects that block with

@@ -32,7 +32,6 @@ from vibe.tools.conformance.blockdiff import (
     compare_verdicts,
     ledger_digests,
 )
-from vibe.tools.conformance.divergences import require_frozen
 
 pytestmark = pytest.mark.conformance
 
@@ -204,20 +203,12 @@ def test_vibe_gives_a_verdict(case: str, pv: int) -> None:
 # vibe against Haskell
 # ---------------------------------------------------------------------------
 
-_PENDING = (
-    "M7.0.11g: Haskell's answers are not frozen yet (python -m "
-    "vibe.tools.conformance.block_only_cases --freeze on the devnet host)"
-)
-
 
 def _haskell() -> dict[tuple[str, int], Any]:
-    """Haskell's frozen answers by ``(case, pv)``.
-
-    Pending until ``verdicts.jsonl`` is committed; the freezing change replaces the
-    ``require_frozen`` call with the direct read below it (docs/reference/testing.md).
+    """Haskell's frozen answers by ``(case, pv)`` (``verdicts.jsonl``, frozen with the
+    pinned e7 ledger oracle; ``meta.json`` names the image).
     """
-    require_frozen(boc.VERDICTS, _PENDING)
-    return {(r["case"], r["pv"]): r for r in boc.load_verdicts()}  # pragma: no cover
+    return {(r["case"], r["pv"]): r for r in boc.load_verdicts()}
 
 
 def test_the_frozen_verdicts_cover_the_manifest() -> None:
