@@ -553,8 +553,13 @@ measures the 11.2.4 binary to confirm the envelope's defaults.
 
 Evidence: `packages/vibe-cardano/tests/node/test_genesis_config.py`, hand-traced
 from the lines above (not Haskell answers). The Haskell answers are M7.0.16's T9
-vectors; `tests/conformance/genesis/test_genesis_config_vectors.py` reads them
-and skips as pending evidence until they are frozen.
+vectors (`tests/conformance/vectors/genesis/config.jsonl`, frozen);
+`tests/conformance/genesis/test_genesis_config_vectors.py` replays all 41 rows
+through `build_node_configuration` and vibe agrees on every one: it accepts and
+refuses the same files, refuses at the same JSON path, and resolves the same
+mode, flags and `GenesisConfig`. Only the refusal texts differ (aeson's messages
+are not ported), a registered strict xfail; see the gap entry
+[Genesis configuration: aeson's decode-error texts are not ported](../../specs/gaps/consensus.md#consensus-genesis-configuration-aesons-decode-error-texts-are-not-ported).
 
 ## The Genesis State Machine library (m7.3.19b)
 

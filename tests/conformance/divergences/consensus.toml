@@ -143,3 +143,17 @@ finding = "VNODE-510"
 owner_branch = "m7.4.27-byron-ledger-pbft"
 raises = ["AssertionError"]
 note = "Byron genesis contents are not schema-checked: Haskell refuses malformed heavyDelegation keys (AbstractHash Blake2b_224 VerificationKey) with GenesisDataSchemaError, vibe starts (gap 'Byron genesis: only the fields the node uses are schema-checked')"
+
+# M7.3.19a (VNODE-784): the Genesis configuration against the frozen M7.0.16
+# config vectors (tests/conformance/vectors/genesis/config.jsonl). vibe accepts
+# and refuses exactly the rows Haskell does, at the same JSON path, with every
+# resolved field equal (test_vibe_matches_haskell_genesis_config passes); only
+# the message after the path differs on the 8 refused rows.
+
+[[divergence]]
+test_id = "tests/conformance/genesis/test_genesis_config_vectors.py::test_vibe_rejection_texts_match_haskell"
+finding = "VNODE-784"
+owner_branch = "m7.2.10c-aeson-error-texts"
+raises = ["AssertionError"]
+match = "rejection error text differs from aeson's"
+note = "aeson's FromJSON messages for ConsensusMode and LowLevelGenesisOptions are not ported in pom (gap 'Consensus — Genesis configuration: aeson's decode-error texts are not ported')"
