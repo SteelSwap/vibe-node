@@ -1,0 +1,96 @@
+[
+ {
+  "dir": "record-header",
+  "project": "vibe-devnet-<session>-20261230t075725-3078",
+  "injector_commit": "cc8f532cb6a3",
+  "vibe_commit": "cc8f532cb6a3",
+  "vibe_image": "built from the shipped commit (main's receive path)",
+  "haskell_image": "vibe-node/haskell-oracle:11.2.4 sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "judge_args": [],
+  "counts": {
+   "expected-before-C2": 0,
+   "expected-pending": 3,
+   "fail": 0,
+   "pass": 0,
+   "tip-only": 0,
+   "void": 0
+  },
+  "cases": [
+   "kes_sig_bitflip",
+   "known_invalid_header",
+   "leader_value_too_big"
+  ]
+ },
+ {
+  "dir": "record-live",
+  "project": "vibe-devnet-<session>-20261230t081138-7c94",
+  "injector_commit": "d2905dd1ba53",
+  "vibe_commit": "d2905dd1ba53",
+  "vibe_image": "built from the shipped commit (main's receive path)",
+  "haskell_image": "vibe-node/haskell-oracle:11.2.4 sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "judge_args": [],
+  "counts": {
+   "expected-before-C2": 0,
+   "expected-pending": 2,
+   "fail": 0,
+   "pass": 0,
+   "tip-only": 0,
+   "void": 0
+  },
+  "cases": [
+   "far_future_header",
+   "near_future_header"
+  ]
+ },
+ {
+  "dir": "m7713-header",
+  "project": "vibe-devnet-<session>-20261230t083750-6f5e",
+  "injector_commit": "6655b40996b1",
+  "vibe_commit": "73bc14653eaa",
+  "vibe_image": "M7.7.13's head, sha256:7ea95b98f171 (VIBE_DEVNET_IMAGE_TAG, no build)",
+  "haskell_image": "vibe-node/haskell-oracle:11.2.4 sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "judge_args": [
+   "--landed",
+   "M7.7.13",
+   "--after-c2"
+  ],
+  "counts": {
+   "expected-before-C2": 0,
+   "expected-pending": 0,
+   "fail": 0,
+   "pass": 3,
+   "tip-only": 0,
+   "void": 0
+  },
+  "cases": [
+   "kes_sig_bitflip",
+   "known_invalid_header",
+   "leader_value_too_big"
+  ]
+ },
+ {
+  "dir": "m7713-live",
+  "project": "vibe-devnet-<session>-20261230t083904-74ab",
+  "injector_commit": "6655b40996b1",
+  "vibe_commit": "73bc14653eaa",
+  "vibe_image": "M7.7.13's head, sha256:7ea95b98f171 (VIBE_DEVNET_IMAGE_TAG, no build)",
+  "haskell_image": "vibe-node/haskell-oracle:11.2.4 sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "judge_args": [
+   "--landed",
+   "M7.7.13",
+   "--after-c2"
+  ],
+  "counts": {
+   "expected-before-C2": 0,
+   "expected-pending": 0,
+   "fail": 0,
+   "pass": 2,
+   "tip-only": 0,
+   "void": 0
+  },
+  "cases": [
+   "far_future_header",
+   "near_future_header"
+  ]
+ }
+]

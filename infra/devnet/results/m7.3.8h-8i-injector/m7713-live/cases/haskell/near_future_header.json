@@ -1,0 +1,70 @@
+{
+ "case": "near_future_header",
+ "end": "2026-12-30T08:41:06.519Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [],
+  "pending": "M7.7.13",
+  "phases": 1,
+  "served_tip": "d6e2063dd98e680d169216c828662f1ad4c80f379fb597f9f9b01dfb6b4a1612",
+  "stage": "",
+  "tip": "d6e2063dd98e680d169216c828662f1ad4c80f379fb597f9f9b01dfb6b4a1612",
+  "tip_block_no": 47,
+  "verdict": "accept",
+  "wait": true
+ },
+ "findings": [
+  "VNODE-805",
+  "VNODE-574"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client/InFutureCheck.hs handleHeaderArrival (waits for the onset), 206-207 defaultClockSkew",
+ "module": "M7.3.8i",
+ "observed": {
+  "connections": 1,
+  "drops": 0,
+  "early_drops": 0,
+  "headers_sent": 48,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "live": {
+   "fetched_before_onset_s": -0.0042362213134765625,
+   "hash": "d6e2063dd98e680d169216c828662f1ad4c80f379fb597f9f9b01dfb6b4a1612",
+   "lead_s": 0.9985208511352539,
+   "onset": 1798620063.2,
+   "parent": "b38c31ef2633d787aed5b8f890e68c3c6598b815b72b83e132a124c135e88f26",
+   "slot": 842,
+   "target": 47
+  },
+  "needles": {},
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 47,
+   "epoch": 1,
+   "era": "Conway",
+   "hash": "d6e2063dd98e680d169216c828662f1ad4c80f379fb597f9f9b01dfb6b4a1612",
+   "slot": 842,
+   "slotInEpoch": 342,
+   "slotsToEpochEnd": 158,
+   "syncProgress": "100.00"
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": false,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": false,
+  "exited": false,
+  "reason": "the served chain's tip, no rejection logged",
+  "tip": "d6e2063dd98e680d169216c828662f1ad4c80f379fb597f9f9b01dfb6b4a1612",
+  "tip_name": "pool[47] #47",
+  "tip_role": "target",
+  "verdict": "adopted"
+ },
+ "reason": "ended on the expected tip d6e2063dd98e680d with no rejection logged",
+ "start": "2026-12-30T08:40:31.537Z",
+ "verdict": "pass",
+ "victim": "haskell",
+ "what": "a forged block's header 1 s before its slot's onset (inside the 2 s clock skew): the victim adopts it, but does not fetch it before the onset"
+}
