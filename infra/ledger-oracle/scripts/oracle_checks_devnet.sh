@@ -35,6 +35,15 @@
 # with that image, runs its --check, and prints golden/real_point.oracle.jsonl and
 # its meta.json as a base64 tar between "=== RP-TAR-BEGIN" and "=== RP-TAR-END".
 #
+# LOE_FREEZE=1 (M7.0.16c, VNODE-807) freezes vibe.tools.oracle.chaindb_loe_vectors
+# (the LoE chain-selection scenarios; the LoE session ops are first in the e8
+# image, which is pinned for amd64 only) with that image, runs its --check, and
+# prints loe-scenarios.jsonl and loe-scenarios.meta.json as a base64 tar between
+# "=== LOE-TAR-BEGIN" and "=== LOE-TAR-END". LOE_DRY="ID ..." (scenario ids, or
+# id prefixes ending in /, such as loe/) runs just those scenarios, prints their
+# rows and any failed session, and writes nothing (allowed unpinned). Once
+# loe-scenarios.jsonl is committed the checks include its --check.
+#
 # ALLOW_UNPINNED=1 lets an image that is not pinned answer the --check modes and
 # the tests (VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1): a cross-architecture reading
 # of a build that cannot be pinned yet. Nothing can be frozen then (the client's
@@ -57,8 +66,8 @@ set -euo pipefail
 IMAGE="${VIBE_LEDGER_ORACLE_IMAGE:-vibe-node/ledger-oracle:11.2.4-e7}"
 UNPINNED="${ALLOW_UNPINNED:-0}"
 if [ "$UNPINNED" = 1 ] && { [ "${BBODY_FREEZE:-0}" = 1 ] || [ "${HFPV11_FREEZE:-0}" = 1 ] \
-    || [ "${RP_FREEZE:-0}" = 1 ]; }; then
-    echo "oracle_checks: BBODY_FREEZE, HFPV11_FREEZE and RP_FREEZE need a pinned image; ALLOW_UNPINNED=1 is set" >&2
+    || [ "${RP_FREEZE:-0}" = 1 ] || [ "${LOE_FREEZE:-0}" = 1 ]; }; then
+    echo "oracle_checks: BBODY_FREEZE, HFPV11_FREEZE, RP_FREEZE and LOE_FREEZE need a pinned image; ALLOW_UNPINNED=1 is set" >&2
     exit 2
 fi
 C=(docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT")
@@ -116,6 +125,9 @@ if [ "${SKIP_CHECKS:-0}" != 1 ]; then
     step scripts-needed-cases -m vibe.tools.conformance.scripts_needed_cases --check
     step utxo-order -m vibe.tools.conformance.utxo_order_cases --check
     step chaindb-vectors -m vibe.tools.oracle.chaindb_vectors --check
+    if [ -f tests/conformance/vectors/chaindb/loe-scenarios.jsonl ]; then
+        step chaindb-loe-vectors -m vibe.tools.oracle.chaindb_loe_vectors --check
+    fi
     # (consensus/test_block_integrity_oracle.py reads vendor/ouroboros-consensus's
     # golden blocks, which devnet-run does not ship.)
     step oracle-tests -m pytest -p no:cacheprovider -o timeout=1800 -ra -m oracle \
@@ -186,6 +198,20 @@ if [ "${RP_FREEZE:-0}" = 1 ]; then
     tar -C "$G" -czf - real_point.oracle.jsonl real_point.oracle.meta.json | base64 -w 0
     echo
     echo "=== RP-TAR-END"
+fi
+
+if [ -n "${LOE_DRY:-}" ]; then
+    # shellcheck disable=SC2086  # LOE_DRY is a list of scenario ids
+    step chaindb-loe-dry -m vibe.tools.oracle.chaindb_loe_vectors --only $LOE_DRY
+fi
+
+if [ "${LOE_FREEZE:-0}" = 1 ]; then
+    step chaindb-loe-freeze -m vibe.tools.oracle.chaindb_loe_vectors --freeze
+    step chaindb-loe-check -m vibe.tools.oracle.chaindb_loe_vectors --check
+    echo "=== LOE-TAR-BEGIN"
+    tar -C tests/conformance/vectors/chaindb -czf - loe-scenarios.jsonl loe-scenarios.meta.json | base64 -w 0
+    echo
+    echo "=== LOE-TAR-END"
 fi
 
 if [ ${#failed[@]} -gt 0 ]; then

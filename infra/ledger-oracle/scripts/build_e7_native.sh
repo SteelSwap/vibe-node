@@ -20,11 +20,19 @@
 # manifest.json`) and exits 1 if the two IDs differ: a build that does not
 # reproduce is not pinned. Refuses (exit 3) when either tag already exists,
 # unless E7_REBUILD=1 (a re-run of this script's own build).
+#
+# ORACLE_TAG (default 11.2.4-e7) and NO_CACHE_STAGES (default
+# build,gen-header-deps,gen-header-build,runtime) build a later image of the
+# same Dockerfile the same way (tags $ORACLE_TAG and $ORACLE_TAG-c), as in
+# build_e7_oci.sh; with neither set it is the e7 build. devnet-run does not
+# forward the local environment: `-- env ORACLE_TAG=11.2.4-e8 infra/...`.
 set -euo pipefail
 : "${PROJECT:?run me through infra/devnet/devnet-run}"
 
-TAG=vibe-node/ledger-oracle:11.2.4-e7
-TAG_C=vibe-node/ledger-oracle:11.2.4-e7-c
+ORACLE_TAG="${ORACLE_TAG:-11.2.4-e7}"
+NO_CACHE_STAGES="${NO_CACHE_STAGES:-build,gen-header-deps,gen-header-build,runtime}"
+TAG=vibe-node/ledger-oracle:$ORACLE_TAG
+TAG_C=vibe-node/ledger-oracle:$ORACLE_TAG-c
 EPOCH=1797288911
 
 [ -f infra/ledger-oracle/Dockerfile ] || { echo "build_e7_native: run from the repository root" >&2; exit 2; }
@@ -56,8 +64,8 @@ print("sha256:" + name)'
 
 echo "build_e7_native: build 1, $TAG"
 build --output "type=image,name=$TAG,rewrite-timestamp=true"
-echo "build_e7_native: build 2, $TAG_C (build, gen-header-deps, gen-header-build, runtime uncached)"
-build --no-cache-filter build,gen-header-deps,gen-header-build,runtime \
+echo "build_e7_native: build 2, $TAG_C ($NO_CACHE_STAGES uncached)"
+build --no-cache-filter "$NO_CACHE_STAGES" \
     --output "type=image,name=$TAG_C,rewrite-timestamp=true"
 
 id1="$(docker image inspect --format '{{.Id}}' "$TAG")"
