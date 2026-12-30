@@ -431,6 +431,25 @@ class TestDbMarkerCutCreation:
         with pytest.raises(FsError):
             db_marker.check_db_marker(fs, MP, 2, SimBlockIO(fs))
 
+    @pytest.mark.parametrize(
+        ("contents", "error"), [(b"", "CorruptDbMarker"), (b"7648", "NetworkMagicMismatch")]
+    )
+    def test_an_unlistable_root_gets_haskells_answer(self, contents: bytes, error: str) -> None:
+        """Haskell never lists the root when a marker exists, so a failed listing
+        must give its ``DbMarkerError``, not an ``FsError``.
+        """
+        fs = SimHasFS(
+            errors=lambda op, p: (
+                FsErrorType.FS_INSUFFICIENT_PERMISSIONS if op == "list_directory" else None
+            )
+        )
+        fs.files[("protocolMagicId",)] = bytearray(contents)
+        crash = SimBlockIO(fs)
+        result = db_marker.check_db_marker(fs, MP, 764824073, crash)
+        assert type(result).__name__ == error
+        assert bytes(fs.files[("protocolMagicId",)]) == contents
+        assert crash.syncs == []
+
     def test_real_dir_writes_a_lone_empty_marker_again(self, tmp_path: Path) -> None:
         db = tmp_path / "db"
         db.mkdir()

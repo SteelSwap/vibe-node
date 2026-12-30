@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from vibe.cardano.storage.fs.api import (
     AllowExisting,
     AppendMode,
+    FsError,
     FsPath,
     Handle,
     HasBlockIO,
@@ -210,10 +211,19 @@ def _is_cut_creation[H](has_fs: HasFS[H], root: FsPath, contents: bytes, expecte
     counterpart: ``checkDbMarker`` parses whatever it reads. See
     ``docs/specs/gaps/storage.md``, "the DB marker is fsynced when it is
     created".
+
+    A root that cannot be listed is not shown to be lone, so the answer is
+    ``False`` and the caller gives Haskell's answer, which never lists the
+    root when a marker exists: the listing must not turn Haskell's
+    ``DbMarkerError`` into an ``FsError``.
     """
     if len(contents) >= len(expected) or not expected.startswith(contents):
         return False
-    return has_fs.list_directory(root) == frozenset({DB_MARKER_FILE})
+    try:
+        entries = has_fs.list_directory(root)
+    except FsError:
+        return False
+    return entries == frozenset({DB_MARKER_FILE})
 
 
 def _put_all[H](has_fs: HasFS[H], h: Handle[H], data: bytes) -> None:
