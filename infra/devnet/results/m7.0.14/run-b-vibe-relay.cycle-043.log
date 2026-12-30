@@ -1,0 +1,95 @@
+2026-12-28 19:51:36,430 vibe.cardano.node.inbound_server INFO Peer ('<ip>', 38986) connected (inbound)
+2026-12-28 19:51:36,430 vibe.cardano.node.inbound_server INFO Peer ('<ip>', 38986) handshake accepted (inbound, v15)
+2026-12-28 19:51:36,808 vibe.cardano.storage.chaindb.trace INFO TraceAddBlockEvent.AddedToCurrentChain {"kind":"AddedToCurrentChain","newtip":[22918,"e904c6989f3d08c251ad580c5bd5f956a9ce239d9e9b2c23974f37028e66155d",749],"headers":[[22918,"e904c6989f3d08c251ad580c5bd5f956a9ce239d9e9b2c23974f37028e66155d",749]],"prev":"89549502bb1732f001b1e1d2b9dcae54ce5288c0759e1bcfb4e595601a25991a","rollback":0,"
+[2026-12-28 19:51:37.706] [console] [critical] Triggered fault condition (op=write,timing=before)
+2026-12-28 19:51:37,846 vibe.cardano.node.peer_manager INFO Peer haskell-node-1:3001 disconnected
+2026-12-28 19:51:37,846 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-1:3001: _peer_loop cancelled
+2026-12-28 19:51:37,847 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-1:3001: _peer_loop finally block, stopped=True
+2026-12-28 19:51:37,847 vibe.cardano.node.peer_manager INFO Peer haskell-node-1:3001 disconnected
+2026-12-28 19:51:37,847 vibe.cardano.node.peer_manager INFO Peer haskell-node-2:3001 disconnected
+2026-12-28 19:51:37,847 vibe.cardano.node.peer_manager INFO Chain-sync peer haskell-node-2:3001 disconnected — next peer will take over
+2026-12-28 19:51:37,847 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-2:3001: _peer_loop cancelled
+2026-12-28 19:51:37,847 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-2:3001: _peer_loop finally block, stopped=True
+2026-12-28 19:51:37,848 vibe.cardano.node.peer_manager INFO Peer haskell-node-2:3001 disconnected
+2026-12-28 19:51:37,848 vibe.cardano.node.run INFO Receive thread stopped
+2026-12-28 19:51:37,893 vibe.cardano.node.run INFO Serve thread stopped
+2026-12-28 19:51:37,894 vibe.cardano.storage.chaindb INFO Chain selection runner stopped
+2026-12-28 19:51:37,895 vibe.cardano.node.run ERROR ChainDB close failed while the node was ending
+Traceback (most recent call last):
+  File "/app/.venv/lib/python3.14/site-packages/vibe/cardano/node/run.py", line 1900, in _close_chain_db
+    step()
+    ~~~~^^
+  File "/app/.venv/lib/python3.14/site-packages/vibe/cardano/storage/chaindb.py", line 2233, in close
+    self.volatile_db.close_db()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/app/.venv/lib/python3.14/site-packages/vibe/cardano/storage/volatile_db/impl.py", line 193, in close_db
+    raise ClosedDBError(st.poison)
+vibe.cardano.storage.volatile_db.api.ClosedDBError: (<FsErrorType.FS_OTHER: 'FsOther'>, FsErrorPath(mount_point=MountPoint(path='/lazy/db/volatile'), fs_path=FsPath(fs_path_to_list=('blocks-0.dat',))), 'Software caused connection abort')
+ExceptionInLinkedThread 'ChainDB.addBlockRunner' FileSystemError(fs_error=FsError(fs_error_type=<FsErrorType.FS_OTHER: 'FsOther'>, fs_error_path=FsErrorPath(mount_point=MountPoint(path='/lazy/db/volatile'), fs_path=FsPath(fs_path_to_list=('blocks-0.dat',))), fs_error_string='Software caused connection abort', fs_error_no=103, fs_limitation=False))
+[2026-12-28 19:51:42.687] [console] [warning] [engine] Pre-allocation finished
+[2026-12-28 19:51:42.687] [console] [info] [config] using a custom config
+[2026-12-28 19:51:42.687] [console] [info] [config] log all operations = false, logfile = 'false'
+[2026-12-28 19:51:42.687] [console] [info] [config] no. of pages   = 262144
+[2026-12-28 19:51:42.687] [console] [info] [config] page size      = 4096
+[2026-12-28 19:51:42.687] [console] [info] [config] block size     = 4096
+[2026-12-28 19:51:42.687] [console] [info] [config] blocks / page  = 1
+[2026-12-28 19:51:42.687] [console] [info] [config] apply eviction = false
+[2026-12-28 19:51:42.687] [console] [info] [config] total          = 1048576 KiB, 1024 MiB, 1 GiB
+/app/.venv/lib/python3.14/site-packages/ogmios/model/ogmios_model.py:12: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+  from pydantic.v1 import AnyUrl, Extra, Field, confloat, conint, constr
+2026-12-28 19:51:44,325 vibe.cardano.node INFO NetworkConfig: {"kind": "NetworkConfig", "localRoots": [[2, 2, [[{"address": "haskell-node-1.", "port": 3001}, {"behindFirewall": false, "diffusionMode": "InitiatorAndResponderDiffusionMode", "peerAdvertise": false, "peerTrustable": true}], [{"address": "haskell-node-2.", "port": 3001}, {"behindFirewall": false, "diffusionMode": "InitiatorAndResponder
+2026-12-28 19:51:44,412 vibe.cardano.node INFO vibe-node starting (magic=42, <ip>:3001, 2 peers, producer=False)
+2026-12-28 19:51:44,457 vibe.cardano.node.recovery WARNING TraceLastShutdownUnclean: the ChainDB will be fully validated
+2026-12-28 19:51:44,457 vibe.cardano.node.run INFO ChainDB arguments: ImmutableDB ValidateAllChunks, VolatileDB ValidateAll
+2026-12-28 19:51:44,489 vibe.cardano.node.run INFO Starting vibe-node (magic=42, <ip>:3001, producer=False, 2 peers)
+2026-12-28 19:51:44,952 vibe.cardano.node.run INFO ImmutableDB: validated up to chunk 456, tip Tip(slot_no=22821, is_ebb=False, block_no=743, hash=b'\xf2\xf1\xb4|=j\x83\xf91y\x9as`\x82C\xecs\xbc0\xf4\xe9\x8a\xda\xb3\x08\xef\xdai\x97\xe4\n\xe3')
+2026-12-28 19:51:45,143 vibe.cardano.node.run INFO VolatileDB: ValidateAll checked 752 blocks in 0.19 s
+2026-12-28 19:51:45,143 vibe.cardano.storage.chaindb INFO ChainDB: chain walk from anchor f2f1b47c3d6a83f9 found 1 blocks (successors at anchor: 2)
+2026-12-28 19:51:45,143 vibe.cardano.storage.chaindb INFO ChainDB: initial chain selection — 1 blocks, tip at slot 22833 block #744 (from 1 chained volatile blocks, anchor block #743)
+2026-12-28 19:51:45,144 vibe.cardano.node.run INFO ChainDB loaded: tip at slot 22833
+2026-12-28 19:51:45,144 vibe.cardano.storage.chaindb INFO ChainDB: praos state initialised (epoch_nonce=6829c4bc807881bbff1aa74248a0758e9950d764e93c19aa19c199ab44ebbef0, epoch_length=500, k=5, retention=50)
+2026-12-28 19:51:45,144 vibe.cardano.node.run WARNING Discarding corrupt praos_state.cache.json (Expecting value: line 1 column 1 (char 0)); will re-bootstrap from ImmutableDB
+2026-12-28 19:51:45,144 vibe.cardano.node.kernel INFO NodeKernel nonce TVars wired to ChainDB.praos_nonce_tvar + ChainDB.praos_state_tvar
+2026-12-28 19:51:45,145 vibe.cardano.node.run INFO Protocol params: maxBlockSize=65536, protocolVersion={'major': 10, 'minor': 0}
+2026-12-28 19:51:45,145 vibe.cardano.node.run INFO Current slot: 23001
+2026-12-28 19:51:45,148 vibe.cardano.node.run INFO Phase 2B replay_complete=True; forge interlock now depends only on 2 epoch boundaries crossing since bootstrap.
+2026-12-28 19:51:45,190 vibe.cardano.storage.chaindb INFO Chain selection runner started (thread=vibe-chainsel)
+2026-12-28 19:51:45,192 vibe.cardano.node.run INFO Node started: receive, serve and chainsel threads
+2026-12-28 19:51:45,203 vibe.cardano.node.run INFO Resuming chain-sync from 1 known points (tip: slot 22833, block #744)
+2026-12-28 19:51:45,206 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-1:3001: _peer_loop entering _connect_peer
+2026-12-28 19:51:45,208 vibe.cardano.node.peer_manager INFO Peer haskell-node-1:3001 connecting
+2026-12-28 19:51:45,210 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-2:3001: _peer_loop entering _connect_peer
+2026-12-28 19:51:45,210 vibe.cardano.node.peer_manager INFO Peer haskell-node-2:3001 connecting
+2026-12-28 19:51:45,218 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-1:3001: starting mux
+2026-12-28 19:51:45,218 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-1:3001: handshake complete (v15)
+2026-12-28 19:51:45,218 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-1:3001: registered in peer_registry, about to log connected
+2026-12-28 19:51:45,218 vibe.cardano.node.peer_manager INFO Peer haskell-node-1:3001 connected (v15, magic 42)
+2026-12-28 19:51:45,224 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-1:3001: _connect_peer returned, mux_task=<Task pending name='mux-haskell-node-1:3001' coro=<Multiplexer.run() running at /app/.venv/lib/python3.14/site-packages/vibe/core/multiplexer/mux.py:497>>
+2026-12-28 19:51:45,225 vibe.cardano.node.inbound_server INFO N2C server listening on /data/node.socket
+2026-12-28 19:51:45,226 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-2:3001: starting mux
+2026-12-28 19:51:45,226 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-2:3001: handshake complete (v15)
+2026-12-28 19:51:45,226 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-2:3001: registered in peer_registry, about to log connected
+2026-12-28 19:51:45,226 vibe.cardano.node.peer_manager INFO Peer haskell-node-2:3001 connected (v15, magic 42)
+2026-12-28 19:51:45,226 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-2:3001: _connect_peer returned, mux_task=<Task pending name='mux-haskell-node-2:3001' coro=<Multiplexer.run() running at /app/.venv/lib/python3.14/site-packages/vibe/core/multiplexer/mux.py:497>>
+2026-12-28 19:51:45,227 vibe.cardano.node.inbound_server INFO N2N server listening on [('<ip>', 3001)]
+2026-12-28 19:51:45,227 vibe.cardano.node.miniprotocol_bundle WARNING Initiator haskell-node-1:3001: chain-sync error, closing the connection: ProtocolError: No intersection found with the server. The consumer's known points do not overlap with the producer's chain.
+2026-12-28 19:51:45,228 vibe.cardano.network.keepalive_protocol INFO KeepAlive.Client.AddSample: peer=haskell-node-1:3001 rtt=0.002358s
+2026-12-28 19:51:45,228 vibe.cardano.node.peer_manager INFO Peer haskell-node-1:3001: a mini-protocol failed, closing the connection
+2026-12-28 19:51:45,228 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-1:3001: _peer_loop finally block, stopped=False
+2026-12-28 19:51:45,228 vibe.cardano.node.peer_manager INFO Peer haskell-node-1:3001 disconnected
+2026-12-28 19:51:45,228 vibe.cardano.node.peer_manager INFO Chain-sync peer haskell-node-1:3001 disconnected — next peer will take over
+2026-12-28 19:51:45,228 vibe.cardano.network.keepalive_protocol INFO KeepAlive.Client.AddSample: peer=haskell-node-2:3001 rtt=0.001139s
+2026-12-28 19:51:45,229 vibe.cardano.node.peer_manager INFO Reconnecting to peer haskell-node-1:3001 in 1.0s (attempt 1)
+2026-12-28 19:51:45,571 vibe.cardano.node.inbound_server INFO Peer ('<ip>', 53136) connected (inbound)
+2026-12-28 19:51:45,572 vibe.cardano.node.inbound_server INFO Peer ('<ip>', 53136) handshake accepted (inbound, v15)
+2026-12-28 19:51:45,575 asyncio ERROR Task was destroyed but it is pending!
+task: <Task pending name='Task-8' coro=<Event.wait() done, defined at /usr/local/lib/python3.14/asyncio/locks.py:200> wait_for=<Future pending cb=[Task.task_wakeup()]>>
+2026-12-28 19:51:46,229 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-1:3001: _peer_loop entering _connect_peer
+2026-12-28 19:51:46,230 vibe.cardano.node.peer_manager INFO Peer haskell-node-1:3001 connecting
+2026-12-28 19:51:46,233 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-1:3001: starting mux
+2026-12-28 19:51:46,233 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-1:3001: handshake complete (v15)
+2026-12-28 19:51:46,233 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-1:3001: registered in peer_registry, about to log connected
+2026-12-28 19:51:46,233 vibe.cardano.node.peer_manager INFO Peer haskell-node-1:3001 connected (v15, magic 42)
+2026-12-28 19:51:46,234 vibe.cardano.node.peer_manager INFO DEBUG Peer haskell-node-1:3001: _connect_peer returned, mux_task=<Task pending name='mux-haskell-node-1:3001' coro=<Multiplexer.run() running at /app/.venv/lib/python3.14/site-packages/vibe/core/multiplexer/mux.py:497>>
+2026-12-28 19:51:46,236 vibe.cardano.network.keepalive_protocol INFO KeepAlive.Client.AddSample: peer=haskell-node-1:3001 rtt=0.000812s
+2026-12-28 19:51:46,236 vibe.cardano.node.miniprotocol_bundle WARNING Initiator haskell-node-1:3001: chain-sync error, closing the connection: ProtocolError: No intersection found with the server. The consumer's known points do not overlap with the producer's chain.

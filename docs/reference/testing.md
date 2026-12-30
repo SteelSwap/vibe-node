@@ -1814,6 +1814,24 @@ sequenceDiagram
   the same order on all 20, and agrees on all 267 cases. The control:
   `apply_block` from the first snapshot reaches db-analyser's tip and digests
   at slots 839 and 1564.
+* **db-analyser `validate-all-blocks` on the same ImmutableDB.** The preprod
+  Byron corpus (`test_byron_chunks.py`) on Conway blocks with transactions:
+  `packages/vibe-cardano/tests/storage/immutable_db/conway_live_corpus.py`
+  makes 2,105 damaged copies (every byte of the first block with a
+  transaction, sampled bytes of the other 44 blocks, every block cut in its
+  middle, bumped, cut and deleted primary and secondary indexes, a deleted
+  chunk), and `capture_conway_live_db_analyser.py` runs the pinned toolbox's
+  `db-analyser --db-validation validate-all-blocks --verbose` on each (2
+  containers, about 8 minutes) into
+  `tests/conformance/vectors/block/devnet-live-validate-all/`, with a record
+  naming the image and every input's SHA-256. vibe's `ValidateAllChunks`
+  open gives db-analyser's trace, tip and files on 2,061 cases; it differs on
+  the 45 bumps that turn the era tag 7 into 8 (Haskell's Dijkstra decoder
+  refuses the block and truncates the chunk, vibe's storage adapter keeps
+  it: `gaps/storage.md`, "ImmutableDB block codec is a temporary adapter").
+  Reported verdict-level, so `test_conway_live_chunks.py` holds the per-case
+  replay until that divergence has its registry entry; it checks the
+  untouched chain's rows, tip and files and the corpus today.
 
 ## Re-signed header mutations (M7.0.11c)
 
