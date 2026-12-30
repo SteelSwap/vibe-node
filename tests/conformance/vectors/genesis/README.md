@@ -85,7 +85,11 @@ Honest Availability Assumption holds. Answer: `initial_model`, `steps`
 precondition fails; the run stops there), `final_sut_gsm_state`,
 `final_model`, `gsm_died` (null or the exception) and `events` (`[time,
 show of the event]`, the GSM's `TraceGsmEvent`s and the test's
-begin/end markers).
+begin/end markers). The answer also echoes the inputs `upstream_peer_bound`,
+`initial_judgement` and `haa_satisfied` (the last in the exporter's
+`allPeerSets` order, not the input's). A `gsm-gen` record is that answer with
+`id`: it has no `actions` key, and the drawn actions are the `steps`'
+`action`s (no drawn run stops at a precondition).
 
 **gdd.** `case`: `{"id", "k", "genesis_window", "cur_chain": fragment,
 "candidates": [{"peer", "fragment"}], "states": [{"peer", "latest_slot": null
@@ -95,7 +99,10 @@ Haskell's order) and `density_bounds` (`{peer, bounds:
 {clipped_fragment, offers_more_than_k, lower_bound, upper_bound,
 has_block_after, latest_slot, idling}}`). Fragments carry each header's
 `rel_time` (picoseconds; `densityDisconnect` does not read it).
-`gdd-static` records add `property_holds`.
+A `gdd-static` record has the case keys except `states` plus the answer
+and `property_holds`: the exporter builds each candidate's state as
+`prop_densityDisconnectStatic`'s `mkState` does (`DensityDisconnect.hs:234-240` at the pin:
+latest slot the suffix's head slot, not idling), so it writes none.
 
 **outbound-state.** `case`: `{"id", "use_ledger_peers", "peer_sharing",
 "bootstrap_peers": null | n, "consensus_mode", "min_big_ledger_peers",

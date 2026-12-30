@@ -203,6 +203,11 @@ class PeerSim:
     count: int = 10
     #: Key ``k`` draws its cases from seeds ``seed0 + k * stride + i``.
     stride: int = 10_000
+    #: The Haskell code that answers, for the meta file.
+    function: str = (
+        "the Genesis TestSuite's ConformanceTests through runGenesisTest, "
+        "ctProperty .&&. hasOnlyExpectedExceptions"
+    )
 
     def seed_for(self, key: int) -> int:
         return self.seed0 + key * self.stride
@@ -218,6 +223,19 @@ class PeerSim:
     @property
     def meta_path(self) -> Path:
         return OUT_DIR / "peer-sim.meta.json"
+
+    @property
+    def command(self) -> list[str]:
+        """The exporter command the meta records (``KEY`` stands for each key)."""
+        return ["peer-sim", "run", "KEY", f"{self.seed0} + KEY * {self.stride}", str(self.count)]
+
+    @property
+    def rule(self) -> str:
+        """The generation rule, for the meta file."""
+        return (
+            f"key k (peer-sim list order): {self.count} cases, seeds {self.seed0} + k * "
+            f"{self.stride} + i, size (i * max_size) // (count - 1) with the test's adjusted max size"
+        )
 
 
 PEER_SIM = PeerSim()
@@ -837,9 +855,7 @@ FAMILIES: tuple[Family, ...] = (
 
 def is_pinned(iid: str | None) -> bool:
     """True if ``iid`` is one of :data:`PINNED_IMAGES` (either store's ID)."""
-    return bool(iid) and any(
-        iid in (p.manifest_digest, p.config_digest) for p in PINNED_IMAGES
-    )
+    return bool(iid) and any(iid in (p.manifest_digest, p.config_digest) for p in PINNED_IMAGES)
 
 
 def _docker(iid: str, args: list[str], stdin: bytes = b"") -> bytes:
@@ -990,19 +1006,11 @@ def main(argv: list[str] | None = None) -> int:
     jobs.append(
         (
             "peer-sim",
-            [
-                "peer-sim",
-                "run",
-                "KEY",
-                f"{PEER_SIM.seed0} + KEY * {PEER_SIM.stride}",
-                str(PEER_SIM.count),
-            ],
+            PEER_SIM.command,
             PEER_SIM.meta_path,
             lambda: _run_peer_sim(iid),
-            "the Genesis TestSuite's ConformanceTests through runGenesisTest, "
-            "ctProperty .&&. hasOnlyExpectedExceptions",
-            f"key k (peer-sim list order): {PEER_SIM.count} cases, seeds {PEER_SIM.seed0} + k * "
-            f"{PEER_SIM.stride} + i, size (i * max_size) // (count - 1) with the test's adjusted max size",
+            PEER_SIM.function,
+            PEER_SIM.rule,
         )
     )
     status = 0
