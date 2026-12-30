@@ -650,14 +650,14 @@ What is still not GHC's:
 
 1. **asyncio's own internals (D5).** A throw that lands inside an event loop's bookkeeping is handled by `asyncio_run` (the entry above), not by these pieces; asyncio's internal locks and futures are out of scope.
 2. **Signal handlers other than the node's.** A handler installed by a library or a test that raises still raises in the main thread at any bytecode.
-3. **The other sites of the survey** belong to the lanes: the codec registration locks, `ControlMessageVar` and `_record` (S7), the storage locks and the ledger store's pool (S6), the logging handler locks (S2, decision D4 (a): a masked re-entrant `createLock`), the lazy imports and the run-shell `handoff` (S2), and `legacy_cbor`'s stack-size lock (S8).
+3. **The other sites of the survey** belong to the lanes: the codec registration locks, `ControlMessageVar`, `TFetchRequestVar`, `_record` and `_close_mux` (S7, built: [networking](networking.md#networking-throw-safe-codec-registration-watcher-locks-app-outcomes-and-the-mux-close-m7712f-lane-s7)), the storage locks and the ledger store's pool (S6), the logging handler locks (S2, decision D4 (a): a masked re-entrant `createLock`), the lazy imports and the run-shell `handoff` (S2), and `legacy_cbor`'s stack-size lock (S8).
 4. **The leaky bucket (D6).** The Genesis leaky bucket (VNODE-783) must throw to its peer through a core-A `ThreadId`, not an ident, once it is wired. The sqlite ledger store flavor gets this audit before it is selectable.
 
 **Implications:** a punishment, a fetch-client or keep-alive cancel, a registry cancel, a linked failure or a `SIGTERM` can no longer leave the registry's locks, the timer lock, a thread's `_done` or `Thread.start`'s process-wide lock held, nor hit a thread other than its target, nor leave a `with_registry` open. Each fix has a test that fails on the code before it (`packages/vibe-cardano/tests/node/test_throw_safe_handles.py`, `test_signal_relay.py`, `packages/vibe-core/tests/test_throw_safe_core.py`, `test_masked_condition.py`).
 
 **Discovered during:** the throw-safe locks survey (2026-12-30), after the M7.7.12c cutover.
 
-**Status:** core pieces built in M7.7.12f; the lane pieces (S2, S6, S7, S8) are open.
+**Status:** core pieces and lane S7 built in M7.7.12f; the lane pieces S2, S6 and S8 are open.
 
 ## Forging — KES secret keys live in ordinary Python memory, with no kes-agent
 
