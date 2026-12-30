@@ -455,6 +455,85 @@ or `tables` file. On preview, an env-gated test (`VIBE_PREVIEW_AB_DIR`) boots
 from a Haskell 11.2.4 snapshot and checks the header state of a second Haskell
 snapshot at the ImmutableDB tip.
 
+## The Genesis density disconnector, pure part (M7.3.20a, VNODE-790)
+
+In GenesisMode the node does not select past k blocks beyond the youngest
+header that every peer's candidate agrees on. That limit is the Limit on
+Eagerness (LoE). The Genesis density disconnector (GDD) moves it. It computes
+the LoE fragment from the candidates, then disconnects the peers whose
+chains are sparser than another peer's in the Genesis window after the LoE
+tip. Once a sparse peer is gone, the candidates agree further, and the LoE
+and the selection move on. Part a is the pure core. Part b (M7.3.20b) adds
+the watcher thread, its traces and a thread-safe kill. Nothing in the running
+node calls it yet. The whole plan is on the [Genesis mode](../genesis-mode.md)
+page.
+
+```mermaid
+flowchart LR
+  C["candidates, one per peer<br/>(csCandidate)"] --> S["shared_candidate_prefix<br/>cut after the immutable tip,<br/>strip the common prefix"]
+  S --> L["LoE fragment<br/>(immutable tip .. youngest shared header)"]
+  S --> X["each peer's suffix after it"]
+  L --> W["Genesis window:<br/>succ(LoE tip slot) .. + sgen"]
+  X --> D["density_disconnect<br/>DensityBounds per peer"]
+  W --> D
+  ST["ChainSync states<br/>(csLatestSlot, csIdling)"] --> D
+  D --> K["losing peers"]
+```
+
+Haskell: `Ouroboros.Consensus.Genesis.Governor` (ouroboros-consensus 88ae3dbc,
+`Genesis/Governor.hs`) and `stripCommonPrefix` from
+`Ouroboros.Consensus.Util.AnchoredFragment`.
+
+| Haskell | vibe |
+|---|---|
+| `stripCommonPrefix` (Util/AnchoredFragment.hs:250-282) | `consensus/util/anchored_fragment.py` `strip_common_prefix` |
+| `sharedCandidatePrefix` (Governor.hs:294-315) | `consensus/genesis/governor.py` `shared_candidate_prefix` |
+| `DensityBounds` (Governor.hs:343-352) | `DensityBounds` |
+| `densityDisconnect` (Governor.hs:377-501) | `density_disconnect` |
+
+`strip_common_prefix` sits in the consensus utility module, as Haskell's
+does. The design table named `network/anchored_fragment.py`, but that is the
+port of ouroboros-network's `AnchoredFragment`, which has no such function.
+
+The rules, each pinned by a test (`packages/vibe-cardano/tests/consensus/test_genesis_governor.py`):
+
+- **The LoE fragment** is the common prefix of the candidates' suffixes after
+  the immutable tip, and it is anchored there. If a candidate does not reach
+  the immutable tip, such as a new peer's `Empty AnchorGenesis`, it counts as
+  empty at the immutable tip. That pins the LoE.
+- **The window** runs from `succWithOrigin (headSlot loe)`, for `sgen` slots.
+  A peer's bounds count the headers of its suffix inside the window. A header
+  past the window, in the suffix or only in `csLatestSlot` (a header beyond
+  the forecast horizon), closes the window.
+- **A peer is skipped** when it has no ChainSync state, or when
+  `csLatestSlot` is `SNothing`. Its candidate still shapes the LoE.
+- **Four guards, in Haskell's order**, decide if `peer0` loses to `peer1`:
+  1. `peer0` idles, or has sent a header past the LoE, or has one past the
+     window.
+  2. The two clipped fragments differ in their **oldest** point.
+  3. `peer1` offers strictly more than k headers, or `peer0` is complete
+     (`lb0 == ub0`).
+  4. `lb1 >= (lb0 if idling0 else ub0)`. Equal density is enough to lose, so
+     two disagreeing peers with equal, complete density both lose.
+- **Who is safe.** One peer alone is never disconnected. A lagging peer on
+  the same chain as another has an empty suffix, whose oldest point is the
+  LoE tip. Guard 1 keeps it only while it is not idling. This corrects an
+  earlier line on the Genesis mode page.
+- **Order.** The losing peers come in the order of the suffixes, without
+  duplicates (`nubOrd`).
+
+Tests:
+
+- **Hand traces.** These are vibe's reading of each cited line, plus the
+  worked example of Note [Chain disagreement]. They are not Haskell answers.
+- **A property.** `prop_densityDisconnectStatic`'s statement: some peer
+  goes, never the honest one. It runs on a simpler generator than Haskell's
+  `genChains`: a full-density honest chain and strictly sparser forks.
+- **The frozen Haskell answers.** `sharedCandidatePrefix` and
+  `densityDisconnect` runs from the M7.0.16 `genesis-traces` image will be
+  replayed by `tests/conformance/consensus/test_gdd_vectors.py`. It is
+  pending until VNODE-801 freezes them.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

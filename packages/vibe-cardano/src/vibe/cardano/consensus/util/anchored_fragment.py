@@ -1,4 +1,4 @@
-"""Chain order lifted to anchored fragments: ``compareAnchoredFragments`` and ``preferAnchoredCandidate``.
+"""Utility functions on anchored fragments: the chain order lifted to fragments, and ``stripCommonPrefix``.
 
 Haskell: ``Ouroboros.Consensus.Util.AnchoredFragment``
 (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/AnchoredFragment.hs,
@@ -17,6 +17,10 @@ with the era's ``VRFTiebreakerFlavor``
 (:class:`vibe.cardano.consensus.miniprotocol.blockfetch.client_interface.PraosChainComparison`
 wires them for block fetch).
 
+:func:`strip_common_prefix` (U:250-282) splits fragments that share an
+anchor into their common prefix and each one's suffix after it. The Genesis
+density disconnector computes the LoE fragment with it (M7.3.20a).
+
 Not ported, with the reason:
 
 * The Peras branch (``| otherwise``, U:143-149 and U:204-213): it runs only
@@ -33,7 +37,7 @@ Not ported, with the reason:
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import TypeVar
 
 from vibe.cardano.consensus.protocol.abstract import (
@@ -45,6 +49,7 @@ from vibe.cardano.consensus.protocol.abstract import (
 )
 from vibe.cardano.network.anchored_fragment import (
     AnchoredFragment,
+    AnchorOrGenesis,
     anchor_to_block_no,
     anchor_to_point,
 )
@@ -53,7 +58,7 @@ from vibe.cardano.network.block import HasHeader, block_no, block_point
 # Haskell counterpart: Ouroboros.Consensus.Util.AnchoredFragment. An implementation module, not a
 # §2.2 contract, so no ``__haskell_api__`` marker.
 
-__all__ = ["compare_anchored_fragments", "prefer_anchored_candidate"]
+__all__ = ["compare_anchored_fragments", "prefer_anchored_candidate", "strip_common_prefix"]
 
 H = TypeVar("H", bound=HasHeader)
 SV = TypeVar("SV")
@@ -130,3 +135,54 @@ def prefer_anchored_candidate(
             )
         return ShouldNotSwitch(0)
     return prefer_candidate(select_view(_tip(ours)), select_view(their_tip))
+
+
+def strip_common_prefix(
+    shared_anchor: AnchorOrGenesis, frags: Sequence[AnchoredFragment[H]]
+) -> tuple[AnchoredFragment[H], list[AnchoredFragment[H]]]:
+    """Strip the common prefix of fragments that all have ``shared_anchor`` as their anchor.
+
+    Returns the common prefix and, in the same order as ``frags``, each
+    fragment's suffix after it. The prefix is ``foldl1'`` of
+    ``computeCommonPrefix`` over ``frags``: the prefix part of ``AF.intersect``
+    (the most recent intersection), so a prefix of the *first* fragment. With
+    no fragments it is ``Empty shared_anchor``.
+
+    PRECONDITION (checked, as Haskell's ``error`` checks it): every fragment
+    is anchored at ``shared_anchor``. ``AnchorGenesis`` and ``Anchor slot hash
+    block_no`` compare as Haskell's derived ``Eq`` does, block number included.
+    A violation raises :class:`RuntimeError` with Haskell's message, which
+    takes the node down as Haskell's ``error`` does.
+
+    Haskell: ``stripCommonPrefix`` (U:250-282). Haskell's argument is any
+    ``Functor`` and ``Foldable`` (``sharedCandidatePrefix`` passes ``Compose``
+    of a list of pairs); here it is a sequence of fragments and the caller
+    pairs the suffixes back up.
+    """
+    if not all(f.anchor == shared_anchor for f in frags):
+        raise RuntimeError("Not all fragments are anchored in the given anchor")
+
+    def compute_common_prefix(
+        frag1: AnchoredFragment[H], frag2: AnchoredFragment[H]
+    ) -> AnchoredFragment[H]:
+        result = frag1.intersect(frag2)
+        if result is None:
+            raise RuntimeError("unreachable")
+        return result[0]
+
+    if not frags:
+        common_prefix: AnchoredFragment[H] = AnchoredFragment.empty(shared_anchor)
+    else:
+        common_prefix = frags[0]
+        for frag in frags[1:]:
+            common_prefix = compute_common_prefix(common_prefix, frag)
+
+    head_point = common_prefix.head_point()
+
+    def split_after_common_prefix(frag: AnchoredFragment[H]) -> AnchoredFragment[H]:
+        split = frag.split_after_point(head_point)
+        if split is None:
+            raise RuntimeError("unreachable")
+        return split[1]
+
+    return common_prefix, [split_after_common_prefix(f) for f in frags]

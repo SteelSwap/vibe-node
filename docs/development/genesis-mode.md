@@ -294,9 +294,15 @@ Two consequences for vibe:
     taken from the immutable ledger's era summary. Equal density loses (`>=`).
   - It kills by `throwTo DensityTooLow` (CSC:422-456, RP:117/139), and re-triggers ChainSel only when
     the LoE head hash changes.
-  - **One peer, or peers on the same chain, are never killed.** A kill needs a second peer whose
-    clipped fragment has a different oldest point (`lastPoint frag0 /= lastPoint frag1`,
-    GOV:470). With one peer, the LoE is that peer's candidate.
+  - **One peer is never killed.** A kill needs a second peer whose clipped fragment has a
+    different oldest point (`lastPoint frag0 /= lastPoint frag1`, GOV:470). With one peer, the
+    LoE is that peer's candidate.
+  - **A peer on the same chain is not always safe.** Its suffix after the LoE is empty when it lags
+    behind the others. The oldest point of an empty fragment is its anchor, the LoE tip, so it
+    differs from the other peer's first header and GOV:470 does not protect it. While it is
+    not idling and has no header past the window, GOV:467 protects it. Once it idles, it loses
+    to a peer that offers more than k headers (GOV:476-486). (Corrected by M7.3.20a; its tests
+    trace both cases.)
   - Both GDD traces, including `TraceGDDDisconnected`, are `Debug` severity in 11.2.4 (consensus
     `tracing/Ouroboros/Consensus/Tracing/Consensus.hs:1046`).
 - **LoP** (CSC:474-497, :1976-1994, LB):
@@ -426,8 +432,8 @@ no status file. The parent's status file is written when its last part lands.
 | 19d genesis-node-kernel | NG:200-278; NODE:512-513, :541, :575-579; NK:347-365; NTN `mkApps` plumbing of the LoP and CSJ configs (NODE:690-703) | `node/chain_db_open.py` (`set_loe_in_chain_db_args`), `node/run.py`, `node/kernel_api.py` (`var_loe_fragment`, fork `"NodeKernel.GDD"`), `node/n2n_apps.py` (pass the LoP/CSJ configs and the historicity check into `bracket_chain_sync_client`) | M7.6.10, M7.3.20b, M7.7.14b, M7.7.15b, M7.7.16b, 19c | M | T7 node-level replays; T11 |
 | 19e genesis-mode-acceptance | node behaviour | `node/__main__.py:check_supported` (first narrowed, then lifted: Q2); `infra/preview-sync/docker-compose.preview-sync.yml` stops rewriting; the D1 gap entry in `docs/specs/gaps/consensus.md:1391-1407` rewritten; devnet GenesisMode profile | 19a-d, M7.7.17b (narrow lift), M7.7.18 (full lift) | L (mostly evidence) | T10/T11 devnet differential; a preview GenesisMode sync next to the Haskell relay |
 | **M7.6.10 chainsel-loe** (S6) | API:1122-1152, :616-633; ARGS:91-93, :136; IMPL:219-230, :282, :296; CS:115-266, :333-418, :707-850; CDBT:610-705, :744, :756, :772, :944; BG:682-720; PATHS:73-98 | `storage/chain_db/{args,types,chain_sel,chain_sel_types,background,impl,api}.py`: `LoE` type replacing the `"LoEDisabled"` string; `sanitize_loe_frag` and `trim_to_loe` before the preference filter; k-cap in `initial_chain_selection`; `ChainSelReprocessLoEBlocks` + `ChainSelectionPromise`, a point-less queue write, the reprocess arm of `chain_sel_sync`, `chain_sel_async` | none (Praos-neutral: `LoEDisabled` keeps today's behaviour) | M | T3 chainsel_diff LoE extension; vectors from the ChainDB model's `trimToLoE` (`storage-test/.../ChainDB/Model.hs:599-640`) |
-| **M7.3.20 genesis-density-disconnector** (S3a) | UAF:253-282; GOV:94-547; CSC:422-456 | new `consensus/genesis/governor.py`; `network/anchored_fragment.py` (`strip_common_prefix`); the train's `network/chainsync_client.py` `gdd_kill` | 20a pure: none. 20b watcher: train, M7.7.13, M7.6.10, 19c | M | T1(a) pure vectors; T2/T7 `GDD.TriggersChainSelection`, LoE x2, LoE.CaughtUp #1503 |
-| 20a | `stripCommonPrefix`, `sharedCandidatePrefix`, `densityDisconnect`, `DensityBounds` (GOV:294-501) | `consensus/genesis/governor.py`, `anchored_fragment.py` | none | S | T1(a) |
+| **M7.3.20 genesis-density-disconnector** (S3a) | UAF:253-282; GOV:94-547; CSC:422-456 | new `consensus/genesis/governor.py`; `consensus/util/anchored_fragment.py` (`strip_common_prefix`, beside the other ports of consensus `Util/AnchoredFragment.hs`); the train's `network/chainsync_client.py` `gdd_kill` | 20a pure: none. 20b watcher: train, M7.7.13, M7.6.10, 19c | M | T1(a) pure vectors; T2/T7 `GDD.TriggersChainSelection`, LoE x2, LoE.CaughtUp #1503 |
+| 20a | `stripCommonPrefix`, `sharedCandidatePrefix`, `densityDisconnect`, `DensityBounds` (GOV:294-501) | `consensus/genesis/governor.py`, `consensus/util/anchored_fragment.py` | none | S | T1(a) |
 | 20b | `evaluateGDD`, `gddWatcher`, `TraceGDDEvent` (GOV:94-285, :526-547); a thread-safe `cschGDDKill` | `governor.py`; `chainsync_client.py:936-939` (`task.cancel()` replaced by the registry's `_throw_to`) | as above | M | T2/T7 |
 | **M7.7.14 chainsync-lop-historicity** (S7) | LB (whole module); CSC:342-497, :1269-1282, :1401-1411, :1455-1464, :1584-1591, :1726, :1891-1895, :1976-1994; HC:48-180 | new `consensus/util/leaky_bucket.py` (14a); `network/chainsync_client.py` (real `LoPBucket` handlers, `update_lop_bucket_config`, the pause around `check_time` that the train lacks, `mk_check` for historicity) (14b) | 14a: none. 14b: train, **M7.7.13**, 19c, M7.2.14 | M | T1(b) LeakyBucket under IOSim; T2/T7 LoP x8; **a measurement gate** on per-header validation cost against the 2 ms budget (Q4) |
 | **M7.7.15 chainsync-jumping** (S7) | ST:176-313; J:239-1103; CSC:412-462, :1153-1156, :1258-1384, :1502-1522, :1617-1640; CI:302-303 | `network/chainsync_client_state.py` (Dynamo/Objector/Jumper/JumpInfo); new `network/chainsync_jumping.py` (15a); `chainsync_client.py` jump path, `Restart`, `InvalidJumpResponse`, `update_jump_info` in the same transaction as `set_candidate`; `client_interface.py`'s `demote_chain_sync_jumping_dynamo` (15b) | 15a: none. 15b: train, **M7.7.13**, 14b, 19c | L | T2/T7 CSJ x4 (honest-header download bound), CSJ invariants watcher, narrow CSJ test; T11 |
