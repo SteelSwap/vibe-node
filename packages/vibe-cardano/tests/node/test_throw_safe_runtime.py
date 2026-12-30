@@ -1,4 +1,4 @@
-"""Throw-safe locks in the node's runtime (M7.7.12f lane S2/S8: survey rows 5 and 21).
+"""Throw-safe locks in the node's runtime (M7.7.12f lane S2/S8: survey rows 5, 21, 22 and 23).
 
 Haskell: GHC base ``mask``, ``bracket``, ``withMVar`` and ``throwTo`` (not
 vendored): a ``throwTo`` to a masked thread waits until it unmasks or blocks
@@ -11,26 +11,44 @@ acquire lands right after the acquire returns, before the ``with`` body, and
 ``__exit__`` never runs. Pattern P1 of the survey forces exactly that: hold
 the site's real lock, let the target block in the real code path's acquire,
 throw, release, then check that the lock can still be taken (and that the
-thread that needs it next is not wedged). Each test is deterministic and
-ends within about a second on the fixed code.
+thread that needs it next is not wedged). Row 22 is a lazy import instead of
+a lock: its test recomputes, from the sources, every module the worker paths
+import inside a function and checks that :func:`run._preimport_modules`
+loads them all. Each test is deterministic (no randomness; row 23's hand-over
+test pauses the waiter at the lock's entry with a trace hook) and ends within
+about a second on the fixed code, the row 22 test's fresh interpreter aside.
 """
 
 from __future__ import annotations
 
+import ast
+import asyncio
+import concurrent.futures
+import importlib.util
 import io
+import json
 import logging
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from vibe.cardano.consensus import blockchain_time as bt
+from vibe.cardano.consensus.blockchain_time import SystemStart
+from vibe.cardano.node import run as node_run
+from vibe.cardano.node.config import NodeConfig
 from vibe.cardano.node.logging_config import configure_logging
 from vibe.cardano.serialization import legacy_cbor
 from vibe.core import resource_registry as rr
-from vibe.core.resource_registry import AsyncCancelled, masked
+from vibe.core import stm, timer
+from vibe.core.resource_registry import AsyncCancelled, masked, with_registry
 
 pytestmark = pytest.mark.unit
 
@@ -110,6 +128,28 @@ def _throw_soon(ident: int, exc: BaseException) -> threading.Thread:
     thrower = threading.Thread(target=rr._throw_to, args=(ident, exc), name="thrower", daemon=True)
     thrower.start()
     return thrower
+
+
+def _blocked_entering_a_with(ident: int) -> bool:
+    """Whether thread ``ident`` sits in the acquire of a ``with`` statement's entry.
+
+    That is ``threading.Condition.__enter__`` (the Python frame around a bare
+    lock's C acquire) or ``MaskedLock.__enter__`` (around its interruptible
+    acquire, one frame down). Blocked in the ``finally`` of
+    ``Condition.wait`` instead, a thread's frames are ``wait`` or
+    ``_acquire_restore``.
+    """
+    frame = sys._current_frames().get(ident)
+    for _ in range(2):
+        if frame is None:
+            return False
+        code = frame.f_code
+        if code.co_name == "__enter__" and code.co_filename.endswith(
+            ("threading.py", "resource_registry.py")
+        ):
+            return True
+        frame = frame.f_back
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -304,3 +344,355 @@ def test_a_throw_between_the_stack_size_set_and_its_try_still_restores_it(
     assert isinstance(target.error, AsyncCancelled)
     assert after == before, f"the process-wide stack size was left at {after} (was {before})"
     assert _takes_within(legacy_cbor._deep_stack_lock, 1.0)
+
+
+# ---------------------------------------------------------------------------
+# Row 22: lazy first imports on worker threads
+# ---------------------------------------------------------------------------
+
+#: The worker paths of row 22: the mempool, the local state query and the
+#: other N2C servers, the ledger rules and the Plutus evaluation.
+_WORKER_ROOTS = (
+    "vibe.cardano.mempool",
+    "vibe.cardano.ledger.api.mempool",
+    "vibe.cardano.ledger.api.state_query",
+    "vibe.cardano.ledger.api.query_codec",
+    "vibe.cardano.consensus.miniprotocol",
+    "vibe.cardano.node.inbound_server",
+    "vibe.cardano.consensus.shelley.mempool",
+    "vibe.cardano.ledger.core.plutus",
+    "vibe.cardano.ledger.eras.alonzo.plutus",
+    "vibe.cardano.ledger.eras.shelley.rules",
+    "vibe.cardano.ledger.eras.alonzo.rules",
+    "vibe.cardano.ledger.eras.babbage.rules",
+    "vibe.cardano.ledger.eras.conway.rules",
+)
+#: Not on a node path: the sqlite LedgerDB flavor (not selectable, D6), test
+#: helpers and Mithril.
+_LEFT_OUT = (
+    "vibe.cardano.testing",
+    "vibe.cardano.storage.ledger_db.v2.sqlite",
+    "vibe.cardano.sync",
+)
+
+
+def _package_root() -> Path:
+    spec = importlib.util.find_spec("vibe.cardano")
+    assert spec is not None and spec.origin is not None
+    return Path(spec.origin).parent
+
+
+def _source(root: Path, module: str) -> Path | None:
+    path = root.joinpath(*module.split(".")[2:])
+    if (path / "__init__.py").exists():
+        return path / "__init__.py"
+    if path.with_suffix(".py").exists():
+        return path.with_suffix(".py")
+    return None
+
+
+def _function_imports(root: Path, module: str) -> set[str]:
+    """The non-stdlib modules ``module`` imports inside a function (``from a import b``: ``a.b`` too)."""
+    source = _source(root, module)
+    if source is None:
+        return set()
+    package = module if source.name == "__init__.py" else module.rpartition(".")[0]
+    found: set[str] = set()
+    for fn in ast.walk(ast.parse(source.read_text())):
+        if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Import):
+                found.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    parts = package.split(".")
+                    base = ".".join(
+                        parts[: len(parts) - (node.level - 1)]
+                        + ([node.module] if node.module else [])
+                    )
+                else:
+                    base = node.module or ""
+                found.add(base)
+                for alias in node.names:
+                    sub = f"{base}.{alias.name}"
+                    if sub.startswith("vibe.cardano.") and _source(root, sub) is not None:
+                        found.add(sub)
+    return {m for m in found if m and m.split(".")[0] not in sys.stdlib_module_names}
+
+
+def _lazy_closure() -> set[str]:
+    """Every module reached from :data:`_WORKER_ROOTS` through function-local imports, transitively."""
+    root = _package_root()
+    todo: list[str] = []
+    for name in _WORKER_ROOTS:
+        todo.append(name)
+        source = _source(root, name)
+        if source is not None and source.name == "__init__.py":
+            for path in sorted(source.parent.rglob("*.py")):
+                parts = path.relative_to(root.parent.parent).with_suffix("").parts
+                todo.append(".".join(parts).removesuffix(".__init__"))
+    seen: set[str] = set()
+    while todo:
+        module = todo.pop()
+        if module in seen or module.startswith(_LEFT_OUT):
+            continue
+        seen.add(module)
+        if module.startswith("vibe.cardano."):
+            todo.extend(_function_imports(root, module))
+    return seen
+
+
+def test_preimport_loads_every_module_the_worker_paths_import_lazily() -> None:
+    """After ``_preimport_modules`` no worker-path module is left for a first import on a worker.
+
+    A first import takes the import system's per-module lock and runs the
+    module's top level under it; a cancel that lands there can leave the lock
+    held, and the next importer deadlocks. Haskell has no counterpart: GHC
+    links and initialises every module before ``main`` runs. Survey row 22:
+    the pre-import list did not cover the mempool, LSQ, ledger-rule or Plutus
+    modules. Run in a fresh interpreter, since this process has imported
+    whatever other tests needed.
+    """
+    closure = _lazy_closure()
+    # The closure is not vacuous: it reaches the LSQ server and the Plutus evaluator.
+    assert "vibe.cardano.consensus.miniprotocol.local_state_query.server" in closure
+    assert "vibe.cardano.ledger.core.plutus.evaluate" in closure
+    program = (
+        "import json, sys\n"
+        "from vibe.cardano.node import run\n"
+        "run._preimport_modules()\n"
+        "print(json.dumps(sorted(sys.modules)))\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", program], capture_output=True, text=True, timeout=60, check=True
+    )
+    loaded = set(json.loads(out.stdout.splitlines()[-1]))
+    missing = sorted(closure - loaded)
+    assert not missing, f"{len(missing)} modules are left to a lazy import on a worker: {missing}"
+
+
+# ---------------------------------------------------------------------------
+# Row 23: the main thread's waits (the BlockchainTime hand-over, NodeThreads.stop)
+# ---------------------------------------------------------------------------
+
+
+def _config() -> NodeConfig:
+    start = SystemStart(datetime(2022, 6, 1, tzinfo=UTC))
+    block = SimpleNamespace(get_system_start=lambda: start)
+    return NodeConfig(
+        network_magic=42,
+        system_start=datetime(2000, 1, 1, tzinfo=UTC),
+        cardano_protocol_params=None,
+        protocol_info=SimpleNamespace(pinfo_config=SimpleNamespace(block=block, ledger=object())),
+    )
+
+
+class _ChainDb:
+    def get_current_ledger(self) -> Any:
+        return SimpleNamespace(ledger_state=object())
+
+
+def _thread_named(name: str) -> threading.Thread | None:
+    return next((t for t in threading.enumerate() if t.name == name), None)
+
+
+def _ends_within(name: str, bound: float) -> bool:
+    deadline = time.monotonic() + bound
+    while time.monotonic() < deadline:
+        thread = _thread_named(name)
+        if thread is None or not thread.is_alive():
+            return True
+        time.sleep(0.005)
+    return False
+
+
+class _EntryGate:
+    """A trace hook that pauses its thread as it calls ``__enter__`` on a chosen lock.
+
+    Installed with ``sys.settrace`` in the waiting thread itself. Once
+    :meth:`arm` names the lock, the next ``__enter__`` call on it (the
+    ``Condition`` 's, or the ``MaskedLock`` 's or its ``masked()`` section's
+    Python ``__enter__``: each wraps the same bare ``_lock``) waits at
+    its ``call`` event, before any of its code runs, until :meth:`proceed`:
+    the test takes the lock meanwhile, so the waiter then blocks in that
+    entry's acquire, the window P1 needs.
+    """
+
+    def __init__(self) -> None:
+        self._lock: Any = None
+        self.at_entry = threading.Event()
+        self._go = threading.Event()
+
+    def trace(self, frame: Any, event: str, _arg: Any) -> None:
+        if (
+            event == "call"
+            and self._lock is not None
+            and not self.at_entry.is_set()
+            and frame.f_code.co_name == "__enter__"
+            and getattr(frame.f_locals.get("self"), "_lock", None) is self._lock._lock
+        ):
+            self.at_entry.set()
+            self._go.wait(2)
+
+    def arm(self, lock: Any) -> None:
+        self._lock = lock
+        assert self.at_entry.wait(2), "the waiter never entered its wait's lock"
+
+    def proceed(self) -> None:
+        self._go.set()
+
+
+def test_a_throw_to_the_main_thread_entering_the_hand_over_wait_leaves_the_slot_thread_free(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P1 on the lock the main thread takes as it enters its wait for the ``BlockchainTime``.
+
+    That lock was the hand-over ``Future`` 's ``Condition`` before M7.7.12f;
+    since, the wait is a ``timeout`` over an STM ``retry``, whose first lock
+    is the timer's (``register_delay``, a ``MaskedCondition``). The main
+    thread waits in slices of ``_MAIN_WAIT_SLICE_S`` (2 ms here), entering
+    the lock each time; a trace hook pauses it at one entry while the test
+    takes the lock (:class:`_EntryGate`). Then the slot loop's thread hands
+    over and must end at shutdown. Haskell: the main
+    thread runs ``hardForkBlockchainTime`` itself (Node.hs:547-563 at
+    88ae3dbc), and an ``Async`` 's result ``TMVar`` is read with STM. Survey
+    row 23: a throw that landed in the ``Future`` 's ``__enter__`` left its
+    lock owned by the main thread, and ``set_result`` blocked for good.
+    """
+    go = threading.Event()
+
+    async def fake(_args: Any) -> Any:
+        while not go.is_set():
+            await asyncio.sleep(0.005)
+        return object()
+
+    futures: list[concurrent.futures.Future[Any]] = []
+    waiter: list[int] = []
+    real_future = concurrent.futures.Future
+
+    class _Recorded(real_future):  # type: ignore[valid-type, misc]
+        def __init__(self) -> None:
+            super().__init__()
+            if waiter and threading.get_ident() == waiter[0]:
+                futures.append(self)
+
+    monkeypatch.setattr(bt, "hard_fork_blockchain_time", fake)
+    monkeypatch.setattr(node_run, "_MAIN_WAIT_SLICE_S", 0.002)
+    monkeypatch.setattr(concurrent.futures, "Future", _Recorded)
+    outcome: list[BaseException | None] = []
+    with with_registry() as reg:
+        threads = node_run.NodeThreads(reg)
+
+        gate = _EntryGate()
+
+        def main_stand_in() -> None:
+            waiter.append(threading.get_ident())
+            sys.settrace(gate.trace)
+            try:
+                node_run._start_blockchain_time(_config(), _ChainDb(), threads)
+                outcome.append(None)
+            except BaseException as exc:  # noqa: BLE001 - the thrown cancel is what we expect
+                outcome.append(exc)
+            finally:
+                sys.settrace(None)
+
+        reg.fork_thread("main stand-in", main_stand_in)
+        deadline = time.monotonic() + 2
+        while not (waiter and _thread_named("hardForkBlockchainTime")):
+            assert time.monotonic() < deadline
+            time.sleep(0.005)
+        time.sleep(0.02)  # the wait loop runs
+        lock = futures[0]._condition if futures else timer._lock
+        gate.arm(lock)  # the main stand-in is paused entering it
+        holder = _Holder(lock)
+        gate.proceed()
+        deadline = time.monotonic() + 1
+        while not _blocked_entering_a_with(waiter[0]):
+            assert time.monotonic() < deadline, "the waiter never blocked entering its wait's lock"
+            time.sleep(0.001)
+        thrower = _throw_soon(waiter[0], AsyncCancelled())
+        time.sleep(0.02)
+        holder.let_go()
+        thrower.join(2)
+        deadline = time.monotonic() + 1
+        while not outcome and time.monotonic() < deadline:
+            time.sleep(0.005)
+        go.set()
+        time.sleep(0.05)  # the slot loop's thread hands over
+        threads.shutdown.set()
+        ended = _ends_within("hardForkBlockchainTime", 1.0)
+        assert outcome and isinstance(outcome[0], AsyncCancelled), outcome
+        assert ended, "the slot loop's thread could not hand over: the wait's lock was left held"
+
+
+def test_a_throw_to_the_main_thread_entering_the_stop_wait_leaves_the_threads_free_to_end() -> (
+    None
+):
+    """P1 on the lock ``NodeThreads.stop`` takes as it starts to wait for the node's threads.
+
+    Before M7.7.12f that lock was the first thread's ``stopped`` ``Event`` 's;
+    since, the wait is an STM ``retry`` on the threads' ``TVar`` s, and the
+    lock it takes first is the STM commit lock (``wake_retrying``), masked.
+    The lock is held before ``stop`` starts, so the main thread blocks
+    entering it. Haskell: an ``Async`` 's result ``TMVar`` is filled under
+    ``mask`` and read with STM (``waitCatch``). Survey row 23: a throw that
+    landed after the ``Event`` 's acquire left it held, and the thread's own
+    ``set`` blocked for good, past the registry's cancel.
+    """
+    with with_registry() as reg:
+        threads = node_run.NodeThreads(reg)
+        go = threading.Event()
+        threads.fork_linked_thread("m7712f worker", lambda: go.wait(5))
+        first = threads._stopped[0]
+        lock = first._cond if isinstance(first, threading.Event) else stm._retry_cond
+        holder = _Holder(lock)
+        outcome: list[BaseException | None] = []
+        waiter: list[int] = []
+
+        def main_stand_in() -> None:
+            waiter.append(threading.get_ident())
+            try:
+                threads.stop(5.0)
+                outcome.append(None)
+            except BaseException as exc:  # noqa: BLE001 - the thrown cancel is what we expect
+                outcome.append(exc)
+
+        reg.fork_thread("main stand-in", main_stand_in)
+        deadline = time.monotonic() + 1
+        while not (waiter and _blocked_entering_a_with(waiter[0])):
+            assert time.monotonic() < deadline, "stop never blocked entering its wait's lock"
+            time.sleep(0.001)
+        thrower = _throw_soon(waiter[0], AsyncCancelled())
+        time.sleep(0.02)
+        holder.let_go()
+        thrower.join(2)
+        deadline = time.monotonic() + 1
+        while not outcome and time.monotonic() < deadline:
+            time.sleep(0.005)
+        go.set()
+        ended = _ends_within("m7712f worker", 1.0)
+        if not ended and isinstance(first, threading.Event) and first._cond._lock.locked():
+            first._cond._lock.release()  # a plain Lock: freed so that the registry can close
+        assert outcome and isinstance(outcome[0], AsyncCancelled), outcome
+        assert ended, "the thread could not record its end: the stop wait's lock was left held"
+
+
+def test_stop_returns_once_every_thread_has_ended_and_waits_no_longer_than_the_grace() -> None:
+    """``NodeThreads.stop`` 's STM wait: early when the threads end, bounded by the grace otherwise.
+
+    Haskell: ``timeout grace (atomically (mapM_ waitSTM threads))`` (io-classes
+    ``timeout``, ``MonadAsync.waitSTM``); the grace itself is vibe-only.
+    """
+    with with_registry() as reg:
+        threads = node_run.NodeThreads(reg)
+        threads.fork_linked_thread("m7712f quick", lambda: threads.shutdown.wait(5))
+        t0 = time.monotonic()
+        threads.stop(5.0)
+        assert time.monotonic() - t0 < 1.0
+        stuck = threading.Event()
+        threads.fork_linked_thread("m7712f stuck", lambda: stuck.wait(5))
+        t0 = time.monotonic()
+        threads.stop(0.2)
+        assert 0.15 < time.monotonic() - t0 < 1.0
+        stuck.set()
