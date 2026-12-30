@@ -2578,10 +2578,23 @@ Per victim and case `result.json` holds two things:
   invalid candidate tip (Client.hs:2145-2152), so a drop over block 5 itself
   is not Haskell's drop. The outcome records `disconnected` and
   `dropped_early`, and Haskell's check also needs the named needle in its log
-  (vibe names its exceptions its own way) and no early drop. The comparison
-  then needs vibe's `disconnected` and `dropped_early` to be Haskell's as
-  well as the verdict and tip: with diffusion pipelining no ChainDB check
-  drops a peer, so the tip alone cannot show `checkKnownInvalid`.
+  (vibe names its exceptions its own way) and no early drop.
+* **every drop is compared** (M7.3.8h). A dropped connection is something a
+  peer sees, so on every case the comparison needs vibe's three drop flags
+  to be Haskell's, besides the verdict and tip: `disconnected` (after the
+  trigger), `dropped_early` (over the invalid tip before it) and
+  `dropped_other` (`observed.other_drops`: a case with no invalid block,
+  such as an accept case, a deep fork or a repeated header, or a drop
+  before any invalid header went out). vibe dropping where Haskell kept the
+  connection fails, as on `known_invalid_header`'s block 5, which Haskell's
+  pipelining forgives. vibe keeping what Haskell dropped is
+  `expected-pending` on M7.7.13 at the header, fetch and ledger stages,
+  where Haskell's ChainSync client is what drops (its header validation,
+  `checkKnownInvalid` and `invalidBlockRejector`, Client.hs:1652-1692,
+  2103-2150), and fails once M7.7.13 has landed. At the decode stage the
+  codec drops, not the client, so it fails at once. With diffusion
+  pipelining no ChainDB check drops a peer, so the tip alone cannot show
+  any of this.
 
 A run settles (`settle_s`, 3 s, then stops) only once the victim is on the
 expected tip, with the case's constructor logged for a reject case, the last
@@ -2599,9 +2612,9 @@ The judge then compares, per case:
 | `pass` | the Haskell check passed, and vibe's outcome is Haskell's: the same adopted or rejected, on the same tip, and for a rejection the same class: the case's constructors each victim's log named (`observed.needles`, the disconnect needle aside, which is Haskell's trace form) are equal. vibe's ChainDB errors carry Haskell's constructor names |
 | `tip-only` | as `pass`, but vibe's log names none of the case's constructors (it dropped the peer at block-fetch, say, with no ChainDB line), so only the verdict and the tip agree. Recorded, not failed, and reported as such |
 | `expected-before-C2` | in a case of the `header` stage with no pending module, vibe adopted what Haskell rejected. vibe's live path validates headers only after the C2 train (PC-C), so this is recorded, not failed; `--after-c2` (`INJECTOR_AFTER_C2=1`) makes it a `fail` |
-| `expected-pending` | in a case that names a `pending` module (`cases.json`), vibe adopted what Haskell rejected, and the judge was not told that module has landed. Recorded, not failed, with or without `--after-c2`; `--landed MODULE` (`INJECTOR_LANDED`) judges the case by the rows above and below. `dup_header_repeat` names `M7.7.13` (M7.3.8g): Haskell's ChainSync client refuses the repeated header (`checkValid`, `UnexpectedBlockNo`), which no ChainDB check can do, so C2 does not bring it to vibe; M7.7.13's chain-sync header validation does. `known_invalid_header` names it too (M7.3.8h): vibe keeping a connection Haskell drops is also `expected-pending` there until `M7.7.13` has landed |
+| `expected-pending` | in a case that names a `pending` module (`cases.json`), vibe adopted what Haskell rejected, and the judge was not told that module has landed. Recorded, not failed, with or without `--after-c2`; `--landed MODULE` (`INJECTOR_LANDED`) judges the case by the rows above and below. `dup_header_repeat` names `M7.7.13` (M7.3.8g): Haskell's ChainSync client refuses the repeated header (`checkValid`, `UnexpectedBlockNo`), which no ChainDB check can do, so C2 does not bring it to vibe; M7.7.13's chain-sync header validation does. `known_invalid_header` names it too (M7.3.8h). On every case, vibe keeping a connection Haskell's ChainSync client drops (header, fetch or ledger stage) is also `expected-pending` until `M7.7.13` has landed |
 | `void` | a victim did not run, did not connect, or has no result; Haskell's run ended before the case's last phase was served; or vibe agreed with Haskell but its run ended before the last phase, or before the injector served it the crafted header Haskell was served (it kept the parent without being asked) |
-| `fail` | anything else: vibe rejected with another class than Haskell's, rejected what Haskell adopted, adopted what Haskell rejected at the fetch, decode or ledger stage, took another fork than Haskell in an accept case, kept a different tip, stalled or exited, or the Haskell check failed |
+| `fail` | anything else: vibe dropped a connection Haskell kept, or kept one Haskell dropped at the decode stage or with M7.7.13 landed; vibe rejected with another class than Haskell's, rejected what Haskell adopted, adopted what Haskell rejected at the fetch, decode or ledger stage, took another fork than Haskell in an accept case, kept a different tip, stalled or exited, or the Haskell check failed |
 
 The reason text is informational: the comparison is the verdict and the
 tip, not the wording of the error, because the two nodes log differently.
