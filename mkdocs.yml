@@ -119,6 +119,7 @@ nav:
     - Development Log:
       - Journal: development/devlog/index.md
       - "2026-12-30 — M7.7.12f: throw-safe locks, the core pieces": development/devlog/2026-12-30-m7-7-12f-throw-safe-locks-core.md
+      - "2026-12-30 — M7.7.12f: throw-safe locks, the runtime (S2 and S8)": development/devlog/2026-12-30-m7-7-12f-throw-safe-locks-runtime.md
       - "2026-12-29 — M7.7.12e: keep-alive's MsgDone and the test's peer": development/devlog/2026-12-29-m7-7-12e-close-at-once-keepalive-done.md
       - "2026-12-29 — M7.2.2b: Haskell's open and stream, judged apart": development/devlog/2026-12-29-m7-2-2b-db-analyser-older-chunk-cases.md
       - "2026-12-25 — M7.2.7b: the ImmutableDB cutover lands": development/devlog/2026-12-25-imm-cutover-on-main.md

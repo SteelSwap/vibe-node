@@ -650,14 +650,45 @@ What is still not GHC's:
 
 1. **asyncio's own internals (D5).** A throw that lands inside an event loop's bookkeeping is handled by `asyncio_run` (the entry above), not by these pieces; asyncio's internal locks and futures are out of scope.
 2. **Signal handlers other than the node's.** A handler installed by a library or a test that raises still raises in the main thread at any bytecode.
-3. **The other sites of the survey** belong to the lanes: the codec registration locks, `ControlMessageVar` and `_record` (S7), the storage locks and the ledger store's pool (S6), the logging handler locks (S2, decision D4 (a): a masked re-entrant `createLock`), the lazy imports and the run-shell `handoff` (S2), and `legacy_cbor`'s stack-size lock (S8).
+3. **The other sites of the survey** belong to the lanes: the codec registration locks, `ControlMessageVar` and `_record` (S7), and the storage locks and the ledger store's pool (S6). The S2 and S8 sites (the logging handler locks, the lazy imports, the run shell's waits and `legacy_cbor`'s stack-size lock) are closed: see the next entry.
 4. **The leaky bucket (D6).** The Genesis leaky bucket (VNODE-783) must throw to its peer through a core-A `ThreadId`, not an ident, once it is wired. The sqlite ledger store flavor gets this audit before it is selectable.
 
 **Implications:** a punishment, a fetch-client or keep-alive cancel, a registry cancel, a linked failure or a `SIGTERM` can no longer leave the registry's locks, the timer lock, a thread's `_done` or `Thread.start`'s process-wide lock held, nor hit a thread other than its target, nor leave a `with_registry` open. Each fix has a test that fails on the code before it (`packages/vibe-cardano/tests/node/test_throw_safe_handles.py`, `test_signal_relay.py`, `packages/vibe-core/tests/test_throw_safe_core.py`, `test_masked_condition.py`).
 
 **Discovered during:** the throw-safe locks survey (2026-12-30), after the M7.7.12c cutover.
 
-**Status:** core pieces built in M7.7.12f; the lane pieces (S2, S6, S7, S8) are open.
+**Status:** core pieces built in M7.7.12f; the S2 and S8 lane pieces are built (next entry); S6 and S7 are open.
+
+## Kernel — throw-safe runtime: logging, the deep-stack encode, lazy imports and the run shell's waits (M7.7.12f S2 and S8)
+
+**Spec reference:** none (runtime supervision is not in the formal specs). Haskell: GHC base `mask`, `withMVar`, `withMVarMasked`, `throwTo` and the `Handle` lock's `withHandle_` (`GHC.IO.Handle.Internals`, not vendored); io-classes `MonadAsync` (an `Async`'s result `TMVar`, `waitCatch`) and `MonadTimer.timeout`; `runWith`, which runs `hardForkBlockchainTime` in the main thread (`Ouroboros/Consensus/Node.hs:547-563`, ouroboros-consensus 88ae3dbc).
+
+**Era:** all
+
+**Spec says:** nothing.
+
+**Haskell does:** writes trace output through `Handle` operations whose lock is an `MVar` taken and put under `mask`; grows thread stacks on the heap, so it has no process-wide stack setting; links and initialises every module before `main` runs; and runs `hardForkBlockchainTime` in the main thread, so the node's start has no hand-over between threads. A thread's end is its `Async`'s result `TMVar`, filled under `mask` and read with STM.
+
+**Delta:** four sites of the locks survey (2026-12-30), on the node's runtime paths, left a lock held when an asynchronous throw (a cancel, a linked failure, the relayed `SIGTERM`) landed right after a bare acquire. They are closed:
+
+- **Logging (survey row 5, decision D4 (a)).** `logging.Handler` serialises output with a bare `RLock`. A cancelled thread that logged (`addBlockRunner` logs `AddedToCurrentChain` and is cancelled at every shutdown) could leave it owned by a dead thread, and every later log line through the handler, `logging.shutdown()` at exit included, blocked. `configure_logging`'s stderr and error-file handlers (`MaskedStreamHandler`, `MaskedFileHandler`) now get a `MaskedHandlerLock` from `createLock`: a re-entrant `MaskedLock` with the `acquire`/`release` and `_at_fork_reinit` that `logging` calls. The acquire and release are masked; `emit` runs in the caller's masking state, so a cancel still interrupts a write to a stalled pipe.
+- **The deep-stack encode (row 21).** `legacy_cbor._dumps_on_deep_stack` took a bare `Lock` and set the process-wide `threading.stack_size` to 256 MB before its `try`. A worker's cancel that landed after the acquire left the lock held, so every later deep encode blocked; one that landed after the set left every thread started from then on with a 256 MB stack. The lock is a `MaskedLock`, and the acquire, the set and the restore run in `masked()` (`withMVarMasked`).
+- **Lazy imports (row 22).** A first import on a worker thread takes the import system's per-module lock and runs the module's top level under it; a cancel there can leave the lock held, and the next importer deadlocks. `_preimport_modules` now also imports `_WORKER_LAZY_MODULES`: every `vibe.cardano` module that a function-local `import` reaches, transitively, from the mempool, the LSQ, local tx-submission and local tx-monitor servers, the ledger rules and the Plutus evaluation (128 modules at this ref). A test recomputes that closure from the sources and fails if one is not loaded after `_preimport_modules`.
+- **The run shell's waits (row 23).** The `BlockchainTime` hand-over was a `concurrent.futures.Future`, and `NodeThreads.stop` waited on one `threading.Event` per thread. A throw to the main thread that landed in `Future.result`'s or `Event.wait`'s `with` entry left the `Condition`'s lock held by the main thread, and the other thread's `set_result` or `set` then blocked for good, past the registry's cancel. Both are STM now (D3 (b), an `Async`'s result `TMVar`): the hand-over is a `TMVar` filled by the slot loop's thread and read by the main thread in `timeout` slices of `_MAIN_WAIT_SLICE_S`, and each node thread's end is a `TVar` its registry thread writes in its done callback (which runs masked, after the outcome is recorded), which `stop` waits for in one `timeout(grace, ...)`.
+
+What is still not GHC's:
+
+1. **The hand-over itself.** vibe runs `hard_fork_blockchain_time` on a thread of its own with an event loop and hands the `BlockchainTime` to the main thread; Haskell calls it in the main thread. The wait is now throw-safe, but it is still a vibe-only step.
+2. **Handlers that are not ours.** A handler added by a library or a test keeps `logging`'s bare `RLock`, and `logging`'s module lock stays bare (taken mostly at import time).
+3. **Lazy imports outside the listed paths.** The closure test does not follow function-local imports on other paths (the chain-sync and block-fetch apps, whose modules the older list imports); it leaves out the sqlite LedgerDB flavor (not selectable, D6), the test helpers and Mithril; and it does not follow a third-party package's own lazy imports.
+4. **`shutdown`.** `NodeThreads.shutdown` is still a `threading.Event`; only the main thread sets it and the node's threads only read `is_set()`, which takes no lock.
+5. **Memory.** The pre-import loads the 128 modules at start rather than on first use; a running node imports them anyway (the ledger rules on the first block, Plutus on the first script, the LSQ server on the first N2C client).
+
+**Implications:** a log line, a deep encode, a first import or the main thread's waits at start-up and at shutdown can no longer be left holding a lock that another thread then waits for without end, so a cancel or a `SIGTERM` cannot turn a clean shutdown into an exit hang through them. Each fix has a test that fails on the code before it (`packages/vibe-cardano/tests/node/test_throw_safe_runtime.py`).
+
+**Discovered during:** the throw-safe locks survey (2026-12-30), after the M7.7.12c cutover.
+
+**Status:** built in M7.7.12f (lane S2/S8, rows 5, 21, 22 and 23).
 
 ## Forging — KES secret keys live in ordinary Python memory, with no kes-agent
 
