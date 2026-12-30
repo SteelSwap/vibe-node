@@ -99,7 +99,7 @@ from vibe.cardano.network.blockfetch_decision import (
 )
 from vibe.cardano.network.peer_gsv import PICO, PeerGSV
 from vibe.core.stm import BLOCKING, Transaction, TVar, atomically, check
-from vibe.core.timer import register_delay
+from vibe.core.timer import get_monotonic_time_ns, register_delay
 
 __all__ = [
     "INITIAL_FETCH_STATE_FINGERPRINT",
@@ -362,8 +362,12 @@ def read_state_variables(
 
 
 def _monotonic_pico() -> int:
-    """``getMonotonicTime`` in picoseconds."""
-    return time.monotonic_ns() * 1000
+    """``getMonotonicTime`` in picoseconds, on ``vibe.core.timer``'s real clock (M7.2.14).
+
+    A test passes its own ``clock`` instead (a ``SimClock``'s ``monotonic_ns``
+    times 1000 gives simulated time).
+    """
+    return get_monotonic_time_ns() * 1000
 
 
 #: ``(PeersOrder, PeersOrder -> m (), peer -> m ())``: the Genesis decision's handlers.

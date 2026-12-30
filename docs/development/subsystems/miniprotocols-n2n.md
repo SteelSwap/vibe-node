@@ -1215,10 +1215,11 @@ How it carries Haskell's types:
   leaker's wait ("the timer fired, or else the version changed") is one
   transaction body. Neither branch writes, so the transaction is the same.
 - **The clock is a seam.** Every time reading and every timer goes through a
-  `BucketClock` (`get_monotonic_time`, `register_delay`). The default is the
-  system's monotonic clock, the one `vibe.core.timer` uses. M7.2.14
-  (VNODE-803) brings the node's injectable clock and replaces the default at
-  integration.
+  `BucketClock` (`get_monotonic_time` in picoseconds, `register_delay` in
+  microseconds). `TimerClock` adapts M7.2.14's `vibe.core.timer.Clock` to it,
+  converting the units exactly. The default, `SYSTEM_CLOCK`, is
+  `TimerClock(REAL_CLOCK)`, the real monotonic clock and timer thread; a
+  `TimerClock` over a `SimClock` gives the bucket simulated time.
 - **One edge differs.** If the leaker is cancelled while `on_empty` runs,
   the cancel is not forwarded to the action. Haskell's `on_empty` is
   `throwIO` or `pure ()` in every caller, so a cancel cannot land inside it

@@ -34,16 +34,16 @@ Haskell types and how they are carried here:
   (as ``vibe.cardano.network.keepalive_registry`` and the ChainDB API use it).
 
 The clock. Every reading of the time (``getMonotonicTime``) and every timer
-(``registerDelay``) goes through a :class:`BucketClock`. The default,
-:data:`SYSTEM_CLOCK`, is the real monotonic clock, the same one
-``vibe.core.timer`` uses. M7.2.14 (VNODE-803) brings the node's one
-injectable clock with a "run until quiescent, then advance" driver, the role
-IOSim plays in Haskell's tests (``LB`` tests run under ``runSimOrThrow``). Until
-it lands, :class:`BucketClock` is the seam. Its two methods are the bucket's
-own needs in Haskell's units (``get_monotonic_time`` in picoseconds,
-``register_delay`` in microseconds), not M7.2.14's clock interface, which
-reads nanoseconds and takes seconds; at integration the default becomes an
-adapter over M7.2.14's clock, converting the units.
+(``registerDelay``) goes through a :class:`BucketClock`. Its two methods are
+the bucket's own needs in Haskell's units (``get_monotonic_time`` in
+picoseconds, ``register_delay`` in microseconds). The node's one injectable
+clock is M7.2.14's :class:`vibe.core.timer.Clock` (nanoseconds read, seconds
+given), the ``IOLike m`` of Haskell's consensus code; :class:`TimerClock`
+adapts any such clock to a :class:`BucketClock`, converting the units exactly.
+The default, :data:`SYSTEM_CLOCK`, is ``TimerClock(REAL_CLOCK)``: the real
+monotonic clock and timer thread of ``vibe.core.timer``. A
+``TimerClock(SimClock())`` gives the bucket simulated time, the role IOSim
+plays in Haskell's tests (``LB`` tests run under ``runSimOrThrow``).
 
 No ``orElse``. ``vibe.core.stm`` has none. The leaker's one ``orElse``
 (LB:385-387) is one transaction body here: neither branch writes, so trying
@@ -58,7 +58,6 @@ from __future__ import annotations
 
 import enum
 import threading
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from fractions import Fraction
@@ -79,12 +78,14 @@ from vibe.core.stm import (
 from vibe.core.stm import (
     take_tmvar as _take_tmvar,
 )
+from vibe.core.timer import REAL_CLOCK, Clock, get_monotonic_time_ns, register_delay
 
 __all__ = [
     "MICROSECONDS_PER_SECOND",
     "PICOSECONDS_PER_SECOND",
     "SYSTEM_CLOCK",
     "BucketClock",
+    "TimerClock",
     "Config",
     "FillResult",
     "Handlers",
@@ -166,27 +167,35 @@ class BucketClock(Protocol):
         ...
 
 
-class _SystemClock:
-    """The real clock: ``getMonotonicTime`` in IO and ``registerDelay`` over ``vibe.core.timer``.
+class TimerClock:
+    """A :class:`BucketClock` over a ``vibe.core.timer`` :class:`~vibe.core.timer.Clock` (M7.2.14).
 
-    GHC's ``getMonotonicTime`` in IO reads ``getMonotonicNSec`` (nanoseconds);
-    ``time.monotonic_ns`` is the same reading, and the clock
-    ``vibe.core.timer`` arms its delays on.
+    ``getMonotonicTime`` in ``IO`` reads GHC's ``getMonotonicNSec``
+    (nanoseconds), which the clock's ``monotonic_ns`` is; a ``Time`` in
+    picoseconds is that times 1000. ``registerDelay`` takes an ``Int`` of
+    microseconds; the clock's ``register_delay`` takes seconds, given here as
+    the exact ``Fraction``. With :data:`~vibe.core.timer.REAL_CLOCK` both go
+    to the same ``time.monotonic_ns`` and timer thread the bucket used before
+    the clock existed.
     """
 
-    __slots__ = ()
+    __slots__ = ("clock",)
+
+    def __init__(self, clock: Clock = REAL_CLOCK) -> None:
+        self.clock = clock
 
     def get_monotonic_time(self) -> int:
-        return time.monotonic_ns() * 1_000
+        return get_monotonic_time_ns(self.clock) * 1_000
 
     def register_delay(self, microseconds: int) -> TVar:
-        from vibe.core.timer import register_delay
+        return register_delay(Fraction(microseconds, MICROSECONDS_PER_SECOND), self.clock)
 
-        return register_delay(microseconds / MICROSECONDS_PER_SECOND)
+    def __repr__(self) -> str:
+        return f"TimerClock({self.clock!r})"
 
 
-#: The default :class:`BucketClock`: the system's monotonic clock.
-SYSTEM_CLOCK: BucketClock = _SystemClock()
+#: The default :class:`BucketClock`: the system's monotonic clock and timer thread.
+SYSTEM_CLOCK: BucketClock = TimerClock(REAL_CLOCK)
 
 
 def atomically_with_monotonic_time[B](

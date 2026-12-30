@@ -137,3 +137,21 @@ peer (`Dynamo`, `Objector`, `Disengaged`, `Jumper/Happy`,
 where the roles change. `constructor` is one of `EmptyBucket`,
 `DensityTooLow`, `CandidateTooSparse`, `ExceededTimeLimit`, `AsyncCancelled`
 (the exceptions the test accepts) or `unexpected`.
+
+## The lane replays (to align when the vectors are frozen)
+
+Each Genesis library lane of wave 1 wrote its replay before this image's
+file layout settled, so the replays read their own paths and forms. They all
+skip as pending evidence today. The freezing PR points each one at its family
+here and adapts its field reads to the forms above; until then a replay's
+path is not a promise that the file will appear there.
+
+| Lane | Replay | Reads today | Family here |
+| --- | --- | --- | --- |
+| M7.3.19a config | `tests/conformance/genesis/test_genesis_config_vectors.py` | `genesis_config.jsonl` | `config` |
+| M7.3.19b GSM | `tests/conformance/genesis/test_gsm_vectors.py` | `gsm/real_gsm_entry_points.jsonl` | `gsm-run`, `gsm-gen` |
+| M7.3.20a GDD | `tests/conformance/consensus/test_gdd_vectors.py` | `gdd_pure.json` | `gdd-run`, `gdd-static` |
+| M7.7.14a leaky bucket | `tests/conformance/consensus/test_leaky_bucket_vectors.py` | `leaky_bucket.json` | `leaky-bucket-run`, `leaky-bucket-gen` |
+| M7.7.16a Genesis fetch decision | `tests/conformance/network/test_fetch_decision_genesis_vectors.py` | `fetch-decision-genesis/` | `fetch-genesis` |
+| M7.7.17a trusted-state rule | `tests/conformance/genesis/test_outbound_connections_state_vectors.py` | `outbound_connections_state.jsonl` | `outbound-state` |
+| M7.7.15a CSJ governor | `tests/conformance/network/test_csj_governor_vectors.py` | `csj-governor/` | none yet: the `Jumping` operation sequences (T1(e) on the Genesis mode page) are not an exporter subcommand. `peer-sim` carries CSJ roles and events for the whole-client checks of M7.7.15b |

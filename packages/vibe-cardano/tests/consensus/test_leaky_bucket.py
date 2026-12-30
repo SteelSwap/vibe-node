@@ -29,13 +29,16 @@ from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from vibe.cardano.consensus.util.leaky_bucket import (
+    SYSTEM_CLOCK,
     Config,
     FillResult,
     State,
+    TimerClock,
     _maybe_start_thread,
     _set_paused,
     _try_take_tmvar,
     _update_config,
+    atomically_with_monotonic_time,
     diff_time_to_microseconds_as_int,
     diff_time_to_seconds_rational,
     dummy_config,
@@ -540,3 +543,38 @@ def test_time_conversions() -> None:
     assert seconds_rational_to_diff_time(Fraction(2, 3)) == 666_666_666_666
     assert diff_time_to_microseconds_as_int(999_999) == 0
     assert diff_time_to_microseconds_as_int(1_999_999) == 1
+
+
+# ---------------------------------------------------------------------------
+# The clock seam: TimerClock over M7.2.14's vibe.core.timer.Clock
+# ---------------------------------------------------------------------------
+
+
+def test_system_clock_is_the_timer_modules_real_clock() -> None:
+    """The default stays the real clock: ``TimerClock(REAL_CLOCK)`` (``IOLike IO``, IOLike.hs:121)."""
+    from vibe.core.timer import REAL_CLOCK
+
+    assert isinstance(SYSTEM_CLOCK, TimerClock)
+    assert SYSTEM_CLOCK.clock is REAL_CLOCK
+
+
+def test_timer_clock_converts_units_exactly_under_a_sim_clock() -> None:
+    """``getMonotonicTime`` in picoseconds and ``registerDelay`` in microseconds (LB:380-387, :431-438).
+
+    Over a SimClock (io-sim's role) the reading is the simulated nanoseconds
+    times 1000, and a delay of ``us`` microseconds fires exactly ``us``
+    microseconds later, not one nanosecond earlier.
+    """
+    from vibe.core.sim_clock import SimClock
+
+    with SimClock() as sim:
+        clock = TimerClock(sim)
+        sim.advance(Fraction(3, 1_000_000_000))
+        assert clock.get_monotonic_time() == 3_000
+        assert atomically_with_monotonic_time(lambda _tx, t: t, clock) == 3_000
+        var = clock.register_delay(1_500_001)
+        sim.advance(Fraction(1_500_001, 1_000_000) - Fraction(1, 1_000_000_000))
+        assert atomically(lambda tx: tx.read(var)) is False
+        sim.advance(Fraction(1, 1_000_000_000))
+        assert atomically(lambda tx: tx.read(var)) is True
+        assert clock.get_monotonic_time() == 3_000 + 1_500_001 * 1_000_000
