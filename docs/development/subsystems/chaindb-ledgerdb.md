@@ -603,7 +603,8 @@ of the Haskell ChainDB model's `trimToLoE` (`storage-test/.../ChainDB/Model.hs:5
 a specification, not as Haskell output. Mutations (`take_oldest(k+1)`, no trim, no initial cap,
 reversed successor order) each fail tests.
 
-**The Haskell differential is pending M7.0.16 (VNODE-801).** `chainsel_diff` has the LoE
+**The Haskell differential is pending T3.** The pinned M7.0.16 genesis-traces image (VNODE-801)
+has no ChainDB session, and none of its frozen families carries LoE operation sequences. `chainsel_diff` has the LoE
 operations (`set_loe`, `add`, `restart`, `trigger_reprocess`), `build_loe_scenarios` (the 380
 frozen scenarios × four LoE values: `Empty AnchorGenesis`, which `sanitizeLoEFrag` turns into
 the immutable tip, the first half of the common prefix, the first leaf's prefix one block past
@@ -611,7 +612,8 @@ the fork point, and the common prefix), a
 codec, `run_vibe_loe` and `blockdiff.ChainSelLoESink` (the node's `openChainDB` with `cdbsLoE`
 set through `customiseArgs`). `tests/conformance/differential/chainsel/test_chainsel_loe_differential.py`
 compares tip, invalid set and `ChainSelectionLoEDebug` events after every operation once the
-oracle image freezes `tests/conformance/vectors/chaindb/loe-scenarios.jsonl`; until then those
+ledger-oracle ChainDB session gets an LoE TVar (T3, Genesis mode page) and freezes
+`tests/conformance/vectors/chaindb/loe-scenarios.jsonl`; until then those
 tests are `pending_evidence`. Its vibe-only tests (builder, codec, the sink on two linear forks)
 run now.
 

@@ -45,7 +45,7 @@ import Control.Concurrent.Class.MonadSTM (atomically, modifyTVar, newTVarIO, rea
 import Control.Monad.Class.MonadTime.SI (Time (..))
 import Control.Monad.Class.MonadTimer.SI (threadDelay)
 import Control.Monad.IOSim (runSimOrThrow)
-import Control.Tracer (Tracer (..))
+import Control.Tracer (mkTracer)
 import qualified Data.Aeson as A
 import Data.Aeson ((.:), (.=))
 import qualified Data.Aeson.Types as A
@@ -415,7 +415,9 @@ runCase c = pure $ runSimOrThrow $ do
   events <- newTVarIO []
   -- The round runs at simulated time @now@.
   threadDelay (cNow c)
-  let tracer = Tracer $ \ev -> atomically (modifyTVar events (show ev :))
+  -- contra-tracer 0.2.1.1 (the freeze pin): 'Tracer' wraps a 'TracerA' arrow;
+  -- 'mkTracer' (Control/Tracer.hs:194) builds the emitting one from a callback.
+  let tracer = mkTracer $ \ev -> atomically (modifyTVar events (show ev :))
   ds <-
     fetchDecisionsGenesisM
       tracer
