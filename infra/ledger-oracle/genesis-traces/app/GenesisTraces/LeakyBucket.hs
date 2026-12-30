@@ -18,9 +18,12 @@
 -- What the exporter adds is the recording: each case is run once in full and
 -- once per prefix of its actions (the bucket's handlers expose no state, but
 -- 'evalAgainstBucket' returns the 'State' at the end of the action, so the
--- run of the first @n@ actions gives the state after action @n@), and the
--- @onEmpty@ action records the time it fires before it throws (or not), as
--- 'mkConfig' (Tests.hs:131-143) would.
+-- run of the first @n@ actions gives the state after action @n@). Those runs
+-- are @prop_random@'s own, with the test's 'mkConfig' (Tests.hs:131-143) and
+-- 'applyActions' (:383-390). The times @onEmpty@ fires come from one more
+-- run whose @onEmpty@ first reads the clock into a 'TVar': that extra
+-- transaction in the bucket's thread could reorder events that fall on the
+-- same simulated instant, so it never decides a recorded state.
 module GenesisTraces.LeakyBucket (runLeakyBucketGen, runLeakyBucketRun) where
 
 import Control.Concurrent.Class.MonadSTM (atomically, modifyTVar, newTVarIO, readTVarIO)
@@ -50,7 +53,9 @@ import Test.Ouroboros.Consensus.Util.LeakyBucket.Tests
   , EmptyBucket (..)
   , TestConfig (..)
   , TestState (..)
+  , applyActions
   , genAction
+  , mkConfig
   , modelActions
   )
 import Test.QuickCheck (arbitrary, listOf1)
@@ -90,24 +95,34 @@ applyRecording record handlers = mapM_ $ \case
     updateConfig' handlers $ (\(l, _) -> (l, recordingConfig record cfg))
     threadDelay t
 
--- | One run in IOSim of the first actions: the final 'State' (as the
--- test's 'TestState', plus the configuration generation) or 'EmptyBucket',
--- and every time @onEmpty@ fired. 'evalAgainstBucket' (LeakyBucket.hs:197-208)
--- returns the state at the end of the action.
-runPrefix :: TestConfig -> [Action] -> (Either EmptyBucket (TestState, Int), [Time])
+-- | One run in IOSim of the first actions, as @prop_random@ runs them
+-- (Tests.hs:430-435: 'try' over 'evalAgainstBucket' with 'mkConfig' and
+-- 'applyActions'): the final 'State' (as the test's 'TestState', plus the
+-- configuration generation that 'stateToTestState' drops) or 'EmptyBucket'.
+-- 'evalAgainstBucket' (LeakyBucket.hs:197-208) returns the state at the end
+-- of the action.
+runPrefix :: TestConfig -> [Action] -> Either EmptyBucket (TestState, Int)
 runPrefix cfg actions = runSimOrThrow $ do
-  fired <- newTVarIO []
-  let record t = atomically (modifyTVar fired (t :))
-  r <- try $ evalAgainstBucket (recordingConfig record cfg) (\h -> applyRecording record h actions)
-  ts <- reverse <$> readTVarIO fired
+  r <- try $ evalAgainstBucket (mkConfig cfg) (\h -> applyActions h actions)
   pure
     ( fmap
         ( \State{level, time, paused, configGeneration} ->
             (TestState{testLevel = level, testTime = time, testPaused = paused}, configGeneration)
         )
         r
-    , ts
     )
+
+-- | Every time @onEmpty@ fired in a run of all the actions with
+-- 'recordingConfig' (kept apart from 'runPrefix', see the module header).
+onEmptyTimes :: TestConfig -> [Action] -> [Time]
+onEmptyTimes cfg actions = runSimOrThrow $ do
+  fired <- newTVarIO []
+  let record t = atomically (modifyTVar fired (t :))
+  ignoreEmpty <$> try (evalAgainstBucket (recordingConfig record cfg) (\h -> applyRecording record h actions))
+  reverse <$> readTVarIO fired
+ where
+  ignoreEmpty :: Either EmptyBucket a -> ()
+  ignoreEmpty _ = ()
 
 testStateJ :: TestState -> [A.Pair]
 testStateJ TestState{testLevel, testTime, testPaused} =
@@ -166,16 +181,16 @@ runCase BucketCase{bcId, bcConfig, bcActions} =
     , "config" .= configJ bcConfig
     , "actions" .= map actionJ bcActions
     , "steps"
-        .= [ resultJ (fst (runPrefix bcConfig (take n bcActions)))
+        .= [ resultJ (runPrefix bcConfig (take n bcActions))
            | n <- [1 .. length bcActions]
            ]
     , "final" .= resultJ final
-    , "on_empty" .= map timeJ fired
+    , "on_empty" .= map timeJ (onEmptyTimes bcConfig bcActions)
     , "model" .= modelJ model
     , "model_agrees" .= agrees
     ]
  where
-  (final, fired) = runPrefix bcConfig bcActions
+  final = runPrefix bcConfig bcActions
   model = modelActions bcConfig bcActions
   -- prop_random's own comparison, @result == modelResult@ (Tests.hs:448).
   agrees = fmap fst final == model

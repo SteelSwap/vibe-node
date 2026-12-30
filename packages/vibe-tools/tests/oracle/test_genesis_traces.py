@@ -22,6 +22,8 @@ from __future__ import annotations
 import hashlib
 import shutil
 import subprocess
+from dataclasses import dataclass, replace
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -313,6 +315,120 @@ def test_gsm_inputs_use_the_test_s_peers_and_actions() -> None:
     ]
 
 
+# A hand-traced port of the GSM test's model, only to check that gsm_cases()
+# satisfy its preconditions (the exporter stops a run at the first action
+# whose precondition fails). Test/Consensus/GSM.hs at 88ae3dbc: initModel
+# :289-307, selectionIsBehind :581-588, selectionIsNotEarly :590-597,
+# precondition :613-643, transition :745-789, fixupModelState :793-894,
+# onset/ageLimit/thrashLimit :1057-1064, boringDurImpl :1096-1120. Times are
+# seconds as Fractions; the state is ("Pre",), ("Sync",) or ("CU", timestamp).
+_AGE, _THRASH = Fraction(10), Fraction(8)
+
+
+@dataclass(frozen=True)
+class _GsmModel:
+    cands: tuple[tuple[str, int], ...]
+    clk: Fraction
+    idlers: frozenset[str]
+    sel: tuple[int, int]
+    st: tuple
+
+
+def _boring(clk: Fraction, sel: tuple[int, int], st: tuple, dur: int) -> bool:
+    expiry_age = _AGE + sel[1]
+    clk2 = clk + Fraction(dur, 10)
+    if clk2 == expiry_age:
+        return False
+    if st[0] != "CU":
+        return True
+    gap = clk2 - max(expiry_age, st[1] + _THRASH)
+    return gap < 0 or (gap * 10**12) % (_THRASH * 10**12) != 0
+
+
+def _fixup(act: dict, m: _GsmModel, haa) -> _GsmModel:
+    cands = dict(m.cands)
+    satisfied = haa(frozenset(cands))
+    caught_up = (
+        bool(cands) and m.idlers == frozenset(cands) and all(c <= m.sel[0] for c in cands.values())
+    )
+    expiry_age = _AGE + m.sel[1]
+    if m.st[0] == "Pre":
+        return _fixup(act, replace(m, st=("Sync",)), haa) if satisfied else m
+    if m.st[0] == "Sync":
+        if not satisfied:
+            return replace(m, st=("Pre",))
+        return replace(m, st=("CU", m.clk)) if caught_up else m
+    expiry = max(expiry_age, m.st[1] + _THRASH)
+    if expiry < m.clk and caught_up and satisfied:  # flicker
+        if act["tag"] == "ExtendSelection" and act["slots"] < 0:
+            return replace(m, st=("CU", m.clk))
+        assert act["tag"] == "TimePasses", act  # GSM.hs: "impossible! flicker but ..."
+        t, last = expiry, expiry
+        while t < m.clk:
+            last, t = t, t + _THRASH
+        return replace(m, st=("CU", last))
+    if expiry < m.clk:  # fell behind
+        return _fixup(act, replace(m, st=("Pre",)), haa)
+    return m
+
+
+def _transition(m: _GsmModel, act: dict, haa) -> _GsmModel:
+    cands = dict(m.cands)
+    tag, b, s = act["tag"], m.sel[0], m.sel[1]
+    if tag == "Disconnect":
+        del cands[act["peer"]]
+        m = replace(m, idlers=m.idlers - {act["peer"]})
+    elif tag == "ExtendSelection":
+        m = replace(m, sel=(b + 1, s + act["slots"]))
+    elif tag == "ModifyCandidate":
+        cands[act["peer"]] += act["blocks"]
+        m = replace(m, idlers=m.idlers - {act["peer"]})
+    elif tag == "NewCandidate":
+        cands[act["peer"]] = b + act["blocks"]
+    elif tag == "StartIdling":
+        m = replace(m, idlers=m.idlers | {act["peer"]})
+    elif tag == "TimePasses":
+        m = replace(m, clk=m.clk + Fraction(act["tenths"], 10))
+    return _fixup(act, replace(m, cands=tuple(sorted(cands.items()))), haa)
+
+
+def _precondition(m: _GsmModel, act: dict, haa) -> bool:
+    cands = dict(m.cands)
+    tag = act["tag"]
+    if tag == "ExtendSelection":
+        m2 = _transition(m, act, haa)
+        behind = any(c > m.sel[0] for c in cands.values())
+        return behind and m2.sel[1] <= m2.clk and _boring(m2.clk, m2.sel, m2.st, 0)
+    if tag in ("Disconnect", "ModifyCandidate"):
+        return act["peer"] in cands
+    if tag == "NewCandidate":
+        return act["peer"] not in cands
+    if tag == "StartIdling":
+        return act["peer"] in cands and act["peer"] not in m.idlers
+    if tag == "TimePasses":
+        return act["tenths"] > 0 and _boring(m.clk, m.sel, m.st, act["tenths"])
+    return True
+
+
+def test_gsm_inputs_satisfy_the_test_s_preconditions() -> None:
+    """Every action of gsm_cases() passes the GSM test's precondition, so no run is cut short."""
+    for case in G.gsm_cases():
+        sets = {frozenset(x) for x in case["haa_satisfied"]}
+
+        def haa(peers: frozenset[str], sets: set = sets) -> bool:
+            return peers in sets
+
+        if case["initial_judgement"] == "TooOld":
+            st: tuple = ("Sync",) if haa(frozenset()) else ("Pre",)
+            sel = (0, -11)
+        else:
+            st, sel = ("CU", Fraction(-10000)), (0, 0)
+        m = _GsmModel((), Fraction(0), frozenset(), sel, st)
+        for i, act in enumerate(case["actions"]):
+            assert _precondition(m, act, haa), (case["id"], i, act, m)
+            m = _transition(m, act, haa)
+
+
 def test_leaky_bucket_inputs_have_valid_rationals() -> None:
     for case in G.leaky_bucket_cases():
         assert case["config"]["capacity"][1] > 0 and case["config"]["rate"][1] > 0
@@ -324,6 +440,7 @@ def test_leaky_bucket_inputs_have_valid_rationals() -> None:
 def test_fetch_genesis_peers_order_keeps_its_invariant() -> None:
     """If there is a current peer it heads peersOrderAll (ClientState.hs:795-804)."""
     for case in G.fetch_genesis_cases():
+        assert "mode" not in case and case["comparison"] == "praos"
         order = case["peers_order"]
         if order["current"] is not None:
             assert order["all"][0] == order["current"]

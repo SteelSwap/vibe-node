@@ -70,7 +70,10 @@ throw_on_empty}, "actions": [{"tag": "Wait", "delay"} | {"tag": "Fill",
 actions so far: `{"state": {level, time, paused, generation}}` or
 `{"exception": "EmptyBucket"}`), `final`, `on_empty` (every time the
 `onEmpty` action fired), `model` (`modelActions`) and `model_agrees`
-(`prop_random`'s comparison).
+(`prop_random`'s comparison). `steps` and `final` come from `prop_random`'s
+own runs (the test's `mkConfig` and `applyActions`); `on_empty` comes from
+one more run whose `onEmpty` first records the clock, so that its extra
+transaction never decides a recorded state.
 
 **gsm.** `case`/record: `{"id", "upstream_peer_bound": null | peer,
 "initial_judgement": "TooOld" | "YoungEnough", "haa_satisfied": [[peer, ...],
@@ -108,7 +111,9 @@ has_block_after, latest_slot, idling}}`). Fragments carry each header's
 `current`, `fetched`, `fetched_max_slot`, `peers`, `policy`) plus
 `policy.grace_period` (ps), `now` (ps), `starvation` (`"ongoing"` or
 `{"ended_at": ps}`) and `peers_order` (`{current: null | peer, all: [peer],
-start: ps}`). Answer: `decisions` (`{peer, decision}` in the order the
+start: ps}`). It has no `mode` (the Genesis decision has none) and its
+`comparison` is always `"praos"`: the exporter runs the node's Praos chain
+comparison. Answer: `decisions` (`{peer, decision}` in the order the
 function returns them; a decision is `{"decline", "args"}` or
 `{"fragments"}`), `peers_order_written`, `demoted_dynamos`, `trace`.
 
@@ -116,8 +121,15 @@ function returns them; a decision is `{"decline", "args"}` or
 "max_size"}` per scenario. `peer-sim_KK.jsonl`: `{"key", "name", "case",
 "seed", "size", "genesis_test": {k, genesis_window, lop, csj_jump_size,
 slot_length, block_tree, schedule, ...}, "selected_chain", "tip_block",
-"peer_results": [{peer, exception: null | {constructor, show}}],
-"only_expected_exceptions", "property_holds", "events", "trace_sha256"}`.
+"discarded": false, "peer_results": [{peer, exception: null | {constructor,
+show}}], "only_expected_exceptions", "verdict", "property_holds", "events",
+"trace_sha256"}`. `verdict` is QuickCheck's on the one case: `holds`,
+`discarded` (the property's `==>` failed, as in `Uniform.hs:119`; not a
+failure) or `fails`; `property_holds` is `verdict == "holds"`. A draw the
+scenario's generator discards (QuickCheck's `discard`, as in
+`LongRangeAttack.hs:73-82` and `DensityDisconnect.hs:571-578`) is the line
+`{"key", "name", "case", "seed", "size", "discarded": true}` and nothing
+else. `name` is the tasty path, top-level group first.
 `events` keeps the GDD disconnections, the chain-sync and block-fetch client
 terminations, the CSJ events, the dynamo rotations and the CSJ role of every
 peer (`Dynamo`, `Objector`, `Disengaged`, `Jumper/Happy`,

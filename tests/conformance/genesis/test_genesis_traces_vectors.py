@@ -129,6 +129,10 @@ def test_stdin_family_inputs_are_ours_and_answers_documented(fam: G.Family) -> N
             continue
         missing = ANSWER_KEYS[fam.name] - set(r["haskell"])
         assert not missing, (fam.name, r["case"]["id"], missing)
+        if fam.name == "gsm-run":
+            # gsm_cases() are written to satisfy the GSM test's preconditions
+            # (GSM.hs:613-643); a run the exporter cut short is a bad input.
+            assert r["haskell"]["precondition_failed_at"] is None, r["case"]["id"]
 
 
 @pytest.mark.parametrize("fam", DRAWN_FAMILIES, ids=lambda f: f.name)
@@ -162,8 +166,15 @@ def test_peer_sim_records_cover_every_key() -> None:
         assert [r["case"] for r in rows] == list(range(G.PEER_SIM.count))
         for r in rows:
             assert r["seed"] == G.PEER_SIM.seed_for(k["key"]) + r["case"]
+            if r["discarded"]:
+                # The scenario's generator discarded the draw (QuickCheck's
+                # discard): there is no run to record.
+                assert set(r) == {"key", "name", "case", "seed", "size", "discarded"}, r
+                continue
             for pr in r["peer_results"]:
                 if pr["exception"] is not None:
                     assert pr["exception"]["constructor"] in tags | {"unexpected"}
-            # Haskell's own verdict: the upstream property holds on every frozen case.
-            assert r["property_holds"], (k["name"], r["case"])
+            # Haskell's own verdict: the upstream property holds on every frozen
+            # case, or discards it (==>), which QuickCheck does not count as a failure.
+            assert r["verdict"] in ("holds", "discarded"), (k["name"], r["case"], r["verdict"])
+            assert r["property_holds"] == (r["verdict"] == "holds")

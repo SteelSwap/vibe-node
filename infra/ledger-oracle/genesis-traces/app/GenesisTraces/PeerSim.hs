@@ -34,11 +34,13 @@ module GenesisTraces.PeerSim (runPeerSimList, runPeerSim) where
 import Cardano.Ledger.BaseTypes (unNonZero)
 import Cardano.Crypto.Hash.Class (hashToTextAsHex, hashWith)
 import Cardano.Crypto.Hash.SHA256 (SHA256)
-import Control.Exception (SomeException, fromException)
+import Control.Exception (SomeException, evaluate, fromException, throwIO, try)
 import Control.Monad.Class.MonadAsync (AsyncCancelled (..))
 
 import qualified Data.Aeson as A
 import qualified Data.Aeson.KeyMap as KM
+import qualified Data.ByteString.Lazy as BSL
+import qualified Data.ByteString.Lazy.Char8 as BSL8
 import Data.Aeson ((.=))
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map.Strict as Map
@@ -93,6 +95,7 @@ import Test.Consensus.PointSchedule
 import Test.Consensus.PointSchedule.Peers (PeerId (..), Peers (..))
 import Test.Consensus.PointSchedule.SinglePeer (SchedulePoint (..))
 import qualified Test.QuickCheck as QC
+import Test.QuickCheck.Exception (isDiscard)
 import Test.QuickCheck.Random (mkQCGen)
 import Test.Util.TestBlock (TestBlock)
 
@@ -101,8 +104,11 @@ type Key = Int
 suite :: [(Key, TestSuiteData TestBlock)]
 suite = zip [0 ..] (map (at (testSuite @TestBlock)) getAllKeys)
 
+-- | The test's tasty path: 'tsPrefix' holds the top-level group first
+-- (TestSuite.hs:69-72: 'grouping' conses the outer group at :145, and
+-- 'mkTestTrie' nests the head outermost at :169).
 nameOf :: TestSuiteData TestBlock -> String
-nameOf TestSuiteData{tsPrefix, tsTest} = concatMap (<> "/") (reverse tsPrefix) <> ctDescription tsTest
+nameOf TestSuiteData{tsPrefix, tsTest} = concatMap (<> "/") tsPrefix <> ctDescription tsTest
 
 -- | The default QuickCheck count (100) and maximum size (100) through the
 -- test's own adjustments, as 'runConformanceTest' applies them to tasty's
@@ -270,7 +276,23 @@ summary = \case
   Running
 -------------------------------------------------------------------------------}
 
+-- | QuickCheck's verdict on the single case: 'QC.GaveUp' is a case the
+-- property discarded (@==>@, e.g. Uniform.hs:119), which QuickCheck does not
+-- count as a failure.
+verdictTag :: QC.Result -> String
+verdictTag = \case
+  QC.Success{} -> "holds"
+  QC.GaveUp{} -> "discarded"
+  _ -> "fails"
+
 -- | @peer-sim run KEY SEED0 COUNT@.
+--
+-- A draw that evaluates QuickCheck's 'QC.discard' (the generators of
+-- LongRangeAttack.hs:73-82 and DensityDisconnect.hs:571-578 discard the trees
+-- their property does not apply to) is recorded as @"discarded": true@ with
+-- its seed and size and nothing else: QuickCheck counts such a case as
+-- discarded (it recognises the exception with 'isDiscard', as here) and
+-- draws another, so there is no answer to record.
 runPeerSim :: Key -> Int -> Int -> IO ()
 runPeerSim key seed0 count = do
   d <- case lookup key suite of
@@ -284,31 +306,41 @@ runPeerSim key seed0 count = do
   one args d ct maxSize i = do
     let seed = seed0 + i
         size = sizeAt maxSize count i
-        gt = genAt (ctGenerator ct) seed size
-        RunGenesisTestResult{rgtrTrace, rgtrStateView = sv} = runGenesisTest args (ctSchedulerConfig ct) gt
+        base = ["key" .= key, "name" .= nameOf d, "case" .= i, "seed" .= seed, "size" .= size]
+    r <- try (record args ct base (genAt (ctGenerator ct) seed size) seed size)
+    case r of
+      Right line -> BSL8.putStrLn line
+      Left (exn :: SomeException)
+        | isDiscard exn -> putJsonLine (A.object (base <> ["discarded" .= True]))
+        | otherwise -> throwIO exn
+
+  -- The whole record, encoded and forced, so that a 'QC.discard' anywhere in
+  -- the drawn test surfaces here rather than half-way through the output line.
+  record args ct base gt seed size = do
+    let RunGenesisTestResult{rgtrTrace, rgtrStateView = sv} = runGenesisTest args (ctSchedulerConfig ct) gt
     verdict <-
       QC.quickCheckWithResult
         QC.stdArgs{QC.maxSuccess = 1, QC.chatty = False, QC.replay = Just (mkQCGen seed, size)}
         (ctProperty ct gt sv QC..&&. onlyExpected sv)
-    putJsonLine $
-      A.object
-        [ "key" .= key
-        , "name" .= nameOf d
-        , "case" .= i
-        , "seed" .= seed
-        , "size" .= size
-        , "genesis_test" .= genesisTestJ gt
-        , "selected_chain" .= fragJ headerJ (svSelectedChain sv)
-        , "tip_block" .= fmap blockJ (svTipBlock sv)
-        , "peer_results"
-            .= [ A.object
-                   [ "peer" .= show (psePeerId r)
-                   , "exception" .= fmap exceptionJ (pscrToException (pseResult r))
-                   ]
-               | r <- svPeerSimulatorResults sv
-               ]
-        , "only_expected_exceptions" .= onlyExpected sv
-        , "property_holds" .= QC.isSuccess verdict
-        , "events" .= traceSummary (svTrace sv)
-        , "trace_sha256" .= hashToTextAsHex (hashWith @SHA256 id (TE.encodeUtf8 (T.pack rgtrTrace)))
-        ]
+    let line =
+          A.encode . A.object $
+            base
+              <> [ "discarded" .= False
+                 , "genesis_test" .= genesisTestJ gt
+                 , "selected_chain" .= fragJ headerJ (svSelectedChain sv)
+                 , "tip_block" .= fmap blockJ (svTipBlock sv)
+                 , "peer_results"
+                    .= [ A.object
+                           [ "peer" .= show (psePeerId r)
+                           , "exception" .= fmap exceptionJ (pscrToException (pseResult r))
+                           ]
+                       | r <- svPeerSimulatorResults sv
+                       ]
+                 , "only_expected_exceptions" .= onlyExpected sv
+                 , "verdict" .= verdictTag verdict
+                 , "property_holds" .= QC.isSuccess verdict
+                 , "events" .= traceSummary (svTrace sv)
+                 , "trace_sha256" .= hashToTextAsHex (hashWith @SHA256 id (TE.encodeUtf8 (T.pack rgtrTrace)))
+                 ]
+    _ <- evaluate (BSL.length line)
+    pure line

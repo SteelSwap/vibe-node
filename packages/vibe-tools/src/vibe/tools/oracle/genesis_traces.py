@@ -369,7 +369,17 @@ def leaky_bucket_cases() -> list[dict[str, Any]]:
                 {"tag": "Wait", "delay": s // 3},
             ],
         ),
-        # Fractional rate and capacity: the node's LoP default shape (capacity 5000, rate 1000/s scaled).
+        # The node's LoP defaults (Node/Genesis.hs:174-175: capacity 100_000 tokens,
+        # rate 500 tokens/s): empties after 200 s, one token buys 2 ms.
+        (
+            _bucket(_rat(100_000), _rat(500)),
+            [
+                {"tag": "Wait", "delay": 199 * s},
+                {"tag": "Fill", "tokens": _rat(1)},
+                {"tag": "Wait", "delay": s + 2 * s // 1000},
+            ],
+        ),
+        # A larger rate than capacity: empties in 5 s.
         (
             _bucket(_rat(5000), _rat(1000)),
             [
@@ -500,7 +510,10 @@ def gsm_cases() -> list[dict[str, Any]]:
             always,
             [act("TimePasses", tenths=450), act("ReadGsmState"), act("ReadMarker")],
         ),
-        # Candidate that is no better (ModifyCandidate to shorter) does not keep the node syncing.
+        # A candidate cut back to the selection's length (ModifyCandidate) is no
+        # better: once it idles the node is caught up without extending its
+        # selection. (An ExtendSelection here would fail the test's
+        # precondition, GSM.hs:617-621: the selection is not behind.)
         (
             "Bao",
             "TooOld",
@@ -508,7 +521,6 @@ def gsm_cases() -> list[dict[str, Any]]:
             [
                 act("NewCandidate", peer=a, blocks=2),
                 act("ModifyCandidate", peer=a, blocks=-2),
-                act("ExtendSelection", slots=10),
                 act("ReadGsmState"),
                 act("StartIdling", peer=a),
                 act("ReadGsmState"),
@@ -720,6 +732,11 @@ def fetch_genesis_cases(seed0: int = 801_500_000, count: int = 200) -> list[dict
             else {"ended_at": max(0, now - rng.randrange(20) * _PS)}
         )
         case["policy"]["grace_period"] = grace
+        # The Genesis decision has no fetch mode and the exporter always uses
+        # the Praos comparison (GenesisTraces/FetchGenesis.hs, parseCase): say
+        # so in the input instead of carrying the Praos generator's draws.
+        case.pop("mode", None)
+        case["comparison"] = "praos"
         case.update(
             {
                 "now": now,

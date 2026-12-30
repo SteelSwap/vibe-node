@@ -207,9 +207,6 @@ praosComparison bcfg =
     , compareCandidateChains = compareAnchoredFragments bcfg emptyPerasWeightSnapshot
     }
 
--- | A comparison whose plausibility check always says yes: the only way to
--- reach 'FetchDeclineChainIntersectionTooDeep' (the Praos one already says
-
 {-------------------------------------------------------------------------------
   Input (fetch-decision-traces/app/Main.hs:285-361, plus the Genesis fields)
 -------------------------------------------------------------------------------}

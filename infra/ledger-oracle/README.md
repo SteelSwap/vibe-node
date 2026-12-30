@@ -2069,7 +2069,9 @@ Design:
     - `fetch-genesis`: `fetchDecisionsGenesisM` in IOSim, on the
       fetch-decision exporter's header type and case form, copied;
     - `peer-sim`: each Genesis `TestSuite` scenario through `runGenesisTest`,
-      the test's own verdict, and the CSJ roles and events of the run;
+      the test's own verdict (`holds`, `discarded` or `fails`; a draw the
+      scenario's generator discards is recorded as discarded, as QuickCheck
+      counts it), and the CSJ roles and events of the run;
     - `tasty`: the upstream trees.
 
 ```bash
