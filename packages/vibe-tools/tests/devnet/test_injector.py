@@ -1296,6 +1296,53 @@ def test_every_case_compares_the_connection(
     assert "dropped the connection" in reason
 
 
+VT, HT = I.NEEDLE_EQUIVALENTS["aligned_valid_flags_dup"]
+
+
+def _avf(
+    name: str = "aligned_valid_flags_dup",
+    vibe_text: bool = True,
+    h_needle: str = HT,
+    v_drop: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    h = _drop(_res("pass", "rejected", stage="decode"), after=True)
+    v = _drop(_res("pass", "rejected", stage="decode"), after=v_drop)
+    h["case"] = v["case"] = name
+    h["observed"] = {"needles": {h_needle: 2}}
+    v["observed"] = {"needles": {}, "equivalents": {VT: 1 if vibe_text else 0}}
+    return h, v
+
+
+def test_the_equivalence_stands_in_for_haskells_text_on_its_case_only() -> None:
+    got, reason = I.compare(*_avf(), True, False)
+    assert got == "pass" and "stands for haskell's" in reason
+    # Any other case, vibe's text missing or another Haskell class: no mapping.
+    assert I.compare(*_avf(name="kes_sig_truncated"), True, False)[0] == "tip-only"
+    assert I.compare(*_avf(vibe_text=False), True, False)[0] == "tip-only"
+    other = I.compare(*_avf(h_needle="DeserialiseFailure"), True, False)
+    assert other[0] == "tip-only" and "stands for" not in other[1]
+    # The drops must agree too: vibe keeping what Haskell dropped keeps its status.
+    kept = I.compare(*_avf(v_drop=False), True, False)
+    assert kept[0] == "fail" and "stands for" not in kept[1]
+    # A different tip keeps its status as well.
+    h, v = _avf()
+    v["outcome"]["tip"] = "u"
+    assert I.compare(h, v, True, False)[0] == "fail"
+
+
+def test_judge_rescans_an_older_victim_log_for_the_equivalent(tmp_path: Path) -> None:
+    h, v = _avf()
+    del v["observed"]["equivalents"]
+    _write(tmp_path, "haskell", "aligned_valid_flags_dup", h)
+    _write(tmp_path, "vibe", "aligned_valid_flags_dup", v)
+    log = tmp_path / "vibe" / "cases" / "aligned_valid_flags_dup" / "victim.log"
+    log.write_text(
+        f"WARNING connection ended: DecoderFailure block-fetch: {VT} -1 (indices [0, 0])\n"
+    )
+    code, doc = I.judge(tmp_path, ["aligned_valid_flags_dup"], ["haskell", "vibe"], False)
+    assert code == 0 and doc["detail"]["aligned_valid_flags_dup"]["status"] == "pass"
+
+
 def test_judge_counts_expected_pending_as_no_failure(tmp_path: Path) -> None:
     """``pending`` recorded in the results (``expect.pending``) is used when
     no case file is given; the step's exit stays 0.
