@@ -148,12 +148,68 @@ note = "Byron genesis contents are not schema-checked: Haskell refuses malformed
 # config vectors (tests/conformance/vectors/genesis/config.jsonl). vibe accepts
 # and refuses exactly the rows Haskell does, at the same JSON path, with every
 # resolved field equal (test_vibe_matches_haskell_genesis_config passes); only
-# the message after the path differs on the 8 refused rows.
+# the message after the path differs on the 8 refused rows, one entry each.
 
 [[divergence]]
-test_id = "tests/conformance/genesis/test_genesis_config_vectors.py::test_vibe_rejection_texts_match_haskell"
+test_id = "tests/conformance/genesis/test_genesis_config_vectors.py::test_vibe_rejection_texts_match_haskell[row3]"
 finding = "VNODE-784"
 owner_branch = "m7.2.10c-aeson-error-texts"
 raises = ["AssertionError"]
-match = "rejection error text differs from aeson's"
-note = "aeson's FromJSON messages for ConsensusMode and LowLevelGenesisOptions are not ported in pom (gap 'Consensus — Genesis configuration: aeson's decode-error texts are not ported')"
+match = "rejection error text differs from aeson's: row 3:"
+note = "ConsensusMode \"Genesis\": aeson's generic sum-type tag message is not ported in pom; verdict and path agree (gap 'Consensus — Genesis configuration: aeson's decode-error texts are not ported')"
+
+[[divergence]]
+test_id = "tests/conformance/genesis/test_genesis_config_vectors.py::test_vibe_rejection_texts_match_haskell[row29]"
+finding = "VNODE-784"
+owner_branch = "m7.2.10c-aeson-error-texts"
+raises = ["AssertionError"]
+match = "rejection error text differs from aeson's: row 29:"
+note = "BucketCapacity \"100\": aeson's Integer message is not ported in pom; verdict and path agree (gap 'Consensus — Genesis configuration: aeson's decode-error texts are not ported')"
+
+[[divergence]]
+test_id = "tests/conformance/genesis/test_genesis_config_vectors.py::test_vibe_rejection_texts_match_haskell[row30]"
+finding = "VNODE-784"
+owner_branch = "m7.2.10c-aeson-error-texts"
+raises = ["AssertionError"]
+match = "rejection error text differs from aeson's: row 30:"
+note = "BucketRate 1.5: aeson's Integer message is not ported in pom; verdict and path agree (gap 'Consensus — Genesis configuration: aeson's decode-error texts are not ported')"
+
+[[divergence]]
+test_id = "tests/conformance/genesis/test_genesis_config_vectors.py::test_vibe_rejection_texts_match_haskell[row31]"
+finding = "VNODE-784"
+owner_branch = "m7.2.10c-aeson-error-texts"
+raises = ["AssertionError"]
+match = "rejection error text differs from aeson's: row 31:"
+note = "CSJJumpSize -1: aeson's Word64 message is not ported in pom; verdict and path agree (gap 'Consensus — Genesis configuration: aeson's decode-error texts are not ported')"
+
+[[divergence]]
+test_id = "tests/conformance/genesis/test_genesis_config_vectors.py::test_vibe_rejection_texts_match_haskell[row32]"
+finding = "VNODE-784"
+owner_branch = "m7.2.10c-aeson-error-texts"
+raises = ["AssertionError"]
+match = "rejection error text differs from aeson's: row 32:"
+note = "EnableCSJ \"yes\": aeson's Bool message is not ported in pom; verdict and path agree (gap 'Consensus — Genesis configuration: aeson's decode-error texts are not ported')"
+
+[[divergence]]
+test_id = "tests/conformance/genesis/test_genesis_config_vectors.py::test_vibe_rejection_texts_match_haskell[row33]"
+finding = "VNODE-784"
+owner_branch = "m7.2.10c-aeson-error-texts"
+raises = ["AssertionError"]
+match = "rejection error text differs from aeson's: row 33:"
+note = "GDDRateLimit \"1s\": aeson's DiffTime message is not ported in pom; verdict and path agree (gap 'Consensus — Genesis configuration: aeson's decode-error texts are not ported')"
+
+[[divergence]]
+test_id = "tests/conformance/genesis/test_genesis_config_vectors.py::test_vibe_rejection_texts_match_haskell[row34]"
+finding = "VNODE-784"
+owner_branch = "m7.2.10c-aeson-error-texts"
+raises = ["AssertionError"]
+match = "rejection error text differs from aeson's: row 34:"
+note = "LowLevelGenesisOptions []: aeson's withObject message is not ported in pom; verdict and path agree (gap 'Consensus — Genesis configuration: aeson's decode-error texts are not ported')"
+
+[[divergence]]
+test_id = "tests/conformance/genesis/test_genesis_config_vectors.py::test_vibe_rejection_texts_match_haskell[row35]"
+finding = "VNODE-784"
+owner_branch = "m7.2.10c-aeson-error-texts"
+raises = ["AssertionError"]
+match = "rejection error text differs from aeson's: row 35:"
+note = "LowLevelGenesisOptions \"GenesisMode\": aeson's withObject message is not ported in pom; verdict and path agree (gap 'Consensus — Genesis configuration: aeson's decode-error texts are not ported')"

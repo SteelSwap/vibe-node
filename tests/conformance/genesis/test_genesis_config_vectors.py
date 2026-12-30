@@ -34,10 +34,12 @@ Compared exactly, on every row:
   record; vibe has no counterpart, so it is not compared.
 * rejected rows: vibe rejects too, and at the same JSON path (aeson's
   ``Error in $.<path>:`` prefix against the key vibe's error names).
-* rejected rows, the message after the path: a separate test, a registered
-  strict xfail (``tests/conformance/divergences/runtime.toml``, gap
-  "Consensus — Genesis configuration: aeson's decode-error texts are not
-  ported" in ``docs/specs/gaps/consensus.md``).
+* rejected rows, the message after the path: a separate test, one case per
+  refused row, each a registered strict xfail
+  (``tests/conformance/divergences/consensus.toml``, gap "Consensus — Genesis
+  configuration: aeson's decode-error texts are not ported" in
+  ``docs/specs/gaps/consensus.md``), so a row whose text is fixed shows as
+  XPASS and its entry must go.
 """
 
 from __future__ import annotations
@@ -82,6 +84,7 @@ def _rows() -> list[dict[str, Any]]:
 
 
 ROWS = _rows()
+REJECTED = [row for row in ROWS if "error" in row["haskell"]]
 
 
 @pytest.fixture(scope="module")
@@ -183,6 +186,7 @@ def _without_message(answer: dict[str, Any]) -> dict[str, Any]:
 def test_vibe_matches_haskell_genesis_config(config_dir: Path) -> None:
     """Every row: the accept/reject verdict, the rejection's path, every resolved field."""
     assert len(ROWS) == 41
+    assert [row["case"]["id"] for row in REJECTED] == [3, 29, 30, 31, 32, 33, 34, 35]
     mismatches = []
     for row in ROWS:
         vibe = _without_message(_vibe(row["case"], config_dir))
@@ -192,16 +196,12 @@ def test_vibe_matches_haskell_genesis_config(config_dir: Path) -> None:
     assert not mismatches, mismatches
 
 
-def test_vibe_rejection_texts_match_haskell(config_dir: Path) -> None:
-    """Every rejected row: the message after the path, character for character."""
-    rejected = [row for row in ROWS if "error" in row["haskell"]]
-    assert len(rejected) == 8
-    mismatches = []
-    for row in rejected:
-        vibe = _vibe(row["case"], config_dir)
-        haskell = _haskell(row["haskell"])
-        if vibe.get("error_message") != haskell["error_message"]:
-            mismatches.append(
-                (row["case"]["id"], vibe.get("error_message"), haskell["error_message"])
-            )
-    assert not mismatches, f"rejection error text differs from aeson's: {mismatches}"
+@pytest.mark.parametrize("row", REJECTED, ids=lambda row: f"row{row['case']['id']}")
+def test_vibe_rejection_texts_match_haskell(row: dict[str, Any], config_dir: Path) -> None:
+    """One rejected row: the message after the path, character for character."""
+    vibe = _vibe(row["case"], config_dir)
+    haskell = _haskell(row["haskell"])
+    assert vibe.get("error_message") == haskell["error_message"], (
+        f"rejection error text differs from aeson's: row {row['case']['id']}: "
+        f"vibe {vibe.get('error_message')!r}, Haskell {haskell['error_message']!r}"
+    )
