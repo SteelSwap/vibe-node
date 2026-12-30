@@ -5,8 +5,14 @@ generated with the cardano-cli of the cardano-node 11.2.4 release
 (`cardano-cli 11.7.0.0`). `throwaway.kes.{skey,vkey}` are older (an earlier
 cardano-cli `node key-gen-KES`, kept from the previous KES fixture); the 11.2.4
 cardano-cli reads that sign key, and `key verification-key --signing-key-file
-throwaway.kes.skey` derives exactly `throwaway.kes.vkey`, which it also used
-when issuing both opcerts. None of them was ever registered on any network, and
+throwaway.kes.skey` derives the key in `throwaway.kes.vkey` (the same `cborHex`;
+it writes the envelope's description as `""`, key-gen-KES as `"KES Verification
+Key"`), which it also used when issuing both opcerts. `credentials.meta.json`
+records the pinned toolbox build that wrote the other six files. `meta.json`
+ties `throwaway.kes.vkey` to the pinned build that re-derives it, on the type
+and `cborHex` (the fields Haskell's `deserialiseFromTextEnvelope` reads; the
+description is not read). `throwaway.kes.skey` is a declared input, random key
+material that no build can re-derive (M7.1.2b). None of them was ever registered on any network, and
 none controls any value. They are committed so the crypto code is
 checked against files the Haskell tools wrote, not against our own output.
 

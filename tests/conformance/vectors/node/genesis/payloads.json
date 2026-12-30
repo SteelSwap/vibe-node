@@ -3,8 +3,9 @@
   "producer": "vibe.tools.oracle.genesis_payload_oracle",
   "cardano_node": "11.2.4 (git rev 206291115de9cc2c6661827e60748468062f421b)",
   "packages": "cardano-ledger-core 1.23.0.0, cardano-ledger-shelley 1.20.0.1, cardano-ledger-conway 1.24.0.2, cardano-base 0.1.7.1, iproute 1.7.15, base16-bytestring 1.0.2.0, aeson 2.2.5.1, json-stream 0.4.6.1 (GHC 9.6.7)",
-  "image": "vibe-node/ledger-oracle-deps:11.2.4",
-  "image_id": "sha256:82d04f69d5ac28452942870adf07b453efdd060011256f398859a7d5301d826c"
+  "image": "vibe-node/ledger-oracle-deps:11.2.4-m7010",
+  "image_id": "sha256:3989755b0321da8c9115f2f9ec4d9fa3be1d61b1fe63786b504c568bf392a15a",
+  "note": "re-frozen 2026-12-29 (M7.3.7c, EVID-4): the first freeze named the local deps build sha256:82d04f69..., which nothing pins. The same producer (genesis_payload_oracle payloads --image), with GHC 9.6.7 and the package versions above read back from the image's package db; run with the pinned deps stage above (README_PINS, the ledger oracle README's Mempool traces pin), every case came back byte for byte and only image and image_id changed; it ran on an arm64 Docker daemon outside the devnet hosts, because that pinned deps image is an arm64 build"
  },
  "cases": [
   {
