@@ -218,6 +218,7 @@ __all__ = [
     "ResourceRegistryThreadException",
     "ResourceRegistryUsedFromUntrackedThread",
     "Thread",
+    "ThreadId",
     "Watcher",
     "asyncio_run",
     "fork_linked_watcher",
@@ -226,6 +227,8 @@ __all__ = [
     "general_bracket",
     "link",
     "masked",
+    "my_thread_id",
+    "thread_id",
     "with_async",
     "with_registry",
     "with_watcher",
@@ -1636,6 +1639,7 @@ class _OSThread[A]:
         result: A | None = None
         exception: BaseException | None = None
         entered = False
+        _current_os_thread.thread = self  # what my_thread_id() names (M7.7.12f core-A)
         while True:
             try:
                 if not entered:
@@ -1703,6 +1707,7 @@ class _OSThread[A]:
                 # landed outlive it (see _take_deferred).
                 exception = swallowed = deliver = links = None  # type: ignore[assignment]
                 ended = callback = None  # type: ignore[assignment]
+                _current_os_thread.thread = None
                 del self
                 _clear_async_exc(me)
                 _mask_depth.pop(me, None)
@@ -1763,6 +1768,125 @@ class _OSThread[A]:
                 exc = None
                 del self
         return self._result  # type: ignore[return-value]
+
+
+# ---------------------------------------------------------------------------
+# ThreadId: myThreadId and throwTo on a pinned thread (M7.7.12f core-A)
+# ---------------------------------------------------------------------------
+
+# The _OSThread the calling thread runs, set by _OSThread._run for its whole run.
+_current_os_thread = threading.local()
+
+
+class ThreadId:
+    """``ThreadId``: one thread forked by this module, for :meth:`throw_to` to reach later.
+
+    GHC never reuses a ``ThreadId``, and ``throwTo`` to a thread that has
+    finished returns without delivering (GHC base ``Control.Concurrent``).
+    CPython reuses an OS thread ident as soon as the thread is gone, so a
+    bare ident kept for a later throw can name a new, innocent thread: the
+    M7.7.12f survey measured 200 of 200 deliveries of a punishment to the new
+    owner of a dead fetch thread's ident (row 1), and the fetch and
+    keep-alive registries kept idents the same way (row 24).
+
+    So the handle pins the thread itself (the module's ``_OSThread``) and
+    throws only while the thread runs its body, under the thread's lock, as
+    :meth:`Thread.cancel_thread` does. ``_run`` leaves the body state under
+    that lock before the OS thread can end, so the ident is the thread's own
+    for the whole throw. Once the body is over the throw is dropped, as
+    ``throwTo`` to a finished thread is (the thread then ends masked, m7.8.16c).
+
+    Only threads this module forks have one (registry threads, ``with_async``
+    and watcher threads): :func:`my_thread_id` refuses any other caller
+    (D2, Elder 2026-12-30). Equal handles name the same thread.
+
+    Haskell: ``ThreadId`` with ``myThreadId`` and ``throwTo`` (GHC base,
+    through io-classes ``MonadFork``/``MonadThrow``); resource-registry's
+    ``threadId :: Thread m a -> ThreadId m`` (:func:`thread_id`).
+    """
+
+    __slots__ = ("_thread",)
+
+    def __init__(self, thread: _OSThread[Any]) -> None:
+        self._thread = thread
+
+    @property
+    def ident(self) -> int | None:
+        """The OS ident while the thread runs (for logs and tests; never throw to it directly)."""
+        return self._thread._thread.ident
+
+    @property
+    def thread_label(self) -> str:
+        """The label the thread was forked with."""
+        return self._thread._label
+
+    def throw_to(self, exc: BaseException) -> None:
+        """``throwTo tid exc``: raise ``exc`` in the thread if it still runs its body; else nothing.
+
+        To the calling thread itself it raises at once, as GHC's ``throwTo``
+        to ``myThreadId`` does. Otherwise the thread's lock is taken without
+        a wait a throw could interrupt (its holders run a few bytecodes,
+        masked), so a caller under ``uninterruptibleMask`` (the registries'
+        ``unregister``) cannot be cut off before the throw; a throw to the
+        caller meanwhile is raised as the mask ends. Each throw needs its own
+        exception instance.
+        """
+        thread = self._thread
+        if thread._thread is threading.current_thread():
+            try:
+                raise exc
+            finally:
+                exc = None  # type: ignore[assignment]  # no frame cycle: see _take_deferred
+        with _MASK:
+            lock = thread._lock._lock
+            lock.acquire()
+            try:
+                ident = thread._thread.ident
+                if thread._state == _IN_BODY and ident is not None:
+                    # Under the lock: _run cannot reach _DONE, so the OS
+                    # thread (and its ident) is this thread's throughout.
+                    _throw_to(ident, exc)
+            finally:
+                lock.release()
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, ThreadId) and other._thread is self._thread
+
+    def __hash__(self) -> int:
+        return id(self._thread)
+
+    def __repr__(self) -> str:
+        return f"ThreadId({self._thread._label!r})"
+
+
+def my_thread_id() -> ThreadId:
+    """``myThreadId``: the calling thread, which must be one this module forked.
+
+    Raises ``AssertionError`` in any other thread (the main thread, a plain
+    ``threading.Thread``): its ident could be reused once it ends, so no
+    handle to it is safe to keep (D2, Elder 2026-12-30). The node's callers,
+    the block-fetch, chain-sync and keep-alive apps, all run in registry
+    threads (``InitiatorConnection._fork``).
+    """
+    thread = getattr(_current_os_thread, "thread", None)
+    if thread is None:
+        raise AssertionError(
+            "my_thread_id: the calling thread was not forked by vibe.core.resource_registry"
+            " (a registry thread, with_async or a watcher); its ident is not safe to keep"
+        )
+    return ThreadId(thread)
+
+
+def thread_id(thread: Thread[Any]) -> ThreadId:
+    """``threadId``: the :class:`ThreadId` of a thread forked by this module.
+
+    Haskell: resource-registry 0.4's ``threadId`` (io-classes ``asyncThreadId``).
+    """
+    if not isinstance(thread, _OSThread):
+        raise TypeError(
+            f"thread_id needs a thread from vibe.core.resource_registry, got {thread!r}"
+        )
+    return ThreadId(thread)
 
 
 # ---------------------------------------------------------------------------
