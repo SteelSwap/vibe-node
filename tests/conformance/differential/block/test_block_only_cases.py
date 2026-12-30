@@ -264,19 +264,6 @@ PLUTUS_CASES = [
 ]
 
 
-def _plutus_failures(o: Any) -> list[Any]:
-    """The ``PlutusFailure``s in a vibe failure, depth first."""
-    import dataclasses
-
-    if type(o).__name__ == "PlutusFailure":
-        return [o]
-    if dataclasses.is_dataclass(o) and not isinstance(o, type):
-        return [p for f in dataclasses.fields(o) for p in _plutus_failures(getattr(o, f.name))]
-    if isinstance(o, list | tuple):
-        return [p for x in o for p in _plutus_failures(x)]
-    return []
-
-
 def test_the_plutus_cases_are_the_mis_flagged_failing_script() -> None:
     """The cases whose comparison waits on M7.8.10's message (PLU-1, conformance.toml)."""
     assert PLUTUS_CASES == [("flag_valid_script_fails", 10), ("flag_valid_script_fails", 11)]
@@ -288,10 +275,19 @@ def test_vibe_gives_haskells_plutus_failure_but_its_message(case: str, pv: int) 
 
     :func:`test_vibe_gives_haskells_verdict` is a registered divergence for these
     cases (PLU-1): reading the message raises. Here: the verdict, the stage, the
-    path and every failure's spine (``arguments=False``), and the failure's only
-    arguments but the message, the base64 ``PlutusWithContext`` (``B64.encode
-    (Plain.serialize' pwc)``, Alonzo/Rules/Utxos.hs:290), byte for byte.
+    path and every failure's spine (``arguments=False``); every argument of the
+    failure but the message (the ``IsPhase2Valid`` flag and the base64
+    ``PlutusWithContext``, ``B64.encode (Plain.serialize' pwc)``,
+    Alonzo/Rules/Utxos.hs:290, byte for byte), compared with Haskell's message put in
+    vibe's place; and the message's first seven lines, the part vibe writes
+    (``script_failure_header_lines``, ``explainPlutusEvaluationError``'s lines before
+    ``show (pretty pwcArgs)``, cardano-ledger-core Plutus/Evaluate.hs:406-419).
     """
+    import dataclasses
+
+    from vibe.cardano.ledger.core.plutus.evaluate import script_failure_header_lines
+    from vibe.cardano.ledger.eras.alonzo.rules.utxos import PlutusFailure
+
     h = boc.haskell_verdict(_haskell()[(case, pv)])
     v = _vibe(case, pv)
     diff = compare_verdicts(h, v, arguments=False)
@@ -299,10 +295,24 @@ def test_vibe_gives_haskells_plutus_failure_but_its_message(case: str, pv: int) 
     assert (h.stage, v.stage) == ("tickThenApply", "tickThenApply")
     (text,) = haskell_failures(h.err_text or "")
     bte = _block_transition_error(v.exception)
-    (pf,) = _plutus_failures(bte.failures[0])
-    message, reconstruction = haskell_atoms(text)
-    assert vibe_atoms(pf.reconstruction) == [reconstruction]
-    assert bytes.fromhex(message).startswith(b"\nThe PlutusV3 script failed:\n")
+    vtm = bte.failures[0]
+    while type(vtm).__name__ != "ValidationTagMismatch":
+        vtm = vtm.failure
+    (pf,) = vtm.description.failures
+    message = bytes.fromhex(haskell_atoms(text)[1]).decode("utf-8")
+    with_haskells_message = dataclasses.replace(
+        vtm,
+        description=dataclasses.replace(
+            vtm.description, failures=(PlutusFailure(message, pf.reconstruction),)
+        ),
+    )
+    assert vibe_atoms(with_haskells_message) == haskell_atoms(text)
+    # The message is still unread (lazy, PlutusFailure): its ScriptFailure is the closure's.
+    held = pf._message
+    assert callable(held) and held.__closure__ is not None
+    (cell,) = held.__closure__
+    header = "".join(line + "\n" for line in script_failure_header_lines(cell.cell_contents))
+    assert message.startswith(header) and len(message) > len(header)
 
 
 def test_the_strict_comparison_sees_a_wrong_argument() -> None:
@@ -348,3 +358,80 @@ def test_a_text_literal_past_latin1_is_its_utf8() -> None:
         b"QQ==".hex(),
     ]
     assert vibe_atoms("(-∞ , +∞)") == ["(-∞ , +∞)".encode().hex()]
+
+
+def test_the_strict_comparison_sees_the_phase2_flag() -> None:
+    """``ValidationTagMismatch``'s ``IsPhase2Valid`` (Alonzo/Tx.hs:159-161) is an argument:
+    a vibe failure with the flag flipped is a difference, though no hash or number changes.
+    """
+    import dataclasses
+
+    h = boc.haskell_verdict(_haskell()[("flag_invalid_script_passes", 10)])
+    assert "ValidationTagMismatch Phase2Invalid PassedUnexpectedly" in (h.err_text or "")
+    v = _vibe("flag_invalid_script_passes", 10)
+    assert compare_verdicts(h, v) is None
+    bte = _block_transition_error(v.exception)
+    (f,) = bte.failures
+    path = [f]
+    while dataclasses.is_dataclass(path[-1]) and hasattr(path[-1], "failure"):
+        path.append(path[-1].failure)
+    vtm = path[-1]
+    assert type(vtm).__name__ == "ValidationTagMismatch" and vtm.is_valid is False
+    flipped = dataclasses.replace(vtm, is_valid=True)
+    for outer in reversed(path[:-1]):
+        flipped = dataclasses.replace(outer, failure=flipped)
+    object.__setattr__(bte, "failures", (flipped,))
+    try:
+        assert "arguments differ" in (compare_verdicts(h, v) or "")
+    finally:
+        object.__setattr__(bte, "failures", (f,))
+
+
+def test_the_strict_comparison_sees_the_voter_kind() -> None:
+    """``Voter``'s constructor (Conway/Governance/Procedures.hs:351-354) is an argument: the
+    ``DRepVoter`` of ``VotersDoNotExist`` given as a ``CommitteeVoter`` over the same
+    credential is a difference.
+    """
+    import dataclasses
+
+    from vibe.cardano.ledger.eras.conway.governance.procedures import CommitteeVoter
+
+    h = boc.haskell_verdict(_haskell()[("x2_control_valid", 10)])
+    v = _vibe("x2_control_valid", 10)
+    assert compare_verdicts(h, v) is None
+    bte = _block_transition_error(v.exception)
+    f = bte.failures[1]
+    gov = f.failure.failure
+    vdne = gov.failure
+    (voter,) = vdne.voters
+    assert type(voter).__name__ == "DRepVoter"
+    other = dataclasses.replace(
+        f,
+        failure=dataclasses.replace(
+            f.failure,
+            failure=dataclasses.replace(
+                gov,
+                failure=dataclasses.replace(vdne, voters=(CommitteeVoter(voter.credential),)),
+            ),
+        ),
+    )
+    object.__setattr__(bte, "failures", (bte.failures[0], other, *bte.failures[2:]))
+    try:
+        assert "failure 1 arguments differ" in (compare_verdicts(h, v) or "")
+    finally:
+        object.__setattr__(bte, "failures", (bte.failures[0], f, *bte.failures[2:]))
+
+
+def test_haskells_path_must_lead_to_its_first_failure() -> None:
+    """The leaf read from the first failure's text replaces nothing Haskell's path names:
+    a path whose wrappers are not the first failure's is a difference, not overwritten.
+    """
+    import dataclasses
+
+    h = boc.haskell_verdict(_haskell()[("input_set_empty", 10)])
+    at = h.err_path.index("BlockTransitionErrorInternal") + 1
+    wrong = (*h.err_path[: at + 2], "ConwayGovFailure")
+    assert "is not its first failure's" in (
+        compare_verdicts(dataclasses.replace(h, err_path=wrong), _vibe("input_set_empty", 10))
+        or ""
+    )

@@ -769,7 +769,8 @@ _HS_ATOM = re.compile(
     r"|(?<![0-9A-Za-z_.'])([0-9a-f]{56}|[0-9a-f]{64})(?![0-9A-Za-z_.'])"
     r"|(?<![0-9A-Za-z_.'\"])(-?\d+)(?![0-9A-Za-z_.'\"])"
     r"|\b(Conway(?:Spending|Minting|Certifying|Withdrawing|Voting|Proposing)"
-    r"|Testnet|Mainnet|ScriptHashObj|KeyHashObj)\b"
+    r"|Testnet|Mainnet|ScriptHashObj|KeyHashObj"
+    r"|Phase2Invalid|Phase2Valid|CommitteeVoter|DRepVoter|StakePoolVoter)\b"
 )
 _HS_PURPOSES = (
     "ConwaySpending",
@@ -788,6 +789,13 @@ _HS_NAMED_ORD = {
     "Mainnet": "\x001",
     "ScriptHashObj": "\x000",
     "KeyHashObj": "\x001",
+    # ``IsPhase2Valid`` (Alonzo/Tx.hs:159-161: Phase2Invalid | Phase2Valid) and ``Voter``
+    # (Conway/Governance/Procedures.hs:351-354: CommitteeVoter | DRepVoter | StakePoolVoter).
+    "Phase2Invalid": "\x000",
+    "Phase2Valid": "\x001",
+    "CommitteeVoter": "\x000",
+    "DRepVoter": "\x001",
+    "StakePoolVoter": "\x002",
 }
 _HS_ESCAPES = {
     "NUL": 0, "SOH": 1, "STX": 2, "ETX": 3, "EOT": 4, "ENQ": 5, "ACK": 6, "BEL": 7,
@@ -859,9 +867,10 @@ def haskell_atoms(text: str) -> list[Any]:
 
     Hashes and byte strings (quoted hex, a quoted literal decoded to its bytes, a
     ``[0x..]`` byte array, a bare 28- or 32-byte hex hash) as lower-case hex;
-    integers (a ``Rational``'s ``n % d`` is two); redeemer purposes, ``Network``s and
-    a ``Credential``'s constructor (``ScriptHashObj``/``KeyHashObj``) by name. Other
-    constructor names, units and record field names carry no atom.
+    integers (a ``Rational``'s ``n % d`` is two); redeemer purposes, ``Network``s,
+    a ``Credential``'s constructor (``ScriptHashObj``/``KeyHashObj``), an
+    ``IsPhase2Valid`` (``Phase2Invalid``/``Phase2Valid``) and a ``Voter``'s constructor
+    by name. Other constructor names, units and record field names carry no atom.
     """
     out: list[Any] = []
     for m in _HS_ATOM.finditer(text):
@@ -925,6 +934,12 @@ def vibe_atoms(o: Any) -> list[Any]:
             for (tag, item), sh in o.redeemers
             for a in [_HS_PURPOSES[tag], *vibe_atoms(item), *vibe_atoms(sh)]
         ]
+    if name == "ValidationTagMismatch":
+        # ``ValidationTagMismatch IsPhase2Valid TagMismatchDescription`` (Alonzo and Conway
+        # Rules/Utxos.hs): the flag is a vibe ``bool``, Haskell's ``Show`` names it.
+        return ["Phase2Valid" if o.is_valid else "Phase2Invalid", *vibe_atoms(o.description)]
+    if name in ("CommitteeVoter", "DRepVoter", "StakePoolVoter"):
+        return [name, *(a for f in dataclasses.fields(o) for a in vibe_atoms(getattr(o, f.name)))]
     if name == "PlutusFailure":
         # ``PlutusFailure Text ByteString`` (Alonzo/Rules/Utxos.hs:260), both fields lazy:
         # reading a message vibe holds (M7.8.10) raises its NotImplementedError.
@@ -1036,7 +1051,10 @@ def compare_verdicts(
         # The oracle's ``showSpine`` stops before a bare nullary argument (``UtxoFailure
         # InputSetEmptyUTxO``); the leaf is in the first failure's text.
         at = want.index("BlockTransitionErrorInternal") + 1
-        want = through_leaf((*want[:at], *haskell_spine(texts[0], bare=True)))
+        first = haskell_spine(texts[0], bare=True)
+        if first[: len(want) - at] != want[at:]:
+            return f"Haskell's error path {want} is not its first failure's {first}"
+        want = through_leaf((*want[:at], *first))
     if tuple(v.err_path) != want:
         return f"error path differs: Haskell {want}, vibe {v.err_path}"
     hs = tuple(through_leaf(haskell_spine(t, bare=True)) for t in texts)

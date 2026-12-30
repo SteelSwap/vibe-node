@@ -2041,7 +2041,7 @@ LedgerDB's `ExtLedgerApplyBlock` (`tickThenApply`), the path ChainSel's
 * for a rejection: the stage (`tickThenApply`), the whole error path down to its
   leaf, every failure in Haskell's order down to its leaf, and every argument of
   every failure (`haskell_atoms` and `vibe_atoms`: sizes, coins, hashes, inputs,
-  networks and credential kinds);
+  networks, credential kinds, `IsPhase2Valid` flags and voter kinds);
 * for an acceptance: the new tip (slot, hash, block number) and every post-state
   digest.
 
@@ -2053,8 +2053,10 @@ vibe gives Haskell's answer on 56 of the 58 in full. The other two are
 `PlutusFailure`'s message. vibe holds that text (`show (pretty pwcArgs)`) for
 M7.8.10, so these two are registered divergences PLU-1 in
 `divergences/conformance.toml`. `test_vibe_gives_haskells_plutus_failure_but_its_message`
-compares everything else on them: the verdict, the stage, the path, the spines
-and the base64 `PlutusWithContext`, byte for byte.
+compares everything else on them: the verdict, the stage, the path, the spines,
+the `Phase2Valid` flag and the base64 `PlutusWithContext`, byte for byte, and the
+first seven lines of the message, the part vibe writes
+(`script_failure_header_lines`).
 
 Wiring the strict comparison exposed two gaps in the comparator; both are fixed in
 `blockdiff`:
@@ -2064,6 +2066,19 @@ Wiring the strict comparison exposed two gaps in the comparator; both are fixed 
   the first failure's text.
 * A `Text` literal with a character past U+00FF, such as the `\8734` (∞) in a
   validity range, decodes to UTF-8.
+
+The adversarial review found three more places where the comparison was looser
+than it claimed, and fixed them (vibe already agreed on all three):
+
+* `ValidationTagMismatch`'s `IsPhase2Valid` (`Phase2Invalid` or `Phase2Valid`,
+  Alonzo `Tx.hs:159-161`) is now an argument. Before this fix, a vibe failure
+  with the flag flipped compared equal.
+* A `Voter`'s constructor (`CommitteeVoter`, `DRepVoter` or `StakePoolVoter`,
+  Conway `Governance/Procedures.hs:351-354`) is now an argument. Before this
+  fix, a committee voter over the same credential passed for a DRep voter.
+* When the leaf is read from the first failure's text, Haskell's `err_path`
+  must lead to that failure. Before this fix, the path's wrappers after
+  `BlockTransitionErrorInternal` were replaced without being checked.
 
 Haskell's answers settle two PV splits:
 `refs_block_created_in_block` and `refs_block_collateral_return` pass at PV 10
