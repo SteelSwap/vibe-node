@@ -247,6 +247,35 @@ class TestDbMarkerPowerCut:
         fs = _first_start_then_cut(FileOnly, keep_entries=False)
         assert ("protocolMagicId",) not in fs.files
 
+    @pytest.mark.xfail(
+        strict=True,
+        reason="residual window: a cut between the marker's open and the end of its fsync "
+        "(docs/specs/gaps/storage.md, 'the DB marker is fsynced when it is created')",
+    )
+    def test_a_cut_inside_the_creation_is_still_fatal(self) -> None:
+        """The power goes while the marker's ``fsync`` runs, LazyFS-style (entry kept).
+
+        The fsyncs close the window after ``check_db_marker`` returns, not
+        the milliseconds inside it: the restart still sees an empty marker.
+        """
+
+        class _Cut(Exception):
+            pass
+
+        class CutDuringSync(_NoSync):
+            def __init__(self, crash: SimBlockIO) -> None:
+                self.crash = crash
+
+            def h_synchronise(self, h: object) -> None:
+                self.crash.power_cut(keep_entries=True)
+                raise _Cut
+
+        fs = SimHasFS()
+        crash = SimBlockIO(fs)
+        with pytest.raises(_Cut):
+            db_marker.check_db_marker(fs, MP, 2, CutDuringSync(crash))
+        assert db_marker.check_db_marker(fs, MP, 2, SimBlockIO(fs)) is None
+
     def test_the_file_is_synchronised_before_its_directory(self) -> None:
         fs = SimHasFS()
         crash = SimBlockIO(fs)

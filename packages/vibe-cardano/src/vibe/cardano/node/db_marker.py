@@ -113,9 +113,12 @@ def check_db_marker[H](
       :class:`NoDbMarkerAndNotEmpty`.
 
     ``has_block_io`` makes a new marker durable: its handle is synchronised
-    before it is closed, then the root directory, so that after a power cut
-    the root holds the marker with its contents or no marker at all (and is
-    then empty). Haskell has no such step and no such argument.
+    before it is closed, then the root directory, so that once this returns a
+    power cut leaves the marker with its contents. Haskell has no such step
+    and no such argument. A cut during the creation itself (from the open
+    until the file's synchronisation returns) can still leave an empty marker
+    where the file system keeps the new entry: the residual window of the
+    gap entry.
 
     File-system errors propagate as ``FsError``, as in Haskell.
 
