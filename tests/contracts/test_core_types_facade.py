@@ -234,22 +234,16 @@ PYCARDANO_LEGACY: dict[str, str] = {
     # The Byron ledger belongs to the byron-genesis system (byron-ledger-pbft, which
     # is DEFER-LOW), not to the Shelley-family legacy removal.
     f"{_VC}/ledger/byron.py": "m7.4.27",
-    # The live legacy ledger state; ledger-legacy-removal deletes it.
-    f"{_VC}/ledger/delegation.py": "m7.4.26",
-    f"{_VC}/ledger/shelley_delegation.py": "m7.4.26",
-    f"{_VC}/ledger/stake_credential.py": "m7.4.26",
-    f"{_VC}/consensus/epoch_boundary.py": "m7.4.26",
-    # The positional ledger decoders of the Mithril bootstrap (PoolParams).
-    f"{_VC}/sync/mithril.py": "m7.4.26",
+    # (The legacy ledger state, ledger/{delegation,shelley_delegation,stake_credential}.py
+    # and consensus/epoch_boundary.py, and the Mithril bootstrap's positional PoolParams
+    # decoder in sync/mithril.py went with ledger-legacy-removal, m7.4.26; the pycardano
+    # mempool decode, mempool/validator.py, with the mempool cutover, m7.8.9.)
     # The legacy block/transaction decode path.
     f"{_VC}/serialization/transaction.py": "m7.1.14",
     # Tests of the legacy files above, deleted with them. (The flat tx validators,
     # ledger/{shelley,allegra_mary,alonzo,babbage,conway}.py, and their tests went with
-    # conway-ledger-mempool, m7.4.21.)
-    f"{_VT}/ledger/test_conway_certs.py": "m7.4.26",
-    f"{_VT}/ledger/test_delegation_state.py": "m7.4.26",
-    f"{_VT}/ledger/test_stake_credential.py": "m7.4.26",
-    f"{_VT}/sync/test_mithril_pool_params.py": "m7.4.26",
+    # conway-ledger-mempool, m7.4.21; the legacy ledger state's tests with m7.4.26; the
+    # mempool decode's tests with m7.8.9.)
     "tests/unit/test_byron_rules.py": "m7.4.27",
     "tests/unit/test_byron_types.py": "m7.4.27",
     "tests/unit/test_block_body.py": "m7.1.14",
@@ -260,7 +254,7 @@ PYCARDANO_LEGACY: dict[str, str] = {
     # txout candidate still builds pycardano's TransactionOutput and Value until
     # value-txout puts them behind the facade.
 }
-PYCARDANO_LEGACY_CEILING = 16
+PYCARDANO_LEGACY_CEILING = 7
 
 
 def _facade_sources() -> dict[str, tuple[str, str]]:

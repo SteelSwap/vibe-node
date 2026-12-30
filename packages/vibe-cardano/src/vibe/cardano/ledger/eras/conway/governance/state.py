@@ -434,13 +434,14 @@ def typed_conway_gov_state(gov: Any) -> ConwayGovState:
 
     Haskell holds one ``ConwayGovState`` (``data ConwayGovState``,
     vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Governance.hs:246-263),
-    so it has no such function; vibe's ``NewEpochState`` codec has three forms
-    of it (``ledger_state_codec``): the typed record, one undecoded term
-    (``UndecodedGovState``, the codec's default) and, decoded into the state store, a
-    ``StoredPulserGovState`` (the completed pulser's ``psDRepState`` in the store). The
-    first is returned as it is, the second decoded with :func:`decode_conway_gov_state`
-    at Conway's version (``with_typed_gov_state``'s decode), the third viewed with
-    :func:`decode_conway_gov_state_around` (its ``psDRepState`` stays the store's map).
+    so it has no such function; vibe has three forms of it: the typed record (what
+    ``ledger_state_codec`` decodes a Conway gov state into at load, M7.4.3b), the
+    store-held ``StoredPulserGovState`` (the completed pulser's ``psDRepState`` in the
+    state store) and one undecoded term (``UndecodedGovState``, which the codec keeps
+    only for a pre-Conway gov state; a Conway one exists only where a caller builds it).
+    The first is returned as it is, the second viewed with
+    :func:`decode_conway_gov_state_around` (its ``psDRepState`` stays the store's map),
+    the third decoded with :func:`decode_conway_gov_state` at Conway's version.
     The caller must know the state is Conway's: an undecoded term does not say its era.
 
     Raises:

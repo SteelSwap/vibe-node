@@ -269,6 +269,56 @@ def test_vibe_mempool_held_purpose_bytes() -> None:
     assert not report.disagreements, report.summary()
 
 
+def _top_level_items(err: bytes) -> list[bytes]:
+    """The ``ConwayLedgerPredFailure`` items of a frozen ``ApplyTxError`` (a CBOR list)."""
+    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.binary.decoding import Version
+
+    d = VersionedDecoder(err, Version(scripts_needed_cases.PV))
+    n = d.decode_list_len_or_indef()
+    items = []
+    while (n is None and not d.decode_break_or()) or (n is not None and len(items) < n):
+        start = d.offset()
+        d.skip_term()
+        items.append(err[start : d.offset()])
+    return items
+
+
+def test_vibe_missing_redeemers_of_a_certificate_is_haskells() -> None:
+    """The ``MissingRedeemers`` of a certifying purpose, ``[2, cert]`` with the certificate
+    through m7.1.9's ``encode_conway_tx_cert`` (``EncCBOR (ConwayTxCert era)``,
+    Conway/TxCert.hs:783-787): byte for byte one of the items of Haskell's ``ApplyTxError``
+    on each of the 48 cases that report one (36 ``ConwayRegDRep``, 12 ``ConwayRegCert``).
+    The rest of those errors is the held ``CollectErrors`` payload (strict xfail above).
+    """
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import serialize
+    from vibe.cardano.ledger.api import mempool
+    from vibe.cardano.ledger.eras.conway.rules import utxow as W
+
+    certifying = re.compile(r"MissingRedeemers \(\(ConwayCertifying")
+    sink = tx_corpus.CorpusLibrarySink(scripts_needed_cases.PV)
+    sink.prepare([], [])
+    n = 0
+    for r, v in zip(ROWS, VERDICTS, strict=True):
+        if not certifying.search(v["text"] or ""):
+            continue
+        tx = txdiff._decode_conway_tx(bytes.fromhex(r["cbor"]))
+        got = mempool.apply_tx_with_full_validation(sink.globals, sink.env, sink.start, tx)
+        assert isinstance(got, mempool.ApplyTxError), r["n"]
+        mine = [
+            f
+            for f in got.failures
+            if isinstance(getattr(f, "failure", None), W.MissingRedeemers)
+            and any(tag == 2 for (tag, _item), _h in f.failure.redeemers)
+        ]
+        assert len(mine) == 1, r["n"]
+        haskell = _top_level_items(bytes.fromhex(v["err"]))
+        assert serialize(Version(scripts_needed_cases.PV), mine[0]) in haskell, r["n"]
+        n += 1
+    assert n == 48
+
+
 REDEEMER_CLASSES = {"ConwayUtxowFailure.MissingRedeemers", "ConwayUtxowFailure.ExtraRedeemers"}
 WITNESS_CLASSES = {
     "ConwayUtxowFailure.MissingScriptWitnessesUTXOW",

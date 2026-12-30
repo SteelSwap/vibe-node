@@ -334,6 +334,7 @@ class ChainSelLibrarySink:
         self._ldb, _ = init.mk_ledger_db(init.init_from_genesis())
 
         self.events: list[Any] = []
+        self.written: list[bool] = []  # ``blockWrittenToDisk`` of every add_block
         cfg = cardano_chain_sel_config(k, epoch_length)
         frag: AnchoredFragment[Any] = AnchoredFragment.empty(ANCHOR_GENESIS)
         # M7.6.7b's one ChainDbEnv (it replaced ChainSel's test-only record):
@@ -372,6 +373,7 @@ class ChainSelLibrarySink:
         )
         await chain_sel_sync(cdb, msg)
         processed_chain_sel_message(cdb.cdb_chain_sel_queue, msg)
+        self.written.append(await promise.block_written_to_disk())
         await promise.block_processed()
 
     def tip(self) -> Any:

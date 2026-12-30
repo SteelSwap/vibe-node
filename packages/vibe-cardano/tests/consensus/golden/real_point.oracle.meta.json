@@ -1,0 +1,11 @@
+{
+  "generator": "python -m vibe.tools.oracle.real_point_vectors",
+  "image": "vibe-node/ledger-oracle:11.2.4-e7",
+  "image_id": "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",
+  "ops": [
+    "encode_real_point",
+    "decode_real_point",
+    "decode_snapshot_envelope"
+  ],
+  "rows": 198
+}

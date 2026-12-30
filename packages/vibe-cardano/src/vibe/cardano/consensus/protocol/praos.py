@@ -521,7 +521,7 @@ def decode_praos_state(data: bytes) -> PraosState:
     as with ``decodeFull``). See :func:`decode_praos_state_cbor` for what is
     accepted.
 
-    Haskell: ``instance Serialise PraosState``, ``decode`` (P:324-337).
+    Haskell: ``instance Serialise PraosState``, ``decode`` (P:323-337).
     """
     return decode_full_decoder(_SHELLEY_VERSION, "PraosState", decode_praos_state_cbor, data)
 
@@ -549,7 +549,7 @@ def decode_praos_state_cbor(d: Decoder) -> PraosState:
 
     cborg accepts integers and lengths in non-shortest form; so does this.
 
-    Haskell: ``instance Serialise PraosState``, ``decode`` (P:324-337).
+    Haskell: ``instance Serialise PraosState``, ``decode`` (P:323-337).
     """
     n = d.decode_list_len()
     if n != 2:
@@ -1096,7 +1096,7 @@ def praos_check_can_forge(
 
     Only the start is checked: a key past its end was already poisoned by
     ``updateForgeState`` (``HotKey.evolve``), which reports ``KESCouldNotEvolve``
-    first (P:683-686).
+    first (the note on ``PraosCannotForgeKeyNotUsableYet``, P:679-692).
 
     Haskell: ``praosCheckCanForge`` (P:697-717).
     """

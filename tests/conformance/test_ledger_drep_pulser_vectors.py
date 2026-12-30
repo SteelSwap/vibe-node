@@ -65,6 +65,7 @@ from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 from vibe.cardano.ledger.state_store import StateStore
 from vibe.cardano.ledger.state_store.rows import cred_key
 from vibe.cardano.ledger.state_store.snapshots import FrozenMap, ledger_state_groups
+from vibe.tools.oracle.gov_vectors import gov_state_slice
 
 pytestmark = pytest.mark.conformance
 
@@ -217,7 +218,7 @@ def test_pulser_matches_haskell_in_memory(row: dict[str, Any]) -> None:
     raw = bytes.fromhex(row["nes_cbor"])
     nes = nes_codec.decode_new_epoch_state(raw, nes_codec.CONWAY)
     assert nes.nes_el == 3
-    hs = _haskell_pulser_parts(nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw)
+    hs = _haskell_pulser_parts(gov_state_slice(raw))
     pulses, size = _check_pulses(nes, hs)
     n = len(nes.nes_es.es_l_state.ls_cert_state.dstate.ds_accounts.accounts_map)
     assert pulses == max(1, -(-n // size))
@@ -266,8 +267,7 @@ def test_pulser_matches_haskell_over_the_store(row: dict[str, Any], tmp_path: Pa
     raw = bytes.fromhex(row["nes_cbor"])
     with StateStore.open(tmp_path) as store:
         nes = nes_codec.decode_new_epoch_state(raw, nes_codec.CONWAY, store)
-        gov_raw = nes_codec.decode_new_epoch_state(raw, nes_codec.CONWAY).nes_es.es_l_state
-        hs = _haskell_pulser_parts(gov_raw.ls_utxo_state.utxos_gov_state.raw)
+        hs = _haskell_pulser_parts(gov_state_slice(raw))
         es = _epoch_state(nes, hs["proposals"])
         pd = nes.nes_es.es_snapshots.ss_stake_mark_pool_distr
         p = fresh_drep_pulser(3, pd, es, SimpleNamespace(security_parameter=DEVNET_K))
@@ -316,6 +316,5 @@ def test_finish_over_the_store_reads_many_pages(
     raw = bytes.fromhex(row["nes_cbor"])
     with StateStore.open(tmp_path) as store:
         nes = nes_codec.decode_new_epoch_state(raw, nes_codec.CONWAY, store)
-        gov_raw = nes_codec.decode_new_epoch_state(raw, nes_codec.CONWAY).nes_es.es_l_state
-        hs = _haskell_pulser_parts(gov_raw.ls_utxo_state.utxos_gov_state.raw)
+        hs = _haskell_pulser_parts(gov_state_slice(raw))
         _check_pulses(nes, hs)

@@ -867,6 +867,54 @@ async def test_unanswered_query_on_the_listener_closes_and_releases() -> None:
         assert await _balanced(db, before), "the failed run left its forker open"
 
 
+async def test_get_system_start_on_the_listener_reads_protocol_info_cardano() -> None:
+    """``GetSystemStart`` answered from the config the node gives the listener (M7.8.12e).
+
+    The node passes ``pInfoConfig`` of ``protocolInfoCardano`` to its N2C
+    handlers (see :func:`_listener`). Before M7.8.12e that config had no block
+    config, so the query raised and the connection closed.
+
+    Now the listener answers as ``answerQuery`` does (Ledger/Query.hs:250-268),
+    with the block config's system start, which is Byron's
+    (``getSameConfigValue``, Node.hs:43-56).
+    That is the devnet genesis start, 2026-12-22T01:04:47Z: ``UTCTime`` as
+    ``[year, dayOfYear, picosecondsOfDay]``, here ``[2026, 356, 3887 * 10^12]``,
+    the encoding of row 1 of the 11.2.4 capture.
+    """
+    import cbor2
+
+    from vibe.cardano.consensus.hardfork.cardano.node import protocol_info_cardano
+    from vibe.cardano.consensus.hardfork.cardano.protocol_params import protocol_params_from_files
+    from vibe.cardano.node.cardano_config import build_node_configuration
+    from vibe.cardano.node.protocol.cardano import read_genesis_files
+    from vibe.cardano.storage.fs.api import MountPoint
+    from vibe.cardano.storage.fs.io import io_has_fs
+
+    from .test_n2c_server_cutover import _handshake_v23
+
+    env = ROOT / "tests/conformance/vectors/ledger/devnet-conway/env"
+    nc = build_node_configuration(["run", "--config", str(env / "configuration.yaml")])
+    params = protocol_params_from_files(
+        nc.protocol_config, read_genesis_files(nc.protocol_config, nc.protocol_files)
+    )
+    pinfo = protocol_info_cardano(io_has_fs(MountPoint(str(env))), params)
+    _rows, db, cdb, _cfg = _live_fixture()
+    cfg = ExtLedgerCfg(pinfo.pinfo_config)
+    before = db.handle_balance()
+    async with _listener(cdb, cfg) as path:
+        conn = await _handshake_v23(path)
+        try:
+            await conn.send(LOCAL_STATE_QUERY, bytes.fromhex("8108"))  # MsgAcquire VolatileTip
+            assert (await _lsq_reply(conn)).hex() == "8101"
+            await conn.send(LOCAL_STATE_QUERY, bytes.fromhex("82038101"))  # GetSystemStart
+            reply = await _lsq_reply(conn)
+            assert reply == cbor2.dumps([4, [2026, 356, (3600 + 4 * 60 + 47) * 10**12]])
+            await conn.send(LOCAL_STATE_QUERY, bytes.fromhex("8105"))  # MsgRelease
+            assert await _balanced(db, before), "MsgRelease left the forker open"
+        finally:
+            conn.close()
+
+
 async def test_client_closing_while_acquired_releases_the_forker() -> None:
     """A client that closes in ``StAcquired`` without ``MsgRelease`` leaves no forker behind.
 

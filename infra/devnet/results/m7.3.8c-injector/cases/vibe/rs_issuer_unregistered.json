@@ -1,0 +1,48 @@
+{
+ "case": "rs_issuer_unregistered",
+ "end": "2026-12-29T20:05:57.042Z",
+ "expect": {
+  "needles": [
+   "NoCounterForKeyHashOCERT"
+  ],
+  "phases": 1,
+  "served_tip": "e9bfe237a1f7e9ac8db623115ae14740d39f2535a28c441f6fd0dd79bbf915ef",
+  "stage": "header",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_block_no": 4,
+  "verdict": "reject"
+ },
+ "findings": [
+  "VNODE-683"
+ ],
+ "haskell": "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:626-674 doValidateKESSignature",
+ "module": "M7.3.9",
+ "observed": {
+  "connections": 1,
+  "headers_sent": 6,
+  "invalid_block_fetched": true,
+  "invalid_header_sent": true,
+  "needles": {
+   "NoCounterForKeyHashOCERT": 1
+  },
+  "phase": 0,
+  "tip": {
+   "block": 4,
+   "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+   "slot": 65
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "exited": false,
+  "reason": "InvalidBlock: ExtValidationErrorHeader('ExtValidationErrorHeader HeaderProtocolError(error=HardForkValidationErrFromEra(\"HardForkValidationErrFromEra CONWAY: NoCounterForKeyHashOCERT(issuer=b\\'\\\\\\\\xc6XI[\\\\\\\\xfaD\\\\\\\\xe8\\\\\\\\xc9\\\\\\\\xb4\\\\\\\\xe4\\\\\\\\xacw\\\\\\\\x15\\\\\\\\xf8\\\\\\\\xc27j\\\\\\\\xbd\\\\\\\\x1b\\\\\\\\x97IvAU~\\\\\\\\xb5~\\\\\\\\xa7\\')\"))')",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_name": "pool[4] #4",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with NoCounterForKeyHashOCERT; tip stays at ee58a05c2e77dab8",
+ "start": "2026-12-29T20:05:43.896Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "issued by a seeded pool no genesis registers"
+}

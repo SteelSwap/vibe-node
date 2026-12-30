@@ -465,8 +465,10 @@ def _drop_v1_cost_model(nes: Any) -> Any:
     pp_bytes = pp2.to_cbor()
     if ConwayPParams.from_cbor(pp_bytes, 11) != pp2:
         raise ValueError("ConwayPParams does not round-trip")
-    gov = us.utxos_gov_state
-    gov2 = dc.replace(gov, raw=dp._splice_cur_pparams(gov.raw, pp_bytes))
+    from vibe.tools.oracle.gov_state_edit import gov_state_bytes, gov_state_from_bytes
+
+    raw = gov_state_bytes(us.utxos_gov_state)
+    gov2 = gov_state_from_bytes(dp._splice_cur_pparams(raw, pp_bytes))
     ls2 = dc.replace(es.es_l_state, ls_utxo_state=dc.replace(us, utxos_gov_state=gov2))
     return dc.replace(nes, nes_es=dc.replace(es, es_l_state=ls2))
 

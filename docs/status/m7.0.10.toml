@@ -20,3 +20,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "devnet acceptance scripts"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/ledger-oracle/scripts/apply_tx_corpus.py"
+
+[[evidence]]
+label = "M7.0.10d (EVID-4): capture record naming the pinned toolbox build for the devnet-conway chain's env/, snapshot and chain.json (devnet-conway/chain.meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/ledger/devnet-conway/chain.meta.json"

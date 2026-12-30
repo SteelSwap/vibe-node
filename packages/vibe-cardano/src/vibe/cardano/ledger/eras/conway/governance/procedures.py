@@ -90,8 +90,9 @@ GovPurposeId = NewType("GovPurposeId", GovActionId)
 
 Haskell: ``newtype GovPurposeId (p :: GovActionPurpose) = GovPurposeId
 {unGovPurposeId :: GovActionId}`` (P:704-707); its CBOR is the ``GovActionId``'s
-(``deriving newtype``, P:711-714). The purpose index ``p`` is not modelled
-(like key roles); the ``GovAction`` field it appears in fixes it.
+(``deriving newtype instance EncCBOR`` and ``DecCBOR`` of ``GovPurposeId``, P:711-714).
+The purpose index ``p`` is not modelled (like key roles); the ``GovAction`` field it
+appears in fixes it.
 """
 
 
@@ -329,8 +330,8 @@ def decode_voting_procedures(d: Decoder) -> VotingProcedures:
 
     ``decodeMapByKey decCBOR`` over the voters; each voter's ``Map GovActionId
     VotingProcedure`` must be non-empty, else ``fail``. The outer map may be empty
-    here: the transaction body refuses an empty field 19 itself (``fieldGuarded``,
-    Conway TxBody.hs:244-248, m7.1.11). Both maps follow ``decodeMap``'s version
+    here: the transaction body refuses an empty field 19 itself (``bodyFields 19`` is a
+    ``fieldGuarded``, Conway TxBody.hs:244-249, m7.1.11). Both maps follow ``decodeMap``'s version
     rules (from 9 a duplicate key fails) and iterate in Haskell ``Ord``.
     """
     from vibe.cardano.binary.decoder import decode_map, decode_map_by_key
@@ -387,7 +388,8 @@ def decode_gov_action(d: Decoder) -> GovAction:
     """Haskell: ``DecCBOR (GovAction era)`` (P:935-985).
 
     Below version 12 ``Summands "GovAction"``, from 12 ``decodeRecordSum "GovAction"``;
-    both are ``decodeRecordSum`` (Coders.hs:479, 514), so one decoder serves both.
+    both are ``decodeRecordSum`` (``decodeCount`` and ``decodeClosed`` of ``Summands``,
+    cardano-ledger-binary Decoding/Coders.hs:479, 514), so one decoder serves both.
     Tags 0-6 in constructor order; each ``StrictMaybe`` field is
     ``decodeNullStrictMaybe``. The ``ParameterChange`` update is m7.4.2's
     ``PParamsUpdate.decode`` (``SparseKeyed``; an empty map decodes and GOV's

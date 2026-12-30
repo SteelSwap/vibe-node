@@ -34,14 +34,12 @@ from typing import Any
 
 import pytest
 
-from vibe.cardano.binary.decoder import VersionedDecoder, decode_full, decode_rec_d
 from vibe.cardano.binary.decoding import Version
 from vibe.cardano.binary.encoder import Encoder, encode_seq
 from vibe.cardano.core_types import Credential, KeyHash
 from vibe.cardano.ledger.core.base_types import PositiveUnitInterval, ProtVer, mk_active_slot_coeff
 from vibe.cardano.ledger.core.coin import Coin
 from vibe.cardano.ledger.core.rewards import Reward, RewardSet, reward_ord
-from vibe.cardano.ledger.eras.conway.governance._wire import dec_pparams
 from vibe.cardano.ledger.eras.shelley import pool_rank, rewards
 from vibe.cardano.ledger.eras.shelley.ledger_state_codec import (
     decode_new_epoch_state,
@@ -121,20 +119,10 @@ def _load(v: dict) -> tuple[Any, HaskellRewardStart, dict]:  # type: ignore[type
 
 
 def _prev_pparams(nes: Any) -> Any:
-    """``prevPParamsEpochStateL``: field 5 of the 7-field ``ConwayGovState`` (Governance.hs:
-    341-356), read without the proposals and committee, whose decoders are not ported.
+    """``prevPParamsEpochStateL``: ``cgsPrevPParams`` of the ``ConwayGovState``
+    (Governance.hs:246-263), which the codec decodes in place at load (M7.4.3b).
     """
-    raw = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw
-
-    def body(d: VersionedDecoder) -> Any:
-        for _ in range(4):  # proposals, committee, constitution, current
-            d.decode_term()
-        prev = dec_pparams(d)
-        d.decode_term()  # future
-        d.decode_term()  # DRep pulsing state
-        return prev
-
-    return decode_full(9, "ConwayGovState", lambda d: decode_rec_d(d, 7, body), raw)
+    return nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.cgs_prev_pparams
 
 
 @pytest.mark.parametrize("v", VECTORS, ids=[x["file"] for x in VECTORS])

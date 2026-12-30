@@ -1,0 +1,49 @@
+{
+ "case": "fork_shorter_depth3",
+ "end": "2026-12-29T20:00:05.243Z",
+ "expect": {
+  "needles": [],
+  "phases": 2,
+  "served_tip": "2788787ce7c0598b9205c674187775188967366d3b0990fa3d39b7ec4e32bb04",
+  "stage": "",
+  "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "tip_block_no": 5,
+  "verdict": "accept"
+ },
+ "findings": [
+  "VNODE-645"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs:618-632 chainSelectionForBlock (a shorter candidate is not preferred)",
+ "module": "M7.3.8c",
+ "observed": {
+  "connections": 1,
+  "headers_sent": 8,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "needles": {},
+  "phase": 1,
+  "tip": {
+   "block": 5,
+   "epoch": 0,
+   "era": "Conway",
+   "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+   "slot": 73,
+   "slotInEpoch": 73,
+   "slotsToEpochEnd": 427,
+   "syncProgress": "0.66"
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "exited": false,
+  "reason": "kept pool[5] #5, no rejection logged",
+  "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "tip_name": "pool[5] #5",
+  "verdict": "rejected"
+ },
+ "reason": "ended on the expected tip 3a6dc33394385a97 with no rejection logged",
+ "start": "2026-12-29T20:00:01.027Z",
+ "verdict": "pass",
+ "victim": "haskell",
+ "what": "blocks 0-5 adopted, then a shorter fork after block 2 (3'-4'): the victim keeps block 5"
+}
