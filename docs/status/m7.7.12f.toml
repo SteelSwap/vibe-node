@@ -1,0 +1,20 @@
+module = "m7.7.12f"
+state = "merged"
+closes = []
+summary = "Throw-safe locks, core pieces (the locks survey of 2026-12-30, rows 1, 2, 4, 8, 18, 19, 20 and 24). core-A: mk_punish_this_thread, the keep-alive registry's ThreadHandle and the fetch-client registry's cancels hold a resource_registry.ThreadId that pins the registry thread and throws only while it is in its body, under its lock; a punishment thrown after its peer's thread ended hit the thread that reused its ident every time before. Haskell: ThreadIds are unique and throwTo to a finished thread does nothing (InvalidBlockPunishment.hs:48-53). core-B: the node's SIGTERM and SIGINT handlers no longer raise in the main thread; a relay thread delivers the exception with the registry's throwTo, as cardano-node's handler thread throwTos main (TopLevel.hs:101-121), so a masked main gets it when it unmasks; before, a signal left a lock held or main masked dozens of times in 60 seeded trials. core-C: timer._lock is a MaskedCondition (D3 (a)), _OSThread._done a masked event waited for uninterruptibly by cancel_thread (uninterruptibleCancel), _fork and _with_async start their threads masked (forkThread under mask_), the hook installs take their locks masked, and with_registry's exit masks itself before any eval-breaker point and closes the registry even when a throw lands at its entry (bracket). Each fix has a test that fails on the code before it. The lane pieces (S2, S6, S7, S8) are open; D5 and D6 are recorded in docs/specs/gaps/block_production.md."
+
+[[evidence]]
+label = "thread handles pin the thread, not its ident (core-A)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/node/test_throw_safe_handles.py"
+
+[[evidence]]
+label = "signals reach main as a throwTo from a relay thread (core-B)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/node/test_signal_relay.py"
+
+[[evidence]]
+label = "the timer lock, _done, Thread.start and with_registry's exit survive a throw (core-C)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-core/tests/test_throw_safe_core.py"
+
+[[evidence]]
+label = "MaskedCondition, the masked condition helper"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-core/tests/test_masked_condition.py"

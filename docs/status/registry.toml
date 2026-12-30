@@ -1398,6 +1398,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.7.12f"
+slug = "throw-safe-locks-core"
+session = "S7"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.7.13"
 slug = "chainsync-client-validation"
 session = "S7"

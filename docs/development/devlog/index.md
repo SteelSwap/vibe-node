@@ -8,6 +8,10 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-30 — A throw can no longer leave the registry's locks held or hit the wrong thread](2026-12-30-m7-7-12f-throw-safe-locks-core.md)** (M7.7.12f)
+    - The locks survey: CPython raises a throw after a `with` statement's acquire and before its body, so the release never runs; GHC's `withMVar` has no such window
+    - Thread handles pin the thread, not its reused ident; signals reach the main thread as a relay thread's `throwTo`, as cardano-node's handler does
+    - The timer lock, `_done`, `Thread.start` and `with_registry`'s exit survive a throw; `MaskedCondition` is the masked condition helper for the lanes
 - **[2026-12-28 — The node runs on the ported ChainDB, and the legacy storage is gone](2026-12-28-m7-6-9d-chaindb-cutover.md)** (M7.6.9d, VNODE-566)
     - The boot goes through `openChainDB`, the block path and the forge through `addBlockAsync`, and the servers read the ported follower and iterators
     - The legacy ChainDB, LedgerDB, follower, kernel, replay and nonce cache are deleted; the six C2 gates pass with no xfail
