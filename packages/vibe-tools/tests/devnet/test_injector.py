@@ -570,11 +570,11 @@ def test_the_live_step_forges_a_chain_then_runs_its_cases(tmp_path: Path) -> Non
     assert f" --cases {out}/live/cases.json " in calls[-1]
 
 
-def test_the_m7713_battery_judges_every_case_but_rs_block_size() -> None:
+def test_the_m7713_battery_judges_every_case() -> None:
     """injector-m7713.toml (M7.7.13's acceptance, VNODE-574) runs every frozen
-    case but rs_block_size (the coordinator's M7.3.8 class), then the live
-    cases, each judged as landed with nothing excused: a case added to
-    cases.json must join its list or be named here as left out.
+    case (rs_block_size too: Haskell's BlockSizeTooLarge is its ChainSync
+    client's, before any fetch), then the live cases, each judged as landed
+    with nothing excused: a case added to cases.json must join its list.
     """
     from vibe.tools.devnet.battery import load_manifest
 
@@ -587,7 +587,7 @@ def test_the_m7713_battery_judges_every_case_but_rs_block_size() -> None:
     every = {c["name"] for c in json.loads(CASES.read_text())["cases"]}
     listed = frozen["env"]["INJECTOR_CASES"].split()
     assert len(listed) == len(set(listed))
-    assert every - set(listed) == {"rs_block_size"} and set(listed) <= every
+    assert set(listed) == every
     assert live["env"]["INJECTOR_LIVE"] == "1" and "INJECTOR_CASES" not in live["env"]
 
 
