@@ -53,6 +53,7 @@ __haskell_api__ = "Ouroboros.Consensus.Cardano.Node"
 
 __all__ = [
     "ProtocolInfo",
+    "cardano_block_config",
     "cardano_consensus_config",
     "cardano_ledger_config",
     "cardano_top_level_config",
@@ -206,19 +207,67 @@ def cardano_consensus_config(params: CardanoProtocolParams) -> Any:
     return HardForkConsensusConfig(_security_param(params), ledger.shape, per_era)
 
 
+def cardano_block_config(params: CardanoProtocolParams) -> tuple[Any, ...]:
+    """``CardanoBlockConfig``: the eight eras' block configs, Byron's first.
+
+    Byron's is the genesis ``startTime`` and protocol magic
+    (:class:`~vibe.cardano.consensus.config.supports_node.ByronBlockConfig`,
+    the two fields of ``mkByronConfig``'s ``ByronConfig`` that vibe reads).
+    Each Shelley-based era's is ``mkShelleyBlockConfig cardanoProtocolVersion
+    genesisShelley (shelleyBlockIssuerVKey <$> credssShelleyBased)``, the
+    issuer keys being the cold keys of the node's leader credentials (none on
+    a node that does not forge). ``getSystemStart`` of the tuple is Byron's
+    (``getSameConfigValue``).
+
+    Haskell: ``CardanoBlockConfig`` (Cardano/Block.hs:1184-1196), as ``cfg``
+    of ``protocolInfoCardano`` fills it (Cardano/Node.hs:824-875).
+
+    Haskell: ``blockConfigShelley`` (Cardano/Node.hs:645-650); the later
+    eras' configs are built the same way.
+    """
+    from vibe.cardano.consensus.config.supports_node import (
+        byron_block_config,
+        mk_shelley_block_config,
+    )
+    from vibe.cardano.consensus.hardfork.cardano.eras import DIJKSTRA_ERA_INDEX
+    from vibe.cardano.ledger.core.keys import hash_key
+
+    byron = params.byron_protocol_params.byron_genesis
+    genesis = params.cardano_ledger_transition_config.shelley_genesis
+    cold_keys = [
+        c.can_be_leader.praos_can_be_leader_cold_ver_key
+        for c in params.shelley_based_protocol_params.shelley_based_leader_credentials
+    ]
+    issuers = {bytes(hash_key(vk)): bytes(vk) for vk in cold_keys}
+    return (
+        byron_block_config(byron.start_time, byron.protocol_magic),
+        *(
+            mk_shelley_block_config(
+                params.cardano_protocol_version,
+                genesis,
+                issuers,
+                is_before_conway=era < CardanoEra.CONWAY,
+            )
+            for era in range(CardanoEra.SHELLEY, DIJKSTRA_ERA_INDEX + 1)
+        ),
+    )
+
+
 def cardano_top_level_config(params: CardanoProtocolParams) -> TopLevelConfig:
-    """``cfg`` of ``protocolInfoCardano``: consensus, ledger, checkpoints.
+    """``cfg`` of ``protocolInfoCardano``: consensus, ledger, block config, checkpoints.
 
-    The block, codec and storage configs of ``cfg`` (Node.hs:824-877) are not built:
+    The codec and storage configs of ``cfg`` (Node.hs:824-877) are not built:
     vibe's block decoding (3.8c) and storage take their parameters directly,
-    so those fields are ``None``.
+    so those fields are ``None``. The block config (:func:`cardano_block_config`)
+    is what the system start and network magic are read from, for
+    LocalStateQuery and for the node's blockchain time.
 
-    Haskell: ``cfg`` (Node.hs:824-875).
+    Haskell: ``cfg`` (Cardano/Node.hs:824-875).
     """
     return TopLevelConfig(
         protocol=cardano_consensus_config(params),
         ledger=cardano_ledger_config(params),
-        block=None,
+        block=cardano_block_config(params),
         codec=None,
         storage=None,
         checkpoints=params.cardano_checkpoints,
