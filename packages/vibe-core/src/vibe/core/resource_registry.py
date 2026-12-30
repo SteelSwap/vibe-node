@@ -768,7 +768,8 @@ def _ensure_redelivering_hook() -> None:
     """Install :func:`_redelivering_hook` unless it is the hook in place."""
     if getattr(sys.unraisablehook, "__vibe_redelivers__", False):
         return
-    with _redeliver_install_lock:
+    # Masked: a throw cannot land just after the bare acquire (M7.7.12f row 20).
+    with _MASK, _redeliver_install_lock:
         current = sys.unraisablehook
         if not getattr(current, "__vibe_redelivers__", False):
             sys.unraisablehook = _redelivering_hook(current)
@@ -1690,7 +1691,8 @@ def _install_main_wake() -> None:
     global _wake_installed
     if _WAKE_SIGNAL is None or threading.current_thread() is not threading.main_thread():
         return
-    with _wake_lock:
+    # Masked: a throw cannot land just after the bare acquire (M7.7.12f row 20).
+    with _MASK, _wake_lock:
         if not _wake_installed and signal.getsignal(_WAKE_SIGNAL) is signal.SIG_DFL:
             signal.signal(_WAKE_SIGNAL, _wake)
             _wake_installed = True
@@ -2468,13 +2470,19 @@ class _Registry:
 
             return _OSThread(label, body, on_start=on_start, on_exit=on_exit)
 
-        key, thread = self._allocate_with(context, alloc, lambda t: t.cancel_thread())
-        with self._lock.masked():
-            self._release_threads[key.resource_id] = thread
-        if linked:
-            thread.add_link(lambda exc: self._deliver(label, exc))
-        # Started only once registered, so it cannot end before it is tracked.
-        thread.start()
+        # forkThread forks under mask_ (RR:1312-1359): from the allocation to
+        # the start nothing can land, so a throw can neither leave an
+        # allocated thread unstarted nor land inside Thread.start (its
+        # _active_limbo_lock and _started Event, M7.7.12f row 18). A throw
+        # that arrives meanwhile is raised once the thread runs.
+        with _MASK:
+            key, thread = self._allocate_with(context, alloc, lambda t: t.cancel_thread())
+            with self._lock.masked():
+                self._release_threads[key.resource_id] = thread
+            if linked:
+                thread.add_link(lambda exc: self._deliver(label, exc))
+            # Started only once registered, so it cannot end before it is tracked.
+            thread.start()
         return thread
 
     def fork_thread[A](self, label: str, body: Callable[[], A]) -> Thread[A]:
@@ -2638,11 +2646,15 @@ def link(thread: Thread[Any]) -> None:
 
 def _with_async[A, B](label: str, action: Callable[[], A], inner: Callable[[Thread[A]], B]) -> B:
     thread = _OSThread(label, action)
-    thread.start()
+    started = False
     try:
+        with _MASK:  # withAsync forks masked (MA:227-230; M7.7.12f row 18)
+            thread.start()
+            started = True
         return inner(thread)
     finally:
-        thread.cancel_thread()
+        if started:
+            thread.cancel_thread()
 
 
 def with_async[A, B](action: Callable[[], A], inner: Callable[[Thread[A]], B]) -> B:
