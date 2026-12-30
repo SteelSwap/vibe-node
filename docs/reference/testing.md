@@ -1917,6 +1917,67 @@ flowchart LR
 `python -m vibe.tools.oracle.resign_vectors --check` re-asks the oracle
 (Docker; the pinned e5, e6 and e7 images all give the frozen bytes).
 
+## Block-only transaction outcomes (M7.0.11g)
+
+Some transaction outcomes exist only inside a block: the mempool never sees
+them, or judges them another way. The conformance audit lists them as gaps
+G13 and G18 and the blocks-body "cheap list".
+`vibe.tools.conformance.block_only_cases` builds one block per outcome:
+
+* it builds and signs the transactions itself, with the tx corpus's builder
+  (`tx_corpus_gen.Draft`, `finish`);
+* it puts them in the body of block 68 of the re-signing chain;
+* it re-signs the header over the new body (`resign`: same pool, slot, VRF
+  proof and opcert; a new body size and body hash).
+
+Header checks therefore pass, and the ledger decides.
+
+```mermaid
+flowchart LR
+    S["re-signing chain snapshot 1285<br/>+ gov set-up + planted outputs"] --> P10["state at PV 10"]
+    S --> P11["state at PV 11"]
+    T["case transactions<br/>(built, signed)"] --> B["block 68 body<br/>header re-signed"]
+    B --> O["apply_block (e7)<br/>verdicts.jsonl"]
+    P10 --> O
+    P11 --> O
+    B --> V["vibe ledger sink"]
+    P10 --> V
+    P11 --> V
+    O --> C{"same verdict,<br/>failures, digests?"}
+    V --> C
+```
+
+Every case is judged at protocol version 10 and 11. The cases:
+
+| Cases | Outcome | Haskell (cardano-ledger 8af7a3a9) |
+|---|---|---|
+| `refs_block_*` | `BodyRefScriptsSizeTooBig`: at 1 MiB and one byte over; an output created earlier in the block; a collateral return created earlier in the block; a spent output referenced again (the block-start UTxO up to PV 10, a running union from PV 11) | Conway `Rules/Bbody.hs:343-384` |
+| `tx_refs_*` | `ConwayTxRefScriptsSizeTooBig` on the block path: at 200 KiB, one byte over, and over only once an earlier transaction's output is counted | Conway `Rules/Ledger.hs:467-481` |
+| `x2_*` | an IsValid=False transaction whose withdrawal, treasury value, certificate, vote, proposal or reference-script size would fail, one at a time and all together, plus the same body flagged valid | Conway `Rules/Ledger.hs:375-437` |
+| `mempool_only_*` | an unelected committee member's vote (a MEMPOOL check before PV 11, a GOV check from PV 11), and a transaction whose inputs are all spent | Conway `Rules/Mempool.hs:113-140` |
+| `input_set_empty` | no spend inputs; the outputs and fee are paid by a reward withdrawal | Shelley `Rules/Utxo.hs:440` |
+| `same_block_*` | after an IsValid=False transaction, a later transaction in the same block spends its collateral return, its regular output, its collateral input or its regular input | Babbage `Rules/Utxo.hs:477-502`, `Collateral.hs:43-60` |
+| `flag_*` | mis-flagged transactions in both directions, a flagged-invalid transaction without scripts, and a correctly flagged failing script | Babbage `Rules/Utxos.hs:139-155, 201-222` |
+| `control_*` | block 68 unchanged, and one plain payment | |
+
+The derived states are not committed: `derive_snapshot` rebuilds them, and
+`manifest.json` records their SHA-256. The inputs are committed:
+
+* `tests/conformance/vectors/block/block-only-cases/blocks/*.cbor`;
+* `manifest.json`, which holds no expected answer. Both paths are listed in
+  `provenance.INPUTS`.
+
+`python -m vibe.tools.conformance.block_only_cases --freeze` asks the pinned
+e7 image and writes `verdicts.jsonl` and `meta.json`. Until that runs,
+`test_block_only_cases.py` checks only the inputs and that vibe returns a
+verdict for every case. Its Haskell comparison is pending (`require_frozen`).
+
+The first run found a crash. vibe raised `NotImplementedError` for
+`flag_valid_script_fails`: Haskell rejects that block with
+`ValidationTagMismatch`, but the block path formats the whole failure, and
+`PlutusFailure`'s `repr` forced the held script-failure text (M7.8.10). The
+`repr` no longer forces it.
+
 ## Running Subsets
 
 ```bash
