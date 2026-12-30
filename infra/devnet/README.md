@@ -88,9 +88,11 @@ candidate nonce therefore freezes inside each epoch, as on mainnet. The
 flip side is a short forecast horizon: if no block is forged for 3k/f slots,
 every node stops forging (`TraceNoLedgerView`; vibe-node logs
 `With label "Cardano", Could not obtain ledger view for slot N` at ERROR) and
-the chain halts for good. With two of the three pools forging that is about a 1 in 300 chance over
-a 5-minute run at f = 0.5, and negligible at 0.2; a single pool alone halts
-within minutes.
+the chain halts for good. With two of the three pools forging (one third of
+the stake each, pool 3 offline) the model rate is p·q^L per slot, with p = 1 -
+(1-f)^(2/3) and L = 3k/f: 0.042 halts an hour on `conway` (one per 24 h on
+average), 0.071 at f = 0.2 and 0.013 at f = 0.5. A single pool alone halts
+about 3.6 times an hour. "Stall-rate soak" below measures it.
 
 The header protocol version comes from the node, not the genesis.
 `cardanoProtocolVersion` is 12.0 when `ExperimentalHardForksEnabled` is on and
@@ -122,6 +124,30 @@ Values the Haskell node refuses are refused before create-env runs: a
 records the values the genesis carries as `slots_per_kes_period` and
 `max_kes_evolutions`, the battery runner's `requires` key names. The opcerts
 create-env issues start at KES period 0 whatever the period length.
+
+### Security parameter (`--security-param K`)
+
+cardano-testnet 11.2.4 hard-codes k = 5 (`Testnet/Components/Configuration.hs:138-142`)
+and has no flag for it. `--security-param K` (through `DEVNET_INIT_ARGS`, any
+profile) patches it into both genesis files and recomputes both hashes:
+consensus takes k from the Byron genesis and only `assert`s that it equals the
+Shelley one (`Ouroboros/Consensus/Cardano/Node.hs:790-791`), while the
+stability window 3k/f and the randomness window 4k/f use the Shelley value.
+`ShelleyGenesisHash` is Blake2b-256 of the file; `ByronGenesisHash` is
+Blake2b-256 of the canonical JSON rendering (`readGenesisData`,
+`Cardano/Chain/Genesis/Data.hs:165-181`), which `init_env.py` reproduces
+(its test checks it against create-env's own hash). `devnet.json` records
+`security_param` and `byron_security_param`.
+
+It is a measurement knob for candidate profiles. The committed profiles keep
+k = 5, and so do the batteries and fixtures that `require` it. Byron k also
+sets the ImmutableDB chunk size (10k slots), so another k moves the chunk
+boundaries too.
+
+```bash
+# The stall-rate candidate P2: k = 10, f = 0.1 (3k/f and 4k/f stay 300 and 400).
+DEVNET_INIT_ARGS='--security-param 10 --active-slots-coeff 0.1'
+```
 
 ### Era triggers (`--era-trigger ERA=EPOCH`)
 
@@ -2655,6 +2681,53 @@ summary for the tie and fork cases.
 Not here yet: `KESAfterEndOCERT`, which the re-signing chain cannot carry
 (every slot is in KES period 0).
 
+## Stall-rate soak (`stall_soak.sh`, M7.0.6d)
+
+`scripts/stall_soak.sh` (VNODE-809) runs only the two Haskell producers, pool 3
+offline, for `SOAK_SECONDS` and records every halt and stall from their own
+traces (`vibe.tools.devnet.stall`, the host's python3). Each devnet is a
+compose sub-project `$PROJECT-s<n>` with a fresh environment. After a halt the
+soak records it, stops that devnet and starts the next one, so a hold keeps
+measuring. Hold the long slot for at most 3 h a run and split longer
+measurements:
+
+```bash
+infra/devnet/devnet-run --purpose "stall soak" --duration 3h \
+    -- env SOAK_SECONDS=10500 infra/devnet/scripts/stall_soak.sh
+# A candidate profile, as scratch parameters only:
+infra/devnet/devnet-run --purpose "stall soak P2" --duration 3h \
+    -- env SOAK_SECONDS=10500 DEVNET_INIT_ARGS='--security-param 10 --active-slots-coeff 0.1' \
+    infra/devnet/scripts/stall_soak.sh
+# The deterministic check: pause both producers right after a shared block at
+# t, unpause at t+D (one fresh devnet per D):
+infra/devnet/devnet-run --purpose "stall pause check" --duration 1h \
+    -- env SOAK_SECONDS=3300 STALL_ARGS='--pause 150,150,150,320,320,320' \
+    infra/devnet/scripts/stall_soak.sh
+```
+
+What a halt looks like, at the pins (the module docstring has the citations):
+the forecast reaches slots t+1 to t+L only, with L = ceiling(3k/f); from t+L+1
+each producer traces `Forge.Loop.NoLedgerView` once per checked slot up to the
+HFC horizon B, the first epoch boundary at or after t+L+1. That is at most
+B - (t+L+1) lines, fewer if slots were skipped. After B comes
+`BlockchainTime.CurrentSlotUnknown` every 60 s. The soak tells a halt from a
+recovered stall by the producers' tips (equal and frozen, and the wall clock
+past t+L+1), not by CurrentSlotUnknown alone: a partition side that outlasts
+B logs it too and can still recover.
+
+Per devnet the record has: check coverage per producer and the runs of slots
+no producer checked (`StartLeadershipCheck`), the leader slots (`NodeIsLeader`)
+against φ = 1 - (1-f)^(1/3) per producer and the fitted p over the slots both
+evaluated, the leader-gap and chain-gap counts at 50 to 300 slots, orphaned
+forges, every NoLedgerView burst (first and last slot, count, how it ended),
+and the halt (tip slot, block, epoch, time since genesis, B, the NoLedgerView
+count per producer, checks in (t, t+L]). `summary.json` combines the devnets:
+halts per hour with an exact Poisson interval, the halt rate fitted from p̂
+(Wilson interval), and the gap counts against the model at the nominal and
+the fitted p. Output is under `$DEVNET_LOG_DIR/$PROJECT.stall/` (see the
+script header). `python3 -m vibe.tools.devnet.stall analyze LOG...` runs the
+same analysis over a kept compose log.
+
 ## Files
 
 | Path | What it is |
@@ -2687,6 +2760,7 @@ Not here yet: `KESAfterEndOCERT`, which the re-signing chain cannot carry
 | `scripts/run_f_one.sh` | the M7.3.6 check on an `activeSlotsCoeff = 1` devnet with vibe-node as pool 3 |
 | `scripts/run_tcp_tests.sh` | the `tcp`-marked tests (real localhost sockets, deselected everywhere else) in the `devnet-tests` image, in the short slot with `--require-image-commit`, after a long-slot build of the same commit (m7.0.15b; first run 2026-12-28 at `b2e2fc50`: 8 of 8 passed; see `docs/reference/testing.md`, "The tcp lane") |
 | `scripts/sample_haskell_queries.sh` | one sample of `query tip`, `protocol-state` and `era-history`, run inside `haskell-node-1` |
+| `scripts/stall_soak.sh` | the M7.0.6d stall-rate soak of the Haskell-only devnet (`vibe.tools.devnet.stall` on the host; see "Stall-rate soak") |
 | `scripts/memsoak.sh` | memory soak with the m7.0.13 sampler (`vibe.tools.oracle.memsampler`, run on the host) and the tip monitor; see `docs/development/preview-sync-benchmark.md` |
 | `scripts/tipmon-check.sh` | the tip monitor's verification phases (control, partition, stop-vibe, freeze) and the m7.0.7b acceptance checks |
 | `scripts/scenario.sh`, `scenarios/docker-compose.scenarios.yml` | the m7.0.12 devnet scenarios (`vibe.tools.oracle.scenarios`, run on the host) and their per-link networks plus the Haskell control subject `haskell-subject` |

@@ -64,6 +64,28 @@ length (measured: the opcerts of the devnet fixture
 tests/conformance/vectors/block/devnet-resign-chain/keys encode KES period 0),
 so nothing else in the environment depends on the two knobs.
 
+Security parameter (``--security-param K``, M7.0.6d, VNODE-809). cardano-testnet
+11.2.4 hard-codes k = 5 in the Shelley genesis (``securityParam``,
+Testnet/Components/Configuration.hs:138-142) and writes the same 5 as the
+Byron genesis ``protocolConsts.k``; create-env has no flag for either. The
+Cardano protocol takes consensus k from the Byron genesis and only
+``assert``s that it equals the Shelley one (``k = assert (kByron == kShelley)
+kByron``, ouroboros-consensus-cardano Ouroboros/Consensus/Cardano/Node.hs:
+790-791), while the ledger globals, the stability window 3k/f (the forecast
+horizon and the HFC safe zone) and the randomness window 4k/f use the Shelley
+value (``mkShelleyGlobals``, Shelley/Genesis.hs:768-789; Node.hs:561, 632).
+So the knob patches both files together and recomputes both hashes:
+``ShelleyGenesisHash`` is Blake2b-256 of the file bytes, ``ByronGenesisHash``
+is Blake2b-256 of the canonical JSON rendering of the parsed file
+(``readGenesisData``, cardano-ledger eras/byron/ledger/impl/src/Cardano/Chain/
+Genesis/Data.hs:165-181; ``canonical_json`` below). Byron k is a ``BlockCount``
+read as an Int54 (Data.hs:100), Shelley k a ``NonZero Word64`` (Genesis.hs:312),
+so 0 is refused. Byron k also sets the ImmutableDB chunk size (10k slots, the
+Byron ``kEpochSlots`` the HFC's first era gives the chunk info), so a run with
+another k has other chunk boundaries. It is a measurement knob for candidate
+profiles (the stall-rate soak, ``scripts/stall_soak.sh``); the committed
+profiles keep k = 5.
+
 Era triggers (``--era-trigger ERA=EPOCH``, repeatable; M7.3.12, M7.3.15,
 M7.8.13). cardano-testnet forks every era at epoch 0
 (``defaultYamlHardforkViaConfig``, Testnet/Defaults.hs:246-325). The knob
@@ -316,6 +338,69 @@ def apply_kes_knobs(out: Path, slots_per_period: int | None, max_evolutions: int
     cfg_path.write_text(json.dumps(cfg, indent=4) + "\n")
 
 
+def security_param(text: str) -> int:
+    """``--security-param``: a positive k both genesis files can carry."""
+    value = int(text)
+    # Shelley: NonZero Word64 (Genesis.hs:312); Byron: an Int54 BlockCount (Data.hs:100).
+    if not 0 < value < 2**53:
+        raise argparse.ArgumentTypeError(f"{value}: k must be positive and fit the Byron Int54")
+    return value
+
+
+def _canonical_string(text: str) -> bytes:
+    # Text.JSON.Canonical escapes only the quote and the backslash.
+    return b'"' + text.replace("\\", "\\\\").replace('"', '\\"').encode() + b'"'
+
+
+def canonical_json(value: object) -> bytes:
+    """``renderCanonicalJSON``: no whitespace, keys sorted bytewise, integers only."""
+    if isinstance(value, dict):
+        items = sorted(value.items(), key=lambda kv: kv[0].encode())
+        body = b",".join(_canonical_string(k) + b":" + canonical_json(v) for k, v in items)
+        return b"{" + body + b"}"
+    if isinstance(value, list):
+        return b"[" + b",".join(canonical_json(v) for v in value) + b"]"
+    if isinstance(value, bool):
+        return b"true" if value else b"false"
+    if value is None:
+        return b"null"
+    if isinstance(value, int):
+        return str(value).encode()
+    if isinstance(value, str):
+        return _canonical_string(value)
+    raise TypeError(f"canonical JSON has no {type(value).__name__}: {value!r}")
+
+
+def byron_genesis_hash(path: Path) -> str:
+    """``ByronGenesisHash``: Blake2b-256 of the canonical rendering (Data.hs:179)."""
+    return hashlib.blake2b(
+        canonical_json(json.loads(path.read_text())), digest_size=32
+    ).hexdigest()
+
+
+def apply_security_param(out: Path, k: int | None) -> None:
+    """Set k in the Shelley and the Byron genesis and rehash both.
+
+    No knob leaves both files byte for byte what create-env and the profile wrote.
+    """
+    if k is None:
+        return
+    sg_path = out / "shelley-genesis.json"
+    sg = json.loads(sg_path.read_text())
+    sg["securityParam"] = k
+    sg_path.write_text(json.dumps(sg, indent=4) + "\n")
+    bg_path = out / "byron-genesis.json"
+    bg = json.loads(bg_path.read_text())
+    bg["protocolConsts"]["k"] = k
+    bg_path.write_text(json.dumps(bg, indent=4, ensure_ascii=False) + "\n")
+    cfg_path = out / "configuration.yaml"  # JSON content, v2 schema
+    cfg = json.loads(cfg_path.read_text())
+    proto = cfg["Configuration"]["Protocol"]
+    proto["ShelleyGenesisHash"] = blake2b_256(sg_path)
+    proto["ByronGenesisHash"] = byron_genesis_hash(bg_path)
+    cfg_path.write_text(json.dumps(cfg, indent=4) + "\n")
+
+
 def rewrite_topologies(out: Path) -> None:
     """Point each node's local roots at the other pools' compose services."""
     for i, _service in SERVICES.items():
@@ -350,6 +435,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--slots-per-kes-period", type=slots_per_kes_period)
     p.add_argument("--max-kes-evolutions", type=max_kes_evolutions)
     p.add_argument(
+        "--security-param",
+        type=security_param,
+        metavar="K",
+        help="k in both the Shelley and the Byron genesis (measurement profiles only)",
+    )
+    p.add_argument(
         "--era-trigger",
         type=parse_era_trigger,
         action="append",
@@ -375,6 +466,7 @@ def main(argv: list[str] | None = None) -> int:
     create_env(staging, args)
     apply_profile(staging, args.profile)
     apply_kes_knobs(staging, args.slots_per_kes_period, args.max_kes_evolutions)
+    apply_security_param(staging, args.security_param)
     if args.profile != "testnet-default":
         apply_era_triggers(staging, schedule)
     rewrite_topologies(staging)
@@ -392,6 +484,9 @@ def main(argv: list[str] | None = None) -> int:
         "active_slots_coeff": sg["activeSlotsCoeff"],
         "system_start": sg["systemStart"],
         "security_param": sg["securityParam"],
+        "byron_security_param": json.loads((out / "byron-genesis.json").read_text())[
+            "protocolConsts"
+        ]["k"],
         "slots_per_kes_period": sg["slotsPerKESPeriod"],
         "max_kes_evolutions": sg["maxKESEvolutions"],
         "genesis_protocol_version": sg["protocolParams"]["protocolVersion"],
