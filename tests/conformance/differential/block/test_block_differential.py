@@ -769,6 +769,59 @@ def test_haskell_atoms_read_every_argument_form() -> None:
     assert haskell_atoms("ExtraRedeemers (ConwaySpending (AsIx {unAsIx = 0}) :| [])") == [
         "ConwaySpending", 0,
     ]  # fmt: skip
+    # derived ``Show`` names the constructor, ``ConwayWithdrawing`` (Conway/Scripts.hs:206);
+    # ``ConwayRewarding`` is a pattern synonym and never shown
+    assert haskell_atoms("MissingRedeemers [(ConwayWithdrawing (AsIx {unAsIx = 2}),h)]") == [
+        "ConwayWithdrawing", 2,
+    ]  # fmt: skip
+
+
+def test_network_and_credential_constructors_are_atoms() -> None:
+    """A ``Network`` and a ``Credential``'s constructor are compared, not dropped
+    (bbody-cases ``utxo_tail_network_then_size/2``: ``WrongNetworkInTxBody Mismatch
+    {supplied: Mainnet, expected: Testnet}``); sets sort in Haskell's derived ``Ord``,
+    constructor order first (Credential.hs:98-101, BaseTypes.hs:885-888).
+    """
+    from pycardano.hash import ScriptHash, VerificationKeyHash
+
+    from vibe.cardano.core_types import Credential
+    from vibe.cardano.ledger.core.base_types import Network
+    from vibe.cardano.ledger.eras.conway.rules.utxo import WrongNetworkInTxBody
+
+    text = "WrongNetworkInTxBody Mismatch (RelEQ) {supplied: Mainnet, expected: Testnet}"
+    want = haskell_atoms(text)
+    assert want == ["Mainnet", "Testnet"]
+    assert vibe_atoms(WrongNetworkInTxBody(Network.MAINNET, Network.TESTNET)) == want
+    assert vibe_atoms(WrongNetworkInTxBody(Network.TESTNET, Network.MAINNET)) != want
+    h = "499766b0de0b887fbbe61f99aff47c05660b51dc3af52444f24d11a0"
+    shown = f'StakeKeyNotRegisteredDELEG (KeyHashObj (KeyHash {{unKeyHash = "{h}"}}))'
+    key = Credential(VerificationKeyHash(bytes.fromhex(h)))
+    script = Credential(ScriptHash(bytes.fromhex(h)))
+    assert haskell_atoms(shown) == ["KeyHashObj", h] == vibe_atoms(key)
+    assert vibe_atoms(script) == ["ScriptHashObj", h]
+    # every script credential sorts before every key credential, whatever the bytes
+    low = Credential(VerificationKeyHash(bytes(28)))
+    assert vibe_atoms({low, script}) == ["ScriptHashObj", h, "KeyHashObj", "00" * 28]
+
+
+def test_missing_redeemers_atoms_are_item_and_script_hash() -> None:
+    """``MissingRedeemers`` carries ``(PlutusPurpose AsItem era, ScriptHash)`` pairs
+    (Conway/Rules/Utxow.hs), not ``ExtraRedeemers``' indices: its atoms are the purpose,
+    the item's and the script hash, as the ``Show`` text gives them.
+    """
+    from pycardano.hash import ScriptHash
+    from pycardano.transaction import TransactionInput
+
+    from vibe.cardano.ledger.eras.conway.rules.utxow import MissingRedeemers
+
+    tx, sh = "ab" * 32, "cd" * 28
+    shown = (
+        "MissingRedeemers ((ConwaySpending (AsItem {unAsItem = TxIn (TxId {unTxId = "
+        f'SafeHash "{tx}"}}) (TxIx {{unTxIx = 1}})}}),ScriptHash "{sh}") :| [])'
+    )
+    item = TransactionInput.from_primitive([bytes.fromhex(tx), 1])
+    vibe = MissingRedeemers((((0, item), ScriptHash(bytes.fromhex(sh))),))
+    assert vibe_atoms(vibe) == haskell_atoms(shown) == ["ConwaySpending", tx, 1, sh]
 
 
 def test_compare_verdicts_compares_mismatch_arguments() -> None:

@@ -765,16 +765,27 @@ _HS_ATOM = re.compile(
     r"|\[(0x[0-9a-f]{2}(?:, 0x[0-9a-f]{2})*)\]"
     r"|(?<![0-9A-Za-z_.'])([0-9a-f]{56}|[0-9a-f]{64})(?![0-9A-Za-z_.'])"
     r"|(?<![0-9A-Za-z_.'\"])(-?\d+)(?![0-9A-Za-z_.'\"])"
-    r"|\b(Conway(?:Spending|Minting|Certifying|Rewarding|Voting|Proposing))\b"
+    r"|\b(Conway(?:Spending|Minting|Certifying|Withdrawing|Voting|Proposing)"
+    r"|Testnet|Mainnet|ScriptHashObj|KeyHashObj)\b"
 )
 _HS_PURPOSES = (
     "ConwaySpending",
     "ConwayMinting",
     "ConwayCertifying",
-    "ConwayRewarding",
+    "ConwayWithdrawing",  # ``ConwayRewarding`` is only a pattern synonym (Scripts.hs:319-320)
     "ConwayVoting",
     "ConwayProposing",
 )
+_HS_NAMED_ORD = {
+    # PlutusPurpose's constructors (Conway/Scripts.hs:202-208), ``Network``
+    # (BaseTypes.hs:885-888: Testnet | Mainnet) and ``Credential`` (Credential.hs:98-101:
+    # ScriptHashObj | KeyHashObj): derived ``Ord`` is constructor order, not the name's.
+    **{n: f"\x00{i}" for i, n in enumerate(_HS_PURPOSES)},
+    "Testnet": "\x000",
+    "Mainnet": "\x001",
+    "ScriptHashObj": "\x000",
+    "KeyHashObj": "\x001",
+}
 _HS_ESCAPES = {
     "NUL": 0, "SOH": 1, "STX": 2, "ETX": 3, "EOT": 4, "ENQ": 5, "ACK": 6, "BEL": 7,
     "BS": 8, "HT": 9, "LF": 10, "VT": 11, "FF": 12, "CR": 13, "SO": 14, "SI": 15,
@@ -841,12 +852,13 @@ def haskell_atoms(text: str) -> list[Any]:
 
     Hashes and byte strings (quoted hex, a quoted literal decoded to its bytes, a
     ``[0x..]`` byte array, a bare 28- or 32-byte hex hash) as lower-case hex;
-    integers (a ``Rational``'s ``n % d`` is two); redeemer purposes by name.
-    Constructor names, units and record field names carry no atom.
+    integers (a ``Rational``'s ``n % d`` is two); redeemer purposes, ``Network``s and
+    a ``Credential``'s constructor (``ScriptHashObj``/``KeyHashObj``) by name. Other
+    constructor names, units and record field names carry no atom.
     """
     out: list[Any] = []
     for m in _HS_ATOM.finditer(text):
-        lit, arr, bare, num, purpose = m.groups()
+        lit, arr, bare, num, named = m.groups()
         if lit is not None:
             out.append(
                 lit if re.fullmatch(r"(?:[0-9a-f]{2}){4,}", lit) else _haskell_string(lit).hex()
@@ -858,8 +870,13 @@ def haskell_atoms(text: str) -> list[Any]:
         elif num is not None:
             out.append(int(num))
         else:
-            out.append(purpose)
+            out.append(named)
     return out
+
+
+def _ord_key(o: Any) -> list[Any]:
+    """Haskell's derived ``Ord`` on :func:`vibe_atoms`: a named atom by constructor index."""
+    return [_HS_NAMED_ORD.get(a, a) if isinstance(a, str) else a for a in vibe_atoms(o)]
 
 
 def vibe_atoms(o: Any) -> list[Any]:
@@ -867,11 +884,14 @@ def vibe_atoms(o: Any) -> list[Any]:
 
     Bytes and strings as hex (a ``Text`` or ``ByteString`` Haskell shows as a literal),
     integers, a ``Fraction`` as numerator and denominator, sets and maps in Haskell's
-    ``Ord`` order (``fromList`` prints them sorted), redeemer purposes by their ``Show``
-    name; an exception through its fields, or its ``error``/``args``.
+    ``Ord`` order (``fromList`` prints them sorted), redeemer purposes, a ``Network`` and
+    a credential's constructor by their ``Show`` name; an exception through its fields,
+    or its ``error``/``args``.
     """
     from fractions import Fraction
 
+    if isinstance(o, enum.Enum) and type(o).__name__ == "Network":
+        return [o.name.capitalize()]  # ``Show Network``: Testnet, Mainnet
     if o is None or isinstance(o, (bool, enum.Enum)):
         return []
     if isinstance(o, str):
@@ -888,9 +908,16 @@ def vibe_atoms(o: Any) -> list[Any]:
     if name == "TransactionInput":
         return vibe_atoms(o.transaction_id) + vibe_atoms(o.index)
     if name == "StakeCredential":
-        return vibe_atoms(o.credential)
-    if name in ("ExtraRedeemers", "MissingRedeemers"):
+        kind = "ScriptHashObj" if type(o.credential).__name__ == "ScriptHash" else "KeyHashObj"
+        return [kind, *vibe_atoms(o.credential)]
+    if name == "ExtraRedeemers":
         return [a for tag, ix in o.purposes for a in [_HS_PURPOSES[tag], *vibe_atoms(ix)]]
+    if name == "MissingRedeemers":  # ``(PlutusPurpose AsItem era, ScriptHash)``: item, not index
+        return [
+            a
+            for (tag, item), sh in o.redeemers
+            for a in [_HS_PURPOSES[tag], *vibe_atoms(item), *vibe_atoms(sh)]
+        ]
     if dataclasses.is_dataclass(o) and not isinstance(o, type):
         return [a for f in dataclasses.fields(o) for a in vibe_atoms(getattr(o, f.name))]
     if getattr(type(o), "__slots__", None) == () and not getattr(o, "__dict__", None):
@@ -899,9 +926,9 @@ def vibe_atoms(o: Any) -> list[Any]:
         inner = getattr(o, "error", None)
         return vibe_atoms(inner if inner is not None else list(o.args))
     if isinstance(o, dict):
-        return [a for k in sorted(o, key=vibe_atoms) for a in vibe_atoms(k) + vibe_atoms(o[k])]
+        return [a for k in sorted(o, key=_ord_key) for a in vibe_atoms(k) + vibe_atoms(o[k])]
     if isinstance(o, (set, frozenset)):
-        return [a for x in sorted(o, key=vibe_atoms) for a in vibe_atoms(x)]
+        return [a for x in sorted(o, key=_ord_key) for a in vibe_atoms(x)]
     if isinstance(o, (list, tuple)):
         return [a for x in o for a in vibe_atoms(x)]
     raise TypeError(f"no atoms for {name}")

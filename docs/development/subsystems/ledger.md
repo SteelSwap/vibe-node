@@ -5185,8 +5185,10 @@ constructor by constructor, down to each leaf failure, plus every failure's payl
 Haskell's text, in order, LEDGERS's nested failures included (values, collateral deltas,
 integrity hashes, redeemer purposes, credentials, ex-units, sizes), is vibe's. It kills a
 fifth mutant the other block tests missed: `ValueNotConservedUTxO` with consumed and
-produced swapped. Constructor names inside a payload (`KeyHashObj` or `ScriptHashObj`)
-are not compared. Since M7.0.11f the same argument comparison is part of
+produced swapped. Constructor names inside a payload were not compared at first; since
+M7.0.11f a credential's constructor (`KeyHashObj` or `ScriptHashObj`) and a `Network`
+(`Mainnet` or `Testnet`, as in `WrongNetworkInTxBody`'s supplied and expected) are, and
+sets sort in Haskell's derived `Ord` (constructor order first). Since M7.0.11f the same argument comparison is part of
 `compare_verdicts` itself (`haskell_atoms` / `vibe_atoms`, moved from this test into
 `blockdiff.py` and widened to byte strings, byte arrays, bare hashes and rationals),
 so every block-differential case, header errors included, compares its arguments, and

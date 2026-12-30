@@ -1602,7 +1602,8 @@ flowchart LR
   wrapper constructors with their Haskell sources), every
   `BlockTransitionError` failure is Haskell's down to its leaf, all of them in
   Haskell's order, and every error's arguments are Haskell's: the hashes, byte
-  strings, numbers and redeemer purposes of the oracle's `Show` text, in order
+  strings, numbers, redeemer purposes, `Network`s and credential constructors
+  (`KeyHashObj`/`ScriptHashObj`) of the oracle's `Show` text, in order
   (`haskell_atoms`), against the same atoms of vibe's error (`vibe_atoms`). So
   a `Mismatch`'s supplied and expected values, `UnexpectedBlockNo`'s block
   numbers, `UnexpectedPrevHash`'s hashes, a Praos error's counters, KES periods,
