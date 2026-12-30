@@ -876,6 +876,7 @@ async def test_a_duplicate_header_waits_for_its_first_copys_fetch() -> None:
     await v.quiet(I.CHAIN_SYNC, 0.1)
     await v.fetch(v.case.blocks[5])
     (m,) = await v.recv(I.CHAIN_SYNC)
+    print("DBG", repr(m)[:300])
     assert _hashes(v.case, [m]) == [5]
     await v.close()
 
@@ -1015,7 +1016,8 @@ def test_a_disconnect_must_be_one_of_the_cases_needles(tmp_path: Path) -> None:
 
 async def test_a_close_after_the_crafted_header_counts_as_a_drop() -> None:
     """known_invalid_header: block 6 waits for block 5's fetch; the victim's
-    close counts as a drop only once a crafted header has gone out.
+    close counts as a drop only once the trigger (block 6, the header on top
+    of the invalid block) has gone out on that connection.
     """
     v = _Victim("known_invalid_header", reveal_delay=0.02)
     await v.start()
@@ -1023,14 +1025,33 @@ async def test_a_close_after_the_crafted_header_counts_as_a_drop() -> None:
     assert _hashes(v.case, got) == [0, 1, 2, 3, 4, 5, 6]
     assert v.inj.drops == 0
     await v.close()
-    assert v.inj.drops == 1
+    assert v.inj.drops == 1 and v.inj.early_drops == 0
     (d,) = [e for e in v.events.items if e["kind"] == "disconnect"]
-    assert d["after_invalid"] is True
-    early = _Victim("known_invalid_header", reveal_delay=0.02)
-    await early.start()
-    await early.follow(3)
-    await early.close()
-    assert early.inj.drops == 0
+    assert d["after_trigger"] is True and d["before_trigger"] is False
+    assert v.inj.trigger == v.case.blocks[v.case.phases[0][6]].hash
+    clean = _Victim("known_invalid_header", reveal_delay=0.02)
+    await clean.start()
+    await clean.follow(3)
+    await clean.close()
+    assert clean.inj.drops == 0 and clean.inj.early_drops == 0
+
+
+async def test_a_drop_over_the_invalid_tip_itself_is_early() -> None:
+    """A victim that drops the peer once block 5 is fetched, before block 6
+    went out (no pipelining forgiveness), does not make Haskell's drop.
+    """
+    v = _Victim("known_invalid_header", reveal_delay=0.02)
+    await v.start()
+    assert _hashes(v.case, await v.follow(5)) == [0, 1, 2, 3, 4]
+    v.send(I.CHAIN_SYNC, [0])  # header 5, its block not fetched: 6 stays held
+    got: list[Any] = []
+    while not _hashes(v.case, got):  # MsgAwaitReply first: 5 waits on 4's fetch
+        got += await v.recv(I.CHAIN_SYNC)
+    assert _hashes(v.case, got) == [5]
+    await v.close()
+    assert v.inj.drops == 0 and v.inj.early_drops == 1
+    (d,) = [e for e in v.events.items if e["kind"] == "disconnect"]
+    assert d["before_trigger"] is True
 
 
 def test_a_disconnect_case_needs_the_drop_and_for_haskell_its_needle() -> None:
@@ -1046,6 +1067,11 @@ def test_a_disconnect_case_needs_the_drop_and_for_haskell_its_needle() -> None:
     assert I.decide(case, tip, {body: 1}, True, True, 1)[0] == "fail"
     # vibe names its exceptions its own way: the drop is its whole check.
     assert I.decide(case, tip, {body: 1}, True, True, 1, "vibe")[0] == "pass"
+    # A drop over the invalid tip itself fails, whatever came after.
+    assert I.decide(case, tip, both, True, True, 1, "haskell", 1)[1].endswith(
+        "before the trigger header (over the invalid block itself)"
+    )
+    assert I.outcome(case, tip, ["x"], True, True, "", 1, 1)["dropped_early"] is True
     assert I.outcome(case, tip, ["x"], True, True, "", 2)["disconnected"] is True
     assert I.outcome(case, tip, ["x"], True, True)["disconnected"] is False
 
@@ -1150,10 +1176,13 @@ def test_a_pending_module_holds_its_rejection_until_it_lands(
         assert "pending M7.7.13" in reason
 
 
-def _disc(verdict: str, dropped: bool, tip: str | None = "t") -> dict[str, Any]:
+def _disc(
+    verdict: str, dropped: bool, tip: str | None = "t", early: bool = False
+) -> dict[str, Any]:
     r = _res(verdict, "rejected", tip)
     r["expect"]["disconnect"] = "X"
     r["outcome"]["disconnected"] = dropped
+    r["outcome"]["dropped_early"] = early
     return r
 
 
@@ -1168,6 +1197,9 @@ def _disc(verdict: str, dropped: bool, tip: str | None = "t") -> dict[str, Any]:
         (_disc("pass", True), {"M7.7.13"}, "pass"),
         # Another tip is a disagreement whatever the connection did.
         (_disc("pass", True, "u"), set(), "fail"),
+        # Dropping over the invalid tip itself, which Haskell forgives.
+        (_disc("pass", True, early=True), set(), "expected-pending"),
+        (_disc("pass", True, early=True), {"M7.7.13"}, "fail"),
     ],
 )
 def test_a_disconnect_case_compares_the_connection_too(
@@ -1217,6 +1249,7 @@ def test_judge_sets_vibe_against_haskell(tmp_path: Path) -> None:
     assert code == 0 and doc["verdict"] == "pass"
     assert doc["counts"] == {
         "pass": 1,
+        "tip-only": 0,
         "expected-before-C2": 1,
         "expected-pending": 0,
         "void": 0,
@@ -1241,6 +1274,62 @@ def test_a_deliberate_mismatch_fails_the_step(tmp_path: Path) -> None:
     doc = json.loads((tmp_path / "summary.json").read_text())
     assert doc["verdict"] == "fail" and doc["detail"]["x"]["status"] == "fail"
     assert I.main([*argv[:-1], "y"]) == 1
+
+
+def _named(r: dict[str, Any], *needles: str, disconnect: str = "") -> dict[str, Any]:
+    r = dict(r, observed={"needles": {n: 1 for n in needles}})
+    if disconnect:
+        r["expect"] = {**r["expect"], "disconnect": disconnect}
+    return r
+
+
+@pytest.mark.parametrize(
+    ("h", "v", "status", "says"),
+    [
+        (("UnexpectedBlockNo",), ("UnexpectedBlockNo",), "pass", ""),
+        (
+            ("UnexpectedPrevHash",),
+            ("UnexpectedBlockNo",),
+            "fail",
+            "but haskell rejected with UnexpectedPrevHash, vibe with UnexpectedBlockNo",
+        ),
+        (
+            ("UnexpectedPrevHash",),
+            (),
+            "tip-only",
+            "haskell rejected with UnexpectedPrevHash, vibe's log names no rejection class",
+        ),
+        # Both classes, in any order; one of two is another class.
+        (("A", "B"), ("B", "A"), "pass", ""),
+        (("A", "B"), ("A",), "fail", "vibe with A"),
+        # Haskell's log names none (a fork it kept): verdict and tip only.
+        ((), (), "pass", ""),
+        ((), ("A",), "pass", ""),
+    ],
+)
+def test_a_rejection_compares_its_class(
+    h: tuple[str, ...], v: tuple[str, ...], status: str, says: str
+) -> None:
+    """VNODE-804: agreeing on verdict and tip is not enough for a rejection;
+    the constructors each victim's log named must be the same.
+    """
+    got, reason = I.compare(
+        _named(_res("pass", "rejected"), *h), _named(_res("fail", "rejected"), *v), True, True
+    )
+    assert got == status and says in reason
+
+
+def test_the_class_leaves_out_the_disconnect_needle() -> None:
+    """The disconnect needle is Haskell's trace form of the client's
+    exception: vibe's drop is compared, not its wording.
+    """
+    d = '"exception":"InvalidBlock'
+    h = _named(_res("pass", "rejected"), d, "WrongBlockBodySizeBBODY", disconnect=d)
+    h["outcome"]["disconnected"] = True
+    v = _named(_res("fail", "rejected"), "WrongBlockBodySizeBBODY", disconnect=d)
+    v["outcome"]["disconnected"] = True
+    assert I.compare(h, v, True, True)[0] == "pass"
+    assert I.rejection_classes(h) == ["WrongBlockBodySizeBBODY"]
 
 
 def test_judge_voids_a_missing_vibe_run(tmp_path: Path) -> None:
@@ -1317,10 +1406,19 @@ def test_the_settle_window_waits_for_the_last_phase() -> None:
 FROZEN = ROOT / "infra/devnet/results/m7.3.8c-injector"
 
 
+#: The 2026-12-29 smoke's rejections both victims agreed on by verdict and tip
+#: but not by class (VNODE-804's strict comparison): vibe named other
+#: constructors than Haskell's ...
+CLASS_FAIL = {"body_swap", "rs_block_size", "rs_prev_hash"}
+#: ... or none at all (it dropped the peer at block-fetch, no ChainDB line).
+TIP_ONLY = {"aligned_valid_flags_dup", "fork_beyond_k", "rs_body_hash", "wrong_era_block"}
+
+
 def test_the_frozen_smoke_rejudged(tmp_path: Path) -> None:
     """The 2026-12-29 smoke under the current judge: ``dup_rollback_reserve``
     is void, because its Haskell run settled in phase 1 of 0-2 (the run loop
-    then settled on an earlier phase's tip); the rest is the frozen summary.
+    then settled on an earlier phase's tip); the rejection-class comparison
+    fails ``CLASS_FAIL`` and marks ``TIP_ONLY``; the rest is the frozen summary.
     """
     for p in sorted((FROZEN / "cases").glob("*/*.json")):
         d = tmp_path / p.parent.name / "cases" / p.stem
@@ -1328,17 +1426,23 @@ def test_the_frozen_smoke_rejudged(tmp_path: Path) -> None:
         (d / "result.json").write_bytes(p.read_bytes())
     frozen = json.loads((FROZEN / "summary.json").read_text())
     code, doc = I.judge(tmp_path, list(frozen["detail"]), ["haskell", "vibe"])
-    assert code == 2
+    assert code == 1
     assert doc["counts"] == {
-        "pass": 33,
+        "pass": 26,
+        "tip-only": 4,
         "expected-before-C2": 2,
         "expected-pending": 0,
         "void": 1,
-        "fail": 0,
+        "fail": 3,
     }
     changed = {n for n, c in doc["detail"].items() if c["status"] != frozen["detail"][n]["status"]}
-    assert changed == {"dup_rollback_reserve"}
+    assert changed == {"dup_rollback_reserve"} | CLASS_FAIL | TIP_ONLY
     assert doc["detail"]["dup_rollback_reserve"]["status"] == "void"
+    assert {n for n, c in doc["detail"].items() if c["status"] == "fail"} == CLASS_FAIL
+    assert {n for n, c in doc["detail"].items() if c["status"] == "tip-only"} == TIP_ONLY
+    assert doc["detail"]["rs_prev_hash"]["reason"].endswith(
+        "but haskell rejected with UnexpectedPrevHash, vibe with UnexpectedBlockNo"
+    )
 
 
 def _frozen_smoke(tmp_path: Path) -> list[str]:
@@ -1357,12 +1461,12 @@ def _pending() -> dict[str, str]:
     ("before_c2", "landed", "code", "counts", "dup", "wrong_era"),
     [
         # Before C2 the case file's pending module wins over the C2 excuse.
-        (True, [], 2, (33, 1, 1, 1, 0), "expected-pending", "expected-before-C2"),
+        (True, [], 1, (26, 4, 1, 1, 1, 3), "expected-pending", "expected-before-C2"),
         # After C2: dup_header_repeat still waits for M7.7.13; wrong_era_header
         # (no pending) is judged, and these pre-C2 records fail it.
-        (False, [], 1, (33, 0, 1, 1, 1), "expected-pending", "fail"),
-        (False, ["M7.7.13"], 1, (33, 0, 0, 1, 2), "fail", "fail"),
-        (True, ["M7.7.13"], 2, (33, 2, 0, 1, 0), "expected-before-C2", "expected-before-C2"),
+        (False, [], 1, (26, 4, 0, 1, 1, 4), "expected-pending", "fail"),
+        (False, ["M7.7.13"], 1, (26, 4, 0, 0, 1, 5), "fail", "fail"),
+        (True, ["M7.7.13"], 1, (26, 4, 2, 0, 1, 3), "expected-before-C2", "expected-before-C2"),
     ],
     ids=["before-c2", "after-c2", "after-c2-landed", "before-c2-landed"],
 )
@@ -1392,23 +1496,23 @@ def test_the_frozen_smoke_rejudged_with_the_pending_modules(
 
 
 def test_the_judge_cli_reads_pending_from_the_case_file(tmp_path: Path) -> None:
-    """``judge --after-c2 --cases``: exit 1 on ``wrong_era_header`` alone;
-    ``--landed M7.7.13`` adds ``dup_header_repeat`` to the failures.
+    """``judge --after-c2 --cases``: exit 1 on ``wrong_era_header`` and the
+    three ``CLASS_FAIL`` cases; ``--landed M7.7.13`` adds ``dup_header_repeat``.
     """
     names = _frozen_smoke(tmp_path)
     base = ["judge", "--out", str(tmp_path), "--victims", "haskell", "vibe", "--after-c2"]
     base += ["--cases", str(CASES)]
     assert I.main([*base, "--expect", *names]) == 1
     doc = json.loads((tmp_path / "summary.json").read_text())
-    assert doc["counts"]["expected-pending"] == 1 and doc["counts"]["fail"] == 1
+    assert doc["counts"]["expected-pending"] == 1 and doc["counts"]["fail"] == 4
     assert I.main([*base, "--landed", "M7.7.13", "--expect", *names]) == 1
     doc = json.loads((tmp_path / "summary.json").read_text())
-    assert doc["counts"]["expected-pending"] == 0 and doc["counts"]["fail"] == 2
+    assert doc["counts"]["expected-pending"] == 0 and doc["counts"]["fail"] == 5
     assert doc["landed"] == ["M7.7.13"]
     # Without --cases the records name no pending (they predate it).
     assert I.main(base[:-2] + ["--expect", *names]) == 1
     doc = json.loads((tmp_path / "summary.json").read_text())
-    assert doc["counts"]["expected-pending"] == 0 and doc["counts"]["fail"] == 2
+    assert doc["counts"]["expected-pending"] == 0 and doc["counts"]["fail"] == 5
 
 
 @pytest.mark.parametrize("bad", ["m7.7.13", "M7.7.13,", "7.7.13", "M7.7.13 M7.7.14", ""])
