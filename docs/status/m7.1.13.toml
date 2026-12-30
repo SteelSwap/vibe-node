@@ -18,4 +18,4 @@ url = "https://github.com/SteelSwap/vibe-node/blob/m7.1.13b-dijkstra-gentx/packa
 
 [[evidence]]
 label = "the Dijkstra GenTx residual compared case by case (1.13c): 45 decode rows and 49 devnet apply_tx rows on which the 11.2.4 node decodes and answers WrongEra, each a registered strict xfail (BHFC-13, upgrade track VNODE-598) where they were counted and passed"
-url = "https://github.com/SteelSwap/vibe-node/blob/m7.1.13c-dijkstra-gentx-strict/tests/conformance/divergences/serialization.toml"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/divergences/serialization.toml"

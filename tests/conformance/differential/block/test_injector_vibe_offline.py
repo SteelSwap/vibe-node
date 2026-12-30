@@ -71,6 +71,31 @@ LOGGED_TEXT = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _node_codecs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each test starts from the node's N2N codecs, whatever ran before it in the process.
+
+    The golden adapter (``tests/conformance/golden/golden_adapters/serialization.py``)
+    installs its own Shelley-based header decoders when it is imported, and
+    ``register_header_decoders`` refuses to replace a decoder it did not install.
+    So when a golden test ran first in the same xdist worker, building the judge
+    raised ``a header decoder for era 1 is already registered``. Here the
+    registries go back to their defaults, the node's ledger decoders are
+    installed (what ``node.n2n_apps`` does), and monkeypatch puts the other
+    module's registration back afterwards.
+    """
+    from vibe.cardano.ledger.eras.block import (
+        register_block_decoders,
+        register_header_decoders,
+    )
+    from vibe.cardano.serialization import cardano_block as cb
+
+    monkeypatch.setattr(cb, "_HEADER_DECODERS", dict(cb._DEFAULT_HEADER_DECODERS))
+    monkeypatch.setattr(cb, "_BLOCK_DECODERS", dict(cb._DEFAULT_BLOCK_DECODERS))
+    register_header_decoders()
+    register_block_decoders()
+
+
 def _cases() -> CaseFile:
     return CaseFile.load(C.OUT)
 

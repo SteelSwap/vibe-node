@@ -782,9 +782,8 @@ def test_network_and_credential_constructors_are_atoms() -> None:
     {supplied: Mainnet, expected: Testnet}``); sets sort in Haskell's derived ``Ord``,
     constructor order first (Credential.hs:98-101, BaseTypes.hs:885-888).
     """
-    from pycardano.hash import ScriptHash, VerificationKeyHash
-
-    from vibe.cardano.core_types import Credential
+    from vibe.cardano.core_types import Credential, ScriptHash
+    from vibe.cardano.core_types import KeyHash as VerificationKeyHash
     from vibe.cardano.ledger.core.base_types import Network
     from vibe.cardano.ledger.eras.conway.rules.utxo import WrongNetworkInTxBody
 
@@ -809,9 +808,8 @@ def test_missing_redeemers_atoms_are_item_and_script_hash() -> None:
     (Conway/Rules/Utxow.hs), not ``ExtraRedeemers``' indices: its atoms are the purpose,
     the item's and the script hash, as the ``Show`` text gives them.
     """
-    from pycardano.hash import ScriptHash
-    from pycardano.transaction import TransactionInput
-
+    from vibe.cardano.core_types import ScriptHash
+    from vibe.cardano.core_types import TxIn as TransactionInput
     from vibe.cardano.ledger.eras.conway.rules.utxow import MissingRedeemers
 
     tx, sh = "ab" * 32, "cd" * 28
