@@ -286,8 +286,19 @@ re-serialised header body. Evidence for 3.8b
   `BlockFetchProtocolFailureInvalidBody`, the body size + 1 as
   `WrongBlockBodySizeBBODY`, the truncated KES signature as the codec's
   `DeserialiseFailure` at byte 856, and the nine Praos constructors of the 3.9b
-  cases. The hard fork per-era wrapping stays supporting only. vibe's live
-  verdict (a vibe victim) waits for the C2 cutover.
+  cases. The same test compares vibe with the Haskell victim of the M7.3.8c
+  two-victim run (`infra/devnet/results/m7.3.8c-injector/cases/haskell/`) on
+  every plain-chain case with a frozen verdict: a second Haskell answer for
+  the 21, and the first for `wrong_era_header` (`HardForkEnvelopeErrWrongEra`,
+  the header served in Babbage's envelope), `wrong_era_block`
+  (`BlockFetchProtocolFailureInvalidBody`) and `foreign_tx_ledger`
+  (`LedgersFailure`, the BBODY-level constructor the run's needle names; the
+  innermost ledger failure Haskell logged was not recorded). All 24 agree. The
+  phased cases (forks, ties, the duplicate and rollback chains) need chain-sync
+  client state and chain selection the offline judge does not model, and are
+  refused by it (M7.7.13, VNODE-574). The hard fork per-era wrapping stays
+  supporting only. vibe's live verdict (a vibe victim) waits for the C2
+  cutover.
 
 m7.3.8c (VNODE-646) adds the block wrappers (`mk_shelley_block`,
 `get_header`, with `pHeaderHash` and `pHeaderBodyHash` for both protocol
@@ -431,7 +442,10 @@ Evidence:
 
 Left: the devnet wrong-era block check (M7.3.13c). Both parts of M7.3.13 are
 on main (PRs #253 and #266), and `docs/status/m7.3.13.toml` records the module
-as merged (wave X) until M7.3.13c runs.
+as merged (wave X) until M7.3.13c runs. The M7.3.8c smoke has Haskell's answer
+for both wrong-era cases, and vibe's library checks give the same verdict,
+stage, constructor and tip on those bytes in CI since m7.3.8f
+(`test_injector_vibe_offline.py`, the 3.8b evidence above).
 
 ## The Mithril boot from the snapshot's header state (m7.3.14b)
 

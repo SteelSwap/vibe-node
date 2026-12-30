@@ -10,8 +10,9 @@ the same four stages a Haskell node runs them through, and reports where vibe
 stops and with which constructor:
 
 1. **decode**: the chain-sync ``MsgRollForward`` exactly as the injector
-   sends it (``[2, [6, tag24(header)], tip]``), read by vibe's chain-sync
-   client codec (``ChainSyncClientCodec``, the strict HFC header decoder). A
+   sends it (``[2, [era, tag24(header)], tip]``, the era index the block's
+   ``header_era`` names: Conway's 6, Babbage's 5 for a wrong-era header), read
+   by vibe's chain-sync client codec (``ChainSyncClientCodec``, the strict HFC header decoder). A
    failure is the codec's ``DeserialiseFailure`` (Haskell: ``codecChainSync``,
    ouroboros-network ``Protocol/ChainSync/Codec.hs``; the client disconnects).
 2. **header**: the chain-sync client's ``checkValid``: the ledger view
@@ -60,10 +61,11 @@ from typing import Any
 
 from vibe.tools.conformance import injector_cases as C
 from vibe.tools.conformance.blockdiff import LedgerSinkState, LibraryExtLedgerSink, vibe_err_path
-from vibe.tools.devnet.injector import CONWAY_ERA_INDEX, Block, Case, Tag, cbor_encode
+from vibe.tools.devnet.injector import Block, Case, Tag, cbor_encode
 
 __all__ = [
     "RESULTS",
+    "RESULTS_C",
     "HaskellInjectorAnswer",
     "OfflineJudge",
     "OfflineVerdict",
@@ -73,6 +75,9 @@ __all__ = [
 
 #: The Haskell victim's answers (the first injector run, M7.3.8).
 RESULTS = C.REPO / "infra/devnet/results/m7.3.8-injector"
+#: The two-victim run of the prepared-chain injector (M7.3.8c): a second Haskell
+#: answer for the first run's cases, and the first for the cases M7.3.8c added.
+RESULTS_C = C.REPO / "infra/devnet/results/m7.3.8c-injector"
 
 STAGES = ("decode", "header", "fetch", "ledger")
 
@@ -97,10 +102,19 @@ class HaskellInjectorAnswer:
 
 
 def haskell_answers(results: Path = RESULTS) -> dict[str, HaskellInjectorAnswer]:
-    """Every ``cases/<case>/result.json`` of an injector run, by case name."""
+    """Every Haskell victim's answer of an injector run, by case name.
+
+    The first run (M7.3.8) writes ``cases/<case>/result.json``; the two-victim
+    run (M7.3.8c) ``cases/haskell/<case>.json`` beside ``cases/vibe/``, with the
+    same ``observed`` record.
+    """
     out = {}
-    for path in sorted((results / "cases").glob("*/result.json")):
+    cases = results / "cases"
+    paths = sorted(cases.glob("*/result.json")) or sorted(cases.glob("haskell/*.json"))
+    for path in paths:
         r = json.loads(path.read_text())
+        if r.get("victim", "haskell") != "haskell":
+            raise ValueError(f"{path}: not a Haskell victim's answer")
         obs = r["observed"]
         out[r["case"]] = HaskellInjectorAnswer(
             case=r["case"],
@@ -174,20 +188,32 @@ class OfflineJudge:
             chain_dir / "snapshot" / listed["snapshots"][0]["snapshot"]
         )
         self._tlc = self._sink._ext_cfg().top_level_config
-        # The state after each adopted chain, keyed by the SHA-256 of each block's
-        # whole bytes after block 0: not by the header hash, which a swapped body
-        # keeps (body_swap is the honest block 5's header with another body).
+        # The state after each adopted chain, keyed by what was served of each
+        # block after block 0: the SHA-256 of its whole bytes and the era index of
+        # its chain-sync envelope. Not by the header hash, which a swapped body
+        # keeps (body_swap is the honest block 5's header with another body), and
+        # not by the bytes alone, which a wrong-era header keeps
+        # (wrong_era_header is the honest block 5 in Babbage's envelope).
         self._states: dict[tuple[bytes, ...], LedgerSinkState] = {(): self._start}
 
     def run(self, case: Case) -> OfflineVerdict:
-        """Serve ``case.blocks[1:]`` in order (block 0 is the snapshot's) until one is rejected."""
+        """Serve ``case.blocks[1:]`` in order (block 0 is the snapshot's) until one is rejected.
+
+        Only a plain chain: a case of several phases, a repeated block or an
+        extra hold needs chain-sync client state and chain selection, which
+        this judge does not model (M7.7.13, VNODE-574).
+        """
+        if case.scripted:
+            raise ValueError(
+                f"{case.name}: a scripted case (phases {case.phases}) is not a plain chain"
+            )
         tip_block = case.blocks[-1]
         tip = [[tip_block.slot, tip_block.hash], tip_block.block_no]
         applied: tuple[bytes, ...] = ()
         state = self._start
         last = case.blocks[0].hash
         for i, b in enumerate(case.blocks[1:], 1):
-            key = (*applied, hashlib.sha256(b.raw).digest())
+            key = (*applied, hashlib.sha256(b.raw).digest() + bytes([b.header_era]))
             try:
                 if key in self._states:
                     state = self._states[key]
@@ -214,7 +240,7 @@ class OfflineJudge:
         from vibe.cardano.network.chainsync_client import ChainSyncClientCodec
         from vibe.core.protocols.codec import CodecError
 
-        msg = cbor_encode([2, [CONWAY_ERA_INDEX, Tag(24, b.header)], tip])
+        msg = cbor_encode([2, [b.header_era, Tag(24, b.header)], tip])
         try:
             return ChainSyncClientCodec().decode(msg).header  # type: ignore[attr-defined]
         except CodecError as e:

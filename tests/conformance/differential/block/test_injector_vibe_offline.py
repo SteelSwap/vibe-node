@@ -38,6 +38,7 @@ import pytest
 from vibe.tools.conformance import injector_cases as C
 from vibe.tools.conformance.injector_offline import (
     RESULTS,
+    RESULTS_C,
     STAGES,
     HaskellInjectorAnswer,
     OfflineVerdict,
@@ -49,6 +50,17 @@ from vibe.tools.devnet.injector import CaseFile
 pytestmark = pytest.mark.conformance
 
 ANSWERS = haskell_answers()
+#: The M7.3.8c two-victim run's Haskell answers, for every case vibe's offline
+#: judge can serve: a plain chain (no phases, repeats or extra holds, which need
+#: chain-sync client state and chain selection, M7.7.13) with a frozen verdict
+#: (not ``observe``).
+ANSWERS_C = {
+    n: h
+    for n, h in haskell_answers(RESULTS_C).items()
+    if not CaseFile.load(C.OUT).cases[n].scripted
+    and CaseFile.load(C.OUT).cases[n].verdict != "observe"
+}
+RUNS = {"m7.3.8": ANSWERS, "m7.3.8c": ANSWERS_C}
 
 #: The error fields the run's README records from the victim's log (its table,
 #: ``infra/devnet/results/m7.3.8-injector/README.md``): the text, and what vibe
@@ -67,13 +79,26 @@ def _run(name: str) -> OfflineVerdict:
     return default_judge().run(_cases().cases[name])
 
 
-def test_every_answer_is_a_case_haskell_passed() -> None:
-    """The run's 21 answers: each one a case of the file, as the run judged it."""
+@pytest.mark.parametrize("run", sorted(RUNS))
+def test_every_answer_is_a_case_haskell_passed(run: str) -> None:
+    """Each run's answers: each one a case of the file, as the run judged it."""
     cases = _cases().cases
-    summary = json.loads((RESULTS / "summary.json").read_text())
-    assert len(ANSWERS) == 21
-    assert set(summary["detail"]) == set(ANSWERS)
-    for name, h in ANSWERS.items():
+    answers = RUNS[run]
+    summary = json.loads(
+        ((RESULTS if run == "m7.3.8" else RESULTS_C) / "summary.json").read_text()
+    )
+    if run == "m7.3.8":
+        assert len(answers) == 21
+        assert set(summary["detail"]) == set(answers)
+    else:
+        # The first run's 21, and the three plain chains M7.3.8c added.
+        assert set(answers) == set(ANSWERS) | {
+            "foreign_tx_ledger",
+            "wrong_era_header",
+            "wrong_era_block",
+        }
+        assert set(answers) <= set(summary["detail"])
+    for name, h in answers.items():
         assert name in cases, name
         assert h.passed, name
         c = cases[name]
@@ -81,6 +106,25 @@ def test_every_answer_is_a_case_haskell_passed() -> None:
         assert h.stage == c.stage, name
         assert h.tip == c.expect_tip.hash, name
         assert h.fetched == (h.stage in ("fetch", "ledger")), name
+
+
+def _constructor(v: OfflineVerdict) -> str:
+    """The constructor Haskell's log needle names: the innermost one, except at the ledger.
+
+    At the ledger stage the needle is the BBODY rule's failure (``LedgersFailure``,
+    ``WrongBlockBodySizeBBODY``: the constructor inside ``BlockTransitionError``),
+    because the run's log needles name that level; so vibe's constructor there is
+    the one that follows ``BlockTransitionErrorInternal`` in its error path.
+    """
+    if v.stage != "ledger":
+        return v.constructor
+    path = v.err_path
+    i = (
+        path.index("BlockTransitionErrorInternal")
+        if "BlockTransitionErrorInternal" in path
+        else -1
+    )
+    return path[i + 1] if 0 <= i < len(path) - 1 else v.constructor
 
 
 def _differences(name: str, h: HaskellInjectorAnswer, v: OfflineVerdict) -> list[str]:
@@ -99,19 +143,19 @@ def _differences(name: str, h: HaskellInjectorAnswer, v: OfflineVerdict) -> list
             out.append(f"rejected block: Haskell #{case.first_invalid}, vibe #{v.rejected_at}")
         if v.stage != h.stage:
             out.append(f"stage: Haskell {h.stage}, vibe {v.stage} ({v.err_path})")
-        if (v.constructor,) != h.constructors:
+        if (_constructor(v),) != h.constructors:
             out.append(
-                f"constructor: Haskell {h.constructors}, vibe {v.constructor} ({v.err_path})"
+                f"constructor: Haskell {h.constructors}, vibe {_constructor(v)} ({v.err_path})"
             )
         if v.fetched != h.fetched:
             out.append(f"fetched: Haskell {h.fetched}, vibe {v.fetched}")
     return out
 
 
-@pytest.mark.parametrize("name", sorted(ANSWERS))
-def test_vibe_gives_haskells_answer(name: str) -> None:
+@pytest.mark.parametrize(("run", "name"), [(r, n) for r in sorted(RUNS) for n in sorted(RUNS[r])])
+def test_vibe_gives_haskells_answer(run: str, name: str) -> None:
     """The verdict, rejected block, stage, constructor, fetch and tip are Haskell's."""
-    diff = _differences(name, ANSWERS[name], _run(name))
+    diff = _differences(name, RUNS[run][name], _run(name))
     assert not diff, f"{name}: " + "; ".join(diff)
 
 
@@ -142,6 +186,32 @@ def test_every_stage_is_exercised() -> None:
     got = Counter(_run(n).stage or "adopted" for n in ANSWERS)
     assert set(got) == {"adopted", *STAGES}
     assert got == {"adopted": 3, "decode": 1, "header": 14, "fetch": 2, "ledger": 1}
+    new = Counter(_run(n).stage for n in set(ANSWERS_C) - set(ANSWERS))
+    assert new == {"header": 1, "fetch": 1, "ledger": 1}
+
+
+def test_the_wrong_era_header_is_served_in_its_envelope() -> None:
+    """The chain-sync message carries the block's ``header_era`` (Babbage's 5 here), as the injector sends it.
+
+    Served in Conway's envelope the same bytes are ``control``'s block 5, so a
+    judge that ignored the era (in the message or in its memo key) would adopt
+    it after ``control`` and miss ``HardForkEnvelopeErrWrongEra``
+    (HardFork/Combinator/Ledger.hs:391-404).
+    """
+    judge = default_judge()
+    assert judge.run(_cases().cases["control"]).accepted  # the same bytes, Conway's envelope
+    v = judge.run(_cases().cases["wrong_era_header"])
+    assert v.err_path == (
+        "HeaderEnvelopeError",
+        "OtherHeaderEnvelopeError",
+        "HardForkEnvelopeErrWrongEra",
+    )
+
+
+def test_a_scripted_case_is_refused() -> None:
+    """A phased case is not a plain chain: the judge refuses it rather than guess."""
+    with pytest.raises(ValueError, match="scripted"):
+        default_judge().run(_cases().cases["fork_switch_depth3"])
 
 
 def test_a_swapped_body_is_judged_after_its_honest_block() -> None:
