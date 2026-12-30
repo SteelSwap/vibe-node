@@ -572,6 +572,7 @@ class Injector:
         #: header but before the trigger (a drop Haskell does not make).
         self.drops = 0
         self.early_drops = 0
+        self.other_drops = 0
         self._invalid = frozenset(b.hash for b in case.blocks if not b.valid)
         self.trigger = _trigger(case)
         self._conn_ids = 0
@@ -715,6 +716,9 @@ class Injector:
             early = not after and not self._invalid.isdisjoint(conn.headers)
             self.drops += after
             self.early_drops += early
+            # Neither: a case with no invalid block (an accept case, a deep
+            # fork, a repeated header), or a drop before any invalid header.
+            self.other_drops += not after and not early
             self.events.add(
                 "disconnect",
                 conn=conn.cid,
@@ -1171,6 +1175,7 @@ def outcome(
     exit_line: str = "",
     drops: int = 0,
     early_drops: int = 0,
+    other_drops: int = 0,
 ) -> dict[str, Any]:
     """What the victim did, in the terms vibe and Haskell are compared on.
 
@@ -1199,6 +1204,7 @@ def outcome(
         "exited": not alive,
         "disconnected": drops > 0,
         "dropped_early": early_drops > 0,
+        "dropped_other": other_drops > 0,
     }
 
 
@@ -1336,7 +1342,7 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
     settled_at: float | None = None
     last_tip: tuple[Any, float] = (None, time.monotonic())
     want = case.expect_tip.hash.hex() if case.expect_tip is not None else None
-    drops = early_drops = (
+    drops = early_drops = other_drops = (
         0  # read before the victim is stopped: stopping it closes the connection too
     )
     try:
@@ -1366,7 +1372,7 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
                 and now - last_tip[1] >= rc.quiet_s
             ):
                 break
-        drops, early_drops = inj.drops, inj.early_drops
+        drops, early_drops, other_drops = inj.drops, inj.early_drops, inj.other_drops
         tip = await probe() or tip
         text = log_path.read_text(errors="replace")
         seen = scan_log(text, all_needles)
@@ -1417,10 +1423,19 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
             "invalid_block_fetched": any(h in inj.fetched for h in invalid),
             "drops": drops,
             "early_drops": early_drops,
+            "other_drops": other_drops,
             "victim_exit": proc.returncode if not alive else None,
         },
         "outcome": outcome(
-            case, tip_hash, rejections, connected, alive, _last_line(text), drops, early_drops
+            case,
+            tip_hash,
+            rejections,
+            connected,
+            alive,
+            _last_line(text),
+            drops,
+            early_drops,
+            other_drops,
         ),
         "verdict": verdict,
         "reason": reason,
@@ -1492,37 +1507,97 @@ def compare(
     vo = v.get("outcome") or {}
     if vo.get("verdict") == "void":
         return "void", f"vibe: {vo.get('reason')}"
-    # A disconnect case (M7.3.8h) compares whether each victim dropped the
-    # injector's connection too: the ChainSync client's checkKnownInvalid
-    # refuses the peer, not the block, so the tip alone cannot tell.
-    disc = bool((h.get("expect") or {}).get("disconnect"))
-    kept = disc and (
-        (bool(ho.get("disconnected")) and not vo.get("disconnected"))
-        or (bool(vo.get("dropped_early")) and not ho.get("dropped_early"))
-    )
-    same = (
-        vo.get("verdict") == ho.get("verdict")
-        and vo.get("tip") == ho.get("tip")
-        and (
-            not disc
-            or (
-                bool(vo.get("disconnected")) == bool(ho.get("disconnected"))
-                and bool(vo.get("dropped_early")) == bool(ho.get("dropped_early"))
-            )
-        )
-    )
+    same = vo.get("verdict") == ho.get("verdict") and vo.get("tip") == ho.get("tip")
     says = (
         f"haskell {ho.get('verdict')} at {ho.get('tip_name')}, "
         f"vibe {vo.get('verdict')} at {vo.get('tip_name')}"
     )
-    if disc:
-        says += (
-            f"; haskell {'dropped' if ho.get('disconnected') else 'kept'} the connection, "
-            f"vibe {'dropped' if vo.get('disconnected') else 'kept'} it"
+    # A dropped connection is something a peer sees, so it is compared on
+    # every case, beside the tip (M7.3.8h).
+    hd, vd = _drops(ho), _drops(vo)
+    if any(hd) or any(vd):
+        says += "; " + _drops_said("haskell", hd) + ", " + _drops_said("vibe", vd)
+    dropped = _drop_status(hd, vd, (h.get("expect") or {}).get("stage", ""), landed)
+    if dropped is not None and dropped[0] == "fail":
+        return "fail", f"{says} ({dropped[1]})"
+    status, why = _tip_status(h, v, ho, vo, same, says, before_c2, pending, landed)
+    if dropped is not None and status in ("pass", "tip-only"):
+        return dropped[0], f"{says} ({dropped[1]})"
+    return status, why
+
+
+#: The pending module of a drop Haskell's ChainSync client makes and vibe
+#: does not (VNODE-574): the client's header validation, and its
+#: checkKnownInvalid and invalidBlockRejector (Client.hs:1652-1692,
+#: 2103-2150), which refuse a peer that serves an invalid block.
+DISCONNECT_MODULE = "M7.7.13"
+#: The case stages where that client check is what drops the peer. A
+#: decode-stage drop is the codec's (a malformed message), not the client's.
+CLIENT_DROP_STAGES = frozenset({"header", "fetch", "ledger"})
+
+
+def _drops(o: dict[str, Any]) -> tuple[bool, bool, bool]:
+    """Whether a victim dropped the injector: after the trigger header, over
+    the invalid block before it, and with no invalid header to tie it to.
+    """
+    return (
+        bool(o.get("disconnected")),
+        bool(o.get("dropped_early")),
+        bool(o.get("dropped_other")),
+    )
+
+
+def _drops_said(who: str, d: tuple[bool, bool, bool]) -> str:
+    when = [
+        w
+        for w, x in zip(
+            ("after the trigger header", "over the invalid tip itself", "with no invalid header"),
+            d,
+            strict=True,
         )
-        if vo.get("dropped_early") or ho.get("dropped_early"):
-            who = [n for n, o in (("haskell", ho), ("vibe", vo)) if o.get("dropped_early")]
-            says += f"; {' and '.join(who)} dropped it over the invalid tip itself"
+        if x
+    ]
+    return f"{who} dropped the connection {' and '.join(when)}" if when else f"{who} kept it"
+
+
+def _drop_status(
+    hd: tuple[bool, bool, bool], vd: tuple[bool, bool, bool], stage: str, landed: Any
+) -> tuple[str, str] | None:
+    """The disconnect part of a comparison: ``None`` when both victims did the
+    same. vibe dropping where Haskell kept the connection fails (Haskell's
+    pipelining forgives an invalid candidate tip, Client.hs:2145-2152); vibe
+    keeping what Haskell's ChainSync client drops is pending
+    :data:`DISCONNECT_MODULE` until it lands, and fails otherwise.
+    """
+    if hd == vd:
+        return None
+    if any(v and not h for h, v in zip(hd, vd, strict=True)):
+        return "fail", "vibe dropped the connection where haskell did not"
+    if stage in CLIENT_DROP_STAGES and DISCONNECT_MODULE not in landed:
+        return "expected-pending", (
+            f"haskell's chain-sync client dropped the peer; pending {DISCONNECT_MODULE}: "
+            "must pass once it lands"
+        )
+    if stage in CLIENT_DROP_STAGES:
+        return (
+            "fail",
+            f"haskell dropped the peer and vibe kept it, with {DISCONNECT_MODULE} landed",
+        )
+    return "fail", f"haskell dropped the peer at the {stage or 'chain'} stage and vibe kept it"
+
+
+def _tip_status(
+    h: dict[str, Any],
+    v: dict[str, Any],
+    ho: dict[str, Any],
+    vo: dict[str, Any],
+    same: bool,
+    says: str,
+    before_c2: bool,
+    pending: str,
+    landed: Any,
+) -> tuple[str, str]:
+    """The tip and rejection part of :func:`compare`."""
     if same:
         # Haskell's tip is only vibe's answer if vibe met the whole case: a
         # run that stopped before the last phase, or before the crafted
@@ -1551,11 +1626,6 @@ def compare(
                 )
         return "pass", says
     adopted_rejected = vo.get("verdict") == "adopted" and ho.get("verdict") == "rejected"
-    # Keeping a connection Haskell drops (or dropping it over the invalid tip,
-    # which Haskell's pipelining forgives) is excused like an adoption of what
-    # Haskell rejects, and only while the case's pending module has not landed.
-    if kept and pending and pending not in landed:
-        return "expected-pending", says + f" (pending {pending}: must pass once it lands)"
     # A case with a pending module: its rejection is must-pass only once that
     # module lands (Case.pending; dup_header_repeat waits for M7.7.13, the
     # chain-sync client's header validation, which comes after the C2 train).

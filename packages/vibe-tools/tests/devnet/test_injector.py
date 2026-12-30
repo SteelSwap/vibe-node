@@ -1054,6 +1054,21 @@ async def test_a_drop_over_the_invalid_tip_itself_is_early() -> None:
     assert d["before_trigger"] is True
 
 
+async def test_a_drop_with_no_invalid_header_is_counted_too() -> None:
+    """An accept case has no trigger: a drop there is ``other_drops``, which
+    the judge compares like the others (Haskell keeps the peer).
+    """
+    v = _Victim("control", reveal_delay=0.02)
+    await v.start()
+    assert _hashes(v.case, await v.follow(2)) == [0, 1]
+    await v.close()
+    assert (v.inj.drops, v.inj.early_drops, v.inj.other_drops) == (0, 0, 1)
+    (d,) = [e for e in v.events.items if e["kind"] == "disconnect"]
+    assert d["after_trigger"] is False and d["before_trigger"] is False
+    case = v.case
+    assert I.outcome(case, None, [], True, True, "", 0, 0, 1)["dropped_other"] is True
+
+
 def test_a_disconnect_case_needs_the_drop_and_for_haskell_its_needle() -> None:
     case = _cf().cases["known_invalid_header"]
     tip = case.expect_tip.hash.hex()
@@ -1197,8 +1212,9 @@ def _disc(
         (_disc("pass", True), {"M7.7.13"}, "pass"),
         # Another tip is a disagreement whatever the connection did.
         (_disc("pass", True, "u"), set(), "fail"),
-        # Dropping over the invalid tip itself, which Haskell forgives.
-        (_disc("pass", True, early=True), set(), "expected-pending"),
+        # Dropping over the invalid tip itself, which Haskell forgives, fails
+        # whether or not M7.7.13 has landed: vibe must keep that connection.
+        (_disc("pass", True, early=True), set(), "fail"),
         (_disc("pass", True, early=True), {"M7.7.13"}, "fail"),
     ],
 )
@@ -1207,11 +1223,43 @@ def test_a_disconnect_case_compares_the_connection_too(
 ) -> None:
     got, reason = I.compare(_disc("pass", True), v, True, False, "M7.7.13", landed)
     assert got == status
-    assert "haskell dropped the connection" in reason
-    # Without the case's expectation the connection is not judged.
-    plain = _res("pass", "rejected")
-    plain["outcome"]["disconnected"] = True
-    assert I.compare(plain, _res("fail", "rejected"), True, False)[0] == "pass"
+    assert "haskell dropped the connection after the trigger header" in reason
+
+
+def _drop(r: dict[str, Any], after: bool = False, early: bool = False, other: bool = False):
+    r["outcome"].update(disconnected=after, dropped_early=early, dropped_other=other)
+    return r
+
+
+@pytest.mark.parametrize(
+    ("h", "v", "landed", "status"),
+    [
+        # Every case compares the connection, not only a disconnect case: a
+        # header-stage reject Haskell's client drops the peer over ...
+        (_drop(_res("pass", "rejected"), after=True), _res("pass", "rejected"), (), "expected-pending"),
+        (_drop(_res("pass", "rejected"), after=True), _res("pass", "rejected"), ("M7.7.13",), "fail"),
+        (_drop(_res("pass", "rejected"), after=True), _drop(_res("pass", "rejected"), after=True), (), "pass"),
+        # ... a body the ledger refuses (invalidBlockRejector) ...
+        (_drop(_res("pass", "rejected", stage="ledger"), after=True), _res("pass", "rejected", stage="ledger"), (), "expected-pending"),
+        # ... but a decode-stage drop is the codec's, not the client's.
+        (_drop(_res("pass", "rejected", stage="decode"), after=True), _res("pass", "rejected", stage="decode"), (), "fail"),
+        # A deep fork or repeated header (no invalid block) drops too.
+        (_drop(_res("pass", "rejected"), other=True), _res("pass", "rejected"), (), "expected-pending"),
+        # Where Haskell keeps the connection vibe must keep it too.
+        (_res("pass", "adopted", stage=None), _drop(_res("pass", "adopted", stage=None), other=True), (), "fail"),
+        (_res("pass", "rejected"), _drop(_res("pass", "rejected"), after=True), (), "fail"),
+        # A tip disagreement stays a fail whatever the connection did.
+        (_drop(_res("pass", "rejected"), after=True), _res("fail", "rejected", "u"), (), "fail"),
+        # An excused adoption with an excused drop stays excused.
+        (_drop(_res("pass", "rejected"), after=True), _res("fail", "adopted", "u"), (), "expected-before-C2"),
+    ],
+)  # fmt: skip
+def test_every_case_compares_the_connection(
+    h: dict[str, Any], v: dict[str, Any], landed: tuple[str, ...], status: str
+) -> None:
+    got, reason = I.compare(h, v, True, True, "", set(landed))
+    assert got == status, reason
+    assert "dropped the connection" in reason
 
 
 def test_judge_counts_expected_pending_as_no_failure(tmp_path: Path) -> None:
