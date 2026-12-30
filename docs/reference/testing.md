@@ -124,6 +124,51 @@ nothing to ask one. The reason is required, and a divergence-registry entry
 for such a test fails the run (`divergence-registry`), so no entry can count
 it as divergent, or as passing once the entry is deleted.
 
+## Simulated time (M7.2.14)
+
+The Haskell consensus tests run the code under test in io-sim's `IOSim`, whose
+clock moves only when every thread is blocked. Timeouts there fire at their
+deadline exactly, however slow the machine is. The Genesis components (the
+GSM's 20-minute hold, the LoP leaky bucket, the GDD rate limit; see
+[Genesis mode](../development/genesis-mode.md)) are tested the same way in vibe:
+
+- **`vibe.core.timer`** takes an optional `clock`. `register_delay`,
+  `thread_delay`, `timeout`, `get_monotonic_time_ns`, `get_current_time_ns` and
+  `atomically_with_monotonic_time` use `REAL_CLOCK` (the operating system's
+  clocks and the one timer thread) when none is given, which is exactly the
+  behaviour from before M7.2.14. Haskell: the `IOLike m` class
+  (`Ouroboros/Consensus/Util/IOLike.hs:86-114`), with `m = IO` in the node.
+- **`vibe.core.sim_clock.SimClock`** is the `IOSim` role. Time is a counter of
+  nanoseconds. `fork` starts a tracked thread, `run_until_quiescent` waits until
+  every tracked thread is blocked (in `thread_delay` or in an STM `retry`), and
+  `advance(d)` fires each timer at its deadline, letting the threads settle after
+  each one. `run(main)` advances by itself until `main` returns, as `runSim`
+  does, and raises `SimDeadlock` when nothing can run and no timer is pending.
+  The STM learns about blocked threads through `vibe.core.stm.set_retry_observer`.
+  No observer is installed outside a `SimClock`, so `atomically` runs as before.
+
+```mermaid
+sequenceDiagram
+    participant D as test driver
+    participant C as SimClock
+    participant T as tracked thread
+    D->>C: fork(body)
+    T->>C: register_delay(20 min) / thread_delay(d)
+    T-->>C: blocked (retry or sleep)
+    D->>C: advance(d)
+    C->>C: run_until_quiescent
+    C->>T: at each deadline: write the delay TVar, release the sleeper
+    T-->>C: blocked again (or done)
+    C-->>D: time = target
+```
+
+What is not simulated: which of two threads runnable at the same simulated
+instant runs first is the operating system's choice, so a test that depends on
+that order must fix it itself (the Haskell GSM test does that with `boringDur`).
+A tracked thread that blocks on anything else (a lock, a socket, `time.sleep`)
+looks runnable, and `run_until_quiescent` raises `SimStuck` after its real-time
+limit. The tests are `packages/vibe-core/tests/test_sim_clock.py`.
+
 ## CI
 
 CI is three workflows: `lint`, `tests` and `docs`. `tests.yml` runs the whole
@@ -1978,6 +2023,119 @@ flowchart LR
 
 `python -m vibe.tools.oracle.resign_vectors --check` re-asks the oracle
 (Docker; the pinned e5, e6 and e7 images all give the frozen bytes).
+
+## Block-only transaction outcomes (M7.0.11g)
+
+Some transaction outcomes exist only inside a block: the mempool never sees
+them, or judges them another way. The conformance audit lists them as gaps
+G13 and G18 and the blocks-body "cheap list".
+`vibe.tools.conformance.block_only_cases` builds one block per outcome:
+
+* it builds and signs the transactions itself, with the tx corpus's builder
+  (`tx_corpus_gen.Draft`, `finish`);
+* it puts them in the body of block 68 of the re-signing chain;
+* it re-signs the header over the new body (`resign`: same pool, slot, VRF
+  proof and opcert; a new body size and body hash).
+
+Header checks therefore pass, and the ledger decides.
+
+```mermaid
+flowchart LR
+    S["re-signing chain snapshot 1285<br/>+ gov set-up + planted outputs"] --> P10["state at PV 10"]
+    S --> P11["state at PV 11"]
+    T["case transactions<br/>(built, signed)"] --> B["block 68 body<br/>header re-signed"]
+    B --> O["apply_block (e7)<br/>verdicts.jsonl"]
+    P10 --> O
+    P11 --> O
+    B --> V["vibe ledger sink"]
+    P10 --> V
+    P11 --> V
+    O --> C{"same verdict,<br/>failures, digests?"}
+    V --> C
+```
+
+Every case is judged at protocol version 10 and 11. The cases:
+
+| Cases | Outcome | Haskell (cardano-ledger 8af7a3a9) |
+|---|---|---|
+| `refs_block_*` | `BodyRefScriptsSizeTooBig`: at 1 MiB and one byte over; an output created earlier in the block; a collateral return created earlier in the block; a spent output referenced again (the block-start UTxO up to PV 10, a running union from PV 11) | Conway `Rules/Bbody.hs:343-384` |
+| `tx_refs_*` | `ConwayTxRefScriptsSizeTooBig` on the block path: at 200 KiB, one byte over, and over only once an earlier transaction's output is counted | Conway `Rules/Ledger.hs:467-481` |
+| `x2_*` | an IsValid=False transaction whose withdrawal, treasury value, certificate, vote, proposal or reference-script size would fail, one at a time and all together, plus the same body flagged valid | Conway `Rules/Ledger.hs:375-437` |
+| `mempool_only_*` | an unelected committee member's vote (a MEMPOOL check before PV 11, a GOV check from PV 11), and a transaction whose inputs are all spent | Conway `Rules/Mempool.hs:113-140` |
+| `input_set_empty` | no spend inputs; the outputs and fee are paid by a reward withdrawal | Shelley `Rules/Utxo.hs:440` |
+| `same_block_*` | after an IsValid=False transaction, a later transaction in the same block spends its collateral return, its regular output, its collateral input or its regular input | Babbage `Rules/Utxo.hs:477-502`, `Collateral.hs:43-60` |
+| `flag_*` | mis-flagged transactions in both directions, a flagged-invalid transaction without scripts, and a correctly flagged failing script | Babbage `Rules/Utxos.hs:139-155, 201-222` |
+| `control_*` | block 68 unchanged, and one plain payment | |
+
+The derived states are not committed: `derive_snapshot` rebuilds them, and
+`manifest.json` records their SHA-256. The inputs are committed:
+
+* `tests/conformance/vectors/block/block-only-cases/blocks/*.cbor`;
+* `manifest.json`, which holds no expected answer. Both paths are listed in
+  `provenance.INPUTS`.
+
+`python -m vibe.tools.conformance.block_only_cases --freeze` asks the pinned
+e7 image and writes `verdicts.jsonl` and `meta.json`. It ran once on the
+devnet host (2026-12-30, image ID `sha256:b6c7702c35b4...`, which `meta.json`
+records); `--check` asked again and got the same 58 verdicts.
+`test_block_only_cases.py` compares vibe with them. vibe answers through the
+LedgerDB's `ExtLedgerApplyBlock` (`tickThenApply`), the path ChainSel's
+`validateFork` takes (`LibraryExtLedgerSink`). The comparison is the strict
+`compare_verdicts` of conformance batch A, plus the stage and the tip:
+
+* for a rejection: the stage (`tickThenApply`), the whole error path down to its
+  leaf, every failure in Haskell's order down to its leaf, and every argument of
+  every failure (`haskell_atoms` and `vibe_atoms`: sizes, coins, hashes, inputs,
+  networks, credential kinds, `IsPhase2Valid` flags and voter kinds);
+* for an acceptance: the new tip (slot, hash, block number) and every post-state
+  digest.
+
+The oracle's `apply_block` gives the error as `Show` text only, because
+`ExtValidationError` has no `EncCBOR`, so there are no error bytes to compare.
+
+vibe gives Haskell's answer on 56 of the 58 in full. The other two are
+`flag_valid_script_fails` at PV 10 and PV 11, and both differ only in
+`PlutusFailure`'s message. vibe holds that text (`show (pretty pwcArgs)`) for
+M7.8.10, so these two are registered divergences PLU-1 in
+`divergences/conformance.toml`. `test_vibe_gives_haskells_plutus_failure_but_its_message`
+compares everything else on them: the verdict, the stage, the path, the spines,
+the `Phase2Valid` flag and the base64 `PlutusWithContext`, byte for byte, and the
+first seven lines of the message, the part vibe writes
+(`script_failure_header_lines`).
+
+Wiring the strict comparison exposed two gaps in the comparator; both are fixed in
+`blockdiff`:
+
+* The oracle's `err_path` stops before a bare nullary argument, for example at
+  `UtxoFailure` before `InputSetEmptyUTxO`. The comparator now reads the leaf from
+  the first failure's text.
+* A `Text` literal with a character past U+00FF, such as the `\8734` (∞) in a
+  validity range, decodes to UTF-8.
+
+The adversarial review found three more places where the comparison was looser
+than it claimed, and fixed them (vibe already agreed on all three):
+
+* `ValidationTagMismatch`'s `IsPhase2Valid` (`Phase2Invalid` or `Phase2Valid`,
+  Alonzo `Tx.hs:159-161`) is now an argument. Before this fix, a vibe failure
+  with the flag flipped compared equal.
+* A `Voter`'s constructor (`CommitteeVoter`, `DRepVoter` or `StakePoolVoter`,
+  Conway `Governance/Procedures.hs:351-354`) is now an argument. Before this
+  fix, a committee voter over the same credential passed for a DRep voter.
+* When the leaf is read from the first failure's text, Haskell's `err_path`
+  must lead to that failure. Before this fix, the path's wrappers after
+  `BlockTransitionErrorInternal` were replaced without being checked.
+
+Haskell's answers settle two PV splits:
+`refs_block_created_in_block` and `refs_block_collateral_return` pass at PV 10
+(the block-start UTxO) and fail with `BodyRefScriptsSizeTooBig` at PV 11 (the
+running union), and `mempool_only_unelected_cc_vote` is accepted in a block at
+PV 10 and refused at PV 11.
+
+The first run found a crash. vibe raised `NotImplementedError` for
+`flag_valid_script_fails`: Haskell rejects that block with
+`ValidationTagMismatch`, but the block path formats the whole failure, and
+`PlutusFailure`'s `repr` forced the held script-failure text (M7.8.10). The
+`repr` no longer forces it.
 
 ## Running Subsets
 

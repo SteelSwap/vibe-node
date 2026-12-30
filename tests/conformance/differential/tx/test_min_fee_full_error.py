@@ -397,7 +397,8 @@ def test_golden_tx_needed_key_hashes_by_source() -> None:
     with each other, tags 16, 17 and 18 with each other; the pool owner, the pool
     certificates and the withdrawal are the one key the transaction does sign. So this
     vector pins the stake-pool voter half of G2; the tag-7, committee-voter, DRep-voter
-    and pool-owner sub-cases still need their own Haskell answers (corpus kinds, M7.4.21).
+    and pool-owner sub-cases have their own Haskell answers in the gate corpus (generator
+    version 3, M7.4.21d: test_tx_corpus.py, ``test_the_g2_kinds_kill_a_needed_witness_mutant``).
     """
     by_source = _needed_by_source()
     missing = haskell_missing_vkey_witnesses()

@@ -16,3 +16,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "the frozen V3 reject run: commit 49703f07, pinned oracle and devnet-init images"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/ledger/v3_reject/meta.json"
+
+[[evidence]]
+label = "M7.5.9d's PlutusV3 contrasts (a V3 mint next to a vote and a DRep registration accepted, V3 with an unknown input or reference input and with a Byron output rejected): Haskell's verdict, TxId and bytes but the held payload, on three production paths"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_v1v2_context_haskell.py"
