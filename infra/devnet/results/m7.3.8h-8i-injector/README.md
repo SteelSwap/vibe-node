@@ -62,5 +62,5 @@ infra/devnet/devnet-run --purpose "M7.3.8i injector" --duration 1h --exclusive \
 
 For a judged run against a vibe commit, set `INJECTOR_LANDED=M7.7.13
 INJECTOR_AFTER_C2=1`, or use `infra/devnet/batteries/injector-m7713.toml`
-(M7.7.13's acceptance: every frozen case but `rs_block_size`, then the live
+(M7.7.13's acceptance: every frozen case, then the live
 cases).
