@@ -2012,6 +2012,92 @@ each batch with a `.meta.json` (image ID, linked package versions, source
 hashes, the generation rule, file hashes and the coverage of every decline
 and stage).
 
+## Genesis traces (M7.0.16)
+
+The `genesis-traces` image runs **Haskell's own Genesis code and Genesis
+tests** from the cardano-node 11.2.4 build plan (ouroboros-consensus
+5.5.0.0, ouroboros-network 2.1.1.0, cardano-diffusion 1.4.1.0). It is the
+evidence source for the Genesis libraries
+(`docs/development/genesis-mode.md`; Elder's Q6 decision: one image for the
+pure-function vectors, the peer-simulator scenarios and the configuration).
+The vector formats are in `tests/conformance/vectors/genesis/README.md`.
+
+**Status: written, not built.** The exporter has never been compiled. The
+first build runs on the devnet host. No image ID is pinned, so
+`vibe.tools.oracle.genesis_traces.PINNED_IMAGES` is empty and no vector
+exists yet.
+
+Design:
+
+- **Its own image.** `genesis-traces/` has its own Dockerfile, cabal file and
+  project file. It builds `FROM` the cached
+  `vibe-node/ledger-oracle-deps:11.2.4-m7010` image, like the fetch-decision
+  and storage-model exporters. `genesis-traces.project` imports
+  `cabal.project` and `cabal.project.freeze` and pins quickcheck-dynamic
+  4.0.1, the one library the GSM test needs that the 11.2.4 freeze does not
+  pin. No other image changes.
+- **Haskell's tests, compiled with five checked edits.** `vendor_upstream.sh`
+  takes the release tarballs that `cabal update` fetched and checks by
+  SHA-256 the 51 test modules it copies (`upstream-copy.sha256`: the whole
+  consensus-diffusion-test module set and the leaky bucket's
+  `LeakyBucket/Tests.hs`) and the 20 library modules whose behaviour the
+  vectors record (`upstream-check.sha256`). It then makes five export-list
+  edits:
+    - `GSM.hs` and `LeakyBucket/Tests.hs` export everything;
+    - `DensityDisconnect.hs` drops its export list;
+    - `Setup.hs` also exports `runGenesisTest`;
+    - `TestSuite.hs` also exports `TestSuiteData (..)`.
+
+  It checks every result against `upstream-edited.sha256`. The same source
+  hashes are `vibe.tools.oracle.genesis_traces.haskell_sources()`, checked
+  against `vendor/` by `packages/vibe-tools/tests/oracle/test_genesis_traces.py`,
+  which also runs the script on `vendor/`. The build then runs the
+  three upstream trees (Genesis, GSM, leaky bucket) with 10 base QuickCheck
+  tests on replay seed 20261229.
+- **What the exporter adds** (`app/GenesisTraces/*.hs`, each function citing
+  its Haskell counterpart):
+    - `config`: cardano-node's `FromJSON GenesisConfigFlags`
+      (`Orphans.hs:49-59`), copied verbatim because cardano-node is not on
+      CHaP, then POM.hs's `ConsensusMode` steps and `mkGenesisConfig`;
+    - `leaky-bucket`: the bucket in IOSim, with the state after every
+      action prefix and every `onEmpty` time;
+    - `gsm`: the GSM in IOSim, driven by the GSM test's own `GsmView`,
+      model, generator and `perform`;
+    - `gdd`: `sharedCandidatePrefix` and `densityDisconnect`;
+    - `outbound-state`: `readAssociationMode` and
+      `outboundConnectionsState`;
+    - `fetch-genesis`: `fetchDecisionsGenesisM` in IOSim, on the
+      fetch-decision exporter's header type and case form, copied;
+    - `peer-sim`: each Genesis `TestSuite` scenario through `runGenesisTest`,
+      the test's own verdict, and the CSJ roles and events of the run;
+    - `tasty`: the upstream trees.
+
+```bash
+# On the devnet host only (heavy): builds twice, the second time with gt-build
+# uncached, and compares the image IDs.
+infra/devnet/devnet-run --slot long --purpose 'M7.0.16 genesis-traces image build' \
+    --duration 4h -- infra/ledger-oracle/scripts/build_genesis_traces.sh
+
+# The build the script runs, from the repository root:
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  -f infra/ledger-oracle/genesis-traces/Dockerfile \
+  --output type=image,name=vibe-node/genesis-traces:11.2.4-m7016,rewrite-timestamp=true \
+  infra/ledger-oracle
+```
+
+Then, to freeze the vectors:
+
+1. Record the two IDs, the containerd manifest digest and the classic config
+   digest, in `genesis_traces.PINNED_IMAGES` and in a table here.
+2. Run `python -m vibe.tools.oracle.genesis_traces` (pinned image only) and
+   then `--check` (regenerate and compare byte for byte).
+3. In the consumer test, replace the `require_frozen` calls with direct
+   reads.
+
+As for the other exporters, the containerd store may end a build with the
+`rewrite-timestamp` / `unpack` error after the image is named. Compare the
+image ID.
+
 ## Peer-hash traces (m7.7.12d)
 
 The `peer-hash-traces` image writes **Haskell's hash and order of the

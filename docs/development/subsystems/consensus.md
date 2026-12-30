@@ -455,6 +455,58 @@ or `tables` file. On preview, an env-gated test (`VIBE_PREVIEW_AB_DIR`) boots
 from a Haskell 11.2.4 snapshot and checks the header state of a second Haskell
 snapshot at the ImmutableDB tip.
 
+## Genesis evidence: the genesis-traces oracle (M7.0.16)
+
+The Genesis components ([Genesis mode](../genesis-mode.md): the GSM, the GDD,
+LoE, LoP, CSJ, Genesis block fetch, the trusted-state rule and the
+configuration) are checked against Haskell's own answers. Those answers come
+from one oracle image, `genesis-traces`
+(`infra/ledger-oracle/genesis-traces/`, `infra/ledger-oracle/README.md`
+"Genesis traces"). It was Elder's Q6 decision. The image links the
+cardano-node 11.2.4 build plan and compiles Haskell's own Genesis test
+modules next to an exporter. The exporter runs the library code on JSON
+inputs, or on inputs drawn by Haskell's test generators from fixed seeds:
+
+```mermaid
+flowchart LR
+  subgraph image["genesis-traces image (11.2.4 build plan)"]
+    lib["linked libraries<br/>GSM.hs, Genesis/Governor.hs,<br/>LeakyBucket.hs, Decision/Genesis.hs,<br/>cardano-diffusion Governor/Types.hs,<br/>Node/Genesis.hs"]
+    tests["Haskell's own tests<br/>consensus-diffusion-test (50 modules),<br/>LeakyBucket/Tests.hs"]
+    exp["exporter subcommands<br/>config, leaky-bucket, gsm, gdd,<br/>outbound-state, fetch-genesis, peer-sim"]
+    tests --> exp
+    lib --> exp
+  end
+  py["vibe.tools.oracle.genesis_traces<br/>(inputs, pinned image only)"] -->|JSON lines| exp
+  exp -->|answers| vec["tests/conformance/vectors/genesis/*.jsonl<br/>+ .meta.json"]
+  vec --> consumer["tests/conformance/genesis/<br/>test_genesis_traces_vectors.py"]
+  vec --> lanes["the Genesis library lanes' replays<br/>(19a, 19b, 20a, 14a, 15a, 16a, 17a)"]
+```
+
+| Family | Haskell code | Feeds |
+| --- | --- | --- |
+| `config` | `mkGenesisConfig` after cardano-node's `FromJSON GenesisConfigFlags` (Orphans.hs:49-59, copied verbatim) and POM.hs's Genesis steps | M7.3.19a |
+| `leaky-bucket-*` | `LeakyBucket` under IOSim, the bucket test's actions and model | M7.7.14a |
+| `gsm-*` | `realGsmEntryPoints` under IOSim, the GSM test's `GsmView`, model and generator | M7.3.19b |
+| `gdd-*` | `sharedCandidatePrefix`, `densityDisconnect` | M7.3.20a |
+| `outbound-state` | `readAssociationMode`, `outboundConnectionsState` | M7.7.17a |
+| `fetch-genesis` | `fetchDecisionsGenesisM` in IOSim | M7.7.16a |
+| `peer-sim` | every Genesis `TestSuite` scenario through the peer simulator, with the CSJ roles and events | M7.7.15a, and later the whole-node runs |
+
+**Status (2026-12-29).** The image is written but not built: the exporter
+has not been compiled yet. It builds only on the devnet host
+(`infra/ledger-oracle/scripts/build_genesis_traces.sh`, through
+`infra/devnet/devnet-run`). Until it is built and its ID pinned, no vector
+file exists. The consumer test skips as pending evidence (VNODE-801), and
+`tests/conformance/vectors/genesis/README.md` documents every family's
+fields. `packages/vibe-tools/tests/oracle/test_genesis_traces.py` checks
+offline what the image will compile:
+
+- the source manifests and every cited line equal `vendor/` at the pins;
+- the five export-list edits are the only edits;
+- the copied cardano-node instance is verbatim;
+- the input generators are deterministic and meet the Haskell
+  preconditions.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 
