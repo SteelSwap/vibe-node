@@ -352,6 +352,7 @@ Since 2026-12-24 a module may be split into parts (`a`, `b`, ...), each with its
 | VNODE-665 | M7.2.10a topology file parsing | S2 | In Progress |
 | VNODE-677 | M7.2.10c aeson's JSON syntax-error texts | S2 | Todo (low) |
 | VNODE-666 | M7.2.11a resource stats and the resource tracer | S2 | In Progress |
+| VNODE-808 | M7.2.8b DB marker durability: `protocolMagicId` and the database root are fsynced when the marker is created, so a power cut just after a first start cannot stop restarts (vibe-only, criterion 8; [gap](../specs/gaps/storage.md#storage-the-db-marker-is-fsynced-when-it-is-created), with the start-up file audit). Shares its letter with VNODE-711's part b in `docs/status/m7.2.8.toml` | S2 | In Progress (branch `m7.2.8b-db-marker-durability`; the seed-2718 power-loss battery on the devnet host is still to run) |
 | VNODE-678 | M7.4.15a typed `nesRu` codecs | S4b | In Progress |
 | VNODE-692 | M7.4.15b the reward pulser (RUPD, `completeRupd` at NEWEPOCH) | S4b | In Progress |
 | VNODE-662 | M7.4.16b DRep pulser, ratification half | S4b | Backlog |

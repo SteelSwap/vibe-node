@@ -7,6 +7,14 @@ ouroboros-consensus-diffusion/Ouroboros/Consensus/Node/DbMarker.hs, cited as
 root holding the network magic in decimal ASCII, with no newline: ``2`` for
 preview, ``764824073`` for mainnet. A Haskell node and vibe-node write the same
 bytes, so either can open a directory the other created.
+
+One deliberate difference: vibe fsyncs a marker it creates, then the database
+root, before it returns (M7.2.8b, VNODE-808). Haskell never does, so a power
+cut in the seconds after a node's first start can leave an empty
+``protocolMagicId``, which both nodes then refuse on every restart
+(``CorruptDbMarker``). The parse and the errors are unchanged; no peer can see
+the marker. ``docs/specs/gaps/storage.md``, "the DB marker is fsynced when it
+is created".
 """
 
 from __future__ import annotations
@@ -19,6 +27,7 @@ from vibe.cardano.storage.fs.api import (
     AppendMode,
     FsPath,
     Handle,
+    HasBlockIO,
     HasFS,
     MountPoint,
     ReadMode,
@@ -89,7 +98,10 @@ class CorruptDbMarker(DbMarkerError):
 
 
 def check_db_marker[H](
-    has_fs: HasFS[H], mount_point: MountPoint, network_magic: int
+    has_fs: HasFS[H],
+    mount_point: MountPoint,
+    network_magic: int,
+    has_block_io: HasBlockIO[H],
 ) -> DbMarkerError | None:
     """Check (or create, in an empty directory) the marker; ``None`` if it is fine.
 
@@ -99,6 +111,11 @@ def check_db_marker[H](
     * no marker: the root is created if missing (not its parents); if it is
       then empty the marker is written (``AppendMode MustBeNew``), otherwise
       :class:`NoDbMarkerAndNotEmpty`.
+
+    ``has_block_io`` makes a new marker durable: its handle is synchronised
+    before it is closed, then the root directory, so that after a power cut
+    the root holds the marker with its contents or no marker at all (and is
+    then empty). Haskell has no such step and no such argument.
 
     File-system errors propagate as ``FsError``, as in Haskell.
 
@@ -121,8 +138,13 @@ def check_db_marker[H](
     h = has_fs.h_open(p_file, AppendMode(AllowExisting.MUST_BE_NEW))
     try:
         _put_all(has_fs, h, db_marker_contents(network_magic))
+        # vibe-only (VNODE-808): the contents reach the device before the
+        # file's directory entry is made durable, so no cut can leave the
+        # entry with fewer bytes than ``dbMarkerContents``.
+        has_block_io.h_synchronise(h)
     finally:
         has_fs.h_close(h)
+    has_block_io.synchronise_directory(root)
     return None
 
 

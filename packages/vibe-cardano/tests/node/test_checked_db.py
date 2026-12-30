@@ -27,15 +27,19 @@ from vibe.cardano.node.db_root_fs import DbRootFS
 from vibe.cardano.node.exit import ExitReason, to_exit_reason
 from vibe.cardano.storage.chain_db.api import ChainDbFailure, ChainDbMissingBlock, LgrDbFailure
 from vibe.cardano.storage.fs.api import (
+    AllowExisting,
+    AppendMode,
     FsError,
     FsErrorPath,
     FsErrorType,
     FsPath,
+    Handle,
     MountPoint,
+    WriteMode,
 )
 from vibe.cardano.storage.immutable_db import api as imm
 from vibe.cardano.storage.volatile_db import api as vol
-from vibe.cardano.testing.fakes.fs import SimHasFS
+from vibe.cardano.testing.fakes.fs import SimBlockIO, SimHasFS
 from vibe.core.resource_registry import AsyncCancelled, ExceptionInLinkedThread
 from vibe.tools.oracle.haskell_node import HaskellNodeOnDb, haskell_node_skip_reason
 
@@ -49,6 +53,12 @@ MARKER = "/db/protocolMagicId"
 
 def _fs_error(kind: FsErrorType) -> FsError:
     return FsError(kind, FsErrorPath(None, FsPath(("x",))), "test", None, False)
+
+
+def _check_real(mp: MountPoint, magic: int = 2) -> db_marker.DbMarkerError | None:
+    """``check_db_marker`` on a real directory, as ``std_with_checked_db`` calls it."""
+    fs = DbRootFS(mp)
+    return db_marker.check_db_marker(fs, mp, magic, fs)
 
 
 # ---------------------------------------------------------------------------
@@ -121,14 +131,14 @@ class TestDbMarkerContents:
 class TestCheckDbMarker:
     def test_empty_dir_gets_the_marker(self) -> None:
         fs = SimHasFS()
-        assert db_marker.check_db_marker(fs, MP, 2) is None
+        assert db_marker.check_db_marker(fs, MP, 2, SimBlockIO(fs)) is None
         assert bytes(fs.files[("protocolMagicId",)]) == b"2"
-        assert db_marker.check_db_marker(fs, MP, 2) is None  # idempotent
+        assert db_marker.check_db_marker(fs, MP, 2, SimBlockIO(fs)) is None  # idempotent
 
     def test_wrong_magic(self) -> None:
         fs = SimHasFS()
         fs.files[("protocolMagicId",)] = bytearray(b"764824073")
-        err = db_marker.check_db_marker(fs, MP, 2)
+        err = db_marker.check_db_marker(fs, MP, 2, SimBlockIO(fs))
         assert isinstance(err, db_marker.NetworkMagicMismatch)
         assert (err.path, err.actual, err.expected) == (MARKER, 764824073, 2)
         assert str(err) == (
@@ -139,7 +149,7 @@ class TestCheckDbMarker:
     def test_not_empty_without_marker(self) -> None:
         fs = SimHasFS()
         fs.dirs.add(("immutable",))
-        err = db_marker.check_db_marker(fs, MP, 2)
+        err = db_marker.check_db_marker(fs, MP, 2, SimBlockIO(fs))
         assert isinstance(err, db_marker.NoDbMarkerAndNotEmpty)
         assert str(err) == f'Missing "{MARKER}" but the folder was not empty'
         assert ("protocolMagicId",) not in fs.files
@@ -147,22 +157,177 @@ class TestCheckDbMarker:
     def test_corrupt_marker(self) -> None:
         fs = SimHasFS()
         fs.files[("protocolMagicId",)] = bytearray(b"preview")
-        assert isinstance(db_marker.check_db_marker(fs, MP, 2), db_marker.CorruptDbMarker)
+        assert isinstance(
+            db_marker.check_db_marker(fs, MP, 2, SimBlockIO(fs)), db_marker.CorruptDbMarker
+        )
 
     def test_fs_errors_propagate(self) -> None:
         fs = SimHasFS(errors=lambda op, p: FsErrorType.FS_DEVICE_FULL if op == "h_open" else None)
         with pytest.raises(FsError):
-            db_marker.check_db_marker(fs, MP, 2)
+            db_marker.check_db_marker(fs, MP, 2, SimBlockIO(fs))
 
     def test_real_dir_created_without_parents(self, tmp_path: Path) -> None:
         db = tmp_path / "db"
         mp = MountPoint(str(db))
-        assert db_marker.check_db_marker(DbRootFS(mp), mp, 2) is None
+        assert _check_real(mp) is None
         assert (db / "protocolMagicId").read_bytes() == b"2"
         # createDirectoryIfMissing False: the parent must exist.
         deep = MountPoint(str(tmp_path / "no" / "such"))
         with pytest.raises(FsError) as ei:
-            db_marker.check_db_marker(DbRootFS(deep), deep, 2)
+            _check_real(deep)
+        assert ei.value.fs_error_type is FsErrorType.FS_RESOURCE_DOES_NOT_EXIST
+
+
+class _NoSync:
+    """A ``HasBlockIO`` that synchronises nothing: Haskell's ``checkDbMarker``."""
+
+    def h_synchronise(self, h: object) -> None:
+        pass
+
+    def synchronise_directory(self, path: FsPath) -> None:
+        pass
+
+
+def _first_start_then_cut(block_io_of, *, keep_entries: bool) -> SimHasFS:
+    """A first start on an empty root, the ChainDB's directories, then a power cut.
+
+    The cut comes before any write-back, as in VNODE-806's seed-2718 cycle 1
+    (20.9 s after the first start, LazyFS's write-back is 30 s): nothing the
+    node wrote is durable unless it was synchronised.
+    """
+    fs = SimHasFS()
+    crash = SimBlockIO(fs)  # the device: only what is synchronised through it survives
+    assert db_marker.check_db_marker(fs, MP, 2, block_io_of(crash)) is None
+    for d in ("immutable", "volatile", "ledger"):  # openChainDB's mounts, after the marker
+        fs.create_directory(FsPath((d,)))
+    lock = fs.h_open(FsPath(("lock",)), WriteMode(AllowExisting.ALLOW_EXISTING))
+    fs.h_close(lock)
+    crash.power_cut(keep_entries=keep_entries)
+    return fs
+
+
+class TestDbMarkerPowerCut:
+    """M7.2.8b (VNODE-808): a power cut right after the first start must not stop restarts.
+
+    ``keep_entries=True`` is LazyFS's cut (entries kept, un-fsynced bytes
+    dropped), the one the devnet battery found; ``False`` drops unsynchronised
+    entries as well. A real file system may do either.
+    """
+
+    @pytest.mark.parametrize("keep_entries", [True, False])
+    def test_marker_survives_a_cut_after_creation(self, keep_entries: bool) -> None:
+        fs = _first_start_then_cut(lambda crash: crash, keep_entries=keep_entries)
+        assert bytes(fs.files[("protocolMagicId",)]) == b"2"
+        assert db_marker.check_db_marker(fs, MP, 2, SimBlockIO(fs)) is None
+
+    def test_without_the_fsync_a_cut_leaves_an_empty_marker(self) -> None:
+        """Haskell's behaviour, the finding: an empty marker, refused on every restart."""
+        fs = _first_start_then_cut(lambda crash: _NoSync(), keep_entries=True)
+        assert bytes(fs.files[("protocolMagicId",)]) == b""
+        err = db_marker.check_db_marker(fs, MP, 2, SimBlockIO(fs))
+        assert isinstance(err, db_marker.CorruptDbMarker)
+
+    def test_the_file_fsync_alone_does_not_keep_the_entry(self) -> None:
+        """Without the root's fsync the marker's entry is not durable.
+
+        Here every later entry is lost with it and the restart sees an empty
+        root, but POSIX does not order directory updates: a surviving later
+        entry (``immutable/``, ``lock``) with no marker is
+        ``NoDbMarkerAndNotEmpty`` on every restart. The root's fsync rules
+        that out.
+        """
+
+        class FileOnly(_NoSync):
+            def __init__(self, crash: SimBlockIO) -> None:
+                self.crash = crash
+
+            def h_synchronise(self, h: object) -> None:
+                self.crash.h_synchronise(h)  # type: ignore[arg-type]
+
+        fs = _first_start_then_cut(FileOnly, keep_entries=False)
+        assert ("protocolMagicId",) not in fs.files
+
+    def test_the_file_is_synchronised_before_its_directory(self) -> None:
+        fs = SimHasFS()
+        crash = SimBlockIO(fs)
+        assert db_marker.check_db_marker(fs, MP, 2, crash) is None
+        assert crash.syncs == [
+            ("h_synchronise", ("protocolMagicId",)),
+            ("synchronise_directory", ()),
+        ]
+        # an existing marker is only read: nothing is synchronised
+        assert db_marker.check_db_marker(fs, MP, 2, crash) is None
+        assert len(crash.syncs) == 2
+
+    @pytest.mark.parametrize("op", ["h_synchronise", "synchronise_directory"])
+    def test_a_failed_synchronisation_propagates(self, op: str) -> None:
+        fs = SimHasFS(errors=lambda o, p: FsErrorType.FS_OTHER if o == op else None)
+        with pytest.raises(FsError):
+            db_marker.check_db_marker(fs, MP, 2, SimBlockIO(fs))
+        assert not any(fs.h_is_open(Handle(raw, FsPath(()))) for raw in range(4))
+
+    def test_real_dir_fsyncs_the_marker_then_the_root(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db = tmp_path / "db"
+        synced: list[tuple[int, int]] = []
+        real_fsync = os.fsync
+
+        def fsync(fd: int) -> None:
+            st = os.fstat(fd)
+            synced.append((st.st_dev, st.st_ino))
+            real_fsync(fd)
+
+        monkeypatch.setattr(os, "fsync", fsync)
+        assert _check_real(MountPoint(str(db))) is None
+        ino = lambda p: (p.stat().st_dev, p.stat().st_ino)  # noqa: E731
+        assert synced == [ino(db / "protocolMagicId"), ino(db)]
+        synced.clear()
+        assert _check_real(MountPoint(str(db))) is None  # the read path does not sync
+        assert synced == []
+
+
+class TestSimBlockIO:
+    """The power-cut model the marker tests rely on."""
+
+    def test_unsynchronised_bytes_are_lost_and_synchronised_ones_kept(self) -> None:
+        fs = SimHasFS()
+        crash = SimBlockIO(fs)
+        h = fs.h_open(FsPath(("f",)), AppendMode(AllowExisting.MUST_BE_NEW))
+        fs.h_put_some(h, b"abc")
+        crash.h_synchronise(h)
+        fs.h_put_some(h, b"def")
+        crash.power_cut(keep_entries=True)
+        assert bytes(fs.files[("f",)]) == b"abc"
+        assert not fs.h_is_open(h)
+
+    def test_entries_need_their_directory_synchronised(self) -> None:
+        fs = SimHasFS()
+        fs.files[("old",)] = bytearray(b"x")
+        crash = SimBlockIO(fs)
+        fs.create_directory(FsPath(("d",)))
+        fs.files[("d", "f")] = bytearray(b"y")
+        fs.remove_file(FsPath(("old",)))
+        crash.power_cut(keep_entries=False)
+        assert fs.dirs == {()}
+        assert fs.files == {("old",): bytearray(b"x")}  # the removal was not durable either
+
+    def test_a_rename_keeps_the_synchronised_bytes(self) -> None:
+        fs = SimHasFS()
+        crash = SimBlockIO(fs)
+        h = fs.h_open(FsPath(("tmp",)), AppendMode(AllowExisting.MUST_BE_NEW))
+        fs.h_put_some(h, b"v1")
+        crash.h_synchronise(h)
+        fs.h_close(h)
+        fs.rename_file(FsPath(("tmp",)), FsPath(("final",)))
+        crash.synchronise_directory(FsPath(()))
+        crash.power_cut(keep_entries=False)
+        assert fs.files == {("final",): bytearray(b"v1")}
+
+    def test_synchronising_a_missing_directory_fails(self) -> None:
+        crash = SimBlockIO(SimHasFS())
+        with pytest.raises(FsError) as ei:
+            crash.synchronise_directory(FsPath(("nope",)))
         assert ei.value.fs_error_type is FsErrorType.FS_RESOURCE_DOES_NOT_EXIST
 
 
@@ -181,7 +346,7 @@ def test_marker_bytes_equal_a_haskell_written_marker(tmp_path: Path) -> None:
     haskell = (db / "protocolMagicId").read_bytes()
     assert haskell == db_marker.db_marker_contents(2) == b"2"
     mp = MountPoint(str(db))
-    assert db_marker.check_db_marker(DbRootFS(mp), mp, 2) is None
+    assert _check_real(mp) is None
     assert (db / "protocolMagicId").read_bytes() == haskell
 
 
@@ -328,7 +493,7 @@ def test_lock_excludes_a_haskell_node_both_ways(tmp_path: Path) -> None:
     try:
         # vibe holds the lock: the Haskell node passes the marker check, then
         # gives up after its 2 s timeout with DbLocked (DbLock.hs:84-98).
-        assert db_marker.check_db_marker(DbRootFS(mp), mp, 2) is None
+        assert _check_real(mp) is None
         with db_lock.with_lock_db(mp):
             node.start()
             assert node.wait_exit(timeout=120) == 1, node.logs()
