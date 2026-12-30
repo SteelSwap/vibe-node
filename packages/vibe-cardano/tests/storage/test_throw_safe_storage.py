@@ -30,6 +30,7 @@ import random
 import sys
 import threading
 import time
+import types
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,7 @@ from vibe.cardano.ledger.state_store import StateStore
 from vibe.cardano.ledger.state_store import snapshots as snapshots_mod
 from vibe.cardano.ledger.state_store.rows import INSTANT_STAKE
 from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, AnchoredFragment
+from vibe.cardano.storage.chain_db import iterator_impl
 from vibe.cardano.storage.chain_db.chain_sel_types import (
     ChainVar,
     InternalChain,
@@ -52,6 +54,13 @@ from vibe.cardano.storage.chain_db.chain_sel_types import (
     new_chain_sel_queue,
 )
 from vibe.cardano.storage.chain_db.follower_impl import FollowerEnv
+from vibe.cardano.storage.chain_db.iterator_impl import (
+    CLOSED,
+    STREAM_ALL,
+    IteratorEnv,
+    IteratorKey,
+    close_all_iterators,
+)
 from vibe.cardano.storage.fs.api import AllowExisting, MountPoint, ReadMode, WriteMode, mk_fs_path
 from vibe.cardano.storage.fs.io import io_has_fs
 from vibe.cardano.storage.immutable_db.api import (
@@ -561,6 +570,87 @@ def test_a_throw_between_a_handles_close_and_its_unregister_still_unregisters_it
     assert isinstance(target.error, AsyncCancelled)
     assert h.closed
     assert res.open_handles == 0, "the closed handle stayed registered"
+
+
+def test_a_throw_deferred_in_a_handles_leaf_section_still_unregisters_it() -> None:
+    """``InMemoryHandle.close``: a throw that arrives in the leaf section waits for the unregister.
+
+    Haskell: ``close`` (V2/LedgerSeq.hs:89-90) drops the handle in one
+    ``atomically``, which a ``throwTo`` cannot cut in half. Survey row 6c,
+    review of lane S6: the throw, deferred while the closer waited for the
+    table's leaf lock (a bare acquire inside ``ordered``'s mask, not
+    interruptible), was raised as that section's mask ended, before the
+    separate masked unregister: the closed handle stayed registered and its
+    finaliser armed. P1: hold the leaf lock, let the close block on it,
+    throw, let go.
+    """
+    res = InMemoryResources(lambda _ev: None, None)
+    ref = res.create_and_populate_state_ref_from_genesis(None, {})
+    h = ref.tables
+    before = res.open_handles
+    target = _p1(h._tables.lock, h.close, "close")  # type: ignore[attr-defined]
+    assert isinstance(target.error, AsyncCancelled)
+    assert h.closed
+    assert res.open_handles == before - 1, "the closed handle stayed registered"
+
+
+# ---------------------------------------------------------------------------
+# Row 6b (review): the ChainDB iterators' environment
+# ---------------------------------------------------------------------------
+
+
+def test_a_throw_to_an_iterator_closer_blocked_on_the_iterator_env_lock_leaves_it_free() -> None:
+    """P1 on ``IteratorEnv.lock`` (``cdbIterators``) through the real ``close_all_iterators``.
+
+    Haskell: ``closeAllIterators`` reads ``cdbIterators`` in one ``atomically``
+    (ChainDB/Impl/Iterator.hs:832-839; ``itIterators`` and
+    ``itNextIteratorKey`` are ``StrictTVar``\\ s, :214-225), which leaves
+    nothing taken. Survey row 6b lists this module's sections; review of lane
+    S6: a bare ``Lock`` left held by a cancelled taker, and ``closeDB``'s
+    ``close_all_iterators`` on the main thread at teardown hung.
+    """
+    env: IteratorEnv[Any] = IteratorEnv(None, None)  # type: ignore[arg-type]
+    lock = env.lock
+    target = _p1(lock, lambda: close_all_iterators(env), "close_all_iterators")
+    freed = _within(lambda: close_all_iterators(env))
+    if not freed:
+        _free_leaked(getattr(lock, "_lock", lock))
+    assert isinstance(target.error, AsyncCancelled)
+    assert freed, "close_all_iterators hung on the lock a cancelled closer left held"
+
+
+def test_a_throw_in_an_iterator_close_leaves_it_closed_and_unregistered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``implIteratorClose``: the map removal and the state change are one step.
+
+    Haskell: one ``atomically`` drops the key from ``itIterators``, reads
+    the ImmutableDB iterator out of the state and writes ``Closed``
+    (ChainDB/Impl/Iterator.hs:506-520). Review of lane S6: the section ran
+    unmasked, so a throw landing after the state read left the iterator out
+    of the map with its state (and ImmutableDB iterator) still open. The
+    throw here arrives from another thread as the state read returns.
+    """
+    env: IteratorEnv[Any] = IteratorEnv(None, None)  # type: ignore[arg-type]
+    key = IteratorKey(0)
+    env.iterators[key] = lambda: None
+    real = iterator_impl._iterator_state_immutable_it
+
+    def throwing(state: Any) -> Any:
+        out = real(state)
+        me = threading.get_ident()
+        thrower = threading.Thread(target=rr._throw_to, args=(me, AsyncCancelled()))
+        thrower.start()
+        thrower.join()
+        return out
+
+    monkeypatch.setattr(iterator_impl, "_iterator_state_immutable_it", throwing)
+    it = types.SimpleNamespace(_state=STREAM_ALL)
+    target = _Target(lambda: iterator_impl._impl_iterator_close(it, key, env))  # type: ignore[arg-type]
+    target.join()
+    assert isinstance(target.error, AsyncCancelled)
+    assert key not in env.iterators
+    assert it._state is CLOSED, "the iterator left the map with its state still open"
 
 
 # ---------------------------------------------------------------------------
