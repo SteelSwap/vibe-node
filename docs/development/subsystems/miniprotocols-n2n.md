@@ -1129,8 +1129,13 @@ stateDiagram-v2
   `validateHeader`) sits behind the `HeaderChecks` hooks and comes with
   m7.7.13. Chain-sync jumping, the limit-on-patience bucket and the
   historicity check run as Haskell runs them in Praos mode: disabled, and
-  `noCheck` (Genesis.hs:116-119, Node.hs:576-579). The invalid-block watcher
-  is not ported. See [the networking gaps](../../specs/gaps/networking.md).
+  `noCheck` (Genesis.hs:116-119, Node.hs:576-579). In GenesisMode, which the
+  official 11.2.4 mainnet, preview and preprod configs set, Haskell enables
+  all three by default (`mkGenesisConfig`, Genesis.hs:108-190: a 4320-slot
+  jump, a 100 000-token bucket leaking 500 tokens/s, a 133 200 s historicity
+  cutoff). vibe refuses GenesisMode at start-up until M7.3.19e; the three are
+  M7.7.14 and M7.7.15 ([Genesis mode](../genesis-mode.md)). The invalid-block
+  watcher is not ported. See [the networking gaps](../../specs/gaps/networking.md).
 - **Not wired yet.** The node still syncs with the legacy
   `chainsync_protocol.run_chain_sync`. The peer manager starts it with the
   points it computed at startup and a fixed `250 × peers` depth. Moving the
@@ -1342,8 +1347,10 @@ flowchart TD
   fetch mode is deadline while the chain is fewer than 1000 slots behind the
   wall clock and bootstrap peers are not required, and bulk sync otherwise.
 - **Not ported.** The Genesis decision (`Decision/Genesis.hs`), which
-  11.2.4's Praos mode never calls, and the Peras branches of the fragment
-  comparisons, which an empty Peras weight snapshot never takes.
+  11.2.4's Praos mode never calls but GenesisMode (the official configs)
+  calls while the node is `TooOld` with LoE/GDD on (`FetchMode.hs:19-32`); it
+  is M7.7.16 ([Genesis mode](../genesis-mode.md)). Also the Peras branches of
+  the fragment comparisons, which an empty Peras weight snapshot never takes.
 
 Tests: `packages/vibe-cardano/tests/network/test_blockfetch_decision.py`
 (`prop_comparePeerGSV` and `prop_comparePeerGSVEq` with Haskell's

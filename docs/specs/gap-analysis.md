@@ -598,12 +598,12 @@ Every other setting is parsed and validated as Haskell does (a malformed value s
 | `LedgerDB.Snapshots`, `QueryBatchSize` (and the legacy `SnapshotInterval`, `NumOfDiskSnapshots`) | LedgerDB snapshot policy and range-query batch size | LedgerDB (M7.6) |
 | `MaxConcurrencyBulkSync`, `MaxConcurrencyDeadline` | block-fetch concurrency | block-fetch decision (M7.7.10) |
 | `ChainSyncIdleTimeout`, `ProtocolIdleTimeout`, `TimeWaitTimeout`, `EgressPollInterval`, `ResponderCoreAffinityPolicy` | protocol and connection timeouts, mux fork policy | driver limits and diffusion wiring (M7.7.3, M7.7.12) |
-| `TargetNumberOf*`, `SyncTargetNumberOf*`, `MinBigLedgerPeersForTrustedState`, `AcceptedConnectionsLimit` | peer-selection governor and connection manager | none: NEW (NET-15), outside the repair |
+| `TargetNumberOf*`, `SyncTargetNumberOf*`, `MinBigLedgerPeersForTrustedState`, `AcceptedConnectionsLimit` | peer-selection governor and connection manager | the sync targets and `MinBigLedgerPeersForTrustedState`: M7.7.18 (Genesis mode, 2026-12-29); the rest NEW (NET-15), outside the repair |
 | `CheckpointsFile` | checkpoints enforced in chain selection | none: enforcement is out of scope (consensus entry above) |
 
 **Implications:** only the refused settings stop the node; the settings in the table are silently not acted on until their owner wires them, so a configuration that changes one of them from its default makes vibe-node behave differently from a Haskell node with the same file. Tracing settings are ignored by design. Every refusal is a feature still to build if the evaluator relies on it; `GenesisMode` is the one the official files use.
 
-**Status:** kept by decision; D1 requires the loud refusal.
+**Status:** kept by decision; D1 requires the loud refusal. *2026-12-29:* the `GenesisMode` refusal is being replaced: Elder chose to implement Genesis mode as 11.2.4 runs it (M7.3.19, VNODE-783, [design](../development/genesis-mode.md)). The refusal stays until M7.3.19e, which first accepts only `LocalRootsOnly` topologies and lifts it fully after M7.7.18. The other refusals are unchanged.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21); refusals implemented in M7.2.9.
 

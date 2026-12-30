@@ -395,6 +395,43 @@ Since 2026-12-24 a module may be split into parts (`a`, `b`, ...), each with its
 - **Backlog and blocked cards.** VNODE-683 (3.9b: the local half is built in wave K; the preview/preprod run and the live-node mutations are blocked on ops data), VNODE-684 (3.17b, after 3.14 and 3.16), VNODE-644 (NET-15a), VNODE-662 (4.16b), VNODE-685 (NaN `Term` keys, low), VNODE-661 (an `n2c-query` decode kind for the oracle, low), VNODE-639 (KES agent and mlocked KES memory, NEW, low), VNODE-595 (native CEK plan, B6, low) and VNODE-620 (the plutus-oracle sidecar in the toolbox, low).
 - **Untriaged Phase 1 gaps.** The numbered critical gaps at the top of the per-subsystem gap pages that still say `Our status: TODO` (25 serialization, 70 consensus, 24 Plutus in the audited lanes) have no owner card.
 
+### Genesis mode (M7.3.19, 2026-12-29)
+
+Elder chose to implement `ConsensusMode: GenesisMode` as cardano-node 11.2.4 runs it (umbrella
+VNODE-783), reversing decision D1's refusal. The design, with the Haskell architecture, the order
+and the evidence plan, is on the [Genesis mode design](genesis-mode.md) page. Wave 1 (In Progress)
+is the pure libraries and the evidence infrastructure; nothing is wired into the running node
+until the C2 train and M7.7.13 merge, and the start-up refusal stays until 19e. Parts have no
+registry row: the parent's status file is written when its last part lands.
+
+| Module or part | Owner (lane) | Plane | Status file | Depends on |
+|---|---|---|---|---|
+| M7.3.19 genesis-mode (umbrella, RUN-19) | S3b | VNODE-783 | `docs/status/m7.3.19.toml` | every row below |
+| M7.3.19a genesis-config | S3b | VNODE-784 (In Progress) | parent's | none |
+| M7.3.19b gsm-library | S3b | VNODE-785 (In Progress) | parent's | M7.2.14 (tests only) |
+| M7.3.19c gsm-wiring (Praos-faithful GSM in the node) | S3b | VNODE-786 (Backlog) | parent's | C2 train, 19b, M7.7.17b |
+| M7.3.19d genesis-node-kernel | S3b | VNODE-787 (Backlog) | parent's | M7.6.10, M7.3.20b, M7.7.14b, M7.7.15b, M7.7.16b, 19c |
+| M7.3.19e genesis-mode-acceptance (LocalRootsOnly first, then full) | S3b | VNODE-788 (Backlog) | parent's | 19a-19d, M7.7.17b, M7.0.16b; M7.7.18 for the full lift |
+| M7.6.10 chainsel-loe | S6 | VNODE-789 (In Progress) | `docs/status/m7.6.10.toml` | none (Praos-neutral) |
+| M7.3.20a gdd-pure | S3a | VNODE-790 (In Progress) | `docs/status/m7.3.20.toml` | none |
+| M7.3.20b gdd-watcher | S3a | VNODE-791 (Backlog) | parent's | C2 train, M7.7.13, M7.6.10, 19c |
+| M7.7.14a leaky-bucket | S7 | VNODE-792 (In Progress) | `docs/status/m7.7.14.toml` | none (M7.2.14 for timed tests) |
+| M7.7.14b chainsync-lop-historicity | S7 | VNODE-793 (Backlog) | parent's | C2 train, M7.7.13, 19c, M7.2.14; the LoP speed measurement first |
+| M7.7.15a csj-library | S7 | VNODE-794 (In Progress) | `docs/status/m7.7.15.toml` | none |
+| M7.7.15b csj-in-client | S7 | VNODE-795 (Backlog) | parent's | C2 train, M7.7.13, 14b, 19c |
+| M7.7.16a genesis-fetch-decision | S7 | VNODE-796 (In Progress) | `docs/status/m7.7.16.toml` | none |
+| M7.7.16b genesis-fetch-mode-wiring | S7 | VNODE-797 (Backlog) | parent's | C2 train, 19c |
+| M7.7.17a outbound-connections-state | S7 | VNODE-798 (In Progress) | `docs/status/m7.7.17.toml` | none |
+| M7.7.17b haa-producer | S7 | VNODE-799 (Backlog) | parent's | C2 train, 17a |
+| M7.7.18 big-ledger-peers (NET-15, the Genesis slice) | S7 | VNODE-800 (Backlog) | `docs/status/m7.7.18.toml` | C2 train, M7.7.17 |
+| M7.0.16 genesis-oracle (part a: the `genesis-traces` image) | S0a | VNODE-801 (In Progress) | `docs/status/m7.0.16.toml` | none |
+| M7.0.16b scheduled-injector | S0a | VNODE-802 (Backlog) | parent's | M7.0.16, the M7.0.11c re-signing tooling |
+| M7.2.14 deterministic-clock | S2 | VNODE-803 (In Progress) | `docs/status/m7.2.14.toml` | none |
+
+**Critical path:** C2 train → M7.7.13 → 14b → 15b → 19d → 19e (LocalRootsOnly) → M7.7.18 → 19e
+(full lift). The rest of NET-15 (churn, the judgement monitors, the hot-peer demotion policy)
+stays NEW and is recorded as a gap against M7.3.19.
+
 ### Held off, with owner and tracking
 
 Everything M7 holds off is listed here, with the module and lane that owns it, its Plane work item, the gap entry or
@@ -609,7 +646,7 @@ Wave F (PR #259), wave G (PR #268), wave H (PR #272), wave I and wave N. Gap ent
 | Initiators start on demand, not eagerly | M7.7.3, S7 | VNODE-452 | [networking gaps](../specs/gaps/networking.md): same entry | the protocol runner |
 | Shared range queue replaced by the M7.7.10 fetch decision (the decision loop, `FetchClientRegistry` and `KeepAliveRegistry` are a library since m7.7.12a; the full `mkBlockFetchConsensusInterface`, the kernel's `blockFetchLogic` thread and `LoopChannel` since m7.7.12b, which closes CDB-12 and NET-7 in library form; `_RangeTracker` is deleted at the cutover); its live differential against two Haskell nodes | M7.7.12c, S7 | VNODE-567, VNODE-726 | [networking gaps](../specs/gaps/networking.md): "the m7.7.10 fetch decision is not yet the node's decision" | C2 wiring |
 | Fetch-decision peer tiebreak on the live peer type: Haskell's `Hashable (ConnectionId SockAddr)` and `Ord` are ported and checked against 420 Haskell-exported cases since m7.7.12d (20 of them loopback IPv4 pairs that `HostAddress` order and octet order order oppositely; `network/connection_id.py`, `peer_hash_with_salt` the kernel's default); the node's peers become `ConnectionId`s only when `peer_manager` builds them from the socket at the cutover | M7.7.12c, S7 | VNODE-567, VNODE-756 | [networking gaps](../specs/gaps/networking.md): "the fetch decision's peer tiebreak hashes through a hook" | m7.7.12c passes `connection_id_from_sockets` as the peer |
-| Genesis fetch decision and the Peras-weighted fragment comparison | not scheduled (not in 11.2.4) | none | [networking gaps](../specs/gaps/networking.md): "the m7.7.10 fetch decision … ports no Genesis or Peras branch" | a node release that enables them |
+| The Genesis fetch decision and the Peras-weighted fragment comparison. *Corrected 2026-12-29:* this row said the Genesis decision is "not in 11.2.4". It is: the official mainnet, preview and preprod configs set `ConsensusMode: GenesisMode`, and with LoE/GDD enabled `mkReadFetchMode` maps `TooOld` to `GenesisFetchMode` (ouroboros-network f4bf3dd0 `cardano-diffusion/api/lib/Cardano/Network/FetchMode.hs:19-32`; ouroboros-consensus 88ae3dbc `NodeKernel.hs:511-517, :534-537`). The Genesis decision is now M7.7.16 ([Genesis mode](genesis-mode.md)). Peras weights are empty in 11.2.4, so only the weighted comparison stays unscheduled | Genesis: M7.7.16, S7. Peras: not scheduled (weights empty in 11.2.4) | VNODE-796, VNODE-797 | [networking gaps](../specs/gaps/networking.md): "the m7.7.10 fetch decision … ports no Genesis or Peras branch" | Genesis: M7.7.16a/b. Peras: a node release that enables it |
 | Transactions pulled over N2N tx-submission reach the M7 mempool, which rejects them all. Since m7.8.9d the library mempool (`open_node_mempool` over a `LedgerInterface`, `CardanoMempoolInstances`) gives Haskell's verdicts; the node's run swaps to it at C2. After that, only the per-tx refusals stay: Plutus (M7.4.9b), pre-Conway (DEFER-LOW), Byron and Dijkstra | M7.6.9 (C2 manifest symbol, S6); per tx: M7.4.9b, DEFER-LOW, upgrade track | VNODE-566, VNODE-573, VNODE-755 | [N2N gaps](../specs/gaps/miniprotocols_n2n.md): "transactions pulled over tx-submission reach a mempool that rejects them all" | the C2 cutover (Conway txs without Plutus scripts); M7.4.9b for Plutus |
 | Tx-submission responder on duplex outbound connections; `TxSubmissionInitDelay` and `TxSubmissionLogicVersion` threaded through | M7.7.12, S7 | VNODE-567 | [N2N gaps](../specs/gaps/miniprotocols_n2n.md): "the tx-submission inbound waits 60 s after MsgInit" | C2 wiring |
 | `TxSubmissionLogicV2` (a V2 config runs V1) | M7.7.11, S7 | VNODE-557 | [N2N gaps](../specs/gaps/miniprotocols_n2n.md): same entry | after M7.7.12 |

@@ -1402,7 +1402,7 @@ The entries below come from the kept-divergence review of 2026-12-21 and are upd
 
 **Implications:** steady-state Praos chain selection, which is what a Praos-mode devnet tests, is unchanged. Catch-up behaviour next to Genesis-mode peers differs (LoE, GDD/LoP disconnections). Per D1, a configuration that asks for `GenesisMode` is **refused loudly**, never silently run as Praos. Recheck if a release flips a default before the claim.
 
-**Status:** kept by decision (NEW items in the rework plan); loud refusal required by D1.
+**Status:** *Genesis mode: in progress* (2026-12-29, M7.3.19, VNODE-783). History: from 2026-12-21 this entry was kept by decision (NEW items in the rework plan), with the loud refusal required by D1. On 2026-12-29 Elder chose to implement `GenesisMode` as 11.2.4 runs it, because the official mainnet, preview and preprod configurations set it. The modules, the order and the evidence plan are on the [Genesis mode design](../../development/genesis-mode.md) page: the GSM (M7.3.19b/c), LoE in ChainSel (M7.6.10), the GDD (M7.3.20), LoP and the historicity check (M7.7.14), CSJ (M7.7.15), Devoted BlockFetch (M7.7.16), the trusted-state signal (M7.7.17) and big ledger peers (M7.7.18). **The loud refusal stays until M7.3.19e**, which first accepts GenesisMode only for `LocalRootsOnly` topologies (Elder's interim gate) and lifts it fully once M7.7.18 lands. Still kept by decision: Peras behaviour (weights are empty in 11.2.4), block-diffusion pipelining and checkpoint enforcement (NEW), and the rest of NET-15 (churn, the judgement monitors, the hot-peer demotion policy), which M7.3.19 records as a gap.
 
 **Discovered during:** M7 kept-divergence review (2026-12-21)
 
