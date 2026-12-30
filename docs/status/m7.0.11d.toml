@@ -19,3 +19,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differ
 [[evidence]]
 label = "Haskell's frozen live-fork scenarios (e6) and the live chain's block verdicts with digests (e5)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/chaindb/live-scenarios.meta.json"
+
+[[evidence]]
+label = "M7.0.11f: the library sink's ChainSel trace events and written flags agree with Haskell's after every step (run_vibe, step_trace_difference)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-tools/src/vibe/tools/conformance/chainsel_diff.py"

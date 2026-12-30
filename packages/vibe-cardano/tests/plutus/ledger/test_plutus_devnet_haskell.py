@@ -10,9 +10,12 @@
 * vibe's verdict on each case, built on the derived snapshot's UTxO, is the one
   recorded for it. Offline this pins vibe's own verdicts and the budget: for the
   17 cases that :mod:`.test_phase2_haskell` also runs the recorded verdict is
-  Haskell's through the 11.2.4 oracle (checked here against that table); the 20
+  Haskell's through the 11.2.4 oracle (checked here against that table). The 20
   others (the batch-6 scripts at PV 10, UTXOW's ``MalformedScriptWitnesses``, and
-  the deep ``NamedDeBruijn`` failures) are vibe's expectation until a live run.
+  the deep ``NamedDeBruijn`` failures) were vibe's expectation only until the live
+  run: all 37 cases are in the frozen run below (11 ``MsgAcceptTx``, 26
+  ``MsgRejectTx``), so :func:`test_live_run_agrees_with_haskell` compares every one
+  of them with ``haskell-node-1``'s answer, in CI.
   The script integrity hash check is vibe against vibe here (the fixture writes
   body key 11 with vibe's own language views); only the oracle battery and a live
   run, where ``cardano-cli`` writes key 11, check it against Haskell;
