@@ -15,6 +15,9 @@ Each entry is organized by phase, with specific module and work item details.
 - **[2026-12-30 — A throw can no longer wedge a connection's codecs, watchers, outcome or mux](2026-12-30-m7-7-12f-throw-safe-locks-network.md)** (M7.7.12f, lane S7)
     - The codecs take no lock once the decoders are registered; the control message and fetch request watcher locks are `MaskedLock`s
     - An app's outcome is written in a masked bracket release, as network-mux's job pool does; the mux close waits in STM, not on a future's lock
+- **[2026-12-30 — Logging, the deep-stack encode, lazy imports and the run shell's waits survive a throw](2026-12-30-m7-7-12f-throw-safe-locks-runtime.md)** (M7.7.12f S2 and S8)
+    - The logging handlers get a masked re-entrant lock (D4 (a)); `legacy_cbor`'s deep-stack section runs masked
+    - 159 modules the worker paths import lazily are pre-imported on main; the run shell's hand-over and stop waits are STM
 - **[2026-12-30 — A throw can no longer leave the registry's locks held or hit the wrong thread](2026-12-30-m7-7-12f-throw-safe-locks-core.md)** (M7.7.12f)
     - The locks survey: CPython raises a throw after a `with` statement's acquire and before its body, so the release never runs; GHC's `withMVar` has no such window
     - Thread handles pin the thread, not its reused ident; signals reach the main thread as a relay thread's `throwTo`, as cardano-node's handler does
