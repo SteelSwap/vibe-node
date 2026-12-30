@@ -255,6 +255,50 @@ def test_vibe_loe_sink_on_a_linear_fork(
         assert all(d.loe == LOE_SPEC_DISABLED for d in got[-1][2]), sc.sid
 
 
+def test_vibe_loe_sink_restart_resets_an_enabled_loe(
+    chains: dict[str, list[str]],
+    fixture: tuple[dict[str, ForkBlock], dict],
+) -> None:
+    """The restart resets an enabled LoE to ``LoEEnabled (Empty AnchorGenesis)``, as the peer
+    simulator's ``lifecycleStop`` does (NodeLifecycle.hs:266-268); a disabled one stays disabled.
+
+    Hand-traced, not a Haskell answer, and outside the frozen scenarios (which
+    disable the LoE right after the restart; VNODE-812): with the whole fork as
+    the LoE, ``K + 3`` blocks added and a restart (the copy leaves the last
+    ``k`` in the VolatileDB), the kept LoE would let the remaining blocks in;
+    reset, the sanitised LoE is the empty fragment at the current chain's
+    anchor (``sanitizeLoEFrag``'s fallback, ChainSel.hs:801-806), so
+    ``trimToLoE`` keeps the selection at ``k`` past it (:845-848), where it was.
+    """
+    blocks, _ = fixture
+    raws = [blocks[h].raw for h in chains["all"]]
+    n = K + 3
+    sink = ChainSelLoESink(config=CONFIG)
+    try:
+        sink.set_loe(None, raws)
+        for raw in raws[:n]:
+            sink.add_block(raw)
+        assert sink.tip().block_number == n - 1
+        sink.restart()
+        assert sink.tip().block_number == n - 1
+        sink.take_loe_debug()
+        for raw in raws[n:]:
+            sink.add_block(raw)
+        assert sink.tip().block_number == n - 1
+        dbg = sink.take_loe_debug()
+        assert dbg and all(
+            d.loe.enabled and not d.loe.blocks and d.loe.anchor == d.cur[0] for d in dbg
+        )
+        assert dbg[0].cur[0] == chains["all"][n - 1 - K]  # the copied immutable tip
+        sink.set_loe_disabled()
+        sink.restart()
+        sink.reprocess()
+        assert sink.tip().block_number == len(raws) - 1
+        assert all(d.loe == LOE_SPEC_DISABLED for d in sink.take_loe_debug())
+    finally:
+        sink.close()
+
+
 # ---------------------------------------------------------------------------
 # vibe against Haskell (skipped until T3's loe-scenarios.jsonl exists)
 # ---------------------------------------------------------------------------

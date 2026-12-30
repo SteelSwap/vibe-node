@@ -615,9 +615,10 @@ ChainDB: `chaindb_open` with `loe` opens with `openDBInternal args False`
 (`Storage/ChainDB/Impl.hs:141-381` at ouroboros-consensus `88ae3dbc`) and a forked
 `intAddBlockRunner`, its `cdbsLoE` (`Impl/Args.hs:91-93`) reading a TVar that
 `chaindb_set_loe` writes; `chaindb_trigger_reprocess` is `triggerChainSelection`
-(`API.hs:631-633`), waited for; `chaindb_restart` is `intCopyToImmutableDB`, close and reopen
-with the same TVar, as the peer simulator's `lifecycleStop`/`mkChainDb`
-(`PeerSimulator/NodeLifecycle.hs:135-185`, `:248-262`). Every answer of such a session carries
+(`API.hs:631-633`), waited for; `chaindb_restart` is `intCopyToImmutableDB`, close, an enabled
+LoE reset to `LoEEnabled (Empty AnchorGenesis)`, and reopen with the same TVar, as the peer
+simulator's `lifecycleStop`/`mkChainDb` (`PeerSimulator/NodeLifecycle.hs:135-185`, `:248-270`,
+the reset at `:266-268`); `ChainSelLoESink.restart` resets its LoE the same way. Every answer of such a session carries
 its `ChainSelectionLoEDebug` events (`Impl/Types.hs:943-944`). The fragment's `HeaderWithTime`
 slot times come from the Shelley-based eras' one slot length, which chain selection never reads
 (see "LoE sessions" in `infra/ledger-oracle/README.md`).
