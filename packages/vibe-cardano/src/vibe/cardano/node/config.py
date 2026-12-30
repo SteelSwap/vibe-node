@@ -101,8 +101,6 @@ class NodeConfig:
     Attributes:
         network_magic: Network discriminator (764824073 for mainnet,
             1 for preprod, 2 for preview).
-        slot_length: Slot duration in seconds (1.0 for Shelley+).
-        epoch_length: Slots per epoch (432000 for Shelley+).
         security_param: The k parameter -- number of blocks for
             finality (2160 on mainnet).
         active_slot_coeff: The f parameter (0.05 on mainnet).
@@ -170,8 +168,6 @@ class NodeConfig:
     """
 
     network_magic: int
-    slot_length: float = 1.0
-    epoch_length: int = 432000
     security_param: int = 2160
     active_slot_coeff: float = 0.05
     system_start: datetime = datetime(2017, 9, 23, 21, 44, 51, tzinfo=UTC)

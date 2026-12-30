@@ -277,3 +277,158 @@ async def test_handle_accepts_a_header_from_the_past_at_once() -> None:
         check.handle_header_arrival((RealPoint(1, HASH), _t(400), _t(100))), 1
     )
     assert got == _t(100)
+
+
+# --- m7.3.17b: the pieces the node wiring needs -------------------------------
+
+
+async def test_btime_get_current_slot_reads_inside_a_callers_transaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``getCurrentSlot = readTVar slotVar`` (HardFork.hs:89-92): an STM read a caller can compose."""
+    from vibe.core.stm import atomically
+
+    monkeypatch.setattr(hfc_ledger, "hard_fork_summary", lambda _cfg, st: st)
+    clock = FakeClock(_t(Fraction(1, 2)))
+    with with_registry() as registry:
+        btime = await hard_fork_blockchain_time(
+            HardForkBlockchainTimeArgs(
+                backoff_delay=_backoff,
+                get_ledger_state=lambda: ONE_ERA,
+                ledger_config=None,
+                registry=registry,
+                system_time=clock,
+                tracer=lambda _: None,
+                max_clock_rewind=REWIND,
+            )
+        )
+        assert atomically(lambda tx: btime.get_current_slot(tx)) == 10
+        assert btime.get_current_slot() == 10
+
+
+def test_default_system_time_reads_the_wall_clock() -> None:
+    """``systemTimeCurrent = toRelativeTime start <$> getCurrentTime`` (Default.hs:19)."""
+    from datetime import UTC, datetime, timedelta
+
+    from vibe.cardano.consensus.blockchain_time import SystemStart, default_system_time
+
+    start = SystemStart(datetime.now(UTC) - timedelta(seconds=100))
+    traced: list[object] = []
+    st = default_system_time(start, traced.append)
+    now = asyncio.run(st.system_time_current())
+    assert Fraction(100) <= now.seconds < Fraction(110)
+    asyncio.run(st.system_time_wait())  # the start is past: returns at once, no trace
+    assert traced == []
+
+
+def test_default_system_time_waits_for_a_future_start() -> None:
+    """``waitForSystemStart`` traces ``TraceStartTimeInTheFuture`` and sleeps the delay (Default.hs:23-33)."""
+    import time
+    from datetime import UTC, datetime, timedelta
+
+    from vibe.cardano.consensus.blockchain_time import (
+        SystemStart,
+        TraceStartTimeInTheFuture,
+        default_system_time,
+    )
+
+    start = SystemStart(datetime.now(UTC) + timedelta(milliseconds=300))
+    traced: list[object] = []
+    st = default_system_time(start, traced.append)
+    t0 = time.monotonic()
+    asyncio.run(st.system_time_wait())
+    assert time.monotonic() - t0 >= 0.2
+    assert len(traced) == 1
+    ev = traced[0]
+    assert isinstance(ev, TraceStartTimeInTheFuture)
+    assert ev.system_start == start
+    assert Fraction(0) < ev.delay <= Fraction(3, 10)
+    assert asyncio.run(st.system_time_current()).seconds >= 0
+
+
+def test_known_slot_watcher_shape_and_reader() -> None:
+    """``knownSlotWatcher`` (API.hs:57-77): fingerprint ``id``, no initial value, the
+    reader ``retry`` s while the slot is unknown.
+    """
+    from vibe.cardano.consensus.blockchain_time import known_slot_watcher
+    from vibe.cardano.testing.fakes.clock import FakeBlockchainTime
+    from vibe.core.stm import RetryTransaction, Transaction
+
+    seen: list[int] = []
+    bt = FakeBlockchainTime(CURRENT_SLOT_UNKNOWN)
+    w = known_slot_watcher(bt, seen.append)
+    assert w.w_initial is None
+    assert w.w_fingerprint(7) == 7
+    with pytest.raises(RetryTransaction):
+        w.w_reader(Transaction())
+    bt.set(5)
+    assert w.w_reader(Transaction()) == 5
+    w.w_notify(5)
+    assert seen == [5]
+
+
+def test_known_slot_watcher_notifies_each_known_slot_change() -> None:
+    """Run under ``runWatcher``: nothing while unknown, then each change once; a skipped
+    slot is not notified (only the latest value is).
+    """
+    import threading
+    import time
+
+    from vibe.cardano.consensus.blockchain_time import known_slot_watcher
+    from vibe.cardano.testing.fakes.clock import FakeBlockchainTime
+    from vibe.core.resource_registry import fork_linked_watcher
+
+    seen: list[int] = []
+    cond = threading.Condition()
+
+    def notify(slot: int) -> None:
+        with cond:
+            seen.append(slot)
+            cond.notify_all()
+
+    def wait_seen(n: int) -> None:
+        with cond:
+            assert cond.wait_for(lambda: len(seen) >= n, timeout=5), seen
+
+    bt = FakeBlockchainTime(CURRENT_SLOT_UNKNOWN)
+    with with_registry() as registry:
+        fork_linked_watcher(registry, "knownSlotWatcher", known_slot_watcher(bt, notify))
+        time.sleep(0.05)
+        assert seen == []
+        bt.set(3)
+        wait_seen(1)
+        bt.set(3)  # same slot: no notification
+        bt.set(4)
+        wait_seen(2)
+        bt.set(CURRENT_SLOT_UNKNOWN)  # unknown again: the reader retries
+        time.sleep(0.05)
+        bt.set(6)
+        wait_seen(3)
+    assert seen == [3, 4, 6]
+
+
+def test_fake_blockchain_time_set_wakes_a_blocked_transaction() -> None:
+    """The fake's slot is a ``TVar``: ``set`` wakes a transaction that ``retry`` ed on it."""
+    import threading
+    import time
+
+    from vibe.cardano.testing.fakes.clock import FakeBlockchainTime
+    from vibe.core.stm import BLOCKING, RetryTransaction, atomically
+
+    bt = FakeBlockchainTime(1)
+    out: list[object] = []
+
+    def reader(tx: object) -> object:
+        s = bt.get_current_slot(tx)
+        if s == 1:
+            raise RetryTransaction
+        return s
+
+    t = threading.Thread(target=lambda: out.append(atomically(reader, max_retries=BLOCKING)))
+    t.start()
+    time.sleep(0.05)
+    t0 = time.monotonic()
+    bt.set(2)
+    t.join(5)
+    assert out == [2]
+    assert time.monotonic() - t0 < 0.9  # woken by the commit, not the 1 s re-check
