@@ -207,7 +207,7 @@ def _first_start_then_cut(block_io_of, *, keep_entries: bool) -> SimHasFS:
 
 
 class TestDbMarkerPowerCut:
-    """M7.2.8b (VNODE-808): a power cut right after the first start must not stop restarts.
+    """M7.2.8c (VNODE-808): a power cut right after the first start must not stop restarts.
 
     ``keep_entries=True`` is LazyFS's cut (entries kept, un-fsynced bytes
     dropped), the one the devnet battery found; ``False`` drops unsynchronised
@@ -247,34 +247,48 @@ class TestDbMarkerPowerCut:
         fs = _first_start_then_cut(FileOnly, keep_entries=False)
         assert ("protocolMagicId",) not in fs.files
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="residual window: a cut between the marker's open and the end of its fsync "
-        "(docs/specs/gaps/storage.md, 'the DB marker is fsynced when it is created')",
-    )
-    def test_a_cut_inside_the_creation_is_still_fatal(self) -> None:
-        """The power goes while the marker's ``fsync`` runs, LazyFS-style (entry kept).
+    @pytest.mark.parametrize("cut_at", ["h_put_some", "h_synchronise"])
+    def test_a_cut_inside_the_creation_is_recovered_on_restart(self, cut_at: str) -> None:
+        """The power goes inside the marker's creation, LazyFS-style (entry kept).
 
-        The fsyncs close the window after ``check_db_marker`` returns, not
-        the milliseconds inside it: the restart still sees an empty marker.
+        The cut leaves an empty marker, the root's only entry. Haskell
+        refuses it on every restart (``CorruptDbMarker``); vibe's restart
+        removes it and writes the marker again, durably.
         """
 
         class _Cut(Exception):
             pass
 
-        class CutDuringSync(_NoSync):
-            def __init__(self, crash: SimBlockIO) -> None:
-                self.crash = crash
-
-            def h_synchronise(self, h: object) -> None:
-                self.crash.power_cut(keep_entries=True)
-                raise _Cut
-
         fs = SimHasFS()
         crash = SimBlockIO(fs)
+        put_some = fs.h_put_some
+
+        def cut_then_raise(*args: object) -> None:
+            crash.power_cut(keep_entries=True)
+            raise _Cut
+
+        class CutDuringSync(_NoSync):
+            def h_synchronise(self, h: object) -> None:
+                cut_then_raise()
+
+        if cut_at == "h_put_some":
+            fs.h_put_some = cut_then_raise  # type: ignore[method-assign,assignment]
         with pytest.raises(_Cut):
-            db_marker.check_db_marker(fs, MP, 2, CutDuringSync(crash))
-        assert db_marker.check_db_marker(fs, MP, 2, SimBlockIO(fs)) is None
+            db_marker.check_db_marker(fs, MP, 2, CutDuringSync())
+        fs.h_put_some = put_some  # type: ignore[method-assign]
+        assert fs.files == {("protocolMagicId",): bytearray(b"")}
+        # the restart
+        restart = SimBlockIO(fs)
+        assert db_marker.check_db_marker(fs, MP, 2, restart) is None
+        assert bytes(fs.files[("protocolMagicId",)]) == b"2"
+        # the removal is synchronised before the new marker is created
+        assert restart.syncs == [
+            ("synchronise_directory", ()),
+            ("h_synchronise", ("protocolMagicId",)),
+            ("synchronise_directory", ()),
+        ]
+        restart.power_cut(keep_entries=False)
+        assert bytes(fs.files[("protocolMagicId",)]) == b"2"
 
     def test_the_file_is_synchronised_before_its_directory(self) -> None:
         fs = SimHasFS()
@@ -314,6 +328,164 @@ class TestDbMarkerPowerCut:
         synced.clear()
         assert _check_real(MountPoint(str(db))) is None  # the read path does not sync
         assert synced == []
+
+
+class TestDbMarkerCutCreation:
+    """M7.2.8c (VNODE-808): which markers the start-up treats as a cut creation.
+
+    Only a proper prefix of ``dbMarkerContents`` that is the root's only
+    entry is written again; everything else is Haskell's ``checkDbMarker``.
+    """
+
+    MAINNET = 764824073
+
+    def _lone(self, contents: bytes) -> SimHasFS:
+        fs = SimHasFS()
+        fs.files[("protocolMagicId",)] = bytearray(contents)
+        return fs
+
+    def test_a_lone_empty_marker_is_written_again(self) -> None:
+        fs = self._lone(b"")
+        crash = SimBlockIO(fs)
+        assert db_marker.check_db_marker(fs, MP, 2, crash) is None
+        assert fs.files == {("protocolMagicId",): bytearray(b"2")}
+        assert [op for op, _ in crash.syncs] == [
+            "synchronise_directory",
+            "h_synchronise",
+            "synchronise_directory",
+        ]
+
+    @pytest.mark.parametrize("prefix", [b"7", b"7648", b"76482407"])
+    def test_a_lone_prefix_is_written_again(self, prefix: bytes) -> None:
+        """Haskell parses these (``NetworkMagicMismatch``); vibe writes the marker again."""
+        assert isinstance(
+            db_marker.db_marker_parse(MARKER, prefix), int
+        )  # Haskell's answer would be a mismatch, not a corruption
+        fs = self._lone(prefix)
+        assert db_marker.check_db_marker(fs, MP, self.MAINNET, SimBlockIO(fs)) is None
+        assert fs.files == {("protocolMagicId",): bytearray(b"764824073")}
+
+    @pytest.mark.parametrize("garbage", [b"x", b"7x", b"8", b" ", b"2\n"])
+    def test_lone_non_prefix_contents_are_haskells_answer(self, garbage: bytes) -> None:
+        """Not a prefix of ``764824073``: ``checkDbMarker``'s parse decides, unchanged."""
+        fs = self._lone(garbage)
+        err = db_marker.check_db_marker(fs, MP, self.MAINNET, SimBlockIO(fs))
+        parsed = db_marker.db_marker_parse(MARKER, garbage)
+        if isinstance(parsed, db_marker.DbMarkerError):
+            assert isinstance(err, db_marker.CorruptDbMarker)
+        else:
+            assert isinstance(err, db_marker.NetworkMagicMismatch)
+        assert bytes(fs.files[("protocolMagicId",)]) == garbage  # left alone
+
+    def test_lone_non_prefix_garbage_is_corrupt(self) -> None:
+        fs = self._lone(b"x")
+        err = db_marker.check_db_marker(fs, MP, 2, SimBlockIO(fs))
+        assert isinstance(err, db_marker.CorruptDbMarker)
+        assert str(err) == f'Corrupt or unreadable "{MARKER}"'
+
+    @pytest.mark.parametrize(
+        "other", [("file", "lock"), ("file", "clean"), ("dir", "immutable"), ("file", ".x")]
+    )
+    def test_a_prefix_beside_another_entry_is_haskells_corrupt(
+        self, other: tuple[str, str]
+    ) -> None:
+        kind, name = other
+        fs = self._lone(b"")
+        if kind == "dir":
+            fs.dirs.add((name,))
+        else:
+            fs.files[(name,)] = bytearray()
+        crash = SimBlockIO(fs)
+        assert isinstance(db_marker.check_db_marker(fs, MP, 2, crash), db_marker.CorruptDbMarker)
+        assert bytes(fs.files[("protocolMagicId",)]) == b""
+        assert crash.syncs == []
+
+    def test_a_non_empty_prefix_beside_another_entry_is_haskells_mismatch(self) -> None:
+        fs = self._lone(b"7648")
+        fs.dirs.add(("immutable",))
+        err = db_marker.check_db_marker(fs, MP, self.MAINNET, SimBlockIO(fs))
+        assert isinstance(err, db_marker.NetworkMagicMismatch)
+        assert (err.actual, err.expected) == (7648, self.MAINNET)
+
+    @pytest.mark.parametrize("contents", [b"764824073", b"1", b"22"])
+    def test_a_full_wrong_magic_is_a_mismatch(self, contents: bytes) -> None:
+        """A whole other magic, or a longer value: never a prefix, so Haskell's answer."""
+        fs = self._lone(contents)
+        err = db_marker.check_db_marker(fs, MP, 2, SimBlockIO(fs))
+        assert isinstance(err, db_marker.NetworkMagicMismatch)
+        assert bytes(fs.files[("protocolMagicId",)]) == contents
+
+    def test_a_full_right_marker_is_only_read(self) -> None:
+        fs = self._lone(b"2")
+        crash = SimBlockIO(fs)
+        assert db_marker.check_db_marker(fs, MP, 2, crash) is None
+        assert crash.syncs == []
+
+    def test_a_failed_removal_propagates(self) -> None:
+        fs = SimHasFS(
+            errors=lambda op, p: (
+                FsErrorType.FS_INSUFFICIENT_PERMISSIONS if op == "remove_file" else None
+            )
+        )
+        fs.files[("protocolMagicId",)] = bytearray(b"")
+        with pytest.raises(FsError):
+            db_marker.check_db_marker(fs, MP, 2, SimBlockIO(fs))
+
+    def test_real_dir_writes_a_lone_empty_marker_again(self, tmp_path: Path) -> None:
+        db = tmp_path / "db"
+        db.mkdir()
+        (db / "protocolMagicId").write_bytes(b"")
+        assert _check_real(MountPoint(str(db))) is None
+        assert (db / "protocolMagicId").read_bytes() == b"2"
+        assert sorted(p.name for p in db.iterdir()) == ["protocolMagicId"]
+
+    def test_real_dir_empty_marker_beside_the_lock_is_corrupt(self, tmp_path: Path) -> None:
+        db = tmp_path / "db"
+        db.mkdir()
+        (db / "protocolMagicId").write_bytes(b"")
+        (db / "lock").write_bytes(b"")
+        assert isinstance(_check_real(MountPoint(str(db))), db_marker.CorruptDbMarker)
+
+
+class TestCheckedDbOrder:
+    """The claim the cut-creation rule rests on: the marker is the root's first entry.
+
+    ``std_with_checked_db`` checks (and creates) the marker before ``lock``
+    exists and before the ChainDB opens, so a cut inside the marker's
+    creation leaves it alone in the root.
+    """
+
+    def test_the_marker_is_complete_and_alone_before_the_lock(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from vibe.cardano.node import run
+
+        db = tmp_path / "db"
+        seen: dict[str, list[str]] = {}
+        real_with_lock_db = run.with_lock_db
+
+        def with_lock_db(mp: MountPoint):  # type: ignore[no-untyped-def]
+            seen["before lock"] = sorted(p.name for p in db.iterdir())
+            assert (db / "protocolMagicId").read_bytes() == b"2"
+            return real_with_lock_db(mp)
+
+        monkeypatch.setattr(run, "with_lock_db", with_lock_db)
+
+        def body(clean: object, cont: object) -> str:
+            seen["in body"] = sorted(p.name for p in db.iterdir())
+            return "ran"
+
+        assert run.std_with_checked_db(db, 2, body) == "ran"
+        assert seen == {"before lock": ["protocolMagicId"], "in body": ["lock", "protocolMagicId"]}
+
+    def test_the_shell_starts_over_a_lone_empty_marker(self, tmp_path: Path) -> None:
+        from vibe.cardano.node import run
+
+        db = tmp_path / "db"
+        db.mkdir()
+        (db / "protocolMagicId").write_bytes(b"")
+        assert run.std_with_checked_db(db, 2, lambda clean, cont: "ran") == "ran"
+        assert (db / "protocolMagicId").read_bytes() == b"2"
 
 
 class TestSimBlockIO:
