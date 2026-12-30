@@ -55,6 +55,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.8c"
+slug = "decode-edge-probes"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.10"
 slug = "ledger-oracle-apply-tx"
 session = "S0a"

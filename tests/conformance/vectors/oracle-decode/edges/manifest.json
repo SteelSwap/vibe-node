@@ -1,0 +1,6615 @@
+{
+ "accepted_kinds": {
+  "burn_ok": 3875,
+  "cc_auth_and_vote": 10905,
+  "cc_auth_ok": 5455,
+  "cc_resign": 5514,
+  "certs_many": 5585,
+  "coll_no_scripts": 7845,
+  "coll_return": 7725,
+  "corpus_fanout": 0,
+  "corpus_valid": 3,
+  "corpus_valid_chained": 14,
+  "deleg_pool_ok": 4875,
+  "deleg_vote_ok": 4945,
+  "donation_ok": 6885,
+  "drep_reg_and_vote": 10855,
+  "drep_reg_ok": 5295,
+  "drep_unreg_ok": 5385,
+  "drep_update": 5435,
+  "fee_exact": 3905,
+  "fee_large": 4115,
+  "fee_nonminimal": 4185,
+  "in_datum_hash_key": 2720,
+  "in_expiring": 2692,
+  "in_native_ok": 2470,
+  "in_timelock_ok": 2610,
+  "in_unsorted": 2370,
+  "in_untagged": 2330,
+  "in_valid": 1610,
+  "interval_ok": 4475,
+  "md_allegra_form": 8175,
+  "md_alonzo_form": 8135,
+  "md_ok": 7985,
+  "md_plutus_edge": 11736,
+  "md_plutus_ok": 11626,
+  "md_plutus_pv11": 11696,
+  "mint_ok": 3725,
+  "mut_indef_tx": 830,
+  "mut_indef_wits": 920,
+  "mut_nonminimal_wits_key": 980,
+  "mut_nonminimal_wits_len": 1010,
+  "mut_tx_3_elements": 1100,
+  "out_assets": 3050,
+  "out_datum_hash": 3435,
+  "out_inline_datum": 3475,
+  "out_min_exact": 3200,
+  "out_ref_script": 3515,
+  "out_ref_script_edge": 11566,
+  "out_ref_script_plutus": 11456,
+  "out_ref_script_pv11": 11526,
+  "out_valid": 2750,
+  "plutus_datum_supplied": 11306,
+  "plutus_no_datum_v3": 11426,
+  "plutus_ref_spend": 7565,
+  "plutus_spend": 7505,
+  "pool_metadata_hash_31": 10715,
+  "pool_reg_and_vote": 10935,
+  "pool_reg_dup_vrf": 5125,
+  "pool_reg_long_url": 5195,
+  "pool_reg_new": 5085,
+  "pool_retire_ok": 5215,
+  "prop_and_vote": 6745,
+  "prop_constitution": 6725,
+  "prop_hard_fork": 6655,
+  "prop_info": 6495,
+  "prop_no_confidence": 6685,
+  "prop_param_change": 6625,
+  "prop_treasury_withdrawal": 6595,
+  "prop_update_committee": 6705,
+  "ref_fee_exact": 7355,
+  "ref_ok": 7055,
+  "ref_overlap": 7155,
+  "ref_script_small": 7215,
+  "ref_scripts_under_limit": 7255,
+  "ref_size_at_limit": 10815,
+  "ref_spend_scripted": 7435,
+  "reg_and_propose": 10955,
+  "reg_deposit_ok": 4625,
+  "reg_legacy": 4585,
+  "regdeleg_ok": 5015,
+  "setup_v3": 11105,
+  "stake_vote_deleg": 5059,
+  "start_past": 4395,
+  "ttl_future": 4255,
+  "ttl_max": 4545,
+  "tv_and_donation": 7018,
+  "tv_correct": 6765,
+  "unreg_legacy": 4815,
+  "unreg_ok": 4735,
+  "vote_cc": 6226,
+  "vote_drep": 6125,
+  "vote_many": 6435,
+  "vote_spo": 6316,
+  "wd_full": 5885,
+  "wd_script_native": 11776,
+  "wd_script_plutus": 11826,
+  "wd_then_unreg": 6065,
+  "wd_three": 6026,
+  "wd_zero_delegated": 5985,
+  "wit_duplicate": 8685,
+  "wit_extra": 8475,
+  "wit_required_ok": 8865
+ },
+ "answers": "not frozen: run --freeze with a pinned ledger-oracle image",
+ "by_group": {
+  "address": 832,
+  "era": 645,
+  "isvalid": 82,
+  "metadata": 63,
+  "redeemer": 46,
+  "structural": 13972
+ },
+ "caps": {
+  "envelope_bases": [
+   "corpus_valid",
+   "in_valid",
+   "plutus_spend"
+  ],
+  "era_sweep": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   7
+  ],
+  "resigned_per_kind": 48,
+  "structural_per_kind": 96
+ },
+ "cases": 15640,
+ "cases_sha256": "660397cff4c4e5497b3c232cedd0df06d8e85dfbf697f23cebb6ff77a1b9e3bb",
+ "generator": "vibe.tools.oracle.decode_edge_vectors",
+ "generator_version": 2,
+ "module": "m7.0.8c",
+ "requests": 30553,
+ "resigned": 5280,
+ "seed": 20261229,
+ "sources": {
+  "packages/vibe-cardano/tests/fixtures/haskell-db/preview/immutable/30380.chunk": "75ff41e677a0fb9211b8e8dc68f16db3f4b62297a3ca81efdbc2c35c142d8620",
+  "tests/conformance/differential/tx/corpus/cases.jsonl.gz": "03238313603ed4c92a6bf5df9c0bdf72fe8dfb3c44a4197766a81b84147fdd6b",
+  "tests/conformance/differential/tx/corpus/pv10/verdicts.jsonl.gz": "0f8e645d59633347a6766966be2c1a7b763027afe03312df19d6104c8cc26942",
+  "tests/conformance/differential/tx/corpus/pv11/verdicts.jsonl.gz": "22bbbb2074000f1748c355ff6b6006a824fb41ff2441fbcb1aa941fca6b9638a",
+  "vendor/cardano-ledger/eras/alonzo/test-suite/golden/block.cbor": "c38e33f951f8854fa4411f9a53d0e85d0c9fd7b02bc92174f69b6f8d6b411593",
+  "vendor/cardano-ledger/eras/alonzo/test-suite/golden/hex-block-node-issue-4228.cbor": "cb0ca686531b9cc4d1cd815d7295fed5a993313b5ab03cb5df3331440a575a37",
+  "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano/disk/Block_Alonzo": "557054d5721561ebdd4f899ad8aeedfcb6b0e858bbc7bed9b92222d286127874",
+  "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano/disk/Block_Babbage": "582eab83c236853c1211c6efc601c4d0dc21dde898b51f079b0464c8f181654e",
+  "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano/disk/Block_Conway": "43f296c6212fbdd35fcdd9d66201a6c109316ab600ba409e7a14677b8d4a10e8"
+ },
+ "structural_selection": {
+  "burn_ok": {
+   "by_op": {
+    "add258": [
+     10,
+     9
+    ],
+    "arity_plus": [
+     13,
+     9
+    ],
+    "bytes_minus": [
+     16,
+     9
+    ],
+    "bytes_plus": [
+     17,
+     9
+    ],
+    "del": [
+     40,
+     10
+    ],
+    "dup": [
+     40,
+     9
+    ],
+    "flip_len": [
+     37,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     20,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     55,
+     9
+    ]
+   },
+   "candidates": 262,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "cc_auth_and_vote": {
+   "by_op": {
+    "add258": [
+     18,
+     9
+    ],
+    "arity_plus": [
+     21,
+     9
+    ],
+    "bytes_minus": [
+     19,
+     9
+    ],
+    "bytes_plus": [
+     19,
+     9
+    ],
+    "del": [
+     56,
+     10
+    ],
+    "dup": [
+     56,
+     9
+    ],
+    "flip_len": [
+     44,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     31,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     65,
+     9
+    ]
+   },
+   "candidates": 343,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "cc_auth_ok": {
+   "by_op": {
+    "add258": [
+     13,
+     9
+    ],
+    "arity_plus": [
+     16,
+     9
+    ],
+    "bytes_minus": [
+     14,
+     9
+    ],
+    "bytes_plus": [
+     14,
+     9
+    ],
+    "del": [
+     41,
+     10
+    ],
+    "dup": [
+     41,
+     9
+    ],
+    "flip_len": [
+     32,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     23,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     48,
+     9
+    ]
+   },
+   "candidates": 256,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "cc_resign": {
+   "by_op": {
+    "add258": [
+     8,
+     8
+    ],
+    "arity_plus": [
+     11,
+     10
+    ],
+    "bytes_minus": [
+     7,
+     7
+    ],
+    "bytes_plus": [
+     7,
+     7
+    ],
+    "del": [
+     27,
+     10
+    ],
+    "dup": [
+     27,
+     10
+    ],
+    "flip_len": [
+     20,
+     10
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     14,
+     10
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     33,
+     10
+    ]
+   },
+   "candidates": 168,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "certs_many": {
+   "by_op": {
+    "add258": [
+     22,
+     8
+    ],
+    "arity_plus": [
+     27,
+     8
+    ],
+    "bytes_minus": [
+     28,
+     8
+    ],
+    "bytes_plus": [
+     28,
+     8
+    ],
+    "del": [
+     79,
+     9
+    ],
+    "dup": [
+     79,
+     8
+    ],
+    "flip_len": [
+     58,
+     8
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     5,
+     5
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     5,
+     5
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     50,
+     8
+    ],
+    "untag": [
+     5,
+     5
+    ],
+    "widen": [
+     89,
+     8
+    ]
+   },
+   "candidates": 483,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "coll_no_scripts": {
+   "by_op": {
+    "add258": [
+     11,
+     8
+    ],
+    "arity_plus": [
+     14,
+     8
+    ],
+    "bytes_minus": [
+     16,
+     9
+    ],
+    "bytes_plus": [
+     16,
+     9
+    ],
+    "del": [
+     45,
+     9
+    ],
+    "dup": [
+     45,
+     9
+    ],
+    "flip_len": [
+     35,
+     9
+    ],
+    "map_extra_key": [
+     5,
+     5
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     26,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     58,
+     9
+    ]
+   },
+   "candidates": 283,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "coll_return": {
+   "by_op": {
+    "add258": [
+     13,
+     8
+    ],
+    "arity_plus": [
+     17,
+     8
+    ],
+    "bytes_minus": [
+     16,
+     8
+    ],
+    "bytes_plus": [
+     17,
+     8
+    ],
+    "del": [
+     52,
+     9
+    ],
+    "dup": [
+     52,
+     9
+    ],
+    "flip_len": [
+     41,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     4,
+     4
+    ],
+    "retag_259": [
+     4,
+     4
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     28,
+     9
+    ],
+    "untag": [
+     4,
+     4
+    ],
+    "widen": [
+     73,
+     9
+    ]
+   },
+   "candidates": 328,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "corpus_fanout": {
+   "by_op": {
+    "add258": [
+     125,
+     9
+    ],
+    "arity_plus": [
+     127,
+     9
+    ],
+    "bytes_minus": [
+     124,
+     9
+    ],
+    "bytes_plus": [
+     124,
+     9
+    ],
+    "del": [
+     377,
+     10
+    ],
+    "dup": [
+     377,
+     10
+    ],
+    "flip_len": [
+     253,
+     10
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     248,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     380,
+     10
+    ]
+   },
+   "candidates": 2145,
+   "kept": 91,
+   "resigned": 0,
+   "signable": false
+  },
+  "corpus_valid": {
+   "by_op": {
+    "add258": [
+     6,
+     6
+    ],
+    "arity_plus": [
+     8,
+     8
+    ],
+    "bytes_minus": [
+     5,
+     5
+    ],
+    "bytes_plus": [
+     5,
+     5
+    ],
+    "del": [
+     20,
+     13
+    ],
+    "dup": [
+     20,
+     13
+    ],
+    "flip_len": [
+     15,
+     13
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     10,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     25,
+     13
+    ]
+   },
+   "candidates": 124,
+   "kept": 96,
+   "resigned": 0,
+   "signable": false
+  },
+  "corpus_valid_chained": {
+   "by_op": {
+    "add258": [
+     6,
+     6
+    ],
+    "arity_plus": [
+     8,
+     8
+    ],
+    "bytes_minus": [
+     5,
+     5
+    ],
+    "bytes_plus": [
+     5,
+     5
+    ],
+    "del": [
+     20,
+     13
+    ],
+    "dup": [
+     20,
+     13
+    ],
+    "flip_len": [
+     15,
+     13
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     10,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     25,
+     13
+    ]
+   },
+   "candidates": 124,
+   "kept": 96,
+   "resigned": 0,
+   "signable": false
+  },
+  "deleg_pool_ok": {
+   "by_op": {
+    "add258": [
+     10,
+     9
+    ],
+    "arity_plus": [
+     13,
+     9
+    ],
+    "bytes_minus": [
+     11,
+     9
+    ],
+    "bytes_plus": [
+     11,
+     9
+    ],
+    "del": [
+     33,
+     10
+    ],
+    "dup": [
+     33,
+     9
+    ],
+    "flip_len": [
+     26,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     18,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     40,
+     9
+    ]
+   },
+   "candidates": 209,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "deleg_vote_ok": {
+   "by_op": {
+    "add258": [
+     12,
+     9
+    ],
+    "arity_plus": [
+     15,
+     9
+    ],
+    "bytes_minus": [
+     12,
+     9
+    ],
+    "bytes_plus": [
+     12,
+     9
+    ],
+    "del": [
+     38,
+     10
+    ],
+    "dup": [
+     38,
+     9
+    ],
+    "flip_len": [
+     29,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     21,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     45,
+     9
+    ]
+   },
+   "candidates": 236,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "donation_ok": {
+   "by_op": {
+    "add258": [
+     6,
+     6
+    ],
+    "arity_plus": [
+     8,
+     8
+    ],
+    "bytes_minus": [
+     5,
+     5
+    ],
+    "bytes_plus": [
+     5,
+     5
+    ],
+    "del": [
+     21,
+     13
+    ],
+    "dup": [
+     21,
+     13
+    ],
+    "flip_len": [
+     15,
+     13
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     11,
+     11
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     27,
+     12
+    ]
+   },
+   "candidates": 129,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "drep_reg_and_vote": {
+   "by_op": {
+    "add258": [
+     11,
+     9
+    ],
+    "arity_plus": [
+     14,
+     9
+    ],
+    "bytes_minus": [
+     9,
+     9
+    ],
+    "bytes_plus": [
+     9,
+     9
+    ],
+    "del": [
+     37,
+     10
+    ],
+    "dup": [
+     37,
+     9
+    ],
+    "flip_len": [
+     27,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     19,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     45,
+     9
+    ]
+   },
+   "candidates": 222,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "drep_reg_ok": {
+   "by_op": {
+    "add258": [
+     9,
+     9
+    ],
+    "arity_plus": [
+     12,
+     9
+    ],
+    "bytes_minus": [
+     8,
+     8
+    ],
+    "bytes_plus": [
+     8,
+     8
+    ],
+    "del": [
+     30,
+     10
+    ],
+    "dup": [
+     30,
+     10
+    ],
+    "flip_len": [
+     23,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     16,
+     10
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     37,
+     9
+    ]
+   },
+   "candidates": 187,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "drep_unreg_ok": {
+   "by_op": {
+    "add258": [
+     8,
+     8
+    ],
+    "arity_plus": [
+     11,
+     10
+    ],
+    "bytes_minus": [
+     7,
+     7
+    ],
+    "bytes_plus": [
+     7,
+     7
+    ],
+    "del": [
+     27,
+     10
+    ],
+    "dup": [
+     27,
+     10
+    ],
+    "flip_len": [
+     20,
+     10
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     14,
+     10
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     34,
+     10
+    ]
+   },
+   "candidates": 169,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "drep_update": {
+   "by_op": {
+    "add258": [
+     13,
+     9
+    ],
+    "arity_plus": [
+     16,
+     9
+    ],
+    "bytes_minus": [
+     15,
+     9
+    ],
+    "bytes_plus": [
+     15,
+     9
+    ],
+    "del": [
+     44,
+     9
+    ],
+    "dup": [
+     44,
+     9
+    ],
+    "flip_len": [
+     35,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     25,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     53,
+     9
+    ]
+   },
+   "candidates": 275,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "fee_exact": {
+   "by_op": {
+    "add258": [
+     8,
+     8
+    ],
+    "arity_plus": [
+     10,
+     10
+    ],
+    "bytes_minus": [
+     8,
+     8
+    ],
+    "bytes_plus": [
+     8,
+     8
+    ],
+    "del": [
+     26,
+     11
+    ],
+    "dup": [
+     26,
+     11
+    ],
+    "flip_len": [
+     20,
+     10
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     14,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     31,
+     10
+    ]
+   },
+   "candidates": 161,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "fee_large": {
+   "by_op": {
+    "add258": [
+     7,
+     7
+    ],
+    "arity_plus": [
+     9,
+     9
+    ],
+    "bytes_minus": [
+     9,
+     9
+    ],
+    "bytes_plus": [
+     9,
+     9
+    ],
+    "del": [
+     29,
+     10
+    ],
+    "dup": [
+     29,
+     10
+    ],
+    "flip_len": [
+     22,
+     10
+    ],
+    "map_extra_key": [
+     4,
+     4
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     16,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     38,
+     10
+    ]
+   },
+   "candidates": 180,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "fee_nonminimal": {
+   "by_op": {
+    "add258": [
+     9,
+     9
+    ],
+    "arity_plus": [
+     11,
+     9
+    ],
+    "bytes_minus": [
+     10,
+     9
+    ],
+    "bytes_plus": [
+     10,
+     9
+    ],
+    "del": [
+     32,
+     10
+    ],
+    "dup": [
+     32,
+     10
+    ],
+    "flip_len": [
+     24,
+     10
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     18,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     38,
+     9
+    ]
+   },
+   "candidates": 195,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "in_datum_hash_key": {
+   "by_op": {
+    "add258": [
+     8,
+     8
+    ],
+    "arity_plus": [
+     10,
+     9
+    ],
+    "bytes_minus": [
+     9,
+     9
+    ],
+    "bytes_plus": [
+     9,
+     9
+    ],
+    "del": [
+     29,
+     10
+    ],
+    "dup": [
+     29,
+     10
+    ],
+    "flip_len": [
+     22,
+     10
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     16,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     36,
+     10
+    ]
+   },
+   "candidates": 179,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "in_expiring": {
+   "by_op": {
+    "add258": [
+     12,
+     9
+    ],
+    "arity_plus": [
+     15,
+     9
+    ],
+    "bytes_minus": [
+     9,
+     9
+    ],
+    "bytes_plus": [
+     9,
+     9
+    ],
+    "del": [
+     37,
+     10
+    ],
+    "dup": [
+     37,
+     9
+    ],
+    "flip_len": [
+     26,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     20,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     45,
+     9
+    ]
+   },
+   "candidates": 224,
+   "kept": 96,
+   "resigned": 38,
+   "signable": true
+  },
+  "in_native_ok": {
+   "by_op": {
+    "add258": [
+     9,
+     9
+    ],
+    "arity_plus": [
+     12,
+     9
+    ],
+    "bytes_minus": [
+     9,
+     9
+    ],
+    "bytes_plus": [
+     9,
+     9
+    ],
+    "del": [
+     30,
+     10
+    ],
+    "dup": [
+     30,
+     9
+    ],
+    "flip_len": [
+     23,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     16,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     37,
+     9
+    ]
+   },
+   "candidates": 189,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "in_timelock_ok": {
+   "by_op": {
+    "add258": [
+     13,
+     9
+    ],
+    "arity_plus": [
+     16,
+     9
+    ],
+    "bytes_minus": [
+     10,
+     9
+    ],
+    "bytes_plus": [
+     10,
+     9
+    ],
+    "del": [
+     40,
+     10
+    ],
+    "dup": [
+     40,
+     9
+    ],
+    "flip_len": [
+     28,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     22,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     48,
+     9
+    ]
+   },
+   "candidates": 241,
+   "kept": 96,
+   "resigned": 43,
+   "signable": true
+  },
+  "in_unsorted": {
+   "by_op": {
+    "add258": [
+     9,
+     9
+    ],
+    "arity_plus": [
+     11,
+     9
+    ],
+    "bytes_minus": [
+     10,
+     9
+    ],
+    "bytes_plus": [
+     10,
+     9
+    ],
+    "del": [
+     32,
+     10
+    ],
+    "dup": [
+     32,
+     10
+    ],
+    "flip_len": [
+     24,
+     10
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     18,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     39,
+     9
+    ]
+   },
+   "candidates": 196,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "in_untagged": {
+   "by_op": {
+    "add258": [
+     9,
+     9
+    ],
+    "arity_plus": [
+     10,
+     9
+    ],
+    "bytes_minus": [
+     10,
+     10
+    ],
+    "bytes_plus": [
+     10,
+     10
+    ],
+    "del": [
+     32,
+     10
+    ],
+    "dup": [
+     32,
+     10
+    ],
+    "flip_len": [
+     24,
+     10
+    ],
+    "map_extra_key": [
+     4,
+     4
+    ],
+    "retag_24": [
+     1,
+     1
+    ],
+    "retag_259": [
+     1,
+     1
+    ],
+    "retag_30": [
+     1,
+     1
+    ],
+    "swap": [
+     18,
+     10
+    ],
+    "untag": [
+     1,
+     1
+    ],
+    "widen": [
+     40,
+     10
+    ]
+   },
+   "candidates": 193,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "in_valid": {
+   "by_op": {
+    "add258": [
+     12,
+     9
+    ],
+    "arity_plus": [
+     14,
+     9
+    ],
+    "bytes_minus": [
+     13,
+     9
+    ],
+    "bytes_plus": [
+     13,
+     9
+    ],
+    "del": [
+     38,
+     10
+    ],
+    "dup": [
+     38,
+     10
+    ],
+    "flip_len": [
+     29,
+     10
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     22,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     43,
+     10
+    ]
+   },
+   "candidates": 232,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "interval_ok": {
+   "by_op": {
+    "add258": [
+     6,
+     6
+    ],
+    "arity_plus": [
+     8,
+     8
+    ],
+    "bytes_minus": [
+     7,
+     7
+    ],
+    "bytes_plus": [
+     7,
+     7
+    ],
+    "del": [
+     28,
+     12
+    ],
+    "dup": [
+     28,
+     11
+    ],
+    "flip_len": [
+     19,
+     11
+    ],
+    "map_extra_key": [
+     4,
+     4
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     16,
+     11
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     39,
+     11
+    ]
+   },
+   "candidates": 170,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "md_allegra_form": {
+   "by_op": {
+    "add258": [
+     12,
+     9
+    ],
+    "arity_plus": [
+     14,
+     9
+    ],
+    "bytes_minus": [
+     10,
+     9
+    ],
+    "bytes_plus": [
+     10,
+     9
+    ],
+    "del": [
+     36,
+     10
+    ],
+    "dup": [
+     36,
+     10
+    ],
+    "flip_len": [
+     28,
+     9
+    ],
+    "map_extra_key": [
+     4,
+     4
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     20,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     44,
+     9
+    ]
+   },
+   "candidates": 222,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "md_alonzo_form": {
+   "by_op": {
+    "add258": [
+     9,
+     8
+    ],
+    "arity_plus": [
+     11,
+     8
+    ],
+    "bytes_minus": [
+     11,
+     9
+    ],
+    "bytes_plus": [
+     11,
+     9
+    ],
+    "del": [
+     37,
+     9
+    ],
+    "dup": [
+     37,
+     9
+    ],
+    "flip_len": [
+     27,
+     9
+    ],
+    "map_extra_key": [
+     5,
+     5
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     21,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     48,
+     9
+    ]
+   },
+   "candidates": 229,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "md_ok": {
+   "by_op": {
+    "add258": [
+     5,
+     5
+    ],
+    "arity_plus": [
+     7,
+     7
+    ],
+    "bytes_minus": [
+     7,
+     7
+    ],
+    "bytes_plus": [
+     7,
+     7
+    ],
+    "del": [
+     27,
+     12
+    ],
+    "dup": [
+     27,
+     11
+    ],
+    "flip_len": [
+     20,
+     11
+    ],
+    "map_extra_key": [
+     6,
+     6
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     14,
+     11
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     40,
+     11
+    ]
+   },
+   "candidates": 168,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "md_plutus_edge": {
+   "by_op": {
+    "add258": [
+     8,
+     8
+    ],
+    "arity_plus": [
+     10,
+     9
+    ],
+    "bytes_minus": [
+     8,
+     8
+    ],
+    "bytes_plus": [
+     8,
+     8
+    ],
+    "del": [
+     28,
+     10
+    ],
+    "dup": [
+     28,
+     10
+    ],
+    "flip_len": [
+     22,
+     9
+    ],
+    "map_extra_key": [
+     4,
+     4
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     14,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     38,
+     9
+    ]
+   },
+   "candidates": 180,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "md_plutus_ok": {
+   "by_op": {
+    "add258": [
+     12,
+     8
+    ],
+    "arity_plus": [
+     14,
+     8
+    ],
+    "bytes_minus": [
+     16,
+     9
+    ],
+    "bytes_plus": [
+     16,
+     9
+    ],
+    "del": [
+     43,
+     9
+    ],
+    "dup": [
+     43,
+     9
+    ],
+    "flip_len": [
+     35,
+     9
+    ],
+    "map_extra_key": [
+     5,
+     5
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     24,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     56,
+     9
+    ]
+   },
+   "candidates": 276,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "md_plutus_pv11": {
+   "by_op": {
+    "add258": [
+     11,
+     8
+    ],
+    "arity_plus": [
+     13,
+     8
+    ],
+    "bytes_minus": [
+     12,
+     8
+    ],
+    "bytes_plus": [
+     12,
+     8
+    ],
+    "del": [
+     43,
+     9
+    ],
+    "dup": [
+     43,
+     9
+    ],
+    "flip_len": [
+     34,
+     9
+    ],
+    "map_extra_key": [
+     8,
+     8
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     22,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     59,
+     8
+    ]
+   },
+   "candidates": 269,
+   "kept": 96,
+   "resigned": 46,
+   "signable": true
+  },
+  "mint_ok": {
+   "by_op": {
+    "add258": [
+     9,
+     9
+    ],
+    "arity_plus": [
+     12,
+     9
+    ],
+    "bytes_minus": [
+     12,
+     9
+    ],
+    "bytes_plus": [
+     12,
+     9
+    ],
+    "del": [
+     34,
+     10
+    ],
+    "dup": [
+     34,
+     9
+    ],
+    "flip_len": [
+     30,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     16,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     46,
+     9
+    ]
+   },
+   "candidates": 219,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "mut_indef_tx": {
+   "by_op": {
+    "add258": [
+     6,
+     6
+    ],
+    "arity_plus": [
+     8,
+     8
+    ],
+    "bytes_minus": [
+     5,
+     5
+    ],
+    "bytes_plus": [
+     5,
+     5
+    ],
+    "del": [
+     20,
+     13
+    ],
+    "dup": [
+     20,
+     13
+    ],
+    "flip_len": [
+     15,
+     13
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     10,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     24,
+     13
+    ]
+   },
+   "candidates": 123,
+   "kept": 96,
+   "resigned": 0,
+   "signable": false
+  },
+  "mut_indef_wits": {
+   "by_op": {
+    "add258": [
+     125,
+     9
+    ],
+    "arity_plus": [
+     127,
+     9
+    ],
+    "bytes_minus": [
+     124,
+     9
+    ],
+    "bytes_plus": [
+     124,
+     9
+    ],
+    "del": [
+     377,
+     10
+    ],
+    "dup": [
+     377,
+     10
+    ],
+    "flip_len": [
+     253,
+     10
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     248,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     378,
+     10
+    ]
+   },
+   "candidates": 2143,
+   "kept": 92,
+   "resigned": 0,
+   "signable": false
+  },
+  "mut_nonminimal_wits_key": {
+   "by_op": {
+    "add258": [
+     6,
+     6
+    ],
+    "arity_plus": [
+     8,
+     8
+    ],
+    "bytes_minus": [
+     5,
+     5
+    ],
+    "bytes_plus": [
+     5,
+     5
+    ],
+    "del": [
+     20,
+     13
+    ],
+    "dup": [
+     20,
+     13
+    ],
+    "flip_len": [
+     15,
+     13
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     10,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     25,
+     13
+    ]
+   },
+   "candidates": 124,
+   "kept": 96,
+   "resigned": 0,
+   "signable": false
+  },
+  "mut_nonminimal_wits_len": {
+   "by_op": {
+    "add258": [
+     6,
+     6
+    ],
+    "arity_plus": [
+     8,
+     8
+    ],
+    "bytes_minus": [
+     5,
+     5
+    ],
+    "bytes_plus": [
+     5,
+     5
+    ],
+    "del": [
+     20,
+     13
+    ],
+    "dup": [
+     20,
+     13
+    ],
+    "flip_len": [
+     15,
+     13
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     10,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     25,
+     13
+    ]
+   },
+   "candidates": 124,
+   "kept": 96,
+   "resigned": 0,
+   "signable": false
+  },
+  "mut_tx_3_elements": {
+   "by_op": {
+    "add258": [
+     6,
+     6
+    ],
+    "arity_plus": [
+     8,
+     8
+    ],
+    "bytes_minus": [
+     5,
+     5
+    ],
+    "bytes_plus": [
+     5,
+     5
+    ],
+    "del": [
+     19,
+     14
+    ],
+    "dup": [
+     19,
+     13
+    ],
+    "flip_len": [
+     15,
+     13
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     9,
+     9
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     25,
+     13
+    ]
+   },
+   "candidates": 121,
+   "kept": 96,
+   "resigned": 0,
+   "signable": false
+  },
+  "out_assets": {
+   "by_op": {
+    "add258": [
+     10,
+     9
+    ],
+    "arity_plus": [
+     12,
+     9
+    ],
+    "bytes_minus": [
+     14,
+     9
+    ],
+    "bytes_plus": [
+     15,
+     9
+    ],
+    "del": [
+     37,
+     10
+    ],
+    "dup": [
+     37,
+     10
+    ],
+    "flip_len": [
+     34,
+     10
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     18,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     49,
+     10
+    ]
+   },
+   "candidates": 236,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "out_datum_hash": {
+   "by_op": {
+    "add258": [
+     8,
+     8
+    ],
+    "arity_plus": [
+     10,
+     9
+    ],
+    "bytes_minus": [
+     11,
+     9
+    ],
+    "bytes_plus": [
+     11,
+     9
+    ],
+    "del": [
+     33,
+     10
+    ],
+    "dup": [
+     33,
+     10
+    ],
+    "flip_len": [
+     25,
+     10
+    ],
+    "map_extra_key": [
+     4,
+     4
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     19,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     42,
+     9
+    ]
+   },
+   "candidates": 204,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "out_inline_datum": {
+   "by_op": {
+    "add258": [
+     10,
+     9
+    ],
+    "arity_plus": [
+     12,
+     8
+    ],
+    "bytes_minus": [
+     13,
+     9
+    ],
+    "bytes_plus": [
+     13,
+     9
+    ],
+    "del": [
+     38,
+     9
+    ],
+    "dup": [
+     38,
+     9
+    ],
+    "flip_len": [
+     29,
+     9
+    ],
+    "map_extra_key": [
+     4,
+     4
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     22,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     49,
+     9
+    ]
+   },
+   "candidates": 240,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "out_min_exact": {
+   "by_op": {
+    "add258": [
+     10,
+     9
+    ],
+    "arity_plus": [
+     12,
+     9
+    ],
+    "bytes_minus": [
+     11,
+     9
+    ],
+    "bytes_plus": [
+     11,
+     9
+    ],
+    "del": [
+     32,
+     10
+    ],
+    "dup": [
+     32,
+     10
+    ],
+    "flip_len": [
+     25,
+     10
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     18,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     37,
+     10
+    ]
+   },
+   "candidates": 198,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "out_ref_script": {
+   "by_op": {
+    "add258": [
+     11,
+     9
+    ],
+    "arity_plus": [
+     13,
+     9
+    ],
+    "bytes_minus": [
+     14,
+     9
+    ],
+    "bytes_plus": [
+     14,
+     9
+    ],
+    "del": [
+     39,
+     9
+    ],
+    "dup": [
+     39,
+     9
+    ],
+    "flip_len": [
+     30,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     23,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     48,
+     9
+    ]
+   },
+   "candidates": 246,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "out_ref_script_edge": {
+   "by_op": {
+    "add258": [
+     8,
+     8
+    ],
+    "arity_plus": [
+     10,
+     8
+    ],
+    "bytes_minus": [
+     12,
+     9
+    ],
+    "bytes_plus": [
+     12,
+     9
+    ],
+    "del": [
+     36,
+     9
+    ],
+    "dup": [
+     36,
+     9
+    ],
+    "flip_len": [
+     27,
+     9
+    ],
+    "map_extra_key": [
+     5,
+     5
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     21,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     49,
+     9
+    ]
+   },
+   "candidates": 228,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "out_ref_script_plutus": {
+   "by_op": {
+    "add258": [
+     8,
+     8
+    ],
+    "arity_plus": [
+     10,
+     9
+    ],
+    "bytes_minus": [
+     11,
+     9
+    ],
+    "bytes_plus": [
+     11,
+     9
+    ],
+    "del": [
+     33,
+     9
+    ],
+    "dup": [
+     33,
+     9
+    ],
+    "flip_len": [
+     25,
+     9
+    ],
+    "map_extra_key": [
+     4,
+     4
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     19,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     44,
+     9
+    ]
+   },
+   "candidates": 210,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "out_ref_script_pv11": {
+   "by_op": {
+    "add258": [
+     8,
+     8
+    ],
+    "arity_plus": [
+     10,
+     9
+    ],
+    "bytes_minus": [
+     10,
+     9
+    ],
+    "bytes_plus": [
+     10,
+     9
+    ],
+    "del": [
+     30,
+     10
+    ],
+    "dup": [
+     30,
+     9
+    ],
+    "flip_len": [
+     23,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     17,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     39,
+     9
+    ]
+   },
+   "candidates": 192,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "out_valid": {
+   "by_op": {
+    "add258": [
+     6,
+     6
+    ],
+    "arity_plus": [
+     8,
+     8
+    ],
+    "bytes_minus": [
+     7,
+     7
+    ],
+    "bytes_plus": [
+     7,
+     7
+    ],
+    "del": [
+     26,
+     12
+    ],
+    "dup": [
+     26,
+     11
+    ],
+    "flip_len": [
+     19,
+     11
+    ],
+    "map_extra_key": [
+     4,
+     4
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     14,
+     11
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     35,
+     11
+    ]
+   },
+   "candidates": 160,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "plutus_datum_supplied": {
+   "by_op": {
+    "add258": [
+     12,
+     8
+    ],
+    "arity_plus": [
+     17,
+     8
+    ],
+    "bytes_minus": [
+     11,
+     8
+    ],
+    "bytes_plus": [
+     11,
+     8
+    ],
+    "del": [
+     43,
+     9
+    ],
+    "dup": [
+     43,
+     9
+    ],
+    "flip_len": [
+     31,
+     8
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     5,
+     5
+    ],
+    "retag_259": [
+     5,
+     5
+    ],
+    "retag_30": [
+     5,
+     5
+    ],
+    "swap": [
+     23,
+     8
+    ],
+    "untag": [
+     5,
+     5
+    ],
+    "widen": [
+     57,
+     8
+    ]
+   },
+   "candidates": 270,
+   "kept": 95,
+   "resigned": 48,
+   "signable": true
+  },
+  "plutus_no_datum_v3": {
+   "by_op": {
+    "add258": [
+     12,
+     8
+    ],
+    "arity_plus": [
+     16,
+     8
+    ],
+    "bytes_minus": [
+     11,
+     8
+    ],
+    "bytes_plus": [
+     11,
+     9
+    ],
+    "del": [
+     41,
+     9
+    ],
+    "dup": [
+     41,
+     9
+    ],
+    "flip_len": [
+     30,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     4,
+     4
+    ],
+    "retag_259": [
+     4,
+     4
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     22,
+     9
+    ],
+    "untag": [
+     4,
+     4
+    ],
+    "widen": [
+     53,
+     9
+    ]
+   },
+   "candidates": 255,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "plutus_ref_spend": {
+   "by_op": {
+    "add258": [
+     13,
+     8
+    ],
+    "arity_plus": [
+     17,
+     8
+    ],
+    "bytes_minus": [
+     11,
+     8
+    ],
+    "bytes_plus": [
+     11,
+     9
+    ],
+    "del": [
+     43,
+     9
+    ],
+    "dup": [
+     43,
+     9
+    ],
+    "flip_len": [
+     31,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     4,
+     4
+    ],
+    "retag_259": [
+     4,
+     4
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     23,
+     9
+    ],
+    "untag": [
+     4,
+     4
+    ],
+    "widen": [
+     55,
+     9
+    ]
+   },
+   "candidates": 265,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "plutus_spend": {
+   "by_op": {
+    "add258": [
+     12,
+     8
+    ],
+    "arity_plus": [
+     16,
+     8
+    ],
+    "bytes_minus": [
+     11,
+     8
+    ],
+    "bytes_plus": [
+     11,
+     9
+    ],
+    "del": [
+     41,
+     9
+    ],
+    "dup": [
+     41,
+     9
+    ],
+    "flip_len": [
+     30,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     4,
+     4
+    ],
+    "retag_259": [
+     4,
+     4
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     22,
+     9
+    ],
+    "untag": [
+     4,
+     4
+    ],
+    "widen": [
+     53,
+     9
+    ]
+   },
+   "candidates": 255,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "pool_metadata_hash_31": {
+   "by_op": {
+    "add258": [
+     11,
+     8
+    ],
+    "arity_plus": [
+     16,
+     8
+    ],
+    "bytes_minus": [
+     15,
+     8
+    ],
+    "bytes_plus": [
+     15,
+     8
+    ],
+    "del": [
+     46,
+     9
+    ],
+    "dup": [
+     46,
+     8
+    ],
+    "flip_len": [
+     35,
+     8
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     5,
+     5
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     5,
+     5
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     28,
+     8
+    ],
+    "untag": [
+     5,
+     5
+    ],
+    "widen": [
+     57,
+     8
+    ]
+   },
+   "candidates": 292,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "pool_reg_and_vote": {
+   "by_op": {
+    "add258": [
+     13,
+     8
+    ],
+    "arity_plus": [
+     18,
+     8
+    ],
+    "bytes_minus": [
+     14,
+     8
+    ],
+    "bytes_plus": [
+     14,
+     8
+    ],
+    "del": [
+     53,
+     9
+    ],
+    "dup": [
+     53,
+     8
+    ],
+    "flip_len": [
+     39,
+     8
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     5,
+     5
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     5,
+     5
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     30,
+     8
+    ],
+    "untag": [
+     5,
+     5
+    ],
+    "widen": [
+     66,
+     8
+    ]
+   },
+   "candidates": 323,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "pool_reg_dup_vrf": {
+   "by_op": {
+    "add258": [
+     10,
+     8
+    ],
+    "arity_plus": [
+     15,
+     8
+    ],
+    "bytes_minus": [
+     12,
+     8
+    ],
+    "bytes_plus": [
+     12,
+     8
+    ],
+    "del": [
+     45,
+     9
+    ],
+    "dup": [
+     45,
+     8
+    ],
+    "flip_len": [
+     31,
+     8
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     5,
+     5
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     5,
+     5
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     27,
+     8
+    ],
+    "untag": [
+     5,
+     5
+    ],
+    "widen": [
+     55,
+     8
+    ]
+   },
+   "candidates": 275,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "pool_reg_long_url": {
+   "by_op": {
+    "add258": [
+     12,
+     8
+    ],
+    "arity_plus": [
+     17,
+     8
+    ],
+    "bytes_minus": [
+     16,
+     8
+    ],
+    "bytes_plus": [
+     16,
+     8
+    ],
+    "del": [
+     49,
+     9
+    ],
+    "dup": [
+     49,
+     8
+    ],
+    "flip_len": [
+     37,
+     8
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     5,
+     5
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     5,
+     5
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     30,
+     8
+    ],
+    "untag": [
+     5,
+     5
+    ],
+    "widen": [
+     60,
+     8
+    ]
+   },
+   "candidates": 309,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "pool_reg_new": {
+   "by_op": {
+    "add258": [
+     12,
+     8
+    ],
+    "arity_plus": [
+     17,
+     8
+    ],
+    "bytes_minus": [
+     17,
+     8
+    ],
+    "bytes_plus": [
+     17,
+     8
+    ],
+    "del": [
+     47,
+     9
+    ],
+    "dup": [
+     47,
+     9
+    ],
+    "flip_len": [
+     37,
+     8
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     5,
+     5
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     5,
+     5
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     29,
+     8
+    ],
+    "untag": [
+     5,
+     5
+    ],
+    "widen": [
+     56,
+     8
+    ]
+   },
+   "candidates": 301,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "pool_retire_ok": {
+   "by_op": {
+    "add258": [
+     7,
+     7
+    ],
+    "arity_plus": [
+     10,
+     9
+    ],
+    "bytes_minus": [
+     8,
+     8
+    ],
+    "bytes_plus": [
+     8,
+     8
+    ],
+    "del": [
+     28,
+     10
+    ],
+    "dup": [
+     28,
+     10
+    ],
+    "flip_len": [
+     21,
+     10
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     15,
+     10
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     37,
+     9
+    ]
+   },
+   "candidates": 177,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "prop_and_vote": {
+   "by_op": {
+    "add258": [
+     16,
+     9
+    ],
+    "arity_plus": [
+     19,
+     9
+    ],
+    "bytes_minus": [
+     13,
+     9
+    ],
+    "bytes_plus": [
+     13,
+     9
+    ],
+    "del": [
+     49,
+     10
+    ],
+    "dup": [
+     49,
+     9
+    ],
+    "flip_len": [
+     38,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     26,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     58,
+     9
+    ]
+   },
+   "candidates": 295,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "prop_constitution": {
+   "by_op": {
+    "add258": [
+     12,
+     8
+    ],
+    "arity_plus": [
+     15,
+     8
+    ],
+    "bytes_minus": [
+     14,
+     9
+    ],
+    "bytes_plus": [
+     14,
+     9
+    ],
+    "del": [
+     47,
+     9
+    ],
+    "dup": [
+     47,
+     9
+    ],
+    "flip_len": [
+     36,
+     9
+    ],
+    "map_extra_key": [
+     5,
+     5
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     27,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     59,
+     9
+    ]
+   },
+   "candidates": 288,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "prop_hard_fork": {
+   "by_op": {
+    "add258": [
+     13,
+     9
+    ],
+    "arity_plus": [
+     16,
+     9
+    ],
+    "bytes_minus": [
+     13,
+     9
+    ],
+    "bytes_plus": [
+     13,
+     9
+    ],
+    "del": [
+     45,
+     9
+    ],
+    "dup": [
+     45,
+     9
+    ],
+    "flip_len": [
+     33,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     26,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     53,
+     9
+    ]
+   },
+   "candidates": 272,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "prop_info": {
+   "by_op": {
+    "add258": [
+     12,
+     9
+    ],
+    "arity_plus": [
+     15,
+     9
+    ],
+    "bytes_minus": [
+     13,
+     9
+    ],
+    "bytes_plus": [
+     13,
+     9
+    ],
+    "del": [
+     41,
+     9
+    ],
+    "dup": [
+     41,
+     9
+    ],
+    "flip_len": [
+     32,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     23,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     50,
+     9
+    ]
+   },
+   "candidates": 255,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "prop_no_confidence": {
+   "by_op": {
+    "add258": [
+     9,
+     9
+    ],
+    "arity_plus": [
+     12,
+     9
+    ],
+    "bytes_minus": [
+     8,
+     8
+    ],
+    "bytes_plus": [
+     8,
+     8
+    ],
+    "del": [
+     33,
+     10
+    ],
+    "dup": [
+     33,
+     10
+    ],
+    "flip_len": [
+     24,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     18,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     41,
+     9
+    ]
+   },
+   "candidates": 201,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "prop_param_change": {
+   "by_op": {
+    "add258": [
+     14,
+     8
+    ],
+    "arity_plus": [
+     18,
+     8
+    ],
+    "bytes_minus": [
+     14,
+     8
+    ],
+    "bytes_plus": [
+     14,
+     8
+    ],
+    "del": [
+     51,
+     9
+    ],
+    "dup": [
+     51,
+     9
+    ],
+    "flip_len": [
+     38,
+     8
+    ],
+    "map_extra_key": [
+     5,
+     5
+    ],
+    "retag_24": [
+     4,
+     4
+    ],
+    "retag_259": [
+     4,
+     4
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     29,
+     9
+    ],
+    "untag": [
+     4,
+     4
+    ],
+    "widen": [
+     65,
+     8
+    ]
+   },
+   "candidates": 315,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "prop_treasury_withdrawal": {
+   "by_op": {
+    "add258": [
+     12,
+     8
+    ],
+    "arity_plus": [
+     16,
+     8
+    ],
+    "bytes_minus": [
+     12,
+     8
+    ],
+    "bytes_plus": [
+     12,
+     8
+    ],
+    "del": [
+     42,
+     9
+    ],
+    "dup": [
+     42,
+     9
+    ],
+    "flip_len": [
+     33,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     4,
+     4
+    ],
+    "retag_259": [
+     4,
+     4
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     23,
+     9
+    ],
+    "untag": [
+     4,
+     4
+    ],
+    "widen": [
+     54,
+     9
+    ]
+   },
+   "candidates": 265,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "prop_update_committee": {
+   "by_op": {
+    "add258": [
+     9,
+     8
+    ],
+    "arity_plus": [
+     14,
+     8
+    ],
+    "bytes_minus": [
+     8,
+     8
+    ],
+    "bytes_plus": [
+     8,
+     8
+    ],
+    "del": [
+     38,
+     9
+    ],
+    "dup": [
+     38,
+     8
+    ],
+    "flip_len": [
+     27,
+     8
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     5,
+     5
+    ],
+    "retag_258": [
+     1,
+     1
+    ],
+    "retag_259": [
+     5,
+     5
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     21,
+     8
+    ],
+    "untag": [
+     5,
+     5
+    ],
+    "widen": [
+     49,
+     8
+    ]
+   },
+   "candidates": 235,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "ref_fee_exact": {
+   "by_op": {
+    "add258": [
+     12,
+     9
+    ],
+    "arity_plus": [
+     15,
+     9
+    ],
+    "bytes_minus": [
+     13,
+     9
+    ],
+    "bytes_plus": [
+     13,
+     9
+    ],
+    "del": [
+     39,
+     10
+    ],
+    "dup": [
+     39,
+     9
+    ],
+    "flip_len": [
+     30,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     22,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     46,
+     9
+    ]
+   },
+   "candidates": 243,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "ref_ok": {
+   "by_op": {
+    "add258": [
+     8,
+     8
+    ],
+    "arity_plus": [
+     11,
+     9
+    ],
+    "bytes_minus": [
+     9,
+     9
+    ],
+    "bytes_plus": [
+     9,
+     9
+    ],
+    "del": [
+     33,
+     9
+    ],
+    "dup": [
+     33,
+     9
+    ],
+    "flip_len": [
+     24,
+     9
+    ],
+    "map_extra_key": [
+     4,
+     4
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     18,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     44,
+     9
+    ]
+   },
+   "candidates": 205,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "ref_overlap": {
+   "by_op": {
+    "add258": [
+     10,
+     9
+    ],
+    "arity_plus": [
+     13,
+     9
+    ],
+    "bytes_minus": [
+     10,
+     9
+    ],
+    "bytes_plus": [
+     10,
+     9
+    ],
+    "del": [
+     33,
+     10
+    ],
+    "dup": [
+     33,
+     9
+    ],
+    "flip_len": [
+     25,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     18,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     40,
+     9
+    ]
+   },
+   "candidates": 206,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "ref_script_small": {
+   "by_op": {
+    "add258": [
+     9,
+     9
+    ],
+    "arity_plus": [
+     12,
+     9
+    ],
+    "bytes_minus": [
+     9,
+     9
+    ],
+    "bytes_plus": [
+     9,
+     9
+    ],
+    "del": [
+     30,
+     10
+    ],
+    "dup": [
+     30,
+     9
+    ],
+    "flip_len": [
+     23,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     16,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     37,
+     9
+    ]
+   },
+   "candidates": 189,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "ref_scripts_under_limit": {
+   "by_op": {
+    "add258": [
+     11,
+     9
+    ],
+    "arity_plus": [
+     14,
+     8
+    ],
+    "bytes_minus": [
+     14,
+     9
+    ],
+    "bytes_plus": [
+     14,
+     9
+    ],
+    "del": [
+     42,
+     9
+    ],
+    "dup": [
+     42,
+     9
+    ],
+    "flip_len": [
+     32,
+     9
+    ],
+    "map_extra_key": [
+     4,
+     4
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     24,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     53,
+     9
+    ]
+   },
+   "candidates": 262,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "ref_size_at_limit": {
+   "by_op": {
+    "add258": [
+     10,
+     9
+    ],
+    "arity_plus": [
+     13,
+     9
+    ],
+    "bytes_minus": [
+     11,
+     9
+    ],
+    "bytes_plus": [
+     11,
+     9
+    ],
+    "del": [
+     36,
+     9
+    ],
+    "dup": [
+     36,
+     9
+    ],
+    "flip_len": [
+     27,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     20,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     45,
+     9
+    ]
+   },
+   "candidates": 224,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "ref_spend_scripted": {
+   "by_op": {
+    "add258": [
+     10,
+     9
+    ],
+    "arity_plus": [
+     12,
+     9
+    ],
+    "bytes_minus": [
+     10,
+     9
+    ],
+    "bytes_plus": [
+     10,
+     9
+    ],
+    "del": [
+     32,
+     10
+    ],
+    "dup": [
+     32,
+     10
+    ],
+    "flip_len": [
+     24,
+     10
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     18,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     37,
+     10
+    ]
+   },
+   "candidates": 195,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "reg_and_propose": {
+   "by_op": {
+    "add258": [
+     15,
+     8
+    ],
+    "arity_plus": [
+     19,
+     8
+    ],
+    "bytes_minus": [
+     16,
+     8
+    ],
+    "bytes_plus": [
+     16,
+     8
+    ],
+    "del": [
+     51,
+     9
+    ],
+    "dup": [
+     51,
+     9
+    ],
+    "flip_len": [
+     39,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     4,
+     4
+    ],
+    "retag_259": [
+     4,
+     4
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     29,
+     9
+    ],
+    "untag": [
+     4,
+     4
+    ],
+    "widen": [
+     62,
+     9
+    ]
+   },
+   "candidates": 317,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "reg_deposit_ok": {
+   "by_op": {
+    "add258": [
+     10,
+     9
+    ],
+    "arity_plus": [
+     13,
+     9
+    ],
+    "bytes_minus": [
+     9,
+     9
+    ],
+    "bytes_plus": [
+     9,
+     9
+    ],
+    "del": [
+     33,
+     10
+    ],
+    "dup": [
+     33,
+     9
+    ],
+    "flip_len": [
+     24,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     18,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     40,
+     9
+    ]
+   },
+   "candidates": 203,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "reg_legacy": {
+   "by_op": {
+    "add258": [
+     7,
+     7
+    ],
+    "arity_plus": [
+     10,
+     10
+    ],
+    "bytes_minus": [
+     5,
+     5
+    ],
+    "bytes_plus": [
+     5,
+     5
+    ],
+    "del": [
+     23,
+     11
+    ],
+    "dup": [
+     23,
+     11
+    ],
+    "flip_len": [
+     17,
+     11
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     11,
+     11
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     30,
+     11
+    ]
+   },
+   "candidates": 145,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "regdeleg_ok": {
+   "by_op": {
+    "add258": [
+     14,
+     9
+    ],
+    "arity_plus": [
+     17,
+     9
+    ],
+    "bytes_minus": [
+     16,
+     9
+    ],
+    "bytes_plus": [
+     16,
+     9
+    ],
+    "del": [
+     48,
+     9
+    ],
+    "dup": [
+     48,
+     9
+    ],
+    "flip_len": [
+     36,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     28,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     57,
+     9
+    ]
+   },
+   "candidates": 295,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "setup_v3": {
+   "by_op": {
+    "add258": [
+     23,
+     9
+    ],
+    "arity_plus": [
+     26,
+     9
+    ],
+    "bytes_minus": [
+     27,
+     9
+    ],
+    "bytes_plus": [
+     27,
+     9
+    ],
+    "del": [
+     76,
+     10
+    ],
+    "dup": [
+     76,
+     9
+    ],
+    "flip_len": [
+     55,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     48,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     83,
+     9
+    ]
+   },
+   "candidates": 455,
+   "kept": 94,
+   "resigned": 48,
+   "signable": true
+  },
+  "stake_vote_deleg": {
+   "by_op": {
+    "add258": [
+     10,
+     9
+    ],
+    "arity_plus": [
+     13,
+     9
+    ],
+    "bytes_minus": [
+     11,
+     9
+    ],
+    "bytes_plus": [
+     11,
+     9
+    ],
+    "del": [
+     36,
+     9
+    ],
+    "dup": [
+     36,
+     9
+    ],
+    "flip_len": [
+     27,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     20,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     45,
+     9
+    ]
+   },
+   "candidates": 224,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "start_past": {
+   "by_op": {
+    "add258": [
+     11,
+     9
+    ],
+    "arity_plus": [
+     13,
+     9
+    ],
+    "bytes_minus": [
+     13,
+     9
+    ],
+    "bytes_plus": [
+     13,
+     9
+    ],
+    "del": [
+     39,
+     10
+    ],
+    "dup": [
+     39,
+     10
+    ],
+    "flip_len": [
+     29,
+     10
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     23,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     47,
+     9
+    ]
+   },
+   "candidates": 238,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "ttl_future": {
+   "by_op": {
+    "add258": [
+     6,
+     6
+    ],
+    "arity_plus": [
+     8,
+     8
+    ],
+    "bytes_minus": [
+     6,
+     6
+    ],
+    "bytes_plus": [
+     6,
+     6
+    ],
+    "del": [
+     24,
+     12
+    ],
+    "dup": [
+     24,
+     12
+    ],
+    "flip_len": [
+     17,
+     12
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     13,
+     12
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     32,
+     11
+    ]
+   },
+   "candidates": 147,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "ttl_max": {
+   "by_op": {
+    "add258": [
+     12,
+     9
+    ],
+    "arity_plus": [
+     14,
+     9
+    ],
+    "bytes_minus": [
+     13,
+     9
+    ],
+    "bytes_plus": [
+     13,
+     9
+    ],
+    "del": [
+     39,
+     10
+    ],
+    "dup": [
+     39,
+     10
+    ],
+    "flip_len": [
+     29,
+     10
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     23,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     44,
+     10
+    ]
+   },
+   "candidates": 236,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "tv_and_donation": {
+   "by_op": {
+    "add258": [
+     10,
+     9
+    ],
+    "arity_plus": [
+     12,
+     9
+    ],
+    "bytes_minus": [
+     10,
+     9
+    ],
+    "bytes_plus": [
+     10,
+     9
+    ],
+    "del": [
+     34,
+     10
+    ],
+    "dup": [
+     34,
+     10
+    ],
+    "flip_len": [
+     24,
+     10
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     20,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     40,
+     10
+    ]
+   },
+   "candidates": 204,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "tv_correct": {
+   "by_op": {
+    "add258": [
+     5,
+     5
+    ],
+    "arity_plus": [
+     7,
+     7
+    ],
+    "bytes_minus": [
+     5,
+     5
+    ],
+    "bytes_plus": [
+     5,
+     5
+    ],
+    "del": [
+     21,
+     13
+    ],
+    "dup": [
+     21,
+     13
+    ],
+    "flip_len": [
+     15,
+     13
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     11,
+     11
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     28,
+     13
+    ]
+   },
+   "candidates": 129,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "unreg_legacy": {
+   "by_op": {
+    "add258": [
+     14,
+     9
+    ],
+    "arity_plus": [
+     17,
+     9
+    ],
+    "bytes_minus": [
+     15,
+     9
+    ],
+    "bytes_plus": [
+     15,
+     9
+    ],
+    "del": [
+     44,
+     10
+    ],
+    "dup": [
+     44,
+     9
+    ],
+    "flip_len": [
+     34,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     25,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     51,
+     9
+    ]
+   },
+   "candidates": 273,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "unreg_ok": {
+   "by_op": {
+    "add258": [
+     9,
+     9
+    ],
+    "arity_plus": [
+     12,
+     9
+    ],
+    "bytes_minus": [
+     8,
+     8
+    ],
+    "bytes_plus": [
+     8,
+     8
+    ],
+    "del": [
+     30,
+     10
+    ],
+    "dup": [
+     30,
+     10
+    ],
+    "flip_len": [
+     22,
+     9
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     16,
+     10
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     37,
+     9
+    ]
+   },
+   "candidates": 186,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "vote_cc": {
+   "by_op": {
+    "add258": [
+     11,
+     9
+    ],
+    "arity_plus": [
+     13,
+     9
+    ],
+    "bytes_minus": [
+     11,
+     9
+    ],
+    "bytes_plus": [
+     11,
+     9
+    ],
+    "del": [
+     38,
+     10
+    ],
+    "dup": [
+     38,
+     10
+    ],
+    "flip_len": [
+     29,
+     10
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     20,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     47,
+     9
+    ]
+   },
+   "candidates": 229,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "vote_drep": {
+   "by_op": {
+    "add258": [
+     14,
+     9
+    ],
+    "arity_plus": [
+     16,
+     9
+    ],
+    "bytes_minus": [
+     15,
+     9
+    ],
+    "bytes_plus": [
+     15,
+     9
+    ],
+    "del": [
+     47,
+     10
+    ],
+    "dup": [
+     47,
+     10
+    ],
+    "flip_len": [
+     36,
+     10
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     26,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     56,
+     9
+    ]
+   },
+   "candidates": 283,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "vote_many": {
+   "by_op": {
+    "add258": [
+     22,
+     9
+    ],
+    "arity_plus": [
+     24,
+     9
+    ],
+    "bytes_minus": [
+     23,
+     9
+    ],
+    "bytes_plus": [
+     23,
+     9
+    ],
+    "del": [
+     67,
+     10
+    ],
+    "dup": [
+     67,
+     10
+    ],
+    "flip_len": [
+     56,
+     10
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     36,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     80,
+     9
+    ]
+   },
+   "candidates": 409,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "vote_spo": {
+   "by_op": {
+    "add258": [
+     14,
+     9
+    ],
+    "arity_plus": [
+     16,
+     9
+    ],
+    "bytes_minus": [
+     17,
+     9
+    ],
+    "bytes_plus": [
+     17,
+     9
+    ],
+    "del": [
+     50,
+     10
+    ],
+    "dup": [
+     50,
+     10
+    ],
+    "flip_len": [
+     39,
+     9
+    ],
+    "map_extra_key": [
+     4,
+     4
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     28,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     61,
+     9
+    ]
+   },
+   "candidates": 304,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "wd_full": {
+   "by_op": {
+    "add258": [
+     9,
+     9
+    ],
+    "arity_plus": [
+     11,
+     9
+    ],
+    "bytes_minus": [
+     12,
+     9
+    ],
+    "bytes_plus": [
+     12,
+     9
+    ],
+    "del": [
+     34,
+     10
+    ],
+    "dup": [
+     34,
+     10
+    ],
+    "flip_len": [
+     27,
+     10
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     19,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     43,
+     9
+    ]
+   },
+   "candidates": 212,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "wd_script_native": {
+   "by_op": {
+    "add258": [
+     13,
+     9
+    ],
+    "arity_plus": [
+     16,
+     9
+    ],
+    "bytes_minus": [
+     21,
+     9
+    ],
+    "bytes_plus": [
+     21,
+     9
+    ],
+    "del": [
+     49,
+     9
+    ],
+    "dup": [
+     49,
+     9
+    ],
+    "flip_len": [
+     41,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     29,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     62,
+     9
+    ]
+   },
+   "candidates": 316,
+   "kept": 96,
+   "resigned": 40,
+   "signable": true
+  },
+  "wd_script_plutus": {
+   "by_op": {
+    "add258": [
+     12,
+     8
+    ],
+    "arity_plus": [
+     16,
+     8
+    ],
+    "bytes_minus": [
+     14,
+     8
+    ],
+    "bytes_plus": [
+     14,
+     8
+    ],
+    "del": [
+     46,
+     9
+    ],
+    "dup": [
+     46,
+     9
+    ],
+    "flip_len": [
+     35,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     4,
+     4
+    ],
+    "retag_259": [
+     4,
+     4
+    ],
+    "retag_30": [
+     4,
+     4
+    ],
+    "swap": [
+     25,
+     9
+    ],
+    "untag": [
+     4,
+     4
+    ],
+    "widen": [
+     62,
+     9
+    ]
+   },
+   "candidates": 289,
+   "kept": 96,
+   "resigned": 47,
+   "signable": true
+  },
+  "wd_then_unreg": {
+   "by_op": {
+    "add258": [
+     14,
+     9
+    ],
+    "arity_plus": [
+     17,
+     9
+    ],
+    "bytes_minus": [
+     17,
+     9
+    ],
+    "bytes_plus": [
+     17,
+     9
+    ],
+    "del": [
+     50,
+     9
+    ],
+    "dup": [
+     50,
+     9
+    ],
+    "flip_len": [
+     38,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     29,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     61,
+     9
+    ]
+   },
+   "candidates": 308,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "wd_three": {
+   "by_op": {
+    "add258": [
+     13,
+     9
+    ],
+    "arity_plus": [
+     15,
+     9
+    ],
+    "bytes_minus": [
+     20,
+     9
+    ],
+    "bytes_plus": [
+     20,
+     9
+    ],
+    "del": [
+     45,
+     10
+    ],
+    "dup": [
+     45,
+     10
+    ],
+    "flip_len": [
+     38,
+     10
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     27,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     54,
+     10
+    ]
+   },
+   "candidates": 287,
+   "kept": 96,
+   "resigned": 45,
+   "signable": true
+  },
+  "wd_zero_delegated": {
+   "by_op": {
+    "add258": [
+     7,
+     7
+    ],
+    "arity_plus": [
+     9,
+     9
+    ],
+    "bytes_minus": [
+     8,
+     8
+    ],
+    "bytes_plus": [
+     8,
+     8
+    ],
+    "del": [
+     25,
+     11
+    ],
+    "dup": [
+     25,
+     11
+    ],
+    "flip_len": [
+     20,
+     11
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     13,
+     11
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     32,
+     10
+    ]
+   },
+   "candidates": 157,
+   "kept": 96,
+   "resigned": 46,
+   "signable": true
+  },
+  "wit_duplicate": {
+   "by_op": {
+    "add258": [
+     7,
+     7
+    ],
+    "arity_plus": [
+     9,
+     9
+    ],
+    "bytes_minus": [
+     8,
+     8
+    ],
+    "bytes_plus": [
+     8,
+     8
+    ],
+    "del": [
+     26,
+     11
+    ],
+    "dup": [
+     26,
+     11
+    ],
+    "flip_len": [
+     20,
+     10
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     14,
+     11
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     33,
+     10
+    ]
+   },
+   "candidates": 162,
+   "kept": 95,
+   "resigned": 48,
+   "signable": true
+  },
+  "wit_extra": {
+   "by_op": {
+    "add258": [
+     10,
+     9
+    ],
+    "arity_plus": [
+     12,
+     9
+    ],
+    "bytes_minus": [
+     11,
+     9
+    ],
+    "bytes_plus": [
+     11,
+     9
+    ],
+    "del": [
+     32,
+     10
+    ],
+    "dup": [
+     32,
+     10
+    ],
+    "flip_len": [
+     25,
+     10
+    ],
+    "map_extra_key": [
+     2,
+     2
+    ],
+    "retag_24": [
+     2,
+     2
+    ],
+    "retag_259": [
+     2,
+     2
+    ],
+    "retag_30": [
+     2,
+     2
+    ],
+    "swap": [
+     18,
+     10
+    ],
+    "untag": [
+     2,
+     2
+    ],
+    "widen": [
+     37,
+     10
+    ]
+   },
+   "candidates": 198,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  },
+  "wit_required_ok": {
+   "by_op": {
+    "add258": [
+     8,
+     8
+    ],
+    "arity_plus": [
+     11,
+     9
+    ],
+    "bytes_minus": [
+     10,
+     9
+    ],
+    "bytes_plus": [
+     10,
+     9
+    ],
+    "del": [
+     31,
+     10
+    ],
+    "dup": [
+     31,
+     9
+    ],
+    "flip_len": [
+     24,
+     9
+    ],
+    "map_extra_key": [
+     3,
+     3
+    ],
+    "retag_24": [
+     3,
+     3
+    ],
+    "retag_259": [
+     3,
+     3
+    ],
+    "retag_30": [
+     3,
+     3
+    ],
+    "swap": [
+     17,
+     9
+    ],
+    "untag": [
+     3,
+     3
+    ],
+    "widen": [
+     40,
+     9
+    ]
+   },
+   "candidates": 197,
+   "kept": 96,
+   "resigned": 48,
+   "signable": true
+  }
+ }
+}
