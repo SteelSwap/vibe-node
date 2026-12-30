@@ -16,7 +16,8 @@ What the expectations here are:
   generator than Haskell's ``genChains``: a full-density honest chain and
   strictly sparser forks.
 * **Haskell answers** come from the M7.0.16 genesis-traces image
-  (``tests/conformance/consensus/test_gdd_vectors.py``, pending).
+  (``gdd-static`` and ``gdd-run``, replayed by
+  ``tests/conformance/consensus/test_gdd_vectors.py``).
 """
 
 from __future__ import annotations
