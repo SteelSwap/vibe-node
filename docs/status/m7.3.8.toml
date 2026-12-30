@@ -30,6 +30,10 @@ label = "M7.3.8g: the injector gates dup_header_repeat on M7.7.13, not C2. Haske
 url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/results/m7.3.8c-injector/README.md"
 
 [[evidence]]
+label = "M7.3.8j: the strict judge's rs_block_size finding (Haskell BlockSizeTooLarge, vibe WrongBlockBodySizeBBODY) is a stage difference, not an order bug. Haskell's ChainSync client validates the header (checkValid, Client.hs:1914-1933; Praos envelopeChecks, EnvelopeChecks.hs:82-91) and never fetches the block, while ChainSel's applyHelper runs the ledger first (Ledger/Extended.hs:288-302), as vibe's _apply_helper does. On the production ExtLedgerState apply, rs_block_size gives WrongBlockBodySizeBBODY (supplied 4, expected 65537) whether or not the envelope would pass, and BlockSizeTooLarge 65537 65536 in chain-sync order; an honest body over maxBlockBodySize is ExtValidationErrorHeader BlockSizeTooLarge, a header over maxBlockHeaderSize HeaderSizeTooLarge, header size first. The live class follows from M7.7.13's header checks"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/block/test_injector_vibe_offline.py"
+
+[[evidence]]
 label = "CPH-M1, receive path: the m7.7.9b block-fetch client calls blockMatchesHeader and refuses a swapped body (BlockFetchProtocolFailureInvalidBody) before the block is stored, with the events, stored blocks and outcome of Haskell's own blockFetchClient run against the same scripted servers, swapped body included (PR #272)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/network/test_blockfetch_client_vectors.py"
 

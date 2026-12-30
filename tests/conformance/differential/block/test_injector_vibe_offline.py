@@ -30,12 +30,15 @@ run's cases needs it.
 
 from __future__ import annotations
 
+import dataclasses as dc
 import json
 from collections import Counter
+from typing import Any
 
 import pytest
 
 from vibe.tools.conformance import injector_cases as C
+from vibe.tools.conformance.blockdiff import LedgerSinkState
 from vibe.tools.conformance.injector_offline import (
     RESULTS,
     RESULTS_C,
@@ -249,3 +252,190 @@ def test_a_swapped_body_is_judged_after_its_honest_block() -> None:
     assert judge.run(_cases().cases["control"]).accepted
     v = judge.run(_cases().cases["body_swap"])
     assert (v.stage, v.constructor) == ("fetch", "BlockFetchProtocolFailureInvalidBody")
+
+
+# ---------------------------------------------------------------------------
+# M7.3.8j: the envelope's size checks in ChainSel's ExtLedgerState apply
+# ---------------------------------------------------------------------------
+#
+# The strict judge's rs_block_size finding (Haskell BlockSizeTooLarge, vibe
+# WrongBlockBodySizeBBODY) is a stage difference, not an order bug in the
+# ExtLedgerState apply. Haskell's ChainSync client runs validateHeader on the
+# header (checkValid, MiniProtocol/ChainSync/Client.hs:1914-1933; the envelope
+# validateEnvelope, HeaderValidation.hs:377-389, then Praos's envelopeChecks,
+# Shelley/Protocol/Praos.hs:59-75 and EnvelopeChecks.hs:82-91) and never fetches
+# the block (the run's invalid_block_fetched is false). ChainSel's apply of the
+# same block, had it reached the ChainDB, runs the ledger rules first
+# (applyHelper, Ledger/Extended.hs:288-302): BBODY's WrongBlockBodySizeBBODY,
+# the actual body size against the header's claim (validateBlockBodySize,
+# Shelley/Rules/Bbody.hs:251-272, which Alonzo/Rules/Bbody.hs:197 runs for
+# Conway), comes before any envelope check. vibe's live chain-sync client validates no
+# header before M7.7.13 (UnvalidatedHeaderChecks), so its block reached ChainSel.
+
+
+def _innermost(e: Any) -> Any:
+    """Follow the ``error`` fields of a wrapped validation error to its innermost value."""
+    while hasattr(e, "error"):
+        e = e.error
+    return e
+
+
+def _with_limits(st: LedgerSinkState, **pparams: int) -> LedgerSinkState:
+    """``st`` with the current Conway protocol parameters' fields replaced.
+
+    ``cpp_max_b_b_size`` and ``cpp_max_b_h_size`` are the ``maxBlockBodySize``
+    and ``maxBlockHeaderSize`` the ledger view carries into the envelope check
+    (``plvMaxBodySize``, ``plvMaxHeaderSize``: Protocol/Praos.hs:764-765 of
+    ouroboros-consensus-protocol, from the ledger's ``ChainChecksPParams``).
+    The BBODY rule reads neither (Shelley/Rules/Bbody.hs, Conway/Rules/Bbody.hs).
+    """
+    ext = st.ext
+    hf = ext.ledger_state
+    cur = hf.current
+    sls = cur.current_state
+    nes = sls.shelley_ledger_state
+    es = nes.nes_es
+    ls = es.es_l_state
+    us = ls.ls_utxo_state
+    gov = us.utxos_gov_state
+    gov2 = dc.replace(gov, cgs_cur_pparams=dc.replace(gov.cgs_cur_pparams, **pparams))
+    nes2 = dc.replace(
+        nes,
+        nes_es=dc.replace(
+            es, es_l_state=dc.replace(ls, ls_utxo_state=dc.replace(us, utxos_gov_state=gov2))
+        ),
+    )
+    hf2 = dc.replace(
+        hf, current=dc.replace(cur, current_state=dc.replace(sls, shelley_ledger_state=nes2))
+    )
+    return dc.replace(st, ext=dc.replace(ext, ledger_state=hf2))
+
+
+def _sizes(case: str, index: int) -> tuple[int, int]:
+    """Praos's ``headerSize`` (the header's original bytes) and the body size the header claims."""
+    from vibe.cardano.protocol.praos.header import header_size
+
+    b = _cases().cases[case].blocks[index]
+    hdr = default_judge()._decode_header(b, [[b.slot, b.hash], b.block_no])
+    raw = hdr.header.shelley_header_raw
+    return header_size(raw), raw.body.body_size
+
+
+ENVELOPE_PATH = (
+    "ExtValidationErrorHeader",
+    "HeaderEnvelopeError",
+    "OtherHeaderEnvelopeError",
+    "HardForkEnvelopeErrFromEra",
+    "conway",
+)
+BBODY_PATH = (
+    "ExtValidationErrorLedger",
+    "HardForkLedgerErrorFromEra",
+    "conway",
+    "BlockTransitionErrorInternal",
+    "WrongBlockBodySizeBBODY",
+)
+
+
+def test_rs_block_size_is_the_chain_sync_stages_and_chainsels_is_bbody() -> None:
+    """``rs_block_size``: ``BlockSizeTooLarge`` at the header stage, BBODY's class in ChainSel.
+
+    The header claims 65537 bytes of body (``maxBlockBodySize`` 65536 + 1) over
+    an empty 4-byte body. In chain-sync order (Haskell's stage) vibe's library
+    gives ``BlockSizeTooLarge 65537 65536``, the live Haskell victim's
+    constructor; ChainSel's ``ExtLedgerState`` apply of the same block on the
+    same parent gives the ledger's ``WrongBlockBodySizeBBODY`` (supplied 4,
+    expected 65537), as ``applyHelper`` would: the ledger runs first.
+    """
+    from vibe.cardano.consensus.shelley.block import BlockSizeTooLarge
+
+    case = _cases().cases["rs_block_size"]
+    v = _run("rs_block_size")
+    assert (v.rejected_at, v.stage) == (5, "header")
+    assert _innermost(v.error) == BlockSizeTooLarge(65537, 65536)
+
+    judge = default_judge()
+    r = judge.ext_ledger_apply(judge.state_before(case, 5), case.blocks[5].raw)
+    assert not r.accepted
+    assert r.err_path == BBODY_PATH
+    assert r.failures == (("WrongBlockBodySizeBBODY",),)
+    (failure,) = _innermost(r.exception).failures
+    assert (failure.mismatch.supplied, failure.mismatch.expected) == (4, 65537)
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        pytest.param({}, id="as-is"),
+        pytest.param({"cpp_max_b_b_size": 70_000}, id="envelope-passes"),
+        pytest.param({"cpp_max_b_h_size": 100}, id="header-size-too"),
+    ],
+)
+def test_chainsel_runs_bbody_before_the_envelope(limits: dict[str, int]) -> None:
+    """A body-size mismatch is BBODY's in ChainSel, whether the envelope passes or fails.
+
+    ``applyHelper`` runs the ledger first and returns its failure without
+    looking at the header (Ledger/Extended.hs:288-294); ``validateHeader``
+    (:295-302) only sees a block the ledger accepted. So the class does not
+    depend on the size limits, which only the envelope reads.
+    """
+    case = _cases().cases["rs_block_size"]
+    judge = default_judge()
+    st = _with_limits(judge.state_before(case, 5), **limits)
+    r = judge.ext_ledger_apply(st, case.blocks[5].raw)
+    assert (r.accepted, r.err_path) == (False, BBODY_PATH)
+
+
+def test_an_honest_body_over_the_limit_is_block_size_too_large_in_chainsel() -> None:
+    """A body larger than ``maxBlockBodySize`` with an honest size claim: ``BlockSizeTooLarge``.
+
+    BBODY has no size limit of its own (it compares the body with the
+    header's claim only), so the ledger accepts the block and ``validateHeader``
+    refuses it in Praos's ``envelopeCheck`` (``ehvBodySize <= ccMaxBBSize``,
+    EnvelopeChecks.hs:89-91): ``ExtValidationErrorHeader``. The limit is lowered
+    below ``control``'s honest block 5 rather than the body grown past 65536,
+    which would need 64 KiB of valid transactions; at the limit it is adopted.
+    """
+    from vibe.cardano.consensus.shelley.block import BlockSizeTooLarge
+
+    case = _cases().cases["control"]
+    _, body = _sizes("control", 5)
+    judge = default_judge()
+    parent = judge.state_before(case, 5)
+    r = judge.ext_ledger_apply(_with_limits(parent, cpp_max_b_b_size=body - 1), case.blocks[5].raw)
+    assert (r.accepted, r.err_path) == (False, (*ENVELOPE_PATH, "BlockSizeTooLarge"))
+    assert _innermost(r.exception) == BlockSizeTooLarge(body, body - 1)
+    ok = judge.ext_ledger_apply(_with_limits(parent, cpp_max_b_b_size=body), case.blocks[5].raw)
+    assert ok.accepted
+
+
+def test_a_header_over_the_limit_is_header_size_too_large_in_chainsel() -> None:
+    """``headerSize`` over ``maxBlockHeaderSize``: ``HeaderSizeTooLarge`` (EnvelopeChecks.hs:86-88).
+
+    ``headerSize`` is the header's original byte length (``originalBytesSize``);
+    the check is ``<=``, so a header exactly at the limit is adopted.
+    """
+    from vibe.cardano.consensus.shelley.block import HeaderSizeTooLarge
+
+    case = _cases().cases["control"]
+    size, _ = _sizes("control", 5)
+    judge = default_judge()
+    parent = judge.state_before(case, 5)
+    r = judge.ext_ledger_apply(_with_limits(parent, cpp_max_b_h_size=size - 1), case.blocks[5].raw)
+    assert (r.accepted, r.err_path) == (False, (*ENVELOPE_PATH, "HeaderSizeTooLarge"))
+    assert _innermost(r.exception) == HeaderSizeTooLarge(size, size - 1)
+    assert judge.ext_ledger_apply(
+        _with_limits(parent, cpp_max_b_h_size=size), case.blocks[5].raw
+    ).accepted
+
+
+def test_the_header_size_is_checked_before_the_body_size() -> None:
+    """Both limits broken: ``HeaderSizeTooLarge``, the earlier ``unless`` (EnvelopeChecks.hs:86-91)."""
+    case = _cases().cases["control"]
+    size, body = _sizes("control", 5)
+    judge = default_judge()
+    st = _with_limits(
+        judge.state_before(case, 5), cpp_max_b_h_size=size - 1, cpp_max_b_b_size=body - 1
+    )
+    r = judge.ext_ledger_apply(st, case.blocks[5].raw)
+    assert r.err_path == (*ENVELOPE_PATH, "HeaderSizeTooLarge")
