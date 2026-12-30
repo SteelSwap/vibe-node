@@ -1177,23 +1177,30 @@ class ChainSelSink:
                 hidden=[p.name for p in snapshots.iterdir() if p.name != "0_db-analyser"],
             )
         mounts = {"volatile": SimHasFS(), "ledger": ledger_fs, "gsm": SimHasFS()}
-        self._stack = contextlib.ExitStack()
-        try:
-            reg = self._stack.enter_context(with_registry())
-            self.chain_db, _args, _internal = cdo.open_chain_db_internal(
-                reg,
-                pinfo.pinfo_config,
-                pinfo.pinfo_init_ledger,
-                lambda _rel: imm_fs,
-                lambda rel: mounts[rel.path],
-                storage,
-                def_args=cdo.update_chain_db_defaults(default_args(), tracer=self.trace.append),
-                launch_bg_tasks=False,
-            )
-        except BaseException:
-            self._stack.close()
-            raise
-        self.cdb: Any = self.chain_db._get_env()
+
+        def open_db() -> None:
+            self._stack = contextlib.ExitStack()
+            try:
+                reg = self._stack.enter_context(with_registry())
+                self.chain_db, _args, self._internal = cdo.open_chain_db_internal(
+                    reg,
+                    pinfo.pinfo_config,
+                    pinfo.pinfo_init_ledger,
+                    lambda _rel: imm_fs,
+                    lambda rel: mounts[rel.path],
+                    storage,
+                    def_args=cdo.update_chain_db_defaults(
+                        default_args(), tracer=self.trace.append
+                    ),
+                    launch_bg_tasks=False,
+                )
+            except BaseException:
+                self._stack.close()
+                raise
+            self.cdb: Any = self.chain_db._get_env()
+
+        self._open_db = open_db
+        open_db()
 
     def add_block(self, block_cbor: bytes) -> None:
         """Decode a disk block with the codec and give it to ChainSel; wait until processed."""
@@ -1260,6 +1267,58 @@ class ChainSelSink:
     def close(self) -> None:
         """Close the ChainDB: its registry runs ``closeDB`` (``cdbsRegistry``)."""
         self._stack.close()
+
+    def current_chain(self) -> tuple[Any, tuple[str, ...]]:
+        """``getCurrentChain`` as the frozen outcomes record it: the anchor as a tip
+        ``(slot, hash hex, block number)`` (all ``None`` at genesis) and the header
+        hashes, oldest first (``HaskellFinal.anchor`` and ``HaskellFinal.chain``).
+
+        Haskell: ``getCurrentChain`` (Storage/ChainDB/Impl/Query.hs:141-151).
+        """
+        from vibe.cardano.network.anchored_fragment import Anchor
+        from vibe.cardano.storage.chain_db.query import get_current_chain
+
+        frag = get_current_chain(self.cdb)
+        a = frag.anchor
+        anchor = (
+            (a.slot, bytes(a.hash).hex(), a.block_no)
+            if isinstance(a, Anchor)
+            else (None, None, None)
+        )
+        hashes = tuple(bytes(h.get_header_fields().hash).hex() for h in frag.to_oldest_first())
+        return anchor, hashes
+
+    def reopen(self) -> None:
+        """A restart: ``closeDB``, then ``openDB`` again on the same file systems.
+
+        The reopened ChainDB's initial chain selection
+        (``initialChainSelection``) starts from the ImmutableDB tip and every
+        block the VolatileDB holds, and ranks the candidates by the
+        unrestricted chain order; :meth:`tip`, :meth:`current_chain` and
+        :meth:`invalid_paths` then answer for the reopened ChainDB (the
+        invalid set starts empty, as ``cdbInvalid`` is in memory).
+
+        Before the close, the blocks more than ``k`` deep on the selected
+        chain are copied to the ImmutableDB (``intCopyToImmutableDB``, which is
+        the copy runner's ``copyToImmutableDB``). The oracle's
+        ``chaindb_reopen`` opens its ChainDB with the background threads,
+        whose copy runner does this as soon as the chain grows past ``k``;
+        this sink runs no background thread, so it does the copy here, once.
+        The frozen chain-selection scenarios do not tell the two apart (a
+        block more than ``k`` behind the selected tip is already refused by
+        ``olderThanImmTip``, which reads the current chain's anchor,
+        ChainSel.hs:428-433 and :572-584, so it never reaches the
+        VolatileDB), but the copied ImmutableDB is the state
+        Haskell restarts from.
+
+        Haskell: ``closeDB`` (Storage/ChainDB/Impl.hs:430-466), ``openDB``
+        (:125-139), ``copyToImmutableDB`` (Impl/Background.hs:161-212),
+        ``initialChainSelection`` (Impl/ChainSel.hs:115-290); the oracle's
+        ``reopenOp`` (infra/ledger-oracle/src/LedgerOracle/ChainDB.hs:322-330).
+        """
+        self._internal.int_copy_to_immutable_db()
+        self._stack.close()
+        self._open_db()
 
 
 class LibraryExtLedgerSink:
