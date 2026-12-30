@@ -1380,7 +1380,7 @@ registries); the live closure is the cutover's.
 | `network/blockfetch_state.py` | `fetchLogicIterations`, `fetchLogicIteration`, `fetchDecisionsForStateSnapshot`, `fetchLogicIterationAct`, `readStateVariables`, `FetchStateFingerprint`, `FetchStateSnapshot`, `PeersOrder`, `TraceDecisionEvent` (`BlockFetch/State.hs`) |
 | `network/blockfetch_client_registry.py` | `FetchClientRegistry`, `bracketFetchClient`, `bracketSyncWithFetchClient`, `setFetchClientContext`, `readFetchClientsStatus`, `readFetchClientsStateVars` (`BlockFetch/ClientRegistry.hs`) |
 | `network/keepalive_registry.py` | `KeepAliveRegistry` (`dqRegistry`, `keepRegistry`, `dyingRegistry`), `bracketKeepAliveClient`, `readPeerGSVs` (`KeepAlive/Registry.hs`); the GSV update of `keepAliveClient` (`KeepAlive.hs:111-133`) |
-| `vibe-core: core/timer.py` | `registerDelay` and `timeout` (io-classes `MonadTimer.SI`) |
+| `vibe-core: core/timer.py` | `registerDelay` and `timeout` (io-classes `MonadTimer.SI`); since M7.2.14 each takes an optional clock, `REAL_CLOCK` by default ([Simulated time](../../reference/testing.md#simulated-time-m7214)) |
 
 ```mermaid
 sequenceDiagram
