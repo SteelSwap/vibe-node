@@ -146,6 +146,16 @@ INPUTS: Mapping[str, str] = {
         "the published preprod configuration and genesis files: input the node reads, "
         "not Haskell output"
     ),
+    "tests/conformance/vectors/oracle-decode/edges/cases.jsonl.gz": (
+        "the decode-edge questions for the ledger oracle (M7.0.8c): transactions and "
+        "blocks vibe's generator built from the committed corpus and the vendored "
+        "goldens, not Haskell output; answers.jsonl.gz and meta.json, written by the "
+        "freeze, are the evidence"
+    ),
+    "tests/conformance/vectors/oracle-decode/edges/manifest.json": (
+        "the decode-edge generator's manifest (M7.0.8c): seed, caps, counts and source "
+        "hashes of cases.jsonl.gz, not Haskell output"
+    ),
     "packages/vibe-cardano/tests/crypto/fixtures/cardano-cli/throwaway.kes.skey": (
         "the throwaway Sum6KES sign key: random key material the KES tests and the "
         "pinned cardano-cli read, which no build can re-derive (M7.1.2b; its "

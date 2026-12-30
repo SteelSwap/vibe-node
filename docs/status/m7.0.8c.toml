@@ -1,0 +1,17 @@
+module = "m7.0.8c"
+vnode = "VNODE-488"
+state = "merged"
+closes = []
+summary = "Decode-edge probes for the ledger oracle's decode op (coverage-audit gap G3, both directions). Inputs only: answers come from one freeze of the pinned 11.2.4-e7 image. 14,004 cases, 27,347 decode requests. The four G3 probes: redeemer record lengths in both encodings (wire-113, M7.1.10), every address header byte in an output (both forms) and a withdrawal and every network nibble in the collateral return, a pool reward account, a proposal return and a treasury withdrawal (wire-104, M7.1.8), duplicate metadata keys top-level and nested to depth 8 in the three auxiliary-data forms (wire-109, M7.1.11), the IsValid segment under tag 258/259/30 on six Alonzo-and-later blocks (blocks-body-12, M7.1.12). Then the audit's section 4.1 generic structural edits (vibe.tools.conformance.structural_mutators) on one accepted case of each of the 89 corpus kinds Haskell accepted, 96 per kind stratified by edit (8,534 of 24,050 candidates; the manifest records per kind and edit what the cap left out), with 3,868 body edits again re-signed (81 kinds), and the GenTx envelope under every era index (579). Each transaction is asked as tx and as n2c-gentx. tests/conformance/test_decode_edge_vectors.py checks the inputs rebuild byte for byte and compares vibe's verdict and TxId with Haskell's per group and per kind once answers.jsonl.gz is committed (require_frozen until then)."
+
+[[evidence]]
+label = "the decode-edge inputs and their manifest (tests/conformance/vectors/oracle-decode/edges/)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/oracle-decode/edges/manifest.json"
+
+[[evidence]]
+label = "the generator and its freeze command (vibe.tools.oracle.decode_edge_vectors)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-tools/src/vibe/tools/oracle/decode_edge_vectors.py"
+
+[[evidence]]
+label = "the offline checks and the pending vibe-vs-Haskell comparison"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_decode_edge_vectors.py"
