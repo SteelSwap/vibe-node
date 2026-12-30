@@ -4543,6 +4543,10 @@ its minimum coin):
   4,400 × 18 more); and multi-asset, inline-datum, datum-hash and reference-script
   outputs in both wire forms and non-canonical ones. vibe's minimum fee, its minimum coin
   of each output and its re-encoding of each output are Haskell's.
+  The same 34 rows hold Haskell's whole `ApplyTxErr`, and
+  `tests/conformance/differential/tx/test_min_fee_full_error.py` (M7.4.8d) compares all
+  of it: through the node's mempool and through the library `applyTxWithFullValidation`,
+  every case gives Haskell's error byte for byte (see "Conway UTXOW (m7.4.8)").
 * the same test over `tests/conformance/vectors/ledger/min-fee-preview/`: all 908
   transactions of the 1,211 preview blocks between the two db-analyser snapshots (A at
   slot 89,735,034, B at 89,771,093; 651 with reference inputs, 10 of them above one
@@ -5094,6 +5098,31 @@ that drops the spending inputs now fails the Plutus spend. On the native mint th
 is equivalent, in Haskell too: UTXOW's missing-script check reads its own
 `getReferenceScripts` of the same union (`sRefs`, Babbage Rules/Utxow.hs:354-369), and a
 native script outside `ScriptsProvided` is only not evaluated.
+
+**The whole error of the min-fee cases (M7.4.8d, gap G2).** The min-fee freeze
+(`tests/conformance/vectors/ledger/min-fee/`, e5 oracle) holds Haskell's whole
+`ApplyTxErr` for each of its 34 cases, but its test read only `FeeTooSmallUTxO` and
+`BabbageOutputTooSmallUTxO`. `tests/conformance/differential/tx/test_min_fee_full_error.py`
+now runs every case through the node's mempool (`addTx` for a local client, the
+`GateCorpusMempoolSink` path, the N2C encoder at `CardanoNodeToClientVersion19`) and
+through the library `applyTxWithFullValidation` (the `CorpusLibrarySink` path), on
+Haskell's own tick of the devnet-conway snapshot to slot 1350 (the corpus's
+`mempool_start`, whose UTxO is the snapshot's table) with the case's outputs added. All
+34 errors are Haskell's byte for byte on both paths, envelope included. The largest is
+cardano-ledger's Conway golden `tx.cbor`: 61 failures (19 from CERTS, 23 from GOV, 15
+from UTXOW and UTXO, three from LEDGER itself and the MEMPOOL rule's unelected-voter
+text), among them `MissingVKeyWitnessesUTXOW` over 13 key hashes (`getConwayWitsVKeyNeeded`,
+Conway/UTxO.hs:172-196). A failing case names each top-level constructor that differs.
+
+What that one vector tells apart is pinned in the test: a needed-witness source is
+told apart when it alone adds a key Haskell reports missing, and only five do (the
+stake-pool voter, the required signer, the spent input, the tag-2 and tag-11
+delegations). Dropping the stake-pool voter from `voterWitnesses` changes exactly the
+`MissingVKeyWitnessesUTXOW` item on both paths. The tag-7 registration and the DRep
+voter share their key with the tag-8 deregistration, the committee voter shares its key
+with a delegation, and the pool owner is the pool's own key, which the transaction
+signs. So G2's tag-7, committee-voter, DRep-voter and pool-owner sub-cases are held for
+their own Haskell answers (corpus kinds, M7.4.21; milestones, "Held off").
 
 Held off, with owners: the `ConwayContextError` CBOR inside `BadTranslation`
 (m7.8.10). Done since: the CBOR of `MissingRedeemers` for a certifying purpose (m7.1.9's
